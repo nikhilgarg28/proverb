@@ -68,13 +68,13 @@ impl<a: Loc, n: Nat> Raw<a, n> {
 
 // An allocator (`mem.alloc.trait`). It is `Fungible`: two values of one
 // allocator type never exist together, so `needs(&mut A)` finds the one.
-pub trait Allocator: Fungible {
+pub trait Allocator: ?Send + Fungible {
     // What its methods use beside the allocator itself and `Heap`: another
     // allocator that it asks for memory and doesn't own, or what it takes to
     // wait for a lock (`mem.alloc.needs`).
-    type Needs: ?Discard + Fungible;
+    type Needs: ?Discard + ?Send + Fungible;
 
-    type NeedsMut: ?Discard + Fungible;
+    type NeedsMut: ?Discard + ?Send + Fungible;
 
     // the identity every block this allocator hands out records
     logic fn id() -> Issuer;

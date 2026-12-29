@@ -146,6 +146,11 @@ pub struct Checked {
 }
 
 impl Instances {
+    /// Whether nothing is kept, so that the next check follows everything.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_none()
+    }
+
     /// How many instances of each function are kept.
     pub fn counts(&self) -> std::collections::BTreeMap<String, u32> {
         let kept = self.0.iter();
@@ -840,7 +845,7 @@ impl<'p> Follow<'p> {
                 ty => ty,
             };
             if let c::Ty::Named { name, .. } = first {
-                let name = name.clone();
+                let name = name.to_string();
                 if function.callable == Some(Kind::Lends) {
                     return Needs::Bytes { name, types };
                 }
@@ -950,8 +955,9 @@ impl<'p> Follow<'p> {
             return vec![];
         };
         let sig = &p.fns[sig as usize].1;
-        let body = &p.bodies[body as usize].1;
-        self.place_of(&sig.type_params, body, n).unwrap_or_default()
+        let body = p.bodies.read(body as usize);
+        self.place_of(&sig.type_params, &body, n)
+            .unwrap_or_default()
     }
 
     fn trait_named(&self, name: Sym) -> Option<&'p c::TraitDecl> {
@@ -1329,7 +1335,7 @@ impl<'p> Follow<'p> {
         };
         form.0
             .iter()
-            .map(|(all, linear)| (bounds(self, all), *linear))
+            .map(|(all, marks)| (bounds(self, all), marks.maybe_linear))
             .collect()
     }
 

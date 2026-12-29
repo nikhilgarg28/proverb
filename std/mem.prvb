@@ -24,7 +24,7 @@ pub use std::static_mut::{StaticCell, StaticMut};
 // a value again before the function returns (`values.open`).
 
 // Puts `value` in `dest` and returns what was there.
-pub fn replace<T: ?Discard>(dest: &mut T, value: T) -> (old: T)
+pub fn replace<T: ?Discard + ?Send>(dest: &mut T, value: T) -> (old: T)
     gives(@(old === dest), @(final!(dest) === value))
 {
     let old = dest;
@@ -33,7 +33,9 @@ pub fn replace<T: ?Discard>(dest: &mut T, value: T) -> (old: T)
 }
 
 // Exchanges the values of two places.
-pub fn swap<T: ?Discard>(a: &mut T, b: &mut T) gives(@(final!(a) === b), @(final!(b) === a)) {
+pub fn swap<T: ?Discard + ?Send>(a: &mut T, b: &mut T)
+    gives(@(final!(a) === b), @(final!(b) === a))
+{
     let x = a;
     a = b;
     b = x;
@@ -41,7 +43,7 @@ pub fn swap<T: ?Discard>(a: &mut T, b: &mut T) gives(@(final!(a) === b), @(final
 
 // Lets a value go here instead of at the end of its scope: the parameter is
 // dropped as the function ends. Borrows what the value's `drop` does.
-pub fn drop<T: ?Discard + Drop>(_x: T) needs(&T::Needs, &mut T::NeedsMut) gives(T::Gives) {}
+pub fn drop<T: ?Discard + ?Send + Drop>(_x: T) needs(&T::Needs, &mut T::NeedsMut) gives(T::Gives) {}
 
 #[path = "representation.prvb"]
 pub mod representation;

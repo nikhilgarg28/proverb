@@ -1839,7 +1839,17 @@ impl<'w> R<'w> {
                     .map(|id| self.w.item(*id))
                     .filter(|item| item.module != self.f.module)
             };
-            let elsewhere = same_name().find(|item| self.w.visible(item, self.id));
+            // One that an import can reach: another package's only through
+            // modules that it exports. `foundation` is what std is made of,
+            // so a name that std has too is meant from there.
+            let here = self.w.module(self.f.module).package;
+            let elsewhere = same_name()
+                .filter(|item| {
+                    self.w.visible(item, self.id)
+                        && (self.w.module(item.module).package == here
+                            || self.w.exported_module(item.module))
+                })
+                .min_by_key(|item| self.w.module(item.module).path[0] == "foundation");
             let hidden = same_name().find(|item| !self.w.visible(item, self.id));
             if m.gone.is_some() {
                 // the declaration that is out of scope is the likely intent

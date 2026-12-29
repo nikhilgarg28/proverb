@@ -7,7 +7,11 @@ use std::logical::{Model, ModelOf, drop_list, length, read_at, take_list, trans}
 use std::option::Option;
 use std::test::{TestResult, expect};
 
-logic fn exhausted_loop<k: Lifetime, A, F: Generate<Output = A, Needs = Alive<k>, NeedsMut = ()>>(
+logic fn exhausted_loop<
+    k: Lifetime,
+    A: ?Send,
+    F: ?Send + Generate<Output = A, Needs = Alive<k>, NeedsMut = ()>,
+>(
     o: ModelOf<Scoped<k, A, F>>,
     n: ModelOf<Scoped<k, A, F>>,
     w: @(<Scoped<k, A, F> as Iterator>::within(o, n)),
@@ -18,9 +22,11 @@ logic fn exhausted_loop<k: Lifetime, A, F: Generate<Output = A, Needs = Alive<k>
     same(done)
 }
 
-fn checked_scoped_step<k: Lifetime, A, F: Generate<Output = A, Needs = Alive<k>, NeedsMut = ()>>(
-    it: &mut Iter<Scoped<k, A, F>, A>,
-) -> (x: Option<A>)
+fn checked_scoped_step<
+    k: Lifetime,
+    A: ?Send,
+    F: ?Send + Generate<Output = A, Needs = Alive<k>, NeedsMut = ()>,
+>(it: &mut Iter<Scoped<k, A, F>, A>) -> (x: Option<A>)
     needs(&Alive<k>)
     gives(
         @(
@@ -44,7 +50,7 @@ fn checked_scoped_step<k: Lifetime, A, F: Generate<Output = A, Needs = Alive<k>,
     x # (result)
 }
 
-fn step_checked<k: Lifetime, T: ?Discard + Model>(
+fn step_checked<k: Lifetime, T: ?Discard + ?Send + Model>(
     it: &mut Iter<Refs<k, Ref<k, [T]>>, Ref<k, T>>,
 ) -> (out: Option<Ref<k, T>>)
     needs(&Alive<k>)
@@ -71,7 +77,7 @@ fn step_checked<k: Lifetime, T: ?Discard + Model>(
     x # (result)
 }
 
-fn checked_index<k: Lifetime, T: ?Discard + Model>(parent: Ref<k, [T]>, i: usize) -> (
+fn checked_index<k: Lifetime, T: ?Discard + ?Send + Model>(parent: Ref<k, [T]>, i: usize) -> (
     out: Option<Ref<k, T>>,
 )
     needs(&Alive<k>)
@@ -88,7 +94,7 @@ fn checked_index<k: Lifetime, T: ?Discard + Model>(parent: Ref<k, [T]>, i: usize
     project_index(parent, i)
 }
 
-fn recover<k: Lifetime, T: ?Discard>(r: RefMut<k, [T]>) -> (out: RefMut<k, [T]>)
+fn recover<k: Lifetime, T: ?Discard + ?Send>(r: RefMut<k, [T]>) -> (out: RefMut<k, [T]>)
     needs(&Alive<k>)
     gives(@(snap!(out) === snap!(r)))
 {
@@ -144,9 +150,11 @@ fn paint<k: Lifetime>(r: RefMut<k, [u32]>) -> bool needs(&Alive<k>) {
     true
 }
 
-fn checked_range<k: Lifetime, T: ?Discard>(parent: Ref<k, [T]>, start: usize, end: usize) -> (
-    out: Option<Ref<k, [T]>>,
-)
+fn checked_range<k: Lifetime, T: ?Discard + ?Send>(
+    parent: Ref<k, [T]>,
+    start: usize,
+    end: usize,
+) -> (out: Option<Ref<k, [T]>>)
     needs(&Alive<k>, @(start <= end))
     gives(
         @(
@@ -161,7 +169,7 @@ fn checked_range<k: Lifetime, T: ?Discard>(parent: Ref<k, [T]>, start: usize, en
     project_range(parent, start, end)
 }
 
-fn remaining_view<k: Lifetime, T: ?Discard>(it: &Iter<Refs<k, Ref<k, [T]>>, Ref<k, T>>) -> (
+fn remaining_view<k: Lifetime, T: ?Discard + ?Send>(it: &Iter<Refs<k, Ref<k, [T]>>, Ref<k, T>>) -> (
     out: Ref<k, [T]>,
 )
     needs(&Alive<k>)

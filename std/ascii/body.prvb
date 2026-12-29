@@ -118,7 +118,7 @@ logic fn transfer_index(p: Nat -> Prop, i: Nat, j: Nat, eq: @(j === i), next: @(
     prove!(_) by |g: Goal| g.substitute().check()
 }
 
-logic fn not_all<T: Logical + Copy>(
+logic fn not_all<T: ?Send + Logical + Copy>(
     xs: List<T>,
     f: T -> Nat,
     most: Nat,
@@ -131,7 +131,7 @@ logic fn not_all<T: Logical + Copy>(
     _
 }
 
-logic fn not_same<T: Logical + Copy>(
+logic fn not_same<T: ?Send + Logical + Copy>(
     xs: List<T>,
     ys: List<T>,
     f: T -> Nat,
@@ -154,7 +154,7 @@ logic fn not_same<T: Logical + Copy>(
     _
 }
 
-logic fn same_cell<T: Logical + Copy>(
+logic fn same_cell<T: ?Send + Logical + Copy>(
     xs: List<T>,
     i: Nat,
     x: T,
@@ -170,7 +170,7 @@ logic fn same_cell<T: Logical + Copy>(
     law(before, after)
 }
 
-logic fn other_cell<T: Logical + Copy>(
+logic fn other_cell<T: ?Send + Logical + Copy>(
     xs: List<T>,
     i: Nat,
     x: T,
@@ -190,7 +190,7 @@ logic fn other_cell<T: Logical + Copy>(
 }
 
 // A change of case, one byte at a time.
-trait Case {
+trait Case: ?Send {
     logic fn of(b: Nat) -> Nat;
 
     fn apply(b: u8) -> (r: u8) gives(@(r === Self::of(b)));
@@ -293,7 +293,7 @@ impl Case for Upper {
     }
 }
 
-fn recase<C: Case>(s: &mut [u8])
+fn recase<C: ?Send + Case>(s: &mut [u8])
     gives(
         @(final!(s).len() === s.len()),
         @(forall |j: Nat| j < s.len() ==> j < final!(s).len() ==> final!(s)[j] === C::of(s[j])),
@@ -628,7 +628,7 @@ logic fn rest_of<text: List<Nat>, i: Nat, out: List<Nat>, n: Nat>(
     prove!(_) by |g: Goal| g.substitute().check()
 }
 
-fn sized<T: ?Discard + Model>(s: &[T]) gives(@(length<ModelOf<T>>(s) === s.len())) {
+fn sized<T: ?Discard + ?Send + Model>(s: &[T]) gives(@(length<ModelOf<T>>(s) === s.len())) {
     let _e = project_length(snapshots<T>(snap!(s)), |x: Snap<T>| <T as Model>::model(x));
 }
 
@@ -650,7 +650,12 @@ fn viewed(s: &[u8], lo: usize, hi: usize)
         );
 }
 
-logic fn end_index<X: Logical + Copy>(xs: List<X>, f: X -> Nat, i: Nat, b: @(i < length(xs))) -> @(
+logic fn end_index<X: ?Send + Logical + Copy>(
+    xs: List<X>,
+    f: X -> Nat,
+    i: Nat,
+    b: @(i < length(xs)),
+) -> @(
     whitespace(f(read_at(xs, i, b))) === true
         ==> trimmed_end(take_list(i + 1, project(xs, f)))
             === trimmed_end(take_list(i, project(xs, f)))
@@ -663,7 +668,12 @@ logic fn end_index<X: Logical + Copy>(xs: List<X>, f: X -> Nat, i: Nat, b: @(i <
     }
 }
 
-logic fn end_at<X: Logical + Copy>(xs: List<X>, f: X -> Nat, i: Nat, b: @(i < length(xs))) -> @(
+logic fn end_at<X: ?Send + Logical + Copy>(
+    xs: List<X>,
+    f: X -> Nat,
+    i: Nat,
+    b: @(i < length(xs)),
+) -> @(
     whitespace(f(read_at(xs, i, b))) === false
         ==> trimmed_end(take_list(i + 1, project(xs, f))) === take_list(i + 1, project(xs, f))
 ) {

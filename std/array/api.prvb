@@ -3,7 +3,7 @@ use std::logical::{length, ModelOf, Model, read_at, drop_list};
 use std::lifetime::{Ref, RefMut, Lifetime, Alive};
 use std::iter::{Generate, Iter, Iterator, FusedIterator, Predicate};
 
-impl<T: ?Discard, const N: usize> [T; N] {
+impl<T: ?Discard + ?Send, const N: usize> [T; N] {
     pub fn as_slice(&self) -> (s: &[T]) gives(@(s === self[..]), @(s.len() === self.len()));
 
     pub fn as_mut_slice(&mut self) -> (s: &mut [T])
@@ -15,12 +15,12 @@ impl<T: ?Discard, const N: usize> [T; N] {
 }
 
 // A shared handle can be copied. The cursor owns only its position.
-pub struct Refs<k: Lifetime, R> {
+pub struct Refs<k: Lifetime, R: ?Send> {
     pub source: R,
     pub pos: usize,
 }
 
-impl<k: Lifetime, T: ?Discard> Ref<k, [T]> {
+impl<k: Lifetime, T: ?Discard + ?Send> Ref<k, [T]> {
     pub fn iter(self) -> (it: Iter<Refs<k, Ref<k, [T]>>, Ref<k, T>>)
         gives(@(it.source.source === self), @(it.source.pos === 0));
 
@@ -54,13 +54,13 @@ impl<k: Lifetime, T: ?Discard> Ref<k, [T]> {
         needs(@(0 < width))
         gives(@(model!(it).source.done === false));
 
-    pub fn chunk_by<F: Adjacent<T>>(self, predicate: F) -> (
+    pub fn chunk_by<F: ?Send + Adjacent<T>>(self, predicate: F) -> (
         it: Iter<Scoped<k, Ref<k, [T]>, Runs<k, Ref<k, [T]>, F>>, Ref<k, [T]>>,
     )
         gives(@(model!(it).source.done === false));
 }
 
-impl<k: Lifetime, T: ?Discard> Iterator for Refs<k, Ref<k, [T]>> {
+impl<k: Lifetime, T: ?Discard + ?Send> Iterator for Refs<k, Ref<k, [T]>> {
     type Item = Ref<k, T>;
 
     type Needs = Alive<k>;
@@ -96,7 +96,7 @@ impl<k: Lifetime, T: ?Discard> Iterator for Refs<k, Ref<k, [T]>> {
         gives(@(unfold!(Self::step(self, item, final!(self)))));
 }
 
-impl<k: Lifetime, T: ?Discard> Refs<k, Ref<k, [T]>> {
+impl<k: Lifetime, T: ?Discard + ?Send> Refs<k, Ref<k, [T]>> {
     pub logic fn explain_step(
         b: ModelOf<Self>,
         item: ModelOf<Option<Ref<k, T>>>,
@@ -112,9 +112,9 @@ impl<k: Lifetime, T: ?Discard> Refs<k, Ref<k, [T]>> {
     );
 }
 
-impl<k: Lifetime, T: ?Discard> FusedIterator for Refs<k, Ref<k, [T]>> {}
+impl<k: Lifetime, T: ?Discard + ?Send> FusedIterator for Refs<k, Ref<k, [T]>> {}
 
-impl<k: Lifetime, T: ?Discard> Generate for Refs<k, Ref<k, [T]>> {
+impl<k: Lifetime, T: ?Discard + ?Send> Generate for Refs<k, Ref<k, [T]>> {
     type Output = Ref<k, T>;
 
     type Needs = Alive<k>;
@@ -126,11 +126,11 @@ impl<k: Lifetime, T: ?Discard> Generate for Refs<k, Ref<k, [T]>> {
 
 // Splitting consumes the handle. Put only the suffix back, retaining the
 // empty handle on exhaustion so into_slice is total.
-pub struct RefsMut<k: Lifetime, R> {
+pub struct RefsMut<k: Lifetime, R: ?Send> {
     source: R,
 }
 
-impl<k: Lifetime, T: ?Discard> RefMut<k, [T]> {
+impl<k: Lifetime, T: ?Discard + ?Send> RefMut<k, [T]> {
     pub fn iter_mut(self) -> (
         it: Iter<Scoped<k, RefMut<k, T>, RefsMut<k, RefMut<k, [T]>>>, RefMut<k, T>>,
     )
@@ -169,13 +169,13 @@ impl<k: Lifetime, T: ?Discard> RefMut<k, [T]> {
         needs(@(0 < width))
         gives(@(model!(it).source.done === false));
 
-    pub fn chunk_by_mut<F: Adjacent<T>>(self, predicate: F) -> (
+    pub fn chunk_by_mut<F: ?Send + Adjacent<T>>(self, predicate: F) -> (
         it: Iter<Scoped<k, RefMut<k, [T]>, Runs<k, RefMut<k, [T]>, F>>, RefMut<k, [T]>>,
     )
         gives(@(model!(it).source.done === false));
 }
 
-impl<k: Lifetime, T: ?Discard> Generate for RefsMut<k, RefMut<k, [T]>> {
+impl<k: Lifetime, T: ?Discard + ?Send> Generate for RefsMut<k, RefMut<k, [T]>> {
     type Output = RefMut<k, T>;
 
     type Needs = Alive<k>;
@@ -185,7 +185,7 @@ impl<k: Lifetime, T: ?Discard> Generate for RefsMut<k, RefMut<k, [T]>> {
     fn generate(&mut self) -> Option<RefMut<k, T>> needs(&Alive<k>, &mut ());
 }
 
-impl<k: Lifetime, T: ?Discard> Iter<
+impl<k: Lifetime, T: ?Discard + ?Send> Iter<
     Scoped<k, RefMut<k, T>, RefsMut<k, RefMut<k, [T]>>>,
     RefMut<k, T>,
 > {
@@ -199,17 +199,17 @@ impl<k: Lifetime, T: ?Discard> Iter<
 // A scoped iterator never calls its generator again after the first None.
 // The proof retains the complete generator snapshot behind the private field.
 #[derive(Logical)]
-pub struct ScopedState<A> {
+pub struct ScopedState<A: ?Send> {
     pub done: ModelOf<bool>,
     generator: A,
 }
 
-pub struct Scoped<k: Lifetime, A, F> {
+pub struct Scoped<k: Lifetime, A: ?Send, F: ?Send> {
     generator: F,
     done: bool,
 }
 
-impl<k: Lifetime, A, F> Model for Scoped<k, A, F> {
+impl<k: Lifetime, A: ?Send, F: ?Send> Model for Scoped<k, A, F> {
     type M = ScopedState<Snap<F>>;
 
     logic fn model(s: Snap<Self>) -> ScopedState<Snap<F>> {
@@ -217,11 +217,11 @@ impl<k: Lifetime, A, F> Model for Scoped<k, A, F> {
     }
 }
 
-impl<k: Lifetime, A, F: Generate<Output = A, Needs = Alive<k>, NeedsMut = ()>> Iterator for Scoped<
-    k,
-    A,
-    F,
-> {
+impl<
+    k: Lifetime,
+    A: ?Send,
+    F: ?Send + Generate<Output = A, Needs = Alive<k>, NeedsMut = ()>,
+> Iterator for Scoped<k, A, F> {
     type Item = A;
 
     type Needs = Alive<k>;
@@ -256,7 +256,11 @@ impl<k: Lifetime, A, F: Generate<Output = A, Needs = Alive<k>, NeedsMut = ()>> I
         gives(@(unfold!(Self::step(self, item, final!(self)))));
 }
 
-impl<k: Lifetime, A, F: Generate<Output = A, Needs = Alive<k>, NeedsMut = ()>> Scoped<k, A, F> {
+impl<
+    k: Lifetime,
+    A: ?Send,
+    F: ?Send + Generate<Output = A, Needs = Alive<k>, NeedsMut = ()>,
+> Scoped<k, A, F> {
     pub logic fn explain_step(
         b: ModelOf<Self>,
         item: ModelOf<Option<A>>,
@@ -277,9 +281,9 @@ impl<k: Lifetime, A, F: Generate<Output = A, Needs = Alive<k>, NeedsMut = ()>> S
     ) -> @(((o.done === true) ==> (n.done === true)) && ((o.done === true) ==> (n === o)));
 }
 
-impl<k: Lifetime, A, F> FusedIterator for Scoped<k, A, F> {}
+impl<k: Lifetime, A: ?Send, F: ?Send> FusedIterator for Scoped<k, A, F> {}
 
-impl<k: Lifetime, T: ?Discard> Iter<Refs<k, Ref<k, [T]>>, Ref<k, T>> {
+impl<k: Lifetime, T: ?Discard + ?Send> Iter<Refs<k, Ref<k, [T]>>, Ref<k, T>> {
     pub fn as_slice(&self) -> (out: Ref<k, [T]>)
         needs(&Alive<k>)
         gives(
@@ -296,7 +300,7 @@ impl<k: Lifetime, T: ?Discard> Iter<Refs<k, Ref<k, [T]>>, Ref<k, T>> {
 }
 
 // Count consumed elements from the selected end. Windows advance by one.
-pub struct Views<k: Lifetime, R> {
+pub struct Views<k: Lifetime, R: ?Send> {
     source: R,
     consumed: usize,
     width: usize,
@@ -305,7 +309,7 @@ pub struct Views<k: Lifetime, R> {
     exact: bool,
 }
 
-impl<k: Lifetime, T: ?Discard> Generate for Views<k, Ref<k, [T]>> {
+impl<k: Lifetime, T: ?Discard + ?Send> Generate for Views<k, Ref<k, [T]>> {
     type Output = Ref<k, [T]>;
 
     type Needs = Alive<k>;
@@ -316,7 +320,7 @@ impl<k: Lifetime, T: ?Discard> Generate for Views<k, Ref<k, [T]>> {
 }
 
 // Only the unyielded part is held by the exclusive cursor.
-pub struct ViewsMut<k: Lifetime, R> {
+pub struct ViewsMut<k: Lifetime, R: ?Send> {
     source: Option<R>,
     width: usize,
     reverse: bool,
@@ -324,7 +328,7 @@ pub struct ViewsMut<k: Lifetime, R> {
 
 }
 
-impl<k: Lifetime, T: ?Discard> Generate for ViewsMut<k, RefMut<k, [T]>> {
+impl<k: Lifetime, T: ?Discard + ?Send> Generate for ViewsMut<k, RefMut<k, [T]>> {
     type Output = RefMut<k, [T]>;
 
     type Needs = Alive<k>;
@@ -334,7 +338,7 @@ impl<k: Lifetime, T: ?Discard> Generate for ViewsMut<k, RefMut<k, [T]>> {
     fn generate(&mut self) -> Option<RefMut<k, [T]>> needs(&Alive<k>, &mut ());
 }
 
-pub struct Groups<k: Lifetime, R, F> {
+pub struct Groups<k: Lifetime, R: ?Send, F: ?Send> {
     source: Option<R>,
     predicate: F,
     reverse: bool,
@@ -343,28 +347,31 @@ pub struct Groups<k: Lifetime, R, F> {
     limit: usize,
 }
 
-impl<k: Lifetime, T> Ref<k, [T]> {
-    pub fn split<F: Predicate<T, Needs = (), NeedsMut = ()>>(self, predicate: F) -> (
+impl<k: Lifetime, T: ?Send> Ref<k, [T]> {
+    pub fn split<F: ?Send + Predicate<T, Needs = (), NeedsMut = ()>>(self, predicate: F) -> (
         it: Iter<Scoped<k, Ref<k, [T]>, Groups<k, Ref<k, [T]>, F>>, Ref<k, [T]>>,
     )
         gives(@(model!(it).source.done === false));
 
-    pub fn rsplit<F: Predicate<T, Needs = (), NeedsMut = ()>>(self, predicate: F) -> (
+    pub fn rsplit<F: ?Send + Predicate<T, Needs = (), NeedsMut = ()>>(self, predicate: F) -> (
         it: Iter<Scoped<k, Ref<k, [T]>, Groups<k, Ref<k, [T]>, F>>, Ref<k, [T]>>,
     )
         gives(@(model!(it).source.done === false));
 
-    pub fn split_inclusive<F: Predicate<T, Needs = (), NeedsMut = ()>>(self, predicate: F) -> (
-        it: Iter<Scoped<k, Ref<k, [T]>, Groups<k, Ref<k, [T]>, F>>, Ref<k, [T]>>,
-    )
+    pub fn split_inclusive<F: ?Send + Predicate<T, Needs = (), NeedsMut = ()>>(
+        self,
+        predicate: F,
+    ) -> (it: Iter<Scoped<k, Ref<k, [T]>, Groups<k, Ref<k, [T]>, F>>, Ref<k, [T]>>)
         gives(@(model!(it).source.done === false));
 
-    pub fn splitn<F: Predicate<T, Needs = (), NeedsMut = ()>>(self, count: usize, predicate: F) -> (
-        it: Iter<Scoped<k, Ref<k, [T]>, Groups<k, Ref<k, [T]>, F>>, Ref<k, [T]>>,
-    )
+    pub fn splitn<F: ?Send + Predicate<T, Needs = (), NeedsMut = ()>>(
+        self,
+        count: usize,
+        predicate: F,
+    ) -> (it: Iter<Scoped<k, Ref<k, [T]>, Groups<k, Ref<k, [T]>, F>>, Ref<k, [T]>>)
         gives(@(model!(it).source.done === false));
 
-    pub fn rsplitn<F: Predicate<T, Needs = (), NeedsMut = ()>>(
+    pub fn rsplitn<F: ?Send + Predicate<T, Needs = (), NeedsMut = ()>>(
         self,
         count: usize,
         predicate: F,
@@ -372,7 +379,7 @@ impl<k: Lifetime, T> Ref<k, [T]> {
         gives(@(model!(it).source.done === false));
 }
 
-impl<k: Lifetime, T, F: Predicate<T, Needs = (), NeedsMut = ()>> Generate for Groups<
+impl<k: Lifetime, T: ?Send, F: ?Send + Predicate<T, Needs = (), NeedsMut = ()>> Generate for Groups<
     k,
     Ref<k, [T]>,
     F,
@@ -386,30 +393,31 @@ impl<k: Lifetime, T, F: Predicate<T, Needs = (), NeedsMut = ()>> Generate for Gr
     fn generate(&mut self) -> Option<Ref<k, [T]>> needs(&Alive<k>, &mut ());
 }
 
-impl<k: Lifetime, T> RefMut<k, [T]> {
-    pub fn split_mut<F: Predicate<T, Needs = (), NeedsMut = ()>>(self, predicate: F) -> (
+impl<k: Lifetime, T: ?Send> RefMut<k, [T]> {
+    pub fn split_mut<F: ?Send + Predicate<T, Needs = (), NeedsMut = ()>>(self, predicate: F) -> (
         it: Iter<Scoped<k, RefMut<k, [T]>, Groups<k, RefMut<k, [T]>, F>>, RefMut<k, [T]>>,
     )
         gives(@(model!(it).source.done === false));
 
-    pub fn rsplit_mut<F: Predicate<T, Needs = (), NeedsMut = ()>>(self, predicate: F) -> (
+    pub fn rsplit_mut<F: ?Send + Predicate<T, Needs = (), NeedsMut = ()>>(self, predicate: F) -> (
         it: Iter<Scoped<k, RefMut<k, [T]>, Groups<k, RefMut<k, [T]>, F>>, RefMut<k, [T]>>,
     )
         gives(@(model!(it).source.done === false));
 
-    pub fn split_inclusive_mut<F: Predicate<T, Needs = (), NeedsMut = ()>>(self, predicate: F) -> (
-        it: Iter<Scoped<k, RefMut<k, [T]>, Groups<k, RefMut<k, [T]>, F>>, RefMut<k, [T]>>,
-    )
+    pub fn split_inclusive_mut<F: ?Send + Predicate<T, Needs = (), NeedsMut = ()>>(
+        self,
+        predicate: F,
+    ) -> (it: Iter<Scoped<k, RefMut<k, [T]>, Groups<k, RefMut<k, [T]>, F>>, RefMut<k, [T]>>)
         gives(@(model!(it).source.done === false));
 
-    pub fn splitn_mut<F: Predicate<T, Needs = (), NeedsMut = ()>>(
+    pub fn splitn_mut<F: ?Send + Predicate<T, Needs = (), NeedsMut = ()>>(
         self,
         count: usize,
         predicate: F,
     ) -> (it: Iter<Scoped<k, RefMut<k, [T]>, Groups<k, RefMut<k, [T]>, F>>, RefMut<k, [T]>>)
         gives(@(model!(it).source.done === false));
 
-    pub fn rsplitn_mut<F: Predicate<T, Needs = (), NeedsMut = ()>>(
+    pub fn rsplitn_mut<F: ?Send + Predicate<T, Needs = (), NeedsMut = ()>>(
         self,
         count: usize,
         predicate: F,
@@ -417,7 +425,7 @@ impl<k: Lifetime, T> RefMut<k, [T]> {
         gives(@(model!(it).source.done === false));
 }
 
-impl<k: Lifetime, T, F: Predicate<T, Needs = (), NeedsMut = ()>> Generate for Groups<
+impl<k: Lifetime, T: ?Send, F: ?Send + Predicate<T, Needs = (), NeedsMut = ()>> Generate for Groups<
     k,
     RefMut<k, [T]>,
     F,
@@ -434,49 +442,55 @@ impl<k: Lifetime, T, F: Predicate<T, Needs = (), NeedsMut = ()>> Generate for Gr
 // A slot permits moving the remaining handle out before partitioning it.
 // Failed cuts restore the original handle. A successful cut keeps Some
 // even when the remaining slice is empty.
-pub fn split_off<k: Lifetime, T: ?Discard>(
+pub fn split_off<k: Lifetime, T: ?Discard + ?Send>(
     slot: &mut Option<Ref<k, [T]>>,
     mid: usize,
     prefix: bool,
 ) -> Option<Ref<k, [T]>>
     needs(&Alive<k>);
 
-pub fn split_off_mut<k: Lifetime, T: ?Discard>(
+pub fn split_off_mut<k: Lifetime, T: ?Discard + ?Send>(
     slot: &mut Option<RefMut<k, [T]>>,
     mid: usize,
     prefix: bool,
 ) -> Option<RefMut<k, [T]>>
     needs(&Alive<k>);
 
-pub fn split_off_first<k: Lifetime, T: ?Discard>(slot: &mut Option<Ref<k, [T]>>) -> Option<
+pub fn split_off_first<k: Lifetime, T: ?Discard + ?Send>(slot: &mut Option<Ref<k, [T]>>) -> Option<
     Ref<k, T>,
 >
     needs(&Alive<k>);
 
-pub fn split_off_first_mut<k: Lifetime, T: ?Discard>(slot: &mut Option<RefMut<k, [T]>>) -> Option<
-    RefMut<k, T>,
+pub fn split_off_first_mut<k: Lifetime, T: ?Discard + ?Send>(
+    slot: &mut Option<RefMut<k, [T]>>,
+) -> Option<RefMut<k, T>>
+    needs(&Alive<k>);
+
+pub fn split_off_last<k: Lifetime, T: ?Discard + ?Send>(slot: &mut Option<Ref<k, [T]>>) -> Option<
+    Ref<k, T>,
 >
     needs(&Alive<k>);
 
-pub fn split_off_last<k: Lifetime, T: ?Discard>(slot: &mut Option<Ref<k, [T]>>) -> Option<Ref<k, T>>
-    needs(&Alive<k>);
-
-pub fn split_off_last_mut<k: Lifetime, T: ?Discard>(slot: &mut Option<RefMut<k, [T]>>) -> Option<
-    RefMut<k, T>,
->
+pub fn split_off_last_mut<k: Lifetime, T: ?Discard + ?Send>(
+    slot: &mut Option<RefMut<k, [T]>>,
+) -> Option<RefMut<k, T>>
     needs(&Alive<k>);
 
 // Adjacent comparisons borrow both operands without copying either.
-pub trait Adjacent<T: ?Discard> {
+pub trait Adjacent<T: ?Discard + ?Send>: ?Send {
     fn test_pair(&mut self, left: &T, right: &T) -> bool;
 }
 
-pub struct Runs<k: Lifetime, R, F> {
+pub struct Runs<k: Lifetime, R: ?Send, F: ?Send> {
     source: Option<R>,
     predicate: F,
 }
 
-impl<k: Lifetime, T: ?Discard, F: Adjacent<T>> Generate for Runs<k, Ref<k, [T]>, F> {
+impl<k: Lifetime, T: ?Discard + ?Send, F: ?Send + Adjacent<T>> Generate for Runs<
+    k,
+    Ref<k, [T]>,
+    F,
+> {
     type Output = Ref<k, [T]>;
 
     type Needs = Alive<k>;
@@ -486,7 +500,11 @@ impl<k: Lifetime, T: ?Discard, F: Adjacent<T>> Generate for Runs<k, Ref<k, [T]>,
     fn generate(&mut self) -> Option<Ref<k, [T]>> needs(&Alive<k>, &mut ());
 }
 
-impl<k: Lifetime, T: ?Discard, F: Adjacent<T>> Generate for Runs<k, RefMut<k, [T]>, F> {
+impl<k: Lifetime, T: ?Discard + ?Send, F: ?Send + Adjacent<T>> Generate for Runs<
+    k,
+    RefMut<k, [T]>,
+    F,
+> {
     type Output = RefMut<k, [T]>;
 
     type Needs = Alive<k>;
@@ -497,12 +515,15 @@ impl<k: Lifetime, T: ?Discard, F: Adjacent<T>> Generate for Runs<k, RefMut<k, [T
 }
 
 // The shared cursor can read the original short end at any position.
-impl<k: Lifetime, T: ?Discard> Iter<Scoped<k, Ref<k, [T]>, Views<k, Ref<k, [T]>>>, Ref<k, [T]>> {
+impl<k: Lifetime, T: ?Discard + ?Send> Iter<
+    Scoped<k, Ref<k, [T]>, Views<k, Ref<k, [T]>>>,
+    Ref<k, [T]>,
+> {
     pub fn remainder(&self) -> Option<Ref<k, [T]>> needs(&Alive<k>);
 }
 
 // The unyielded suffix or prefix has the same remainder as the original.
-impl<k: Lifetime, T: ?Discard> Iter<
+impl<k: Lifetime, T: ?Discard + ?Send> Iter<
     Scoped<k, RefMut<k, [T]>, ViewsMut<k, RefMut<k, [T]>>>,
     RefMut<k, [T]>,
 > {

@@ -1,0 +1,3 @@
+// Seals the traits of atomic.prvb: this module is private to it.
+
+pub trait Known {}

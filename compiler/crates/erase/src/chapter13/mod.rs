@@ -38,13 +38,14 @@ mod live;
 mod mentions;
 pub use live::{Extent, LibraryInstances, LinkedPatch, LiveSession, PendingRevision, Revision};
 mod request;
-pub use request::{DataKey, DataRef, DataRequest, Erasure, LocalBody, LocalData, Request};
+pub use request::{DataKey, DataRef, DataRequest, Erasure, LocalBody, LocalData, Request, Roots};
 pub use ty::{Chosen, ClosedType, RTy as RuntimeType, RTyKind as RuntimeTypeKind};
 mod ty;
 
 use proverb_core::chapter13 as c;
+use proverb_core::chapter13::List;
 use proverb_core::chapter13::lookup::declared;
-use proverb_core::intern::{FxMap, Interned, Interner, Name};
+use proverb_core::intern::{FxMap, FxSet, Interned, Interner, Name};
 use std::sync::Arc;
 
 use crate::{Error, ErrorKind, Program, Result};
@@ -176,6 +177,21 @@ impl<'p> Checked13<'p> {
         })
     }
 
+    /// The program that a check accepted and returned these positions for,
+    /// read again.
+    pub fn again(
+        st: &'p proverb_store::terms::Store,
+        program: &'p c::Program,
+        functions: c::check::FunctionPositions,
+    ) -> Self {
+        assert!(functions.fits(program), "positions of another program");
+        Checked13 {
+            st,
+            program,
+            functions,
+        }
+    }
+
     pub fn program(&self) -> &'p c::Program {
         self.program
     }
@@ -221,11 +237,16 @@ pub(crate) struct Cx<'p> {
     pub(crate) static_ids: FxMap<&'p str, usize>,
     /// Concrete ABI requirements and their dynamic callers.
     constraints: Sharing,
+    specialization: Specialization,
+    entries: Entries,
     /// How many functions the program begins with that were translated when
     /// its library was made. A program has them only where it reaches them.
     prebuilt: usize,
+    /// Found when a body first calls a member with a default at a receiver
+    /// that only its caller knows.
+    overridden: std::sync::OnceLock<Arc<Overridden>>,
     /// [`Cx::may_misalign`], once it is asked for.
-    may_misalign: std::sync::OnceLock<std::collections::HashSet<&'p str>>,
+    may_misalign: std::sync::OnceLock<FxSet<Name>>,
     /// The target the program is erased for: its pointer width sizes
     /// pointers, `usize` and every size and offset.
     pub(crate) target: proverb_target::Target,
@@ -254,7 +275,30 @@ impl Sharing {
     }
 }
 
+/// The members with a default for which some implementation of their trait
+/// names a function of its own: the trait and the member.
+type Overridden = FxSet<(Name, Name)>;
+
 impl<'p> Cx<'p> {
+    fn overridden(&self) -> &Arc<Overridden> {
+        self.overridden.get_or_init(|| {
+            let traits = self.p.traits.iter().filter(|t| !t.defaults.is_empty());
+            let traits: FxMap<&str, _> = traits.map(|t| (&*t.name, &t.defaults)).collect();
+            let mut found = Overridden::default();
+            for i in &self.p.impls {
+                let Some(&defaults) = traits.get(&*i.r#trait) else {
+                    continue;
+                };
+                for (member, _) in &i.members {
+                    if c::kernel::lookup(defaults, member).is_some() {
+                        found.insert((Name::new(&i.r#trait), Name::new(member)));
+                    }
+                }
+            }
+            Arc::new(found)
+        })
+    }
+
     fn forced(&self, name: &str) -> bool {
         match &self.constraints {
             Sharing::Complete(graph) => graph.contains(name),
@@ -311,6 +355,12 @@ impl<'p> Cx<'p> {
         }
     }
 
+    /// The signature of a function whose calls are removed (`fn.erase`).
+    pub(crate) fn erased_signature(&self, name: &str) -> Option<&'p c::FnSig> {
+        let sig = &self.p.fns[self.fn_id(name)?].1;
+        sig.erased.then_some(sig)
+    }
+
     pub(crate) fn runtime_signature(&self, i: usize) -> Option<&'p c::FnSig> {
         let sig = &self.p.fns[i].1;
         (!sig.erased).then_some(sig)
@@ -318,12 +368,12 @@ impl<'p> Cx<'p> {
 
     /// A function's body: declared, or the built-in tuple scope's
     /// (`Kernel.Program.bodyOf`).
-    pub(crate) fn body(&self, name: &str) -> Option<std::borrow::Cow<'p, c::Stmt>> {
+    pub(crate) fn body(&self, name: &str) -> Option<c::Reading<'p>> {
         match self.fn_id(name) {
-            Some(_) => self.declared_body(name).map(std::borrow::Cow::Borrowed),
+            Some(_) => self.declared_body(name),
             None => self
                 .tuple_scope_fn(name)
-                .map(|(_, b)| std::borrow::Cow::Owned(b)),
+                .map(|(_, b)| c::Reading::Own(b.into())),
         }
     }
 
@@ -377,7 +427,10 @@ impl<'p> Cx<'p> {
             statics: vec![],
             static_ids: FxMap::default(),
             constraints: Sharing::Complete(Default::default()),
+            specialization: Specialization::AlwaysSpecialize,
+            entries: Entries::All,
             prebuilt: 0,
+            overridden: Default::default(),
             may_misalign: Default::default(),
         };
         for decl in &p.statics {
@@ -413,39 +466,42 @@ impl Cx<'_> {
         let parts: Vec<Ty> = i
             .type_params
             .iter()
-            .map(|q| Ty::Param {
-                name: q.name.clone(),
-            })
+            .map(|q| Ty::Param { name: q.name })
             .collect();
         // each component meets the trait by its parameter's one bound
         let met = |u: &Ty| c::Ev::Bound {
             recv: u.clone(),
             k: 0,
-            via: vec![],
+            via: List::new(),
         };
         let me = c::Ev::Impl {
-            name: i.name.clone(),
-            types: parts.clone(),
-            indices: vec![],
+            name: i.name.clone().into(),
+            types: parts.clone().into(),
+            indices: List::new(),
             reqs: parts.iter().map(met).collect(),
         };
-        let mut sig = body::close_sig_ev_over(
+        let closed = body::close_sig_ev_over(
             self,
             msig,
             &c::kernel::lead_at(t, vec![]),
-            &vec![("Self".to_string(), i.ty.clone())],
-            &vec![("Self".to_string(), vec![me])],
+            &vec![("Self".into(), i.ty.clone())],
+            &vec![("Self".into(), vec![me])],
             &i.type_params,
         );
-        sig.type_params = i.type_params.clone();
+        let mut sig = c::FnSig {
+            type_params: i.type_params.clone(),
+            params: closed.params,
+            ret: closed.ret,
+            ..msig.clone()
+        };
         let n = parts.len();
         // a component's associated type, its index erased
         let of = |name: &str, j: usize| Ty::Assoc {
-            r#trait: i.r#trait.clone(),
-            name: name.to_string(),
-            args: vec![parts[j].clone()],
-            indices: vec![],
-            evidence: c::Evidence(vec![met(&parts[j])]),
+            r#trait: i.r#trait.clone().into(),
+            name: name.into(),
+            args: vec![parts[j].clone()].into(),
+            indices: List::new(),
+            evidence: c::Evidence([met(&parts[j])].into()),
         };
         let this = sig.params.first()?.0.clone();
         let loc = |x: &str| Place::Loc { x: x.to_string() };
@@ -472,14 +528,14 @@ impl Cx<'_> {
         let call = |j: usize, held: Option<Place>| RVal::Call {
             f: Target {
                 callee: Callee::Member {
-                    r#trait: i.r#trait.clone(),
-                    args: vec![parts[j].clone()],
-                    m: m.to_string(),
-                    indices: vec![],
+                    r#trait: i.r#trait.clone().into(),
+                    args: vec![parts[j].clone()].into(),
+                    m: m.into(),
+                    indices: List::new(),
                 },
-                types: vec![],
-                indices: vec![],
-                evidence: vec![met(&parts[j])],
+                types: List::new(),
+                indices: List::new(),
+                evidence: [met(&parts[j])].into(),
             },
             args: std::iter::once(Arg::Shr {
                 p: field(loc(&this), &j.to_string()),
@@ -535,13 +591,13 @@ impl Cx<'_> {
 #[derive(Debug, Clone, Eq)]
 pub(crate) struct Instance {
     pub(crate) name: Name,
-    pub(crate) types: Arc<[c::Ty]>,
+    pub(crate) types: c::List<c::Ty>,
     pub(crate) key: Key,
     /// The evidence for each bound of its type parameters at `types`
     /// (`core.check.evidence`): by it a member call picks its function and
     /// a projection its type. The key names it where the types do not decide
     /// it ([`Chosen`]).
-    pub(crate) evidence: Arc<[c::Ev]>,
+    pub(crate) evidence: c::List<c::Ev>,
 }
 
 /// Lowering the same instance gives the same function, so the evidence in its
@@ -557,8 +613,8 @@ impl PartialEq for Instance {
 impl Instance {
     fn new(
         name: &str,
-        types: impl Into<Arc<[c::Ty]>>,
-        evidence: impl Into<Arc<[c::Ev]>>,
+        types: impl Into<c::List<c::Ty>>,
+        evidence: impl Into<c::List<c::Ev>>,
         key: impl Into<Key>,
     ) -> Self {
         Self {
@@ -578,6 +634,7 @@ impl Instance {
             .for_each(|e| ty::evidence_names(e, each));
         match &*self.key {
             InstanceKey::Thunk { r#trait: name, .. }
+            | InstanceKey::Entry { r#trait: name, .. }
             | InstanceKey::Uncalled { r#trait: name, .. }
             | InstanceKey::SharedNamedGlue(name, _) => each(name),
             // Their types are among those of the instance.
@@ -611,6 +668,13 @@ pub enum InstanceKey {
         receiver: ClosedType,
         arguments: Arc<[u8]>,
     },
+    /// The entry of a member in the tables of every type at which its shared
+    /// body `function` implements it.
+    Entry {
+        r#trait: Name,
+        member: Name,
+        function: Name,
+    },
     /// The entry of a member that nothing in the program calls through a
     /// table. One per member stands in every table of the trait.
     Uncalled {
@@ -635,6 +699,13 @@ impl From<InstanceKey> for Key {
     }
 }
 
+/// A digest of the written form of `value`. The hash takes that as a whole:
+/// it is slow at the many small parts in which it is written.
+fn digest(context: &str, value: &impl serde::Serialize) -> [u8; 32] {
+    let text = serde_json::to_vec(value).expect("a key is a serializable tree");
+    blake3::derive_key(context, &text)
+}
+
 impl InstanceKey {
     fn root(name: &str) -> Self {
         Self::Function {
@@ -643,15 +714,6 @@ impl InstanceKey {
             chosen: vec![],
         }
     }
-    /// Source bodies and their adapters follow declaration priorities.
-    /// Synthetic jobs have no declaration and use their portable symbol.
-    pub fn scheduling_key(&self, plan: c::check::BodySchedule<'_>) -> [u8; 32] {
-        match self {
-            Self::Function { name, .. } | Self::Shared(name) => plan.key(name),
-            _ => self.symbol(),
-        }
-    }
-
     /// The same identity before discovery, after linking and in packed IR.
     pub fn symbol(&self) -> [u8; 32] {
         if let Self::Function {
@@ -662,10 +724,8 @@ impl InstanceKey {
             return crate::ir::source_symbol(name);
         }
         // A tagged tree of ordered fields, with neither arena indices nor
-        // maps. Stream into the digest without allocating a second copy.
-        let mut hash = blake3::Hasher::new_derive_key("proverb generated instance v1");
-        serde_json::to_writer(&mut hash, self).expect("an instance key is a serializable tree");
-        *hash.finalize().as_bytes()
+        // maps.
+        digest("proverb generated instance v1", self)
     }
 
     /// The runtime types shown in its name, and the implementations.
@@ -728,7 +788,7 @@ pub(crate) fn trait_decl<'p>(cx: &Cx<'p>, r#trait: &str) -> Result<&'p c::TraitD
 /// The traits whose member tables a shared body takes for the type
 /// parameter `p`: each bound and, transitively, its supertraits, first
 /// occurrence first (`Kernel.Program.boundClosure`).
-pub(crate) fn bound_tables(cx: &Cx<'_>, p: &c::TyParam) -> Vec<String> {
+pub(crate) fn bound_tables(cx: &Cx<'_>, p: &c::TyParam) -> Vec<c::Name> {
     bound_refs(cx, p).into_iter().map(|b| b.r#trait).collect()
 }
 
@@ -739,9 +799,7 @@ pub(crate) fn bound_tables(cx: &Cx<'_>, p: &c::TyParam) -> Vec<String> {
 /// equalities constrain the implementation but do not select it.
 pub(crate) fn bound_refs(cx: &Cx<'_>, p: &c::TyParam) -> Vec<c::Bound> {
     let impls = c::kernel::Impls::new(cx.p, &[]);
-    let me = c::Ty::Param {
-        name: p.name.clone(),
-    };
+    let me = c::Ty::Param { name: p.name };
     let mut out: Vec<c::Bound> = vec![];
     for b in &p.bounds {
         for j in impls.closure_types(&me, b) {
@@ -771,14 +829,10 @@ pub(crate) fn bound_at(
 ) -> c::Bound {
     let close = |t| cx.close_ev(t, s, evs, params, scope);
     c::Bound {
-        r#trait: b.r#trait.clone(),
+        r#trait: b.r#trait,
         args: b.args.iter().map(close).collect(),
         indices: b.indices.clone(),
-        bindings: b
-            .bindings
-            .iter()
-            .map(|(n, t)| (n.clone(), close(t)))
-            .collect(),
+        bindings: b.bindings.iter().map(|(n, t)| (*n, close(t))).collect(),
     }
 }
 
@@ -793,21 +847,9 @@ pub(crate) fn own_bound(cx: &Cx<'_>, b: &c::Bound, scope: &[c::TyParam]) -> c::B
 pub(crate) fn runtime_members<'p>(
     cx: &Cx<'p>,
     r#trait: &str,
-) -> Result<Vec<&'p (String, c::FnSig)>> {
+) -> Result<Vec<&'p (c::Name, c::FnSig)>> {
     let decl = trait_decl(cx, r#trait)?;
     Ok(decl.members.iter().filter(|(_, s)| !s.erased).collect())
-}
-
-/// How one instance of a generic function is compiled
-/// (issues/witness-table-dictionaries.md, plan step 9). Both give a function
-/// of the instance's name and concrete signature, so callers, function
-/// addresses and the backends never see which was chosen.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Compile {
-    /// The generic body with the type arguments substituted.
-    Specialized,
-    /// An adapter that passes witnesses to the one shared body.
-    Shared,
 }
 
 /// Which instances of generic functions are specialized and which go
@@ -833,7 +875,9 @@ pub enum Entries {
     /// model of erasure builds these tables.
     All,
     /// The members that some body of the program calls through a table.
-    /// Any other entry aborts, and nothing reads it.
+    /// Any other entry aborts, and nothing reads it. A member goes without
+    /// a table if every implementation leaves it to the trait's default:
+    /// what runs is that function, whatever the receiver.
     Called,
 }
 
@@ -855,6 +899,31 @@ impl From<Specialization> for Policy {
 }
 
 impl Cx<'_> {
+    /// Whether calls of the function `name`, declared `sig`, at these type
+    /// arguments run its one shared body. A call passes that body what it
+    /// needs to know of the type arguments, so it is another call than one of
+    /// a specialized instance. Only where a function of the instance's own
+    /// signature is needed, as for its address, an adapter calls the shared
+    /// body.
+    ///
+    /// A function forced by [`Cx::constraints`] is compiled once per argument
+    /// whatever the policy, and so is one without type parameters, whose
+    /// instances differ only in the lengths of arrays. So is an instance at a
+    /// slice, text, or a struct around one: a shared body holds a place of
+    /// its parameter's type as one address, and such a place is an address
+    /// and a length. A primitive operation has no body.
+    pub(crate) fn shares(
+        &self,
+        name: &str,
+        sig: &c::FnSig,
+        types: &[c::Ty],
+        evidence: &[c::Ev],
+    ) -> bool {
+        self.shares_any(name, sig)
+            && self.fits_shared(&sig.type_params, types, evidence)
+            && !self.lends_apart(sig, types, evidence)
+    }
+
     /// Whether a shared body can have `types` for `params`, whose bounds they
     /// meet by `evidence`. The body also holds places of their associated
     /// types: a closure that borrows a slice has one that is the slice.
@@ -905,11 +974,11 @@ impl Cx<'_> {
     /// apart: a `Merged`, or what an implementation says that a member borrows
     /// (`gen.trait.perm.modes`). A shared body takes the address of one tuple,
     /// and copying the places into one would make two places of each.
-    fn lends_apart(&self, sig: &c::FnSig, inst: &Instance) -> bool {
-        let Ok(s) = ty::bind(&sig.type_params, &inst.types) else {
+    fn lends_apart(&self, sig: &c::FnSig, types: &[c::Ty], evidence: &[c::Ev]) -> bool {
+        let Ok(s) = ty::bind(&sig.type_params, types) else {
             return false;
         };
-        let evs = c::kernel::evidence_for(&sig.type_params, &inst.evidence);
+        let evs = c::kernel::evidence_for(&sig.type_params, evidence);
         sig.params.iter().any(|(_, (mode, t))| {
             let parts = matches!(t, c::Ty::Assoc { .. })
                 && *mode != c::Mode::Val
@@ -931,34 +1000,21 @@ impl Cx<'_> {
             _ => self.descriptor(t).unwrap_or(true),
         }
     }
-}
 
-impl Specialization {
-    /// How an instance of a generic function is compiled.
-    /// A function forced by [`Cx::constraints`] is compiled once per argument
-    /// whatever the policy, and so is one without type parameters, whose
-    /// instances differ only in the lengths of arrays. So is an instance at a
-    /// slice, text, or a struct around one ([`Cx::fits_shared`]): a shared
-    /// body holds a place of its parameter's type as one address, and such a
-    /// place is an address and a length.
-    pub(crate) fn compile(self, cx: &Cx<'_>, inst: &Instance) -> Compile {
-        let name = &inst.name;
-        let fits = |sig: std::borrow::Cow<'_, c::FnSig>| {
-            !sig.type_params.is_empty()
-                && cx.fits_shared(&sig.type_params, &inst.types, &inst.evidence)
-                && !cx.lends_apart(&sig, inst)
+    /// [`Cx::shares`] at any type arguments that [`Cx::fits_shared`] holds
+    /// for.
+    pub(crate) fn shares_any(&self, name: &str, sig: &c::FnSig) -> bool {
+        if sig.type_params.is_empty() || sig.intrinsic.is_some() {
+            return false;
+        }
+        let by_policy = match self.specialization {
+            Specialization::AlwaysSpecialize => false,
+            Specialization::AlwaysShare => true,
+            Specialization::Threshold(n) => self
+                .body(name)
+                .is_some_and(|body| statement_count(&body) > n),
         };
-        if cx.forced(name) || !cx.signature(name).is_some_and(fits) {
-            return Compile::Specialized;
-        }
-        match self {
-            Specialization::AlwaysSpecialize => Compile::Specialized,
-            Specialization::AlwaysShare => Compile::Shared,
-            Specialization::Threshold(n) => match cx.body(name) {
-                Some(body) if statement_count(&body) > n => Compile::Shared,
-                _ => Compile::Specialized,
-            },
-        }
+        by_policy && !self.forced(name)
     }
 }
 
@@ -1003,7 +1059,19 @@ pub struct Foreign {
     pub functions: std::collections::BTreeMap<String, String>,
     /// C layouts, including ones reachable only through a header.
     pub structs: Vec<(String, Option<String>)>,
-    pub aliases: Vec<(String, c::Ty)>,
+    pub aliases: Vec<(c::Name, c::Ty)>,
+}
+
+impl Foreign {
+    /// Whether C sees nothing of the program.
+    pub fn is_empty(&self) -> bool {
+        let Self {
+            functions,
+            structs,
+            aliases,
+        } = self;
+        functions.is_empty() && structs.is_empty() && aliases.is_empty()
+    }
 }
 
 #[cfg(test)]

@@ -7,22 +7,28 @@
 // cannot go by itself (`values.drop.fields`). A type that is `Discard` and has
 // no implementation meets `Drop` too, with all three `()`.
 //
-// `Copy`, `Discard` and `Logical`, the other classes of this module, are
+// `Copy`, `Discard`, `Send` and `Logical`, the other classes of this module, are
 // declared by `mod.std.builtin` and have no source.
 
 use foundation::perm::Fungible;
 use foundation::proof::Goal;
 
 #[attr(Lang { item: "drop" })]
-pub trait Drop {
-    type Needs: ?Discard + Fungible;
+pub trait Drop: ?Send {
+    type Needs: ?Discard + ?Send + Fungible;
 
-    type NeedsMut: ?Discard + Fungible;
+    type NeedsMut: ?Discard + ?Send + Fungible;
 
-    type Gives: ?Discard + Fungible;
+    type Gives: ?Discard + ?Send + Fungible;
 
     fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives);
 }
+
+// A value of a type that has this as a part stays on the thread that made it:
+// the type has no `Send` (`types.class.send`).
+#[derive(Phantom, Copy)]
+#[attr(Lang { item: "one_thread" })]
+pub struct OneThread;
 
 // `typeid` (`logic.typeid`): a key the compiler gives each type without
 // logical indices, different for different types, like Rust's `TypeId`.
@@ -41,12 +47,12 @@ pub enum TypeId {
 }
 
 #[attr(Lang { item: "typed" })]
-pub trait Typed {
+pub trait Typed: ?Send {
     logic fn id() -> TypeId;
 }
 
 // The key of `T`.
-pub logic fn typeid<T: ?Discard + Typed>() -> TypeId {
+pub logic fn typeid<T: ?Discard + ?Send + Typed>() -> TypeId {
     <T as Typed>::id()
 }
 

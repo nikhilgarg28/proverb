@@ -1,3 +1,4 @@
+pub use proverb_core::chapter13::{AtomicOp, Order};
 use serde::Serialize;
 use std::ops::{Index as At, IndexMut as AtMut};
 use std::sync::Arc;
@@ -268,6 +269,14 @@ impl<T: Clone> Rows<T> {
         self.0.get_mut(slot).map(Arc::make_mut)
     }
 
+    /// Change every row, on several threads.
+    pub fn for_each_mut(&mut self, threads: usize, f: impl Fn(&mut T) + Sync)
+    where
+        T: Send + Sync,
+    {
+        proverb_work::for_each_mut(&mut self.0, threads, |row| f(Arc::make_mut(row)));
+    }
+
     pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut T> {
         self.0.iter_mut().map(Arc::make_mut)
     }
@@ -473,6 +482,9 @@ impl Place {
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 pub enum Operand {
     Function(usize),
+    /// The address of a static, as a byte pointer. Only the value of another
+    /// static has it. A function borrows the static instead.
+    Address(usize),
     Read(Place),
     U32(u32),
     Integer {
@@ -651,6 +663,29 @@ pub enum Stmt {
     SlotRelease(Operand),
     /// Return a whole allocation to System, at its original address.
     Free(Operand),
+    /// An atomic step at a place of an integer, a `bool` or a pointer
+    /// (`mach.atomic`). `old` receives the value found there; `value` is what
+    /// the step stores or combines with it.
+    Atomic {
+        op: AtomicOp,
+        order: Order,
+        old: Option<Place>,
+        at: Place,
+        value: Option<Operand>,
+    },
+    /// Write `new` if the place holds `expected`. `done` receives whether it
+    /// did, and `old` the value found. `failed` is the order when it did not.
+    CompareExchange {
+        order: Order,
+        failed: Order,
+        done: Place,
+        old: Place,
+        at: Place,
+        expected: Operand,
+        new: Operand,
+    },
+    /// A fence of an order other than `relaxed`.
+    Fence(Order),
 }
 
 /// An index interpreted in the surrounding program or instance. Statement
@@ -687,6 +722,7 @@ macro_rules! globals {
             ) -> Result<(), E> {
                 match o {
                     Operand::Function(id) => visit(GlobalRef::Function(id)),
+                    Operand::Address(id) => visit(GlobalRef::Static(id)),
                     Operand::Read(p) => place(p, visit),
                     Operand::SizeOf(t) | Operand::AlignOf(t) | Operand::IsPointer(t) => {
                         visit(GlobalRef::Type(t))
@@ -757,8 +793,17 @@ macro_rules! globals {
                 Stmt::CopyBytes(a, b, n) | Stmt::MoveBytes(a, b, n) | Stmt::SetBytes(a, b, n) => {
                     for o in [a, b, n] { operand(o, &mut visit)?; }
                 }
+                Stmt::Atomic { old, at, value, .. } => {
+                    if let Some(old) = old { place(old, &mut visit)?; }
+                    place(at, &mut visit)?;
+                    if let Some(value) = value { operand(value, &mut visit)?; }
+                }
+                Stmt::CompareExchange { done, old, at, expected, new, .. } => {
+                    for p in [done, old, at] { place(p, &mut visit)?; }
+                    for o in [expected, new] { operand(o, &mut visit)?; }
+                }
                 Stmt::Block(_) | Stmt::Loop(..) | Stmt::Break(_) | Stmt::Continue(_)
-                | Stmt::Unreachable | Stmt::Abort | Stmt::End(_) => {}
+                | Stmt::Unreachable | Stmt::Abort | Stmt::End(_) | Stmt::Fence(_) => {}
             }
             Ok(())
         }
@@ -826,6 +871,11 @@ impl Stmt {
                 visit(n);
             }
             Stmt::Free(o) | Stmt::SlotRelease(o) => visit(o),
+            Stmt::Atomic { value, .. } => value.iter().for_each(visit),
+            Stmt::CompareExchange { expected, new, .. } => {
+                visit(expected);
+                visit(new);
+            }
             Stmt::Block(_)
             | Stmt::CasePlace(..)
             | Stmt::CaseMove(..)
@@ -835,7 +885,8 @@ impl Stmt {
             | Stmt::Continue(_)
             | Stmt::Unreachable
             | Stmt::Abort
-            | Stmt::End(_) => {}
+            | Stmt::End(_)
+            | Stmt::Fence(_) => {}
         }
     }
 
@@ -847,6 +898,18 @@ impl Stmt {
 }
 
 impl Program {
+    /// Whether a function has an atomic step or a fence.
+    pub fn uses_atomics(&self) -> bool {
+        self.functions.iter().any(|f| {
+            f.statements.iter().any(|s| {
+                matches!(
+                    s,
+                    Stmt::Atomic { .. } | Stmt::CompareExchange { .. } | Stmt::Fence(_)
+                )
+            })
+        })
+    }
+
     /// Whether a function makes or frees slots of the slot stack.
     pub fn uses_slot_stack(&self) -> bool {
         self.functions.iter().any(|f| {

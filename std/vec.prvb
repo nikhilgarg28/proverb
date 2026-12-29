@@ -14,11 +14,11 @@ use std::logical::{Model, ModelOf};
 use std::ops::{Assurance, Index, IndexMut};
 use std::perm::{Heap, Merged};
 
-pub struct Vec<T: ?Discard, A: ?Discard + Allocator> {
+pub struct Vec<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> {
     ..,
 }
 
-impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
+impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> Vec<T, A> {
     // The elements, in order.
     pub logic fn elems(self: Snap<Self>) -> List<Snap<T>>;
 
@@ -113,7 +113,7 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
 
     // Reuse an empty buffer without touching the allocator. Equal widths
     // preserve capacity, including the synthetic zero-sized allocation.
-    pub fn retype_empty<U: ?Discard>(self) -> (v: Vec<U, A>)
+    pub fn retype_empty<U: ?Discard + ?Send>(self) -> (v: Vec<U, A>)
         needs(
             @(Self::elems(snap!(self)) === List::Nil),
             width: @(layout_size<T>() === layout_size<U>()),
@@ -150,14 +150,14 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
 
 // Proofs see a vector as the models of its elements, in order
 // (`types.logical.model`): the capacity and the block are left out.
-impl<T: ?Discard, A: ?Discard + Allocator> Model for Vec<T, A> {
+impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> Model for Vec<T, A> {
     type M = List<ModelOf<T>>;
 
     logic fn model(s: Snap<Self>) -> List<ModelOf<T>>;
 }
 
 // `v[i]` reads and writes an element in place, as for a slice.
-impl<T: ?Discard, A: ?Discard + Allocator> Index<usize> for Vec<T, A> {
+impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> Index<usize> for Vec<T, A> {
     type Output = T;
 
     type Needs = ();
@@ -179,7 +179,7 @@ impl<T: ?Discard, A: ?Discard + Allocator> Index<usize> for Vec<T, A> {
         gives(valid: @(Self::in_bounds(self, i)), @(r === Self::index_value(self, i, valid)));
 }
 
-impl<T: ?Discard, A: ?Discard + Allocator> IndexMut<usize> for Vec<T, A> {
+impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> IndexMut<usize> for Vec<T, A> {
     fn index_mut<S: Assurance>(&mut self, i: usize) -> (r: &mut <Self as Index<usize>>::Output)
         needs(
             &<Self as Index<usize>>::Needs,
@@ -208,7 +208,7 @@ impl<T: ?Discard, A: ?Discard + Allocator> IndexMut<usize> for Vec<T, A> {
 }
 
 // Elements that can be copied.
-impl<T: Copy, A: ?Discard + Allocator> Vec<T, A> {
+impl<T: ?Send + Copy, A: ?Discard + ?Send + Allocator> Vec<T, A> {
     // Appends a copy of each element of `xs`, or changes nothing if the
     // allocator has no room for all of them.
     pub fn extend_from_slice(&mut self, xs: &[T]) -> (r: Result<(), ()>)
@@ -226,7 +226,7 @@ impl<T: Copy, A: ?Discard + Allocator> Vec<T, A> {
 }
 
 // Elements that can be dropped.
-impl<T: ?Discard + Drop<Gives = ()>, A: ?Discard + Allocator> Vec<T, A> {
+impl<T: ?Discard + ?Send + Drop<Gives = ()>, A: ?Discard + ?Send + Allocator> Vec<T, A> {
     // Drops every element, the last one first; the block stays.
     pub fn clear(&mut self)
         needs(&T::Needs, &mut T::NeedsMut)
@@ -238,7 +238,7 @@ impl<T: ?Discard + Drop<Gives = ()>, A: ?Discard + Allocator> Vec<T, A> {
 
 // Drops the elements, the last one first, and gives the block back to `A`
 // (`mem.containers.drop`).
-impl<T: ?Discard + Drop<Gives = ()>, A: ?Discard + Allocator> Drop for Vec<T, A> {
+impl<T: ?Discard + ?Send + Drop<Gives = ()>, A: ?Discard + ?Send + Allocator> Drop for Vec<T, A> {
     type Needs = (A::Needs, T::Needs);
 
     type NeedsMut = Merged<(A, A::NeedsMut), T::NeedsMut>;
@@ -252,11 +252,11 @@ impl<T: ?Discard + Drop<Gives = ()>, A: ?Discard + Allocator> Drop for Vec<T, A>
 // proof does (`is_from`), and only as a `Vec` over that allocator can it grow
 // or give the block back.
 #[derive(!Discard)]
-pub struct Parts<T: ?Discard> {
+pub struct Parts<T: ?Discard + ?Send> {
     ..,
 }
 
-impl<T: ?Discard> Parts<T> {
+impl<T: ?Discard + ?Send> Parts<T> {
     // The elements, in order.
     pub logic fn elems(self: Snap<Self>) -> List<Snap<T>>;
 

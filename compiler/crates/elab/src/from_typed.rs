@@ -18,6 +18,7 @@
 //! What this stage does not cover yet is reported, by the source node, as
 //! [`Unsupported`]; nothing is guessed.
 
+use proverb_core::chapter13::List;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -223,6 +224,11 @@ pub struct Env {
     #[serde(default)]
     pub(super) semantic_traits: BTreeSet<String>,
     pub lifted_models: BTreeMap<String, String>,
+    /// The permissions declared for a memory's owner, `R<S: Charter, K:
+    /// Owner<Stake = S>, ..>`, beside the memory primitive's own record.
+    /// Each has a copy at a large carrier, as that record has.
+    #[serde(default)]
+    pub(super) carrier_records: BTreeSet<String>,
     /// The logical structs and enums, by path (`core.decl.inductive`).
     pub logical_adts: LayeredMap<String, LogicalAdt>,
     /// The models of runtime structs and enums, by the declaration's path:
@@ -293,6 +299,10 @@ pub struct Env {
     pub scope_trait: Option<String>,
     /// The trait that is the language item "scope_mut", `ScopeMut`.
     pub scope_trait_mut: Option<String>,
+    /// The struct that is the language item "one_thread", `OneThread`: what
+    /// reaches it stays on one thread (`types.class.send`).
+    #[serde(default)]
+    pub one_thread: Option<String>,
     /// Supertraits without arguments bring their own where-bound witnesses.
     #[serde(default)]
     pub simple_supers: LayeredMap<String, Vec<String>>,
@@ -556,10 +566,20 @@ impl Env {
         })
     }
 
+    /// Whether a type is declared for a memory's owner, `R<S: Charter, K:
+    /// Owner<Stake = S>, ..>`. A type's bounds are listed without what they
+    /// say of associated types; the core checks each use of the type.
+    fn carrier_first(&self, d: &t::TypedDecl, ps: &[t::TyParam]) -> bool {
+        matches!((self.memory_interface(), ps), (Some(owner), [s, k, ..])
+            if self.carrier(d, s)
+                && k.bounds.iter().any(|b| d.path_of(b.r#trait) == owner))
+    }
+
     fn memory_record(&self, path: &str) -> bool {
         self.memory_bound
             .as_ref()
             .is_some_and(|(_, _, record)| record == path)
+            || self.carrier_records.contains(path)
     }
 
     // Derive the dependency from the memory primitive's signature:
@@ -613,7 +633,7 @@ impl Env {
         for p in &mut out.type_params {
             for b in &mut p.bounds {
                 if b.r#trait == "Charter" || self.memory_interface() == Some(&b.r#trait) {
-                    b.r#trait = format!("$semantic.{}", b.r#trait);
+                    b.r#trait = format!("$semantic.{}", b.r#trait).into();
                 }
             }
         }
@@ -867,7 +887,7 @@ impl TraitBounds {
 impl TraitBound {
     /// The bound where `Self` and the parameters of the trait that declares
     /// it are the types of `sigma`.
-    fn at(&self, sigma: &[(String, c::Ty)]) -> TraitBound {
+    fn at(&self, sigma: &[(c::Name, c::Ty)]) -> TraitBound {
         TraitBound {
             r#trait: self.r#trait.clone(),
             args: self.args.iter().map(|t| t.subst_types(sigma)).collect(),
@@ -1105,6 +1125,7 @@ pub fn drop_sig() -> c::FnSig {
             r#const: false,
             bounds: vec![],
             maybe_linear: false,
+            maybe_local: true,
             copy: false,
             phantom: false,
         }],
@@ -1512,6 +1533,7 @@ impl Env {
             semantic_access: BTreeSet::new(),
             semantic_traits: BTreeSet::new(),
             lifted_models: BTreeMap::new(),
+            carrier_records: BTreeSet::new(),
             logical_adts: LayeredMap::new(),
             models: LayeredMap::new(),
             awaited: BTreeSet::new(),
@@ -1535,6 +1557,7 @@ impl Env {
             fungible: None,
             scope_trait: None,
             scope_trait_mut: None,
+            one_thread: None,
             interfaces: LayeredMap::new(),
             opened: OpenedHelpers::default(),
             contract_calls: LayeredMap::new(),
@@ -1863,6 +1886,9 @@ impl Env {
                     }
                 }
                 t::DeclKind::Struct(s) => {
+                    if d.lang.as_deref() == Some("one_thread") {
+                        env.one_thread = Some(path.to_string());
+                    }
                     aggregates.push(d);
                     if s.logical {
                         env.logical_adts
@@ -1903,18 +1929,31 @@ impl Env {
             }
         }
         env.classify_records(&aggregates);
-        // Only bodyless, erased rules on the primitive's record
-        // can reuse their authority at a concrete semantic carrier.
+        // Only bodyless rules on the primitive's record can reuse their
+        // authority at a concrete semantic carrier: erased ones, and the
+        // steps that the machine has.
         for decl in decls {
             let d = decl.borrow();
             let path = d.path_of(d.path);
             if let t::DeclKind::Fn(f) = &d.kind
                 && f.attrs.trusted
-                && (f.attrs.erase || f.attrs.erased)
+                && (f.attrs.erase
+                    || f.attrs.erased
+                    || (d.lang.as_deref())
+                        .is_some_and(|i| mem_intrinsic(i).is_some() || atomic_op(i).is_some()))
                 && f.body.is_none()
                 && env.carrier_pair(d, &f.type_params).is_some()
             {
                 env.semantic_access.insert(path.to_owned());
+            }
+            if let t::DeclKind::Struct(s) = &d.kind
+                && s.phantom
+                && env.carrier_first(d, &s.type_params)
+                && !env.memory_record(path)
+            {
+                env.lifted_models
+                    .insert(format!("{path}.model"), format!("$semantic.{path}.model"));
+                env.carrier_records.insert(path.to_owned());
             }
         }
         for (d, tr) in &traits {
@@ -2087,7 +2126,7 @@ impl Env {
         // the layouts come before the interfaces, except where a field's
         // proof itself names a trait's member.
         let (first, later): (Vec<_>, Vec<_>) =
-            unplaced.partition(|d| !d.paths.iter().any(|p| env.members.contains_key(p)));
+            unplaced.partition(|d| !d.paths.iter().any(|p| env.members.contains_key(p.as_str())));
         let mut layouts = Layouts {
             aggregates: &aggregates,
             pending: first,
@@ -2574,7 +2613,7 @@ impl Env {
             fn part(
                 &mut self,
                 _: &[c::TyParam],
-                types: &[(String, c::Ty)],
+                types: &[(c::Name, c::Ty)],
                 _: &[c::Ev],
                 t: &c::Ty,
             ) -> c::Ty {
@@ -2732,7 +2771,7 @@ impl<'a> DeclarationIndex<'a> {
                     stack.pop();
                     continue;
                 };
-                let Some(&j) = index.get(p.as_str()) else {
+                let Some(&j) = index.get(&**p) else {
                     *next += 1;
                     continue;
                 };
@@ -3100,9 +3139,9 @@ impl Elaborated {
                     pair.body.ids(m);
                 }
                 if let Some(b) = &mut f.body {
-                    Arc::make_mut(b).1.ids(m);
+                    b.ids(m);
                 }
-                f.prims.values_mut().for_each(|s| s.ids(m));
+                (f.prims.values_mut()).for_each(|sig| Arc::make_mut(sig).ids(m));
             }
             Elaborated::Static(s) => s.ids(m),
             Elaborated::Struct(s, special) => {
@@ -3262,7 +3301,7 @@ pub struct ElabFn {
     pub origins: Arc<Origins>,
     /// The primitive operations the body calls, by name, with their
     /// signatures (`core.check.prim`).
-    pub prims: BTreeMap<String, c::FnSig>,
+    pub prims: BTreeMap<String, Arc<c::FnSig>>,
     /// Keep text places with their body so replay restores their initializers.
     pub strings: BTreeMap<String, String>,
     /// The proofs its contract leaves to the search (`elab.hole`), found
@@ -3459,6 +3498,8 @@ fn elaborate_with_reads(
                         Some(c::Intrinsic::Mem { op }) => {
                             matches!(op, c::MemOp::SizeOf | c::MemOp::AlignOf)
                         }
+                        // so is an atomic step's (`mach.atomic.step`)
+                        Some(c::Intrinsic::Atomic { .. }) => false,
                         i => i.is_some(),
                     } =>
                 {
@@ -3472,7 +3513,7 @@ fn elaborate_with_reads(
             Ok(Elaborated::Fn(Box::new(ElabFn {
                 adapter,
                 sig,
-                body: body.map(|body| Arc::new((name.clone(), body))),
+                body: body.map(|body| c::SharedBody::new(name.clone(), &body)),
                 name,
                 origins: Arc::new(origins),
                 prims,
@@ -3666,6 +3707,7 @@ fn elaborate_with_reads(
                 phantom: s.phantom,
                 sealed: s.sealed.clone(),
                 align: s.align.as_ref().map(logic::core_len),
+                order: d.lang.as_deref().and_then(atomic_order),
             };
             let special = env.semantic_record(st, &s).map(Box::new);
             Ok(Elaborated::Struct(s, special))
@@ -3745,7 +3787,7 @@ fn elaborate_with_reads(
                     if tys.path(b.r#trait) != MODEL
                         && env.fungible.as_deref() != Some(d.path_of(b.r#trait))
                     {
-                        assoc_bounds.push((a.name.clone(), tys.bound(st, d.node, b)?));
+                        assoc_bounds.push((c::Name::new(&a.name), tys.bound(st, d.node, b)?));
                     }
                 }
             }
@@ -3771,7 +3813,7 @@ fn elaborate_with_reads(
                 super_dicts,
                 name: bound.clone().unwrap_or(name),
                 interface,
-                params: tr.type_params.iter().map(|p| p.name.clone()).collect(),
+                params: tr.type_params.iter().map(|p| (&p.name).into()).collect(),
                 indices: tr
                     .indices
                     .iter()
@@ -3784,32 +3826,54 @@ fn elaborate_with_reads(
                         ))
                     })
                     .collect::<R<_>>()?,
-                assocs: iface.map_or_else(|| tr.assocs.clone(), |i| i.assocs.clone()),
+                assocs: (iface.map_or(&tr.assocs, |i| &i.assocs).iter())
+                    .map(c::Name::from)
+                    .collect(),
                 // a supertrait's associated type is what the supertrait says
                 maybe_linear_assocs: tr
                     .assoc_decls
                     .iter()
                     .filter(|a| a.maybe_linear)
-                    .map(|a| a.name.clone())
+                    .map(|a| (&a.name).into())
                     .chain(
                         iface
                             .iter()
                             .flat_map(|i| &i.assocs)
                             .filter(|n| super_assoc(n).is_some())
-                            .cloned(),
+                            .map(c::Name::from),
                     )
                     .collect(),
                 lent_assocs: iface
                     .map_or(&tr.assocs, |i| &i.assocs)
                     .iter()
                     .filter(|n| t::lent_assoc(super_assoc(n).map_or(n, |(_, n)| n)))
-                    .cloned()
+                    .map(c::Name::from)
+                    .collect(),
+                maybe_local: tr.maybe_local,
+                maybe_local_assocs: (tr.assoc_decls.iter())
+                    .filter(|a| a.maybe_local)
+                    .map(|a| (&a.name).into())
+                    .chain(
+                        iface
+                            .iter()
+                            .flat_map(|i| &i.assocs)
+                            .filter(|n| super_assoc(n).is_some())
+                            .map(c::Name::from),
+                    )
+                    .collect(),
+                maybe_linear_params: (tr.type_params.iter())
+                    .filter(|p| p.maybe_linear)
+                    .map(|p| (&p.name).into())
+                    .collect(),
+                maybe_local_params: (tr.type_params.iter())
+                    .filter(|p| p.maybe_local)
+                    .map(|p| (&p.name).into())
                     .collect(),
                 copy_assocs: tr
                     .assoc_decls
                     .iter()
                     .filter(|a| a.copy)
-                    .map(|a| a.name.clone())
+                    .map(|a| (&a.name).into())
                     .collect(),
                 // an associated type's own logical parameters (`gen.assoc`)
                 assoc_params: tr
@@ -3822,7 +3886,7 @@ fn elaborate_with_reads(
                             .iter()
                             .map(|(x, ty)| Ok((x.clone(), tys.ty(st, d.node, *ty)?)))
                             .collect::<R<Vec<_>>>()?;
-                        Ok((a.name.clone(), params))
+                        Ok(((&a.name).into(), params))
                     })
                     .collect::<R<_>>()?,
                 members: vec![],
@@ -3931,7 +3995,7 @@ fn elaborate_with_reads(
                 && let Some(iface) = env.interfaces.get(path)
                 && args[..iface.params.len()].iter().any(|a| env.large(a))
             {
-                r#trait = format!("$semantic.{}", r#trait);
+                r#trait = format!("$semantic.{}", r#trait).into();
                 fn redirect(t: &mut c::TmTree, owner: &str) {
                     match t {
                         c::TmTree::App { f, a } => {
@@ -3954,7 +4018,7 @@ fn elaborate_with_reads(
             let mut assoc_tys = i
                 .assoc_tys
                 .iter()
-                .map(|(n, t)| Ok((n.clone(), tys.ty(st, d.node, *t)?)))
+                .map(|(n, t)| Ok((c::Name::new(n), tys.ty(st, d.node, *t)?)))
                 .collect::<R<Vec<_>>>()?;
             // an associated type with its own logical parameters: its value
             // over them, by the names its definition binds (`gen.assoc`)
@@ -3982,7 +4046,7 @@ fn elaborate_with_reads(
             for (n, refs) in &i.assoc_impls {
                 let ty = assoc_tys.iter().find(|(a, _)| a == n).map(|(_, ty)| ty);
                 let at = ty.map_or(&[][..], std::slice::from_ref);
-                assoc_evidence.push((n.clone(), bounds_met(&tys, st, refs, at)?));
+                assoc_evidence.push((c::Name::new(n), bounds_met(&tys, st, refs, at)?));
             }
             for a in &i.assoc_values {
                 let locals = assoc_locals(i, a);
@@ -3992,10 +4056,11 @@ fn elaborate_with_reads(
                 };
                 let ty = over.ty(st, d.node, a.value)?;
                 let at = std::slice::from_ref(&ty);
-                assoc_evidence.push((a.name.clone(), bounds_met(&over, st, &a.met, at)?));
-                assoc_tys.push((a.name.clone(), ty));
+                let name = c::Name::new(&a.name);
+                assoc_evidence.push((name, bounds_met(&over, st, &a.met, at)?));
+                assoc_tys.push((name, ty));
                 assoc_binders.push((
-                    a.name.clone(),
+                    c::Name::new(&a.name),
                     a.indices
                         .iter()
                         .map(|l| locals[l.0 as usize].name.clone())
@@ -4011,7 +4076,7 @@ fn elaborate_with_reads(
                             Some(u) => tys.ty(st, d.node, u)?,
                             None => logical_ty(st, &m, c::Form::Plain),
                         };
-                        assoc_tys.push((n.clone(), ty));
+                        assoc_tys.push((c::Name::new(n), ty));
                     }
                 }
             }
@@ -4035,7 +4100,7 @@ fn elaborate_with_reads(
                 let at = std::slice::from_ref(&carrier);
                 supers.push(tys.evidence(st, d.node, r, at, &[])?);
             }
-            assoc_evidence.retain(|(_, evs): &(String, Vec<c::Ev>)| !evs.is_empty());
+            assoc_evidence.retain(|(_, evs)| !evs.is_empty());
             // the evidence that fixes the projections among the hidden type
             // parameters of a member it gives in place of a default
             let mut member_evidence = vec![];
@@ -4067,7 +4132,7 @@ fn elaborate_with_reads(
                     .collect::<R<_>>()?,
                 trait_indices: tys.index_ids(st, d.node, &tr.indices)?,
                 ty: carrier,
-                r#trait,
+                r#trait: r#trait.to_string(),
                 witness: c::tree::id(st, &witness),
                 args: tr
                     .args
@@ -4079,11 +4144,11 @@ fn elaborate_with_reads(
                 members: i
                     .members
                     .iter()
-                    .map(|(m, f)| (m.clone(), tys.path(*f)))
-                    .filter(|(_, f)| !env.logic_decls.contains(f))
+                    .map(|(m, f)| (c::Name::new(m), tys.path(*f)))
+                    .filter(|(_, f)| !env.logic_decls.contains(f.as_str()))
                     .map(|(m, f)| {
-                        if env.restated.contains(&f) {
-                            (m, restate::name(&f))
+                        if env.restated.contains(f.as_str()) {
+                            (m, restate::name(&f).into())
                         } else {
                             (m, f)
                         }
@@ -4162,7 +4227,9 @@ fn hides_a_parameter(
     for a in &tr.args {
         c::kernel::ty_params_of(&tys.ty(st, node, *a)?, &mut shown);
     }
-    Ok(i.type_params.iter().any(|q| !shown.contains(&q.name)))
+    Ok(i.type_params
+        .iter()
+        .any(|q| !shown.iter().any(|x| *x == q.name)))
 }
 
 /// The interface's hidden associated type for the snapshot type of the
@@ -4452,7 +4519,7 @@ fn build_interface(
             fields,
             |(_, md, _)| md.path_of(md.path),
             |(_, md, _)| {
-                let mut uses: BTreeSet<_> = md.paths.iter().map(String::as_str).collect();
+                let mut uses: BTreeSet<_> = md.paths.iter().map(|p| &**p).collect();
                 uses.remove(md.path_of(md.path));
                 uses
             },
@@ -4525,10 +4592,10 @@ fn build_interface(
 fn super_projection(env: &Env, n: &str, recv: c::Ty) -> Option<c::Ty> {
     let (s, name) = super_assoc(n)?;
     Some(c::Ty::Assoc {
-        r#trait: env.core_trait(s),
-        name: name.to_string(),
-        args: vec![recv],
-        indices: vec![],
+        r#trait: env.core_trait(s).into(),
+        name: name.to_string().into(),
+        args: vec![recv].into(),
+        indices: vec![].into(),
         evidence: Default::default(),
     })
 }
@@ -4996,18 +5063,6 @@ impl Named for FnOrigins {
 }
 
 impl FnOrigins {
-    /// The declaration that a function of the program is scheduled as. A pull
-    /// on a method also requests its generated contract adapter. The two
-    /// bodies share scheduling priority, never artifact identity.
-    pub fn scheduled(
-        rows: &LayeredVec<Self>,
-        name: &str,
-    ) -> Option<proverb_types::identity::Identity> {
-        let adapts = |o: &Self| o.contract.as_ref().is_some_and(|c| c.name == name);
-        let mut rows = rows.with_key(name_key(name));
-        rows.find(|o| o.name == name || adapts(o))?.identity
-    }
-
     /// Where the statements of a run-time function's result come from.
     fn of_function(
         identity: Option<proverb_types::identity::Identity>,
@@ -5152,7 +5207,7 @@ pub fn elaborate_program_with_origins(
     env: &Env,
     decls: &[t::TypedDecl],
 ) -> R<(c::Program, Vec<FnOrigins>)> {
-    elaborate_program_over(st, env, decls, c::prelude(), 1.into(), None, None)
+    elaborate_program_over(st, env, decls, c::prelude(), 1, None, None)
         .map(|(p, origins, _)| (p, origins))
 }
 
@@ -5167,7 +5222,7 @@ pub fn elaborate_program_after(
     decls: &[t::TypedDecl],
     library: &c::Program,
 ) -> R<(c::Program, Vec<FnOrigins>)> {
-    after_with_workers(st, env, decls, library, 1.into(), None, None)
+    after_with_workers(st, env, decls, library, 1, None, None)
 }
 
 pub(crate) fn after_with_workers<'b>(
@@ -5175,12 +5230,12 @@ pub(crate) fn after_with_workers<'b>(
     env: &Env,
     decls: &[impl Tree],
     library: impl Into<c::kernel::Base<'b>>,
-    schedule: proverb_work::Schedule<'_>,
+    threads: usize,
     ids: Option<&proverb_types::identity::Identities>,
     cache: Option<Replay<'_>>,
 ) -> R<(c::Program, Vec<FnOrigins>)> {
     let library = library.into();
-    let (p, origins, _) = elaborate_program_over(st, env, decls, library, schedule, ids, cache)?;
+    let (p, origins, _) = elaborate_program_over(st, env, decls, library, threads, ids, cache)?;
     Ok((p.linked_after(library.program), origins))
 }
 
@@ -5219,7 +5274,11 @@ fn semantic_interface(
     if *domain != (T::Sort { u: 1 })
         || (owner && !tr.params.is_empty())
         || !tr.indices.is_empty()
-        || (owner && tr.assocs.first() != env.memory_bound.as_ref().map(|(_, assoc, _)| assoc))
+        || (owner
+            && tr.assocs.first()
+                != (env.memory_bound.as_ref())
+                    .map(|(_, assoc, _)| c::Name::new(assoc))
+                    .as_ref())
     {
         return unsupported(
             d.node,
@@ -5288,7 +5347,7 @@ pub(crate) fn elaborate_program_over<'b>(
     env: &Env,
     decls: &[impl Tree],
     base: impl Into<c::kernel::Base<'b>>,
-    schedule: proverb_work::Schedule<'_>,
+    threads: usize,
     ids: Option<&proverb_types::identity::Identities>,
     cache: Option<Replay<'_>>,
 ) -> R<(c::Program, Vec<FnOrigins>, Option<CheckedLogicEnv>)> {
@@ -5303,6 +5362,7 @@ pub(crate) fn elaborate_program_over<'b>(
             .filter(|d| is_open(d))
             .map(|d| d.path_of(d.path).to_string())
             .collect(),
+        one_thread: env.one_thread.clone(),
         ..Default::default()
     };
     let mut origins = Vec::new();
@@ -5321,7 +5381,7 @@ pub(crate) fn elaborate_program_over<'b>(
     let mut sites: BTreeMap<String, (u32, t::NodeId)> = BTreeMap::new();
     // the logical members that restate their traits' contracts
     let mut restated = vec![];
-    live::deliver(st, env, decls, schedule, ids, cache, |i, elaborated| {
+    live::deliver(st, env, decls, threads, ids, cache, |i, elaborated| {
         let d = decls[i].borrow();
         let identity = ids.and_then(|ids| ids.of(proverb_resolve::FileId(d.file), d.node.0));
         let defines = matches!(elaborated, Elaborated::Definitions(..));
@@ -5342,7 +5402,7 @@ pub(crate) fn elaborate_program_over<'b>(
                 holes: rows.unfilled.signature,
             });
         }
-        rows.bodies.into_iter().for_each(|body| p.bodies.push(body));
+        (rows.bodies.into_iter()).for_each(|body| p.bodies.push_shared(body));
         p.statics.extend(rows.statics);
         p.structs.extend(rows.structs);
         p.enums.extend(rows.enums);
@@ -5402,7 +5462,7 @@ pub(crate) fn elaborate_program_over<'b>(
     p.inductives = inductives_in_order(mem::take(p.inductives.make_mut())).into();
     // what each definition uses, for the search for cycles and for the order
     let ready: Vec<Definition> = p.definitions.iter().cloned().collect();
-    let uses = definition_uses(&ready, &pending, schedule.threads);
+    let uses = definition_uses(&ready, &pending, threads);
     let open = Open {
         ready: &ready,
         pending: &pending,
@@ -5427,14 +5487,7 @@ pub(crate) fn elaborate_program_over<'b>(
             origins: &origins,
         };
         logic = Some(fill_definitions(
-            st,
-            &mut p,
-            open,
-            library,
-            env,
-            &sources,
-            &late,
-            schedule.threads,
+            st, &mut p, open, library, env, &sources, &late, threads,
         )?);
     }
     // Filling admits them in such an order already.
@@ -5455,7 +5508,8 @@ pub(crate) fn elaborate_program_over<'b>(
     // The primitives first, by name, so the program does not depend on
     // which declaration asked for one first.
     let mut fns = vec![(DROP.to_string(), drop_sig())];
-    fns.extend(prims);
+    let prims = prims.into_iter();
+    fns.extend(prims.map(|(name, sig)| (name, Arc::unwrap_or_clone(sig))));
     fns.append(p.fns.make_mut());
     p.fns = fns.into();
     Ok((p, origins, logic))
@@ -5530,10 +5584,7 @@ fn semantic_memory(
                 continue;
             };
             let (s, corp) = (&sig.type_params[at], &sig.type_params[at + 1]);
-            let types = [
-                (s.name.clone(), stake.clone()),
-                (corp.name.clone(), issuer.ty.clone()),
-            ];
+            let types = [(s.name, stake.clone()), (corp.name, issuer.ty.clone())];
             let locals = [
                 (c::kernel::dict_name(&s.name, "Charter"), charter.witness),
                 (c::kernel::dict_name(&corp.name, owner), issuer.witness),
@@ -5541,7 +5592,7 @@ fn semantic_memory(
             // another parameter's bound over the carrier is the trait's
             // instance at it, whose evidence has that instance's name
             let over = |b: &c::Bound| {
-                env.semantic_traits.contains(&b.r#trait)
+                env.semantic_traits.contains(b.r#trait.as_str())
                     && b.args
                         .iter()
                         .any(|a| matches!(a, c::Ty::Param { name } if *name == s.name))
@@ -5562,10 +5613,10 @@ fn semantic_memory(
             let mut params = sig.type_params.clone();
             params[at + 1].bounds.push(c::Bound::new(c::typeid::TYPED));
             let by = |i: &c::Impl| c::Ev::Impl {
-                name: i.name.clone(),
-                types: vec![],
-                indices: vec![],
-                reqs: vec![],
+                name: i.name.clone().into(),
+                types: vec![].into(),
+                indices: vec![].into(),
+                reqs: vec![].into(),
             };
             let mut evs = vec![];
             for (q, (name, ty)) in params[at..at + 2].iter().zip(&types) {
@@ -5578,20 +5629,20 @@ fn semantic_memory(
                         _ => None,
                     });
                 }
-                evs.push((name.clone(), met));
+                evs.push((*name, met));
             }
             let closed = k.subst_sig(st, &types, &params, sig, &locals, &evs);
             let mut closed = k.replace_sig(st, &[], &evidence, &closed);
             for (p, q) in closed.type_params.iter_mut().zip(&sig.type_params) {
                 for (b, _) in p.bounds.iter_mut().zip(&q.bounds).filter(|(_, b)| over(b)) {
-                    b.r#trait = format!("$semantic.{}", b.r#trait);
+                    b.r#trait = format!("$semantic.{}", b.r#trait).into();
                 }
             }
             closed.type_params.drain(at..at + 2);
             fn lift(env: &Env, ty: &mut c::Ty) {
                 match ty {
                     c::Ty::Named { name, .. } if env.memory_record(name) => {
-                        *name = format!("$semantic.{name}")
+                        *name = format!("$semantic.{name}").into()
                     }
                     c::Ty::Tuple { elems, .. } => {
                         for t in elems {
@@ -5604,8 +5655,13 @@ fn semantic_memory(
             for (_, (_, t)) in &mut closed.params {
                 lift(env, t);
             }
-            if let c::FnResult::Owned { ty } = &mut closed.ret {
-                lift(env, ty);
+            match &mut closed.ret {
+                c::FnResult::Owned { ty } => lift(env, ty),
+                c::FnResult::Places { components } => {
+                    for (_, ty) in components {
+                        lift(env, ty)
+                    }
+                }
             }
             // Split's premise and join's logical result compare stakes,
             // so their equality lives at the carrier's own universe.
@@ -5754,6 +5810,7 @@ fn declarations_of(p: &c::Program) -> c::Program {
         open: p.open.clone(),
         scope_trait: p.scope_trait.clone(),
         scope_trait_mut: p.scope_trait_mut.clone(),
+        one_thread: p.one_thread.clone(),
     }
 }
 
@@ -7741,7 +7798,7 @@ impl Types<'_> {
             K::Tuple(es) => c::Datum::Fields { xs: all(st, es)? },
             K::Struct { fields, base: None } => {
                 let declared = match self.ty(st, e.node, e.ty)? {
-                    c::Ty::Named { name, .. } => self.env.structs.get(&name),
+                    c::Ty::Named { name, .. } => self.env.structs.get(&*name),
                     _ => None,
                 };
                 let Some(declared) = declared else {
@@ -7859,8 +7916,9 @@ impl Types<'_> {
 
     /// A declaration's name in Core: its path, or the name of Core's own
     /// declaration a std language item binds it to.
-    fn path(&self, p: t::PathId) -> String {
-        self.core_name(self.d.path_of(p))
+    fn path(&self, p: t::PathId) -> c::Name {
+        let path = self.d.name_of(p);
+        self.env.bound.get(&*path).map_or(path, c::Name::from)
     }
 
     /// [`Self::path`] of a declaration by its path.
@@ -8149,13 +8207,13 @@ impl Types<'_> {
             .collect()
     }
 
-    fn runtime_name(&self, node: t::NodeId, path: t::PathId, args: &[t::TyId]) -> R<String> {
+    fn runtime_name(&self, node: t::NodeId, path: t::PathId, args: &[t::TyId]) -> R<c::Name> {
         let name = self.path(path);
         if self.env.memory_record(&name)
             && let Some(s) = args.first()
             && self.env.large(&self.logical_type(node, *s)?)
         {
-            Ok(format!("$semantic.{name}"))
+            Ok(format!("$semantic.{name}").into())
         } else {
             Ok(name)
         }
@@ -8274,12 +8332,14 @@ impl Types<'_> {
                 let args = self.tys_in(st, node, args, s)?;
                 c::Ty::Named {
                     name,
-                    indices: self.index_ids(st, node, indices)?,
+                    indices: self.index_ids(st, node, indices)?.into(),
                     evidence: self.instance_evidence(st, node, id, &args)?,
-                    args,
+                    args: args.into(),
                 }
             }
-            t::Ty::Param(x) => c::Ty::Param { name: x.clone() },
+            t::Ty::Param(x) => c::Ty::Param {
+                name: x.clone().into(),
+            },
             // `ModelOf<X>` in a run-time position (a logical field): the
             // model type of `X`, a type parameter's being its variable
             // `a::model` (`types.logical.model`)
@@ -8312,10 +8372,10 @@ impl Types<'_> {
                 };
                 c::Ty::Assoc {
                     r#trait: self.path(*r#trait),
-                    name: name.clone(),
-                    args,
-                    indices: self.index_ids(st, node, indices)?,
-                    evidence: c::Evidence(evidence),
+                    name: name.clone().into(),
+                    args: args.into(),
+                    indices: self.index_ids(st, node, indices)?.into(),
+                    evidence: c::Evidence(evidence.into()),
                 }
             }
             // the entries are the last parameters and parts of the result,
@@ -8340,7 +8400,7 @@ impl Types<'_> {
                 let modes = modes.iter().chain(needs.iter().map(|(m, _)| m));
                 c::Ty::FnPtr {
                     modes: modes.map(|m| mode(*m)).collect(),
-                    params,
+                    params: params.into(),
                     ret: Box::new(ret),
                 }
             }
@@ -8499,7 +8559,10 @@ impl Types<'_> {
             s.components(&names[i..=i]);
         }
         s.leave_components(outer);
-        Ok(c::Ty::Tuple { elems, proofs })
+        Ok(c::Ty::Tuple {
+            elems: elems.into(),
+            proofs: proofs.into(),
+        })
     }
 
     fn int(&self, i: t::IntTy) -> (u32, bool) {
@@ -8537,12 +8600,12 @@ impl Types<'_> {
     fn bound(&self, st: &mut Store, node: t::NodeId, b: &t::TraitRef) -> R<c::Bound> {
         Ok(c::Bound {
             r#trait: self.path(b.r#trait),
-            args: self.tys(st, node, &b.args)?,
-            indices: self.index_ids(st, node, &b.indices)?,
+            args: self.tys(st, node, &b.args)?.into(),
+            indices: self.index_ids(st, node, &b.indices)?.into(),
             bindings: b
                 .bindings
                 .iter()
-                .map(|(n, u)| Ok((n.clone(), self.ty(st, node, *u)?)))
+                .map(|(n, u)| Ok((n.into(), self.ty(st, node, *u)?)))
                 .collect::<R<_>>()?,
         })
     }
@@ -8565,14 +8628,15 @@ impl Types<'_> {
         // generic_binders, including Item = A and unconstrained outputs.
         let path = self.d.path_of(b.r#trait);
         if let Some(iface) = self.env.interfaces.get(path) {
+            let mut bindings = out.bindings.to_vec();
             for n in &iface.assocs {
-                if out.bindings.iter().any(|(m, _)| m == n) {
+                if bindings.iter().any(|(m, _)| m == n) {
                     continue;
                 }
                 // a supertrait's associated type is that of the receiver
                 let me = c::Ty::Param { name: recv.into() };
                 if let Some(ty) = super_projection(self.env, n, me) {
-                    out.bindings.push((n.clone(), ty));
+                    bindings.push((n.into(), ty));
                     continue;
                 }
                 let snapshot = if n == RECEIVER_SNAPSHOT {
@@ -8591,8 +8655,9 @@ impl Types<'_> {
                 let ty = c::LogicalTy::Ty {
                     r#type: c::tree::id(st, &snapshot),
                 };
-                out.bindings.push((n.clone(), c::Ty::logical(ty)));
+                bindings.push((n.into(), c::Ty::logical(ty)));
             }
+            out.bindings = bindings.into();
         }
         Ok(out)
     }
@@ -8607,10 +8672,11 @@ impl Types<'_> {
                     .map(|b| self.bound_on(st, node, b, &p.name, false))
                     .collect::<R<Vec<_>>>()?;
                 Ok(c::TyParam {
-                    name: p.name.clone(),
+                    name: p.name.clone().into(),
                     r#const: p.r#const,
                     bounds,
                     maybe_linear: p.maybe_linear,
+                    maybe_local: p.maybe_local,
                     copy: p.copy,
                     phantom: false,
                 })
@@ -8631,7 +8697,7 @@ impl Types<'_> {
         selected: Option<Selected>,
     ) -> R<c::Target> {
         let path = self.path(callee.item);
-        Ok(match self.env.members.get(&path) {
+        Ok(match self.env.members.get(path.as_str()) {
             Some(m) => {
                 if types.len() < m.trait_arity {
                     return unsupported(node, "a trait member call without its trait's types");
@@ -8656,31 +8722,35 @@ impl Types<'_> {
                     let evidence =
                         self.override_evidence(st, node, callee, m.trait_arity, f, &types)?;
                     return Ok(c::Target {
-                        callee: c::Callee::Fn { g: f.clone() },
+                        callee: c::Callee::Fn {
+                            g: f.clone().into(),
+                        },
                         types: at.types.into_iter().chain(own.iter().cloned()).collect(),
                         indices: at.indices.into_iter().chain(own_indices).collect(),
-                        evidence,
+                        evidence: evidence.into(),
                     });
                 }
                 let arity = Some(m.trait_arity);
                 let evidence = self.call_evidence(st, node, callee, arity, &types, &indices)?;
                 c::Target {
                     callee: c::Callee::Member {
-                        r#trait: m.r#trait.clone(),
-                        args: args.to_vec(),
-                        m: m.name.clone(),
-                        indices,
+                        r#trait: m.r#trait.clone().into(),
+                        args: args.to_vec().into(),
+                        m: m.name.clone().into(),
+                        indices: indices.into(),
                     },
-                    types: own.to_vec(),
-                    indices: own_indices,
-                    evidence,
+                    types: own.to_vec().into(),
+                    indices: own_indices.into(),
+                    evidence: evidence.into(),
                 }
             }
             None => c::Target {
-                evidence: self.call_evidence(st, node, callee, None, &types, &[])?,
+                evidence: self
+                    .call_evidence(st, node, callee, None, &types, &[])?
+                    .into(),
                 callee: c::Callee::Fn { g: path },
-                types,
-                indices,
+                types: types.into(),
+                indices: indices.into(),
             },
         })
     }
@@ -8785,6 +8855,10 @@ impl Types<'_> {
             // the target's layout constants (`mach.value`)
             Some(item) if f.body.is_none() && mem_intrinsic(item).is_some() => {
                 mem_intrinsic(item).map(|op| c::Intrinsic::Mem { op })
+            }
+            // an atomic step (`mach.atomic`)
+            Some(item) if f.body.is_none() && atomic_op(item).is_some() => {
+                atomic_op(item).map(|op| c::Intrinsic::Atomic { op })
             }
             Some(item) => match intrinsic_of_lang_item(item, self.d.ty(f.ret)) {
                 Some((i, ty))
@@ -9015,7 +9089,7 @@ fn intrinsic_body(
     f: &t::FnDecl,
     sig: &mut c::FnSig,
     copy: &dyn Fn(&c::Ty) -> bool,
-) -> R<(c::Stmt, BTreeMap<String, c::FnSig>)> {
+) -> R<(c::Stmt, BTreeMap<String, Arc<c::FnSig>>)> {
     let i = sig.intrinsic.take().expect("an intrinsic");
     // a memory operation (`size_of<T>()`, `mach.value`): the primitive is
     // the declaration itself without its `gives`, at its own type
@@ -9072,7 +9146,15 @@ fn intrinsic_body(
             "a primitive operation whose `needs` differ from its own",
         );
     }
-    Ok(prim_call_body(st, sig, g, vec![], vec![], &|_| true, prim))
+    Ok(prim_call_body(
+        st,
+        sig,
+        g,
+        List::new(),
+        List::new(),
+        &|_| true,
+        prim,
+    ))
 }
 
 /// `r := g(params; needs); return r`, each `gives` of `sig` a hole: the
@@ -9085,11 +9167,11 @@ fn prim_call_body(
     st: &mut Store,
     sig: &c::FnSig,
     g: String,
-    types: Vec<c::Ty>,
-    indices: Vec<c::Tm>,
+    types: List<c::Ty>,
+    indices: List<c::Tm>,
     copy: &dyn Fn(&c::Ty) -> bool,
     prim: c::FnSig,
-) -> (c::Stmt, BTreeMap<String, c::FnSig>) {
+) -> (c::Stmt, BTreeMap<String, Arc<c::FnSig>>) {
     let take = |p: c::Place, t: &c::Ty| match copy(t) {
         true => c::Operand::Copy { p },
         false => c::Operand::Move { p },
@@ -9101,10 +9183,12 @@ fn prim_call_body(
     let local = |x: &str| c::Place::Loc { x: x.to_string() };
     let call = c::RVal::Call {
         f: c::Target {
-            callee: c::Callee::Fn { g: g.clone() },
+            callee: c::Callee::Fn {
+                g: g.clone().into(),
+            },
             types,
             indices,
-            evidence: vec![],
+            evidence: List::new(),
         },
         args: sig
             .params
@@ -9141,7 +9225,7 @@ fn prim_call_body(
             }),
         }),
     };
-    (body, BTreeMap::from([(g, prim)]))
+    (body, BTreeMap::from([(g, prim.into())]))
 }
 
 /// The primitive a language item `intrinsic.<op>.<mode>.<type>` names
@@ -9166,10 +9250,43 @@ fn mem_intrinsic(item: &str) -> Option<c::MemOp> {
         "mem.via" | "mem.static_read" => c::MemOp::Via,
         "mem.via_mut" | "mem.static_write" => c::MemOp::ViaMut,
         "mem.load" => c::MemOp::Load,
-        "mem.take" => c::MemOp::Take,
-        "mem.store" => c::MemOp::Store,
+        "mem.take" | "mem.finish" => c::MemOp::Take,
+        "mem.store" | "mem.begin" => c::MemOp::Store,
         "mem.size_of" => c::MemOp::SizeOf,
         "mem.align_of" => c::MemOp::AlignOf,
+        _ => return None,
+    })
+}
+
+/// The atomic step a bodyless function of `foundation::corp::atomic` is, by
+/// its language item (`mach.atomic`).
+fn atomic_op(item: &str) -> Option<c::AtomicOp> {
+    use c::AtomicOp as A;
+    Some(match item.strip_prefix("atomic.")? {
+        "load" => A::Load,
+        "store" => A::Store,
+        "swap" => A::Swap,
+        "compare_exchange" => A::CompareExchange,
+        "fetch_add" => A::Add,
+        "fetch_sub" => A::Sub,
+        "fetch_and" => A::And,
+        "fetch_or" => A::Or,
+        "fetch_xor" => A::Xor,
+        "fetch_min" => A::Min,
+        "fetch_max" => A::Max,
+        "fence" => A::Fence,
+        _ => return None,
+    })
+}
+
+/// The order of atomic steps a struct stands for, by its language item.
+fn atomic_order(item: &str) -> Option<c::Order> {
+    Some(match item.strip_prefix("order.")? {
+        "relaxed" => c::Order::Relaxed,
+        "acquire" => c::Order::Acquire,
+        "release" => c::Order::Release,
+        "acq_rel" => c::Order::AcqRel,
+        "seq_cst" => c::Order::SeqCst,
         _ => return None,
     })
 }
@@ -9665,7 +9782,7 @@ fn rebased(q: &c::Place, p: &c::Place, v: &str, xs: &[(String, c::Ty)]) -> Optio
         {
             let i: usize = f.parse().ok()?;
             Some(c::Place::Loc {
-                x: xs.get(i)?.0.clone(),
+                x: xs.get(i)?.0.to_string(),
             })
         }
         c::Place::Field { p: inner, f } => Some(c::Place::Field {
@@ -10544,7 +10661,7 @@ struct Body<'a> {
     /// path ends the binders of the arms reached on more than one too.
     match_depths: Vec<usize>,
     /// The primitive operations called, by name.
-    prims: BTreeMap<String, c::FnSig>,
+    prims: BTreeMap<String, Arc<c::FnSig>>,
     strings: BTreeMap<String, String>,
     /// The locals of the function's logic (`contract_locals`), then the
     /// proofs its body names.
@@ -11860,7 +11977,11 @@ impl<'a> Body<'a> {
     fn holds_accessor(&self, e: &t::Expr) -> bool {
         use t::ExprKind as K;
         match &e.kind {
-            K::Call { callee, .. } => self.tys.env.accessors.contains(&self.tys.path(callee.item)),
+            K::Call { callee, .. } => self
+                .tys
+                .env
+                .accessors
+                .contains(self.tys.path(callee.item).as_str()),
             K::Field { base, .. } | K::Deref { base, .. } | K::Index { base, .. } => {
                 self.holds_accessor(base)
             }
@@ -11923,7 +12044,7 @@ impl<'a> Body<'a> {
             .tys
             .env
             .tuple_accessors
-            .contains(&self.tys.path(callee.item))
+            .contains(self.tys.path(callee.item).as_str())
         {
             self.tuples.insert(x.clone());
         }
@@ -12268,8 +12389,8 @@ impl<'a> Body<'a> {
         }
         Ok(Some(c::Ty::Named {
             name,
-            args: core_args,
-            indices: found,
+            args: core_args.into(),
+            indices: found.into(),
             evidence,
         }))
     }
@@ -12338,8 +12459,8 @@ impl<'a> Body<'a> {
         self.define_evidence(&mut evidence.0);
         Ok(Some(c::Ty::Named {
             name,
-            args: core_args,
-            indices: found,
+            args: core_args.into(),
+            indices: found.into(),
             evidence,
         }))
     }
@@ -12943,9 +13064,9 @@ impl<'a> Body<'a> {
         let call = c::RVal::Call {
             f: c::Target {
                 callee: c::Callee::Fn { g: DROP.into() },
-                types: vec![ty.clone()],
-                indices: vec![],
-                evidence: vec![],
+                types: [ty.clone()].into(),
+                indices: List::new(),
+                evidence: List::new(),
             },
             args: vec![c::Arg::Val {
                 o: c::Operand::Move { p },
@@ -12970,7 +13091,7 @@ impl<'a> Body<'a> {
         let by = self
             .tys
             .evidence(self.st, node, &drop.by, std::slice::from_ref(ty), &[])?;
-        let member = "drop".to_string();
+        let member = c::Name::new("drop");
         let f = match by {
             c::Ev::Impl {
                 name,
@@ -12979,11 +13100,11 @@ impl<'a> Body<'a> {
                 reqs,
             } => {
                 let members = self.tys.env.impl_members.get(&name);
-                let Some(g) = members.and_then(|ms| ms.get(&member)).cloned() else {
+                let Some(g) = members.and_then(|ms| ms.get(member.as_str())).cloned() else {
                     return bug(node, "an implementation of `Drop` without a `drop`");
                 };
                 c::Target {
-                    callee: c::Callee::Fn { g },
+                    callee: c::Callee::Fn { g: g.into() },
                     types,
                     indices,
                     evidence: reqs,
@@ -12997,13 +13118,13 @@ impl<'a> Body<'a> {
                 c::Target {
                     callee: c::Callee::Member {
                         r#trait,
-                        args: vec![ty.clone()],
+                        args: vec![ty.clone()].into(),
                         m: member,
-                        indices: vec![],
+                        indices: vec![].into(),
                     },
-                    types: vec![],
-                    indices: vec![],
-                    evidence: vec![by],
+                    types: vec![].into(),
+                    indices: vec![].into(),
+                    evidence: vec![by].into(),
                 }
             }
         };
@@ -13275,10 +13396,10 @@ impl<'a> Body<'a> {
                 let Some(d) = declared(&self.tys.env.adts.0, name) else {
                     return unsupported(self.at, "dropping a value of this type");
                 };
-                let sigma: Vec<(String, c::Ty)> = d
+                let sigma: Vec<(c::Name, c::Ty)> = d
                     .type_params
                     .iter()
-                    .map(|q| q.name.clone())
+                    .map(|q| q.name)
                     .zip(args.iter().cloned())
                     .collect();
                 let at: Vec<(String, c::Tm)> = d
@@ -13773,10 +13894,10 @@ impl<'a> Body<'a> {
     fn consume_enum(&mut self, p: c::Place, name: &str, args: &[c::Ty]) -> R<()> {
         let e = declared(&self.tys.env.adts.1, name).cloned();
         let e = e.expect("the enum is declared");
-        let sigma: Vec<(String, c::Ty)> = e
+        let sigma: Vec<(c::Name, c::Ty)> = e
             .type_params
             .iter()
-            .map(|q| q.name.clone())
+            .map(|q| q.name)
             .zip(args.iter().cloned())
             .collect();
         self.consume_variants(p, &e, &sigma)
@@ -13834,10 +13955,10 @@ impl<'a> Body<'a> {
         };
         let e = declared(&self.tys.env.adts.1, name).cloned();
         let e = e.expect("the enum is declared");
-        let sigma: Vec<(String, c::Ty)> = e
+        let sigma: Vec<(c::Name, c::Ty)> = e
             .type_params
             .iter()
-            .map(|q| q.name.clone())
+            .map(|q| q.name)
             .zip(args.iter().cloned())
             .collect();
         let h = self.fresh("h");
@@ -13875,9 +13996,9 @@ impl<'a> Body<'a> {
             arms,
         });
         for (x, t) in &payload {
-            self.owned.insert(x.clone(), t.clone());
-            self.seg.flow.scope.push(x.clone());
-            self.seg.flow.whole.insert(x.clone());
+            self.owned.insert(x.to_string(), t.clone());
+            self.seg.flow.scope.push(x.to_string());
+            self.seg.flow.whole.insert(x.to_string());
         }
         // names inside an enum component of the payload commit it next
         let mut nested: Vec<(usize, Vec<CommitBind>)> = vec![];
@@ -13885,10 +14006,9 @@ impl<'a> Body<'a> {
             let Some(from) = rebased(&q, &p, &v, &payload) else {
                 return unsupported(node, "a guarded binding outside the tested payload");
             };
-            if let Some(i) = payload
-                .iter()
-                .position(|(y, _)| tested_variant(&from, &c::Place::Loc { x: y.clone() }).is_some())
-            {
+            if let Some(i) = payload.iter().position(|(y, _)| {
+                tested_variant(&from, &c::Place::Loc { x: y.to_string() }).is_some()
+            }) {
                 match nested.iter_mut().find(|(j, _)| *j == i) {
                     Some((_, group)) => group.push((x, from, provisional)),
                     None => nested.push((i, vec![(x, from, provisional)])),
@@ -13923,7 +14043,14 @@ impl<'a> Body<'a> {
                     "a guarded binding inside a payload that is not an enum",
                 );
             };
-            self.commit_at(node, c::Place::Loc { x: y }, &name, &args, group, declare)?;
+            self.commit_at(
+                node,
+                c::Place::Loc { x: y.to_string() },
+                &name,
+                &args,
+                group,
+                declare,
+            )?;
         }
         Ok(())
     }
@@ -13936,7 +14063,7 @@ impl<'a> Body<'a> {
         &mut self,
         p: c::Place,
         e: &c::EnumDecl,
-        sigma: &[(String, c::Ty)],
+        sigma: &[(c::Name, c::Ty)],
     ) -> R<()> {
         let j = self.fresh("j");
         let h = self.fresh("h");
@@ -14532,25 +14659,25 @@ impl<'a> Body<'a> {
                 (Some((at, f)), c::Ev::Impl { reqs, .. }) => c::Target {
                     callee: c::Callee::Fn {
                         g: if env.restated.contains(f) {
-                            restate::name(f)
+                            restate::name(f).into()
                         } else {
-                            f.to_string()
+                            f.to_string().into()
                         },
                     },
-                    types: at.types.clone(),
+                    types: at.types.clone().into(),
                     indices: at.indices.iter().copied().chain(indices).collect(),
                     evidence: reqs.clone(),
                 },
                 _ => c::Target {
                     callee: c::Callee::Member {
-                        r#trait: scope_trait.to_string(),
-                        args: vec![scope.clone()],
+                        r#trait: scope_trait.into(),
+                        args: [scope.clone()].into(),
                         m: m.into(),
-                        indices: vec![],
+                        indices: List::new(),
                     },
-                    types: vec![],
-                    indices,
-                    evidence: vec![met.clone()],
+                    types: List::new(),
+                    indices: indices.into(),
+                    evidence: [met.clone()].into(),
                 },
             }
         };
@@ -14562,7 +14689,7 @@ impl<'a> Body<'a> {
         let gives = self.tys.gives_count(&format!("{scope_trait}::enter"));
         // a restated `enter` states the trait's proposition, as the trait
         // does, and any other its own
-        let own = matches!(&enter.callee, c::Callee::Fn { g } if env.gives.contains_key(g));
+        let own = matches!(&enter.callee, c::Callee::Fn { g } if env.gives.contains_key(&**g));
         let facts: Vec<_> = (1..gives.immediate)
             .map(|_| self.fresh("entered"))
             .collect();
@@ -15870,7 +15997,7 @@ impl<'a> Body<'a> {
                     .tys
                     .env
                     .unreachable_fns
-                    .contains(&self.tys.path(callee.item)) =>
+                    .contains(self.tys.path(callee.item).as_str()) =>
             {
                 let [p] = args.as_slice() else {
                     return unsupported(e.node, "an `unreachable` call without one proof");
@@ -16940,7 +17067,7 @@ impl<'a> Body<'a> {
                 let f = self.target(e.node, callee)?;
                 match f.callee {
                     c::Callee::Fn { g } => Ok(c::Operand::FnAddr {
-                        g,
+                        g: g.to_string(),
                         types: f.types,
                         indices: f.indices,
                         evidence: f.evidence,
@@ -17092,7 +17219,7 @@ impl<'a> Body<'a> {
                     let args = d
                         .type_params
                         .iter()
-                        .map(|q| q.name.clone())
+                        .map(|q| q.name)
                         .zip(args.iter().cloned());
                     let names = d.indices.iter().map(|(x, _)| x.clone());
                     let at = names.zip(indices.iter().cloned());
@@ -17298,7 +17425,12 @@ impl<'a> Body<'a> {
                 callee,
                 args,
                 needs,
-            } if self.tys.env.accessors.contains(&self.tys.path(callee.item)) => {
+            } if self
+                .tys
+                .env
+                .accessors
+                .contains(self.tys.path(callee.item).as_str()) =>
+            {
                 self.hold_call(e, callee, args, needs)
             }
             // A logical binding has no runtime storage. Even when the
@@ -17328,7 +17460,7 @@ impl<'a> Body<'a> {
                 Ok(c::Place::Stat { x })
             }
             K::Static(p) => Ok(c::Place::Stat {
-                x: self.tys.path(*p),
+                x: self.tys.path(*p).to_string(),
             }),
             K::Field { base, field } => Ok(c::Place::Field {
                 p: Box::new(self.place(base)?),
@@ -17619,7 +17751,7 @@ impl<'a> Body<'a> {
             .collect();
         let path = self.tys.path(callee.item);
         // a trait's member may be called on such a type (`mach.type.arg`)
-        let receivers = usize::from(self.tys.env.members.contains_key(&path));
+        let receivers = usize::from(self.tys.env.members.contains_key(path.as_str()));
         for u in callee.types.iter().skip(receivers) {
             self.tys.stored(node, *u, &path)?;
         }
@@ -17633,7 +17765,7 @@ impl<'a> Body<'a> {
             matches!(u, c::Ty::Logical { ty, .. }
                 if trees::prop_of(st, ty).is_some_and(|s| env.large(&s)))
         };
-        if env.semantic_access.contains(&path)
+        if env.semantic_access.contains(path.as_str())
             && let Some(at) = types.windows(2).position(|w| {
                 large(self.st, &w[0])
                     && matches!(&w[1], c::Ty::Named { args, indices, .. }
@@ -17646,7 +17778,7 @@ impl<'a> Body<'a> {
             // whose bounds it holds (`semantic_memory`)
             let mut evidence =
                 (self.tys).call_evidence(self.st, node, callee, None, &types, &[])?;
-            let bounds = self.tys.env.bound_traits.get(&path);
+            let bounds = self.tys.env.bound_traits.get(path.as_str());
             let seen = |ps: std::ops::Range<usize>| {
                 let ps = bounds.and_then(|bs| bs.get(ps)).unwrap_or_default();
                 ps.iter().flatten().filter(|tr| *tr != MODEL).count()
@@ -17655,15 +17787,15 @@ impl<'a> Body<'a> {
             self.define_evidence(&mut evidence);
             let kept = [&types[..at], &types[at + 2..]].concat();
             return Ok(c::Target {
-                callee: c::Callee::Fn { g },
-                types: kept,
-                indices,
-                evidence,
+                callee: c::Callee::Fn { g: g.into() },
+                types: kept.into(),
+                indices: indices.into(),
+                evidence: evidence.into(),
             });
         }
         // the implementation the call selects, when it is of a trait member
         // and selects one; other calls list what their bounds need
-        let member = self.tys.env.members.contains_key(&path);
+        let member = self.tys.env.members.contains_key(path.as_str());
         let met = callee.impls.first().filter(|_| member);
         self.tys.stored_by(node, met)?;
         let selected = self.selected(node, met, &callee.types, &indices)?;
@@ -17789,7 +17921,7 @@ impl<'a> Body<'a> {
             return Ok(None);
         };
         Ok(Some(Selected {
-            path: self.tys.path(*path),
+            path: self.tys.path(*path).to_string(),
             types: args
                 .iter()
                 .map(|t| self.body_ty(node, *t))
@@ -17938,7 +18070,9 @@ impl<'a> Body<'a> {
             } => Some(tr::int_const(*value, *width, *signed)),
             c::Operand::Param { n } => {
                 let width = self.tys.env.pointer_width;
-                let n = c::Len::Param { name: n.clone() };
+                let n = c::Len::Param {
+                    name: n.clone().into(),
+                };
                 let [number, fits] = logic::const_terms(width, &n);
                 Some(tr::usize_snap(width, number, fits))
             }
@@ -18082,14 +18216,14 @@ impl<'a> Body<'a> {
         } else {
             None
         };
-        self.prims.insert(g.clone(), sig);
+        self.prims.insert(g.clone(), sig.into());
         let args = operands.into_iter().map(|o| c::Arg::Val { o }).collect();
         let call = c::RVal::Call {
             f: c::Target {
-                callee: c::Callee::Fn { g },
-                types: vec![],
-                indices: vec![],
-                evidence: vec![],
+                callee: c::Callee::Fn { g: g.into() },
+                types: List::new(),
+                indices: List::new(),
+                evidence: List::new(),
             },
             args,
             largs: proof.iter().map(|t| c::LArg::Term { t: *t }).collect(),
@@ -19475,7 +19609,7 @@ impl<'a> Body<'a> {
                 if !indices.is_empty() {
                     return unsupported(node, "a dependent result of a member of an indexed trait");
                 }
-                args.clone()
+                args.to_vec()
             }
             c::Callee::Fn { .. } => vec![],
         };
@@ -19483,7 +19617,7 @@ impl<'a> Body<'a> {
         if types.len() != names.len() || f.indices.len() != generic.len() {
             return unsupported(node, "a generic call with a dependent result");
         }
-        let types: Vec<(String, c::Ty)> = names.iter().cloned().zip(types).collect();
+        let types: Vec<(c::Name, c::Ty)> = names.iter().map(c::Name::from).zip(types).collect();
         // An index that reads a local, as `f<{x}>(..)` does, is named before
         // the call like the arguments below: the type of the result's place
         // is read after it (`logic.capture`).
@@ -19648,7 +19782,7 @@ impl<'a> Body<'a> {
                 let c::Ty::Named { name, .. } = &ty else {
                     return unsupported(e.node, "a struct of this type");
                 };
-                let Some(decl) = self.tys.env.structs.get(name) else {
+                let Some(decl) = self.tys.env.structs.get(&**name) else {
                     return unsupported(e.node, "a struct of this type");
                 };
                 // Evaluate in source order. Core takes the resulting
@@ -19696,7 +19830,11 @@ impl<'a> Body<'a> {
             // a call of an accessor read for its value: the place it yields,
             // copied out while held
             K::Call { callee, .. }
-                if self.tys.env.accessors.contains(&self.tys.path(callee.item)) =>
+                if self
+                    .tys
+                    .env
+                    .accessors
+                    .contains(self.tys.path(callee.item).as_str()) =>
             {
                 let o = self.read_held(e, t::UseMode::Copy, e)?;
                 c::RVal::Use { o }
@@ -19995,7 +20133,7 @@ struct ArmRef<'e> {
     /// An owned enum matched by value, with its name and type arguments,
     /// whose bindings were provisional until this guarded match's arm won.
     /// A failed guard still has the original place.
-    commit: Option<(c::Place, String, Vec<c::Ty>)>,
+    commit: Option<(c::Place, c::Name, c::List<c::Ty>)>,
     node: t::NodeId,
     pat: Option<&'e t::Pat>,
     guard: Option<&'e t::Expr>,
@@ -20388,7 +20526,11 @@ impl<'a> Body<'a> {
             }
             // the places an accessor call yields (`values.alias.tuple`)
             K::Call { callee, .. }
-                if self.tys.env.accessors.contains(&self.tys.path(callee.item)) =>
+                if self
+                    .tys
+                    .env
+                    .accessors
+                    .contains(self.tys.path(callee.item).as_str()) =>
             {
                 (self.place(scrutinee)?, false)
             }
@@ -21275,16 +21417,16 @@ impl<'a> Body<'a> {
                         else {
                             return unsupported(col.pat.node, "a literal pattern of this type");
                         };
-                        self.prims.insert(g.clone(), sig);
+                        self.prims.insert(g.clone(), sig.into());
                         let b = self.temp(c::Ty::Bool);
                         self.write(
                             c::Place::Loc { x: b.clone() },
                             c::RVal::Call {
                                 f: c::Target {
-                                    callee: c::Callee::Fn { g },
-                                    types: vec![],
-                                    indices: vec![],
-                                    evidence: vec![],
+                                    callee: c::Callee::Fn { g: g.into() },
+                                    types: List::new(),
+                                    indices: List::new(),
+                                    evidence: List::new(),
                                 },
                                 args: vec![
                                     c::Arg::Val {
@@ -21499,7 +21641,7 @@ impl<'a> Body<'a> {
             return false;
         };
         matches!(&e.kind, t::ExprKind::Call { callee, args, .. }
-            if self.tys.env.unreachable_fns.contains(&self.tys.path(callee.item))
+            if self.tys.env.unreachable_fns.contains(self.tys.path(callee.item).as_str())
                 && matches!(args.as_slice(), [p] if matches!(p.kind, t::ExprKind::Hole)
                     && self.tys.d.strategy(p.node).is_none()))
     }
@@ -21610,10 +21752,10 @@ impl<'a> Body<'a> {
         let Some(e) = declared(&self.tys.env.adts.1, name) else {
             return unsupported(self.at, "matching a value of this type");
         };
-        let sigma: Vec<(String, c::Ty)> = e
+        let sigma: Vec<(c::Name, c::Ty)> = e
             .type_params
             .iter()
-            .map(|q| q.name.clone())
+            .map(|q| q.name)
             .zip(args.iter().cloned())
             .collect();
         Ok(e.variants
@@ -22445,7 +22587,7 @@ impl<'a> Body<'a> {
     fn adt_name(&self, ty: t::TyId) -> Option<String> {
         match self.tys.d.ty(ty) {
             t::Ty::Adt { path, .. } if !self.tys.env.perms.contains(self.tys.d.path_of(*path)) => {
-                Some(self.tys.path(*path))
+                Some(self.tys.path(*path).to_string())
             }
             _ => None,
         }

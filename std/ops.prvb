@@ -40,7 +40,7 @@ pub fn assert(c: bool) needs(&Abort) gives(@c) {
 // `T`, keeping the value modulo `T`'s width read in `T`'s signedness. It
 // never aborts. Each integer type implements it for every integer source
 // (`prim`); `truncated` is the result on the models.
-pub trait Truncate<S> {
+pub trait Truncate<S: ?Send>: ?Send {
     logic fn truncated(x: ModelOf<S>) -> ModelOf<Self>;
 
     fn truncate(x: S) -> (r: Self) gives(@(r === Self::truncated(x)));
@@ -49,9 +49,9 @@ pub trait Truncate<S> {
 // Ways to be sure of a bound (`ops.assurance`, as RFC 0037 revises it).
 // A member that takes an assurance owes `@(A::bound(p))` for its bound
 // `p`: a proof entry, so it is erased.
-pub trait Assurance {
+pub trait Assurance: ?Send {
     // what handling a failure needs
-    type Token: ?Discard + Fungible;
+    type Token: ?Discard + ?Send + Fungible;
 
     // what a call owes for the bound `p`
     logic fn bound(p: Prop) -> Prop;
@@ -113,178 +113,178 @@ impl Assurance for Asserted {
 // `a.add(b) # {bound: h}` takes it (`ops.trait.forms`).
 
 // `a + b`
-pub trait Add<Rhs = Self>
+pub trait Add<Rhs: ?Send = Self>: ?Send
 where
     ModelOf<Self>: Sum<ModelOf<Rhs>>,
     ModelOf<Self::Output>: Widen<<ModelOf<Self> as Sum<ModelOf<Rhs>>>::Output>,
 {
-    type Output;
+    type Output: ?Send;
 
     logic fn add_ok(a: ModelOf<Self>, b: ModelOf<Rhs>) -> Prop;
 
-    fn add<A: Assurance = Proved>(self, rhs: Rhs) -> (r: Self::Output)
+    fn add<A: ?Send + Assurance = Proved>(self, rhs: Rhs) -> (r: Self::Output)
         needs(&A::Token, bound: @(A::bound(Self::add_ok(self, rhs))))
         gives(@(Self::add_ok(self, rhs)), @(widen(r) === self + rhs));
 }
 
 // `a - b`
-pub trait Sub<Rhs = Self>
+pub trait Sub<Rhs: ?Send = Self>: ?Send
 where
     ModelOf<Self>: Difference<ModelOf<Rhs>>,
     ModelOf<Self::Output>: Widen<<ModelOf<Self> as Difference<ModelOf<Rhs>>>::Output>,
 {
-    type Output;
+    type Output: ?Send;
 
     logic fn sub_ok(a: ModelOf<Self>, b: ModelOf<Rhs>) -> Prop;
 
-    fn sub<A: Assurance = Proved>(self, rhs: Rhs) -> (r: Self::Output)
+    fn sub<A: ?Send + Assurance = Proved>(self, rhs: Rhs) -> (r: Self::Output)
         needs(&A::Token, bound: @(A::bound(Self::sub_ok(self, rhs))))
         gives(@(Self::sub_ok(self, rhs)), @(widen(r) === self - rhs));
 }
 
 // `a * b`
-pub trait Mul<Rhs = Self>
+pub trait Mul<Rhs: ?Send = Self>: ?Send
 where
     ModelOf<Self>: Product<ModelOf<Rhs>>,
     ModelOf<Self::Output>: Widen<<ModelOf<Self> as Product<ModelOf<Rhs>>>::Output>,
 {
-    type Output;
+    type Output: ?Send;
 
     logic fn mul_ok(a: ModelOf<Self>, b: ModelOf<Rhs>) -> Prop;
 
-    fn mul<A: Assurance = Proved>(self, rhs: Rhs) -> (r: Self::Output)
+    fn mul<A: ?Send + Assurance = Proved>(self, rhs: Rhs) -> (r: Self::Output)
         needs(&A::Token, bound: @(A::bound(Self::mul_ok(self, rhs))))
         gives(@(Self::mul_ok(self, rhs)), @(widen(r) === self * rhs));
 }
 
 // `a / b`
-pub trait Div<Rhs = Self>
+pub trait Div<Rhs: ?Send = Self>: ?Send
 where
     ModelOf<Self>: Quotient<ModelOf<Rhs>>,
     ModelOf<Self::Output>: Widen<<ModelOf<Self> as Quotient<ModelOf<Rhs>>>::Output>,
 {
-    type Output;
+    type Output: ?Send;
 
     logic fn div_ok(a: ModelOf<Self>, b: ModelOf<Rhs>) -> Prop;
 
-    fn div<A: Assurance = Proved>(self, rhs: Rhs) -> (r: Self::Output)
+    fn div<A: ?Send + Assurance = Proved>(self, rhs: Rhs) -> (r: Self::Output)
         needs(&A::Token, bound: @(A::bound(Self::div_ok(self, rhs))))
         gives(@(Self::div_ok(self, rhs)), @(widen(r) === self / rhs));
 }
 
 // `a % b`
-pub trait Rem<Rhs = Self>
+pub trait Rem<Rhs: ?Send = Self>: ?Send
 where
     ModelOf<Self>: Remainder<ModelOf<Rhs>>,
     ModelOf<Self::Output>: Widen<<ModelOf<Self> as Remainder<ModelOf<Rhs>>>::Output>,
 {
-    type Output;
+    type Output: ?Send;
 
     logic fn rem_ok(a: ModelOf<Self>, b: ModelOf<Rhs>) -> Prop;
 
-    fn rem<A: Assurance = Proved>(self, rhs: Rhs) -> (r: Self::Output)
+    fn rem<A: ?Send + Assurance = Proved>(self, rhs: Rhs) -> (r: Self::Output)
         needs(&A::Token, bound: @(A::bound(Self::rem_ok(self, rhs))))
         gives(@(Self::rem_ok(self, rhs)), @(widen(r) === self % rhs));
 }
 
 // `a & b`
-pub trait BitAnd<Rhs = Self>
+pub trait BitAnd<Rhs: ?Send = Self>: ?Send
 where
     ModelOf<Self>: Intersection<ModelOf<Rhs>>,
     ModelOf<Self::Output>: Widen<<ModelOf<Self> as Intersection<ModelOf<Rhs>>>::Output>,
 {
-    type Output;
+    type Output: ?Send;
 
     logic fn bitand_ok(a: ModelOf<Self>, b: ModelOf<Rhs>) -> Prop;
 
-    fn bitand<A: Assurance = Proved>(self, rhs: Rhs) -> (r: Self::Output)
+    fn bitand<A: ?Send + Assurance = Proved>(self, rhs: Rhs) -> (r: Self::Output)
         needs(&A::Token, bound: @(A::bound(Self::bitand_ok(self, rhs))))
         gives(@(Self::bitand_ok(self, rhs)), @(widen(r) === self & rhs));
 }
 
 // `a | b`
-pub trait BitOr<Rhs = Self>
+pub trait BitOr<Rhs: ?Send = Self>: ?Send
 where
     ModelOf<Self>: Union<ModelOf<Rhs>>,
     ModelOf<Self::Output>: Widen<<ModelOf<Self> as Union<ModelOf<Rhs>>>::Output>,
 {
-    type Output;
+    type Output: ?Send;
 
     logic fn bitor_ok(a: ModelOf<Self>, b: ModelOf<Rhs>) -> Prop;
 
-    fn bitor<A: Assurance = Proved>(self, rhs: Rhs) -> (r: Self::Output)
+    fn bitor<A: ?Send + Assurance = Proved>(self, rhs: Rhs) -> (r: Self::Output)
         needs(&A::Token, bound: @(A::bound(Self::bitor_ok(self, rhs))))
         gives(@(Self::bitor_ok(self, rhs)), @(widen(r) === self | rhs));
 }
 
 // `a ^ b`
-pub trait BitXor<Rhs = Self>
+pub trait BitXor<Rhs: ?Send = Self>: ?Send
 where
     ModelOf<Self>: SymmetricDifference<ModelOf<Rhs>>,
     ModelOf<Self::Output>: Widen<<ModelOf<Self> as SymmetricDifference<ModelOf<Rhs>>>::Output>,
 {
-    type Output;
+    type Output: ?Send;
 
     logic fn bitxor_ok(a: ModelOf<Self>, b: ModelOf<Rhs>) -> Prop;
 
-    fn bitxor<A: Assurance = Proved>(self, rhs: Rhs) -> (r: Self::Output)
+    fn bitxor<A: ?Send + Assurance = Proved>(self, rhs: Rhs) -> (r: Self::Output)
         needs(&A::Token, bound: @(A::bound(Self::bitxor_ok(self, rhs))))
         gives(@(Self::bitxor_ok(self, rhs)), @(widen(r) === self ^ rhs));
 }
 
 // `a << b`
-pub trait Shl<Rhs = Self>
+pub trait Shl<Rhs: ?Send = Self>: ?Send
 where
     ModelOf<Self>: ShiftLeft<ModelOf<Rhs>>,
     ModelOf<Self::Output>: Widen<<ModelOf<Self> as ShiftLeft<ModelOf<Rhs>>>::Output>,
 {
-    type Output;
+    type Output: ?Send;
 
     logic fn shl_ok(a: ModelOf<Self>, b: ModelOf<Rhs>) -> Prop;
 
-    fn shl<A: Assurance = Proved>(self, rhs: Rhs) -> (r: Self::Output)
+    fn shl<A: ?Send + Assurance = Proved>(self, rhs: Rhs) -> (r: Self::Output)
         needs(&A::Token, bound: @(A::bound(Self::shl_ok(self, rhs))))
         gives(@(Self::shl_ok(self, rhs)), @(widen(r) === self << rhs));
 }
 
 // `a >> b`
-pub trait Shr<Rhs = Self>
+pub trait Shr<Rhs: ?Send = Self>: ?Send
 where
     ModelOf<Self>: ShiftRight<ModelOf<Rhs>>,
     ModelOf<Self::Output>: Widen<<ModelOf<Self> as ShiftRight<ModelOf<Rhs>>>::Output>,
 {
-    type Output;
+    type Output: ?Send;
 
     logic fn shr_ok(a: ModelOf<Self>, b: ModelOf<Rhs>) -> Prop;
 
-    fn shr<A: Assurance = Proved>(self, rhs: Rhs) -> (r: Self::Output)
+    fn shr<A: ?Send + Assurance = Proved>(self, rhs: Rhs) -> (r: Self::Output)
         needs(&A::Token, bound: @(A::bound(Self::shr_ok(self, rhs))))
         gives(@(Self::shr_ok(self, rhs)), @(widen(r) === self >> rhs));
 }
 
 // `-a`
-pub trait Neg
+pub trait Neg: ?Send
 where ModelOf<Self>: Negation, ModelOf<Self::Output>: Widen<<ModelOf<Self> as Negation>::Output>,
 {
-    type Output;
+    type Output: ?Send;
 
     logic fn neg_ok(a: ModelOf<Self>) -> Prop;
 
-    fn neg<A: Assurance = Proved>(self) -> (r: Self::Output)
+    fn neg<A: ?Send + Assurance = Proved>(self) -> (r: Self::Output)
         needs(&A::Token, bound: @(A::bound(Self::neg_ok(self))))
         gives(@(Self::neg_ok(self)), @(widen(r) === -self));
 }
 
 // `!a`. The model of an unsigned integer is a `Nat`, which has no
 // complement, so `Not` states its result with a member of its own.
-pub trait Not {
-    type Output;
+pub trait Not: ?Send {
+    type Output: ?Send;
 
     logic fn not_ok(a: ModelOf<Self>) -> Prop;
 
     logic fn not_value(a: ModelOf<Self>) -> ModelOf<Self::Output>;
 
-    fn not<A: Assurance = Proved>(self) -> (r: Self::Output)
+    fn not<A: ?Send + Assurance = Proved>(self) -> (r: Self::Output)
         needs(&A::Token, bound: @(A::bound(Self::not_ok(self))))
         gives(@(Self::not_ok(self)), @(r === Self::not_value(self)));
 }
@@ -294,131 +294,131 @@ pub trait Not {
 // with the logic operator. It does not require the operator's trait.
 
 // `x += e`
-pub trait AddAssign<Rhs = Self>
+pub trait AddAssign<Rhs: ?Send = Self>: ?Send
 where
     ModelOf<Self>: Sum<ModelOf<Rhs>>,
     ModelOf<Self>: Widen<<ModelOf<Self> as Sum<ModelOf<Rhs>>>::Output>,
 {
     logic fn add_assign_ok(a: ModelOf<Self>, b: ModelOf<Rhs>) -> Prop;
 
-    fn add_assign<A: Assurance = Proved>(&mut self, rhs: Rhs)
+    fn add_assign<A: ?Send + Assurance = Proved>(&mut self, rhs: Rhs)
         needs(&A::Token, bound: @(A::bound(Self::add_assign_ok(self, rhs))))
         gives(@(Self::add_assign_ok(self, rhs)), @(widen(final!(self)) === self + rhs));
 }
 
 // `x -= e`
-pub trait SubAssign<Rhs = Self>
+pub trait SubAssign<Rhs: ?Send = Self>: ?Send
 where
     ModelOf<Self>: Difference<ModelOf<Rhs>>,
     ModelOf<Self>: Widen<<ModelOf<Self> as Difference<ModelOf<Rhs>>>::Output>,
 {
     logic fn sub_assign_ok(a: ModelOf<Self>, b: ModelOf<Rhs>) -> Prop;
 
-    fn sub_assign<A: Assurance = Proved>(&mut self, rhs: Rhs)
+    fn sub_assign<A: ?Send + Assurance = Proved>(&mut self, rhs: Rhs)
         needs(&A::Token, bound: @(A::bound(Self::sub_assign_ok(self, rhs))))
         gives(@(Self::sub_assign_ok(self, rhs)), @(widen(final!(self)) === self - rhs));
 }
 
 // `x *= e`
-pub trait MulAssign<Rhs = Self>
+pub trait MulAssign<Rhs: ?Send = Self>: ?Send
 where
     ModelOf<Self>: Product<ModelOf<Rhs>>,
     ModelOf<Self>: Widen<<ModelOf<Self> as Product<ModelOf<Rhs>>>::Output>,
 {
     logic fn mul_assign_ok(a: ModelOf<Self>, b: ModelOf<Rhs>) -> Prop;
 
-    fn mul_assign<A: Assurance = Proved>(&mut self, rhs: Rhs)
+    fn mul_assign<A: ?Send + Assurance = Proved>(&mut self, rhs: Rhs)
         needs(&A::Token, bound: @(A::bound(Self::mul_assign_ok(self, rhs))))
         gives(@(Self::mul_assign_ok(self, rhs)), @(widen(final!(self)) === self * rhs));
 }
 
 // `x /= e`
-pub trait DivAssign<Rhs = Self>
+pub trait DivAssign<Rhs: ?Send = Self>: ?Send
 where
     ModelOf<Self>: Quotient<ModelOf<Rhs>>,
     ModelOf<Self>: Widen<<ModelOf<Self> as Quotient<ModelOf<Rhs>>>::Output>,
 {
     logic fn div_assign_ok(a: ModelOf<Self>, b: ModelOf<Rhs>) -> Prop;
 
-    fn div_assign<A: Assurance = Proved>(&mut self, rhs: Rhs)
+    fn div_assign<A: ?Send + Assurance = Proved>(&mut self, rhs: Rhs)
         needs(&A::Token, bound: @(A::bound(Self::div_assign_ok(self, rhs))))
         gives(@(Self::div_assign_ok(self, rhs)), @(widen(final!(self)) === self / rhs));
 }
 
 // `x %= e`
-pub trait RemAssign<Rhs = Self>
+pub trait RemAssign<Rhs: ?Send = Self>: ?Send
 where
     ModelOf<Self>: Remainder<ModelOf<Rhs>>,
     ModelOf<Self>: Widen<<ModelOf<Self> as Remainder<ModelOf<Rhs>>>::Output>,
 {
     logic fn rem_assign_ok(a: ModelOf<Self>, b: ModelOf<Rhs>) -> Prop;
 
-    fn rem_assign<A: Assurance = Proved>(&mut self, rhs: Rhs)
+    fn rem_assign<A: ?Send + Assurance = Proved>(&mut self, rhs: Rhs)
         needs(&A::Token, bound: @(A::bound(Self::rem_assign_ok(self, rhs))))
         gives(@(Self::rem_assign_ok(self, rhs)), @(widen(final!(self)) === self % rhs));
 }
 
 // `x &= e`
-pub trait BitAndAssign<Rhs = Self>
+pub trait BitAndAssign<Rhs: ?Send = Self>: ?Send
 where
     ModelOf<Self>: Intersection<ModelOf<Rhs>>,
     ModelOf<Self>: Widen<<ModelOf<Self> as Intersection<ModelOf<Rhs>>>::Output>,
 {
     logic fn bitand_assign_ok(a: ModelOf<Self>, b: ModelOf<Rhs>) -> Prop;
 
-    fn bitand_assign<A: Assurance = Proved>(&mut self, rhs: Rhs)
+    fn bitand_assign<A: ?Send + Assurance = Proved>(&mut self, rhs: Rhs)
         needs(&A::Token, bound: @(A::bound(Self::bitand_assign_ok(self, rhs))))
         gives(@(Self::bitand_assign_ok(self, rhs)), @(widen(final!(self)) === self & rhs));
 }
 
 // `x |= e`
-pub trait BitOrAssign<Rhs = Self>
+pub trait BitOrAssign<Rhs: ?Send = Self>: ?Send
 where
     ModelOf<Self>: Union<ModelOf<Rhs>>,
     ModelOf<Self>: Widen<<ModelOf<Self> as Union<ModelOf<Rhs>>>::Output>,
 {
     logic fn bitor_assign_ok(a: ModelOf<Self>, b: ModelOf<Rhs>) -> Prop;
 
-    fn bitor_assign<A: Assurance = Proved>(&mut self, rhs: Rhs)
+    fn bitor_assign<A: ?Send + Assurance = Proved>(&mut self, rhs: Rhs)
         needs(&A::Token, bound: @(A::bound(Self::bitor_assign_ok(self, rhs))))
         gives(@(Self::bitor_assign_ok(self, rhs)), @(widen(final!(self)) === self | rhs));
 }
 
 // `x ^= e`
-pub trait BitXorAssign<Rhs = Self>
+pub trait BitXorAssign<Rhs: ?Send = Self>: ?Send
 where
     ModelOf<Self>: SymmetricDifference<ModelOf<Rhs>>,
     ModelOf<Self>: Widen<<ModelOf<Self> as SymmetricDifference<ModelOf<Rhs>>>::Output>,
 {
     logic fn bitxor_assign_ok(a: ModelOf<Self>, b: ModelOf<Rhs>) -> Prop;
 
-    fn bitxor_assign<A: Assurance = Proved>(&mut self, rhs: Rhs)
+    fn bitxor_assign<A: ?Send + Assurance = Proved>(&mut self, rhs: Rhs)
         needs(&A::Token, bound: @(A::bound(Self::bitxor_assign_ok(self, rhs))))
         gives(@(Self::bitxor_assign_ok(self, rhs)), @(widen(final!(self)) === self ^ rhs));
 }
 
 // `x <<= e`
-pub trait ShlAssign<Rhs = Self>
+pub trait ShlAssign<Rhs: ?Send = Self>: ?Send
 where
     ModelOf<Self>: ShiftLeft<ModelOf<Rhs>>,
     ModelOf<Self>: Widen<<ModelOf<Self> as ShiftLeft<ModelOf<Rhs>>>::Output>,
 {
     logic fn shl_assign_ok(a: ModelOf<Self>, b: ModelOf<Rhs>) -> Prop;
 
-    fn shl_assign<A: Assurance = Proved>(&mut self, rhs: Rhs)
+    fn shl_assign<A: ?Send + Assurance = Proved>(&mut self, rhs: Rhs)
         needs(&A::Token, bound: @(A::bound(Self::shl_assign_ok(self, rhs))))
         gives(@(Self::shl_assign_ok(self, rhs)), @(widen(final!(self)) === self << rhs));
 }
 
 // `x >>= e`
-pub trait ShrAssign<Rhs = Self>
+pub trait ShrAssign<Rhs: ?Send = Self>: ?Send
 where
     ModelOf<Self>: ShiftRight<ModelOf<Rhs>>,
     ModelOf<Self>: Widen<<ModelOf<Self> as ShiftRight<ModelOf<Rhs>>>::Output>,
 {
     logic fn shr_assign_ok(a: ModelOf<Self>, b: ModelOf<Rhs>) -> Prop;
 
-    fn shr_assign<A: Assurance = Proved>(&mut self, rhs: Rhs)
+    fn shr_assign<A: ?Send + Assurance = Proved>(&mut self, rhs: Rhs)
         needs(&A::Token, bound: @(A::bound(Self::shr_assign_ok(self, rhs))))
         gives(@(Self::shr_assign_ok(self, rhs)), @(widen(final!(self)) === self >> rhs));
 }
@@ -428,10 +428,10 @@ where
 // is the place `*v.index<Proved>(i)`, or `*v.index_mut<Proved>(i)` where a
 // mutable place is needed. `Needs` is the permission an implementation
 // reads through. A reference stands for its referent's model.
-pub trait Index<I> {
-    type Output: ?Discard;
+pub trait Index<I: ?Send>: ?Send {
+    type Output: ?Discard + ?Send;
 
-    type Needs: ?Discard + Fungible;
+    type Needs: ?Discard + ?Send + Fungible;
 
     open logic fn in_bounds(v: ModelOf<Self>, i: ModelOf<I>) -> Prop;
 
@@ -441,15 +441,17 @@ pub trait Index<I> {
         valid: @(Self::in_bounds(v, i)),
     ) -> ModelOf<Self::Output>;
 
-    fn index<A: Assurance = Proved>(&self, i: I) -> (r: &Self::Output)
+    fn index<A: ?Send + Assurance = Proved>(&self, i: I) -> (r: &Self::Output)
         needs(&Self::Needs, &A::Token, bound: @(A::bound(Self::in_bounds(self, i))))
         gives(valid: @(Self::in_bounds(self, i)), @(r === Self::index_value(self, i, valid)));
 }
 
 // Element indexing. The loan restores every other valid observation,
 // even when the caller chooses which one to use only after release.
-pub trait IndexMut<I>: Index<I> {
-    fn index_mut<A: Assurance = Proved>(&mut self, i: I) -> (r: &mut <Self as Index<I>>::Output)
+pub trait IndexMut<I: ?Send>: ?Send + Index<I> {
+    fn index_mut<A: ?Send + Assurance = Proved>(&mut self, i: I) -> (
+        r: &mut <Self as Index<I>>::Output,
+    )
         needs(&<Self as Index<I>>::Needs, &A::Token, bound: @(A::bound(Self::in_bounds(self, i))))
         gives(
             valid: @(Self::in_bounds(self, i)),
@@ -477,7 +479,7 @@ pub trait IndexMut<I>: Index<I> {
 // Which way a `?` goes: on with the value, or out with the rest
 // (`ops.try.trait`).
 #[derive(Drop)]
-pub enum Branch<T: ?Discard, R: ?Discard> {
+pub enum Branch<T: ?Discard + ?Send, R: ?Discard + ?Send> {
     Continue(T),
     Break(R),
 }
@@ -486,10 +488,10 @@ pub enum Branch<T: ?Discard, R: ?Discard> {
 // (`ops.try.trait`). Each type states its own laws, which its three members
 // are checked against (`ops.try.laws`).
 #[attr(Lang { item: "try" })]
-pub trait Try {
-    type Output: ?Discard;
+pub trait Try: ?Send {
+    type Output: ?Discard + ?Send;
 
-    type Residual: ?Discard;
+    type Residual: ?Discard + ?Send;
 
     // What is known of a value `s` that `?` took apart as `b`: where `?`
     // continues with `x`, that is `took(s, Branch::Continue(x))`.
@@ -506,12 +508,12 @@ pub trait Try {
 }
 
 // A type that leads to a value (`ops.deref.trait`), which `x.*` follows.
-pub trait Deref {
+pub trait Deref: ?Send {
     // The type of the value.
-    type Target: ?Discard;
+    type Target: ?Discard + ?Send;
 
     // The permission that reading it takes, `()` if none.
-    type Needs: ?Discard + Fungible;
+    type Needs: ?Discard + ?Send + Fungible;
 
     // What is known of the value `v` when the handle is `p`.
     logic fn shows(p: Snap<Self>, v: Snap<Self::Target>) -> Prop;
@@ -522,7 +524,7 @@ pub trait Deref {
 }
 
 // One whose value may be written too.
-pub trait DerefMut: Deref {
+pub trait DerefMut: ?Send + Deref {
     fn deref_mut(&mut self) -> (r: &mut <Self as Deref>::Target)
         needs(&<Self as Deref>::Needs)
         gives(
@@ -534,144 +536,144 @@ pub trait DerefMut: Deref {
 // Shared calling conventions for closure-typed parameters. A closure is
 // called with the places that it borrows: `Shared` holds those it borrows by
 // `&`, and `Excl` those by `&mut`.
-pub trait Invoke<R> {
-    type Shared: ?Discard;
+pub trait Invoke<R: ?Send>: ?Send {
+    type Shared: ?Discard + ?Send;
 
-    type Excl: ?Discard;
+    type Excl: ?Discard + ?Send;
 
     fn invoke(&mut self, shared: &Self::Shared, excl: &mut Self::Excl) -> R;
 }
 
-pub trait InvokeV<A, R> {
-    type Shared: ?Discard;
+pub trait InvokeV<A: ?Send, R: ?Send>: ?Send {
+    type Shared: ?Discard + ?Send;
 
-    type Excl: ?Discard;
+    type Excl: ?Discard + ?Send;
 
     fn invoke(&mut self, shared: &Self::Shared, excl: &mut Self::Excl, x: A) -> R;
 }
 
-pub trait InvokeS<A, R> {
-    type Shared: ?Discard;
+pub trait InvokeS<A: ?Send, R: ?Send>: ?Send {
+    type Shared: ?Discard + ?Send;
 
-    type Excl: ?Discard;
+    type Excl: ?Discard + ?Send;
 
     fn invoke(&mut self, shared: &Self::Shared, excl: &mut Self::Excl, x: &A) -> R;
 }
 
-pub trait InvokeM<A, R> {
-    type Shared: ?Discard;
+pub trait InvokeM<A: ?Send, R: ?Send>: ?Send {
+    type Shared: ?Discard + ?Send;
 
-    type Excl: ?Discard;
+    type Excl: ?Discard + ?Send;
 
     fn invoke(&mut self, shared: &Self::Shared, excl: &mut Self::Excl, x: &mut A) -> R;
 }
 
-pub trait InvokeVV<A, B, R> {
-    type Shared: ?Discard;
+pub trait InvokeVV<A: ?Send, B: ?Send, R: ?Send>: ?Send {
+    type Shared: ?Discard + ?Send;
 
-    type Excl: ?Discard;
+    type Excl: ?Discard + ?Send;
 
     fn invoke(&mut self, shared: &Self::Shared, excl: &mut Self::Excl, x: A, y: B) -> R;
 }
 
-pub trait InvokeSS<A, B, R> {
-    type Shared: ?Discard;
+pub trait InvokeSS<A: ?Send, B: ?Send, R: ?Send>: ?Send {
+    type Shared: ?Discard + ?Send;
 
-    type Excl: ?Discard;
+    type Excl: ?Discard + ?Send;
 
     fn invoke(&mut self, shared: &Self::Shared, excl: &mut Self::Excl, x: &A, y: &B) -> R;
 }
 
-pub trait InvokeVS<A, B, R> {
-    type Shared: ?Discard;
+pub trait InvokeVS<A: ?Send, B: ?Send, R: ?Send>: ?Send {
+    type Shared: ?Discard + ?Send;
 
-    type Excl: ?Discard;
+    type Excl: ?Discard + ?Send;
 
     fn invoke(&mut self, shared: &Self::Shared, excl: &mut Self::Excl, x: A, y: &B) -> R;
 }
 
-pub trait InvokeSV<A, B, R> {
-    type Shared: ?Discard;
+pub trait InvokeSV<A: ?Send, B: ?Send, R: ?Send>: ?Send {
+    type Shared: ?Discard + ?Send;
 
-    type Excl: ?Discard;
+    type Excl: ?Discard + ?Send;
 
     fn invoke(&mut self, shared: &Self::Shared, excl: &mut Self::Excl, x: &A, y: B) -> R;
 }
 
-pub trait InvokeMV<A, B, R> {
-    type Shared: ?Discard;
+pub trait InvokeMV<A: ?Send, B: ?Send, R: ?Send>: ?Send {
+    type Shared: ?Discard + ?Send;
 
-    type Excl: ?Discard;
+    type Excl: ?Discard + ?Send;
 
     fn invoke(&mut self, shared: &Self::Shared, excl: &mut Self::Excl, x: &mut A, y: B) -> R;
 }
 
-pub trait InvokeVM<A, B, R> {
-    type Shared: ?Discard;
+pub trait InvokeVM<A: ?Send, B: ?Send, R: ?Send>: ?Send {
+    type Shared: ?Discard + ?Send;
 
-    type Excl: ?Discard;
+    type Excl: ?Discard + ?Send;
 
     fn invoke(&mut self, shared: &Self::Shared, excl: &mut Self::Excl, x: A, y: &mut B) -> R;
 }
 
-pub trait InvokeSM<A, B, R> {
-    type Shared: ?Discard;
+pub trait InvokeSM<A: ?Send, B: ?Send, R: ?Send>: ?Send {
+    type Shared: ?Discard + ?Send;
 
-    type Excl: ?Discard;
+    type Excl: ?Discard + ?Send;
 
     fn invoke(&mut self, shared: &Self::Shared, excl: &mut Self::Excl, x: &A, y: &mut B) -> R;
 }
 
-pub trait InvokeMS<A, B, R> {
-    type Shared: ?Discard;
+pub trait InvokeMS<A: ?Send, B: ?Send, R: ?Send>: ?Send {
+    type Shared: ?Discard + ?Send;
 
-    type Excl: ?Discard;
+    type Excl: ?Discard + ?Send;
 
     fn invoke(&mut self, shared: &Self::Shared, excl: &mut Self::Excl, x: &mut A, y: &B) -> R;
 }
 
-pub trait InvokeMM<A, B, R> {
-    type Shared: ?Discard;
+pub trait InvokeMM<A: ?Send, B: ?Send, R: ?Send>: ?Send {
+    type Shared: ?Discard + ?Send;
 
-    type Excl: ?Discard;
+    type Excl: ?Discard + ?Send;
 
     fn invoke(&mut self, shared: &Self::Shared, excl: &mut Self::Excl, x: &mut A, y: &mut B) -> R;
 }
 
-pub trait InvokeVOutput<A> {
-    type Shared: ?Discard;
+pub trait InvokeVOutput<A: ?Send>: ?Send {
+    type Shared: ?Discard + ?Send;
 
-    type Excl: ?Discard;
+    type Excl: ?Discard + ?Send;
 
     type Output;
 
     fn invoke(&mut self, shared: &Self::Shared, excl: &mut Self::Excl, x: A) -> Self::Output;
 }
 
-pub trait InvokeVVOutput<A, B> {
-    type Shared: ?Discard;
+pub trait InvokeVVOutput<A: ?Send, B: ?Send>: ?Send {
+    type Shared: ?Discard + ?Send;
 
-    type Excl: ?Discard;
+    type Excl: ?Discard + ?Send;
 
     type Output;
 
     fn invoke(&mut self, shared: &Self::Shared, excl: &mut Self::Excl, x: A, y: B) -> Self::Output;
 }
 
-pub trait InvokeSOutput<A> {
-    type Shared: ?Discard;
+pub trait InvokeSOutput<A: ?Send>: ?Send {
+    type Shared: ?Discard + ?Send;
 
-    type Excl: ?Discard;
+    type Excl: ?Discard + ?Send;
 
     type Output;
 
     fn invoke(&mut self, shared: &Self::Shared, excl: &mut Self::Excl, x: &A) -> Self::Output;
 }
 
-pub trait InvokeSSOutput<A, B> {
-    type Shared: ?Discard;
+pub trait InvokeSSOutput<A: ?Send, B: ?Send>: ?Send {
+    type Shared: ?Discard + ?Send;
 
-    type Excl: ?Discard;
+    type Excl: ?Discard + ?Send;
 
     type Output;
 
