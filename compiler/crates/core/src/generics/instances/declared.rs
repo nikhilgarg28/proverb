@@ -114,6 +114,8 @@ pub(super) struct Declared {
     pub copy: bool,
     pub plain: bool,
     pub union: bool,
+    /// Two lists of permissions merged.
+    pub merged: bool,
 }
 
 /// The binders of a trait value type: each binder's bounds, as a trait and
@@ -590,6 +592,7 @@ impl<'p> Follow<'p> {
             Declaration::Struct(d) => {
                 (out.linear, out.copy, out.plain) = (d.linear, d.copy, d.plain);
                 out.derived_drop = d.derived_drop;
+                out.merged = d.merged;
                 (&d.type_params, &d.drop)
             }
             Declaration::Enum(d) => {

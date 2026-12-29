@@ -110,13 +110,6 @@ impl Types {
         &self.lists[l as usize]
     }
 
-    /// A normalized type of permissions with none in it, as the model's
-    /// `isPartless`.
-    pub fn partless(&self, t: Id) -> bool {
-        let n = self.node(t);
-        n.head == Head::Tuple && self.parts(n.parts).iter().all(|&t| self.partless(t))
-    }
-
     pub fn node(&self, t: Id) -> Node {
         self.nodes[t as usize]
     }

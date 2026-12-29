@@ -1117,12 +1117,14 @@ def lendsApart (sig : FnSig KTm KTy) (types : List Kernel.Ty) (evidence : List K
 (the compiler's `Cx::shares`). A call passes that body what it needs to know
 of the type arguments, so it is another call than one of a specialized
 instance. A function without type parameters has no shared body, and a
-primitive operation no body. An implementation's function also has the type
+primitive operation no body, which the `drop` of a type that is `Discard` is
+too. An implementation's function also has the type
 parameters of its member, which a member table does not fix. -/
 def sharesBody (policy : Specialization) (forced : List String)
     (name : String) (types : List Kernel.Ty) (evidence : List Kernel.Ev) : Bool :=
   match runtimeSig P name with
-  | some sig => !sig.typeParams.isEmpty && sig.intrinsic.isNone && policy.shares P forced name &&
+  | some sig => !sig.typeParams.isEmpty && sig.intrinsic.isNone && name != Kernel.discardDropName &&
+      policy.shares P forced name &&
       fitsShared P (sig.typeParams.take types.length) types evidence &&
       !lendsApart P sig types evidence
   | none => false

@@ -1552,7 +1552,7 @@ impl<'p> Follow<'p> {
                 };
                 if let Some(f) = d.drop
                     && !d.derived_drop
-                    && self.drops_freely(&d, n.parts, scope)
+                    && self.drops_freely(&d, n.parts, scope, FUEL)
                 {
                     self.ask(f, n.parts, scope);
                 }
@@ -1759,12 +1759,30 @@ impl<'p> Follow<'p> {
     /// The type's own `drop` borrows no permission and gives none at `args`
     /// (`values.drop.discard`), as the model's `isDiscardByDrop`; a bound that
     /// only the `drop` has was checked with the type.
-    fn drops_freely(&mut self, d: &Declared, args: List, scope: Scope) -> bool {
+    fn drops_freely(&mut self, d: &Declared, args: List, scope: Scope, fuel: u32) -> bool {
         let args = self.kept.types.parts(args).clone();
         d.drop_asks.iter().all(|&t| {
             let t = self.close(t, &args, scope);
-            self.kept.types.partless(t)
+            self.partless(t, scope, fuel)
         })
+    }
+
+    /// A normalized type of permissions with none in it, as the model's
+    /// `isPartless`: a type that is `Discard` asks for none, known or not.
+    fn partless(&mut self, t: Id, scope: Scope, fuel: u32) -> bool {
+        let n = self.kept.types.node(t);
+        let parts = self.kept.types.parts(n.parts).clone();
+        match n.head {
+            Head::Tuple => parts.iter().all(|&t| self.partless(t, scope, fuel)),
+            Head::Named(s) => {
+                self.declared_type(s).is_some_and(|d| d.merged)
+                    && parts.iter().all(|&t| self.partless(t, scope, fuel))
+            }
+            Head::Assoc(i, _) => {
+                Some(i) == self.kept.drop_trait && self.discard(parts[0], scope, fuel)
+            }
+            _ => false,
+        }
     }
 
     /// `types.class.copy`, as the model's `isCopyF`.
@@ -1825,7 +1843,7 @@ impl<'p> Follow<'p> {
                     Class::Discard if d.linear => return false,
                     Class::Discard if d.union => (d.plain, Class::Plain),
                     Class::Discard if d.drop.is_some() => {
-                        return self.drops_freely(&d, n.parts, scope);
+                        return self.drops_freely(&d, n.parts, scope, fuel);
                     }
                     Class::Discard => (true, Class::Discard),
                     Class::Copy => (d.copy, Class::Copy),
