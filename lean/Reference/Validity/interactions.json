@@ -8368,5 +8368,53 @@
         "scope": "An accepted ordinary program and its checked erasure have exactly the same observable path results and failures."
       }
     ]
+  },
+  "Runtime variants under the Phantom marker": {
+    "rules": [
+      "erase.phantom",
+      "mach.value.size",
+      "types.class.phantom",
+      "types.enum"
+    ],
+    "open": "Finish the ordinary layout and match judgments and connect all classified atoms to the declaration environment.",
+    "evidence": [
+      {
+        "proof": "EnumMarker.enumeration",
+        "rules": [
+          "types.class.phantom",
+          "types.enum"
+        ],
+        "scope": "A requested runtime enum qualifies just when it has no explicit representation, at most one declared variant and only Phantom payload parts."
+      },
+      {
+        "proof": "EnumLayout.agrees",
+        "rules": [
+          "types.class.phantom",
+          "types.enum",
+          "erase.phantom",
+          "mach.value.size"
+        ],
+        "scope": "The classifier and representation stage select the same marker. Any failure to qualify prevents an erased layout."
+      },
+      {
+        "proof": "EnumLayout.absent",
+        "rules": [
+          "types.class.phantom",
+          "types.enum",
+          "erase.phantom",
+          "mach.value.size"
+        ],
+        "scope": "An erased declaration takes zero bytes with alignment one and no tag. Construction, movement, passing and return emit no runtime payload."
+      },
+      {
+        "proof": "EnumLayout.test",
+        "rules": [
+          "types.class.phantom",
+          "types.enum",
+          "erase.phantom"
+        ],
+        "scope": "Every valid variant selection on an admitted runtime enum gives the same answer as the first arm. There is no valid selection on a zero-variant declaration."
+      }
+    ]
   }
 }

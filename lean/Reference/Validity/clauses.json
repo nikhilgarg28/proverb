@@ -4453,7 +4453,15 @@
           "ElidePipeline.finished",
           "ElidePipeline.held",
           "ElidePipeline.outstanding",
-          "ElidePipeline.consumed"
+          "ElidePipeline.consumed",
+          "EnumMarker.logical",
+          "EnumLayout.lowered",
+          "EnumLayout.agrees",
+          "EnumLayout.absent",
+          "EnumLayout.empty_payload",
+          "EnumLayout.unique",
+          "EnumLayout.test",
+          "EnumLayout.void"
         ]
       },
       {
@@ -16169,6 +16177,22 @@
           "ForeignCases.padding",
           "ElideClass.packed"
         ]
+      },
+      {
+        "quote": "A type with no run-time representation, that is a logical type or a `Phantom` one, takes no bytes and is aligned to 1.",
+        "scope": "At a marker request with the companion enum premise, successful Phantom classification gives an empty field with alignment one, no tag and no emitted payload. The unmarked case defers to ordinary layout.",
+        "proofs": [
+          "EnumLayout.lowered",
+          "EnumLayout.agrees",
+          "EnumLayout.absent",
+          "EnumLayout.empty_payload",
+          "EnumExamples.empty",
+          "EnumExamples.single",
+          "EnumExamples.two",
+          "EnumExamples.repr",
+          "EnumExamples.payload",
+          "EnumExamples.ordinary"
+        ]
       }
     ]
   },
@@ -17825,7 +17849,7 @@
     ]
   },
   "ops.using.needs": {
-    "complete": "The input has resolved trait slots, normalized permission identities, ordinary call contexts with earlier places reserved, and resolved body and drop effects on each path. The generic environment supplies checked evidence for its possible instantiations. The combination of tuple requirements follows the owner's clarification in RFC 0183. Projection is per associated type. The ordinary lookup and the block agree on the same selected places, with all exits checked against that choice.",
+    "complete": "The input has resolved trait slots, normalized permission identities, ordinary call contexts with earlier places reserved, and resolved body and drop effects on each path. The generic environment supplies checked evidence for its possible instantiations. The combination of tuple requirements follows the owner's clarification in RFC 0185. Projection is per associated type. The ordinary lookup and the block agree on the same selected places, with all exits checked against that choice.",
     "parts": [
       {
         "quote": "`Scope`, `ScopeMut`, `During` and `DuringMut` have three more associated types. Each is a permission or a tuple of them, and `()` where a scope needs nothing: | Type | Lent to `enter` and `exit` | In between | |---|---|---| | `Needs` | with `&` | the body may use it too | | `NeedsMut` | with `&mut` | the body may use it too | | `Holds` | with `&mut` | the block holds it, so the body cannot use it |",
@@ -18023,7 +18047,7 @@
       "litmus-packages/fibers/scope-exit-without-what-it-needs.reject.json": "AuxCases.without"
     },
     "companion": {
-      "rfc": "0183",
+      "rfc": "0185",
       "part": 6,
       "quote": "A tuple of scopes that is one place is a scope (`gen.scope.tuple`). Work out its `Needs` and `NeedsMut` from its components in order by the part and side rules for fields in `values.drop.derive` (RFC 0049). A shared part covered by a mutable side occurs in `NeedsMut` alone. When the overlap is unknown, keep the tuple projection abstract until the component requirements determine it. Its `Holds` is the tuple of theirs.",
       "witnesses": {
@@ -22155,7 +22179,7 @@
     }
   },
   "types.class.phantom": {
-    "open": "Reconcile runtime enum eligibility and layout with types.enum and mach.value.size. The at-most-one-variant interpretation in P0264 and D127 is provisional. See issues/phantom-enum-tag.md on #951.",
+    "open": "The base text lacks the runtime enum premise. Apply the complete declaration and layout judgment only with the accepted companion RFC 0186 on #951.",
     "parts": [
       {
         "quote": "`Phantom` is a marker trait for types with no runtime representation.",
@@ -22163,25 +22187,42 @@
         "proofs": [
           "ElideClass.observable",
           "ElideClass.packed",
-          "ElideClass.tag"
-        ]
+          "ElideClass.tag",
+          "EnumLayout.absent",
+          "EnumLayout.empty_payload"
+        ],
+        "exhaustive": "An established marker leads to a zero-byte field with alignment one and no tag, and every payload operation on a marked value vanishes. Observably distinct variants cannot share an erased encoding."
       },
       {
-        "quote": "`#[derive(Phantom)]` on a struct or an enum is accepted only when every field's type is `Phantom`;",
-        "scope": "Inspect every field across all variants at the given representation. A runtime payload or required runtime tag prevents deriving the marker.",
+        "quote": "`#[derive(Phantom)]` on a struct or an enum is accepted only when every field's type is `Phantom`; it is never derived without being asked for.",
+        "scope": "A runtime derive is explicit. Inspect all declared fields at their resolved types. In the companion text, a runtime enum must also have at most one variant and no explicit representation. Ordinary declarations defer to ordinary layout even if all fields are Phantom.",
+        "exhaustive": "The decision checks the entire payload list of a record or all variants, including uninhabited payloads. The count and representation tests are independent of field eligibility. Rejection is exactly failure of one of these premises. Every inhabited admitted enum has only index zero. An empty enum has no such index.",
         "proofs": [
           "ElideClass.checked",
           "ElideClass.badField",
           "ElideClass.tag",
-          "ElideCases.ticket"
-        ]
-      },
-      {
-        "quote": "it is never derived without being asked for.",
-        "scope": "Runtime nominal declarations never acquire this marker implicitly. An explicitly requested all-Phantom record with no tag succeeds.",
-        "proofs": [
+          "ElideCases.ticket",
           "ElideClass.explicit",
-          "ElideCases.pair"
+          "ElideCases.pair",
+          "EnumMarker.structural",
+          "EnumMarker.checked",
+          "EnumMarker.enumeration",
+          "EnumMarker.unmarked",
+          "EnumMarker.rejects",
+          "EnumMarker.logical",
+          "EnumLayout.lowered",
+          "EnumLayout.agrees",
+          "EnumLayout.absent",
+          "EnumLayout.empty_payload",
+          "EnumLayout.unique",
+          "EnumLayout.test",
+          "EnumLayout.void",
+          "EnumExamples.empty",
+          "EnumExamples.single",
+          "EnumExamples.two",
+          "EnumExamples.repr",
+          "EnumExamples.payload",
+          "EnumExamples.ordinary"
         ]
       },
       {
@@ -22189,13 +22230,28 @@
         "scope": "Unit, logical and proof types are always in the class. Already established markers also qualify.",
         "proofs": [
           "ElideClass.classified",
-          "ElideCases.pair"
-        ]
+          "ElideCases.pair",
+          "EnumMarker.logical"
+        ],
+        "exhaustive": "The class judgment takes unit, logical, proof, already marked and ordinary runtime parts. The first four always qualify, regardless of the number of constructors of a logical type. No classification depends on Discard."
       }
     ],
     "witnesses": {
       "litmus/perm-struct/phantom-fields-phantom.accept.prvb": "ElideCases.pair",
       "litmus/perm-struct/phantom-runtime-field.reject.prvb": "ElideCases.ticket"
+    },
+    "companion": {
+      "rfc": "0186",
+      "part": 1,
+      "quote": "`#[derive(Phantom)]` on a struct or an enum is accepted only when every field's type is `Phantom`. A runtime enum must also have at most one variant and no explicit representation. Such an enum with the derive stores no tag. The marker is never derived without being asked for.",
+      "complete": "All ordinary nominal declarations have their resolved parts and representation request. Cover records and all variant counts, including empty, plus every built-in marker class. RFC 0186 supplies the enum premise and gives erasure precedence over the general runtime tag layout. The declaration and emitted representation agree.",
+      "witnesses": {
+        "litmus/perm-struct/phantom-enum-empty.accept.prvb": "EnumExamples.empty",
+        "litmus/perm-struct/phantom-enum-one.accept.prvb": "EnumExamples.single",
+        "litmus/perm-struct/phantom-enum-payload.reject.prvb": "EnumExamples.payload",
+        "litmus/perm-struct/phantom-enum-repr.reject.prvb": "EnumExamples.repr",
+        "litmus/perm-struct/phantom-enum-two.reject.prvb": "EnumExamples.two"
+      }
     }
   },
   "types.class.structural": {
@@ -22323,6 +22379,33 @@
       "litmus/types-class/structural-written-eq.accept.prvb": "StructuralCases.written_eq",
       "litmus/types-class/structural-written-model.reject.prvb": "StructuralCases.written_model"
     }
+  },
+  "types.enum": {
+    "open": "Ground the ordinary runtime representation and projection of payloads through match, including the separate pointer niche and explicit representation rules. The current claim covers eligible Phantom enums under companion RFC 0186.",
+    "parts": [
+      {
+        "quote": "An enum has variants with payloads.",
+        "scope": "The projection checks the representation request, the number of declared variants and all their payloads. With the companion Phantom condition, a match on any admitted index uses the sole arm without a tag read. No index exists for an empty enum.",
+        "proofs": [
+          "EnumMarker.structural",
+          "EnumMarker.enumeration",
+          "EnumMarker.rejects",
+          "EnumLayout.lowered",
+          "EnumLayout.agrees",
+          "EnumLayout.absent",
+          "EnumLayout.empty_payload",
+          "EnumLayout.unique",
+          "EnumLayout.test",
+          "EnumLayout.void",
+          "EnumExamples.empty",
+          "EnumExamples.single",
+          "EnumExamples.two",
+          "EnumExamples.repr",
+          "EnumExamples.payload",
+          "EnumExamples.ordinary"
+        ]
+      }
+    ]
   },
   "types.float.model": {
     "open": "Prove the complete capture and bounded snapshot interface and the prelude encode/decode laws for every operation, including arithmetic and non-normalized models. The ordering key records sign and magnitude for comparison only.",

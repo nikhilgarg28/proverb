@@ -1359,6 +1359,15 @@
     }
   },
   "Layout": {
+    "EnumExamples": {
+      "Reference.Validity.Stage.check": ["empty", "ordinary", "payload", "repr", "single", "two"]
+    },
+    "EnumLayout": {
+      "Reference.Validity.Stage.check": ["agrees"],
+      "evidence": ["absent", "empty_payload", "test", "unique", "void"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.EnumLayout.lower": ["lowered"]
+    },
     "EmptyProgram": {
       "Reference.Validity.EmptyProgram.resolve": ["zero"],
       "evidence": ["arrays", "checked", "positions"],
@@ -4325,6 +4334,12 @@
     }
   },
   "Source typing": {
+    "EnumMarker": {
+      "Reference.Validity.Stage.check": ["enumeration", "rejects", "unmarked"],
+      "evidence": ["logical", "structural"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.EnumMarker.check": ["checked"]
+    },
     "ElideClass": {
       "Reference.Validity.ElideClass.ghost": ["classified"],
       "Reference.Validity.Stage.check": ["badField", "tag"],

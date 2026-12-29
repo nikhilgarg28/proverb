@@ -3145,6 +3145,28 @@ example : RuleTask.apply (some (Transforms.ElidePipeline.endStage noneTrusted Un
     ⟨fun _ => some .moved,[⟨0,[7]⟩]⟩ ⟨0,[7]⟩ (.head _)
 end
 
+section
+open Validity.EnumExamples (runtime singleEnum)
+
+example : RuleTask.apply (some (Transforms.EnumMarker.stage (runtime false [])))
+    .pending = .advance (.filled (.marked 1)) := rfl
+
+example : RuleTask.apply (some (Transforms.EnumLayout.stage singleEnum))
+    .pending = .advance (.filled (.erased EmptyLayout.empty 0)) := rfl
+
+example : RuleTask.apply (some (Transforms.EnumLayout.stage (runtime true [[]])))
+    .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.EnumMarker.stage (runtime false [[],[]])))
+    .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.EnumMarker.stage (runtime false [[.runtime 32]])))
+    .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.EnumLayout.stage ⟨3,false,.variants false [[]]⟩))
+    .pending = .advance (.filled (.ordinary 3)) := rfl
+end
+
 -- The existence of a semantic interpretation uses classical logic.
 -- No other decision judgment may obtain it by choice.
 open Lean in
@@ -3578,7 +3600,9 @@ run_cmd do
         `Reference.Validity.ElideBody, `Reference.Validity.ElideGraph,
         `Reference.Validity.ElideReturns, `Reference.Validity.ElideCode,
         `Reference.Validity.ElideRun, `Reference.Validity.ElidePipeline,
-        `Reference.Validity.ElideCases].any
+        `Reference.Validity.ElideCases,
+        `Reference.Validity.EnumMarker, `Reference.Validity.EnumLayout,
+        `Reference.Validity.EnumExamples].any
         (·.isPrefixOf user) && !user.isInternal && user != ``Validity.ClassicalGuard.satisfiable then
       for ax in ← collectAxioms name do
         unless #[``propext, ``Quot.sound].contains ax do

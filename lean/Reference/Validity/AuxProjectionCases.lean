@@ -1,7 +1,7 @@
 import Reference.Validity.AuxAbstract
 import Reference.Validity.AuxMixed
 
-/-! The four RFC 0183 cases use the exact types of the two declared requirements. The last case ranges over all choices of the second component's mutable demand, with explicit witnesses for a change in the first projection. -/
+/-! The four RFC 0185 cases use the exact types of the two declared requirements. The last case ranges over all choices of the second component's mutable demand, with explicit witnesses for a change in the first projection. -/
 namespace Reference.Validity.AuxProjectionCases
 open AuxLookup AuxTuple AuxCases AuxMixed AuxAbstract AuxRender
 open PermissionType

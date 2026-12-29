@@ -733,14 +733,28 @@ The local resolver leaves the derivation of ordinary evidence to the
 surrounding rules. Generation consumes the resolved form as described
 below.
 
+### Phantom enum layout
+
+[The owner decision](https://github.com/nikhilgarg28/proverb/blob/grounding-design/design/rfcs/0186-phantom-enums.md)
+ties declaration eligibility to layout. `EnumMarker` checks every field
+of every variant, the number of declared variants, the explicit
+representation and the derive request. `EnumLayout` assigns the empty
+layout to an admitted derive and leaves unmarked types to ordinary
+layout. For any possible variant index of a marked runtime enum, any
+branch selector returns the answer for index zero. An empty declaration
+has no such index. `EnumExamples` covers the five new boundary cases.
+
+The older text omits the representation and variant count restrictions.
+The ledger credits whole-rule coverage only in the presence of the
+accepted amendment, its exact text and all seven decided examples.
+
 ### Erased functions and Phantom values
 
 `ElideClass` checks the field and tag conditions at a known representation.
 `ElideSlots` projects the complete parameter and result lists. A direct
 borrow of a Phantom value vanishes in a parameter or a needs entry. A
 stored pointer remains. No new form of source-level storage is implied.
-The rule for assigning a tag to a runtime enum is open in
-[the companion question](https://github.com/nikhilgarg28/proverb/blob/grounding-design/issues/phantom-enum-tag.md).
+The enum premise is checked as described above.
 The model proves why two variants with identical empty representations
 cannot support a runtime test distinguishing them.
 

@@ -688,6 +688,37 @@ throw (CoreSpec.err rule "detail")
         with self.assertRaisesRegex(ValueError, 'cite this clause'):
             audit.active_review('a.b', dict(rec, companion=dict(extra, witnesses={no: 'Demo.other'})))
 
+    def test_only_a_complete_accepted_revision_closes_an_open_clause(self):
+        yes = self.put('litmus/demo/yes.accept.prvb', '//~ spec: a.b')
+        no = 'litmus/demo/no.reject.prvb'
+        rows = {audit.VALIDITY + 'Demo.lean': [dict(kind='theorem', name='go', rules=['a.b'])]}
+        part = dict(quote='Old.', scope='Both.', exhaustive='All inputs.', proofs=['Demo.go'])
+        other = dict(rfc='0012', part=0, quote='New.', witnesses={no: 'Demo.go'}, complete='Settled.')
+        rec = dict(parts=[part], open='Pending.', witnesses={yes: 'Demo.go'}, companion=other)
+
+        def check(text):
+            row = dict(english=text)
+            audit.attach_clauses({'a.b': row}, rows, {'a.b': rec}, {audit.CLAUSES: '{}'})
+            return row
+
+        self.assertNotIn('complete', check('Old.'))
+        path = 'design/rfcs/0012-demo.md'
+        body = '- **Status:** accepted\n## Design\nNew.\n## Rules\n| `a.b` | Both |\n'
+        self.put(path, body.replace('accepted', 'proposed'))
+        with self.assertRaisesRegex(ValueError, 'must be accepted'):
+            check('New.')
+        self.put(path, body)
+        with self.assertRaisesRegex(ValueError, 'differ from attributed'):
+            check('New.')
+        self.put(no, '//~ spec: a.b')
+        with self.assertRaisesRegex(ValueError, 'whole-rule'):
+            check('New. Another premise.')
+        self.assertEqual(check('New.')['complete'], 'Settled.')
+        self.assertIn('open', rec)
+        other['complete'] = ''
+        with self.assertRaisesRegex(ValueError, 'invalid companion'):
+            check('New.')
+
     def test_resolution_rejections_never_count_as_semantic_witnesses(self):
         yes = self.put('litmus/demo/yes.accept.prvb', '//~ spec: a.b')
         error = 'error[P0112]: unknown member'

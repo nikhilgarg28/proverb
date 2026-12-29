@@ -456,8 +456,13 @@ def active_review(key, record):
     fields = {'decision', 'part', 'sha256', 'witnesses'}
     replaces = isinstance(other, dict) and other.keys() == fields | {'replaces', 'complete'}
     examples = replaces or isinstance(other, dict) and other.keys() == fields
-    require(isinstance(other, dict) and (examples or other.keys() == {'rfc', 'part', 'quote', 'witnesses'})
-            and ('open' if replaces else 'complete') in record and isinstance(record.get('witnesses'), dict)
+    rfc = {'rfc', 'part', 'quote', 'witnesses'}
+    closes = isinstance(other, dict) and other.keys() == rfc | {'complete'}
+    require(isinstance(other, dict) and (examples or closes or other.keys() == rfc)
+            and ('open' if replaces or closes else 'complete') in record
+            and (not closes or ('complete' not in record and isinstance(other['complete'], str)
+                                and other['complete'].strip()))
+            and isinstance(record.get('witnesses'), dict)
             and type(other['part']) is int and 0 <= other['part'] < len(record.get('parts', []))
             and (examples or isinstance(other['quote'], str) and other['quote'].strip()),
             f'{key}: invalid companion review')
@@ -495,6 +500,12 @@ def active_review(key, record):
         require(not list((ROOT / 'design/rfcs').glob(f'{number}-*.md')),
                 f'{key}: companion RFC must be accepted and name this rule')
         return review
+    # A later RFC can settle a previously underspecified premise. Its
+    # judgment covers the new rule only after acceptance and the ordinary
+    # checks of every quotation, amendment and example below.
+    if closes:
+        del review['open']
+        review['complete'] = other['complete']
     review['parts'] = list(record['parts'])
     review['parts'][other['part']] = dict(part, quote=other['quote'])
     review['witnesses'] = {**record['witnesses'], **extra}
