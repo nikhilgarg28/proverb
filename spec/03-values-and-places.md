@@ -115,9 +115,10 @@ Accesses to distinct fields of one struct do not conflict.
 r[values.exclusive.elements]
 Two `&mut` accesses to elements of one built-in slice or array are allowed
 when their indices are proved different. The obligation is discharged as a
-hole. Two accesses at the same evaluated index snapshot are always
-rejected, whatever facts are in scope. For any other type, indexing is an
-accessor that borrows the whole receiver.
+hole. Two accesses whose indices are the same snapshot by evaluation
+alone, following `let` bindings and using no fact, are always rejected,
+whatever facts are in scope. For any other type, indexing is an accessor
+that borrows the whole receiver.
 
 r[values.element.move]
 An element of a built-in array or slice is never moved out. It is copied if
