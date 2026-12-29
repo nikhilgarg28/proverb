@@ -1,4 +1,4 @@
-use std::logical::exact;
+use std::logical::{exact, trans, sym};
 
 logic fn tail(a: Nat, b: Nat, h: @(a == b)) -> @(a === b) {
     exact(
@@ -29,4 +29,18 @@ logic fn with_local_proof(a: Nat, b: Nat, h: @(a == b)) -> @(a === b) {
             q
         },
     )
+}
+
+logic fn next(n: Nat) -> Nat {
+    n + 1
+}
+
+logic fn reversed(n: Nat) -> @(next(n) === next(n)) {
+    trans(prove!(next(n) === unfold!(next(n))), sym(prove!(next(n) === unfold!(next(n)))))
+}
+
+// An independent fact can justify different middle terms. The proof
+// arguments themselves each open next only for their own equation.
+logic fn known(n: Nat, h: @(next(n) === n + 1)) -> @(next(n) === n + 1) {
+    trans(prove!(next(n) === unfold!(next(n))), prove!(next(n) === unfold!(next(n))))
 }

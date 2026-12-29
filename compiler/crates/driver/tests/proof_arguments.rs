@@ -133,6 +133,7 @@ fn a_block_exports_its_claim_but_not_its_bindings() {
     check(source, None);
     for (from, to, code) in [
         ("_h: @(a == b)", "_h: @(a == a)", "P0312"),
+        ("h: @(next(n) === n + 1)", "h: @(n === n)", "P0312"),
         ("prove!(a == b) by h", "prove!(_) by h", "P0281"),
         (
             "with_evidence(a: Nat, b: Nat, h: @(a == b))",
