@@ -15214,64 +15214,96 @@ std/text.prvb:
   350:39 i: usize
   350:53 r: bool
   359:13 b: u8
-  382:24 self: Snap<StringIn<A>>
-  386:21 s: Snap<StringIn<A>>
-  387:23 g: Goal
-  390:22 r: StringIn<A>
-  391:13 buf: Vec<u8, A>
-  392:13 valid: @(..)
-  392:60 x: Snap<u8>
-  393:17 g: Goal
-  394:13 s: StringIn<A>
-  395:13 eq: @(..)
-  396:17 g: Goal
-  400:17 buf: Vec<u8, A>, held by `&`
-  400:39 r: bool
-  401:62 x: Snap<u8>
-  403:13 s: [u8], held by `&`
-  404:13 same: @(..)
-  407:21 valid: @(..)
-  407:68 x: Snap<u8>
-  410:26 xs: List<Snap<u8>>
-  410:64 x: Snap<u8>
-  416:21 bad: @(..)
-  416:67 x: Snap<u8>
-  419:26 xs: List<Snap<u8>>
-  419:65 x: Snap<u8>
-  428:22 buf: Vec<u8, A>
-  428:43 r: Result<StringIn<A>, Vec<u8, A>>
-  431:20 s: Snap<StringIn<A>>
-  432:62 x: Snap<u8>
-  433:21 v: Snap<Vec<u8, A>>
-  434:63 x: Snap<u8>
-  439:17 text: StringIn<A>
-  440:17 eq: @(..)
-  447:17 self: StringIn<A>, held by `&`
-  447:27 n: usize
-  448:13 eq: @(..)
-  449:13 size: @(..)
-  450:24 xs: List<Snap<u8>>
-  454:22 self: StringIn<A>, held by `&`
-  454:32 r: bool
-  455:13 eq: @(..)
-  456:13 size: @(..)
-  457:24 xs: List<Snap<u8>>
-  461:22 self: StringIn<A>, held by `&`
-  461:32 s: [u8]
-  464:13 eq: @(..)
-  465:13 s: [u8], held by `&`
-  466:13 same: @(..)
-  467:13 ok: @(..)
-  470:18 xs: List<Snap<u8>>
-  470:56 x: Snap<u8>
-  476:23 self: StringIn<A>
-  476:33 v: Vec<u8, A>
-  479:13 eq: @(..)
-  480:24 buf: Vec<u8, A>
-  480:36 _valid: @(..)
-  484:19 self: StringIn<A>
-  484:31 alloc: A, held by `&mut`
-  485:17 buf: Vec<u8, A>
+  381:24 self: Snap<StringIn<A>>
+  385:21 s: Snap<StringIn<A>>
+  386:23 g: Goal
+  389:22 r: StringIn<A>
+  390:13 buf: Vec<u8, A>
+  391:13 valid: @(..)
+  391:60 x: Snap<u8>
+  392:17 g: Goal
+  393:13 s: StringIn<A>
+  394:13 eq: @(..)
+  395:17 g: Goal
+  399:17 buf: Vec<u8, A>, held by `&`
+  399:39 r: bool
+  400:62 x: Snap<u8>
+  402:13 s: [u8], held by `&`
+  403:13 same: @(..)
+  406:21 valid: @(..)
+  406:68 x: Snap<u8>
+  409:26 xs: List<Snap<u8>>
+  409:64 x: Snap<u8>
+  415:21 bad: @(..)
+  415:67 x: Snap<u8>
+  418:26 xs: List<Snap<u8>>
+  418:65 x: Snap<u8>
+  427:22 buf: Vec<u8, A>
+  427:43 r: Result<StringIn<A>, Vec<u8, A>>
+  430:20 s: Snap<StringIn<A>>
+  431:62 x: Snap<u8>
+  432:21 v: Snap<Vec<u8, A>>
+  433:63 x: Snap<u8>
+  438:17 text: StringIn<A>
+  439:17 eq: @(..)
+  446:17 self: StringIn<A>, held by `&`
+  446:27 n: usize
+  447:13 eq: @(..)
+  448:13 size: @(..)
+  449:24 xs: List<Snap<u8>>
+  453:22 self: StringIn<A>, held by `&`
+  453:32 r: bool
+  454:13 eq: @(..)
+  455:13 size: @(..)
+  456:24 xs: List<Snap<u8>>
+  460:22 self: StringIn<A>, held by `&`
+  460:32 s: [u8]
+  463:13 eq: @(..)
+  464:13 s: [u8], held by `&`
+  465:13 same: @(..)
+  466:13 ok: @(..)
+  469:18 xs: List<Snap<u8>>
+  469:56 x: Snap<u8>
+  475:23 self: StringIn<A>
+  475:33 v: Vec<u8, A>
+  478:13 eq: @(..)
+  479:24 buf: Vec<u8, A>
+  479:36 _valid: @(..)
+  483:19 self: StringIn<A>
+  483:31 alloc: A, held by `&mut`
+  484:17 buf: Vec<u8, A>
+  499:24 self: Snap<String>
+  503:21 s: Snap<String>
+  504:23 g: Goal
+  507:22 s: String
+  508:13 s: String
+  509:13 eq: @(..)
+  513:22 buf: Vec<u8, Malloc>
+  513:48 r: Result<String, Vec<u8, Malloc>>
+  516:20 s: Snap<String>
+  517:62 x: Snap<u8>
+  518:21 v: Snap<Vec<u8, Malloc>>
+  519:63 x: Snap<u8>
+  524:16 inner: StringIn<Malloc>
+  525:21 s: String
+  526:21 eq: @(..)
+  529:17 v: Vec<u8, Malloc>
+  533:17 self: String, held by `&`
+  533:27 n: usize
+  534:13 eq: @(..)
+  535:13 size: @(..)
+  536:24 xs: List<Snap<u8>>
+  540:22 self: String, held by `&`
+  540:32 r: bool
+  544:22 self: String, held by `&`
+  544:32 s: [u8]
+  547:13 eq: @(..)
+  551:23 self: String
+  551:33 v: Vec<u8, Malloc>
+  554:13 eq: @(..)
+  555:22 inner: StringIn<Malloc>
+  559:19 self: String
+  560:22 inner: StringIn<Malloc>
 std/alloc_impl.prvb:
   7:38 p: Ptr<u8>
   7:54 raw: Raw<a, n>

@@ -30,7 +30,7 @@ fn round_trip(input: &[u8]) -> bool needs(&Heap, &Abort) {
         buf.push(input[i]).or_abort();
         i += 1;
     }
-    let s: String = StringIn::from_utf8(buf).or_abort();
+    let s: String = String::from_utf8(buf).or_abort();
     let ok = {
         let bytes = &s.as_bytes();
         let _valid: @(utf8(bytes)) = _;
@@ -50,7 +50,7 @@ fn round_trip(input: &[u8]) -> bool needs(&Heap, &Abort) {
 fn bad_buffer() -> bool needs(&Heap, &Abort) {
     let mut buf: Vec<u8, Malloc> = Vec::new();
     buf.push(255u8).or_abort();
-    match StringIn::from_utf8(buf) {
+    match String::from_utf8(buf) {
         Ok(s) => {
             s.deinit();
             false
@@ -69,8 +69,11 @@ fn bad_buffer() -> bool needs(&Heap, &Abort) {
 }
 
 fn main() -> u32 needs(Heap, Abort) {
-    let s: String = StringIn::new();
-    let fresh = s.is_empty() && s.len() == 0;
+    let plain: StringIn<Malloc> = StringIn::new();
+    let generic_empty = plain.is_empty();
+    plain.deinit();
+    let s: String = String::new();
+    let fresh = generic_empty && s.is_empty() && s.len() == 0;
     s.deinit();
     let ok = [0u8, 194, 128, 224, 160, 128, 244, 143, 191, 191];
     let edges = [127u8, 223, 191, 237, 159, 191, 238, 128, 128, 240, 144, 128, 128];

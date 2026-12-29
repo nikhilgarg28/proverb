@@ -370,7 +370,6 @@ pub fn is_char_boundary(bytes: &[u8], i: usize) -> (r: bool)
 }
 
 // Bytes are private. No operation returns a mutable byte view.
-pub type String = StringIn<Malloc>;
 
 #[derive(!Discard)]
 pub struct StringIn<A: ?Discard + Allocator> {
@@ -485,5 +484,80 @@ impl<A: ?Discard + Allocator> StringIn<A> {
         let mut buf = self.into_bytes();
         buf.clear();
         buf.deinit();
+    }
+}
+
+// The system-allocator entry point has its own constructors so callers
+// need neither a type parameter nor an allocator binding. The inner
+// value stores the bytes and the erased validity witness.
+#[derive(!Discard)]
+pub struct String {
+    inner: StringIn<Malloc>,
+}
+
+impl String {
+    pub logic fn elems(self: Snap<Self>) -> List<Snap<u8>> {
+        StringIn::elems(self.inner)
+    }
+
+    logic fn expose(s: Snap<Self>) -> @(Self::elems(s) === StringIn::elems(s.inner)) {
+        prove!(_) by |g: Goal| g.open(names!(Self::elems)).check()
+    }
+
+    pub fn new() -> (s: Self) gives(@(Self::elems(snap!(s)) === List::Nil)) {
+        let s = Self { inner: StringIn::new() };
+        let eq = Self::expose(snap!(s));
+        s
+    }
+
+    pub fn from_utf8(buf: Vec<u8, Malloc>) -> (r: Result<Self, Vec<u8, Malloc>>)
+        gives(
+            @(match snap!(r) {
+                Ok(s) => Self::elems(s) === Vec::elems(snap!(buf))
+                    && utf8(project(Vec::elems(snap!(buf)), |x: Snap<u8>| u8::model(x))),
+                Err(v) => v === snap!(buf)
+                    && !utf8(project(Vec::elems(snap!(buf)), |x: Snap<u8>| u8::model(x))),
+            }),
+        )
+    {
+        match StringIn::from_utf8(buf) {
+            Ok(inner) => {
+                let s = Self { inner };
+                let eq = Self::expose(snap!(s));
+                Ok(s)
+            },
+            Err(v) => Err(v),
+        }
+    }
+
+    pub fn len(&self) -> (n: usize) gives(@(n === len(Self::elems(snap!(self))))) {
+        let eq = Self::expose(snap!(self));
+        let size: @(len(Self::elems(snap!(self))) === len(StringIn::elems(snap!(self.inner)))) =
+            congr(eq, |xs: List<Snap<u8>>| len(xs));
+        self.inner.len()
+    }
+
+    pub fn is_empty(&self) -> (r: bool) gives(@(r <==> len(Self::elems(snap!(self))) === 0)) {
+        self.len() == 0
+    }
+
+    pub fn as_bytes(&self) -> (s: &[u8])
+        gives(@(snapshots<u8>(snap!(s)) === Self::elems(snap!(self))), @(utf8(s)))
+    {
+        let eq = Self::expose(snap!(self));
+        &self.inner.as_bytes()
+    }
+
+    pub fn into_bytes(self) -> (v: Vec<u8, Malloc>)
+        gives(@(Vec::elems(snap!(v)) === Self::elems(snap!(self))))
+    {
+        let eq = Self::expose(snap!(self));
+        let String { inner } = self;
+        inner.into_bytes()
+    }
+
+    pub fn deinit(self) {
+        let String { inner } = self;
+        inner.deinit();
     }
 }
