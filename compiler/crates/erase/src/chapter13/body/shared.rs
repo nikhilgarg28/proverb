@@ -2709,11 +2709,21 @@ fn thunk_evidence(
     let mut out = inst.evidence.to_vec();
     let lead = c::kernel::lead_at(decl, vec![]);
     let evs = c::kernel::evidence_for(&lead, &out);
-    let Some(default) = c::kernel::lookup(&decl.defaults, member).and_then(|g| cx.signature(g))
-    else {
+    let default = c::kernel::lookup(&decl.defaults, member).and_then(|g| cx.signature(g));
+    let asked = if let Some(default) = &default {
+        &default.type_params
+    } else if let Some(bounds) = c::kernel::lookup(&decl.member_bounds, member) {
+        if let Some(c::Ev::Impl { name, .. }) = out.first()
+            && let Some(i) = cx.impl_named(name)
+            && c::kernel::lookup(&i.members, member).is_none()
+        {
+            return Ok(None);
+        }
+        bounds
+    } else {
         return Ok(Some(out));
     };
-    let asked = default.type_params.iter().zip(&*inst.types);
+    let asked = asked.iter().zip(&*inst.types);
     let beyond = asked.flat_map(|(q, u)| q.bounds.iter().map(move |b| (u, b)));
     for (u, b) in beyond.skip(out.len()) {
         let b = bound_at(cx, b, &lead, s, &evs, &[]);

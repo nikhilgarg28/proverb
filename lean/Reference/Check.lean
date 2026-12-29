@@ -2,6 +2,7 @@ import Reference.Foreign
 import Reference.Coherence
 import Reference.GenericQueries
 import Reference.Usefulness
+import Reference.Conditional
 
 /-!
 The bodies of functions: what type each expression has, and whether each
@@ -6168,7 +6169,7 @@ def toCome (f : SFile) (b : Nat) : Bool :=
 
 /-- Whether a signature contains an ADT indexed by logical values. -/
 def signatureHasLogicalIndices (w : World) (s : FnSig) : Bool :=
-  hasLogicalIndices w s.ret || s.params.any (fun p => hasLogicalIndices w p.ty)
+  unrepresentedIndices w s.generics s.ret || s.params.any (fun p => unrepresentedIndices w s.generics p.ty)
 
 /-- A logical declaration with a permission contract has a statement body. -/
 private def hasPermissionContract (w : World) (s : FnSig) : Bool := Id.run do
@@ -6598,6 +6599,18 @@ def project (w : World) (tb : Tables) (sc : TyScope) (s : FnSig)
 
 end Founded
 
+/-- Compiler-checked premises written on the method itself. -/
+def methodClasses (w : World) (m : FnSig) : Array (Ty × String) := Id.run do
+  let f := w.files[m.file]!.src
+  let sc : TyScope := {file := m.file, generics := m.generics, selfTy := m.owner,
+                       traitContext := m.traitContext}
+  let mut out := #[]
+  for pred in ((f.child m.node "WhereClause").map f.nodes).getD #[] do
+    let some subject := (f.nodes pred).find? (fun n => isType (f.kind n)) | continue
+    for b in ((f.child pred "Bounds").map f.nodes).getD #[] do
+      if let some c := typeClass? w m.file b then out := out.push (readTy w sc subject,c)
+  return out
+
 /-- Logical equivalence uses the same implementation and prerequisite
 tables as the checks at implementation headers. The enclosing trait can
 also supply the relation directly through a declared prerequisite. -/
@@ -6826,6 +6839,17 @@ def finishChecks (w : World) (tb : Founded.Tables) (s : FnSig) (sc : TyScope) : 
         openKnown := open_ ++ openKnown
         continue
     closedArguments n callee actual
+    let mut classFailure := false
+    if callee.traitOwner.isSome || callee.traitContext.isSome then
+      for (t,c) in methodClasses w callee do
+        if t matches .assoc .. then continue
+        let subject ← resolvedType (t.subst actual)
+        if !(Conditional.satisfies w (← scope) (← bounds) subject c) then classFailure := true
+    -- A strengthened parameter also participates in the ordinary query.
+    -- Report a failed class obligation only once at this call.
+    if classFailure then
+      report "P0225" n
+      continue
     if let some hasEvidence ← relationEvidence w tb s callee actual then
       unless hasEvidence do
         report (if f.isToken n || f.kind n == "BinExpr" then "P0206" else "P0225") n
@@ -7487,6 +7511,182 @@ def tables (w : World) : Tables := Id.run do
           bounds := w.instances.map (instanceBounds w),
           fixed := w.instances.map (fixedParameters w)}
 
+namespace Coverage
+open Conditional
+
+/-- Direct prerequisites of a header, including class guards on queries. -/
+def obligations (w : World) (fi d : Nat) (gs : Array Generic) : Array (Nat × String) := Id.run do
+  let f := w.files[fi]!.src
+  let mut out := #[]
+  for i in [:gs.size] do
+    let mut ns := guardNodes f d gs[i]!.name
+    if i == 0 then ns := ns ++ ((f.child d "Bounds").map f.nodes).getD #[]
+    for b in ns do
+      if let some c := typeClass? w fi b then out := out.push (i,c)
+  return out
+
+
+private def bindings (w : World) (i : TraitInstance) :=
+  declarationEqualities w (instanceScope i) i.node
+
+private def validHead (w : World) (tb : Tables) (ix : Nat) : Bool :=
+  let i := w.instances[ix]!
+  uniform w i tb.bounds[ix]! (bindings w i)
+
+private def require (w : World) (tb : Tables) (r : Region) (ix : Nat)
+    (gs : Array Generic) (args : Array Ty) : Region := Id.run do
+  let mut classes := r.classes
+  for (g,t) in gs.zip args do
+    if g.kind == .type && (g.copyClass || !g.maybeLinear) then
+      classes := classes.push (t,g.copyClass,!g.maybeLinear)
+  let mut outputs := r.outputs
+  for e in bindings w w.instances[ix]! do
+    let l := e.projection.subst args
+    let h := e.value.subst args
+    if l != h then outputs := outputs.push (l,h)
+  let mut next := {r with classes, outputs, bounds := r.bounds ++ tb.bounds[ix]!.map (substApp args)}
+  for (g,t) in gs.zip args do
+    for c in g.classes do
+      if c != "Copy" && c != "Discard" then next := next.addClass t c
+  return next
+
+/-- A fresh copy of the implementation. Resolve parameters fixed by
+associated bindings in dependency order, before using any of its bounds. -/
+private def fresh (w : World) (tb : Tables) (r : Region) (ix : Nat) :
+    Result (Region × Array Ty) := do
+  let i := w.instances[ix]!
+  let gs ← parameters w i.file i.generics
+  let mut args := (Array.range gs.size).map fun j => Ty.param (r.sub.size + j)
+  for (n,p) in tb.fixed[ix]! do
+    args := args.set! n (p.subst args)
+  let group := (List.range gs.size).filter (gs[·]!.kind != .type)
+  let independent := group.map (· + r.sub.size) :: r.independent
+  let next := {r with independent, sub := r.sub ++ args, gs := r.gs ++ gs}
+  return (require w tb next ix gs args, args)
+
+private def unify (w : World) (r : Region) (xs ys : List Ty) :=
+  intersect w r xs ys boundLimit (typeSize · ≤ sizeLimit)
+
+/-- Resolve the same output consistently even if two different headers
+constrain it. A substitution may expose another concrete projection. -/
+private def consistent (w : World) (tb : Tables) (start : Region) :
+    Result (Option Region) := do
+  let mut r := start
+  for _ in [:r.sub.size+1] do
+    let before := r.sub
+    let mut known : List (Ty × Ty) := []
+    for (l,h) in r.outputs do
+      let a := resolve w tb default 129 (l.subst r.sub)
+      let b := resolve w tb default 129 (h.subst r.sub)
+      let mut x := a
+      if (a matches .assoc ..) && (structuralSource w a).isNone then
+        let some (_,other) := known.find? (·.1 == a) | do
+          known := (a,b) :: known
+          continue
+        x := other
+      let some next ← unify w r [x] [b] | return none
+      r := next
+    if r.sub == before then return some r
+  throw ()
+
+private def intrinsic (w : World) (key : String) : Bool :=
+  metByEvery w key || isTyped w key || w.lang.get? "fungible" == some key
+
+/-- A partial intersection keeps the prerequisite abstract. Only a whole
+match entitles us to add that implementation's prerequisites. -/
+private def expand (w : World) (tb : Tables) (start : Region)
+    (budget : Nat) : Result (Option Region × Nat) := do
+  let mut r := start
+  let mut seen := #[]
+  let mut n := 0
+  for used in [:budget] do
+    let some b := r.bounds[n]? | return (some r, budget-used)
+    n := n + 1
+    let g := normalApp w tb default (substApp r.sub b)
+    if seen.contains g || intrinsic w g.key || (g.receiver matches .param _ | .assoc ..) then continue
+    seen := seen.push g
+    let actual := head g
+    if actual.any (typeSize · > sizeLimit) then throw ()
+    let mut possible := false
+    let mut full := none
+    for ix in tb.byTrait.getD g.key #[] do
+      if let some args := instanceArguments w tb default 129 ix actual then
+        if full.isSome then throw ()
+        full := some (ix,args)
+      else
+        let (probe,args) ← fresh w tb r ix
+        let other := substApp args w.instances[ix]!.application
+        if (← unify w probe actual (head other)).isNone then continue
+      unless validHead w tb ix do throw ()
+      possible := true
+    if !possible && g.arguments.isEmpty then
+      return (none,budget-used-1)
+    if let some (ix,args) := full then
+      let i := w.instances[ix]!
+      r := require w tb r ix (← parameters w i.file i.generics) args
+  if n < r.bounds.size then throw ()
+  return (some r,0)
+
+/-- RFC 0183. A missing method needs a contradiction on every branch.
+A symbolic goal, unsupported header or exhausted budget is never a proof. -/
+private def absent (w : World) (tb : Tables) (anchor : Nat)
+    (method : FnSig) : Result Bool := do
+  let i := w.instances[anchor]!
+  let (first,args) ← fresh w tb {} anchor
+  let original := head (substApp args i.application)
+  let f := w.files[method.file]!.src
+  let sc : TyScope := {file := method.file, generics := method.generics, selfTy := some (.param 0)}
+  let mut start := first
+  let mut guards := []
+  for pred in ((f.child method.node "WhereClause").map f.nodes).getD #[] do
+    let some subject := (f.nodes pred).find? (fun n => isType (f.kind n)) | continue
+    let .param slot := readTy w sc subject | continue
+    let some arg := original[slot]? | continue
+    for b in ((f.child pred "Bounds").map f.nodes).getD #[] do
+      if let some c := typeClass? w method.file b then
+        start := start.addClass arg c
+      else if let some g := boundApplication w sc (.param slot) b then
+        if g.arguments.isEmpty && !intrinsic w g.key then guards := guards ++ [g]
+  if guards.isEmpty && start.classes == first.classes && start.markers == first.markers then
+    return false
+  let mut todo := [(start,guards)]
+  let mut budget := boundLimit
+  for _ in [:boundLimit] do
+    let (branch,pending) :: rest := todo | return true
+    todo := rest
+    let some r ← consistent w tb branch | continue
+    let actual := original.map (·.subst r.sub)
+    let goals := pending.map (substApp actual.toArray)
+    if let some n := goals.findIdx? (fun g => !(g.receiver matches .param _)) then
+      let g := goals[n]!
+      let remaining := pending.eraseIdx n
+      for ix in tb.byTrait.getD g.key #[] do
+        if budget == 0 then throw ()
+        budget := budget - 1
+        let (probe,params) ← fresh w tb r ix
+        let other := substApp params w.instances[ix]!.application
+        let some next ← unify w probe (head g) (head other) | continue
+        unless validHead w tb ix do throw ()
+        todo := (next,remaining) :: todo
+      continue
+    let (expanded,left) ← expand w tb r budget
+    budget := left
+    let some expanded := expanded | continue
+    let some next ← consistent w tb expanded | continue
+    if next.sub != r.sub then
+      todo := (next,pending) :: todo
+      continue
+    let facts := goals ++ next.bounds.toList.map (substApp next.sub)
+    let normalize := resolve w tb default 129
+    if (← reduceClasses w i.file next normalize namesAssociated facts.toArray).isSome then
+      return false
+  throw ()
+
+def impossible (w : World) (tb : Tables) (ix : Nat) (m : FnSig) : Bool :=
+  (w.files[m.file]!.src.has m.node "WhereClause") && (absent w tb ix m).toOption == some true
+
+end Coverage
+
 /-- The form checks of each implementation, as (file, code, node), and the
 traits whose implementations define an associated type against the rule. -/
 def check (w : World) (tb : Tables) : Array (Nat × String × Nat) × List String := Id.run do
@@ -7573,13 +7773,18 @@ def requirements (w : World) (tb : Tables) : Array (Nat × String × Nat) := Id.
       let some tok := f.child m "Ident" | continue
       required := required ++ w.associatedBounds.getD (i.application.key, f.text tok) #[]
     let fixes := traitDeclEqualities w tsc tdecl
+    let subjects := #[i.application.receiver] ++ i.application.arguments
+    for (slot,c) in Coverage.obligations w fi tdecl tsc.generics do
+      let some t := subjects[slot]? | continue
+      unless Conditional.satisfies w (instanceScope i) tb.bounds[ix]! t c do
+        out := out.push (i.file,"P0225",i.node)
     if required.isEmpty && fixes.isEmpty then continue
     if tsc.generics.size - 1 != i.application.arguments.size then continue
     -- a signature inside the implementation, so its own projections are known
     let s : FnSig := {(default : FnSig) with file := i.file, node := i.node + 1}
     let assumed := assume w tb s tb.bounds[ix]!.toList.reverse #[]
     let head := #[i.application.receiver] ++ i.application.arguments
-    let classes := Queries.instanceClasses w (instanceScope i) tb.bounds[ix]!
+    let classes := Conditional.instanceClasses w (instanceScope i) tb.bounds[ix]!
     for r in required do
       match answer classes w tb s assumed (substApp head r) with
       | some true => pure ()
@@ -8041,7 +8246,7 @@ partial def unclearTy : Ty → Bool
 implementation. A method can inherit a body and an associated type can
 inherit a value. An explicit type declaration must give its own value.
 An example's `..` stands for declarations omitted from its item list. -/
-def missingMember (traitFile : SFile) (decl : Nat) (file : SFile) (items : Nat) : Bool := Id.run do
+def missingMember (absent : String → Bool) (traitFile : SFile) (decl : Nat) (file : SFile) (items : Nat) : Bool := Id.run do
   if file.has items "Elided" then return false
   let some required := traitFile.child decl "ItemList" | return false
   let supplied := file.nodes items
@@ -8053,7 +8258,7 @@ def missingMember (traitFile : SFile) (decl : Nat) (file : SFile) (items : Nat) 
     let own := supplied.find? fun m =>
       file.kind m == k && (file.child m "Ident").map file.text == some name
     if k == "FnItem" then
-      if own.isNone && !traitFile.has d "Block" then return true
+      if own.isNone && !traitFile.has d "Block" && !absent name then return true
     else if !(own.map (value file)).getD (value traitFile d) then return true
   return false
 
@@ -8145,7 +8350,8 @@ projections of exactly known implementations taken. The first difference
 of each member, as (file, code, node). -/
 def memberErrors (w : World) (tb : Founded.Tables) : Array (Nat × String × Nat) := Id.run do
   let mut out := #[]
-  for i in w.instances do
+  for ix in [:w.instances.size] do
+    let i := w.instances[ix]!
     let key := i.application.key
     let some (tfi, tdecl) := w.locate key | continue
     let traitGenerics := genericsIn w.files[tfi]!.src tdecl
@@ -8153,7 +8359,9 @@ def memberErrors (w : World) (tb : Founded.Tables) : Array (Nat × String × Nat
     let declaredFns := ((w.traitMembers[key]?).getD #[]).map (w.fns[·]!)
     let f := w.files[i.file]!.src
     let some items := f.child i.node "ItemList" | continue
-    if missingMember w.files[tfi]!.src tdecl f items then
+    let absent := fun name => (declaredFns.find? (·.name == name)).any
+      (Founded.Coverage.impossible w tb ix)
+    if missingMember absent w.files[tfi]!.src tdecl f items then
       out := out.push (i.file, "P0225", i.node)
     for m in f.nodes items do
       if f.kind m != "FnItem" then continue
@@ -8180,6 +8388,18 @@ def memberErrors (w : World) (tb : Founded.Tables) : Array (Nat × String × Nat
         let b := directProjection w own 65 (b.subst args)
         let b := if a != b then equalitiesApplied own.equalities (project b) else b
         a == b || unclearTy a || unclearTy b
+      let declaredScope : TyScope := {file := declared.file, generics := declared.generics, selfTy := some (.param 0), traitContext := declared.traitContext}
+      let required := clauseBounds w declaredScope declared.node "WhereClause"
+      let supplied := clauseBounds w sc own.node "WhereClause"
+      let classes := methodClasses w declared
+      let given := methodClasses w own
+      if required.size != supplied.size || classes.size != given.size ||
+          !(supplied.zip required).all (fun (a,b) =>
+            a.key == b.key && same a.receiver b.receiver && a.arguments.size == b.arguments.size &&
+            (a.arguments.zip b.arguments).all (fun (x,y) => same x y)) ||
+          !(given.zip classes).all (fun ((a,c),(b,d)) => c == d && same a b) then
+        out := out.push (i.file,"P0225",nameAt)
+        continue
       match own.receiver, declared.receiver with
       | some (a, _), some (b, _) =>
         if a != b then out := out.push (i.file, "P0202", nameAt); continue
@@ -8293,7 +8513,8 @@ partial def logicalArgErrors (w : World) (sc : TyScope) (found : String → Opti
     out := out.push (f.line n)
   return out
 
-def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Array FileResult × Array String := Id.run do
+def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64)
+    : Array FileResult × Array String := Id.run do
   let mut w := build files pointerBits
   let mut out : Array FileResult := files.map fun tf =>
     { pkg := tf.pkg, path := tf.path, uses := #[], errors := #[], skipped := #[] }
@@ -8422,7 +8643,9 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
   let tb := Founded.tables w
   let (prepared, founded) := Founded.prepare w tb
   w := prepared
-  for (fi, code, pos) in founded ++ Founded.acyclic w tb ++ Founded.requirements w tb ++ Finite.check w ++ Growth.check w ++
+  let cycles := Founded.acyclic w tb
+  for (fi, code, pos) in founded ++ cycles ++ Founded.requirements w tb ++
+      Finite.check w ++ Growth.check w ++
       Recursive.check w (fun fi => !alone && files[fi]!.standard) ++
       Finite.traitValues w (fun fi => !alone && files[fi]!.standard) do
     out := out.modify fi fun r => {r with errors := r.errors.push (code, w.files[fi]!.src.line pos)}
@@ -8472,20 +8695,18 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
     let sc : TyScope := {file := fi, generics := #[selfParam] ++ genericsOf w fi decl, selfTy := some (.param 0)}
     for (code, pos) in defaultErrors w sc 1 (boundsOf w sc) true do
       out := out.modify fi fun r => {r with errors := r.errors.push (code, w.files[fi]!.src.line pos)}
-    -- A prerequisite the trait's interface cannot carry: not a trait (but
-    -- `Logical` on a logical trait), or written `?`, `!` or with indices.
+    -- The interface carries ordinary traits and positive marker bounds.
+    -- Reject relaxations, negative bounds and indices.
     -- Rejected on an unused trait too, so that no class silently drops out
     -- of the interface; the first such is reported.
     let tf := w.files[fi]!
     let f := tf.src
     if let some bs := f.child decl "Bounds" then
-      let logical := traitLogical w key
       let bad := (f.nodes bs).filter (f.kind · == "Bound") |>.find? fun b =>
         let path := f.child b "PathType"
         let target := (path.bind fun p => (segments f p).1.back?).bind (tf.names[·]?)
-        let supported := match target with
+        let supported := (typeClass? w fi b).isSome || match target with
           | some (.item k) => w.kinds[k]? == some "TraitItem"
-          | some (.builtin _ "Logical") | some (.planned _ "Logical") => logical
           | _ => false
         !(supported && !f.has b "Question" && !f.has b "Bang" &&
           (path.bind (f.child · "ValueArgs")).isNone)
@@ -8547,6 +8768,14 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
   for s in w.fns do
     if skipped s.file then continue
     let f := w.files[s.file]!.src
+    for b in s.bounds do
+      let some (file,d,scope) := Founded.traitScope w b.key | continue
+      for (slot,c) in Founded.Coverage.obligations w file d scope.generics do
+        if slot == 0 then continue
+        let some t := b.arguments[slot-1]? | continue
+        let sc : TyScope := {file := s.file, generics := s.generics, selfTy := s.owner}
+        unless Conditional.satisfies w sc s.bounds t c do
+          out := out.modify s.file fun r => {r with errors := r.errors.push ("P0225", f.line s.node)}
     -- a trait's method has one member table entry, so its own parameters
     -- are not specialized: none is `Closed` (`gen.any.closed`)
     if s.traitOwner.isSome then

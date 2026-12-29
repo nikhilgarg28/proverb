@@ -5451,6 +5451,34 @@ fn trait_defaults_ok(k: &Kernel<'_>, st: &mut Store, t: &super::TraitDecl) -> Ch
         "unknown associated type marked ?Discard in {}",
         t.name
     );
+    for (j, (m, ps)) in t.member_bounds.iter().enumerate() {
+        let lead = super::kernel::lead(st, t);
+        need!(
+            lookup(&t.members, m).is_some()
+                && lookup(&t.member_bounds[..j], m).is_none()
+                && ps.len() == lead.len()
+                && ps.iter().zip(&lead).all(|(q, p)| q.name == p.name
+                    && q.r#const == p.r#const
+                    && (!p.copy || q.copy)
+                    && (!q.copy || !q.maybe_linear)
+                    && (p.maybe_linear || !q.maybe_linear)
+                    && (!p.phantom || q.phantom)
+                    && q.bounds.starts_with(&p.bounds)),
+            Rule::CheckTrait,
+            "invalid member conditions in {}::{m}",
+            t.name
+        );
+    }
+    for (i, (name, (copy, discard))) in t.param_classes.iter().enumerate() {
+        need!(
+            (name == "Self" || t.params.contains(name))
+                && (!*copy || *discard)
+                && !t.param_classes[..i].iter().any(|(n, _)| n == name),
+            Rule::CheckTrait,
+            "invalid parameter class requirement in {}",
+            t.name
+        );
+    }
     need!(
         t.copy_assocs.iter().all(|n| t.assocs.contains(n)),
         Rule::CheckTrait,
@@ -5469,7 +5497,9 @@ fn trait_defaults_ok(k: &Kernel<'_>, st: &mut Store, t: &super::TraitDecl) -> Ch
             let Some(fs) = k.sig(st, &super::Callee::Fn { g: f.clone() }, &[]) else {
                 fail!(Rule::CheckTrait, "no function {f}")
             };
-            let lead = super::kernel::lead(st, t);
+            let lead = lookup(&t.member_bounds, m.as_str())
+                .cloned()
+                .unwrap_or_else(|| super::kernel::lead(st, t));
             let params = |st: &mut Store, s: &FnSig| -> Vec<(Mode, Ty)> {
                 s.params
                     .iter()
@@ -5486,7 +5516,7 @@ fn trait_defaults_ok(k: &Kernel<'_>, st: &mut Store, t: &super::TraitDecl) -> Ch
                 && fs.type_params[lead.len()..] == msig.type_params[..]
                 && fs.type_params.iter().zip(&lead).all(|(q, r)| {
                     q.name == r.name
-                            && q.r#const == r.r#const
+                        && q.r#const == r.r#const
                         && q.copy == r.copy
                         && q.maybe_linear == r.maybe_linear
                         && q.phantom == r.phantom
@@ -5577,6 +5607,83 @@ fn impl_owner(i: &super::Impl) -> &str {
     i.members
         .first()
         .map_or(i.r#trait.as_str(), |(_, f)| f.as_str())
+}
+
+/// Check a rigid contradiction independently of source coverage. In
+/// particular a parameter without a bound is never negative evidence.
+fn member_impossible(k: &Kernel<'_>, i: &super::Impl, ps: &[TyParam]) -> bool {
+    let p = k.program;
+    ps.iter()
+        .zip(std::iter::once(&i.ty).chain(&i.args))
+        .enumerate()
+        .any(|(j, (q, u))| {
+            match u {
+                Ty::Named { name, .. } => {
+                    if q.copy
+                        && (declared(&p.structs, name).is_some_and(|d| !d.copy)
+                            || declared(&p.enums, name).is_some_and(|d| !d.copy))
+                    {
+                        return true;
+                    }
+                }
+                Ty::Bool
+                | Ty::Int { .. }
+                | Ty::Char
+                | Ty::Float { .. }
+                | Ty::Str
+                | Ty::Slice { .. }
+                | Ty::Array { .. } => {}
+                _ => return false,
+            }
+            q.bounds.iter().skip(usize::from(j == 0)).any(|b| {
+                if !b.args.is_empty()
+                    || !b.indices.is_empty()
+                    || !b.bindings.is_empty()
+                    || declared(&p.traits, &b.r#trait).is_none()
+                {
+                    return false;
+                }
+                let mut goal = i.clone();
+                goal.ty = u.clone();
+                goal.r#trait = b.r#trait.clone();
+                goal.args.clear();
+                !p.overlap_candidates(&goal)
+                    .any(|j| super::kernel::impls_overlap(j, &goal))
+            })
+        })
+}
+
+/// A supplied method receives its implementation's parameters with
+/// the declared member requirements substituted at this particular head.
+fn method_prefix(i: &super::Impl, ps: Option<&Vec<TyParam>>) -> Vec<TyParam> {
+    let mut prefix = i.type_params.clone();
+    let Some(ps) = ps else { return prefix };
+    let args: Vec<_> = std::iter::once(&i.ty).chain(&i.args).collect();
+    let types: Vec<_> = ps
+        .iter()
+        .zip(&args)
+        .map(|(q, u)| (q.name.clone(), (*u).clone()))
+        .collect();
+    for (j, (q, u)) in ps.iter().zip(args).enumerate() {
+        let Ty::Param { name } = u else { continue };
+        let Some(r) = prefix.iter_mut().find(|r| r.name == *name) else {
+            continue;
+        };
+        r.copy |= q.copy;
+        r.maybe_linear &= q.maybe_linear;
+        r.phantom |= q.phantom;
+        for b in q.bounds.iter().skip(usize::from(j == 0)) {
+            let mut b = b.clone();
+            for t in &mut b.args {
+                *t = t.subst_types(&types)
+            }
+            for (_, t) in &mut b.bindings {
+                *t = t.subst_types(&types)
+            }
+            r.bounds.push(b);
+        }
+    }
+    prefix
 }
 
 /// One implementation is the unique one for its type and trait arguments,
@@ -5718,6 +5825,31 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, i: &super::Impl) -> Chk<()> {
             )
         }
         let under = k.scoped(i.type_params.clone());
+        // The default body sees the same classes that this check
+        // establishes at each implementation, even an unused one.
+        for (name, (copy, discard)) in &t.param_classes {
+            let value = if name == "Self" {
+                &i.ty
+            } else if let Some(j) = t.params.iter().position(|n| n == name) {
+                &i.args[j]
+            } else {
+                fail!(Rule::CheckTrait, "unknown parameter {} in {}", name, t.name)
+            };
+            need!(
+                !*copy || under.copy(st, value),
+                Rule::CheckTrait,
+                "the implementation of {} requires {}: Copy",
+                i.r#trait,
+                name
+            );
+            need!(
+                !*discard || under.discard(st, 64, value),
+                Rule::CheckTrait,
+                "the implementation of {} requires {}: Discard",
+                i.r#trait,
+                name
+            );
+        }
         for n in &t.assocs {
             let Some(value) = lookup(&i.assoc_tys, n.as_str()) else {
                 fail!(
@@ -5811,7 +5943,8 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, i: &super::Impl) -> Chk<()> {
         }
         for (m, msig) in &t.members {
             let Some(f) = lookup(&i.members, m.as_str()) else {
-                if lookup(&t.defaults, m.as_str()).is_some() {
+                if lookup(&t.defaults, m.as_str()).is_some() ||
+                    lookup(&t.member_bounds,m.as_str()).is_some_and(|ps|member_impossible(k,i,ps)) {
                     continue;
                 }
                 fail!(
@@ -5827,7 +5960,8 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, i: &super::Impl) -> Chk<()> {
             // The function takes the implementation's parameters first, as
             // it declares them, and its indices first among its logical
             // parameters.
-            if !fs.type_params.starts_with(&i.type_params)
+            let prefix=method_prefix(i,lookup(&t.member_bounds,m.as_str()));
+            if !fs.type_params.starts_with(&prefix)
                 || fs.generic.len() < i.indices.len()
                 || fs.generic[..i.indices.len()] != i.indices[..]
             {
@@ -5853,7 +5987,7 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, i: &super::Impl) -> Chk<()> {
                 .and_then(|g| k.sig(st, &super::Callee::Fn { g: g.clone() }, &[]));
             // Substitution also selects conditional witnesses, so the
             // implementation's bounds must already be in scope here.
-            let under = k.scoped([i.type_params.clone(), fs.type_params.clone()].concat());
+            let under = k.scoped([prefix, fs.type_params.clone()].concat());
             let given = lookup(&i.member_evidence, m.as_str());
             for (u, v) in msig.type_params.iter().zip(&fs.type_params) {
                 let given = given.and_then(|es| lookup(es, u.name.as_str()));
@@ -9617,7 +9751,16 @@ fn check_program_bodies(
         impls = p
             .impls
             .iter()
-            .skip(base.map_or(0, |b| b.impls.len()))
+            .enumerate()
+            .filter(|(n, i)| {
+                *n >= base.map_or(0, |b| b.impls.len())
+                    || declared(&p.traits, &i.r#trait).is_some_and(|t| {
+                        t.member_bounds
+                            .iter()
+                            .any(|(m, _)| lookup(&i.members, m).is_none())
+                    })
+            })
+            .map(|(_, i)| i)
             .collect();
     }
     if let Some(session) = session {
