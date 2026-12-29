@@ -397,16 +397,16 @@ pub fn emit_trait(resolved: &Resolved, sigs: &Sigs, id: ItemId) -> R<t::TypedDec
     let param_classes = scope
         .iter()
         .enumerate()
-        .filter_map(|(slot, g)| {
-            (g.kind == GenericKind::Type
+        .filter(|&(slot, g)| {
+            g.kind == GenericKind::Type
                 && (g.copy
                     || g.maybe_linear != (slot == 0)
                     || tr
                         .classes
                         .iter()
-                        .any(|&(i, c)| i == slot && c == crate::founded::markers::Marker::Discard)))
-            .then(|| (g.name.clone(), (g.copy, !g.maybe_linear)))
+                        .any(|&(i, c)| i == slot && c == crate::founded::markers::Marker::Discard))
         })
+        .map(|(_, g)| (g.name.clone(), (g.copy, !g.maybe_linear)))
         .collect();
     let mut law_guards = vec![];
     for &m in &tr.methods {

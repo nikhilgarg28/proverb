@@ -305,7 +305,7 @@ pub struct Env {
     /// Required laws that depend on dictionaries of trait arguments.
     /// A logical function takes these proofs after all its dictionaries.
     #[serde(default)]
-    law_guards: LayeredMap<String, Vec<(String, Vec<(usize, t::LawCondition<String>)>)>>,
+    law_guards: LayeredMap<String, t::LawGuards<String>>,
     /// Positions in the callee's declared bounds, independent of its body
     /// and of any stronger evidence available to a particular caller.
     #[serde(default)]
