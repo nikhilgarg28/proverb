@@ -178,6 +178,34 @@ def replay (e : Enabled) : Work α → Outcome α
 
 def result (w : Work α) := replay allRules w
 
+def thenDo (w : Work α) (k : α → Work β) : Work β :=
+  match w with
+  | .done a => k a
+  | .advance n rest => .advance n (thenDo rest k)
+  | .evidence n premise rest => .evidence n premise (thenDo rest k)
+  | .reject n => .reject n
+  | .blocked n why => .blocked n why
+
+theorem thenDo_accept (w : Work α) (k : α → Work β) (enabled : Enabled)
+    (h : (w.thenDo k).replay enabled = .accept out) :
+    ∃ a, w.replay enabled = .accept a ∧ (k a).replay enabled = .accept out := by
+  induction w with
+  | done a => exact ⟨a,rfl,h⟩
+  | reject => simp [thenDo, replay] at h; split at h <;> cases h
+  | blocked => cases h
+  | advance n rest ih =>
+    simp only [thenDo, replay] at h
+    split at h
+    · obtain ⟨a,hr,ha⟩ := ih h
+      exact ⟨a,by simp [replay, *],ha⟩
+    · cases h
+  | evidence n p rest ih =>
+    simp only [thenDo, replay] at h
+    split at h
+    · obtain ⟨a,hr,ha⟩ := ih h
+      exact ⟨a,by simp [replay, *],ha⟩
+    · cases h
+
 theorem derive {w : Work α} (h : Ready w) (e : Enabled) : Walk e w (replay e w) := by
   induction w with
   | done => exact .done
@@ -217,4 +245,18 @@ theorem remove_one {w : Work α} (ok : Ready w) (hit : tag ∈ used w) :
     exact ⟨m,r,.next (.evidence (by simp [withoutRule, Ne.symm eq]) ok.1) h⟩
 
 end Work
+namespace Build
+
+def Yields (action : Build α) (out : α) : Prop :=
+  (action.run allRules Work.done).result = .accept out
+
+def stage (action : Build α) (next : α → Build β) : Build β :=
+  ⟨fun enabled k => (action.run enabled Work.done).thenDo (fun a => (next a).run enabled k)⟩
+
+theorem stage_accept (accepted : Yields (stage action next) out) :
+    ∃ a, Yields action a ∧ Yields (next a) out :=
+  Work.thenDo_accept _ _ allRules accepted
+
+end Build
+
 end Reference.Shared

@@ -12,6 +12,8 @@ REVISIONS = HERE / "Reference" / "rule-revisions.tsv"
 # Owner-approved rule text from companion design PR #951. Require its
 # binding now, and verify the text against it once the design is merged.
 PENDING = {"values.moved"}
+# Retired in companion design PR #951.
+RETIRED = {"elab.join.value"}
 MARKER = re.compile(r"r\[([\w.-]+)\]")
 STATUSES = {"covered", "partly", "applies, not modelled", "outside the fragment", "not a checking rule"}
 
@@ -51,7 +53,7 @@ def inventory():
 def check():
     spec = spec_rules()
     table = inventory()
-    missing = spec.keys() - table.keys()
+    missing = spec.keys() - table.keys() - RETIRED
     missing |= PENDING - table.keys()
     obsolete = table.keys() - spec.keys() - PENDING
     if missing or obsolete:

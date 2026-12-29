@@ -7,10 +7,11 @@ namespace Reference.Shared.VerdictTool
 open Lean
 
 inductive Phase where
-  | typing | source | lower | core
+  | typing | typingValid | source | lower | core
 
 def phaseOf : String → Option Phase
   | "typing" => some .typing
+  | "typing-valid" => some .typingValid
   | "source" => some .source
   | "lower" => some .lower
   | "core" => some .core
@@ -28,13 +29,13 @@ open Sample in
 def runPhase (phase : Phase) (p : Input) : Result :=
   match phase with
   | .typing => collect ((typing p).run allRules Work.done)
+  | .typingValid =>
+    let check := Build.stage (TypingCandidate.propose p) (TypingCandidate.check p ·)
+    collect (check.run allRules Work.done)
   | .source => collect ((do
       let t ← typing p
       source logic (sourceRules logic) t : Build _).run allRules Work.done)
-  | .lower =>
-    let w := program logic search p
-    let s := status w.result
-    collect w (if s.isNone && w.used.contains "elab.join.value" then some (.gap "elab.join.value") else s)
+  | .lower => collect (program logic search p)
   | .core =>
     let w := program logic search p
     collect w (checkedCore p w)
@@ -88,7 +89,7 @@ def ruleChecks (phase : Phase) : List (String × String) :=
     rs.flatMap fun r => r.checkParts.map (r.id, ·)
   checks typingRules ++
     (match phase with
-    | .typing => []
+    | .typing | .typingValid => []
     | _ => checks (sourceRules Sample.logic)) ++
     (match phase with
     | .lower | .core => checks (lowerRules Sample.logic)
@@ -105,7 +106,7 @@ end Reference.Shared.VerdictTool
 
 def main (args : List String) : IO UInt32 := do
   let [name,input,output] := args | do
-    IO.eprintln "usage: FinishVerdictMain typing|source|lower|core input.json output.json"
+    IO.eprintln "usage: FinishVerdictMain typing|typing-valid|source|lower|core input.json output.json"
     return 2
   let some phase := Reference.Shared.VerdictTool.phaseOf name | do
     IO.eprintln s!"unknown phase {name}"

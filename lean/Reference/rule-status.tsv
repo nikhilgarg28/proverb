@@ -230,7 +230,6 @@ elab.hold	outside the fragment
 elab.hole	partly	Reference.Shared.elabHole	Represented counterexamples to index goals. General failed proof search is deferred.
 elab.index-eq	outside the fragment
 elab.join	partly	Reference.Shared.elabJoin	Listed local roots and inherited facts. Field-specific listings, keep and fact synthesis are deferred.
-elab.join.value	applies, not modelled		Two arriving arms and a written local require a conditional snapshot fact.
 elab.kept	outside the fragment
 elab.local	outside the fragment
 elab.loop.writes	partly	Reference.Shared.Tree.written	Lists writes for plain loops. It does not distinguish writes on the back edges from exit-only writes.
@@ -1164,7 +1163,7 @@ values.alias.not-value	outside the fragment
 values.alias.result	outside the fragment
 values.alias.tuple	outside the fragment
 values.alias.whole	outside the fragment
-values.drop	partly	Reference.Shared.valuesDrop	Whole owned record drops planned at scope exit and on splitting edges. General permissions and drop glue are deferred.
+values.drop	partly	Reference.Shared.valuesDropSource, Reference.Shared.valuesDrop	Whole owned record drops planned at scope exit and on splitting edges. General permissions and drop glue are deferred.
 values.drop.before-gives	outside the fragment
 values.drop.call	partly	Reference.Shared.closeAt	Emits a drop-glue call for a whole record. Drop contracts and other exit kinds are deferred.
 values.drop.contract	outside the fragment

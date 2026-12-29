@@ -30,16 +30,50 @@ theorem literalCheckAgrees (fixed : List Ty) (chosen : Ty) :
     cases pointer <;> simp [IntegerTyping.validType, LiteralValid, List.all_eq_true]
   all_goals simp [IntegerTyping.validType, LiteralValid]
 
-theorem findsValidLiteral {p : String} {fixed : List Ty} {chosen : Ty}
-    (accepted : ((IntegerTyping.findType p fixed).run allRules Work.done).result = .accept chosen) :
-    LiteralValid fixed chosen := by
-  let candidate := fixed.head?.getD IntegerTyping.defaultInt
-  by_cases pass : IntegerTyping.validType candidate fixed = true
-  · have same : candidate = chosen := by
-      simpa [IntegerTyping.findType, candidate, pass, Build.act, Work.result, Work.replay, allRules]
-        using accepted
-    rw [← same]
-    exact (literalCheckAgrees _ _).mp pass
-  · simp [IntegerTyping.findType, candidate, pass, Build.blocked, Work.result, Work.replay] at accepted
-
 end Reference.Shared.TypingStage
+
+
+namespace Reference.Shared
+open Proverb.CoreSpec
+
+namespace CoreStage
+
+theorem constantReturn [DecidableEq T] (K : Logic T L) (laws : LogicLaws K)
+    (w : World) (result : Ty) (constant : Const) (ok : ConstOk constant (result.core : CTy T L)) :
+    Valid K w {params := [], result} (.ret (.const constant) []) := by
+  refine ⟨(fun h => nomatch h), ?_⟩
+  apply Checks.ret
+  · rfl
+  · exact Nat.zero_le _
+  · exact Nat.zero_le _
+  · intro _ h; cases h
+  · exact OperandOk.const ok
+  · exact laws.conv_refl _ result
+  · exact ListedWhole.nil
+  · intro _ h; cases h
+  · intro _ h; cases h
+  · exact fun h => nomatch h
+  · rfl
+  · exact JumpArgsOk.nil
+  · intro _ h; cases h
+
+theorem literalRange (n : Int) (width : Nat) (signed : Bool)
+    (fitsWidth : fits n width signed = true) :
+    ConstOk (.int n width signed false) (Ty.int width signed false).core (Tm := T) (LT := L) := by
+  cases signed
+  · simp [fits] at fitsWidth
+    exact .unsigned fitsWidth.1 fitsWidth.2
+  · simp [fits] at fitsWidth
+    exact .signed fitsWidth.1 fitsWidth.2.1 fitsWidth.2.2
+
+/-- Agreement for the direct integer return. The range premise is the
+registered literal check and conversion uses the logic-only law. -/
+theorem integerReturn [DecidableEq T] (K : Logic T L) (laws : LogicLaws K) (w : World)
+    (n : Int) (width : Nat) (signed : Bool) (fitsWidth : fits n width signed = true) :
+    Valid K w {params := [], result := .int width signed false}
+      (.ret (.const (.int n width signed false)) []) :=
+  constantReturn K laws w _ _ (literalRange n width signed fitsWidth)
+
+end CoreStage
+
+end Reference.Shared

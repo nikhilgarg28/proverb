@@ -97,8 +97,8 @@ def forced_checks(source, parts):
         yield Edit(rule, "RuleSite", start, old, new, f"force {part} to pass", part)
 
 
-def verdicts(lean, trees, output, env=None):
-    command([lean, "--run", "FinishVerdictMain.lean", "core", trees, output], env=env)
+def verdicts(lean, trees, output, phase, env=None):
+    command([lean, "--run", "FinishVerdictMain.lean", phase, trees, output], env=env)
     return json.loads(output.read_text())
 
 
@@ -106,7 +106,7 @@ def by_name(outputs):
     return {c["name"]: (c["verdict"], c["detail"]) for o in outputs for c in o["cases"]}
 
 
-def experiment(edit, sources, lean, base_env, work, trees, baseline):
+def experiment(edit, sources, lean, base_env, work, trees, baseline, phase):
     with TemporaryDirectory(prefix="edit-", dir=work) as directory:
         root = Path(directory)
         refs = root / "Reference"
@@ -127,7 +127,7 @@ def experiment(edit, sources, lean, base_env, work, trees, baseline):
                 path = refs / f"{module}.lean"
                 path.write_text(source)
                 command([lean, "-R", root, "-o", path.with_suffix(".olean"), path], env=env)
-            after = by_name(verdicts(lean, t, root / "output.json", env) for t in trees)
+            after = by_name(verdicts(lean, t, root / "output.json", phase, env) for t in trees)
             hits = [{"case": n, "before": old, "after": after[n]}
                     for n, old in baseline.items() if old != after[n]]
             return {"outcome": "detected" if hits else "survived", "changed": hits}
@@ -139,6 +139,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--xtask", type=Path, default=ROOT / "compiler/target/debug/xtask")
     parser.add_argument("--rule", action="append", help="select a rule ID or a prefix")
+    parser.add_argument("--target", choices=("core", "typing", "typing-valid"), default="core",
+                        help="compare ordinary runner verdicts or verdicts for typing candidates")
     parser.add_argument("--corpus", choices=("fixtures", "litmus", "both"), default="both")
     parser.add_argument("--jobs", type=int, default=2)
     parser.add_argument("--out", type=Path)
@@ -161,7 +163,7 @@ def main():
                 export.append("--fixtures")
             command(export, cwd=ROOT)
             trees.append(path)
-        outputs = [verdicts(lean, tree, work / "baseline.json", env) for tree in trees]
+        outputs = [verdicts(lean, tree, work / "baseline.json", args.target, env) for tree in trees]
         baseline = by_name(outputs)
         parts = {tuple(p) for p in outputs[0]["checkParts"]}
         isolated, failures = set(), set()
@@ -172,6 +174,8 @@ def main():
                 if len(failed) == 1 and case["verdict"] == "reject" and case["detail"] == [failed[0]["rule"]]:
                     isolated.add((failed[0]["rule"], failed[0]["part"]))
         edits = list(forced_checks(sources["RuleSite"], parts)) + list(comparisons(sources))
+        if args.target != "core":
+            edits = [e for e in edits if e.module in ("RuleSite", "Finish")]
         if args.rule:
             edits = [e for e in edits if any(e.rule.startswith(rule) for rule in args.rule)]
         edits.sort(key=lambda e: ((e.rule, e.part) in isolated, not e.part, e.rule, e.label))
@@ -183,7 +187,7 @@ def main():
                 # entirely clean trace cannot exercise it.
                 result = {"outcome": "survived", "detail": "no case reaches a false check"}
             else:
-                result = experiment(edit, sources, lean, env, work, trees, baseline)
+                result = experiment(edit, sources, lean, env, work, trees, baseline, args.target)
             return {**asdict(edit), **result}
 
         with ThreadPoolExecutor(max_workers=args.jobs) as pool:

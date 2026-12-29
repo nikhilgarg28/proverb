@@ -1,9 +1,10 @@
 # Should an if join establish a conditional snapshot fact?
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** [Only common facts survive an if join](../design/decisions/if-joins-keep-common-facts.md)
 - **Blocks:** conditional snapshot facts in the shared model and compiler
-- **Rules:** `elab.join.value`, `elab.join`, `logic.facts.exits`
+- **Rules:** `elab.join`, `logic.facts.exits`
 
 ## Question
 
@@ -54,3 +55,10 @@ control using the same conditional term on both sides is accepted.
 The compiler's Core for `swap_one_arm` lists the array with an empty
 proof parameter list. This leaves the shared model's conditional
 join proposal on hold pending the owner's decision.
+
+
+### 2026-12-29, PR #951
+
+The owner [dropped the conditional join fact](https://github.com/nikhilgarg28/proverb/pull/1004#issuecomment-8202626637).
+Only the facts shared by all arriving paths survive. To carry a
+conditional equality, each branch can return a value and its proof.

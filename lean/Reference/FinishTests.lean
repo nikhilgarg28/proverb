@@ -43,7 +43,7 @@ def ids (cases : List Case) := (traces cases).flatten.eraseDups
 -- Every rule seen in the suite has a decided body to which Case.traceKnockout
 -- applies. No separate syntax inventory is consulted by the pipeline.
 #guard corpus.length == 169
-#guard (ids corpus).all (fun id => id ∈ ids decided || id == "elab.join.value")
+#guard (ids corpus).all (fun id => id ∈ ids decided)
 
 def documentedRules : List String :=
   ((include_str "rule-status.tsv").splitOn "
@@ -57,7 +57,7 @@ def registeredRules : List String :=
   (lowerRules logic).map Rule.id
 
 #guard registeredRules.all documentedRules.contains
-#guard (ids corpus).all fun id => documentedRules.contains id || id == "elab.join.value"
+#guard (ids corpus).all fun id => documentedRules.contains id
 #guard corpus.all fun c => verdict c.inputs == c.status
 
 -- Disable each rule on every decided body. Check the first point of
@@ -83,7 +83,7 @@ def exercise (p : Input) (tags : List String) : Bool :=
         | "fn.contract.final" => part == "call facts"
         | "values.exclusive.elements" => part == "separation obligation"
         | "ops.reachable" => part == "statement reachable"
-        | "types.primitive" => ["expression type","type agreement","contract operand types"].contains part
+        | "types.primitive" => ["expression type","type agreement","contract operand types","literal type","integer type choice"].contains part
         | "types.literal.range" => part == "literal fits"
         | "ops.int.neg" => part == "signed negation"
         | "values.place" => part == "expression type"
@@ -102,7 +102,7 @@ def exercise (p : Input) (tags : List String) : Bool :=
         | "logic.hole.fact" | "logic.hole" => part == "hole term"
         | "elab.hole" => part == "no counterexample"
         | "elab.element" => part == "index model"
-        | "values.drop" => part == "drop place"
+        | "values.drop" => part == "drop place" || part == "drop action"
         | _ => false
       | _ => false
     else decide (status r = status w.result)

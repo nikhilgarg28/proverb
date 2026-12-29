@@ -38,23 +38,37 @@ private def renamedPlan : Plan Term SortOf :=
   .bind "answer" (.int 32 false false) (.const (.int 7 32 false false))
     (.ret (.copy (.loc "answer")) [])
 
-example : TypingStage.Valid localInput renamedTree := by
-  apply TypingStage.BodyValid.bind (.fixedInt (by decide))
-  · emptyMem
-  · exact .ret (.localName rfl)
+example : TypingStage.Valid localInput renamedTree := ⟨rfl,rfl⟩
 
-example : SourceStage.Valid logic localInput renamedPlan := by
-  apply SourceStage.BodyValid.bind
-  · rfl
-  · opProof
-  · freshId
-  · apply SourceStage.BodyValid.ret
-    · exact ⟨_,_,rfl,rfl,rfl⟩
-    · opProof
-    · apply SourceStage.CleanupValid.skip
-      · rintro ⟨_,_,same,_⟩
-        cases same
-      · exact .finish
+private def pickedSeven : Selected Term SortOf :=
+  ⟨.int 32 false false,.const (.int 7 32 false false),.value (.int 7 32 false false),
+    initial logic localInput.header,none⟩
+
+private def afterBind : Flow Term SortOf :=
+  pickedSeven.after.addLocal "answer" {ty := pickedSeven.ty, content := .whole pickedSeven.value}
+
+private def pickedAnswer : Selected Term SortOf :=
+  ⟨pickedSeven.ty,.copy (.loc "answer"),pickedSeven.value,afterBind,none⟩
+
+example : SourceStage.Valid logic localInput renamedPlan :=
+  SourceStage.BodyValid.bind (v := pickedSeven) rfl rfl
+    (SourceStage.BodyValid.ret (v := pickedAnswer) rfl rfl rfl)
+
+private def recursive : Input :=
+  ⟨{records := [("R",{fields := [("r",.record "R")]})]},
+   {params := [("r",.val,.record "R")]}, .ret .unit⟩
+
+example : checkedStatus recursive = some (.reject "types.decl.finite") := rfl
+
+example : ¬ TypingStage.Valid recursive recursive.body := by
+  intro accepted
+  have verdict := accepted.1
+  contradiction
+
+private def contraryLiteral : Rule (SourceInput Term SortOf) (SourceAnswer Term SortOf) where
+  id := "test.contradict-literal"
+  applies i := match i.node with | .literal .unit => true | _ => false
+  says _ := {answers := [("Core literal",.literal .bool (.bool true))]}
 
 example : LoweringStage.Valid localInput.header renamedPlan
     (renameSingleReturn "answer" (bodyOf localInput)) :=
@@ -109,58 +123,31 @@ example : ¬ CoreStage.Valid logic withDrop.world withDrop.header (.ret (.const 
         have impossible : true = false := h
         cases impossible
 
+private def pickedUnit : Selected Term SortOf :=
+  ⟨.tuple [],.const .unit,.value .unit,initial logic withDrop.header,none⟩
+
 example : ¬ SourceStage.Valid logic withDrop (.ret (.const .unit) []) := by
   intro accepted
   cases accepted with
-  | ret _ op cleanup =>
-    cases op
-    cases cleanup with
-    | skip skip _ =>
-      exact skip ⟨"R",.var "r",rfl,rfl⟩
+  | ret picked cleanup shape =>
+    change Work.Outcome.accept pickedUnit = _ at picked
+    cases picked
+    cases shape
+    change Work.Outcome.accept (_ :: _) = Work.Outcome.accept [] at cleanup
+    injection cleanup with bad
+    cases bad
 
--- A general checked Core result for closed constant returns, using the
--- fragment's concrete kernel conversion rather than a new logic law.
-theorem constantReturnValid (w : World) (result : Ty) (constant : Const)
-    (ok : ConstOk constant (result.core : CTy Term SortOf)) :
-    CoreStage.Valid logic w {params := [], result} (.ret (.const constant) []) := by
-  refine ⟨(fun h => nomatch h), ?_⟩
-  apply Checks.ret
-  · rfl
-  · exact Nat.zero_le _
-  · exact Nat.zero_le _
-  · emptyMem
-  · exact OperandOk.const ok
-  · rfl
-  · exact ListedWhole.nil
-  · emptyMem
-  · emptyMem
-  · exact fun h => nomatch h
-  · rfl
-  · exact JumpArgsOk.nil
-  · emptyMem
+example : ¬ SourceStage.ValidWith logic (contraryLiteral :: sourceRules logic)
+    withDrop (.ret (.const .unit) []) := by
+  intro accepted
+  cases accepted with
+  | ret picked _ _ => contradiction
 
--- Agreement for every represented closed integer return, across all
--- four independent judgments.
-theorem closedIntegerAgreement (w : World) (n : Int) (bits : Nat) (signed : Bool)
-    (width : 0 < bits) (range : fits n bits signed = true) :
-    let h : Header := {params := [], result := .int bits signed}
-    let p : Input := ⟨w,h,.ret (.num n bits signed)⟩
-    let c := Const.int n bits signed false
-    let plan : Plan Term SortOf := .ret (.const c) []
-    let body : Body Term SortOf := .ret (.const c) []
-    TypingStage.Valid p p.body ∧ SourceStage.Valid logic p plan ∧
-      LoweringStage.Valid h plan body ∧ CoreStage.Valid logic w h body := by
-  have ok : ConstOk (.int n bits signed false) (.int bits signed false : CTy Term SortOf) := by
-    cases signed
-    · have bounds : 0 ≤ n ∧ n < 2 ^ bits := by simpa [fits] using range
-      exact .unsigned bounds.1 bounds.2
-    · have bounds : -(2 ^ (bits - 1)) ≤ n ∧ n < 2 ^ (bits - 1) := by simpa [fits] using range
-      exact .signed width bounds.1 bounds.2
-  refine ⟨.ret (.fixedInt range), ?_, .direct, constantReturnValid w (.int bits signed) _ ok⟩
-  apply SourceStage.BodyValid.ret
-  · rfl
-  · exact OperandOk.const ok
-  · exact .finish
+example : CoreStage.Valid logic {} {params := [], result := .int 8 true}
+    (.ret (.const (.int (-128) 8 true false)) []) :=
+  CoreStage.integerReturn logic fragmentLogicLaws {} (-128) 8 true rfl
+
+example : fits 0 0 true = false := rfl
 
 -- The construction stages currently carry no proof of a type
 -- conversion. The generic interface admits a logic that refuses it.

@@ -7,112 +7,208 @@ choice of local names or return temporary. -/
 namespace Reference.Shared
 open Proverb.CoreSpec
 
-abbrev TypedNames := List (String × (String × Ty))
-
 namespace TypingStage
 
-inductive AtomValid (world : World) (env : TypedNames) (fixed : List Ty) :
-    Atom → Atom → Ty → Prop
-  | unit : AtomValid world env fixed .unit .unit .unit
-  | bool : AtomValid world env fixed (.bool b) (.bool b) .bool
-  | fixedInt : fits n width signed = true →
-      AtomValid world env fixed (.num n width signed) (.num n width signed) (.int width signed)
-  | numeral (n : Nat) (neg : Bool) (written : Option Ty) (width : Nat) (signed : Bool) :
-      (match written with
-       | some t => t = .int width signed
-       | none => LiteralValid fixed (.int width signed)) →
-      (neg = false ∨ signed = true) →
-      (let value := if neg then -(Int.ofNat n) else Int.ofNat n
-       fits value width signed = true) →
-      AtomValid world env fixed (.integer n neg written)
-        (.num (if neg then -(Int.ofNat n) else Int.ofNat n) width signed) (.int width signed)
-  | localName : env.lookup x = some (y,t) →
-      AtomValid world env fixed (.localVar x) (.localVar y) t
-  | field : env.lookup x = some (y,.record record) →
-      world.records.lookup record = some defn → defn.fields.lookup f = some t →
-      AtomValid world env fixed (.field x f) (.field y f) t
-  | ascription : AtomValid world env fixed a b t →
-      AtomValid world env fixed (.annotated a t) b t
-
-inductive BodyValid (world : World) (result : Ty) (uses : List IntegerTyping.Use) :
-    String → TypedNames → Tree → Tree → Prop
-  | finish : BodyValid world result uses site env .done .done
-  | implicitUnit : result = .unit →
-      BodyValid world result uses site env .implicitReturn .implicitReturn
-  | ret : AtomValid world env (IntegerTyping.fixedUses uses site) a b result →
-      BodyValid world result uses site env (.ret a) (.ret b)
-  | bind : AtomValid world env (IntegerTyping.fixedUses uses site) a b t →
-      (∀ pair ∈ env, pair.2.1 ≠ y) →
-      BodyValid world result uses (site ++ ".next") ((x,(y,t))::env) next out →
-      BodyValid world result uses site env (.bind x a next) (.bind y b out)
-
-/-- Validity for a proposed typed tree in the initial straight-line slice. -/
+/-- The candidate determines the explicitly chosen types and binding names.
+The two validation passes use the runner's declaration and body rule sites. -/
 def Valid (p : Input) (out : Tree) : Prop :=
-  let names := p.header.params.map fun (x,_,t) => (x,(x,t))
-  let slots := p.header.params.map fun (x,_,t) => (x,IntegerTyping.Slot.known t)
-  let uses := p.body.fold (IntegerTyping.uses p.world p.header.result) "body" slots
-  BodyValid p.world p.header.result uses "body" names p.body out
+  Build.Yields (typingDeclarations p) () ∧ Build.Yields (TypingCandidate.checkBody p out) ()
+
+theorem typing_valid (accepted : Build.Yields (typing p) typed) : Valid p typed.body := by
+  unfold typing at accepted
+  obtain ⟨_,headers,h⟩ := Build.stage_accept accepted
+  obtain ⟨body,_,h⟩ := Build.stage_accept h
+  obtain ⟨_,checked,done⟩ := Build.stage_accept h
+  change Work.Outcome.accept { p with body } = Work.Outcome.accept typed at done
+  cases done
+  exact ⟨headers,checked⟩
 
 end TypingStage
 
 namespace SourceStage
-variable [DecidableEq T] {L : Type}
+variable [DecidableEq T] [DecidableEq L]
 
-def selectedOperand (w : World) (s : Flow T L) (names : Bindings) : Atom → Operand T L → Prop
-  | .unit, o => o = .const .unit
-  | .bool b, o => o = .const (.bool b)
-  | .num n bits sign, o => o = .const (.int n bits sign false)
-  | .localVar x, o => ∃ y l, names.lookup x = some y ∧ s.lookup y = some l ∧
-      o = (if w.copies l.ty then .copy (.loc y) else .move (.loc y))
-  | .field x f, o => ∃ y l t, names.lookup x = some y ∧ s.lookup y = some l ∧
-      ((w.fields l.ty).bind (·.lookup f)) = some t ∧ w.copies t = true ∧
-      o = .copy (.field (.loc y) f)
-  | _, _ => False
+/-- The candidate chooses binders. The operand, edit and cleanup commitments
+are the results of the source sites, including their registered checks. -/
+inductive BodyValid (K : Logic T L) (rules : SourceRules T L) (w : World) :
+    String → Bindings → Context T L → Tree → Plan T L → Prop
+  | finish : BodyValid K rules w p names s .done .done
+  | ret : Build.Yields (select K rules w s p (a.rename (TypingCandidate.name names))) v →
+      Build.Yields (exits rules w p v.after) cs →
+      out = v.wrap (.ret v.op cs) →
+      BodyValid K rules w p names s (.ret a) out
+  | implicitUnit : Build.Yields (select K rules w s p .unit) v →
+      Build.Yields (exits rules w p s.flow) cs →
+      BodyValid K rules w p names s .implicitReturn (.ret v.op cs)
+  | bind : Build.Yields (select K rules w s p (a.rename (TypingCandidate.name names))) v →
+      Build.Yields (bindName rules w {s with flow := v.after} p y) () →
+      BodyValid K rules w (p ++ ".next") ((x,y)::names)
+        ({s with flow := v.after.addLocal y {ty := v.ty, content := .whole v.value}}) next plan →
+      BodyValid K rules w p names s (.bind x a next) (v.wrap (.bind y v.ty v.op plan))
+  | call : Build.Yields (select K rules w s p (.localVar (TypingCandidate.name names x))) v →
+      BodyValid K rules w (p ++ ".next") names {s with flow := v.after} next plan →
+      BodyValid K rules w p names s (.call f x next)
+        (.call {target := f, before := s.flow, after := v.after} v.op plan)
+  | result : Build.Yields (scalarCallType w p f false) ty →
+      Build.Yields (select K rules w s p (.localVar (TypingCandidate.name names x))) v →
+      Build.Yields (exits rules w p v.after) cs →
+      BodyValid K rules w p names s (.ret (.applied f x))
+        (.result {target := f, before := s.flow, after := v.after} v.op ty cs)
+  | bindCall : Build.Yields (scalarCallType w p f true) ty →
+      Build.Yields (select K rules w s p (.localVar (TypingCandidate.name names arg))) v →
+      Build.Yields (bindName rules w {s with flow := v.after} p y) () →
+      BodyValid K rules w (p ++ ".next") ((x,y)::names)
+        {s with flow := callResultState K p y ty v.after} next plan →
+      BodyValid K rules w p names s (.bind x (.applied f arg) next)
+        (.bindCall y ty {target := f, before := s.flow, after := v.after} v.op plan)
+  | elements :
+      Build.Yields (indexedCall K rules w s p f (TypingCandidate.name names x)
+        (TypingCandidate.name names i) (TypingCandidate.name names j)) (c,n) →
+      BodyValid K rules w (p ++ ".next") names
+        {s with flow := c.after, writes := TypingCandidate.name names x::s.writes} next plan →
+      BodyValid K rules w p names s (.elements f x i j next)
+        (.elements c (TypingCandidate.name names x) (TypingCandidate.name names i)
+          (TypingCandidate.name names j) n plan)
 
-def needsDrop (w : World) (s : Flow T L) (x : String) : Prop :=
-  ∃ t v, s.lookup x = some ⟨.named t [] [] [], .owned, .whole v⟩ ∧
-    w.cleanup (T := T) (L := L) (.named t [] [] []) = true
+def ValidWith (K : Logic T L) (rules : SourceRules T L) (p : Input) (plan : Plan T L) : Prop :=
+  BodyValid K rules p.world "body" (p.header.params.map fun (x,_,_) => (x,x))
+    {flow := initial K p.header} p.body plan
 
--- spec: values.drop elab.drop-order
-inductive CleanupValid (w : World) : Flow T L → List String → List (Cleanup T L) → Prop
-  | finish : CleanupValid w s [] []
-  | skip : ¬ needsDrop w s x → CleanupValid w s rest cs →
-      CleanupValid w s (x::rest) cs
-  | drop : s.lookup x = some ⟨.named t [] [] [], .owned, .whole v⟩ →
-      w.cleanup (T := T) (L := L) (.named t [] [] []) = true →
-      CleanupValid w (take s x) rest cs →
-      CleanupValid w s (x::rest)
-        (.drop (path x) {target := glue t, before := s, after := take s x}::cs)
-
-inductive BodyValid (K : Logic T L) (w : World) (h : Header) :
-    Bindings → Flow T L → Tree → Plan T L → Prop
-  | finish : BodyValid K w h names s .done .done
-  | ret : selectedOperand w s names a o →
-      OperandOk K (declarations K w) s o h.result.core content after →
-      CleanupValid w after (after.locals.map Prod.fst).reverse cs →
-      BodyValid K w h names s (.ret a) (.ret o cs)
-  | implicitUnit : h.result = .unit →
-      CleanupValid w s (s.locals.map Prod.fst).reverse cs →
-      BodyValid K w h names s .implicitReturn (.ret (.const .unit) cs)
-  | bind : selectedOperand w s names a o →
-      OperandOk K (declarations K w) s o t content after →
-      after.fresh y →
-      BodyValid K w h ((x,y)::names) (after.addLocal y {ty := t, content := .whole content})
-        next plan →
-      BodyValid K w h names s (.bind x a next) (.bind y t o plan)
-  | call : w.functions.lookup f = some callee → callee.params = [(arg,.val,t)] →
-      callee.result = .unit → callee.needs = [] → callee.finalEquals = [] →
-      selectedOperand w s names (.localVar x) o →
-      OperandOk K (declarations K w) s o t.core content after →
-      BodyValid K w h names after next plan →
-      BodyValid K w h names s (.call f x next)
-        (.call {target := f, before := s, after} o plan)
-
-/-- A concrete source plan for straight-line value operands, locals,
-unit calls and returns. Its scope-exit actions follow the incoming flow. -/
 def Valid (K : Logic T L) (p : Input) (plan : Plan T L) : Prop :=
-  BodyValid K p.world p.header (p.header.params.map fun (x,_,_) => (x,x))
-    (initial K p.header) p.body plan
+  ValidWith K (sourceRules K) p plan
+
+def Direct : Atom → Prop
+  | .applied .. => False
+  | _ => True
+
+/-- The straight-line fragment can select values, perform cleanup, and
+call functions by value or with separate indexed mutable arguments. -/
+inductive Straight : Tree → Prop
+  | done : Straight .done
+  | implicitUnit : Straight .implicitReturn
+  | ret : Direct a → Straight (.ret a)
+  | bind : Direct a → Straight next → Straight (.bind x a next)
+  | call : Straight next → Straight (.call f x next)
+  | result : Straight (.ret (.applied f x))
+  | bindCall : Straight next → Straight (.bind x (.applied f arg) next)
+  | elements : Straight next → Straight (.elements f x i j next)
+
+private inductive IdentityBindings : Bindings → Prop
+  | nil : IdentityBindings []
+  | cons : IdentityBindings names → IdentityBindings ((x,x)::names)
+
+private theorem identityName (h : IdentityBindings names) (x : String) :
+    TypingCandidate.name names x = x := by
+  induction h with
+  | nil => rfl
+  | @cons _ y _ ih =>
+    by_cases eq : y = x
+    · subst y
+      simp [TypingCandidate.name]
+    · have ne : x ≠ y := Ne.symm eq
+      have differs : (x == y) = false := beq_eq_false_iff_ne.mpr ne
+      simpa [TypingCandidate.name,List.lookup_cons,differs] using ih
+
+private theorem renameIdentity (h : IdentityBindings names) (a : Atom) :
+    a.rename (TypingCandidate.name names) = a := by
+  induction a <;> simp_all [Atom.rename,identityName h]
+
+private theorem straightNode (K : Logic T L) (rules : SourceRules T L) (w : World)
+    (header : Header) (straight : Straight tree) (namesOk : IdentityBindings names)
+    (accepted : Build.Yields (tree.fold (sourceNode K rules w header) p s) (plan,output)) :
+    BodyValid K rules w p names s tree plan := by
+  induction straight generalizing names p s plan output with
+  | done =>
+    change Work.Outcome.accept (Plan.done,s) = Work.Outcome.accept (plan,output) at accepted
+    cases accepted
+    exact .finish
+  | implicitUnit =>
+    simp only [Tree.fold,sourceNode] at accepted
+    obtain ⟨v,picked,h⟩ := Build.stage_accept accepted
+    obtain ⟨cs,cleanup,h⟩ := Build.stage_accept h
+    change Work.Outcome.accept (Plan.ret v.op cs,s) = Work.Outcome.accept (plan,output) at h
+    cases h
+    exact .implicitUnit picked cleanup
+  | @ret a direct =>
+    cases a <;> cases direct <;> simp only [Tree.fold,sourceNode] at accepted
+    all_goals
+      obtain ⟨v,picked,h⟩ := Build.stage_accept accepted
+      obtain ⟨cs,cleanup,h⟩ := Build.stage_accept h
+      change Work.Outcome.accept (v.wrap (.ret v.op cs),_) = Work.Outcome.accept (plan,output) at h
+      cases h
+      apply BodyValid.ret _ cleanup rfl
+      rw [renameIdentity namesOk]
+      exact picked
+  | @bind a next x direct _ ih =>
+    cases a <;> cases direct <;> simp only [Tree.fold,sourceNode] at accepted
+    all_goals
+      obtain ⟨v,picked,h⟩ := Build.stage_accept accepted
+      obtain ⟨chosen,named,h⟩ := Build.stage_accept h
+      cases chosen
+      obtain ⟨⟨rest,after⟩,continued,h⟩ := Build.stage_accept h
+      change Work.Outcome.accept (v.wrap (.bind x v.ty v.op rest),after) =
+        Work.Outcome.accept (plan,output) at h
+      cases h
+      apply BodyValid.bind _ named (ih (.cons namesOk) continued)
+      rw [renameIdentity namesOk]
+      exact picked
+  | @call next f x _ ih =>
+    simp only [Tree.fold,sourceNode] at accepted
+    obtain ⟨v,picked,h⟩ := Build.stage_accept accepted
+    obtain ⟨⟨rest,after⟩,continued,h⟩ := Build.stage_accept h
+    change Work.Outcome.accept (.call {target := f,before := s.flow,after := v.after} v.op rest,after) =
+      Work.Outcome.accept (plan,output) at h
+    cases h
+    apply BodyValid.call _ (ih namesOk continued)
+    rw [identityName namesOk]
+    exact picked
+  | @result f x =>
+    simp only [Tree.fold,sourceNode] at accepted
+    obtain ⟨ty,scalar,h⟩ := Build.stage_accept accepted
+    obtain ⟨v,picked,h⟩ := Build.stage_accept h
+    obtain ⟨cs,cleanup,h⟩ := Build.stage_accept h
+    change Work.Outcome.accept (.result {target := f,before := s.flow,after := v.after} v.op ty cs,_) =
+      Work.Outcome.accept (plan,output) at h
+    cases h
+    exact .result scalar (by simpa only [identityName namesOk] using picked) cleanup
+  | @bindCall next x f arg _ ih =>
+    simp only [Tree.fold,sourceNode] at accepted
+    obtain ⟨ty,scalar,h⟩ := Build.stage_accept accepted
+    obtain ⟨v,picked,h⟩ := Build.stage_accept h
+    obtain ⟨chosen,named,h⟩ := Build.stage_accept h
+    cases chosen
+    obtain ⟨⟨rest,after⟩,continued,h⟩ := Build.stage_accept h
+    change Work.Outcome.accept (.bindCall x ty {target := f,before := s.flow,after := v.after} v.op rest,after) =
+      Work.Outcome.accept (plan,output) at h
+    cases h
+    exact .bindCall scalar (by simpa only [identityName namesOk] using picked) named
+      (ih (.cons namesOk) continued)
+  | @elements next f x i j _ ih =>
+    simp only [Tree.fold,sourceNode] at accepted
+    obtain ⟨⟨c,n⟩,called,h⟩ := Build.stage_accept accepted
+    obtain ⟨⟨rest,after⟩,continued,h⟩ := Build.stage_accept h
+    change Work.Outcome.accept (Plan.elements c x i j n rest,after) =
+      Work.Outcome.accept (plan,output) at h
+    cases h
+    simpa only [identityName namesOk] using
+      BodyValid.elements (K := K) (rules := rules) (w := w) (s := s) (p := p) (names := names)
+        (f := f) (x := x) (i := i) (j := j) (c := c) (n := n) (next := next) (plan := rest)
+        (by simpa only [identityName namesOk] using called)
+        (by simpa only [identityName namesOk] using ih namesOk continued)
+
+private theorem parameterBindings : ∀ params : List (String × Mode × Ty),
+    IdentityBindings (params.map fun (x,_,_) => (x,x))
+  | [] => .nil
+  | (_,_,_) :: rest => .cons (parameterBindings rest)
+
+theorem source_valid (K : Logic T L) (rules : SourceRules T L) (p : Input)
+    (straight : Straight p.body)
+    (accepted : Build.Yields (source K rules p) plan) : ValidWith K rules p plan := by
+  unfold source at accepted
+  obtain ⟨⟨candidate,output⟩,body,h⟩ := Build.stage_accept accepted
+  change Work.Outcome.accept candidate = Work.Outcome.accept plan at h
+  cases h
+  exact straightNode K rules p.world p.header straight (parameterBindings p.header.params) body
 
 end SourceStage
 

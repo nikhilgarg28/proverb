@@ -90,6 +90,8 @@ def logic : Logic Term SortOf where
   outside _ _ _ := .unavailable
   rangesApart _ _ _ _ := .unavailable
 
+theorem fragmentLogicLaws : LogicLaws logic := ⟨fun _ _ => rfl⟩
+
 -- The executable oracle for this concrete logic and these declarations.
 -- This check is separate from the kernel-checked corpus certificates.
 def oracle (w : World) : Oracle Term SortOf where
@@ -115,7 +117,7 @@ def checkedCore (p : Input) (task : Work (Body Term SortOf)) : Status := Id.run 
   match task.result with
   | .accept body =>
     match checkFn logic (declarations logic p.world) (oracle p.world) (p.header.sig logic) body with
-    | .ok _ => return if task.used.contains "elab.join.value" then some (.gap "elab.join.value") else none
+    | .ok _ => return none
     | .error e => return some (.modelError s!"Core at {e.path}: {e}")
   | out => return status out
 

@@ -81,7 +81,7 @@ witness fifth_shadow_param from fixture% "finish/fifth/shadow_param.prvb"
 witness fifth_swap_after_ret_loop from fixture% "finish/fifth/swap_after_ret_loop.prvb"
     expect none
 witness fifth_swap_moved_needs from fixture% "finish/fifth/swap_moved_needs.prvb"
-    expect (some (.gap "elab.join.value"))
+    expect none
 witness fifth_swap_wrong_bound from fixture% "finish/fifth/swap_wrong_bound.prvb"
     expect (some (.reject "elab.hole"))
 witness fifth_unknown_fn from fixture% "finish/fifth/unknown_fn.prvb"

@@ -14,18 +14,6 @@ def moved (s : Flow T L) (x : String) : Bool :=
 
 def take (s : Flow T L) (x : String) := (s.setContent x .moved).forget (path x)
 
--- spec: values.drop
-def clean (w : World) (s : Flow T L) (xs : List String) : Arrival T L :=
-  xs.foldl (fun a x =>
-    match a.after.lookup x with
-    | some {ty := .named t [] [] [], access := .owned, content := .whole _, ..} =>
-      if w.cleanup (T := T) (L := L) (.named t [] [] []) then
-        let next := take a.after x
-        {a with after := next, cleanup := a.cleanup ++
-          [.drop (path x) {target := glue t, before := a.after, after := next}]}
-      else a
-    | _ => a) (Arrival.mk s [] s)
-
 -- spec: values.open.join core.check.join core.check.loop
 open ArrivalShape
 
@@ -130,6 +118,7 @@ inductive SourceSite (T L : Type) where
   | arm (cond tag site : String)
   | indexedCall (callee base left right site : String)
   | scopeExit (retained : Nat)
+  | cleanupRoot (name : String)
   | literal (a : Atom)
   | bind (name : String)
   | transfer (way : Direction)
@@ -152,8 +141,8 @@ inductive SourceAnswer (T L : Type) where
   | copy
   | move
   | roots (names : List String)
-  | localName (name : String)
   | literal (ty : Ty) (value : Const)
+  | dropTarget (callee : Option String)
   deriving DecidableEq
 
 def arrivingShapes (w : World) (s : Flow T L) (edges : At (Flow T L)) :=
@@ -248,9 +237,11 @@ def typesStruct : Rule (SourceInput T L) (SourceAnswer T L) where
 -- spec: values.local
 def valuesLocal : Rule (SourceInput T L) (SourceAnswer T L) where
   id := "values.local"
+  checkParts := ["initialized local"]
   applies i := match i.node with | .bind _ => true | _ => false
   says i := match i.node with
-    | .bind x => {answers := [("initialized local",.localName x)]}
+    | .bind x =>
+      {checks := [("initialized local",decide (x ∉ i.old.flow.names))]}
     | _ => {}
 
 -- spec: ops.loop
@@ -346,9 +337,22 @@ def fnContractFinal (K : Logic T L) : Rule (SourceInput T L) (SourceAnswer T L) 
       {answers := entries.toList}
     | _ => {}
 
+-- spec: values.drop
+def valuesDropSource : Rule (SourceInput T L) (SourceAnswer T L) where
+  id := "values.drop"
+  applies input := match input.node with | .cleanupRoot _ => true | _ => false
+  says input := match input.node with
+    | .cleanupRoot x =>
+      let callee := match input.old.flow.lookup x with
+        | some {ty := .named t [] [] [], access := .owned, content := .whole _, ..} =>
+          if input.world.cleanup (T := T) (L := L) (.named t [] [] []) then some (glue t) else none
+        | _ => none
+      {answers := [("drop action",.dropTarget callee)]}
+    | _ => {}
+
 def sourceRules (K : Logic T L) : SourceRules T L :=
   [valuesOpenJoin,valuesModesBare,valuesMoved,valuesOpenOwned,valuesOpenMove,typesStruct,valuesLocal,opsLoop,elabJoin,
-   elabDecides,logicFactsFlow K,elabDropOrder,logicVersion K,fnContractFinal K]
+   elabDecides,logicFactsFlow K,elabDropOrder,valuesDropSource,logicVersion K,fnContractFinal K]
 
 -- Interpret state edits. The site supplies their names, destinations, and
 -- values; this interpreter does not choose an edit.
@@ -375,17 +379,28 @@ def endOrder (rules : SourceRules T L) (w : World) (s : Flow T L) (p : String)
     | return ← RuleSite.modelError .source p "locals to end"
   return names
 
+def clean (rules : SourceRules T L) (w : World) (s : Flow T L) (p : String)
+    (xs : List String) : Build (Arrival T L) :=
+  xs.foldlM (fun a x => do
+    let .dropTarget callee ← RuleSite.one .source p "drop action"
+        ⟨.cleanupRoot x,w,{flow := a.after}⟩ rules
+      | return ← RuleSite.modelError .source p "drop action"
+    let some target := callee | return a
+    let next := take a.after x
+    return {a with after := next, cleanup := a.cleanup ++
+      [.drop (path x) {target, before := a.after, after := next}]}) (Arrival.mk s [] s)
+
 def exits (rules : SourceRules T L) (w : World) (p : String) (s : Flow T L) :
     Build (List (Cleanup T L)) := do
   let names ← endOrder rules w s p 0
-  return (clean w s names).cleanup
+  return (← clean rules w s p names).cleanup
 
 def leaveArm (rules : SourceRules T L) (w : World) (p : String) (base s : Flow T L) :
     Build (Arrival T L) := do
   let names ← endOrder rules w s p base.locals.length
-  return names.foldl (fun a name =>
-    let d := clean w a.after [name]
-    {a with cleanup := a.cleanup ++ d.cleanup ++ [.endLocal name], after := d.after.removeLocal name})
+  names.foldlM (fun a name => do
+    let d ← clean rules w a.after p [name]
+    return {a with cleanup := a.cleanup ++ d.cleanup ++ [.endLocal name], after := d.after.removeLocal name})
     (Arrival.mk s [] s)
 
 def branchFlow (rules : SourceRules T L) (w : World) (s : Context T L) (p c tag : String) :
@@ -394,10 +409,8 @@ def branchFlow (rules : SourceRules T L) (w : World) (s : Context T L) (p c tag 
     | return ← RuleSite.modelError .source p "arm facts"
   return applySource w s.flow (.facts fs)
 
-def bindName (rules : SourceRules T L) (w : World) (s : Context T L) (p x : String) : Build String := do
-  let .localName name ← RuleSite.one .source p "initialized local" ⟨.bind x,w,s⟩ rules
-    | return ← RuleSite.modelError .source p "initialized local"
-  return name
+def bindName (rules : SourceRules T L) (w : World) (s : Context T L) (p x : String) : Build Unit :=
+  RuleSite.check .source p ["initialized local"] ⟨.bind x,w,s⟩ rules
 
 def reconcile (K : Logic T L) (rules : SourceRules T L) (w : World) (h : Header) (p : String) (site : JoinState.Site)
     (old : Context T L) (edges : At (Flow T L)) (writes : List String) : Build (JoinSummary T L) := do
@@ -412,7 +425,7 @@ def reconcile (K : Logic T L) (rules : SourceRules T L) (w : World) (h : Header)
     | return ← RuleSite.silent .source p "unavailable locals"
   let arrivals ← edges.mapM fun (tag,t) => do
     let a ← leaveArm rules w (p ++ "." ++ tag) s t
-    let d := clean w a.after xs.reverse
+    let d ← clean rules w a.after (p ++ "." ++ tag) xs.reverse
     return (tag,{a with after := d.after,cleanup := a.cleanup ++ d.cleanup})
   let post := arrivals.map fun (tag,a) => (tag,a.after)
   if !s.locals.all (fun (x,l) =>
@@ -515,11 +528,36 @@ def joinEdges (K : Logic T L) (rules : SourceRules T L) (w : World) (h : Header)
   let edges := [("true",a),("false",b)].filterMap fun (tag,t) =>
     if t.live then some (tag,t.flow) else none
   let writes := changes a ++ changes b
-  if edges.length > 1 && !writes.isEmpty then
-    Build.act (src p "elab.join.value") ()
   let j ← reconcile K rules w h p .ordinary s edges writes
   return (j,{s with flow := j.entry, joined := j.unavailable, writes := j.listed.map Listed.place ++ s.writes
                     transfers := a.transfers ++ b.transfers ++ s.transfers})
+
+def scalarCallType (w : World) (p f : String) (initializer : Bool) : Build (CTy T L) := do
+  let step := src p "elab.decides"
+  let some sig := w.functions.lookup f | return ← .blocked step "callee"
+  if !scalar sig.result then
+    return ← .blocked step (if initializer then "call initializer outside scalar fragment" else "non-scalar result")
+  if initializer && (!sig.needs.isEmpty || !sig.finalEquals.isEmpty) then
+    return ← .blocked step "call initializer outside scalar fragment"
+  return sig.result.core
+
+def callResultState (K : Logic T L) (p name : String) (ty : CTy T L) (s : Flow T L) : Flow T L :=
+  let result := "$init." ++ p
+  (s.addLogic [(result,K.snap ty)]).addLocal name {ty,content := .whole (K.var result)}
+
+def indexedCall (K : Logic T L) (rules : SourceRules T L) (w : World) (s : Context T L)
+    (p f x i j : String) : Build (Call T L × Nat) := do
+  let step := src p "elab.decides"
+  let (.array _ (.lit n),.lent true,_) ← whole rules w s p x | return ← .blocked step "array access"
+  discard (whole rules w s p i)
+  discard (whole rules w s p j)
+  let some callee := w.functions.lookup f | return ← .blocked step "callee"
+  let ans ← RuleSite.run .source p ["call content","call facts"] ⟨.indexedCall f x i j p,w,s⟩ rules
+  let some content := ans.lookup "call content" | return ← RuleSite.modelError .source p "call content"
+  let some facts := ans.lookup "call facts" | return ← RuleSite.modelError .source p "call facts"
+  let post := applySource w (applySource w s.flow content) facts
+  let names := (callee.sig K).gives.map (fun q => q.1 ++ p)
+  return ({target := f,posts := names,before := s.flow,after := post},n)
 
 def sourceNode (K : Logic T L) (rules : SourceRules T L) (w : World) (h : Header) (p : String)
     (node : Layer (Source T L)) : Source T L := fun s => do
@@ -527,8 +565,9 @@ def sourceNode (K : Logic T L) (rules : SourceRules T L) (w : World) (h : Header
   match node with
   | .done => return (.done,s)
   | .implicitReturn =>
-    let v ← select K rules w s p .unit
-    return (.ret v.op (← exits rules w p s.flow),s)
+    Build.stage (select K rules w s p .unit) fun v =>
+    Build.stage (exits rules w p s.flow) fun cs =>
+    pure (.ret v.op cs,s)
   | .afterTerminal t _ => t s
   | .transfer d =>
     RuleSite.check .source p ["loop target"] ⟨.transfer d,w,s⟩ rules
@@ -552,48 +591,37 @@ def sourceNode (K : Logic T L) (rules : SourceRules T L) (w : World) (h : Header
     let (rest,u) ← k {s with flow := exit.entry, joined := exit.unavailable, writes := writes ++ s.writes}
     return (.loop head exit b rest,u)
   | .ret (.applied f x) =>
-    let some h' := w.functions.lookup f | return ← .blocked step "callee"
-    if !scalar h'.result then return ← .blocked step "non-scalar result"
-    let a ← select K rules w s p (.localVar x)
+    Build.stage (scalarCallType w p f false) fun ty =>
+    Build.stage (select K rules w s p (.localVar x)) fun a =>
     let c := {target := f,before := s.flow,after := a.after : Call T L}
-    return (.result c a.op h'.result.core (← exits rules w p a.after),{s with flow := a.after, live := false})
+    Build.stage (exits rules w p a.after) fun cs =>
+    pure (.result c a.op ty cs,{s with flow := a.after, live := false})
   | .ret a =>
-    let v ← select K rules w s p a
-    return (v.wrap (.ret v.op (← exits rules w p v.after)),{s with flow := v.after, live := false})
+    Build.stage (select K rules w s p a) fun v =>
+    Build.stage (exits rules w p v.after) fun cs =>
+    pure (v.wrap (.ret v.op cs),{s with flow := v.after, live := false})
   | .bind x (.applied f arg) k =>
-    let some sig := w.functions.lookup f | return ← .blocked step "callee"
-    if !scalar sig.result || !sig.needs.isEmpty || !sig.finalEquals.isEmpty then
-      return ← .blocked step "call initializer outside scalar fragment"
-    let v ← select K rules w s p (.localVar arg)
-    let name ← bindName rules w {s with flow := v.after} p x
-    let ty := sig.result.core
-    let result := K.var ("$init." ++ p)
-    let t := (v.after.addLogic [("$init." ++ p,K.snap ty)]).addLocal name {ty,content := .whole result}
-    let (rest,u) ← k {s with flow := t}
-    return (.bindCall name ty {target := f,before := s.flow,after := v.after} v.op rest,u)
+    Build.stage (scalarCallType w p f true) fun ty =>
+    Build.stage (select K rules w s p (.localVar arg)) fun v =>
+    Build.stage (bindName rules w {s with flow := v.after} p x) fun () =>
+    let t := callResultState K p x ty v.after
+    Build.stage (k {s with flow := t}) fun (rest,u) =>
+    pure (.bindCall x ty {target := f,before := s.flow,after := v.after} v.op rest,u)
   | .bind x a k =>
-    let v ← select K rules w s p a
-    let x ← bindName rules w {s with flow := v.after} p x
+    Build.stage (select K rules w s p a) fun v =>
+    Build.stage (bindName rules w {s with flow := v.after} p x) fun () =>
     let t := v.after.addLocal x {ty := v.ty,content := .whole v.value}
-    let (rest,u) ← k {s with flow := t}
-    return (v.wrap (.bind x v.ty v.op rest),u)
+    Build.stage (k {s with flow := t}) fun (rest,u) =>
+    pure (v.wrap (.bind x v.ty v.op rest),u)
   | .call f x k =>
-    let a ← select K rules w s p (.localVar x)
+    Build.stage (select K rules w s p (.localVar x)) fun a =>
     let c := {target := f,before := s.flow,after := a.after : Call T L}
-    let (rest,u) ← k {s with flow := a.after}
-    return (.call c a.op rest,u)
+    Build.stage (k {s with flow := a.after}) fun (rest,u) =>
+    pure (.call c a.op rest,u)
   | .elements f x i j k =>
-    let (.array _ (.lit n),.lent true,_) ← whole rules w s p x | return ← .blocked step "array access"
-    discard (whole rules w s p i)
-    discard (whole rules w s p j)
-    let some callee := w.functions.lookup f | return ← .blocked step "callee"
-    let ans ← RuleSite.run .source p ["call content","call facts"] ⟨.indexedCall f x i j p,w,s⟩ rules
-    let some content := ans.lookup "call content" | return ← RuleSite.modelError .source p "call content"
-    let some facts := ans.lookup "call facts" | return ← RuleSite.modelError .source p "call facts"
-    let post := applySource w (applySource w s.flow content) facts
-    let (rest,u) ← k {s with flow := post, writes := x::s.writes}
-    let names := (callee.sig K).gives.map (fun q => q.1 ++ p)
-    return (.elements {target := f,posts := names,before := s.flow,after := post} x i j n rest,u)
+    Build.stage (indexedCall K rules w s p f x i j) fun (c,n) =>
+    Build.stage (k {s with flow := c.after, writes := x::s.writes}) fun (rest,u) =>
+    pure (.elements c x i j n rest,u)
   | .branch c yes no k =>
     discard (whole rules w s p c)
     let (l,a) ← yes {s with flow := ← branchFlow rules w s p c "true", transfers := []}
@@ -610,8 +638,8 @@ def sourceNode (K : Logic T L) (rules : SourceRules T L) (w : World) (h : Header
     return (.tail c l r,s)
   | _ => .blocked step "statement"
 
-def source (K : Logic T L) (rules : SourceRules T L) (p : Input) : Build (Plan T L) := do
-  let (plan,_) ← p.body.fold (sourceNode K rules p.world p.header) "body" {flow := initial K p.header}
-  return plan
+def source (K : Logic T L) (rules : SourceRules T L) (p : Input) : Build (Plan T L) :=
+  Build.stage (p.body.fold (sourceNode K rules p.world p.header) "body" {flow := initial K p.header})
+    (fun (plan,_) => pure plan)
 
 end Reference.Shared

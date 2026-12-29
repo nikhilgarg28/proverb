@@ -144,18 +144,67 @@ theorem mergeAnswers_order [DecidableEq α] {left right : String → List (Strin
   exact ⟨forward left right perm parts values,
          forward right left (fun part => (perm part).symm) parts values⟩
 
-def run [DecidableEq α] (stage : Stage) (site : String) (required : List String)
-    (input : ι) (rules : List (Rule ι α)) : Build (List (String × α)) := ⟨fun enabled k =>
-  let claims := (rules.filter fun r => enabled r.id && r.applies input).map fun r => (r.id,r.says input)
+def claims (enabled : Enabled) (input : ι) (rules : List (Rule ι α)) :=
+  (rules.filter fun r => enabled r.id && r.applies input).map fun r => (r.id,r.says input)
+
+def Valid [DecidableEq α] (rules : List (Rule ι α)) (required : List String)
+    (input : ι) (candidate : List (String × α)) : Prop :=
+  resolve required (claims allRules input rules) = .ok candidate
+
+private def emit (stage : Stage) (site : String) (rejectGap : Option String)
+    (found : List (String × Claims α)) (result : Except Failure (List (String × α)))
+    (k : List (String × α) → Work β) : Work β :=
   let atSite := Node.at stage site
   let observed := fun (id,c) => c.checks.map fun (part,passed) => CheckResult.mk id part passed
-  let summary := fun id => {atSite id with checks := claims.flatMap observed}
-  match resolve required claims with
-  | .error (.reject (id::ids)) => .reject {summary id with otherRules := ids}
+  let summary := fun id => {atSite id with checks := found.flatMap observed}
+  match result with
+  | .error (.reject (id::ids)) =>
+    match rejectGap with
+    | some reason => .blocked (summary id) (.unmodelled reason)
+    | none => .reject {summary id with otherRules := ids}
   | .error (.reject []) => .blocked (atSite "") (.modelError "empty rejection")
   | .error (.gap why) => .blocked (summary "") why
-  | .ok answers => claims.foldr
-      (fun (id,c) rest => .advance {atSite id with checks := observed (id,c)} rest) (k answers)⟩
+  | .ok answers => found.foldr
+      (fun (id,c) rest => .advance {atSite id with checks := observed (id,c)} rest) (k answers)
+
+def run [DecidableEq α] (stage : Stage) (site : String) (required : List String)
+    (input : ι) (rules : List (Rule ι α)) (rejectGap : Option String := none) :
+    Build (List (String × α)) := ⟨fun enabled k =>
+  let found := claims enabled input rules
+  emit stage site rejectGap found (resolve required found) k⟩
+
+private theorem resultAdvanceFold (xs : List ι) (node : ι → Node) (done : Work α) :
+    (xs.foldr (fun a rest => Work.advance (node a) rest) done).result = done.result := by
+  induction xs with
+  | nil => rfl
+  | cons _ _ ih => simpa [Work.result, Work.replay, allRules] using ih
+
+theorem run_ok [DecidableEq α] {rules : List (Rule ι α)} {required input candidate}
+    (ok : Valid rules required input candidate) (k : List (String × α) → Work β) :
+    ((run stage site required input rules rejectGap).run allRules k).result = (k candidate).result := by
+  unfold Valid at ok
+  change (emit stage site rejectGap (claims allRules input rules)
+    (resolve required (claims allRules input rules)) k).result = _
+  rw [ok]
+  unfold emit
+  apply resultAdvanceFold
+
+theorem accepted_valid [DecidableEq α] {rules : List (Rule ι α)} {required input candidate}
+    (accepted : ((run stage site required input rules).run allRules Work.done).result =
+      .accept candidate) : Valid rules required input candidate := by
+  change (emit stage site none (claims allRules input rules)
+    (resolve required (claims allRules input rules)) Work.done).result = _ at accepted
+  generalize h : resolve required (claims allRules input rules) = decision at accepted
+  cases decision with
+  | ok answers =>
+    unfold emit at accepted
+    rw [resultAdvanceFold] at accepted
+    cases accepted
+    exact h
+  | error failure =>
+    cases failure with
+    | reject ids => cases ids <;> simp [emit, Work.result, Work.replay, allRules] at accepted
+    | gap why => simp [emit, Work.result, Work.replay] at accepted
 
 def check [DecidableEq α] (stage : Stage) (site : String) (parts : List String)
     (input : ι) (rules : List (Rule ι α)) : Build Unit :=

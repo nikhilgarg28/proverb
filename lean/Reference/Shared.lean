@@ -40,7 +40,7 @@ inductive Atom where
   | applied (fn arg : String)
   | element (x : String) (index : Nat)
   | construct (name : String) (fields : List (String × Int))
-  deriving Repr
+  deriving Repr, DecidableEq
 
 inductive Direction where
   | again | leave
@@ -133,6 +133,11 @@ def Ty.core : Ty → CTy T L
   | .int w s z => .int w s z
   | .record x => .named x [] [] []
   | .array t n => .array t.core (.lit n)
+
+/-- Agreement assumes only laws of the logic. These proofs are separate
+from stage output and from proofs of the Core statement rules. -/
+structure LogicLaws (K : Logic T L) : Prop where
+  conv_refl : ∀ (ctx : List (String × L)) (t : Ty), K.convTy ctx [] t.core t.core
 
 def Ty.word := Ty.int 64 false true
 
