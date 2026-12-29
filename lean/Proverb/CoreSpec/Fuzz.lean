@@ -28,7 +28,7 @@ written with the struct opened for it; an enum taken apart by `case`;
 scalars written again, `&mut` parameters among them; branches on a `bool`;
 calls of earlier helpers, lending distinct places; and loops of a few
 rounds, nested up to two deep, which list every local their round may
-write. Each arm of a branch or `case` finishes the body on its own. `main`
+write, a struct often by the one field of it that the round may. Each arm of a branch or `case` finishes the body on its own. `main`
 calls every helper, then folds every integer it holds, struct fields
 included, into one `u64` and returns it, since the test harness prints
 only a scalar.
@@ -76,6 +76,9 @@ inductive Mistake where
   /-- A local written in a loop's round and read after the loop, but not
   listed at the loop's head and exit. -/
   | unlistedWrite
+  /-- A field of a local moved out in a loop's round, where the loop's exit
+  lists another field of it. -/
+  | unlistedField
   /-- One local lent by `&mut` twice to one call. -/
   | mutAlias
   /-- A local lent by `&` where the parameter is `&mut`. -/
@@ -87,7 +90,7 @@ inductive Mistake where
 def Mistake.all : List Mistake :=
   [.literal, .argType, .primSig, .readBeforeWrite, .unknownLocal, .arity, .resultType,
    .missingArm, .duplicateArm, .noField, .useAfterMove, .moveInLoop, .unlistedWrite,
-   .mutAlias, .argMode, .unknownLoop]
+   .mutAlias, .argMode, .unknownLoop, .unlistedField]
 
 def Mistake.slug : Mistake → String
   | .literal => "literal"
@@ -103,6 +106,7 @@ def Mistake.slug : Mistake → String
   | .useAfterMove => "use-after-move"
   | .moveInLoop => "move-in-loop"
   | .unlistedWrite => "unlisted-write"
+  | .unlistedField => "unlisted-field"
   | .mutAlias => "mut-alias"
   | .argMode => "arg-mode"
   | .unknownLoop => "unknown-loop"
@@ -120,6 +124,7 @@ def Mistake.rule : Mistake → String
   | .useAfterMove => "core.check.unpack"
   | .moveInLoop => "core.check.move"
   | .unlistedWrite => "core.check.copy"
+  | .unlistedField => "core.check.join"
   | .mutAlias => "core.check.apart"
   | .argMode => "core.check.call"
   | .unknownLoop => "core.check.loop"
@@ -220,6 +225,9 @@ structure Ctx where
   pinned : List String := []
   /-- The `&` and `&mut` parameters. -/
   borrowed : List String := []
+  /-- The structs in `frozen` of which a statement may still write one field,
+  with that field. -/
+  parts : List (String × String) := []
   fin : Finish
   depth : Nat := 0
 
@@ -466,6 +474,19 @@ def Gen.planted (g : Gen) (m : Mistake) (c : Ctx) (rest : Gen → Ctx → S × G
         (.var t T (.assign (loc t) (.use b)
           (.clear (loc z) (.assign (loc z) (.use (.copy (loc t))) (.endE t (.break l []))))))
         (.var w T (.assign (loc w) (.use (.copy (loc z))) r)))), g)
+  | .unlistedField =>
+    let (l, g) := g.fresh "l"
+    let (t, g) := g.fresh "t"
+    let (v, g) := g.fresh "v"
+    let a : Op := .const (.int 0 (width T) (isSigned T) false)
+    let second := Place.field (loc t) "1"
+    let (r, g) := rest g c
+    -- The field is left moved-out. Another value there is a mistake too
+    -- (`KernelLitmus.partCases`), but one Lean's kernel can take minutes to
+    -- see among a random program's definitions.
+    (.var t (.tuple [T, T]) (.assign (loc t) (.tuple [a, a])
+      (.loop l [] [] [] [{ place := t, fields := ["0"], var := v }] []
+        (.unpack (loc t) (.clear second (.break l []))) r)), g)
   | .mutAlias | .argMode =>
     let ps := if m == .mutAlias then [("a", Mode.mut, T), ("b", .mut, T)] else [("a", Mode.mut, T)]
     let (f, g) := g.declare { params := ps, ret := .owned (.tuple []) }
@@ -666,7 +687,10 @@ partial def Gen.body (g : Gen) (c : Ctx) (fuel : Nat) : S × Gen :=
   | 15 =>
     -- a struct's field written, the struct opened for it
     let ok := c.env.filterMap fun (x, T) =>
-      if c.borrowed.contains x then none else (c.fields T).map ((x, ·))
+      if c.borrowed.contains x then none else
+      match c.parts.lookup x with
+      | some f => (c.fields T).map fun fs => (x, fs.filter (·.1 == f))
+      | none => (c.fields T).map ((x, ·))
     if ok.isEmpty then g.body c (fuel - 1) else
     let (i, g) := g.rand 1000
     let (s, fs) := pick ok i
@@ -708,17 +732,33 @@ partial def Gen.body (g : Gen) (c : Ctx) (fuel : Nat) : S × Gen :=
     let (n, g) := g.rand 4
     let (lt, g) := g.prim (.cmp .lt) [u32, u32] .bool
     let outer : Ctx := { c with env := (i, u32) :: c.env, frozen := i :: c.frozen }
+    -- A struct's round may write one field of it only, the same one as in
+    -- the loops around it.
+    let rec part (g : Gen) : List (String × Ty) → List (String × String) × Gen
+      | [] => (c.parts, g)
+      | (x, T) :: xs =>
+        let (ps, g) := part g xs
+        match c.fields T with
+        | some (f :: fs) =>
+          if c.frozen.contains x then (ps, g) else
+          let (one, g) := g.rand 2
+          let (j, g) := g.rand 1000
+          (if one == 0 then ps else (x, (pick (f :: fs) j).1) :: ps, g)
+        | _ => (ps, g)
+    let (parts, g) := part g c.env
     let inner : Ctx := { outer with
+      frozen := parts.map (·.1) ++ outer.frozen, parts
       pinned := c.env.map (·.1) ++ c.pinned, fin := .next l i, depth := c.depth + 1 }
     let (round, g) := g.body inner (fuel / 2)
     let (rest, g) := g.body outer (fuel - 1)
     -- Every local the round may write is listed at the head and at the
     -- exit, its value a fresh variable there: all of them but the `&`
-    -- parameters, which nothing writes.
+    -- parameters, which nothing writes. A struct it writes one field of is
+    -- listed by that field.
     let places := i :: (c.env.map (·.1)).filter fun x => !(c.frozen.contains x && c.borrowed.contains x)
     let rec listed (g : Gen) : List String → List (Listed KTm) × Gen
       | [] => ([], g)
-      | x :: xs => let (v, g) := g.fresh "v"; let (ls, g) := listed g xs; ({ place := x, var := v } :: ls, g)
+      | x :: xs => let (v, g) := g.fresh "v"; let (ls, g) := listed g xs; ({ place := x, fields := (parts.lookup x).toList, var := v } :: ls, g)
     let (head, g) := listed g places
     let (exit, g) := listed g places
     let test := closeRound l [] <|

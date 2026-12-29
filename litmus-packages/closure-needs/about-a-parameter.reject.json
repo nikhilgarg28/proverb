@@ -10,9 +10,6 @@
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
     "app/main.prvb": "use std::perm::Fungible;\n\n// Shows that seat `n` is taken.\nstruct Seat<n: Nat> {}\n\nimpl<n: Nat> Fungible for Seat<n> {\n    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ }\n}\n\nfn sit(n: u32) -> u32 needs(&Seat<{ model!(n) }>) { n }\n\nfn total(n: u32) -> usize needs(&Seat<{ model!(n) }>, &Abort) {\n    (0u32..4).map(|x| needs(&Seat<{ model!(x) }>) { sit(x) }).count()\n}\n"
   },
-  "unparsed": {
-    "app/main.prvb": "RFC 0133: `needs` on a closure is not parsed yet; this is paper source."
-  },
   "error": {
     "path": "app/main.prvb",
     "contains": "`x`"

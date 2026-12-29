@@ -1,0 +1,39 @@
+//~ exit 42
+// A logical argument that reads a run-time local, where the type of the
+// call's result names it. The type keeps the value the local had at the
+// call, also after the local changes.
+use foundation::logical::Nat;
+
+fn made<k: Nat>(x: u32) -> Option<(n: Nat, y: u32, at: @(y === n && n === k))> needs(@(x === k)) {
+    Some((k, x, _))
+}
+
+fn matched(lg: u32) -> (r: u32) gives(@(r === lg || r === 0)) {
+    match made<
+        {
+            lg
+        },
+    >(lg) {
+        None => 0,
+        Some((_n, y, _at)) => y,
+    }
+}
+
+fn kept_while_the_local_changes() -> (r: u32) gives(@(r === 21 || r === 0)) {
+    let mut lg: u32 = 21;
+    let found =
+        made<
+            {
+                lg
+            },
+        >(lg);
+    lg = 5;
+    match found {
+        None => 0,
+        Some((_n, y, _at)) => y + lg - 5,
+    }
+}
+
+fn main() -> u32 {
+    matched(21).wrapping_add(kept_while_the_local_changes())
+}

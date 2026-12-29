@@ -11,6 +11,7 @@ import Proverb.SharedProjection
 import Proverb.MutablePayload
 import Proverb.Machine
 import Proverb.AsmLabel
+import Proverb.FiberFrame
 
 import Proverb.Identity
 
@@ -43,12 +44,14 @@ import Proverb.CoreSpec.Shares
 import Proverb.CoreSpec.Pointers
 import Proverb.CoreSpec.Integers
 import Proverb.CoreSpec.Lists
+import Proverb.CoreSpec.Exact
 import Proverb.CoreSpec.KernelLitmus
 import Proverb.CoreSpec.PrimRunLitmus
 import Proverb.CoreSpec.Fuzz
 import Proverb.CoreSpec.GenericRunLitmus
 import Proverb.CoreSpec.MemRunLitmus
 import Proverb.CoreSpec.MemBlockLitmus
+import Proverb.CoreSpec.StaticMutLitmus
 import Proverb.CoreSpec.ConstParamLitmus
 import Proverb.CoreSpec.TraitValueLitmus
 import Proverb.CoreSpec.Instances

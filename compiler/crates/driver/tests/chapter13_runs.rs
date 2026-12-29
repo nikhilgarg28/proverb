@@ -611,6 +611,22 @@ fn mixed_results_return_only_the_data_at_runtime() {
             "dependent",
             include_str!("../../elab/tests/dependent-result.prvb"),
         ),
+        (
+            "unnamed-proof",
+            include_str!("../../elab/tests/unnamed-proof-result.prvb"),
+        ),
+        (
+            "final",
+            include_str!("../../elab/tests/final-in-result.prvb"),
+        ),
+        (
+            "entries-leave-blocks",
+            include_str!("../../elab/tests/entries-leave-blocks.prvb"),
+        ),
+        (
+            "pointer-contracts",
+            include_str!("../../elab/tests/pointer-contracts.prvb"),
+        ),
     ] {
         let failures = run_source(name, source, 42, scratch);
         assert!(failures.is_empty(), "{}", failures.join("\n\n"));

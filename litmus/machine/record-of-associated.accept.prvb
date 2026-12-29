@@ -1,0 +1,20 @@
+//~ question: Is an associated type that a bound fixes the type itself to a record?
+//~ spec: mach.type
+//~ rfc: 0166
+
+use foundation::logical::Snap;
+use foundation::typed::rec_of;
+
+trait Source {
+    type Item;
+}
+
+logic fn same<S: Source<Item = u32>>(v: Snap<u32>) -> @(
+    rec_of<<S as Source>::Item>(v, true) === rec_of<u32>(v, true)
+) {
+    _
+}
+
+fn main() -> u32 {
+    0
+}

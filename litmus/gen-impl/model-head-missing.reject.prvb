@@ -1,0 +1,16 @@
+//~ question: Does an implementation for one struct's model apply to another's?
+//~ spec: gen.impl.coherence
+//~ rfc: 0072
+
+use std::logical::ModelOf;
+
+struct A { n: u8 }
+struct B { n: u8 }
+
+trait Good: Logical { logic fn good(x: Self) -> Prop; }
+impl Good for ModelOf<A> { logic fn good(x: Self) -> Prop { true === true } }
+
+logic fn f<M: Good + Copy>(x: M) -> Prop { M::good(x) }
+
+logic fn of_a(p: ModelOf<A>) -> Prop { f(p) }
+logic fn of_b(p: ModelOf<B>) -> Prop { f(p) } //~ error[P0225]: the model of B does not implement Good

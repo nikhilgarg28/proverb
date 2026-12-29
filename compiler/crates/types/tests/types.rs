@@ -167,12 +167,14 @@ fn everything_at(sources: &[PackageSource], threads: usize) -> Vec<u8> {
     // serial and parallel runs alone misses a consistent numbering bug.
     let mut functions = 0;
     for (id, item) in resolved.world.items.iter() {
-        // A logical constant also gets a nullary logic signature.
-        let logical_const = item.kind == proverb_resolve::ItemKind::Const
-            && checked.sigs.fns.iter().any(|f| {
-                f.logic && f.params.is_empty() && (f.file, f.node) == (item.file, item.node)
-            });
-        if item.kind == proverb_resolve::ItemKind::Fn || logical_const {
+        // A constant that is logical or has parts is a function too.
+        let constant = item.kind == proverb_resolve::ItemKind::Const
+            && checked
+                .sigs
+                .fns
+                .iter()
+                .any(|f| f.params.is_empty() && (f.file, f.node) == (item.file, item.node));
+        if item.kind == proverb_resolve::ItemKind::Fn || constant {
             functions += 1;
             let id = checked.sigs.fn_of_item[&id];
             let f = &checked.sigs.fns[id.0 as usize];
@@ -898,7 +900,7 @@ fn direct_call_hints_follow_replay_and_retargeting() {
         let sources = PackageSource::from_example(&format!(
             "fn left() -> u32 {{ 1u32 }}
              fn next() -> u32 {{ 2u32 }}
-             fn root() -> u32 {{ {name}(); {name}() }}"
+             fn root() -> u32 {{ let _ = {name}(); {name}() }}"
         ));
         let parsed = parse_all(&sources, 1);
         let resolved = proverb_resolve::resolve_beside(std, sources, parsed, 1);
@@ -1553,7 +1555,7 @@ fn trusted_declarations_leave_other_modules_permissions_alone() {
             "use foundation::corp::{{AllocId, Claim, Corp, Fresh, Holding}}; \
              use foundation::mem::Loc; use foundation::perm::{{Asset, Charter, Share}}; \
              use std::heap::Grant; use std::mem::Ptr; \
-             const POOL: AllocId = AllocId::named(1); {items} \
+             struct Pool {{}} const POOL: AllocId = AllocId::of<Pool>(); {items} \
              use \"pool.h\" {{ trusted \"the pool's own books\" fn pool{sig}; }}"
         )
     };
@@ -1620,14 +1622,14 @@ fn trusted_declarations_leave_other_modules_permissions_alone() {
         ),
         (
             "",
-            "<a: Loc>() needs(Fresh<a, 64, 8, {AllocId::named(1)}>)",
+            "<a: Loc>() needs(Fresh<a, 64, 8, {AllocId::of<Pool>()}>)",
             Some("is not a named constant".to_string()),
         ),
         // new memory, from any allocator
         ("", "() -> Option<(a: Loc, f: Fresh<a, 64, 8, POOL>)>", None),
         (
             "",
-            "() -> (a: Loc, f: Fresh<a, 64, 8, {AllocId::named(1)}>)",
+            "() -> (a: Loc, f: Fresh<a, 64, 8, {AllocId::of<Pool>()}>)",
             None,
         ),
         // back to the one it names

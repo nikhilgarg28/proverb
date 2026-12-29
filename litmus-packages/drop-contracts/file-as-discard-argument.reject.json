@@ -1,0 +1,17 @@
+{
+  "question": "May a type whose drop needs a root instantiate an unmarked type parameter?",
+  "spec": [
+    "values.drop.discard"
+  ],
+  "rfc": "0049",
+  "issue": "issues/drop-needs-and-gives.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "pub struct File { fd: i32 }\nimpl Drop for File {\n    type Needs = (Globals, Abort);\n    type NeedsMut = ();\n    type Gives = ();\n    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { close_fd(self.fd) }\n}\nfn close_fd(fd: i32) needs(&Globals, &Abort) {}\nfn open() -> File needs(&Globals) { File { fd: 3 } }\n\nfn forget<T>(x: T) {}\npub fn client(f: File) needs(&Globals, &Abort) { forget(f); }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`File` is not `Discard`"
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "question": "Does a function that runs a scheduler to its end say that it waits?",
+  "spec": [
+    "fiber.run"
+  ],
+  "rfc": "0150",
+  "issue": "issues/waiting-and-fibers.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::fiber;\n\nfn start() -> u32 needs(&Spawn) { fiber::run(|| 1u32) }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "Suspend"
+  }
+}

@@ -1,0 +1,51 @@
+//~ question: Does an arena that is emptied lend the same memory again, once nothing is lent?
+//~ spec: mem.alloc.arena
+//~ rfc: 0152
+
+use foundation::logical::trans;
+use foundation::mem::{is_pow2, pow2_is_pow2};
+use std::alloc::{Allocator, Arena, NoPages};
+use std::ops::abort;
+use std::perm::{Abort, Heap};
+use std::vec::Vec;
+
+fn sum_to<A: ?Discard + Allocator>(count: u32) -> u32 needs(&Heap, &Abort, alloc: &mut A) {
+    let mut list: Vec<u32, A> = Vec::new();
+    let mut n: u32 = 0;
+    while n < count {
+        if list.push(n).is_err() { break; }
+        n = n + 1;
+    }
+    let mut sum: u32 = 0;
+    while let Some(x) = list.pop() { sum = sum.wrapping_add(x); }
+    list.clear();
+    list.deinit();
+    sum
+}
+
+fn main() -> u32 needs(Heap, Abort) {
+    let power: @(is_pow2(16)) = pow2_is_pow2(4);
+    let mut malloc = Malloc {};
+    match malloc.alloc(64, 16) {
+        None => 0,
+        Some((a, n, page, _facts)) => {
+            let given = snap!(page);
+            let from: @(given.ticket.issuer() === Malloc::id()) = _;
+            let (k, arena) = Arena::start_in(page, 64, 16, NoPages {});
+            let source: @(k.source === Malloc::id()) = trans(_, from);
+            let mut arena = arena;
+            let first = sum_to<Arena<k, NoPages>>(1000);    // stops when the page is full
+            let rest = sum_to<Arena<k, NoPages>>(1000);     // only what the first left over
+            if !arena.is_unused() { abort() }
+            arena.reset();
+            let second = sum_to<Arena<k, NoPages>>(1000);
+            if !arena.is_unused() { abort() }
+            let (page, _none) = arena.finish_in<a, n>();
+            let issued: @(page.ticket.issuer() === Malloc::id()) = trans(_, source);
+            malloc.free(page);
+            if rest < first && second == first { 42 } else { 0 }
+        }
+    }
+}
+
+//~ run: main() => 42

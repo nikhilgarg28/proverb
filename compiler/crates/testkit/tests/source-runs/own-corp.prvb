@@ -1,0 +1,1578 @@
+//~ exit 42
+// A program's own Corp keeps values that may not be lost (`corp.owns`). A
+// claim to a block of the `Shelf` says every value in the block, so it owns
+// each of them: one can be put there and taken back, and nobody else's claim
+// has a part of it.
+use foundation::bytes::{Addr, Block, fresh_bytes};
+use foundation::corp;
+use foundation::corp::{Corp, Fresh, View, keeps, view};
+use foundation::logical;
+use foundation::logical::{Nat, Snap, funext, sym};
+use foundation::marker::{id_eq, id_eq_sound, typeid};
+use foundation::mem::{Loc, is_pow2, layout_align, layout_size};
+use foundation::perm::Charter;
+use foundation::typed;
+use foundation::typed::{Mem, Rec, copyable, rec_of, same, with_rec};
+use std::mem::{INLINE, MemBlock, Ptr};
+use std::proof::Goal;
+
+// A block's part of a stake: none, the block (its size, its alignment and
+// what is stored at each place in it), or a clash.
+#[derive(Logical, Copy)]
+pub enum Part {
+    Nothing,
+    Whole(Nat, Nat, Loc -> Option<Rec>),
+    Bad,
+}
+
+#[derive(Logical, Copy)]
+pub struct Blocks {
+    at: Nat -> Part,
+}
+
+logic fn both(a: Part, b: Part) -> Part {
+    match a {
+        Part::Nothing => b,
+        Part::Whole(_n, _al, _f) => match b {
+            Part::Nothing => a,
+            _ => Part::Bad,
+        },
+        Part::Bad => Part::Bad,
+    }
+}
+
+logic fn both_comm(a: Part, b: Part) -> @(both(a, b) === both(b, a)) {
+    match a {
+        Part::Nothing => match b {
+            Part::Nothing => prove!(_) by |g: Goal| g.simplify(names!(both)).check(),
+            Part::Whole(_n, _al, _f) => prove!(_) by |g: Goal| g.simplify(names!(both)).check(),
+            Part::Bad => prove!(_) by |g: Goal| g.simplify(names!(both)).check(),
+        },
+        Part::Whole(_n, _al, _f) => match b {
+            Part::Nothing => prove!(_) by |g: Goal| g.simplify(names!(both)).check(),
+            Part::Whole(_m, _am, _g) => prove!(_) by |g: Goal| g.simplify(names!(both)).check(),
+            Part::Bad => prove!(_) by |g: Goal| g.simplify(names!(both)).check(),
+        },
+        Part::Bad => match b {
+            Part::Nothing => prove!(_) by |g: Goal| g.simplify(names!(both)).check(),
+            Part::Whole(_n, _al, _f) => prove!(_) by |g: Goal| g.simplify(names!(both)).check(),
+            Part::Bad => prove!(_) by |g: Goal| g.simplify(names!(both)).check(),
+        },
+    }
+}
+
+logic fn both_assoc(a: Part, b: Part, c: Part) -> @(both(both(a, b), c) === both(a, both(b, c))) {
+    match a {
+        Part::Nothing => prove!(_) by |g: Goal| g.simplify(names!(both)).check(),
+        Part::Bad => prove!(_) by |g: Goal| g.simplify(names!(both)).check(),
+        Part::Whole(_n, _al, _f) => match b {
+            Part::Nothing => prove!(_) by |g: Goal| g.simplify(names!(both)).check(),
+            Part::Bad => prove!(_) by |g: Goal| g.simplify(names!(both)).check(),
+            Part::Whole(_m, _am, _g) => match c {
+                Part::Nothing => prove!(_) by |g: Goal| g.simplify(names!(both)).check(),
+                Part::Whole(_k, _ak, _h) => prove!(_) by |g: Goal| g.simplify(names!(both)).check(),
+                Part::Bad => prove!(_) by |g: Goal| g.simplify(names!(both)).check(),
+            },
+        },
+    }
+}
+
+logic fn both_none(a: Part) -> @(both(a, Part::Nothing) === a) {
+    match a {
+        Part::Nothing => prove!(_) by |g: Goal| g.simplify(names!(both)).check(),
+        Part::Whole(_n, _al, _f) => prove!(_) by |g: Goal| g.simplify(names!(both)).check(),
+        Part::Bad => prove!(_) by |g: Goal| g.simplify(names!(both)).check(),
+    }
+}
+
+logic fn both_bad(a: Part, b: Part, h: @(both(a, b) !== Part::Bad)) -> @(a !== Part::Bad) {
+    prove!(_) by |g: Goal| g.search(names!(both))
+}
+
+// Beside a whole block there is room for nothing.
+logic fn whole_alone(n: Nat, al: Nat, f: Loc -> Option<Rec>, b: Part) -> @(
+    both(Part::Whole(n, al, f), b) !== Part::Bad ==> b === Part::Nothing
+) {
+    match b {
+        Part::Nothing => prove!(_) by |g: Goal| g.simplify(names!(both)).check(),
+        Part::Whole(m, am, k) => |
+            h: @(both(Part::Whole(n, al, f), Part::Whole(m, am, k)) !== Part::Bad),
+        | {
+            unreachable(prove!(_) by |g: Goal| g.learn(names!(both)).check())
+        },
+        Part::Bad => |h: @(both(Part::Whole(n, al, f), Part::Bad) !== Part::Bad)| {
+            unreachable(prove!(_) by |g: Goal| g.learn(names!(both)).check())
+        },
+    }
+}
+
+logic fn made(f: Nat -> Part, g: Nat -> Part, e: @(f === g)) -> @(
+    Blocks { at: f } === Blocks { at: g }
+) {
+    _
+}
+
+logic fn blocks_of(x: Blocks) -> @(Blocks { at: x.at } === x) {
+    match x {
+        Blocks { at: _f } => _,
+    }
+}
+
+logic fn same_blocks(x: Blocks, y: Blocks, e: @(forall |i: Nat| (x.at)(i) === (y.at)(i))) -> @(
+    x === y
+) {
+    let known = made(x.at, y.at, funext(x.at, y.at, e));
+    prove!(_) by |g: Goal| g.learn(names!(blocks_of)).check()
+}
+
+logic fn merge(x: Blocks, y: Blocks) -> Blocks {
+    Blocks { at: |i: Nat| both((x.at)(i), (y.at)(i)) }
+}
+
+logic fn merge_at(x: Blocks, y: Blocks, i: Nat) -> @(
+    (merge(x, y).at)(i) === both((x.at)(i), (y.at)(i))
+) {
+    prove!(_) by |g: Goal| g.open(names!(merge)).check()
+}
+
+logic fn none() -> Blocks {
+    Blocks { at: |_i: Nat| Part::Nothing }
+}
+
+logic fn none_at(i: Nat) -> @((none().at)(i) === Part::Nothing) {
+    prove!(_) by |g: Goal| g.open(names!(none)).check()
+}
+
+logic fn sound(x: Blocks) -> Prop {
+    forall |i: Nat| (x.at)(i) !== Part::Bad
+}
+
+logic fn sound_of(x: Blocks, h: @(forall |i: Nat| (x.at)(i) !== Part::Bad)) -> @(sound(x)) {
+    prove!(_) by |g: Goal| g.open(names!(sound)).check()
+}
+
+logic fn sound_at(x: Blocks, i: Nat, h: @(sound(x))) -> @((x.at)(i) !== Part::Bad) {
+    prove!(_) by |g: Goal| g.search(names!(sound))
+}
+
+logic fn sound_both(x: Blocks, y: Blocks, i: Nat, h: @(sound(merge(x, y)))) -> @(
+    both((x.at)(i), (y.at)(i)) !== Part::Bad
+) {
+    let joined = sound_at(merge(x, y), i, h);
+    prove!(_) by |g: Goal| g.learn(names!(merge_at)).check()
+}
+
+impl Charter for Blocks {
+    logic fn empty() -> Blocks {
+        none()
+    }
+
+    logic fn join(x: Blocks, y: Blocks) -> Blocks {
+        merge(x, y)
+    }
+
+    logic fn valid(x: Blocks) -> Prop {
+        sound(x)
+    }
+
+    logic fn comm(x: Blocks, y: Blocks) -> @(Self::join(x, y) === Self::join(y, x)) {
+        let found: @(merge(x, y) === merge(y, x)) =
+            same_blocks(
+                merge(x, y),
+                merge(y, x),
+                |i: Nat| {
+                    let known = both_comm((x.at)(i), (y.at)(i));
+                    prove!(_) by |g: Goal| g.simplify(names!(merge_at)).check()
+                },
+            );
+        prove!(_) by |g: Goal| g.open(names!(Self::join, Self::join)).check()
+    }
+
+    logic fn assoc(x: Blocks, y: Blocks, z: Blocks) -> @(
+        Self::join(Self::join(x, y), z) === Self::join(x, Self::join(y, z))
+    ) {
+        let found: @(merge(merge(x, y), z) === merge(x, merge(y, z))) =
+            same_blocks(
+                merge(merge(x, y), z),
+                merge(x, merge(y, z)),
+                |i: Nat| {
+                    let known = both_assoc((x.at)(i), (y.at)(i), (z.at)(i));
+                    prove!(_) by |g: Goal| g.simplify(names!(merge_at)).check()
+                },
+            );
+        prove!(_) by |g: Goal| g.simplify(names!(Self::join)).check()
+    }
+
+    logic fn unit(x: Blocks) -> @(Self::join(x, Self::empty()) === x) {
+        let found: @(merge(x, none()) === x) =
+            same_blocks(
+                merge(x, none()),
+                x,
+                |i: Nat| {
+                    let known = both_none((x.at)(i));
+                    prove!(_) by |g: Goal| g.simplify(names!(merge_at, none_at)).check()
+                },
+            );
+        prove!(_) by |g: Goal| g.simplify(names!(Self::join, Self::empty)).check()
+    }
+
+    logic fn valid_part(x: Blocks, y: Blocks, v: @(Self::valid(Self::join(x, y)))) -> @(
+        Self::valid(x)
+    ) {
+        let all = prove!(sound(merge(x, y)))
+            by |g: Goal| g.learn(names!(Self::valid, Self::join)).check();
+        let found = sound_of(x, |i: Nat| both_bad((x.at)(i), (y.at)(i), sound_both(x, y, i, all)));
+        prove!(_) by |g: Goal| g.open(names!(Self::valid)).check()
+    }
+
+    logic fn valid_empty() -> @(Self::valid(Self::empty())) {
+        let found = sound_of(none(), |_i: Nat| prove!(_) by |g: Goal| g.search(names!(none_at)));
+        prove!(_) by |g: Goal| g.simplify(names!(Self::valid, Self::empty)).check()
+    }
+}
+
+// What the laws of its claims are, for the Corp's proofs.
+impl Blocks {
+    logic fn empty_is() -> @(<Blocks as Charter>::empty() === none()) {
+        prove!(_) by |g: Goal| g.open(names!(<Self as Charter>::empty)).check()
+    }
+
+    logic fn join_is(x: Blocks, y: Blocks) -> @(<Blocks as Charter>::join(x, y) === merge(x, y)) {
+        prove!(_) by |g: Goal| g.open(names!(<Self as Charter>::join)).check()
+    }
+
+    logic fn valid_is(x: Blocks) -> @(<Blocks as Charter>::valid(x) === sound(x)) {
+        prove!(_) by |g: Goal| g.open(names!(<Self as Charter>::valid)).check()
+    }
+}
+
+// The records of block `i` are the ones `f` says.
+logic fn says(v: View, i: Nat, f: Loc -> Option<Rec>) -> Prop {
+    forall |l: Loc| l.addr().blk === i ==> (v.recs)(l) === f(l)
+}
+
+logic fn says_of(
+    v: View,
+    i: Nat,
+    f: Loc -> Option<Rec>,
+    h: @(forall |l: Loc| l.addr().blk === i ==> (v.recs)(l) === f(l)),
+) -> @(says(v, i, f)) {
+    prove!(_) by |g: Goal| g.open(names!(says)).check()
+}
+
+logic fn says_at(
+    v: View,
+    i: Nat,
+    f: Loc -> Option<Rec>,
+    l: Loc,
+    h: @(says(v, i, f)),
+    here: @(l.addr().blk === i),
+) -> @((v.recs)(l) === f(l)) {
+    prove!(_) by |g: Goal| g.search(names!(says))
+}
+
+logic fn sized(b: Option<Block>, n: Nat, al: Nat) -> Prop {
+    match b {
+        Option::Some(k) => k.live === true && k.size === n && k.align === al,
+        Option::None => true === false,
+    }
+}
+
+// What the books say of one block: a block nobody claims is not there, and
+// a claimed one is live and holds exactly what its claim says.
+logic fn holds(v: View, i: Nat, p: Part) -> Prop {
+    match p {
+        Part::Nothing => (v.blocks)(i) === Option::None && says(v, i, bare()),
+        Part::Whole(n, al, f) => sized((v.blocks)(i), n, al) && says(v, i, f),
+        Part::Bad => true === false,
+    }
+}
+
+logic fn bare() -> Loc -> Option<Rec> {
+    |_l: Loc| Option::None
+}
+
+logic fn bare_at(l: Loc) -> @(bare()(l) === Option::None) {
+    prove!(_) by |g: Goal| g.open(names!(bare)).check()
+}
+
+// Two memories with the same block `i` say the same of it.
+logic fn holds_too(
+    v: View,
+    w: View,
+    i: Nat,
+    p: Part,
+    b: @((w.blocks)(i) === (v.blocks)(i)),
+    r: @(forall |l: Loc| l.addr().blk === i ==> (w.recs)(l) === (v.recs)(l)),
+    h: @(holds(v, i, p)),
+) -> @(holds(w, i, p)) {
+    match p {
+        Part::Nothing => {
+            let was: @(unfold!(holds(v, i, Part::Nothing))) = h;
+            let recs = says_too(v, w, i, bare(), r, _);
+            prove!(_) by |g: Goal| g.open(names!(holds)).substitute().check()
+        },
+        Part::Whole(n, al, f) => {
+            let was: @(unfold!(holds(v, i, Part::Whole(n, al, f)))) = h;
+            let recs = says_too(v, w, i, f, r, _);
+            prove!(_) by |g: Goal| g.open(names!(holds)).substitute().check()
+        },
+        Part::Bad => {
+            let was: @(unfold!(holds(v, i, Part::Bad))) = h;
+            unreachable(_)
+        },
+    }
+}
+
+logic fn says_too(
+    v: View,
+    w: View,
+    i: Nat,
+    f: Loc -> Option<Rec>,
+    r: @(forall |l: Loc| l.addr().blk === i ==> (w.recs)(l) === (v.recs)(l)),
+    h: @(says(v, i, f)),
+) -> @(says(w, i, f)) {
+    says_of(
+        w,
+        i,
+        f,
+        |l: Loc| |here: @(l.addr().blk === i)| logical::trans(
+            r(l)(here),
+            says_at(v, i, f, l, h, here),
+        ),
+    )
+}
+
+logic fn books(v: View, x: Blocks) -> Prop {
+    forall |i: Nat| holds(v, i, (x.at)(i))
+}
+
+logic fn books_of(v: View, x: Blocks, h: @(forall |i: Nat| holds(v, i, (x.at)(i)))) -> @(
+    books(v, x)
+) {
+    prove!(_) by |g: Goal| g.open(names!(books)).check()
+}
+
+logic fn books_at(v: View, x: Blocks, i: Nat, h: @(books(v, x))) -> @(holds(v, i, (x.at)(i))) {
+    prove!(_) by |g: Goal| g.search(names!(books))
+}
+
+// A claim to block `i` that says `f` of what is stored in it.
+logic fn block(i: Nat, n: Nat, al: Nat, f: Loc -> Option<Rec>) -> Blocks {
+    Blocks {
+        at: |j: Nat| if decide!(j === i) {
+            Part::Whole(n, al, f)
+        } else {
+            Part::Nothing
+        },
+    }
+}
+
+// What stands beside a claim to block `i`, at `i` and elsewhere.
+logic fn beside_at(x: Blocks, i: Nat, n: Nat, al: Nat, f: Loc -> Option<Rec>) -> @(
+    (merge(x, block(i, n, al, f)).at)(i) === both((x.at)(i), Part::Whole(n, al, f))
+) {
+    prove!(_) by |g: Goal| g.simplify(names!(merge, block, typed::eq_decide)).check()
+}
+
+logic fn beside_off(
+    x: Blocks,
+    i: Nat,
+    n: Nat,
+    al: Nat,
+    f: Loc -> Option<Rec>,
+    j: Nat,
+    d: @(j !== i),
+) -> @((merge(x, block(i, n, al, f)).at)(j) === (x.at)(j)) {
+    let none = both_none((x.at)(j));
+    let off: @((block(i, n, al, f).at)(j) === Part::Nothing) = prove!(_)
+        by |g: Goal| g.search(names!(block));
+    prove!(_) by |g: Goal| g.simplify(names!(merge)).substitute().check()
+}
+
+// What the books say where nothing is claimed, and of a whole block.
+logic fn free(v: View, i: Nat, b: @((v.blocks)(i) === Option::None), r: @(says(v, i, bare()))) -> @(
+    holds(v, i, Part::Nothing)
+) {
+    prove!(_) by |g: Goal| g.open(names!(holds)).check()
+}
+
+logic fn taken(
+    v: View,
+    i: Nat,
+    n: Nat,
+    al: Nat,
+    f: Loc -> Option<Rec>,
+    b: @(sized((v.blocks)(i), n, al)),
+    r: @(says(v, i, f)),
+) -> @(holds(v, i, Part::Whole(n, al, f))) {
+    prove!(_) by |g: Goal| g.open(names!(holds)).check()
+}
+
+logic fn not_bad(v: View, i: Nat, p: Part, h: @(holds(v, i, p))) -> @(p !== Part::Bad) {
+    match p {
+        Part::Nothing => prove!(_) by |g: Goal| g.search(names!()),
+        Part::Whole(_n, _al, _f) => prove!(_) by |g: Goal| g.search(names!()),
+        Part::Bad => {
+            let no: @(unfold!(holds(v, i, Part::Bad))) = h;
+            unreachable(_)
+        },
+    }
+}
+
+// A block that is not there is nobody's, and has no records.
+logic fn nobody(
+    v: View,
+    i: Nat,
+    p: Part,
+    h: @(holds(v, i, p)),
+    b: @((v.blocks)(i) === Option::None),
+) -> @(p === Part::Nothing && says(v, i, bare())) {
+    match p {
+        Part::Nothing => {
+            let was: @(unfold!(holds(v, i, Part::Nothing))) = h;
+            _
+        },
+        Part::Whole(n, al, f) => {
+            let was: @(unfold!(holds(v, i, Part::Whole(n, al, f)))) = h;
+            let sure: @(sized((v.blocks)(i), n, al)) = _;
+            unreachable(prove!(_) by |g: Goal| g.search(names!(sized)))
+        },
+        Part::Bad => {
+            let was: @(unfold!(holds(v, i, Part::Bad))) = h;
+            unreachable(_)
+        },
+    }
+}
+
+// Beside a claim to block `i` nobody else has one.
+logic fn beside_none(
+    x: Blocks,
+    i: Nat,
+    n: Nat,
+    al: Nat,
+    f: Loc -> Option<Rec>,
+    h: @(sound(merge(x, block(i, n, al, f)))),
+) -> @((x.at)(i) === Part::Nothing) {
+    let here = beside_at(x, i, n, al, f);
+    let turned = both_comm((x.at)(i), Part::Whole(n, al, f));
+    let joined = sound_at(merge(x, block(i, n, al, f)), i, h);
+    let there: @(both((x.at)(i), Part::Whole(n, al, f)) !== Part::Bad) = prove!(_)
+        by |g: Goal| g.learn(names!(beside_at)).check();
+    let whole: @(both(Part::Whole(n, al, f), (x.at)(i)) !== Part::Bad) = prove!(_)
+        by |g: Goal| g.learn(names!(both_comm)).check();
+    whole_alone(n, al, f, (x.at)(i))(whole)
+}
+
+logic fn empty_says(i: Nat) -> @(says(corp::nothing(), i, bare())) {
+    says_of(
+        corp::nothing(),
+        i,
+        bare(),
+        |l: Loc| |_here: @(l.addr().blk === i)| logical::trans(
+            corp::nothing_recs(l),
+            sym(bare_at(l)),
+        ),
+    )
+}
+
+logic fn books_sound(v: View, x: Blocks, h: @(books(v, x))) -> @(sound(x)) {
+    sound_of(x, |i: Nat| not_bad(v, i, (x.at)(i), books_at(v, x, i, h)))
+}
+
+// The books after a birth at `i`, and after block `i` goes back, block by
+// block. `w` is `v` with the fresh block in it.
+logic fn born_at(
+    v: View,
+    w: View,
+    x: Blocks,
+    i: Nat,
+    n: Nat,
+    al: Nat,
+    h: @(books(v, x)),
+    f: @((v.blocks)(i) === Option::None),
+    there: @(sized((w.blocks)(i), n, al)),
+    others: @(forall |j: Nat| i !== j ==> (w.blocks)(j) === (v.blocks)(j)),
+    recs: @(w.recs === v.recs),
+    j: Nat,
+) -> @(holds(w, j, (merge(x, block(i, n, al, bare())).at)(j))) {
+    if decide!(j === i) {
+        let ji: @(j === i) = _;
+        let part = born_here(v, w, x, i, n, al, h, f, there, recs);
+        logical::subst(
+            sym(ji),
+            |q: Nat| holds(w, q, (merge(x, block(i, n, al, bare())).at)(q)),
+            part,
+        )
+    } else {
+        let d: @(j !== i) = _;
+        let turned: @(i !== j) = |e: @(i === j)| d(sym(e));
+        let off: @((merge(x, block(i, n, al, bare())).at)(j) === (x.at)(j)) =
+            beside_off(x, i, n, al, bare(), j, d);
+        let found =
+            holds_too(
+                v,
+                w,
+                j,
+                (x.at)(j),
+                others(j)(turned),
+                recs_kept(v, w, j, recs),
+                books_at(v, x, j, h),
+            );
+        logical::subst(sym(off), |q: Part| holds(w, j, q), found)
+    }
+}
+
+logic fn born_here(
+    v: View,
+    w: View,
+    x: Blocks,
+    i: Nat,
+    n: Nat,
+    al: Nat,
+    h: @(books(v, x)),
+    f: @((v.blocks)(i) === Option::None),
+    there: @(sized((w.blocks)(i), n, al)),
+    recs: @(w.recs === v.recs),
+) -> @(holds(w, i, (merge(x, block(i, n, al, bare())).at)(i))) {
+    let was: @((x.at)(i) === Part::Nothing && says(v, i, bare())) =
+        nobody(v, i, (x.at)(i), books_at(v, x, i, h), f);
+    let now = says_too(v, w, i, bare(), recs_kept(v, w, i, recs), _);
+    let whole = taken(w, i, n, al, bare(), there, now);
+    let part: @((merge(x, block(i, n, al, bare())).at)(i) === Part::Whole(n, al, bare())) =
+        alone_at(x, i, n, al, bare(), _);
+    logical::subst(sym(part), |q: Part| holds(w, i, q), whole)
+}
+
+logic fn recs_kept(v: View, w: View, i: Nat, recs: @(w.recs === v.recs)) -> @(
+    forall |l: Loc| l.addr().blk === i ==> (w.recs)(l) === (v.recs)(l)
+) {
+    |l: Loc| |_here: @(l.addr().blk === i)| logical::congr(recs, |q: Loc -> Option<Rec>| q(l))
+}
+
+// A claim to block `i` beside nothing there is all there is of it.
+logic fn alone_at(
+    x: Blocks,
+    i: Nat,
+    n: Nat,
+    al: Nat,
+    f: Loc -> Option<Rec>,
+    none: @((x.at)(i) === Part::Nothing),
+) -> @((merge(x, block(i, n, al, f)).at)(i) === Part::Whole(n, al, f)) {
+    let here = beside_at(x, i, n, al, f);
+    prove!(_) by |g: Goal| g.substitute().open(names!(both)).check()
+}
+
+logic fn fresh_sized(
+    b: Option<Block>,
+    n: Nat,
+    al: Nat,
+    e: @(b === Option::Some(Block { size: n, align: al, live: true, bytes: fresh_bytes() })),
+) -> @(sized(b, n, al)) {
+    prove!(_) by |g: Goal| g.substitute().open(names!(sized)).check()
+}
+
+logic fn gone_at(
+    v: View,
+    x: Blocks,
+    i: Nat,
+    n: Nat,
+    al: Nat,
+    h: @(books(v, merge(x, block(i, n, al, bare())))),
+    j: Nat,
+) -> @(holds(corp::drop_block(v, i), j, (x.at)(j))) {
+    let w = corp::drop_block(v, i);
+    if decide!(j === i) {
+        let ji: @(j === i) = _;
+        let alone: @((x.at)(i) === Part::Nothing) =
+            beside_none(x, i, n, al, bare(), books_sound(v, merge(x, block(i, n, al, bare())), h));
+        let recs =
+            says_of(
+                w,
+                i,
+                bare(),
+                |l: Loc| |here: @(l.addr().blk === i)| logical::trans(
+                    corp::drop_block_in(v, i, l, here),
+                    sym(bare_at(l)),
+                ),
+            );
+        let found: @(holds(w, i, (x.at)(i))) =
+            logical::subst(
+                sym(alone),
+                |q: Part| holds(w, i, q),
+                free(w, i, corp::drop_block_same(v, i), recs),
+            );
+        logical::subst(sym(ji), |q: Nat| holds(w, q, (x.at)(q)), found)
+    } else {
+        let d: @(j !== i) = _;
+        let turned: @(i !== j) = |e: @(i === j)| d(sym(e));
+        let was =
+            logical::subst(
+                beside_off(x, i, n, al, bare(), j, d),
+                |q: Part| holds(v, j, q),
+                books_at(v, merge(x, block(i, n, al, bare())), j, h),
+            );
+        holds_too(
+            v,
+            w,
+            j,
+            (x.at)(j),
+            corp::drop_block_other(v, i, j, turned),
+            |l: Loc| |here: @(l.addr().blk === j)| corp::drop_block_out(
+                v,
+                i,
+                l,
+                |e: @(l.addr().blk === i)| d(logical::trans(sym(here), e)),
+            ),
+            was,
+        )
+    }
+}
+
+// The books of a claim to block `i` say what the block is and holds.
+logic fn claimed_part(
+    v: View,
+    x: Blocks,
+    i: Nat,
+    n: Nat,
+    al: Nat,
+    f: Loc -> Option<Rec>,
+    h: @(books(v, merge(x, block(i, n, al, f)))),
+) -> @(holds(v, i, Part::Whole(n, al, f))) {
+    let all = merge(x, block(i, n, al, f));
+    let alone: @((x.at)(i) === Part::Nothing) = beside_none(x, i, n, al, f, books_sound(v, all, h));
+    let part: @((merge(x, block(i, n, al, f)).at)(i) === Part::Whole(n, al, f)) =
+        alone_at(x, i, n, al, f, alone);
+    logical::subst(part, |q: Part| holds(v, i, q), books_at(v, all, i, h))
+}
+
+logic fn claimed_block(
+    v: View,
+    x: Blocks,
+    i: Nat,
+    n: Nat,
+    al: Nat,
+    f: Loc -> Option<Rec>,
+    h: @(books(v, merge(x, block(i, n, al, f)))),
+) -> @(sized((v.blocks)(i), n, al)) {
+    let whole = claimed_part(v, x, i, n, al, f, h);
+    prove!(_) by |g: Goal| g.learn(names!(holds)).check()
+}
+
+logic fn claimed_says(
+    v: View,
+    x: Blocks,
+    i: Nat,
+    n: Nat,
+    al: Nat,
+    f: Loc -> Option<Rec>,
+    h: @(books(v, merge(x, block(i, n, al, f)))),
+) -> @(says(v, i, f)) {
+    let whole = claimed_part(v, x, i, n, al, f, h);
+    prove!(_) by |g: Goal| g.learn(names!(holds)).check()
+}
+
+logic fn sized_some(b: Option<Block>, n: Nat, al: Nat, h: @(sized(b, n, al))) -> @(
+    matches!(b, Option::Some(_))
+) {
+    match b {
+        Option::Some(_k) => _,
+        Option::None => unreachable(prove!(_) by |g: Goal| g.search(names!(sized))),
+    }
+}
+
+logic fn claimed(p: Part) -> bool {
+    match p {
+        Part::Nothing => false,
+        Part::Whole(_n, _al, _f) => true,
+        Part::Bad => false,
+    }
+}
+
+logic fn claimed_both(a: Part, b: Part, h: @(both(a, b) !== Part::Bad)) -> @(
+    claimed(both(a, b)) === true <==> (claimed(a) === true || claimed(b) === true)
+) {
+    match a {
+        Part::Nothing => prove!(_) by |g: Goal| g.search(names!(both, claimed)),
+        Part::Whole(_n, _al, _f) => match b {
+            Part::Nothing => prove!(_) by |g: Goal| g.search(names!(both, claimed)),
+            Part::Whole(_m, _am, _k) => prove!(_) by |g: Goal| g.search(names!(both, claimed)),
+            Part::Bad => prove!(_) by |g: Goal| g.search(names!(both, claimed)),
+        },
+        Part::Bad => prove!(_) by |g: Goal| g.search(names!(both, claimed)),
+    }
+}
+
+// Where a value is stored, the block is claimed.
+logic fn claimed_of(
+    v: View,
+    p: Part,
+    l: Loc,
+    r: Rec,
+    h: @(holds(v, l.addr().blk, p)),
+    at: @((v.recs)(l) === Option::Some(r)),
+) -> @(claimed(p) === true) {
+    match p {
+        Part::Nothing => {
+            let was: @(unfold!(holds(v, l.addr().blk, Part::Nothing))) = h;
+            let none: @((v.recs)(l) === Option::None) =
+                logical::trans(says_at(v, l.addr().blk, bare(), l, _, _), bare_at(l));
+            let clash: @(Option::Some(r) === Option::None) = logical::trans(sym(at), none);
+            unreachable(_)
+        },
+        Part::Whole(_n, _al, _f) => prove!(_) by |g: Goal| g.open(names!(claimed)).check(),
+        Part::Bad => {
+            let was: @(unfold!(holds(v, l.addr().blk, Part::Bad))) = h;
+            unreachable(_)
+        },
+    }
+}
+
+// The Corp. Only this module can make its claims.
+pub struct Shelf {}
+
+impl Corp for Shelf {
+    type Stake = Blocks;
+
+    logic fn books(v: View, x: Blocks) -> Prop {
+        books(v, x)
+    }
+
+    logic fn born(a: Addr, n: Nat, al: Nat) -> Blocks {
+        block(a.blk, n, al, bare())
+    }
+
+    // Whoever claims a block owns every value in it.
+    logic fn owns(x: Blocks, l: Loc) -> Prop {
+        claimed((x.at)(l.addr().blk)) === true
+    }
+
+    logic fn books_empty() -> @(Self::books(corp::nothing(), <Self::Stake as Charter>::empty())) {
+        let found =
+            books_of(
+                corp::nothing(),
+                none(),
+                |i: Nat| logical::subst(
+                    sym(none_at(i)),
+                    |q: Part| holds(corp::nothing(), i, q),
+                    free(corp::nothing(), i, corp::nothing_blocks(i), empty_says(i)),
+                ),
+            );
+        prove!(_) by |g: Goal| g.simplify(names!(Self::books, Blocks::empty_is)).check()
+    }
+
+    logic fn books_valid(v: View, x: Blocks, h: @(Self::books(v, x))) -> @(
+        <Self::Stake as Charter>::valid(x)
+    ) {
+        let held = prove!(books(v, x)) by |g: Goal| g.learn(names!(Self::books)).check();
+        let found = books_sound(v, x, held);
+        prove!(_) by |g: Goal| g.simplify(names!(Blocks::valid_is)).check()
+    }
+
+    logic fn born_ok(
+        v: View,
+        x: Blocks,
+        i: Nat,
+        n: Nat,
+        al: Nat,
+        h: @(Self::books(v, x)),
+        f: @((v.blocks)(i) === Option::None),
+    ) -> @(
+        Self::books(
+            corp::put_fresh(v, i, n, al),
+            <Self::Stake as Charter>::join(x, Self::born(Addr { blk: i, off: 0 }, n, al)),
+        )
+    ) {
+        let held = prove!(books(v, x)) by |g: Goal| g.learn(names!(Self::books)).check();
+        let found =
+            books_of(
+                corp::put_fresh(v, i, n, al),
+                merge(x, block(i, n, al, bare())),
+                |j: Nat| born_at(
+                    v,
+                    corp::put_fresh(v, i, n, al),
+                    x,
+                    i,
+                    n,
+                    al,
+                    held,
+                    f,
+                    fresh_sized(
+                        (corp::put_fresh(v, i, n, al).blocks)(i),
+                        n,
+                        al,
+                        corp::put_fresh_same(v, i, n, al),
+                    ),
+                    |j: Nat| |d: @(i !== j)| corp::put_fresh_other(v, i, n, al, j, d),
+                    corp::put_fresh_recs(v, i, n, al),
+                    j,
+                ),
+            );
+        prove!(_) by |g: Goal| g.simplify(names!(Self::books, Self::born, Blocks::join_is)).check()
+    }
+
+    logic fn retire_ok(
+        v: View,
+        x: Blocks,
+        i: Nat,
+        n: Nat,
+        al: Nat,
+        h: @(
+            Self::books(
+                v,
+                <Self::Stake as Charter>::join(x, Self::born(Addr { blk: i, off: 0 }, n, al)),
+            )
+        ),
+    ) -> @(Self::books(corp::drop_block(v, i), x)) {
+        let held = Shelf::held(v, x, i, n, al, h);
+        let found = books_of(corp::drop_block(v, i), x, |j: Nat| gone_at(v, x, i, n, al, held, j));
+        prove!(_) by |g: Goal| g.simplify(names!(Self::books)).check()
+    }
+
+    logic fn born_live(
+        v: View,
+        x: Blocks,
+        i: Nat,
+        n: Nat,
+        al: Nat,
+        h: @(
+            Self::books(
+                v,
+                <Self::Stake as Charter>::join(x, Self::born(Addr { blk: i, off: 0 }, n, al)),
+            )
+        ),
+    ) -> @(matches!((v.blocks)(i), Option::Some(_))) {
+        sized_some(
+            (v.blocks)(i),
+            n,
+            al,
+            claimed_block(v, x, i, n, al, bare(), Shelf::held(v, x, i, n, al, h)),
+        )
+    }
+
+    logic fn owns_empty(l: Loc) -> @(!Self::owns(<Self::Stake as Charter>::empty(), l)) {
+        let none = none_at(l.addr().blk);
+        prove!(_) by |g: Goal| g.search(names!(Self::owns, Blocks::empty_is, claimed))
+    }
+
+    logic fn owns_join(
+        x: Blocks,
+        y: Blocks,
+        l: Loc,
+        v: @(<Self::Stake as Charter>::valid(<Self::Stake as Charter>::join(x, y))),
+    ) -> @(
+        Self::owns(<Self::Stake as Charter>::join(x, y), l)
+            <==> (Self::owns(x, l) || Self::owns(y, l))
+    ) {
+        let all = prove!(sound(merge(x, y)))
+            by |g: Goal| g.learn(names!(Blocks::valid_is, Blocks::join_is)).check();
+        let i = l.addr().blk;
+        let one = claimed_both((x.at)(i), (y.at)(i), sound_both(x, y, i, all));
+        prove!(_) by |g: Goal| g.simplify(names!(Self::owns, Blocks::join_is, merge_at)).check()
+    }
+
+    logic fn owns_stored(
+        v: View,
+        x: Blocks,
+        l: Loc,
+        r: Rec,
+        h: @(Self::books(v, x)),
+        at: @((v.recs)(l) === Option::Some(r)),
+        linear: @(r.copyable === false),
+    ) -> @(Self::owns(x, l)) {
+        let held = prove!(books(v, x)) by |g: Goal| g.learn(names!(Self::books)).check();
+        let i = l.addr().blk;
+        let found = claimed_of(v, (x.at)(i), l, r, books_at(v, x, i, held), at);
+        prove!(_) by |g: Goal| g.simplify(names!(Self::owns)).check()
+    }
+}
+
+// What the Corp says, for the proofs of its access rules.
+impl Shelf {
+    logic fn books_is(v: View, x: Blocks) -> @(<Shelf as Corp>::books(v, x) === books(v, x)) {
+        prove!(_) by |g: Goal| g.open(names!(<Self as Corp>::books)).check()
+    }
+
+    logic fn born_is(i: Nat, n: Nat, al: Nat) -> @(
+        block(i, n, al, bare()) === <Shelf as Corp>::born(Addr { blk: i, off: 0 }, n, al)
+    ) {
+        prove!(_) by |g: Goal| g.simplify(names!(<Self as Corp>::born)).check()
+    }
+
+    // Nobody beside a claim to block `i` owns anything in it.
+    logic fn not_owner(
+        a: Loc,
+        n: Nat,
+        al: Nat,
+        f: Loc -> Option<Rec>,
+        rest: Blocks,
+        h: @(
+            <Blocks as Charter>::valid(
+                <Blocks as Charter>::join(block(a.addr().blk, n, al, f), rest),
+            )
+        ),
+    ) -> @(!<Shelf as Corp>::owns(rest, a)) {
+        let all: @(sound(merge(rest, block(a.addr().blk, n, al, f)))) = prove!(_)
+            by |g: Goal| g.learn(names!(Blocks::valid_is, first)).check();
+        let none: @((rest.at)(a.addr().blk) === Part::Nothing) =
+            beside_none(rest, a.addr().blk, n, al, f, all);
+        prove!(_) by |g: Goal| g.search(names!(<Self as Corp>::owns, claimed))
+    }
+
+    // The books of a claim with a block's born stake in it.
+    logic fn held(
+        v: View,
+        x: Blocks,
+        i: Nat,
+        n: Nat,
+        al: Nat,
+        h: @(
+            <Shelf as Corp>::books(
+                v,
+                <Blocks as Charter>::join(x, <Shelf as Corp>::born(Addr { blk: i, off: 0 }, n, al)),
+            )
+        ),
+    ) -> @(books(v, merge(x, block(i, n, al, bare())))) {
+        prove!(_)
+            by |g: Goal| g
+                .learn(names!(<Shelf as Corp>::books, <Shelf as Corp>::born, Blocks::join_is))
+                .check()
+    }
+}
+
+// `f` with `r` at `a`.
+logic fn put(f: Loc -> Option<Rec>, a: Loc, r: Option<Rec>) -> Loc -> Option<Rec> {
+    |l: Loc| if same(a, l) {
+        r
+    } else {
+        f(l)
+    }
+}
+
+logic fn put_at(f: Loc -> Option<Rec>, a: Loc, r: Option<Rec>, l: Loc) -> @(
+    put(f, a, r)(l)
+        === if same(a, l) {
+            r
+        } else {
+            f(l)
+        }
+) {
+    prove!(_) by |g: Goal| g.open(names!(put)).check()
+}
+
+// The block a claim is of is the Shelf's own.
+logic fn ours(
+    m: Mem,
+    i: Nat,
+    n: Nat,
+    al: Nat,
+    b: @(sized((view(m, typeid<Shelf>()).blocks)(i), n, al)),
+) -> @((m.tags)(i) === typeid<Shelf>()) {
+    if id_eq((m.tags)(i), typeid<Shelf>()) {
+        id_eq_sound((m.tags)(i), typeid<Shelf>(), _)
+    } else {
+        let none: @((view(m, typeid<Shelf>()).blocks)(i) === Option::None) =
+            corp::view_blocks_other(m, typeid<Shelf>(), i, _);
+        let no: @(sized(Option::None, n, al)) =
+            logical::subst(none, |q: Option<Block>| sized(q, n, al), b);
+        unreachable(prove!(_) by |g: Goal| g.learn(names!(sized)).check())
+    }
+}
+
+// The books after a write of the record at `a`, block by block.
+logic fn written_at(
+    m: Mem,
+    x: Blocks,
+    a: Loc,
+    n: Nat,
+    al: Nat,
+    f: Loc -> Option<Rec>,
+    r: Option<Rec>,
+    h: @(books(view(m, typeid<Shelf>()), merge(x, block(a.addr().blk, n, al, f)))),
+    j: Nat,
+) -> @(
+    holds(
+        view(with_rec(m, a, r), typeid<Shelf>()),
+        j,
+        (merge(x, block(a.addr().blk, n, al, put(f, a, r))).at)(j),
+    )
+) {
+    let i: Nat = a.addr().blk;
+    let v = view(m, typeid<Shelf>());
+    let w = view(with_rec(m, a, r), typeid<Shelf>());
+    let blocks: @(w.blocks === v.blocks) = corp::view_rec_blocks(m, a, r, typeid<Shelf>());
+    let kept: @((w.blocks)(j) === (v.blocks)(j)) =
+        logical::congr(blocks, |q: Nat -> Option<Block>| q(j));
+    if decide!(j === i) {
+        let ji: @(j === i) = _;
+        let there = claimed_block(v, x, i, n, al, f, h);
+        let mine = ours(m, i, n, al, there);
+        let size: @(sized((w.blocks)(i), n, al)) =
+            logical::subst(
+                sym(logical::congr(blocks, |q: Nat -> Option<Block>| q(i))),
+                |q: Option<Block>| sized(q, n, al),
+                there,
+            );
+        let recs =
+            says_of(
+                w,
+                i,
+                put(f, a, r),
+                |l: Loc| |here: @(l.addr().blk === i)| written_rec(
+                    m,
+                    a,
+                    f,
+                    r,
+                    mine,
+                    l,
+                    says_at(v, i, f, l, claimed_says(v, x, i, n, al, f, h), here),
+                ),
+            );
+        let whole = taken(w, i, n, al, put(f, a, r), size, recs);
+        let none: @((x.at)(i) === Part::Nothing) =
+            beside_none(x, i, n, al, f, books_sound(v, merge(x, block(i, n, al, f)), h));
+        let part: @(
+            (merge(x, block(i, n, al, put(f, a, r))).at)(i) === Part::Whole(n, al, put(f, a, r))
+        ) =
+            alone_at(x, i, n, al, put(f, a, r), none);
+        let found: @(holds(w, i, (merge(x, block(i, n, al, put(f, a, r))).at)(i))) =
+            logical::subst(sym(part), |q: Part| holds(w, i, q), whole);
+        logical::subst(
+            sym(ji),
+            |q: Nat| holds(w, q, (merge(x, block(i, n, al, put(f, a, r))).at)(q)),
+            found,
+        )
+    } else {
+        let d: @(j !== i) = _;
+        let was: @((merge(x, block(i, n, al, f)).at)(j) === (x.at)(j)) =
+            beside_off(x, i, n, al, f, j, d);
+        let now: @((merge(x, block(i, n, al, put(f, a, r))).at)(j) === (x.at)(j)) =
+            beside_off(x, i, n, al, put(f, a, r), j, d);
+        let before: @(holds(v, j, (x.at)(j))) =
+            logical::subst(
+                was,
+                |q: Part| holds(v, j, q),
+                books_at(v, merge(x, block(i, n, al, f)), j, h),
+            );
+        let found =
+            holds_too(
+                v,
+                w,
+                j,
+                (x.at)(j),
+                kept,
+                |l: Loc| |here: @(l.addr().blk === j)| {
+                    let apart: @(a.addr().blk !== l.addr().blk) =
+                        |e: @(a.addr().blk === l.addr().blk)| d(sym(logical::trans(e, here)));
+                    corp::view_rec_other(
+                        m,
+                        a,
+                        r,
+                        typeid<Shelf>(),
+                        l,
+                        typed::same_blocks(a, l, apart),
+                    )
+                },
+                before,
+            );
+        logical::subst(sym(now), |q: Part| holds(w, j, q), found)
+    }
+}
+
+logic fn written_rec(
+    m: Mem,
+    a: Loc,
+    f: Loc -> Option<Rec>,
+    r: Option<Rec>,
+    mine: @((m.tags)(a.addr().blk) === typeid<Shelf>()),
+    l: Loc,
+    was: @((view(m, typeid<Shelf>()).recs)(l) === f(l)),
+) -> @((view(with_rec(m, a, r), typeid<Shelf>()).recs)(l) === put(f, a, r)(l)) {
+    if same(a, l) {
+        let al: @(a === l) = typed::same_eq(a, l, _);
+        let new: @((view(with_rec(m, a, r), typeid<Shelf>()).recs)(a) === r) =
+            corp::view_rec_same(m, a, r, typeid<Shelf>(), mine);
+        let here: @((view(with_rec(m, a, r), typeid<Shelf>()).recs)(l) === r) =
+            logical::subst(
+                al,
+                |q: Loc| (view(with_rec(m, a, r), typeid<Shelf>()).recs)(q) === r,
+                new,
+            );
+        let put_here: @(put(f, a, r)(l) === r) = prove!(_)
+            by |g: Goal| g.simplify(names!(put_at)).check();
+        logical::trans(here, sym(put_here))
+    } else {
+        let old: @(
+            (view(with_rec(m, a, r), typeid<Shelf>()).recs)(l)
+                === (view(m, typeid<Shelf>()).recs)(l)
+        ) =
+            corp::view_rec_other(m, a, r, typeid<Shelf>(), l, _);
+        let left: @(put(f, a, r)(l) === f(l)) = prove!(_)
+            by |g: Goal| g.simplify(names!(put_at)).check();
+        logical::trans(logical::trans(old, was), sym(left))
+    }
+}
+
+// The books with a claim first, as the access rules put it.
+logic fn first(i: Nat, n: Nat, al: Nat, f: Loc -> Option<Rec>, rest: Blocks) -> @(
+    <Blocks as Charter>::join(block(i, n, al, f), rest) === merge(rest, block(i, n, al, f))
+) {
+    let turned = <Blocks as Charter>::comm(block(i, n, al, f), rest);
+    prove!(_)
+        by |g: Goal| g.learn(names!(Blocks::join_is)).simplify(names!(Blocks::join_is)).check()
+}
+
+// Whoever claims a block is the only one to own what is in it.
+logic fn keeps_all(a: Loc, n: Nat, al: Nat, f: Loc -> Option<Rec>, cp: bool) -> @(
+    keeps<Shelf>(block(a.addr().blk, n, al, f), a, cp)
+) {
+    corp::keeps_of<Shelf>(
+        block(a.addr().blk, n, al, f),
+        a,
+        cp,
+        |_linear: @(cp === false)| corp::alone_of<Shelf>(
+            block(a.addr().blk, n, al, f),
+            a,
+            |rest: Blocks| |
+                h: @(
+                    <Blocks as Charter>::valid(
+                        <Blocks as Charter>::join(block(a.addr().blk, n, al, f), rest),
+                    )
+                ),
+            | Shelf::not_owner(a, n, al, f, rest, h),
+        ),
+    )
+}
+
+// Room for a `T` at the start of a block of `n` bytes.
+logic fn fits_start<T: ?Discard>(
+    b: Option<Block>,
+    a: Loc,
+    n: Nat,
+    al: Nat,
+    start: @(a.addr().off === 0),
+    size: @(layout_size<T>() <= n),
+    align: @(typed::block_aligned(al, layout_align<T>())),
+    h: @(sized(b, n, al)),
+) -> @(
+    match b {
+        Option::Some(k) => k.live === true && a.addr().off + layout_size<T>() <= k.size
+            && typed::multiple(a.addr().off, layout_align<T>())
+            && typed::block_aligned(k.align, layout_align<T>()),
+        Option::None => true === false,
+    }
+) {
+    match b {
+        Option::Some(k) => {
+            let is: @(unfold!(sized(Option::Some(k), n, al))) = h;
+            let from: @(typed::multiple(a.addr().off, layout_align<T>())) =
+                logical::subst(
+                    sym(start),
+                    |q: Nat| typed::multiple(q, layout_align<T>()),
+                    typed::multiple_zero(layout_align<T>()),
+                );
+            let same: @(al === k.align) = _;
+            let enough: @(typed::block_aligned(k.align, layout_align<T>())) =
+                logical::subst(same, |q: Nat| typed::block_aligned(q, layout_align<T>()), align);
+            _
+        },
+        Option::None => {
+            let no: @(unfold!(sized(Option::None, n, al))) = h;
+            unreachable(_)
+        },
+    }
+}
+
+// What a claim says of memory: the block is the Shelf's, a `T` fits at its
+// start, and its records are the claim's.
+logic fn room<T: ?Discard>(
+    m: Mem,
+    a: Loc,
+    n: Nat,
+    al: Nat,
+    start: @(a.addr().off === 0),
+    size: @(layout_size<T>() <= n),
+    align: @(typed::block_aligned(al, layout_align<T>())),
+    mine: @((m.tags)(a.addr().blk) === typeid<Shelf>()),
+    there: @(sized((view(m, typeid<Shelf>()).blocks)(a.addr().blk), n, al)),
+) -> @(typed::fits<T>(m, a)) {
+    let raw: @(sized((m.raw.blocks)(a.addr().blk), n, al)) =
+        logical::subst(
+            corp::view_blocks_own(m, typeid<Shelf>(), a.addr().blk, mine),
+            |q: Option<Block>| sized(q, n, al),
+            there,
+        );
+    typed::fits_of<T>(
+        m,
+        a,
+        fits_start<T>((m.raw.blocks)(a.addr().blk), a, n, al, start, size, align, raw),
+    )
+}
+
+// Nothing is stored where the claim says so.
+logic fn empty_misses(
+    m: Mem,
+    a: Loc,
+    size: Nat,
+    mine: @((m.tags)(a.addr().blk) === typeid<Shelf>()),
+    none: @(says(view(m, typeid<Shelf>()), a.addr().blk, bare())),
+) -> @(typed::misses(m, a, size)) {
+    typed::misses_of(
+        m,
+        a,
+        size,
+        |b: Loc| |r: Rec| |at: @((m.recs)(b) === Option::Some(r))| {
+            if decide!(a.addr().blk === b.addr().blk) {
+                let here: @(a.addr().blk === b.addr().blk) = _;
+                let tag: @((m.tags)(b.addr().blk) === typeid<Shelf>()) =
+                    logical::subst(here, |q: Nat| (m.tags)(q) === typeid<Shelf>(), mine);
+                let own: @((view(m, typeid<Shelf>()).recs)(b) === (m.recs)(b)) =
+                    corp::view_recs_own(m, typeid<Shelf>(), b, tag);
+                let is: @((view(m, typeid<Shelf>()).recs)(b) === bare()(b)) =
+                    says_at(view(m, typeid<Shelf>()), a.addr().blk, bare(), b, none, sym(here));
+                let clash: @(Option::Some(r) === Option::None) =
+                    logical::trans(
+                        logical::trans(sym(at), sym(own)),
+                        logical::trans(is, bare_at(b)),
+                    );
+                unreachable(_)
+            } else {
+                typed::misses_block(a, size, b, r.width, _)
+            }
+        },
+    )
+}
+
+// The books of a claim and the rest, in the order the lemmas above have it.
+logic fn turned(v: View, i: Nat, n: Nat, al: Nat, f: Loc -> Option<Rec>, rest: Blocks) -> @(
+    <Shelf as Corp>::books(v, <Blocks as Charter>::join(block(i, n, al, f), rest))
+        === books(v, merge(rest, block(i, n, al, f)))
+) {
+    prove!(_) by |g: Goal| g.simplify(names!(Shelf::books_is, first)).check()
+}
+
+logic fn written(
+    m: Mem,
+    rest: Blocks,
+    a: Loc,
+    n: Nat,
+    al: Nat,
+    f: Loc -> Option<Rec>,
+    r: Option<Rec>,
+    h: @(books(view(m, typeid<Shelf>()), merge(rest, block(a.addr().blk, n, al, f)))),
+) -> @(
+    books(
+        view(with_rec(m, a, r), typeid<Shelf>()),
+        merge(rest, block(a.addr().blk, n, al, put(f, a, r))),
+    )
+) {
+    books_of(
+        view(with_rec(m, a, r), typeid<Shelf>()),
+        merge(rest, block(a.addr().blk, n, al, put(f, a, r))),
+        |j: Nat| written_at(m, rest, a, n, al, f, r, h, j),
+    )
+}
+
+// The records of a block with `r` at `a` and nothing else.
+logic fn only(a: Loc, r: Rec) -> Loc -> Option<Rec> {
+    put(bare(), a, Option::Some(r))
+}
+
+logic fn only_at(a: Loc, r: Rec) -> @(only(a, r)(a) === Option::Some(r)) {
+    prove!(_) by |g: Goal| g.open(names!(only)).simplify(names!(put_at, typed::same_refl)).check()
+}
+
+// A value can be put at the start of an empty block.
+logic fn may_store<T: ?Discard>(
+    a: Loc,
+    n: Nat,
+    al: Nat,
+    v: Snap<T>,
+    cp: bool,
+    start: @(a.addr().off === 0),
+    size: @(layout_size<T>() <= n),
+    align: @(typed::block_aligned(al, layout_align<T>())),
+) -> @(
+    corp::stores<Shelf, T>(
+        block(a.addr().blk, n, al, bare()),
+        a,
+        v,
+        cp,
+        block(a.addr().blk, n, al, only(a, rec_of(v, cp))),
+    )
+) {
+    corp::stores_of<Shelf, T>(
+        block(a.addr().blk, n, al, bare()),
+        a,
+        v,
+        cp,
+        block(a.addr().blk, n, al, only(a, rec_of(v, cp))),
+        keeps_all(a, n, al, only(a, rec_of(v, cp)), cp),
+        |m: Mem| |rest: Blocks| |
+            h: @(
+                <Shelf as Corp>::books(
+                    view(m, typeid<Shelf>()),
+                    <Blocks as Charter>::join(block(a.addr().blk, n, al, bare()), rest),
+                )
+            ),
+        | {
+            let held: @(
+                books(view(m, typeid<Shelf>()), merge(rest, block(a.addr().blk, n, al, bare())))
+            ) = prove!(_) by |g: Goal| g.learn(names!(turned)).check();
+            let there =
+                claimed_block(view(m, typeid<Shelf>()), rest, a.addr().blk, n, al, bare(), held);
+            let mine: @((m.tags)(a.addr().blk) === typeid<Shelf>()) =
+                ours(m, a.addr().blk, n, al, there);
+            let miss =
+                empty_misses(
+                    m,
+                    a,
+                    layout_size<T>(),
+                    mine,
+                    claimed_says(view(m, typeid<Shelf>()), rest, a.addr().blk, n, al, bare(), held),
+                );
+            let done =
+                typed::store_of(
+                    m,
+                    a,
+                    v,
+                    cp,
+                    room<T>(m, a, n, al, start, size, align, mine, there),
+                    typed::clear_of_misses(m, a, layout_size<T>(), miss),
+                );
+            let is: @(typed::stored(m, a, v, cp) === with_rec(m, a, Option::Some(rec_of(v, cp)))) =
+                typed::stored_record(m, a, v, cp, miss);
+            let after = written(m, rest, a, n, al, bare(), Option::Some(rec_of(v, cp)), held);
+            let kept: @(
+                <Shelf as Corp>::books(
+                    view(typed::stored(m, a, v, cp), typeid<Shelf>()),
+                    <Blocks as Charter>::join(
+                        block(a.addr().blk, n, al, only(a, rec_of(v, cp))),
+                        rest,
+                    ),
+                )
+            ) = prove!(_) by |g: Goal| g.simplify(names!(turned, only)).substitute().check();
+            _
+        },
+    )
+}
+
+// Taking a record out of an otherwise empty block leaves it empty.
+logic fn emptied(a: Loc, r: Rec) -> @(put(only(a, r), a, Option::None) === bare()) {
+    funext(
+        put(only(a, r), a, Option::None),
+        bare(),
+        |l: Loc| {
+            if same(a, l) {
+                prove!(_) by |g: Goal| g.simplify(names!(only, put_at, bare_at)).check()
+            } else {
+                prove!(_) by |g: Goal| g.simplify(names!(only, put_at, bare_at)).check()
+            }
+        },
+    )
+}
+
+// The value a claim says is there can be taken out.
+logic fn may_take<T: ?Discard>(
+    a: Loc,
+    n: Nat,
+    al: Nat,
+    v: Snap<T>,
+    cp: bool,
+    start: @(a.addr().off === 0),
+    size: @(layout_size<T>() <= n),
+    align: @(typed::block_aligned(al, layout_align<T>())),
+) -> @(
+    corp::takes<Shelf, T>(
+        block(a.addr().blk, n, al, only(a, rec_of(v, cp))),
+        a,
+        v,
+        cp,
+        block(a.addr().blk, n, al, bare()),
+    )
+) {
+    corp::takes_of<Shelf, T>(
+        block(a.addr().blk, n, al, only(a, rec_of(v, cp))),
+        a,
+        v,
+        cp,
+        block(a.addr().blk, n, al, bare()),
+        |m: Mem| |rest: Blocks| |
+            h: @(
+                <Shelf as Corp>::books(
+                    view(m, typeid<Shelf>()),
+                    <Blocks as Charter>::join(
+                        block(a.addr().blk, n, al, only(a, rec_of(v, cp))),
+                        rest,
+                    ),
+                )
+            ),
+        | {
+            let held: @(
+                books(
+                    view(m, typeid<Shelf>()),
+                    merge(rest, block(a.addr().blk, n, al, only(a, rec_of(v, cp)))),
+                )
+            ) = prove!(_) by |g: Goal| g.learn(names!(turned)).check();
+            let there =
+                claimed_block(
+                    view(m, typeid<Shelf>()),
+                    rest,
+                    a.addr().blk,
+                    n,
+                    al,
+                    only(a, rec_of(v, cp)),
+                    held,
+                );
+            let mine: @((m.tags)(a.addr().blk) === typeid<Shelf>()) =
+                ours(m, a.addr().blk, n, al, there);
+            let own: @((view(m, typeid<Shelf>()).recs)(a) === (m.recs)(a)) =
+                corp::view_recs_own(m, typeid<Shelf>(), a, mine);
+            let says: @((view(m, typeid<Shelf>()).recs)(a) === only(a, rec_of(v, cp))(a)) =
+                says_at(
+                    view(m, typeid<Shelf>()),
+                    a.addr().blk,
+                    only(a, rec_of(v, cp)),
+                    a,
+                    claimed_says(
+                        view(m, typeid<Shelf>()),
+                        rest,
+                        a.addr().blk,
+                        n,
+                        al,
+                        only(a, rec_of(v, cp)),
+                        held,
+                    ),
+                    _,
+                );
+            let is: @(only(a, rec_of(v, cp))(a) === Option::Some(rec_of(v, cp))) =
+                only_at(a, rec_of(v, cp));
+            let done =
+                typed::take_stored(
+                    m,
+                    a,
+                    v,
+                    cp,
+                    room<T>(m, a, n, al, start, size, align, mine, there),
+                    logical::trans(sym(own), logical::trans(says, is)),
+                );
+            let after = written(m, rest, a, n, al, only(a, rec_of(v, cp)), Option::None, held);
+            let kept: @(
+                <Shelf as Corp>::books(
+                    view(with_rec(m, a, Option::None), typeid<Shelf>()),
+                    <Blocks as Charter>::join(block(a.addr().blk, n, al, bare()), rest),
+                )
+            ) = prove!(_) by |g: Goal| g.learn(names!(emptied)).simplify(names!(turned)).check();
+            _
+        },
+    )
+}
+
+// An empty block has no records, whatever else is claimed.
+logic fn returns_clean(i: Nat, n: Nat, al: Nat) -> @(
+    corp::clean_on_return<Shelf>(i, block(i, n, al, bare()))
+) {
+    corp::clean_on_return_of<Shelf>(
+        i,
+        block(i, n, al, bare()),
+        |v: View| |rest: Blocks| |
+            h: @(
+                <Shelf as Corp>::books(v, <Blocks as Charter>::join(rest, block(i, n, al, bare())))
+            ),
+        | {
+            let held: @(books(v, merge(rest, block(i, n, al, bare())))) = prove!(_)
+                by |g: Goal| g.learn(names!(Shelf::books_is, Blocks::join_is)).check();
+            let none = claimed_says(v, rest, i, n, al, bare(), held);
+            |l: Loc| |here: @(l.addr().blk === i)| logical::trans(
+                says_at(v, i, bare(), l, none, here),
+                bare_at(l),
+            )
+        },
+    )
+}
+
+// A value that may not be lost.
+#[derive(!Discard)]
+struct Ticket {
+    number: u32,
+}
+
+// Gives a block to the Shelf, keeps a ticket in it, and has both back.
+fn shelve<a: Loc>(p: Ptr<u8>, t: Ticket) -> (back: Ticket)
+    needs(f: Fresh<a, 64, 16, INLINE>, @(p.loc() === a && is_pow2(16)))
+    gives(Fresh<a, 64, 16, INLINE>)
+{
+    let whole = Shelf::born_is(a.addr().blk, 64, 16);
+    let (born, claim, start) =
+        corp::adopt<Blocks, Shelf>(a, 64, 16, INLINE, block(a.addr().blk, 64, 16, bare()), f);
+    let v = snap!(t);
+    let size: @(layout_size<Ticket>() <= 64) = _;
+    let align = typed::block_alignment<Ticket>(16, _, _);
+    let into = may_store<Ticket>(a, 64, 16, v, copyable<Ticket>(), start, size, align);
+    let out = may_take<Ticket>(a, 64, 16, v, copyable<Ticket>(), start, size, align);
+    let place = p.cast<Ticket>();
+    let there: @(a === place.loc()) = _;
+    let may_put =
+        logical::subst(
+            there,
+            |q: Loc| corp::stores<Shelf, Ticket>(
+                block(a.addr().blk, 64, 16, bare()),
+                q,
+                v,
+                copyable<Ticket>(),
+                block(a.addr().blk, 64, 16, only(a, rec_of(v, copyable<Ticket>()))),
+            ),
+            into,
+        );
+    let may_get =
+        logical::subst(
+            there,
+            |q: Loc| corp::takes<Shelf, Ticket>(
+                block(a.addr().blk, 64, 16, only(a, rec_of(v, copyable<Ticket>()))),
+                q,
+                v,
+                copyable<Ticket>(),
+                block(a.addr().blk, 64, 16, bare()),
+            ),
+            out,
+        );
+    let claim =
+        corp::store_at<
+            Ticket,
+            Blocks,
+            Shelf,
+            {
+                block(a.addr().blk, 64, 16, bare())
+            },
+            {
+                block(a.addr().blk, 64, 16, only(a, rec_of(v, copyable<Ticket>())))
+            },
+        >(place, t, claim);
+    let (t, claim) =
+        corp::take_at<
+            Ticket,
+            Blocks,
+            Shelf,
+            {
+                block(a.addr().blk, 64, 16, only(a, rec_of(v, copyable<Ticket>())))
+            },
+            {
+                v
+            },
+            {
+                block(a.addr().blk, 64, 16, bare())
+            },
+        >(place, claim);
+    let clean = returns_clean(a.addr().blk, 64, 16);
+    let f = corp::release(born, claim);
+    t # (f)
+}
+
+fn main() -> u32 {
+    let mut room = MemBlock<64, 16>::new();
+    using <a> &mut room as p {
+        let t = shelve<a>(p, Ticket { number: 42 });
+        let Ticket { number } = t;
+        number
+    }
+}

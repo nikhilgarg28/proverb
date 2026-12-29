@@ -1,0 +1,11 @@
+// A proof beside other parts of a result list, where not every part has a
+// name (`types.tuple.dependent`).
+fn first(n: u32) -> (r: u32, @(r === n)) { (n, _) }
+fn second(n: u32) -> (u32, @(1 < 2)) { (n, _) }
+
+fn main() -> u32 {
+    let (a, h) = first(40);
+    prove!(a === 40) by h;
+    let (b, _k) = second(2);
+    a ^ b
+}

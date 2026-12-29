@@ -1,7 +1,8 @@
 {
   "question": "On x86-64, may a store go through a shared borrow?",
   "spec": [
-    "asm.mem.right"
+    "asm.mem.right",
+    "core.asm.mem.at"
   ],
   "rfc": "0121",
   "issue": "issues/asm-code.md",

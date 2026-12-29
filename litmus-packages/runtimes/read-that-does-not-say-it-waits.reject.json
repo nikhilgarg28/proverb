@@ -1,0 +1,17 @@
+{
+  "question": "Can a function read a file without saying that it may wait?",
+  "spec": [
+    "rt.io"
+  ],
+  "rfc": "0151",
+  "issue": "issues/runtimes-io-and-simulation.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::fs::File;\nuse std::io::IoError;\n\nfn head(f: &File) -> Result<usize, IoError> {\n    let mut buf = [0u8; 16];\n    f.read_at(&mut buf[..], 0)\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "Suspend"
+  }
+}

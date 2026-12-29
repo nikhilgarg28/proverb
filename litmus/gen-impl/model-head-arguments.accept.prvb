@@ -1,0 +1,15 @@
+//~ question: May the type in a model head have any type arguments?
+//~ spec: core.check.impl.founded, gen.impl.coherence
+//~ rfc: 0072
+
+use std::logical::ModelOf;
+
+struct Pair<A, B> { a: A, b: B }
+trait Tag: Logical { logic fn tag(a: Self) -> Nat; }
+
+// no pair is an instance of both heads
+impl<T> Tag for ModelOf<Pair<T, T>> { logic fn tag(a: Self) -> Nat { 0 } }
+impl Tag for ModelOf<Pair<u8, bool>> { logic fn tag(a: Self) -> Nat { 1 } }
+
+logic fn alike(p: ModelOf<Pair<u8, u8>>) -> Nat { <ModelOf<Pair<u8, u8>> as Tag>::tag(p) }
+logic fn mixed(p: ModelOf<Pair<u8, bool>>) -> Nat { <ModelOf<Pair<u8, bool>> as Tag>::tag(p) }

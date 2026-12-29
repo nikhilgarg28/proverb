@@ -7,11 +7,13 @@
 //! stages is written out in `TYPES.md`.
 
 mod advance;
+mod arithmetic;
 mod associated;
 mod births;
 mod check;
 pub mod codes;
 mod coherence;
+mod constants;
 mod count;
 mod defaults;
 mod exposure;
@@ -57,7 +59,12 @@ use proverb_resolve::{FileId, ItemId, Resolved};
 use proverb_syntax::{Diagnostic, Kind as K, Span, hash::FastSet};
 use replay::BodyKeys;
 use revise::{ReportReads, Row};
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    cell::{Cell, RefCell},
+    collections::BTreeMap,
+    rc::Rc,
+    sync::Arc,
+};
 
 /// What type checking found in one file.
 #[derive(Default)]
@@ -153,8 +160,6 @@ pub struct Replacement {
 #[derive(Clone, Default)]
 struct ExportRevision {
     version: ExportVersion,
-    /// the last revision in which a position moved
-    relocated: u32,
     /// the last revision in which more than bodies of functions changed
     declared: u32,
     /// the declarations that changed, with none for one that is gone, and
@@ -177,7 +182,6 @@ impl ExportRevision {
     /// The revision after this one.
     fn next(
         &self,
-        relocated: bool,
         declared: bool,
         changes: impl IntoIterator<Item = Replacement>,
         gone: impl IntoIterator<Item = identity::Identity>,
@@ -185,9 +189,6 @@ impl ExportRevision {
         let mut next = self.clone();
         next.version.revision += 1;
         let revision = next.version.revision;
-        if relocated {
-            next.relocated = revision;
-        }
         if declared {
             next.declared = revision;
         }
@@ -213,12 +214,6 @@ impl Checked {
     /// Whether this edits only bodies of the revision `parent`.
     pub fn follows(&self, parent: &ExportVersion) -> bool {
         self.edits(parent) && self.export_revision.declared <= parent.revision
-    }
-
-    /// Byte-position consumers require a stronger guarantee than consumers
-    /// of declaration and syntax node IDs.
-    pub fn retains_positions(&self, parent: &ExportVersion) -> bool {
-        self.follows(parent) && self.export_revision.relocated <= parent.revision
     }
 
     /// The declarations that are not those of the revision `parent`. None
@@ -1473,7 +1468,7 @@ fn run(
             next.incremental.contents[i] = found.text;
         }
         let gone = unchecked.gone_keys.iter().copied();
-        next.revision = (base.revision).next(unchecked.moved, unchecked.declared, changes, gone);
+        next.revision = (base.revision).next(unchecked.declared, changes, gone);
         // The next revision asks who reads what. Nothing below fails.
         let mut readers = old.readers.lock().unwrap().take();
         if let Some(readers) = &mut readers {
@@ -2398,22 +2393,322 @@ pub fn closure_inputs<'a>(
     method.params.get(places..).unwrap_or_default()
 }
 
-/// Whether values of a type may be used by value any number of times.
-/// `None`: not known here.
-pub fn is_copy(i: View<'_>, sigs: &Sigs, generics: &[items::Generic], t: Ty) -> Option<bool> {
-    match i.kind(t) {
-        Kind::Int(_) | Kind::Float(_) | Kind::Bool | Kind::Char => Some(true),
-        Kind::Std(Std::Ptr, _) | Kind::FnPtr(..) => Some(true),
-        Kind::Tuple(l) => i
-            .list(l)
-            .iter()
-            .map(|t| is_copy(i, sigs, generics, *t))
-            .try_fold(true, |all, c| c.map(|c| all && c)),
-        Kind::Array(e, _) => is_copy(i, sigs, generics, e),
-        Kind::Adt(id, _) => sigs.adts.get(&id).map(|a| a.copy),
-        Kind::Param(p) => generics.get(p as usize).map(|g| g.copy),
-        _ => None,
+/// What a declaration says of the classes of the types it names.
+#[derive(Clone, Copy)]
+pub struct Scope<'a> {
+    pub generics: &'a [items::Generic],
+    /// the associated types its `where` declares `Copy`
+    pub projected: &'a [Ty],
+    /// those its bounds fix (`T: Tr<N = U>`)
+    pub equalities: &'a [items::Equality],
+}
+
+impl<'a> Scope<'a> {
+    pub fn of(f: &'a FnSig) -> Self {
+        Scope {
+            generics: &f.generics,
+            projected: &f.projected_copy,
+            equalities: &f.equalities,
+        }
     }
+}
+
+/// Whether a use of a value of this type copies it, in this declaration.
+pub fn is_copy(i: View<'_>, sigs: &Sigs, scope: Scope<'_>, t: Ty) -> bool {
+    let copy = |t| is_copy(i, sigs, scope, t);
+    let class = || Copies::new(i, sigs).at(&Open::Scope(scope), t);
+    match i.kind(t) {
+        Kind::Never | Kind::Nat | Kind::LogicInt | Kind::Prop => true,
+        Kind::Tuple(l) => i.list(l).iter().all(|t| copy(*t)),
+        Kind::Array(e, _) => copy(e),
+        // a part that is not known here is taken as `Copy`
+        Kind::Adt(..) => class() != Some(false),
+        _ => class() == Some(true),
+    }
+}
+
+/// What the parameters in a type stand for while its class is found.
+enum Open<'a> {
+    /// themselves
+    Scope(Scope<'a>),
+    /// Types that are all `Copy`, noting which are asked for. A type may be
+    /// declared `Copy` if it is for some arguments (`types.class.copy.param`).
+    Best(&'a RefCell<Vec<Need>>),
+    /// the arguments of an instance, which stand for `Open` themselves
+    Args(&'a [Ty], &'a Open<'a>),
+    /// `Open`, under the binders of a trait value type
+    Any(List, &'a Open<'a>),
+}
+
+/// A part of a generic type that must be `Copy` for the type to be.
+#[derive(Clone, PartialEq)]
+enum Need {
+    Param(u32),
+    /// the associated type of a trait, at its parameters
+    Projection(ItemId, u32, Vec<Ty>),
+}
+
+struct Copies<'a> {
+    i: View<'a>,
+    sigs: &'a Sigs,
+    /// What each generic type asks of its parameters, found once: types that
+    /// hold each other twice would be walked twice at every level.
+    needs: RefCell<FastMap<ItemId, Rc<Vec<Need>>>>,
+    /// How many more bindings are followed. One may lead back to itself.
+    fuel: Cell<u32>,
+}
+
+fn note(found: &RefCell<Vec<Need>>, n: Need) -> Option<bool> {
+    let mut found = found.borrow_mut();
+    if !found.contains(&n) {
+        found.push(n);
+    }
+    Some(true)
+}
+
+impl<'a> Copies<'a> {
+    fn new(i: View<'a>, sigs: &'a Sigs) -> Self {
+        Copies {
+            i,
+            sigs,
+            needs: RefCell::default(),
+            fuel: Cell::new(64),
+        }
+    }
+
+    fn at(&self, open: &Open, t: Ty) -> Option<bool> {
+        // goes on past a part that is not known, to note what the rest needs
+        let every = |ts: &[Ty]| {
+            let mut all = Some(true);
+            for t in ts {
+                match self.at(open, *t) {
+                    Some(true) => {}
+                    Some(false) => return Some(false),
+                    None => all = None,
+                }
+            }
+            all
+        };
+        match self.i.kind(t) {
+            Kind::Int(_) | Kind::Float(_) | Kind::Bool | Kind::Char => Some(true),
+            Kind::Std(Std::Ptr, _) | Kind::FnPtr(..) => Some(true),
+            Kind::Tuple(l) => every(self.i.list(l)),
+            Kind::Array(e, _) => self.at(open, e),
+            Kind::Adt(id, l) => {
+                let a = self.sigs.adts.get(&id)?;
+                // Without parameters its declaration says it all, and that of
+                // a logical type always does.
+                if !a.copy || a.logical || a.generics.is_empty() {
+                    return Some(a.copy);
+                }
+                let args = Open::Args(self.i.list(l), open);
+                let met = |n: &Need| match n {
+                    Need::Param(p) => self.param(&args, *p),
+                    Need::Projection(tr, member, parts) => {
+                        self.projection(&args, *tr, *member, parts.clone())
+                    }
+                };
+                // every one is asked for, so that `open` notes them all
+                let unmet = |n: &&Need| met(n) == Some(false);
+                Some(self.needs(id, a).iter().filter(unmet).count() == 0)
+            }
+            Kind::Param(p) => self.param(open, p),
+            Kind::Associated(tr, member, l, _) => {
+                let declared = self.sigs.traits.get(&tr).is_some_and(|t| {
+                    let mut own = t.associated.iter();
+                    own.any(|a| a.token == member && (a.copy || a.logical))
+                });
+                if declared || Some(tr) == self.sigs.model_trait {
+                    return Some(true);
+                }
+                self.projection(open, tr, member, self.i.list(l).to_vec())
+            }
+            Kind::Any(binders, body) => self.at(&Open::Any(binders, open), body),
+            Kind::BoundVar(out, at) => {
+                let mut open = open;
+                let mut out = out;
+                loop {
+                    open = match open {
+                        Open::Any(binders, _) if out == 0 => {
+                            let binder = *self.i.list(*binders).get(at as usize)?;
+                            return match self.i.kind(binder) {
+                                Kind::Hidden(_, class) => Some(class & ty::HIDDEN_COPY != 0),
+                                _ => None,
+                            };
+                        }
+                        Open::Any(_, outer) => {
+                            out -= 1;
+                            outer
+                        }
+                        Open::Args(_, outer) => outer,
+                        Open::Scope(_) | Open::Best(_) => return None,
+                    }
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// The parts of `a` that must be `Copy` for `a`, declared `Copy`, to be.
+    fn needs(&self, id: ItemId, a: &AdtSig) -> Rc<Vec<Need>> {
+        if let Some(known) = self.needs.borrow().get(&id) {
+            return known.clone();
+        }
+        // A type that contains itself has no size, which is reported
+        // elsewhere. Here it asks for nothing more.
+        self.needs.borrow_mut().insert(id, Rc::default());
+        let found = RefCell::default();
+        let fields = a.fields.iter().filter(|f| !f.logical).map(|f| f.ty);
+        let payloads = a.variants.iter().flat_map(|v| v.payload.iter().copied());
+        for t in fields.chain(payloads) {
+            self.at(&Open::Best(&found), t);
+        }
+        let found = Rc::new(found.into_inner());
+        self.needs.borrow_mut().insert(id, found.clone());
+        found
+    }
+
+    fn param(&self, open: &Open, p: u32) -> Option<bool> {
+        match open {
+            Open::Scope(scope) => scope.generics.get(p as usize).map(|g| g.copy),
+            Open::Best(found) => note(found, Need::Param(p)),
+            Open::Args(args, outer) => self.at(outer, *args.get(p as usize)?),
+            Open::Any(_, outer) => self.param(outer, p),
+        }
+    }
+
+    /// The class of an associated type that its trait does not declare
+    /// `Copy`. That of a type whose implementation gives it is not known
+    /// here (`issues/classes-of-projected-types.md`).
+    fn projection(
+        &self,
+        open: &Open,
+        tr: proverb_resolve::ItemId,
+        member: u32,
+        parts: Vec<Ty>,
+    ) -> Option<bool> {
+        match open {
+            Open::Best(found) => note(found, Need::Projection(tr, member, parts)),
+            Open::Any(_, outer) => self.projection(outer, tr, member, parts),
+            Open::Args(args, outer) => {
+                let given = parts.into_iter().map(|t| match self.i.kind(t) {
+                    Kind::Param(p) => args.get(p as usize).copied(),
+                    _ => None,
+                });
+                self.projection(outer, tr, member, given.collect::<Option<_>>()?)
+            }
+            Open::Scope(scope) => {
+                let same = |t: Ty| {
+                    matches!(self.i.kind(t), Kind::Associated(i, m, l, _)
+                        if (i, m) == (tr, member) && self.i.list(l) == parts)
+                };
+                if scope.projected.iter().any(|t| same(*t)) {
+                    return Some(true);
+                }
+                if let Some(e) = scope.equalities.iter().find(|e| same(e.projection)) {
+                    self.fuel.set(self.fuel.get().checked_sub(1)?);
+                    return self.at(open, e.value);
+                }
+                match self.i.kind(*parts.first()?) {
+                    Kind::Param(_) | Kind::Associated(..) => Some(false),
+                    _ => None,
+                }
+            }
+        }
+    }
+}
+
+/// Whether the values of a type can be written out in full
+/// (`types.class.literal`). `None`: not known here, as for a type
+/// parameter.
+pub(crate) fn literal(store: &mut impl Store, sigs: &Sigs, t: Ty) -> Option<bool> {
+    let all = |store: &mut _, ts: Vec<Ty>| {
+        ts.into_iter()
+            .map(|t| literal(store, sigs, t))
+            .try_fold(true, |all, c| c.map(|c| all && c))
+    };
+    match store.kind(t) {
+        Kind::Int(_) | Kind::Float(_) | Kind::Bool | Kind::Char => Some(true),
+        Kind::Tuple(l) => {
+            let parts = (0..store.len(l)).map(|k| store.at(l, k)).collect();
+            all(store, parts)
+        }
+        Kind::Array(e, _) => literal(store, sigs, e),
+        Kind::Adt(id, args) => {
+            let adt = sigs.adts.get(&id)?;
+            if !adt.literal {
+                return Some(false);
+            }
+            let args: Vec<Ty> = (0..store.len(args)).map(|k| store.at(args, k)).collect();
+            let fields = adt.fields.iter().map(|f| f.ty);
+            let parts = fields
+                .chain(adt.variants.iter().flat_map(|v| v.payload.iter().copied()))
+                .map(|t| store.subst(t, &args))
+                .collect();
+            all(store, parts)
+        }
+        Kind::Param(_) | Kind::Associated(..) => None,
+        Kind::Unknown | Kind::Error | Kind::Var(_) => None,
+        _ => Some(false),
+    }
+}
+
+/// What `#[derive(Literal)]` requires of a declaration
+/// (`types.class.literal`, P0260).
+fn literal_parts(reader: &Reader<'_>, sigs: &Sigs, adt: &AdtSig) -> Vec<(FileId, Diagnostic)> {
+    let mut out = Vec::new();
+    if !adt.literal {
+        return out;
+    }
+    let mut refuse = |message: String, span: Span, label: String| {
+        out.push((
+            adt.file,
+            Diagnostic::new(codes::LITERAL_FIELD, message, span, label)
+                .also(adt.class_span, "declared `Literal` here")
+                .note(
+                    "the values of a `Literal` type are written out when the program is compiled",
+                ),
+        ));
+    };
+    let whole = if adt.logical {
+        Some("is a logical type, which has no value in the compiled program")
+    } else if adt.not_discard {
+        Some("is also declared `!Discard`")
+    } else if sigs.drop_impl(adt.item).is_some() {
+        Some("also implements `Drop`, which would never run for a constant")
+    } else {
+        None
+    };
+    if let Some(why) = whole {
+        refuse(
+            format!("`{}` is declared `Literal`, and {why}", adt.name),
+            reader.item(adt.item).name_span,
+            "this type has no constants".into(),
+        );
+        return out;
+    }
+    let fields = adt
+        .fields
+        .iter()
+        .map(|f| ("field", &f.name, f.span, f.ty, f.logical));
+    let payloads = adt.variants.iter().flat_map(|v| {
+        let part = move |t: &Ty| ("variant", &v.name, v.span, *t, false);
+        v.payload.iter().map(part)
+    });
+    for (what, name, span, ty, logical) in fields.chain(payloads) {
+        if logical || literal(&mut sigs.interner.clone(), sigs, ty) == Some(false) {
+            let shown = show(reader, sigs, &adt.generics, ty);
+            refuse(
+                format!(
+                    "`{}` is declared `Literal`, and its {what} `{name}` is `{shown}`, which is not",
+                    adt.name
+                ),
+                span,
+                format!("this {what} cannot be written out"),
+            );
+        }
+    }
+    out
 }
 
 /// Whether a type has no runtime representation (`types.class.phantom`):
@@ -2606,6 +2901,7 @@ fn classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
     for adt in adts {
         let _row = sigs.report_reads.note(Row::Adt(adt.item));
         out.extend(phantom_parts(reader, sigs, adt));
+        out.extend(literal_parts(reader, sigs, adt));
         // The caller must be able to write the empty constructor and
         // discard the temporary. Even proof fields would need evidence.
         if adt.ambient
@@ -2623,7 +2919,7 @@ fn classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
                 "expected a public, fieldless runtime struct without indices, `!Discard` or `Drop`")
                 .help("pass the permission through the caller's `needs` instead")));
         }
-        if adt.logical || adt.kind == AdtKind::Union {
+        if adt.logical {
             continue;
         }
         let parts: Vec<(&str, Span, Ty, bool)> = adt
@@ -2646,25 +2942,21 @@ fn classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
             .collect();
         let shown = |t: Ty| show(reader, sigs, &adt.generics, t);
         if adt.copy {
+            let i = View {
+                global: &sigs.interner,
+                local: &sigs.interner,
+            };
+            let copies = Copies::new(i, sigs);
             for (name, span, ty, logical) in &parts {
                 let bad = if *logical {
                     Some("holds a non-copyable logical value or permission".to_string())
-                } else if is_copy(
-                    View {
-                        global: &sigs.interner,
-                        local: &sigs.interner,
-                    },
-                    sigs,
-                    &adt.generics,
-                    *ty,
-                ) == Some(false)
-                {
+                } else if copies.at(&Open::Best(&RefCell::default()), *ty) == Some(false) {
                     Some(format!("is `{}`, which is not `Copy`", shown(*ty)))
                 } else {
                     None
                 };
                 if let Some(why) = bad {
-                    let what = if adt.kind == AdtKind::Enum {
+                    let what = if adt.kind != AdtKind::Struct {
                         "variant"
                     } else {
                         "field"
@@ -2714,6 +3006,9 @@ fn classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
                 ))
                 .help(format!("remove `Copy`, or remove {other}")),
             ));
+            continue;
+        }
+        if adt.kind == AdtKind::Union {
             continue;
         }
         match (linear_parts.first(), adt.not_discard, drops) {
@@ -3160,9 +3455,9 @@ fn size_member(adt: &AdtSig, name: &str) -> bool {
             }))
 }
 
-/// Two own methods of a type with one name: an error at the later
-/// (`mod.method.clash`). A type's own methods are those of its `impl`
-/// blocks in the module that declares it, traits' included.
+/// Two own members of a type with one name: an error at the later
+/// (`mod.method.clash`). A type's own members are the methods and constants
+/// of its `impl` blocks in the module that declares it, traits' included.
 fn own_clashes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
     let world = &reader.resolved().world;
     let mut out = Vec::new();
@@ -3182,7 +3477,8 @@ fn own_clashes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
             continue;
         };
         let module = world.item(*adt).module;
-        let mut seen: Vec<&items::FnSig> = Vec::new();
+        // each member's kind, name, file and the span of its name
+        let mut seen: Vec<(&str, &str, FileId, Span)> = Vec::new();
         for imp in impls {
             let imp = &sigs.impls[imp.0 as usize];
             if imp.interface.is_some()
@@ -3191,48 +3487,59 @@ fn own_clashes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
             {
                 continue;
             }
-            for f in &imp.methods {
+            let methods = imp.methods.iter().map(|f| {
                 let f = &sigs.fns[f.0 as usize];
-                if sigs.adts.get(adt).is_some_and(|a| size_member(a, &f.name)) {
+                ("method", f.name.as_str(), f.file, f.name_span)
+            });
+            let constants = imp.consts.iter().map(|c| {
+                let decl = reader.node(imp.file, c.node);
+                let span = decl.child(K::Ident).map_or(decl.span(), |n| n.span());
+                ("constant", c.name.as_str(), imp.file, span)
+            });
+            for member @ (what, name, file, span) in methods.chain(constants) {
+                if sigs.adts.get(adt).is_some_and(|a| size_member(a, name)) {
                     out.push((
-                        f.file,
+                        file,
                         Diagnostic::new(
                             codes::METHOD_CLASH,
                             format!(
-                                "`{}` already has a logical size declaration named `{}`",
-                                world.item(*adt).name,
-                                f.name
+                                "`{}` already has a logical size declaration named `{name}`",
+                                world.item(*adt).name
                             ),
-                            f.name_span,
+                            span,
                             "this declaration is supplied by the compiler",
                         ),
                     ));
                     continue;
                 }
-                match seen.iter().find(|g| g.name == f.name) {
-                    Some(first) => {
+                match seen.iter().find(|(_, other, ..)| *other == name) {
+                    Some(&(first, _, first_file, first_span)) => {
+                        let second = if first == what {
+                            format!("a second {what} of this name")
+                        } else {
+                            format!("a {what} of the same name")
+                        };
                         let mut d = Diagnostic::new(
                             codes::METHOD_CLASH,
                             format!(
-                                "`{}` already has a method named `{}`",
-                                world.item(*adt).name,
-                                f.name
+                                "`{}` already has a {first} named `{name}`",
+                                world.item(*adt).name
                             ),
-                            f.name_span,
-                            "a second method of this name",
+                            span,
+                            second,
                         );
-                        d = if first.file == f.file {
-                            d.also(first.name_span, "the first")
+                        d = if first_file == file {
+                            d.also(first_span, "the first")
                         } else {
-                            let other = world.file(first.file);
-                            d.related(&other.source(), first.name_span, "the first")
+                            let other = world.file(first_file);
+                            d.related(&other.source(), first_span, "the first")
                         };
                         d = d
-                            .note("ordinary methods in the type's own module must have distinct names; trait members retain their trait application identity")
+                            .note("ordinary methods and constants in the type's own module must have distinct names; trait members retain their trait application identity")
                             .help("rename one of them");
-                        out.push((f.file, d));
+                        out.push((file, d));
                     }
-                    None => seen.push(f),
+                    None => seen.push(member),
                 }
             }
         }
@@ -3333,15 +3640,16 @@ pub(crate) fn show_in(
         Kind::FnPtr(l, r, ext) => {
             let ret = match i.kind(r) {
                 Kind::Tuple(u) if i.len(u) == 0 => String::new(),
-                _ => format!(" -> {}", show_in(reader, i, generics, r)),
+                _ => show_in(reader, i, generics, r),
             };
             let ext = if ext { "extern " } else { "" };
-            format!("{ext}fn({}){ret}", list(l).join(", "))
+            ty::pointer_text(ext, i, l, &list(l), r, &ret)
         }
         Kind::Lent(t, m) => {
             let amp = if m { "&mut " } else { "&" };
             format!("{amp}{}", show_in(reader, i, generics, t))
         }
+        Kind::Entry(t, _) => show_in(reader, i, generics, t),
         Kind::Param(p) => generics
             .get(p as usize)
             .map_or_else(|| "_".to_string(), |g| g.name.clone()),

@@ -39,7 +39,7 @@ mod mentions;
 pub use live::{Extent, LibraryInstances, LinkedPatch, LiveSession, PendingRevision, Revision};
 mod request;
 pub use request::{DataKey, DataRef, DataRequest, Erasure, LocalBody, LocalData, Request};
-pub use ty::{RTy as RuntimeType, RTyKind as RuntimeTypeKind};
+pub use ty::{Chosen, ClosedType, RTy as RuntimeType, RTyKind as RuntimeTypeKind};
 mod ty;
 
 use proverb_core::chapter13 as c;
@@ -133,15 +133,15 @@ impl<'p> Checked13<'p> {
         })
     }
 
-    /// Check a program whose holes elaboration's `search` fills, in one
-    /// pass, and write what each resolved to in (`elab.hole`): the program
-    /// left is the one that pass checked.
+    /// Check a program whose holes elaboration's `search` fills, and write
+    /// what each resolved to in (`elab.hole`): the program left is checked
+    /// too.
     pub fn filling(
         st: &'p mut proverb_store::terms::Store,
         program: &'p mut c::Program,
         search: &dyn c::check::Search,
     ) -> std::result::Result<Self, c::error::CoreError> {
-        Self::filling_parallel(st, program, search, None, 1)
+        Self::filling_after(st, program, search, None)
     }
 
     /// [`Checked13::filling`] on a program after a library checked
@@ -154,18 +154,21 @@ impl<'p> Checked13<'p> {
         search: &dyn c::check::Search,
         library: Option<&c::kernel::LibraryKernel>,
     ) -> std::result::Result<Self, c::error::CoreError> {
-        Self::filling_parallel(st, program, search, library, 1)
+        Self::filling_parallel(st, program, search, c::check::Passes::Two, library, 1)
     }
 
-    /// As filling_after, with a bounded worker count for body checks.
+    /// As filling_after, with a bounded worker count for body checks and
+    /// as many passes over each body as given.
     pub fn filling_parallel(
         st: &'p mut proverb_store::terms::Store,
         program: &'p mut c::Program,
         search: &dyn c::check::Search,
+        passes: c::check::Passes,
         library: Option<&c::kernel::LibraryKernel>,
         threads: usize,
     ) -> std::result::Result<Self, c::error::CoreError> {
-        let functions = c::check::check_and_fill_indexed(st, program, search, library, threads)?;
+        let functions =
+            c::check::check_and_fill_indexed(st, program, search, passes, library, threads)?;
         Ok(Checked13 {
             st,
             program,
@@ -353,11 +356,9 @@ impl<'p> Cx<'p> {
             may_misalign: Default::default(),
         };
         for decl in &p.statics {
-            let storage = match &decl.init {
-                c::Const::Str { value } => {
-                    ty::RTy::array(ty::RTy::int(8, false), value.len() as u64)
-                }
-                _ => cx.rty(&decl.ty)?,
+            let storage = match decl.init.text() {
+                Some(value) => ty::RTy::array(ty::RTy::int(8, false), value.len() as u64),
+                None => cx.rty(&decl.ty)?,
             };
             if storage.is_runtime() {
                 cx.static_ids.insert(decl.name.as_str(), cx.statics.len());
@@ -513,7 +514,8 @@ pub(crate) struct Instance {
     pub(crate) key: Key,
     /// The evidence for each bound of its type parameters at `types`
     /// (`core.check.evidence`): by it a member call picks its function and
-    /// a projection its type. Not part of the key: evidence is canonical.
+    /// a projection its type. The key names it where the types do not decide
+    /// it ([`Chosen`]).
     pub(crate) evidence: Arc<[c::Ev]>,
 }
 
@@ -572,6 +574,8 @@ pub enum InstanceKey {
     Function {
         name: Name,
         arguments: Vec<RuntimeType>,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        chosen: Vec<Chosen>,
     },
     Shared(Name),
     /// A closed receiver and the exact type arguments used in dispatch.
@@ -579,7 +583,7 @@ pub enum InstanceKey {
     Thunk {
         r#trait: Name,
         member: Name,
-        receiver: RuntimeType,
+        receiver: ClosedType,
         arguments: Arc<[u8]>,
     },
     /// The entry of a member that nothing in the program calls through a
@@ -588,9 +592,9 @@ pub enum InstanceKey {
         r#trait: Name,
         member: Name,
     },
-    Glue(RuntimeType),
+    Glue(ClosedType),
     /// None is the common entry of records with no cleanup.
-    RecordDrop(Option<RuntimeType>),
+    RecordDrop(Option<ClosedType>),
     /// A struct or enum and its const arguments.
     SharedNamedGlue(Name, Vec<u64>),
     SharedTupleGlue(usize),
@@ -611,6 +615,7 @@ impl InstanceKey {
         Self::Function {
             name: name.into(),
             arguments: vec![],
+            chosen: vec![],
         }
     }
     /// Source bodies and their adapters follow declaration priorities.
@@ -624,7 +629,9 @@ impl InstanceKey {
 
     /// The same identity before discovery, after linking and in packed IR.
     pub fn symbol(&self) -> [u8; 32] {
-        if let Self::Function { name, arguments } = self
+        if let Self::Function {
+            name, arguments, ..
+        } = self
             && arguments.is_empty()
         {
             return crate::ir::source_symbol(name);
@@ -636,13 +643,16 @@ impl InstanceKey {
         *hash.finalize().as_bytes()
     }
 
-    fn displayed_arguments(&self) -> &[RuntimeType] {
+    /// The runtime types shown in its name, and the implementations.
+    fn displayed_arguments(&self) -> (&[RuntimeType], &[Chosen]) {
         match self {
-            Self::Function { arguments, .. } => arguments,
+            Self::Function {
+                arguments, chosen, ..
+            } => (arguments, chosen),
             // Trait arguments already appear in the display label.
-            Self::Thunk { receiver, .. } => std::slice::from_ref(receiver),
-            Self::Glue(t) | Self::RecordDrop(Some(t)) => std::slice::from_ref(t),
-            _ => &[],
+            Self::Thunk { receiver: t, .. } => t.parts(),
+            Self::Glue(t) | Self::RecordDrop(Some(t)) => t.parts(),
+            _ => (&[], &[]),
         }
     }
 }
@@ -662,7 +672,7 @@ pub(crate) enum Table {
 impl Table {
     /// The names of the declarations that the one for `receiver` is made
     /// from, by this evidence for the trait.
-    fn names(&self, receiver: &ty::RTy, evidence: &[c::Ev], each: mentions::Visit<'_>) {
+    fn names(&self, receiver: &ClosedType, evidence: &[c::Ev], each: mentions::Visit<'_>) {
         receiver.names(each);
         evidence.iter().for_each(|e| ty::evidence_names(e, each));
         if let Table::Members(bound) = self {

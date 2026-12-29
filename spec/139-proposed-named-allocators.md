@@ -4,8 +4,8 @@
 [RFC 0139](../design/rfcs/0139-allocators-are-named.md), accepted 2026-12-25
 and not yet built.** `std::alloc::Malloc` takes the place of `System` and
 `Global` wherever chapters [9](09-memory.md) and
-[90](90-proposed-allocators.md) name them: an arena's page allocator, and the
-ambient allocator of `fn.contract.ambient`.
+[90](90-proposed-allocators.md) name them, such as the ambient allocator of
+`fn.contract.ambient`.
 
 `mod.prelude`: the table gains the row "`Malloc` | `std::alloc`".
 

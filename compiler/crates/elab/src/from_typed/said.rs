@@ -67,9 +67,13 @@ said! {
         trait_bounds: TraitBounds,
         bound_traits: Vec<Vec<String>>,
         interfaces: Interface,
+        contract_calls: BTreeMap<String, restate::Calls<restate::Input>>,
         impl_members: BTreeMap<String, String>,
+        supers_met: Vec<String>,
         impl_indices: Vec<ImplIndex>,
         runtime_params: Vec<String>,
+        used_params: used_params::UsedParams,
+        exact_params: used_params::ExactParams,
         param_indices: Vec<Option<ParamIndices>>,
         dependent_results: DependentResult,
         result_tuples: results::ResultTuple,
@@ -78,7 +82,7 @@ said! {
         runtime_calls: restate::Calls<restate::Input>,
         witnesses: (c::TmTree, Vec<c::TmTree>),
         super_witnesses: Vec<(String, c::TmTree)>,
-        assoc_terms: Vec<(String, [c::TmTree; 4])>,
+        assoc_terms: Vec<(String, [c::TmTree; 8])>,
         logic_wheres: Vec<(String, String)>,
         field_keys: String,
         fn_proofs: (Vec<String>, Vec<c::TmTree>),
@@ -93,6 +97,7 @@ said! {
         props: props::PropInfo,
         decided_by: String,
         statics: Static,
+        no_snapshot: no_snapshot::NoSnapshot,
     }
     sets {
         perms,
@@ -109,9 +114,10 @@ said! {
         semantic_access,
         semantic_traits,
         decidable,
+        unnamed,
     }
-    // The ordered rows, what goes with `field_keys`, and what only language
-    // items say, which no session follows.
+    // The ordered rows, what goes with `field_keys`, what is computed from the
+    // others, and what only language items say, which no session follows.
     rest {
         pointer_width,
         scalar_align,
@@ -131,6 +137,7 @@ said! {
         scope_trait_mut,
         bound,
         exists,
+        opened,
     }
 }
 
@@ -176,6 +183,10 @@ impl Env {
                 });
             }
             out
+        }
+        // Any of them may be a helper that was opened, or be named in one.
+        if !names.is_empty() {
+            self.opened = OpenedHelpers::default();
         }
         let mut structs = HashSet::new();
         let mut enums = HashSet::new();

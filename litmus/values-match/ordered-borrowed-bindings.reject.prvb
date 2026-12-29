@@ -39,7 +39,7 @@ fn fallthrough(n: &mut u32) -> (r:u32) gives(@(key(r) === key(42))) {
 
 fn branch_exit(mut n:u32) -> u32 {
     loop {
-        match &mut n {
+        let _ = match &mut n {
             1 => { n = 42u32; break; },
             slot if { if slot == 0u32 { return 42u32; } false } => 0u32,
             current => { current = 42u32; break; },

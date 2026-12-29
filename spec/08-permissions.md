@@ -75,7 +75,7 @@ is `empty()`, whose validity is a law of `Charter` (`perm.charter.empty`).
 ## The share rules
 
 r[perm.rules]
-These permission steps, with Validate-two below, ([logic.fn.kinds](05-logic.md)) are the whole
+These permission steps, with One-or-two below, ([logic.fn.kinds](05-logic.md)) are the whole
 trusted interface to shares. Each preserves `perm.invariant`. None is a
 term: Create in particular yields a different asset every time it is
 called.
@@ -94,17 +94,18 @@ by value proves `valid(join(a, b))`. This is how two holders learn that
 their pieces agree, or that a situation is impossible.
 
 r[perm.rules.validate-two.borrowed]
-A sixth trusted step does the same for two borrowed shares.
+A sixth trusted step says what two borrowed shares show.
 
 | Rule | Takes | Gives | Condition |
 |---|---|---|---|
-| Validate-two | `&Share<C>(asset, a)` and `&Share<C>(asset, b)` | `@(valid(join(a, b)))` | `a !== b` |
+| One-or-two | `&Share<C>(asset, a)` and `&Share<C>(asset, b)` | `@(a === b \|\| valid(join(a, b)))` | none |
 
 Two `&` arguments may be the same share, and one share says nothing about
-its join with itself. A share has one stake, so `a !== b` shows the two are
-different shares, and different shares are parts of the whole that
-`perm.invariant` keeps valid. Two shares with equal stakes are validated
-together by value.
+its join with itself. A share has one stake, so if the two are one share, `a`
+is `b`. If they are different shares, they are parts of the whole that
+`perm.invariant` keeps valid. Validate-two for borrowed shares follows: with a
+proof of `a !== b` it gives `@(valid(join(a, b)))`. Two shares with equal
+stakes are validated together by value.
 
 ## Defining permissions
 

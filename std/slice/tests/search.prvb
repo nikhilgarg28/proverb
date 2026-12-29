@@ -1,0 +1,193 @@
+// Searches, compared with a scan that counts smaller and equal elements.
+use std::cmp::Ordering;
+use std::iter::{Mapper, Predicate};
+use std::result::Result;
+use std::test::{TestResult, expect};
+
+fn same(a: &[u32], b: &[u32]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    for i in 0usize..a.len() {
+        if i >= b.len() || a[i] != b[i] {
+            return false;
+        }
+    }
+    true
+}
+
+#[test]
+fn contains_finds_only_what_is_in_view() -> TestResult {
+    let data = [11u32, 22, 11];
+    let (first, second, absent) = (11u32, 22u32, 33u32);
+    let mut ok = true;
+    for n in 0usize..4 {
+        let s = &data[..n];
+        ok = ok && s.contains(&first) == (n > 0) && s.contains(&second) == (n > 1);
+        ok = ok && !s.contains(&absent);
+    }
+    expect(ok)
+}
+
+fn affixes_agree(s: &[u32], p: &[u32]) -> bool {
+    if s.len() < p.len() {
+        return !s.starts_with(&p) && !s.ends_with(&p) && same(&s.trim_prefix(&p), &s)
+            && same(&s.trim_suffix(&p), &s);
+    }
+    let cut = s.len() - p.len();
+    let starts = same(&s[..p.len()], &p);
+    let ends = same(&s[cut..], &p);
+    if s.starts_with(&p) != starts || s.ends_with(&p) != ends {
+        return false;
+    }
+    if s.starts_with(&p) {
+        let rest = &s.strip_prefix(&p);
+        let _size: @(rest.len() + p.len() === s.len()) = _;
+        if !same(&rest, &s[p.len()..]) {
+            return false;
+        }
+    }
+    if s.ends_with(&p) {
+        let rest = &s.strip_suffix(&p);
+        let _size: @(rest.len() + p.len() === s.len()) = _;
+        if !same(&rest, &s[..cut]) {
+            return false;
+        }
+    }
+    let front = &s.trim_prefix(&p);
+    let back = &s.trim_suffix(&p);
+    (
+        if starts {
+            same(&front, &s[p.len()..])
+        } else {
+            same(&front, &s)
+        }
+    )
+        && (
+            if ends {
+                same(&back, &s[..cut])
+            } else {
+                same(&back, &s)
+            }
+        )
+}
+
+// The needles are ranges of `data` too. They may be longer than the text,
+// match at both of its ends, or match nowhere.
+#[test]
+fn prefixes_and_suffixes_are_found_and_taken_off() -> TestResult {
+    let data = [11u32, 22, 11, 33];
+    let mut ok = true;
+    for n in 0usize..4 {
+        for lo in 0usize..5 {
+            for hi in lo..5 {
+                ok = ok && affixes_agree(&data[..n], &data[lo..hi]);
+            }
+        }
+    }
+    expect(ok)
+}
+
+struct Tens {}
+
+impl Mapper<u32> for Tens {
+    type Needs = ();
+
+    type Output = u32;
+
+    fn apply(&mut self, x: u32) -> u32 needs(&()) {
+        x / 10
+    }
+}
+
+struct Pivot {
+    value: u32,
+}
+
+impl Predicate<u32> for Pivot {
+    type Needs = ();
+
+    fn test(&mut self, x: &u32) -> bool needs(&()) {
+        x < self.value
+    }
+}
+
+impl Mapper<u32> for Pivot {
+    type Needs = ();
+
+    type Output = Ordering;
+
+    fn apply(&mut self, x: u32) -> Ordering needs(&()) {
+        x.cmp(&self.value)
+    }
+}
+
+// A search finds the last of several equal elements. Without one it gives
+// the place where the element would go.
+fn agrees(found: Result<usize, usize>, below: usize, equal: usize) -> bool {
+    match found {
+        Ok(i) => equal > 0 && i == below.wrapping_add(equal).wrapping_sub(1),
+        Err(i) => equal == 0 && i == below,
+    }
+}
+
+#[test]
+fn binary_searches_find_the_last_match_or_the_place_for_it() -> TestResult {
+    let data = [1u32, 11, 11, 14, 32];
+    let wanted = [0u32, 1, 2, 10, 11, 12, 14, 31, 32, 33, 4294967295];
+    let mut ok = true;
+    for n in 0usize..6 {
+        let s = &data[..n];
+        if !s.check_sorted() {
+            return expect(false);
+        }
+        for at in 0usize..11 {
+            let x = wanted[at];
+            let digit = x / 10;
+            let mut below = 0usize;
+            let mut equal = 0usize;
+            let mut below_digit = 0usize;
+            let mut equal_digit = 0usize;
+            for i in 0usize..s.len() {
+                let v = s[i];
+                below = below
+                    .wrapping_add(
+                        if v < x {
+                            1usize
+                        } else {
+                            0usize
+                        },
+                    );
+                equal = equal
+                    .wrapping_add(
+                        if v == x {
+                            1usize
+                        } else {
+                            0usize
+                        },
+                    );
+                below_digit = below_digit
+                    .wrapping_add(
+                        if v / 10 < digit {
+                            1usize
+                        } else {
+                            0usize
+                        },
+                    );
+                equal_digit = equal_digit
+                    .wrapping_add(
+                        if v / 10 == digit {
+                            1usize
+                        } else {
+                            0usize
+                        },
+                    );
+            }
+            ok = ok && s.partition_point(Pivot { value: x }) == below;
+            ok = ok && agrees(s.binary_search(&x), below, equal);
+            ok = ok && agrees(s.binary_search_by(Pivot { value: x }), below, equal);
+            ok = ok && agrees(s.binary_search_by_key(&digit, Tens {}), below_digit, equal_digit);
+        }
+    }
+    expect(ok)
+}

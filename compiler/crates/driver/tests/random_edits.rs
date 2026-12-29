@@ -804,3 +804,251 @@ fn random_edits_run_the_same_in_a_live_session() {
     eprintln!("{ran} revisions ran their tests, {failed} had an error");
     assert!(ran > failed, "{ran} ran, {failed} had an error");
 }
+
+/// A trait, one below it whose contracts call its logic fn, and a type that
+/// implements both. `OWN`, `LENT` and `BACK` are what its contracts say.
+#[cfg(feature = "kv")]
+const LEAD: &str = r#"
+use foundation::perm::Fungible;
+pub trait Lead {
+    type Target: ?Discard;
+    type Needs: ?Discard + Fungible;
+    logic fn shows(p: Snap<Self>, v: Snap<Self::Target>) -> Prop;
+    fn lead(&self) -> (r: &Self::Target)
+        needs(&Self::Needs)
+        gives(@(Self::shows(snap!(self), snap!(r))));
+}
+pub trait LeadMut: Lead {
+    fn lead_mut(&mut self) -> (r: &mut <Self as Lead>::Target)
+        needs(&<Self as Lead>::Needs)
+        gives(@(<Self as Lead>::shows(snap!(self), snap!(r))),
+              @(<Self as Lead>::shows(snap!(final!(self)), snap!(final!(r)))));
+}
+pub struct Hold<T> { pub id: u32, pub value: T }
+impl<T> Lead for Hold<T> {
+    type Target = T;
+    type Needs = ();
+    logic fn shows(p: Snap<Self>, v: Snap<T>) -> Prop { v === p.value }
+    fn lead(&self) -> (r: &T)
+        needs(&Self::Needs)
+        gives(@(OWN)) { self.value }
+}
+impl<U> LeadMut for Hold<U> {
+    fn lead_mut(&mut self) -> (r: &mut U)
+        needs(&<Self as Lead>::Needs)
+        gives(@(LENT), @(BACK)) { self.value }
+}
+"#;
+
+/// Constants, statics that change, and contracts that open the logic fns of
+/// another implementation: what one declaration says of another here is not
+/// in the signature of a function.
+#[cfg(feature = "kv")]
+#[test]
+fn edits_of_constants_and_contracts_run_the_same_in_a_live_session() {
+    const OWN: &str = "unfold!(Self::shows(snap!(self), snap!(r)))";
+    const LENT: &str = "unfold!(<Self as Lead>::shows(snap!(self), snap!(r)))";
+    const BACK: &str = "unfold!(<Self as Lead>::shows(snap!(final!(self)), snap!(final!(r))))";
+    const CLOSED: &str = "<Self as Lead>::shows(snap!(final!(self)), snap!(final!(r))))) {";
+    const WRITTEN: &str = "snap!(final!(r)) === snap!(final!(self)).value";
+    let back = format!("{BACK})) {{");
+    const VALUES: &str = "
+pub struct Page { pub n: u32 }
+impl Page { pub const SIZE: u32 = 4; pub const BOTH: (u32, u32) = (5, 6); }
+pub const PAIR: (u32, bool) = (7, true);
+pub static LIMITS: (u32, u32) = (8, 9);
+";
+    const COUNTS: &str = "
+use std::ops::abort;
+use std::perm::{Abort, Globals};
+static mut HITS: u32 = 10;
+static mut MISSES: u32 = 20;
+pub fn hit() -> u32 needs(&Globals, &Abort) {
+    let Some(mut cell) = HITS.acquire() else { abort() };
+    let n = cell.get().wrapping_add(1);
+    cell.get_mut() = n;
+    HITS.release(cell);
+    n
+}
+pub fn miss() -> u32 needs(&Globals, &Abort) {
+    let Some(mut cell) = MISSES.acquire() else { abort() };
+    let n = cell.get().wrapping_add(1);
+    cell.get_mut() = n;
+    MISSES.release(cell);
+    n
+}
+#[test] fn counts() -> Result<(), u32> needs(Globals, Abort) {
+    Err(hit().wrapping_mul(1000).wrapping_add(miss()))
+}
+";
+    const USES: &str = "
+use crate::lead::{Hold, Lead, LeadMut};
+use crate::values::{LIMITS, PAIR, Page};
+pub fn stored() -> u32 {
+    let mut h = Hold { id: 3, value: 1u32 };
+    h.lead_mut() = 9;
+    h.value
+}
+pub fn sum() -> u32 {
+    let sum = Page::SIZE.wrapping_add(Page::BOTH.1).wrapping_mul(100);
+    sum.wrapping_add(PAIR.0).wrapping_add(LIMITS.1).wrapping_add(stored())
+}
+#[test] fn values() -> Result<(), u32> { Err(sum()) }
+";
+    // How much `outer` uses of its type parameter is said in `inner`.
+    const SIZES: &str = "
+use foundation::mem::layout_size;
+pub logic fn inner<T>(n: Nat) -> Prop { n === n }
+pub logic fn outer<T>(n: Nat) -> Prop { inner<T>(n) }
+pub fn told<T>(n: u32) -> u32 needs(@(outer<T>(0))) { n }
+pub fn passed<T>(n: u32) -> u32 needs(@(outer<T>(0))) { told<T>(n) }
+";
+    const SIZED: &str = "n === layout_size<T>() }";
+    const WHOLE: &str = "forall |x: Snap<T>| x === x }";
+    // `Item` holds itself in a way that proofs cannot follow, or does not,
+    // and so does what holds one.
+    const ITEMS: &str = "
+use std::boxed::Box;
+#[derive(!Discard)]
+pub struct Item { pub n: u32, pub next: [Option<Box<u32, Malloc>>; 2] }
+#[derive(!Discard)]
+pub struct Held { pub item: Item }
+pub fn keep(h: Held) -> Held { h }
+";
+    const TOLD: &str = "keep(h: Held) -> (r: Held) gives(@(r === h)) {";
+    const MORE: &str = "#[derive(!Discard)]
+pub struct More { pub held: Held }
+pub fn more(m: More) -> (r: More) gives(@(r === m)) { m }
+pub fn keep";
+    // Whether the model of `High<u32>` is one of `High<Nat>` is said in `Low`.
+    const MODELS: &str = "
+use std::logical::Snap;
+pub struct Low<T> { pub v: T }
+pub struct Mid<T> { pub low: Option<Low<T>> }
+pub struct High<T> { pub mid: Mid<T> }
+pub logic fn about(h: High<Nat>) -> Prop { h === h }
+pub fn told(h: High<u32>) -> u32 needs(@(about(h))) { 1 }
+pub fn passed(h: High<u32>) -> u32 needs(@(about(h))) { told(h) }
+";
+    const KEPT: &str = "{ pub v: T, pub s: Snap<T> }";
+    const FACT: (&str, &str) = ("= 9;", "= 9; prove!(h.value === 9);");
+    let lead = [("OWN", OWN), ("LENT", LENT), ("BACK", BACK)]
+        .iter()
+        .fold(LEAD.to_owned(), |text, (at, form)| text.replace(at, form));
+    // file, what is there, what is there then, and whether it stands
+    let steps = [
+        ("values", "SIZE: u32 = 4", "SIZE: u32 = 40", true),
+        ("values", "(5, 6)", "(5, 60)", true),
+        ("values", "(7, true)", "(70, true)", true),
+        ("values", "(8, 9)", "(8, 90)", true),
+        ("values", "(70, true)", "(true, 70)", false),
+        ("values", "(true, 70)", "(71, true)", true),
+        (
+            "values",
+            "SIZE: u32 = 40",
+            "SIZE: u32 = Page::BOTH.0",
+            false,
+        ),
+        (
+            "values",
+            "SIZE: u32 = Page::BOTH.0",
+            "SIZE: u32 = MORE",
+            false,
+        ),
+        (
+            "values",
+            "pub const PAIR",
+            "const MORE: u32 = 41;\npub const PAIR",
+            true,
+        ),
+        ("counts", "HITS: u32 = 10", "HITS: u32 = 11", true),
+        (
+            "counts",
+            "static mut HITS",
+            "static mut FIRST: (u32, bool) = (1, true);\nstatic mut HITS",
+            true,
+        ),
+        (
+            "counts",
+            "static mut FIRST: (u32, bool) = (1, true);\n",
+            "",
+            true,
+        ),
+        ("uses", FACT.0, FACT.1, true),
+        ("lead", BACK, WRITTEN, false),
+        ("lead", "v === p.value", "p.value === v", false),
+        ("lead", WRITTEN, BACK, true),
+        ("lead", &back, CLOSED, false),
+        ("uses", FACT.1, FACT.0, false),
+        ("lead", CLOSED, &back, true),
+        ("lead", "p.value === v", "v === p.value", true),
+        ("sizes", "n === n }", SIZED, true),
+        ("sizes", SIZED, WHOLE, true),
+        ("sizes", WHOLE, "n === n }", true),
+        ("models", "{ pub v: T }", KEPT, false),
+        ("models", KEPT, "{ pub v: T }", true),
+        ("items", "Box<u32", "Box<Item", true),
+        ("items", "keep(h: Held) -> Held {", TOLD, false),
+        ("items", TOLD, "keep(h: Held) -> Held {", true),
+        ("items", "pub fn keep", MORE, false),
+        ("items", "Box<Item", "Box<u32", true),
+        ("items", "Box<u32", "Box<Item", false),
+        ("items", "Box<Item", "Box<u32", true),
+        (
+            "values",
+            "BOTH: (u32, u32) = (5, 60)",
+            "BOTH: (u32, u32) = (5 + 1, 60)",
+            true,
+        ),
+        ("values", "(8, 90)", "(8, 45 * 2)", true),
+    ];
+    let warm = directory("constants-live");
+    let cold = directory("constants-alone");
+    let mut files = [
+        (
+            "lib",
+            "pub mod values;\npub mod counts;\npub mod lead;\npub mod uses;\npub mod sizes;\npub mod items;\npub mod models;\n"
+                .to_owned(),
+        ),
+        ("values", VALUES.to_owned()),
+        ("counts", COUNTS.to_owned()),
+        ("lead", lead),
+        ("uses", USES.to_owned()),
+        ("sizes", SIZES.to_owned()),
+        ("items", ITEMS.to_owned()),
+        ("models", MODELS.to_owned()),
+    ];
+    let write = |root: &Path, files: &[(&str, String)]| {
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::write(root.join("Proverb.toml"), "[package]\nname = \"edits\"\n").unwrap();
+        for (name, text) in files {
+            fs::write(root.join(format!("src/{name}.prvb")), text).unwrap();
+        }
+    };
+    write(&warm, &files);
+    let mut live = Live::start(&warm);
+    let steps = std::iter::once(("lib", "", "", true)).chain(steps);
+    for (step, (file, old, new, stands)) in steps.enumerate() {
+        let (_, text) = files.iter_mut().find(|(name, _)| *name == file).unwrap();
+        assert!(text.contains(old), "step {step}: {old}");
+        *text = text.replacen(old, new, 1);
+        write(&warm, &files);
+        let _ = fs::remove_dir_all(&cold);
+        write(&cold, &files);
+        let actual = live.run();
+        let mut alone = Live::start(&cold);
+        let expected = alone.run();
+        alone.stop();
+        assert_eq!(actual, expected, "step {step}: {old} to {new}");
+        // Each test fails to say what it computed.
+        assert_eq!(
+            !expected.1.is_empty(),
+            stands,
+            "step {step}: {}",
+            expected.2
+        );
+    }
+    live.stop();
+    let _ = fs::remove_dir_all(&warm);
+    let _ = fs::remove_dir_all(&cold);
+}

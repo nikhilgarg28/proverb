@@ -1,0 +1,13 @@
+{
+  "question": "Can the code that runs a loop drop a file that one of its fibers gave it?",
+  "spec": [
+    "rt.io"
+  ],
+  "rfc": "0151",
+  "issue": "issues/runtimes-io-and-simulation.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::fiber::{Fifo, ReadyFiber, Runtime, System};\nuse std::fs::File;\n\nfn frame(rt: &mut Runtime<Fifo<ReadyFiber>, System>, old: File) needs(&mut Suspend) {\n    let _ = rt.run_turn();\n    std::mem::drop(old);                       // needs no turn of `rt`, whichever driver opened the file\n    let _ = rt.run_turn();\n}\n"
+  }
+}

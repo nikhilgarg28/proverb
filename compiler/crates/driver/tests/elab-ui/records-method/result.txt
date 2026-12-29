@@ -1,0 +1,8 @@
+exit: 1
+error[P0336]: `Holding<HeapStake, Heap, x>` has an argument that holds typed records, so generic code can't take it
+ --> app/main.prvb:8:8
+  |
+8 |     Ok(claim?)
+  |        ^^^^^^ here
+help: Generic code may store what it is given, and memory can't record this type. Write a function that names the type, or take the value apart first.
+
