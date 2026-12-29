@@ -13383,11 +13383,51 @@
     }
   },
   "logic.kept": {
-    "open": "Cover binding formation and inferred types, proof sources for fresh assignments and all remaining declaration and assignment cases.",
+    "complete": "Work per resolved proof binding with a typed initializer and paths of read and write actions. A proof carried across iterations needs a written mutable declaration. For the local branch case a typed initializer can also provide the template, as in kept-proof-of-an-element. Ordinary proof formation, normalization, hole judgments and place resolution are inputs. Loop selection is the separate logic.kept.loop judgment.",
     "parts": [
       {
-        "quote": "Each assignment is checked against the template at the current versions of those places. After one of those places is written, the binding still holds a proof about the earlier values and must be assigned again before it is used as a proof about the current ones.",
-        "scope": "A checked assignment has the declared template at current versions. Reuse the stored statement exactly when later writes preserve every referenced version. Branch and loop cases use their own histories.",
+        "quote": "There is no loop-invariant construct. A fact that must hold across iterations is a `let mut` binding whose type is written at its declaration, as a template over the places it reads.",
+        "scope": "The only input for a loop invariant is an annotated mutable binding. Recover the places of an inferred current initializer for branch-only use. The declaration and the first assignment must agree.",
+        "exhaustive": "All mutability, annotation and carry choices and both proof sources are covered. A successful carried declaration determines its written template. Abstracting the current reads of any resolved template recovers exactly that template.",
+        "proofs": [
+          "KeptProofInit.recover",
+          "KeptProofInit.chosen",
+          "KeptProofInit.declared",
+          "KeptProofInit.written",
+          "KeptProofInit.inferred",
+          "KeptProofCases.written_loop",
+          "KeptProofCases.generic",
+          "KeptProofProgram.ran",
+          "KeptProofProgram.order",
+          "KeptProofProgram.back"
+        ]
+      },
+      {
+        "quote": "Each assignment is checked against the template at the current versions of those places.",
+        "scope": "Check formation and the right-hand side at the current versions on every path. An explicit term must itself have this type. Search applies only to proof holes. Failure is observable even if the binding is never used again.",
+        "exhaustive": "The assignment judgment is exact for arbitrary formation and search stages. Sequential and branch derivations account for every assignment, including those on returning paths. The indexed loop example obtains its evidence from an exit postcondition.",
+        "proofs": [
+          "KeptProofSupply.discharged",
+          "KeptProofSupply.assigned",
+          "KeptProofSupply.stale",
+          "KeptProofSupply.no_search",
+          "KeptProofWalk.acted",
+          "KeptProofWalk.walked",
+          "KeptProofWalk.split",
+          "KeptProofCases.found",
+          "KeptProofCases.not_provable",
+          "KeptProofCases.leaving",
+          "KeptProofArms.need_bound",
+          "KeptProofArms.under_assumption",
+          "KeptProofArms.missing_premise",
+          "KeptProofArms.indices",
+          "KeptProofGives.given"
+        ]
+      },
+      {
+        "quote": "After one of those places is written, the binding still holds a proof about the earlier values and must be assigned again before it is used as a proof about the current ones.",
+        "scope": "A proof keeps the versions at its last assignment. Every current use requires all reads of the relevant proposition to be unchanged since then. Only arriving paths reach the common continuation, which can refresh the proof before using it.",
+        "exhaustive": "Induction on arbitrary histories gives a necessary and sufficient condition for current reuse. The result accounts for every overlapping write since the last successful assignment, including writes back to the original value. Inspection order and repeated arms leave the verdict and exported fact unchanged.",
         "proofs": [
           "LoopExitKept.fits_iff",
           "LoopExitKept.reuse",
@@ -13439,10 +13479,71 @@
           "KeptDeedCheck.preserves",
           "KeptDeedCheck.difference",
           "KeptDeedExamples.advance",
-          "KeptDeedTransport.same_values"
+          "KeptDeedTransport.same_values",
+          "KeptProofHistory.snoc",
+          "KeptProofHistory.change",
+          "KeptProofHistory.clock",
+          "KeptProofHistory.usable",
+          "KeptProofHistory.apply_again",
+          "KeptProofHistory.needed",
+          "KeptProofHistory.kept",
+          "KeptProofHistory.refreshed",
+          "KeptProofJoin.checked",
+          "KeptProofJoin.joined",
+          "KeptProofJoin.order",
+          "KeptProofJoin.history",
+          "KeptProofProgram.every",
+          "KeptProofCases.shadow",
+          "KeptProofCases.arms",
+          "KeptProofCases.before_copy",
+          "KeptProofCases.outdated",
+          "KeptProofArms.component",
+          "KeptProofArms.forgotten",
+          "KeptProofArms.lost_flag",
+          "KeptProofArms.match_arms",
+          "KeptProofArms.unmatched",
+          "KeptProofArms.repair",
+          "KeptProofArms.after_index",
+          "KeptProofGives.projects",
+          "KeptProofGives.agreement"
         ]
       }
-    ]
+    ],
+    "witnesses": {
+      "litmus/logic-kept/generic-kept-joins.accept.prvb": "KeptProofCases.generic",
+      "litmus/logic-kept/generic-kept-proofs.accept.prvb": "KeptProofCases.generic",
+      "litmus/logic-kept/historical-kept-proofs-variant-2.reject.prvb": "KeptProofArms.forgotten",
+      "litmus/logic-kept/historical-kept-proofs-variant-3.reject.prvb": "KeptProofArms.lost_flag",
+      "litmus/logic-kept/historical-kept-proofs.accept.prvb": "KeptProofArms.component",
+      "litmus/logic-kept/kept-assignments-current-values-variant-2.accept.prvb": "KeptProofCases.generic",
+      "litmus/logic-kept/kept-assignments-current-values-variant-3.accept.prvb": "KeptProofCases.generic",
+      "litmus/logic-kept/kept-assignments-current-values-variant-4.reject.prvb": "KeptProofCases.not_provable",
+      "litmus/logic-kept/kept-assignments-current-values-variant-5.reject.prvb": "KeptProofCases.before_copy",
+      "litmus/logic-kept/kept-assignments-current-values-variant-6.reject.prvb": "KeptProofCases.outdated",
+      "litmus/logic-kept/kept-assignments-current-values-variant-7.accept.prvb": "KeptProofCases.shadow",
+      "litmus/logic-kept/kept-assignments-current-values-variant-8.accept.prvb": "KeptProofCases.shadow",
+      "litmus/logic-kept/kept-assignments-current-values.accept.prvb": "KeptProofCases.shadow",
+      "litmus/logic-kept/kept-in-match-arms.accept.prvb": "KeptProofArms.match_arms",
+      "litmus/logic-kept/kept-in-match-arms.reject.prvb": "KeptProofArms.unmatched",
+      "litmus/logic-kept/kept-past-values-at-join.accept.prvb": "KeptProofArms.repair",
+      "litmus/logic-kept/kept-proof-of-an-element-variant-3.reject.prvb": "KeptProofArms.need_bound",
+      "litmus/logic-kept/kept-proof-of-an-element.accept.prvb": "KeptProofArms.indices",
+      "litmus/logic-kept/kept-proof-of-an-element.reject.prvb": "KeptProofArms.after_index",
+      "litmus/logic-kept/kept-update-reestablish.reject.prvb": "KeptProofCases.not_provable",
+      "litmus/logic-kept/left-side-in-a-kept-proof.accept.prvb": "KeptProofArms.under_assumption",
+      "litmus/logic-kept/left-side-in-a-kept-proof.reject.prvb": "KeptProofArms.missing_premise",
+      "litmus/logic-kept/named-kept-joins-variant-2.reject.prvb": "KeptProofCases.outdated",
+      "litmus/logic-kept/named-kept-joins-variant-3.reject.prvb": "KeptProofCases.not_provable",
+      "litmus/logic-kept/named-kept-joins-variant-4.reject.prvb": "KeptProofCases.before_copy",
+      "litmus/logic-kept/named-kept-joins.accept.prvb": "KeptProofCases.before_copy",
+      "litmus/logic-kept/named-kept-updates-variant-2.accept.prvb": "KeptProofCases.arms",
+      "litmus/logic-kept/named-kept-updates-variant-3.accept.prvb": "KeptProofCases.arms",
+      "litmus/logic-kept/named-kept-updates-variant-4.accept.prvb": "KeptProofCases.arms",
+      "litmus/logic-kept/named-kept-updates-variant-5.accept.prvb": "KeptProofCases.arms",
+      "litmus/logic-kept/named-kept-updates-variant-6.accept.prvb": "KeptProofCases.arms",
+      "litmus/logic-kept/named-kept-updates.accept.prvb": "KeptProofCases.leaving",
+      "litmus/ops-loop/gives-about-an-element.accept.prvb": "KeptProofGives.given"
+    }
   },
   "logic.kept.deed": {
     "complete": "Apply the declared template at current read versions to a single resolved incoming ownership slot. A permission must be supplied explicitly. Separate the chapter 8 hole judgment for named permissions from its accepted replacement in chapter 80. For ordinary structs only a written transport can change a logical argument. Only the declaration and evidence are assumed at the loop top. The caller supplies ordinary ownership, non-index type normalization and the equality judgment.",
@@ -13600,7 +13701,9 @@
           "KeptDeedExamples.loop",
           "KeptDeedWritten.tested",
           "KeptDeedWritten.checked",
-          "KeptDeedWritten.chain_loop"
+          "KeptDeedWritten.chain_loop",
+          "KeptProofInit.written",
+          "KeptProofProgram.back"
         ]
       },
       {
@@ -16954,7 +17057,16 @@
           "KeptDeedTerms.necessary",
           "KeptDeedExamples.advance",
           "KeptDeedTransport.same_values",
-          "KeptDeedWritten.chain_loop"
+          "KeptDeedWritten.chain_loop",
+          "KeptProofInit.recover",
+          "KeptProofHistory.snoc",
+          "KeptProofHistory.change",
+          "KeptProofHistory.clock",
+          "KeptProofHistory.usable",
+          "KeptProofHistory.kept",
+          "KeptProofJoin.history",
+          "KeptProofArms.component",
+          "KeptProofGives.agreement"
         ]
       },
       {
@@ -18385,7 +18497,8 @@
           "LoopExitPromises.negative",
           "LoopExitPromises.asymmetric",
           "LoopExitPromises.unmet",
-          "LoopExitPromises.unreachable"
+          "LoopExitPromises.unreachable",
+          "KeptProofGives.given"
         ]
       }
     ]

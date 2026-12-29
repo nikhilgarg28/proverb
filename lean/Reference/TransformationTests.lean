@@ -3341,6 +3341,31 @@ example (val : Validity.VersionRead.Statement → Nat) :
       (.present source))) .pending = .reject () := rfl
 end
 
+section
+open Validity.KeptProofCases (next stay stale written reset set)
+open Validity.LoopExitLocals (reflexive)
+open Validity.LoopExitEarlier (zero template num flag)
+open Validity.KeptProofArms (overwritten)
+
+example : RuleTask.apply (some (Transforms.KeptProofProgram.stage zero
+    ⟨written reflexive,[next reflexive,stay],[]⟩)) .pending =
+      .advance (.filled (some reflexive)) := rfl
+
+example : RuleTask.apply (some (Transforms.KeptProofProgram.stage zero
+    ⟨written reflexive,[next reflexive,stale],[]⟩)) .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.KeptProofProgram.stage zero
+    ⟨written reflexive,[stale],[reset reflexive [1]]⟩)) .pending =
+      .advance (.filled (some reflexive)) := rfl
+
+example : RuleTask.apply (some (Transforms.KeptProofJoin.stage template ⟨zero,zero⟩
+    ⟨[],num,.right .whole⟩ [overwritten,overwritten])) .pending =
+      .advance (.filled (some num)) := rfl
+
+example : RuleTask.apply (some (Transforms.KeptProofJoin.stage template ⟨zero,zero⟩
+    ⟨[],flag,.left .whole⟩ [overwritten,overwritten])) .pending = .reject () := rfl
+end
+
 -- The existence of a semantic interpretation uses classical logic.
 -- No other decision judgment may obtain it by choice.
 open Lean in
@@ -3800,7 +3825,12 @@ run_cmd do
         `Reference.Validity.KeptDeedIndex, `Reference.Validity.KeptDeedBind,
         `Reference.Validity.KeptDeedTerms, `Reference.Validity.KeptDeedCheck,
         `Reference.Validity.KeptDeedLoop, `Reference.Validity.KeptDeedExamples,
-        `Reference.Validity.KeptDeedTransport, `Reference.Validity.KeptDeedWritten].any
+        `Reference.Validity.KeptDeedTransport, `Reference.Validity.KeptDeedWritten,
+        `Reference.Validity.KeptProofSupply, `Reference.Validity.KeptProofInit,
+        `Reference.Validity.KeptProofWalk, `Reference.Validity.KeptProofHistory,
+        `Reference.Validity.KeptProofJoin, `Reference.Validity.KeptProofProgram,
+        `Reference.Validity.KeptProofCases, `Reference.Validity.KeptProofArms,
+        `Reference.Validity.KeptProofGives].any
         (·.isPrefixOf user) && !user.isInternal && user != ``Validity.ClassicalGuard.satisfiable then
       for ax in ← collectAxioms name do
         unless #[``propext, ``Quot.sound].contains ax do

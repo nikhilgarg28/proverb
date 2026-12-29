@@ -3034,6 +3034,56 @@
     }
   },
   "Source checking": {
+    "KeptProofGives": {
+      "Reference.Validity.LoopExitPromises.test": ["given"],
+      "evidence": ["agreement", "projects"]
+    },
+    "KeptProofArms": {
+      "Reference.Validity.KeptProofArms.query": ["component", "forgotten", "lost_flag"],
+      "Reference.Validity.KeptProofCases.useAt": ["after_index", "indices", "match_arms", "repair", "under_assumption", "unmatched"],
+      "Reference.Validity.KeptProofWalk.walk": ["missing_premise", "need_bound"]
+    },
+    "KeptProofCases": {
+      "Reference.Validity.KeptProofCases.useAt": ["arms", "before_copy", "generic", "leaving", "outdated", "shadow"],
+      "Reference.Validity.KeptProofInit.declare": ["written_loop"],
+      "Reference.Validity.KeptProofWalk.walk": ["not_provable"],
+      "stage": ["table"],
+      "verdict Reference.Validity.KeptProofCases.lookup": ["found"]
+    },
+    "KeptProofProgram": {
+      "evidence": ["back", "every", "order"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.KeptProofProgram.run": ["ran"]
+    },
+    "KeptProofJoin": {
+      "Reference.Validity.KeptProofJoin.checkArm": ["checked"],
+      "evidence": ["history", "order"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.KeptProofJoin.join": ["joined"]
+    },
+    "KeptProofHistory": {
+      "Reference.Validity.KeptProofWalk.walk": ["apply_again", "kept", "refreshed"],
+      "evidence": ["change", "clock", "needed", "snoc", "usable"]
+    },
+    "KeptProofWalk": {
+      "evidence": ["split"],
+      "stage": ["path", "stage"],
+      "verdict Reference.Validity.KeptProofWalk.act": ["acted"],
+      "verdict Reference.Validity.KeptProofWalk.walk": ["walked"]
+    },
+    "KeptProofInit": {
+      "Reference.Validity.KeptProofInit.declare": ["inferred"],
+      "evidence": ["recover", "written"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.KeptProofInit.choose": ["chosen"],
+      "verdict Reference.Validity.KeptProofInit.declare": ["declared"]
+    },
+    "KeptProofSupply": {
+      "Reference.Validity.KeptProofSupply.assign": ["stale"],
+      "Reference.Validity.KeptProofSupply.discharge": ["discharged", "no_search"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.KeptProofSupply.assign": ["assigned"]
+    },
     "KeptDeedWritten": {
       "Reference.Validity.KeptDeedTransport.transfer": ["complete", "distinction", "forward", "incomplete", "missing"],
       "Reference.Validity.Stage.check": ["chain_loop", "checked"],

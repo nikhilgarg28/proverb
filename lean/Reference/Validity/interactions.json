@@ -8746,5 +8746,64 @@
         "scope": "Proof of asset equality lets a held share move to a different declared index while retaining the same ownership identity."
       }
     ]
+  },
+  "Kept proofs from declaration through the last write": {
+    "rules": [
+      "logic.kept",
+      "logic.kept.loop",
+      "logic.version",
+      "ops.loop.gives"
+    ],
+    "open": "Connect resolved histories to syntax, the general formation and proof-search stages and elaborated join parameters.",
+    "evidence": [
+      {
+        "proof": "KeptProofInit.written",
+        "rules": [
+          "logic.kept",
+          "logic.kept.loop"
+        ],
+        "scope": "A loop-carried declaration has a written mutable template. Its initializer is checked before either path or loop processing."
+      },
+      {
+        "proof": "KeptProofProgram.back",
+        "rules": [
+          "logic.kept",
+          "logic.kept.loop"
+        ],
+        "scope": "Checking the last proof before the back edge gives the same result as using the proof at those versions."
+      },
+      {
+        "proof": "KeptProofHistory.usable",
+        "rules": [
+          "logic.kept",
+          "logic.version"
+        ],
+        "scope": "For any resolved read tree, the carried and current statements agree exactly when no intervening write overlaps its reads."
+      },
+      {
+        "proof": "KeptProofJoin.history",
+        "rules": [
+          "logic.kept",
+          "logic.version"
+        ],
+        "scope": "Each arriving path supports the selected component after the shared continuation."
+      },
+      {
+        "proof": "KeptProofArms.component",
+        "rules": [
+          "logic.kept",
+          "logic.version"
+        ],
+        "scope": "A retained conjunction still proves the unchanged component on both branches, even after writes to its other component."
+      },
+      {
+        "proof": "KeptProofGives.given",
+        "rules": [
+          "logic.kept",
+          "ops.loop.gives"
+        ],
+        "scope": "Two independently justified exits can pass the same indexed template at different versions. A missing exit proof fails."
+      }
+    ]
   }
 }

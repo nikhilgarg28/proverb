@@ -869,6 +869,15 @@ import Reference.Validity.KeptDeedLoop
 import Reference.Validity.KeptDeedExamples
 import Reference.Validity.KeptDeedTransport
 import Reference.Validity.KeptDeedWritten
+import Reference.Validity.KeptProofSupply
+import Reference.Validity.KeptProofInit
+import Reference.Validity.KeptProofWalk
+import Reference.Validity.KeptProofHistory
+import Reference.Validity.KeptProofJoin
+import Reference.Validity.KeptProofProgram
+import Reference.Validity.KeptProofCases
+import Reference.Validity.KeptProofArms
+import Reference.Validity.KeptProofGives
 import Reference.Validity.SelfCases
 import Reference.Validity.NamedDecision
 import Reference.Validity.NamedCases

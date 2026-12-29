@@ -733,6 +733,41 @@ The local resolver leaves the derivation of ordinary evidence to the
 surrounding rules. Generation consumes the resolved form as described
 below.
 
+### Kept proof declarations and uses
+
+[KeptProofProgram](KeptProofProgram.lean) composes a mutable declaration,
+its initializer, each path and the common continuation before a use of the
+binding. An annotation is required for a proof carried across iterations,
+following chapter 5. The unannotated `itself(xs[at])` example has a branch
+join. For this local case [KeptProofInit](KeptProofInit.lean) recovers a
+template from the typed initializer's current reads. It proves the inverse
+for arbitrary resolved expression trees. Whether the declaration crosses
+an iteration is supplied by loop analysis.
+
+[KeptProofSupply](KeptProofSupply.lean) checks formation and then the
+assignment, even if no later use asks for the proof. An out-of-bounds
+read cannot form the proposition. A named stale proof fails even when a
+hole would find a current proof. These stages take ordinary formation,
+typed terms and proof search as inputs. In the examples finite tables
+provide the statements justified at each point.
+
+[KeptProofHistory](KeptProofHistory.lean) proves an exact test for using
+a saved proof at the current versions. No write since its last assignment
+may overlap a place read by the requested proposition. Saving the same
+runtime value again still advances the version. At a branch join every
+assignment must check. Only arriving paths run the continuation. A stale
+proof may arrive if it is refreshed before use. If no path arrives there
+is no fact to export.
+
+[KeptProofArms](KeptProofArms.lean) checks both projections of a conjunction
+after a write changes one component. The unchanged component survives on
+both arms. Neither the full proof nor the overwritten part is current.
+The loop back edge uses the same named-proof test. A loop postcondition
+has its own obligations on exits, shown in
+[KeptProofGives](KeptProofGives.lean). All 33 linked examples have witnesses
+at these boundaries. Source resolution, lowering and the construction
+of search evidence have their own obligations.
+
 ### Kept permissions and explicit transport
 
 For `logic.kept.deed`, the assignment input has a declared template, current
