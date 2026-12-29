@@ -926,6 +926,9 @@ struct Fcx<'c, 'r> {
     /// the types of the parameters written without one of each proof closure
     /// being checked (`logic.prop.forall`)
     hypotheses: Vec<Ty>,
+    /// Consumed by the immediately following proof closure before the
+    /// body is checked. Inner closures get their own expected domains.
+    proof_domains: Vec<Ty>,
     /// integer literals of logical code, which are `Nat`s unless something
     /// fixes another type (`types.logical`)
     logic_literals: Vec<(Ty, bool)>,
@@ -1319,6 +1322,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             default_notes: FastMap::default(),
             logic: false,
             hypotheses: Vec::new(),
+            proof_domains: Vec::new(),
             logic_literals: Vec::new(),
             open_holes: Vec::new(),
             deciding: Vec::new(),
@@ -5934,6 +5938,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
         match tail.and_then(|s| s.children().find(|c| is_expr(c.kind()))) {
             Some(e) => {
+                if body
+                    && self.f.logic
+                    && e.kind() == K::ClosureExpr
+                    && let Some(ret) = self.cx.reader.node(self.f.file, self.f.node).child(K::Ret)
+                {
+                    self.expect_proof_domains(ret);
+                }
                 self.result = result;
                 self.check(e, exp)
             }
@@ -6078,21 +6089,39 @@ impl<'c, 'r> Fcx<'c, 'r> {
         );
     }
 
+    /// Use the typed binders of a local annotation or function result.
+    /// The enclosing checker has already visited their types. Do not
+    /// lower them again in the possibly shadowed scope of the closure.
+    fn expect_proof_domains(&mut self, declaration: Node<'r>) {
+        if let Some(statement) = declaration
+            .proof_annotation()
+            .and_then(|p| p.child(K::ParenExpr))
+        {
+            self.proof_domains = crate::items::forall_parameters(statement)
+                .map_while(|(name, _)| self.locals.get(&name.index()).map(|l| l.ty))
+                .collect();
+        }
+    }
+
     /// `|x, h| ..` where a proof is expected: a proof of a `forall` or an
     /// implication (`logic.prop.forall`). Which proposition it proves is
     /// the logical checker's to find, from where the proof stands; a
-    /// parameter not written with its type takes the one its uses give.
+    /// parameter takes a written domain if available, else its uses
+    /// can still determine its type.
     fn proof_closure(&mut self, n: Node<'r>) -> Ty {
         self.no_needs(n);
+        let domains = std::mem::take(&mut self.proof_domains);
         let outer = self.hypotheses.len();
-        for p in n
+        for (i, p) in n
             .child(K::Params)
             .into_iter()
             .flat_map(|ps| ps.children())
             .filter(|c| c.kind() == K::ClosureParam)
+            .enumerate()
         {
             let ty = match p.children().find(|c| crate::items::is_type_node(c.kind())) {
                 Some(t) => self.lower(t),
+                None if i < domains.len() => domains[i],
                 None => {
                     let ty = self.fresh(VarKind::Any);
                     self.hypotheses.push(ty);
@@ -6518,6 +6547,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             });
             if s.child(K::PermBinds).is_some() {
                 self.named_value = init.map(Node::span);
+            }
+            if init.is_some_and(|e| e.kind() == K::ClosureExpr) && annot.is_some() {
+                self.expect_proof_domains(s);
             }
             let ty = match init {
                 Some(e) => self.check(e, exp.as_ref()),

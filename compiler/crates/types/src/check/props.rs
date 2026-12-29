@@ -331,9 +331,15 @@ impl<'r> Fcx<'_, 'r> {
             Some(list) => list.children().filter(|c| !c.is_token()).collect(),
             None => Vec::new(),
         };
-        self.arm_witnesses(built, prop, arm, &args);
+        let types = self.arm_witnesses(built, prop, arm, &args);
         self.logical(|s| {
-            for &h in &given {
+            for (i, &h) in given.iter().enumerate() {
+                if h.kind() == K::ClosureExpr
+                    && given.len() == arm.parts
+                    && let Some(domains) = arm.domains.get(i)
+                {
+                    s.proof_domains = domains.iter().map(|&t| s.tys.subst(t, &types)).collect();
+                }
                 let exp = Exp {
                     ty: proof,
                     why: s.why(h.span(), Reason::Said("a proof of a part of the condition")),
@@ -349,7 +355,13 @@ impl<'r> Fcx<'_, 'r> {
     }
 
     /// The witnesses `args` of the arm `arm` of `prop`, built at `built`.
-    fn arm_witnesses(&mut self, built: Node<'r>, prop: ItemId, arm: &ArmSig, args: &[Node<'r>]) {
+    fn arm_witnesses(
+        &mut self,
+        built: Node<'r>,
+        prop: ItemId,
+        arm: &ArmSig,
+        args: &[Node<'r>],
+    ) -> Vec<Ty> {
         let types = self.fresh_args(self.cx.sigs.props[&prop].generics.len());
         let witnesses: Vec<Ty> = arm
             .witnesses
@@ -360,6 +372,7 @@ impl<'r> Fcx<'_, 'r> {
         let what = format!("the arm `{}::{}`", item.name, arm.name);
         let decl = Some((item.file, arm.span));
         self.logical(|s| s.payload_args(built, args, &witnesses, &what, decl));
+        types
     }
 
     /// `P::Arm` or `P::Arm(e, ..)` at `built`, with no `@` after it: the
