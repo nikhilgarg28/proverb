@@ -57,7 +57,7 @@ forces equality of the two values.
 The owner chose a fourth option. Allow both spellings. Require bare
 parameters, check repeated values after selection and keep fixed literals
 forbidden. The equality check can fail at a use without making another
-implementation eligible. [RFC 0178](../design/rfcs/0184-repeated-const-parameters.md)
+implementation eligible. [RFC 0195](../design/rfcs/0195-repeated-const-parameters.md)
 records this amendment to the once-only sentence of RFC 0138.
 
 - Lean pending `gen.impl.const` — PR #933 tracks admission, ordinary selection and equality at application separately. Existing checker agreement on repeated parameters needs a new proof.
@@ -73,5 +73,5 @@ trait method instead. The owner’s choice is recorded in the
 
 ### 2026-12-29, RFC numbering
 
-PR #920 also uses 0178. The record in this PR now has number 0184.
+PR #920 also uses 0178. The record in this PR now has number 0195.
 Only the number and links changed.

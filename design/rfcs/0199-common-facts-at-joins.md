@@ -1,4 +1,4 @@
-# RFC 0188: keep only common facts after if joins
+# RFC 0199: keep only common facts after if joins
 
 - **Status:** accepted
 - **Issue:** issues/conditional-join-facts.md

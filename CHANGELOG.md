@@ -5,18 +5,18 @@ only the current rules; the history lives here.
 
 ## 2026-12-29
 
-### Facts at if joins (RFC 0188, accepted)
+### Facts at if joins (RFC 0199, accepted)
 
 After an if, only facts known on every arriving path survive. A branch
 can return a value with a proof to carry a conditional equality across
 the join.
 
-### Phantom enum tags (RFC 0186, accepted)
+### Phantom enum tags (RFC 0197, accepted)
 
 A runtime enum that requests `Phantom` needs zero or one variant, only
 Phantom fields and no explicit representation. Its layout omits the tag.
 
-### Roots on foreign entry (RFC 0187, accepted)
+### Roots on foreign entry (RFC 0198, accepted)
 
 The foreign caller must hold the listed authority. The boundary grants
 each listed root by value, fresh for each invocation. A borrowed root
@@ -24,7 +24,7 @@ in a defined extern's needs is rejected.
 
 ## 2026-12-28
 
-### Borrowing a permission in two modes in a tuple scope (RFC 0185, accepted)
+### Borrowing a permission in two modes in a tuple scope (RFC 0196, accepted)
 
 If one component needs `&J` and another needs `&mut J`, one mutable
 `J` suffices for the tuple (`ops.using.needs`). Unknown overlap leaves

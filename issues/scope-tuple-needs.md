@@ -2,7 +2,7 @@
 
 - **Kind:** decision
 - **Status:** closed
-- **Closed by:** [owner decision](../design/decisions/tuple-scope-combines-known-needs.md) recorded in RFC 0185
+- **Closed by:** [owner decision](../design/decisions/tuple-scope-combines-known-needs.md) recorded in RFC 0196
 - **Rules:** `ops.using.needs`, `gen.scope.tuple`, `gen.trait.perm.modes`, `perm.merged`
 
 ## Question
@@ -58,9 +58,9 @@ the choice of associated types open.
 
 The owner chose option 1. Combine known overlap into `NeedsMut` alone.
 When the overlap is unknown the tuple projection stays abstract.
-[RFC 0183](../design/rfcs/0185-tuple-scope-needs.md) records the rule.
+[RFC 0196](../design/rfcs/0196-tuple-scope-needs.md) records the rule.
 
 ### 2026-12-29, RFC numbering
 
-PR #920 also uses 0183. The record in this PR now has number 0185.
+PR #920 also uses 0183. The record in this PR now has number 0196.
 Only the number and links changed.

@@ -1,6 +1,6 @@
 //~ question: Do two variants need a tag even with no payloads?
 //~ spec: types.class.phantom, types.enum, mach.value.size
-//~ rfc: 0186
+//~ rfc: 0197
 
 #[derive(Phantom)]
 enum Bit { Off, On } //~ error[P0264]: two variants need a runtime tag

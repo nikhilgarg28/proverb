@@ -52,4 +52,4 @@ a decided program.
 
 The owner allows a runtime enum with zero or one variant to derive the
 marker if all fields qualify and it has no explicit representation. The
-tag is omitted. [RFC 0186](../design/rfcs/0186-phantom-enums.md) records the decision.
+tag is omitted. [RFC 0197](../design/rfcs/0197-phantom-enums.md) records the decision.

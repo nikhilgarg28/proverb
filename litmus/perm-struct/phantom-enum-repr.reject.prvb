@@ -1,6 +1,6 @@
 //~ question: May a single variant with an explicit representation derive Phantom?
 //~ spec: types.class.phantom, types.enum, mach.value.size
-//~ rfc: 0186
+//~ rfc: 0197
 
 #[repr(u8)]
 #[derive(Phantom)]

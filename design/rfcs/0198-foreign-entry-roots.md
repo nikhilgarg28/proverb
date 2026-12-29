@@ -1,4 +1,4 @@
-# RFC 0187: Authority and fresh roots on foreign entry
+# RFC 0198: Authority and fresh roots on foreign entry
 
 - **Status:** accepted
 - **Issue:** issues/foreign-entry-root-grant.md

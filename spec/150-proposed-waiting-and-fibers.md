@@ -3,7 +3,7 @@
 These rules are from [RFC 0150](../design/rfcs/0150-waiting-and-fibers.md), which the owner accepted
 on 2026-12-26. None is implemented yet. They build on [chapter 134](134-proposed-threads.md), whose words *lent*, *job* and
 *root* they use, on the lifetimes of [chapter 145](145-proposed-block-lifetimes.md), and for
-`drop.waits` and `Merged` on RFC 0049. [RFC 0185](../design/rfcs/0185-tuple-scope-needs.md)
+`drop.waits` and `Merged` on RFC 0049. [RFC 0196](../design/rfcs/0196-tuple-scope-needs.md)
 clarifies how a tuple scope combines its requirements. The table at the end names the rules that change.
 
 ## Waiting

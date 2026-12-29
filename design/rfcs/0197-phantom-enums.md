@@ -1,4 +1,4 @@
-# RFC 0186: Tags of Phantom enums
+# RFC 0197: Tags of Phantom enums
 
 - **Status:** accepted
 - **Issue:** issues/phantom-enum-tag.md

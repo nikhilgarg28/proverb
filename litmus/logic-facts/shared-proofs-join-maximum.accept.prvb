@@ -1,6 +1,6 @@
 //~ question: Can each branch return its choice of maximum with a proof that it is an upper bound?
 //~ spec: logic.facts.exits
-//~ rfc: 0188
+//~ rfc: 0199
 
 fn maximum(a: u32, b: u32) -> u32 {
     let (r, h): (r: u32, @(a <= r && b <= r)) = if a < b { (b, _) } else { (a, _) };

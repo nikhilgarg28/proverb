@@ -55,4 +55,4 @@ to manufacture a root.
 
 The caller retains the authority obligation. The boundary supplies a fresh
 root by value at each foreign invocation. The owner requested both examples
-in [RFC 0187](../design/rfcs/0187-foreign-entry-roots.md).
+in [RFC 0198](../design/rfcs/0198-foreign-entry-roots.md).

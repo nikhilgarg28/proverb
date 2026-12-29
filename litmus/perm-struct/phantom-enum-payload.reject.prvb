@@ -1,6 +1,6 @@
 //~ question: Does a runtime payload rule out a Phantom enum with one variant?
 //~ spec: types.class.phantom, types.enum, mach.value.size
-//~ rfc: 0186
+//~ rfc: 0197
 
 #[derive(Phantom)]
 enum Ticket { Only(u32) } //~ error[P0264]: the payload has a runtime type

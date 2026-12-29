@@ -1,4 +1,4 @@
-# RFC 0184: Repeated const parameters in implementation heads
+# RFC 0195: Repeated const parameters in implementation heads
 
 - **Status:** proposed
 - **Issue:** issues/const-head-aliases.md

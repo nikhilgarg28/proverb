@@ -3,7 +3,7 @@
   "spec": [
     "ops.using.needs"
   ],
-  "rfc": "0185",
+  "rfc": "0196",
   "issue": "issues/scope-tuple-needs.md",
   "entry": "app",
   "files": {

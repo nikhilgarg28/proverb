@@ -2,7 +2,7 @@
 
 **Every rule in this chapter is from
 [RFC 0080](../design/rfcs/0080-permissions-as-structs.md), which the owner
-accepted on 2026-12-16. [RFC 0186](../design/rfcs/0186-phantom-enums.md)
+accepted on 2026-12-16. [RFC 0197](../design/rfcs/0197-phantom-enums.md)
 clarifies the enum case of `types.class.phantom`.** The build follows the
 RFC's order: a Lean prototype, then the Lean model, then the compiler. When
 it lands, these rules join chapters 2, 5, 8 and 13, and the permission
