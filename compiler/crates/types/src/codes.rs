@@ -52,6 +52,7 @@ pub const RUNTIME_CALL_IN_LOGIC: Code = Code(230);
 /// (`trust.abi.call`)
 pub const UNTRUSTED_FOREIGN: Code = Code(231);
 /// `by` after an operation that owes no proof (`ops.by.ops`)
+pub const MOVE_ELEMENT: Code = Code(314);
 pub const NO_PROOF_SLOT: Code = Code(323);
 /// a proof term about an operand with no name in logic (`ops.by.operands`)
 pub const UNNAMED_OPERAND: Code = Code(324);
@@ -187,6 +188,7 @@ pub const ALL: &[Code] = &[
     STATIC_WRITTEN,
     RUNTIME_CALL_IN_LOGIC,
     UNTRUSTED_FOREIGN,
+    MOVE_ELEMENT,
     NO_PROOF_SLOT,
     UNNAMED_OPERAND,
     NAMES_PLACE,
