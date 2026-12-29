@@ -2847,7 +2847,10 @@ def dropCases : List TraitCase :=
     { name, traits := [copying], sig := concreteSig, body := getOf pair "p", expect
       structs := [{ name := "Ticket", fields := [("id", u8)] }]
       impls := [flagImpl, { ty := .bool, trait := "Family", witness := star, assocTys := [("Out", value)] }] }
-  [ copyOut "a projected type declared Copy is copied" copying "ok",
+  [ { name := "an unused associated type marked both Copy and ?Discard",
+      traits := [{ copying with maybeLinearAssocs := ["Out"] }], impls := [], fns := [], bodies := [],
+      sig := { ret := .owned (.tuple []) }, body := .ret (.const .unit) [], expect := "core.check.trait" },
+    copyOut "a projected type declared Copy is copied" copying "ok",
     copyOut "a projected type not declared Copy is not copied" (family false) "core.check.copy",
     supplyCopy "an associated value declared Copy that is Copy" .bool "ok",
     supplyCopy "an associated value declared Copy that is not" (.named "Ticket" [] [] []) "core.check.trait",

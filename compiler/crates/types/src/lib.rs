@@ -2860,19 +2860,25 @@ fn linear(sigs: &Sigs, t: Ty) -> Option<bool> {
     }
 }
 
-/// What the class a struct or enum declares requires of its fields
-/// (`types.class.copy`, `types.class.discard.fields`).
-/// A parameter bounded both `Copy` and `?Discard`: a `Copy` value is
+/// An explicit or associated type parameter bounded both `Copy` and `?Discard`: a `Copy` value is
 /// always dropped freely (`types.class.copy`).
 fn copy_parameters<'s>(
     reader: &Reader<'_>,
     lists: impl Iterator<Item = (FileId, &'s Vec<items::Generic>)>,
+    traits: impl Iterator<Item = &'s items::TraitSig>,
 ) -> Vec<(FileId, Diagnostic)> {
     let mut seen = std::collections::BTreeSet::new();
     for (file, generics) in lists {
         for g in generics {
             if g.copy && g.maybe_linear && g.decl != u32::MAX {
                 seen.insert((file.0, g.decl, g.name.clone()));
+            }
+        }
+    }
+    for tr in traits {
+        for member in &tr.associated {
+            if member.copy && !member.discard {
+                seen.insert((tr.file.0, member.token, member.name.clone()));
             }
         }
     }
@@ -2905,10 +2911,10 @@ fn classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
     let traits = traits.iter().map(|id| &sigs.traits[id]);
     let impls = impls.iter().map(|&i| &sigs.impls[i]);
     let lists = (adts.iter().map(|a| (a.file, &a.generics)))
-        .chain(traits.map(|t| (t.file, &t.generics)))
+        .chain(traits.clone().map(|t| (t.file, &t.generics)))
         .chain(impls.map(|i| (i.file, &i.generics)))
         .chain(sigs.pending_functions().map(|f| (f.file, &f.generics)));
-    let mut out = copy_parameters(reader, lists);
+    let mut out = copy_parameters(reader, lists, traits);
     for adt in adts {
         let _row = sigs.report_reads.note(Row::Adt(adt.item));
         out.extend(phantom_parts(reader, sigs, adt));

@@ -1743,6 +1743,16 @@ partial def positionalDropped (subs : Array Nat) (parts : List Ty) : B (Option N
   return none
 end
 
+/-- The name to diagnose when an associated parameter requires Copy and
+relaxes Discard in the same declaration. -/
+-- spec: gen.assoc gen.assoc.copy gen.assoc.discard types.class.copy
+def associatedClassConflict (w : World) (fi m : Nat) : Option Nat := do
+  let f := w.files[fi]!.src
+  guard (f.kind m == "TypeItem")
+  let (copy, discard) := Queries.associatedClass w fi m
+  guard (copy && !discard)
+  f.child m "Ident"
+
 /-- Whether a trait declares its associated type `name` as `Copy`. -/
 def declaresCopyPart (w : World) (owner name : String) : Bool := (w.locate owner).any fun (fi, n) =>
   let f := w.files[fi]!.src
@@ -8459,6 +8469,10 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
     -- of the interface; the first such is reported.
     let tf := w.files[fi]!
     let f := tf.src
+    if let some items := f.child decl "ItemList" then
+      for m in f.nodes items do
+        if let some name := associatedClassConflict w fi m then
+          out := out.modify fi fun r => {r with errors := r.errors.push ("P0215", f.line name)}
     if let some bs := f.child decl "Bounds" then
       let logical := traitLogical w key
       let bad := (f.nodes bs).filter (f.kind · == "Bound") |>.find? fun b =>
@@ -8491,17 +8505,7 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
       let some v := (f.nodes m).find? (fun c => isType (f.kind c)) | continue
       let some d := (ttf.src.nodes titems).find? (fun d => ttf.src.kind d == "TypeItem" &&
         (ttf.src.child d "Ident").map ttf.src.text == some name) | continue
-      let mut copy := false
-      let mut discard := true
-      for b in ((ttf.src.child d "Bounds").map ttf.src.nodes).getD #[] do
-        if ttf.src.kind b != "Bound" then continue
-        let some path := ttf.src.child b "PathType" | continue
-        let some tok := (segments ttf.src path).1.back? | continue
-        match ttf.names[tok]? with
-        | some (.builtin _ "Copy") | some (.planned _ "Copy") => copy := true
-        | some (.builtin _ "Discard") | some (.planned _ "Discard") =>
-          if ttf.src.has b "Question" then discard := false
-        | _ => pure ()
+      let (copy, discard) := Queries.associatedClass w tfi d
       if !copy && !discard then continue
       let sc : TyScope := {file := i.file, generics := i.generics, selfTy := some i.application.receiver}
       let ty := readTy w sc v

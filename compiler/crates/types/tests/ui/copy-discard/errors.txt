@@ -25,3 +25,12 @@ error[P0215]: `T` is bounded both `Copy` and `?Discard`
    = a `Copy` value is copied and dropped freely, so it cannot be linear
 help: remove `Copy`, or remove `?Discard`
 
+error[P0215]: `Item` is bounded both `Copy` and `?Discard`
+  --> app/main.prvb:16:10
+   |
+16 |     type Item: ?Discard + Copy;
+   |          ^^^^ a `Copy` parameter is always discardable
+   |
+   = a `Copy` value is copied and dropped freely, so it cannot be linear
+help: remove `Copy`, or remove `?Discard`
+
