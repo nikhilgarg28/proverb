@@ -1,0 +1,540 @@
+use std::logical::{List, length, snapshots};
+use super::{Byte, eat};
+use super::strings::{Quoted, string};
+use super::tokens::{Number, Word, Spaces, keyword, number, space};
+
+// Value offsets are half-open. Zero, zero is the no-match sentinel.
+#[derive(Copy)]
+pub struct Span {
+    pub start: usize,
+    pub end: usize,
+}
+
+// An array item has no name. An object item must consume a quoted
+// name, a colon and any surrounding whitespace before its value.
+pub prop Name(
+    xs: List<Snap<u8>>,
+    key: List<Snap<u8>>,
+    close: Nat,
+    start: Nat,
+    end: Nat,
+    found: bool,
+) {
+    Item => {
+        close === 93 && start === end && !found
+    }
+    Field(i: Nat, j: Nat, k: Nat) => {
+        close === 125 && Quoted(xs, key, start, i, found) && Spaces(xs, i, j) && Byte(xs, j, 58)
+            && k === j + 1
+            && Spaces(xs, k, end)
+    }
+}
+
+fn name(input: &[u8], pos: &mut usize, key: &[u8], close: u8) -> (hit: Option<bool>)
+    needs(@(pos <= input.len()), @(close === 93 || close === 125))
+    gives(
+        @(pos <= final!(pos)),
+        @(final!(pos) <= input.len()),
+        @(
+            match hit {
+                Some(found) => Name(
+                    snapshots<u8>(snap!(input)),
+                    snapshots<u8>(snap!(key)),
+                    close,
+                    pos,
+                    final!(pos),
+                    found,
+                ),
+                None => true,
+            }
+        ),
+    )
+{
+    let start = model!(pos);
+    let xs = snapshots<u8>(snap!(input));
+    let target = snapshots<u8>(snap!(key));
+    if close == 93 {
+        let _item: @Name(xs, target, close, start, pos, false) = Name::Item @ _;
+        return Some(false);
+    }
+    let found = string(&input, &mut pos, &key)?;
+    let i = model!(pos);
+    space(&input, &mut pos);
+    let j = model!(pos);
+    if !eat(&input, &mut pos, b':') {
+        return None;
+    }
+    let k = model!(pos);
+    space(&input, &mut pos);
+    let _field: @Name(xs, target, close, start, pos, found) = Name::Field(i, j, k) @ _;
+    Some(found)
+}
+
+pub prop Opening(xs: List<Snap<u8>>, depth: Nat, start: Nat, end: Nat, close: Nat) {
+    Group(c: Nat, i: Nat) => {
+        depth < 64 && Byte(xs, start, c)
+            && ((c === 123 && close === 125) || (c === 91 && close === 93))
+            && i === start + 1
+            && Spaces(xs, i, end)
+    }
+}
+
+// Fold the fields from left to right. Keep the old span unless this
+// is a matching top-level name, in which case replace it unconditionally.
+pub prop Selection(
+    depth: Nat,
+    found: bool,
+    a: Nat,
+    b: Nat,
+    start: Nat,
+    end: Nat,
+    lo: Nat,
+    hi: Nat,
+) {
+    Replace => {
+        depth === 0 && found && lo === start && hi === end
+    }
+    Keep => {
+        !(depth === 0 && found) && lo === a && hi === b
+    }
+}
+
+// close = 0 denotes a completed value. Otherwise close is the required
+// delimiter (']' or '}') and ready distinguishes an entry from a separator.
+// A single recursive relation lets a container contain arbitrary values.
+pub prop Parsed(
+    xs: List<Snap<u8>>,
+    key: List<Snap<u8>>,
+    depth: Nat,
+    start: Nat,
+    end: Nat,
+    close: Nat,
+    ready: bool,
+    lo: Nat,
+    hi: Nat,
+) {
+    Text(m: bool) => {
+        Quoted(xs, key, start, end, m) && close === 0 && !ready && lo === 0 && hi === 0
+    }
+    Numeric => {
+        Number(xs, start, end) && close === 0 && !ready && lo === 0 && hi === 0
+    }
+    Keyword => {
+        Word(xs, start, end) && close === 0 && !ready && lo === 0 && hi === 0
+    }
+    Empty(c: Nat, i: Nat) => {
+        Opening(xs, depth, start, i, c) && Byte(xs, i, c) && end === i + 1 && close === 0 && !ready
+            && lo === 0
+            && hi === 0
+    }
+    Open => {
+        Opening(xs, depth, start, end, close) && ready && lo === 0 && hi === 0
+    }
+    Entry(i: Nat, a: Nat, b: Nat, found: bool, j: Nat, k: Nat, l: Nat, r: Nat) => {
+        Parsed(xs, key, depth, start, i, close, true, a, b) && Name(xs, key, close, i, j, found)
+            && Parsed(xs, key, depth + 1, j, k, 0, false, l, r)
+            && Spaces(xs, k, end)
+            && Selection(depth, found, a, b, j, k, lo, hi)
+            && !ready
+            && i < end
+    }
+    Comma(i: Nat, j: Nat) => {
+        Parsed(xs, key, depth, start, i, close, false, lo, hi) && (close === 93 || close === 125)
+            && Byte(xs, i, 44)
+            && j === i + 1
+            && Spaces(xs, j, end)
+            && ready
+            && i < end
+    }
+    Close(c: Nat, i: Nat) => {
+        Parsed(xs, key, depth, start, i, c, false, lo, hi) && (c === 93 || c === 125)
+            && Byte(xs, i, c)
+            && end === i + 1
+            && close === 0
+            && !ready
+    }
+}
+
+pub(crate) fn value(input: &[u8], pos: &mut usize, depth: usize, key: &[u8]) -> (hit: Option<Span>)
+    needs(@(pos <= input.len()))
+    gives(
+        @(pos <= final!(pos)),
+        @(final!(pos) <= input.len()),
+        @(
+            match hit {
+                Some(s) => pos < final!(pos) && s.start <= s.end && s.end <= input.len()
+                    && Parsed(
+                        snapshots<u8>(snap!(input)),
+                        snapshots<u8>(snap!(key)),
+                        depth,
+                        pos,
+                        final!(pos),
+                        0,
+                        false,
+                        s.start,
+                        s.end,
+                    ),
+                None => true,
+            }
+        ),
+    )
+{
+    if pos >= input.len() {
+        return None;
+    }
+    let xs = snapshots<u8>(snap!(input));
+    let target = snapshots<u8>(snap!(key));
+    let _size: @(length(xs) === input.len()) = _;
+    let origin = model!(pos);
+    let d = model!(depth);
+    let c = input[pos];
+    let mut selected = Span { start: 0, end: 0 };
+    if c != b'{' && c != b'[' {
+        if c == 34 {
+            let m = string(&input, &mut pos, &key)?;
+            let _parsed: @Parsed(xs, target, d, origin, pos, 0, false, 0, 0) = Parsed::Text(
+                model!(m),
+            ) @ _;
+            return Some(selected);
+        }
+        if c == b't' || c == b'f' || c == b'n' {
+            if !keyword(&input, &mut pos, c) {
+                return None;
+            }
+            let _parsed: @Parsed(xs, target, d, origin, pos, 0, false, 0, 0) = Parsed::Keyword @ _;
+            return Some(selected);
+        }
+        if !number(&input, &mut pos) {
+            return None;
+        }
+        let _parsed: @Parsed(xs, target, d, origin, pos, 0, false, 0, 0) = Parsed::Numeric @ _;
+        return Some(selected);
+    }
+    if depth >= 64 {
+        return None;
+    }
+    let bound: @(origin < length(xs)) = _;
+    let at: @Byte(xs, origin, c) = Byte::At(bound) @ _;
+    let _kind: @(c === 123 || c === 91) = prove!(_) by |g: std::proof::Goal| g.search(names!());
+    let close = closer(c);
+    let delimiter = model!(close);
+    pos += 1;
+    let after = model!(pos);
+    space(&input, &mut pos);
+    let first = model!(pos);
+    let opening: @Opening(xs, d, origin, first, delimiter) = Opening::Group(model!(c), after) @ (
+        _,
+        at,
+        _,
+        _,
+        _,
+    );
+    if eat(&input, &mut pos, close) {
+        let _empty: @Parsed(xs, target, d, origin, pos, 0, false, 0, 0) = Parsed::Empty(
+            delimiter,
+            first,
+        ) @ (opening, _, _, _, _, _, _);
+        return Some(selected);
+    }
+    let same: @(first === pos) = _;
+    let open: @Parsed(xs, target, d, origin, first, delimiter, true, 0, 0) = Parsed::Open @ (
+        opening,
+        _,
+        _,
+        _,
+    );
+    let ready: @Parsed(xs, target, d, origin, pos, delimiter, true, 0, 0) =
+        std::logical::subst(
+            same,
+            |j: Nat| Parsed(xs, target, d, origin, j, delimiter, true, 0, 0),
+            open,
+        );
+    entries(&input, &mut pos, depth, &key, close, origin, ready)
+}
+
+fn entries(
+    input: &[u8],
+    pos: &mut usize,
+    depth: usize,
+    key: &[u8],
+    close: u8,
+    origin: Nat,
+    ready: @Parsed(
+        snapshots<u8>(snap!(input)),
+        snapshots<u8>(snap!(key)),
+        depth,
+        origin,
+        pos,
+        close,
+        true,
+        0,
+        0,
+    ),
+) -> (hit: Option<Span>)
+    needs(@(origin <= pos), @(pos <= input.len()), @(depth < 64), @(close === 93 || close === 125))
+    gives(
+        @(origin <= final!(pos)),
+        @(final!(pos) <= input.len()),
+        @(
+            match hit {
+                Some(s) => origin < final!(pos) && s.start <= s.end && s.end <= input.len()
+                    && Parsed(
+                        snapshots<u8>(snap!(input)),
+                        snapshots<u8>(snap!(key)),
+                        depth,
+                        origin,
+                        final!(pos),
+                        0,
+                        false,
+                        s.start,
+                        s.end,
+                    ),
+                None => true,
+            }
+        ),
+    )
+{
+    let xs = snapshots<u8>(snap!(input));
+    let target = snapshots<u8>(snap!(key));
+    let d = model!(depth);
+    let delimiter = model!(close);
+    let ok: @(delimiter === 93 || delimiter === 125) = _;
+    let mut selected = Span { start: 0, end: 0 };
+    let mut trace: @Parsed(
+        xs,
+        target,
+        d,
+        origin,
+        pos,
+        delimiter,
+        true,
+        selected.start,
+        selected.end,
+    ) = ready;
+    let mut bounds: @(origin <= pos && pos <= input.len()) = _;
+    let mut fits: @(selected.start <= selected.end && selected.end <= input.len()) = _;
+    loop {
+        let prior = trace;
+        let i = model!(pos);
+        let a = model!(selected.start);
+        let b = model!(selected.end);
+        let found = name(&input, &mut pos, &key, close)?;
+        let start = pos;
+        let j = model!(start);
+        let f = model!(found);
+        let field: @Name(xs, target, delimiter, i, j, f) = _;
+        let child = value(&input, &mut pos, depth + 1, &key)?;
+        let k = model!(pos);
+        let l = model!(child.start);
+        let r = model!(child.end);
+        let parsed: @Parsed(xs, target, d + 1, j, k, 0, false, l, r) = _;
+        selected = select(depth, found, selected, start, pos, input.len());
+        let choice: @Selection(d, f, a, b, j, k, selected.start, selected.end) = _;
+        fits = _;
+        space(&input, &mut pos);
+        let next = model!(pos);
+        let entry: @Parsed(
+            xs,
+            target,
+            d,
+            origin,
+            next,
+            delimiter,
+            false,
+            selected.start,
+            selected.end,
+        ) = Parsed::Entry(i, a, b, f, j, k, l, r) @ (prior, field, parsed, _, choice, _, _);
+        if eat(&input, &mut pos, close) {
+            let _parsed: @Parsed(
+                xs,
+                target,
+                d,
+                origin,
+                pos,
+                0,
+                false,
+                selected.start,
+                selected.end,
+            ) = Parsed::Close(delimiter, next) @ (entry, ok, _, _, _, _);
+            return Some(selected);
+        }
+        let current = model!(pos);
+        let eq: @(current === next) = _;
+        if !eat(&input, &mut pos, b',') {
+            return None;
+        }
+        let past = model!(pos);
+        let before: @Byte(xs, current, 44) = _;
+        let comma: @Byte(xs, next, 44) = std::logical::subst(eq, |n: Nat| Byte(xs, n, 44), before);
+        space(&input, &mut pos);
+        bounds = _;
+        trace = Parsed::Comma(next, past) @ (entry, ok, comma, _, _, _, _);
+    }
+}
+
+fn closer(c: u8) -> (close: u8)
+    needs(@(c === 123 || c === 91))
+    gives(
+        @(close === 93 || close === 125),
+        @((c === 123 && close === 125) || (c === 91 && close === 93)),
+    )
+{
+    if c == 123 {
+        125
+    } else {
+        93
+    }
+}
+
+fn select(depth: usize, found: bool, old: Span, start: usize, end: usize, len: usize) -> (s: Span)
+    needs(@(old.start <= old.end && old.end <= len), @(start <= end && end <= len))
+    gives(
+        @(s.start <= s.end && s.end <= len),
+        @Selection(depth, found, old.start, old.end, start, end, s.start, s.end),
+    )
+{
+    if depth == 0 && found {
+        let _new: @Selection(
+            depth,
+            found,
+            old.start,
+            old.end,
+            start,
+            end,
+            start,
+            end,
+        ) = Selection::Replace @ _;
+        return Span { start: start, end: end };
+    }
+    let _keep: @Selection(
+        depth,
+        found,
+        old.start,
+        old.end,
+        start,
+        end,
+        old.start,
+        old.end,
+    ) = Selection::Keep @ _;
+    old
+}
+
+// A second, independent description of "last". Start at the matching
+// field. Every subsequent entry must have a different decoded name.
+// The client does not have to follow updates to a candidate span.
+pub prop Last(
+    xs: List<Snap<u8>>,
+    key: List<Snap<u8>>,
+    end: Nat,
+    close: Nat,
+    ready: bool,
+    lo: Nat,
+    hi: Nat,
+) {
+    Hit(i: Nat, l: Nat, r: Nat) => {
+        Name(xs, key, close, i, lo, true) && Parsed(xs, key, 1, lo, hi, 0, false, l, r)
+            && Spaces(xs, hi, end)
+            && !ready
+    }
+    Later(i: Nat, j: Nat, k: Nat, l: Nat, r: Nat) => {
+        Last(xs, key, i, close, true, lo, hi) && Name(xs, key, close, i, j, false)
+            && Parsed(xs, key, 1, j, k, 0, false, l, r)
+            && Spaces(xs, k, end)
+            && !ready
+    }
+    Comma(i: Nat, j: Nat) => {
+        Last(xs, key, i, close, false, lo, hi) && Byte(xs, i, 44) && j === i + 1
+            && Spaces(xs, j, end)
+            && ready
+    }
+    Close(c: Nat, i: Nat) => {
+        Last(xs, key, i, c, false, lo, hi) && Byte(xs, i, c) && end === i + 1 && close === 0
+            && !ready
+    }
+}
+
+logic fn move_span(
+    xs: List<Snap<u8>>,
+    key: List<Snap<u8>>,
+    end: Nat,
+    close: Nat,
+    ready: bool,
+    a: Nat,
+    b: Nat,
+    lo: Nat,
+    hi: Nat,
+    first: @(a === lo),
+    second: @(b === hi),
+    h: @Last(xs, key, end, close, ready, a, b),
+) -> @Last(xs, key, end, close, ready, lo, hi) {
+    let step = std::logical::subst(first, |i: Nat| Last(xs, key, end, close, ready, i, b), h);
+    std::logical::subst(second, |j: Nat| Last(xs, key, end, close, ready, lo, j), step)
+}
+
+#[decreases(end)]
+pub logic fn last_match(
+    xs: List<Snap<u8>>,
+    key: List<Snap<u8>>,
+    start: Nat,
+    end: Nat,
+    close: Nat,
+    ready: bool,
+    lo: Nat,
+    hi: Nat,
+    nonempty: @(lo < hi),
+    parsed: @Parsed(xs, key, 0, start, end, close, ready, lo, hi),
+) -> @Last(xs, key, end, close, ready, lo, hi) {
+    match parsed {
+        Parsed::Text(_m) @ _text => unreachable(_),
+        Parsed::Numeric @ _number => unreachable(_),
+        Parsed::Keyword @ _word => unreachable(_),
+        Parsed::Empty(_c, _i) @ _empty => unreachable(_),
+        Parsed::Open @ _open => unreachable(_),
+        Parsed::Entry(i, a, b, found, j, k, l, r) @ (
+            prior,
+            name,
+            child,
+            pad,
+            choice,
+            waiting,
+            _lt,
+        ) => {
+            match choice {
+                Selection::Replace @ _put => {
+                    let yes =
+                        std::logical::subst(
+                            prove!(found === true),
+                            |x: bool| Name(xs, key, close, i, j, x),
+                            name,
+                        );
+                    let hit: @Last(xs, key, end, close, ready, j, k) = Last::Hit(i, l, r) @ (
+                        yes,
+                        child,
+                        pad,
+                        waiting,
+                    );
+                    move_span(xs, key, end, close, ready, j, k, lo, hi, _, _, hit)
+                },
+                Selection::Keep @ _keep => {
+                    let before = last_match(xs, key, start, i, close, true, a, b, _, prior);
+                    let same = move_span(xs, key, i, close, true, a, b, lo, hi, _, _, before);
+                    let no =
+                        std::logical::subst(
+                            prove!(found === false),
+                            |x: bool| Name(xs, key, close, i, j, x),
+                            name,
+                        );
+                    Last::Later(i, j, k, l, r) @ (same, no, child, pad, waiting)
+                },
+            }
+        },
+        Parsed::Comma(i, j) @ (prev, _kind, comma, step, pad, next, _lt) => {
+            let before = last_match(xs, key, start, i, close, false, lo, hi, nonempty, prev);
+            Last::Comma(i, j) @ (before, comma, step, pad, next)
+        },
+        Parsed::Close(c, i) @ (prev, _kind, delim, step, done, waiting) => {
+            let before = last_match(xs, key, start, i, c, false, lo, hi, nonempty, prev);
+            Last::Close(c, i) @ (before, delim, step, done, waiting)
+        },
+    }
+}

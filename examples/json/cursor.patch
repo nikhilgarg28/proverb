@@ -1,0 +1,22 @@
+--- a/examples/json/src/lib.prvb
++++ b/examples/json/src/lib.prvb
+@@ -409,3 +409,19 @@
+ impl mod api;
+
+ pub use self::api::project;
++
++#[test]
++fn cursor_after_short_circuit() needs(Abort) {
++    let input = [97u8, 98, 99];
++    let mut pos = 0usize;
++    let first = eat(&input[..], &mut pos, 97) && eat(&input[..], &mut pos, 98);
++    let last = eat(&input[..], &mut pos, 99);
++    assert(first && last && pos == 3);
++    pos = 0;
++    let skipped = eat(&input[..], &mut pos, 98) && eat(&input[..], &mut pos, 99);
++    let next = eat(&input[..], &mut pos, 97);
++    assert(!skipped && next && pos == 1);
++    let other = eat(&input[..], &mut pos, 99) || eat(&input[..], &mut pos, 98);
++    let end = eat(&input[..], &mut pos, 99);
++    assert(other && end && pos == 3);
++}

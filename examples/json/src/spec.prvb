@@ -1,0 +1,75 @@
+use super::{Projection, Compact, Document, Span};
+pub use super::locate;
+use super::tokens::Spaces;
+use super::document::Last;
+use std::logical::{List, length, snapshots, drop_list, take_list};
+
+pub type Bytes = List<Snap<u8>>;
+
+// Validate the whole document before writing the last field with this name.
+pub fn project(input: &[u8], key: &[u8], out: &mut [u8]) -> (size: Option<usize>)
+    gives(
+        @(final!(out).len() === out.len()),
+        @(
+            match size {
+                Some(n) => n <= out.len() && n <= input.len()
+                    && Projection(
+                        snapshots(snap!(input)),
+                        snapshots(snap!(key)),
+                        snapshots(snap!(final!(out))),
+                        n,
+                    ),
+                None => true,
+            }
+        ),
+    );
+
+// A matching name followed only by unequal names at the top level.
+// The bytes must be the compacted value of that very field.
+pub prop LastValue(xs: Bytes, key: Bytes, out: Bytes, n: Nat) {
+    Found(lo: Nat, hi: Nat, end: Nat) => {
+        Last(xs, key, end, 0, false, lo, hi) && Spaces(xs, end, length(xs))
+            && Compact(drop_list(lo, take_list(hi, xs)), out, n)
+    }
+}
+
+pub logic fn selected(
+    xs: Bytes,
+    query: Bytes,
+    result: Bytes,
+    n: Nat,
+    success: @Projection(xs, query, result, n),
+) -> @LastValue(xs, query, result, n);
+
+// A previously located field always fits in a buffer as wide as its span.
+pub fn emit(input: &[u8], key: &[u8], s: Span, out: &mut [u8]) -> (n: usize)
+    needs(
+        @(s.start < s.end),
+        @(s.end <= input.len()),
+        @(s.end <= s.start + out.len()),
+        @Document(snapshots(snap!(input)), snapshots(snap!(key)), s.start, s.end),
+    )
+    gives(
+        @(n <= out.len()),
+        @Compact(
+            drop_list(s.start, take_list(s.end, snapshots(snap!(input)))),
+            snapshots(snap!(final!(out))),
+            n,
+        ),
+    );
+
+// Scenario template. Proverb checks the completed copy in impl.prvb.
+#[cfg(false)]
+fn locate_then_emit(input: &[u8], key: &[u8], out: &mut [u8]) needs(@(input.len() <= out.len())) {
+    let Some(s) =
+        locate(&input, &key) else {
+            return;
+        };
+    if s.start < s.end {
+        let n = emit(&input, &key, s, &mut out);
+        prove!(LastValue(snapshots(snap!(input)), snapshots(snap!(key)), snapshots(snap!(out)), n))
+            by {
+                todo
+            };
+    }
+}

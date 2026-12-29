@@ -1,0 +1,17 @@
+--- a/tests/index.prvb
++++ b/tests/index.prvb
+@@ -70,7 +70,3 @@
+     assert(scan(&tree, 3, 10, &mut part[..]) == 6);
+-    let mut j = 0usize;
+-    while j < 6 {
+-        assert(part[j] == 3 + j as u32);
+-        j += 1;
+-    }
++    assert(part == [3u32, 4, 5, 6, 7, 8]);
+     assert(remove(&mut tree, 0));
+@@ -81,3 +77,4 @@
+     assert(scan(&tree, 5, 9, &mut part[..]) == 4);
+-    assert(part[0] == 5 && part[3] == 8);
++    // The final two cells still hold the first scan’s tail.
++    assert(part == [5u32, 6, 7, 8, 7, 8]);
+ }

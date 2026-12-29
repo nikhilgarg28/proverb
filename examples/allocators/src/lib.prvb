@@ -1,0 +1,5 @@
+#[path = "spec.prvb"]
+pub spec mod api;
+
+#[path = "impl.prvb"]
+impl mod api;

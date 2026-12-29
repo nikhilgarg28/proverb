@@ -1,0 +1,6 @@
+{
+  "workload": "decode and sum a 4096-byte page with two overlapping matches",
+  "input": 42,
+  "expected": [49477, 48532, 47587, 46642],
+  "calls": 32768
+}

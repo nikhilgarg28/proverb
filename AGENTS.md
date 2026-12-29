@@ -45,7 +45,7 @@ result. The two are still written differently: with `f(a) needs(b)`, a call is
 | [lean/](lean/LOG.md) | The Lean model of the core: checker, interpreter, proofs | The reference for the core's rules |
 | `compiler/` | The compiler, and `xtask` | Implements the specification |
 | [std/](std/README.md) | The standard library, in Proverb | Implements the specification; generated files come from templates |
-| [examples/](examples/README.md) | Larger programs from the design studies | Illustration; none has been run |
+| [examples/](examples/README.md) | Start here for working package, proof and client test conventions | Checked examples alongside illustrative single-file design studies |
 | [spikes/](spikes/README.md) | Throwaway experiments | None |
 
 Before editing files in a directory, read its README.
