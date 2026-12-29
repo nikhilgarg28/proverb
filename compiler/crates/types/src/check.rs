@@ -11070,23 +11070,31 @@ impl<'c, 'r> Fcx<'c, 'r> {
             let Some(due) = p.proof_type else {
                 continue;
             };
-            let Some(stated) = self.stated_proposition(arg) else {
+            let Some((stated, needed)) = self.proof_claim(arg) else {
                 all_read &= unparen(arg).kind() == K::Hole;
                 continue;
             };
             let due = self.cx.reader.node(f.file, due);
-            if let (Some(due), Some(stated)) = (
-                proposition_of(&self.cx.reader, f.file, due),
-                proposition_of(&self.cx.reader, self.file, stated),
-            ) {
+            if let Some(due) = proposition_of(&self.cx.reader, f.file, due) {
+                // A block's final proof may name a local introduced in
+                // the block. Only terms already in scope at the caller
+                // may escape. A named proof from outside the argument
+                // still has its own quantified binders to exclude.
+                let scope = if arg.span().start <= stated.span().start
+                    && stated.span().end <= arg.span().end
+                {
+                    arg
+                } else {
+                    stated
+                };
                 let mut here = vec![None; open.len()];
                 self.match_proposition(f, args, due, stated, &open, &mut here);
                 // A fact the function needs speaks of its arguments as they
                 // came in, and the body may have moved them since. Only the
                 // types are read here; elaboration finds the values.
-                if self.is_needed_fact(arg) {
+                if needed {
                     for (i, at) in here.into_iter().enumerate() {
-                        if let Some(at) = at.filter(|&at| !self.binds_inside(at, stated)) {
+                        if let Some(at) = at.filter(|&at| !self.binds_inside(at, scope)) {
                             self.unify_logical_type(f, i, at, targs);
                         }
                     }
@@ -11096,7 +11104,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 // a term that mentions a variable bound inside the
                 // proposition is not in scope at the call
                 for (i, (slot, at)) in found.iter_mut().zip(here).enumerate() {
-                    let Some(at) = at.filter(|&at| !self.binds_inside(at, stated)) else {
+                    let Some(at) = at.filter(|&at| !self.binds_inside(at, scope)) else {
                         continue;
                     };
                     match slot {
@@ -11372,6 +11380,23 @@ impl<'c, 'r> Fcx<'c, 'r> {
             todo.extend(n.children().filter(|c| !c.is_token()));
         }
         false
+    }
+
+    /// The written claim and whether it refers to the input state.
+    /// Follow only syntax that states the proposition. The evidence in
+    /// a `by` clause and a hole for the expected goal supply no terms.
+    fn proof_claim(&self, arg: Node<'r>) -> Option<(Node<'r>, bool)> {
+        let mut source = unparen(arg);
+        while source.kind() == K::Block {
+            source = unparen(block_tail(source)?);
+        }
+        if source.kind() == K::ProveExpr {
+            let claim = first_expr(source)?;
+            return (unparen(claim).kind() != K::Hole).then_some((claim, false));
+        }
+        let proof = self.stated_proposition(source)?;
+        let claim = proposition_of(&self.cx.reader, self.file, proof)?;
+        Some((claim, self.is_needed_fact(source)))
     }
 
     /// The proof type written for what `arg` names: a parameter or a local of
