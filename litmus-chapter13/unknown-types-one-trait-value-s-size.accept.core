@@ -77,12 +77,12 @@ fn make<T>() -> (result: val Sized<; Layout.size 9223372036854775807 T::layout>)
 fn take<T>(t: Sized<; Layout.size 9223372036854775807 T::layout>) -> (result: val bool);
 
 fn main<F: Next>() -> (result: val bool) {
-    var t: Sized<; @d7f299ef>;
+    var t: Sized<; @a85a8410>;
     t := make<Any<|%any0.0: Into<u8>| Ptr<%any0.0>>>();
     var r: bool;
     r := take<Any<|%any0.0: Into<u8>| Ptr<%any0.0>>>(move t);
     return (copy r)
 }
 
-@8afd38ab := unrepresented(the layout of (any (false (4:Into (int 8 false false))) (ptr (param 7:%any0.0))))
-@d7f299ef := Layout.size 9223372036854775807 @8afd38ab
+@8d68ea20 := unrepresented(the layout of (any (false false (4:Into (int 8 false false))) (ptr (param 7:%any0.0))))
+@a85a8410 := Layout.size 9223372036854775807 @8d68ea20

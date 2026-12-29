@@ -1,0 +1,6730 @@
+use foundation::bytes::{Block, fresh_bytes};
+use foundation::logical::{Nat, congr, funext, refute, subst, sym, trans};
+use foundation::marker::{Copy, Logical};
+use foundation::option::Option;
+use foundation::perm::Charter;
+use foundation::typed::{Loc, Rec, atomic_rec, cell_at, same, same_eq};
+use std::sync::blocks::no_recs;
+use std::proof::Goal;
+
+// The claims to the block of an `Arc`: two counts and a value.
+
+// What is stored in the block, and where the first of its counts and its value
+// lie. `held` is what the value is, also for those who only know of a block
+// whose value may be gone.
+#[derive(Logical, Copy)]
+pub struct Info {
+    pub size: Nat,
+    pub align: Nat,
+    pub strong: Loc,
+    pub value: Loc,
+    pub held: Option<Rec>,
+    pub recs: Loc -> Option<Rec>,
+}
+
+// A place in a part that only one may fill: a claim that nobody shares, with
+// its phase, or what lies at a count, with how many claims there are.
+#[derive(Logical, Copy)]
+pub enum Lying {
+    None,
+    Count(Nat, Info),
+    Twice,
+}
+
+// Claims that many hold, all to the same block contents: `Some(n, i)` is `n + 1`.
+#[derive(Logical, Copy)]
+pub enum Many {
+    None,
+    Some(Nat, Info),
+    Clash,
+}
+
+// `only` is the claim to everything (phase 0), to the value alone (1), or to
+// everything again (2). `late` is how many weak claims are out that do not say
+// yet to what: a step on the count gives such a one, and whoever knows the
+// block makes it a named one.
+#[derive(Logical, Copy)]
+pub struct Part {
+    pub only: Lying,
+    pub owners: Many,
+    pub weaks: Many,
+    pub late: Nat,
+    pub strong: Lying,
+    pub weak: Lying,
+}
+
+pub logic fn lie(a: Lying, b: Lying) -> Lying {
+    match a {
+        Lying::None => b,
+        _ => match b {
+            Lying::None => a,
+            _ => Lying::Twice,
+        },
+    }
+}
+
+pub logic fn lie_comm(a: Lying, b: Lying) -> @(lie(a, b) === lie(b, a)) {
+    match a {
+        Lying::None => match b {
+            Lying::None => _,
+            Lying::Count(_n, _i) => _,
+            Lying::Twice => _,
+        },
+        Lying::Count(_m, _j) => match b {
+            Lying::None => _,
+            Lying::Count(_n, _i) => _,
+            Lying::Twice => _,
+        },
+        Lying::Twice => match b {
+            Lying::None => _,
+            Lying::Count(_n, _i) => _,
+            Lying::Twice => _,
+        },
+    }
+}
+
+pub logic fn lie_assoc(a: Lying, b: Lying, c: Lying) -> @(lie(lie(a, b), c) === lie(a, lie(b, c))) {
+    match a {
+        Lying::None => _,
+        Lying::Count(_m, _j) => match b {
+            Lying::None => _,
+            Lying::Count(_n, _i) => match c {
+                Lying::None => _,
+                Lying::Count(_l, _h) => _,
+                Lying::Twice => _,
+            },
+            Lying::Twice => match c {
+                Lying::None => _,
+                Lying::Count(_l, _h) => _,
+                Lying::Twice => _,
+            },
+        },
+        Lying::Twice => match b {
+            Lying::None => _,
+            Lying::Count(_n, _i) => match c {
+                Lying::None => _,
+                Lying::Count(_l, _h) => _,
+                Lying::Twice => _,
+            },
+            Lying::Twice => match c {
+                Lying::None => _,
+                Lying::Count(_l, _h) => _,
+                Lying::Twice => _,
+            },
+        },
+    }
+}
+
+pub logic fn lie_none(a: Lying) -> @(lie(a, Lying::None) === a) {
+    match a {
+        Lying::None => _,
+        Lying::Count(_n, _i) => _,
+        Lying::Twice => _,
+    }
+}
+
+pub logic fn add(a: Many, b: Many) -> Many {
+    match a {
+        Many::None => b,
+        Many::Some(n, i) => match b {
+            Many::None => a,
+            Many::Some(m, j) => if classical!(i === j) {
+                Many::Some(n + m + 1, i)
+            } else {
+                Many::Clash
+            },
+            Many::Clash => Many::Clash,
+        },
+        Many::Clash => Many::Clash,
+    }
+}
+
+pub logic fn some_same(n: Nat, m: Nat, i: Info, e: @(n === m)) -> @(
+    Many::Some(n, i) === Many::Some(m, i)
+) {
+    _
+}
+
+pub logic fn add_same(n: Nat, m: Nat, i: Info) -> @(
+    add(Many::Some(n, i), Many::Some(m, i)) === Many::Some(n + m + 1, i)
+) {
+    if h: classical!(i === i) {
+        prove!(_) by |g: Goal| g.simplify(names!(add)).check()
+    } else {
+        let e: @(i === i) = _;
+        unreachable(_)
+    }
+}
+
+pub logic fn add_other(n: Nat, m: Nat, i: Info, j: Info, d: @(i !== j)) -> @(
+    add(Many::Some(n, i), Many::Some(m, j)) === Many::Clash
+) {
+    if h: classical!(i === j) {
+        unreachable(_)
+    } else {
+        prove!(_) by |g: Goal| g.simplify(names!(add)).check()
+    }
+}
+
+pub logic fn add_comm(a: Many, b: Many) -> @(add(a, b) === add(b, a)) {
+    match a {
+        Many::None => match b {
+            Many::None => _,
+            Many::Some(_n, _i) => _,
+            Many::Clash => _,
+        },
+        Many::Some(n, i) => match b {
+            Many::None => _,
+            Many::Some(m, j) => if h: classical!(i === j) {
+                let l = add_same(n, m, i);
+                let r = add_same(m, n, i);
+                let c: @(n + m + 1 === m + n + 1) = _;
+                let e: @(
+                    add(Many::Some(n, i), Many::Some(m, i))
+                        === add(Many::Some(m, i), Many::Some(n, i))
+                ) =
+                    trans(l, trans(some_same(n + m + 1, m + n + 1, i, c), sym(r)));
+                subst(
+                    h,
+                    |q: Info| add(Many::Some(n, i), Many::Some(m, q))
+                        === add(Many::Some(m, q), Many::Some(n, i)),
+                    e,
+                )
+            } else {
+                let l = add_other(n, m, i, j, h);
+                let d: @(j !== i) = _;
+                let r = add_other(m, n, j, i, d);
+                trans(l, sym(r))
+            },
+            Many::Clash => _,
+        },
+        Many::Clash => match b {
+            Many::None => _,
+            Many::Some(_n, _i) => _,
+            Many::Clash => _,
+        },
+    }
+}
+
+pub logic fn add_clash(a: Many) -> @(add(a, Many::Clash) === Many::Clash) {
+    match a {
+        Many::None => _,
+        Many::Some(_n, _i) => _,
+        Many::Clash => _,
+    }
+}
+
+pub logic fn add_three(n: Nat, m: Nat, l: Nat, i: Info, j: Info, k: Info) -> @(
+    add(add(Many::Some(n, i), Many::Some(m, j)), Many::Some(l, k))
+        === add(Many::Some(n, i), add(Many::Some(m, j), Many::Some(l, k)))
+) {
+    if h: classical!(i === j) {
+        if g: classical!(j === k) {
+            let a = add_same(n, m, i);
+            let b = add_same(n + m + 1, l, i);
+            let c = add_same(m, l, i);
+            let d = add_same(n, m + l + 1, i);
+            let same: @((n + m + 1) + l + 1 === n + (m + l + 1) + 1) = _;
+            let left: @(
+                add(add(Many::Some(n, i), Many::Some(m, i)), Many::Some(l, i))
+                    === Many::Some((n + m + 1) + l + 1, i)
+            ) =
+                subst(
+                    sym(a),
+                    |q: Many| add(q, Many::Some(l, i)) === Many::Some((n + m + 1) + l + 1, i),
+                    b,
+                );
+            let right: @(
+                add(Many::Some(n, i), add(Many::Some(m, i), Many::Some(l, i)))
+                    === Many::Some(n + (m + l + 1) + 1, i)
+            ) =
+                subst(
+                    sym(c),
+                    |q: Many| add(Many::Some(n, i), q) === Many::Some(n + (m + l + 1) + 1, i),
+                    d,
+                );
+            let mid: @(Many::Some((n + m + 1) + l + 1, i) === Many::Some(n + (m + l + 1) + 1, i)) =
+                some_same((n + m + 1) + l + 1, n + (m + l + 1) + 1, i, same);
+            let all = trans(left, trans(mid, sym(right)));
+            let ik = trans(h, g);
+            let one =
+                subst(
+                    h,
+                    |q: Info| add(add(Many::Some(n, i), Many::Some(m, q)), Many::Some(l, i))
+                        === add(Many::Some(n, i), add(Many::Some(m, q), Many::Some(l, i))),
+                    all,
+                );
+            subst(
+                ik,
+                |q: Info| add(add(Many::Some(n, i), Many::Some(m, j)), Many::Some(l, q))
+                    === add(Many::Some(n, i), add(Many::Some(m, j), Many::Some(l, q))),
+                one,
+            )
+        } else {
+            let a = add_same(n, m, i);
+            let ik: @(i !== k) = subst(sym(h), |q: Info| q !== k, g);
+            let b = add_other(n + m + 1, l, i, k, ik);
+            let c = add_other(m, l, j, k, g);
+            let left0: @(
+                add(add(Many::Some(n, i), Many::Some(m, i)), Many::Some(l, k)) === Many::Clash
+            ) =
+                subst(sym(a), |q: Many| add(q, Many::Some(l, k)) === Many::Clash, b);
+            let left: @(
+                add(add(Many::Some(n, i), Many::Some(m, j)), Many::Some(l, k)) === Many::Clash
+            ) =
+                subst(
+                    h,
+                    |q: Info| add(add(Many::Some(n, i), Many::Some(m, q)), Many::Some(l, k))
+                        === Many::Clash,
+                    left0,
+                );
+            let right: @(
+                add(Many::Some(n, i), add(Many::Some(m, j), Many::Some(l, k))) === Many::Clash
+            ) =
+                subst(
+                    sym(c),
+                    |q: Many| add(Many::Some(n, i), q) === Many::Clash,
+                    add_clash(Many::Some(n, i)),
+                );
+            trans(left, sym(right))
+        }
+    } else {
+        let a = add_other(n, m, i, j, h);
+        let left: @(
+            add(add(Many::Some(n, i), Many::Some(m, j)), Many::Some(l, k)) === Many::Clash
+        ) =
+            subst(sym(a), |q: Many| add(q, Many::Some(l, k)) === Many::Clash, _);
+        if g: classical!(j === k) {
+            let c = add_same(m, l, j);
+            let d = add_other(n, m + l + 1, i, j, h);
+            let right0: @(
+                add(Many::Some(n, i), add(Many::Some(m, j), Many::Some(l, j))) === Many::Clash
+            ) =
+                subst(sym(c), |q: Many| add(Many::Some(n, i), q) === Many::Clash, d);
+            let right: @(
+                add(Many::Some(n, i), add(Many::Some(m, j), Many::Some(l, k))) === Many::Clash
+            ) =
+                subst(
+                    g,
+                    |q: Info| add(Many::Some(n, i), add(Many::Some(m, j), Many::Some(l, q)))
+                        === Many::Clash,
+                    right0,
+                );
+            trans(left, sym(right))
+        } else {
+            let c = add_other(m, l, j, k, g);
+            let right: @(
+                add(Many::Some(n, i), add(Many::Some(m, j), Many::Some(l, k))) === Many::Clash
+            ) =
+                subst(
+                    sym(c),
+                    |q: Many| add(Many::Some(n, i), q) === Many::Clash,
+                    add_clash(Many::Some(n, i)),
+                );
+            trans(left, sym(right))
+        }
+    }
+}
+
+pub logic fn add_assoc(a: Many, b: Many, c: Many) -> @(add(add(a, b), c) === add(a, add(b, c))) {
+    match a {
+        Many::None => _,
+        Many::Some(n, i) => match b {
+            Many::None => _,
+            Many::Some(m, j) => match c {
+                Many::None => sums_alone(n, m, i, j),
+                Many::Some(l, k) => add_three(n, m, l, i, j, k),
+                Many::Clash => add_clash(add(Many::Some(n, i), Many::Some(m, j))),
+            },
+            Many::Clash => _,
+        },
+        Many::Clash => _,
+    }
+}
+
+pub logic fn add_none(a: Many) -> @(add(a, Many::None) === a) {
+    match a {
+        Many::None => _,
+        Many::Some(_n, _i) => _,
+        Many::Clash => _,
+    }
+}
+
+pub logic fn sums_alone(n: Nat, m: Nat, i: Info, j: Info) -> @(
+    add(add(Many::Some(n, i), Many::Some(m, j)), Many::None)
+        === add(Many::Some(n, i), add(Many::Some(m, j), Many::None))
+) {
+    let l = add_none(add(Many::Some(n, i), Many::Some(m, j)));
+    l
+}
+
+pub logic fn part(o: Lying, c: Many, d: Many, t: Nat, s: Lying, w: Lying) -> Part {
+    Part { only: o, owners: c, weaks: d, late: t, strong: s, weak: w }
+}
+
+pub logic fn part_same(
+    o: Lying,
+    p: Lying,
+    c: Many,
+    d: Many,
+    e: Many,
+    f: Many,
+    x: Nat,
+    y: Nat,
+    s: Lying,
+    t: Lying,
+    u: Lying,
+    v: Lying,
+    a: @(o === p),
+    b: @(c === d),
+    g: @(e === f),
+    l: @(x === y),
+    h: @(s === t),
+    k: @(u === v),
+) -> @(part(o, c, e, x, s, u) === part(p, d, f, y, t, v)) {
+    _
+}
+
+pub logic fn parted(x: Part) -> @(part(x.only, x.owners, x.weaks, x.late, x.strong, x.weak) === x) {
+    match x {
+        Part { only: _o, owners: _c, weaks: _d, late: _t, strong: _s, weak: _w } => _,
+    }
+}
+
+pub logic fn mix(x: Part, y: Part) -> Part {
+    part(
+        lie(x.only, y.only),
+        add(x.owners, y.owners),
+        add(x.weaks, y.weaks),
+        x.late + y.late,
+        lie(x.strong, y.strong),
+        lie(x.weak, y.weak),
+    )
+}
+
+pub logic fn blank() -> Part {
+    part(Lying::None, Many::None, Many::None, 0, Lying::None, Lying::None)
+}
+
+// What stays for the weak claims when the value is gone.
+pub logic fn shell(i: Info) -> Info {
+    Info {
+        size: i.size,
+        align: i.align,
+        strong: i.strong,
+        value: i.value,
+        held: i.held,
+        recs: |l: Loc| if same(i.value, l) {
+            Option::None
+        } else {
+            (i.recs)(l)
+        },
+    }
+}
+
+// Is the block as `i` says?
+pub logic fn stands(b: Block, r: Loc -> Option<Rec>, i: Info) -> Prop {
+    b.live === true && b.size === i.size && b.align === i.align && r === i.recs
+}
+
+// Does `y` lie where `r` is stored, with `n` claims to `i`?
+pub logic fn lies(y: Lying, r: Option<Rec>, i: Info, n: Nat) -> Prop {
+    match y {
+        Lying::None => r !== Option::Some(atomic_rec<usize>()),
+        Lying::Count(k, j) => r === Option::Some(atomic_rec<usize>()) && k === n
+            && (n >= 1 ==> j === i)
+            && j.strong === i.strong,
+        Lying::Twice => true === false,
+    }
+}
+
+// The second count comes right after the first.
+pub logic fn second(l: Loc) -> Loc {
+    l.elem<usize>(1)
+}
+
+// Does `y` lie at the second count, with `n` claims, `t` of them late?
+pub logic fn lies_second(y: Lying, r: Option<Rec>, i: Info, t: Nat, n: Nat) -> Prop {
+    match y {
+        Lying::None => r !== Option::Some(atomic_rec<usize>()) && t === 0,
+        Lying::Count(k, j) => r === Option::Some(atomic_rec<usize>()) && k === n
+            && j.strong === i.strong,
+        Lying::Twice => true === false,
+    }
+}
+
+// How many claims these are, if they are all to `i`.
+pub logic fn count(m: Many, i: Info, n: Nat) -> Prop {
+    match m {
+        Many::None => n === 0,
+        Many::Some(k, j) => n === k + 1 && j === i,
+        Many::Clash => true === false,
+    }
+}
+
+// Is this the claim of phase `p`, or none for `Option::None`?
+pub logic fn phase(o: Lying, i: Info, p: Option<Nat>) -> Prop {
+    match o {
+        Lying::None => p === Option::None,
+        Lying::Count(k, j) => p === Option::Some(k) && j === i,
+        Lying::Twice => true === false,
+    }
+}
+
+// Which claims may be out together: `n` owners, `m` weak ones, `t` late ones, and `p`. The
+// owners, or the last of them, hold one weak claim together.
+pub logic fn fits(p: Option<Nat>, n: Nat, m: Nat, t: Nat, clean: Prop, full: Prop) -> Prop {
+    match p {
+        Option::Some(k) => n === 0 && k <= 2 && (k !== 1 ==> m === 0) && (k === 2 ==> t === 0),
+        Option::None => n + m + t >= 1 && (n === 0 ==> clean) && (n >= 1 ==> full),
+    }
+}
+
+pub logic fn together(p: Option<Nat>, n: Nat) -> Nat {
+    match p {
+        Option::Some(k) => if decide!(k === 2) {
+            0
+        } else {
+            1
+        },
+        Option::None => if decide!(n === 0) {
+            0
+        } else {
+            1
+        },
+    }
+}
+
+pub logic fn state(
+    b: Block,
+    r: Loc -> Option<Rec>,
+    x: Part,
+    i: Info,
+    p: Option<Nat>,
+    n: Nat,
+    m: Nat,
+) -> Prop {
+    says(b, r, x.only, x.owners, x.weaks, x.late, x.strong, x.weak, i, p, n, m)
+}
+
+pub logic fn says(
+    b: Block,
+    r: Loc -> Option<Rec>,
+    o: Lying,
+    c: Many,
+    d: Many,
+    t: Nat,
+    s: Lying,
+    w: Lying,
+    i: Info,
+    p: Option<Nat>,
+    n: Nat,
+    m: Nat,
+) -> Prop {
+    stands(b, r, i) && phase(o, i, p) && count(c, i, n) && count(d, shell(i), m)
+        && fits(p, n, m, t, i === shell(i), (i.recs)(i.value) === i.held)
+        && lies(s, (i.recs)(i.strong), i, n)
+        && lies_second(w, (i.recs)(second(i.strong)), i, t, t + m + together(p, n))
+}
+
+pub logic fn no_state(b: Block, r: Loc -> Option<Rec>, x: Part) -> Prop {
+    forall |i: Info|
+        forall |p: Option<Nat>| forall |n: Nat| forall |m: Nat| !state(b, r, x, i, p, n, m)
+}
+
+pub logic fn keeps(b: Option<Block>, r: Loc -> Option<Rec>, x: Part) -> Prop {
+    match b {
+        Option::None => x === blank() && r === no_recs(),
+        Option::Some(b) => !no_state(b, r, x),
+    }
+}
+
+pub logic fn ok(x: Part) -> Prop {
+    !(
+        forall |b: Option<Block>|
+            forall |r: Loc -> Option<Rec>| forall |f: Part| !keeps(b, r, mix(x, f))
+    )
+}
+
+pub logic fn mix_comm(x: Part, y: Part) -> @(mix(x, y) === mix(y, x)) {
+    part_same(
+        lie(x.only, y.only),
+        lie(y.only, x.only),
+        add(x.owners, y.owners),
+        add(y.owners, x.owners),
+        add(x.weaks, y.weaks),
+        add(y.weaks, x.weaks),
+        x.late + y.late,
+        y.late + x.late,
+        lie(x.strong, y.strong),
+        lie(y.strong, x.strong),
+        lie(x.weak, y.weak),
+        lie(y.weak, x.weak),
+        lie_comm(x.only, y.only),
+        add_comm(x.owners, y.owners),
+        add_comm(x.weaks, y.weaks),
+        _,
+        lie_comm(x.strong, y.strong),
+        lie_comm(x.weak, y.weak),
+    )
+}
+
+pub logic fn mix_assoc(x: Part, y: Part, z: Part) -> @(mix(mix(x, y), z) === mix(x, mix(y, z))) {
+    part_same(
+        lie(lie(x.only, y.only), z.only),
+        lie(x.only, lie(y.only, z.only)),
+        add(add(x.owners, y.owners), z.owners),
+        add(x.owners, add(y.owners, z.owners)),
+        add(add(x.weaks, y.weaks), z.weaks),
+        add(x.weaks, add(y.weaks, z.weaks)),
+        (x.late + y.late) + z.late,
+        x.late + (y.late + z.late),
+        lie(lie(x.strong, y.strong), z.strong),
+        lie(x.strong, lie(y.strong, z.strong)),
+        lie(lie(x.weak, y.weak), z.weak),
+        lie(x.weak, lie(y.weak, z.weak)),
+        lie_assoc(x.only, y.only, z.only),
+        add_assoc(x.owners, y.owners, z.owners),
+        add_assoc(x.weaks, y.weaks, z.weaks),
+        _,
+        lie_assoc(x.strong, y.strong, z.strong),
+        lie_assoc(x.weak, y.weak, z.weak),
+    )
+}
+
+pub logic fn mix_blank(x: Part) -> @(mix(x, blank()) === x) {
+    let m =
+        part_same(
+            lie(x.only, Lying::None),
+            x.only,
+            add(x.owners, Many::None),
+            x.owners,
+            add(x.weaks, Many::None),
+            x.weaks,
+            x.late + 0,
+            x.late,
+            lie(x.strong, Lying::None),
+            x.strong,
+            lie(x.weak, Lying::None),
+            x.weak,
+            lie_none(x.only),
+            add_none(x.owners),
+            add_none(x.weaks),
+            _,
+            lie_none(x.strong),
+            lie_none(x.weak),
+        );
+    trans(m, parted(x))
+}
+
+pub logic fn keeps_ok(
+    b: Option<Block>,
+    r: Loc -> Option<Rec>,
+    x: Part,
+    f: Part,
+    h: @(keeps(b, r, mix(x, f))),
+) -> @(ok(x)) {
+    let out: @(
+        !(
+            forall |b: Option<Block>|
+                forall |r: Loc -> Option<Rec>| forall |f: Part| !keeps(b, r, mix(x, f))
+        )
+    ) =
+        |
+            no: @(
+                forall |b: Option<Block>|
+                    forall |r: Loc -> Option<Rec>| forall |f: Part| !keeps(b, r, mix(x, f))
+            ),
+        | no(b)(r)(f)(h);
+    out
+}
+
+pub logic fn ok_part(x: Part, y: Part, v: @(ok(mix(x, y)))) -> @(ok(x)) {
+    let given: @(
+        !(
+            forall |b: Option<Block>|
+                forall |r: Loc -> Option<Rec>| forall |f: Part| !keeps(b, r, mix(mix(x, y), f))
+        )
+    ) = v;
+    let out: @(
+        !(
+            forall |b: Option<Block>|
+                forall |r: Loc -> Option<Rec>| forall |f: Part| !keeps(b, r, mix(x, f))
+        )
+    ) =
+        |
+            no: @(
+                forall |b: Option<Block>|
+                    forall |r: Loc -> Option<Rec>| forall |f: Part| !keeps(b, r, mix(x, f))
+            ),
+        | {
+            let each: @(
+                forall |b: Option<Block>|
+                    forall |r: Loc -> Option<Rec>| forall |f: Part| !keeps(b, r, mix(mix(x, y), f))
+            ) =
+                |b: Option<Block>| |r: Loc -> Option<Rec>| |f: Part| {
+                    let e = sym(mix_assoc(x, y, f));
+                    let n: @(!keeps(b, r, mix(x, mix(y, f)))) = no(b)(r)(mix(y, f));
+                    subst(e, |q: Part| !keeps(b, r, q), n)
+                };
+            given(each)
+        };
+    out
+}
+
+pub logic fn ok_blank() -> @(ok(blank())) {
+    let k: @(keeps(Option::None, no_recs(), blank())) = _;
+    keeps_ok(
+        Option::None,
+        no_recs(),
+        blank(),
+        blank(),
+        subst(sym(mix_blank(blank())), |q: Part| keeps(Option::None, no_recs(), q), k),
+    )
+}
+
+// ---- What each place of a part says once the rest is joined to it. ----
+
+pub logic fn lone_phase(
+    k: Nat,
+    j: Info,
+    f: Lying,
+    i: Info,
+    p: Option<Nat>,
+    h: @(phase(lie(Lying::Count(k, j), f), i, p)),
+) -> @(f === Lying::None && p === Option::Some(k) && j === i) {
+    match f {
+        Lying::None => {
+            let w: @(p === Option::Some(k) && j === i) = h;
+            _
+        },
+        Lying::Count(_n, _i) => {
+            let no: @(true === false) = h;
+            unreachable(_)
+        },
+        Lying::Twice => {
+            let no: @(true === false) = h;
+            unreachable(_)
+        },
+    }
+}
+
+pub logic fn lone_lies(
+    k: Nat,
+    j: Info,
+    f: Lying,
+    r: Option<Rec>,
+    i: Info,
+    n: Nat,
+    h: @(lies(lie(Lying::Count(k, j), f), r, i, n)),
+) -> @(
+    f === Lying::None && r === Option::Some(atomic_rec<usize>()) && k === n && (n >= 1 ==> j === i)
+        && j.strong === i.strong
+) {
+    match f {
+        Lying::None => {
+            let w: @(
+                r === Option::Some(atomic_rec<usize>()) && k === n && (n >= 1 ==> j === i)
+                    && j.strong === i.strong
+            ) = h;
+            _
+        },
+        Lying::Count(_n, _i) => {
+            let no: @(true === false) = h;
+            unreachable(_)
+        },
+        Lying::Twice => {
+            let no: @(true === false) = h;
+            unreachable(_)
+        },
+    }
+}
+
+pub logic fn amount(f: Many) -> Nat {
+    match f {
+        Many::None => 0,
+        Many::Some(k, _i) => k + 1,
+        Many::Clash => 0,
+    }
+}
+
+pub logic fn counted(
+    a: Nat,
+    j: Info,
+    f: Many,
+    i: Info,
+    n: Nat,
+    h: @(count(add(Many::Some(a, j), f), i, n)),
+) -> @(j === i && n === a + 1 + amount(f) && count(f, i, amount(f))) {
+    match f {
+        Many::None => {
+            let w: @(n === a + 1 && j === i) = h;
+            _
+        },
+        Many::Some(k, q) => if g: classical!(j === q) {
+            let e = add_same(a, k, j);
+            let h1: @(count(add(Many::Some(a, j), Many::Some(k, j)), i, n)) =
+                subst(sym(g), |z: Info| count(add(Many::Some(a, j), Many::Some(k, z)), i, n), h);
+            let h2: @(count(Many::Some(a + k + 1, j), i, n)) =
+                subst(e, |z: Many| count(z, i, n), h1);
+            let h3: @(n === a + k + 1 + 1 && j === i) = h2;
+            let ji: @(j === i) = _;
+            let qi: @(q === i) = trans(sym(g), ji);
+            let w: @(k + 1 === k + 1 && q === i) = _;
+            let u: @(count(Many::Some(k, q), i, amount(Many::Some(k, q)))) = w;
+            let t: @(n === a + 1 + (k + 1)) = _;
+            let v: @(n === a + 1 + amount(Many::Some(k, q))) = t;
+            _
+        } else {
+            let h2: @(count(Many::Clash, i, n)) =
+                subst(add_other(a, k, j, q, g), |z: Many| count(z, i, n), h);
+            let no: @(true === false) = h2;
+            unreachable(_)
+        },
+        Many::Clash => {
+            let no: @(true === false) = h;
+            unreachable(_)
+        },
+    }
+}
+
+pub logic fn count_more(a: Nat, f: Many, i: Info, n: Nat, h: @(count(f, i, n))) -> @(
+    count(add(Many::Some(a, i), f), i, a + 1 + n)
+) {
+    match f {
+        Many::None => {
+            let w: @(n === 0) = h;
+            let v: @(a + 1 + n === a + 1 && i === i) = _;
+            v
+        },
+        Many::Some(k, q) => {
+            let w0: @(n === k + 1 && q === i) = h;
+            let qi: @(q === i) = _;
+            let nk: @(n === k + 1) = _;
+            let e = add_same(a, k, i);
+            let w: @(count(Many::Some(a + k + 1, i), i, a + 1 + n)) = _;
+            let w1 = subst(sym(e), |z: Many| count(z, i, a + 1 + n), w);
+            subst(
+                sym(qi),
+                |z: Info| count(add(Many::Some(a, i), Many::Some(k, z)), i, a + 1 + n),
+                w1,
+            )
+        },
+        Many::Clash => {
+            let no: @(true === false) = h;
+            unreachable(_)
+        },
+    }
+}
+
+pub logic fn count_none(f: Many, i: Info, h: @(count(f, i, 0))) -> @(f === Many::None) {
+    match f {
+        Many::None => _,
+        Many::Some(k, q) => {
+            let w: @(0 === k + 1 && q === i) = h;
+            let no: @(0 === k + 1) = _;
+            unreachable(_)
+        },
+        Many::Clash => {
+            let no: @(true === false) = h;
+            unreachable(_)
+        },
+    }
+}
+
+pub logic fn lies_none(
+    f: Lying,
+    r: Option<Rec>,
+    i: Info,
+    n: Nat,
+    h: @(lies(f, r, i, n)),
+    e: @(r === Option::None),
+) -> @(f === Lying::None) {
+    match f {
+        Lying::None => _,
+        Lying::Count(k, j) => {
+            let w: @(
+                r === Option::Some(atomic_rec<usize>()) && k === n && (n >= 1 ==> j === i)
+                    && j.strong === i.strong
+            ) = h;
+            let a: @(r === Option::Some(atomic_rec<usize>())) = _;
+            let no = trans(sym(e), a);
+            unreachable(_)
+        },
+        Lying::Twice => {
+            let no: @(true === false) = h;
+            unreachable(_)
+        },
+    }
+}
+
+pub logic fn lies_second_none(
+    f: Lying,
+    r: Option<Rec>,
+    i: Info,
+    t: Nat,
+    n: Nat,
+    h: @(lies_second(f, r, i, t, n)),
+    e: @(r === Option::None),
+) -> @(f === Lying::None && t === 0) {
+    match f {
+        Lying::None => {
+            let w: @(r !== Option::Some(atomic_rec<usize>()) && t === 0) = h;
+            _
+        },
+        Lying::Count(k, j) => {
+            let w: @(
+                r === Option::Some(atomic_rec<usize>()) && k === n && j.strong === i.strong
+            ) = h;
+            let a: @(r === Option::Some(atomic_rec<usize>())) = _;
+            let no = trans(sym(e), a);
+            unreachable(_)
+        },
+        Lying::Twice => {
+            let no: @(true === false) = h;
+            unreachable(_)
+        },
+    }
+}
+
+pub logic fn all_blank(
+    f: Part,
+    a: @(f.only === Lying::None),
+    b: @(f.owners === Many::None),
+    c: @(f.weaks === Many::None),
+    t: @(f.late === 0),
+    d: @(f.strong === Lying::None),
+    e: @(f.weak === Lying::None),
+) -> @(f === blank()) {
+    let s =
+        part_same(
+            f.only,
+            Lying::None,
+            f.owners,
+            Many::None,
+            f.weaks,
+            Many::None,
+            f.late,
+            0,
+            f.strong,
+            Lying::None,
+            f.weak,
+            Lying::None,
+            a,
+            b,
+            c,
+            t,
+            d,
+            e,
+        );
+    trans(sym(parted(f)), s)
+}
+
+// A fresh block.
+pub logic fn nowhere() -> Loc {
+    cell_at(0, 0, 0)
+}
+
+pub logic fn vacant(n: Nat, al: Nat, s: Loc, v: Loc) -> Info {
+    Info { size: n, align: al, strong: s, value: v, held: Option::None, recs: no_recs() }
+}
+
+pub logic fn sole(p: Nat, i: Info) -> Part {
+    part(Lying::Count(p, i), Many::None, Many::None, 0, Lying::None, Lying::None)
+}
+
+pub logic fn newborn(n: Nat, al: Nat) -> Part {
+    sole(0, vacant(n, al, nowhere(), nowhere()))
+}
+
+// Beside the claim to a whole block there is nothing else.
+pub logic fn alone_state(
+    b: Block,
+    r: Loc -> Option<Rec>,
+    j: Info,
+    f: Part,
+    i: Info,
+    p: Option<Nat>,
+    n: Nat,
+    m: Nat,
+    h: @(state(b, r, mix(sole(0, j), f), i, p, n, m)),
+) -> @(
+    f.only === Lying::None && f.owners === Many::None && f.weaks === Many::None
+        && p === Option::Some(0)
+        && n === 0
+        && m === 0
+        && j === i
+) {
+    let all: @(
+        unfold!(
+            says(
+                b,
+                r,
+                lie(Lying::Count(0, j), f.only),
+                f.owners,
+                f.weaks,
+                0 + f.late,
+                f.strong,
+                f.weak,
+                i,
+                p,
+                n,
+                m,
+            )
+        )
+    ) = h;
+    let a: @(phase(lie(Lying::Count(0, j), f.only), i, p)) = _;
+    let a1 = lone_phase(0, j, f.only, i, p, a);
+    let c: @(fits(p, n, m, 0 + f.late, i === shell(i), (i.recs)(i.value) === i.held)) = _;
+    let pe: @(p === Option::Some(0)) = _;
+    let c1: @(
+        fits(Option::Some(0), n, m, 0 + f.late, i === shell(i), (i.recs)(i.value) === i.held)
+    ) =
+        subst(
+            pe,
+            |q: Option<Nat>| fits(
+                q,
+                n,
+                m,
+                0 + f.late,
+                i === shell(i),
+                (i.recs)(i.value) === i.held,
+            ),
+            c,
+        );
+    let c2: @(n === 0 && 0 <= 2 && (0 !== 1 ==> m === 0) && (0 === 2 ==> 0 + f.late === 0)) = c1;
+    let n0: @(n === 0) = _;
+    let m0: @(m === 0) = _;
+    let d: @(count(f.owners, i, n)) = _;
+    let e: @(count(f.weaks, shell(i), m)) = _;
+    let d1 = count_none(f.owners, i, subst(n0, |q: Nat| count(f.owners, i, q), d));
+    let e1 = count_none(f.weaks, shell(i), subst(m0, |q: Nat| count(f.weaks, shell(i), q), e));
+    _
+}
+
+impl Charter for Part {
+    logic fn empty() -> Part {
+        blank()
+    }
+
+    logic fn join(x: Part, y: Part) -> Part {
+        mix(x, y)
+    }
+
+    logic fn valid(x: Part) -> Prop {
+        ok(x)
+    }
+
+    logic fn comm(x: Part, y: Part) -> @(Self::join(x, y) === Self::join(y, x)) {
+        mix_comm(x, y)
+    }
+
+    logic fn assoc(x: Part, y: Part, z: Part) -> @(
+        Self::join(Self::join(x, y), z) === Self::join(x, Self::join(y, z))
+    ) {
+        mix_assoc(x, y, z)
+    }
+
+    logic fn unit(x: Part) -> @(Self::join(x, Self::empty()) === x) {
+        mix_blank(x)
+    }
+
+    logic fn valid_part(x: Part, y: Part, v: @(Self::valid(Self::join(x, y)))) -> @(
+        Self::valid(x)
+    ) {
+        ok_part(x, y, v)
+    }
+
+    logic fn valid_empty() -> @(Self::valid(Self::empty())) {
+        ok_blank()
+    }
+}
+
+pub logic fn lie_some(a: Lying, b: Lying) -> @(
+    lie(a, b) === Lying::None <==> (a === Lying::None && b === Lying::None)
+) {
+    match a {
+        Lying::None => prove!(_) by |g: Goal| g.simplify(names!(lie)).check(),
+        Lying::Count(_n, _i) => match b {
+            Lying::None => prove!(_) by |g: Goal| g.simplify(names!(lie)).check(),
+            Lying::Count(_m, _j) => prove!(_) by |g: Goal| g.simplify(names!(lie)).check(),
+            Lying::Twice => prove!(_) by |g: Goal| g.simplify(names!(lie)).check(),
+        },
+        Lying::Twice => match b {
+            Lying::None => prove!(_) by |g: Goal| g.simplify(names!(lie)).check(),
+            Lying::Count(_m, _j) => prove!(_) by |g: Goal| g.simplify(names!(lie)).check(),
+            Lying::Twice => prove!(_) by |g: Goal| g.simplify(names!(lie)).check(),
+        },
+    }
+}
+
+pub logic fn add_some(a: Many, b: Many) -> @(
+    add(a, b) === Many::None <==> (a === Many::None && b === Many::None)
+) {
+    match a {
+        Many::None => prove!(_) by |g: Goal| g.simplify(names!(add)).check(),
+        Many::Some(n, i) => match b {
+            Many::None => prove!(_) by |g: Goal| g.simplify(names!(add)).check(),
+            Many::Some(m, j) => {
+                let d: @(add(Many::Some(n, i), Many::Some(m, j)) !== Many::None) = if h: classical!(
+                    i === j
+                ) {
+                    let e =
+                        subst(
+                            h,
+                            |q: Info| add(Many::Some(n, i), Many::Some(m, q))
+                                === Many::Some(n + m + 1, i),
+                            add_same(n, m, i),
+                        );
+                    not_none(add(Many::Some(n, i), Many::Some(m, j)), n + m + 1, i, e)
+                } else {
+                    let e = add_other(n, m, i, j, h);
+                    not_none_clash(add(Many::Some(n, i), Many::Some(m, j)), e)
+                };
+                _
+            },
+            Many::Clash => prove!(_) by |g: Goal| g.simplify(names!(add)).check(),
+        },
+        Many::Clash => prove!(_) by |g: Goal| g.simplify(names!(add)).check(),
+    }
+}
+
+pub logic fn not_none(a: Many, n: Nat, i: Info, e: @(a === Many::Some(n, i))) -> @(
+    a !== Many::None
+) {
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+pub logic fn not_none_clash(a: Many, e: @(a === Many::Clash)) -> @(a !== Many::None) {
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+// Has it any claim to the block, beside what lies at the counts?
+pub logic fn claims(x: Part) -> Prop {
+    !(x.only === Lying::None && x.owners === Many::None && x.weaks === Many::None && x.late === 0)
+}
+
+pub logic fn claims_join(x: Part, y: Part) -> @(claims(mix(x, y)) <==> (claims(x) || claims(y))) {
+    let a = lie_some(x.only, y.only);
+    let b = add_some(x.owners, y.owners);
+    let c = add_some(x.weaks, y.weaks);
+    let w: @(
+        !(
+            lie(x.only, y.only) === Lying::None && add(x.owners, y.owners) === Many::None
+                && add(x.weaks, y.weaks) === Many::None
+                && x.late + y.late === 0
+        )
+            <==> (
+                !(
+                    x.only === Lying::None && x.owners === Many::None && x.weaks === Many::None
+                        && x.late === 0
+                )
+                    || !(
+                        y.only === Lying::None && y.owners === Many::None && y.weaks === Many::None
+                            && y.late === 0
+                    )
+            )
+    ) = if p: classical!(
+        x.only === Lying::None && x.owners === Many::None && x.weaks === Many::None && x.late === 0
+    ) {
+        if q: classical!(
+            y.only === Lying::None && y.owners === Many::None && y.weaks === Many::None
+                && y.late === 0
+        ) {
+            _
+        } else {
+            _
+        }
+    } else {
+        _
+    };
+    w
+}
+
+pub logic fn no_state_of(
+    b: Block,
+    r: Loc -> Option<Rec>,
+    x: Part,
+    h: @(
+        forall |i: Info|
+            forall |p: Option<Nat>| forall |n: Nat| forall |m: Nat| !state(b, r, x, i, p, n, m)
+    ),
+) -> @(no_state(b, r, x)) {
+    h
+}
+
+pub logic fn state_claims(
+    b: Block,
+    r: Loc -> Option<Rec>,
+    x: Part,
+    i: Info,
+    p: Option<Nat>,
+    n: Nat,
+    m: Nat,
+    h: @(state(b, r, x, i, p, n, m)),
+    a: @(x.only === Lying::None),
+    c: @(x.owners === Many::None),
+    d: @(x.weaks === Many::None),
+    t: @(x.late === 0),
+) -> @(false) {
+    let all: @(
+        unfold!(says(b, r, x.only, x.owners, x.weaks, x.late, x.strong, x.weak, i, p, n, m))
+    ) = h;
+    let u: @(phase(x.only, i, p)) = _;
+    let v: @(count(x.owners, i, n)) = _;
+    let w: @(count(x.weaks, shell(i), m)) = _;
+    let u1: @(p === Option::None) = subst(a, |q: Lying| phase(q, i, p), u);
+    let v1: @(n === 0) = subst(c, |q: Many| count(q, i, n), v);
+    let w1: @(m === 0) = subst(d, |q: Many| count(q, shell(i), m), w);
+    let f: @(fits(p, n, m, x.late, i === shell(i), (i.recs)(i.value) === i.held)) = _;
+    let f1: @(
+        n + m + x.late >= 1 && (n === 0 ==> i === shell(i))
+            && (n >= 1 ==> (i.recs)(i.value) === i.held)
+    ) =
+        subst(
+            u1,
+            |q: Option<Nat>| fits(q, n, m, x.late, i === shell(i), (i.recs)(i.value) === i.held),
+            f,
+        );
+    unreachable(_)
+}
+
+pub logic fn not_state(
+    b: Block,
+    r: Loc -> Option<Rec>,
+    x: Part,
+    a: @(x.only === Lying::None),
+    c: @(x.owners === Many::None),
+    d: @(x.weaks === Many::None),
+    t: @(x.late === 0),
+    i: Info,
+    p: Option<Nat>,
+    n: Nat,
+    m: Nat,
+) -> @(!state(b, r, x, i, p, n, m)) {
+    if s: classical!(state(b, r, x, i, p, n, m)) {
+        unreachable(refute(state_claims(b, r, x, i, p, n, m, s, a, c, d, t)))
+    } else {
+        s
+    }
+}
+
+pub logic fn unclaimed(
+    b: Block,
+    r: Loc -> Option<Rec>,
+    x: Part,
+    a: @(x.only === Lying::None),
+    c: @(x.owners === Many::None),
+    d: @(x.weaks === Many::None),
+    t: @(x.late === 0),
+) -> @(no_state(b, r, x)) {
+    let all: @(
+        forall |i: Info|
+            forall |p: Option<Nat>| forall |n: Nat| forall |m: Nat| !state(b, r, x, i, p, n, m)
+    ) =
+        |i: Info| |p: Option<Nat>| |n: Nat| |m: Nat| not_state(b, r, x, a, c, d, t, i, p, n, m);
+    no_state_of(b, r, x, all)
+}
+
+pub logic fn some_claims(b: Block, r: Loc -> Option<Rec>, x: Part, h: @(!no_state(b, r, x))) -> @(
+    claims(x)
+) {
+    if g: classical!(
+        x.only === Lying::None && x.owners === Many::None && x.weaks === Many::None && x.late === 0
+    ) {
+        unreachable(h(unclaimed(b, r, x, _, _, _, _)))
+    } else {
+        g
+    }
+}
+
+pub logic fn stored_claims(
+    b: Option<Block>,
+    r: Loc -> Option<Rec>,
+    x: Part,
+    l: Loc,
+    c: Rec,
+    h: @(keeps(b, r, x)),
+    at: @(r(l) === Option::Some(c)),
+) -> @(claims(x)) {
+    match b {
+        Option::None => {
+            let w: @(x === blank() && r === no_recs()) = h;
+            let e: @(r === no_recs()) = _;
+            let none: @(r(l) === Option::None) =
+                subst(sym(e), |q: Loc -> Option<Rec>| q(l) === Option::None, _);
+            let no = trans(sym(none), at);
+            unreachable(_)
+        },
+        Option::Some(b) => some_claims(b, r, x, h),
+    }
+}
+
+pub logic fn stands_new(
+    n: Nat,
+    al: Nat,
+    r: Loc -> Option<Rec>,
+    e: @(r === no_recs()),
+    i: Info,
+    d: @(i === vacant(n, al, nowhere(), nowhere())),
+) -> @(
+    state(
+        Block { size: n, align: al, live: true, bytes: fresh_bytes() },
+        r,
+        sole(0, i),
+        i,
+        Option::Some(0),
+        0,
+        0,
+    )
+) {
+    let s: @(
+        stands(
+            Block { size: n, align: al, live: true, bytes: fresh_bytes() },
+            r,
+            vacant(n, al, nowhere(), nowhere()),
+        )
+    ) = {
+        let a: @(true === true && n === n && al === al && r === no_recs()) = _;
+        a
+    };
+    let s1: @(stands(Block { size: n, align: al, live: true, bytes: fresh_bytes() }, r, i)) =
+        subst(
+            sym(d),
+            |q: Info| stands(Block { size: n, align: al, live: true, bytes: fresh_bytes() }, r, q),
+            s,
+        );
+    let c: @(fits(Option::Some(0), 0, 0, 0, i === shell(i), (i.recs)(i.value) === i.held)) = {
+        let q: @(0 === 0 && 0 <= 2 && (0 !== 1 ==> 0 === 0) && (0 === 2 ==> 0 === 0)) = _;
+        q
+    };
+    let g: @((i.recs)(i.strong) === Option::None) =
+        subst(sym(d), |q: Info| (q.recs)(q.strong) === Option::None, _);
+    let k: @((i.recs)(second(i.strong)) === Option::None) =
+        subst(sym(d), |q: Info| (q.recs)(second(q.strong)) === Option::None, _);
+    let g1 = no_count((i.recs)(i.strong), i, 0, g);
+    let k1 = no_second((i.recs)(second(i.strong)), i, 0 + 0 + together(Option::Some(0), 0), k);
+    let a: @(phase(Lying::Count(0, i), i, Option::Some(0))) = {
+        let q: @(Option::Some(0) === Option::Some(0) && i === i) = _;
+        q
+    };
+    let u: @(count(Many::None, i, 0)) = {
+        let q: @(0 === 0) = _;
+        q
+    };
+    let v: @(count(Many::None, shell(i), 0)) = {
+        let q: @(0 === 0) = _;
+        q
+    };
+    let all: @(
+        unfold!(
+            says(
+                Block { size: n, align: al, live: true, bytes: fresh_bytes() },
+                r,
+                Lying::Count(0, i),
+                Many::None,
+                Many::None,
+                0,
+                Lying::None,
+                Lying::None,
+                i,
+                Option::Some(0),
+                0,
+                0,
+            )
+        )
+    ) = _;
+    all
+}
+
+pub logic fn no_count(r: Option<Rec>, i: Info, n: Nat, e: @(r === Option::None)) -> @(
+    lies(Lying::None, r, i, n)
+) {
+    let q: @(r !== Option::Some(atomic_rec<usize>())) = prove!(_)
+        by |g: Goal| g.substitute().check();
+    q
+}
+
+pub logic fn no_second(r: Option<Rec>, i: Info, n: Nat, e: @(r === Option::None)) -> @(
+    lies_second(Lying::None, r, i, 0, n)
+) {
+    let a: @(r !== Option::Some(atomic_rec<usize>())) = prove!(_)
+        by |g: Goal| g.substitute().check();
+    let q: @(r !== Option::Some(atomic_rec<usize>()) && 0 === 0) = _;
+    q
+}
+
+pub logic fn keeps_state(
+    b: Block,
+    r: Loc -> Option<Rec>,
+    x: Part,
+    i: Info,
+    p: Option<Nat>,
+    n: Nat,
+    m: Nat,
+    s: @(state(b, r, x, i, p, n, m)),
+) -> @(keeps(Option::Some(b), r, x)) {
+    let out: @(!no_state(b, r, x)) =
+        |no: @(no_state(b, r, x))| {
+            let all: @(
+                forall |i: Info|
+                    forall |p: Option<Nat>|
+                        forall |n: Nat| forall |m: Nat| !state(b, r, x, i, p, n, m)
+            ) = no;
+            all(i)(p)(n)(m)(s)
+        };
+    out
+}
+
+pub logic fn blank_first(x: Part) -> @(mix(blank(), x) === x) {
+    trans(mix_comm(blank(), x), mix_blank(x))
+}
+
+// Beside the claim that a fresh block was born with, there is nothing.
+pub logic fn newborn_alone(
+    b: Block,
+    r: Loc -> Option<Rec>,
+    f: Part,
+    n: Nat,
+    al: Nat,
+    h: @(keeps(Option::Some(b), r, mix(newborn(n, al), f))),
+) -> @(f === blank() && r === no_recs()) {
+    if c: classical!(f === blank() && r === no_recs()) {
+        c
+    } else {
+        let w: @(!no_state(b, r, mix(newborn(n, al), f))) = h;
+        let no =
+            no_state_of(
+                b,
+                r,
+                mix(newborn(n, al), f),
+                |i: Info| |p: Option<Nat>| |k: Nat| |m: Nat| |
+                    s: @(state(b, r, mix(newborn(n, al), f), i, p, k, m)),
+                | {
+                    let e = newborn_state(b, r, f, n, al, i, p, k, m, s);
+                    unreachable(_)
+                },
+            );
+        unreachable(w(no))
+    }
+}
+
+pub logic fn newborn_state(
+    b: Block,
+    r: Loc -> Option<Rec>,
+    f: Part,
+    n: Nat,
+    al: Nat,
+    i: Info,
+    p: Option<Nat>,
+    k: Nat,
+    m: Nat,
+    s: @(state(b, r, mix(newborn(n, al), f), i, p, k, m)),
+) -> @(f === blank() && r === no_recs()) {
+    let a = alone_state(b, r, vacant(n, al, nowhere(), nowhere()), f, i, p, k, m, s);
+    let all: @(
+        unfold!(
+            says(
+                b,
+                r,
+                lie(Lying::Count(0, vacant(n, al, nowhere(), nowhere())), f.only),
+                f.owners,
+                f.weaks,
+                0 + f.late,
+                f.strong,
+                f.weak,
+                i,
+                p,
+                k,
+                m,
+            )
+        )
+    ) = s;
+    let is: @(vacant(n, al, nowhere(), nowhere()) === i) = _;
+    let st: @(b.live === true && b.size === i.size && b.align === i.align && r === i.recs) = _;
+    let e: @(no_recs() === i.recs) = subst(is, |q: Info| no_recs() === q.recs, _);
+    let g: @((i.recs)(i.strong) === Option::None) =
+        subst(is, |q: Info| (q.recs)(q.strong) === Option::None, _);
+    let v: @((i.recs)(second(i.strong)) === Option::None) =
+        subst(is, |q: Info| (q.recs)(second(q.strong)) === Option::None, _);
+    let g1 = lies_none(f.strong, (i.recs)(i.strong), i, k, _, g);
+    let v1 =
+        lies_second_none(
+            f.weak,
+            (i.recs)(second(i.strong)),
+            i,
+            0 + f.late,
+            0 + f.late + m + together(p, k),
+            _,
+            v,
+        );
+    let blank_is = all_blank(f, _, _, _, _, g1, _);
+    let ri: @(r === i.recs) = _;
+    let rn = trans(ri, sym(e));
+    _
+}
+
+pub logic fn newborn_there(
+    r: Loc -> Option<Rec>,
+    f: Part,
+    n: Nat,
+    al: Nat,
+    h: @(keeps(Option::None, r, mix(newborn(n, al), f))),
+) -> @(false) {
+    let w: @(mix(newborn(n, al), f) === blank() && r === no_recs()) = h;
+    let e: @(mix(newborn(n, al), f) === blank()) = _;
+    let o: @(lie(Lying::Count(0, vacant(n, al, nowhere(), nowhere())), f.only) === Lying::None) =
+        subst(sym(e), |q: Part| q.only === Lying::None, _);
+    let s = lie_some(Lying::Count(0, vacant(n, al, nowhere(), nowhere())), f.only);
+    let no: @(Lying::Count(0, vacant(n, al, nowhere(), nowhere())) === Lying::None) = _;
+    unreachable(_)
+}
+
+impl Part {
+    pub logic fn keeps(b: Option<Block>, r: Loc -> Option<Rec>, x: Self) -> Prop {
+        keeps(b, r, x)
+    }
+
+    pub logic fn born(n: Nat, al: Nat) -> Self {
+        newborn(n, al)
+    }
+
+    pub logic fn keeps_empty() -> @(
+        Self::keeps(Option::None, no_recs(), <Self as Charter>::empty())
+    ) {
+        let w: @(blank() === blank() && no_recs() === no_recs()) = _;
+        w
+    }
+
+    pub logic fn keeps_valid(
+        b: Option<Block>,
+        r: Loc -> Option<Rec>,
+        x: Self,
+        h: @(Self::keeps(b, r, x)),
+    ) -> @(<Self as Charter>::valid(x)) {
+        keeps_ok(b, r, x, blank(), subst(sym(mix_blank(x)), |q: Part| keeps(b, r, q), h))
+    }
+
+    pub logic fn born_ok(
+        r: Loc -> Option<Rec>,
+        x: Self,
+        n: Nat,
+        al: Nat,
+        h: @(Self::keeps(Option::None, r, x)),
+    ) -> @(
+        Self::keeps(
+            Option::Some(Block { size: n, align: al, live: true, bytes: fresh_bytes() }),
+            r,
+            <Self as Charter>::join(x, Self::born(n, al)),
+        )
+    ) {
+        let w: @(x === blank() && r === no_recs()) = h;
+        let xb: @(x === blank()) = _;
+        let s = stands_new(n, al, r, _, vacant(n, al, nowhere(), nowhere()), _);
+        let k =
+            keeps_state(
+                Block { size: n, align: al, live: true, bytes: fresh_bytes() },
+                r,
+                newborn(n, al),
+                vacant(n, al, nowhere(), nowhere()),
+                Option::Some(0),
+                0,
+                0,
+                s,
+            );
+        let k1 =
+            subst(
+                sym(blank_first(newborn(n, al))),
+                |q: Part| keeps(
+                    Option::Some(Block { size: n, align: al, live: true, bytes: fresh_bytes() }),
+                    r,
+                    q,
+                ),
+                k,
+            );
+        subst(
+            sym(xb),
+            |q: Part| keeps(
+                Option::Some(Block { size: n, align: al, live: true, bytes: fresh_bytes() }),
+                r,
+                mix(q, newborn(n, al)),
+            ),
+            k1,
+        )
+    }
+
+    pub logic fn retire_ok(
+        b: Option<Block>,
+        r: Loc -> Option<Rec>,
+        x: Self,
+        n: Nat,
+        al: Nat,
+        h: @(Self::keeps(b, r, <Self as Charter>::join(x, Self::born(n, al)))),
+    ) -> @(Self::keeps(Option::None, no_recs(), x)) {
+        let h1: @(keeps(b, r, mix(newborn(n, al), x))) =
+            subst(mix_comm(x, newborn(n, al)), |q: Part| keeps(b, r, q), h);
+        let e: @(x === blank()) = only_blank(b, r, x, n, al, h1);
+        let w: @(x === blank() && no_recs() === no_recs()) = _;
+        w
+    }
+
+    pub logic fn born_live(
+        r: Loc -> Option<Rec>,
+        x: Self,
+        n: Nat,
+        al: Nat,
+        h: @(Self::keeps(Option::None, r, <Self as Charter>::join(x, Self::born(n, al)))),
+    ) -> @(false) {
+        newborn_there(
+            r,
+            x,
+            n,
+            al,
+            subst(mix_comm(x, newborn(n, al)), |q: Part| keeps(Option::None, r, q), h),
+        )
+    }
+
+    pub logic fn owns(x: Self, _l: Loc) -> Prop {
+        claims(x)
+    }
+
+    pub logic fn owns_empty(_l: Loc) -> @(!Self::owns(<Self as Charter>::empty(), _l)) {
+        let n: @(
+            !(
+                !(
+                    Lying::None === Lying::None && Many::None === Many::None
+                        && Many::None === Many::None
+                        && 0 === 0
+                )
+            )
+        ) = _;
+        n
+    }
+
+    pub logic fn owns_join(
+        x: Self,
+        y: Self,
+        l: Loc,
+        _v: @(<Self as Charter>::valid(<Self as Charter>::join(x, y))),
+    ) -> @(
+        Self::owns(<Self as Charter>::join(x, y), l) <==> (Self::owns(x, l) || Self::owns(y, l))
+    ) {
+        claims_join(x, y)
+    }
+
+    pub logic fn owns_stored(
+        b: Option<Block>,
+        r: Loc -> Option<Rec>,
+        x: Self,
+        l: Loc,
+        c: Rec,
+        h: @(Self::keeps(b, r, x)),
+        at: @(r(l) === Option::Some(c)),
+        _linear: @(c.copyable === false),
+    ) -> @(Self::owns(x, l)) {
+        stored_claims(b, r, x, l, c, h, at)
+    }
+}
+
+pub logic fn only_blank(
+    b: Option<Block>,
+    r: Loc -> Option<Rec>,
+    x: Part,
+    n: Nat,
+    al: Nat,
+    h: @(keeps(b, r, mix(newborn(n, al), x))),
+) -> @(x === blank()) {
+    match b {
+        Option::None => unreachable(refute(newborn_there(r, x, n, al, h))),
+        Option::Some(b) => {
+            let e = newborn_alone(b, r, x, n, al, h);
+            _
+        },
+    }
+}
+
+// What lies at the first count: how many handles there are.
+pub logic fn at_first(n: Nat, i: Info) -> Part {
+    part(Lying::None, Many::None, Many::None, 0, Lying::Count(n, i), Lying::None)
+}
+
+// What lies at the second count: how many claims keep the block.
+pub logic fn at_second(n: Nat, i: Info) -> Part {
+    part(Lying::None, Many::None, Many::None, 0, Lying::None, Lying::Count(n, i))
+}
+
+pub logic fn first_of(i: Info) -> Loc {
+    i.strong
+}
+
+// ---- What a change of the claims to one block needs. ----
+
+pub logic fn lone_second(
+    k: Nat,
+    j: Info,
+    f: Lying,
+    r: Option<Rec>,
+    i: Info,
+    t: Nat,
+    n: Nat,
+    h: @(lies_second(lie(Lying::Count(k, j), f), r, i, t, n)),
+) -> @(
+    f === Lying::None && r === Option::Some(atomic_rec<usize>()) && k === n && j.strong === i.strong
+) {
+    match f {
+        Lying::None => {
+            let w: @(
+                r === Option::Some(atomic_rec<usize>()) && k === n && j.strong === i.strong
+            ) = h;
+            _
+        },
+        Lying::Count(_n, _i) => {
+            let no: @(true === false) = h;
+            unreachable(_)
+        },
+        Lying::Twice => {
+            let no: @(true === false) = h;
+            unreachable(_)
+        },
+    }
+}
+
+pub logic fn put_lies(
+    k: Nat,
+    j: Info,
+    f: Lying,
+    r: Option<Rec>,
+    i: Info,
+    n: Nat,
+    e: @(f === Lying::None),
+    a: @(r === Option::Some(atomic_rec<usize>())),
+    kn: @(k === n),
+    ji: @(n >= 1 ==> j === i),
+    js: @(j.strong === i.strong),
+) -> @(lies(lie(Lying::Count(k, j), f), r, i, n)) {
+    let w: @(
+        r === Option::Some(atomic_rec<usize>()) && k === n && (n >= 1 ==> j === i)
+            && j.strong === i.strong
+    ) = _;
+    let v: @(lies(lie(Lying::Count(k, j), Lying::None), r, i, n)) = w;
+    subst(sym(e), |q: Lying| lies(lie(Lying::Count(k, j), q), r, i, n), v)
+}
+
+pub logic fn put_second(
+    k: Nat,
+    j: Info,
+    f: Lying,
+    r: Option<Rec>,
+    i: Info,
+    t: Nat,
+    n: Nat,
+    e: @(f === Lying::None),
+    a: @(r === Option::Some(atomic_rec<usize>())),
+    kn: @(k === n),
+    ji: @(j.strong === i.strong),
+) -> @(lies_second(lie(Lying::Count(k, j), f), r, i, t, n)) {
+    let w: @(r === Option::Some(atomic_rec<usize>()) && k === n && j.strong === i.strong) = _;
+    let v: @(lies_second(lie(Lying::Count(k, j), Lying::None), r, i, t, n)) = w;
+    subst(sym(e), |q: Lying| lies_second(lie(Lying::Count(k, j), q), r, i, t, n), v)
+}
+
+pub logic fn same_second(
+    f: Lying,
+    r: Option<Rec>,
+    i: Info,
+    t: Nat,
+    n: Nat,
+    u: Nat,
+    k: Nat,
+    h: @(lies_second(f, r, i, t, n)),
+    tu: @(t === u),
+    nk: @(n === k),
+) -> @(lies_second(f, r, i, u, k)) {
+    subst(
+        nk,
+        |q: Nat| lies_second(f, r, i, u, q),
+        subst(tu, |q: Nat| lies_second(f, r, i, q, n), h),
+    )
+}
+
+pub logic fn put_phase(
+    k: Nat,
+    j: Info,
+    f: Lying,
+    i: Info,
+    e: @(f === Lying::None),
+    ji: @(j === i),
+) -> @(phase(lie(Lying::Count(k, j), f), i, Option::Some(k))) {
+    let w: @(Option::Some(k) === Option::Some(k) && j === i) = _;
+    let v: @(phase(lie(Lying::Count(k, j), Lying::None), i, Option::Some(k))) = w;
+    subst(sym(e), |q: Lying| phase(lie(Lying::Count(k, j), q), i, Option::Some(k)), v)
+}
+
+pub logic fn no_phase(
+    f: Lying,
+    i: Info,
+    p: Option<Nat>,
+    h: @(phase(f, i, p)),
+    e: @(p === Option::None),
+) -> @(f === Lying::None) {
+    match f {
+        Lying::None => _,
+        Lying::Count(k, j) => {
+            let w: @(p === Option::Some(k) && j === i) = h;
+            let a: @(p === Option::Some(k)) = _;
+            let no = trans(sym(e), a);
+            unreachable(_)
+        },
+        Lying::Twice => {
+            let no: @(true === false) = h;
+            unreachable(_)
+        },
+    }
+}
+
+pub logic fn put_count(
+    a: Nat,
+    j: Info,
+    f: Many,
+    i: Info,
+    n: Nat,
+    k: Nat,
+    h: @(count(f, i, n)),
+    ji: @(j === i),
+    e: @(k === a + 1 + n),
+) -> @(count(add(Many::Some(a, j), f), i, k)) {
+    let w =
+        subst(
+            sym(ji),
+            |q: Info| count(add(Many::Some(a, q), f), i, a + 1 + n),
+            count_more(a, f, i, n, h),
+        );
+    subst(sym(e), |q: Nat| count(add(Many::Some(a, j), f), i, q), w)
+}
+
+pub logic fn same_count(f: Many, i: Info, n: Nat, k: Nat, h: @(count(f, i, n)), e: @(n === k)) -> @(
+    count(f, i, k)
+) {
+    subst(e, |q: Nat| count(f, i, q), h)
+}
+
+// With owners there is no other claim that only one may have.
+pub logic fn owned(
+    p: Option<Nat>,
+    n: Nat,
+    m: Nat,
+    t: Nat,
+    clean: Prop,
+    full: Prop,
+    h: @(fits(p, n, m, t, clean, full)),
+    some: @(n >= 1),
+) -> @(p === Option::None && full) {
+    match p {
+        Option::Some(k) => {
+            let w: @(n === 0 && k <= 2 && (k !== 1 ==> m === 0) && (k === 2 ==> t === 0)) = h;
+            unreachable(_)
+        },
+        Option::None => {
+            let w: @(n + m + t >= 1 && (n === 0 ==> clean) && (n >= 1 ==> full)) = h;
+            _
+        },
+    }
+}
+
+pub logic fn no_claimed(
+    n: Nat,
+    m: Nat,
+    t: Nat,
+    clean: Prop,
+    full: Prop,
+    h: @(fits(Option::None, n, m, t, clean, full)),
+) -> @(n + m + t >= 1 && (n === 0 ==> clean) && (n >= 1 ==> full)) {
+    h
+}
+
+pub logic fn many_fit(
+    n: Nat,
+    m: Nat,
+    t: Nat,
+    clean: Prop,
+    full: Prop,
+    a: @(n + m + t >= 1),
+    b: @(n === 0 ==> clean),
+    c: @(n >= 1 ==> full),
+) -> @(fits(Option::None, n, m, t, clean, full)) {
+    let w: @(n + m + t >= 1 && (n === 0 ==> clean) && (n >= 1 ==> full)) = _;
+    w
+}
+
+pub logic fn one_fits(
+    k: Nat,
+    m: Nat,
+    t: Nat,
+    clean: Prop,
+    full: Prop,
+    a: @(k <= 2),
+    b: @(k !== 1 ==> m === 0),
+    c: @(k === 2 ==> t === 0),
+) -> @(fits(Option::Some(k), 0, m, t, clean, full)) {
+    let w: @(0 === 0 && k <= 2 && (k !== 1 ==> m === 0) && (k === 2 ==> t === 0)) = _;
+    w
+}
+
+pub logic fn one_fit(
+    k: Nat,
+    n: Nat,
+    m: Nat,
+    t: Nat,
+    clean: Prop,
+    full: Prop,
+    h: @(fits(Option::Some(k), n, m, t, clean, full)),
+) -> @(n === 0 && k <= 2 && (k !== 1 ==> m === 0) && (k === 2 ==> t === 0)) {
+    h
+}
+
+pub logic fn with_owners(n: Nat, some: @(n >= 1)) -> @(together(Option::None, n) === 1) {
+    let d: @(n !== 0) = _;
+    prove!(_) by |g: Goal| g.simplify(names!(together)).check()
+}
+
+pub logic fn without() -> @(together(Option::None, 0) === 0) {
+    _
+}
+
+pub logic fn whole_one() -> @(
+    together(Option::Some(0), 0) === 1 && together(Option::Some(1), 0) === 1
+        && together(Option::Some(2), 0) === 0
+) {
+    let a: @(together(Option::Some(0), 0) === 1) = _;
+    let b: @(together(Option::Some(1), 0) === 1) = _;
+    let c: @(together(Option::Some(2), 0) === 0) = _;
+    _
+}
+
+pub logic fn built(
+    b: Block,
+    r: Loc -> Option<Rec>,
+    o: Lying,
+    c: Many,
+    d: Many,
+    t: Nat,
+    s: Lying,
+    w: Lying,
+    i: Info,
+    p: Option<Nat>,
+    n: Nat,
+    m: Nat,
+    h1: @(stands(b, r, i)),
+    h2: @(phase(o, i, p)),
+    h3: @(count(c, i, n)),
+    h4: @(count(d, shell(i), m)),
+    h5: @(fits(p, n, m, t, i === shell(i), (i.recs)(i.value) === i.held)),
+    h6: @(lies(s, (i.recs)(i.strong), i, n)),
+    h7: @(lies_second(w, (i.recs)(second(i.strong)), i, t, t + m + together(p, n))),
+) -> @(keeps(Option::Some(b), r, part(o, c, d, t, s, w))) {
+    let all: @(unfold!(says(b, r, o, c, d, t, s, w, i, p, n, m))) = _;
+    let one: @(state(b, r, part(o, c, d, t, s, w), i, p, n, m)) = all;
+    keeps_state(b, r, part(o, c, d, t, s, w), i, p, n, m, one)
+}
+
+// Whatever else is out, may `p` become `q` while what is stored goes from `r` to `s`?
+pub logic fn turns(p: Part, q: Part, r: Loc -> Option<Rec>, s: Loc -> Option<Rec>) -> Prop {
+    forall |b: Option<Block>| forall |f: Part| keeps(b, r, mix(p, f)) ==> keeps(b, s, mix(q, f))
+}
+
+// It is enough to show it for each state that a live block can be in.
+pub logic fn turn_by(
+    p: Part,
+    q: Part,
+    r: Loc -> Option<Rec>,
+    s: Loc -> Option<Rec>,
+    some: @(forall |f: Part| mix(p, f) !== blank()),
+    h: @(
+        forall |b: Block|
+            forall |f: Part|
+                forall |i: Info|
+                    forall |o: Option<Nat>|
+                        forall |n: Nat|
+                            forall |m: Nat|
+                                state(b, r, mix(p, f), i, o, n, m)
+                                    ==> keeps(Option::Some(b), s, mix(q, f))
+    ),
+) -> @(turns(p, q, r, s)) {
+    let out: @(
+        forall |b: Option<Block>| forall |f: Part| keeps(b, r, mix(p, f)) ==> keeps(b, s, mix(q, f))
+    ) =
+        |b: Option<Block>| |f: Part| |k: @(keeps(b, r, mix(p, f)))| turn_one(
+            b,
+            p,
+            q,
+            r,
+            s,
+            f,
+            some,
+            h,
+            k,
+        );
+    out
+}
+
+pub logic fn turn_one(
+    b: Option<Block>,
+    p: Part,
+    q: Part,
+    r: Loc -> Option<Rec>,
+    s: Loc -> Option<Rec>,
+    f: Part,
+    some: @(forall |f: Part| mix(p, f) !== blank()),
+    h: @(
+        forall |b: Block|
+            forall |f: Part|
+                forall |i: Info|
+                    forall |o: Option<Nat>|
+                        forall |n: Nat|
+                            forall |m: Nat|
+                                state(b, r, mix(p, f), i, o, n, m)
+                                    ==> keeps(Option::Some(b), s, mix(q, f))
+    ),
+    k: @(keeps(b, r, mix(p, f))),
+) -> @(keeps(b, s, mix(q, f))) {
+    match b {
+        Option::None => {
+            let w: @(mix(p, f) === blank() && r === no_recs()) = k;
+            let no = some(f);
+            unreachable(_)
+        },
+        Option::Some(b) => turn_live(b, p, q, r, s, f, h, k),
+    }
+}
+
+pub logic fn turn_live(
+    b: Block,
+    p: Part,
+    q: Part,
+    r: Loc -> Option<Rec>,
+    s: Loc -> Option<Rec>,
+    f: Part,
+    h: @(
+        forall |b: Block|
+            forall |f: Part|
+                forall |i: Info|
+                    forall |o: Option<Nat>|
+                        forall |n: Nat|
+                            forall |m: Nat|
+                                state(b, r, mix(p, f), i, o, n, m)
+                                    ==> keeps(Option::Some(b), s, mix(q, f))
+    ),
+    k: @(!no_state(b, r, mix(p, f))),
+) -> @(keeps(Option::Some(b), s, mix(q, f))) {
+    if g: classical!(keeps(Option::Some(b), s, mix(q, f))) {
+        g
+    } else {
+        unreachable(
+            k(
+                no_state_of(
+                    b,
+                    r,
+                    mix(p, f),
+                    |i: Info| |o: Option<Nat>| |n: Nat| |m: Nat| not_then(
+                        state(b, r, mix(p, f), i, o, n, m),
+                        keeps(Option::Some(b), s, mix(q, f)),
+                        h(b)(f)(i)(o)(n)(m),
+                        g,
+                    ),
+                ),
+            ),
+        )
+    }
+}
+
+pub logic fn not_then(a: Prop, b: Prop, h: @(a ==> b), n: @(!b)) -> @(!a) {
+    _
+}
+
+pub logic fn never(k: Nat, a: Prop) -> @(k + 1 === 0 ==> a) {
+    |z: @(k + 1 === 0)| unreachable(_)
+}
+
+pub logic fn not_none_yet(k: Nat, a: Prop, some: @(k >= 1)) -> @(k === 0 ==> a) {
+    |z: @(k === 0)| unreachable(_)
+}
+
+pub logic fn given(a: Prop, b: Prop, h: @(b)) -> @(a ==> b) {
+    |_a: @(a)| h
+}
+
+// The second count under a phase that is known.
+pub logic fn second_in(
+    f: Lying,
+    r: Option<Rec>,
+    i: Info,
+    t: Nat,
+    m: Nat,
+    n: Nat,
+    p: Option<Nat>,
+    q: Option<Nat>,
+    e: @(p === q),
+    h: @(lies_second(f, r, i, t, t + m + together(p, n))),
+) -> @(lies_second(f, r, i, t, t + m + together(q, n))) {
+    subst(e, |z: Option<Nat>| lies_second(f, r, i, t, t + m + together(z, n)), h)
+}
+
+pub logic fn phase_in(
+    f: Lying,
+    i: Info,
+    p: Option<Nat>,
+    q: Option<Nat>,
+    e: @(p === q),
+    h: @(phase(f, i, p)),
+) -> @(phase(f, i, q)) {
+    subst(e, |z: Option<Nat>| phase(f, i, z), h)
+}
+
+pub logic fn late_fits(
+    p: Option<Nat>,
+    n: Nat,
+    m: Nat,
+    t: Nat,
+    clean: Prop,
+    full: Prop,
+    h: @(fits(p, n, m, t, clean, full)),
+    some: @(t + m + together(p, n) >= 1),
+) -> @(fits(p, n, m, 1 + t, clean, full)) {
+    match p {
+        Option::Some(k) => late_one(k, n, m, t, clean, full, h, some),
+        Option::None => {
+            let w: @(n + m + t >= 1 && (n === 0 ==> clean) && (n >= 1 ==> full)) = h;
+            many_fit(n, m, 1 + t, clean, full, _, _, _)
+        },
+    }
+}
+
+pub logic fn late_one(
+    k: Nat,
+    n: Nat,
+    m: Nat,
+    t: Nat,
+    clean: Prop,
+    full: Prop,
+    h: @(fits(Option::Some(k), n, m, t, clean, full)),
+    some: @(t + m + together(Option::Some(k), n) >= 1),
+) -> @(fits(Option::Some(k), n, m, 1 + t, clean, full)) {
+    let a = one_fit(k, n, m, t, clean, full, h);
+    if g: classical!(k === 2) {
+        let t0: @(t === 0) = _;
+        let d: @(k !== 1) = _;
+        let m0: @(m === 0) = _;
+        let z: @(together(Option::Some(k), n) === 0) =
+            subst(sym(g), |q: Nat| together(Option::Some(q), n) === 0, _);
+        unreachable(_)
+    } else {
+        let w: @(n === 0 && k <= 2 && (k !== 1 ==> m === 0) && (k === 2 ==> 1 + t === 0)) = _;
+        w
+    }
+}
+
+pub logic fn name_fits(
+    p: Option<Nat>,
+    n: Nat,
+    m: Nat,
+    t: Nat,
+    clean: Prop,
+    full: Prop,
+    h: @(fits(p, n, m, 1 + t, clean, full)),
+    some: @(m >= 1),
+) -> @(fits(p, n, m + 1, t, clean, full)) {
+    match p {
+        Option::Some(k) => {
+            let a: @(n === 0 && k <= 2 && (k !== 1 ==> m === 0) && (k === 2 ==> 1 + t === 0)) = h;
+            let k1: @(k === 1) = if g: classical!(k === 1) {
+                g
+            } else {
+                let z: @(m === 0) = _;
+                unreachable(_)
+            };
+            let w: @(n === 0 && k <= 2 && (k !== 1 ==> m + 1 === 0) && (k === 2 ==> t === 0)) = _;
+            w
+        },
+        Option::None => {
+            let w: @(n + m + (1 + t) >= 1 && (n === 0 ==> clean) && (n >= 1 ==> full)) = h;
+            many_fit(n, m + 1, t, clean, full, _, _, _)
+        },
+    }
+}
+
+pub logic fn less_fits(
+    p: Option<Nat>,
+    n: Nat,
+    m: Nat,
+    t: Nat,
+    clean: Prop,
+    full: Prop,
+    h: @(fits(p, n, m + 1, t, clean, full)),
+    some: @(t + m + together(p, n) >= 1),
+) -> @(fits(p, n, m, t, clean, full)) {
+    match p {
+        Option::Some(k) => {
+            let a: @(n === 0 && k <= 2 && (k !== 1 ==> m + 1 === 0) && (k === 2 ==> t === 0)) = h;
+            let k1: @(k === 1) = if g: classical!(k === 1) {
+                g
+            } else {
+                let z: @(m + 1 === 0) = _;
+                unreachable(_)
+            };
+            let w: @(n === 0 && k <= 2 && (k !== 1 ==> m === 0) && (k === 2 ==> t === 0)) = _;
+            w
+        },
+        Option::None => less_many(n, m, t, clean, full, h, some),
+    }
+}
+
+pub logic fn less_many(
+    n: Nat,
+    m: Nat,
+    t: Nat,
+    clean: Prop,
+    full: Prop,
+    h: @(fits(Option::None, n, m + 1, t, clean, full)),
+    some: @(t + m + together(Option::None, n) >= 1),
+) -> @(fits(Option::None, n, m, t, clean, full)) {
+    let a = no_claimed(n, m + 1, t, clean, full, h);
+    let c: @(n + m + t >= 1) = if g: classical!(n === 0) {
+        let z: @(together(Option::None, n) === 0) =
+            subst(sym(g), |q: Nat| together(Option::None, q) === 0, _);
+        _
+    } else {
+        _
+    };
+    many_fit(n, m, t, clean, full, c, _, _)
+}
+
+// Nobody else keeps the block when the last weak claim is all there is.
+pub logic fn last_fits(
+    p: Option<Nat>,
+    n: Nat,
+    m: Nat,
+    t: Nat,
+    clean: Prop,
+    full: Prop,
+    h: @(fits(p, n, m + 1, t, clean, full)),
+    one: @(1 === t + (m + 1) + together(p, n)),
+) -> @(p === Option::None && n === 0 && m === 0 && t === 0 && clean) {
+    match p {
+        Option::Some(k) => {
+            let a: @(n === 0 && k <= 2 && (k !== 1 ==> m + 1 === 0) && (k === 2 ==> t === 0)) = h;
+            let k1: @(k === 1) = if g: classical!(k === 1) {
+                g
+            } else {
+                let z: @(m + 1 === 0) = _;
+                unreachable(_)
+            };
+            let z: @(together(Option::Some(k), n) === 1) =
+                subst(sym(k1), |q: Nat| together(Option::Some(q), n) === 1, _);
+            unreachable(_)
+        },
+        Option::None => {
+            let z = last_many(n, m, t, clean, full, h, one);
+            _
+        },
+    }
+}
+
+pub logic fn last_many(
+    n: Nat,
+    m: Nat,
+    t: Nat,
+    clean: Prop,
+    full: Prop,
+    h: @(fits(Option::None, n, m + 1, t, clean, full)),
+    one: @(1 === t + (m + 1) + together(Option::None, n)),
+) -> @(n === 0 && m === 0 && t === 0 && clean) {
+    let a = no_claimed(n, m + 1, t, clean, full, h);
+    if g: classical!(n === 0) {
+        _
+    } else {
+        let z = with_owners(n, _);
+        unreachable(_)
+    }
+}
+
+pub logic fn named_second(
+    f: Lying,
+    r: Option<Rec>,
+    i: Info,
+    t: Nat,
+    n: Nat,
+    k: Nat,
+    u: Nat,
+    h: @(lies_second(f, r, i, u, n)),
+    more: @(u === t + 1),
+    nk: @(n === k),
+) -> @(lies_second(f, r, i, t, k)) {
+    match f {
+        Lying::None => {
+            let w: @(r !== Option::Some(atomic_rec<usize>()) && u === 0) = h;
+            unreachable(_)
+        },
+        Lying::Count(a, j) => {
+            let w: @(
+                r === Option::Some(atomic_rec<usize>()) && a === n && j.strong === i.strong
+            ) = h;
+            let v: @(
+                r === Option::Some(atomic_rec<usize>()) && a === k && j.strong === i.strong
+            ) = _;
+            v
+        },
+        Lying::Twice => {
+            let no: @(true === false) = h;
+            unreachable(_)
+        },
+    }
+}
+
+// ---- One more handle: the count goes up by one, and there is one more owner. ----
+
+pub logic fn clone_state(
+    j: Info,
+    n: Nat,
+    pos: @(n >= 1),
+    b: Block,
+    r: Loc -> Option<Rec>,
+    f: Part,
+    i: Info,
+    p: Option<Nat>,
+    k: Nat,
+    m: Nat,
+    h: @(state(b, r, mix(at_first(n, j), f), i, p, k, m)),
+) -> @(
+    keeps(
+        Option::Some(b),
+        r,
+        mix(
+            part(Lying::None, Many::Some(0, j), Many::None, 0, Lying::Count(n + 1, j), Lying::None),
+            f,
+        ),
+    )
+) {
+    let all: @(
+        unfold!(
+            says(
+                b,
+                r,
+                f.only,
+                f.owners,
+                f.weaks,
+                0 + f.late,
+                lie(Lying::Count(n, j), f.strong),
+                f.weak,
+                i,
+                p,
+                k,
+                m,
+            )
+        )
+    ) = h;
+    let l = lone_lies(n, j, f.strong, (i.recs)(i.strong), i, k, _);
+    let kp: @(k >= 1) = _;
+    let then: @(k >= 1 ==> j === i) = _;
+    let ji: @(j === i) = then(kp);
+    let c = owned(p, k, m, 0 + f.late, i === shell(i), (i.recs)(i.value) === i.held, _, _);
+    let pn: @(p === Option::None) = _;
+    let ph: @(phase(f.only, i, Option::None)) = subst(pn, |q: Option<Nat>| phase(f.only, i, q), _);
+    let w0: @(
+        lies_second(
+            f.weak,
+            (i.recs)(second(i.strong)),
+            i,
+            0 + f.late,
+            0 + f.late + m + together(Option::None, k),
+        )
+    ) =
+        subst(
+            pn,
+            |q: Option<Nat>| lies_second(
+                f.weak,
+                (i.recs)(second(i.strong)),
+                i,
+                0 + f.late,
+                0 + f.late + m + together(q, k),
+            ),
+            _,
+        );
+    let t1 = with_owners(k, _);
+    let t2 = with_owners(k + 1, _);
+    built(
+        b,
+        r,
+        f.only,
+        add(Many::Some(0, j), f.owners),
+        f.weaks,
+        0 + f.late,
+        lie(Lying::Count(n + 1, j), f.strong),
+        f.weak,
+        i,
+        Option::None,
+        k + 1,
+        m,
+        _,
+        ph,
+        put_count(0, j, f.owners, i, k, k + 1, _, ji, _),
+        _,
+        many_fit(
+            k + 1,
+            m,
+            0 + f.late,
+            i === shell(i),
+            (i.recs)(i.value) === i.held,
+            _,
+            never(k, i === shell(i)),
+            given(k + 1 >= 1, (i.recs)(i.value) === i.held, _),
+        ),
+        put_lies(n + 1, j, f.strong, (i.recs)(i.strong), i, k + 1, _, _, _, _, _),
+        same_second(
+            f.weak,
+            (i.recs)(second(i.strong)),
+            i,
+            0 + f.late,
+            0 + f.late + m + together(Option::None, k),
+            0 + f.late,
+            0 + f.late + m + together(Option::None, k + 1),
+            w0,
+            _,
+            _,
+        ),
+    )
+}
+
+pub logic fn no_only(i: Info) -> @(phase(Lying::None, i, Option::None)) {
+    let p: Option<Nat> = Option::None;
+    let w: @(p === Option::None) = _;
+    w
+}
+
+pub logic fn lone_of(
+    k: Nat,
+    j: Info,
+    f: Lying,
+    i: Info,
+    p: Option<Nat>,
+    h: @(phase(lie(Lying::Count(k, j), f), i, p)),
+) -> @(f === Lying::None) {
+    let a = lone_phase(k, j, f, i, p, h);
+    _
+}
+
+// ---- One handle less. ----
+
+pub logic fn drop_state(
+    j: Info,
+    n: Nat,
+    b: Block,
+    r: Loc -> Option<Rec>,
+    f: Part,
+    i: Info,
+    p: Option<Nat>,
+    k: Nat,
+    m: Nat,
+    h: @(
+        state(
+            b,
+            r,
+            mix(
+                part(
+                    Lying::None,
+                    Many::Some(0, j),
+                    Many::None,
+                    0,
+                    Lying::Count(n + 2, j),
+                    Lying::None,
+                ),
+                f,
+            ),
+            i,
+            p,
+            k,
+            m,
+        )
+    ),
+) -> @(keeps(Option::Some(b), r, mix(at_first(n + 1, j), f))) {
+    let all: @(
+        unfold!(
+            says(
+                b,
+                r,
+                f.only,
+                add(Many::Some(0, j), f.owners),
+                f.weaks,
+                0 + f.late,
+                lie(Lying::Count(n + 2, j), f.strong),
+                f.weak,
+                i,
+                p,
+                k,
+                m,
+            )
+        )
+    ) = h;
+    let l = lone_lies(n + 2, j, f.strong, (i.recs)(i.strong), i, k, _);
+    let o = counted(0, j, f.owners, i, k, _);
+    let ji: @(j === i) = _;
+    let c = owned(p, k, m, 0 + f.late, i === shell(i), (i.recs)(i.value) === i.held, _, _);
+    let pn: @(p === Option::None) = _;
+    let ph = phase_in(f.only, i, p, Option::None, pn, _);
+    let w0 =
+        second_in(f.weak, (i.recs)(second(i.strong)), i, 0 + f.late, m, k, p, Option::None, pn, _);
+    let t1 = with_owners(k, _);
+    let t2 = with_owners(n + 1, _);
+    built(
+        b,
+        r,
+        f.only,
+        f.owners,
+        f.weaks,
+        0 + f.late,
+        lie(Lying::Count(n + 1, j), f.strong),
+        f.weak,
+        i,
+        Option::None,
+        n + 1,
+        m,
+        _,
+        ph,
+        same_count(f.owners, i, amount(f.owners), n + 1, _, _),
+        _,
+        many_fit(
+            n + 1,
+            m,
+            0 + f.late,
+            i === shell(i),
+            (i.recs)(i.value) === i.held,
+            _,
+            never(n, i === shell(i)),
+            given(n + 1 >= 1, (i.recs)(i.value) === i.held, _),
+        ),
+        put_lies(n + 1, j, f.strong, (i.recs)(i.strong), i, n + 1, _, _, _, _, _),
+        same_second(
+            f.weak,
+            (i.recs)(second(i.strong)),
+            i,
+            0 + f.late,
+            0 + f.late + m + together(Option::None, k),
+            0 + f.late,
+            0 + f.late + m + together(Option::None, n + 1),
+            w0,
+            _,
+            _,
+        ),
+    )
+}
+
+// The last handle: what is left is the claim to the value.
+pub logic fn last_state(
+    j: Info,
+    b: Block,
+    r: Loc -> Option<Rec>,
+    f: Part,
+    i: Info,
+    p: Option<Nat>,
+    k: Nat,
+    m: Nat,
+    h: @(
+        state(
+            b,
+            r,
+            mix(
+                part(Lying::None, Many::Some(0, j), Many::None, 0, Lying::Count(1, j), Lying::None),
+                f,
+            ),
+            i,
+            p,
+            k,
+            m,
+        )
+    ),
+) -> @(
+    keeps(
+        Option::Some(b),
+        r,
+        mix(
+            part(Lying::Count(1, j), Many::None, Many::None, 0, Lying::Count(0, j), Lying::None),
+            f,
+        ),
+    )
+) {
+    let all: @(
+        unfold!(
+            says(
+                b,
+                r,
+                f.only,
+                add(Many::Some(0, j), f.owners),
+                f.weaks,
+                0 + f.late,
+                lie(Lying::Count(1, j), f.strong),
+                f.weak,
+                i,
+                p,
+                k,
+                m,
+            )
+        )
+    ) = h;
+    let l = lone_lies(1, j, f.strong, (i.recs)(i.strong), i, k, _);
+    let o = counted(0, j, f.owners, i, k, _);
+    let ji: @(j === i) = _;
+    let c = owned(p, k, m, 0 + f.late, i === shell(i), (i.recs)(i.value) === i.held, _, _);
+    let pn: @(p === Option::None) = _;
+    let ph = phase_in(f.only, i, p, Option::None, pn, _);
+    let w0 =
+        second_in(f.weak, (i.recs)(second(i.strong)), i, 0 + f.late, m, k, p, Option::None, pn, _);
+    let t1 = with_owners(k, _);
+    let t2 = whole_one();
+    let fn0 = no_phase(f.only, i, p, _, pn);
+    built(
+        b,
+        r,
+        lie(Lying::Count(1, j), f.only),
+        f.owners,
+        f.weaks,
+        0 + f.late,
+        lie(Lying::Count(0, j), f.strong),
+        f.weak,
+        i,
+        Option::Some(1),
+        0,
+        m,
+        _,
+        put_phase(1, j, f.only, i, fn0, ji),
+        same_count(f.owners, i, amount(f.owners), 0, _, _),
+        _,
+        one_fits(1, m, 0 + f.late, i === shell(i), (i.recs)(i.value) === i.held, _, _, _),
+        put_lies(0, j, f.strong, (i.recs)(i.strong), i, 0, _, _, _, _, _),
+        same_second(
+            f.weak,
+            (i.recs)(second(i.strong)),
+            i,
+            0 + f.late,
+            0 + f.late + m + together(Option::None, k),
+            0 + f.late,
+            0 + f.late + m + together(Option::Some(1), 0),
+            w0,
+            _,
+            _,
+        ),
+    )
+}
+
+// ---- Weak claims. ----
+
+// One more that says nothing yet, from the count alone.
+pub logic fn late_state(
+    j: Info,
+    n: Nat,
+    pos: @(n >= 1),
+    b: Block,
+    r: Loc -> Option<Rec>,
+    f: Part,
+    i: Info,
+    p: Option<Nat>,
+    k: Nat,
+    m: Nat,
+    h: @(state(b, r, mix(at_second(n, j), f), i, p, k, m)),
+) -> @(
+    keeps(
+        Option::Some(b),
+        r,
+        mix(part(Lying::None, Many::None, Many::None, 1, Lying::None, Lying::Count(n + 1, j)), f),
+    )
+) {
+    let all: @(
+        unfold!(
+            says(
+                b,
+                r,
+                f.only,
+                f.owners,
+                f.weaks,
+                0 + f.late,
+                f.strong,
+                lie(Lying::Count(n, j), f.weak),
+                i,
+                p,
+                k,
+                m,
+            )
+        )
+    ) = h;
+    let l =
+        lone_second(
+            n,
+            j,
+            f.weak,
+            (i.recs)(second(i.strong)),
+            i,
+            0 + f.late,
+            0 + f.late + m + together(p, k),
+            _,
+        );
+    let lt: @(1 + (0 + f.late) === 1 + f.late) = _;
+    built(
+        b,
+        r,
+        f.only,
+        f.owners,
+        f.weaks,
+        1 + f.late,
+        f.strong,
+        lie(Lying::Count(n + 1, j), f.weak),
+        i,
+        p,
+        k,
+        m,
+        _,
+        _,
+        _,
+        _,
+        subst(
+            lt,
+            |z: Nat| fits(p, k, m, z, i === shell(i), (i.recs)(i.value) === i.held),
+            late_fits(p, k, m, 0 + f.late, i === shell(i), (i.recs)(i.value) === i.held, _, _),
+        ),
+        _,
+        put_second(
+            n + 1,
+            j,
+            f.weak,
+            (i.recs)(second(i.strong)),
+            i,
+            1 + f.late,
+            1 + f.late + m + together(p, k),
+            _,
+            _,
+            _,
+            _,
+        ),
+    )
+}
+
+// Whoever has a handle can say to what it is.
+pub logic fn name_state(
+    j: Info,
+    b: Block,
+    r: Loc -> Option<Rec>,
+    f: Part,
+    i: Info,
+    p: Option<Nat>,
+    k: Nat,
+    m: Nat,
+    h: @(
+        state(
+            b,
+            r,
+            mix(part(Lying::None, Many::Some(0, j), Many::None, 1, Lying::None, Lying::None), f),
+            i,
+            p,
+            k,
+            m,
+        )
+    ),
+) -> @(
+    keeps(
+        Option::Some(b),
+        r,
+        mix(
+            part(
+                Lying::None,
+                Many::Some(0, j),
+                Many::Some(0, shell(j)),
+                0,
+                Lying::None,
+                Lying::None,
+            ),
+            f,
+        ),
+    )
+) {
+    let all: @(
+        unfold!(
+            says(
+                b,
+                r,
+                f.only,
+                add(Many::Some(0, j), f.owners),
+                f.weaks,
+                1 + f.late,
+                f.strong,
+                f.weak,
+                i,
+                p,
+                k,
+                m,
+            )
+        )
+    ) = h;
+    let o = counted(0, j, f.owners, i, k, _);
+    let ji: @(j === i) = _;
+    let sji: @(shell(j) === shell(i)) = congr(ji, |q: Info| shell(q));
+    let c = owned(p, k, m, 1 + f.late, i === shell(i), (i.recs)(i.value) === i.held, _, _);
+    let pn: @(p === Option::None) = _;
+    let ph = phase_in(f.only, i, p, Option::None, pn, _);
+    let w0 =
+        second_in(f.weak, (i.recs)(second(i.strong)), i, 1 + f.late, m, k, p, Option::None, pn, _);
+    built(
+        b,
+        r,
+        f.only,
+        add(Many::Some(0, j), f.owners),
+        add(Many::Some(0, shell(j)), f.weaks),
+        0 + f.late,
+        f.strong,
+        f.weak,
+        i,
+        Option::None,
+        k,
+        m + 1,
+        _,
+        ph,
+        _,
+        put_count(0, shell(j), f.weaks, shell(i), m, m + 1, _, sji, _),
+        many_fit(
+            k,
+            m + 1,
+            0 + f.late,
+            i === shell(i),
+            (i.recs)(i.value) === i.held,
+            _,
+            not_none_yet(k, i === shell(i), _),
+            given(k >= 1, (i.recs)(i.value) === i.held, _),
+        ),
+        _,
+        named_second(
+            f.weak,
+            (i.recs)(second(i.strong)),
+            i,
+            0 + f.late,
+            1 + f.late + m + together(Option::None, k),
+            0 + f.late + (m + 1) + together(Option::None, k),
+            1 + f.late,
+            w0,
+            _,
+            _,
+        ),
+    )
+}
+
+// So can whoever has a weak claim.
+pub logic fn again_state(
+    j: Info,
+    b: Block,
+    r: Loc -> Option<Rec>,
+    f: Part,
+    i: Info,
+    p: Option<Nat>,
+    k: Nat,
+    m: Nat,
+    h: @(
+        state(
+            b,
+            r,
+            mix(part(Lying::None, Many::None, Many::Some(0, j), 1, Lying::None, Lying::None), f),
+            i,
+            p,
+            k,
+            m,
+        )
+    ),
+) -> @(
+    keeps(
+        Option::Some(b),
+        r,
+        mix(part(Lying::None, Many::None, Many::Some(1, j), 0, Lying::None, Lying::None), f),
+    )
+) {
+    let all: @(
+        unfold!(
+            says(
+                b,
+                r,
+                f.only,
+                f.owners,
+                add(Many::Some(0, j), f.weaks),
+                1 + f.late,
+                f.strong,
+                f.weak,
+                i,
+                p,
+                k,
+                m,
+            )
+        )
+    ) = h;
+    let o = counted(0, j, f.weaks, shell(i), m, _);
+    let lt: @(1 + f.late === 1 + (0 + f.late)) = _;
+    built(
+        b,
+        r,
+        f.only,
+        f.owners,
+        add(Many::Some(1, j), f.weaks),
+        0 + f.late,
+        f.strong,
+        f.weak,
+        i,
+        p,
+        k,
+        m + 1,
+        _,
+        _,
+        _,
+        put_count(1, j, f.weaks, shell(i), amount(f.weaks), m + 1, _, _, _),
+        name_fits(
+            p,
+            k,
+            m,
+            0 + f.late,
+            i === shell(i),
+            (i.recs)(i.value) === i.held,
+            subst(lt, |z: Nat| fits(p, k, m, z, i === shell(i), (i.recs)(i.value) === i.held), _),
+            _,
+        ),
+        _,
+        named_second(
+            f.weak,
+            (i.recs)(second(i.strong)),
+            i,
+            0 + f.late,
+            1 + f.late + m + together(p, k),
+            0 + f.late + (m + 1) + together(p, k),
+            1 + f.late,
+            _,
+            _,
+            _,
+        ),
+    )
+}
+
+// One less, while others keep the block.
+pub logic fn weak_drop_state(
+    j: Info,
+    q: Info,
+    n: Nat,
+    b: Block,
+    r: Loc -> Option<Rec>,
+    f: Part,
+    i: Info,
+    p: Option<Nat>,
+    k: Nat,
+    m: Nat,
+    h: @(
+        state(
+            b,
+            r,
+            mix(
+                part(
+                    Lying::None,
+                    Many::None,
+                    Many::Some(0, j),
+                    0,
+                    Lying::None,
+                    Lying::Count(n + 2, q),
+                ),
+                f,
+            ),
+            i,
+            p,
+            k,
+            m,
+        )
+    ),
+) -> @(keeps(Option::Some(b), r, mix(at_second(n + 1, q), f))) {
+    let all: @(
+        unfold!(
+            says(
+                b,
+                r,
+                f.only,
+                f.owners,
+                add(Many::Some(0, j), f.weaks),
+                0 + f.late,
+                f.strong,
+                lie(Lying::Count(n + 2, q), f.weak),
+                i,
+                p,
+                k,
+                m,
+            )
+        )
+    ) = h;
+    let l =
+        lone_second(
+            n + 2,
+            q,
+            f.weak,
+            (i.recs)(second(i.strong)),
+            i,
+            0 + f.late,
+            0 + f.late + m + together(p, k),
+            _,
+        );
+    let o = counted(0, j, f.weaks, shell(i), m, _);
+    let me: @(m === amount(f.weaks) + 1) = _;
+    let h5 =
+        subst(
+            me,
+            |z: Nat| fits(p, k, z, 0 + f.late, i === shell(i), (i.recs)(i.value) === i.held),
+            _,
+        );
+    built(
+        b,
+        r,
+        f.only,
+        f.owners,
+        f.weaks,
+        0 + f.late,
+        f.strong,
+        lie(Lying::Count(n + 1, q), f.weak),
+        i,
+        p,
+        k,
+        amount(f.weaks),
+        _,
+        _,
+        _,
+        _,
+        less_fits(
+            p,
+            k,
+            amount(f.weaks),
+            0 + f.late,
+            i === shell(i),
+            (i.recs)(i.value) === i.held,
+            h5,
+            _,
+        ),
+        _,
+        put_second(
+            n + 1,
+            q,
+            f.weak,
+            (i.recs)(second(i.strong)),
+            i,
+            0 + f.late,
+            0 + f.late + amount(f.weaks) + together(p, k),
+            _,
+            _,
+            _,
+            _,
+        ),
+    )
+}
+
+// The last of all: the block is whole again.
+pub logic fn weak_last_state(
+    j: Info,
+    q: Info,
+    b: Block,
+    r: Loc -> Option<Rec>,
+    f: Part,
+    i: Info,
+    p: Option<Nat>,
+    k: Nat,
+    m: Nat,
+    h: @(
+        state(
+            b,
+            r,
+            mix(
+                part(Lying::None, Many::None, Many::Some(0, j), 0, Lying::None, Lying::Count(1, q)),
+                f,
+            ),
+            i,
+            p,
+            k,
+            m,
+        )
+    ),
+) -> @(
+    keeps(
+        Option::Some(b),
+        r,
+        mix(
+            part(Lying::Count(2, j), Many::None, Many::None, 0, Lying::None, Lying::Count(0, q)),
+            f,
+        ),
+    )
+) {
+    let all: @(
+        unfold!(
+            says(
+                b,
+                r,
+                f.only,
+                f.owners,
+                add(Many::Some(0, j), f.weaks),
+                0 + f.late,
+                f.strong,
+                lie(Lying::Count(1, q), f.weak),
+                i,
+                p,
+                k,
+                m,
+            )
+        )
+    ) = h;
+    let l =
+        lone_second(
+            1,
+            q,
+            f.weak,
+            (i.recs)(second(i.strong)),
+            i,
+            0 + f.late,
+            0 + f.late + m + together(p, k),
+            _,
+        );
+    let o = counted(0, j, f.weaks, shell(i), m, _);
+    let me: @(m === amount(f.weaks) + 1) = _;
+    let h5 =
+        subst(
+            me,
+            |z: Nat| fits(p, k, z, 0 + f.late, i === shell(i), (i.recs)(i.value) === i.held),
+            _,
+        );
+    let e =
+        last_fits(
+            p,
+            k,
+            amount(f.weaks),
+            0 + f.late,
+            i === shell(i),
+            (i.recs)(i.value) === i.held,
+            h5,
+            _,
+        );
+    let pn: @(p === Option::None) = _;
+    let k0: @(k === 0) = _;
+    let a0: @(amount(f.weaks) === 0) = _;
+    let is: @(i === shell(i)) = _;
+    let js: @(j === shell(i)) = _;
+    let ji = trans(js, sym(is));
+    let t2 = whole_one();
+    built(
+        b,
+        r,
+        lie(Lying::Count(2, j), f.only),
+        f.owners,
+        f.weaks,
+        0 + f.late,
+        f.strong,
+        lie(Lying::Count(0, q), f.weak),
+        i,
+        Option::Some(2),
+        0,
+        0,
+        _,
+        put_phase(2, j, f.only, i, no_phase(f.only, i, p, _, pn), ji),
+        same_count(f.owners, i, k, 0, _, k0),
+        same_count(f.weaks, shell(i), amount(f.weaks), 0, _, a0),
+        one_fits(2, 0, 0 + f.late, i === shell(i), (i.recs)(i.value) === i.held, _, _, _),
+        subst(k0, |z: Nat| lies(f.strong, (i.recs)(i.strong), i, z), _),
+        put_second(
+            0,
+            q,
+            f.weak,
+            (i.recs)(second(i.strong)),
+            i,
+            0 + f.late,
+            0 + f.late + 0 + together(Option::Some(2), 0),
+            _,
+            _,
+            _,
+            _,
+        ),
+    )
+}
+
+// The value is gone: who had it is one weak claim now.
+pub logic fn gone_state(
+    j: Info,
+    clean: @(j === shell(j)),
+    b: Block,
+    r: Loc -> Option<Rec>,
+    f: Part,
+    i: Info,
+    p: Option<Nat>,
+    k: Nat,
+    m: Nat,
+    h: @(
+        state(
+            b,
+            r,
+            mix(part(Lying::Count(1, j), Many::None, Many::None, 0, Lying::None, Lying::None), f),
+            i,
+            p,
+            k,
+            m,
+        )
+    ),
+) -> @(
+    keeps(
+        Option::Some(b),
+        r,
+        mix(part(Lying::None, Many::None, Many::Some(0, j), 0, Lying::None, Lying::None), f),
+    )
+) {
+    let all: @(
+        unfold!(
+            says(
+                b,
+                r,
+                lie(Lying::Count(1, j), f.only),
+                f.owners,
+                f.weaks,
+                0 + f.late,
+                f.strong,
+                f.weak,
+                i,
+                p,
+                k,
+                m,
+            )
+        )
+    ) = h;
+    let a = lone_phase(1, j, f.only, i, p, _);
+    let fo: @(Lying::None === f.only) = sym(lone_of(1, j, f.only, i, p, _));
+    let pn: @(p === Option::Some(1)) = _;
+    let ji: @(j === i) = _;
+    let h5 =
+        subst(
+            pn,
+            |z: Option<Nat>| fits(
+                z,
+                k,
+                m,
+                0 + f.late,
+                i === shell(i),
+                (i.recs)(i.value) === i.held,
+            ),
+            _,
+        );
+    let g = one_fit(1, k, m, 0 + f.late, i === shell(i), (i.recs)(i.value) === i.held, h5);
+    let k0: @(k === 0) = _;
+    let is: @(i === shell(i)) = subst(ji, |z: Info| z === shell(z), clean);
+    let js = trans(ji, is);
+    let w0 =
+        second_in(
+            f.weak,
+            (i.recs)(second(i.strong)),
+            i,
+            0 + f.late,
+            m,
+            k,
+            p,
+            Option::Some(1),
+            pn,
+            _,
+        );
+    let w1 =
+        subst(
+            k0,
+            |z: Nat| lies_second(
+                f.weak,
+                (i.recs)(second(i.strong)),
+                i,
+                0 + f.late,
+                0 + f.late + m + together(Option::Some(1), z),
+            ),
+            w0,
+        );
+    let t2 = whole_one();
+    let t3 = without();
+    let ph: @(phase(f.only, i, Option::None)) =
+        subst(fo, |z: Lying| phase(z, i, Option::None), no_only(i));
+    built(
+        b,
+        r,
+        f.only,
+        f.owners,
+        add(Many::Some(0, j), f.weaks),
+        0 + f.late,
+        f.strong,
+        f.weak,
+        i,
+        Option::None,
+        0,
+        m + 1,
+        _,
+        ph,
+        same_count(f.owners, i, k, 0, _, k0),
+        put_count(0, j, f.weaks, shell(i), m, m + 1, _, js, _),
+        many_fit(
+            0,
+            m + 1,
+            0 + f.late,
+            i === shell(i),
+            (i.recs)(i.value) === i.held,
+            _,
+            given(0 === 0, i === shell(i), is),
+            _,
+        ),
+        subst(k0, |z: Nat| lies(f.strong, (i.recs)(i.strong), i, z), _),
+        same_second(
+            f.weak,
+            (i.recs)(second(i.strong)),
+            i,
+            0 + f.late,
+            0 + f.late + m + together(Option::Some(1), 0),
+            0 + f.late,
+            0 + f.late + (m + 1) + together(Option::None, 0),
+            w1,
+            _,
+            _,
+        ),
+    )
+}
+
+// ---- Changes of what is stored, by whoever has the whole block. ----
+
+pub logic fn count_of_none(f: Many, i: Info, j: Info, h: @(count(f, i, 0))) -> @(count(f, j, 0)) {
+    let e = count_none(f, i, h);
+    let w: @(0 === 0) = _;
+    let v: @(count(Many::None, j, 0)) = w;
+    subst(sym(e), |z: Many| count(z, j, 0), v)
+}
+
+pub logic fn weak_of_none(f: Many, i: Info, j: Info, h: @(count(f, shell(i), 0))) -> @(
+    count(f, shell(j), 0)
+) {
+    count_of_none(f, shell(i), shell(j), h)
+}
+
+// Where no count is stored, none lies.
+pub logic fn no_lies(
+    f: Lying,
+    r: Option<Rec>,
+    i: Info,
+    n: Nat,
+    h: @(lies(f, r, i, n)),
+    e: @(r !== Option::Some(atomic_rec<usize>())),
+) -> @(f === Lying::None) {
+    match f {
+        Lying::None => _,
+        Lying::Count(k, j) => {
+            let w: @(
+                r === Option::Some(atomic_rec<usize>()) && k === n && (n >= 1 ==> j === i)
+                    && j.strong === i.strong
+            ) = h;
+            let a: @(r === Option::Some(atomic_rec<usize>())) = _;
+            unreachable(_)
+        },
+        Lying::Twice => {
+            let no: @(true === false) = h;
+            unreachable(_)
+        },
+    }
+}
+
+pub logic fn no_lies_second(
+    f: Lying,
+    r: Option<Rec>,
+    i: Info,
+    t: Nat,
+    n: Nat,
+    h: @(lies_second(f, r, i, t, n)),
+    e: @(r !== Option::Some(atomic_rec<usize>())),
+) -> @(f === Lying::None && t === 0) {
+    match f {
+        Lying::None => {
+            let w: @(r !== Option::Some(atomic_rec<usize>()) && t === 0) = h;
+            _
+        },
+        Lying::Count(k, j) => {
+            let w: @(
+                r === Option::Some(atomic_rec<usize>()) && k === n && j.strong === i.strong
+            ) = h;
+            let a: @(r === Option::Some(atomic_rec<usize>())) = _;
+            unreachable(_)
+        },
+        Lying::Twice => {
+            let no: @(true === false) = h;
+            unreachable(_)
+        },
+    }
+}
+
+pub logic fn none_lies(
+    f: Lying,
+    r: Option<Rec>,
+    i: Info,
+    n: Nat,
+    e: @(f === Lying::None),
+    a: @(r !== Option::Some(atomic_rec<usize>())),
+) -> @(lies(f, r, i, n)) {
+    let w: @(lies(Lying::None, r, i, n)) = a;
+    subst(sym(e), |z: Lying| lies(z, r, i, n), w)
+}
+
+pub logic fn none_second(
+    f: Lying,
+    r: Option<Rec>,
+    i: Info,
+    t: Nat,
+    n: Nat,
+    e: @(f === Lying::None),
+    a: @(r !== Option::Some(atomic_rec<usize>())),
+    z: @(t === 0),
+) -> @(lies_second(f, r, i, t, n)) {
+    let w: @(r !== Option::Some(atomic_rec<usize>()) && t === 0) = _;
+    let v: @(lies_second(Lying::None, r, i, t, n)) = w;
+    subst(sym(e), |z: Lying| lies_second(z, r, i, t, n), v)
+}
+
+// The first count says the same of another description while it is zero.
+pub logic fn zero_lies(
+    f: Lying,
+    r: Option<Rec>,
+    i: Info,
+    j: Info,
+    h: @(lies(f, r, i, 0)),
+    s: @(i.strong === j.strong),
+) -> @(lies(f, r, j, 0)) {
+    match f {
+        Lying::None => {
+            let w: @(r !== Option::Some(atomic_rec<usize>())) = h;
+            w
+        },
+        Lying::Count(k, q) => {
+            let w: @(
+                r === Option::Some(atomic_rec<usize>()) && k === 0 && (0 >= 1 ==> q === i)
+                    && q.strong === i.strong
+            ) = h;
+            let no: @(0 >= 1 ==> q === j) = |z: @(0 >= 1)| unreachable(_);
+            let v: @(
+                r === Option::Some(atomic_rec<usize>()) && k === 0 && (0 >= 1 ==> q === j)
+                    && q.strong === j.strong
+            ) = _;
+            v
+        },
+        Lying::Twice => {
+            let no: @(true === false) = h;
+            unreachable(_)
+        },
+    }
+}
+
+// The second one only knows where the counts are.
+pub logic fn moved_second(
+    f: Lying,
+    r: Option<Rec>,
+    i: Info,
+    j: Info,
+    t: Nat,
+    n: Nat,
+    h: @(lies_second(f, r, i, t, n)),
+    s: @(i.strong === j.strong),
+) -> @(lies_second(f, r, j, t, n)) {
+    match f {
+        Lying::None => {
+            let w: @(r !== Option::Some(atomic_rec<usize>()) && t === 0) = h;
+            w
+        },
+        Lying::Count(k, q) => {
+            let w: @(
+                r === Option::Some(atomic_rec<usize>()) && k === n && q.strong === i.strong
+            ) = h;
+            let e: @(q.strong === i.strong) = _;
+            let g = trans(e, s);
+            let v: @(
+                r === Option::Some(atomic_rec<usize>()) && k === n && q.strong === j.strong
+            ) = _;
+            v
+        },
+        Lying::Twice => {
+            let no: @(true === false) = h;
+            unreachable(_)
+        },
+    }
+}
+
+// Anything, while there are no counts.
+pub logic fn store_state(
+    x: Info,
+    y: Info,
+    ns: @(y.size === x.size),
+    na: @(y.align === x.align),
+    a: @((x.recs)(x.strong) !== Option::Some(atomic_rec<usize>())),
+    b2: @((x.recs)(second(x.strong)) !== Option::Some(atomic_rec<usize>())),
+    c: @((y.recs)(y.strong) !== Option::Some(atomic_rec<usize>())),
+    d: @((y.recs)(second(y.strong)) !== Option::Some(atomic_rec<usize>())),
+    b: Block,
+    r: Loc -> Option<Rec>,
+    f: Part,
+    i: Info,
+    p: Option<Nat>,
+    k: Nat,
+    m: Nat,
+    h: @(state(b, r, mix(sole(0, x), f), i, p, k, m)),
+) -> @(keeps(Option::Some(b), y.recs, mix(sole(0, y), f))) {
+    let all: @(
+        unfold!(
+            says(
+                b,
+                r,
+                lie(Lying::Count(0, x), f.only),
+                f.owners,
+                f.weaks,
+                0 + f.late,
+                f.strong,
+                f.weak,
+                i,
+                p,
+                k,
+                m,
+            )
+        )
+    ) = h;
+    let lp = lone_phase(0, x, f.only, i, p, _);
+    let fo: @(f.only === Lying::None) = _;
+    let pn: @(p === Option::Some(0)) = _;
+    let xi: @(x === i) = _;
+    let h5 =
+        subst(
+            pn,
+            |z: Option<Nat>| fits(
+                z,
+                k,
+                m,
+                0 + f.late,
+                i === shell(i),
+                (i.recs)(i.value) === i.held,
+            ),
+            _,
+        );
+    let g = one_fit(0, k, m, 0 + f.late, i === shell(i), (i.recs)(i.value) === i.held, h5);
+    let k0: @(k === 0) = _;
+    let ne: @(0 !== 1) = _;
+    let m0: @(m === 0) = _;
+    let own = same_count(f.owners, i, k, 0, _, k0);
+    let t2 = whole_one();
+    let st: @(b.live === true && b.size === i.size && b.align === i.align && r === i.recs) = _;
+    let sx: @(x.size === i.size) = congr(xi, |z: Info| z.size);
+    let ax: @(x.align === i.align) = congr(xi, |z: Info| z.align);
+    let s1: @(stands(b, y.recs, y)) = {
+        let w: @(
+            b.live === true && b.size === y.size && b.align === y.align && y.recs === y.recs
+        ) = _;
+        w
+    };
+    let ai: @((i.recs)(i.strong) !== Option::Some(atomic_rec<usize>())) =
+        subst(xi, |z: Info| (z.recs)(z.strong) !== Option::Some(atomic_rec<usize>()), a);
+    let bi: @((i.recs)(second(i.strong)) !== Option::Some(atomic_rec<usize>())) =
+        subst(xi, |z: Info| (z.recs)(second(z.strong)) !== Option::Some(atomic_rec<usize>()), b2);
+    let w1 =
+        no_lies_second(
+            f.weak,
+            (i.recs)(second(i.strong)),
+            i,
+            0 + f.late,
+            0 + f.late + m + together(p, k),
+            _,
+            bi,
+        );
+    let l0: @(0 + f.late === 0) = _;
+    let v1 = no_lies(f.strong, (i.recs)(i.strong), i, k, _, ai);
+    built(
+        b,
+        y.recs,
+        lie(Lying::Count(0, y), f.only),
+        f.owners,
+        f.weaks,
+        0 + f.late,
+        f.strong,
+        f.weak,
+        y,
+        Option::Some(0),
+        0,
+        0,
+        s1,
+        put_phase(0, y, f.only, y, fo, _),
+        count_of_none(f.owners, i, y, own),
+        weak_of_none(f.weaks, i, y, same_count(f.weaks, shell(i), m, 0, _, m0)),
+        one_fits(0, 0, 0 + f.late, y === shell(y), (y.recs)(y.value) === y.held, _, _, _),
+        none_lies(f.strong, (y.recs)(y.strong), y, 0, _, c),
+        none_second(
+            f.weak,
+            (y.recs)(second(y.strong)),
+            y,
+            0 + f.late,
+            0 + f.late + 0 + together(Option::Some(0), 0),
+            _,
+            d,
+            l0,
+        ),
+    )
+}
+
+// The second count starts with one: the claim that all handles have together.
+pub logic fn start_second_state(
+    x: Info,
+    y: Info,
+    ns: @(y.size === x.size),
+    na: @(y.align === x.align),
+    a: @((x.recs)(x.strong) !== Option::Some(atomic_rec<usize>())),
+    b2: @((x.recs)(second(x.strong)) !== Option::Some(atomic_rec<usize>())),
+    c: @((y.recs)(y.strong) !== Option::Some(atomic_rec<usize>())),
+    d: @((y.recs)(second(y.strong)) === Option::Some(atomic_rec<usize>())),
+    b: Block,
+    r: Loc -> Option<Rec>,
+    f: Part,
+    i: Info,
+    p: Option<Nat>,
+    k: Nat,
+    m: Nat,
+    h: @(state(b, r, mix(sole(0, x), f), i, p, k, m)),
+) -> @(
+    keeps(
+        Option::Some(b),
+        y.recs,
+        mix(
+            part(Lying::Count(0, y), Many::None, Many::None, 0, Lying::None, Lying::Count(1, y)),
+            f,
+        ),
+    )
+) {
+    let all: @(
+        unfold!(
+            says(
+                b,
+                r,
+                lie(Lying::Count(0, x), f.only),
+                f.owners,
+                f.weaks,
+                0 + f.late,
+                f.strong,
+                f.weak,
+                i,
+                p,
+                k,
+                m,
+            )
+        )
+    ) = h;
+    let lp = lone_phase(0, x, f.only, i, p, _);
+    let fo: @(f.only === Lying::None) = _;
+    let pn: @(p === Option::Some(0)) = _;
+    let xi: @(x === i) = _;
+    let h5 =
+        subst(
+            pn,
+            |z: Option<Nat>| fits(
+                z,
+                k,
+                m,
+                0 + f.late,
+                i === shell(i),
+                (i.recs)(i.value) === i.held,
+            ),
+            _,
+        );
+    let g = one_fit(0, k, m, 0 + f.late, i === shell(i), (i.recs)(i.value) === i.held, h5);
+    let k0: @(k === 0) = _;
+    let ne: @(0 !== 1) = _;
+    let m0: @(m === 0) = _;
+    let own = same_count(f.owners, i, k, 0, _, k0);
+    let t2 = whole_one();
+    let st: @(b.live === true && b.size === i.size && b.align === i.align && r === i.recs) = _;
+    let sx: @(x.size === i.size) = congr(xi, |z: Info| z.size);
+    let ax: @(x.align === i.align) = congr(xi, |z: Info| z.align);
+    let s1: @(stands(b, y.recs, y)) = {
+        let w: @(
+            b.live === true && b.size === y.size && b.align === y.align && y.recs === y.recs
+        ) = _;
+        w
+    };
+    let ai: @((i.recs)(i.strong) !== Option::Some(atomic_rec<usize>())) =
+        subst(xi, |z: Info| (z.recs)(z.strong) !== Option::Some(atomic_rec<usize>()), a);
+    let bi: @((i.recs)(second(i.strong)) !== Option::Some(atomic_rec<usize>())) =
+        subst(xi, |z: Info| (z.recs)(second(z.strong)) !== Option::Some(atomic_rec<usize>()), b2);
+    let w1 =
+        no_lies_second(
+            f.weak,
+            (i.recs)(second(i.strong)),
+            i,
+            0 + f.late,
+            0 + f.late + m + together(p, k),
+            _,
+            bi,
+        );
+    let l0: @(0 + f.late === 0) = _;
+    let v1 = no_lies(f.strong, (i.recs)(i.strong), i, k, _, ai);
+    built(
+        b,
+        y.recs,
+        lie(Lying::Count(0, y), f.only),
+        f.owners,
+        f.weaks,
+        0 + f.late,
+        f.strong,
+        lie(Lying::Count(1, y), f.weak),
+        y,
+        Option::Some(0),
+        0,
+        0,
+        s1,
+        put_phase(0, y, f.only, y, fo, _),
+        count_of_none(f.owners, i, y, own),
+        weak_of_none(f.weaks, i, y, same_count(f.weaks, shell(i), m, 0, _, m0)),
+        one_fits(0, 0, 0 + f.late, y === shell(y), (y.recs)(y.value) === y.held, _, _, _),
+        none_lies(f.strong, (y.recs)(y.strong), y, 0, _, c),
+        put_second(
+            1,
+            y,
+            f.weak,
+            (y.recs)(second(y.strong)),
+            y,
+            0 + f.late,
+            0 + f.late + 0 + together(Option::Some(0), 0),
+            _,
+            d,
+            _,
+            _,
+        ),
+    )
+}
+
+// The first count starts with one, and with it the first handle.
+pub logic fn start_first_state(
+    x: Info,
+    y: Info,
+    ns: @(y.size === x.size),
+    na: @(y.align === x.align),
+    at: @(y.strong === x.strong),
+    a: @((x.recs)(x.strong) !== Option::Some(atomic_rec<usize>())),
+    c: @((y.recs)(y.strong) === Option::Some(atomic_rec<usize>())),
+    same2: @((y.recs)(second(y.strong)) === (x.recs)(second(x.strong))),
+    full: @((y.recs)(y.value) === y.held),
+    b: Block,
+    r: Loc -> Option<Rec>,
+    f: Part,
+    i: Info,
+    p: Option<Nat>,
+    k: Nat,
+    m: Nat,
+    h: @(state(b, r, mix(sole(0, x), f), i, p, k, m)),
+) -> @(
+    keeps(
+        Option::Some(b),
+        y.recs,
+        mix(part(Lying::None, Many::Some(0, y), Many::None, 0, Lying::Count(1, y), Lying::None), f),
+    )
+) {
+    let all: @(
+        unfold!(
+            says(
+                b,
+                r,
+                lie(Lying::Count(0, x), f.only),
+                f.owners,
+                f.weaks,
+                0 + f.late,
+                f.strong,
+                f.weak,
+                i,
+                p,
+                k,
+                m,
+            )
+        )
+    ) = h;
+    let lp = lone_phase(0, x, f.only, i, p, _);
+    let fo: @(f.only === Lying::None) = _;
+    let pn: @(p === Option::Some(0)) = _;
+    let xi: @(x === i) = _;
+    let h5 =
+        subst(
+            pn,
+            |z: Option<Nat>| fits(
+                z,
+                k,
+                m,
+                0 + f.late,
+                i === shell(i),
+                (i.recs)(i.value) === i.held,
+            ),
+            _,
+        );
+    let g = one_fit(0, k, m, 0 + f.late, i === shell(i), (i.recs)(i.value) === i.held, h5);
+    let k0: @(k === 0) = _;
+    let ne: @(0 !== 1) = _;
+    let m0: @(m === 0) = _;
+    let own = same_count(f.owners, i, k, 0, _, k0);
+    let t2 = whole_one();
+    let st: @(b.live === true && b.size === i.size && b.align === i.align && r === i.recs) = _;
+    let sx: @(x.size === i.size) = congr(xi, |z: Info| z.size);
+    let ax: @(x.align === i.align) = congr(xi, |z: Info| z.align);
+    let s1: @(stands(b, y.recs, y)) = {
+        let w: @(
+            b.live === true && b.size === y.size && b.align === y.align && y.recs === y.recs
+        ) = _;
+        w
+    };
+    let ai: @((i.recs)(i.strong) !== Option::Some(atomic_rec<usize>())) =
+        subst(xi, |z: Info| (z.recs)(z.strong) !== Option::Some(atomic_rec<usize>()), a);
+    let v1 = no_lies(f.strong, (i.recs)(i.strong), i, k, _, ai);
+    let tk: @(together(Option::Some(0), k) === 1) =
+        subst(sym(k0), |z: Nat| together(Option::Some(0), z) === 1, _);
+    let t1 = with_owners(1, _);
+    let r2: @((i.recs)(second(i.strong)) === (y.recs)(second(y.strong))) =
+        trans(congr(sym(xi), |z: Info| (z.recs)(second(z.strong))), sym(same2));
+    let sy: @(i.strong === y.strong) = trans(congr(sym(xi), |z: Info| z.strong), sym(at));
+    let w0 =
+        second_in(
+            f.weak,
+            (i.recs)(second(i.strong)),
+            i,
+            0 + f.late,
+            m,
+            k,
+            p,
+            Option::Some(0),
+            pn,
+            _,
+        );
+    let w1 =
+        moved_second(
+            f.weak,
+            (y.recs)(second(y.strong)),
+            i,
+            y,
+            0 + f.late,
+            0 + f.late + m + together(Option::Some(0), k),
+            subst(
+                r2,
+                |z: Option<Rec>| lies_second(
+                    f.weak,
+                    z,
+                    i,
+                    0 + f.late,
+                    0 + f.late + m + together(Option::Some(0), k),
+                ),
+                w0,
+            ),
+            sy,
+        );
+    let w2 =
+        same_second(
+            f.weak,
+            (y.recs)(second(y.strong)),
+            y,
+            0 + f.late,
+            0 + f.late + m + together(Option::Some(0), k),
+            0 + f.late,
+            0 + f.late + 0 + together(Option::None, 1),
+            w1,
+            _,
+            _,
+        );
+    let ph: @(phase(f.only, y, Option::None)) =
+        subst(sym(fo), |z: Lying| phase(z, y, Option::None), no_only(y));
+    built(
+        b,
+        y.recs,
+        f.only,
+        add(Many::Some(0, y), f.owners),
+        f.weaks,
+        0 + f.late,
+        lie(Lying::Count(1, y), f.strong),
+        f.weak,
+        y,
+        Option::None,
+        1,
+        0,
+        s1,
+        ph,
+        put_count(0, y, f.owners, y, 0, 1, count_of_none(f.owners, i, y, own), _, _),
+        weak_of_none(f.weaks, i, y, same_count(f.weaks, shell(i), m, 0, _, m0)),
+        many_fit(
+            1,
+            0,
+            0 + f.late,
+            y === shell(y),
+            (y.recs)(y.value) === y.held,
+            _,
+            never(0, y === shell(y)),
+            given(1 >= 1, (y.recs)(y.value) === y.held, full),
+        ),
+        put_lies(1, y, f.strong, (y.recs)(y.strong), y, 1, _, c, _, _, _),
+        w2,
+    )
+}
+
+// The value is taken out.
+pub logic fn take_state(
+    x: Info,
+    y: Info,
+    ns: @(y.size === x.size),
+    na: @(y.align === x.align),
+    at: @(y.strong === x.strong),
+    same1: @((y.recs)(y.strong) === (x.recs)(x.strong)),
+    same2: @((y.recs)(second(y.strong)) === (x.recs)(second(x.strong))),
+    rest: @(shell(x) === shell(y)),
+    b: Block,
+    r: Loc -> Option<Rec>,
+    f: Part,
+    i: Info,
+    p: Option<Nat>,
+    k: Nat,
+    m: Nat,
+    h: @(state(b, r, mix(sole(1, x), f), i, p, k, m)),
+) -> @(keeps(Option::Some(b), y.recs, mix(sole(1, y), f))) {
+    let all: @(
+        unfold!(
+            says(
+                b,
+                r,
+                lie(Lying::Count(1, x), f.only),
+                f.owners,
+                f.weaks,
+                0 + f.late,
+                f.strong,
+                f.weak,
+                i,
+                p,
+                k,
+                m,
+            )
+        )
+    ) = h;
+    let lp = lone_phase(1, x, f.only, i, p, _);
+    let fo: @(f.only === Lying::None) = _;
+    let pn: @(p === Option::Some(1)) = _;
+    let xi: @(x === i) = _;
+    let h5 =
+        subst(
+            pn,
+            |z: Option<Nat>| fits(
+                z,
+                k,
+                m,
+                0 + f.late,
+                i === shell(i),
+                (i.recs)(i.value) === i.held,
+            ),
+            _,
+        );
+    let g = one_fit(1, k, m, 0 + f.late, i === shell(i), (i.recs)(i.value) === i.held, h5);
+    let k0: @(k === 0) = _;
+    let own = same_count(f.owners, i, k, 0, _, k0);
+    let t2 = whole_one();
+    let st: @(b.live === true && b.size === i.size && b.align === i.align && r === i.recs) = _;
+    let sx: @(x.size === i.size) = congr(xi, |z: Info| z.size);
+    let ax: @(x.align === i.align) = congr(xi, |z: Info| z.align);
+    let s1: @(stands(b, y.recs, y)) = {
+        let w: @(
+            b.live === true && b.size === y.size && b.align === y.align && y.recs === y.recs
+        ) = _;
+        w
+    };
+    let r1: @((i.recs)(i.strong) === (y.recs)(y.strong)) =
+        trans(congr(sym(xi), |z: Info| (z.recs)(z.strong)), sym(same1));
+    let v0: @(lies(f.strong, (i.recs)(i.strong), i, 0)) =
+        subst(k0, |z: Nat| lies(f.strong, (i.recs)(i.strong), i, z), _);
+    let v1 =
+        zero_lies(
+            f.strong,
+            (y.recs)(y.strong),
+            i,
+            y,
+            subst(r1, |z: Option<Rec>| lies(f.strong, z, i, 0), v0),
+            trans(congr(sym(xi), |z: Info| z.strong), sym(at)),
+        );
+    let tk: @(together(Option::Some(1), k) === 1) =
+        subst(sym(k0), |z: Nat| together(Option::Some(1), z) === 1, _);
+    let r2: @((i.recs)(second(i.strong)) === (y.recs)(second(y.strong))) =
+        trans(congr(sym(xi), |z: Info| (z.recs)(second(z.strong))), sym(same2));
+    let sy: @(i.strong === y.strong) = trans(congr(sym(xi), |z: Info| z.strong), sym(at));
+    let w0 =
+        second_in(
+            f.weak,
+            (i.recs)(second(i.strong)),
+            i,
+            0 + f.late,
+            m,
+            k,
+            p,
+            Option::Some(1),
+            pn,
+            _,
+        );
+    let w1 =
+        moved_second(
+            f.weak,
+            (y.recs)(second(y.strong)),
+            i,
+            y,
+            0 + f.late,
+            0 + f.late + m + together(Option::Some(1), k),
+            subst(
+                r2,
+                |z: Option<Rec>| lies_second(
+                    f.weak,
+                    z,
+                    i,
+                    0 + f.late,
+                    0 + f.late + m + together(Option::Some(1), k),
+                ),
+                w0,
+            ),
+            sy,
+        );
+    let w2 =
+        same_second(
+            f.weak,
+            (y.recs)(second(y.strong)),
+            y,
+            0 + f.late,
+            0 + f.late + m + together(Option::Some(1), k),
+            0 + f.late,
+            0 + f.late + m + together(Option::Some(1), 0),
+            w1,
+            _,
+            _,
+        );
+    let sh: @(shell(i) === shell(y)) = trans(congr(sym(xi), |z: Info| shell(z)), rest);
+    built(
+        b,
+        y.recs,
+        lie(Lying::Count(1, y), f.only),
+        f.owners,
+        f.weaks,
+        0 + f.late,
+        f.strong,
+        f.weak,
+        y,
+        Option::Some(1),
+        0,
+        m,
+        s1,
+        put_phase(1, y, f.only, y, fo, _),
+        count_of_none(f.owners, i, y, own),
+        subst(sh, |z: Info| count(f.weaks, z, m), _),
+        one_fits(1, m, 0 + f.late, y === shell(y), (y.recs)(y.value) === y.held, _, _, _),
+        v1,
+        w2,
+    )
+}
+
+// The second count ends, once nobody is left.
+pub logic fn end_second_state(
+    x: Info,
+    y: Info,
+    q: Info,
+    ns: @(y.size === x.size),
+    na: @(y.align === x.align),
+    at: @(y.strong === x.strong),
+    same1: @((y.recs)(y.strong) === (x.recs)(x.strong)),
+    d: @((y.recs)(second(y.strong)) !== Option::Some(atomic_rec<usize>())),
+    b: Block,
+    r: Loc -> Option<Rec>,
+    f: Part,
+    i: Info,
+    p: Option<Nat>,
+    k: Nat,
+    m: Nat,
+    h: @(
+        state(
+            b,
+            r,
+            mix(
+                part(
+                    Lying::Count(2, x),
+                    Many::None,
+                    Many::None,
+                    0,
+                    Lying::None,
+                    Lying::Count(0, q),
+                ),
+                f,
+            ),
+            i,
+            p,
+            k,
+            m,
+        )
+    ),
+) -> @(keeps(Option::Some(b), y.recs, mix(sole(2, y), f))) {
+    let all: @(
+        unfold!(
+            says(
+                b,
+                r,
+                lie(Lying::Count(2, x), f.only),
+                f.owners,
+                f.weaks,
+                0 + f.late,
+                f.strong,
+                lie(Lying::Count(0, q), f.weak),
+                i,
+                p,
+                k,
+                m,
+            )
+        )
+    ) = h;
+    let lp = lone_phase(2, x, f.only, i, p, _);
+    let fo: @(f.only === Lying::None) = _;
+    let pn: @(p === Option::Some(2)) = _;
+    let xi: @(x === i) = _;
+    let h5 =
+        subst(
+            pn,
+            |z: Option<Nat>| fits(
+                z,
+                k,
+                m,
+                0 + f.late,
+                i === shell(i),
+                (i.recs)(i.value) === i.held,
+            ),
+            _,
+        );
+    let g = one_fit(2, k, m, 0 + f.late, i === shell(i), (i.recs)(i.value) === i.held, h5);
+    let k0: @(k === 0) = _;
+    let ne: @(2 !== 1) = _;
+    let m0: @(m === 0) = _;
+    let own = same_count(f.owners, i, k, 0, _, k0);
+    let t2 = whole_one();
+    let st: @(b.live === true && b.size === i.size && b.align === i.align && r === i.recs) = _;
+    let sx: @(x.size === i.size) = congr(xi, |z: Info| z.size);
+    let ax: @(x.align === i.align) = congr(xi, |z: Info| z.align);
+    let s1: @(stands(b, y.recs, y)) = {
+        let w: @(
+            b.live === true && b.size === y.size && b.align === y.align && y.recs === y.recs
+        ) = _;
+        w
+    };
+    let r1: @((i.recs)(i.strong) === (y.recs)(y.strong)) =
+        trans(congr(sym(xi), |z: Info| (z.recs)(z.strong)), sym(same1));
+    let v0: @(lies(f.strong, (i.recs)(i.strong), i, 0)) =
+        subst(k0, |z: Nat| lies(f.strong, (i.recs)(i.strong), i, z), _);
+    let v1 =
+        zero_lies(
+            f.strong,
+            (y.recs)(y.strong),
+            i,
+            y,
+            subst(r1, |z: Option<Rec>| lies(f.strong, z, i, 0), v0),
+            trans(congr(sym(xi), |z: Info| z.strong), sym(at)),
+        );
+    let l =
+        lone_second(
+            0,
+            q,
+            f.weak,
+            (i.recs)(second(i.strong)),
+            i,
+            0 + f.late,
+            0 + f.late + m + together(p, k),
+            _,
+        );
+    let l0: @(0 + f.late === 0) = _;
+    built(
+        b,
+        y.recs,
+        lie(Lying::Count(2, y), f.only),
+        f.owners,
+        f.weaks,
+        0 + f.late,
+        f.strong,
+        f.weak,
+        y,
+        Option::Some(2),
+        0,
+        0,
+        s1,
+        put_phase(2, y, f.only, y, fo, _),
+        count_of_none(f.owners, i, y, own),
+        weak_of_none(f.weaks, i, y, same_count(f.weaks, shell(i), m, 0, _, m0)),
+        one_fits(2, 0, 0 + f.late, y === shell(y), (y.recs)(y.value) === y.held, _, _, _),
+        v1,
+        none_second(
+            f.weak,
+            (y.recs)(second(y.strong)),
+            y,
+            0 + f.late,
+            0 + f.late + 0 + together(Option::Some(2), 0),
+            _,
+            d,
+            l0,
+        ),
+    )
+}
+
+// So does the first.
+pub logic fn end_first_state(
+    x: Info,
+    y: Info,
+    q: Info,
+    ns: @(y.size === x.size),
+    na: @(y.align === x.align),
+    at: @(y.strong === x.strong),
+    same2: @((y.recs)(second(y.strong)) === (x.recs)(second(x.strong))),
+    d: @((y.recs)(y.strong) !== Option::Some(atomic_rec<usize>())),
+    b: Block,
+    r: Loc -> Option<Rec>,
+    f: Part,
+    i: Info,
+    p: Option<Nat>,
+    k: Nat,
+    m: Nat,
+    h: @(
+        state(
+            b,
+            r,
+            mix(
+                part(
+                    Lying::Count(2, x),
+                    Many::None,
+                    Many::None,
+                    0,
+                    Lying::Count(0, q),
+                    Lying::None,
+                ),
+                f,
+            ),
+            i,
+            p,
+            k,
+            m,
+        )
+    ),
+) -> @(keeps(Option::Some(b), y.recs, mix(sole(2, y), f))) {
+    let all: @(
+        unfold!(
+            says(
+                b,
+                r,
+                lie(Lying::Count(2, x), f.only),
+                f.owners,
+                f.weaks,
+                0 + f.late,
+                lie(Lying::Count(0, q), f.strong),
+                f.weak,
+                i,
+                p,
+                k,
+                m,
+            )
+        )
+    ) = h;
+    let lp = lone_phase(2, x, f.only, i, p, _);
+    let fo: @(f.only === Lying::None) = _;
+    let pn: @(p === Option::Some(2)) = _;
+    let xi: @(x === i) = _;
+    let h5 =
+        subst(
+            pn,
+            |z: Option<Nat>| fits(
+                z,
+                k,
+                m,
+                0 + f.late,
+                i === shell(i),
+                (i.recs)(i.value) === i.held,
+            ),
+            _,
+        );
+    let g = one_fit(2, k, m, 0 + f.late, i === shell(i), (i.recs)(i.value) === i.held, h5);
+    let k0: @(k === 0) = _;
+    let ne: @(2 !== 1) = _;
+    let m0: @(m === 0) = _;
+    let own = same_count(f.owners, i, k, 0, _, k0);
+    let t2 = whole_one();
+    let st: @(b.live === true && b.size === i.size && b.align === i.align && r === i.recs) = _;
+    let sx: @(x.size === i.size) = congr(xi, |z: Info| z.size);
+    let ax: @(x.align === i.align) = congr(xi, |z: Info| z.align);
+    let s1: @(stands(b, y.recs, y)) = {
+        let w: @(
+            b.live === true && b.size === y.size && b.align === y.align && y.recs === y.recs
+        ) = _;
+        w
+    };
+    let l = lone_lies(0, q, f.strong, (i.recs)(i.strong), i, k, _);
+    let tk: @(together(Option::Some(2), k) === 0) =
+        subst(sym(k0), |z: Nat| together(Option::Some(2), z) === 0, _);
+    let r2: @((i.recs)(second(i.strong)) === (y.recs)(second(y.strong))) =
+        trans(congr(sym(xi), |z: Info| (z.recs)(second(z.strong))), sym(same2));
+    let sy: @(i.strong === y.strong) = trans(congr(sym(xi), |z: Info| z.strong), sym(at));
+    let w0 =
+        second_in(
+            f.weak,
+            (i.recs)(second(i.strong)),
+            i,
+            0 + f.late,
+            m,
+            k,
+            p,
+            Option::Some(2),
+            pn,
+            _,
+        );
+    let w1 =
+        moved_second(
+            f.weak,
+            (y.recs)(second(y.strong)),
+            i,
+            y,
+            0 + f.late,
+            0 + f.late + m + together(Option::Some(2), k),
+            subst(
+                r2,
+                |z: Option<Rec>| lies_second(
+                    f.weak,
+                    z,
+                    i,
+                    0 + f.late,
+                    0 + f.late + m + together(Option::Some(2), k),
+                ),
+                w0,
+            ),
+            sy,
+        );
+    let w2 =
+        same_second(
+            f.weak,
+            (y.recs)(second(y.strong)),
+            y,
+            0 + f.late,
+            0 + f.late + m + together(Option::Some(2), k),
+            0 + f.late,
+            0 + f.late + 0 + together(Option::Some(2), 0),
+            w1,
+            _,
+            _,
+        );
+    built(
+        b,
+        y.recs,
+        lie(Lying::Count(2, y), f.only),
+        f.owners,
+        f.weaks,
+        0 + f.late,
+        f.strong,
+        f.weak,
+        y,
+        Option::Some(2),
+        0,
+        0,
+        s1,
+        put_phase(2, y, f.only, y, fo, _),
+        count_of_none(f.owners, i, y, own),
+        weak_of_none(f.weaks, i, y, same_count(f.weaks, shell(i), m, 0, _, m0)),
+        one_fits(2, 0, 0 + f.late, y === shell(y), (y.recs)(y.value) === y.held, _, _, _),
+        none_lies(f.strong, (y.recs)(y.strong), y, 0, _, d),
+        w2,
+    )
+}
+
+// Without counts it is as if it were new.
+pub logic fn fresh_state(
+    x: Info,
+    y: Info,
+    ns: @(y.size === x.size),
+    na: @(y.align === x.align),
+    a: @((x.recs)(x.strong) !== Option::Some(atomic_rec<usize>())),
+    b2: @((x.recs)(second(x.strong)) !== Option::Some(atomic_rec<usize>())),
+    c: @((y.recs)(y.strong) !== Option::Some(atomic_rec<usize>())),
+    d: @((y.recs)(second(y.strong)) !== Option::Some(atomic_rec<usize>())),
+    b: Block,
+    r: Loc -> Option<Rec>,
+    f: Part,
+    i: Info,
+    p: Option<Nat>,
+    k: Nat,
+    m: Nat,
+    h: @(state(b, r, mix(sole(2, x), f), i, p, k, m)),
+) -> @(keeps(Option::Some(b), y.recs, mix(sole(0, y), f))) {
+    let all: @(
+        unfold!(
+            says(
+                b,
+                r,
+                lie(Lying::Count(2, x), f.only),
+                f.owners,
+                f.weaks,
+                0 + f.late,
+                f.strong,
+                f.weak,
+                i,
+                p,
+                k,
+                m,
+            )
+        )
+    ) = h;
+    let lp = lone_phase(2, x, f.only, i, p, _);
+    let fo: @(f.only === Lying::None) = _;
+    let pn: @(p === Option::Some(2)) = _;
+    let xi: @(x === i) = _;
+    let h5 =
+        subst(
+            pn,
+            |z: Option<Nat>| fits(
+                z,
+                k,
+                m,
+                0 + f.late,
+                i === shell(i),
+                (i.recs)(i.value) === i.held,
+            ),
+            _,
+        );
+    let g = one_fit(2, k, m, 0 + f.late, i === shell(i), (i.recs)(i.value) === i.held, h5);
+    let k0: @(k === 0) = _;
+    let ne: @(2 !== 1) = _;
+    let m0: @(m === 0) = _;
+    let own = same_count(f.owners, i, k, 0, _, k0);
+    let t2 = whole_one();
+    let st: @(b.live === true && b.size === i.size && b.align === i.align && r === i.recs) = _;
+    let sx: @(x.size === i.size) = congr(xi, |z: Info| z.size);
+    let ax: @(x.align === i.align) = congr(xi, |z: Info| z.align);
+    let s1: @(stands(b, y.recs, y)) = {
+        let w: @(
+            b.live === true && b.size === y.size && b.align === y.align && y.recs === y.recs
+        ) = _;
+        w
+    };
+    let ai: @((i.recs)(i.strong) !== Option::Some(atomic_rec<usize>())) =
+        subst(xi, |z: Info| (z.recs)(z.strong) !== Option::Some(atomic_rec<usize>()), a);
+    let bi: @((i.recs)(second(i.strong)) !== Option::Some(atomic_rec<usize>())) =
+        subst(xi, |z: Info| (z.recs)(second(z.strong)) !== Option::Some(atomic_rec<usize>()), b2);
+    let w1 =
+        no_lies_second(
+            f.weak,
+            (i.recs)(second(i.strong)),
+            i,
+            0 + f.late,
+            0 + f.late + m + together(p, k),
+            _,
+            bi,
+        );
+    let l0: @(0 + f.late === 0) = _;
+    let v1 = no_lies(f.strong, (i.recs)(i.strong), i, k, _, ai);
+    built(
+        b,
+        y.recs,
+        lie(Lying::Count(0, y), f.only),
+        f.owners,
+        f.weaks,
+        0 + f.late,
+        f.strong,
+        f.weak,
+        y,
+        Option::Some(0),
+        0,
+        0,
+        s1,
+        put_phase(0, y, f.only, y, fo, _),
+        count_of_none(f.owners, i, y, own),
+        weak_of_none(f.weaks, i, y, same_count(f.weaks, shell(i), m, 0, _, m0)),
+        one_fits(0, 0, 0 + f.late, y === shell(y), (y.recs)(y.value) === y.held, _, _, _),
+        none_lies(f.strong, (y.recs)(y.strong), y, 0, _, c),
+        none_second(
+            f.weak,
+            (y.recs)(second(y.strong)),
+            y,
+            0 + f.late,
+            0 + f.late + 0 + together(Option::Some(0), 0),
+            _,
+            d,
+            l0,
+        ),
+    )
+}
+
+// ---- The steps, for whatever else is out. ----
+
+// May `p` become `q` while what is stored goes from `r` to `s`?
+pub logic fn changes(p: Part, q: Part, r: Loc -> Option<Rec>, s: Loc -> Option<Rec>) -> Prop {
+    turns(p, q, r, s)
+}
+
+pub logic fn changes_at(
+    p: Part,
+    q: Part,
+    r: Loc -> Option<Rec>,
+    s: Loc -> Option<Rec>,
+    h: @(changes(p, q, r, s)),
+    b: Option<Block>,
+    f: Part,
+    k: @(Part::keeps(b, r, <Part as Charter>::join(p, f))),
+) -> @(Part::keeps(b, s, <Part as Charter>::join(q, f))) {
+    let all: @(
+        forall |b: Option<Block>| forall |f: Part| keeps(b, r, mix(p, f)) ==> keeps(b, s, mix(q, f))
+    ) = h;
+    all(b)(f)(k)
+}
+
+// The same while nothing that is stored changes.
+pub logic fn moves(p: Part, q: Part) -> Prop {
+    forall |r: Loc -> Option<Rec>| changes(p, q, r, r)
+}
+
+pub logic fn moves_at(
+    p: Part,
+    q: Part,
+    h: @(moves(p, q)),
+    b: Option<Block>,
+    r: Loc -> Option<Rec>,
+    f: Part,
+    k: @(Part::keeps(b, r, <Part as Charter>::join(p, f))),
+) -> @(Part::keeps(b, r, <Part as Charter>::join(q, f))) {
+    let all: @(forall |r: Loc -> Option<Rec>| changes(p, q, r, r)) = h;
+    changes_at(p, q, r, r, all(r), b, f, k)
+}
+
+pub logic fn not_blank(
+    p: Part,
+    some: @(
+        !(
+            p.only === Lying::None && p.owners === Many::None && p.strong === Lying::None
+                && p.weak === Lying::None
+        )
+    ),
+    f: Part,
+) -> @(mix(p, f) !== blank()) {
+    if e: classical!(mix(p, f) === blank()) {
+        let a: @(lie(p.only, f.only) === Lying::None) =
+            subst(sym(e), |z: Part| z.only === Lying::None, _);
+        let b: @(add(p.owners, f.owners) === Many::None) =
+            subst(sym(e), |z: Part| z.owners === Many::None, _);
+        let c: @(lie(p.strong, f.strong) === Lying::None) =
+            subst(sym(e), |z: Part| z.strong === Lying::None, _);
+        let d: @(lie(p.weak, f.weak) === Lying::None) =
+            subst(sym(e), |z: Part| z.weak === Lying::None, _);
+        let a1 = lie_some(p.only, f.only);
+        let b1 = add_some(p.owners, f.owners);
+        let c1 = lie_some(p.strong, f.strong);
+        let d1 = lie_some(p.weak, f.weak);
+        unreachable(_)
+    } else {
+        e
+    }
+}
+
+// One more handle.
+pub logic fn clone(j: Info, n: Nat, pos: @(n >= 1)) -> @(
+    moves(
+        at_first(n, j),
+        part(Lying::None, Many::Some(0, j), Many::None, 0, Lying::Count(n + 1, j), Lying::None),
+    )
+) {
+    let some: @(
+        !(
+            (at_first(n, j)).only === Lying::None && (at_first(n, j)).owners === Many::None
+                && (at_first(n, j)).strong === Lying::None
+                && (at_first(n, j)).weak === Lying::None
+        )
+    ) = {
+        let no: @(Lying::Count(n, j) !== Lying::None) = _;
+        _
+    };
+    let all: @(
+        forall |r: Loc -> Option<Rec>|
+            changes(
+                at_first(n, j),
+                part(
+                    Lying::None,
+                    Many::Some(0, j),
+                    Many::None,
+                    0,
+                    Lying::Count(n + 1, j),
+                    Lying::None,
+                ),
+                r,
+                r,
+            )
+    ) =
+        |r: Loc -> Option<Rec>| turn_by(
+            at_first(n, j),
+            part(Lying::None, Many::Some(0, j), Many::None, 0, Lying::Count(n + 1, j), Lying::None),
+            r,
+            r,
+            |f: Part| not_blank(at_first(n, j), some, f),
+            |b: Block| |f: Part| |i: Info| |p: Option<Nat>| |k: Nat| |m: Nat| |
+                h: @(state(b, r, mix(at_first(n, j), f), i, p, k, m)),
+            | clone_state(j, n, pos, b, r, f, i, p, k, m, h),
+        );
+    all
+}
+
+// One less, not the last.
+pub logic fn drop(j: Info, n: Nat) -> @(
+    moves(
+        part(Lying::None, Many::Some(0, j), Many::None, 0, Lying::Count(n + 2, j), Lying::None),
+        at_first(n + 1, j),
+    )
+) {
+    let some: @(
+        !(
+            (
+                part(
+                    Lying::None,
+                    Many::Some(0, j),
+                    Many::None,
+                    0,
+                    Lying::Count(n + 2, j),
+                    Lying::None,
+                )
+            )
+                .only
+                === Lying::None
+                && (
+                    part(
+                        Lying::None,
+                        Many::Some(0, j),
+                        Many::None,
+                        0,
+                        Lying::Count(n + 2, j),
+                        Lying::None,
+                    )
+                )
+                    .owners
+                    === Many::None
+                && (
+                    part(
+                        Lying::None,
+                        Many::Some(0, j),
+                        Many::None,
+                        0,
+                        Lying::Count(n + 2, j),
+                        Lying::None,
+                    )
+                )
+                    .strong
+                    === Lying::None
+                && (
+                    part(
+                        Lying::None,
+                        Many::Some(0, j),
+                        Many::None,
+                        0,
+                        Lying::Count(n + 2, j),
+                        Lying::None,
+                    )
+                )
+                    .weak
+                    === Lying::None
+        )
+    ) = {
+        let no: @(Many::Some(0, j) !== Many::None) = _;
+        _
+    };
+    let all: @(
+        forall |r: Loc -> Option<Rec>|
+            changes(
+                part(
+                    Lying::None,
+                    Many::Some(0, j),
+                    Many::None,
+                    0,
+                    Lying::Count(n + 2, j),
+                    Lying::None,
+                ),
+                at_first(n + 1, j),
+                r,
+                r,
+            )
+    ) =
+        |r: Loc -> Option<Rec>| turn_by(
+            part(Lying::None, Many::Some(0, j), Many::None, 0, Lying::Count(n + 2, j), Lying::None),
+            at_first(n + 1, j),
+            r,
+            r,
+            |f: Part| not_blank(
+                part(
+                    Lying::None,
+                    Many::Some(0, j),
+                    Many::None,
+                    0,
+                    Lying::Count(n + 2, j),
+                    Lying::None,
+                ),
+                some,
+                f,
+            ),
+            |b: Block| |f: Part| |i: Info| |p: Option<Nat>| |k: Nat| |m: Nat| |
+                h: @(
+                    state(
+                        b,
+                        r,
+                        mix(
+                            part(
+                                Lying::None,
+                                Many::Some(0, j),
+                                Many::None,
+                                0,
+                                Lying::Count(n + 2, j),
+                                Lying::None,
+                            ),
+                            f,
+                        ),
+                        i,
+                        p,
+                        k,
+                        m,
+                    )
+                ),
+            | drop_state(j, n, b, r, f, i, p, k, m, h),
+        );
+    all
+}
+
+// The last one.
+pub logic fn last(j: Info) -> @(
+    moves(
+        part(Lying::None, Many::Some(0, j), Many::None, 0, Lying::Count(1, j), Lying::None),
+        part(Lying::Count(1, j), Many::None, Many::None, 0, Lying::Count(0, j), Lying::None),
+    )
+) {
+    let some: @(
+        !(
+            (part(Lying::None, Many::Some(0, j), Many::None, 0, Lying::Count(1, j), Lying::None))
+                .only
+                === Lying::None
+                && (
+                    part(
+                        Lying::None,
+                        Many::Some(0, j),
+                        Many::None,
+                        0,
+                        Lying::Count(1, j),
+                        Lying::None,
+                    )
+                )
+                    .owners
+                    === Many::None
+                && (
+                    part(
+                        Lying::None,
+                        Many::Some(0, j),
+                        Many::None,
+                        0,
+                        Lying::Count(1, j),
+                        Lying::None,
+                    )
+                )
+                    .strong
+                    === Lying::None
+                && (
+                    part(
+                        Lying::None,
+                        Many::Some(0, j),
+                        Many::None,
+                        0,
+                        Lying::Count(1, j),
+                        Lying::None,
+                    )
+                )
+                    .weak
+                    === Lying::None
+        )
+    ) = {
+        let no: @(Many::Some(0, j) !== Many::None) = _;
+        _
+    };
+    let all: @(
+        forall |r: Loc -> Option<Rec>|
+            changes(
+                part(Lying::None, Many::Some(0, j), Many::None, 0, Lying::Count(1, j), Lying::None),
+                part(
+                    Lying::Count(1, j),
+                    Many::None,
+                    Many::None,
+                    0,
+                    Lying::Count(0, j),
+                    Lying::None,
+                ),
+                r,
+                r,
+            )
+    ) =
+        |r: Loc -> Option<Rec>| turn_by(
+            part(Lying::None, Many::Some(0, j), Many::None, 0, Lying::Count(1, j), Lying::None),
+            part(Lying::Count(1, j), Many::None, Many::None, 0, Lying::Count(0, j), Lying::None),
+            r,
+            r,
+            |f: Part| not_blank(
+                part(Lying::None, Many::Some(0, j), Many::None, 0, Lying::Count(1, j), Lying::None),
+                some,
+                f,
+            ),
+            |b: Block| |f: Part| |i: Info| |p: Option<Nat>| |k: Nat| |m: Nat| |
+                h: @(
+                    state(
+                        b,
+                        r,
+                        mix(
+                            part(
+                                Lying::None,
+                                Many::Some(0, j),
+                                Many::None,
+                                0,
+                                Lying::Count(1, j),
+                                Lying::None,
+                            ),
+                            f,
+                        ),
+                        i,
+                        p,
+                        k,
+                        m,
+                    )
+                ),
+            | last_state(j, b, r, f, i, p, k, m, h),
+        );
+    all
+}
+
+// One more weak claim, which says nothing yet.
+pub logic fn late(j: Info, n: Nat, pos: @(n >= 1)) -> @(
+    moves(
+        at_second(n, j),
+        part(Lying::None, Many::None, Many::None, 1, Lying::None, Lying::Count(n + 1, j)),
+    )
+) {
+    let some: @(
+        !(
+            (at_second(n, j)).only === Lying::None && (at_second(n, j)).owners === Many::None
+                && (at_second(n, j)).strong === Lying::None
+                && (at_second(n, j)).weak === Lying::None
+        )
+    ) = {
+        let no: @(Lying::Count(n, j) !== Lying::None) = _;
+        _
+    };
+    let all: @(
+        forall |r: Loc -> Option<Rec>|
+            changes(
+                at_second(n, j),
+                part(Lying::None, Many::None, Many::None, 1, Lying::None, Lying::Count(n + 1, j)),
+                r,
+                r,
+            )
+    ) =
+        |r: Loc -> Option<Rec>| turn_by(
+            at_second(n, j),
+            part(Lying::None, Many::None, Many::None, 1, Lying::None, Lying::Count(n + 1, j)),
+            r,
+            r,
+            |f: Part| not_blank(at_second(n, j), some, f),
+            |b: Block| |f: Part| |i: Info| |p: Option<Nat>| |k: Nat| |m: Nat| |
+                h: @(state(b, r, mix(at_second(n, j), f), i, p, k, m)),
+            | late_state(j, n, pos, b, r, f, i, p, k, m, h),
+        );
+    all
+}
+
+// Beside a handle it can be named.
+pub logic fn name(j: Info) -> @(
+    moves(
+        part(Lying::None, Many::Some(0, j), Many::None, 1, Lying::None, Lying::None),
+        part(Lying::None, Many::Some(0, j), Many::Some(0, shell(j)), 0, Lying::None, Lying::None),
+    )
+) {
+    let some: @(
+        !(
+            (part(Lying::None, Many::Some(0, j), Many::None, 1, Lying::None, Lying::None)).only
+                === Lying::None
+                && (part(Lying::None, Many::Some(0, j), Many::None, 1, Lying::None, Lying::None))
+                    .owners
+                    === Many::None
+                && (part(Lying::None, Many::Some(0, j), Many::None, 1, Lying::None, Lying::None))
+                    .strong
+                    === Lying::None
+                && (part(Lying::None, Many::Some(0, j), Many::None, 1, Lying::None, Lying::None))
+                    .weak
+                    === Lying::None
+        )
+    ) = {
+        let no: @(Many::Some(0, j) !== Many::None) = _;
+        _
+    };
+    let all: @(
+        forall |r: Loc -> Option<Rec>|
+            changes(
+                part(Lying::None, Many::Some(0, j), Many::None, 1, Lying::None, Lying::None),
+                part(
+                    Lying::None,
+                    Many::Some(0, j),
+                    Many::Some(0, shell(j)),
+                    0,
+                    Lying::None,
+                    Lying::None,
+                ),
+                r,
+                r,
+            )
+    ) =
+        |r: Loc -> Option<Rec>| turn_by(
+            part(Lying::None, Many::Some(0, j), Many::None, 1, Lying::None, Lying::None),
+            part(
+                Lying::None,
+                Many::Some(0, j),
+                Many::Some(0, shell(j)),
+                0,
+                Lying::None,
+                Lying::None,
+            ),
+            r,
+            r,
+            |f: Part| not_blank(
+                part(Lying::None, Many::Some(0, j), Many::None, 1, Lying::None, Lying::None),
+                some,
+                f,
+            ),
+            |b: Block| |f: Part| |i: Info| |p: Option<Nat>| |k: Nat| |m: Nat| |
+                h: @(
+                    state(
+                        b,
+                        r,
+                        mix(
+                            part(
+                                Lying::None,
+                                Many::Some(0, j),
+                                Many::None,
+                                1,
+                                Lying::None,
+                                Lying::None,
+                            ),
+                            f,
+                        ),
+                        i,
+                        p,
+                        k,
+                        m,
+                    )
+                ),
+            | name_state(j, b, r, f, i, p, k, m, h),
+        );
+    all
+}
+
+// One weak claim less, not the last.
+pub logic fn weak_drop(j: Info, q: Info, n: Nat) -> @(
+    moves(
+        part(Lying::None, Many::None, Many::Some(0, j), 0, Lying::None, Lying::Count(n + 2, q)),
+        at_second(n + 1, q),
+    )
+) {
+    let some: @(
+        !(
+            (
+                part(
+                    Lying::None,
+                    Many::None,
+                    Many::Some(0, j),
+                    0,
+                    Lying::None,
+                    Lying::Count(n + 2, q),
+                )
+            )
+                .only
+                === Lying::None
+                && (
+                    part(
+                        Lying::None,
+                        Many::None,
+                        Many::Some(0, j),
+                        0,
+                        Lying::None,
+                        Lying::Count(n + 2, q),
+                    )
+                )
+                    .owners
+                    === Many::None
+                && (
+                    part(
+                        Lying::None,
+                        Many::None,
+                        Many::Some(0, j),
+                        0,
+                        Lying::None,
+                        Lying::Count(n + 2, q),
+                    )
+                )
+                    .strong
+                    === Lying::None
+                && (
+                    part(
+                        Lying::None,
+                        Many::None,
+                        Many::Some(0, j),
+                        0,
+                        Lying::None,
+                        Lying::Count(n + 2, q),
+                    )
+                )
+                    .weak
+                    === Lying::None
+        )
+    ) = {
+        let no: @(Lying::Count(n + 2, q) !== Lying::None) = _;
+        _
+    };
+    let all: @(
+        forall |r: Loc -> Option<Rec>|
+            changes(
+                part(
+                    Lying::None,
+                    Many::None,
+                    Many::Some(0, j),
+                    0,
+                    Lying::None,
+                    Lying::Count(n + 2, q),
+                ),
+                at_second(n + 1, q),
+                r,
+                r,
+            )
+    ) =
+        |r: Loc -> Option<Rec>| turn_by(
+            part(Lying::None, Many::None, Many::Some(0, j), 0, Lying::None, Lying::Count(n + 2, q)),
+            at_second(n + 1, q),
+            r,
+            r,
+            |f: Part| not_blank(
+                part(
+                    Lying::None,
+                    Many::None,
+                    Many::Some(0, j),
+                    0,
+                    Lying::None,
+                    Lying::Count(n + 2, q),
+                ),
+                some,
+                f,
+            ),
+            |b: Block| |f: Part| |i: Info| |p: Option<Nat>| |k: Nat| |m: Nat| |
+                h: @(
+                    state(
+                        b,
+                        r,
+                        mix(
+                            part(
+                                Lying::None,
+                                Many::None,
+                                Many::Some(0, j),
+                                0,
+                                Lying::None,
+                                Lying::Count(n + 2, q),
+                            ),
+                            f,
+                        ),
+                        i,
+                        p,
+                        k,
+                        m,
+                    )
+                ),
+            | weak_drop_state(j, q, n, b, r, f, i, p, k, m, h),
+        );
+    all
+}
+
+// The last one.
+pub logic fn weak_last(j: Info, q: Info) -> @(
+    moves(
+        part(Lying::None, Many::None, Many::Some(0, j), 0, Lying::None, Lying::Count(1, q)),
+        part(Lying::Count(2, j), Many::None, Many::None, 0, Lying::None, Lying::Count(0, q)),
+    )
+) {
+    let some: @(
+        !(
+            (part(Lying::None, Many::None, Many::Some(0, j), 0, Lying::None, Lying::Count(1, q)))
+                .only
+                === Lying::None
+                && (
+                    part(
+                        Lying::None,
+                        Many::None,
+                        Many::Some(0, j),
+                        0,
+                        Lying::None,
+                        Lying::Count(1, q),
+                    )
+                )
+                    .owners
+                    === Many::None
+                && (
+                    part(
+                        Lying::None,
+                        Many::None,
+                        Many::Some(0, j),
+                        0,
+                        Lying::None,
+                        Lying::Count(1, q),
+                    )
+                )
+                    .strong
+                    === Lying::None
+                && (
+                    part(
+                        Lying::None,
+                        Many::None,
+                        Many::Some(0, j),
+                        0,
+                        Lying::None,
+                        Lying::Count(1, q),
+                    )
+                )
+                    .weak
+                    === Lying::None
+        )
+    ) = {
+        let no: @(Lying::Count(1, q) !== Lying::None) = _;
+        _
+    };
+    let all: @(
+        forall |r: Loc -> Option<Rec>|
+            changes(
+                part(Lying::None, Many::None, Many::Some(0, j), 0, Lying::None, Lying::Count(1, q)),
+                part(
+                    Lying::Count(2, j),
+                    Many::None,
+                    Many::None,
+                    0,
+                    Lying::None,
+                    Lying::Count(0, q),
+                ),
+                r,
+                r,
+            )
+    ) =
+        |r: Loc -> Option<Rec>| turn_by(
+            part(Lying::None, Many::None, Many::Some(0, j), 0, Lying::None, Lying::Count(1, q)),
+            part(Lying::Count(2, j), Many::None, Many::None, 0, Lying::None, Lying::Count(0, q)),
+            r,
+            r,
+            |f: Part| not_blank(
+                part(Lying::None, Many::None, Many::Some(0, j), 0, Lying::None, Lying::Count(1, q)),
+                some,
+                f,
+            ),
+            |b: Block| |f: Part| |i: Info| |p: Option<Nat>| |k: Nat| |m: Nat| |
+                h: @(
+                    state(
+                        b,
+                        r,
+                        mix(
+                            part(
+                                Lying::None,
+                                Many::None,
+                                Many::Some(0, j),
+                                0,
+                                Lying::None,
+                                Lying::Count(1, q),
+                            ),
+                            f,
+                        ),
+                        i,
+                        p,
+                        k,
+                        m,
+                    )
+                ),
+            | weak_last_state(j, q, b, r, f, i, p, k, m, h),
+        );
+    all
+}
+
+// Without the value, the last handle is a weak claim.
+pub logic fn gone(j: Info, clean: @(j === shell(j))) -> @(
+    moves(
+        part(Lying::Count(1, j), Many::None, Many::None, 0, Lying::None, Lying::None),
+        part(Lying::None, Many::None, Many::Some(0, j), 0, Lying::None, Lying::None),
+    )
+) {
+    let some: @(
+        !(
+            (part(Lying::Count(1, j), Many::None, Many::None, 0, Lying::None, Lying::None)).only
+                === Lying::None
+                && (part(Lying::Count(1, j), Many::None, Many::None, 0, Lying::None, Lying::None))
+                    .owners
+                    === Many::None
+                && (part(Lying::Count(1, j), Many::None, Many::None, 0, Lying::None, Lying::None))
+                    .strong
+                    === Lying::None
+                && (part(Lying::Count(1, j), Many::None, Many::None, 0, Lying::None, Lying::None))
+                    .weak
+                    === Lying::None
+        )
+    ) = {
+        let no: @(Lying::Count(1, j) !== Lying::None) = _;
+        _
+    };
+    let all: @(
+        forall |r: Loc -> Option<Rec>|
+            changes(
+                part(Lying::Count(1, j), Many::None, Many::None, 0, Lying::None, Lying::None),
+                part(Lying::None, Many::None, Many::Some(0, j), 0, Lying::None, Lying::None),
+                r,
+                r,
+            )
+    ) =
+        |r: Loc -> Option<Rec>| turn_by(
+            part(Lying::Count(1, j), Many::None, Many::None, 0, Lying::None, Lying::None),
+            part(Lying::None, Many::None, Many::Some(0, j), 0, Lying::None, Lying::None),
+            r,
+            r,
+            |f: Part| not_blank(
+                part(Lying::Count(1, j), Many::None, Many::None, 0, Lying::None, Lying::None),
+                some,
+                f,
+            ),
+            |b: Block| |f: Part| |i: Info| |p: Option<Nat>| |k: Nat| |m: Nat| |
+                h: @(
+                    state(
+                        b,
+                        r,
+                        mix(
+                            part(
+                                Lying::Count(1, j),
+                                Many::None,
+                                Many::None,
+                                0,
+                                Lying::None,
+                                Lying::None,
+                            ),
+                            f,
+                        ),
+                        i,
+                        p,
+                        k,
+                        m,
+                    )
+                ),
+            | gone_state(j, clean, b, r, f, i, p, k, m, h),
+        );
+    all
+}
+
+// Anything is stored, while there are no counts.
+pub logic fn store(
+    x: Info,
+    y: Info,
+    ns: @(y.size === x.size),
+    na: @(y.align === x.align),
+    a: @((x.recs)(x.strong) !== Option::Some(atomic_rec<usize>())),
+    b2: @((x.recs)(second(x.strong)) !== Option::Some(atomic_rec<usize>())),
+    c: @((y.recs)(y.strong) !== Option::Some(atomic_rec<usize>())),
+    d: @((y.recs)(second(y.strong)) !== Option::Some(atomic_rec<usize>())),
+) -> @(changes(sole(0, x), sole(0, y), x.recs, y.recs)) {
+    let some: @(
+        !(
+            (sole(0, x)).only === Lying::None && (sole(0, x)).owners === Many::None
+                && (sole(0, x)).strong === Lying::None
+                && (sole(0, x)).weak === Lying::None
+        )
+    ) = {
+        let no: @(Lying::Count(0, x) !== Lying::None) = _;
+        _
+    };
+    turn_by(
+        sole(0, x),
+        sole(0, y),
+        x.recs,
+        y.recs,
+        |f: Part| not_blank(sole(0, x), some, f),
+        |b: Block| |f: Part| |i: Info| |p: Option<Nat>| |k: Nat| |m: Nat| |
+            h: @(state(b, x.recs, mix(sole(0, x), f), i, p, k, m)),
+        | store_state(x, y, ns, na, a, b2, c, d, b, x.recs, f, i, p, k, m, h),
+    )
+}
+
+// The second count starts.
+pub logic fn start_second(
+    x: Info,
+    y: Info,
+    ns: @(y.size === x.size),
+    na: @(y.align === x.align),
+    a: @((x.recs)(x.strong) !== Option::Some(atomic_rec<usize>())),
+    b2: @((x.recs)(second(x.strong)) !== Option::Some(atomic_rec<usize>())),
+    c: @((y.recs)(y.strong) !== Option::Some(atomic_rec<usize>())),
+    d: @((y.recs)(second(y.strong)) === Option::Some(atomic_rec<usize>())),
+) -> @(
+    changes(
+        sole(0, x),
+        part(Lying::Count(0, y), Many::None, Many::None, 0, Lying::None, Lying::Count(1, y)),
+        x.recs,
+        y.recs,
+    )
+) {
+    let some: @(
+        !(
+            (sole(0, x)).only === Lying::None && (sole(0, x)).owners === Many::None
+                && (sole(0, x)).strong === Lying::None
+                && (sole(0, x)).weak === Lying::None
+        )
+    ) = {
+        let no: @(Lying::Count(0, x) !== Lying::None) = _;
+        _
+    };
+    turn_by(
+        sole(0, x),
+        part(Lying::Count(0, y), Many::None, Many::None, 0, Lying::None, Lying::Count(1, y)),
+        x.recs,
+        y.recs,
+        |f: Part| not_blank(sole(0, x), some, f),
+        |b: Block| |f: Part| |i: Info| |p: Option<Nat>| |k: Nat| |m: Nat| |
+            h: @(state(b, x.recs, mix(sole(0, x), f), i, p, k, m)),
+        | start_second_state(x, y, ns, na, a, b2, c, d, b, x.recs, f, i, p, k, m, h),
+    )
+}
+
+// The first count starts, with a handle.
+pub logic fn start_first(
+    x: Info,
+    y: Info,
+    ns: @(y.size === x.size),
+    na: @(y.align === x.align),
+    at: @(y.strong === x.strong),
+    a: @((x.recs)(x.strong) !== Option::Some(atomic_rec<usize>())),
+    c: @((y.recs)(y.strong) === Option::Some(atomic_rec<usize>())),
+    same2: @((y.recs)(second(y.strong)) === (x.recs)(second(x.strong))),
+    full: @((y.recs)(y.value) === y.held),
+) -> @(
+    changes(
+        sole(0, x),
+        part(Lying::None, Many::Some(0, y), Many::None, 0, Lying::Count(1, y), Lying::None),
+        x.recs,
+        y.recs,
+    )
+) {
+    let some: @(
+        !(
+            (sole(0, x)).only === Lying::None && (sole(0, x)).owners === Many::None
+                && (sole(0, x)).strong === Lying::None
+                && (sole(0, x)).weak === Lying::None
+        )
+    ) = {
+        let no: @(Lying::Count(0, x) !== Lying::None) = _;
+        _
+    };
+    turn_by(
+        sole(0, x),
+        part(Lying::None, Many::Some(0, y), Many::None, 0, Lying::Count(1, y), Lying::None),
+        x.recs,
+        y.recs,
+        |f: Part| not_blank(sole(0, x), some, f),
+        |b: Block| |f: Part| |i: Info| |p: Option<Nat>| |k: Nat| |m: Nat| |
+            h: @(state(b, x.recs, mix(sole(0, x), f), i, p, k, m)),
+        | start_first_state(x, y, ns, na, at, a, c, same2, full, b, x.recs, f, i, p, k, m, h),
+    )
+}
+
+// The value is taken out.
+pub logic fn take(
+    x: Info,
+    y: Info,
+    ns: @(y.size === x.size),
+    na: @(y.align === x.align),
+    at: @(y.strong === x.strong),
+    same1: @((y.recs)(y.strong) === (x.recs)(x.strong)),
+    same2: @((y.recs)(second(y.strong)) === (x.recs)(second(x.strong))),
+    rest: @(shell(x) === shell(y)),
+) -> @(changes(sole(1, x), sole(1, y), x.recs, y.recs)) {
+    let some: @(
+        !(
+            (sole(1, x)).only === Lying::None && (sole(1, x)).owners === Many::None
+                && (sole(1, x)).strong === Lying::None
+                && (sole(1, x)).weak === Lying::None
+        )
+    ) = {
+        let no: @(Lying::Count(1, x) !== Lying::None) = _;
+        _
+    };
+    turn_by(
+        sole(1, x),
+        sole(1, y),
+        x.recs,
+        y.recs,
+        |f: Part| not_blank(sole(1, x), some, f),
+        |b: Block| |f: Part| |i: Info| |p: Option<Nat>| |k: Nat| |m: Nat| |
+            h: @(state(b, x.recs, mix(sole(1, x), f), i, p, k, m)),
+        | take_state(x, y, ns, na, at, same1, same2, rest, b, x.recs, f, i, p, k, m, h),
+    )
+}
+
+// The second count ends.
+pub logic fn end_second(
+    x: Info,
+    y: Info,
+    q: Info,
+    ns: @(y.size === x.size),
+    na: @(y.align === x.align),
+    at: @(y.strong === x.strong),
+    same1: @((y.recs)(y.strong) === (x.recs)(x.strong)),
+    d: @((y.recs)(second(y.strong)) !== Option::Some(atomic_rec<usize>())),
+) -> @(
+    changes(
+        part(Lying::Count(2, x), Many::None, Many::None, 0, Lying::None, Lying::Count(0, q)),
+        sole(2, y),
+        x.recs,
+        y.recs,
+    )
+) {
+    let some: @(
+        !(
+            (part(Lying::Count(2, x), Many::None, Many::None, 0, Lying::None, Lying::Count(0, q)))
+                .only
+                === Lying::None
+                && (
+                    part(
+                        Lying::Count(2, x),
+                        Many::None,
+                        Many::None,
+                        0,
+                        Lying::None,
+                        Lying::Count(0, q),
+                    )
+                )
+                    .owners
+                    === Many::None
+                && (
+                    part(
+                        Lying::Count(2, x),
+                        Many::None,
+                        Many::None,
+                        0,
+                        Lying::None,
+                        Lying::Count(0, q),
+                    )
+                )
+                    .strong
+                    === Lying::None
+                && (
+                    part(
+                        Lying::Count(2, x),
+                        Many::None,
+                        Many::None,
+                        0,
+                        Lying::None,
+                        Lying::Count(0, q),
+                    )
+                )
+                    .weak
+                    === Lying::None
+        )
+    ) = {
+        let no: @(Lying::Count(2, x) !== Lying::None) = _;
+        _
+    };
+    turn_by(
+        part(Lying::Count(2, x), Many::None, Many::None, 0, Lying::None, Lying::Count(0, q)),
+        sole(2, y),
+        x.recs,
+        y.recs,
+        |f: Part| not_blank(
+            part(Lying::Count(2, x), Many::None, Many::None, 0, Lying::None, Lying::Count(0, q)),
+            some,
+            f,
+        ),
+        |b: Block| |f: Part| |i: Info| |p: Option<Nat>| |k: Nat| |m: Nat| |
+            h: @(
+                state(
+                    b,
+                    x.recs,
+                    mix(
+                        part(
+                            Lying::Count(2, x),
+                            Many::None,
+                            Many::None,
+                            0,
+                            Lying::None,
+                            Lying::Count(0, q),
+                        ),
+                        f,
+                    ),
+                    i,
+                    p,
+                    k,
+                    m,
+                )
+            ),
+        | end_second_state(x, y, q, ns, na, at, same1, d, b, x.recs, f, i, p, k, m, h),
+    )
+}
+
+// The first count ends.
+pub logic fn end_first(
+    x: Info,
+    y: Info,
+    q: Info,
+    ns: @(y.size === x.size),
+    na: @(y.align === x.align),
+    at: @(y.strong === x.strong),
+    same2: @((y.recs)(second(y.strong)) === (x.recs)(second(x.strong))),
+    d: @((y.recs)(y.strong) !== Option::Some(atomic_rec<usize>())),
+) -> @(
+    changes(
+        part(Lying::Count(2, x), Many::None, Many::None, 0, Lying::Count(0, q), Lying::None),
+        sole(2, y),
+        x.recs,
+        y.recs,
+    )
+) {
+    let some: @(
+        !(
+            (part(Lying::Count(2, x), Many::None, Many::None, 0, Lying::Count(0, q), Lying::None))
+                .only
+                === Lying::None
+                && (
+                    part(
+                        Lying::Count(2, x),
+                        Many::None,
+                        Many::None,
+                        0,
+                        Lying::Count(0, q),
+                        Lying::None,
+                    )
+                )
+                    .owners
+                    === Many::None
+                && (
+                    part(
+                        Lying::Count(2, x),
+                        Many::None,
+                        Many::None,
+                        0,
+                        Lying::Count(0, q),
+                        Lying::None,
+                    )
+                )
+                    .strong
+                    === Lying::None
+                && (
+                    part(
+                        Lying::Count(2, x),
+                        Many::None,
+                        Many::None,
+                        0,
+                        Lying::Count(0, q),
+                        Lying::None,
+                    )
+                )
+                    .weak
+                    === Lying::None
+        )
+    ) = {
+        let no: @(Lying::Count(2, x) !== Lying::None) = _;
+        _
+    };
+    turn_by(
+        part(Lying::Count(2, x), Many::None, Many::None, 0, Lying::Count(0, q), Lying::None),
+        sole(2, y),
+        x.recs,
+        y.recs,
+        |f: Part| not_blank(
+            part(Lying::Count(2, x), Many::None, Many::None, 0, Lying::Count(0, q), Lying::None),
+            some,
+            f,
+        ),
+        |b: Block| |f: Part| |i: Info| |p: Option<Nat>| |k: Nat| |m: Nat| |
+            h: @(
+                state(
+                    b,
+                    x.recs,
+                    mix(
+                        part(
+                            Lying::Count(2, x),
+                            Many::None,
+                            Many::None,
+                            0,
+                            Lying::Count(0, q),
+                            Lying::None,
+                        ),
+                        f,
+                    ),
+                    i,
+                    p,
+                    k,
+                    m,
+                )
+            ),
+        | end_first_state(x, y, q, ns, na, at, same2, d, b, x.recs, f, i, p, k, m, h),
+    )
+}
+
+// Without counts the block is as if it were new.
+pub logic fn fresh(
+    x: Info,
+    y: Info,
+    ns: @(y.size === x.size),
+    na: @(y.align === x.align),
+    a: @((x.recs)(x.strong) !== Option::Some(atomic_rec<usize>())),
+    b2: @((x.recs)(second(x.strong)) !== Option::Some(atomic_rec<usize>())),
+    c: @((y.recs)(y.strong) !== Option::Some(atomic_rec<usize>())),
+    d: @((y.recs)(second(y.strong)) !== Option::Some(atomic_rec<usize>())),
+) -> @(changes(sole(2, x), sole(0, y), x.recs, y.recs)) {
+    let some: @(
+        !(
+            (sole(2, x)).only === Lying::None && (sole(2, x)).owners === Many::None
+                && (sole(2, x)).strong === Lying::None
+                && (sole(2, x)).weak === Lying::None
+        )
+    ) = {
+        let no: @(Lying::Count(2, x) !== Lying::None) = _;
+        _
+    };
+    turn_by(
+        sole(2, x),
+        sole(0, y),
+        x.recs,
+        y.recs,
+        |f: Part| not_blank(sole(2, x), some, f),
+        |b: Block| |f: Part| |i: Info| |p: Option<Nat>| |k: Nat| |m: Nat| |
+            h: @(state(b, x.recs, mix(sole(2, x), f), i, p, k, m)),
+        | fresh_state(x, y, ns, na, a, b2, c, d, b, x.recs, f, i, p, k, m, h),
+    )
+}
+
+// Beside a weak claim an unnamed one can be named too.
+pub logic fn again(j: Info) -> @(
+    moves(
+        part(Lying::None, Many::None, Many::Some(0, j), 1, Lying::None, Lying::None),
+        part(Lying::None, Many::None, Many::Some(1, j), 0, Lying::None, Lying::None),
+    )
+) {
+    let some: @(
+        forall |f: Part|
+            mix(part(Lying::None, Many::None, Many::Some(0, j), 1, Lying::None, Lying::None), f)
+                !== blank()
+    ) =
+        |f: Part| not_late(j, f);
+    let all: @(
+        forall |r: Loc -> Option<Rec>|
+            changes(
+                part(Lying::None, Many::None, Many::Some(0, j), 1, Lying::None, Lying::None),
+                part(Lying::None, Many::None, Many::Some(1, j), 0, Lying::None, Lying::None),
+                r,
+                r,
+            )
+    ) =
+        |r: Loc -> Option<Rec>| turn_by(
+            part(Lying::None, Many::None, Many::Some(0, j), 1, Lying::None, Lying::None),
+            part(Lying::None, Many::None, Many::Some(1, j), 0, Lying::None, Lying::None),
+            r,
+            r,
+            some,
+            |b: Block| |f: Part| |i: Info| |p: Option<Nat>| |k: Nat| |m: Nat| |
+                h: @(
+                    state(
+                        b,
+                        r,
+                        mix(
+                            part(
+                                Lying::None,
+                                Many::None,
+                                Many::Some(0, j),
+                                1,
+                                Lying::None,
+                                Lying::None,
+                            ),
+                            f,
+                        ),
+                        i,
+                        p,
+                        k,
+                        m,
+                    )
+                ),
+            | again_state(j, b, r, f, i, p, k, m, h),
+        );
+    all
+}
+
+pub logic fn not_late(j: Info, f: Part) -> @(
+    mix(part(Lying::None, Many::None, Many::Some(0, j), 1, Lying::None, Lying::None), f) !== blank()
+) {
+    if e: classical!(
+        mix(part(Lying::None, Many::None, Many::Some(0, j), 1, Lying::None, Lying::None), f)
+            === blank()
+    ) {
+        let a: @(1 + f.late === 0) = subst(sym(e), |z: Part| z.late === 0, _);
+        unreachable(_)
+    } else {
+        e
+    }
+}
+
+// ---- What a holder knows of the counts. ----
+
+// `n` is at least one, and the count is for the same block contents.
+pub logic fn owner_state(
+    j: Info,
+    n: Nat,
+    q: Info,
+    b: Block,
+    r: Loc -> Option<Rec>,
+    f: Part,
+    i: Info,
+    p: Option<Nat>,
+    k: Nat,
+    m: Nat,
+    h: @(
+        state(
+            b,
+            r,
+            mix(
+                part(Lying::None, Many::Some(0, j), Many::None, 0, Lying::Count(n, q), Lying::None),
+                f,
+            ),
+            i,
+            p,
+            k,
+            m,
+        )
+    ),
+) -> @(n >= 1 && q === j) {
+    let all: @(
+        unfold!(
+            says(
+                b,
+                r,
+                f.only,
+                add(Many::Some(0, j), f.owners),
+                f.weaks,
+                0 + f.late,
+                lie(Lying::Count(n, q), f.strong),
+                f.weak,
+                i,
+                p,
+                k,
+                m,
+            )
+        )
+    ) = h;
+    let o = counted(0, j, f.owners, i, k, _);
+    let l = lone_lies(n, q, f.strong, (i.recs)(i.strong), i, k, _);
+    let kp: @(k >= 1) = _;
+    let then: @(k >= 1 ==> q === i) = _;
+    let qi: @(q === i) = then(kp);
+    let ji: @(j === i) = _;
+    let qj = trans(qi, sym(ji));
+    _
+}
+
+pub logic fn weak_state(
+    j: Info,
+    n: Nat,
+    q: Info,
+    b: Block,
+    r: Loc -> Option<Rec>,
+    f: Part,
+    i: Info,
+    p: Option<Nat>,
+    k: Nat,
+    m: Nat,
+    h: @(
+        state(
+            b,
+            r,
+            mix(
+                part(Lying::None, Many::None, Many::Some(0, j), 0, Lying::None, Lying::Count(n, q)),
+                f,
+            ),
+            i,
+            p,
+            k,
+            m,
+        )
+    ),
+) -> @(n >= 1 && q.strong === j.strong) {
+    let all: @(
+        unfold!(
+            says(
+                b,
+                r,
+                f.only,
+                f.owners,
+                add(Many::Some(0, j), f.weaks),
+                0 + f.late,
+                f.strong,
+                lie(Lying::Count(n, q), f.weak),
+                i,
+                p,
+                k,
+                m,
+            )
+        )
+    ) = h;
+    let o = counted(0, j, f.weaks, shell(i), m, _);
+    let l =
+        lone_second(
+            n,
+            q,
+            f.weak,
+            (i.recs)(second(i.strong)),
+            i,
+            0 + f.late,
+            0 + f.late + m + together(p, k),
+            _,
+        );
+    let ji: @(j === shell(i)) = _;
+    let js: @(j.strong === i.strong) = congr(ji, |z: Info| z.strong);
+    let qs: @(q.strong === i.strong) = _;
+    let qj = trans(qs, sym(js));
+    _
+}
+
+pub logic fn owner_weak_state(
+    j: Info,
+    n: Nat,
+    q: Info,
+    b: Block,
+    r: Loc -> Option<Rec>,
+    f: Part,
+    i: Info,
+    p: Option<Nat>,
+    k: Nat,
+    m: Nat,
+    h: @(
+        state(
+            b,
+            r,
+            mix(
+                part(Lying::None, Many::Some(0, j), Many::None, 0, Lying::None, Lying::Count(n, q)),
+                f,
+            ),
+            i,
+            p,
+            k,
+            m,
+        )
+    ),
+) -> @(n >= 1 && q.strong === j.strong) {
+    let all: @(
+        unfold!(
+            says(
+                b,
+                r,
+                f.only,
+                add(Many::Some(0, j), f.owners),
+                f.weaks,
+                0 + f.late,
+                f.strong,
+                lie(Lying::Count(n, q), f.weak),
+                i,
+                p,
+                k,
+                m,
+            )
+        )
+    ) = h;
+    let o = counted(0, j, f.owners, i, k, _);
+    let l =
+        lone_second(
+            n,
+            q,
+            f.weak,
+            (i.recs)(second(i.strong)),
+            i,
+            0 + f.late,
+            0 + f.late + m + together(p, k),
+            _,
+        );
+    let c = owned(p, k, m, 0 + f.late, i === shell(i), (i.recs)(i.value) === i.held, _, _);
+    let pn: @(p === Option::None) = _;
+    let t: @(together(p, k) === 1) =
+        trans(congr(pn, |z: Option<Nat>| together(z, k)), with_owners(k, _));
+    let ji: @(j === i) = _;
+    let js: @(j.strong === i.strong) = congr(ji, |z: Info| z.strong);
+    let qs: @(q.strong === i.strong) = _;
+    let qj = trans(qs, sym(js));
+    _
+}
+
+// What a handle and a weak claim to the same block say of each other.
+pub logic fn both_state(
+    j: Info,
+    w: Info,
+    b: Block,
+    r: Loc -> Option<Rec>,
+    f: Part,
+    i: Info,
+    p: Option<Nat>,
+    k: Nat,
+    m: Nat,
+    h: @(
+        state(
+            b,
+            r,
+            mix(
+                part(Lying::None, Many::Some(0, j), Many::Some(0, w), 0, Lying::None, Lying::None),
+                f,
+            ),
+            i,
+            p,
+            k,
+            m,
+        )
+    ),
+) -> @(w === shell(j)) {
+    let all: @(
+        unfold!(
+            says(
+                b,
+                r,
+                f.only,
+                add(Many::Some(0, j), f.owners),
+                add(Many::Some(0, w), f.weaks),
+                0 + f.late,
+                f.strong,
+                f.weak,
+                i,
+                p,
+                k,
+                m,
+            )
+        )
+    ) = h;
+    let o = counted(0, j, f.owners, i, k, _);
+    let g = counted(0, w, f.weaks, shell(i), m, _);
+    let ji: @(j === i) = _;
+    let ws: @(w === shell(i)) = _;
+    trans(ws, sym(congr(ji, |z: Info| shell(z))))
+}
+
+// A handle knows that the value is there, and what is stored.
+pub logic fn full_state(
+    j: Info,
+    b: Block,
+    r: Loc -> Option<Rec>,
+    f: Part,
+    i: Info,
+    p: Option<Nat>,
+    k: Nat,
+    m: Nat,
+    h: @(
+        state(
+            b,
+            r,
+            mix(part(Lying::None, Many::Some(0, j), Many::None, 0, Lying::None, Lying::None), f),
+            i,
+            p,
+            k,
+            m,
+        )
+    ),
+) -> @(
+    (j.recs)(j.value) === j.held && r === j.recs && b.live === true && b.size === j.size
+        && b.align === j.align
+) {
+    let all: @(
+        unfold!(
+            says(
+                b,
+                r,
+                f.only,
+                add(Many::Some(0, j), f.owners),
+                f.weaks,
+                0 + f.late,
+                f.strong,
+                f.weak,
+                i,
+                p,
+                k,
+                m,
+            )
+        )
+    ) = h;
+    let o = counted(0, j, f.owners, i, k, _);
+    let ji: @(j === i) = _;
+    let c = owned(p, k, m, 0 + f.late, i === shell(i), (i.recs)(i.value) === i.held, _, _);
+    let st: @(b.live === true && b.size === i.size && b.align === i.align && r === i.recs) = _;
+    let fu: @((i.recs)(i.value) === i.held) = _;
+    subst(
+        sym(ji),
+        |z: Info| (z.recs)(z.value) === z.held && r === z.recs && b.live === true
+            && b.size === z.size
+            && b.align === z.align,
+        _,
+    )
+}
+
+// ---- What a claim says in every state that the rules allow. ----
+
+pub logic fn on(b: Option<Block>, c: Block -> Prop) -> Prop {
+    match b {
+        Option::None => true === false,
+        Option::Some(z) => c(z),
+    }
+}
+
+pub logic fn learn(
+    b: Option<Block>,
+    r: Loc -> Option<Rec>,
+    x: Part,
+    c: Block -> Prop,
+    some: @(x !== blank()),
+    h: @(
+        forall |b: Block|
+            forall |i: Info|
+                forall |p: Option<Nat>|
+                    forall |n: Nat| forall |m: Nat| state(b, r, x, i, p, n, m) ==> c(b)
+    ),
+    k: @(keeps(b, r, x)),
+) -> @(on(b, c)) {
+    match b {
+        Option::None => {
+            let w: @(x === blank() && r === no_recs()) = k;
+            unreachable(_)
+        },
+        Option::Some(z) => learn_live(z, r, x, c, h, k),
+    }
+}
+
+pub logic fn learn_live(
+    b: Block,
+    r: Loc -> Option<Rec>,
+    x: Part,
+    c: Block -> Prop,
+    h: @(
+        forall |b: Block|
+            forall |i: Info|
+                forall |p: Option<Nat>|
+                    forall |n: Nat| forall |m: Nat| state(b, r, x, i, p, n, m) ==> c(b)
+    ),
+    k: @(!no_state(b, r, x)),
+) -> @(c(b)) {
+    if g: classical!(c(b)) {
+        g
+    } else {
+        unreachable(
+            k(
+                no_state_of(
+                    b,
+                    r,
+                    x,
+                    |i: Info| |o: Option<Nat>| |n: Nat| |m: Nat| not_then(
+                        state(b, r, x, i, o, n, m),
+                        c(b),
+                        h(b)(i)(o)(n)(m),
+                        g,
+                    ),
+                ),
+            ),
+        )
+    }
+}
+
+// The same for what doesn't speak of the block.
+pub logic fn learned(b: Option<Block>, c: Prop, h: @(on(b, |_z: Block| c))) -> @(c) {
+    match b {
+        Option::None => {
+            let no: @(true === false) = h;
+            unreachable(_)
+        },
+        Option::Some(_z) => h,
+    }
+}
+
+// A weak claim and a first count that isn't zero: what is there now.
+pub logic fn weak_owner_state(
+    j: Info,
+    n: Nat,
+    q: Info,
+    pos: @(n >= 1),
+    b: Block,
+    r: Loc -> Option<Rec>,
+    f: Part,
+    i: Info,
+    p: Option<Nat>,
+    k: Nat,
+    m: Nat,
+    h: @(
+        state(
+            b,
+            r,
+            mix(
+                part(Lying::None, Many::None, Many::Some(0, j), 0, Lying::Count(n, q), Lying::None),
+                f,
+            ),
+            i,
+            p,
+            k,
+            m,
+        )
+    ),
+) -> @(shell(q) === j) {
+    let all: @(
+        unfold!(
+            says(
+                b,
+                r,
+                f.only,
+                f.owners,
+                add(Many::Some(0, j), f.weaks),
+                0 + f.late,
+                lie(Lying::Count(n, q), f.strong),
+                f.weak,
+                i,
+                p,
+                k,
+                m,
+            )
+        )
+    ) = h;
+    let g = counted(0, j, f.weaks, shell(i), m, _);
+    let l = lone_lies(n, q, f.strong, (i.recs)(i.strong), i, k, _);
+    let kp: @(k >= 1) = _;
+    let then: @(k >= 1 ==> q === i) = _;
+    let qi: @(q === i) = then(kp);
+    let ji: @(j === shell(i)) = _;
+    let e: @(shell(q) === j) = trans(congr(qi, |z: Info| shell(z)), sym(ji));
+    _
+}
+
+pub logic fn weak_first_state(
+    j: Info,
+    n: Nat,
+    q: Info,
+    b: Block,
+    r: Loc -> Option<Rec>,
+    f: Part,
+    i: Info,
+    p: Option<Nat>,
+    k: Nat,
+    m: Nat,
+    h: @(
+        state(
+            b,
+            r,
+            mix(
+                part(Lying::None, Many::None, Many::Some(0, j), 0, Lying::Count(n, q), Lying::None),
+                f,
+            ),
+            i,
+            p,
+            k,
+            m,
+        )
+    ),
+) -> @(q.strong === j.strong) {
+    let all: @(
+        unfold!(
+            says(
+                b,
+                r,
+                f.only,
+                f.owners,
+                add(Many::Some(0, j), f.weaks),
+                0 + f.late,
+                lie(Lying::Count(n, q), f.strong),
+                f.weak,
+                i,
+                p,
+                k,
+                m,
+            )
+        )
+    ) = h;
+    let g = counted(0, j, f.weaks, shell(i), m, _);
+    let l = lone_lies(n, q, f.strong, (i.recs)(i.strong), i, k, _);
+    let ji: @(j === shell(i)) = _;
+    let js: @(j.strong === i.strong) = congr(ji, |z: Info| z.strong);
+    let qs: @(q.strong === i.strong) = _;
+    let e = trans(qs, sym(js));
+    _
+}
+
+// Whatever is stored besides the value is known to a weak claim.
+pub logic fn weak_place_state(
+    j: Info,
+    l: Loc,
+    c: Rec,
+    at: @((j.recs)(l) === Option::Some(c)),
+    b: Block,
+    r: Loc -> Option<Rec>,
+    f: Part,
+    i: Info,
+    p: Option<Nat>,
+    k: Nat,
+    m: Nat,
+    h: @(
+        state(
+            b,
+            r,
+            mix(part(Lying::None, Many::None, Many::Some(0, j), 0, Lying::None, Lying::None), f),
+            i,
+            p,
+            k,
+            m,
+        )
+    ),
+) -> @(r(l) === Option::Some(c) && b.live === true && b.size === j.size && b.align === j.align) {
+    let all: @(
+        unfold!(
+            says(
+                b,
+                r,
+                f.only,
+                f.owners,
+                add(Many::Some(0, j), f.weaks),
+                0 + f.late,
+                f.strong,
+                f.weak,
+                i,
+                p,
+                k,
+                m,
+            )
+        )
+    ) = h;
+    let g = counted(0, j, f.weaks, shell(i), m, _);
+    let ji: @(j === shell(i)) = _;
+    let st: @(b.live === true && b.size === i.size && b.align === i.align && r === i.recs) = _;
+    let a1: @((shell(i).recs)(l) === Option::Some(c)) =
+        subst(ji, |z: Info| (z.recs)(l) === Option::Some(c), at);
+    let a2 = in_shell(i, l, c, a1);
+    let ri: @(r === i.recs) = _;
+    let a3: @(r(l) === Option::Some(c)) =
+        subst(sym(ri), |z: Loc -> Option<Rec>| z(l) === Option::Some(c), a2);
+    let s1: @(j.size === i.size) = congr(ji, |z: Info| z.size);
+    let s2: @(j.align === i.align) = congr(ji, |z: Info| z.align);
+    _
+}
+
+pub logic fn in_shell(i: Info, l: Loc, c: Rec, a: @((shell(i).recs)(l) === Option::Some(c))) -> @(
+    (i.recs)(l) === Option::Some(c)
+) {
+    let w: @(
+        if same(i.value, l) {
+            Option::None
+        } else {
+            (i.recs)(l)
+        }
+            === Option::Some(c)
+    ) = a;
+    if d: decide!(same(i.value, l) === true) {
+        let no: @(
+            if same(i.value, l) {
+                Option::None
+            } else {
+                (i.recs)(l)
+            }
+                === Option::None
+        ) = prove!(_) by |g: Goal| g.substitute().check();
+        let bad: @(Option::None === Option::Some(c)) = trans(sym(no), w);
+        unreachable(_)
+    } else {
+        let f: @(same(i.value, l) === false) = _;
+        let is: @(
+            if same(i.value, l) {
+                Option::None
+            } else {
+                (i.recs)(l)
+            }
+                === (i.recs)(l)
+        ) = prove!(_) by |g: Goal| g.substitute().check();
+        trans(sym(is), w)
+    }
+}
+
+// Whoever has the block alone knows all of it.
+pub logic fn sole_state(
+    j: Info,
+    n: Nat,
+    b: Block,
+    r: Loc -> Option<Rec>,
+    f: Part,
+    i: Info,
+    p: Option<Nat>,
+    k: Nat,
+    m: Nat,
+    h: @(state(b, r, mix(sole(n, j), f), i, p, k, m)),
+) -> @(r === j.recs && b.live === true && b.size === j.size && b.align === j.align) {
+    let all: @(
+        unfold!(
+            says(
+                b,
+                r,
+                lie(Lying::Count(n, j), f.only),
+                f.owners,
+                f.weaks,
+                0 + f.late,
+                f.strong,
+                f.weak,
+                i,
+                p,
+                k,
+                m,
+            )
+        )
+    ) = h;
+    let g = lone_phase(n, j, f.only, i, p, _);
+    let ji: @(j === i) = _;
+    let st: @(b.live === true && b.size === i.size && b.align === i.align && r === i.recs) = _;
+    let e =
+        subst(
+            sym(ji),
+            |z: Info| r === z.recs && b.live === true && b.size === z.size && b.align === z.align,
+            _,
+        );
+    _
+}
+
+pub logic fn choose_yes(c: bool, x: Option<Rec>, y: Option<Rec>, h: @(c === true)) -> @(
+    if c {
+        x
+    } else {
+        y
+    }
+        === x
+) {
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+pub logic fn choose_no(c: bool, x: Option<Rec>, y: Option<Rec>, h: @(c === false)) -> @(
+    if c {
+        x
+    } else {
+        y
+    }
+        === y
+) {
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+// Beside the claim to a block without counts there is nothing.
+pub logic fn bare_state(
+    b: Block,
+    r: Loc -> Option<Rec>,
+    f: Part,
+    x: Info,
+    g0: @((x.recs)(x.strong) === Option::None),
+    v0: @((x.recs)(second(x.strong)) === Option::None),
+    i: Info,
+    p: Option<Nat>,
+    k: Nat,
+    m: Nat,
+    s: @(state(b, r, mix(sole(0, x), f), i, p, k, m)),
+) -> @(f === blank()) {
+    let a = alone_state(b, r, x, f, i, p, k, m, s);
+    let all: @(
+        unfold!(
+            says(
+                b,
+                r,
+                lie(Lying::Count(0, x), f.only),
+                f.owners,
+                f.weaks,
+                0 + f.late,
+                f.strong,
+                f.weak,
+                i,
+                p,
+                k,
+                m,
+            )
+        )
+    ) = s;
+    let is: @(x === i) = _;
+    let g: @((i.recs)(i.strong) === Option::None) =
+        subst(is, |q: Info| (q.recs)(q.strong) === Option::None, g0);
+    let v: @((i.recs)(second(i.strong)) === Option::None) =
+        subst(is, |q: Info| (q.recs)(second(q.strong)) === Option::None, v0);
+    let g1 = lies_none(f.strong, (i.recs)(i.strong), i, k, _, g);
+    let v1 =
+        lies_second_none(
+            f.weak,
+            (i.recs)(second(i.strong)),
+            i,
+            0 + f.late,
+            0 + f.late + m + together(p, k),
+            _,
+            v,
+        );
+    all_blank(f, _, _, _, _, g1, _)
+}
+
+// What lies at a count once the whole block is claimed again.
+pub logic fn over_state(
+    x: Info,
+    n: Nat,
+    q: Info,
+    b: Block,
+    r: Loc -> Option<Rec>,
+    f: Part,
+    i: Info,
+    p: Option<Nat>,
+    k: Nat,
+    m: Nat,
+    s: @(state(b, r, mix(mix(sole(2, x), at_second(n, q)), f), i, p, k, m)),
+) -> @(n === 0 && q.strong === x.strong) {
+    let all: @(
+        unfold!(
+            says(
+                b,
+                r,
+                lie(Lying::Count(2, x), f.only),
+                f.owners,
+                f.weaks,
+                0 + f.late,
+                f.strong,
+                lie(Lying::Count(n, q), f.weak),
+                i,
+                p,
+                k,
+                m,
+            )
+        )
+    ) = s;
+    let g = lone_phase(2, x, f.only, i, p, _);
+    let l =
+        lone_second(
+            n,
+            q,
+            f.weak,
+            (i.recs)(second(i.strong)),
+            i,
+            0 + f.late,
+            0 + f.late + m + together(p, k),
+            _,
+        );
+    let p2: @(p === Option::Some(2)) = _;
+    let ft: @(
+        fits(Option::Some(2), k, m, 0 + f.late, i === shell(i), (i.recs)(i.value) === i.held)
+    ) =
+        subst(
+            p2,
+            |z: Option<Nat>| fits(
+                z,
+                k,
+                m,
+                0 + f.late,
+                i === shell(i),
+                (i.recs)(i.value) === i.held,
+            ),
+            _,
+        );
+    let o = one_fit(2, k, m, 0 + f.late, i === shell(i), (i.recs)(i.value) === i.held, ft);
+    let m0: @(m === 0) = _;
+    let t0: @(0 + f.late === 0) = _;
+    let z: @(together(p, k) === 0) = subst(sym(p2), |z: Option<Nat>| together(z, k) === 0, _);
+    let xi: @(x === i) = _;
+    let xs: @(x.strong === i.strong) = congr(xi, |z: Info| z.strong);
+    _
+}
+
+pub logic fn over_first_state(
+    x: Info,
+    n: Nat,
+    q: Info,
+    b: Block,
+    r: Loc -> Option<Rec>,
+    f: Part,
+    i: Info,
+    p: Option<Nat>,
+    k: Nat,
+    m: Nat,
+    s: @(state(b, r, mix(mix(sole(2, x), at_first(n, q)), f), i, p, k, m)),
+) -> @(n === 0 && q.strong === x.strong) {
+    let all: @(
+        unfold!(
+            says(
+                b,
+                r,
+                lie(Lying::Count(2, x), f.only),
+                f.owners,
+                f.weaks,
+                0 + f.late,
+                lie(Lying::Count(n, q), f.strong),
+                f.weak,
+                i,
+                p,
+                k,
+                m,
+            )
+        )
+    ) = s;
+    let g = lone_phase(2, x, f.only, i, p, _);
+    let l = lone_lies(n, q, f.strong, (i.recs)(i.strong), i, k, _);
+    let p2: @(p === Option::Some(2)) = _;
+    let ft: @(
+        fits(Option::Some(2), k, m, 0 + f.late, i === shell(i), (i.recs)(i.value) === i.held)
+    ) =
+        subst(
+            p2,
+            |z: Option<Nat>| fits(
+                z,
+                k,
+                m,
+                0 + f.late,
+                i === shell(i),
+                (i.recs)(i.value) === i.held,
+            ),
+            _,
+        );
+    let o = one_fit(2, k, m, 0 + f.late, i === shell(i), (i.recs)(i.value) === i.held, ft);
+    let xi: @(x === i) = _;
+    let xs: @(x.strong === i.strong) = congr(xi, |z: Info| z.strong);
+    _
+}
+
+// An owner whom a weak claim finds: its block is whole.
+pub logic fn weak_full_state(
+    j: Info,
+    n: Nat,
+    q: Info,
+    pos: @(n >= 1),
+    b: Block,
+    r: Loc -> Option<Rec>,
+    f: Part,
+    i: Info,
+    p: Option<Nat>,
+    k: Nat,
+    m: Nat,
+    h: @(
+        state(
+            b,
+            r,
+            mix(
+                part(Lying::None, Many::None, Many::Some(0, j), 0, Lying::Count(n, q), Lying::None),
+                f,
+            ),
+            i,
+            p,
+            k,
+            m,
+        )
+    ),
+) -> @(shell(q) === j && (q.recs)(q.value) === q.held) {
+    let all: @(
+        unfold!(
+            says(
+                b,
+                r,
+                f.only,
+                f.owners,
+                add(Many::Some(0, j), f.weaks),
+                0 + f.late,
+                lie(Lying::Count(n, q), f.strong),
+                f.weak,
+                i,
+                p,
+                k,
+                m,
+            )
+        )
+    ) = h;
+    let s = weak_owner_state(j, n, q, pos, b, r, f, i, p, k, m, h);
+    let l = lone_lies(n, q, f.strong, (i.recs)(i.strong), i, k, _);
+    let kp: @(k >= 1) = _;
+    let then: @(k >= 1 ==> q === i) = _;
+    let qi: @(q === i) = then(kp);
+    let ft: @(fits(p, k, m, 0 + f.late, i === shell(i), (i.recs)(i.value) === i.held)) = _;
+    let fl: @((i.recs)(i.value) === i.held) =
+        whole_with(p, k, m, 0 + f.late, i === shell(i), (i.recs)(i.value) === i.held, kp, ft);
+    let e: @((q.recs)(q.value) === q.held) =
+        subst(sym(qi), |z: Info| (z.recs)(z.value) === z.held, fl);
+    _
+}
+
+logic fn whole_with(
+    p: Option<Nat>,
+    n: Nat,
+    m: Nat,
+    t: Nat,
+    clean: Prop,
+    full: Prop,
+    some: @(n >= 1),
+    h: @(fits(p, n, m, t, clean, full)),
+) -> @(full) {
+    match p {
+        Option::Some(k) => {
+            let w: @(n === 0 && k <= 2 && (k !== 1 ==> m === 0) && (k === 2 ==> t === 0)) = h;
+            unreachable(_)
+        },
+        Option::None => {
+            let w: @(n + m + t >= 1 && (n === 0 ==> clean) && (n >= 1 ==> full)) = h;
+            let g: @(n >= 1 ==> full) = _;
+            g(some)
+        },
+    }
+}
+
+// A whole block is known by what its weak claims know.
+pub logic fn shell_same(
+    x: Info,
+    y: Info,
+    s: @(shell(x) === shell(y)),
+    a: @((x.recs)(x.value) === x.held),
+    b: @((y.recs)(y.value) === y.held),
+) -> @(x === y) {
+    let v = shell_value(x, shell(y), s);
+    let hd = shell_held(x, shell(y), s);
+    let e: @(
+        x
+            === Info {
+                size: y.size,
+                align: y.align,
+                strong: y.strong,
+                value: y.value,
+                held: y.held,
+                recs: y.recs,
+            }
+    ) =
+        info_eq(
+            x,
+            y.size,
+            y.align,
+            y.strong,
+            y.value,
+            y.held,
+            y.recs,
+            shell_size(x, shell(y), s),
+            shell_align(x, shell(y), s),
+            shell_strong(x, shell(y), s),
+            v,
+            hd,
+            funext(x.recs, y.recs, |l: Loc| recs_same(x, y, s, v, hd, a, b, l)),
+        );
+    trans(e, info_back(y))
+}
+
+logic fn info_back(y: Info) -> @(
+    Info {
+        size: y.size,
+        align: y.align,
+        strong: y.strong,
+        value: y.value,
+        held: y.held,
+        recs: y.recs,
+    }
+        === y
+) {
+    match y {
+        Info { size: _a, align: _b, strong: _c, value: _d, held: _e, recs: _f } => _,
+    }
+}
+
+logic fn shell_size(x: Info, q: Info, s: @(shell(x) === q)) -> @(x.size === q.size) {
+    let r: @(x.size === shell(x).size) = _;
+    subst(s, |z: Info| x.size === z.size, r)
+}
+
+logic fn shell_align(x: Info, q: Info, s: @(shell(x) === q)) -> @(x.align === q.align) {
+    let r: @(x.align === shell(x).align) = _;
+    subst(s, |z: Info| x.align === z.align, r)
+}
+
+logic fn shell_strong(x: Info, q: Info, s: @(shell(x) === q)) -> @(x.strong === q.strong) {
+    let r: @(x.strong === shell(x).strong) = _;
+    subst(s, |z: Info| x.strong === z.strong, r)
+}
+
+logic fn shell_value(x: Info, q: Info, s: @(shell(x) === q)) -> @(x.value === q.value) {
+    let r: @(x.value === shell(x).value) = _;
+    subst(s, |z: Info| x.value === z.value, r)
+}
+
+logic fn shell_held(x: Info, q: Info, s: @(shell(x) === q)) -> @(x.held === q.held) {
+    let r: @(x.held === shell(x).held) = _;
+    subst(s, |z: Info| x.held === z.held, r)
+}
+
+logic fn recs_same(
+    x: Info,
+    y: Info,
+    s: @(shell(x) === shell(y)),
+    v: @(x.value === y.value),
+    hd: @(x.held === y.held),
+    a: @((x.recs)(x.value) === x.held),
+    b: @((y.recs)(y.value) === y.held),
+    l: Loc,
+) -> @((x.recs)(l) === (y.recs)(l)) {
+    if d: decide!(same(x.value, l) === true) {
+        let e: @(x.value === l) = same_eq(x.value, l, d);
+        let e2: @(y.value === l) = trans(sym(v), e);
+        let a1: @((x.recs)(l) === x.held) = subst(e, |z: Loc| (x.recs)(z) === x.held, a);
+        let b1: @((y.recs)(l) === y.held) = subst(e2, |z: Loc| (y.recs)(z) === y.held, b);
+        let back: @(y.held === (y.recs)(l)) = sym(b1);
+        let mid: @(x.held === (y.recs)(l)) = trans(hd, back);
+        trans(a1, mid)
+    } else {
+        let dx: @(same(x.value, l) === false) = _;
+        let dy: @(same(y.value, l) === false) = subst(v, |z: Loc| same(z, l) === false, dx);
+        let sx: @((shell(x).recs)(l) === (x.recs)(l)) =
+            choose_no(same(x.value, l), Option::None, (x.recs)(l), dx);
+        let sy: @((shell(y).recs)(l) === (y.recs)(l)) =
+            choose_no(same(y.value, l), Option::None, (y.recs)(l), dy);
+        trans(sym(sx), trans(congr(s, |z: Info| (z.recs)(l)), sy))
+    }
+}
+
+logic fn info_eq(
+    x: Info,
+    a: Nat,
+    b: Nat,
+    c: Loc,
+    d: Loc,
+    e: Option<Rec>,
+    f: Loc -> Option<Rec>,
+    n1: @(x.size === a),
+    n2: @(x.align === b),
+    n3: @(x.strong === c),
+    n4: @(x.value === d),
+    n5: @(x.held === e),
+    n6: @(x.recs === f),
+) -> @(x === Info { size: a, align: b, strong: c, value: d, held: e, recs: f }) {
+    match x {
+        Info { size: _a, align: _b, strong: _c, value: _d, held: _e, recs: _f } => info_made(
+            _a,
+            _b,
+            _c,
+            _d,
+            _e,
+            _f,
+            a,
+            b,
+            c,
+            d,
+            e,
+            f,
+            n1,
+            n2,
+            n3,
+            n4,
+            n5,
+            n6,
+        ),
+    }
+}
+
+logic fn info_made(
+    p: Nat,
+    q: Nat,
+    r: Loc,
+    s: Loc,
+    t: Option<Rec>,
+    u: Loc -> Option<Rec>,
+    a: Nat,
+    b: Nat,
+    c: Loc,
+    d: Loc,
+    e: Option<Rec>,
+    f: Loc -> Option<Rec>,
+    n1: @(p === a),
+    n2: @(q === b),
+    n3: @(r === c),
+    n4: @(s === d),
+    n5: @(t === e),
+    n6: @(u === f),
+) -> @(
+    Info { size: p, align: q, strong: r, value: s, held: t, recs: u }
+        === Info { size: a, align: b, strong: c, value: d, held: e, recs: f }
+) {
+    prove!(_) by |g: Goal| g.substitute().check()
+}
