@@ -662,7 +662,7 @@ impl<'r> Fcx<'_, 'r> {
                 format!("this is a `{shown}`"),
             )
             .note("two proofs of one proposition are the same, so a value cannot depend on which one is given")
-            .help("compute the value separately and unpack the witness in a `logic fn` that returns a proof"),
+            .help("compute the value separately and use the witness in a `logic fn` that returns a proof"),
         );
     }
 
