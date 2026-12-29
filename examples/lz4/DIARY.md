@@ -399,6 +399,24 @@ that conjunction on `let all = read(room)` did little for the later hole.
 A call to a generic `right(all)` let me name the result, but using
 `sym(copy(j, h, _, _))` then hit P0300 in the nested call.
 
+How much can explicit arguments recover? I tried the
+[small reproduction](https://github.com/nikhilgarg28/proverb/blob/a3231ae9c/issues/returned-proof-after-match.md)
+on #973 at `a3231ae9c`. The call returns `h` proving
+`forall |i: Nat| i === i`. Both `sym(h(0))` and `sym<Nat>(h(0))`
+gave P0300. This version checked.
+
+```proverb
+prove!(0 === 0) by std::logical::sym<Nat, 0, 0>(h(0));
+```
+
+Changing only `h(0)` to `h(1)`, or only the goal to `0 === 1`, gave
+P0200. The restored source passed with `--verify-incremental`.
+In `unpack` I stated the type of `all` in full and wrote
+`let copy = right(all);`. The same two short forms failed with P0300.
+`sym<Nat, {out[j]}, {input[1 + j]}>(copy(j, h, _, _))` got past it,
+but I still got P0312 on `let result: @Payload(...)`. This leaves
+two distinct checks for [#974](https://github.com/nikhilgarg28/proverb/pull/974).
+
 The [working patch](from_read.patch) gives one private logic function
 the two snapshots, the count, the capacity bound and the decoder's
 guarantee. Inside `from_read` the same hole has far fewer facts in
