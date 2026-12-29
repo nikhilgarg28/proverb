@@ -28,3 +28,10 @@ pub fn applied() {
     let () # (h) = all();
     prove!(0 === 0) by std::logical::sym(h(0));
 }
+
+// The result cannot tell trans which intermediate value to use.
+pub fn chain(original: u32, _other: u32) {
+    let _middle # (first) = facts::step(original);
+    let last # (second) = facts::step(_middle);
+    let _endpoints: @(original === last) = std::logical::trans(first, second);
+}

@@ -167,7 +167,11 @@ facts = { path = "../facts", public = true }
     };
     check(lib, client, None);
     check(lib, client, None);
-    check(&edit(lib, "    x\n}", "    let y = x; y\n}"), client, None);
+    check(
+        &edit(lib, "@(x == r)) {\n    x", "@(x == r)) {\n    let y = x; y"),
+        client,
+        None,
+    );
     // The function still verifies with a weaker guarantee, its caller must fail.
     check(&edit(lib, "@(x == r)", "@(x == x)"), client, Some("P0200"));
     check(&edit(lib, "pub same:", "same:"), client, Some("P0204"));
@@ -178,6 +182,11 @@ facts = { path = "../facts", public = true }
         (
             "let value # (h) = copy(original);",
             "let mut value # (h) = copy(original); value = 0u32;",
+            Some("P0200"),
+        ),
+        (
+            "let value # (h) = copy(original);",
+            "let value # (h) = copy(original); let _first: @(original === value) = exact(h); let value = 0u32;",
             Some("P0200"),
         ),
         (
@@ -193,8 +202,57 @@ facts = { path = "../facts", public = true }
         ("    exact(p.same)", "    exact({ p.same })", None),
         ("exact(give(b, a, h))", "exact({ give(b, a, h) })", None),
         ("sym(h(0))", "sym(h(1))", Some("P0200")),
+        ("facts::step(_middle)", "facts::step(_other)", Some("P0200")),
+        (
+            "let _middle # (first) = facts::step(original);",
+            "let mut _middle # (first) = facts::step(original); _middle = 0u32;",
+            Some("P0200"),
+        ),
     ] {
         check(lib, &edit(client, old, new), diagnostic);
     }
     check(lib, client, None);
+}
+
+#[test]
+fn wide_signatures_keep_distinct_and_repeated_slots() {
+    // Exercise the indexed lookup. Each proof mentions only its own
+    // parameter. A final proof repeats the first and the last.
+    let w = Workspace::new();
+    let params = (0..16).map(|i| format!("x{i}: Nat")).collect::<Vec<_>>();
+    let proofs = (0..16)
+        .map(|i| format!("_p{i}: @(x{i} == x{i})"))
+        .collect::<Vec<_>>();
+    let args = (0..16)
+        .map(|i| if i % 2 == 0 { "ha" } else { "hb" })
+        .collect::<Vec<_>>();
+    let source = format!(
+        "logic fn wide<{}>({}, _last: @(x0 == x15)) -> @(true) {{ _ }}
+         fn claim(x: u32) gives(@(x == x)) {{}}
+         pub fn client(a: u32, b: u32) needs(h: @(a == b)) {{
+             let () # (ha) = claim(a);
+             let () # (hb) = claim(b);
+             let _ok: @(true) = wide({}, h);
+         }}",
+        params.join(", "),
+        proofs.join(", "),
+        args.join(", ")
+    );
+    for (program, success) in [
+        (&source, true),
+        (&source.replace("hb, h);", "ha, h);"), false),
+    ] {
+        w.write("wide.prvb", program);
+        let out = w.run(&[
+            "check",
+            "--verify-incremental",
+            "--deny-warnings",
+            "wide.prvb",
+        ]);
+        let diagnostic = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.success(), success, "{diagnostic}");
+        if !success {
+            assert!(diagnostic.contains("error[P0200]"), "{diagnostic}");
+        }
+    }
 }
