@@ -1804,6 +1804,22 @@ impl<'a> Emit<'a> {
             let Some(recv) = n.children().find(|c| super::is_expr(c.kind())) else {
                 return unsupported(n, "a method call with no receiver");
             };
+            // List.len is the free list length function with the
+            // receiver as its sole positional argument.
+            if sig.receiver.is_none()
+                && self
+                    .resolved
+                    .world
+                    .lang_item("list.len")
+                    .and_then(|id| self.sigs.fn_of_item.get(&id))
+                    == self.body.calls.get(&n.index()).map(|c| &c.function)
+            {
+                return Ok(t::ExprKind::Call {
+                    callee,
+                    args: vec![self.term(recv)?],
+                    needs: vec![],
+                });
+            }
             let (Some(_), Some(self_ty)) = (sig.receiver, sig.written_receiver.or(sig.self_ty))
             else {
                 return unsupported(n, "a method call of a function with no `self`");

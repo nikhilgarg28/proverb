@@ -3015,6 +3015,26 @@ impl<'c, 'r> Fcx<'c, 'r> {
     fn logical_view(&mut self, source: Ty) -> Option<LogicalView> {
         let sigs = self.cx.sigs;
         match self.kind(source) {
+            // A closed slice snapshot stores the list and its size
+            // certificate. Project only its first component using the
+            // existing checked function. This cannot grant an impl on
+            // Snap or turn snapshots of the elements into their models.
+            Kind::Std(Std::Snap, args) => {
+                let Kind::Slice(elem) = self.kind(self.tys.at(args, 0)) else {
+                    return None;
+                };
+                let std = self.cx.reader.std();
+                let member = *sigs.fn_of_item.get(&std.lang_item("slice.snapshots")?)?;
+                let list = std.lang_item("list")?;
+                let snap = self.snap(elem);
+                let args = self.tys.mk_list(&[snap]);
+                return Some(LogicalView {
+                    member,
+                    argument: elem,
+                    target: self.mk(Kind::Adt(list, args)),
+                    evidence: vec![],
+                });
+            }
             Kind::Adt(id, _) if sigs.adts.get(&id)?.logical => {}
             Kind::Param(_) | Kind::Associated(..) => {}
             _ => return None,
@@ -12704,6 +12724,19 @@ impl<'c, 'r> Fcx<'c, 'r> {
         } else {
             rty
         };
+        // Resolve the list length by identity so the index and the
+        // written premise use exactly the same proposition, including
+        // when they refer to a projected list.
+        if self.logic
+            && name == "len"
+            && let Some(elem) = self.list_element(rty)
+            && let Some(item) = self.cx.reader.std().lang_item("list.len")
+            && let Some(&fid) = self.cx.sigs.fn_of_item.get(&item)
+        {
+            self.payload_args(n, &args, &[], "`len`", None);
+            self.calls.push((n.index(), fid, vec![elem]));
+            return self.mk(Kind::Nat);
+        }
         // a method of a derived trait, which every type has, where the
         // type has none of its own by that name (`gen.impl.no-blanket`)
         if let Some(fid) = self.cx.sigs.derived_method(&name)
@@ -13214,11 +13247,22 @@ impl<'c, 'r> Fcx<'c, 'r> {
             })
     }
 
+    fn list_element(&self, ty: Ty) -> Option<Ty> {
+        let Kind::Adt(id, args) = self.kind(ty) else {
+            return None;
+        };
+        (self.cx.reader.is_lang(id, "list") && self.tys.len(args) == 1)
+            .then(|| self.tys.at(args, 0))
+    }
+
     /// Whether `ty` has a method `name` other than a derived trait's: its
     /// own, its bounds', a primitive's.
     fn has_own_method(&mut self, ty: Ty, name: &str) -> bool {
         match self.kind(ty) {
-            Kind::Adt(id, _) => self.find_method_quiet(id, name),
+            Kind::Adt(id, _) => {
+                (name == "len" && self.list_element(ty).is_some())
+                    || self.find_method_quiet(id, name)
+            }
             Kind::Param(_) | Kind::Associated(..) => !self.bound_methods(ty, name).is_empty(),
             Kind::Unknown | Kind::Error | Kind::Var(_) => true,
             k => self
@@ -13301,24 +13345,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
         // in logical code an array, a slice or std's `List` is indexed by
         // a `Nat`, as `List`'s `get` (`logic.index`)
         if self.logic && idx.kind() != K::RangeExpr {
-            let bty = if !matches!(self.kind(bty), Kind::Array(..) | Kind::Slice(_))
-                && !matches!(self.kind(bty), Kind::Adt(id, _) if self.cx.reader.is_lang(id, "list"))
-                && let Some(view) = self.logical_view(bty)
-                && matches!(self.kind(view.target), Kind::Adt(id, _) if self.cx.reader.is_lang(id, "list"))
-            {
-                let target = view.target;
-                self.views.push((base.index(), view));
-                target
-            } else {
-                bty
-            };
             let elem = match self.kind(bty) {
                 Kind::Array(e, _) | Kind::Slice(e) => Some(e),
-                Kind::Adt(id, l) if self.cx.reader.is_lang(id, "list") => match self.tys.list(l) {
-                    [e] => Some(*e),
-                    _ => None,
-                },
-                _ => None,
+                _ => self.list_element(bty).or_else(|| {
+                    let view = self.logical_view(bty)?;
+                    let e = self.list_element(view.target)?;
+                    self.views.push((base.index(), view));
+                    Some(e)
+                }),
             };
             if let Some(e) = elem
                 && self.cx.reader.std().lang_item("list.get").is_some()

@@ -1,0 +1,24 @@
+//! The snapshot's list is available to logical calls and indices.
+//! A bound still refers to the original list, with an exclusive end.
+#[path = "common/workspace.rs"]
+mod workspace;
+use workspace::Workspace;
+
+#[test]
+fn slice_snapshot_as_list() {
+    let ws = Workspace::new();
+    let good = include_str!("logical_slice_view.prvb");
+    let check = |source: &str| {
+        ws.write("main.prvb", source);
+        ws.run(&["elab", "main.prvb"])
+    };
+    let result = check(good);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let bad = check(&good.replace("s[i]", "s[s.len()]"));
+    let diag = String::from_utf8_lossy(&bad.stderr);
+    assert!(!bad.status.success() && diag.contains("P0312"), "{diag}");
+}
