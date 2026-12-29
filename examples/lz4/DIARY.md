@@ -344,6 +344,54 @@ then during proof checking (P0200) with the versions written out.
 The [comparison](../ranges/README.md) passed all ten tests and kept
 the emitted C unchanged.
 
+## A smaller context for the copy proof
+
+The [expensive hole](src/impl.prvb#L127) in `unpack` asks for the second
+half of a conjunction. After the successful call to `decode`, I already
+had the length and a proof for every copied byte. Repeating the type of
+that conjunction on `let all = read(room)` did little for the later hole.
+A call to a generic `right(all)` let me name the result, but using
+`sym(copy(j, h, _, _))` then hit P0300 in the nested call.
+
+The [working patch](from_read.patch) gives one private logic function
+the two snapshots, the count, the capacity bound and the decoder's
+guarantee. Inside `from_read` the same hole has far fewer facts in
+scope. The helper reverses the byte equality for `Payload`. The public
+spec and the decoder are unchanged. I had to spell the copied range out
+twice and use `u8::model(read_at(...))` in the helper. I would like the
+shorter original proof to cost as little.
+
+I compared whole-package checks so that moving work out of a timed
+runtime body into a logic function still counted. With the release
+driver at `ead7a99fe`, one worker on one pinned CPU, six pairs in
+alternating order after building both versions gave these child CPU
+times in ms. Every pair improved, although the machine was shared.
+
+| Check | Original median | Helper median | Median paired change | Range of changes |
+|---|---:|---:|---:|---:|
+| Fresh | 1,522 | 1,016 | −384 | −694 to −189 |
+| Unchanged | 1,706 | 1,151 | −326 | −810 to −167 |
+
+Apply with `git apply examples/lz4/from_read.patch` in a clean copy.
+All ten tests passed with `proverb test --verify-incremental` in
+`examples/lz4`. Removing `sym` or changing the helper's reads of
+`bytes[1 + j]` to `bytes[j]` each failed with P0312. The original
+checked again after restoring the helper.
+
+The benchmark calls only `decode`, so I also put this caller in
+`src/main.prvb` on both sides. With
+`proverb build --bin lz4 --emit c --threads 1 -o out.c`, both files
+were identical (62,441 bytes).
+
+```proverb
+pub extern fn literal(seed: u32) -> u32 {
+    let block = [0x30u8, 4, 5, 6];
+    let mut out = [0u8; 3];
+    let n = lz4::api::unpack(&block[..], &mut out[..]);
+    (n as u32) ^ (out[0] as u32) ^ seed
+}
+```
+
 ## Timings
 
 In the [shared run](../PROGRAMS.md#measurements), ten fresh checks had a
