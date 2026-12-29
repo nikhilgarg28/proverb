@@ -26,7 +26,7 @@ use foundation::logical::{
     trans,
     zero_mul,
 };
-use foundation::marker::{Copy, Logical, TypeId, Typed, typeid};
+use foundation::marker::{Copy, Logical, TypeId, Typed};
 use foundation::option::Option;
 use foundation::bytes::{Addr, Block, fresh_bytes, grow, live, live_some, set, upd};
 use foundation::bytes::Mem as Raw;

@@ -1,0 +1,16 @@
+{
+  "question": "Is a function rejected that asks for a `Current` by value?",
+  "spec": [
+    "foreign.thread.current"
+  ],
+  "rfc": "0115",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::thread::{Current, ThreadId};\n\npub fn keep<t: ThreadId>() -> u32 needs(h: Current<t>) { loop {} }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "a `Current` is only lent, with `&`"
+  }
+}
