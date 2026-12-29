@@ -14,7 +14,7 @@ a reference test today without enabling the proposed language rule.
 | Work | Design | Build | First useful result |
 |---|---|---|---|
 | Slice snapshots and range proofs | [RFC 0181, #962][slices] | [#971][slice-build] · draft | The [three free calls](ranges/README.md) checked in the tree, LZ4 and allocator. Next, use std and direct snapshot operations in those clients. |
-| Methods on proof receivers | [RFC 0182, #970][methods] | [#972][method-build] · draft | Free-lemma clients and three rejection tests. Next, check the method form against the same obligations. |
+| Methods on proof receivers | [RFC 0182, #970][methods] | [#972][method-build] · draft | Free-lemma clients in two packages, including loss of a public lemma. Next, check the method form against the same obligations. |
 | Proof argument inference | [Existing RFC 0088, #317][inference] | [Build #974][inference-build] · draft, with small fixes in [#973][polish] | The type checker already matches some written propositions. Resolve the open scope questions once for every call site. |
 | Mutable slice lengths | [RFC 0176, #940][len] | [#943][len-build] | [LZ4 retest](lz4/DIARY.md#which-length-proofs-can-go-away) removed the copy loop witness. The contract still needs the bound. The decoder timed out. |
 
@@ -99,8 +99,17 @@ opaque `p: Prop` cannot acquire a method from the requested result.
 For both builds, check whether the lowering requires any change to the
 core model. Model new semantics in Lean first if needed. If ordinary
 lowering suffices, compare its checked terms against the reference calls.
-Test a downstream package with only public signatures and a warm edit
-to a private body. Keep implementation changes in the paired build PR.
+The reference tests already exercise a real package boundary. Repeat
+them with each new form before marking its build ready.
+
+| Downstream client on `6537054ed` | Unchanged bodies reused | After changing only the body of `at` | Rejected edits |
+|---|---:|---:|---|
+| [Range composition](https://github.com/nikhilgarg28/proverb/blob/9b8cba7aa/compiler/crates/driver/tests/slice_proof_calls.rs#L67) | 9/9 | 8/9 | Wrong middle offset P0312, private `compose` P0103 |
+| [Sorted lower bound](https://github.com/nikhilgarg28/proverb/blob/bcfcf4963/compiler/crates/driver/tests/proof_method_calls.rs#L55) | 4/4 | 3/4 | Non-strict left side P0312, private `prefix_lt` P0103 |
+
+Both clients recovered full reuse when the exports were restored.
+The tests compare incremental results with a fresh check. The counts
+measure type checking. They say nothing about downstream core work.
 
 ### 4. Finish the remaining reports and related polish
 
@@ -109,7 +118,7 @@ to a private body. Keep implementation changes in the paired build PR.
 | Bounds at branch joins | [The tree descent](bplus/DIARY.md#carrying-a-bound-through-a-branch) now gets the proof placement hint on [#973][polish]. A broken arm fails where it is written. The [JSON cursor](json/DIARY.md#a-bound-on-both-short-circuit-paths) keeps the common upper bound after either short-circuit operator. A stale value, a strict bound and an invalidating write still fail. |
 | Option match in an explicit proof | The [allocator proof](allocators/DIARY.md#starting-with-a-fresh-arena) uses the existing [explicit case rule](../design/decisions/explicit-value-cases.md). [#973][polish] checks both arms, a named equation and a payload. Missing or stale premises fail. |
 | Generic proposition with a logical trait member | [Four driver tests in #973][polish] cover a downstream caller, missing and mismatched bounds, a growing cycle and a live slot. All nine map tests passed with the [private witness](hashmap/visible.patch). Reuse [#902][hash] for equal-key hash laws. |
-| Array contents and comparisons | The [fresh arena](allocators/initial.patch) uses `repeated_at` from [#973][polish]. Driver tests cover arbitrary elements, an empty array, an interior slice and a stale read after a write. Investigate the [cost of the literal bound](allocators/DIARY.md#cost-of-spelling-the-bound) on successful and rejected inputs. Keep the existing checked length theorem and avoid expanding the list. The [B+ tree scan test](bplus/DIARY.md#comparing-a-complete-scan-buffer) exercises the checked fixed-array comparison in [#973][polish], including an intentionally wrong final cell. Reuse [#941][borrow] for views and test whether it closes the const-capacity gap. |
+| Array contents and comparisons | The [fresh arena](allocators/initial.patch) uses `repeated_at` from [#973][polish]. Driver tests cover arbitrary elements, an empty array, an interior slice and a stale read after a write. Investigate the [cost of the literal bound](allocators/DIARY.md#cost-of-spelling-the-bound) on successful and rejected inputs. Keep the existing checked length theorem and avoid expanding the list. The [B+ tree scan test](bplus/DIARY.md#comparing-a-complete-scan-buffer) exercises the checked fixed-array comparison in [#973][polish], including an intentionally wrong final cell. The [private array](hashmap/DIARY.md#keeping-the-slots-private) proves capacity with `as_slice()` on main. The failure contract still needs the full-slice capture. Check the generic views on [#941][borrow] separately. |
 | Proof failures | The two [proof failure examples][polish] now keep their source locations, including after edits. The [LZ4 test](lz4/DIARY.md#reading-the-failed-round-trip) retains binder and buffer names. Driver tests distinguish earlier values and name facts outside the goal. The [map hint](hashmap/DIARY.md#moving-both-inputs-of-a-remainder) suggests applying the fact to `v` and supplying one more argument. A strategy can name `reads`. The bare hole and ambiguous closures still lack some names. [P0232][polish] now suggests extracting a proof helper. Check text and JSON after shifting the source. |
 | Tests and linking | [The assertion report](lz4/DIARY.md#locating-an-assertion-in-a-helper) on [#973][polish] follows the executed branch and the current source across edits. Tests check single evaluation, explicit aborts and reuse. [W0007](lz4/DIARY.md#finding-a-pending-body-before-linking) in [#973][polish] follows the executable dependency graph from main. The tests check both outputs after moving the call, two implementations of the same method and an unused helper. |
 | Proof transport | [Binary congruence](hashmap/congr2.patch) moved both operands of a remainder and [two endpoints](json/congr2.patch) of a JSON span. Swapping either pair failed. The [range trial](ranges/README.md) kept the overlapping match recurrence and fill value separate. The cursor test advances on both short-circuit paths. |
@@ -161,7 +170,9 @@ The four underscores in JSON's `Hex::Digit` had four distinct byte
 ranges in one request. [Naming the claims earlier](json/DIARY.md#where-to-prove-a-hex-digit)
 saved a median 979 ms fresh and 674 ms unchanged in the JSON package
 with the same compiler and identical C output. LZ4's largest request landed on the proof of
-`copy` all three times. A missing location can be a generated
+`copy` all three times. [Moving the proof to a helper](lz4/DIARY.md#a-smaller-context-for-the-copy-proof)
+saved a median 384 ms fresh and 326 ms unchanged across the whole LZ4
+package. A missing location can be a generated
 obligation. Counting it as the nearest written underscore would
 misattribute work. The same compiler rejected all nine omissions and
 the five verified mutations failed their independent client tests.
@@ -180,8 +191,10 @@ verifies the typed-body counts for a fresh check and an unchanged
 repeat. Each row shows the two medians, the median of the paired
 differences and the smallest and largest differences in milliseconds.
 Use `--json` to keep driver hashes and the individual stage reports.
-Use `--package json` to isolate one workload. This measures checking
-only. Run the client tests and incremental suite separately.
+On Unix, add `--cpu` to compare child CPU time including startup.
+JSON keeps the wall reports and identifies `child_cpu_ms` as the
+summary field. Use `--package json` to isolate one workload. This
+measures checking only. Run the client tests and incremental suite separately.
 
 At `e0a30a909` on [#973][polish], the five-package paired median
 difference against `6537054ed` was +2.23% fresh and +1.85% unchanged
@@ -200,6 +213,22 @@ the same base. They ranged from −739 to +86 ms fresh and −259 to
 again. These timings vary enough that I would not claim a speedup.
 The [separate array check](bplus/DIARY.md#comparing-a-complete-scan-buffer)
 also varies the length on both sides of the acceptance boundary.
+
+After moving fixed-array comparison into foundation (`0369520bb`),
+I ran eight more rounds while other builds were running. I repeated
+the measurement pinned to one CPU with `--cpu --json`. Each entry
+below is the median paired percent change in the sum across the five
+programs, with the minimum and maximum paired differences in ms.
+
+| Measure | Fresh | Unchanged |
+|---|---:|---:|
+| First run, elapsed | +5.55% [−927, +2,237] | +2.68% [−2,637, +3,016] |
+| Repeat, elapsed | −1.42% [−2,605, +4,547] | −2.87% [−4,865, +4,399] |
+| Same repeat, child CPU | −3.27% [−851, +477] | −3.87% [−2,868, +2,254] |
+
+The slowdown did not repeat. Even CPU time varied widely under load.
+Use instruction counts to check small changes. These measurements
+exclude the later proof location and length changes.
 
 **Target zero overhead on unchanged code.** These are engineering targets
 for reviewing the PRs. The repository's existing gates still apply.

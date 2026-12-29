@@ -316,6 +316,34 @@ The missing bridge from the field to its capacity turned out to be one line.
 prove!(length(snapshots(snap!(self.slots[..]))) === N);
 ```
 
+I checked what was actually new by reducing the example to the field
+and the capacity method. On `6537054ed` this already checked, including
+with `--verify-incremental`.
+
+```proverb
+use std::logical::{snapshots, length};
+
+pub struct Fixed<T: Copy, const N: usize> {
+    slots: [T; N],
+}
+
+impl<T: Copy, const N: usize> Fixed<T, N> {
+    pub fn capacity(&self) -> (n: usize) gives(@(n === N)) {
+        let slots = &self.slots.as_slice();
+        prove!(length(snapshots(snap!(slots))) === N);
+        slots.len()
+    }
+}
+```
+
+Changing just the claim to `N + 1` failed with P0312. The return still
+checked without the intermediate claim. Replacing the capacity method
+in the full patch with this version left P0300 at
+`snap!(self.slots[..])` in the `None` arm of `put_and_get`'s contract.
+Replacing that arm with `true` let the library check, but would let it
+report failure on a table with room. That is why the actual patch
+keeps the original-state guarantee.
+
 I could keep using the original slice operations inside the wrapper.
 `put_and_get` tries to insert, then reads back the key on success. The
 insert supplies visibility for that key. The read supplies a quantified

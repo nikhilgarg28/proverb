@@ -11,7 +11,15 @@ from statistics import median
 from bench import HERE, compile_sample
 
 
-def check_pair(driver, package):
+def child_cpu_ms():
+    # Only the driver and its children run between the two readings.
+    import resource
+
+    usage = resource.getrusage(resource.RUSAGE_CHILDREN)
+    return (usage.ru_utime + usage.ru_stime) * 1000
+
+
+def check_pair(driver, package, cpu=False):
     # A fresh process can still have a warm package cache. Verify the work
     # rather than inferring it from wall time or the process boundary.
     with tempfile.TemporaryDirectory() as tmp:
@@ -21,7 +29,11 @@ def check_pair(driver, package):
         )
         pair = {}
         for mode in ("fresh", "unchanged"):
+            if cpu:
+                start = child_cpu_ms()
             report = compile_sample(driver, work / package, "check", work)
+            if cpu:
+                report["child_cpu_ms"] = child_cpu_ms() - start
             work_counts = next(row for row in report["stages"] if row["stage"] == "typed-body")
             counts = (work_counts["recomputed"], work_counts["reused"])
             if mode == "fresh":
@@ -34,9 +46,9 @@ def check_pair(driver, package):
         return pair
 
 
-def summarize(pairs, mode):
-    base = [p["base"][mode]["total_ms"] for p in pairs]
-    head = [p["head"][mode]["total_ms"] for p in pairs]
+def summarize(pairs, mode, field="total_ms"):
+    base = [p["base"][mode][field] for p in pairs]
+    head = [p["head"][mode][field] for p in pairs]
     differences = [h - b for b, h in zip(base, head)]
     return {
         "base_ms": median(base),
@@ -55,7 +67,16 @@ def main():
     parser.add_argument("--package", choices=packages, help="default is every benchmark package")
     parser.add_argument("--samples", type=int, default=6, help="pairs, excluding warmup")
     parser.add_argument("--json", action="store_true", help="include every stage and sample")
+    parser.add_argument(
+        "--cpu", action="store_true", help="compare child CPU time on Unix, keeping wall times in JSON"
+    )
     args = parser.parse_args()
+    if args.cpu:
+        try:
+            child_cpu_ms()
+        except ImportError:
+            parser.error("--cpu needs the Unix resource module")
+    field = "child_cpu_ms" if args.cpu else "total_ms"
     if args.samples < 2:
         parser.error("use at least two pairs to measure both orders")
 
@@ -65,13 +86,13 @@ def main():
     for i in range(-1, args.samples):
         for name, pairs in samples.items():
             order = ["base", "head"] if i % 2 == 0 else ["head", "base"]
-            pair = {key: check_pair(drivers[key], name) for key in order}
+            pair = {key: check_pair(drivers[key], name, args.cpu) for key in order}
             if i >= 0:
                 pairs.append(pair)
 
     summary = {}
     for name, pairs in samples.items():
-        summary[name] = {mode: summarize(pairs, mode) for mode in ("fresh", "unchanged")}
+        summary[name] = {mode: summarize(pairs, mode, field) for mode in ("fresh", "unchanged")}
         if not args.json:
             for mode, row in summary[name].items():
                 print(
@@ -80,7 +101,10 @@ def main():
                     f"  [{row['min_delta_ms']:+.2f}, {row['max_delta_ms']:+.2f}]"
                 )
     if args.json:
-        print(json.dumps({"driver_sha256": hashes, "summary": summary, "pairs": samples}, indent=2))
+        result = {"driver_sha256": hashes, "summary": summary, "pairs": samples}
+        if args.cpu:
+            result["summary_field"] = field
+        print(json.dumps(result, indent=2))
 
 
 if __name__ == "__main__":
