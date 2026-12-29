@@ -4491,6 +4491,12 @@ impl<'a> Emit<'a> {
         let e = self.expr(n)?;
         // a proof is not moved or copied, nor a proposition: each is a term;
         // nor is the place an accessor yields
+        // A logical index on a named list looks like a place in
+        // syntax, but it has already become a pure call to list.get.
+        // It cannot be read again as a runtime snapshot.
+        if self.logic && matches!(e.kind, t::ExprKind::Call { .. }) {
+            return Ok(e);
+        }
         if self.yields.contains(&n.index())
             || !self.place_expr(n)
             || matches!(e.role, t::Role::Proof | t::Role::Prop)
