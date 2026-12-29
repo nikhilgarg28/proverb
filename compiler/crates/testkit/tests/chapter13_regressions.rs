@@ -586,18 +586,24 @@ logic fn nonzero() -> @(choose(3) === 3) {
 }
 
 #[test]
-fn an_unsupported_supertrait_cannot_be_dropped() {
-    for extra in ["", "struct R { x: u32 } impl RequiresCopy for R {}"] {
-        let source = format!("trait RequiresCopy: Copy {{}} {extra}");
-        let report = litmus::report(&source);
-        assert_eq!(report.front_end.len(), 1, "{source}");
-        assert_eq!(report.front_end[0].code, "P0225");
-        assert!(
-            report.front_end[0]
-                .message
-                .contains("supertrait prerequisite")
-        );
+fn a_copy_supertrait_cannot_be_dropped() {
+    // M1-37: validate the implementation itself, including when unused.
+    for source in [
+        "trait RequiresCopy: Copy {}",
+        "trait RequiresCopy: Copy {} impl RequiresCopy for u32 {}
+         trait Child: RequiresCopy {} impl Child for u32 {}
+         fn twice<T: Child>(x: T) -> (T, T) { (x, x) }",
+    ] {
+        if let Some(error) = litmus::report(source).all().next() {
+            panic!("{}", error.rendered);
+        }
     }
+    let report = litmus::report(
+        "trait RequiresCopy: Copy {} struct R { x: u32 } impl RequiresCopy for R {}",
+    );
+    assert_eq!(report.front_end.len(), 1);
+    assert_eq!(report.front_end[0].code, "P0225");
+    assert!(report.front_end[0].message.contains("R: Copy"));
     let source = "trait Base {} trait Derived: Base {}
         struct R { x: u32 } impl Base for R {} impl Derived for R {}";
     if let Some(error) = litmus::report(source).all().next() {

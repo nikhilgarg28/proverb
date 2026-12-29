@@ -22,7 +22,9 @@
 use crate::fixture;
 use crate::repo;
 use proverb_resolve::names::{BUILTIN, PLANNED, Standing};
-use proverb_resolve::{Def, FileId, ItemId, LocalKind, PackageSource, Resolved, World};
+use proverb_resolve::{
+    CrateEdges, Def, FileId, ItemId, LocalKind, PackageId, PackageSource, Resolved, World,
+};
 use proverb_types::ty::Interner;
 use proverb_types::{Kind, Mode, Ty, View};
 use serde_json::{Value, json};
@@ -38,6 +40,81 @@ struct Case {
     pointer_bits: u32,
     name: String,
     packages: Vec<PackageSource>,
+    edges: Vec<CrateEdges>,
+}
+
+impl Case {
+    fn resolve(&self) -> Resolved {
+        if self.edges.is_empty() {
+            return proverb_resolve::resolve(self.packages.clone());
+        }
+        let sources = proverb_resolve::with_std(self.packages.clone());
+        let trees = proverb_resolve::parse_all(&sources, 0);
+        let modules = sources
+            .iter()
+            .flat_map(|p| {
+                let mut slots = vec![None; p.files.len()];
+                if let proverb_resolve::package::Layout::Embedded(krate) = &p.layout {
+                    for (slot, module) in slots.iter_mut().zip(&krate.modules) {
+                        *slot = Some(module.clone());
+                    }
+                }
+                slots
+            })
+            .collect();
+        proverb_resolve::resolve_organized(sources, trees, modules, self.edges.clone(), 0)
+    }
+}
+
+/// RFC fixtures use relative paths between local crates. Preserve the
+/// declared edges, including aliases, instead of putting every package
+/// in every other package's search scope.
+fn package_case(root: &Path, path: &Path) -> Case {
+    let case: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    let files = case["files"].as_object().unwrap();
+    let mut sources = String::new();
+    for (file, body) in files {
+        if file.ends_with(".prvb") {
+            let (package, module) = file.split_once("/src/").unwrap();
+            sources.push_str(&format!("// file: {package}/{module}\n"));
+            sources.push_str(body.as_str().unwrap());
+            sources.push('\n');
+        }
+    }
+    let packages = PackageSource::from_example(&sources);
+    assert!(!packages.is_empty(), "missing source in {}", path.display());
+    let edges = packages
+        .iter()
+        .map(|p| {
+            let manifest: toml::Table =
+                toml::from_str(files[&format!("{}/Proverb.toml", p.name)].as_str().unwrap())
+                    .unwrap();
+            let mut edges = CrateEdges {
+                library: true,
+                ..Default::default()
+            };
+            if let Some(deps) = manifest.get("dependencies") {
+                for (alias, dep) in deps.as_table().unwrap() {
+                    let dir = dep["path"].as_str().unwrap().strip_prefix("../").unwrap();
+                    let id = packages.iter().position(|p| p.name == dir).unwrap();
+                    let public = dep
+                        .get("public")
+                        .and_then(toml::Value::as_bool)
+                        .unwrap_or(false);
+                    edges
+                        .aliases
+                        .insert(alias.clone(), (PackageId(id as u32), public));
+                }
+            }
+            edges
+        })
+        .collect();
+    Case {
+        pointer_bits: 64,
+        name: repo::rel(root, path),
+        packages,
+        edges,
+    }
 }
 
 /// What a stage answered for one case: by file, `(package, path)`, its
@@ -101,12 +178,43 @@ impl FileAnswer {
     }
 }
 
+/// RFC 0183. Exercise the actual source checkers on the diagonal test
+/// from GuardedMethodsTests.lean. There are 18 equal pairs and 306 unequal
+/// ones. Each pair is a different implementation, including types with the
+/// same outer constructor. Only equal pairs intersect the guard.
+fn conditional_heads() -> Case {
+    use std::fmt::Write;
+    let mut text = String::from(
+        "trait Base { fn required(&self) where Self: Mark; } trait Mark {}\n\
+         struct Pair<A,B> { a: A, b: B } struct At<A> { value: A }\n\
+         impl<T> Mark for Pair<T,T> {}\n",
+    );
+    let mut terms = vec!["bool".to_string(), "u32".to_string()];
+    for i in 0..8 {
+        writeln!(text, "struct X{i} {{}}").unwrap();
+        terms.push(format!("X{i}"));
+        terms.push(format!("At<X{i}>"));
+    }
+    for a in &terms {
+        for b in &terms {
+            writeln!(text, "impl Base for Pair<{a},{b}> {{}}").unwrap();
+        }
+    }
+    Case {
+        pointer_bits: 64,
+        edges: Vec::new(),
+        name: "guarded-methods/diagonal".into(),
+        packages: PackageSource::from_example(&text),
+    }
+}
+
 /// The programs compared: the litmus programs, the test cases of the
 /// stages after parsing and the examples of the diagnostic pages, each with
 /// no syntax error, and the standard library alone.
 fn corpus(root: &Path) -> Vec<Case> {
     let mut cases = vec![Case {
         pointer_bits: 64,
+        edges: Vec::new(),
         name: "std".to_string(),
         packages: Vec::new(),
     }];
@@ -114,6 +222,7 @@ fn corpus(root: &Path) -> Vec<Case> {
         let text = fs::read_to_string(&path).unwrap_or_default();
         cases.push(Case {
             pointer_bits: 64,
+            edges: Vec::new(),
             name: repo::rel(root, &path),
             packages: PackageSource::from_example(&text),
         });
@@ -143,10 +252,15 @@ fn corpus(root: &Path) -> Vec<Case> {
             let packages = pkgs.iter().filter_map(|p| fixture::read(p).ok()).collect();
             cases.push(Case {
                 pointer_bits: 64,
+                edges: Vec::new(),
                 name: repo::rel(root, &dir),
                 packages,
             });
         }
+    }
+    cases.push(conditional_heads());
+    for path in repo::files(&root.join("litmus-packages/guarded-methods"), "json") {
+        cases.push(package_case(root, &path));
     }
     // the examples of bounds on associated types, each a package of one file
     for path in repo::files(&root.join("litmus-packages/projected-bounds"), "json") {
@@ -158,6 +272,7 @@ fn corpus(root: &Path) -> Vec<Case> {
             .unwrap_or_default();
         cases.push(Case {
             pointer_bits: 64,
+            edges: Vec::new(),
             name: repo::rel(root, &path),
             packages: PackageSource::from_example(text),
         });
@@ -167,6 +282,7 @@ fn corpus(root: &Path) -> Vec<Case> {
         for (i, (_, code)) in crate::page_examples(&text).into_iter().enumerate() {
             cases.push(Case {
                 pointer_bits: 64,
+                edges: Vec::new(),
                 name: format!("{}#{}", repo::rel(root, &path), i + 1),
                 packages: PackageSource::from_example(code),
             });
@@ -347,6 +463,16 @@ fn input(cases_in: &[Case], resolved: &[Resolved], stage: Stage) -> Value {
             let mut case =
                 json!({ "name": c.name, "packages": packages, "pointer_bits": c.pointer_bits, "alone": c.packages.is_empty() || c.packages.iter().all(|p| p.standard) });
             if stage == Stage::Types {
+                if !c.edges.is_empty() {
+                    let clients: Vec<_> = c.packages.iter().filter(|p| !p.standard).collect();
+                    let mut dependencies = Vec::new();
+                    for (client, edges) in clients.iter().zip(&c.edges) {
+                        for (other, _) in edges.aliases.values() {
+                            dependencies.push((&client.name, &clients[other.0 as usize].name));
+                        }
+                    }
+                    case["dependencies"] = json!(dependencies);
+                }
                 // the shipped library's names are given once, beside the cases
                 let shared = packages
                     .iter()
@@ -906,9 +1032,8 @@ fn compare_target(
             }
         }
         // each case resolved once, by the compiler
-        let resolved: Vec<Resolved> = proverb_resolve::in_parallel(cases.len(), 0, |i| {
-            proverb_resolve::resolve(cases[i].packages.clone())
-        });
+        let resolved: Vec<Resolved> =
+            proverb_resolve::in_parallel(cases.len(), 0, |i| cases[i].resolve());
         if let Err(e) = fs::write(&inp, input(&cases, &resolved, stage).to_string()) {
             eprintln!("error: cannot write {}: {e}", inp.display());
             return false;
@@ -1056,6 +1181,28 @@ fn compare_target(
 mod tests {
     use super::*;
     #[test]
+    fn package_comparison_preserves_the_guard_dependency() {
+        let root = repo::root();
+        for (name, expected) in [("law-omit.accept", 0), ("law-omit.reject", 1)] {
+            let path = root.join(format!("litmus-packages/guarded-methods/{name}.json"));
+            let case = package_case(&root, &path);
+            let resolved = case.resolve();
+            let answers = types_of(&resolved, false, 64);
+            let app = &answers.files[&("app".into(), "lib.prvb".into())];
+            assert_eq!(
+                app.errors
+                    .iter()
+                    .filter(|((code, _), _)| code == "P0225")
+                    .count(),
+                expected,
+                "{name}"
+            );
+            let request = input(&[case], &[resolved], Stage::Types);
+            assert_eq!(request["cases"][0]["dependencies"], json!([]));
+        }
+    }
+
+    #[test]
     fn references_see_the_expanded_declaration_indices() {
         let source = "#[derive(PartialEq)] struct Tag { id: u32 }";
         let packages = PackageSource::from_example(source);
@@ -1069,6 +1216,7 @@ mod tests {
         let cases = [Case {
             name: "derived".into(),
             pointer_bits: 64,
+            edges: Vec::new(),
             packages,
         }];
         for stage in [Stage::Resolve, Stage::Types] {
@@ -1118,6 +1266,7 @@ mod tests {
         let cases = vec![Case {
             name: "replacement".into(),
             pointer_bits: 64,
+            edges: Vec::new(),
             packages: vec![custom.clone()],
         }];
         let resolved = vec![proverb_resolve::resolve(vec![custom])];

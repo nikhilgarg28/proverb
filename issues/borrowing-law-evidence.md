@@ -1,0 +1,55 @@
+# A generic caller cannot forward a borrowing law through its explicit trait bound
+
+- **Kind:** task
+- **Status:** open
+- **Blocks:** generic calls of equality compatibility laws in std borrowing
+- **Rules:** `gen.trait.laws`, `core.check.trait`, `elab.evidence`
+
+## Reproduction
+
+Save this ordinary trait example as `law.prvb` and run `proverb check law.prvb`.
+It needs neither the proposed `whenever` syntax nor a borrowing library.
+
+```proverb
+use std::logical::{ModelOf, Equiv};
+pub trait Borrow<Q: ?Discard + Model>: Model {
+    logic fn view(x: ModelOf<Self>) -> ModelOf<Q>;
+}
+
+pub trait BorrowEq<Q: ?Discard + Eq>: Eq + Borrow<Q> where ModelOf<Self>: Equiv, ModelOf<Q>: Equiv {
+    logic fn preserves(a: ModelOf<Self>, b: ModelOf<Self>, h: @(a == b)) -> @(
+        Self::view(a) == Self::view(b)
+    );
+}
+
+logic fn use_law<Q: Eq, K: BorrowEq<Q>>(a: ModelOf<K>, b: ModelOf<K>, h: @(a == b))
+    -> @(<K as Borrow<Q>>::view(a) == <K as Borrow<Q>>::view(b))
+    where ModelOf<K>: Equiv, ModelOf<Q>: Equiv
+{
+    <K as BorrowEq<Q>>::preserves(a, b, h)
+}
+```
+
+The call of `preserves` fails with P0312 even though the result states
+the same proposition with `Self` replaced by `K`. Removing `use_law`
+makes the declarations check. Removing the model bounds on `BorrowEq`
+as well gives P0300, although they follow from the two `Eq` bounds.
+
+## Required behavior
+
+Check that the interface, call and expected proposition use the same
+evidence after substitution. The example should check through Core.
+Check the implied model requirements separately. Preserve rejection
+of an attempted proof of the converse using only `preserves`, and of a
+call that lacks the declared `BorrowEq<Q>` bound. Do not add a trusted
+law, treat arbitrary equality dictionaries as identical or infer
+`BorrowEq` from `Borrow` and `Eq`.
+
+## Log
+
+### 2026-12-27, PR #920
+
+Reproduced all three outcomes with a driver built at `1a01af3` after
+the [review](https://github.com/nikhilgarg28/proverb/pull/920#issuecomment-8109735255).
+The related [library PR](https://github.com/nikhilgarg28/proverb/pull/913)
+uses the repeated model bounds.

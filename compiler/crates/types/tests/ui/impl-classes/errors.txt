@@ -1,0 +1,21 @@
+error[P0225]: this implementation of `Extra` needs `Cup<U>: Eat`
+ --> app/main.prvb:5:1
+  |
+5 | impl<U: ?Discard> Extra for Cup<U> {}
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the matching implementation requires `U: Discard`
+help: require `U: Discard` here or provide an implementation that also works without this bound
+
+error[P0225]: this implementation of `Outer` needs `Cup<Bag<U>>: Mark`
+  --> app/main.prvb:18:1
+   |
+18 | impl<U> Outer for Cup<Bag<U>> {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the matching implementation requires `U: Copy`
+help: require `U: Copy` here or provide an implementation that also works without this bound
+
+error[P0225]: this implementation of `Src` needs `Bag<U>: Inner`
+  --> app/main.prvb:20:1
+   |
+20 | impl<U> Src for Bag<U> { type Out = Bag<U>; }
+   | ^^^^^^^^^^^^^^^^^^^^^^^ the matching implementation requires `U: Copy`
+help: require `U: Copy` here or provide an implementation that also works without this bound
+

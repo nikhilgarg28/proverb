@@ -11360,8 +11360,8 @@ fn chapter13_decided_examples_with_current_model_and_move_rules() {
     };
     let opt = include_str!("../../../../litmus/logic-hole/constructor-facts.accept.prvb");
     // Owner decision 8 (M1-134): the example states its model relation and
-    // its implementation admits only what the declaration does. Undoing
-    // either migration brings back its obligation, reported alone.
+    // its implementation admits only what the declaration does. Relaxing
+    // Discard breaks both the nominal type and the derived model evidence.
     let check_requirements = |src: &str, expected: &[&str]| {
         let out = check(src);
         assert_eq!(out.status.code(), Some(1), "{}", text(&out));
@@ -11379,6 +11379,7 @@ fn chapter13_decided_examples_with_current_model_and_move_rules() {
                 "missing {requirement} in {diagnostics:?}"
             );
         }
+        diagnostics
     };
     let migrated = opt.replace(
         "#[model(derive(PartialEquiv))]",
@@ -11394,7 +11395,14 @@ fn chapter13_decided_examples_with_current_model_and_move_rules() {
     assert_ne!(unbounded, opt);
     success(check(opt));
     check_requirements(&underived, &["PartialEquiv"]);
-    check_requirements(&unbounded, &["Discard"]);
+    let unbounded_errors = check_requirements(&unbounded, &["PartialEquiv", "Discard"]);
+    // Distinguish a missing derivation from a derivation with an unmet
+    // class bound. Both prevent the implementation from supplying evidence.
+    assert!(
+        unbounded_errors.iter().any(|d| {
+            d["primary"]["label"] == "the matching implementation requires `T: Discard`"
+        })
+    );
     check_requirements(
         &underived.replace("impl<T: PartialEq>", "impl<T: ?Discard + PartialEq>"),
         &["PartialEquiv", "Discard"],
@@ -11675,6 +11683,12 @@ fn packages_reach_their_verdicts(topic: &str, pending: &[&str]) -> usize {
     let failures: Vec<_> = results.iter().filter_map(|r| r.as_ref().err()).collect();
     assert!(failures.is_empty(), "{failures:#?}");
     results.len()
+}
+
+/// RFC 0183. Check the caller, implementation and missing methods together.
+#[test]
+fn guarded_method_packages_reach_their_verdicts() {
+    assert_eq!(packages_reach_their_verdicts("guarded-methods", &[]), 19);
 }
 
 /// Owner decision 10: the source prelude stays fixed, so the proof-slot
@@ -13514,7 +13528,6 @@ pub struct Unordered {}
 impl Source for Unordered {
     type Value = Unordered;
     fn get(self) -> Unordered { self }
-    fn greatest(self, other: Unordered) -> Unordered { other }
 }
 fn relay<S: Source>(s: S, x: S::Value) -> S::Value where S::Value: Ord {
     s.greatest(x)
@@ -13530,7 +13543,16 @@ fn main() -> u32 {
         let output = w.run(&["run", "--backend", backend]);
         assert_eq!(output.status.code(), Some(42), "{}", text(&output));
     }
+    // Unordered inherits the default. An override cannot drop the Ord
+    // condition, even though no caller can satisfy it for this type.
     for (invalid, bound) in [
+        (
+            source.replace(
+                "fn get(self) -> Unordered { self }",
+                "fn get(self) -> Unordered { self } fn greatest(self, other: Unordered) -> Unordered { other }",
+            ),
+            "P0225",
+        ),
         (source.replace("where S::Value: Ord", ""), "Ord"),
         (
             source.replace("Unordered {}.get()", "Unordered {}.greatest(Unordered {})"),
@@ -13592,7 +13614,7 @@ pub struct Custom {}
 impl Source for Custom {
     type Part = Number;
     fn get(self) -> Number { Number {} }
-    fn greater(self, other: u32) -> u32 { other }
+    fn greater(self, other: u32) -> u32 where u32: Ord, Number: Boxed { other }
 }
 fn main() -> u32 {
     if relay(Outer {}, 2u32) == 42u32 && (Custom {}).greater(3u32) == 3u32 {
@@ -13644,7 +13666,7 @@ impl Extra for Inherited {
 pub struct Custom {}
 impl Source for Custom {
     fn get(self) -> u32 { 0 }
-    fn special(self) -> u32 { 39 }
+    fn special(self) -> u32 where Self: Extra { 39 }
 }
 impl Extra for Custom {
     fn value(self) -> u32 { 0 }

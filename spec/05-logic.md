@@ -233,8 +233,10 @@ r[logic.eq.equiv]
 sameness: two sets kept as sorted lists may be equivalent without being the
 same value. It permits no substitution. On `Int`, `Nat`, `Bool` and the
 bounded integers `==` is `===`. `!=` is its negation. The comparisons `<`,
-`<=`, `>`, `>=` on a logical type are its order, from `TotalOrder`; on
-`Int` and `Nat` they are built in.
+`<=`, `>`, `>=` on a logical type use its `PartialOrder`. Non-strict comparison
+uses `le`, and strict comparison additionally requires inequivalence.
+Greater comparisons reverse the operands. On `Int` and `Nat` the
+comparisons are built in.
 
 r[logic.eq.use]
 An equality is used through library lemmas, not by the checker. The

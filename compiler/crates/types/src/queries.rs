@@ -6,9 +6,10 @@ mod environment;
 mod matching;
 mod model;
 mod substitute;
+use crate::founded::markers::Marker;
 use crate::items::{
-    AdtKind, FnSig, Generic, GenericKind, ImplId, Reader, Sigs, TraitApplication, last_segment,
-    std_name,
+    AdtKind, FnSig, Generic, GenericKind, ImplId, ImplSig, Reader, Sigs, TraitApplication,
+    last_segment, std_name,
 };
 use crate::ty::{Kind, Std, Store, Ty};
 use environment::{Environment, Evidence, Scope};
@@ -1226,17 +1227,25 @@ pub fn unsupported_supertrait(
 ) -> Option<proverb_syntax::Span> {
     let reader = Reader::new(resolved);
     let bounds = reader.node(tr.file, tr.node).child(K::Bounds)?;
-    bounds.children().filter(|node| node.kind() == K::Bound).find_map(|bound| {
-        let path = bound.child(K::PathType);
-        let target = path.and_then(last_segment).and_then(|n| reader.def(tr.file, n.index()));
-        let supported = matches!(target, Some(Def::Item(id)) if resolved.world.item(id).kind == ItemKind::Interface)
-            || (logical_interface
-                && matches!(target, Some(Def::Builtin(i)) if proverb_resolve::names::BUILTIN[i as usize].0 == "Logical"));
-        let represented = supported
-            && bound.child(K::Question).is_none() && bound.child(K::Bang).is_none()
-            && path.is_some_and(|path| path.child(K::ValueArgs).is_none());
-        (!represented).then(|| bound.span())
-    })
+    bounds
+        .children()
+        .filter(|node| node.kind() == K::Bound)
+        .find_map(|bound| {
+            let path = bound.child(K::PathType);
+            let target = path
+                .and_then(last_segment)
+                .and_then(|n| reader.def(tr.file, n.index()));
+            let supported = match target {
+                Some(Def::Item(id)) => resolved.world.item(id).kind == ItemKind::Interface,
+                _ => Marker::of(&reader, tr.file, bound)
+                    .is_some_and(|c| c != Marker::Logical || logical_interface),
+            };
+            let represented = supported
+                && bound.child(K::Question).is_none()
+                && bound.child(K::Bang).is_none()
+                && path.is_some_and(|path| path.child(K::ValueArgs).is_none());
+            (!represented).then(|| bound.span())
+        })
 }
 
 /// Extend the short lookup candidates with the applications implied by their
@@ -1407,14 +1416,12 @@ pub(crate) enum Picked {
     Builtin,
 }
 
-/// Check class requirements throughout the selected evidence. Matching
-/// an implementation head establishes only its type arguments.
-pub(crate) fn contract_classes(
-    reader: &Reader<'_>,
+/// Check every selected implementation, including prerequisites. A
+/// declared bound has already been checked in its declaration's scope.
+fn evidence_satisfies(
     sigs: &Sigs,
-    store: &crate::ty::Types<'_>,
-    scope: &FnSig,
     root: crate::check::CallImpl,
+    mut validate: impl FnMut(&ImplSig, &[Ty]) -> bool,
 ) -> bool {
     use crate::check::CallImpl;
     let mut pending = vec![root];
@@ -1428,28 +1435,96 @@ pub(crate) fn contract_classes(
             CallImpl::Impl { id, args, nested } => (id, args, nested),
         };
         let imp = &sigs.impls[id.0 as usize];
-        if !imp.equalities.is_empty()
-            || Builder::new(reader, sigs, store)
+        if !validate(imp, &args) {
+            return false;
+        }
+        pending.extend(nested);
+    }
+    true
+}
+
+/// Check class requirements throughout the selected evidence. Matching
+/// an implementation head establishes only its type arguments.
+pub(crate) fn contract_classes(
+    reader: &Reader<'_>,
+    sigs: &Sigs,
+    store: &crate::ty::Types<'_>,
+    scope: &FnSig,
+    root: crate::check::CallImpl,
+) -> bool {
+    evidence_satisfies(sigs, root, |imp, args| {
+        imp.equalities.is_empty()
+            && Builder::new(reader, sigs, store)
                 .check_where_bounds(imp.file, reader.node(imp.file, imp.node))
-                .is_err()
-            || !matches!(
+                .is_ok()
+            && matches!(
                 parameter_requirements(
                     reader,
                     sigs,
                     store,
                     scope,
                     (imp.file, &imp.generics),
-                    &args,
+                    args,
                     &[]
                 ),
                 Ok(CallEvidence::Satisfied(..))
             )
-        {
-            return false;
+    })
+}
+
+/// Class premises of supertraits and associated outputs are discharged
+/// in the *implementing* scope. The header solver checks the trait
+/// prerequisites and may append projected outputs after the arguments.
+pub(crate) fn implementation_classes(
+    reader: &Reader<'_>,
+    sigs: &Sigs,
+    store: &crate::ty::Types<'_>,
+    scope: (FileId, &[Generic], &[TraitApplication]),
+    root: crate::check::CallImpl,
+) -> std::result::Result<(), Option<(Ty, Class)>> {
+    let mut missing = None;
+    let valid = evidence_satisfies(sigs, root, |selected, args| {
+        for (i, g) in selected.generics.iter().enumerate() {
+            if g.kind != GenericKind::Type || (g.maybe_linear && !g.copy) {
+                continue;
+            }
+            let Some(&t) = args.get(i) else { return false };
+            let class = match store.kind(t) {
+                // Every model is logical, even for an abstract receiver.
+                Kind::Associated(id, ..) if Some(id) == sigs.model_trait => None,
+                Kind::Param(i) => {
+                    let Some(p) = scope.1.get(i as usize) else {
+                        return false;
+                    };
+                    if g.copy && !p.copy {
+                        Some(Class::Copy)
+                    } else if !g.maybe_linear && p.maybe_linear {
+                        Some(Class::Discard)
+                    } else {
+                        None
+                    }
+                }
+                _ => match associated_value_classes(
+                    reader,
+                    sigs,
+                    store,
+                    scope,
+                    t,
+                    g.copy,
+                    !g.maybe_linear,
+                ) {
+                    Ok(class) => class,
+                    Err(_) => return false,
+                },
+            };
+            if let Some(class) = class {
+                missing = Some((t, class));
+                return false;
+            }
         }
-        pending.extend(nested);
-    }
-    true
+        true
+    });
+    if valid { Ok(()) } else { Err(missing) }
 }
 
 /// Only validated metadata can answer a requirement query. Unsupported metadata
@@ -1482,6 +1557,22 @@ pub(crate) fn call_requirements(
         actual,
         required,
     )
+}
+
+/// A validated empty receiver bucket includes any generic fallback.
+/// An unsupported catalog entry is never negative evidence.
+pub(crate) fn empty_group(
+    reader: &Reader<'_>,
+    sigs: &Sigs,
+    store: &impl Store,
+    bound: &TraitApplication,
+) -> bool {
+    let mut b = Builder::new(reader, sigs, store);
+    let Ok(goal) = b.application(bound, false) else {
+        return false;
+    };
+    b.finish()
+        .is_ok_and(|catalog| catalog.candidates(&goal).next().is_none())
 }
 
 /// A ground predicate cannot depend on a caller's choice of arguments.

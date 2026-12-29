@@ -28,7 +28,10 @@ of `e..` proves the requirement of `m` it stands for at that
 substitution, and `m` defines each `N` as `U` there. `bound a I .. via p`
 proves it when `a` has a bound in scope whose trait reaches `I` along
 `p`, each step a supertrait, instantiated along it to `I<B..; t..>`, and
-the bindings follow from those in scope. Types and terms are compared by
+the bindings follow from those in scope. In a method body a substituted
+method premise also supplies bound evidence for its exact subject, even
+when that subject is constructed. Check its trait arguments, indices and
+associated bindings by the same rules. Its scope ends at the method. Types and terms are compared by
 Core's equality after normalizing associated types by their evidence.
 Core matches no implementation head against a type and selects no
 implementation: a requirement holds only by the evidence written for it.
