@@ -15869,6 +15869,65 @@ fn a_proof_match_uses_the_equation_of_the_current_read() {
 }
 
 #[test]
+fn a_failed_goal_can_point_to_a_quantified_fact_at_a_known_argument() {
+    let w = Workspace::new();
+    let source = r#"logic fn client(v: Nat, r: Option<Nat>, reads: @(forall |x: Nat| x < 5 ==> r === Some(x)), hit: @(v < 5)) -> @(r === Some(v)) {
+    prove!(r === Some(v))
+}
+"#;
+    let check = |src: &str| {
+        w.write("main.prvb", src);
+        w.run(&["check", "main.prvb", "--json"])
+    };
+    for suffix in ["", " by |g: std::proof::Goal| g.check()"] {
+        let text = source.replace(
+            "prove!(r === Some(v))",
+            &format!("prove!(r === Some(v)){suffix}"),
+        );
+        for shift in [0, 1] {
+            let out = check(&format!("{}{text}", "// moved\n".repeat(shift)));
+            assert_eq!(out.status.code(), Some(1));
+            let d: Value = serde_json::from_slice(&out.stdout).unwrap();
+            assert_eq!(d["code"], "P0312", "{d}");
+            assert_eq!(d["primary"]["line"], 2 + shift, "{d}");
+            let log = d.to_string();
+            assert!(
+                log.contains("quantified fact `reads`")
+                    && log.contains("Apply")
+                    && log.contains("`v`")
+                    && log.contains("one more argument")
+                    && !log.contains("argument.."),
+                "{log}"
+            );
+        }
+    }
+    // A similar conclusion about another result cannot prove this one.
+    let wrong = source
+        .replace("v: Nat,", "v: Nat, other: Option<Nat>,")
+        .replace("==> r === Some(x)", "==> other === Some(x)");
+    let out = check(&wrong);
+    let log = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        !out.status.success() && log.contains("P0312") && !log.contains("quantified fact"),
+        "{log}"
+    );
+    // The same quantified variable cannot stand for two different arguments.
+    let repeated = source
+        .replace("r: Option<Nat>", "other: Nat")
+        .replace("r === Some(x)", "x === x")
+        .replace("r === Some(v)", "v === other");
+    let out = check(&repeated);
+    let log = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        !out.status.success() && log.contains("P0312") && !log.contains("quantified fact"),
+        "{log}"
+    );
+    success(check(
+        &source.replace("prove!(r === Some(v))", "reads(v, hit)"),
+    ));
+}
+
+#[test]
 fn cursor_bounds_follow_current_values_on_short_circuit_paths() {
     let w = Workspace::new();
     let source = r#"

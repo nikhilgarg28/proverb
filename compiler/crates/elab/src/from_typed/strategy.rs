@@ -676,6 +676,9 @@ impl Host<'_, '_> {
                 }
             }
         }
+        let advice = search::quantified_advice(self.logic.st, &l, want, |x| {
+            show::local_name(&self.names, x)
+        });
         let mut show = show::Show::new(&mut self.logic, l, &mut self.names, labels);
         let want = show.goal(want);
         let known = facts.iter().filter_map(|f| show.fact(f.says));
@@ -685,6 +688,7 @@ impl Host<'_, '_> {
             let known: Vec<String> = known.iter().rev().map(|f| format!("`{f}`")).collect();
             notes.push(format!("known here: {}", known.join(", ")));
         }
+        notes.extend(advice.map(|text| format!("{text}.")));
         let e = Unfound {
             hole: self.hole,
             code: crate::codes::PROOF_NOT_FOUND.0,

@@ -263,8 +263,21 @@ impl FactSearch {
         if let Some(fact) = self.split_needed(id, k, st, l, a) {
             return Some(Why::Note(split_advice(st, fact, names).into()));
         }
-        let why = stopped(id, k, st, l, a)?;
-        why.by_its_size_or_form().then(|| note(&why))
+        if super::holes::is_written(id) {
+            return None;
+        }
+        if let Some(why) = stopped(id, k, st, l, a)
+            && why.by_its_size_or_form()
+        {
+            return Some(note(&why));
+        }
+        quantified_advice(st, l, prop_of(a)?, |x| {
+            names
+                .iter()
+                .find(|(y, _)| x == y)
+                .map(|(_, label)| label.clone())
+        })
+        .map(|msg| Why::Note(msg.into()))
     }
 
     /// The proof of `a` for the hole `id`, which `hole` is with its
@@ -4898,6 +4911,103 @@ fn split_needed(
 /// What the program can write where the facts contradict each other
 /// (`logic.unreachable.logic`).
 const IMPOSSIBLE: &str = "the facts here contradict each other, so this case can't happen; write `unreachable(_)` for it";
+
+/// A suggestion after a failed proof. Match the conclusion of a
+/// quantified fact against the goal, syntactically, at one named value.
+/// Never use the suggestion as evidence or call search to find premises.
+/// The matching budget is shared by all candidates. Identical subterms
+/// compare by ID. Nothing here unfolds a definition or looks for a proof.
+pub(super) fn quantified_advice(
+    st: &Store,
+    l: &[(String, c::LogicalTy)],
+    goal: Tm,
+    name: impl Fn(&str) -> Option<String>,
+) -> Option<String> {
+    let mut left = 256usize;
+    let mut todo = vec![];
+    for (x, ty) in l.iter().rev() {
+        let Some(mut conclusion) = prop_of(ty) else {
+            continue;
+        };
+        let mut args = 0;
+        while let View::Pi { body, .. } = st.tm_view(conclusion) {
+            left = left.checked_sub(1)?;
+            args += 1;
+            conclusion = body;
+        }
+        // The first argument must occur in the conclusion. Remaining
+        // arguments are requested, never assumed to be available.
+        if args == 0 || st.info(conclusion.0).loose() != args {
+            continue;
+        }
+        let mut value = None;
+        todo.clear();
+        todo.push((conclusion, goal));
+        let mut ok = true;
+        while let Some((a, b)) = todo.pop() {
+            left = left.checked_sub(1)?;
+            if a == b {
+                continue;
+            }
+            match (st.tm_view(a), st.tm_view(b)) {
+                (View::Bound { i }, View::Var { x: y })
+                    if i + 1 == args && value.is_none_or(|v| v == y) =>
+                {
+                    value = Some(y);
+                }
+                (View::App { f, args: u }, View::App { f: g, args: v })
+                    if f == g && u.len() == v.len() =>
+                {
+                    if u.len() > left.saturating_sub(todo.len()) {
+                        return None;
+                    }
+                    todo.extend(st.args_items(u).into_iter().zip(st.args_items(v)));
+                }
+                (
+                    View::Variant { s, v, values: us },
+                    View::Variant {
+                        s: t,
+                        v: w,
+                        values: vs,
+                    },
+                ) if s == t && v == w => {
+                    let n = st.items(us.list).len() - us.skip as usize;
+                    if n > left.saturating_sub(todo.len()) {
+                        return None;
+                    }
+                    if n != st.items(vs.list).len() - vs.skip as usize {
+                        ok = false;
+                        break;
+                    }
+                    todo.extend(st.tms_items(us).into_iter().zip(st.tms_items(vs)));
+                }
+                _ => {
+                    ok = false;
+                    break;
+                }
+            }
+        }
+        if ok
+            && let Some(y) = value
+            && let Some(value) = name(st.name(y))
+        {
+            let fact = match name(x) {
+                Some(x) => format!("the quantified fact `{x}`"),
+                None if x.starts_with("$b") => "a quantified fact in scope".to_owned(),
+                None => continue,
+            };
+            let rest = match args - 1 {
+                0 => String::new(),
+                1 => " and supply one more argument".into(),
+                n => format!(" and supply {n} more arguments"),
+            };
+            return Some(format!(
+                "the conclusion of {fact} matches here at `{value}`. Apply the fact to `{value}`{rest}"
+            ));
+        }
+    }
+    None
+}
 
 /// What the program can write where [`split_needed`] finds `fact`.
 /// `names` has the program's name of each local that goes by another here.
