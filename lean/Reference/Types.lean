@@ -1489,7 +1489,8 @@ where
       let t := match g.default, g.kind with
         | some d, .type => (readTy w { file := fi, generics := gens, selfTy := none } d busy).subst out
         | some d, .const => (constArg w { file := fi, generics := gens, selfTy := none } d).subst out
-        | _, _ => .unknown
+        -- left out with no default: the type is in error, which is reported
+        | _, _ => .error
       out := out.push t
     return out.toList
   /-- The arguments that `gargs` writes for the parameters `params`. -/
