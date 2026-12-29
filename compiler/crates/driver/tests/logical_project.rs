@@ -22,10 +22,7 @@ fn checked_one_step_view() {
     };
     let good = include_str!("logical_project.prvb");
     run(good, None);
-    run(
-        &good.replace("i < len(x.projection())", "i <= len(x.projection())"),
-        Some("P0312"),
-    );
+    run(&good.replace("i < x.len()", "i <= x.len()"), Some("P0312"));
     run(
         &good.replace(
             "size<X: Project<Target = List<Nat>>>",

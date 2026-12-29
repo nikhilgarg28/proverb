@@ -1,9 +1,9 @@
-use std::logical::{List, Project, subst, length, trans, sym, len};
+use std::logical::{List, Project, subst, trans, sym};
 
 #[derive(Logical)]
 pub struct Bounded<T: Logical> {
     data: List<T>,
-    fits: @(length(data) <= usize::MAX),
+    fits: @(data.len() <= usize::MAX),
 }
 
 impl<T: Logical> Project for Bounded<T> {
@@ -24,11 +24,11 @@ impl<T: Logical> Project for Bounded<T> {
         );
         let fields: @(a.data === b.data) = trans(sym(left), trans(same, right));
         let all: @(
-            forall |h: @(length(b.data) <= usize::MAX)| a === Bounded { data: b.data, fits: h }
+            forall |h: @(b.data.len() <= usize::MAX)| a === Bounded { data: b.data, fits: h }
         ) =
             subst(
                 fields,
-                |xs: List<T>| forall |h: @(length(xs) <= usize::MAX)|
+                |xs: List<T>| forall |h: @(xs.len() <= usize::MAX)|
                     a === Bounded { data: xs, fits: h },
                 |_h| _,
             );
@@ -44,34 +44,34 @@ pub logic fn recover<A: Project>(a: A, b: A, h: @(a.projection() === b.projectio
 }
 
 pub logic fn count<T: Logical>(w: Bounded<T>) -> Nat {
-    length(w)
+    w.len()
 }
 
 impl<T: Logical> Bounded<T> {
-    pub logic fn bound(self) -> @(length(self.projection()) <= usize::MAX) {
+    pub logic fn bound(self) -> @(self.len() <= usize::MAX) {
         let e: @(self.data === self.projection()) =
             sym(prove!(self.projection() === unfold!(self.projection())));
-        subst(e, |xs: List<T>| length(xs) <= usize::MAX, self.fits)
+        subst(e, |xs: List<T>| xs.len() <= usize::MAX, self.fits)
     }
 }
 
-pub logic fn checked<T: Logical>(xs: List<T>, fits: @(length(xs) <= usize::MAX)) -> Bounded<T> {
+pub logic fn checked<T: Logical>(xs: List<T>, fits: @(xs.len() <= usize::MAX)) -> Bounded<T> {
     Bounded { data: xs, fits: _ }
 }
 
-pub logic fn client<T: Logical>(w: Bounded<T>) -> @(length(w) <= usize::MAX) {
+pub logic fn client<T: Logical>(w: Bounded<T>) -> @(w.len() <= usize::MAX) {
     w.bound()
 }
 
-pub logic fn size<X: Project<Target = List<Nat>>>(x: X) -> Nat {
-    length(x)
+pub logic fn count_list(xs: List<Nat>) -> Nat {
+    xs.len()
 }
 
-pub logic fn at<X: Project<Target = List<Nat>>>(
-    x: X,
-    i: Nat,
-    h: @(i < len(x.projection())),
-) -> Nat {
+pub logic fn size<X: Project<Target = List<Nat>>>(x: X) -> Nat {
+    count_list(x)
+}
+
+pub logic fn at<X: Project<Target = List<Nat>>>(x: X, i: Nat, h: @(i < x.len())) -> Nat {
     x[i]
 }
 
@@ -99,20 +99,16 @@ pub logic fn preserve<X: Project<Target = List<Nat>>>(x: X) -> X {
 }
 
 pub logic fn nested<X: Project<Target = List<Nat>>>(x: X) -> Nat {
-    length(id(x))
+    count_list(id(x))
 }
 
-pub logic fn compare<X: Project<Target = List<Nat>>>(x: X) -> @(
-    length(x) === length(x.projection())
-) {
+pub logic fn compare<X: Project<Target = List<Nat>>>(x: X) -> @(x.len() === x.projection().len()) {
     _
 }
 
-pub logic fn at_eq<X: Project<Target = List<Nat>>>(
-    x: X,
-    i: Nat,
-    h: @(i < len(x.projection())),
-) -> @(x[i] === x.projection()[i]) {
+pub logic fn at_eq<X: Project<Target = List<Nat>>>(x: X, i: Nat, h: @(i < x.len())) -> @(
+    x[i] === x.projection()[i]
+) {
     _
 }
 

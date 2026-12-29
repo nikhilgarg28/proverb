@@ -1,14 +1,18 @@
-use std::logical::{List, len, length, snapshots};
+use std::logical::{List, snapshots};
 
 pub logic fn size<T: ?Discard>(s: Snap<[T]>) -> Nat {
     s.len()
 }
 
-pub logic fn count<T: ?Discard>(s: Snap<[T]>) -> Nat {
-    length(s)
+pub logic fn as_list<T: Logical>(xs: List<T>) -> List<T> {
+    xs
 }
 
-pub logic fn same<T: ?Discard>(s: Snap<[T]>) -> @(s.len() === len(snapshots(s))) {
+pub logic fn elements<T: ?Discard>(s: Snap<[T]>) -> List<Snap<T>> {
+    as_list(s)
+}
+
+pub logic fn same<T: ?Discard>(s: Snap<[T]>) -> @(s.len() === snapshots(s).len()) {
     _
 }
 
@@ -21,5 +25,6 @@ pub logic fn read<T: Logical>(xs: List<T>, i: Nat, h: @(i < xs.len())) -> T {
 }
 
 pub fn capture(s: &[u8]) {
-    let _same: @(snap!(s).len() === len(snapshots(snap!(s)))) = _;
+    let _size: @(snap!(s).len() === s.len()) = _;
+    let _same: @(snap!(s).len() === snapshots(snap!(s)).len()) = _;
 }

@@ -18,7 +18,17 @@ fn slice_snapshot_as_list() {
         "{}",
         String::from_utf8_lossy(&result.stderr)
     );
-    let bad = check(&good.replace("    s[i]", "    s[s.len()]"));
-    let diag = String::from_utf8_lossy(&bad.stderr);
-    assert!(!bad.status.success() && diag.contains("P0312"), "{diag}");
+    for (from, to) in [
+        ("    s[i]", "    s[s.len()]"),
+        (
+            "snap!(s).len() === s.len()",
+            "snap!(s).len() === s.len() + 1",
+        ),
+    ] {
+        let edited = good.replace(from, to);
+        assert_ne!(edited, good);
+        let bad = check(&edited);
+        let diag = String::from_utf8_lossy(&bad.stderr);
+        assert!(!bad.status.success() && diag.contains("P0312"), "{diag}");
+    }
 }
