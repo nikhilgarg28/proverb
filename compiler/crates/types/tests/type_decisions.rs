@@ -580,3 +580,26 @@ fn a_let_names_only_the_entries_that_leave_a_block() {
         }
     }
 }
+
+#[test]
+fn implementation_heads_admit_each_array_length_parameter_once() {
+    let prefix = "trait Tag {} trait View<A> {} struct Boxed<T> { value: T }";
+    for (head, rejected) in [
+        ("impl Tag for [u16; 4]", true),
+        ("impl<const N: usize> Tag for [u16; N]", false),
+        ("impl<const N: usize> View<[u8; N]> for [u16; N]", true),
+        (
+            "impl<const N: usize, const M: usize> View<[u8; M]> for [u16; N]",
+            false,
+        ),
+        ("impl Tag for Boxed<fn() -> u32 needs([u16; 4])>", true),
+    ] {
+        let report = errors(&format!("{prefix} {head} {{}}"));
+        if rejected {
+            assert!(report.contains("P0295"), "{head}: {report}");
+            assert_eq!(report.matches("error[").count(), 1, "{report}");
+        } else {
+            assert!(report.is_empty(), "{head}: {report}");
+        }
+    }
+}
