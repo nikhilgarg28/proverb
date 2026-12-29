@@ -9364,7 +9364,8 @@ impl Origins {
         self.origin_at(path).map(|o| o.node)
     }
 
-    pub(crate) fn value_at(&self, path: &[u32]) -> Option<t::NodeId> {
+    /// The source expression producing the value, before its enclosing assignment.
+    pub fn value_at(&self, path: &[u32]) -> Option<t::NodeId> {
         self.origin_at(path).map(|o| o.value)
     }
 

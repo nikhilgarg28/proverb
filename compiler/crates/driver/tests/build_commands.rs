@@ -123,6 +123,76 @@ fn a_pending_std_body_can_be_checked_but_cannot_be_linked() {
 }
 
 #[test]
+fn pending_std_warnings_follow_reachable_calls_and_current_source_positions() {
+    let w = Workspace::new();
+    let source = "fn unused() { let _never = 2u32.checked_sub(1u32); }\n\
+                  fn helper() {\n    let _first = 2u32.checked_sub(1u32);\n    let _again = 3u32.checked_sub(2u32);\n}\n";
+    let program = format!("{source}fn main() {{ helper(); }}\n");
+    w.write("main.prvb", &program);
+    let first = success(w.run(&["check", "main.prvb"]));
+    let rendered = text(&first);
+    for part in [
+        "warning[W0007]",
+        "the standard library function `checked_sub` has no implementation yet",
+        "main.prvb:3:18",
+        "2u32.checked_sub(1u32)",
+        "std/prim.prvb:",
+        "declared here with a pending body",
+        "use an implemented operation",
+        "1 warning",
+    ] {
+        assert!(rendered.contains(part), "missing {part} in {rendered}");
+    }
+    assert!(!rendered.contains("impl#"), "{rendered}");
+    let check = |line, args: &[&str]| {
+        let out = success(w.run(args));
+        // A single warning for both calls. The unused helper came first.
+        let d: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(d["code"], "W0007", "{d}");
+        assert_eq!(d["severity"], "warning");
+        assert!(d["file"].as_str().unwrap().ends_with("main.prvb"), "{d}");
+        assert_eq!(d["primary"]["line"], line);
+        assert_eq!(d["primary"]["column"], 18);
+        assert_eq!(d["related"][0]["file"], "std/prim.prvb");
+    };
+    let args = ["check", "main.prvb", "--json"];
+    check(3, &args);
+    check(3, &args);
+    check(3, &["check", "main.prvb", "--json", "--executable"]);
+    w.write("main.prvb", &format!("// moved\n{program}"));
+    check(4, &["check", "main.prvb", "--json", "--verify-incremental"]);
+    let denied = w.run(&["check", "main.prvb", "--deny-warnings"]);
+    assert!(!denied.status.success() && text(&denied).contains("W0007"));
+    for quiet in [source.to_string(), program.replace("helper();", "")] {
+        w.write("main.prvb", &quiet);
+        let out = success(w.run(&["check", "main.prvb", "--json", "--deny-warnings"]));
+        assert!(out.stdout.is_empty(), "{}", text(&out));
+    }
+    w.write("main.prvb", &program);
+    check(3, &args);
+    // The same method spelling can identify two different pending bodies.
+    w.write(
+        "main.prvb",
+        "fn main() {
+    let _a = 3u8.checked_sub(2u8);
+    let _b = 4u32.checked_sub(3u32);
+}
+",
+    );
+    let two = success(w.run(&args));
+    let ds = serde_json::Deserializer::from_slice(&two.stdout)
+        .into_iter::<Value>()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    assert_eq!(ds.len(), 2, "{ds:?}");
+    for (i, d) in ds.iter().enumerate() {
+        assert_eq!(d["code"], "W0007");
+        assert_eq!(d["primary"]["line"], i + 2);
+    }
+    assert_ne!(ds[0]["related"][0]["line"], ds[1]["related"][0]["line"]);
+}
+
+#[test]
 fn chapter13_live_pending_binding_is_diagnosed_only_when_reached() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();
@@ -956,8 +1026,8 @@ fn cli_diagnostic_pages_are_executable_examples() {
     let w = Workspace::new();
     for page in [
         "P0023", "P0113", "P0121", "P0122", "P0123", "P0124", "P0125", "P0126", "P0127", "P0128",
-        "P0251", "P0252", "P0253", "W0001", "W0002", "W0003", "W0004", "W0005", "W0006", "P0902",
-        "P0903", "P0904", "P0905", "P0908", "P0909",
+        "P0251", "P0252", "P0253", "W0001", "W0002", "W0003", "W0004", "W0005", "W0006", "W0007",
+        "P0902", "P0903", "P0904", "P0905", "P0908", "P0909",
     ] {
         success(w.run(&["explain", page]));
         let text = fs::read_to_string(root().join(format!("diagnostics/{page}.md"))).unwrap();

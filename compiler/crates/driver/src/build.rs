@@ -23,11 +23,8 @@ pub(crate) fn preparation_error(
     options: &Options,
 ) -> Failure {
     if let proverb_codegen::PreparationError::MissingBinding(instance) = &error {
-        // Erasure appends displayed type arguments to a generic path.
-        let path = instance
-            .split_once('<')
-            .map_or(instance.as_str(), |(path, _)| path);
-        if let Some((file, span)) = loaded.pending_location(path) {
+        let path = declaration_path(instance);
+        if let Some((file, span)) = loaded.pending_locations([path].into()).get(path).copied() {
             let name = &loaded.files[file].text[span.start as usize..span.end as usize];
             let diagnostic = proverb_syntax::Diagnostic::new(
                 proverb_elab::codes::NOT_YET,
@@ -41,6 +38,112 @@ pub(crate) fn preparation_error(
         }
     }
     backend_error(error.to_string())
+}
+
+// Erasure appends displayed type arguments to a generic path.
+fn declaration_path(instance: &str) -> &str {
+    instance.split_once('<').map_or(instance, |(path, _)| path)
+}
+
+/// A signature is enough for checking. Warn only when the executable
+/// would actually require a missing standard library body (mod.std.pending).
+fn pending_calls(
+    interface: proverb_codegen::Interface<'_>,
+    entry: Option<proverb_codegen::Entry<'_>>,
+    main: &str,
+    program: &core13::Program,
+    loaded: &Metadata,
+    options: &Options,
+) -> Result<()> {
+    use proverb_syntax::{Code, Diagnostic};
+    let functions = &interface.program().functions;
+    if !functions.iter().any(|f| f.body.is_none()) {
+        return Ok(());
+    }
+    let Some(root) = entry
+        .map(|e| e.function())
+        .or_else(|| functions.iter().position(|f| f.name == main))
+    else {
+        return Ok(());
+    };
+    let live = interface
+        .reachable_from(root)
+        .map_err(|error| backend_error(error.to_string()))?;
+    // Report one use per declaration, even for multiple instances.
+    let missing = live
+        .iter()
+        .map(|&id| &functions[id])
+        .filter(|f| f.body.is_none())
+        .map(|f| declaration_path(&f.name))
+        .collect();
+    let pending = loaded.pending_locations(missing);
+    if pending.is_empty() {
+        return Ok(());
+    }
+    let callers: BTreeSet<_> = live
+        .iter()
+        .map(|&id| declaration_path(&functions[id].name))
+        .collect();
+    let mut sites = BTreeMap::new();
+    // Check names before materializing any serialized library bodies.
+    for (id, owner) in program.bodies.names().enumerate() {
+        if !callers.contains(owner) {
+            continue;
+        }
+        let Some(origin) = declared(&loaded.origins, owner) else {
+            continue;
+        };
+        let (_, body) = &program.bodies[id];
+        core13::erase::statements(body, |s, path| {
+            if let Some(target) = core13::erase::target(s)
+                && let core13::Callee::Fn { g } = &target.callee
+                && pending.contains_key(g.as_str())
+                && let Some(node) = origin.origins.value_at(path)
+            {
+                let file = origin.file as usize;
+                sites
+                    .entry(g.as_str())
+                    .or_insert((file, loaded.files[file].span_of(node.0)));
+            }
+        });
+    }
+    let mut reports = Vec::new();
+    for (path, (file, span)) in pending {
+        let declaration: &proverb_resolve::File = &loaded.files[file];
+        let name = &declaration.text[span.start as usize..span.end as usize];
+        let (at, primary) = sites.get(path).copied().unwrap_or((file, span));
+        let mut d = Diagnostic::new(
+            Code::warning(7),
+            format!("the standard library function `{name}` has no implementation yet"),
+            primary,
+            "building this program requires the function body",
+        );
+        if sites.contains_key(path) {
+            d = d.related(
+                &declaration.source(),
+                span,
+                "declared here with a pending body `{ .. }`",
+            );
+        }
+        reports.push((
+            at,
+            d.help("use an implemented operation or supply the missing function body"),
+        ));
+    }
+    reports.sort_by_key(|(file, d)| (*file, d.primary.span.start));
+    let count = pipeline::report(
+        &loaded.files,
+        reports.iter().map(|(file, d)| (*file, d)),
+        options.json,
+    );
+    if count > 0 && !options.json {
+        eprintln!("{}", crate::warning_count(count));
+    }
+    if options.deny_warnings && count > 0 {
+        eprintln!("{}", crate::denied_warnings(count));
+        return Err(Failure::reported());
+    }
+    Ok(())
 }
 
 pub(crate) fn backend_error(message: String) -> Failure {
@@ -421,7 +524,21 @@ fn build(
             .map_err(unsupported)?;
         (&ordinary, None)
     };
-    let artifact = emit(ir, entry, loaded, options, timings, toolchain)?;
+    let artifact = if options.mode == Mode::Check {
+        let interface = timings
+            .measure("backend-prepare", || {
+                proverb_codegen::Interface::new(ir, options.threads)
+            })
+            .map_err(backend_error)?;
+        if let Some(main) = source.main.as_deref() {
+            timings.measure("pending-calls", || {
+                pending_calls(interface, entry, main, checked.program(), loaded, options)
+            })?;
+        }
+        None
+    } else {
+        emit(ir, entry, loaded, options, timings, toolchain)?
+    };
     if let Some(path) = &options.trust_report {
         // Write only after the selected artifact passed backend validation.
         // The filled program and its store are the pair used by Checked13.
@@ -549,14 +666,6 @@ fn emit(
     timings: &mut Timings,
     toolchain: Option<&Toolchain>,
 ) -> Result<Option<PathBuf>> {
-    if options.mode == Mode::Check {
-        timings
-            .measure("backend-prepare", || {
-                proverb_codegen::Interface::new(ir, options.threads)
-            })
-            .map_err(backend_error)?;
-        return Ok(None);
-    }
     let output = options.artifact();
     protect(&output, &loaded.inputs)?;
     let scratch = Scratch::new(&output)?;

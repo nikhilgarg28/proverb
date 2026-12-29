@@ -26,7 +26,12 @@ proverb build --core program.json --timings --timings-json target/timings.json
 
 `check` verifies a library without requiring an entry or runtime binding
 implementations; `--executable` additionally validates the original `main`
-signature. `--types` prints local types. `typecheck` retains the earlier
+signature. With a `main`, a reachable standard library declaration whose
+body is still `{ .. }` produces [W0007](../../../diagnostics/W0007.md).
+The check can still succeed. A build that needs the body fails. The
+warning follows references retained by the executable, including function
+pointers. It does not predict which branch will run.
+`--types` prints local types. `typecheck` retains the earlier
 name/type-only command. The developer commands `parse`, `resolve`, `elab`,
 `erase`, `emit-c`, `emit-header` and `explain` remain available.
 
