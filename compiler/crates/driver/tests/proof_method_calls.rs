@@ -50,3 +50,82 @@ fn proof_calls_preserve_strictness_intermediate_arguments_and_snapshots() {
         );
     }
 }
+
+#[test]
+fn a_downstream_lower_bound_needs_both_public_lemmas_and_a_strict_cut() {
+    let w = Workspace::new();
+    for name in ["facts", "client"] {
+        std::fs::create_dir_all(w.0.join(name).join("src")).unwrap();
+    }
+    w.write("facts/Proverb.toml", "[package]\nname = \"facts\"\n");
+    w.write(
+        "client/Proverb.toml",
+        r#"[package]
+name = "client"
+[dependencies]
+facts = { path = "../facts", public = true }
+"#,
+    );
+    // Use the same proofs as the local control, across a public boundary.
+    let source = include_str!("proof_method_calls.prvb");
+    let (lib, calls) = source.split_at(source.find("pub logic fn certify").unwrap());
+    let (certify, _) = calls.split_once("pub prop Link").unwrap();
+    let client = format!(
+        "use std::logical::{{List, length, read_at}};\nuse facts::{{Sorted, LowerBound, prefix_lt, suffix_ge}};\n{certify}"
+    );
+    let check = |lib: &str, app: &str, error: Option<&str>| {
+        w.write("facts/src/lib.prvb", lib);
+        w.write("client/src/lib.prvb", app);
+        let result = w.run(&[
+            "check",
+            "--lib",
+            "--manifest-path",
+            "client/Proverb.toml",
+            "--verify-incremental",
+            "--deny-warnings",
+            "--timings-json",
+            "times.json",
+        ]);
+        let shown = String::from_utf8_lossy(&result.stderr);
+        if let Some(code) = error {
+            assert_eq!(result.status.code(), Some(1), "{shown}");
+            assert!(shown.contains(&format!("error[{code}]")), "{shown}");
+            return;
+        }
+        assert!(result.status.success(), "{shown}");
+    };
+    let recomputed = || {
+        let report: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(w.0.join("times.json")).unwrap()).unwrap();
+        report["stages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["stage"] == "typed-body")
+            .unwrap()["recomputed"]
+            .as_u64()
+            .unwrap()
+    };
+    check(lib, &client, None);
+    assert!(recomputed() > 1);
+    check(lib, &client, None);
+    assert_eq!(recomputed(), 0);
+    // The signature stays fixed. Only the edited body needs typing.
+    let edited = lib.replace("pairs(i, j, _)", "let result = pairs(i, j, _);\n    result");
+    check(&edited, &client, None);
+    assert_eq!(recomputed(), 1);
+    // Fix the arguments so the weakened claim fails proof checking.
+    let bad = client
+        .replace(
+            "small: @(read_at(xs, i, _) < key)",
+            "small: @(read_at(xs, i, _) <= key)",
+        )
+        .replace("prefix_lt(sorted", "prefix_lt<xs, i, key>(sorted");
+    check(lib, &bad, Some("P0312"));
+    check(
+        &lib.replace("pub logic fn prefix_lt<", "logic fn prefix_lt<"),
+        &client,
+        Some("P0103"),
+    );
+    check(lib, &client, None);
+}
