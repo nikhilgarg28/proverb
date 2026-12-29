@@ -1,0 +1,219 @@
+use foundation::mem::{IntoBytes, TryFromBytes, byte_slice, bytes_read, layout_fits, value_size};
+use std::logical::{snapshots, project, List, length, read_at, sym, trans, congr};
+use foundation::mem::same_list;
+
+pub fn write_bytes(dest: &mut [u8], bytes: &[u8])
+    needs(@(dest.len() === bytes.len()))
+    gives(
+        @(final!(dest) === bytes),
+        @(final!(dest).len() === bytes.len()),
+        @(snapshots(snap!(final!(dest))) === snapshots(snap!(bytes))),
+    )
+{
+    dest.copy_from_slice(&bytes);
+    let a = snapshots(snap!(dest));
+    let b = snapshots(snap!(bytes));
+    let pointwise: @(
+        forall |j: Nat|
+            forall |p: @(j < length(a))|
+                forall |q: @(j < length(b))| read_at(a, j, p) === read_at(b, j, q)
+    ) = _;
+    let eq: @(a === b) = same_list(a)(b, _, pointwise);
+    let _models = congr(eq, |xs: List<Snap<u8>>| project(xs, |x: Snap<u8>| x.as_nat()));
+}
+
+pub fn put<T: ?Discard + IntoBytes>(dest: &mut [u8], x: &T)
+    needs(@(dest.len() === value_size<T>(snap!(x))))
+    gives(
+        @(<[u8] as IntoBytes>::bytes(snap!(final!(dest))) === T::bytes(snap!(x))),
+        @(final!(dest).len() === dest.len()),
+    )
+{
+    let raw = &x.view<[u8]>();
+    let b = snap!(raw);
+    let eq = bytes_read<[u8]>(T::bytes(snap!(x)), b, _);
+    write_bytes(&mut dest, &raw);
+    let copied: @(snapshots(snap!(dest)) === snapshots(b)) = _;
+    let u = snap!(dest);
+    let p: @(<[u8] as IntoBytes>::bytes(u) === snapshots(b)) = trans(byte_slice(u), copied);
+    let q: @(snapshots(b) === T::bytes(snap!(x))) = trans(sym(byte_slice(b)), eq);
+    let same = trans(p, q);
+    () # (same, _)
+}
+
+pub fn put_and_read<T: Copy + IntoBytes + TryFromBytes>(dest: &mut [u8], x: T) -> (out: Option<T>)
+    needs(@(dest.len() === foundation::mem::layout_size<T>()), @(layout_fits<T>()))
+    gives(
+        @(
+            match out {
+                Some(t) => t === x,
+                None => 0 === 0,
+            }
+        ),
+    )
+{
+    let source = snap!(x);
+    let () # (same, _length) = put<T>(&mut dest, &x);
+    let d = snap!(dest);
+    let bytes = &dest;
+    using bytes.lend() as raw {
+        let Some(v) =
+            raw.try_view<T>() else {
+                return None;
+            };
+        let value = model!(v);
+        let reader: @(std::lifetime::reads_model<[u8], T>(model!(raw), model!(v))) = _;
+        let linked: @(model!(raw) === model!(bytes)) = _;
+        let copied: @(<[u8] as IntoBytes>::bytes(d) === T::bytes(source)) = same;
+        let src: @(model!(raw) === project(snapshots(d), |v: Snap<u8>| v.as_nat())) = linked;
+        let read =
+            std::logical::subst(
+                src,
+                |z: List<Nat>| std::lifetime::reads_model<[u8], T>(z, value),
+                reader,
+            );
+        let _eq: @(model!(x) === model!(v)) =
+            std::lifetime::read_back<T>(source, d, value, _, _, copied, read);
+        let answer = v.get();
+        let _same: @(answer === x) = _;
+        return Some(answer);
+    }
+}
+
+pub fn put_slice<T: IntoBytes>(dest: &mut [u8], x: &[T])
+    needs(@(dest.len() === value_size<[T]>(snap!(x))))
+    gives(
+        @(<[u8] as IntoBytes>::bytes(snap!(final!(dest))) === <[T] as IntoBytes>::bytes(snap!(x))),
+        @(final!(dest).len() === dest.len()),
+    )
+{
+    let raw = &x.view<[u8]>();
+    let b = snap!(raw);
+    let eq = bytes_read<[u8]>(<[T] as IntoBytes>::bytes(snap!(x)), b, _);
+    write_bytes(&mut dest, &raw);
+    let copied: @(snapshots(snap!(dest)) === snapshots(b)) = _;
+    let u = snap!(dest);
+    let p: @(<[u8] as IntoBytes>::bytes(u) === snapshots(b)) = trans(byte_slice(u), copied);
+    let q: @(snapshots(b) === <[T] as IntoBytes>::bytes(snap!(x))) = trans(sym(byte_slice(b)), eq);
+    let same = trans(p, q);
+    () # (same, _)
+}
+
+use foundation::mem::{layout_size, fits};
+use std::perm::{Heap, Abort};
+use super::records::{Text, copy_vec, elements, letters};
+
+pub fn round_trip_vec<T: Copy + IntoBytes + TryFromBytes>(input: &[T], dest: &mut [u8]) -> (
+    out: Option<Vec<T, Malloc>>,
+)
+    needs(
+        &Heap,
+        &Abort,
+        @(0 < layout_size<T>()),
+        @(layout_fits<[T]>()),
+        @(dest.len() === value_size<[T]>(snap!(input))),
+    )
+    gives(
+        @(
+            match snap!(out) {
+                Some(v) => elements<T>(v) === input,
+                None => 0 === 0,
+            }
+        ),
+    )
+{
+    let () # (same, _length) = put_slice<T>(&mut dest, &input);
+    let d = snap!(dest);
+    let source = snap!(input);
+    let bytes = &dest;
+    using bytes.lend() as raw {
+        let linked: @(model!(raw) === model!(bytes)) = _;
+        let Some(v) =
+            raw.try_view<[T]>() else {
+                return None;
+            };
+        let value = model!(v);
+        let reader: @(std::lifetime::reads_model<[u8], [T]>(raw, v)) = _;
+        let src: @(model!(raw) === project(snapshots(d), |v: Snap<u8>| v.as_nat())) = linked;
+        let read =
+            std::logical::subst(
+                src,
+                |z: List<Nat>| std::lifetime::reads_model<[u8], [T]>(z, value),
+                reader,
+            );
+        let _fits: @(fits<[T]>(value_size<[T]>(source))) = _;
+        let fit: @(layout_fits<[T]>()) = _;
+        let copy: @(<[u8] as IntoBytes>::bytes(d) === <[T] as IntoBytes>::bytes(source)) = same;
+        let test: @(
+            std::lifetime::reads_model<[u8], [T]>(
+                project(snapshots(d), |v: Snap<u8>| v.as_nat()),
+                value,
+            )
+        ) = read;
+        let _eq = std::lifetime::read_back_slice<T>(source, d, value, fit, _fits, copy, test);
+        let _same: @(input === v) = _;
+
+        let xs = &v.deref();
+        let viewed: @(xs === v) = _;
+        let copy = copy_vec(&xs);
+        let kept: @(elements<T>(snap!(copy)) === xs) = _;
+        let _answer: @(elements<T>(snap!(copy)) === input) = trans(kept, trans(viewed, sym(_same)));
+        return Some(copy);
+    }
+}
+
+pub fn round_trip_text(input: &[u8], dest: &mut [u8]) -> (out: Option<Text>)
+    needs(&Heap, &Abort, @(dest.len() === input.len()))
+    gives(
+        @(
+            match snap!(out) {
+                Some(v) => letters(v) === input,
+                None => 0 === 0,
+            }
+        ),
+    )
+{
+    write_bytes(&mut dest, &input);
+    let Some(text) =
+        Text::new(&dest) else {
+            return None;
+        };
+    let _same: @(letters(snap!(text)) === input) = _;
+    Some(text)
+}
+
+use std::logical::ModelOf;
+
+pub logic fn choice<T: Copy>(present: bool, word: ModelOf<T>) -> ModelOf<Option<T>> {
+    if present {
+        Some(word)
+    } else {
+        None
+    }
+}
+
+pub fn split_option<T: Copy>(value: Option<T>, zero: T) -> (present: bool, word: T)
+    gives(@(value === choice<T>(present, word)))
+{
+    match value {
+        Some(x) => {
+            let _same = prove!(choice<T>(true, x) === unfold!(choice<T>(true, x)));
+            (true, x)
+        },
+        None => {
+            let _same = prove!(choice<T>(false, zero) === unfold!(choice<T>(false, zero)));
+            (false, zero)
+        },
+    }
+}
+
+pub fn join_option<T: Copy>(present: bool, word: T) -> (value: Option<T>)
+    gives(@(value === choice<T>(present, word)))
+{
+    let _same = prove!(choice<T>(present, word) === unfold!(choice<T>(present, word)));
+    if present {
+        Some(word)
+    } else {
+        None
+    }
+}

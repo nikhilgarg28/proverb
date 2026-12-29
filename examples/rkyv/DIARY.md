@@ -231,7 +231,7 @@ path for this reason. The zero-copy API tests the address.
 I freed the source user after writing it, opened the bytes and took a
 new user out of the loan. The owned result still had the expected ID,
 name, friends, group and score. The compiler also checked the
-[decoder contract](tests/schema/archived.prvb#L245) against the borrowed
+[decoder contract](tests/schema/archived.prvb) against the borrowed
 view. In particular the vector preserves the whole sequence. Allocation
 identity and spare capacity play no part in that claim.
 
@@ -239,14 +239,14 @@ Would the same contract detect writing zero instead of the supplied ID?
 It didn't. The decoder correctly returns the value in the archive. There
 is still a gap between that value and the input to `save`.
 
-[checked_round_trip](tests/schema/archived.prvb#L136) closes that gap
+[audited_round_trip](tests/schema/archived.prvb) closes that gap
 for callers willing to compare the original with the borrowed result.
 It calls the ordinary writer, checks the framing, validates all fields and
 compares them before allocating a copy. The compiler proves that **every
 successful return preserves all five fields**. [The comparison
-loop](src/compare.prvb#L110) proves equality of each prefix, then uses
-list extensionality to obtain equality of the entire model. The list
-lemma is adapted from the private `same_list` in `foundation/mem`.
+loop](src/compare.prvb) proves equality of each prefix, then uses
+list extensionality to obtain equality of the entire model. It now reuses
+the public list lemma in `foundation/mem`.
 
 This guarantee allows rejection. It doesn't prove that every encodable
 input is accepted, or that a standalone `save` produces a particular byte
@@ -265,7 +265,8 @@ changes one line at a time in a temporary package.
 | Increment the serial number while archiving a ticket | P0312 on the fixed record's interpretation |
 | Increment the ID in the owned user decoder | P0312 on the decoded ID |
 | Skip the ID comparison during read-back | P0312 on the claimed equality |
-| Always serialize zero as the ID | Still checks. The checked path rejects the mismatch and the client expecting success fails |
+| Write zero as the ID in standalone save | Still checks. The audit rejects the mismatch and the client expecting success fails |
+| Write zero as the ID in the fused round trip | P0312 in checked_round_trip |
 
 I also generated a second temporary module with a nested ticket and
 point, two optional scalars and a separate record containing two vectors
@@ -352,3 +353,45 @@ small cap fails before changing its sentinel bytes.
 
 The five generated-client tests passed in development and LLVM release.
 The 64-friend User occupies 568 bytes, including its 40-byte root.
+
+### Read back without comparing
+
+The fused round trip writes a compact header and reads it through a
+checked typed loan. The key fact needed in [transfer](src/transfer.prvb)
+is that the loan reads the very bytes that were copied. A loan exposes
+models, while the byte laws concern snapshots. The two new
+[read-back lemmas](../../std/lifetime/body.prvb) use the witnesses of
+`reads_model`, injectivity for octets and uniqueness of a typed read to
+bridge that gap. Both have checked bodies. Applying the generic proof
+directly to a slice hit P0907, so the slice lemma keeps its projection
+explicit throughout.
+
+The vector proof uses this law at the destination, then the existing
+copy contract. Text validates the written UTF-8 and uses the byte slice
+copy contract. A logical function recovers an optional scalar from its
+presence bit and value. No field-by-field equality pass runs at runtime.
+The independent audit is still available. The client checks both the
+returned values and all 256 destination bytes against the ordinary writer.
+
+The proof is about a successful fused reconstruction. It does not say that
+a future independent reader will accept every saved buffer. Changing
+the ID in the fused writer now fails during checking. The independent
+writer mutation still reaches the client.
+
+### More model shapes
+
+[The second schema](tests/shapes/model.prvb) exercises three different
+ownership patterns. The enum stores a checked tag and initialized fields
+for all its alternatives. It uses the same exact snapshot theorem as
+Ticket. Wrapping a generic slice loan in a new generic struct hit P0907
+on the snapshot parameter. Returning the slice loan directly works and
+allows callers to borrow it without allocating a wrapper.
+
+The linked list writer traverses first and writes as it returns. Its proof
+preserves the entire destination on failure, including depth exhaustion.
+A 128-node list passed the round trip and produced identical bytes after
+reconstruction. Adding a 129th node failed with the sentinels intact.
+Reading and releasing a list are iterative. The list does not yet have an
+inductive equality proof for its reconstructed nodes. In this checkout the
+recursive snapshot size helpers used by the RFC 0108 example produced
+P0203 when referenced from a generated sibling module.

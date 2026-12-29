@@ -35,9 +35,8 @@ class Layout:
             if kind == "boxed":
                 expr = f"rkyv::records::unbox(&self.{f})"
             elif kind == "optional":
-                members.append(Member(f"_has{i}", "bool", 1, 1, f"self.{f}.is_some()"))
-                default = "false" if ty == "bool" else "0"
-                expr = f"match self.{f} {{Some(x)=>x,None=>{default}}}"
+                members.append(Member(f"_has{i}", "bool", 1, 1, f"_present{i}"))
+                expr = f"_word{i}"
             members.append(Member(f, ty, width, width, expr))
         self.tails.sort(key=lambda pair: -sizes[pair[1].element])
         self.members = sorted(members, key=lambda m: -m.alignment)
@@ -75,6 +74,10 @@ class Layout:
                 let _hi{i} = _lo{i} + _bytes{i}.len();
             """)
             end = f"_hi{i}"
+        for i, field in enumerate(self.rec.fields):
+            if field.kind == "optional":
+                zero = "false" if field.element == "bool" else "0"
+                steps.append(f"let (_present{i},_word{i})=rkyv::transfer::split_option<{field.element}>(self.{field.name},{zero});")
         fields = " ".join(f"{m.name}: {m.expr}," for m in self.members)
         steps.append(f"""
             let size = {end};
@@ -115,3 +118,77 @@ class Layout:
                 expr = f"if header._has{i} {{Some({expr})}} else {{None}}"
             steps.append(f"let _field{i}={expr};")
         return "\n".join(steps)
+
+    def verified(self, contracts):
+        """Decode each newly written part while retaining its byte equality."""
+        needs = "needs(&Heap,&Abort)" if self.rec.linear else ""
+        steps = [self.preflight(), f"""
+            let Some(decoded) = rkyv::transfer::put_and_read(&mut out[0..{self.size}],header) else {{
+                return None;
+            }};
+        """]
+        for i, field in self.tails:
+            name = field.name
+            steps.append(f"""
+                if decoded.{name}.start as usize != _lo{i} || decoded.{name}.end as usize != _hi{i} {{
+                    return None;
+                }}
+            """)
+        cleanup = []
+        for i, field in self.tails:
+            read = ("round_trip_text" if field.kind == "string" else
+                    f"round_trip_vec<{field.element}>")
+            steps.append(f"""
+                let Some(_out{i})=rkyv::transfer::{read}(&_src{i},&mut out[_lo{i}.._hi{i}]) else {{
+                    {' '.join(cleanup)}
+                    return None;
+                }};
+            """)
+            if field.kind == "string":
+                cleanup.append(f"_out{i}.deinit();")
+            else:
+                cleanup.append(f"let mut _drop{i}=_out{i};_drop{i}.clear();_drop{i}.deinit();")
+        fields = []
+        for i, field in enumerate(self.rec.fields):
+            f, kind = field.name, field.kind
+            expr = f"decoded.{f}"
+            if kind in ("string", "vector"):
+                fields.append(f"{f}:_out{i},")
+                continue
+            elif kind == "optional":
+                expr = f"rkyv::transfer::join_option(decoded._has{i},decoded.{f})"
+            elif kind == "boxed":
+                expr = f"copy_box(decoded.{f})"
+            steps.append(f"let _out{i}={expr};")
+            if kind == "optional":
+                steps.append(f"""
+                    let _tag{i}:@(decoded._has{i}===_present{i})=_;
+                    let _value{i}:@(decoded.{f}===_word{i})=_;
+                    let _original{i}:@(self.{f}===rkyv::transfer::choice<{field.element}>(_present{i},_word{i}))=_;
+                    let _received{i}:@(_out{i}===rkyv::transfer::choice<{field.element}>(decoded._has{i},decoded.{f}))=_;
+                    let _opt{i}:@(_out{i}===self.{f})=prove!(_) by |g:std::proof::Goal| g.substitute().check();
+                """)
+            fields.append(f"{f}:_out{i},")
+        steps.append(f"let r={self.rec.name}{{{' '.join(fields)}}};")
+        for i, field in enumerate(self.rec.fields):
+            f, ty = field.name, field.element
+            op = {"vector": f"elements<{ty}>", "boxed": f"contents<{ty}>",
+                  "string": "letters"}.get(field.kind)
+            if op:
+                steps.append(f"""prove!(rkyv::records::{op}(snap!(r).{f}) ===
+                            rkyv::records::{op}(snap!(self).{f}));""")
+            elif field.kind == "optional":
+                steps.append(f"""
+                    let _projection{i}:@(r.{f}===_out{i})=_;
+                    let _result{i}:@(r.{f}===self.{f})=std::logical::trans(_projection{i},_opt{i});
+                """)
+            else:
+                steps.append(f"prove!(r.{f}===self.{f});")
+        steps.append("return Some(r);")
+        return f"""
+        pub fn checked_round_trip<const CAP:usize>(&self,out:&mut [u8])->(result:Option<Self>)
+            {needs} gives({', '.join(contracts)})
+        {{
+            {' '.join(steps)}
+        }}
+        """

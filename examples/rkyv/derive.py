@@ -8,6 +8,7 @@ import subprocess
 import sys
 
 from packed import Layout
+import shapes
 
 HERE = Path(__file__).resolve().parent
 MODEL = HERE / "tests/schema/model.prvb"
@@ -26,10 +27,12 @@ class Field:
 class Record:
     name: str
     fields: tuple
+    shape: str = "record"
+    param: str = ""
 
     @property
     def fixed(self):
-        return all(f.kind == "value" for f in self.fields)
+        return self.shape == "record" and all(f.kind == "value" for f in self.fields)
 
     @property
     def linear(self):
@@ -65,7 +68,7 @@ class Parser:
         self.advance()
         return token
 
-    def field(self):
+    def field(self, owner, param):
         self.take("pub")
         name = self.ident()
         self.take(":")
@@ -79,13 +82,27 @@ class Parser:
             raise ValueError(f"{name} has unsupported or forward type {ty}")
         self.take("<")
         item = self.ident()
-        if item not in SCALARS:
+        if ty == "Option" and item == "Box":
+            for token in ("<", owner, ",", "Malloc", ">", ">"):
+                self.take(token)
+            return Field(name, "next", owner)
+        if item not in SCALARS and not (param and ty == "Vec" and item == param):
             raise ValueError(f"{name} needs a scalar element, found {item}")
         if ty != "Option":
             self.take(",")
             self.take("Malloc")
         self.take(">")
         return Field(name, containers[ty], item)
+
+    def variant(self):
+        name = self.ident()
+        payload = ""
+        if self.eat("("):
+            payload = self.ident()
+            if payload not in SCALARS:
+                raise ValueError(f"unsupported payload {payload} in {name}")
+            self.take(")")
+        return Field(name, "variant", payload)
 
     def records(self):
         if self.eat("use"):
@@ -97,15 +114,25 @@ class Parser:
                 self.take(token)
             linear = self.eat("!")
             self.take("Discard" if linear else "Copy")
-            for token in (")", "]", "pub", "struct"):
+            for token in (")", "]", "pub"):
                 self.take(token)
+            enum = self.eat("enum")
+            if not enum:
+                self.take("struct")
             name = self.ident()
+            param = ""
+            if not enum and self.eat("<"):
+                param = self.ident()
+                if param in self.types or param in ("k", name):
+                    raise ValueError(f"reserved parameter {param}")
+                for token in (":", "Copy", ">"):
+                    self.take(token)
             if name in self.types or name in records or name in ("Text", "Vec", "Box", "Option"):
                 raise ValueError(f"duplicate or reserved name {name}")
             self.take("{")
             fields = {}
             while self.token != "}":
-                field = self.field()
+                field = self.variant() if enum else self.field(name, param)
                 if field.name in fields:
                     raise ValueError(f"duplicate field {name}.{field.name}")
                 fields[field.name] = field
@@ -114,7 +141,24 @@ class Parser:
             self.take("}")
             if not 1 <= len(fields) <= 10921:
                 raise ValueError(f"unsupported field count for {name}")
-            rec = Record(name, tuple(fields.values()))
+            args = tuple(fields.values())
+            if enum:
+                if linear or len(args) > 256:
+                    raise ValueError(f"{name} needs Copy and at most 256 variants")
+                records[name] = Record(name, args, "enum")
+                continue
+            if param:
+                if not linear or len(args) != 1 or args[0].kind != "vector" or args[0].element != param:
+                    raise ValueError(f"{name} requires a single vector of {param}")
+                records[name] = Record(name, args, "collection", param)
+                continue
+            if any(f.kind == "next" for f in args):
+                if (not linear or len(args) != 2 or {f.kind for f in args} != {"next", "value"}
+                        or any(f.kind == "value" and f.element not in SCALARS for f in args)):
+                    raise ValueError(f"{name} requires a single scalar and one optional boxed link")
+                records[name] = Record(name, args, "chain")
+                continue
+            rec = Record(name, args)
             if rec.linear != linear:
                 raise ValueError(f"wrong ownership annotation for {name}")
             if rec.fixed:
@@ -197,8 +241,8 @@ impl Deserialize<{wire}> for {name} {{
 }}
 """
 
-def checked_round_trip(rec):
-    """Compare the borrowed result before allocating. Prove both model and snapshot claims."""
+def round_trips(rec, layout):
+    """Give the fused and independently audited paths identical field contracts."""
     checks, proofs = [], []
     model, storage = [], []
     for i, field in enumerate(rec.fields):
@@ -248,7 +292,8 @@ def checked_round_trip(rec):
             contracts.append(f"@(match {subject} {{Some(r)=>{' && '.join(claims)},None=>0===0}})")
     needs = "needs(&Heap,&Abort)" if rec.linear else ""
     return f"""
-    pub fn checked_round_trip<const CAP:usize>(&self,dest:&mut [u8])->(result:Option<Self>)
+    {layout.verified(contracts)}
+    pub fn audited_round_trip<const CAP:usize>(&self,dest:&mut [u8])->(result:Option<Self>)
     {needs}
     gives({', '.join(contracts)})
     {{
@@ -332,7 +377,7 @@ impl {name} {{
         Some(size)
     }}
     {cleanup}
-    {checked_round_trip(rec)}
+    {round_trips(rec, layout)}
 }}
 impl<k:Lifetime> {wire}<k> {{
     pub fn load(bytes:Ref<k,[u8]>)->Option<Self> needs(&Alive<k>) {{
@@ -362,10 +407,16 @@ def generate(text, module):
     output = ["// Generated by derive.py. Edit the model and regenerate.",
               f"use super::{module}::{{{', '.join(records)}}};"]
     output.append("use foundation::mem::{IntoBytes, TryFromBytes};")
-    if any(r.fixed for r in records.values()):
+    if any(r.fixed or r.shape == "enum" for r in records.values()):
         output += ["use rkyv::codec::{Archive, Serialize, Deserialize};",
                    "use std::proof::Goal;"]
-    kinds = {f.kind for rec in records.values() if not rec.fixed for f in rec.fields}
+    kinds = {f.kind for rec in records.values() if rec.shape == "record" and not rec.fixed
+             for f in rec.fields}
+    owning = any(r.linear or r.shape == "chain" for r in records.values())
+    if kinds or owning:
+        output.append("use std::lifetime::{Ref,Lifetime,Alive};")
+    if owning:
+        output.append("use std::perm::{Heap,Abort};")
     if kinds:
         helpers = ["Link"]
         relative = "RelPtr,RelSlice" if {"string","vector"} & kinds else "RelPtr"
@@ -374,13 +425,18 @@ def generate(text, module):
             if kind in kinds:
                 helpers.append(helper)
         output += ["use rkyv::api::{open,count};",
-                   f"use rkyv::records::{{{', '.join(helpers)}}};",
-                   "use std::lifetime::{Ref,Lifetime,Alive};"]
-        if any(r.linear for r in records.values()):
-            output.append("use std::perm::{Heap,Abort};")
+                   f"use rkyv::records::{{{', '.join(helpers)}}};"]
     for rec in records.values():
-        output.append(fixed_record(rec, records, layout, padding) if rec.fixed
-                      else dynamic_record(rec))
+        if rec.shape == "enum":
+            output.append(shapes.enumeration(rec, SCALARS))
+        elif rec.shape == "collection":
+            output.append(shapes.collection(rec))
+        elif rec.shape == "chain":
+            output.append(shapes.chain(rec, SCALARS))
+        elif rec.fixed:
+            output.append(fixed_record(rec, records, layout, padding))
+        else:
+            output.append(dynamic_record(rec))
     return "\n".join(output)
 
 

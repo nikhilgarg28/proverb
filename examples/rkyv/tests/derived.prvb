@@ -43,6 +43,19 @@ fn owned_round_trip() needs(Heap, Abort) {
         };
     check_user(&verified);
     verified.release();
+    let mut audit_storage = [0u64; 32];
+    let audit = &mut audit_storage.view_mut<[u8; 256]>();
+    let Some(checked) =
+        user.audited_round_trip<128>(&mut audit[..]) else {
+            std::ops::abort()
+        };
+    check_user(&checked);
+    checked.release();
+    let mut j = 0usize;
+    while j < 256 {
+        assert(audit[j] == out[j]);
+        j += 1;
+    }
     let n = user.save<128>(&mut out[..]);
     user.release();
     let Some(size) = n else {
@@ -104,6 +117,13 @@ fn bounds_and_absence() needs(Heap, Abort) {
     let mut storage = [0u64; 16];
     let out = &mut storage.view_mut<[u8; 128]>();
     out[0] = 0xcc;
+    match user.checked_round_trip<39>(&mut out[..]) {
+        None => {},
+        Some(value) => {
+            value.release();
+            std::ops::abort()
+        },
+    }
     assert(user.save<1>(&mut out[..]).is_none());
     assert(user.save<64>(&mut out[..8]).is_none());
     assert(out[0] == 0xcc);

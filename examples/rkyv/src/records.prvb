@@ -347,11 +347,24 @@ pub logic fn letters(s: Snap<Text>) -> List<Nat> {
 }
 
 impl Text {
-    pub fn new(bytes: &[u8]) -> Option<Self> needs(&Heap, &Abort) {
+    pub fn new(bytes: &[u8]) -> (out: Option<Self>)
+        needs(&Heap, &Abort)
+        gives(
+            @(
+                match snap!(out) {
+                    Some(s) => letters(s) === bytes,
+                    None => 0 === 0,
+                }
+            ),
+        )
+    {
         if !str::check(&bytes) {
             return None;
         }
-        Some(Text { data: copy_vec(&bytes) })
+        let t = Text { data: copy_vec(&bytes) };
+        let _a = prove!(letters(snap!(t)) === unfold!(letters(snap!(t))));
+        let _e: @(letters(snap!(t)) === bytes) = _;
+        Some(t)
     }
 
     pub fn bytes(&self) -> (b: &[u8]) gives(@(letters(snap!(self)) === b)) {

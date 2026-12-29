@@ -19,6 +19,19 @@ def check_grammar():
         raise ValueError(f"accepted unsupported fields {fields!r}")
 
 
+    for invalid in (
+        "#[derive(Copy)] pub enum Bad { Miss, Miss }",
+        "#[derive(Copy)] pub enum Bad { None, Some(Text) }",
+        "#[derive(!Discard)] pub struct Bad<T: Copy> { pub xs: Vec<u8, Malloc> }",
+        "#[derive(!Discard)] pub struct Bad { pub next: Option<Box<Bad, Malloc>> }",
+    ):
+        try:
+            generate(invalid, "model")
+        except ValueError:
+            continue
+        raise ValueError(f"accepted unsupported declaration {invalid!r}")
+
+
 def check_mutations(driver):
     with tempfile.TemporaryDirectory() as work:
         root = Path(work) / "rkyv"
@@ -40,13 +53,22 @@ def check_mutations(driver):
              "test owned_round_trip ... FAILED", "test nested_codec ... ok"),
         ]
         for old, new, expected, site in cases:
-            if baseline.count(old) != 1:
-                raise ValueError(f"expected one mutation site for {old!r}")
-            file.write_text(baseline.replace(old, new))
+            if baseline.count(old) != (2 if old == "id: self.id," else 1):
+                raise ValueError(f"unexpected number of mutation sites for {old!r}")
+            file.write_text(baseline.replace(old, new, 1))
             result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
             if result.returncode == 0 or expected not in result.stdout or site not in result.stdout:
                 raise ValueError(f"unexpected result after {new!r}\n{result.stdout}")
             print(f"{old} → {expected}", flush=True)
+
+        # The second root literal belongs to the fused, statically checked codec.
+        before, after = baseline.split("pub fn checked_round_trip")
+        file.write_text(before + "pub fn checked_round_trip" + after.replace("id: self.id,", "id: 0,"))
+        result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        if (not result.returncode or "error[P0312]" not in result.stdout
+                or "pub fn checked_round_trip" not in result.stdout):
+            raise ValueError(f"unchecked writer mutation\n{result.stdout}")
+        print("checked writer → error[P0312]", flush=True)
 
 
 if __name__ == "__main__":
@@ -55,8 +77,9 @@ if __name__ == "__main__":
     parser.add_argument("--mutations", action="store_true")
     args = parser.parse_args()
     check_grammar()
-    subprocess.run([sys.executable, HERE / "derive.py", "--proverb", args.proverb, "--check"],
-                   check=True)
+    for suite in ("schema", "shapes"):
+        subprocess.run([sys.executable, HERE / "derive.py", HERE / f"tests/{suite}/model.prvb",
+                        "--proverb", args.proverb, "--check"], check=True)
     print("Grammar checks passed and generated source is current", flush=True)
     if args.mutations:
         check_mutations(args.proverb)

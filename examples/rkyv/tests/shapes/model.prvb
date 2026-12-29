@@ -1,0 +1,17 @@
+#[derive(Copy)]
+pub enum Status {
+    Pending,
+    Code(u32),
+    Enabled(bool),
+}
+
+#[derive(!Discard)]
+pub struct Column<T: Copy> {
+    pub values: Vec<T, Malloc>,
+}
+
+#[derive(!Discard)]
+pub struct Node {
+    pub value: u32,
+    pub next: Option<Box<Node, Malloc>>,
+}

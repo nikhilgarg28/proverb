@@ -3,11 +3,11 @@ use super::model::{Point, Ticket, User};
 use foundation::mem::{IntoBytes, TryFromBytes};
 use rkyv::codec::{Archive, Serialize, Deserialize};
 use std::proof::Goal;
+use std::lifetime::{Ref, Lifetime, Alive};
+use std::perm::{Heap, Abort};
 use rkyv::relative::{RelPtr, RelSlice};
 use rkyv::api::{open, count};
 use rkyv::records::{Link, Utf8, copy_vec, copy_box};
-use std::lifetime::{Ref, Lifetime, Alive};
-use std::perm::{Heap, Abort};
 
 #[repr(C)]
 #[derive(Copy, IntoBytes, TryFromBytes)]
@@ -147,6 +147,8 @@ impl User {
         }
         let _hi1 = _lo1 + _bytes1.len();
 
+        let (_present3, _word3) = rkyv::transfer::split_option<u32>(self.group, 0);
+
         let size = _hi1;
         if size > CAP || size > out.len() {
             return None;
@@ -156,12 +158,9 @@ impl User {
             _schema: 870852619,
             name: RelSlice { start: _lo1 as u32, end: _hi1 as u32 },
             friends: RelSlice { start: _lo2 as u32, end: _hi2 as u32 },
-            group: match self.group {
-                Some(x) => x,
-                None => 0,
-            },
+            group: _word3,
             score: rkyv::records::unbox(&self.score),
-            _has3: self.group.is_some(),
+            _has3: _present3,
             _pad: [0u8; 5],
         };
 
@@ -180,7 +179,115 @@ impl User {
         let _ = score.into_inner();
     }
 
-    pub fn checked_round_trip<const CAP: usize>(&self, dest: &mut [u8]) -> (result: Option<Self>)
+    pub fn checked_round_trip<const CAP: usize>(&self, out: &mut [u8]) -> (result: Option<Self>)
+        needs(&Heap, &Abort)
+        gives(
+            @(
+                match result {
+                    Some(r) => r.id === self.id && r.group === self.group,
+                    None => 0 === 0,
+                }
+            ),
+            @(
+                match snap!(result) {
+                    Some(r) => rkyv::records::letters(r.name)
+                        === rkyv::records::letters(snap!(self).name)
+                        && rkyv::records::elements<u64>(r.friends)
+                            === rkyv::records::elements<u64>(snap!(self).friends)
+                        && rkyv::records::contents<u16>(r.score)
+                            === rkyv::records::contents<u16>(snap!(self).score),
+                    None => 0 === 0,
+                }
+            ),
+        )
+    {
+        let _end = 40usize;
+
+        let _src2 = &rkyv::records::values(&self.friends);
+        let _bytes2 = &_src2.view<[u8]>();
+        let _lo2 = _end;
+        if _bytes2.len() > 4294967295usize - _lo2 {
+            return None;
+        }
+        let _hi2 = _lo2 + _bytes2.len();
+
+        let _src1 = &self.name.bytes();
+        let _bytes1 = &_src1.view<[u8]>();
+        let _lo1 = _hi2;
+        if _bytes1.len() > 4294967295usize - _lo1 {
+            return None;
+        }
+        let _hi1 = _lo1 + _bytes1.len();
+
+        let (_present3, _word3) = rkyv::transfer::split_option<u32>(self.group, 0);
+
+        let size = _hi1;
+        if size > CAP || size > out.len() {
+            return None;
+        }
+        let header = UserRoot {
+            id: self.id,
+            _schema: 870852619,
+            name: RelSlice { start: _lo1 as u32, end: _hi1 as u32 },
+            friends: RelSlice { start: _lo2 as u32, end: _hi2 as u32 },
+            group: _word3,
+            score: rkyv::records::unbox(&self.score),
+            _has3: _present3,
+            _pad: [0u8; 5],
+        };
+
+        let Some(decoded) =
+            rkyv::transfer::put_and_read(&mut out[0..40], header) else {
+                return None;
+            };
+
+        if decoded.friends.start as usize != _lo2 || decoded.friends.end as usize != _hi2 {
+            return None;
+        }
+
+        if decoded.name.start as usize != _lo1 || decoded.name.end as usize != _hi1 {
+            return None;
+        }
+
+        let Some(_out2) =
+            rkyv::transfer::round_trip_vec<u64>(&_src2, &mut out[_lo2.._hi2]) else {
+
+                return None;
+            };
+
+        let Some(_out1) =
+            rkyv::transfer::round_trip_text(&_src1, &mut out[_lo1.._hi1]) else {
+                let mut _drop2 = _out2;
+                _drop2.clear();
+                _drop2.deinit();
+                return None;
+            };
+        let _out0 = decoded.id;
+        let _out3 = rkyv::transfer::join_option(decoded._has3, decoded.group);
+        let _tag3: @(decoded._has3 === _present3) = _;
+        let _value3: @(decoded.group === _word3) = _;
+        let _original3: @(self.group === rkyv::transfer::choice<u32>(_present3, _word3)) = _;
+        let _received3: @(_out3 === rkyv::transfer::choice<u32>(decoded._has3, decoded.group)) = _;
+        let _opt3: @(_out3 === self.group) = prove!(_)
+            by |g: std::proof::Goal| g.substitute().check();
+        let _out4 = copy_box(decoded.score);
+        let r = User { id: _out0, name: _out1, friends: _out2, group: _out3, score: _out4 };
+        prove!(r.id === self.id);
+        prove!(rkyv::records::letters(snap!(r).name) === rkyv::records::letters(snap!(self).name));
+        prove!(
+            rkyv::records::elements<u64>(snap!(r).friends)
+                === rkyv::records::elements<u64>(snap!(self).friends)
+        );
+        let _projection3: @(r.group === _out3) = _;
+        let _result3: @(r.group === self.group) = std::logical::trans(_projection3, _opt3);
+        prove!(
+            rkyv::records::contents<u16>(snap!(r).score)
+                === rkyv::records::contents<u16>(snap!(self).score)
+        );
+        return Some(r);
+    }
+
+    pub fn audited_round_trip<const CAP: usize>(&self, dest: &mut [u8]) -> (result: Option<Self>)
         needs(&Heap, &Abort)
         gives(
             @(

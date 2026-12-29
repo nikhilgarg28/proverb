@@ -57,12 +57,17 @@ generated code, including its proofs, goes through the normal checker.
    user owns its allocations. Call `release()` once per owned user.
    Owned reconstruction uses `Heap` and `Abort` for allocation failure.
    The writer and ordinary reader need neither.
-4. For an explicit check against the original, call
-   [user.checked_round_trip](tests/schema/archived.prvb#L136). It writes,
-   reopens, compares every field, then reconstructs the user. The compiler
-   proves that every returned user has the original ID, optional group,
-   text bytes, friend IDs and boxed score. This extra comparison costs
-   a pass over the data. Failure here can occur **after** writing.
+4. For a checked round trip, use `user.checked_round_trip<128>(&mut out[..])`.
+   It writes and reads back each region in turn. A successful result has
+   the original ID, optional group, text bytes, friend IDs and boxed score.
+   The [proof](src/transfer.prvb) connects a typed read to the bytes
+   just copied. The equality evidence is erased. There is no second
+   pass comparing the result to the input.
+5. To exercise the ordinary writer and reader independently, use
+   `user.audited_round_trip<128>(&mut out[..])`. This reopens the whole
+   buffer and compares every field before reconstructing the user.
+   Both methods give the same field guarantees on success. Either can
+   reject **after** writing, for example if a typed read is misaligned.
 
 ### Supported models
 
@@ -75,12 +80,34 @@ generated code, including its proofs, goes through the normal checker.
   `#[derive(!Discard)]` for owning types and `#[derive(Copy)]` for
   option-only and scalar fields. A boxed scalar lives inline in the root.
   A vector borrows a contiguous tail.
-- The generator accepts a small declaration grammar. Use public structs
-  with public fields, in declaration order, in a separate module. The
-  optional `Text` import is the one above. Generic declarations, arbitrary
-  implementations, recursive types and nested containers are outside this
-  subset. The library also provides maps, shared links and a two-variant
-  enum for handwritten schemas.
+- A `Copy` enum can have up to 256 variants, each with zero or one
+  scalar payload. The generated record has a checked byte tag, space
+  for each payload, and explicit zeros for unused fields and padding.
+  The fixed record proof below also applies to enums.
+- A generic record such as `Column<T: Copy>` can own a single
+  `Vec<T, Malloc>`. The generated methods require `IntoBytes` and
+  `TryFromBytes` on the element type. `Column<u32>::load(raw)` gives a
+  borrowed `Ref` to the entire checked slice. The caller chooses the
+  element type. The schema number identifies the declaration and cannot
+  distinguish all instantiations of the same generic type.
+- A recursive record can hold a scalar and an
+  `Option<Box<SelfType, Malloc>>` naming the enclosing type. The codec
+  flattens the nonempty chain into traversal order. It limits both
+  writing and reading to 128 nodes. Reconstruction and release use
+  loops. The generator does not support arbitrary trees, cycles, shared
+  object graphs, or general nested type expressions.
+
+See [the declarations](tests/shapes/model.prvb) and
+[their client](tests/shapes.prvb). Regenerate them with
+`python3 examples/rkyv/derive.py examples/rkyv/tests/shapes/model.prvb --proverb "$p"`.
+Use public declarations in a separate module. The parser accepts the
+optional `Text` import shown above and rejects unsupported declarations.
+
+The [sequence envelope](src/sequence.prvb) used by columns and chains
+has a 32-bit schema and a 32-bit total size followed by the typed data.
+It accepts nonzero element widths with alignment up to eight bytes.
+The caller lends exactly the written prefix. These formats use native
+byte order and have no heap pointers.
 
 ### Generated variable layout
 
@@ -116,7 +143,7 @@ wire type. `Archive<W>::restore` gives a logical meaning to the wire value.
 uses the checked reader. For matching representable layouts the proof
 rules out rejection and establishes exact snapshot equality, including
 nested fields. It needs no runtime comparison. See the
-[Ticket client](tests/derived.prvb#L72).
+[Ticket client](tests/derived.prvb).
 
 Call `access` to borrow a fixed record from arbitrary bytes and
 `read` to copy it from a fixed-size byte array. Both can reject malformed
@@ -195,7 +222,7 @@ gaps to align each payload to eight bytes relative to the archive start.
 Typed payloads and links use native byte order. Cross-target portability
 is limited to compatible layouts. The reader checks actual alignment,
 including after relocation. Use a backing buffer like the
-[aligned array in this test](tests/derived.prvb#L35).
+[aligned array in this test](tests/derived.prvb).
 
 | Priority | Typed payload |
 |---|---|
