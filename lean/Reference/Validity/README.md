@@ -733,6 +733,29 @@ The local resolver leaves the derivation of ordinary evidence to the
 surrounding rules. Generation consumes the resolved form as described
 below.
 
+### Conditional contents of written places
+
+[JoinValue](JoinValue.lean) captures the condition at the branch
+point. The jump stores supply each place's content at the two jumps.
+[JoinValuePlan](JoinValuePlan.lean) emits equations in the supplied
+canonical place order. [JoinValueTruth](JoinValueTruth.lean) proves
+that substitution at the taken jump satisfies all equations together
+and that the equations determine the selected contents.
+[JoinValueSchedule](JoinValueSchedule.lean) distinguishes a predecessor
+which has yet to be examined from a branch which already left.
+[JoinValueAvailable](JoinValueAvailable.lean) relates emission to the
+ownership join.
+
+[JoinValueCases](JoinValueCases.lean) follows
+[M1-506](../../../issues/chapter13-migration-expectations.md) and the
+[dependent pair decision](../../../issues/dependent-pairs.md).
+Introducing a new result binding writes no existing place at either
+jump. The maximum example has true mathematical bounds. Neither bound
+is an identical fact supplied on both branches. The reversed example
+also has a counterexample. The positive controls use an existing place
+and explicit evidence on both edges. This checks the facts available
+at that boundary, independently of later proof search.
+
 ### Availability at joins and ownership in match arms
 
 [ArrivalShape](ArrivalShape.lean) compares the whole initialization tree

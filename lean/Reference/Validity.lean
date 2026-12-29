@@ -915,6 +915,12 @@ import Reference.Validity.MatchLinear
 import Reference.Validity.MatchChoice
 import Reference.Validity.MatchArrival
 import Reference.Validity.MatchCases
+import Reference.Validity.JoinValue
+import Reference.Validity.JoinValuePlan
+import Reference.Validity.JoinValueTruth
+import Reference.Validity.JoinValueSchedule
+import Reference.Validity.JoinValueAvailable
+import Reference.Validity.JoinValueCases
 import Reference.Validity.SelfCases
 import Reference.Validity.NamedDecision
 import Reference.Validity.NamedCases

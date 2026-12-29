@@ -4421,6 +4421,50 @@
       }
     ]
   },
+  "elab.join.value": {
+    "complete": "Translate the two resolved jump stores of an if to conditional equations for the listed places. The input supplies normalized write targets, the versioned terms at each jump and canonical target order. A new result binding has no assignment to an outer place. The two negative cases are exact-fact lookups under M1-506. No inference of dependent pairs or verification of general proof search is assumed.",
+    "parts": [
+      {
+        "quote": "For a place written in the branches of an `if c`, the join point also receives the fact that the place's content equals `if c { t1 } else { t2 }` of its contents at the two jumps.",
+        "scope": "For every written join place with contents at both jumps, equate the join name with the conditional on the original test. Select the actual content term at each jump, even on a side that preserved its incoming value. Emit no such equation for a newly named result, an unavailable place, or a missing jump.",
+        "exhaustive": "The pointwise decision is necessary and sufficient, and ordered emission is exact. Every emitted equation holds under the taken jump substitution. Conversely the equations determine every eligible joined value. Visit order, repeated visits and reordered write sets yield identical output. Both rejection examples are distinguished from a valid branch assignment and explicit evidence.",
+        "proofs": [
+          "JoinValue.exact_equation",
+          "JoinValue.absent",
+          "JoinValue.decided",
+          "JoinValue.frozen",
+          "JoinValue.two_jumps",
+          "JoinValuePlan.emitted",
+          "JoinValuePlan.listed",
+          "JoinValuePlan.stable",
+          "JoinValuePlan.reordered",
+          "JoinValuePlan.unique",
+          "JoinValueTruth.correct",
+          "JoinValueTruth.simultaneous",
+          "JoinValueTruth.determines",
+          "JoinValueTruth.carries",
+          "JoinValueSchedule.at_side",
+          "JoinValueSchedule.complete",
+          "JoinValueSchedule.independent",
+          "JoinValueSchedule.blocked",
+          "JoinValueAvailable.both",
+          "JoinValueAvailable.whole",
+          "JoinValueAvailable.unavailable",
+          "JoinValueCases.written",
+          "JoinValueCases.absent_side",
+          "JoinValueCases.old_guard",
+          "JoinValueCases.maximum",
+          "JoinValueCases.reversed",
+          "JoinValueCases.with_evidence",
+          "JoinValueCases.valid_bounds"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus/logic-facts/shared-proofs-join-condition-variant-2.reject.prvb": "JoinValueCases.maximum",
+      "litmus/logic-facts/shared-proofs-join-condition.reject.prvb": "JoinValueCases.reversed"
+    }
+  },
   "elab.kept": {
     "complete": "Lower a resolved loop to its logical parameter columns. The inputs supply outer declaration order, typed stores, listed place names and the edges targeting this loop. The path adapter derives assignment marks and last values from checked writes. Control-flow and place analysis, term checking, permission acquisition and ordinary type normalization precede this boundary.",
     "parts": [
@@ -12798,7 +12842,10 @@
           "JoinFactExamples.form",
           "JoinFactExamples.gone",
           "JoinFactWhile.only_whole",
-          "LoopExitGuard.faithful"
+          "LoopExitGuard.faithful",
+          "JoinValueCases.maximum",
+          "JoinValueCases.reversed",
+          "JoinValueCases.with_evidence"
         ]
       },
       {
@@ -17299,7 +17346,9 @@
           "WrittenEffect.reads",
           "WrittenBridge.unchanged",
           "WrittenBridge.versioned",
-          "WrittenExtra.fields"
+          "WrittenExtra.fields",
+          "JoinValue.frozen",
+          "JoinValueCases.old_guard"
         ]
       },
       {
@@ -26867,7 +26916,10 @@
           "ArrivalExamples.unused",
           "ArrivalExamples.read",
           "ArrivalExamples.reinitialized",
-          "ArrivalExamples.after_jump"
+          "ArrivalExamples.after_jump",
+          "JoinValueAvailable.both",
+          "JoinValueAvailable.whole",
+          "JoinValueAvailable.unavailable"
         ]
       },
       {

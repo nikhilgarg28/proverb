@@ -8985,5 +8985,64 @@
         "scope": "Consuming a using permission on only one of two reaching paths fails."
       }
     ]
+  },
+  "Conditional content at a two-way join": {
+    "rules": [
+      "elab.join.value",
+      "logic.facts.exits",
+      "logic.version",
+      "values.open.join"
+    ],
+    "open": "Connect the canonical list to concrete Core join declarations and prove elaboration of conditional expressions and proof search.",
+    "evidence": [
+      {
+        "proof": "JoinValueAvailable.whole",
+        "rules": [
+          "elab.join.value",
+          "values.open.join"
+        ],
+        "scope": "A written place has a conditional equation exactly when the two-way ownership join leaves it whole, given faithful contents at both jumps."
+      },
+      {
+        "proof": "JoinValueAvailable.unavailable",
+        "rules": [
+          "elab.join.value",
+          "values.open.join"
+        ],
+        "scope": "An unavailable local supplies no conditional content equation even if one branch wrote it."
+      },
+      {
+        "proof": "JoinValue.frozen",
+        "rules": [
+          "elab.join.value",
+          "logic.version"
+        ],
+        "scope": "The guard is re-readable at a later store exactly when every version it observes still agrees with the branch point."
+      },
+      {
+        "proof": "JoinValueCases.maximum",
+        "rules": [
+          "elab.join.value",
+          "logic.facts.exits"
+        ],
+        "scope": "Naming the value of an if introduces no write to an existing place, and neither upper bound is common evidence."
+      },
+      {
+        "proof": "JoinValueCases.reversed",
+        "rules": [
+          "elab.join.value",
+          "logic.facts.exits"
+        ],
+        "scope": "Swapping the arms likewise supplies no bounds and gives a numerical counterexample to the promised maximum."
+      },
+      {
+        "proof": "JoinValueCases.with_evidence",
+        "rules": [
+          "elab.join.value",
+          "logic.facts.exits"
+        ],
+        "scope": "Supplying both bounds as evidence at both jumps makes both available."
+      }
+    ]
   }
 }

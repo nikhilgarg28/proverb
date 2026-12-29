@@ -999,6 +999,34 @@
     }
   },
   "Elaboration": {
+    "JoinValueCases": {
+      "Reference.Validity.JoinFactExamples.availableAt": ["with_evidence"],
+      "Reference.Validity.JoinValue.equation": ["old_guard"],
+      "Reference.Validity.JoinValueCases.noPlace": ["maximum", "reversed"],
+      "Reference.Validity.JoinValuePlan.emit": ["absent_side", "written"],
+      "evidence": ["valid_bounds"]
+    },
+    "JoinValueAvailable": {
+      "Reference.Validity.JoinValue.equation": ["unavailable", "whole"],
+      "evidence": ["both"]
+    },
+    "JoinValueSchedule": {
+      "Reference.Validity.JoinValueSchedule.collect": ["at_side"],
+      "Reference.Validity.JoinValueSchedule.schedule": ["blocked", "complete", "independent"]
+    },
+    "JoinValueTruth": {
+      "evidence": ["carries", "correct", "determines", "simultaneous"]
+    },
+    "JoinValuePlan": {
+      "Reference.Validity.JoinValuePlan.emit": ["emitted", "listed", "reordered", "stable"],
+      "evidence": ["unique"],
+      "stage": ["stage"]
+    },
+    "JoinValue": {
+      "Reference.Validity.JoinValue.equation": ["absent", "decided", "exact_equation"],
+      "evidence": ["frozen", "two_jumps"],
+      "stage": ["stage"]
+    },
     "MatchCases": {
       "Reference.Validity.ArrivalAccess.run": ["duplicate", "reused"],
       "Reference.Validity.MatchChoice.choose": ["guarded", "transfers"],

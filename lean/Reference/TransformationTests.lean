@@ -3443,6 +3443,22 @@ example : RuleTask.apply (some (Transforms.MatchPlan.stage .everyArm .nonplain
       rfl]
 end
 
+section
+open Validity.JoinValueCases (branch atArm pair output)
+
+example : RuleTask.apply (some (Transforms.JoinValue.stage
+    (branch (atArm 2 [output]) (atArm 1 [output])) output))
+    .pending = .advance (.filled (some (pair 2 1))) := rfl
+
+example : RuleTask.apply (some (Transforms.JoinValuePlan.stage
+    (branch (atArm 2 [output]) (atArm 3 [])) [output]))
+    .pending = .advance (.filled [pair 2 3]) := rfl
+
+example : RuleTask.apply (some (Transforms.JoinValuePlan.stage
+    (branch (atArm 2 []) (atArm 1 [])) [output]))
+    .pending = .advance (.filled []) := rfl
+end
+
 -- The existence of a semantic interpretation uses classical logic.
 -- No other decision judgment may obtain it by choice.
 open Lean in
@@ -3926,7 +3942,10 @@ run_cmd do
         `Reference.Validity.ArrivalModels, `Reference.Validity.ArrivalCleanup,
         `Reference.Validity.MatchMove, `Reference.Validity.MatchPlan,
         `Reference.Validity.MatchLinear, `Reference.Validity.MatchChoice,
-        `Reference.Validity.MatchArrival, `Reference.Validity.MatchCases].any
+        `Reference.Validity.MatchArrival, `Reference.Validity.MatchCases,
+        `Reference.Validity.JoinValue, `Reference.Validity.JoinValuePlan,
+        `Reference.Validity.JoinValueTruth, `Reference.Validity.JoinValueSchedule,
+        `Reference.Validity.JoinValueAvailable, `Reference.Validity.JoinValueCases].any
         (·.isPrefixOf user) && !user.isInternal && user != ``Validity.ClassicalGuard.satisfiable then
       for ax in ← collectAxioms name do
         unless #[``propext, ``Quot.sound].contains ax do
