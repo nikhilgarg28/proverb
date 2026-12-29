@@ -16,6 +16,11 @@ fn proof_arguments_preserve_order_scope_and_versions() {
     );
 
     for (before, after, expected) in [
+        ("sym(hit(i, lo, _))", "sym(hit(1, lo, _))", "P0312"),
+        ("let _ok: @Byte", "xs[0] = 0; let _ok: @Byte", "P0312"),
+        ("sym<Nat>(first)", "sym<Nat>(first(_))", "P0312"),
+        ("sym<Nat>(second(_))", "sym<Nat>(second)", "P0200"),
+        ("sym<Nat>(third(_))", "sym<Nat>(third)", "P0200"),
         ("-> @(b === a)", "-> @(a === b)", "P0312"),
         ("_h: @(a == b)", "_h: @(a == a)", "P0312"),
         (
@@ -207,7 +212,32 @@ facts = { path = "../facts", public = true }
     // The function still verifies with a weaker guarantee, its caller must fail.
     check(&edit(lib, "@(x == r)", "@(x == x)"), client, Some("P0200"));
     check(&edit(lib, "pub same:", "same:"), client, Some("P0204"));
+    // The public contract now requires one more proof. The generated
+    // guard already has the same domain. The old call must stop working.
+    let premise = lib.replace(
+        "0 < xs.len() && xs[0] === x",
+        "0 < xs.len() && (0 < xs.len() ==> xs[0] === x)",
+    );
+    check(&premise, client, Some("P0200"));
+    check(
+        &premise,
+        &edit(client, "sym<Nat>(hit)", "sym<Nat>(hit(_))"),
+        None,
+    );
+    check(lib, client, None);
     for (old, new, diagnostic) in [
+        ("@(x === xs[0])", "@(x === 42)", Some("P0200")),
+        ("let _ok:", "xs[0] = 0; let _ok:", Some("P0200")),
+        (
+            "None => return,",
+            "None => { let all = read(_); let _hit = right(all); },",
+            Some("P0200"),
+        ),
+        (
+            "let r # (read) = facts::peek(&xs);",
+            "let mut r # (read) = facts::peek(&xs); r = Some(0u8);",
+            Some("P0200"),
+        ),
         ("-> @(b === a)", "-> @(a === b)", Some("P0312")),
         ("    exact(p.same)", "    exact(_other.same)", Some("P0312")),
         ("= exact(p.same);", "= exact(_other.same);", Some("P0200")),

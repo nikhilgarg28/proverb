@@ -1,6 +1,6 @@
 // Reference calls for RFC 0088. The explicit arguments are the ones
 // the checker should eventually recover from the written evidence.
-use std::logical::{exact, sym, snapshots, congr, Model};
+use std::logical::{exact, sym, snapshots, congr, Model, List, length, read_at};
 
 logic fn give<T: Copy + std::logical::ExactEquiv>(first: T, last: T, h: @(first == last))
     -> @(first == last)
@@ -169,6 +169,80 @@ pub fn unrelated(choice: Option<usize>) {
         None => { return; },
         Some(_n) => {
             let _claim: @(forall |x: Nat| x === x) = arbitrary<Nat>(identity(0));
+        },
+    }
+}
+
+// All three guarantees expose the same left conjunct. The first two
+// need it for a read. The last two have a written premise.
+fn report(xs: &[u8], x: u8)
+    gives(
+        @(0 < xs.len() ==> (0 < xs.len() && xs[0] === xs[0])),
+        @(0 < xs.len() ==> (0 < xs.len() && (0 < xs.len() ==> xs[0] === xs[0]))),
+        @(0 < xs.len() ==> (0 < xs.len() && (0 < xs.len() ==> x === x))),
+    )
+{
+    let _a: @(0 < xs.len() ==> (0 < xs.len() && xs[0] === xs[0])) = |_lt| _;
+    let _b: @(0 < xs.len() ==> (0 < xs.len() && (0 < xs.len() ==> xs[0] === xs[0]))) = |_lt| _;
+    let _c: @(0 < xs.len() ==> (0 < xs.len() && (0 < xs.len() ==> x === x))) = |_lt| _;
+}
+
+pub fn declarations(xs: &mut [u8], x: u8) needs(@(0 < xs.len())) {
+    let () # (read, explicit, plain) = report(&xs, x);
+    let all = read(_);
+    let both = all;
+    let first = right(both);
+    let _same: @(xs[0] === xs[0]) = sym<Nat>(first);
+    let guarded = explicit(_);
+    let second = right(guarded);
+    let _read: @(xs[0] === xs[0]) = sym<Nat>(second(_));
+    let unguarded = plain(_);
+    let third = right(unguarded);
+    let _plain: @(x === x) = sym<Nat>(third(_));
+}
+
+// The proof argument contains a read at an index introduced inside a closure.
+fn peek(xs: &[u8]) -> (r: Option<u8>)
+    gives(
+        @(
+            match r {
+                None => true,
+                Some(x) => 0 < xs.len()
+                    ==> (0 < xs.len() && forall |i: Nat| i < 1 ==> i < xs.len() ==> xs[i] === x),
+            }
+        ),
+    )
+{
+    if xs.len() == 0 {
+        return None;
+    }
+    let x = xs[0];
+    let _ok: @(forall |i: Nat| i < 1 ==> i < xs.len() ==> xs[i] === x) =
+        |i, _h, _b| {
+            let _zero: @(i === 0) = _;
+            prove!(_) by |g: std::proof::Goal| g.search(names!())
+        };
+    let _claim: @(
+        0 < xs.len() ==> (0 < xs.len() && forall |i: Nat| i < 1 ==> i < xs.len() ==> xs[i] === x)
+    ) =
+        |_lt| _;
+    Some(x)
+}
+
+pub prop Byte(xs: List<Snap<u8>>, x: Nat) {
+    Read => {
+        0 < length(xs) && forall |i: Nat| i < 1 ==> x === u8::model(read_at(xs, i, _))
+    }
+}
+
+pub fn first(xs: &mut [u8]) needs(@(0 < xs.len())) {
+    let r # (read) = peek(&xs);
+    match r {
+        None => { return; },
+        Some(x) => {
+            let all = read(_);
+            let hit = right(all);
+            let _ok: @Byte(snapshots(snap!(xs)), x) = Byte::Read @ (_, |i, lo| sym(hit(i, lo, _)));
         },
     }
 }

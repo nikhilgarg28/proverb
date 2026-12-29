@@ -35,3 +35,21 @@ pub fn chain(original: u32, _other: u32) {
     let last # (second) = facts::step(_middle);
     let _endpoints: @(original === last) = std::logical::trans(first, second);
 }
+
+logic fn right<p: Prop, q: Prop>(_both: @(p && q)) -> @q {
+    prove!(q)
+}
+
+// Keep the copy of the byte from the time of the call. Neither the
+// intermediate conjunction nor its right projection has a written type.
+pub fn first(xs: &mut [u8]) needs(@(0 < xs.len())) {
+    let r # (read) = facts::peek(&xs);
+    match r {
+        None => return,
+        Some(x) => {
+            let all = read(_);
+            let hit = right(all);
+            let _ok: @(x === xs[0]) = std::logical::sym<Nat>(hit);
+        },
+    }
+}
