@@ -23,6 +23,7 @@ import Proverb.CoreSpec.Shares
 import Proverb.CoreSpec.Pointers
 import Proverb.CoreSpec.Integers
 import Proverb.CoreSpec.Lists
+import Proverb.CoreSpec.Exact
 import Proverb.CoreSpec.KernelLitmus
 import Proverb.CoreSpec.PrimRunLitmus
 import Proverb.CoreSpec.GenericRunLitmus
@@ -36,7 +37,7 @@ open Proverb.CoreSpec.Run (Cell)
 def main : IO UInt32 := do
   Lean.initSearchPath (← Lean.findSysroot)
   let env ← Lean.importModules #[{ module := `Init }] {}
-  let base := Lists.withLists (Integers.withIntegers (Pointers.withPointers (Shares.withWitnesses (Shares.withCharters (Shares.withTypeIds { env })))))
+  let base := Exact.withExactTypes (Lists.withLists (Integers.withIntegers (Pointers.withPointers (Shares.withWitnesses (Shares.withCharters (Shares.withTypeIds { env }))))))
   let base := KernelLitmus.withDecls base
   let mut bad := 0
   for t in cases do

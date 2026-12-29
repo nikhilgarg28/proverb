@@ -146,7 +146,7 @@ fn llvm_text(source: &str, roots: &[&str], optimize: bool) -> String {
     let mut ir = checked::with_program(source, target, |checked, main| {
         let module = main.strip_suffix("main").unwrap();
         let roots: Vec<String> = roots.iter().map(|f| format!("{module}{f}")).collect();
-        let roots: Vec<&str> = roots.iter().map(String::as_str).collect();
+        let roots = checked.roots(roots.iter().map(String::as_str)).unwrap();
         Erasure::new(&checked, target, Specialization::AlwaysSpecialize)
             .unwrap()
             .collect_roots(&roots, 1)

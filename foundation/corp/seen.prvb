@@ -1,0 +1,714 @@
+// The plain write that starts an atomic place and the plain read that ends
+// it, proved with what a Corp sees of memory: its own blocks and records.
+
+use foundation::bytes::Block;
+use foundation::corp::atomic::{Atom, begins, begins_of, ends, ends_of, may_lie};
+use foundation::corp::{
+    Corp,
+    View,
+    keeps,
+    reads,
+    reads_of,
+    stores,
+    stores_of,
+    takes,
+    takes_of,
+    view,
+    view_blocks_at,
+    view_blocks_other,
+    view_blocks_own,
+    view_rec_blocks,
+    view_rec_other,
+    view_rec_same,
+    view_recs_at,
+    view_recs_own,
+};
+use foundation::logical::{Nat, Snap, congr, funext, subst, sym, trans};
+use foundation::marker::{TypeId, Typed, id_eq, id_eq_of, id_eq_sound, typeid};
+use foundation::mem::{layout_align, layout_size};
+use foundation::option::Option;
+use foundation::perm::Charter;
+use foundation::proof::Goal;
+use foundation::typed::{
+    Loc,
+    Mem,
+    Rec,
+    Word,
+    after_store,
+    after_store_at,
+    after_store_blocks,
+    after_store_tags,
+    atomic_rec,
+    block_aligned,
+    clearable,
+    clearable_by,
+    fits,
+    fits_of,
+    hits_inside,
+    keep_record,
+    keep_record_none,
+    multiple,
+    rec_of,
+    same,
+    same_eq,
+    same_other,
+    store,
+    store_hits,
+    store_of,
+    stored,
+    take_stored,
+    with_rec,
+};
+
+// A Corp's view after a plain write that leaves the record `r` at `a`.
+pub logic fn written(v: View, a: Loc, r: Rec) -> View {
+    View {
+        blocks: v.blocks,
+        recs: |b: Loc| if same(a, b) {
+            Option::Some(r)
+        } else {
+            keep_record(a, r.width, b, (v.recs)(b))
+        },
+    }
+}
+
+pub logic fn written_blocks(v: View, a: Loc, r: Rec) -> @(written(v, a, r).blocks === v.blocks) {
+    _
+}
+
+pub logic fn written_at(v: View, a: Loc, r: Rec, b: Loc) -> @(
+    (written(v, a, r).recs)(b)
+        === if same(a, b) {
+            Option::Some(r)
+        } else {
+            keep_record(a, r.width, b, (v.recs)(b))
+        }
+) {
+    _
+}
+
+logic fn made_view(
+    b: Nat -> Option<Block>,
+    c: Nat -> Option<Block>,
+    r: Loc -> Option<Rec>,
+    s: Loc -> Option<Rec>,
+    e: @(b === c),
+    f: @(r === s),
+) -> @(View { blocks: b, recs: r } === View { blocks: c, recs: s }) {
+    let one = congr(e, |q: Nat -> Option<Block>| View { blocks: q, recs: r });
+    trans(one, congr(f, |q: Loc -> Option<Rec>| View { blocks: c, recs: q }))
+}
+
+logic fn written_place(
+    m: Mem,
+    a: Loc,
+    r: Rec,
+    t: TypeId,
+    g: @((m.tags)(a.addr().blk) === t),
+    l: Loc,
+) -> @((view(after_store(m, a, r), t).recs)(l) === (written(view(m, t), a, r).recs)(l)) {
+    let x = view_recs_at(after_store(m, a, r), t, l);
+    let y = view_recs_at(m, t, l);
+    let z = after_store_at(m, a, r, l);
+    let w = written_at(view(m, t), a, r, l);
+    if own: id_eq((m.tags)(l.addr().blk), t) {
+        prove!(_) by |g: Goal| g.simplify(names!(view_recs_at, after_store_at, written_at)).check()
+    } else {
+        let d: @(a !== l) =
+            |e: @(a === l)| {
+                let k: @((m.tags)(l.addr().blk) === t) =
+                    subst(e, |q: Loc| (m.tags)(q.addr().blk) === t, g);
+                let n = id_eq_of((m.tags)(l.addr().blk), t, k);
+                _
+            };
+        let o = same_other(a, l, d);
+        prove!(_)
+            by |g: Goal| g.simplify(names!(view_recs_at, written_at, keep_record_none)).check()
+    }
+}
+
+logic fn written_block(m: Mem, a: Loc, r: Rec, t: TypeId, i: Nat) -> @(
+    (view(after_store(m, a, r), t).blocks)(i) === (view(m, t).blocks)(i)
+) {
+    let x = view_blocks_at(after_store(m, a, r), t, i);
+    let y = view_blocks_at(m, t, i);
+    let tag: @((after_store(m, a, r).tags)(i) === (m.tags)(i)) = after_store_tag(m, a, r, i);
+    let block: @((after_store(m, a, r).raw.blocks)(i) === (m.raw.blocks)(i)) =
+        after_store_block(m, a, r, i);
+    let p: @(
+        (view(after_store(m, a, r), t).blocks)(i)
+            === if id_eq((m.tags)(i), t) {
+                (after_store(m, a, r).raw.blocks)(i)
+            } else {
+                Option::None
+            }
+    ) =
+        subst(
+            tag,
+            |q: TypeId| (view(after_store(m, a, r), t).blocks)(i)
+                === if id_eq(q, t) {
+                    (after_store(m, a, r).raw.blocks)(i)
+                } else {
+                    Option::None
+                },
+            x,
+        );
+    let c: @(
+        (view(after_store(m, a, r), t).blocks)(i)
+            === if id_eq((m.tags)(i), t) {
+                (m.raw.blocks)(i)
+            } else {
+                Option::None
+            }
+    ) =
+        subst(
+            block,
+            |q: Option<Block>| (view(after_store(m, a, r), t).blocks)(i)
+                === if id_eq((m.tags)(i), t) {
+                    q
+                } else {
+                    Option::None
+                },
+            p,
+        );
+    trans(c, sym(y))
+}
+
+logic fn written_same(m: Mem, a: Loc, r: Rec, t: TypeId) -> @(
+    view(after_store(m, a, r), t).blocks === written(view(m, t), a, r).blocks
+) {
+    let e =
+        funext(
+            view(after_store(m, a, r), t).blocks,
+            view(m, t).blocks,
+            |i: Nat| written_block(m, a, r, t, i),
+        );
+    trans(e, sym(written_blocks(view(m, t), a, r)))
+}
+
+logic fn after_store_tag(m: Mem, a: Loc, r: Rec, i: Nat) -> @(
+    (after_store(m, a, r).tags)(i) === (m.tags)(i)
+) {
+    let e = after_store_tags(m, a, r);
+    prove!(_) by |g: Goal| g.simplify(names!(after_store_tags)).check()
+}
+
+logic fn after_store_block(m: Mem, a: Loc, r: Rec, i: Nat) -> @(
+    (after_store(m, a, r).raw.blocks)(i) === (m.raw.blocks)(i)
+) {
+    prove!(_) by |g: Goal| g.simplify(names!(after_store_blocks)).check()
+}
+
+logic fn written_records(
+    m: Mem,
+    a: Loc,
+    r: Rec,
+    t: TypeId,
+    g: @((m.tags)(a.addr().blk) === t),
+) -> @(view(after_store(m, a, r), t).recs === written(view(m, t), a, r).recs) {
+    funext(
+        view(after_store(m, a, r), t).recs,
+        written(view(m, t), a, r).recs,
+        |l: Loc| written_place(m, a, r, t, g, l),
+    )
+}
+
+// Writing at `a` in memory is writing at `a` in the view of the Corp that
+// has the block.
+pub logic fn view_written(
+    m: Mem,
+    a: Loc,
+    r: Rec,
+    t: TypeId,
+    g: @((m.tags)(a.addr().blk) === t),
+) -> @(view(after_store(m, a, r), t) === written(view(m, t), a, r)) {
+    let recs = written_records(m, a, r, t, g);
+    same_view(
+        view(after_store(m, a, r), t),
+        written(view(m, t), a, r),
+        written_same(m, a, r, t),
+        recs,
+    )
+}
+
+logic fn same_view(v: View, w: View, b: @(v.blocks === w.blocks), r: @(v.recs === w.recs)) -> @(
+    v === w
+) {
+    match v {
+        View { blocks: _b, recs: _r } => match w {
+            View { blocks: _c, recs: _s } => made_view(_b, _c, _r, _s, b, r),
+        },
+    }
+}
+
+// A `T` at `a` lies inside the live block `b`.
+pub logic fn room<T: ?Discard + ?Send>(b: Option<Block>, a: Loc) -> Prop {
+    match b {
+        Option::Some(b) => b.live === true && a.addr().off + layout_size<T>() <= b.size
+            && multiple(a.addr().off, layout_align<T>())
+            && block_aligned(b.align, layout_align<T>()),
+        Option::None => true === false,
+    }
+}
+
+logic fn room_there<T: ?Discard + ?Send>(
+    b: Option<Block>,
+    a: Loc,
+    h: @(room<T>(b, a)),
+    n: @(b === Option::None),
+) -> @(false) {
+    let w: @(room<T>(Option::None, a)) = subst(n, |q: Option<Block>| room<T>(q, a), h);
+    let no: @(true === false) = w;
+    unreachable(_)
+}
+
+logic fn room_tag<T: ?Discard + ?Send>(
+    m: Mem,
+    a: Loc,
+    t: TypeId,
+    h: @(room<T>((view(m, t).blocks)(a.addr().blk), a)),
+) -> @((m.tags)(a.addr().blk) === t) {
+    if own: id_eq((m.tags)(a.addr().blk), t) {
+        id_eq_sound((m.tags)(a.addr().blk), t, _)
+    } else {
+        let n: @((view(m, t).blocks)(a.addr().blk) === Option::None) =
+            view_blocks_other(m, t, a.addr().blk, _);
+        let no = room_there<T>((view(m, t).blocks)(a.addr().blk), a, h, n);
+        unreachable(_)
+    }
+}
+
+// What a Corp's own view must say so that its place at `a` can be written:
+// nothing there would be lost.
+pub logic fn clear(v: View, a: Loc, size: Nat) -> Prop {
+    forall |b: Loc|
+        forall |r: Rec|
+            (v.recs)(b) === Option::Some(r) && store_hits(a, size, b, r.width) === true
+                ==> r.copyable === true
+}
+
+logic fn clear_memory(
+    m: Mem,
+    a: Loc,
+    size: Nat,
+    t: TypeId,
+    g: @((m.tags)(a.addr().blk) === t),
+    h: @(clear(view(m, t), a, size)),
+) -> @(clearable(m, a, size)) {
+    let all: @(
+        forall |b: Loc|
+            forall |r: Rec|
+                (view(m, t).recs)(b) === Option::Some(r) && store_hits(a, size, b, r.width) === true
+                    ==> r.copyable === true
+    ) = h;
+    clearable_by(
+        m,
+        a,
+        size,
+        |b: Loc| |r: Rec| |
+            k: @((m.recs)(b) === Option::Some(r) && store_hits(a, size, b, r.width) === true),
+        | {
+            let hit: @(store_hits(a, size, b, r.width) === true) = _;
+            let e = hits_inside(a, size, b, r.width, hit);
+            let gb: @((m.tags)(b.addr().blk) === t) = subst(e, |i: Nat| (m.tags)(i) === t, g);
+            let in_view = view_recs_own(m, t, b, gb);
+            let stored: @((m.recs)(b) === Option::Some(r)) = _;
+            let there: @((view(m, t).recs)(b) === Option::Some(r)) = trans(in_view, stored);
+            all(b)(r)(_)
+        },
+    )
+}
+
+// `begins`, shown with the Corp's view alone.
+pub logic fn begins_by<K: ?Send + Corp, T: Typed>(
+    x: <K as Corp>::Stake,
+    a: Loc,
+    w: Word,
+    d: <K as Corp>::Stake,
+    y: <K as Corp>::Stake,
+    lies: @(K::brings(a, w, d)),
+    owns: @(may_lie<K>(d)),
+    h: @(
+        forall |v: View|
+            forall |rest: <K as Corp>::Stake|
+                K::books(v, <<K as Corp>::Stake as Charter>::join(x, rest))
+                    ==> (
+                        room<T>((v.blocks)(a.addr().blk), a) && clear(v, a, layout_size<T>())
+                            && K::books(
+                                written(v, a, atomic_rec<T>()),
+                                <<K as Corp>::Stake as Charter>::join(
+                                    <<K as Corp>::Stake as Charter>::join(y, d),
+                                    rest,
+                                ),
+                            )
+                    )
+    ),
+) -> @(begins<K, T>(x, a, w, d, y)) {
+    begins_of<K, T>(
+        x,
+        a,
+        w,
+        d,
+        y,
+        lies,
+        owns,
+        |m: Mem| |rest: <K as Corp>::Stake| |
+            k: @(K::books(view(m, typeid<K>()), <<K as Corp>::Stake as Charter>::join(x, rest))),
+        | {
+            let t = typeid<K>();
+            let all = h(view(m, t))(rest)(k);
+            let r: @(room<T>((view(m, t).blocks)(a.addr().blk), a)) = _;
+            let g = room_tag<T>(m, a, t, r);
+            let r2: @(room<T>((m.raw.blocks)(a.addr().blk), a)) =
+                subst(view_blocks_own(m, t, a.addr().blk, g), |b: Option<Block>| room<T>(b, a), r);
+            let f = fits_of<T>(m, a, r2);
+            let c = clear_memory(m, a, layout_size<T>(), t, g, _);
+            let b: @(
+                K::books(
+                    written(view(m, t), a, atomic_rec<T>()),
+                    <<K as Corp>::Stake as Charter>::join(
+                        <<K as Corp>::Stake as Charter>::join(y, d),
+                        rest,
+                    ),
+                )
+            ) = _;
+            let b2 =
+                subst(
+                    sym(view_written(m, a, atomic_rec<T>(), t, g)),
+                    |v: View| K::books(
+                        v,
+                        <<K as Corp>::Stake as Charter>::join(
+                            <<K as Corp>::Stake as Charter>::join(y, d),
+                            rest,
+                        ),
+                    ),
+                    b,
+                );
+            _
+        },
+    )
+}
+
+pub logic fn clear_of(
+    v: View,
+    a: Loc,
+    size: Nat,
+    h: @(
+        forall |b: Loc|
+            forall |r: Rec|
+                (v.recs)(b) === Option::Some(r) && store_hits(a, size, b, r.width) === true
+                    ==> r.copyable === true
+    ),
+) -> @(clear(v, a, size)) {
+    h
+}
+
+// A Corp's view after the record at `a` is taken.
+pub logic fn removed(v: View, a: Loc) -> View {
+    View {
+        blocks: v.blocks,
+        recs: |b: Loc| if same(a, b) {
+            Option::None
+        } else {
+            (v.recs)(b)
+        },
+    }
+}
+
+pub logic fn removed_blocks(v: View, a: Loc) -> @(removed(v, a).blocks === v.blocks) {
+    _
+}
+
+pub logic fn removed_at(v: View, a: Loc, b: Loc) -> @(
+    (removed(v, a).recs)(b)
+        === if same(a, b) {
+            Option::None
+        } else {
+            (v.recs)(b)
+        }
+) {
+    _
+}
+
+logic fn removed_place(m: Mem, a: Loc, t: TypeId, g: @((m.tags)(a.addr().blk) === t), l: Loc) -> @(
+    (view(with_rec(m, a, Option::None), t).recs)(l) === (removed(view(m, t), a).recs)(l)
+) {
+    let w = removed_at(view(m, t), a, l);
+    if s: same(a, l) {
+        let e = same_eq(a, l, _);
+        let here = view_rec_same(m, a, Option::None, t, g);
+        let there: @((view(with_rec(m, a, Option::None), t).recs)(l) === Option::None) =
+            subst(
+                e,
+                |q: Loc| (view(with_rec(m, a, Option::None), t).recs)(q) === Option::None,
+                here,
+            );
+        let gone: @((removed(view(m, t), a).recs)(l) === Option::None) = prove!(_)
+            by |g: Goal| g.simplify(names!(removed_at)).check();
+        trans(there, sym(gone))
+    } else {
+        let there = view_rec_other(m, a, Option::None, t, l, _);
+        let kept: @((removed(view(m, t), a).recs)(l) === (view(m, t).recs)(l)) = prove!(_)
+            by |g: Goal| g.simplify(names!(removed_at)).check();
+        trans(there, sym(kept))
+    }
+}
+
+logic fn removed_records(m: Mem, a: Loc, t: TypeId, g: @((m.tags)(a.addr().blk) === t)) -> @(
+    view(with_rec(m, a, Option::None), t).recs === removed(view(m, t), a).recs
+) {
+    funext(
+        view(with_rec(m, a, Option::None), t).recs,
+        removed(view(m, t), a).recs,
+        |l: Loc| removed_place(m, a, t, g, l),
+    )
+}
+
+pub logic fn view_removed(m: Mem, a: Loc, t: TypeId, g: @((m.tags)(a.addr().blk) === t)) -> @(
+    view(with_rec(m, a, Option::None), t) === removed(view(m, t), a)
+) {
+    same_view(
+        view(with_rec(m, a, Option::None), t),
+        removed(view(m, t), a),
+        trans(view_rec_blocks(m, a, Option::None, t), sym(removed_blocks(view(m, t), a))),
+        removed_records(m, a, t, g),
+    )
+}
+
+// `ends`, shown with the Corp's view alone.
+pub logic fn ends_by<K: ?Send + Corp, T: Typed + Atom>(
+    x: <K as Corp>::Stake,
+    a: Loc,
+    y: Word -> <K as Corp>::Stake -> <K as Corp>::Stake,
+    h: @(
+        forall |w: Word|
+            forall |d: <K as Corp>::Stake|
+                forall |v: View|
+                    forall |rest: <K as Corp>::Stake|
+                        K::brings(a, w, d)
+                            ==> K::books(
+                                v,
+                                <<K as Corp>::Stake as Charter>::join(
+                                    <<K as Corp>::Stake as Charter>::join(x, d),
+                                    rest,
+                                ),
+                            )
+                                ==> (
+                                    room<T>((v.blocks)(a.addr().blk), a)
+                                        && (v.recs)(a) === Option::Some(atomic_rec<T>())
+                                        && K::books(
+                                            removed(v, a),
+                                            <<K as Corp>::Stake as Charter>::join(y(w)(d), rest),
+                                        )
+                                )
+    ),
+) -> @(ends<K, T>(x, a, y)) {
+    ends_of<K, T>(
+        x,
+        a,
+        y,
+        |v: Snap<T>| |d: <K as Corp>::Stake| |m: Mem| |rest: <K as Corp>::Stake| |
+            lies: @(K::brings(a, T::word(v), d)),
+        | |
+            k: @(
+                K::books(
+                    view(m, typeid<K>()),
+                    <<K as Corp>::Stake as Charter>::join(
+                        <<K as Corp>::Stake as Charter>::join(x, d),
+                        rest,
+                    ),
+                )
+            ),
+        | {
+            let t = typeid<K>();
+            let all = h(T::word(v))(d)(view(m, t))(rest)(lies)(k);
+            let r: @(room<T>((view(m, t).blocks)(a.addr().blk), a)) = _;
+            let g = room_tag<T>(m, a, t, r);
+            let r2: @(room<T>((m.raw.blocks)(a.addr().blk), a)) =
+                subst(view_blocks_own(m, t, a.addr().blk, g), |b: Option<Block>| room<T>(b, a), r);
+            let f = fits_of<T>(m, a, r2);
+            let own = view_recs_own(m, t, a, g);
+            let seen: @((view(m, t).recs)(a) === Option::Some(atomic_rec<T>())) = _;
+            let there: @((m.recs)(a) === Option::Some(atomic_rec<T>())) = trans(sym(own), seen);
+            let b: @(
+                K::books(
+                    removed(view(m, t), a),
+                    <<K as Corp>::Stake as Charter>::join(y(T::word(v))(d), rest),
+                )
+            ) = _;
+            let b2 =
+                subst(
+                    sym(view_removed(m, a, t, g)),
+                    |q: View| K::books(
+                        q,
+                        <<K as Corp>::Stake as Charter>::join(y(T::word(v))(d), rest),
+                    ),
+                    b,
+                );
+            _
+        },
+    )
+}
+
+// What a view says of the block and of the place there, in memory.
+logic fn seen_fits<T: ?Discard + ?Send>(
+    m: Mem,
+    a: Loc,
+    t: TypeId,
+    r: @(room<T>((view(m, t).blocks)(a.addr().blk), a)),
+) -> @((m.tags)(a.addr().blk) === t && fits<T>(m, a)) {
+    let g = room_tag<T>(m, a, t, r);
+    let r2: @(room<T>((m.raw.blocks)(a.addr().blk), a)) =
+        subst(view_blocks_own(m, t, a.addr().blk, g), |b: Option<Block>| room<T>(b, a), r);
+    let f = fits_of<T>(m, a, r2);
+    _
+}
+
+// `stores`, shown with the Corp's view alone.
+pub logic fn stores_by<K: ?Send + Corp, T: ?Discard + ?Send>(
+    x: <K as Corp>::Stake,
+    a: Loc,
+    v: Snap<T>,
+    cp: bool,
+    y: <K as Corp>::Stake,
+    k: @(keeps<K>(y, a, cp)),
+    h: @(
+        forall |w: View|
+            forall |rest: <K as Corp>::Stake|
+                K::books(w, <<K as Corp>::Stake as Charter>::join(x, rest))
+                    ==> (
+                        room<T>((w.blocks)(a.addr().blk), a) && clear(w, a, layout_size<T>())
+                            && K::books(
+                                written(w, a, rec_of<T>(v, cp)),
+                                <<K as Corp>::Stake as Charter>::join(y, rest),
+                            )
+                    )
+    ),
+) -> @(stores<K, T>(x, a, v, cp, y)) {
+    stores_of<K, T>(
+        x,
+        a,
+        v,
+        cp,
+        y,
+        k,
+        |m: Mem| |rest: <K as Corp>::Stake| |
+            b: @(K::books(view(m, typeid<K>()), <<K as Corp>::Stake as Charter>::join(x, rest))),
+        | {
+            let t = typeid<K>();
+            let all = h(view(m, t))(rest)(b);
+            let r: @(room<T>((view(m, t).blocks)(a.addr().blk), a)) = _;
+            let f = seen_fits<T>(m, a, t, r);
+            let g: @((m.tags)(a.addr().blk) === t) = _;
+            let c = clear_memory(m, a, layout_size<T>(), t, g, _);
+            let s: @(store(m, a, v, cp, stored(m, a, v, cp))) = store_of<T>(m, a, v, cp, _, c);
+            let b1: @(
+                K::books(
+                    written(view(m, t), a, rec_of<T>(v, cp)),
+                    <<K as Corp>::Stake as Charter>::join(y, rest),
+                )
+            ) = _;
+            let b2: @(
+                K::books(
+                    view(stored(m, a, v, cp), t),
+                    <<K as Corp>::Stake as Charter>::join(y, rest),
+                )
+            ) =
+                subst(
+                    sym(view_written(m, a, rec_of<T>(v, cp), t, g)),
+                    |q: View| K::books(q, <<K as Corp>::Stake as Charter>::join(y, rest)),
+                    b1,
+                );
+            _
+        },
+    )
+}
+
+// `takes`, shown with the Corp's view alone.
+pub logic fn takes_by<K: ?Send + Corp, T: ?Discard + ?Send>(
+    x: <K as Corp>::Stake,
+    a: Loc,
+    v: Snap<T>,
+    cp: bool,
+    y: <K as Corp>::Stake,
+    h: @(
+        forall |w: View|
+            forall |rest: <K as Corp>::Stake|
+                K::books(w, <<K as Corp>::Stake as Charter>::join(x, rest))
+                    ==> (
+                        room<T>((w.blocks)(a.addr().blk), a)
+                            && (w.recs)(a) === Option::Some(rec_of<T>(v, cp))
+                            && K::books(
+                                removed(w, a),
+                                <<K as Corp>::Stake as Charter>::join(y, rest),
+                            )
+                    )
+    ),
+) -> @(takes<K, T>(x, a, v, cp, y)) {
+    takes_of<K, T>(
+        x,
+        a,
+        v,
+        cp,
+        y,
+        |m: Mem| |rest: <K as Corp>::Stake| |
+            b: @(K::books(view(m, typeid<K>()), <<K as Corp>::Stake as Charter>::join(x, rest))),
+        | {
+            let t = typeid<K>();
+            let all = h(view(m, t))(rest)(b);
+            let r: @(room<T>((view(m, t).blocks)(a.addr().blk), a)) = _;
+            let f = seen_fits<T>(m, a, t, r);
+            let g: @((m.tags)(a.addr().blk) === t) = _;
+            let seen: @((view(m, t).recs)(a) === Option::Some(rec_of<T>(v, cp))) = _;
+            let there = trans(sym(view_recs_own(m, t, a, g)), seen);
+            let s = take_stored<T>(m, a, v, cp, _, there);
+            let b1: @(
+                K::books(removed(view(m, t), a), <<K as Corp>::Stake as Charter>::join(y, rest))
+            ) = _;
+            let b2 =
+                subst(
+                    sym(view_removed(m, a, t, g)),
+                    |q: View| K::books(q, <<K as Corp>::Stake as Charter>::join(y, rest)),
+                    b1,
+                );
+            _
+        },
+    )
+}
+
+// `reads`, shown with the Corp's view alone.
+pub logic fn reads_by<K: ?Send + Corp, T: ?Discard + ?Send>(
+    x: <K as Corp>::Stake,
+    a: Loc,
+    v: Snap<T>,
+    cp: bool,
+    h: @(
+        forall |w: View|
+            forall |rest: <K as Corp>::Stake|
+                K::books(w, <<K as Corp>::Stake as Charter>::join(x, rest))
+                    ==> (
+                        room<T>((w.blocks)(a.addr().blk), a)
+                            && (w.recs)(a) === Option::Some(rec_of<T>(v, cp))
+                    )
+    ),
+) -> @(reads<K, T>(x, a, v, cp)) {
+    reads_of<K, T>(
+        x,
+        a,
+        v,
+        cp,
+        |m: Mem| |rest: <K as Corp>::Stake| |
+            b: @(K::books(view(m, typeid<K>()), <<K as Corp>::Stake as Charter>::join(x, rest))),
+        | {
+            let t = typeid<K>();
+            let all = h(view(m, t))(rest)(b);
+            let r: @(room<T>((view(m, t).blocks)(a.addr().blk), a)) = _;
+            let f = seen_fits<T>(m, a, t, r);
+            let g: @((m.tags)(a.addr().blk) === t) = _;
+            let seen: @((view(m, t).recs)(a) === Option::Some(rec_of<T>(v, cp))) = _;
+            let there = trans(sym(view_recs_own(m, t, a, g)), seen);
+            let s = take_stored<T>(m, a, v, cp, _, there);
+            _
+        },
+    )
+}

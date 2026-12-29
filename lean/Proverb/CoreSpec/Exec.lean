@@ -24,11 +24,12 @@ variable {Tm LT : Type} [DecidableEq Tm] [DecidableEq LT]
 
 deriving instance BEq for RProj
 deriving instance BEq for RPlace
-deriving instance BEq for CTy
+deriving instance BEq for CTy, Form
 deriving instance BEq for Bound
 deriving instance BEq for TyParam
 deriving instance BEq for Ev
 
+mutual
 /-- A type with its evidence left out, throughout: evidence takes no part in
 type equality, being canonical (`core.check.evidence`, RFC 0089). -/
 partial def CTy.stripEv : CTy Tm LT → CTy Tm LT
@@ -42,7 +43,16 @@ partial def CTy.stripEv : CTy Tm LT → CTy Tm LT
   | .assoc i n ts is _ => .assoc i n (ts.map CTy.stripEv) is []
   | .any bs ls b =>
     .any (bs.map fun (bnds, m) => (bnds.map fun (i, as) => (i, as.map CTy.stripEv), m)) ls b.stripEv
+  | .logical A f => .logical A f.stripEv
   | t => t
+
+partial def Form.stripEv : Form Tm LT → Form Tm LT
+  | .snap t => .snap t.stripEv
+  | .model t => .model t.stripEv
+  | .self t => .self t.stripEv
+  | .parts fs => .parts (fs.map Form.stripEv)
+  | .plain => .plain
+end
 
 /-- Type equality: equality with evidence left out (`CTy.stripEv`). -/
 instance (priority := high) : BEq (CTy Tm LT) := ⟨fun a b => instBEqCTy.beq a.stripEv b.stripEv⟩
@@ -86,6 +96,10 @@ structure Oracle (Tm LT : Type) where
   sealedFrom : CTy Tm LT → Option String → Bool := fun _ _ => false
   /-- `Decls.phantom`. -/
   phantom : CTy Tm LT → Bool := fun _ => false
+  /-- `Decls.classes`. -/
+  classes : TyParam Tm LT → CTy Tm LT → Bool := fun _ _ => true
+  /-- `Decls.exact`. -/
+  exact : List (String × LT) → CTy Tm LT → Bool := fun _ _ => true
   /-- `Decls.norm`. -/
   norm : CTy Tm LT → CTy Tm LT := id
   /-- The holes (`none`) and current values (`some x`) a term or a type
@@ -434,11 +448,47 @@ def memOpOk (op : MemOp) (sig : FnSig Tm LT) (phantom : CTy Tm LT → Bool)
     match sig.ret with | .owned r => usize r | _ => false
   | _, _, _ => false
 
+/-- The signature has the run-time shape of the atomic step (`mach.atomic`):
+the pointer, the values, the orders, and then only parameters with no run-time
+part. An order is a value of a type parameter of its own. What the step gives
+is the only part of the result with bytes. -/
+def atomicOk (op : AtomicOp) (sig : FnSig Tm LT) (phantom : CTy Tm LT → Bool) : Bool :=
+  let ps : List (Mode × CTy Tm LT) := sig.params.map (fun (_, m, t) => (m, t))
+  let own (a : String) : Bool := sig.typeParams.any (·.name == a)
+  let place : Option String := match ps.head? with
+    | some (Mode.val, CTy.ptr (CTy.param a)) => if own a then some a else none
+    | _ => none
+  let value : Mode × CTy Tm LT → Bool
+    | (Mode.val, .param a) => some a == place
+    | _ => false
+  let order : Mode × CTy Tm LT → Bool
+    | (Mode.val, .param a) => own a && some a != place
+    | _ => false
+  let first := if op == .fence then 0 else 1
+  let gives : List (CTy Tm LT) := match sig.ret with
+    | .owned (.tuple ts _) => ts.filter (!phantom ·)
+    | .owned t => if phantom t then [] else [t]
+    | _ => []
+  let value? : CTy Tm LT → Bool := fun t => value (Mode.val, t)
+  !sig.erased && !sig.cAbi && (sig.ret matches .owned _) &&
+  (op == .fence || place.isSome) && ps.length ≥ op.own &&
+  ((ps.drop first).take op.values).all value &&
+  ((ps.drop (first + op.values)).take op.orders).all order &&
+  (ps.drop op.own).all (fun (m, t) => m != Mode.mut && phantom t) &&
+  (match op, gives with
+    | .store, [] | .fence, [] => true
+    | .store, _ | .fence, _ => false
+    | .compareExchange, [.bool, t] => value? t
+    | .compareExchange, _ => false
+    | _, [t] => value? t
+    | _, _ => false)
+
 def intrinsicOk (i : Intrinsic) (sig : FnSig Tm LT) (phantom : CTy Tm LT → Bool := fun _ => false)
     (staticMut : CTy Tm LT → Option (CTy Tm LT) := fun _ => none) : Bool :=
   -- A memory operation (`mach.model`) is checked for its runtime shape; its
   -- contract is its declaration's.
   if let .mem op := i then memOpOk op sig phantom staticMut else
+  if let .atomic op := i then atomicOk op sig phantom else
   let proofs (m : OpMode) := if m == .proved then 1 else 0
   let result (m : OpMode) (a r : CTy Tm LT) : Bool :=
     if m == .overflowing then
@@ -559,6 +609,9 @@ def instantiate (L : List (String × LT)) (typeParams : List (TyParam Tm LT))
     (err "core.check.evidence" "the evidence for a type argument's bound does not prove it")
   need ((typeParams.zip f.types).all fun e => !e.1.phantom || O.phantom e.2)
     (err "types.class.phantom" "a type argument bounded Phantom has a runtime representation")
+  need ((typeParams.zip f.types).all fun e => O.classes e.1 e.2)
+    (err "core.check.instance" "a type argument lacks a class its parameter asks for")
+  need (f.types.all (O.exact L)) (err "core.type.exact" "a type argument names records")
   pure σ
 
 def Operand.isMove : Operand Tm LT → Bool
@@ -846,12 +899,12 @@ def groupComps (S : State Tm LT) (x : String) (σ : Inst Tm LT) :
   | [], _, _ => throw (err "core.check.place-tuple" s!"the tuple passed for {x} has an extra component")
   | (f, U) :: fs, parts, es => do
     match K.substTy σ U, parts, es with
-    | .logical A, parts, e :: es => do
+    | .logical A _, parts, e :: es => do
       let e ← termHere K O S e A
       need (O.hasType S.logic e A)
         (err "core.check.place-tuple" s!"the proof {f} passed for {x} does not check")
       pure (e :: (← groupComps S x (σ.bind (fieldName f) e) fs parts es))
-    | .logical _, _, [] => throw (err "core.check.place-tuple" s!"the proof {f} is missing")
+    | .logical .., _, [] => throw (err "core.check.place-tuple" s!"the proof {f} is missing")
     | W, g :: parts, es => do
       let v ← grouped S x g W
       pure (v :: (← groupComps S x (σ.bind (fieldName f) v) fs parts es))
@@ -970,13 +1023,13 @@ def passes (S : State Tm LT) (f : Target Tm LT) (as : List (Arg Tm LT)) (ls : Li
   let some fs := D.sig f.callee f.evidence | throw (noSig f.callee)
   let idx ← indicesHere K O S { types := (fs.typeParams.map TyParam.name).zip f.types, params := fs.typeParams } f.indices fs.generic
   let f := { f with indices := idx }
+  need (fs.intrinsic != some .drop || f.types.all O.droppable)
+    (err "core.ctx.drop" "no drop exists for the type")
   let σ0 ← instantiate K O S.logic fs.typeParams fs.generic f
   closedArgs K S fs f
   need ((fs.needs.zip ls).all fun e => !fs.closed.contains e.1.name || match e.2 with
       | .term t => tmClosed K S t)
     (err "core.any.witness" "the term for a Closed parameter is not closed")
-  need (fs.intrinsic != some .drop || f.types.all O.droppable)
-    (err "core.ctx.drop" "no drop exists for the type")
   let (S1, σ1, ws, used, held) ← args K D O S as fs.params σ0
   let σ2 ← largs K O S1 ls fs.needs σ1
   apartAll K O S used us
@@ -1195,7 +1248,7 @@ def transportSteps (from_ : CTy Tm LT) (dst : List Tm) (same : Bool) :
 /-- `RValOk`. -/
 def rval (S : State Tm LT) (dest : CTy Tm LT) : RVal Tm LT → M Tm LT (CTy Tm LT × Tm × State Tm LT)
   | .term t => do
-    let .logical A := dest | throw (err "core.check.assign" "a term requires a logical destination")
+    let .logical A _ := dest | throw (err "core.check.assign" "a term requires a logical destination")
     let t ← termHere K O S t A
     need (O.hasType S.logic t A) (err "core.check.construct" "the logical field does not check")
     pure (dest, t, S)
@@ -1258,7 +1311,7 @@ def rval (S : State Tm LT) (dest : CTy Tm LT) : RVal Tm LT → M Tm LT (CTy Tm L
       (err "core.syntax.statements" "a field's operand has another type")
     need (lf.all fun e =>
         match fs.lookup e.1 with
-        | some (.logical A) => O.hasType S.logic e.2 (K.subst σ A)
+        | some (.logical A _) => O.hasType S.logic e.2 (K.subst σ A)
         | _ => true)
       (err "core.check.construct" "a logical field's term does not check")
     pure (ty, K.struct ty ((rf.map Prod.fst).zip ts ++ lf), S1)
@@ -1272,7 +1325,7 @@ def rval (S : State Tm LT) (dest : CTy Tm LT) : RVal Tm LT → M Tm LT (CTy Tm L
       (err "core.syntax.statements" "the payload's operands do not match the variant")
     need (lts.length == logical.length && (lts.zip logical).all fun e =>
         match e.2 with
-        | .logical A => O.hasType S.logic e.1 A
+        | .logical A _ => O.hasType S.logic e.1 A
         | _ => false)
       (err "core.syntax.statements" "the payload's logical fields do not match the variant")
     pure (ty, K.variant ty v (mergePayload Us ts lts), S1)
@@ -1300,13 +1353,13 @@ def rval (S : State Tm LT) (dest : CTy Tm LT) : RVal Tm LT → M Tm LT (CTy Tm L
     let mut remaining := proofs
     for (f, U) in fs, i in [:fs.length] do
       let W := K.substTy σ U
-      if let .logical A := W then
+      if let .logical A _ := W then
         if O.proofType S1.logic A then
           need (remaining.head? == some i)
             (err "types.tuple.dependent" s!"the proof at component {f} is not listed in order")
           remaining := remaining.drop 1
       let v ← match W with
-        | .logical A => do
+        | .logical A _ => do
           let e :: rest := lg | throw (err "types.tuple.dependent" s!"the component {f} is missing")
           lg := rest
           let e ← termHere K O S1 e A
@@ -1380,8 +1433,8 @@ def rval (S : State Tm LT) (dest : CTy Tm LT) : RVal Tm LT → M Tm LT (CTy Tm L
       (err "core.check.evidence" "a trait value gives the wrong number of pieces of evidence")
     need ((bs.zip evs).all fun (cb, e) => O.proves e cb.1 cb.2)
       (err "core.check.evidence" "the evidence for a witness's bound does not prove it")
-    need ((binders.zip Cs).all fun e => e.1.2 || !O.linear e.2)
-      (err "core.any.construct" "a linear witness for a binder whose bound is not ?Discard")
+    need ((binders.zip Cs).all fun e => O.classes e.1.2.param e.2)
+      (err "core.any.construct" "a witness lacks a class its binder asks for")
     let σ : Inst Tm LT := { terms := ts.mapIdx fun j t => (anyLogical 0 j, t) }
     need ((ls.zip ts).all fun e => O.hasType S.logic e.2 (K.subst σ e.1))
       (err "core.any.construct" "a logical witness does not have its binder's type")
@@ -1641,7 +1694,7 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
     -- still has to move from the permission context through put.
     need (!T.isLogical || ((p, r) matches (.field .., .term _))) (err "core.check.put" "a place of permission type is not assigned")
     let S2 ← match p, r, T with
-      | .field q f, .term _, .logical _ => do
+      | .field q f, .term _, .logical .. => do
         let (rq, record, cq) ← place K D O S q
         let .opened fs ob := cq | throw (err "core.check.construct" "the struct is not open")
         need (canWrite K S rq) (err "core.check.hold" "the struct is held, or is not exclusive")
@@ -1667,7 +1720,7 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
     need (decide (x ∉ S.names)) (err "core.syntax.statements" s!"the name {x} is not fresh")
     let (rp, T, c) ← place K D O S p
     need (canRead K S rp) (err "core.check.hold" "the place is held exclusively")
-    let .logical A := T | throw (err "core.check.bind" "the place does not hold a logical value")
+    let .logical A _ := T | throw (err "core.check.bind" "the place does not hold a logical value")
     let .whole t := c | throw (err "core.check.bind" "the place is moved-out or open")
     -- `core.ctx`: a logical value is shared, so the place stays as it was
     inRest <| checkStmt sig J (S.addLogic [(x, K.defined A t)]) s

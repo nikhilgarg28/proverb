@@ -826,7 +826,7 @@ pub(crate) fn requirements(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Dia
 
 /// The parameters in scope in a trait's declaration: `Self`, then its own.
 fn tr_scope(tr: &crate::items::TraitSig) -> Vec<Generic> {
-    std::iter::once(crate::items::self_generic())
+    std::iter::once(crate::items::self_generic(tr.local))
         .chain(tr.generics.iter().cloned())
         .collect()
 }

@@ -15,11 +15,11 @@ use std::perm::Heap;
 // Linear until `Drop` may take `needs` (RFC 0049): then `drop` drops the
 // elements and gives the block back to `A`.
 #[derive(!Discard)]
-pub struct Vec<T: ?Discard, A: ?Discard + Allocator> {
+pub struct Vec<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> {
     ..,
 }
 
-impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
+impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> Vec<T, A> {
     // The elements, in order.
     pub logic fn elems(self: Snap<Self>) -> List<Snap<T>>;
 
@@ -95,7 +95,7 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
 
     // Reuse an empty buffer without touching the allocator. Equal widths
     // preserve capacity, including the synthetic zero-sized allocation.
-    pub fn retype_empty<U: ?Discard>(self) -> (v: Vec<U, A>)
+    pub fn retype_empty<U: ?Discard + ?Send>(self) -> (v: Vec<U, A>)
         needs(
             @(Self::elems(snap!(self)) === List::Nil),
             width: @(layout_size<T>() === layout_size<U>()),
@@ -125,7 +125,7 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
 }
 
 // Elements that can be copied.
-impl<T: Copy, A: ?Discard + Allocator> Vec<T, A> {
+impl<T: ?Send + Copy, A: ?Discard + ?Send + Allocator> Vec<T, A> {
     // Appends a copy of each element of `xs`, or changes nothing if the
     // allocator has no room for all of them.
     pub fn extend_from_slice(&mut self, xs: &[T]) -> (r: Result<(), ()>)
@@ -142,7 +142,7 @@ impl<T: Copy, A: ?Discard + Allocator> Vec<T, A> {
 }
 
 // Elements that may be let go.
-impl<T, A: ?Discard + Allocator> Vec<T, A> {
+impl<T: ?Send, A: ?Discard + ?Send + Allocator> Vec<T, A> {
     // Drops every element; the block stays.
     pub fn clear(&mut self) gives(@(Self::elems(snap!(final!(self))) === List::Nil));
 }
@@ -151,11 +151,11 @@ impl<T, A: ?Discard + Allocator> Vec<T, A> {
 // proof does (`is_from`), and only as a `Vec` over that allocator can it grow
 // or give the block back.
 #[derive(!Discard)]
-pub struct Parts<T: ?Discard> {
+pub struct Parts<T: ?Discard + ?Send> {
     ..,
 }
 
-impl<T: ?Discard> Parts<T> {
+impl<T: ?Discard + ?Send> Parts<T> {
     // The elements, in order.
     pub logic fn elems(self: Snap<Self>) -> List<Snap<T>>;
 

@@ -126,8 +126,8 @@ built by value are (`TupleComps`). -/
 inductive GroupComps (S : State Tm LT) : Inst Tm LT → List (String × CTy Tm LT) →
     List (Grouped Tm (CTy Tm LT × Tm)) → List Tm → List Tm → Prop
   | nil {σ} : GroupComps S σ [] [] [] []
-  | proof {σ f U fs parts e es vs A} :
-      K.substTy σ U = .logical A → K.hasType S.logic e A →
+  | proof {σ f U fs parts e es vs A F} :
+      K.substTy σ U = .logical A F → K.hasType S.logic e A →
       GroupComps S (σ.bind (fieldName f) e) fs parts es vs →
       GroupComps S σ ((f, U) :: fs) parts (e :: es) (e :: vs)
   | part {σ f U fs g parts v es vs} :
@@ -393,7 +393,7 @@ type with the binders named; each opened type in `L` as a type parameter
 with its binder's bounds; each opened logical name in `L` at its binder's
 type; every opened name recorded with the place's type. -/
 def openedState (S1 : State Tm LT) (T : CTy Tm LT)
-    (binders : List (List (String × List (CTy Tm LT)) × Bool)) (ls : List LT)
+    (binders : List (List (String × List (CTy Tm LT)) × BinderMarks)) (ls : List LT)
     (names lnames : List String) : State Tm LT :=
   let Cs := names.map CTy.param
   let ts := lnames.map K.var
@@ -439,8 +439,8 @@ where the operands have been read (`S1`), a runtime component's operand
 inductive TupleComps (S S1 : State Tm LT) : Inst Tm LT → List (String × CTy Tm LT) →
     List (CTy Tm LT × Tm) → List Tm → List Tm → Prop
   | nil {σ} : TupleComps S S1 σ [] [] [] []
-  | logical {σ f U fs rt e ls vs A} :
-      K.substTy σ U = .logical A → K.hasType S1.logic e A →
+  | logical {σ f U fs rt e ls vs A F} :
+      K.substTy σ U = .logical A F → K.hasType S1.logic e A →
       TupleComps S S1 (σ.bind (fieldName f) e) fs rt ls vs →
       TupleComps S S1 σ ((f, U) :: fs) rt (e :: ls) (e :: vs)
   | runtime {σ f U fs V e rt ls vs} :
@@ -522,14 +522,14 @@ inductive RValOk : State Tm LT → RVal Tm LT → CTy Tm LT → Tm → State Tm 
       σ = (Inst.fields ((rf.map Prod.fst).zip ts ++ lf) : Inst Tm LT) →
       (∀ e ∈ (rf.map Prod.fst).zip Ts, ∀ U, fs.lookup e.1 = some U →
         K.convTy S.logic [] e.2 (K.substTy σ U)) →
-      (∀ e ∈ lf, ∀ A, fs.lookup e.1 = some (.logical A) →
+      (∀ e ∈ lf, ∀ A F, fs.lookup e.1 = some (.logical A F) →
         K.hasType S.logic e.2 (K.subst σ A)) →
       RValOk S (.struct ty rf lf) ty (K.struct ty ((rf.map Prod.fst).zip ts ++ lf)) S1
   | variant {S S1 ty vs v Us os lts Ts ts} :
       (D.variants ty = some vs ∨ D.union ty = some vs) → ty ≠ .bool → vs.lookup v = some Us →
       OperandsOk K D S os Ts ts S1 →
       Forall₂ (fun T U => K.convTy S.logic [] T U) Ts (Us.filter fun U => !U.isLogical) →
-      Forall₂ (fun t U => ∃ A, U = .logical A ∧ K.hasType S.logic t A)
+      Forall₂ (fun t U => ∃ A F, U = .logical A F ∧ K.hasType S.logic t A)
         lts (Us.filter fun U => U.isLogical) →
       RValOk S (.variant ty v os lts) ty (K.variant ty v (mergePayload Us ts lts)) S1
   | tuple {S S1 os Ts ts} :
@@ -575,7 +575,7 @@ inductive RValOk : State Tm LT → RVal Tm LT → CTy Tm LT → Tm → State Tm 
       evs.length = ((binders.zip Cs).flatMap fun e => (boundsAt K Cs ts e.1.1).map (e.2, ·)).length →
       (∀ p ∈ ((binders.zip Cs).flatMap fun e => (boundsAt K Cs ts e.1.1).map (e.2, ·)).zip evs,
         D.proves p.2 p.1.1 p.1.2) →
-      (∀ e ∈ binders.zip Cs, e.1.2 = false → D.linear e.2 = false) →
+      (∀ e ∈ binders.zip Cs, D.classes e.1.2.param e.2) →
       (∀ e ∈ ls.zip ts,
         K.hasType S.logic e.2 (K.subst { terms := ts.mapIdx fun j t => (anyLogical 0 j, t) } e.1)) →
       (∀ C ∈ Cs, TypeWitnessOk K S T C) → (∀ t ∈ ts, LogicWitnessOk K S t) →
@@ -763,7 +763,7 @@ partial def Stmt.openedScope : Stmt Tm LT → List (TyParam Tm LT)
     (names.zip bs).map (fun e =>
       { name := e.1
         bounds := boundsAt K (names.map CTy.param) (lnames.map K.var) e.2.1
-        maybeLinear := e.2.2 }) ++ b.openedScope
+        maybeLinear := e.2.2.maybeLinear, maybeLocal := e.2.2.maybeLocal }) ++ b.openedScope
   | .openAny _ _ _ _ b => b.openedScope
   | _ => []
 
@@ -935,14 +935,14 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
       Checks J S (.assign p r s)
   /-- `core.check.construct`: only a pure term of the field's type can
   initialize a logical field. -/
-  | assignTerm {J S S1 p f rp T fs ob V decls U A t s} :
+  | assignTerm {J S S1 p f rp T fs ob V decls U A F t s} :
       PlaceOk K D S p rp T (.opened fs ob) → fs.lookup f = some (V, .moved) →
       V.isLogical = true → S.canWrite K rp →
       D.fieldsOf T = some decls → decls.lookup f = some U →
-      initFieldType K fs U = some (.logical A) →
+      initFieldType K fs U = some (.logical A F) →
       K.hasType S.logic t A →
       Writes K D S rp
-        (.opened (fs.map fun e => if e.1 = f then (f, .logical A, .whole t) else e) ob) S1 →
+        (.opened (fs.map fun e => if e.1 = f then (f, .logical A F, .whole t) else e) ob) S1 →
       Checks J S1 s →
       Checks J S (.assign (.field p f) (.term t) s)
   /-- `let x := t`: a pure term, checked by the kernel
@@ -953,8 +953,8 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
       Checks J S (.letE x A t s)
   /-- `core.check.bind`: `x` names the logical value at a readable place,
   which a logical value shares, so the place is unchanged. -/
-  | bind {J S x p rp A t s} :
-      S.fresh x → PlaceOk K D S p rp (.logical A) (.whole t) →
+  | bind {J S x p rp A F t s} :
+      S.fresh x → PlaceOk K D S p rp (.logical A F) (.whole t) →
       S.canRead K rp →
       Checks J (S.addLogic [(x, K.defined A t)]) s →
       Checks J S (.bind x p s)

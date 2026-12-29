@@ -117,11 +117,8 @@ fn main() -> u32 {
             .flat_map(|b| &mut b.bindings)
             .find(|(key, _)| key == "$assoc_snapshot:Item")
             .unwrap();
-        *snapshot = c::Ty::Logical {
-            ty: c::LogicalTy::Ty {
-                r#type: c::terms::mk::c(st, "Nat", &[]),
-            },
-        };
+        let r#type = c::terms::mk::c(st, "Nat", &[]);
+        *snapshot = c::Ty::logical(c::LogicalTy::Ty { r#type });
     })
     .unwrap_err();
     assert_eq!(error.rule, c::error::Rule::CheckTrait);

@@ -69,22 +69,38 @@ impl<'t> Decider<'t> {
 
 /// `(fun x => b) a ..` with its head redexes reduced.
 pub(super) fn beta_head(t: c::TmTree) -> c::TmTree {
-    let mut t = t;
-    loop {
-        let c::TmTree::App { f, a } = &t else {
-            return t;
-        };
-        let f = beta_head((**f).clone());
-        match f {
-            c::TmTree::Lam { body, .. } => t = super::holes::instantiate(&body, a),
-            f => {
-                return c::TmTree::App {
-                    f: Arc::new(f),
-                    a: a.clone(),
-                };
-            }
-        }
+    let (mut head, mut args) = unapplied(t);
+    while matches!(head, c::TmTree::Lam { .. }) && !args.is_empty() {
+        (head, args) = unapplied(applied(&head, args));
     }
+    apps(head, args)
+}
+
+/// `f a ..` with each leading binder of `f` that has an argument here
+/// replaced by it, in one pass.
+pub(super) fn applied(f: &c::TmTree, mut args: Vec<c::TmTree>) -> c::TmTree {
+    let mut body = f;
+    let mut taken = 0;
+    while let c::TmTree::Lam { body: b, .. } = body
+        && taken < args.len()
+    {
+        body = b;
+        taken += 1;
+    }
+    let rest = args.split_off(taken);
+    let args: Vec<&c::TmTree> = args.iter().collect();
+    apps(super::holes::instantiate_all(body, &args), rest)
+}
+
+/// `f a ..` taken apart: `f`, no application itself, and its arguments.
+pub(super) fn unapplied(mut t: c::TmTree) -> (c::TmTree, Vec<c::TmTree>) {
+    let mut args = vec![];
+    while let c::TmTree::App { f, a } = t {
+        args.push(Arc::unwrap_or_clone(a));
+        t = Arc::unwrap_or_clone(f);
+    }
+    args.reverse();
+    (t, args)
 }
 
 /// `t` occurs in `u`.
@@ -201,6 +217,17 @@ pub(super) fn abstract_var(t: &c::TmTree, x: &str, depth: u32) -> Option<c::TmTr
 /// replaced by the binder `depth`.
 pub(super) fn abstract_term(t: &c::TmTree, target: &c::TmTree, depth: u32) -> Option<c::TmTree> {
     super::binding::bind(t.clone(), &|u| (u == target).then_some(depth))
+}
+
+/// The constant that `t` is, or that it applies to arguments.
+pub(super) fn head_name(mut t: &c::TmTree) -> Option<&str> {
+    while let c::TmTree::App { f, .. } = t {
+        t = f;
+    }
+    match t {
+        c::TmTree::Const { name, .. } => Some(name),
+        _ => None,
+    }
 }
 
 /// The head constant of `t` and its arguments.

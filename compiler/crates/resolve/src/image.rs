@@ -114,6 +114,18 @@ impl StdPrefix {
 mod tests {
     use super::*;
 
+    /// A table with a random hash has an order of its own, in one process
+    /// too, and what is stored may not differ from run to run.
+    #[test]
+    fn the_same_library_gives_the_same_bytes() {
+        let bytes = |threads| {
+            StdPrefix::organized(Target::host(), threads)
+                .write_image()
+                .unwrap()
+        };
+        assert!(bytes(1) == bytes(0));
+    }
+
     #[test]
     fn the_resolved_library_reads_back() {
         let made = StdPrefix::organized(Target::host(), 0);

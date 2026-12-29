@@ -1,0 +1,10 @@
+//~ question: Does a field of a logical type leave a type `Copy` for every argument?
+//~ spec: types.class.copy.param
+//~ rfc: 0162
+
+use std::lifetime::{Lifetime, Ref};
+
+// A `Ref` holds an address and the model of a `T`, which is no `T` at run time.
+fn twice<k: Lifetime, T>(r: Ref<k, T>) -> (Ref<k, T>, Ref<k, T>) { (r, r) }
+
+fn main() {}

@@ -352,7 +352,7 @@ pub(crate) fn trusted_roots(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Di
 /// including enum payloads, without expanding generic types recursively.
 /// One bit per argument suffices for each root, so even ill-founded source
 /// declarations have finitely many states. A pointer never owns its target.
-fn holds_root(
+pub(crate) fn holds_root(
     sigs: &Sigs,
     root: ItemId,
     ty: Ty,
