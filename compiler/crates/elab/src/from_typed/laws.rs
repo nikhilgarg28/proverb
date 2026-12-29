@@ -17,6 +17,7 @@ use proverb_store::terms::Store;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::order::Item;
+use super::readings::reading;
 use super::search::prop_of;
 use super::term::{Along, Tm, arity, eq_at, head_const, konst, negation, pi, spine, tm, visit};
 
@@ -139,9 +140,15 @@ pub(super) fn concrete_entries(
         return vec![];
     }
     let mut atoms: Vec<(Tm, Tm)> = vec![];
-    for p in l.iter().filter_map(|(_, a)| prop_of(a)).chain([goal]) {
-        applied(st, &known, p, &mut atoms);
-    }
+    let mut add = |(r, a)| {
+        if !atoms.iter().any(|(s, _)| *s == r) {
+            atoms.push((r, a));
+        }
+    };
+    reading(k, st, l, |kept, st| {
+        kept.applied(st, &known).for_each(&mut add);
+    });
+    applied(st, &known, goal).into_iter().for_each(add);
     let known = Known { k, l, all: &known };
     let mut out = vec![];
     for (n, (r, a)) in atoms.into_iter().enumerate() {
@@ -322,7 +329,7 @@ fn literal_field(st: &Store, dict: Tm, name: &str, at: usize) -> Option<Tm> {
 
 /// Each of the relations `known` applied as `R a b` in `t`, at all its
 /// generic arguments, with `a`, each where it names none of `t`'s binders.
-fn applied(st: &mut Store, known: &Relations, t: Tm, out: &mut Vec<(Tm, Tm)>) {
+pub(super) fn applied(st: &mut Store, known: &Relations, t: Tm) -> Vec<(Tm, Tm)> {
     let mut found: Vec<(Tm, u32)> = vec![];
     visit(st, t, &mut |u, depth| {
         if let Some(relation) = head_const(st, u)
@@ -337,6 +344,7 @@ fn applied(st: &mut Store, known: &Relations, t: Tm, out: &mut Vec<(Tm, Tm)>) {
             View::App { .. } | View::Pi { .. } | View::Lam { .. }
         )
     });
+    let mut out: Vec<(Tm, Tm)> = vec![];
     for (u, depth) in found {
         if let Some((r, a, _)) = binary(st, u)
             && let (Some(r), Some(a)) = (unshift(st, r, depth), unshift(st, a, depth))
@@ -345,6 +353,7 @@ fn applied(st: &mut Store, known: &Relations, t: Tm, out: &mut Vec<(Tm, Tm)>) {
             out.push((r, a));
         }
     }
+    out
 }
 
 /// The type `t` of a binder with the binders before it, all of them,
