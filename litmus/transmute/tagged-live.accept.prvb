@@ -1,0 +1,51 @@
+//~ question: Can a pointer recovered from a tagged word still read and write the original cell?
+//~ spec: ptr.tag
+
+use std::heap;
+use std::heap::Bytes;
+use std::alloc::Raw;
+use std::perm::Heap;
+use foundation::logical;
+use foundation::mem::{Tagged, pow2_is_pow2};
+
+fn retag(p: Ptr<u32>) -> (q: Ptr<u32>, digit: usize) gives(@(q === p)) {
+    if p.address() % 8 != 0 {
+        return (p, 0);
+    }
+    let clear: @(p.addr() % 8 === 0) = _;
+    let t: Tagged<u32, 7> = Tagged::new(Some(p), 5);
+    let (stored, n) = t.get();
+    let original: @(stored === Some(p)) = _;
+    match stored {
+        Some(q) => (q, n),
+        None => (p, 0),
+    }
+}
+
+fn main() -> u32 needs(Heap) {
+    let power = pow2_is_pow2(3);
+    match heap::system_alloc(4, 8) {
+        Some((_a, _n, block, h)) => {
+            let Raw { ptr, at, bytes, ticket, paired } = block;
+            let (g, rest) = bytes.into_grant<u32>();
+            let p = ptr.cast<u32>();
+            let here = logical::trans(prove!(p.loc() === ptr.loc()), at);
+            let (q, digit) = retag(p);
+            let q_at = logical::trans(prove!(q.loc() === p.loc()), here);
+            let mut full = heap::init(p, g, 40u32);
+            let seen = full.get(q);
+            full.get_mut(q) = seen.wrapping_add(2);
+            let (answer, empty) = heap::take(p, full);
+            let bytes = Bytes::from_grant(empty, rest);
+            heap::system_free(Raw { ptr, at, bytes, ticket, paired: _ });
+            if digit == 5 {
+                answer
+            } else {
+                3
+            }
+        }
+        None => 2,
+    }
+}
+
+//~ run: main() => 42

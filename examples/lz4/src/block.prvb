@@ -1,0 +1,282 @@
+// A successful block is a chain of complete sequences and a final
+// literal run. Positions in the input and output are exclusive ends.
+use std::logical::{List, length, modify, Model, read_at, kept, congr, trans, sym};
+use std::proof::Goal;
+
+// Extensions stop at the first byte below 255. The continuation
+// certificate accounts for every preceding 255, including the first.
+pub prop Extensions(input: List<Snap<u8>>, start: Nat, pos: Nat, nibble: Nat, n: Nat) {
+    Begin => {
+        pos === start && n === nibble
+    }
+    More(j: Nat, b: @(j < length(input)), k: Nat) => {
+        Extensions(input, start, j, nibble, k) && u8::model(read_at(input, j, b)) === 255
+            && pos === j + 1
+            && n === k + 255
+    }
+}
+
+pub prop RunLength(input: List<Snap<u8>>, start: Nat, pos: Nat, nibble: Nat, n: Nat) {
+    Short => {
+        nibble < 15 && start === pos && n === nibble
+    }
+    Long(j: Nat, b: @(j < length(input)), k: Nat, c: Nat) => {
+        15 <= nibble && Extensions(input, start, j, nibble, k)
+            && c === u8::model(read_at(input, j, b))
+            && c < 255
+            && pos === j + 1
+            && n === k + c
+    }
+}
+
+// Each literal consumes exactly one input byte and overwrites one cell.
+pub prop Copied(
+    input: List<Snap<u8>>,
+    src: Nat,
+    initial: List<Snap<u8>>,
+    dst: Nat,
+    n: Nat,
+    out: List<Snap<u8>>,
+) {
+    Empty => {
+        n === 0 && out === initial
+    }
+    Byte(old: List<Snap<u8>>, j: Nat, k: Nat, i: Nat, b: @(j < length(input))) => {
+        Copied(input, src, initial, dst, i, old) && j === src + i && k === dst + i
+            && k < length(old)
+            && n === i + 1
+            && out === modify(old, k, |_x: Snap<u8>| read_at(input, j, b))
+    }
+}
+
+// One token, its length encoding and its literal bytes.
+pub prop Literals(
+    input: List<Snap<u8>>,
+    p: Nat,
+    initial: List<Snap<u8>>,
+    w: Nat,
+    token: Nat,
+    pos: Nat,
+    out: List<Snap<u8>>,
+    written: Nat,
+    n: Nat,
+) {
+    Run(b: @(p < length(input)), src: Nat, high: Nat) => {
+        token === u8::model(read_at(input, p, b)) && high === token >> 4
+            && RunLength(input, p + 1, src, high, n)
+            && Copied(input, src, initial, w, n, out)
+            && pos === src + n
+            && written === w + n
+    }
+}
+
+// A little-endian offset and the exact forward-copy recurrence. Reading
+// from the final prefix also handles a match longer than its distance.
+pub prop Backref(
+    input: List<Snap<u8>>,
+    pos: Nat,
+    before: List<Snap<u8>>,
+    written: Nat,
+    token: Nat,
+    next: Nat,
+    out: List<Snap<u8>>,
+    end: Nat,
+    tail: Nat,
+) {
+    Copy(
+        b: @(pos < length(input)),
+        c: @(pos + 1 < length(input)),
+        distance: Nat,
+        low: Nat,
+        extra: Nat,
+        count: Nat,
+    ) => {
+        distance
+            === (u8::model(read_at(input, pos, b)) | (u8::model(read_at(input, pos + 1, c)) << 8))
+            && 0 < distance
+            && distance <= written
+            && low === (token & 15)
+            && RunLength(input, pos + 2, next, low, extra)
+            && count === extra + 4
+            && end === written + count
+            && end <= length(out)
+            && 5 <= tail
+            && 12 <= count + tail
+            && (
+                forall |j: Nat|
+                    forall |a: @(j < length(out))|
+                        forall |b: @(j < length(before))|
+                            j < written
+                                ==> u8::model(read_at(out, j, a))
+                                    === u8::model(read_at(before, j, b))
+            )
+            && (
+                forall |j: Nat|
+                    forall |a: @(j < length(out))|
+                        written <= j
+                            ==> j < end
+                                ==> forall |i: Nat|
+                                    forall |b: @(i < length(out))|
+                                        i + distance === j
+                                            ==> u8::model(read_at(out, j, a))
+                                                === u8::model(read_at(out, i, b))
+            )
+    }
+}
+
+pub prop Sequences(input: List<Snap<u8>>, pos: Nat, out: List<Snap<u8>>, written: Nat, tail: Nat) {
+    Begin => {
+        pos === 0 && written === 0 && tail === 0
+    }
+    More(
+        p: Nat,
+        old: List<Snap<u8>>,
+        w: Nat,
+        prior_tail: Nat,
+        token: Nat,
+        mid: Nat,
+        literals: List<Snap<u8>>,
+        base: Nat,
+        n: Nat,
+    ) => {
+        Sequences(input, p, old, w, prior_tail)
+            && Literals(input, p, old, w, token, mid, literals, base, n)
+            && Backref(input, mid, literals, base, token, pos, out, written, tail)
+    }
+}
+
+pub prop Decoded(input: List<Snap<u8>>, out: List<Snap<u8>>, size: Nat) {
+    End(p: Nat, old: List<Snap<u8>>, w: Nat, tail: Nat, token: Nat, n: Nat) => {
+        Sequences(input, p, old, w, tail)
+            && Literals(input, p, old, w, token, length(input), out, size, n)
+            && tail <= n
+    }
+}
+
+// A single short run, no matches, with enough space to decode.
+pub prop Plain(input: List<Snap<u8>>, capacity: Nat) {
+    Fits(b: @(0 < length(input)), n: Nat) => {
+        n === u8::model(read_at(input, 0, b)) >> 4 && n < 15 && n + 1 === length(input)
+            && n <= capacity
+    }
+}
+
+#[decreases(n)]
+pub(crate) logic fn literal_at(
+    input: List<Snap<u8>>,
+    src: Nat,
+    initial: List<Snap<u8>>,
+    dst: Nat,
+    n: Nat,
+    out: List<Snap<u8>>,
+    copied: @Copied(input, src, initial, dst, n, out),
+    i: Nat,
+    h: @(i < n),
+    a: @(src + i < length(input)),
+    b: @(dst + i < length(out)),
+) -> @(read_at(out, dst + i, b) === read_at(input, src + i, a)) {
+    match copied {
+        Copied::Empty @ _empty => unreachable(_),
+        Copied::Byte(old, j, k, step, at) @ (prev, _src, _dst, _fits, _next, update) => {
+            let old_size =
+                std::logical::modified_length(old, k, |_x: Snap<u8>| read_at(input, j, at));
+            let size = congr(update, |xs: List<Snap<u8>>| length(xs));
+            let before: @(dst + i < length(old)) = _;
+            let after: @(
+                dst + i < length(modify(old, k, |_x: Snap<u8>| read_at(input, j, at)))
+            ) = _;
+            let eq: @(
+                read_at(out, dst + i, b)
+                    === read_at(
+                        modify(old, k, |_x: Snap<u8>| read_at(input, j, at)),
+                        dst + i,
+                        after,
+                    )
+            ) = prove!(_) by |g: Goal| g.search(names!());
+            if decide!(i < step) {
+                let left =
+                    kept(old, k, |_x: Snap<u8>| read_at(input, j, at), dst + i)(_, before, after);
+                trans(
+                    eq,
+                    trans(
+                        left,
+                        literal_at(input, src, initial, dst, step, old, prev, i, _, a, before),
+                    ),
+                )
+            } else {
+                let _at: @(dst + i === k) = _;
+                let _from: @(src + i === j) = _;
+                let written =
+                    std::logical::written(old, k, |_x: Snap<u8>| read_at(input, j, at))(_fits, _);
+                prove!(_) by |g: Goal| g.search(names!())
+            }
+        },
+    }
+}
+
+pub(crate) logic fn plain_header(
+    bytes: List<Snap<u8>>,
+    capacity: Nat,
+    p: Nat,
+    b: @(p < length(bytes)),
+    t: Nat,
+    high: Nat,
+    head: @(t === u8::model(read_at(bytes, p, b))),
+    hi: @(high === t >> 4),
+    zero: @(p === 0),
+    h: @Plain(bytes, capacity),
+) -> @(high < 15 && high + 1 === length(bytes) && high <= capacity) {
+    let Plain::Fits(a, n) @ (nibble, _small, _size, _room) = h;
+    let same: @(read_at(bytes, p, b) === read_at(bytes, 0, a)) = prove!(_)
+        by |g: Goal| g.search(names!());
+    let _eq: @(high === n) =
+        trans(
+            hi,
+            trans(
+                congr(head, |x: Nat| x >> 4),
+                trans(congr(same, |x: Snap<u8>| u8::model(x) >> 4), sym(nibble)),
+            ),
+        );
+    _
+}
+
+// Every nonempty decoded block ends in a literal. This law follows from
+// Decoded alone, with no assumptions about the initial output bytes.
+pub logic fn last_literal(
+    input: List<Snap<u8>>,
+    out: List<Snap<u8>>,
+    size: Nat,
+    decoded: @Decoded(input, out, size),
+    nonempty: @(0 < size),
+) -> @(
+    forall |i: Nat|
+        forall |j: Nat|
+            i + 1 === length(input)
+                ==> j + 1 === size
+                    ==> forall |a: @(i < length(input))|
+                        forall |b: @(j < length(out))|
+                            u8::model(read_at(out, j, b)) === u8::model(read_at(input, i, a))
+) {
+    let Decoded::End(_p, old, w, _tail, _token, n) @ (seq, run, _enough) = decoded;
+    let Literals::Run(_b, src, _high) @ (_head, _hi, _len, copied, _pos, _written) = run;
+    let positive: @(0 < n) = match seq {
+        Sequences::Begin @ _empty => _,
+        Sequences::More(_p, _old, _w, _prior, _t, _mid, _lit, _base, _n) @ (
+            _prev,
+            _prefix,
+            back,
+        ) => {
+            let Backref::Copy(_lb, _hb, _distance, _low, _extra, _count) @ _matched = back;
+            _
+        },
+    };
+    |i, j, _last, _end, a, b| {
+        let k: Nat = n - 1;
+        let _src: @(src + k === i) = _;
+        let _dst: @(w + k === j) = _;
+        let _byte = literal_at(input, src, old, w, n, out, copied, k, _, _, _);
+        let eq: @(read_at(out, j, b) === read_at(input, i, a)) = prove!(_)
+            by |g: Goal| g.search(names!());
+        congr(eq, |x: Snap<u8>| u8::model(x))
+    }
+}

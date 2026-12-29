@@ -1,0 +1,14 @@
+//~ question: May the two types of a `try_transmute` have different sizes?
+//~ spec: transmute.try
+//~ rfc: 0111
+
+use foundation::mem::IntoBytes;
+
+fn flag(n: u16) -> bool {
+    match n.try_transmute<bool>() { //~ error[P0312]: 2 bytes
+        Ok(b) => b,
+        Err(_) => false,
+    }
+}
+
+fn main() {}

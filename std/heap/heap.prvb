@@ -9,6 +9,7 @@
 use foundation::logical;
 use foundation::logical::{
     List,
+    snapshots,
     Nat,
     Snap,
     append,
@@ -32,6 +33,14 @@ use foundation::logical::{
     take_skip,
 };
 use foundation::mem::{
+    slice_of,
+    slice_of_list,
+    USIZE_MAX,
+    IntoBytes,
+    TryFromBytes,
+    coerces,
+    same_parts,
+    takes as takes_parts,
     FULL,
     HALF,
     is_full,
@@ -738,6 +747,10 @@ impl<T: ?Discard, a: Loc, n: Nat, f: Frac> Grants<T, a, n, f> {
 
     pub fn counted(&self) -> @(len(self.slots()) === n);
 
+    // Empty runs may start at a dangling pointer.
+    pub fn aligned(&self, p: Ptr<T>) -> @(p.addr() % layout_align<T>() === 0)
+        needs(@(0 < n && p.loc() === a));
+
     // Cell `i` of the run, read or changed in place without splitting the
     // run (RFC 0090 `heap.grants`).
     pub fn get(&self, p: Ptr<T>, i: usize) -> (e: &T)
@@ -1076,3 +1089,174 @@ pub fn whole<T: ?Discard, a: Loc>(l: Grant<T, a, HALF>, r: Grant<T, a, HALF>) ->
 )
     needs(same: @(l.slot() === r.slot()))
     gives(@(g.slot() === l.slot()));
+
+// RFC 0111. Empty cells impose no condition and stay empty.
+pub logic fn slot_takes<T: ?Discard, U: ?Discard>(s: Snap<Slot<T>>) -> Prop;
+
+pub logic fn slot_same<T: ?Discard, U: ?Discard>(s: Snap<Slot<T>>, r: Snap<Slot<U>>) -> Prop;
+
+// The entire permission changes hands. No cell is read or copied.
+pub fn coerce_cells<T: ?Discard, U: ?Discard, a: Loc, n: Nat>(
+    p: Ptr<T>,
+    g: Grants<T, a, n, FULL>,
+) -> (q: Ptr<U>, g2: Grants<U, a, n, FULL>)
+    needs(
+        @(coerces<T, U>()),
+        @(p.loc() === a),
+        @(forall |i: Nat| i < len(g.slots()) ==> slot_takes<T, U>(get(g.slots(), i))),
+    )
+    gives(
+        @(q.loc() === a),
+        @(len(g2.slots()) === len(g.slots())),
+        @(
+            forall |i: Nat|
+                i < len(g2.slots()) ==> slot_same<T, U>(get(g.slots(), i), get(g2.slots(), i))
+        ),
+    );
+
+pub logic fn slot_takes_init<T: ?Discard, U: ?Discard>(v: Snap<T>, h: @(takes_parts<T, U>(v))) -> @(
+    slot_takes<T, U>(Slot::Init(v))
+);
+
+pub logic fn slot_same_init<T: ?Discard, U: ?Discard>(
+    v: Snap<T>,
+    r: Snap<Slot<U>>,
+    same: @(slot_same<T, U>(Slot::Init(v), r)),
+) -> @(
+    matches!(r, Slot::Init(_))
+        && (forall |y: Snap<U>| r === Slot::Init(y) ==> same_parts<T, U>(v, y))
+);
+
+// A full singleton, through coerce_cells.
+pub fn coerce_cell<T: ?Discard, U: ?Discard, a: Loc>(
+    p: Ptr<T>,
+    c: Grant<T, a, FULL>,
+    v: Snap<T>,
+) -> (q: Ptr<U>, w: Snap<U>, d: Grant<U, a, FULL>)
+    needs(
+        @(p.loc() === a),
+        @(c.slot() === Slot::Init(v)),
+        ok: @(coerces<T, U>()),
+        accepts: @(takes_parts<T, U>(v)),
+    )
+    gives(@(q.loc() === a), @(d.slot() === Slot::Init(w)), @(same_parts<T, U>(v, w)));
+
+pub logic fn slot_takes_empty<T: ?Discard, U: ?Discard>() -> @(slot_takes<T, U>(Slot::Uninit));
+
+pub logic fn slot_same_empty<T: ?Discard, U: ?Discard>(
+    r: Snap<Slot<U>>,
+    h: @(slot_same<T, U>(Slot::Uninit, r)),
+) -> @(r === Slot::Uninit);
+
+// The values the cells hold, in order.
+pub logic fn live_values<T: ?Discard>(l: List<Snap<Slot<T>>>) -> List<Snap<T>> {
+    match l {
+        List::Nil => List::Nil,
+        List::Cons(s, more) => match s {
+            Slot::Init(v) => List::Cons(v, live_values(more)),
+            Slot::Uninit => live_values(more),
+        },
+    }
+}
+
+pub logic fn values_len<T: ?Discard>(l: List<Snap<Slot<T>>>, h: @(all_init(l))) -> @(
+    len(live_values(l)) === len(l)
+);
+
+// The complete run, including its unused suffix, is accounted for.
+pub logic fn filled_prefix<T: ?Discard>(xs: List<Snap<Slot<T>>>, k: Nat) -> Prop;
+
+pub logic fn prefix_facts<T: ?Discard>(
+    xs: List<Snap<Slot<T>>>,
+    k: Nat,
+    h: @(filled_prefix(xs, k)),
+) -> @(
+    k <= len(xs) && k <= USIZE_MAX && all_init(logical::take(xs, k))
+        && every_is(skip(xs, k), snap!(Slot::Uninit))
+);
+
+pub logic fn prefix_filled<T: ?Discard>(
+    xs: List<Snap<Slot<T>>>,
+    k: Nat,
+    cap: @(k <= len(xs)),
+    bound: @(k <= USIZE_MAX),
+    live: @(all_init(logical::take(xs, k))),
+    spare: @(every_is(skip(xs, k), snap!(Slot::Uninit))),
+) -> @(filled_prefix(xs, k));
+
+pub logic fn values<T: ?Discard>(
+    xs: List<Snap<Slot<T>>>,
+    k: Nat,
+    h: @(filled_prefix(xs, k)),
+) -> Snap<[T]>;
+
+pub logic fn values_are<T: ?Discard>(
+    xs: List<Snap<Slot<T>>>,
+    k: Nat,
+    h: @(filled_prefix(xs, k)),
+) -> @(snapshots<T>(values<T>(xs, k, h)) === live_values(logical::take(xs, k)));
+
+// Change the carve of a whole allocation without moving its bytes.
+pub fn recast<A: IntoBytes, B: TryFromBytes, a: Loc, z: Nat, n: Nat>(
+    p: Ptr<A>,
+    g: Grants<A, a, n, FULL>,
+    rest: Spent<a, z>,
+    k: Nat,
+    m: Nat,
+    j: Nat,
+) -> (q: Ptr<B>, h: Grants<B, a, m, FULL>, next: Spent<a, z>)
+    needs(
+        @(p.loc() === a),
+        @(rest.size() === layout_size<A>() && rest.count() === n),
+        @(0 < layout_size<A>() && 0 < layout_size<B>()),
+        @(n * layout_size<A>() === m * layout_size<B>()),
+        @(k * layout_size<A>() === j * layout_size<B>()),
+        @(layout_align<B>() <= rest.align()),
+        full: @(filled_prefix(g.slots(), k)),
+        @(<[B] as TryFromBytes>::valid(<[A] as IntoBytes>::bytes(values<A>(g.slots(), k, full)))),
+    )
+    gives(
+        @(q.loc() === a),
+        live: @(filled_prefix(h.slots(), j)),
+        @(
+            <[B] as TryFromBytes>::reads(
+                <[A] as IntoBytes>::bytes(values<A>(g.slots(), k, full)),
+                values<B>(h.slots(), j, live),
+            )
+        ),
+        @(next.size() === layout_size<B>() && next.count() === m),
+        @(next.align() === rest.align() && next.block_align() === rest.block_align()),
+    );
+
+pub logic fn values_cons<T: ?Discard>(
+    s: Snap<Slot<T>>,
+    x: Snap<T>,
+    rest: List<Snap<Slot<T>>>,
+    e: @(s === Slot::Init(x)),
+) -> @(live_values<T>(List::Cons(s, rest)) === List::Cons(x, live_values(rest)));
+
+pub logic fn values_nil<T: ?Discard>() -> @(live_values<T>(List::Nil) === List::Nil);
+
+// A one-element prefix. Its slice and scalar have the same bytes.
+pub fn recast_cell<T: IntoBytes, U: TryFromBytes, a: Loc, z: Nat>(
+    p: Ptr<T>,
+    c: Grant<T, a, FULL>,
+    rest: Spent<a, z>,
+    x: Snap<T>,
+) -> (q: Ptr<U>, d: Grant<U, a, FULL>, next: Spent<a, z>, y: Snap<U>)
+    needs(
+        @(p.loc() === a),
+        @(c.slot() === Slot::Init(x)),
+        @(rest.size() === layout_size<T>() && rest.count() === 1),
+        pos: @(0 < layout_size<T>()),
+        size: @(layout_size<T>() === layout_size<U>()),
+        @(layout_align<U>() <= rest.align()),
+        ok: @(U::valid(T::bytes(x))),
+    )
+    gives(
+        @(q.loc() === a),
+        @(d.slot() === Slot::Init(y)),
+        @(next.size() === layout_size<U>() && next.count() === 1),
+        @(next.align() === rest.align() && next.block_align() === rest.block_align()),
+        @(U::reads(T::bytes(x), y)),
+    );

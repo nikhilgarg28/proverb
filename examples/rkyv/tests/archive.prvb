@@ -1,0 +1,405 @@
+use foundation::mem::{IntoBytes, TryFromBytes};
+use rkyv::{Archive, Entry, start, end, certified};
+use rkyv::api::{open, count, payload, pack, entry, Slice, size_of_slice, byte_at};
+use std::logical::{List, length, read_at, trans, sym, subst};
+use std::lifetime::{Alive, Lifetime, Ref};
+
+// Client theorem. Two references starting at the same byte agree at
+// every common position, even when one extends beyond the other.
+logic fn prefix(
+    data: List<Nat>,
+    lo: Nat,
+    a: Nat,
+    b: Nat,
+    x: List<Nat>,
+    y: List<Nat>,
+    one: @Slice(data, lo, a, x),
+    two: @Slice(data, lo, b, y),
+) -> @(
+    forall |j: Nat|
+        forall |p: @(j < length(x))|
+            forall |q: @(j < length(y))| read_at(x, j, p) === read_at(y, j, q)
+) {
+    let Slice::Exact @ (_, _fits, _) = one;
+    let _size: @(length(x) + lo === a) = size_of_slice(data, lo, a, x, one);
+    |j: Nat, p, q| {
+        let inside: @(j + lo < length(data)) = _;
+        let left = byte_at(data, lo, a, x, j, one)(p, inside);
+        let right = byte_at(data, lo, b, y, j, two)(q, inside);
+        trans(left, sym(right))
+    }
+}
+
+fn share<k: Lifetime>(rows: Ref<k, [Entry]>, data: Ref<k, [u8]>, i: usize, j: usize)
+    needs(
+        &Alive<k>,
+        valid: @(certified(rows, length(data))),
+        first: @(i < length(rows)),
+        second: @(j < length(rows)),
+        same: @(start(read_at(rows, i, first)) === start(read_at(rows, j, second))),
+    )
+{
+    let a = read_at(model!(rows), model!(i), first);
+    let b = read_at(model!(rows), model!(j), second);
+    let x # (one) = payload(rows, data, i) # (_, first, valid);
+    let y # (two) = payload(rows, data, j) # (_, second, valid);
+    let bytes = model!(data);
+    let left = model!(x);
+    let right = model!(y);
+    let aligned: @Slice(bytes, start(b), end(a), left) =
+        subst(same, |p: Nat| Slice(bytes, p, end(a), left), one);
+    prove!(
+        forall |n: Nat|
+            forall |p: @(n < length(left))|
+                forall |q: @(n < length(right))| read_at(left, n, p) === read_at(right, n, q)
+    )
+        by {
+            prefix(bytes, start(b), end(a), end(b), left, right, aligned, two)
+        };
+}
+
+fn accepts(input: &[u8]) -> bool {
+    using input.lend() as r {
+        match open(r) {
+            None => false,
+            Some(_) => true,
+        }
+    }
+}
+
+#[test]
+fn check_version() needs(Abort) {
+    let bad = [82u8, 86, 2, 0, 8, 0, 8, 0];
+    assert(!accepts(&bad[..]));
+}
+
+fn byte_equal(left: &[u8], right: &[u8]) -> bool {
+    if left.len() != right.len() {
+        return false;
+    }
+    let mut i = 0usize;
+    while i < left.len() {
+        if i >= right.len() || left[i] != right[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+fn expect_bytes<k: Lifetime>(a: Archive<k>, i: usize, expected: &[u8]) needs(&Alive<k>, &Abort) {
+    let Some(r) =
+        a.get(i) else {
+            return assert(false);
+        };
+    let bytes = &r.deref();
+    assert(byte_equal(&bytes, &expected));
+}
+
+#[test]
+fn shared_offsets_and_golden_encoding() needs(Abort) {
+    let Some(all) =
+        entry(1, 5, true, 7) else {
+            return assert(false);
+        };
+    let Some(alias) =
+        entry(1, 3, false, 0) else {
+            return assert(false);
+        };
+    let Some(empty) =
+        entry(5, 5, true, 1) else {
+            return assert(false);
+        };
+    let rows = [all, alias, empty];
+    let title = [0xc3u8, 0xa9];
+    let body = [99u8, 11, 22, 33, 44];
+    let mut dest = [0xeeu8; 35];
+    let expected = [
+        82u8,
+        86,
+        1,
+        0,
+        26,
+        0,
+        28,
+        0,
+        1,
+        0,
+        5,
+        0,
+        1,
+        7,
+        1,
+        0,
+        3,
+        0,
+        0,
+        0,
+        5,
+        0,
+        5,
+        0,
+        1,
+        1,
+        0xc3,
+        0xa9,
+        99,
+        11,
+        22,
+        33,
+        44,
+    ];
+    // Deliberately start at an odd offset.
+    let n = pack(&rows[..], &title[..], &body[..], &mut dest[1..34]);
+    assert(n == Some(33));
+    assert(dest[0] == 0xee && dest[34] == 0xee);
+    assert(byte_equal(&dest[1..34], &expected[..]));
+    let bytes = &dest[1..34];
+    using bytes.lend() as r {
+        let Some(a) =
+            open(r) else {
+                return assert(false);
+            };
+        let name = &a.title.deref();
+        assert(name.len() == 2);
+        assert(count(a.entries) == 3);
+        expect_bytes(a, 0, &body[1..5]);
+        expect_bytes(a, 1, &body[1..3]);
+        expect_bytes(a, 2, &body[5..5]);
+        assert(a.get(3).is_none());
+        assert(a.get(usize::MAX).is_none());
+    }
+}
+
+#[test]
+fn empty_archive() needs(Abort) {
+    let empty: [Entry; 0] = [];
+    let bytes: [u8; 0] = [];
+    let mut dest = [0u8; 8];
+    assert(pack(&empty[..], &bytes[..], &bytes[..], &mut dest[..]) == Some(8));
+    assert(accepts(&dest[..]));
+    let mut i = 0usize;
+    while i < 8 {
+        assert(!accepts(&dest[0..i]));
+        i += 1;
+    }
+}
+
+#[test]
+fn writer_refuses_before_writing() needs(Abort) {
+    assert(entry(4, 3, true, 1).is_none());
+    assert(entry(0, 0, false, 8).is_none());
+    let Some(r) =
+        entry(0, 1, false, 0) else {
+            return assert(false);
+        };
+    let rows = [r];
+    let bytes = [42u8];
+    let bad = [0xffu8];
+    let mut out = [0xeeu8; 16];
+    assert(pack(&rows[..], &bytes[..], &bytes[..], &mut out[..15]).is_none());
+    assert(pack(&rows[..], &bad[..], &bytes[..], &mut out[..]).is_none());
+    assert(pack(&rows[..], &bytes[..], &bytes[0..0], &mut out[..]).is_none());
+    let mut i = 0usize;
+    while i < 16 {
+        assert(out[i] == 0xee);
+        i += 1;
+    }
+}
+
+// A separate schema embedded as an opaque payload. Range checks in the
+// outer directory cannot establish this application invariant.
+
+#[repr(C)]
+#[derive(Copy, TryFromBytes, IntoBytes)]
+struct Band {
+    low: u8,
+    high: u8,
+    #[check(low <= high)]
+    ordered: @(low <= high),
+}
+
+fn width(b: Band) -> u8 {
+    let Band { low, high, ordered } = b;
+    high - low
+}
+
+#[test]
+fn checked_inner_schema() needs(Abort) {
+    let bytes = [
+        82u8,
+        86,
+        1,
+        0,
+        26,
+        0,
+        26,
+        0,
+        0,
+        0,
+        4,
+        0,
+        1,
+        7,
+        2,
+        0,
+        6,
+        0,
+        1,
+        0,
+        0,
+        0,
+        3,
+        0,
+        1,
+        0,
+        3,
+        8,
+        12,
+        12,
+        19,
+        11,
+    ];
+    let raw = &bytes[..];
+    using raw.lend() as r {
+        let Some(a) =
+            open(r) else {
+                return assert(false);
+            };
+        let Some(bands) =
+            a.objects<Band>(0) else {
+                return assert(false);
+            };
+        let view = &bands.deref();
+        assert(view.len() == 2);
+        assert(width(view[0]) == 5);
+        assert(width(view[1]) == 0);
+        assert(a.objects<Band>(1).is_none());
+        assert(a.objects<Band>(2).is_none());
+        assert(a.objects<Band>(3).is_none());
+    }
+}
+
+// A second oracle for the family of single-byte changes to this exact
+// 20-byte archive. All unchanged bytes are ASCII. No lone non-ASCII
+// mutation can be valid in the title. Offset 8 is another legal directory
+// end because the old directory then becomes part of the title.
+fn allowed(at: usize, value: u8, original: u8) -> bool {
+    if at == 4 {
+        return value == 8 || value == 14;
+    }
+    if at == 6 {
+        return value >= 14 && value <= 16;
+    }
+    if at == 8 {
+        return value <= 4;
+    }
+    if at == 10 {
+        return value >= 1 && value <= 4;
+    }
+    if at == 12 {
+        return value <= 1;
+    }
+    if at == 13 {
+        return value < 8;
+    }
+    if at == 14 || at == 15 {
+        return value < 128;
+    }
+    at >= 16 || value == original
+}
+
+#[test]
+fn every_byte_in_every_position() needs(Abort) {
+    let original = [82u8, 86, 1, 0, 14, 0, 16, 0, 1, 0, 4, 0, 1, 7, 111, 107, 9, 8, 7, 6];
+    let mut at = 0usize;
+    while at < 20 {
+        let mut n = 0usize;
+        while n < 256 {
+            let mut case = original;
+            let v = n as u8;
+            case[at] = v;
+            assert(accepts(&case[..]) == allowed(at, v, original[at]));
+            n += 1;
+        }
+        at += 1;
+    }
+}
+
+#[test]
+fn word_boundaries() needs(Abort) {
+    let Some(row) =
+        entry(255, 257, true, 0) else {
+            return assert(false);
+        };
+    let Some(tail) =
+        entry(65534, 65535, true, 7) else {
+            return assert(false);
+        };
+    let table = [row, tail];
+    let text = [65u8; 256];
+    let mut blob = [0u8; 65536];
+    blob[255] = 77;
+    blob[256] = 78;
+    blob[65534] = 99;
+    let mut out = [0u8; 65812];
+    assert(pack(&table[..], &text[..], &blob[..], &mut out[..]).is_none());
+    assert(pack(&table[..], &blob[..65535], &text[..], &mut out[..]).is_none());
+    assert(pack(&table[..], &text[..], &blob[..65535], &mut out[..]) == Some(65811));
+    assert(out[6] == 20 && out[7] == 1);
+    assert(out[8] == 255 && out[9] == 0 && out[10] == 1 && out[11] == 1);
+    assert(!accepts(&out[..]));
+    assert(!accepts(&out[..65810]));
+    let bytes = &out[..65811];
+    using bytes.lend() as r {
+        let Some(a) =
+            open(r) else {
+                return assert(false);
+            };
+        expect_bytes(a, 0, &blob[255..257]);
+        expect_bytes(a, 1, &blob[65534..65535]);
+    }
+}
+
+#[test]
+fn nested_archive() needs(Abort) {
+    let Some(in_row) =
+        entry(0, 2, true, 3) else {
+            return assert(false);
+        };
+    let Some(out_row) =
+        entry(0, 16, true, 2) else {
+            return assert(false);
+        };
+    let inner_rows = [in_row];
+    let outer_rows = [out_row];
+    let name = [65u8];
+    let band = [Band { low: 10, high: 42, ordered: _ }];
+    let encoded = &band.view<[u8]>();
+    let mut inner = [0u8; 16];
+    let mut outer = [0u8; 31];
+    assert(pack(&inner_rows[..], &name[0..0], &encoded, &mut inner[..]) == Some(16));
+    assert(pack(&outer_rows[..], &name[..], &inner[..], &mut outer[..]) == Some(31));
+    let bytes = &outer[..];
+    using bytes.lend() as r {
+        let Some(a) =
+            open(r) else {
+                return assert(false);
+            };
+        let Some(child) =
+            a.get(0) else {
+                return assert(false);
+            };
+        let Some(b) =
+            open(child) else {
+                return assert(false);
+            };
+        let Some(bands) =
+            b.objects<Band>(0) else {
+                return assert(false);
+            };
+        let values = &bands.deref();
+        assert(values.len() == 1);
+        assert(width(values[0]) == 32);
+    }
+}

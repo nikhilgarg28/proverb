@@ -52,10 +52,25 @@ pub(crate) fn in_spec_signature(world: &World, file: FileId, at: Span) -> bool {
     if !world.is_spec_block(file) {
         return false;
     }
-    let f = world.file(file);
-    let mut exempt = bodies(&f.parsed.tree, true);
-    exempt.extend(body_attributes(&f.parsed.tree));
-    !within(&exempt, at)
+    in_signature(&world.file(file).parsed.tree, at)
+}
+
+// Member and field lookup ask about one name at a time. Descend only
+// through items containing the name, instead of collecting all bodies
+// and attributes in the file for each lookup.
+fn in_signature(tree: &proverb_syntax::Tree, at: Span) -> bool {
+    let contains = |n: Node<'_>| n.span().start <= at.start && at.end <= n.span().end;
+    let mut node = tree.root();
+    while let Some(child) = node.children().find(|&n| contains(n)) {
+        if child.kind() == Kind::FnItem
+            && let Some(body) = child.child(Kind::Block)
+            && (contains(body) || body_attrs(child).any(contains))
+        {
+            return false;
+        }
+        node = child;
+    }
+    true
 }
 
 /// Whether a trait is declared inside an implementation, or, in a
@@ -98,10 +113,14 @@ fn within(spans: &[Span], at: Span) -> bool {
 fn body_attributes(tree: &proverb_syntax::Tree) -> Vec<Span> {
     tree.all()
         .filter(|n| n.kind() == Kind::FnItem && n.child(Kind::Block).is_some())
-        .flat_map(|n| n.children().filter(|c| c.kind() == Kind::Attr))
-        .filter(|a| proverb_syntax::decreases_measure(*a).is_some())
+        .flat_map(body_attrs)
         .map(|a| a.span())
         .collect()
+}
+
+fn body_attrs(n: Node<'_>) -> impl Iterator<Item = Node<'_>> {
+    n.children()
+        .filter(|a| a.kind() == Kind::Attr && proverb_syntax::decreases_measure(*a).is_some())
 }
 
 /// The module name a `spec mod` or `impl mod` declaration writes, and where.
@@ -1171,4 +1190,30 @@ fn nested_open(world: &World, module: ModuleId) -> bool {
                     .any(|n| has_open(n, world.in_std(child)))
         }) || nested_open(world, child)
     })
+}
+
+#[test]
+fn signature_lookup_agrees_with_the_whole_file_check() {
+    let file = proverb_syntax::parse(
+        "trait Counts {
+            logic fn size(n: Nat) -> Nat;
+            #[decreases(n)]
+            logic fn value(n: Nat) -> Nat { if false { Self::size(n) } else { n } }
+        }
+        fn read(x: u32) -> u32 needs(@(x < 4)) { x }",
+    );
+    assert!(file.diags.is_empty(), "{:?}", file.diags);
+    let tree = &file.tree;
+    let mut exempt = bodies(tree, true);
+    assert_eq!(exempt.len(), 2);
+    exempt.extend(body_attributes(tree));
+    assert_eq!(exempt.len(), 3);
+    for name in tree.all().filter(|n| n.kind() == Kind::Ident) {
+        assert_eq!(
+            in_signature(tree, name.span()),
+            !within(&exempt, name.span()),
+            "name at {:?}",
+            name.span()
+        );
+    }
 }

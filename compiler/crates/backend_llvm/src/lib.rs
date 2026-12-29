@@ -118,6 +118,7 @@ declare void @free(ptr)\n\
 declare ptr @aligned_alloc(i64, i64)\n\
 declare void @llvm.memmove.p0.p0.i64(ptr, ptr, i64, i1)\n\
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)\n\
+declare ptr @llvm.ptrmask.p0.i64(ptr, i64)\n\
 declare void @llvm.assume(i1)\n\
 declare { i32, i1 } @llvm.uadd.with.overflow.i32(i32, i32)\n\
 declare { i32, i1 } @llvm.usub.with.overflow.i32(i32, i32)\n\
@@ -201,8 +202,8 @@ declare { i32, i1 } @llvm.umul.with.overflow.i32(i32, i32)\n",
         let visit = |at: u32, part: StaticPart<'_>| {
             let at = at as usize;
             let (v, ty) = match part {
-                StaticPart::Tag(v) => {
-                    bytes[at..at + 4].copy_from_slice(&v.to_le_bytes());
+                StaticPart::Tag { value: v, bytes: n } => {
+                    bytes[at..at + n].copy_from_slice(&v.to_le_bytes()[..n]);
                     return Ok(());
                 }
                 StaticPart::Scalar(ty, v) => (v, ty),
@@ -216,6 +217,7 @@ declare { i32, i1 } @llvm.umul.with.overflow.i32(i32, i32)\n",
                 Operand::Unit => 0,
                 // A witness in a member table.
                 Operand::SizeOf(t) => u128::from(layouts[t.0].size),
+                Operand::OffsetOf(t, i) => u128::from(layouts[t.0].fields[*i]),
                 Operand::AlignOf(t) => u128::from(layouts[t.0].align),
                 Operand::IsPointer(t) => u128::from(p.is_pointer(*t)),
                 Operand::Function(f) => {

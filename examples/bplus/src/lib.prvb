@@ -1,0 +1,23 @@
+// The root stores up to sixteen children in key order. Each child has
+// a lower fence and an inline leaf. Its next sibling is the next slot.
+#[derive(Copy)]
+struct Child {
+    fence: u32,
+    used: usize,
+    keys: [u32; 8],
+}
+
+pub struct Tree {
+    root: [Child; 16],
+    count: usize,
+}
+
+#[path = "spec.prvb"]
+pub spec mod api;
+
+#[path = "impl.prvb"]
+impl mod api;
+
+mod index;
+
+pub use self::api::{new, leaves, insert, remove, contains, scan};

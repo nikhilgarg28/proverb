@@ -1,0 +1,174 @@
+"""Compare the examples' proof templates and optionally rerun the diary mutations."""
+
+import argparse
+import json
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+
+HERE = Path(__file__).resolve().parent
+
+# Pin the intended holes. Losing an entire template must fail the comparison.
+SCENARIOS = {
+    "hashmap": {"overwrite": 2},
+    "lz4": {"encode_then_decode": 1},
+    "json": {"locate_then_emit": 1},
+    "bplus": {"round_trip": 1, "partition": 1},
+    "allocators": {"two_sizes": 1, "reclaim": 2},
+    "rkyv": {"read_record": 2},
+}
+TEMPLATE = re.compile(rb"(?m)^#\[cfg\(false\)\]\nfn (\w+)\b")
+HOLE = re.compile(rb"(?m)^( +)by \{\n\1    (todo)\n\1\};")
+
+
+def closing_brace(code, start):
+    """Find the matching brace in these fixtures, including nested proof closures."""
+    depth = 0
+    for token in re.compile(rb"""[{}'"]|//|/\*""").finditer(code, start):
+        if token[0] == b"{":
+            depth += 1
+        elif token[0] == b"}":
+            depth -= 1
+            if depth == 0:
+                return token.start()
+        else:
+            # The fixtures have no strings or comments in scenario bodies.
+            # Refuse to guess whether a brace in either is a delimiter.
+            raise ValueError("scenario contains a literal or comment that needs a parser")
+    raise ValueError("unclosed scenario or proof block")
+
+
+def function(code, name):
+    hits = list(re.finditer(rb"(?m)^fn " + name.encode() + rb"\b", code))
+    if len(hits) != 1:
+        raise ValueError(f"expected one definition of {name}, found {len(hits)}")
+    start = hits[0].start()
+    end = closing_brace(code, code.index(b"{", start))
+    return code[start:end + 1]
+
+
+def compare(package, spec, impl):
+    """Check the protected bytes and return each proof's extent in impl."""
+    expected = SCENARIOS[package]
+    names = [m[1].decode() for m in TEMPLATE.finditer(spec)]
+    if sorted(names) != sorted(expected):
+        raise ValueError(f"{package} expected templates {list(expected)}, found {names}")
+    proofs = []
+    for name, count in expected.items():
+        template = function(spec, name)
+        actual = function(impl, name)
+        holes = list(HOLE.finditer(template))
+        if len(holes) != count or template.count(b"todo") != count:
+            raise ValueError(f"{package}/{name} expected {count} proof templates")
+        before = after = 0
+        for hole in holes:
+            prefix = template[before:hole.start(2)]
+            if not actual.startswith(prefix, after):
+                raise ValueError(f"{package}/{name} differs before a proof")
+            start = after + len(prefix)
+            opening = actual.rindex(b"{", after, start)
+            closing = closing_brace(actual, opening)
+            if not actual[start:closing].strip():
+                raise ValueError(f"{package}/{name} empty proof")
+            # Resume the byte comparison at the newline before the closing brace.
+            after = closing - len(hole[1]) - 1
+            before = hole.end(2)
+            by = actual.rindex(b"by", 0, opening)
+            offset = impl.index(actual)
+            proofs.append((offset + by, offset + closing + 1))
+        if template[before:] != actual[after:] or re.search(rb"\btodo\b", actual):
+            raise ValueError(f"{package}/{name} changed outside a proof or has an unfilled todo")
+    return proofs
+
+
+# Each change is permitted by the current contracts and violates a separately
+# tested behavior. If a stronger contract catches one, revisit this expectation.
+MUTATIONS = {
+    "rkyv": ("impl", "h.magic[2] != 1", "h.magic[2] > 2", "check_version"),
+    "hashmap": ("lib", "slots[i] = Slot::Deleted;", "slots[i] = Slot::Empty;",
+                "collision_across_zero"),
+    "lz4": ("lib", "if input.len() - pos < 2 {", "if input.len() - pos > 0 { return None; }\n"
+            "        if input.len() - pos < 2 {", "overlapping_match_and_exact_fit"),
+    "json": ("impl", "let s = locate(&input, &key)?;", "if key.len() > 0 { return None; }\n"
+             "    let s = locate(&input, &key)?;", "last_equal_key_wins"),
+    "bplus": ("impl", "if low <= key {", "if low < key {", "vector_oracle"),
+    # If this slot fits, prefer any later fit. A recursive hit has its own Grid proof.
+    "allocators": ("impl", "if vacant(&tags, start, w) {", """if vacant(&tags, start, w) {
+        if let Some(p) = find(&tags, start + w, w) {
+            let _next: @Grid(start, w, p) = Grid::Next @ _;
+            return Some(p);
+        }""", "buddy_bitmap"),
+}
+
+
+def check_client(driver, root, client, mutated):
+    manifest = root / "Proverb.toml"
+    subprocess.run([driver, "check", "--manifest-path", manifest, "--bin", root.name],
+                   check=True)
+    test = subprocess.run(
+        [driver, "test", "--manifest-path", manifest, "--", "--require-match", "--format", "json"],
+        stdout=subprocess.PIPE, text=True,
+    )
+    events = [json.loads(line) for line in test.stdout.splitlines()]
+    matches = [e for e in events if e["event"] == "finished" and e["name"] == client]
+    wanted = "failed" if mutated else "ok"
+    if (len(matches) != 1 or matches[0]["status"] != wanted
+            or (test.returncode != 0) != mutated):
+        raise RuntimeError(f"{root.name}/{client} expected {wanted}, got\n{test.stdout}")
+
+
+def omit_proofs(driver, root, proofs):
+    path = root / "src" / "impl.prvb"
+    source = path.read_bytes()
+    for start, end in proofs:
+        # Only the current block is omitted. Require the failure at this goal.
+        goal = source.rindex(b"prove!", 0, start)
+        path.write_bytes(source[:start].rstrip() + source[end:])
+        result = subprocess.run(
+            [driver, "check", "--manifest-path", root / "Proverb.toml", "--bin", root.name, "--json"],
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+        )
+        errors = [json.loads(line) for line in result.stdout.splitlines() if line.startswith("{")]
+        if result.returncode != 1 or not any(
+            e.get("code") == "P0312" and Path(e["file"]) == path and e["primary"]["start"] == goal
+            for e in errors
+        ):
+            raise RuntimeError(f"{root.name} expected P0312 at byte {goal}, got\n{result.stdout}")
+    path.write_bytes(source)
+    print(f"{root.name} all {len(proofs)} proof omissions rejected at their goals", flush=True)
+
+
+def exercise(driver, package, proofs):
+    stem, original, replacement, client = MUTATIONS[package]
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp).resolve() / package
+        shutil.copytree(HERE / package, root, ignore=shutil.ignore_patterns("target"))
+        path = root / "src" / f"{stem}.prvb"
+        source = path.read_text()
+        if source.count(original) != 1:
+            raise ValueError(f"{path} expected one mutation site")
+        check_client(driver, root, client, False)
+        omit_proofs(driver, root, proofs)
+        path.write_text(source.replace(original, replacement))
+        check_client(driver, root, client, True)
+        print(f"{package} mutation verified and {client} caught it", flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--package", choices=SCENARIOS, help="limit the check to one package")
+    parser.add_argument("--mutations", action="store_true", help="also check and test temporary copies")
+    parser.add_argument("--driver", default="proverb", help="compiler for --mutations")
+    args = parser.parse_args()
+    for package in [args.package] if args.package else SCENARIOS:
+        src = HERE / package / "src"
+        proofs = compare(package, (src / "spec.prvb").read_bytes(), (src / "impl.prvb").read_bytes())
+        print(f"{package} checked {len(proofs)} proof replacements", flush=True)
+        if args.mutations:
+            exercise(args.driver, package, proofs)
+
+
+if __name__ == "__main__":
+    main()

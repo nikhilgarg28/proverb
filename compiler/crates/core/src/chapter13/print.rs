@@ -437,6 +437,12 @@ pub fn place(st: &Store, p: &Place) -> String {
                 term(st, proof)
             )
         }
+        Place::Fixed { p, width, proof } => format!(
+            "{}[; {}; {}]",
+            place(st, p),
+            const_arg(width),
+            term(st, proof)
+        ),
         Place::Range { p, lo, hi, proof } => {
             format!(
                 "{}[{}..{}; {}]",
@@ -456,6 +462,7 @@ pub fn operand(st: &Store, o: &Operand) -> String {
         Operand::Copy { p } => format!("copy {}", place(st, p)),
         Operand::Move { p } => format!("move {}", place(st, p)),
         Operand::Const { c } => constant(c),
+        Operand::OffsetOf { record, field } => format!("offset_of!({}, {field})", ty(st, record)),
         Operand::Param { n } => n.clone(),
         Operand::FnAddr {
             g, types, indices, ..
@@ -1065,11 +1072,27 @@ fn intrinsic(i: Intrinsic) -> String {
             MemOp::Move => "move",
             MemOp::WriteBytes => "write_bytes",
             MemOp::Offset => "offset",
+            MemOp::PtrAddress => "ptr_address",
+            MemOp::TagSet => "tag_set",
+            MemOp::TagClear => "tag_clear",
+            MemOp::TagBits => "tag_bits",
+            MemOp::GrantsAligned => "grants_aligned",
+            MemOp::CoerceCells => "coerce_cells",
+            MemOp::Recast => "recast",
             MemOp::PtrCast => "ptr_cast",
+            MemOp::View => "view",
+            MemOp::ViewMut => "view_mut",
+            MemOp::Zeroed => "zeroed",
+            MemOp::Common => "common",
+            MemOp::Transmute => "transmute",
+            MemOp::Coerce => "coerce",
+            MemOp::CoerceRef => "coerce_ref",
+            MemOp::CoerceMut => "coerce_mut",
             MemOp::FreshEmpty => "fresh_empty",
             MemOp::ReserveSystem => "reserve_system",
             MemOp::ReturnSystem => "return_system",
             MemOp::EnterInline => "enter_inline",
+            MemOp::SliceBound => "slice_bound",
             MemOp::LeaveInline => "leave_inline",
             MemOp::InlineBytes => "inline_bytes",
             MemOp::InlineBlock => "inline_block",
@@ -1079,6 +1102,8 @@ fn intrinsic(i: Intrinsic) -> String {
             MemOp::Via => "via",
             MemOp::ViaMut => "via_mut",
             MemOp::SizeOf => "size_of",
+            MemOp::SameType => "same_type",
+            MemOp::ViewStride => "view_stride",
             MemOp::AlignOf => "align_of",
         }
         .into(),
@@ -1188,10 +1213,13 @@ fn enum_decl(st: &Store, e: &EnumDecl) -> String {
         }
     });
     format!(
-        "{}{}{}{}enum {}{} {{ {} }}\n",
+        "{}{}{}{}{}enum {}{} {{ {} }}\n",
         if e.plain { "#[plain]\n" } else { "" },
         if e.linear { "#[linear]\n" } else { "" },
         if e.copy { "#[copy]\n" } else { "" },
+        e.tag
+            .as_ref()
+            .map_or(String::new(), |t| format!("#[repr(C, {})]\n", ty(st, t))),
         drop_attr(&e.drop),
         e.name,
         generics(

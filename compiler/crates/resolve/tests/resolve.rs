@@ -111,11 +111,29 @@ fn litmus() -> Vec<PathBuf> {
 /// is completed; none should join it.
 #[test]
 fn the_litmus_programs_resolve_as_recorded() {
+    // Select the declarations for this target before collecting names.
+    // Two definitions for opposite byte orders never coexist in a build.
+    let configuration = proverb_resolve::organization::standard_configuration(false);
+    let library = proverb_resolve::StdPrefix::new(proverb_target::Target::host(), 0);
     let mut out = String::new();
     for path in litmus() {
         // a program of several files marks each with `// file:`
         let text = fs::read_to_string(&path).unwrap();
-        let resolved = resolve(PackageSource::from_example(&text));
+        let sources = PackageSource::from_example(&text);
+        let parsed = proverb_resolve::parse_all(&sources, 1)
+            .into_iter()
+            .zip(sources.iter().flat_map(|p| &p.files))
+            .map(|(mut file, (_, source))| {
+                // This inventory covers the parser and resolver. Attribute
+                // validation is checked with the complete pipeline in testkit.
+                let syntax = std::mem::take(&mut file.diags);
+                let mut selected =
+                    proverb_syntax::configuration::select(file, source, &configuration);
+                selected.diags = syntax;
+                selected
+            })
+            .collect();
+        let resolved = proverb_resolve::resolve_beside(&library, sources, parsed, 1);
         let mut found: Vec<String> = Vec::new();
         for d in resolved.files.iter().flat_map(|f| &f.diags) {
             found.push(if d.code == codes::UNRESOLVED {
@@ -743,6 +761,65 @@ fn organized_imports_beside_the_library_match_clean_resolution() {
         assert!(
             written(&whole) == written(&beside),
             "{name}: different resolutions"
+        );
+    }
+}
+
+#[test]
+fn a_proof_field_test_sees_only_the_fields_before_it() {
+    for (test, bad) in [
+        ("n < 4", None),
+        ("later < 4", Some("later")),
+        ("h", Some("h")),
+    ] {
+        let src = format!("struct Row {{ n: u32, #[check({test})] h: @(n < 4), later: u32 }}");
+        let resolved = resolve(PackageSource::from_example(&src));
+        let errors: Vec<_> = resolved
+            .files
+            .iter()
+            .flat_map(|file| &file.diags)
+            .map(|d| (d.code.0, d.primary.span.start))
+            .collect();
+        let expected: Vec<_> = bad
+            .into_iter()
+            .map(|name| (100, src.find(&format!("({name}")).unwrap() as u32 + 1))
+            .collect();
+        assert_eq!(errors, expected, "{src}");
+    }
+}
+
+#[test]
+fn scalar_writers_are_selected_for_each_target_even_after_another_order() {
+    use proverb_syntax::Kind;
+    use proverb_target::{Endian, Target};
+    for endian in [Endian::Big, Endian::Little, Endian::Big] {
+        let mut target = Target::host();
+        target.endian = endian;
+        let library = proverb_resolve::organized_foundation_for(target);
+        let ((_, source), parsed) = library
+            .source
+            .files
+            .iter()
+            .zip(&library.parsed)
+            .find(|((name, _), _)| name.ends_with("mem/mod.prvb"))
+            .unwrap();
+        assert!(parsed.diags.is_empty(), "{:?}", parsed.diags);
+        let selected = parsed
+            .tree
+            .root()
+            .children()
+            .filter(|node| {
+                node.kind() == Kind::FnItem
+                    && node
+                        .child(Kind::Ident)
+                        .is_some_and(|name| name.text(source) == "digits")
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(selected.len(), 1);
+        // Little endian prepends the low byte, big endian appends it.
+        assert_eq!(
+            selected[0].text(source).contains("logical::append"),
+            endian == Endian::Big
         );
     }
 }

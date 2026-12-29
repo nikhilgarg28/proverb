@@ -1,0 +1,196 @@
+#[path="shapes/model.prvb"]
+mod model;
+
+#[path="shapes/archived.prvb"]
+mod archived;
+
+use self::model::{Status, Column};
+use self::archived::ArchivedStatus;
+use rkyv::codec::{round_trip, serialize, read, Serialize, Deserialize};
+use std::perm::{Heap, Abort};
+use foundation::mem::IntoBytes;
+
+#[test]
+fn enum_round_trip() needs(Abort) {
+    let restored = round_trip<Status, ArchivedStatus, 8>(Status::Code(125));
+    match restored {
+        Status::Code(x) => assert(x == 125),
+        _ => assert(false),
+    }
+    let mut bytes = serialize<ArchivedStatus, 8>(Status::Enabled(true).archive());
+    bytes[5] = 2;
+    assert(read<ArchivedStatus, 8>(bytes).is_none());
+    bytes[5] = 1;
+    bytes[4] = 255;
+    assert(read<ArchivedStatus, 8>(bytes).is_none());
+}
+
+#[test]
+fn generic_column() needs(Heap, Abort) {
+    let xs = [1u32, 2, 3];
+    let column = Column { values: rkyv::records::copy_vec(&xs[..]) };
+    let mut storage = [0u64; 4];
+    let out = &mut storage.view_mut<[u8; 32]>();
+    let Some(restored) =
+        column.checked_round_trip(&mut out[..]) else {
+            std::ops::abort()
+        };
+    {
+        let values = &restored.values.as_slice();
+        assert(values.len() == 3 && values[0] == 1 && values[2] == 3);
+    }
+    restored.release();
+    assert(column.save(&mut out[..]) == Some(20));
+    column.release();
+    let bytes = &out[..20];
+    using bytes.lend() as raw {
+        let Some(view) =
+            Column<u32>::load(raw) else {
+                std::ops::abort()
+            };
+        let v = &view.deref();
+        assert(v.len() == 3 && v[1] == 2);
+        let copy = Column<u32>::deserialize(view);
+        copy.release();
+    }
+}
+
+use self::model::Node;
+
+#[test]
+fn linked_list() needs(Heap, Abort) {
+    let end: Result<Box<Node, Malloc>, Node> = Box::new(Node { value: 33, next: None });
+    let first = Node { value: 11, next: Some(end.or_abort()) };
+    let mut storage = [0u64; 4];
+    let out = &mut storage.view_mut<[u8; 32]>();
+    assert(first.save(&mut out[..15]).is_none());
+    assert(first.save(&mut out[..]) == Some(16));
+    first.release();
+    let bytes = &out[..16];
+    using bytes.lend() as raw {
+        let Some(view) =
+            Node::load(raw) else {
+                std::ops::abort()
+            };
+        let xs = &view.deref();
+        assert(xs.len() == 2 && xs[0] == 11 && xs[1] == 33);
+        let Some(copy) =
+            Node::deserialize(view) else {
+                std::ops::abort()
+            };
+        assert(copy.value == 11);
+        copy.release();
+    }
+}
+
+#[test]
+fn malformed_sequences() needs(Heap, Abort) {
+    let xs = [true, false, true];
+    let column = Column { values: rkyv::records::copy_vec(&xs[..]) };
+    let mut storage = [0u64; 4];
+    let out = &mut storage.view_mut<[u8; 32]>();
+    out[0] = 42;
+    assert(column.save(&mut out[..10]).is_none());
+    assert(out[0] == 42);
+    assert(column.save(&mut out[..]) == Some(11));
+    column.release();
+    {
+        let bytes = &out[..11];
+        using bytes.lend() as raw {
+            let Some(view) =
+                Column<bool>::load(raw) else {
+                    std::ops::abort()
+                };
+            let data = &view.deref();
+            assert(data.len() == 3 && data[0] && !data[1]);
+            assert(Node::load(raw).is_none());
+        }
+    }
+    {
+        let short = &out[..10];
+        using short.lend() as raw {
+            assert(Column<bool>::load(raw).is_none());
+        }
+    }
+    out[8] = 2;
+    let corrupt = &out[..11];
+    using corrupt.lend() as raw {
+        assert(Column<bool>::load(raw).is_none());
+    }
+}
+
+#[test]
+fn depth_limit() needs(Heap, Abort) {
+    let mut list = Node { value: 0, next: None };
+    let mut i = 1u32;
+    while i < 128 {
+        let r: Result<Box<Node, Malloc>, Node> = Box::new(list);
+        list = Node { value: i, next: Some(r.or_abort()) };
+        i += 1;
+    }
+    let mut storage = [0u64; 66];
+    let out = &mut storage.view_mut<[u8; 528]>();
+    assert(list.save(&mut out[..]) == Some(520));
+    {
+        let bytes = &out[..520];
+        using bytes.lend() as raw {
+            let Some(view) =
+                Node::load(raw) else {
+                    std::ops::abort()
+                };
+            let data = &view.deref();
+            assert(data.len() == 128 && data[0] == 127 && data[127] == 0);
+            let Some(owned) =
+                Node::deserialize(view) else {
+                    std::ops::abort()
+                };
+            let mut second = [0u8; 520];
+            assert(owned.save(&mut second[..]) == Some(520));
+            let mut j = 0usize;
+            while j < 520 {
+                assert(second[j] == bytes[j]);
+                j += 1;
+            }
+            owned.release();
+        }
+    }
+    let tail: Result<Box<Node, Malloc>, Node> = Box::new(list);
+    let too_deep = Node { value: 128, next: Some(tail.or_abort()) };
+    out[..].fill(0xcc);
+    assert(too_deep.save(&mut out[..]).is_none());
+    assert(out[0] == 0xcc && out[8] == 0xcc && out[523] == 0xcc);
+    too_deep.release();
+}
+
+#[test]
+fn column_of_archived_enums() needs(Heap, Abort) {
+    let xs = [Status::Pending.archive(), Status::Code(77).archive()];
+    let column = Column { values: rkyv::records::copy_vec(&xs[..]) };
+    let mut storage = [0u64; 3];
+    let out = &mut storage.view_mut<[u8; 24]>();
+    assert(column.save(&mut out[..]) == Some(24));
+    column.release();
+    {
+        let bytes = &out[..];
+        using bytes.lend() as raw {
+            let Some(view) =
+                Column<ArchivedStatus>::load(raw) else {
+                    std::ops::abort()
+                };
+            let data = &view.deref();
+            if data.len() != 2 {
+                std::ops::abort();
+            }
+            match Status::deserialize(data[1]) {
+                Status::Code(x) => assert(x == 77),
+                _ => assert(false),
+            }
+        }
+    }
+    // The second enum's tag has to be checked too.
+    out[20] = 3;
+    let corrupt = &out[..];
+    using corrupt.lend() as raw {
+        assert(Column<ArchivedStatus>::load(raw).is_none());
+    }
+}

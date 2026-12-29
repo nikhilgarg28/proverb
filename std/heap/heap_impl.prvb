@@ -2394,6 +2394,14 @@ impl<T: ?Discard, a: Loc, n: Nat, f: Frac> Grants<T, a, n, f> {
         _
     }
 
+    fn aligned(&self, p: Ptr<T>) -> @(p.addr() % layout_align<T>() === 0)
+        needs(@(0 < n && p.loc() === a))
+    {
+        grant_alignment<T, a, n, f>(&self);
+        let fact: @(forall |q: Ptr<T>| q.loc() === a ==> q.addr() % layout_align<T>() === 0) = _;
+        fact(p)(prove!(p.loc() === a))
+    }
+
     fn counted(&self) -> @(len(self.slots()) === n) {
         let inv =
             corp::valid<
@@ -14023,4 +14031,502 @@ logic fn portion_extent<T: ?Discard>(a: Loc, s: Snap<Slot<T>>, f: Frac, side: Si
             )
         },
     )
+}
+
+logic fn slot_takes<T: ?Discard, U: ?Discard>(s: Snap<Slot<T>>) -> Prop {
+    match s {
+        Slot::Init(x) => takes_parts<T, U>(x),
+        Slot::Uninit => true,
+    }
+}
+
+logic fn slot_same<T: ?Discard, U: ?Discard>(s: Snap<Slot<T>>, r: Snap<Slot<U>>) -> Prop {
+    match s {
+        Slot::Init(x) => matches!(r, Slot::Init(_))
+            && (forall |y: Snap<U>| r === Slot::Init(y) ==> same_parts<T, U>(x, y)),
+        Slot::Uninit => matches!(r, Slot::Uninit),
+    }
+}
+
+fn coerce_cells<T: ?Discard, U: ?Discard, a: Loc, n: Nat>(p: Ptr<T>, g: Grants<T, a, n, FULL>) -> (
+    q: Ptr<U>,
+    g2: Grants<U, a, n, FULL>,
+)
+    needs(
+        @(coerces<T, U>()),
+        @(p.loc() === a),
+        @(forall |i: Nat| i < len(g.slots()) ==> slot_takes<T, U>(get(g.slots(), i))),
+    )
+    gives(
+        @(q.loc() === a),
+        @(len(g2.slots()) === len(g.slots())),
+        @(
+            forall |i: Nat|
+                i < len(g2.slots()) ==> slot_same<T, U>(get(g.slots(), i), get(g2.slots(), i))
+        ),
+    )
+{
+    let q: Ptr<U> = p.cast();
+    let g2 = change_cells<T, U, a, n>(g);
+    (q, g2)
+}
+
+// Machine.Tagged.grants_aligned uses the first cell and the alignment
+// of its block. The borrow erases.
+#[attr(Erase)]
+#[attr(Lang { item: "mem.grants_aligned" })]
+fn grant_alignment<T: ?Discard, a: Loc, n: Nat, f: Frac>(g: &Grants<T, a, n, f>)
+    needs(@(0 < n))
+    gives(@(forall |p: Ptr<T>| p.loc() === a ==> p.addr() % layout_align<T>() === 0));
+
+// Machine.OwnedCast.coerce_full changes the exact type in each full
+// record while preserving its parts, including the erased holdings.
+#[attr(Erase)]
+#[attr(Lang { item: "mem.coerce_cells" })]
+fn change_cells<T: ?Discard, U: ?Discard, a: Loc, n: Nat>(g: Grants<T, a, n, FULL>) -> (
+    g2: Grants<U, a, n, FULL>,
+)
+    needs(
+        @(coerces<T, U>()),
+        @(forall |i: Nat| i < len(g.slots()) ==> slot_takes<T, U>(get(g.slots(), i))),
+    )
+    gives(
+        @(len(g2.slots()) === len(g.slots())),
+        @(
+            forall |i: Nat|
+                i < len(g2.slots()) ==> slot_same<T, U>(get(g.slots(), i), get(g2.slots(), i))
+        ),
+    );
+
+// Introduction and elimination for a full cell. A container can use
+// these without opening the definition of a slot conversion.
+logic fn slot_takes_init<T: ?Discard, U: ?Discard>(v: Snap<T>, h: @(takes_parts<T, U>(v))) -> @(
+    slot_takes<T, U>(Slot::Init(v))
+) {
+    let step: @(slot_takes<T, U>(Slot::Init(v)) === unfold!(slot_takes<T, U>(Slot::Init(v)))) = _;
+    let now: @(unfold!(slot_takes<T, U>(Slot::Init(v)))) = _;
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+logic fn slot_same_init<T: ?Discard, U: ?Discard>(
+    v: Snap<T>,
+    r: Snap<Slot<U>>,
+    same: @(slot_same<T, U>(Slot::Init(v), r)),
+) -> @(
+    matches!(r, Slot::Init(_))
+        && (forall |y: Snap<U>| r === Slot::Init(y) ==> same_parts<T, U>(v, y))
+) {
+    let known: @(unfold!(slot_same<T, U>(Slot::Init(v), r))) = same;
+    _
+}
+
+// The singleton case of coerce_cells, for owners of one full cell.
+logic fn singleton_slot<T: ?Discard>(
+    xs: List<Snap<Slot<T>>>,
+    s: Snap<Slot<T>>,
+    i: Nat,
+    one: @(xs === List::Cons(s, List::Nil)),
+    b: @(i < len(xs)),
+) -> @(get(xs, i) === s) {
+    let n = logical::len_one(s);
+    let z: @(i === 0) = _;
+    let start = logical::skip_start(xs);
+    logical::get_from_suffix(xs, i, s, List::Nil, b, _)
+}
+
+logic fn singleton_ready<T: ?Discard, U: ?Discard>(
+    xs: List<Snap<Slot<T>>>,
+    v: Snap<T>,
+    one: @(xs === List::Cons(Slot::Init(v), List::Nil)),
+    accepts: @(slot_takes<T, U>(Slot::Init(v))),
+) -> @(forall |i: Nat| i < len(xs) ==> slot_takes<T, U>(get(xs, i))) {
+    |i: Nat| |b: @(i < len(xs))| {
+        let found = singleton_slot<T>(xs, Slot::Init(v), i, one, b);
+        let ok = accepts;
+        logical::subst(logical::sym(found), |t: Snap<Slot<T>>| slot_takes<T, U>(t), ok)
+    }
+}
+
+logic fn single_after<T: ?Discard, U: ?Discard>(
+    xs: List<Snap<Slot<T>>>,
+    ys: List<Snap<Slot<U>>>,
+    v: Snap<T>,
+    r: Snap<Slot<U>>,
+    one: @(xs === List::Cons(Slot::Init(v), List::Nil)),
+    two: @(List::Cons(r, List::Nil) === ys),
+    size: @(len(ys) === len(xs)),
+    each: @(forall |i: Nat| i < len(ys) ==> slot_same<T, U>(get(xs, i), get(ys, i))),
+) -> @(slot_same<T, U>(Slot::Init(v), r)) {
+    let n = logical::len_one(r);
+    let b: @(0 < len(ys)) = _;
+    let known = each(0)(b);
+    let before = singleton_slot<T>(xs, Slot::Init(v), 0, one, _);
+    let after = singleton_slot<U>(ys, r, 0, logical::sym(two), b);
+    let middle = logical::subst(after, |y: Snap<Slot<U>>| slot_same<T, U>(get(xs, 0), y), known);
+    logical::subst(before, |x: Snap<Slot<T>>| slot_same<T, U>(x, r), middle)
+}
+
+fn coerce_cell<T: ?Discard, U: ?Discard, a: Loc>(p: Ptr<T>, c: Grant<T, a, FULL>, v: Snap<T>) -> (
+    q: Ptr<U>,
+    w: Snap<U>,
+    d: Grant<U, a, FULL>,
+)
+    needs(
+        @(p.loc() === a),
+        @(c.slot() === Slot::Init(v)),
+        ok: @(coerces<T, U>()),
+        accepts: @(takes_parts<T, U>(v)),
+    )
+    gives(@(q.loc() === a), @(d.slot() === Slot::Init(w)), @(same_parts<T, U>(v, w)))
+{
+    let old = Grant::slot(snap!(c));
+    let at: @(old === Slot::Init(v)) = _;
+    let xs = range(c);
+    let before = Grants::slots(snap!(xs));
+    let split: @(before === List::Cons(old, List::Nil)) = _;
+    let one: @(before === List::Cons(Slot::Init(v), List::Nil)) = prove!(_)
+        by |g: Goal| g.substitute().check();
+    let accepted = singleton_ready<T, U>(before, v, one, slot_takes_init<T, U>(v, accepts));
+    let (q, ys) = coerce_cells<T, U, a, 1>(p, xs) # (ok, _, accepted);
+    let after = Grants::slots(snap!(ys));
+    let d = single(ys);
+    let two: @(List::Cons(d.slot(), List::Nil) === after) = _;
+    let size: @(len(after) === len(before)) = _;
+    let eq: @(
+        forall |i: Nat| i < len(after) ==> slot_same<T, U>(get(before, i), get(after, i))
+    ) = _;
+    let same = single_after<T, U>(before, after, v, Grant::slot(snap!(d)), one, two, size, eq);
+    let r = Grant::slot(snap!(d));
+    let result = slot_same_init<T, U>(v, r, same);
+    let full: @(matches!(r, Slot::Init(_))) = _;
+    let match_value: @(forall |y: Snap<U>| r === Slot::Init(y) ==> same_parts<T, U>(v, y)) = _;
+    let w = contents<U>(r, full);
+    let wrote = init_contents<U>(r, full);
+    let related = match_value(w)(wrote);
+    (q, w, d)
+}
+
+logic fn slot_takes_empty<T: ?Discard, U: ?Discard>() -> @(slot_takes<T, U>(Slot::Uninit)) {
+    let step: @(slot_takes<T, U>(Slot::Uninit) === unfold!(slot_takes<T, U>(Slot::Uninit))) = _;
+    let now: @(unfold!(slot_takes<T, U>(Slot::Uninit))) = _;
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+logic fn slot_same_empty<T: ?Discard, U: ?Discard>(
+    r: Snap<Slot<U>>,
+    h: @(slot_same<T, U>(Slot::Uninit, r)),
+) -> @(r === Slot::Uninit) {
+    let known: @(unfold!(slot_same<T, U>(Slot::Uninit, r))) = h;
+    match r {
+        Slot::Init(_) => unreachable(_),
+        Slot::Uninit => _,
+    }
+}
+
+logic fn values_step<T: ?Discard>(
+    s: Snap<Slot<T>>,
+    rest: List<Snap<Slot<T>>>,
+    h: @(matches!(s, Slot::Init(_))),
+) -> @(len(live_values(List::Cons(s, rest))) === len(live_values(rest)) + 1) {
+    match s {
+        Slot::Uninit => unreachable(_),
+        Slot::Init(x) => {
+            let slot: Snap<Slot<T>> = Slot::Init(x);
+            let step: @(
+                live_values(List::Cons(slot, rest)) === List::Cons(x, live_values(rest))
+            ) = _;
+            let size = len_cons(x, live_values(rest));
+            _
+        },
+    }
+}
+
+// Filtering out empty slots cannot shorten an initialized prefix.
+logic fn values_len<T: ?Discard>(l: List<Snap<Slot<T>>>, h: @(all_init(l))) -> @(
+    len(live_values(l)) === len(l)
+) {
+    match l {
+        List::Nil => {
+            let a = len_nil<Snap<T>>();
+            let b = len_nil<Snap<Slot<T>>>();
+            _
+        }
+        List::Cons(s, rest) => {
+            let ok = init_cons(s, rest, h);
+            let ih = values_len(rest, _);
+            let size = len_cons(s, rest);
+            let step = values_step(s, rest, _);
+            _
+        },
+    }
+}
+
+// The complete run, including its unused suffix, is accounted for.
+logic fn filled_prefix<T: ?Discard>(xs: List<Snap<Slot<T>>>, k: Nat) -> Prop {
+    k <= len(xs) && k <= USIZE_MAX && all_init(logical::take(xs, k))
+        && every_is(skip(xs, k), snap!(Slot::Uninit))
+}
+
+logic fn prefix_facts<T: ?Discard>(
+    xs: List<Snap<Slot<T>>>,
+    k: Nat,
+    h: @(filled_prefix(xs, k)),
+) -> @(
+    k <= len(xs) && k <= USIZE_MAX && all_init(logical::take(xs, k))
+        && every_is(skip(xs, k), snap!(Slot::Uninit))
+) {
+    let facts: @(unfold!(filled_prefix(xs, k))) = h;
+    facts
+}
+
+logic fn prefix_filled<T: ?Discard>(
+    xs: List<Snap<Slot<T>>>,
+    k: Nat,
+    cap: @(k <= len(xs)),
+    bound: @(k <= USIZE_MAX),
+    live: @(all_init(logical::take(xs, k))),
+    spare: @(every_is(skip(xs, k), snap!(Slot::Uninit))),
+) -> @(filled_prefix(xs, k)) {
+    let e: @(filled_prefix(xs, k) === unfold!(filled_prefix(xs, k))) = _;
+    let h: @(unfold!(filled_prefix(xs, k))) = _;
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+logic fn prefix_bound<T: ?Discard>(
+    xs: List<Snap<Slot<T>>>,
+    k: Nat,
+    h: @(filled_prefix(xs, k)),
+) -> @(logical::length(live_values(logical::take(xs, k))) <= USIZE_MAX) {
+    let facts = prefix_facts(xs, k, h);
+    let a = len_take(xs, k, _);
+    let b = values_len(logical::take(xs, k), _);
+    let c = logical::length_is_len(live_values(logical::take(xs, k)));
+    _
+}
+
+logic fn values<T: ?Discard>(xs: List<Snap<Slot<T>>>, k: Nat, h: @(filled_prefix(xs, k))) -> Snap<
+    [T],
+> {
+    slice_of<T>(live_values(logical::take(xs, k)), prefix_bound(xs, k, h))
+}
+
+logic fn values_are<T: ?Discard>(xs: List<Snap<Slot<T>>>, k: Nat, h: @(filled_prefix(xs, k))) -> @(
+    snapshots<T>(values<T>(xs, k, h)) === live_values(logical::take(xs, k))
+) {
+    let eq = slice_of_list<T>(live_values(logical::take(xs, k)), prefix_bound(xs, k, h));
+    prove!(_) by |g: Goal| g.open(names!(values)).check()
+}
+
+fn recast<A: IntoBytes, B: TryFromBytes, a: Loc, z: Nat, n: Nat>(
+    p: Ptr<A>,
+    g: Grants<A, a, n, FULL>,
+    rest: Spent<a, z>,
+    k: Nat,
+    m: Nat,
+    j: Nat,
+) -> (q: Ptr<B>, h: Grants<B, a, m, FULL>, next: Spent<a, z>)
+    needs(
+        @(p.loc() === a),
+        @(rest.size() === layout_size<A>() && rest.count() === n),
+        @(0 < layout_size<A>() && 0 < layout_size<B>()),
+        @(n * layout_size<A>() === m * layout_size<B>()),
+        @(k * layout_size<A>() === j * layout_size<B>()),
+        @(layout_align<B>() <= rest.align()),
+        full: @(filled_prefix(g.slots(), k)),
+        @(<[B] as TryFromBytes>::valid(<[A] as IntoBytes>::bytes(values<A>(g.slots(), k, full)))),
+    )
+    gives(
+        @(q.loc() === a),
+        live: @(filled_prefix(h.slots(), j)),
+        @(
+            <[B] as TryFromBytes>::reads(
+                <[A] as IntoBytes>::bytes(values<A>(g.slots(), k, full)),
+                values<B>(h.slots(), j, live),
+            )
+        ),
+        @(next.size() === layout_size<B>() && next.count() === m),
+        @(next.align() === rest.align() && next.block_align() === rest.block_align()),
+    )
+{
+    let q: Ptr<B> = p.cast();
+    let (h, next) = change_carve<A, B, a, z, n>(g, rest, k, m, j);
+    (q, h, next)
+}
+
+// Machine.OwnedCast.recast_run accounts for the live prefix, spare
+// cells, and the storage that the unchanged receipt will release.
+#[attr(Erase)]
+#[attr(Lang { item: "mem.recast" })]
+fn change_carve<A: IntoBytes, B: TryFromBytes, a: Loc, z: Nat, n: Nat>(
+    g: Grants<A, a, n, FULL>,
+    rest: Spent<a, z>,
+    k: Nat,
+    m: Nat,
+    j: Nat,
+) -> (h: Grants<B, a, m, FULL>, next: Spent<a, z>)
+    needs(
+        @(rest.size() === layout_size<A>() && rest.count() === n),
+        @(0 < layout_size<A>() && 0 < layout_size<B>()),
+        @(n * layout_size<A>() === m * layout_size<B>()),
+        @(k * layout_size<A>() === j * layout_size<B>()),
+        @(layout_align<B>() <= rest.align()),
+        full: @(filled_prefix(g.slots(), k)),
+        @(<[B] as TryFromBytes>::valid(<[A] as IntoBytes>::bytes(values<A>(g.slots(), k, full)))),
+    )
+    gives(
+        live: @(filled_prefix(h.slots(), j)),
+        @(
+            <[B] as TryFromBytes>::reads(
+                <[A] as IntoBytes>::bytes(values<A>(g.slots(), k, full)),
+                values<B>(h.slots(), j, live),
+            )
+        ),
+        @(next.size() === layout_size<B>() && next.count() === m),
+        @(next.align() === rest.align() && next.block_align() === rest.block_align()),
+    );
+
+logic fn values_cons<T: ?Discard>(
+    s: Snap<Slot<T>>,
+    x: Snap<T>,
+    rest: List<Snap<Slot<T>>>,
+    e: @(s === Slot::Init(x)),
+) -> @(live_values<T>(List::Cons(s, rest)) === List::Cons(x, live_values(rest))) {
+    _
+}
+
+logic fn values_nil<T: ?Discard>() -> @(live_values<T>(List::Nil) === List::Nil) {
+    _
+}
+
+logic fn one_take<T: ?Discard>(
+    xs: List<Snap<Slot<T>>>,
+    s: Snap<Slot<T>>,
+    one: @(xs === List::Cons(s, List::Nil)),
+) -> @(logical::take(xs, 1) === xs) {
+    let n = len_one(s);
+    let total: @(len(xs) === 1) = _;
+    logical::subst(total, |k: Nat| logical::take(xs, k) === xs, logical::take_all(xs))
+}
+
+logic fn one_live<T: ?Discard>(
+    xs: List<Snap<Slot<T>>>,
+    s: Snap<Slot<T>>,
+    one: @(xs === List::Cons(s, List::Nil)),
+    h: @(filled_prefix(xs, 1)),
+) -> @(matches!(s, Slot::Init(_))) {
+    let facts = prefix_facts(xs, 1, h);
+    let whole = one_take(xs, s, one);
+    let known: @(all_init(logical::take(xs, 1))) = _;
+    let full =
+        logical::subst(logical::trans(whole, one), |l: List<Snap<Slot<T>>>| all_init(l), known);
+    let first = init_cons(s, List::Nil, full);
+    _
+}
+
+logic fn one_value<T: ?Discard>(
+    xs: List<Snap<Slot<T>>>,
+    s: Snap<Slot<T>>,
+    x: Snap<T>,
+    one: @(xs === List::Cons(s, List::Nil)),
+    init: @(s === Slot::Init(x)),
+    h: @(filled_prefix(xs, 1)),
+) -> @(snapshots<T>(values<T>(xs, 1, h)) === List::Cons(x, List::Nil)) {
+    let eq = values_are(xs, 1, h);
+    let whole = one_take(xs, s, one);
+    let lifted =
+        logical::congr(logical::trans(whole, one), |l: List<Snap<Slot<T>>>| live_values(l));
+    let step = values_cons<T>(s, x, List::Nil, init);
+    let end = logical::congr(values_nil<T>(), |l: List<Snap<T>>| List::Cons(x, l));
+    logical::trans(eq, logical::trans(lifted, logical::trans(step, end)))
+}
+
+logic fn one_full<T: ?Discard>(
+    xs: List<Snap<Slot<T>>>,
+    s: Snap<Slot<T>>,
+    x: Snap<T>,
+    one: @(xs === List::Cons(s, List::Nil)),
+    init: @(s === Slot::Init(x)),
+) -> @(filled_prefix(xs, 1)) {
+    let cap = len_one(s);
+    let whole = one_take(xs, s, one);
+    let nil: List<Snap<Slot<T>>> = List::Nil;
+    let free = logical::every_nil<Snap<Slot<T>>>(Slot::Uninit);
+    let empty = empty_prefix<T>(nil, free);
+    let none = logical::take_nil<Snap<Slot<T>>>(0);
+    let h: @(all_init<T>(nil)) = _;
+    let full = cons_init<T>(s, _, nil, h);
+    let first =
+        logical::subst(
+            logical::sym(logical::trans(whole, one)),
+            |l: List<Snap<Slot<T>>>| all_init(l),
+            full,
+        );
+    let skipped = logical::skip_cons_succ(s, nil, 0);
+    let end = logical::skip_nil<Snap<Slot<T>>>(0);
+    let after = logical::congr(one, |l: List<Snap<Slot<T>>>| skip(l, 1));
+    let rest = logical::trans(after, logical::trans(skipped, end));
+    let spare =
+        logical::subst(
+            logical::sym(rest),
+            |l: List<Snap<Slot<T>>>| every_is(l, snap!(Slot::Uninit)),
+            free,
+        );
+    prefix_filled(xs, 1, _, _, first, spare)
+}
+
+// A one-element prefix. Its slice and scalar have the same bytes.
+fn recast_cell<T: IntoBytes, U: TryFromBytes, a: Loc, z: Nat>(
+    p: Ptr<T>,
+    c: Grant<T, a, FULL>,
+    rest: Spent<a, z>,
+    x: Snap<T>,
+) -> (q: Ptr<U>, d: Grant<U, a, FULL>, next: Spent<a, z>, y: Snap<U>)
+    needs(
+        @(p.loc() === a),
+        @(c.slot() === Slot::Init(x)),
+        @(rest.size() === layout_size<T>() && rest.count() === 1),
+        pos: @(0 < layout_size<T>()),
+        size: @(layout_size<T>() === layout_size<U>()),
+        @(layout_align<U>() <= rest.align()),
+        ok: @(U::valid(T::bytes(x))),
+    )
+    gives(
+        @(q.loc() === a),
+        @(d.slot() === Slot::Init(y)),
+        @(next.size() === layout_size<U>() && next.count() === 1),
+        @(next.align() === rest.align() && next.block_align() === rest.block_align()),
+        @(U::reads(T::bytes(x), y)),
+    )
+{
+    let s = Grant::slot(snap!(c));
+    let init: @(s === Slot::Init(x)) = _;
+    let g = range(c);
+    let xs = Grants::slots(snap!(g));
+    let one: @(xs === List::Cons(s, List::Nil)) = _;
+    let full = one_full<T>(xs, s, x, one, init);
+    let before = values<T>(xs, 1, full);
+    let at = one_value<T>(xs, s, x, one, init, full);
+    let bytes = foundation::mem::singleton_bytes<T>(before, x, at);
+    let bs = T::bytes(x);
+    let written = T::bytes_count(x);
+    let width: @(len(bs) === layout_size<U>()) = _;
+    let valid = foundation::mem::singleton_valid<U>(bs, width, _, ok);
+    let good =
+        logical::subst(sym(bytes), |b: List<Snap<u8>>| <[U] as TryFromBytes>::valid(b), valid);
+    let (q, h, next) = recast<T, U, a, z, 1>(p, g, rest, 1, 1, 1) # (_, _, _, _, _, _, full, good);
+    let ys = Grants::slots(snap!(h));
+    let live: @(filled_prefix(ys, 1)) = _;
+    let after = values<U>(ys, 1, live);
+    let read: @(<[U] as TryFromBytes>::reads(<[T] as IntoBytes>::bytes(before), after)) = _;
+    let kept =
+        logical::subst(bytes, |b: List<Snap<u8>>| <[U] as TryFromBytes>::reads(b, after), read);
+    let d = single(h);
+    let t = Grant::slot(snap!(d));
+    let result: @(List::Cons(t, List::Nil) === ys) = _;
+    let head = one_live<U>(ys, t, sym(result), live);
+    let y = contents<U>(t, head);
+    let placed = init_contents<U>(t, head);
+    let cell = one_value<U>(ys, t, y, sym(result), placed, live);
+    let same = foundation::mem::singleton_reads<U>(bs, after, y, cell, width, kept);
+    (q, d, next, y)
 }

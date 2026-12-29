@@ -1,0 +1,6 @@
+{
+  "workload": "pack 64 entries, validate once and look up 256 borrowed payloads",
+  "input": 42,
+  "expected": [3092874282, 2637259305, 2263957544, 697900583],
+  "calls": 16384
+}

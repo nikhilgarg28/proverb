@@ -57,7 +57,11 @@ file        = shebang? frontmatter? item*
 item        = attr* vis? ( use | function | trait | impl | const | static | module
                          | `extern`? (struct | enum | type-item | prop) )
 attr        = `#` `[` `derive` `(` list(derive-entry) `)` `]`   -- at most one
+            | `#` `[` `repr` `(` layout `)` `]`
+            | `#` `[` `check` `(` expr `)` `]`   -- a proof field
             | `#` `[` tokens `]`
+layout      = `C` | `transparent` | (`C` `,`)? (`align` `(` expr `)` | tag-type)
+tag-type    = `i8` | `i16` | `i32` | `i64` | `isize` | `u8` | `u16` | `u32` | `u64` | `usize`
 derive-entry = `!`? type (`(` list(name (`(` list(derive-entry) `)`)? ) `)`)?
 
 -- Explicit modules. An impl mod has no visibility.
@@ -95,7 +99,7 @@ struct      = `struct` name generics? where?
             | `struct` name generics? `(` list(attr* vis? type) `)` where? `;`   -- a tuple struct
             -- `struct Name(index: T)`, an old permission record, is one error: indices are generic parameters
 enum        = (`enum` | `union`) name generics? where?
-              `{` list( attr* name (`(` list(type) `)`)? ) `}`
+              `{` list( attr* name (`(` list(type) `)`)? (`=` `-`? integer)? ) `}`
 trait       = `trait` name generics? (`:` bounds)? where? `{` (item | `..`)* `}`
 impl        = `derive`? `impl` generics? type (`for` type)? where? `{` (item | `..`)* `}`
 type-item   = `type` name generics? (`:` bounds)? (`=` type)? `;`
@@ -248,6 +252,7 @@ parentheses:
 | `matches!` | an expression, a pattern and an optional `if` guard |
 | `assume!` | one proposition, or `_` |
 | `cfg!` | one configuration predicate |
+| `offset_of!` | a type, a comma, and the name or number of a field |
 | `abort!` | none |
 | `debug!` | one formatting literal |
 | `assert!` | a condition, then optionally a message |
@@ -378,9 +383,35 @@ struct Buffer<T, const N: usize = 4> {
     ..,
 }
 
+#[repr(C)]
+#[derive(TryFromBytes)]
+struct Span {
+    lo: u32,
+    hi: u32,
+    #[check(lo <= hi)]
+    ordered: @(lo <= hi),
+}
+
+#[repr(transparent)]
+struct Meters<T> {
+    value: T,
+}
+
+#[repr(C, align(16))]
+struct Block {
+    data: [u8; 16],
+}
+
 #[repr(align(ALIGN))]
 struct Aligned<T, const ALIGN: usize> {
     value: T,
+}
+
+#[repr(C, i8)]
+enum Message<T> {
+    Empty = -1,
+    Data(T) = 4,
+    Done,
 }
 
 enum Maybe<T> {
@@ -388,6 +419,7 @@ enum Maybe<T> {
     Yes(T),
 }
 
+#[repr(C)]
 union Bits {
     Byte(u8),
     Word(u32),
@@ -552,6 +584,7 @@ fn reasoning() {
     classical!(false);
     assert!(a);
     assert_eq!(x, y);
+    let offset = offset_of!(Packet, values);
     let state = (snap!(x), model!(x), final!(x), held!(x), cfg!(test));
 }
 ```

@@ -1,0 +1,14 @@
+//~ question: May a struct with padding have `IntoBytes`?
+//~ spec: bytes.class.derive, types.class.derive.compiler
+//~ rfc: 0111
+
+use foundation::mem::IntoBytes;
+
+#[repr(C)]
+#[derive(IntoBytes)] //~ error[P0297]: 3 bytes after `a` belong to no field
+struct Gap {
+    a: u8,
+    b: u32,
+}
+
+fn main() {}

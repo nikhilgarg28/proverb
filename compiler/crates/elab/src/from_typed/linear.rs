@@ -884,9 +884,19 @@ impl<'a, 'k> Scope<'a, 'k> {
         }
     }
 
-    /// The application `t` of normal parts, its own projection or public
-    /// power of two computed.
+    /// The application `t` of normal parts, with projections, powers of
+    /// two and known layout measurements computed.
     fn computed(&mut self, st: &mut Store, t: Tm) -> Tm {
+        // A known size or alignment can be a coefficient (mach.value.size).
+        // Ask the kernel for its number, including the oversized case.
+        // Leave an open layout intact so it can still be a shared atom.
+        if let Some(("Layout.size" | "Layout.align", args)) = spine(st, t)
+            && args.len() == 2
+            && let Some(value) = self.k.whnf(st, self.l, &t)
+            && matches!(st.tm_view(value), View::Nat { .. })
+        {
+            return value;
+        }
         // ops.by.prop allows pow2 at a numeral, including the public std
         // wrapper. Its name only selects a candidate. Require conversion in
         // this context, without opening arbitrary client definitions.
@@ -984,6 +994,29 @@ impl<'a, 'k> Scope<'a, 'k> {
         let Some((head, args)) = spine(st, a) else {
             return;
         };
+        // A generic layout need not reduce to a numeral. Its stored bound
+        // and power-of-two alignment still apply, including at stride zero.
+        if matches!(head, "Layout.size" | "Layout.align")
+            && let [max, layout] = args[..]
+        {
+            let size_query = head == "Layout.size";
+            let size = tm!(st, ["Layout.size" max layout]);
+            let align = tm!(st, ["Layout.align" max layout]);
+            let size_bound = tm!(st, ["Nat.le" size max]);
+            let end = tm!(st, ["Nat.succ" max]);
+            let align_bound = tm!(st, ["Nat.le" align end]);
+            let facts = tm!(st, ["Layout.fits" max layout]);
+            if size_query {
+                let proof = tm!(st, ["And.left" size_bound align_bound facts]);
+                taken.push(Fact::Le(a, max, proof));
+            } else {
+                let proof = tm!(st, ["And.right" size_bound align_bound facts]);
+                taken.push(Fact::Le(a, end, proof));
+                let positive = tm!(st, ["Nat.pow2_pos" ["Layout.log" max layout]]);
+                taken.push(Fact::Le(num(st, 1), a, positive));
+            }
+            return;
+        }
         let fst = head == "PSigma.fst";
         let to_nat = head == "Int.toNat";
         if fst && let [ty, fam, r] = args[..] {
@@ -1224,13 +1257,25 @@ fn sequence_length_facts(st: &mut Store, a: Tm, out: &mut Vec<Fact>) {
         matches!(spine(st, t), Some(("List.length", xs))
             if matches!(xs[..], [_, l] if is_bound_0(st, l)))
     };
-    match st.tm_view(body) {
+    // In a text snapshot the bound is paired with a UTF-8 proof.
+    let (length_fact, paired) = match spine(st, body) {
+        Some(("And", args)) if let [fits, valid] = args[..] => (fits, Some(valid)),
+        _ => (body, None),
+    };
+    match st.tm_view(length_fact) {
         View::App { f: fits, args }
             if let [len] = st.args_items(args)[..]
                 && of_bound(st, len) =>
         {
             if let Some(bound) = unsigned_range_bound(st, fits) {
                 let snd = second(st, s, [ty, fam, r]);
+                let snd = if let Some(valid) = paired {
+                    let p = c::terms::instantiate(st, length_fact, s);
+                    let q = c::terms::instantiate(st, valid, s);
+                    tm!(st, ["And.left" p q snd])
+                } else {
+                    snd
+                };
                 out.push(Fact::Le(a, bound, snd));
             }
         }

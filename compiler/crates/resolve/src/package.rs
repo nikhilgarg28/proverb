@@ -234,6 +234,47 @@ impl File {
         }
     }
 
+    /// The derive itself, excluding code copied from a user's field test.
+    /// Distinguish them by the origin of the generated item.
+    pub fn in_derive(&self, pos: u32) -> bool {
+        let Some(origin) = self.expansion.as_ref().and_then(|x| x.origin(pos)) else {
+            return false;
+        };
+        self.expanded_derives
+            .iter()
+            .any(|&n| self.parsed.tree.node(n).span() == origin.at)
+    }
+
+    /// A generated zero proof points to the proof annotation it must
+    /// establish. Only the generated item has this expansion origin.
+    pub fn zero_proof(&self, pos: u32, is_zero: impl Fn(u32) -> bool) -> Option<(Span, &str)> {
+        let at = self.expansion.as_ref()?.origin(pos)?.at;
+        let field = self.parsed.tree.root().subtree().find(|n| {
+            n.kind() == Kind::Field && n.proof_annotation().is_some_and(|p| p.span() == at)
+        })?;
+        let decl = field.parent()?.parent()?;
+        let bound = decl.child(Kind::Bounds)?.children().find(|b| {
+            b.kind() == Kind::Bound
+                && b.subtree()
+                    .any(|tok| tok.kind() == Kind::Ident && is_zero(tok.index()))
+        })?;
+        Some((bound.span(), field.child(Kind::Ident)?.text(&self.text)))
+    }
+
+    /// A generated test belongs to a particular proof field. Match the
+    /// expansion's source span, never a generated name or diagnostic text.
+    pub fn field_test(&self, pos: u32) -> Option<(Span, &str)> {
+        let at = self.expansion.as_ref()?.origin(pos)?.at;
+        let test = self
+            .parsed
+            .tree
+            .root()
+            .subtree()
+            .find(|n| n.kind() == Kind::FieldCheck && n.span() == at)?;
+        let field = test.parent()?.parent()?;
+        Some((at, field.child(Kind::Ident)?.text(&self.text)))
+    }
+
     /// The file as diagnostics show it: the written text only, with
     /// generated places shown where they come from.
     pub fn source(&self) -> proverb_syntax::Source<'_> {
@@ -675,7 +716,7 @@ impl World {
             .iter()
             .flat_map(|source| {
                 let mut inputs = vec![None; source.files.len()];
-                if let Layout::Embedded(input) = &source.layout {
+                if let Layout::Embedded(input, _) = &source.layout {
                     for (slot, module) in inputs.iter_mut().zip(&input.modules) {
                         *slot = Some(module.clone());
                     }

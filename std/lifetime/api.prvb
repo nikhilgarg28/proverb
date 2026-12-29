@@ -573,8 +573,8 @@ impl<T: ?Discard> Split<[T]> for Cut {
 // like any other, and the core checks that what the selector returns
 // outlives the call. What is trusted is the last step, building the
 // reference: that the part is valid for as long as the whole is, `k`,
-// though the body saw it only within a shorter loan. These three are the
-// only functions the compiler lets build a `Ref` or a `RefMut`.
+// though the body saw it only within a shorter loan. The checked views
+// below carry the same obligation.
 
 #[attr(Lang { item: "lifetime.project_ref" })]
 pub trusted "Project: a part of a shared place is valid while the whole is"
@@ -700,3 +700,317 @@ pub fn split_at_ref_mut<k: Lifetime, T: ?Discard>(mut parent: RefMut<k, [T]>, mi
     (RefMut<k, [T]>, RefMut<k, [T]>),
 >
     needs(&Alive<k>);
+
+use foundation::mem::{IntoBytes, TryFromBytes, FromBytes, align_of};
+
+// The models needn't determine the snapshots, for instance for a NaN.
+#[attr(Lang { item: "lifetime.reads_model" })]
+pub logic fn reads_model<A: ?Discard + IntoBytes, B: ?Discard + TryFromBytes>(
+    a: ModelOf<A>,
+    b: ModelOf<B>,
+) -> Prop {
+    exists |x: Snap<A>|
+        exists |y: Snap<B>|
+            <A as Model>::model(x) === a && <B as Model>::model(y) === b && B::reads(A::bytes(x), y)
+}
+
+// An empty slice of nonempty elements has an address and a length.
+// A slice of empty elements has no length determined by its bytes.
+#[attr(Lang { item: "mem.view_stride" })]
+trusted "View rejects a source slice with zero stride before examining its bytes"
+fn view_stride<A: ?Discard>() -> usize;
+
+#[attr(Lang { item: "mem.slice_address" })]
+trusted "View tests the address of the first byte, including at the end of a range"
+fn slice_address(b: &[u8]) -> usize;
+
+// Private to the View rule. Call only after testing the same bytes
+// at the same address, with the loan still held.
+#[attr(Lang { item: "mem.checked_view" })]
+trusted "View reborrows the shared bytes whose alignment and validity were tested"
+fn accepted<A: ?Discard + IntoBytes, B: ?Discard + TryFromBytes>(a: &A) -> (b: &B)
+    gives(@(B::reads(A::bytes(snap!(a)), snap!(b))));
+
+#[attr(Lang { item: "mem.checked_view_mut" })]
+trusted "View reborrows the exclusive bytes whose alignment and validity were tested"
+fn accepted_mut<A: ?Discard + IntoBytes + FromBytes, B: ?Discard + IntoBytes + TryFromBytes>(
+    a: &mut A,
+) -> (b: &mut B);
+
+#[attr(Lang { item: "lifetime.accepts" })]
+fn accepts<B: ?Discard + TryFromBytes>(b: &[u8]) -> bool {
+    let align = align_of<B>();
+    if align == 0 {
+        false
+    } else {
+        slice_address(&b) % align == 0 && B::check(&b)
+    }
+}
+
+impl<k: Lifetime, A: ?Discard + IntoBytes> Ref<k, A> {
+    #[attr(Lang { item: "lifetime.view_shared" })]
+    pub trusted "View: the shared reference keeps the lifetime of the place whose bytes were tested"
+    fn try_view<B: ?Discard + TryFromBytes>(self) -> (r: Option<Ref<k, B>>)
+        needs(&Alive<k>)
+        gives(
+            @(
+                match r {
+                    Some(b) => reads_model<A, B>(self, b),
+                    None => 0 === 0,
+                }
+            ),
+        )
+    {
+        if view_stride<A>() == 0 {
+            return None;
+        }
+        let s = &self.deref();
+        if accepts<B>(&s.view<[u8]>()) {
+            let x = &accepted<A, B>(&s);
+            let view = &x.lend();
+            using view as r {
+                let a = snap!(s);
+                let b = snap!(x);
+                let lent: @(view.value === x) = _;
+                let entered: @(r === view.value) = _;
+                let same: @(x === r) = sym(trans(entered, lent));
+                let link: @(s === self) = _;
+                let accepted: @(B::reads(A::bytes(a), b)) = _;
+                let witnesses: @(
+                    exists |u: Snap<A>|
+                        exists |v: Snap<B>|
+                            <A as Model>::model(u) === self && <B as Model>::model(v) === r
+                                && B::reads(A::bytes(u), v)
+                ) = Exists::Witness(a) @ (Exists::Witness(b) @ _);
+                let valid: @(reads_model<A, B>(self, r)) = prove!(_)
+                    by |g: Goal| g.open(names!(reads_model)).check();
+                return Some(Ref { pointer: r.pointer, captured: r.captured })
+            }
+        }
+        None
+    }
+}
+
+impl<k: Lifetime, A: ?Discard + IntoBytes + FromBytes> RefMut<k, A> {
+    #[attr(Lang { item: "lifetime.view_exclusive" })]
+    pub trusted "View: transfer the exclusive reference on success and return it intact on failure"
+    fn try_view<B: ?Discard + IntoBytes + TryFromBytes>(self) -> Result<RefMut<k, B>, Self>
+        needs(&Alive<k>)
+    {
+        if view_stride<A>() == 0 {
+            return Err(self);
+        }
+        let mut whole = self;
+        {
+            let s = &mut whole.deref_mut();
+            if accepts<B>(&s.view<[u8]>()) {
+                let x = &mut accepted_mut<A, B>(&mut s);
+                using x.lend_mut() as r {
+                    return Ok(RefMut { pointer: r.pointer, captured: r.captured })
+                }
+            }
+        }
+        Err(whole)
+    }
+}
+
+use foundation::mem::{layout_size, size_of};
+use foundation::logical::{Nat, congr, drop_zero, take_whole};
+
+// Witness the two cuts in source elements. The middle of the
+// original model need not be reconstructible from its bytes alone.
+pub logic fn cut_model<A: IntoBytes, B: FromBytes>(
+    all: ModelOf<[A]>,
+    front: ModelOf<[A]>,
+    mid: ModelOf<[B]>,
+    back: ModelOf<[A]>,
+) -> Prop {
+    exists |i: Nat|
+        exists |j: Nat|
+            i <= j && j <= length(all) && take_list<ModelOf<A>>(i, all) === front
+                && reads_model<[A], [B]>(
+                    drop_list<ModelOf<A>>(i, take_list<ModelOf<A>>(j, all)),
+                    mid,
+                )
+                && drop_list<ModelOf<A>>(j, all) === back
+}
+
+impl<k: Lifetime, A: IntoBytes> Ref<k, [A]> {
+    #[attr(Lang { item: "lifetime.cut_shared" })]
+    pub trusted "View: two splits and a whole aligned run keep the original lifetime"
+    fn align_to<B: FromBytes>(self) -> (front: Ref<k, [A]>, mid: Ref<k, [B]>, back: Ref<k, [A]>)
+        needs(&Alive<k>, @(0 < layout_size<B>()))
+        gives(@(cut_model<A, B>(self, front, mid, back)))
+    {
+        let s = &self.deref();
+        let addr = slice_address(&s.view<[u8]>());
+        let i = aligned_front(addr, size_of<A>(), align_of<B>(), s.len());
+        let n = whole_groups(size_of<A>(), size_of<B>(), s.len() - i);
+        let j = i + n;
+        let left = &s[..i];
+        let source = &s[i..j];
+        let right = &s[j..];
+        let dest = &accepted<[A], [B]>(&source);
+        let a = snap!(source);
+        let b = snap!(dest);
+        let l = &left.lend();
+        let m = &dest.lend();
+        let r = &right.lend();
+        using l as x {
+            using m as y {
+                using r as z {
+                    let link: @(s === self) = _;
+                    let before: @(left === x) =
+                        sym(trans(prove!(x === l.value), prove!(l.value === left)));
+                    let same: @(dest === y) =
+                        sym(trans(prove!(y === m.value), prove!(m.value === dest)));
+                    let after: @(right === z) =
+                        sym(trans(prove!(z === r.value), prove!(r.value === right)));
+                    let accepted: @(
+                        <[B] as TryFromBytes>::reads(<[A] as IntoBytes>::bytes(a), b)
+                    ) = _;
+                    let witnesses: @(unfold!(reads_model<[A], [B]>(source, y))) = Exists::Witness(
+                        a,
+                    ) @ (Exists::Witness(b) @ _);
+                    let valid: @(reads_model<[A], [B]>(source, y)) = prove!(_)
+                        by |g: Goal| g.open(names!(reads_model)).check();
+                    let xs = snapshots<A>(snap!(s));
+                    let ls = snapshots<A>(snap!(left));
+                    let ms = snapshots<A>(snap!(source));
+                    let rs = snapshots<A>(snap!(right));
+                    let p = model!(i);
+                    let q = model!(j);
+                    let first = cut_range<A>(xs, 0, p, ls, _, _, _);
+                    let run = cut_range<A>(xs, p, q, ms, _, _, _);
+                    let last = cut_range<A>(xs, q, length(xs), rs, _, _, _);
+                    let w: List<ModelOf<A>> = <Ref<k, [A]> as Model>::model(snap!(self));
+                    let u: List<ModelOf<A>> = project(xs, |v: Snap<A>| <A as Model>::model(v));
+
+                    let to_model: @(u === w) = _;
+                    let len_eq: @(length(u) === length(xs)) =
+                        project_length(xs, |v: Snap<A>| <A as Model>::model(v));
+                    let bound: @(j <= s.len()) = _;
+                    let b: @(q <= length(u)) = subst(sym(len_eq), |m: Nat| q <= m, bound);
+                    let extent: @(q <= length(w)) =
+                        subst(to_model, |t: List<ModelOf<A>>| q <= length(t), b);
+                    let prefix: @(
+                        take_list(p, u) === project(ls, |v: Snap<A>| <A as Model>::model(v))
+                    ) =
+                        trans(sym(drop_zero(take_list(p, u))), first);
+                    let last_all: @(take_list(length(xs), u) === u) =
+                        subst(len_eq, |n: Nat| take_list(n, u) === u, take_whole(u));
+                    let suffix: @(
+                        drop_list(q, u) === project(rs, |v: Snap<A>| <A as Model>::model(v))
+                    ) =
+                        trans(sym(congr(last_all, |t: List<ModelOf<A>>| drop_list(q, t))), last);
+                    let first_range: @(take_list(p, w) === left) =
+                        subst(to_model, |t: List<ModelOf<A>>| take_list(p, t) === left, prefix);
+                    let middle: @(
+                        drop_list(p, take_list(q, w))
+                            === project(ms, |v: Snap<A>| <A as Model>::model(v))
+                    ) =
+                        subst(
+                            to_model,
+                            |t: List<ModelOf<A>>| drop_list(p, take_list(q, t)) === source,
+                            run,
+                        );
+                    let last_range: @(drop_list(q, w) === right) =
+                        subst(to_model, |t: List<ModelOf<A>>| drop_list(q, t) === right, suffix);
+
+                    let read =
+                        subst(
+                            sym(middle),
+                            |t: List<ModelOf<A>>| reads_model<[A], [B]>(t, y),
+                            valid,
+                        );
+                    let first_ref: @(take_list(p, w) === x) = trans(first_range, before);
+                    let last_ref: @(drop_list(q, w) === z) = trans(last_range, after);
+                    let ordered: @(p <= q) = prove!(i <= j);
+                    let pieces: @(
+                        exists |lo: Nat|
+                            exists |hi: Nat|
+                                lo <= hi && hi <= length(w) && take_list<ModelOf<A>>(lo, w) === x
+                                    && reads_model<[A], [B]>(
+                                        drop_list<ModelOf<A>>(lo, take_list<ModelOf<A>>(hi, w)),
+                                        y,
+                                    )
+                                    && drop_list<ModelOf<A>>(hi, w) === z
+                    ) = Exists::Witness(p) @ (Exists::Witness(q) @ _);
+                    let cut: @(cut_model<A, B>(self, x, y, z)) = prove!(_)
+                        by |g: Goal| g.open(names!(cut_model)).check();
+                    return (
+                        Ref { pointer: x.pointer, captured: x.captured },
+                        Ref { pointer: y.pointer, captured: y.captured },
+                        Ref { pointer: z.pointer, captured: z.captured },
+                    )
+                }
+            }
+        }
+    }
+}
+
+impl<k: Lifetime, A: IntoBytes + FromBytes> RefMut<k, [A]> {
+    #[attr(Lang { item: "lifetime.cut_exclusive" })]
+    pub trusted "View: split an exclusive run into disjoint references of its lifetime"
+    fn align_to<B: IntoBytes + FromBytes>(self) -> (RefMut<k, [A]>, RefMut<k, [B]>, RefMut<k, [A]>)
+        needs(&Alive<k>, @(0 < layout_size<B>()))
+    {
+        let mut whole = self;
+        let s = &mut whole.deref_mut();
+        let addr = slice_address(&s.view<[u8]>());
+        let i = aligned_front(addr, size_of<A>(), align_of<B>(), s.len());
+        let (left, rest) = &mut s.split_at_mut(i);
+        let n = whole_groups(size_of<A>(), size_of<B>(), rest.len());
+        let (source, right) = &mut rest.split_at_mut(n);
+        let dest = &mut accepted_mut<[A], [B]>(&mut source);
+        using left.lend_mut() as x {
+            using dest.lend_mut() as y {
+                using right.lend_mut() as z {
+                    return (
+                        RefMut { pointer: x.pointer, captured: x.captured },
+                        RefMut { pointer: y.pointer, captured: y.captured },
+                        RefMut { pointer: z.pointer, captured: z.captured },
+                    )
+                }
+            }
+        }
+    }
+}
+
+use foundation::mem::{layout_fits, fits, value_size};
+
+// A typed view of bytes copied from a value has the same model.
+// The byte slice model determines its bytes, even if T's model loses information.
+pub logic fn read_back<T: ?Discard + IntoBytes + TryFromBytes>(
+    input: Snap<T>,
+    dest: Snap<[u8]>,
+    out: ModelOf<T>,
+    f: @(layout_fits<T>()),
+    valid: @(fits<T>(value_size<T>(input))),
+    copied: @(<[u8] as IntoBytes>::bytes(dest) === T::bytes(input)),
+    read: @(
+        reads_model<[u8], T>(
+            std::logical::project(std::logical::snapshots(dest), |v: Snap<u8>| v.as_nat()),
+            out,
+        )
+    ),
+) -> @(<T as Model>::model(input) === out);
+
+// Keep the slice model explicit. Its elements have independent projections.
+pub logic fn read_back_slice<T: IntoBytes + TryFromBytes>(
+    input: Snap<[T]>,
+    dest: Snap<[u8]>,
+    out: std::logical::List<ModelOf<T>>,
+    f: @(layout_fits<[T]>()),
+    valid: @(fits<[T]>(value_size<[T]>(input))),
+    copied: @(<[u8] as IntoBytes>::bytes(dest) === <[T] as IntoBytes>::bytes(input)),
+    read: @(
+        reads_model<[u8], [T]>(
+            std::logical::project(std::logical::snapshots(dest), |v: Snap<u8>| v.as_nat()),
+            out,
+        )
+    ),
+) -> @(
+    std::logical::project(std::logical::snapshots(input), |item: Snap<T>| <T as Model>::model(item))
+        === out
+);

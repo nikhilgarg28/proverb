@@ -1,0 +1,10 @@
+//~ question: Can a program compare a pointer's numeric address with its logical address?
+//~ spec: ptr.tag
+
+fn address<T: ?Discard>(p: Ptr<T>) -> (n: usize)
+    gives(@(n === p.addr()))
+{
+    p.address()
+}
+
+fn main() {}

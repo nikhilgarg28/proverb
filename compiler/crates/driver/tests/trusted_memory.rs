@@ -271,3 +271,189 @@ fn a_prototype_is_compared_by_its_run_time_parts() {
         }
     }
 }
+
+#[test]
+fn observing_an_address_keeps_the_original_pointer() {
+    runs(&format!(
+        "{LIBC}
+fn main() -> u32 {{
+    match aligned_alloc(16, 64) {{
+        Some((_a, _n, p, f, at)) => {{
+            let a = p.address();
+            let b = p.cast<u8>().address();
+            free(p, f);
+            if a == b && a != 0 && a % 16 == 0 {{ 42 }} else {{ 1 }}
+        }}
+        None => 2,
+    }}
+}}"
+    ));
+}
+
+const LIVE_TAG: &str = include_str!("../../../../litmus/transmute/tagged-live.accept.prvb");
+
+#[test]
+fn a_tagged_pointer_retains_access_to_the_allocation() {
+    runs(LIVE_TAG);
+}
+
+#[test]
+fn a_nonempty_grant_proves_the_low_bits_are_clear() {
+    runs(include_str!(
+        "../../../../litmus/transmute/tagged-grants.accept.prvb"
+    ));
+}
+
+#[test]
+fn a_tagged_null_pointer_is_one_word() {
+    runs(include_str!(
+        "../../../../litmus/transmute/tagged-null.accept.prvb"
+    ));
+}
+
+// Exercise other masks with the same allocation, read, write and free.
+fn with_mask(mask: &str, digit: &str, clear: &str) -> String {
+    let (start, rest) = LIVE_TAG.split_once("    if p.address()").unwrap();
+    let (_, end) = rest.split_once("    let (stored, n)").unwrap();
+    let end = end.replace("digit == 5", &format!("digit == {digit}"));
+    format!(
+        "{start}{clear}\n    let t: Tagged<u32, {mask}> = Tagged::new(Some(p), {digit});\n    let (stored, n){end}"
+    )
+}
+
+#[test]
+fn noncontiguous_pointer_tags_use_only_the_selected_bits() {
+    runs(&with_mask(
+        "5",
+        "5",
+        r#"
+    let addr = p.address();
+    if (addr & 5) != 0 { return (p, 0); }
+    let eq: @(addr === p.addr()) = _;
+    let zero: @((addr & 5) === 0) = _;
+    let clear = logical::subst(eq, |a: Nat| (a & 5) === 0, zero);"#,
+    ));
+}
+
+#[cfg(target_pointer_width = "64")]
+#[test]
+fn a_high_bit_tag_survives_a_read_and_write_through_the_recovered_pointer() {
+    let bit = "9223372036854775808";
+    runs(&with_mask(
+        bit,
+        bit,
+        r#"
+    if p.address() >= 9223372036854775808 { return (p, 0); }
+    let clear: @(p.addr() % 18446744073709551616 < 9223372036854775808) = _;"#,
+    ));
+}
+
+#[test]
+fn a_union_word_exposes_a_number_or_the_address_of_a_pointer() {
+    runs(include_str!(
+        "../../../../litmus/layout-repr/union-pointer-bits.accept.prvb"
+    ));
+}
+
+#[test]
+fn a_union_reads_the_active_variant_at_a_nonzero_offset() {
+    runs(include_str!(
+        "../../../../litmus/layout-repr/union-array-offset.accept.prvb"
+    ));
+}
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[test]
+fn views_and_conversions_keep_the_vectorized_word_loop() {
+    // Only the view needs a word-aligned source. A conversion of a
+    // four-byte array must also vectorize with byte alignment.
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        r#"use foundation::mem::IntoBytes;
+
+#[repr(C, align(4))]
+#[derive(Copy, IntoBytes)]
+struct Bytes { data: [u8; 4] }
+
+fn direct(xs: &[u32]) -> u32 {
+    let mut s = 0u32;
+    for i in 0..xs.len() {
+        s = s.wrapping_add(xs[i]);
+    }
+    s
+}
+
+fn via_view(bytes: &[Bytes]) -> u32 {
+    let xs = &bytes.view<[u32]>();
+    let mut s = 0u32;
+    for i in 0..xs.len() {
+        s = s.wrapping_add(xs[i]);
+    }
+    s
+}
+
+pub extern fn ordinary(seed: u32, count: u32) -> u32 {
+    let n = count as usize;
+    if n > 4096 { return 0; }
+    let data = [seed; 4096];
+    direct(&data[..n])
+}
+
+pub extern fn viewed(seed: u32, count: u32) -> u32 {
+    let n = count as usize;
+    if n > 4096 { return 0; }
+    let data = [Bytes { data: seed.transmute<[u8; 4]>() }; 4096];
+    via_view(&data[..n])
+}
+
+fn by_value(xs: &[[u8; 4]]) -> u32 {
+    let mut s = 0u32;
+    for i in 0..xs.len() {
+        s = s.wrapping_add(xs[i].transmute<u32>());
+    }
+    s
+}
+
+pub extern fn converted(seed: u32, count: u32) -> u32 {
+    let n = count as usize;
+    if n > 4096 { return 0; }
+    let data = [seed.transmute<[u8; 4]>(); 4096];
+    by_value(&data[..n])
+}
+"#,
+    );
+    let out = w.run(&[
+        "build",
+        "main.prvb",
+        "--backend=llvm",
+        "--emit=llvm-ir",
+        "--profile=release",
+        "-o",
+        "loops.ll",
+    ]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let ir = std::fs::read_to_string(w.0.join("loops.ll")).unwrap();
+    // Compare the instructions, ignoring temporary names and labels.
+    // Initialization also vectorizes, so require a vector sum specifically.
+    let instructions = |name: &str| {
+        let (_, rest) = ir.split_once(&format!("@{name}(")).unwrap();
+        let (body, _) = rest.split_once("\n}").unwrap();
+        assert!(body.contains("@llvm.vector.reduce.add."), "{body}");
+        body.lines()
+            .filter(|line| line.starts_with("  "))
+            .filter_map(|line| {
+                line.split_once(" = ")
+                    .map_or(line, |(_, op)| op)
+                    .split_whitespace()
+                    .next()
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(instructions("ordinary"), instructions("viewed"));
+    assert_eq!(instructions("ordinary"), instructions("converted"));
+}

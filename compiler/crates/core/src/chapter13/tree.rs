@@ -200,6 +200,28 @@ pub fn usize_snap(width: u32, n: Tm, fits: Tm) -> Tm {
     }
 }
 
+/// The logical code of a float. All NaNs have one model, and all
+/// other values retain their own bits (Kernel.floatModel).
+pub fn float_model(width: u32, x: Tm) -> Tm {
+    let inf = match width {
+        32 => 0x7f80_0000_u128,
+        64 => 0x7ff0_0000_0000_0000_u128,
+        _ => {
+            return Tm::Unrepresented {
+                what: "the model of a float of this width".into(),
+            };
+        }
+    };
+    let bits = int_model_of(width, false, x.clone());
+    let magnitude = apps(c("Nat.mod", &[]), [bits, nat(1 << (width - 1))]);
+    let nan = apps(c("Nat.ble", &[]), [nat(inf + 1), magnitude]);
+    let code = int_const(((1_u128 << width) - 1).into(), width, false);
+    apps(
+        c("Bool.rec", &[1]),
+        [lam(c("Bool", &[]), int_ty(width, false)), x, code, nan],
+    )
+}
+
 /// The model of an integer operand `x` (`ops.by.prop`): the value of its
 /// snapshot, a `Nat` when unsigned and an `Int` when signed.
 pub fn int_model(width: u32, signed: bool, x: &str) -> Tm {
@@ -423,6 +445,38 @@ pub fn array_length(e: Tm, n: Tm, x: Tm) -> Tm {
 pub fn slice_range(width: u32, e: Tm) -> Tm {
     let fits = c(&super::kernel::fits_name(width, false), &[]);
     lam(list_ty(e.clone()), app(fits, list_len(e, bound(0))))
+}
+
+/// Text retains the validator's result in addition to the bound on
+/// its length. A plain byte slice does not owe this second proof.
+pub fn text_valid(xs: Tm) -> Tm {
+    apps(c("Bytes.remaining", &[]), [xs, nat(0)])
+}
+
+pub fn text_fits(width: u32, xs: Tm) -> Tm {
+    let fits = c(&super::kernel::fits_name(width, false), &[]);
+    app(fits, list_len(int_ty(8, false), xs))
+}
+
+pub fn text_range(width: u32) -> Tm {
+    lam(
+        list_ty(int_ty(8, false)),
+        and_prop(text_fits(width, bound(0)), text_valid(bound(0))),
+    )
+}
+
+pub fn text_ty(width: u32) -> Tm {
+    apps(
+        c("PSigma", &[1, 0]),
+        [list_ty(int_ty(8, false)), text_range(width)],
+    )
+}
+
+pub fn text_list(width: u32, x: Tm) -> Tm {
+    apps(
+        c("PSigma.fst", &[1, 0]),
+        [list_ty(int_ty(8, false)), text_range(width), x],
+    )
 }
 
 /// The snapshot type of a slice of elements of snapshot type `E`.

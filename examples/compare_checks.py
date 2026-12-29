@@ -1,0 +1,87 @@
+"""Compare two Proverb drivers on fresh and unchanged example checks."""
+
+import argparse
+import hashlib
+import json
+import shutil
+import tempfile
+from pathlib import Path
+from statistics import median
+
+from bench import HERE, compile_sample
+
+
+def check_pair(driver, package):
+    # A fresh process can still have a warm package cache. Verify the work
+    # rather than inferring it from wall time or the process boundary.
+    with tempfile.TemporaryDirectory() as tmp:
+        work = Path(tmp)
+        shutil.copytree(
+            HERE, work, dirs_exist_ok=True, ignore=shutil.ignore_patterns("target", "__pycache__")
+        )
+        pair = {}
+        for mode in ("fresh", "unchanged"):
+            report = compile_sample(driver, work / package, "check", work)
+            work_counts = next(row for row in report["stages"] if row["stage"] == "typed-body")
+            counts = (work_counts["recomputed"], work_counts["reused"])
+            if mode == "fresh":
+                if not counts[0] or counts[1]:
+                    raise ValueError(f"unexpected fresh work for {package} from {driver}: {counts}")
+                bodies = counts[0]
+            elif counts != (0, bodies):
+                raise ValueError(f"unexpected unchanged work for {package} from {driver}: {counts}")
+            pair[mode] = report
+        return pair
+
+
+def summarize(pairs, mode):
+    base = [p["base"][mode]["total_ms"] for p in pairs]
+    head = [p["head"][mode]["total_ms"] for p in pairs]
+    differences = [h - b for b, h in zip(base, head)]
+    return {
+        "base_ms": median(base),
+        "head_ms": median(head),
+        "paired_delta_ms": median(differences),
+        "min_delta_ms": min(differences),
+        "max_delta_ms": max(differences),
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("base", type=Path)
+    parser.add_argument("head", type=Path)
+    packages = sorted(p.parent.name for p in HERE.glob("*/bench.json"))
+    parser.add_argument("--package", choices=packages, help="default is every benchmark package")
+    parser.add_argument("--samples", type=int, default=6, help="pairs, excluding warmup")
+    parser.add_argument("--json", action="store_true", help="include every stage and sample")
+    args = parser.parse_args()
+    if args.samples < 2:
+        parser.error("use at least two pairs to measure both orders")
+
+    drivers = {"base": args.base.resolve(), "head": args.head.resolve()}
+    hashes = {key: hashlib.sha256(path.read_bytes()).hexdigest() for key, path in drivers.items()}
+    samples = {name: [] for name in ([args.package] if args.package else packages)}
+    for i in range(-1, args.samples):
+        for name, pairs in samples.items():
+            order = ["base", "head"] if i % 2 == 0 else ["head", "base"]
+            pair = {key: check_pair(drivers[key], name) for key in order}
+            if i >= 0:
+                pairs.append(pair)
+
+    summary = {}
+    for name, pairs in samples.items():
+        summary[name] = {mode: summarize(pairs, mode) for mode in ("fresh", "unchanged")}
+        if not args.json:
+            for mode, row in summary[name].items():
+                print(
+                    f"{name:10} {mode:10} {row['base_ms']:8.2f} -> {row['head_ms']:8.2f} ms"
+                    f"  paired change {row['paired_delta_ms']:+.2f} ms"
+                    f"  [{row['min_delta_ms']:+.2f}, {row['max_delta_ms']:+.2f}]"
+                )
+    if args.json:
+        print(json.dumps({"driver_sha256": hashes, "summary": summary, "pairs": samples}, indent=2))
+
+
+if __name__ == "__main__":
+    main()

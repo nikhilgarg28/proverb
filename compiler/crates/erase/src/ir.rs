@@ -130,6 +130,12 @@ pub struct Enum {
     /// A union (`types.union`): no tag is stored, every payload starts at
     /// offset 0.
     pub untagged: bool,
+    /// Width in bits and stored bit patterns of a declared integer tag.
+    /// Both are absent when the compiler chooses the representation.
+    #[serde(default)]
+    pub tag: Option<u32>,
+    #[serde(default)]
+    pub tag_values: Vec<u64>,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 pub struct LocalId(pub usize);
@@ -483,6 +489,8 @@ pub enum Operand {
     SizeOf(TypeId),
     /// The alignment in bytes of a concrete type, as a `usize`.
     AlignOf(TypeId),
+    /// The byte offset of a concrete struct field, counting retained fields.
+    OffsetOf(TypeId, usize),
     /// Whether a value of a concrete type is one pointer and nothing else
     /// ([`Program::is_pointer`]), as a `bool`.
     IsPointer(TypeId),
@@ -560,10 +568,18 @@ pub enum Value {
     Struct(usize, Vec<Operand>),
     Enum(usize, usize, Vec<Operand>),
     Address(Place),
+    /// The data pointer stored in a slice descriptor, even for an empty range.
+    SliceData(Place),
     Load(LocalId),
     /// Internal layout adapter: object pointers only, never function pointers.
     /// Erasure introduces this after the original generic body was checked.
     PointerCast(Operand, TypeId),
+    /// Observe the address as a target word. This does not grant access.
+    PointerAddress(Operand),
+    /// A non-inbounds byte displacement by tag bits known to be clear,
+    /// and its inverse. Both preserve the base pointer's provenance.
+    PointerTag(Operand, Operand),
+    PointerClear(Operand, Operand),
     /// A pointer plus a number of bytes (a `usize`), as a pointer of the
     /// destination's type: how a shared generic body reaches a field whose
     /// offset it computes from witnesses.
@@ -683,7 +699,7 @@ macro_rules! globals {
                 match o {
                     Operand::Function(id) => visit(GlobalRef::Function(id)),
                     Operand::Read(p) => place(p, visit),
-                    Operand::SizeOf(t) | Operand::AlignOf(t) | Operand::IsPointer(t) => {
+                    Operand::SizeOf(t) | Operand::AlignOf(t) | Operand::OffsetOf(t, _) | Operand::IsPointer(t) => {
                         visit(GlobalRef::Type(t))
                     }
                     Operand::U32(_) | Operand::Integer { .. } | Operand::Bool(_)
@@ -708,12 +724,12 @@ macro_rules! globals {
                     match v {
                         Value::Use(o) | Value::CharConversion(o) | Value::FloatBitConversion(o)
                         | Value::Not(o) | Value::Count(_, o) | Value::Neg(_, o)
-                        | Value::IsNull(o) | Value::ArrayRepeat(o) => operand(o, &mut visit)?,
+                        | Value::PointerAddress(o) | Value::IsNull(o) | Value::ArrayRepeat(o) => operand(o, &mut visit)?,
                         Value::Convert(_, o, t) | Value::PointerCast(o, t) => {
                             operand(o, &mut visit)?;
                             visit(GlobalRef::Type(t))?;
                         }
-                        Value::Prim(_, _, a, b) | Value::Offset(a, b) | Value::Slot(a, b) | Value::TryAlloc(a, b) => {
+                        Value::Prim(_, _, a, b) | Value::PointerTag(a,b) | Value::PointerClear(a,b) | Value::Offset(a, b) | Value::Slot(a, b) | Value::TryAlloc(a, b) => {
                             operand(a, &mut visit)?;
                             operand(b, &mut visit)?;
                         }
@@ -736,7 +752,7 @@ macro_rules! globals {
                         Value::Array(os) => {
                             for o in os { operand(o, &mut visit)?; }
                         }
-                        Value::Address(p) | Value::Range(p, ..) | Value::Len(p, ..) => {
+                        Value::Address(p) | Value::SliceData(p) | Value::Range(p, ..) | Value::Len(p, ..) => {
                             place(p, &mut visit)?;
                         }
                         Value::EmptyPtr | Value::NullPtr | Value::SlotMark | Value::Load(_) => {}
@@ -784,10 +800,13 @@ impl Stmt {
                 | Value::Convert(_, o, _)
                 | Value::CharConversion(o)
                 | Value::FloatBitConversion(o)
+                | Value::PointerAddress(o)
                 | Value::PointerCast(o, _)
                 | Value::IsNull(o)
                 | Value::ArrayRepeat(o) => visit(o),
                 Value::Prim(_, _, a, b)
+                | Value::PointerTag(a, b)
+                | Value::PointerClear(a, b)
                 | Value::Offset(a, b)
                 | Value::Slot(a, b)
                 | Value::TryAlloc(a, b) => {
@@ -803,6 +822,7 @@ impl Stmt {
                     os.iter().for_each(visit)
                 }
                 Value::Address(_)
+                | Value::SliceData(_)
                 | Value::Load(_)
                 | Value::Range(..)
                 | Value::Len(..)
@@ -933,6 +953,24 @@ impl Program {
         }
         Some((path, t))
     }
+    /// The width in bits of the tag of an enum that stores one.
+    pub fn tag_bits(&self, e: usize) -> u32 {
+        self.enums[e].tag.unwrap_or(32)
+    }
+
+    pub fn tag_value(&self, e: usize, variant: usize) -> u64 {
+        self.enums[e]
+            .tag_values
+            .get(variant)
+            .copied()
+            .unwrap_or(variant as u64)
+    }
+
+    /// Whether some variant of the enum has a payload with bytes.
+    pub fn has_payload(&self, e: usize) -> bool {
+        let mut fields = self.enums[e].variants.iter().flat_map(|v| &v.fields);
+        fields.any(|t| !self.zero_sized(*t))
+    }
     /// The one field that is not zero-sized, with its position.
     fn sole_field(&self, fields: impl Iterator<Item = TypeId>) -> Option<(usize, TypeId)> {
         let mut live = fields.enumerate().filter(|&(_, t)| !self.zero_sized(t));
@@ -971,6 +1009,7 @@ impl Program {
         let Enum {
             variants,
             untagged: false,
+            tag: None,
             ..
         } = &self.enums[e]
         else {

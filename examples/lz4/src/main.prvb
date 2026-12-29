@@ -1,0 +1,48 @@
+// One 4096-byte page. First repeat four bytes three times, then repeat
+// the last thirteen bytes until the five final literals.
+pub extern fn bench(seed: u32) -> u32 {
+    let x = (seed & 255) as u8;
+    let mut block = [255u8; 32];
+    block[0] = 0x48;
+    block[1] = x;
+    block[2] = 2;
+    block[3] = 3;
+    block[4] = 4;
+    block[5] = 4;
+    block[6] = 0;
+    block[7] = 0x0f;
+    block[8] = 13;
+    block[9] = 0;
+    // Match length = 4 + 15 + fifteen extensions of 255 + 231.
+    block[25] = 231;
+    block[26] = 0x50;
+    block[27] = 5;
+    block[28] = 6;
+    block[29] = 7;
+    block[30] = 8;
+    block[31] = 9;
+    let mut page = [0u8; 4096];
+    match lz4::decode(&block[..], &mut page[..]) {
+        Some(n) => {
+            if n != 4096 {
+                return 0;
+            }
+        },
+        None => return 0,
+    }
+    let mut sum = 0u32;
+    let mut i = 0usize;
+    while i < 4096 {
+        sum = sum.wrapping_add(page[i] as u32);
+        i += 1;
+    }
+    sum
+}
+
+fn main() -> u32 {
+    if bench(42) == 49477 {
+        0
+    } else {
+        1
+    }
+}

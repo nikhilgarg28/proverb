@@ -1,0 +1,66 @@
+// Shared envelope for generated vectors and flattened chains. The model
+// selects T. A schema number distinguishes unrelated record declarations.
+use foundation::mem::{align_of, size_of, IntoBytes, FromBytes, TryFromBytes};
+use std::lifetime::{Lifetime, Ref, Alive};
+use super::relative::{RelPtr, RelSlice};
+
+#[repr(C)]
+#[derive(Copy, IntoBytes, FromBytes)]
+pub struct Sequence {
+    pub schema: u32,
+    pub size: u32,
+}
+
+pub fn preflight<T: IntoBytes>(data: &[u8], capacity: usize) -> (n: Option<usize>)
+    gives(
+        @(
+            match n {
+                None => 0 === 0,
+                Some(size) => size === 8 + data.len() && size <= capacity && size <= 4294967295,
+            }
+        ),
+    )
+{
+    if size_of<T>() == 0 || align_of<T>() > 8 || data.len() > 4294967287usize {
+        return None;
+    }
+    let size = 8 + data.len();
+    if size > capacity {
+        return None;
+    }
+    Some(size)
+}
+
+pub fn save<T: IntoBytes>(schema: u32, items: &[T], out: &mut [u8]) -> (n: Option<usize>)
+    gives(
+        @(
+            match n {
+                None => snap!(final!(out)) === snap!(out),
+                Some(size) => size <= final!(out).len(),
+            }
+        ),
+    )
+{
+    let data = &items.view<[u8]>();
+    let Some(size) =
+        preflight<T>(&data, out.len()) else {
+            return None;
+        };
+    let head = Sequence { schema, size: size as u32 };
+    out[0..8].copy_from_slice(&head.view<[u8]>());
+    out[8..size].copy_from_slice(&data);
+    Some(size)
+}
+
+pub fn load<T: TryFromBytes, k: Lifetime>(schema: u32, bytes: Ref<k, [u8]>) -> Option<Ref<k, [T]>>
+    needs(&Alive<k>)
+{
+    let p: RelPtr<Sequence> = RelPtr { offset: 0 };
+    let header = p.resolve(bytes)?.get();
+    if header.schema != schema || header.size as usize != super::api::count(bytes)
+        || align_of<T>() > 8 {
+        return None;
+    }
+    let s: RelSlice<T> = RelSlice { start: 8, end: header.size };
+    s.resolve(bytes)
+}

@@ -154,6 +154,7 @@ impl Pairs<'_> {
                     paired || uncalled(&self.clean.functions[*j])
                 }
                 (Operand::SizeOf(t), Operand::SizeOf(u))
+                | (Operand::OffsetOf(t, _), Operand::OffsetOf(u, _))
                 | (Operand::AlignOf(t), Operand::AlignOf(u))
                 | (Operand::IsPointer(t), Operand::IsPointer(u)) => self.ty(t, *u),
                 _ => true,

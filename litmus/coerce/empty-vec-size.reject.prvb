@@ -1,0 +1,14 @@
+//~ question: May an empty buffer become one of larger elements by a coercion?
+//~ spec: coerce.inner, coerce.match
+//~ rfc: 0111
+
+use std::alloc::Malloc;
+use std::vec::Vec;
+
+fn grow(v: Vec<[u8; 1], Malloc>) -> Vec<[u8; 4096], Malloc>
+    needs(@(v.len() === 0))
+{
+    v.coerce_inner() //~ error[P0312]: cannot prove
+}
+
+fn main() {}

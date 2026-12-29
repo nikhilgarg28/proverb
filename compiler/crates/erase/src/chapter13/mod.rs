@@ -185,8 +185,8 @@ impl<'p> Checked13<'p> {
         &self.functions
     }
 
-    /// The target the program was checked for, little-endian and with the
-    /// pointer-sized C model, which Core does not state.
+    /// The target the program was checked for, with the pointer-sized C
+    /// model, which Core does not state.
     pub fn target(&self) -> proverb_target::Target {
         use proverb_target::{Endian, PointerWidth, Target};
         let width = match self.program.pointer_width {
@@ -195,7 +195,14 @@ impl<'p> Checked13<'p> {
         };
         Target {
             scalar_align: self.program.scalar_align,
-            ..Target::new(width, Endian::Little)
+            ..Target::new(
+                width,
+                if self.program.big_endian {
+                    Endian::Big
+                } else {
+                    Endian::Little
+                },
+            )
         }
     }
 

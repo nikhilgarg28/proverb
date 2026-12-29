@@ -196,13 +196,35 @@ fn check_types(
             match p.types[t.0] {
                 Type::Array(t, _) => work.push((t, false)),
                 Type::Struct(s) => work.extend(p.structs[s].fields.iter().map(|f| (f.ty, false))),
-                Type::Enum(e) => work.extend(
-                    p.enums[e]
-                        .variants
-                        .iter()
-                        .flat_map(|v| &v.fields)
-                        .map(|t| (*t, false)),
-                ),
+                Type::Enum(e) => {
+                    let d = &p.enums[e];
+                    let valid = match d.tag {
+                        None => d.tag_values.is_empty(),
+                        Some(bits @ (8 | 16 | 32 | 64)) => {
+                            !d.untagged
+                                && !d.variants.is_empty()
+                                && d.tag_values.len() == d.variants.len()
+                                && d.tag_values
+                                    .iter()
+                                    .all(|&v| u128::from(v) < (1u128 << bits))
+                                && d.tag_values
+                                    .iter()
+                                    .collect::<std::collections::HashSet<_>>()
+                                    .len()
+                                    == d.variants.len()
+                        }
+                        _ => false,
+                    };
+                    if !valid {
+                        return Err(format!("{}: invalid stored enum tags", d.name));
+                    }
+                    work.extend(
+                        d.variants
+                            .iter()
+                            .flat_map(|v| &v.fields)
+                            .map(|t| (*t, false)),
+                    );
+                }
                 _ => (),
             }
         }
@@ -465,6 +487,21 @@ impl Verify<'_> {
                 self.ty(Type::Char)
             }
             Operand::Unit => self.ty(Type::Unit),
+            Operand::OffsetOf(t, i) => {
+                let Some(Type::Struct(s)) = self.p.types.get(t.0) else {
+                    return Err("an offset outside a struct".into());
+                };
+                if self
+                    .p
+                    .structs
+                    .get(*s)
+                    .and_then(|s| s.fields.get(i))
+                    .is_none()
+                {
+                    return Err(format!("unknown field {i} of struct {s}"));
+                }
+                self.word()
+            }
             Operand::SizeOf(t) | Operand::AlignOf(t) => {
                 if t.0 >= self.p.types.len() {
                     return Err(format!("unknown type {}", t.0));
@@ -597,6 +634,15 @@ impl Verify<'_> {
                     return Err("reversed literal range".into());
                 }
                 self.ty(Type::Slice(t))
+            }
+            Value::SliceData(p) => {
+                if !matches!(self.p.types[self.place(p)?.0], Type::Slice(_)) {
+                    return Err("slice data requires a descriptor".into());
+                }
+                if !matches!(self.p.types.get(expected.0), Some(Type::Pointer(_))) {
+                    return Err("slice data requires a pointer destination".into());
+                }
+                Ok(expected)
             }
             Value::Len(p, bits) => {
                 if !matches!(
@@ -759,6 +805,10 @@ impl Verify<'_> {
             }
             Value::Address(p) => self.ty(Type::Pointer(self.place(p)?)),
             Value::Load(l) => self.pointee(*l),
+            Value::PointerAddress(o) => {
+                self.pointer(o)?;
+                self.word()
+            }
             Value::PointerCast(o, to) => {
                 let from = self.operand(o)?;
                 if !matches!(self.p.types[from.0], Type::Pointer(_))
@@ -789,7 +839,9 @@ impl Verify<'_> {
                 Ok(expected)
             }
             Value::SlotMark => self.word(),
-            Value::Offset(base, bytes) => {
+            Value::PointerTag(base, bytes)
+            | Value::PointerClear(base, bytes)
+            | Value::Offset(base, bytes) => {
                 self.pointer(base)?;
                 self.expect(self.operand(bytes)?, self.word()?)?;
                 if !matches!(self.p.types.get(expected.0), Some(Type::Pointer(_))) {

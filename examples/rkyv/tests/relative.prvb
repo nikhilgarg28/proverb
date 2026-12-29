@@ -1,0 +1,83 @@
+use rkyv::relative::{RelPtr, RelSlice};
+use foundation::mem::{IntoBytes, TryFromBytes};
+use std::perm::Abort;
+
+// The pointer and both levels of slice are part of the bytes that move.
+#[repr(C)]
+#[derive(Copy, IntoBytes, TryFromBytes)]
+struct Root {
+    table: RelSlice<RelSlice<u8>>,
+    last: RelPtr<u8>,
+}
+
+#[test]
+fn relocated_nested_table() needs(Abort) {
+    let root = Root { table: RelSlice { start: 12, end: 20 }, last: RelPtr { offset: 70001 } };
+    let child: RelSlice<u8> = RelSlice { start: 70000, end: 70002 };
+    let mut source = [0u32; 17501];
+    let data = &mut source.view_mut<[u8; 70004]>();
+    data[0..12].copy_from_slice(&root.view<[u8]>());
+    data[12..20].copy_from_slice(&child.view<[u8]>());
+    data[70000] = 25;
+    data[70001] = 99;
+    let mut other = [0u32; 17501];
+    let moved = &mut other.view_mut<[u8; 70004]>();
+    moved[..].copy_from_slice(&data[..]);
+    data[70001] = 11;
+    let all = &moved[..];
+    using all.lend() as raw {
+        let start: RelPtr<Root> = RelPtr { offset: 0 };
+        let Some(h) =
+            start.resolve(raw) else {
+                return assert(false);
+            };
+        let r = h.get();
+        let Some(p) =
+            r.last.resolve(raw) else {
+                return assert(false);
+            };
+        assert(p.get() == 99);
+        let Some(items) =
+            r.table.resolve(raw) else {
+                return assert(false);
+            };
+        let table = &items.deref();
+        if table.len() != 1 {
+            return assert(false);
+        }
+        let Some(view) =
+            table[0].resolve(raw) else {
+                return assert(false);
+            };
+        let xs = &view.deref();
+        assert(xs.len() == 2 && xs[0] == 25 && xs[1] == 99);
+    }
+}
+
+#[test]
+fn checked_addresses() needs(Abort) {
+    let data = [0u64; 2];
+    let all = &data.view<[u8]>();
+    using all.lend() as raw {
+        let unaligned: RelPtr<u32> = RelPtr { offset: 1 };
+        let huge: RelPtr<u64> = RelPtr { offset: 4294967295 };
+        let short: RelSlice<u32> = RelSlice { start: 0, end: 7 };
+        let backwards: RelSlice<u8> = RelSlice { start: 4, end: 0 };
+        let beyond: RelSlice<u8> = RelSlice { start: 16, end: 17 };
+        let empty: RelSlice<u64> = RelSlice { start: 16, end: 16 };
+        assert(unaligned.resolve(raw).is_none());
+        assert(huge.resolve(raw).is_none());
+        assert(short.resolve(raw).is_none());
+        assert(backwards.resolve(raw).is_none());
+        assert(beyond.resolve(raw).is_none());
+        assert(empty.resolve(raw).is_some());
+    }
+    let bad = [2u8];
+    let bytes = &bad[..];
+    using bytes.lend() as raw {
+        let flag: RelPtr<bool> = RelPtr { offset: 0 };
+        let flags: RelSlice<bool> = RelSlice { start: 0, end: 1 };
+        assert(flag.resolve(raw).is_none());
+        assert(flags.resolve(raw).is_none());
+    }
+}

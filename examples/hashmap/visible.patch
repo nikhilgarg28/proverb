@@ -1,0 +1,111 @@
+--- a/examples/hashmap/src/impl.prvb
++++ b/examples/hashmap/src/impl.prvb
+@@ -1,5 +1,5 @@
+-use super::{visible, occupied_slots, rank, prefix};
+-use std::logical::{subst, length, read_at, Equiv, Model};
++use super::{visible, Visible, occupied_slots};
++use std::logical::{subst, Equiv};
+
+ logic fn placed<K: Copy + Key, V: Copy>(xs: Table<K, V>, k: ModelOf<K>, v: ModelOf<V>) -> Prop {
+     visible<K, V>(xs, k, v)
+@@ -61,20 +61,12 @@
+         subst(prove!(placed(xs, key, v) === unfold!(placed(xs, key, v))), |p: Prop| p, wrote);
+     // A full table for this key would have a different live key at every
+     // index, including the one that witnesses visibility.
+-    let Exists::Witness(i) @ _there =
++    let Visible::At(i) @ (b, _earlier, cell) =
+         subst(
+             prove!(visible<K, V>(xs, key, v) === unfold!(visible<K, V>(xs, key, v))),
+             |p: Prop| p,
+             hit,
+         );
+-    let b: @(i < length(xs)) = _;
+-    let live: @(
+-        forall |a: @(i < length(xs))|
+-            prefix<K, V>(xs, key, true, rank<K>(key, length(xs), i))
+-                && Slot<K, V>::model(read_at(xs, i, a)) === Slot::Live(key, v)
+-    ) = _;
+-    let _both = live(b);
+-    let cell: @(Slot<K, V>::model(read_at(xs, i, b)) === Slot::Live(key, v)) = _;
+     |h| {
+         let all = occupied_slots<K, V>(xs, key, h);
+         let _bad: @(!(key == key)) =
+--- a/examples/hashmap/src/lib.prvb
++++ b/examples/hashmap/src/lib.prvb
+@@ -108,16 +108,24 @@
+
+ // There is an exact copy of the pair, with no empty slot or equivalent
+ // key before it. Later duplicates cannot change what a lookup will see.
++prop Visible<K: Copy + Key, V: Copy>(
++    xs: List<Snap<Slot<K, V>>>,
++    key: ModelOf<K>,
++    value: ModelOf<V>,
++) {
++    At(i: Nat) => {
++        (b: i < length(xs))
++            && prefix<K, V>(xs, key, true, rank<K>(key, length(xs), i))
++            && Slot<K, V>::model(read_at(xs, i, b)) === Slot::Live(key, value)
++    }
++}
++
+ pub logic fn visible<K: Copy + Key, V: Copy>(
+     xs: List<Snap<Slot<K, V>>>,
+     key: ModelOf<K>,
+     value: ModelOf<V>,
+ ) -> Prop {
+-    exists |i: Nat|
+-        i < length(xs)
+-            && forall |b: @(i < length(xs))|
+-                prefix<K, V>(xs, key, true, rank<K>(key, length(xs), i))
+-                    && Slot<K, V>::model(read_at(xs, i, b)) === Slot::Live(key, value)
++    Visible<K, V>(xs, key, value)
+ }
+
+ // The only legitimate failure case, including a zero-length slice.
+--- a/examples/hashmap/src/probe_order.prvb
++++ b/examples/hashmap/src/probe_order.prvb
+@@ -1,5 +1,5 @@
+ // Proofs for one circuit of a linear probe. No runtime code.
+-use super::{Key, Slot, rank, passes, prefix, visible, full_for};
++use super::{Key, Slot, rank, passes, prefix, visible, Visible, full_for};
+ use std::logical::{ModelOf, Model, Equiv, List, length, read_at, subst, sym, congr, trans};
+ use std::proof::Goal;
+
+@@ -87,21 +87,12 @@
+     ),
+ ) -> @(forall |v: ModelOf<V>| visible<K, V>(xs, key, v) ==> result === Some(v)) {
+     |v, h| {
+-        let Exists::Witness(j) @ _both =
++        let Visible::At(j) @ (b, prev, placed) =
+             subst(
+                 prove!(visible<K, V>(xs, key, v) === unfold!(visible<K, V>(xs, key, v))),
+                 |p: Prop| p,
+                 h,
+             );
+-        let b: @(j < length(xs)) = _;
+-        let live: @(
+-            forall |c: @(j < length(xs))|
+-                prefix<K, V>(xs, key, true, rank<K>(key, length(xs), j))
+-                    && Slot<K, V>::model(read_at(xs, j, c)) === Slot::Live(key, v)
+-        ) = _;
+-        let _hit = live(b);
+-        let prev: @(prefix<K, V>(xs, key, true, rank<K>(key, length(xs), j))) = _;
+-        let placed: @(Slot<K, V>::model(read_at(xs, j, b)) === Slot::Live(key, v)) = _;
+         if decide!(rank<K>(key, length(xs), j) < end) {
+             let before = earlier_cells<K, V>(xs, key, true, end, earlier);
+             let there = before(j, b, _);
+@@ -189,13 +180,7 @@
+     rewrite visible<K, V>(xs, key, value)
+         => (unfold!(visible<K, V>(xs, key, value)))
+         by prove!(visible<K, V>(xs, key, value) === unfold!(visible<K, V>(xs, key, value)));
+-    let _hit: @(
+-        forall |c: @(i < length(xs))|
+-            prefix<K, V>(xs, key, true, rank<K>(key, length(xs), i))
+-                && Slot<K, V>::model(read_at(xs, i, c)) === Slot::Live(key, value)
+-    ) =
+-        |_c| _;
+-    Exists::Witness(i) @ _
++    Visible::At(i) @ (b, earlier, placed)
+ }
+
+ pub(crate) logic fn all_occupied<K: Copy + Key, V: Copy>(

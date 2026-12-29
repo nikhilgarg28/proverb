@@ -1,0 +1,17 @@
+{
+  "question": "May a struct be made from bytes when a field with no bytes has a type that only another module makes?",
+  "spec": [
+    "bytes.class.derive"
+  ],
+  "rfc": "0111",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/gate.prvb": "pub struct Token { seal: () } // only this module makes one\n",
+    "app/src/main.prvb": "use foundation::mem::FromBytes;\nuse crate::gate::Token;\n\nmod gate;\n\n#[repr(C)]\n#[derive(FromBytes)]\nstruct Pass {\n    id: u32,\n    token: Token,\n}\n\nfn main() {}\n"
+  },
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "`Token`"
+  }
+}

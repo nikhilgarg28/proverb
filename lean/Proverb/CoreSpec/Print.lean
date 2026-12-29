@@ -186,6 +186,7 @@ partial def place : Place KTm KTy → String
   | .stat x => "static " ++ x
   | .field p f => place p ++ "." ++ f
   | .elem p o t => place p ++ "[" ++ operand o ++ "; " ++ term t ++ "]"
+  | .fixed p n t => place p ++ "[; " ++ len n ++ "; " ++ term t ++ "]"
   | .range p lo hi t => place p ++ "[" ++ operand lo ++ ".." ++ operand hi ++ "; " ++ term t ++ "]"
   | .payload p v => place p ++ "@" ++ v
   | .anyPayload p => place p ++ "@any"
@@ -194,6 +195,7 @@ partial def operand : Operand KTm KTy → String
   | .move p => "move " ++ place p
   | .const c => const c
   | .param n => n
+  | .offsetOf record field => "offset_of!(" ++ ty record ++ ", " ++ field ++ ")"
   | .fnAddr g tys is _ => "fn " ++ g ++ generics (tys.map ty) (is.map term)
 end
 
@@ -364,13 +366,22 @@ def intrinsic : CoreSpec.Intrinsic → String
   | .mem op => match op with
       | .load => "load" | .take => "take" | .store => "store" | .copy => "copy"
       | .move => "move" | .writeBytes => "write_bytes" | .via => "via" | .viaMut => "via_mut" | .offset => "offset"
-      | .ptrCast => "ptr_cast"
+      | .ptrCast => "ptr_cast" | .ptrAddress => "ptr_address"
+      | .tagSet => "tag_set" | .tagClear => "tag_clear" | .tagBits => "tag_bits"
+      | .transmute => "transmute"
+      | .common => "common"
+      | .grantsAligned => "grants_aligned"
+      | .coerceCells => "coerce_cells" | .recast => "recast"
+      | .coerce => "coerce" | .coerceRef => "coerce_ref" | .coerceMut => "coerce_mut"
+      | .view => "view" | .viewMut => "view_mut"
+      | .zeroed => "zeroed"
       | .reserveSystem => "reserve_system" | .returnSystem => "return_system"
-      | .enterInline => "enter_inline" | .leaveInline => "leave_inline"
+      | .enterInline => "enter_inline" | .leaveInline => "leave_inline" | .sliceBound => "slice_bound"
       | .inlineBytes => "inline_bytes" | .inlineBlock => "inline_block"
       | .staticMark => "static_mark" | .staticStorage => "static_storage" | .staticUnmark => "static_unmark"
       | .freshEmpty => "fresh_empty"
-      | .sizeOf => "size_of" | .alignOf => "align_of"
+      | .sizeOf => "size_of" | .alignOf => "align_of" | .viewStride => "view_stride"
+      | .sameType => "same_type"
   | .bits op => match op with
       | .countOnes => "count_ones" | .countZeros => "count_zeros" | .leadingZeros => "leading_zeros"
       | .trailingZeros => "trailing_zeros" | .rotateLeft => "rotate_left" | .rotateRight => "rotate_right"
@@ -415,7 +426,7 @@ def structDecl (s : Kernel.StructDecl) : String :=
 
 def enumDecl (e : Kernel.EnumDecl) : String :=
   (if e.plain then "#[plain]\n" else "") ++ (if e.linear then "#[linear]\n" else "") ++ (if e.copy then "#[copy]\n" else "")
-    ++ dropAttr e.drop ++ "enum " ++ e.name ++ generics (e.typeParams.map tyParam) [] ++ " { "
+    ++ (e.tag.elim "" fun t => s!"#[repr(C, {ty t})]\n") ++ dropAttr e.drop ++ "enum " ++ e.name ++ generics (e.typeParams.map tyParam) [] ++ " { "
     ++ commas (e.variants.map fun (v, ts) => match ts with
       | [] => v
       | _ => v ++ "(" ++ commas (ts.map ty) ++ ")") ++ " }\n"

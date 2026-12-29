@@ -44,6 +44,7 @@ def toy : Logic String LTy where
   part
     | t, .field f => t ++ "." ++ f
     | t, .elem i => t ++ "[" ++ i ++ "]"
+    | t, .fixed .. => t
     | t, .range lo hi => t ++ "[" ++ lo ++ ".." ++ hi ++ "]"
     | t, .payload v => t ++ "@" ++ v
     | t, .any => t ++ "@any"
@@ -57,6 +58,8 @@ def toy : Logic String LTy where
     | .lit n => toString n
     | .param n => n
   elem _ t i _ := t ++ "[" ++ i ++ "]"
+  widthEq i n := .prop (i ++ " = " ++ reprStr n)
+  fixed _ t _ _ := t
   range _ t lo hi _ := t ++ "[" ++ lo ++ ".." ++ hi ++ "]"
   indexFits _ t := t ++ " fits"
   struct _ fs := "{" ++ ", ".intercalate (fs.map fun f => f.1 ++ " = " ++ f.2) ++ "}"
@@ -166,14 +169,14 @@ macro "side" : tactic => `(tactic| first
   | (simp [State.fresh, State.names, State.lookup, State.addLocal, State.addLogic, State.held,
       State.exclusive, State.canWrite, State.canRead, State.owned,
       State.removeLocal, State.setContent, State.forget,
-      DropSelf, toy, decls, Logic.substTy, Logic.siblings, CTy.subst, CTy.substAll, CTy.unsized,
+      DropSelf, toy, decls, Logic.substTy, Logic.siblings, CTy.subst, CTy.substAll, Decls.unsized, CTy.unsized,
       CTy.isLogical, RPlace.push, RPlace.prefixOf, Decls.fieldsOf, List.lookup, cell, pair, tok,
       flags, usize, Content.sharedOpenOn, Content.hasAnyOpen]; done)
   | decide)
 
 example : FnChecks toy decls mainSig useOnce := by
   unfold FnChecks useOnce mainSig callConsume
-  refine ⟨(fun h => nomatch h), ?_⟩
+  refine ⟨⟨rfl, fun h => nomatch h⟩, ?_⟩
   apply Checks.var <;> try side
   apply Checks.assign
   · exact PlaceOk.loc rfl
@@ -317,7 +320,7 @@ def packWithoutPut : Stmt String LTy :=
 
 example : FnChecks toy decls cellSig roundTrip := by
   unfold FnChecks roundTrip cellSig own
-  refine ⟨(fun h => nomatch h), ?_⟩
+  refine ⟨⟨rfl, fun h => nomatch h⟩, ?_⟩
   apply Checks.unpack
   · exact PlaceOk.loc rfl
   · rfl
@@ -454,7 +457,7 @@ def moveField : Stmt String LTy := .ret (.move (.field (.loc "p") "a")) []
 
 example : FnChecks toy decls pairSig takeApart := by
   unfold FnChecks takeApart pairSig
-  refine ⟨(fun h => nomatch h), ?_⟩
+  refine ⟨⟨rfl, fun h => nomatch h⟩, ?_⟩
   apply Checks.destruct
   · exact PlaceOk.loc rfl
   · rfl
@@ -584,7 +587,7 @@ theorem ArgsOk.mutElem {Tm LT} [DecidableEq Tm] {K : Logic Tm LT} {D : Decls Tm 
 `&mut`, and afterwards `a` is its old content with the two parts replaced. -/
 example : FnChecks toy decls pickSig (callBoth ["pn"]) := by
   unfold FnChecks callBoth pickSig at_
-  refine ⟨(fun h => nomatch h), ?_⟩
+  refine ⟨⟨rfl, fun h => nomatch h⟩, ?_⟩
   apply Checks.var <;> try side
   apply Checks.assign
   · exact PlaceOk.loc rfl

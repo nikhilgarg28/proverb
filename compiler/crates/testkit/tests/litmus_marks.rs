@@ -133,7 +133,12 @@ fn the_marks_are_as_recorded() {
     for path in rejected {
         let text = fs::read_to_string(&path).unwrap();
         let marks = marks(&text);
-        let r = report(&text);
+        // A build refusal can arise when an instance is lowered.
+        let r = if marks.iter().any(|(code, _)| code == "P0901") {
+            proverb_testkit::litmus::erased(&text)
+        } else {
+            report(&text)
+        };
         let name = proverb_testkit::litmus::name(&path);
         for (code, line) in marks {
             count += 1;

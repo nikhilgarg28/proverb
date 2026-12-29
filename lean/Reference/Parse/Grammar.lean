@@ -450,16 +450,19 @@ def PREFIX := 29
 -- Built-in forms (`builtin.syntax`).
 
 /-- What a form takes in its parentheses: `none`, `exprs min max`, `format`
-or `predicate`, or `matchArgs` (an expression, a pattern, a guard). -/
+or `predicate`, `offset` (a type and field), or `matchArgs` (an expression,
+a pattern, a guard). -/
 inductive Args where
   | none
   | exprs (min max : Nat)
   | format
   | predicate
+  | offset
   | matchArgs
 
 def forms : List (String × String × Args) :=
-  [("snap", "SnapExpr", .exprs 1 1), ("model", "ModelExpr", .exprs 1 1),
+  [("offset_of", "OffsetExpr", .offset),
+   ("snap", "SnapExpr", .exprs 1 1), ("model", "ModelExpr", .exprs 1 1),
    ("final", "FinalExpr", .exprs 1 1), ("held", "HeldExpr", .exprs 1 1),
    ("assume", "AssumeExpr", .exprs 1 1), ("decide", "DecideExpr", .exprs 1 1),
    ("classical", "ClassicalExpr", .exprs 1 1),
@@ -614,13 +617,24 @@ partial def moduleRest : P Unit := do
   if ← at_ "LBrace" then discard itemList else expect "Semi"
 
 /-- `#[...]`: its contents are kept as tokens, but for the measure of
-`#[decreases(e)]`, for `#[decidable(p)]` and for the alignment of
+`#[decreases(e)]`, for `#[check(c)]`, for `#[decidable(p)]` and for the alignment of
 `#[repr(align(e))]`. -/
 partial def attr : P Unit := do
   let m ← openN
   bump
   let o ← tok 0
   bump
+  -- A proof field's check sees the preceding fields, in declaration order.
+  if ← atWord 0 "check" then
+    let d ← openN
+    bump
+    expect "LParen"
+    expr
+    expect "RParen"
+    discard <| close d "FieldCheck"
+    expect "RBracket"
+    discard <| close m "Attr"
+    return
   -- `#[decreases(e)]`: the measure is an expression (logic.fn.total).
   if (← atWord 0 "decreases") && (← nth 1) == "LParen" then
     bumpN 2
@@ -628,8 +642,9 @@ partial def attr : P Unit := do
     expect "RParen"
   -- `#[repr(align(e))]`: a const argument, an expression of the struct's
   -- const parameters (layout.repr.align)
-  if (← atWord 0 "repr") && (← nth 1) == "LParen" && (← atWord 2 "align") && (← nth 3) == "LParen" then
-    bumpN 2
+  let pos := if (← atWord 2 "C") && (← nth 3) == "Comma" then 4 else 2
+  if (← atWord 0 "repr") && (← nth 1) == "LParen" && (← atWord pos "align") && (← nth (pos+1)) == "LParen" then
+    bumpN pos
     let align ← openN
     bumpN 2
     expr
@@ -974,6 +989,9 @@ partial def enumeration : P String := do
       attributes
       expect "Ident"
       if ← at_ "LParen" then list "RParen" "TupleType" atTypeElement typeElement
+      if ← eat "Eq" then
+        discard <| eat "Minus"
+        expect "Int"
       discard <| close m "Variant"
   else expected
   return kind
@@ -1862,6 +1880,12 @@ partial def bangForm : P String := do
     bump
     expect "RParen"
   | .predicate => cfgArgs
+  | .offset =>
+    bump
+    ty
+    expect "Comma"
+    if !(← eat "Int") then expect "Ident"
+    expect "RParen"
   | .matchArgs =>
     -- an expression, `,`, an arm's pattern and optional guard (`logic.matches`)
     let o ← tok 0

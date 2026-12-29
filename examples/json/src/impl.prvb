@@ -1,0 +1,84 @@
+use super::write_field;
+use super::document::last_match;
+
+fn project(input: &[u8], key: &[u8], out: &mut [u8]) -> (size: Option<usize>)
+    gives(
+        @(final!(out).len() === out.len()),
+        @(
+            match size {
+                Some(n) => n <= out.len() && n <= input.len()
+                    && Projection(
+                        snapshots(snap!(input)),
+                        snapshots(snap!(key)),
+                        snapshots(snap!(final!(out))),
+                        n,
+                    ),
+                None => true,
+            }
+        ),
+    )
+{
+    let s = locate(&input, &key)?;
+    if s.start == s.end {
+        return None;
+    }
+    let n = write_field(&input, s, &mut out, snapshots(snap!(key)))?;
+    Some(n)
+}
+
+logic fn selected(
+    xs: Bytes,
+    query: Bytes,
+    result: Bytes,
+    n: Nat,
+    success: @Projection(xs, query, result, n),
+) -> @LastValue(xs, query, result, n) {
+    let Projection::Field(lo, hi) @ (doc, nonempty, _bound, bytes) = success;
+    let Document::Whole(i, j) @ (_before, root, after) = doc;
+    let last = last_match(xs, query, i, j, 0, false, lo, hi, nonempty, root);
+    LastValue::Found(lo, hi, j) @ (last, after, bytes)
+}
+
+fn emit(input: &[u8], key: &[u8], s: Span, out: &mut [u8]) -> (n: usize)
+    needs(
+        @(s.start < s.end),
+        @(s.end <= input.len()),
+        @(s.end <= s.start + out.len()),
+        @Document(snapshots(snap!(input)), snapshots(snap!(key)), s.start, s.end),
+    )
+    gives(
+        @(n <= out.len()),
+        @Compact(
+            drop_list(s.start, take_list(s.end, snapshots(snap!(input)))),
+            snapshots(snap!(final!(out))),
+            n,
+        ),
+    )
+{
+    match write_field(&input, s, &mut out, snapshots(snap!(key))) {
+        Some(n) => return n,
+        None => std::ops::unreachable(_),
+    }
+}
+
+fn locate_then_emit(input: &[u8], key: &[u8], out: &mut [u8]) needs(@(input.len() <= out.len())) {
+    let Some(s) =
+        locate(&input, &key) else {
+            return;
+        };
+    if s.start < s.end {
+        let n = emit(&input, &key, s, &mut out);
+        prove!(LastValue(snapshots(snap!(input)), snapshots(snap!(key)), snapshots(snap!(out)), n))
+            by {
+                let xs = snapshots(snap!(input));
+                let query = snapshots(snap!(key));
+                let result = snapshots(snap!(out));
+                let _len: @(length(xs) === input.len()) = _;
+                let success: @Projection(xs, query, result, n) = Projection::Field(
+                    model!(s.start),
+                    model!(s.end),
+                ) @ (_, _, _, _);
+                selected(xs, query, result, model!(n), success)
+            };
+    }
+}

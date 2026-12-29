@@ -1,0 +1,173 @@
+// Fixed records use native byte order. The caller chooses a wire type W.
+// The two trait contracts must agree on the interpretation of every W.
+use foundation::mem::{
+    IntoBytes,
+    TryFromBytes,
+    bytes_read,
+    reads_valid,
+    reads_bytes,
+    reads_one,
+    layout_fits,
+    layout_size,
+};
+use std::logical::{subst, sym, List};
+
+pub trait Archive<W: Copy + IntoBytes + TryFromBytes> {
+    logic fn restore(w: Snap<W>) -> Snap<Self>;
+}
+
+pub trait Serialize<W: Copy + IntoBytes + TryFromBytes>: Archive<W> {
+    fn archive(self) -> (w: W) gives(@(Self::restore(snap!(w)) === snap!(self)));
+}
+
+pub trait Deserialize<W: Copy + IntoBytes + TryFromBytes>: Archive<W> {
+    fn deserialize(w: W) -> (x: Self) gives(@(snap!(x) === Self::restore(snap!(w))));
+}
+
+// Both conversions stand on their own. In particular a failed read
+// must establish that the bytes are invalid for the target.
+pub fn serialize<T: IntoBytes, const N: usize>(x: T) -> (b: [u8; N])
+    needs(@(layout_size<T>() === layout_size<[u8; N]>()), @(layout_fits<[u8; N]>()))
+    gives(@(<[u8; N] as IntoBytes>::bytes(snap!(b)) === T::bytes(snap!(x))))
+{
+    let v = snap!(x);
+    let b = x.transmute<[u8; N]>();
+    let proof = bytes_read<[u8; N]>(T::bytes(v), snap!(b), _);
+    b # (proof)
+}
+
+pub fn read<T: TryFromBytes, const N: usize>(bytes: [u8; N]) -> (r: Option<T>)
+    needs(@(layout_size<T>() === layout_size<[u8; N]>()), @(layout_fits<T>()))
+    gives(
+        @(
+            match snap!(r) {
+                Some(v) => T::reads(<[u8; N] as IntoBytes>::bytes(snap!(bytes)), v),
+                None => !T::valid(<[u8; N] as IntoBytes>::bytes(snap!(bytes))),
+            }
+        ),
+    )
+{
+    match bytes.try_transmute<T>() {
+        Ok(x) => Some(x),
+        Err(_) => None,
+    }
+}
+
+// Exercise the checked decoder. Rejecting a serialized value would
+// contradict the validity of its exact bytes.
+pub fn wire_round_trip<T: IntoBytes + TryFromBytes, const N: usize>(x: T) -> (y: T)
+    needs(
+        @(layout_size<T>() === layout_size<[u8; N]>()),
+        @(layout_fits<[u8; N]>()),
+        f: @(layout_fits<T>()),
+    )
+    gives(@(snap!(y) === snap!(x)))
+{
+    let original = snap!(x);
+    let b # (same) = serialize<T, N>(x);
+    let r = reads_bytes<T>(original, _);
+    let valid = reads_valid<T>(T::bytes(original), original, r);
+    let equal: @(<[u8; N] as IntoBytes>::bytes(snap!(b)) === T::bytes(original)) = same;
+    let rev: @(T::bytes(original) === <[u8; N] as IntoBytes>::bytes(snap!(b))) = sym(equal);
+    let ok: @(T::valid(<[u8; N] as IntoBytes>::bytes(snap!(b)))) =
+        subst(rev, |z: List<Snap<u8>>| T::valid(z), valid);
+    let buf = snap!(b);
+    let y = match read<T, N>(b) {
+        None => {
+            let _reject: @(!T::valid(<[u8; N] as IntoBytes>::bytes(buf))) = _;
+            return std::ops::unreachable(_);
+        },
+        Some(v) => v,
+    };
+    let raw: @(T::reads(<[u8; N] as IntoBytes>::bytes(buf), snap!(y))) = _;
+    let value = snap!(y);
+    let read: @(T::reads(T::bytes(original), snap!(y))) =
+        subst(equal, |z: List<Snap<u8>>| T::reads(z, value), raw);
+    let eq = reads_one<T>(T::bytes(original), snap!(y), original, read, r, f);
+    y # (eq)
+}
+
+// Compose the byte law with the two directions of the domain codec.
+pub fn round_trip<
+    T: Serialize<W> + Deserialize<W>,
+    W: Copy + IntoBytes + TryFromBytes,
+    const N: usize,
+>(x: T) -> (y: T)
+    needs(
+        @(layout_size<W>() === layout_size<[u8; N]>()),
+        @(layout_fits<[u8; N]>()),
+        @(layout_fits<W>()),
+    )
+    gives(@(snap!(y) === snap!(x)))
+{
+    let input = snap!(x);
+    let wire = x.archive();
+    let a = snap!(wire);
+    let original: @(T::restore(a) === input) = _;
+    let restored = wire_round_trip<W, N>(wire);
+    let same: @(snap!(restored) === a) = _;
+    let exact = std::logical::congr(same, |v: Snap<W>| T::restore(v));
+    let y = T::deserialize(restored);
+    let reconstructed: @(snap!(y) === T::restore(snap!(restored))) = _;
+    let meaning: @(T::restore(snap!(restored)) === T::restore(a)) = exact;
+    let eq = std::logical::trans(reconstructed, std::logical::trans(meaning, original));
+    y # (eq)
+}
+
+// For alignment-one records there is also a direct borrowed round trip.
+// The back reference is tied to the original place and no buffer is allocated.
+use foundation::mem::{layout_align, fits, value_size};
+
+pub fn borrow_back<T: IntoBytes + TryFromBytes>(t: &T) -> (back: &T)
+    needs(@(layout_align<T>() === 1), f: @(layout_fits<T>()))
+    gives(@(snap!(back) === snap!(t)))
+{
+    let original = snap!(t);
+    let raw = &t.view<[u8]>();
+    let bytes = snap!(raw);
+    let read: @(<[u8] as TryFromBytes>::reads(T::bytes(original), bytes)) = _;
+    let same: @(<[u8] as IntoBytes>::bytes(bytes) === T::bytes(original)) =
+        bytes_read<[u8]>(T::bytes(original), bytes, read);
+    let rev: @(T::bytes(original) === <[u8] as IntoBytes>::bytes(bytes)) = sym(same);
+    let r = reads_bytes<T>(original, _);
+    let valid = reads_valid<T>(T::bytes(original), original, r);
+    let ok: @(T::valid(<[u8] as IntoBytes>::bytes(bytes))) =
+        subst(rev, |z: List<Snap<u8>>| T::valid(z), valid);
+    let size: @(fits<T>(value_size<[u8]>(bytes))) = _;
+    let back = &raw.view<T>();
+    let raw_read: @(T::reads(<[u8] as IntoBytes>::bytes(bytes), snap!(back))) = _;
+    let value = snap!(back);
+    let exact: @(T::reads(T::bytes(original), value)) =
+        subst(same, |z: List<Snap<u8>>| T::reads(z, value), raw_read);
+    let eq = reads_one<T>(T::bytes(original), value, original, exact, r, f);
+    back # (eq)
+}
+
+use std::lifetime::{Ref, Lifetime, Alive};
+
+pub fn access<W: TryFromBytes, k: Lifetime>(bytes: Ref<k, [u8]>) -> Option<Ref<k, W>>
+    needs(&Alive<k>)
+{
+    bytes.try_view<W>()
+}
+
+use foundation::logical::snapshots;
+
+// Any length, including zero. The frame or transport owes equality of
+// the element bytes. The checked view and copy_vec supply the other facts.
+pub logic fn vector_law<T: Copy + IntoBytes + TryFromBytes>(
+    input: Snap<[T]>,
+    view: Snap<[T]>,
+    owned: Snap<Vec<T, Malloc>>,
+    stride: @(0 < layout_size<T>()),
+    fit: @(layout_fits<[T]>()),
+    bytes: @(<[T] as IntoBytes>::bytes(view) === <[T] as IntoBytes>::bytes(input)),
+    copied: @(Vec::elems(owned) === snapshots<T>(view)),
+) -> @(Vec::elems(owned) === snapshots<T>(input)) {
+    let p = reads_bytes<[T]>(input, _);
+    let q = reads_bytes<[T]>(view, _);
+    let read: @(<[T] as TryFromBytes>::reads(<[T] as IntoBytes>::bytes(input), view)) =
+        subst(bytes, |z: List<Snap<u8>>| <[T] as TryFromBytes>::reads(z, view), q);
+    let same = reads_one<[T]>(<[T] as IntoBytes>::bytes(input), view, input, read, p, fit);
+    subst(same, |s: Snap<[T]>| Vec::elems(owned) === snapshots<T>(s), copied)
+}

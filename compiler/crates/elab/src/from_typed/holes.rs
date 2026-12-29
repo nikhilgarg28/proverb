@@ -878,12 +878,24 @@ impl<'a, 'p> Walk<'a, 'p> {
         facts.extend(laws::concrete_entries(self.k, st, &self.l, goal));
         let mut l = self.l.clone();
         l.extend(facts.iter().map(|(x, p, _)| (x.clone(), search::prop(*p))));
-        let goal = search::prop(goal);
-        let found = self.search.solution(id, hole, self.k, st, &l, &goal);
+        let target = search::prop(goal);
+        let found = self.search.solution(id, hole, self.k, st, &l, &target);
+        // A logic body uses this walk instead of the body checker's
+        // by_laws fallback. Both extend only an automatic hole.
+        let found = found.or_else(|why| {
+            if !is_written(id)
+                && matches!(st.tm_view(hole), View::Hole { .. })
+                && let Some(p) = laws::validity(self.k, st, &l, goal)
+                && search::has_type(self.k, st, &l, p, &target)
+            {
+                return Ok(p);
+            }
+            Err(why)
+        });
         found
             .and_then(|proof| term::lets(st, proof, &facts).ok_or(None))
             .map_err(|why| {
-                why.or_else(|| self.search.why(id, self.k, st, &l, &goal, &self.written))
+                why.or_else(|| self.search.why(id, self.k, st, &l, &target, &self.written))
             })
     }
 

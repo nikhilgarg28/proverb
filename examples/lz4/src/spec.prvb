@@ -1,0 +1,64 @@
+use std::logical::{List, length, snapshots, Model, read_at};
+
+pub type Bytes = List<Snap<u8>>;
+
+// The first n bytes of data are the payload of this short literal block.
+pub prop Payload(block: Bytes, data: Bytes, n: Nat) {
+    Literals => {
+        length(block) === 1 + n && n <= length(data)
+            && forall |i: Nat|
+                i < n ==> u8::model(read_at(block, 1 + i, _)) === u8::model(read_at(data, i, _))
+    }
+}
+
+// One final literal run. The encoder always clears the unused low nibble.
+pub fn encode_short(input: &[u8], block: &mut [u8])
+    needs(@(input.len() < 15), @(block.len() === 1 + input.len()))
+    gives(
+        @(final!(block).len() === 1 + input.len()),
+        @(final!(block)[0] >> 4 === input.len()),
+        @(final!(block)[0] === (input.len() << 4)),
+        @Payload(snapshots(snap!(final!(block))), snapshots(snap!(input)), input.len()),
+    );
+
+// Decode using the full block decoder. The header and space checks rule out failure.
+pub fn unpack(input: &[u8], out: &mut [u8]) -> (size: usize)
+    needs(
+        @(0 < input.len()),
+        @(input[0] >> 4 < 15),
+        @((input[0] >> 4) + 1 === input.len()),
+        @(input.len() <= out.len() + 1),
+    )
+    gives(
+        @(size + 1 === input.len()),
+        @(size <= final!(out).len()),
+        @Payload(snapshots(snap!(input)), snapshots(snap!(final!(out))), size),
+    );
+
+pub logic fn roundtrip(
+    input: Bytes,
+    block: Bytes,
+    out: Bytes,
+    n: Nat,
+    size: @(n === length(input)),
+    fits: @(n <= length(out)),
+    encoded: @Payload(block, input, length(input)),
+    decoded: @Payload(block, out, n),
+) -> @(
+    forall |i: Nat|
+        i < length(input) ==> u8::model(read_at(out, i, _)) === u8::model(read_at(input, i, _))
+);
+
+// Scenario template. Proverb checks the completed copy in impl.prvb.
+#[cfg(false)]
+fn encode_then_decode(input: &[u8], block: &mut [u8], out: &mut [u8])
+    needs(@(input.len() < 15), @(block.len() === 1 + input.len()), @(input.len() <= out.len()))
+{
+    encode_short(&input, &mut block);
+    let n = unpack(&block, &mut out);
+    prove!(n === input.len());
+    prove!(forall |i: Nat| i < input.len() ==> out[i] === input[i])
+        by {
+            todo
+        };
+}

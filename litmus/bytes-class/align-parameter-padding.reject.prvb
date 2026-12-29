@@ -1,0 +1,13 @@
+//~ question: May a struct aligned by a const parameter have `IntoBytes`, when no field mentions the parameter?
+//~ spec: bytes.class.derive, layout.repr.align
+//~ rfc: 0111
+
+use foundation::mem::IntoBytes;
+
+#[repr(C, align(ALIGN))]
+#[derive(IntoBytes)] //~ error[P0297]: there may be bytes after `n`
+struct Line<const ALIGN: usize> {
+    n: u32,
+}
+
+fn main() {}
