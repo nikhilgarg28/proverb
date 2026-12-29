@@ -9391,5 +9391,85 @@
         "scope": "The closed-list reading distinguishes Static from Ref and RefMut on the same unsized target."
       }
     ]
+  },
+  "Text positions, search and byte operations": {
+    "rules": [
+      "ops.split",
+      "syntax.expr",
+      "text.boundary",
+      "text.compare",
+      "text.decode",
+      "text.search",
+      "text.slice",
+      "text.str",
+      "text.str.valid"
+    ],
+    "open": "Bind the obligations to the source proof environment, location model and library implementation. Include parser composition on arbitrary binder lists and type arguments.",
+    "evidence": [
+      {
+        "proof": "TextPoint.criterion",
+        "rules": [
+          "text.boundary",
+          "text.decode",
+          "text.slice",
+          "text.search"
+        ],
+        "scope": "The prefix test and the split into two valid scalar encodings are equivalent on the same input."
+      },
+      {
+        "proof": "TextInterval.result",
+        "rules": [
+          "text.slice",
+          "text.str.valid",
+          "ops.split"
+        ],
+        "scope": "The compiled view coincides with the original region at its adjusted offset and has a valid, exactly sized byte sequence."
+      },
+      {
+        "proof": "TextFind.positions",
+        "rules": [
+          "text.search",
+          "text.boundary",
+          "text.decode",
+          "text.slice"
+        ],
+        "scope": "A byte match forces the start and end cuts required for decoding and text projection."
+      },
+      {
+        "proof": "TextFind.usable",
+        "rules": [
+          "text.search",
+          "text.boundary",
+          "text.decode",
+          "text.slice"
+        ],
+        "scope": "The first match can be decoded and both adjacent intervals sliced without further dynamic checks."
+      },
+      {
+        "proof": "TextCases.asserted",
+        "rules": [
+          "text.slice",
+          "text.boundary",
+          "text.search"
+        ],
+        "scope": "A successful boundary assertion licenses either one-ended range."
+      },
+      {
+        "proof": "TextBinder.parsed",
+        "rules": [
+          "syntax.expr",
+          "text.search"
+        ],
+        "scope": "The revised quantifiers in the search contract use exactly the grammar delimiters."
+      },
+      {
+        "proof": "TextCompare.agreement",
+        "rules": [
+          "text.compare",
+          "text.str"
+        ],
+        "scope": "The shared byte model fixes equality, order and the trace with no intermediate normalization."
+      }
+    ]
   }
 }

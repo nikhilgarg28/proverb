@@ -738,6 +738,35 @@ The local resolver leaves the derivation of ordinary evidence to the
 surrounding rules. Generation consumes the resolved form as described
 below.
 
+### Character boundaries and text search
+
+A [boundary](TextPoint.lean) splits valid bytes into two encodings.
+All positions are byte offsets. A valid prefix within the input is
+necessary and sufficient. For an offset strictly within the input,
+the [first-byte theorem](TextLead.lean) gives an equivalent local test.
+It excludes every continuation byte, including those of four-byte scalars.
+
+[Text slicing](TextInterval.lean) consumes evidence for the written
+endpoints and for their order when both are present. The plan has
+only the region, adjusted offset and byte count. The same judgment
+constructs a valid text view. [Character decoding](TextRune.lean)
+starts at any nonterminal boundary. Its result is the unique character
+and width satisfying the postcondition, with the subsequent boundary
+and byte interval proved on the original text.
+
+[Search](TextFind.lean) compares a logical byte interval with a scalar
+encoding. The match itself implies both endpoints are boundaries.
+This avoids requiring a source slice to be legal before establishing
+the boundaries. The first successful occurrence is minimal among all
+natural positions. Failure excludes every occurrence. The two attributed
+RFC 0028 cases exercise the [quantifier syntax](TextBinder.lean) alone.
+[Separate examples](TextCases.lean) include splitting at the first
+equals sign after a multibyte character, decoding a four-byte character,
+rejecting reversed and interior cuts and distinguishing precomposed
+and combining spellings. [Comparison and hash events](TextCompare.lean)
+inherit the byte slice operations, with no assumption that unequal
+sequences give different traces.
+
 ### Unsized places and text
 
 Start with [place formation and uses](ViewOrigin.lean). A slice or

@@ -19837,6 +19837,17 @@
         ],
         "quote": "requiring its precondition at the use as a hole with no runtime check",
         "scope": "The proved primitive step is exact on fitting inputs. This does not establish proof search at the use or absence of emitted checks."
+      },
+      {
+        "quote": "A `str` slice `s[a..b]`: bounds, and both ends on character boundaries",
+        "scope": "Text slicing requires both boundaries and the order and bound before emitting an unchecked address and extent.",
+        "exhaustive": "All requests with missing evidence fail before a plan is produced. Every admitted request has the prescribed range.",
+        "proofs": [
+          "TextInterval.lowered",
+          "TextInterval.required",
+          "TextInterval.result",
+          "TextCases.parts"
+        ]
       }
     ]
   },
@@ -23569,6 +23580,21 @@
       "litmus-packages/closure-needs/through-a-handle.accept.json": "ClosureParseCases.handle"
     }
   },
+  "syntax.expr": {
+    "open": "Check all other forms and precedence and obtain the child binder list, patterns, types and body from the token stream.",
+    "parts": [
+      {
+        "quote": "(`forall` | `exists`) `|` list(pattern (`:` type)?) `|` expr",
+        "scope": "After the subproductions have been recognized, a universal or existential prefix requires bars on both sides of the list. The old dot form is excluded.",
+        "exhaustive": "The delimiter judgment accepts exactly the displayed sequence of five parts.",
+        "proofs": [
+          "TextBinder.parsed",
+          "TextBinder.bars",
+          "TextBinder.dot"
+        ]
+      }
+    ]
+  },
   "syntax.type": {
     "open": "Cover the other type productions including pointers with contracts under RFC 0135, arrays, paths, generics, projections and their remaining fixtures.",
     "parts": [
@@ -23786,6 +23812,45 @@
       }
     ]
   },
+  "text.boundary": {
+    "complete": "Positions are byte offsets in already valid text. A cut is a decomposition into a prefix and suffix of encoded scalars. A nonempty suffix begins with a first byte and an empty suffix gives the end. The test takes arbitrary natural positions, including out-of-range ones.",
+    "parts": [
+      {
+        "quote": "`boundary(s, i)` is the logic predicate that `i` is 0, or the length of `s`, or the position of a byte that begins a character.",
+        "scope": "Prove that cuts include both endpoints, are bounded and identify precisely the leading bytes at interior positions. The bytes to either side always encode scalar lists.",
+        "exhaustive": "Decompose an arbitrary sequence of encoded characters at its start, inside its first character, or in its tail. A complete character match forces cuts at both ends.",
+        "proofs": [
+          "TextPoint.ends",
+          "TextPoint.bounded",
+          "TextPoint.starting",
+          "TextPoint.after",
+          "TextPoint.criterion",
+          "TextInterval.obligations",
+          "TextInterval.valid",
+          "TextLead.bits",
+          "TextLead.origin",
+          "TextLead.interior",
+          "TextRune.next_point",
+          "TextRune.here",
+          "TextFind.positions",
+          "TextFind.usable"
+        ]
+      },
+      {
+        "quote": "`s.is_boundary(i)` tests it and gives the fact: ``` fn is_boundary(&self, i: usize) -> (r: bool) gives(@(r <==> boundary(self, i))); ```",
+        "scope": "Compute the exact predicate by validating the prefix and checking the bound. Expose the Boolean equivalence on both outcomes, with examples of valid and invalid bytes and offsets.",
+        "exhaustive": "The equivalence holds for all input positions. Passing a test supplies the witness for either form of a one-ended slice.",
+        "proofs": [
+          "TextPoint.checked",
+          "TextPoint.queried",
+          "TextCases.divider",
+          "TextCases.asserted",
+          "TextCases.multibyte",
+          "TextCases.invalid"
+        ]
+      }
+    ]
+  },
   "text.bytes": {
     "complete": "Model the borrowed region, byte offset and bounded contents after ordinary borrow checks. UTF-8 failure carries no further specified diagnostic data here. Propagation of an arbitrary Result is outside this library contract.",
     "parts": [
@@ -23865,6 +23930,65 @@
       }
     ]
   },
+  "text.compare": {
+    "complete": "Parameterize by the byte slice order and its hash event sequence. The judgment does not fix their implementation or require injective hashing. It compares arbitrary valid byte views without reference to storage identity.",
+    "parts": [
+      {
+        "quote": "Equality, ordering and hashing of `str` are those of its bytes.",
+        "scope": "Return precisely structural byte equality and the supplied byte ordering and trace. Equality agrees with the equal ordering and implies agreement of traces.",
+        "exhaustive": "Both directions constrain every observation for arbitrary byte operations with lawful equality and arbitrary input regions.",
+        "proofs": [
+          "TextCompare.agreement",
+          "TextCompare.coherent",
+          "TextCompare.relocated"
+        ]
+      },
+      {
+        "quote": "There is no normalization.",
+        "scope": "Preserve the exact input sequences, including distinct spellings of an accented character.",
+        "exhaustive": "The universal characterization uses the original bytes for all three observations. The two valid encodings have distinct equality and ordering results even when the text is canonically equivalent.",
+        "proofs": [
+          "TextCompare.agreement",
+          "TextCompare.distinct",
+          "TextCases.unnormalized"
+        ]
+      }
+    ]
+  },
+  "text.decode": {
+    "complete": "The call domain consists of witnessed interior character starts in valid text. Count is a natural number proved to fit the target word. A call has one result and cannot reject on this domain.",
+    "parts": [
+      {
+        "quote": "`decode_at` reads the character at a boundary and says where the next one starts. It cannot fail.",
+        "scope": "Read the first scalar of the suffix and compute its width. Uniqueness follows by applying the decoder to any matching byte prefix.",
+        "exhaustive": "Every in-range boundary yields a nonempty suffix. Its first encoded scalar forces the character and puts the next position at a boundary.",
+        "proofs": [
+          "TextPoint.ends",
+          "TextPoint.bounded",
+          "TextPoint.starting",
+          "TextPoint.after",
+          "TextPoint.criterion",
+          "TextLead.width",
+          "TextRune.at_offset",
+          "TextRune.forced",
+          "TextRune.next_point",
+          "TextRune.here"
+        ]
+      },
+      {
+        "quote": "``` fn decode_at(&self, i: usize) -> (c: char, width: usize) needs(@(i < self.len() && boundary(self, i))) gives(@(width === c.len_utf8() && i + width <= self.len() && boundary(self, i + width) && self[i..i + width] === encode_utf8(c))); ```",
+        "scope": "Check every field of the postcondition including byte equality and the end of the last character. Tie the read to positions found by byte search.",
+        "exhaustive": "For any supplied input proof, an output satisfies the postcondition exactly when equal to the returned character and width. The width fits and the slice is legal.",
+        "proofs": [
+          "TextRune.exact_read",
+          "TextRune.returned",
+          "TextFind.positions",
+          "TextFind.usable",
+          "TextCases.multibyte"
+        ]
+      }
+    ]
+  },
   "text.lit.str": {
     "open": "Check UTF-8, spelling, escapes, construction of a static place and its byte model, and availability in evaluation.",
     "parts": [
@@ -23901,6 +24025,145 @@
         "proofs": [
           "ViewEdit.cannot",
           "ViewEdit.writes"
+        ]
+      }
+    ]
+  },
+  "text.search": {
+    "complete": "A logical occurrence compares bytes to a scalar encoding before establishing alignment. Requiring a source text slice at that point would assume the conclusion. The generic position guarantee is proved for every matching interval. The library function returns the least match. RFC 0028 revises the printed quantifiers. Its two examples exercise only the delimiters.",
+    "parts": [
+      {
+        "quote": "A function that locates something in a `str` returns positions and the facts that they are boundaries, so that slicing at them needs nothing more.",
+        "scope": "Prove the general occurrence guarantee on arbitrary valid text. An interior continuation byte cannot begin a complete scalar match.",
+        "exhaustive": "Every matching offset and its successor are in bounds and aligned independently of the search procedure.",
+        "proofs": [
+          "TextPoint.ends",
+          "TextPoint.bounded",
+          "TextPoint.starting",
+          "TextPoint.after",
+          "TextPoint.criterion",
+          "TextLead.width",
+          "TextLead.bits",
+          "TextLead.origin",
+          "TextLead.interior",
+          "TextFind.positions",
+          "TextFind.inside",
+          "TextFind.usable"
+        ]
+      },
+      {
+        "quote": "``` fn find(&self, c: char) -> (r: Option<usize>) gives(@(match r { Some(i) => occurs(self, i, c) && forall j: Nat. j < i ==> !occurs(self, j, c), None => forall j: Nat. !occurs(self, j, c), }));",
+        "scope": "Compute the first match over byte offsets. Give an exact result contract including absence even beyond the last possible starting position. Enforce the revised quantifier spelling on recognized binder lists and bodies.",
+        "exhaustive": "Induction covers every scanned interval and a match is always strictly inside the input. The two return forms exclude one another and agree uniquely with the specification.",
+        "authority": [
+          {
+            "rfc": "0028",
+            "revision": "Its example's quantifiers are written `forall |j: Nat| ..`."
+          }
+        ],
+        "proofs": [
+          "TextFind.hit_iff",
+          "TextFind.scanned",
+          "TextFind.earliest",
+          "TextFind.unique",
+          "TextFind.contract",
+          "TextBinder.parsed",
+          "TextBinder.bars",
+          "TextBinder.dot"
+        ]
+      },
+      {
+        "quote": "logic fn encode_utf8(c: char) -> Seq<u8>; // one to four bytes; its length is c.len_utf8() logic fn occurs(s: str, i: Nat, c: char) -> Prop { i + c.len_utf8() <= s.len() && s[i..i + c.len_utf8()] === encode_utf8(c) } logic fn occurs_bounds(s: str, i: Nat, c: char) -> @(occurs(s, i, c) ==> boundary(s, i) && boundary(s, i + c.len_utf8()));",
+        "scope": "Model a match by the stated length inequality and equality to the byte interval. Derive the start and end boundaries from exactly those two hypotheses.",
+        "exhaustive": "The one-to-four byte encoding has one initial byte and only continuations thereafter. The proof permits arbitrary starts before deriving alignment.",
+        "proofs": [
+          "TextRune.at_offset",
+          "TextRune.forced",
+          "TextRune.next_point",
+          "TextRune.here",
+          "TextLead.width",
+          "TextLead.bits",
+          "TextLead.interior",
+          "TextFind.positions"
+        ]
+      },
+      {
+        "quote": "let eq = line.find('=')?; let key = &line[..eq]; let val = &line[eq + 1..]; ```",
+        "scope": "The first equals sign supplies the two legal one-ended ranges. The second starts one byte later.",
+        "exhaustive": "For any input returning an equals sign, the position and its successor fit and are valid cuts. Test a non-ASCII prefix and a repeated separator.",
+        "proofs": [
+          "TextFind.usable",
+          "TextCases.divider",
+          "TextCases.parts",
+          "TextCases.multibyte"
+        ]
+      },
+      {
+        "quote": "A position that did not come from such a function is made usable by a test: `assert(s.is_boundary(n));`.",
+        "scope": "Use a successful boundary assertion directly to form one-ended ranges.",
+        "exhaustive": "Applies to any valid text and offset, including either endpoint.",
+        "proofs": [
+          "TextCases.asserted"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus-packages/surface-grammar/quantifier-dot.reject.json": "TextBinder.dot",
+      "litmus-packages/surface-grammar/quantifier-spelling.accept.json": "TextBinder.bars"
+    }
+  },
+  "text.slice": {
+    "complete": "Given a valid borrowed text region and the written offsets, separate proof admission from the arithmetic of forming a view. The region is already well formed. The model accounts for the resulting bytes independently of runtime address representation.",
+    "parts": [
+      {
+        "quote": "`s[a..b]` yields the `str` between two positions.",
+        "scope": "The output shares the original region, starts at its old offset plus the lower endpoint, and has precisely the intervening bytes, which again form valid UTF-8.",
+        "exhaustive": "Any legal pair cuts off an encoded suffix of the prefix ending at the right endpoint. The proof includes empty slices.",
+        "proofs": [
+          "TextPoint.ends",
+          "TextPoint.bounded",
+          "TextPoint.starting",
+          "TextPoint.after",
+          "TextPoint.criterion",
+          "TextInterval.valid",
+          "TextInterval.result",
+          "TextRune.next_point",
+          "TextRune.here",
+          "TextRune.returned"
+        ]
+      },
+      {
+        "quote": "It is a proved operation ([ops.split](06-operations.md)): it needs `a <= b`, `b <= s.len()`, `boundary(s, a)` and `boundary(s, b)`, and emits no check.",
+        "scope": "Require evidence of both boundaries, bounds and order. The resulting plan computes only region, offset and extent.",
+        "exhaustive": "The acceptance equivalence covers every request. The compiled plan contains no boundary or range test.",
+        "proofs": [
+          "TextInterval.obligations",
+          "TextInterval.lowered",
+          "TextInterval.required",
+          "TextInterval.result",
+          "TextCases.parts",
+          "TextCases.invalid"
+        ]
+      },
+      {
+        "quote": "`s[a..]` and `s[..b]` need the fact for the one position written.",
+        "scope": "Use the inherent start and end when omitted. A boundary implies the necessary bound on the written offset.",
+        "exhaustive": "Exhaust all four combinations of written endpoints. Both a successful search and a successful test suffice.",
+        "proofs": [
+          "TextInterval.obligations",
+          "TextFind.positions",
+          "TextFind.usable",
+          "TextCases.asserted",
+          "TextCases.divider",
+          "TextCases.multibyte"
+        ]
+      },
+      {
+        "quote": "There is no `s[i]`; a byte is `s.bytes()[i]`.",
+        "scope": "Refuse direct indexing and route byte projection through the shared library view.",
+        "exhaustive": "The rejection applies to every position independently of the contents and the available boundary evidence.",
+        "proofs": [
+          "TextInterval.required"
         ]
       }
     ]
@@ -23948,7 +24211,10 @@
         "proofs": [
           "ViewText.same",
           "ViewLength.text",
-          "ViewCases.bytes"
+          "ViewCases.bytes",
+          "TextCompare.agreement",
+          "TextCompare.relocated",
+          "TextCases.unnormalized"
         ]
       }
     ]
@@ -23988,7 +24254,9 @@
           "ViewEdit.bad_edit",
           "ViewEdit.possible",
           "ViewCases.bytes",
-          "ViewCases.two_ascii"
+          "ViewCases.two_ascii",
+          "TextInterval.valid",
+          "TextInterval.result"
         ]
       }
     ]

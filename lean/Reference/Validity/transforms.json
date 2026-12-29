@@ -1182,6 +1182,12 @@
     }
   },
   "Elaboration": {
+    "TextInterval": {
+      "Reference.Validity.TextInterval.lower": ["required"],
+      "evidence": ["obligations", "result", "valid"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.TextInterval.lower": ["lowered"]
+    },
     "JoinBlockCases": {
       "Reference.Validity.JoinBlockCases.compare": ["assigned", "lost", "stale"],
       "Reference.Validity.JoinSignature.signature": ["leaving"]
@@ -1681,6 +1687,37 @@
     }
   },
   "Execution": {
+    "TextCases": {
+      "Reference.Validity.TextCompare.compare": ["unnormalized"],
+      "Reference.Validity.TextFind.find": ["multibyte"],
+      "evidence": ["asserted", "divider", "invalid", "parts"]
+    },
+    "TextCompare": {
+      "Reference.Validity.TextCompare.compare": ["agreement", "coherent", "distinct", "relocated"],
+      "stage": ["stage"]
+    },
+    "TextFind": {
+      "Reference.Validity.TextFind.find": ["contract", "earliest"],
+      "Reference.Validity.TextFind.hit": ["hit_iff"],
+      "Reference.Validity.TextFind.scan": ["scanned"],
+      "evidence": ["inside", "positions", "unique", "usable"],
+      "stage": ["stage"]
+    },
+    "TextRune": {
+      "Reference.Validity.TextRune.current": ["forced"],
+      "Reference.Validity.TextRune.read": ["exact_read"],
+      "evidence": ["at_offset", "here", "next_point", "returned"],
+      "stage": ["stage"]
+    },
+    "TextLead": {
+      "evidence": ["bits", "interior", "origin", "width"]
+    },
+    "TextPoint": {
+      "Reference.Validity.TextPoint.check": ["checked"],
+      "evidence": ["after", "bounded", "criterion", "ends", "starting"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.TextPoint.query": ["queried"]
+    },
     "EntryHistory": {
       "evidence": ["advance", "different", "fresh", "issue_step", "repeat_call", "simulated"]
     },
@@ -2194,6 +2231,11 @@
     }
   },
   "Parsing": {
+    "TextBinder": {
+      "Reference.Validity.TextBinder.parse": ["bars", "dot"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.TextBinder.parse": ["parsed"]
+    },
     "PeriodAs": {
       "Reference.Validity.PeriodAs.split": ["exact_split", "first"],
       "Reference.Validity.Stage.check": ["cast", "name", "nested"],

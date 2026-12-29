@@ -3561,6 +3561,35 @@ example : RuleTask.apply (some (Transforms.ViewScalar.stage 65 .missing))
 
 end
 
+section
+open Validity.TextCases (line)
+
+example : RuleTask.apply (some (Transforms.TextPoint.stage line 4)) .pending =
+    .advance (.filled false) := rfl
+
+example : RuleTask.apply (some (Transforms.TextInterval.stage line
+    (.missing ⟨none,some 2⟩))) .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.TextInterval.stage line
+    (.range ⟨none,some 2⟩ (Validity.TextCases.divider line 2 rfl).1))) .pending =
+    .advance (.filled ⟨1,8,2⟩) := rfl
+
+example : RuleTask.apply (some (Transforms.TextRune.stage line
+    ⟨3,(Validity.TextPoint.checked line.valid 3).mp rfl,by decide⟩)) .pending =
+    .advance (.filled ⟨'😀',4⟩) := rfl
+
+example : RuleTask.apply (some (Transforms.TextFind.stage line '=')) .pending =
+    .advance (.filled (some 2)) := rfl
+
+example : RuleTask.apply (some (Transforms.TextFind.stage line 'x')) .pending =
+    .advance (.filled none) := rfl
+
+example : RuleTask.apply (some (Transforms.TextBinder.stage
+    [.keyword .universal,.names [(4,some 7)],.dot,.expression 2])) .pending =
+    .reject () := rfl
+
+end
+
 -- The existence of a semantic interpretation uses classical logic.
 -- No other decision judgment may obtain it by choice.
 open Lean in
@@ -4078,7 +4107,11 @@ run_cmd do
         `Reference.Validity.ViewSnapshot, `Reference.Validity.ViewRange,
         `Reference.Validity.ViewDecode, `Reference.Validity.ViewText,
         `Reference.Validity.ViewEdit, `Reference.Validity.ViewLength,
-        `Reference.Validity.ViewScalar, `Reference.Validity.ViewCases].any
+        `Reference.Validity.ViewScalar, `Reference.Validity.ViewCases,
+        `Reference.Validity.TextPoint, `Reference.Validity.TextInterval,
+        `Reference.Validity.TextLead, `Reference.Validity.TextRune,
+        `Reference.Validity.TextFind, `Reference.Validity.TextCompare,
+        `Reference.Validity.TextBinder, `Reference.Validity.TextCases].any
         (·.isPrefixOf user) && !user.isInternal && user != ``Validity.ClassicalGuard.satisfiable then
       for ax in ← collectAxioms name do
         unless #[``propext, ``Quot.sound].contains ax do

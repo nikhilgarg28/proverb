@@ -981,6 +981,14 @@ import Reference.Validity.ViewEdit
 import Reference.Validity.ViewLength
 import Reference.Validity.ViewScalar
 import Reference.Validity.ViewCases
+import Reference.Validity.TextPoint
+import Reference.Validity.TextInterval
+import Reference.Validity.TextLead
+import Reference.Validity.TextRune
+import Reference.Validity.TextFind
+import Reference.Validity.TextCompare
+import Reference.Validity.TextBinder
+import Reference.Validity.TextCases
 import Reference.Validity.SelfCases
 import Reference.Validity.NamedDecision
 import Reference.Validity.NamedCases
