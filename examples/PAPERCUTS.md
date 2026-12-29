@@ -6,7 +6,7 @@ holds the 14 reports from the [five diaries](PROGRAMS.md#field-notes)
 and six from proof inference. Fifteen of the 20 are marked resolved
 on that branch. [#974][inference-build] resolves the other five,
 including the applied decoder guarantee. A [follow-up][inferred-conjunction]
-tracks the last intermediate annotation. Outside those 20, #973 also
+now removes the last intermediate annotation. Outside those 20, #973 also
 resolves a spelling difference from the slice RFC and an unused import
 warning from the map experiment. None of the fixes is in the baseline
 [`6537054ed`][base].
@@ -63,8 +63,10 @@ An unconditional guarantee such as `sym(h(0))` and a [conditional
 one][returned-proof-after-match] both work on [#974][inference-build].
 For the latter, match the result that came back with `h`. In LZ4 I could
 use the same named proof [in both arms](lz4/DIARY.md#using-the-same-guarantee-in-both-arms).
-Extracting a conjunct with `let copy = right(all);` also works when
-`all` has a written type. Omitting that type [still fails][inferred-conjunction].
+In the [latest run](lz4/DIARY.md#removing-both-intermediate-proof-types),
+`let all = read(room);` and `let copy = right(all);` both work.
+The compiler retains any premises the author wrote. Arithmetic
+inside a closure can still need an explicit [parameter type](https://github.com/nikhilgarg28/proverb/blob/codex/example-polish/issues/proof-closure-arithmetic.md).
 
 ## Which suggestions can share a solution?
 

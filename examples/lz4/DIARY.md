@@ -547,11 +547,51 @@ first computed 12 typed bodies, the next reused all 12. All ten tests
 passed, including the overlapping copy and two encodings of the same
 payload.
 
-One line is still doing real work. With `let all = read(room);` the next
+At that point one line still did real work. With `let all = read(room);` the next
 line reported P0200 at `right(all)`. The checker needs to distinguish an
 internal guard from an implication I wrote. I recorded a [follow-up](https://github.com/nikhilgarg28/proverb/blob/codex/build-proof-arguments/issues/proof-argument-through-inferred-conjunction.md)
 with both cases. This simplification preserves the existing contract
 for short literal blocks. It does not extend the proof to all LZ4 blocks.
+
+### Removing both intermediate proof types
+
+On [#974 at `1582d2c86`](https://github.com/nikhilgarg28/proverb/commit/1582d2c86)
+I tried the [short form](inferred.patch) again, this time on the decoder
+with four guarantees. The second one is still the short literal case.
+
+```proverb-loose
+let decoded # (_, read, _, _) = decode(&input, &mut out);
+match decoded {
+    None => std::ops::unreachable(read(room)),
+    Some(size) => {
+        let all = read(room);
+        let _size: @(size + 1 === input.len()) = _;
+        let copy = right(all);
+        // The byte proof in the constructor is now just
+        // |j, h| std::logical::sym(copy(j, h, _, _)).
+    },
+}
+```
+
+The compiler keeps the written argument count from `decode`. When it
+checks `right(all)` it can tell that a bounds premise was added
+internally. A premise I actually wrote is still required, even if it
+says exactly what the left side says. Adding such a premise in a
+separate library broke the unchanged client. Supplying it fixed the
+call. I also needed the inference to happen inside the constructor
+closure. Only there can the compiler see the index `j` and its bound.
+
+To repeat, apply `git apply examples/lz4/inferred.patch` on its own.
+The library passed with warnings denied, a second check reused all
+18 typed bodies and agreed with fresh verification, and all eleven
+block tests passed with `--verify-incremental`. The claims still
+describe the very same bytes. No proof of general match acceptance
+follows from reducing the amount of proof text.
+
+One remaining rough edge showed up in the [smaller test](https://github.com/nikhilgarg28/proverb/blob/codex/example-polish/issues/proof-closure-arithmetic.md).
+Using `i + 0` in place of the index `i` gave P0300 even after writing
+the type of the proof being applied. Writing `|i: Nat, lo|` fixed it.
+Then `i + 1` failed at the intended proof obligation.
 
 ## Timings
 

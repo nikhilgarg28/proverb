@@ -19,7 +19,7 @@ a reference test today without enabling the proposed language rule.
 | Slice snapshots and range proofs | [RFC 0181, #962][slices] | [#971][slice-build] · draft | The [three free calls](ranges/README.md#taking-the-lemmas-from-std) checked from std in the tree, LZ4 and allocator. The two conversions preserve exact elements. |
 | Logical range indexing | [RFC 0189, #995][ranges-rfc] | [#996][ranges-build] · draft | Explicit calls check the proposed obligations. Resolve [nested call growth][range-cost] before enabling brackets. |
 | Methods on proof receivers | [RFC 0182, #970][methods] | [#972][method-build] · draft | Free-lemma clients in two packages, including loss of a public lemma. Next, check the method form against the same obligations. |
-| Proof argument inference | [Existing RFC 0088, #317][inference] | [Build #974][inference-build] · draft, with small fixes in [#973][polish] | Nested results, named facts, block tails and proof fields now compose. The decoder can apply a named guarantee in either arm. Its intermediate conjunction still needs an annotation. |
+| Proof argument inference | [Existing RFC 0088, #317][inference] | [Build #974][inference-build] · draft, with small fixes in [#973][polish] | Nested results, named facts, block tails and proof fields now compose. [The decoder](lz4/inferred.patch) uses one named guarantee in both arms and infers both intermediate proofs. |
 | Mutable slice lengths | [RFC 0176, #940][len] | [#943][len-build] | [LZ4 retest](lz4/DIARY.md#which-length-proofs-can-go-away) replaced both mutable loop witnesses with one local fact. The signature still needs a bound. Removing the last fact took 187 seconds to fail. |
 
 ## Delivery order
@@ -78,10 +78,11 @@ the same cache.
 [Conditional evidence in the decoder](lz4/DIARY.md#using-the-same-guarantee-in-both-arms)
 now works on the draft. The kernel checks a transport along the
 constructor equation for the matched result. Taking another guarantee,
-overwriting the result or mutating the output all fail. The [remaining
-annotation](https://github.com/nikhilgarg28/proverb/blob/codex/build-proof-arguments/issues/proof-argument-through-inferred-conjunction.md)
-tells the next lemma what the right conjunct says before the compiler
-adds its internal premise.
+overwriting the result or mutating the output all fail. The [shorter version](lz4/DIARY.md#removing-both-intermediate-proof-types)
+also checks with `let all = read(room);` and `let copy = right(all);`.
+The compiler preserves the written arity of the right conjunct, so
+an explicit premise still requires a proof. A [separate report](https://github.com/nikhilgarg28/proverb/blob/codex/example-polish/issues/proof-closure-arithmetic.md)
+tracks the type needed for arithmetic on a closure parameter.
 
 A separate test recovers 16
 distinct logical parameters for a lemma whose result just says `true`.
