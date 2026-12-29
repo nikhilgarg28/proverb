@@ -1,0 +1,109 @@
+use std::logical::{List, snapshots, length, read_at, PartialOrder, project};
+
+trait OrderedList: Logical {
+    logic fn is_sorted(self: Self) -> Prop;
+}
+
+impl<T: Logical + Copy + PartialOrder> OrderedList for List<T> {
+    logic fn is_sorted(self: Self) -> Prop {
+        forall |j: Nat|
+            forall |hj: @(j < length(self))|
+                forall |k: Nat|
+                    k < j
+                        ==> forall |hk: @(k < length(self))|
+                            T::le(read_at(self, k, hk), read_at(self, j, hj))
+    }
+}
+
+logic fn on_values(s: Snap<[u32]>) -> Prop {
+    let xs: List<Nat> = project(snapshots<u32>(s), |x: Snap<u32>| u32::model(x));
+    xs.is_sorted()
+}
+
+use std::proof::Goal;
+use std::logical::{project_length, project_read, subst, sym};
+use std::slice::{sorted, sorted_pairs, sorted_intro};
+
+trait SliceOrder: Logical {
+    logic fn projected(s: Snap<[u32]>, input: @(sorted(s))) -> @(
+        project(snapshots<u32>(s), |x: Snap<u32>| u32::model(x)).is_sorted()
+    );
+
+    logic fn recovered(
+        s: Snap<[u32]>,
+        input: @(project(snapshots<u32>(s), |x: Snap<u32>| u32::model(x)).is_sorted()),
+    ) -> @(sorted(s));
+}
+
+impl SliceOrder for List<Nat> {
+    logic fn projected(s: Snap<[u32]>, input: @(sorted(s))) -> @(
+        project(snapshots<u32>(s), |x: Snap<u32>| u32::model(x)).is_sorted()
+    ) {
+        let ss = snapshots<u32>(s);
+        let f = |x: Snap<u32>| u32::model(x);
+        let xs = project(ss, f);
+        let same = project_length(ss, f);
+        let pairs = sorted_pairs(s, input);
+        let fact: @(
+            forall |j: Nat|
+                forall |hj: @(j < length(xs))|
+                    forall |k: Nat|
+                        k < j
+                            ==> forall |hk: @(k < length(xs))|
+                                Nat::le(read_at(xs, k, hk), read_at(xs, j, hj))
+        ) =
+            |j, hj, k, lt, hk| {
+                let a = subst(same, |n: Nat| k < n, hk);
+                let b = subst(same, |n: Nat| j < n, hj);
+                let related = pairs(j, b, k, lt, a);
+                let ea = project_read(ss, f, k)(a, hk);
+                let eb = project_read(ss, f, j)(b, hj);
+                let half = subst(sym(ea), |x: Nat| Nat::le(x, f(read_at(ss, j, b))), related);
+                subst(sym(eb), |y: Nat| Nat::le(read_at(xs, k, hk), y), half)
+            };
+        prove!(_) by |g: Goal| g.open(names!(<List<Nat> as OrderedList>::is_sorted)).check()
+    }
+
+    logic fn recovered(
+        s: Snap<[u32]>,
+        input: @(project(snapshots<u32>(s), |x: Snap<u32>| u32::model(x)).is_sorted()),
+    ) -> @(sorted(s)) {
+        let ss = snapshots<u32>(s);
+        let f = |x: Snap<u32>| u32::model(x);
+        let xs = project(ss, f);
+        let same = project_length(ss, f);
+        let pairs: @(
+            forall |j: Nat|
+                forall |hj: @(j < length(xs))|
+                    forall |k: Nat|
+                        k < j
+                            ==> forall |hk: @(k < length(xs))|
+                                Nat::le(read_at(xs, k, hk), read_at(xs, j, hj))
+        ) = prove!(_) by |g: Goal| g.learn(names!(<List<Nat> as OrderedList>::is_sorted)).check();
+        sorted_intro(
+            s,
+            |j, hj, k, lt, hk| {
+                let a = subst(sym(same), |n: Nat| k < n, hk);
+                let b = subst(sym(same), |n: Nat| j < n, hj);
+                let related = pairs(j, b, k, lt, a);
+                let ea = project_read(ss, f, k)(hk, a);
+                let eb = project_read(ss, f, j)(hj, b);
+                let half = subst(ea, |x: Nat| Nat::le(x, read_at(xs, j, b)), related);
+                subst(eb, |y: Nat| Nat::le(f(read_at(ss, k, hk)), y), half)
+            },
+        )
+    }
+}
+
+fn client(s: &[u32], key: &u32) -> Option<usize> {
+    if s.is_sorted() {
+        let h = List<Nat>::projected(snap!(s), _);
+        let back = List<Nat>::recovered(snap!(s), h);
+        match s.binary_search(&key) # (back) {
+            Ok(i) => Some(i),
+            Err(_) => None,
+        }
+    } else {
+        None
+    }
+}

@@ -99,6 +99,44 @@ theorem splice_keeps (T : Type) (P : Nat → Prop) (l : PList T) (lo hi : Nat) (
     (h : P (length l)) : P (length (splice l lo hi xs)) :=
   Eq.rec (motive := fun n _ => P n) h (length_overwrite (take (Nat.sub hi lo) xs) l lo).symm
 
+private theorem overwrite_cons {T : Type} (xs : PList T) (x : T) (l : PList T) (i : Nat) :
+    overwrite xs (.Cons x l) (i + 1) = .Cons x (overwrite xs l i) := by
+  induction xs generalizing l i with
+  | Nil => rfl
+  | Cons y _ ih => exact ih (modify l i (fun _ => y)) (i + 1)
+
+private theorem overwrite_all {T : Type} (xs l : PList T) (h : length xs = length l) :
+    overwrite xs l 0 = xs := by
+  induction xs generalizing l with
+  | Nil =>
+    cases l with
+    | Nil => rfl
+    | Cons _ _ => exact (Nat.succ_ne_zero _ h.symm).elim
+  | Cons x tail ih =>
+    cases l with
+    | Nil => exact (Nat.succ_ne_zero _ h).elim
+    | Cons _ rest =>
+      exact (overwrite_cons tail x rest 0).trans
+        (congrArg (PList.Cons x) (ih rest (Nat.succ.inj h)))
+
+private theorem take_all {T : Type} (xs : PList T) : take (length xs) xs = xs := by
+  induction xs with
+  | Nil => rfl
+  | Cons x _ ih => exact congrArg (PList.Cons x) ih
+
+/-- A whole-array loan returns exactly its final slice contents if and
+only if the loan preserves length. Length fitting in usize alone does
+not suffice. -/
+theorem splice_whole_iff {T : Type} (l xs : PList T) :
+    splice l 0 (length l) xs = xs ↔ length xs = length l := by
+  constructor
+  · intro h
+    exact (congrArg length h.symm).trans (length_overwrite _ l 0)
+  · intro h
+    change overwrite (take (length l) xs) l 0 = xs
+    rw [← h, take_all]
+    exact overwrite_all xs l h
+
 /-- `length (replicate n v) = n`. -/
 theorem length_replicate (T : Type) (n : Nat) (v : T) : length (replicate n v) = n := by
   induction n with

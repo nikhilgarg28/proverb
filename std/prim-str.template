@@ -1,0 +1,5 @@
+impl str {
+    pub fn is_empty(&self) -> (r: bool) gives(@(r <==> self.len() === 0)) {
+        self.len() == 0
+    }
+}

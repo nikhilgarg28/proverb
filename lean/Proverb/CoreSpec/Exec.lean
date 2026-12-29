@@ -291,7 +291,7 @@ def writesHere (S : State Tm LT) (p : RPlace Tm) (c : Content Tm LT) : Chk (Stat
     | none => throw (err "core.ctx" s!"no local {x}")
     | some l => do
       let c1 ← replace K D O l.ty l.content p.path c
-      pure ((S.setContent x c1).forget p)
+      pure (((S.partExtent l c1 p.path).setContent x c1).forget p)
 
 /-- `Writes`: a write through a payload a `case` fixed first sets the place
 to the arm's value of it. -/
@@ -554,11 +554,15 @@ def closedGives (S : State Tm LT) (closed : List String) (args : List (LArg Tm L
     | .term t => tmClosed K S t
 
 /-- `Instantiates`. -/
-def instantiate (L : List (String × LT)) (typeParams : List (TyParam Tm LT))
-    (generic : List (String × LT)) (f : Target Tm LT) : Chk (Inst Tm LT) := do
+def instantiate (L : List (String × LT)) (fs : FnSig Tm LT)
+    (f : Target Tm LT) : Chk (Inst Tm LT) := do
+  let typeParams := fs.typeParams
+  let generic := fs.generic
   need (f.types.length == typeParams.length) (err "core.check.call" "the number of type arguments differs")
   need (kindsMatch typeParams f.types)
     (err "core.check.const" "a const argument stands for a type, or a type for a const argument")
+  need (sizedArguments fs f)
+    (err "core.ctx.unsized" "an unsized function type argument")
   need (O.memberBounds f)
     (err "core.check.evidence" "the evidence for a member call's receiver does not prove its trait")
   let own := f.ownEvidence typeParams
@@ -773,7 +777,7 @@ def operand (S : State Tm LT) : Operand Tm LT → M Tm LT (CTy Tm LT × Tm × St
     need (sig.needs.isEmpty && sig.gives.isEmpty)
       (err "core.check.fn-address" "the function has a needs or gives block")
     let .owned R := sig.ret | throw (err "core.check.fn-address" "the function yields places")
-    let σ ← instantiate K O S.logic sig.typeParams sig.generic ⟨.fn g, types, idx, es⟩
+    let σ ← instantiate K O S.logic sig ⟨.fn g, types, idx, es⟩
     closedArgs K S sig ⟨.fn g, types, idx, es⟩
     let T : CTy Tm LT :=
       if sig.cAbi then
@@ -898,7 +902,7 @@ def args (S : State Tm LT) : List (Arg Tm LT) → List (String × Mode × CTy Tm
     let l ← lent K D O S p rp T
     let v ← fresh S
     let (S2, σ2, ws, used, held) ←
-      args (S.addLogic [(v, K.snap l.ty)]) as ps ((σ.bind x t).bind (finalName x) (l.final (K.var v)))
+      args (State.constrain K (S.addLogic [(v, K.snap l.ty)]) T t (l.final (K.var v))) as ps ((σ.bind x t).bind (finalName x) (l.final (K.var v)))
     pure (S2, σ2, (l.place, K.var v) :: ws, (rp, .mut) :: used, (rp, .mut) :: held)
   | .shrs qs :: as, (x, .shr, P) :: ps, σ => do
     let parts ← qs.mapM fun q => do
@@ -934,7 +938,7 @@ def args (S : State Tm LT) : List (Arg Tm LT) → List (String × Mode × CTy Tm
     let ls := parts.map (·.2.2.2)
     let v ← fresh S
     let (S2, σ2, ws, used, held) ←
-      args (S.addLogic [(v, K.snap (.tuple (ls.map (·.ty))))]) as ps
+      args (futureParts K S (parts.map (·.2.1)) (parts.map (·.2.2.1)) ls v) as ps
         ((σ.bind x (K.tuple T (parts.map (·.2.2.1)))).bind (finalName x)
           (lentTuple K (parts.map (·.2.1)) ls (K.var v)))
     pure (S2, σ2, ls.mapIdx (fun i l => (l.place, lentPart K (K.var v) i)) ++ ws,
@@ -983,7 +987,7 @@ def passes (S : State Tm LT) (f : Target Tm LT) (as : List (Arg Tm LT)) (ls : Li
   let some fs := D.sig f.callee f.evidence | throw (noSig f.callee)
   let idx ← indicesHere K O S { types := (fs.typeParams.map TyParam.name).zip f.types, params := fs.typeParams } f.indices fs.generic
   let f := { f with indices := idx }
-  let σ0 ← instantiate K O S.logic fs.typeParams fs.generic f
+  let σ0 ← instantiate K O S.logic fs f
   closedArgs K S fs f
   need ((fs.needs.zip ls).all fun e => !fs.closed.contains e.1.name || match e.2 with
       | .term t => tmClosed K S t)
@@ -1103,6 +1107,8 @@ def arrives (S : State Tm LT) (j : String) (sig : JoinSig Tm LT) (as : List (LAr
   let σ ← listedWhole K D O S sig.listed {}
   jumpArgs K O S σ as sig.params
   listedAgree K D O S sig.listed sig.base
+  need (S.arrivesWithExtents sig.base sig.listed)
+    (err "core.check.slice-extent" "the slice length changed at the join")
   let d ← differing sig.listed S sig.base
   let moved := (S.locals.filter fun e => e.2.content == .moved).map Prod.fst
   let partly := (S.locals.filter fun e => d.contains e.1 && e.2.content.partlyMoved).map
@@ -1137,7 +1143,7 @@ def enters (base : State Tm LT) (listed : List (Listed Tm)) (params : List (Stri
   need (unavailable.all fun x => (mergeable O base x || moved.contains x) && x ∉ listed.map (·.place))
     (err "core.check.join" "a local that merges as unavailable is not plain and unborrowed, nor moved-out on every path")
   let at_ ← writesAll K D O base (listed.map fun xv => (xv.resolved, K.var xv.var))
-  pure
+  pure <| State.joinExtents K base
     { locals := at_.locals.map (fun e =>
         match shaped.lookup e.1 with
         | some c => (e.1, { e.2 with content := c })
@@ -1155,7 +1161,7 @@ def enters (base : State Tm LT) (listed : List (Listed Tm)) (params : List (Stri
       opened := base.opened
       openParams := base.openParams
       closedVars := base.closedVars
-      module := base.module }
+      module := base.module } listed
 
 /-! ## Trait values (chapter 25) -/
 
@@ -1227,7 +1233,7 @@ def rval (S : State Tm LT) (dest : CTy Tm LT) : RVal Tm LT → M Tm LT (CTy Tm L
       let some l := S.lookup x | throw (err "core.ctx" s!"no local {x}")
       let S ← if h.own.isSome then do
           let w ← fresh S
-          pure (S.rewritten K.snap K.var x l.ty w)
+          pure (scopedWrite K S x l w)
         else pure S
       -- The entry ends with this call, to which all ordinary call checks
       -- apply: they give the permission its type.
@@ -1429,9 +1435,11 @@ def releases (S : State Tm LT) (x : String) (zs : List String) : Chk (State Tm L
   | .path, [(rp, .mut)] => do
     need zs.isEmpty (err "core.check.release" "the hold of a path binds nothing")
     let .whole t := l.content | throw (err "core.check.release" "the held place is not whole")
+    need (heldExtents S l h.initial [t]) (err "core.check.slice-extent" "the released slice has a different length")
     writes K D O (S.dropHold x) rp (.whole t)
   | .accessor σ finals ws res, _ => do
     let ts ← yieldedWhole l.content
+    need (heldExtents S l h.initial ts) (err "core.check.slice-extent" "the released slice has a different length")
     let S1 ← writesAll K D O (S.dropHold x) ws
     let (S2, _) ← gives K S1 (σ.bind (finalName res) (resultTerm K l.ty ts)) zs finals
     pure S2
@@ -1631,6 +1639,7 @@ def logicalResults (S : State Tm LT) :
 def leaves (sig : FnSig Tm LT) (S : State Tm LT) (σ0 : Inst Tm LT) (gs : List (LArg Tm LT)) :
     M Tm LT Unit := do
   let σ ← listedWhole K D O S (mutParams sig) {}
+  need (restoredExtents K sig S) (err "core.check.slice-extent" "the mutable slice argument has a different length")
   jumpArgs K O S { σ with terms := σ0.terms ++ σ.terms } gs sig.gives
 
 /-- Check the rest of a statement's chain, locating its errors
@@ -1922,7 +1931,7 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
     need (S.locals.all fun e => e.2.access != .owned || discardable O e.2.ty e.2.content)
       (err "core.check.return" "a local is neither moved-out nor plain")
     let fvs ← freshNames K S cs.length
-    let S0 := S.addLogic ((fvs.zip cs).map fun e => (e.1, K.snap e.2.2))
+    let S0 := future K S cs ts fvs
     let S1 ← writesAll K D O S0
       ((rps.zip fvs).filterMap fun e => if e.1.2 then some (e.1.1, K.var e.2) else none)
     let S2 ← unwinds K D O S1
@@ -1961,7 +1970,7 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
     inRest <| checkStmt sig J
       { S with
         locals := S.locals ++ [(x, { ty := T, access := .lent ex, content := .whole t })]
-        holds := S.holds ++ [{ name := x, held := [(rp, modeOf ex)] }] } s
+        holds := S.holds ++ [{ name := x, held := [(rp, modeOf ex)], initial := [t] }] } s
   | .holdCall x f as ls ys us s => do
     let (fs, σ, S2, ws, used) ← passes K D O S f as ls us
     need (!D.scopeEnter f.callee && !D.scopeExit f.callee) (err "core.check.enter" "a scope function is not called as an accessor")
@@ -1979,7 +1988,7 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
         holds := S3.holds ++
           [{ name := x
              held := used.filter (·.2 ≠ .val)
-             kind := .accessor σ' (fs.gives.filter fun g => K.mentionsFinal g.2) ws fs.result }] }
+             initial := es.map K.var, kind := .accessor σ' (fs.gives.filter fun g => K.mentionsFinal g.2) ws fs.result }] }
       s
   | .release x zs s => do
     let S1 ← releases K D O S x zs
@@ -1988,7 +1997,7 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
     let some fs := D.sig f.callee f.evidence | throw (err "core.check.enter" "no such function")
     need (D.scopeEnter f.callee) (err "core.check.enter" "the function does not implement Scope::enter")
     need (fs.results == 1) (err "core.check.enter" "enter returns one logical key")
-    let σ0 ← instantiate K O S.logic fs.typeParams fs.generic f
+    let σ0 ← instantiate K O S.logic fs f
     closedArgs K S fs f
     let some h := S.holds.find? (·.name == x) | throw (err "core.check.enter" s!"{x} is not bound by a hold")
     need (!h.entered) (err "core.check.enter" "the hold was entered before")
@@ -2007,7 +2016,7 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
     -- `enter(&mut self)` may write the place it holds
     let (S, σ0) ← if exclusive then do
         let w ← fresh S
-        pure (S.rewritten K.snap K.var x l.ty w, (σ0.bind self t).bind (finalName self) (K.var w))
+        pure (scopedWrite K S x l w, (σ0.bind self t).bind (finalName self) (K.var w))
       else pure (S, σ0.bind self t)
     let (S0, σ) ← gives K S σ0 [key] (fs.gives.take 1)
     need (decide (v ∉ S0.names)) (err "core.check.enter" s!"the name {v} is not fresh")

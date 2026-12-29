@@ -41,6 +41,9 @@ pub const STRATEGY_NOT_RUN: Code = Code(328);
 /// (types reports the other misplaced uses)
 pub const RECURSIVE_PROP: Code = Code(239);
 
+/// A function type argument must have a fixed layout (types.static).
+pub const UNSIZED_ARGUMENT: Code = Code(263);
+
 /// RFC 0080 `logic.transport`: `o by h` where a proof `h` is not of an
 /// equality
 pub const NOT_AN_EQUALITY: Code = Code(267);
@@ -87,6 +90,7 @@ pub const ALL: &[Code] = &[
     LOGICAL_CYCLE,
     STRATEGY_NOT_RUN,
     RECURSIVE_PROP,
+    UNSIZED_ARGUMENT,
     NOT_AN_EQUALITY,
     NO_SNAPSHOT,
     NAMES_RECORDS,

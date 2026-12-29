@@ -41,6 +41,25 @@ permissions as `let x # share = read(ptr) # { own: permission };`.
 Quantifiers can break after the binders. Long expressions can break before
 binary operators, `by`, `#` and the parts of a rewrite.
 
+Give each match arm its own line, including in proofs. Keep the proof
+wrapper and comparison with the match header.
+
+```proverb
+fn choose(value: Option<u32>, fallback: u32) -> (r: u32)
+    gives(
+        @(r === match value {
+            Some(x) => x,
+            None => fallback,
+        }),
+    )
+{
+    match value {
+        Some(x) => x,
+        None => fallback,
+    }
+}
+```
+
 ## Implementation and preservation
 
 - `rules.rs` chooses the separator between sibling nodes in context. This

@@ -194,14 +194,14 @@ impl Types<'_> {
                 let Some(r) = met.next() else {
                     return unsupported(node, "a call that meets fewer bounds than its callee has");
                 };
-                // the receiver's `Self: I` first; the trait's other
-                // parameters have no bounds Core sees; then the member's own
+                // Self: I comes first, followed by the conditions on
+                // the enclosing parameters and then the method's own.
                 if tr == MODEL {
                     continue;
                 }
                 if i == 0 {
                     out.push(self.evidence(st, node, r, &types[..arity], given)?);
-                } else if i >= arity {
+                } else {
                     out.push(self.evidence(st, node, r, at_param(types, i), &[])?);
                 }
             }
@@ -233,7 +233,42 @@ impl Types<'_> {
             return unsupported(node, "a call of a function no implementation gives");
         };
         let at = self.tys(st, node, args)?;
-        let mut out = self.evidence_for_bounds(st, node, self.d.path_of(*path), impls, &at)?;
+        let provider = self.d.path_of(*path);
+        let inherited = self.env.bound_traits.get(provider);
+        let mut out = vec![];
+        let mut selected = impls.iter();
+        for (slot, u) in at.iter().enumerate() {
+            let ordinary = inherited.and_then(|bs| bs.get(slot)).map_or(0, Vec::len);
+            for (j, tr) in own
+                .and_then(|bs| bs.get(slot))
+                .into_iter()
+                .flatten()
+                .enumerate()
+            {
+                let evidence = if j < ordinary {
+                    selected.next()
+                } else {
+                    // Match the same substituted subject and trait. No
+                    // search for an implementation takes place here.
+                    member
+                        .into_iter()
+                        .flatten()
+                        .enumerate()
+                        .take(arity)
+                        .flat_map(|(i, bs)| bs.iter().map(move |t| (i, t)))
+                        .zip(&callee.impls)
+                        .find(|((i, t), _)| *t == tr && types.get(*i) == Some(u))
+                        .map(|(_, r)| r)
+                };
+                if tr == MODEL {
+                    continue;
+                }
+                let Some(r) = evidence else {
+                    return unsupported(node, "a missing condition of a selected override");
+                };
+                out.push(self.evidence(st, node, r, std::slice::from_ref(u), &[])?);
+            }
+        }
         for (i, q) in member.into_iter().flatten().enumerate() {
             let asked = i
                 .checked_sub(arity)

@@ -1,0 +1,48 @@
+//~ exit 42
+// Forward Q: Mark through an override that actually uses its evidence.
+trait Mark {
+    fn number(&self) -> u32;
+}
+
+impl Mark for u32 {
+    fn number(&self) -> u32 {
+        self
+    }
+}
+
+trait Base<Q> {
+    fn code(&self, arg: &Q) -> u32 where Q: Mark;
+}
+
+// The same declaration applies to a closed positive and negative case.
+impl Base<bool> for bool {}
+
+impl Base<u32> for bool {
+    fn code(&self, arg: &u32) -> u32 where u32: Mark {
+        arg.number()
+    }
+}
+
+struct W<T> {
+    x: T,
+}
+
+impl<T> Base<T> for W<T> {
+    fn code(&self, arg: &T) -> u32 where T: Mark {
+        arg.number()
+    }
+}
+
+fn forward<Q: Mark, K: Base<Q>>(x: &K, y: &Q) -> u32 {
+    x.code(&y)
+}
+
+fn main() -> u32 {
+    let x = W { x: 1u32 };
+    let y = 42u32;
+    if x.code(&y) == y {
+        forward(&x, &y)
+    } else {
+        0
+    }
+}

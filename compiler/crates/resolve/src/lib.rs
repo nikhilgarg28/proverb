@@ -510,7 +510,10 @@ pub fn configured_standard_at(
             .expect("the module loader keeps files under the root")
             .to_string_lossy()
             .replace('\\', "/");
-        if matches!(relative.as_str(), "prim.prvb" | "ffi.prvb") {
+        if matches!(
+            relative.as_str(),
+            "prim.prvb" | "ffi.prvb" | "convert/int.prvb"
+        ) {
             let mut selected = [(relative, text.to_string())];
             proverb_std::specialize(&mut selected, target);
             let [(_, replacement)] = selected;

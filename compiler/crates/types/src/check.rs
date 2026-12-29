@@ -1452,6 +1452,7 @@ fn impl_scope(cx: &Cx<'_>, id: ImplId, name: String, node: u32, name_span: Span,
     let imp = &cx.sigs.impls[id.0 as usize];
     FnSig {
         inherited_generics: 0,
+        conditions: Default::default(),
         name,
         file: imp.file,
         node,
@@ -1530,6 +1531,7 @@ pub(crate) fn named_fields<'t>(decl: Node<'t>) -> Vec<(Node<'t>, Node<'t>)> {
 fn item_scope(item: &proverb_resolve::Item, ret: Ty) -> FnSig {
     FnSig {
         inherited_generics: 0,
+        conditions: Default::default(),
         name: item.name.clone(),
         file: item.file,
         node: item.node,
@@ -1680,6 +1682,7 @@ fn check_struct(cx: &Cx<'_>, item: ItemId) -> FnResult {
     // the result
     let scope = FnSig {
         inherited_generics: 0,
+        conditions: Default::default(),
         name_span: adt.class_span,
         generics: adt.generics.clone(),
         bounds: adt.bounds.clone(),
@@ -3805,6 +3808,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
                             || self.stands_for(x, y)
                     })
             }
+            // A sequence on the left of `===` can set the expected type
+            // before the right operand supplies its logical list model.
+            (Kind::Adt(..), Kind::Array(..) | Kind::Slice(_)) => self
+                .model_projection(expected)
+                .is_some_and(|model| self.unify(found, model)),
             (Kind::Adt(id, _), _) => self.cx.sigs.adts.get(&id).is_some_and(|a| !a.logical),
             (Kind::Param(i), Kind::Param(j)) => {
                 let logical = |p: u32| self.f.generics.get(p as usize).is_some_and(|g| g.logical);
@@ -4181,6 +4189,32 @@ impl<'c, 'r> Fcx<'c, 'r> {
             };
             self.check(r, Some(&exp))
         };
+        // A partial order compares the models. Keep each proof dependency
+        // on the normal checked-call path. Strict comparison also needs
+        // equivalence, recorded at the otherwise unused operator token.
+        if matches!(op, "<" | "<=" | ">" | ">=")
+            && !self.errors_since(before)
+            && self.number(lt).is_none()
+            && !matches!(self.kind(lt), Kind::Unknown | Kind::Error)
+            && !matches!(self.kind(rt), Kind::Unknown | Kind::Error)
+        {
+            let ty = self.compared_model(lt);
+            if self
+                .logic_member(site, "logic.partial_order", &[ty, ty])
+                .is_none()
+            {
+                self.no_operator(
+                    op,
+                    span,
+                    ty,
+                    "logical ordering requires `std::logical::PartialOrder`",
+                );
+            } else if matches!(op, "<" | ">")
+                && let Some(token) = site.children().find(|c| c.is_token())
+            {
+                self.logic_member(token, "logic.partial_equiv", &[ty, ty]);
+            }
+        }
         // Sameness is intrinsic. Equivalence on a non-scalar
         // logical carrier needs the same evidence as an explicit
         // call to PartialEquiv::equiv (logic.eq.equiv).
@@ -4630,6 +4664,45 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 continue;
             }
             self.closed_arguments(span, callee, arguments);
+            // A class on the method belongs to the call even if ordinary
+            // evidence comes from the trait or a checked default.
+            if let Some(cs) = &callee.conditions {
+                for &(subject, class) in &cs.classes {
+                    if matches!(self.tys.kind(subject), Kind::Associated(..)) {
+                        continue;
+                    }
+                    let ty = self.tys.subst(subject, arguments);
+                    let ty = self.resolved_type(ty);
+                    if self
+                        .f
+                        .conditions
+                        .as_ref()
+                        .is_some_and(|ctx| ctx.classes.contains(&(ty, class)))
+                    {
+                        continue;
+                    }
+                    if !class.holds(
+                        &self.cx.reader,
+                        self.cx.sigs,
+                        &mut self.tys,
+                        (self.f.file, &self.f.generics, &self.f.bounds),
+                        ty,
+                    ) {
+                        let shown = self.show(ty);
+                        self.report(
+                            Diagnostic::new(
+                                codes::GENERIC_REQUIREMENT,
+                                format!("`{}` requires `{shown}: {class:?}`", callee.name),
+                                span,
+                                "this method's condition is not met",
+                            )
+                            .help(format!(
+                                "provide the required `{class:?}` bound before calling this method"
+                            )),
+                        );
+                    }
+                }
+            }
             for &projection in &callee.projected_copy {
                 let ty = self.tys.subst(projection, arguments);
                 let ty = self.resolved_type(ty);
@@ -9925,6 +9998,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         | Kind::LogicInt
                         | Kind::Bool
                         | Kind::Char
+                        | Kind::Str
                         | Kind::Float(_)
                         | Kind::Tuple(_)) => {
                             let shown = self.show(receiver);
@@ -12138,7 +12212,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .and_then(|m| m.get(name));
         let receiver = Some(self.mk(kind));
         let mut candidates = methods.cloned().unwrap_or_default();
-        if let Kind::Tuple(_) | Kind::Std(..) = kind {
+        if let Kind::Tuple(_) | Kind::Std(..) | Kind::Slice(_) | Kind::Array(..) = kind {
             let receiver = self.mk(kind);
             let receiver = self.zonk(receiver);
             let sigs = self.cx.sigs;
@@ -12603,6 +12677,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             kind @ (Kind::Int(_)
             | Kind::Bool
             | Kind::Char
+            | Kind::Str
             | Kind::Float(_)
             | Kind::Tuple(_)
             | Kind::Array(..)
@@ -14383,6 +14458,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     default: None,
                     in_contract: false,
                     closed: false,
+                    phantom: false,
+                    literal: false,
                     counts: false,
                 });
                 let Some(entries) = entries else { continue };
@@ -15566,6 +15643,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 default: None,
                 in_contract: false,
                 closed: false,
+                phantom: false,
+                literal: false,
                 counts: false,
             });
             self.opened.push(Opened {
@@ -16520,6 +16599,7 @@ pub(crate) fn is_layout_fn(world: &proverb_resolve::World, id: ItemId) -> bool {
 fn logic_operator_member(item: &str) -> Option<&'static str> {
     Some(match item {
         "logic.partial_equiv" => "equiv",
+        "logic.partial_order" => "le",
         "logic.sum" => "sum",
         "logic.difference" => "difference",
         "logic.product" => "product",

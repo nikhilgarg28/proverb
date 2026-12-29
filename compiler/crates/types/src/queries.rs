@@ -6,9 +6,10 @@ mod environment;
 mod matching;
 mod model;
 mod substitute;
+use crate::founded::markers::Marker;
 use crate::items::{
-    AdtKind, FnSig, Generic, GenericKind, ImplId, Reader, Sigs, TraitApplication, last_segment,
-    std_name,
+    AdtKind, FnSig, Generic, GenericKind, ImplId, ImplSig, Reader, Sigs, TraitApplication,
+    last_segment, std_name,
 };
 use crate::ty::{Kind, Std, Store, Ty};
 use environment::{Environment, Evidence, Scope};
@@ -444,6 +445,16 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         Ok(())
     }
     fn check_where_bounds(&self, file: FileId, node: Node<'_>) -> Result<()> {
+        self.where_requirements(file, node, &[], &mut [])
+    }
+
+    fn where_requirements(
+        &self,
+        file: FileId,
+        node: Node<'_>,
+        generics: &[Generic],
+        parameters: &mut [model::TypeParameter],
+    ) -> Result<()> {
         // Signature collection puts ordinary trait predicates from
         // both spellings in the declaration's bounds. A class in a where
         // clause has no corresponding TraitApplication, so it must not be
@@ -459,6 +470,25 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                         .child(K::PathType)
                         .and_then(last_segment)
                         .and_then(|n| self.reader.def(file, n.index()));
+                    // Encode a direct impl parameter constraint just as for
+                    // impl<T: Copy>. Losing it would admit linear arguments.
+                    // A compound receiver has no parameter flag to set.
+                    if matches!(std_name(def), Some(("Copy" | "Discard", _, true)))
+                        && bound.child(K::Question).is_none()
+                        && bound.child(K::Bang).is_none()
+                        && let Some(receiver) = pred.child(K::PathType)
+                        && let Some(decl) = crate::items::index_binding(self.reader, file, receiver)
+                        && let Some(i) = generics
+                            .iter()
+                            .position(|g| g.kind == GenericKind::Type && g.decl == decl)
+                        && let Some(p) = parameters
+                            .iter_mut()
+                            .find(|p| p.name == parameter(false, i as u32))
+                    {
+                        p.copy |= matches!(std_name(def), Some(("Copy", _, _)));
+                        p.discard = true;
+                        continue;
+                    }
                     if !matches!(def, Some(Def::Item(id)) if self.reader.item(id).kind == ItemKind::Interface)
                     {
                         return Err("unrepresented class requirement in a where clause".into());
@@ -582,6 +612,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             bounds,
             associated,
             typed: Some(id) == self.sigs.typed_trait,
+            universal: self.sigs.met_by_every(id),
         };
         let mut implementations = vec![];
         // Every candidate is represented, including unused implementations.
@@ -599,7 +630,8 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             let i = selected.0 as usize;
             let imp = &self.sigs.impls[i];
             let node = self.reader.node(imp.file, imp.node);
-            self.check_where_bounds(imp.file, node)?;
+            let mut ps = parameters(&imp.generics, false)?;
+            self.where_requirements(imp.file, node, &imp.generics, &mut ps)?;
             if node
                 .children()
                 .any(|n| n.kind() == K::PathType && n.child(K::ValueArgs).is_some())
@@ -607,7 +639,6 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                 return Err("unrepresented implementation requirements".into());
             }
             self.generic_bounds(imp.file, &imp.generics)?;
-            let ps = parameters(&imp.generics, false)?;
             let indices = imp
                 .generics
                 .iter()
@@ -1226,17 +1257,25 @@ pub fn unsupported_supertrait(
 ) -> Option<proverb_syntax::Span> {
     let reader = Reader::new(resolved);
     let bounds = reader.node(tr.file, tr.node).child(K::Bounds)?;
-    bounds.children().filter(|node| node.kind() == K::Bound).find_map(|bound| {
-        let path = bound.child(K::PathType);
-        let target = path.and_then(last_segment).and_then(|n| reader.def(tr.file, n.index()));
-        let supported = matches!(target, Some(Def::Item(id)) if resolved.world.item(id).kind == ItemKind::Interface)
-            || (logical_interface
-                && matches!(target, Some(Def::Builtin(i)) if proverb_resolve::names::BUILTIN[i as usize].0 == "Logical"));
-        let represented = supported
-            && bound.child(K::Question).is_none() && bound.child(K::Bang).is_none()
-            && path.is_some_and(|path| path.child(K::ValueArgs).is_none());
-        (!represented).then(|| bound.span())
-    })
+    bounds
+        .children()
+        .filter(|node| node.kind() == K::Bound)
+        .find_map(|bound| {
+            let path = bound.child(K::PathType);
+            let target = path
+                .and_then(last_segment)
+                .and_then(|n| reader.def(tr.file, n.index()));
+            let supported = match target {
+                Some(Def::Item(id)) => resolved.world.item(id).kind == ItemKind::Interface,
+                _ => Marker::of(&reader, tr.file, bound)
+                    .is_some_and(|c| c != Marker::Logical || logical_interface),
+            };
+            let represented = supported
+                && bound.child(K::Question).is_none()
+                && bound.child(K::Bang).is_none()
+                && path.is_some_and(|path| path.child(K::ValueArgs).is_none());
+            (!represented).then(|| bound.span())
+        })
 }
 
 /// Extend the short lookup candidates with the applications implied by their
@@ -1407,14 +1446,12 @@ pub(crate) enum Picked {
     Builtin,
 }
 
-/// Check class requirements throughout the selected evidence. Matching
-/// an implementation head establishes only its type arguments.
-pub(crate) fn contract_classes(
-    reader: &Reader<'_>,
+/// Check every selected implementation, including prerequisites. A
+/// declared bound has already been checked in its declaration's scope.
+fn evidence_satisfies(
     sigs: &Sigs,
-    store: &crate::ty::Types<'_>,
-    scope: &FnSig,
     root: crate::check::CallImpl,
+    mut validate: impl FnMut(&ImplSig, &[Ty]) -> bool,
 ) -> bool {
     use crate::check::CallImpl;
     let mut pending = vec![root];
@@ -1428,28 +1465,96 @@ pub(crate) fn contract_classes(
             CallImpl::Impl { id, args, nested } => (id, args, nested),
         };
         let imp = &sigs.impls[id.0 as usize];
-        if !imp.equalities.is_empty()
-            || Builder::new(reader, sigs, store)
+        if !validate(imp, &args) {
+            return false;
+        }
+        pending.extend(nested);
+    }
+    true
+}
+
+/// Check class requirements throughout the selected evidence. Matching
+/// an implementation head establishes only its type arguments.
+pub(crate) fn contract_classes(
+    reader: &Reader<'_>,
+    sigs: &Sigs,
+    store: &crate::ty::Types<'_>,
+    scope: &FnSig,
+    root: crate::check::CallImpl,
+) -> bool {
+    evidence_satisfies(sigs, root, |imp, args| {
+        imp.equalities.is_empty()
+            && Builder::new(reader, sigs, store)
                 .check_where_bounds(imp.file, reader.node(imp.file, imp.node))
-                .is_err()
-            || !matches!(
+                .is_ok()
+            && matches!(
                 parameter_requirements(
                     reader,
                     sigs,
                     store,
                     scope,
                     (imp.file, &imp.generics),
-                    &args,
+                    args,
                     &[]
                 ),
                 Ok(CallEvidence::Satisfied(..))
             )
-        {
-            return false;
+    })
+}
+
+/// Class premises of supertraits and associated outputs are discharged
+/// in the *implementing* scope. The header solver checks the trait
+/// prerequisites and may append projected outputs after the arguments.
+pub(crate) fn implementation_classes(
+    reader: &Reader<'_>,
+    sigs: &Sigs,
+    store: &crate::ty::Types<'_>,
+    scope: (FileId, &[Generic], &[TraitApplication]),
+    root: crate::check::CallImpl,
+) -> std::result::Result<(), Option<(Ty, Class)>> {
+    let mut missing = None;
+    let valid = evidence_satisfies(sigs, root, |selected, args| {
+        for (i, g) in selected.generics.iter().enumerate() {
+            if g.kind != GenericKind::Type || (g.maybe_linear && !g.copy) {
+                continue;
+            }
+            let Some(&t) = args.get(i) else { return false };
+            let class = match store.kind(t) {
+                // Every model is logical, even for an abstract receiver.
+                Kind::Associated(id, ..) if Some(id) == sigs.model_trait => None,
+                Kind::Param(i) => {
+                    let Some(p) = scope.1.get(i as usize) else {
+                        return false;
+                    };
+                    if g.copy && !p.copy {
+                        Some(Class::Copy)
+                    } else if !g.maybe_linear && p.maybe_linear {
+                        Some(Class::Discard)
+                    } else {
+                        None
+                    }
+                }
+                _ => match associated_value_classes(
+                    reader,
+                    sigs,
+                    store,
+                    scope,
+                    t,
+                    g.copy,
+                    !g.maybe_linear,
+                ) {
+                    Ok(class) => class,
+                    Err(_) => return false,
+                },
+            };
+            if let Some(class) = class {
+                missing = Some((t, class));
+                return false;
+            }
         }
-        pending.extend(nested);
-    }
-    true
+        true
+    });
+    if valid { Ok(()) } else { Err(missing) }
 }
 
 /// Only validated metadata can answer a requirement query. Unsupported metadata
@@ -1482,6 +1587,22 @@ pub(crate) fn call_requirements(
         actual,
         required,
     )
+}
+
+/// A validated empty receiver bucket includes any generic fallback.
+/// An unsupported catalog entry is never negative evidence.
+pub(crate) fn empty_group(
+    reader: &Reader<'_>,
+    sigs: &Sigs,
+    store: &impl Store,
+    bound: &TraitApplication,
+) -> bool {
+    let mut b = Builder::new(reader, sigs, store);
+    let Ok(goal) = b.application(bound, false) else {
+        return false;
+    };
+    b.finish()
+        .is_ok_and(|catalog| catalog.candidates(&goal).next().is_none())
 }
 
 /// A ground predicate cannot depend on a caller's choice of arguments.
@@ -2001,6 +2122,21 @@ mod tests {
         let unmet =
             "impl Family for bool { type Out=Tagged<char>; } fn query() -> <bool as Family>::Out;";
         assert!(query(&format!("{family} {bounded} {unmet}")).is_err());
+    }
+    #[test]
+    fn direct_where_classes_constrain_the_selected_implementation() {
+        let source = "trait Family { type Out; } struct Wrapper<T: ?Discard> { x: T }
+            struct MoveOnly {} #[derive(!Discard)] struct Linear {}";
+        for (class, refused) in [("Copy", "MoveOnly"), ("Discard", "Linear")] {
+            let query_for = |ty: &str| {
+                query(&format!(
+                    "{source} impl<T: ?Discard> Family for Wrapper<T> where T: {class} {{ type Out=u32; }}
+                     fn query() -> <Wrapper<{ty}> as Family>::Out;"
+                ))
+            };
+            assert_eq!(query_for("u32"), Ok(Kind::Int(IntTy::U32)));
+            assert!(query_for(refused).is_err(), "{class} must be enforced");
+        }
     }
     #[test]
     fn associated_class_obligations_are_checked_before_normalizing() {
