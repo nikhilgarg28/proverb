@@ -326,3 +326,20 @@ The fresh std check took 13.826 s and 12.280 s over seven pairs
 avoid inferring a speedup from this noisy run. The largest positive
 Core delta in the two release comparisons was +4.93%. No measured
 whole-driver workload needed an exception to the 5% budget.
+
+The pre-optimization C output for the array example is byte-for-byte
+identical to the #914 output (399 lines). Cachegrind instruction counts
+for the folded driver on the same inputs confirm the erasure result.
+
+| Input | Workers | #914 instructions | Folded instructions |
+|---|---:|---:|---:|
+| Scalar | 1 | 1,296,396,798 | 1,303,094,887 |
+| Ordinary | 1 | 1,081,708,472 | 1,083,324,829 |
+| Fixed | 1 | 1,415,251,699 | 1,427,097,644 |
+| Varied | 1 | 1,772,649,958 | 1,700,228,653 |
+| Fixed | 2 | 1,762,799,160 | 1,776,832,377 |
+| Varied | 2 | 1,774,768,130 | 1,791,732,168 |
+
+Cold std instruction counts of 51,597,594,754 and 51,695,896,082
+compare the control and **4c5a4e90** only. Both the release timing
+table and the warm instruction counts above use the final pilot.
