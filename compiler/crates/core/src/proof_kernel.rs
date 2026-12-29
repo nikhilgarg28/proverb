@@ -5402,7 +5402,7 @@ mod take_tests {
         let zero = || Term::Nat { value: "0".into() };
         let equal = Term::Constant {
             name: "Eq".into(),
-            levels: vec![1],
+            levels: vec![1.into()],
         };
         let props = [
             c("True"),
@@ -5417,8 +5417,9 @@ mod take_tests {
             },
         ];
         let truth = Definition {
+            level_params: 0,
             name: "truth".into(),
-            r#type: Term::Sort { level: 0 }.into(),
+            r#type: Term::Sort { level: 0.into() }.into(),
             value: c("True").into(),
             opaque_body: false,
         };
