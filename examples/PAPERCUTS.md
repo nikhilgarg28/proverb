@@ -61,7 +61,7 @@ the explicit calls and negative controls. Inferred calls still need work.
 
 | Problem | What works today | Status |
 |---|---|---|
-| [Returned proof in a larger expression][returned-proof-after-match] | `h(0)` checks. `sym(h(0))` gives P0300. A typed binding for either `h` or `h(0)` works. | The reduction needs neither `Option` nor `match`. The result of applying a quantified proof is needed before filling holes. Recheck the decoder separately. [RFC 0135](../design/rfcs/0135-contracts-as-parameters.md) explains the contract convention. |
+| [Returned proof in a larger expression][returned-proof-after-match] | `h(0)` checks. `sym(h(0))` gives P0300. A typed binding for either `h` or `h(0)` works. | The reduction needs neither `Option` nor `match`. The result of applying a quantified proof is needed before filling holes. The #974 prefix control already accepts a typed quantified fact inside the successful option arm. Recheck the decoder separately. [RFC 0135](../design/rfcs/0135-contracts-as-parameters.md) explains the contract convention. |
 
 ## Which suggestions can share a solution?
 

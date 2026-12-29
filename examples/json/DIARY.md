@@ -307,6 +307,41 @@ passed incremental verification. I initially ran the library target
 and got zero tests. Running `proverb test --json --verify-incremental -j 1`
 included the integration target and all eight document tests passed.
 
+## Where to prove a hex digit
+
+I ran `proverb check --lib --threads 1 --proof-timings --timings-json times.json`
+on the [#973 driver](https://github.com/nikhilgarg28/proverb/pull/973)
+at `ead7a99fe`. The most expensive request in the whole parser was
+[one constructor](src/strings.prvb#L262) inside `quad`. The four
+underscores together took 1,802 ms in that fresh check and 2,682 ms
+on repeat. There was one measurement for the group.
+
+The [patch](quad.patch) names the byte read, cursor advance and digit
+value just after `digit(c)?`, before updating the accumulated number.
+It names the count after incrementing it. All four facts are unchanged.
+They now check in a smaller context close to the calls that supply
+them. The **entire function** took 153 and 204 ms in the corresponding
+profiles. These are illustrative runs under concurrent load.
+
+To separate the effects I tried naming one fact at a time, naming all
+four late and leaving one anonymous at a time. No single name fixed
+it. Naming all four at the end still cost about a second in `quad`.
+Leaving only the count anonymous was cheap (213 ms). Leaving any one
+of the three earlier claims anonymous cost 856–1,202 ms. This points
+to the context at the point of search. It doesn't identify which
+search step accounts for the cost.
+
+I applied the patch in a clean copy and alternated the two packages
+for six pairs on one CPU. Each started fresh and ran a second check
+in place with `--threads 1 --deny-warnings --timings-json times.json`
+and detailed proof timing **off**. All fresh checks reused zero typed
+bodies and every repeat reused them all. Median paired process CPU
+time fell by **979 ms fresh** (548–1,229 ms) and **674 ms unchanged**
+(195–1,316 ms). The two `build --bin json --emit c` files matched
+byte for byte (160,952 bytes). Incremental verification and the eight
+document tests passed. I kept the original client in the benchmark so
+that a compiler change can be measured against the same expensive case.
+
 ## Timings
 
 The [shared run](../PROGRAMS.md#measurements) gave medians of 324.16 ms

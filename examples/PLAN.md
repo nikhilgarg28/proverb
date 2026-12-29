@@ -46,7 +46,10 @@ move that decision and its tests to a feature pair before enabling it.
 ### 2. Make proof results compose
 
 [The reference callers in #974][inference-build] check the explicit forms
-and eight negative cases. They also check recovery after a rejected edit.
+and twelve negative cases with incremental verification and recovery.
+The [conditional prefix](https://github.com/nikhilgarg28/proverb/blob/89fa92748/compiler/crates/driver/tests/proof_arguments.prvb#L74)
+already accepts `sym(copied(0, _, _))` once `copied` has a stated type.
+A bad write, the wrong arm or a later write to the output each fail.
 Start with [the existing decisions](../issues/proof-argument-inference.md).
 The owner chose the type checker for matching and a proof obligation
 for disagreement. The current proposal recommends written matching and
@@ -155,7 +158,9 @@ can handle several holes and has **one** elapsed time.
 | LZ4 | 11 | 7 | 258 | 112 / 329 | [`unpack`](lz4/src/impl.prvb#L127) |
 
 The four underscores in JSON's `Hex::Digit` had four distinct byte
-ranges in one request. LZ4's largest request landed on the proof of
+ranges in one request. [Naming the claims earlier](json/DIARY.md#where-to-prove-a-hex-digit)
+saved a median 979 ms fresh and 674 ms unchanged in the JSON package
+with the same compiler and identical C output. LZ4's largest request landed on the proof of
 `copy` all three times. A missing location can be a generated
 obligation. Counting it as the nearest written underscore would
 misattribute work. The same compiler rejected all nine omissions and
