@@ -8232,5 +8232,74 @@
         "scope": "Every live root after a mixed sequence of share calls, movements, discards and duplications traces to a grant of the same kind."
       }
     ]
+  },
+  "Library definitions and existing stake occurrences": {
+    "rules": [
+      "perm.asset",
+      "perm.charter",
+      "perm.deed",
+      "perm.define",
+      "perm.invariant",
+      "perm.root",
+      "perm.rules",
+      "perm.struct"
+    ],
+    "open": "Complete the projections of all client examples for perm.deed and the independent reference validity obligations of the lifetime library.",
+    "evidence": [
+      {
+        "proof": "GrantSource.primitive",
+        "rules": [
+          "perm.define",
+          "perm.deed",
+          "perm.root"
+        ],
+        "scope": "A recognized root and a Share at an eligible charter exhaust the primitive permission sources."
+      },
+      {
+        "proof": "GrantLibrary.wrapper",
+        "rules": [
+          "perm.define",
+          "perm.struct"
+        ],
+        "scope": "Sealed wrapper admission is exactly the layout check and the admission of its underlying definition at the same carriers."
+      },
+      {
+        "proof": "GrantFamily.certified",
+        "rules": [
+          "perm.define",
+          "perm.deed",
+          "perm.charter",
+          "perm.invariant"
+        ],
+        "scope": "An inhabited position validates under the specific charter chosen by its asset in every sound family of ledgers."
+      },
+      {
+        "proof": "GrantRecord.apart",
+        "rules": [
+          "perm.define",
+          "perm.deed",
+          "perm.asset"
+        ],
+        "scope": "Moving the right stake for a different asset into a wrapper fails even if the logical payload agrees."
+      },
+      {
+        "proof": "GrantOrder.same",
+        "rules": [
+          "perm.define",
+          "perm.deed"
+        ],
+        "scope": "Checking two owned bundles in either order yields the same ordered results and remaining holdings or both orders reject."
+      },
+      {
+        "proof": "GrantLife.lifetime",
+        "rules": [
+          "perm.define",
+          "perm.deed",
+          "perm.rules",
+          "perm.invariant"
+        ],
+        "scope": "A live stake can be created and ended preserving the ledger. An update back to live contradicts a compatible ended frame."
+      }
+    ]
   }
 }

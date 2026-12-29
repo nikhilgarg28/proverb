@@ -801,6 +801,17 @@ import Reference.Validity.RootPlace
 import Reference.Validity.RootFrame
 import Reference.Validity.RootHistory
 import Reference.Validity.RootCases
+import Reference.Validity.GrantShare
+import Reference.Validity.GrantSource
+import Reference.Validity.GrantLibrary
+import Reference.Validity.GrantFamily
+import Reference.Validity.GrantBundle
+import Reference.Validity.GrantTransfer
+import Reference.Validity.GrantOrder
+import Reference.Validity.GrantRecord
+import Reference.Validity.GrantLife
+import Reference.Validity.GrantView
+import Reference.Validity.GrantCases
 import Reference.Validity.SelfCases
 import Reference.Validity.NamedDecision
 import Reference.Validity.NamedCases

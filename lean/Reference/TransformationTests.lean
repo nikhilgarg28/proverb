@@ -3024,6 +3024,60 @@ example :
 
 end
 
+section
+open Validity.GrantCases (env first p q again right packed)
+open Validity.GrantView (position source support live)
+
+example :
+    RuleTask.apply (some (Transforms.GrantSource.stage env.classes (.root (.resolved .heap))))
+      .pending = .advance (.filled (.root .heap)) := rfl
+
+example :
+    RuleTask.apply (some (Transforms.GrantLibrary.stage env.classes (.use (.root (.resolved .heap)))))
+      .pending = .reject () := rfl
+
+example :
+    RuleTask.apply (some (Transforms.GrantLibrary.stage env.classes source))
+      .pending = .advance (.filled [0]) := rfl
+
+example :
+    RuleTask.apply (some (Transforms.GrantRecord.stage env right))
+      .pending = .advance (.filled right) := rfl
+
+example :
+    RuleTask.apply (some (Transforms.GrantRecord.stage env packed))
+      .pending = .reject () := rfl
+
+example :
+    let c : GrantShare.Context Unit := ⟨3,env.classes,again,[p]⟩
+    RuleTask.apply (some (Transforms.GrantShare.stage c q)) .pending = .reject () := rfl
+
+example :
+    let s := support (StakeStore.issue StakeStore.initial .live) [position 0]
+    RuleTask.apply (some (Transforms.GrantFamily.stage s (position 0)))
+      .pending = .advance (.filled (live 0)) := rfl
+
+example :
+    let s := support (StakeStore.issue StakeStore.initial .live) [position 0]
+    RuleTask.apply (some (Transforms.GrantBundle.stage s ⟨source,[position 0]⟩))
+      .pending = .advance (.filled [live 0]) := rfl
+
+example :
+    let pool := StakeStore.issue (StakeStore.issue StakeStore.initial GrantLife.Phase.live) .live
+    let s := support pool [position 0,position 1]
+    let a : GrantBundle.Request := ⟨source,[position 0]⟩
+    let b : GrantBundle.Request := ⟨source,[position 1]⟩
+    let out : GrantOrder.Result GrantView.Family := ⟨[live 0],[live 1],support pool []⟩
+    RuleTask.apply (some (Transforms.GrantOrder.left s (a,b)))
+      .pending = .advance (.filled out) ∧
+    RuleTask.apply (some (Transforms.GrantOrder.right s (a,b)))
+      .pending = .advance (.filled out) ∧
+    RuleTask.apply (some (Transforms.GrantOrder.left s (a,a))) .pending = .reject () ∧
+    RuleTask.apply (some (Transforms.GrantOrder.right s (a,a))) .pending = .reject () :=
+  ⟨rfl,rfl,rfl,rfl⟩
+
+end
+
 -- The existence of a semantic interpretation uses classical logic.
 -- No other decision judgment may obtain it by choice.
 open Lean in
@@ -3446,7 +3500,13 @@ run_cmd do
         `Reference.Validity.RootLaunch, `Reference.Validity.RootGive,
         `Reference.Validity.RootGrant, `Reference.Validity.RootPlace,
         `Reference.Validity.RootFrame, `Reference.Validity.RootHistory,
-        `Reference.Validity.RootCases].any
+        `Reference.Validity.RootCases,
+        `Reference.Validity.GrantShare, `Reference.Validity.GrantSource,
+        `Reference.Validity.GrantLibrary, `Reference.Validity.GrantFamily,
+        `Reference.Validity.GrantBundle, `Reference.Validity.GrantTransfer,
+        `Reference.Validity.GrantOrder, `Reference.Validity.GrantRecord,
+        `Reference.Validity.GrantLife, `Reference.Validity.GrantView,
+        `Reference.Validity.GrantCases].any
         (·.isPrefixOf user) && !user.isInternal && user != ``Validity.ClassicalGuard.satisfiable then
       for ax in ← collectAxioms name do
         unless #[``propext, ``Quot.sound].contains ax do

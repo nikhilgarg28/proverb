@@ -1041,6 +1041,39 @@
     }
   },
   "Execution": {
+    "GrantView": {
+      "Reference.Validity.Stage.check": ["change", "layout", "represented"]
+    },
+    "GrantLife": {
+      "evidence": ["cannot_revive", "end_frame", "exclusive", "lifetime", "live_frame", "no_reverse"]
+    },
+    "GrantOrder": {
+      "Reference.Validity.Stage.check": ["overlap", "same"],
+      "stage": ["left", "right"],
+      "verdict Reference.Validity.GrantOrder.backward": ["reverse"],
+      "verdict Reference.Validity.GrantOrder.forward": ["direct"]
+    },
+    "GrantTransfer": {
+      "Reference.Validity.GrantTransfer.remaining": ["available", "commute", "unchanged"],
+      "evidence": ["both", "retained", "selected", "separate"]
+    },
+    "GrantBundle": {
+      "Reference.Validity.Stage.check": ["pair", "repeated"],
+      "evidence": ["all_live", "lineage"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.GrantBundle.pack": ["packed"]
+    },
+    "GrantFamily": {
+      "evidence": ["certified", "indexed", "live"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.GrantFamily.read": ["fetched"]
+    },
+    "GrantShare": {
+      "Reference.Validity.Stage.check": ["fixed", "no_access"],
+      "evidence": ["entitled", "holding"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.GrantShare.read": ["read_iff"]
+    },
     "RootHistory": {
       "evidence": ["present", "provenance", "sequence", "single", "trusted"]
     },
@@ -2924,6 +2957,17 @@
     }
   },
   "Source checking": {
+    "GrantLibrary": {
+      "Reference.Validity.Stage.check": ["direct", "root", "wrapper"],
+      "evidence": ["backing"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.GrantLibrary.collect": ["collected"]
+    },
+    "GrantSource": {
+      "Reference.Validity.Stage.check": ["charter", "no_nominal", "primitive"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.GrantSource.select": ["selected"]
+    },
     "RootGive": {
       "Reference.Validity.RootGive.outputs": ["listed"],
       "Reference.Validity.RootGive.permitted": ["permitted_iff"],
@@ -4237,6 +4281,15 @@
     }
   },
   "Source typing": {
+    "GrantCases": {
+      "Reference.Validity.Stage.check": ["constraint", "nominal", "observed", "other_asset", "repeated"]
+    },
+    "GrantRecord": {
+      "Reference.Validity.Stage.check": ["apart", "missing"],
+      "evidence": ["indices", "retained"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.GrantRecord.check": ["checked"]
+    },
     "RootCases": {
       "Reference.Validity.RootFrame.sharesFirst": ["two_successes"],
       "Reference.Validity.Stage.check": ["borrowed", "concealed", "grant", "guard", "invented", "job", "parallel", "pass", "quiet", "shared", "try_guard", "two_faults", "wrapped"]

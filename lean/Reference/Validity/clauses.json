@@ -18202,7 +18202,12 @@
           "CharterRecord.agreement",
           "CharterRecord.indices",
           "CharterClients.created",
-          "CharterClients.relay"
+          "CharterClients.relay",
+          "GrantShare.read_iff",
+          "GrantShare.fixed",
+          "GrantFamily.indexed",
+          "GrantRecord.apart",
+          "GrantCases.other_asset"
         ]
       }
     ],
@@ -18320,7 +18325,11 @@
           "ScopeTupleCharter.eight",
           "ScopeTupleCharter.other",
           "StakeProof.wrong_witness",
-          "StakeProof.constant_body"
+          "StakeProof.constant_body",
+          "GrantSource.charter",
+          "GrantLibrary.backing",
+          "GrantFamily.certified",
+          "GrantRecord.checked"
         ],
         "exhaustive": "The finite slot enumeration covers the three data operations and five laws. Admission checks all specialized headers, including the Logical bound, modes, exact arities and dependent references. Existing trait rules govern additional declarations. Client examples are projected at their first relevant obligation."
       },
@@ -18356,7 +18365,10 @@
           "CharterClients.realizable",
           "CharterClients.lawful",
           "CharterClients.invalid",
-          "CharterClients.created"
+          "CharterClients.created",
+          "GrantLife.live_frame",
+          "GrantLife.end_frame",
+          "GrantLife.cannot_revive"
         ],
         "exhaustive": "For an arbitrary carrier, signature and interpretation, existence of a successful admission report is equivalent to matching every header and satisfying all five law telescopes. Any two successes give the identical dictionary. Check each instantiated law, including its premise, against the ordinary generic call relation."
       }
@@ -18532,6 +18544,161 @@
     "witnesses": {
       "litmus/core-semantics/charter-empty.accept.prvb": "StakeDeclaration.trivial_valid",
       "litmus/core-semantics/charter-no-valid-value.reject.prvb": "StakeDeclaration.none_valid"
+    }
+  },
+  "perm.deed": {
+    "parts": [
+      {
+        "quote": "`Share<C>(asset: Asset<C>, stake: C)` is the one primitive permission type.",
+        "scope": "Resolve a charter-indexed Share as primitive alongside the roots. An ordinary derived definition does not add another primitive.",
+        "exhaustive": "The authority test is exhaustive over the resolved source identities. It succeeds exactly for a recognized root or a Share at an eligible carrier.",
+        "authority": [
+          {
+            "chapter": "spec/18-proposed-fungible-contracts.md",
+            "passage": "| `perm.deed`, `perm.define`, `mod.std.builtin` | `Share` and the three roots are the primitive permission types; every other permission is defined from `Share`. The specification declares the roots |",
+            "rfc": "0003"
+          }
+        ],
+        "proofs": [
+          "GrantSource.selected",
+          "GrantSource.primitive",
+          "GrantSource.no_nominal",
+          "GrantSource.charter",
+          "GrantLibrary.backing"
+        ]
+      },
+      {
+        "quote": "Holding it means: of `asset`, I hold the stake `stake`.",
+        "scope": "The holder must have a live occurrence at exactly the indicated asset and stake. Another holder's share at that asset is insufficient.",
+        "exhaustive": "For arbitrary holder lists and stores, existence of the indicated owned position characterizes holding the share. Ordinary moves remove that position from the source. Borrowing observes it. Two equal stakes do not imply one occurrence or two distinct ones.",
+        "proofs": [
+          "GrantShare.read_iff",
+          "GrantShare.holding",
+          "GrantShare.no_access",
+          "GrantFamily.live",
+          "GrantBundle.lineage",
+          "GrantBundle.all_live",
+          "GrantBundle.repeated",
+          "GrantBundle.pair",
+          "GrantTransfer.available",
+          "GrantTransfer.unchanged",
+          "GrantTransfer.selected",
+          "GrantTransfer.retained",
+          "GrantTransfer.separate",
+          "GrantTransfer.commute",
+          "GrantTransfer.both",
+          "GrantOrder.same",
+          "GrantOrder.overlap",
+          "GrantRecord.checked",
+          "GrantRecord.apart",
+          "GrantRecord.indices",
+          "GrantRecord.retained",
+          "GrantLife.no_reverse",
+          "GrantLife.exclusive",
+          "GrantLife.lifetime",
+          "GrantView.represented",
+          "GrantView.change",
+          "GrantCases.nominal",
+          "GrantCases.other_asset",
+          "GrantCases.observed",
+          "GrantCases.repeated"
+        ]
+      },
+      {
+        "quote": "A stake is a value of the asset's charter.",
+        "scope": "An asset's carrier indexes both the value of a stake and the ledger holding it.",
+        "exhaustive": "The dependent family ranges over arbitrary types and arbitrary charter operations satisfying the laws. For every resolved position the lookup returns a value in that carrier. Every held value in a sound store validates under the preselected charter.",
+        "proofs": [
+          "GrantFamily.fetched",
+          "GrantFamily.certified",
+          "GrantFamily.indexed",
+          "GrantShare.fixed",
+          "GrantShare.entitled"
+        ]
+      }
+    ],
+    "open": "Review all 106 decided client examples, including erased helper calls, loops, reborrowing and contract result bindings, before crediting the full rule."
+  },
+  "perm.define": {
+    "complete": "This is a library definition discipline under RFC 0080. Inspect the part of a library definition that explains its permission authority, separately from ordinary struct typing and the independent resources stored alongside it. A view can have semantic backing with no Share field. Roots are distinct primitive sources under chapters 18 and 134. There is no new language-level permission classifier.",
+    "parts": [
+      {
+        "quote": "Every other permission is defined from `Share` in a library: by choosing a charter,",
+        "scope": "A direct Share chooses a logical charter. Each leaf of an independent derived authority uses a Share, with all wrapper, view and composition steps retaining its charter. The root table is exempt. An ordinary nominal declaration alone supplies no primitive permission.",
+        "exhaustive": "Induction on finite definitions accounts for every source in order and yields a nonempty list of eligible charters. Each carrier selects its own type, charter proof and ledger. Every held value indexes the selected asset at the carrier of its own stake.",
+        "authority": [
+          {
+            "chapter": "spec/18-proposed-fungible-contracts.md",
+            "passage": "| `perm.deed`, `perm.define`, `mod.std.builtin` | `Share` and the three roots are the primitive permission types; every other permission is defined from `Share`. The specification declares the roots |",
+            "rfc": "0003"
+          }
+        ],
+        "proofs": [
+          "GrantShare.entitled",
+          "GrantSource.selected",
+          "GrantSource.primitive",
+          "GrantSource.no_nominal",
+          "GrantSource.charter",
+          "GrantLibrary.collected",
+          "GrantLibrary.backing",
+          "GrantLibrary.root",
+          "GrantLibrary.direct",
+          "GrantLibrary.wrapper",
+          "GrantFamily.fetched",
+          "GrantFamily.indexed",
+          "GrantFamily.live",
+          "GrantFamily.certified"
+        ]
+      },
+      {
+        "quote": "and usually by wrapping a share in a permission record.",
+        "scope": "An ordinary sealed wrapper can combine shares or use a library view. Check indices and ordinary carrier bounds at their resolved sites. Transfer the selected backing occurrences, leaving unrelated holdings alone.",
+        "exhaustive": "Arbitrarily deep wrappers may hide authority. Every selected occurrence must be held and live. An owned bundle cannot repeat a position. Both checking orders for two bundles agree on the results and remaining holdings, rejecting every overlap. A sealed lifetime view illustrates the case without a visible share field, including an irreversible transition to Ended.",
+        "proofs": [
+          "GrantBundle.packed",
+          "GrantBundle.lineage",
+          "GrantBundle.all_live",
+          "GrantBundle.repeated",
+          "GrantBundle.pair",
+          "GrantTransfer.available",
+          "GrantTransfer.unchanged",
+          "GrantTransfer.selected",
+          "GrantTransfer.retained",
+          "GrantTransfer.separate",
+          "GrantTransfer.commute",
+          "GrantTransfer.both",
+          "GrantOrder.direct",
+          "GrantOrder.reverse",
+          "GrantOrder.same",
+          "GrantOrder.overlap",
+          "GrantRecord.checked",
+          "GrantRecord.missing",
+          "GrantRecord.apart",
+          "GrantRecord.indices",
+          "GrantRecord.retained",
+          "GrantLife.live_frame",
+          "GrantLife.end_frame",
+          "GrantLife.cannot_revive",
+          "GrantLife.no_reverse",
+          "GrantLife.exclusive",
+          "GrantLife.lifetime",
+          "GrantView.layout",
+          "GrantView.represented",
+          "GrantView.change",
+          "GrantCases.nominal",
+          "GrantCases.other_asset",
+          "GrantCases.constraint",
+          "GrantCases.observed",
+          "GrantCases.repeated",
+          "GrantLibrary.wrapper",
+          "GrantLibrary.collected"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus/perm-record/charter-nominal-permission.accept.prvb": "GrantCases.nominal",
+      "litmus/perm-record/constructed-nominal-permission.reject.prvb": "GrantCases.other_asset",
+      "litmus/perm-record/nominal-permission-carrier-bound.reject.prvb": "GrantCases.constraint"
     }
   },
   "perm.find": {
@@ -18883,7 +19050,14 @@
           "StakeBoundary.wrong_split",
           "StakeBoundary.all_frames",
           "StakeBoundary.missing_proof",
-          "CharterClients.created"
+          "CharterClients.created",
+          "GrantShare.entitled",
+          "GrantFamily.live",
+          "GrantFamily.certified",
+          "GrantBundle.all_live",
+          "GrantTransfer.unchanged",
+          "GrantLife.exclusive",
+          "GrantLife.lifetime"
         ]
       },
       {
@@ -19342,7 +19516,10 @@
           "RootGrant.issued",
           "RootGrant.once",
           "RootGrant.origin",
-          "RootGrant.extra"
+          "RootGrant.extra",
+          "GrantSource.selected",
+          "GrantSource.primitive",
+          "GrantLibrary.root"
         ]
       },
       {
@@ -19721,7 +19898,10 @@
           "StakeProof.wrong_result",
           "StakeProof.wrong_update",
           "CharterReader.preserved",
-          "CharterReader.spare"
+          "CharterReader.spare",
+          "GrantShare.entitled",
+          "GrantRecord.retained",
+          "GrantCases.nominal"
         ]
       },
       {
@@ -19734,7 +19914,10 @@
           "StakeBoundary.all_frames",
           "StakeProof.no_frame",
           "StakeProof.exact_goal",
-          "StakePreserve.refines"
+          "StakePreserve.refines",
+          "GrantLife.no_reverse",
+          "GrantLife.lifetime",
+          "GrantView.change"
         ]
       }
     ],
@@ -19883,7 +20066,9 @@
           "SealValue.transfer",
           "SealLayout.checked",
           "SealCases.changed",
-          "SealCases.legacy"
+          "SealCases.legacy",
+          "GrantLibrary.collected",
+          "GrantLibrary.wrapper"
         ]
       },
       {
@@ -19918,7 +20103,8 @@
           "SealCases.improper",
           "RootKind.barrier",
           "RootKind.ordinary",
-          "RootGrant.empty"
+          "RootGrant.empty",
+          "GrantView.layout"
         ]
       },
       {

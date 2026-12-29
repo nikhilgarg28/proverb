@@ -733,6 +733,32 @@ The local resolver leaves the derivation of ordinary evidence to the
 surrounding rules. Generation consumes the resolved form as described
 below.
 
+### Defining permissions from shares
+
+`GrantSource` classifies the resolved primitive sources. `GrantLibrary`
+follows a library definition through wrappers, views and combinations
+back to its charters. This is a judgment about the library's explanation
+of authority. The language imposes no additional permission syntax.
+`GrantShare` and `GrantFamily` give a share its meaning at a particular
+position in the selected charter's ledger. Holding a share requires
+access to that occurrence. A stake with the same value in someone else's
+holdings does not suffice.
+
+`GrantBundle` checks the selected positions of an owned value across
+arbitrary carrier types. Equal stakes at different positions can be used
+together. `GrantTransfer` removes the selected positions from the original
+holder. `GrantOrder` proves that two packs give the same ordered outputs
+and remaining holdings in either checking order. Both orders reject a
+repeated position. The `GrantRecord` judgment connects a typed wrapper to
+validation of its stake and checks the wrapper's extra generic bounds.
+
+`GrantLife` and `GrantView` illustrate a library view with no public stake
+field. A sealed lifetime has a live stake behind it. Ending the lifetime
+is valid in every compatible frame. The reverse update would invalidate
+another holder's compatible ended stake. This example formalizes the
+library interpretation of the seal. The separate rules for creating and
+using references still need their own proofs.
+
 ### Root grants, duplication and waits
 
 `RootKind` and `RootGrant` apply the table from chapters 18 and 134 and the
