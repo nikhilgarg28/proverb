@@ -77,6 +77,7 @@ mod no_snapshot;
 mod open_bodies;
 mod opening;
 mod order;
+mod powers;
 mod projection;
 mod props;
 mod quotient;
@@ -96,7 +97,7 @@ mod used_params;
 mod visit;
 mod writes;
 
-use apart::{Parts, PlaceGroup};
+use apart::{Parts as HeldParts, PlaceGroup};
 use found::{Found, Matched};
 use ranges::Values;
 use rows::Rows;
@@ -2281,9 +2282,31 @@ impl Env {
             .map(|&(d, i, _)| (d, i))
             .collect();
         let mut incomplete = vec![];
+        // The terms known by now, whether some are new, whether they are all,
+        // and whether they are, and none was made in want of another's.
+        let assoc_terms = |env: &Env, d: &t::TypedDecl, i: &t::ImplDecl| {
+            let known = env.assoc_terms.get(d.path_of(d.path));
+            let mut terms = known.cloned().unwrap_or_default();
+            let known = terms.len();
+            let waits = std::cell::Cell::new(false);
+            let tys = Types {
+                waits: Some(&waits),
+                ..Types::new(env, d)
+            };
+            for (n, u) in &i.assoc_tys {
+                if terms.iter().all(|(m, _)| m != n)
+                    && let Ok(t) = tys.type_arg_terms(d.node, *u)
+                {
+                    terms.push((n.clone(), t));
+                }
+            }
+            let (new, whole) = (terms.len() > known, terms.len() == i.assoc_tys.len());
+            (terms, new, whole, whole && !waits.get())
+        };
         let mut collect_witnesses = |env: &mut Env| {
             loop {
                 let mut found = vec![];
+                let before = incomplete.len();
                 pending.retain(|&(d, i, tr)| {
                     let Some(iface) = env.interfaces.get(d.path_of(tr.r#trait)) else {
                         // another trait's logic may name its associated types
@@ -2317,22 +2340,20 @@ impl Env {
                 let mut added = !found.is_empty() || !supers.is_empty();
                 env.witnesses.extend(found);
                 env.super_witnesses.extend(supers);
+                // Most wait for no other, so workers make them all first.
+                let first: &[(&t::TypedDecl, &t::ImplDecl)] = &incomplete[before..];
+                let made = |j: usize| assoc_terms(env, first[j].0, first[j].1);
+                let made = proverb_work::map_items(first.len(), threads, made);
+                let old = std::iter::repeat_with(|| None).take(before);
+                let mut made = old.chain(made.into_iter().map(Some));
                 incomplete.retain(|&(d, i)| {
-                    let path = d.path_of(d.path);
-                    let mut terms = env.assoc_terms.get(path).cloned().unwrap_or_default();
-                    let known = terms.len();
-                    let tys = Types::new(env, d);
-                    for (n, u) in &i.assoc_tys {
-                        if terms.iter().all(|(m, _)| m != n)
-                            && let Ok(t) = tys.type_arg_terms(d.node, *u)
-                        {
-                            terms.push((n.clone(), t));
-                        }
-                    }
-                    let whole = terms.len() == i.assoc_tys.len();
-                    if terms.len() > known {
+                    let made = made.next().expect("one for each");
+                    let alone = made.filter(|&(_, _, _, alone)| alone);
+                    let made = alone.unwrap_or_else(|| assoc_terms(env, d, i));
+                    let (terms, new, whole, _) = made;
+                    if new {
                         added = true;
-                        env.assoc_terms.insert(path.to_string(), terms);
+                        env.assoc_terms.insert(d.path_of(d.path).to_string(), terms);
                     }
                     !whole
                 });
@@ -3350,9 +3371,11 @@ struct Open<'a> {
     deciders: Vec<PendingDecider>,
     /// Declared propositions, whose conditions may.
     propositions: Vec<props::PendingProp>,
-    /// Contracts that do.
-    sigs: Vec<PendingSig>,
 }
+
+/// Gives the program its functions, and says which of their contracts leave
+/// proofs to the search.
+type Functions<'a> = &'a mut dyn FnMut(&mut Store, &mut c::Program) -> R<Vec<PendingSig>>;
 
 /// Local slot in the program being assembled. Proofs are filled before
 /// primitive signatures are prepended. The slot never enters a cache.
@@ -5346,16 +5369,140 @@ fn is_open(d: &t::TypedDecl) -> bool {
     matches!(&d.kind, t::DeclKind::LogicFn(f) if f.attrs.open && f.body.is_some())
 }
 
-pub(crate) fn elaborate_program_over<'b>(
+pub(crate) fn elaborate_program_over<'b, 'd>(
     st: &mut Store,
     env: &Env,
-    decls: &[impl Tree],
+    decls: &'d [impl Tree],
     base: impl Into<c::kernel::Base<'b>>,
     threads: usize,
     ids: Option<&proverb_types::identity::Identities>,
     cache: Option<Replay<'_>>,
 ) -> R<(c::Program, Vec<FnOrigins>, Option<CheckedLogicEnv>)> {
     let library = base.into();
+    let mut computes = computes::Computes::new(env);
+    let publish = |parts: &mut Parts<'d>, i: usize, elaborated| {
+        let d: &t::TypedDecl = decls[i].borrow();
+        let identity = ids.and_then(|ids| ids.of(proverb_resolve::FileId(d.file), d.node.0));
+        let defines = matches!(elaborated, Elaborated::Definitions(..));
+        let rows = Rows::of(env, d, identity, elaborated)?;
+        if rows.r#impl.is_some()
+            && let Some(same) = written_equality(env, d)
+            && let Some(way) = computes.classical(&same.value)
+        {
+            return Err(does_not_compute((d.file, d.node), "same", &way));
+        }
+        parts.add(i, d, rows, defines);
+        Ok(())
+    };
+    let mut parts = Parts::default();
+    let body = |st: &mut Store, parts: &mut Parts<'d>, rest: live::Rest<'_, Parts<'d>>| {
+        assemble(st, env, decls, library, threads, parts, rest)
+    };
+    live::deliver(
+        st, &mut parts, env, decls, threads, ids, cache, publish, body,
+    )
+}
+
+/// What the declarations of a program give its tables, in source order.
+#[derive(Default)]
+struct Parts<'d> {
+    fns: Vec<(String, c::FnSig)>,
+    bodies: Vec<c::SharedBody>,
+    /// with the place of the declaration that each comes from
+    statics: Vec<(usize, c::StaticDecl)>,
+    structs: Vec<c::StructDecl>,
+    enums: Vec<c::EnumDecl>,
+    traits: Vec<c::TraitDecl>,
+    trait_sources: Vec<&'d t::TypedDecl>,
+    /// A trait member's declaration gives its trait the member's signature.
+    members: BTreeMap<String, rows::Declared>,
+    impls: Vec<c::Impl>,
+    definitions: Vec<Definition>,
+    /// Where each ready definition was declared, for errors found when
+    /// they are admitted together.
+    sites: BTreeMap<String, (u32, t::NodeId)>,
+    /// the logical members that restate their traits' contracts
+    restated: Vec<((u32, t::NodeId), rows::Restated)>,
+    inductives: Vec<proverb_core::proof_kernel::Inductive>,
+    bound: Vec<(String, c::BoundDecl)>,
+    candidates: Vec<(&'d t::TypedDecl, c::TraitDecl)>,
+    /// with the place of the declaration that each comes from
+    origins: Vec<(usize, FnOrigins)>,
+    prims: BTreeMap<String, Arc<c::FnSig>>,
+    pending: Vec<Pending>,
+    deciders: Vec<PendingDecider>,
+    propositions: Vec<props::PendingProp>,
+    sigs: Vec<PendingSig>,
+}
+
+impl<'d> Parts<'d> {
+    fn add(&mut self, i: usize, d: &'d t::TypedDecl, rows: Rows, defines: bool) {
+        if let Some(member) = rows.member {
+            self.members.insert(d.path_of(d.path).to_string(), member);
+        }
+        if defines {
+            let names = rows.definitions.iter().map(|def| def.name.clone());
+            self.sites
+                .extend(names.map(|name| (name, (d.file, d.node))));
+        }
+        self.fns.extend(rows.fns);
+        if !rows.unfilled.signature.is_empty() {
+            // A restatement adapter occupies the preceding slot.
+            self.sigs.push(PendingSig {
+                slot: self.fns.len() - 1,
+                file: d.file,
+                holes: rows.unfilled.signature,
+            });
+        }
+        self.bodies.extend(rows.bodies);
+        self.statics
+            .extend(rows.statics.into_iter().map(|s| (i, s)));
+        self.structs.extend(rows.structs);
+        self.enums.extend(rows.enums);
+        if let Some(row) = rows.r#trait {
+            self.trait_sources.push(d);
+            self.traits.push(row);
+        }
+        self.impls.extend(rows.r#impl.map(|(_, row)| row));
+        self.definitions.extend(rows.definitions);
+        self.restated
+            .extend(rows.restated.map(|adapter| ((d.file, d.node), adapter)));
+        self.inductives.extend(rows.inductives);
+        self.bound.extend(rows.bound);
+        self.candidates
+            .extend(rows.candidates.into_iter().map(|tr| (d, tr)));
+        self.origins
+            .extend(rows.origins.into_iter().map(|o| (i, o)));
+        self.prims.extend(rows.prims);
+        self.pending.extend(rows.unfilled.definitions);
+        self.deciders.extend(rows.unfilled.decider);
+        self.propositions.extend(rows.unfilled.proposition);
+    }
+
+    /// Give `p` the functions, and get the contracts that leave proofs to
+    /// the search.
+    fn functions(&mut self, p: &mut c::Program) -> Vec<PendingSig> {
+        let before = p.fns.len();
+        p.fns.extend(mem::take(&mut self.fns));
+        (self.bodies.drain(..)).for_each(|body| p.bodies.push_shared(body));
+        let mut sigs = mem::take(&mut self.sigs);
+        sigs.iter_mut().for_each(|sig| sig.slot += before);
+        sigs
+    }
+}
+
+/// The program of these declarations, its logic admitted. `parts` has what
+/// is logical; the functions may come only with `rest`, so that workers can
+/// elaborate them meanwhile.
+fn assemble<'d>(
+    st: &mut Store,
+    env: &Env,
+    decls: &[impl Tree],
+    library: c::kernel::Base<'_>,
+    threads: usize,
+    parts: &mut Parts<'d>,
+    rest: live::Rest<'_, Parts<'d>>,
+) -> R<(c::Program, Vec<FnOrigins>, Option<CheckedLogicEnv>)> {
     let base = library.program;
     let mut p = c::Program {
         pointer_width: Some(env.pointer_width),
@@ -5369,70 +5516,43 @@ pub(crate) fn elaborate_program_over<'b>(
         one_thread: env.one_thread.clone(),
         ..Default::default()
     };
-    let mut origins = Vec::new();
-    let mut prims = BTreeMap::new();
-    // A trait member's declaration gives its trait the member's signature.
-    let mut members: BTreeMap<String, rows::Declared> = BTreeMap::new();
-    let mut trait_sources = Vec::new();
-    let mut candidates = vec![];
-    let mut pending: Vec<Pending> = vec![];
-    let mut deciders: Vec<PendingDecider> = vec![];
-    let mut computes = computes::Computes::new(env);
-    let mut propositions: Vec<props::PendingProp> = vec![];
-    let mut sigs: Vec<PendingSig> = vec![];
-    // Where each ready definition was declared, for errors found when
-    // they are admitted together.
-    let mut sites: BTreeMap<String, (u32, t::NodeId)> = BTreeMap::new();
-    // the logical members that restate their traits' contracts
-    let mut restated = vec![];
-    live::deliver(st, env, decls, threads, ids, cache, |i, elaborated| {
-        let d = decls[i].borrow();
-        let identity = ids.and_then(|ids| ids.of(proverb_resolve::FileId(d.file), d.node.0));
-        let defines = matches!(elaborated, Elaborated::Definitions(..));
-        let rows = Rows::of(env, d, identity, elaborated)?;
-        if let Some(member) = rows.member {
-            members.insert(d.path_of(d.path).to_string(), member);
-        }
-        if defines {
-            let names = rows.definitions.iter().map(|def| def.name.clone());
-            sites.extend(names.map(|name| (name, (d.file, d.node))));
-        }
-        p.fns.extend(rows.fns);
-        if !rows.unfilled.signature.is_empty() {
-            // A restatement adapter occupies the preceding slot.
-            sigs.push(PendingSig {
-                slot: p.fns.len() - 1,
-                file: d.file,
-                holes: rows.unfilled.signature,
-            });
-        }
-        (rows.bodies.into_iter()).for_each(|body| p.bodies.push_shared(body));
-        p.statics.extend(rows.statics);
-        p.structs.extend(rows.structs);
-        p.enums.extend(rows.enums);
-        if let Some(row) = rows.r#trait {
-            trait_sources.push(d);
-            p.traits.push(row);
-        }
-        if rows.r#impl.is_some()
-            && let Some(same) = written_equality(env, d)
-            && let Some(way) = computes.classical(&same.value)
-        {
-            return Err(does_not_compute((d.file, d.node), "same", &way));
-        }
-        p.impls.extend(rows.r#impl.map(|(_, row)| row));
-        p.definitions.extend(rows.definitions);
-        restated.extend(rows.restated.map(|adapter| ((d.file, d.node), adapter)));
-        p.inductives.extend(rows.inductives);
-        p.bound.extend(rows.bound);
-        candidates.extend(rows.candidates.into_iter().map(|tr| (d, tr)));
-        origins.extend(rows.origins);
-        prims.extend(rows.prims);
-        pending.extend(rows.unfilled.definitions);
-        deciders.extend(rows.unfilled.decider);
-        propositions.extend(rows.unfilled.proposition);
-        Ok(())
-    })?;
+    let mut sigs = parts.functions(&mut p);
+    let Parts {
+        statics,
+        structs,
+        enums,
+        traits,
+        trait_sources,
+        mut members,
+        impls,
+        definitions,
+        mut sites,
+        restated,
+        inductives,
+        bound,
+        candidates,
+        mut origins,
+        mut prims,
+        pending,
+        deciders,
+        propositions,
+        ..
+    } = mem::take(parts);
+    p.statics.extend(statics.iter().map(|(_, s)| s.clone()));
+    p.structs.extend(structs);
+    p.enums.extend(enums);
+    p.traits.extend(traits);
+    p.impls.extend(impls);
+    p.definitions.extend(definitions);
+    p.inductives.extend(inductives);
+    p.bound.extend(bound);
+    // The functions, and which contracts leave proofs to the search.
+    let mut functions = |st: &mut Store, p: &mut c::Program| -> R<Vec<PendingSig>> {
+        rest(st, parts)?;
+        let mut sigs = mem::take(&mut sigs);
+        sigs.extend(parts.functions(p));
+        Ok(sigs)
+    };
     let mut restated_sites = vec![];
     for (at, adapter) in restated {
         restated_sites.push((adapter.name.clone(), at));
@@ -5473,30 +5593,54 @@ pub(crate) fn elaborate_program_over<'b>(
         uses,
         deciders,
         propositions,
-        sigs,
     };
     logical_cycles(st, env, &p, &open, &sites)?;
     // A cycle is told through the definitions that the program writes.
     sites.extend(restated_sites);
     let late = late_inductives(&p, &open, base);
     let mut logic = None;
+    let mut sigs = None;
     if !p.snaps.is_empty()
         || !open.pending.is_empty()
         || !open.deciders.is_empty()
-        || !open.sigs.is_empty()
         || !open.propositions.is_empty()
+        || !sigs.insert(functions(st, &mut p)?).is_empty()
     {
+        let mut functions = |st: &mut Store, p: &mut c::Program| match sigs.take() {
+            Some(sigs) => Ok(sigs),
+            None => functions(st, p),
+        };
         let sources = Sources {
             sites: &sites,
             origins: &origins,
         };
         logic = Some(fill_definitions(
-            st, &mut p, open, library, env, &sources, &late, threads,
+            st,
+            &mut p,
+            open,
+            library,
+            env,
+            &sources,
+            &late,
+            threads,
+            &mut functions,
         )?);
     }
     // Filling admits them in such an order already.
     if logic.is_none() {
         in_admission_order(&mut p, base);
+    }
+    // What the functions gave takes its place among the rest.
+    let late = mem::take(parts);
+    members.extend(late.members);
+    prims.extend(late.prims);
+    origins.extend(late.origins);
+    origins.sort_by_key(|(i, _)| *i);
+    if !late.statics.is_empty() {
+        let mut statics = statics;
+        statics.extend(late.statics);
+        statics.sort_by_key(|(i, _)| *i);
+        *p.statics.make_mut() = statics.into_iter().map(|(_, s)| s).collect();
     }
     // Each published trait has one source, in the same order. Language
     // items bound to the prelude never enter this list. Member signatures
@@ -5516,6 +5660,7 @@ pub(crate) fn elaborate_program_over<'b>(
     fns.extend(prims.map(|(name, sig)| (name, Arc::unwrap_or_clone(sig))));
     fns.append(p.fns.make_mut());
     p.fns = fns.into();
+    let origins = origins.into_iter().map(|(_, o)| o).collect();
     Ok((p, origins, logic))
 }
 
@@ -5832,6 +5977,7 @@ fn fill_definitions(
     sources: &Sources,
     late: &BTreeSet<String>,
     threads: usize,
+    functions: Functions<'_>,
 ) -> R<CheckedLogicEnv> {
     let Open {
         ready,
@@ -5839,7 +5985,6 @@ fn fill_definitions(
         uses,
         deciders,
         propositions,
-        sigs,
     } = open;
     // Admission reads the data and logic declarations. Keep client
     // executable bodies and signatures out of the temporary program.
@@ -6072,6 +6217,7 @@ fn fill_definitions(
         }
     }
     // Then the contracts, with every definition admitted.
+    let sigs = functions(st, p)?;
     let logic = k.logic();
     let mut k = k.finish();
     let fns = &p.fns;
@@ -6631,12 +6777,14 @@ pub fn pow2_lemma(pow: &str) -> String {
 struct Sources<'a> {
     /// The file and the declaration of each definition that has no holes.
     sites: &'a BTreeMap<String, (u32, t::NodeId)>,
-    origins: &'a [FnOrigins],
+    /// of the logic fns, each with its place
+    origins: &'a [(usize, FnOrigins)],
 }
 
 impl Sources<'_> {
     fn origin(&self, name: &str) -> Option<&FnOrigins> {
-        self.origins.iter().find(|o| o.name == name)
+        let mut origins = self.origins.iter().map(|(_, o)| o);
+        origins.find(|o| o.name == name)
     }
 
     fn failed_annotation(
@@ -7722,6 +7870,9 @@ struct Types<'a> {
     locals: Option<&'a [t::LocalDecl]>,
     /// The terms of the type arguments seen so far, where many are asked for.
     arguments: Option<&'a logic::ArgumentTerms>,
+    /// Set where the terms of an associated type were asked for and are not
+    /// known yet ([`Env::assoc_terms`]).
+    waits: Option<&'a std::cell::Cell<bool>>,
 }
 
 impl<'a> Types<'a> {
@@ -7732,6 +7883,7 @@ impl<'a> Types<'a> {
             reads: None,
             locals: None,
             arguments: None,
+            waits: None,
         }
     }
 
@@ -18413,7 +18565,7 @@ impl<'a> Body<'a> {
             let parts = match explicit {
                 Some(x) if written[slot] => {
                     lookup.used.entries.push(((*x).into(), m));
-                    Parts::whole((*x).into())
+                    HeldParts::whole((*x).into())
                 }
                 Some(_) => return Err(self.tys.missing_entry(node, ty, m)),
                 None => self.entry_parts(node, ty, m, slot, &mut lookup)?,

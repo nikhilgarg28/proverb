@@ -252,7 +252,8 @@ fn everything_at(sources: &[PackageSource], threads: usize) -> Vec<u8> {
 /// What is found does not depend on how many threads look: resolution and
 /// type checking give byte-identical output at one thread and at many, for
 /// every test package and every litmus program, and for the standard
-/// library alone, the one case that checks its bodies.
+/// library alone, the one case that checks its bodies. Each case resolves
+/// the library again, so the litmus programs share a few.
 #[test]
 fn threads_do_not_change_what_is_found() {
     let mut cases: Vec<(String, Vec<PackageSource>)> = sorted(&here().join("tests/ui"))
@@ -266,13 +267,7 @@ fn threads_do_not_change_what_is_found() {
             (case.display().to_string(), sources)
         })
         .collect();
-    for path in litmus() {
-        let text = fs::read_to_string(&path).unwrap();
-        cases.push((
-            path.display().to_string(),
-            PackageSource::from_example(&text),
-        ));
-    }
+    cases.extend(fixture::together(&litmus()));
     cases.push(("the standard library".to_string(), Vec::new()));
     // the cases are independent: several at a time
     proverb_resolve::in_parallel(cases.len(), 0, |i| {
