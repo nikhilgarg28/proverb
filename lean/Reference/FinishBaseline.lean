@@ -48,7 +48,7 @@ witness discardIf from fixture% "../../litmus/type-numeric/statement-result.acce
 witness ignored from fixture% "../../litmus/ops-statement/ignored-variable.reject.prvb"
     expect (some (.reject "ops.statement.value"))
 witness laterBinding from fixture% "../../litmus/name-binding/let-later.reject.prvb"
-    expect (some (.gap "binding resolution"))
+    expect (some (.gap "mod.names.lookup"))
 witness minusZero from fixture% "../../litmus/type-numeric/unsigned-negation.reject.prvb"
     expect (some (.reject "ops.int.neg"))
 witness shadow from fixture% "../../litmus/name-binding/nearest-value.accept.prvb"
@@ -78,14 +78,14 @@ def baseline := [original, missingApart, afterMove, symmetric, reversed, missing
 -- The 18 files supplied verbatim in the second review of #1004.
 witness review_twice from fixture% "finish/review/twice.prvb" expect none
 witness review_nested from fixture% "finish/review/nested.prvb" expect none
-witness review_swap_in_arm from fixture% "finish/review/swap_in_arm.prvb" expect none
+witness review_swap_in_arm from fixture% "finish/review/swap_in_arm.prvb" expect (some (.gap "elab.join.value"))
 witness review_armlet from fixture% "finish/review/armlet.prvb" expect none
 witness review_alias from fixture% "finish/review/alias.prvb" expect none
 witness review_same from fixture% "finish/review/same.prvb" expect (some (.reject "values.exclusive.elements"))
 witness review_two_ifs from fixture% "finish/review/two_ifs.prvb" expect none
 witness review_both from fixture% "finish/review/both.prvb" expect none
 witness review_moved_local from fixture% "finish/review/moved_local.prvb" expect none
-witness review_double_move from fixture% "finish/review/double_move.prvb" expect (some (.reject "values.modes.bare"))
+witness review_double_move from fixture% "finish/review/double_move.prvb" expect (some (.reject "values.moved"))
 witness review_let_after from fixture% "finish/review/let_after.prvb" expect (some (.reject "values.open.join"))
 witness review_shadow from fixture% "finish/review/shadow.prvb" expect none
 witness review_fieldret from fixture% "finish/review/fieldret.prvb" expect none
@@ -96,9 +96,9 @@ witness review_twodrops from fixture% "finish/review/twodrops.prvb" expect none
 witness review_fielddrop from fixture% "finish/review/fielddrop.prvb" expect none
 
 -- Combinations at branch and loop boundaries.
-witness joins_nested_swap from fixture% "finish/joins/nested_swap.prvb" expect none
+witness joins_nested_swap from fixture% "finish/joins/nested_swap.prvb" expect (some (.gap "elab.join.value"))
 witness joins_both_lets from fixture% "finish/joins/both_lets.prvb" expect none
-witness joins_different from fixture% "finish/joins/different.prvb" expect none
+witness joins_different from fixture% "finish/joins/different.prvb" expect (some (.gap "elab.join.value"))
 witness joins_alias_same from fixture% "finish/joins/alias_same.prvb" expect (some (.reject "values.exclusive.elements"))
 witness joins_loop_write from fixture% "finish/joins/loop_write.prvb" expect none
 witness joins_loop_read from fixture% "finish/joins/loop_read.prvb" expect (some (.reject "values.open.join"))

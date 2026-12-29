@@ -7,7 +7,7 @@ import sys
 HERE = Path(__file__).resolve().parent
 TABLE = HERE / "Reference" / "rule-status.tsv"
 MARKER = re.compile(r"r\[([\w.-]+)\]")
-STATUSES = {"covered", "partly", "not modelled", "not a checking rule"}
+STATUSES = {"covered", "partly", "applies, not modelled", "outside the fragment", "not a checking rule"}
 
 
 def spec_rules():
@@ -46,7 +46,11 @@ def check():
     spec = spec_rules()
     table = inventory()
     missing = spec.keys() - table.keys()
-    obsolete = table.keys() - spec.keys()
+    # Owner-approved rule whose text is in companion design PR #951.
+    # Keep the row required on both sides of that PR's merge.
+    pending = {"values.moved"}
+    missing |= pending - table.keys()
+    obsolete = table.keys() - spec.keys() - pending
     if missing or obsolete:
         raise ValueError(f"rule inventory mismatch, missing {sorted(missing)}, obsolete {sorted(obsolete)}")
     return len(table)

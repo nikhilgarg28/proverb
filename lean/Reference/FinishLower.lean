@@ -218,8 +218,19 @@ def lower (K : Logic T L) (s : Search T L) (h : Header)
     let rest ← lower K s h edge (p ++ ".next") k next
     Build.act (coreAt p "core.check.loop") (cycle p head exit b rest)
   | .ret o cs => do
-    let ret ← Build.act (coreAt p "core.check.return") (Stmt.ret (← operand p o) [])
-    closeAt K p cs ret
+    let op ← operand p o
+    if cs.isEmpty then
+      return ← Build.act (coreAt p "core.check.return") (Stmt.ret op [])
+    if let .const _ := op then
+      let ret ← Build.act (coreAt p "core.check.return") (Stmt.ret op [])
+      return ← closeAt K p cs ret
+    -- Evaluate the operand while its owner is available. The return
+    -- temporary is outside the scopes whose cleanup follows.
+    let x := "$return." ++ p
+    let saved ← operand p (match op with | .copy _ => .copy (.loc x) | _ => .move (.loc x))
+    let ret ← Build.act (coreAt p "core.check.return") (Stmt.ret saved [])
+    let rest ← closeAt K p cs ret
+    Build.act (coreAt p "core.check.assign") (.var x h.result.core (.assign (.loc x) (.use op) rest))
   | .bind x ty o next => do
     let op ← operand p o
     let rest ← lower K s h edge (p ++ ".next") k next
@@ -273,8 +284,10 @@ def lower (K : Logic T L) (s : Search T L) (h : Header)
     let arms ← forkBody p c l r
     Build.act (coreAt p "core.check.join") (split p j arms body)
 
+variable [DecidableEq L]
+
 def assemble (K : Logic T L) (s : Search T L) (p : Input)
-    (rules : SourceRules T L := sourceRules) : Build (Body T L) := do
+    (rules : SourceRules T L := sourceRules K) : Build (Body T L) := do
   let typed ← typing p
   let plan ← source K rules typed
   let out ← lower K s typed.header (fun q _ => .blocked (coreAt q "core.check.loop") "outside loop")

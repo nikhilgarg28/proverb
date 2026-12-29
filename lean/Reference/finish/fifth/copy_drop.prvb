@@ -1,0 +1,4 @@
+#[derive(Copy)]
+struct Q { n: u32 }
+impl Drop for Q { fn drop(&mut self) {} }
+fn run(a: u32) -> u32 { a }

@@ -11,11 +11,6 @@ def File : List Input → Prop
   | [] => True
   | p::ps => (task p).Ready ∧ File ps
 
-def verdict (ps : List Input) : Status :=
-  ps.findSome? fun p => status (task p).result
-
-def Verdict (ps : List Input) (r : Status) := File ps ∧ verdict ps = r
-
 -- Use kernel reduction for long chains of continuations. Generate only
 -- introductions and reflexivity here. The kernel checks those terms,
 -- and coreSteps still has to construct the entire chapter 13 derivation.
@@ -43,15 +38,13 @@ elab "nextEvidence" : tactic => withMainContext do
     replaceMainGoal [x.mvarId!,y.mvarId!]
 
 macro "deriveFile" : tactic => `(tactic| (
-  apply And.intro
-  · repeat' first | nextEvidence | coreSteps
-  · decide +kernel))
+  repeat' first | nextEvidence | coreSteps))
 
 structure Case where
   name : String
   inputs : List Input
   status : Status
-  checked : Verdict inputs status
+  checked : File inputs
 
 macro "witness " name:ident " from " ps:term " expect " v:term : command => do
   let input := Lean.mkIdent (name.getId ++ `inputs)
@@ -74,12 +67,12 @@ theorem File.ready {p : Input} {ps : List Input} (h : File ps) (m : p ∈ ps) :
 
 theorem Case.derivation (c : Case) (m : p ∈ c.inputs) :
     Pipeline logic search allRules p (task p).result :=
-  Work.derive (File.ready c.checked.1 m) allRules
+  Work.derive (File.ready c.checked m) allRules
 
 theorem Case.traceKnockout (c : Case) (m : p ∈ c.inputs) (hit : tag ∈ (task p).used) :
     ∃ n, n.rule = tag ∧ Work.Walk (withoutRule tag) (task p) (.unspecified n (.disabled tag)) ∧
       ∀ r, Work.Walk (withoutRule tag) (task p) r → r = .unspecified n (.disabled tag) := by
-  obtain ⟨n,eq,w⟩ := Work.remove_one (File.ready c.checked.1 m) hit
+  obtain ⟨n,eq,w⟩ := Work.remove_one (File.ready c.checked m) hit
   exact ⟨n,eq,w,fun _ q => Work.unique q w⟩
 
 end Reference.Shared.Sample

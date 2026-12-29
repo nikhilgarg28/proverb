@@ -1,0 +1,2 @@
+fn h(a: u32) -> bool { true }
+fn run(a: u32) -> u32 { let b = h(a); b }

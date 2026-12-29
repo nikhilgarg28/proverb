@@ -1,7 +1,8 @@
 # Name the rule that forbids use of a moved local
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** PR #951 and PR #1004
 - **Blocks:** whole-rule coverage for bare value use
 - **Rules:** `values.modes.bare`, `values.open.use`, `core.check.move`
 
@@ -37,3 +38,11 @@ I recommend adding an explicit source rule. Proposed wording follows.
 The review identified the missing source rule while checking the named
 definition of `values.modes.bare`. The model retains the existing verdict
 pending a decision on the English.
+
+### 2026-12-29, owner decision on PR #1004
+
+The owner approved the explicit moved-local rule. An ordinary use after a
+move is checked by `values.moved`. After a split join,
+`values.open.join` supplies the availability restriction.
+
+The wording and decision-register entry are in [PR #951](https://github.com/nikhilgarg28/proverb/pull/951).

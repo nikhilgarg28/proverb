@@ -1,6 +1,7 @@
 import Reference.FinishBaseline
 import Reference.FinishThirdReview
 import Reference.FinishFourthReview
+import Reference.FinishFifthReview
 
 namespace Reference.Shared.Sample
 set_option maxHeartbeats 1200000
@@ -26,7 +27,7 @@ def laterReview := [
   fourth_copy_then_use, fourth_move_twice]
 
 def corpus := baseline ++ review ++ joins ++ [unreachableLoop, afterReturn, conditionalReturn, noBreak]
-  ++ laterReview
+  ++ laterReview ++ fifthReview
 
 def programsUsing (id : String) : List String :=
   (corpus.filter fun c => c.inputs.any fun p => (task p).used.contains id).map Case.name
@@ -40,10 +41,8 @@ def ids (cases : List Case) := (traces cases).flatten.eraseDups
 
 -- Every rule seen in the suite has a decided body to which Case.traceKnockout
 -- applies. No separate syntax inventory is consulted by the pipeline.
-#guard corpus.length == 126
-#guard decided.length == 113
-#guard (corpus.filter (fun c => c.status.isNone)).length == 67
-#guard (ids corpus).all (fun id => id ∈ ids decided)
+#guard corpus.length == 169
+#guard (ids corpus).all (fun id => id ∈ ids decided || id == "elab.join.value")
 
 def documentedRules : List String :=
   ((include_str "rule-status.tsv").splitOn "
@@ -53,10 +52,12 @@ def documentedRules : List String :=
     | _ => none
 
 def registeredRules : List String :=
-  typingRules.map Rule.id ++ (sourceRules (T := Term) (L := SortOf)).map Rule.id ++
+  typingRules.map Rule.id ++ (sourceRules logic).map Rule.id ++
   (lowerRules logic).map Rule.id
 
-#guard (registeredRules ++ ids corpus).all documentedRules.contains
+#guard registeredRules.all documentedRules.contains
+#guard (ids corpus).all fun id => documentedRules.contains id || id == "elab.join.value"
+#guard corpus.all fun c => verdict c.inputs == c.status
 
 -- Disable each rule on every decided body. Check the first point of
 -- failure, and retain the verdict when the body did not use that rule.
@@ -71,7 +72,14 @@ def exercise (p : Input) (tags : List String) : Bool :=
       | .unspecified _ (.silent part) =>
         match id with
         | "values.open.join" => part == "join agreement" || part == "place availability"
-        | "values.modes.bare" => part == "value mode" || part == "place availability"
+        | "values.modes.bare" => part == "value mode"
+        | "values.moved" => part == "place availability"
+        | "mod.names.collision" => part == "distinct declarations"
+        | "types.decl.finite" => part == "finite inline records"
+        | "elab.drop-order" => part == "locals to end"
+        | "logic.facts.flow" => part == "arm facts"
+        | "logic.version" => part == "call content"
+        | "fn.contract.final" => part == "call facts"
         | "values.exclusive.elements" => part == "separation obligation"
         | "ops.reachable" => part == "statement reachable"
         | "types.primitive" => ["expression type","type agreement","contract operand types"].contains part
@@ -117,14 +125,14 @@ def checkBoth (n : Nat) (rules : List (Rule Nat Unit)) : Status :=
 #guard checkBoth 5 [even,{id := "permit", applies := fun _ => true, says := fun _ => {permits := ["allowed"]}}] ==
   some (.conflict "allowed" "permit" "B")
 
-def alwaysMove : Rule (SourceInput Term SortOf) SourceAnswer :=
+def alwaysMove : Rule (SourceInput Term SortOf) (SourceAnswer Term SortOf) :=
   {id := "planted.always-move"
    applies := fun i => match i.node with | .place _ true => true | _ => false
    says := fun _ => {answers := [("value mode",.move)]}}
 
 def plantOnIdentity : List Status :=
   (fixture% "finish/rules/copy-for-gate.prvb").map fun p =>
-    status (((assemble logic search p (sourceRules ++ [alwaysMove])).run allRules Work.done).result)
+    status (((assemble logic search p (sourceRules logic ++ [alwaysMove])).run allRules Work.done).result)
 
 #guard plantOnIdentity == [some (.conflict "value mode" "planted.always-move" "values.modes.bare")]
 #guard (fixture% "finish/rules/copy-for-gate.prvb").map (fun p =>

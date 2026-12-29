@@ -1,0 +1,1 @@
+fn run(a: u32) -> u32 { run(a) }

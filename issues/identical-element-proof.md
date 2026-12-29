@@ -1,7 +1,8 @@
 # Does an in-scope inequality suffice for identical element indices?
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** PR #951 and PR #1004
 - **Blocks:** whole-rule coverage for element exclusivity
 - **Rules:** `values.exclusive.elements`, `logic.hole.fact`, `core.check.apart`
 
@@ -38,3 +39,12 @@ in the English.
 
 Recorded from the `same_index_absurd` review example. The model's
 existing rejection is preserved pending the owner's decision.
+
+### 2026-12-29, owner decision on PR #1004
+
+The owner decided that two mutable accesses at the same evaluated index
+snapshot are rejected even when the context contains a proof of their
+inequality. The model and the compiler both reject a copy alias of the
+same index in the supplied test.
+
+The wording and decision-register entry are in [PR #951](https://github.com/nikhilgarg28/proverb/pull/951).

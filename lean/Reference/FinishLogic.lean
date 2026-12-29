@@ -1,4 +1,5 @@
 import Reference.FinishLower
+import Proverb.CoreSpec.Exec
 
 /-! A concrete instance for the tests, outside the judgments. No text
 encoding of propositions. Only the represented terms have typing rules. -/
@@ -88,5 +89,39 @@ def logic : Logic Term SortOf where
   ne := .ne
   outside _ _ _ := .unavailable
   rangesApart _ _ _ _ := .unavailable
+
+-- The executable oracle for this concrete logic and these declarations.
+-- This check is separate from the kernel-checked corpus certificates.
+def oracle (w : World) : Oracle Term SortOf where
+  memberBounds _ := true
+  proofType _ := fun | .snap => false | _ => true
+  hasType ctx t A := decide (infer ctx t = some A)
+  conv _ _ a b := decide (a = b)
+  convTy _ _ a b := a == b
+  same _ a b := decide (a = b)
+  implements _ _ := false
+  proves _ _ _ := false
+  copy := w.copies
+  plain t := !w.cleanup t
+  droppable := w.cleanup
+  dependedOn _ _ := false
+  destructible _ _ := true
+  dropImpl := w.hasDrop
+  complete _ := true
+  erasable _ := false
+  var := some ∘ Term.var
+
+def checkedStatus (p : Input) : Status := Id.run do
+  let task := program logic search p
+  match task.result with
+  | .accept body =>
+    if task.used.contains "elab.join.value" then
+      return some (.gap "elab.join.value")
+    match checkFn logic (declarations logic p.world) (oracle p.world) (p.header.sig logic) body with
+    | .ok _ => return none
+    | .error e => return some (.modelError s!"Core at {e.path}: {e}")
+  | out => return status out
+
+def verdict (ps : List Input) : Status := ps.findSome? checkedStatus
 
 end Reference.Shared.Sample

@@ -1,0 +1,3 @@
+struct Q { n: u32 }
+fn eat(q: Q) {}
+fn run(q: Q) { let b = eat(q); }

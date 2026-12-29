@@ -1,0 +1,5 @@
+struct R { n: u32 }
+impl Drop for R { fn drop(&mut self) {} }
+fn consume(r: R) {}
+fn k(r: R) -> u32 { 1 }
+fn run(c: bool, r: R) { if c { let b = k(r); } }

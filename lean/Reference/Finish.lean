@@ -102,6 +102,7 @@ inductive TypeSite where
   | ignored (result : Ty) (conditional : Bool)
   | array (base : String)
   | record (name : String)
+  | declarations
   | need (q : Need)
 
 structure TypeInput where
@@ -226,9 +227,47 @@ def typesClassCopy : Rule TypeInput Ty where
       | none => {}
     | _ => {}
 
+def uniqueNames (names : List String) := names.eraseDups.length == names.length
+
+-- spec: mod.names.collision
+def modNamesCollision : Rule TypeInput Ty where
+  id := "mod.names.collision"
+  applies i := match i.node with | .declarations => true | _ => false
+  says i := {checks := [("distinct declarations",
+    uniqueNames (i.world.functions.map Prod.fst) &&
+    uniqueNames (i.world.records.map Prod.fst) &&
+    i.world.functions.all (fun (_,h) => uniqueNames (h.params.map Prod.fst)) &&
+    i.world.records.all (fun (_,r) => uniqueNames (r.fields.map Prod.fst)))]}
+
+def inlineRecords : Ty → List String
+  | .record x => [x]
+  | .array t _ => inlineRecords t
+  | _ => []
+
+def finiteRecord (w : World) : Nat → List String → String → Bool
+  | 0, _, _ => false
+  | n+1, path, x =>
+    !path.contains x && ((w.records.lookup x).map fun r =>
+      r.fields.all fun (_,t) => (inlineRecords t).all (finiteRecord w n (x::path))).getD true
+
+-- spec: types.decl.finite
+def typesDeclFinite : Rule TypeInput Ty where
+  id := "types.decl.finite"
+  applies i := match i.node with | .declarations => true | _ => false
+  says i := {checks := [("finite inline records", i.world.records.all fun (x,_) =>
+    finiteRecord i.world (i.world.records.length + 1) [] x)]}
+
+def knownType (w : World) (t : Ty) : Bool :=
+  (inlineRecords t).all fun x => (w.records.lookup x).isSome
+
+def knownDeclarations (w : World) : Bool :=
+  w.records.all (fun (_,r) => r.fields.all fun (_,t) => knownType w t) &&
+  w.functions.all (fun (_,h) => knownType w h.result && h.params.all fun (_,_,t) => knownType w t)
+
 def typingRules : List (Rule TypeInput Ty) :=
   [opsReachable, typesPrimitive, typesLiteralRange, opsIntNeg, valuesPlace, valuesModesCallSite,
-   typesStructLiteral, valuesElementMove, typesArray, opsStatementValue, opsStatementResult, typesClassCopy]
+   typesStructLiteral, valuesElementMove, typesArray, opsStatementValue, opsStatementResult, typesClassCopy,
+   modNamesCollision, typesDeclFinite]
 
 def typeCheck (p : String) (input : TypeInput) (parts : List String) : Build Unit :=
   RuleSite.check .typing p parts input typingRules
@@ -240,8 +279,13 @@ def typeAnswer (p : String) (input : TypeInput) (part : String) (checks : List S
   | none => RuleSite.silent .typing p part
 
 def typeCall (w : World) (p f : String) (args : List (Mode × Option Ty)) : Build Ty :=
-  if (w.functions.lookup f).isNone then .blocked (atType p "values.modes.call-site") "callee resolution"
-  else typeAnswer p ⟨.call f args,w,[],true⟩ "call result type" ["argument modes and types"]
+  do
+    let some sig := w.functions.lookup f
+      | return ← .blocked (atType p "mod.names.lookup") "mod.names.lookup"
+    let result ← typeAnswer p ⟨.call f args,w,[],true⟩ "call result type" ["argument modes and types"]
+    if !sig.needs.isEmpty then
+      return ← .blocked (atType p "fn.contract.discharge") "fn.contract.discharge"
+    return result
 
 def typeAtom (w : World) (env : Names) (p : String) (a : Atom) : Build Ty := do
   let here : TypeInput := {node := .atom a, world := w, locals := env}
@@ -252,7 +296,7 @@ def typeAtom (w : World) (env : Names) (p : String) (a : Atom) : Build Ty := do
     RuleSite.modelError .typing p "unsigned negation permitted"
   | .num .. => typeAnswer p here "expression type" ["literal fits"]
   | .localVar _ | .field .. =>
-    if (atomType w env a).isNone then .blocked (atType p "values.place") "binding resolution"
+    if (atomType w env a).isNone then .blocked (atType p "mod.names.lookup") "mod.names.lookup"
     else typeAnswer p here "expression type"
   | .applied f x => typeCall w p f [(.val,env.lookup x)]
   | .construct t _ =>
@@ -359,6 +403,10 @@ def reachNode (w : World) (p : String) (node : Layer Reach) : Reach :=
   | .pending _ _ k | .assign _ _ k | .valueIf _ _ _ _ k => statement.thenBlock k
 
 def typing (p : Input) : Build Input := do
+  typeCheck "declarations" {node := .declarations,world := p.world} ["distinct declarations","finite inline records"]
+  if !knownDeclarations p.world || !knownType p.world p.header.result ||
+      !(p.header.params.all fun (_,_,t) => knownType p.world t) then
+    return ← .blocked (atType "declarations" "mod.names.lookup") "mod.names.lookup"
   let reach := p.body.fold (reachNode p.world) "body"
   reach.check true
   let env := p.header.params.map fun (x,_,t) => (x,t)

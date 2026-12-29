@@ -218,6 +218,11 @@ def parse (cs : List (String × Nat)) : Parser (List Input) := do
   let mut w : World := {}
   let mut fs : List (String × Header × Tree) := []
   while !(← get).isEmpty do
+    let deriveCopy ← if ← eat "#" then do
+      for t in ["[","derive","(","Copy",")","]"] do want t
+      unless (← peek) == "struct" do throw "Copy attribute outside a record"
+      pure true
+    else pure false
     match ← pop with
     | "use" =>
       want "std"; want ":"; want ":"; want "mem"; want ":"; want ":"
@@ -234,7 +239,7 @@ def parse (cs : List (String × Nat)) : Parser (List Input) := do
         let x ← pop
         want ":"
         return (x, ← ty cs)
-      w := {w with records := (name,{fields}) :: w.records}
+      w := {w with records := (name,{fields,copy := deriveCopy}) :: w.records}
     | "impl" =>
       want "Drop"; want "for"
       let name ← pop
@@ -269,7 +274,7 @@ def parse (cs : List (String × Nat)) : Parser (List Input) := do
 
 def read (text : String) : Except String (List Input) := do
   let code := String.intercalate " " ((text.splitOn "\n").map fun s => ((s.splitOn "//").headD "").trimAscii.toString)
-  let spaced := "{}()[]:;.,@&<>≠=+-".toList.foldl (fun s c =>
+  let spaced := "#{}()[]:;.,@&<>≠=+-".toList.foldl (fun s c =>
     s.replace (String.singleton c) (" " ++ String.singleton c ++ " ")) (code.replace "!==" "≠")
   let ts := (spaced.splitOn " ").filter (· != "")
   let (body,cs) ← match ts.dropWhile (· != "const") with

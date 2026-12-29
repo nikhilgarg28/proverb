@@ -1,7 +1,8 @@
 # A value moved before only some of a loop's exits is refused
 
 - **Kind:** task
-- **Status:** open
+- **Status:** closed
+- **Closed by:** PR #951 and PR #1004
 - **Blocks:** none
 - **Rules:** `values.open.join`, `core.check.loop`
 
@@ -73,3 +74,12 @@ exits, which would make the compiler's rejection intentional. The review
 recommends the ordinary join reading. Chapter 13 excludes partially moved
 shapes at loop exits, and the example uses only whole and moved states.
 The model continues to accept it while this is open.
+
+### 2026-12-29, owner decision on PR #1004
+
+The owner confirmed the ordinary join rule for loop exits. The whole
+value is dropped before its break and becomes unavailable after the loop.
+This closes the language question. Fixing the compiler rejection is a
+separate implementation change.
+
+The wording and decision-register entry are in [PR #951](https://github.com/nikhilgarg28/proverb/pull/951).

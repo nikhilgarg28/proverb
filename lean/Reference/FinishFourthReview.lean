@@ -63,6 +63,6 @@ witness fourth_same_index from fixture% "finish/fourth/same_index.prvb"
 witness fourth_copy_then_use from fixture% "finish/fourth/copy_then_use.prvb"
     expect none
 witness fourth_move_twice from fixture% "finish/fourth/move_twice.prvb"
-    expect (some (.reject "values.modes.bare"))
+    expect (some (.reject "values.moved"))
 
 end Reference.Shared.Sample

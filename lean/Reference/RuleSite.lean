@@ -65,9 +65,25 @@ def mergeAnswers [DecidableEq α] (parts : List String) (votes : String → List
     let tail ← mergeAnswers rest votes
     pure ((part,v)::tail)
 
+-- Rule sites are small. Use structural sorting so the kernel can
+-- normalize certificates with more than one answered part.
+def lexChars : List Char → List Char → Bool
+  | [], _ => true
+  | _ :: _, [] => false
+  | a :: as, b :: bs =>
+    if a == b then lexChars as bs else decide (a.toNat ≤ b.toNat)
+
+def insertBy (key : α → String) (a : α) : List α → List α
+  | [] => [a]
+  | b :: rest =>
+    if lexChars (key a).toList (key b).toList then a :: b :: rest
+    else b :: insertBy key a rest
+
+def sortBy (key : α → String) (xs : List α) := xs.foldr (insertBy key) []
+
 def failed (claims : List (String × Claims α)) : List String :=
-  ((claims.filterMap fun (id,c) => if c.checks.any (! ·.2) then some id else none)
-    |>.eraseDups).mergeSort (· ≤ ·)
+  sortBy id ((claims.filterMap fun (id,c) => if c.checks.any (! ·.2) then some id else none)
+    |>.eraseDups)
 
 def covered (part : String) (claims : List (String × Claims α)) : Bool :=
   claims.any fun (_,c) =>
@@ -75,9 +91,9 @@ def covered (part : String) (claims : List (String × Claims α)) : Bool :=
 
 def resolve [DecidableEq α] (required : List String) (claims : List (String × Claims α)) :
     Except Failure (List (String × α)) := do
-  let parts := (claims.flatMap fun (_,c) => c.answers.map Prod.fst).eraseDups.mergeSort (· ≤ ·)
+  let parts := sortBy id (claims.flatMap fun (_,c) => c.answers.map Prod.fst).eraseDups
   for p in parts do
-    let votes := (supplied p claims).mergeSort (fun a b => a.1 ≤ b.1)
+    let votes := sortBy Prod.fst (supplied p claims)
     if let .error (.conflict p a b) := mergePart p votes then
       throw (.gap (.conflict p a b))
   for (permitting,c) in claims do
