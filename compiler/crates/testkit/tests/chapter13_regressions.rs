@@ -4067,11 +4067,11 @@ logic fn forward<Q: Eq, K: Preserves<Q>>(a: ModelOf<K>, b: ModelOf<K>, h: @(a ==
 fn sequence_methods_keep_their_receiver_and_const_arguments() {
     let source = r#"
 use std::logical::ModelOf;
-trait View<Q: ?Discard + Model>: Model {
+trait View<Q: ?Sized + ?Discard + Model>: ?Sized + Model {
     logic fn as_list(x: ModelOf<Self>) -> ModelOf<Q>;
     fn read(&self) -> (r: &Q) gives(@(r === Self::as_list(self)));
 }
-trait ViewMut<Q: ?Discard + Model>: View<Q> {
+trait ViewMut<Q: ?Sized + ?Discard + Model>: ?Sized + View<Q> {
     fn edit(&mut self) -> (r: &mut Q)
         gives(@(r === Self::as_list(self)), @(final!(r) === Self::as_list(final!(self))));
 }
