@@ -6,7 +6,7 @@ use std::perm::{Abort, Heap};
 
 fn main() -> u32 needs(Heap, Abort) {
     let mut v: Vec<u32, Malloc> = Vec::new();
-    v.push(7);
+    v.push(7).or_abort();
     let one = v.len();
     v.clear();
     v.deinit();

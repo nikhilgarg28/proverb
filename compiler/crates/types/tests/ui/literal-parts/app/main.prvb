@@ -1,0 +1,14 @@
+#[derive(Literal)]
+struct Cursor { at: Ptr<u8>, line: u32 }
+#[derive(Literal)]
+enum Found { No, At(Ptr<u8>) }
+#[derive(!Discard, Literal)]
+struct Kept { line: u32 }
+#[derive(Literal)]
+struct Closed { line: u32 }
+impl Drop for Closed { fn drop(&mut self) {} }
+#[derive(Literal)]
+union Slot<T> { Empty, Full(T) }
+#[derive(Literal)]
+struct Whole { line: u32, shape: Option<u32>, slot: Slot<[u8; 4]> }
+fn main() {}

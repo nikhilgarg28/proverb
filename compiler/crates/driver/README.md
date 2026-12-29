@@ -59,6 +59,8 @@ Ordinary function layouts and calling conventions remain internal details.
 `--profile release` defaults to LLVM on Linux x86-64 and C elsewhere. Explicit `--backend c|cranelift|llvm` overrides
 that choice. C uses `-O0`/`-O2`; Cranelift uses no optimization/speed
 optimization. LLVM uses O0/O3. All preserve overflow checks, assertions and explicit aborts.
+Both profiles check every proof where it is used. `release` then checks each
+function again with the proofs found for it written in.
 `--emit c` implies C, `--emit clif` implies Cranelift, and `--emit llvm-ir`
 implies LLVM; conflicting explicit
 backends are errors. Native objects have no source debug or unwind information.
@@ -311,25 +313,8 @@ and their answers. Equal answers to different queries, including empty
 implementation sets, cannot substitute for each other. Old payloads keyed
 only by answers miss automatically. No directory cleanup is needed.
 
-Package checks with the shared store can reuse cancellation plans for
-`by linear` and the automatic linear arithmetic fallback at a proof hole.
-The fallback includes required conjuncts, instantiated let bodies and
-the selected arm of a reducible match. Earlier rules such as transitivity
-still run first in automatic search.
-Speculative subgoals and diagnostic retries skip the store. The key
-includes the compiler and target context
-and the normalized signed rows. Each saved step identifies two rows,
-a pivot and a result. A hit rebuilds the derivation from the current
-premises. Fresh and replayed derivations share the weighted certificate
-builder and its canonical encoding for integer cuts. The kernel checks
-the resulting proof. If it declines the compact form, the canonical
-retry runs without hints. The v2 key separates these derivations from
-the earlier proof builder's row numbering.
-An unusable plan falls back to search. Single-file scripts skip this cache
-to avoid computing a compiler identity just for proof search.
-`--timings` reports these lookups under `linear-plan`.
 `--verify-incremental` compares the filled program or rejection against
-a serial check that does fresh search.
+a serial check.
 
 From a Proverb package, run these commands with the resulting driver on PATH.
 

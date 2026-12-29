@@ -1,0 +1,144 @@
+// Taking a part off a reference to a slice, which keeps the rest.
+use std::array::{
+    split_off,
+    split_off_first,
+    split_off_first_mut,
+    split_off_last,
+    split_off_last_mut,
+    split_off_mut,
+};
+use std::lifetime::{Alive, Lifetime, Ref};
+use std::option::Option;
+use std::test::{TestResult, expect};
+
+// Whether `part` is there exactly if `present`, and holds `want`.
+fn holds<k: Lifetime>(part: Option<Ref<k, [u32]>>, present: bool, want: &[u32]) -> bool
+    needs(&Alive<k>)
+{
+    match part {
+        None => !present,
+        Some(x) => {
+            let s = &x.deref();
+            if !present || s.len() != want.len() {
+                return false;
+            }
+            for i in 0usize..s.len() {
+                if i >= want.len() || s[i] != want[i] {
+                    return false;
+                }
+            }
+            true
+        },
+    }
+}
+
+// Cuts the first `n` elements at `mid`, takes the part before the cut or
+// the one after it, then both ends of the rest. A cut past the end takes
+// nothing.
+fn taken_apart(n: usize, mid: usize, prefix: bool) -> bool needs(@(n <= 4)) {
+    let start = [1u32, 2, 3, 4];
+    let fits = mid <= n;
+    let (mut from, mut to) = (0usize, 0usize);
+    let (mut lo, mut hi) = (0usize, n);
+    if mid <= n {
+        if prefix {
+            to = mid;
+            lo = mid;
+        } else {
+            from = mid;
+            to = n;
+            hi = mid;
+        }
+    }
+    let none = lo == hi;
+    let one = lo.wrapping_add(1) == hi;
+    {
+        let s = &start[..n];
+        using s.lend() as r {
+            let mut slot = Some(r);
+            let part = split_off(&mut slot, mid, prefix);
+            let first = split_off_first(&mut slot);
+            let last = split_off_last(&mut slot);
+            if from > to || to > 4 || !holds(part, fits, &start[from..to]) {
+                return false;
+            }
+            let ends =
+                match first {
+                    None => none,
+                    Some(x) => lo < 4 && x.get() == start[lo],
+                }
+                    && match last {
+                        None => none || one,
+                        Some(x) => 0 < hi && hi <= 4 && x.get() == start[hi - 1],
+                    };
+            if !ends {
+                return false;
+            }
+            let mut a = lo;
+            let mut b = hi;
+            if !none {
+                a = a.wrapping_add(1);
+                if !one {
+                    b = b.wrapping_sub(1);
+                }
+            }
+            if a > b || b > 4 || !holds(slot, true, &start[a..b]) {
+                return false;
+            }
+        }
+    }
+    let mut a = start;
+    {
+        let s = &mut a[..n];
+        using s.lend_mut() as r {
+            let mut slot = Some(r);
+            let part = split_off_mut(&mut slot, mid, prefix);
+            let first = split_off_first_mut(&mut slot);
+            let last = split_off_last_mut(&mut slot);
+            match last {
+                Some(mut x) => {
+                    x.deref_mut() = 8;
+                },
+                None => {},
+            }
+            match first {
+                Some(mut x) => {
+                    x.deref_mut() = 7;
+                },
+                None => {},
+            }
+            match part {
+                Some(mut x) => {
+                    x.deref_mut().fill(6);
+                },
+                None => {},
+            }
+        }
+    }
+    for i in 0usize..4 {
+        let want = if from <= i && i < to {
+            6u32
+        } else if i == lo && !none {
+            7u32
+        } else if i.wrapping_add(1) == hi && !none {
+            8u32
+        } else {
+            start[i]
+        };
+        if a[i] != want {
+            return false;
+        }
+    }
+    true
+}
+
+#[test]
+fn every_cut_leaves_the_part_the_ends_and_the_rest() -> TestResult {
+    let mut ok = true;
+    for n in 0usize..5 {
+        for mid in 0usize..6 {
+            ok = ok && taken_apart(n, mid, false) && taken_apart(n, mid, true);
+        }
+    }
+    expect(ok)
+}

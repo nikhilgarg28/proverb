@@ -1,0 +1,13 @@
+{
+  "question": "Is a permission bound after a value still found when the value is dropped at the end of the scope?",
+  "spec": [
+    "values.drop.order"
+  ],
+  "rfc": "0049",
+  "issue": "issues/drop-needs-and-gives.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::perm::Fungible;\n\n#[derive(Phantom, Fungible)]\npub struct Journal { _seal: () }\n\npub struct Entry { n: u32 }\nimpl Drop for Entry {\n    type Needs = ();\n    type NeedsMut = Journal;\n    type Gives = ();\n    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}\n}\n\nfn journal() -> Journal { Journal { _seal: () } }\npub fn client() { let e = Entry { n: 0 }; let mut j = journal(); }\n"
+  }
+}

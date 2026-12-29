@@ -1,0 +1,25 @@
+//~ exit 42
+// The index traits of `[T]`, called by name.
+use std::ops::{Index, IndexMut};
+use std::slice::index_bound;
+
+fn write(s: &mut [u32], i: usize) needs(&(), @(i < s.len())) {
+    index_bound(&s, i);
+    <[u32] as IndexMut<usize>>::index_mut(&mut s, i) = 42;
+}
+
+fn read(s: &[u32], i: usize) -> u32 needs(&(), @(i < s.len())) {
+    index_bound(&s, i);
+    <[u32] as Index<usize>>::index(&s, i)
+}
+
+fn main() -> u32 {
+    let mut a = [0u32, 1u32];
+    write(&mut a[..], 1);
+    let s = &a[..];
+    if 1usize < s.len() {
+        read(&s, 1)
+    } else {
+        0
+    }
+}

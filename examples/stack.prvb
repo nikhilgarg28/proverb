@@ -30,7 +30,7 @@ impl<T: Model> Stack<T> {
 
     fn push(&mut self, x: T) gives(@(final!(self) === self.push_front(x))) {
         let old = self.head; // self opens
-        self.head = Some(Box::new(Node { elem: x, next: old })); // and closes
+        self.head = Some(Box::new(Node { elem: x, next: old }).or_abort()); // and closes
     }
 
     fn pop(&mut self) -> (r: Option<T>)

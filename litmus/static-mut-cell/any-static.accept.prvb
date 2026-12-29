@@ -1,0 +1,24 @@
+//~ question: May one function work on any static mut of a type, given a reference to it?
+//~ spec: static.mut.handle
+//~ rfc: 0128
+
+use std::mem::StaticMut;
+use std::ops::abort;
+use std::perm::{Abort, Globals};
+
+static mut HITS: u32 = 1;
+static mut MISSES: u32 = 40;
+
+fn bump(count: &StaticMut<u32>) -> u32 needs(&Globals, &Abort) {
+    let Some(mut cell) = count.acquire() else { abort() };
+    let n = cell.get().wrapping_add(1);
+    cell.get_mut() = n;
+    count.release(cell);
+    n
+}
+
+fn main() -> u32 needs(Globals, Abort) {
+    bump(&HITS).wrapping_add(bump(&MISSES)).wrapping_sub(1)
+}
+
+//~ run: main() => 42

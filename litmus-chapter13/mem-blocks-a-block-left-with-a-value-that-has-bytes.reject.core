@@ -97,6 +97,12 @@ fn within<T: Copy>(x: T) -> (result: val u8) {
     return (7u8)
 }
 
+#[intrinsic(inline_bytes)]
+fn into_raw<const N: usize, const A: usize>(p: Ptr<MemBlock<N, A>>, h: Held<; N>) -> (result: val (Ptr<u8>, Held<; N>));
+
+#[intrinsic(inline_block)]
+fn from_raw<const N: usize, const A: usize>(q: Ptr<u8>, h: Held<; N>) -> (result: val (Ptr<MemBlock<N, A>>, Held<; N>));
+
 #[intrinsic(load)]
 fn load<T: ?Discard>(p: Ptr<T>) -> (result: val T);
 

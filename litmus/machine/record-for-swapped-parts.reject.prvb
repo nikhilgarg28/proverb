@@ -1,0 +1,16 @@
+//~ question: Do two types have one record when they swap a number and a snapshot of a number?
+//~ spec: mach.type
+//~ rfc: 0166
+
+use foundation::logical::Snap;
+use foundation::typed::rec_of;
+
+fn same(number: u64, noted: u64) {
+    let left: (u64, Snap<u64>) = (number, snap!(noted));
+    let right: (Snap<u64>, u64) = (snap!(number), noted);
+    prove!(rec_of<(u64, Snap<u64>)>(snap!(left), true) === rec_of<(Snap<u64>, u64)>(snap!(right), true)); //~ error[P0312]: cannot prove
+}
+
+fn main() -> u32 { 0 }
+
+//~ if-run: `number` would be stored as the first part and read back as the second

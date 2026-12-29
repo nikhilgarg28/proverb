@@ -401,10 +401,7 @@ impl Snapshot {
     ) -> Vec<usize> {
         // A function that refers to a static has its type and the length
         // of a text in it.
-        let shape = |d: &c::StaticDecl| match &d.init {
-            c::Const::Str { value } => (d.ty.clone(), Some(value.len())),
-            _ => (d.ty.clone(), None),
-        };
+        let shape = |d: &c::StaticDecl| (d.ty.clone(), d.init.text().map(str::len));
         let statics: HashSet<_> = (edits.previous_statics.iter())
             .filter_map(|(_, old)| old.as_ref())
             .filter(|old| {
@@ -808,6 +805,14 @@ impl<C> LiveSession<C> {
 }
 
 impl<S: c::check::Search> LiveSession<c::check::FillingSession<'_, S>> {
+    /// Check each body in as many passes, instead of two.
+    pub fn with_passes(self, passes: c::check::Passes) -> Self {
+        Self {
+            checker: self.checker.with_passes(passes),
+            ..self
+        }
+    }
+
     /// Check and fill the new revision before reusing or producing IR.
     pub fn update_and_fill<'p>(
         &mut self,

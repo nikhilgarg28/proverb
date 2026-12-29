@@ -469,11 +469,14 @@ fn write_static<'a>(
 ) -> Result<()> {
     let layout_of = |ty| lookup(ty).ok_or("missing native static layout");
     let layout = layout_of(s.ty)?;
-    for (i, value) in s.init.iter().enumerate() {
-        let (at, ty) = match p.types[s.ty.0] {
-            Type::Array(t, _) => (i * layout_of(t)?.size as usize, t),
-            Type::Struct(id) => (layout.fields[i] as usize, p.structs[id].fields[i].ty),
-            _ => (0, s.ty),
+    layout::static_parts(p, s, &lookup, |offset, part| {
+        let at = offset as usize;
+        let (ty, value) = match part {
+            layout::StaticPart::Tag(v) => {
+                write(at, &v.to_le_bytes());
+                return Ok(());
+            }
+            layout::StaticPart::Scalar(ty, value) => (ty, value),
         };
         let size = layout_of(ty)?.size as usize;
         if at
@@ -483,11 +486,7 @@ fn write_static<'a>(
             return Err("native static word exceeds its layout".into());
         }
         if let proverb_erase::Operand::Function(callee) = value {
-            relocate(
-                u32::try_from(at).map_err(|_| "native relocation offset too large")?,
-                *callee,
-            )?;
-            continue;
+            return relocate(offset, *callee);
         }
         let bits = match value {
             proverb_erase::Operand::U32(n) => u128::from(*n),
@@ -503,8 +502,8 @@ fn write_static<'a>(
         };
         let word = bits.to_le_bytes();
         write(at, word.get(..size).ok_or("invalid static word width")?);
-    }
-    Ok(())
+        Ok(())
+    })
 }
 
 enum Input<'a> {
@@ -777,15 +776,16 @@ fn emit_input(
             statics.0.push((index, (id, false)));
             continue;
         }
+        let writable = p.writes_static(s);
         let id = if part.is_some() {
             let linkage = if defines_statics {
                 NativeLinkage::Hidden
             } else {
                 NativeLinkage::Import
             };
-            module.declare_data(&format!("pv_static{index}"), linkage, false, false)
+            module.declare_data(&format!("pv_static{index}"), linkage, writable, false)
         } else {
-            module.declare_anonymous_data(false, false)
+            module.declare_anonymous_data(writable, false)
         }
         .map_err(|e| e.to_string())?;
         statics.0.push((index, (id, defines_statics)));

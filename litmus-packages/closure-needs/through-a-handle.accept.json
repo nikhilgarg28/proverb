@@ -14,6 +14,6 @@
     "app/main.prvb": "use std::lifetime::Alive;\n\nfn below(limit: &u32) -> usize needs(&Abort) {\n    let mut n = 0usize;\n    using<k> limit.lend() as r {\n        n = (0u32..9).filter([r] |x| needs(&Alive<k>) { x < r.get() }).count();\n    }\n    n\n}\n\n// below(4) => 4\n"
   },
   "unparsed": {
-    "app/main.prvb": "RFC 0133: `needs` on a closure is not parsed yet; this is paper source."
+    "app/main.prvb": "RFC 0091: `cargo xtask check` does not read capture lists yet."
   }
 }

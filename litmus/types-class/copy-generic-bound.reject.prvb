@@ -1,0 +1,13 @@
+//~ question: Does an `Option` of a type that is not `Copy` meet the bound `T: Copy`?
+//~ spec: types.class.copy.param
+//~ rfc: 0162
+
+struct Name { id: u32 }
+
+fn twice<T: Copy>(x: T) -> (T, T) { (x, x) }
+
+fn names(m: Option<Name>) -> (Option<Name>, Option<Name>) {
+    twice(m) //~ error[P0225]: `Option<Name>` is not `Copy`
+}
+
+fn main() {}

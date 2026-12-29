@@ -1,0 +1,26 @@
+//~ question: May a member name an index that only a type argument of its trait fixes?
+//~ spec: core.check.trait
+//~ rfc: 0152
+
+use foundation::logical::Nat;
+use std::proof::Goal;
+
+trait Issues<T> {
+    logic fn id() -> Nat;
+}
+
+struct Pool<k: Nat> {}
+
+struct Page {}
+
+impl<k: Nat> Issues<Pool<k>> for Page {
+    logic fn id() -> Nat { k }
+}
+
+impl Page {
+    logic fn id_is<k: Nat>() -> @(<Self as Issues<Pool<k>>>::id() === k) {
+        prove!(_) by |g: Goal| g.open(names!(<Self as Issues<Pool<k>>>::id)).check()
+    }
+}
+
+fn main() -> u32 { 0 }

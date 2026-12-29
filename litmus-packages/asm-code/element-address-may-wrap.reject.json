@@ -1,0 +1,18 @@
+{
+  "question": "Is the address of a far element of a location above the address of the location, without any permission?",
+  "spec": [
+    "asm.mem.wrap",
+    "mem.addr"
+  ],
+  "rfc": "0149",
+  "issue": "issues/asm-memory-behind-a-borrow.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use foundation::mem::Loc;\nlogic fn far(l: Loc) -> Prop { l.addr() < l.elem<u64>(2305843009213693952).addr() }\nfn f(l: Loc) {\n    prove!(unfold!(far(l)));\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "no fact in scope proves"
+  }
+}

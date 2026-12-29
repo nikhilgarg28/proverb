@@ -145,9 +145,12 @@ impl Rows {
                 rows.unfilled.signature = sig_holes;
                 rows.fns.push((name, sig));
             }
-            Elaborated::Static(s) => rows.statics.push(s),
-            Elaborated::Struct(s) => {
-                rows.structs.extend(env.semantic_record(&s));
+            Elaborated::Static(s) => {
+                rows.origins.push(FnOrigins::of_static(identity, d, &s));
+                rows.statics.push(s);
+            }
+            Elaborated::Struct(s, special) => {
+                rows.structs.extend(special.map(|special| *special));
                 rows.structs.push(s);
             }
             Elaborated::Enum(e) => rows.enums.push(e),

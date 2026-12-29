@@ -165,12 +165,27 @@ fn indexed_type(
         }
         Kind::FnPtr(inputs, ret, false) => {
             let mut params = Tokens::default();
+            let mut needs = Tokens::default();
+            let mut gives = Tokens::default();
             for &t in view.list(inputs) {
+                let (part, t) = match view.kind(t) {
+                    Kind::Entry(t, false) => (&mut needs, t),
+                    Kind::Entry(t, true) => (&mut gives, t),
+                    _ => (&mut params, t),
+                };
                 let t = indexed_type(view, t, scope, site, index)?;
-                params.splice(&quote!([t] ","));
+                part.splice(&quote!([t] ","));
             }
             let ret = indexed_type(view, ret, scope, site, index)?;
-            return Some(quote!("fn(" [params] ") ->" [ret]));
+            let entry = |&t: &_| matches!(view.kind(t), Kind::Entry(..));
+            if !view.list(inputs).iter().any(entry) {
+                return Some(quote!("fn(" [params] ") ->" [ret]));
+            }
+            // in parentheses, as a pointer type that is a result keeps its
+            // contract only there
+            return Some(quote!(
+                "(fn(" [params] ") -> (" [ret] ") needs(" [needs] ") gives(" [gives] "))"
+            ));
         }
         Kind::Lent(inner, mutable) => {
             let ty = indexed_type(view, inner, scope, site, index)?;
@@ -280,15 +295,28 @@ impl Indices<'_> {
 mod facts;
 mod local;
 
+/// A type parameter or logical parameter of the function around a closure.
+struct Binder {
+    name: String,
+    /// the name, as an argument
+    argument: Tokens,
+    declaration: Tokens,
+    /// a type or a value of the logic
+    logical: bool,
+}
+
 // Reproduce the enclosing type parameters on the anonymous record and
 // its impl. The record expression carries an explicit type even when
 // the parameter occurs only in the body or signature.
 #[derive(Default)]
 struct Binders<'a> {
     params: &'a [Generic],
+    each: Vec<Binder>,
     declarations: Tokens,
     arguments: Tokens,
     formals: Tokens,
+    /// the names alone, as arguments
+    names: Tokens,
 }
 impl<'a> Binders<'a> {
     fn of(owner: &'a FnSig, r: &Resolved, sigs: &Sigs) -> Self {
@@ -309,8 +337,7 @@ impl<'a> Binders<'a> {
             return Self::default();
         }
         let src = &file.input(owner.file);
-        let mut formals = Tokens::default();
-        let mut arguments = Tokens::default();
+        let mut each = vec![];
         let params = lists.iter().flat_map(|l| l.children());
         for p in params.filter(|n| n.kind() == K::GenericParam) {
             if p.child(K::Eq).is_some() {
@@ -319,17 +346,56 @@ impl<'a> Binders<'a> {
             let Some(name) = p.child(K::Ident) else {
                 return Self::default();
             };
-            let ident = Tokens::capture(name, src);
-            let bound = Tokens::capture(p, src);
-            formals.splice(&quote!([bound] ","));
-            arguments.splice(&quote!([ident] ","));
+            let name_text = name.text(src);
+            let known = owner.generics.iter().find(|g| g.name == name_text);
+            each.push(Binder {
+                name: name_text.to_string(),
+                logical: known.is_some_and(|g| g.logical || g.kind == GenericKind::Logical),
+                argument: Tokens::capture(name, src),
+                declaration: Tokens::capture(p, src),
+            });
+        }
+        Self::with(&owner.generics, each)
+    }
+
+    fn with(params: &'a [Generic], each: Vec<Binder>) -> Self {
+        let mut formals = Tokens::default();
+        let mut names = Tokens::default();
+        for p in &each {
+            formals.splice(&quote!([p.declaration] ","));
+            names.splice(&quote!([p.argument] ","));
         }
         Self {
-            params: &owner.generics,
+            params,
+            each,
             declarations: quote!("<" [formals] ">"),
-            arguments: quote!("<" [arguments] ">"),
+            arguments: quote!("<" [names] ">"),
             formals,
+            names,
         }
+    }
+
+    /// The arguments of a closure's type (`mach.type`): the run-time types,
+    /// and of the types and values of the logic those that `code` or a bound
+    /// of another argument mentions.
+    fn mentioned(self, code: &[&Tokens]) -> Self {
+        let mut kept: Vec<bool> = (self.each.iter())
+            .map(|p| !p.logical || code.iter().any(|t| t.mentions(&p.name)))
+            .collect();
+        loop {
+            let more = (0..kept.len()).find(|&i| {
+                let mut bounds = self.each.iter().zip(&kept).filter(|(_, kept)| **kept);
+                !kept[i] && bounds.any(|(p, _)| p.declaration.mentions(&self.each[i].name))
+            });
+            let Some(i) = more else { break };
+            kept[i] = true;
+        }
+        if kept.iter().all(|kept| !kept) {
+            return Self::default();
+        }
+        let each = self.each.into_iter().zip(kept);
+        let each = each.filter_map(|(q, kept)| kept.then_some(q)).collect();
+        Self::with(self.params, each)
     }
 }
 
@@ -802,7 +868,11 @@ fn callback(
         let value = Tokens::capture(token, src);
         let field = capture_name(token, src, &prefix);
         let t = indices.spell(&view, local.ty, scope.params, site, token, Place::Field)?;
-        let field_copy = proverb_types::is_copy(view, sigs, scope.params, local.ty) == Some(true);
+        let declared = proverb_types::Scope {
+            generics: scope.params,
+            ..proverb_types::Scope::of(owner)
+        };
+        let field_copy = proverb_types::is_copy(view, sigs, declared, local.ty);
         copy &= field_copy;
         fields.splice(&quote!([field] ":" [t] ","));
         init.splice(&quote!([field] ":" [value] ","));
@@ -989,14 +1059,23 @@ fn callback(
     if indices.named.values().any(|i| !i.fixed) {
         return None;
     }
-    let mut scope = scope;
+    let mut code = vec![
+        &fields,
+        &bindings,
+        &body,
+        &arguments,
+        &result,
+        &contract,
+        &associated,
+        &generics,
+    ];
+    let borrowed = loans.shared.0.iter().chain(&loans.exclusive.0);
+    code.extend(borrowed.map(|loan| &loan.ty));
+    let mut scope = scope.mentioned(&code);
     let held = indices.named.values().any(|i| i.held);
     if held {
         let mut args = Tokens::default();
-        for param in scope.params {
-            let name = Tokens::capture(tree.node(param.decl), src);
-            args.splice(&quote!([name] ","));
-        }
+        args.splice(&scope.names);
         for index in indices.named.values().filter(|i| i.held) {
             let ty = path(index.of)?;
             scope.formals.splice(&quote!([index.name] ":" [ty] ","));
@@ -1088,7 +1167,7 @@ fn callback(
     let decl = quote!([derive] "struct" [record] [scope.declarations] "{" [fields] "} impl" [implementation] [interface] [generics] "for" [record] [scope.arguments]
         "{" [associated] "fn" [apply] "(" [receiver] [arguments] ") ->" [result] [contract] "{" [code] "} }" [inherent]);
     let mut value = quote!([record] "{" [init] "}");
-    if !scope.params.is_empty() && !held {
+    if !scope.names.is_empty() && !held {
         value = quote!("{let callback:" [record] [scope.arguments] "=" [value] ";callback}");
     }
     if borrows {
