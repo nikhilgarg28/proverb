@@ -24,6 +24,12 @@ them tell you which facts and theorems a caller can use.
 | Allocators | [Allocate and release any width](allocators/src/spec.prvb) | [Recover all 64 bytes](allocators/src/impl.prvb#L568) | [Reuse an aligned span in a fragmented arena](allocators/tests/arena.prvb) |
 | Archive | [Read a record by index](rkyv/src/spec.prvb#L81) | [Prove the size and source of every byte](rkyv/src/impl.prvb#L397) | [Show two records agree on their common prefix](rkyv/tests/archive.prvb#L33) |
 
+The [archive model](rkyv/tests/schema/model.prvb) also drives a
+[source generator](rkyv/derive.py). The [generated client](rkyv/tests/derived.prvb)
+checks a nested fixed record and an owned user with text, a vector,
+an option and a box. Run [the generator check](rkyv/README.md#checks)
+to exercise the extra proof and client mutations.
+
 Each package pairs a public `spec mod api` with an `impl mod api` over
 the existing algorithms. The compiler checks the public contracts, theorem
 signatures and their implementations. Only the unfinished scenarios use
@@ -85,13 +91,18 @@ acceptance tests and performance checks.
 ## Measurements for 51
 
 [The archive](rkyv/README.md#work-per-call) needs the RFC 0111 build.
-Five samples on Linux x86-64, Intel Xeon Platinum 8573C, gave the medians
+Five initial samples on Linux x86-64, Intel Xeon Platinum 8573C, gave the medians
 below. The [diary](rkyv/DIARY.md#initial-measurements) records the ranges
 and environment. Each call includes packing, opening and 256 lookups.
 
 | Program | Check | Dev build | Dev rebuild | Release build | Release time per call |
 |---|---:|---:|---:|---:|---:|
 | [Archive](rkyv/) | 2,251 ms | 2,499 ms | 2,332 ms | 2,602 ms | 0.999 µs |
+
+After adding the typed collection and proof modules, the [same
+workload](rkyv/DIARY.md#measurements-after-adding-the-codecs) had a
+2,660 ms median check and a 1.158 µs median call. The release benchmark's
+machine code was unchanged. The generator runs outside this benchmark.
 
 ## Measurements for 04 and 05
 

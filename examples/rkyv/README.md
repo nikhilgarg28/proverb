@@ -11,6 +11,94 @@ The design borrows the idea of archived access from Rust's
 Rust rkyv files, derive an archived representation for an arbitrary object
 graph or manage cycles. The caller owns the storage.
 
+## Start with your own type
+
+[The model](tests/schema/model.prvb) is an ordinary client module. The
+following declaration uses [Text](src/records.prvb) because Proverb's
+standard library doesn't yet provide an owned string implementation.
+
+```proverb
+use rkyv::records::Text;
+
+#[derive(!Discard)]
+pub struct User {
+    pub id: u64,
+    pub name: Text,
+    pub friends: Vec<u64, Malloc>,
+    pub group: Option<u32>,
+    pub score: Box<u16, Malloc>,
+}
+```
+
+[derive.py](derive.py) reads this file and writes an ordinary sibling
+[archived.prvb](tests/schema/archived.prvb). Import both modules as in
+[the client](tests/derived.prvb). Run the generator from the repository
+root with a release driver built with RFC 0111.
+
+```sh
+p=compiler/target/release/proverb
+python3 examples/rkyv/derive.py examples/rkyv/tests/schema/model.prvb --proverb "$p"
+"$p" test --manifest-path examples/rkyv/Proverb.toml --test derived
+```
+
+The output is committed. A consumer only needs Python when changing a
+model or checking regeneration. This is a source generation step outside
+the compiler. The only derives the compiler sees are built-ins. All the
+generated code, including its proofs, goes through the normal checker.
+
+1. Call `user.save<128>(&mut out[..])` with 128 bytes of scratch capacity
+   for the body. The result is `None` or the exact length to lend. The
+   example uses backing storage aligned to eight bytes.
+2. Inside `using bytes.lend() as raw`, call `ArchivedUser::load(raw)`.
+   Success gives a checked view of each field. For example, `v.id.get()`
+   reads one scalar and `&v.friends.deref()` borrows all the IDs in place.
+   The source user can already have been released.
+3. If the data must outlive the loan, call `v.deserialize()`. The new
+   user owns its allocations. Call `release()` once per owned user.
+   Owned reconstruction uses `Heap` and `Abort` for allocation failure.
+   The writer and ordinary reader need neither.
+4. For an explicit check against the original, call
+   [user.checked_round_trip](tests/schema/archived.prvb#L136). It writes,
+   reopens, compares every field, then reconstructs the user. The compiler
+   proves that every returned user has the original ID, optional group,
+   text bytes, friend IDs and boxed score. This extra comparison costs
+   a pass over the data. Failure here can occur **after** writing.
+
+### Supported models
+
+- Fixed records use `#[derive(Copy)]` with `bool`, signed or unsigned
+  8/16/32/64-bit integers and previously declared fixed records. The
+  generator inserts initialized bytes at alignment gaps. The compiler
+  checks that the final representation has no implicit padding.
+- Variable records accept the same scalar types, `Text`, `Option<T>`,
+  `Vec<T, Malloc>` and `Box<T, Malloc>` with scalar `T`. Use
+  `#[derive(!Discard)]` for owning types and `#[derive(Copy)]` for
+  option-only and scalar fields. Box and vector contents are stored
+  separately from the directory.
+- The generator accepts a small declaration grammar. Use public structs
+  with public fields, in declaration order, in a separate module. The
+  optional `Text` import is the one above. Generic declarations, arbitrary
+  implementations, recursive types and nested containers are outside this
+  subset. The library also provides maps, shared links and a two-variant
+  enum for handwritten schemas.
+
+## Fixed records
+
+[The codec traits](src/codec.prvb) separate an application type from its
+wire type. `Archive<W>::restore` gives a logical meaning to the wire value.
+`Serialize` proves that producing it preserves the source snapshot.
+`Deserialize` proves that the result has that meaning. The generic
+[round trip](src/codec.prvb#L91) serializes to an actual byte array and
+uses the checked reader. For matching representable layouts the proof
+rules out rejection and establishes exact snapshot equality, including
+nested fields. It needs no runtime comparison. See the
+[Ticket client](tests/derived.prvb#L72).
+
+Call `access` to borrow a fixed record from arbitrary bytes and
+`read` to copy it from a fixed-size byte array. Both can reject malformed
+data. For alignment-one records [borrow_back](src/codec.prvb#L121)
+proves that viewing the original as bytes and back preserves its snapshot.
+
 ## Read a record
 
 ```proverb
@@ -36,7 +124,7 @@ exactly the first `n` bytes of that buffer to `open` after `pack` returns
 
 ## Wire format
 
-All two-byte words are little-endian. The header and entries have alignment
+Header and directory words are little-endian. The header and entries have alignment
 one, so the archive can start at an odd address.
 
 | Bytes, half-open | Meaning |
@@ -63,6 +151,35 @@ uses a two-byte `Band` with a checked `low <= high` invariant. Its width
 function can then subtract without another guard. The application chooses
 the schema and byte order for typed payloads.
 
+### Typed directory
+
+[Writer<S, B>](src/records.prvb) stages exactly `S` rows and up to `B`
+body bytes before calling `pack`. It writes an empty title and zero-filled
+gaps to align each payload to eight bytes relative to the archive start.
+Typed payloads and links use native byte order. Cross-target portability
+is limited to compatible layouts. The reader checks actual alignment,
+including after relocation. Use a backing buffer like the
+[aligned array in this test](tests/derived.prvb#L35).
+
+| Priority | Typed payload |
+|---|---|
+| 0 | One fixed value |
+| 1 | UTF-8 text, retaining both the byte and text views |
+| 2 | Contiguous elements with positive stride |
+| 3 | Optional value. A clear flag requires zero payload bytes |
+| 4 | One boxed value stored without its allocation address |
+| 5 | Sorted unique 32-bit key/value pairs with borrowed binary search |
+| 6 | `Choice<L, R>`. The flag selects the right variant when set |
+| 7 | A shared link to an earlier directory index |
+
+A `Link` is an archive-relative index. The indexed row supplies the
+body-relative byte range. Two links can share a single payload.
+[The target contract](src/records.prvb#L270) proves each successful
+step decreases the index. Callers choose the schema. The tags distinguish
+container kinds but cannot distinguish every pair of scalar types with
+the same layout. There is no runtime type registry, automatic detection of
+shared heap ownership, cycle reconstruction or in-place editing.
+
 ## What a caller can prove
 
 - The [constructor](src/spec.prvb) succeeds exactly when the endpoints are
@@ -82,9 +199,10 @@ the schema and byte order for typed payloads.
   when their lengths differ.
 
 The certificate describes a directory and a length. It does not authenticate
-the body. The contracts leave the exact bytes written on success, the
-complete acceptance criteria of `open` and an end-to-end round trip to
-tests. The [diary](DIARY.md) shows a version bug the proofs let through.
+the body. For the general RV frame the exact bytes written on success, the
+complete acceptance criteria of `open` and the ordinary `save` followed
+by `load` still rely on tests. A checked read-back can reject a mismatch.
+The [diary](DIARY.md) shows which errors are caught at each step.
 
 ## Checks
 
@@ -95,6 +213,7 @@ From the repository root run
 p=compiler/target/release/proverb
 "$p" test --manifest-path examples/rkyv/Proverb.toml -- --require-match
 "$p" test --release --manifest-path examples/rkyv/Proverb.toml -- --require-match
+python3 examples/rkyv/check_derive.py --proverb "$p" --mutations
 python3 examples/check_scenarios.py --mutations --package rkyv --driver "$p"
 python3 examples/bench.py rkyv --samples 5 --proverb "$p"
 ```
@@ -102,11 +221,15 @@ python3 examples/bench.py rkyv --samples 5 --proverb "$p"
 The [tests](tests/archive.prvb) compare the writer against hand-written
 bytes, exercise truncation and word boundaries, and classify all 256 byte
 values at each of 20 positions in one archive using a separate oracle.
-They also cover shared offsets, invalid typed records and nested archives.
+[Typed record tests](tests/records.prvb) cover shared offsets, invalid
+payloads and sorted-key checks. [Codec tests](tests/codec.prvb) use the
+public proofs in a separate package. [Generated clients](tests/derived.prvb)
+exercise heap cleanup, record reconstruction and bad input.
 
 ## Work per call
 
-[bench](src/main.prvb) builds 64 six-byte entries, a four-byte title and a
+This is the original frame workload. It excludes code generation, owned
+reconstruction and the optional comparison pass. [bench](src/main.prvb) builds 64 six-byte entries, a four-byte title and a
 2,048-byte body. It writes 2,444 bytes, opens them and visits each of the
 64 records four times. All setup is timed. The checksum can be computed
 independently of the codec. Start at the seed. For each `j` from 0 to 255

@@ -199,3 +199,129 @@ worker. Development used Cranelift and release used LLVM 23.
 The runtime includes writing and opening the archive plus 256 lookups.
 Each batch of 16,384 calls returned 35,602,398,060,544. These are local
 measurements of this format. There is no Rust comparison in this run.
+
+## A codec for an application type
+
+The first archive made the application responsible for constructing every
+directory entry. I tried replacing that step with two independent users of
+the library. [A handwritten client](tests/records.prvb) stores a map,
+both variants of a sum and two links to the same vector. [A second
+client](tests/derived.prvb) starts from three ordinary records. Its
+[complete model file](tests/schema/model.prvb) has 24 lines. It includes
+no wire offsets, validation loop or serialization code.
+
+For fixed records the important function is
+[round_trip](src/codec.prvb#L91). It composes three facts.
+
+1. `archive` constructs a wire value whose logical interpretation is
+   the original snapshot.
+2. `serialize` produces exactly its bytes. Validity rules out the failure
+   branch of `read`. Uniqueness of a valid read gives the same wire
+   snapshot, even for data with a checked invariant.
+3. `deserialize` agrees with the same logical interpretation. Substituting
+   the wire equality yields the original application snapshot.
+
+The [Ticket client](tests/derived.prvb#L72) receives that guarantee for
+every input, including the nested point. A byte array supplies no
+alignment for a typed borrow. The fixed-size reader also has a by-value
+path for this reason. The zero-copy API tests the address.
+
+### A different guarantee for variable data
+
+I freed the source user after writing it, opened the bytes and took a
+new user out of the loan. The owned result still had the expected ID,
+name, friends, group and score. The compiler also checked the
+[decoder contract](tests/schema/archived.prvb#L245) against the borrowed
+view. In particular the vector preserves the whole sequence. Allocation
+identity and spare capacity play no part in that claim.
+
+Would the same contract detect writing zero instead of the supplied ID?
+It didn't. The decoder correctly returns the value in the archive. There
+is still a gap between that value and the input to `save`.
+
+[checked_round_trip](tests/schema/archived.prvb#L136) closes that gap
+for callers willing to compare the original with the borrowed result.
+It calls the ordinary writer, checks the framing, validates all fields and
+compares them before allocating a copy. The compiler proves that **every
+successful return preserves all five fields**. [The comparison
+loop](src/compare.prvb#L110) proves equality of each prefix, then uses
+list extensionality to obtain equality of the entire model. The list
+lemma is adapted from the private `same_list` in `foundation/mem`.
+
+This guarantee allows rejection. It doesn't prove that every encodable
+input is accepted, or that a standalone `save` produces a particular byte
+sequence. Normal borrowed access and the fixed record proof incur no
+extra read-back comparison. On allocation failure the owned path aborts.
+
+### Check the generator too
+
+Run `python3 examples/rkyv/check_derive.py --mutations --proverb "$p"`
+with `p` set as in the [instructions](README.md#checks). The script checks
+the input grammar, compares regenerated source byte for byte, then
+changes one line at a time in a temporary package.
+
+| Mutation | Observed result |
+|---|---|
+| Increment the serial number while archiving a ticket | P0312 on the fixed record's interpretation |
+| Increment the ID in the owned user decoder | P0312 on the decoded ID |
+| Skip the ID comparison during read-back | P0312 on the claimed equality |
+| Always serialize zero as the ID | Still checks. The checked path rejects the mismatch and the client expecting success fails |
+
+I also generated a second temporary module with a nested ticket and
+point, two optional scalars and a separate record containing two vectors
+and a text field. An optional-only record round-tripped without a heap
+permission. Generated source is ordinary Proverb. The generator chooses
+the schema, so changing the input type, field order or representation
+requires compatibility tests even when all the proofs check.
+
+### Two more compiler cases
+
+For slices, the direct comparison below reports P0300 on `a == b`.
+A reusable library comparison with a content contract would remove most
+of [compare.prvb](src/compare.prvb).
+
+```proverb
+fn same(a: &[u8], b: &[u8]) -> (ok: bool) gives(@(ok ==> a === b)) {
+    a == b
+}
+fn main() {}
+```
+
+This second case reports P0300 on a bound on the model of a type
+parameter. The package uses a small `Compare` trait whose method gives
+the implication directly. All nine scalar implementations are checked.
+
+```proverb
+use std::logical::{ModelOf, ExactEquiv};
+
+fn same<T: Eq + Copy>(a: &T, b: &T) -> bool
+    where ModelOf<T>: ExactEquiv
+{
+    a.eq(&b)
+}
+fn main() {}
+```
+
+### Measurements after adding the codecs
+
+At `667d97f8` all 17 tests passed in development and release. I also
+copied the nine new test bodies into temporary executables, passing the
+root permissions by borrow, and ran them through the release C backend.
+All nine passed. The same release driver, environment, [frame
+workload](README.md#work-per-call) and five-sample procedure as the
+initial run gave the following results.
+
+| Operation | Median | Range |
+|---|---:|---:|
+| Fresh check | 2,660 ms | 2,435–3,373 ms |
+| Development build | 2,488 ms | 2,433–3,116 ms |
+| Unchanged development rebuild | 2,707 ms | 2,372–2,940 ms |
+| Release build | 2,959 ms | 2,680–3,505 ms |
+| Release time per call | 1.158 µs | 0.893–1.979 µs |
+
+The initial and extended builds had identical 2,356-byte LLVM release
+`.text` sections for the benchmark object, compared with `objcopy` and
+`cmp`. All batches returned 35,602,398,060,544. The compile measurements
+include the new library modules. The generated types live in the test
+client, outside the timed binary build. These runs do not measure the
+cost of deriving a schema, comparing fields or allocating owned results.
