@@ -205,6 +205,8 @@ stages. A failed body still reports work performed up to rejection.
 Declarations checked during elaboration, including standalone logic
 definitions, are outside this stage. Without the flag there are no
 request timers or per-body reports.
+With it a command checks every body, also those whose proofs an earlier
+command left with the compiler.
 
 ## Selected target assumptions
 

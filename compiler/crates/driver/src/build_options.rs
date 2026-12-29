@@ -185,6 +185,8 @@ impl Options {
             || self.types
             || self.standard.is_some()
             || self.trust_report.is_some()
+            // Kept proofs take no time to find.
+            || self.proof_timings
     }
 
     pub fn parse(mode: Mode, raw: &[String]) -> Result<Self, String> {
