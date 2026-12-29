@@ -81,39 +81,37 @@ def parameter (f : File) (cs : Lengths) (n : Nat) : Except String (String × Mod
   unless f.has t "Mut" do throw "shared parameter"
   return (x,.mut,← ty f cs (← node f t 0))
 
-def integer (hint : Ty) (s : String) (neg : Bool) : Except String Atom := do
+def integer (s : String) (neg : Bool) : Except String Atom := do
   let digits := s.takeWhile (fun c => c.isDigit || c == '_')
   let v ← literalNat digits.toString
   let suffix := (s.drop digits.toString.length).toString
-  let t ← if suffix.isEmpty then pure hint else (primitive suffix).require "integer suffix"
-  let .int n sign false := t | throw "integer literal without fixed-width type"
-  if neg && !sign then return .negativeUnsigned v n
-  return .num (if neg then -(Int.ofNat v) else Int.ofNat v) n sign
+  let explicit ← if suffix.isEmpty then pure none else some <$> (primitive suffix).require "integer suffix"
+  return .integer v neg explicit
 
 def callParts (f : File) (e : Nat) : Except String (String × Array Nat) := do
   let fn ← simplePath f (← node f e 0)
   let args ← child f e "Args"
   return (fn,f.nodes args)
 
-partial def atom (f : File) (hint : Ty) (n : Nat) : Except String Atom := do
+partial def atom (f : File) (n : Nat) : Except String Atom := do
   match f.kind n with
   | "PathExpr" => return .localVar (← simplePath f n)
   | "Lit" =>
-    if let some k := f.child n "Int" then integer hint (f.text k) false
+    if let some k := f.child n "Int" then integer (f.text k) false
     else if f.has n "True" then pure (.bool true)
     else if f.has n "False" then pure (.bool false)
     else throw "unsupported literal"
   | "PrefixExpr" =>
     unless f.has n "Minus" do throw "unsupported prefix expression"
     let e ← node f n 0
-    integer hint (f.text (← child f e "Int")) true
+    integer (f.text (← child f e "Int")) true
   | "FieldExpr" => return .field (← simplePath f (← node f n 0)) (← ident f n)
   | "CallExpr" =>
     let (name,args) ← callParts f n
     let #[arg] := args | throw "call arity outside fragment"
     unless f.kind arg == "PathExpr" do throw "non-local value call argument"
     return .applied name (← simplePath f arg)
-  | "ParenExpr" => atom f hint (← node f n 0)
+  | "ParenExpr" => atom f (← node f n 0)
   | "TupleExpr" =>
     unless (f.nodes n).isEmpty do throw "nonempty tuple expression"
     return .unit
@@ -122,9 +120,9 @@ partial def atom (f : File) (hint : Ty) (n : Nat) : Except String Atom := do
     let fields ← ((f.nodes n).drop 1).mapM fun part => do
       unless f.kind part == "FieldInit" && f.has part "Colon" do
         throw "record initializer outside fragment"
-      let v ← atom f (.int 32 false) (← node f part 0)
-      let .num value _ _ := v | throw "noninteger field initializer"
-      return (← ident f part,value)
+      let v ← atom f (← node f part 0)
+      let .integer magnitude negative _ := v | throw "noninteger field initializer"
+      return (← ident f part,if negative then -(Int.ofNat magnitude) else Int.ofNat magnitude)
     return .construct name fields.toList
   | "IndexExpr" =>
     let idx ← node f n 1
@@ -145,10 +143,10 @@ def armParts (f : File) (e : Nat) : Except String (String × Nat × Option Nat) 
     throw "else-if or non-block arm"
   return (c,yes,no)
 
-def tailAtom (f : File) (r : Ty) (b : Nat) : Option Atom := do
+def tailAtom (f : File) (b : Nat) : Option Atom := do
   let #[stmt] := f.nodes b | none
   if f.kind stmt != "ExprStmt" || f.has stmt "Semi" then none
-  else (node f stmt 0 >>= atom f r).toOption
+  else (node f stmt 0 >>= atom f).toOption
 
 -- The CST distinguishes a written semicolon, an expression in tail
 -- position and a control-flow statement with its own braces.
@@ -167,18 +165,16 @@ where
           if let some e := ns[0]? then
             if f.kind e == "IfExpr" then
               let (c,l,some r') ← armParts f e | throw "discarded conditional without else"
-              let (some a,some b) := (tailAtom f r l,tailAtom f r r')
+              let (some a,some b) := (tailAtom f l,tailAtom f r')
                 | throw "discarded conditional arms outside fragment"
               return .valueIf c a b true (← next ())
         let x ← ident f (← child f st "IdentPat")
         let annotated := f.has st "Colon"
-        let hint ← if annotated then ty f cs (← node f st 1) else pure r
-        if !f.has st "Eq" then return .pending x hint (← next ())
+        let annotation ← if annotated then some <$> (node f st 1 >>= ty f cs) else pure none
+        if !f.has st "Eq" then return .pending x (annotation.getD .unit) (← next ())
         let v ← ns.back?.require "missing initializer"
-        let a ← atom f hint v
-        if annotated && atomType {} [] a != some hint then
-          throw "typed initializer outside fragment"
-        return .bind x a (← next ())
+        let a ← atom f v
+        return .bind x (annotation.elim a (.annotated a)) (← next ())
       | "ExprStmt" =>
         let e ← node f st 0
         match f.kind e with
@@ -194,7 +190,7 @@ where
             let no ← rhs.mapM (block f cs r true)
             return .tailIf c yes (no.getD .implicitReturn)
           if let some b := rhs then
-            if let (some x,some y) := (tailAtom f r l,tailAtom f r b) then
+            if let (some x,some y) := (tailAtom f l,tailAtom f b) then
               return .valueIf c x y (f.has st "Semi") (← next ())
           let yes ← block f cs r false l
           let no ← rhs.mapM (block f cs r false)
@@ -202,10 +198,10 @@ where
         | "AssignExpr" =>
           unless f.has e "Eq" && f.has st "Semi" do throw "assignment outside statement fragment"
           let x ← simplePath f (← node f e 0)
-          return .assign x (← atom f r (← node f e 1)) (← next ())
+          return .assign x (← atom f (← node f e 1)) (← next ())
         | "ReturnExpr" | "BreakExpr" | "ContinueExpr" =>
           let transfer ← if f.kind e == "ReturnExpr" then do
-            let value ← (f.nodes e)[0]?.mapM (atom f r)
+            let value ← (f.nodes e)[0]?.mapM (atom f)
             pure (.ret (value.getD .unit))
           else do
             unless (f.nodes e).isEmpty && (f.children e).size == 1 do throw "label or value on transfer"
@@ -227,14 +223,14 @@ where
             return .ret (.applied name x)
           return .call name x (← next ())
         | _ =>
-          let v ← atom f r e
+          let v ← atom f e
           if rest.isEmpty && !f.has st "Semi" then
             if outer then return .ret v
             let .unit := v | throw "value-producing statement arm"
           return .statement v (← next ())
       | k => throw s!"unsupported statement {k}"
 
-def need (f : File) (cs : Lengths) (n : Nat) : Except String Need := do
+def need (f : File) (cs : Lengths) (parameters : Params) (n : Nat) : Except String Need := do
   let proof ← child f n "ProofType"
   let e ← node f proof 0
   let b ← if f.kind e == "ParenExpr" then node f e 0 else pure e
@@ -243,6 +239,9 @@ def need (f : File) (cs : Lengths) (n : Nat) : Except String Need := do
   let y ← node f b 1
   if f.has b "NeEq" then return .apart x (← simplePath f y)
   unless f.has b "Lt" do throw "non-bound requirement"
+  if f.kind y == "PathExpr" then
+    let name ← simplePath f y
+    if parameters.any (fun (x,_,_) => x == name) then return .lt x name
   match lengthAtom f cs y with
   | .ok len => return .bound x len
   | .error _ => return .lt x (← simplePath f y)
@@ -259,7 +258,7 @@ def fn (f : File) (cs : Lengths) (item : Nat) : Except String (String × Header 
   let params ← ((f.nodes (← child f item "Params")).mapM (parameter f cs)).map Array.toList
   let result ← (f.child item "Ret").mapM (fun n => node f n 0 >>= ty f cs)
   let r := result.getD .unit
-  let requires ← (f.child item "Needs").mapM fun n => (f.nodes n).mapM (need f cs)
+  let requires ← (f.child item "Needs").mapM fun n => (f.nodes n).mapM (need f cs params)
   let body ← block f cs r true (← child f item "Block")
   return (name,{params,result := r,needs := (requires.getD #[]).toList},body)
 

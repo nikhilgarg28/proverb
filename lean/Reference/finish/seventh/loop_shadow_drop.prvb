@@ -1,0 +1,4 @@
+struct R { n: u32 }
+impl Drop for R { fn drop(&mut self) {} }
+fn consume(r: R) {}
+fn f(r: R, s: R) { loop { let r = s; break; } consume(r); }

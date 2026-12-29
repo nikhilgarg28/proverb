@@ -1134,7 +1134,7 @@ types.param.index	outside the fragment
 types.param.logical	outside the fragment
 types.param.perm	outside the fragment
 types.param.type	outside the fragment
-types.primitive	partly	Reference.Shared.typesPrimitive	Represented primitive literals, result types, conditions and integer contract operands. General inference is deferred.
+types.primitive	partly	Reference.Shared.typesPrimitive, Reference.Shared.IntegerTyping.validType	Models fixed-width integer inference from represented uses and defaults unconstrained numerals to i32. Target-sized literal values and general inference are deferred.
 types.ptr	outside the fragment
 types.remains	outside the fragment
 types.slice	outside the fragment

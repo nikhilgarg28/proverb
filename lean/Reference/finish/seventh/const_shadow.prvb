@@ -1,0 +1,2 @@
+const N: usize = 4;
+fn f(N: u32) -> u32 { N }

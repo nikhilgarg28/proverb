@@ -1855,3 +1855,16 @@ instrument the executable Core checker's internal checks.
 checks `Reference/rule-revisions.tsv` and names the linked Lean definitions
 when their English changes. After reviewing the rule and model together,
 record the new revision with `python3 lean/rule_inventory.py --refresh RULE`.
+
+Run mutation checks separately from the fast verdict loop. The command
+forces each declared check to pass in turn and edits comparison boundaries
+in the shared rules and their premise helpers. Each edit builds in a
+temporary Lean overlay and runs against the unchanged compiler trees.
+
+```sh
+python3 lean/shared-mutations.py --out /tmp/shared-mutations.json
+python3 lean/shared-mutations.py --rule types.literal.range --corpus fixtures
+```
+
+The report names each edit that changed a verdict, each survivor and any
+edit that did not compile. It checks parts without isolated failures first.

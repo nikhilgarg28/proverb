@@ -1,0 +1,3 @@
+impl Drop for R { fn drop(&mut self) {} }
+struct R { n: u32 }
+fn f(r: R) {}

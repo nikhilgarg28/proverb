@@ -1,7 +1,7 @@
 import Proverb.CoreSpec.Lemmas
 
 /-! Resolved, monomorphic fragment. Names are binding IDs. Fields, function
-signatures, resolved literal widths and constant lengths come from syntax.
+signatures and literal spellings come from syntax. Typing fixes literal widths.
 No class, use, cleanup, proof or join decision is part of the input.
 
 Flow shares all nine fields of CoreSpec.State.
@@ -33,6 +33,8 @@ inductive Need where
 
 inductive Atom where
   | unit | bool (v : Bool) | num (n : Int) (w : Nat) (signed : Bool)
+  | integer (magnitude : Nat) (negative : Bool) (suffix : Option Ty)
+  | annotated (value : Atom) (ty : Ty)
   | localVar (x : String) | field (x f : String)
   | negativeUnsigned (value width : Nat)
   | applied (fn arg : String)
