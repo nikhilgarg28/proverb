@@ -1,0 +1,19 @@
+{
+  "question": "Is an imported C function that returns a slice rejected, since no C type of a header holds a pointer and a length?",
+  "spec": [
+    "foreign.borrow.result"
+  ],
+  "rfc": "0115",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "import c \"names.h\" {\n    pub struct table;\n\n    trusted \"the bytes of the first name\" fn first_name(t: &table) -> &[u8];\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "`import` of foreign code awaits the parser"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "a C function cannot return a borrowed slice or text"
+  }
+}
