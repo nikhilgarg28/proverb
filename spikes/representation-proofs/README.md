@@ -163,7 +163,7 @@ The absolute clock times depend on the host.
 
 ## Production checks after the experiment
 
-The fixed-input study above stays pinned. Three modules on this branch
+The fixed-input study above stays pinned. Four modules on this branch
 test the proposed compiler boundary against current Core and the machine.
 
 * [Protection](../../lean/Proverb/CoreSpec/Protection.lean) classifies
@@ -182,11 +182,17 @@ test the proposed compiler boundary against current Core and the machine.
   [Proverb prototype](Witness.prvb) checks the direct, structural and byte
   proof construction without extracting a value from a proposition.
   Supplying the existence and representation lemmas is separate work.
+* [SharedProjection](../../lean/Proverb/CoreSpec/SharedProjection.lean)
+  composes projections and proves each read from the original live place,
+  its stakes and a frame. The raw read preserves the memory. At a fixed
+  address and cell, another authoritative observation has exactly the
+  original type and value. A projection with a different logical history
+  cannot furnish that observation, even through another reborrow.
 
 From the checkout root, with the repository toolchains installed, run
 
 ```sh
-(cd lean && lake build Proverb.CoreSpec.RepresentationImage && lake env lean --run RepresentationTests.lean)
+(cd lean && lake build Proverb.CoreSpec.SharedProjection && lake env lean --run RepresentationTests.lean)
 (cd compiler && cargo test -p proverb-core --lib chapter13::protection)
 proverb check spikes/representation-proofs/Witness.prvb --offline --threads 1
 proverb check spikes/representation-proofs/Headers.prvb --offline --threads 1
