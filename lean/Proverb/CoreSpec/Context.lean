@@ -438,6 +438,9 @@ structure Logic (Tm LT : Type) where
   /-- `Snap T`, the type of a runtime value's description. -/
   snap : CTy Tm LT → LT
   subst : Inst Tm LT → LT → LT
+  /-- Does this premise concern the borrowed input itself? The type
+  parameter and the binder are checked after actual substitution. -/
+  takesLoan : String → String → Inst Tm LT → LT → Bool := fun _ _ _ _ => false
   /-- A side condition or result of coerce.match. Only a loan of a real
   place has the trusted byte bound. No proof search opens a relation. -/
   partsEntry : Bool → Bool → Option String → List (String × LT) → Inst Tm LT → LT → LT :=

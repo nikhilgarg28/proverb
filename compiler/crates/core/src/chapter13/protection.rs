@@ -223,6 +223,32 @@ pub(super) fn introduction(
     })
 }
 
+/// Explain a failed alignment proof at a shared projection. The name
+/// of the premise is only a diagnostic hint. Require an actual image
+/// request and a concrete mismatch before giving the two numbers.
+pub(super) fn alignment_note(
+    k: &Kernel<'_>,
+    st: &mut Store,
+    fs: &super::FnSig,
+    inst: &Inst,
+) -> Option<String> {
+    if !fs.needs.iter().any(|q| match q.ty {
+        LogicalTy::Ty { r#type: p } => mk::args_of::<18>(st, p, RELATION).is_some(),
+        _ => false,
+    }) {
+        return None;
+    }
+    let [(_, src), (_, dst)] = inst.types.as_slice() else {
+        return None;
+    };
+    let mut decls = k.layout_declarations(st);
+    let (_, source) = layout::dimensions(&mut decls, src)?;
+    let (_, target) = layout::dimensions(&mut decls, dst)?;
+    (source < target).then(|| {
+        format!("the source guarantees alignment {source}, but the target alignment is {target}")
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

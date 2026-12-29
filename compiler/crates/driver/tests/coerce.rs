@@ -906,3 +906,34 @@ fn main() -> u32 {
 "#,
     );
 }
+
+#[test]
+fn shared_projections_reborrow_the_original_place() {
+    runs::runs(
+        r#"
+use foundation::mem::view_as;
+
+#[repr(C)]
+struct Local { kind: u8, id: u32 }
+#[repr(C)]
+struct Wire { tag: u8, n: u32 }
+
+fn project(x: &Local) -> (b: &Wire)
+    gives(@(snap!(b).n === snap!(x).id))
+{
+    let y: Snap<Wire> = Wire { tag: snap!(x).kind, n: snap!(x).id };
+    view_as(&x, y)
+}
+
+fn main() -> u32 {
+    let x = Local { kind: 3, id: 42 };
+    let b = &project(&x);
+    let back: Snap<Local> = Local { kind: snap!(b).tag, id: snap!(b).n };
+    let c = &view_as(&b, back);
+    if c.kind != x.kind { return 1; }
+    if b.n != x.id { return 2; }
+    c.id
+}
+"#,
+    );
+}

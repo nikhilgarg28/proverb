@@ -482,15 +482,15 @@ impl Rules<'_, '_> {
 
 /// Only a real reference has the trusted bound on its storage.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(in crate::chapter13) enum Position {
+pub(in crate::chapter13) enum Position<'a> {
     Need,
-    Loan,
+    Borrowed(&'a str, &'a str),
     Result,
 }
 
 pub(in crate::chapter13) struct Call<'a> {
     pub inst: &'a Inst,
-    pub position: Position,
+    pub position: Position<'a>,
 }
 
 pub(in crate::chapter13) fn entry(
@@ -522,7 +522,6 @@ pub(in crate::chapter13) fn entry(
     if (call.position == Position::Result) != (kind == SAME) {
         return None;
     }
-    let loan = call.position == Position::Loan && domains.is_empty();
     let (_, args) = mk::spine(st, term);
     let mut find = |key: Tm| {
         call.inst
@@ -532,6 +531,25 @@ pub(in crate::chapter13) fn entry(
             .map(|(_, t)| t)
     };
     let (a, b) = (find(*args.get(4)?)?, find(*args.get(12)?)?);
+    // A wrapper can pass on a bound from an actual incoming loan.
+    // Do not lend that bound to an arbitrary logical snapshot or to
+    // the result of the borrow, even at the same type.
+    let loan = match call.position {
+        Position::Borrowed(x, param) if domains.is_empty() && kind == TAKES && args.len() == 17 => {
+            call.inst
+                .types
+                .iter()
+                .find(|(n, _)| n == param)
+                .is_some_and(|(_, t)| t == a)
+                && call
+                    .inst
+                    .terms
+                    .iter()
+                    .find(|(n, _)| n == x)
+                    .is_some_and(|(_, v)| *v == args[16])
+        }
+        _ => false,
+    };
     let close = |st: &mut Store, body: Tm| {
         let ty = domains.iter().rev().fold(body, |p, d| mk::pi(st, *d, p));
         LogicalTy::Ty { r#type: ty }

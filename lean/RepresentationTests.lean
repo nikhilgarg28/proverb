@@ -61,6 +61,18 @@ private def introductions (base : Program) : Bool := Id.run do
   let altered := MatchParts.relation Q "foundation::mem::reinterprets" word dst [.var "x",.var "y"]
   return ((logic Q).imageIntro (some "vault") σ (.ty altered)).isNone
 
+private def loanBound (P : Program) : Bool := Id.run do
+  let src : Ty := .slice (.array word (.lit 3))
+  let dst : Ty := .slice word
+  let σ : Inst KTm KTy := {types := [("A",src),("B",dst)],terms := [("p",.var "v")]}
+  let goal := fun v => MatchParts.relation P MatchParts.takes src dst [v]
+  let proper := goal (.var "v")
+  let loan := (logic P).takesLoan
+  return loan "p" "A" σ (.ty proper) &&
+    !loan "p" "B" σ (.ty proper) &&
+    !loan "p" "A" σ (.ty (goal (.var "other"))) &&
+    !loan "p" "A" σ (.ty (.pi (c "True") proper))
+
 private def recordsAgree (base : Program) : Bool := Id.run do
   let other := {header with name := "Other", fields := [("tag",.int 8 false false),("n",word)]}
   let check := fun d => MatchParts.compare {base with structs := [header,d]} none []
@@ -147,6 +159,7 @@ def main : IO UInt32 := do
   let P : Program := {env}
   unless barriers P do IO.println "FAIL nominal barriers"; return 1
   unless introductions P do IO.println "FAIL scoped image theorem"; return 1
+  unless loanBound P do IO.println "FAIL loan origin"; return 1
   unless recordsAgree P do IO.println "FAIL record key"; return 1
   unless nested P do IO.println "FAIL nested proof witnesses"; return 1
   unless bounds P do IO.println "FAIL recursive layout bounds"; return 1

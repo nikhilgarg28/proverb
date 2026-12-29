@@ -14867,8 +14867,18 @@ fn indexing_captured_arrays_uses_the_snapshot_and_checks_the_bound() {
 }
 
 #[test]
-fn representation_moves_require_the_selected_visible_image() {
-    for name in ["headers", "history", "padded", "percent", "seal", "ticket"] {
+fn representation_changes_require_the_selected_visible_image() {
+    for name in [
+        "agreement",
+        "alignment",
+        "headers",
+        "history",
+        "padded",
+        "percent",
+        "regroup",
+        "seal",
+        "ticket",
+    ] {
         let topic = format!("representation-change/{name}.");
         assert_eq!(packages_reach_their_verdicts(&topic, &[]), 2, "{name}");
     }

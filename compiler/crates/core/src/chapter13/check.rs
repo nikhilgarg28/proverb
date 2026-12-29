@@ -2288,15 +2288,11 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     let want = k.subst(self.st, &inst, &q.ty);
                     let mut mismatch = None;
                     use super::coerce::rules::{Call, Position, entry};
-                    let position = if matches!(
-                        fs.intrinsic,
-                        Some(super::Intrinsic::Mem {
-                            op: super::MemOp::CoerceRef | super::MemOp::CoerceMut
-                        })
-                    ) {
-                        Position::Loan
-                    } else {
-                        Position::Need
+                    let position = match fs.params.as_slice() {
+                        [(x, (Mode::Shr | Mode::Mut, Ty::Param { name }))] => {
+                            Position::Borrowed(x, name)
+                        }
+                        _ => Position::Need,
                     };
                     let want = entry(
                         k,
@@ -2335,6 +2331,12 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         }
                         // A hole inside a supplied proof can ask for a different fact.
                         if err.rule == Rule::ElabHole && super::terms::hole(self.st, *t).is_some() {
+                            if name == "aligned_target"
+                                && let Some(note) =
+                                    super::protection::alignment_note(k, self.st, fs, &inst)
+                            {
+                                err.why = Some(Box::new(Why::Note(note.into_boxed_str())));
+                            }
                             proof_argument_error(fs, err)
                         } else {
                             err

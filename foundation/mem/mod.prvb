@@ -792,6 +792,30 @@ pub fn reinterpret<A: ?Discard, B: ?Discard>(x: A, y: Snap<B>) -> (z: B)
     move_image<A, B>(x, |b: Snap<B>| b === y) # (exact_certificate<A, B>(a, y, h))
 }
 
+// The original shared loan remains the source of every read. The
+// selector and its proof carry no permission to retag a cell.
+#[attr(Lang { item: "mem.coerce_ref" })]
+fn project_image<A: ?Discard, B: ?Discard>(a: &A, post: Snap<B> -> Prop) -> (b: &B)
+    needs(
+        @(layout_align<B>() <= layout_align<A>()),
+        @(
+            layout_fits<A>() ==> layout_fits<B>()
+                ==> request<B>(|b: Snap<B>| reinterprets<A, B>(snap!(a), b), post)
+        ),
+    )
+    gives(@(post(snap!(b))));
+
+pub fn view_as<A: ?Discard, B: ?Discard>(x: &A, y: Snap<B>) -> (b: &B)
+    needs(
+        h: @(reinterprets<A, B>(snap!(x), y)),
+        aligned_target: @(layout_align<B>() <= layout_align<A>()),
+    )
+    gives(@(snap!(b) === y))
+{
+    let a = snap!(x);
+    project_image<A, B>(&x, |b: Snap<B>| b === y) # (aligned_target, exact_certificate<A, B>(a, y, h))
+}
+
 derive impl<T: ?Discard> Coerce for T {
     fn coerce<B: ?Discard>(self) -> (b: B)
         needs(layout: @(coerces<T, B>()), valid: @(takes<T, B>(snap!(self))))
@@ -803,10 +827,16 @@ derive impl<T: ?Discard> Coerce for T {
         )
     }
 
-    #[attr(Lang { item: "mem.coerce_ref" })]
     fn coerce_ref<B: ?Discard>(&self) -> (b: &B)
-        needs(@(coerces<T, B>()), @(takes<T, B>(snap!(self))))
-        gives(@(same_parts<T, B>(snap!(self), snap!(b))));
+        needs(layout: @(coerces<T, B>()), valid: @(takes<T, B>(snap!(self))))
+        gives(@(same_parts<T, B>(snap!(self), snap!(b))))
+    {
+        let a = snap!(self);
+        let _layout = coerces_layout<T, B>(layout);
+        project_image<T, B>(&self, |b: Snap<B>| same_parts<T, B>(a, b)) # (
+            _, parts_certificate<T, B>(a, layout, valid),
+        )
+    }
 
     #[attr(Lang { item: "mem.coerce_mut" })]
     fn coerce_mut<B: ?Discard>(&mut self) -> (b: &mut B)

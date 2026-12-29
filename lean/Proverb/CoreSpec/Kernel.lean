@@ -5565,6 +5565,14 @@ def conditions (K : Logic KTm KTy) (P : Program) (m : Option String) (loan : Boo
     let (_, ps) ← conditions K P m loan kind r T U none
     return (none, goals ++ ps)
 
+def takesLoan (P : Program) (x a : String) (σ : Inst KTm KTy) (goal : KTy) : Bool := Id.run do
+  let .ty p := goal | return false
+  let some (kind, args) := call p [] | return false
+  unless kind == takes && args.length == 17 do return false
+  let some (_, t) := σ.types.find? (·.1 == a) | return false
+  let some (_, v) := σ.terms.find? (·.1 == x) | return false
+  return args[4]? == some (exactTerm P t) && args[16]? == some v
+
 /-- Only inspect a needs or gives entry if its head, past any
 quantifiers and implications, is one of the four relations. -/
 partial def entry (K : Logic KTm KTy) (P : Program) (result loan : Bool)
@@ -5657,6 +5665,7 @@ end Protection
 def logic (P : Program) : Logic KTm KTy :=
   let K := baseLogic P
   { K with
+    takesLoan := MatchParts.takesLoan P
     partsEntry := fun result loan m L σ a => (MatchParts.entry K P result loan m L σ a).getD a
     imageIntro := Protection.introduction K P }
 
