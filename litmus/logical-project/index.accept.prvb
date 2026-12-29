@@ -3,6 +3,6 @@
 //~ rfc: 0186
 use std::logical::{Project, List, len};
 
-logic fn read<X: Project<Target = List<Nat>>>(x: X, i: Nat, h: @(i < len(x.view()))) -> Nat {
+logic fn read<X: Project<Target = List<Nat>>>(x: X, i: Nat, h: @(i < len(x.projection()))) -> Nat {
     x[i]
 }

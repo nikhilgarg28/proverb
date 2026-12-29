@@ -6,7 +6,7 @@
 
 ## Summary
 
-A library chooses a single logical view and proves it injective. Allow
+A library defines `Project::projection` and proves it injective. Allow
 one implicit call when ordinary logical arguments or receiver operations
 need the target. The existing snapshot ownership and coherence rules
 continue to apply. No other conversion follows the inserted call.
@@ -16,7 +16,7 @@ continue to apply. No other conversion follows the inserted call.
 A bounded list has data and a certificate. Counting the elements should
 take `length(bounded)`. An ordinary generic identity function should
 still return the bounded list. Callers can separately request a bound
-about `bounded.view()`. The two guarantees serve different purposes.
+about `bounded.projection()`. The two guarantees serve different purposes.
 
 ## Design
 
@@ -27,7 +27,7 @@ logic fn count<X: Project<Target = List<Nat>>>(x: X) -> Nat {
     length(x)
 }
 
-logic fn recover<X: Project>(a: X, b: X, h: @(a.view() === b.view())) -> @(a === b) {
+logic fn recover<X: Project>(a: X, b: X, h: @(a.projection() === b.projection())) -> @(a === b) {
     X::injective(a, b, h)
 }
 ```

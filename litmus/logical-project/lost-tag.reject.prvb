@@ -13,13 +13,13 @@ pub struct Wrapper {
 impl Project for Wrapper {
     type Target = List<Nat>;
 
-    logic fn view(self) -> List<Nat> {
+    logic fn projection(self) -> List<Nat> {
         self.data
     }
 
-    logic fn injective(a: Wrapper, b: Wrapper, same: @(a.view() === b.view())) -> @(a === b) {
-        let left: @(a.view() === a.data) = prove!(a.view() === unfold!(a.view()));
-        let right: @(b.view() === b.data) = prove!(b.view() === unfold!(b.view()));
+    logic fn injective(a: Wrapper, b: Wrapper, same: @(a.projection() === b.projection())) -> @(a === b) {
+        let left: @(a.projection() === a.data) = prove!(a.projection() === unfold!(a.projection()));
+        let right: @(b.projection() === b.data) = prove!(b.projection() === unfold!(b.projection()));
         let fields: @(a.data === b.data) = trans(sym(left), trans(same, right));
         congr(fields, |xs: List<Nat>| Wrapper { data: xs, tag: 0 }) //~ error[P0312]: this proof could not be checked against the declared result
     }

@@ -11,7 +11,7 @@ Should the compiler recognize a single logical view chosen by a checked
 trait implementation? [RFC 0186](../design/rfcs/0186-logical-project.md)
 recommends the strict injectivity law, ordinary lookup first and at most
 one projection per argument or receiver. Rejecting this would keep
-explicit `view()` calls. Chaining could introduce cycles and ambiguous
+explicit `projection()` calls. Chaining could introduce cycles and ambiguous
 targets. A separate slice proposal must identify the compiler-owned
 view for a closed snapshot.
 

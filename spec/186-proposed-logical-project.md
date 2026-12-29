@@ -9,8 +9,8 @@ The standard library exports `std::logical::Project` with this interface.
 ```proverb-loose
 pub trait Project: Logical {
     type Target: Logical;
-    logic fn view(self) -> Target;
-    logic fn injective(a: Self, b: Self, same: @(a.view() === b.view())) -> @(a === b);
+    logic fn projection(self) -> Target;
+    logic fn injective(a: Self, b: Self, same: @(a.projection() === b.projection())) -> @(a === b);
 }
 ```
 
@@ -24,7 +24,7 @@ ordinary rules. Let annotations, result positions and proof obligations
 do not initiate this conversion. When the
 formal type has a known, different outer data type, the source is a
 logical value, and the single target selected from the source by `Project` matches,
-check the argument as a single call to its `view`. Type arguments within
+check the argument as a single call to its `projection`. Type arguments within
 that outer type can be inferred in the ordinary way. A free formal type
 variable takes the original type. Do not project the operands of equality
 to find a common type. Do not project a runtime place, a permission or
@@ -41,9 +41,9 @@ for at the use site. The conversion adds no automatic theorem about
 the image of the view.
 
 Resolve the inserted call by the identity of the standard trait member
-`Project::view`, even when an inherent method has that spelling. No
+`Project::projection`, even when an inherent method has that spelling. No
 import is required for the conversion itself. An explicit dot call keeps
 its usual visibility and precedence rules. Select the implementation
 from the source alone. Evidence from an in-scope bound
 `X: Project<Target = Y>` suffices. Treat the call as written when checking
-termination and collecting dependencies, including inside `view` itself.
+termination and collecting dependencies, including inside `projection` itself.
