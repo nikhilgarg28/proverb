@@ -52,10 +52,14 @@ even while this repetition is needed. Revisit it when RFC 0063 lands.
 A wrapper with an unresolved Copy condition still owes the law. The
 method may use the evidence its condition supplies. This rule neither
 invents a component bound nor promises a derive for every wrapper.
-A caller may bind the second proof and apply the law explicitly.
-The example supplies both arguments. The current elaborator can infer
-them from `link`, as discussed in [RFC 0088](0088-proof-argument-inference.md).
-This contract requires no new inference or automatic application of laws.
+
+A generic client promising only model identity can return `x.clone()`
+directly. For snapshot identity, the example binds the second proof
+and applies the law. The shorter call `T::copy_exact(link)` works too.
+[RFC 0088](0088-proof-argument-inference.md) lets the elaborator infer
+the two snapshot arguments from `link`. Inferring those arguments is
+separate from choosing to apply a law. This contract makes no promise
+that returning `x.clone()` alone will establish snapshot identity.
 
 On the library stack providing `std::clone::clone_from` (PR #949),
 the helper forwards both facts. A caller under a bound uses the
