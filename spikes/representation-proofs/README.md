@@ -189,6 +189,7 @@ From the checkout root, with the repository toolchains installed, run
 (cd lean && lake build Proverb.CoreSpec.RepresentationImage && lake env lean --run RepresentationTests.lean)
 (cd compiler && cargo test -p proverb-core --lib chapter13::protection)
 proverb check spikes/representation-proofs/Witness.prvb --offline --threads 1
+proverb check spikes/representation-proofs/Headers.prvb --offline --threads 1
 ```
 
 The generator uses seed 187 and the same 64-bit recurrence and cases in
@@ -198,6 +199,15 @@ also exercises oversized elements inside zero-length arrays and inactive
 variants on 32-bit and 64-bit targets. Replacing the direct `repr(y)`
 premise with `y === y`, or substituting a reflexivity proof for the byte
 layout bound, must fail with P0312.
+
+[Headers.prvb](Headers.prvb) checks the two padded records using the
+compiler's actual sizes, alignments and field offsets. The image lemma
+quantifies over arbitrary typed read predicates on a common image. It
+proves existence, uniqueness and transport of both fields without reading
+the gap. Reordering the target fields breaks the placement proof. Setting
+the target ID to zero breaks the witness proof. Both fail with P0312.
+The compiler still has to issue the correspondence between those projected
+reads and the record decoder. The file makes no cast or loan.
 
 This proves a move conditional on a correct field translation and image
 proof. It does not implement source-level proof synthesis, authorize
