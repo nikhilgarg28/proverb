@@ -1,8 +1,8 @@
-use super::{Decl, Job, Kind, Shared};
+use super::{Decl, Helper, Job, Kind, Shared};
 use crate::abi::{self, Abi, Pass};
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{self, InstBuilder, MemFlagsData, StackSlotData, StackSlotKind, types};
-use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Switch};
+use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Switch, Variable};
 use proverb_codegen::{Binding, Result};
 use proverb_erase::*;
 use std::collections::{HashMap, HashSet};
@@ -45,6 +45,8 @@ struct Lower<'a, 'b> {
     refs: HashMap<cranelift_module::FuncId, ir::FuncRef>,
     loops: HashMap<usize, (ir::Block, ir::Block)>,
     breaks: HashSet<usize>,
+    /// The address of the thread's `[base, top]`, from the function's start.
+    scratch: Option<Variable>,
 }
 impl Lower<'_, '_> {
     fn scalar(&self, t: TypeId) -> Option<ir::Type> {
@@ -200,18 +202,20 @@ impl Lower<'_, '_> {
         (base, ty)
     }
     /// The addresses of the slot stack's base and top.
-    fn slot_stack(&mut self) -> (ir::Value, ir::Value) {
-        let (base, top) = self
-            .shared
-            .slot_stack
-            .expect("verified program uses the slot stack");
-        // A separately linked JIT unit reaches the image's globals through
-        // the GOT. They can be arbitrarily far from this function.
-        let colocated = self.shared.fputs.is_some();
-        (
-            self.data_address(base, colocated),
-            self.data_address(top, colocated),
-        )
+    /// Where this thread keeps its slots, as the address of its `[base, top]`.
+    fn slot_stack(&mut self) -> ir::Value {
+        if let Some(state) = self.scratch {
+            return self.b.use_var(state);
+        }
+        let bytes = proverb_erase::SLOT_STACK_BYTES.cast_signed();
+        let bytes = self.b.ins().iconst(types::I64, bytes);
+        self.helper(Helper::Scratch, &[bytes])
+    }
+    fn helper(&mut self, helper: Helper, args: &[ir::Value]) -> ir::Value {
+        let shared = self.shared;
+        let helpers = shared.helpers.as_ref();
+        let decl = helpers.expect("declared for this program").get(helper);
+        self.raw_call(decl, args)[0]
     }
     fn static_address(&mut self, id: usize) -> ir::Value {
         match self.shared.statics.get(id) {
@@ -1217,8 +1221,9 @@ impl Lower<'_, '_> {
             proverb_erase::Value::Slot(size, align) => {
                 let size = self.operand(size).value;
                 let align = self.operand(align).value;
-                let (base, top) = self.slot_stack();
-                let mark = self.b.ins().load(types::I64, MemFlagsData::new(), top, 0);
+                let state = self.slot_stack();
+                let base = (self.b.ins()).load(types::I64, MemFlagsData::new(), state, 0);
+                let mark = (self.b.ins()).load(types::I64, MemFlagsData::new(), state, 8);
                 // Aligned by its address, whatever the base is aligned to.
                 let bump = self.b.ins().iadd(base, mark);
                 let bump = self.b.ins().iadd(bump, align);
@@ -1238,7 +1243,7 @@ impl Lower<'_, '_> {
                 let ok = self.b.ins().bxor_imm_u(bad, 1);
                 self.require(ok, 14);
                 let end = self.b.ins().iadd(at, size);
-                self.b.ins().store(MemFlagsData::new(), end, top, 0);
+                self.b.ins().store(MemFlagsData::new(), end, state, 8);
                 Value {
                     ty: expected,
                     value: place,
@@ -1278,6 +1283,21 @@ impl Lower<'_, '_> {
                     value: ptr,
                 }
             }
+            proverb_erase::Value::StartThread(run, arg) => {
+                let run = self.operand(run).value;
+                let arg = self.operand(arg).value;
+                Value {
+                    ty: expected,
+                    value: self.helper(Helper::Start, &[run, arg]),
+                }
+            }
+            proverb_erase::Value::JoinThread(thread) => {
+                let thread = self.operand(thread).value;
+                Value {
+                    ty: expected,
+                    value: self.helper(Helper::Join, &[thread]),
+                }
+            }
             proverb_erase::Value::EmptyPtr => Value {
                 ty: expected,
                 value: self.no_bytes(),
@@ -1287,11 +1307,11 @@ impl Lower<'_, '_> {
                 value: self.b.ins().iconst(types::I64, 0),
             },
             proverb_erase::Value::SlotMark => {
-                let (_, top) = self.slot_stack();
+                let state = self.slot_stack();
                 Value {
                     // the host's `usize`: this backend builds for the host
                     ty: self.type_id(self.shared.p.usize_type()),
-                    value: self.b.ins().load(types::I64, MemFlagsData::new(), top, 0),
+                    value: (self.b.ins()).load(types::I64, MemFlagsData::new(), state, 8),
                 }
             }
             proverb_erase::Value::Offset(base, bytes) => {
@@ -1321,8 +1341,8 @@ impl Lower<'_, '_> {
             }
             Stmt::SlotRelease(mark) => {
                 let mark = self.operand(mark).value;
-                let (_, top) = self.slot_stack();
-                self.b.ins().store(MemFlagsData::new(), mark, top, 0);
+                let state = self.slot_stack();
+                self.b.ins().store(MemFlagsData::new(), mark, state, 8);
             }
             Stmt::CopyBytes(dst, src, n) => {
                 let dst = self.operand(dst).value;
@@ -1658,6 +1678,7 @@ pub(super) fn function(func: &mut ir::Function, shared: &Shared<'_>, job: &Job) 
         | Kind::Export(id)
         | Kind::Entry(id)
         | Kind::Report(id) => id,
+        Kind::Helper(helper) => return super::helpers::define(func, shared, helper),
     };
     let f = &shared.p.functions[id];
     let mut context = FunctionBuilderContext::new();
@@ -1686,6 +1707,7 @@ pub(super) fn function(func: &mut ir::Function, shared: &Shared<'_>, job: &Job) 
                 }
             })
             .collect(),
+        scratch: None,
     };
     if !matches!(job.kind, Kind::Entry(_) | Kind::Report(_)) {
         for l in &f.locals {
@@ -1734,6 +1756,12 @@ pub(super) fn function(func: &mut ir::Function, shared: &Shared<'_>, job: &Job) 
     }
     match job.kind {
         Kind::Core(_) => {
+            if f.uses_slot_stack() {
+                let state = lower.slot_stack();
+                let scratch = lower.b.declare_var(types::I64);
+                lower.b.def_var(scratch, state);
+                lower.scratch = Some(scratch);
+            }
             if lower.stmt(f.body.unwrap())? {
                 lower.abort(7);
             }
@@ -1765,6 +1793,7 @@ pub(super) fn function(func: &mut ir::Function, shared: &Shared<'_>, job: &Job) 
             };
             lower.b.ins().return_(&[status]);
         }
+        Kind::Helper(_) => unreachable!("defined above"),
         Kind::Export(id) => {
             let args = lower.arguments();
             let value = lower.call(shared.functions.get(id).unwrap(), f.result, &args)?;

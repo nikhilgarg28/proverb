@@ -10,8 +10,11 @@ use std::collections::HashMap;
 
 /// What compiled code may call besides functions of the program. A worker
 /// says where they are in the processes that it forks.
-pub(crate) const RUNTIME: [&str; 11] = [
+pub(crate) const RUNTIME: [&str; 14] = [
     "jitter_abort",
+    "jitter_scratch",
+    "jitter_thread_start",
+    "jitter_thread_join",
     "memcpy",
     "memmove",
     "memset",

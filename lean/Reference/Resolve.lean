@@ -56,6 +56,7 @@ def prelude : List (String × String) :=
    ("snap", "logical"), ("final", "logical"),
    ("check", "proof"), ("compute", "proof"), ("linear", "proof"), ("search", "proof"),
    ("Lifetime", "lifetime"), ("Abort", "perm"), ("Heap", "perm"), ("Globals", "perm"),
+   ("Spawn", "thread"), ("Suspend", "thread"),
    ("Any", "any")]
 
 /-- The error codes this reference reports. The comparison leaves out the
