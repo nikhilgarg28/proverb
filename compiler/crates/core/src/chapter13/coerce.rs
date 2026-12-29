@@ -1,9 +1,11 @@
 //! Structural comparison for coerce.match (RFC 0111). The result is a
 //! derivation, not just a boolean. Each step determines what to prove
 //! about a value and which equations a successful conversion gives.
+mod route;
 pub(super) mod rules;
 use super::{Len, Ty, kernel::Kernel, lookup::declared};
 use proverb_store::terms::Store;
+pub use route::propose;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Side {
@@ -25,12 +27,6 @@ pub enum Step {
 /// Only the caller knows which declarations are transparent and in scope.
 /// No search or unfolding is performed to find either kind of fact.
 pub trait Context {
-    // Runtime lowering of an already checked conversion needs only the
-    // concrete address calculation. It cannot authorize a new coercion.
-    fn choose(&mut self, available: [bool; 7]) -> Option<usize> {
-        available.iter().position(|&b| b)
-    }
-
     fn field(&mut self, ty: &Ty) -> Option<Ty>;
     fn same_type_id(&self, a: &Ty, b: &Ty) -> bool;
     fn coerces(&self, a: &Ty, b: &Ty) -> bool;
@@ -119,13 +115,12 @@ fn chain(cx: &mut impl Context, ty: &Ty) -> Option<Vec<Ty>> {
     Some(out)
 }
 
-fn fields(
-    cx: &mut impl Context,
-    a: &Ty,
-    b: &Ty,
-    left: Vec<Ty>,
-    right: Vec<Ty>,
-) -> Result<Step, Mismatch> {
+fn fields(cx: &mut impl Context, a: &Ty, b: &Ty) -> Option<Result<Step, Mismatch>> {
+    let left = chain(cx, a)?;
+    let right = chain(cx, b)?;
+    if left.is_empty() && right.is_empty() {
+        return None;
+    }
     let wrap = |i: usize, j: usize, step| {
         let target = (0..j).fold(step, |s, _| Step::Field(Side::Target, Box::new(s)));
         (0..i).fold(target, |s, _| Step::Field(Side::Source, Box::new(s)))
@@ -133,12 +128,12 @@ fn fields(
     for (i, x) in std::iter::once(a).chain(&left).enumerate() {
         for (j, y) in std::iter::once(b).chain(&right).enumerate() {
             if let Some(s) = direct(cx, x, y) {
-                return Ok(wrap(i, j, s));
+                return Some(Ok(wrap(i, j, s)));
             }
         }
     }
     let inner = compare(cx, left.last().unwrap_or(a), right.last().unwrap_or(b));
-    inner.map(|s| wrap(left.len(), right.len(), s))
+    Some(inner.map(|s| wrap(left.len(), right.len(), s)))
 }
 
 /// One layer per comparison. The evidence for a symbolic length must
@@ -170,64 +165,41 @@ fn group<'a>(outer: &'a Ty, flat: &'a Ty) -> Option<(&'a Ty, &'a Len, &'a Ty)> {
 }
 
 pub fn compare(cx: &mut impl Context, a: &Ty, b: &Ty) -> Result<Step, Mismatch> {
+    if let Some(s) = direct(cx, a, b) {
+        return Ok(s);
+    }
     let mut mismatch = None;
     let elements = match (a, b) {
         (Ty::Array { elem: x, len: m }, Ty::Array { elem: y, len: n }) if m == n => Some((x, y)),
         (Ty::Slice { elem: x }, Ty::Slice { elem: y }) => Some((x, y)),
         _ => None,
     };
-    let join = group(a, b);
-    let cut = group(b, a);
-    let mut choices = [
-        a == b,
-        cx.same_type_id(a, b),
-        elements.is_some(),
-        cx.field(a).is_some() || cx.field(b).is_some(),
-        join.is_some(),
-        cut.is_some(),
-        cx.coerces(a, b),
-    ];
-    // A strategy can suggest a proof, never a fact. Recheck its index
-    // against the caller's available evidence and try each at most once.
-    while choices.contains(&true) {
-        let Some(row) = cx.choose(choices) else { break };
-        if choices.get(row) != Some(&true) {
-            break;
+    if let Some((x, y)) = elements {
+        match compare(cx, x, y) {
+            Ok(s) => return Ok(Step::Elements(Box::new(s))),
+            Err(pair) => mismatch = Some(pair),
         }
-        choices[row] = false;
-        let sub = match row {
-            0 => return Ok(Step::Identical),
-            1 => return Ok(Step::TypeId),
-            2 => {
-                let Some((x, y)) = elements else { break };
-                compare(cx, x, y).map(|s| Step::Elements(Box::new(s)))
-            }
-            3 => {
-                let (Some(xs), Some(ys)) = (chain(cx, a), chain(cx, b)) else {
-                    continue;
-                };
-                if xs.is_empty() && ys.is_empty() {
-                    continue;
-                }
-                fields(cx, a, b, xs, ys)
-            }
-            4 | 5 => {
-                let (side, x, n, y) = if row == 4 {
-                    let Some((x, n, y)) = join else { break };
-                    (Side::Source, x, n, y)
-                } else {
-                    let Some((y, n, x)) = cut else { break };
-                    (Side::Target, x, n, y)
-                };
-                compare(cx, x, y).map(|s| Step::Group(side, n.clone(), Box::new(s)))
-            }
-            6 => return Ok(Step::Fact),
-            _ => break,
-        };
-        match sub {
+    }
+    if let Some(step) = fields(cx, a, b) {
+        match step {
             Ok(s) => return Ok(s),
             Err(pair) => mismatch = Some(pair),
         }
+    }
+    for (side, nested, flat) in [(Side::Source, a, b), (Side::Target, b, a)] {
+        if let Some((leaf, n, elem)) = group(nested, flat) {
+            let (x, y) = match side {
+                Side::Source => (leaf, elem),
+                Side::Target => (elem, leaf),
+            };
+            match compare(cx, x, y) {
+                Ok(s) => return Ok(Step::Group(side, n.clone(), Box::new(s))),
+                Err(pair) => mismatch = Some(pair),
+            }
+        }
+    }
+    if cx.coerces(a, b) {
+        return Ok(Step::Fact);
     }
     Err(mismatch.unwrap_or_else(|| Box::new((a.clone(), b.clone()))))
 }

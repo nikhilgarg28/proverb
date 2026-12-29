@@ -403,33 +403,250 @@ pub trait Coerce {
         );
 }
 
-// Pick one available proof step. A failed subproof removes that choice
-// before retrying. A number returned here does not establish a fact.
-logic fn coerce_step(
-    identical: bool,
-    by_id: bool,
-    elements: bool,
-    transparent: bool,
-    join: bool,
-    cut: bool,
-    known: bool,
-) -> Nat {
-    if identical {
-        1
-    } else if by_id {
-        2
-    } else if elements {
-        3
-    } else if transparent {
-        4
-    } else if join {
-        5
-    } else if cut {
-        6
-    } else if known {
-        7
+// Shape identifiers are local to one request. The compiler stops
+// projection at every inaccessible field. A length has an exact key and
+// an optional literal (encoded as n+1, with zero for an unknown value).
+#[derive(Logical)]
+enum Shape {
+    Opaque(Nat),
+    Wrapper(Nat, Shape),
+    Fixed(Nat, Nat, Nat, Shape),
+    Slice(Nat, Shape),
+}
+
+#[derive(Logical)]
+enum Evidence {
+    Empty,
+    Pair(Nat, Nat, Evidence),
+}
+
+#[derive(Logical)]
+enum Route {
+    Missing,
+    Same,
+    ById,
+    Given,
+    Source(Route),
+    Target(Route),
+    Each(Route),
+    Join(Route),
+    Cut(Route),
+}
+
+logic fn shape_id(t: Shape) -> Nat {
+    match t {
+        Shape::Opaque(k) => k,
+        Shape::Wrapper(k, _) => k,
+        Shape::Fixed(k, _, _, _) => k,
+        Shape::Slice(k, _) => k,
+    }
+}
+
+logic fn contains_pair(edges: Evidence, a: Nat, b: Nat) -> bool {
+    match edges {
+        Evidence::Empty => false,
+        Evidence::Pair(x, y, more) => if decide!(a === x && b === y) {
+            true
+        } else if decide!(a === y && b === x) {
+            true
+        } else {
+            contains_pair(more, a, b)
+        },
+    }
+}
+
+logic fn direct_route(x: Shape, y: Shape, ids: Evidence) -> Route {
+    let a = shape_id(x);
+    let b = shape_id(y);
+    if decide!(a === b) {
+        Route::Same
+    } else if contains_pair(ids, a, b) {
+        Route::ById
     } else {
-        0
+        Route::Missing
+    }
+}
+
+logic fn found_route(p: Route) -> bool {
+    match p {
+        Route::Missing => false,
+        _ => true,
+    }
+}
+
+// Stop at a common wrapper before opening its proof. Search the
+// target chain once for each successive source field.
+logic fn target_route(x: Shape, y: Shape, ids: Evidence) -> Route {
+    match y {
+        Shape::Wrapper(k, t) => {
+            let p = direct_route(x, Shape::Wrapper(k, t), ids);
+            if found_route(p) {
+                p
+            } else {
+                let q = target_route(x, t, ids);
+                if found_route(q) {
+                    Route::Target(q)
+                } else {
+                    q
+                }
+            }
+        },
+        _ => direct_route(x, y, ids),
+    }
+}
+
+logic fn common_route(x: Shape, y: Shape, ids: Evidence) -> Route {
+    match x {
+        Shape::Wrapper(k, t) => {
+            let p = target_route(Shape::Wrapper(k, t), y, ids);
+            if found_route(p) {
+                p
+            } else {
+                let q = common_route(t, y, ids);
+                if found_route(q) {
+                    Route::Source(q)
+                } else {
+                    q
+                }
+            }
+        },
+        _ => target_route(x, y, ids),
+    }
+}
+
+logic fn strip_shape(x: Shape) -> Shape {
+    match x {
+        Shape::Wrapper(_, t) => strip_shape(t),
+        _ => x,
+    }
+}
+
+logic fn wrap_target(y: Shape, p: Route) -> Route {
+    match y {
+        Shape::Wrapper(_, t) => Route::Target(wrap_target(t, p)),
+        _ => p,
+    }
+}
+
+logic fn wrap_source(x: Shape, p: Route) -> Route {
+    match x {
+        Shape::Wrapper(_, t) => Route::Source(wrap_source(t, p)),
+        _ => p,
+    }
+}
+
+logic fn wrapped_shape(x: Shape) -> bool {
+    match x {
+        Shape::Wrapper(_, _) => true,
+        _ => false,
+    }
+}
+
+logic fn group_possible(m: Nat, n: Nat, k: Nat) -> bool {
+    if decide!(n === 1) {
+        false
+    } else if decide!(m === 0 || n === 0 || k === 0) {
+        true
+    } else {
+        decide!((m - 1) * (n - 1) === k - 1)
+    }
+}
+
+logic fn sub_shape(x: Shape) -> Shape {
+    match x {
+        Shape::Fixed(_, _, _, t) => t,
+        Shape::Slice(_, t) => t,
+        _ => x,
+    }
+}
+
+logic fn elementwise(x: Shape, y: Shape) -> bool {
+    match x {
+        Shape::Fixed(_, i, _, _) => match y {
+            Shape::Fixed(_, j, _, _) => decide!(i === j),
+            _ => false,
+        },
+        Shape::Slice(_, _) => match y {
+            Shape::Slice(_, _) => true,
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+logic fn regroup(x: Shape, y: Shape) -> bool {
+    match sub_shape(x) {
+        Shape::Fixed(_, _, n, _) => match x {
+            Shape::Fixed(_, _, m, _) => match y {
+                Shape::Fixed(_, _, k, _) => group_possible(m, n, k),
+                _ => false,
+            },
+            Shape::Slice(_, _) => match y {
+                Shape::Slice(_, _) => group_possible(0, n, 0),
+                _ => false,
+            },
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+// Each recursive call strips at least one constructor. The fuel
+// supplied by the caller is the sum of the two spine lengths.
+#[decreases(fuel)]
+logic fn coerce_route(fuel: Nat, x: Shape, y: Shape, ids: Evidence, facts: Evidence) -> Route {
+    if decide!(fuel === 0) {
+        Route::Missing
+    } else {
+        let direct = common_route(x, y, ids);
+        if found_route(direct) {
+            direct
+        } else {
+            let fallback = if contains_pair(facts, shape_id(x), shape_id(y)) {
+                Route::Given
+            } else {
+                Route::Missing
+            };
+            if decide!(wrapped_shape(x) || wrapped_shape(y)) {
+                let p = coerce_route(fuel - 1, strip_shape(x), strip_shape(y), ids, facts);
+                if found_route(p) {
+                    wrap_source(x, wrap_target(y, p))
+                } else {
+                    fallback
+                }
+            } else {
+                let a = sub_shape(x);
+                let b = sub_shape(y);
+                let elements = if elementwise(x, y) {
+                    coerce_route(fuel - 1, a, b, ids, facts)
+                } else {
+                    Route::Missing
+                };
+                if found_route(elements) {
+                    Route::Each(elements)
+                } else {
+                    let join = if regroup(x, y) {
+                        coerce_route(fuel - 1, sub_shape(a), b, ids, facts)
+                    } else {
+                        Route::Missing
+                    };
+                    if found_route(join) {
+                        Route::Join(join)
+                    } else {
+                        let cut = if regroup(y, x) {
+                            coerce_route(fuel - 1, a, sub_shape(b), ids, facts)
+                        } else {
+                            Route::Missing
+                        };
+                        if found_route(cut) {
+                            Route::Cut(cut)
+                        } else {
+                            fallback
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

@@ -475,33 +475,6 @@ pub(in crate::chapter13) struct Call<'a> {
     pub position: Position,
 }
 
-// Run the ordinary logical definition in foundation. Its result is
-// only a proposal to apply a rule with independently checked premises.
-struct Search<'a, 'p>(At<'a, 'p>);
-
-impl Context for Search<'_, '_> {
-    fn field(&mut self, t: &Ty) -> Option<Ty> {
-        self.0.field(t)
-    }
-    fn same_type_id(&self, a: &Ty, b: &Ty) -> bool {
-        self.0.same_type_id(a, b)
-    }
-    fn coerces(&self, a: &Ty, b: &Ty) -> bool {
-        self.0.coerces(a, b)
-    }
-    fn choose(&mut self, available: [bool; 7]) -> Option<usize> {
-        let st = &mut *self.0.store;
-        let args = available.map(|b| mk::c(st, if b { "Bool.true" } else { "Bool.false" }, &[]));
-        let f = mk::c(st, "foundation::mem::coerce_step", &[]);
-        let call = mk::apps(st, f, args);
-        let r = self.0.kernel.whnf(st, &[], &call)?;
-        let View::Nat { n } = st.tm_view(r) else {
-            return None;
-        };
-        usize::try_from(n.number()?).ok()?.checked_sub(1)
-    }
-}
-
 pub(in crate::chapter13) fn entry(
     k: &Kernel<'_>,
     st: &mut Store,
@@ -581,15 +554,19 @@ pub(in crate::chapter13) fn entry(
         known: &[],
     };
     let Pairs { equal, known } = pairs(&mut ctx, scope, a, b);
-    let ctx = At {
+    let mut ctx = At {
         kernel: k,
         store: st,
         module,
         equal: &equal,
         known: &known,
     };
-    let step = match compare(&mut Search(ctx), a, b) {
-        Ok(step) => step,
+    // Keep the old comparison as an independent oracle during the pilot.
+    // Neither an unknown constructor nor an alternative matching path
+    // can replace the caller's established premises or change its results.
+    let proposed = super::propose(&mut ctx, a, b);
+    let step = match compare(&mut ctx, a, b) {
+        Ok(expected) => proposed.filter(|p| *p == expected)?,
         Err(pair) => {
             if kind == COERCES {
                 let (x, y) = *pair;

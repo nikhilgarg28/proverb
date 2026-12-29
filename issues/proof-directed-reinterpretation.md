@@ -82,3 +82,26 @@ the measurements. This does not record an RFC decision.
   including visibility and the equations after a call. It still has the
   original consuming operation. Measuring the pilot cannot by itself
   establish the cost of replacing all of that machinery with lemmas.
+
+### 2026-12-29, complete candidate selection
+
+The second pilot replaces the seven-flag selector with a checked recursive
+[Foundation definition](../foundation/mem/mod.prvb). Core quotes exactly
+the accessible field, array and slice spines, using local keys for type
+and length equality and supplying in-scope evidence. Foundation chooses
+a complete route, with the common-wrapper cutoff, regrouping in either
+direction and fallback to the caller's fact. It supplies no authority.
+[Replay](../compiler/crates/core/src/chapter13/coerce/route.rs) checks
+every suggestion, including access at each field. This pilot also checks
+the resulting route against the original comparison as an independent
+control. Erasure, construction of goals, the exact-fact shortcut and
+postconditions are still the original compiler's responsibility. The
+new strategy runs on structural obligations shared by several methods.
+Only the by-value method body moved.
+
+The [stored library test](../compiler/crates/sysroot/tests/coerce_policy.rs)
+compares all 23 by 23 input pairs under three environments, including
+symbolic arrays, overflow, private fields, joins and cuts. An independent
+temporary library returning identity unconditionally was rejected on a
+different pair by replay. Re-run the cost comparison before removing the
+control or migrating another operation.

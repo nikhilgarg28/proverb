@@ -1,38 +1,142 @@
-//! Exhaust the policy's finite input. Use the stored library, just as
-//! a downstream package does, to catch a missing or opaque definition.
+//! Compare the library strategy with the original table using the stored
+//! library, as a downstream package does. Check the entire derivation,
+//! including the side of a group and the literal or symbolic stride.
 use proverb_core::chapter13::{
+    Len, StructDecl, Ty,
+    coerce::{At, Side, Step, compare, propose},
     kernel::Admission,
-    terms::{Terms, View, mk},
 };
 
+fn fixed(t: Ty, n: u64) -> Ty {
+    array(t, Len::Lit { n })
+}
+
+fn array(t: Ty, len: Len) -> Ty {
+    Ty::Array {
+        elem: Box::new(t),
+        len,
+    }
+}
+
+fn slice(t: Ty) -> Ty {
+    Ty::Slice { elem: Box::new(t) }
+}
+
+fn named(name: &str) -> Ty {
+    Ty::Named {
+        name: name.into(),
+        args: vec![],
+        indices: vec![],
+        evidence: Default::default(),
+    }
+}
+
+fn wrapper(name: &str, payload: Ty, private: bool) -> StructDecl {
+    StructDecl {
+        fixed_layout: true,
+        coerce_field: Some(0),
+        c_abi: false,
+        name: name.into(),
+        type_params: vec![],
+        indices: vec![],
+        proof_indices: vec![],
+        fields: vec![("field".into(), payload)],
+        proofs: vec![],
+        plain: true,
+        linear: false,
+        copy: false,
+        drop: None,
+        model: None,
+        own: None,
+        phantom: false,
+        sealed: private.then(|| "vault".into()),
+        align: None,
+    }
+}
+
 #[test]
-fn foundation_suggests_the_first_available_coercion_step() {
+fn foundation_matches_the_original_table() {
     let lib = proverb_sysroot::ensure(proverb_target::Target::host(), &mut |_| {}).unwrap();
     let mut store = lib.new_store();
+    let mut program = lib.program.clone();
+    let common = named("Common");
+    let public = named("Public");
+    let private = named("Private");
+    program.structs.push(wrapper("Common", Ty::Bool, false));
+    program
+        .structs
+        .push(wrapper("Public", common.clone(), false));
+    program
+        .structs
+        .push(wrapper("Private", common.clone(), true));
     let kernel =
-        Admission::new_waiting(&mut store, &lib.program, lib.base(), &Default::default()).finish();
-    let policy = mk::c(&mut store, "foundation::mem::coerce_step", &[]);
-    for mask in 0u32..128 {
-        let args = std::array::from_fn::<_, 7, _>(|i| {
-            let b = if mask & (1 << i) == 0 {
-                "Bool.false"
-            } else {
-                "Bool.true"
-            };
-            mk::c(&mut store, b, &[])
-        });
-        let call = mk::apps(&mut store, policy, args);
-        let row = kernel
-            .whnf(&mut store, &[], &call)
-            .expect("coercion policy");
-        let View::Nat { n } = store.tm_view(row) else {
-            panic!("no row for {mask}")
-        };
-        let first = if mask == 0 {
-            0
-        } else {
-            mask.trailing_zeros() + 1
-        };
-        assert_eq!(n.number(), Some(first), "mask {mask:07b}");
+        Admission::new_waiting(&mut store, &program, lib.base(), &Default::default()).finish();
+    let a = Ty::Param { name: "A".into() };
+    let b = Ty::Param { name: "B".into() };
+    let n = Len::Param { name: "N".into() };
+    let m = Len::Param { name: "M".into() };
+    let left = fixed(fixed(a.clone(), 1), 3);
+    let right = fixed(a.clone(), 3);
+    let mut cx = At {
+        store: &mut store,
+        kernel: &kernel,
+        equal: &[],
+        known: &[],
+        module: None,
+    };
+    let join = Step::Group(Side::Source, Len::Lit { n: 1 }, Box::new(Step::Identical));
+    assert_eq!(propose(&mut cx, &left, &right), Some(join));
+    assert_eq!(propose(&mut cx, &public, &private), None);
+    cx.module = Some("vault");
+    assert_eq!(
+        propose(&mut cx, &public, &private),
+        Some(Step::Field(
+            Side::Source,
+            Box::new(Step::Field(Side::Target, Box::new(Step::Identical)))
+        ))
+    );
+    let shapes = [
+        common,
+        public,
+        private,
+        Ty::Bool,
+        a.clone(),
+        b.clone(),
+        left,
+        right,
+        slice(a.clone()),
+        slice(b.clone()),
+        fixed(a.clone(), 0),
+        fixed(fixed(a.clone(), 0), 3),
+        fixed(a.clone(), 6),
+        fixed(fixed(a.clone(), 2), 3),
+        slice(fixed(a.clone(), 0)),
+        slice(fixed(a.clone(), 2)),
+        slice(array(b.clone(), n.clone())),
+        array(a.clone(), n.clone()),
+        array(b.clone(), m.clone()),
+        array(array(a.clone(), n.clone()), m),
+        array(b.clone(), n),
+        fixed(fixed(a.clone(), 2), 1 << 63),
+        fixed(a.clone(), u64::MAX),
+    ];
+    let fact = [(b.clone(), a.clone())];
+    for (equal, known) in [
+        (&[][..], &[][..]),
+        (&fact[..], &[][..]),
+        (&[][..], &fact[..]),
+    ] {
+        cx.equal = equal;
+        cx.known = known;
+        for x in &shapes {
+            for y in &shapes {
+                let expected = compare(&mut cx, x, y).ok();
+                assert_eq!(
+                    propose(&mut cx, x, y),
+                    expected,
+                    "{x:?} -> {y:?} ({equal:?}, {known:?})"
+                );
+            }
+        }
     }
 }
