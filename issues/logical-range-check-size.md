@@ -49,3 +49,30 @@ receiver and every instantiated proof. Check the generated terms as
 well as the time to construct and traverse them. Keep the original
 invalid final count as a negative control. Do not enable brackets by
 expanding to the nested calls in this experiment.
+
+### 2026-12-29, named selections with #973 at 18bc4692f
+
+The elaborator used to expand each logical binding against every
+earlier one in case a rewrite would need its value. It now keeps the
+original value and expands it on demand against its earlier scope.
+The [driver test](../compiler/crates/driver/tests/logical_ranges.rs)
+compares the extra printed bytes from adding four named calls twice.
+It uses the same declaration prefix for all three cases.
+
+I also ran the longer named series with the debug driver on #973.
+
+| Calls | 4 | 8 | 12 | 16 | 24 | 32 | 48 | 64 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Core bytes | 61,559 | 65,027 | 68,540 | 72,012 | 78,956 | 85,900 | 99,788 | 113,676 |
+
+At depths 8, 32 and 64, an unchanged check with
+`--verify-incremental` reused all five typed bodies. Asking for one
+element in the final call after selecting zero failed with P0312.
+Restoring the zero passed again in the same cache.
+
+In a separate release harness with the same library sources, the
+median of five elaborations at depth 16 fell from 854 to 258 ms.
+At depth 12 it rose from 233 to 389 ms. At 32 and 64 the new medians
+were 320 and 405 ms. These times varied substantially under load.
+The measurements support trying a lowering with shared bindings.
+They do not establish a time bound or solve the directly nested case.

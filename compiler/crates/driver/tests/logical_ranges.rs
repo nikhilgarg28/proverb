@@ -60,3 +60,35 @@ fn logical_intervals_require_order_and_a_bound_on_the_current_list() {
     }
     check(good, "restored");
 }
+
+// Compare equal increments so the size of the fixed library cancels
+// out. A rewrite copying the previous selection into both its receiver
+// and a premise can pass all the semantic checks above.
+#[test]
+fn named_prefixes_keep_one_copy_of_each_selection() {
+    let w = Workspace::new();
+    let (library, _) = include_str!("logical_ranges.prvb")
+        .split_once("// xs[lo..hi]")
+        .unwrap();
+    let size = |depth| {
+        let mut source = format!("{library}pub logic fn run(x: List<Nat>) -> List<Nat> {{\n");
+        let mut previous = String::from("x");
+        for i in 0..depth {
+            source.push_str(&format!("let x{i} = prefix({previous}, 0);\n"));
+            previous = format!("x{i}");
+        }
+        source.push_str(&format!("{previous} }}\n"));
+        w.write("nested.prvb", source);
+        let result = w.run(&["elab", "--core", "nested.prvb"]);
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        result.stdout.len()
+    };
+    let [a, b, c] = [4, 8, 12].map(size);
+    // Allow changes in printed identifier width. Duplicating the
+    // preceding expression costs a factor of 16 in four more calls.
+    assert!(a < b && b < c && c - b <= 2 * (b - a), "{a}, {b}, {c}");
+}
