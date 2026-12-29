@@ -33,3 +33,18 @@ field visibility. Coordinate with the
 
 Reproduced with `proverb check` on `6537054ed` while testing the
 [proof argument inference proposal](../design/rfcs/0088-proof-argument-inference.md).
+
+### 2026-12-29, separating projection from inference
+
+The [reference test](https://github.com/nikhilgarg28/proverb/pull/974)
+checks the explicit application in two contexts on `6537054ed`. In a
+`logic fn`, pass `p: Snap<Pair>`. In a runtime function, borrow
+`p: &Pair`. In both cases `exact<Nat>(p.same)` proves the equality about
+`p` and using the evidence from a second pair fails. Both abbreviated
+forms still give P0300.
+
+The initial example above has another problem. A runtime pair in logic
+denotes its model. Its [structural model](../spec/02-types.md) leaves
+out proof fields. The snapshot keeps them. Use the two explicit callers
+as the controls for inference. Changing a model to include its proofs
+would alter the existing rule.
