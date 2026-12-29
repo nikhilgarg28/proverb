@@ -121,6 +121,31 @@ available cores. C compiler and linker processes use their default workers.
 For reproducible synthetic measurements with tool versions and repeated
 samples, use `cargo xtask bench-backends --record`.
 
+For a slow source check, add `--proof-timings` to a command with
+`--timings-json`. For example, run
+`proverb check --lib --threads 1 --proof-timings --timings-json times.json`.
+To see the slowest function bodies first, run
+
+```sh
+jq '.stages[] | select(.stage == "chapter13-check") | .bodies
+    | sort_by(-.work_ms) | .[:10][] | {function, file, declaration, work_ms}' times.json
+```
+
+Each body lists its `requests` in execution order. `solve` asks for a
+proof, `complete` fills a term that can contain several holes, `stated`
+recovers a local proposition and `join` computes common facts. A request
+reports `found` when applicable. One group of holes shares one elapsed
+time. IDs are local to the body and revision. A known source site has
+a one-based line and a half-open byte range in the function's file.
+A generated hole without a precise site has `source: null`.
+
+Body times include checking the evidence and any second pass. Request
+times are part of the body time. Parallel jobs may overlap, and these
+observations add overhead. They do not add to the stage totals as separate
+stages. A failed body still reports work performed up to rejection.
+Declarations checked during elaboration, including standalone logic
+definitions, are outside this stage. Without the flag there are no
+request timers or per-body reports.
 
 ## Selected target assumptions
 

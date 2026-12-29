@@ -326,6 +326,13 @@ pub(crate) fn check_chapter13<'p>(
     // (`elab.hole`); the library's are checked already
     // (`core.syntax.decls`).
     let reference = proof_reference(source, options, timings, st, joined);
+    let profile = options
+        .proof_timings
+        .then(crate::proof_timings::Profile::default);
+    let search: &dyn proverb_core::chapter13::check::Search = match &profile {
+        Some(profile) => profile,
+        None => &proverb_elab::from_typed::FactSearch,
+    };
     let checked = timings.measure("chapter13-check", || {
         if options.core {
             return Checked13::verifying_parallel(
@@ -338,12 +345,15 @@ pub(crate) fn check_chapter13<'p>(
         Checked13::filling_parallel(
             st,
             joined,
-            &proverb_elab::from_typed::FactSearch,
+            search,
             options.passes(),
             source.library_kernel.as_deref(),
             options.threads,
         )
     });
+    if let Some(profile) = profile {
+        timings.stages.last_mut().unwrap()["bodies"] = profile.report(source, loaded);
+    }
     compare_proofs(checked.as_ref().map(|ok| ok.program()), reference)?;
     let checked = checked.map_err(|e| chapter13_rejection(source, loaded, options, &e))?;
     if options.core {

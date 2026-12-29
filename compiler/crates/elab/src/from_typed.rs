@@ -9357,6 +9357,19 @@ pub struct Origins {
 }
 
 impl Origins {
+    /// Proof requests with precise source sites. A generated request
+    /// without one still belongs to the containing function.
+    pub fn proof_nodes(&self) -> impl Iterator<Item = (u32, t::NodeId)> + '_ {
+        self.bounds
+            .iter()
+            .chain(&self.strategies)
+            .map(|(&i, &node)| (i, node))
+            .chain(self.proof_inputs.iter().filter_map(|input| match *input {
+                ProofInput::Hole { id, at, .. } => Some((id, at)),
+                ProofInput::Application { .. } => None,
+            }))
+    }
+
     /// The node of the statement a core error's path names: `[n]` is the
     /// `n`th statement of the chain, `[n, i, ..]` the rest of the path in
     /// the `i`th chain statement `n` holds.

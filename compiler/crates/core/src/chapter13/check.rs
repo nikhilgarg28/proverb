@@ -489,6 +489,13 @@ pub struct CommonEdge<'a> {
 /// checks a written one, so a search can make a program fail, never pass
 /// wrongly.
 pub trait Search: Sync {
+    /// Optional observation of one scheduled body. A profiler wraps
+    /// the same search for this job, including an early error. Ordinary
+    /// jobs share the search and allocate nothing for measurement.
+    fn for_body(&self, _name: &str) -> Option<Box<dyn Search + '_>> {
+        None
+    }
+
     fn solve(
         &self,
         context: SearchContext<'_, '_>,
@@ -9802,6 +9809,11 @@ fn check_job(
     filling: Option<Filling<'_>>,
 ) -> Chk<BodyResult> {
     k.checking(name);
+    let worker = filling.and_then(|f| f.search.for_body(name));
+    let filling = filling.map(|f| Filling {
+        search: worker.as_deref().unwrap_or(f.search),
+        ..f
+    });
     let result = check_recorded(k, st, sig, body, filling);
     let (signatures, ran) = k.take_reads();
     let mut result = result?;

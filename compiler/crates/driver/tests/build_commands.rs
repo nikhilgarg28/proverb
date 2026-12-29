@@ -515,6 +515,80 @@ fn build_run_statuses_profiles_and_stage_timings() {
 }
 
 #[test]
+fn proof_timings_locate_real_work_even_after_a_rejected_edit() {
+    let w = Workspace::new();
+    let src =
+        "pub fn read(xs: &[u8], i: usize) -> u8\n    needs(@(i < xs.len()))\n{\n    xs[i]\n}\n";
+    let args = ["check", "main.prvb", "--timings-json", "time.json"];
+    let stage = || {
+        let report: Value =
+            serde_json::from_slice(&fs::read(w.0.join("time.json")).unwrap()).unwrap();
+        report["stages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["stage"] == "chapter13-check")
+            .unwrap()
+            .clone()
+    };
+    w.write("main.prvb", src);
+    success(w.run(&args));
+    assert!(stage().get("bodies").is_none());
+    let fail = w.run(&["check", "main.prvb", "--proof-timings"]);
+    assert!(!fail.status.success() && text(&fail).contains("--timings-json"));
+    for (i, ok) in [true, false, true].into_iter().enumerate() {
+        let mut edited = format!("{}{src}", "// moved\n".repeat(i));
+        if !ok {
+            edited = edited.replace("i < xs", "i <= xs");
+        }
+        w.write("main.prvb", &edited);
+        let out = w.run(&[
+            "check",
+            "main.prvb",
+            "--timings-json",
+            "time.json",
+            "--proof-timings",
+            "--threads",
+            "2",
+            "--verify-incremental",
+        ]);
+        assert_eq!(out.status.success(), ok, "{}", text(&out));
+        if !ok {
+            assert!(text(&out).contains("P0312"), "{}", text(&out));
+        }
+        let sample = stage();
+        let body = sample["bodies"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| {
+                item["function"]
+                    .as_str()
+                    .is_some_and(|s| s.ends_with("read"))
+            })
+            .unwrap_or_else(|| panic!("{sample}"));
+        assert!(body["work_ms"].as_f64().unwrap() >= 0.0);
+        assert!(body["file"].as_str().unwrap().ends_with("main.prvb"));
+        assert_eq!(body["declaration"]["line"], i + 1);
+        let site = body["requests"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|event| {
+                event["holes"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|hole| hole["source"]["line"] == i + 4)
+            })
+            .unwrap_or_else(|| panic!("{body}"));
+        assert_eq!(site["kind"], "solve");
+        assert_eq!(site["found"], ok);
+        assert!(site["work_ms"].as_f64().unwrap() <= body["work_ms"].as_f64().unwrap());
+    }
+}
+
+#[test]
 fn library_artifacts_and_check_need_no_executable_entry() {
     let w = Workspace::new();
     w.write("main.prvb", "pub extern fn answer() -> u32 { 42u32 }");
