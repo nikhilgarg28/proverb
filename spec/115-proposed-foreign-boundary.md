@@ -448,9 +448,9 @@ thread on which it got it. `Current` and `Suspend` themselves are the exceptions
 use std::rc::Rc;
 use std::thread::{Current, ThreadId};
 
-pub struct Doc { parts: Rc<u32> }
+pub struct Doc { parts: Rc<u32>, count: u32 }
 
-pub extern fn doc_parts<t: ThreadId>(d: &Doc) -> u32 needs(&Current<t>) { d.parts.* }
+pub extern fn doc_parts<t: ThreadId>(d: &Doc) -> u32 needs(&Current<t>) { d.count }
 ```
 
 r[foreign.thread.other]
