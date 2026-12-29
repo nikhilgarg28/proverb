@@ -2922,7 +2922,7 @@ impl Ty {
             Ty::Named { args, evidence, .. } | Ty::Assoc { args, evidence, .. } => {
                 args.iter().all(Ty::is_closed) && evidence.0.iter().all(Ev::is_closed)
             }
-            Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
+            Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret, .. } => {
                 ret.is_closed() && params.iter().all(Ty::is_closed)
             }
             Ty::Logical { form, .. } => !form.any(&mut |t| !t.is_closed()),
@@ -8500,20 +8500,25 @@ impl<'p> Kernel<'p> {
         self.scope.iter().any(|q| q.name == name && q.maybe_foreign)
     }
 
+    /// `name` is an object that foreign code makes.
+    fn is_foreign(&self, name: &str) -> bool {
+        declared(&self.program.structs, name).is_some_and(|d| d.foreign)
+    }
+
     /// A place of the type is only ever borrowed (`Kernel.isUnsized`): a
     /// slice, text, an object that foreign code made, or a type parameter
     /// that may stand for one.
     pub fn is_unsized(&self, st: &mut Store, t: &Ty) -> bool {
-        let foreign = &self.declarations.foreign;
         t.unsized_()
             || match t {
                 Ty::Param { name } => self.maybe_foreign(name),
-                _ if foreign.is_empty() => false,
-                _ => match self.norm_ty(st, t) {
-                    Ty::Named { name, .. } => foreign.contains(&name.as_str()),
+                Ty::Named { name, .. } => self.is_foreign(name),
+                Ty::Assoc { .. } => match self.norm_ty(st, t) {
+                    Ty::Named { name, .. } => self.is_foreign(&name),
                     Ty::Param { name } => self.maybe_foreign(&name),
                     _ => false,
                 },
+                _ => false,
             }
     }
 

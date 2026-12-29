@@ -20,13 +20,12 @@ fn pattern(t: &Ty, parameters: &[TypeParameter], side: usize) -> Option<Pattern>
         Ty::Apply(_, ts, _) => ts.iter().collect(),
         Ty::Ptr(u) | Ty::Slice(u) => vec![u],
         Ty::Array(u, n) => vec![u, n],
-        Ty::FnPtr(ps, r) => std::iter::once(r.as_ref())
+        Ty::FnPtr(ps, r) | Ty::ExternFn(ps, r) => std::iter::once(r.as_ref())
             .chain(ps.iter().map(|(_, t)| t))
             .collect(),
-        Ty::ExternFn(ps, r) => std::iter::once(r.as_ref()).chain(ps).collect(),
     };
     let modes: Vec<_> = match t {
-        Ty::FnPtr(ps, _) => ps.iter().map(|(m, _)| m).collect(),
+        Ty::FnPtr(ps, _) | Ty::ExternFn(ps, _) => ps.iter().map(|(m, _)| m).collect(),
         _ => vec![],
     };
     Some(Pattern::Constructor(

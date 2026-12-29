@@ -373,22 +373,37 @@ pub(super) fn consts_ok(
     base: Option<&Program>,
 ) -> Chk<()> {
     let consts = Consts::of(p);
+    rows_after(p, base).try_for_each(|(table, i)| consts.row(st, table, i))?;
+    signatures_after(p, base).try_for_each(|(name, sig)| consts.signature(name, sig))?;
+    (functions.jobs(base).filter(|job| !job.checked)).try_for_each(|job| consts.body(&job))
+}
+
+/// The types, statics, traits and implementations the program declares after
+/// those of `base`.
+pub(super) fn rows_after(
+    p: &Program,
+    base: Option<&Program>,
+) -> impl Iterator<Item = (Table, usize)> {
     let after = |n: fn(&Program) -> usize| base.map_or(0, n);
-    for (table, rows) in [
+    [
         (Table::Struct, after(|b| b.structs.len())..p.structs.len()),
         (Table::Enum, after(|b| b.enums.len())..p.enums.len()),
         (Table::Static, after(|b| b.statics.len())..p.statics.len()),
         (Table::Trait, after(|b| b.traits.len())..p.traits.len()),
         (Table::Impl, after(|b| b.impls.len())..p.impls.len()),
-    ] {
-        rows.into_iter()
-            .try_for_each(|i| consts.row(st, table, i))?;
-    }
+    ]
+    .into_iter()
+    .flat_map(|(table, rows)| rows.map(move |i| (table, i)))
+}
+
+/// The signatures of the functions the program declares after those of
+/// `base`.
+pub(super) fn signatures_after<'p>(
+    p: &'p Program,
+    base: Option<&Program>,
+) -> impl Iterator<Item = (&'p str, &'p FnSig)> {
+    let after = |n: fn(&Program) -> usize| base.map_or(0, n);
     let ordinary = p.fns.iter().skip(after(|b| b.fns.len()));
     let erased = p.erased_fns.iter().skip(after(|b| b.erased_fns.len()));
-    let sigs = (ordinary.map(|(n, s)| (n, s))).chain(erased.map(|(n, (s, _))| (n, s)));
-    for (name, sig) in sigs {
-        consts.signature(name, sig)?;
-    }
-    (functions.jobs(base).filter(|job| !job.checked)).try_for_each(|job| consts.body(&job))
+    (ordinary.map(|(n, s)| (n.as_str(), s))).chain(erased.map(|(n, (s, _))| (n.as_str(), s)))
 }

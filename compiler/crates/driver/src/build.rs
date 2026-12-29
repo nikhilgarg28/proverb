@@ -496,7 +496,7 @@ fn chapter13_report(
         Some(proverb_elab::entry::HOST_ENTRY) => source.granted.as_deref(),
         e => e,
     };
-    let compared: std::collections::HashSet<_> = source
+    let compared: std::collections::HashSet<_> = loaded
         .imports
         .iter()
         .map(|(path, _)| path.as_str())
@@ -556,7 +556,7 @@ fn chapter13_report(
     let mut taken = std::collections::HashSet::new();
     if source.entries.iter().any(|entry| entry.symbol.is_none()) {
         use proverb_core::generics::instances::{InstanceUse, instance_uses};
-        for (_, body) in &program.bodies {
+        for (_, body) in program.bodies.iter() {
             instance_uses(body, |used, _| {
                 if let InstanceUse::Address(name, _) = used {
                     taken.insert(name);

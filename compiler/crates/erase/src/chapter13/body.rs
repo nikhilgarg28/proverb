@@ -2895,7 +2895,9 @@ pub(crate) fn lower(cx: &Cx<'_>, inst: &Instance, shared: bool) -> Result<Lowere
         Some(b) => Some(fx.block(&b)?),
         None => match fx.range_binding(&inst.name, &closed, &params, result)? {
             Some(b) => Some(b),
-            None if let Some(body) = fx.foreign_binding(&inst.name, &closed, &params)? => Some(body),
+            None if let Some(body) = fx.foreign_binding(&inst.name, &closed, &params)? => {
+                Some(body)
+            }
             None if let Some(body) = fx.text_binding(&inst.name, &closed, &params)? => Some(body),
             None => fx.lifetime_binding(&inst.name, &closed, &params, result)?,
         },
@@ -3248,7 +3250,7 @@ impl Fx<'_, '_> {
         {
             return Err(invalid());
         }
-        let pointer = RTy::Ptr(Box::new(self.rty(target)?));
+        let pointer = RTy::ptr(self.rty(target)?);
         let mut fields = vec![];
         for (_, ty) in self.cx.struct_fields(own)? {
             let field = self.rty(&ty)?;
@@ -3296,7 +3298,7 @@ impl Fx<'_, '_> {
                 let first = Place::local(self.temp(bytes));
                 let place = held(slice).element(Index::Literal(0));
                 self.emit(Stmt::Assign(first.clone(), Value::Address(place)));
-                let pointer = RTy::Ptr(Box::new(self.rty(target)?));
+                let pointer = RTy::ptr(self.rty(target)?);
                 let to = self.type_id(pointer.clone());
                 let text = Place::local(self.temp(pointer));
                 let cast = Value::PointerCast(Operand::Read(first), to);
@@ -3304,7 +3306,7 @@ impl Fx<'_, '_> {
                 text
             }
             (false, [text, count]) if self.cx.descriptor(target)? => {
-                let whole = RTy::Ptr(Box::new(self.types[self.locals[text.local.0].ty.0].clone()));
+                let whole = RTy::ptr(self.types[self.locals[text.local.0].ty.0]);
                 let address = Place::local(self.temp(whole));
                 self.emit(Stmt::Assign(address.clone(), Value::Address(held(text))));
                 let to = self.type_id(bytes.clone());

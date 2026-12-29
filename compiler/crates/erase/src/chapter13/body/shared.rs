@@ -3211,20 +3211,6 @@ fn lends_dynamic_parts(cx: &Cx<'_>, target: Option<&c::Target>, parts: &[usize])
     params().is_some_and(|types| types.iter().any(mentions_param))
 }
 
-/// The local that a place is in, if it is in one.
-fn local_of(p: &c::Place) -> Option<&str> {
-    use c::Place as P;
-    match p {
-        P::Loc { x } => Some(x),
-        P::Stat { .. } => None,
-        P::Field { p, .. }
-        | P::Elem { p, .. }
-        | P::Range { p, .. }
-        | P::Payload { p, .. }
-        | P::AnyPayload { p } => local_of(p),
-    }
-}
-
 /// The calls of `Drop` functions that ending a value of type `t` makes in a
 /// shared body: of its type's own, or else of those of its parts
 /// (`Erase.dropTargets`). A value whose type mentions no type parameter is
@@ -3324,7 +3310,7 @@ fn requirement(cx: &Cx<'_>, name: &str) -> Option<Requirement> {
     }
     // Foreign code gives no type records (`foreign.callback.generic`).
     if sig.c_abi {
-        return Some(Requirement::Concrete);
+        return Some(Requirement::concrete());
     }
     // Closed witnesses must have static tables in all profiles, and a
     // shared body is not given a const parameter's number. Until partial
@@ -3355,6 +3341,14 @@ fn requirement(cx: &Cx<'_>, name: &str) -> Option<Requirement> {
             InstanceUse::Address(_, types) => concrete |= types.iter().any(mentions_param),
             InstanceUse::Lends(target, parts) => {
                 concrete |= lends_dynamic_parts(cx, target, &parts);
+            }
+            // What the pointer points to takes its arguments as its own
+            // types say. A shared body knows only an address for them.
+            InstanceUse::Pointer(local, declared) => {
+                let params = sig.params.iter().filter(|(x, _)| Some(x.as_str()) == local);
+                let mut types = params.map(|(_, (_, t))| t).chain(declared).peekable();
+                // the type of a borrowed place is not written
+                concrete |= types.peek().is_none() || types.any(mentions_param);
             }
             InstanceUse::TraitValue(..) => {}
         }

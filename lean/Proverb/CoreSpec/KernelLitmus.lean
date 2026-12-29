@@ -3922,7 +3922,7 @@ def foreignCases : List TraitCase :=
   let rights : List StructDecl :=
     [right "Abort" [("_seal", .tuple [])], right "Heap" [("_seal", .tuple [])],
      { right "Open" [("_open", .tuple [])] with sealed := none },
-     { right "Claim" [("claim", .logical (.ty (c "False")))] with proofs := ["claim"] },
+     { right "Claim" [("claim", .logical (.ty (c "False")) .plain)] with proofs := ["claim"] },
      { name := "Table", fields := [("first", .bool), ("other", .bool), ("group", .tuple [.bool])] },
      { name := "Generic", typeParams := [{ name := "T" }], fields := [("value", .param "T")] }]
   let named (name : String) : Ty := .named name [] [] []
@@ -3947,9 +3947,9 @@ def foreignCases : List TraitCase :=
   let anyT : TyParam := { name := "T", maybeForeign := true }
   let own : StructDecl :=
     { name := "Foreign", typeParams := [anyT], linear := true, sealed := some "std",
-      fields := [("pointer", .ptr (.param "T")), ("now", .logical (.ty (c "Nat")))] }
+      fields := [("pointer", .ptr (.param "T")), ("now", .logical (.ty (c "Nat")) .plain)] }
   let list : StructDecl :=
-    { name := "list", foreign := true, fields := [(foreignRest, .logical (.ty (c "Nat")))] }
+    { name := "list", foreign := true, fields := [(foreignRest, .logical (.ty (c "Nat")) .plain)] }
   let ownOf (t : Ty) : Ty := .named "Foreign" [t] [] []
   let held (name : String) (t : Ty) (owner := own) (expect := "core.check.foreign") :
       TraitCase :=
@@ -3958,7 +3958,7 @@ def foreignCases : List TraitCase :=
   -- a box of an object of Proverb: a pointer, facts and rights
   let box : StructDecl :=
     { name := "Box", typeParams := [{ name := "T" }], linear := true, sealed := some "std",
-      fields := [("pointer", .ptr (.param "T")), ("at", .logical (.ty (c "Nat"))), ("grant", named "Claim")] }
+      fields := [("pointer", .ptr (.param "T")), ("at", .logical (.ty (c "Nat")) .plain), ("grant", named "Claim")] }
   let boxOf (t : Ty) : Ty := .named "Box" [t] [] []
   let boxed (name : String) (t : Ty) (owner := box) (expect := "core.check.foreign") : TraitCase :=
     { case_ name { params := [("a", .val, boxOf t)], ret := .owned (boxOf t), cAbi := true } pair expect

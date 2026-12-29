@@ -579,7 +579,9 @@ fn named_references(p: &Program, f: &crate::ir::Function) -> (crate::ir::Functio
                     ty(t, &mut names);
                     return Ok::<_, std::convert::Infallible>(());
                 }
-                GlobalRef::Function(i) => (i, Named::Function as fn(usize) -> Named),
+                GlobalRef::Function(i) | GlobalRef::ForeignFn(i) => {
+                    (i, Named::Function as fn(usize) -> Named)
+                }
                 GlobalRef::Static(i) => (i, Named::Static as fn(usize) -> Named),
                 GlobalRef::Struct(i) => {
                     names.push(Named::Type(p.structs[*i].name.clone()));

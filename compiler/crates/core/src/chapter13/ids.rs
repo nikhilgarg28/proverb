@@ -242,6 +242,7 @@ impl StructDecl {
             phantom: _,
             sealed: _,
             align: _,
+            foreign: _,
         } = self;
         ty_params(type_params, m);
         logical(indices, m);
@@ -277,6 +278,8 @@ impl EnumDecl {
             model,
             union: _,
             phantom: _,
+            // an integer type, which has no ids
+            tag: _,
         } = self;
         ty_params(type_params, m);
         named(variants, m, |ts, m| types(ts, m));

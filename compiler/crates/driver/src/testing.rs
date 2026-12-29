@@ -1630,7 +1630,7 @@ fn build(
     }));
     timings.mark("runner-lookup");
     let interface = checked.interface();
-    let bindings = crate::build::bindings(loaded, options);
+    let bindings = crate::build::bindings(interface.program(), loaded, options);
     let roots = loaded.tests.roots(checked, tests);
     let prepared = timings
         .measure("test-native-prepare", || {

@@ -1239,6 +1239,10 @@ abbrev TyParam := CoreSpec.TyParam KTm KTy
 abbrev Bound := CoreSpec.Bound KTm KTy
 abbrev Ev := CoreSpec.Ev KTm KTy
 
+/-- The modes of a function pointer's parameters, in the key of its type. -/
+def modeNames (ms : List Mode) : String :=
+  toString (ms.map fun | .val => "val" | .shr => "shr" | .mut => "mut")
+
 mutual
 /-- A text that two types share only when they are one type, up to the
 evidence in them, which their arguments fix. -/
@@ -1265,10 +1269,8 @@ partial def tyKey (T : Ty) : String :=
   | .tuple Ts proofs => s!"(tuple {proofs}{types Ts})"
   | .named n Ts is _ => s!"(named {keyName n} {Ts.length}{types Ts}{terms is})"
   | .assoc I n Ts is _ => s!"(assoc {keyName I} {keyName n} {Ts.length}{types Ts}{terms is})"
-  | .fnPtr modes Ts R =>
-    let modes := modes.map fun | .val => "val" | .shr => "shr" | .mut => "mut"
-    s!"(fn {modes}{types Ts} {tyKey R})"
-  | .externFn Ts R => s!"(extern{types Ts} {tyKey R})"
+  | .fnPtr modes Ts R => s!"(fn {modeNames modes}{types Ts} {tyKey R})"
+  | .externFn modes Ts R => s!"(extern {modeNames modes}{types Ts} {tyKey R})"
   | .any bs ls body =>
     let bound (b : String × List Ty) := s!" ({keyName b.1}{types b.2})"
     let binder (b : List (String × List Ty) × Bool) := s!" ({b.2}{String.join (b.1.map bound)})"
@@ -2151,7 +2153,7 @@ partial def namesPart (P : Program) (x : String) (T : Ty) : Bool :=
   | .tuple ts _ => ts.any (namesPart P x)
   | .named n ts is _ => ts.any (namesPart P x) || (valueArgs P n is).any (term ·.2)
   | .assoc _ _ ts is _ => ts.any (namesPart P x) || is.any term
-  | .fnPtr _ ps r | .externFn ps r => (r :: ps).any (namesPart P x)
+  | .fnPtr _ ps r | .externFn _ ps r => (r :: ps).any (namesPart P x)
   | .logical A f => A.anyVar (· == x) || f.mentions "" (·.anyVar (· == x)) (·.anyVar (· == x))
   | .any bs ls body => (bs.any fun b => b.1.any fun e => e.2.any (namesPart P x)) ||
       ls.any (·.anyVar (· == x)) || namesPart P x body
@@ -2301,6 +2303,11 @@ def Program.tupleScopeImpl (P : Program) (name : String) : Option Impl := do
 program declares, or the built-in one for tuples of scopes. -/
 def Program.implNamed (P : Program) (m : String) : Option Impl :=
   P.tupleScopeImpl m <|> P.impls.find? (·.name == m)
+
+/-- The modes of a function pointer's parameters as one number, in base 3
+after a 1. -/
+def modesNumber (ms : List Mode) : Nat :=
+  ms.foldl (fun n m => 3 * n + (match m with | .val => 0 | .shr => 1 | .mut => 2)) 1
 
 mutual
 /-- Instantiate an associated type's declared bounds at a particular receiver. -/
@@ -2983,10 +2990,8 @@ where
       else apps (.var (exactName (assocName a (boundKey P a I args) N))) (is ++ [Γ.type])
     | .assoc _ _ _ is _ => if is.any (·.anyVar Γ.isPart) then unknown else unnamed.getD unknown
     | .fnPtr ms ps r =>
-      -- the modes as one number, in base 3 after a 1
-      let modes := ms.foldl (fun n m => 3 * n + (match m with | .val => 0 | .shr => 1 | .mut => 2)) 1
-      head .fnPtr (name modes :: ps.map (go Γ) ++ [go Γ r])
-    | .externFn ps r => head .externFn (ps.map (go Γ) ++ [go Γ r])
+      head .fnPtr (name (modesNumber ms) :: ps.map (go Γ) ++ [go Γ r])
+    | .externFn ms ps r => head .externFn (name (modesNumber ms) :: ps.map (go Γ) ++ [go Γ r])
     -- a type of the logic is told apart by which type it is to the kernel,
     -- and by its form where that is not all
     | .logical A f =>
@@ -6066,7 +6071,7 @@ def Program.foreignOk (P : Program) : Chk Unit := do
   for d in P.structs do
     if d.foreign then
       unless d.typeParams.isEmpty && d.fields.all (·.2.isLogical) && d.proofs.isEmpty
-          && d.fields.getLast? == some (foreignRest, .logical (.ty (.const "Nat" [])))
+          && d.fields.getLast? == some (foreignRest, .logical (.ty (.const "Nat" [])) .plain)
           && !(d.cAbi || d.plain || d.linear || d.copy || d.phantom)
           && d.drop.isNone && d.own.isNone && d.sealed.isNone do
         throw { decl := d.name, rule := "foreign.object.foreign", detail := "the declaration is not that of a foreign object" }

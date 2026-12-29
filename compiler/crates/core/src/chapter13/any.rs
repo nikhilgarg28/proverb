@@ -8,7 +8,7 @@
 //! [`any_logical`]`(d, j)`. The bounds of a binder, the types of the
 //! logical binders and the body all stand inside the binders.
 
-use super::consts::written;
+use super::consts::{Written, written};
 use super::kernel::{Kernel, apps, c, unit_ty};
 use super::naming::Table;
 use super::terms::{ShapeView, Terms, View, mk};
@@ -181,7 +181,7 @@ pub fn ty_key(st: &Store, t: &Ty) -> String {
             types(args),
             keys(st, indices)
         ),
-        Ty::FnPtr { modes, params, ret } => {
+        Ty::FnPtr { modes, params, ret } | Ty::ExternFn { modes, params, ret } => {
             let modes: Vec<&str> = (modes.iter())
                 .map(|m| match m {
                     Mode::Val => "val",
@@ -189,9 +189,18 @@ pub fn ty_key(st: &Store, t: &Ty) -> String {
                     Mode::Mut => "mut",
                 })
                 .collect();
-            format!("(fn [{}]{} {})", modes.join(", "), types(params), k(ret))
+            let head = match t {
+                Ty::ExternFn { .. } => "extern",
+                _ => "fn",
+            };
+            format!(
+                "({head} [{}]{} {})",
+                modes.join(", "),
+                types(params),
+                k(ret)
+            )
         }
-        Ty::ExternFn { params, ret } => format!("(extern{} {})", types(params), k(ret)),
+
         Ty::Any {
             binders,
             logicals,
@@ -394,7 +403,9 @@ impl Ty {
             Ty::Named { args, indices, .. } | Ty::Assoc { args, indices, .. } => {
                 all(args) || indices.iter().any(term)
             }
-            Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret, .. } => all(params) || one(ret),
+            Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret, .. } => {
+                all(params) || one(ret)
+            }
             Ty::Param { name: a } => name(a),
             Ty::Logical { ty, form } => logical(ty) || form.any(&mut |t| one(t)),
             Ty::Any {

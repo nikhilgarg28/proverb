@@ -239,7 +239,7 @@ impl<D: Declarations> Walk<'_, D> {
                     None => self.unnamed.unwrap_or_else(|| self.unknown(t)),
                 }
             }
-            Ty::FnPtr { modes, params, ret } => {
+            Ty::FnPtr { modes, params, ret } | Ty::ExternFn { modes, params, ret } => {
                 // the modes as one number, in base 3 after a 1
                 let modes = modes.iter().fold(num_bigint::BigUint::from(1u32), |n, m| {
                     let m = match m {
@@ -252,12 +252,11 @@ impl<D: Declarations> Walk<'_, D> {
                 let mut is = vec![self.name(modes)];
                 is.extend(self.all(around, params));
                 is.push(self.of(around, ret));
-                self.head(Head::FnPtr, is)
-            }
-            Ty::ExternFn { params, ret } => {
-                let mut is = self.all(around, params);
-                is.push(self.of(around, ret));
-                self.head(Head::ExternFn, is)
+                let head = match t {
+                    Ty::ExternFn { .. } => Head::ExternFn,
+                    _ => Head::FnPtr,
+                };
+                self.head(head, is)
             }
             // a type of the logic is told apart by which type it is to the
             // kernel, and by its form where that is not all
@@ -410,7 +409,7 @@ fn names_part(d: &impl Declarations, st: &Store, x: &str, t: &Ty) -> bool {
             ..
         } => any(args) || (d.values(name).iter()).any(|i| indices[*i].any_var(st, &is)),
         Ty::Assoc { args, indices, .. } => any(args) || indices.iter().any(|t| t.any_var(st, &is)),
-        Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
+        Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret, .. } => {
             any(params) || names_part(d, st, x, ret)
         }
         Ty::Logical { .. } => t.any_name(st, &is),
@@ -553,7 +552,7 @@ pub(super) fn always_exact(t: &Ty) -> bool {
         } => always_exact(t),
         Ty::Named { args, indices, .. } => indices.is_empty() && all(args),
         Ty::Tuple { elems, .. } => all(elems),
-        Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
+        Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret, .. } => {
             all(params) && always_exact(ret)
         }
         _ => false,

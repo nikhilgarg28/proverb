@@ -31,8 +31,8 @@ use super::names;
 use super::naming::{Naming, Row, Table};
 use super::retyped::{Retyped, Revision};
 use super::{
-    Arg, Const, EnumDecl, FnResult, FnSig, LArg, Listed, LogicalTy, Mode, Operand, Place, Program, RVal,
-    Stmt, Target, Tm, Ty, TyParam, exactly,
+    Arg, Const, EnumDecl, FnResult, FnSig, LArg, Listed, LogicalTy, Mode, Operand, Place, Program,
+    RVal, Stmt, Target, Tm, Ty, TyParam, exactly,
 };
 use crate::proof_kernel::{AdmissionReuse, CheckedLogicEnv, LogicRows};
 
@@ -7708,6 +7708,25 @@ fn proof_indices_ok(k: &Kernel<'_>, st: &mut Store, d: &super::StructDecl) -> Ch
     Ok(())
 }
 
+/// `layout.repr.tag`: a declared tag is an integer of at most 64 bits that
+/// counts the variants of an enum without parameters.
+fn enum_tag_ok(d: &EnumDecl) -> Chk<()> {
+    let Some(tag) = &d.tag else { return Ok(()) };
+    let counts = match tag {
+        Ty::Int { width, signed, .. } => {
+            matches!(width, 8 | 16 | 32 | 64)
+                && u128::try_from(d.variants.len())
+                    .is_ok_and(|n| n <= 1 << (width - u32::from(*signed)))
+        }
+        _ => false,
+    };
+    if !counts || d.variants.is_empty() || !d.type_params.is_empty() || d.union || d.phantom {
+        let detail = "a declared tag is an integer that numbers the variants of an enum";
+        return Err(CoreError::new(Rule::CheckForeign, detail).in_decl(&d.name));
+    }
+    Ok(())
+}
+
 /// `types.class.phantom`: an enum declared `Phantom` has at most one variant
 /// (two need a tag at run time), whose payloads are Phantom under its own
 /// type parameters.
@@ -8880,6 +8899,7 @@ fn declaration_checks(
     p.structs
         .iter()
         .try_for_each(|d| proof_indices_ok(k, st, d))?;
+    p.enums.iter().try_for_each(enum_tag_ok)?;
     p.enums.iter().try_for_each(|d| enum_phantom_ok(k, st, d))?;
     let mut proved = 0;
     for (index, row) in k.functions().admission() {
@@ -8971,6 +8991,7 @@ fn enum_ok(k: &Kernel<'_>, st: &mut Store, d: &super::EnumDecl) -> Chk<()> {
     enum_cleanup_ok(d)?;
     drop_ok(k.functions(), dropped_enum(d))?;
     params_ok(&d.name, &d.type_params)?;
+    enum_tag_ok(d)?;
     enum_phantom_ok(k, st, d)
 }
 
@@ -9520,9 +9541,12 @@ impl Session {
             names::body(name, body).ok()?;
         }
         let consts = super::consts::Consts::of(p);
+        let foreign = super::foreign::Foreign::of(p);
         for (&i, &new) in &checks {
+            let job = k.functions().ordinary_job(i);
+            foreign.body(k.functions(), &job).ok()?;
             if new || !retyped.is_empty() {
-                consts.body(&k.functions().ordinary_job(i)).ok()?;
+                consts.body(&job).ok()?;
             }
         }
         let mut proved = 0;
@@ -9531,6 +9555,7 @@ impl Session {
             let row: Declared<'_> = (name, sig, body.is_some());
             names::function(name, sig).ok()?;
             consts.signature(name, sig).ok()?;
+            foreign.signature(name, sig).ok()?;
             binds_once(&[], sig).ok()?;
             params_ok(name, &sig.type_params).ok()?;
             proved += usize::from(primitive_ok(&k, st, row, false).ok()?);
@@ -9555,6 +9580,7 @@ impl Session {
         let mut impls = vec![];
         for &(table, i) in &rows {
             consts.row(st, table, i).ok()?;
+            foreign.row(st, table, i).ok()?;
             match table {
                 Table::Struct => struct_ok(&k, st, &p.structs[i]).ok()?,
                 Table::Enum => enum_ok(&k, st, &p.enums[i]).ok()?,
@@ -9763,7 +9789,7 @@ fn check_program_bodies(
                 naming: None,
             }
         });
-    super::foreign::check(st, p, &functions)?;
+    super::foreign::check(st, p, &functions, base)?;
     // Match only after generating the trait-value declarations: a
     // body edit can change that set without changing a written signature.
     let old = session

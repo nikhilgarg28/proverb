@@ -678,7 +678,7 @@ impl<'a, 'p> Linker<'a, 'p> {
         for stmt in &mut f.statements {
             stmt.try_for_each_global_mut(|reference| -> Result<()> {
                 match reference {
-                    GlobalRef::Function(i) => *i = imports.callees[*i],
+                    GlobalRef::Function(i) | GlobalRef::ForeignFn(i) => *i = imports.callees[*i],
                     GlobalRef::Static(i) => *i = data[*i],
                     GlobalRef::Type(t) => *t = ty(*t)?,
                     GlobalRef::Struct(i) => {
@@ -735,7 +735,7 @@ impl<'a, 'p> Linker<'a, 'p> {
 }
 
 /// A core type for a runtime type: what is needed to lay it out.
-fn runtime_type(t: &RTy) -> Ty {
+pub(super) fn runtime_type(t: &RTy) -> Ty {
     let all = |ts: &[RTy]| ts.iter().map(runtime_type).collect();
     match &**t {
         RTyKind::Int { bits, signed } => Ty::Int {

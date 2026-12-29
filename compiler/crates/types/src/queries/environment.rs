@@ -172,7 +172,6 @@ impl<'p> Environment<'p> {
                     args.iter().for_each(|t| projections(t, out));
                 }
                 Ty::Apply(_, args, _) => args.iter().for_each(|t| projections(t, out)),
-                }
                 Ty::Ptr(t) | Ty::Array(t, _) | Ty::Slice(t) => projections(t, out),
                 Ty::FnPtr(args, result) | Ty::ExternFn(args, result) => {
                     args.iter().for_each(|(_, t)| projections(t, out));

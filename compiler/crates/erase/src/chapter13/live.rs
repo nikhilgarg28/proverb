@@ -477,6 +477,7 @@ impl Snapshot {
             let ir = Arc::make_mut(&mut self.ir);
             let old = ir.functions.replace(i, self.index.empty());
             ir.generated_symbols.remove(&i);
+            ir.imported_instances.remove(&i);
             written.insert(i, Some(old));
         }
         let mut jobs = Vec::with_capacity(affected.len());
@@ -599,8 +600,7 @@ impl Snapshot {
     fn leads_nowhere(&self, removed: &[usize], types: &HashSet<crate::TypeId>) -> bool {
         use crate::ir::GlobalRef;
         let removed: HashSet<_> = removed.iter().collect();
-        let gone =
-            |o: &crate::Operand| matches!(o, crate::Operand::Function(i) if removed.contains(i));
+        let gone = |o: &crate::Operand| matches!(o, crate::Operand::Function(i) | crate::Operand::ForeignFn(i) if removed.contains(i));
         !(self.ir.statics.iter()).any(|table| table.init.iter().any(gone))
             && self.ir.functions.iter().all(|f| {
                 let mut locals = f.locals.iter().map(|local| local.ty).chain([f.result]);
@@ -609,7 +609,9 @@ impl Snapshot {
                     && statements.all(|stmt| {
                         let fresh = stmt.try_for_each_global(|r| {
                             let stale = match r {
-                                GlobalRef::Function(i) => removed.contains(i),
+                                GlobalRef::Function(i) | GlobalRef::ForeignFn(i) => {
+                                    removed.contains(i)
+                                }
                                 GlobalRef::Type(t) => types.contains(t),
                                 GlobalRef::Static(_)
                                 | GlobalRef::Struct(_)
@@ -701,14 +703,14 @@ impl LinkedPatch {
 
     /// Bring a copy of the preceding program up to date with `ir`.
     pub fn apply(&self, copy: &mut Program, ir: &Program) {
-        fn symbols(
-            copy: &mut BTreeMap<usize, [u8; 32]>,
-            new: &BTreeMap<usize, [u8; 32]>,
+        fn symbols<T: Clone>(
+            copy: &mut BTreeMap<usize, T>,
+            new: &BTreeMap<usize, T>,
             slots: &[usize],
         ) {
             for i in slots {
                 match new.get(i) {
-                    Some(symbol) => copy.insert(*i, *symbol),
+                    Some(symbol) => copy.insert(*i, symbol.clone()),
                     None => copy.remove(i),
                 };
             }
@@ -717,6 +719,11 @@ impl LinkedPatch {
         symbols(
             &mut copy.generated_symbols,
             &ir.generated_symbols,
+            &self.functions,
+        );
+        symbols(
+            &mut copy.imported_instances,
+            &ir.imported_instances,
             &self.functions,
         );
         copy.statics.update(&ir.statics, &self.statics);

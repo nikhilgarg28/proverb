@@ -235,4 +235,16 @@ def packageOfJson (kinds : Array String) (tokens : Array Bool) (j : Json) : Exce
 closure parameter. No list of arguments writes it. -/
 def isClosureGeneric (name : String) : Bool := name.startsWith "$Closure"
 
+/-- Imported C declarations belong to the surrounding module. The header
+itself introduces neither a module nor a source function body. -/
+partial def fileDecls (f : SFile) (root : Nat) : Array Nat := Id.run do
+  let nodes := f.nodes root
+  if !nodes.any (fun n => f.kind n == "ForeignBlock") then return nodes
+  let mut out := #[]
+  for n in nodes do
+    if f.kind n == "ForeignBlock" then
+      if let some l := f.child n "ItemList" then out := out ++ fileDecls f l
+    else out := out.push n
+  return out
+
 end Reference

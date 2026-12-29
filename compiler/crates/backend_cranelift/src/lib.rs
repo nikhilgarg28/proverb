@@ -571,7 +571,8 @@ fn emit_input(
             let mut statics = BTreeSet::new();
             for &id in part.functions {
                 proverb_codegen::references(&p.functions[id], |item| match item {
-                    proverb_codegen::Reference::Function(id) => {
+                    proverb_codegen::Reference::Function(id)
+                    | proverb_codegen::Reference::ForeignFn(id) => {
                         functions.insert(id);
                     }
                     proverb_codegen::Reference::Static(id) => {

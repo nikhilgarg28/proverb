@@ -536,7 +536,7 @@ pub(crate) fn function(reader: &Reader<'_>, values: &Values<'_>, f: &FnSig) -> O
         let mut lent = vec![];
         for need in &f.needs {
             let entry = need.permission.map(|i| &f.contract_tys[i]);
-            let Some(entry) = entry.filter(|_| !need.conditional) else {
+            let Some(entry) = entry else {
                 return Err((
                     need.span,
                     "foreign code cannot give a proof, so test the condition in the body".into(),
@@ -747,14 +747,13 @@ fn names(reader: &Reader<'_>, values: &Values<'_>) -> Vec<(FileId, Diagnostic)> 
             .help("rename one of them"),
         ));
     };
-    for (n, item) in world.items.iter().enumerate() {
-        let id = ItemId(n as u32);
+    for (id, item) in world.items.iter() {
         if item.vis != proverb_resolve::Vis::Public
             || reader.node(item.file, item.node).child(K::Extern).is_none()
         {
             continue;
         }
-        let own = format!("{}#{n}", item.name);
+        let own = format!("{}#{}", item.name, id.0);
         match item.kind {
             proverb_resolve::ItemKind::Struct | proverb_resolve::ItemKind::Type => {
                 take(item.file, item.name_span, &item.name, &own, true, true);
@@ -891,7 +890,7 @@ pub(crate) fn trusted_roots(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Di
 /// its signature must lend something with `&mut` (`foreign.borrow.result`).
 pub(crate) fn exclusive_results(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
     let mut errors = vec![];
-    for f in &sigs.fns {
+    for f in sigs.fns.iter() {
         if sigs.done(f.file) || f.ret_mode != Mode::Mut && !f.ret_places.contains(&Mode::Mut) {
             continue;
         }
@@ -929,7 +928,7 @@ pub(crate) fn exclusive_results(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId
 /// permissions and logical types name has nothing in C.
 pub(crate) fn imported_parameters(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
     let mut errors = vec![];
-    for f in &sigs.fns {
+    for f in sigs.fns.iter() {
         let of_types = |g: &&crate::items::Generic| g.kind != GenericKind::Logical;
         if f.logic || sigs.done(f.file) || !f.generics.iter().any(|g| of_types(&g)) {
             continue;

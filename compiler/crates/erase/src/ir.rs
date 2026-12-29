@@ -1,4 +1,4 @@
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::ops::{Index as At, IndexMut as AtMut};
 use std::sync::Arc;
 
@@ -161,7 +161,7 @@ pub struct Local {
 /// How a parameter is passed. A borrowed place is exclusive for the whole
 /// call, as Core checked (`core.check.call`): no other argument overlaps it,
 /// unless both are `Shared`. A backend may rely on that.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 pub enum Mode {
     #[default]
     Value,

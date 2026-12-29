@@ -272,11 +272,16 @@ impl RTy {
     pub(crate) fn hides(&self) -> bool {
         match &**self {
             RTyKind::Erased => true,
-            RTyKind::Ptr(t) | RTyKind::Array(t, _) | RTyKind::Slice(t) | RTyKind::Package(t, _) | RTyKind::CResult(t) | RTyKind::CPayload(t) => {
-                t.hides()
-            }
+            RTyKind::Ptr(t)
+            | RTyKind::Array(t, _)
+            | RTyKind::Slice(t)
+            | RTyKind::Package(t, _)
+            | RTyKind::CResult(t)
+            | RTyKind::CPayload(t) => t.hides(),
             RTyKind::Tuple(ts) | RTyKind::Named { args: ts, .. } => ts.iter().any(RTy::hides),
-            RTyKind::FnPtr(ps, r) | RTyKind::ExternFn(ps, r) => ps.iter().any(|(_, t)| t.hides()) || r.hides(),
+            RTyKind::FnPtr(ps, r) | RTyKind::ExternFn(ps, r) => {
+                ps.iter().any(|(_, t)| t.hides()) || r.hides()
+            }
             _ => false,
         }
     }
