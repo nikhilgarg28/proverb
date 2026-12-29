@@ -41,3 +41,20 @@ checks both renderings after a line shift, both repairs, and a mutable
 local whose initial value must not be reported as its current one.
 The checker makes no extra proof attempt. A closure with multiple
 possible failing statements keeps the enclosing site.
+
+### 2026-12-29, PR #973
+
+The [allocator range trial](https://github.com/nikhilgarg28/proverb/blob/a0ad8ede5/examples/ranges/README.md)
+exposed a second way to lose the site. Passing the first proof to both
+arguments of an explicitly instantiated `compose` made the following
+`let inside: @(0 < 1) = _;` fail. The kernel had already rejected the
+previous binding. It now records the first bad entry as it checks the
+context, without retrying each prefix. When the call has a unique
+source site, the diagnostic points there. On ambiguous input the
+declaration is safer than blaming an unrelated hole.
+
+`a_wrong_proof_argument_is_not_blamed_on_a_later_hole` compares text
+and JSON at the same call with and without the later hole, after a line
+edit, after a different error in the hole and after both repairs.
+`a_bad_context_reports_its_entry_even_after_a_shared_prefix` checks
+repeated names and recovery across two invalid entries.

@@ -15380,6 +15380,49 @@ fn main() {}
 }
 
 #[test]
+fn a_wrong_proof_argument_is_not_blamed_on_a_later_hole() {
+    let w = Workspace::new();
+    let source = r#"use std::logical::trans;
+logic fn client(x: Nat, y: Nat, z: Nat, first: @(x === y), second: @(y === z)) -> @(x === z) {
+    let both: @(x === z) = trans<Nat, x, y, z>(first, first);
+    let _inside: @(0 < 1) = _;
+    both
+}"#;
+    let call = "trans<Nat, x, y, z>(first, first)";
+    // With a hole we fail while filling it. Without one we fail when
+    // admitting the definition. Both errors belong to the same call.
+    for (edited, line) in [
+        (source.to_owned(), 3),
+        (format!("// moved\n{source}"), 4),
+        (source.replace("    let _inside: @(0 < 1) = _;\n", ""), 3),
+    ] {
+        w.write("main.prvb", &edited);
+        let out = w.run(&["check", "main.prvb"]);
+        let errors = text(&out);
+        assert_eq!(out.status.code(), Some(1), "{errors}");
+        assert!(errors.contains(&format!("main.prvb:{line}:28")), "{errors}");
+        assert!(errors.contains("proof passed to a call"), "{errors}");
+        let out = w.run(&["check", "main.prvb", "--json", "--verify-incremental"]);
+        assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+        let d: Value = serde_json::from_slice(&out.stdout).unwrap();
+        let start = edited.find(call).unwrap();
+        assert_eq!(d["code"], "P0312", "{d}");
+        assert_eq!(d["primary"]["start"], start, "{d}");
+        assert_eq!(d["primary"]["end"], start + call.len(), "{d}");
+        assert_eq!(d["primary"]["line"], line, "{d}");
+    }
+
+    let valid = source.replace("first, first", "first, second");
+    w.write("main.prvb", valid.replace("0 < 1", "1 < 0"));
+    let out = w.run(&["check", "main.prvb", "--verify-incremental"]);
+    let errors = text(&out);
+    assert_eq!(out.status.code(), Some(1), "{errors}");
+    assert!(errors.contains("main.prvb:4:29"), "{errors}");
+    w.write("main.prvb", valid);
+    success(w.run(&["check", "main.prvb", "--verify-incremental"]));
+}
+
+#[test]
 fn proof_inputs_keep_their_site_and_annotation_after_an_edit() {
     let w = Workspace::new();
     for (source, code, input, line, column, claims, repaired) in [

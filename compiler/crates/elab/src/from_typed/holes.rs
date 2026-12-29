@@ -11,7 +11,7 @@ use proverb_core::chapter13 as c;
 use proverb_core::chapter13::error::Why;
 use proverb_core::chapter13::terms::{Terms, TmId, View, map_children, mk};
 use proverb_core::chapter13::tree::Part;
-use proverb_core::proof_kernel::{Term, WRONG_ENTRY};
+use proverb_core::proof_kernel::{Term, WRONG_ENTRY, WRONG_PROOF};
 use proverb_core::shared::SharedTm;
 use proverb_store::terms::{PAYLOADS, Store};
 use std::collections::{BTreeMap, BTreeSet};
@@ -930,16 +930,16 @@ impl<'a, 'p> Walk<'a, 'p> {
     }
 }
 
-/// The `let` in a hole's context `l` whose value does not have the type it
-/// states, as the definition writes it. Nothing is proved under such a one.
+/// The `let` that invalidated the context of a later hole, as written,
+/// and whether its value or an argument inside it failed to check.
 pub(super) fn misstated(
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,
     types: c::lower::TypeDecls<'_>,
     l: &[(String, c::LogicalTy)],
-) -> Option<Term> {
+) -> Option<(Term, String)> {
     let (at, why) = k.context_error(st, l)?;
-    if !why.ends_with(WRONG_ENTRY) {
+    if !why.ends_with(WRONG_ENTRY) && !why.ends_with(WRONG_PROOF) {
         return None;
     }
     let c::LogicalTy::Defined { r#type, value } = &l[at].1 else {
@@ -953,11 +953,12 @@ pub(super) fn misstated(
         let t = c::kernel::lower_under_at(st, types, &names, t);
         t.ok().map(Box::new)
     };
-    Some(Term::LetE {
+    let failed = Term::LetE {
         r#type: lower(r#type)?,
         value: lower(*value)?,
         body: Box::new(Term::Bound { index: 0 }),
-    })
+    };
+    Some((failed, why))
 }
 
 /// A term before its holes are filled, to compare with what it became

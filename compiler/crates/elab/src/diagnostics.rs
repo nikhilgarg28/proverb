@@ -169,7 +169,7 @@ pub fn rejection<'a>(
         return Err(failure);
     };
     if let Some(Cause::NestedBinding(term)) = &e.cause
-        && let Some((error, node)) = f.failed_annotation(term)
+        && let Some((error, node)) = f.failed_annotation(term, &e.detail)
         && let Some((tree, _)) = file(error.file)
     {
         return Ok((error.file, source_error(&error, tree.node(node.0), tree)));
@@ -179,7 +179,7 @@ pub fn rejection<'a>(
         && let Some((tree, text)) = file(f.file)
     {
         let node = tree.node(at.0);
-        let d = match f.stated_proof(*at) {
+        let d = match f.stated_proof(*at, &e.detail) {
             Some(error) => source_error(&error, node, tree),
             None => failure.at(node, text),
         };

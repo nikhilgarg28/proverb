@@ -4981,7 +4981,10 @@ enum Written {
 }
 
 impl ProofSite {
-    fn error(&self, file: u32) -> (SourceError, t::NodeId) {
+    fn error(&self, file: u32, why: &str) -> (SourceError, t::NodeId) {
+        if why.ends_with(proverb_core::proof_kernel::WRONG_PROOF) {
+            return (wrong_argument(file), self.node);
+        }
         let help = match self.written {
             Written::Prove => {
                 "Check that the proof after `by` proves the proposition inside `prove`."
@@ -5107,10 +5110,10 @@ impl FnOrigins {
     }
 
     /// The error of the proof written at `node` for a stated proposition.
-    pub(crate) fn stated_proof(&self, node: t::NodeId) -> Option<SourceError> {
+    pub(crate) fn stated_proof(&self, node: t::NodeId, why: &str) -> Option<SourceError> {
         let mut sites = self.proof_sites.as_ref()?.iter();
         let site = sites.find(|s| s.node == node)?;
-        Some(site.error(self.file).0)
+        Some(site.error(self.file, why).0)
     }
 
     /// The stated proposition that `failed`, a `let` the proof checker
@@ -5118,6 +5121,7 @@ impl FnOrigins {
     pub(crate) fn failed_annotation(
         &self,
         failed: &proverb_core::proof_kernel::Term,
+        why: &str,
     ) -> Option<(SourceError, t::NodeId)> {
         let proverb_core::proof_kernel::Term::LetE { r#type, value, .. } = failed else {
             return None;
@@ -5131,7 +5135,7 @@ impl FnOrigins {
         let site = matching.next()?;
         matching
             .all(|other| other.node == site.node)
-            .then(|| site.error(self.file))
+            .then(|| site.error(self.file, why))
     }
 
     /// Point at the submitted proof without guessing which premise was missing.
@@ -6094,10 +6098,14 @@ fn fill_value(
     };
     let value = filled.map_err(|e| {
         if let holes::Unfilled::Unproved { l, .. } = &e
-            && let Some(failed) = holes::misstated(k.view(), st, env.type_decls(), l)
-            && let Some(error) = sources.failed_annotation(name, &failed)
+            && let Some((failed, why)) = holes::misstated(k.view(), st, env.type_decls(), l)
         {
-            return error;
+            if let Some(error) = sources.failed_binding(name, &failed, &why) {
+                return error;
+            }
+            if why.ends_with(proverb_core::proof_kernel::WRONG_PROOF) {
+                return wrong_proof(wrong_argument(*file), *decl);
+            }
         }
         let form = "a logic fn whose proofs stand under this form";
         unfilled(e, *file, node, &def.holes, form)
@@ -6587,14 +6595,15 @@ impl Sources<'_> {
         self.origins.iter().find(|o| o.name == name)
     }
 
-    fn failed_annotation(
+    fn failed_binding(
         &self,
         name: &str,
         failed: &proverb_core::proof_kernel::Term,
+        why: &str,
     ) -> Option<Unsupported> {
         self.origin(name)?
-            .failed_annotation(failed)
-            .map(|(e, node)| wrong_proof(e, node))
+            .failed_annotation(failed, why)
+            .map(|(error, node)| wrong_proof(error, node))
     }
 
     /// The proof checker rejected a definition of the logic fn `name`,
@@ -6611,7 +6620,7 @@ impl Sources<'_> {
         use proverb_core::proof_kernel::{FailedBinding, WRONG_PROOF, WRONG_RESULT};
         let c::kernel::Unadmitted { decl, why, binding } = error;
         if let Some(FailedBinding::Leading(_, term) | FailedBinding::Nested(term)) = &binding
-            && let Some(error) = self.failed_annotation(name, term)
+            && let Some(error) = self.failed_binding(name, term, &why)
         {
             return error;
         }
@@ -6624,15 +6633,7 @@ impl Sources<'_> {
         if let Some((file, node)) = at
             && (why.ends_with(WRONG_PROOF) || why.ends_with(WRONG_RESULT))
         {
-            let error = SourceError {
-                file,
-                code: 312,
-                message: SourceMessage::Plain(
-                    "a proof in this definition does not prove the proposition it is passed for",
-                ),
-                help: "Check each proof passed to a call against the proposition its parameter states.".into(),
-            };
-            return wrong_proof(error, node);
+            return wrong_proof(wrong_argument(file), node);
         }
         Unsupported {
             node: at.map_or(t::NodeId(0), |a| a.1),
@@ -6642,6 +6643,20 @@ impl Sources<'_> {
             file: at.map(|a| a.0),
             diagnostic: None,
         }
+    }
+}
+
+/// A call has a wrong proof argument, even if the result it promises
+/// matches the surrounding annotation.
+fn wrong_argument(file: u32) -> SourceError {
+    SourceError {
+        file,
+        code: 312,
+        message: SourceMessage::Plain(
+            "a proof in this definition does not prove the proposition it is passed for",
+        ),
+        help: "Check each proof passed to a call against the proposition its parameter states."
+            .into(),
     }
 }
 
