@@ -1,0 +1,10 @@
+//~ question: Does the kernel take a certificate that rounds a sum and uses it again?
+//~ spec: logic.hole.linear.certificate, logic.hole.linear.method
+//~ rfc: 0147
+
+// `2 * x + 1 <= 2 * y` rounds to `x + 1 <= y`, which is then used twice.
+logic fn twice(x: Nat, y: Nat, a: Nat, b: Nat, z: Nat,
+               h: @(2 * x + 1 <= 2 * y), k: @(3 * y + a <= z), m: @(b <= a + x))
+    -> @(2 * x + b + 3 <= z) { _ }
+
+fn main() {}

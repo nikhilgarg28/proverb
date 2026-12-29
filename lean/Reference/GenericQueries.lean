@@ -10,6 +10,8 @@ private def traitName (key : String) := "source trait " ++ key
 private def dataName (key : String) := "source data " ++ key
 private def atomName (key : String) := "source primitive " ++ key
 private def tupleName (n : Nat) := s!"source tuple {n}"
+/-- Marks an entry in the parameters of a function pointer type. -/
+private def entryName (gives : Bool) := s!"source entry {gives}"
 private def arrayName := "source array"
 private def numberName (n : Nat) := s!"source number {n}"
 private def parameter (traitScope : Bool) (i : Nat) : String :=
@@ -19,6 +21,7 @@ inductive Dependency where
   | trait (key : String)
   | data (key : String)
   | tuple (arity : Nat)
+  | entry (gives : Bool)
   | atom (name : String)
   | array
   | number (n : Nat)
@@ -60,6 +63,8 @@ partial def encode (traitScope : Bool) (t : Ty) : Build Proverb.Ty := do
   | .nat => require (.atom "Nat"); return .named (atomName "Nat")
   | .logicInt => require (.atom "Int"); return .named (atomName "Int")
   | .prop => require (.atom "Prop"); return .named (atomName "Prop")
+  -- a proof, whose proposition says nothing of its type's classes
+  | .proof => require (.atom "proof"); return .named (atomName "proof")
   | .arrow a b =>
     require .arrow
     return .apply "source arrow" [← encode traitScope a, ← encode traitScope b] []
@@ -76,10 +81,14 @@ partial def encode (traitScope : Bool) (t : Ty) : Build Proverb.Ty := do
   | .slice t => return .slice (← encode traitScope t)
   | .ptr t => return .ptr (← encode traitScope t)
   | .fnPtr ps r foreign =>
-    let params ← ps.mapM fun p => match p with
-      | .lent t true => return (Proverb.Mode.mut, ← encode traitScope t)
-      | .lent t false => return (Proverb.Mode.shr, ← encode traitScope t)
-      | t => return (Proverb.Mode.val, ← encode traitScope t)
+    let lent (t : Ty) : Proverb.Mode × Ty := match t with
+      | .lent t true => (.mut, t)
+      | .lent t false => (.shr, t)
+      | t => (.val, t)
+    let params ← ps.mapM fun p => do
+      let .entry t gives := p | return ((lent p).1, ← encode traitScope (lent p).2)
+      require (.entry gives)
+      return ((lent t).1, .apply (entryName gives) [← encode traitScope (lent t).2] [])
     let ret ← encode traitScope r
     return if foreign then .externFn params ret else .fnPtr params ret
   | .param i => return .param (parameter traitScope i)
@@ -179,7 +188,8 @@ private def whereBounds (w : World) (sc : TyScope) (decl : Nat) : Build (List Pr
     result := result ++ (← bounds w sc (readTy w sc r) nodes false)
   return result
 
-private def associatedClass (w : World) (fi n : Nat) : Bool × Bool := Id.run do
+/-- Whether an associated type is declared `Copy`, and whether it is `Discard`. -/
+def associatedClass (w : World) (fi n : Nat) : Bool × Bool := Id.run do
   let tf := w.files[fi]!
   let f := tf.src
   let mut copy := false
@@ -443,6 +453,11 @@ private partial def finish (w : World) : Build Unit := do
       let fs := (List.range n).map fun i => (toString i,Proverb.Ty.param (parameter false i))
       modify fun s => {s with program := {s.program with genericStructs := s.program.genericStructs ++ [
         {parameters := ps,definition := {name := tupleName n,fields := fs,copy := true,plain := true}}]}}
+    | .entry gives =>
+      modify fun s => {s with program := {s.program with genericStructs := s.program.genericStructs ++ [
+        {parameters := [{name := parameter false 0,discard := false}]
+         definition := {name := entryName gives,fields := [("0",.param (parameter false 0))]
+                        copy := true,plain := true}}]}}
     finish w
 
 /-- Whether some trait of the program requires itself, through the traits
@@ -471,8 +486,6 @@ def build (w : World) (types : List Ty) (scope : TyScope) (declared : Array Trai
   -- logical value never supplies a type parameter, including in the
   -- caller. A type use of its number must therefore fail well-formedness.
   if omitDeclared then discard <| (genericBounds w scope traitScope).run (start w)
-  else if scope.generics.any (·.kind == .logical) then
-    throw "logical or constant parameters are not represented in this source query"
   let run : Build (Proverb.Generics.Scope × List Proverb.Ty × List Proverb.TraitApplication) := do
     let args ← types.mapM (encodeArgument w scope.generics traitScope)
     let requirements ← if omitDeclared then pure [] else declared.toList.mapM (application traitScope)
@@ -509,6 +522,7 @@ partial def decode (traitScope : Bool) (t : Proverb.Ty) : Except String Ty := do
     | "Nat" => return .nat
     | "Int" => return .logicInt
     | "Prop" => return .prop
+    | "proof" => return .proof
     | "str" => return .str
     | _ => throw "unknown source atom"
   | .bool => return .bool
@@ -545,11 +559,19 @@ where
   pointer (ps : List (Proverb.Mode × Proverb.Ty)) (r : Proverb.Ty) (foreign : Bool) :
       Except String Ty := do
     let params ← ps.mapM fun (m, u) => do
+      let (u, gives) := match u with
+        | .apply n [t] [] =>
+          if n == entryName false then (t, some false)
+          else if n == entryName true then (t, some true) else (u, none)
+        | _ => (u, none)
       let t ← decode traitScope u
-      return match m with
+      let t := match m with
         | .val => t
         | .shr => Ty.lent t false
         | .mut => Ty.lent t true
+      return match gives with
+        | some g => Ty.entry t g
+        | none => t
     return .fnPtr params (← decode traitScope r) foreign
 
 def normalize (w : World) (scope : TyScope) (declared : Array TraitApplication) (t : Ty) : Except String Ty := do

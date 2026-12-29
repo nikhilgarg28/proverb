@@ -1,0 +1,13 @@
+{
+  "question": "If two threads share a value that must be used up, does the last one get it?",
+  "spec": [
+    "std.sync.own"
+  ],
+  "rfc": "0134",
+  "issue": "issues/threads-and-shared-memory.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::sync::Arc;\nuse std::thread::spawn;\n\n#[derive(!Discard)]\npub struct Ticket { id: u32 }\nfn redeem(t: Ticket) -> u32 { let Ticket { id } = t; id }\n\nfn finish(shared: Arc<Ticket>) -> Option<u32> {\n    match shared.into_inner() { Some(t) => Some(redeem(t)), None => None }\n}\n\nfn both(t: Ticket) -> (Option<u32>, Option<u32>) needs(&Spawn, &mut Suspend, &Heap, &Abort) {\n    let mine = Arc::new(t).or_abort();\n    let yours = mine.clone();\n    let other = spawn([yours] || finish(yours)).or_abort();\n    let here = finish(mine);\n    (here, other.join())                        // one of the two is a `Some`\n}\n"
+  }
+}

@@ -303,9 +303,7 @@ logic fn sound_nothing() -> @(sound(nothing())) {
         nothing(),
         {
             let known = nothing_book();
-            |e: @(Book::Nothing === Book::Bad)| unreachable(
-                prove!(_) by |g: Goal| g.search(names!()),
-            )
+            |e: @(Book::Nothing === Book::Bad)| unreachable(prove!(_) by search)
         },
         |i: Nat| {
             agrees_nothing(Book::Nothing, i)
@@ -546,7 +544,7 @@ logic fn lend_frame(
         |j: Nat| if decide!(j === i) {
             let h: @(fits(Option::None, (f.entry)(i))) = {
                 let found = beside_book_fits(out, f, i)(r);
-                prove!(_) by |g: Goal| g.search(names!())
+                prove!(_) by search
             };
             let found = lend_point(x, (f.entry)(i))(h);
             prove!(_) by |g: Goal| g.search(names!(loan_rest_same))
@@ -581,7 +579,7 @@ logic fn settle_frame(
                 prove!(_) by |g: Goal| g.learn(names!(loan_rest_same)).check()
             };
             let found = settle_point(out(i), next(i), x, (f.entry)(i))(h);
-            prove!(_) by |g: Goal| g.search(names!())
+            prove!(_) by search
         } else {
             let found = beside_book_fits(out, merge(loan(i, x), f), j)(r);
             prove!(_) by |g: Goal| g.search(names!(loan_rest_other))
@@ -605,7 +603,7 @@ logic fn known_point(
 }
 
 logic fn sound_same(x: Loans, y: Loans, e: @(x === y), s: @(sound(x))) -> @(sound(y)) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 logic fn book_sound(out: Nat -> Option<Span>) -> @(<Loans as Charter>::valid(book(out))) {

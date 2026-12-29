@@ -1115,8 +1115,8 @@
     "chains::fields",
     "std::ops::Index::index",
     "std::ops::Proved",
-    "std::slice::impl#3ef06c9ee921e6e02f39799b043b8b4253e4a60317513f7672c2ca9a71c074bb",
-    "std::ops::impl#d862a723e940ff2abccc33503afe299e67c1bdb14e500e53ff0e0c64b9560105"
+    "std::slice::impl#4b35fd4fa8c70c6d5cf125753da9c81559501de3f57652e5c7b7048388d3937f",
+    "std::ops::impl#bede77d231ef076b3eb69010a220ea51e77b3301bc3140a1ff1875ca128b31c3"
   ],
   "file": 65,
   "module": "chains",

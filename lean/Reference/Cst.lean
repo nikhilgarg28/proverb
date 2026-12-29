@@ -200,10 +200,6 @@ end SFile
 def modelRelations : List String := 
   ["logic.partial_equiv", "logic.equiv", "logic.exact_equiv", "logic.decidable_eq"]
 
-/-- The traits of the standard library that a type implements for its own
-model, by their language items. -/
-def ownModelTraits : List String := modelRelations ++ ["logic.total_order"]
-
 /-- The byte offsets at which lines start. -/
 def lineStarts (b : ByteArray) : Array Nat := Id.run do
   let mut out := #[0]
@@ -235,16 +231,8 @@ def packageOfJson (kinds : Array String) (tokens : Array Bool) (j : Json) : Exce
   let files ← files.mapM (fileOfJson kinds tokens)
   return { name, standard, files }
 
-/-- Imported C declarations belong to the surrounding module. The header
-itself introduces neither a module nor a source function body. -/
-partial def fileDecls (f : SFile) (root : Nat) : Array Nat := Id.run do
-  let nodes := f.nodes root
-  if !nodes.any (fun n => f.kind n == "ForeignBlock") then return nodes
-  let mut out := #[]
-  for n in nodes do
-    if f.kind n == "ForeignBlock" then
-      if let some l := f.child n "ItemList" then out := out ++ fileDecls f l
-    else out := out.push n
-  return out
+/-- Whether a type parameter is the hidden one that stands for the type of a
+closure parameter. No list of arguments writes it. -/
+def isClosureGeneric (name : String) : Bool := name.startsWith "$Closure"
 
 end Reference

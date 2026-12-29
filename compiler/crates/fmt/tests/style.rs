@@ -337,3 +337,20 @@ fn capture_headers_and_parenthesized_array_pipe_expressions() {
 ",
     );
 }
+
+#[test]
+fn function_pointer_contracts() {
+    golden(
+        "struct S{run:fn(u32)->u32 needs(&Abort)gives(Heap)}
+fn f(t:fn(u32)->u32   needs( &Abort ),u:u32)->(fn()  gives(Heap)) needs(&Abort){t(u)#(_);g}",
+        "struct S {
+    run: fn(u32) -> u32 needs(&Abort) gives(Heap),
+}
+
+fn f(t: fn(u32) -> u32 needs(&Abort), u: u32) -> (fn() gives(Heap)) needs(&Abort) {
+    t(u) # (_);
+    g
+}
+",
+    );
+}

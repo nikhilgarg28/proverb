@@ -4,15 +4,16 @@
 //! A kernel term is a Core term already: lowering changes only Core's own
 //! nodes and variables. So a part with neither ([`Info`]) is its own
 //! lowering, whatever binders it sits under, and is passed over without a
-//! look inside. A variable becomes the index of the binder its name
-//! names, which depends on how many binders it is under; a Core node reads
-//! the snapshot shapes of the binders it mentions too ([`Ctx`]). What each
+//! look inside. A variable becomes the kernel's variable of its name
+//! ([`Scope::vars`]), wherever it stands; a Core node reads the snapshot
+//! shapes of the binders it mentions too ([`Ctx`]). What each
 //! part becomes is remembered by exactly what it reads ([`Lo::seen`]), so
 //! a part a term shares is lowered once for each place that can tell.
 //!
 //! [`Info`]: proverb_store::terms::Info
 
-use super::kernel::model_fn_name;
+use super::kernel::{is_model_fn_name, model_fn_name};
+use super::lookup::{declared, position};
 use super::snaps::{self, SnapDecl};
 use super::terms::{
     Parts, ShapeView, Terms, TmId as Tm, View, instantiate, map_free, mk, shift, unshift,
@@ -46,7 +47,7 @@ pub struct SnapAt<'a> {
 
 impl<'a> TypeDecls<'a> {
     pub fn snap(&self, name: &str) -> Option<&'a SnapDecl> {
-        self.snaps.iter().find(|d| d.name == name)
+        declared(self.snaps, name)
     }
 
     /// The declaration of the named shape `s`, with its variants there; none
@@ -105,11 +106,20 @@ pub struct Scope<'a> {
     pub types: TypeDecls<'a>,
     pub l: &'a [(String, LogicalTy)],
     pub names: &'a [String],
+    /// The variable in the kernel's telescope that each of `names` is.
+    /// Without them a variable becomes the index of the binder its name
+    /// names, which depends on how many binders it is under.
+    pub vars: Option<&'a [Id]>,
 }
 
 /// What is kept between the terms lowered in one scope: each part they
 /// share is lowered once. It says nothing in another scope, nor once the
 /// store has dropped a term it holds.
+///
+/// With [`Scope::vars`] a scope may grow: what a term was lowered to still
+/// stands when names are added that none of it reads ([`changes_meaning`]).
+/// What was lowered since the scope had some length goes when it is cut
+/// back to it ([`Memo::cut`]).
 #[derive(Default)]
 pub struct Memo {
     /// Each context but [`Ctx::OUTSIDE`] by its innermost binder, and its
@@ -131,6 +141,24 @@ pub struct Memo {
     /// What reads nothing from around it, the same in every scope of one
     /// program in one store.
     closed: Rc<RefCell<Closed>>,
+    /// The length of the scope now, and what was kept at each length since
+    /// it was 0, in order.
+    length: usize,
+    kept: Vec<(usize, Kept)>,
+}
+
+/// A key of one of the tables of a [`Memo`] that depend on the scope.
+enum Kept {
+    Part((Id, Ctx)),
+    Product((Shape, Ctx, At)),
+}
+
+/// Whether a name `x` added to a scope of `names` can change what a term
+/// lowered there becomes: it hides one of them, or it is the reader of a
+/// type variable's model, which a value of that type is lowered with where
+/// there is one.
+pub fn changes_meaning<'a>(mut names: impl Iterator<Item = &'a String>, x: &String) -> bool {
+    is_model_fn_name(x) || names.any(|y| y == x)
 }
 
 /// See [`Memo::closed`].
@@ -160,6 +188,24 @@ impl Memo {
         }
     }
 
+    /// The scope is `length` names long now.
+    pub fn at_length(&mut self, length: usize) {
+        debug_assert!(self.kept.last().is_none_or(|(at, _)| *at <= length));
+        self.length = length;
+    }
+
+    /// Forget what was lowered in a scope longer than `length`, to which it
+    /// is cut back.
+    pub fn cut(&mut self, length: usize) {
+        while let Some((_, kept)) = self.kept.pop_if(|(at, _)| *at > length) {
+            match kept {
+                Kept::Part(k) => drop(self.parts.remove(&k)),
+                Kept::Product(k) => drop(self.products.remove(&k)),
+            }
+        }
+        self.length = length;
+    }
+
     /// What the part `t`, which says `info` of itself, became in `ctx`.
     fn part(&self, t: Id, ctx: Ctx, info: Info) -> Option<Tm> {
         if closed(info) {
@@ -173,6 +219,7 @@ impl Memo {
             self.closed.borrow_mut().parts.insert(t, lowered);
         } else {
             self.parts.insert((t, ctx), lowered);
+            self.kept.push((self.length, Kept::Part((t, ctx))));
         }
     }
 }
@@ -207,13 +254,6 @@ pub fn lower_field_types(
     fields: &[(Sym, Shape)],
 ) -> Result<Vec<(Tm, u32)>, String> {
     Lo { st, scope, memo }.field_types(Ctx::OUTSIDE, fields)
-}
-
-fn var_index(names: &[String], depth: u32, x: &str) -> Result<u32, String> {
-    match names.iter().rev().position(|n| n == x) {
-        Some(i) => Ok(i as u32 + depth),
-        None => Err(format!("no logical variable {x} in scope")),
-    }
 }
 
 /// The binders a part of the term being lowered is under, by its place in
@@ -374,8 +414,9 @@ impl<'a> Lo<'a> {
 
     /// What a part that says `info` of itself reads of `ctx`, as a context:
     /// the shapes of the binders it mentions and of those these shapes
-    /// mention in turn, and with a variable among them, how many binders
-    /// there are. The part lowers to the same term in both contexts.
+    /// mention in turn, and with a variable among them that becomes an
+    /// index, how many binders there are. The part lowers to the same term
+    /// in both contexts.
     fn seen(&mut self, ctx: Ctx, info: Info) -> Ctx {
         // only a Core node reads a shape
         let mentioned = if info.has_other_core() {
@@ -383,11 +424,12 @@ impl<'a> Lo<'a> {
         } else {
             0
         };
-        let key = (ctx, mentioned, info.has_var());
+        let index = self.scope.vars.is_none();
+        let key = (ctx, mentioned, index && info.has_var());
         if let Some(&c) = self.memo.seen.get(&key) {
             return c;
         }
-        let (mut reach, mut var) = (mentioned, info.has_var());
+        let (mut reach, mut var) = (mentioned, index && info.has_var());
         let mut shapes = vec![];
         let mut at = ctx;
         while (shapes.len() as u32) < reach {
@@ -398,7 +440,7 @@ impl<'a> Lo<'a> {
                 // the shape was written outside its binder
                 let info = self.st.info(s.0);
                 reach = reach.max(shapes.len() as u32 + info.loose());
-                var |= info.has_var();
+                var |= index && info.has_var();
             }
         }
         let outer = if var { self.depth(at) } else { 0 };
@@ -528,14 +570,9 @@ impl<'a> Lo<'a> {
             }
             // Element reads carry their snapshot type explicitly. The
             // kernel still checks the list, index and bound of the read.
-            View::App { f, .. }
-                if let View::App { f, .. } = self.st.tm_view(f)
-                    && let View::App { f, .. } = self.st.tm_view(f)
-                    && let View::App { f, a } = self.st.tm_view(f)
-                    && let View::Const { name, levels } = self.st.tm_view(f)
-                    && self.st.name(name) == "List.get"
-                    && self.st.items(levels).is_empty()
-                    && let View::ShapeTy { s } = self.st.tm_view(a) =>
+            View::App { .. }
+                if let Some([of, _, _, _]) = self.args_of(t, "List.get", &[])
+                    && let View::ShapeTy { s } = self.st.tm_view(of) =>
             {
                 Ok((s, At::HERE))
             }
@@ -566,7 +603,7 @@ impl<'a> Lo<'a> {
             return None;
         };
         let name = self.st.name(name);
-        let decl = (self.scope.types.snaps.iter()).position(|d| d.name == name)?;
+        let decl = position(self.scope.types.snaps, name)?;
         let named = Named {
             decl,
             variants: Rc::new(self.scope.types.snap_at(self.st, s)?.variants),
@@ -679,6 +716,8 @@ impl<'a> Lo<'a> {
         };
         let p = Rc::new(Product { kind, tail, unit });
         self.memo.products.insert((s, ctx, k), Rc::clone(&p));
+        let kept = (self.memo.length, Kept::Product((s, ctx, k)));
+        self.memo.kept.push(kept);
         Ok(p)
     }
 
@@ -823,13 +862,24 @@ impl<'a> Lo<'a> {
     fn lower(&mut self, ctx: Ctx, t: Tm) -> Result<Tm, String> {
         let v = match self.st.tm_view(t) {
             View::Var { x } => {
-                let i = var_index(self.scope.names, self.depth(ctx), self.st.name(x))?;
+                let (x, names) = (self.st.name(x), self.scope.names);
+                let Some(at) = names.iter().rposition(|n| n == x) else {
+                    return Err(format!("no logical variable {x} in scope"));
+                };
+                if let Some(vars) = self.scope.vars {
+                    return Ok(vars[at].into());
+                }
+                let i = (names.len() - 1 - at) as u32 + self.depth(ctx);
                 View::Bound { i }
             }
-            View::App { f, a } => View::App {
-                f: self.tm(ctx, f)?,
-                a: self.tm(ctx, a)?,
-            },
+            View::App { f, args } => {
+                let f = self.tm(ctx, f)?;
+                let mut args = self.st.args_items(args);
+                for a in &mut args {
+                    *a = self.tm(ctx, *a)?;
+                }
+                return Ok(mk::apps(self.st, f, args));
+            }
             View::Lam { domain, body } => {
                 let inner = self.under_domain(ctx, domain);
                 View::Lam {
@@ -852,8 +902,11 @@ impl<'a> Lo<'a> {
                     body: self.tm(inner, body)?,
                 }
             }
-            v
-            @ (View::Bound { .. } | View::Sort { .. } | View::Const { .. } | View::Nat { .. }) => v,
+            v @ (View::Bound { .. }
+            | View::Local { .. }
+            | View::Sort { .. }
+            | View::Const { .. }
+            | View::Nat { .. }) => v,
             View::Field { t: inner, f } => {
                 let (s, k) = self.shape_of(ctx, inner)?;
                 let fields = self.fields_of(s, f)?;
@@ -1014,7 +1067,7 @@ impl Lo<'_> {
         if !self.is_const(head, name, levels) {
             return None;
         }
-        args.try_into().ok()
+        args[..].try_into().ok()
     }
 
     /// The constructors of the inductive type that `r` names.
@@ -1058,7 +1111,10 @@ impl Lo<'_> {
             }
             ctors.push((k.name.clone(), fields));
         }
-        let c = Rc::new(CtorsAt { ctors, args });
+        let c = Rc::new(CtorsAt {
+            ctors,
+            args: args.to_vec(),
+        });
         self.memo.ctors.insert(r, Rc::clone(&c));
         Ok(c)
     }
@@ -1141,7 +1197,7 @@ impl Lo<'_> {
             ShapeView::Record { fields, .. } => self.part_holds_own_model(fields),
             ShapeView::Named { name, .. } => {
                 let name = self.st.name(name);
-                let modeled = match types.structs.iter().find(|d| d.name == name) {
+                let modeled = match declared(types.structs, name) {
                     Some(d) if d.own.is_some() => Some(true),
                     // seen by its snapshot, whatever it holds
                     Some(d) => d.model.is_none().then_some(false),
@@ -1407,6 +1463,7 @@ mod tests {
             types: program.types(),
             l: &[],
             names,
+            vars: None,
         };
         lower_id(st, &scope, &mut Memo::default(), t)
     }
@@ -1484,6 +1541,7 @@ mod tests {
                     types: program.types(),
                     l: &l,
                     names: &names,
+                    vars: None,
                 };
                 let before = st.len();
                 let memo = &mut Memo::default();
@@ -1520,7 +1578,7 @@ mod tests {
         assert_eq!(alone(st, &[], both), Ok(expected));
         let head = |st: &Store, t| match st.view(t) {
             proverb_store::terms::View::Lam { body, .. } => match st.view(body) {
-                proverb_store::terms::View::App { arg, .. } => arg,
+                proverb_store::terms::View::App { args, .. } => *st.args(args).last().unwrap(),
                 _ => panic!("a projection"),
             },
             _ => panic!("a function"),
@@ -1555,6 +1613,7 @@ mod tests {
                 types: program.types(),
                 l: &[],
                 names: &names,
+                vars: None,
             };
             let kept = lower_id(st, &scope, &mut memo, t);
             match &kept {
@@ -1567,6 +1626,75 @@ mod tests {
             assert_eq!(kept, alone(st, &names, t), "{t:?}");
         }
         assert!(lowered > 1000, "lowered {lowered}, refused {refused}");
+    }
+
+    /// The same as a scope grows and is cut back, with one memo from each
+    /// name that changes what a term may mean.
+    #[test]
+    fn a_memo_kept_as_a_scope_grows_changes_no_lowering() {
+        let st = &mut Store::new();
+        let terms: Vec<Tm> = corpus_terms_for_tests()
+            .iter()
+            .map(|t| intern(st, t).unwrap())
+            .collect();
+        let terms: Vec<Tm> = (terms.into_iter())
+            .filter(|t| st.info(t.0).has_var())
+            .collect();
+        let used = std::cell::RefCell::new(std::collections::BTreeSet::new());
+        for t in &terms {
+            t.any_var(st, &|x| {
+                used.borrow_mut().insert(x.to_string());
+                false
+            });
+        }
+        // every name, and some of them hidden by a second one
+        let mut names: Vec<String> = used.into_inner().into_iter().collect();
+        let hidden: Vec<String> = names.iter().step_by(7).cloned().collect();
+        names.extend(hidden);
+        let nat = st.constant("Nat", &[]);
+        let vars: Vec<Id> = (0..names.len() as u32)
+            .map(|level| {
+                st.mk(proverb_store::terms::View::Local {
+                    level,
+                    r#type: nat,
+                    value: None,
+                })
+            })
+            .collect();
+        let program = Program::default();
+        let mut memos: Vec<(usize, Memo)> = vec![(0, Memo::default())];
+        let (mut length, mut again) = (0, 0);
+        for (i, &t) in terms.iter().enumerate() {
+            // up to the full scope and back, in uneven steps
+            let to = (i * 37) % (2 * names.len());
+            let to = to.min(2 * names.len() - to);
+            while memos.last().is_some_and(|(from, _)| *from > to) {
+                memos.pop();
+            }
+            memos.last_mut().unwrap().1.cut(to.min(length));
+            for at in length.min(to)..to {
+                if changes_meaning(names[..at].iter(), &names[at]) {
+                    let memo = memos[0].1.beside();
+                    memos.push((at + 1, memo));
+                }
+            }
+            length = to;
+            let (_, memo) = memos.last_mut().unwrap();
+            memo.at_length(length);
+            let scope = Scope {
+                types: program.types(),
+                l: &[],
+                names: &names[..length],
+                vars: Some(&vars[..length]),
+            };
+            for t in [t, terms[i / 2]] {
+                let known = memo.parts.contains_key(&(t.0, Ctx::OUTSIDE));
+                let kept = lower_id(st, &scope, memo, t);
+                assert_eq!(kept, lower_id(st, &scope, &mut Memo::default(), t), "{t:?}");
+                again += usize::from(known && kept.is_ok());
+            }
+        }
+        assert!(again > 20, "only {again} were found again");
     }
 
     /// A closed type is lowered once for every scope that names it, to the
@@ -1590,6 +1718,7 @@ mod tests {
                 types: program.types(),
                 l: &l,
                 names: &names,
+                vars: None,
             };
             let memo = &mut first.beside();
             let ty = lower_ty_id(st, scope, memo, &snapshot).unwrap();

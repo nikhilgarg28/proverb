@@ -131,8 +131,12 @@ are outside this list.
 
 ## Tests
 
-`std/slice/check.py` runs the same cases through Rust and through Proverb
-on every backend and compares each result and the whole backing array. The
-cases cover every subrange of a small array, empty slices and both ends. It
-also checks clients that use nothing but the contracts, and clients that
-must be rejected.
+The [tests of std::slice](../std/slice/tests.prvb) run the operations on
+subranges of a small array, including empty ones and both ends, and compare
+each result with one worked out by index. After a write they compare the
+whole backing array. `proverb test --std` runs them.
+
+The compiler's own tests also check programs that use nothing but the
+contracts, and calls that the contracts must refuse. The
+[README of std](../std/README.md#unit-tests) says where each kind of test
+belongs.

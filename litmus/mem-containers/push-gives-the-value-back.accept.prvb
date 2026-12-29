@@ -1,0 +1,24 @@
+//~ question: Does a push that fails give its value back, to code that may not end the program?
+//~ spec: mem.alloc.failure
+//~ rfc: 0143
+
+use std::alloc::Allocator;
+use std::perm::Heap;
+
+fn add<A: ?Discard + Allocator>(v: &mut Vec<u32, A>, x: u32) -> u32 needs(&Heap, &mut A) {
+    match v.push(x) {
+        Ok(_) => 0,
+        Err(back) => back,
+    }
+}
+
+fn main() -> u32 needs(Heap) {
+    let mut v: Vec<u32, Malloc> = Vec::new();
+    let left = add(&mut v, 7);
+    let n = v.len();
+    v.clear();
+    v.deinit();
+    if n == 1 { left } else { 1 }
+}
+
+//~ run: main() => 0

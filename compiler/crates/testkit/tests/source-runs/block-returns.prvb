@@ -11,7 +11,9 @@ use std::heap::{Bytes, Receipt};
 use std::ops::abort;
 use std::perm::{Abort, Heap};
 
-const POOL: AllocId = AllocId::named(1);
+struct Pool {}
+
+const POOL: AllocId = AllocId::of<Pool>();
 
 #[attr(Erase)]
 fn give_back<a: Loc>() -> Fresh<a, 64, 16, POOL> needs(f: Fresh<a, 64, 16, POOL>) {

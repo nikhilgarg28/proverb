@@ -117,11 +117,8 @@ fn main() -> u32 {
             .flat_map(|b| &mut b.bindings)
             .find(|(key, _)| key == "$assoc_snapshot:Item")
             .unwrap();
-        *snapshot = c::Ty::Logical {
-            ty: c::LogicalTy::Ty {
-                r#type: c::terms::mk::c(st, "Nat", &[]),
-            },
-        };
+        let r#type = c::terms::mk::c(st, "Nat", &[]);
+        *snapshot = c::Ty::logical(c::LogicalTy::Ty { r#type });
     })
     .unwrap_err();
     assert_eq!(error.rule, c::error::Rule::CheckTrait);
@@ -170,7 +167,7 @@ fn check_codec(text: &str) -> Result<(), c::error::CoreError> {
     let checked = check_with_locals(&resolved, 1);
     assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
     let st = &mut c::new_store();
-    let std = proverb_types::typed_out::emit_std_named(&resolved, &checked);
+    let std = proverb_types::typed_out::emit_std_named(&resolved, &checked, 1);
     let files = USED.map(|used| {
         let (file, ..) = std
             .iter()

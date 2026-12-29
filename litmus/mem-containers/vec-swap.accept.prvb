@@ -23,8 +23,8 @@ fn last(v: &Vec<u32, Malloc>, two: @(len(Vec::elems(snap!(v))) === 2)) -> u32 {
 
 fn main() -> u32 needs(Heap, Abort) {
     let mut v: Vec<u32, Malloc> = Vec::new();
-    v.push(7);
-    v.push(3);
+    v.push(7).or_abort();
+    v.push(3).or_abort();
     swap(&mut v, 0, 1);
     let x = last(&v, _);
     v.clear();

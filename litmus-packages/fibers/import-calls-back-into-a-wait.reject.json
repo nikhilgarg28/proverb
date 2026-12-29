@@ -1,0 +1,20 @@
+{
+  "question": "Can a C function that says nothing about waiting be given a callback that waits?",
+  "spec": [
+    "suspend.foreign"
+  ],
+  "rfc": "0150",
+  "issue": "issues/waiting-and-fibers.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "import c \"each.h\" {\n    trusted \"calls f with each number below n\"\n    fn each(n: u32, f: extern fn(u32));\n}\n\nfn rest() needs(&mut Suspend) {}\nextern fn slow(n: u32) needs(&mut Suspend) { rest() }\n\nfn all() { each(3, slow) }\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0150: the example uses syntax that is not parsed yet; this is paper source."
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "Suspend"
+  }
+}

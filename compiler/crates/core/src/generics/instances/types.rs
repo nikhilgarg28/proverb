@@ -91,12 +91,6 @@ impl Types {
         self.syms.insert(name, s);
         s
     }
-
-    /// The symbol of a name that some declaration or type has written.
-    pub fn known(&self, name: &str) -> Option<Sym> {
-        self.syms.get(name).copied()
-    }
-
     pub fn name(&self, s: Sym) -> &str {
         &self.names[s as usize]
     }

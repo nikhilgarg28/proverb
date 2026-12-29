@@ -106,6 +106,10 @@ use foundation::corp::{
     view_rec_same,
     stores,
     stores_of,
+    alone,
+    alone_of,
+    keeps,
+    keeps_of,
     takes,
     takes_of,
 };
@@ -315,6 +319,30 @@ impl Corp for Heap {
             )
         ),
     ) -> @(matches!((v.blocks)(i), Option::Some(_)));
+
+    logic fn owns(x: HeapStake, l: Loc) -> Prop;
+
+    logic fn owns_empty(l: Loc) -> @(!Self::owns(<Self::Stake as Charter>::empty(), l));
+
+    logic fn owns_join(
+        x: HeapStake,
+        y: HeapStake,
+        l: Loc,
+        v: @(<Self::Stake as Charter>::valid(<Self::Stake as Charter>::join(x, y))),
+    ) -> @(
+        Self::owns(<Self::Stake as Charter>::join(x, y), l)
+            <==> (Self::owns(x, l) || Self::owns(y, l))
+    );
+
+    logic fn owns_stored(
+        v: View,
+        x: HeapStake,
+        l: Loc,
+        r: Rec,
+        h: @(Self::books(v, x)),
+        at: @((v.recs)(l) === Option::Some(r)),
+        linear: @(r.copyable === false),
+    ) -> @(Self::owns(x, l));
 }
 
 // What a cell holds (replaces `Empty`/`Full`).

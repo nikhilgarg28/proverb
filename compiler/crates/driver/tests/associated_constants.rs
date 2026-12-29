@@ -94,13 +94,13 @@ fn a_logical_constant_is_used_by_proofs_and_other_constants() {
 use std::mem::INLINE;
 struct Pool { len: usize }
 impl Pool {
-    pub const OWN: AllocId = AllocId::named(7);
+    pub const OWN: AllocId = AllocId::of<Pool>();
     pub const SAME: AllocId = INLINE;
 }
 const MINE: AllocId = Pool::OWN;
-fn stated() needs(@(Pool::OWN === AllocId::named(7))) {}
+fn stated() needs(@(Pool::OWN === AllocId::of<Pool>())) {}
 fn main() -> u32 {
-    let _own: @(MINE === AllocId::named(7)) = _;
+    let _own: @(MINE === AllocId::of<Pool>()) = _;
     let _same: @(Pool::SAME === INLINE) = _;
     stated();
     42

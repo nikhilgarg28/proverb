@@ -296,6 +296,7 @@ when its build lands:
 | Names | Declared in | RFC |
 |---|---|---|
 | `Or`, `Exists` | `std::logical` | 0070 |
+| `Send` | `std::marker` | 0134 |
 
 A declaration or import of the module, with one of these
 names hides it. Every other name of `std` is imported. Built-in bang forms
@@ -417,7 +418,8 @@ re-export does not create ownership. A foreign constructor applied to a local
 argument is not itself local. Type parameters inside an ordinary concrete type
 constructor are covered (for example Vec<T> or a tuple containing T); bare T is
 uncovered. An unresolved associated projection establishes neither locality nor
-coverage by itself. Library wrappers, including Box and reference wrappers, have
+coverage by itself; the structural model `ModelOf<S<B..>>` that a head may name
+(`core.check.impl.founded`) is local exactly when `S` is, and covers type parameters as `S<B..>` does. Library wrappers, including Box and reference wrappers, have
 no privileged fundamental-type exception. Value/logical arguments, where-bounds,
 associated item definitions and method bodies do not provide a local type anchor.
 Inherent impl ownership remains mod.impl.package. Crate identity, not package

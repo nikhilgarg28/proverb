@@ -1,0 +1,17 @@
+{
+  "question": "Can one function take the value out of a global lock and end the lock?",
+  "spec": [
+    "static.shared"
+  ],
+  "rfc": "0134",
+  "issue": "issues/threads-and-shared-memory.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::sync::Mutex;\n\nstatic COUNT: Mutex<u32> = 0;\n\nfn end() -> u32 needs(&Globals) { COUNT.into_inner() }       // another thread may still use it\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "COUNT"
+  }
+}

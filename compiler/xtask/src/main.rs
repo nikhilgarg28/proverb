@@ -8,6 +8,7 @@ mod core_input;
 mod decisions;
 #[path = "../../crates/resolve/tests/common/fixture.rs"]
 mod fixture;
+mod frames;
 mod instances;
 mod lean_erase;
 mod messages;
@@ -91,6 +92,15 @@ fn main() -> ExitCode {
             flag(&args, "--damage")
                 .and_then(|n| n.parse().ok())
                 .unwrap_or(4000),
+        ),
+        Some("diff-frames") => frames::compare(
+            &root,
+            flag(&args, "--fuzz")
+                .and_then(|n| n.parse().ok())
+                .unwrap_or(4000),
+            flag(&args, "--seed")
+                .and_then(|n| n.parse().ok())
+                .unwrap_or(0),
         ),
         Some("diff-proof") => proof_kernel::compare(
             &root,
@@ -179,6 +189,7 @@ fn usage() -> bool {
          \x20 diff-library           every logical declaration of std, proofs included, checked by Lean's kernel\n\
          \x20 diff-programs [--only <text>]  the same for each example program that checks, after std\n\
          \x20 diff-store [--fuzz <n>] [--damage <n>] stored kernel terms against Lean\n\
+         \x20 diff-frames [--fuzz <n>] [--seed <s>] frames of functions that may wait, for n random ones, against Lean's check\n\
          \x20 diff-unfolding         logical body access against Lean\n\
          \x20 diff-run [--core] [--corpus <dir>]  litmus-chapter13 mains: erasure and C, Cranelift, LLVM against Lean's run\n\
          \x20 diff-run --fuzz <n> [--seed <s>]   the same for n random programs, from seed s (default 0)\n\
@@ -547,8 +558,10 @@ fn check(root: &Path) -> bool {
             let all = {
                 use proverb_testkit::litmus;
                 let mut errors: Vec<_> = if number >= 300
-                    || matches!(number, 224 | 227 | 230 | 231 | 237 | 239 | 256 | 262 | 267)
-                {
+                    || matches!(
+                        number,
+                        207 | 224 | 227 | 230 | 231 | 237 | 239 | 256 | 262 | 267 | 291
+                    ) {
                     litmus::report(code).all().map(|e| e.code.clone()).collect()
                 } else {
                     litmus::front_end(code)

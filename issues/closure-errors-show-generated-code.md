@@ -1,7 +1,8 @@
 # An error inside a closure points at generated code
 
 - **Kind:** task
-- **Status:** open
+- **Status:** closed
+- **Closed by:** PR #558
 - **Blocks:** nothing
 - **Rules:** none
 
@@ -59,3 +60,10 @@ column, and a test fails if a message contains a `Proverb..` generated name.
 
 Found while testing moves out of values with a `drop`. The owner has not yet
 been asked who should build it.
+
+The owner chose to keep rewriting closures and to add a map from the
+rewritten text to the source, over checking closures without a rewrite.
+Built in PR #558, close to the design above. The map is part of the file's
+text, and only the printing of a diagnostic reads it. A token of a template
+stands for the syntax it was made for, not always the whole closure. A
+generated name is shown as the source it stands for. Closed.

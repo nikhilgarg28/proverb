@@ -1,0 +1,17 @@
+{
+  "question": "Can a lock be taken inside another one of the same type, when the type owns itself link by link?",
+  "spec": [
+    "std.lock.order"
+  ],
+  "rfc": "0134",
+  "issue": "issues/threads-and-shared-memory.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::sync::Mutex;\n\nstruct Chain { n: u32, next: Option<Mutex<Chain>> }\n\nfn wrong(a: &Mutex<Chain>, b: &Mutex<Chain>) needs(&mut Suspend) {\n    using a.lock() as mut x {\n        using b.lock_in<Chain>() as mut y { y.n = x.n; }\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "Above"
+  }
+}

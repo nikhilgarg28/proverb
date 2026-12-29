@@ -9,19 +9,14 @@
 use super::super::link::runtime_type;
 use super::*;
 
-pub(crate) const TAG: RTy = RTy::Int {
-    bits: 8,
-    signed: false,
-};
-
 /// Whether foreign code gets a struct for a value of `t`: `t` is an enum such
 /// as `Option` ([`c::EnumDecl::is_tagged`]) that is not itself one pointer that
 /// may be null (`foreign.value`, `foreign.own.cross`).
 fn is_struct(cx: &Cx<'_>, t: &RTy) -> Result<bool> {
-    let RTy::Named { name, .. } = t else {
+    let RTyKind::Named { name, .. } = &**t else {
         return Ok(false);
     };
-    if !cx.enums.get(name.as_str()).is_some_and(|d| d.is_tagged()) {
+    if !declared(&cx.p.enums, name).is_some_and(|d| d.is_tagged()) {
         return Ok(false);
     }
     let variants = cx.enum_variants(&runtime_type(t))?;
@@ -36,12 +31,10 @@ fn is_struct(cx: &Cx<'_>, t: &RTy) -> Result<bool> {
 
 /// An address, or an owner that crosses as the pointer it holds.
 fn is_pointer(cx: &Cx<'_>, t: &Ty) -> bool {
-    let phantom = |name: &str| cx.structs.get(name).is_some_and(|s| s.phantom);
+    let phantom = |name: &str| declared(&cx.p.structs, name).is_some_and(|s| s.phantom);
     match t {
         Ty::Ptr { .. } | Ty::ExternFn { .. } => true,
-        Ty::Named { name, .. } => cx
-            .structs
-            .get(name.as_str())
+        Ty::Named { name, .. } => declared(&cx.p.structs, name)
             .is_some_and(|s| s.owns_foreign() || s.owns_object(phantom)),
         _ => false,
     }
@@ -64,7 +57,7 @@ pub(crate) fn payloads(cx: &Cx<'_>, t: &RTy) -> Result<Vec<(String, RTy)>> {
 /// The type in which C sees a payload.
 pub(crate) fn seen(cx: &Cx<'_>, held: RTy) -> Result<RTy> {
     Ok(if is_struct(cx, &held)? {
-        RTy::CResult(Box::new(held))
+        RTyKind::CResult(held).into()
     } else {
         held
     })
@@ -80,20 +73,11 @@ pub(crate) fn converts(cx: &Cx<'_>, sig: &c::FnSig) -> Result<bool> {
 }
 
 /// The function that foreign code calls for the function `name`.
-pub(crate) fn instance(
-    name: &str,
-    types: Vec<Ty>,
-    arguments: Vec<RTy>,
-    evidence: Vec<c::Ev>,
-) -> Instance {
-    Instance {
+pub(crate) fn key(name: &str, arguments: Vec<RTy>, chosen: Vec<Chosen>) -> InstanceKey {
+    InstanceKey::CResult {
         name: name.into(),
-        types,
-        key: InstanceKey::CResult {
-            name: name.into(),
-            arguments,
-        },
-        evidence,
+        arguments,
+        chosen,
     }
 }
 
@@ -119,13 +103,13 @@ pub(crate) fn lower(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
     };
     let args = params.iter().map(passed).collect();
     let result = result_rty(cx, &closed.ret)?;
-    let value = fx.temp(result.clone());
+    let value = fx.temp(result);
     let callee = fx.callee(&inst.name, inst.types.clone(), inst.evidence.clone())?;
     let mut all = vec![fx.emit(Stmt::Assign(Place::local(value), Value::Call(callee, args)))];
     let out = fx.convert(value, &result, &mut all)?;
     all.push(fx.emit(Stmt::Return(Operand::Read(Place::local(out)))));
     let body = fx.emit(Stmt::Block(all));
-    let result = fx.type_id(RTy::CResult(Box::new(result)));
+    let result = fx.type_id(RTyKind::CResult(result).into());
     Ok(fx.finish(
         format!("{}{}", instance_name(inst), super::super::C_RESULT),
         crate::Linkage::C,
@@ -140,7 +124,7 @@ impl Fx<'_, '_> {
     /// statements added to `all`. Bytes of the union that the variant doesn't
     /// use stay unset, as they do in C.
     fn convert(&mut self, value: LocalId, t: &RTy, all: &mut Vec<StmtId>) -> Result<LocalId> {
-        let out = self.temp(RTy::CResult(Box::new(t.clone())));
+        let out = self.temp(RTyKind::CResult(*t).into());
         let mut arms = vec![];
         let mut member = 0;
         for (variant, (_, held)) in self.cx.enum_variants(&runtime_type(t))?.iter().enumerate() {
@@ -165,7 +149,7 @@ impl Fx<'_, '_> {
                 if is_struct(self.cx, &held)? {
                     x = self.convert(x, &held, &mut arm)?;
                 }
-                let union = self.type_id(RTy::CPayload(Box::new(t.clone()))).0;
+                let union = self.type_id(RTyKind::CPayload(*t).into()).0;
                 let payload = Value::Enum(union, member, vec![Operand::Read(Place::local(x))]);
                 arm.push(self.emit(Stmt::Assign(place.clone().field(1), payload)));
                 member += 1;

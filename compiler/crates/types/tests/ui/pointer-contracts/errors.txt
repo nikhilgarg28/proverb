@@ -1,0 +1,151 @@
+error[P0200]: `tick` needs `&Abort`, and a pointer of type `fn(u32) -> u32` needs nothing
+  --> app/main.prvb:19:41
+   |
+ 7 | fn tick(n: u32) -> u32 needs(&Abort) { n }
+   |    ---- declared here
+...
+19 | fn dropped() { let _t: fn(u32) -> u32 = tick; }
+   |                                         ^^^^ its address has the type `fn(u32) -> u32 needs(&Abort)`
+   |
+   = a function pointer type lists the `needs` and `gives` of the function, and nothing converts between two that differ
+help: write the pointer type as `fn(u32) -> u32 needs(&Abort)`
+
+error[P0200]: `plain` needs nothing, and a pointer of type `fn(u32) -> u32 needs(&Abort)` needs `&Abort`
+  --> app/main.prvb:20:53
+   |
+ 6 | fn plain(n: u32) -> u32 { n }
+   |    ----- declared here
+...
+20 | fn added() { let _t: fn(u32) -> u32 needs(&Abort) = plain; }
+   |                                                     ^^^^^ its address has the type `fn(u32) -> u32`
+   |
+   = a function pointer type lists the `needs` and `gives` of the function, and nothing converts between two that differ
+help: write the pointer type as `fn(u32) -> u32`
+
+error[P0200]: `tick` needs `&Abort`, and a pointer of type `fn(u32, &Abort) -> u32` needs nothing
+  --> app/main.prvb:21:51
+   |
+ 7 | fn tick(n: u32) -> u32 needs(&Abort) { n }
+   |    ---- declared here
+...
+21 | fn parameter() { let _t: fn(u32, &Abort) -> u32 = tick; }
+   |                                                   ^^^^ its address has the type `fn(u32) -> u32 needs(&Abort)`
+   |
+   = a function pointer type lists the `needs` and `gives` of the function, and nothing converts between two that differ
+help: write the pointer type as `fn(u32) -> u32 needs(&Abort)`
+
+error[P0200]: `owned` gives `Abort`, and a pointer of type `fn(u32) -> u32 needs(Abort)` gives nothing
+  --> app/main.prvb:22:53
+   |
+ 8 | fn owned(n: u32) -> u32 needs(a: Abort) gives(Abort) { n # (a) }
+   |    ----- declared here
+...
+22 | fn result() { let _t: fn(u32) -> u32 needs(Abort) = owned; }
+   |                                                     ^^^^^ its address has the type `fn(u32) -> u32 needs(Abort) gives(Abort)`
+   |
+   = a function pointer type lists the `needs` and `gives` of the function, and nothing converts between two that differ
+help: write the pointer type as `fn(u32) -> u32 needs(Abort) gives(Abort)`
+
+error[P0200]: expected `fn(u32) -> u32 needs(Abort)`, found `fn(u32) -> u32 needs(&Abort)`
+  --> app/main.prvb:23:51
+   |
+23 | fn mode() { let _t: fn(u32) -> u32 needs(Abort) = tick; }
+   |                     --------------------------- annotated as `fn(u32) -> u32 needs(Abort)`
+   |                                                   ^^^^ this is `fn(u32) -> u32 needs(&Abort)`
+
+error[P0200]: expected `fn(u32) -> u32 needs(&Heap)`, found `fn(u32) -> u32 needs(&Abort)`
+  --> app/main.prvb:24:52
+   |
+24 | fn other() { let _t: fn(u32) -> u32 needs(&Heap) = tick; }
+   |                      --------------------------- annotated as `fn(u32) -> u32 needs(&Heap)`
+   |                                                    ^^^^ this is `fn(u32) -> u32 needs(&Abort)`
+
+error[P0226]: `below` needs an entry that mentions the parameter `n`, so it has no function pointer
+  --> app/main.prvb:26:59
+   |
+ 9 | fn below(n: u32) -> u32 needs(@(n < 10)) { n }
+   |    ----- declared here
+...
+26 | fn mentions() { let _t: fn(u32) -> u32 needs(@(1 < 10)) = below; }
+   |                                                           ^^^^^ its address is taken here
+   |
+   = a function pointer type has the modes and types of the parameters, the result and the entries, and nothing else
+help: call this function directly, or pass one that calls it
+
+error[P0226]: `linked` needs an entry that mentions the entry `p`, so it has no function pointer
+  --> app/main.prvb:27:66
+   |
+10 | fn linked(n: u32) -> u32 needs(p: @(1 < 2), @(p === p)) { n }
+   |    ------ declared here
+...
+27 | fn labels() { let _t: fn(u32) -> u32 needs(@(1 < 2), @(1 < 2)) = linked; }
+   |                                                                  ^^^^^^ its address is taken here
+   |
+   = a function pointer type has the modes and types of the parameters, the result and the entries, and nothing else
+help: call this function directly, or pass one that calls it
+
+error[P0226]: a closure has no `needs` or `gives`, and `fn(u32) -> u32 needs(&Abort)` has
+  --> app/main.prvb:29:55
+   |
+29 | fn closure() { let _t: fn(u32) -> u32 needs(&Abort) = |n: u32| n; }
+   |                                                       ^^^^^^^^^^ a closure where a pointer with entries is expected
+help: declare a function with these entries, and pass its name
+
+error[P0201]: `t` needs 1 entry, and 2 are given
+  --> app/main.prvb:31:72
+   |
+31 | fn count(t: fn(u32) -> u32 needs(&Abort), a: &Abort) { let _x = t(1) # (&a, &a); }
+   |                                                                        ^^^^^^^^ 2 given
+
+error[P0201]: `t` needs no entry, and 1 is given
+  --> app/main.prvb:32:57
+   |
+32 | fn none(t: fn(u32) -> u32, a: &Abort) { let _x = t(1) # (&a); }
+   |                                                         ^^^^ 1 given
+
+error[P0224]: the entries of the function pointer `t` have no names
+  --> app/main.prvb:33:72
+   |
+33 | fn named(t: fn(u32) -> u32 needs(&Abort), a: &Abort) { let _x = t(1) # {a: &a}; }
+   |                                                                        ^^^^^^^ passed by name here
+help: pass them in order, as in `f(x) # (a, b)`
+
+error[P0201]: `t` takes 1 argument, and 2 are given
+  --> app/main.prvb:34:68
+   |
+34 | fn argument(t: fn(u32) -> u32 needs(&Abort), a: &Abort) { let _x = t(1, &a); }
+   |                                                                    ^ 2 given
+
+error[P0202]: `t` takes this argument by `&mut`, and it is passed by `&`
+  --> app/main.prvb:35:77
+   |
+35 | fn moded(t: fn(u32) -> u32 needs(&mut Abort), a: &Abort) { let _x = t(1) # (&a); }
+   |                                                                     ----------- taken by `&mut`
+   |                                                                             ^^ passed by `&`
+   |
+   = an argument is written with the mode of its parameter
+help: borrow it exclusively
+   |
+35 | fn moded(t: fn(u32) -> u32 needs(&mut Abort), a: &Abort) { let _x = t(1) # (&mut a); }
+
+error[P0201]: `t` gives 1 entry, and this `let` names 2
+  --> app/main.prvb:37:52
+   |
+37 | fn outputs(t: fn() -> u32 gives(Abort)) { let _x # (_a, _b) = t(); }
+   |                                                    ^^^^^^^^ `t` gives 1 entry
+help: a `let` names what the last operation on its right gives; bind an inner call's result in a `let` of its own to name what that call gives
+
+error[P0224]: the entries of the function pointer `t` have no names
+  --> app/main.prvb:38:50
+   |
+38 | fn label(t: fn() -> u32 gives(Abort)) { let _x # {a: _a} = t(); }
+   |                                                  ^^^^^^^ bound by name here
+help: bind them in order, as in `let y # (a, b) = f(x);`
+
+error[P0266]: `u32` is not `Fungible`
+  --> app/main.prvb:40:46
+   |
+40 | fn unfit(t: fn() -> u32 needs(u32)) -> u32 { t() }
+   |                                              ^^^ the pointer called here has an entry of this type, and values of it cannot be selected by type alone
+help: make it an ordinary parameter or result of the pointer type
+
