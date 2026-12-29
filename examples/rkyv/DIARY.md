@@ -395,3 +395,22 @@ Reading and releasing a list are iterative. The list does not yet have an
 inductive equality proof for its reconstructed nodes. In this checkout the
 recursive snapshot size helpers used by the RFC 0108 example produced
 P0203 when referenced from a generated sibling module.
+
+### Proving the faster path
+
+On the 16-byte name the state machine was doing general UTF-8 work
+for each ASCII byte. The new prefix loop tests four independent bytes
+together. Each step carries an equivalence between the remaining input
+before and after that byte at state zero. A mixed group resumes the full
+decoder at the beginning of that group. The suffix proof and final
+acceptance condition are unchanged. The archive tests put a four-byte
+code point at each of thirteen positions, then try truncation, a missing
+continuation, an overlong form and an out-of-range value.
+
+The generic column now has a fused read-back proof for every element
+model, with the layout and stride requirements explicit in its contract.
+The ordinary column test also stores archived enums and corrupts the tag
+of the second element. Incrementing the active enum payload in the
+generated serializer gives P0312 at the restore guarantee. A separate
+User client releases its source and reads a 65,580-byte archive whose
+text starts past byte 65,535.

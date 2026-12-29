@@ -11,6 +11,26 @@ pub struct Sequence {
     pub size: u32,
 }
 
+pub fn preflight<T: IntoBytes>(data: &[u8], capacity: usize) -> (n: Option<usize>)
+    gives(
+        @(
+            match n {
+                None => 0 === 0,
+                Some(size) => size === 8 + data.len() && size <= capacity && size <= 4294967295,
+            }
+        ),
+    )
+{
+    if size_of<T>() == 0 || align_of<T>() > 8 || data.len() > 4294967287usize {
+        return None;
+    }
+    let size = 8 + data.len();
+    if size > capacity {
+        return None;
+    }
+    Some(size)
+}
+
 pub fn save<T: IntoBytes>(schema: u32, items: &[T], out: &mut [u8]) -> (n: Option<usize>)
     gives(
         @(
@@ -21,17 +41,11 @@ pub fn save<T: IntoBytes>(schema: u32, items: &[T], out: &mut [u8]) -> (n: Optio
         ),
     )
 {
-    if size_of<T>() == 0 || align_of<T>() > 8 {
-        return None;
-    }
     let data = &items.view<[u8]>();
-    if data.len() > 4294967287usize {
-        return None;
-    }
-    let size = 8 + data.len();
-    if size > out.len() {
-        return None;
-    }
+    let Some(size) =
+        preflight<T>(&data, out.len()) else {
+            return None;
+        };
     let head = Sequence { schema, size: size as u32 };
     out[0..8].copy_from_slice(&head.view<[u8]>());
     out[8..size].copy_from_slice(&data);

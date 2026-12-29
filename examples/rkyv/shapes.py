@@ -85,6 +85,24 @@ def collection(rec):
         {{
             rkyv::sequence::save<{t}>({schema(rec)},&self.{field}.as_slice(),&mut out)
         }}
+        pub fn checked_round_trip(&self,out:&mut [u8])->(result:Option<Self>)
+            needs(&Heap,&Abort,@(0<foundation::mem::layout_size<{t}>()),@(foundation::mem::layout_fits<[{t}]>()))
+            gives(@(match snap!(result) {{
+                Some(v)=> rkyv::records::elements<{t}>(v.{field})===rkyv::records::elements<{t}>(snap!(self).{field}),
+                None=>0===0,
+            }}))
+        {{
+            let xs=&rkyv::records::values(&self.{field});
+            let raw=&xs.view<[u8]>();
+            let Some(size)=rkyv::sequence::preflight<{t}>(&raw,out.len()) else {{return None;}};
+            let head=rkyv::sequence::Sequence{{schema:{schema(rec)},size:size as u32}};
+            let Some(decoded)=rkyv::transfer::put_and_read(&mut out[..8],head) else {{return None;}};
+            if decoded.size as usize != size || decoded.schema != {schema(rec)} {{return None;}}
+            let Some(data)=rkyv::transfer::round_trip_vec<{t}>(&xs,&mut out[8..size]) else {{return None;}};
+            let column={name}{{{field}:data}};
+            let _kept:@(rkyv::records::elements<{t}>(snap!(column).{field})===rkyv::records::elements<{t}>(snap!(self).{field}))=_;
+            Some(column)
+        }}
         pub fn release(self) {{
             let {name}{{{field}}}=self;
             let mut xs={field};

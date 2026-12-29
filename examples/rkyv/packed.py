@@ -103,11 +103,14 @@ class Layout:
             f = field.name
             steps.append(f"if header.{f}.start != {end} {{return None;}}")
             end = f"header.{f}.end"
+        # Reject impossible lengths before scanning any attacker-supplied payload.
+        steps.append(f"if count(bytes) != {end} as usize {{return None;}}")
+        for i, field in self.tails:
+            f = field.name
             if field.kind == "string":
                 steps.append(f"let _field{i}=Utf8::load(header.{f}.bytes(bytes)?)?;")
             else:
                 steps.append(f"let _field{i}=header.{f}.resolve(bytes)?;")
-        steps.append(f"if count(bytes) != {end} as usize {{return None;}}")
         for i, field in enumerate(self.rec.fields):
             f, ty = field.name, field.element
             if field.kind in ("string", "vector"):

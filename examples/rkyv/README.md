@@ -87,8 +87,11 @@ generated code, including its proofs, goes through the normal checker.
 - A generic record such as `Column<T: Copy>` can own a single
   `Vec<T, Malloc>`. The generated methods require `IntoBytes` and
   `TryFromBytes` on the element type. `Column<u32>::load(raw)` gives a
-  borrowed `Ref` to the entire checked slice. The caller chooses the
-  element type. The schema number identifies the declaration and cannot
+  borrowed `Ref` to the entire checked slice. The checked round trip
+  proves equality of every element model, including for empty vectors.
+  Columns can contain generated wire types such as `ArchivedStatus`.
+  The caller chooses the element type. The schema number identifies the
+  declaration and cannot
   distinguish all instantiations of the same generic type.
 - A recursive record can hold a scalar and an
   `Option<Box<SelfType, Malloc>>` naming the enclosing type. The codec

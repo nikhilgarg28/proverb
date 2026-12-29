@@ -6,7 +6,7 @@ mod archived;
 
 use self::model::{Status, Column};
 use self::archived::ArchivedStatus;
-use rkyv::codec::{round_trip, serialize, read, Serialize};
+use rkyv::codec::{round_trip, serialize, read, Serialize, Deserialize};
 use std::perm::{Heap, Abort};
 use foundation::mem::IntoBytes;
 
@@ -31,6 +31,15 @@ fn generic_column() needs(Heap, Abort) {
     let column = Column { values: rkyv::records::copy_vec(&xs[..]) };
     let mut storage = [0u64; 4];
     let out = &mut storage.view_mut<[u8; 32]>();
+    let Some(restored) =
+        column.checked_round_trip(&mut out[..]) else {
+            std::ops::abort()
+        };
+    {
+        let values = &restored.values.as_slice();
+        assert(values.len() == 3 && values[0] == 1 && values[2] == 3);
+    }
+    restored.release();
     assert(column.save(&mut out[..]) == Some(20));
     column.release();
     let bytes = &out[..20];
@@ -151,4 +160,37 @@ fn depth_limit() needs(Heap, Abort) {
     assert(too_deep.save(&mut out[..]).is_none());
     assert(out[0] == 0xcc && out[8] == 0xcc && out[523] == 0xcc);
     too_deep.release();
+}
+
+#[test]
+fn column_of_archived_enums() needs(Heap, Abort) {
+    let xs = [Status::Pending.archive(), Status::Code(77).archive()];
+    let column = Column { values: rkyv::records::copy_vec(&xs[..]) };
+    let mut storage = [0u64; 3];
+    let out = &mut storage.view_mut<[u8; 24]>();
+    assert(column.save(&mut out[..]) == Some(24));
+    column.release();
+    {
+        let bytes = &out[..];
+        using bytes.lend() as raw {
+            let Some(view) =
+                Column<ArchivedStatus>::load(raw) else {
+                    std::ops::abort()
+                };
+            let data = &view.deref();
+            if data.len() != 2 {
+                std::ops::abort();
+            }
+            match Status::deserialize(data[1]) {
+                Status::Code(x) => assert(x == 77),
+                _ => assert(false),
+            }
+        }
+    }
+    // The second enum's tag has to be checked too.
+    out[20] = 3;
+    let corrupt = &out[..];
+    using corrupt.lend() as raw {
+        assert(Column<ArchivedStatus>::load(raw).is_none());
+    }
 }

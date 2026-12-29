@@ -4473,6 +4473,46 @@ logic fn next_byte(xs: List<Snap<u8>>, i: Nat, h: @(i < len(xs)), state: Nat) ->
     prove!(_) by |g: Goal| g.substitute().check()
 }
 
+logic fn skip_ascii(
+    xs: List<Snap<u8>>,
+    i: Nat,
+    h: @(i < len(xs)),
+    low: @((get(xs, i) # (h)).as_nat() < 128),
+) -> @(remaining(skip(xs, i), 0) <==> remaining(skip(xs, i + 1), 0)) {
+    let step = next_byte(xs, i, h, 0);
+    let code = ascii_step(0, (get(xs, i) # (h)).as_nat(), _, low);
+    subst(code, |z: Nat| remaining(skip(xs, i), 0) <==> remaining(skip(xs, i + 1), z), step)
+}
+
+// Convert a leading ASCII byte directly into a step of the UTF-8 proof.
+// A non-ASCII byte leaves the full decoder responsible for this position.
+fn ascii_at(b: &[u8], i: usize) -> (yes: bool)
+    needs(@(i < b.len()))
+    gives(
+        @(
+            yes
+                ==> (
+                    remaining(skip(snapshots(snap!(b)), i), 0)
+                        <==> remaining(skip(snapshots(snap!(b)), i + 1), 0)
+                )
+        ),
+    )
+{
+    let byte = b.project_element(i);
+    if byte >= 128 {
+        return false;
+    }
+    let xs: List<Snap<u8>> = snapshots(snap!(b));
+    let _length = length_is_len(xs);
+    let a: @(i < length(xs)) = _;
+    let h: @(i < len(xs)) = _;
+    let _read = read_is_get(xs, i, a, h);
+    let _at = prove!(byte === read_at(xs, i, a).as_nat());
+    let _same = prove!(byte === (get(xs, i) # (h)).as_nat());
+    let _later = skip_ascii(xs, i, h, _);
+    true
+}
+
 fn check_utf8(b: &[u8]) -> (ok: bool) gives(@(ok <==> utf8(snapshots(snap!(b))))) {
     let xs: List<Snap<u8>> = snapshots(snap!(b));
     let _length = length_is_len(xs);
@@ -4482,10 +4522,31 @@ fn check_utf8(b: &[u8]) -> (ok: bool) gives(@(ok <==> utf8(snapshots(snap!(b))))
     let n = b.len();
     let _size = prove!(n === len(xs));
     let mut i = 0usize;
-    let mut state = 0u8;
     let mut bound: @(i <= n) = _;
-    let mut suffix: @(utf8(xs) <==> remaining(skip(xs, i), state)) = prove!(_)
+    let mut prefix: @(utf8(xs) <==> remaining(skip(xs, i), 0)) = prove!(_)
         by |g: Goal| g.substitute().check();
+    // Check independent bytes together. Fall back at the start of the
+    // first mixed block, so a continuation can never cross this boundary.
+    let mut scanning = true;
+    while n - i >= 4 && scanning {
+        let j = i + 1;
+        let k = j + 1;
+        let l = k + 1;
+        let a = ascii_at(&b, i);
+        let c = ascii_at(&b, j);
+        let d = ascii_at(&b, k);
+        let e = ascii_at(&b, l);
+        if a && c && d && e {
+            let later: @(utf8(xs) <==> remaining(skip(xs, l + 1), 0)) = _;
+            i = l + 1;
+            bound = _;
+            prefix = later;
+        } else {
+            scanning = false;
+        }
+    }
+    let mut state = 0u8;
+    let mut suffix: @(utf8(xs) <==> remaining(skip(xs, i), state)) = prefix;
     while i < n {
         let byte = b.project_element(i);
         let a: @(i < length(xs)) = _;

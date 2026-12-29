@@ -70,6 +70,19 @@ def check_mutations(driver):
             raise ValueError(f"unchecked writer mutation\n{result.stdout}")
         print("checked writer → error[P0312]", flush=True)
 
+        file.write_text(baseline)
+        enum = root / "tests/shapes/archived.prvb"
+        source = enum.read_text()
+        if source.count("data1: x,") != 1:
+            raise ValueError("expected one active Code payload")
+        enum.write_text(source.replace("data1: x,", "data1: x.wrapping_add(1),"))
+        cmd[cmd.index("derived")] = "shapes"
+        result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        if (not result.returncode or "error[P0312]" not in result.stdout
+                or "Self::restore" not in result.stdout):
+            raise ValueError(f"unexpected enum mutation result\n{result.stdout}")
+        print("enum payload → error[P0312]", flush=True)
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)

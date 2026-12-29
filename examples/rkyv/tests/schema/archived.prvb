@@ -386,14 +386,14 @@ impl<k: Lifetime> ArchivedUser<k> {
         if header.friends.start != 40 {
             return None;
         }
-        let _field2 = header.friends.resolve(bytes)?;
         if header.name.start != header.friends.end {
             return None;
         }
-        let _field1 = Utf8::load(header.name.bytes(bytes)?)?;
         if count(bytes) != header.name.end as usize {
             return None;
         }
+        let _field2 = header.friends.resolve(bytes)?;
+        let _field1 = Utf8::load(header.name.bytes(bytes)?)?;
         let _ptr0: RelPtr<u64> = RelPtr { offset: 0 };
         let _field0 = _ptr0.resolve(bytes)?;
         let _ptr3: RelPtr<u32> = RelPtr { offset: 28 };

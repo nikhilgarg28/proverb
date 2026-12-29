@@ -120,6 +120,49 @@ impl<T: Copy + IntoBytes + TryFromBytes> Column<T> {
         rkyv::sequence::save<T>(1239600580, &self.values.as_slice(), &mut out)
     }
 
+    pub fn checked_round_trip(&self, out: &mut [u8]) -> (result: Option<Self>)
+        needs(
+            &Heap,
+            &Abort,
+            @(0 < foundation::mem::layout_size<T>()),
+            @(foundation::mem::layout_fits<[T]>()),
+        )
+        gives(
+            @(
+                match snap!(result) {
+                    Some(v) => rkyv::records::elements<T>(v.values)
+                        === rkyv::records::elements<T>(snap!(self).values),
+                    None => 0 === 0,
+                }
+            ),
+        )
+    {
+        let xs = &rkyv::records::values(&self.values);
+        let raw = &xs.view<[u8]>();
+        let Some(size) =
+            rkyv::sequence::preflight<T>(&raw, out.len()) else {
+                return None;
+            };
+        let head = rkyv::sequence::Sequence { schema: 1239600580, size: size as u32 };
+        let Some(decoded) =
+            rkyv::transfer::put_and_read(&mut out[..8], head) else {
+                return None;
+            };
+        if decoded.size as usize != size || decoded.schema != 1239600580 {
+            return None;
+        }
+        let Some(data) =
+            rkyv::transfer::round_trip_vec<T>(&xs, &mut out[8..size]) else {
+                return None;
+            };
+        let column = Column { values: data };
+        let _kept: @(
+            rkyv::records::elements<T>(snap!(column).values)
+                === rkyv::records::elements<T>(snap!(self).values)
+        ) = _;
+        Some(column)
+    }
+
     pub fn release(self) {
         let Column { values } = self;
         let mut xs = values;

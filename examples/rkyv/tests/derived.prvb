@@ -277,3 +277,39 @@ fn compact_layout() needs(Heap, Abort) {
     out[64] = 0xff;
     rejects(&out[..66]);
 }
+
+#[test]
+fn large_user() needs(Heap, Abort) {
+    // The last field starts beyond the entire v1 address space.
+    let friends = [77u64; 8192];
+    let title = [0xf0u8, 0x90, 0x80, 0x80];
+    let Some(name) =
+        Text::new(&title[..]) else {
+            std::ops::abort()
+        };
+    let user = User {
+        id: 17,
+        name,
+        friends: copy_vec(&friends[..]),
+        group: None,
+        score: copy_box(4u16),
+    };
+    let mut storage = [0u64; 8200];
+    let out = &mut storage.view_mut<[u8; 65600]>();
+    out[0] = 99;
+    assert(user.save<65535>(&mut out[..]).is_none());
+    assert(out[0] == 99);
+    assert(user.save<65580>(&mut out[..]) == Some(65580));
+    user.release();
+    let bytes = &out[..65580];
+    using bytes.lend() as raw {
+        let Some(v) =
+            ArchivedUser::load(raw) else {
+                std::ops::abort()
+            };
+        let ids = &v.friends.deref();
+        let text = &v.name.bytes.deref();
+        assert(ids.len() == 8192 && ids[8191] == 77);
+        assert(text.len() == 4 && text[0] == 0xf0 && text[3] == 0x80);
+    }
+}
