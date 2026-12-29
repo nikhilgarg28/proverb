@@ -82,6 +82,29 @@ impl Inputs {
     }
 }
 
+/// `is_closed` alone also admits a type with local term IDs. Two
+/// siblings can use the same ID for different terms. Only admit keys
+/// whose entire structure is independent of any store or scope.
+pub(in crate::chapter13) fn store_free(t: &Ty) -> bool {
+    match t {
+        Ty::Int { .. } | Ty::Bool | Ty::Char | Ty::Float { .. } => true,
+        Ty::Array {
+            elem,
+            len: Len::Lit { .. },
+        }
+        | Ty::Slice { elem } => store_free(elem),
+        Ty::Tuple { elems, .. } => elems.iter().all(store_free),
+        Ty::Ptr { target } => store_free(target),
+        Ty::Named {
+            args,
+            indices,
+            evidence,
+            ..
+        } => indices.is_empty() && evidence.0.is_empty() && args.iter().all(store_free),
+        _ => false,
+    }
+}
+
 /// Produce one suggestion, without ever treating it as a proof.
 pub fn propose(cx: &mut At<'_, '_>, a: &Ty, b: &Ty) -> Option<Step> {
     // Local facts can change the preferred path, even deep inside a field.
@@ -166,5 +189,32 @@ fn replay(cx: &mut At<'_, '_>, a: &Ty, b: &Ty, plan: Tm) -> Option<Step> {
             ))
         }
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nested_indices_and_parameters_stay_local() {
+        let mut store = Store::new();
+        let pair = |ty| Ty::Tuple {
+            elems: vec![Ty::Char, ty],
+            proofs: vec![],
+        };
+        let tag = |indices| Ty::Named {
+            name: "Tag".into(),
+            args: vec![],
+            indices,
+            evidence: Default::default(),
+        };
+        assert!(store_free(&pair(tag(vec![]))));
+        assert!(!store_free(&pair(tag(vec![mk::nat(&mut store, 1)]))));
+        assert!(!store_free(&pair(Ty::Param { name: "T".into() })));
+        assert!(!store_free(&Ty::Array {
+            elem: Box::new(Ty::Bool),
+            len: Len::Param { name: "N".into() },
+        }));
     }
 }

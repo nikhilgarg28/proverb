@@ -2405,6 +2405,8 @@ impl<Q, A> Answers<Q, A> {
 /// ([`Within::stands`]).
 type OfType<W, A> = Answers<(W, Ty), A>;
 
+type Routes = Answers<(Option<String>, bool, Ty, Ty), super::coerce::Step>;
+
 /// The types met so far as the logic sees them, in the store numbered
 /// `store`. A call puts the same arguments into each type and term of a
 /// signature, and a body uses few types many times.
@@ -2412,7 +2414,7 @@ type OfType<W, A> = Answers<(W, Ty), A>;
 struct KnownTypes {
     store: u64,
     /// Positive, fact-free library suggestions, separate from proof search.
-    routes: Answers<(Option<String>, bool, Ty, Ty), super::coerce::Step>,
+    routes: Routes,
     /// [`Kernel::shape_within`].
     shapes: OfType<Stands, Option<Shape>>,
     /// [`Kernel::model_within`].
@@ -2466,6 +2468,9 @@ impl Places {
 #[derive(Default)]
 struct Known {
     places: Rc<Places>,
+    /// A parallel worker discards its local term store after each body.
+    /// Only keys containing neither parameters nor store IDs may survive.
+    worker_routes: Rc<RefCell<Routes>>,
     /// Those that mention no type parameter. The program alone says what
     /// they are, so all scopes share them.
     closed: Rc<RefCell<KnownTypes>>,
@@ -2480,6 +2485,7 @@ impl Known {
     fn rescoped(&self) -> Self {
         Self {
             places: Rc::clone(&self.places),
+            worker_routes: Rc::clone(&self.worker_routes),
             closed: Rc::clone(&self.closed),
             scoped: RefCell::default(),
         }
@@ -5050,8 +5056,9 @@ impl<'p> Kernel<'p> {
         }
     }
 
-    /// Keep proposals with the type cache of the worker, program, store
-    /// and type-parameter scope that produced them. Never retain a proof.
+    /// Keep proposals within a worker and its immutable program. Use
+    /// the narrower store and type scope for keys that can mention
+    /// logical terms or type parameters. Never retain a proof.
     pub(super) fn route_proposal(
         &self,
         st: &Store,
@@ -5060,11 +5067,12 @@ impl<'p> Kernel<'p> {
     ) -> Option<super::coerce::Step> {
         let (module, each, a, b) = key;
         let hash = crate::intern::hash_of(&key);
-        let mut cache = self
-            .types
-            .about(a.is_closed() && b.is_closed())
-            .borrow_mut();
-        let routes = &mut cache.within(st).routes;
+        let mut routes = if super::coerce::store_free(a) && super::coerce::store_free(b) {
+            self.types.worker_routes.borrow_mut()
+        } else {
+            let cache = self.types.about(a.is_closed() && b.is_closed());
+            std::cell::RefMut::map(cache.borrow_mut(), |c| &mut c.within(st).routes)
+        };
         if let Some(step) = insert {
             let key = (module.map(str::to_owned), each, a.clone(), b.clone());
             routes.put(hash, key, step.clone());

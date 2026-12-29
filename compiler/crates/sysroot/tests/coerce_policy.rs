@@ -205,4 +205,27 @@ fn foundation_matches_the_original_table() {
             }
         }
     }
+    // The parallel checker forks a new store for each job. Only the
+    // closed, term-free proposal can cross that boundary.
+    let shared = store.seal();
+    for n in [1024, 2048] {
+        let mut local = proverb_store::terms::Store::over_sealed(shared.clone());
+        let initial = local.len();
+        let mut worker = At {
+            kernel: &kernel,
+            store: &mut local,
+            module: Some("vault"),
+            equal: &[],
+            known: &[],
+        };
+        let x = fixed(Ty::Bool, n);
+        let y = fixed(named("Common"), n);
+        let proposed = propose(&mut worker, &x, &y);
+        assert_eq!(
+            worker.store.len(),
+            initial,
+            "re-evaluated a term-free route"
+        );
+        assert_eq!(proposed, Some(compare(&mut worker, &x, &y).unwrap()));
+    }
 }

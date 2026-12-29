@@ -6,6 +6,7 @@ pub(super) mod rules;
 use super::{Len, Ty, kernel::Kernel, lookup::declared};
 use proverb_store::terms::Store;
 pub use route::propose;
+pub(super) use route::store_free;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Side {
