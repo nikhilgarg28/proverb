@@ -42,7 +42,7 @@ impl Flag for Pair {
 }
 
 impl Pick<Wrap<u8>> for Pair {
-    witness := @d30a47d4;
+    witness := @cbbd81cd;
     pick = pair_get;
 }
 
@@ -103,8 +103,5 @@ fn main(p: Pair) -> (result: val bool) {
 @d7b27ede := fun _: (_: #1) -> #1 => @cbd80022
 @e296bc67 := fun _: Sort 1 => @d7b27ede
 @063c6621 := fun _: Sort 1 => @e296bc67
-@95f59df2 := fun _: Nat.le 0 (Nat.add 0 #0) => Nat.le.step 0 (Nat.add 0 #1) #0
-@0f6ad77d := fun _: Nat => @95f59df2
-@869daa86 := Nat.rec.{0} (fun _: Nat => Nat.le 0 (Nat.add 0 #0)) (Nat.le.refl 0) @0f6ad77d 255
-@53d1f868 := PSigma.mk.{1, 0} Nat u8.fits 0 @869daa86
-@d30a47d4 := WrapM.mk (PSigma.{1, 0} Nat u8.fits) @53d1f868
+@66bf2b5a := PSigma.mk.{1, 0} Nat u8.fits 0 (Nat.ble.sound 0 255 (Eq.refl.{1} Bool Bool.true))
+@cbbd81cd := WrapM.mk (PSigma.{1, 0} Nat u8.fits) @66bf2b5a

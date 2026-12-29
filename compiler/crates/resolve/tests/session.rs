@@ -210,35 +210,39 @@ fn an_edit_with_an_error_leaves_the_last_revision_to_follow() {
     let mut package = Crate::new("errors");
     let start = [("lib.prvb", ROOT), ("helpers.prvb", HELPERS)];
     package.resolve(&start);
-    for (lib, helpers) in [
+    for (follows, lib, helpers) in [
         // a name that nothing declares
-        (&[("self.x }", "missing }")][..], &[][..]),
+        (true, &[("self.x }", "missing }")][..], &[][..]),
         // the errors are in the other file
-        (&[], &[("pub fn area(side: u32) -> u32 { side }", "")]),
-        (&[], &[("pub fn area", "fn area")]),
-        (&[], &[("pub struct Shape", "pub struct Form")]),
+        (true, &[], &[("pub fn area(side: u32) -> u32 { side }", "")]),
+        (true, &[], &[("pub fn area", "fn area")]),
+        (true, &[], &[("pub struct Shape", "pub struct Form")]),
         // two items of one name, and an item with the name of an import
-        (&[("fn second", "fn first() {}\nfn second")], &[]),
-        (&[("fn second", "fn area() {}\nfn second")], &[]),
+        (false, &[("fn second", "fn first() {}\nfn second")], &[]),
+        (false, &[("fn second", "fn area() {}\nfn second")], &[]),
         (
+            true,
             &[("use std::iter::Iterator;", "use std::iter::Iterators;")],
             &[],
         ),
         // after changes that are undone
         (
+            true,
             &[
                 ("fn second", "struct Added {}\nfn other"),
                 ("struct Point", "struct Place"),
             ],
             &[],
         ),
-        (&[("mod helpers;", "mod helpers; fn")], &[]),
+        // text that is not a program
+        (false, &[("mod helpers;", "mod helpers; fn")], &[]),
     ] {
         let texts = [at(lib, ROOT), at(helpers, HELPERS)];
         let edit = [("lib.prvb", &texts[0][..]), ("helpers.prvb", &texts[1][..])];
         let (resolved, followed) = package.resolve(&edit);
         assert_ne!(resolved.errors(), 0, "{lib:?} {helpers:?}");
-        assert!(!followed);
+        assert_eq!(followed, follows, "{lib:?} {helpers:?}");
+        drop(resolved);
         let (resolved, followed) = package.resolve(&start);
         assert_eq!(resolved.errors(), 0);
         assert!(followed, "{lib:?} {helpers:?}");
@@ -353,7 +357,17 @@ const MODULES: [(&str, Choices<'static>); 4] = [
                 "",
                 "fn uses() -> u32 { area(1u32) }",
                 "fn uses() -> u32 { super::top() }",
+                "fn uses() -> u32 { missing(1u32) }",
             ],
+            // text that is not a program
+            &[
+                "",
+                "",
+                "",
+                "fn half( -> u32 { 1u32 }",
+                "struct Half { x: u32",
+            ],
+            &["", "", "use super::names::Missing;"],
             &["", "fn picks(n: u32) -> u32 { match n { Round => 1u32 } }"],
             // a name that is a type and a function, as an argument
             &["struct Both { x: u32 } fn Both() -> u32 { 1u32 }"],
@@ -430,7 +444,7 @@ fn random_edits_mean_the_same_as_a_fresh_resolution() {
         }
     }
     println!("{clean} of {rounds} without errors, {followed} followed");
-    assert!(followed * 10 > clean * 9 && clean * 4 > rounds);
+    assert!(followed * 10 > rounds * 9 && clean * 4 > rounds);
 }
 
 /// The declarations of a list, each by its name, or its text up to a brace

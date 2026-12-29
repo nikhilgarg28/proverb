@@ -88,6 +88,26 @@ impl Session {
         self.modules.folders()
     }
 
+    /// Do now, while nobody waits, one part of what the next edit would have
+    /// to do first. Says whether there are more parts after this one.
+    #[cfg(unix)]
+    pub(crate) fn prepare(&mut self, part: usize) -> bool {
+        for (_, target) in &mut self.targets {
+            let frontend = &mut target.frontend;
+            match (part, &mut target.live) {
+                (0, _) => frontend.prepare_types(),
+                (1, _) => frontend.prepare_elaboration(),
+                (_, Some(live)) => {
+                    if let Some(st) = &mut frontend.terms {
+                        live.session.prepare(st);
+                    }
+                }
+                _ => {}
+            }
+        }
+        part < 2
+    }
+
     /// Do a command, with what is kept of its targets if its options allow
     /// that. A release build starts afresh, so that the same source always
     /// gives the same program.
@@ -321,6 +341,7 @@ impl Target {
                 .with_passes(options.passes()),
             unused: Default::default(),
         });
+        live.session.start_from(input.logic.take());
         let result = timings.measure("chapter13-check", || {
             live.session.check_and_fill(st, program, threads)
         });

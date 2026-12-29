@@ -704,6 +704,18 @@ impl TraitImpls {
         };
         own.iter().chain(rest).copied()
     }
+
+    /// Those whose head could match this receiver as it stands
+    /// (`founded::matches`). Only a head for the same struct or enum matches
+    /// one, so for anything else, such as a type parameter of the body at
+    /// hand, no implementation for a struct or enum is among them.
+    pub(crate) fn matching(&self, receiver: Kind) -> impl Iterator<Item = ImplId> + '_ {
+        let own = match receiver {
+            Kind::Adt(data, _) => self.of_data.get(&data),
+            _ => None,
+        };
+        own.into_iter().flatten().chain(&self.others).copied()
+    }
 }
 
 impl std::ops::Deref for TraitImpls {

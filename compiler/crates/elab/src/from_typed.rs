@@ -3415,8 +3415,10 @@ fn elaborate_with_reads(
     reads: Option<&live::Reads>,
     prepared: Option<Bindings>,
 ) -> R<Elaborated> {
+    let arguments = logic::ArgumentTerms::default();
     let tys = Types {
         reads,
+        arguments: Some(&arguments),
         ..Types::new(env, d)
     };
     env.sees_declared(d)?;
@@ -4052,6 +4054,7 @@ fn elaborate_with_reads(
                 let locals = assoc_locals(i, a);
                 let over = Types {
                     locals: Some(&locals),
+                    arguments: None,
                     ..tys
                 };
                 let ty = over.ty(st, d.node, a.value)?;
@@ -5222,7 +5225,8 @@ pub fn elaborate_program_after(
     decls: &[t::TypedDecl],
     library: &c::Program,
 ) -> R<(c::Program, Vec<FnOrigins>)> {
-    after_with_workers(st, env, decls, library, 1, None, None)
+    let (p, origins, _) = after_with_workers(st, env, decls, library, 1, None, None)?;
+    Ok((p, origins))
 }
 
 pub(crate) fn after_with_workers<'b>(
@@ -5233,10 +5237,10 @@ pub(crate) fn after_with_workers<'b>(
     threads: usize,
     ids: Option<&proverb_types::identity::Identities>,
     cache: Option<Replay<'_>>,
-) -> R<(c::Program, Vec<FnOrigins>)> {
+) -> R<(c::Program, Vec<FnOrigins>, Option<CheckedLogicEnv>)> {
     let library = library.into();
-    let (p, origins, _) = elaborate_program_over(st, env, decls, library, threads, ids, cache)?;
-    Ok((p.linked_after(library.program), origins))
+    let (p, origins, logic) = elaborate_program_over(st, env, decls, library, threads, ids, cache)?;
+    Ok((p.linked_after(library.program), origins, logic))
 }
 
 // Corp and Charter have proof-only members. When the stake itself
@@ -7716,6 +7720,8 @@ struct Types<'a> {
     /// The locals index terms read in place of the declaration's: an
     /// associated type's value reads its own indices (`t::AssocValue`).
     locals: Option<&'a [t::LocalDecl]>,
+    /// The terms of the type arguments seen so far, where many are asked for.
+    arguments: Option<&'a logic::ArgumentTerms>,
 }
 
 impl<'a> Types<'a> {
@@ -7725,6 +7731,7 @@ impl<'a> Types<'a> {
             d,
             reads: None,
             locals: None,
+            arguments: None,
         }
     }
 

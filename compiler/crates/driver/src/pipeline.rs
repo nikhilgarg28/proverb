@@ -17,7 +17,7 @@ use proverb_core::chapter13::lookup::declared;
 use proverb_core::generics::instances::{self, Instances};
 use proverb_elab::from_typed::FnOrigins;
 use proverb_resolve::organization::{CrateSession, FileInput, FileSystem, Rows, Sources, Work};
-use proverb_resolve::{Inputs, package::File};
+use proverb_resolve::{Inputs, ModuleId, package::File};
 use proverb_syntax::{Code, Diagnostic, Span};
 pub(crate) use reports::{Reports, emit, once, report};
 use sources::PackageFiles;
@@ -126,6 +126,8 @@ pub struct Chapter13 {
     /// The program after the toolchain's checked standard library (and
     /// the prelude).
     pub program: proverb_core::chapter13::Program,
+    /// Its logic as elaboration admitted it, for the checker to start from.
+    pub logic: Option<proverb_core::proof_kernel::CheckedLogicEnv>,
     pub source: Chapter13Source,
 }
 #[derive(Default)]
@@ -541,6 +543,30 @@ pub struct PackageInput<'a> {
     pub root: usize,
 }
 
+/// Fail if a file is not a program, with only what is wrong in the text. The
+/// modules that such a file declares are not loaded, so that names which
+/// other files take from it would be reported as missing.
+fn report_syntax(inputs: &Inputs, options: &Options) -> Result<()> {
+    let is_broken = |file: &&Arc<FileInput>| file.parsed.diags.iter().any(|d| !d.is_warning());
+    let broken = inputs.files.iter().filter(is_broken);
+    let shown = |file: &Arc<FileInput>| File {
+        module: ModuleId(0),
+        path: file.path.clone(),
+        text: file.text.clone(),
+        parsed: file.parsed.clone(),
+        expansion: None,
+        expanded_derives: Box::default(),
+    };
+    let broken: Vec<_> = broken.map(shown).collect();
+    if broken.is_empty() {
+        return Ok(());
+    }
+    let files = broken.iter().enumerate();
+    let diagnostics = files.flat_map(|(i, file)| file.parsed.diags.iter().map(move |d| (i, d)));
+    Reports::default().print(&broken, diagnostics, options.json);
+    Err(Failure::reported())
+}
+
 // A small restored dependency closure has only a handful of jobs per
 // pass. Stay on the current lane instead of spawning a new pool for
 // each pass. This does not change package concurrency or runner jobs.
@@ -736,6 +762,7 @@ fn read_manifest_sources(
                     return load(&mut fresh, &mut FileSystem::new(parse));
                 };
                 let package = &dir.canonicalize()?;
+                files.look(options.threads);
                 let sources = &mut PackageFiles { files, package, parse };
                 let rows = load(&mut live.session, sources)?;
                 if !options.verify_incremental {
@@ -984,7 +1011,7 @@ pub struct FrontendSession {
     // TypedDecl owns its local terms. The cache rechecks the target
     // context, numbered namespace and dependencies even after a reset.
     pub(super) bodies: crate::cache::SessionBodies,
-    pub(super) terms: Option<proverb_store::terms::Store>,
+    pub(crate) terms: Option<proverb_store::terms::Store>,
     elaboration: proverb_elab::from_typed::ElaborationCache,
     /// Of a target without its tests: how the build with them compares.
     pub(crate) additions: additions::Kept,
@@ -997,6 +1024,16 @@ impl FrontendSession {
             bodies,
             ..Self::default()
         }
+    }
+
+    /// Get type checking ready for an edit that changes declarations.
+    pub(crate) fn prepare_types(&mut self) {
+        self.bodies.prepare(0);
+    }
+
+    /// Get elaboration ready for one.
+    pub(crate) fn prepare_elaboration(&mut self) {
+        self.elaboration.prepare();
     }
 
     /// The position of a function of the program that was loaded last.
@@ -1147,6 +1184,7 @@ pub fn load_in(
             timings,
             protected,
         )?;
+        report_syntax(&crates, options)?;
         restored_declarations = restored;
         pass_threads = projection_threads(options.threads, restored);
         report_wrappers = wrappers;
@@ -1579,7 +1617,7 @@ pub fn load_in(
         .map_err(OverrideError::Source),
         None => chapter13_override(st, &resolved, &checked).map(|(mut p, origins)| {
             let _ = proverb_elab::entry::add(&mut p, 0, &mut host);
-            (p, origins.into())
+            (p, origins.into(), None)
         }),
     });
     let elaborated = match elaborated {
@@ -1628,13 +1666,18 @@ pub fn load_in(
                 let _ = proverb_elab::entry::add(program, library.program.fns.len(), &mut host);
                 live.place(&library.program, program, origins);
             }
-            if elaborated != reference.map(|(p, o)| (p, o.into())) {
+            let same = match (&elaborated, &reference) {
+                (Ok((p, o, _)), Ok((q, r))) => p == q && o.iter().eq(r),
+                (Err(a), Err(b)) => a == b,
+                _ => false,
+            };
+            if !same {
                 return Err(Failure::mismatch("elaboration"));
             }
             Ok(())
         })?;
     }
-    let (program, mut origins) = elaborated.map_err(|stop| {
+    let (program, mut origins, logic) = elaborated.map_err(|stop| {
         match proverb_elab::diagnostics::elaboration(&stop, &resolved) {
             Ok((file, d)) => {
                 report(&resolved.world.files, [(file as usize, &d)], options.json);
@@ -1722,6 +1765,7 @@ pub fn load_in(
             target: options.target,
             store: terms.take().unwrap(),
             program,
+            logic,
             source: Chapter13Source {
                 trust_origins,
                 headers,

@@ -186,7 +186,7 @@ pub(super) struct Edit<'a> {
     old_items: Option<OldItems>,
     old_names: Vec<OldName>,
     old_scopes: Vec<OldScope>,
-    old_leaves: usize,
+    old_imports: (usize, usize),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -207,9 +207,27 @@ struct Passed {
     derives: bool,
 }
 
+/// What stood in the world before an edit.
+pub(super) struct Undo {
+    written: Vec<(FileId, File)>,
+    items: Option<OldItems>,
+    names: Vec<OldName>,
+    scopes: Vec<OldScope>,
+    imports: (usize, usize),
+}
+
+/// What stood in the names of a program before those of an edit.
+pub(super) struct OldNames {
+    files: Vec<(FileId, FileNames)>,
+    trait_imports: Vec<crate::TraitImport>,
+    watched: Vec<bool>,
+}
+
 /// What an edit made of the files that it reached.
 #[derive(Default)]
 pub(super) struct Found {
+    /// Whether one of the files has an error.
+    pub(super) has_errors: bool,
     pub(super) names: Vec<(FileId, FileNames)>,
     notes: FastMap<usize, Option<ImportNote>>,
     /// How many names use each import now, where that changed.
@@ -226,7 +244,7 @@ impl<'a> Edit<'a> {
     ) -> Self {
         Self {
             first: world.files.len() - given.len(),
-            old_leaves: world.imports.places.len(),
+            old_imports: world.imports.len(),
             world,
             last,
             given,
@@ -248,7 +266,8 @@ impl<'a> Edit<'a> {
         FileId((self.first + i) as u32)
     }
 
-    /// Resolve what the edit reaches. None if something there has an error.
+    /// Resolve what the edit reaches. None if something there has an error
+    /// that is not in the text or the names of one file.
     pub(super) fn run(&mut self, changes: &[Change]) -> Option<Found> {
         let differs = |i: &usize| {
             // A rewritten text can be the same and stand for another source,
@@ -262,8 +281,7 @@ impl<'a> Edit<'a> {
             let id = self.id(i);
             let new = &self.given[i];
             // The names that derives bind avoid every name in the text.
-            if !new.parsed.diags.is_empty()
-                || new.text.contains(comparison_derives::PREFIX)
+            if new.text.contains(comparison_derives::PREFIX)
                 || !(self.world.organized_modules).contains_key(&self.world.file(id).module)
             {
                 return None;
@@ -299,9 +317,11 @@ impl<'a> Edit<'a> {
         for (id, _) in &self.written {
             comparison_derives::expand_file(self.world, *id);
             let file = self.world.file(*id);
-            if !file.parsed.diags.is_empty() {
+            let given = &self.given[id.0 as usize - self.first].parsed;
+            if file.parsed.diags.len() != given.diags.len() {
                 return None;
             }
+            found.has_errors |= !given.diags.is_empty();
             expanded.extend(file.expansion.is_some().then_some(*id));
         }
         self.import(&expanded, &mut found, &mut names)?;
@@ -582,9 +602,8 @@ impl<'a> Edit<'a> {
             uses.extend(&imports.uses);
             uses.sort_by_key(|use_| use_.at);
             names.used_imports.extend(imports.used_imports);
-            if names.diags.iter().any(|d| !d.is_warning()) {
-                return None;
-            }
+            names.diags.extend(imports.diags);
+            found.has_errors |= names.diags.iter().any(|d| !d.is_warning());
             let old = &self.last.names[id.0 as usize].used_imports;
             let count = |leaf: usize| self.last.import_uses.get(leaf).copied().unwrap_or(0);
             for &(_, leaf) in &names.used_imports {
@@ -654,11 +673,33 @@ impl<'a> Edit<'a> {
         (self.items, self.anchors)
     }
 
+    /// Leave the edit in the world.
+    pub(super) fn keep(self) -> Undo {
+        self.take().1
+    }
+
+    fn take(self) -> (&'a mut World, Undo) {
+        let undo = Undo {
+            written: self.written,
+            items: self.old_items,
+            names: self.old_names,
+            scopes: self.old_scopes,
+            imports: self.old_imports,
+        };
+        (self.world, undo)
+    }
+
     /// Put everything back.
     pub(super) fn undo(self) {
-        let world = self.world;
-        world.imports.restore(self.old_scopes, self.old_leaves);
-        for ((module, name), [own, all]) in self.old_names.into_iter().rev() {
+        let (world, undo) = self.take();
+        undo.restore(world);
+    }
+}
+
+impl Undo {
+    pub(super) fn restore(self, world: &mut World) {
+        world.imports.restore(self.scopes, self.imports);
+        for ((module, name), [own, all]) in self.names.into_iter().rev() {
             let modules = &mut world.modules[module.0 as usize].names;
             for (names, old) in [(modules, own), (&mut world.by_name, all)] {
                 match old {
@@ -667,7 +708,7 @@ impl<'a> Edit<'a> {
                 };
             }
         }
-        if let Some(items) = self.old_items {
+        if let Some(items) = self.items {
             world.items.restore(items);
         }
         for (id, file) in self.written {
@@ -676,7 +717,38 @@ impl<'a> Edit<'a> {
     }
 }
 
+impl OldNames {
+    pub(super) fn restore(self, resolved: &mut Resolved) {
+        for (id, names) in self.files {
+            resolved.files[id.0 as usize] = names;
+        }
+        resolved.trait_imports = self.trait_imports;
+        resolved.world.imports.watched = self.watched;
+    }
+}
+
 impl Found {
+    /// What `record` will change.
+    pub(super) fn stood(&self, resolved: &Resolved) -> OldNames {
+        let old = |id: FileId| (id, resolved.files[id.0 as usize].clone());
+        OldNames {
+            files: self.names.iter().map(|(id, _)| old(*id)).collect(),
+            trait_imports: resolved.trait_imports.clone(),
+            watched: resolved.world.imports.watched.clone(),
+        }
+    }
+
+    /// How many names use each import now, where `before` says it of the
+    /// last revision and there are `imports` of them.
+    pub(super) fn uses(&self, before: &[u32], imports: usize) -> Vec<u32> {
+        let mut all = before.to_vec();
+        all.resize(imports, 0);
+        for (&leaf, &uses) in &self.import_uses {
+            all[leaf] = uses;
+        }
+        all
+    }
+
     /// Write the names of the files that were resolved again, with a warning
     /// for each import that nothing uses.
     pub(super) fn record(self, resolved: &mut Resolved, first: usize, import_uses: &[u32]) {
@@ -702,9 +774,12 @@ impl Found {
             let diags = &mut resolved.files[note.file.0 as usize].diags;
             note.report(&resolved.world, None, diags, &mut traits);
         }
-        for names in (resolved.files[first..].iter_mut().zip(reached)).filter(|(_, r)| *r) {
-            traits.append(&mut names.0.trait_imports);
-            (names.0.diags).sort_by_key(|d| d.primary.span.start);
+        let files = &resolved.world.files[first..];
+        let names = resolved.files[first..].iter_mut().zip(files).zip(reached);
+        for ((names, file), _) in names.filter(|(_, reached)| *reached) {
+            traits.append(&mut names.trait_imports);
+            (names.diags).extend(file.parsed.diags.iter().cloned());
+            (names.diags).sort_by_key(|d| d.primary.span.start);
         }
         // those of the libraries, then of modules, then of blocks
         traits.sort_by_key(|import| match own(import.file) {
