@@ -1,6 +1,6 @@
 // Reference calls for RFC 0088. The explicit arguments are the ones
 // the checker should eventually recover from the written evidence.
-use std::logical::{exact, sym};
+use std::logical::{exact, sym, snapshots, congr, Model};
 
 logic fn give<T: Copy + std::logical::ExactEquiv>(first: T, last: T, h: @(first == last))
     -> @(first == last)
@@ -69,4 +69,50 @@ pub logic fn stored(p: Snap<Pair>, _other: Snap<Pair>) -> @(p.x === p.y) {
 
 pub fn borrowed(p: &Pair, _other: &Pair) {
     let _fact: @(p.x === p.y) = exact<Nat>(p.same);
+}
+
+// A decoder can guarantee a prefix only in the successful arm. Once
+// the guarantee is stated, both uses of its application must agree.
+fn emit(byte: u8, out: &mut [u8], enabled: bool) -> (r: Option<usize>)
+    needs(@(0 < out.len()))
+    gives(
+        @(0 < final!(out).len()),
+        @(
+            match r {
+                Some(n) => forall |i: Nat|
+                    i < n ==> i < final!(out).len() ==> final!(out)[i] === byte,
+                None => true,
+            }
+        ),
+    )
+{
+    if enabled {
+        let bytes = snapshots(snap!(out));
+        let x = snap!(byte);
+        out[0] = byte;
+        let stored = std::logical::written(bytes, 0, |_u: Snap<u8>| x)(_, _);
+        let _first: @(out[0] === byte) = congr(stored, |v: Snap<u8>| u8::model(v));
+        let _copied: @(forall |i: Nat| i < 1 ==> i < out.len() ==> out[i] === byte) =
+            |i, _lo, _hi| {
+                let _index: @(i === 0) = _;
+                prove!(_) by |g: std::proof::Goal| g.search(names!())
+            };
+        return Some(1usize);
+    } else {
+        return None;
+    }
+}
+
+pub fn match_copy(byte: u8, out: &mut [u8], enabled: bool) needs(@(0 < out.len())) {
+    match emit(byte, &mut out, enabled) {
+        None => {},
+        Some(size) => {
+            let copied: @(forall |i: Nat| i < size ==> i < out.len() ==> out[i] === byte) = _;
+            if 0 < size {
+                let value: @(out[0] === byte) = copied(0, _, _);
+                let _eq: @(byte === out[0]) = sym(value);
+                let _direct: @(byte === out[0]) = sym(copied(0, _, _));
+            }
+        },
+    }
 }

@@ -36,10 +36,26 @@ fn proof_arguments_preserve_order_scope_and_versions() {
             "P0200",
         ),
         ("exact<Nat, a, b>({ h })", "exact(_)", "P0281"),
+        (
+            "None => {}",
+            "None => { prove!(out[0] === byte); }",
+            "P0312",
+        ),
+        ("out[0] = byte;", "out[0] = 0;", "P0200"),
+        (
+            "let _eq: @(byte === out[0])",
+            "out[0] = 0;\n                let _eq: @(byte === out[0])",
+            "P0200",
+        ),
+        (
+            "let _direct: @(byte === out[0])",
+            "out[0] = 0;\n                let _direct: @(byte === out[0])",
+            "P0200",
+        ),
     ] {
         assert_eq!(source.matches(before).count(), 1, "{before}");
         w.write("proof.prvb", source.replace(before, after));
-        let out = w.run(&["check", "proof.prvb"]);
+        let out = w.run(&["check", "--verify-incremental", "proof.prvb"]);
         let diagnostic = String::from_utf8_lossy(&out.stderr);
         assert!(
             !out.status.success() && diagnostic.contains(&format!("error[{expected}]")),
