@@ -1,9 +1,0 @@
-//~ question: Can Clone alone supply a snapshot equality for arbitrary T?
-//~ spec: gen.std, gen.std.clone.copy
-//~ rfc: 0177
-
-use std::clone::Clone;
-fn copy_clone<T: Clone>(x: &T) -> (r: T) gives(@(snap!(r) === snap!(x))) {
-    x.clone() //~ error[P0312]: the caller has no Copy bound
-}
-//~ if-run: a clone may replace a field absent from the model

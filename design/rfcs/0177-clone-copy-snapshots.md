@@ -1,156 +1,104 @@
 # RFC 0177: Cloning a Copy value preserves its snapshot
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/clone-copy-contract.md
 - **Supersedes:** none
 
 ## Summary
 
-The [owner chose](../decisions/clone-preserves-copy-snapshots.md) snapshot
-equality for Copy clones. This proposal puts the conditional proof on
-the existing method and exposes a logical proposition for membership in
-the Copy class. It requires no new trait. Acceptance authorizes a checked
-logical rule in Lean and Core and an update to the standard library.
-There is no change to the guard syntax or evidence rules of RFC 0173.
+Every Clone preserves the model. A Copy clone additionally preserves
+the snapshot. Express this with an implementation-defined relation on
+snapshots and a required proof method under `where Self: Copy`, using
+[RFC 0183](0183-guarded-methods.md). Keep the true default and the
+existing rules for opening definitions.
 
 ## Motivation
 
 A reading has a value and a tag. Its model retains only the value.
-Under today's contract this body passes even for a Copy reading.
+Rebuilding it with a fresh tag can preserve the model. On a Copy
+reading, a caller may rely on retaining the original tag too.
+The two results of one call let generic clients choose how much
+evidence they need.
 
 ```proverb
-fn clone(&self) -> (r: Self) gives(@(r === self)) {
-    Reading { value: self.value, tag: 0 }
-}
-```
+use std::clone::Clone;
 
-A caller that could copy the entire reading can lose the tag by calling
-`clone`. The following client should check for any type with both bounds.
-
-```proverb
 fn copy_clone<T: Clone + Copy>(x: &T) -> (r: T)
     gives(@(snap!(r) === snap!(x)))
 {
-    x.clone()
+    let y # (_same, link) = x.clone();
+    let _exact: @(snap!(y) === snap!(x)) = T::copy_exact<{snap!(x)}, {snap!(y)}>(link);
+    y
 }
 ```
-
-With the pre-change compiler, `proverb elab` admitted the resetting
-implementation using the old signature and rejected this client with
-P0312. It also rejected a separate trait guarded by `Self: Copy` with
-P0225. The proposed examples below are specification tests awaiting
-implementation.
 
 ## Design
 
-Import `std::marker::is_copy` in `std/clone.prvb`.
+[Chapter 177](../../spec/177-proposed-clone-copy-snapshots.md)
+gives the complete signature. A relation allows several valid
+representations of one model, which is useful for an allocating clone.
+Every implementation proves both model identity and its chosen
+relation. A Copy implementation can choose snapshot identity and
+return the relation proof itself in `copy_exact`. A relation admitting
+two distinct snapshots cannot discharge that obligation.
 
-```proverb
-pub trait Clone: Model {
-    fn clone(&self) -> (r: Self)
-        gives(@(r === self), @(is_copy<Self>() ==> snap!(r) === snap!(self)));
-}
-```
+The relation defaults to `true`. Under
+[chapter 22](../../spec/22-logical-unfolding.md), an inherited body
+stays opaque. The [owner chose](../decisions/clone-relation.md)
+to repeat a trivial definition where needed. A non-Copy implementation
+can then open its own body in its contract. Retain the true default
+even while this repetition is needed. Revisit it when RFC 0063 lands.
 
-The two results describe the same call. A client with only a Clone
-bound gets the implication along with the model equality. A Copy bound
-supplies its premise. A known move-only implementation can prove the
-implication by exclusion. A generic implementation with an unresolved
-premise must still prove the implication. Checking it only for the
-instantiations in the current program would let a downstream caller
-break the guarantee.
+A wrapper with an unresolved Copy condition still owes the law. The
+method may use the evidence its condition supplies. This rule neither
+invents a component bound nor promises a derive for every wrapper.
+A caller may bind the second proof and apply the law explicitly.
+The example supplies both arguments. The current elaborator can infer
+them from `link`, as discussed in [RFC 0088](0088-proof-argument-inference.md).
+This contract requires no new inference or automatic application of laws.
 
-Use ordinary proof checking for implication, with class evidence checked
-by the kernel. A positive certificate names the type and a derivation of
-its Copy judgment. A negative certificate must show a structural reason
-no legal substitution can yield Copy. For example, a move-only nominal
-head suffices, as does a required component known to be move-only.
-Failure of search, ambiguity, cycles and resource limits yield neither
-certificate. Respect type equalities and normalization of associated
-types. An abstract projection can later resolve to a Copy type.
-
-Allow no conversion of a logical premise to permission to duplicate a
-runtime value. An implication proof may reason about snapshots under
-its premise. Runtime operations in the implementation must type check
-with the original bounds. The predicate describes the language class,
-independently of the machine model's `foundation::typed::copyable`.
-Snapshot equality compares logical snapshots. It says nothing about
-padding bytes or where the result is stored.
-
-The [proposed rules](../../spec/177-proposed-clone-copy-snapshots.md)
-apply to both ordinary proof results and implicit ones, following
-[RFC 0135](0135-contracts-as-parameters.md). Keep [full signature
-restatement](../decisions/impls-restate-full-trait-signatures.md).
-The library and downstream implementations must add the implication
-even when its premise is impossible. Update `clone_from` to carry the
-same fact about the destination after the call. Check old callers
-that bind proof results explicitly for the extra result.
-
-A generic Copy wrapper storing a `T` directly illustrates why logical
-decomposition matters. When proving the wrapper's implication, its
-premise implies the field's class proposition by RFC 0162. Applying
-the implication returned by the field clone now establishes equality
-of the field snapshots. Through `Ptr<T>` that inference would be invalid.
+On the library stack providing `std::clone::clone_from` (PR #949),
+the helper forwards both facts. A caller under a bound uses the
+declared relation. A direct call to a concrete member can instead see
+an expanded proposition in its written signature (chapter 41).
+Passing a law to a generic caller uses the checked adapter for that
+signature. The `clone-from` case applies the law generically.
 
 ## Rules
 
 | Rule | Examples |
 |---|---|
-| `logic.hole.fact` | `litmus/gen-trait/clone-class-bound.accept.prvb`, `litmus/gen-trait/clone-wrapper.accept.prvb`, `litmus/gen-trait/clone-class-open.reject.prvb`, `litmus/gen-trait/clone-class-negative.reject.prvb` |
-| `mod.std.builtin` | `litmus/gen-trait/clone-class-bound.accept.prvb`, `litmus/gen-trait/clone-class-open.reject.prvb` |
-| `gen.std` | `litmus/gen-trait/clone-copy-bound.accept.prvb`, `litmus/gen-trait/clone-model-alone.reject.prvb`, `litmus/gen-trait/clone-tag.accept.prvb`, `litmus/gen-trait/clone-tag.reject.prvb` |
-| `logic.class.copy` | `litmus/gen-trait/clone-wrapper.accept.prvb`, `litmus/gen-trait/clone-pointee.reject.prvb`, `litmus/gen-trait/clone-proof-only.reject.prvb`, `litmus/gen-trait/clone-class-bound.accept.prvb`, `litmus/gen-trait/clone-class-open.reject.prvb`, `litmus/gen-trait/clone-class-negative.reject.prvb`, `litmus/gen-trait/clone-move-only.accept.prvb` |
-| `gen.std.clone.copy` | `litmus/gen-trait/clone-wrapper.accept.prvb`, `litmus/gen-trait/clone-tag.accept.prvb`, `litmus/gen-trait/clone-tag.reject.prvb`, `litmus/gen-trait/clone-move-only.accept.prvb`, `litmus/gen-trait/clone-copy-bound.accept.prvb`, `litmus/gen-trait/clone-model-alone.reject.prvb` |
+| `gen.std` | `litmus-packages/clone-contract/model-alone.reject.json`, `litmus-packages/clone-contract/model.accept.json` |
+| `gen.std.clone.copy` | `litmus-packages/clone-contract/clone-from.accept.json`, `litmus-packages/clone-contract/copy-bound.accept.json`, `litmus-packages/clone-contract/copy-explicit.accept.json`, `litmus-packages/clone-contract/missing-bound.reject.json`, `litmus-packages/clone-contract/move-only.accept.json`, `litmus-packages/clone-contract/tag.accept.json`, `litmus-packages/clone-contract/tag.reject.json`, `litmus-packages/clone-contract/value.reject.json`, `litmus-packages/clone-contract/inherited.reject.json`, `litmus-packages/clone-contract/law.reject.json`, `litmus-packages/clone-contract/omitted-guard.reject.json`, `litmus-packages/clone-contract/weak.reject.json` |
 
 ## Interactions
 
 | Area | Effect |
 |---|---|
-| Types and interfaces | Resolve the public built-in by identity. No automatic Clone implementation or implication between bounds. |
-| Contracts, logic and proofs | Model identity remains unconditional. The second proof is an ordinary implication. A model can forget the tag even when it has exact equivalence. |
-| Ownership and permissions | All existing move and borrow checks still apply. A shared Ref clone retains its handle and lifetime. Reading still needs Alive. |
-| Erasure and runtime behavior | Erase both proofs. Dispatch, calling convention and number of calls remain unchanged. |
-| Modules, compilation and caching | Invalidate dependent facts when class declarations, field requirements or associated equalities change. Recheck imported implementations against the new signature and reject stale proof artifacts. |
-| C interoperability | No new runtime data or C operation. |
-| Diagnostics | Report a failed snapshot proof at the return with the active Copy premise. A missing result on an old implementation is a signature mismatch. |
-| Trust model and Lean model | Check class certificates and substitution stability in Lean before Core. Add no axiom, trusted function or unchecked frontend answer. |
+| Types and interfaces | Ordinary Copy condition. Every override repeats it. No implicit Clone implementation or ExactClone trait. |
+| Contracts, logic and proofs | Retain the first result. The second relates the same two snapshots used by the law. Update callers explicitly binding proof results. |
+| Ownership and permissions | The guarantee concerns snapshots, independent of storage addresses and padding. Cloning a shared handle grants no new permission to read through it. |
+| Erasure and runtime behavior | Both proofs erase. Each client clones once. |
+| Modules, compilation and caching | This is a breaking signature change. Recheck all implementations, derived code and imported evidence, including omitted laws when Copy eligibility changes. |
+| C interoperability | No new representation or calling convention. |
+| Diagnostics | Existing errors cover a missing law, missing bound, unauthorized opening or failed proof. |
+| Trust model and Lean model | Existing method and proof rules check the evidence. No built-in predicate, class certificate, axiom, or additional search step. |
 
 ## Alternatives
 
-* Keeping model equality alone admits the tag counterexample. Requiring
-  snapshot equality everywhere would constrain representation choices
-  for owning containers.
-* RFC 0173 currently reduces class requirements of ordinary implementations
-  when checking coverage. It could reuse that machinery to handle a
-  direct `Self: Copy` guard by restricting a generic head to exactly its
-  Copy cases. For example, this would let the owner of a trait require
-  a second implementation for `Wrap<T>` whenever `T: Copy`. The extra
-  implementation still needs
-  evidence connecting its law to the result of this particular call.
-  [Explicit use](../decisions/explicit-whenever-use.md) also leaves
-  `T: Clone + Copy` without that trait. A stronger second method would
-  leave the original method unconstrained.
-* New guarded result syntax could confine class reasoning to results.
-  It would need a counterpart for explicit proof results and rules
-  for their arity and use. The proposed implication has a fixed arity.
-* Special treatment for Clone would require a compiler-recognized method
-  and a hidden proof contract. The logical predicate is usable by
-  ordinary generic wrappers too.
+The [earlier draft](https://github.com/nikhilgarg28/proverb/tree/f121cdc9d)
+proposed a built-in proposition for Copy membership. It required new
+proof rules. Unconditional snapshot equality would rule out otherwise
+valid changes of storage. A second cloning operation with a stronger
+contract leaves the original operation unconstrained.
 
 ## Prior art
 
 [Rust's Clone documentation](https://doc.rust-lang.org/std/clone/trait.Clone.html#how-can-i-implement-clone)
-describes copying as the expected behavior of a Copy clone. Here the
-postcondition is checked for each implementation and available in proofs.
+describes copying as the expected behavior of a Copy clone.
+Proverb checks the relationship for each implementation.
 
 ## Unresolved questions
 
-The [decision issue](../../issues/clone-copy-contract.md) asks how to
-express the chosen guarantee. Recommend the logical predicate above.
-After acceptance, first check the class rules and their behavior under
-substitution in Lean, including adversarial Core inputs. Then implement
-resolution and proof checking, migrate std and the examples together,
-and run the paired programs, stored-library checks at both widths and
-public clients across backends. Include a rejected use of a forged class
-fact and an incremental edit that changes a move-only type to Copy.
-No implementation or trust change is part of this proposal.
+None for this contract. The ergonomics of opening inherited predicates
+are tracked in [the default decision](../../issues/clone-inherited-predicate.md).

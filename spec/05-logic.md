@@ -379,17 +379,6 @@ Whether a premise is known, or a conclusion denied, is read by its form:
 | `b === false`, for a `bool` | `b === true` is denied | `b === true` is known |
 | a comparison, as `x < 7` | the negation of its opposite is a fact, as `!(x >= 7)` | its opposite is a fact, as `x >= 7` |
 
-**Proposed extension in [RFC 0177](../design/rfcs/0177-clone-copy-snapshots.md).**
-For `_` and omitted proofs, include the certified facts of
-[logic.class.copy](177-proposed-clone-copy-snapshots.md) for class
-propositions occurring in the goal or available facts. Reduce only
-the component requirements of these types. Memoize visited requirements
-and apply the class recursion rule. An unresolved requirement yields
-neither a positive nor a negative fact. To prove an implication goal
-`is_copy<T>() ==> P`, also try proving `P` with that premise added as
-a local fact. Discharge the premise at the end of this subproof.
-Never export facts depending on it outside the implication.
-
 A fact that is a negation gives facts in the same way: `!(p || q)` gives `!p`
 and `!q`; `!(p && q)` gives `!q` where `p` is known, and `!p` where `q` is;
 `!(p ==> q)` gives `p` and `!q`; and `!!p` gives `p`. The last two give `p`

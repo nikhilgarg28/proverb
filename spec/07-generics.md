@@ -208,10 +208,9 @@ components' relations where it implements them: two `Seq`s are equivalent
 when they have one length and equivalent elements.
 
 r[gen.std]
-The standard traits for runtime types state their laws against the
-model, so that library code relies on them by proof and not by convention.
-A runtime trait holds a method and its contract; the laws are those of
-the model's relation and are proved once, on the model type.
+Runtime traits state contracts on methods. Comparison laws are proved
+on the model type. A law that constrains representation can also relate
+snapshots, as in `Clone::copy_exact`.
 
 | Trait | Builds on | Contract |
 |---|---|---|
@@ -222,7 +221,7 @@ the model's relation and are proved once, on the model type.
 | `Clone` | `Model` | The clone preserves the model (`r === self`). Under `Self: Copy` it also preserves the snapshot (`snap!(r) === snap!(self)`). |
 | `Hash` | `Model` | A logic fn `trace` gives the sequence of events a model feeds to a hasher. `hash` feeds exactly that, and equivalent models have the same trace |
 
-`a == b` in runtime code calls `PartialEq::eq`. **Proposed amendment
+`a == b` in runtime code calls `PartialEq::eq`. **Amendment
 in [RFC 0177](../design/rfcs/0177-clone-copy-snapshots.md).** The
 extra guarantee belongs to the result of `Clone::clone` itself. It applies
 equally to handwritten and generated implementations, even for a custom

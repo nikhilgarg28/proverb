@@ -452,11 +452,6 @@ there, such as `std::any::Any`, names the same declaration, and is "the
 prelude's `Any`" of `syntax.any.type` and `syntax.any.pattern`. No `impl`
 block names it ([gen.any.no-impl](23-trait-values.md)).
 
-**Proposed addition in [RFC 0177](../design/rfcs/0177-clone-copy-snapshots.md).**
-The public built-in logical function
-`std::marker::is_copy<T: ?Discard>() -> Prop` is outside the prelude.
-It has the meaning given in [logic.class.copy](177-proposed-clone-copy-snapshots.md).
-
 r[mod.std.pending]
 In `std`, a function's body may be written `{ .. }`: the function is
 declared and its body is still to be written. A call of it is checked

@@ -1,0 +1,13 @@
+{
+  "question": "Does Clone alone preserve the model?",
+  "spec": [
+    "gen.std",
+    "gen.std.clone.copy"
+  ],
+  "rfc": "0177",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::clone::Clone;\n\nfn by_model<T: Clone>(x: &T) -> (r: T) gives(@(r === x)) {\n    x.clone()\n}\n"
+  }
+}
