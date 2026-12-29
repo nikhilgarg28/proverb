@@ -30,6 +30,7 @@ use std::logical::{
     List,
     Model,
     ModelOf,
+    PartialOrder,
     TotalOrder,
     length,
     modify,
@@ -1532,7 +1533,7 @@ fn larger_child<T: ?Discard + Model + Ord>(s: &[T], j: usize, end: usize) -> (m:
                                 bk: @(k < length(snapshots<T>(snap!(s)))),
                                 bm: @(m < length(snapshots<T>(snap!(s)))),
                             |
-                                <ModelOf<T> as TotalOrder>::le(
+                                <ModelOf<T> as PartialOrder>::le(
                                     T::model(read_at(snapshots<T>(snap!(s)), k, bk)),
                                     T::model(read_at(snapshots<T>(snap!(s)), m, bm)),
                                 )
@@ -1547,14 +1548,14 @@ fn larger_child<T: ?Discard + Model + Ord>(s: &[T], j: usize, end: usize) -> (m:
     let right = !inverted(&s[l], &s[r]);
     let up: @(
         right
-            ==> <ModelOf<T> as TotalOrder>::le(
+            ==> <ModelOf<T> as PartialOrder>::le(
                 T::model(read_at(xs, l, a)),
                 T::model(read_at(xs, r, b)),
             )
     ) = _;
     let down: @(
         !right
-            ==> <ModelOf<T> as TotalOrder>::le(
+            ==> <ModelOf<T> as PartialOrder>::le(
                 T::model(read_at(xs, r, b)),
                 T::model(read_at(xs, l, a)),
             )
@@ -1563,7 +1564,7 @@ fn larger_child<T: ?Discard + Model + Ord>(s: &[T], j: usize, end: usize) -> (m:
     let c: @(m < s.len()) = _;
     let _best =
         choose_child(
-            |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as TotalOrder>::le(
+            |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as PartialOrder>::le(
                 T::model(pair.0),
                 T::model(pair.1),
             ),
@@ -1601,7 +1602,7 @@ fn only_child<T: ?Discard + Model + Ord>(s: &[T], j: usize, end: usize) -> (m: u
                                 bk: @(k < length(snapshots<T>(snap!(s)))),
                                 bm: @(m < length(snapshots<T>(snap!(s)))),
                             |
-                                <ModelOf<T> as TotalOrder>::le(
+                                <ModelOf<T> as PartialOrder>::le(
                                     T::model(read_at(snapshots<T>(snap!(s)), k, bk)),
                                     T::model(read_at(snapshots<T>(snap!(s)), m, bm)),
                                 )
@@ -1614,7 +1615,7 @@ fn only_child<T: ?Discard + Model + Ord>(s: &[T], j: usize, end: usize) -> (m: u
     let _none: @(!(l + 1 < end)) = _;
     let _best =
         best_child(
-            |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as TotalOrder>::le(
+            |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as PartialOrder>::le(
                 T::model(pair.0),
                 T::model(pair.1),
             ),
@@ -1654,14 +1655,14 @@ fn sink_once<T: ?Discard + Model + Ord, original: List<Snap<T>>, start: Nat, end
                                 bk: @(k < length(snapshots<T>(snap!(s)))),
                                 bm: @(m < length(snapshots<T>(snap!(s)))),
                             |
-                                <ModelOf<T> as TotalOrder>::le(
+                                <ModelOf<T> as PartialOrder>::le(
                                     T::model(read_at(snapshots<T>(snap!(s)), k, bk)),
                                     T::model(read_at(snapshots<T>(snap!(s)), m, bm)),
                                 )
         ),
         state: @(
             sinking(
-                |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as TotalOrder>::le(
+                |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as PartialOrder>::le(
                     T::model(pair.0),
                     T::model(pair.1),
                 ),
@@ -1678,7 +1679,7 @@ fn sink_once<T: ?Discard + Model + Ord, original: List<Snap<T>>, start: Nat, end
         @(
             moved
                 ==> sinking(
-                    |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as TotalOrder>::le(
+                    |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as PartialOrder>::le(
                         T::model(pair.0),
                         T::model(pair.1),
                     ),
@@ -1692,7 +1693,7 @@ fn sink_once<T: ?Discard + Model + Ord, original: List<Snap<T>>, start: Nat, end
         @(
             !moved
                 ==> heaped(
-                    |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as TotalOrder>::le(
+                    |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as PartialOrder>::le(
                         T::model(pair.0),
                         T::model(pair.1),
                     ),
@@ -1709,11 +1710,14 @@ fn sink_once<T: ?Discard + Model + Ord, original: List<Snap<T>>, start: Nat, end
     let b: @(m < s.len()) = _;
     if !inverted(&s[m], &s[j]) {
         let pair: @(
-            <ModelOf<T> as TotalOrder>::le(T::model(read_at(xs, m, b)), T::model(read_at(xs, j, a)))
+            <ModelOf<T> as PartialOrder>::le(
+                T::model(read_at(xs, m, b)),
+                T::model(read_at(xs, j, a)),
+            )
         ) = _;
         let _done =
             close_hole(
-                |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as TotalOrder>::le(
+                |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as PartialOrder>::le(
                     T::model(pair.0),
                     T::model(pair.1),
                 ),
@@ -1723,7 +1727,7 @@ fn sink_once<T: ?Discard + Model + Ord, original: List<Snap<T>>, start: Nat, end
                 end,
                 model!(j),
                 best_stays(
-                    |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as TotalOrder>::le(
+                    |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as PartialOrder>::le(
                         T::model(pair.0),
                         T::model(pair.1),
                     ),
@@ -1733,7 +1737,7 @@ fn sink_once<T: ?Discard + Model + Ord, original: List<Snap<T>>, start: Nat, end
                     model!(m),
                     b,
                     a,
-                    |x, y, z, h, k| <ModelOf<T> as TotalOrder>::le_trans(
+                    |x, y, z, h, k| <ModelOf<T> as PartialOrder>::le_trans(
                         T::model(x),
                         T::model(y),
                         T::model(z),
@@ -1748,7 +1752,7 @@ fn sink_once<T: ?Discard + Model + Ord, original: List<Snap<T>>, start: Nat, end
         return false;
     }
     let pair: @(
-        <ModelOf<T> as TotalOrder>::le(T::model(read_at(xs, j, a)), T::model(read_at(xs, m, b)))
+        <ModelOf<T> as PartialOrder>::le(T::model(read_at(xs, j, a)), T::model(read_at(xs, m, b)))
     ) = _;
     s.swap(j, m);
     let ys: List<Snap<T>> = snapshots<T>(snap!(s));
@@ -1763,7 +1767,7 @@ fn sink_once<T: ?Discard + Model + Ord, original: List<Snap<T>>, start: Nat, end
     ) = _;
     let _moved =
         sink(
-            |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as TotalOrder>::le(
+            |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as PartialOrder>::le(
                 T::model(pair.0),
                 T::model(pair.1),
             ),
@@ -1805,7 +1809,7 @@ fn sift_down<T: ?Discard + Model + Ord, original: List<Snap<T>>>(
         @(end <= s.len()),
         entry: @(
             sinking(
-                |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as TotalOrder>::le(
+                |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as PartialOrder>::le(
                     T::model(pair.0),
                     T::model(pair.1),
                 ),
@@ -1821,7 +1825,7 @@ fn sift_down<T: ?Discard + Model + Ord, original: List<Snap<T>>>(
         @(final!(s).len() === s.len()),
         @(
             heaped(
-                |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as TotalOrder>::le(
+                |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as PartialOrder>::le(
                     T::model(pair.0),
                     T::model(pair.1),
                 ),
@@ -1841,7 +1845,7 @@ fn sift_down<T: ?Discard + Model + Ord, original: List<Snap<T>>>(
     let mut from: @(start <= j) = _;
     let mut state: @(
         sinking(
-            |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as TotalOrder>::le(
+            |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as PartialOrder>::le(
                 T::model(pair.0),
                 T::model(pair.1),
             ),
@@ -1871,7 +1875,7 @@ fn sift_down<T: ?Discard + Model + Ord, original: List<Snap<T>>>(
         }
         let _done =
             close_leaf(
-                |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as TotalOrder>::le(
+                |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as PartialOrder>::le(
                     T::model(pair.0),
                     T::model(pair.1),
                 ),
@@ -1888,7 +1892,7 @@ fn sift_down<T: ?Discard + Model + Ord, original: List<Snap<T>>>(
     let full: @(end <= 2 * j + 1) = _;
     let _done =
         close_leaf(
-            |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as TotalOrder>::le(
+            |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as PartialOrder>::le(
                 T::model(pair.0),
                 T::model(pair.1),
             ),
@@ -1908,7 +1912,7 @@ fn build_heap<T: ?Discard + Model + Ord>(s: &mut [T])
         @(final!(s).len() === s.len()),
         @(
             heaped(
-                |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as TotalOrder>::le(
+                |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as PartialOrder>::le(
                     T::model(pair.0),
                     T::model(pair.1),
                 ),
@@ -1927,7 +1931,7 @@ fn build_heap<T: ?Discard + Model + Ord>(s: &mut [T])
     let mut within: @(lo <= n) = _;
     let mut state: @(
         heaped(
-            |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as TotalOrder>::le(
+            |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as PartialOrder>::le(
                 T::model(pair.0),
                 T::model(pair.1),
             ),
@@ -1938,7 +1942,7 @@ fn build_heap<T: ?Discard + Model + Ord>(s: &mut [T])
         )
     ) =
         start_heap(
-            |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as TotalOrder>::le(
+            |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as PartialOrder>::le(
                 T::model(pair.0),
                 T::model(pair.1),
             ),
@@ -1953,7 +1957,7 @@ fn build_heap<T: ?Discard + Model + Ord>(s: &mut [T])
         let next: @(lo === j + 1) = _;
         let _hole =
             open_hole(
-                |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as TotalOrder>::le(
+                |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as PartialOrder>::le(
                     T::model(pair.0),
                     T::model(pair.1),
                 ),
@@ -1974,7 +1978,7 @@ fn build_heap<T: ?Discard + Model + Ord>(s: &mut [T])
     let zero: @(lo === 0) = _;
     let _whole =
         heap_from(
-            |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as TotalOrder>::le(
+            |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as PartialOrder>::le(
                 T::model(pair.0),
                 T::model(pair.1),
             ),
@@ -1997,7 +2001,7 @@ pub(super) fn unstable<T: ?Discard + Model + Ord>(s: &mut [T])
                     ==> forall |k: Nat|
                         k < j
                             ==> k < final!(s).len()
-                                ==> <ModelOf<T> as TotalOrder>::le(final!(s)[k], final!(s)[j])
+                                ==> <ModelOf<T> as PartialOrder>::le(final!(s)[k], final!(s)[j])
         ),
         @(final!(s).len() === s.len()),
         @(permutation(snapshots<T>(snap!(s)), snapshots<T>(snap!(final!(s))))),
@@ -2015,7 +2019,7 @@ pub(super) fn unstable<T: ?Discard + Model + Ord>(s: &mut [T])
     let mut within: @(end <= n) = _;
     let mut state: @(
         heaped(
-            |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as TotalOrder>::le(
+            |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as PartialOrder>::le(
                 T::model(pair.0),
                 T::model(pair.1),
             ),
@@ -2045,7 +2049,7 @@ pub(super) fn unstable<T: ?Discard + Model + Ord>(s: &mut [T])
         ) = _;
         let _hole =
             retire(
-                |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as TotalOrder>::le(
+                |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as PartialOrder>::le(
                     T::model(pair.0),
                     T::model(pair.1),
                 ),
@@ -2061,7 +2065,7 @@ pub(super) fn unstable<T: ?Discard + Model + Ord>(s: &mut [T])
                 same,
                 exact,
                 |x| <ModelOf<T> as TotalOrder>::le_refl(T::model(x)),
-                |x, y, z, h, k| <ModelOf<T> as TotalOrder>::le_trans(
+                |x, y, z, h, k| <ModelOf<T> as PartialOrder>::le_trans(
                     T::model(x),
                     T::model(y),
                     T::model(z),
@@ -2079,7 +2083,7 @@ pub(super) fn unstable<T: ?Discard + Model + Ord>(s: &mut [T])
     let done: @(end <= 1) = _;
     let _perm =
         finish_permutation(
-            |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as TotalOrder>::le(
+            |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as PartialOrder>::le(
                 T::model(pair.0),
                 T::model(pair.1),
             ),
@@ -2091,7 +2095,7 @@ pub(super) fn unstable<T: ?Discard + Model + Ord>(s: &mut [T])
         );
     let _sorted =
         finish_heap(
-            |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as TotalOrder>::le(
+            |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as PartialOrder>::le(
                 T::model(pair.0),
                 T::model(pair.1),
             ),

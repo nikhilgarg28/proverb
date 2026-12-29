@@ -1,9 +1,25 @@
 // `Result`: a value, or an error (`types.class.discard.param`).
 
 use std::ops::{abort, Branch, Try};
-use std::logical::{DecidableEq, Equiv, ExactEquiv, False, ModelOf, PartialEquiv, TotalOrder};
+use std::logical::{
+    DecidableEq,
+    Equiv,
+    ExactEquiv,
+    False,
+    ModelOf,
+    PartialEquiv,
+    PartialOrder,
+    TotalOrder,
+};
 use std::proof::Goal;
 use std::cmp::{PartialEq, Eq, PartialOrd, Ord, Ordering};
+use std::default::Default;
+use std::lifetime::{Alive, Ref, RefMut, Part, PartMut, project_mut, project_ref, find_ref};
+use std::logical::{subst, sym};
+use std::iter::{Iter, Once, once, empty};
+use std::ops::Deref;
+use std::ops::DerefMut;
+use std::lifetime::{deref_ref, try_deref_mut};
 
 #[derive(Copy, Literal, Model(derive(DecidableEq)))]
 pub enum Result<T: ?Discard, E: ?Discard> {
@@ -14,13 +30,10 @@ pub enum Result<T: ?Discard, E: ?Discard> {
 impl<T: ?Discard, E: ?Discard> Result<T, E> {
     pub fn is_ok(&self) -> (r: bool)
         gives(
-            @(
-                r
-                    <==> match self {
-                        Ok(_) => true,
-                        Err(_) => false,
-                    }
-            ),
+            @(r <==> match self {
+                Ok(_) => true,
+                Err(_) => false,
+            }),
         )
     {
         match &self {
@@ -31,18 +44,25 @@ impl<T: ?Discard, E: ?Discard> Result<T, E> {
 
     pub fn is_err(&self) -> (r: bool)
         gives(
-            @(
-                r
-                    <==> match self {
-                        Ok(_) => false,
-                        Err(_) => true,
-                    }
-            ),
+            @(r <==> match self {
+                Ok(_) => false,
+                Err(_) => true,
+            }),
         )
     {
         match &self {
             Ok(_) => false,
             Err(_) => true,
+        }
+    }
+
+    pub fn unwrap_err(self) -> (e: E)
+        needs(@(matches!(self, Err(_))))
+        gives(@(snap!(self) === Err(snap!(e))))
+    {
+        match self {
+            Ok(_) => unreachable(_),
+            Err(e) => e,
         }
     }
 
@@ -63,6 +83,189 @@ impl<T: ?Discard, E: ?Discard> Result<T, E> {
         match self {
             Ok(x) => x,
             Err(_) => abort(),
+        }
+    }
+}
+
+impl<T: ?Discard, E> Result<T, E> {
+    pub fn inspect_err(self, f: |&E|) -> (r: Self) gives(@(r === self)) {
+        match &self {
+            Ok(_) => {},
+            Err(e) => f(&e),
+        }
+        self
+    }
+
+    pub fn ok(self) -> (r: Option<T>)
+        gives(
+            @(r === match self {
+                Ok(x) => Some(x),
+                Err(_) => None,
+            }),
+        )
+    {
+        match self {
+            Ok(x) => Some(x),
+            Err(_) => None,
+        }
+    }
+}
+
+impl<T, E: ?Discard> Result<T, E> {
+    pub fn inspect(self, f: |&T|) -> (r: Self) gives(@(r === self)) {
+        match &self {
+            Ok(x) => f(&x),
+            Err(_) => {},
+        }
+        self
+    }
+
+    pub fn err(self) -> (r: Option<E>)
+        gives(
+            @(r === match self {
+                Ok(_) => None,
+                Err(e) => Some(e),
+            }),
+        )
+    {
+        match self {
+            Ok(_) => None,
+            Err(e) => Some(e),
+        }
+    }
+}
+
+impl<T: ?Discard, E: ?Discard> Result<Result<T, E>, E> {
+    pub fn flatten(self) -> (r: Result<T, E>)
+        gives(
+            @(r === match self {
+                Ok(inner) => inner,
+                Err(e) => Err(e),
+            }),
+        )
+    {
+        match self {
+            Ok(inner) => inner,
+            Err(e) => Err(e),
+        }
+    }
+}
+
+impl<T: ?Discard, E: ?Discard> Result<Option<T>, E> {
+    pub fn transpose(self) -> Option<Result<T, E>> {
+        match self {
+            Ok(value) => match value {
+                Some(x) => Some(Ok(x)),
+                None => None,
+            },
+            Err(e) => Some(Err(e)),
+        }
+    }
+}
+
+impl<T, E> Result<T, E> {
+    pub fn unwrap_or(self, fallback: T) -> (r: T)
+        gives(
+            @(r === match self {
+                Ok(x) => x,
+                Err(_) => fallback,
+            }),
+        )
+    {
+        match self {
+            Ok(x) => x,
+            Err(_) => fallback,
+        }
+    }
+
+    pub fn and<U>(self, other: Result<U, E>) -> (r: Result<U, E>)
+        gives(
+            @(r === match self {
+                Ok(_) => other,
+                Err(e) => Err(e),
+            }),
+        )
+    {
+        match self {
+            Ok(_) => other,
+            Err(e) => Err(e),
+        }
+    }
+
+    pub fn or<F>(self, other: Result<T, F>) -> (r: Result<T, F>)
+        gives(
+            @(r === match self {
+                Ok(x) => Ok(x),
+                Err(_) => other,
+            }),
+        )
+    {
+        match self {
+            Ok(x) => Ok(x),
+            Err(_) => other,
+        }
+    }
+
+    pub fn map<U = T>(self, f: |T| -> U) -> Result<U, E> {
+        match self {
+            Ok(x) => Ok(f(x)),
+            Err(e) => Err(e),
+        }
+    }
+
+    pub fn map_err<F = E>(self, f: |E| -> F) -> Result<T, F> {
+        match self {
+            Ok(x) => Ok(x),
+            Err(e) => Err(f(e)),
+        }
+    }
+
+    pub fn map_or_else<U = T>(self, fallback: |E| -> U, f: |T| -> U) -> U {
+        match self {
+            Ok(x) => f(x),
+            Err(e) => fallback(e),
+        }
+    }
+
+    pub fn map_or<U>(self, fallback: U, f: |T| -> U) -> U {
+        match self {
+            Ok(x) => f(x),
+            Err(_) => fallback,
+        }
+    }
+
+    pub fn unwrap_or_else(self, f: |E| -> T) -> T {
+        match self {
+            Ok(x) => x,
+            Err(e) => f(e),
+        }
+    }
+
+    pub fn and_then<U>(self, f: |T| -> Result<U, E>) -> Result<U, E> {
+        match self {
+            Ok(x) => f(x),
+            Err(e) => Err(e),
+        }
+    }
+
+    pub fn or_else<F>(self, f: |E| -> Result<T, F>) -> Result<T, F> {
+        match self {
+            Ok(x) => Ok(x),
+            Err(e) => f(e),
+        }
+    }
+
+    pub fn is_ok_and(self, f: |T| -> bool) -> bool {
+        match self {
+            Ok(x) => f(x),
+            Err(_) => false,
+        }
+    }
+
+    pub fn is_err_and(self, f: |E| -> bool) -> bool {
+        match self {
+            Ok(_) => false,
+            Err(e) => f(e),
         }
     }
 }
@@ -215,7 +418,26 @@ where ModelOf<T>: ExactEquiv, ModelOf<E>: ExactEquiv
 impl<T: ?Discard + Eq, E: ?Discard + Eq> Eq for Result<T, E> {}
 
 impl<T: ?Discard + PartialOrd, E: ?Discard + PartialOrd> PartialOrd for Result<T, E> {
-    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
+    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>)
+        gives(
+            @(match r {
+                Some(o) => match o {
+                    Ordering::Less => <ModelOf<Self> as PartialOrder>::le(self, other)
+                        && !<ModelOf<Self> as PartialOrder>::le(other, self)
+                        && !(self == other),
+                    Ordering::Equal => self == other
+                        && <ModelOf<Self> as PartialOrder>::le(self, other)
+                        && <ModelOf<Self> as PartialOrder>::le(other, self),
+                    Ordering::Greater => <ModelOf<Self> as PartialOrder>::le(other, self)
+                        && !<ModelOf<Self> as PartialOrder>::le(self, other)
+                        && !(self == other),
+                },
+                None => !<ModelOf<Self> as PartialOrder>::le(self, other)
+                    && !<ModelOf<Self> as PartialOrder>::le(other, self)
+                    && !(self == other),
+            }),
+        )
+    {
         match &self {
             Ok(a) => match &other {
                 Ok(b) => a.partial_cmp(&b),
@@ -232,19 +454,16 @@ impl<T: ?Discard + PartialOrd, E: ?Discard + PartialOrd> PartialOrd for Result<T
 impl<T: ?Discard + Ord, E: ?Discard + Ord> Ord for Result<T, E> {
     fn cmp(&self, other: &Self) -> (r: Ordering)
         gives(
-            @(
-                match r {
-                    Ordering::Less => <ModelOf<Self> as TotalOrder>::le(self, other)
-                        && !<ModelOf<Self> as TotalOrder>::le(other, self)
-                        && !(self == other),
-                    Ordering::Equal => self == other
-                        && <ModelOf<Self> as TotalOrder>::le(self, other)
-                        && <ModelOf<Self> as TotalOrder>::le(other, self),
-                    Ordering::Greater => <ModelOf<Self> as TotalOrder>::le(other, self)
-                        && !<ModelOf<Self> as TotalOrder>::le(self, other)
-                        && !(self == other),
-                }
-            ),
+            @(match r {
+                Ordering::Less => <ModelOf<Self> as PartialOrder>::le(self, other)
+                    && !<ModelOf<Self> as PartialOrder>::le(other, self)
+                    && !(self == other),
+                Ordering::Equal => self == other && <ModelOf<Self> as PartialOrder>::le(self, other)
+                    && <ModelOf<Self> as PartialOrder>::le(other, self),
+                Ordering::Greater => <ModelOf<Self> as PartialOrder>::le(other, self)
+                    && !<ModelOf<Self> as PartialOrder>::le(self, other)
+                    && !(self == other),
+            }),
         )
     {
         match &self {
@@ -261,21 +480,90 @@ impl<T: ?Discard + Ord, E: ?Discard + Ord> Ord for Result<T, E> {
 }
 
 // Ok precedes Err. Matching variants compare their own payloads.
-impl<T: ?Discard + Ord, E: ?Discard + Ord> TotalOrder for ModelOf<Result<T, E>> {
+impl<T: ?Discard + PartialOrd, E: ?Discard + PartialOrd> PartialOrder for ModelOf<Result<T, E>> {
     logic fn le(a: Self, b: Self) -> Prop {
         match a {
             Err(x) => match b {
-                Err(y) => <ModelOf<E> as TotalOrder>::le(x, y),
+                Err(y) => <ModelOf<E> as PartialOrder>::le(x, y),
                 Ok(_) => False,
             },
             Ok(x) => match b {
                 Err(_) => true === true,
-                Ok(y) => <ModelOf<T> as TotalOrder>::le(x, y),
+                Ok(y) => <ModelOf<T> as PartialOrder>::le(x, y),
             },
         }
     }
 
-    logic fn le_refl(a: Self) -> @(<Self as TotalOrder>::le(a, a)) {
+    logic fn le_antisym(
+        a: Self,
+        b: Self,
+        ab: @(<Self as PartialOrder>::le(a, b)),
+        ba: @(<Self as PartialOrder>::le(b, a)),
+    ) -> @(a == b) {
+        match a {
+            Err(x) => match b {
+                Err(y) => <ModelOf<E> as PartialOrder>::le_antisym(x, y, ab, ba),
+                Ok(_) => unreachable(ab),
+            },
+            Ok(x) => match b {
+                Err(_) => unreachable(ba),
+                Ok(y) => <ModelOf<T> as PartialOrder>::le_antisym(x, y, ab, ba),
+            },
+        }
+    }
+
+    logic fn le_of_equiv(a: Self, b: Self, eq: @(a == b)) -> @(
+        <Self as PartialOrder>::le(a, b) && <Self as PartialOrder>::le(b, a)
+    ) {
+        match a {
+            Err(x) => match b {
+                Err(y) => <ModelOf<E> as PartialOrder>::le_of_equiv(x, y, eq),
+                Ok(_) => unreachable(eq),
+            },
+            Ok(x) => match b {
+                Err(_) => unreachable(eq),
+                Ok(y) => <ModelOf<T> as PartialOrder>::le_of_equiv(x, y, eq),
+            },
+        }
+    }
+
+    logic fn le_trans(
+        a: Self,
+        b: Self,
+        c: Self,
+        ab: @(<Self as PartialOrder>::le(a, b)),
+        bc: @(<Self as PartialOrder>::le(b, c)),
+    ) -> @(<Self as PartialOrder>::le(a, c)) {
+        match a {
+            Err(x) => match b {
+                Err(y) => match c {
+                    Err(z) => <ModelOf<E> as PartialOrder>::le_trans(x, y, z, ab, bc),
+                    Ok(_) => unreachable(bc),
+                },
+                Ok(_) => unreachable(ab),
+            },
+            Ok(x) => match b {
+                Err(_) => match c {
+                    Err(_) => {
+                        let proof: @(true === true) = _;
+                        proof
+                    },
+                    Ok(_) => unreachable(bc),
+                },
+                Ok(y) => match c {
+                    Err(_) => {
+                        let proof: @(true === true) = _;
+                        proof
+                    },
+                    Ok(z) => <ModelOf<T> as PartialOrder>::le_trans(x, y, z, ab, bc),
+                },
+            },
+        }
+    }
+}
+
+impl<T: ?Discard + Ord, E: ?Discard + Ord> TotalOrder for ModelOf<Result<T, E>> {
+    logic fn le_refl(a: Self) -> @(<Self as PartialOrder>::le(a, a)) {
         match a {
             Err(x) => <ModelOf<E> as TotalOrder>::le_refl(x),
             Ok(x) => <ModelOf<T> as TotalOrder>::le_refl(x),
@@ -283,7 +571,7 @@ impl<T: ?Discard + Ord, E: ?Discard + Ord> TotalOrder for ModelOf<Result<T, E>> 
     }
 
     logic fn le_decidable(a: Self, b: Self) -> @(
-        <Self as TotalOrder>::le(a, b) || !<Self as TotalOrder>::le(a, b)
+        <Self as PartialOrder>::le(a, b) || !<Self as PartialOrder>::le(a, b)
     ) {
         match a {
             Err(x) => match b {
@@ -305,7 +593,7 @@ impl<T: ?Discard + Ord, E: ?Discard + Ord> TotalOrder for ModelOf<Result<T, E>> 
     }
 
     logic fn le_total(a: Self, b: Self) -> @(
-        <Self as TotalOrder>::le(a, b) || <Self as TotalOrder>::le(b, a)
+        <Self as PartialOrder>::le(a, b) || <Self as PartialOrder>::le(b, a)
     ) {
         match a {
             Err(x) => match b {
@@ -321,73 +609,6 @@ impl<T: ?Discard + Ord, E: ?Discard + Ord> TotalOrder for ModelOf<Result<T, E>> 
                     proof
                 },
                 Ok(y) => <ModelOf<T> as TotalOrder>::le_total(x, y),
-            },
-        }
-    }
-
-    logic fn le_antisym(
-        a: Self,
-        b: Self,
-        ab: @(<Self as TotalOrder>::le(a, b)),
-        ba: @(<Self as TotalOrder>::le(b, a)),
-    ) -> @(a == b) {
-        match a {
-            Err(x) => match b {
-                Err(y) => <ModelOf<E> as TotalOrder>::le_antisym(x, y, ab, ba),
-                Ok(_) => unreachable(ab),
-            },
-            Ok(x) => match b {
-                Err(_) => unreachable(ba),
-                Ok(y) => <ModelOf<T> as TotalOrder>::le_antisym(x, y, ab, ba),
-            },
-        }
-    }
-
-    logic fn le_of_equiv(a: Self, b: Self, eq: @(a == b)) -> @(
-        <Self as TotalOrder>::le(a, b) && <Self as TotalOrder>::le(b, a)
-    ) {
-        match a {
-            Err(x) => match b {
-                Err(y) => <ModelOf<E> as TotalOrder>::le_of_equiv(x, y, eq),
-                Ok(_) => unreachable(eq),
-            },
-            Ok(x) => match b {
-                Err(_) => unreachable(eq),
-                Ok(y) => <ModelOf<T> as TotalOrder>::le_of_equiv(x, y, eq),
-            },
-        }
-    }
-
-    logic fn le_trans(
-        a: Self,
-        b: Self,
-        c: Self,
-        ab: @(<Self as TotalOrder>::le(a, b)),
-        bc: @(<Self as TotalOrder>::le(b, c)),
-    ) -> @(<Self as TotalOrder>::le(a, c)) {
-        match a {
-            Err(x) => match b {
-                Err(y) => match c {
-                    Err(z) => <ModelOf<E> as TotalOrder>::le_trans(x, y, z, ab, bc),
-                    Ok(_) => unreachable(bc),
-                },
-                Ok(_) => unreachable(ab),
-            },
-            Ok(x) => match b {
-                Err(_) => match c {
-                    Err(_) => {
-                        let proof: @(true === true) = _;
-                        proof
-                    },
-                    Ok(_) => unreachable(bc),
-                },
-                Ok(y) => match c {
-                    Err(_) => {
-                        let proof: @(true === true) = _;
-                        proof
-                    },
-                    Ok(z) => <ModelOf<T> as TotalOrder>::le_trans(x, y, z, ab, bc),
-                },
             },
         }
     }
@@ -433,5 +654,365 @@ impl<T: ?Discard, E: ?Discard> Try for Result<T, E> {
         gives(@(unfold!(Self::made(Branch::Break(x), r))))
     {
         Err(x.error)
+    }
+}
+
+#[cfg(test)]
+mod tests;
+
+impl<T: Default, E> Result<T, E> {
+    pub fn unwrap_or_default(self) -> T {
+        match self {
+            Ok(v) => v,
+            Err(_) => T::default(),
+        }
+    }
+}
+
+impl<T, E> Result<T, E> {
+    pub fn map_or_default<U: Default>(self, f: |T| -> U) -> U {
+        match self {
+            Ok(v) => f(v),
+            Err(_) => U::default(),
+        }
+    }
+}
+
+// Project through a live loan. An exclusive projection consumes its parent.
+
+#[derive(Copy)]
+struct Success {}
+
+impl Success {
+    logic fn visible<T: ?Discard, E: ?Discard>(
+        p: ModelOf<Self>,
+        w: ModelOf<Result<T, E>>,
+        h: @(matches!(w, Ok(_))),
+    ) -> @(<Self as Part<Result<T, E>>>::ok(p, w)) {
+        let e = prove!(
+            <Self as Part<Result<T, E>>>::ok(p, w)
+                === unfold!(<Self as Part<Result<T, E>>>::ok(p, w))
+        );
+        subst(sym(e), |v: Prop| v, h)
+    }
+}
+
+impl<T: ?Discard, E: ?Discard> Part<Result<T, E>> for Success {
+    type Out = T;
+
+    logic fn ok(s: ModelOf<Self>, w: ModelOf<Result<T, E>>) -> Prop {
+        matches!(w, Ok(_))
+    }
+
+    logic fn shows(s: ModelOf<Self>, w: ModelOf<Result<T, E>>, v: ModelOf<T>) -> Prop {
+        w === Ok(v)
+    }
+
+    fn check(self, whole: &Result<T, E>) -> (b: bool)
+        gives(
+            @(b === true ==> <Self as Part<Result<T, E>>>::ok(self, whole)),
+            @(b === false ==> !<Self as Part<Result<T, E>>>::ok(self, whole)),
+        )
+    {
+        let e = prove!(
+            <Self as Part<Result<T, E>>>::ok(self, whole)
+                === unfold!(<Self as Part<Result<T, E>>>::ok(self, whole))
+        );
+        match &whole {
+            Ok(_) => {
+                let h: @(matches!(whole, Ok(_))) = _;
+                let ok: @(<Self as Part<Result<T, E>>>::ok(self, whole)) =
+                    subst(sym(e), |p: Prop| p, h);
+                true
+            },
+            Err(_) => {
+                let h: @(!matches!(whole, Ok(_))) = _;
+                let ok: @(!<Self as Part<Result<T, E>>>::ok(self, whole)) =
+                    subst(sym(e), |p: Prop| !p, h);
+                false
+            },
+        }
+    }
+
+    fn get(self, whole: &Result<T, E>) -> (r: &T)
+        needs(h: @(<Self as Part<Result<T, E>>>::ok(self, whole)))
+        gives(@(<Self as Part<Result<T, E>>>::shows(self, whole, r)))
+    {
+        let visible = prove!(
+            <Self as Part<Result<T, E>>>::ok(self, whole)
+                === unfold!(<Self as Part<Result<T, E>>>::ok(self, whole))
+        );
+        let present: @(matches!(whole, Ok(_))) = subst(visible, |p: Prop| p, h);
+        match &whole {
+            Ok(x) => {
+                let holds: @(whole === Ok(x)) = _;
+                let e = prove!(
+                    <Self as Part<Result<T, E>>>::shows(self, whole, x)
+                        === unfold!(<Self as Part<Result<T, E>>>::shows(self, whole, x))
+                );
+                let shows: @(<Self as Part<Result<T, E>>>::shows(self, whole, x)) =
+                    subst(sym(e), |p: Prop| p, holds);
+                x # (shows)
+            },
+            Err(_) => unreachable(_),
+        }
+    }
+}
+
+impl<T: ?Discard, E: ?Discard> PartMut<Result<T, E>> for Success {
+    fn get_mut(self, whole: &mut Result<T, E>) -> &mut T
+        needs(h: @(<Self as Part<Result<T, E>>>::ok(self, whole)))
+    {
+        let e = prove!(
+            <Self as Part<Result<T, E>>>::ok(self, whole)
+                === unfold!(<Self as Part<Result<T, E>>>::ok(self, whole))
+        );
+        let present: @(matches!(whole, Ok(_))) = subst(e, |p: Prop| p, h);
+        match &mut whole {
+            Ok(x) => x,
+            Err(_) => unreachable(_),
+        }
+    }
+}
+
+#[derive(Copy)]
+struct Failure {}
+
+impl Failure {
+    logic fn visible<T: ?Discard, E: ?Discard>(
+        p: ModelOf<Self>,
+        w: ModelOf<Result<T, E>>,
+        h: @(matches!(w, Err(_))),
+    ) -> @(<Self as Part<Result<T, E>>>::ok(p, w)) {
+        let e = prove!(
+            <Self as Part<Result<T, E>>>::ok(p, w)
+                === unfold!(<Self as Part<Result<T, E>>>::ok(p, w))
+        );
+        subst(sym(e), |v: Prop| v, h)
+    }
+}
+
+impl<T: ?Discard, E: ?Discard> Part<Result<T, E>> for Failure {
+    type Out = E;
+
+    logic fn ok(s: ModelOf<Self>, w: ModelOf<Result<T, E>>) -> Prop {
+        matches!(w, Err(_))
+    }
+
+    logic fn shows(s: ModelOf<Self>, w: ModelOf<Result<T, E>>, v: ModelOf<E>) -> Prop {
+        w === Err(v)
+    }
+
+    fn check(self, whole: &Result<T, E>) -> (b: bool)
+        gives(
+            @(b === true ==> <Self as Part<Result<T, E>>>::ok(self, whole)),
+            @(b === false ==> !<Self as Part<Result<T, E>>>::ok(self, whole)),
+        )
+    {
+        let e = prove!(
+            <Self as Part<Result<T, E>>>::ok(self, whole)
+                === unfold!(<Self as Part<Result<T, E>>>::ok(self, whole))
+        );
+        match &whole {
+            Err(_) => {
+                let h: @(matches!(whole, Err(_))) = _;
+                let ok: @(<Self as Part<Result<T, E>>>::ok(self, whole)) =
+                    subst(sym(e), |p: Prop| p, h);
+                true
+            },
+            Ok(_) => {
+                let h: @(!matches!(whole, Err(_))) = _;
+                let ok: @(!<Self as Part<Result<T, E>>>::ok(self, whole)) =
+                    subst(sym(e), |p: Prop| !p, h);
+                false
+            },
+        }
+    }
+
+    fn get(self, whole: &Result<T, E>) -> (r: &E)
+        needs(h: @(<Self as Part<Result<T, E>>>::ok(self, whole)))
+        gives(@(<Self as Part<Result<T, E>>>::shows(self, whole, r)))
+    {
+        let visible = prove!(
+            <Self as Part<Result<T, E>>>::ok(self, whole)
+                === unfold!(<Self as Part<Result<T, E>>>::ok(self, whole))
+        );
+        let present: @(matches!(whole, Err(_))) = subst(visible, |p: Prop| p, h);
+        match &whole {
+            Err(x) => {
+                let holds: @(whole === Err(x)) = _;
+                let e = prove!(
+                    <Self as Part<Result<T, E>>>::shows(self, whole, x)
+                        === unfold!(<Self as Part<Result<T, E>>>::shows(self, whole, x))
+                );
+                let shows: @(<Self as Part<Result<T, E>>>::shows(self, whole, x)) =
+                    subst(sym(e), |p: Prop| p, holds);
+                x # (shows)
+            },
+            Ok(_) => unreachable(_),
+        }
+    }
+}
+
+impl<T: ?Discard, E: ?Discard> PartMut<Result<T, E>> for Failure {
+    fn get_mut(self, whole: &mut Result<T, E>) -> &mut E
+        needs(h: @(<Self as Part<Result<T, E>>>::ok(self, whole)))
+    {
+        let e = prove!(
+            <Self as Part<Result<T, E>>>::ok(self, whole)
+                === unfold!(<Self as Part<Result<T, E>>>::ok(self, whole))
+        );
+        let present: @(matches!(whole, Err(_))) = subst(e, |p: Prop| p, h);
+        match &mut whole {
+            Err(x) => x,
+            Ok(_) => unreachable(_),
+        }
+    }
+}
+
+pub fn as_ref<k: Lifetime, T: ?Discard, E: ?Discard>(parent: Ref<k, Result<T, E>>) -> Result<
+    Ref<k, T>,
+    Ref<k, E>,
+>
+    needs(&Alive<k>)
+{
+    let w = &parent.deref();
+    match &w {
+        Ok(_) => {
+            let p = Success {};
+            let h: @(matches!(w, Ok(_))) = _;
+            let here = Success::visible<T, E>(model!(p), model!(w), h);
+            let link: @(w === parent) = _;
+            let ok: @(<Success as Part<Result<T, E>>>::ok(p, parent)) =
+                subst(
+                    link,
+                    |z: ModelOf<Result<T, E>>| <Success as Part<Result<T, E>>>::ok(p, z),
+                    here,
+                );
+            Ok(project_ref(parent, p))
+        },
+        Err(_) => {
+            let p = Failure {};
+            let h: @(matches!(w, Err(_))) = _;
+            let here = Failure::visible<T, E>(model!(p), model!(w), h);
+            let link: @(w === parent) = _;
+            let ok: @(<Failure as Part<Result<T, E>>>::ok(p, parent)) =
+                subst(
+                    link,
+                    |z: ModelOf<Result<T, E>>| <Failure as Part<Result<T, E>>>::ok(p, z),
+                    here,
+                );
+            Err(project_ref(parent, p))
+        },
+    }
+}
+
+// project_mut returns the original handle without an exclusion proof.
+// Preserve it if neither selector succeeds.
+pub fn try_as_mut<k: Lifetime, T: ?Discard, E: ?Discard>(parent: RefMut<k, Result<T, E>>) -> Result<
+    Result<RefMut<k, T>, RefMut<k, E>>,
+    RefMut<k, Result<T, E>>,
+>
+    needs(&Alive<k>)
+{
+    match project_mut(parent, Success {}) {
+        Ok(r) => Ok(Ok(r)),
+        Err(parent) => match project_mut(parent, Failure {}) {
+            Ok(r) => Ok(Err(r)),
+            Err(parent) => Err(parent),
+        },
+    }
+}
+
+pub fn iter<k: Lifetime, T: ?Discard, E: ?Discard>(parent: Ref<k, Result<T, E>>) -> Iter<
+    Once<Ref<k, T>>,
+    Ref<k, T>,
+>
+    needs(&Alive<k>)
+{
+    match find_ref(parent, Success {}) {
+        Some(x) => once(x),
+        None => empty(),
+    }
+}
+
+impl<k: Lifetime, T: Copy, E: ?Discard> Result<Ref<k, T>, E> {
+    pub fn copied(self) -> Result<T, E> needs(&Alive<k>) {
+        match self {
+            Ok(x) => Ok(x.get()),
+            Err(e) => Err(e),
+        }
+    }
+}
+
+impl<k: Lifetime, T: Clone, E: ?Discard> Result<Ref<k, T>, E> {
+    pub fn cloned(self) -> Result<T, E> needs(&Alive<k>) {
+        match self {
+            Ok(x) => {
+                let v = &x.deref();
+                Ok(v.clone())
+            },
+            Err(e) => Err(e),
+        }
+    }
+}
+
+pub fn iter_mut<k: Lifetime, T: ?Discard, E: ?Discard>(parent: RefMut<k, Result<T, E>>) -> Iter<
+    Once<RefMut<k, T>>,
+    RefMut<k, T>,
+>
+    needs(&Alive<k>)
+{
+    match project_mut(parent, Success {}) {
+        Ok(x) => once(x),
+        Err(_) => empty(),
+    }
+}
+
+impl<k: Lifetime, T: Copy, E: ?Discard> Result<RefMut<k, T>, E> {
+    pub fn copied_mut(self) -> Result<T, E> needs(&Alive<k>) {
+        match self {
+            Ok(x) => Ok(x.freeze().get()),
+            Err(e) => Err(e),
+        }
+    }
+}
+
+impl<k: Lifetime, T: Clone, E: ?Discard> Result<RefMut<k, T>, E> {
+    pub fn cloned_mut(self) -> Result<T, E> needs(&Alive<k>) {
+        match self {
+            Ok(x) => {
+                let v = &x.deref();
+                Ok(v.clone())
+            },
+            Err(e) => Err(e),
+        }
+    }
+}
+
+pub fn as_deref<k: Lifetime, T: ?Discard + Deref<Needs = ()>, E: ?Discard>(
+    parent: Ref<k, Result<T, E>>,
+) -> Result<Ref<k, T::Target>, Ref<k, E>>
+    needs(&Alive<k>)
+{
+    match as_ref(parent) {
+        Ok(x) => Ok(deref_ref(x)),
+        Err(e) => Err(e),
+    }
+}
+
+// None represents a failed projection, distinct from a projected Err.
+pub fn try_as_deref_mut<k: Lifetime, T: ?Discard + Deref<Needs = ()> + DerefMut, E: ?Discard>(
+    parent: RefMut<k, Result<T, E>>,
+) -> Option<Result<RefMut<k, T::Target>, RefMut<k, E>>>
+    needs(&Alive<k>)
+{
+    match try_as_mut(parent) {
+        Ok(Ok(x)) => match try_deref_mut(x) {
+            Ok(v) => Some(Ok(v)),
+            Err(_) => None,
+        },
+        Ok(Err(e)) => Some(Err(e)),
+        Err(_) => None,
     }
 }

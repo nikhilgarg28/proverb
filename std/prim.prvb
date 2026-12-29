@@ -15,7 +15,11 @@ use std::num::{
     outside,
 };
 use std::proof::Goal;
+use std::borrow::{Borrow, BorrowMut, ToOwned};
+use std::hash::Hash;
+use std::logical::congr;
 use std::logical::{
+    PartialOrder,
     TotalOrder,
     pow,
     pow_int,
@@ -58,9 +62,31 @@ use std::ops::{
 use std::cmp::{PartialOrd, Ord, Ordering};
 
 impl i128 {
+    pub const BITS: u32 = 128u32;
+
     pub const MIN: i128 = -170141183460469231731687303715884105728i128;
 
     pub const MAX: i128 = 170141183460469231731687303715884105727i128;
+
+    pub fn is_positive(self) -> (r: bool) gives(@(r <==> (self > 0))) {
+        self > 0i128
+    }
+
+    pub fn is_negative(self) -> (r: bool) gives(@(r <==> (self < 0))) {
+        self < 0i128
+    }
+
+    pub fn signum(self) -> (r: i128)
+        gives(@((self > 0 ==> r === 1) && (self < 0 ==> r === -1) && (self === 0 ==> r === 0)))
+    {
+        if self == 0i128 {
+            0i128
+        } else if self > 0i128 {
+            1i128
+        } else {
+            -1i128
+        }
+    }
 
     // Arithmetic that does not abort (`ops.int.variants`).
     #[attr(Lang { item: "intrinsic.add.wrapping.i128" })]
@@ -75,12 +101,10 @@ impl i128 {
 
     pub fn checked_add(self, b: i128) -> (r: Option<i128>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === self + b,
-                    None => self + b < 0 - pow(2, 127) || self + b >= pow(2, 127),
-                }
-            ),
+            @(match r {
+                Some(v) => v === self + b,
+                None => self + b < 0 - pow(2, 127) || self + b >= pow(2, 127),
+            }),
         )
     {
         ..
@@ -121,12 +145,10 @@ impl i128 {
 
     pub fn checked_sub(self, b: i128) -> (r: Option<i128>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === self - b,
-                    None => self - b < 0 - pow(2, 127) || self - b >= pow(2, 127),
-                }
-            ),
+            @(match r {
+                Some(v) => v === self - b,
+                None => self - b < 0 - pow(2, 127) || self - b >= pow(2, 127),
+            }),
         )
     {
         ..
@@ -167,12 +189,10 @@ impl i128 {
 
     pub fn checked_mul(self, b: i128) -> (r: Option<i128>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === self * b,
-                    None => self * b < 0 - pow(2, 127) || self * b >= pow(2, 127),
-                }
-            ),
+            @(match r {
+                Some(v) => v === self * b,
+                None => self * b < 0 - pow(2, 127) || self * b >= pow(2, 127),
+            }),
         )
     {
         ..
@@ -224,13 +244,10 @@ impl i128 {
 
     pub fn checked_pow(self, exp: u32) -> (r: Option<i128>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === pow_int(self, exp),
-                    None => pow_int(self, exp) < 0 - pow(2, 127)
-                        || pow_int(self, exp) >= pow(2, 127),
-                }
-            ),
+            @(match r {
+                Some(v) => v === pow_int(self, exp),
+                None => pow_int(self, exp) < 0 - pow(2, 127) || pow_int(self, exp) >= pow(2, 127),
+            }),
         )
     {
         ..
@@ -285,12 +302,10 @@ impl i128 {
 
     pub fn checked_neg(self) -> (r: Option<i128>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === 0 - self,
-                    None => self === -170141183460469231731687303715884105728,
-                }
-            ),
+            @(match r {
+                Some(v) => v === 0 - self,
+                None => self === -170141183460469231731687303715884105728,
+            }),
         )
     {
         ..
@@ -336,12 +351,10 @@ impl i128 {
 
     pub fn checked_shl(self, n: u32) -> (r: Option<i128>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === self * pow2(n),
-                    None => self * pow2(n) < 0 - pow(2, 127) || self * pow2(n) >= pow(2, 127),
-                }
-            ),
+            @(match r {
+                Some(v) => v === self * pow2(n),
+                None => self * pow2(n) < 0 - pow(2, 127) || self * pow2(n) >= pow(2, 127),
+            }),
         )
     {
         ..
@@ -363,12 +376,10 @@ impl i128 {
 
     pub fn checked_shr(self, n: u32) -> (r: Option<i128>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === self >> n,
-                    None => false,
-                }
-            ),
+            @(match r {
+                Some(v) => v === self >> n,
+                None => false,
+            }),
         )
     {
         Some(self >> n)
@@ -676,7 +687,27 @@ impl Truncate<isize> for i128 {
 // the primitive comparison (`ops.trait.compare`): `a < b` on two `i128`s
 // never calls these.
 impl PartialOrd for i128 {
-    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
+    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>)
+        gives(
+            @(match r {
+                Some(o) => match o {
+                    Ordering::Less => <Int as PartialOrder>::le(self, other)
+                        && !<Int as PartialOrder>::le(other, self)
+                        && !(self == other),
+                    Ordering::Equal => self == other && <Int as PartialOrder>::le(self, other)
+                        && <Int as PartialOrder>::le(other, self),
+                    Ordering::Greater => <Int as PartialOrder>::le(other, self)
+                        && !<Int as PartialOrder>::le(self, other)
+                        && !(self == other),
+                },
+                None => !<Int as PartialOrder>::le(self, other)
+                    && !<Int as PartialOrder>::le(other, self)
+                    && !(self == other),
+            }),
+        )
+    {
+        let _dir = Int::order_le(self, other);
+        let _rev = Int::order_le(other, self);
         if self < other {
             Some(Ordering::Less)
         } else if self == other {
@@ -690,18 +721,16 @@ impl PartialOrd for i128 {
 impl Ord for i128 {
     fn cmp(&self, other: &Self) -> (r: Ordering)
         gives(
-            @(
-                match r {
-                    Ordering::Less => <Int as TotalOrder>::le(self, other)
-                        && !<Int as TotalOrder>::le(other, self)
-                        && !(self == other),
-                    Ordering::Equal => self == other && <Int as TotalOrder>::le(self, other)
-                        && <Int as TotalOrder>::le(other, self),
-                    Ordering::Greater => <Int as TotalOrder>::le(other, self)
-                        && !<Int as TotalOrder>::le(self, other)
-                        && !(self == other),
-                }
-            ),
+            @(match r {
+                Ordering::Less => <Int as PartialOrder>::le(self, other)
+                    && !<Int as PartialOrder>::le(other, self)
+                    && !(self == other),
+                Ordering::Equal => self == other && <Int as PartialOrder>::le(self, other)
+                    && <Int as PartialOrder>::le(other, self),
+                Ordering::Greater => <Int as PartialOrder>::le(other, self)
+                    && !<Int as PartialOrder>::le(self, other)
+                    && !(self == other),
+            }),
         )
     {
         let _dir = Int::order_le(self, other);
@@ -1224,16 +1253,14 @@ impl i128 {
     // digits may follow a `+` or a `-`.
     pub fn from_ascii(text: &[u8]) -> (r: Result<i128, IntErrorKind>)
         gives(
-            @(
-                match r {
-                    Ok(v) => signed_value(text, 10) === Some(v),
-                    Err(_) => outside(
-                        signed_value(text, 10),
-                        -170141183460469231731687303715884105728,
-                        170141183460469231731687303715884105727,
-                    ),
-                }
-            ),
+            @(match r {
+                Ok(v) => signed_value(text, 10) === Some(v),
+                Err(_) => outside(
+                    signed_value(text, 10),
+                    -170141183460469231731687303715884105728,
+                    170141183460469231731687303715884105727,
+                ),
+            }),
         )
     {
         i128::from_ascii_radix(&text, 10)
@@ -1244,16 +1271,14 @@ impl i128 {
     pub fn from_ascii_radix(text: &[u8], radix: u32) -> (r: Result<i128, IntErrorKind>)
         needs(@(2 <= radix && radix <= 36))
         gives(
-            @(
-                match r {
-                    Ok(v) => signed_value(text, radix) === Some(v),
-                    Err(_) => outside(
-                        signed_value(text, radix),
-                        -170141183460469231731687303715884105728,
-                        170141183460469231731687303715884105727,
-                    ),
-                }
-            ),
+            @(match r {
+                Ok(v) => signed_value(text, radix) === Some(v),
+                Err(_) => outside(
+                    signed_value(text, radix),
+                    -170141183460469231731687303715884105728,
+                    170141183460469231731687303715884105727,
+                ),
+            }),
         )
     {
         num::read_signed<i128, u128>(&text, radix)
@@ -1328,10 +1353,113 @@ impl ReadAscii for i128 {
     }
 }
 
+impl Borrow<i128> for i128 {
+    logic fn view(x: Int) -> Int {
+        x
+    }
+
+    fn borrow(&self) -> (r: &i128) gives(@(r === unfold!(Self::view(self)))) {
+        &self
+    }
+
+    logic fn preserves(a: Int, b: Int, h: @(a == b)) -> @(Self::view(a) == Self::view(b))
+    where Self: Eq, i128: Eq
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn reflects(a: Int, b: Int, h: @(Self::view(a) == Self::view(b))) -> @(a == b)
+    where Self: Eq, i128: Eq
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn preserves_trace(x: Int) -> @(Self::trace(x) === Self::trace(Self::view(x)))
+    where Self: Hash, i128: Hash
+    {
+        let e: @(x === Self::view(x)) = prove!(_) by |g: Goal| g.search(names!(Self::view));
+        congr(e, |a: Int| Self::trace(a))
+    }
+
+    logic fn preserves_le(a: Int, b: Int, h: @(a <= b)) -> @(Self::view(a) <= Self::view(b))
+    where Self: Ord, i128: Ord
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn reflects_le(a: Int, b: Int, h: @(Self::view(a) <= Self::view(b))) -> @(a <= b)
+    where Self: Ord, i128: Ord
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+}
+
+impl BorrowMut<i128> for i128 {
+    fn borrow_mut(&mut self) -> (r: &mut i128)
+        gives(
+            @(r === unfold!(Self::view(self))),
+            @(final!(r) === unfold!(Self::view(final!(self)))),
+        )
+    {
+        &mut self
+    }
+}
+
+impl std::clone::Clone for i128 {
+    logic fn is_clone(x: Snap<Self>, r: Snap<Self>) -> Prop {
+        r === x
+    }
+
+    fn clone(&self) -> (r: Self)
+        gives(@(r === self), @(unfold!(Self::is_clone(snap!(self), snap!(r)))))
+    {
+        self
+    }
+
+    logic fn copy_exact<x: Snap<Self>, r: Snap<Self>>(h: @(unfold!(Self::is_clone(x, r)))) -> @(
+        r === x
+    )
+    where Self: Copy
+    {
+        h
+    }
+}
+
+impl ToOwned for i128 {
+    type Owned = i128;
+
+    fn to_owned(&self) -> (r: i128) gives(@(<Self::Owned as Borrow<Self>>::view(r) === self)) {
+        let p: @(Self::view(self) === self) = prove!(_) by |g: Goal| g.search(names!(Self::view));
+        self
+    }
+}
+
 impl i16 {
+    pub const BITS: u32 = 16u32;
+
     pub const MIN: i16 = -32768i16;
 
     pub const MAX: i16 = 32767i16;
+
+    pub fn is_positive(self) -> (r: bool) gives(@(r <==> (self > 0))) {
+        self > 0i16
+    }
+
+    pub fn is_negative(self) -> (r: bool) gives(@(r <==> (self < 0))) {
+        self < 0i16
+    }
+
+    pub fn signum(self) -> (r: i16)
+        gives(@((self > 0 ==> r === 1) && (self < 0 ==> r === -1) && (self === 0 ==> r === 0)))
+    {
+        if self == 0i16 {
+            0i16
+        } else if self > 0i16 {
+            1i16
+        } else {
+            -1i16
+        }
+    }
 
     // Arithmetic that does not abort (`ops.int.variants`).
     #[attr(Lang { item: "intrinsic.add.wrapping.i16" })]
@@ -1342,12 +1470,10 @@ impl i16 {
 
     pub fn checked_add(self, b: i16) -> (r: Option<i16>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === self + b,
-                    None => self + b < 0 - pow(2, 15) || self + b >= pow(2, 15),
-                }
-            ),
+            @(match r {
+                Some(v) => v === self + b,
+                None => self + b < 0 - pow(2, 15) || self + b >= pow(2, 15),
+            }),
         )
     {
         ..
@@ -1382,12 +1508,10 @@ impl i16 {
 
     pub fn checked_sub(self, b: i16) -> (r: Option<i16>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === self - b,
-                    None => self - b < 0 - pow(2, 15) || self - b >= pow(2, 15),
-                }
-            ),
+            @(match r {
+                Some(v) => v === self - b,
+                None => self - b < 0 - pow(2, 15) || self - b >= pow(2, 15),
+            }),
         )
     {
         ..
@@ -1422,12 +1546,10 @@ impl i16 {
 
     pub fn checked_mul(self, b: i16) -> (r: Option<i16>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === self * b,
-                    None => self * b < 0 - pow(2, 15) || self * b >= pow(2, 15),
-                }
-            ),
+            @(match r {
+                Some(v) => v === self * b,
+                None => self * b < 0 - pow(2, 15) || self * b >= pow(2, 15),
+            }),
         )
     {
         ..
@@ -1476,12 +1598,10 @@ impl i16 {
 
     pub fn checked_pow(self, exp: u32) -> (r: Option<i16>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === pow_int(self, exp),
-                    None => pow_int(self, exp) < 0 - pow(2, 15) || pow_int(self, exp) >= pow(2, 15),
-                }
-            ),
+            @(match r {
+                Some(v) => v === pow_int(self, exp),
+                None => pow_int(self, exp) < 0 - pow(2, 15) || pow_int(self, exp) >= pow(2, 15),
+            }),
         )
     {
         ..
@@ -1527,12 +1647,10 @@ impl i16 {
 
     pub fn checked_neg(self) -> (r: Option<i16>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === 0 - self,
-                    None => self === -32768,
-                }
-            ),
+            @(match r {
+                Some(v) => v === 0 - self,
+                None => self === -32768,
+            }),
         )
     {
         ..
@@ -1570,12 +1688,10 @@ impl i16 {
 
     pub fn checked_shl(self, n: u32) -> (r: Option<i16>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === self * pow2(n),
-                    None => self * pow2(n) < 0 - pow(2, 15) || self * pow2(n) >= pow(2, 15),
-                }
-            ),
+            @(match r {
+                Some(v) => v === self * pow2(n),
+                None => self * pow2(n) < 0 - pow(2, 15) || self * pow2(n) >= pow(2, 15),
+            }),
         )
     {
         ..
@@ -1597,12 +1713,10 @@ impl i16 {
 
     pub fn checked_shr(self, n: u32) -> (r: Option<i16>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === self >> n,
-                    None => false,
-                }
-            ),
+            @(match r {
+                Some(v) => v === self >> n,
+                None => false,
+            }),
         )
     {
         Some(self >> n)
@@ -1891,7 +2005,27 @@ impl Truncate<isize> for i16 {
 // the primitive comparison (`ops.trait.compare`): `a < b` on two `i16`s
 // never calls these.
 impl PartialOrd for i16 {
-    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
+    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>)
+        gives(
+            @(match r {
+                Some(o) => match o {
+                    Ordering::Less => <Int as PartialOrder>::le(self, other)
+                        && !<Int as PartialOrder>::le(other, self)
+                        && !(self == other),
+                    Ordering::Equal => self == other && <Int as PartialOrder>::le(self, other)
+                        && <Int as PartialOrder>::le(other, self),
+                    Ordering::Greater => <Int as PartialOrder>::le(other, self)
+                        && !<Int as PartialOrder>::le(self, other)
+                        && !(self == other),
+                },
+                None => !<Int as PartialOrder>::le(self, other)
+                    && !<Int as PartialOrder>::le(other, self)
+                    && !(self == other),
+            }),
+        )
+    {
+        let _dir = Int::order_le(self, other);
+        let _rev = Int::order_le(other, self);
         if self < other {
             Some(Ordering::Less)
         } else if self == other {
@@ -1905,18 +2039,16 @@ impl PartialOrd for i16 {
 impl Ord for i16 {
     fn cmp(&self, other: &Self) -> (r: Ordering)
         gives(
-            @(
-                match r {
-                    Ordering::Less => <Int as TotalOrder>::le(self, other)
-                        && !<Int as TotalOrder>::le(other, self)
-                        && !(self == other),
-                    Ordering::Equal => self == other && <Int as TotalOrder>::le(self, other)
-                        && <Int as TotalOrder>::le(other, self),
-                    Ordering::Greater => <Int as TotalOrder>::le(other, self)
-                        && !<Int as TotalOrder>::le(self, other)
-                        && !(self == other),
-                }
-            ),
+            @(match r {
+                Ordering::Less => <Int as PartialOrder>::le(self, other)
+                    && !<Int as PartialOrder>::le(other, self)
+                    && !(self == other),
+                Ordering::Equal => self == other && <Int as PartialOrder>::le(self, other)
+                    && <Int as PartialOrder>::le(other, self),
+                Ordering::Greater => <Int as PartialOrder>::le(other, self)
+                    && !<Int as PartialOrder>::le(self, other)
+                    && !(self == other),
+            }),
         )
     {
         let _dir = Int::order_le(self, other);
@@ -2434,12 +2566,10 @@ impl i16 {
     // digits may follow a `+` or a `-`.
     pub fn from_ascii(text: &[u8]) -> (r: Result<i16, IntErrorKind>)
         gives(
-            @(
-                match r {
-                    Ok(v) => signed_value(text, 10) === Some(v),
-                    Err(_) => outside(signed_value(text, 10), -32768, 32767),
-                }
-            ),
+            @(match r {
+                Ok(v) => signed_value(text, 10) === Some(v),
+                Err(_) => outside(signed_value(text, 10), -32768, 32767),
+            }),
         )
     {
         i16::from_ascii_radix(&text, 10)
@@ -2450,12 +2580,10 @@ impl i16 {
     pub fn from_ascii_radix(text: &[u8], radix: u32) -> (r: Result<i16, IntErrorKind>)
         needs(@(2 <= radix && radix <= 36))
         gives(
-            @(
-                match r {
-                    Ok(v) => signed_value(text, radix) === Some(v),
-                    Err(_) => outside(signed_value(text, radix), -32768, 32767),
-                }
-            ),
+            @(match r {
+                Ok(v) => signed_value(text, radix) === Some(v),
+                Err(_) => outside(signed_value(text, radix), -32768, 32767),
+            }),
         )
     {
         num::read_signed<i16, u64>(&text, radix)
@@ -2519,10 +2647,113 @@ impl ReadAscii for i16 {
     }
 }
 
+impl Borrow<i16> for i16 {
+    logic fn view(x: Int) -> Int {
+        x
+    }
+
+    fn borrow(&self) -> (r: &i16) gives(@(r === unfold!(Self::view(self)))) {
+        &self
+    }
+
+    logic fn preserves(a: Int, b: Int, h: @(a == b)) -> @(Self::view(a) == Self::view(b))
+    where Self: Eq, i16: Eq
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn reflects(a: Int, b: Int, h: @(Self::view(a) == Self::view(b))) -> @(a == b)
+    where Self: Eq, i16: Eq
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn preserves_trace(x: Int) -> @(Self::trace(x) === Self::trace(Self::view(x)))
+    where Self: Hash, i16: Hash
+    {
+        let e: @(x === Self::view(x)) = prove!(_) by |g: Goal| g.search(names!(Self::view));
+        congr(e, |a: Int| Self::trace(a))
+    }
+
+    logic fn preserves_le(a: Int, b: Int, h: @(a <= b)) -> @(Self::view(a) <= Self::view(b))
+    where Self: Ord, i16: Ord
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn reflects_le(a: Int, b: Int, h: @(Self::view(a) <= Self::view(b))) -> @(a <= b)
+    where Self: Ord, i16: Ord
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+}
+
+impl BorrowMut<i16> for i16 {
+    fn borrow_mut(&mut self) -> (r: &mut i16)
+        gives(
+            @(r === unfold!(Self::view(self))),
+            @(final!(r) === unfold!(Self::view(final!(self)))),
+        )
+    {
+        &mut self
+    }
+}
+
+impl std::clone::Clone for i16 {
+    logic fn is_clone(x: Snap<Self>, r: Snap<Self>) -> Prop {
+        r === x
+    }
+
+    fn clone(&self) -> (r: Self)
+        gives(@(r === self), @(unfold!(Self::is_clone(snap!(self), snap!(r)))))
+    {
+        self
+    }
+
+    logic fn copy_exact<x: Snap<Self>, r: Snap<Self>>(h: @(unfold!(Self::is_clone(x, r)))) -> @(
+        r === x
+    )
+    where Self: Copy
+    {
+        h
+    }
+}
+
+impl ToOwned for i16 {
+    type Owned = i16;
+
+    fn to_owned(&self) -> (r: i16) gives(@(<Self::Owned as Borrow<Self>>::view(r) === self)) {
+        let p: @(Self::view(self) === self) = prove!(_) by |g: Goal| g.search(names!(Self::view));
+        self
+    }
+}
+
 impl i32 {
+    pub const BITS: u32 = 32u32;
+
     pub const MIN: i32 = -2147483648i32;
 
     pub const MAX: i32 = 2147483647i32;
+
+    pub fn is_positive(self) -> (r: bool) gives(@(r <==> (self > 0))) {
+        self > 0i32
+    }
+
+    pub fn is_negative(self) -> (r: bool) gives(@(r <==> (self < 0))) {
+        self < 0i32
+    }
+
+    pub fn signum(self) -> (r: i32)
+        gives(@((self > 0 ==> r === 1) && (self < 0 ==> r === -1) && (self === 0 ==> r === 0)))
+    {
+        if self == 0i32 {
+            0i32
+        } else if self > 0i32 {
+            1i32
+        } else {
+            -1i32
+        }
+    }
 
     // Arithmetic that does not abort (`ops.int.variants`).
     #[attr(Lang { item: "intrinsic.add.wrapping.i32" })]
@@ -2533,12 +2764,10 @@ impl i32 {
 
     pub fn checked_add(self, b: i32) -> (r: Option<i32>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === self + b,
-                    None => self + b < 0 - pow(2, 31) || self + b >= pow(2, 31),
-                }
-            ),
+            @(match r {
+                Some(v) => v === self + b,
+                None => self + b < 0 - pow(2, 31) || self + b >= pow(2, 31),
+            }),
         )
     {
         ..
@@ -2573,12 +2802,10 @@ impl i32 {
 
     pub fn checked_sub(self, b: i32) -> (r: Option<i32>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === self - b,
-                    None => self - b < 0 - pow(2, 31) || self - b >= pow(2, 31),
-                }
-            ),
+            @(match r {
+                Some(v) => v === self - b,
+                None => self - b < 0 - pow(2, 31) || self - b >= pow(2, 31),
+            }),
         )
     {
         ..
@@ -2613,12 +2840,10 @@ impl i32 {
 
     pub fn checked_mul(self, b: i32) -> (r: Option<i32>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === self * b,
-                    None => self * b < 0 - pow(2, 31) || self * b >= pow(2, 31),
-                }
-            ),
+            @(match r {
+                Some(v) => v === self * b,
+                None => self * b < 0 - pow(2, 31) || self * b >= pow(2, 31),
+            }),
         )
     {
         ..
@@ -2667,12 +2892,10 @@ impl i32 {
 
     pub fn checked_pow(self, exp: u32) -> (r: Option<i32>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === pow_int(self, exp),
-                    None => pow_int(self, exp) < 0 - pow(2, 31) || pow_int(self, exp) >= pow(2, 31),
-                }
-            ),
+            @(match r {
+                Some(v) => v === pow_int(self, exp),
+                None => pow_int(self, exp) < 0 - pow(2, 31) || pow_int(self, exp) >= pow(2, 31),
+            }),
         )
     {
         ..
@@ -2718,12 +2941,10 @@ impl i32 {
 
     pub fn checked_neg(self) -> (r: Option<i32>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === 0 - self,
-                    None => self === -2147483648,
-                }
-            ),
+            @(match r {
+                Some(v) => v === 0 - self,
+                None => self === -2147483648,
+            }),
         )
     {
         ..
@@ -2766,12 +2987,10 @@ impl i32 {
 
     pub fn checked_shl(self, n: u32) -> (r: Option<i32>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === self * pow2(n),
-                    None => self * pow2(n) < 0 - pow(2, 31) || self * pow2(n) >= pow(2, 31),
-                }
-            ),
+            @(match r {
+                Some(v) => v === self * pow2(n),
+                None => self * pow2(n) < 0 - pow(2, 31) || self * pow2(n) >= pow(2, 31),
+            }),
         )
     {
         ..
@@ -2793,12 +3012,10 @@ impl i32 {
 
     pub fn checked_shr(self, n: u32) -> (r: Option<i32>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === self >> n,
-                    None => false,
-                }
-            ),
+            @(match r {
+                Some(v) => v === self >> n,
+                None => false,
+            }),
         )
     {
         Some(self >> n)
@@ -3113,7 +3330,27 @@ impl Truncate<isize> for i32 {
 // the primitive comparison (`ops.trait.compare`): `a < b` on two `i32`s
 // never calls these.
 impl PartialOrd for i32 {
-    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
+    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>)
+        gives(
+            @(match r {
+                Some(o) => match o {
+                    Ordering::Less => <Int as PartialOrder>::le(self, other)
+                        && !<Int as PartialOrder>::le(other, self)
+                        && !(self == other),
+                    Ordering::Equal => self == other && <Int as PartialOrder>::le(self, other)
+                        && <Int as PartialOrder>::le(other, self),
+                    Ordering::Greater => <Int as PartialOrder>::le(other, self)
+                        && !<Int as PartialOrder>::le(self, other)
+                        && !(self == other),
+                },
+                None => !<Int as PartialOrder>::le(self, other)
+                    && !<Int as PartialOrder>::le(other, self)
+                    && !(self == other),
+            }),
+        )
+    {
+        let _dir = Int::order_le(self, other);
+        let _rev = Int::order_le(other, self);
         if self < other {
             Some(Ordering::Less)
         } else if self == other {
@@ -3127,18 +3364,16 @@ impl PartialOrd for i32 {
 impl Ord for i32 {
     fn cmp(&self, other: &Self) -> (r: Ordering)
         gives(
-            @(
-                match r {
-                    Ordering::Less => <Int as TotalOrder>::le(self, other)
-                        && !<Int as TotalOrder>::le(other, self)
-                        && !(self == other),
-                    Ordering::Equal => self == other && <Int as TotalOrder>::le(self, other)
-                        && <Int as TotalOrder>::le(other, self),
-                    Ordering::Greater => <Int as TotalOrder>::le(other, self)
-                        && !<Int as TotalOrder>::le(self, other)
-                        && !(self == other),
-                }
-            ),
+            @(match r {
+                Ordering::Less => <Int as PartialOrder>::le(self, other)
+                    && !<Int as PartialOrder>::le(other, self)
+                    && !(self == other),
+                Ordering::Equal => self == other && <Int as PartialOrder>::le(self, other)
+                    && <Int as PartialOrder>::le(other, self),
+                Ordering::Greater => <Int as PartialOrder>::le(other, self)
+                    && !<Int as PartialOrder>::le(self, other)
+                    && !(self == other),
+            }),
         )
     {
         let _dir = Int::order_le(self, other);
@@ -3656,12 +3891,10 @@ impl i32 {
     // digits may follow a `+` or a `-`.
     pub fn from_ascii(text: &[u8]) -> (r: Result<i32, IntErrorKind>)
         gives(
-            @(
-                match r {
-                    Ok(v) => signed_value(text, 10) === Some(v),
-                    Err(_) => outside(signed_value(text, 10), -2147483648, 2147483647),
-                }
-            ),
+            @(match r {
+                Ok(v) => signed_value(text, 10) === Some(v),
+                Err(_) => outside(signed_value(text, 10), -2147483648, 2147483647),
+            }),
         )
     {
         i32::from_ascii_radix(&text, 10)
@@ -3672,12 +3905,10 @@ impl i32 {
     pub fn from_ascii_radix(text: &[u8], radix: u32) -> (r: Result<i32, IntErrorKind>)
         needs(@(2 <= radix && radix <= 36))
         gives(
-            @(
-                match r {
-                    Ok(v) => signed_value(text, radix) === Some(v),
-                    Err(_) => outside(signed_value(text, radix), -2147483648, 2147483647),
-                }
-            ),
+            @(match r {
+                Ok(v) => signed_value(text, radix) === Some(v),
+                Err(_) => outside(signed_value(text, radix), -2147483648, 2147483647),
+            }),
         )
     {
         num::read_signed<i32, u64>(&text, radix)
@@ -3741,10 +3972,113 @@ impl ReadAscii for i32 {
     }
 }
 
+impl Borrow<i32> for i32 {
+    logic fn view(x: Int) -> Int {
+        x
+    }
+
+    fn borrow(&self) -> (r: &i32) gives(@(r === unfold!(Self::view(self)))) {
+        &self
+    }
+
+    logic fn preserves(a: Int, b: Int, h: @(a == b)) -> @(Self::view(a) == Self::view(b))
+    where Self: Eq, i32: Eq
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn reflects(a: Int, b: Int, h: @(Self::view(a) == Self::view(b))) -> @(a == b)
+    where Self: Eq, i32: Eq
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn preserves_trace(x: Int) -> @(Self::trace(x) === Self::trace(Self::view(x)))
+    where Self: Hash, i32: Hash
+    {
+        let e: @(x === Self::view(x)) = prove!(_) by |g: Goal| g.search(names!(Self::view));
+        congr(e, |a: Int| Self::trace(a))
+    }
+
+    logic fn preserves_le(a: Int, b: Int, h: @(a <= b)) -> @(Self::view(a) <= Self::view(b))
+    where Self: Ord, i32: Ord
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn reflects_le(a: Int, b: Int, h: @(Self::view(a) <= Self::view(b))) -> @(a <= b)
+    where Self: Ord, i32: Ord
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+}
+
+impl BorrowMut<i32> for i32 {
+    fn borrow_mut(&mut self) -> (r: &mut i32)
+        gives(
+            @(r === unfold!(Self::view(self))),
+            @(final!(r) === unfold!(Self::view(final!(self)))),
+        )
+    {
+        &mut self
+    }
+}
+
+impl std::clone::Clone for i32 {
+    logic fn is_clone(x: Snap<Self>, r: Snap<Self>) -> Prop {
+        r === x
+    }
+
+    fn clone(&self) -> (r: Self)
+        gives(@(r === self), @(unfold!(Self::is_clone(snap!(self), snap!(r)))))
+    {
+        self
+    }
+
+    logic fn copy_exact<x: Snap<Self>, r: Snap<Self>>(h: @(unfold!(Self::is_clone(x, r)))) -> @(
+        r === x
+    )
+    where Self: Copy
+    {
+        h
+    }
+}
+
+impl ToOwned for i32 {
+    type Owned = i32;
+
+    fn to_owned(&self) -> (r: i32) gives(@(<Self::Owned as Borrow<Self>>::view(r) === self)) {
+        let p: @(Self::view(self) === self) = prove!(_) by |g: Goal| g.search(names!(Self::view));
+        self
+    }
+}
+
 impl i64 {
+    pub const BITS: u32 = 64u32;
+
     pub const MIN: i64 = -9223372036854775808i64;
 
     pub const MAX: i64 = 9223372036854775807i64;
+
+    pub fn is_positive(self) -> (r: bool) gives(@(r <==> (self > 0))) {
+        self > 0i64
+    }
+
+    pub fn is_negative(self) -> (r: bool) gives(@(r <==> (self < 0))) {
+        self < 0i64
+    }
+
+    pub fn signum(self) -> (r: i64)
+        gives(@((self > 0 ==> r === 1) && (self < 0 ==> r === -1) && (self === 0 ==> r === 0)))
+    {
+        if self == 0i64 {
+            0i64
+        } else if self > 0i64 {
+            1i64
+        } else {
+            -1i64
+        }
+    }
 
     // Arithmetic that does not abort (`ops.int.variants`).
     #[attr(Lang { item: "intrinsic.add.wrapping.i64" })]
@@ -3755,12 +4089,10 @@ impl i64 {
 
     pub fn checked_add(self, b: i64) -> (r: Option<i64>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === self + b,
-                    None => self + b < 0 - pow(2, 63) || self + b >= pow(2, 63),
-                }
-            ),
+            @(match r {
+                Some(v) => v === self + b,
+                None => self + b < 0 - pow(2, 63) || self + b >= pow(2, 63),
+            }),
         )
     {
         ..
@@ -3795,12 +4127,10 @@ impl i64 {
 
     pub fn checked_sub(self, b: i64) -> (r: Option<i64>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === self - b,
-                    None => self - b < 0 - pow(2, 63) || self - b >= pow(2, 63),
-                }
-            ),
+            @(match r {
+                Some(v) => v === self - b,
+                None => self - b < 0 - pow(2, 63) || self - b >= pow(2, 63),
+            }),
         )
     {
         ..
@@ -3835,12 +4165,10 @@ impl i64 {
 
     pub fn checked_mul(self, b: i64) -> (r: Option<i64>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === self * b,
-                    None => self * b < 0 - pow(2, 63) || self * b >= pow(2, 63),
-                }
-            ),
+            @(match r {
+                Some(v) => v === self * b,
+                None => self * b < 0 - pow(2, 63) || self * b >= pow(2, 63),
+            }),
         )
     {
         ..
@@ -3889,12 +4217,10 @@ impl i64 {
 
     pub fn checked_pow(self, exp: u32) -> (r: Option<i64>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === pow_int(self, exp),
-                    None => pow_int(self, exp) < 0 - pow(2, 63) || pow_int(self, exp) >= pow(2, 63),
-                }
-            ),
+            @(match r {
+                Some(v) => v === pow_int(self, exp),
+                None => pow_int(self, exp) < 0 - pow(2, 63) || pow_int(self, exp) >= pow(2, 63),
+            }),
         )
     {
         ..
@@ -3940,12 +4266,10 @@ impl i64 {
 
     pub fn checked_neg(self) -> (r: Option<i64>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === 0 - self,
-                    None => self === -9223372036854775808,
-                }
-            ),
+            @(match r {
+                Some(v) => v === 0 - self,
+                None => self === -9223372036854775808,
+            }),
         )
     {
         ..
@@ -3988,12 +4312,10 @@ impl i64 {
 
     pub fn checked_shl(self, n: u32) -> (r: Option<i64>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === self * pow2(n),
-                    None => self * pow2(n) < 0 - pow(2, 63) || self * pow2(n) >= pow(2, 63),
-                }
-            ),
+            @(match r {
+                Some(v) => v === self * pow2(n),
+                None => self * pow2(n) < 0 - pow(2, 63) || self * pow2(n) >= pow(2, 63),
+            }),
         )
     {
         ..
@@ -4015,12 +4337,10 @@ impl i64 {
 
     pub fn checked_shr(self, n: u32) -> (r: Option<i64>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === self >> n,
-                    None => false,
-                }
-            ),
+            @(match r {
+                Some(v) => v === self >> n,
+                None => false,
+            }),
         )
     {
         Some(self >> n)
@@ -4353,7 +4673,27 @@ impl Truncate<isize> for i64 {
 // the primitive comparison (`ops.trait.compare`): `a < b` on two `i64`s
 // never calls these.
 impl PartialOrd for i64 {
-    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
+    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>)
+        gives(
+            @(match r {
+                Some(o) => match o {
+                    Ordering::Less => <Int as PartialOrder>::le(self, other)
+                        && !<Int as PartialOrder>::le(other, self)
+                        && !(self == other),
+                    Ordering::Equal => self == other && <Int as PartialOrder>::le(self, other)
+                        && <Int as PartialOrder>::le(other, self),
+                    Ordering::Greater => <Int as PartialOrder>::le(other, self)
+                        && !<Int as PartialOrder>::le(self, other)
+                        && !(self == other),
+                },
+                None => !<Int as PartialOrder>::le(self, other)
+                    && !<Int as PartialOrder>::le(other, self)
+                    && !(self == other),
+            }),
+        )
+    {
+        let _dir = Int::order_le(self, other);
+        let _rev = Int::order_le(other, self);
         if self < other {
             Some(Ordering::Less)
         } else if self == other {
@@ -4367,18 +4707,16 @@ impl PartialOrd for i64 {
 impl Ord for i64 {
     fn cmp(&self, other: &Self) -> (r: Ordering)
         gives(
-            @(
-                match r {
-                    Ordering::Less => <Int as TotalOrder>::le(self, other)
-                        && !<Int as TotalOrder>::le(other, self)
-                        && !(self == other),
-                    Ordering::Equal => self == other && <Int as TotalOrder>::le(self, other)
-                        && <Int as TotalOrder>::le(other, self),
-                    Ordering::Greater => <Int as TotalOrder>::le(other, self)
-                        && !<Int as TotalOrder>::le(self, other)
-                        && !(self == other),
-                }
-            ),
+            @(match r {
+                Ordering::Less => <Int as PartialOrder>::le(self, other)
+                    && !<Int as PartialOrder>::le(other, self)
+                    && !(self == other),
+                Ordering::Equal => self == other && <Int as PartialOrder>::le(self, other)
+                    && <Int as PartialOrder>::le(other, self),
+                Ordering::Greater => <Int as PartialOrder>::le(other, self)
+                    && !<Int as PartialOrder>::le(self, other)
+                    && !(self == other),
+            }),
         )
     {
         let _dir = Int::order_le(self, other);
@@ -4896,16 +5234,14 @@ impl i64 {
     // digits may follow a `+` or a `-`.
     pub fn from_ascii(text: &[u8]) -> (r: Result<i64, IntErrorKind>)
         gives(
-            @(
-                match r {
-                    Ok(v) => signed_value(text, 10) === Some(v),
-                    Err(_) => outside(
-                        signed_value(text, 10),
-                        -9223372036854775808,
-                        9223372036854775807,
-                    ),
-                }
-            ),
+            @(match r {
+                Ok(v) => signed_value(text, 10) === Some(v),
+                Err(_) => outside(
+                    signed_value(text, 10),
+                    -9223372036854775808,
+                    9223372036854775807,
+                ),
+            }),
         )
     {
         i64::from_ascii_radix(&text, 10)
@@ -4916,16 +5252,14 @@ impl i64 {
     pub fn from_ascii_radix(text: &[u8], radix: u32) -> (r: Result<i64, IntErrorKind>)
         needs(@(2 <= radix && radix <= 36))
         gives(
-            @(
-                match r {
-                    Ok(v) => signed_value(text, radix) === Some(v),
-                    Err(_) => outside(
-                        signed_value(text, radix),
-                        -9223372036854775808,
-                        9223372036854775807,
-                    ),
-                }
-            ),
+            @(match r {
+                Ok(v) => signed_value(text, radix) === Some(v),
+                Err(_) => outside(
+                    signed_value(text, radix),
+                    -9223372036854775808,
+                    9223372036854775807,
+                ),
+            }),
         )
     {
         num::read_signed<i64, u64>(&text, radix)
@@ -4991,10 +5325,113 @@ impl ReadAscii for i64 {
     }
 }
 
+impl Borrow<i64> for i64 {
+    logic fn view(x: Int) -> Int {
+        x
+    }
+
+    fn borrow(&self) -> (r: &i64) gives(@(r === unfold!(Self::view(self)))) {
+        &self
+    }
+
+    logic fn preserves(a: Int, b: Int, h: @(a == b)) -> @(Self::view(a) == Self::view(b))
+    where Self: Eq, i64: Eq
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn reflects(a: Int, b: Int, h: @(Self::view(a) == Self::view(b))) -> @(a == b)
+    where Self: Eq, i64: Eq
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn preserves_trace(x: Int) -> @(Self::trace(x) === Self::trace(Self::view(x)))
+    where Self: Hash, i64: Hash
+    {
+        let e: @(x === Self::view(x)) = prove!(_) by |g: Goal| g.search(names!(Self::view));
+        congr(e, |a: Int| Self::trace(a))
+    }
+
+    logic fn preserves_le(a: Int, b: Int, h: @(a <= b)) -> @(Self::view(a) <= Self::view(b))
+    where Self: Ord, i64: Ord
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn reflects_le(a: Int, b: Int, h: @(Self::view(a) <= Self::view(b))) -> @(a <= b)
+    where Self: Ord, i64: Ord
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+}
+
+impl BorrowMut<i64> for i64 {
+    fn borrow_mut(&mut self) -> (r: &mut i64)
+        gives(
+            @(r === unfold!(Self::view(self))),
+            @(final!(r) === unfold!(Self::view(final!(self)))),
+        )
+    {
+        &mut self
+    }
+}
+
+impl std::clone::Clone for i64 {
+    logic fn is_clone(x: Snap<Self>, r: Snap<Self>) -> Prop {
+        r === x
+    }
+
+    fn clone(&self) -> (r: Self)
+        gives(@(r === self), @(unfold!(Self::is_clone(snap!(self), snap!(r)))))
+    {
+        self
+    }
+
+    logic fn copy_exact<x: Snap<Self>, r: Snap<Self>>(h: @(unfold!(Self::is_clone(x, r)))) -> @(
+        r === x
+    )
+    where Self: Copy
+    {
+        h
+    }
+}
+
+impl ToOwned for i64 {
+    type Owned = i64;
+
+    fn to_owned(&self) -> (r: i64) gives(@(<Self::Owned as Borrow<Self>>::view(r) === self)) {
+        let p: @(Self::view(self) === self) = prove!(_) by |g: Goal| g.search(names!(Self::view));
+        self
+    }
+}
+
 impl i8 {
+    pub const BITS: u32 = 8u32;
+
     pub const MIN: i8 = -128i8;
 
     pub const MAX: i8 = 127i8;
+
+    pub fn is_positive(self) -> (r: bool) gives(@(r <==> (self > 0))) {
+        self > 0i8
+    }
+
+    pub fn is_negative(self) -> (r: bool) gives(@(r <==> (self < 0))) {
+        self < 0i8
+    }
+
+    pub fn signum(self) -> (r: i8)
+        gives(@((self > 0 ==> r === 1) && (self < 0 ==> r === -1) && (self === 0 ==> r === 0)))
+    {
+        if self == 0i8 {
+            0i8
+        } else if self > 0i8 {
+            1i8
+        } else {
+            -1i8
+        }
+    }
 
     // Arithmetic that does not abort (`ops.int.variants`).
     #[attr(Lang { item: "intrinsic.add.wrapping.i8" })]
@@ -5003,12 +5440,10 @@ impl i8 {
 
     pub fn checked_add(self, b: i8) -> (r: Option<i8>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === self + b,
-                    None => self + b < 0 - pow(2, 7) || self + b >= pow(2, 7),
-                }
-            ),
+            @(match r {
+                Some(v) => v === self + b,
+                None => self + b < 0 - pow(2, 7) || self + b >= pow(2, 7),
+            }),
         )
     {
         ..
@@ -5040,12 +5475,10 @@ impl i8 {
 
     pub fn checked_sub(self, b: i8) -> (r: Option<i8>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === self - b,
-                    None => self - b < 0 - pow(2, 7) || self - b >= pow(2, 7),
-                }
-            ),
+            @(match r {
+                Some(v) => v === self - b,
+                None => self - b < 0 - pow(2, 7) || self - b >= pow(2, 7),
+            }),
         )
     {
         ..
@@ -5077,12 +5510,10 @@ impl i8 {
 
     pub fn checked_mul(self, b: i8) -> (r: Option<i8>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === self * b,
-                    None => self * b < 0 - pow(2, 7) || self * b >= pow(2, 7),
-                }
-            ),
+            @(match r {
+                Some(v) => v === self * b,
+                None => self * b < 0 - pow(2, 7) || self * b >= pow(2, 7),
+            }),
         )
     {
         ..
@@ -5130,12 +5561,10 @@ impl i8 {
 
     pub fn checked_pow(self, exp: u32) -> (r: Option<i8>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === pow_int(self, exp),
-                    None => pow_int(self, exp) < 0 - pow(2, 7) || pow_int(self, exp) >= pow(2, 7),
-                }
-            ),
+            @(match r {
+                Some(v) => v === pow_int(self, exp),
+                None => pow_int(self, exp) < 0 - pow(2, 7) || pow_int(self, exp) >= pow(2, 7),
+            }),
         )
     {
         ..
@@ -5179,12 +5608,10 @@ impl i8 {
 
     pub fn checked_neg(self) -> (r: Option<i8>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === 0 - self,
-                    None => self === -128,
-                }
-            ),
+            @(match r {
+                Some(v) => v === 0 - self,
+                None => self === -128,
+            }),
         )
     {
         ..
@@ -5218,12 +5645,10 @@ impl i8 {
 
     pub fn checked_shl(self, n: u32) -> (r: Option<i8>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === self * pow2(n),
-                    None => self * pow2(n) < 0 - pow(2, 7) || self * pow2(n) >= pow(2, 7),
-                }
-            ),
+            @(match r {
+                Some(v) => v === self * pow2(n),
+                None => self * pow2(n) < 0 - pow(2, 7) || self * pow2(n) >= pow(2, 7),
+            }),
         )
     {
         ..
@@ -5243,12 +5668,10 @@ impl i8 {
 
     pub fn checked_shr(self, n: u32) -> (r: Option<i8>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === self >> n,
-                    None => false,
-                }
-            ),
+            @(match r {
+                Some(v) => v === self >> n,
+                None => false,
+            }),
         )
     {
         Some(self >> n)
@@ -5532,7 +5955,27 @@ impl Truncate<isize> for i8 {
 // the primitive comparison (`ops.trait.compare`): `a < b` on two `i8`s
 // never calls these.
 impl PartialOrd for i8 {
-    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
+    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>)
+        gives(
+            @(match r {
+                Some(o) => match o {
+                    Ordering::Less => <Int as PartialOrder>::le(self, other)
+                        && !<Int as PartialOrder>::le(other, self)
+                        && !(self == other),
+                    Ordering::Equal => self == other && <Int as PartialOrder>::le(self, other)
+                        && <Int as PartialOrder>::le(other, self),
+                    Ordering::Greater => <Int as PartialOrder>::le(other, self)
+                        && !<Int as PartialOrder>::le(self, other)
+                        && !(self == other),
+                },
+                None => !<Int as PartialOrder>::le(self, other)
+                    && !<Int as PartialOrder>::le(other, self)
+                    && !(self == other),
+            }),
+        )
+    {
+        let _dir = Int::order_le(self, other);
+        let _rev = Int::order_le(other, self);
         if self < other {
             Some(Ordering::Less)
         } else if self == other {
@@ -5546,18 +5989,16 @@ impl PartialOrd for i8 {
 impl Ord for i8 {
     fn cmp(&self, other: &Self) -> (r: Ordering)
         gives(
-            @(
-                match r {
-                    Ordering::Less => <Int as TotalOrder>::le(self, other)
-                        && !<Int as TotalOrder>::le(other, self)
-                        && !(self == other),
-                    Ordering::Equal => self == other && <Int as TotalOrder>::le(self, other)
-                        && <Int as TotalOrder>::le(other, self),
-                    Ordering::Greater => <Int as TotalOrder>::le(other, self)
-                        && !<Int as TotalOrder>::le(self, other)
-                        && !(self == other),
-                }
-            ),
+            @(match r {
+                Ordering::Less => <Int as PartialOrder>::le(self, other)
+                    && !<Int as PartialOrder>::le(other, self)
+                    && !(self == other),
+                Ordering::Equal => self == other && <Int as PartialOrder>::le(self, other)
+                    && <Int as PartialOrder>::le(other, self),
+                Ordering::Greater => <Int as PartialOrder>::le(other, self)
+                    && !<Int as PartialOrder>::le(self, other)
+                    && !(self == other),
+            }),
         )
     {
         let _dir = Int::order_le(self, other);
@@ -6075,12 +6516,10 @@ impl i8 {
     // digits may follow a `+` or a `-`.
     pub fn from_ascii(text: &[u8]) -> (r: Result<i8, IntErrorKind>)
         gives(
-            @(
-                match r {
-                    Ok(v) => signed_value(text, 10) === Some(v),
-                    Err(_) => outside(signed_value(text, 10), -128, 127),
-                }
-            ),
+            @(match r {
+                Ok(v) => signed_value(text, 10) === Some(v),
+                Err(_) => outside(signed_value(text, 10), -128, 127),
+            }),
         )
     {
         i8::from_ascii_radix(&text, 10)
@@ -6091,12 +6530,10 @@ impl i8 {
     pub fn from_ascii_radix(text: &[u8], radix: u32) -> (r: Result<i8, IntErrorKind>)
         needs(@(2 <= radix && radix <= 36))
         gives(
-            @(
-                match r {
-                    Ok(v) => signed_value(text, radix) === Some(v),
-                    Err(_) => outside(signed_value(text, radix), -128, 127),
-                }
-            ),
+            @(match r {
+                Ok(v) => signed_value(text, radix) === Some(v),
+                Err(_) => outside(signed_value(text, radix), -128, 127),
+            }),
         )
     {
         num::read_signed<i8, u64>(&text, radix)
@@ -6160,10 +6597,113 @@ impl ReadAscii for i8 {
     }
 }
 
+impl Borrow<i8> for i8 {
+    logic fn view(x: Int) -> Int {
+        x
+    }
+
+    fn borrow(&self) -> (r: &i8) gives(@(r === unfold!(Self::view(self)))) {
+        &self
+    }
+
+    logic fn preserves(a: Int, b: Int, h: @(a == b)) -> @(Self::view(a) == Self::view(b))
+    where Self: Eq, i8: Eq
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn reflects(a: Int, b: Int, h: @(Self::view(a) == Self::view(b))) -> @(a == b)
+    where Self: Eq, i8: Eq
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn preserves_trace(x: Int) -> @(Self::trace(x) === Self::trace(Self::view(x)))
+    where Self: Hash, i8: Hash
+    {
+        let e: @(x === Self::view(x)) = prove!(_) by |g: Goal| g.search(names!(Self::view));
+        congr(e, |a: Int| Self::trace(a))
+    }
+
+    logic fn preserves_le(a: Int, b: Int, h: @(a <= b)) -> @(Self::view(a) <= Self::view(b))
+    where Self: Ord, i8: Ord
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn reflects_le(a: Int, b: Int, h: @(Self::view(a) <= Self::view(b))) -> @(a <= b)
+    where Self: Ord, i8: Ord
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+}
+
+impl BorrowMut<i8> for i8 {
+    fn borrow_mut(&mut self) -> (r: &mut i8)
+        gives(
+            @(r === unfold!(Self::view(self))),
+            @(final!(r) === unfold!(Self::view(final!(self)))),
+        )
+    {
+        &mut self
+    }
+}
+
+impl std::clone::Clone for i8 {
+    logic fn is_clone(x: Snap<Self>, r: Snap<Self>) -> Prop {
+        r === x
+    }
+
+    fn clone(&self) -> (r: Self)
+        gives(@(r === self), @(unfold!(Self::is_clone(snap!(self), snap!(r)))))
+    {
+        self
+    }
+
+    logic fn copy_exact<x: Snap<Self>, r: Snap<Self>>(h: @(unfold!(Self::is_clone(x, r)))) -> @(
+        r === x
+    )
+    where Self: Copy
+    {
+        h
+    }
+}
+
+impl ToOwned for i8 {
+    type Owned = i8;
+
+    fn to_owned(&self) -> (r: i8) gives(@(<Self::Owned as Borrow<Self>>::view(r) === self)) {
+        let p: @(Self::view(self) === self) = prove!(_) by |g: Goal| g.search(names!(Self::view));
+        self
+    }
+}
+
 impl isize {
+    pub const BITS: u32 = 64u32;
+
     pub const MIN: isize = -9223372036854775808isize;
 
     pub const MAX: isize = 9223372036854775807isize;
+
+    pub fn is_positive(self) -> (r: bool) gives(@(r <==> (self > 0))) {
+        self > 0isize
+    }
+
+    pub fn is_negative(self) -> (r: bool) gives(@(r <==> (self < 0))) {
+        self < 0isize
+    }
+
+    pub fn signum(self) -> (r: isize)
+        gives(@((self > 0 ==> r === 1) && (self < 0 ==> r === -1) && (self === 0 ==> r === 0)))
+    {
+        if self == 0isize {
+            0isize
+        } else if self > 0isize {
+            1isize
+        } else {
+            -1isize
+        }
+    }
 
     // Arithmetic that does not abort (`ops.int.variants`).
     #[attr(Lang { item: "intrinsic.add.wrapping.isize" })]
@@ -6174,12 +6714,10 @@ impl isize {
 
     pub fn checked_add(self, b: isize) -> (r: Option<isize>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === self + b,
-                    None => self + b < 0 - pow(2, 63) || self + b >= pow(2, 63),
-                }
-            ),
+            @(match r {
+                Some(v) => v === self + b,
+                None => self + b < 0 - pow(2, 63) || self + b >= pow(2, 63),
+            }),
         )
     {
         ..
@@ -6214,12 +6752,10 @@ impl isize {
 
     pub fn checked_sub(self, b: isize) -> (r: Option<isize>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === self - b,
-                    None => self - b < 0 - pow(2, 63) || self - b >= pow(2, 63),
-                }
-            ),
+            @(match r {
+                Some(v) => v === self - b,
+                None => self - b < 0 - pow(2, 63) || self - b >= pow(2, 63),
+            }),
         )
     {
         ..
@@ -6254,12 +6790,10 @@ impl isize {
 
     pub fn checked_mul(self, b: isize) -> (r: Option<isize>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === self * b,
-                    None => self * b < 0 - pow(2, 63) || self * b >= pow(2, 63),
-                }
-            ),
+            @(match r {
+                Some(v) => v === self * b,
+                None => self * b < 0 - pow(2, 63) || self * b >= pow(2, 63),
+            }),
         )
     {
         ..
@@ -6308,12 +6842,10 @@ impl isize {
 
     pub fn checked_pow(self, exp: u32) -> (r: Option<isize>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === pow_int(self, exp),
-                    None => pow_int(self, exp) < 0 - pow(2, 63) || pow_int(self, exp) >= pow(2, 63),
-                }
-            ),
+            @(match r {
+                Some(v) => v === pow_int(self, exp),
+                None => pow_int(self, exp) < 0 - pow(2, 63) || pow_int(self, exp) >= pow(2, 63),
+            }),
         )
     {
         ..
@@ -6359,12 +6891,10 @@ impl isize {
 
     pub fn checked_neg(self) -> (r: Option<isize>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === 0 - self,
-                    None => self === -9223372036854775808,
-                }
-            ),
+            @(match r {
+                Some(v) => v === 0 - self,
+                None => self === -9223372036854775808,
+            }),
         )
     {
         ..
@@ -6407,12 +6937,10 @@ impl isize {
 
     pub fn checked_shl(self, n: u32) -> (r: Option<isize>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === self * pow2(n),
-                    None => self * pow2(n) < 0 - pow(2, 63) || self * pow2(n) >= pow(2, 63),
-                }
-            ),
+            @(match r {
+                Some(v) => v === self * pow2(n),
+                None => self * pow2(n) < 0 - pow(2, 63) || self * pow2(n) >= pow(2, 63),
+            }),
         )
     {
         ..
@@ -6434,12 +6962,10 @@ impl isize {
 
     pub fn checked_shr(self, n: u32) -> (r: Option<isize>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === self >> n,
-                    None => false,
-                }
-            ),
+            @(match r {
+                Some(v) => v === self >> n,
+                None => false,
+            }),
         )
     {
         Some(self >> n)
@@ -6772,7 +7298,27 @@ impl Truncate<isize> for isize {
 // the primitive comparison (`ops.trait.compare`): `a < b` on two `isize`s
 // never calls these.
 impl PartialOrd for isize {
-    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
+    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>)
+        gives(
+            @(match r {
+                Some(o) => match o {
+                    Ordering::Less => <Int as PartialOrder>::le(self, other)
+                        && !<Int as PartialOrder>::le(other, self)
+                        && !(self == other),
+                    Ordering::Equal => self == other && <Int as PartialOrder>::le(self, other)
+                        && <Int as PartialOrder>::le(other, self),
+                    Ordering::Greater => <Int as PartialOrder>::le(other, self)
+                        && !<Int as PartialOrder>::le(self, other)
+                        && !(self == other),
+                },
+                None => !<Int as PartialOrder>::le(self, other)
+                    && !<Int as PartialOrder>::le(other, self)
+                    && !(self == other),
+            }),
+        )
+    {
+        let _dir = Int::order_le(self, other);
+        let _rev = Int::order_le(other, self);
         if self < other {
             Some(Ordering::Less)
         } else if self == other {
@@ -6786,18 +7332,16 @@ impl PartialOrd for isize {
 impl Ord for isize {
     fn cmp(&self, other: &Self) -> (r: Ordering)
         gives(
-            @(
-                match r {
-                    Ordering::Less => <Int as TotalOrder>::le(self, other)
-                        && !<Int as TotalOrder>::le(other, self)
-                        && !(self == other),
-                    Ordering::Equal => self == other && <Int as TotalOrder>::le(self, other)
-                        && <Int as TotalOrder>::le(other, self),
-                    Ordering::Greater => <Int as TotalOrder>::le(other, self)
-                        && !<Int as TotalOrder>::le(self, other)
-                        && !(self == other),
-                }
-            ),
+            @(match r {
+                Ordering::Less => <Int as PartialOrder>::le(self, other)
+                    && !<Int as PartialOrder>::le(other, self)
+                    && !(self == other),
+                Ordering::Equal => self == other && <Int as PartialOrder>::le(self, other)
+                    && <Int as PartialOrder>::le(other, self),
+                Ordering::Greater => <Int as PartialOrder>::le(other, self)
+                    && !<Int as PartialOrder>::le(self, other)
+                    && !(self == other),
+            }),
         )
     {
         let _dir = Int::order_le(self, other);
@@ -7321,16 +7865,14 @@ impl isize {
     // digits may follow a `+` or a `-`.
     pub fn from_ascii(text: &[u8]) -> (r: Result<isize, IntErrorKind>)
         gives(
-            @(
-                match r {
-                    Ok(v) => signed_value(text, 10) === Some(v),
-                    Err(_) => outside(
-                        signed_value(text, 10),
-                        -9223372036854775808,
-                        9223372036854775807,
-                    ),
-                }
-            ),
+            @(match r {
+                Ok(v) => signed_value(text, 10) === Some(v),
+                Err(_) => outside(
+                    signed_value(text, 10),
+                    -9223372036854775808,
+                    9223372036854775807,
+                ),
+            }),
         )
     {
         isize::from_ascii_radix(&text, 10)
@@ -7341,16 +7883,14 @@ impl isize {
     pub fn from_ascii_radix(text: &[u8], radix: u32) -> (r: Result<isize, IntErrorKind>)
         needs(@(2 <= radix && radix <= 36))
         gives(
-            @(
-                match r {
-                    Ok(v) => signed_value(text, radix) === Some(v),
-                    Err(_) => outside(
-                        signed_value(text, radix),
-                        -9223372036854775808,
-                        9223372036854775807,
-                    ),
-                }
-            ),
+            @(match r {
+                Ok(v) => signed_value(text, radix) === Some(v),
+                Err(_) => outside(
+                    signed_value(text, radix),
+                    -9223372036854775808,
+                    9223372036854775807,
+                ),
+            }),
         )
     {
         num::read_signed<isize, u64>(&text, radix)
@@ -7416,10 +7956,103 @@ impl ReadAscii for isize {
     }
 }
 
+impl Borrow<isize> for isize {
+    logic fn view(x: Int) -> Int {
+        x
+    }
+
+    fn borrow(&self) -> (r: &isize) gives(@(r === unfold!(Self::view(self)))) {
+        &self
+    }
+
+    logic fn preserves(a: Int, b: Int, h: @(a == b)) -> @(Self::view(a) == Self::view(b))
+    where Self: Eq, isize: Eq
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn reflects(a: Int, b: Int, h: @(Self::view(a) == Self::view(b))) -> @(a == b)
+    where Self: Eq, isize: Eq
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn preserves_trace(x: Int) -> @(Self::trace(x) === Self::trace(Self::view(x)))
+    where Self: Hash, isize: Hash
+    {
+        let e: @(x === Self::view(x)) = prove!(_) by |g: Goal| g.search(names!(Self::view));
+        congr(e, |a: Int| Self::trace(a))
+    }
+
+    logic fn preserves_le(a: Int, b: Int, h: @(a <= b)) -> @(Self::view(a) <= Self::view(b))
+    where Self: Ord, isize: Ord
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn reflects_le(a: Int, b: Int, h: @(Self::view(a) <= Self::view(b))) -> @(a <= b)
+    where Self: Ord, isize: Ord
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+}
+
+impl BorrowMut<isize> for isize {
+    fn borrow_mut(&mut self) -> (r: &mut isize)
+        gives(
+            @(r === unfold!(Self::view(self))),
+            @(final!(r) === unfold!(Self::view(final!(self)))),
+        )
+    {
+        &mut self
+    }
+}
+
+impl std::clone::Clone for isize {
+    logic fn is_clone(x: Snap<Self>, r: Snap<Self>) -> Prop {
+        r === x
+    }
+
+    fn clone(&self) -> (r: Self)
+        gives(@(r === self), @(unfold!(Self::is_clone(snap!(self), snap!(r)))))
+    {
+        self
+    }
+
+    logic fn copy_exact<x: Snap<Self>, r: Snap<Self>>(h: @(unfold!(Self::is_clone(x, r)))) -> @(
+        r === x
+    )
+    where Self: Copy
+    {
+        h
+    }
+}
+
+impl ToOwned for isize {
+    type Owned = isize;
+
+    fn to_owned(&self) -> (r: isize) gives(@(<Self::Owned as Borrow<Self>>::view(r) === self)) {
+        let p: @(Self::view(self) === self) = prove!(_) by |g: Goal| g.search(names!(Self::view));
+        self
+    }
+}
+
 impl u128 {
+    pub const BITS: u32 = 128u32;
+
     pub const MIN: u128 = 0u128;
 
     pub const MAX: u128 = 340282366920938463463374607431768211455u128;
+
+    pub fn abs_diff(self, other: u128) -> (r: u128)
+        gives(@((self >= other ==> r + other === self) && (self < other ==> r + self === other)))
+    {
+        if self < other {
+            other - self
+        } else {
+            self - other
+        }
+    }
 
     // Arithmetic that does not abort (`ops.int.variants`).
     #[attr(Lang { item: "intrinsic.add.wrapping.u128" })]
@@ -7427,15 +8060,17 @@ impl u128 {
 
     pub fn checked_add(self, b: u128) -> (r: Option<u128>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === self + b,
-                    None => self + b >= pow(2, 128),
-                }
-            ),
+            @(match r {
+                Some(v) => v === self + b,
+                None => self + b >= pow(2, 128),
+            }),
         )
     {
-        ..
+        if b > 340282366920938463463374607431768211455u128 - self {
+            None
+        } else {
+            Some(self + b)
+        }
     }
 
     #[attr(Lang { item: "intrinsic.add.overflowing.u128" })]
@@ -7450,7 +8085,11 @@ impl u128 {
             ),
         )
     {
-        ..
+        if b > 340282366920938463463374607431768211455u128 - self {
+            340282366920938463463374607431768211455u128
+        } else {
+            self + b
+        }
     }
 
     #[attr(Lang { item: "intrinsic.sub.wrapping.u128" })]
@@ -7459,15 +8098,17 @@ impl u128 {
 
     pub fn checked_sub(self, b: u128) -> (r: Option<u128>)
         gives(
-            @(
-                match r {
-                    Some(v) => v + b === self,
-                    None => self < b,
-                }
-            ),
+            @(match r {
+                Some(v) => v + b === self,
+                None => self < b,
+            }),
         )
     {
-        ..
+        if self < b {
+            None
+        } else {
+            Some(self - b)
+        }
     }
 
     #[attr(Lang { item: "intrinsic.sub.overflowing.u128" })]
@@ -7477,7 +8118,11 @@ impl u128 {
     pub fn saturating_sub(self, b: u128) -> (r: u128)
         gives(@((self >= b ==> r + b === self) && (self < b ==> r === 0)))
     {
-        ..
+        if self < b {
+            0u128
+        } else {
+            self - b
+        }
     }
 
     #[attr(Lang { item: "intrinsic.mul.wrapping.u128" })]
@@ -7485,12 +8130,10 @@ impl u128 {
 
     pub fn checked_mul(self, b: u128) -> (r: Option<u128>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === self * b,
-                    None => self * b >= pow(2, 128),
-                }
-            ),
+            @(match r {
+                Some(v) => v === self * b,
+                None => self * b >= pow(2, 128),
+            }),
         )
     {
         let (_wrapped, overflow) = self.overflowing_mul(b);
@@ -7545,12 +8188,10 @@ impl u128 {
 
     pub fn checked_pow(self, exp: u32) -> (r: Option<u128>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === pow(self, exp),
-                    None => pow(self, exp) >= pow(2, 128),
-                }
-            ),
+            @(match r {
+                Some(v) => v === pow(self, exp),
+                None => pow(self, exp) >= pow(2, 128),
+            }),
         )
     {
         ..
@@ -7582,12 +8223,10 @@ impl u128 {
 
     pub fn checked_neg(self) -> (r: Option<u128>)
         gives(
-            @(
-                match r {
-                    Some(v) => self === 0 && v === 0,
-                    None => self > 0,
-                }
-            ),
+            @(match r {
+                Some(v) => self === 0 && v === 0,
+                None => self > 0,
+            }),
         )
     {
         if self == 0u128 {
@@ -7632,12 +8271,10 @@ impl u128 {
 
     pub fn checked_shl(self, n: u32) -> (r: Option<u128>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === shl(self, n),
-                    None => shl(self, n) >= pow(2, 128),
-                }
-            ),
+            @(match r {
+                Some(v) => v === shl(self, n),
+                None => shl(self, n) >= pow(2, 128),
+            }),
         )
     {
         ..
@@ -7652,12 +8289,10 @@ impl u128 {
 
     pub fn checked_shr(self, n: u32) -> (r: Option<u128>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === shr(self, n),
-                    None => false,
-                }
-            ),
+            @(match r {
+                Some(v) => v === shr(self, n),
+                None => false,
+            }),
         )
     {
         Some(self >> n)
@@ -7948,7 +8583,27 @@ impl Truncate<isize> for u128 {
 // the primitive comparison (`ops.trait.compare`): `a < b` on two `u128`s
 // never calls these.
 impl PartialOrd for u128 {
-    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
+    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>)
+        gives(
+            @(match r {
+                Some(o) => match o {
+                    Ordering::Less => <Nat as PartialOrder>::le(self, other)
+                        && !<Nat as PartialOrder>::le(other, self)
+                        && !(self == other),
+                    Ordering::Equal => self == other && <Nat as PartialOrder>::le(self, other)
+                        && <Nat as PartialOrder>::le(other, self),
+                    Ordering::Greater => <Nat as PartialOrder>::le(other, self)
+                        && !<Nat as PartialOrder>::le(self, other)
+                        && !(self == other),
+                },
+                None => !<Nat as PartialOrder>::le(self, other)
+                    && !<Nat as PartialOrder>::le(other, self)
+                    && !(self == other),
+            }),
+        )
+    {
+        let _dir = Nat::order_le(self, other);
+        let _rev = Nat::order_le(other, self);
         if self < other {
             Some(Ordering::Less)
         } else if self == other {
@@ -7962,18 +8617,16 @@ impl PartialOrd for u128 {
 impl Ord for u128 {
     fn cmp(&self, other: &Self) -> (r: Ordering)
         gives(
-            @(
-                match r {
-                    Ordering::Less => <Nat as TotalOrder>::le(self, other)
-                        && !<Nat as TotalOrder>::le(other, self)
-                        && !(self == other),
-                    Ordering::Equal => self == other && <Nat as TotalOrder>::le(self, other)
-                        && <Nat as TotalOrder>::le(other, self),
-                    Ordering::Greater => <Nat as TotalOrder>::le(other, self)
-                        && !<Nat as TotalOrder>::le(self, other)
-                        && !(self == other),
-                }
-            ),
+            @(match r {
+                Ordering::Less => <Nat as PartialOrder>::le(self, other)
+                    && !<Nat as PartialOrder>::le(other, self)
+                    && !(self == other),
+                Ordering::Equal => self == other && <Nat as PartialOrder>::le(self, other)
+                    && <Nat as PartialOrder>::le(other, self),
+                Ordering::Greater => <Nat as PartialOrder>::le(other, self)
+                    && !<Nat as PartialOrder>::le(self, other)
+                    && !(self == other),
+            }),
         )
     {
         let _dir = Nat::order_le(self, other);
@@ -8487,12 +9140,10 @@ impl Magnitude for u128 {
 
     fn with_digit(self, radix: Self, d: Self, most: Self) -> (r: Option<Self>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === self * radix + d && v <= most,
-                    None => most < self * radix + d,
-                }
-            ),
+            @(match r {
+                Some(v) => v === self * radix + d && v <= most,
+                None => most < self * radix + d,
+            }),
         )
     {
         let (scaled, over) # times = self.overflowing_mul(radix);
@@ -8524,15 +9175,10 @@ impl u128 {
     // digits may follow a `+`.
     pub fn from_ascii(text: &[u8]) -> (r: Result<u128, IntErrorKind>)
         gives(
-            @(
-                match r {
-                    Ok(v) => unsigned_value(text, 10) === Some(v),
-                    Err(_) => above(
-                        unsigned_value(text, 10),
-                        340282366920938463463374607431768211455,
-                    ),
-                }
-            ),
+            @(match r {
+                Ok(v) => unsigned_value(text, 10) === Some(v),
+                Err(_) => above(unsigned_value(text, 10), 340282366920938463463374607431768211455),
+            }),
         )
     {
         u128::from_ascii_radix(&text, 10)
@@ -8543,15 +9189,13 @@ impl u128 {
     pub fn from_ascii_radix(text: &[u8], radix: u32) -> (r: Result<u128, IntErrorKind>)
         needs(@(2 <= radix && radix <= 36))
         gives(
-            @(
-                match r {
-                    Ok(v) => unsigned_value(text, radix) === Some(v),
-                    Err(_) => above(
-                        unsigned_value(text, radix),
-                        340282366920938463463374607431768211455,
-                    ),
-                }
-            ),
+            @(match r {
+                Ok(v) => unsigned_value(text, radix) === Some(v),
+                Err(_) => above(
+                    unsigned_value(text, radix),
+                    340282366920938463463374607431768211455,
+                ),
+            }),
         )
     {
         num::read_unsigned<u128, u128>(&text, radix)
@@ -8600,10 +9244,103 @@ impl ReadAscii for u128 {
     }
 }
 
+impl Borrow<u128> for u128 {
+    logic fn view(x: Nat) -> Nat {
+        x
+    }
+
+    fn borrow(&self) -> (r: &u128) gives(@(r === unfold!(Self::view(self)))) {
+        &self
+    }
+
+    logic fn preserves(a: Nat, b: Nat, h: @(a == b)) -> @(Self::view(a) == Self::view(b))
+    where Self: Eq, u128: Eq
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn reflects(a: Nat, b: Nat, h: @(Self::view(a) == Self::view(b))) -> @(a == b)
+    where Self: Eq, u128: Eq
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn preserves_trace(x: Nat) -> @(Self::trace(x) === Self::trace(Self::view(x)))
+    where Self: Hash, u128: Hash
+    {
+        let e: @(x === Self::view(x)) = prove!(_) by |g: Goal| g.search(names!(Self::view));
+        congr(e, |a: Nat| Self::trace(a))
+    }
+
+    logic fn preserves_le(a: Nat, b: Nat, h: @(a <= b)) -> @(Self::view(a) <= Self::view(b))
+    where Self: Ord, u128: Ord
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn reflects_le(a: Nat, b: Nat, h: @(Self::view(a) <= Self::view(b))) -> @(a <= b)
+    where Self: Ord, u128: Ord
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+}
+
+impl BorrowMut<u128> for u128 {
+    fn borrow_mut(&mut self) -> (r: &mut u128)
+        gives(
+            @(r === unfold!(Self::view(self))),
+            @(final!(r) === unfold!(Self::view(final!(self)))),
+        )
+    {
+        &mut self
+    }
+}
+
+impl std::clone::Clone for u128 {
+    logic fn is_clone(x: Snap<Self>, r: Snap<Self>) -> Prop {
+        r === x
+    }
+
+    fn clone(&self) -> (r: Self)
+        gives(@(r === self), @(unfold!(Self::is_clone(snap!(self), snap!(r)))))
+    {
+        self
+    }
+
+    logic fn copy_exact<x: Snap<Self>, r: Snap<Self>>(h: @(unfold!(Self::is_clone(x, r)))) -> @(
+        r === x
+    )
+    where Self: Copy
+    {
+        h
+    }
+}
+
+impl ToOwned for u128 {
+    type Owned = u128;
+
+    fn to_owned(&self) -> (r: u128) gives(@(<Self::Owned as Borrow<Self>>::view(r) === self)) {
+        let p: @(Self::view(self) === self) = prove!(_) by |g: Goal| g.search(names!(Self::view));
+        self
+    }
+}
+
 impl u16 {
+    pub const BITS: u32 = 16u32;
+
     pub const MIN: u16 = 0u16;
 
     pub const MAX: u16 = 65535u16;
+
+    pub fn abs_diff(self, other: u16) -> (r: u16)
+        gives(@((self >= other ==> r + other === self) && (self < other ==> r + self === other)))
+    {
+        if self < other {
+            other - self
+        } else {
+            self - other
+        }
+    }
 
     // Arithmetic that does not abort (`ops.int.variants`).
     #[attr(Lang { item: "intrinsic.add.wrapping.u16" })]
@@ -8611,15 +9348,17 @@ impl u16 {
 
     pub fn checked_add(self, b: u16) -> (r: Option<u16>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === self + b,
-                    None => self + b >= pow(2, 16),
-                }
-            ),
+            @(match r {
+                Some(v) => v === self + b,
+                None => self + b >= pow(2, 16),
+            }),
         )
     {
-        ..
+        if b > 65535u16 - self {
+            None
+        } else {
+            Some(self + b)
+        }
     }
 
     #[attr(Lang { item: "intrinsic.add.overflowing.u16" })]
@@ -8634,7 +9373,11 @@ impl u16 {
             ),
         )
     {
-        ..
+        if b > 65535u16 - self {
+            65535u16
+        } else {
+            self + b
+        }
     }
 
     #[attr(Lang { item: "intrinsic.sub.wrapping.u16" })]
@@ -8643,15 +9386,17 @@ impl u16 {
 
     pub fn checked_sub(self, b: u16) -> (r: Option<u16>)
         gives(
-            @(
-                match r {
-                    Some(v) => v + b === self,
-                    None => self < b,
-                }
-            ),
+            @(match r {
+                Some(v) => v + b === self,
+                None => self < b,
+            }),
         )
     {
-        ..
+        if self < b {
+            None
+        } else {
+            Some(self - b)
+        }
     }
 
     #[attr(Lang { item: "intrinsic.sub.overflowing.u16" })]
@@ -8661,7 +9406,11 @@ impl u16 {
     pub fn saturating_sub(self, b: u16) -> (r: u16)
         gives(@((self >= b ==> r + b === self) && (self < b ==> r === 0)))
     {
-        ..
+        if self < b {
+            0u16
+        } else {
+            self - b
+        }
     }
 
     #[attr(Lang { item: "intrinsic.mul.wrapping.u16" })]
@@ -8669,12 +9418,10 @@ impl u16 {
 
     pub fn checked_mul(self, b: u16) -> (r: Option<u16>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === self * b,
-                    None => self * b >= pow(2, 16),
-                }
-            ),
+            @(match r {
+                Some(v) => v === self * b,
+                None => self * b >= pow(2, 16),
+            }),
         )
     {
         let (_wrapped, overflow) = self.overflowing_mul(b);
@@ -8729,12 +9476,10 @@ impl u16 {
 
     pub fn checked_pow(self, exp: u32) -> (r: Option<u16>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === pow(self, exp),
-                    None => pow(self, exp) >= pow(2, 16),
-                }
-            ),
+            @(match r {
+                Some(v) => v === pow(self, exp),
+                None => pow(self, exp) >= pow(2, 16),
+            }),
         )
     {
         ..
@@ -8763,12 +9508,10 @@ impl u16 {
 
     pub fn checked_neg(self) -> (r: Option<u16>)
         gives(
-            @(
-                match r {
-                    Some(v) => self === 0 && v === 0,
-                    None => self > 0,
-                }
-            ),
+            @(match r {
+                Some(v) => self === 0 && v === 0,
+                None => self > 0,
+            }),
         )
     {
         if self == 0u16 {
@@ -8813,12 +9556,10 @@ impl u16 {
 
     pub fn checked_shl(self, n: u32) -> (r: Option<u16>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === shl(self, n),
-                    None => shl(self, n) >= pow(2, 16),
-                }
-            ),
+            @(match r {
+                Some(v) => v === shl(self, n),
+                None => shl(self, n) >= pow(2, 16),
+            }),
         )
     {
         ..
@@ -8833,12 +9574,10 @@ impl u16 {
 
     pub fn checked_shr(self, n: u32) -> (r: Option<u16>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === shr(self, n),
-                    None => false,
-                }
-            ),
+            @(match r {
+                Some(v) => v === shr(self, n),
+                None => false,
+            }),
         )
     {
         Some(self >> n)
@@ -9082,7 +9821,27 @@ impl Truncate<isize> for u16 {
 // the primitive comparison (`ops.trait.compare`): `a < b` on two `u16`s
 // never calls these.
 impl PartialOrd for u16 {
-    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
+    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>)
+        gives(
+            @(match r {
+                Some(o) => match o {
+                    Ordering::Less => <Nat as PartialOrder>::le(self, other)
+                        && !<Nat as PartialOrder>::le(other, self)
+                        && !(self == other),
+                    Ordering::Equal => self == other && <Nat as PartialOrder>::le(self, other)
+                        && <Nat as PartialOrder>::le(other, self),
+                    Ordering::Greater => <Nat as PartialOrder>::le(other, self)
+                        && !<Nat as PartialOrder>::le(self, other)
+                        && !(self == other),
+                },
+                None => !<Nat as PartialOrder>::le(self, other)
+                    && !<Nat as PartialOrder>::le(other, self)
+                    && !(self == other),
+            }),
+        )
+    {
+        let _dir = Nat::order_le(self, other);
+        let _rev = Nat::order_le(other, self);
         if self < other {
             Some(Ordering::Less)
         } else if self == other {
@@ -9096,18 +9855,16 @@ impl PartialOrd for u16 {
 impl Ord for u16 {
     fn cmp(&self, other: &Self) -> (r: Ordering)
         gives(
-            @(
-                match r {
-                    Ordering::Less => <Nat as TotalOrder>::le(self, other)
-                        && !<Nat as TotalOrder>::le(other, self)
-                        && !(self == other),
-                    Ordering::Equal => self == other && <Nat as TotalOrder>::le(self, other)
-                        && <Nat as TotalOrder>::le(other, self),
-                    Ordering::Greater => <Nat as TotalOrder>::le(other, self)
-                        && !<Nat as TotalOrder>::le(self, other)
-                        && !(self == other),
-                }
-            ),
+            @(match r {
+                Ordering::Less => <Nat as PartialOrder>::le(self, other)
+                    && !<Nat as PartialOrder>::le(other, self)
+                    && !(self == other),
+                Ordering::Equal => self == other && <Nat as PartialOrder>::le(self, other)
+                    && <Nat as PartialOrder>::le(other, self),
+                Ordering::Greater => <Nat as PartialOrder>::le(other, self)
+                    && !<Nat as PartialOrder>::le(self, other)
+                    && !(self == other),
+            }),
         )
     {
         let _dir = Nat::order_le(self, other);
@@ -9589,12 +10346,10 @@ impl u16 {
     // digits may follow a `+`.
     pub fn from_ascii(text: &[u8]) -> (r: Result<u16, IntErrorKind>)
         gives(
-            @(
-                match r {
-                    Ok(v) => unsigned_value(text, 10) === Some(v),
-                    Err(_) => above(unsigned_value(text, 10), 65535),
-                }
-            ),
+            @(match r {
+                Ok(v) => unsigned_value(text, 10) === Some(v),
+                Err(_) => above(unsigned_value(text, 10), 65535),
+            }),
         )
     {
         u16::from_ascii_radix(&text, 10)
@@ -9605,12 +10360,10 @@ impl u16 {
     pub fn from_ascii_radix(text: &[u8], radix: u32) -> (r: Result<u16, IntErrorKind>)
         needs(@(2 <= radix && radix <= 36))
         gives(
-            @(
-                match r {
-                    Ok(v) => unsigned_value(text, radix) === Some(v),
-                    Err(_) => above(unsigned_value(text, radix), 65535),
-                }
-            ),
+            @(match r {
+                Ok(v) => unsigned_value(text, radix) === Some(v),
+                Err(_) => above(unsigned_value(text, radix), 65535),
+            }),
         )
     {
         num::read_unsigned<u16, u64>(&text, radix)
@@ -9656,10 +10409,103 @@ impl ReadAscii for u16 {
     }
 }
 
+impl Borrow<u16> for u16 {
+    logic fn view(x: Nat) -> Nat {
+        x
+    }
+
+    fn borrow(&self) -> (r: &u16) gives(@(r === unfold!(Self::view(self)))) {
+        &self
+    }
+
+    logic fn preserves(a: Nat, b: Nat, h: @(a == b)) -> @(Self::view(a) == Self::view(b))
+    where Self: Eq, u16: Eq
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn reflects(a: Nat, b: Nat, h: @(Self::view(a) == Self::view(b))) -> @(a == b)
+    where Self: Eq, u16: Eq
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn preserves_trace(x: Nat) -> @(Self::trace(x) === Self::trace(Self::view(x)))
+    where Self: Hash, u16: Hash
+    {
+        let e: @(x === Self::view(x)) = prove!(_) by |g: Goal| g.search(names!(Self::view));
+        congr(e, |a: Nat| Self::trace(a))
+    }
+
+    logic fn preserves_le(a: Nat, b: Nat, h: @(a <= b)) -> @(Self::view(a) <= Self::view(b))
+    where Self: Ord, u16: Ord
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn reflects_le(a: Nat, b: Nat, h: @(Self::view(a) <= Self::view(b))) -> @(a <= b)
+    where Self: Ord, u16: Ord
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+}
+
+impl BorrowMut<u16> for u16 {
+    fn borrow_mut(&mut self) -> (r: &mut u16)
+        gives(
+            @(r === unfold!(Self::view(self))),
+            @(final!(r) === unfold!(Self::view(final!(self)))),
+        )
+    {
+        &mut self
+    }
+}
+
+impl std::clone::Clone for u16 {
+    logic fn is_clone(x: Snap<Self>, r: Snap<Self>) -> Prop {
+        r === x
+    }
+
+    fn clone(&self) -> (r: Self)
+        gives(@(r === self), @(unfold!(Self::is_clone(snap!(self), snap!(r)))))
+    {
+        self
+    }
+
+    logic fn copy_exact<x: Snap<Self>, r: Snap<Self>>(h: @(unfold!(Self::is_clone(x, r)))) -> @(
+        r === x
+    )
+    where Self: Copy
+    {
+        h
+    }
+}
+
+impl ToOwned for u16 {
+    type Owned = u16;
+
+    fn to_owned(&self) -> (r: u16) gives(@(<Self::Owned as Borrow<Self>>::view(r) === self)) {
+        let p: @(Self::view(self) === self) = prove!(_) by |g: Goal| g.search(names!(Self::view));
+        self
+    }
+}
+
 impl u32 {
+    pub const BITS: u32 = 32u32;
+
     pub const MIN: u32 = 0u32;
 
     pub const MAX: u32 = 4294967295u32;
+
+    pub fn abs_diff(self, other: u32) -> (r: u32)
+        gives(@((self >= other ==> r + other === self) && (self < other ==> r + self === other)))
+    {
+        if self < other {
+            other - self
+        } else {
+            self - other
+        }
+    }
 
     // Arithmetic that does not abort (`ops.int.variants`).
     #[attr(Lang { item: "intrinsic.add.wrapping.u32" })]
@@ -9667,15 +10513,17 @@ impl u32 {
 
     pub fn checked_add(self, b: u32) -> (r: Option<u32>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === self + b,
-                    None => self + b >= pow(2, 32),
-                }
-            ),
+            @(match r {
+                Some(v) => v === self + b,
+                None => self + b >= pow(2, 32),
+            }),
         )
     {
-        ..
+        if b > 4294967295u32 - self {
+            None
+        } else {
+            Some(self + b)
+        }
     }
 
     #[attr(Lang { item: "intrinsic.add.overflowing.u32" })]
@@ -9690,7 +10538,11 @@ impl u32 {
             ),
         )
     {
-        ..
+        if b > 4294967295u32 - self {
+            4294967295u32
+        } else {
+            self + b
+        }
     }
 
     #[attr(Lang { item: "intrinsic.sub.wrapping.u32" })]
@@ -9699,15 +10551,17 @@ impl u32 {
 
     pub fn checked_sub(self, b: u32) -> (r: Option<u32>)
         gives(
-            @(
-                match r {
-                    Some(v) => v + b === self,
-                    None => self < b,
-                }
-            ),
+            @(match r {
+                Some(v) => v + b === self,
+                None => self < b,
+            }),
         )
     {
-        ..
+        if self < b {
+            None
+        } else {
+            Some(self - b)
+        }
     }
 
     #[attr(Lang { item: "intrinsic.sub.overflowing.u32" })]
@@ -9717,7 +10571,11 @@ impl u32 {
     pub fn saturating_sub(self, b: u32) -> (r: u32)
         gives(@((self >= b ==> r + b === self) && (self < b ==> r === 0)))
     {
-        ..
+        if self < b {
+            0u32
+        } else {
+            self - b
+        }
     }
 
     #[attr(Lang { item: "intrinsic.mul.wrapping.u32" })]
@@ -9725,12 +10583,10 @@ impl u32 {
 
     pub fn checked_mul(self, b: u32) -> (r: Option<u32>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === self * b,
-                    None => self * b >= pow(2, 32),
-                }
-            ),
+            @(match r {
+                Some(v) => v === self * b,
+                None => self * b >= pow(2, 32),
+            }),
         )
     {
         let (_wrapped, overflow) = self.overflowing_mul(b);
@@ -9785,12 +10641,10 @@ impl u32 {
 
     pub fn checked_pow(self, exp: u32) -> (r: Option<u32>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === pow(self, exp),
-                    None => pow(self, exp) >= pow(2, 32),
-                }
-            ),
+            @(match r {
+                Some(v) => v === pow(self, exp),
+                None => pow(self, exp) >= pow(2, 32),
+            }),
         )
     {
         ..
@@ -9819,12 +10673,10 @@ impl u32 {
 
     pub fn checked_neg(self) -> (r: Option<u32>)
         gives(
-            @(
-                match r {
-                    Some(v) => self === 0 && v === 0,
-                    None => self > 0,
-                }
-            ),
+            @(match r {
+                Some(v) => self === 0 && v === 0,
+                None => self > 0,
+            }),
         )
     {
         if self == 0u32 {
@@ -9869,12 +10721,10 @@ impl u32 {
 
     pub fn checked_shl(self, n: u32) -> (r: Option<u32>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === shl(self, n),
-                    None => shl(self, n) >= pow(2, 32),
-                }
-            ),
+            @(match r {
+                Some(v) => v === shl(self, n),
+                None => shl(self, n) >= pow(2, 32),
+            }),
         )
     {
         ..
@@ -9889,12 +10739,10 @@ impl u32 {
 
     pub fn checked_shr(self, n: u32) -> (r: Option<u32>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === shr(self, n),
-                    None => false,
-                }
-            ),
+            @(match r {
+                Some(v) => v === shr(self, n),
+                None => false,
+            }),
         )
     {
         Some(self >> n)
@@ -10140,7 +10988,27 @@ impl Truncate<isize> for u32 {
 // the primitive comparison (`ops.trait.compare`): `a < b` on two `u32`s
 // never calls these.
 impl PartialOrd for u32 {
-    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
+    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>)
+        gives(
+            @(match r {
+                Some(o) => match o {
+                    Ordering::Less => <Nat as PartialOrder>::le(self, other)
+                        && !<Nat as PartialOrder>::le(other, self)
+                        && !(self == other),
+                    Ordering::Equal => self == other && <Nat as PartialOrder>::le(self, other)
+                        && <Nat as PartialOrder>::le(other, self),
+                    Ordering::Greater => <Nat as PartialOrder>::le(other, self)
+                        && !<Nat as PartialOrder>::le(self, other)
+                        && !(self == other),
+                },
+                None => !<Nat as PartialOrder>::le(self, other)
+                    && !<Nat as PartialOrder>::le(other, self)
+                    && !(self == other),
+            }),
+        )
+    {
+        let _dir = Nat::order_le(self, other);
+        let _rev = Nat::order_le(other, self);
         if self < other {
             Some(Ordering::Less)
         } else if self == other {
@@ -10154,18 +11022,16 @@ impl PartialOrd for u32 {
 impl Ord for u32 {
     fn cmp(&self, other: &Self) -> (r: Ordering)
         gives(
-            @(
-                match r {
-                    Ordering::Less => <Nat as TotalOrder>::le(self, other)
-                        && !<Nat as TotalOrder>::le(other, self)
-                        && !(self == other),
-                    Ordering::Equal => self == other && <Nat as TotalOrder>::le(self, other)
-                        && <Nat as TotalOrder>::le(other, self),
-                    Ordering::Greater => <Nat as TotalOrder>::le(other, self)
-                        && !<Nat as TotalOrder>::le(self, other)
-                        && !(self == other),
-                }
-            ),
+            @(match r {
+                Ordering::Less => <Nat as PartialOrder>::le(self, other)
+                    && !<Nat as PartialOrder>::le(other, self)
+                    && !(self == other),
+                Ordering::Equal => self == other && <Nat as PartialOrder>::le(self, other)
+                    && <Nat as PartialOrder>::le(other, self),
+                Ordering::Greater => <Nat as PartialOrder>::le(other, self)
+                    && !<Nat as PartialOrder>::le(self, other)
+                    && !(self == other),
+            }),
         )
     {
         let _dir = Nat::order_le(self, other);
@@ -10647,12 +11513,10 @@ impl u32 {
     // digits may follow a `+`.
     pub fn from_ascii(text: &[u8]) -> (r: Result<u32, IntErrorKind>)
         gives(
-            @(
-                match r {
-                    Ok(v) => unsigned_value(text, 10) === Some(v),
-                    Err(_) => above(unsigned_value(text, 10), 4294967295),
-                }
-            ),
+            @(match r {
+                Ok(v) => unsigned_value(text, 10) === Some(v),
+                Err(_) => above(unsigned_value(text, 10), 4294967295),
+            }),
         )
     {
         u32::from_ascii_radix(&text, 10)
@@ -10663,12 +11527,10 @@ impl u32 {
     pub fn from_ascii_radix(text: &[u8], radix: u32) -> (r: Result<u32, IntErrorKind>)
         needs(@(2 <= radix && radix <= 36))
         gives(
-            @(
-                match r {
-                    Ok(v) => unsigned_value(text, radix) === Some(v),
-                    Err(_) => above(unsigned_value(text, radix), 4294967295),
-                }
-            ),
+            @(match r {
+                Ok(v) => unsigned_value(text, radix) === Some(v),
+                Err(_) => above(unsigned_value(text, radix), 4294967295),
+            }),
         )
     {
         num::read_unsigned<u32, u64>(&text, radix)
@@ -10714,10 +11576,103 @@ impl ReadAscii for u32 {
     }
 }
 
+impl Borrow<u32> for u32 {
+    logic fn view(x: Nat) -> Nat {
+        x
+    }
+
+    fn borrow(&self) -> (r: &u32) gives(@(r === unfold!(Self::view(self)))) {
+        &self
+    }
+
+    logic fn preserves(a: Nat, b: Nat, h: @(a == b)) -> @(Self::view(a) == Self::view(b))
+    where Self: Eq, u32: Eq
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn reflects(a: Nat, b: Nat, h: @(Self::view(a) == Self::view(b))) -> @(a == b)
+    where Self: Eq, u32: Eq
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn preserves_trace(x: Nat) -> @(Self::trace(x) === Self::trace(Self::view(x)))
+    where Self: Hash, u32: Hash
+    {
+        let e: @(x === Self::view(x)) = prove!(_) by |g: Goal| g.search(names!(Self::view));
+        congr(e, |a: Nat| Self::trace(a))
+    }
+
+    logic fn preserves_le(a: Nat, b: Nat, h: @(a <= b)) -> @(Self::view(a) <= Self::view(b))
+    where Self: Ord, u32: Ord
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn reflects_le(a: Nat, b: Nat, h: @(Self::view(a) <= Self::view(b))) -> @(a <= b)
+    where Self: Ord, u32: Ord
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+}
+
+impl BorrowMut<u32> for u32 {
+    fn borrow_mut(&mut self) -> (r: &mut u32)
+        gives(
+            @(r === unfold!(Self::view(self))),
+            @(final!(r) === unfold!(Self::view(final!(self)))),
+        )
+    {
+        &mut self
+    }
+}
+
+impl std::clone::Clone for u32 {
+    logic fn is_clone(x: Snap<Self>, r: Snap<Self>) -> Prop {
+        r === x
+    }
+
+    fn clone(&self) -> (r: Self)
+        gives(@(r === self), @(unfold!(Self::is_clone(snap!(self), snap!(r)))))
+    {
+        self
+    }
+
+    logic fn copy_exact<x: Snap<Self>, r: Snap<Self>>(h: @(unfold!(Self::is_clone(x, r)))) -> @(
+        r === x
+    )
+    where Self: Copy
+    {
+        h
+    }
+}
+
+impl ToOwned for u32 {
+    type Owned = u32;
+
+    fn to_owned(&self) -> (r: u32) gives(@(<Self::Owned as Borrow<Self>>::view(r) === self)) {
+        let p: @(Self::view(self) === self) = prove!(_) by |g: Goal| g.search(names!(Self::view));
+        self
+    }
+}
+
 impl u64 {
+    pub const BITS: u32 = 64u32;
+
     pub const MIN: u64 = 0u64;
 
     pub const MAX: u64 = 18446744073709551615u64;
+
+    pub fn abs_diff(self, other: u64) -> (r: u64)
+        gives(@((self >= other ==> r + other === self) && (self < other ==> r + self === other)))
+    {
+        if self < other {
+            other - self
+        } else {
+            self - other
+        }
+    }
 
     // Arithmetic that does not abort (`ops.int.variants`).
     #[attr(Lang { item: "intrinsic.add.wrapping.u64" })]
@@ -10725,15 +11680,17 @@ impl u64 {
 
     pub fn checked_add(self, b: u64) -> (r: Option<u64>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === self + b,
-                    None => self + b >= pow(2, 64),
-                }
-            ),
+            @(match r {
+                Some(v) => v === self + b,
+                None => self + b >= pow(2, 64),
+            }),
         )
     {
-        ..
+        if b > 18446744073709551615u64 - self {
+            None
+        } else {
+            Some(self + b)
+        }
     }
 
     #[attr(Lang { item: "intrinsic.add.overflowing.u64" })]
@@ -10748,7 +11705,11 @@ impl u64 {
             ),
         )
     {
-        ..
+        if b > 18446744073709551615u64 - self {
+            18446744073709551615u64
+        } else {
+            self + b
+        }
     }
 
     #[attr(Lang { item: "intrinsic.sub.wrapping.u64" })]
@@ -10757,15 +11718,17 @@ impl u64 {
 
     pub fn checked_sub(self, b: u64) -> (r: Option<u64>)
         gives(
-            @(
-                match r {
-                    Some(v) => v + b === self,
-                    None => self < b,
-                }
-            ),
+            @(match r {
+                Some(v) => v + b === self,
+                None => self < b,
+            }),
         )
     {
-        ..
+        if self < b {
+            None
+        } else {
+            Some(self - b)
+        }
     }
 
     #[attr(Lang { item: "intrinsic.sub.overflowing.u64" })]
@@ -10775,7 +11738,11 @@ impl u64 {
     pub fn saturating_sub(self, b: u64) -> (r: u64)
         gives(@((self >= b ==> r + b === self) && (self < b ==> r === 0)))
     {
-        ..
+        if self < b {
+            0u64
+        } else {
+            self - b
+        }
     }
 
     #[attr(Lang { item: "intrinsic.mul.wrapping.u64" })]
@@ -10783,12 +11750,10 @@ impl u64 {
 
     pub fn checked_mul(self, b: u64) -> (r: Option<u64>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === self * b,
-                    None => self * b >= pow(2, 64),
-                }
-            ),
+            @(match r {
+                Some(v) => v === self * b,
+                None => self * b >= pow(2, 64),
+            }),
         )
     {
         let (_wrapped, overflow) = self.overflowing_mul(b);
@@ -10843,12 +11808,10 @@ impl u64 {
 
     pub fn checked_pow(self, exp: u32) -> (r: Option<u64>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === pow(self, exp),
-                    None => pow(self, exp) >= pow(2, 64),
-                }
-            ),
+            @(match r {
+                Some(v) => v === pow(self, exp),
+                None => pow(self, exp) >= pow(2, 64),
+            }),
         )
     {
         ..
@@ -10877,12 +11840,10 @@ impl u64 {
 
     pub fn checked_neg(self) -> (r: Option<u64>)
         gives(
-            @(
-                match r {
-                    Some(v) => self === 0 && v === 0,
-                    None => self > 0,
-                }
-            ),
+            @(match r {
+                Some(v) => self === 0 && v === 0,
+                None => self > 0,
+            }),
         )
     {
         if self == 0u64 {
@@ -10927,12 +11888,10 @@ impl u64 {
 
     pub fn checked_shl(self, n: u32) -> (r: Option<u64>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === shl(self, n),
-                    None => shl(self, n) >= pow(2, 64),
-                }
-            ),
+            @(match r {
+                Some(v) => v === shl(self, n),
+                None => shl(self, n) >= pow(2, 64),
+            }),
         )
     {
         ..
@@ -10947,12 +11906,10 @@ impl u64 {
 
     pub fn checked_shr(self, n: u32) -> (r: Option<u64>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === shr(self, n),
-                    None => false,
-                }
-            ),
+            @(match r {
+                Some(v) => v === shr(self, n),
+                None => false,
+            }),
         )
     {
         Some(self >> n)
@@ -11207,7 +12164,27 @@ impl Truncate<isize> for u64 {
 // the primitive comparison (`ops.trait.compare`): `a < b` on two `u64`s
 // never calls these.
 impl PartialOrd for u64 {
-    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
+    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>)
+        gives(
+            @(match r {
+                Some(o) => match o {
+                    Ordering::Less => <Nat as PartialOrder>::le(self, other)
+                        && !<Nat as PartialOrder>::le(other, self)
+                        && !(self == other),
+                    Ordering::Equal => self == other && <Nat as PartialOrder>::le(self, other)
+                        && <Nat as PartialOrder>::le(other, self),
+                    Ordering::Greater => <Nat as PartialOrder>::le(other, self)
+                        && !<Nat as PartialOrder>::le(self, other)
+                        && !(self == other),
+                },
+                None => !<Nat as PartialOrder>::le(self, other)
+                    && !<Nat as PartialOrder>::le(other, self)
+                    && !(self == other),
+            }),
+        )
+    {
+        let _dir = Nat::order_le(self, other);
+        let _rev = Nat::order_le(other, self);
         if self < other {
             Some(Ordering::Less)
         } else if self == other {
@@ -11221,18 +12198,16 @@ impl PartialOrd for u64 {
 impl Ord for u64 {
     fn cmp(&self, other: &Self) -> (r: Ordering)
         gives(
-            @(
-                match r {
-                    Ordering::Less => <Nat as TotalOrder>::le(self, other)
-                        && !<Nat as TotalOrder>::le(other, self)
-                        && !(self == other),
-                    Ordering::Equal => self == other && <Nat as TotalOrder>::le(self, other)
-                        && <Nat as TotalOrder>::le(other, self),
-                    Ordering::Greater => <Nat as TotalOrder>::le(other, self)
-                        && !<Nat as TotalOrder>::le(self, other)
-                        && !(self == other),
-                }
-            ),
+            @(match r {
+                Ordering::Less => <Nat as PartialOrder>::le(self, other)
+                    && !<Nat as PartialOrder>::le(other, self)
+                    && !(self == other),
+                Ordering::Equal => self == other && <Nat as PartialOrder>::le(self, other)
+                    && <Nat as PartialOrder>::le(other, self),
+                Ordering::Greater => <Nat as PartialOrder>::le(other, self)
+                    && !<Nat as PartialOrder>::le(self, other)
+                    && !(self == other),
+            }),
         )
     {
         let _dir = Nat::order_le(self, other);
@@ -11737,12 +12712,10 @@ impl Magnitude for u64 {
 
     fn with_digit(self, radix: Self, d: Self, most: Self) -> (r: Option<Self>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === self * radix + d && v <= most,
-                    None => most < self * radix + d,
-                }
-            ),
+            @(match r {
+                Some(v) => v === self * radix + d && v <= most,
+                None => most < self * radix + d,
+            }),
         )
     {
         let (scaled, over) # times = self.overflowing_mul(radix);
@@ -11774,12 +12747,10 @@ impl u64 {
     // digits may follow a `+`.
     pub fn from_ascii(text: &[u8]) -> (r: Result<u64, IntErrorKind>)
         gives(
-            @(
-                match r {
-                    Ok(v) => unsigned_value(text, 10) === Some(v),
-                    Err(_) => above(unsigned_value(text, 10), 18446744073709551615),
-                }
-            ),
+            @(match r {
+                Ok(v) => unsigned_value(text, 10) === Some(v),
+                Err(_) => above(unsigned_value(text, 10), 18446744073709551615),
+            }),
         )
     {
         u64::from_ascii_radix(&text, 10)
@@ -11790,12 +12761,10 @@ impl u64 {
     pub fn from_ascii_radix(text: &[u8], radix: u32) -> (r: Result<u64, IntErrorKind>)
         needs(@(2 <= radix && radix <= 36))
         gives(
-            @(
-                match r {
-                    Ok(v) => unsigned_value(text, radix) === Some(v),
-                    Err(_) => above(unsigned_value(text, radix), 18446744073709551615),
-                }
-            ),
+            @(match r {
+                Ok(v) => unsigned_value(text, radix) === Some(v),
+                Err(_) => above(unsigned_value(text, radix), 18446744073709551615),
+            }),
         )
     {
         num::read_unsigned<u64, u64>(&text, radix)
@@ -11841,10 +12810,103 @@ impl ReadAscii for u64 {
     }
 }
 
+impl Borrow<u64> for u64 {
+    logic fn view(x: Nat) -> Nat {
+        x
+    }
+
+    fn borrow(&self) -> (r: &u64) gives(@(r === unfold!(Self::view(self)))) {
+        &self
+    }
+
+    logic fn preserves(a: Nat, b: Nat, h: @(a == b)) -> @(Self::view(a) == Self::view(b))
+    where Self: Eq, u64: Eq
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn reflects(a: Nat, b: Nat, h: @(Self::view(a) == Self::view(b))) -> @(a == b)
+    where Self: Eq, u64: Eq
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn preserves_trace(x: Nat) -> @(Self::trace(x) === Self::trace(Self::view(x)))
+    where Self: Hash, u64: Hash
+    {
+        let e: @(x === Self::view(x)) = prove!(_) by |g: Goal| g.search(names!(Self::view));
+        congr(e, |a: Nat| Self::trace(a))
+    }
+
+    logic fn preserves_le(a: Nat, b: Nat, h: @(a <= b)) -> @(Self::view(a) <= Self::view(b))
+    where Self: Ord, u64: Ord
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn reflects_le(a: Nat, b: Nat, h: @(Self::view(a) <= Self::view(b))) -> @(a <= b)
+    where Self: Ord, u64: Ord
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+}
+
+impl BorrowMut<u64> for u64 {
+    fn borrow_mut(&mut self) -> (r: &mut u64)
+        gives(
+            @(r === unfold!(Self::view(self))),
+            @(final!(r) === unfold!(Self::view(final!(self)))),
+        )
+    {
+        &mut self
+    }
+}
+
+impl std::clone::Clone for u64 {
+    logic fn is_clone(x: Snap<Self>, r: Snap<Self>) -> Prop {
+        r === x
+    }
+
+    fn clone(&self) -> (r: Self)
+        gives(@(r === self), @(unfold!(Self::is_clone(snap!(self), snap!(r)))))
+    {
+        self
+    }
+
+    logic fn copy_exact<x: Snap<Self>, r: Snap<Self>>(h: @(unfold!(Self::is_clone(x, r)))) -> @(
+        r === x
+    )
+    where Self: Copy
+    {
+        h
+    }
+}
+
+impl ToOwned for u64 {
+    type Owned = u64;
+
+    fn to_owned(&self) -> (r: u64) gives(@(<Self::Owned as Borrow<Self>>::view(r) === self)) {
+        let p: @(Self::view(self) === self) = prove!(_) by |g: Goal| g.search(names!(Self::view));
+        self
+    }
+}
+
 impl u8 {
+    pub const BITS: u32 = 8u32;
+
     pub const MIN: u8 = 0u8;
 
     pub const MAX: u8 = 255u8;
+
+    pub fn abs_diff(self, other: u8) -> (r: u8)
+        gives(@((self >= other ==> r + other === self) && (self < other ==> r + self === other)))
+    {
+        if self < other {
+            other - self
+        } else {
+            self - other
+        }
+    }
 
     // Arithmetic that does not abort (`ops.int.variants`).
     #[attr(Lang { item: "intrinsic.add.wrapping.u8" })]
@@ -11852,15 +12914,17 @@ impl u8 {
 
     pub fn checked_add(self, b: u8) -> (r: Option<u8>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === self + b,
-                    None => self + b >= pow(2, 8),
-                }
-            ),
+            @(match r {
+                Some(v) => v === self + b,
+                None => self + b >= pow(2, 8),
+            }),
         )
     {
-        ..
+        if b > 255u8 - self {
+            None
+        } else {
+            Some(self + b)
+        }
     }
 
     #[attr(Lang { item: "intrinsic.add.overflowing.u8" })]
@@ -11870,7 +12934,11 @@ impl u8 {
     pub fn saturating_add(self, b: u8) -> (r: u8)
         gives(@((self + b < pow(2, 8) ==> r === self + b) && (self + b >= pow(2, 8) ==> r === 255)))
     {
-        ..
+        if b > 255u8 - self {
+            255u8
+        } else {
+            self + b
+        }
     }
 
     #[attr(Lang { item: "intrinsic.sub.wrapping.u8" })]
@@ -11878,15 +12946,17 @@ impl u8 {
 
     pub fn checked_sub(self, b: u8) -> (r: Option<u8>)
         gives(
-            @(
-                match r {
-                    Some(v) => v + b === self,
-                    None => self < b,
-                }
-            ),
+            @(match r {
+                Some(v) => v + b === self,
+                None => self < b,
+            }),
         )
     {
-        ..
+        if self < b {
+            None
+        } else {
+            Some(self - b)
+        }
     }
 
     #[attr(Lang { item: "intrinsic.sub.overflowing.u8" })]
@@ -11896,7 +12966,11 @@ impl u8 {
     pub fn saturating_sub(self, b: u8) -> (r: u8)
         gives(@((self >= b ==> r + b === self) && (self < b ==> r === 0)))
     {
-        ..
+        if self < b {
+            0u8
+        } else {
+            self - b
+        }
     }
 
     #[attr(Lang { item: "intrinsic.mul.wrapping.u8" })]
@@ -11904,12 +12978,10 @@ impl u8 {
 
     pub fn checked_mul(self, b: u8) -> (r: Option<u8>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === self * b,
-                    None => self * b >= pow(2, 8),
-                }
-            ),
+            @(match r {
+                Some(v) => v === self * b,
+                None => self * b >= pow(2, 8),
+            }),
         )
     {
         let (_wrapped, overflow) = self.overflowing_mul(b);
@@ -11959,12 +13031,10 @@ impl u8 {
 
     pub fn checked_pow(self, exp: u32) -> (r: Option<u8>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === pow(self, exp),
-                    None => pow(self, exp) >= pow(2, 8),
-                }
-            ),
+            @(match r {
+                Some(v) => v === pow(self, exp),
+                None => pow(self, exp) >= pow(2, 8),
+            }),
         )
     {
         ..
@@ -11993,12 +13063,10 @@ impl u8 {
 
     pub fn checked_neg(self) -> (r: Option<u8>)
         gives(
-            @(
-                match r {
-                    Some(v) => self === 0 && v === 0,
-                    None => self > 0,
-                }
-            ),
+            @(match r {
+                Some(v) => self === 0 && v === 0,
+                None => self > 0,
+            }),
         )
     {
         if self == 0u8 {
@@ -12043,12 +13111,10 @@ impl u8 {
 
     pub fn checked_shl(self, n: u32) -> (r: Option<u8>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === shl(self, n),
-                    None => shl(self, n) >= pow(2, 8),
-                }
-            ),
+            @(match r {
+                Some(v) => v === shl(self, n),
+                None => shl(self, n) >= pow(2, 8),
+            }),
         )
     {
         ..
@@ -12063,12 +13129,10 @@ impl u8 {
 
     pub fn checked_shr(self, n: u32) -> (r: Option<u8>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === shr(self, n),
-                    None => false,
-                }
-            ),
+            @(match r {
+                Some(v) => v === shr(self, n),
+                None => false,
+            }),
         )
     {
         Some(self >> n)
@@ -12304,7 +13368,27 @@ impl Truncate<isize> for u8 {
 // the primitive comparison (`ops.trait.compare`): `a < b` on two `u8`s
 // never calls these.
 impl PartialOrd for u8 {
-    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
+    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>)
+        gives(
+            @(match r {
+                Some(o) => match o {
+                    Ordering::Less => <Nat as PartialOrder>::le(self, other)
+                        && !<Nat as PartialOrder>::le(other, self)
+                        && !(self == other),
+                    Ordering::Equal => self == other && <Nat as PartialOrder>::le(self, other)
+                        && <Nat as PartialOrder>::le(other, self),
+                    Ordering::Greater => <Nat as PartialOrder>::le(other, self)
+                        && !<Nat as PartialOrder>::le(self, other)
+                        && !(self == other),
+                },
+                None => !<Nat as PartialOrder>::le(self, other)
+                    && !<Nat as PartialOrder>::le(other, self)
+                    && !(self == other),
+            }),
+        )
+    {
+        let _dir = Nat::order_le(self, other);
+        let _rev = Nat::order_le(other, self);
         if self < other {
             Some(Ordering::Less)
         } else if self == other {
@@ -12318,18 +13402,16 @@ impl PartialOrd for u8 {
 impl Ord for u8 {
     fn cmp(&self, other: &Self) -> (r: Ordering)
         gives(
-            @(
-                match r {
-                    Ordering::Less => <Nat as TotalOrder>::le(self, other)
-                        && !<Nat as TotalOrder>::le(other, self)
-                        && !(self == other),
-                    Ordering::Equal => self == other && <Nat as TotalOrder>::le(self, other)
-                        && <Nat as TotalOrder>::le(other, self),
-                    Ordering::Greater => <Nat as TotalOrder>::le(other, self)
-                        && !<Nat as TotalOrder>::le(self, other)
-                        && !(self == other),
-                }
-            ),
+            @(match r {
+                Ordering::Less => <Nat as PartialOrder>::le(self, other)
+                    && !<Nat as PartialOrder>::le(other, self)
+                    && !(self == other),
+                Ordering::Equal => self == other && <Nat as PartialOrder>::le(self, other)
+                    && <Nat as PartialOrder>::le(other, self),
+                Ordering::Greater => <Nat as PartialOrder>::le(other, self)
+                    && !<Nat as PartialOrder>::le(self, other)
+                    && !(self == other),
+            }),
         )
     {
         let _dir = Nat::order_le(self, other);
@@ -12811,12 +13893,10 @@ impl u8 {
     // digits may follow a `+`.
     pub fn from_ascii(text: &[u8]) -> (r: Result<u8, IntErrorKind>)
         gives(
-            @(
-                match r {
-                    Ok(v) => unsigned_value(text, 10) === Some(v),
-                    Err(_) => above(unsigned_value(text, 10), 255),
-                }
-            ),
+            @(match r {
+                Ok(v) => unsigned_value(text, 10) === Some(v),
+                Err(_) => above(unsigned_value(text, 10), 255),
+            }),
         )
     {
         u8::from_ascii_radix(&text, 10)
@@ -12827,12 +13907,10 @@ impl u8 {
     pub fn from_ascii_radix(text: &[u8], radix: u32) -> (r: Result<u8, IntErrorKind>)
         needs(@(2 <= radix && radix <= 36))
         gives(
-            @(
-                match r {
-                    Ok(v) => unsigned_value(text, radix) === Some(v),
-                    Err(_) => above(unsigned_value(text, radix), 255),
-                }
-            ),
+            @(match r {
+                Ok(v) => unsigned_value(text, radix) === Some(v),
+                Err(_) => above(unsigned_value(text, radix), 255),
+            }),
         )
     {
         num::read_unsigned<u8, u64>(&text, radix)
@@ -12878,10 +13956,103 @@ impl ReadAscii for u8 {
     }
 }
 
+impl Borrow<u8> for u8 {
+    logic fn view(x: Nat) -> Nat {
+        x
+    }
+
+    fn borrow(&self) -> (r: &u8) gives(@(r === unfold!(Self::view(self)))) {
+        &self
+    }
+
+    logic fn preserves(a: Nat, b: Nat, h: @(a == b)) -> @(Self::view(a) == Self::view(b))
+    where Self: Eq, u8: Eq
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn reflects(a: Nat, b: Nat, h: @(Self::view(a) == Self::view(b))) -> @(a == b)
+    where Self: Eq, u8: Eq
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn preserves_trace(x: Nat) -> @(Self::trace(x) === Self::trace(Self::view(x)))
+    where Self: Hash, u8: Hash
+    {
+        let e: @(x === Self::view(x)) = prove!(_) by |g: Goal| g.search(names!(Self::view));
+        congr(e, |a: Nat| Self::trace(a))
+    }
+
+    logic fn preserves_le(a: Nat, b: Nat, h: @(a <= b)) -> @(Self::view(a) <= Self::view(b))
+    where Self: Ord, u8: Ord
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn reflects_le(a: Nat, b: Nat, h: @(Self::view(a) <= Self::view(b))) -> @(a <= b)
+    where Self: Ord, u8: Ord
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+}
+
+impl BorrowMut<u8> for u8 {
+    fn borrow_mut(&mut self) -> (r: &mut u8)
+        gives(
+            @(r === unfold!(Self::view(self))),
+            @(final!(r) === unfold!(Self::view(final!(self)))),
+        )
+    {
+        &mut self
+    }
+}
+
+impl std::clone::Clone for u8 {
+    logic fn is_clone(x: Snap<Self>, r: Snap<Self>) -> Prop {
+        r === x
+    }
+
+    fn clone(&self) -> (r: Self)
+        gives(@(r === self), @(unfold!(Self::is_clone(snap!(self), snap!(r)))))
+    {
+        self
+    }
+
+    logic fn copy_exact<x: Snap<Self>, r: Snap<Self>>(h: @(unfold!(Self::is_clone(x, r)))) -> @(
+        r === x
+    )
+    where Self: Copy
+    {
+        h
+    }
+}
+
+impl ToOwned for u8 {
+    type Owned = u8;
+
+    fn to_owned(&self) -> (r: u8) gives(@(<Self::Owned as Borrow<Self>>::view(r) === self)) {
+        let p: @(Self::view(self) === self) = prove!(_) by |g: Goal| g.search(names!(Self::view));
+        self
+    }
+}
+
 impl usize {
+    pub const BITS: u32 = 64u32;
+
     pub const MIN: usize = 0usize;
 
     pub const MAX: usize = 18446744073709551615usize;
+
+    pub fn abs_diff(self, other: usize) -> (r: usize)
+        gives(@((self >= other ==> r + other === self) && (self < other ==> r + self === other)))
+    {
+        if self < other {
+            other - self
+        } else {
+            self - other
+        }
+    }
 
     // Arithmetic that does not abort (`ops.int.variants`).
     #[attr(Lang { item: "intrinsic.add.wrapping.usize" })]
@@ -12889,15 +14060,17 @@ impl usize {
 
     pub fn checked_add(self, b: usize) -> (r: Option<usize>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === self + b,
-                    None => self + b >= pow(2, 64),
-                }
-            ),
+            @(match r {
+                Some(v) => v === self + b,
+                None => self + b >= pow(2, 64),
+            }),
         )
     {
-        ..
+        if b > 18446744073709551615usize - self {
+            None
+        } else {
+            Some(self + b)
+        }
     }
 
     #[attr(Lang { item: "intrinsic.add.overflowing.usize" })]
@@ -12912,7 +14085,11 @@ impl usize {
             ),
         )
     {
-        ..
+        if b > 18446744073709551615usize - self {
+            18446744073709551615usize
+        } else {
+            self + b
+        }
     }
 
     #[attr(Lang { item: "intrinsic.sub.wrapping.usize" })]
@@ -12921,15 +14098,17 @@ impl usize {
 
     pub fn checked_sub(self, b: usize) -> (r: Option<usize>)
         gives(
-            @(
-                match r {
-                    Some(v) => v + b === self,
-                    None => self < b,
-                }
-            ),
+            @(match r {
+                Some(v) => v + b === self,
+                None => self < b,
+            }),
         )
     {
-        ..
+        if self < b {
+            None
+        } else {
+            Some(self - b)
+        }
     }
 
     #[attr(Lang { item: "intrinsic.sub.overflowing.usize" })]
@@ -12939,7 +14118,11 @@ impl usize {
     pub fn saturating_sub(self, b: usize) -> (r: usize)
         gives(@((self >= b ==> r + b === self) && (self < b ==> r === 0)))
     {
-        ..
+        if self < b {
+            0usize
+        } else {
+            self - b
+        }
     }
 
     #[attr(Lang { item: "intrinsic.mul.wrapping.usize" })]
@@ -12947,12 +14130,10 @@ impl usize {
 
     pub fn checked_mul(self, b: usize) -> (r: Option<usize>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === self * b,
-                    None => self * b >= pow(2, 64),
-                }
-            ),
+            @(match r {
+                Some(v) => v === self * b,
+                None => self * b >= pow(2, 64),
+            }),
         )
     {
         let (_wrapped, overflow) = self.overflowing_mul(b);
@@ -13007,12 +14188,10 @@ impl usize {
 
     pub fn checked_pow(self, exp: u32) -> (r: Option<usize>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === pow(self, exp),
-                    None => pow(self, exp) >= pow(2, 64),
-                }
-            ),
+            @(match r {
+                Some(v) => v === pow(self, exp),
+                None => pow(self, exp) >= pow(2, 64),
+            }),
         )
     {
         ..
@@ -13041,12 +14220,10 @@ impl usize {
 
     pub fn checked_neg(self) -> (r: Option<usize>)
         gives(
-            @(
-                match r {
-                    Some(v) => self === 0 && v === 0,
-                    None => self > 0,
-                }
-            ),
+            @(match r {
+                Some(v) => self === 0 && v === 0,
+                None => self > 0,
+            }),
         )
     {
         if self == 0usize {
@@ -13091,12 +14268,10 @@ impl usize {
 
     pub fn checked_shl(self, n: u32) -> (r: Option<usize>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === shl(self, n),
-                    None => shl(self, n) >= pow(2, 64),
-                }
-            ),
+            @(match r {
+                Some(v) => v === shl(self, n),
+                None => shl(self, n) >= pow(2, 64),
+            }),
         )
     {
         ..
@@ -13111,12 +14286,10 @@ impl usize {
 
     pub fn checked_shr(self, n: u32) -> (r: Option<usize>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === shr(self, n),
-                    None => false,
-                }
-            ),
+            @(match r {
+                Some(v) => v === shr(self, n),
+                None => false,
+            }),
         )
     {
         Some(self >> n)
@@ -13371,7 +14544,27 @@ impl Truncate<isize> for usize {
 // the primitive comparison (`ops.trait.compare`): `a < b` on two `usize`s
 // never calls these.
 impl PartialOrd for usize {
-    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
+    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>)
+        gives(
+            @(match r {
+                Some(o) => match o {
+                    Ordering::Less => <Nat as PartialOrder>::le(self, other)
+                        && !<Nat as PartialOrder>::le(other, self)
+                        && !(self == other),
+                    Ordering::Equal => self == other && <Nat as PartialOrder>::le(self, other)
+                        && <Nat as PartialOrder>::le(other, self),
+                    Ordering::Greater => <Nat as PartialOrder>::le(other, self)
+                        && !<Nat as PartialOrder>::le(self, other)
+                        && !(self == other),
+                },
+                None => !<Nat as PartialOrder>::le(self, other)
+                    && !<Nat as PartialOrder>::le(other, self)
+                    && !(self == other),
+            }),
+        )
+    {
+        let _dir = Nat::order_le(self, other);
+        let _rev = Nat::order_le(other, self);
         if self < other {
             Some(Ordering::Less)
         } else if self == other {
@@ -13385,18 +14578,16 @@ impl PartialOrd for usize {
 impl Ord for usize {
     fn cmp(&self, other: &Self) -> (r: Ordering)
         gives(
-            @(
-                match r {
-                    Ordering::Less => <Nat as TotalOrder>::le(self, other)
-                        && !<Nat as TotalOrder>::le(other, self)
-                        && !(self == other),
-                    Ordering::Equal => self == other && <Nat as TotalOrder>::le(self, other)
-                        && <Nat as TotalOrder>::le(other, self),
-                    Ordering::Greater => <Nat as TotalOrder>::le(other, self)
-                        && !<Nat as TotalOrder>::le(self, other)
-                        && !(self == other),
-                }
-            ),
+            @(match r {
+                Ordering::Less => <Nat as PartialOrder>::le(self, other)
+                    && !<Nat as PartialOrder>::le(other, self)
+                    && !(self == other),
+                Ordering::Equal => self == other && <Nat as PartialOrder>::le(self, other)
+                    && <Nat as PartialOrder>::le(other, self),
+                Ordering::Greater => <Nat as PartialOrder>::le(other, self)
+                    && !<Nat as PartialOrder>::le(self, other)
+                    && !(self == other),
+            }),
         )
     {
         let _dir = Nat::order_le(self, other);
@@ -13884,12 +15075,10 @@ impl usize {
     // digits may follow a `+`.
     pub fn from_ascii(text: &[u8]) -> (r: Result<usize, IntErrorKind>)
         gives(
-            @(
-                match r {
-                    Ok(v) => unsigned_value(text, 10) === Some(v),
-                    Err(_) => above(unsigned_value(text, 10), 18446744073709551615),
-                }
-            ),
+            @(match r {
+                Ok(v) => unsigned_value(text, 10) === Some(v),
+                Err(_) => above(unsigned_value(text, 10), 18446744073709551615),
+            }),
         )
     {
         usize::from_ascii_radix(&text, 10)
@@ -13900,12 +15089,10 @@ impl usize {
     pub fn from_ascii_radix(text: &[u8], radix: u32) -> (r: Result<usize, IntErrorKind>)
         needs(@(2 <= radix && radix <= 36))
         gives(
-            @(
-                match r {
-                    Ok(v) => unsigned_value(text, radix) === Some(v),
-                    Err(_) => above(unsigned_value(text, radix), 18446744073709551615),
-                }
-            ),
+            @(match r {
+                Ok(v) => unsigned_value(text, radix) === Some(v),
+                Err(_) => above(unsigned_value(text, radix), 18446744073709551615),
+            }),
         )
     {
         num::read_unsigned<usize, u64>(&text, radix)
@@ -13951,13 +15138,133 @@ impl ReadAscii for usize {
     }
 }
 
-impl TotalOrder for bool {
+impl Borrow<usize> for usize {
+    logic fn view(x: Nat) -> Nat {
+        x
+    }
+
+    fn borrow(&self) -> (r: &usize) gives(@(r === unfold!(Self::view(self)))) {
+        &self
+    }
+
+    logic fn preserves(a: Nat, b: Nat, h: @(a == b)) -> @(Self::view(a) == Self::view(b))
+    where Self: Eq, usize: Eq
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn reflects(a: Nat, b: Nat, h: @(Self::view(a) == Self::view(b))) -> @(a == b)
+    where Self: Eq, usize: Eq
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn preserves_trace(x: Nat) -> @(Self::trace(x) === Self::trace(Self::view(x)))
+    where Self: Hash, usize: Hash
+    {
+        let e: @(x === Self::view(x)) = prove!(_) by |g: Goal| g.search(names!(Self::view));
+        congr(e, |a: Nat| Self::trace(a))
+    }
+
+    logic fn preserves_le(a: Nat, b: Nat, h: @(a <= b)) -> @(Self::view(a) <= Self::view(b))
+    where Self: Ord, usize: Ord
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn reflects_le(a: Nat, b: Nat, h: @(Self::view(a) <= Self::view(b))) -> @(a <= b)
+    where Self: Ord, usize: Ord
+    {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+}
+
+impl BorrowMut<usize> for usize {
+    fn borrow_mut(&mut self) -> (r: &mut usize)
+        gives(
+            @(r === unfold!(Self::view(self))),
+            @(final!(r) === unfold!(Self::view(final!(self)))),
+        )
+    {
+        &mut self
+    }
+}
+
+impl std::clone::Clone for usize {
+    logic fn is_clone(x: Snap<Self>, r: Snap<Self>) -> Prop {
+        r === x
+    }
+
+    fn clone(&self) -> (r: Self)
+        gives(@(r === self), @(unfold!(Self::is_clone(snap!(self), snap!(r)))))
+    {
+        self
+    }
+
+    logic fn copy_exact<x: Snap<Self>, r: Snap<Self>>(h: @(unfold!(Self::is_clone(x, r)))) -> @(
+        r === x
+    )
+    where Self: Copy
+    {
+        h
+    }
+}
+
+impl ToOwned for usize {
+    type Owned = usize;
+
+    fn to_owned(&self) -> (r: usize) gives(@(<Self::Owned as Borrow<Self>>::view(r) === self)) {
+        let p: @(Self::view(self) === self) = prove!(_) by |g: Goal| g.search(names!(Self::view));
+        self
+    }
+}
+
+impl PartialOrder for bool {
     logic fn le(a: bool, b: bool) -> Prop {
         a === false || b === true
     }
 
+    logic fn le_trans(
+        a: bool,
+        b: bool,
+        c: bool,
+        ab: @(<bool as PartialOrder>::le(a, b)),
+        bc: @(<bool as PartialOrder>::le(b, c)),
+    ) -> @(<bool as PartialOrder>::le(a, c)) {
+        prove!(_) by |g: Goal| g.search(names!(<bool as PartialOrder>::le))
+    }
+
+    logic fn le_antisym(
+        a: bool,
+        b: bool,
+        ab: @(<bool as PartialOrder>::le(a, b)),
+        ba: @(<bool as PartialOrder>::le(b, a)),
+    ) -> @(a == b) {
+        prove!(_) by |g: Goal| g.search(names!(<bool as PartialOrder>::le))
+    }
+
+    logic fn le_of_equiv(a: bool, b: bool, eq: @(a == b)) -> @(
+        <bool as PartialOrder>::le(a, b) && <bool as PartialOrder>::le(b, a)
+    ) {
+        if a {
+            if b {
+                prove!(_) by |g: Goal| g.search(names!(<bool as PartialOrder>::le))
+            } else {
+                prove!(_) by |g: Goal| g.search(names!(<bool as PartialOrder>::le))
+            }
+        } else {
+            if b {
+                prove!(_) by |g: Goal| g.search(names!(<bool as PartialOrder>::le))
+            } else {
+                prove!(_) by |g: Goal| g.search(names!(<bool as PartialOrder>::le))
+            }
+        }
+    }
+}
+
+impl TotalOrder for bool {
     logic fn le_decidable(a: bool, b: bool) -> @(
-        <bool as TotalOrder>::le(a, b) || !<bool as TotalOrder>::le(a, b)
+        <bool as PartialOrder>::le(a, b) || !<bool as PartialOrder>::le(a, b)
     ) {
         let read: @((a === false || b === true) || !(a === false || b === true)) = if a {
             if b {
@@ -13968,65 +15275,28 @@ impl TotalOrder for bool {
         } else {
             _
         };
-        prove!(_) by |g: Goal| g.open(names!(<bool as TotalOrder>::le)).check()
+        prove!(_) by |g: Goal| g.open(names!(<bool as PartialOrder>::le)).check()
     }
 
-    logic fn le_refl(a: bool) -> @(<bool as TotalOrder>::le(a, a)) {
+    logic fn le_refl(a: bool) -> @(<bool as PartialOrder>::le(a, a)) {
         if a {
-            prove!(_) by |g: Goal| g.search(names!(<bool as TotalOrder>::le))
+            prove!(_) by |g: Goal| g.search(names!(<bool as PartialOrder>::le))
         } else {
-            prove!(_) by |g: Goal| g.search(names!(<bool as TotalOrder>::le))
+            prove!(_) by |g: Goal| g.search(names!(<bool as PartialOrder>::le))
         }
     }
 
     logic fn le_total(a: bool, b: bool) -> @(
-        <bool as TotalOrder>::le(a, b) || <bool as TotalOrder>::le(b, a)
+        <bool as PartialOrder>::le(a, b) || <bool as PartialOrder>::le(b, a)
     ) {
         if a {
             if b {
-                prove!(_) by |g: Goal| g.search(names!(<bool as TotalOrder>::le))
+                prove!(_) by |g: Goal| g.search(names!(<bool as PartialOrder>::le))
             } else {
-                prove!(_) by |g: Goal| g.search(names!(<bool as TotalOrder>::le))
+                prove!(_) by |g: Goal| g.search(names!(<bool as PartialOrder>::le))
             }
         } else {
-            prove!(_) by |g: Goal| g.search(names!(<bool as TotalOrder>::le))
-        }
-    }
-
-    logic fn le_trans(
-        a: bool,
-        b: bool,
-        c: bool,
-        ab: @(<bool as TotalOrder>::le(a, b)),
-        bc: @(<bool as TotalOrder>::le(b, c)),
-    ) -> @(<bool as TotalOrder>::le(a, c)) {
-        prove!(_) by |g: Goal| g.search(names!(<bool as TotalOrder>::le))
-    }
-
-    logic fn le_antisym(
-        a: bool,
-        b: bool,
-        ab: @(<bool as TotalOrder>::le(a, b)),
-        ba: @(<bool as TotalOrder>::le(b, a)),
-    ) -> @(a == b) {
-        prove!(_) by |g: Goal| g.search(names!(<bool as TotalOrder>::le))
-    }
-
-    logic fn le_of_equiv(a: bool, b: bool, eq: @(a == b)) -> @(
-        <bool as TotalOrder>::le(a, b) && <bool as TotalOrder>::le(b, a)
-    ) {
-        if a {
-            if b {
-                prove!(_) by |g: Goal| g.search(names!(<bool as TotalOrder>::le))
-            } else {
-                prove!(_) by |g: Goal| g.search(names!(<bool as TotalOrder>::le))
-            }
-        } else {
-            if b {
-                prove!(_) by |g: Goal| g.search(names!(<bool as TotalOrder>::le))
-            } else {
-                prove!(_) by |g: Goal| g.search(names!(<bool as TotalOrder>::le))
-            }
+            prove!(_) by |g: Goal| g.search(names!(<bool as PartialOrder>::le))
         }
     }
 }
@@ -14034,18 +15304,16 @@ impl TotalOrder for bool {
 impl Ord for bool {
     fn cmp(&self, other: &Self) -> (r: Ordering)
         gives(
-            @(
-                match r {
-                    Ordering::Less => <bool as TotalOrder>::le(self, other)
-                        && !<bool as TotalOrder>::le(other, self)
-                        && !(self == other),
-                    Ordering::Equal => self == other && <bool as TotalOrder>::le(self, other)
-                        && <bool as TotalOrder>::le(other, self),
-                    Ordering::Greater => <bool as TotalOrder>::le(other, self)
-                        && !<bool as TotalOrder>::le(self, other)
-                        && !(self == other),
-                }
-            ),
+            @(match r {
+                Ordering::Less => <bool as PartialOrder>::le(self, other)
+                    && !<bool as PartialOrder>::le(other, self)
+                    && !(self == other),
+                Ordering::Equal => self == other && <bool as PartialOrder>::le(self, other)
+                    && <bool as PartialOrder>::le(other, self),
+                Ordering::Greater => <bool as PartialOrder>::le(other, self)
+                    && !<bool as PartialOrder>::le(self, other)
+                    && !(self == other),
+            }),
         )
     {
         let _dir = Self::order_le(self, other);
@@ -14065,10 +15333,68 @@ impl Ord for bool {
 }
 
 impl bool {
+    pub fn then_some<T>(self, value: T) -> (r: Option<T>)
+        gives(
+            @(
+                r
+                    === if self {
+                        Some(value)
+                    } else {
+                        None
+                    }
+            ),
+        )
+    {
+        if self {
+            Some(value)
+        } else {
+            None
+        }
+    }
+
+    pub fn then<T>(self, f: || -> T) -> Option<T> {
+        if self {
+            Some(f())
+        } else {
+            None
+        }
+    }
+
+    pub fn ok_or<E>(self, error: E) -> (r: Result<(), E>)
+        gives(
+            @(
+                r
+                    === if self {
+                        Ok(())
+                    } else {
+                        Err(error)
+                    }
+            ),
+        )
+    {
+        if self {
+            Ok(())
+        } else {
+            Err(error)
+        }
+    }
+
+    pub fn ok_or_else<E>(self, error: || -> E) -> Result<(), E> {
+        if self {
+            Ok(())
+        } else {
+            Err(error())
+        }
+    }
+
+    pub fn toggle(&mut self) gives(@(final!(self) === !self)) {
+        self = !self;
+    }
+
     logic fn order_le(a: bool, b: bool) -> @(
-        <bool as TotalOrder>::le(a, b) <==> (a === false || b === true)
+        <bool as PartialOrder>::le(a, b) <==> (a === false || b === true)
     ) {
-        prove!(_) by |g: Goal| g.search(names!(<bool as TotalOrder>::le))
+        prove!(_) by |g: Goal| g.search(names!(<bool as PartialOrder>::le))
     }
 }
 
@@ -14329,5 +15655,11 @@ impl u8 {
 
     pub fn make_ascii_uppercase(&mut self) gives(@(final!(self) === uppercase(self))) {
         self = self.to_ascii_uppercase();
+    }
+}
+
+impl str {
+    pub fn is_empty(&self) -> (r: bool) gives(@(r <==> self.len() === 0)) {
+        self.len() == 0
     }
 }

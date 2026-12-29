@@ -1,4 +1,7 @@
-//~ question: Are checked supertrait bounds available to generic callers?
+//~ question: Can a move-only type implement a trait that requires Copy?
 //~ spec: gen.trait.super, core.check.generic
+//~ rfc: 0178
 
-trait RequiresCopy: Copy {} //~ error[P0225]: this supertrait prerequisite is not supported
+trait RequiresCopy: Copy {}
+struct Handle { id: u32 }
+impl RequiresCopy for Handle {} //~ error[P0225]: Handle: Copy

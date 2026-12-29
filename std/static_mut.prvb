@@ -37,12 +37,10 @@ impl<T> StaticMut<T> {
     pub fn acquire(&self) -> (r: Option<StaticCell<T>>)
         needs(&Globals)
         gives(
-            @(
-                match snap!(r) {
-                    Option::Some(cell) => StaticCell::loc(cell) === Self::loc(snap!(self)),
-                    Option::None => true,
-                }
-            ),
+            @(match snap!(r) {
+                Option::Some(cell) => StaticCell::loc(cell) === Self::loc(snap!(self)),
+                Option::None => true,
+            }),
         );
 
     // Gives the storage back, for the next `acquire`.

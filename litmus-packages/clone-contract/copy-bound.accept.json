@@ -1,0 +1,13 @@
+{
+  "question": "Can a generic caller apply the law to the very same clone?",
+  "spec": [
+    "gen.std",
+    "gen.std.clone.copy"
+  ],
+  "rfc": "0177",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::clone::Clone;\n\nfn duplicate<T: Clone + Copy>(x: &T) -> (r: T) gives(@(snap!(r) === snap!(x))) {\n    let y # (_same, link) = x.clone();\n    let _exact: @(snap!(y) === snap!(x)) = T::copy_exact(link);\n    y\n}\n"
+  }
+}

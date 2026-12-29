@@ -1,0 +1,17 @@
+{
+  "question": "May a Copy clone reset the tag ignored by the model?",
+  "spec": [
+    "gen.std",
+    "gen.std.clone.copy"
+  ],
+  "rfc": "0177",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::clone::Clone;\n\n#[derive(Copy)]\nstruct Reading {\n    value: u32,\n    tag: u32,\n}\n\nimpl Model for Reading {\n    type M = Snap<u32>;\n\n    logic fn model(s: Snap<Self>) -> Snap<u32> {\n        s.value\n    }\n}\n\nimpl Clone for Reading {\n    logic fn is_clone(x: Snap<Self>, r: Snap<Self>) -> Prop {\n        r === x\n    }\n\n    fn clone(&self) -> (r: Self)\n        gives(@(r === self), @(unfold!(Self::is_clone(snap!(self), snap!(r)))))\n    {\n        Reading { value: self.value, tag: 0 }\n    }\n\n    logic fn copy_exact<x: Snap<Self>, r: Snap<Self>>(\n        h: @(unfold!(Self::is_clone(x, r))),\n    ) -> @(r === x)\n    where Self: Copy\n    {\n        h\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "cannot prove"
+  }
+}

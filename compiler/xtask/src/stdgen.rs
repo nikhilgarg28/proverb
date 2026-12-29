@@ -58,6 +58,10 @@ pub fn render(root: &Path) -> Result<Vec<(PathBuf, String)>, String> {
     let combined = proverb_std::combined_primitives(&template, true, 64);
     let mut generated = vec![(root.join("std/prim.prvb"), combined)];
     generated.push(each_integer(root, "std/range")?);
+    generated.push((
+        root.join("std/convert/int.prvb"),
+        proverb_std::conversions(64),
+    ));
     generated.push((root.join("std/tuple.prvb"), tuples(root)?));
     generated.push((
         root.join("foundation/logical/tuple.prvb"),
@@ -119,7 +123,7 @@ fn tuples(root: &Path) -> Result<String, String> {
          // are lexicographic, deciding at the first component that differs.\n\
          \n\
          use std::cmp::{PartialEq, PartialOrd, Ord, Ordering};\n\
-         use std::logical::{PartialEquiv, TotalOrder, ModelOf, subst};\n\
+         use std::logical::{PartialEquiv, PartialOrder, TotalOrder, ModelOf, subst};\n\
          use std::option::Option;\n\
          use std::proof::Goal;\n",
     );
@@ -152,6 +156,10 @@ fn tuples(root: &Path) -> Result<String, String> {
                 .replace(
                     "{eq_bounds}",
                     &fields(n, |i| format!("A{i}: ?Discard + PartialEq")),
+                )
+                .replace(
+                    "{partial_bounds}",
+                    &bounds.replace("TotalOrder", "PartialOrder"),
                 )
                 .replace("{bounds}", &bounds)
                 .replace("{tuple}", &format!("({})", components("A", n)))
@@ -294,6 +302,14 @@ fn instantiate_comparison(template: &str, n: usize) -> String {
         .replace("{prefix_b}", &prefix("b"))
         .replace("{equals}", &componentwise("eq", "equals", last, "a", "b"))
         .replace(
+            "{partial_compare}",
+            &componentwise("partial_cmp", "partial_compare", last, "a", "b"),
+        )
+        .replace(
+            "{partial_bounds}",
+            &fields(n, |i| format!("A{i}: ?Discard + PartialOrd")),
+        )
+        .replace(
             "{compare}",
             &componentwise("cmp", "compare", last, "a", "b"),
         )
@@ -326,21 +342,6 @@ fn tuple_impls(n: usize) -> (String, String, String) {
             ),
         }
     };
-    // the body, inside both operands taken apart as `Option`'s impls do
-    let body = |inner: Vec<String>, left: &str, right: &str| -> String {
-        let mut lines = Vec::new();
-        if n == 0 {
-            lines.extend(inner);
-        } else {
-            lines.push(format!("match {left} {{"));
-            lines.push(format!("    {} => match {right} {{", tuple(&names("a"))));
-            lines.push(format!("        {} => {}", tuple(&names("b")), inner[0]));
-            lines.extend(inner[1..].iter().map(|l| format!("        {l}")));
-            lines.push("    },".to_string());
-            lines.push("}".to_string());
-        }
-        lines.iter().map(|l| format!("        {l}\n")).collect()
-    };
     // Compare the fields in place, so that the proof speaks of `self` and
     // `other` as the contract does.
     let in_place = |one: &str, many: &str, none: &str| {
@@ -349,41 +350,6 @@ fn tuple_impls(n: usize) -> (String, String, String) {
         }
         let call = componentwise(one, many, n, "self.", "other.");
         format!("        let r # h = {call};\n        return r # (h);\n")
-    };
-    // lexicographic: the first component that is not equal decides
-    let lex = |call: &str, equal: &str| -> Vec<String> {
-        if n == 0 {
-            return vec![equal.to_string()];
-        }
-        let last = n - 1;
-        let mut lines = Vec::new();
-        for i in 0..last {
-            let arm = if i == 0 {
-                String::new()
-            } else {
-                format!("{equal} => ")
-            };
-            lines.push(format!(
-                "{}{arm}match a{i}.{call}(&b{i}) {{",
-                "    ".repeat(i)
-            ));
-        }
-        let arm = if last == 0 {
-            String::new()
-        } else {
-            format!("{equal} => ")
-        };
-        let end = if last == 0 { "" } else { "," };
-        lines.push(format!(
-            "{}{arm}a{last}.{call}(&b{last}){end}",
-            "    ".repeat(last)
-        ));
-        for i in (0..last).rev() {
-            let pad = "    ".repeat(i);
-            lines.push(format!("{pad}    c => c,"));
-            lines.push(format!("{pad}}}{}", if i == 0 { "" } else { "," }));
-        }
-        lines
     };
     let relation = if n == 0 {
         "        a === b\n".to_string()
@@ -498,7 +464,6 @@ fn tuple_impls(n: usize) -> (String, String, String) {
         format!("A{i}::trans(a.{i}, b.{i}, c.{i}, h1_{i}, h2_{i})")
     });
     let refl = whole(&[], "a", "a", &|i| format!("A{i}::refl(a.{i})"));
-    let partial = lex("partial_cmp", "Some(Ordering::Equal)");
     let model = tuple(&(0..n).map(|i| format!("ModelOf<A{i}>")).collect::<Vec<_>>());
     // the relation and its laws (`gen.std.logical.laws`): equivalence,
     // reflexivity and exactness, componentwise
@@ -573,22 +538,30 @@ fn tuple_impls(n: usize) -> (String, String, String) {
     );
     let order = format!(
         "{po_head}\n\
-         \x20   fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>)\n\
+         \x20   fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>)
+        gives(@(match r {{
+            Some(o) => match o {{
+                Ordering::Less => <{model} as PartialOrder>::le(self, other) && !<{model} as PartialOrder>::le(other, self) && !(self == other),
+                Ordering::Equal => self == other && <{model} as PartialOrder>::le(self, other) && <{model} as PartialOrder>::le(other, self),
+                Ordering::Greater => <{model} as PartialOrder>::le(other, self) && !<{model} as PartialOrder>::le(self, other) && !(self == other),
+            }},
+            None => !<{model} as PartialOrder>::le(self, other) && !<{model} as PartialOrder>::le(other, self) && !(self == other),
+        }}))\n\
          \x20   {{\n{po_body}    }}\n\
          }}\n\
          \n\
          {o_head}\n\
          \x20   fn cmp(&self, other: &Self) -> (r: Ordering)\n\
          \x20       gives(@(match r {{
-            Ordering::Less => <{model} as TotalOrder>::le(self,other) && !<{model} as TotalOrder>::le(other,self) && !(self == other),
-            Ordering::Equal => self == other && <{model} as TotalOrder>::le(self,other) && <{model} as TotalOrder>::le(other,self),
-            Ordering::Greater => <{model} as TotalOrder>::le(other,self) && !<{model} as TotalOrder>::le(self,other) && !(self == other),
+            Ordering::Less => <{model} as PartialOrder>::le(self,other) && !<{model} as PartialOrder>::le(other,self) && !(self == other),
+            Ordering::Equal => self == other && <{model} as PartialOrder>::le(self,other) && <{model} as PartialOrder>::le(other,self),
+            Ordering::Greater => <{model} as PartialOrder>::le(other,self) && !<{model} as PartialOrder>::le(self,other) && !(self == other),
         }}))\n\
          \x20   {{\n{o_body}    }}\n\
          }}\n",
         po_head = head("PartialOrd", "PartialOrd"),
         o_head = head("Ord", "Ord"),
-        po_body = body(partial, "&self", "&other"),
+        po_body = in_place("partial_cmp", "partial_compare", "Some(Ordering::Equal)"),
         o_body = in_place("cmp", "compare", "Ordering::Equal"),
     );
     (logical, equality, order)

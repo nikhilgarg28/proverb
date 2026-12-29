@@ -1,0 +1,33 @@
+//~ exit 42
+use std::boxed::Box;
+use std::mem::{size_of_val, size_of, align_of_val, align_of};
+use std::vec::Vec;
+use std::perm::{Heap, Abort};
+
+fn main() -> u32 needs(Heap, Abort) {
+    let mut items: Vec<u32, Malloc> = Vec::new();
+    let before = items.is_empty();
+    let layout =
+        size_of_val(&items) == size_of<Vec<u32, Malloc>>()
+            && align_of_val(&items) == align_of<Vec<u32, Malloc>>();
+    items.push(42).or_abort();
+    items.push(9).or_abort();
+    items.truncate(3);
+    let preserved = items.len() == 2;
+    items.truncate(1);
+    let during = items.is_empty();
+    let value = items.pop().unwrap_or(0);
+    let after = items.is_empty();
+    items.push(7).or_abort();
+    items.clear();
+    let cleared = items.is_empty() && items.pop().is_none();
+    items.clear();
+    items.deinit();
+    let boxed: Box<u32, Malloc> = Box::new(value).or_abort();
+    let mapped = boxed.map(|x| x.wrapping_add(1u32)).into_inner();
+    if layout && before && !during && preserved && after && cleared && mapped == 43 {
+        value
+    } else {
+        1
+    }
+}

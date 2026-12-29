@@ -1,0 +1,10 @@
+//~ question: Can an accessor promise that every mutable slice is empty at release?
+//~ spec: core.check.slice-extent
+//~ rfc: 0176
+
+fn lend_slice(s: &mut [u32]) -> (r: &mut [u32])
+    gives(@(final!(r).len() === 0))
+{
+    &mut s //~ error[P0312]: the slice may have been nonempty
+}
+//~ if-run: a one-element slice would still have one element at release

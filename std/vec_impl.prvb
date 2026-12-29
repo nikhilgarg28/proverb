@@ -826,10 +826,31 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
         self.len
     }
 
-    fn capacity(&self) -> (n: usize) gives(@(len(Self::elems(snap!(self))) <= n)) {
+    fn is_empty(&self) -> (r: bool) gives(@(r <==> (len(Self::elems(snap!(self))) === 0))) {
+        self.len() == 0usize
+    }
+
+    logic fn capacity_of(s: Snap<Self>) -> Nat {
+        s.c
+    }
+
+    fn try_reserve_total(&mut self, end: usize) -> (ok: bool)
+        needs(&Heap, alloc: &mut A)
+        gives(
+            @(Self::elems(snap!(final!(self))) === Self::elems(snap!(self))),
+            @(ok ==> end <= Self::capacity_of(snap!(final!(self)))),
+        )
+    {
+        self.reserve_to(end)
+    }
+
+    fn capacity(&self) -> (n: usize)
+        gives(@(len(Self::elems(snap!(self))) <= n), @(n === Self::capacity_of(snap!(self))))
+    {
         let me = snap!(self);
         let measured = self.elems_len();
         let fits = Self::capacity_fits(me, self.len, self.cap, measured, me.counted, me.fits);
+        let capped: @(me.c === self.cap) = carry(me.capped);
         self.cap
     }
 
@@ -855,16 +876,13 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
     fn push(&mut self, x: T) -> (r: Result<(), T>)
         needs(&Heap, alloc: &mut A)
         gives(
-            @(
-                match snap!(r) {
-                    Ok(_) => Self::elems(snap!(final!(self)))
-                        === append(Self::elems(snap!(self)), List::Cons(snap!(x), List::Nil))
-                        && len(Self::elems(snap!(final!(self))))
-                            === len(Self::elems(snap!(self))) + 1,
-                    Err(y) => y === snap!(x)
-                        && Self::elems(snap!(final!(self))) === Self::elems(snap!(self)),
-                }
-            ),
+            @(match snap!(r) {
+                Ok(_) => Self::elems(snap!(final!(self)))
+                    === append(Self::elems(snap!(self)), List::Cons(snap!(x), List::Nil))
+                    && len(Self::elems(snap!(final!(self)))) === len(Self::elems(snap!(self))) + 1,
+                Err(y) => y === snap!(x)
+                    && Self::elems(snap!(final!(self))) === Self::elems(snap!(self)),
+            }),
         )
     {
         let before = snap!(self);
@@ -971,16 +989,13 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
 
     fn pop(&mut self) -> (r: Option<T>)
         gives(
-            @(
-                match snap!(r) {
-                    Some(x) => Self::elems(snap!(self))
-                        === append(Self::elems(snap!(final!(self))), List::Cons(x, List::Nil))
-                        && len(Self::elems(snap!(self)))
-                            === len(Self::elems(snap!(final!(self)))) + 1,
-                    None => Self::elems(snap!(self)) === List::Nil
-                        && Self::elems(snap!(final!(self))) === List::Nil,
-                }
-            ),
+            @(match snap!(r) {
+                Some(x) => Self::elems(snap!(self))
+                    === append(Self::elems(snap!(final!(self))), List::Cons(x, List::Nil))
+                    && len(Self::elems(snap!(self))) === len(Self::elems(snap!(final!(self)))) + 1,
+                None => Self::elems(snap!(self)) === List::Nil
+                    && Self::elems(snap!(final!(self))) === List::Nil,
+            }),
         )
     {
         let me = snap!(self);
@@ -1633,6 +1648,12 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
 }
 
 impl<T, A: ?Discard + Allocator> Vec<T, A> {
+    fn truncate(&mut self, limit: usize) gives(@(len(Self::elems(snap!(final!(self)))) <= limit)) {
+        while self.len() > limit {
+            let _ = self.pop();
+        }
+    }
+
     fn clear(&mut self) gives(@(Self::elems(snap!(final!(self))) === List::Nil)) {
         while self.len > 0 {
             let _ = self.pop();
@@ -3914,13 +3935,11 @@ impl<T: Copy, A: ?Discard + Allocator> Vec<T, A> {
     fn extend_from_slice(&mut self, xs: &[T]) -> (r: Result<(), ()>)
         needs(&Heap, alloc: &mut A)
         gives(
-            @(
-                match snap!(r) {
-                    Ok(_) => Self::elems(snap!(final!(self)))
-                        === append(Self::elems(snap!(self)), snapshots<T>(snap!(xs))),
-                    Err(_) => Self::elems(snap!(final!(self))) === Self::elems(snap!(self)),
-                }
-            ),
+            @(match snap!(r) {
+                Ok(_) => Self::elems(snap!(final!(self)))
+                    === append(Self::elems(snap!(self)), snapshots<T>(snap!(xs))),
+                Err(_) => Self::elems(snap!(final!(self))) === Self::elems(snap!(self)),
+            }),
         )
     {
         let before = snap!(self);

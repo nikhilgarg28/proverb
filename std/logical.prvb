@@ -5,6 +5,7 @@
 // `final` are declared by `mod.std.builtin` and have no source.
 
 use foundation::proof::Goal;
+pub use std::collections::Map;
 pub use foundation::logical::{
     Model,
     PartialEquiv,
@@ -80,16 +81,10 @@ pub use foundation::logical::{
     join_at_split,
 };
 
-// Total order up to logical equivalence (gen.std.logical).
-#[attr(Lang { item: "logic.total_order" })]
-pub trait TotalOrder: Equiv {
+// A partial order up to the model equivalence (gen.std.logical).
+#[attr(Lang { item: "logic.partial_order" })]
+pub trait PartialOrder: PartialEquiv {
     logic fn le(a: Self, b: Self) -> Prop;
-
-    logic fn le_decidable(a: Self, b: Self) -> @(Self::le(a, b) || !Self::le(a, b));
-
-    logic fn le_refl(a: Self) -> @(Self::le(a, a));
-
-    logic fn le_total(a: Self, b: Self) -> @(Self::le(a, b) || Self::le(b, a));
 
     logic fn le_trans(a: Self, b: Self, c: Self, ab: @(Self::le(a, b)), bc: @(Self::le(b, c))) -> @(
         Self::le(a, c)
@@ -102,126 +97,139 @@ pub trait TotalOrder: Equiv {
     logic fn le_of_equiv(a: Self, b: Self, eq: @(a == b)) -> @(Self::le(a, b) && Self::le(b, a));
 }
 
-impl TotalOrder for Nat {
+#[attr(Lang { item: "logic.total_order" })]
+pub trait TotalOrder: Equiv + PartialOrder {
+    logic fn le_decidable(a: Self, b: Self) -> @(Self::le(a, b) || !Self::le(a, b));
+
+    logic fn le_refl(a: Self) -> @(Self::le(a, a));
+
+    logic fn le_total(a: Self, b: Self) -> @(Self::le(a, b) || Self::le(b, a));
+}
+
+impl PartialOrder for Nat {
     logic fn le(a: Nat, b: Nat) -> Prop {
         a <= b
-    }
-
-    logic fn le_decidable(a: Nat, b: Nat) -> @(
-        <Nat as TotalOrder>::le(a, b) || !<Nat as TotalOrder>::le(a, b)
-    ) {
-        if decide!(a <= b) {
-            prove!(_) by |g: Goal| g.search(names!(<Nat as TotalOrder>::le))
-        } else {
-            prove!(_) by |g: Goal| g.search(names!(<Nat as TotalOrder>::le))
-        }
-    }
-
-    logic fn le_refl(a: Nat) -> @(<Nat as TotalOrder>::le(a, a)) {
-        prove!(_) by |g: Goal| g.search(names!(<Nat as TotalOrder>::le))
-    }
-
-    logic fn le_total(a: Nat, b: Nat) -> @(
-        <Nat as TotalOrder>::le(a, b) || <Nat as TotalOrder>::le(b, a)
-    ) {
-        if decide!(a <= b) {
-            prove!(_) by |g: Goal| g.search(names!(<Nat as TotalOrder>::le))
-        } else {
-            prove!(_) by |g: Goal| g.search(names!(<Nat as TotalOrder>::le))
-        }
     }
 
     logic fn le_trans(
         a: Nat,
         b: Nat,
         c: Nat,
-        ab: @(<Nat as TotalOrder>::le(a, b)),
-        bc: @(<Nat as TotalOrder>::le(b, c)),
-    ) -> @(<Nat as TotalOrder>::le(a, c)) {
-        prove!(_) by |g: Goal| g.search(names!(<Nat as TotalOrder>::le))
+        ab: @(<Nat as PartialOrder>::le(a, b)),
+        bc: @(<Nat as PartialOrder>::le(b, c)),
+    ) -> @(<Nat as PartialOrder>::le(a, c)) {
+        prove!(_) by |g: Goal| g.search(names!(<Nat as PartialOrder>::le))
     }
 
     logic fn le_antisym(
         a: Nat,
         b: Nat,
-        ab: @(<Nat as TotalOrder>::le(a, b)),
-        ba: @(<Nat as TotalOrder>::le(b, a)),
+        ab: @(<Nat as PartialOrder>::le(a, b)),
+        ba: @(<Nat as PartialOrder>::le(b, a)),
     ) -> @(a == b) {
-        prove!(_) by |g: Goal| g.search(names!(<Nat as TotalOrder>::le))
+        prove!(_) by |g: Goal| g.search(names!(<Nat as PartialOrder>::le))
     }
 
     logic fn le_of_equiv(a: Nat, b: Nat, eq: @(a == b)) -> @(
-        <Nat as TotalOrder>::le(a, b) && <Nat as TotalOrder>::le(b, a)
+        <Nat as PartialOrder>::le(a, b) && <Nat as PartialOrder>::le(b, a)
     ) {
-        prove!(_) by |g: Goal| g.search(names!(<Nat as TotalOrder>::le))
+        prove!(_) by |g: Goal| g.search(names!(<Nat as PartialOrder>::le))
     }
 }
 
-impl TotalOrder for Int {
+impl TotalOrder for Nat {
+    logic fn le_decidable(a: Nat, b: Nat) -> @(
+        <Nat as PartialOrder>::le(a, b) || !<Nat as PartialOrder>::le(a, b)
+    ) {
+        if decide!(a <= b) {
+            prove!(_) by |g: Goal| g.search(names!(<Nat as PartialOrder>::le))
+        } else {
+            prove!(_) by |g: Goal| g.search(names!(<Nat as PartialOrder>::le))
+        }
+    }
+
+    logic fn le_refl(a: Nat) -> @(<Nat as PartialOrder>::le(a, a)) {
+        prove!(_) by |g: Goal| g.search(names!(<Nat as PartialOrder>::le))
+    }
+
+    logic fn le_total(a: Nat, b: Nat) -> @(
+        <Nat as PartialOrder>::le(a, b) || <Nat as PartialOrder>::le(b, a)
+    ) {
+        if decide!(a <= b) {
+            prove!(_) by |g: Goal| g.search(names!(<Nat as PartialOrder>::le))
+        } else {
+            prove!(_) by |g: Goal| g.search(names!(<Nat as PartialOrder>::le))
+        }
+    }
+}
+
+impl PartialOrder for Int {
     logic fn le(a: Int, b: Int) -> Prop {
         a <= b
-    }
-
-    logic fn le_decidable(a: Int, b: Int) -> @(
-        <Int as TotalOrder>::le(a, b) || !<Int as TotalOrder>::le(a, b)
-    ) {
-        if decide!(a <= b) {
-            prove!(_) by |g: Goal| g.search(names!(<Int as TotalOrder>::le))
-        } else {
-            prove!(_) by |g: Goal| g.search(names!(<Int as TotalOrder>::le))
-        }
-    }
-
-    logic fn le_refl(a: Int) -> @(<Int as TotalOrder>::le(a, a)) {
-        prove!(_) by |g: Goal| g.search(names!(<Int as TotalOrder>::le))
-    }
-
-    logic fn le_total(a: Int, b: Int) -> @(
-        <Int as TotalOrder>::le(a, b) || <Int as TotalOrder>::le(b, a)
-    ) {
-        if decide!(a <= b) {
-            prove!(_) by |g: Goal| g.search(names!(<Int as TotalOrder>::le))
-        } else {
-            prove!(_) by |g: Goal| g.search(names!(<Int as TotalOrder>::le))
-        }
     }
 
     logic fn le_trans(
         a: Int,
         b: Int,
         c: Int,
-        ab: @(<Int as TotalOrder>::le(a, b)),
-        bc: @(<Int as TotalOrder>::le(b, c)),
-    ) -> @(<Int as TotalOrder>::le(a, c)) {
-        prove!(_) by |g: Goal| g.search(names!(<Int as TotalOrder>::le))
+        ab: @(<Int as PartialOrder>::le(a, b)),
+        bc: @(<Int as PartialOrder>::le(b, c)),
+    ) -> @(<Int as PartialOrder>::le(a, c)) {
+        prove!(_) by |g: Goal| g.search(names!(<Int as PartialOrder>::le))
     }
 
     logic fn le_antisym(
         a: Int,
         b: Int,
-        ab: @(<Int as TotalOrder>::le(a, b)),
-        ba: @(<Int as TotalOrder>::le(b, a)),
+        ab: @(<Int as PartialOrder>::le(a, b)),
+        ba: @(<Int as PartialOrder>::le(b, a)),
     ) -> @(a == b) {
-        prove!(_) by |g: Goal| g.search(names!(<Int as TotalOrder>::le))
+        prove!(_) by |g: Goal| g.search(names!(<Int as PartialOrder>::le))
     }
 
     logic fn le_of_equiv(a: Int, b: Int, eq: @(a == b)) -> @(
-        <Int as TotalOrder>::le(a, b) && <Int as TotalOrder>::le(b, a)
+        <Int as PartialOrder>::le(a, b) && <Int as PartialOrder>::le(b, a)
     ) {
-        prove!(_) by |g: Goal| g.search(names!(<Int as TotalOrder>::le))
+        prove!(_) by |g: Goal| g.search(names!(<Int as PartialOrder>::le))
+    }
+}
+
+impl TotalOrder for Int {
+    logic fn le_decidable(a: Int, b: Int) -> @(
+        <Int as PartialOrder>::le(a, b) || !<Int as PartialOrder>::le(a, b)
+    ) {
+        if decide!(a <= b) {
+            prove!(_) by |g: Goal| g.search(names!(<Int as PartialOrder>::le))
+        } else {
+            prove!(_) by |g: Goal| g.search(names!(<Int as PartialOrder>::le))
+        }
+    }
+
+    logic fn le_refl(a: Int) -> @(<Int as PartialOrder>::le(a, a)) {
+        prove!(_) by |g: Goal| g.search(names!(<Int as PartialOrder>::le))
+    }
+
+    logic fn le_total(a: Int, b: Int) -> @(
+        <Int as PartialOrder>::le(a, b) || <Int as PartialOrder>::le(b, a)
+    ) {
+        if decide!(a <= b) {
+            prove!(_) by |g: Goal| g.search(names!(<Int as PartialOrder>::le))
+        } else {
+            prove!(_) by |g: Goal| g.search(names!(<Int as PartialOrder>::le))
+        }
     }
 }
 
 // Expose the comparison on numeric carriers without opening an implementation
 // body in a client of the logical module.
 impl Nat {
-    pub logic fn order_le(a: Nat, b: Nat) -> @(<Nat as TotalOrder>::le(a, b) <==> a <= b) {
-        prove!(_) by |g: Goal| g.search(names!(<Nat as TotalOrder>::le))
+    pub logic fn order_le(a: Nat, b: Nat) -> @(<Nat as PartialOrder>::le(a, b) <==> a <= b) {
+        prove!(_) by |g: Goal| g.search(names!(<Nat as PartialOrder>::le))
     }
 }
 
 impl Int {
-    pub logic fn order_le(a: Int, b: Int) -> @(<Int as TotalOrder>::le(a, b) <==> a <= b) {
-        prove!(_) by |g: Goal| g.search(names!(<Int as TotalOrder>::le))
+    pub logic fn order_le(a: Int, b: Int) -> @(<Int as PartialOrder>::le(a, b) <==> a <= b) {
+        prove!(_) by |g: Goal| g.search(names!(<Int as PartialOrder>::le))
     }
 }

@@ -1,4 +1,4 @@
-use std::logical::{TotalOrder, ModelOf};
+use std::logical::{PartialOrder, TotalOrder, ModelOf};
 use std::cmp::Ordering;
 
 trait Compared: Eq where ModelOf<Self>: TotalOrder {
@@ -6,14 +6,14 @@ trait Compared: Eq where ModelOf<Self>: TotalOrder {
         gives(
             @(
                 match o {
-                    Ordering::Less => <ModelOf<Self> as TotalOrder>::le(self, other)
-                        && !<ModelOf<Self> as TotalOrder>::le(other, self)
+                    Ordering::Less => <ModelOf<Self> as PartialOrder>::le(self, other)
+                        && !<ModelOf<Self> as PartialOrder>::le(other, self)
                         && !(self == other),
                     Ordering::Equal => self == other
-                        && <ModelOf<Self> as TotalOrder>::le(self, other)
-                        && <ModelOf<Self> as TotalOrder>::le(other, self),
-                    Ordering::Greater => <ModelOf<Self> as TotalOrder>::le(other, self)
-                        && !<ModelOf<Self> as TotalOrder>::le(self, other)
+                        && <ModelOf<Self> as PartialOrder>::le(self, other)
+                        && <ModelOf<Self> as PartialOrder>::le(other, self),
+                    Ordering::Greater => <ModelOf<Self> as PartialOrder>::le(other, self)
+                        && !<ModelOf<Self> as PartialOrder>::le(self, other)
                         && !(self == other),
                 }
             ),
@@ -25,13 +25,13 @@ impl Compared for u8 {
         gives(
             @(
                 match o {
-                    Ordering::Less => <Nat as TotalOrder>::le(self, other)
-                        && !<Nat as TotalOrder>::le(other, self)
+                    Ordering::Less => <Nat as PartialOrder>::le(self, other)
+                        && !<Nat as PartialOrder>::le(other, self)
                         && !(self == other),
-                    Ordering::Equal => self == other && <Nat as TotalOrder>::le(self, other)
-                        && <Nat as TotalOrder>::le(other, self),
-                    Ordering::Greater => <Nat as TotalOrder>::le(other, self)
-                        && !<Nat as TotalOrder>::le(self, other)
+                    Ordering::Equal => self == other && <Nat as PartialOrder>::le(self, other)
+                        && <Nat as PartialOrder>::le(other, self),
+                    Ordering::Greater => <Nat as PartialOrder>::le(other, self)
+                        && !<Nat as PartialOrder>::le(self, other)
                         && !(self == other),
                 }
             ),
@@ -52,7 +52,7 @@ impl Compared for u8 {
 }
 
 fn ordered_pair<T: Compared + Model>(x: &T, y: &T) -> (r: bool)
-    gives(@(r <==> <ModelOf<T> as TotalOrder>::le(x, y)))
+    gives(@(r <==> <ModelOf<T> as PartialOrder>::le(x, y)))
 {
     match x.compare(&y) {
         Ordering::Less => true,
@@ -61,7 +61,7 @@ fn ordered_pair<T: Compared + Model>(x: &T, y: &T) -> (r: bool)
     }
 }
 
-logic fn signed(a: Int, b: Int, h: @(<Int as TotalOrder>::le(a, b))) -> @(a <= b) {
+logic fn signed(a: Int, b: Int, h: @(<Int as PartialOrder>::le(a, b))) -> @(a <= b) {
     let _defn = Int::order_le(a, b);
     _
 }
@@ -96,7 +96,7 @@ logic fn same<T: TotalOrder + Copy>(a: T, b: T, ab: @(T::le(a, b)), ba: @(T::le(
     _
 }
 
-logic fn ordered(a: Nat, b: Nat, h: @(a <= b)) -> @(<Nat as TotalOrder>::le(a, b)) {
+logic fn ordered(a: Nat, b: Nat, h: @(a <= b)) -> @(<Nat as PartialOrder>::le(a, b)) {
     let _defn = Nat::order_le(a, b);
     _
 }

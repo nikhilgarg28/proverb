@@ -367,8 +367,7 @@ pub fn lead_at(t: &super::TraitDecl, indices: Vec<Tm>) -> Vec<TyParam> {
             indices,
             bindings: vec![],
         }],
-        // Any type may implement a trait, linear ones included: a default
-        // body never drops a `Self` value.
+        // Self may be linear unless the receiver is explicitly restricted.
         maybe_linear: true,
         copy: false,
         phantom: false,
@@ -381,6 +380,13 @@ pub fn lead_at(t: &super::TraitDecl, indices: Vec<Tm>) -> Vec<TyParam> {
         copy: false,
         phantom: false,
     }))
+    .map(|mut p| {
+        if let Some(&(copy, discard)) = lookup(&t.param_classes, p.name.as_str()) {
+            p.copy = copy;
+            p.maybe_linear = !discard;
+        }
+        p
+    })
     .collect()
 }
 
@@ -5346,7 +5352,14 @@ impl<'p> Kernel<'p> {
         if ts.len() != n {
             return false;
         }
-        let refined = default.filter(|fs| fs.type_params.get(..n) != Some(&trait_lead[..]));
+        let refined = default
+            .or_else(|| {
+                let mut fs = msig.clone();
+                fs.type_params
+                    .splice(..0, lookup(&t.member_bounds, m)?.iter().cloned());
+                Some(fs)
+            })
+            .filter(|fs| fs.type_params.get(..n) != Some(&trait_lead[..]));
         let Some(fs) = refined else {
             // nothing but the receiver's `Self: I`
             let b = Bound {
@@ -5357,6 +5370,19 @@ impl<'p> Kernel<'p> {
             };
             return matches!(es, [e] if self.impls().check_evidence(st, e, &ts[0], &b));
         };
+        if fs
+            .type_params
+            .iter()
+            .zip(&trait_lead)
+            .zip(ts)
+            .any(|((q, p), u)| {
+                (q.copy && !p.copy && !self.copy(st, u))
+                    || (!q.maybe_linear && p.maybe_linear && !self.discard(st, 64, u))
+                    || (q.phantom && !p.phantom && !self.phantom(st, u))
+            })
+        {
+            return false;
+        }
         let types: Vec<(String, Ty)> = fs
             .type_params
             .iter()

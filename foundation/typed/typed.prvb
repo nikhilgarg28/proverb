@@ -882,14 +882,12 @@ pub logic fn fits<T: ?Discard>(m: Mem, a: Loc) -> Prop {
 pub logic fn fits_of<T: ?Discard>(
     m: Mem,
     a: Loc,
-    h: @(
-        match (m.raw.blocks)(a.addr().blk) {
-            Option::Some(b) => b.live === true && a.addr().off + layout_size<T>() <= b.size
-                && multiple(a.addr().off, layout_align<T>())
-                && block_aligned(b.align, layout_align<T>()),
-            Option::None => true === false,
-        }
-    ),
+    h: @(match (m.raw.blocks)(a.addr().blk) {
+        Option::Some(b) => b.live === true && a.addr().off + layout_size<T>() <= b.size
+            && multiple(a.addr().off, layout_align<T>())
+            && block_aligned(b.align, layout_align<T>()),
+        Option::None => true === false,
+    }),
 ) -> @(fits<T>(m, a)) {
     h
 }

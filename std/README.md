@@ -4,10 +4,16 @@ The crate `std` (`mod.std`), in Proverb. Its design is
 [design/standard-library.md](../design/standard-library.md); which of its
 names need no import is the table of `mod.prelude`.
 
+See the [Rust API comparison and module priorities](rust-api.md) for coverage,
+blocked APIs and the recommended next modules.
+
 ## Source layout
 
 Declare a single-file module in [lib.prvb](lib.prvb) and put its contents
-in `std/<module>.prvb`. The generator keeps `prim.template` and
+in `std/<module>.prvb`. `cargo xtask std` writes the explicit integer
+pairs in [convert/int.prvb](convert/int.prvb). The compiler specializes
+that file for 32-bit targets only when its source matches the shipped copy.
+The generator keeps `prim.template` and
 `range.template` beside their generated files. The two blocks of
 `std::iter`, `std::ascii` and `std::num` share a directory each and have
 explicit paths in the crate root.
@@ -16,7 +22,8 @@ explicit paths in the crate root.
 
 | Module | Holds |
 |---|---|
-| `option`, `result` | `Option` and `Result`, with the methods the specification uses |
+| `option`, `result` | Value operations, defaults and scoped projections of either variant |
+| `default` | Re-exports the foundation constructor trait for unit, bool, integers and Option |
 | `marker` | `Drop`. `Copy`, `Discard` and `Logical` are declared by `mod.std.builtin` |
 | `cmp`, `clone` | The comparison traits and `Ordering`, and `Clone` (`gen.std`) |
 | `logical` | `Model`, `PartialEquiv`, and the logic functions on `Nat` that the integer methods are stated with. `Nat`, `Int`, `Seq`, `Set`, `Prop`, `Snap`, `Held`, `model`, `snap` and `final` are declared by `mod.std.builtin` |
@@ -32,7 +39,12 @@ explicit paths in the crate root.
 | [`mem`](mem.prvb) | Layout queries, replacement, exchange and conversions through a shared representation |
 | [`heap`](heap/heap.prvb), [`alloc`](alloc.prvb) | Typed cells and runs, allocation, carving and return |
 | [`boxed`](boxed.prvb), [`vec`](vec.prvb) | Linear containers, mutable access and storage reuse |
-| `text`, `hash`, `fmt` | Planned modules |
+| [`borrow`](borrow.prvb) | Borrowed views, comparison and hash compatibility proofs, owned round trips and copy on write |
+| [`convert`](convert.prvb) | Owned and checked conversions, identity and borrowed slice views |
+| [`collections`](collections.prvb) and [implementation](collections_impl.prvb) | Logical Map, HashMap, reservation, borrowed and checked lookups, mutable values, entry insertion, removal, iteration and drain |
+| [`hash`](hash.prvb) | Logical event traces, streaming hashers, keyed SipHash-1-3 and a deterministic builder |
+| [`text`](text.prvb) | UTF-8 validation, character boundaries, `str::is_empty` and owned `String<A>` with explicit disposal |
+| `fmt` | Planned module |
 
 `Ptr`, `size_of` and `align_of` in `mem` are declared by
 `mod.std.builtin`. What the other modules will declare waits on the
@@ -239,7 +251,10 @@ Pure logical functions can carry a proof of `Dead(k)` they receive. Owned
 lending, reclaiming and returning a first-class death proof remain tracked
 in the lifetime task.
 
-The private lifetime carrier implements the checked `Charter` laws. A
+[Foundation](../foundation/lifetime/api.prvb) defines `Lifetime` and `Dead`.
+`std::lifetime` re-exports both and owns the sealed `Alive` capability,
+the lending functions and the reference handles. The private lifetime
+carrier implements the checked `Charter` laws. A
 live stake is exclusive, and ended stakes can coexist. The
 library creates a live share with `Share::create` and uses `Share::update`
 with a proof that changing live to ended preserves validity in every frame.

@@ -46,7 +46,7 @@ impl Iterator for Countdown {
     }
 
     // The first value is the largest, even for a very long countdown.
-    fn max(self) -> Option<u32> needs(&()) {
+    fn max(self) -> Option<u32> where Self: Discard, u32: Ord needs(&()) {
         if self.remaining == 0u32 {
             None
         } else {

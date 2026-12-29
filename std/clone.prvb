@@ -1,5 +1,18 @@
-// `Clone`: a copy whose model is the original's (`gen.std`).
-
+// Every clone preserves the model. A Copy clone preserves the snapshot too.
 pub trait Clone: Model {
-    fn clone(&self) -> (r: Self) gives(@(r === self));
+    // An implementation may say more about the representation it produces.
+    logic fn is_clone(x: Snap<Self>, r: Snap<Self>) -> Prop {
+        true
+    }
+
+    fn clone(&self) -> (r: Self) gives(@(r === self), @(Self::is_clone(snap!(self), snap!(r))));
+
+    logic fn copy_exact<x: Snap<Self>, r: Snap<Self>>(h: @(Self::is_clone(x, r))) -> @(r === x)
+    where Self: Copy;
+}
+
+pub fn clone_from<T: Clone>(dest: &mut T, source: &T)
+    gives(@(final!(dest) === source), @(T::is_clone(snap!(source), snap!(final!(dest)))))
+{
+    dest = source.clone();
 }

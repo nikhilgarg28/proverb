@@ -2709,11 +2709,21 @@ fn thunk_evidence(
     let mut out = inst.evidence.to_vec();
     let lead = c::kernel::lead_at(decl, vec![]);
     let evs = c::kernel::evidence_for(&lead, &out);
-    let Some(default) = c::kernel::lookup(&decl.defaults, member).and_then(|g| cx.signature(g))
-    else {
+    let default = c::kernel::lookup(&decl.defaults, member).and_then(|g| cx.signature(g));
+    let asked = if let Some(default) = &default {
+        &default.type_params
+    } else if let Some(bounds) = c::kernel::lookup(&decl.member_bounds, member) {
+        if let Some(c::Ev::Impl { name, .. }) = out.first()
+            && let Some(i) = cx.impl_named(name)
+            && c::kernel::lookup(&i.members, member).is_none()
+        {
+            return Ok(None);
+        }
+        bounds
+    } else {
         return Ok(Some(out));
     };
-    let asked = default.type_params.iter().zip(&*inst.types);
+    let asked = asked.iter().zip(&*inst.types);
     let beyond = asked.flat_map(|(q, u)| q.bounds.iter().map(move |b| (u, b)));
     for (u, b) in beyond.skip(out.len()) {
         let b = bound_at(cx, b, &lead, s, &evs, &[]);
@@ -3269,35 +3279,52 @@ impl Requirement {
     }
 }
 
-fn requirement(cx: &Cx<'_>, name: &str) -> Option<Requirement> {
-    let sig = cx.signature(name)?;
-    if sig.type_params.is_empty() || sig.intrinsic.is_some() {
-        return None;
-    }
-    // The shared table ABI only has entries for owned results. Even
-    // forwarding a table needs a representable entry for every accessor.
-    if sig.type_params.iter().any(|p| {
-        bound_tables(cx, p).iter().any(|family| {
-            runtime_members(cx, family).is_ok_and(|members| {
-                members
-                    .iter()
-                    .any(|(_, member)| matches!(member.ret, FnResult::Places { .. }))
-            })
-        })
-    }) {
-        return Some(Requirement::concrete());
-    }
+fn has_dynamic_slice(sig: &c::FnSig) -> bool {
     // A slice carries an element address and a length. The shared
     // ABI for a dynamic parameter carries just a byte address, and
     // cannot project a slice with a dynamic element stride. Propagate
     // this constraint through aggregates too. For example, a handle
     // containing a slice still carries the descriptor by value.
-    if sig.params.iter().any(|(_, (_, ty))| {
+    sig.params.iter().any(|(_, (_, ty))| {
         super::super::ty::any_component(
             ty,
             &|part| matches!(part, Ty::Slice { elem } if mentions_param(elem)),
         )
+    })
+}
+
+fn requirement(cx: &Cx<'_>, name: &str) -> Option<Requirement> {
+    let sig = cx.signature(name)?;
+    if sig.type_params.is_empty() || sig.intrinsic.is_some() {
+        return None;
+    }
+    // The shared table ABI requires owned results and cannot pass
+    // slices with a dynamic element stride. Even
+    // forwarding a table needs a representable entry for every accessor.
+    if sig.type_params.iter().any(|p| {
+        bound_tables(cx, p).iter().any(|family| {
+            runtime_members(cx, family).is_ok_and(|members| {
+                members.iter().any(|(_, member)| {
+                    matches!(member.ret, FnResult::Places { .. }) || has_dynamic_slice(member)
+                })
+            })
+        })
     }) {
+        return Some(Requirement::concrete());
+    }
+    if has_dynamic_slice(&sig) {
+        return Some(Requirement::concrete());
+    }
+    // A lent tuple arrives as separate places. The shared adapter packs
+    // them into a temporary for a parameter-dependent tuple. Copying it
+    // back cannot preserve a reference to one of its fields after return.
+    if matches!(sig.ret, FnResult::Places { .. })
+        && sig.params.iter().any(|(_, (mode, t))| {
+            matches!(mode, CMode::Shr | CMode::Mut)
+                && matches!(t, Ty::Tuple { .. })
+                && mentions_param(t)
+        })
+    {
         return Some(Requirement::concrete());
     }
     // A shared adapter expects pointers, not descriptors by value.

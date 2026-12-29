@@ -5548,12 +5548,10 @@ impl<T: ?Discard, a: Loc, n: Nat> Grants<T, a, n, FULL> {
 // A block that has room at `off` contains what is there.
 logic fn contained(ob: Option<Block>, off: Nat, sz: Nat) -> @(
     there(ob) === true && off + sz <= room(ob)
-        ==> (
-            match ob {
-                Option::Some(b) => b.live === true && off + sz <= b.size,
-                Option::None => true === false,
-            }
-        )
+        ==> (match ob {
+            Option::Some(b) => b.live === true && off + sz <= b.size,
+            Option::None => true === false,
+        })
 ) {
     match ob {
         Option::Some(_b) => |h| h,
@@ -12136,13 +12134,11 @@ logic fn fits_none(
     none: @(b === Option::None),
     h: @(fits_in(b, off, sz, al)),
 ) -> @(true === false) {
-    let says: @(
-        match b {
-            Option::Some(k) => k.live === true && off + sz <= k.size && typed::multiple(off, al)
-                && typed::block_aligned(k.align, al),
-            Option::None => true === false,
-        }
-    ) =
+    let says: @(match b {
+        Option::Some(k) => k.live === true && off + sz <= k.size && typed::multiple(off, al)
+            && typed::block_aligned(k.align, al),
+        Option::None => true === false,
+    }) =
         fits_says(b, off, sz, al)(h);
     _
 }
@@ -12182,19 +12178,15 @@ logic fn typed_fit<T: ?Discard>(
 }
 
 logic fn extent_of_fit(ob: Option<Block>, off: Nat, sz: Nat, al: Nat) -> @(
-    (
-        match ob {
-            Option::Some(b) => b.live === true && off + sz <= b.size && typed::multiple(off, al)
-                && typed::block_aligned(b.align, al),
+    (match ob {
+        Option::Some(b) => b.live === true && off + sz <= b.size && typed::multiple(off, al)
+            && typed::block_aligned(b.align, al),
+        Option::None => true === false,
+    })
+        ==> (match ob {
+            Option::Some(b) => b.live === true && off + sz <= b.size,
             Option::None => true === false,
-        }
-    )
-        ==> (
-            match ob {
-                Option::Some(b) => b.live === true && off + sz <= b.size,
-                Option::None => true === false,
-            }
-        )
+        })
 ) {
     match ob {
         Option::Some(b) => |
