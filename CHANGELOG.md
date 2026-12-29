@@ -5,6 +5,12 @@ only the current rules; the history lives here.
 
 ## 2026-12-29
 
+### Facts at if joins (RFC 0188, accepted)
+
+After an if, only facts known on every arriving path survive. A branch
+can return a value with a proof to carry a conditional equality across
+the join.
+
 ### Phantom enum tags (RFC 0186, accepted)
 
 A runtime enum that requests `Phantom` needs zero or one variant, only

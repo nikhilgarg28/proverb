@@ -10,6 +10,11 @@ Remove the special conditional snapshot equality previously specified
 by `elab.join.value`. After an `if`, only facts every arriving path knows
 survive, as already specified by `logic.facts.exits`.
 
+## Motivation
+
+The specification promised a conditional equality that the compiler
+does not provide. This conflicted with the common-facts rule.
+
 ## Design
 
 A join still lists written places. To carry a conditional equality past
@@ -20,6 +25,23 @@ Keeping the special equality would require the compiler and model to
 create evidence that neither arm supplies as a common fact. The owner
 chose the common-facts rule and retained the compiler's existing behavior.
 See the [decision record](../decisions/if-joins-keep-common-facts.md).
+
+## Interactions
+
+The place list and availability rules for joins still apply.
+
+## Alternatives
+
+Keep the implicit equality and make each predecessor prove it. This
+would require a special rule in addition to the common-facts rule.
+
+## Prior art
+
+RFC 0155 specifies the intersection of facts on all arriving paths.
+
+## Unresolved questions
+
+None.
 
 ## Rules
 
