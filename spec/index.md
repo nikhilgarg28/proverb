@@ -116,36 +116,36 @@ also proves that the observed index differs from the edited one.
 The proofs apply to any logical element type, including `Snap<T>`.
 
 ```
-pub logic fn length<T: Logical + Copy>(xs: List<T>) -> Nat;
+pub logic fn length<T: Logical>(xs: List<T>) -> Nat;
 
-pub logic fn read_at<T: Logical + Copy>(xs: List<T>, i: Nat, h: @(i < length(xs))) -> T;
+pub logic fn read_at<T: Logical>(xs: List<T>, i: Nat, h: @(i < length(xs))) -> T;
 
-pub logic fn modify<T: Logical + Copy>(xs: List<T>, i: Nat, f: T -> T) -> List<T>;
+pub logic fn modify<T: Logical>(xs: List<T>, i: Nat, f: T -> T) -> List<T>;
 
 pub logic fn snapshots<T: ?Discard>(s: Snap<[T]>) -> List<Snap<T>>;
 
-pub logic fn modified_length<T: Logical + Copy>(xs: List<T>, i: Nat, f: T -> T) -> @(
+pub logic fn modified_length<T: Logical>(xs: List<T>, i: Nat, f: T -> T) -> @(
     length(modify(xs, i, f)) === length(xs)
 );
 
-pub logic fn restore_at<X: Logical + Copy>(xs: List<X>, i: Nat) -> @(
+pub logic fn restore_at<X: Logical>(xs: List<X>, i: Nat) -> @(
     forall |h: @(i < length(xs))| xs === modify(xs, i, |_q: X| read_at(xs, i, h))
 );
 
-pub logic fn written<T: Logical + Copy>(xs: List<T>, i: Nat, f: T -> T) -> @(
+pub logic fn written<T: Logical>(xs: List<T>, i: Nat, f: T -> T) -> @(
     forall |b: @(i < length(xs))|
         forall |a: @(i < length(modify(xs, i, f)))|
             read_at(modify(xs, i, f), i, a) === f(read_at(xs, i, b))
 );
 
-pub logic fn kept<T: Logical + Copy>(xs: List<T>, i: Nat, f: T -> T, j: Nat) -> @(
+pub logic fn kept<T: Logical>(xs: List<T>, i: Nat, f: T -> T, j: Nat) -> @(
     !(j === i)
         ==> forall |b: @(j < length(xs))|
             forall |a: @(j < length(modify(xs, i, f)))|
                 read_at(modify(xs, i, f), j, a) === read_at(xs, j, b)
 );
 
-pub logic fn modified_at<T: Logical + Copy>(
+pub logic fn modified_at<T: Logical>(
     xs: List<T>,
     i: Nat,
     x: T,
@@ -161,13 +161,13 @@ pub logic fn modified_at<T: Logical + Copy>(
         }
 );
 
-pub logic fn project<T: Logical + Copy, M: Logical + Copy>(xs: List<T>, f: T -> M) -> List<M>;
+pub logic fn project<T: Logical, M: Logical>(xs: List<T>, f: T -> M) -> List<M>;
 
-pub logic fn project_length<T: Logical + Copy, M: Logical + Copy>(xs: List<T>, f: T -> M) -> @(
+pub logic fn project_length<T: Logical, M: Logical>(xs: List<T>, f: T -> M) -> @(
     length(project(xs, f)) === length(xs)
 );
 
-pub logic fn project_read<T: Logical + Copy, M: Logical + Copy>(
+pub logic fn project_read<T: Logical, M: Logical>(
     xs: List<T>,
     f: T -> M,
     i: Nat,
@@ -206,21 +206,21 @@ Its proof distributes the map over take and then drop. The bound on
 the drop follows from the length of the prefix.
 
 ```
-pub logic fn take_list<T: Logical + Copy>(n: Nat, xs: List<T>) -> List<T>;
+pub logic fn take_list<T: Logical>(n: Nat, xs: List<T>) -> List<T>;
 
-pub logic fn drop_list<T: Logical + Copy>(n: Nat, xs: List<T>) -> List<T>;
+pub logic fn drop_list<T: Logical>(n: Nat, xs: List<T>) -> List<T>;
 
-pub logic fn splice_list<T: Logical + Copy>(xs: List<T>, lo: Nat, hi: Nat, ys: List<T>) -> List<T>;
+pub logic fn splice_list<T: Logical>(xs: List<T>, lo: Nat, hi: Nat, ys: List<T>) -> List<T>;
 
-pub logic fn take_length<T: Logical + Copy>(xs: List<T>, n: Nat) -> @(
+pub logic fn take_length<T: Logical>(xs: List<T>, n: Nat) -> @(
     n <= length(xs) ==> length(take_list(n, xs)) === n
 );
 
-pub logic fn drop_length<T: Logical + Copy>(xs: List<T>, n: Nat) -> @(
+pub logic fn drop_length<T: Logical>(xs: List<T>, n: Nat) -> @(
     n <= length(xs) ==> length(drop_list(n, xs)) + n === length(xs)
 );
 
-pub logic fn project_view<T: Logical + Copy, M: Logical + Copy>(
+pub logic fn project_view<T: Logical, M: Logical>(
     xs: List<T>,
     f: T -> M,
     lo: Nat,
@@ -231,7 +231,7 @@ pub logic fn project_view<T: Logical + Copy, M: Logical + Copy>(
     project(drop_list(lo, take_list(hi, xs)), f) === drop_list(lo, take_list(hi, project(xs, f)))
 );
 
-pub logic fn view_length<T: Logical + Copy>(
+pub logic fn view_length<T: Logical>(
     xs: List<T>,
     lo: Nat,
     hi: Nat,
@@ -251,24 +251,24 @@ right snapshots, in that order. The split law recovers the input at
 any valid pivot. Its explicit upper bound can be a saved length.
 
 ```
-pub logic fn take_index<X: Logical + Copy>(xs: List<X>, i: Nat) -> @(
+pub logic fn take_index<X: Logical>(xs: List<X>, i: Nat) -> @(
     forall |k: Nat|
         forall |h: @(k < length(take_list(i, xs)))|
             forall |b: @(k < length(xs))| read_at(take_list(i, xs), k, h) === read_at(xs, k, b)
 );
 
-pub logic fn drop_index<X: Logical + Copy>(xs: List<X>, i: Nat) -> @(
+pub logic fn drop_index<X: Logical>(xs: List<X>, i: Nat) -> @(
     forall |k: Nat|
         forall |h: @(k < length(drop_list(i, xs)))|
             forall |b: @(k + i < length(xs))|
                 read_at(drop_list(i, xs), k, h) === read_at(xs, k + i, b)
 );
 
-pub logic fn join_at<X: Logical + Copy>(a: List<X>, x: X, b: List<X>) -> List<X>;
+pub logic fn join_at<X: Logical>(a: List<X>, x: X, b: List<X>) -> List<X>;
 
-pub logic fn take_whole<X: Logical + Copy>(xs: List<X>) -> @(take_list(length(xs), xs) === xs);
+pub logic fn take_whole<X: Logical>(xs: List<X>) -> @(take_list(length(xs), xs) === xs);
 
-pub logic fn join_at_split<X: Logical + Copy>(
+pub logic fn join_at_split<X: Logical>(
     xs: List<X>,
     i: Nat,
     n: Nat,

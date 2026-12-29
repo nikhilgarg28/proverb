@@ -1661,17 +1661,17 @@ pub logic fn head_split<T: Logical>(xs: List<T>, d: T, h: @(0 < len(xs))) -> @(
 // declaration is checked against a definition already in Core.
 // Unlike get on an element model, read_at takes an explicit bound.
 #[attr(Lang { item: "list.length" })]
-pub logic fn length<T: Logical + Copy>(xs: List<T>) -> Nat {
+pub logic fn length<T: Logical>(xs: List<T>) -> Nat {
     ..
 }
 
 #[attr(Lang { item: "list.read" })]
-pub logic fn read_at<T: Logical + Copy>(xs: List<T>, i: Nat, h: @(i < length(xs))) -> T {
+pub logic fn read_at<T: Logical>(xs: List<T>, i: Nat, h: @(i < length(xs))) -> T {
     ..
 }
 
 #[attr(Lang { item: "list.modify" })]
-pub logic fn modify<T: Logical + Copy>(xs: List<T>, i: Nat, f: T -> T) -> List<T> {
+pub logic fn modify<T: Logical>(xs: List<T>, i: Nat, f: T -> T) -> List<T> {
     ..
 }
 
@@ -1716,7 +1716,7 @@ pub logic fn index_cases(p: Nat -> Prop, i: Nat, z: @(p(0)), s: @(forall |n: Nat
     }
 }
 
-pub logic fn modified_length<T: Logical + Copy>(xs: List<T>, i: Nat, f: T -> T) -> @(
+pub logic fn modified_length<T: Logical>(xs: List<T>, i: Nat, f: T -> T) -> @(
     length(modify(xs, i, f)) === length(xs)
 ) {
     match xs {
@@ -1731,7 +1731,7 @@ pub logic fn modified_length<T: Logical + Copy>(xs: List<T>, i: Nat, f: T -> T) 
 }
 
 // Writing an entry back at its own index preserves the entire list.
-pub logic fn restore_at<X: Logical + Copy>(xs: List<X>, i: Nat) -> @(
+pub logic fn restore_at<X: Logical>(xs: List<X>, i: Nat) -> @(
     forall |h: @(i < length(xs))| xs === modify(xs, i, |_q: X| read_at(xs, i, h))
 ) {
     match xs {
@@ -1760,7 +1760,7 @@ pub logic fn restore_at<X: Logical + Copy>(xs: List<X>, i: Nat) -> @(
 }
 
 // At the written index, reading applies the update to the original value.
-pub logic fn written<T: Logical + Copy>(xs: List<T>, i: Nat, f: T -> T) -> @(
+pub logic fn written<T: Logical>(xs: List<T>, i: Nat, f: T -> T) -> @(
     forall |b: @(i < length(xs))|
         forall |a: @(i < length(modify(xs, i, f)))|
             read_at(modify(xs, i, f), i, a) === f(read_at(xs, i, b))
@@ -1803,7 +1803,7 @@ logic fn apart_step(k: Nat, n: Nat, h: @(!(k + 1 === n + 1))) -> @(!(k === n)) {
 }
 
 // A different index reads the original snapshot, even for a non-injective model.
-pub logic fn kept<T: Logical + Copy>(xs: List<T>, i: Nat, f: T -> T, j: Nat) -> @(
+pub logic fn kept<T: Logical>(xs: List<T>, i: Nat, f: T -> T, j: Nat) -> @(
     !(j === i)
         ==> forall |b: @(j < length(xs))|
             forall |a: @(j < length(modify(xs, i, f)))|
@@ -1864,7 +1864,7 @@ pub logic fn kept<T: Logical + Copy>(xs: List<T>, i: Nat, f: T -> T, j: Nat) -> 
 
 // What a list has at `j` after a write of `x` at `i`: `x` when `j` is `i`, and
 // what it had there before when it is not.
-pub logic fn modified_at<T: Logical + Copy>(
+pub logic fn modified_at<T: Logical>(
     xs: List<T>,
     i: Nat,
     x: T,
@@ -1887,11 +1887,11 @@ pub logic fn modified_at<T: Logical + Copy>(
 
 // The structural map used by the models of arrays and slices.
 #[attr(Lang { item: "list.map" })]
-pub logic fn project<T: Logical + Copy, M: Logical + Copy>(xs: List<T>, f: T -> M) -> List<M> {
+pub logic fn project<T: Logical, M: Logical>(xs: List<T>, f: T -> M) -> List<M> {
     ..
 }
 
-pub logic fn project_length<T: Logical + Copy, M: Logical + Copy>(xs: List<T>, f: T -> M) -> @(
+pub logic fn project_length<T: Logical, M: Logical>(xs: List<T>, f: T -> M) -> @(
     length(project(xs, f)) === length(xs)
 ) {
     match xs {
@@ -1904,11 +1904,7 @@ pub logic fn project_length<T: Logical + Copy, M: Logical + Copy>(xs: List<T>, f
     }
 }
 
-pub logic fn project_read<T: Logical + Copy, M: Logical + Copy>(
-    xs: List<T>,
-    f: T -> M,
-    i: Nat,
-) -> @(
+pub logic fn project_read<T: Logical, M: Logical>(xs: List<T>, f: T -> M, i: Nat) -> @(
     forall |b: @(i < length(xs))|
         forall |a: @(i < length(project(xs, f)))|
             read_at(project(xs, f), i, a) === f(read_at(xs, i, b))
@@ -1945,23 +1941,23 @@ pub logic fn project_read<T: Logical + Copy, M: Logical + Copy>(
 // The operations used by Core for a range. Both definitions already
 // reduce by recursion on lists and natural numbers in the prelude.
 #[attr(Lang { item: "list.take" })]
-pub logic fn take_list<T: Logical + Copy>(n: Nat, xs: List<T>) -> List<T> {
+pub logic fn take_list<T: Logical>(n: Nat, xs: List<T>) -> List<T> {
     ..
 }
 
 #[attr(Lang { item: "list.drop" })]
-pub logic fn drop_list<T: Logical + Copy>(n: Nat, xs: List<T>) -> List<T> {
+pub logic fn drop_list<T: Logical>(n: Nat, xs: List<T>) -> List<T> {
     ..
 }
 
 // Overwrite the positions from `lo` up to `hi` with the elements of `ys`,
 // as releasing an exclusive loan of that range does. The length stays.
 #[attr(Lang { item: "list.splice" })]
-pub logic fn splice_list<T: Logical + Copy>(xs: List<T>, lo: Nat, hi: Nat, ys: List<T>) -> List<T> {
+pub logic fn splice_list<T: Logical>(xs: List<T>, lo: Nat, hi: Nat, ys: List<T>) -> List<T> {
     ..
 }
 
-pub logic fn take_length<T: Logical + Copy>(xs: List<T>, n: Nat) -> @(
+pub logic fn take_length<T: Logical>(xs: List<T>, n: Nat) -> @(
     n <= length(xs) ==> length(take_list(n, xs)) === n
 ) {
     match xs {
@@ -1984,7 +1980,7 @@ pub logic fn take_length<T: Logical + Copy>(xs: List<T>, n: Nat) -> @(
     }
 }
 
-pub logic fn drop_length<T: Logical + Copy>(xs: List<T>, n: Nat) -> @(
+pub logic fn drop_length<T: Logical>(xs: List<T>, n: Nat) -> @(
     n <= length(xs) ==> length(drop_list(n, xs)) + n === length(xs)
 ) {
     match xs {
@@ -2065,7 +2061,7 @@ logic fn project_drop<T: Logical, M: Logical>(xs: List<T>, f: T -> M, n: Nat) ->
     }
 }
 
-pub logic fn project_view<T: Logical + Copy, M: Logical + Copy>(
+pub logic fn project_view<T: Logical, M: Logical>(
     xs: List<T>,
     f: T -> M,
     lo: Nat,
@@ -2092,7 +2088,7 @@ pub logic fn project_view<T: Logical + Copy, M: Logical + Copy>(
     trans(first, second)
 }
 
-pub logic fn view_length<T: Logical + Copy>(
+pub logic fn view_length<T: Logical>(
     xs: List<T>,
     lo: Nat,
     hi: Nat,
@@ -2113,7 +2109,7 @@ pub logic fn drop_zero<X: Logical>(xs: List<X>) -> @(drop_list(0, xs) === xs) {
     }
 }
 
-pub logic fn take_index<X: Logical + Copy>(xs: List<X>, i: Nat) -> @(
+pub logic fn take_index<X: Logical>(xs: List<X>, i: Nat) -> @(
     forall |k: Nat|
         forall |h: @(k < length(take_list(i, xs)))|
             forall |b: @(k < length(xs))| read_at(take_list(i, xs), k, h) === read_at(xs, k, b)
@@ -2192,7 +2188,7 @@ logic fn cons_same<X: Logical>(x: X, rest: List<X>) -> @(
     congr(sym(drop_zero(rest)), |tail: List<X>| List::Cons(x, tail))
 }
 
-pub logic fn drop_index<X: Logical + Copy>(xs: List<X>, i: Nat) -> @(
+pub logic fn drop_index<X: Logical>(xs: List<X>, i: Nat) -> @(
     forall |k: Nat|
         forall |h: @(k < length(drop_list(i, xs)))|
             forall |b: @(k + i < length(xs))|
@@ -2221,7 +2217,7 @@ pub logic fn drop_index<X: Logical + Copy>(xs: List<X>, i: Nat) -> @(
     }
 }
 
-pub logic fn join_at<X: Logical + Copy>(a: List<X>, x: X, b: List<X>) -> List<X> {
+pub logic fn join_at<X: Logical>(a: List<X>, x: X, b: List<X>) -> List<X> {
     match a {
         List::Nil => List::Cons(x, b),
         List::Cons(y, tail) => List::Cons(y, join_at(tail, x, b)),
@@ -2289,7 +2285,7 @@ logic fn reconstruct<X: Logical>(xs: List<X>, i: Nat) -> @(
     }
 }
 
-pub logic fn take_whole<X: Logical + Copy>(xs: List<X>) -> @(take_list(length(xs), xs) === xs) {
+pub logic fn take_whole<X: Logical>(xs: List<X>) -> @(take_list(length(xs), xs) === xs) {
     match xs {
         List::Nil => _,
         List::Cons(y, rest) => {
@@ -2309,7 +2305,7 @@ logic fn roundtrip<X: Logical>(xs: List<X>, i: Nat, h: @(i < length(xs))) -> @(
     )
 }
 
-pub logic fn join_at_split<X: Logical + Copy>(
+pub logic fn join_at_split<X: Logical>(
     xs: List<X>,
     i: Nat,
     n: Nat,
