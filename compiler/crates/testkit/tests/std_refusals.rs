@@ -295,3 +295,8 @@ fn in_order<T: PartialOrd>(x: &T, y: &T) -> (r: bool) gives(@(r <==> x <= y)) {
         panic!("{failure}");
     }
 }
+
+#[test]
+fn validated_text_requires_evidence_and_keeps_bytes_read_only() {
+    each_is_refused("text.prvb");
+}

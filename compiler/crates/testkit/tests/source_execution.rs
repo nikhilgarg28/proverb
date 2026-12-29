@@ -1738,3 +1738,8 @@ fn partial_and_total_comparison_share_one_model_order() {
 fn borrowed_search_reports_last_equal_or_strict_cut() {
     assert_source_returns_42(include_str!("source-runs/ordered-lookup.prvb"));
 }
+
+#[test]
+fn validated_text_checks_scalar_boundaries_and_returns_owned_bytes() {
+    assert_source_returns_42(include_str!("source-runs/validated-text.prvb"));
+}

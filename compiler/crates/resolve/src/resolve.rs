@@ -943,7 +943,7 @@ impl<'w> R<'w> {
                 vec![false, true]
             }
             Def::Planned(i)
-                if ["Lent", "Alive", "Dead", "Allocator", "Raw", "StringIn"]
+                if ["Lent", "Alive", "Dead", "Allocator", "Raw"]
                     .contains(&PLANNED[i as usize].0) =>
             {
                 vec![false]

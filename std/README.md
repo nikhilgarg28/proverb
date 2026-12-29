@@ -42,7 +42,8 @@ explicit paths in the crate root.
 | [`borrow`](borrow.prvb) | Borrowed views, comparison and hash compatibility proofs, owned round trips and copy on write |
 | [`convert`](convert.prvb) | Owned and checked conversions, identity and borrowed slice views |
 | [`hash`](hash.prvb) | Logical event traces, streaming hashers and a deterministic builder |
-| `text`, `fmt` | Planned modules |
+| [`text`](text.prvb) | UTF-8 validation, character boundaries, `str::is_empty` and owned `String<A>` with explicit disposal |
+| `fmt` | Planned module |
 
 `Ptr`, `size_of` and `align_of` in `mem` are declared by
 `mod.std.builtin`. What the other modules will declare waits on the
