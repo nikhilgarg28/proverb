@@ -91,6 +91,7 @@ They are separate from the owner's decisions.
 | `ops.as.value` and arithmetic | Keep the earlier checked-arithmetic clauses as historical evidence. Their range calculations do not license inserting an extra runtime test under the proved conversion rules. | [Assurance migration](assurance-arithmetic.md) and [clause ledger](https://github.com/nikhilgarg28/proverb/blob/spike-rule-derivations/lean/Reference/Validity/clauses.json). |
 | `elab.loop.writes`, `logic.facts.loop-exit` | Distinguish an entering fact from a new proof of the same proposition. Writing `a` on a path back invalidates an old `!(a || b)`. The false test establishes it anew. Writing `a` in `else` invalidates that proof, while writing an unrelated local preserves it. The two examples agree under this reading. | [Loop writes](../spec/132-proposed-loop-writes.md), [checked pair](https://github.com/nikhilgarg28/proverb/blob/spike-rule-derivations/lean/Reference/Validity/WrittenExtra.lean). |
 | Error order | Different legal schedules can expose different justified errors. Each must reject the original input. Successful schedules must agree on the full output. | [Stage and schedule contracts](https://github.com/nikhilgarg28/proverb/blob/spike-rule-derivations/lean/Reference/Validity/README.md). This is the owner's validation criterion. If both entry and a back edge are stale, [the kept-binding check](https://github.com/nikhilgarg28/proverb/blob/spike-rule-derivations/lean/Reference/Validity/CarryGate.lean) reports entry first. Either failure requires rejection. |
+| `elab.join.value`, `logic.facts.exits` | A write on either branch to an existing place with content at both jumps supplies a conditional equation. A new `let result = if …` binding supplies no such write. In the maximum example both bounds hold mathematically, but neither proof is automatically shared. The minimum variant also has a numerical counterexample. | [Maximum](../litmus/logic-facts/shared-proofs-join-condition-variant-2.reject.prvb), [opposite branch order](../litmus/logic-facts/shared-proofs-join-condition.reject.prvb), [M1-506](chapter13-migration-expectations.md), [decision to carry proofs explicitly](dependent-pairs.md). |
 
 ## Implementation findings
 
@@ -141,3 +142,9 @@ and a back edge both fail the kept-binding check.
 Separated the old generic enum verdict from the new question about
 bare fallbacks. Recorded the missing type assumptions of the stack
 excerpt and the existing loop-exit cleanup report.
+
+### 2026-12-29, conditional join contents
+
+Recorded the distinction between an assignment to an existing place
+and naming a new expression result. M1-506 explains why the latter
+still needs explicit evidence even when both branch inequalities hold.
