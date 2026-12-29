@@ -2500,6 +2500,120 @@ pub logic fn read_is_get<X: Logical + Copy>(
     }
 }
 
+logic fn equiv_from_reads<X: PartialEquiv + Copy>(
+    a: List<X>,
+    b: List<X>,
+    h: @(length(a) === length(b)),
+    same: @(
+        forall |i: Nat|
+            forall |j: @(i < length(b))|
+                forall |k: @(i < length(a))| read_at(a, i, k) == read_at(b, i, j)
+    ),
+) -> @(list_equiv(a, b)) {
+    match a {
+        List::Nil => match b {
+            List::Nil => prove!(_) by |g: Goal| g.search(names!(list_equiv)),
+            List::Cons(_y, ys) => {
+                let n: @(length(a) === 0) = _;
+                let m: @(length(b) === length(ys) + 1) = _;
+                unreachable(_)
+            },
+        },
+        List::Cons(x, xs) => match b {
+            List::Nil => {
+                let n: @(length(a) === length(xs) + 1) = _;
+                let m: @(length(b) === 0) = _;
+                unreachable(_)
+            }
+            List::Cons(y, ys) => {
+                let n: @(length(a) === length(xs) + 1) = _;
+                let m: @(length(b) === length(ys) + 1) = _;
+                let head: @(x == y) = same(0, _, _);
+                let rest: @(
+                    forall |i: Nat|
+                        forall |j: @(i < length(ys))|
+                            forall |k: @(i < length(xs))| read_at(xs, i, k) == read_at(ys, i, j)
+                ) =
+                    |i: Nat, _j, _k| same(i + 1, _, _);
+                let tail = equiv_from_reads(xs, ys, _, rest);
+                prove!(_) by |g: Goal| g.search(names!(list_equiv))
+            },
+        },
+    }
+}
+
+logic fn equiv_read<X: PartialEquiv + Copy>(
+    a: List<X>,
+    b: List<X>,
+    i: Nat,
+    h: @(list_equiv(a, b)),
+) -> @(
+    forall |j: @(i < length(b))| forall |k: @(i < length(a))| read_at(a, i, k) == read_at(b, i, j)
+) {
+    match a {
+        List::Nil => |_j, _k| {
+            let zero: @(length(a) === 0) = _;
+            unreachable(_)
+        },
+        List::Cons(x, xs) => match b {
+            List::Nil => |_j, _k| {
+                let zero: @(length(b) === 0) = _;
+                unreachable(_)
+            },
+            List::Cons(y, ys) => {
+                let both: @(x == y && list_equiv(xs, ys)) = prove!(_)
+                    by |g: Goal| g.learn(names!(list_equiv)).check();
+                index_cases(
+                    |n: Nat| forall |j: @(n < length(List::Cons(y, ys)))|
+                        forall |k: @(n < length(List::Cons(x, xs)))|
+                            read_at(List::Cons(x, xs), n, k) == read_at(List::Cons(y, ys), n, j),
+                    i,
+                    |_j, _k| _,
+                    |n, _j, _k| {
+                        let ax: @(length(a) === length(xs) + 1) = _;
+                        let size_y: @(length(b) === length(ys) + 1) = _;
+                        let tail = equiv_read(xs, ys, n, _);
+                        tail(_, _)
+                    },
+                )
+            },
+        },
+    }
+}
+
+// For equal-length lists, comparing the elements at every index is
+// equivalent to structural comparison with the element relation.
+pub logic fn list_equiv_reads<X: PartialEquiv + Copy>(
+    a: List<X>,
+    b: List<X>,
+    h: @(length(a) === length(b)),
+) -> @(
+    (a == b)
+        <==> (
+            forall |i: Nat|
+                forall |j: @(i < length(b))|
+                    forall |k: @(i < length(a))| read_at(a, i, k) == read_at(b, i, j)
+        )
+) {
+    let fwd: @(
+        list_equiv(a, b)
+            ==> forall |i: Nat|
+                forall |j: @(i < length(b))|
+                    forall |k: @(i < length(a))| read_at(a, i, k) == read_at(b, i, j)
+    ) =
+        |same, i| equiv_read(a, b, i, same);
+    let back: @(
+        (
+            forall |i: Nat|
+                forall |j: @(i < length(b))|
+                    forall |k: @(i < length(a))| read_at(a, i, k) == read_at(b, i, j)
+        )
+            ==> list_equiv(a, b)
+    ) =
+        |same| equiv_from_reads(a, b, h, same);
+    _
+}
+
 // What holds of 0, and of `n + 1` whenever it holds of `n`, holds of each `i`.
 #[decreases(i)]
 pub logic fn induction(
@@ -2557,11 +2671,12 @@ logic fn every_at<T: Logical + Copy>(xs: List<T>, x: T, i: Nat, h: @(every_is(xs
 pub logic fn repeated_at<T: Logical + Copy>(n: Nat, x: T, i: Nat) -> @(
     forall |b: @(i < length(replicate(n, x)))| read_at(replicate(n, x), i, b) === x
 ) {
-    let same: @(every_is(replicate(n, x), x)) = induction(
-        |m: Nat| every_is(replicate(m, x), x),
-        n,
-        every_nil(x),
-        |m, tail| every_prepend(x, replicate(m, x), tail),
-    );
+    let same: @(every_is(replicate(n, x), x)) =
+        induction(
+            |m: Nat| every_is(replicate(m, x), x),
+            n,
+            every_nil(x),
+            |m, tail| every_prepend(x, replicate(m, x), tail),
+        );
     every_at(replicate(n, x), x, i, same)
 }

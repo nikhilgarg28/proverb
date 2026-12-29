@@ -1,9 +1,10 @@
 # Compare fixed arrays in test assertions
 
 - **Kind:** task
-- **Status:** open
+- **Status:** closed
+- **Closed by:** PR #973
 - **Blocks:** direct comparisons in the B+ tree vector oracle
-- **Rules:** `types.array`, `values.modes.operators`
+- **Rules:** `gen.std.equality`, `types.array`, `values.modes.operators`
 
 ## Reproducer
 
@@ -26,3 +27,19 @@ lengths. Do not implement equality as a byte comparison.
 ### 2026-12-28, PR #952
 
 Found while writing the [five examples](https://github.com/nikhilgarg28/proverb/pull/952) with the driver from `6537054ed`.
+
+### 2026-12-29, PR #973
+
+The comparison now selects the library's ordinary `PartialEq` implementation
+for arrays. Both operands are shared. The proof uses `list_equiv_reads`
+to relate the element models in the prefix to equality of the whole lists.
+One mismatch refutes equality. The loop stops at that mismatch. `Eq` also
+works through a generic bound. The fix to keep const arguments in the
+selection of a logical implementation has a separate test with two traits.
+
+The driver tests named `fixed_array_comparisons` cover the original
+expression, empty and nested arrays, a differing element, both operators
+and a non-copyable element whose model ignores one field. That field
+still has its original value after comparison. The rejection cases cover
+unequal lengths, incompatible elements, the missing bound even at length
+zero and a function promising equality while returning inequality.

@@ -55,6 +55,7 @@ pub use foundation::logical::{
     read_at,
     replicate,
     repeated_at,
+    list_equiv_reads,
     modify,
     snapshots,
     index_cases,

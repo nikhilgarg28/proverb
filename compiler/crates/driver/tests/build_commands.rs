@@ -15432,6 +15432,103 @@ fn call(x: &Token, a: &[u32; 2]) {
 }
 
 #[test]
+fn fixed_array_comparisons_borrow_and_follow_the_element_relation() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"arraycmp\"\n");
+    // The serial is deliberately absent from the model. Equal arrays can
+    // have different bytes. Both non-Copy inputs must still be usable.
+    w.write(
+        "src/lib.prvb",
+        r#"use std::logical::Model;
+
+struct Item {
+    value: u32,
+    serial: u32,
+}
+
+impl Model for Item {
+    type M = Nat;
+    logic fn model(s: Snap<Self>) -> Nat { u32::model(s.value) }
+}
+
+impl PartialEq for Item {
+    fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {
+        self.value == other.value
+    }
+}
+
+fn same(a: [u32; 2]) -> bool { a == [1u32, 2] }
+
+fn generic<T: ?Discard + PartialEq, const N: usize>(a: &[T; N], b: &[T; N]) -> (r: bool)
+    gives(@(r <==> a == b))
+{
+    a == b
+}
+
+fn require_eq<T: Eq>(_x: &T) {}
+
+#[test]
+fn compare() needs(Abort) {
+    let a = [1u32, 2];
+    let b = [1u32, 3];
+    assert(same(a));
+    assert(!same(b));
+    assert(a != b);
+    assert(a[1] == 2);
+    assert(b[0] == 1);
+    let x = [0u8; 0];
+    let y = [1u8; 0];
+    assert(x == y);
+    assert(!(x != y));
+    assert(generic(&a, &a));
+    require_eq(&a);
+    assert([a, b] != [b, a]);
+    let first = [Item { value: 1, serial: 2 }];
+    let second = [Item { value: 1, serial: 3 }];
+    assert(first == second);
+    assert(!(first != second));
+    assert(first[0].serial == 2);
+    assert(second[0].serial == 3);
+}
+"#,
+    );
+    let result = success(w.run(&["test", "--verify-incremental"]));
+    assert_eq!(result.stdout, b"test compare ... ok\n");
+}
+
+#[test]
+fn fixed_array_comparisons_check_element_bounds_types_lengths_and_laws() {
+    let w = Workspace::new();
+    for (source, code) in [
+        (
+            "fn bad(a: &[u32; 2], b: &[u32; 3]) -> bool { a == b }",
+            "P0200",
+        ),
+        (
+            "fn bad(a: &[u32; 2], b: &[u8; 2]) -> bool { a != b }",
+            "P0200",
+        ),
+        (
+            "struct Item { x: u32 } fn bad(a: &[Item; 0], b: &[Item; 0]) -> bool { a == b }",
+            "P0206",
+        ),
+        (
+            "fn bad(a: &[u32; 2], b: &[u32; 2]) -> (r: bool) gives(@(r <==> a == b)) { a != b }",
+            "P0312",
+        ),
+    ] {
+        w.write("main.prvb", source);
+        let failed = w.run(&["check", "main.prvb", "--verify-incremental"]);
+        assert!(
+            !failed.status.success() && text(&failed).contains(code),
+            "{source}: {}",
+            text(&failed)
+        );
+    }
+}
+
+#[test]
 fn repeated_elements_are_available_through_full_and_interior_slice_loans() {
     let w = Workspace::new();
     let source = r#"use std::logical::{Model, length, read_at, repeated_at, snapshots, take_index, drop_index, take_list, take_length, congr, trans};
