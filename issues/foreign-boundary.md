@@ -208,8 +208,14 @@ accepted, and reported 13 findings. The answers that change a rule, for the owne
 
 - A type that lacks `Send` crosses only where the function borrows a `Current`
   (`foreign.thread.send`). `Current` was once the only such type; RFC 0134 added `Rc` and others.
-- A function pointer that foreign code hands over can be called for as long as Proverb code may
-  have it, which is until the program ends where nothing says less (`foreign.caller`).
+- A function pointer that foreign code hands over, or that an import returns, can be called until
+  the program ends (`foreign.caller`, `foreign.frame`).
 - An exported function that lists `&mut Suspend` is called on a thread that may wait.
 - No `extern fn` pointer type returns a borrow, since no `fn` pointer type does.
 - An import whose callback borrows a root after the import has returned lists that root by value.
+
+A second fresh review read these answers and reported 10 findings. The three main answers held for
+calls in both directions. Two gaps were left for what an import returns, a function pointer and a
+value without `Send`, and `foreign.frame` now covers both. The rest were sentences that disagreed,
+and two limits that the RFC now lists: a context without `Send`, and a function pointer that is
+only good during the call.
