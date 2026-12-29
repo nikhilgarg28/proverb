@@ -58,3 +58,27 @@ the base of #994 and to evaluate the gates before the full migration.
 The two gates are compile time on identical inputs and production evidence
 for protected parts. The common proof does not promote a shared view to
 an authoritative observation.
+
+### 2026-12-29, build probes on #994
+
+The owner requested landing the combined work through #994, leaving
+#914 unmerged. Its last implementation commit remains the control for
+the measurements. This does not record an RFC decision.
+
+* [The Core model](../lean/Proverb/CoreSpec/RepresentationImage.lean)
+  derives preservation for a by-value request on two realized records.
+  Unknown leaves pass intact or block the plan. Constructor authority,
+  legal operations on a borrowed place and the translation from a real
+  field to the machine remain separate obligations.
+* [The witness prototype](../spikes/representation-proofs/Witness.prvb)
+  discharges the result selection for an explicit target, structural
+  parts and bytes. Keep the witness inside a proposition. The compiler
+  has no implementation of choice and this approach needs no new axiom.
+* [The header example](../spikes/representation-proofs/Headers.prvb)
+  proves the concrete placement, unique target and field projections.
+  A checked bridge to the decoder is still required.
+* The by-value pilot moves the method body and dispatch priority to
+  Foundation. The compiler still forms candidates and obligations,
+  including visibility and the equations after a call. It still has the
+  original consuming operation. Measuring the pilot cannot by itself
+  establish the cost of replacing all of that machinery with lemmas.
