@@ -1,6 +1,6 @@
 # RFC 0193: What a claim to memory says of its types
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/what-a-claim-says-of-its-types.md
 - **Supersedes:** none
 
@@ -178,7 +178,7 @@ waits if a parameter leads to `Suspend`. Both use the same notion of what a type
 of shared memory could write a claim like a `Weak` without its `T`, and so hide a root in it. A thread would then use a
 right that no signature shows. No memory is misused by that. RFC 0134 has the same gap, and this RFC doesn't close it.
 
-[The issue](../../issues/what-a-claim-says-of-its-types.md) asks the owner to accept this RFC. The build has three
+[The issue](../../issues/what-a-claim-says-of-its-types.md) records the owner's acceptance of this RFC. The build has three
 steps: traits whose laws use their parameters' members, in the compiler and the Lean model; the traits and proofs here;
 then the two checks, for `Send` and for circles.
 
