@@ -1227,9 +1227,7 @@ pub logic fn set_at_cut<A: Logical>(front: List<A>, x: A, tail: List<A>, v: A) -
 }
 
 // The first `k` elements, then what follows them, are the whole list.
-pub logic fn take_skip<T: Logical>(l: List<T>, k: Nat) -> @(
-    append(take(l, k), skip(l, k)) === l
-) {
+pub logic fn take_skip<T: Logical>(l: List<T>, k: Nat) -> @(append(take(l, k), skip(l, k)) === l) {
     match l {
         List::Nil => append_nil<T>(List::Nil),
         List::Cons(x, rest) => if decide!(k === 0) {
@@ -1309,9 +1307,7 @@ logic fn first<T: Logical>(xs: List<T>, h: @(0 < len(xs))) -> T {
     }
 }
 
-logic fn room_after<T: Logical>(l: List<T>, i: Nat, h: @(i < len(l))) -> @(
-    0 < len(skip(l, i))
-) {
+logic fn room_after<T: Logical>(l: List<T>, i: Nat, h: @(i < len(l))) -> @(0 < len(skip(l, i))) {
     let enough: @(i <= len(l)) = _;
     let count: @(len(skip(l, i)) + i === len(l)) = len_skip(l, i, enough);
     _
@@ -1396,9 +1392,7 @@ pub logic fn len_snoc<T: Logical>(l: List<T>, x: T) -> @(
 }
 
 // Replacing an element keeps the count, in bounds or not.
-pub logic fn len_set<T: Logical>(l: List<T>, i: Nat, v: T) -> @(
-    len(set(l, i, v)) === len(l)
-) {
+pub logic fn len_set<T: Logical>(l: List<T>, i: Nat, v: T) -> @(len(set(l, i, v)) === len(l)) {
     match l {
         List::Nil => {
             _
@@ -1722,11 +1716,7 @@ pub logic fn index_cases(p: Nat -> Prop, i: Nat, z: @(p(0)), s: @(forall |n: Nat
     }
 }
 
-pub logic fn modified_length<T: Logical + Copy>(
-    xs: List<T>,
-    i: Nat,
-    f: T -> T,
-) -> @(
+pub logic fn modified_length<T: Logical + Copy>(xs: List<T>, i: Nat, f: T -> T) -> @(
     length(modify(xs, i, f)) === length(xs)
 ) {
     match xs {
@@ -1741,10 +1731,7 @@ pub logic fn modified_length<T: Logical + Copy>(
 }
 
 // Writing an entry back at its own index preserves the entire list.
-pub logic fn restore_at<X: Logical + Copy>(
-    xs: List<X>,
-    i: Nat,
-) -> @(
+pub logic fn restore_at<X: Logical + Copy>(xs: List<X>, i: Nat) -> @(
     forall |h: @(i < length(xs))| xs === modify(xs, i, |_q: X| read_at(xs, i, h))
 ) {
     match xs {
@@ -1773,11 +1760,7 @@ pub logic fn restore_at<X: Logical + Copy>(
 }
 
 // At the written index, reading applies the update to the original value.
-pub logic fn written<T: Logical + Copy>(
-    xs: List<T>,
-    i: Nat,
-    f: T -> T,
-) -> @(
+pub logic fn written<T: Logical + Copy>(xs: List<T>, i: Nat, f: T -> T) -> @(
     forall |b: @(i < length(xs))|
         forall |a: @(i < length(modify(xs, i, f)))|
             read_at(modify(xs, i, f), i, a) === f(read_at(xs, i, b))
@@ -1820,12 +1803,7 @@ logic fn apart_step(k: Nat, n: Nat, h: @(!(k + 1 === n + 1))) -> @(!(k === n)) {
 }
 
 // A different index reads the original snapshot, even for a non-injective model.
-pub logic fn kept<T: Logical + Copy>(
-    xs: List<T>,
-    i: Nat,
-    f: T -> T,
-    j: Nat,
-) -> @(
+pub logic fn kept<T: Logical + Copy>(xs: List<T>, i: Nat, f: T -> T, j: Nat) -> @(
     !(j === i)
         ==> forall |b: @(j < length(xs))|
             forall |a: @(j < length(modify(xs, i, f)))|
@@ -1913,10 +1891,7 @@ pub logic fn project<T: Logical + Copy, M: Logical + Copy>(xs: List<T>, f: T -> 
     ..
 }
 
-pub logic fn project_length<T: Logical + Copy, M: Logical + Copy>(
-    xs: List<T>,
-    f: T -> M,
-) -> @(
+pub logic fn project_length<T: Logical + Copy, M: Logical + Copy>(xs: List<T>, f: T -> M) -> @(
     length(project(xs, f)) === length(xs)
 ) {
     match xs {
@@ -1986,10 +1961,7 @@ pub logic fn splice_list<T: Logical + Copy>(xs: List<T>, lo: Nat, hi: Nat, ys: L
     ..
 }
 
-pub logic fn take_length<T: Logical + Copy>(
-    xs: List<T>,
-    n: Nat,
-) -> @(
+pub logic fn take_length<T: Logical + Copy>(xs: List<T>, n: Nat) -> @(
     n <= length(xs) ==> length(take_list(n, xs)) === n
 ) {
     match xs {
@@ -2012,10 +1984,7 @@ pub logic fn take_length<T: Logical + Copy>(
     }
 }
 
-pub logic fn drop_length<T: Logical + Copy>(
-    xs: List<T>,
-    n: Nat,
-) -> @(
+pub logic fn drop_length<T: Logical + Copy>(xs: List<T>, n: Nat) -> @(
     n <= length(xs) ==> length(drop_list(n, xs)) + n === length(xs)
 ) {
     match xs {
@@ -2144,10 +2113,7 @@ pub logic fn drop_zero<X: Logical>(xs: List<X>) -> @(drop_list(0, xs) === xs) {
     }
 }
 
-pub logic fn take_index<X: Logical + Copy>(
-    xs: List<X>,
-    i: Nat,
-) -> @(
+pub logic fn take_index<X: Logical + Copy>(xs: List<X>, i: Nat) -> @(
     forall |k: Nat|
         forall |h: @(k < length(take_list(i, xs)))|
             forall |b: @(k < length(xs))| read_at(take_list(i, xs), k, h) === read_at(xs, k, b)
@@ -2226,10 +2192,7 @@ logic fn cons_same<X: Logical>(x: X, rest: List<X>) -> @(
     congr(sym(drop_zero(rest)), |tail: List<X>| List::Cons(x, tail))
 }
 
-pub logic fn drop_index<X: Logical + Copy>(
-    xs: List<X>,
-    i: Nat,
-) -> @(
+pub logic fn drop_index<X: Logical + Copy>(xs: List<X>, i: Nat) -> @(
     forall |k: Nat|
         forall |h: @(k < length(drop_list(i, xs)))|
             forall |b: @(k + i < length(xs))|
@@ -2258,11 +2221,7 @@ pub logic fn drop_index<X: Logical + Copy>(
     }
 }
 
-pub logic fn join_at<X: Logical + Copy>(
-    a: List<X>,
-    x: X,
-    b: List<X>,
-) -> List<X> {
+pub logic fn join_at<X: Logical + Copy>(a: List<X>, x: X, b: List<X>) -> List<X> {
     match a {
         List::Nil => List::Cons(x, b),
         List::Cons(y, tail) => List::Cons(y, join_at(tail, x, b)),
@@ -2330,9 +2289,7 @@ logic fn reconstruct<X: Logical>(xs: List<X>, i: Nat) -> @(
     }
 }
 
-pub logic fn take_whole<X: Logical + Copy>(
-    xs: List<X>,
-) -> @(take_list(length(xs), xs) === xs) {
+pub logic fn take_whole<X: Logical + Copy>(xs: List<X>) -> @(take_list(length(xs), xs) === xs) {
     match xs {
         List::Nil => _,
         List::Cons(y, rest) => {
@@ -2368,9 +2325,7 @@ pub logic fn join_at_split<X: Logical + Copy>(
 }
 
 // What follows the front of an `append`.
-pub logic fn skip_front<X: Logical>(a: List<X>, b: List<X>) -> @(
-    skip(append(a, b), len(a)) === b
-) {
+pub logic fn skip_front<X: Logical>(a: List<X>, b: List<X>) -> @(skip(append(a, b), len(a)) === b) {
     match a {
         List::Nil => prove!(_)
             by |g: Goal| g.simplify(names!(len_nil, append_nil, skip_start)).check(),
@@ -2384,9 +2339,7 @@ pub logic fn skip_front<X: Logical>(a: List<X>, b: List<X>) -> @(
 }
 
 // What `a` puts at the front of an `append`.
-pub logic fn take_front<X: Logical>(a: List<X>, b: List<X>) -> @(
-    take(append(a, b), len(a)) === a
-) {
+pub logic fn take_front<X: Logical>(a: List<X>, b: List<X>) -> @(take(append(a, b), len(a)) === a) {
     match a {
         List::Nil => {
             let none: @(take(b, 0) === List::Nil) = match b {
@@ -2589,12 +2542,7 @@ logic fn equiv_from_reads<X: PartialEquiv>(
     }
 }
 
-logic fn equiv_read<X: PartialEquiv>(
-    a: List<X>,
-    b: List<X>,
-    i: Nat,
-    h: @(list_equiv(a, b)),
-) -> @(
+logic fn equiv_read<X: PartialEquiv>(a: List<X>, b: List<X>, i: Nat, h: @(list_equiv(a, b))) -> @(
     forall |j: @(i < length(b))| forall |k: @(i < length(a))| read_at(a, i, k) == read_at(b, i, j)
 ) {
     match a {

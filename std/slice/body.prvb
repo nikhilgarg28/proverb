@@ -215,23 +215,14 @@ logic fn other_cell<T: Logical>(
     law(diff, before, after)
 }
 
-logic fn lift_bound<T: Logical>(
-    xs: List<T>,
-    i: Nat,
-    x: T,
-    j: Nat,
-    h: @(j < length(xs)),
-) -> @(j < length(modify(xs, i, |_t: T| x))) {
+logic fn lift_bound<T: Logical>(xs: List<T>, i: Nat, x: T, j: Nat, h: @(j < length(xs))) -> @(
+    j < length(modify(xs, i, |_t: T| x))
+) {
     let eq: @(length(modify(xs, i, |_t: T| x)) === length(xs)) = modified_length(xs, i, |_t: T| x);
     prove!(_) by |g: Goal| g.substitute().check()
 }
 
-logic fn preserved_cells<T: Logical, M: Logical>(
-    xs: List<T>,
-    i: Nat,
-    x: T,
-    f: T -> M,
-) -> @(
+logic fn preserved_cells<T: Logical, M: Logical>(xs: List<T>, i: Nat, x: T, f: T -> M) -> @(
     forall |j: Nat|
         forall |b: @(j < length(xs))|
             !(j === i)
@@ -849,12 +840,7 @@ impl<T: ?Discard + Model> [T] {
 // so a proof at that frontier suffices for the new case.
 // Only one position ends a sequence, so replacing the element there is
 // replacing the element at every position that ends it.
-logic fn modify_last<X: Logical>(
-    xs: List<X>,
-    i: Nat,
-    x: X,
-    at: @(i + 1 === length(xs)),
-) -> @(
+logic fn modify_last<X: Logical>(xs: List<X>, i: Nat, x: X, at: @(i + 1 === length(xs))) -> @(
     forall |k: Nat|
         k + 1 === length(xs) ==> modify(xs, i, |_old: X| x) === modify(xs, k, |_old: X| x)
 ) {
@@ -1621,12 +1607,7 @@ logic fn fold_invalid<p: Prop, q: Prop>(h: @(p === q), b: @(!q)) -> @(!p) {
     prove!(_) by |g: Goal| g.substitute().check()
 }
 
-logic fn model_bounds<T: Logical, M: Logical>(
-    xs: List<T>,
-    f: T -> M,
-    i: Nat,
-    x: T,
-) -> @(
+logic fn model_bounds<T: Logical, M: Logical>(xs: List<T>, f: T -> M, i: Nat, x: T) -> @(
     forall |j: Nat|
         j < length(project(xs, f))
             ==> !(j === i) ==> j < length(project(modify(xs, i, |_t: T| x), f))
@@ -1639,12 +1620,7 @@ logic fn model_bounds<T: Logical, M: Logical>(
     )
 }
 
-logic fn model_others<T: Logical, M: Logical>(
-    xs: List<T>,
-    f: T -> M,
-    i: Nat,
-    x: T,
-) -> @(
+logic fn model_others<T: Logical, M: Logical>(xs: List<T>, f: T -> M, i: Nat, x: T) -> @(
     forall |j: Nat|
         !(j === i)
             ==> forall |before: @(j < length(project(xs, f)))|
@@ -3089,11 +3065,9 @@ logic fn turned<X: Logical>(a: List<X>, b: List<X>) -> Prop {
         )
 }
 
-logic fn has_turned<X: Logical>(
-    a: List<X>,
-    b: List<X>,
-    parts: @(unfold!(turned(a, b))),
-) -> @(turned(a, b)) {
+logic fn has_turned<X: Logical>(a: List<X>, b: List<X>, parts: @(unfold!(turned(a, b)))) -> @(
+    turned(a, b)
+) {
     let opened: @(turned(a, b) === unfold!(turned(a, b))) = _;
     subst(sym(opened), |p: Prop| p, parts)
 }
@@ -5624,12 +5598,7 @@ logic fn cross_inversion<X: Logical>(
 }
 
 // All pairs except those ending at the moving element.
-logic fn rows_except<X: Logical>(
-    le: (X, X) -> Prop,
-    xs: List<X>,
-    end: Nat,
-    hole: Nat,
-) -> Prop {
+logic fn rows_except<X: Logical>(le: (X, X) -> Prop, xs: List<X>, end: Nat, hole: Nat) -> Prop {
     forall |r: Nat|
         r < end
             ==> !(r === hole)
@@ -5975,9 +5944,7 @@ logic fn shift_by_swap<X: Logical>(
     )
 }
 
-logic fn start_empty<X: Logical>(le: (X, X) -> Prop, xs: List<X>) -> @(
-    rows_except(le, xs, 0, 0)
-) {
+logic fn start_empty<X: Logical>(le: (X, X) -> Prop, xs: List<X>) -> @(rows_except(le, xs, 0, 0)) {
     prove!(unfold!(rows_except(le, xs, 0, 0)))
         by |r, h, _d, br, l, _lt, bl| exclude_interval(
             le((read_at(xs, l, bl), read_at(xs, r, br))),

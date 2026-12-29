@@ -4029,12 +4029,9 @@ logic fn free_split<X: Logical>(
     free_parts(front, back, v, joined)
 }
 
-logic fn advance_empty<A: Logical>(
-    xs: List<A>,
-    x: A,
-    ys: List<A>,
-    h: @(every_is(xs, x)),
-) -> @(every_is(logical::take(append(xs, List::Cons(x, ys)), len(xs) + 1), x)) {
+logic fn advance_empty<A: Logical>(xs: List<A>, x: A, ys: List<A>, h: @(every_is(xs, x))) -> @(
+    every_is(logical::take(append(xs, List::Cons(x, ys)), len(xs) + 1), x)
+) {
     match xs {
         List::Nil => {
             let found = logical::every_prepend(x, List::Nil, logical::every_nil(x));

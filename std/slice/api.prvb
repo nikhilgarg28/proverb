@@ -950,11 +950,7 @@ pub trait SliceOrder<T: ?Discard> {
 // The only allowed step exchanges adjacent elements in strictly
 // descending order. Predicates can observe both original snapshots,
 // even when the two models compare equal.
-pub logic fn stable_reordering<X: Logical>(
-    le: (X, X) -> Prop,
-    orig: List<X>,
-    xs: List<X>,
-) -> Prop {
+pub logic fn stable_reordering<X: Logical>(le: (X, X) -> Prop, orig: List<X>, xs: List<X>) -> Prop {
     forall |p: List<X> -> Prop|
         p(orig)
             ==> (

@@ -1483,14 +1483,9 @@ fn claim<S: Charter, K: Corp<Stake = S>, I: Logical, G: ?Discard + State<S, I>, 
 
 #[attr(Erase)]
 pub trusted "A claim to a state is the claim to its stake"
-fn holding<
-    S: Charter,
-    K: Corp<Stake = S>,
-    I: Logical,
-    G: ?Discard + State<S, I>,
-    x: S,
-    i: I,
->(c: Claim<K, I, G, i>) -> (h: Holding<S, K, x>)
+fn holding<S: Charter, K: Corp<Stake = S>, I: Logical, G: ?Discard + State<S, I>, x: S, i: I>(
+    c: Claim<K, I, G, i>,
+) -> (h: Holding<S, K, x>)
     needs(@(G::stake(c.state, i) === x));
 
 // Every claim was made, and is only ever changed, with its invariant proved.
