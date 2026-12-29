@@ -39,6 +39,20 @@ impl<T> Deref for Shared<T> {
     }
 }
 
+impl<T: Clone> Shared<T> {
+    /// Add `items` at the end. A copy that this needs has room for them, so
+    /// that a long list is not moved right after it was copied.
+    pub fn extend(&mut self, items: impl IntoIterator<Item = T>) {
+        let items = items.into_iter();
+        if Rc::get_mut(&mut self.0).is_none() {
+            let mut own = Vec::with_capacity(self.0.len() + items.size_hint().0);
+            own.extend_from_slice(&self.0);
+            self.0 = Rc::new(own);
+        }
+        self.deref_mut().extend(items);
+    }
+}
+
 impl<T: Clone> DerefMut for Shared<T> {
     fn deref_mut(&mut self) -> &mut Vec<T> {
         Rc::make_mut(&mut self.0)
