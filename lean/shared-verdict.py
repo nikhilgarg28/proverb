@@ -15,9 +15,10 @@ from rule_inventory import inventory
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
-PHASES = ("typing", "source", "lower", "core")
+PHASES = ("typing", "typing-valid", "source", "lower", "core")
 COMPILER_BOUNDARY = {
     "typing": "typecheck",
+    "typing-valid": "typecheck",
     "source": "elaboration before Core",
     "lower": "elaboration before Core",
     "core": "elab",

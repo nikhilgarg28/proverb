@@ -7,6 +7,7 @@ open Proverb.CoreSpec
 inductive Problem where
   | reject (id : String)
   | rejectMany (ids : List String)
+  | invalidCandidate (site reason : String)
   | modelError (reason : String)
   | gap (why : String)
   | silent (part : String)
@@ -42,6 +43,7 @@ def scalar : Ty → Bool
 abbrev Status := Option Problem
 def status : Work.Outcome α → Status
   | .accept _ => none
+  | .invalidCandidate n why => some (.invalidCandidate n.site why)
   | .reject n => some (if n.otherRules.isEmpty then .reject n.rule else .rejectMany (n.rule::n.otherRules))
   | .unspecified _ (.unmodelled why) | .unspecified _ (.disabled why) => some (.gap why)
   | .unspecified _ (.modelError why) => some (.modelError why)
@@ -545,9 +547,10 @@ def fixedUses (edges : List Use) (p : String) : List Ty :=
     | .numeral a,.known t | .known t,.numeral a => if sites.contains a then some t else none
     | _,_ => none).eraseDups
 
-def chooseType (p : String) (fixed : List Ty) (candidate : Ty) : Build Ty := do
+def chooseType (p : String) (fixed : List Ty) (candidate : Ty)
+    (rejectAs : RuleSite.RejectAs := .gap "integer inference") : Build Ty := do
   let answers ← RuleSite.run .typing p ["literal type","integer type choice"]
-    {node := .integerChoice fixed candidate,world := {}} typingRules (some "integer inference")
+    {node := .integerChoice fixed candidate,world := {}} typingRules rejectAs
   let some t := answers.lookup "literal type" | return ← RuleSite.silent .typing p "literal type"
   return t
 
@@ -645,7 +648,14 @@ def name (bindings : Bindings) (x : String) : String :=
   (bindings.lookup x).getD x
 
 def requireShape (site : String) (same : Bool) : Build Unit :=
-  if same then pure () else .blocked (atType site "types.primitive") "candidate changed the syntax"
+  if same then pure () else .invalidCandidate (atType site "") "candidate changed the syntax"
+
+def checkIntegerType (site : String) (fixed : List Ty) (candidate : Ty) : Build Ty :=
+  let policy := if IntegerTyping.validType (IntegerTyping.proposedType fixed) fixed then
+    RuleSite.RejectAs.invalidCandidate "inconsistent integer type"
+  else
+    .gap "integer inference"
+  IntegerTyping.chooseType site fixed candidate policy
 
 def atom (w : World) (edges : List IntegerTyping.Use) (env : Names)
     (bindings : Bindings) (site : String) (candidate : Atom) : Atom → Build Unit
@@ -657,11 +667,13 @@ def atom (w : World) (edges : List IntegerTyping.Use) (env : Names)
     let t ← match written,candidate with
       | some t,_ => pure t
       | none,.num _ width signed =>
-        IntegerTyping.chooseType site (IntegerTyping.fixedUses edges site) (.int width signed)
+        checkIntegerType site (IntegerTyping.fixedUses edges site) (.int width signed)
       | none,.negativeUnsigned _ width =>
-        IntegerTyping.chooseType site (IntegerTyping.fixedUses edges site) (.int width false)
-      | _,_ => .blocked (atType site "types.primitive") "candidate integer"
-    requireShape site (IntegerTyping.spellInteger n neg t == some candidate)
+        checkIntegerType site (IntegerTyping.fixedUses edges site) (.int width false)
+      | _,_ => .invalidCandidate (atType site "") "expected an integer literal"
+    let some expected := IntegerTyping.spellInteger n neg t
+      | return ← .blocked (atType site "types.primitive") "target-sized integer literal"
+    requireShape site (expected == candidate)
   | a => requireShape site (a.rename (name bindings) == candidate)
 
 def shape (w : World) (edges : List IntegerTyping.Use) (env : Names) (bindings : Bindings) (p : String) :

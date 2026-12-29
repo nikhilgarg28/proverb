@@ -40,6 +40,21 @@ private def renamedPlan : Plan Term SortOf :=
 
 example : TypingStage.Valid localInput renamedTree := ⟨rfl,rfl⟩
 
+private def candidateStatus (p : Input) (out : Tree) : Status :=
+  status ((TypingCandidate.check p out).run allRules Work.done).result
+
+example : candidateStatus localInput (.ret (.num 7 32 false)) =
+    some (.invalidCandidate "body" "candidate changed the syntax") := rfl
+
+private def inferred : Input := ⟨{}, {params := [], result := .int 8 false},
+  .ret (.integer 7 false none)⟩
+
+example : candidateStatus inferred (.ret (.num 7 32 true)) =
+    some (.invalidCandidate "body" "inconsistent integer type") := rfl
+
+example : candidateStatus {inferred with header := {params := []}} (.ret (.num 7 32 true)) =
+    some (.gap "integer inference") := rfl
+
 private def pickedSeven : Selected Term SortOf :=
   ⟨.int 32 false false,.const (.int 7 32 false false),.value (.int 7 32 false false),
     initial logic localInput.header,none⟩
@@ -70,9 +85,9 @@ private def contraryLiteral : Rule (SourceInput Term SortOf) (SourceAnswer Term 
   applies i := match i.node with | .literal .unit => true | _ => false
   says _ := {answers := [("Core literal",.literal .bool (.bool true))]}
 
-example : LoweringStage.Valid localInput.header renamedPlan
+example : LoweringStage.Valid logic localInput.header renamedPlan
     (renameSingleReturn "answer" (bodyOf localInput)) :=
-  .bind (by decide) .direct
+  .bind rfl (by decide) (.direct rfl)
 
 private def swapHeader : Header :=
   {params := [("a",.mut,.int 32 false),("b",.mut,.int 32 false)],
@@ -83,6 +98,23 @@ private def swapping : Input :=
    {params := [("xs",.mut,.array (.int 32 false) 4),("i",.val,Ty.word),("j",.val,Ty.word)],
     needs := [.bound "i" 4,.bound "j" 4,.apart "i" "j"]},
    .elements "swap" "xs" "i" "j" .implicitReturn⟩
+
+private def planOf (input : Input) : Plan Term SortOf :=
+  match ((source logic (sourceRules logic) input).run allRules Work.done).result with
+  | .accept plan => plan
+  | _ => .done
+
+private def temporaryCollision : Input :=
+  ⟨{functions := [("f",{params := [("v",.val,.unit)]})]},
+   {params := [("x",.val,.unit)]},
+   .bind "$tmp" .unit (.call "f" "x" .implicitReturn)⟩
+
+#guard checkedStatus temporaryCollision == none
+
+private def postCollision : Input :=
+  {swapping with body := .bind "$post.abody.next" .unit swapping.body}
+
+#guard checkedStatus postCollision == none
 
 private def replaceSeparationProof : Body Term SortOf → Body Term SortOf
   | .var x ty (.assign dest (.call f args largs posts [proof]) rest) =>
@@ -102,6 +134,11 @@ example : CoreStage.Valid logic swapping.world swapping.header
     (replaceSeparationProof (bodyOf swapping)) := by
   unfold CoreStage.Valid
   coreSteps
+
+example : LoweringStage.Valid logic swapping.header (planOf swapping)
+    (replaceSeparationProof (bodyOf swapping)) :=
+  .elements rfl rfl rfl ⟨true,rfl,rfl⟩ ⟨true,rfl,rfl⟩ ⟨false,rfl,rfl⟩
+    (by decide) (.direct rfl)
 
 private def withDrop : Input :=
   ⟨{records := [("R",{fields := [], drop := true})]},

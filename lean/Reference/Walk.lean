@@ -41,6 +41,7 @@ inductive Work (α : Type) where
   | advance (atNode : Node) (next : Work α)
   | evidence (atNode : Node) (required : Prop) (next : Work α)
   | reject (atNode : Node)
+  | invalidCandidate (atNode : Node) (reason : String)
   | blocked (atNode : Node) (why : Gap)
 
 -- Compose node-local rules by passing their successors directly. Binding
@@ -58,6 +59,8 @@ instance : Monad Build where
 
 def act (n : Node) (v : α) : Build α := ⟨fun _ k => .advance n (k v)⟩
 def reject (n : Node) : Build α := ⟨fun _ _ => .reject n⟩
+def invalidCandidate (n : Node) (reason : String) : Build α :=
+  ⟨fun _ _ => .invalidCandidate n reason⟩
 def blocked (n : Node) (why : String) : Build α := ⟨fun _ _ => .blocked n (.unmodelled why)⟩
 def evidence (n : Node) (p : Prop) (b : Build α) : Build α :=
   ⟨fun e k => .evidence n p (b.run e k)⟩
@@ -71,6 +74,7 @@ variable {α : Type}
 inductive Outcome (α : Type) where
   | accept (value : α)
   | reject (n : Node)
+  | invalidCandidate (n : Node) (reason : String)
   | unspecified (n : Node) (why : Gap)
 
 -- A blocked rule has no transition. A disabled rule cannot advance OR
@@ -81,12 +85,13 @@ inductive Step (e : Enabled) : Work α → Except Node (Work α) → Prop
   | reject : e n.rule = true → Step e (.reject n) (.error n)
 
 def location : Work α → Option (Node × Gap)
-  | .done _ => none
+  | .done _ | .invalidCandidate .. => none
   | .blocked n why => some (n,why)
   | .advance n _ | .reject n | .evidence n _ _ => some (n,.disabled n.rule)
 
 inductive Walk (e : Enabled) : Work α → Outcome α → Prop
   | done : Walk e (.done a) (.accept a)
+  | invalidCandidate : Walk e (.invalidCandidate n why) (.invalidCandidate n why)
   | next : Step e w (.ok k) → Walk e k out → Walk e w out
   | reject : Step e w (.error n) → Walk e w (.reject n)
   | stuck : location w = some (n,why) → (∀ t, ¬ Step e w t) →
@@ -112,20 +117,25 @@ theorem unique {w : Work α} (a : Walk e w r) (b : Walk e w s) : r = s := by
     | done => rfl
     | stuck h _ => cases h
     | next h _ | reject h => cases h
+  | invalidCandidate =>
+    cases b with
+    | invalidCandidate => rfl
+    | stuck h _ => cases h
+    | next h _ | reject h => cases h
   | stuck loc no =>
     cases b with
-    | done => cases loc
+    | done | invalidCandidate => cases loc
     | next h _ | reject h => exact (no _ h).elim
     | stuck l _ => cases Option.some.inj (loc.symm.trans l); rfl
   | reject h =>
     cases b with
-    | done => cases h
+    | done | invalidCandidate => cases h
     | next g _ => cases h; cases g
     | reject g => cases h; cases g; rfl
     | stuck _ no => exact (no _ h).elim
   | next h _ ih =>
     cases b with
-    | done => cases h
+    | done | invalidCandidate => cases h
     | next g b => cases h <;> cases g <;> exact ih b
     | reject g => cases h <;> cases g
     | stuck _ no => exact (no _ h).elim
@@ -136,6 +146,7 @@ theorem total (e : Enabled) (w : Work α) : ∃ r, Walk e w r ∧ ∀ s, Walk e 
     exact ⟨_,p,fun _ q => unique q p⟩
   induction w with
   | done => exact ⟨_,.done⟩
+  | invalidCandidate => exact ⟨_,.invalidCandidate⟩
   | blocked => exact ⟨_,.stuck rfl (by intro t h; cases h)⟩
   | reject n =>
     by_cases en : e n.rule = true
@@ -153,17 +164,17 @@ theorem total (e : Enabled) (w : Work α) : ∃ r, Walk e w r ∧ ∀ s, Walk e 
 -- Search support. The list is obtained from executed transitions only.
 -- A blocked node doesn't contribute a rule and neither does an unvisited tail.
 def used : Work α → List String
-  | .done _ | .blocked .. => []
+  | .done _ | .blocked .. | .invalidCandidate .. => []
   | .advance n k | .evidence n _ k => n.rule :: used k
   | .reject n => [n.rule]
 
 def checked : Work α → List CheckResult
   | .advance n k | .evidence n _ k => n.checks ++ checked k
-  | .reject n | .blocked n _ => n.checks
+  | .reject n | .blocked n _ | .invalidCandidate n _ => n.checks
   | .done _ => []
 
 def Ready : Work α → Prop
-  | .done _ | .reject _ | .blocked .. => True
+  | .done _ | .reject _ | .blocked .. | .invalidCandidate .. => True
   | .advance _ k => Ready k
   | .evidence _ p k => p ∧ Ready k
 
@@ -175,6 +186,7 @@ def replay (e : Enabled) : Work α → Outcome α
     if e n.rule then replay e k else .unspecified n (.disabled n.rule)
   | .reject n => if e n.rule then .reject n else .unspecified n (.disabled n.rule)
   | .blocked n why => .unspecified n why
+  | .invalidCandidate n why => .invalidCandidate n why
 
 def result (w : Work α) := replay allRules w
 
@@ -185,6 +197,7 @@ def thenDo (w : Work α) (k : α → Work β) : Work β :=
   | .evidence n premise rest => .evidence n premise (thenDo rest k)
   | .reject n => .reject n
   | .blocked n why => .blocked n why
+  | .invalidCandidate n why => .invalidCandidate n why
 
 theorem thenDo_accept (w : Work α) (k : α → Work β) (enabled : Enabled)
     (h : (w.thenDo k).replay enabled = .accept out) :
@@ -192,7 +205,7 @@ theorem thenDo_accept (w : Work α) (k : α → Work β) (enabled : Enabled)
   induction w with
   | done a => exact ⟨a,rfl,h⟩
   | reject => simp [thenDo, replay] at h; split at h <;> cases h
-  | blocked => cases h
+  | blocked | invalidCandidate => cases h
   | advance n rest ih =>
     simp only [thenDo, replay] at h
     split at h
@@ -206,9 +219,31 @@ theorem thenDo_accept (w : Work α) (k : α → Work β) (enabled : Enabled)
       exact ⟨a,by simp [replay, *],ha⟩
     · cases h
 
+theorem thenDo_ready (w : Work α) (k : α → Work β) (enabled : Enabled)
+    (got : w.replay enabled = .accept a) (ready : (w.thenDo k).Ready) :
+    w.Ready ∧ (k a).Ready := by
+  induction w with
+  | done x =>
+    cases got
+    exact ⟨trivial,ready⟩
+  | reject => simp [replay] at got; split at got <;> cases got
+  | blocked | invalidCandidate => cases got
+  | advance n rest ih =>
+    simp only [replay] at got
+    split at got
+    · exact ih got ready
+    · cases got
+  | evidence n p rest ih =>
+    simp only [replay] at got
+    split at got
+    · have all := ih got ready.2
+      exact ⟨⟨ready.1,all.1⟩,all.2⟩
+    · cases got
+
 theorem derive {w : Work α} (h : Ready w) (e : Enabled) : Walk e w (replay e w) := by
   induction w with
   | done => exact .done
+  | invalidCandidate => exact .invalidCandidate
   | blocked => exact .stuck rfl (by intro t s; cases s)
   | reject n =>
     rw [replay]; split
@@ -226,7 +261,7 @@ theorem derive {w : Work α} (h : Ready w) (e : Enabled) : Walk e w (replay e w)
 theorem remove_one {w : Work α} (ok : Ready w) (hit : tag ∈ used w) :
     ∃ n, n.rule = tag ∧ Walk (withoutRule tag) w (.unspecified n (.disabled tag)) := by
   induction w with
-  | done | blocked => cases hit
+  | done | blocked | invalidCandidate => cases hit
   | reject n =>
     have eq : tag = n.rule := List.mem_singleton.mp hit
     subst tag
@@ -256,6 +291,16 @@ def stage (action : Build α) (next : α → Build β) : Build β :=
 theorem stage_accept (accepted : Yields (stage action next) out) :
     ∃ a, Yields action a ∧ Yields (next a) out :=
   Work.thenDo_accept _ _ allRules accepted
+
+/-- An accepted result together with every logical premise in its trace. -/
+def Checked (action : Build α) (out : α) : Prop :=
+  Yields action out ∧ Work.Ready (action.run allRules Work.done)
+
+theorem stage_checked (accepted : Checked (stage action next) out) :
+    ∃ a, Checked action a ∧ Checked (next a) out := by
+  obtain ⟨a,left,right⟩ := stage_accept accepted.1
+  have ready := Work.thenDo_ready _ _ allRules left accepted.2
+  exact ⟨a,⟨left,ready.1⟩,⟨right,ready.2⟩⟩
 
 end Build
 

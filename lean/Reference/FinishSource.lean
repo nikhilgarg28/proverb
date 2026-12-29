@@ -299,6 +299,10 @@ def elabDropOrder : Rule (SourceInput T L) (SourceAnswer T L) where
       {answers := [("locals to end",.roots (((i.old.flow.locals.drop retained).map Prod.fst).reverse))]}
     | _ => {}
 
+def indexedVersions (flow : Flow T L) (site : String) : String × String :=
+  let left := freshSlot flow.names ("$left" ++ site)
+  (left,freshSlot (left::flow.names) ("$right" ++ site))
+
 -- spec: logic.version
 def logicVersion (K : Logic T L) : Rule (SourceInput T L) (SourceAnswer T L) where
   id := "logic.version"
@@ -311,7 +315,8 @@ def logicVersion (K : Logic T L) : Rule (SourceInput T L) (SourceAnswer T L) whe
         let (_,b) ← i.wholeAt right
         let put := fun t idx name => withPath K (declarations K i.world) arr t
           [.elem (K.indexModel 64 idx)] (K.var name)
-        return ("call content",.writeRoot x (put (put old a ("$left" ++ site)) b ("$right" ++ site)))
+        let (leftName,rightName) := indexedVersions i.old.flow site
+        return ("call content",.writeRoot x (put (put old a leftName) b rightName))
       {answers := values.toList}
     | _ => {}
 
@@ -326,14 +331,17 @@ def fnContractFinal (K : Logic T L) : Rule (SourceInput T L) (SourceAnswer T L) 
         let (_,a) ← i.wholeAt left
         let (_,b) ← i.wholeAt right
         let callee ← i.world.functions.lookup f
-        let leftName := "$left" ++ site
-        let rightName := "$right" ++ site
+        let (leftName,rightName) := indexedVersions i.old.flow site
         let σ := callee.params.zip [(a,leftName),(b,rightName)] |>.foldl
           (fun (acc : Inst T L) ((arg,_,_),z,name) =>
             let term := K.part old (.elem (K.indexModel 64 z))
             (acc.bind arg term).bind (finalName arg) (K.var name)) {}
-        let posts := (callee.sig K).gives.map fun (name,A) => (name ++ site,K.subst σ A)
-        return ("call facts",.facts ([(leftName,K.snap elem),(rightName,K.snap elem)] ++ posts))
+        let (_,posts) := (callee.sig K).gives.foldl
+          (fun (live,posts) (name,A) =>
+            let chosen := freshSlot live (name ++ site)
+            (chosen::live,(chosen,K.subst σ A)::posts))
+          (rightName::leftName::i.old.flow.names,[])
+        return ("call facts",.facts ([(leftName,K.snap elem),(rightName,K.snap elem)] ++ posts.reverse))
       {answers := entries.toList}
     | _ => {}
 
@@ -542,21 +550,21 @@ def scalarCallType (w : World) (p f : String) (initializer : Bool) : Build (CTy 
   return sig.result.core
 
 def callResultState (K : Logic T L) (p name : String) (ty : CTy T L) (s : Flow T L) : Flow T L :=
-  let result := "$init." ++ p
+  let result := freshSlot (name::s.names) ("$init." ++ p)
   (s.addLogic [(result,K.snap ty)]).addLocal name {ty,content := .whole (K.var result)}
 
-def indexedCall (K : Logic T L) (rules : SourceRules T L) (w : World) (s : Context T L)
+def indexedCall (rules : SourceRules T L) (w : World) (s : Context T L)
     (p f x i j : String) : Build (Call T L × Nat) := do
   let step := src p "elab.decides"
   let (.array _ (.lit n),.lent true,_) ← whole rules w s p x | return ← .blocked step "array access"
   discard (whole rules w s p i)
   discard (whole rules w s p j)
-  let some callee := w.functions.lookup f | return ← .blocked step "callee"
+  unless (w.functions.lookup f).isSome do return ← .blocked step "callee"
   let ans ← RuleSite.run .source p ["call content","call facts"] ⟨.indexedCall f x i j p,w,s⟩ rules
   let some content := ans.lookup "call content" | return ← RuleSite.modelError .source p "call content"
-  let some facts := ans.lookup "call facts" | return ← RuleSite.modelError .source p "call facts"
-  let post := applySource w (applySource w s.flow content) facts
-  let names := (callee.sig K).gives.map (fun q => q.1 ++ p)
+  let some (.facts facts) := ans.lookup "call facts" | return ← RuleSite.modelError .source p "call facts"
+  let post := applySource w (applySource w s.flow content) (.facts facts)
+  let names := (facts.drop 2).map Prod.fst
   return ({target := f,posts := names,before := s.flow,after := post},n)
 
 def sourceNode (K : Logic T L) (rules : SourceRules T L) (w : World) (h : Header) (p : String)
@@ -619,7 +627,7 @@ def sourceNode (K : Logic T L) (rules : SourceRules T L) (w : World) (h : Header
     Build.stage (k {s with flow := a.after}) fun (rest,u) =>
     pure (.call c a.op rest,u)
   | .elements f x i j k =>
-    Build.stage (indexedCall K rules w s p f x i j) fun (c,n) =>
+    Build.stage (indexedCall rules w s p f x i j) fun (c,n) =>
     Build.stage (k {s with flow := c.after, writes := x::s.writes}) fun (rest,u) =>
     pure (.elements c x i j n rest,u)
   | .branch c yes no k =>

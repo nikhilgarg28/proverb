@@ -88,6 +88,24 @@ structure Input where
   body : Tree
 
 variable {T L : Type}
+def freshSlot (live : List String) (preferred : String) : String :=
+  if preferred ∈ live then
+    String.ofList (List.replicate ((live.map String.length).max?.getD 0 + 1) '$')
+  else
+    preferred
+
+theorem freshSlot_fresh (live : List String) (preferred : String) :
+    freshSlot live preferred ∉ live := by
+  unfold freshSlot
+  split
+  · intro member
+    have mapped : _ ∈ live.map String.length := List.mem_map_of_mem member
+    have bound := List.le_max_of_mem mapped
+    simp only [String.length_ofList,List.length_replicate,
+      List.max?_eq_some_max (List.ne_nil_of_mem mapped),Option.getD_some] at bound
+    omega
+  · assumption
+
 abbrev Flow := State
 abbrev Site := String
 abbrev At (α : Type) := List (Site × α)

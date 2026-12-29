@@ -151,7 +151,12 @@ def Valid [DecidableEq α] (rules : List (Rule ι α)) (required : List String)
     (input : ι) (candidate : List (String × α)) : Prop :=
   resolve required (claims allRules input rules) = .ok candidate
 
-private def emit (stage : Stage) (site : String) (rejectGap : Option String)
+inductive RejectAs where
+  | rule
+  | gap (reason : String)
+  | invalidCandidate (reason : String)
+
+private def emit (stage : Stage) (site : String) (rejectAs : RejectAs)
     (found : List (String × Claims α)) (result : Except Failure (List (String × α)))
     (k : List (String × α) → Work β) : Work β :=
   let atSite := Node.at stage site
@@ -159,19 +164,20 @@ private def emit (stage : Stage) (site : String) (rejectGap : Option String)
   let summary := fun id => {atSite id with checks := found.flatMap observed}
   match result with
   | .error (.reject (id::ids)) =>
-    match rejectGap with
-    | some reason => .blocked (summary id) (.unmodelled reason)
-    | none => .reject {summary id with otherRules := ids}
+    match rejectAs with
+    | .gap reason => .blocked (summary id) (.unmodelled reason)
+    | .invalidCandidate reason => .invalidCandidate (summary id) reason
+    | .rule => .reject {summary id with otherRules := ids}
   | .error (.reject []) => .blocked (atSite "") (.modelError "empty rejection")
   | .error (.gap why) => .blocked (summary "") why
   | .ok answers => found.foldr
       (fun (id,c) rest => .advance {atSite id with checks := observed (id,c)} rest) (k answers)
 
 def run [DecidableEq α] (stage : Stage) (site : String) (required : List String)
-    (input : ι) (rules : List (Rule ι α)) (rejectGap : Option String := none) :
+    (input : ι) (rules : List (Rule ι α)) (rejectAs : RejectAs := .rule) :
     Build (List (String × α)) := ⟨fun enabled k =>
   let found := claims enabled input rules
-  emit stage site rejectGap found (resolve required found) k⟩
+  emit stage site rejectAs found (resolve required found) k⟩
 
 private theorem resultAdvanceFold (xs : List ι) (node : ι → Node) (done : Work α) :
     (xs.foldr (fun a rest => Work.advance (node a) rest) done).result = done.result := by
@@ -181,18 +187,33 @@ private theorem resultAdvanceFold (xs : List ι) (node : ι → Node) (done : Wo
 
 theorem run_ok [DecidableEq α] {rules : List (Rule ι α)} {required input candidate}
     (ok : Valid rules required input candidate) (k : List (String × α) → Work β) :
-    ((run stage site required input rules rejectGap).run allRules k).result = (k candidate).result := by
+    ((run stage site required input rules rejectAs).run allRules k).result = (k candidate).result := by
   unfold Valid at ok
-  change (emit stage site rejectGap (claims allRules input rules)
+  change (emit stage site rejectAs (claims allRules input rules)
     (resolve required (claims allRules input rules)) k).result = _
   rw [ok]
   unfold emit
   apply resultAdvanceFold
 
+private theorem readyAdvanceFold (xs : List ι) (node : ι → Node) (done : Work α) :
+    (xs.foldr (fun a rest => Work.advance (node a) rest) done).Ready ↔ done.Ready := by
+  induction xs with
+  | nil => rfl
+  | cons _ _ ih => exact ih
+
+theorem run_ready [DecidableEq α] {rules : List (Rule ι α)} {required input candidate}
+    (ok : Valid rules required input candidate) (k : List (String × α) → Work β) :
+    ((run stage site required input rules rejectAs).run allRules k).Ready ↔ (k candidate).Ready := by
+  unfold Valid at ok
+  change (emit stage site rejectAs (claims allRules input rules)
+    (resolve required (claims allRules input rules)) k).Ready ↔ _
+  rw [ok]
+  exact readyAdvanceFold _ _ _
+
 theorem accepted_valid [DecidableEq α] {rules : List (Rule ι α)} {required input candidate}
     (accepted : ((run stage site required input rules).run allRules Work.done).result =
       .accept candidate) : Valid rules required input candidate := by
-  change (emit stage site none (claims allRules input rules)
+  change (emit stage site .rule (claims allRules input rules)
     (resolve required (claims allRules input rules)) Work.done).result = _ at accepted
   generalize h : resolve required (claims allRules input rules) = decision at accepted
   cases decision with

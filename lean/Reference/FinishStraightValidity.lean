@@ -1,4 +1,4 @@
-import Reference.FinishSource
+import Reference.FinishLower
 import Reference.FinishValidity
 
 /-! The first straight-line validity judgments. The relations consume a
@@ -62,7 +62,7 @@ inductive BodyValid (K : Logic T L) (rules : SourceRules T L) (w : World) :
       BodyValid K rules w p names s (.bind x (.applied f arg) next)
         (.bindCall y ty {target := f, before := s.flow, after := v.after} v.op plan)
   | elements :
-      Build.Yields (indexedCall K rules w s p f (TypingCandidate.name names x)
+      Build.Yields (indexedCall rules w s p f (TypingCandidate.name names x)
         (TypingCandidate.name names i) (TypingCandidate.name names j)) (c,n) →
       BodyValid K rules w (p ++ ".next") names
         {s with flow := c.after, writes := TypingCandidate.name names x::s.writes} next plan →
@@ -82,7 +82,9 @@ def Direct : Atom → Prop
   | _ => True
 
 /-- The straight-line fragment can select values, perform cleanup, and
-call functions by value or with separate indexed mutable arguments. -/
+call functions by value or with separate indexed mutable arguments.
+It excludes branches, loops, transfer, standalone expression statements,
+assignment, deferred initialization, and syntax following a terminal. -/
 inductive Straight : Tree → Prop
   | done : Straight .done
   | implicitUnit : Straight .implicitReturn
@@ -212,40 +214,359 @@ theorem source_valid (K : Logic T L) (rules : SourceRules T L) (p : Input)
 
 end SourceStage
 
+namespace CoreStage
+variable {T L : Type} [DecidableEq T] [DecidableEq L]
+
+omit [DecidableEq T] [DecidableEq L] in
+private theorem runtimeShape (t : Ty) :
+    (t.core : CTy T L).unsized = false ∧ (t.core : CTy T L).isLogical = false := by
+  cases t <;> exact ⟨rfl,rfl⟩
+
+private theorem bareAnswers (K : Logic T L) (w : World) (s : Context T L) (x : String)
+    (localHere : s.flow.lookup x = some ⟨ty,m,.whole y⟩) (choice : w.copies ty = copies) :
+    RuleSite.Valid (sourceRules K) ["value mode","local content"] ⟨.place x true,w,s⟩
+      [("local content", if copies then .preserve else .moveRoot x),
+       ("value mode", if copies then .copy else .move)] := by
+  have order : RuleSite.sortBy id (["value mode", "local content"].eraseDups) =
+      ["local content", "value mode"] := by decide
+  cases copies <;>
+    simp [RuleSite.Valid,RuleSite.claims,sourceRules,valuesOpenJoin,valuesMoved,moved,valuesModesBare,
+      valuesOpenOwned,valuesOpenMove,typesStruct,valuesLocal,opsLoop,elabJoin,elabDecides,
+      logicFactsFlow,elabDropOrder,valuesDropSource,logicVersion,fnContractFinal,localHere,choice,allRules] <;>
+    simp [RuleSite.resolve,RuleSite.supplied,RuleSite.covered,RuleSite.failed] <;>
+    rw [order] <;>
+    simp [RuleSite.mergeAnswers,RuleSite.mergePart] <;>
+    rfl
+
+theorem localSelection (K : Logic T L) (w : World) (s : Context T L) (p x : String) (ty : Ty)
+    (localHere : s.flow.lookup x = some ⟨ty.core,m,.whole y⟩)
+    (noHolds : s.flow.holds = [])
+    (accepted : Build.Yields (select K (sourceRules K) w s p (.localVar x)) v) :
+    OperandOk K (declarations K w) s.flow v.op v.ty v.value v.after := by
+  cases canCopy : w.copies (ty.core : CTy T L) with
+  | true =>
+    have site := bareAnswers K w s x localHere canCopy
+    simp only [Build.Yields, select, localHere, canCopy, Bool.not_true, Bool.false_and,
+      Bool.false_eq_true, ↓reduceIte] at accepted
+    change ((RuleSite.run .source p _ _ _).run allRules _).result = _ at accepted
+    rw [RuleSite.run_ok site] at accepted
+    change Work.Outcome.accept (Selected.mk ty.core (.copy (.loc x)) y s.flow none) = _ at accepted
+    cases accepted
+    exact .copy (.loc localHere) canCopy (runtimeShape ty).1 (by
+      intro h mem
+      simp [State.held,noHolds] at mem)
+  | false =>
+    by_cases owner : m = .owned
+    · subst m
+      have site := bareAnswers K w s x localHere canCopy
+      simp only [Build.Yields, select, localHere, canCopy, Bool.not_false,
+        bne_self_eq_false] at accepted
+      change ((RuleSite.run .source p _ _ _).run allRules _).result = _ at accepted
+      rw [RuleSite.run_ok site] at accepted
+      change Work.Outcome.accept (Selected.mk ty.core (.move (.loc x)) y (take s.flow x) none) =
+        _ at accepted
+      cases accepted
+      refine .move (.loc localHere) (by simp [declarations,canCopy]) (runtimeShape ty).1 (runtimeShape ty).2
+        ⟨?_,?_⟩ ?_
+      · intro h mem
+        simp [State.held,noHolds] at mem
+      · simp [State.exclusive,localHere,Content.sharedOpenOn]
+      · change Writes K (declarations K w) s.flow (path x) .moved (take s.flow x)
+        unfold Writes
+        have noPayload : s.flow.payloadUnder (path x) = none := by
+          apply List.find?_eq_none.mpr
+          intro e _
+          simp [path,RPlace.prefixOf,RPlace.push]
+        rw [noPayload]
+        exact ⟨x,_,.moved,rfl,localHere,.here,rfl⟩
+    · have notOwner : (m != .owned) = true := bne_iff_ne.mpr owner
+      simp [Build.Yields,select,localHere,canCopy,notOwner,Build.blocked,Work.result,Work.replay] at accepted
+
+end CoreStage
+
 namespace LoweringStage
+variable [DecidableEq T]
 
-def unitCall (f x : String) (args : List (Arg T L)) (rest : Stmt T L) : Stmt T L :=
-  .var x (.tuple []) (.assign (.loc x) (.call {callee := .fn f} args [] [] []) (.endE x rest))
+def HoleValid (K : Logic T L) (flow : Flow T L) (p : String) (q : Goal T) (proof : T) : Prop :=
+  ∃ fromFact, Build.Yields (checkHole K flow p q proof fromFact) proof ∧
+    K.hasType flow.logic proof (q.prop K)
 
-inductive CleanupValid : List String → List (Cleanup T L) → Stmt T L → Stmt T L → Prop
-  | done : CleanupValid live [] rest rest
-  | drop : name ∉ live → CleanupValid live cs rest tail →
-      CleanupValid live (.drop ⟨.loc x,[]⟩ c::cs) rest
-        (unitCall c.target name [.val (.move (.loc x))] tail)
-  | endLocal : CleanupValid (live.filter (· != x)) cs rest tail →
-      CleanupValid live (.endLocal x::cs) rest (.endE x tail)
+inductive CleanupValid (K : Logic T L) (p : String) :
+    List String → List (Cleanup T L) → Stmt T L → Stmt T L → Prop
+  | done : CleanupValid K p live [] rest rest
+  | drop : Build.Yields (dropPlace K p x c.before) chosen →
+      name ∉ live → CleanupValid K p live cs rest tail →
+      CleanupValid K p live (.drop ⟨.loc x,[]⟩ c::cs) rest
+        (unitCall c.target name [.val (.move (.loc chosen))] [] [] tail)
+  | endLocal : CleanupValid K p (live.filter (· != x)) cs rest tail →
+      CleanupValid K p live (.endLocal x::cs) rest (.endE x tail)
 
-def savedOperand (name : String) : Operand T L → Operand T L
-  | .move _ => .move (.loc name)
-  | _ => .copy (.loc name)
+inductive BodyValid (K : Logic T L) (h : Header) :
+    String → List String → Plan T L → Stmt T L → Prop
+  | done : BodyValid K h p live .done (.ret (.const .unit) [])
+  | ret : CleanupValid K p live cs (.ret (.const v) []) body →
+      BodyValid K h p live (.ret (.const v) cs) body
+  | direct : Build.Yields (operand p o) o → BodyValid K h p live (.ret o []) (.ret o [])
+  | saved : Build.Yields (operand p o) o → name ∉ live →
+      CleanupValid K p (name::live) cs (.ret (savedOperand name o) []) rest →
+      BodyValid K h p live (.ret o cs) (.var name h.result.core (.assign (.loc name) (.use o) rest))
+  | bind : Build.Yields (operand p o) o → x ∉ live →
+      BodyValid K h (p ++ ".next") (x::live) next rest →
+      BodyValid K h p live (.bind x ty o next) (.var x ty (.assign (.loc x) (.use o) rest))
+  | unpack : BodyValid K h p live next rest →
+      BodyValid K h p live (.unpack x next) (.unpack (.loc x) rest)
+  | call : Build.Yields (operand p o) o → name ∉ live →
+      BodyValid K h (p ++ ".next") live next rest →
+      BodyValid K h p live (.call c o next) (unitCall c.target name [.val o] [] [] rest)
+  | bindCall : Build.Yields (operand p o) o → x ∉ live →
+      BodyValid K h (p ++ ".next") (x::live) next rest →
+      BodyValid K h p live (.bindCall x ty c o next)
+        (.var x ty (.assign (.loc x) (.call {callee := .fn c.target} [.val o] [] [] []) rest))
+  | result : Build.Yields (operand p o) o → name ∉ live →
+      CleanupValid K p (name::live) cs (.ret (.copy (.loc name)) []) rest →
+      BodyValid K h p live (.result c o ty cs)
+        (.var name ty (.assign (.loc name) (.call {callee := .fn c.target} [.val o] [] [] []) rest))
+  | elements :
+      Build.Yields (indexTerm K c.before (p ++ ".left") i) a →
+      Build.Yields (indexTerm K c.before (p ++ ".right") j) b →
+      Build.Yields (indexPair K c.before p i j) (leftIndex,rightIndex) →
+      HoleValid K c.before (p ++ ".left") (.bound a n) first →
+      HoleValid K c.before (p ++ ".right") (.bound b n) second →
+      HoleValid K c.before (p ++ ".apart") (.apart leftIndex rightIndex) distinct →
+      name ∉ live → BodyValid K h (p ++ ".next") live next rest →
+      BodyValid K h p live (.elements c x i j n next)
+        (unitCall c.target name [.mut (.elem (.loc x) (.copy (.loc i)) first),
+          .mut (.elem (.loc x) (.copy (.loc j)) second)] c.posts [distinct] rest)
 
-inductive BodyValid (h : Header) : List String → Plan T L → Stmt T L → Prop
-  | ret : CleanupValid live cs (.ret (.const v) []) body →
-      BodyValid h live (.ret (.const v) cs) body
-  | direct : BodyValid h live (.ret o []) (.ret o [])
-  | saved : name ∉ live → CleanupValid (name::live) cs (.ret (savedOperand name o) []) rest →
-      BodyValid h live (.ret o cs) (.var name h.result.core (.assign (.loc name) (.use o) rest))
-  | bind : x ∉ live → BodyValid h (x::live) next rest →
-      BodyValid h live (.bind x ty o next) (.var x ty (.assign (.loc x) (.use o) rest))
-  | call : name ∉ live → BodyValid h live next rest →
-      BodyValid h live (.call c o next) (unitCall c.target name [.val o] rest)
+/-- The candidate chooses temporary names and proof terms. The plan fixes
+the statement shape. The registered lower rules select drop places and
+indices and check the proposed proofs at their hole sites. -/
+def Valid (K : Logic T L) (h : Header) (plan : Plan T L) (body : Stmt T L) : Prop :=
+  BodyValid K h "body" (headerNames h) plan body
 
-/-- The straight-line plan lowers to the candidate with fresh local
-binders and the plan's cleanup order. The Core judgment checks the
-candidate's types and logic. -/
-def Valid (h : Header) (plan : Plan T L) (body : Stmt T L) : Prop :=
-  let live := h.params.map Prod.fst ++ h.needs.zipIdx.map (fun (_,i) => "$h" ++ toString i)
-  BodyValid h live plan body
+private theorem operand_same (accepted : Build.Yields (operand p o) op) : op = o := by
+  cases o <;> cases accepted <;> rfl
+
+private theorem acceptedBind (accepted : Build.Yields (bindSlot p live x) ()) :
+    x ∉ live := by
+  intro mem
+  simp [bindSlot,mem,Build.Yields,Build.invalidCandidate,Work.result,Work.replay] at accepted
+
+private theorem cleanup_valid (K : Logic T L) (p : String) (cs : List (Cleanup T L))
+    (accepted : Build.Yields (closeAt K p k live cs) out) :
+    CleanupValid K p live cs k out := by
+  induction cs generalizing live out with
+  | nil =>
+    change Work.Outcome.accept k = Work.Outcome.accept out at accepted
+    cases accepted
+    exact .done
+  | cons c rest ih =>
+    cases c with
+    | endLocal x =>
+      simp only [closeAt] at accepted
+      obtain ⟨tail,cleaned,done⟩ := Build.stage_accept accepted
+      change Work.Outcome.accept (.endE x tail) = Work.Outcome.accept out at done
+      cases done
+      exact .endLocal (ih cleaned)
+    | drop pth selected =>
+      obtain ⟨root,fields⟩ := pth
+      cases root with
+      | stat => cases accepted
+      | loc x =>
+        cases fields with
+        | cons => cases accepted
+        | nil =>
+          simp only [closeAt] at accepted
+          obtain ⟨tail,cleaned,h⟩ := Build.stage_accept accepted
+          obtain ⟨place,picked,h⟩ := Build.stage_accept h
+          obtain ⟨op,oper,h⟩ := Build.stage_accept h
+          cases operand_same oper
+          let name := freshSlot (live ++ selected.before.names) "$tmp"
+          change Work.Outcome.accept (unitCall selected.target name [.val (.move (.loc place))]
+            [] [] tail) = Work.Outcome.accept out at h
+          cases h
+          exact .drop picked (fun mem => freshSlot_fresh _ _ (List.mem_append_left _ mem)) (ih cleaned)
+    | exitScope | release => cases accepted
+
+private theorem checkHole_valid (K : Logic T L) (flow : Flow T L) (p : String)
+    (q : Goal T) (hint : T) (fromFact : Bool)
+    (accepted : Build.Checked (checkHole K flow p q hint fromFact) proof) :
+    HoleValid K flow p q proof := by
+  have site : RuleSite.Valid (lowerRules K) ["hole term"] ⟨.candidate hint fromFact,flow⟩
+      [("hole term",.term hint)] := by
+    cases fromFact <;> rfl
+  have result := accepted.1
+  have ready := accepted.2
+  change ((RuleSite.run .lower p _ _ _).run allRules _).result = _ at result
+  change ((RuleSite.run .lower p _ _ _).run allRules _).Ready at ready
+  rw [RuleSite.run_ok site] at result
+  rw [RuleSite.run_ready site] at ready
+  change Work.Outcome.accept hint = Work.Outcome.accept proof at result
+  cases result
+  exact ⟨fromFact,accepted.1,ready.1⟩
+
+private theorem fill_valid {K : Logic T L} {search : Search T L} {flow : Flow T L}
+    (accepted : Build.Checked (fill K search h flow p q) proof) :
+    HoleValid K flow p q proof := by
+  cases fact : search.fact flow.logic (q.prop K) with
+  | some proof => exact checkHole_valid K flow p q proof true (by simpa [fill,fact] using accepted)
+  | none =>
+    cases computed : search.compute (q.prop K) with
+    | some proof =>
+      exact checkHole_valid K flow p q proof false (by simpa [fill,fact,computed] using accepted)
+    | none =>
+      cases linear : search.linear flow.logic (q.prop K) with
+      | some proof =>
+        exact checkHole_valid K flow p q proof false (by simpa [fill,fact,computed,linear] using accepted)
+      | none =>
+        simp only [fill,fact,computed,linear] at accepted
+        obtain ⟨_,_,blocked⟩ := Build.stage_accept accepted.1
+        cases blocked
+
+inductive Straight : Plan T L → Prop
+  | done : Straight .done
+  | ret : Straight (.ret o cs)
+  | bind : Straight next → Straight (.bind x ty o next)
+  | unpack : Straight next → Straight (.unpack x next)
+  | call : Straight next → Straight (.call c o next)
+  | bindCall : Straight next → Straight (.bindCall x ty c o next)
+  | result : Straight (.result c o ty cs)
+  | elements : Straight next → Straight (.elements c x i j n next)
+
+omit [DecidableEq T] in
+private theorem Straight.wrap (v : Selected T L) (straight : Straight plan) : Straight (v.wrap plan) := by
+  unfold Selected.wrap
+  split
+  · exact straight
+  · exact .unpack straight
+
+private theorem straight_body [DecidableEq L] {K : Logic T L} {plan : Plan T L}
+    (valid : SourceStage.BodyValid K rules w p names flow tree plan) : Straight plan := by
+  induction valid with
+  | finish => exact .done
+  | ret _ _ shape => rw [shape]; exact Straight.wrap _ .ret
+  | implicitUnit => exact .ret
+  | bind _ _ _ ih => exact Straight.wrap _ (.bind ih)
+  | call _ _ ih => exact .call ih
+  | result => exact .result
+  | bindCall _ _ _ _ ih => exact .bindCall ih
+  | elements _ _ ih => exact .elements ih
+
+theorem straight_source [DecidableEq L] {K : Logic T L} {plan : Plan T L}
+    (valid : SourceStage.Valid K input plan) : Straight plan := straight_body valid
+
+private theorem lowerNode_valid (K : Logic T L) (search : Search T L) (h : Header)
+    (edge : String → Direction → Build (Body T L)) (straight : Straight plan)
+    (accepted : Build.Checked (lowerWith K search h edge p (.ret (.const .unit) []) live plan) out) :
+    BodyValid K h p live plan out := by
+  induction straight generalizing p live out with
+  | done =>
+    have result := accepted.1
+    change Work.Outcome.accept (.ret (.const .unit) []) = Work.Outcome.accept out at result
+    cases result
+    exact .done
+  | @ret o cs =>
+    have ran := accepted.1
+    simp only [lowerWith] at ran
+    obtain ⟨op,picked,ran⟩ := Build.stage_accept ran
+    cases operand_same picked
+    cases cs with
+    | nil =>
+      change Work.Outcome.accept (.ret o []) = Work.Outcome.accept out at ran
+      cases ran
+      exact .direct picked
+    | cons c rest =>
+      cases o with
+      | const v =>
+        change Build.Yields (Build.stage (Build.act _ (Stmt.ret (.const v) []))
+          (fun ret => closeAt K p ret live (c::rest))) out at ran
+        obtain ⟨tail,ret,clean⟩ := Build.stage_accept ran
+        change Work.Outcome.accept (.ret (.const v) []) = Work.Outcome.accept tail at ret
+        cases ret
+        exact .ret (cleanup_valid K p _ clean)
+      | param | fnAddr => cases picked
+      | move place | copy place =>
+        simp only [List.isEmpty_cons, Bool.false_eq_true, ↓reduceIte] at ran
+        obtain ⟨saved,selection,ran⟩ := Build.stage_accept ran
+        cases operand_same selection
+        obtain ⟨tail,ret,ran⟩ := Build.stage_accept ran
+        change Work.Outcome.accept (.ret _ []) = Work.Outcome.accept tail at ret
+        cases ret
+        obtain ⟨body,cleanup,done⟩ := Build.stage_accept ran
+        cases done
+        exact .saved picked (freshSlot_fresh _ _) (cleanup_valid K p _ cleanup)
+  | @bind next x ty o _ ih =>
+    simp only [lowerWith] at accepted
+    obtain ⟨name,named,h⟩ := Build.stage_checked accepted
+    cases name
+    obtain ⟨op,picked,h⟩ := Build.stage_checked h
+    cases operand_same picked.1
+    obtain ⟨body,rest,done⟩ := Build.stage_checked h
+    cases done.1
+    exact .bind picked.1 (acceptedBind named.1) (ih rest)
+  | @unpack next x _ ih =>
+    simp only [lowerWith] at accepted
+    obtain ⟨body,rest,done⟩ := Build.stage_checked accepted
+    cases done.1
+    exact .unpack (ih rest)
+  | @call next c o _ ih =>
+    simp only [lowerWith] at accepted
+    obtain ⟨op,picked,h⟩ := Build.stage_checked accepted
+    cases operand_same picked.1
+    obtain ⟨body,rest,done⟩ := Build.stage_checked h
+    cases done.1
+    exact .call picked.1 (fun mem => freshSlot_fresh _ _ (List.mem_append_left _ mem)) (ih rest)
+  | @bindCall next x ty c o _ ih =>
+    simp only [lowerWith] at accepted
+    obtain ⟨name,named,h⟩ := Build.stage_checked accepted
+    cases name
+    obtain ⟨op,picked,h⟩ := Build.stage_checked h
+    cases operand_same picked.1
+    obtain ⟨rhs,rhsOk,h⟩ := Build.stage_checked h
+    cases rhsOk.1
+    obtain ⟨body,rest,done⟩ := Build.stage_checked h
+    cases done.1
+    exact .bindCall picked.1 (acceptedBind named.1) (ih rest)
+  | @result c o ty cs =>
+    have ran := accepted.1
+    simp only [lowerWith] at ran
+    obtain ⟨value,picked,ran⟩ := Build.stage_accept ran
+    cases operand_same picked
+    obtain ⟨ret,retOk,ran⟩ := Build.stage_accept ran
+    cases retOk
+    obtain ⟨rest,cleaned,ran⟩ := Build.stage_accept ran
+    obtain ⟨op,picked,ran⟩ := Build.stage_accept ran
+    cases operand_same picked
+    obtain ⟨rhs,rhsOk,ran⟩ := Build.stage_accept ran
+    cases rhsOk
+    cases ran
+    exact .result picked (fun mem => freshSlot_fresh _ _ (List.mem_append_left _ mem))
+      (cleanup_valid K p _ cleaned)
+  | @elements next c x i j n _ ih =>
+    simp only [lowerWith] at accepted
+    obtain ⟨a,firstIndex,h⟩ := Build.stage_checked accepted
+    obtain ⟨b,secondIndex,h⟩ := Build.stage_checked h
+    obtain ⟨first,boundFirst,h⟩ := Build.stage_checked h
+    obtain ⟨second,boundSecond,h⟩ := Build.stage_checked h
+    obtain ⟨⟨leftIndex,rightIndex⟩,pair,h⟩ := Build.stage_checked h
+    obtain ⟨distinct,apart,h⟩ := Build.stage_checked h
+    obtain ⟨args,arguments,h⟩ := Build.stage_checked h
+    cases arguments.1
+    obtain ⟨proofs,proofsOk,h⟩ := Build.stage_checked h
+    cases proofsOk.1
+    obtain ⟨body,rest,h⟩ := Build.stage_checked h
+    obtain ⟨wrapped,callOk,h⟩ := Build.stage_checked h
+    cases callOk.1
+    cases h.1
+    exact .elements firstIndex.1 secondIndex.1 pair.1 (fill_valid boundFirst)
+      (fill_valid boundSecond) (fill_valid apart)
+      (fun mem => freshSlot_fresh _ _ (List.mem_append_left _ mem)) (ih rest)
+
+theorem lower_valid (K : Logic T L) (search : Search T L) (h : Header)
+    (edge : String → Direction → Build (Body T L)) (straight : Straight plan)
+    (accepted : Build.Checked (lower K search h edge "body" (.ret (.const .unit) []) plan) body) :
+    Valid K h plan body :=
+  lowerNode_valid K search h edge straight accepted
 
 end LoweringStage
 end Reference.Shared

@@ -44,6 +44,7 @@ def verdictJson : Status → String × List String
   | none => ("accept", [])
   | some (.reject r) => ("reject",[r])
   | some (.rejectMany rs) => ("reject",rs)
+  | some (.invalidCandidate site why) => ("invalid-candidate",[site,why])
   | some (.gap g) => ("gap",[g])
   | some (.modelError e) => ("model-error",[e])
   | some (.silent part) => ("silent",[part])
@@ -76,7 +77,8 @@ def resultFor (phase : Phase) (kinds : Array String) (tokens : Array Bool) (j : 
       | .reject rule => [rule]
       | .rejectMany rules => rules
       | _ => []).eraseDups
-    let outcome := errors <|> if rejections.isEmpty then statuses.head? else some (.rejectMany rejections)
+    let invalid := statuses.find? fun | .invalidCandidate .. => true | _ => false
+    let outcome := errors <|> invalid <|> if rejections.isEmpty then statuses.head? else some (.rejectMany rejections)
     let (verdict,detail) := verdictJson outcome
     let checks := results.zipIdx.flatMap fun (r,n) => r.checks.map fun c =>
       Json.mkObj [("function",toJson n),("rule",toJson c.rule),("part",toJson c.part),
