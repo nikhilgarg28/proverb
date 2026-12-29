@@ -1,5 +1,5 @@
 //~ question: Are two implementations of one trait rejected when some type is an instance of both?
-//~ spec: core.check.impl, gen.impl.coherence
+//~ spec: core.check.impl, gen.impl.coherence, gen.impl.no-specialization
 //~ rfc: 0007
 
 struct Wrap<T> { v: T }

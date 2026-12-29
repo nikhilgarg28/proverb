@@ -81,12 +81,13 @@ are equivalent. A longer tuple uses the same rule with its prefix as
 the first component and its last element as the second. This grouping
 preserves the conjunction used for tuple equivalence.
 
-The proposed `le_decidable` law gives a proof by cases for this
+The required `TotalOrder::le_decidable` law gives a proof by cases for this
 particular order. For example, `le_total(a, b)` gives at least one
 direction. Even given the forward direction, the proof needs to
 distinguish a tie from a strict comparison to determine whether the
 second component matters. Implementations prove the cases. This law
-provides no runtime value. Its [placement is open](../issues/logical-order-cases.md).
+provides no runtime value. The [decision](../design/decisions/total-order-supplies-comparison-cases.md)
+keeps the proof on `TotalOrder`, so no further component bound is needed.
 
 ## Runtime comparison and model order
 

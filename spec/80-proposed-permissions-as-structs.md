@@ -2,7 +2,8 @@
 
 **Every rule in this chapter is from
 [RFC 0080](../design/rfcs/0080-permissions-as-structs.md), which the owner
-accepted on 2026-12-16. None is implemented yet.** The build follows the
+accepted on 2026-12-16. [RFC 0186](../design/rfcs/0186-phantom-enums.md)
+clarifies the enum case of `types.class.phantom`.** The build follows the
 RFC's order: a Lean prototype, then the Lean model, then the compiler. When
 it lands, these rules join chapters 2, 5, 8 and 13, and the permission
 rules the RFC lists under Rules are removed or revised. Until then the
@@ -31,7 +32,9 @@ arguments: equality of logical terms, never of addresses or runtime values.
 r[types.class.phantom]
 `Phantom` is a marker trait for types with no runtime representation.
 `#[derive(Phantom)]` on a struct or an enum is accepted only when every
-field's type is `Phantom`; it is never derived without being asked for.
+field's type is `Phantom`. A runtime enum must also have at most one
+variant and no explicit representation. Such an enum with the derive
+stores no tag. The marker is never derived without being asked for.
 `()`, the logical types and the proof types are `Phantom`.
 
 r[erase.phantom]

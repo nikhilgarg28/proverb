@@ -1,0 +1,13 @@
+{
+  "question": "Does the tuple expose unit Needs and precisely Journal as NeedsMut when overlap is known?",
+  "spec": [
+    "ops.using.needs"
+  ],
+  "rfc": "0185",
+  "issue": "issues/scope-tuple-needs.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::lifetime::Scope;\nuse std::perm::Fungible;\n\n#[derive(Phantom, Fungible)]\npub struct Journal { _seal: () }\n\nfn known<S: Scope<Needs = (), NeedsMut = Journal, Holds = ((), ())>>(_s: &S) {}\n\npub fn pair<A: Scope<Needs = Journal, NeedsMut = (), Holds = ()>, B: Scope<Needs = (), NeedsMut = Journal, Holds = ()>>(t: &(A, B)) {\n    known(t);\n}\n"
+  }
+}

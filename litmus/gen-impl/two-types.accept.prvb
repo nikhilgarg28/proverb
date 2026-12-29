@@ -1,5 +1,5 @@
 //~ question: Does a call through a bound reach each type's own implementation?
-//~ spec: gen.impl.coherence, core.check.impl, core.check.trait
+//~ spec: gen.impl.coherence, core.check.impl, core.check.trait, gen.impl.no-specialization
 //~ rfc: 0007
 
 trait Side { fn side(&self) -> u32; }

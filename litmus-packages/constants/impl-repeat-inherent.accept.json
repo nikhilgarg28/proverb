@@ -1,0 +1,12 @@
+{
+  "question": "Does the selected inherent method apply to Grid<3, 3> when a same-named trait method is available?",
+  "spec": [
+    "gen.impl.const"
+  ],
+  "rfc": "0184",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "struct Grid<const R: usize, const C: usize> {}\ntrait Mark { fn mark(&self) -> u32; }\nimpl<const N: usize> Grid<N, N> { fn mark(&self) -> u32 { 1 } }\nimpl<const R: usize, const C: usize> Mark for Grid<R, C> { fn mark(&self) -> u32 { 2 } }\nfn test(g: &Grid<3, 3>) -> u32 { g.mark() }\nfn main() {}\n"
+  }
+}

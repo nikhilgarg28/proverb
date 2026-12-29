@@ -1,0 +1,17 @@
+{
+  "question": "Can a shared Journal satisfy the same tuple when one component needs a mutable loan?",
+  "spec": [
+    "ops.using.needs"
+  ],
+  "rfc": "0185",
+  "issue": "issues/scope-tuple-needs.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::lifetime::Scope;\nuse std::perm::Fungible;\n\n#[derive(Phantom, Fungible)]\npub struct Journal { _seal: () }\n\nfn inside<S: Scope>(s: &S) needs(&S::Needs, &mut S::NeedsMut, &mut S::Holds) {\n    using s {}\n}\n\npub fn pair<A: Scope<Needs = Journal, NeedsMut = (), Holds = ()>, B: Scope<Needs = (), NeedsMut = Journal, Holds = ()>>(t: &(A, B)) needs(&Journal) {\n    inside(t);\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "Journal"
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "question": "Does a TotalOrder bound supply a proof by cases for its order?",
+  "spec": [
+    "gen.std.logical"
+  ],
+  "rfc": "0179",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::logical::TotalOrder;\n\nlogic fn cases<T: TotalOrder>(a: T, b: T) -> @(T::le(a, b) || !T::le(a, b)) {\n    T::le_decidable(a, b)\n}\n"
+  }
+}

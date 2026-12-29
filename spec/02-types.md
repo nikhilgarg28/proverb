@@ -59,8 +59,10 @@ struct VecIn<a: AllocId, T> {
 ```
 
 r[types.enum]
-An enum has variants with payloads. Its tag is stored at run time. Rust-like
-`match` takes it apart.
+An enum has variants with payloads. A runtime enum keeps its tag except
+as [mach.value.size](82-proposed-machine-model.md) and
+[types.class.phantom](80-proposed-permissions-as-structs.md) specify.
+Rust-like `match` takes it apart.
 
 r[types.decl.finite]
 A struct, enum or union holds its runtime fields and payloads inline, so

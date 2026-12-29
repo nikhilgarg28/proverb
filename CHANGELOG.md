@@ -3,6 +3,34 @@
 What changed in the specification and why. The specification itself states
 only the current rules; the history lives here.
 
+## 2026-12-29
+
+### Phantom enum tags (RFC 0186, accepted)
+
+A runtime enum that requests `Phantom` needs zero or one variant, only
+Phantom fields and no explicit representation. Its layout omits the tag.
+
+### Roots on foreign entry (RFC 0187, accepted)
+
+The foreign caller must hold the listed authority. The boundary grants
+each listed root by value, fresh for each invocation. A borrowed root
+in a defined extern's needs is rejected.
+
+## 2026-12-28
+
+### Borrowing a permission in two modes in a tuple scope (RFC 0185, accepted)
+
+If one component needs `&J` and another needs `&mut J`, one mutable
+`J` suffices for the tuple (`ops.using.needs`). Unknown overlap leaves
+the tuple projection abstract. Each component still keeps its own
+`Holds` positions.
+
+### Proof by cases on logical orders (RFC 0179, accepted)
+
+Every `TotalOrder` implementation supplies `le_decidable` (`gen.std.logical`).
+The existing bound therefore suffices to distinguish a tie from strict
+order in a lexicographic comparison. The proof has no runtime cost.
+
 ## 2026-12-27
 
 ### Four more steps for claims (RFC 0174, accepted)

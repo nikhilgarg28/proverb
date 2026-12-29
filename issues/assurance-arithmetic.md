@@ -429,3 +429,39 @@ examples". New since the 2026-12-02 audit: 540 Core cases carry one
 shared `assert` with a bare `abort`, so the Core change is one change to
 the exporter rather than one per case. The owner chose on 2026-12-08 to
 finish this audit and a fresh review before RFC 0003 is accepted.
+
+### 2026-12-28, checking generic Discard obligations for PR #933
+
+The allocator migration above affects three examples attributed to
+`types.param.discard`. [RFC 0049](../design/decisions/rfc-0049-accepted.md)
+settles their class obligations. No program, verdict or error mark has
+changed.
+
+- [linear-in-unmarked-param](../litmus/types-param/linear-in-unmarked-param.reject.prvb)
+  expects P0225 because the element parameter is unmarked. The current
+  [Vec declaration](../std/vec.prvb) marks it `?Discard`. A linear
+  `Ticket` is a valid element. By [the container rule](../spec/49-proposed-drop-contracts.md),
+  `Vec<Ticket, Malloc>` then has no applicable destructor. A live vector
+  must be dealt with even when its allocator is in scope. Rejection of
+  this program cannot demonstrate the claimed bound error.
+- [linear-elements-consumed](../litmus/types-param/linear-elements-consumed.accept.prvb)
+  uses the older `VecIn` interface. It illustrates moving an element out
+  and consuming it, independent of the current allocator interface.
+- [linear-payload-not-dropped](../litmus/core-case-consume/linear-payload-not-dropped.reject.prvb)
+  already fails at `Maybe<T>` as recorded in [M1-29](chapter13-migration-expectations.md).
+  An unmarked enum parameter requires Discard. Giving the enum its own
+  `?Discard` marker isolates the intended rejection in the body.
+
+For a future migration, isolate the instantiation check with a local
+`struct Wrap<T> { item: T }`. These signatures distinguish it without
+allocating or abandoning a value.
+
+```
+fn bad(x: Wrap<Ticket>) -> Wrap<Ticket> { x }
+fn ok(x: Wrap<u32>) -> Wrap<u32> { x }
+```
+
+With `struct Wrap<T: ?Discard> { item: T }`, both signatures are legal.
+Changing the body to abandon `x` then distinguishes a linear payload
+from a Discard payload. Recheck the diagnostic site separately when
+the decided examples are migrated.

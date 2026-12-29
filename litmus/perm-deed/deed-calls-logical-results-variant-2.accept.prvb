@@ -1,6 +1,5 @@
-//~ question: Do share calls bind checked logical results, and is it rejected when `let` is written as `read_proof<R>(asset, value, &share, valid); let`?
+//~ question: May a caller discard a proof, then call the erased helper again with the same shared permission?
 //~ spec: perm.deed, fn.contract.return
-//~ rfc: 0080
 
 use std::proof::Goal;
 use std::perm::Charter;
@@ -45,7 +44,8 @@ use std::perm::{Asset, Share as Permission};
 #[attr(Erase)] fn relay<R: ?Discard + Charter>(
     asset: Asset<R>, value: R, share: &Permission<R, asset, value>, valid: @(R::valid(value))
 ) -> @(R::valid(value)) {
-    read_proof<R>(asset, value, &share, valid); let proof = read_proof<R>(asset, value, &share, valid); //~ error[P0300]: the compiler cannot translate a discarded logical charter result yet
+    read_proof<R>(asset, value, &share, valid);
+    let proof = read_proof<R>(asset, value, &share, valid);
     let n = read_value<R>(asset, value, &share);
     check_fixed<R>(asset, value, &share, 7, seven());
     let same_proof = read_proof<R>(asset, value, &share, proof);
@@ -77,3 +77,5 @@ logic fn seven() -> @(7 === 7) { _ }
     let proof = concrete_proof(asset, &share);
     proof
 }
+
+//~ run: main() => 42

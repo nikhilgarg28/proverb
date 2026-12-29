@@ -1,0 +1,17 @@
+{
+  "question": "Does omitting only le_decidable reject a TotalOrder implementation?",
+  "spec": [
+    "gen.std.logical",
+    "gen.trait.laws"
+  ],
+  "rfc": "0179",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::logical::{PartialEquiv, Equiv, TotalOrder};\n\n#[derive(Logical, Copy, PartialEquiv, Equiv)]\nstruct Key { n: Nat }\n\nimpl TotalOrder for Key {\n    logic fn le(a: Self, b: Self) -> Prop {\n        <Nat as TotalOrder>::le(a.n, b.n)\n    }\n\n    logic fn le_refl(a: Self) -> @(<Self as TotalOrder>::le(a, a)) {\n        <Nat as TotalOrder>::le_refl(a.n)\n    }\n\n    logic fn le_total(a: Self, b: Self) -> @(\n        <Self as TotalOrder>::le(a, b) || <Self as TotalOrder>::le(b, a)\n    ) {\n        <Nat as TotalOrder>::le_total(a.n, b.n)\n    }\n\n    logic fn le_trans(\n        a: Self, b: Self, c: Self,\n        ab: @(<Self as TotalOrder>::le(a, b)),\n        bc: @(<Self as TotalOrder>::le(b, c)),\n    ) -> @(<Self as TotalOrder>::le(a, c)) {\n        <Nat as TotalOrder>::le_trans(a.n, b.n, c.n, ab, bc)\n    }\n\n    logic fn le_antisym(\n        a: Self, b: Self,\n        ab: @(<Self as TotalOrder>::le(a, b)),\n        ba: @(<Self as TotalOrder>::le(b, a)),\n    ) -> @(a == b) {\n        <Nat as TotalOrder>::le_antisym(a.n, b.n, ab, ba)\n    }\n\n    logic fn le_of_equiv(a: Self, b: Self, eq: @(a == b)) -> @(\n        <Self as TotalOrder>::le(a, b) && <Self as TotalOrder>::le(b, a)\n    ) {\n        <Nat as TotalOrder>::le_of_equiv(a.n, b.n, eq)\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "is missing `le_decidable`"
+  }
+}

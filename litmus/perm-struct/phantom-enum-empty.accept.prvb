@@ -1,0 +1,9 @@
+//~ question: May an enum with no variants derive Phantom?
+//~ spec: types.class.phantom, types.enum, mach.value.size
+//~ rfc: 0186
+
+#[derive(Phantom)]
+enum Void {}
+
+fn main() -> u32 { 0 }
+//~ run: main() => 0
