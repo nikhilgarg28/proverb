@@ -47,7 +47,11 @@ None.
 
 | Rule | Examples |
 |---|---|
-| `logic.facts.exits` | `litmus/logic-facts/shared-proofs-join-maximum.accept.prvb`, `litmus/logic-facts/shared-proofs-join-equality.accept.prvb`, `litmus/logic-facts/shared-proofs-join-condition.reject.prvb`, `litmus/logic-facts/shared-proofs-join-condition-variant-2.reject.prvb` |
+| `logic.facts.exits` | `litmus/logic-facts/shared-proofs-join-maximum.accept.prvb`, `litmus/logic-facts/shared-proofs-join-equality.accept.prvb` |
+
+The two existing `shared-proofs-join-condition` rejection cases are
+retagged to the common-facts rule. Their source and expected errors are
+unchanged.
 
 ## Reworded rules
 
