@@ -27,3 +27,8 @@ that fact on every producer of text. Cover a non-ASCII literal, embedded
 zeroes and a validated subslice. Reject an unchecked byte-to-text call,
 a loan outliving its source and a mutable byte view of text. The shared
 representation alone does not establish validity.
+
+## Log
+
+### 2026-12-29, work on std text
+A direct reborrow failed type checking while implementing the shared view.

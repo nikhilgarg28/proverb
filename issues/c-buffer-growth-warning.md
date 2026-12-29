@@ -18,3 +18,8 @@ C execution passed. Check why the compiler still sees the sentinel in
 this path and verify the optimized output with sanitizers. Keep the
 warning active. The text test builds its input with individual pushes,
 which also exercises growth across capacity boundaries.
+
+## Log
+
+### 2026-12-29, work on std text
+Observed during the optimized C test with the specialized representation.
