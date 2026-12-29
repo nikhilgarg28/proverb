@@ -47,6 +47,10 @@ pub enum Mode {
 /// What a type is applied from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Data {
+    /// Keep the complete binder identity for matching. The sole argument
+    /// is the payload, used to compute its structural classes.
+    Any(Kind),
+    Bound(u32, u32, u8),
     Item(ItemId),
     Tuple,
     /// the logical arrow `A -> B`

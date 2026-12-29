@@ -466,3 +466,35 @@ fn main(){let a=mk();let b=mk();prove!(a===b);}
     let out = w.run(&["check", "main.prvb"]);
     assert!(!out.status.success() && String::from_utf8_lossy(&out.stderr).contains("P0312"));
 }
+#[test]
+fn any_payload_classes_follow_the_body_and_its_binders() {
+    let w = Workspace::new();
+    for (ty, argument, missing) in [
+        ("Any<|S:Show| -> (Box<S, Malloc>, u32)>", "x", "Discard"),
+        ("Any<|S:Show| -> Box<S, Malloc>>", "Some(x)", "Discard"),
+        ("Any<|S:Show + ?Send| -> Hold<S>>", "x", "Send"),
+        ("Any<|S:Show| -> Hold<S>>", "x", ""),
+    ] {
+        w.write(
+            "main.prvb",
+            format!(
+                "
+use std::boxed::Box;
+trait Show {{ fn show(&self) -> u32; }}
+struct Hold<T: ?Send> {{v:Ptr<T>}}
+fn eat<T>(_v:T) {{}}
+fn test(x:{ty}) {{eat({argument});}}
+fn main() {{}}
+"
+            ),
+        );
+        let out = w.run(&["check", "main.prvb"]);
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            out.status.success() == missing.is_empty()
+                && (missing.is_empty() || err.contains("P0225") && err.contains(missing))
+                && !err.contains("P09"),
+            "{ty}: {err}"
+        );
+    }
+}

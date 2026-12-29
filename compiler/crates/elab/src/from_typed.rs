@@ -20601,7 +20601,15 @@ impl<'a> Body<'a> {
     /// after them.
     fn match_rows<'e>(&mut self, rows: Vec<Row<'e>>, arms: &[ArmRef<'e>], dest: Dest) -> R<()> {
         let rows = self.normalize(rows)?;
-        let rows = self.hoist(rows, false)?;
+        // Open a shared column before the result join. The guard and all
+        // alternatives must see the same opened value at the join.
+        let opens = rows.len() > 1
+            && rows.iter().all(|r| {
+                r.cols
+                    .first()
+                    .is_some_and(|c| matches!(c.pat.kind, t::PatKind::Any { .. }))
+            });
+        let rows = self.hoist(rows, opens)?;
         let leaves = self.count_leaves(rows.clone(), arms)?;
         // an arm's code runs inside the `open` of its trait value
         // patterns only when one path reaches it
@@ -22107,8 +22115,22 @@ impl<'a> Body<'a> {
             self.level += 1;
         }
         let shared = matches!(exits[row.arm], ArmExit::Join(_));
+        // A failed guard must leave the opened package available to
+        // the next arm. Move the payload only once the guard succeeds.
+        let mut before = row.clone();
+        let deferred = arm.guard.is_some() && arm.pat.is_some_and(has_any);
+        if deferred {
+            before.binds.retain(|(x, place, how)| {
+                if *how == Binding::Value {
+                    self.aliases.insert(*x, place.clone());
+                    false
+                } else {
+                    true
+                }
+            });
+        }
         self.bind_row(
-            row,
+            &before,
             arm.node,
             arm_scope || chain_scope,
             !shared || matches!(arm.code, ArmCode::Tested),
@@ -22180,6 +22202,13 @@ impl<'a> Body<'a> {
                 bound: bound.collect(),
             };
             if value {
+                if deferred {
+                    let mut payload = row.clone();
+                    payload
+                        .binds
+                        .retain(|(x, _, b)| *b == Binding::Value && fx.aliases.remove(x).is_some());
+                    fx.bind_row(&payload, arm.node, false, !shared, false)?;
+                }
                 return fx.having_found(found, |fx| go(fx, arrivals));
             }
             let (holds, level) = (fx.alias_holds.clone(), fx.level);
@@ -22610,7 +22639,8 @@ impl<'a> Body<'a> {
         });
         if col.by_value
             && let t::PatKind::Any { sub, .. } = &col.pat.kind
-            && matches!(sub.kind, t::PatKind::Struct { .. } | t::PatKind::Tuple(_))
+            && (rows.len() > 1
+                || matches!(sub.kind, t::PatKind::Struct { .. } | t::PatKind::Tuple(_)))
         {
             let ty = self.body_ty(sub.node, sub.ty)?;
             let p = c::Place::AnyPayload {

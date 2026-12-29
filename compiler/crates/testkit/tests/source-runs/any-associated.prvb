@@ -11,8 +11,15 @@ trait Make { type Item: Tag; fn mk(&self) -> Self::Item; }
 impl Make for u32 { type Item = u32; fn mk(&self) -> u32 { self } }
 fn hide(x: u32) -> Some<|T: Make| -> T> { x }
 
+struct Stored<T> { v: T }
+
 fn main() -> u32 needs(Heap, Abort) {
     let n = hide(42u32).mk().tag();
+    let m = hide(n).mk();
+    let pair = (hide(m.tag()).mk(), 1u32);
+    let record = Stored { v: hide(pair.0.tag()).mk() };
+    let array = [hide(record.v.tag()).mk()];
+    let n = array[0].tag();
     let x: Box<u32, Malloc> = Box::new(n).or_abort();
     let m: Message = Any(x);
     let Any::<T>(b) = m;

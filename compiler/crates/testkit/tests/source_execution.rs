@@ -1875,6 +1875,11 @@ fn trait_values_in_opened_aggregates() {
 }
 
 #[test]
+fn trait_value_patterns_preserve_the_opened_evidence() {
+    assert_source_returns_42(include_str!("source-runs/any-patterns.prvb"));
+}
+
+#[test]
 fn trait_values_with_associated_outputs() {
     assert_source_returns_42(include_str!("source-runs/any-associated.prvb"));
 }

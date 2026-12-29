@@ -1789,8 +1789,44 @@ impl Fx<'_, '_> {
                 ..
             } => {
                 let targs: Vec<Ty> = targs.iter().map(|t| self.close(t)).collect();
-                let Some(Ty::Param { name }) = targs.first() else {
-                    return Ok(None);
+                let table = match targs.first() {
+                    Some(Ty::Param { name }) => self
+                        .bound_table(name, r#trait, &targs[1..])
+                        .ok_or_else(|| unsupported("a member call through a bound not declared"))?,
+                    Some(Ty::Assoc {
+                        r#trait: family,
+                        args: parents,
+                        name,
+                        ..
+                    }) if matches!(parents.first(), Some(Ty::Param { .. })) => {
+                        let Ty::Param { name: p } = &parents[0] else {
+                            unreachable!()
+                        };
+                        let table =
+                            self.bound_table(p, family, &parents[1..]).ok_or_else(|| {
+                                unsupported("a projected receiver without a member table")
+                            })?;
+                        let decl = trait_decl(self.cx, family)?;
+                        let sigma = trait_subst(self.cx, family, parents)?;
+                        let i = decl
+                            .assoc_bounds
+                            .iter()
+                            .position(|(n, b)| {
+                                n == name
+                                    && b.r#trait == *r#trait
+                                    && bound_at(self.cx, b, &[], &sigma, &vec![], &self.scope).args
+                                        [..]
+                                        == targs[1..]
+                            })
+                            .ok_or_else(|| {
+                                unsupported("a projected receiver without this bound")
+                            })?;
+                        let field = data::Given::Receiver.field(self.cx, family)? + 1 + i;
+                        let ptr =
+                            self.entry_read(Place::local(table).deref().field(field), byte_ptr());
+                        self.entry_cast(ptr, RTy::table(r#trait))
+                    }
+                    _ => return Ok(None),
                 };
                 if self.shared.is_none() && !types.is_empty() {
                     return Err(unsupported("a trait value"));
@@ -1806,9 +1842,6 @@ impl Fx<'_, '_> {
                             .map(Some);
                     }
                 }
-                let table = self
-                    .bound_table(name, r#trait, &targs[1..])
-                    .ok_or_else(|| unsupported("a member call through a bound not declared"))?;
                 let members = runtime_members(self.cx, r#trait)?;
                 let k = members
                     .iter()
@@ -2604,7 +2637,11 @@ impl Fx<'_, '_> {
             }
             if !matches!(
                 t,
-                Ty::Named { .. } | Ty::Tuple { .. } | Ty::Ptr { .. } | Ty::Array { .. }
+                Ty::Named { .. }
+                    | Ty::Tuple { .. }
+                    | Ty::Ptr { .. }
+                    | Ty::Array { .. }
+                    | Ty::Assoc { .. }
             ) {
                 return Err(unsupported("a compound record containing an opened type"));
             }

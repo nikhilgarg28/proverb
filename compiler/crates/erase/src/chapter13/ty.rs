@@ -655,7 +655,7 @@ impl<'p> Cx<'p> {
 
     /// The implementation the evidence names, the types its parameters
     /// take, and the evidence for their bounds.
-    fn named_impl(&self, e: &c::Ev) -> Option<(Cow<'p, c::Impl>, Subst, EvSubst)> {
+    pub(super) fn named_impl(&self, e: &c::Ev) -> Option<(Cow<'p, c::Impl>, Subst, EvSubst)> {
         let c::Ev::Impl {
             name, types, reqs, ..
         } = e

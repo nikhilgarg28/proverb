@@ -855,7 +855,25 @@ impl<'a> Emit<'a> {
         file: FileId,
     ) -> Self {
         let mut opened: Vec<String> = Vec::with_capacity(body.opened.len());
+        // Match compilation opens the scrutinee once. Alpha-rename
+        // binders of the same column before emitting locals and evidence.
+        // Source checking still uses distinct parameters for each arm.
+        let mut columns = FastMap::<_, String>::default();
         for o in &body.opened {
+            let column = resolved
+                .world
+                .file(file)
+                .parsed
+                .tree
+                .node(o.pattern)
+                .parent()
+                .filter(|arm| arm.kind() == K::MatchArm)
+                .and_then(|arm| arm.parent())
+                .map(|m| (m.index(), o.binder));
+            if let Some(name) = column.and_then(|key| columns.get(&key)) {
+                opened.push(name.clone());
+                continue;
+            }
             let taken =
                 |n: &str| generics.iter().any(|g| g.name == n) || opened.iter().any(|m| m == n);
             let mut name = o.name.clone();
@@ -863,6 +881,9 @@ impl<'a> Emit<'a> {
             while taken(&name) {
                 k += 1;
                 name = format!("{}${k}", o.name);
+            }
+            if let Some(key) = column {
+                columns.insert(key, name.clone());
             }
             opened.push(name);
         }
@@ -1616,7 +1637,42 @@ impl<'a> Emit<'a> {
             // `<T as Trait<..>>::Name`: the receiver first, then the trait's
             // arguments
             Kind::Associated(item, member, l, own) => {
-                let parts = self.view.list(l).to_vec();
+                let mut parts = self.view.list(l).to_vec();
+                // Resolve projections after substituting the witness, including
+                // projections nested inside a pattern or aggregate type.
+                if args.is_none()
+                    && let Some(base) = parts.first_mut()
+                {
+                    let hidden = match self.view.kind(*base) {
+                        Kind::Opaque(f, k, l) => {
+                            self.sigs.hidden_type(f, k).map(|ty| (ty, Some(l)))
+                        }
+                        Kind::Param(i) => self
+                            .body
+                            .let_hidden
+                            .iter()
+                            .find(|p| p.0 == i)
+                            .map(|p| (p.1, None)),
+                        _ => None,
+                    };
+                    if let Some((hidden, params)) = hidden {
+                        let mut store =
+                            crate::ty::Types::resume(&self.sigs.interner, self.view.local.clone());
+                        *base = match params {
+                            Some(l) => {
+                                crate::ty::Store::subst(&mut store, hidden, self.view.list(l))
+                            }
+                            None => hidden,
+                        };
+                        let list = store.mk_list(&parts);
+                        let projection = store.mk(Kind::Associated(item, member, list, own));
+                        self.read_more(at, store.into_local())?;
+                        if projection != ty {
+                            return self.ty_in(at, projection, None);
+                        }
+                    }
+                }
+
                 let index_args = self.view.list(own).to_vec();
                 // Parameters in a substituted signature belong to the
                 // callee, not to this implementation.

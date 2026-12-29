@@ -68,6 +68,7 @@ struct Builder<'a, 'r, S> {
     store: &'a S,
     needs: Vec<ItemId>,
     opaques: Vec<(Ty, bool)>,
+    binders: Vec<crate::ty::List>,
 }
 fn parameters(ps: &[Generic], trait_scope: bool) -> Result<Vec<model::TypeParameter>> {
     let mut parameters = Vec::new();
@@ -96,6 +97,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             store,
             needs: vec![],
             opaques: vec![],
+            binders: vec![],
         }
     }
     /// Make each opaque result available only through its declared
@@ -222,10 +224,40 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             | Kind::Prop
             | Kind::Proof
             | Kind::Numeral(_)) => model::Ty::Atom(kind),
-            // A trait value field does not expose its binder to matching.
-            // In particular, reading the declaration of a wrapper impl
-            // must not fail a query for an unrelated receiver.
-            kind @ Kind::Any(..) => model::Ty::Atom(kind),
+            kind @ Kind::Any(binders, body) => {
+                self.binders.push(binders);
+                let payload = self.encode(body, trait_scope);
+                self.binders.pop();
+                match payload {
+                    Ok(body) => {
+                        model::Ty::Apply(model::Data::Any(kind), [body].into(), List::new())
+                    }
+                    // An unsupported payload must not prevent matching a
+                    // wrapper for an unrelated trait query.
+                    Err(_) => model::Ty::Atom(kind),
+                }
+            }
+            Kind::BoundVar(depth, i) => {
+                let list = *self
+                    .binders
+                    .iter()
+                    .rev()
+                    .nth(depth as usize)
+                    .ok_or("unbound Any parameter")?;
+                if i as usize >= self.store.read_len(list) {
+                    return Err("invalid Any binder".into());
+                }
+                let Kind::Hidden(_, flags) =
+                    self.store.read_kind(self.store.read_at(list, i as usize))
+                else {
+                    return Err("invalid Any binder".into());
+                };
+                model::Ty::Apply(
+                    model::Data::Bound(depth, i, flags),
+                    List::new(),
+                    List::new(),
+                )
+            }
             Kind::Arrow(a, b) => model::Ty::Apply(
                 model::Data::Arrow,
                 [self.encode(a, trait_scope)?, self.encode(b, trait_scope)?].into(),
@@ -958,6 +990,8 @@ fn decode(store: &mut impl Store, sigs: &Sigs, t: &model::Ty, trait_scope: bool)
                 (model::Data::Arrow, &[a, b]) => Kind::Arrow(a, b),
                 (model::Data::Arrow, _) => return Err("wrong source arrow arity".into()),
                 (model::Data::Item(id), _) => Kind::Adt(*id, store.mk_list(&ts)),
+                (model::Data::Any(kind), _) => *kind,
+                (model::Data::Bound(depth, i, _), _) => Kind::BoundVar(*depth, *i),
                 (model::Data::Tuple, _) => Kind::Tuple(store.mk_list(&ts)),
             }
         }
@@ -1617,19 +1651,6 @@ pub(crate) fn parameter_requirements(
 ) -> Result<CallEvidence> {
     if actual.is_empty() && generics.is_empty() && required.is_empty() {
         return Ok(CallEvidence::Satisfied(Vec::new(), Vec::new()));
-    }
-    // Matching keeps a trait value opaque. A payload explicitly declared
-    // !Discard still cannot be passed where the callee may discard it.
-    // Check this before dictionary selection can fall back to direct evidence.
-    for (i, (&t, p)) in actual.iter().zip(generics).enumerate() {
-        if p.kind == GenericKind::Type
-            && !p.maybe_linear
-            && let Kind::Any(_, body) = store.kind(t)
-            && let Kind::Adt(id, _) = store.kind(body)
-            && sigs.adts.get(&id).is_some_and(|a| a.not_discard)
-        {
-            return Ok(CallEvidence::Missing(RequirementFailure::Discard(i)));
-        }
     }
     // Scalar classes are intrinsic and bare parameters carry their own.
     // Exact bounds on those parameters already supply the dictionaries.
