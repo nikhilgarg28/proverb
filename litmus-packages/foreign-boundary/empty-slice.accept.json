@@ -1,0 +1,14 @@
+{
+  "question": "May C pass a null pointer with length 0 for a slice?",
+  "spec": [
+    "foreign.borrow.empty",
+    "foreign.caller"
+  ],
+  "rfc": "0115",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/caller.c": "#include \"app.h\"\nsize_t none(void) { return length(NULL, 0); }\n",
+    "app/src/lib.prvb": "pub extern fn length(data: &[u8]) -> usize { data.len() }\n"
+  }
+}
