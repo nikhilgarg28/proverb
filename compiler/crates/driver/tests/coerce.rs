@@ -737,3 +737,20 @@ fn nested_wrappers_keep_every_part_across_a_join_or_cut() {
     source.push_str("42\n}\n");
     runs::runs(&source);
 }
+
+#[test]
+fn a_nested_guard_sees_the_checked_inner_snapshot() {
+    let declarations = r#"
+use foundation::mem::Coerce;
+#[repr(transparent)] struct Even { n: u32, h: @(n % 2 === 0) }
+#[repr(transparent)] struct Big { e: Even, h: @(e.n > 10) }
+fn convert(x: u32) -> Big needs(@(x === 42)) { x.coerce() }
+"#;
+    runs::runs(&format!(
+        "{declarations}\nfn main() -> u32 {{ convert(42u32).e.n }}"
+    ));
+    for bad in ["10", "11"] {
+        let bad = declarations.replace("=== 42", &format!("=== {bad}"));
+        runs::refused(&format!("{bad}\nfn main() {{}}"), "P0312", "cannot prove");
+    }
+}

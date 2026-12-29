@@ -5306,20 +5306,33 @@ def takes := "foundation::mem::takes"
 def returns := "foundation::mem::returns"
 def sameParts := "foundation::mem::same_parts"
 
+/-- A snapshot under the proofs needed to build it, outermost first.
+The obligations themselves are emitted separately. A later predicate is
+quantified over these witnesses, never over an arbitrary inner snapshot. -/
+structure Built where
+  value : KTm
+  binders : List KTm := []
+
 def construct (K : Logic KTm KTy) (P : Program) (T : Ty) (d : StructDecl)
-    (v : KTm) : Option (Option KTm × List KTm) := do
+    (inner : Built) : Option (Built × List KTm) := do
   let mut values : List (String × KTm) := []
   let mut goals := []
+  let mut binders := inner.binders
+  let mut payload := inner.value
   for ((f, t), i) in (← fieldsOf P T).zipIdx do
     if d.coerceField == some i then
-      values := values ++ [(f, v)]
+      values := values ++ [(f, payload)]
     else if d.proofs.contains f then
       let .logical A _ := t | none
       let .ty p := K.subst (.fields values) A | none
-      goals := goals ++ [p]
+      goals := goals ++ [binders.foldr KTm.pi p]
+      binders := binders ++ [p]
+      payload := payload.lift 1 0
+      values := values.map (fun (n, x) => (n, x.lift 1 0))
+      values := values ++ [(f, .bound 0)]
     else
       values := values ++ [(f, K.tuple t [])]
-  return (if d.proofs.isEmpty then some (K.struct T values) else none, goals)
+  return (⟨K.struct T values, binders⟩, goals)
 
 /-- The expression of a relation at smaller types, with the same
 implicit arguments the elaborator supplies. -/
@@ -5387,8 +5400,8 @@ def corresponding (K : Logic KTm KTy) (P : Program) (m : Option String) :
     return andProp (eq (c "Nat") count total) atIndex
 
 def conditions (K : Logic KTm KTy) (P : Program) (m : Option String) (loan : Bool) (kind : String) :
-    Row → Ty → Ty → Option KTm → Option (Option KTm × List KTm)
-  | .same, _, _, x => some (x, [])
+    Row → Ty → Ty → Option KTm → Option (Option Built × List KTm)
+  | .same, _, _, x => some (x.map (fun value => { value }), [])
   | .byId, _, _, _ => some (none, [])
   | .given, A, B, x => do
     if kind == coerces then return (none, [])
@@ -5405,12 +5418,12 @@ def conditions (K : Logic KTm KTy) (P : Program) (m : Option String) (loan : Boo
     match v with
     | none =>
       if d.proofs.isEmpty then return (none, ps)
-      let (_, guards) ← construct K P B d (.bound 0)
+      let (_, guards) ← construct K P B d { value := .bound 0 }
       let premise := relation P sameParts A U [((← x).lift 1 0), .bound 0]
       return (none, ps ++ [.pi (image P U) (.pi premise ((all guards).lift 1 0))])
     | some a =>
       let (u, qs) ← construct K P B d a
-      return (u, ps ++ qs)
+      return (some u, ps ++ qs)
   | .each r, A, B, x => do
     let (T, U) ← match A, B with
       | .array T _, .array U _ | .slice T, .slice U => some (T, U)

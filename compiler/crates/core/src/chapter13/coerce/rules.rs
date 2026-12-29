@@ -134,6 +134,22 @@ fn each_index(st: &mut Store, n: Tm, body: Tm) -> Tm {
     mk::pi(st, nat, inner)
 }
 
+// A snapshot built under one binder per proof field. Keep the obligations
+// separate so a missing earlier guard cannot make the outer one vacuous.
+struct Built {
+    value: Tm,
+    binders: Vec<Tm>,
+}
+
+impl Built {
+    fn new(value: Tm) -> Self {
+        Self {
+            value,
+            binders: vec![],
+        }
+    }
+}
+
 struct Rules<'a, 'p> {
     loan: bool,
     k: &'a Kernel<'p>,
@@ -151,10 +167,10 @@ impl Rules<'_, '_> {
         Some((f, u, !d.proofs.is_empty()))
     }
 
-    // Construct the proof-free target snapshot along a chain of
-    // projections and constructors. A guard on the target refers to
-    // this snapshot, not to the original outer value.
-    fn construct(&mut self, t: &Ty, x: Tm, goals: &mut Vec<Tm>) -> Option<Option<Tm>> {
+    // coerce.match, steps 1 and 4. Each proposition must hold under
+    // the previous proof fields. Use their bound variables in the
+    // snapshot passed to the next guard, including under array indices.
+    fn construct(&mut self, t: &Ty, mut built: Built, goals: &mut Vec<Tm>) -> Option<Built> {
         let Ty::Named { name, .. } = t else {
             return None;
         };
@@ -162,24 +178,33 @@ impl Rules<'_, '_> {
         let mut values = vec![];
         for (i, (f, ty)) in self.k.fields_of_named(self.st, t)?.into_iter().enumerate() {
             let v = if Some(i) == d.coerce_field {
-                x
+                built.value
             } else if d.proofs.contains(&f) {
                 let Ty::Logical { ty: ty0, .. } = ty else {
                     return None;
                 };
                 let inst = Inst::fields(values.iter().map(|(f, v)| (f, *v)));
-                goals.push(prop(&self.k.subst(self.st, &inst, &ty0))?);
-                continue;
+                let p = prop(&self.k.subst(self.st, &inst, &ty0))?;
+                goals.push(
+                    built
+                        .binders
+                        .iter()
+                        .rev()
+                        .fold(p, |body, dom| mk::pi(self.st, *dom, body)),
+                );
+                built.binders.push(p);
+                built.value = shift(self.st, built.value, 1);
+                for (_, term) in &mut values {
+                    *term = shift(self.st, *term, 1);
+                }
+                mk::bound(self.st, 0)
             } else {
                 self.k.tuple(self.st, &ty, vec![])
             };
             values.push((f, v));
         }
-        Some(
-            d.proofs
-                .is_empty()
-                .then(|| self.k.struct_(self.st, t, &values)),
-        )
+        built.value = self.k.struct_(self.st, t, &values);
+        Some(built)
     }
 
     /// Construct the same opaque relation at the element or field types.
@@ -328,10 +353,10 @@ impl Rules<'_, '_> {
         b: &Ty,
         x: Option<Tm>,
         goals: &mut Vec<Tm>,
-    ) -> Option<Option<Tm>> {
+    ) -> Option<Option<Built>> {
         let st = &mut *self.st;
         match step {
-            Step::Identical => Some(x),
+            Step::Identical => Some(x.map(Built::new)),
             Step::TypeId => Some(None),
             Step::Fact => {
                 if kind != COERCES {
@@ -356,7 +381,7 @@ impl Rules<'_, '_> {
                 if guard && v.is_none() {
                     let var = mk::bound(self.st, 0);
                     let mut guards = vec![];
-                    self.construct(b, var, &mut guards)?;
+                    self.construct(b, Built::new(var), &mut guards)?;
                     let source = shift(self.st, x?, 1);
                     let premise = self.relation(SAME, a, &u, &[source, var]);
                     let body = all(self.st, guards);
@@ -367,7 +392,7 @@ impl Rules<'_, '_> {
                     return Some(None);
                 }
                 match v {
-                    Some(v) => self.construct(b, v, goals),
+                    Some(v) => self.construct(b, v, goals).map(Some),
                     None => Some(None),
                 }
             }
