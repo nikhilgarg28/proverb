@@ -121,3 +121,24 @@ in the supplied length information isolated the cost. Applying it to
 nested arrays indiscriminately lost an existing proof path. Neither the
 optimization nor any exemption is part of the build. The separate
 protected-parts gate remains open.
+
+### 2026-12-29, field accounting for the admitted record fragment
+
+The owner kept the 5% budget and requested both gates before expansion.
+[RecordTranslation](../lean/Proverb/CoreSpec/RecordTranslation.lean)
+now builds the machine record from every field of the substituted
+declaration. The constructor does not consult the selected positions.
+It uses the ordinary Copy law at each leaf and a neutral physical carrier.
+The proof of `certified_fields` supplies the actual list from Core's
+`fieldsOf` and accounts for the whole holding and ordered marks without
+assuming an equation for the record total.
+
+This covers only the fragment that `record` opens. A whole opaque slot
+preserves its type, payload, any nested holdings and any loan, thread,
+destruction or external duties. A tuple, array or enum in such a slot is
+kept intact, including the active payload. At the root, reject unsupported
+constructors, inaccessible and unfixed records, foreign declarations,
+destructors, linear or phantom types. Every omitted field must also pass
+Core's ordinary Copy and Plain tests. A place-specific operation still
+needs its own protocol. No declaration of an admissible decoder, raw
+memory access or new thread operation follows from this theorem.

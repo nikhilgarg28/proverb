@@ -8,7 +8,7 @@ import tempfile
 
 LEAN = Path(__file__).resolve().parents[2] / "lean"
 CORE = LEAN / "Proverb/CoreSpec"
-MODULES = ("Protection", "ProtectedMove", "RepresentationImage",
+MODULES = ("Protection", "ProtectedMove", "RecordTranslation", "RepresentationImage",
            "SharedProjection", "RecordProjection", "WriteProjection", "ReleaseGuard")
 PREFIX = "Proverb.CoreSpec.Kernel.Protection."
 STANDARD = {"propext", "Classical.choice", "Quot.sound"}
@@ -34,7 +34,7 @@ def audit(tmp):
     if len(names) != len(set(names)) or not names:
         raise SystemExit("Expected distinct public theorem names")
     path = tmp / "Axioms.lean"
-    path.write_text("import Proverb.CoreSpec.ReleaseGuard\n"
+    path.write_text("import Proverb.CoreSpec.ReleaseGuard\nimport Proverb.CoreSpec.RecordTranslation\n"
                     + "".join(f"#print axioms {n}\n" for n in names))
     result = check(path)
     for name in names:
@@ -47,6 +47,12 @@ def audit(tmp):
 
 def mutants(tmp):
     cases = [
+        ("RecordTranslation", ".seal u :: extraMarks u p", "extraMarks u p",
+         "case ptr"),
+        ("RecordTranslation", "⟨t, S.Vs.ghost (src i t).val,", "⟨t, S.Vs.ghost (src (i+1) t).val,",
+         "rfl"),
+        ("RecordTranslation", " ∧ p.marks = []", " ∧ True",
+         "p.marks = []"),
         ("RecordProjection", "treatment f.ty ≠ .pure", "treatment f.ty = .data",
          "case cons.some.intact"),
         ("WriteProjection", "(join (S.gst (S.Vs.ghost v)) frame)", "frame",
@@ -71,7 +77,8 @@ if __name__ == "__main__":
     parser.add_argument("--mutants", action="store_true")
     args = parser.parse_args()
     os.environ.pop("LEAN_PATH", None)
-    subprocess.run(["lake", "build", "Proverb.CoreSpec.ReleaseGuard"], cwd=LEAN, check=True)
+    subprocess.run(["lake", "build", "Proverb.CoreSpec.ReleaseGuard",
+                    "Proverb.CoreSpec.RecordTranslation"], cwd=LEAN, check=True)
     subprocess.run(["lake", "env", "lean", "--run", "RepresentationTests.lean"], cwd=LEAN, check=True)
     with tempfile.TemporaryDirectory(prefix="production-repr-") as work:
         audit(Path(work))

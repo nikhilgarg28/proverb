@@ -167,7 +167,7 @@ The absolute clock times depend on the host.
 
 ## Production checks after the experiment
 
-The fixed-input study above stays pinned. Seven modules on this branch
+The fixed-input study above stays pinned. Eight modules on this branch
 test the proposed compiler boundary against current Core and the machine.
 
 * [Protection](../../lean/Proverb/CoreSpec/Protection.lean) classifies
@@ -180,6 +180,16 @@ test the proposed compiler boundary against current Core and the machine.
   the field translation, its ordinary Copy law and the accounting of the
   original whole record. There is no assumption that the issued subset
   accounts for the record.
+* [RecordTranslation](../../lean/Proverb/CoreSpec/RecordTranslation.lean)
+  constructs that realization. The physical carrier must be neutral and
+  each field obeys the ordinary machine Copy law. Assembly attaches a
+  component ghost for every declared field. It has no access to the
+  selected positions. `certified_fields` derives the stake total and
+  ordered duties for every plan that `record` returns. A skipped leaf
+  must pass the ordinary Copy and Plain checks. An intact leaf carries
+  a typed seal even in the absence of a stake. The machine's copyable
+  test for the assembled record rejects any attached mark. This does
+  not grant access to pinned, atomic or foreign storage.
 * [RepresentationImage](../../lean/Proverb/CoreSpec/RepresentationImage.lean)
   checks layout bounds recursively and requires decoding on every source
   image. Its consuming request uses a unique result predicate. The
@@ -221,11 +231,13 @@ proverb check spikes/representation-proofs/Witness.prvb --offline --threads 1
 proverb check spikes/representation-proofs/Headers.prvb --offline --threads 1
 ```
 
-The production check audits each public theorem and tries four changes
-in temporary files. It drops opaque objects from the field correspondence,
+The production check audits each public theorem and tries seven changes
+in temporary files. It drops the mandatory seal, shifts a ghost to the
+next field, permits copying a marked record, drops opaque objects from
+the field correspondence,
 removes the incoming holding, makes the first write win and allows a
 component list to stand in for a whole record. A proof of composition
-alone did not catch the third change. The theorem about the owner on
+alone did not catch the first-write-wins change. The theorem about the owner on
 close after a list of writes does.
 
 The generator uses seed 187 and the same 64-bit recurrence and cases in
@@ -245,9 +257,13 @@ the target ID to zero breaks the witness proof. Both fail with P0312.
 The compiler still has to issue the correspondence between those projected
 reads and the record decoder. The file makes no cast or loan.
 
-These results depend on a correct field translation, per-record decoder
-laws and the original place protocol. The translation for real source
-declarations is still due. The theorems give no authority to open foreign
+The production proof covers declarations returned by `fieldsOf` after
+substitution with their ordinary field values and a neutral physical
+carrier. It treats unsupported nested types as indivisible or rejects
+them. There is no decomposition of an enum, a union, a foreign object
+or a nominal owner. Its claims are about Core and the machine. They
+depend on faithful Rust lowering, per-record decoder laws and the
+original place protocol. The theorems give no authority to open foreign
 memory or other protected protocols. Escaping views, a temporarily
 uninitialized field and retagging a multi-cell allocation require
 separate reasoning.

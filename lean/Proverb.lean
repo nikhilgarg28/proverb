@@ -35,6 +35,7 @@ import Proverb.CoreSpec.Exec
 import Proverb.CoreSpec.ExecExamples
 import Proverb.CoreSpec.Kernel
 import Proverb.CoreSpec.ReleaseGuard
+import Proverb.CoreSpec.RecordTranslation
 import Proverb.CoreSpec.Revision
 import Proverb.CoreSpec.Prim
 import Proverb.CoreSpec.Run

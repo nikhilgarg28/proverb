@@ -71,7 +71,15 @@ pub fn record(
     if !opens(decl) || !k.destructible(ty, module) {
         return None;
     }
-    select(k.fields_of_named(st, ty)?)
+    let fields = k.fields_of_named(st, ty)?;
+    for (_, t) in &fields {
+        if matches!(treatment(t), Treatment::Pure | Treatment::Data)
+            && !(k.copy(st, t) && k.plain(st, t))
+        {
+            return None;
+        }
+    }
+    select(fields)
 }
 
 #[cfg(test)]
@@ -122,9 +130,23 @@ mod tests {
             mutate(&mut bad);
             assert!(!opens(&bad));
         }
+        p.structs.push(StructDecl {
+            name: "Envelope".into(),
+            sealed: None,
+            fields: vec![
+                ("tag".into(), Ty::Bool),
+                ("owner".into(), named("Grant")),
+                ("again".into(), named("Grant")),
+            ],
+            ..decl.clone()
+        });
         p.structs.push(decl);
         let mut st = Store::new();
         let k = Kernel::new(&mut st, &p);
+        assert_eq!(
+            record(&k, &mut st, None, &named("Envelope")),
+            Some(vec![(1, named("Grant")), (2, named("Grant"))])
+        );
         let ty = named("Boxed");
         assert_eq!(record(&k, &mut st, None, &ty), None);
         assert_eq!(
@@ -152,6 +174,15 @@ mod tests {
             named("Ref"),
             named("Pinned"),
             named("Atomic"),
+            named("Foreign"),
+            named("Held"),
+            named("RefMut"),
+            named("DropGuard"),
+            named("Linear"),
+            Ty::Tuple {
+                elems: vec![named("Grant"), named("Claim")],
+                proofs: vec![],
+            },
         ];
         let mut seed = 187u64;
         for n in 0..1024 {

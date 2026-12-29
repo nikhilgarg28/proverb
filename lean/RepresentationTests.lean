@@ -12,6 +12,9 @@ private def header : StructDecl :=
 private def barriers (base : Program) : Bool := Id.run do
   let inspect := fun d m => record {base with structs := [d]} m (named "Header")
   unless inspect header none == some [] do return false
+  let duties := {header with fields := [("tag",.bool), ("owner",named "Grant"),
+                                       ("again",named "Grant")]}
+  unless inspect duties none == some [(1,named "Grant"),(2,named "Grant")] do return false
   for d in [{header with plain := false}, {header with linear := true},
             {header with phantom := true}, {header with cAbi := true},
             {header with drop := some "empty"}, {header with fixedLayout := false},
@@ -63,7 +66,7 @@ private def samples : Bool := Id.run do
     for i in [:n % 47] do
       -- Same sequence, cases and rejection positions as the Core Rust test.
       seed := (seed * 6364136223846793005 + 1) % 18446744073709551616
-      let kind := (seed / 4294967296) % 11
+      let kind := (seed / 4294967296) % 17
       let t : Ty := match kind with
         | 0 => .bool
         | 1 => .char
@@ -75,7 +78,13 @@ private def samples : Bool := Id.run do
         | 7 => .param "T"
         | 8 => named "Ref"
         | 9 => named "Pinned"
-        | _ => named "Atomic"
+        | 10 => named "Atomic"
+        | 11 => named "Foreign"
+        | 12 => named "Held"
+        | 13 => named "RefMut"
+        | 14 => named "DropGuard"
+        | 15 => named "Linear"
+        | _ => .tuple [named "Grant", named "Claim"] []
       fields := fields ++ [("f" ++ toString i,t)]
       if kind ≥ 2 then expected := expected ++ [(i,t)]
     unless select 0 fields == some expected do return false

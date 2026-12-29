@@ -48,7 +48,7 @@ cannot carry an extra marker. An enclosing marker is a nominal value. -/
 def WellFormed (P : Program) (read : SlotValues S D) (i : Nat) : List Field → Prop
   | [] => True
   | (_,t) :: rest =>
-    (read i t).ty = t ∧ normTy P t = t ∧
+    (read i t).ty = t ∧ checkedLeaf P t = true ∧
     (isCopy P t = true → S.Vs.copyable (S.Vs.ghost (read i t).value)) ∧
     (match t with
      | .int .. | .char | .bool | .float .. | .logical .. => (read i t).duties = []
@@ -67,13 +67,15 @@ theorem accounted (read : SlotValues S D) (i : Nat) (fs : List Field)
   | nil => simp [select] at h; simp [h, allFields, issued]
   | cons hd tail ih =>
     obtain ⟨n,t⟩ := hd
-    obtain ⟨_,normal,copy,extras,rest⟩ := ok
+    obtain ⟨_,checked,copy,extras,rest⟩ := ok
     cases e : select (i+1) tail with
     | none => simp [select,e] at h
     | some ps =>
       obtain ⟨stakes,ds⟩ := ih (i+1) rest ps e
       by_cases sk : treatment t = .pure ∨ treatment t = .data
-      · have free := S.gst_copy _ (copy (skip_copy P t normal sk).1)
+      · have canCopy : isCopy P t = true := by
+          rcases sk with e | e <;> simp [checkedLeaf, e] at checked <;> exact checked.1
+        have free := S.gst_copy _ (copy canCopy)
         have no : (read i t).duties = [] := by
           cases t <;> first | exact extras | simp [treatment] at sk
         have eq : ps = plan := by
@@ -102,17 +104,22 @@ structure Realizes (P : Program) (S : Setting) (D : Type) (t : Ty) (v : S.Vs.V) 
   wf : WellFormed P read 0 fields
   total : S.gst (S.Vs.ghost v) = big (allFields read 0 fields) Occurrence.stakes
 
-theorem selected_record {t : Ty} {m : Option String} {plan : List (Nat × Ty)}
+theorem checked_fields {t : Ty} {m : Option String} {plan : List (Nat × Ty)}
     {fs : List Field} (actual : fieldsOf P t = some fs) (ok : record P m t = some plan) :
-    select 0 fs = some plan := by
+    (∀ f ∈ fs, checkedLeaf P f.2 = true) ∧ select 0 fs = some plan := by
   unfold record at ok
   cases t <;> try contradiction
   case named name args indices ev =>
     cases e : P.structs.find? (·.name == name) with
     | none => simp [e] at ok
     | some d =>
-      simp [e, actual] at ok
-      exact ok.2
+      simp [e, actual, List.all_eq_true] at ok
+      exact ⟨fun f hf => ok.2.1 f.1 f.2 hf, ok.2.2⟩
+
+theorem selected_record {t : Ty} {m : Option String} {plan : List (Nat × Ty)}
+    {fs : List Field} (actual : fieldsOf P t = some fs) (ok : record P m t = some plan) :
+    select 0 fs = some plan :=
+  (checked_fields actual ok).2
 
 theorem Realizes.keeps {t : Ty} {v : S.Vs.V} (r : Realizes P S D t v)
     {m : Option String} {plan : List (Nat × Ty)} (ok : record P m t = some plan) :
