@@ -15110,14 +15110,14 @@ logic fn part_is_has(p: CellPart, w: Nat, steps: bool) -> @(
         CellPart::Nothing => |h| h,
         CellPart::Bad => |_h| _,
         CellPart::Whole(sz, _, s) => match s {
-            Option::None => |h| absurd(
+            Option::None => |_h| absurd(
                 part_has(p, w) === true,
                 prove!(_) by |g: Goal| g.search(names!(part_is)),
             ),
             Option::Some(_) => if decide!(sz === w) {
                 |_h| _
             } else {
-                |h| absurd(
+                |_h| absurd(
                     part_has(p, w) === true,
                     prove!(_) by |g: Goal| g.search(names!(part_is)),
                 )
@@ -15748,7 +15748,7 @@ logic fn side_reads(a: Loc, p: CellSides, sz: Nat, is: @(sides_are(p, sz, false)
         a,
         sz,
         Access::Read,
-        |_v: View| |rest: HeapStake| |b: Addr| |_h| |some: @(sz !== 0)| |
+        |_v: View| |_rest: HeapStake| |b: Addr| |_h| |some: @(sz !== 0)| |
             in_: @(typed::covers(a.addr(), sz, b) === true),
         | {
             let used_ = cell_used(a, p, sz, false, b, is, some, in_);
@@ -15769,7 +15769,7 @@ logic fn side_steps(a: Loc, p: CellSides, sz: Nat, is: @(sides_are(p, sz, true) 
         a,
         sz,
         Access::Atomic,
-        |_v: View| |rest: HeapStake| |b: Addr| |_h| |some: @(sz !== 0)| |
+        |_v: View| |_rest: HeapStake| |b: Addr| |_h| |some: @(sz !== 0)| |
             in_: @(typed::covers(a.addr(), sz, b) === true),
         | {
             let given: @(heap_allows(one_cell(a, p), b, Access::Atomic)) =
