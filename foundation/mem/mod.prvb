@@ -251,6 +251,38 @@ pub logic fn partition_by_counts<A: ?Discard, B: ?Discard>(
     prove!(_) by |g: Goal| g.open(names!(partition_fits)).check()
 }
 
+// A positive target stride lets us recover the second inequality.
+// At zero stride it has to come from independent count evidence.
+pub logic fn partition_by_extent<A: ?Discard, B: ?Discard>(
+    n: Nat, c: Nat, m: Nat, d: Nat,
+    left: @(n <= c), positive: @(0 < layout_size<B>()),
+    live: @(n * layout_size<A>() === m * layout_size<B>()),
+    capacity: @(c * layout_size<A>() === d * layout_size<B>()),
+) -> @(partition_fits<A, B>(n, c, m, d)) {
+    if decide!(d < m) {
+        let lower = mul_le(n, c, layout_size<A>(), left);
+        let upper = mul_le(d + 1, m, layout_size<B>(), _);
+        let step = succ_mul(d, layout_size<B>());
+        unreachable(_)
+    } else {
+        partition_by_counts<A, B>(n, c, m, d, left, _, live, capacity)
+    }
+}
+
+// A structural change leaves every count alone, including when
+// the stride is zero. No division or nonempty hypothesis is needed.
+pub logic fn structural_partition<A: ?Discard, B: ?Discard>(
+    c: Nat, layout: @(coerces<A, B>()),
+) -> @(forall |n: Nat| n <= c ==> partition_fits<A, B>(n, c, n, c)) {
+    let equal = coerces_layout<A, B>(layout);
+    let size: @(layout_size<A>() === layout_size<B>()) = _;
+    |n: Nat| |room: @(n <= c)| {
+        let first = logical::congr(size, |v: Nat| n * v);
+        let second = logical::congr(size, |v: Nat| c * v);
+        partition_by_counts<A, B>(n, c, n, c, room, room, first, second)
+    }
+}
+
 // The byte extent of a borrowed slice fits the address space
 // (transmute.view). There is no such law for an arbitrary snapshot.
 #[attr(Lang { item: "mem.slice_bound" })]

@@ -14067,7 +14067,9 @@ fn coerce_cells<T: ?Discard, U: ?Discard, a: Loc, n: Nat>(p: Ptr<T>, g: Grants<T
     )
 {
     let q: Ptr<U> = p.cast();
-    let g2 = change_cells<T, U, a, n>(g);
+    let layout: @(coerces<T, U>()) = _;
+    let counts = foundation::mem::structural_partition<T, U>(n, layout);
+    let g2 = change_cells<T, U, a, n>(g) # (layout, counts, _);
     (q, g2)
 }
 
@@ -14088,6 +14090,7 @@ fn change_cells<T: ?Discard, U: ?Discard, a: Loc, n: Nat>(g: Grants<T, a, n, FUL
 )
     needs(
         @(coerces<T, U>()),
+        @(forall |k: Nat| k <= n ==> foundation::mem::partition_fits<T, U>(k, n, k, n)),
         @(forall |i: Nat| i < len(g.slots()) ==> slot_takes<T, U>(get(g.slots(), i))),
     )
     gives(
@@ -14349,11 +14352,16 @@ fn recast<A: IntoBytes, B: TryFromBytes, a: Loc, z: Nat, n: Nat>(
     )
 {
     let q: Ptr<B> = p.cast();
-    let (h, next) = change_carve<A, B, a, z, n>(g, rest, k, m, j);
+    let slots = Grants::slots(snap!(g));
+    let count: @(len(slots) === n) = g.counted();
+    let filled = prefix_facts(slots, k, full);
+    let bounds = foundation::mem::partition_by_extent<A, B>(k, n, j, m, _, _, _, _);
+    let (h, next) = change_carve<A, B, a, z, n>(g, rest, k, m, j)
+        # (_, _, bounds, _, full, _);
     (q, h, next)
 }
 
-// Machine.OwnedCast.recast_run accounts for the live prefix, spare
+// CoreSpec.Kernel.Protection.partition_transition accounts for the live prefix, spare
 // cells, and the storage that the unchanged receipt will release.
 #[attr(Erase)]
 #[attr(Lang { item: "mem.recast" })]
@@ -14367,8 +14375,7 @@ fn change_carve<A: IntoBytes, B: TryFromBytes, a: Loc, z: Nat, n: Nat>(
     needs(
         @(rest.size() === layout_size<A>() && rest.count() === n),
         @(0 < layout_size<A>() && 0 < layout_size<B>()),
-        @(n * layout_size<A>() === m * layout_size<B>()),
-        @(k * layout_size<A>() === j * layout_size<B>()),
+        @(foundation::mem::partition_fits<A, B>(k, n, j, m)),
         @(layout_align<B>() <= rest.align()),
         full: @(filled_prefix(g.slots(), k)),
         @(<[B] as TryFromBytes>::valid(<[A] as IntoBytes>::bytes(values<A>(g.slots(), k, full)))),
