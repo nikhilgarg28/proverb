@@ -1,7 +1,8 @@
 # Use the stated result of a proof call before selecting implementations
 
 - **Kind:** task
-- **Status:** open
+- **Status:** closed
+- **Closed by:** PR #974 (094952760)
 - **Blocks:** passing the result of one lemma directly to another with trait bounds
 - **Rules:** `logic.call.infer.proposition`, `logic.call.infer`
 
@@ -34,3 +35,12 @@ general propagation through inferred locals.
 
 Reproduced with `proverb check` on `6537054ed` while testing the
 [proof argument inference proposal](../design/rfcs/0088-proof-argument-inference.md).
+
+### 2026-12-29, PR #974
+
+The outer call uses the selected signature and its substitution. The
+[two-package test](../compiler/crates/driver/tests/proof_arguments.rs)
+accepts `exact(give(b, a, h))`, including a block around the inner call,
+then rejects a reversed result. It checks the library and caller again
+after changing just the library. An unannotated alias still needs a
+separate decision. This change follows no chain of initializers.

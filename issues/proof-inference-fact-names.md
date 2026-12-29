@@ -1,7 +1,8 @@
 # Infer from facts named by a condition or a gives clause
 
 - **Kind:** task
-- **Status:** open
+- **Status:** closed
+- **Closed by:** PR #974 (094952760)
 - **Blocks:** using a fact directly after a branch or runtime call
 - **Rules:** `logic.call.infer.proposition`, `logic.call.infer`
 
@@ -36,3 +37,12 @@ the old fact to the new value. Do not search for unrelated facts.
 
 Reproduced with `proverb check` on `6537054ed` while testing the
 [proof argument inference proposal](../design/rfcs/0088-proof-argument-inference.md).
+
+### 2026-12-29, PR #974
+
+Both reduced clients check. The compiler keys the proof by its resolved
+binding and uses the condition in its positive arm or the selected
+guarantee in the call signature. The proof still refers to the values
+at the time of capture. The [client test](../compiler/crates/driver/tests/proof_arguments.rs)
+weakens the library guarantee, assigns to the result and changes the
+left operand in the branch. Each fails. A signed comparison checks too.

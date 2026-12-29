@@ -1,7 +1,8 @@
 # Use a proof field as the argument to a generic lemma
 
 - **Kind:** task
-- **Status:** open
+- **Status:** closed
+- **Closed by:** PR #974 (094952760)
 - **Blocks:** passing stored evidence without unpacking a structure
 - **Rules:** `logic.call.infer.proposition`, `logic.call.infer`
 
@@ -48,3 +49,12 @@ denotes its model. Its [structural model](../spec/02-types.md) leaves
 out proof fields. The snapshot keeps them. Use the two explicit callers
 as the controls for inference. Changing a model to include its proofs
 would alter the existing rule.
+
+### 2026-12-29, PR #974
+
+The [independent client](../compiler/crates/driver/tests/proof_client.prvb)
+uses `exact(p.same)` with a snapshot in logic and a shared borrow in
+runtime code. It relies on the selected field and its declared type.
+The [test](../compiler/crates/driver/tests/proof_arguments.rs) hides that
+field and changes the receiver in each caller. All three edits fail.
+The structural model continues to omit evidence.

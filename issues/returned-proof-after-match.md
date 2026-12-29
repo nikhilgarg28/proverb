@@ -56,3 +56,27 @@ the result proposition of an open proof until filling. The
 The reduction isolates that timing problem. Simply removing the
 typed proof binding from today's `unpack` gave P0200 instead, so the
 full decoder also needs checking after the smaller case works.
+
+### 2026-12-29, PR #974
+
+The reduced client now checks. Calling `sym(h(1))` to prove
+`0 === 0` gives P0200. A [separate client](../compiler/crates/driver/tests/proof_arguments.prvb)
+checks a conditional prefix after matching `Some(size)` and binding the
+quantified claim explicitly. The test rejects a claim in the other arm
+and rejects a write to the output between the call and the claim.
+
+Two changes still expose a gap.
+
+- Name the second guarantee directly with `let result # (_, copied) =
+  emit(byte, &mut out, enabled);`, match `result` and remove the typed
+  binding of `copied`. Now the guarantee's outer form is a match.
+  `sym(copied(0, _, _))` gives P0300. Spelling out `Nat` still leaves
+  P0312 at the preceding direct application.
+- In the decoder, take the right conjunct of the stated successful
+  guarantee as `let copy = right(all);`. The call
+  `sym(copy(j, h, _, _))` inside `Payload::Literals` gives P0300.
+  Specifying `sym<Nat>` gets as far as the constructor, then P0312.
+
+Keep the issue open. Recovering the type of an unconditional binder
+does not extract the selected arm of a conditional or the proposition
+behind an unannotated alias.
