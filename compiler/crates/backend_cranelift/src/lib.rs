@@ -778,7 +778,12 @@ fn emit_input(
         if !defines(id) || f.body.is_some() {
             continue;
         }
-        let decl = match &options.bindings[&f.name] {
+        // the compiler writes some bodies itself, such as that of a call
+        // through a C pointer
+        let Some(binding) = options.bindings.get(&f.name) else {
+            continue;
+        };
+        let decl = match binding {
             Binding::AllocU32 => imported(&mut module, "malloc", &[I64], Some(I64))?,
             Binding::AlignedAlloc => {
                 imported(&mut module, "aligned_alloc", &[I64, I64], Some(I64))?

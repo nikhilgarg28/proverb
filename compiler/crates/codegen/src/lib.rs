@@ -67,7 +67,9 @@ impl Options {
             let (_, symbol) = imports.iter().find(|(name, _)| name == declared)?;
             Some((p.functions[id].name.clone(), external(symbol)))
         });
-        let imports = imports.iter().map(|(name, symbol)| (name.clone(), external(symbol)));
+        let imports = imports
+            .iter()
+            .map(|(name, symbol)| (name.clone(), external(symbol)));
         self.bindings.extend(imports.chain(instances));
         self
     }

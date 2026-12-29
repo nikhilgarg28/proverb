@@ -416,10 +416,7 @@ pub(super) fn link_with<M: Send>(
                 return Err(unsupported("two functions of one name"));
             };
             jobs.push(job);
-            if cx.body(name).is_some() && super::body::result::converts(cx, sig)? {
-                let key = super::body::result::key(name, vec![], vec![]);
-                jobs.extend(linker.job(&Instance::new(name, vec![], vec![], key)));
-            }
+            jobs.extend(linker.result_job(cx, name, sig)?);
         }
         // Batch linking reserves all source statics in declaration order.
         for i in 0..cx.statics.len() {
@@ -534,6 +531,16 @@ impl<'a, 'p> Linker<'a, 'p> {
     pub fn job(&mut self, inst: &Instance) -> Option<Job> {
         let (slot, new) = self.index.slot(&inst.key);
         new.then(|| (slot, inst.clone()))
+    }
+
+    /// The job for the function that converts the result of the root `name`
+    /// for foreign code, if it has one that has no slot yet.
+    pub fn result_job(&mut self, cx: &Cx<'_>, name: &str, sig: &c::FnSig) -> Result<Option<Job>> {
+        if cx.body(name).is_none() || !super::body::result::converts(cx, sig)? {
+            return Ok(None);
+        }
+        let key = super::body::result::key(name, vec![], vec![]);
+        Ok(self.job(&Instance::new(name, vec![], vec![], key)))
     }
 
     fn import(&mut self, inst: &Instance, pending: &mut Pending<Job>) -> usize {

@@ -517,7 +517,7 @@ impl UnitCatalog {
             let mut slot_users = 0;
             for root in input.emitted_functions() {
                 slot_users += slots(root)?;
-                if !p.functions[root].linkage.is_internal() {
+                if !unit_callable(&p.functions[root]) {
                     symbols.external.push(root);
                 }
                 if symbols
@@ -822,6 +822,12 @@ fn eligible_data(
     Some(())
 }
 
+/// Whether units can call it among themselves: an internal function, or an
+/// imported one, whose unit passes the call on to C.
+fn unit_callable(f: &Function) -> bool {
+    f.linkage.is_internal() || (f.body.is_none() && f.linkage == Linkage::C)
+}
+
 fn eligible_body(
     root: usize,
     p: &Program,
@@ -856,7 +862,7 @@ fn eligible_body(
                             operand(o)?;
                         } else if let Value::Call(id, _) = value
                             && *id != root
-                            && !p.functions[*id].linkage.is_internal()
+                            && !unit_callable(&p.functions[*id])
                         {
                             return None;
                         }
@@ -991,7 +997,7 @@ impl UnitPlan {
         layouts: &mut Layouts,
     ) -> Option<Self> {
         let p = &verified.program;
-        p.functions[function].linkage.is_internal().then_some(())?;
+        unit_callable(&p.functions[function]).then_some(())?;
         let binding = binding.filter(|_| p.functions[function].body.is_none());
         let qualification = eligible_function(function, p, binding, &mut layouts.0)?;
         Self::localize(p, function, binding.cloned(), qualification)
@@ -1242,7 +1248,7 @@ impl Localize<'_> {
             return Some(index);
         }
         let f = &self.source.functions[id];
-        if !f.linkage.is_internal() {
+        if !unit_callable(f) {
             return None;
         }
         let mut sig = Function {

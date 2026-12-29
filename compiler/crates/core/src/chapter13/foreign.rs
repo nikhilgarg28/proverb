@@ -9,7 +9,9 @@ use super::functions::Functions;
 use super::lookup::declared as lookup;
 use super::naming::Table;
 use super::terms::mk;
-use super::{FOREIGN_REST, FnResult, FnSig, LogicalTy, Mode, Program, Stmt, StructDecl, Ty, TyParam};
+use super::{
+    FOREIGN_REST, FnResult, FnSig, LogicalTy, Mode, Program, Stmt, StructDecl, Ty, TyParam,
+};
 use proverb_store::terms::Store;
 
 /// What stands only behind a borrow or a pointer in one declaration: the
@@ -212,11 +214,7 @@ impl<'p> Foreign<'p> {
 
 /// `foreign.object.foreign` for what the program declares after the checked
 /// library `base` it extends, but for its bodies ([`Foreign::body`]).
-pub(super) fn check(
-    st: &mut Store,
-    p: &Program,
-    base: Option<&Program>,
-) -> Chk<()> {
+pub(super) fn check(st: &mut Store, p: &Program, base: Option<&Program>) -> Chk<()> {
     let foreign = Foreign::of(p);
     super::consts::rows_after(p, base).try_for_each(|(table, i)| foreign.row(st, table, i))?;
     super::consts::signatures_after(p, base)

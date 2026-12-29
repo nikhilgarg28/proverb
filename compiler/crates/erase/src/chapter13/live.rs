@@ -245,7 +245,7 @@ impl LibraryInstances {
     ) -> Result<(Program, usize)> {
         let policy = policy.into();
         enum Source {
-            Local(LocalSlots),
+            Local(Box<LocalSlots>),
             Candidate(Arc<Unlinked>),
             Hit(Arc<Unlinked>),
         }
@@ -277,7 +277,7 @@ impl LibraryInstances {
                         Source::Candidate(Arc::new(Unlinked { input, body })),
                     ))
                 } else {
-                    Ok((body.function, Source::Local(body.slots)))
+                    Ok((body.function, Source::Local(Box::new(body.slots))))
                 }
             },
             |source| match source {
@@ -476,6 +476,10 @@ fn same_instances(name: &str, old: &c::FnSig, new: &c::FnSig) -> bool {
     root(old) == root(new)
         && c::exactly(|| old.type_params == new.type_params)
         && old.generic == new.generic
+        // whether its result is converted for foreign code
+        && (old.c_abi, new.c_abi) != (true, false)
+        && (old.c_abi, new.c_abi) != (false, true)
+        && (!new.c_abi || c::exactly(|| old.ret == new.ret))
         && (old.erased, &old.intrinsic) == (new.erased, &new.intrinsic)
 }
 
@@ -643,16 +647,24 @@ impl Snapshot {
         for slot in forgotten.tables {
             linker.vacate(slot);
         }
-        let mut start = |(name, sig): &(String, c::FnSig)| {
-            let root = Instance::root(name, sig)?;
-            linker.job(&root)
+        let mut start = |(name, sig): &(String, c::FnSig), jobs: &mut Vec<_>| -> Result<()> {
+            let Some(root) = Instance::root(name, sig) else {
+                return Ok(());
+            };
+            jobs.extend(linker.job(&root));
+            jobs.extend(linker.result_job(cx, name, sig)?);
+            Ok(())
         };
         if self.whole {
-            let new = declared.iter().filter_map(|&i| start(cx.p.fns.get(i)?));
-            jobs.extend(new);
+            for &i in &declared {
+                if let Some(f) = cx.p.fns.get(i) {
+                    start(f, &mut jobs)?;
+                }
+            }
         } else if wanted.is_none() {
-            let fns = (cx.prebuilt..cx.p.fns.len()).map(|i| &cx.p.fns[i]);
-            jobs.extend(fns.filter_map(start));
+            for f in (cx.prebuilt..cx.p.fns.len()).map(|i| &cx.p.fns[i]) {
+                start(f, &mut jobs)?;
+            }
             for i in 0..cx.statics.len() {
                 linker.source(i);
             }

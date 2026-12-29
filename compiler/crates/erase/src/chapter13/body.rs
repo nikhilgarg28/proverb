@@ -627,7 +627,8 @@ impl<'p> Fx<'_, 'p> {
                 g, types, evidence, ..
             } => {
                 let types: c::List<Ty> = types.iter().map(|t| self.close(t)).collect();
-                let evidence: c::List<c::Ev> = evidence.iter().map(|e| self.close_evidence(e)).collect();
+                let evidence: c::List<c::Ev> =
+                    evidence.iter().map(|e| self.close_evidence(e)).collect();
                 let sig = self.read_sig(g);
                 Some(match sig.filter(|sig| sig.c_abi) {
                     Some(sig) => Operand::ForeignFn(self.foreign_callee(g, &sig, types, evidence)?),
@@ -1000,7 +1001,12 @@ impl<'p> Fx<'_, 'p> {
                 .map(Some);
         }
         let sig = self.signature_at(&f)?;
-        let Called { g, types, evs, sig: declared } = f;
+        let Called {
+            g,
+            types,
+            evs,
+            sig: declared,
+        } = f;
         if sig.intrinsic == Some(c::Intrinsic::Drop) {
             return self.drop_call(&types, args).map(Some);
         }
@@ -2444,7 +2450,12 @@ impl<'p> Fx<'_, 'p> {
             return self.hold_shared_fn(x, (&f.g, &sig), &f.types, &f.evs, args, out);
         }
         let sig = self.signature_at(&f)?;
-        let Called { g, types, evs, sig: declared } = f;
+        let Called {
+            g,
+            types,
+            evs,
+            sig: declared,
+        } = f;
         let FnResult::Places { components } = &sig.ret else {
             return Err(unsupported("a hold of a call that yields no place"));
         };

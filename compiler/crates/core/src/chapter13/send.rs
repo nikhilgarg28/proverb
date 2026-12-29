@@ -56,7 +56,9 @@ fn nodes(t: &Ty) -> usize {
         Ty::Tuple { elems: ts, .. } | Ty::Named { args: ts, .. } | Ty::Assoc { args: ts, .. } => {
             all(ts)
         }
-        Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret, .. } => all(params) + nodes(ret),
+        Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret, .. } => {
+            all(params) + nodes(ret)
+        }
         Ty::Any { body, .. } => nodes(body),
         _ => 0,
     }

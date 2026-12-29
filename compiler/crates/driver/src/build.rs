@@ -695,8 +695,7 @@ pub fn bindings(
     loaded: &Metadata,
     options: &Options,
 ) -> proverb_codegen::Options {
-    let mut bindings =
-        proverb_codegen::Options::model_memory().with_imports(ir, &loaded.imports);
+    let mut bindings = proverb_codegen::Options::model_memory().with_imports(ir, &loaded.imports);
     bindings.threads = options.threads;
     bindings
 }
