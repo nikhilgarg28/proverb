@@ -37,7 +37,10 @@ pub mod convert;
 
 pub mod cmp;
 
-pub mod collections;
+pub spec mod collections;
+
+#[path = "collections_impl.prvb"]
+impl mod collections;
 
 // `()` and tuples of 1 to 12 components compare (`gen.std.tuple-impl`).
 mod tuple;

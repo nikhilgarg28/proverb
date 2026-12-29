@@ -94,7 +94,7 @@ type arguments, for example `Some(2u32).map<bool>(|n| n > 0)`.
 | ffi and any | Target-specific C aliases and existential trait values | C strings need termination and lifetime proofs. Rust-style runtime type identification and downcasting need a type identity design. |
 | [borrow](borrow.prvb) | Borrow, BorrowMut, ToOwned, Cow and checked key compatibility | Blanket implementations and container views |
 | [convert](convert.prvb) | From, Into, TryFrom, TryInto, AsRef, AsMut, identity and Infallible | Automatic reverse implementations for user types |
-| [collections](collections.prvb) | Resizable HashMap, get, get_borrowed, contains_key, position, entry_at, try_insert, remove, remove_entry, clear and deinit. Supports move-only values. | The get methods copy the value. Use position and entry_at to borrow it instead. Randomized hashing, mutable values, entry API, iterators and completeness proofs for misses remain open. |
+| [collections](collections.prvb) | Logical Map, resizable HashMap, get, get_checked, get_borrowed, contains_key, position, entry_at, try_insert, remove, remove_entry, clear and deinit. Supports move-only values. | The get methods copy the value. Use position and entry_at to borrow it instead. Randomized hashing, mutable values, entry API, iterators and completeness proofs for fast misses remain open. |
 | [hash](hash.prvb) | Hash, Hasher, BuildHasher, DefaultHasher, BuildHasherDefault and DefaultBuilder | Longer tuples, container implementations, text, derive and randomized builders |
 | [text](text.prvb) | Byte length and emptiness of str, UTF-8 validation, checked character boundaries, `String<A>` with an explicit allocator type. The owned constructor reuses the buffer and returns it intact on error. | [Shared str conversions](../issues/text-byte-views.md), character iteration, growth, automatic disposal |
 | fmt | Reserved name | The module still needs an implementation. |
@@ -172,13 +172,34 @@ the owned result is borrowed again.
 
 ### Hash maps
 
-`HashMap<K, V, A>` stores a dense list of entries and a resizable, open-addressed
-index. An equal key keeps its original representation on replacement. On
-allocation failure, `try_insert` returns both inputs and preserves the entry
-list. The index may have grown. A successful lookup or removal gives a
-witness in the original list. A miss supplies no proof of global absence.
-Use `position` with `entry_at` to read move-only values in place. A removal
-moves the last entry into the gap, so a saved index can change meaning.
+The [collections spec](collections.prvb) defines the contract. The
+[implementation](collections_impl.prvb) handles allocation and probing.
+`HashMap::view(snap!(m))` projects a runtime map to
+`std::logical::Map<ModelOf<K>, Snap<V>>`. This explicit view works around
+[bounded model elaboration](../issues/bounded-container-model.md). It
+keeps the dense order of bindings and ignores the seed, cached hashes
+and directory. `Map::binds` compares keys by model equivalence and
+values by exact snapshot equality.
+
+* Construction and clear give `Map::empty()`. The runtime count agrees
+  with `Map::len`.
+* `try_insert` proves the new binding. On addition the new view is
+  `Map::extend` of the old view. Replacement proves the returned value
+  was bound in the old view and changes one pair, keeping the stored key.
+  Allocation failure preserves the view and returns both inputs.
+* Removal proves the old binding and the precise change in dense order.
+  The final pair fills the gap when a different pair is removed.
+  Unsuccessful removal preserves the view.
+* Successful lookups give a binding. Use `position` with `entry_at` to
+  borrow a move-only value. An index can change meaning after removal.
+* `get_checked` also proves on `None` that no value is bound to the key.
+  It scans the dense entries only after the fast path misses, so a
+  certified miss is linear in the entry count.
+
+The [directory proof](../issues/hash-map-directory-proof.md) is open.
+The model currently allows repeated keys. A fast miss alone supplies no
+absence proof. A successful append proves the edit without proving that
+the old view lacked an equivalent key.
 
 Use trusted keys. The default hash is deterministic. `with_seed` changes the
 layout but cannot separate keys that collide in the hasher. The

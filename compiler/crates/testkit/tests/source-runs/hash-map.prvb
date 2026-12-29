@@ -1,5 +1,6 @@
 //~ exit 42
 use std::collections::HashMap;
+use std::logical::Map;
 use foundation::logical;
 use foundation::mem::{is_pow2, pow2_is_pow2};
 use std::alloc::{Allocator, Arena, Issuer, NoPages};
@@ -10,9 +11,11 @@ use std::perm::{Heap, Abort};
 fn full() -> bool needs(heap: &Heap) {
     let mut none = NoPages {};
     let mut m: HashMap<u32, u32, NoPages> = HashMap::new();
+    let original = HashMap::view(snap!(m));
     let failed = match m.try_insert(7, 41) # (&heap, &mut none) {
         Ok(_) => false,
         Err(pair) => {
+            let _unchanged: @(HashMap::view(snap!(m)) === original) = _;
             let _untouched: @(snap!(pair) === snap!((7u32, 41u32))) = _;
             pair.0 == 7 && pair.1 == 41
         },
@@ -36,15 +39,24 @@ fn borrowed_view() -> bool needs(&Heap, &Abort) {
 
 fn insert(m: &mut HashMap<u32, u32, Malloc>, k: u32, v: u32) -> Option<u32> needs(&Heap, &Abort) {
     let n = m.len();
+    let before: Map<Nat, Snap<u32>> = HashMap::view(snap!(m));
+    let _size: @(n === Map::len(before)) = _;
     let r = m.try_insert(k, v).or_abort();
     let now = m.len();
     match r {
         Some(old) => {
             let _same: @(now === n) = _;
+            let _had: @(Map::binds(before, k, snap!(old))) = _;
+            let _has: @(Map::binds(HashMap::view(snap!(m)), k, snap!(v))) = _;
+            let _changed: @(
+                Map::replaced(before, HashMap::view(snap!(m)), k, snap!(old), snap!(v))
+            ) = _;
             Some(old)
         },
         None => {
             let _grew: @(now === n + 1) = _;
+            let _extended: @(HashMap::view(snap!(m)) === Map::extend(before, k, snap!(v))) = _;
+            let _has: @(Map::binds(HashMap::view(snap!(m)), k, snap!(v))) = _;
             None
         },
     }
@@ -53,6 +65,8 @@ fn insert(m: &mut HashMap<u32, u32, Malloc>, k: u32, v: u32) -> Option<u32> need
 fn read(m: &HashMap<u32, u32, Malloc>, k: &u32) -> u32 {
     match m.get(&k) {
         Some(v) => {
+            let hit: @(Map::binds(HashMap::view(snap!(m)), k, snap!(v))) = _;
+            let _index = Map::index_of(HashMap::view(snap!(m)), model!(k), snap!(v), hit);
             let _entry: @(
                 HashMap<u32, u32, Malloc>::maps(HashMap::entries(snap!(m)), k, snap!(v))
             ) = _;
@@ -62,12 +76,41 @@ fn read(m: &HashMap<u32, u32, Malloc>, k: &u32) -> u32 {
     }
 }
 
+fn checked(m: &HashMap<u32, u32, Malloc>, k: &u32) -> bool {
+    match m.get_checked(&k) {
+        None => {
+            let _absent: @(forall |v: Snap<u32>| !Map::binds(HashMap::view(snap!(m)), k, v)) = _;
+            false
+        },
+        Some(v) => {
+            let _present: @(Map::binds(HashMap::view(snap!(m)), k, snap!(v))) = _;
+            true
+        },
+    }
+}
+
+fn remove(m: &mut HashMap<u32, u32, Malloc>, k: &u32) -> Option<u32> {
+    let before = HashMap::view(snap!(m));
+    match m.remove(&k) {
+        None => {
+            let _preserved: @(HashMap::view(snap!(m)) === before) = _;
+            None
+        },
+        Some(v) => {
+            let _had: @(Map::binds(before, k, snap!(v))) = _;
+            let _step: @(Map::removed(before, HashMap::view(snap!(m)), k, snap!(v))) = _;
+            Some(v)
+        },
+    }
+}
+
 fn main() -> u32 needs(Heap, Abort) {
     let mut m: HashMap<u32, u32, Malloc> = HashMap::new();
     let a = 1u32;
     let b = 17u32;
     let miss = 33u32;
-    let empty = m.is_empty() && m.get(&a).is_none();
+    let _initial: @(HashMap::view(snap!(m)) === Map<Nat, Snap<u32>>::empty()) = _;
+    let empty = m.is_empty() && m.get(&a).is_none() && !checked(&m, &a);
     let fresh = insert(&mut m, a, 10).is_none();
     let other = m.try_insert(b, 20).or_abort().is_none();
     let old = match insert(&mut m, a, 30) {
@@ -84,12 +127,18 @@ fn main() -> u32 needs(Heap, Abort) {
             && m.len() == 16
             && m.contains_key(&a)
             && !m.contains_key(&miss);
+    let proofs =
+        checked(&m, &a) && !checked(&m, &miss) && remove(&mut m, &a).unwrap_or(0) == 30
+            && !checked(&m, &a)
+            && remove(&mut m, &a).is_none()
+            && checked(&m, &b);
     m.clear();
+    let _reset: @(HashMap::view(snap!(m)) === Map<Nat, Snap<u32>>::empty()) = _;
     let cleared = m.is_empty() && m.get(&a).is_none();
     let _ = m.try_insert(b, 42).or_abort();
     let value = m.get(&b).unwrap_or(0);
     m.deinit();
-    if empty && fresh && other && old && found && cleared && full() && borrowed_view()
+    if proofs && empty && fresh && other && old && found && cleared && full() && borrowed_view()
         && collisions()
         && move_values()
         && churn()
@@ -116,7 +165,8 @@ fn collisions() -> bool needs(&Heap, &Abort) {
         i += 1;
     }
     let absent = colliding(64);
-    ok = m.remove(&absent).is_none() && !m.contains_key(&absent) && ok;
+    ok = m.get_checked(&absent).is_none() && m.remove(&absent).is_none() && !m.contains_key(&absent)
+        && ok;
     i = 0;
     while i < 64 {
         let k = colliding(i);

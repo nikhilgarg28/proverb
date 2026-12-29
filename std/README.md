@@ -41,7 +41,7 @@ explicit paths in the crate root.
 | [`boxed`](boxed.prvb), [`vec`](vec.prvb) | Linear containers, mutable access and storage reuse |
 | [`borrow`](borrow.prvb) | Borrowed views, comparison and hash compatibility proofs, owned round trips and copy on write |
 | [`convert`](convert.prvb) | Owned and checked conversions, identity and borrowed slice views |
-| [`collections`](collections.prvb) | Resizable HashMap, borrowed lookup, fallible insertion, removal, dense entry access and explicit disposal |
+| [`collections`](collections.prvb) and [implementation](collections_impl.prvb) | Logical Map, resizable HashMap, borrowed and checked lookups, fallible insertion, removal and dense entry access |
 | [`hash`](hash.prvb) | Logical event traces, streaming hashers and a deterministic builder |
 | [`text`](text.prvb) | UTF-8 validation, character boundaries, `str::is_empty` and owned `String<A>` with explicit disposal |
 | `fmt` | Planned module |

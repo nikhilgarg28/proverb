@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::logical::Map;
 use std::perm::Heap;
 
 fn lookup_can_miss(m: &HashMap<u32, u32, Malloc>, k: &u32) {
@@ -27,4 +28,32 @@ fn removal_can_miss(m: &mut HashMap<u32, u32, Malloc>, k: &u32) {
     let _ = m.remove(&k);
     let after = m.len();
     let _smaller: @(after < before) = _; //~ error[P0312]
+}
+
+// The fast path alone establishes no exclusion proof.
+fn unchecked_miss(m: &HashMap<u32, u32, Malloc>, k: &u32) {
+    match m.get(&k) {
+        None => {
+            let _no: @(forall |v: Snap<u32>| !Map::binds(HashMap::view(snap!(m)), k, v)) = _; //~ error[P0312]
+        },
+        Some(_) => (),
+    }
+}
+
+fn wrong_key(m: &HashMap<u32, u32, Malloc>, k: &u32, other: &u32) {
+    match m.get_checked(&k) {
+        Some(v) => {
+            let _different: @(Map::binds(HashMap::view(snap!(m)), other, snap!(v))) = _; //~ error[P0312]
+        },
+        None => (),
+    }
+}
+
+fn removal_cannot_use_the_new_view(m: &mut HashMap<u32, u32, Malloc>, k: &u32) {
+    match m.remove(&k) {
+        Some(v) => {
+            let _still_there: @(Map::binds(HashMap::view(snap!(m)), k, snap!(v))) = _; //~ error[P0312]
+        },
+        None => (),
+    }
 }
