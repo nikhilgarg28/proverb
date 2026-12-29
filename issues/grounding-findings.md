@@ -41,6 +41,7 @@ one another.
 | `values.drop.fields-out`, `core.check.drop-def` | A destructor returning a whole receiver may leave a linear field live. Opening the receiver subjects each field to a check. | [Earlier cleanup question](drop-final-state.md). Specify explicit residual cleanup or its runtime operation. |
 | `core.ctx.initialized`, `core.dyn.stuck` | Padding and inactive enum storage may be empty. Reading an empty active scalar is different. The unchecked interpreter can return an empty scalar. | [Which cells a transfer reads](https://github.com/nikhilgarg28/proverb/blob/spike-rule-derivations/issues/core-empty-read.md). The reproducer bypasses admission. |
 | `core.dyn.erasure`, `core.sound.statement` | A deliberately misaligned store faults in Core outside the usual initial-state and trusted-contract premises. | [Decide which faults the erased interpreter must preserve](https://github.com/nikhilgarg28/proverb/blob/spike-rule-derivations/issues/core-faults-after-erasure.md). |
+| `values.match.move`, `ops.pat.linear` | The bare fallback of a by-value match reuses the whole linear place. The source rule says every arm moves it. A constructor ignoring a linear part is a separate rejection. | [Should a bare wildcard preserve the place?](match-fallback-move.md) |
 
 ## Example conflicts
 
@@ -56,6 +57,8 @@ the owner's instruction even when the language rule is already clear.
 | `ops.using.key`, `ops.using.period.key` | Two packages still expect a lifetime per lend. RFC 0145 gives one lifetime to one head. | [Tuple key examples](using-key-examples.md). Ordinary scopes can still have distinct keys. |
 | `gen.scope.tuple` | A lending pair can be entered directly but fails the ordinary generic `Scope` bound. | [Generic tuple example](using-key-examples.md). Separate direct lending from generic dispatch. |
 | `fn.contract.find`, `gen.infer.known` | Older accepted calls infer missing generic arguments from available permissions. | [Existing migration task](generics-from-contract-entries.md). Exact lookup follows argument determination. |
+| `values.open.join`, `values.match.move` | The generic enum rejection expects P0305. A nonplain scrutinee with a binding arm is consumed in both constructor arms, so the error would be on a subsequent use. | [Example](../litmus/core-case-consume/generic-enum-matched.reject.prvb), [migration record](chapter13-migration-expectations.md#matching-a-generic-enum), [move decision](../CHANGELOG.md#moves-on-some-paths-only-owner-decisions). |
+| `values.match.move`, `values.open.borrowed` | The `pop` excerpt omits the definitions of `Stack` and `Node`. Its comment assumes the head stays whole on `None`. This works for a plain head. A nonplain head would need restoration in that arm too. | [Excerpt](../litmus/values-match/match-moves-per-arm.accept.prvb), [accepted rule](../design/rfcs/0074-subset-build-decisions.md). |
 
 ## Owner decisions
 
@@ -102,6 +105,7 @@ language. A linked fix identifies the work, independently of merge status.
 | Inherited bounds | Several branches converging on one parent could hide a further ancestor. [Fix #942](https://github.com/nikhilgarg28/proverb/pull/942). |
 | Array implementation heads | Checking elements but skipping lengths admitted forbidden fixed values. [Fix #946](https://github.com/nikhilgarg28/proverb/pull/946). |
 | Share transport | With two changed indices and one proof the front end reaches Core and reports P0907 instead of a source mismatch. [Diagnostic task](https://github.com/nikhilgarg28/proverb/blob/spike-rule-derivations/issues/kept-permission-transport.md). |
+| Loop exit cleanup | A loop with one break that moves a droppable local and another that leaves it whole should drop the latter value before the join. [Existing compiler report](loop-exit-moved-on-one-path.md). |
 
 ## Verification and scope
 
@@ -131,3 +135,9 @@ issue and decision files changed in both branches with the proof notes.
 Recorded how the false condition can supply fresh evidence after a
 write on an earlier pass. Recorded the diagnostic choice when entry
 and a back edge both fail the kept-binding check.
+
+### 2026-12-29, arrival states and by-value matches
+
+Separated the old generic enum verdict from the new question about
+bare fallbacks. Recorded the missing type assumptions of the stack
+excerpt and the existing loop-exit cleanup report.
