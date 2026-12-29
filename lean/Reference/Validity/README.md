@@ -733,6 +733,46 @@ The local resolver leaves the derivation of ordinary evidence to the
 surrounding rules. Generation consumes the resolved form as described
 below.
 
+### Loop exits and kept bindings
+
+The primary rules here are [the condition-false exit and loop
+induction](../../../spec/05-logic.md#proofs-that-are-kept).
+The end of [chapter 40](../../../spec/40-proposed-loop-exits.md#revised-rules)
+explicitly refers back to chapter 5 under RFC 0155. This supersedes the
+older restriction on using the negative guard outside `else`.
+
+* `JoinFactWhile.every_exit` gives the exact condition for having the full
+  negative guard after the loop. `LoopExitUse.used` composes the live table,
+  subsequent version checks and the selected proof request. Reordering
+  edges cannot change the decision or its failure reason.
+* `LoopExitGuard`, `LoopExitGoal` and `LoopExitOrder` give separate signed
+  Boolean and comparison judgments. Each deduction in the fragment is
+  sound for every valuation satisfying the available facts. No case
+  enumeration over unknown atoms is needed. `LoopExitGives` checks a
+  postcondition on each arriving path before the join. Thus the two
+  breaks can establish different sides of one disjunction.
+* `LoopExitBindings` collects assigned bindings in declaration order.
+  Assignment on a path that returns still triggers the entry obligation.
+  Only paths targeting this loop top have to establish the template for
+  the next iteration. Assignment evidence is a parameter for each
+  binding. `LoopExitKept` and `LoopExitCarry` specialize this interface
+  to versioned proof values and prove exactly when a later write makes
+  the last assignment stale.
+* `LoopExitCases`, `LoopExitOrder`, `LoopExitPromises`, `LoopExitEarlier`,
+  `LoopExitIterations`, `LoopExitLocals` and the prior join examples cover
+  all 48 cases linked to `logic.facts.loop-exit` and all 33 linked to
+  `logic.kept.loop`. Some exercise earlier failures or local assignments.
+  In `kept-fact-not-reassigned` there is no assignment to the binding.
+  The old bound fails to survive the back edge, and the remaining exit
+  comparison alone cannot prove equality. This establishes the semantic
+  failure without prescribing the compiler's choice of diagnostic.
+
+These are judgments on resolved paths, targets, checked assignment sites
+and evidence. The proof fragment only answers requests from its stated
+sources. It does not decide every proof hole or check arbitrary raw
+programs. Permission-specific evidence and general proof generation have
+their own obligations.
+
 ### Facts on arriving paths
 
 `JoinFactLoop.stage` takes resolved edges and produces either no continuation

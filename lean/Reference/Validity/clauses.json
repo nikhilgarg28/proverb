@@ -12531,7 +12531,12 @@
           "JoinFactWhile.every_exit",
           "JoinFactExamples.common",
           "JoinFactExamples.breaks",
-          "JoinFactExamples.kept"
+          "JoinFactExamples.kept",
+          "LoopExitUse.used",
+          "LoopExitUse.order",
+          "LoopExitGives.common",
+          "LoopExitPromises.composed",
+          "LoopExitEarlier.leaves"
         ]
       },
       {
@@ -12569,7 +12574,14 @@
           "JoinFactExamples.writes",
           "JoinFactExamples.writes_other",
           "JoinFactExamples.back_only",
-          "JoinFactExamples.whole"
+          "JoinFactExamples.whole",
+          "LoopExitKept.installed",
+          "LoopExitKept.assume_at_top",
+          "LoopExitCarry.body",
+          "LoopExitIterations.stale_count",
+          "LoopExitUse.current",
+          "LoopExitEarlier.absent",
+          "LoopExitEarlier.maintained"
         ]
       },
       {
@@ -12584,7 +12596,8 @@
           "JoinFactMerge.hidden",
           "JoinFactExamples.form",
           "JoinFactExamples.gone",
-          "JoinFactWhile.only_whole"
+          "JoinFactWhile.only_whole",
+          "LoopExitGuard.faithful"
         ]
       },
       {
@@ -12622,7 +12635,9 @@
           "JoinFactPath.supplied",
           "JoinFactExamples.lexical",
           "JoinFactExamples.private_range",
-          "JoinFactExamples.gone"
+          "JoinFactExamples.gone",
+          "LoopExitGives.export_at",
+          "LoopExitEarlier.confined"
         ]
       }
     ],
@@ -12662,17 +12677,35 @@
           "UseCases.guarded",
           "GeneratedGuards.decreasing",
           "GeneratedGuards.branches",
-          "GeneratedBranches.generated_all"
+          "GeneratedBranches.generated_all",
+          "LoopExitCases.inner",
+          "LoopExitCases.early",
+          "LoopExitCases.surrounding",
+          "LoopExitCases.assigned_break",
+          "LoopExitCases.conditional_break",
+          "LoopExitCases.replaced"
         ]
       }
     ]
   },
   "logic.facts.loop-exit": {
-    "open": "Reconcile the superseded RFC 0040 sentence with RFC 0155. Cover the other litmus contexts, including deductions after the join and failures before it.",
+    "complete": "Apply accepted RFC 0155. The revised chapter 40 explicitly defers to chapter 5 and replaces the earlier RFC 0040 restriction. The false guard is a single fact, available in else and after the loop exactly subject to the path, version and scope rules. Deductions and earlier failures in the linked cases have separate witnesses. This does not assert complete proof search.",
     "parts": [
       {
-        "quote": "The negation `!c` of a `while` condition `c` is known on the exit taken when the condition is false, so also in the loop's `else` block. It is one fact about the whole condition, `!(a || b)` for `while a || b`. After the loop it is known if every other exit has it too (`logic.facts.exits`).",
-        "scope": "Use the entire negated guard on the false exit and at entry to else. The final table requires it to survive else and to be present on every other arriving edge.",
+        "quote": "The negation `!c` of a `while` condition `c` is known on the exit taken when the condition is false, so also in the loop's `else` block.",
+        "scope": "Insert the entire negated condition at the false exit, before the else history. Writes in that history can invalidate it.",
+        "exhaustive": "The false edge supplies the fact for every condition and starting context. Its exact later status follows from the general event history characterization.",
+        "authority": [
+          {
+            "rfc": "0040",
+            "revision": "`!C` is known only in the `else` block, never after the loop; after it, kept bindings and the `gives`."
+          },
+          {
+            "chapter": "spec/40-proposed-loop-exits.md",
+            "rfc": "0040",
+            "passage": "`logic.facts.loop-exit` is as chapter 5 states it (RFC 0155)."
+          }
+        ],
         "proofs": [
           "JoinFactWhile.starts_else",
           "JoinFactWhile.intact",
@@ -12684,10 +12717,197 @@
           "JoinFactExamples.kept",
           "JoinFactExamples.breaks",
           "JoinFactExamples.writes",
-          "JoinFactExamples.whole"
+          "JoinFactExamples.whole",
+          "LoopExitUse.current",
+          "LoopExitCases.lose_pair",
+          "LoopExitCases.missing_side"
+        ]
+      },
+      {
+        "quote": "It is one fact about the whole condition, `!(a || b)` for `while a || b`.",
+        "scope": "Keep the full negation as one fact at the join. Read signed Boolean tests and the complements of natural comparisons only in a subsequent proof request.",
+        "exhaustive": "With no else effects, every other query has exactly its incoming status. The Boolean embedding preserves the entire syntax. The separate signed projection judgment is sound for all valuations.",
+        "proofs": [
+          "JoinFactWhile.starts_else",
+          "JoinFactWhile.intact",
+          "JoinFactWhile.changed",
+          "JoinFactWhile.only_whole",
+          "JoinFactWhile.additional",
+          "JoinFactWhile.every_exit",
+          "JoinFactExamples.writes_other",
+          "JoinFactExamples.kept",
+          "JoinFactExamples.breaks",
+          "JoinFactExamples.writes",
+          "JoinFactExamples.whole",
+          "LoopExitGuard.faithful",
+          "LoopExitGuard.sound",
+          "LoopExitGuard.projected",
+          "LoopExitGoal.given_iff",
+          "LoopExitGoal.searched",
+          "LoopExitGoal.sound",
+          "LoopExitGoal.independent",
+          "LoopExitGoal.solved",
+          "LoopExitGoal.remaining",
+          "LoopExitOrder.complement",
+          "LoopExitOrder.distinct",
+          "LoopExitOrder.verdict",
+          "LoopExitOrder.holds",
+          "LoopExitOrder.ge_negated",
+          "LoopExitOrder.different",
+          "LoopExitOrder.ge",
+          "LoopExitOrder.lt",
+          "LoopExitOrder.gt",
+          "LoopExitOrder.le",
+          "LoopExitOrder.climb",
+          "LoopExitCases.negative_or",
+          "LoopExitCases.inverted_or",
+          "LoopExitCases.nested_goal",
+          "LoopExitCases.right",
+          "LoopExitCases.lose_pair",
+          "LoopExitCases.overwrite",
+          "LoopExitCases.left",
+          "LoopExitCases.with_number",
+          "LoopExitCases.lose_inverted",
+          "LoopExitCases.no_cases",
+          "LoopExitCases.lose_side",
+          "LoopExitCases.not_both",
+          "LoopExitCases.lose_nested",
+          "LoopExitCases.lose_number",
+          "LoopExitCases.no_split",
+          "LoopExitCases.inner",
+          "LoopExitCases.early",
+          "LoopExitCases.surrounding",
+          "LoopExitCases.assigned_break",
+          "LoopExitCases.conditional_break",
+          "LoopExitCases.replaced",
+          "LoopExitCases.generic",
+          "LoopExitCases.always",
+          "LoopExitCases.find",
+          "LoopExitCases.missing_side"
+        ]
+      },
+      {
+        "quote": "After the loop it is known if every other exit has it too (`logic.facts.exits`).",
+        "scope": "After arbitrary else effects all arriving edges must carry the visible fact. A later lookup from the negation uses the same table and requires unchanged read versions. The linked plain loops, proof entries, local statements and earlier failures exercise distinct judgments.",
+        "exhaustive": "The exact iff quantifies over any finite history, scope and edge set. It includes zero breaks, returns, exits with different local reasons, and loss on any single arriving path.",
+        "proofs": [
+          "JoinFactWhile.starts_else",
+          "JoinFactWhile.intact",
+          "JoinFactWhile.changed",
+          "JoinFactWhile.only_whole",
+          "JoinFactWhile.additional",
+          "JoinFactWhile.every_exit",
+          "JoinFactExamples.writes_other",
+          "JoinFactExamples.kept",
+          "JoinFactExamples.breaks",
+          "JoinFactExamples.writes",
+          "JoinFactExamples.whole",
+          "LoopExitUse.used",
+          "LoopExitUse.correct",
+          "LoopExitUse.order",
+          "LoopExitUse.current",
+          "LoopExitGives.checked",
+          "LoopExitGives.target",
+          "LoopExitGives.issued",
+          "LoopExitGives.ran",
+          "LoopExitGives.export_at",
+          "LoopExitGives.common",
+          "LoopExitGives.every",
+          "LoopExitGives.failing",
+          "LoopExitCases.negative_or",
+          "LoopExitCases.inverted_or",
+          "LoopExitCases.nested_goal",
+          "LoopExitCases.right",
+          "LoopExitCases.lose_pair",
+          "LoopExitCases.overwrite",
+          "LoopExitCases.left",
+          "LoopExitCases.with_number",
+          "LoopExitCases.lose_inverted",
+          "LoopExitCases.no_cases",
+          "LoopExitCases.lose_side",
+          "LoopExitCases.not_both",
+          "LoopExitCases.lose_nested",
+          "LoopExitCases.lose_number",
+          "LoopExitCases.no_split",
+          "LoopExitCases.inner",
+          "LoopExitCases.early",
+          "LoopExitCases.surrounding",
+          "LoopExitCases.assigned_break",
+          "LoopExitCases.conditional_break",
+          "LoopExitCases.replaced",
+          "LoopExitCases.generic",
+          "LoopExitCases.always",
+          "LoopExitCases.find",
+          "LoopExitCases.missing_side",
+          "LoopExitPromises.composed",
+          "LoopExitPromises.compound",
+          "LoopExitPromises.bound",
+          "LoopExitPromises.positive",
+          "LoopExitPromises.negative",
+          "LoopExitPromises.asymmetric",
+          "LoopExitPromises.unmet",
+          "LoopExitPromises.unreachable",
+          "LoopExitEarlier.absent",
+          "LoopExitEarlier.maintained",
+          "LoopExitEarlier.old",
+          "LoopExitEarlier.extra_write",
+          "LoopExitEarlier.matching",
+          "LoopExitEarlier.changed",
+          "LoopExitEarlier.leaves",
+          "LoopExitEarlier.confined"
         ]
       }
-    ]
+    ],
+    "witnesses": {
+      "litmus/logic-facts/compound-while-exit.accept.prvb": "LoopExitCases.find",
+      "litmus/logic-facts/compound-while-exit.reject.prvb": "LoopExitCases.missing_side",
+      "litmus/logic-facts/exits-break-lacks-fact.reject.prvb": "JoinFactExamples.breaks",
+      "litmus/logic-facts/exits-else-writes-other.accept.prvb": "JoinFactExamples.writes_other",
+      "litmus/logic-facts/exits-else-writes.reject.prvb": "JoinFactExamples.writes",
+      "litmus/logic-facts/negated-condition-after-break.reject.prvb": "LoopExitCases.always",
+      "litmus/logic-facts/negated-condition-no-break.accept.prvb": "LoopExitOrder.climb",
+      "litmus/logic-kept/generic-kept-loops-stale-variant-2.reject.prvb": "LoopExitEarlier.absent",
+      "litmus/logic-kept/generic-kept-loops-stale-variant-3.reject.prvb": "LoopExitEarlier.old",
+      "litmus/logic-kept/generic-kept-loops-stale-variant-4.reject.prvb": "LoopExitEarlier.extra_write",
+      "litmus/logic-kept/generic-kept-loops-stale.accept.prvb": "LoopExitEarlier.maintained",
+      "litmus/ops-loop/compound-loop-exit-variant-10.accept.prvb": "LoopExitPromises.compound",
+      "litmus/ops-loop/compound-loop-exit-variant-11.reject.prvb": "LoopExitCases.nested_goal",
+      "litmus/ops-loop/compound-loop-exit-variant-12.accept.prvb": "LoopExitPromises.bound",
+      "litmus/ops-loop/compound-loop-exit-variant-13.reject.prvb": "LoopExitCases.right",
+      "litmus/ops-loop/compound-loop-exit-variant-14.reject.prvb": "LoopExitCases.lose_pair",
+      "litmus/ops-loop/compound-loop-exit-variant-15.reject.prvb": "LoopExitCases.overwrite",
+      "litmus/ops-loop/compound-loop-exit-variant-16.accept.prvb": "LoopExitPromises.positive",
+      "litmus/ops-loop/compound-loop-exit-variant-17.reject.prvb": "LoopExitCases.left",
+      "litmus/ops-loop/compound-loop-exit-variant-18.reject.prvb": "LoopExitCases.with_number",
+      "litmus/ops-loop/compound-loop-exit-variant-19.accept.prvb": "LoopExitPromises.negative",
+      "litmus/ops-loop/compound-loop-exit-variant-2.reject.prvb": "LoopExitCases.lose_inverted",
+      "litmus/ops-loop/compound-loop-exit-variant-3.reject.prvb": "LoopExitCases.no_cases",
+      "litmus/ops-loop/compound-loop-exit-variant-4.reject.prvb": "LoopExitCases.lose_side",
+      "litmus/ops-loop/compound-loop-exit-variant-5.accept.prvb": "LoopExitCases.inverted_or",
+      "litmus/ops-loop/compound-loop-exit-variant-6.reject.prvb": "LoopExitCases.not_both",
+      "litmus/ops-loop/compound-loop-exit-variant-7.reject.prvb": "LoopExitCases.lose_nested",
+      "litmus/ops-loop/compound-loop-exit-variant-8.reject.prvb": "LoopExitCases.lose_number",
+      "litmus/ops-loop/compound-loop-exit-variant-9.accept.prvb": "LoopExitCases.negative_or",
+      "litmus/ops-loop/compound-loop-exit.accept.prvb": "LoopExitPromises.asymmetric",
+      "litmus/ops-loop/compound-while-exports-nothing.reject.prvb": "LoopExitCases.no_split",
+      "litmus/ops-loop/enum-loop-guards-variant-2.reject.prvb": "LoopExitEarlier.changed",
+      "litmus/ops-loop/enum-loop-guards-variant-3.reject.prvb": "LoopExitEarlier.confined",
+      "litmus/ops-loop/enum-loop-guards-variant-4.accept.prvb": "LoopExitEarlier.matching",
+      "litmus/ops-loop/enum-loop-guards.accept.prvb": "LoopExitEarlier.leaves",
+      "litmus/ops-loop/generic-while-condition.accept.prvb": "LoopExitCases.generic",
+      "litmus/ops-loop/while-comparison-exit-variant-2.accept.prvb": "LoopExitOrder.ge_negated",
+      "litmus/ops-loop/while-comparison-exit-variant-3.accept.prvb": "LoopExitOrder.different",
+      "litmus/ops-loop/while-comparison-exit-variant-4.accept.prvb": "LoopExitOrder.ge",
+      "litmus/ops-loop/while-comparison-exit-variant-5.accept.prvb": "LoopExitOrder.lt",
+      "litmus/ops-loop/while-comparison-exit-variant-6.accept.prvb": "LoopExitOrder.gt",
+      "litmus/ops-loop/while-comparison-exit.accept.prvb": "LoopExitOrder.le",
+      "litmus/ops-loop/while-false-exit-variant-2.reject.prvb": "LoopExitCases.assigned_break",
+      "litmus/ops-loop/while-false-exit-variant-3.accept.prvb": "LoopExitCases.early",
+      "litmus/ops-loop/while-false-exit-variant-4.accept.prvb": "LoopExitCases.surrounding",
+      "litmus/ops-loop/while-false-exit-variant-5.reject.prvb": "LoopExitCases.conditional_break",
+      "litmus/ops-loop/while-false-exit-variant-6.reject.prvb": "LoopExitCases.replaced",
+      "litmus/ops-loop/while-false-exit.accept.prvb": "LoopExitCases.inner"
+    }
   },
   "logic.fn.total": {
     "open": "Account for mutual groups under the accepted amendment in chapter 127 and the remaining declaration and trait cycle cases. The conflicting flag-refinement example remains open. The chapter 14 fuel translation is a separate obligation.",
@@ -12915,6 +13135,55 @@
           "HoleArm.replace",
           "HoleArm.sound"
         ]
+      },
+      {
+        "quote": "A fact is known when it follows from the facts in scope by their logical form: a part of a `&&` fact; a side of a `||` goal;",
+        "scope": "Signed Boolean subgoals, positive conjunction projection and either side of a disjunctive goal. No case enumeration on an atom. The complete proof system has other steps.",
+        "authority": {
+          "chapter": "spec/104-proposed-proof-holes.md",
+          "rfc": "0104",
+          "passage": "`logic.hole.fact`: \"A fact is known when it follows from the facts in scope by"
+        },
+        "proofs": [
+          "LoopExitGoal.given_iff",
+          "LoopExitGoal.searched",
+          "LoopExitGoal.sound",
+          "LoopExitGoal.independent",
+          "LoopExitGoal.solved",
+          "LoopExitGoal.remaining",
+          "LoopExitUse.used",
+          "LoopExitUse.correct",
+          "LoopExitGives.every",
+          "LoopExitCases.no_split",
+          "LoopExitCases.no_cases",
+          "LoopExitCases.not_both",
+          "LoopExitCases.nested_goal",
+          "LoopExitCases.with_number"
+        ]
+      },
+      {
+        "quote": "| a comparison, as `x < 7` | the negation of its opposite is a fact, as `!(x >= 7)` | its opposite is a fact, as `x >= 7` |",
+        "scope": "Complements of the six comparison tests at unsigned values. Operand order and written test survive exact lookup.",
+        "proofs": [
+          "LoopExitOrder.complement",
+          "LoopExitOrder.verdict",
+          "LoopExitOrder.holds"
+        ]
+      },
+      {
+        "quote": "A fact that is a negation gives facts in the same way: `!(p || q)` gives `!p` and `!q`; `!(p && q)` gives `!q` where `p` is known, and `!p` where `q` is; `!(p ==> q)` gives `p` and `!q`; and `!!p` gives `p`.",
+        "scope": "Boolean projection after a false disjunction, reading through negation and deriving the remaining equation after a positive left test. No inference of a particular false conjunct from the negative conjunction alone.",
+        "proofs": [
+          "LoopExitGuard.sound",
+          "LoopExitGuard.projected",
+          "LoopExitGoal.remaining",
+          "LoopExitCases.find",
+          "LoopExitCases.negative_or",
+          "LoopExitCases.inverted_or",
+          "LoopExitCases.right",
+          "LoopExitCases.left",
+          "LoopExitCases.missing_side"
+        ]
       }
     ],
     "open": "Cover all remaining proposition forms, denials, constructor and snapshot projections, contradiction, struct fields, and saturation of the resulting facts."
@@ -13111,6 +13380,176 @@
       "litmus/logic-fn/closure-in-struct-argument.accept.prvb": "DecisionCases.closure",
       "litmus/logic-unreachable/if-lemma-after-rewrite.accept.prvb": "DecisionCases.pick",
       "litmus/logic-decide/proposition-condition.reject.prvb": "DecisionCases.proposition"
+    }
+  },
+  "logic.kept": {
+    "open": "Cover binding formation and inferred types, proof sources for fresh assignments and all remaining declaration and assignment cases.",
+    "parts": [
+      {
+        "quote": "Each assignment is checked against the template at the current versions of those places. After one of those places is written, the binding still holds a proof about the earlier values and must be assigned again before it is used as a proof about the current ones.",
+        "scope": "A checked assignment has the declared template at current versions. Reuse the stored statement exactly when later writes preserve every referenced version. Branch and loop cases use their own histories.",
+        "proofs": [
+          "LoopExitKept.fits_iff",
+          "LoopExitKept.reuse",
+          "LoopExitKept.refreshed",
+          "LoopExitKept.validated",
+          "LoopExitKept.installed",
+          "LoopExitKept.assume_at_top",
+          "LoopExitKept.all_edges",
+          "LoopExitKept.order",
+          "LoopExitCarry.recorded",
+          "LoopExitCarry.latest",
+          "LoopExitCarry.assigned",
+          "LoopExitCarry.paths",
+          "LoopExitCarry.checked",
+          "LoopExitCarry.body",
+          "LoopExitCarry.order",
+          "LoopExitEarlier.old",
+          "LoopExitEarlier.extra_write",
+          "LoopExitBindings.specialize",
+          "LoopExitIterations.nested",
+          "LoopExitIterations.while_pass",
+          "LoopExitIterations.branches",
+          "LoopExitIterations.returning",
+          "LoopExitIterations.twice",
+          "LoopExitIterations.both_entries",
+          "LoopExitIterations.part",
+          "LoopExitIterations.normal",
+          "LoopExitIterations.missed",
+          "LoopExitIterations.count",
+          "LoopExitIterations.range",
+          "LoopExitIterations.range_missing",
+          "LoopExitIterations.indexed",
+          "LoopExitIterations.element_lost",
+          "LoopExitIterations.left_side",
+          "LoopExitIterations.labeled",
+          "LoopExitIterations.labeled_stale",
+          "LoopExitIterations.bad_entry",
+          "LoopExitLocals.current",
+          "LoopExitLocals.replaced",
+          "LoopExitLocals.in_block",
+          "LoopExitLocals.shadow_proof",
+          "LoopExitLocals.branches",
+          "LoopExitLocals.shadow_place",
+          "LoopExitLocals.wrong_value",
+          "LoopExitLocals.old_copy",
+          "LoopExitLocals.forgotten"
+        ]
+      }
+    ]
+  },
+  "logic.kept.loop": {
+    "complete": "At resolved targets, for every binding assigned on any written path require the declared template on entry and on each path back to this top. The general site judgment is parameterized by evidence for the particular binding, including permission index and ownership checks. The proof instance uses captured versions, given checked assignments. The body receives the justified templates in declaration order.",
+    "parts": [
+      {
+        "quote": "A kept binding that a loop assigns must prove its template on the path into the loop and on every path back to the top.",
+        "scope": "Assignment anywhere in the loop activates the obligation. A back edge uses the last checked assignment and every later write, or the incoming proof if there was no assignment. Non-returning paths and breaks impose no additional back-edge premise.",
+        "exhaustive": "All bindings, the initial site and all edges are quantified independently. No path order matters. The versioned specialization proves the exact freshness condition from a split of each history at the last assignment. Unassigned locals use the ordinary rule for surviving facts.",
+        "proofs": [
+          "LoopExitKept.fits_iff",
+          "LoopExitKept.validated",
+          "LoopExitKept.installed",
+          "LoopExitKept.assume_at_top",
+          "LoopExitKept.all_edges",
+          "LoopExitKept.order",
+          "LoopExitCarry.recorded",
+          "LoopExitCarry.latest",
+          "LoopExitCarry.assigned",
+          "LoopExitCarry.paths",
+          "LoopExitCarry.checked",
+          "LoopExitCarry.body",
+          "LoopExitCarry.order",
+          "LoopExitEarlier.absent",
+          "LoopExitEarlier.maintained",
+          "LoopExitEarlier.old",
+          "LoopExitEarlier.extra_write",
+          "LoopExitBindings.marked_iff",
+          "LoopExitBindings.met",
+          "LoopExitBindings.ready_iff",
+          "LoopExitBindings.ran",
+          "LoopExitBindings.body",
+          "LoopExitBindings.order",
+          "LoopExitBindings.specialize",
+          "LoopExitIterations.nested",
+          "LoopExitIterations.while_pass",
+          "LoopExitIterations.branches",
+          "LoopExitIterations.returning",
+          "LoopExitIterations.twice",
+          "LoopExitIterations.both_entries",
+          "LoopExitIterations.part",
+          "LoopExitIterations.normal",
+          "LoopExitIterations.missed",
+          "LoopExitIterations.count",
+          "LoopExitIterations.stale_count",
+          "LoopExitIterations.range",
+          "LoopExitIterations.range_missing",
+          "LoopExitIterations.indexed",
+          "LoopExitIterations.element_lost",
+          "LoopExitIterations.left_side",
+          "LoopExitIterations.labeled",
+          "LoopExitIterations.labeled_stale",
+          "LoopExitIterations.bad_entry",
+          "LoopExitLocals.replaced",
+          "LoopExitLocals.in_block",
+          "LoopExitLocals.shadow_proof",
+          "LoopExitLocals.branches",
+          "LoopExitLocals.shadow_place",
+          "LoopExitLocals.wrong_value",
+          "LoopExitLocals.old_copy",
+          "LoopExitLocals.forgotten"
+        ]
+      },
+      {
+        "quote": "The body is checked assuming it at the top.",
+        "scope": "When all obligations hold, install precisely the assigned declarations at the top. Incoming ordinary facts remain subject to path writes.",
+        "exhaustive": "Membership in the returned list is equivalent to declaration and assignment. Every member meets its template at all required sites, and the versioned top makes the template available.",
+        "proofs": [
+          "LoopExitKept.installed",
+          "LoopExitKept.assume_at_top",
+          "LoopExitCarry.body",
+          "LoopExitBindings.ran",
+          "LoopExitBindings.body",
+          "LoopExitBindings.order",
+          "LoopExitEarlier.maintained",
+          "LoopExitEarlier.absent",
+          "LoopExitIterations.stale_count"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus-packages/loop-labels/continue-kept-stale.reject.json": "LoopExitIterations.labeled_stale",
+      "litmus-packages/loop-labels/continue-kept.accept.json": "LoopExitIterations.labeled",
+      "litmus-packages/loop-writes/kept-binding-on-leaving-path.reject.json": "LoopExitIterations.bad_entry",
+      "litmus/logic-kept/backedge-template.reject.prvb": "LoopExitIterations.missed",
+      "litmus/logic-kept/generic-kept-loops-compose-variant-2.accept.prvb": "LoopExitIterations.nested",
+      "litmus/logic-kept/generic-kept-loops-compose-variant-3.accept.prvb": "LoopExitIterations.while_pass",
+      "litmus/logic-kept/generic-kept-loops-compose-variant-4.accept.prvb": "LoopExitIterations.branches",
+      "litmus/logic-kept/generic-kept-loops-compose-variant-5.accept.prvb": "LoopExitIterations.returning",
+      "litmus/logic-kept/generic-kept-loops-compose-variant-6.accept.prvb": "LoopExitIterations.twice",
+      "litmus/logic-kept/generic-kept-loops-compose-variant-7.accept.prvb": "LoopExitIterations.both_entries",
+      "litmus/logic-kept/generic-kept-loops-compose-variant-8.accept.prvb": "LoopExitIterations.part",
+      "litmus/logic-kept/generic-kept-loops-compose.accept.prvb": "LoopExitIterations.returning",
+      "litmus/logic-kept/generic-kept-loops-stale-variant-2.reject.prvb": "LoopExitEarlier.absent",
+      "litmus/logic-kept/generic-kept-loops-stale-variant-3.reject.prvb": "LoopExitEarlier.old",
+      "litmus/logic-kept/generic-kept-loops-stale-variant-4.reject.prvb": "LoopExitEarlier.extra_write",
+      "litmus/logic-kept/generic-kept-loops-stale.accept.prvb": "LoopExitEarlier.maintained",
+      "litmus/logic-kept/generic-kept-loops.accept.prvb": "LoopExitIterations.normal",
+      "litmus/logic-kept/kept-assignments-current-values-variant-2.accept.prvb": "LoopExitLocals.replaced",
+      "litmus/logic-kept/kept-assignments-current-values-variant-3.accept.prvb": "LoopExitLocals.in_block",
+      "litmus/logic-kept/kept-assignments-current-values-variant-4.reject.prvb": "LoopExitLocals.wrong_value",
+      "litmus/logic-kept/kept-assignments-current-values-variant-5.reject.prvb": "LoopExitLocals.old_copy",
+      "litmus/logic-kept/kept-assignments-current-values-variant-6.reject.prvb": "LoopExitLocals.forgotten",
+      "litmus/logic-kept/kept-assignments-current-values-variant-7.accept.prvb": "LoopExitLocals.shadow_proof",
+      "litmus/logic-kept/kept-assignments-current-values-variant-8.accept.prvb": "LoopExitLocals.branches",
+      "litmus/logic-kept/kept-assignments-current-values.accept.prvb": "LoopExitLocals.shadow_place",
+      "litmus/logic-kept/kept-fact-in-while.accept.prvb": "LoopExitIterations.count",
+      "litmus/logic-kept/kept-fact-not-reassigned.reject.prvb": "LoopExitIterations.stale_count",
+      "litmus/logic-kept/kept-in-range-loop.accept.prvb": "LoopExitIterations.range",
+      "litmus/logic-kept/kept-in-range-loop.reject.prvb": "LoopExitIterations.range_missing",
+      "litmus/logic-kept/kept-proof-of-an-element-variant-2.reject.prvb": "LoopExitIterations.element_lost",
+      "litmus/logic-kept/kept-proof-of-an-element.accept.prvb": "LoopExitIterations.indexed",
+      "litmus/logic-kept/kept-update-reestablish.reject.prvb": "LoopExitLocals.wrong_value",
+      "litmus/logic-kept/left-side-in-a-kept-proof.accept.prvb": "LoopExitIterations.left_side"
     }
   },
   "logic.prop.build.parts": {
@@ -16381,7 +16820,18 @@
           "CaptureFactCases.after_copy",
           "JoinFactFresh.versions",
           "JoinFactPath.lost",
-          "JoinFactLoop.versions"
+          "JoinFactLoop.versions",
+          "LoopExitUse.used",
+          "LoopExitUse.current",
+          "LoopExitCases.overwrite",
+          "LoopExitCases.replaced",
+          "LoopExitKept.reuse",
+          "LoopExitKept.refreshed",
+          "LoopExitCarry.latest",
+          "LoopExitEarlier.old",
+          "LoopExitEarlier.extra_write",
+          "LoopExitBindings.specialize",
+          "LoopExitLocals.current"
         ]
       },
       {
@@ -17771,6 +18221,49 @@
         ],
         "quote": "overflowing pairs the wrapping result with whether `x` does not fit",
         "scope": "The addition flag is set precisely on mathematical overflow."
+      }
+    ]
+  },
+  "ops.loop": {
+    "open": "Define repetition and termination for general bodies, conditions, nested targets and kept values.",
+    "parts": [
+      {
+        "quote": "`loop { .. }` repeats until `break`. `while c { .. }` tests `c` before each iteration.",
+        "scope": "Distinguish the current loop exit from paths that return, an inner break and statements local to an arm. Use the false exit of a while with a generic surrounding body.",
+        "proofs": [
+          "LoopExitCases.generic",
+          "LoopExitEarlier.matching",
+          "LoopExitEarlier.changed",
+          "LoopExitEarlier.leaves",
+          "LoopExitEarlier.confined"
+        ]
+      }
+    ]
+  },
+  "ops.loop.gives": {
+    "open": "Finish value types, scope, explicit entries, modes, permission transfer, else and each loop form. Check the other exit obligations.",
+    "parts": [
+      {
+        "quote": "At each exit, each entry is a hole (`logic.hole`) unless given explicitly:",
+        "scope": "For one omitted Boolean proof entry, solve the exit obligation from each arriving path independently. An unreachable loop does not supply a continuation.",
+        "proofs": [
+          "LoopExitGives.checked",
+          "LoopExitGives.target",
+          "LoopExitGives.issued",
+          "LoopExitGives.ran",
+          "LoopExitGives.export_at",
+          "LoopExitGives.common",
+          "LoopExitGives.every",
+          "LoopExitGives.failing",
+          "LoopExitPromises.composed",
+          "LoopExitPromises.compound",
+          "LoopExitPromises.bound",
+          "LoopExitPromises.positive",
+          "LoopExitPromises.negative",
+          "LoopExitPromises.asymmetric",
+          "LoopExitPromises.unmet",
+          "LoopExitPromises.unreachable"
+        ]
       }
     ]
   },

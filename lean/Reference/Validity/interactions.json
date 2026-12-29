@@ -8589,5 +8589,93 @@
         "scope": "Returning from an inner block restores the outer frame. Local proof statements contribute nothing to the join while declared and kept results can cross it."
       }
     ]
+  },
+  "Using the negated guard and carrying loop templates": {
+    "rules": [
+      "logic.facts.exits",
+      "logic.facts.flow",
+      "logic.facts.loop-exit",
+      "logic.hole.fact",
+      "logic.kept",
+      "logic.kept.loop",
+      "logic.version",
+      "ops.loop",
+      "ops.loop.gives"
+    ],
+    "open": "Complete proof search, permission validation, implicit writes and construction of loop edges from source programs.",
+    "evidence": [
+      {
+        "proof": "LoopExitUse.used",
+        "rules": [
+          "logic.facts.loop-exit",
+          "logic.facts.exits",
+          "logic.version",
+          "logic.hole.fact"
+        ],
+        "scope": "A use of the negated guard requires a live table containing the guard, preservation of its read versions and a derivation in the signed Boolean fragment."
+      },
+      {
+        "proof": "LoopExitGives.every",
+        "rules": [
+          "logic.facts.loop-exit",
+          "ops.loop.gives",
+          "logic.hole.fact"
+        ],
+        "scope": "An omitted postcondition proved at each exit is true under every valuation satisfying that exit’s facts."
+      },
+      {
+        "proof": "LoopExitPromises.composed",
+        "rules": [
+          "logic.facts.loop-exit",
+          "ops.loop.gives",
+          "logic.facts.exits"
+        ],
+        "scope": "Proving the same entry independently at all exits gives a lookup after the join exactly when there is an arriving exit."
+      },
+      {
+        "proof": "LoopExitCases.conditional_break",
+        "rules": [
+          "logic.facts.loop-exit",
+          "logic.facts.flow"
+        ],
+        "scope": "The body guard on a breaking branch is not the negative guard required at the merge."
+      },
+      {
+        "proof": "LoopExitEarlier.confined",
+        "rules": [
+          "logic.facts.loop-exit",
+          "logic.facts.exits",
+          "ops.loop"
+        ],
+        "scope": "An ordinary statement local to a match arm contributes no postcondition, even when every arm breaks."
+      },
+      {
+        "proof": "LoopExitBindings.specialize",
+        "rules": [
+          "logic.kept.loop",
+          "logic.kept",
+          "logic.version"
+        ],
+        "scope": "The general induction obligations for one proof binding agree exactly with the entry and back-edge template checks."
+      },
+      {
+        "proof": "LoopExitCarry.body",
+        "rules": [
+          "logic.kept.loop",
+          "logic.kept",
+          "logic.facts.exits"
+        ],
+        "scope": "An activated and validated template is available in the body even when overlapping writes occur on the way back."
+      },
+      {
+        "proof": "LoopExitEarlier.absent",
+        "rules": [
+          "logic.facts.loop-exit",
+          "logic.kept.loop",
+          "logic.facts.exits"
+        ],
+        "scope": "Without an assignment there is no induction hypothesis. An ordinary projection is lost at the top after overlapping writes."
+      }
+    ]
   }
 }

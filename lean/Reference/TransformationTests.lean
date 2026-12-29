@@ -3264,6 +3264,44 @@ example : RuleTask.apply (some (Transforms.JoinFactWhile.stage anyScope (negated
     [falseEdge either [.write (place 1)]])) .pending = .reject () := rfl
 end
 
+section
+open Validity.LoopExitCases (a b ab side pair disj)
+open Validity.LoopExitEarlier (template entry leave again)
+open Validity.LoopExitIterations (stale reset)
+open Validity.LoopExitGuard (tree)
+open Validity.JoinFactExamples (anyScope place)
+open Validity.JoinFactWhile (falseEdge)
+
+example : RuleTask.apply (some (Transforms.LoopExitGoal.stage [(false,ab)] side))
+    .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.LoopExitGoal.stage [(false,disj)] pair))
+    .pending = .advance (.filled ()) := rfl
+
+example : RuleTask.apply (some (Transforms.LoopExitUse.stage anyScope disj
+    ⟨[falseEdge (tree disj) []],[place 2],pair⟩)) .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.LoopExitUse.stage anyScope disj
+    ⟨[falseEdge (tree disj) []],[place 3],pair⟩)) .pending = .advance (.filled ()) := rfl
+
+example : RuleTask.apply (some (Transforms.LoopExitGives.stage side
+    [⟨⟨.broken,[]⟩,[(true,a)]⟩])) .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.LoopExitCarry.stage template (entry template)
+    [again,leave])) .pending = .advance (.filled ()) := rfl
+
+example : RuleTask.apply (some (Transforms.LoopExitCarry.stage template (entry template)
+    [again,leave,stale [1]])) .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.LoopExitCarry.stage template (entry template)
+    [reset [1] [3],leave])) .pending = .advance (.filled ()) := rfl
+
+example : RuleTask.apply (some (Transforms.LoopExitBindings.stage
+    (Validity.LoopExitBindings.proofGate template)
+    ⟨entry template,[⟨.returned,entry template,fun _ => true⟩],[()]⟩))
+    .pending = .advance (.filled [()]) := rfl
+end
+
 -- The existence of a semantic interpretation uses classical logic.
 -- No other decision judgment may obtain it by choice.
 open Lean in
@@ -3712,7 +3750,14 @@ run_cmd do
         `Reference.Validity.StmtMixed,
         `Reference.Validity.JoinFactFresh, `Reference.Validity.JoinFactPath,
         `Reference.Validity.JoinFactMerge, `Reference.Validity.JoinFactLoop,
-        `Reference.Validity.JoinFactWhile, `Reference.Validity.JoinFactExamples].any
+        `Reference.Validity.JoinFactWhile, `Reference.Validity.JoinFactExamples,
+        `Reference.Validity.LoopExitGuard, `Reference.Validity.LoopExitGoal,
+        `Reference.Validity.LoopExitUse, `Reference.Validity.LoopExitGives,
+        `Reference.Validity.LoopExitOrder, `Reference.Validity.LoopExitCases,
+        `Reference.Validity.LoopExitPromises, `Reference.Validity.LoopExitKept,
+        `Reference.Validity.LoopExitCarry, `Reference.Validity.LoopExitEarlier,
+        `Reference.Validity.LoopExitBindings, `Reference.Validity.LoopExitIterations,
+        `Reference.Validity.LoopExitLocals].any
         (·.isPrefixOf user) && !user.isInternal && user != ``Validity.ClassicalGuard.satisfiable then
       for ax in ← collectAxioms name do
         unless #[``propext, ``Quot.sound].contains ax do

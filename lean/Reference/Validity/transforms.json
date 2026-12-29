@@ -1658,6 +1658,21 @@
     }
   },
   "Proof obligations": {
+    "LoopExitOrder": {
+      "Reference.Validity.LoopExitOrder.compareAt": ["climb", "different", "ge", "ge_negated", "gt", "le", "lt", "verdict"],
+      "evidence": ["complement", "distinct", "holds"]
+    },
+    "LoopExitGoal": {
+      "Reference.Validity.LoopExitGoal.given": ["given_iff"],
+      "Reference.Validity.LoopExitGoal.search": ["independent", "searched"],
+      "evidence": ["remaining", "sound"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.LoopExitGoal.solve": ["solved"]
+    },
+    "LoopExitGuard": {
+      "Reference.Validity.LoopExitGuard.project": ["projected"],
+      "evidence": ["faithful", "sound"]
+    },
     "CharterConfirm": {
       "Reference.Validity.CharterConfirm.run": ["disagrees", "named", "omitted", "positional", "relayed"],
       "stage": ["stage"],
@@ -3019,6 +3034,64 @@
     }
   },
   "Source checking": {
+    "LoopExitLocals": {
+      "Reference.Validity.LoopExitLocals.useProof": ["current", "forgotten", "in_block", "old_copy", "replaced", "shadow_place", "shadow_proof", "wrong_value"],
+      "evidence": ["branches"]
+    },
+    "LoopExitIterations": {
+      "Reference.Validity.LoopExitCarry.check": ["bad_entry", "both_entries", "twice"],
+      "Reference.Validity.LoopExitEarlier.loop": ["count", "element_lost", "indexed", "labeled", "labeled_stale", "left_side", "missed", "part", "range", "range_missing"],
+      "evidence": ["branches", "nested", "normal", "returning", "stale_count", "while_pass"]
+    },
+    "LoopExitBindings": {
+      "Reference.Validity.LoopExitBindings.marked": ["marked_iff"],
+      "Reference.Validity.LoopExitBindings.meets": ["met"],
+      "Reference.Validity.LoopExitBindings.ready": ["ready_iff"],
+      "Reference.Validity.LoopExitBindings.run": ["order"],
+      "evidence": ["body", "specialize"],
+      "stage": ["proofGate", "stage"],
+      "verdict Reference.Validity.LoopExitBindings.run": ["ran"]
+    },
+    "LoopExitEarlier": {
+      "Reference.Validity.LoopExitEarlier.atReturn": ["changed", "matching"],
+      "Reference.Validity.LoopExitEarlier.loop": ["absent", "maintained"],
+      "Reference.Validity.LoopExitKept.fits": ["extra_write", "old"],
+      "Reference.Validity.Stage.check": ["confined", "leaves"]
+    },
+    "LoopExitCarry": {
+      "Reference.Validity.LoopExitCarry.assigns": ["assigned"],
+      "Reference.Validity.LoopExitKept.validate": ["paths"],
+      "evidence": ["body", "latest", "order", "recorded"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.LoopExitCarry.check": ["checked"]
+    },
+    "LoopExitKept": {
+      "Reference.Validity.LoopExitKept.fits": ["fits_iff", "refreshed", "reuse"],
+      "Reference.Validity.LoopExitKept.validate": ["order", "validated"],
+      "evidence": ["all_edges", "assume_at_top"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.LoopExitKept.install": ["installed"]
+    },
+    "LoopExitPromises": {
+      "Reference.Validity.LoopExitPromises.test": ["asymmetric", "bound", "composed", "compound", "negative", "positive", "unmet", "unreachable"]
+    },
+    "LoopExitCases": {
+      "Reference.Validity.LoopExitCases.run": ["assigned_break", "find", "generic", "inner", "left", "lose_nested", "lose_number", "lose_pair", "lose_side", "missing_side", "negative_or", "nested_goal", "no_cases", "no_split", "not_both", "overwrite", "replaced", "right", "with_number"],
+      "Reference.Validity.LoopExitUse.useAt": ["always", "conditional_break", "early", "inverted_or", "lose_inverted", "surrounding"]
+    },
+    "LoopExitGives": {
+      "Reference.Validity.LoopExitGives.passes": ["checked"],
+      "Reference.Validity.LoopExitGives.run": ["failing"],
+      "evidence": ["common", "every", "export_at", "issued", "target"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.LoopExitGives.run": ["ran"]
+    },
+    "LoopExitUse": {
+      "Reference.Validity.LoopExitUse.useAt": ["order"],
+      "evidence": ["correct", "current"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.LoopExitUse.useAt": ["used"]
+    },
     "JoinFactExamples": {
       "Reference.Validity.JoinFactExamples.availableAt": ["breaks", "common", "form", "kept", "whole", "writes", "writes_other"],
       "Reference.Validity.JoinFactExamples.transport": ["private_range"],
