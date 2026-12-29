@@ -29,6 +29,7 @@ impl<t: ThreadId> Fungible for Current<t> {
 }
 
 // The right to wait.
+#[attr(Lang { item: "suspend" })]
 #[derive(Phantom, !Discard)]
 pub struct Suspend {
     _stays: OneThread,
@@ -42,6 +43,7 @@ impl Fungible for Suspend {
 
 // The right to start threads. A thread keeps its job and its result in the
 // system's memory.
+#[attr(Lang { item: "root.spawn" })]
 #[derive(Phantom)]
 pub struct Spawn {
     heap: Heap,
@@ -125,7 +127,7 @@ pub struct Thread<R: ?Discard> {
     thread: Running<Finished<R>>,
 }
 
-pub fn spawn<J: ?Discard + Job>(job: J) -> Result<Thread<<J as Job>::Output>, J> needs(spawn: &Spawn) {
+pub fn spawn<J: ?Discard + Closed + Job>(job: J) -> Result<Thread<<J as Job>::Output>, J> needs(spawn: &Spawn) {
     let heap = &spawn.heap;
     match Box<Option<<J as Job>::Output>, Malloc>::new(None) {
         Err(none) => {

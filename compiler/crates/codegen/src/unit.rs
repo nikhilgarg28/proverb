@@ -872,7 +872,8 @@ fn eligible_body(
                     | Value::Count(_, o)
                     | Value::CharConversion(o)
                     | Value::FloatBitConversion(o)
-                    | Value::IsNull(o) => operand(o)?,
+                    | Value::IsNull(o)
+                    | Value::JoinThread(o) => operand(o)?,
                     Value::Neg(_, o) | Value::PointerCast(o, _) => operand(o)?,
                     // A flag has a Boolean result. Its conversion target
                     // need not appear in any signature or local.
@@ -885,7 +886,8 @@ fn eligible_body(
                         operand(size)?;
                         operand(align)?;
                     }
-                    Value::Prim(_, _, a, b) | Value::Offset(a, b) | Value::TryAlloc(a, b) => {
+                    Value::Prim(_, _, a, b) | Value::Offset(a, b) | Value::TryAlloc(a, b)
+                    | Value::StartThread(a, b) => {
                         operand(a)?;
                         operand(b)?;
                     }

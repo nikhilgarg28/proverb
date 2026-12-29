@@ -7485,6 +7485,8 @@ fn an_entry_asks_only_for_the_thread_it_runs_on() {
     for signature in [
         "<t: ThreadId>() needs(&Current<t>)",
         "<t: ThreadId>() needs(Heap, &Current<t>, Abort)",
+        "() needs(&mut Suspend, Spawn)",
+        "<t: ThreadId>() needs(&mut Suspend, Heap, &Current<t>)",
     ] {
         edit(signature);
         success(w.run(&["test"]));
@@ -7507,6 +7509,11 @@ fn an_entry_asks_only_for_the_thread_it_runs_on() {
         ),
         (
             "<t: ThreadId>() needs(&Current<t>, &Heap)",
+            "takes its roots by value",
+            "takes its roots by value",
+        ),
+        (
+            "() needs(&Suspend)",
             "takes its roots by value",
             "takes its roots by value",
         ),

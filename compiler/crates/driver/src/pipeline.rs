@@ -420,6 +420,21 @@ fn root_main<'r>(
     Some((id, item))
 }
 
+/// Whether an entry of `needs` is `&mut Suspend`, which the thread of `main`
+/// or of a test lends it (`fn.entry.roots`).
+fn is_suspend(
+    resolved: &proverb_resolve::Resolved,
+    checked: &proverb_types::Checked,
+    entry: &proverb_types::items::RecordEntry,
+) -> bool {
+    let suspend = resolved.world.lang_item("suspend");
+    entry.mode == proverb_types::items::Mode::Mut
+        && matches!(
+            checked.sigs.interner.global_kind(entry.ty),
+            proverb_types::Kind::Adt(id, _) if Some(id) == suspend
+        )
+}
+
 /// Whether an entry of `needs` is `&Current<..>` (`thread.current`).
 fn is_current(
     resolved: &proverb_resolve::Resolved,
@@ -499,7 +514,7 @@ fn source_entry(
                     // and uniqueness. The legacy launcher supplies no roots.
                     Some((
                         c.span(),
-                        "an entry may need only root permissions and `&Current<t>`",
+                        "an entry may need only root permissions, `&mut Suspend` and `&Current<t>`",
                     ))
                 } else {
                     None
@@ -517,10 +532,12 @@ fn source_entry(
         entries.iter().enumerate().find_map(|(i, (span, entry))| {
             if is_current(resolved, checked, entry) {
                 None
-            } else if entry.mode != proverb_types::items::Mode::Val {
+            } else if entry.mode != proverb_types::items::Mode::Val
+                && !is_suspend(resolved, checked, entry)
+            {
                 Some((*span, "an entry takes its roots by value"))
             } else if entries[..i].iter().any(|(_, e)| e.ty == entry.ty) {
-                Some((*span, "an entry may list each root once"))
+                Some((*span, "an entry may list each permission once"))
             } else {
                 None
             }
