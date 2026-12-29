@@ -880,7 +880,9 @@
           "MergedEffect.ended",
           "MergedReturn.one",
           "MergedReturn.sibling",
-          "MergedCases.lost"
+          "MergedCases.lost",
+          "ViewRange.restored",
+          "ViewCases.part_length"
         ],
         "quote": "Afterwards the content of `r` is its old content with the part replaced by the fresh variable `v`",
         "scope": "Given the replacement term, the actual checker computes exactly Replace, WritesHere, Writes and WritesAll, including updates through open fields and payloads. Characterizes the first obstruction and its rule label after any valid prefix. The judgment uses the same symbolic withPath constructor and state update operations. An exclusive access through a side counts against the outer Merged and refreshes the sibling at every enclosing pair.",
@@ -1142,7 +1144,16 @@
           "Index.overlap",
           "Index.overlap_witnesses",
           "Subscript.goals",
-          "Subscript.range"
+          "Subscript.range",
+          "ViewRange.distance",
+          "ViewRange.taken",
+          "ViewRange.fits",
+          "ViewRange.length",
+          "ViewRange.content",
+          "ViewCases.empty",
+          "ViewCases.part_length",
+          "ViewCases.past",
+          "ViewCases.nested"
         ],
         "quote": "A range place `p[o1..o2; t]` needs `t : @(o1 <= o2 && o2 <= len)`",
         "scope": "For array and slice bindings with resolved layout the half-open projection succeeds exactly for the given bounds, with the same heap and the specified element stride. All normalized spellings agree on the numerical bounds. Overlapping forms occur at and beyond the boundary for every length. The Core checker result is exact for two supported, nonmoving, unsigned operands of one type whose Core comparison succeeds, after parent resolution and with explicit hole-free bounds evidence. Acceptance requires the width guard and proof check."
@@ -2598,32 +2609,64 @@
     }
   },
   "core.check.len": {
-    "open": "Prove the connection to content, unsigned length types, proof parameters, const evaluation and emission of length reads in the checker.",
+    "complete": "Observe an already typed place in the current version. Closed array const arguments are evaluated before this judgment. A parameter is interpreted at the current instantiation. This decision does not establish storage layout, translation or backend agreement.",
     "parts": [
       {
-        "proofs": [
-          "Index.length",
-          "Index.str_length"
-        ],
         "quote": "`len(&p)` is a primitive for `p` of type `[T]` or `str`, and its result's content is the length of `p`'s content.",
-        "scope": "Assuming the stored metadata represents length, lengthOf returns exactly that natural number in an integer cell without a heap change."
-      },
-      {
-        "proofs": [
-          "Index.projected_length"
-        ],
-        "quote": "a range's length is at most its upper bound, which is an unsigned value and so fits.",
-        "scope": "From a fitting base length and the given range conditions, prove upper bound fit, the length bound and the exact result of composing projection and length."
-      },
-      {
+        "scope": "Read the number of elements or bytes after validating the root. Keep the separate heap observations for the corresponding supplied metadata.",
+        "exhaustive": "The observation relation is exact on every input and gives a bounded result determined by its content.",
         "proofs": [
           "Index.length",
-          "ArrayLayout.observed_length"
-        ],
+          "Index.str_length",
+          "ViewLength.observed",
+          "ViewLength.borrow",
+          "ViewLength.text",
+          "ViewText.same",
+          "ViewEdit.preserved",
+          "ViewSnapshot.stable",
+          "ViewCases.bytes"
+        ]
+      },
+      {
+        "quote": "A slice's content carries the proof that its length fits `usize` ([types.slice](02-types.md)), so that length is a `usize` value;",
+        "scope": "Compute usize without truncation. A positive length makes the subtraction in last safe and the index strictly in bounds.",
+        "exhaustive": "Quantified over all widths and contents including zero length and the largest representable element count.",
+        "proofs": [
+          "ViewSnapshot.maximum",
+          "ViewSnapshot.last",
+          "ViewCases.final_index",
+          "ViewCases.limit"
+        ]
+      },
+      {
+        "quote": "a range's length is at most its upper bound, which is an unsigned value and so fits.",
+        "scope": "The subsequence has exactly the endpoint distance, which fits by the upper bound.",
+        "exhaustive": "Every well-bounded range yields a snapshot. The proof includes coincident endpoints and the whole interval.",
+        "proofs": [
+          "Index.projected_length",
+          "ViewRange.distance",
+          "ViewRange.taken",
+          "ViewRange.fits",
+          "ViewRange.length",
+          "ViewRange.whole",
+          "ViewLength.interval"
+        ]
+      },
+      {
         "quote": "The length of an array is its type's `n`.",
-        "scope": "Array length comes directly from a literal type bound. The observation returns the declared bound for any array location without changing the heap."
+        "scope": "Return the declared bound without observing the storage or contents.",
+        "exhaustive": "The type term is a literal or an identity in the const valuation. Both yield the declared number in range.",
+        "proofs": [
+          "Index.length",
+          "ArrayLayout.observed_length",
+          "ViewLength.observed",
+          "ViewLength.array"
+        ]
       }
-    ]
+    ],
+    "witnesses": {
+      "litmus/types-slice/length-is-usize.accept.prvb": "ViewCases.final_index"
+    }
   },
   "core.check.literal": {
     "open": "Prove target admission on malformed annotations after the width fix. Check the actual lowering path, reachability in the whole checker, proof synthesis and runtime metadata.",
@@ -3431,6 +3474,18 @@
       }
     ]
   },
+  "core.check.replace": {
+    "open": "Formalize the ordered operand checks, write restrictions, variant invalidation and transfer of ownership, then connect the element case to the general write.",
+    "parts": [
+      {
+        "quote": "It leaves the state that a call passing `p` by `&mut` leaves when the callee gives back `o`'s value (`Writes`, [core.check.call.part](13-core.md)): a payload that `case &mut` fixed, or a union payload that `select` made usable, first makes its enclosing place whole with the arm's value; the write is refused through a field that a sibling's type depends on; and the variant facts of every place `p` may meet are forgotten ([core.check.case](13-core.md)).",
+        "scope": "An in-bounds replacement updates the designated element and leaves the sequence length fixed.",
+        "proofs": [
+          "ViewRange.replaced"
+        ]
+      }
+    ]
+  },
   "core.check.return": {
     "open": "Check result typing, logical entries, final substitution and accessor transfers, including the function gives sequence and the distinguished destructor receiver.",
     "parts": [
@@ -3898,9 +3953,12 @@
     ]
   },
   "core.ctx.unsized": {
-    "open": "Verify unsized declaration and argument restrictions, held parameters, length stability, string projection and reachability of the covered operand cases.",
+    "complete": "At the Core place boundary with checked projections and live holds. The judgment concerns formation, uses, content and updates of an unsized place, independently of how its enclosing owner or library handle was declared.",
     "parts": [
       {
+        "quote": "A place of type `[T]` or `str` is never declared by `var`, is never the operand of `move` or `copy`, the target of `:=`, a field, or an argument by value.",
+        "scope": "Intersect every use with unsized status, independently of the element type.",
+        "exhaustive": "For every kind and source, deny the six forbidden operations including storage, by-value argument passing and assignment.",
         "proofs": [
           "Constant.observe",
           "Constant.result",
@@ -3918,10 +3976,61 @@
           "Copy.derivation",
           "Copy.checked",
           "Copy.kernel",
-          "Copy.whole_local"
+          "Copy.whole_local",
+          "ViewOrigin.permitted",
+          "ViewOrigin.used",
+          "ViewOrigin.no_value"
+        ]
+      },
+      {
+        "quote": "It is a parameter held by `&` or `&mut`, a name bound by a hold, or a range `p[o1..o2; t]` of an array or slice place.",
+        "scope": "Classify the mode of each root. Only slices can be ranges and the Static getter is shared.",
+        "exhaustive": "The inductive origin judgment and the formation test agree on every source and mode, including invalid sources.",
+        "authority": [
+          {
+            "chapter": "spec/52-proposed-static-data.md",
+            "rfc": "0052",
+            "passage": "| `core.ctx.unsized` | A place of type `[T]` or `str` may also be the place `Static<T>::get` yields |"
+          }
         ],
-        "quote": "A place of type `[T]` or `str` is never declared by `var`, is never the operand of `move` or `copy`, the target of `:=`, a field, or an argument by value.",
-        "scope": "At the constant operand boundary, a string accepted by the shared payload helper is rejected as unsized. All declaratively valid constant operands are sized. This covers no place projections or call dispatch. The unsized predicate selects exactly slices and strings. Once the preceding whole-content and class checks succeed, both real operand branches reject those types with core.ctx.unsized. For every syntactic place, both the declarative operand judgment and the concrete kernel copy branch require a whole value, Copy membership, a sized type and readable access. Copy returns precisely that value and the original store. The executable statement carries through the generator produced by lookup. The complete success condition for copying an initialized whole local requires a sized type."
+        "proofs": [
+          "ViewOrigin.formed",
+          "ViewOrigin.shared",
+          "ViewLength.borrow",
+          "ViewLength.interval",
+          "ViewLength.text"
+        ]
+      },
+      {
+        "quote": "Its content is a sequence whose length is the same in every version of it ([types.slice](02-types.md)).",
+        "scope": "Maintain one length for all versions, including updated subranges and text with a different number of characters.",
+        "exhaustive": "The initial recording and every transition check the sequence itself. Induction relates every later observation to the first.",
+        "proofs": [
+          "ViewSnapshot.recorded",
+          "ViewSnapshot.changed",
+          "ViewSnapshot.stable",
+          "ViewSnapshot.resize",
+          "ViewRange.restored",
+          "ViewRange.replaced",
+          "ViewCases.limit",
+          "ViewCases.two_ascii",
+          "ViewEdit.preserved"
+        ]
+      },
+      {
+        "quote": "A `str` place has no element or range places: its bytes are reached through library functions that keep the text valid ([text.mut](15-text.md)).",
+        "scope": "Exclude direct projections on text. Library reads expose a shared byte slice of the same region. Writes require a proof for all permitted inputs.",
+        "exhaustive": "Every byte update request is excluded. Successful library operations preserve the exact region, byte count and UTF-8 validity.",
+        "proofs": [
+          "ViewText.same",
+          "ViewText.shared",
+          "ViewEdit.writes",
+          "ViewEdit.cannot",
+          "ViewEdit.preserved",
+          "ViewEdit.possible",
+          "ViewOrigin.library",
+          "ViewCases.two_ascii"
+        ]
       }
     ]
   },
@@ -12103,6 +12212,20 @@
           "RunPosition.steps",
           "RunPosition.suffix",
           "RunPosition.same_result"
+        ]
+      }
+    ]
+  },
+  "life.types": {
+    "open": "Reconcile the example with the generic sizedness restriction in RFC 0052. Formalize the remaining library declarations with the amendments to Lent.",
+    "parts": [
+      {
+        "quote": "`T` may be a slice type: `Ref<k, [u8]>`.",
+        "scope": "A shared reference with a slice argument is a counterexample to the closed list of unsized parameter exceptions. No verdict on the conflicting declarations is installed.",
+        "proofs": [
+          "ViewReference.incompatible",
+          "ViewReference.no_joint_admission",
+          "ViewReference.contrast"
         ]
       }
     ]
@@ -23663,25 +23786,82 @@
       }
     ]
   },
-  "text.char": {
-    "open": "Prove Copy and layout, source translation and type checking, proof discharge and the link from source methods to these Core operations.",
+  "text.bytes": {
+    "complete": "Model the borrowed region, byte offset and bounded contents after ordinary borrow checks. UTF-8 failure carries no further specified diagnostic data here. Propagation of an arbitrary Result is outside this library contract.",
     "parts": [
       {
+        "quote": "`s.bytes()` yields a `str` as `&[u8]`, over the same memory. `str::from(b)` yields a `&[u8]` as `&str` and needs `utf8(b)`.",
+        "scope": "Expose the same region as a shared byte slice and require proof to obtain a text view.",
+        "exhaustive": "All inputs retain both location and contents. The proof obligation is independent of the runtime test.",
+        "proofs": [
+          "ViewText.same",
+          "ViewText.shared",
+          "ViewText.produced",
+          "ViewText.need"
+        ]
+      },
+      {
+        "quote": "`utf8_check(b)` tests a byte slice and gives that fact on success: ``` fn utf8_check(b: &[u8]) -> (r: Result<(), Utf8Error>) gives(@(r.is_ok() ==> utf8(b))); utf8_check(bytes)?; let text = &str::from(bytes); ```",
+        "scope": "Validate arbitrary bytes and provide evidence for the subsequent conversion on success. Propagate failure without constructing text.",
+        "exhaustive": "The test is equivalent to membership in the image of the encoder. Every success proves the advertised fact. Composition recovers precisely the same byte view.",
+        "proofs": [
+          "ViewDecode.first",
+          "ViewDecode.recover",
+          "ViewDecode.exact_test",
+          "ViewDecode.parsed",
+          "ViewDecode.malformed",
+          "ViewText.checked",
+          "ViewText.converted",
+          "ViewText.invalid",
+          "ViewCases.bytes"
+        ]
+      }
+    ]
+  },
+  "text.char": {
+    "complete": "Use the Unicode scalar predicate for a character and the existing atomic Copy classification. The storage proof counts four base-256 digits independent of target byte order. The conversion premise concerns available evidence, independently of proof search.",
+    "parts": [
+      {
+        "quote": "`char` is a Unicode scalar value: an integer from 0 to `0x10FFFF` that is not a surrogate.",
+        "scope": "Identify exactly the code points of Lean characters with the Core predicate and permitted constants.",
+        "exhaustive": "Both directions hold for all naturals, including the excluded surrogate interval.",
         "proofs": [
           "Character.scalar",
           "Character.snapshot",
-          "Character.constant"
-        ],
-        "quote": "`char` is a Unicode scalar value: an integer from 0 to `0x10FFFF` that is not a surrogate.",
-        "scope": "The Core snapshot predicate and declarative constant rule admit precisely this set of natural numbers."
+          "Character.constant",
+          "ViewScalar.scalar",
+          "ViewScalar.all",
+          "ViewScalar.exactly",
+          "ViewScalar.encoding"
+        ]
       },
       {
+        "quote": "It is `Copy` and four bytes.",
+        "scope": "The character is an unconditional atomic Copy leaf of CopyDepth.atomic. Four storage digits suffice to reconstruct every scalar.",
+        "exhaustive": "The same classification and four-byte representation apply regardless of the length of the UTF-8 encoding.",
+        "proofs": [
+          "ViewScalar.storage"
+        ]
+      },
+      {
+        "quote": "Its model is a `Nat`.",
+        "scope": "Observe the scalar as a natural number.",
+        "exhaustive": "Projection from every character returns its code point in the u32 domain.",
+        "proofs": [
+          "ViewScalar.model"
+        ]
+      },
+      {
+        "quote": "`c as u32` always succeeds. `char::from(n)` needs a proof that `n` is a scalar value.",
+        "scope": "Retain the exact code point in both directions and require a scalar proof at construction.",
+        "exhaustive": "Every valid character casts and reconstructs. The inverse needs evidence even for a valid number, and no invalid number admits evidence.",
         "proofs": [
           "Character.from_bound",
-          "Character.roundtrip"
-        ],
-        "quote": "`c as u32` always succeeds. `char::from(n)` needs a proof that `n` is a scalar value.",
-        "scope": "On every named u32 value, the Core character constructor's bound holds exactly for scalars. On these inputs construction and projection return the same code point and preserve the heap."
+          "Character.roundtrip",
+          "ViewScalar.model",
+          "ViewScalar.constructed",
+          "ViewScalar.both"
+        ]
       }
     ]
   },
@@ -23696,6 +23876,120 @@
         ],
         "quote": "`\"hello\"` is a constant place of type `str`.",
         "scope": "The shared Core payload helper types every string constant as str. It is the only case accepted in addition to the declarative constant operands."
+      }
+    ]
+  },
+  "text.mut": {
+    "complete": "Work at the interface of library operations on live text. Supply the operation domain and byte transformation and require the universal preservation proof before offering it.",
+    "parts": [
+      {
+        "quote": "Through `&mut str` only operations that keep the text valid are offered.",
+        "scope": "Check proof availability, permission and operation domain and derive an unchanged region with a valid sequence of the same length.",
+        "exhaustive": "Every accepted library transition is characterized in both directions, including operations that change scalar count.",
+        "proofs": [
+          "ViewEdit.writes",
+          "ViewEdit.preserved",
+          "ViewEdit.possible",
+          "ViewEdit.bad_edit",
+          "ViewCases.two_ascii"
+        ]
+      },
+      {
+        "quote": "There is no assignment to a byte of a `str`.",
+        "scope": "Forbid assigning a byte directly even with exclusive access.",
+        "exhaustive": "No index or byte can make a byte assignment a valid operation.",
+        "proofs": [
+          "ViewEdit.cannot",
+          "ViewEdit.writes"
+        ]
+      }
+    ]
+  },
+  "text.str": {
+    "complete": "Given an admitted place, model the address and extent as for a byte slice. Text is the refinement of that representation by an erased encoding proof. The separate question about generic Ref formation has no bearing on the contents.",
+    "parts": [
+      {
+        "quote": "`str` is text: a sequence of bytes that is valid UTF-8.",
+        "scope": "Accept precisely a byte sequence with evidence of valid UTF-8.",
+        "exhaustive": "The proof is attached to every constructed text and remains true after every offered operation.",
+        "proofs": [
+          "ViewText.produced",
+          "ViewText.need",
+          "ViewText.same",
+          "ViewEdit.preserved"
+        ]
+      },
+      {
+        "quote": "It is unsized, as `[T]` is, and is used as `&str` and `&mut str`.",
+        "scope": "Check shared and exclusive borrow modes and admit the shared Static getter.",
+        "exhaustive": "The full place classification excludes value uses and direct projections, including for mutable text.",
+        "authority": [
+          {
+            "chapter": "spec/52-proposed-static-data.md",
+            "rfc": "0052",
+            "passage": "| `text.str`, `types.slice` | \"`str` is used as `&str` and `&mut str`\" and \"`[T]` exists only behind a borrow\" gain \"or as the argument of `Static`\" |"
+          }
+        ],
+        "proofs": [
+          "ViewOrigin.formed",
+          "ViewOrigin.permitted",
+          "ViewOrigin.used",
+          "ViewOrigin.no_value",
+          "ViewOrigin.library",
+          "ViewOrigin.shared",
+          "ViewText.shared",
+          "ViewLength.text"
+        ]
+      },
+      {
+        "quote": "It has the representation of `[u8]`. Its model is the sequence of its bytes, and `s.len()` is the number of bytes.",
+        "scope": "Keep the byte slice unchanged with its region and offset. The model and length observe bytes.",
+        "exhaustive": "For every text the identical slice is recovered. Character count can differ from the byte length even in a single character.",
+        "proofs": [
+          "ViewText.same",
+          "ViewLength.text",
+          "ViewCases.bytes"
+        ]
+      }
+    ]
+  },
+  "text.str.valid": {
+    "complete": "Construct a decoder and prove a byte sequence is admitted exactly when it is the UTF-8 encoding of a list of Unicode scalar values. The logic fact at production and reception is separate from the runtime computation.",
+    "parts": [
+      {
+        "quote": "Every `str` satisfies `utf8(s)`, where `utf8` is the logic function on a sequence of bytes that says it is the UTF-8 encoding of a sequence of Unicode scalar values.",
+        "scope": "Relate the encoding predicate to the standard encoding relation and the Proverb surrogate exclusion. Prove candidate decoding recovers all encodings and the final byte comparison excludes every other input.",
+        "exhaustive": "By induction on arbitrary character lists with a sufficient input byte bound. Successful decoding is equivalent to re-encoding the returned list to exactly the input.",
+        "proofs": [
+          "ViewDecode.standard",
+          "ViewDecode.first",
+          "ViewDecode.recover",
+          "ViewDecode.exact_test",
+          "ViewDecode.parsed",
+          "ViewDecode.malformed",
+          "ViewScalar.scalar",
+          "ViewScalar.all",
+          "ViewScalar.exactly",
+          "ViewScalar.encoding"
+        ]
+      },
+      {
+        "quote": "A function that produces a `str` proves it; a function that receives one may rely on it.",
+        "scope": "Attach a proof at production, project it at reception and preserve it under allowed writes. The checked conversion obtains it on exactly valid inputs.",
+        "exhaustive": "All text values carry a proof. A missing proof at conversion fails even for a valid sequence. The library method proof ranges over its whole domain.",
+        "proofs": [
+          "ViewText.same",
+          "ViewText.produced",
+          "ViewText.need",
+          "ViewText.checked",
+          "ViewText.converted",
+          "ViewText.invalid",
+          "ViewEdit.preserved",
+          "ViewEdit.bad_edit",
+          "ViewEdit.possible",
+          "ViewCases.bytes",
+          "ViewCases.two_ascii"
+        ]
       }
     ]
   },
@@ -25473,23 +25767,32 @@
     ]
   },
   "types.param.type": {
-    "open": "Ground the general type domain, the meaning of user bounds, and the other declarations with exceptions for unsized arguments.",
+    "open": "Ground the general type domain, the meaning of user bounds, and the other declarations with exceptions for unsized arguments. Resolve the conflict about the referent parameter of library references.",
     "parts": [
       {
         "quote": "A type parameter ranges over types and may be bounded by traits (chapter 7).",
-        "scope": "For permission types, exclude Merged from ordinary type arguments and accept an unsized permission in either Merged argument as amended by RFC 0049.",
+        "scope": "For permission types, exclude Merged from ordinary type arguments and accept an unsized permission in either Merged argument as amended by RFC 0049. Contrast the closed list with the chapter 10 slice reference, holding the other obligations fixed.",
         "authority": [
           {
             "chapter": "spec/49-proposed-drop-contracts.md",
             "passage": "| `types.static`, `types.param.type` | `Merged` is an unsized type (`perm.merged`). `Merged` is a third declaration whose own parameters may stand for one |",
             "rfc": "0049"
+          },
+          {
+            "chapter": "spec/52-proposed-static-data.md",
+            "rfc": "0052",
+            "passage": "| `types.param.type` | Adds: \"a type argument is sized, except for the parameter of `Static` and `StaticAt` in their own declarations, implementations and members\" (P0263) |"
           }
         ],
         "proofs": [
           "MergedKind.sized_iff",
           "MergedUse.valid",
           "MergedUse.only_borrowed",
-          "MergedUse.p0263"
+          "MergedUse.p0263",
+          "ViewReference.filtered",
+          "ViewReference.incompatible",
+          "ViewReference.no_joint_admission",
+          "ViewReference.contrast"
         ]
       }
     ]
@@ -25591,12 +25894,93 @@
       "litmus-packages/asm-code/sum-of-a-slice.accept.json": "AddressExamples.slice"
     }
   },
+  "types.slice": {
+    "complete": "At a typed place, take the element type, permission and checked root as inputs. A stored library handle is distinct from the sequence it lets its holder borrow. Whether the reference declaration accepts that generic argument is separately disputed under life.types. Layout and storage byte limits apply independently of the bound on element count.",
+    "parts": [
+      {
+        "quote": "`[T]` is a slice: a run of `T` of a length known at run time.",
+        "scope": "Establish that the snapshot is exactly the observed ordered list of elements, including empty and nested ranges. Relate every in-range element to its position in the input.",
+        "exhaustive": "Parametric in the element type, list, two endpoints and machine width. A view exists for exactly the ordered bounds within the sequence.",
+        "proofs": [
+          "ViewSnapshot.recorded",
+          "ViewRange.distance",
+          "ViewRange.taken",
+          "ViewRange.fits",
+          "ViewRange.content",
+          "ViewCases.packet",
+          "ViewCases.empty",
+          "ViewCases.past"
+        ]
+      },
+      {
+        "quote": "It exists only behind a borrow, as `&[T]` or `&mut [T]`, and is never a value.",
+        "scope": "Check the sources and all uses of an unsized slice. An admitted reference gives a held place, with its original permission. The packet rejection uses the same shared access check before the slice code.",
+        "exhaustive": "Only a shared or exclusive borrowed place, a projected range, or the shared place reached from the amended Static form can be used. No by-value operation succeeds.",
+        "authority": [
+          {
+            "chapter": "spec/52-proposed-static-data.md",
+            "rfc": "0052",
+            "passage": "| `text.str`, `types.slice` | \"`str` is used as `&str` and `&mut str`\" and \"`[T]` exists only behind a borrow\" gain \"or as the argument of `Static`\" |"
+          }
+        ],
+        "proofs": [
+          "ViewOrigin.formed",
+          "ViewOrigin.permitted",
+          "ViewOrigin.used",
+          "ViewOrigin.no_value",
+          "ViewOrigin.shared",
+          "ViewText.shared",
+          "ViewLength.borrow",
+          "ViewCases.readonly"
+        ]
+      },
+      {
+        "quote": "A slice's length is the same in every version of it, and fits `usize`: a slice has at most `usize::MAX` elements, and its snapshot says so.",
+        "scope": "Construct a bounded size, require unchanged length at every new version, and transport the invariant through replacement, nested views and release after arbitrary writes.",
+        "exhaustive": "Every recorded list already carries its strict power-of-two bound. Induction covers every intermediate version. Full, empty, interior and final intervals use one endpoint calculation.",
+        "proofs": [
+          "ViewSnapshot.maximum",
+          "ViewSnapshot.recorded",
+          "ViewSnapshot.changed",
+          "ViewSnapshot.stable",
+          "ViewSnapshot.resize",
+          "ViewSnapshot.last",
+          "ViewRange.distance",
+          "ViewRange.taken",
+          "ViewRange.fits",
+          "ViewRange.length",
+          "ViewRange.content",
+          "ViewRange.whole",
+          "ViewRange.restored",
+          "ViewRange.replaced",
+          "ViewLength.borrow",
+          "ViewLength.interval",
+          "ViewCases.final_index",
+          "ViewCases.empty",
+          "ViewCases.packet",
+          "ViewCases.readonly",
+          "ViewCases.part_length",
+          "ViewCases.past",
+          "ViewCases.nested",
+          "ViewCases.limit"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus/fn-accessor/shared-accessors-generic-records-variant-2.reject.prvb": "ViewCases.readonly",
+      "litmus/fn-accessor/shared-accessors-generic-records.accept.prvb": "ViewCases.packet",
+      "litmus/types-slice/length-is-usize.accept.prvb": "ViewCases.final_index",
+      "litmus/types-slice/range-length.accept.prvb": "ViewCases.part_length",
+      "litmus/types-slice/range-length.reject.prvb": "ViewCases.past",
+      "litmus/types-slice/whole-range.accept.prvb": "ViewCases.nested"
+    }
+  },
   "types.static": {
-    "open": "Connect handle formation and storage to unsized targets, visibility, prelude, ordinary traits, address erasure and Core representation.",
+    "open": "Connect handle formation and storage to unsized targets, visibility, prelude, ordinary traits, address erasure and Core representation. Resolve the conflict about the referent parameter of library references.",
     "parts": [
       {
         "quote": "A type parameter of any other declaration stands only for a sized type: giving it `str` or `[U]` is rejected (P0263), whether the argument is written or inferred.",
-        "scope": "RFC 0049 adds Merged as an unsized type and permits unsized permission arguments at either of its own parameter positions. Propagate the unsized restriction through tuples. Ordinary generic calls still require size.",
+        "scope": "RFC 0049 adds Merged as an unsized type and permits unsized permission arguments at either of its own parameter positions. Propagate the unsized restriction through tuples. Ordinary generic calls still require size. Contrast the closed list with the chapter 10 slice reference, holding the other obligations fixed.",
         "authority": [
           {
             "chapter": "spec/49-proposed-drop-contracts.md",
@@ -25611,7 +25995,11 @@
           "MergedUse.valid",
           "MergedUse.errors",
           "MergedUse.only_borrowed",
-          "MergedUse.p0263"
+          "MergedUse.p0263",
+          "ViewReference.filtered",
+          "ViewReference.incompatible",
+          "ViewReference.no_joint_admission",
+          "ViewReference.contrast"
         ]
       },
       {

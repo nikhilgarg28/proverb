@@ -3527,6 +3527,40 @@ example : RuleTask.apply (some (Transforms.JoinBridge.pipeline setup checker
     .advance (.filled none) := rfl
 end
 
+section
+
+example : RuleTask.apply (some (Transforms.ViewOrigin.useStage
+    .slice .staticGet (.borrow .exclusive))) .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.ViewSnapshot.stage 2 Nat [1,2,3,4]))
+    .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.ViewRange.stage
+    (w := 32) (A := Nat) ⟨[1,2,3,4],by decide⟩ ⟨1,4⟩)) .pending =
+    .advance (.filled ⟨[2,3,4],by decide⟩) := rfl
+
+example : RuleTask.apply (some (Transforms.ViewDecode.stage [0xed,0xa0,0x80]))
+    .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.ViewDecode.stage
+    [0x41,0xc3,0xa9,0xe2,0x82,0xac,0xf0,0x9f,0x98,0x80])) .pending =
+    .advance (.filled ['A','é','€','😀']) := rfl
+
+example : RuleTask.apply (some (Transforms.ViewText.stage
+    Validity.ViewCases.accent.bytes .missing)) .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.ViewEdit.stage Validity.ViewCases.accent
+    .exclusive (.byte 1 0))) .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.ViewLength.stage
+    (w := 32) (fun _ => ⟨17,by decide⟩) UInt8 (.array (.parameter 2))))
+    .pending = .advance (.filled ⟨17,by decide⟩) := rfl
+
+example : RuleTask.apply (some (Transforms.ViewScalar.stage 65 .missing))
+    .pending = .reject () := rfl
+
+end
+
 -- The existence of a semantic interpretation uses classical logic.
 -- No other decision judgment may obtain it by choice.
 open Lean in
@@ -4039,7 +4073,12 @@ run_cmd do
         `Reference.Validity.JoinSource, `Reference.Validity.JoinBridge,
         `Reference.Validity.JoinHistoryCases, `Reference.Validity.JoinRepeated,
         `Reference.Validity.JoinResultCases, `Reference.Validity.JoinPermissionCases,
-        `Reference.Validity.JoinBlockCases].any
+        `Reference.Validity.JoinBlockCases,
+        `Reference.Validity.ViewOrigin, `Reference.Validity.ViewReference,
+        `Reference.Validity.ViewSnapshot, `Reference.Validity.ViewRange,
+        `Reference.Validity.ViewDecode, `Reference.Validity.ViewText,
+        `Reference.Validity.ViewEdit, `Reference.Validity.ViewLength,
+        `Reference.Validity.ViewScalar, `Reference.Validity.ViewCases].any
         (·.isPrefixOf user) && !user.isInternal && user != ``Validity.ClassicalGuard.satisfiable then
       for ax in ← collectAxioms name do
         unless #[``propext, ``Quot.sound].contains ax do

@@ -865,6 +865,23 @@ throw (CoreSpec.err rule "detail")
         with self.assertRaisesRegex(ValueError, 'identify the decisions'):
             audit.attach_interactions(index, {})
 
+    def test_conflict_overrides_other_scoped_proofs_only_on_current_participants(self):
+        index = {key: dict(parts=[dict(proofs=['Demo.shared', 'Demo.no_model'])]) for key in 'abc'}
+        evidence = [dict(proof='Demo.shared', rules=['a', 'c'], scope='A shared case.'),
+                    dict(proof='Demo.no_model', rules=['a', 'b'], scope='No common decision.',
+                         result='conflict')]
+        families = {'decision': dict(rules=list(index), open='Reconcile a and b.', evidence=evidence)}
+        audit.attach_interactions(index, families)
+        self.assertEqual([row['jointCoverage'] for row in index.values()], ['conflict', 'conflict', 'scoped'])
+        self.assertEqual(index['a']['clauseCoverage'], 'partial')
+        self.assertEqual(len(index['a']['interactions']['decision']['evidence']), 2)
+        index['b']['stale'] = True
+        audit.attach_interactions(index, families)
+        self.assertEqual([row['jointCoverage'] for row in index.values()], ['scoped', 'pending', 'scoped'])
+        evidence[1]['result'] = 'typo'
+        with self.assertRaisesRegex(ValueError, 'unknown interaction result'):
+            audit.attach_interactions(index, families)
+
     def test_orphan_step_and_missing_litmus(self):
         self.put('spec/basic.md', 'r[a.b]\nA.')
         self.put('lean/RULES.tsv', '')

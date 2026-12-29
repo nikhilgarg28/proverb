@@ -87,6 +87,13 @@ The scope job checks the proposed tree even on design-only changes.
   For a superseded clause, `revisedBy` names the current rule. Those
   claims and their proofs remain auditable in `prior` and are excluded
   from the count of current claims. A reviewer must identify revisions.
+* In `interactions.json` use `"result": "conflict"` on a joint theorem
+  when the requirements it formalizes cannot hold together. This must
+  be an incompatibility of the requirements themselves. An example with
+  a stale expected verdict or a rejected alternative interpretation
+  alone does not establish that. The report lists each such theorem
+  with all the affected rules and excludes them from positive joint
+  coverage while its anchors are current.
 * A clause can cite a governing passage under `authority` when an accepted
   amendment changes the meaning of the original quote or syntax in an
   illustration. The audit checks the chapter's link to the named accepted

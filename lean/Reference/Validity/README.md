@@ -378,7 +378,12 @@ rules. Each entry identifies which rules a theorem relates, the scope of
 that proof and the remaining obligation. In the per-rule report,
 `jointCoverage` is scoped when at least one such proof covers that rule,
 pending when only obligations are recorded, and unassessed when the rule
-has yet to be assigned. A stale participant invalidates the shared evidence.
+has yet to be assigned. A theorem marked with `"result": "conflict"`
+takes precedence on its participants. It proves that the translated
+requirements cannot hold together. The report retains the individual
+proofs and lists the counterexample once, separately from conflicting
+litmus expectations. This classification is a review of the theorem
+statement. A stale participant invalidates the shared evidence.
 
 Work depth first from the inference under review. Follow its semantic
 premises, then return to the parent and compose their theorems. For
@@ -732,6 +737,51 @@ Equivalence supplies neither fact.
 The local resolver leaves the derivation of ordinary evidence to the
 surrounding rules. Generation consumes the resolved form as described
 below.
+
+### Unsized places and text
+
+Start with [place formation and uses](ViewOrigin.lean). A slice or
+text place is never a value, even when its elements are copyable.
+A `Static` can yield a shared place under the [RFC 0052
+amendments](../../../spec/52-proposed-static-data.md). A library
+handle, once admitted, can supply a held place. The [type argument
+counterexample](ViewReference.lean) concerns the earlier question
+of whether that handle can be formed. Under the literal closed list in
+RFCs 0052 and 0049, no admission relation permits chapter 10's
+`Ref<k, [u8]>`. This leaves formation open on [the design
+companion](https://github.com/nikhilgarg28/proverb/blob/grounding-design/issues/unsized-reference-arguments.md).
+No reference exception has been installed.
+
+A [snapshot](ViewSnapshot.lean) records an arbitrary list and a proof
+that its element count fits the target word. Every version in a write
+history has the initial length. The [range proof](ViewRange.lean)
+identifies each element at its translated position, proves that
+a range exists exactly at ordered endpoints within the input, and
+shows that splicing back a changed range preserves the original extent.
+[Length observation](ViewLength.lean) reads the same count, counts
+bytes for text and uses the type bound for arrays. The separate
+storage-size rule is still needed even when the element count fits.
+
+The [UTF-8 decision](ViewDecode.lean) is proved equivalent to the image
+of the standard encoder. The guessed scalar need only be correct on
+canonical encodings. Re-encoding the entire candidate checks every byte.
+[Scalar validity](ViewScalar.lean) connects the character domain to
+the earlier [Core predicate](Character.lean) and the unconditional
+[Copy leaves](CopyDepth.lean). Four base-256 digits recover every code
+point, independently of how many UTF-8 bytes are needed.
+
+[Producing text](ViewText.lean) requires evidence even for a valid
+byte slice. The runtime test supplies the evidence on success. The
+library byte view preserves both region and offset and only permits a
+shared borrow. [Editing text](ViewEdit.lean) requires an operation
+that preserves validity and byte length on its full domain. A byte
+assignment is forbidden even if that particular edit would be safe.
+The [cases](ViewCases.lean) include changing `é` to `ok`, a last-index
+proof for any nonempty slice, writes through a subrange and the
+observations of the nested-view programs. The shared packet accessor
+fails on its mode before the slice operation in the negative case.
+These witnesses do not decide the formation of the enclosing handle
+or run the source checker.
 
 ### Generating join parameters
 

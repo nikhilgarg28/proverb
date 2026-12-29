@@ -9259,5 +9259,137 @@
         "scope": "The missing root in the helper and incompatible states at the hypothetical loop exit reject independently."
       }
     ]
+  },
+  "Unsized sequences and their bounded observations": {
+    "rules": [
+      "core.check.call.part",
+      "core.check.element",
+      "core.check.len",
+      "core.check.replace",
+      "core.ctx.unsized",
+      "text.bytes",
+      "text.char",
+      "text.mut",
+      "text.str",
+      "text.str.valid",
+      "types.slice"
+    ],
+    "open": "Relate source holds to complete Core place derivations. Check the runtime metadata and the separate byte extent limit at the target boundary.",
+    "evidence": [
+      {
+        "proof": "ViewSnapshot.stable",
+        "rules": [
+          "types.slice",
+          "core.ctx.unsized",
+          "core.check.len"
+        ],
+        "scope": "Every intermediate version has the original bounded length."
+      },
+      {
+        "proof": "ViewLength.interval",
+        "rules": [
+          "types.slice",
+          "core.ctx.unsized",
+          "core.check.len"
+        ],
+        "scope": "Projection and observation agree on the endpoint distance and its unsigned upper bound."
+      },
+      {
+        "proof": "ViewRange.restored",
+        "rules": [
+          "types.slice",
+          "core.ctx.unsized",
+          "core.check.call.part"
+        ],
+        "scope": "A valid subrange history admits writeback at the original extent."
+      },
+      {
+        "proof": "ViewRange.replaced",
+        "rules": [
+          "types.slice",
+          "core.ctx.unsized",
+          "core.check.replace"
+        ],
+        "scope": "A single in-bounds replacement preserves extent and yields the new element."
+      },
+      {
+        "proof": "ViewCases.part_length",
+        "rules": [
+          "types.slice",
+          "core.check.element",
+          "core.check.call.part"
+        ],
+        "scope": "The interval equation agrees with the observed value after a subrange update."
+      },
+      {
+        "proof": "ViewText.shared",
+        "rules": [
+          "types.slice",
+          "text.str",
+          "text.bytes",
+          "core.ctx.unsized"
+        ],
+        "scope": "Library access exposes a shared byte slice and rejects a mutable reborrow."
+      },
+      {
+        "proof": "ViewText.same",
+        "rules": [
+          "text.str",
+          "text.bytes",
+          "text.str.valid",
+          "core.ctx.unsized",
+          "core.check.len"
+        ],
+        "scope": "The region, offset, observation, byte count and encoding proof belong to the same view."
+      },
+      {
+        "proof": "ViewScalar.encoding",
+        "rules": [
+          "text.char",
+          "text.str.valid"
+        ],
+        "scope": "The byte decision recognizes exactly the encodings of scalar lists."
+      },
+      {
+        "proof": "ViewEdit.preserved",
+        "rules": [
+          "text.str",
+          "text.mut",
+          "text.str.valid",
+          "core.ctx.unsized",
+          "core.check.len"
+        ],
+        "scope": "Every admitted edit retains both length and validity."
+      }
+    ]
+  },
+  "Reference arguments and the sized default": {
+    "rules": [
+      "life.types",
+      "types.param.type",
+      "types.static"
+    ],
+    "open": "Unsatisfiable if chapter 10 requires the shared slice argument while the RFC 0052 list with the RFC 0049 amendment is exhaustive. The model installs no joint acceptance rule. Resolve on the design companion.",
+    "evidence": [
+      {
+        "proof": "ViewReference.no_joint_admission",
+        "rules": [
+          "life.types",
+          "types.static",
+          "types.param.type"
+        ],
+        "scope": "No single admission relation satisfies both requirements for the reference parameter.",
+        "result": "conflict"
+      },
+      {
+        "proof": "ViewReference.contrast",
+        "rules": [
+          "life.types",
+          "types.static",
+          "types.param.type"
+        ],
+        "scope": "The closed-list reading distinguishes Static from Ref and RefMut on the same unsized target."
+      }
+    ]
   }
 }

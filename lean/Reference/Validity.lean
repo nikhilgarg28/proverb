@@ -971,6 +971,16 @@ import Reference.Validity.JoinRepeated
 import Reference.Validity.JoinResultCases
 import Reference.Validity.JoinPermissionCases
 import Reference.Validity.JoinBlockCases
+import Reference.Validity.ViewOrigin
+import Reference.Validity.ViewReference
+import Reference.Validity.ViewSnapshot
+import Reference.Validity.ViewRange
+import Reference.Validity.ViewDecode
+import Reference.Validity.ViewText
+import Reference.Validity.ViewEdit
+import Reference.Validity.ViewLength
+import Reference.Validity.ViewScalar
+import Reference.Validity.ViewCases
 import Reference.Validity.SelfCases
 import Reference.Validity.NamedDecision
 import Reference.Validity.NamedCases

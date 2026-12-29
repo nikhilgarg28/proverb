@@ -742,6 +742,8 @@ def attach_interactions(index, families):
             keys = set(item['rules'])
             require(len(keys) == len(item['rules']) and len(keys) >= 2 and keys <= rules
                     and item['scope'].strip(), f'{decision}: invalid interaction scope')
+            require(item.get('result', 'scoped') in ('scoped', 'conflict'),
+                    f'{decision}: unknown interaction result')
             # A changed English anchor invalidates the joint claim for every participant.
             if any(index[k].get('stale') for k in keys):
                 continue
@@ -753,7 +755,9 @@ def attach_interactions(index, families):
     for key, row in index.items():
         require(row['clauseCoverage'] not in {'partial', 'complete'} or row['interactions'],
                 f'{key}: identify the decisions this rule constrains')
-        row['jointCoverage'] = ('scoped' if any(f['evidence'] for f in row['interactions'].values())
+        evidence = [item for f in row['interactions'].values() for item in f['evidence']]
+        row['jointCoverage'] = ('conflict' if any(item.get('result') == 'conflict' for item in evidence)
+                                else 'scoped' if evidence
                                 else 'pending' if row['interactions'] else 'unassessed')
 
 
@@ -1003,9 +1007,16 @@ def main():
         joint = Counter(row['jointCoverage'] for row in current)
         lines.append(f"{exhaustive} quoted {'clause has' if exhaustive == 1 else 'clauses have'} an exhaustive formalization. "
                      f"{completed} current rule IDs have reviewed whole-clause coverage. "
-                     f"Joint consistency: {joint['scoped']} have scoped proofs, "
+                     f"Joint consistency: {joint['conflict']} participate in a proved conflict, "
+                     f"{joint['scoped']} have scoped proofs, "
                      f"{joint['pending']} are assigned to open obligations without a joint proof, "
                      f"{joint['unassessed']} await assessment.")
+        conflicts = {(name, item['proof'], tuple(sorted(item['rules'])))
+                     for row in current if row['jointCoverage'] == 'conflict'
+                     for name, family in row['interactions'].items() for item in family['evidence']
+                     if item.get('result') == 'conflict'}
+        for name, proof, rules in sorted(conflicts):
+            lines.append(f"Conflicting requirements in {name} ({', '.join(rules)}). See {proof}.")
     for yes, no in sorted({pair for row in index.values() for pair in row.get('conflictingExamples', [])}):
         lines.append(f'Opposite verdicts on the same single-file source in {yes} and {no}.')
     for key, row in sorted(index.items()):

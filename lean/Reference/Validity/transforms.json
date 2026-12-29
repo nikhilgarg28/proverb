@@ -140,6 +140,80 @@
     }
   },
   "Core checking": {
+    "ViewCases": {
+      "Reference.Validity.ViewCases.accessor": ["packet"],
+      "Reference.Validity.ViewCases.again": ["nested"],
+      "Reference.Validity.ViewCases.replaceHalf": ["part_length"],
+      "Reference.Validity.ViewOrigin.borrow": ["readonly"],
+      "Reference.Validity.ViewSnapshot.record": ["limit"],
+      "Reference.Validity.ViewText.convert": ["bytes"],
+      "evidence": ["empty", "final_index", "past", "two_ascii"]
+    },
+    "ViewScalar": {
+      "Reference.Validity.ViewDecode.test": ["encoding"],
+      "Reference.Validity.ViewScalar.code": ["model"],
+      "Reference.Validity.ViewScalar.construct": ["both"],
+      "Reference.Validity.ViewScalar.digits": ["storage"],
+      "evidence": ["all", "exactly", "scalar"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.ViewScalar.construct": ["constructed"]
+    },
+    "ViewLength": {
+      "Reference.Validity.ViewLength.observe": ["array", "borrow", "text"],
+      "evidence": ["interval"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.ViewLength.observe": ["observed"]
+    },
+    "ViewEdit": {
+      "Reference.Validity.ViewEdit.update": ["cannot"],
+      "evidence": ["bad_edit", "possible", "preserved"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.ViewEdit.update": ["writes"]
+    },
+    "ViewText": {
+      "Reference.Validity.ViewOrigin.run": ["shared"],
+      "Reference.Validity.ViewText.convert": ["invalid"],
+      "Reference.Validity.ViewText.produce": ["need"],
+      "Reference.Validity.ViewText.read": ["same"],
+      "stage": ["checkStage", "conversion", "stage"],
+      "verdict Reference.Validity.ViewText.check": ["checked"],
+      "verdict Reference.Validity.ViewText.convert": ["converted"],
+      "verdict Reference.Validity.ViewText.produce": ["produced"]
+    },
+    "ViewDecode": {
+      "Reference.Validity.ViewDecode.candidate": ["first"],
+      "Reference.Validity.ViewDecode.guess": ["recover"],
+      "Reference.Validity.ViewDecode.parse": ["malformed"],
+      "Reference.Validity.ViewDecode.test": ["exact_test"],
+      "evidence": ["standard"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.ViewDecode.parse": ["parsed"]
+    },
+    "ViewRange": {
+      "Reference.Validity.ViewRange.part": ["distance"],
+      "Reference.Validity.ViewRange.range": ["whole"],
+      "evidence": ["content", "fits", "length", "replaced", "restored"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.ViewRange.range": ["taken"]
+    },
+    "ViewSnapshot": {
+      "Reference.Validity.ViewSnapshot.next": ["resize"],
+      "Reference.Validity.ViewSnapshot.size": ["last", "maximum", "stable"],
+      "stage": ["stage", "versionStage"],
+      "verdict Reference.Validity.ViewSnapshot.next": ["changed"],
+      "verdict Reference.Validity.ViewSnapshot.record": ["recorded"]
+    },
+    "ViewReference": {
+      "Reference.Validity.ViewReference.filterSlot": ["contrast", "filtered"],
+      "evidence": ["incompatible", "no_joint_admission"]
+    },
+    "ViewOrigin": {
+      "Reference.Validity.ViewOrigin.permits": ["permitted"],
+      "Reference.Validity.ViewOrigin.run": ["library", "no_value", "shared"],
+      "stage": ["stage", "useStage"],
+      "verdict Reference.Validity.ViewOrigin.form": ["formed"],
+      "verdict Reference.Validity.ViewOrigin.run": ["used"]
+    },
     "JoinSeparation": {
       "Reference.Validity.JoinSeparation.free": ["from_source", "overlap_question", "separate"],
       "Reference.Validity.JoinView.observe": ["fresh_at", "same_root"],
