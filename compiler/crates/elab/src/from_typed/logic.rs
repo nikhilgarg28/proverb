@@ -4684,6 +4684,9 @@ impl Types<'_> {
     ) -> R<[c::TmTree; 8]> {
         let found = self.env.assoc_terms.get(path);
         let Some((_, terms)) = found.and_then(|ts| ts.iter().find(|(m, _)| m == n)) else {
+            if let Some(waits) = self.waits {
+                waits.set(true);
+            }
             return unsupported(node, "an implementation without an associated type");
         };
         let terms = terms.each_ref();

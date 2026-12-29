@@ -2266,9 +2266,31 @@ impl Env {
             .map(|&(d, i, _)| (d, i))
             .collect();
         let mut incomplete = vec![];
+        // The terms known by now, whether some are new, whether they are all,
+        // and whether they are, and none was made in want of another's.
+        let assoc_terms = |env: &Env, d: &t::TypedDecl, i: &t::ImplDecl| {
+            let known = env.assoc_terms.get(d.path_of(d.path));
+            let mut terms = known.cloned().unwrap_or_default();
+            let known = terms.len();
+            let waits = std::cell::Cell::new(false);
+            let tys = Types {
+                waits: Some(&waits),
+                ..Types::new(env, d)
+            };
+            for (n, u) in &i.assoc_tys {
+                if terms.iter().all(|(m, _)| m != n)
+                    && let Ok(t) = tys.type_arg_terms(d.node, *u)
+                {
+                    terms.push((n.clone(), t));
+                }
+            }
+            let (new, whole) = (terms.len() > known, terms.len() == i.assoc_tys.len());
+            (terms, new, whole, whole && !waits.get())
+        };
         let mut collect_witnesses = |env: &mut Env| {
             loop {
                 let mut found = vec![];
+                let before = incomplete.len();
                 pending.retain(|&(d, i, tr)| {
                     let Some(iface) = env.interfaces.get(d.path_of(tr.r#trait)) else {
                         // another trait's logic may name its associated types
@@ -2302,22 +2324,20 @@ impl Env {
                 let mut added = !found.is_empty() || !supers.is_empty();
                 env.witnesses.extend(found);
                 env.super_witnesses.extend(supers);
+                // Most wait for no other, so workers make them all first.
+                let first: &[(&t::TypedDecl, &t::ImplDecl)] = &incomplete[before..];
+                let made = |j: usize| assoc_terms(env, first[j].0, first[j].1);
+                let made = proverb_work::map_items(first.len(), threads, made);
+                let old = std::iter::repeat_with(|| None).take(before);
+                let mut made = old.chain(made.into_iter().map(Some));
                 incomplete.retain(|&(d, i)| {
-                    let path = d.path_of(d.path);
-                    let mut terms = env.assoc_terms.get(path).cloned().unwrap_or_default();
-                    let known = terms.len();
-                    let tys = Types::new(env, d);
-                    for (n, u) in &i.assoc_tys {
-                        if terms.iter().all(|(m, _)| m != n)
-                            && let Ok(t) = tys.type_arg_terms(d.node, *u)
-                        {
-                            terms.push((n.clone(), t));
-                        }
-                    }
-                    let whole = terms.len() == i.assoc_tys.len();
-                    if terms.len() > known {
+                    let made = made.next().expect("one for each");
+                    let alone = made.filter(|&(_, _, _, alone)| alone);
+                    let made = alone.unwrap_or_else(|| assoc_terms(env, d, i));
+                    let (terms, new, whole, _) = made;
+                    if new {
                         added = true;
-                        env.assoc_terms.insert(path.to_string(), terms);
+                        env.assoc_terms.insert(d.path_of(d.path).to_string(), terms);
                     }
                     !whole
                 });
@@ -7804,6 +7824,9 @@ struct Types<'a> {
     locals: Option<&'a [t::LocalDecl]>,
     /// The terms of the type arguments seen so far, where many are asked for.
     arguments: Option<&'a logic::ArgumentTerms>,
+    /// Set where the terms of an associated type were asked for and are not
+    /// known yet ([`Env::assoc_terms`]).
+    waits: Option<&'a std::cell::Cell<bool>>,
 }
 
 impl<'a> Types<'a> {
@@ -7814,6 +7837,7 @@ impl<'a> Types<'a> {
             reads: None,
             locals: None,
             arguments: None,
+            waits: None,
         }
     }
 

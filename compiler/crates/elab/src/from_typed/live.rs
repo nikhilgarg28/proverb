@@ -503,7 +503,7 @@ impl Snapshot {
 
 /// How many functions may be elaborated before the logic of their program is
 /// admitted. Each keeps its terms in a store of its own until then.
-const AHEAD: usize = 4096;
+const AHEAD: usize = 1 << 16;
 
 /// Publishes what [`deliver`] left to its body, once: another call finds
 /// nothing left.
