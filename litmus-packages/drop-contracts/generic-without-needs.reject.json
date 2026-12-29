@@ -1,0 +1,17 @@
+{
+  "question": "Is a value of a Drop-bounded parameter linear where its needs are not held?",
+  "spec": [
+    "values.drop.param"
+  ],
+  "rfc": "0049",
+  "issue": "issues/drop-needs-and-gives.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "pub fn let_go<T: ?Discard + Drop<Gives = ()>>(x: T) {}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "is dropped here and its `drop` needs `&T::Needs`"
+  }
+}

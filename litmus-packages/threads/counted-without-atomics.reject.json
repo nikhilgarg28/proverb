@@ -1,0 +1,17 @@
+{
+  "question": "Can a handle whose count is not atomic go to another thread?",
+  "spec": [
+    "types.class.send"
+  ],
+  "rfc": "0134",
+  "issue": "issues/threads-and-shared-memory.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::rc::Rc;\nuse std::thread::{spawn, Thread};\n\nfn start(name: Rc<u32>) -> Thread<u32> needs(&Spawn, &Abort) {\n    spawn([name] || name.get()).or_abort()\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "Send"
+  }
+}

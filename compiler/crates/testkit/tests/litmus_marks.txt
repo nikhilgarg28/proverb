@@ -451,6 +451,7 @@ logic-facts/certificates-both-paths-variant-2.reject.prvb:7 P0312: reported
 logic-facts/comparison-captured-result-variant-2.reject.prvb:12 P0312: reported
 logic-facts/compound-generic-conditions-run.reject.prvb:12 P0312: reported
 logic-facts/compound-historical-captures.reject.prvb:32 P0312: reported
+logic-facts/compound-while-exit.reject.prvb:10 P0312: reported
 logic-facts/conditional-proof-values-variant-10.reject.prvb:7 P0255: reported
 logic-facts/conditional-proof-values-variant-12.reject.prvb:7 P0312: reported
 logic-facts/conditional-proof-values-variant-14.reject.prvb:7 P0312: reported
@@ -466,6 +467,10 @@ logic-facts/consecutive-calls-captures-variant-2.reject.prvb:8 P0312: reported
 logic-facts/enum-arms-unnamed-facts-variant-2.reject.prvb:18 P0312: reported
 logic-facts/enum-shared-join-variant-2.reject.prvb:13 P0312: reported
 logic-facts/enum-shared-join-variant-3.reject.prvb:13 P0312: reported
+logic-facts/exits-break-lacks-fact.reject.prvb:11 P0312: reported
+logic-facts/exits-else-writes.reject.prvb:13 P0312: reported
+logic-facts/exits-range-fact.reject.prvb:13 P0312: reported
+logic-facts/exits-same-proposition.reject.prvb:11 P0312: reported
 logic-facts/generic-compound-conditions-variant-2.reject.prvb:4 P0312: reported
 logic-facts/helper-identity-statement-proofs-variant-2.reject.prvb:4 P0255: reported
 logic-facts/helper-identity-statement-proofs-variant-4.reject.prvb:4 P0255: reported
@@ -798,11 +803,9 @@ ops-loop/compound-loop-exit-variant-18.reject.prvb:4 P0312: reported
 ops-loop/compound-loop-exit-variant-2.reject.prvb:4 P0312: reported
 ops-loop/compound-loop-exit-variant-3.reject.prvb:4 P0312: reported
 ops-loop/compound-loop-exit-variant-4.reject.prvb:4 P0312: reported
-ops-loop/compound-loop-exit-variant-5.reject.prvb:4 P0312: reported
 ops-loop/compound-loop-exit-variant-6.reject.prvb:4 P0312: reported
 ops-loop/compound-loop-exit-variant-7.reject.prvb:4 P0312: reported
 ops-loop/compound-loop-exit-variant-8.reject.prvb:4 P0312: reported
-ops-loop/compound-loop-exit-variant-9.reject.prvb:4 P0312: reported
 ops-loop/compound-while-exports-nothing.reject.prvb:4 P0312: reported
 ops-loop/enum-loop-guards-variant-2.reject.prvb:13 P0312: reported
 ops-loop/enum-loop-guards-variant-3.reject.prvb:20 P0312: reported
