@@ -740,6 +740,7 @@ logic fn coerce_route(fuel: Nat, x: Shape, y: Shape, ids: Evidence, facts: Evide
 // When every route failed, report the last attempted pair. This
 // projection is only evaluated for a diagnostic. The indices refer
 // to the same caller-visible table as coerce_route.
+#[derive(Logical)]
 enum Disagreement {
     At(Nat, Nat),
 }
