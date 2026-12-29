@@ -272,6 +272,32 @@ The failure output was just an explicit abort, so keeping malformed
 cases small helped. All seven client tests and all 21 liblz4-generated
 byte comparisons passed at that point.
 
+## Locating an assertion in a helper
+
+I changed the second expected byte in
+[`overlapping_match_and_exact_fit`](tests/blocks.prvb#L61) from 98 to 99.
+The decoder was unchanged. On `6537054ed` I got the name of the test,
+SIGABRT and `proverb: explicit abort`. I still had to decide which of
+the assertions in `check` and the calling test had fired.
+
+On [#973](https://github.com/nikhilgarg28/proverb/pull/973) at
+`cbb140611` the same failure also printed this line.
+
+```text
+tests/blocks.prvb:28:9: assertion failed: assert(out[i] == expected[i])
+```
+
+The JSON event had the same location and expression. That was enough
+to distinguish a content error from the size and sentinel checks.
+It still takes a separate experiment to learn the failing index or byte.
+Restoring 98 made the test pass.
+
+The [driver test](https://github.com/nikhilgarg28/proverb/blob/cbb140611495bf4a010af38508860256d3a57987/compiler/crates/driver/tests/build_commands.rs#L3120)
+exercises both branches of a generic helper and a predicate that flips a
+bit. Moving the assertion down a line in a live session changed the
+reported location with zero runtime instances lowered again. An explicit
+`abort!()` had no assertion attached.
+
 ## Timings
 
 In the [shared run](../PROGRAMS.md#measurements), ten fresh checks had a
