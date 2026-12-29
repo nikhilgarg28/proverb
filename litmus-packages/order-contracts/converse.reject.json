@@ -1,0 +1,19 @@
+{
+  "question": "Can a caller confuse non-strict comparison and negated greater?",
+  "spec": [
+    "gen.std.logical",
+    "gen.std",
+    "gen.std.compare",
+    "logic.eq.equiv"
+  ],
+  "rfc": "0184",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::cmp::{Ord, PartialOrd};\n\nfn in_order<T: PartialOrd>(a: &T, b: &T) -> (r: bool) gives(@(r <==> a <= b)) {\n    !(a > b)\n}\n\nfn through_total<T: Ord>(a: &T, b: &T) -> (r: bool) gives(@(r <==> a <= b)) {\n    in_order(&a, &b)\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "cannot prove"
+  }
+}

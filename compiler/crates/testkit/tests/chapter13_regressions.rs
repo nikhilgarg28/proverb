@@ -586,18 +586,24 @@ logic fn nonzero() -> @(choose(3) === 3) {
 }
 
 #[test]
-fn an_unsupported_supertrait_cannot_be_dropped() {
-    for extra in ["", "struct R { x: u32 } impl RequiresCopy for R {}"] {
-        let source = format!("trait RequiresCopy: Copy {{}} {extra}");
-        let report = litmus::report(&source);
-        assert_eq!(report.front_end.len(), 1, "{source}");
-        assert_eq!(report.front_end[0].code, "P0225");
-        assert!(
-            report.front_end[0]
-                .message
-                .contains("supertrait prerequisite")
-        );
+fn a_copy_supertrait_cannot_be_dropped() {
+    // M1-37: validate the implementation itself, including when unused.
+    for source in [
+        "trait RequiresCopy: Copy {}",
+        "trait RequiresCopy: Copy {} impl RequiresCopy for u32 {}
+         trait Child: RequiresCopy {} impl Child for u32 {}
+         fn twice<T: Child>(x: T) -> (T, T) { (x, x) }",
+    ] {
+        if let Some(error) = litmus::report(source).all().next() {
+            panic!("{}", error.rendered);
+        }
     }
+    let report = litmus::report(
+        "trait RequiresCopy: Copy {} struct R { x: u32 } impl RequiresCopy for R {}",
+    );
+    assert_eq!(report.front_end.len(), 1);
+    assert_eq!(report.front_end[0].code, "P0225");
+    assert!(report.front_end[0].message.contains("R: Copy"));
     let source = "trait Base {} trait Derived: Base {}
         struct R { x: u32 } impl Base for R {} impl Derived for R {}";
     if let Some(error) = litmus::report(source).all().next() {
@@ -3156,10 +3162,10 @@ fn tuple_order_requires_evidence_for_the_reverse_direction() {
     expect_accepted(include_str!("../../elab/tests/tuple-logical-order.prvb"));
     let report = litmus::report(
         r#"
-        use std::logical::TotalOrder;
+        use std::logical::PartialOrder;
         logic fn reverse(a: (Nat, Nat), b: (Nat, Nat),
-            ab: @(<(Nat, Nat) as TotalOrder>::le(a, b)))
-            -> @(<(Nat, Nat) as TotalOrder>::le(b, a)) { _ }
+            ab: @(<(Nat, Nat) as PartialOrder>::le(a, b)))
+            -> @(<(Nat, Nat) as PartialOrder>::le(b, a)) { _ }
     "#,
     );
     let error = report.all().next().expect("reversed an arbitrary order");
@@ -3180,7 +3186,7 @@ fn structural_order_has_a_nominal_receiver_and_checked_laws() {
     let carrier = r#"
 impl<T: ?Discard + PartialEq + Eq> Tagged<T> {
     logic fn trespass(a: ModelOf<Tagged<T>>) -> Prop {
-        unfold!(<ModelOf<Tagged<T>> as TotalOrder>::le(a, a))
+        unfold!(<ModelOf<Tagged<T>> as PartialOrder>::le(a, a))
     }
 }
 "#;
@@ -3247,8 +3253,8 @@ fn sum_models_order_the_payload_but_do_not_reverse_inequalities() {
     expect_accepted(source);
     let reverse = r#"
 logic fn reverse_order(a: ModelOf<Option<u8>>, b: ModelOf<Option<u8>>,
-    ab: @(<ModelOf<Option<u8>> as TotalOrder>::le(a, b)))
-    -> @(<ModelOf<Option<u8>> as TotalOrder>::le(b, a)) { ab }
+    ab: @(<ModelOf<Option<u8>> as PartialOrder>::le(a, b)))
+    -> @(<ModelOf<Option<u8>> as PartialOrder>::le(b, a)) { ab }
 "#;
     expect_source_error(&format!("{source}{reverse}"), "P0312");
 }
@@ -3296,8 +3302,8 @@ fn comparison_direction_distinguishes_strict_order_and_ties() {
         source.replace("Ordering::Greater => false", "Ordering::Greater => true"),
         source.replace("Ordering::Equal => false", "Ordering::Equal => true"),
         source.replace(
-            "!<ModelOf<T> as TotalOrder>::le(y, x)",
-            "!<ModelOf<T> as TotalOrder>::le(x, y)",
+            "!<ModelOf<T> as PartialOrder>::le(y, x)",
+            "!<ModelOf<T> as PartialOrder>::le(x, y)",
         ),
     ] {
         assert_ne!(claim, source);
@@ -3308,17 +3314,17 @@ fn comparison_direction_distinguishes_strict_order_and_ties() {
 #[test]
 fn explicit_model_in_logic_functions_uses_no_dictionary_slot() {
     let source = r#"
-use std::logical::{ModelOf, TotalOrder};
+use std::logical::{ModelOf, PartialOrder, TotalOrder};
 logic fn keep<T: ?Discard + Model>(x: ModelOf<T>) -> ModelOf<T> { x }
 logic fn nested<T: ?Discard + Model>(x: ModelOf<T>) -> ModelOf<T> { keep<T>(x) }
 logic fn diagonal<T: ?Discard + Model + Ord>(x: ModelOf<T>) -> @(
-    <ModelOf<T> as TotalOrder>::le(x, x)
+    <ModelOf<T> as PartialOrder>::le(x, x)
 ) {
     <ModelOf<T> as TotalOrder>::le_refl(x)
 }
 fn example(n: u8) {
     let _image: Nat = nested<u8>(n);
-    let _order: @(<Nat as TotalOrder>::le(n, n)) = diagonal<u8>(n);
+    let _order: @(<Nat as PartialOrder>::le(n, n)) = diagonal<u8>(n);
 }
 "#;
     expect_accepted(source);
@@ -4015,4 +4021,133 @@ fn a_tuple_does_not_read_a_struct_past_its_own_model() {
         ),
         "P0312",
     );
+}
+
+#[test]
+fn a_law_over_two_models_uses_the_declared_evidence() {
+    let source = r#"
+use std::logical::{ModelOf, Equiv};
+trait View<Q: ?Discard + Model>: Model {
+    logic fn view(x: ModelOf<Self>) -> ModelOf<Q>;
+}
+trait Preserves<Q: ?Discard + Eq>: Eq + View<Q> where ModelOf<Self>: Equiv, ModelOf<Q>: Equiv {
+    logic fn preserves(a: ModelOf<Self>, b: ModelOf<Self>, h: @(a == b)) -> @(
+        Self::view(a) == Self::view(b)
+    );
+}
+logic fn forward<Q: Eq, K: Preserves<Q>>(a: ModelOf<K>, b: ModelOf<K>, h: @(a == b))
+    -> @(<K as View<Q>>::view(a) == <K as View<Q>>::view(b))
+    where ModelOf<K>: Equiv, ModelOf<Q>: Equiv
+{
+    <K as Preserves<Q>>::preserves(a, b, h)
+}
+"#;
+    if let Some(error) = litmus::report(source).all().next() {
+        panic!("{}", error.rendered);
+    }
+    let implied = source
+        .replace(" where ModelOf<Self>: Equiv, ModelOf<Q>: Equiv", "")
+        .replace("where ModelOf<K>: Equiv, ModelOf<Q>: Equiv", "");
+    assert_ne!(source, implied);
+    if let Some(error) = litmus::report(&implied).all().next() {
+        panic!("{}", error.rendered);
+    }
+    let converse = source.replace(
+        "h: @(a == b))\n    -> @(<K as View<Q>>::view(a) == <K as View<Q>>::view(b))",
+        "h: @(<K as View<Q>>::view(a) == <K as View<Q>>::view(b)))\n    -> @(a == b)",
+    );
+    assert_ne!(source, converse);
+    assert!(litmus::report(&converse).all().any(|e| e.code == "P0312"));
+    let absent = source.replace("K: Preserves<Q>", "K: Eq + View<Q>");
+    assert_ne!(source, absent);
+    assert!(litmus::report(&absent).all().any(|e| e.code == "P0203"));
+}
+
+#[test]
+fn sequence_methods_keep_their_receiver_and_const_arguments() {
+    let source = r#"
+use std::logical::ModelOf;
+trait View<Q: ?Discard + Model>: Model {
+    logic fn as_list(x: ModelOf<Self>) -> ModelOf<Q>;
+    fn read(&self) -> (r: &Q) gives(@(r === Self::as_list(self)));
+}
+trait ViewMut<Q: ?Discard + Model>: View<Q> {
+    fn edit(&mut self) -> (r: &mut Q)
+        gives(@(r === Self::as_list(self)), @(final!(r) === Self::as_list(final!(self))));
+}
+impl<T: ?Discard> View<[T]> for [T] {
+    logic fn as_list(x: ModelOf<Self>) -> ModelOf<[T]> { x }
+    fn read(&self) -> (r: &[T]) gives(@(r === unfold!(Self::as_list(self)))) { &self }
+}
+impl<T: ?Discard> ViewMut<[T]> for [T] {
+    fn edit(&mut self) -> (r: &mut [T])
+        gives(@(r === unfold!(Self::as_list(self))),
+              @(final!(r) === unfold!(Self::as_list(final!(self)))))
+    { &mut self }
+}
+impl<T: ?Discard, const N: usize> View<[T]> for [T; N] {
+    logic fn as_list(x: ModelOf<Self>) -> ModelOf<[T]> { x }
+    fn read(&self) -> (r: &[T]) gives(@(r === unfold!(Self::as_list(self)))) { self.as_slice() }
+}
+fn empty() -> usize { let a: [u32; 0] = []; let s = &a.read(); s.len() }
+"#;
+    if let Some(error) = litmus::report(source).all().next() {
+        panic!("{}", error.rendered);
+    }
+}
+
+#[test]
+fn mutable_slice_extent_belongs_to_the_returned_range() {
+    let source = r#"
+fn lend(s: &mut [u32]) -> (r: &mut [u32])
+    gives(@(r.len() === s.len()), @(final!(r).len() === r.len()))
+{
+    &mut s
+}
+
+fn change(s: &mut [u32]) {
+    s.reverse();
+}
+
+fn caller(a: &mut [u32; 4]) -> (n: usize) gives(@(n === 2)) {
+    let part = &mut lend(&mut a[1..3]);
+    change(&mut part);
+    part.len()
+}
+"#;
+    if let Some(error) = litmus::report(source).all().next() {
+        panic!("{}", error.rendered);
+    }
+    for wrong in [
+        source.replace("final!(r).len() === r.len()", "final!(r).len() === 0"),
+        source.replace("n === 2", "n === 4"),
+    ] {
+        assert_ne!(source, wrong);
+        assert!(litmus::report(&wrong).all().any(|e| e.code == "P0312"));
+    }
+}
+
+#[test]
+fn slice_trait_arguments_do_not_authorize_whole_value_swaps() {
+    let client = r#"
+use std::borrow::BorrowMut;
+use std::mem::swap;
+fn edit<B: BorrowMut<[u32]>>(b: &mut B) {
+    let s = &mut b.borrow_mut();
+    s.reverse();
+}
+fn arrays(a: &mut [u32; 2], b: &mut [u32; 2]) {
+    edit(&mut a);
+    swap(&mut a, &mut b);
+}
+"#;
+    if let Some(error) = litmus::report(client).all().next() {
+        panic!("{}", error.rendered);
+    }
+    let source =
+        "use std::mem::swap; fn bad(a: &mut [u32], b: &mut [u32]) { swap(&mut a, &mut b); }";
+    let report = litmus::report(source);
+    let error = report.all().next().expect("swapped unsized places");
+    assert_eq!(error.code, "P0263", "{}", error.rendered);
+    assert!(error.rendered.contains("requires a sized type"));
 }

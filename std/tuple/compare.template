@@ -2,7 +2,7 @@
 // Whether `r` is how `a` and `b` compare, as the contract of `Ord::cmp`
 // states it. `same` is whether they are equal: `Ord` takes that from
 // `PartialEq`, not from the order.
-logic fn compares<T: TotalOrder + Copy>(a: T, b: T, same: Prop, r: ModelOf<Ordering>) -> Prop {
+logic fn compares<T: PartialOrder + Copy>(a: T, b: T, same: Prop, r: ModelOf<Ordering>) -> Prop {
     match r {
         Ordering::Less => T::le(a, b) && !T::le(b, a) && !same,
         Ordering::Equal => same && T::le(a, b) && T::le(b, a),
@@ -11,7 +11,7 @@ logic fn compares<T: TotalOrder + Copy>(a: T, b: T, same: Prop, r: ModelOf<Order
 }
 
 // How `a` and `b` compare, once the result is known to be `c`.
-logic fn at<T: TotalOrder + Copy>(
+logic fn at<T: PartialOrder + Copy>(
     a: T, b: T, same: Prop, r: ModelOf<Ordering>, c: ModelOf<Ordering>,
     h: @(compares<T>(a, b, same, r)), e: @(r === c)
 ) -> @(compares<T>(a, b, same, c)) {
@@ -21,7 +21,7 @@ logic fn at<T: TotalOrder + Copy>(
 // A longer tuple is ordered as the pair of its prefix and its last
 // component. Each case is proved once, on such a pair, where `s` says
 // that the prefixes are equal and `t` that the last components are.
-logic fn prefix_less<P: TotalOrder + Copy, L: TotalOrder + Copy>(
+logic fn prefix_less<P: PartialOrder + Copy, L: PartialOrder + Copy>(
     p: P, q: P, x: L, y: L, s: Prop, t: Prop,
     first: ModelOf<Ordering>, h: @(compares<P>(p, q, s, first)), e: @(first === Ordering::Less)
 ) -> @(compares<(P, L)>((p, x), (q, y), s && t, Ordering::Less)) {
@@ -34,7 +34,7 @@ logic fn prefix_less<P: TotalOrder + Copy, L: TotalOrder + Copy>(
     both
 }
 
-logic fn prefix_greater<P: TotalOrder + Copy, L: TotalOrder + Copy>(
+logic fn prefix_greater<P: PartialOrder + Copy, L: PartialOrder + Copy>(
     p: P, q: P, x: L, y: L, s: Prop, t: Prop,
     first: ModelOf<Ordering>, h: @(compares<P>(p, q, s, first)), e: @(first === Ordering::Greater)
 ) -> @(compares<(P, L)>((p, x), (q, y), s && t, Ordering::Greater)) {
@@ -48,7 +48,7 @@ logic fn prefix_greater<P: TotalOrder + Copy, L: TotalOrder + Copy>(
     both
 }
 
-logic fn last_less<P: TotalOrder + Copy, L: TotalOrder + Copy>(
+logic fn last_less<P: PartialOrder + Copy, L: PartialOrder + Copy>(
     p: P, q: P, x: L, y: L, s: Prop, t: Prop,
     first: ModelOf<Ordering>, h: @(compares<P>(p, q, s, first)),
     e: @(first === Ordering::Equal),
@@ -64,7 +64,7 @@ logic fn last_less<P: TotalOrder + Copy, L: TotalOrder + Copy>(
     both
 }
 
-logic fn last_equal<P: TotalOrder + Copy, L: TotalOrder + Copy>(
+logic fn last_equal<P: PartialOrder + Copy, L: PartialOrder + Copy>(
     p: P, q: P, x: L, y: L, s: Prop, t: Prop,
     first: ModelOf<Ordering>, h: @(compares<P>(p, q, s, first)),
     e: @(first === Ordering::Equal),
@@ -80,7 +80,7 @@ logic fn last_equal<P: TotalOrder + Copy, L: TotalOrder + Copy>(
     both
 }
 
-logic fn last_greater<P: TotalOrder + Copy, L: TotalOrder + Copy>(
+logic fn last_greater<P: PartialOrder + Copy, L: PartialOrder + Copy>(
     p: P, q: P, x: L, y: L, s: Prop, t: Prop,
     first: ModelOf<Ordering>, h: @(compares<P>(p, q, s, first)),
     e: @(first === Ordering::Equal),
@@ -97,7 +97,7 @@ logic fn last_greater<P: TotalOrder + Copy, L: TotalOrder + Copy>(
 }
 
 // After a tie, the last component decides.
-logic fn last_decides<P: TotalOrder + Copy, L: TotalOrder + Copy>(
+logic fn last_decides<P: PartialOrder + Copy, L: PartialOrder + Copy>(
     p: P, q: P, x: L, y: L, s: Prop, t: Prop, first: ModelOf<Ordering>, r: ModelOf<Ordering>,
     h: @(compares<P>(p, q, s, first)), e: @(first === Ordering::Equal), k: @(compares<L>(x, y, t, r))
 ) -> @(compares<(P, L)>((p, x), (q, y), s && t, r)) {
@@ -105,6 +105,49 @@ logic fn last_decides<P: TotalOrder + Copy, L: TotalOrder + Copy>(
         Ordering::Less => last_less<P, L>(p, q, x, y, s, t, first, h, e, k),
         Ordering::Equal => last_equal<P, L>(p, q, x, y, s, t, first, h, e, k),
         Ordering::Greater => last_greater<P, L>(p, q, x, y, s, t, first, h, e, k),
+    }
+}
+
+// The same three directions also describe a comparable partial result.
+// The fourth row rules out both directions.
+logic fn partial<T: PartialOrder + Copy>(
+    a: T, b: T, same: Prop, r: ModelOf<Option<Ordering>>
+) -> Prop {
+    match r {
+        Some(o) => compares<T>(a, b, same, o),
+        None => !T::le(a, b) && !T::le(b, a) && !same,
+    }
+}
+
+logic fn prefix_unordered<P: PartialOrder + Copy, L: PartialOrder + Copy>(
+    p: P, q: P, x: L, y: L, s: Prop, t: Prop,
+    h: @(partial<P>(p, q, s, None))
+) -> @(partial<(P, L)>((p, x), (q, y), s && t, None)) {
+    let prefix: @(!P::le(p, q) && !P::le(q, p) && !s) = h;
+    let both: @(
+        !(P::le(p, q) && (P::le(q, p) ==> L::le(x, y)))
+            && !(P::le(q, p) && (P::le(p, q) ==> L::le(y, x)))
+            && !(s && t)
+    ) = _;
+    both
+}
+
+logic fn partial_last<P: PartialOrder + Copy, L: PartialOrder + Copy>(
+    p: P, q: P, x: L, y: L, s: Prop, t: Prop, first: ModelOf<Ordering>, r: ModelOf<Option<Ordering>>,
+    h: @(compares<P>(p, q, s, first)), e: @(first === Ordering::Equal), k: @(partial<L>(x, y, t, r))
+) -> @(partial<(P, L)>((p, x), (q, y), s && t, r)) {
+    match r {
+        Some(c) => last_decides<P, L>(p, q, x, y, s, t, first, c, h, e, k),
+        None => {
+            let prefix: @(s && P::le(p, q) && P::le(q, p)) = at<P>(p, q, s, first, Ordering::Equal, h, e);
+            let last: @(!L::le(x, y) && !L::le(y, x) && !t) = k;
+            let both: @(
+                !(P::le(p, q) && (P::le(q, p) ==> L::le(x, y)))
+                    && !(P::le(q, p) && (P::le(p, q) ==> L::le(y, x)))
+                    && !(s && t)
+            ) = _;
+            both
+        },
     }
 }
 
@@ -150,6 +193,58 @@ fn compare_{n}<{bounds}>({params}) -> (r: Ordering)
                 first, h, greater
             );
             return Ordering::Greater # (decided);
+        },
+    }
+}
+
+fn partial_compare_{n}<{partial_bounds}>({params}) -> (r: Option<Ordering>)
+    gives(@(partial<({models})>(({a}), ({b}), {eq}, r)))
+{
+    let result # proof = {partial_compare};
+    match result {
+        None => {
+            let h: @(partial<{prefix_type}>({prefix_a}, {prefix_b}, {prefix_same}, None)) = _;
+            let decided = prefix_unordered<{prefix_type}, ModelOf<A{last}>>(
+                {prefix_a}, {prefix_b}, a{last}, b{last},
+                {prefix_same},
+                <ModelOf<A{last}> as PartialEquiv>::equiv(a{last}, b{last}), h
+            );
+            return None # (decided);
+        },
+        Some(first) => {
+            let h: @(compares<{prefix_type}>({prefix_a}, {prefix_b}, {prefix_same}, first)) = _;
+            match first {
+                less: Ordering::Less => {
+                    let decided = prefix_less<{prefix_type}, ModelOf<A{last}>>(
+                        {prefix_a}, {prefix_b}, a{last}, b{last},
+                        {prefix_same},
+                        <ModelOf<A{last}> as PartialEquiv>::equiv(a{last}, b{last}),
+                        first, h, less
+                    );
+                    let answer = Some(Ordering::Less);
+                    return answer # (decided);
+                },
+                tie: Ordering::Equal => {
+                    let second # k = a{last}.partial_cmp(&b{last});
+                    let decided = partial_last<{prefix_type}, ModelOf<A{last}>>(
+                        {prefix_a}, {prefix_b}, a{last}, b{last},
+                        {prefix_same},
+                        <ModelOf<A{last}> as PartialEquiv>::equiv(a{last}, b{last}),
+                        first, second, h, tie, k
+                    );
+                    return second # (decided);
+                },
+                greater: Ordering::Greater => {
+                    let decided = prefix_greater<{prefix_type}, ModelOf<A{last}>>(
+                        {prefix_a}, {prefix_b}, a{last}, b{last},
+                        {prefix_same},
+                        <ModelOf<A{last}> as PartialEquiv>::equiv(a{last}, b{last}),
+                        first, h, greater
+                    );
+                    let answer = Some(Ordering::Greater);
+                    return answer # (decided);
+                },
+            }
         },
     }
 }

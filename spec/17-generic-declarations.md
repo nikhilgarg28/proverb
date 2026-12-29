@@ -46,7 +46,9 @@ including logical members and laws, have the trait's exact signatures
 under substitution and consistent parameter renaming. Defaults are
 checked bodies, not assumptions. Each required associated definition and
 member is supplied exactly once, except that a checked default may supply
-an omitted member. The full implementation head and declared evidence must
+an omitted member and `gen.trait.omission` allows an impossible method
+to have no implementation. No evidence for that method is introduced.
+The full implementation head and declared evidence must
 determine the substitution needed by its members, results and bounds;
 associated outputs are not used to guess implementation parameters.
 

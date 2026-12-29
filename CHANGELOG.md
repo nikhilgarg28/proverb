@@ -3,7 +3,38 @@
 What changed in the specification and why. The specification itself states
 only the current rules; the history lives here.
 
+## 2026-12-28
+
+### Conditions on methods (RFC 0183)
+
+The ordinary method `where` clause replaces separate `whenever` traits.
+A required method may be absent only if its conditions are impossible
+at that implementation. Both ordinary and logical methods use this
+rule. RFC 0178's ordinary compiler-checked supertraits remain available.
+
+### Compiler-checked bounds in traits (RFC 0178, accepted)
+
+A `whenever` guard or ordinary supertrait can require `Copy` and the
+other compiler-checked type bounds. RFC 0173 excluded class guards.
+The migration rejected `trait RequiresCopy: Copy {}` because it lost
+the bound on implementations. Check it on every provider and carry it
+to generic callers. Conditional evidence remains explicit.
+
 ## 2026-12-27
+
+### Keep mutable slice lengths through release (RFC 0176, accepted)
+
+A proof about a returned mutable slice may use the length at yield.
+Previously the proof had to cover snapshots of any length. Core must
+check preservation of each loan’s length before using its guarantees,
+including a forwarded subrange (`core.check.slice-extent`).
+
+### Conditional traits with explicit use (RFC 0173, accepted)
+
+- A trait such as `BorrowHash<Q>: Borrow<Q> whenever Self: Hash, Q: Hash` requires the crate
+  that implements `Borrow<Q>` to cover every case where both types implement `Hash`.
+  Generic code that uses the combined law names `BorrowHash<Q>` explicitly
+  (`gen.whenever.owner`, `gen.whenever.coverage`, `gen.whenever.use`).
 
 ### Four more steps for claims (RFC 0174, accepted)
 

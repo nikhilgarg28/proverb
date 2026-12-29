@@ -308,26 +308,41 @@ fn param_name(generics: &[crate::items::Generic], i: usize) -> String {
     }
 }
 
+/// Logical calls need the dictionary for an associated bound just as
+/// they do for an explicit projected where clause. Share the selection
+/// and ordering between the interface and its implementation.
+fn projected_logic_bound(
+    sigs: &Sigs,
+    tr: &crate::items::TraitSig,
+    a: &crate::items::AssociatedSig,
+    b: &crate::items::TraitApplication,
+) -> bool {
+    !a.indexed
+        && !a.logical
+        && !tr.bounds.contains(b)
+        && sigs.traits.get(&b.interface).is_some_and(|target| {
+            // Nested projections need explicit bindings. Introducing
+            // fresh hidden types here would lose equalities already
+            // known for e.g. Expand<Output = J>, J: Iterator<Item = B>.
+            target.associated.is_empty()
+                && target.methods.iter().any(|m| sigs.fns[m.0 as usize].logic)
+        })
+}
+
 /// The typed tree of a trait declaration. Its type parameters are the
 /// trait's own, without `Self`; a bound on `Self` is a supertrait.
 pub fn emit_trait(resolved: &Resolved, sigs: &Sigs, id: ItemId) -> R<t::TypedDecl> {
     let tr = &sigs.traits[&id];
     let decl = resolved.world.file(tr.file).parsed.tree.node(tr.node);
     let empty = Body::default();
-    let mut scope = vec![crate::items::Generic {
-        decl: u32::MAX,
-        name: "Self".into(),
-        kind: GenericKind::Type,
-        opaque_index: None,
-        maybe_linear: true,
-        copy: false,
-        logical: false,
-        bound_nodes: Vec::new(),
-        default: None,
-        in_contract: false,
-        closed: false,
-        counts: false,
-    }];
+    let mut receiver = crate::items::self_generic();
+    crate::items::inherit_classes(
+        &crate::items::Reader::new(resolved),
+        id,
+        &mut Vec::new(),
+        &mut receiver,
+    );
+    let mut scope = vec![receiver];
     scope.extend(tr.generics.iter().cloned());
     if tr.generics.iter().any(|g| g.kind == GenericKind::Const) {
         return unsupported(decl, "a trait with a const parameter");
@@ -345,7 +360,7 @@ pub fn emit_trait(resolved: &Resolved, sigs: &Sigs, id: ItemId) -> R<t::TypedDec
             _ => own.push(b.clone()),
         }
     }
-    let (mut type_params, wheres) = e.type_params(decl, &scope, &own, false)?;
+    let (mut type_params, mut wheres) = e.type_params(decl, &scope, &own, false)?;
     type_params.remove(0);
     let mut assoc_decls = Vec::new();
     for a in &tr.associated {
@@ -363,7 +378,15 @@ pub fn emit_trait(resolved: &Resolved, sigs: &Sigs, id: ItemId) -> R<t::TypedDec
         }
         let mut bounds = Vec::new();
         for b in &a.bounds {
-            bounds.push(e.trait_ref(member, b)?);
+            let bound = e.trait_ref(member, b)?;
+            if projected_logic_bound(sigs, tr, a, b) {
+                let ty = e.ty(member, b.receiver)?;
+                wheres.push(t::WhereBound {
+                    ty,
+                    bound: bound.clone(),
+                });
+            }
+            bounds.push(bound);
         }
         assoc_decls.push(t::AssocDecl {
             name: a.name.clone(),
@@ -379,6 +402,7 @@ pub fn emit_trait(resolved: &Resolved, sigs: &Sigs, id: ItemId) -> R<t::TypedDec
     for &m in &tr.methods {
         let method = &sigs.fns[m.0 as usize];
         if constrained(sigs, method)
+            && (static_accessor(sigs, method) || !method.projected_copy.is_empty())
             && resolved
                 .world
                 .file(method.file)
@@ -397,7 +421,72 @@ pub fn emit_trait(resolved: &Resolved, sigs: &Sigs, id: ItemId) -> R<t::TypedDec
         members.push((name, e.path(fn_path(resolved, sigs, m))));
     }
     let locals = std::mem::take(&mut e.locals);
+    // Self has no implicit Discard. Ordinary type arguments have it
+    // unless relaxed. Preserve changes to either default in Core.
+    let param_classes = scope
+        .iter()
+        .enumerate()
+        .filter(|&(slot, g)| {
+            g.kind == GenericKind::Type
+                && (g.copy
+                    || g.maybe_linear != (slot == 0)
+                    || tr
+                        .classes
+                        .iter()
+                        .any(|&(i, c)| i == slot && c == crate::founded::markers::Marker::Discard))
+        })
+        .map(|(_, g)| (g.name.clone(), (g.copy, !g.maybe_linear)))
+        .collect();
+    let mut law_guards = vec![];
+    for &m in &tr.methods {
+        let f = &sigs.fns[m.0 as usize];
+        let Some(conditions) = &f.conditions else {
+            continue;
+        };
+        if !f.logic
+            || resolved
+                .world
+                .file(f.file)
+                .parsed
+                .tree
+                .node(f.node)
+                .child(K::Block)
+                .is_some()
+        {
+            continue;
+        }
+        let mut guards = vec![];
+        for b in &conditions.bounds {
+            if let Kind::Param(i) = e.view.kind(b.receiver) {
+                if !b.arguments.is_empty() {
+                    continue;
+                }
+                guards.push((
+                    i as usize,
+                    t::LawCondition::Trait(e.path(item_path(resolved, sigs, b.interface))),
+                ));
+            }
+        }
+        for &(u, c) in &conditions.classes {
+            use crate::founded::markers::Marker;
+            let Kind::Param(i) = e.view.kind(u) else {
+                continue;
+            };
+            let condition = match c {
+                Marker::Copy => t::LawCondition::Copy,
+                Marker::Discard => t::LawCondition::Discard,
+                Marker::Logical => t::LawCondition::Logical,
+                _ => continue,
+            };
+            guards.push((i as usize, condition));
+        }
+        if !guards.is_empty() {
+            law_guards.push((f.name.clone(), guards));
+        }
+    }
     let kind = t::DeclKind::Trait(t::TraitDecl {
+        law_guards,
+        param_classes,
         type_params,
         indices,
         locals,
@@ -605,7 +694,21 @@ pub fn emit_impl(
     }
     let mut assoc_impls = Vec::new();
     for (name, met) in &assoc_met {
-        assoc_impls.push((name.clone(), e.trait_mets(decl, met)?));
+        let mets = e.trait_mets(decl, met)?;
+        if let Some((Def::Item(id), _)) = &imp.interface
+            && let Some(tr) = sigs.traits.get(id)
+            && let Some(a) = tr.associated.iter().find(|a| a.name == *name)
+        {
+            for (b, (_, found)) in a.bounds.iter().zip(&mets) {
+                if projected_logic_bound(sigs, tr, a, b) {
+                    let Some(found) = found else {
+                        return unsupported(decl, "an implementation missing an associated bound");
+                    };
+                    where_impls.push(found.clone());
+                }
+            }
+        }
+        assoc_impls.push((name.clone(), mets));
     }
     let mut member_impls = Vec::new();
     for (name, met) in &member_met {
@@ -1840,6 +1943,35 @@ impl<'a> Emit<'a> {
             generic.push((local, None));
         }
         let (mut type_params, mut wheres) = self.type_params(decl, &f.generics, &f.bounds, true)?;
+        // On a constructed subject use the selected evidence in the
+        // term itself. A runtime override may discharge a repeated
+        // non-parameter condition only if it follows independently
+        // from the implementation and the bounds on its parameters.
+        if let Some(owner) = f.owner
+            && self.sigs.impls[owner.0 as usize].interface.is_some()
+            && let Some(c) = &f.conditions
+        {
+            for b in &c.bounds {
+                if !matches!(self.view.kind(b.receiver), Kind::Param(_)) {
+                    if !f.logic {
+                        let mut store =
+                            crate::ty::Types::resume(&self.sigs.interner, self.view.local.clone());
+                        if crate::founded::constructed_evidence(
+                            self.sigs, &mut store, f.owner, &f.bounds, b,
+                        )
+                        .is_none()
+                        {
+                            continue;
+                        }
+                    }
+                    let u = self.ty(decl, b.receiver)?;
+                    let t = self.trait_ref(decl, b)?;
+                    if let Some(j) = wheres.iter().rposition(|w| w.ty == u && w.bound == t) {
+                        wheres.remove(j);
+                    }
+                }
+            }
+        }
         // the implementation's come first, after its own parameters: each
         // of its functions takes the parameters it has
         let of_impl = f.owner.map_or(0, |id| {
@@ -2793,6 +2925,20 @@ impl<'a> Emit<'a> {
     fn impl_ref(&mut self, at: Node<'_>, c: &CallImpl) -> R<t::ImplRef> {
         Ok(match c {
             CallImpl::Bound(b) => {
+                if self.owner.is_some() && !matches!(self.view.kind(b.receiver), Kind::Param(_)) {
+                    let mut store =
+                        crate::ty::Types::resume(&self.sigs.interner, self.view.local.clone());
+                    if let Some(met) = crate::founded::constructed_evidence(
+                        self.sigs,
+                        &mut store,
+                        self.owner,
+                        self.assumed,
+                        b,
+                    ) {
+                        self.read_more(at, store.into_local())?;
+                        return self.impl_ref(at, &met);
+                    }
+                }
                 let r = self.trait_ref(at, b)?;
                 let receiver = self.ty(at, b.receiver)?;
                 t::ImplRef::Bound(r, receiver)

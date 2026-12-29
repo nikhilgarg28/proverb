@@ -1047,7 +1047,19 @@ def memberFn (I : String) (args : List Kernel.Ty) (m : String) (types : List Ker
     | throw (unsupported "a member call whose receiver's evidence names no implementation")
   let some i := P.implNamed name | throw (unsupported s!"no implementation {name}")
   match i.members.lookup m with
-  | some g => pure (g, ps.map (normTy P) ++ types, reqs ++ (← traitDecl P I).ownEv m evs)
+  | some g =>
+    let decl ← traitDecl P I
+    let passed := match decl.memberBounds.lookup m with
+      | none => reqs
+      | some lead =>
+        let byImpl := evidenceFor i.typeParams reqs
+        let byMember := evidenceFor lead evs
+        i.typeParams.flatMap fun p =>
+          (byImpl.lookup p.name).getD [] ++
+          (lead.zipIdx.zip (i.ty :: i.args)).flatMap fun ((q,j),u) =>
+            if u == .param p.name then ((byMember.lookup q.name).getD []).drop (if j == 0 then 1 else 0)
+            else []
+    pure (g, ps.map (normTy P) ++ types, passed ++ decl.ownEv m evs)
   | none =>
     let some g := (← traitDecl P I).defaults.lookup m
       | throw (unsupported "a member its implementation does not name")

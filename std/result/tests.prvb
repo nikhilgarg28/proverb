@@ -1,0 +1,66 @@
+use std::test::{TestResult, expect};
+
+fn success(n: u32) -> Result<u32, u32> {
+    Ok(n)
+}
+
+fn failure(n: u32) -> Result<u32, u32> {
+    Err(n)
+}
+
+#[test]
+fn values_and_errors() -> TestResult {
+    let a: Result<u32, u32> = success(1).and(success(2));
+    let b: Result<u32, u32> = failure(3).or(success(4));
+    let c: Result<Result<u32, u32>, u32> = Ok(failure(5));
+    let d: Result<Option<u32>, u32> = Ok(Some(6u32));
+    let e: Result<u32, u32> = Err(7u32);
+    expect(
+        a.ok().unwrap_or(0) == 2 && b.unwrap_or(0) == 4 && c.flatten().err().unwrap_or(0) == 5
+            && d.transpose().unwrap_or(failure(0)).unwrap_or(0) == 6
+            && e.unwrap_err() == 7,
+    )
+}
+
+#[test]
+fn eager_choices_preserve_the_correct_error() -> TestResult {
+    let a = failure(1).and(failure(2));
+    let b = failure(3).or(failure(4));
+    let c = success(5).or(failure(6));
+    expect(
+        a.err().unwrap_or(0) == 1 && b.err().unwrap_or(0) == 4 && c.unwrap_or(0) == 5
+            && failure(7).ok().is_none()
+            && success(8).err().is_none()
+            && failure(9).unwrap_or(10) == 10,
+    )
+}
+
+#[test]
+fn flatten_and_transpose_distinguish_failure_from_absence() -> TestResult {
+    let good: Result<Result<u32, u32>, u32> = Ok(success(3));
+    let bad: Result<Result<u32, u32>, u32> = Err(4u32);
+    let absent: Result<Option<u32>, u32> = Ok(None);
+    let failed: Result<Option<u32>, u32> = Err(5u32);
+    expect(
+        good.flatten().unwrap_or(0) == 3 && bad.flatten().err().unwrap_or(0) == 4
+            && absent.transpose().is_none()
+            && failed.transpose().unwrap_or(success(0)).err().unwrap_or(0) == 5,
+    )
+}
+
+#[test]
+fn defaults_and_borrowed_errors() -> TestResult {
+    let ok: Result<i32, bool> = Ok(-3);
+    let mut bad: Result<i32, bool> = Err(true);
+    let empty = using bad.lend_mut() as r {
+        let mut it = std::result::iter_mut(r);
+        it.next().is_none()
+    };
+    let retained = using bad.lend() as r {
+        match std::result::as_ref(r).copied() {
+            Err(e) => e.get(),
+            Ok(_) => false,
+        }
+    };
+    expect(empty && retained && ok.unwrap_or_default() == -3 && bad.unwrap_or_default() == 0)
+}

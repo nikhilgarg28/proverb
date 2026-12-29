@@ -59,7 +59,7 @@ repository at `std/`. Its modules are directories, as in any package
 | `std::logical` | `Nat`, `Int`, `Seq`, `Set`, `Prop`, `Snap`, `Held`, `Model`, `ModelOf`, `model`, `snap`, `final`, the relations of `gen.std.logical`, and the equality lemmas. Not `std::logic`: `logic` is a keyword |
 | `std::mem` | `Ptr`, `size_of`, `align_of`, and the memory primitives of `mem.trusted`: `PointsTo`, `Uninit`, `UninitRange`, `cell_ref`, `cell_mut`, `init`, `take`, `free`, `leak` |
 | `std::alloc` | `Allocator`, `AllocId`, `System`, `SYS`, `Block`, `Raw`, `aligned_alloc` |
-| `std::vec`, `std::boxed`, `std::text` | `Vec`, `VecIn`, `Box`, `String`, `StringIn`, `StaticStr`, `CStr`, `CString` |
+| `std::vec`, `std::boxed`, `std::text` | `Vec`, `VecIn`, `Box`, `String<A>`, `StaticStr`, `CStr`, `CString` |
 | `std::lifetime` | `Lifetime`, `Ref`, `RefMut`, `Lent`, `Scope`, and the rules of `life.rules` |
 | `std::ops` | `assert`, `unreachable`, `Deref`, `DerefMut` |
 

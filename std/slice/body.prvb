@@ -4994,7 +4994,7 @@ logic fn no_earlier_pair(p: Prop, j: Nat, k: Nat, h: @(j < 1), l: @(k < j)) -> @
 }
 
 fn ordered<T: ?Discard + Model + Ord>(x: &T, y: &T) -> (r: bool)
-    gives(@(r <==> <ModelOf<T> as TotalOrder>::le(x, y)))
+    gives(@(r <==> <ModelOf<T> as PartialOrder>::le(x, y)))
 {
     match x.cmp(&y) {
         Ordering::Less => true,
@@ -5015,7 +5015,7 @@ impl<T: ?Discard + Model + Ord> [T] {
                                 ==> forall |k: Nat|
                                     k < j
                                         ==> k < self.len()
-                                            ==> <ModelOf<T> as TotalOrder>::le(self[k], self[j])
+                                            ==> <ModelOf<T> as PartialOrder>::le(self[k], self[j])
                     )
             ),
         )
@@ -5029,10 +5029,10 @@ impl<T: ?Discard + Model + Ord> [T] {
                         ==> forall |k: Nat|
                             k < j
                                 ==> k < self.len()
-                                    ==> <ModelOf<T> as TotalOrder>::le(self[k], self[j])
+                                    ==> <ModelOf<T> as PartialOrder>::le(self[k], self[j])
         ) =
             |j, h, _b, k, lt, _bk| no_earlier_pair(
-                <ModelOf<T> as TotalOrder>::le(self[k], self[j]),
+                <ModelOf<T> as PartialOrder>::le(self[k], self[j]),
                 j,
                 k,
                 h,
@@ -5049,7 +5049,7 @@ impl<T: ?Discard + Model + Ord> [T] {
                                 ==> forall |k: Nat|
                                     k < j
                                         ==> k < self.len()
-                                            ==> <ModelOf<T> as TotalOrder>::le(self[k], self[j])
+                                            ==> <ModelOf<T> as PartialOrder>::le(self[k], self[j])
                     )
                 ) =
                     |
@@ -5059,7 +5059,10 @@ impl<T: ?Discard + Model + Ord> [T] {
                                     ==> forall |k: Nat|
                                         k < j
                                             ==> k < self.len()
-                                                ==> <ModelOf<T> as TotalOrder>::le(self[k], self[j])
+                                                ==> <ModelOf<T> as PartialOrder>::le(
+                                                    self[k],
+                                                    self[j],
+                                                )
                         ),
                     | {
                         let known: @(
@@ -5068,7 +5071,10 @@ impl<T: ?Discard + Model + Ord> [T] {
                                     ==> forall |k: Nat|
                                         k < j
                                             ==> k < self.len()
-                                                ==> <ModelOf<T> as TotalOrder>::le(self[k], self[j])
+                                                ==> <ModelOf<T> as PartialOrder>::le(
+                                                    self[k],
+                                                    self[j],
+                                                )
                         ) = all;
                         let _bad = known(model!(i), _, model!(p), _, _);
                         let _yes = prove!(good);
@@ -5076,15 +5082,15 @@ impl<T: ?Discard + Model + Ord> [T] {
                     };
                 return false;
             }
-            let step: @(<ModelOf<T> as TotalOrder>::le(self[p], self[i])) = _;
+            let step: @(<ModelOf<T> as PartialOrder>::le(self[p], self[i])) = _;
             let next: @(
                 forall |k: Nat|
-                    k < i ==> k < self.len() ==> <ModelOf<T> as TotalOrder>::le(self[k], self[i])
+                    k < i ==> k < self.len() ==> <ModelOf<T> as PartialOrder>::le(self[k], self[i])
             ) =
                 |k, _lt| if decide!(k < p) {
                     |_bk| {
                         let before = prior(model!(p), _, _, k, _, _);
-                        <ModelOf<T> as TotalOrder>::le_trans(
+                        <ModelOf<T> as PartialOrder>::le_trans(
                             self[k],
                             self[p],
                             self[i],
@@ -5095,7 +5101,7 @@ impl<T: ?Discard + Model + Ord> [T] {
                 } else {
                     transfer_index(
                         |u: Nat| u < self.len()
-                            ==> <ModelOf<T> as TotalOrder>::le(self[u], self[i]),
+                            ==> <ModelOf<T> as PartialOrder>::le(self[u], self[i]),
                         model!(p),
                         k,
                         _,
@@ -5109,7 +5115,7 @@ impl<T: ?Discard + Model + Ord> [T] {
                             ==> forall |k: Nat|
                                 k < j
                                     ==> k < self.len()
-                                        ==> <ModelOf<T> as TotalOrder>::le(self[k], self[j])
+                                        ==> <ModelOf<T> as PartialOrder>::le(self[k], self[j])
             ) =
                 |j, _h| if decide!(j < i) {
                     prior(j, _)
@@ -5119,7 +5125,7 @@ impl<T: ?Discard + Model + Ord> [T] {
                             ==> forall |k: Nat|
                                 k < z
                                     ==> k < self.len()
-                                        ==> <ModelOf<T> as TotalOrder>::le(self[k], self[z]),
+                                        ==> <ModelOf<T> as PartialOrder>::le(self[k], self[z]),
                         model!(i),
                         j,
                         _,
@@ -5135,7 +5141,8 @@ impl<T: ?Discard + Model + Ord> [T] {
                 j < self.len()
                     ==> forall |k: Nat|
                         k < j
-                            ==> k < self.len() ==> <ModelOf<T> as TotalOrder>::le(self[k], self[j])
+                            ==> k < self.len()
+                                ==> <ModelOf<T> as PartialOrder>::le(self[k], self[j])
         ) =
             |j, b| prior(j, _, b);
         true
@@ -5154,13 +5161,13 @@ fn upper<T: ?Discard + Ord + Model>(s: &[T], key: &T) -> (i: usize)
             forall |j: Nat|
                 j < s.len()
                     ==> forall |k: Nat|
-                        k < j ==> k < s.len() ==> <ModelOf<T> as TotalOrder>::le(s[k], s[j])
+                        k < j ==> k < s.len() ==> <ModelOf<T> as PartialOrder>::le(s[k], s[j])
         ),
     )
     gives(
         @(i <= s.len()),
-        @(forall |k: Nat| k < i ==> k < s.len() ==> <ModelOf<T> as TotalOrder>::le(s[k], key)),
-        @(forall |k: Nat| i <= k ==> k < s.len() ==> !<ModelOf<T> as TotalOrder>::le(s[k], key)),
+        @(forall |k: Nat| k < i ==> k < s.len() ==> <ModelOf<T> as PartialOrder>::le(s[k], key)),
+        @(forall |k: Nat| i <= k ==> k < s.len() ==> !<ModelOf<T> as PartialOrder>::le(s[k], key)),
     )
 {
     let mut lo = 0usize;
@@ -5168,36 +5175,42 @@ fn upper<T: ?Discard + Ord + Model>(s: &[T], key: &T) -> (i: usize)
     let mut span: @(lo <= hi) = _;
     let mut end: @(hi <= s.len()) = _;
     let mut small: @(
-        forall |k: Nat| k < lo ==> k < s.len() ==> <ModelOf<T> as TotalOrder>::le(s[k], key)
+        forall |k: Nat| k < lo ==> k < s.len() ==> <ModelOf<T> as PartialOrder>::le(s[k], key)
     ) =
         |k, lt, _b| exclude_interval(
-            <ModelOf<T> as TotalOrder>::le(s[k], key),
+            <ModelOf<T> as PartialOrder>::le(s[k], key),
             k,
             model!(lo),
             lt,
             _,
         );
     let mut large: @(
-        forall |k: Nat| hi <= k ==> k < s.len() ==> !<ModelOf<T> as TotalOrder>::le(s[k], key)
+        forall |k: Nat| hi <= k ==> k < s.len() ==> !<ModelOf<T> as PartialOrder>::le(s[k], key)
     ) =
-        |k, _ge, b| exclude_interval(!<ModelOf<T> as TotalOrder>::le(s[k], key), k, s.len(), b, _);
+        |k, _ge, b| exclude_interval(
+            !<ModelOf<T> as PartialOrder>::le(s[k], key),
+            k,
+            s.len(),
+            b,
+            _,
+        );
     while lo < hi {
         let m = middle(lo, hi);
         let le = ordered(&s[m], &key);
         if le {
-            let hit: @(<ModelOf<T> as TotalOrder>::le(s[m], key)) = _;
+            let hit: @(<ModelOf<T> as PartialOrder>::le(s[m], key)) = _;
             let left: @(
                 forall |k: Nat|
-                    k < m + 1 ==> k < s.len() ==> <ModelOf<T> as TotalOrder>::le(s[k], key)
+                    k < m + 1 ==> k < s.len() ==> <ModelOf<T> as PartialOrder>::le(s[k], key)
             ) =
                 |k, _lt| if decide!(k < m) {
                     |_b| {
                         let before = sorted(model!(m), _, k, _, _);
-                        <ModelOf<T> as TotalOrder>::le_trans(s[k], s[m], key, before, hit)
+                        <ModelOf<T> as PartialOrder>::le_trans(s[k], s[m], key, before, hit)
                     }
                 } else {
                     transfer_index(
-                        |z: Nat| z < s.len() ==> <ModelOf<T> as TotalOrder>::le(s[z], key),
+                        |z: Nat| z < s.len() ==> <ModelOf<T> as PartialOrder>::le(s[z], key),
                         model!(m),
                         k,
                         _,
@@ -5208,23 +5221,23 @@ fn upper<T: ?Discard + Ord + Model>(s: &[T], key: &T) -> (i: usize)
             small = left;
             span = _;
         } else {
-            let miss: @(!<ModelOf<T> as TotalOrder>::le(s[m], key)) =
+            let miss: @(!<ModelOf<T> as PartialOrder>::le(s[m], key)) =
                 |_h| {
                     let _yes = prove!(le);
                     _
                 };
             let right: @(
                 forall |k: Nat|
-                    m <= k ==> k < s.len() ==> !<ModelOf<T> as TotalOrder>::le(s[k], key)
+                    m <= k ==> k < s.len() ==> !<ModelOf<T> as PartialOrder>::le(s[k], key)
             ) =
                 |k, _ge| if decide!(m < k) {
                     |_b, bad| {
                         let after = sorted(k, _, model!(m), _, _);
-                        miss(<ModelOf<T> as TotalOrder>::le_trans(s[m], s[k], key, after, bad))
+                        miss(<ModelOf<T> as PartialOrder>::le_trans(s[m], s[k], key, after, bad))
                     }
                 } else {
                     transfer_index(
-                        |z: Nat| z < s.len() ==> !<ModelOf<T> as TotalOrder>::le(s[z], key),
+                        |z: Nat| z < s.len() ==> !<ModelOf<T> as PartialOrder>::le(s[z], key),
                         model!(m),
                         k,
                         _,
@@ -5238,15 +5251,15 @@ fn upper<T: ?Discard + Ord + Model>(s: &[T], key: &T) -> (i: usize)
         }
     }
     let _above: @(
-        forall |k: Nat| lo <= k ==> k < s.len() ==> !<ModelOf<T> as TotalOrder>::le(s[k], key)
+        forall |k: Nat| lo <= k ==> k < s.len() ==> !<ModelOf<T> as PartialOrder>::le(s[k], key)
     ) =
         |k, _ge, b| large(k, _, b);
     lo
 }
 
 fn found_at<T: ?Discard + Model + Ord>(x: &T, key: &T) -> (r: bool)
-    needs(@(<ModelOf<T> as TotalOrder>::le(x, key)))
-    gives(@(r ==> x == key), @(!r ==> !<ModelOf<T> as TotalOrder>::le(key, x)))
+    needs(@(<ModelOf<T> as PartialOrder>::le(x, key)))
+    gives(@(r ==> x == key), @(!r ==> !<ModelOf<T> as PartialOrder>::le(key, x)))
 {
     match x.cmp(&key) {
         Ordering::Less => false,
@@ -5265,85 +5278,83 @@ impl<T: ?Discard + Model + Ord> [T] {
                         ==> forall |k: Nat|
                             k < j
                                 ==> k < self.len()
-                                    ==> <ModelOf<T> as TotalOrder>::le(self[k], self[j])
+                                    ==> <ModelOf<T> as PartialOrder>::le(self[k], self[j])
             ),
         )
         gives(
-            @(
-                match r {
-                    Ok(i) => i < self.len() && (i < self.len() ==> self[i] == key)
-                        && (
-                            forall |k: Nat|
-                                k < i
-                                    ==> k < self.len()
-                                        ==> <ModelOf<T> as TotalOrder>::le(self[k], key)
-                        )
-                        && (
-                            forall |k: Nat|
-                                i < k
-                                    ==> k < self.len()
-                                        ==> !<ModelOf<T> as TotalOrder>::le(self[k], key)
-                        ),
-                    Err(i) => i <= self.len()
-                        && (
-                            forall |k: Nat|
-                                k < i
-                                    ==> k < self.len()
-                                        ==> !<ModelOf<T> as TotalOrder>::le(key, self[k])
-                        )
-                        && (
-                            forall |k: Nat|
-                                i <= k
-                                    ==> k < self.len()
-                                        ==> !<ModelOf<T> as TotalOrder>::le(self[k], key)
-                        ),
-                }
-            ),
+            @(match r {
+                Ok(i) => i < self.len() && (i < self.len() ==> self[i] == key)
+                    && (
+                        forall |k: Nat|
+                            k < i
+                                ==> k < self.len()
+                                    ==> <ModelOf<T> as PartialOrder>::le(self[k], key)
+                    )
+                    && (
+                        forall |k: Nat|
+                            i < k
+                                ==> k < self.len()
+                                    ==> !<ModelOf<T> as PartialOrder>::le(self[k], key)
+                    ),
+                Err(i) => i <= self.len()
+                    && (
+                        forall |k: Nat|
+                            k < i
+                                ==> k < self.len()
+                                    ==> !<ModelOf<T> as PartialOrder>::le(key, self[k])
+                    )
+                    && (
+                        forall |k: Nat|
+                            i <= k
+                                ==> k < self.len()
+                                    ==> !<ModelOf<T> as PartialOrder>::le(self[k], key)
+                    ),
+            }),
         )
     {
         let cut = upper(&self, &key);
         let left: @(
             forall |k: Nat|
-                k < cut ==> k < self.len() ==> <ModelOf<T> as TotalOrder>::le(self[k], key)
+                k < cut ==> k < self.len() ==> <ModelOf<T> as PartialOrder>::le(self[k], key)
         ) = _;
         let right: @(
             forall |k: Nat|
-                cut <= k ==> k < self.len() ==> !<ModelOf<T> as TotalOrder>::le(self[k], key)
+                cut <= k ==> k < self.len() ==> !<ModelOf<T> as PartialOrder>::le(self[k], key)
         ) = _;
         let _hi: @(
             forall |k: Nat|
-                cut < k ==> k < self.len() ==> !<ModelOf<T> as TotalOrder>::le(self[k], key)
+                cut < k ==> k < self.len() ==> !<ModelOf<T> as PartialOrder>::le(self[k], key)
         ) =
             |k, _h, b| right(k, _, b);
         if 0 < cut {
             let p = cut - 1;
             let h: @(p < cut) = _;
             let b: @(p < self.len()) = _;
-            let _before: @(<ModelOf<T> as TotalOrder>::le(self[p], key)) = left(model!(p), h, b);
+            let _before: @(<ModelOf<T> as PartialOrder>::le(self[p], key)) = left(model!(p), h, b);
             let equal = found_at(&self[p], &key);
             if equal {
                 let _lo: @(
                     forall |k: Nat|
-                        k < p ==> k < self.len() ==> <ModelOf<T> as TotalOrder>::le(self[k], key)
+                        k < p ==> k < self.len() ==> <ModelOf<T> as PartialOrder>::le(self[k], key)
                 ) =
                     |k, _h, b| left(k, _, b);
                 let _hi: @(
                     forall |k: Nat|
-                        p < k ==> k < self.len() ==> !<ModelOf<T> as TotalOrder>::le(self[k], key)
+                        p < k ==> k < self.len() ==> !<ModelOf<T> as PartialOrder>::le(self[k], key)
                 ) =
                     |k, _h, b| right(k, _, b);
                 return Ok(p);
             }
-            let miss: @(!<ModelOf<T> as TotalOrder>::le(key, self[p])) = _;
+            let miss: @(!<ModelOf<T> as PartialOrder>::le(key, self[p])) = _;
             let below: @(
                 forall |k: Nat|
-                    k < cut ==> k < self.len() ==> !<ModelOf<T> as TotalOrder>::le(key, self[k])
+                    k < cut ==> k < self.len() ==> !<ModelOf<T> as PartialOrder>::le(key, self[k])
             ) =
                 |k, _h| if decide!(k < p) {
                     |_b, bad| {
                         let before = sorted(model!(p), _, k, _, _);
                         miss(
-                            <ModelOf<T> as TotalOrder>::le_trans(
+                            <ModelOf<T> as PartialOrder>::le_trans(
                                 key,
                                 self[k],
                                 self[p],
@@ -5354,7 +5365,7 @@ impl<T: ?Discard + Model + Ord> [T] {
                     }
                 } else {
                     transfer_index(
-                        |z: Nat| z < self.len() ==> !<ModelOf<T> as TotalOrder>::le(key, self[z]),
+                        |z: Nat| z < self.len() ==> !<ModelOf<T> as PartialOrder>::le(key, self[z]),
                         model!(p),
                         k,
                         _,
@@ -5365,10 +5376,10 @@ impl<T: ?Discard + Model + Ord> [T] {
         }
         let _strict: @(
             forall |k: Nat|
-                k < cut ==> k < self.len() ==> !<ModelOf<T> as TotalOrder>::le(key, self[k])
+                k < cut ==> k < self.len() ==> !<ModelOf<T> as PartialOrder>::le(key, self[k])
         ) =
             |k, lt, _b| exclude_interval(
-                !<ModelOf<T> as TotalOrder>::le(key, self[k]),
+                !<ModelOf<T> as PartialOrder>::le(key, self[k]),
                 k,
                 model!(cut),
                 lt,
@@ -5383,12 +5394,10 @@ impl<T: Copy> [T] {
         r: Result<usize, usize>,
     )
         gives(
-            @(
-                match r {
-                    Ok(i) => i < self.len(),
-                    Err(i) => i <= self.len(),
-                }
-            ),
+            @(match r {
+                Ok(i) => i < self.len(),
+                Err(i) => i <= self.len(),
+            }),
         )
     {
         let mut lo = 0usize;
@@ -5428,12 +5437,10 @@ impl<T: Copy> [T] {
         mut extract: F,
     ) -> (r: Result<usize, usize>)
         gives(
-            @(
-                match r {
-                    Ok(i) => i < self.len(),
-                    Err(i) => i <= self.len(),
-                }
-            ),
+            @(match r {
+                Ok(i) => i < self.len(),
+                Err(i) => i <= self.len(),
+            }),
         )
     {
         let mut lo = 0usize;
@@ -6021,9 +6028,9 @@ logic fn finish_rows<X: Logical + Copy>(
 
 fn inverted<T: ?Discard + Model + Ord>(x: &T, y: &T) -> (r: bool)
     gives(
-        @(r ==> <ModelOf<T> as TotalOrder>::le(y, x)),
-        @(r ==> !<ModelOf<T> as TotalOrder>::le(x, y)),
-        @(!r ==> <ModelOf<T> as TotalOrder>::le(x, y)),
+        @(r ==> <ModelOf<T> as PartialOrder>::le(y, x)),
+        @(r ==> !<ModelOf<T> as PartialOrder>::le(x, y)),
+        @(!r ==> <ModelOf<T> as PartialOrder>::le(x, y)),
     )
 {
     match x.cmp(&y) {
@@ -6046,7 +6053,7 @@ fn insert_step<T: ?Discard + Model + Ord, original: List<Snap<T>>, i: Nat>(
         @(j < i + 1),
         pending: @(
             rows_except(
-                |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as TotalOrder>::le(
+                |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as PartialOrder>::le(
                     T::model(pair.0),
                     T::model(pair.1),
                 ),
@@ -6058,7 +6065,7 @@ fn insert_step<T: ?Discard + Model + Ord, original: List<Snap<T>>, i: Nat>(
         perm: @(permutation(original, snapshots<T>(snap!(s)))),
         stable: @(
             stable_reordering(
-                |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as TotalOrder>::le(
+                |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as PartialOrder>::le(
                     T::model(pair.0),
                     T::model(pair.1),
                 ),
@@ -6071,7 +6078,7 @@ fn insert_step<T: ?Discard + Model + Ord, original: List<Snap<T>>, i: Nat>(
         @(next < j),
         @(
             rows_except(
-                |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as TotalOrder>::le(
+                |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as PartialOrder>::le(
                     T::model(pair.0),
                     T::model(pair.1),
                 ),
@@ -6084,7 +6091,7 @@ fn insert_step<T: ?Discard + Model + Ord, original: List<Snap<T>>, i: Nat>(
         @(permutation(original, snapshots<T>(snap!(final!(s))))),
         @(
             stable_reordering(
-                |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as TotalOrder>::le(
+                |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as PartialOrder>::le(
                     T::model(pair.0),
                     T::model(pair.1),
                 ),
@@ -6101,14 +6108,14 @@ fn insert_step<T: ?Discard + Model + Ord, original: List<Snap<T>>, i: Nat>(
         let a: @(j < s.len()) = _;
         let b: @(prev < s.len()) = _;
         let bad: @(
-            !<ModelOf<T> as TotalOrder>::le(
+            !<ModelOf<T> as PartialOrder>::le(
                 T::model(read_at(before, prev, b)),
                 T::model(read_at(before, j, a)),
             )
         ) = _;
         let adjacent: @(prev + 1 === j) = _;
         let pair: @(
-            <ModelOf<T> as TotalOrder>::le(
+            <ModelOf<T> as PartialOrder>::le(
                 T::model(read_at(before, j, a)),
                 T::model(read_at(before, prev, b)),
             )
@@ -6116,7 +6123,7 @@ fn insert_step<T: ?Discard + Model + Ord, original: List<Snap<T>>, i: Nat>(
         let inside: @(j < i + 1) = _;
         let moved =
             cross_inversion(
-                |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as TotalOrder>::le(
+                |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as PartialOrder>::le(
                     T::model(pair.0),
                     T::model(pair.1),
                 ),
@@ -6146,7 +6153,7 @@ fn insert_step<T: ?Discard + Model + Ord, original: List<Snap<T>>, i: Nat>(
             subst(
                 sym(exact),
                 |l: List<Snap<T>>| stable_reordering(
-                    |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as TotalOrder>::le(
+                    |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as PartialOrder>::le(
                         T::model(pair.0),
                         T::model(pair.1),
                     ),
@@ -6157,7 +6164,7 @@ fn insert_step<T: ?Discard + Model + Ord, original: List<Snap<T>>, i: Nat>(
             );
         let _row =
             shift_by_swap(
-                |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as TotalOrder>::le(
+                |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as PartialOrder>::le(
                     T::model(pair.0),
                     T::model(pair.1),
                 ),
@@ -6179,12 +6186,12 @@ fn insert_step<T: ?Discard + Model + Ord, original: List<Snap<T>>, i: Nat>(
     }
     let aa: @(j < s.len()) = _;
     let bb: @(prev < s.len()) = _;
-    let next_pair: @(<ModelOf<T> as TotalOrder>::le(s[prev], s[j])) = _;
+    let next_pair: @(<ModelOf<T> as PartialOrder>::le(s[prev], s[j])) = _;
     let adjacent: @(prev + 1 === j) = _;
     let inside: @(j < i + 1) = _;
     let _done =
         closing(
-            |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as TotalOrder>::le(
+            |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as PartialOrder>::le(
                 T::model(pair.0),
                 T::model(pair.1),
             ),
@@ -6197,7 +6204,7 @@ fn insert_step<T: ?Discard + Model + Ord, original: List<Snap<T>>, i: Nat>(
             aa,
             bb,
             next_pair,
-            |x, y, z, h, k| <ModelOf<T> as TotalOrder>::le_trans(
+            |x, y, z, h, k| <ModelOf<T> as PartialOrder>::le_trans(
                 T::model(x),
                 T::model(y),
                 T::model(z),
@@ -6218,7 +6225,7 @@ impl<T: ?Discard + Model + Ord> [T] {
                         ==> forall |k: Nat|
                             k < j
                                 ==> k < final!(self).len()
-                                    ==> <ModelOf<T> as TotalOrder>::le(
+                                    ==> <ModelOf<T> as PartialOrder>::le(
                                         final!(self)[k],
                                         final!(self)[j],
                                     )
@@ -6227,7 +6234,7 @@ impl<T: ?Discard + Model + Ord> [T] {
             @(permutation(snapshots<T>(snap!(self)), snapshots<T>(snap!(final!(self))))),
             @(
                 stable_reordering(
-                    |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as TotalOrder>::le(
+                    |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as PartialOrder>::le(
                         T::model(pair.0),
                         T::model(pair.1),
                     ),
@@ -6241,7 +6248,7 @@ impl<T: ?Discard + Model + Ord> [T] {
         let mut perm: @(permutation(original, snapshots<T>(snap!(self)))) = unchanged(original);
         let mut stable: @(
             stable_reordering(
-                |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as TotalOrder>::le(
+                |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as PartialOrder>::le(
                     T::model(pair.0),
                     T::model(pair.1),
                 ),
@@ -6250,7 +6257,7 @@ impl<T: ?Discard + Model + Ord> [T] {
             )
         ) =
             stationary(
-                |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as TotalOrder>::le(
+                |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as PartialOrder>::le(
                     T::model(pair.0),
                     T::model(pair.1),
                 ),
@@ -6261,7 +6268,7 @@ impl<T: ?Discard + Model + Ord> [T] {
         let mut size: @(self.len() === n) = _;
         let mut done: @(
             rows_except(
-                |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as TotalOrder>::le(
+                |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as PartialOrder>::le(
                     T::model(pair.0),
                     T::model(pair.1),
                 ),
@@ -6271,7 +6278,7 @@ impl<T: ?Discard + Model + Ord> [T] {
             )
         ) =
             start_empty(
-                |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as TotalOrder>::le(
+                |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as PartialOrder>::le(
                     T::model(pair.0),
                     T::model(pair.1),
                 ),
@@ -6283,7 +6290,7 @@ impl<T: ?Discard + Model + Ord> [T] {
             let mut inside: @(j < i + 1) = _;
             let mut pending: @(
                 rows_except(
-                    |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as TotalOrder>::le(
+                    |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as PartialOrder>::le(
                         T::model(pair.0),
                         T::model(pair.1),
                     ),
@@ -6293,7 +6300,7 @@ impl<T: ?Discard + Model + Ord> [T] {
                 )
             ) =
                 start_row(
-                    |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as TotalOrder>::le(
+                    |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as PartialOrder>::le(
                         T::model(pair.0),
                         T::model(pair.1),
                     ),
@@ -6313,7 +6320,7 @@ impl<T: ?Discard + Model + Ord> [T] {
             }
             let complete =
                 front_done(
-                    |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as TotalOrder>::le(
+                    |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as PartialOrder>::le(
                         T::model(pair.0),
                         T::model(pair.1),
                     ),
@@ -6329,7 +6336,7 @@ impl<T: ?Discard + Model + Ord> [T] {
         let full: @(self.len() <= i) = _;
         let _sorted =
             finish_rows(
-                |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as TotalOrder>::le(
+                |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as PartialOrder>::le(
                     T::model(pair.0),
                     T::model(pair.1),
                 ),
@@ -6426,7 +6433,7 @@ impl<T: ?Discard + Model + Ord> [T] {
                         ==> forall |k: Nat|
                             k < j
                                 ==> k < final!(self).len()
-                                    ==> <ModelOf<T> as TotalOrder>::le(
+                                    ==> <ModelOf<T> as PartialOrder>::le(
                                         final!(self)[k],
                                         final!(self)[j],
                                     )
@@ -6571,8 +6578,8 @@ impl<T: ?Discard + Model + Ord> [T] {
                     join_at(snapshots<T>(snap!(a)), snap!(x), snapshots<T>(snap!(b))),
                 )
             ),
-            @(forall |k: Nat| k < a.len() ==> <ModelOf<T> as TotalOrder>::le(a[k], x)),
-            @(forall |k: Nat| k < b.len() ==> <ModelOf<T> as TotalOrder>::le(x, b[k])),
+            @(forall |k: Nat| k < a.len() ==> <ModelOf<T> as PartialOrder>::le(a[k], x)),
+            @(forall |k: Nat| k < b.len() ==> <ModelOf<T> as PartialOrder>::le(x, b[k])),
             @(final!(self).len() === self.len()),
             @(
                 snapshots<T>(snap!(final!(self)))
@@ -6622,7 +6629,7 @@ impl<T: ?Discard + Model + Ord> [T] {
                     forall |k: Nat|
                         k < j
                             ==> forall |hk: @(k < length(sorted))|
-                                <ModelOf<T> as TotalOrder>::le(
+                                <ModelOf<T> as PartialOrder>::le(
                                     T::model(read_at(sorted, k, hk)),
                                     T::model(read_at(sorted, j, hj)),
                                 )
@@ -6633,7 +6640,7 @@ impl<T: ?Discard + Model + Ord> [T] {
                 _,
                 subst(sym(eq), |ys: List<Snap<T>>| permutation(old, ys), perm),
                 left_of_pivot(
-                    |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as TotalOrder>::le(
+                    |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as PartialOrder>::le(
                         T::model(pair.0),
                         T::model(pair.1),
                     ),
@@ -6644,7 +6651,7 @@ impl<T: ?Discard + Model + Ord> [T] {
                     order,
                 ),
                 right_of_pivot(
-                    |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as TotalOrder>::le(
+                    |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as PartialOrder>::le(
                         T::model(pair.0),
                         T::model(pair.1),
                     ),
@@ -6797,6 +6804,27 @@ impl<T: Copy + Model> [T] {
         let order: ByKey<T, K, F> = ByKey { extract: key };
         self.select_nth_unstable_by(i, order)
     }
+}
+
+logic fn splice_whole<X: Logical + Copy>(
+    old: List<X>,
+    xs: List<X>,
+    n: Nat,
+    size: @(length(old) === n),
+    full: @(length(xs) === length(old)),
+) -> @(splice_list(old, 0, n, xs) === xs) {
+    let keep: @(length(splice_list(old, 0, n, xs)) === length(old)) =
+        overwrite_length(take_list(n, xs), old, 0);
+    let all: @(
+        take_list(length(splice_list(old, 0, n, xs)), splice_list(old, 0, n, xs))
+            === splice_list(old, 0, n, xs)
+    ) =
+        take_whole(splice_list(old, 0, n, xs));
+    let eq: @(length(splice_list(old, 0, n, xs)) === n) = trans(keep, size);
+    let cut = congr(eq, |m: Nat| take_list(m, splice_list(old, 0, n, xs)));
+    let prefix: @(take_list(n, splice_list(old, 0, n, xs)) === xs) =
+        read_prefix(old, xs, n, _, sym(trans(full, size)));
+    trans(sym(all), trans(cut, prefix))
 }
 
 #[cfg(test)]

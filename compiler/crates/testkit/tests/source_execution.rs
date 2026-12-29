@@ -409,6 +409,11 @@ fn main() -> u32 needs(Heap, Abort) {
 }
 
 #[test]
+fn a_guarded_override_receives_its_method_evidence() {
+    assert_source_returns_42(include_str!("source-runs/guarded-method.prvb"));
+}
+
+#[test]
 fn a_generic_member_calls_what_its_bounds_supertrait_gives() {
     assert_source_returns_42(include_str!(
         "source-runs/generic-member-of-bounded-trait.prvb"
@@ -1701,4 +1706,30 @@ fn a_loop_s_exit_knows_only_its_condition() {
         let error = report.all().next().expect(&source);
         assert_eq!(error.code, "P0312", "{source}: {}", error.rendered);
     }
+}
+
+#[test]
+fn conversions_and_streaming_hashes_agree_across_backends() {
+    assert_source_returns_42(include_str!("source-runs/convert-hash.prvb"));
+}
+
+#[test]
+fn returned_tuple_loans_refer_to_the_callers_storage() {
+    assert_source_returns_42(include_str!("source-runs/tuple-loan.prvb"));
+}
+
+#[test]
+fn lawful_borrow_and_copy_on_write_agree_across_backends() {
+    assert_source_returns_42(include_str!("source-runs/borrow.prvb"));
+    assert_source_returns_42(include_str!("source-runs/cow.prvb"));
+}
+
+#[test]
+fn clone_preserves_the_model_and_copy_snapshots() {
+    assert_source_returns_42(include_str!("source-runs/clone.prvb"));
+}
+
+#[test]
+fn partial_and_total_comparison_share_one_model_order() {
+    assert_source_returns_42(include_str!("source-runs/order.prvb"));
 }

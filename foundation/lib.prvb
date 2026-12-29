@@ -47,3 +47,11 @@ pub mod proof;
 // part of `logical`.
 #[path = "logical/tuple.prvb"]
 mod tuple;
+
+#[path = "lifetime/api.prvb"]
+pub spec mod lifetime;
+
+#[path = "lifetime/body.prvb"]
+impl mod lifetime;
+
+pub mod default;

@@ -1,0 +1,93 @@
+//~ exit 42
+use std::clone::{Clone, clone_from};
+
+// The tag is deliberately absent from both models.
+#[derive(Copy)]
+struct Reading {
+    value: u32,
+    tag: u32,
+}
+
+impl Model for Reading {
+    type M = Snap<u32>;
+
+    logic fn model(s: Snap<Self>) -> Snap<u32> {
+        s.value
+    }
+}
+
+impl Clone for Reading {
+    logic fn is_clone(x: Snap<Self>, r: Snap<Self>) -> Prop {
+        r === x
+    }
+
+    fn clone(&self) -> (r: Self)
+        gives(@(r === self), @(unfold!(Self::is_clone(snap!(self), snap!(r)))))
+    {
+        self
+    }
+
+    logic fn copy_exact<x: Snap<Self>, r: Snap<Self>>(h: @(unfold!(Self::is_clone(x, r)))) -> @(
+        r === x
+    )
+    where Self: Copy
+    {
+        h
+    }
+}
+
+struct Cached {
+    value: u32,
+    tag: u32,
+}
+
+impl Model for Cached {
+    type M = Snap<u32>;
+
+    logic fn model(s: Snap<Self>) -> Snap<u32> {
+        s.value
+    }
+}
+
+impl Clone for Cached {
+    logic fn is_clone(x: Snap<Self>, r: Snap<Self>) -> Prop {
+        true
+    }
+
+    fn clone(&self) -> (r: Self)
+        gives(@(r === self), @(unfold!(Self::is_clone(snap!(self), snap!(r)))))
+    {
+        Cached { value: self.value, tag: 0 }
+    }
+}
+
+fn by_model<T: Clone>(x: &T) -> (r: T) gives(@(r === x)) {
+    x.clone()
+}
+
+fn duplicate<T: Clone + Copy>(x: &T) -> (r: T) gives(@(snap!(r) === snap!(x))) {
+    let y # (_same, link) = x.clone();
+    let _exact: @(snap!(y) === snap!(x)) = T::copy_exact(link);
+    y
+}
+
+fn replace<T: Clone + Copy>(dest: &mut T, source: &T)
+    gives(@(snap!(final!(dest)) === snap!(source)))
+{
+    let _ # (_same, link) = clone_from(&mut dest, &source);
+    let _exact: @(snap!(dest) === snap!(source)) = T::copy_exact(link);
+}
+
+fn main() -> u32 {
+    let x = Reading { value: 17, tag: 42 };
+    let y = duplicate(&x);
+    let mut z = Reading { value: 0, tag: 0 };
+    replace(&mut z, &x);
+    let cached = Cached { value: 17, tag: 7 };
+    let fresh = by_model(&cached);
+    if fresh.tag == 0 && fresh.value == 17 && z.tag == 42 {
+        y.tag
+    } else {
+        0
+    }
+}

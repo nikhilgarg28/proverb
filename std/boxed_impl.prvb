@@ -187,12 +187,10 @@ impl<T: ?Discard, A: ?Discard + Allocator> Box<T, A> {
     fn new(x: T) -> (r: Result<Self, T>)
         needs(&Heap, alloc: &mut A)
         gives(
-            @(
-                match snap!(r) {
-                    Ok(b) => Self::value(b) === snap!(x),
-                    Err(y) => y === snap!(x),
-                }
-            ),
+            @(match snap!(r) {
+                Ok(b) => Self::value(b) === snap!(x),
+                Err(y) => y === snap!(x),
+            }),
         )
     {
         let size = size_of<T>();
@@ -432,6 +430,15 @@ impl<T: ?Discard, A: ?Discard + Allocator> VacantBox<T, A> {
             let raw_at = same_loc(raw.loc(), ptr.loc(), a, _, at);
             alloc.free(Raw { ptr: raw, at: raw_at, bytes, ticket, paired: _ });
         }
+    }
+}
+
+impl<T, A: ?Discard + Allocator> Box<T, A> {
+    fn map<U = T>(self, f: |T| -> U) -> Box<U, A>
+        needs(@(layout_size<T>() === layout_size<U>()), @(layout_align<T>() === layout_align<U>()))
+    {
+        let (input, storage) = self.into_parts();
+        storage.fill<U>(f(input))
     }
 }
 
