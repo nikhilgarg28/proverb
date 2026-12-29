@@ -1745,6 +1745,6 @@ fn validated_text_checks_scalar_boundaries_and_returns_owned_bytes() {
 }
 
 #[test]
-fn chained_map_keeps_collisions_across_growth_and_returns_failed_inserts() {
-    assert_source_returns_42(include_str!("source-runs/chained-map.prvb"));
+fn hash_map_survives_collisions_removal_and_failed_growth() {
+    assert_source_returns_42(include_str!("source-runs/hash-map.prvb"));
 }

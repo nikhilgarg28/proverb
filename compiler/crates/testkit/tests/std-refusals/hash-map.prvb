@@ -16,3 +16,15 @@ fn replacement_need_not_grow(m: &mut HashMap<u32, u32, Malloc>) needs(&Heap) {
         Err(_) => (),
     }
 }
+
+fn unchecked_index(m: &HashMap<u32, u32, Malloc>, i: usize) {
+    let e = &m.entry_at(i); //~ error[P0312]
+    let _key = e.key;
+}
+
+fn removal_can_miss(m: &mut HashMap<u32, u32, Malloc>, k: &u32) {
+    let before = m.len();
+    let _ = m.remove(&k);
+    let after = m.len();
+    let _smaller: @(after < before) = _; //~ error[P0312]
+}

@@ -302,6 +302,6 @@ fn validated_text_requires_evidence_and_keeps_bytes_read_only() {
 }
 
 #[test]
-fn chained_map_rejects_unconditional_hits_and_growth() {
+fn hash_map_rejects_unconditional_hits_growth_and_unchecked_indices() {
     each_is_refused("hash-map.prvb");
 }

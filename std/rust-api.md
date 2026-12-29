@@ -94,7 +94,7 @@ type arguments, for example `Some(2u32).map<bool>(|n| n > 0)`.
 | ffi and any | Target-specific C aliases and existential trait values | C strings need termination and lifetime proofs. Rust-style runtime type identification and downcasting need a type identity design. |
 | [borrow](borrow.prvb) | Borrow, BorrowMut, ToOwned, Cow and checked key compatibility | Blanket implementations and container views |
 | [convert](convert.prvb) | From, Into, TryFrom, TryInto, AsRef, AsMut, identity and Infallible | Automatic reverse implementations for user types |
-| [collections](collections.prvb) | HashMap with 16 collision chains, len, is_empty, get, get_borrowed, contains_key, try_insert, clear and deinit. Growth returns both inputs on failure. | Copy values, deterministic hashing for trusted keys, fixed bucket count. Removal, iteration, resizing the directory, randomized hashing and completeness proofs for misses remain open. |
+| [collections](collections.prvb) | Resizable HashMap, get, get_borrowed, contains_key, position, entry_at, try_insert, remove, remove_entry, clear and deinit. Supports move-only values. | The get methods copy the value. Use position and entry_at to borrow it instead. Randomized hashing, mutable values, entry API, iterators and completeness proofs for misses remain open. |
 | [hash](hash.prvb) | Hash, Hasher, BuildHasher, DefaultHasher, BuildHasherDefault and DefaultBuilder | Longer tuples, container implementations, text, derive and randomized builders |
 | [text](text.prvb) | Byte length and emptiness of str, UTF-8 validation, checked character boundaries, StringIn and its system-allocator wrapper String. The owned constructor reuses the buffer and returns it intact on error. | [Shared str conversions](../issues/text-byte-views.md), character iteration, growth, automatic disposal |
 | fmt | Reserved name | The module still needs an implementation. |
@@ -169,6 +169,22 @@ of the final view, including for an empty array. General blanket
 implementations are unavailable.
 `ToOwned::to_owned` and `clone_into` both guarantee the original model when
 the owned result is borrowed again.
+
+### Hash maps
+
+`HashMap<K, V, A>` stores a dense list of entries and a resizable, open-addressed
+index. An equal key keeps its original representation on replacement. On
+allocation failure, `try_insert` returns both inputs and preserves the entry
+list. The index may have grown. A successful lookup or removal gives a
+witness in the original list. A miss supplies no proof of global absence.
+Use `position` with `entry_at` to read move-only values in place. A removal
+moves the last entry into the gap, so a saved index can change meaning.
+
+Use trusted keys. The default hash is deterministic. `with_seed` changes the
+layout but cannot separate keys that collide in the hasher. The
+[comparison with Rust](../perf/hash-map/README.md) exercises integer keys.
+The [execution test](../compiler/crates/testkit/tests/source-runs/hash-map.prvb)
+also covers colliding keys, repeated deletion and allocation failure.
 
 ### Ordered lookup
 
@@ -331,8 +347,8 @@ against deliberate collisions.
 2. **fmt**. Write to a caller-provided sink. Start with integers, booleans,
    text and Debug for Option and Result. This supports useful diagnostics
    without requiring a heap for every message.
-3. **collections**. Extend HashMap with a resizable directory, removal,
-   borrowed values and a randomized builder. A binary heap can use Ord.
+3. **collections**. Extend HashMap with mutable value access, iteration
+   and a randomized builder. A binary heap can use Ord.
 
 I/O is also valuable, but the [runtime and I/O decision](../issues/runtimes-io-and-simulation.md)
 is still open. These three priorities can advance without a host driver.

@@ -1,0 +1,250 @@
+//~ exit 42
+use std::collections::HashMap;
+use foundation::logical;
+use foundation::mem::{is_pow2, pow2_is_pow2};
+use std::alloc::{Allocator, Arena, Issuer, NoPages};
+use std::heap::Receipt;
+use std::ops::abort;
+use std::perm::{Heap, Abort};
+
+fn full() -> bool needs(heap: &Heap) {
+    let mut none = NoPages {};
+    let mut m: HashMap<u32, u32, NoPages> = HashMap::new();
+    let failed = match m.try_insert(7, 41) # (&heap, &mut none) {
+        Ok(_) => false,
+        Err(pair) => {
+            let _untouched: @(snap!(pair) === snap!((7u32, 41u32))) = _;
+            pair.0 == 7 && pair.1 == 41
+        },
+    };
+    let empty = m.is_empty();
+    m.deinit() # (&mut none);
+    failed && empty
+}
+
+fn borrowed_view() -> bool needs(&Heap, &Abort) {
+    let mut m: HashMap<(u32,), u32, Malloc> = HashMap::new();
+    let one = 1u32;
+    let other = 17u32;
+    let miss = 33u32;
+    let _ = m.try_insert((one,), 42).or_abort();
+    let _ = m.try_insert((other,), 5).or_abort();
+    let hit = m.get_borrowed(&one).unwrap_or(0) == 42 && m.get_borrowed(&miss).is_none();
+    m.deinit();
+    hit
+}
+
+fn insert(m: &mut HashMap<u32, u32, Malloc>, k: u32, v: u32) -> Option<u32> needs(&Heap, &Abort) {
+    let n = m.len();
+    let r = m.try_insert(k, v).or_abort();
+    let now = m.len();
+    match r {
+        Some(old) => {
+            let _same: @(now === n) = _;
+            Some(old)
+        },
+        None => {
+            let _grew: @(now === n + 1) = _;
+            None
+        },
+    }
+}
+
+fn read(m: &HashMap<u32, u32, Malloc>, k: &u32) -> u32 {
+    match m.get(&k) {
+        Some(v) => {
+            let _entry: @(
+                HashMap<u32, u32, Malloc>::maps(HashMap::entries(snap!(m)), k, snap!(v))
+            ) = _;
+            v
+        },
+        None => 0,
+    }
+}
+
+fn main() -> u32 needs(Heap, Abort) {
+    let mut m: HashMap<u32, u32, Malloc> = HashMap::new();
+    let a = 1u32;
+    let b = 17u32;
+    let miss = 33u32;
+    let empty = m.is_empty() && m.get(&a).is_none();
+    let fresh = insert(&mut m, a, 10).is_none();
+    let other = m.try_insert(b, 20).or_abort().is_none();
+    let old = match insert(&mut m, a, 30) {
+        Some(x) => x == 10,
+        None => false,
+    };
+    let mut i = 2u32;
+    while i < 16 {
+        let _ = m.try_insert(i, i).or_abort();
+        i += 1;
+    }
+    let found =
+        read(&m, &a) == 30 && m.get(&b).unwrap_or(0) == 20 && m.get(&miss).is_none()
+            && m.len() == 16
+            && m.contains_key(&a)
+            && !m.contains_key(&miss);
+    m.clear();
+    let cleared = m.is_empty() && m.get(&a).is_none();
+    let _ = m.try_insert(b, 42).or_abort();
+    let value = m.get(&b).unwrap_or(0);
+    m.deinit();
+    if empty && fresh && other && old && found && cleared && full() && borrowed_view()
+        && collisions()
+        && move_values()
+        && churn()
+        && limited() {
+        value
+    } else {
+        1
+    }
+}
+
+// Every key feeds the same digest, (65 * 1000003 + 1). With seed
+// 117 the low seven mixed bits are all ones. The cluster starts in
+// the last slot and wraps at each directory size up to 128.
+fn colliding(i: u32) -> (u32, u32) needs(@(i <= 64)) {
+    (i, (64u32 - i).wrapping_mul(1000003))
+}
+
+fn collisions() -> bool needs(&Heap, &Abort) {
+    let mut m: HashMap<(u32, u32), u32, Malloc> = HashMap::with_seed(117);
+    let mut i = 0u32;
+    let mut ok = true;
+    while i < 64 {
+        ok = m.try_insert(colliding(i), i).or_abort().is_none() && ok;
+        i += 1;
+    }
+    let absent = colliding(64);
+    ok = m.remove(&absent).is_none() && !m.contains_key(&absent) && ok;
+    i = 0;
+    while i < 64 {
+        let k = colliding(i);
+        ok = m.remove(&k).unwrap_or(99) == i && !m.contains_key(&k) && ok;
+        i += 2;
+    }
+    i = 1;
+    while i < 64 {
+        let k = colliding(i);
+        ok = m.get(&k).unwrap_or(99) == i && ok;
+        i += 2;
+    }
+    let middle = colliding(31);
+    let last = colliding(63);
+    ok = m.try_insert(middle, 42).or_abort().unwrap_or(0) == 31 && ok;
+    ok = m.remove(&last).unwrap_or(99) == 63 && ok;
+    ok = m.get(&middle).unwrap_or(0) == 42 && m.len() == 31 && ok;
+    ok = m.try_insert(last, 63).or_abort().is_none() && m.len() == 32 && ok;
+    m.deinit();
+    ok
+}
+
+struct Payload {
+    value: u32,
+}
+
+fn move_values() -> bool needs(&Heap, &Abort) {
+    let mut m: HashMap<u32, Payload, Malloc> = HashMap::new();
+    let k = 7u32;
+    let _ = m.try_insert(k, Payload { value: 3 }).or_abort();
+    let old = match m.try_insert(k, Payload { value: 4 }).or_abort() {
+        Some(p) => p.value == 3,
+        None => false,
+    };
+    let present = m.contains_key(&k);
+    let read = match m.position(&k) {
+        Some(i) => {
+            let e = &m.entry_at(i);
+            e.key == k && e.value.value == 4
+        },
+        None => false,
+    };
+    let before = m.len();
+    let removed = match m.remove_entry(&k) {
+        Some(e) => {
+            let _exact: @(e.key == k) = _;
+            let now = m.len();
+            let _smaller: @(now + 1 === before) = _;
+            e.key == k && e.value.value == 4
+        },
+        None => false,
+    };
+    let empty = m.is_empty() && !m.contains_key(&k);
+    m.deinit();
+    old && present && read && removed && empty
+}
+
+fn churn() -> bool needs(&Heap, &Abort) {
+    let mut m: HashMap<u32, u32, Malloc> = HashMap::new();
+    let mut i = 0u32;
+    let mut good = true;
+    while i < 1024 {
+        good = m.try_insert(i, i).or_abort().is_none() && good;
+        i += 1;
+    }
+    i = 0;
+    while i < 4096 {
+        let next = i + 1024;
+        good = m.remove(&i).unwrap_or(99999) == i && !m.contains_key(&i) && good;
+        good = m.try_insert(next, next).or_abort().is_none() && good;
+        i += 1;
+    }
+    while i < 5120 {
+        good = m.get(&i).unwrap_or(0) == i && good;
+        i += 1;
+    }
+    let size = m.len();
+    m.deinit();
+    good && size == 1024
+}
+
+// A bounded arena forces growth to fail after successful insertions.
+// Existing entries, including the one overwritten at capacity, survive.
+fn limited() -> bool needs(&Heap, &Abort) {
+    let mut system = Malloc {};
+    let power: @(is_pow2(16)) = pow2_is_pow2(4);
+    match system.alloc(4096, 16) {
+        None => false,
+        Some((a, n, block, facts)) => {
+            let issuer: Issuer = Receipt::issuer(snap!(block.ticket));
+            let from: @(issuer === Malloc::id()) = _;
+            let (k, arena) = Arena::start_in(block, 4096, 16, NoPages {});
+            let kept: @(k.source === issuer) = _;
+            let back: @(k.source === Malloc::id()) = logical::trans(kept, from);
+            let mut arena = arena;
+            let mut m: HashMap<u32, u32, Arena<k, NoPages>> = HashMap::new();
+            let mut i = 0u32;
+            let mut full = false;
+            let mut ok = true;
+            while i < 1024 && !full {
+                match m.try_insert(i, i) {
+                    Err(pair) => {
+                        full = true;
+                        ok = pair.0 == i && pair.1 == i && ok;
+                    },
+                    Ok(_) => {
+                        i += 1;
+                    },
+                }
+            }
+            ok = ok && full && i > 6 && m.len() == i as usize && m.get(&i).is_none();
+            let mut j = 0u32;
+            while j < i {
+                ok = m.get(&j).unwrap_or(2000) == j && ok;
+                j += 1;
+            }
+            let zero = 0u32;
+            ok = m.try_insert(zero, 42).or_abort().unwrap_or(1) == 0
+                && m.get(&zero).unwrap_or(0) == 42
+                && ok;
+            m.deinit();
+            if !arena.is_unused() {
+                abort()
+            }
+            let (first, _none) = arena.finish_in<a, n>();
+            let whole: @(first.ticket.issuer() === Malloc::id()) = logical::trans(_, back);
+            system.free(first);
+            ok
+        },
+    }
+}
