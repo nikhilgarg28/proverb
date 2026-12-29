@@ -16,7 +16,15 @@ parts and the following implication for **every** storage image `m` of that exte
 decode(A, m, ghost(x)) = some(x)  implies  decode(B, m, ghost(y)) = some(y)
 ```
 
-Every well-formed source has at least its encoded image. A data byte requires
+All image laws require recursively fitting layouts on the selected target.
+For sized operands require `layout_fits` on both types, including every
+part and inactive payload. For unsized operands require fitting parts
+and a representable live extent at the actual metadata. Realization,
+decomposition, transport and uniqueness all carry these guards. A built
+runtime operation supplies them from layout checking. A standalone generic
+snapshot proof must establish them. The empty list assigned to an oversize
+value by `bytes.value` supplies no image. Within these bounds every
+well-formed source has at least its encoded image. A data byte requires
 the exact byte, a pointer fragment the exact provenance and fragment index.
 Padding accepts any content, including uninitialized storage. One may forget a
 byte into padding. A hole in the source alone establishes no target byte.
@@ -98,13 +106,23 @@ This adds no general search step to `logic.hole.principle`.
 
 ## Places
 
+The unsized exception of `coerce.match` also covers the two type
+arguments of the representation relation, shared and mutable view
+operations and their logical certificates. Use the same unsized forms
+as chapter 111. A consuming call still requires sized operands.
+Derive target metadata from the runtime source metadata, target layout
+and constants by a proved rule. An erased witness cannot choose the
+runtime length. Reject when that computation is unavailable, ambiguous
+or not representable. A zero byte extent never determines a count.
+
 r[reprchange.borrow]
 `view_as<A,B>(&A, Snap<B>) -> &B` requires the same proposition on the borrowed
 snapshot and the target witness. The source loan covers the full live range
 and permits every target read. Require the actual address to satisfy target
 alignment, bounds, provenance, correct metadata and a valid shared access mode.
 The source record stays at its original type. The view borrows that place for
-at most the input loan and exposes the target witness. It grants no additional
+at most the input loan. Its yield has `gives(@(snap!(b) === y))` for
+result `b` and witness `y` under `fn.accessor.yield`. It grants no additional
 ownership. Exclude unstable shared storage unless a separate rule maintains the
 view under every allowed change. Before issuing a view, justify all uses
 available at its type, including reborrows, lifetime projection and
@@ -122,16 +140,23 @@ the same type. Equality of location never suffices to identify those
 witnesses. A permission or handle whose agreement law refers to the
 stored record requires a proof of agreement with the original record
 and the ordinary right to obtain it. Neither follows from the view.
-Enforce this through generic calls and escaping loans. When a legal use
-of the result type would bypass the restriction, refuse issuance.
+Under `life.project`, a projected `Ref` captures the view model. Copies,
+generic returns and escaping loans retain the projection. Issuing
+`PointsTo` or `Range` at the original location requires the exact stored
+type and snapshot and the original grant. Matching ghost fields alone
+is insufficient. Before exposing a shared slice operation prove the
+translation for every supported use, including `with_raw` if applicable.
+When a legal use of the result type would bypass this rule, refuse issuance.
 
 r[reprchange.write]
 `view_mut_as<A,B>(&mut A, Lens<A,B>) -> &mut B` also requires exclusive access.
 `Lens` is a logical certificate with a source domain `D`, `get: D → Snap<B>`
 and `put: D × Snap<B> → D`. Check membership initially. For every `x` in `D`
 require a permitted reinterpretation to `get(x)` with identical representation
-masks and protected sequences. Require authority in both directions. For all
-well-formed replacement values `y` and `z` of the view at this extent, require
+masks and protected sequences. Require authority in both directions.
+The loan fixes the view's typed metadata and slot partition at entry.
+For all well-formed replacement values `y` and `z` admissible at this
+same typed place, including the same element count for a slice, require
 
 ```text
 put(x, get(x))     = x
@@ -172,16 +197,45 @@ Retain the ordinary `coerces` and `takes` premises and require `returns` at
 reachable extents for a mutable structural view. The existing structural
 entry points retain their stronger postconditions.
 
-Extend the structural part of `coerce.match` with a record part for
-ordinary visible `repr(C)` structs. Its key is the ordered list of exact
-field types and offsets, total size and alignment. Its value is the
-ordered tuple of field snapshots. Require the right to decompose and
-construct on both sides, matching keys, no outer protection barrier,
-and the same protected occurrences. Keep a whole record as one part
-even when its size is zero. Preserve the empty-array part marker.
-No field names or gap bytes participate. The library proves the
-structural rule field by field and lifts that proof by the existing
-element rule. This adds no blanket byte-class implementation.
+The library handles `needs` ending in these predicates under `forall`
+and implication as in `coerce.match`. Use the exact fact first. Otherwise
+try identity, a literal type-ID equality in either direction, element
+comparison, visible transparent chains in source-major order, then one
+join or cut, then the record rule below, then a literal `coerces` fact
+in either direction. Retry the later steps on a failed comparison.
+A suggested step cannot introduce its own premises. Check its proof
+and the result postcondition independently. A mismatch still reports
+P0312 at the differing pair.
+
+Under `coerces<A,B>()`, the library must prove that `takes<A,B>(a)`
+entails `exists |b: Snap<B>| same_parts<A,B>(a,b)`. Use this theorem,
+`choose` and `choose_spec` of `logic.choice` to name the erased target,
+then `parts_one` for uniqueness. Keep the predicates opaque. No pattern
+match on a proof or runtime metadata computation by choice is permitted.
+The byte bridge similarly needs an existence proof from `valid` and
+`fits` and uses `reads_one` with its layout guard.
+
+A fixed-layout record eligible for the following rule has one structural
+part. Its key consists of the ordered exact field types and offsets,
+total size and alignment. Its value is the ordered tuple of field
+snapshots. Eligibility and the key are independent of who asks. Start
+with ordinary non-foreign `repr(C)` records with no outer protection
+barrier or dependent fields. Leave records with proofs, dependent indices
+or a separate access protocol nominal. Field names and gap bytes are
+absent from this key. Keep one part even when its size is zero. Retain
+the empty-array part marker.
+
+Just before the fallback to a known fact in step 6 of `coerce.match`, the
+library may establish a structural proof for two eligible records with
+equal keys and the same protected occurrences. The introduction requires
+authority to construct and decompose both types. Each field passes intact
+at its exact type. This establishes `coerces`, `takes` for every source,
+and `returns` for every replacement. The library proves `same_parts` by
+pointwise equality of the ordered snapshots and projects those equalities
+at an authorized call. The element rule lifts this proof to slices.
+An exported `coerces` fact still authorizes both directions through step
+6 without granting access to private projections. The record rule grants
+no blanket byte class.
 
 For bytes, an output witness requires a complete initialized data image and
 an empty protected sequence. An input witness must accept the actual data

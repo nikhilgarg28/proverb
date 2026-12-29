@@ -7,6 +7,6 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/main.prvb": "use foundation::mem::{view_mut_as, field_lens};\n\n#[repr(transparent)]\nstruct Limited { n: u8, small: @(n <= 255) }\n\nfn edit(x: &mut Limited) -> &mut u8 {\n    view_mut_as(x, field_lens<Limited, u8>())\n}\n\nfn main() {}\n"
+    "app/src/main.prvb": "use foundation::mem::{view_mut_as, field_lens};\n\n#[repr(transparent)]\nstruct Limited { n: u8, small: @(n <= 255) }\n\nfn edit(x: &mut Limited) -> &mut u8 {\n    view_mut_as(&mut x, field_lens<Limited, u8>())\n}\n\nfn main() {}\n"
   }
 }

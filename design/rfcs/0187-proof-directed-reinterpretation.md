@@ -98,7 +98,11 @@ without inspecting private fields.
 
 ### What has to be proved
 
-For typed snapshots `x` and `y` of equal extent, require
+First require fitting layouts on this target, recursively including inactive
+payloads. For instance, `[u8; usize::MAX]` has an empty byte list in logic.
+Using that list as the image of every such snapshot would collapse distinct
+values by uniqueness. Generic proofs must carry the guard. Built runtime
+values already have it. For typed snapshots `x` and `y` of equal extent, require
 
 ```text
 Every image m decoded as x with x's record
@@ -161,7 +165,7 @@ value at an aligned destination is insufficient at an odd source address.
 
 ```proverb
 fn edit(p: &mut Percent) -> &mut u8 {
-    view_mut_as(p, field_lens<Percent, u8>())  // reject, 101 can be written
+    view_mut_as(&mut p, field_lens<Percent, u8>())  // reject, 101 can be written
 }
 ```
 
@@ -172,7 +176,13 @@ setter restores a valid owner inside the domain, reads back exactly the
 replacement, leaves the owner unchanged on a no-op and makes the last
 replacement decisive. See the three equations in the proposed chapter.
 The source domain can be restricted by the entry check. The target ranges
-over **all** its legal values at this extent. Thus a checked `u8` can be
+over **all** legal values at the issued place with its fixed metadata.
+For example, flattening a slice of three pairs of units gives six
+slots. A single unit occupies just as many bytes as those six units.
+A replacement of length one would have no inverse partition. The loan
+keeps the count six and restores the three pairs. Its metadata comes
+from the runtime source length and the constant two, with a proved
+bound. A checked `u8` can be
 lent as a `Percent`. The reverse loan above fails.
 
 For an owner with history `h`, a view may hide `h` and keep it unchanged.
@@ -210,6 +220,9 @@ single type. For a same-type view of an existing observation the second
 witness agrees with that observation exactly when the ghost records
 agree. This equivalence never supplies a missing permission. The shared
 rule applies through generic functions, escapes and nested reborrows.
+Keep the projection with each copied reference handle. A typed grant for
+the original cell requires its exact type, snapshot and original permission.
+The shared result promises the projected snapshot at the accessor yield.
 
 ### Which rules can move into libraries?
 
@@ -258,6 +271,13 @@ the combined API. None of its direct cases requires this proposal.
    handles `reinterprets`. The library supplies ordinary proofs for results
    as well as premises. Erasure consumes verified layout and count evidence
    without repeating a visibility-dependent search.
+
+The `coerce` strategy preserves the exact-fact shortcut and ordered
+fallback of `coerce.match`, including under binders and implications.
+A checked existence lemma turns `takes` with `coerces` into a witness of
+`same_parts`. Use `choose_spec` and `parts_one` for the erased witness and
+its uniqueness. For bytes, prove existence from validity and fit, then
+use `reads_one`. Neither proof may determine a runtime count.
 
 The compiler supplies target layout and the ordered protected parts of
 each type. It checks projection and construction rights in the **caller**
