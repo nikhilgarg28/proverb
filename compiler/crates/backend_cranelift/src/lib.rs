@@ -663,7 +663,7 @@ fn emit_input(
     if let Some(prepared) = prepared {
         for id in given {
             if let Entry::Vacant(e) = foreign.entry(id) {
-                let abi = Abi::c(p, &p.functions[id], &layouts)?;
+                let abi = Abi::c(p, &p.functions[id], layouts)?;
                 let name = prepared.foreign_symbol(id);
                 e.insert(declare(&mut module, &name, abi, NativeLinkage::Import)?);
             }
