@@ -28,6 +28,7 @@ gen-trait/typed-members-erased-permissions-variant-5.accept.prvb P0312
 gen-trait/typed-members-erased-permissions-variant-6.accept.prvb P0312
 gen-trait/typed-members-erased-permissions-variant-7.accept.prvb P0312
 gen-trait/typed-members-erased-permissions.accept.prvb P0300
+gen-trait/unsized-view.accept.prvb P0100
 life-final/smaller-mut.accept.prvb P0201
 life-lend/mutable-scopes-restore-referent.accept.prvb P0312
 life-lend/using-lend-mut.accept.prvb P0300
