@@ -1,6 +1,6 @@
 //~ question: Can the bound proof replace equality of the upper endpoints?
 //~ spec: logic.hole.struct
-//~ rfc: 0185
+//~ rfc: 0188
 //~ if-run: No runtime effect. The proof would equate [0, 1) and [0, 2).
 #[derive(Logical)]
 struct Window { lo: Nat, hi: Nat, valid: @(lo <= hi) }

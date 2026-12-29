@@ -1,6 +1,6 @@
-# 185. Equality of logical structures (proposed)
+# 188. Equality of logical structures (proposed)
 
-Proposed by [RFC 0185](../design/rfcs/0185-logical-extensionality.md).
+Proposed by [RFC 0188](../design/rfcs/0188-logical-extensionality.md).
 This addition to the fact step is inactive until accepted.
 
 r[logic.hole.struct]

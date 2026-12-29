@@ -1,6 +1,6 @@
 //~ question: Does equal data suffice even when the bound proof depends on it?
 //~ spec: logic.hole.struct
-//~ rfc: 0185
+//~ rfc: 0188
 #[derive(Logical)]
 struct Window { lo: Nat, hi: Nat, valid: @(lo <= hi) }
 

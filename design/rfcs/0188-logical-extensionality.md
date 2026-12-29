@@ -1,4 +1,4 @@
-# RFC 0185: Equality of logical structures from their data
+# RFC 0188: Equality of logical structures from their data
 
 - **Status:** proposed
 - **Issue:** issues/logical-extensionality.md
@@ -30,7 +30,7 @@ should force the author to account for that tag.
 
 ## Design
 
-[The proposed rule](../../spec/185-proposed-logical-extensionality.md)
+[The proposed rule](../../spec/188-proposed-logical-extensionality.md)
 uses written field equations in the orientation of the goal. In a
 `Window { lo, hi, valid: @(lo <= hi) }` both endpoints matter. Proving
 the endpoints in the caller, even in reverse declaration order, suffices.
@@ -72,6 +72,20 @@ negative cases, especially a missing last fact, before enabling it.
 | C interoperability | No ABI change. |
 | Diagnostics | Existing P0312 on a failed hole. Report a missing field only if visible. |
 | Trust model and Lean model | Existing structure eta, equality elimination and proof irrelevance. Core checks every generated term. |
+
+## Interaction with the existing rejection
+
+[RFC 0104](../decisions/rfc-0104-accepted.md) has a [decided
+example](../../litmus-packages/proof-holes/record-by-its-fields.reject.json)
+where `Pair` has two data fields and no proof. The hole fails even when
+the caller supplies both field equations. Applying this proposal to
+every logical structure would reverse that expectation.
+
+The draft build exercises the case with at least one stored proof.
+All five examples for `logic.hole.struct` carry one.
+Keep the plain `Pair` rejection until the owner decides the broader
+case. Extending the rule to plain records would require updating that
+example and recording the change to `logic.hole.goal` on acceptance.
 
 ## Alternatives
 

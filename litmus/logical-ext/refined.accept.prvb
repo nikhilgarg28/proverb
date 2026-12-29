@@ -1,6 +1,6 @@
 //~ question: Can a proof of equality of the payloads identify two refinements?
 //~ spec: logic.hole.struct
-//~ rfc: 0185
+//~ rfc: 0188
 #[derive(Logical)]
 struct Positive { n: Nat, pos: @(0 < n) }
 
