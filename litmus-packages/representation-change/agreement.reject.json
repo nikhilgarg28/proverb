@@ -1,0 +1,17 @@
+{
+  "question": "Does sharing a place imply agreement of the histories supplied to its views?",
+  "spec": [
+    "reprchange.shared"
+  ],
+  "rfc": "0187",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "use foundation::mem::view_as;\n\n#[repr(transparent)]\nstruct Log { n: u32, history: Nat }\n\nfn inspect(x: &Log) {\n    let first: Snap<Log> = Log { n: snap!(x).n, history: 0 };\n    let second: Snap<Log> = Log { n: snap!(x).n, history: 1 };\n    let a = &view_as(x, first);\n    let b = &view_as(x, second);\n    prove!(snap!(a).history === snap!(b).history);\n}\n\nfn main() {}\n"
+  },
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "cannot prove",
+    "code": "P0312"
+  }
+}

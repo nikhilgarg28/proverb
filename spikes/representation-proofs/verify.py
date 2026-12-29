@@ -97,9 +97,10 @@ with tempfile.TemporaryDirectory(prefix="repr-") as tmp:
     if args.mutants:
         # Each control asks Lean to prove an invalid consequence of relaxing one rule.
         for name,goal in {
+            "History":"Proverb.Machine.observe SharedHistory.heap Proverb.Machine.GhostCast.Kind.u32 SharedHistory.here = some (Proverb.Machine.Transport.Example.src 0 1 []) := by\n  rfl",
             "Padding":"Repr.Covers [none] [some (.data 0)] := by\n  intro bs ok\n  exact ok",
             "Grant":"Repr.Maps (Repr.Code.token (R := Nat)) (Repr.Code.pureField Unit) (1 : Nat) () := by\n  exact ⟨fun _ h => h,rfl⟩",
             "WrongByte":"Repr.Maps (Repr.Cases.padded Nat) (Repr.Cases.padded Nat) ((1:UInt8),(),(1:UInt8),(1:UInt8),(1:UInt8),(1:UInt8),()) ((2:UInt8),(),(1:UInt8),(1:UInt8),(1:UInt8),(1:UInt8),()) := by\n  exact ⟨fun _ h => h,rfl⟩"
         }.items():
             (temp/(name+".lean")).write_text("import Sites\nexample : "+goal+"\n")
-            lean(name+".lean",fail="mismatch")
+            lean(name+".lean",fail="rfl" if name == "History" else "mismatch")

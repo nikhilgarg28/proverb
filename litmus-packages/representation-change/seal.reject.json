@@ -12,6 +12,7 @@
   },
   "error": {
     "path": "app/src/main.prvb",
-    "contains": "constructor is private"
+    "contains": "constructor is private",
+    "code": "P0312"
   }
 }

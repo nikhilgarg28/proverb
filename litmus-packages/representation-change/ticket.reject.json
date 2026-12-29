@@ -11,6 +11,7 @@
   },
   "error": {
     "path": "app/src/main.prvb",
-    "contains": "protected part"
+    "contains": "protected part",
+    "code": "P0312"
   }
 }

@@ -1,4 +1,5 @@
 import Cases
+import Histories
 /- Family checks prompted by the Rust source audit. -/
 namespace Repr
 open Proverb.Machine

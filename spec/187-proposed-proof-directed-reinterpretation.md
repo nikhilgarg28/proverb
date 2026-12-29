@@ -80,8 +80,11 @@ alone conveys no constructor authority. Preserve any existing author opt-in
 for the chapter 111 APIs. User code cannot define the decoder, declare a new
 protection classification, or add a trusted introduction rule.
 
-For an unsolved `reinterprets` entry of `needs`, extend `fn.contract.find`
-only at this head. Use an exact fact first, then identity of identical typed
+For the representation premises of `needs`, the standard library's `check`
+strategy (`logic.prove.strategy`) dispatches to the corresponding library
+lemmas. The checker supplies layout and protected-part facts scoped to the
+caller. Any step must produce independently checkable evidence. At the
+head `reinterprets`, use the following library strategy. Use an exact fact first, then identity of identical typed
 snapshots. Otherwise decompose accessible fixed layouts, following fields
 in order and stopping at opaque or protected leaves. Match offsets and
 extents, compare protected occurrences, prove fixed tags, ignore target
@@ -110,6 +113,17 @@ restore its typed record and do not leak a grant at the alternate type
 (`mach.type`, `mem.lend`, `life.rules`). If one such use lacks a valid
 translation, reject the view. A by-value unaligned load requires a bounded
 initialized copy into suitable storage and the normal right to copy.
+
+r[reprchange.shared]
+A shared view records the source identity and its projection for the
+whole loan. A reborrow composes projections and retains that identity.
+Two views of one location may use different logical witnesses, even for
+the same type. Equality of location never suffices to identify those
+witnesses. A permission or handle whose agreement law refers to the
+stored record requires a proof of agreement with the original record
+and the ordinary right to obtain it. Neither follows from the view.
+Enforce this through generic calls and escaping loans. When a legal use
+of the result type would bypass the restriction, refuse issuance.
 
 r[reprchange.write]
 `view_mut_as<A,B>(&mut A, Lens<A,B>) -> &mut B` also requires exclusive access.
@@ -157,6 +171,17 @@ the image and occurrence facts from the same nominal leaf representations.
 Retain the ordinary `coerces` and `takes` premises and require `returns` at
 reachable extents for a mutable structural view. The existing structural
 entry points retain their stronger postconditions.
+
+Extend the structural part of `coerce.match` with a record part for
+ordinary visible `repr(C)` structs. Its key is the ordered list of exact
+field types and offsets, total size and alignment. Its value is the
+ordered tuple of field snapshots. Require the right to decompose and
+construct on both sides, matching keys, no outer protection barrier,
+and the same protected occurrences. Keep a whole record as one part
+even when its size is zero. Preserve the empty-array part marker.
+No field names or gap bytes participate. The library proves the
+structural rule field by field and lifts that proof by the existing
+element rule. This adds no blanket byte-class implementation.
 
 For bytes, an output witness requires a complete initialized data image and
 an empty protected sequence. An input witness must accept the actual data

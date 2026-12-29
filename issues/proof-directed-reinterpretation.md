@@ -3,23 +3,25 @@
 - **Kind:** decision
 - **Status:** open
 - **Blocks:** a user proof route for representation changes and a shared justification for the RFC 0111 APIs
-- **Rules:** `reprchange.image`, `reprchange.parts`, `reprchange.authority`, `reprchange.borrow`, `reprchange.write`, `reprchange.derived`, `reprchange.owner`
+- **Rules:** `reprchange.image`, `reprchange.parts`, `reprchange.authority`, `reprchange.borrow`, `reprchange.shared`, `reprchange.write`, `reprchange.derived`, `reprchange.owner`
 
 ## Question
 
 Should the author of two padded headers be able to prove their conversion
 without deriving either byte class? [RFC 0187](../design/rfcs/0187-proof-directed-reinterpretation.md)
-recommends the middle option.
+recommends option 2.
 
 1. Keep RFC 0111 alone. Byte derives and structural coercion remain the only
    routes. This has the smallest implementation but excludes the two headers.
 2. Add an explicit target snapshot and a checked proof. Keep `coerce`,
    `transmute`, derives and their contracts. Give the two families a common
-   semantic proof. Keep access, loans and exclusive allocation changes as
-   distinct machine operations. Validate the compiler's translation for each
+   semantic proof. Move matching and its automatic proofs into the library.
+   Keep access, loans and exclusive allocation changes as distinct machine operations. Validate the compiler's translation for each
    supported constructor before exposing it. Block unsupported constructors.
 3. Also remove the existing classes and automatic APIs. That costs source
    compatibility and requires another decision about inference and diagnostics.
+4. Add just a compiler rule for same-layout padded records. This addresses
+   the shared-slice example but leaves matching and logical witnesses open.
 
 Option 2 changes the exclusivity of
 [the derive decision](../design/decisions/transmute-needs-a-derive.md).
@@ -28,7 +30,7 @@ It preserves the [separate conveniences](../design/decisions/coerce-apart-from-t
 and [one checked transmute](../design/decisions/one-transmute-that-always-needs-the-proof.md).
 The additional explicit operation always requires proof.
 
-The owner decision covers the seven proposed rules together, including the
+The owner decision covers the eight proposed rules together, including the
 restriction to lawful mutable projections. It would authorize a subsequent
 model-first build, subject to the RFC's verification gates. It would leave
 changes to current syntax, shared ownership, pinning, lifetime recovery,
@@ -45,3 +47,14 @@ It also found why equality of canonical encodings is insufficient and why a
 mutable loan needs a restoration law. The independent Rust audit found
 several operations whose key premise lies outside representation. The RFC
 remains a draft for review. No decision has been recorded.
+
+
+### 2026-12-29, direction after review
+
+The [review](https://github.com/nikhilgarg28/proverb/pull/994#pullrequestreview-6544767438)
+suggested option 4. The [owner follow-up](https://github.com/nikhilgarg28/proverb/pull/994#issuecomment-8192459417)
+prefers the library approach. The owner asked to use the existing build as
+the base of #994 and to evaluate the gates before the full migration.
+The two gates are compile time on identical inputs and production evidence
+for protected parts. The common proof does not promote a shared view to
+an authoritative observation.

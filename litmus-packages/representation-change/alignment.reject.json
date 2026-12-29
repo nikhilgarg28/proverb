@@ -11,6 +11,7 @@
   },
   "error": {
     "path": "app/src/main.prvb",
-    "contains": "target alignment"
+    "contains": "target alignment",
+    "code": "P0312"
   }
 }

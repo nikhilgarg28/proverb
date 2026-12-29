@@ -23,15 +23,15 @@ python3 spikes/representation-proofs/verify.py --mutants
 
 Use `--repo PATH` to read the pinned commit from another local checkout.
 [verify.py](verify.py) reads the 22 transitive production modules from Git
-and builds them and the 11 experimental modules in a fresh temporary
+and builds them and the 12 experimental modules in a fresh temporary
 directory. It checks every local `theorem` and 15 named imported results
-using `#print axioms`. The run checked 110 local theorems. Only Lean's
+using `#print axioms`. The run checked 115 local theorems. Only Lean's
 `propext`, `Quot.sound` and `Classical.choice` occurred. There are no new
 axioms or admitted proofs. Classical choice constructs specification-level
 inverses and witnesses. It makes no executable search or validation claim.
 
 The optional negative controls ask Lean to turn a hole into data, lose a
-grant, and read a different first byte from a padded struct. Each invalid
+grant, invent a stored history, and read a different first byte from a padded struct. Each invalid
 proof attempt failed with a mismatch. The independent impossibility
 theorems below are stronger evidence. The controls alone only check that
 those particular proof terms fail.
@@ -47,6 +47,13 @@ and equal ordered tokens from a fixed `Policy`. Its `target`, `trans`,
 derives a raw read and the target decode from the source place permission,
 alignment and relation, leaving the typed record intact. A
 `Policy` must explain all holdings. It is a parameter of the machine.
+
+[Histories.lean](Histories.lean) constructs two same-type views of one
+concrete location with histories zero and one. The original observation
+still has history zero. `noBlanketPromotion` refutes a general rule that
+the view describes the cell's stored record. `agrees_iff` characterizes
+agreement for a same-type view with a known source observation. Its
+conclusion grants no access right.
 
 `Example.strict` changes a natural while preserving a full Heap cell
 stake. `noDuplicate` and `noForge` reject two copies of that grant or its
@@ -140,3 +147,16 @@ These theorems leave generalized multi-cell ghost changes, allocator
 contracts, temporarily open fields, typed reborrows, source-to-machine
 elaboration, concurrent access and custom loan protocols open. They do not certify a Rust allocator, code generator
 or an arbitrary foreign memory provider.
+
+## Measuring migration cost
+
+Run `python3 spikes/representation-proofs/compile_time.py OLD NEW --samples 5`
+with two release `proverb` binaries, the first built from the commit pinned
+above. Both drivers check the same generated programs with one thread.
+The first workload contains 1,000 independent by-value coercions of a
+word to a transparent record. The second uses ordinary constructors.
+Both use fresh item caches and a warm standard library. The third
+rebuilds the embedded host library from scratch and checks an empty
+main. Its process and cache are fresh for every sample. The script
+alternates order and reports process CPU seconds and median ratios.
+The absolute clock times depend on the host.

@@ -11,6 +11,7 @@
   },
   "error": {
     "path": "app/src/main.prvb",
-    "contains": "cannot restore the source"
+    "contains": "cannot restore the source",
+    "code": "P0312"
   }
 }

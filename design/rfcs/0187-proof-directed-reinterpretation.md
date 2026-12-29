@@ -9,35 +9,44 @@
 Let a programmer supply the target snapshot and prove that a change of
 type preserves its representation and every protected obligation. Keep
 `coerce` for the stronger structural guarantee and `transmute` for the
-familiar byte contract. Give both a common semantic justification.
+familiar byte contract. Implement both in Proverb over checked representation changes. Move the
+choice and composition of their proof rules into the library too.
 
 This extends [RFC 0111](0111-repr-and-transmute.md). It would change
 [the derive decision](../decisions/transmute-needs-a-derive.md) by admitting
 an additional, explicit route. A type author still controls access.
 Acceptance would authorize the [proposed rules](../../spec/187-proposed-proof-directed-reinterpretation.md)
-and a later, model-first implementation. The existing compiler, language
-model, decided examples and trust declarations are unchanged. The Lean
-experiment ran. The new Proverb examples are paper proposals.
+and the migration below. The new example outcomes are proposals until
+the owner decides. No additional trusted declaration is requested.
 
 ## Motivation
 
 ```proverb
+use foundation::mem::Coerce;
+
 #[repr(C)]
 struct Local { kind: u8, id: u32 }
 #[repr(C)]
 struct Wire { kind: u8, id: u32 }
 
-fn change(x: Local) -> Wire {
-    let y: Snap<Wire> = Wire { kind: snap!(x).kind, id: snap!(x).id };
-    reinterpret(x, y)
+fn headers(xs: &[Local]) -> &[Wire] {
+    xs.coerce_ref()
 }
 ```
 
-On a target with four-byte alignment for `u32`, these values have three
-bytes of padding. Neither should promise to expose all eight bytes. Yet the
-same storage holds the requested target for every possible filling of the
-padding. Going through `[u8; 8]` asks the programmer to prove something
-strictly stronger than the operation needs.
+A move can use `Wire { kind: x.kind, id: x.id }` today. Here a parser has
+already validated a million local headers and a consumer expects a slice
+of wire headers. The consumer must borrow the **same allocation** for the
+same loan, without allocating a second array or reading any gap. On a
+target with four-byte alignment for `u32`, each header has three bytes of
+padding. Neither header should promise to expose all eight bytes.
+
+The two declarations have a common structural part with ordered field
+types, offsets and stride. The library can prove the conversion for one
+part and lift it over a slice. Changing either id to `i32` loses this
+structural proof even when the offsets still agree. A separate value proof
+can express a more general change. `Vec::coerce_inner` also needs the
+exclusive allocation rule. The shared proof alone cannot change an owner.
 
 A different problem arises with `struct Event { code: u8, history: Nat }`.
 The byte 7 may describe either event 7 with no history or event 7 after a
@@ -106,7 +115,7 @@ is no user implementation of the primitive, unchecked cast, layout axiom or
 trusted validator.
 
 A proof library should expose the following introduction rules. For
-automatic use, a local `needs` procedure checks an exact fact first, then
+automatic use, the library strategy for these `needs` checks an exact fact first, then
 identity and visible layouts, leaving elementary facts to existing proof
 rules. It never guesses the witness or an intermediate type. The names
 in this table describe proof steps, independent of final library spelling.
@@ -188,6 +197,20 @@ A split additionally needs disjoint protected occurrences,
 including for zero-size fields. Types with unstable shared access or
 address-sensitive invariants stay opaque without a separate access rule.
 
+### Shared witnesses and agreement
+
+Let `x` point at an event with history zero. A shared view can describe
+its bytes with history one. Two such reads may disagree on history
+without disagreeing on storage. If both implied the stored value, the
+uniqueness of a cell's record would prove zero equals one.
+
+[The Lean check](../../spikes/representation-proofs/Histories.lean)
+exhibits a concrete heap and refutes unrestricted promotion even at a
+single type. For a same-type view of an existing observation the second
+witness agrees with that observation exactly when the ghost records
+agree. This equivalence never supplies a missing permission. The shared
+rule applies through generic functions, escapes and nested reborrows.
+
 ### Which rules can move into libraries?
 
 | Current operation | Common proof and additional premise |
@@ -200,13 +223,57 @@ address-sensitive invariants stay opaque without a separate access rule.
 | `align_to` and slice casts | Split a live loan, prove count, address, bounds, per-element validity and any necessary disjointness. |
 | `coerce_inner`, `recast` | Consume the exclusive grant. Prove separate live and allocation extents, spare storage, allocator and alignment obligations. Keep count metadata for zero-size parts. |
 
-These become proof-producing library specifications in principle. A
-compiler can still derive certificates, solve common premises, present
-specific diagnostics and lower operations. It must establish layout,
-protected-part completeness, access authority, loan scope, and correct
-bookkeeping for moves, borrows, writes and allocation changes. **One
-representation proposition does not make these operational effects
-interchangeable.**
+This table is the migration target. Preserve the public names, types,
+contracts, derivation requirements, caller visibility and failure behavior
+of chapter 111. The explicit proof route permits constructing a visible
+value without a byte derive. It cannot establish a blanket byte class or
+give an outsider access to a private field. Deriving a byte class continues
+to opt into its universal contract. The Rust survey measures coverage of
+the combined API. None of its direct cases requires this proposal.
+
+### Migration and verification gates
+
+1. Move the by-value `coerce` body and matching strategy first. Compare
+   release compilers on identical inputs from the RFC 0111 build at
+   `5a13be68c7`. Use a thousand coercions, a fresh check of the embedded
+   standard library, and a thousand ordinary functions without casts.
+   Measure CPU time on fresh item caches in alternating order. Report the
+   samples, driver flags and what was actually moved. Investigate a median
+   increase beyond the repository's 5% budget. If a repeatable slowdown
+   remains, bring the measurements to the owner before expanding the build.
+2. In production Lean, connect the classifier to actual Core constructors,
+   including erased fields, active variants and zero-size occurrences.
+   Prove that the emitted sequence accounts for every protected obligation.
+   Unknown types must stay intact or be refused. Test missed `Drop`,
+   `!Discard`, grant, claim, loan, thread, pinned, atomic and foreign
+   boundaries. The parameterized experiment alone cannot satisfy this gate.
+3. Use the verified facts to prove the structural and byte lemmas in
+   Foundation. Migrate consuming operations, then shared loans, then
+   mutable loans after proving restoration and the open-place cases.
+   Migrate `coerce_inner` and `recast` last, after proving the multi-cell
+   transition. At each step replay the old calls and errors, check exported
+   Core and inspect erased code before removing the superseded path.
+4. Delete the compiler's structural search and the dedicated rewrites for
+   `coerces`, `takes`, `returns` and `same_parts`. The same library strategy
+   handles `reinterprets`. The library supplies ordinary proofs for results
+   as well as premises. Erasure consumes verified layout and count evidence
+   without repeating a visibility-dependent search.
+
+The compiler supplies target layout and the ordered protected parts of
+each type. It checks projection and construction rights in the **caller**
+and binds those facts to that declaration and its actual type arguments.
+The library receives just the permitted evidence. Its own module cannot
+see the caller's private declarations, and changing imports must invalidate
+any cached proof that depended on them. Ordinary facts can cross a module
+boundary only through a checked theorem with its stated premises.
+
+The kernel checks proof terms, including those submitted directly as Core.
+The machine consumes ownership for `reinterpret`, creates or restores loans
+for `view_as` and `view_mut_as`, and transitions an exclusive block. These
+operations change the state tracked by the checker. Ordinary logical code
+cannot perform them. The compiler also retains target lowering and the
+enforcement of ordinary linear, lifetime and access rules. No library
+strategy can turn a failed visibility check into a premise.
 
 The signatures above specify checked Core operations. They cannot be
 implemented by assuming bodyless declarations. The existing
@@ -275,10 +342,11 @@ unjustified lifetime extension, permission synthesis and destructor loss.
 |---|---|
 | `reprchange.authority` | `litmus-packages/representation-change/seal.accept.json`, `litmus-packages/representation-change/seal.reject.json` |
 | `reprchange.borrow` | `litmus-packages/representation-change/alignment.accept.json`, `litmus-packages/representation-change/alignment.reject.json` |
-| `reprchange.derived` | `litmus-packages/representation-change/percent.accept.json`, `litmus-packages/representation-change/percent.reject.json`, `litmus-packages/representation-change/regroup.accept.json`, `litmus-packages/representation-change/regroup.reject.json` |
+| `reprchange.derived` | `litmus-packages/representation-change/percent.accept.json`, `litmus-packages/representation-change/percent.reject.json`, `litmus-packages/representation-change/regroup.accept.json`, `litmus-packages/representation-change/regroup.reject.json`, `litmus-packages/representation-change/headers.accept.json`, `litmus-packages/representation-change/headers.reject.json` |
 | `reprchange.image` | `litmus-packages/representation-change/padded.accept.json`, `litmus-packages/representation-change/padded.reject.json` |
 | `reprchange.owner` | `litmus-packages/representation-change/spare.accept.json`, `litmus-packages/representation-change/spare.reject.json` |
 | `reprchange.parts` | `litmus-packages/representation-change/history.accept.json`, `litmus-packages/representation-change/history.reject.json`, `litmus-packages/representation-change/ticket.accept.json`, `litmus-packages/representation-change/ticket.reject.json` |
+| `reprchange.shared` | `litmus-packages/representation-change/agreement.accept.json`, `litmus-packages/representation-change/agreement.reject.json` |
 | `reprchange.write` | `litmus-packages/representation-change/mutable.accept.json`, `litmus-packages/representation-change/mutable.reject.json` |
 
 ## Interactions
@@ -291,10 +359,16 @@ unjustified lifetime extension, permission synthesis and destructor loss.
 | Erasure and runtime behavior | Erase witnesses and setters. Only actual tests, metadata computations, copies and writes execute. |
 | Modules, compilation and caching | Respect field visibility and exported theorems. Key certificates on target layout, type definition, protected classification and imported proof dependencies. |
 | C interoperability | A fixed C layout exposes offsets. It supplies no external lifetime, ABI for a call, initialization or provenance. |
-| Diagnostics | Report the first missing image, private constructor, protected occurrence, alignment, restoration or capacity premise. No new diagnostic number is reserved. |
+| Diagnostics | Report the first missing image, private constructor, protected occurrence, alignment, restoration or capacity premise. Use P0312 for an unmet proof obligation and show the missing premise. |
 | Trust model and Lean model | Keep the trusted surface fixed. A later build must justify the translation and all instruction effects against the production model. |
 
 ## Alternatives
+
+A new compiler row for visible `repr(C)` records would cover the opening
+example with no new public names. It would leave matching policy in the
+kernel and give no route for a caller to supply different pure logical
+data. The library lemma retains the same convenient call for this case.
+
 
 Keep RFC 0111 alone. This preserves current implementation cost and
 excludes direct padded conversions. Requiring equal ghost records loses
@@ -325,12 +399,5 @@ draft now covers those obligations. Further review should focus on source
 `Copy` versus protected occurrences, typed reborrows, arbitrary setter
 certificates and the multi-cell boundary.
 
-After a decision, first rederive the layout and protected-part translation
-in the production Lean model and prove its connection to actual source
-constructors. Then prove each machine operation, including multi-cell
-allocation transitions before exposing them. Next add checked proof
-constructors and library derivations. Finally replay every existing RFC 0111
-example unchanged alongside the new cases, verify diagnostics and erased
-code on supported targets, and run the repository performance gates.
-Block any unsupported constructor or operation. Removal of existing APIs
+Use the migration and verification gates above. Removal of existing APIs
 and extensions for the Rust gaps would need further decisions.

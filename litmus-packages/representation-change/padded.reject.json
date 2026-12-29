@@ -11,6 +11,7 @@
   },
   "error": {
     "path": "app/src/main.prvb",
-    "contains": "cannot prove the target image"
+    "contains": "cannot prove the target image",
+    "code": "P0312"
   }
 }
