@@ -42,6 +42,8 @@ one another.
 | `core.ctx.initialized`, `core.dyn.stuck` | Padding and inactive enum storage may be empty. Reading an empty active scalar is different. The unchecked interpreter can return an empty scalar. | [Which cells a transfer reads](https://github.com/nikhilgarg28/proverb/blob/spike-rule-derivations/issues/core-empty-read.md). The reproducer bypasses admission. |
 | `core.dyn.erasure`, `core.sound.statement` | A deliberately misaligned store faults in Core outside the usual initial-state and trusted-contract premises. | [Decide which faults the erased interpreter must preserve](https://github.com/nikhilgarg28/proverb/blob/spike-rule-derivations/issues/core-faults-after-erasure.md). |
 | `values.match.move`, `ops.pat.linear` | The bare fallback of a by-value match reuses the whole linear place. The source rule says every arm moves it. A constructor ignoring a linear part is a separate rejection. | [Should a bare wildcard preserve the place?](match-fallback-move.md) |
+| `fn.contract.tail.branches`, `fn.contract.tail` | Both branches give `P(t)` and an independent `Q`. Only one gives an additional permission, so neither exports `t`. A proof mentioning it cannot leave. Does `Q` remain nameable? | [Interactions between the lists](contract-join-bindings.md#a-dependency-on-a-missing-permission). |
+| `fn.contract.tail.branches`, `fn.contract.explicit.named` | Equal permission types in matching positions can have different public labels. The first branch fixes order. The rule about declarations does not identify a unique public label here. | [Which label can the caller use?](contract-join-bindings.md#different-public-labels) |
 
 ## Example conflicts
 
@@ -92,6 +94,8 @@ They are separate from the owner's decisions.
 | `elab.loop.writes`, `logic.facts.loop-exit` | Distinguish an entering fact from a new proof of the same proposition. Writing `a` on a path back invalidates an old `!(a || b)`. The false test establishes it anew. Writing `a` in `else` invalidates that proof, while writing an unrelated local preserves it. The two examples agree under this reading. | [Loop writes](../spec/132-proposed-loop-writes.md), [checked pair](https://github.com/nikhilgarg28/proverb/blob/spike-rule-derivations/lean/Reference/Validity/WrittenExtra.lean). |
 | Error order | Different legal schedules can expose different justified errors. Each must reject the original input. Successful schedules must agree on the full output. | [Stage and schedule contracts](https://github.com/nikhilgarg28/proverb/blob/spike-rule-derivations/lean/Reference/Validity/README.md). This is the owner's validation criterion. If both entry and a back edge are stale, [the kept-binding check](https://github.com/nikhilgarg28/proverb/blob/spike-rule-derivations/lean/Reference/Validity/CarryGate.lean) reports entry first. Either failure requires rejection. |
 | `elab.join.value`, `logic.facts.exits` | A write on either branch to an existing place with content at both jumps supplies a conditional equation. A new `let result = if …` binding supplies no such write. In the maximum example both bounds hold mathematically, but neither proof is automatically shared. The minimum variant also has a numerical counterexample. | [Maximum](../litmus/logic-facts/shared-proofs-join-condition-variant-2.reject.prvb), [opposite branch order](../litmus/logic-facts/shared-proofs-join-condition.reject.prvb), [M1-506](chapter13-migration-expectations.md), [decision to carry proofs explicitly](dependent-pairs.md). |
+| `fn.contract.tail`, `values.open.owned` | Differing lists stay in their branches. This is subject to ordinary cleanup. A whole linear permission still cannot be discarded. A call used as a statement leaves its permission in the inner block. | [Earlier owner decision](../design/decisions/differing-branches-drop-permissions.md), [linear Ticket example](../litmus-packages/contracts-as-parameters/statement-gives-nothing-outside.reject.json), [cleanup proof](https://github.com/nikhilgarg28/proverb/blob/spike-rule-derivations/lean/Reference/Validity/TailPipeline.lean). |
+| `fn.contract.tail.branches`, `logic.facts.exits` | The first reaching branch is the first in source order. The write exclusion compares distinct reaching paths. A sole reaching arm has no other type to compare with. The result still has to be readable where it is used. An anonymous fact about a hidden local can survive via a checked substitution without exposing that binder. | [Branch rule](../spec/135-proposed-contracts-as-parameters.md#what-leaves-a-block), [returning arm](../litmus-packages/contracts-as-parameters/match-passes-on.accept.json), [unnamed evidence](../litmus-packages/contracts-as-parameters/facts-cross-as-today.accept.json). |
 
 ## Implementation findings
 
@@ -148,3 +152,9 @@ excerpt and the existing loop-exit cleanup report.
 Recorded the distinction between an assignment to an existing place
 and naming a new expression result. M1-506 explains why the latter
 still needs explicit evidence even when both branch inequalities hold.
+
+### 2026-12-29, block and branch contracts
+
+Added the dependency and public label questions. Recorded the scope of
+the existing cleanup decision, single reaching arm and anonymous evidence
+readings alongside them. All decided example files remain unchanged here.
