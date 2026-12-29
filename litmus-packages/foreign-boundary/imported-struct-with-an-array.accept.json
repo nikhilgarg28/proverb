@@ -1,0 +1,16 @@
+{
+  "question": "May an imported struct that holds an array cross by value?",
+  "spec": [
+    "foreign.value.struct"
+  ],
+  "rfc": "0115",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/key.h": "#include <stdint.h>\nstruct key { uint8_t bytes[4]; uint32_t n; };\nuint32_t key_sum(struct key k);\n",
+    "app/src/lib.prvb": "import c \"key.h\" {\n    #[derive(Copy)]\n    pub struct key { bytes: [u8; 4], n: u32 }\n\n    trusted \"adds the bytes and n\"\n    fn key_sum(k: key) -> u32;\n}\n\npub fn seven() -> u32 { key_sum(key { bytes: [1, 2, 3, 0], n: 1 }) }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "`import` of foreign code awaits the parser"
+  }
+}
