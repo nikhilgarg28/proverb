@@ -224,6 +224,28 @@ passed 95 required acceptances, 188 rejections and 16 Python projections.
 The named cases made a failed input easy to locate. The corpus also let
 me exercise two enormous malformed inputs without writing giant literals.
 
+### A bound on both short-circuit paths
+
+The [extra parser test](cursor.patch) asks for another byte immediately
+after two calls to `eat` joined by `&&` or `||`. Apply the patch at the
+repository root, then run `proverb test --lib --verify-incremental` in
+`examples/json`. At `ec9eb3097` the first `let last` failed with P0312.
+The next call needed `pos <= input.len()`.
+
+After `a && b`, either `a` failed and its cursor is still current, or
+`b` ran and its postcondition describes the cursor. Both paths already
+supply the same bound. The [join fix](https://github.com/nikhilgarg28/proverb/commit/8ebd2b639)
+checks the proof on each path using the cursor that actually reached
+the next call. It saved me a separate proof variable.
+
+I ran the test with this change. It passed for a skipped call, two
+successful reads and a retry after a failed read. I then inserted
+`prove!(pos === 0);` before `let last`. That failed with P0312 and
+removing the claim restored the pass. The driver tests also reject a
+strict bound and a write without a bound on one path. An explicit
+block still ends its local facts. To carry one out of that block I
+need to update a proof binding inside it.
+
 ### Reduced cases
 
 Each of these independent library files got P0300 under `proverb check`.

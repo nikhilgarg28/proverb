@@ -1,0 +1,63 @@
+--- a/examples/hashmap/src/lib.prvb
++++ b/examples/hashmap/src/lib.prvb
+@@ -569,3 +569,44 @@
+
+ #[path = "impl.prvb"]
+ impl mod api;
++
++pub struct Map<K: Copy, V: Copy, const N: usize> {
++    slots: [Slot<K, V>; N],
++}
++
++impl<K: Copy, V: Copy, const N: usize> Map<K, V, N> {
++    pub fn empty() -> Self needs(@(0 < N)) {
++        Map { slots: new<K, V, N>() }
++    }
++
++    pub fn capacity(&self) -> (n: usize) gives(@(n === N)) {
++        prove!(length(snapshots(snap!(self.slots[..]))) === N);
++        self.slots.len()
++    }
++
++    pub fn len(&self) -> (n: usize) gives(@(n <= N)) {
++        len(&self.slots[..])
++    }
++}
++
++impl<K: Copy + Key, V: Copy, const N: usize> Map<K, V, N> {
++    pub fn put_and_get(&mut self, key: K, value: V) -> (got: Option<V>)
++        gives(@(
++            match got {
++                Some(v) => v === value,
++                None => full_for<K, V>(snapshots(snap!(self.slots[..])), key),
++            }
++        ))
++    {
++        let cells = &mut self.slots[..];
++        let Ok(_) = insert(&mut cells, key, value) else {
++            return None;
++        };
++        let got # (reads, _) = get(&cells, key);
++        let _same = reads(model!(value), _);
++        match got {
++            Some(v) => Some(v),
++            None => std::ops::unreachable(_),
++        }
++    }
++}
+--- a/examples/hashmap/tests/map.prvb
++++ b/examples/hashmap/tests/map.prvb
+@@ -277,3 +277,13 @@
+         },
+     );
+ }
++
++#[test]
++fn private_capacity() needs(Abort) {
++    let mut table: hashmap::Map<u32, u32, 1> = hashmap::Map<u32, u32, 1>::empty();
++    assert(table.capacity() == 1);
++    assert(table.put_and_get(0, 17) == Some(17));
++    assert(table.put_and_get(0, 23) == Some(23));
++    assert(table.put_and_get(7, 42) == None);
++    assert(table.len() == 1);
++}

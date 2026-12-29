@@ -45,7 +45,7 @@ move that decision and its tests to a feature pair before enabling it.
 ### 2. Make proof results compose
 
 [The reference callers in #974][inference-build] check the explicit forms
-and six negative cases. They also check recovery after a rejected edit.
+and eight negative cases. They also check recovery after a rejected edit.
 Start with [the existing decisions](../issues/proof-argument-inference.md).
 The owner chose the type checker for matching and a proof obligation
 for disagreement. The current proposal recommends written matching and
@@ -57,7 +57,7 @@ Q1 and Q3 are decided. Retain explicit arguments as an escape hatch.
 | `exact(give(...))` and `sym(h(0))` | Keep a reference to a callee's instantiated result and to the result of applying a quantified fact. The outer call reads that result. Verify direct and typed controls, the nested form, then the original LZ4 match with an earlier snapshot. Reject the wrong arm or buffer version. |
 | Named `if` and `gives` facts | Associate a fact with its resolved binding and captured versions. Use the same lookup for `needs` and `gives`. Test shadowing, mutations and a lost branch condition. |
 | `exact({ h })` and `exact(prove!(Q))` | Use the block tail or stated claim and check the body separately. Reject escaping locals and false claims. A hole supplies no evidence for inference. |
-| `exact(p.same)` | #973 covers `exact(h)` where `h: @(p.x == p.y)`. To handle evidence stored inside a struct, support explicit proof field access in logic, substitute the resolved receiver and check field visibility. Repeat the two-receiver and wrong-order tests. |
+| `exact(p.same)` | #973 covers `exact(h)` where `h: @(p.x == p.y)`. Explicit field access already works on snapshots and borrowed pairs. #974 rejects the wrong receiver in both. Infer the same arguments without changing the structural model, and check field visibility. |
 
 Use one representation for evidence across these cases and receiver
 lookup. It should refer to the original declaration, arguments and
@@ -96,7 +96,7 @@ to a private body. Keep implementation changes in the paired build PR.
 
 | Area | Next step and evidence of completion |
 |---|---|
-| Bounds at branch joins | [The tree descent](bplus/DIARY.md#carrying-a-bound-through-a-branch) now gets the proof placement hint on [#973][polish]. A broken arm fails where it is written. The short-circuit JSON cursor remains a separate test for operand facts. |
+| Bounds at branch joins | [The tree descent](bplus/DIARY.md#carrying-a-bound-through-a-branch) now gets the proof placement hint on [#973][polish]. A broken arm fails where it is written. The [JSON cursor](json/DIARY.md#a-bound-on-both-short-circuit-paths) keeps the common upper bound after either short-circuit operator. A stale value, a strict bound and an invalidating write still fail. |
 | Option match in an explicit proof | The [allocator proof](allocators/DIARY.md#starting-with-a-fresh-arena) uses the existing [explicit case rule](../design/decisions/explicit-value-cases.md). [#973][polish] checks both arms, a named equation and a payload. Missing or stale premises fail. |
 | Generic proposition with a logical trait member | [Four driver tests in #973][polish] cover a downstream caller, missing and mismatched bounds, a growing cycle and a live slot. All nine map tests passed with the [private witness](hashmap/visible.patch). Reuse [#902][hash] for equal-key hash laws. |
 | Array contents and comparisons | The [fresh arena](allocators/initial.patch) uses `repeated_at` from [#973][polish]. Driver tests cover arbitrary elements, an empty array, an interior slice and a stale read after a write. Investigate the [cost of the literal bound](allocators/DIARY.md#cost-of-spelling-the-bound) on successful and rejected inputs. Keep the existing checked length theorem and avoid expanding the list. The [B+ tree scan test](bplus/DIARY.md#comparing-a-complete-scan-buffer) exercises the checked fixed-array comparison in [#973][polish], including an intentionally wrong final cell. Reuse [#941][borrow] for views and test whether it closes the const-capacity gap. |

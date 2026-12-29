@@ -303,6 +303,46 @@ the linear reference caught it. All six original tests passed on the
 membership version. Checking all 17 keys after **each** operation was worth more
 than comparing just the final contents.
 
+### Keeping the slots private
+
+I tried the const-generic wrapper again with the [full-slice change](https://github.com/nikhilgarg28/proverb/pull/973)
+at `ec9eb3097`. The [storage patch](storage.patch) adds a `Map` with a private
+array and an external test. Apply it at the root, then run
+`proverb test --test map --verify-incremental -j 1` in `examples/hashmap`.
+
+The missing bridge from the field to its capacity turned out to be one line.
+
+```text
+prove!(length(snapshots(snap!(self.slots[..]))) === N);
+```
+
+I could keep using the original slice operations inside the wrapper.
+`put_and_get` tries to insert, then reads back the key on success. The
+insert supplies visibility for that key. The read supplies a quantified
+proof called `reads`. Applying `reads(model!(value), _)` proves that the
+lookup returned `Some(value)`. I had to match the result explicitly to
+discharge the public contract. The missing-key arm is unreachable after
+a successful write. The wrapper can return `None` only when every slot
+in the **original** table held a different key. This covers an overwrite
+even in a one-slot table.
+
+The eight tests in `map.prvb` passed, including inserting 17, replacing
+it with 23 and refusing a different key. I changed one thing at a time.
+
+| Change | Result |
+|---|---|
+| Require length `N + 1` | P0312 at the length claim |
+| Insert a different argument and try to prove the original result | P0200 at `reads` |
+| Return `None` on a hit | P0312 at the return |
+| Access `table.slots` from the external client | P0204 at the field |
+| Expect the old value 17 after the overwrite | Only `private_capacity` failed at runtime |
+
+Restoring the files passed again. This hides storage from ordinary callers.
+The failure contract still mentions the field. A library could publish an
+opaque fullness predicate and a theorem about it to avoid coupling proofs
+to the representation. This experiment leaves the public spec in the main
+example unchanged.
+
 ### Practical costs
 
 I first put the slots inside a const-generic struct. I got as far as a
