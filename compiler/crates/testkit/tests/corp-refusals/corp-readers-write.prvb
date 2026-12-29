@@ -1,6 +1,4 @@
-//~ question: May a Corp say that whoever may read a byte may also write it, although two claims may read it at once?
-//~ spec: corp.apart
-//~ rfc: 0134
+// May a Corp say that whoever may read a byte may also write it, although two claims may read it at once? No (`corp.apart`).
 
 use foundation::bytes::Addr;
 use foundation::corp::{Access, Corp, View, clash, drop_block, nothing, put_fresh};

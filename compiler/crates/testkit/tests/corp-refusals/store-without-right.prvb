@@ -1,6 +1,4 @@
-//~ question: May a Corp allow a store because its books hold afterwards, without saying that the claim allows a write there?
-//~ spec: corp.apart
-//~ rfc: 0134
+// May a Corp allow a store because its books hold afterwards, without saying that the claim allows a write there? No (`corp.apart`).
 
 use foundation::corp::{Corp, alone, keeps_of, stores, stores_of, view};
 use foundation::logical::Snap;
