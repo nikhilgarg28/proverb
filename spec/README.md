@@ -35,6 +35,7 @@ predate numbered RFCs without changing their status.
 | [16-modules](16-modules.md) | Modules, packages, visibility |
 | [17-packages](17-packages.md) | Manifests, registry-free packages and crate dependency visibility (RFC 0006) |
 | [17-generic-declarations](17-generic-declarations.md) | Accepted generic checking and compilation boundaries (RFC 0007) |
+| [21-macros](21-macros.md) | Proposed typed macros and generated declarations (RFC 0016) |
 | [22-logical-unfolding](22-logical-unfolding.md) | Proposed explicit proof-body access and implementation contexts (RFC 0008); `unfold!` as a term for a body (RFC 0046, accepted, not built) |
 | [36-proposed-comparison-chains](36-proposed-comparison-chains.md) | Comparison chains such as `0 <= i < n` (RFC 0035, accepted, not built) |
 | [39-proposed-logical-matches](39-proposed-logical-matches.md) | `matches!(e, p)` in logic, and named arms with `_`, `..`, ranges or alternatives (RFC 0039, accepted, not built) |
