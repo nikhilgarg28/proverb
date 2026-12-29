@@ -88,13 +88,14 @@ type arguments, for example `Some(2u32).map<bool>(|n| n > 0)`.
 |---|---|---|
 | [Primitives](prim.template), ascii and num | Boolean choices, integer bounds and widths, unsigned checked and saturating addition and subtraction, unsigned absolute difference, signed sign queries, byte classifiers, parsing and NonZero | Signed overflow proofs, powers, bit operations and byte conversions still have pending bodies. Division variants must account for zero and signed minimum divided by minus one. String parsing needs text. |
 | [Slice](slice/api.prvb) and [array](array/api.prvb) | Indexing with proofs, partitions, windows, chunks, iteration, search, sorting and bulk writes | Fixed-size chunk conversions need length evidence. Owned joins and copies need allocation. Cached-key sorting needs scratch storage. |
-| [Vec](vec.prvb) | Storage reuse, push, pop, views, clearing, emptiness, truncation and extension from a slice | Reserve and shrink need failure and allocation guarantees. Insert, remove, retain and drain need proofs about the live prefix and ownership of removed values. |
+| [Vec](vec.prvb) | Storage reuse, try_reserve_total, push, pop, views, clearing, emptiness, truncation and extension from a slice | Relative reserve and shrink need failure and allocation guarantees. Insert, remove, retain and drain need proofs about the live prefix and ownership of removed values. |
 | [Box](boxed.prvb) | Explicit allocation, extraction, reuse and equal-layout mapping | Mapping across incompatible layouts needs a fallible allocation path. Pinning requires a movement guarantee. |
 | mem, alloc, heap and arena | Layout by type or borrowed value, replace, take, swap, representation conversions and typed grants | Raw reconstruction requires provenance, initialization and allocator evidence. |
 | ffi and any | Target-specific C aliases and existential trait values | C strings need termination and lifetime proofs. Rust-style runtime type identification and downcasting need a type identity design. |
 | [borrow](borrow.prvb) | Borrow, BorrowMut, ToOwned, Cow and checked key compatibility | Blanket implementations and container views |
 | [convert](convert.prvb) | From, Into, TryFrom, TryInto, AsRef, AsMut, identity and Infallible | Automatic reverse implementations for user types |
-| [hash](hash.prvb) | Hash, Hasher, BuildHasher, DefaultHasher, BuildHasherDefault and DefaultBuilder | Longer tuples, container implementations, text, derive and randomized builders |
+| [collections](collections.prvb) | [HashMap and logical Map](#hash-maps). Reservation, checked lookups, mutable values, insertion, removal, borrowed entries, consuming keys and values, and drain. | [Remaining APIs](../issues/hash-map-api.md) include projected borrowed iterators, disjoint mutable lookup, shrinking, filtering and arbitrary hash builders. |
+| [hash](hash.prvb) | Hash, Hasher, BuildHasher, DefaultHasher, SipHasher13, BuildHasherDefault and DefaultBuilder | Longer tuples, container implementations, text, derive and randomized builders |
 | [text](text.prvb) | Byte length and emptiness of str, UTF-8 validation, checked character boundaries, `String<A>` with an explicit allocator type. The owned constructor reuses the buffer and returns it intact on error. | [Shared str conversions](../issues/text-byte-views.md), character iteration, growth, automatic disposal |
 | fmt | Reserved name | The module still needs an implementation. |
 | test | Test reports, expect and termination | Rich assertion messages depend on formatting. |
@@ -168,6 +169,96 @@ of the final view, including for an empty array. General blanket
 implementations are unavailable.
 `ToOwned::to_owned` and `clone_into` both guarantee the original model when
 the owned result is borrowed again.
+
+### Hash maps
+
+The [collections spec](collections.prvb) defines the contract. The
+[implementation](collections_impl.prvb) handles allocation and probing.
+`HashMap::view(snap!(m))` projects a runtime map to
+`std::logical::Map<ModelOf<K>, Snap<V>>`. This explicit view works around
+[bounded model elaboration](../issues/bounded-container-model.md). It
+keeps the dense order of bindings and ignores the seed, cached hashes
+and directory. `Map::binds` compares keys by model equivalence and
+values by exact snapshot equality.
+
+* Construction and clear give `Map::empty()`. The runtime count agrees
+  with `Map::len`. Capacity counts total entries. On return from
+  `reserve(extra)`, or a true result from `try_reserve(extra)`, capacity
+  covers the old count plus `extra`. Failure preserves the entire entry
+  sequence and view. One buffer may already have grown.
+* Both `insert` and `try_insert` prove the new binding. On addition the new view is
+  `Map::extend` of the old view. Replacement proves the returned value
+  was bound in the old view and changes one pair, keeping the stored key.
+  On allocation failure, `insert` aborts and `try_insert` returns
+  both inputs with the view unchanged. The latter is a fallible upsert.
+  Rust's unstable method of the same name rejects an occupied key.
+* Removal proves the old binding and the precise change in dense order.
+  The final pair fills the gap when a different pair is removed.
+  Unsuccessful removal preserves the view.
+* Successful lookups give a binding. `position` and `position_borrowed`
+  return a dense index on success. `entry_at(i)` reads the stored key
+  and value without copying either one. The bounds proof refers to the
+  current map. A removal may change which key occupies a valid index.
+* `get_checked`, `get_key_value`, `contains_key_checked` and `entry`
+  prove absence on a miss. They scan the dense entries only after the
+  fast path misses. The entry lookup works for move-only keys and values.
+* `get_mut` needs a proof that some value is bound to the key. At release
+  it proves the old and new bindings, `Map::replaced` and unchanged length.
+  For a single lookup, match on `entry(&key)` and use `value_at_mut(i)`.
+  The latter proves the exact edit at that index. `HashMap::write_back`
+  lifts it to `Map::write` and to a binding under any equivalent key.
+* `or_insert(key, fallback)` gives a mutable place. Either its initial
+  value is an old binding and the count stays fixed, or there was no
+  binding, the initial snapshot equals the fallback and the count grows
+  by one. The final map binds the key to the last value written.
+
+A membership check suffices for mutation, including when V is move-only.
+The [client tests](../compiler/crates/testkit/tests/source-runs/hash-map.prvb)
+also show the single-lookup variant and its explicit proof.
+
+```proverb-loose
+fn update(m: &mut HashMap<u32, u32, Malloc>, key: &u32, value: u32) {
+    if m.contains_key_checked(&key) {
+        m.get_mut(&key) = value;
+        let _stored: @(Map::binds(HashMap::view(snap!(m)), key, snap!(value))) = _;
+    }
+}
+```
+
+| Rust operation | Proverb API and difference |
+|---|---|
+| `new`, `with_capacity` | Both available. Supply the allocator through `needs` when allocating. Use `with_keys` or `with_capacity_and_keys` for keyed hashing. |
+| `get`, `get_key_value` | The convenience results own copies. Use `entry` and `entry_at` to read in place. `get_borrowed` copies V. |
+| `entry`, `get_mut` | A checked position and a proof-gated place replace a stored borrow handle. `or_insert` is a map method. |
+| `iter` | Returns a shared slice in dense order with its complete snapshot and map projection. Keys cannot be overwritten. |
+| `into_iter`, `into_keys`, `into_values` | Owning cursors yield the final remaining entry first. Their `next`, `len` and `is_empty` contracts track the exact remainder. Call `deinit` even on early exit. These are inherent methods. |
+| `drain` | Returns the same owning entry cursor. The map is immediately empty and reusable and keeps its directory. The cursor takes the dense allocation, so map capacity may drop. |
+
+The [API backlog](../issues/hash-map-api.md) lists the rest of the
+stable surface. Internal [performance work](../issues/hash-map-performance.md)
+is tracked separately.
+
+The [directory proof](../issues/hash-map-directory-proof.md) is open.
+The model currently allows repeated keys. A fast miss alone supplies no
+absence proof. A successful append proves the edit without proving that
+the old view lacked an equivalent key.
+
+For untrusted input, use `HashMap::with_keys(k0, k1)` with a fresh,
+unpredictable private 128-bit key supplied by the caller. This selects
+[SipHash-1-3](hash/sip.prvb) for the entire event stream, including
+borrowed lookups. Distinct keys that emit identical traces remain
+indistinguishable to every hasher, so give custom keys a well-framed
+trace that covers all fields used in equality.
+
+`new` and `with_seed` are deterministic constructors for trusted inputs.
+The latter changes the placement of an existing digest. It keeps all
+collisions of the underlying polynomial accumulator. Automatic key
+generation awaits the runtime's Random permission.
+
+The [comparison with Rust](../perf/hash-map/README.md) exercises both
+hashing modes. The [execution test](../compiler/crates/testkit/tests/source-runs/hash-map.prvb)
+checks word-stream vectors against Rust, collisions, borrowed queries,
+repeated deletion and allocation failure.
 
 ### Ordered lookup
 
@@ -315,6 +406,14 @@ no promise about the returned state.
 is deterministic and intended for trusted data. It offers no defense
 against deliberate collisions.
 
+`SipHasher13::new_with_keys(k0, k1)` implements `Hasher` over Proverb
+events. Each event contributes eight little-endian bytes. For example,
+`write_u8(1)` contributes the same event as `write_u64(1)`. A Rust
+byte-slice hash can use different framing. The checked contract specifies
+the initial state, every word transition and the final digest. Resistance
+to deliberate collisions relies on the algorithm, key source and trace
+design.
+
 ## Where a literal port would break a guarantee
 
 * A discarded fallback, payload or old value must implement Discard.
@@ -339,8 +438,8 @@ against deliberate collisions.
 2. **fmt**. Write to a caller-provided sink. Start with integers, booleans,
    text and Debug for Option and Result. This supports useful diagnostics
    without requiring a heap for every message.
-3. **collections**. Start with a Vec-backed binary heap using Ord. Maps
-   and sets need growth contracts and an appropriate choice of hasher.
+3. **collections**. Extend HashMap with borrowed key and value iterators,
+   disjoint mutable lookup and a randomized builder. A binary heap can use Ord.
 
 I/O is also valuable, but the [runtime and I/O decision](../issues/runtimes-io-and-simulation.md)
 is still open. These three priorities can advance without a host driver.

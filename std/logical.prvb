@@ -5,6 +5,7 @@
 // `final` are declared by `mod.std.builtin` and have no source.
 
 use foundation::proof::Goal;
+pub use std::collections::Map;
 pub use foundation::logical::{
     Model,
     PartialEquiv,

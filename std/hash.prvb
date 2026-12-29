@@ -1,3 +1,7 @@
+mod sip;
+
+pub use std::hash::sip::SipHasher13;
+
 // Events are unsigned words. A trace is the ordered list of words written.
 use foundation::logical::{append, append_nil, append_cons};
 use std::default::Default;

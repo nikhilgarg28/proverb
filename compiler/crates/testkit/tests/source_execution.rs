@@ -1743,3 +1743,8 @@ fn borrowed_search_reports_last_equal_or_strict_cut() {
 fn validated_text_checks_scalar_boundaries_and_returns_owned_bytes() {
     assert_source_returns_42(include_str!("source-runs/validated-text.prvb"));
 }
+
+#[test]
+fn hash_map_survives_collisions_removal_and_failed_growth() {
+    assert_source_returns_42(include_str!("source-runs/hash-map.prvb"));
+}

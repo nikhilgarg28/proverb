@@ -1,0 +1,52 @@
+use std::collections::HashMap;
+use std::perm::{Heap, Abort};
+
+fn key(i: u64) -> u64 {
+    i.wrapping_mul(11400714819323198485u64)
+}
+
+fn round(n: u64, passes: u64, misses: bool, mixed: bool) -> u64 needs(&Heap, &Abort) {
+    let mut m: HashMap<u64, u64, Malloc> = HashMap::new();
+    let mut i = 0u64;
+    while i < n {
+        let _ = m.try_insert(key(i), i).or_abort();
+        i += 1;
+    }
+    let mut checksum = m.len() as u64;
+    let mut step = 0u64;
+    while step < passes {
+        let mut j = 0u64;
+        while j < n {
+            let index = j.wrapping_mul(40503) & n.wrapping_sub(1);
+            let q =
+                key(
+                    if misses || (mixed && (index & 1) == 1) {
+                        index.wrapping_add(n)
+                    } else {
+                        index
+                    },
+                );
+            checksum = checksum.wrapping_add(m.get(&q).unwrap_or(1u64));
+            j += 1;
+        }
+        step += 1;
+    }
+    m.deinit();
+    checksum
+}
+
+fn main() -> u32 needs(Heap, Abort) {
+    let n = 65536u64;
+    let passes = 64u64;
+    let mut rounds = 1u64;
+    let mut digest = 0u64;
+    while rounds > 0 {
+        digest = digest.wrapping_add(round(n, passes, false, false));
+        rounds -= 1;
+    }
+    if digest == 137436921856u64 {
+        0
+    } else {
+        1
+    }
+}
