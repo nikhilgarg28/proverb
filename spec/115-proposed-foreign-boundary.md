@@ -1,8 +1,8 @@
 # 115. Proposed: one boundary for every other language (RFC 0115)
 
-**Every rule in this chapter is proposed by
-[RFC 0115](../design/rfcs/0115-foreign-boundary.md). None is accepted or
-implemented.** If it is accepted, these rules join chapter 11, `mod.import`
+**Every rule in this chapter is from
+[RFC 0115](../design/rfcs/0115-foreign-boundary.md), which the owner accepted on
+2026-12-29. They are being built.** When they are, these rules join chapter 11, `mod.import`
 joins chapter 16 and `pkg.native.link` chapter 17, and the amendments at the end
 are made. They follow the options that the owner chose on
 [foreign-boundary](../issues/foreign-boundary.md).

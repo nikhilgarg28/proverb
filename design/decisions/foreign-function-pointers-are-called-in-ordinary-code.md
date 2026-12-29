@@ -5,5 +5,5 @@
 - **Rules or area:** ch11 `trust.abi.call`, `core.check.call-pointer`, `foreign.caller`
 - **Source:** project thread "Migrate large C++ codebases gradually" (card, choice I15 of RFC 0115)
 - **Serves:** —
-- **Recorded in:** RFC 0115 (proposed), issue `foreign-boundary`
+- **Recorded in:** RFC 0115, issue `foreign-boundary`
 - **Audit:** —

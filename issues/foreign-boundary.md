@@ -1,7 +1,8 @@
 # One boundary for every other language
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** `design/decisions/rfc-0115-accepted.md`
 - **Blocks:** C++ interop in both directions, the revised Rust interop RFC (0048), a Lean provider, and exports that take slices
 - **Rules:** `trust.abi.definition`, `trust.abi.values`, `trust.abi.type`, `trust.abi.callback`, `trust.abi.call`, `trust.import.struct`, `trust.import.check`, `trust.import.all-trusted`, `trust.import.roots`, `fn.entry.roots`, `fn.pointer.extern`, `core.check.foreign`, `mod.use.c`, `mod.use.reserved`
 
@@ -219,3 +220,6 @@ calls in both directions. Two gaps were left for what an import returns, a funct
 value without `Send`, and `foreign.frame` now covers both. The rest were sentences that disagreed,
 and two limits that the RFC now lists: a context without `Send`, and a function pointer that is
 only good during the call.
+
+Accepted by the owner (card, 16:28Z), over waiting until the rules on threads are built. The design
+and the build land as two pull requests.
