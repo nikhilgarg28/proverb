@@ -208,6 +208,30 @@ with the linked driver on `PATH`.
 python3 -B examples/allocators/compare_repeats.py --samples 5
 ```
 
+## Preserving disjoint intervals
+
+I changed [the frame](../ranges/allocators.patch) to promise exact
+equality for **any** interval disjoint from the paint. My first attempt
+used a prefix and a suffix. Even stating the suffix length as
+`length(old) - end` required a proof that the end fit. I could package
+the subtraction on its own, but the proof of `Free::Clear` still failed.
+Quantifying over the offset and width avoided subtraction.
+
+The proof of `Outside` still had two branches with identical bodies.
+Deciding `i + w <= at` supplies different arithmetic facts on each
+side. A bare hole did not split the disjunction. In `restored` I took
+a one-tag interval on either side of the intermediate state, applied
+`compose(first, second)` and then `at` (imported as `cell`) at zero.
+Only then did I need the numeric model. For a caller interested in a
+single tag I prefer the original pointwise fact. The stronger frame
+pays for itself when a caller wants a whole interval.
+
+The [shared experiment](../ranges/README.md) passed all six tests.
+Painting the head tag in a tail cell failed. Passing `first` twice
+with explicit versions failed too, but on `6537054ed` the compiler
+blamed the following proof of `0 < 1`. The bad call had already made
+the context unusable at that point.
+
 ## Measurements
 
 Five samples of `python3 examples/bench.py allocators --samples 5 --json`

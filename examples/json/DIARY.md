@@ -281,6 +281,22 @@ In a deliberately failing client, the strategy diagnostic with
 `LastValue(input, key, out, n)`. That makes it possible to tell which
 buffer the evidence concerns.
 
+## Moving both ends of a span
+
+In [this variant](congr2.patch) of `move_span`, the two equalities
+are about the endpoints of a selected field. I used
+[`congr2` in #973](https://github.com/nikhilgarg28/proverb/pull/973)
+at `ead7a99fe` to apply both to the same proposition
+`Last(xs, key, end, close, ready, i, j)`. That gives equality of
+propositions. `subst(same, |p: Prop| p, h)` carries the existing proof
+across it. This still takes two lines. The benefit is writing the
+long predicate once, without an intermediate half-updated span.
+
+Swapping `i` and `j` failed with P0312. Repairing the same checkout
+passed incremental verification. I initially ran the library target
+and got zero tests. Running `proverb test --json --verify-incremental -j 1`
+included the integration target and all eight document tests passed.
+
 ## Timings
 
 The [shared run](../PROGRAMS.md#measurements) gave medians of 324.16 ms

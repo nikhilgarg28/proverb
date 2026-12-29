@@ -327,6 +327,23 @@ bit. Moving the assertion down a line in a live session changed the
 reported location with zero runtime instances lowered again. An explicit
 `abort!()` had no assertion attached.
 
+## Preserving history with RangeEq
+
+The [patch](../ranges/lz4.patch) splits the problem at the start of an
+overlapping match. For the prefix, `kept` proves one write preserves
+each earlier byte. That gives `step` from the current buffer to its
+previous version. `prefix = compose(step, history)` gets back to the
+original. At exit I still needed to bridge `0 + j` to `j` and recover
+a modeled byte from the exact pair produced by `at`.
+
+The match itself can read a byte written by an earlier iteration.
+Equating that whole interval to an original slice would be wrong.
+I kept the recurrence in `done`. Writing zero failed even with a valid
+history proof. Reusing `step` twice failed during inference (P0300),
+then during proof checking (P0200) with the versions written out.
+The [comparison](../ranges/README.md) passed all ten tests and kept
+the emitted C unchanged.
+
 ## Timings
 
 In the [shared run](../PROGRAMS.md#measurements), ten fresh checks had a

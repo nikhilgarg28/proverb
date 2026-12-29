@@ -407,6 +407,25 @@ lengths zero and two in one program. Making the initializer increment
 a counter caught a subtle requirement. It must run once even at length
 zero. C, Cranelift and LLVM all gave the expected counts.
 
+## Moving both inputs of a remainder
+
+The [probe patch](congr2.patch) uses
+[`congr2` in #973](https://github.com/nikhilgarg28/proverb/pull/973)
+at `ead7a99fe`. The logical hash and capacity each have an equality to
+the value used at runtime. Writing
+`congr2(sym(hash_eq), size, |h: Nat, d: Nat| h % d)` moves both at
+once. This replaced two uses of `congr` and a `trans` without a special
+lemma about remainder. Reversing the operands failed at `home_eq`
+(P0200). The repaired library passed incremental verification and
+the integration targets ran eight map tests and one update test.
+
+I also replaced `reads(v, hit)` in `read_after_write` with
+`prove!(r === Some(v))`. P0312 suggested applying a quantified fact
+to `v` and supplying one more argument. An explicit `g.check()` named
+`reads` too. The missing argument is the visibility proof for this
+key and value. The hint helped me find the application without making
+the checker try every possible instantiation.
+
 ## Timings
 
 In the [shared run](../PROGRAMS.md#measurements) the median check was

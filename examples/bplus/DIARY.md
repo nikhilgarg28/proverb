@@ -161,6 +161,31 @@ passed `check --lib --verify-incremental`. The driver test
 `explain_a_kept_proof_immediately_after_a_branch` checks both locations
 again after adding two lines.
 
+## Reassembling a page with three lemmas
+
+I tried the [same range proposition](../ranges/README.md) as the
+allocator and LZ4. The [patch](../ranges/bplus.patch) gives a public
+client equality of the exact keys. The interesting part of
+`reassembled` became three calls.
+
+```proverb
+let suffix: @(RangeEq(before, cut, after, cut, length(right))) = compose(moved, joined);
+let all: @(RangeEq(before, 0, after, 0, cut + length(right))) = join(kept, suffix);
+subst(size, |n: Nat| RangeEq(before, 0, after, 0, n), all)
+```
+
+The middle page disappears in the first call. The next one checks
+adjacency on both pages. I still had to change the count to the size
+the caller asked for. The outside reader can pick any rank with `at`,
+then apply `congr` to view its key as a number.
+
+There was a cost further down in the copy loop. I had to keep the
+snapshot of the loaded key and state
+`read_at(input, a + at, _) === v`. Reading `src[a]` on every iteration
+failed at exactly that proof. Passing the preserved prefix instead of
+the second copy to `compose` failed too. All four tests passed after
+repair. The split and merge entry produced identical C.
+
 ## Measurements
 
 Five samples of `python3 examples/bench.py bplus --samples 5 --json` on
