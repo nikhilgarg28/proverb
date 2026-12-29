@@ -661,15 +661,19 @@ impl<'p> Environment<'p> {
         })
     }
     /// Whether `Drop` of the receiver is the compiler's to supply: the type
-    /// has no `drop` of its own.
-    fn supplies_drop(&self, a: &TraitApplication) -> Result<bool> {
-        let own = match &a.receiver {
+    /// has no `drop` of its own. A tuple has one where a component is not
+    /// `Discard`.
+    fn supplies_drop(&mut self, a: &TraitApplication) -> Result<bool> {
+        if !self.interface(a.interface)?.drop {
+            return Ok(false);
+        }
+        Ok(match &a.receiver {
             Ty::Apply(Data::Item(id), ..) => {
-                self.catalog.data(*id).is_some_and(|d| d.drops.is_some())
+                self.catalog.data(*id).is_none_or(|d| d.drops.is_none())
             }
-            _ => false,
-        };
-        Ok(self.interface(a.interface)?.drop && !own)
+            Ty::Apply(Data::Tuple, ..) => self.classes(&a.receiver)?.discard,
+            _ => true,
+        })
     }
     /// Whether a type's own `drop` applies, borrows nothing and gives
     /// nothing, at these arguments (`values.drop.discard`).

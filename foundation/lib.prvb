@@ -47,3 +47,7 @@ pub mod proof;
 // part of `logical`.
 #[path = "logical/tuple.prvb"]
 mod tuple;
+
+// `Drop` for tuples (`values.drop.discard`).
+#[path = "marker/tuple.prvb"]
+mod drop_tuple;
