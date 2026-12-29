@@ -1,4 +1,4 @@
-use std::logical::{List, length, read_at, snapshots, congr};
+use std::logical::{List, length, len, read_at, snapshots, congr};
 use std::logical::range_eq::{RangeEq, compose, join, at, to_sublist, from_sublist};
 
 logic fn empty<a: List<Nat>, b: List<Nat>>()
@@ -27,8 +27,8 @@ logic fn lookup<
     a: List<Nat>, b: List<Nat>, n: Nat, i: Nat
 >(
     same: @(RangeEq(a, 0, b, 0, n)), inside: @(i < n),
-    l: @(0 + i < length(a)), r: @(0 + i < length(b)),
-) -> @(read_at(a, 0 + i, l) === read_at(b, 0 + i, r)) {
+    l: @(0 + i < len(a)), r: @(0 + i < len(b)),
+) -> @(a[0 + i] === b[0 + i]) {
     at(same, inside)
 }
 

@@ -137,8 +137,8 @@ facts = { path = "../facts", public = true }
     assert_eq!(recomputed(), 0);
     // The signature stays fixed. Only the edited body needs typing.
     let edited = lib.replace(
-        "cells(j, inside)",
-        "let result = cells(j, inside);\n    result",
+        "trans(sym(left), trans(cells(j, inside), right))",
+        "let result = trans(sym(left), trans(cells(j, inside), right));\n    result",
     );
     check(&edited, &client, None);
     assert_eq!(recomputed(), 1);

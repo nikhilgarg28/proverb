@@ -1,4 +1,5 @@
-use std::logical::{List, length, read_at, trans};
+use std::logical::{List, length, len, read_at, sym, trans};
+use foundation::logical::read_is_get;
 
 // The count fits at both starts. Every pair of corresponding elements is identical.
 pub prop RangeEq<X: Logical + Copy>(a: List<X>, u: Nat, b: List<X>, w: Nat, n: Nat) {
@@ -71,11 +72,14 @@ pub logic fn join<
 pub logic fn at<X: Logical + Copy, a: List<X>, u: Nat, b: List<X>, w: Nat, n: Nat, j: Nat>(
     same: @(RangeEq(a, u, b, w, n)),
     inside: @(j < n),
-) -> @(read_at(a, u + j, _) === read_at(b, w + j, _))
-    needs(@(u + j < length(a)), @(w + j < length(b)))
+) -> @(a[u + j] === b[w + j])
+    needs(@(u + j < len(a)), @(w + j < len(b)))
 {
     let RangeEq::ByIndex @ (_, _, cells) = same;
-    cells(j, inside)
+    // Translate the copy contract once so callers can use bracket reads.
+    let left = read_is_get(a, u + j, _, _);
+    let right = read_is_get(b, w + j, _, _);
+    trans(sym(left), trans(cells(j, inside), right))
 }
 
 // Structural equality works even if X has no user comparison.
