@@ -2787,6 +2787,9 @@ impl CheckedLogicEnv {
     /// with the store they were filled under is forgotten
     /// ([`Self::with_store`]).
     fn own(&mut self) {
+        // a judgement that failed before may have left a `let` noted, of a
+        // store that is gone
+        self.kernel.mismatched_let = None;
         let here = self.kernel.store.layers();
         if here.eq(self.kernel.lineage.iter().copied()) {
             return;
@@ -5234,6 +5237,38 @@ mod take_tests {
                 .unwrap_err();
             assert!(err.contains("Unknown"), "{err}");
         }
+    }
+
+    /// A failed check notes the `let` at fault. The next one may work in a
+    /// store without it, and fails there with an error of its own.
+    #[test]
+    fn a_noted_let_does_not_outlive_its_store() {
+        let mut env = CheckedLogicEnv::new(vec![]).unwrap();
+        let base = Arc::new(Store::new());
+        let mut left = Store::over_sealed(base.clone());
+        let mut unused = left.constant("Nat", &[]);
+        for _ in 0..64 {
+            unused = left.pi(unused, unused);
+        }
+        let mut right = Store::over_sealed(base);
+        let check = |env: &mut CheckedLogicEnv, st: &mut Store, term: fn(&mut Store) -> Id| {
+            env.with_store(st, |env| {
+                let nat = env.take_here(|st| Ok(st.constant("Nat", &[]))).unwrap();
+                let term = env.take_here(|st| Ok(term(st))).unwrap();
+                env.check_ids_here(term, nat)
+            })
+        };
+        let err = check(&mut env, &mut left, |st| {
+            let (nat, value, body) = (st.constant("Nat", &[]), st.sort(0), st.bound(0));
+            st.let_e(nat, value, body)
+        });
+        assert!(err.unwrap_err().contains("annotated type"));
+        let err = check(&mut env, &mut right, |st| {
+            let (domain, zero) = (st.constant("Nat", &[]), st.nat("0"));
+            let body = st.app(zero, zero);
+            st.lam(domain, body)
+        });
+        assert_eq!(err.unwrap_err(), "application of a non-function");
     }
 
     #[test]
