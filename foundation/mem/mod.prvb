@@ -316,11 +316,24 @@ logic fn each<A: ?Discard, B: ?Discard>() -> Prop {
         )
 }
 
+// For a fitted pair the structural relation supplies both validity
+// and transport. The uniqueness proof comes from parts_one.
+logic fn structural_move<A: ?Discard, B: ?Discard>() -> Prop {
+    forall |a: Snap<A>|
+        layout_fits<A>() ==> layout_fits<B>() ==> takes<A, B>(a)
+            ==> (
+                (exists |b: Snap<B>| same_parts<A, B>(a, b))
+                    && (forall |b: Snap<B>| same_parts<A, B>(a, b) ==> reinterprets<A, B>(a, b))
+            )
+}
+
 pub logic fn coerces<A: ?Discard, B: ?Discard>() -> Prop {
     matched<A, B>() && matched<B, A>()
         && (layout_size<A>() === layout_size<B>() && layout_align<A>() === layout_align<B>())
         && each<A, B>()
         && each<B, A>()
+        && structural_move<A, B>()
+        && structural_move<B, A>()
 }
 
 pub logic fn coerces_layout<A: ?Discard, B: ?Discard>(h: @(coerces<A, B>())) -> @(
@@ -650,19 +663,127 @@ logic fn coerce_route(fuel: Nat, x: Shape, y: Shape, ids: Evidence, facts: Evide
     }
 }
 
-// The consuming operation receives a checked structural witness. Callers
-// discharge the two premises where the fields are visible.
+// A consuming operation fixes the result predicate before the move.
+// Keep the witness inside Prop. Erasure never extracts a value from it.
+logic fn request<B: ?Discard>(accepts: Snap<B> -> Prop, post: Snap<B> -> Prop) -> Prop {
+    exists |b: Snap<B>| accepts(b) && post(b) && (forall |c: Snap<B>| post(c) ==> b === c)
+}
+
+logic fn request_exact<B: ?Discard>(
+    accepts: Snap<B> -> Prop,
+    y: Snap<B>,
+    h: @(accepts(y)),
+) -> @(
+    exists |b: Snap<B>| accepts(b) && b === y && (forall |c: Snap<B>| c === y ==> b === c)
+) {
+    Exists::Witness(y) @ _
+}
+
+logic fn request_parts<A: ?Discard, B: ?Discard>(
+    a: Snap<A>,
+    accepts: Snap<B> -> Prop,
+    transport: @(forall |b: Snap<B>| same_parts<A, B>(a, b) ==> accepts(b)),
+    valid: @(exists |b: Snap<B>| same_parts<A, B>(a, b)),
+) -> @(
+    exists |b: Snap<B>| accepts(b) && same_parts<A, B>(a, b) && (forall |c: Snap<B>| same_parts<A, B>(a, c) ==> b === c)
+) {
+    match valid {
+        Exists::Witness(b) @ hb => {
+            let accepted: @(accepts(b)) = transport(b)(hb);
+            let unique: @(forall |c: Snap<B>| same_parts<A, B>(a, c) ==> b === c) =
+                |c: Snap<B>| |hc: @(same_parts<A, B>(a, c))| parts_one<A, B>(a, b, c, hb, hc);
+            Exists::Witness(b) @ _
+        },
+    }
+}
+
+logic fn request_bytes<B: ?Discard + TryFromBytes>(
+    bytes: List<Snap<u8>>,
+    accepts: Snap<B> -> Prop,
+    transport: @(forall |b: Snap<B>| B::reads(bytes, b) ==> accepts(b)),
+    valid: @(exists |b: Snap<B>| B::reads(bytes, b)),
+    fits: @(layout_fits<B>()),
+) -> @(
+    exists |b: Snap<B>| accepts(b) && B::reads(bytes, b) && (forall |c: Snap<B>| B::reads(bytes, c) ==> b === c)
+) {
+    match valid {
+        Exists::Witness(b) @ hb => {
+            let accepted: @(accepts(b)) = transport(b)(hb);
+            let unique: @(forall |c: Snap<B>| B::reads(bytes, c) ==> b === c) =
+                |c: Snap<B>| |hc: @(B::reads(bytes, c))| reads_one<B>(bytes, b, c, hb, hc, fits);
+            Exists::Witness(b) @ _
+        },
+    }
+}
+
+// This relation has no defining equation. Only the caller can supply
+// authority to open both records, or a previously checked theorem.
+#[attr(Lang { item: "parts.reinterprets" })]
+pub logic fn reinterprets<A: ?Discard, B: ?Discard>(x: Snap<A>, y: Snap<B>) -> Prop;
+
+// Only a built move supplies both layout guards. The selector and
+// its existence and uniqueness proof are entirely logical.
 #[attr(Lang { item: "mem.coerce" })]
-fn move_parts<A: ?Discard, B: ?Discard>(a: A) -> (b: B)
-    needs(@(coerces<A, B>()), @(takes<A, B>(snap!(a))))
-    gives(@(same_parts<A, B>(snap!(a), snap!(b))));
+fn move_image<A: ?Discard, B: ?Discard>(a: A, post: Snap<B> -> Prop) -> (b: B)
+    needs(
+        cert: @(
+            layout_fits<A>() ==> layout_fits<B>()
+                ==> request<B>(|b: Snap<B>| reinterprets<A, B>(snap!(a), b), post)
+        ),
+    )
+    gives(@(post(snap!(b))));
+
+logic fn exact_certificate<A: ?Discard, B: ?Discard>(
+    a: Snap<A>,
+    y: Snap<B>,
+    h: @(reinterprets<A, B>(a, y)),
+) -> @(
+    layout_fits<A>() ==> layout_fits<B>()
+        ==> request<B>(|b: Snap<B>| reinterprets<A, B>(a, b), |b: Snap<B>| b === y)
+) {
+    |_fa: @(layout_fits<A>())| |_fb: @(layout_fits<B>())|
+        request_exact<B>(|b: Snap<B>| reinterprets<A, B>(a, b), y, h)
+}
+
+logic fn parts_certificate<A: ?Discard, B: ?Discard>(
+    a: Snap<A>,
+    layout: @(coerces<A, B>()),
+    valid: @(takes<A, B>(a)),
+) -> @(
+    layout_fits<A>() ==> layout_fits<B>()
+        ==> request<B>(|b: Snap<B>| reinterprets<A, B>(a, b), |b: Snap<B>| same_parts<A, B>(a, b))
+) {
+    let rule: @(
+        forall |x: Snap<A>|
+            layout_fits<A>() ==> layout_fits<B>() ==> takes<A, B>(x)
+                ==> (
+                    (exists |b: Snap<B>| same_parts<A, B>(x, b))
+                        && (forall |b: Snap<B>| same_parts<A, B>(x, b) ==> reinterprets<A, B>(x, b))
+                )
+    ) = prove!(_) by |g: Goal| g.search(names!(coerces, structural_move));
+    |fa: @(layout_fits<A>())| |fb: @(layout_fits<B>())| {
+        let pair = rule(a)(fa)(fb)(valid);
+        request_parts<A, B>(a, |b: Snap<B>| reinterprets<A, B>(a, b), _, _)
+    }
+}
+
+pub fn reinterpret<A: ?Discard, B: ?Discard>(x: A, y: Snap<B>) -> (z: B)
+    needs(h: @(reinterprets<A, B>(snap!(x), y)))
+    gives(@(snap!(z) === y))
+{
+    let a: Snap<A> = snap!(x);
+    move_image<A, B>(x, |b: Snap<B>| b === y) # (exact_certificate<A, B>(a, y, h))
+}
 
 derive impl<T: ?Discard> Coerce for T {
     fn coerce<B: ?Discard>(self) -> (b: B)
         needs(layout: @(coerces<T, B>()), valid: @(takes<T, B>(snap!(self))))
         gives(@(same_parts<T, B>(snap!(self), snap!(b))))
     {
-        move_parts<T, B>(self) # (layout, valid)
+        let a: Snap<T> = snap!(self);
+        move_image<T, B>(self, |b: Snap<B>| same_parts<T, B>(a, b)) # (
+            parts_certificate<T, B>(a, layout, valid),
+        )
     }
 
     #[attr(Lang { item: "mem.coerce_ref" })]

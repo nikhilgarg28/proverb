@@ -14865,3 +14865,11 @@ fn indexing_captured_arrays_uses_the_snapshot_and_checks_the_bound() {
     assert!(!output.status.success());
     assert!(text(&output).contains("P0312"), "{}", text(&output));
 }
+
+#[test]
+fn representation_moves_require_the_selected_visible_image() {
+    for name in ["history", "padded", "percent", "seal", "ticket"] {
+        let topic = format!("representation-change/{name}.");
+        assert_eq!(packages_reach_their_verdicts(&topic, &[]), 2, "{name}");
+    }
+}

@@ -824,3 +824,51 @@ fn main() -> u32 {
             .any(|line| line.starts_with("  if (") && line.contains(" memcpy("))
     );
 }
+
+#[test]
+fn a_generic_caller_can_supply_the_proof_for_the_exact_requested_target() {
+    runs::runs(
+        r#"
+use foundation::mem::{reinterpret, reinterprets};
+
+#[repr(C)] struct Local { kind: u8, id: u32 }
+#[repr(C)] struct Wire { tag: u8, value: u32 }
+
+fn send<A: ?Discard, B: ?Discard>(x: A, y: Snap<B>) -> (z: B)
+    needs(h: @(reinterprets<A, B>(snap!(x), y)))
+    gives(@(snap!(z) === y))
+{
+    reinterpret<A, B>(x, y) # (h)
+}
+
+fn convert(x: Local) -> Wire {
+    let w: Snap<Wire> = Wire { tag: snap!(x).kind, value: snap!(x).id };
+    send<Local, Wire>(x, w)
+}
+
+fn main() -> u32 {
+    let out = convert(Local { kind: 7, id: 42 });
+    if out.tag == 7 { out.value } else { 0 }
+}
+"#,
+    );
+}
+
+#[test]
+fn an_explicit_proof_is_about_one_witness_only() {
+    runs::refused(
+        r#"
+use foundation::mem::{reinterpret, reinterprets};
+
+fn switch<A: ?Discard, B: ?Discard>(x: A, y: Snap<B>, z: Snap<B>) -> B
+    needs(h: @(reinterprets<A, B>(snap!(x), y)))
+{
+    reinterpret<A, B>(x, z) # (h)
+}
+
+fn main() {}
+"#,
+        "P0200",
+        "expected logical type",
+    );
+}

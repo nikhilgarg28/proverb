@@ -6603,6 +6603,16 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.named_value = init.map(Node::span);
             }
             let ty = match init {
+                // The expected Snap supplies the constructor's field views.
+                // Check the literal in logic, including its proof fields.
+                Some(e)
+                    if e.kind() == K::StructExpr
+                        && exp.as_ref().is_some_and(|a| {
+                            matches!(self.model_view(a.ty), Some((_, _, View::Snap)))
+                        }) =>
+                {
+                    self.logical(|this| this.check(e, exp.as_ref()))
+                }
                 Some(e) => self.check(e, exp.as_ref()),
                 None => exp
                     .as_ref()

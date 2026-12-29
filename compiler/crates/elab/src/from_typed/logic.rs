@@ -11528,6 +11528,7 @@ impl Types<'_> {
                         | "parts.takes"
                         | "parts.returns"
                         | "parts.same"
+                        | "parts.reinterprets"
                 ) =>
             {
                 if !states || f.type_params.len() != 2 {

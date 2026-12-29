@@ -24,6 +24,14 @@ pub(crate) use shared::{Constraints, byte_ptr, thunk_abi};
 // Keep the erased arguments and gives out of this test. They have already
 // been checked in the defining library (CoreSpec.MoveForwarder.inner).
 fn forwarded_move<'p>(sig: &c::FnSig, body: &'p c::Stmt) -> Option<&'p str> {
+    // A logical binding is erased even when it records a snapshot of
+    // the moved argument. Never skip a runtime assignment or loan.
+    fn strip(mut stmt: &c::Stmt) -> &c::Stmt {
+        while let c::Stmt::LetE { rest, .. } = stmt {
+            stmt = rest;
+        }
+        stmt
+    }
     if sig.c_abi || sig.drop_def || sig.erased || sig.intrinsic.is_some() {
         return None;
     }
@@ -43,7 +51,7 @@ fn forwarded_move<'p>(sig: &c::FnSig, body: &'p c::Stmt) -> Option<&'p str> {
         x: tmp,
         ty: Ty::Param { name: t },
         rest,
-    } = body
+    } = strip(body)
     else {
         return None;
     };
@@ -51,7 +59,7 @@ fn forwarded_move<'p>(sig: &c::FnSig, body: &'p c::Stmt) -> Option<&'p str> {
         p: c::Place::Loc { x: lhs },
         r: c::RVal::Call { f, args, apart, .. },
         rest,
-    } = &**rest
+    } = strip(rest)
     else {
         return None;
     };
@@ -60,7 +68,7 @@ fn forwarded_move<'p>(sig: &c::FnSig, body: &'p c::Stmt) -> Option<&'p str> {
             p: c::Place::Loc { x: rhs },
         },
         ..
-    } = &**rest
+    } = strip(rest)
     else {
         return None;
     };
@@ -3442,6 +3450,16 @@ fn only_an_exact_runtime_forwarder_can_be_folded() {
     };
     let body = make(&a, "x", "tmp");
     assert_eq!(forwarded_move(&sig, &body), Some("arbitrary"));
+    let mut store = c::new_store();
+    let binding = c::Stmt::LetE {
+        x: "snapshot".into(),
+        ty: c::LogicalTy::Ty {
+            r#type: c::terms::mk::c(&mut store, "Nat", &[]),
+        },
+        value: c::terms::mk::nat(&mut store, 0),
+        rest: Box::new(body.clone()),
+    };
+    assert_eq!(forwarded_move(&sig, &binding), Some("arbitrary"));
     for changed in [
         make(&b, "x", "tmp"),
         make(&a, "other", "tmp"),

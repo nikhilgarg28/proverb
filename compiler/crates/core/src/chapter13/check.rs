@@ -2311,8 +2311,24 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         &mut mismatch,
                     )
                     .unwrap_or(want);
-                    let t = self.term_here(&s, t, &want).map_err(|mut err| {
-                        if err.why.is_none()
+                    let mut local;
+                    let scope = if let Some(intro) = super::protection::introduction(
+                        k,
+                        self.st,
+                        self.module.as_deref(),
+                        &inst,
+                        &want,
+                        &mut mismatch,
+                    ) && !s.logic.iter().any(|(x, _)| x == super::protection::INTRO)
+                    {
+                        local = s.clone();
+                        local.logic.push((super::protection::INTRO.into(), intro));
+                        &local
+                    } else {
+                        &s
+                    };
+                    let t = self.term_here(scope, t, &want).map_err(|mut err| {
+                        if (err.why.is_none() || scope.logic.len() != s.logic.len())
                             && let Some(note) = mismatch
                         {
                             err.why = Some(Box::new(Why::Note(note.into_boxed_str())));
@@ -2324,7 +2340,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                             err
                         }
                     })?;
-                    if !k.has_type(self.st, &s.logic, &t, &want) {
+                    if !k.has_type(self.st, &scope.logic, &t, &want) {
                         let err = CoreError::new(
                             Rule::CheckCall,
                             format!("the term for {name} does not check"),

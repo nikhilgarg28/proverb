@@ -314,6 +314,18 @@ fn check(
     {
         return Some(p);
     }
+    // A caller-local introduction is an ordinary implication. Its
+    // premise consists only of field equalities. Check the application
+    // at the original goal, including on replay with no search.
+    if let Some((name, fact)) = l.last()
+        && name == c::protection::INTRO
+        && let Some((premise, conclusion)) = implication(st, prop_of(fact)?)
+        && Some(conclusion) == prop_of(a)
+    {
+        let proof = check(k, st, &l[..l.len() - 1], &prop(premise), failure)?;
+        let f = mk::var(st, name);
+        return Some(mk::app(st, f, proof));
+    }
     if let Some(goal) = prop_of(a)
         && let Some(p) =
             comparison(k, st, l, goal, failure).or_else(|| joined_comparisons(k, st, l, goal))

@@ -3690,6 +3690,22 @@ impl<'a> Emit<'a> {
             // `let p = &e`: `e`'s place, which `p` binds in `&` mode
             // (`values.alias`, `ops.pat.modes`)
             Some(e) if e.kind() == K::RefExpr => Some(self.borrowed_place(e)?),
+            // A snapshot literal or a selection from a snapshot is a
+            // logical term. There is no temporary runtime record to move.
+            Some(e)
+                if (e.kind() == K::StructExpr
+                    && self.body.exprs.get(&e.index()).is_some_and(|&t| {
+                        matches!(self.view.kind(t), Kind::Std(Std::Snap, _))
+                    }))
+                    || (e.kind() == K::FieldExpr
+                        && crate::check::first_expr(e)
+                            .and_then(|b| self.body.exprs.get(&b.index()))
+                            .is_some_and(|&t| {
+                                matches!(self.view.kind(t), Kind::Std(Std::Snap, _))
+                            })) =>
+            {
+                Some(self.term(e)?)
+            }
             Some(e) => Some(self.value(e)?),
             None => None,
         };

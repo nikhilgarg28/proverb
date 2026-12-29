@@ -4,7 +4,14 @@
 //! The value at each position must be carried intact with all its
 //! obligations. Even an empty plan says nothing about Copy or whether
 //! the bytes are initialized. Never infer these facts from layout.
-use super::{LogicalTy, StructDecl, Ty, kernel::Kernel, lookup::declared};
+use super::{
+    LogicalTy, StructDecl, Tm, Ty,
+    context::RProj,
+    kernel::{self, Inst, Kernel},
+    layout,
+    lookup::declared,
+    terms::{mk, shift},
+};
 use proverb_store::terms::Store;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -23,6 +30,7 @@ pub fn treatment(ty: &Ty) -> Treatment {
             ty: LogicalTy::Ty { .. },
             ..
         } => Treatment::Pure,
+        Ty::Tuple { elems, .. } if elems.is_empty() => Treatment::Pure,
         Ty::Ptr { .. }
         | Ty::Named { .. }
         | Ty::Param { .. }
@@ -80,6 +88,136 @@ pub fn record(
         }
     }
     select(fields)
+}
+
+// The fact exists for one argument, during both filling and replay.
+// No declaration, constructor or fixed layout alone proves its premise.
+pub const INTRO: &str = "#image.intro";
+const RELATION: &str = "foundation::mem::reinterprets";
+
+fn exposed(
+    k: &Kernel<'_>,
+    st: &mut Store,
+    module: Option<&str>,
+    t: &Ty,
+    v: Tm,
+) -> Result<Vec<(Ty, Tm)>, &'static str> {
+    if treatment(t) == Treatment::Data {
+        return Ok(vec![(t.clone(), v)]);
+    }
+    if !k.destructible(t, module) {
+        return Err("the constructor is private in this module");
+    }
+    let Some(slots) = record(k, st, module, t) else {
+        return Err("a protected part or unknown layout must stay intact");
+    };
+    if !slots.is_empty() {
+        return Err("this move cannot preserve a protected part");
+    }
+    let fields = k.fields_of_named(st, t).ok_or("the fields are unknown")?;
+    let mut out = vec![];
+    for (name, ty) in fields {
+        if treatment(&ty) == Treatment::Data {
+            let value = k.part(st, &v, &RProj::Field(name));
+            out.push((ty, value));
+        }
+    }
+    Ok(out)
+}
+
+fn leaves(
+    k: &Kernel<'_>,
+    st: &mut Store,
+    module: Option<&str>,
+    (a, x): (&Ty, Tm),
+    (b, y): (&Ty, Tm),
+) -> Result<Tm, &'static str> {
+    let unknown = "the whole layout and its parts must fit the target";
+    let size = layout::dimensions(&mut k.layout_declarations(st), a).ok_or(unknown)?;
+    let other = layout::dimensions(&mut k.layout_declarations(st), b).ok_or(unknown)?;
+    if a == b {
+        let image = k.image(st, a);
+        return Ok(kernel::eq(st, image, x, y));
+    }
+    let left = exposed(k, st, module, a, x)?;
+    let right = exposed(k, st, module, b, y)?;
+    if size != other || left.len() != right.len() {
+        return Err("the layouts do not match");
+    }
+    let mut goals = vec![];
+    for ((t, v), (u, w)) in left.into_iter().zip(right) {
+        if t != u {
+            return Err("the typed fields do not match");
+        }
+        let image = k.image(st, &t);
+        goals.push(kernel::eq(st, image, v, w));
+    }
+    Ok(goals
+        .into_iter()
+        .rev()
+        .reduce(|tail, p| kernel::and_prop(st, p, tail))
+        .unwrap_or_else(|| mk::c(st, "True", &[])))
+}
+
+/// A hand-written Core declaration can have the same name. Check
+/// opacity and the proposition's arity, never its private body.
+fn installed(k: &Kernel<'_>) -> bool {
+    use crate::proof_kernel::Term;
+    let defs = &k.program.definitions;
+    let Some(d) = defs.position(RELATION).and_then(|i| defs.get(i)) else {
+        return false;
+    };
+    let mut t = &*d.r#type;
+    for _ in 0..18 {
+        let Term::Pi { body, .. } = t else {
+            return false;
+        };
+        t = body;
+    }
+    d.opaque_body && matches!(t, Term::Sort { level: 0 })
+}
+
+/// Kernel.Protection.introduction. Bind the theorem to all arguments of
+/// both actual types, including the two dictionaries and their indices.
+/// A missing introduction does not preclude an ordinary proof.
+pub(super) fn introduction(
+    k: &Kernel<'_>,
+    st: &mut Store,
+    module: Option<&str>,
+    inst: &Inst,
+    goal: &LogicalTy,
+    mismatch: &mut Option<String>,
+) -> Option<LogicalTy> {
+    let LogicalTy::Ty { r#type: p } = *goal else {
+        return None;
+    };
+    let args = mk::args_of::<18>(st, p, RELATION)?;
+    if !installed(k) {
+        return None;
+    }
+    let mut find = |key| {
+        inst.types
+            .iter()
+            .find(|(_, t)| k.exact(st, t) == key)
+            .map(|(_, t)| t)
+    };
+    let (a, b) = (find(args[4])?, find(args[12])?);
+    let dict = k.type_var_terms(st, &[("A".into(), a.clone()), ("B".into(), b.clone())]);
+    if !dict.iter().map(|(_, v)| *v).eq(args[..16].iter().copied()) {
+        return None;
+    }
+    let domain = match leaves(k, st, module, (a, args[16]), (b, args[17])) {
+        Ok(domain) => domain,
+        Err(note) => {
+            *mismatch = Some(note.into());
+            return None;
+        }
+    };
+    *mismatch = Some("cannot prove the target image from the corresponding source fields".into());
+    let body = shift(st, p, 1);
+    Some(LogicalTy::Ty {
+        r#type: mk::pi(st, domain, body),
+    })
 }
 
 #[cfg(test)]
@@ -153,6 +291,90 @@ mod tests {
             record(&k, &mut st, Some("vault"), &ty),
             Some(vec![(0, named("Grant"))])
         );
+    }
+
+    #[test]
+    fn the_image_theorem_binds_the_caller_dictionaries_and_witness() {
+        let mut p = Program::default();
+        let word = Ty::Int {
+            width: 32,
+            signed: false,
+            size: false,
+        };
+        p.structs.push(StructDecl {
+            name: "Number".into(),
+            type_params: vec![],
+            indices: vec![],
+            fields: vec![("n".into(), word.clone()), ("seal".into(), Ty::unit())],
+            proofs: vec![],
+            proof_indices: vec![],
+            fixed_layout: true,
+            c_abi: false,
+            coerce_field: None,
+            plain: true,
+            linear: false,
+            copy: false,
+            drop: None,
+            model: None,
+            own: None,
+            phantom: false,
+            sealed: Some("vault".into()),
+            align: None,
+        });
+        use crate::proof_kernel::{Definition, Term};
+        let mut ty = Term::Sort { level: 0 };
+        let mut value = Term::Constant {
+            name: "True".into(),
+            levels: vec![],
+        };
+        for _ in 0..18 {
+            let domain = Box::new(Term::Sort { level: 0 });
+            ty = Term::Pi {
+                domain: domain.clone(),
+                body: Box::new(ty),
+            };
+            value = Term::Lam {
+                domain,
+                body: Box::new(value),
+            };
+        }
+        let mut st = Store::new();
+        assert!(!installed(&Kernel::new(&mut st, &p)));
+        let mut d = Definition {
+            name: RELATION.into(),
+            r#type: ty.into(),
+            value: value.into(),
+            opaque_body: false,
+        };
+        p.definitions.push(d.clone());
+        assert!(!installed(&Kernel::new(&mut st, &p)));
+        d.opaque_body = true;
+        p.definitions.set(0, d);
+        let k = Kernel::new(&mut st, &p);
+        let inst = Inst {
+            types: vec![("A".into(), word), ("B".into(), named("Number"))],
+            ..Default::default()
+        };
+        let f = mk::c(&mut st, RELATION, &[]);
+        let mut args: Vec<_> = k
+            .type_var_terms(&mut st, &inst.types)
+            .into_iter()
+            .map(|(_, t)| t)
+            .collect();
+        args.extend([mk::var(&mut st, "x"), mk::var(&mut st, "y")]);
+        let fact = |st: &mut Store, m, args: &[Tm]| {
+            let goal = LogicalTy::Ty {
+                r#type: mk::apps(st, f, args.iter().copied()),
+            };
+            introduction(&k, st, Some(m), &inst, &goal, &mut None)
+        };
+        assert_eq!(args.len(), 18);
+        assert_eq!(fact(&mut st, "app", &args), None);
+        let original = fact(&mut st, "vault", &args).expect("visible payload");
+        args[17] = mk::var(&mut st, "z");
+        assert_ne!(fact(&mut st, "vault", &args), Some(original));
+        args[0] = mk::c(&mut st, "Bool", &[]);
+        assert_eq!(fact(&mut st, "vault", &args), None);
     }
 
     #[test]
