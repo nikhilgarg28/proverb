@@ -8,6 +8,7 @@ use super::logic::{shape_type, type_vars};
 use super::{BTreeSet, R, Types, map_ty_terms, t, unsupported};
 use proverb_core::chapter13 as c;
 use proverb_core::chapter13::kernel::{self as k, ExactAs};
+use proverb_core::chapter13::lookup::declared;
 use proverb_core::chapter13::tree;
 use proverb_store::terms::Store;
 
@@ -249,7 +250,7 @@ impl c::form::Types for Declared<'_, '_> {
         let c::Ty::Named { name, args, .. } = t else {
             return None;
         };
-        let d = self.tys.env.adts.0.iter().find(|d| d.name == *name)?;
+        let d = declared(&self.tys.env.adts.0, name)?;
         let own = &d.own.as_ref()?.form;
         let mut wanted = BTreeSet::new();
         let written = own.map(&mut |u| {
@@ -262,7 +263,7 @@ impl c::form::Types for Declared<'_, '_> {
                 t
             })
         });
-        let types: Vec<(String, c::Ty)> = (d.type_params.iter().map(|q| q.name.clone()))
+        let types: Vec<(c::Name, c::Ty)> = (d.type_params.iter().map(|q| q.name))
             .zip(args.iter().cloned())
             .collect();
         let at = self.types_at(st, &d.type_params, args, &wanted)?;
@@ -299,7 +300,7 @@ impl c::exact::Declarations for Declared<'_, '_> {
     }
 
     fn values(&self, name: &str) -> Vec<usize> {
-        let d = self.tys.env.adts.0.iter().find(|d| d.name == name);
+        let d = declared(&self.tys.env.adts.0, name);
         d.map_or_else(Vec::new, c::StructDecl::values)
     }
 
@@ -313,7 +314,7 @@ impl c::exact::Declarations for Declared<'_, '_> {
         else {
             return None;
         };
-        let d = self.tys.env.adts.0.iter().find(|d| d.name == *name)?;
+        let d = declared(&self.tys.env.adts.0, name)?;
         let types = (d.values().into_iter())
             .map(|i| {
                 let c::LogicalTy::Ty { r#type } = &d.indices[i].1 else {
