@@ -530,7 +530,7 @@ impl<T: Hash> Hash for Option<T> {
         match a {
             None => match b {
                 None => _,
-                Some(y) => unreachable(eq),
+                Some(_y) => unreachable(eq),
             },
             Some(x) => match b {
                 None => unreachable(eq),
@@ -571,10 +571,10 @@ impl<T: Hash, E: Hash> Hash for Result<T, E> {
                     let e = T::same_trace(x, y, k);
                     prove!(_) by |g: Goal| g.search(names!(Self::trace))
                 },
-                Err(y) => unreachable(eq),
+                Err(_y) => unreachable(eq),
             },
             Err(x) => match b {
-                Ok(y) => unreachable(eq),
+                Ok(_y) => unreachable(eq),
                 Err(y) => {
                     let k: @(x == y) = eq;
                     let e = E::same_trace(x, y, k);

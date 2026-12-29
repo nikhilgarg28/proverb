@@ -2164,3 +2164,34 @@ fn a_mapped_tree_counts_binders_and_shares_the_rest() {
     assert!(Arc::ptr_eq(f, &kept));
     assert_eq!(*a, var("z"));
 }
+
+/// A release must follow the same component across calls. A proof about
+/// one result does not justify the final contents of the other.
+#[test]
+fn slice_extent_follows_only_the_original_loan() {
+    use super::Ty;
+    use super::context::{Access, Content, Local, State};
+    let mut st = super::new_store();
+    let [a, b, c, d, e, f] = ["a", "b", "c", "d", "e", "f"].map(|x| terms::mk::var(&mut st, x));
+    let t = Ty::Slice {
+        elem: Box::new(Ty::Bool),
+    };
+    let l = Local {
+        ty: Ty::tuple(vec![t.clone(), t.clone()]),
+        access: Access::Yielded(vec![true, true]),
+        content: Content::Opened(
+            vec![
+                ("0".into(), t.clone(), Content::Whole(e)),
+                ("1".into(), t, Content::Whole(f)),
+            ],
+            false,
+        ),
+    };
+    let mut s = State::default();
+    s.extents.extend([(c, a), (d, b), (e, c), (f, d)]);
+    assert!(s.held_extents(&l, &[a, b], &[e, f]));
+    assert!(!s.held_extents(&l, &[a, b], &[f, e]));
+    assert!(!s.held_extents(&l, &[a, b], &[e, e]));
+    s.extents.pop();
+    assert!(!s.held_extents(&l, &[a, b], &[e, f]));
+}

@@ -4022,3 +4022,132 @@ fn a_tuple_does_not_read_a_struct_past_its_own_model() {
         "P0312",
     );
 }
+
+#[test]
+fn a_law_over_two_models_uses_the_declared_evidence() {
+    let source = r#"
+use std::logical::{ModelOf, Equiv};
+trait View<Q: ?Discard + Model>: Model {
+    logic fn view(x: ModelOf<Self>) -> ModelOf<Q>;
+}
+trait Preserves<Q: ?Discard + Eq>: Eq + View<Q> where ModelOf<Self>: Equiv, ModelOf<Q>: Equiv {
+    logic fn preserves(a: ModelOf<Self>, b: ModelOf<Self>, h: @(a == b)) -> @(
+        Self::view(a) == Self::view(b)
+    );
+}
+logic fn forward<Q: Eq, K: Preserves<Q>>(a: ModelOf<K>, b: ModelOf<K>, h: @(a == b))
+    -> @(<K as View<Q>>::view(a) == <K as View<Q>>::view(b))
+    where ModelOf<K>: Equiv, ModelOf<Q>: Equiv
+{
+    <K as Preserves<Q>>::preserves(a, b, h)
+}
+"#;
+    if let Some(error) = litmus::report(source).all().next() {
+        panic!("{}", error.rendered);
+    }
+    let implied = source
+        .replace(" where ModelOf<Self>: Equiv, ModelOf<Q>: Equiv", "")
+        .replace("where ModelOf<K>: Equiv, ModelOf<Q>: Equiv", "");
+    assert_ne!(source, implied);
+    if let Some(error) = litmus::report(&implied).all().next() {
+        panic!("{}", error.rendered);
+    }
+    let converse = source.replace(
+        "h: @(a == b))\n    -> @(<K as View<Q>>::view(a) == <K as View<Q>>::view(b))",
+        "h: @(<K as View<Q>>::view(a) == <K as View<Q>>::view(b)))\n    -> @(a == b)",
+    );
+    assert_ne!(source, converse);
+    assert!(litmus::report(&converse).all().any(|e| e.code == "P0312"));
+    let absent = source.replace("K: Preserves<Q>", "K: Eq + View<Q>");
+    assert_ne!(source, absent);
+    assert!(litmus::report(&absent).all().any(|e| e.code == "P0203"));
+}
+
+#[test]
+fn sequence_methods_keep_their_receiver_and_const_arguments() {
+    let source = r#"
+use std::logical::ModelOf;
+trait View<Q: ?Discard + Model>: Model {
+    logic fn as_list(x: ModelOf<Self>) -> ModelOf<Q>;
+    fn read(&self) -> (r: &Q) gives(@(r === Self::as_list(self)));
+}
+trait ViewMut<Q: ?Discard + Model>: View<Q> {
+    fn edit(&mut self) -> (r: &mut Q)
+        gives(@(r === Self::as_list(self)), @(final!(r) === Self::as_list(final!(self))));
+}
+impl<T: ?Discard> View<[T]> for [T] {
+    logic fn as_list(x: ModelOf<Self>) -> ModelOf<[T]> { x }
+    fn read(&self) -> (r: &[T]) gives(@(r === unfold!(Self::as_list(self)))) { &self }
+}
+impl<T: ?Discard> ViewMut<[T]> for [T] {
+    fn edit(&mut self) -> (r: &mut [T])
+        gives(@(r === unfold!(Self::as_list(self))),
+              @(final!(r) === unfold!(Self::as_list(final!(self)))))
+    { &mut self }
+}
+impl<T: ?Discard, const N: usize> View<[T]> for [T; N] {
+    logic fn as_list(x: ModelOf<Self>) -> ModelOf<[T]> { x }
+    fn read(&self) -> (r: &[T]) gives(@(r === unfold!(Self::as_list(self)))) { self.as_slice() }
+}
+fn empty() -> usize { let a: [u32; 0] = []; let s = &a.read(); s.len() }
+"#;
+    if let Some(error) = litmus::report(source).all().next() {
+        panic!("{}", error.rendered);
+    }
+}
+
+#[test]
+fn mutable_slice_extent_belongs_to_the_returned_range() {
+    let source = r#"
+fn lend(s: &mut [u32]) -> (r: &mut [u32])
+    gives(@(r.len() === s.len()), @(final!(r).len() === r.len()))
+{
+    &mut s
+}
+
+fn change(s: &mut [u32]) {
+    s.reverse();
+}
+
+fn caller(a: &mut [u32; 4]) -> (n: usize) gives(@(n === 2)) {
+    let part = &mut lend(&mut a[1..3]);
+    change(&mut part);
+    part.len()
+}
+"#;
+    if let Some(error) = litmus::report(source).all().next() {
+        panic!("{}", error.rendered);
+    }
+    for wrong in [
+        source.replace("final!(r).len() === r.len()", "final!(r).len() === 0"),
+        source.replace("n === 2", "n === 4"),
+    ] {
+        assert_ne!(source, wrong);
+        assert!(litmus::report(&wrong).all().any(|e| e.code == "P0312"));
+    }
+}
+
+#[test]
+fn slice_trait_arguments_do_not_authorize_whole_value_swaps() {
+    let client = r#"
+use std::borrow::BorrowMut;
+use std::mem::swap;
+fn edit<B: BorrowMut<[u32]>>(b: &mut B) {
+    let s = &mut b.borrow_mut();
+    s.reverse();
+}
+fn arrays(a: &mut [u32; 2], b: &mut [u32; 2]) {
+    edit(&mut a);
+    swap(&mut a, &mut b);
+}
+"#;
+    if let Some(error) = litmus::report(client).all().next() {
+        panic!("{}", error.rendered);
+    }
+    let source =
+        "use std::mem::swap; fn bad(a: &mut [u32], b: &mut [u32]) { swap(&mut a, &mut b); }";
+    let report = litmus::report(source);
+    let error = report.all().next().expect("swapped unsized places");
+    assert_eq!(error.code, "P0263", "{}", error.rendered);
+    assert!(error.rendered.contains("requires a sized type"));
+}

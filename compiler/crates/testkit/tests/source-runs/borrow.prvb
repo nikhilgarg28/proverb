@@ -1,0 +1,174 @@
+//~ exit 42
+use std::borrow::{Borrow, BorrowMut, ToOwned, borrowed};
+use std::logical::{ModelOf, Equiv, PartialEquiv, TotalOrder};
+use std::proof::Goal;
+use std::hash::{Hash, Hasher, DefaultHasher};
+use std::cmp::Ord;
+
+struct Key {
+    id: u32,
+    ignored: u32,
+}
+
+impl PartialEquiv for ModelOf<Key> {
+    logic fn equiv(a: Self, b: Self) -> Prop {
+        a.id === b.id
+    }
+
+    logic fn symm(a: Self, b: Self, h: @(a == b)) -> @(b == a) {
+        prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv))
+    }
+
+    logic fn trans(a: Self, b: Self, c: Self, h: @(a == b), k: @(b == c)) -> @(a == c) {
+        prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv))
+    }
+}
+
+impl Equiv for ModelOf<Key> {
+    logic fn refl(a: Self) -> @(a == a) {
+        prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv))
+    }
+}
+
+trait IdLaw {
+    logic fn by_id(a: ModelOf<Key>, b: ModelOf<Key>) -> @((a == b) <==> (a.id === b.id));
+}
+
+impl IdLaw for ModelOf<Key> {
+    logic fn by_id(a: ModelOf<Key>, b: ModelOf<Key>) -> @((a == b) <==> (a.id === b.id)) {
+        prove!(_) by |g: Goal| g.open(names!(<Self as PartialEquiv>::equiv)).check()
+    }
+}
+
+impl PartialEq for Key {
+    fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {
+        let _rule = <ModelOf<Key> as IdLaw>::by_id(model!(self), model!(other));
+        self.id == other.id
+    }
+}
+
+impl Eq for Key {}
+
+impl Borrow<u32> for Key {
+    logic fn view(x: ModelOf<Self>) -> Nat {
+        x.id
+    }
+
+    fn borrow(&self) -> (r: &u32) gives(@(r === unfold!(Self::view(self)))) {
+        &self.id
+    }
+
+    logic fn preserves(a: ModelOf<Self>, b: ModelOf<Self>, h: @(a == b)) -> @(
+        Self::view(a) == Self::view(b)
+    )
+    where Self: Eq, u32: Eq
+    {
+        let eq = <ModelOf<Key> as IdLaw>::by_id(a, b);
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn reflects(
+        a: ModelOf<Self>,
+        b: ModelOf<Self>,
+        h: @(Self::view(a) == Self::view(b)),
+    ) -> @(a == b)
+    where Self: Eq, u32: Eq
+    {
+        let eq = <ModelOf<Key> as IdLaw>::by_id(a, b);
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+}
+
+// Use the laws without naming independent model dictionaries.
+logic fn same_view<Q: Eq, K: Borrow<Q> + Eq>(a: ModelOf<K>, b: ModelOf<K>, h: @(a == b)) -> @(
+    K::view(a) == K::view(b)
+) {
+    <K as Borrow<Q>>::preserves(a, b, h)
+}
+
+logic fn same_key<Q: Eq, K: Borrow<Q> + Eq>(
+    a: ModelOf<K>,
+    b: ModelOf<K>,
+    h: @(K::view(a) == K::view(b)),
+) -> @(a == b) {
+    <K as Borrow<Q>>::reflects(a, b, h)
+}
+
+logic fn same_trace<Q: Hash, K: Borrow<Q> + Hash>(x: ModelOf<K>) -> @(
+    K::trace(x) === Q::trace(K::view(x))
+) {
+    <K as Borrow<Q>>::preserves_trace(x)
+}
+
+logic fn same_order<Q: Ord, K: Borrow<Q> + Ord>(
+    a: ModelOf<K>,
+    b: ModelOf<K>,
+    h: @(<ModelOf<K> as TotalOrder>::le(a, b)),
+) -> @(<ModelOf<Q> as TotalOrder>::le(K::view(a), K::view(b))) {
+    <K as Borrow<Q>>::preserves_le(a, b, h)
+}
+
+logic fn same_key_order<Q: Ord, K: Borrow<Q> + Ord>(
+    a: ModelOf<K>,
+    b: ModelOf<K>,
+    h: @(<ModelOf<Q> as TotalOrder>::le(K::view(a), K::view(b))),
+) -> @(<ModelOf<K> as TotalOrder>::le(a, b)) {
+    <K as Borrow<Q>>::reflects_le(a, b, h)
+}
+
+logic fn hash_again<A: Hash, B: Borrow<A> + Hash>(x: ModelOf<B>) -> @(
+    B::trace(x) === A::trace(B::view(x))
+) {
+    same_trace<A, B>(x)
+}
+
+logic fn hash_number(x: Nat) -> @(u32::trace(x) === u32::trace(u32::view(x))) {
+    hash_again<u32, u32>(x)
+}
+
+fn lookup<K: Borrow<u32> + Eq>(key: &K, query: &u32) -> bool {
+    key.borrow() == query
+}
+
+fn hash_agrees<K: Borrow<u32> + Hash>(key: &K) -> bool {
+    let _law = <K as Borrow<u32>>::preserves_trace(model!(key));
+    let mut stored = DefaultHasher::new();
+    let mut query = DefaultHasher::new();
+    key.hash(&mut stored);
+    key.borrow().hash(&mut query);
+    stored.finish() == query.finish()
+}
+
+fn order_agrees<K: Borrow<u32> + Ord>(a: &K, b: &K) -> bool {
+    a.cmp(&b).is_lt() && a.borrow().cmp(&b.borrow()).is_lt()
+}
+
+fn main() -> u32 {
+    let key = Key { id: 7, ignored: 99 };
+    let mut pair = (0u32,);
+    {
+        let dst = &mut pair.borrow_mut();
+        key.borrow().clone_into(&mut dst);
+    }
+    let original = pair.0;
+    let ok = using original.lend() as r {
+        let mut c = borrowed(r);
+        let before = c.is_borrowed() && c.as_ref() == 7;
+        {
+            let dst = &mut c.to_mut();
+            dst = 42;
+        }
+        let changed = c.is_owned() && c.as_ref() == 42;
+        {
+            let dst = &mut c.to_mut();
+            dst = 9;
+        }
+        before && changed && c.into_owned() == 9
+    };
+    let larger = (8u32,);
+    if ok && lookup(&key, &original) && hash_agrees(&pair) && order_agrees(&pair, &larger) {
+        42
+    } else {
+        0
+    }
+}
