@@ -166,6 +166,9 @@ operate on ordinary equality of sublists. Two clipped intervals can
 be equal even if neither requested span fits. The library proves both
 conversions and requires both bounds to recover a complete `RangeEq`.
 The caller still needs a separate recurrence for overlapping matches.
+The [bracket retest](ranges/README.md#reading-the-resulting-equality)
+also passed all 20 tests. Existing `read_at` clients needed two
+conversions per call of `at`.
 
 **RFC 0189.** The [design][ranges-rfc] keeps `get` reserved and uses
 `s[i..j]` for a selection that must fit. This is a proposal.
@@ -176,6 +179,12 @@ syntax. At 16 nested calls the printed Core grew to 47 MB. Naming
 each value brought that down to 72 KB but checking time still grew
 too fast. Measure term size, time to build the term and time to check
 it separately. A direct expansion into nested proof calls is unsuitable.
+
+On #973 the [named series][range-cost] now reaches 64 calls in
+113,676 bytes. The test in #996 caught the change back to nested
+expressions. The 8, 32 and 64 cases rejected the wrong bound in
+the final call and passed when restored. The combined build checked
+a reference client with `.len()` throughout and `X: Logical` alone.
 
 For both builds, check whether the lowering requires any change to the
 core model. Model new semantics in Lean first if needed. If ordinary

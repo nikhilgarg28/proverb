@@ -76,6 +76,31 @@ on the tree’s older client would leave a mismatch in the equality
 it asks for. The [new client](https://github.com/nikhilgarg28/proverb/blob/37ac99dbc/compiler/crates/driver/tests/slice_proof_calls.prvb)
 uses brackets on both sides.
 
+I repeated the three client checks on a local combination of revisions from #971,
+#973, #974, #985, #991 and #993. All 14 cases in the [RFC suite](https://github.com/nikhilgarg28/proverb/tree/codex/slice-proof-rfc/litmus/slice-proof)
+gave their expected results, including seven rejections. Both driver
+tests passed. All 20 client tests passed again with incremental
+verification, and the three unchanged libraries reused 55 of 55
+typed bodies.
+
+The costs showed up at the boundary between spellings. Existing
+contracts for `kept` and `written` use `read_at`. At each old caller
+expecting an explicit read I needed two conversions. In the allocator
+`cell` is the import alias of `at`.
+
+```proverb
+let matched = cell(both, inside);
+let l = foundation::logical::read_is_get(old, j + 0, _, _);
+let r = foundation::logical::read_is_get(last, j + 0, _, _);
+let eq = congr(trans(l, trans(matched, sym(r))), |x: Snap<u8>| u8::model(x));
+```
+
+In LZ4, naming that composed equality with its `read_at` type also
+helped the last proof step. Dropping these translations leaves P0312.
+For a caller using brackets throughout, `cell(both, inside)` is already
+the equality it wants. I would align the library's read operations
+before adding more lemmas to hide conversions.
+
 ## Reproduce
 
 In a clean copy at the repository root with `proverb` on PATH, run
