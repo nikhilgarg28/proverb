@@ -75,6 +75,18 @@ signature. The `clone-from` case applies the law generically.
 | `gen.std` | `litmus-packages/clone-contract/model-alone.reject.json`, `litmus-packages/clone-contract/model.accept.json` |
 | `gen.std.clone.copy` | `litmus-packages/clone-contract/clone-from.accept.json`, `litmus-packages/clone-contract/copy-bound.accept.json`, `litmus-packages/clone-contract/copy-explicit.accept.json`, `litmus-packages/clone-contract/missing-bound.reject.json`, `litmus-packages/clone-contract/move-only.accept.json`, `litmus-packages/clone-contract/tag.accept.json`, `litmus-packages/clone-contract/tag.reject.json`, `litmus-packages/clone-contract/value.reject.json`, `litmus-packages/clone-contract/inherited.reject.json`, `litmus-packages/clone-contract/law.reject.json`, `litmus-packages/clone-contract/omitted-guard.reject.json`, `litmus-packages/clone-contract/weak.reject.json` |
 
+## Reworded rules
+
+| Rule |
+|---|
+| `text.lit.trait` |
+
+The informative owned-text paragraph following this rule uses the
+[one allocator-generic string](../decisions/one-owned-string.md).
+For example, a clone of owned text could preserve the bytes and use
+a different buffer. The literal rule itself is unchanged. This example
+does not require a `Clone` implementation for every allocator.
+
 ## Interactions
 
 | Area | Effect |
