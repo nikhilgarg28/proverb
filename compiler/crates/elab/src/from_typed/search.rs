@@ -894,7 +894,7 @@ fn complete_holes(
 ) -> Result<Vec<(u32, Tm)>, Option<Why>> {
     let mut fills: Vec<(u32, Tm)> = vec![];
     let holes = t.holes(st);
-    if let (View::LetE { ty, value, body }, Some(want)) = (st.tm_view(t), prop_of(a))
+    if let View::LetE { ty, value, body } = st.tm_view(t)
         && st.tm_view(body) == (View::Bound { i: 0 })
         && c::terms::hole(st, value).is_none()
         && has_holes(st, value)
@@ -912,7 +912,11 @@ fn complete_holes(
                 View::Hole { id } if of_call.contains_key(&id) => Some(id),
                 _ => None,
             };
-            first_order_match(st, ty, want, &slot, &mut solved);
+            // For an inferred binding, stated() has no expected result.
+            // Its proof arguments can still determine every missing slot.
+            if let Some(want) = prop_of(a) {
+                first_order_match(st, ty, want, &slot, &mut solved);
+            }
             // An unresolved logical parameter shared with the result
             // must never fall through to the search for a proof.
             if ty
