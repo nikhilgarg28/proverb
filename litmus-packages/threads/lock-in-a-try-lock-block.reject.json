@@ -1,0 +1,20 @@
+{
+  "question": "Can code wait for a second lock when it got the first without waiting?",
+  "spec": [
+    "std.lock.block"
+  ],
+  "rfc": "0134",
+  "issue": "issues/threads-and-shared-memory.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::sync::Mutex;\n\nfn copy(from: &Mutex<u32>, to: &Mutex<u32>) needs(&mut Suspend) {\n    using from.try_lock() as f {\n        if let Some(f) = f {\n            using to.lock() as mut t { t.* = f.*; }\n        }\n    }\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0134: the example uses syntax that is not parsed yet; this is paper source."
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "Suspend"
+  }
+}

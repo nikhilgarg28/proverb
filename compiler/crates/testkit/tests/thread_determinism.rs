@@ -76,8 +76,8 @@ fn front(text: &str, threads: usize) -> String {
         &resolved,
         checked,
         &library.env,
-        &library.program,
-        threads.into(),
+        library.base(),
+        threads,
         None,
     ) {
         Ok((program, _)) => {

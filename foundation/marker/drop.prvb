@@ -2,15 +2,21 @@
 // that implements it is `Discard`, whatever its fields are, and its `drop`
 // consumes every linear field (`values.drop.discharges`).
 //
-// `Copy`, `Discard` and `Logical`, the other classes of this module, are
+// `Copy`, `Discard`, `Send` and `Logical`, the other classes of this module, are
 // declared by `mod.std.builtin` and have no source.
 
 use foundation::proof::Goal;
 
 #[attr(Lang { item: "drop" })]
-pub trait Drop {
+pub trait Drop: ?Send {
     fn drop(&mut self);
 }
+
+// A value of a type that has this as a part stays on the thread that made it:
+// the type has no `Send` (`types.class.send`).
+#[derive(Phantom, Copy)]
+#[attr(Lang { item: "one_thread" })]
+pub struct OneThread;
 
 // `typeid` (`logic.typeid`): a key the compiler gives each type without
 // logical indices, different for different types, like Rust's `TypeId`.
@@ -29,12 +35,12 @@ pub enum TypeId {
 }
 
 #[attr(Lang { item: "typed" })]
-pub trait Typed {
+pub trait Typed: ?Send {
     logic fn id() -> TypeId;
 }
 
 // The key of `T`.
-pub logic fn typeid<T: ?Discard + Typed>() -> TypeId {
+pub logic fn typeid<T: ?Discard + ?Send + Typed>() -> TypeId {
     <T as Typed>::id()
 }
 
@@ -82,7 +88,7 @@ pub logic fn id_eq_sound(a: TypeId, b: TypeId, h: @(id_eq(a, b) === true)) -> @(
 // Equal keys compare equal.
 pub logic fn id_eq_of(a: TypeId, b: TypeId, e: @(a === b)) -> @(id_eq(a, b) === true) {
     let found = id_eq_refl(b);
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 // Different keys compare unequal.

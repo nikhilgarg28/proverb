@@ -2,6 +2,7 @@
 //! is postcard, which does not describe itself, so a form that leaves empty
 //! fields out of JSON must write them all there.
 use proverb_core::chapter13 as c;
+use std::sync::Arc;
 
 fn round_trip<T>(st: &mut proverb_store::terms::Store, v: &T)
 where
@@ -41,9 +42,12 @@ fn bounds_read_back_with_any_fields_present() {
             st,
             &c::Bound {
                 r#trait: "T".into(),
-                args,
-                indices,
-                bindings,
+                args: args.into(),
+                indices: indices.into(),
+                bindings: bindings
+                    .iter()
+                    .map(|(n, t)| (n.into(), t.clone()))
+                    .collect(),
             },
         );
     }
@@ -88,6 +92,7 @@ fn fields_left_out_of_json_read_back() {
                 name: "Wire".into(),
                 type_params: vec![],
                 indices: vec![],
+                proof_indices: vec!["x".into()],
                 fields: vec![("x".into(), u32_ty())],
                 proofs: vec![],
                 plain: true,
@@ -99,6 +104,7 @@ fn fields_left_out_of_json_read_back() {
                 phantom: false,
                 sealed: None,
                 align: None,
+                order: None,
             },
         );
     }
@@ -107,15 +113,21 @@ fn fields_left_out_of_json_read_back() {
 
 #[test]
 fn an_id_of_another_store_or_sort_is_refused() {
-    let st = &mut c::new_store();
-    let past = st.len() + 5;
-    let bytes = postcard::to_allocvec(&past).unwrap();
-    let back: Result<c::Tm, _> = c::terms::with_ids(st, || postcard::from_bytes(&bytes));
-    assert!(back.is_err());
+    let (st, other) = (&mut c::new_store(), &mut c::new_store());
+    // A variable is its id, and a function has a node. `st` has neither.
+    let x = c::tree::var("only there");
+    for t in [c::tree::lam(x.clone(), x.clone()), x] {
+        let there = c::tree::id(other, &t);
+        let bytes = postcard::to_allocvec(&there.0.0).unwrap();
+        let back: Result<c::Tm, _> = c::terms::with_ids(st, || postcard::from_bytes(&bytes));
+        assert!(back.is_err(), "{t:?}");
+        let back: c::Tm = c::terms::with_ids(other, || postcard::from_bytes(&bytes)).unwrap();
+        assert_eq!(back, there);
+    }
     let shape = c::tree::shape_id(
         st,
         &c::ShapeTree::Scalar {
-            r#type: Box::new(c::TmTree::Var { x: "t".into() }),
+            r#type: Arc::new(c::TmTree::Var { x: "t".into() }),
         },
     );
     let bytes = postcard::to_allocvec(&shape.0.0).unwrap();

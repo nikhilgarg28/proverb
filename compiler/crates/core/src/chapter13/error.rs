@@ -71,6 +71,8 @@ pub enum Rule {
     CheckFnAddress,
     #[serde(rename = "core.check.hold")]
     CheckHold,
+    #[serde(rename = "core.check.instance")]
+    CheckInstance,
     #[serde(rename = "core.check.hold.exit")]
     CheckHoldExit,
     #[serde(rename = "core.check.join")]
@@ -105,6 +107,10 @@ pub enum Rule {
     CheckForeign,
     #[serde(rename = "core.check.static")]
     CheckStatic,
+    #[serde(rename = "core.check.static-mut")]
+    CheckStaticMut,
+    #[serde(rename = "static.align")]
+    StaticAlign,
     #[serde(rename = "core.check.take")]
     CheckTake,
     #[serde(rename = "core.check.trait")]
@@ -133,6 +139,8 @@ pub enum Rule {
     SyntaxStatements,
     #[serde(rename = "core.syntax.terms")]
     SyntaxTerms,
+    #[serde(rename = "core.type.exact")]
+    TypeExact,
     #[serde(rename = "elab.hole")]
     ElabHole,
     #[serde(rename = "fn.erase")]
@@ -145,6 +153,8 @@ pub enum Rule {
     FnEraseSignature,
     #[serde(rename = "gen.recursion")]
     GenRecursion,
+    #[serde(rename = "mem.block.uninit")]
+    MemBlockUninit,
     #[serde(rename = "logic.transport")]
     LogicTransport,
     #[serde(rename = "perm.struct")]
@@ -180,6 +190,7 @@ impl Rule {
             Rule::CheckElement => "core.check.element",
             Rule::CheckEnd => "core.check.end",
             Rule::CheckEnter => "core.check.enter",
+            Rule::CheckInstance => "core.check.instance",
             Rule::CheckEnterPinned => "core.check.enter.pinned",
             Rule::CheckFnAddress => "core.check.fn-address",
             Rule::CheckHold => "core.check.hold",
@@ -200,6 +211,8 @@ impl Rule {
             Rule::CheckSelect => "core.check.select",
             Rule::CheckForeign => "core.check.foreign",
             Rule::CheckStatic => "core.check.static",
+            Rule::CheckStaticMut => "core.check.static-mut",
+            Rule::StaticAlign => "static.align",
             Rule::CheckTake => "core.check.take",
             Rule::CheckTrait => "core.check.trait",
             Rule::CheckEvidence => "core.check.evidence",
@@ -215,6 +228,7 @@ impl Rule {
             Rule::SyntaxPlaces => "core.syntax.places",
             Rule::SyntaxStatements => "core.syntax.statements",
             Rule::SyntaxTerms => "core.syntax.terms",
+            Rule::TypeExact => "core.type.exact",
             Rule::ElabHole => "elab.hole",
             Rule::AnyClose => "core.any.close",
             Rule::AnyConstruct => "core.any.construct",
@@ -227,6 +241,7 @@ impl Rule {
             Rule::FnEraseBody => "fn.erase.body",
             Rule::FnEraseSignature => "fn.erase.signature",
             Rule::GenRecursion => "gen.recursion",
+            Rule::MemBlockUninit => "mem.block.uninit",
             Rule::LogicTransport => "logic.transport",
             Rule::PermStruct => "perm.struct",
             Rule::TypesClassPhantom => "types.class.phantom",

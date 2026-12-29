@@ -12,8 +12,10 @@
 
 use proverb_core::chapter13 as c;
 use proverb_core::chapter13::tree::apps;
+use std::sync::Arc;
 
 use super::holes::{instantiate, unshift};
+use super::trees::{applied, beta_head};
 use super::{Env, LogicalAdt};
 
 /// How many head reductions an opening takes at most.
@@ -28,7 +30,7 @@ pub(super) fn one_layer(
     value: &c::TmTree,
     spine: Vec<c::TmTree>,
 ) -> c::TmTree {
-    let mut t = apps(value.clone(), spine);
+    let mut t = applied(value, spine);
     let mut taken = false;
     for _ in 0..STEPS {
         t = beta_head(t);
@@ -49,25 +51,6 @@ pub(super) fn one_layer(
     }
     let (arity, body) = binders(value);
     fold(&t, f, body, arity)
-}
-
-/// `(fun x => b) a ..` with its head redexes reduced.
-fn beta_head(mut t: c::TmTree) -> c::TmTree {
-    // the arguments not taken yet, the first on top
-    let mut args = vec![];
-    loop {
-        t = match t {
-            c::TmTree::App { f, a } => {
-                args.push(*a);
-                *f
-            }
-            c::TmTree::Lam { domain, body } => match args.pop() {
-                Some(a) => instantiate(&body, &a),
-                None => return c::TmTree::Lam { domain, body },
-            },
-            head => return apps(head, args.into_iter().rev()),
-        };
-    }
 }
 
 /// `t` and its arguments, when `t` is a constant applied to them.
@@ -155,7 +138,7 @@ fn fold(t: &c::TmTree, f: &c::TmTree, body: &c::TmTree, arity: u32) -> c::TmTree
         // `found[i]` is binder `i` counted from the innermost.
         return apps(f.clone(), xs.into_iter().rev());
     }
-    let go = |u: &c::TmTree| Box::new(fold(u, f, body, arity));
+    let go = |u: &c::TmTree| Arc::new(fold(u, f, body, arity));
     match t {
         c::TmTree::App { f: g, a } => c::TmTree::App { f: go(g), a: go(a) },
         c::TmTree::Lam { domain, body: b } => c::TmTree::Lam {
@@ -453,25 +436,25 @@ impl Opening {
         } else {
             (
                 Pi {
-                    domain: Box::new(Bound { i: 1 }),
-                    body: Box::new(shift(&self.call, 3)),
+                    domain: Arc::new(Bound { i: 1 }),
+                    body: Arc::new(shift(&self.call, 3)),
                 },
                 Lam {
-                    domain: Box::new(self.call.clone()),
-                    body: Box::new(Bound { i: 0 }),
+                    domain: Arc::new(self.call.clone()),
+                    body: Arc::new(Bound { i: 0 }),
                 },
             )
         };
         let universe = Sort { u: 0 };
         let motive = Lam {
-            domain: Box::new(universe.clone()),
-            body: Box::new(Lam {
-                domain: Box::new(c::tree::eq(
+            domain: Arc::new(universe.clone()),
+            body: Arc::new(Lam {
+                domain: Arc::new(c::tree::eq(
                     universe.clone(),
                     shift(&self.call, 1),
                     Bound { i: 0 },
                 )),
-                body: Box::new(body),
+                body: Arc::new(body),
             }),
         };
         let rec = apps(

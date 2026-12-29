@@ -207,7 +207,7 @@ impl Lower<'_, '_> {
             .expect("verified program uses the slot stack");
         // A separately linked JIT unit reaches the image's globals through
         // the GOT. They can be arbitrarily far from this function.
-        let colocated = self.shared.imports.is_some();
+        let colocated = self.shared.fputs.is_some();
         (
             self.data_address(base, colocated),
             self.data_address(top, colocated),
@@ -241,7 +241,7 @@ impl Lower<'_, '_> {
     fn element(&mut self, base: ir::Value, ty: TypeId, ix: Index) -> (ir::Value, TypeId) {
         let (base, t) = match self.shared.p.types[ty.0] {
             Type::Array(t, _) => (base, t),
-            Type::Slice(t) => (
+            Type::Slice(t) | Type::Pointer(t) => (
                 self.b.ins().load(types::I64, MemFlagsData::new(), base, 0),
                 t,
             ),
@@ -655,6 +655,7 @@ impl Lower<'_, '_> {
                     value: self.b.ins().func_addr(types::I64, r),
                 }
             }
+            Operand::Address(_) => unreachable!("only the value of a static has it"),
             Operand::Read(ref p) => {
                 let (ptr, ty) = self.place(p);
                 self.load(ptr, ty)
@@ -748,14 +749,14 @@ impl Lower<'_, '_> {
         self.b.ins().symbol_value(types::I64, global)
     }
     fn abort(&mut self, message: usize) {
-        if let Some(imports) = self.shared.imports {
+        if let Some(fputs) = &self.shared.fputs {
             let addr = self.data_address(self.shared.messages[message].0, true);
             let stderr = self.data_address(self.shared.stderr.unwrap(), false);
             let stream = self
                 .b
                 .ins()
                 .load(types::I64, MemFlagsData::new(), stderr, 0);
-            self.raw_call(&imports.fputs, &[addr, stream]);
+            self.raw_call(fputs, &[addr, stream]);
             self.raw_call(&self.shared.abort, &[]);
         } else {
             let payload = self.b.ins().iconst(types::I64, message as i64);
@@ -1251,10 +1252,8 @@ impl Lower<'_, '_> {
                 }
             }
             proverb_erase::Value::TryAlloc(size, align) => {
-                let imports = self
-                    .shared
-                    .imports
-                    .ok_or("system allocation requires the AOT runtime")?;
+                let aligned_alloc = self.shared.aligned_alloc.as_ref();
+                let aligned_alloc = aligned_alloc.expect("declared for an allocation");
                 let size = self.operand(size).value;
                 let align = self.operand(align).value;
                 let word = self.b.ins().iconst(types::I64, 8);
@@ -1271,7 +1270,7 @@ impl Lower<'_, '_> {
                 let null = self.b.ins().iconst(types::I64, 0);
                 self.b.ins().brif(fits, alloc, &[], done, &[null.into()]);
                 self.b.switch_to_block(alloc);
-                let p = self.raw_call(&imports.aligned_alloc, &[align, n])[0];
+                let p = self.raw_call(aligned_alloc, &[align, n])[0];
                 self.b.ins().jump(done, &[p.into()]);
                 self.b.switch_to_block(done);
                 Value {
@@ -1305,16 +1304,20 @@ impl Lower<'_, '_> {
             }
         })
     }
+    /// Store the value that an atomic step found.
+    fn store_old(&mut self, old: &Option<Place>, ty: TypeId, value: ir::Value) {
+        if let Some(old) = old {
+            let (to, _) = self.place(old);
+            self.store(to, Value { ty, value });
+        }
+    }
     /// Return whether control can reach the following statement.
     fn stmt(&mut self, id: StmtId) -> Result<bool> {
         match &self.f.statements[id.0] {
             Stmt::Free(o) => {
-                let imports = self
-                    .shared
-                    .imports
-                    .ok_or("system free requires the AOT runtime")?;
+                let free = self.shared.free.as_ref().expect("declared for a release");
                 let p = self.operand(o).value;
-                self.raw_call(&imports.free, &[p]);
+                self.raw_call(free, &[p]);
             }
             Stmt::SlotRelease(mark) => {
                 let mark = self.operand(mark).value;
@@ -1347,6 +1350,75 @@ impl Lower<'_, '_> {
                 self.b.call_memmove(self.shared.target, dst, src, n);
                 self.b.ins().jump(done, &[]);
                 self.b.switch_to_block(done);
+            }
+            // Cranelift's atomic steps are all sequentially consistent, which
+            // is every order's step or a stronger one.
+            Stmt::Fence(_) => {
+                self.b.ins().fence();
+            }
+            Stmt::Atomic {
+                op, old, at, value, ..
+            } => {
+                let value = value.as_ref().map(|v| self.operand(v).value);
+                let (ptr, ty) = self.place(at);
+                let flags = MemFlagsData::new();
+                let Some(value) = value else {
+                    let t = self.scalar(ty).ok_or("an atomic step on a wide value")?;
+                    let found = self.b.ins().atomic_load(t, flags, ptr);
+                    self.store_old(old, ty, found);
+                    return Ok(true);
+                };
+                let signed = matches!(
+                    self.shared.p.types[ty.0],
+                    Type::Integer { signed: true, .. }
+                );
+                use ir::AtomicRmwOp as R;
+                let rmw = match op {
+                    AtomicOp::Store => {
+                        self.b.ins().atomic_store(flags, value, ptr);
+                        return Ok(true);
+                    }
+                    AtomicOp::Swap => R::Xchg,
+                    AtomicOp::Add => R::Add,
+                    AtomicOp::Sub => R::Sub,
+                    AtomicOp::And => R::And,
+                    AtomicOp::Or => R::Or,
+                    AtomicOp::Xor => R::Xor,
+                    AtomicOp::Min if signed => R::Smin,
+                    AtomicOp::Min => R::Umin,
+                    AtomicOp::Max if signed => R::Smax,
+                    AtomicOp::Max => R::Umax,
+                    AtomicOp::Load | AtomicOp::CompareExchange | AtomicOp::Fence => {
+                        return Err("an atomic step with a value it doesn't take".into());
+                    }
+                };
+                let t = self.scalar(ty).ok_or("an atomic step on a wide value")?;
+                let found = self.b.ins().atomic_rmw(t, flags, rmw, ptr, value);
+                self.store_old(old, ty, found);
+            }
+            Stmt::CompareExchange {
+                done,
+                old,
+                at,
+                expected,
+                new,
+                ..
+            } => {
+                let expected = self.operand(expected).value;
+                let new = self.operand(new).value;
+                let (ptr, ty) = self.place(at);
+                let flags = MemFlagsData::new();
+                let found = self.b.ins().atomic_cas(flags, ptr, expected, new);
+                let same = self.b.ins().icmp(IntCC::Equal, found, expected);
+                let (to, bool) = self.place(done);
+                self.store(
+                    to,
+                    Value {
+                        ty: bool,
+                        value: same,
+                    },
+                );
+                self.store_old(&Some(old.clone()), ty, found);
             }
             Stmt::SetBytes(dst, b, n) => {
                 let dst = self.operand(dst).value;
@@ -1513,8 +1585,7 @@ impl Lower<'_, '_> {
         let value = match &self.shared.bindings[&self.f.name] {
             Binding::AllocU32 => {
                 let size = self.b.ins().iconst(types::I64, 4);
-                let ptr =
-                    self.raw_call(&self.shared.imports.expect("AOT runtime").malloc, &[size])[0];
+                let ptr = self.raw_call(&self.shared.imports[&id], &[size])[0];
                 let present = self.b.ins().icmp_imm_s(IntCC::NotEqual, ptr, 0);
                 self.require(present, 5);
                 Value {
@@ -1540,10 +1611,7 @@ impl Lower<'_, '_> {
                 self.require(fits, 5);
                 let keep = self.b.ins().bnot(mask);
                 let size = self.b.ins().band(sum, keep);
-                let ptr = self.raw_call(
-                    &self.shared.imports.expect("AOT runtime").aligned_alloc,
-                    &[args[0].value, size],
-                )[0];
+                let ptr = self.raw_call(&self.shared.imports[&id], &[args[0].value, size])[0];
                 let present = self.b.ins().icmp_imm_s(IntCC::NotEqual, ptr, 0);
                 self.require(present, 5);
                 Value {
@@ -1552,10 +1620,7 @@ impl Lower<'_, '_> {
                 }
             }
             Binding::Free => {
-                self.raw_call(
-                    &self.shared.imports.expect("AOT runtime").free,
-                    &[args[0].value],
-                );
+                self.raw_call(&self.shared.imports[&id], &[args[0].value]);
                 self.operand(&Operand::Unit)
             }
             Binding::External(_) => {
@@ -1571,7 +1636,7 @@ impl Lower<'_, '_> {
                         _ => arg,
                     })
                     .collect::<Vec<_>>();
-                let decl = &self.shared.imports.expect("AOT runtime").external[&id];
+                let decl = &self.shared.imports[&id];
                 let (path, seen) = p.c_value(self.f.result);
                 let value = self.call(decl, seen, &args)?;
                 if path.is_empty() {

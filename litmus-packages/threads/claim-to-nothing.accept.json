@@ -1,0 +1,14 @@
+{
+  "question": "May a program make a claim to nothing, and give it up again?",
+  "spec": [
+    "corp.trait",
+    "env.birth"
+  ],
+  "rfc": "0174",
+  "issue": "issues/steps-of-claims.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use foundation::corp::{end_claim, no_claim};\nuse std::heap::HeapStake;\nuse std::perm::Heap;\n\nfn none() {\n    let (_, xt, h) = no_claim<HeapStake, Heap>();\n    end_claim(h) # (xt)\n}\n\nfn main() -> u32 {\n    none();\n    0\n}\n"
+  }
+}

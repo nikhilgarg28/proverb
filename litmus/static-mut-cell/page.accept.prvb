@@ -1,0 +1,23 @@
+//~ question: Can the Heap keep a static page, and does the static take it back?
+//~ spec: mem.block.raw, static.mut.init, static.align, mem.block.uninit
+//~ rfc: 0128
+
+use std::alloc::Raw;
+use std::mem::{INLINE, MemBlock};
+use std::ops::abort;
+use std::perm::{Abort, Globals, Heap};
+
+static mut POOL: MemBlock<65536, 4096> = MemBlock::UNINIT;
+
+fn main() -> u32 needs(Globals, Heap, Abort) {
+    let Some(cell) = POOL.acquire() else { abort() };
+    let (a, q) = MemBlock::into_raw(cell);
+    let _here: @(a === POOL.loc()) = _;
+    let page = Raw<a, 65536>::adopt<4096, INLINE>(q);
+    let (q, block) = page.release<4096, INLINE>();
+    let cell = MemBlock<65536, 4096>::from_raw<a>(q);
+    POOL.release(cell);
+    42
+}
+
+//~ run: main() => 42

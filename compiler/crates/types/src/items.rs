@@ -8,8 +8,8 @@ use crate::count::NoCount;
 use crate::replay::{Reuse, Revisions, SourceCache};
 use crate::revise::{Pending, ReportReads};
 use crate::ty::{
-    FastMap, HIDDEN_COPY, HIDDEN_LINEAR, HIDDEN_LOGICAL, IntTy, Interner, Kind, List, Std, Store,
-    Ty,
+    FastMap, HIDDEN_COPY, HIDDEN_LINEAR, HIDDEN_LOCAL, HIDDEN_LOGICAL, IntTy, Interner, Kind, List,
+    Std, Store, Ty,
 };
 use proverb_resolve::names::{BUILTIN, PLANNED, Standing};
 use proverb_resolve::{
@@ -52,6 +52,10 @@ pub struct Generic {
     pub opaque_index: Option<ItemId>,
     /// `T: ?Discard`
     pub maybe_linear: bool,
+    /// `T: ?Send`: its values may have to stay on one thread
+    /// (`types.class.send`)
+    #[serde(default)]
+    pub maybe_local: bool,
     /// `T: Copy`
     pub copy: bool,
     /// `T: Logical`: its snapshot is itself (`types.logical.snapshot`)
@@ -137,6 +141,10 @@ pub struct AdtSig {
     /// May be constructed for an omitted contract entry.
     #[serde(default)]
     pub ambient: bool,
+    /// declared `#[derive(Literal)]`: a constant may be of it
+    /// (`types.class.literal`)
+    #[serde(default)]
+    pub literal: bool,
     /// where the class is written, or the name if it is not
     pub class_span: Span,
     /// The type of each logical parameter that is not an opaque key
@@ -227,6 +235,8 @@ pub struct AssociatedSig {
     pub token: u32,
     pub copy: bool,
     pub discard: bool,
+    /// not declared `?Send` (`types.class.send`)
+    pub send: bool,
     /// The declaration supplies an erased type in its checked logical witness.
     pub logical: bool,
     /// The member's own logical parameters, `type Bound<p: Prop>`.
@@ -281,6 +291,10 @@ pub struct ArmSig {
 pub struct TraitSig {
     pub file: FileId,
     pub node: u32,
+    /// `trait T: ?Send`: a type that stays on one thread may implement it
+    /// (`types.class.send`)
+    #[serde(default)]
+    pub local: bool,
     pub generics: Vec<Generic>,
     /// Uses the same Self-then-trait parameter scope as member signatures.
     pub bounds: Vec<TraitApplication>,
@@ -296,7 +310,6 @@ pub struct NeedSlot {
     pub label: Option<String>,
     pub span: Span,
     pub proof: bool,
-    pub conditional: bool,
     /// Index in FnSig::contract_tys. Absent for proof entries and for
     /// entries whose type could not be lowered by this stage.
     pub permission: Option<usize>,
@@ -532,15 +545,28 @@ pub struct ImplSig {
     /// space. Derived after merging files, never given fake syntax nodes.
     #[serde(default)]
     pub inherited: Vec<(String, Ty)>,
-    /// An implementation with no trait: its associated constants, each by
-    /// its name, its declaration's node and its declared type
+    /// An implementation with no trait: its associated constants
     /// (`Type::NAME`).
     #[serde(default)]
-    pub consts: Vec<(String, u32, Ty)>,
+    pub consts: Vec<ConstSig>,
     /// `derive impl<T> Tr for T`: the one implementation of a derived
     /// trait, for every type (`gen.impl.no-blanket`)
     #[serde(default)]
     pub derived: bool,
+}
+
+/// An associated constant (`items.impl.const`).
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct ConstSig {
+    pub name: String,
+    /// its declaration
+    pub node: u32,
+    /// the type it is declared with
+    pub ty: Ty,
+    /// The constant as a function ([`constant_fn`]): one of a logical type,
+    /// one whose value has parts, or one whose implementation has parameters,
+    /// which a use instantiates.
+    pub function: Option<FnId>,
 }
 
 impl TraitSig {
@@ -693,6 +719,9 @@ pub struct Sigs {
     /// (`gen.any.layout`).
     #[serde(skip)]
     pub(crate) held_inline: crate::finite::HeldInline,
+    /// What each struct, enum and union reaches (`types.class.send`).
+    #[serde(skip)]
+    pub(crate) reached: crate::send::Table,
     /// How many files, from the first, the passes over every declaration
     /// have been through already: a prefix's (`TypesPrefix`). What those
     /// passes find of a declaration there reads only declarations there.
@@ -732,6 +761,10 @@ pub struct Sigs {
     pub model_trait: Option<ItemId>,
     /// `Typed` (`logic.typeid`), decided from a type's structure.
     pub typed_trait: Option<ItemId>,
+    /// `OneThread` (language item `one_thread`): what reaches it has no
+    /// `Send` (`types.class.send`)
+    #[serde(default)]
+    pub one_thread: Option<ItemId>,
     /// std's `List` (lang item `list`): the model of array and slice
     /// contents
     #[serde(skip)]
@@ -794,6 +827,9 @@ pub struct Sigs {
     pub diags: Vec<(FileId, Diagnostic)>,
 }
 
+/// The type of a `static mut`'s name, `StaticMut` (`static.mut.handle`).
+const STATIC_MUT: &str = "mem.static_mut";
+
 impl Sigs {
     /// The default of a type parameter that a declaration of `file` lists.
     /// Only one that is written is a read of that declaration.
@@ -818,6 +854,20 @@ impl Sigs {
             .map(|(name, &id)| (name.as_str(), id))
     }
 
+    /// The type that the constant or static `id` is declared with, which is
+    /// its value's. The name of a `static mut` has another one, in `values`.
+    pub(crate) fn declared(&self, reader: &Reader<'_>, id: ItemId) -> Option<Ty> {
+        let ty = *self.values.get(&id)?;
+        let item = reader.item(id);
+        let mutable = item.kind == ItemKind::Static
+            && reader.node(item.file, item.node).child(K::Mut).is_some();
+        match self.interner.kind(ty) {
+            Kind::Adt(handle, args) if mutable && reader.std().is_lang(handle, STATIC_MUT) => {
+                Some(self.interner.at(args, 0))
+            }
+            _ => Some(ty),
+        }
+    }
     /// Whether every type meets the trait `id`, asking nothing of an
     /// implementation: only Model (types.logical.model).
     pub fn met_by_every(&self, id: ItemId) -> bool {
@@ -1108,12 +1158,6 @@ impl<'r> Reader<'r> {
     pub fn is_lang(&self, id: ItemId, name: &str) -> bool {
         crate::record::record(crate::record::Dep::Item(id));
         self.std().is_lang(id, name)
-    }
-
-    /// Whether an item is one of the logical comparison traits.
-    pub fn is_model_relation(&self, id: ItemId) -> bool {
-        crate::record::record(crate::record::Dep::Item(id));
-        self.std().is_model_relation(id)
     }
 
     /// A structural model or a derive fully represented by generated
@@ -1508,8 +1552,9 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 let b = self.ty(b);
                 self.mk(Kind::Arrow(a, b))
             }
-            // `fn(P1, .., Pn) -> R` (`fn.pointer`): a parameter keeps its
-            // mode; the result is a value, `()` when it is not written
+            // `fn(P1, .., Pn) -> R needs(..) gives(..)` (`fn.pointer`): a
+            // parameter and an entry keep their mode; the result is a
+            // value, `()` when it is not written
             K::FnType => {
                 let ext = n.child(K::Extern).is_some();
                 let mut params = Vec::new();
@@ -1540,6 +1585,25 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                         self.mk(Kind::Tuple(l))
                     }
                 };
+                for (clause, gives) in [(K::Needs, false), (K::Gives, true)] {
+                    for entry in contract_entries(n, clause) {
+                        let Some(written) = entry.children().find(|c| is_type_node(c.kind()))
+                        else {
+                            continue;
+                        };
+                        let (mode, inner) = mode_of(written);
+                        let ty = match inner {
+                            Some(inner) => self.ty(inner),
+                            None => self.unknown(),
+                        };
+                        let ty = match mode {
+                            Mode::Val => ty,
+                            Mode::Shr => self.mk(Kind::Lent(ty, false)),
+                            Mode::Mut => self.mk(Kind::Lent(ty, true)),
+                        };
+                        params.push(self.mk(Kind::Entry(ty, gives)));
+                    }
+                }
                 let l = self.interner.mk_list(&params);
                 self.mk(Kind::FnPtr(l, result, ext))
             }
@@ -1666,6 +1730,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             match std_name(def).map(|(name, _, _)| name) {
                 Some("Copy") => flags |= HIDDEN_COPY,
                 Some("Discard") if bound.child(K::Question).is_some() => flags |= HIDDEN_LINEAR,
+                Some("Send") if bound.child(K::Question).is_some() => flags |= HIDDEN_LOCAL,
                 Some("Logical") => flags |= HIDDEN_LOGICAL,
                 _ => {}
             }
@@ -1902,7 +1967,9 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
         let file = self.reader.item(owner).file;
         let mut scope = Vec::new();
         if receiver.is_some() {
-            scope.push(self_generic());
+            let item = self.reader.item(owner);
+            let decl = self.reader.node(item.file, item.node);
+            scope.push(self_generic(local_self(self.reader, item.file, decl)));
         }
         scope.extend(params.iter().cloned());
         let mut missing = None;
@@ -2562,6 +2629,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             };
             let mut copy = false;
             let mut discard = true;
+            let mut send = true;
             let mut logical = false;
             let nodes = member
                 .child(K::Bounds)
@@ -2580,6 +2648,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 match class.map(|(name, _, _)| name) {
                     Some("Copy") => copy = true,
                     Some("Discard") if bound.child(K::Question).is_some() => discard = false,
+                    Some("Send") if bound.child(K::Question).is_some() => send = false,
                     Some("Logical") => logical = true,
                     _ => {}
                 }
@@ -2654,6 +2723,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 token: token.index(),
                 copy,
                 discard,
+                send,
                 logical,
                 indexed: member.child(K::Generics).is_some() || member.child(K::Params).is_some(),
                 bounds,
@@ -2683,7 +2753,8 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 .filter(|b| b.kind() == K::Bound)
                 .map(|b| b.index())
                 .collect();
-            let mut params = vec![self_generic()];
+            let decl = self.reader.node(item.file, item.node);
+            let mut params = vec![self_generic(local_self(self.reader, item.file, decl))];
             params.extend(generics_of(self.reader, app.interface));
             let args: Vec<_> = std::iter::once(app.receiver)
                 .chain(app.arguments.iter().copied())
@@ -3442,10 +3513,11 @@ pub(crate) fn read_generics(
 ) -> Vec<Generic> {
     let text = reader.text(file);
     let mut out = outer.to_vec();
-    let Some(g) = decl.child(K::Generics) else {
-        return out;
-    };
-    for p in g.children() {
+    for p in decl
+        .child(K::Generics)
+        .into_iter()
+        .flat_map(|g| g.children())
+    {
         let Some(name) = p.child(K::Ident) else {
             continue;
         };
@@ -3459,6 +3531,7 @@ pub(crate) fn read_generics(
             },
             opaque_index: None,
             maybe_linear: false,
+            maybe_local: false,
             copy: false,
             logical: false,
             bound_nodes: p
@@ -3500,6 +3573,8 @@ pub(crate) fn read_generics(
                             generic.kind = GenericKind::Logical;
                         } else if std == "Discard" && question {
                             generic.maybe_linear = true;
+                        } else if std == "Send" && question {
+                            generic.maybe_local = true;
                         } else if std == "Copy" {
                             generic.copy = true;
                         } else if std == "Logical" {
@@ -3546,7 +3621,90 @@ pub(crate) fn read_generics(
         }
         out.push(generic);
     }
+    where_classes(reader, file, decl, &mut out, outer.len());
     out
+}
+
+/// Gives each parameter in scope of `decl` the classes that `decl`'s
+/// `where` clause asks of it: `where T: Copy` is `T: Copy`. Those asked of
+/// an associated type are not a parameter's. A `Copy` type is `Discard`; the
+/// parameters from `own` on are `decl`'s, and one of those that is `?Discard`
+/// too is an error (`types.class.copy`).
+fn where_classes(
+    reader: &Reader<'_>,
+    file: FileId,
+    decl: Node<'_>,
+    scope: &mut [Generic],
+    own: usize,
+) {
+    for (parameter, bound) in where_class_bounds(reader, file, decl) {
+        let asked = scope
+            .iter_mut()
+            .enumerate()
+            .rev()
+            .find(|(_, g)| names(parameter, g));
+        match (asked, bound) {
+            (Some((i, g)), "Copy") => {
+                g.copy = true;
+                g.maybe_linear &= i >= own;
+            }
+            (Some((_, g)), "Discard") => g.maybe_linear = false,
+            (Some((_, g)), "Send") => g.maybe_local = false,
+            _ => {}
+        }
+    }
+}
+
+/// Whether `decl`'s `where` clause asks `class` of its parameter `g`.
+pub(crate) fn asked_in_where(
+    reader: &Reader<'_>,
+    file: FileId,
+    decl: Node<'_>,
+    g: &Generic,
+    class: &str,
+) -> bool {
+    where_class_bounds(reader, file, decl).any(|(parameter, c)| c == class && names(parameter, g))
+}
+
+/// Whether `def` is the parameter `g`: one that is declared, or the `Self`
+/// of a trait, parameter 0 inside it.
+fn names(def: Def, g: &Generic) -> bool {
+    match def {
+        Def::Local(l) => l.kind == LocalKind::Generic && l.decl == g.decl,
+        Def::SelfType => g.decl == u32::MAX && g.name == "Self",
+        _ => false,
+    }
+}
+
+/// The name that a `where` predicate is on, unless it is on a longer type.
+pub(crate) fn where_receiver(reader: &Reader<'_>, file: FileId, pred: Node<'_>) -> Option<Def> {
+    let path = pred.child(K::PathType)?;
+    let mut segments = path.children().filter(|c| c.kind() == K::PathSeg);
+    if segments.next().is_none() || segments.next().is_some() {
+        return None;
+    }
+    reader.def(file, last_segment(path)?.index())
+}
+
+/// What `decl`'s `where` clause asks of plain names: each with the name of
+/// the compiler-known class it has to have.
+fn where_class_bounds<'a>(
+    reader: &'a Reader<'_>,
+    file: FileId,
+    decl: Node<'a>,
+) -> impl Iterator<Item = (Def, &'static str)> + 'a {
+    where_predicates(decl).flat_map(move |pred| {
+        let receiver = where_receiver(reader, file, pred);
+        pred.child(K::Bounds)
+            .into_iter()
+            .flat_map(|b| b.children())
+            .filter(|b| b.kind() == K::Bound && b.child(K::Question).is_none())
+            .filter_map(move |b| {
+                let last = b.child(K::PathType).and_then(last_segment)?;
+                let (name, _, _) = std_name(reader.def(file, last.index()))?;
+                Some((receiver?, name))
+            })
+    })
 }
 
 /// The value of a numeral written as a type argument, `7` in `Right<7>`,
@@ -3569,14 +3727,27 @@ pub(crate) fn numeral_argument(text: &str, arg: Node<'_>) -> Option<u64> {
     }
 }
 
-/// The `Self` of a trait, its parameter 0 inside it.
-pub(crate) fn self_generic() -> Generic {
+/// Whether a trait's bounds mark its `Self`, as in `trait T: ?Send`.
+fn local_self(reader: &Reader<'_>, file: FileId, decl: Node<'_>) -> bool {
+    let bounds = decl.child(K::Bounds).into_iter().flat_map(|b| b.children());
+    let mut marked = bounds.filter(|b| b.child(K::Question).is_some());
+    marked.any(|b| {
+        let last = b.child(K::PathType).and_then(last_segment);
+        let def = last.and_then(|t| reader.def(file, t.index()));
+        matches!(std_name(def), Some(("Send", _, _)))
+    })
+}
+
+/// The `Self` of a trait, its parameter 0 inside it, and whether the trait
+/// marks it `?Send`.
+pub(crate) fn self_generic(local: bool) -> Generic {
     Generic {
         decl: u32::MAX,
         name: "Self".into(),
         kind: GenericKind::Type,
         opaque_index: None,
         maybe_linear: true,
+        maybe_local: local,
         copy: false,
         logical: false,
         bound_nodes: Vec::new(),
@@ -3604,6 +3775,8 @@ pub(crate) struct DeclaredClass {
     pub phantom: bool,
     /// May be constructed for an omitted contract entry.
     pub ambient: bool,
+    /// `#[derive(Literal)]` (`types.class.literal`)
+    pub literal: bool,
     pub span: Option<Span>,
 }
 
@@ -3640,6 +3813,7 @@ pub(crate) fn declared_class(reader: &Reader<'_>, id: ItemId) -> DeclaredClass {
             Some("Logical") => class.logical = true,
             Some("Phantom") => class.phantom = true,
             Some("Ambient") if !bang => class.ambient = true,
+            Some("Literal") if !bang => class.literal = true,
             _ => {}
         }
     }
@@ -4124,6 +4298,7 @@ fn finish(mut sigs: Sigs, resolved: &Resolved) -> Sigs {
     inherit_bounds(&mut sigs, resolved);
     sigs.model_trait = resolved.world.lang_item("model");
     sigs.typed_trait = resolved.world.lang_item("typed");
+    sigs.one_thread = resolved.world.lang_item("one_thread");
     runtime_parameters_in_logic(&mut sigs);
     sigs.list_adt = resolved.world.lang_item("list");
     sigs.drop_trait = resolved.world.lang_item("drop");
@@ -4397,7 +4572,7 @@ fn class_arguments(sigs: &mut Sigs, reader: &Reader<'_>, file_id: FileId, within
                 ));
             }
         }
-        if !matches!(class, Some(("Copy" | "Discard" | "Ambient", _, _))) {
+        if !matches!(class, Some(("Copy" | "Discard" | "Send" | "Ambient", _, _))) {
             continue;
         }
         for args in path
@@ -4627,6 +4802,7 @@ fn data(
         logical,
         phantom,
         ambient,
+        literal,
         span: class_span,
     } = declared_class(reader, id);
     let (class_file, class_node) = world.attributed(id);
@@ -4800,6 +4976,7 @@ fn data(
             logical,
             phantom,
             ambient,
+            literal,
             class_span: class_span.unwrap_or(item.name_span),
             logical_tys,
         },
@@ -4840,12 +5017,14 @@ fn interface(
     }
     let decl = reader.node(item.file, item.node);
     let generics = read_generics(reader, item.file, decl, &[]);
+    let local = local_self(reader, item.file, decl);
     let mut outer = vec![Generic {
         decl: u32::MAX,
         name: "Self".into(),
         kind: GenericKind::Type,
         opaque_index: None,
         maybe_linear: true,
+        maybe_local: local,
         copy: false,
         logical: trait_logical(reader, id, &mut Vec::new()),
         bound_nodes: vec![],
@@ -4966,6 +5145,7 @@ fn interface(
     let declaration = TraitSig {
         file: item.file,
         node: item.node,
+        local,
         generics,
         bounds,
         equalities,
@@ -5037,46 +5217,25 @@ fn value(
         equalities: Vec::new(),
     };
     let ty = lower.ty(tnode);
+    // the name of a `static mut` is its handle (`static.mut.handle`)
+    let ty = match world.lang_item(STATIC_MUT) {
+        Some(handle) if item.kind == ItemKind::Static && decl.child(K::Mut).is_some() => {
+            let stored = sigs.interner.mk_list(&[ty]);
+            sigs.interner.mk(Kind::Adt(handle, stored))
+        }
+        _ => ty,
+    };
     sigs.values.insert(id, ty);
     // a constant of a logical type is a logical constant
     // (`const.logical`): a logic fn with no parameters, whose body is
     // the initializer, so that logical code calls it and a proof
-    // unfolds it as any logic fn
-    if item.kind == ItemKind::Const && logical_type_node(reader, item.file, tnode) {
-        let text = reader.text(item.file);
-        let name = decl.child(K::Ident);
-        sigs.fns.push(FnSig {
-            projected_copy: Vec::new(),
-            inherited_generics: 0,
-            needs: Vec::new(),
-            name: name.map_or_else(String::new, |n| n.text(text).to_string()),
-            file: item.file,
-            node: decl.index(),
-            name_span: name.map_or(decl.span(), |n| n.span()),
-            vis: reader.unrecorded().world.visibility_of(item.file, decl),
-            visibility_file: item.file,
-            generics: Vec::new(),
-            logical_tys: Vec::new(),
-            receiver: None,
-            written_receiver: None,
-            params: Vec::new(),
-            contract_tys: Vec::new(),
-            ret: ty,
-            ret_mode: Mode::Val,
-            ret_places: Vec::new(),
-            ret_span: Some(tnode.span()),
-            logic: true,
-            erase: false,
-            owner: None,
-            self_ty: None,
-            trait_owner: None,
-            bounds: Vec::new(),
-            equalities: Vec::new(),
-            filled: Vec::new(),
-            restated_by: None,
-            restates: None,
-            decidable: None,
-        });
+    // unfolds it as any logic fn. One whose value has parts is a
+    // function too: where the parts are not visible, using the constant
+    // calls it (`const.use`)
+    let logical = logical_type_node(reader, item.file, tnode);
+    if item.kind == ItemKind::Const && (logical || in_parts(sigs.interner.kind(ty))) {
+        let constant = constant_fn(reader, item.file, decl, ty, logical, None);
+        sigs.fns.push(constant);
     }
 }
 
@@ -5175,13 +5334,26 @@ fn proposition(
 /// cut into runs, and so however many threads collected them.
 /// Merge the signatures of runs of files, after those of `out`'s files.
 fn merge(
-    mut out: Sigs,
+    out: Sigs,
     parts: impl IntoIterator<Item = Sigs>,
     aliases: crate::record::ItemTable<(FileId, u32)>,
     file_of: impl Fn(ItemId) -> FileId,
 ) -> Sigs {
     // what `out` starts with is indexed already
     let indexed = out.impls.len();
+    let mut out = joined(out, parts, file_of);
+    index_impls_from(&mut out, indexed);
+    out.aliases = aliases;
+    out
+}
+
+/// The rows of `parts` after those of `out`, with nothing that finds an
+/// implementation.
+pub(crate) fn joined(
+    mut out: Sigs,
+    parts: impl IntoIterator<Item = Sigs>,
+    file_of: impl Fn(ItemId) -> FileId,
+) -> Sigs {
     for part in parts {
         let fn_base = out.fns.len() as u32;
         let impl_base = out.impls.len() as u32;
@@ -5225,6 +5397,9 @@ fn merge(
             }
             while let Some(imp) = impls.get_mut(i).filter(|imp| imp.file == file) {
                 imp.map_types(&mut mv);
+                for f in imp.consts.iter_mut().filter_map(|c| c.function.as_mut()) {
+                    f.0 += fn_base;
+                }
                 for m in &mut imp.methods {
                     m.0 += fn_base;
                 }
@@ -5294,8 +5469,6 @@ fn merge(
         }
         out.diags.extend(part.diags);
     }
-    index_impls_from(&mut out, indexed);
-    out.aliases = aliases;
     out
 }
 
@@ -5357,8 +5530,8 @@ impl TraitSig {
 impl ImplSig {
     pub(crate) fn map_types(&mut self, mv: &mut impl FnMut(Ty) -> Ty) {
         self.self_ty = mv(self.self_ty);
-        for (_, _, t) in &mut self.consts {
-            *t = mv(*t);
+        for c in &mut self.consts {
+            c.ty = mv(c.ty);
         }
         for t in self.interface_args.iter_mut().flatten() {
             *t = mv(*t);
@@ -5685,9 +5858,8 @@ fn implementation(
     let equalities = std::mem::take(&mut lower.equalities);
     let associated = lower.associated(n, None);
     let logical_tys = logical_tys(&mut lower, file, &generics);
-    // its associated constants (`items.impl.const`), each by its name, its
-    // declaration and the type it is declared with
-    let consts: Vec<(String, u32, Ty)> = n
+    // its associated constants (`items.impl.const`)
+    let consts: Vec<ConstSig> = n
         .child(K::ItemList)
         .into_iter()
         .flat_map(|list| list.children())
@@ -5695,7 +5867,12 @@ fn implementation(
         .filter_map(|c| {
             let name = c.child(K::Ident)?.text(text).to_string();
             let tnode = c.children().find(|t| is_type_node(t.kind()))?;
-            Some((name, c.index(), lower.ty(tnode)))
+            Some(ConstSig {
+                name,
+                node: c.index(),
+                ty: lower.ty(tnode),
+                function: None,
+            })
         })
         .collect();
     // A class is derived by the compiler, never implemented
@@ -5704,10 +5881,17 @@ fn implementation(
         && let Some((class, _, _)) = interface
             .as_ref()
             .and_then(|(d, _)| std_name(Some(*d)))
-            .filter(|(name, _, _)| matches!(*name, "Copy" | "Discard" | "Logical" | "Ambient"))
+            .filter(|(name, _, _)| {
+                matches!(
+                    *name,
+                    "Copy" | "Discard" | "Send" | "Logical" | "Ambient" | "Literal"
+                )
+            })
     {
         let help = if class == "Discard" {
             "every type is `Discard` unless it is declared `#[derive(!Discard)]`".to_string()
+        } else if class == "Send" {
+            "a type has `Send` unless one of its parts has to stay on one thread".to_string()
         } else {
             format!("write `#[derive({class})]` on the type's declaration")
         };
@@ -5765,49 +5949,103 @@ fn implementation(
         }
         sigs.impls[id.0 as usize].methods.push(fid);
     }
-}
-
-/// The associated constant `name` of the type `base` names, `usize::MAX`:
-/// one an implementation with no trait for that type declares, and that
-/// implementation. Only an implementation with no parameters, for a type
-/// with no arguments, is looked in: so the constant's declared type is its
-/// type wherever it is named, and which implementation is meant does not
-/// depend on arguments.
-pub(crate) fn associated_const(
-    reader: &Reader<'_>,
-    sigs: &Sigs,
-    base: Def,
-    name: &str,
-) -> Option<(ImplId, usize)> {
-    sigs.impls.iter().enumerate().find_map(|(i, imp)| {
-        let applied = matches!(sigs.interner.global_kind(imp.self_ty),
-            Kind::Adt(_, args) if !sigs.interner.global_list(args).is_empty());
-        if imp.interface.is_some() || !imp.generics.is_empty() || applied {
-            return None;
+    for k in 0..sigs.impls[id.0 as usize].consts.len() {
+        let imp = &sigs.impls[id.0 as usize];
+        let constant = &imp.consts[k];
+        let decl = reader.node(file, constant.node);
+        let logical = decl
+            .children()
+            .find(|c| is_type_node(c.kind()))
+            .is_some_and(|t| logical_type_node(reader, file, t));
+        if logical || !imp.generics.is_empty() || in_parts(sigs.interner.kind(constant.ty)) {
+            let f = constant_fn(reader, file, decl, constant.ty, logical, Some((id, imp)));
+            let fid = FnId(sigs.fns.len() as u32);
+            sigs.fns.push(f);
+            sigs.impls[id.0 as usize].consts[k].function = Some(fid);
         }
-        let k = imp.consts.iter().position(|(n, _, _)| n == name)?;
-        // the type the implementation is written for, by what its name is
-        let head = reader
-            .node(imp.file, imp.node)
-            .children()
-            .find(|c| is_type_node(c.kind()))?;
-        let tok = head
-            .children()
-            .filter(|c| c.kind() == K::PathSeg)
-            .last()?
-            .children()
-            .find(|c| c.kind() == K::Ident)?;
-        (reader.def(imp.file, tok.index()) == Some(base)).then_some((ImplId(i as u32), k))
-    })
+    }
 }
 
-/// The associated constant a value path `Type::NAME` in `file` names
-/// ([`associated_const`]).
+/// Whether a constant of this type has a value with parts.
+fn in_parts(kind: Kind) -> bool {
+    matches!(kind, Kind::Adt(..) | Kind::Tuple(_) | Kind::Array(..))
+}
+
+/// A constant as a function with no parameters, whose body is the
+/// constant's initializer. `owner` is the implementation that declares it.
+fn constant_fn(
+    reader: &Reader<'_>,
+    file: FileId,
+    decl: Node<'_>,
+    ret: Ty,
+    logic: bool,
+    owner: Option<(ImplId, &ImplSig)>,
+) -> FnSig {
+    let name = decl.child(K::Ident);
+    let imp = owner.map(|(_, imp)| imp);
+    FnSig {
+        projected_copy: Vec::new(),
+        inherited_generics: imp.map_or(0, |i| i.generics.len()),
+        needs: Vec::new(),
+        name: name.map_or_else(String::new, |n| n.text(reader.text(file)).to_string()),
+        file,
+        node: decl.index(),
+        name_span: name.map_or(decl.span(), |n| n.span()),
+        vis: reader.unrecorded().world.visibility_of(file, decl),
+        visibility_file: file,
+        generics: imp.map_or_else(Vec::new, |i| i.generics.clone()),
+        logical_tys: imp.map_or_else(Vec::new, |i| i.logical_tys.clone()),
+        receiver: None,
+        written_receiver: None,
+        params: Vec::new(),
+        contract_tys: Vec::new(),
+        ret,
+        ret_mode: Mode::Val,
+        ret_places: Vec::new(),
+        ret_span: decl
+            .children()
+            .find(|c| is_type_node(c.kind()))
+            .map(|t| t.span()),
+        logic,
+        erase: false,
+        owner: owner.map(|(id, _)| id),
+        self_ty: imp.map(|i| i.self_ty),
+        trait_owner: None,
+        bounds: imp.map_or_else(Vec::new, |i| i.bounds.clone()),
+        equalities: imp.map_or_else(Vec::new, |i| i.equalities.clone()),
+        filled: Vec::new(),
+        restated_by: None,
+        restates: None,
+        decidable: None,
+    }
+}
+
+/// What the type an implementation is written for is named by: the
+/// declaration, or the primitive type.
+fn impl_head(reader: &Reader<'_>, imp: &ImplSig) -> Option<Def> {
+    let head = reader
+        .node(imp.file, imp.node)
+        .children()
+        .find(|c| is_type_node(c.kind()))?;
+    let tok = head
+        .children()
+        .filter(|c| c.kind() == K::PathSeg)
+        .last()?
+        .children()
+        .find(|c| c.kind() == K::Ident)?;
+    reader.def(imp.file, tok.index())
+}
+
+/// The associated constant a value path `Type::NAME` in `file` names,
+/// `usize::MAX`, and the implementation with no trait that declares it. A
+/// type has one of the name, whatever its arguments (`mod.method.clash`).
+/// `Self` is the type of `owner`, the implementation the path stands in.
 pub(crate) fn path_const(
     reader: &Reader<'_>,
     sigs: &Sigs,
     file: FileId,
     path: Node<'_>,
+    owner: Option<ImplId>,
 ) -> Option<(ImplId, usize)> {
     let names: Vec<Node<'_>> = path
         .children()
@@ -5820,8 +6058,19 @@ pub(crate) fn path_const(
     let [.., qualifier, last] = names.as_slice() else {
         return None;
     };
-    let base = reader.def(file, qualifier.index())?;
-    associated_const(reader, sigs, base, last.text(reader.text(file)))
+    let base = match reader.def(file, qualifier.index())? {
+        Def::SelfType => impl_head(reader, &sigs.impls[owner?.0 as usize])?,
+        base => base,
+    };
+    let name = last.text(reader.text(file));
+    let declared = |(i, imp): (usize, &ImplSig)| {
+        if imp.interface.is_some() {
+            return None;
+        }
+        let k = imp.consts.iter().position(|c| c.name == name)?;
+        (impl_head(reader, imp) == Some(base)).then_some((ImplId(i as u32), k))
+    };
+    sigs.impls.iter().enumerate().find_map(declared)
 }
 
 /// Each generic's type where it is a logical parameter that is not an
@@ -6147,7 +6396,7 @@ fn function(
                 .map(move |(position, entry)| (clause, position, entry))
         })
         .filter_map(|(clause, position, entry)| {
-            if entry.proof_annotation().is_some() || entry.child(K::If).is_some() {
+            if entry.proof_annotation().is_some() {
                 return None;
             }
             let annotation = entry.children().find(|n| is_type_node(n.kind()))?;
@@ -6174,7 +6423,6 @@ fn function(
             label: entry.child(K::Ident).map(|l| l.text(text).to_owned()),
             span: entry.span(),
             proof: entry.proof_annotation().is_some(),
-            conditional: entry.child(K::If).is_some(),
             permission: contract_tys.iter().position(|e| e.node == entry.index()),
         })
         .collect();
@@ -6260,7 +6508,7 @@ fn occurs(
         | Kind::Trait(_, l)
         | Kind::Hidden(l, _) => list(l, depth, inside, found),
         Kind::Associated(_, _, l, _) => list(l, depth, true, found),
-        Kind::Slice(t) | Kind::HiddenValue(t) | Kind::Lent(t, _) => {
+        Kind::Slice(t) | Kind::HiddenValue(t) | Kind::Lent(t, _) | Kind::Entry(t, _) => {
             occurs(store, t, depth, i, inside, found)
         }
         Kind::Array(a, b) | Kind::Arrow(a, b) | Kind::Equal(a, b) => {
@@ -6313,6 +6561,7 @@ pub(crate) fn shift(store: &mut impl Store, ty: Ty, by: u32, cutoff: u32) -> Ty 
         Kind::Slice(t) => Kind::Slice(shift(store, t, by, cutoff)),
         Kind::HiddenValue(t) => Kind::HiddenValue(shift(store, t, by, cutoff)),
         Kind::Lent(t, m) => Kind::Lent(shift(store, t, by, cutoff), m),
+        Kind::Entry(t, m) => Kind::Entry(shift(store, t, by, cutoff), m),
         Kind::FnPtr(l, r, ext) => {
             Kind::FnPtr(list(store, l, by, cutoff), shift(store, r, by, cutoff), ext)
         }
@@ -6366,6 +6615,7 @@ pub(crate) fn instantiate(store: &mut impl Store, ty: Ty, witnesses: &[Ty], dept
         Kind::Slice(t) => Kind::Slice(instantiate(store, t, witnesses, depth)),
         Kind::HiddenValue(t) => Kind::HiddenValue(instantiate(store, t, witnesses, depth)),
         Kind::Lent(t, m) => Kind::Lent(instantiate(store, t, witnesses, depth), m),
+        Kind::Entry(t, m) => Kind::Entry(instantiate(store, t, witnesses, depth), m),
         Kind::FnPtr(l, r, ext) => Kind::FnPtr(
             list(store, l, witnesses, depth),
             instantiate(store, r, witnesses, depth),

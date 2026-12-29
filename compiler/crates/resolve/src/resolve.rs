@@ -1872,7 +1872,17 @@ impl<'w> R<'w> {
                     .map(|id| self.w.item(*id))
                     .filter(|item| item.module != self.f.module)
             };
-            let elsewhere = same_name().find(|item| self.w.visible(item, self.id));
+            // One that an import can reach: another package's only through
+            // modules that it exports. `foundation` is what std is made of,
+            // so a name that std has too is meant from there.
+            let here = self.w.module(self.f.module).package;
+            let elsewhere = same_name()
+                .filter(|item| {
+                    self.w.visible(item, self.id)
+                        && (self.w.module(item.module).package == here
+                            || self.w.exported_module(item.module))
+                })
+                .min_by_key(|item| self.w.module(item.module).path[0] == "foundation");
             let hidden = same_name().find(|item| !self.w.visible(item, self.id));
             if m.gone.is_some() {
                 // the declaration that is out of scope is the likely intent
@@ -3465,8 +3475,7 @@ impl<'w> R<'w> {
     fn coherence(&mut self, iface: Node<'w>, iface_def: Def, ty: Node<'w>, ty_def: Def) {
         // A structural model belongs to the module of the modeled type.
         // The type checker rejects projections with replacement models.
-        let (ty, ty_def) = if matches!(self.canonical(iface_def), Def::Item(id) if self.w.is_model_relation(id))
-            && matches!(self.canonical(ty_def), Def::Planned(i) if PLANNED[i as usize].0 == "ModelOf")
+        let (ty, ty_def) = if matches!(self.canonical(ty_def), Def::Planned(i) if PLANNED[i as usize].0 == "ModelOf")
             && let Some(inner) = ty
                 .children()
                 .filter_map(|s| s.child(Kind::GenericArgs))
@@ -3846,8 +3855,27 @@ impl<'w> R<'w> {
             // half of a tree is tokens, which hold nothing to resolve
             if !c.is_token() {
                 self.walk(c);
+            } else if c.kind() == Kind::LeftOut {
+                self.left_out(c);
             }
         }
+    }
+
+    /// The names in a branch that configuration leaves out are not looked
+    /// up, but an import that has one of them counts as used (`cfg.helpers`).
+    fn left_out(&mut self, n: Node<'w>) {
+        let mut used = Vec::new();
+        for word in n.left_out_words(&self.f.text) {
+            for ty in [false, true] {
+                for block in &self.blocks {
+                    block.lookup(word, ty);
+                }
+                let imports = &self.w.imports;
+                imports.lookup(self.w, self.f.module, word, ty, self.id, &mut used);
+            }
+        }
+        let used = used.into_iter().map(|origin| (n.index(), origin));
+        self.used_imports.extend(used);
     }
 
     /// A called path: a value, or an alias of a trait value type, which

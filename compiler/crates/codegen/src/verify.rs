@@ -1,4 +1,5 @@
 use super::*;
+use proverb_erase::{AtomicOp, Order};
 use std::collections::HashSet;
 
 // The index owns its keys so keeping it cannot pin a previous linked image.
@@ -210,6 +211,13 @@ fn check_types(
     Ok(())
 }
 
+fn differs(s: &Static) -> String {
+    format!(
+        "{}: static initializer length differs from its type",
+        s.name
+    )
+}
+
 fn verify_program(
     p: &Program,
     threads: usize,
@@ -313,20 +321,21 @@ fn verify_program(
             }
             return Ok(());
         }
-        // A static holds closed constants: one scalar, the elements of an
-        // array, or the fields of a struct, each a constant or a function
-        // address (a member table of a shared generic body).
+        // A static holds closed constants: each scalar in it is a constant or
+        // the address of a function or static (a member table of a shared
+        // generic body).
         if s.init.iter().any(|o| matches!(o, Operand::Read(_))) {
             return Err(format!(
                 "{}: static initializer is not a closed constant",
                 s.name
             ));
         }
-        match p.types[s.ty.0] {
-            Type::Array(t, n) => constants.initializer(s, std::iter::repeat_n(t, n as usize)),
-            Type::Struct(i) => constants.initializer(s, p.structs[i].fields.iter().map(|f| f.ty)),
-            _ => constants.initializer(s, std::iter::once(s.ty)),
+        let mut rest = (s.init.iter(), s.variants.iter());
+        constants.initializer(s, s.ty, &mut rest)?;
+        if rest.0.next().is_some() || rest.1.next().is_some() {
+            return Err(differs(s));
         }
+        Ok(())
     })?;
     // Keep the original diagnostic order.
     proverb_work::try_for_each_index(functions, threads, |job| {
@@ -448,6 +457,7 @@ impl Verify<'_> {
                     .ok_or_else(|| format!("unknown function {id}"))?;
                 self.ty(f.pointer_type())
             }
+            Operand::Address(_) => Err("the address of a static outside a static".into()),
             Operand::Read(ref p) => self.place(p),
             Operand::U32(_) => self.ty(Type::U32),
             Operand::Bool(_) => self.ty(Type::Bool),
@@ -494,14 +504,49 @@ impl Verify<'_> {
             ))
         }
     }
-    fn initializer(&self, s: &Static, parts: impl ExactSizeIterator<Item = TypeId>) -> Result<()> {
-        if s.init.len() != parts.len() {
-            return Err(format!(
-                "{}: static initializer length differs from its type",
-                s.name
-            ));
+    /// Check the part of the static `s` of type `t` against the scalars and
+    /// the variants that are left.
+    fn initializer(
+        &self,
+        s: &Static,
+        t: TypeId,
+        rest: &mut (std::slice::Iter<'_, Operand>, std::slice::Iter<'_, usize>),
+    ) -> Result<()> {
+        match self.p.types[t.0] {
+            Type::Array(t, n) => {
+                for _ in 0..n {
+                    self.initializer(s, t, rest)?;
+                }
+            }
+            Type::Struct(i) => {
+                for f in &self.p.structs[i].fields {
+                    self.initializer(s, f.ty, rest)?;
+                }
+            }
+            Type::Enum(i) => {
+                let v = *rest.1.next().ok_or_else(|| differs(s))?;
+                let v = (self.p.enums[i].variants.get(v))
+                    .ok_or_else(|| format!("{}: static initializer has no such variant", s.name))?;
+                for t in &v.fields {
+                    self.initializer(s, *t, rest)?;
+                }
+            }
+            _ => {
+                let o = rest.0.next().ok_or_else(|| differs(s))?;
+                let Operand::Address(id) = *o else {
+                    return self.expect(self.operand(o)?, t);
+                };
+                self.static_ty(id)?;
+                let byte = Type::Integer {
+                    bits: 8,
+                    signed: false,
+                };
+                if !matches!(self.p.types[t.0], Type::Pointer(t) if self.p.types[t.0] == byte) {
+                    return Err("the address of a static is a byte pointer".into());
+                }
+            }
         }
-        self.operands(&s.init, parts)
+        Ok(())
     }
     fn operands(&self, values: &[Operand], types: impl IntoIterator<Item = TypeId>) -> Result<()> {
         let mut types = types.into_iter();
@@ -556,8 +601,8 @@ impl Verify<'_> {
                         }
                         t
                     }
-                    Type::Slice(t) => t,
-                    _ => return Err("range requires an array or slice".into()),
+                    Type::Slice(t) | Type::Pointer(t) => t,
+                    _ => return Err("range requires an array, a slice or a pointer".into()),
                 };
                 if let (Index::Literal(a), Index::Literal(b)) = (lo, hi)
                     && a > b
@@ -795,11 +840,37 @@ impl Verify<'_> {
         }
         Ok(())
     }
+    /// The type at the place of an atomic step, on which the target has such
+    /// a step.
+    fn atomic_place(&self, at: &Place, op: AtomicOp) -> Result<TypeId> {
+        use AtomicOp as A;
+        self.writable(at)?;
+        let ty = self.place(at)?;
+        let fits = match self.p.types[ty.0] {
+            Type::U32 => op != A::Fence,
+            Type::Integer { bits, .. } => op != A::Fence && bits <= 64,
+            Type::Bool => matches!(
+                op,
+                A::Load | A::Store | A::Swap | A::CompareExchange | A::And | A::Or | A::Xor
+            ),
+            Type::Pointer(_) => {
+                matches!(op, A::Load | A::Store | A::Swap | A::CompareExchange)
+            }
+            _ => false,
+        };
+        if !fits {
+            return Err("an atomic step on a value of this type".into());
+        }
+        Ok(ty)
+    }
     fn writable(&self, p: &Place) -> Result<()> {
-        if matches!(p.root, Root::Static(_)) && !p.path.contains(&Proj::Deref) {
-            Err("static storage is read-only".into())
-        } else {
-            Ok(())
+        match p.root {
+            Root::Static(i)
+                if !p.path.contains(&Proj::Deref) && !self.p.writes_static(&self.p.statics[i]) =>
+            {
+                Err("static storage is read-only".into())
+            }
+            _ => Ok(()),
         }
     }
     fn body(&self) -> Result<()> {
@@ -938,6 +1009,55 @@ impl Verify<'_> {
                         self.pointer(src)?;
                         self.expect(self.operand(n)?, self.word()?)?;
                     }
+                    Stmt::Atomic {
+                        op,
+                        order,
+                        old,
+                        at,
+                        value,
+                    } => {
+                        let ty = self.atomic_place(at, *op)?;
+                        if !step_order(*op, *order) {
+                            return Err("an atomic step has no such order".into());
+                        }
+                        if old.is_some() == (*op == AtomicOp::Store)
+                            || value.is_some() == (*op == AtomicOp::Load)
+                        {
+                            return Err("an atomic step with the wrong operands".into());
+                        }
+                        if let Some(old) = old {
+                            self.writable(old)?;
+                            self.expect(self.place(old)?, ty)?;
+                        }
+                        if let Some(value) = value {
+                            self.expect(self.operand(value)?, ty)?;
+                        }
+                    }
+                    Stmt::CompareExchange {
+                        failed,
+                        done,
+                        old,
+                        at,
+                        expected,
+                        new,
+                        ..
+                    } => {
+                        let ty = self.atomic_place(at, AtomicOp::CompareExchange)?;
+                        if !step_order(AtomicOp::Load, *failed) {
+                            return Err("an atomic step has no such order".into());
+                        }
+                        self.writable(done)?;
+                        self.expect(self.place(done)?, self.ty(Type::Bool)?)?;
+                        self.writable(old)?;
+                        self.expect(self.place(old)?, ty)?;
+                        self.expect(self.operand(expected)?, ty)?;
+                        self.expect(self.operand(new)?, ty)?;
+                    }
+                    Stmt::Fence(order) => {
+                        if *order == Order::Relaxed {
+                            return Err("a fence without an order".into());
+                        }
+                    }
                     Stmt::SetBytes(dst, b, n) => {
                         self.pointer(dst)?;
                         self.expect(
@@ -960,5 +1080,15 @@ impl Verify<'_> {
             }
         }
         Ok(())
+    }
+}
+
+/// Whether an atomic step has an order: a load leaves nothing, and a store
+/// takes nothing.
+fn step_order(op: AtomicOp, order: Order) -> bool {
+    match op {
+        AtomicOp::Load => !matches!(order, Order::Release | Order::AcqRel),
+        AtomicOp::Store => !matches!(order, Order::Acquire | Order::AcqRel),
+        _ => true,
     }
 }

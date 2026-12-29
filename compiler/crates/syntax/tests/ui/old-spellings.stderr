@@ -64,3 +64,17 @@ error[P0010]: `export` is a reserved word; expected a statement or `}`
 17 | fn f() -> u32 { let export = 1; export }
    |                                 ^^^^^^ expected a statement or `}`
 
+error[P0017]: an entry has no condition
+  --> old-spellings.prvb:19:51
+   |
+19 | fn sometimes(c: bool) needs(a: Abort) gives(Abort if c, @(c === c)) {}
+   |                                                   ^^ not written so
+help: return an `Option` to hand something back only sometimes, and put a proof's condition in its proposition: `@(c ==> P)`
+
+error[P0017]: an entry has no condition
+  --> old-spellings.prvb:20:36
+   |
+20 | fn proved(x: u32) needs(@(x === 1) if x < 3) {}
+   |                                    ^^ not written so
+help: return an `Option` to hand something back only sometimes, and put a proof's condition in its proposition: `@(c ==> P)`
+

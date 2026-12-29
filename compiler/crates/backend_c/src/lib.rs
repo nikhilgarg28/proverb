@@ -3,6 +3,7 @@
 mod emit;
 mod foreign;
 pub use foreign::{header, header_prepared, namespace_types};
+use proverb_codegen::{Reference, references};
 use proverb_erase::*;
 use std::fmt::Write;
 
@@ -327,6 +328,9 @@ pub fn emit_prepared(prepared: &Prepared<'_>) -> Result<String> {
         out.push_str(WIDE_UNARY);
         wide_conversions(p, &mut out);
     }
+    if p.uses_atomics() {
+        out.push_str(ATOMICS);
+    }
     if p.uses_slot_stack() {
         slot_stack(&mut out);
     }
@@ -391,9 +395,36 @@ pub fn emit_prepared(prepared: &Prepared<'_>) -> Result<String> {
             writeln!(out, "static inline {};", prototype(p, f, &c_function(id))).unwrap();
         }
     }
-    // After the prototypes: a member table holds function addresses.
+    // Functions' bodies name statics, and a member table the tables it leads
+    // to, only in this file: what none of them names is left out.
+    let mut named = vec![false; p.statics.len()];
+    let mut met = vec![];
+    for (id, f) in p.functions.iter().enumerate() {
+        if prepared.emits(id) {
+            references(f, |r| {
+                if let Reference::Static(i) = r {
+                    met.push(i);
+                }
+            });
+        }
+    }
+    while let Some(i) = met.pop() {
+        if !std::mem::replace(&mut named[i], true) {
+            met.extend(p.statics[i].init.iter().filter_map(|o| match *o {
+                Operand::Address(id) => Some(id),
+                _ => None,
+            }));
+        }
+    }
+    let written = |i: usize| named[i] && prepared.emits_static(i) && !p.zero_sized(p.statics[i].ty);
+    let fixed = |s| if p.writes_static(s) { "" } else { "const " };
+    // After the prototypes: a member table holds function addresses. It can
+    // also hold those of tables that follow it.
+    for (i, s) in p.statics.iter().enumerate().filter(|(i, _)| written(*i)) {
+        writeln!(out, "static {}{} pv_static{i};", fixed(s), c_type(s.ty)).unwrap();
+    }
     for (i, s) in p.statics.iter().enumerate() {
-        if !prepared.emits_static(i) || p.zero_sized(s.ty) {
+        if !written(i) {
             continue;
         }
         let constant = |o: &Operand, ty: TypeId| -> Result<String> {
@@ -406,37 +437,23 @@ pub fn emit_prepared(prepared: &Prepared<'_>) -> Result<String> {
                 Operand::Bool(b) => b.to_string(),
                 Operand::Char(n) => format!("UINT32_C({n})"),
                 Operand::Function(id) => format!("(({})&{})", c_type(ty), c_function(id)),
+                Operand::Address(id) => format!("(({})&pv_static{id})", c_type(ty)),
                 // A witness in a member table.
                 Operand::SizeOf(t) | Operand::AlignOf(t) => emit::layout_word(p, o, t),
                 Operand::IsPointer(t) => p.is_pointer(t).to_string(),
                 _ => unreachable!("verified static initializer"),
             })
         };
-        let init = match p.types[s.ty.0] {
-            Type::Array(t, _) => {
-                let parts = s
-                    .init
-                    .iter()
-                    .map(|o| constant(o, t))
-                    .collect::<Result<Vec<_>>>()?;
-                format!("{{ .data = {{{}}} }}", parts.join(", "))
-            }
-            Type::Struct(id) => {
-                let mut parts = vec![];
-                for (f, (o, field)) in s.init.iter().zip(&p.structs[id].fields).enumerate() {
-                    if !p.zero_sized(field.ty) {
-                        parts.push(format!(
-                            ".{} = {}",
-                            field_name(p, id, f),
-                            constant(o, field.ty)?
-                        ));
-                    }
-                }
-                format!("{{ {} }}", parts.join(", "))
-            }
-            _ => constant(&s.init[0], s.ty)?,
-        };
-        writeln!(out, "static const {} pv_static{i} = {init};", c_type(s.ty)).unwrap();
+        let init = initializer(
+            p,
+            s.ty,
+            &mut s.init.iter(),
+            &mut s.variants.iter(),
+            &constant,
+        )?
+        .unwrap_or_else(|| "{0}".into());
+        let ty = c_type(s.ty);
+        writeln!(out, "static {}{ty} pv_static{i} = {init};", fixed(s)).unwrap();
     }
     let bodies = map_items(p.functions.len(), options.threads, |id| {
         let f = &p.functions[id];
@@ -457,6 +474,66 @@ pub fn emit_prepared(prepared: &Prepared<'_>) -> Result<String> {
     }
     foreign::definitions(prepared, &mut out);
     Ok(namespace_types(p, &out))
+}
+
+/// The C initializer of a static's value of type `t`, from the scalars and
+/// the variants that are left, or `None` where it has no part to name: C sets
+/// the parts that an initializer does not name to zero.
+fn initializer(
+    p: &Program,
+    t: TypeId,
+    scalars: &mut std::slice::Iter<'_, Operand>,
+    variants: &mut std::slice::Iter<'_, usize>,
+    constant: &impl Fn(&Operand, TypeId) -> Result<String>,
+) -> Result<Option<String>> {
+    let parts = match p.types[t.0] {
+        Type::Array(t, n) => {
+            let mut parts = vec![];
+            let mut whole = true;
+            for i in 0..n {
+                match initializer(p, t, scalars, variants, constant)? {
+                    Some(value) if whole => parts.push(value),
+                    Some(value) => parts.push(format!("[{i}] = {value}")),
+                    None => whole = false,
+                }
+            }
+            if parts.is_empty() {
+                parts
+            } else {
+                vec![format!(".data = {{{}}}", parts.join(", "))]
+            }
+        }
+        Type::Struct(id) => {
+            let mut parts = vec![];
+            for (i, f) in p.structs[id].fields.iter().enumerate() {
+                // A part without bytes still has its scalars.
+                let value = initializer(p, f.ty, scalars, variants, constant)?;
+                if let Some(value) = value.filter(|_| !p.zero_sized(f.ty)) {
+                    parts.push(format!(".{} = {value}", field_name(p, id, i)));
+                }
+            }
+            parts
+        }
+        Type::Enum(id) => {
+            let v = *variants.next().expect("a verified static initializer");
+            let mut parts = vec![];
+            if !p.enums[id].untagged && p.nullable(id).is_none() {
+                parts.push(format!(".tag = UINT32_C({v})"));
+            }
+            for (i, t) in p.enums[id].variants[v].fields.iter().enumerate() {
+                let value = initializer(p, *t, scalars, variants, constant)?;
+                if let Some(value) = value.filter(|_| !p.zero_sized(*t)) {
+                    parts.push(format!(".payload.v{v}.f{i} = {value}"));
+                }
+            }
+            parts
+        }
+        _ => {
+            let scalar = scalars.next().expect("a verified static initializer");
+            return constant(scalar, t).map(Some);
+        }
+    };
+    Ok((!parts.is_empty()).then(|| format!("{{ {} }}", parts.join(", "))))
 }
 
 /// The part of the C value `out` of type `ty` at the end of a path of
@@ -521,6 +598,33 @@ static inline uint32_t pv_mul(uint32_t a, uint32_t b) {
   if (r > UINT32_MAX) pv_abort("integer multiplication overflow");
   return (uint32_t)r;
 }
+"#;
+
+/// Atomic steps (`mach.atomic`) are the compiler's builtins. No step may see a
+/// write that comes later (`mach.thread`), which C allows a step that reads
+/// and is no acquire. After each of those stands `PV_READ_FIRST` with the
+/// value read: the compiler moves no store across it, and where the CPU could
+/// do a later store first, it branches on the value. x86 never does, so there
+/// the fence is for the compiler alone and leaves the value unused, which
+/// lets a count go up with `lock inc`. A target without such a form reads
+/// with an acquire instead.
+const ATOMICS: &str = r#"#if !defined(__clang__) && !defined(__GNUC__)
+# error Proverb atomics need a compiler with the __atomic builtins
+#elif defined(__x86_64__) || defined(__i386__)
+# define PV_READ_FIRST(v) ((void)(v), __atomic_signal_fence(__ATOMIC_ACQUIRE))
+#elif defined(__aarch64__)
+# define PV_READ_FIRST(v) __asm__ __volatile__("cbnz %x0, 1f\n1:" : : "r"((uint64_t)(v)) : "memory")
+#elif defined(__riscv) && __riscv_xlen == 64
+# define PV_READ_FIRST(v) __asm__ __volatile__("bnez %0, 1f\n1:" : : "r"((uint64_t)(v)) : "memory")
+#endif
+#ifdef PV_READ_FIRST
+# define PV_RELAXED __ATOMIC_RELAXED
+# define PV_RELEASE __ATOMIC_RELEASE
+#else
+# define PV_READ_FIRST(v) ((void)0)
+# define PV_RELAXED __ATOMIC_ACQUIRE
+# define PV_RELEASE __ATOMIC_ACQ_REL
+#endif
 "#;
 
 /// Shifts of 128-bit integers by a count clamped to at most 255, on top of

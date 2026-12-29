@@ -1,0 +1,17 @@
+{
+  "question": "Can a fiber that says nothing of its thread use what belongs to one?",
+  "spec": [
+    "fiber.spawn"
+  ],
+  "rfc": "0150",
+  "issue": "issues/waiting-and-fibers.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::fiber;\nuse std::thread::{Current, ThreadId};\n\nfn draw<t: ThreadId>() -> u32 needs(&Current<t>) { 1 }\n\nfn both<t: ThreadId>() -> u32 needs(&mut Suspend, &Schedule, &Abort, &Current<t>) {\n    let other = fiber::spawn(|| needs(&Current<t>) { draw<t>() }).or_abort();\n    other.join()\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "Current"
+  }
+}

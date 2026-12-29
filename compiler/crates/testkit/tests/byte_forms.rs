@@ -37,6 +37,7 @@ fn program() -> Program {
         discard: true,
         has_erased_fields: false,
         align: None,
+        shared_writes: false,
         fields: vec![
             Field {
                 name: "a".into(),
@@ -217,6 +218,7 @@ fn a_static_table_of_function_addresses() {
         discard: true,
         has_erased_fields: false,
         align: None,
+        shared_writes: false,
         fields: vec![
             Field {
                 name: "f".into(),
@@ -280,6 +282,7 @@ fn a_static_table_of_function_addresses() {
             name: "table".into(),
             ty: table,
             init: vec![Operand::Function(1), int(5)],
+            variants: vec![],
         }]
         .into(),
         functions: vec![main, ten].into(),

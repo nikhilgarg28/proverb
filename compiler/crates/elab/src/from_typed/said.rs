@@ -67,9 +67,13 @@ said! {
         trait_bounds: TraitBounds,
         bound_traits: Vec<Vec<String>>,
         interfaces: Interface,
+        contract_calls: BTreeMap<String, restate::Calls<restate::Input>>,
         impl_members: BTreeMap<String, String>,
+        supers_met: Vec<String>,
         impl_indices: Vec<ImplIndex>,
         runtime_params: Vec<String>,
+        used_params: used_params::UsedParams,
+        exact_params: used_params::ExactParams,
         param_indices: Vec<Option<ParamIndices>>,
         dependent_results: DependentResult,
         result_tuples: results::ResultTuple,
@@ -78,7 +82,7 @@ said! {
         runtime_calls: restate::Calls<restate::Input>,
         witnesses: (c::TmTree, Vec<c::TmTree>),
         super_witnesses: Vec<(String, c::TmTree)>,
-        assoc_terms: Vec<(String, [c::TmTree; 4])>,
+        assoc_terms: Vec<(String, [c::TmTree; 8])>,
         logic_wheres: Vec<(String, String)>,
         field_keys: String,
         fn_proofs: (Vec<String>, Vec<c::TmTree>),
@@ -93,6 +97,7 @@ said! {
         props: props::PropInfo,
         decided_by: String,
         statics: Static,
+        no_snapshot: no_snapshot::NoSnapshot,
     }
     sets {
         perms,
@@ -108,10 +113,12 @@ said! {
         large_types,
         semantic_access,
         semantic_traits,
+        carrier_records,
         decidable,
+        unnamed,
     }
-    // The ordered rows, what goes with `field_keys`, and what only language
-    // items say, which no session follows.
+    // The ordered rows, what goes with `field_keys`, what is computed from the
+    // others, and what only language items say, which no session follows.
     rest {
         pointer_width,
         scalar_align,
@@ -129,8 +136,10 @@ said! {
         fungible,
         scope_trait,
         scope_trait_mut,
+        one_thread,
         bound,
         exists,
+        opened,
     }
 }
 
@@ -163,7 +172,7 @@ impl Withdrawn {
 impl Env {
     /// Take back all that the view says under these names, none of which a
     /// library has.
-    pub(super) fn withdraw(&mut self, names: &[String]) -> Withdrawn {
+    pub(super) fn withdraw(&mut self, names: &[t::Name]) -> Withdrawn {
         fn rows<T: Named>(rows: &mut LayeredVec<T>, names: &HashSet<String>) -> Vec<T> {
             let mut out = vec![];
             if !names.is_empty() {
@@ -176,6 +185,10 @@ impl Env {
                 });
             }
             out
+        }
+        // Any of them may be a helper that was opened, or be named in one.
+        if !names.is_empty() {
+            self.opened = OpenedHelpers::default();
         }
         let mut structs = HashSet::new();
         let mut enums = HashSet::new();
@@ -190,15 +203,15 @@ impl Env {
                 models.insert(model_name(name));
             }
             if said.snap_shapes.is_some() {
-                snaps.insert(name.clone());
+                snaps.insert(name.to_string());
             }
             if said.structs.is_some() {
-                structs.insert(name.clone());
+                structs.insert(name.to_string());
             }
             if said.enums.is_some() {
-                enums.insert(name.clone());
+                enums.insert(name.to_string());
             }
-            (name.clone(), said)
+            (name.to_string(), said)
         });
         Withdrawn {
             said: said.collect(),

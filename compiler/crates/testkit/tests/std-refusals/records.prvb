@@ -1,0 +1,71 @@
+// What a claim to a memory cell says of the value there: its exact type,
+// logical arguments and `Snap` included.
+
+use foundation::corp::Holding;
+use foundation::logical::{ModelOf, Snap};
+use foundation::marker::Phantom;
+use foundation::typed::{copyable, rec_of};
+use std::boxed::Box;
+use std::heap::HeapStake;
+use std::perm::{Abort, Asset, Charter, Heap, Share};
+
+#[derive(Phantom, !Discard)]
+struct Token<n: Nat> { .. }
+
+#[derive(Phantom, !Discard)]
+struct Right<A: Logical + Copy> { .. }
+
+enum Void {}
+
+trait Takes<A: ?Discard> {
+    fn take(&self, a: A) -> u32;
+}
+
+fn a_swapped_tuple(number: u64, noted: u64) {
+    let left: (u64, Snap<u64>) = (number, snap!(noted));
+    let right: (Snap<u64>, u64) = (snap!(number), noted);
+    prove!(rec_of<(u64, Snap<u64>)>(snap!(left), true) === rec_of<(Snap<u64>, u64)>(snap!(right), true)); //~ error[P0312]
+}
+
+logic fn a_right_to_another_number(v: Snap<Token<5>>, w: Snap<Token<7>>)
+-> @(rec_of<Token<5>>(v, false) === rec_of<Token<7>>(w, false))
+{
+    _ //~ error[P0312]
+}
+
+logic fn a_pointer_model_of_another_target(
+    v: Snap<Right<ModelOf<Ptr<u32>>>>,
+    w: Snap<Right<ModelOf<Ptr<u64>>>>,
+) -> @(rec_of<Right<ModelOf<Ptr<u32>>>>(v, false) === rec_of<Right<ModelOf<Ptr<u64>>>>(w, false)) {
+    _ //~ error[P0312]
+}
+
+logic fn a_pointer_to_parts_without_values() -> @(
+    rec_of<Option<Ptr<(Void, u32)>>>(Option::None, true) === rec_of<Option<Ptr<(Void, u64)>>>(Option::None, true)
+) {
+    _ //~ error[P0312]
+}
+
+logic fn whether_a_right_may_be_copied() -> @(copyable<Token<5>>() === copyable<Snap<Token<5>>>()) {
+    _ //~ error[P0312]
+}
+
+fn a_claim_in_a_box<x: HeapStake>(claim: Holding<HeapStake, Heap, x>) -> Box<Holding<HeapStake, Heap, x>, Malloc> //~ error[P0336]
+    needs(&Heap, &mut Malloc, &Abort)
+{
+    Box::new(claim).or_abort()
+}
+
+fn a_claim_through_a_method<x: HeapStake>(claim: Result<Holding<HeapStake, Heap, x>, u32>)
+-> Result<Holding<HeapStake, Heap, x>, u32>
+{
+    Ok(claim?) //~ error[P0336]
+}
+
+fn a_claim_in_a_bound<x: HeapStake, F: Takes<Holding<HeapStake, Heap, x>>>(f: &F, claim: Holding<HeapStake, Heap, x>) -> u32 { //~ error[P0336]
+    f.take(claim)
+}
+
+fn a_share_that_may_hold_records<C: Charter, a: Asset<C>, s: C>(held: Result<Share<C, a, s>, u32>) -> Share<C, a, s> needs(&Abort) {
+    held.or_abort() //~ error[P0336]
+}

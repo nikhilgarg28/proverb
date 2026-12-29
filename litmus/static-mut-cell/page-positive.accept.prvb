@@ -1,0 +1,19 @@
+//~ question: Does code for every size know that a block it borrows has bytes?
+//~ spec: mem.block.uninit, mem.block
+//~ rfc: 0128
+
+use std::mem::MemBlock;
+
+fn lend<const N: usize>(page: &mut MemBlock<N, 16>) {
+    using<_a> &mut page as _p {
+        let _some: @(N > 0) = _;
+    }
+}
+
+fn main() -> u32 {
+    let mut page = MemBlock<64, 16>::new();
+    lend(&mut page);
+    42
+}
+
+//~ run: main() => 42

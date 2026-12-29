@@ -7,7 +7,7 @@ use std::vec::Vec;
 
 fn main() -> u32 needs(Heap, Abort) {
     let mut v: Vec<u32, Malloc> = Vec::new();
-    v.push(1);
+    v.push(1).or_abort();
     let x: u32 = v.at(1); //~ error[P0312]: cannot prove the condition required by this call
     v.clear();
     v.deinit();

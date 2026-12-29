@@ -123,7 +123,9 @@ impl P<'_> {
             LBracket => {
                 let open = self.tok(0);
                 self.bump();
+                let outer = self.enter_brackets();
                 self.ty();
+                self.leave_brackets(outer);
                 let kind = if self.eat(Semi) {
                     self.expr_in_brackets();
                     ArrayType
@@ -145,7 +147,7 @@ impl P<'_> {
                 TupleType
             }
             Fn | Extern => {
-                self.eat(Extern);
+                let foreign = self.eat(Extern);
                 self.expect(Fn, "`fn`");
                 if self.at(LParen) {
                     self.list_here(
@@ -158,7 +160,15 @@ impl P<'_> {
                     self.expected("`(` and the parameter types");
                 }
                 if self.eat(Arrow) {
-                    self.ty();
+                    self.result_ty();
+                }
+                // after a result the contract is the outer signature's
+                if !foreign && !self.in_result {
+                    let mut left = vec!["needs", "gives"];
+                    while let Some(i) = left.iter().position(|word| self.at_contract(word)) {
+                        left.remove(i);
+                        self.contract();
+                    }
                 }
                 FnType
             }

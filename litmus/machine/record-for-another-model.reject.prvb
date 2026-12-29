@@ -1,0 +1,31 @@
+//~ question: Is the record one record when an argument is the model of another type, and the two models are one type to proofs?
+//~ spec: mach.type, core.type.logical
+//~ rfc: 0166
+
+use foundation::logical::{ModelOf, Snap};
+use foundation::marker::Phantom;
+use foundation::typed::rec_of;
+
+#[derive(Copy)]
+struct Wrap<T: Copy> { value: T }
+
+trait Wrapped: Logical {}
+impl<T: Copy> Wrapped for ModelOf<Wrap<T>> {}
+
+#[derive(Phantom, !Discard)]
+struct Right<A: Logical + Copy + Wrapped> { .. }
+
+// The type checker tells the two types apart, so each has functions of its own.
+impl Right<ModelOf<Wrap<usize>>> { logic fn redeems() -> Nat { 5 } }
+impl Right<ModelOf<Wrap<u64>>> { logic fn cancels() -> Nat { 7 } }
+
+// on a 64-bit target the two models are one type
+logic fn same(v: Snap<Right<ModelOf<Wrap<usize>>>>, w: Snap<Right<ModelOf<Wrap<u64>>>>)
+-> @(rec_of<Right<ModelOf<Wrap<usize>>>>(v, false) === rec_of<Right<ModelOf<Wrap<u64>>>>(w, false))
+{
+    _ //~ error[P0312]: no fact in scope proves what this needs
+}
+
+fn main() -> u32 { 0 }
+
+//~ if-run: a right that can only cancel could be stored and taken out as one that redeems

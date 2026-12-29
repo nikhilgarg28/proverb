@@ -1,3 +1,11 @@
+mod moves;
+
+mod order;
+
+mod parts;
+
+mod search;
+
 use std::cmp::Ordering;
 use std::result::Result;
 use std::slice::SliceOrder;

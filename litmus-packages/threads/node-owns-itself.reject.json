@@ -1,0 +1,18 @@
+{
+  "question": "Can a type own itself through a shared handle to something that changes?",
+  "spec": [
+    "types.owner",
+    "types.owner.circle"
+  ],
+  "rfc": "0134",
+  "issue": "issues/threads-and-shared-memory.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::sync::{Arc, Mutex};\n\nstruct Node { name: u32, next: Option<Arc<Mutex<Node>>> }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "Node"
+  }
+}

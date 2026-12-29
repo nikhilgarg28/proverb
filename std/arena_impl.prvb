@@ -37,7 +37,7 @@ logic fn back<x: HeapStake, y: HeapStake>(e: @(x === y)) -> @(y === x) {
 logic fn follow<x: HeapStake, y: HeapStake, z: HeapStake>(e: @(x === y), f: @(y === z)) -> @(
     x === z
 ) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 logic fn no_bytes() -> HeapStake {
@@ -733,7 +733,7 @@ logic fn spans_at(
     is: @(x === spans(a, n, al)),
     same: @((b === a && m === n) && bl === al),
 ) -> @(x === spans(b, m, bl)) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 // A page from the allocator `source`, which gets it back when the arena is
@@ -763,25 +763,27 @@ impl Model for Page {
 // The bytes of a list of pages, `x` giving each one's place. The proofs
 // about it take any type of page, so that none of them repeats what a page
 // holds.
-logic fn pages<P: Logical + Copy>(l: List<P>, x: P -> Span) -> HeapStake {
+logic fn pages<P: ?Send + Logical + Copy>(l: List<P>, x: P -> Span) -> HeapStake {
     match l {
         List::Nil => no_bytes(),
         List::Cons(p, more) => both(bytes_of(x(p)), pages(more, x)),
     }
 }
 
-logic fn pages_nil<P: Logical + Copy>(x: P -> Span) -> @(pages<P>(List::Nil, x) === no_bytes()) {
+logic fn pages_nil<P: ?Send + Logical + Copy>(x: P -> Span) -> @(
+    pages<P>(List::Nil, x) === no_bytes()
+) {
     prove!(pages<P>(List::Nil, x) === unfold!(pages<P>(List::Nil, x)))
 }
 
-logic fn pages_cons<P: Logical + Copy>(p: P, more: List<P>, x: P -> Span) -> @(
+logic fn pages_cons<P: ?Send + Logical + Copy>(p: P, more: List<P>, x: P -> Span) -> @(
     pages(List::Cons(p, more), x) === both(bytes_of(x(p)), pages(more, x))
 ) {
     prove!(pages(List::Cons(p, more), x) === unfold!(pages(List::Cons(p, more), x)))
 }
 
 // One page more at the end.
-logic fn pages_push<P: Logical + Copy>(l: List<P>, p: P, x: P -> Span) -> @(
+logic fn pages_push<P: ?Send + Logical + Copy>(l: List<P>, p: P, x: P -> Span) -> @(
     pages(append(l, List::Cons(p, List::Nil)), x) === both(bytes_of(x(p)), pages(l, x))
 ) {
     match l {
@@ -874,20 +876,20 @@ logic fn later_push(
 
 // Every page of a list is from the allocator `from`, `by` giving each one's.
 // The proofs take any type of page, as those about `pages` do.
-logic fn all_by<P: Logical + Copy>(l: List<P>, by: P -> Issuer, from: Issuer) -> Prop {
+logic fn all_by<P: ?Send + Logical + Copy>(l: List<P>, by: P -> Issuer, from: Issuer) -> Prop {
     match l {
         List::Nil => true,
         List::Cons(p, more) => by(p) === from && all_by(more, by, from),
     }
 }
 
-logic fn all_by_nil<P: Logical + Copy>(by: P -> Issuer, from: Issuer) -> @(
+logic fn all_by_nil<P: ?Send + Logical + Copy>(by: P -> Issuer, from: Issuer) -> @(
     all_by<P>(List::Nil, by, from)
 ) {
     _
 }
 
-logic fn all_by_cons<P: Logical + Copy>(
+logic fn all_by_cons<P: ?Send + Logical + Copy>(
     p: P,
     more: List<P>,
     by: P -> Issuer,
@@ -898,7 +900,7 @@ logic fn all_by_cons<P: Logical + Copy>(
     _
 }
 
-logic fn all_by_prepend<P: Logical + Copy>(
+logic fn all_by_prepend<P: ?Send + Logical + Copy>(
     p: P,
     more: List<P>,
     by: P -> Issuer,
@@ -910,7 +912,7 @@ logic fn all_by_prepend<P: Logical + Copy>(
 }
 
 // One page more at the end, and one less.
-logic fn all_by_push<P: Logical + Copy>(
+logic fn all_by_push<P: ?Send + Logical + Copy>(
     l: List<P>,
     p: P,
     by: P -> Issuer,
@@ -931,7 +933,12 @@ logic fn all_by_push<P: Logical + Copy>(
     }
 }
 
-logic fn all_by_pop<P: Logical + Copy>(l: List<P>, p: P, by: P -> Issuer, from: Issuer) -> @(
+logic fn all_by_pop<P: ?Send + Logical + Copy>(
+    l: List<P>,
+    p: P,
+    by: P -> Issuer,
+    from: Issuer,
+) -> @(
     all_by(append(l, List::Cons(p, List::Nil)), by, from) ==> all_by(l, by, from) && by(p) === from
 ) {
     match l {
@@ -974,7 +981,7 @@ logic fn all_by_pop<P: Logical + Copy>(l: List<P>, p: P, by: P -> Issuer, from: 
     }
 }
 
-logic fn all_by_same<P: Logical + Copy>(
+logic fn all_by_same<P: ?Send + Logical + Copy>(
     l: List<P>,
     m: List<P>,
     by: P -> Issuer,
@@ -982,7 +989,7 @@ logic fn all_by_same<P: Logical + Copy>(
     same: @(l === m),
     h: @(all_by(l, by, from)),
 ) -> @(all_by(m, by, from)) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 logic fn sourced(l: List<Snap<Page>>, from: Issuer) -> Prop {
@@ -1002,7 +1009,7 @@ logic fn sourced_same(
     was: @(sourced(l, from)),
     same: @(m === l),
 ) -> @(sourced(m, from)) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 logic fn sourced_push(
@@ -1165,7 +1172,7 @@ logic fn agree_lent(
     let is = part_is(g.rest, pad + size, left);
     let at: @(part(g.rest, pad + size, left).at === g.page.at.byte(used + pad + size)) = {
         let found = Loc::byte_add(g.page.at, used, pad + size);
-        prove!(_) by |g: Goal| g.search(names!())
+        prove!(_) by search
     };
     let more = cut_count(g.rest, pad, size, g.l);
     let says: @(
@@ -1551,7 +1558,7 @@ logic fn lent_enter(
     align: @(al === g.rest.align),
 ) -> @((next.at)(i) === Option::Some(Span { at: a, len: n, align: al })) {
     let found = lend_add(g.rest, pad, size, g.l, a, n, al, at, count, align);
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 logic fn lent_keep(
@@ -1736,7 +1743,7 @@ logic fn returned_agree(
     new: @(next === out_of(mark(g.l, i))),
 ) -> @(agree(b, next, base, end, align, used, fewer)) {
     let found = agree_returned(g, out, base, end, align, used, live, was, i, x, lent, fewer, one);
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 // Whose loan `i` was.
@@ -1752,7 +1759,7 @@ logic fn loan_was(
     is: @(x === Span { at: a, len: n, align: al }),
     was: @((out.at)(i) === Option::Some(Span { at: a, len: n, align: al })),
 ) -> @(loan(g.l, i) === Option::Some(x)) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 // A loan's bytes go back to the claim, and its entry to the ledger. `x` is
@@ -1833,7 +1840,7 @@ logic fn rest_power(
     power: @(is_pow2(g.page.align)),
     same: @(g.rest.align === g.page.align),
 ) -> @(is_pow2(g.rest.align)) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 // It is aligned as it was asked to be.
@@ -1853,7 +1860,7 @@ logic fn lent_align(
     let is = part_is(g.rest, pad, size);
     let at: @(part(g.rest, pad, size).at === g.page.at.byte(used + pad)) = {
         let found = Loc::byte_add(g.page.at, used, pad);
-        prove!(_) by |g: Goal| g.search(names!())
+        prove!(_) by search
     };
     first_align_least(g.page, part(g.rest, pad, size), used + pad, align, whole, power, _, m, _)
 }
@@ -1909,7 +1916,7 @@ fn next_align(align: usize, power: @(is_pow2(align))) -> (al: usize)
 logic fn power_of(x: Span, al: Nat, power: @(is_pow2(x.align)), same: @(al === x.align)) -> @(
     is_pow2(al)
 ) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 // A block from the allocator `from`, as a page and the claim to its bytes,
@@ -1996,11 +2003,11 @@ logic fn issued_by(
     is: @(i === from),
     named: @(id === from),
 ) -> @(i === id) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 // Gives one page back.
-fn free_page<B: ?Discard + Allocator>(
+fn free_page<B: ?Discard + ?Send + Allocator>(
     page: Page,
     x: Span,
     from: Issuer,
@@ -2093,7 +2100,7 @@ logic fn later_same(
     is: @(later_pages(m) === all),
     same: @(now === m),
 ) -> @(later_pages(now) === all) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 logic fn pushed_same(
@@ -2117,7 +2124,7 @@ logic fn some_again(
     has: @(now === Option::Some(q)),
     same: @(q === p),
 ) -> @(now === was) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 // What `shelve` says when the list has grown, and when it could not.
@@ -2134,7 +2141,7 @@ logic fn shelf_grown(
     (ok ==> now === Option::None && later_pages(m) === taken(was, l))
         && (ok === false ==> now === was && m === l)
 ) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 logic fn shelf_kept(
@@ -2155,7 +2162,7 @@ logic fn shelf_kept(
 
 // Puts the page lent from on the list of those left. If the list can't
 // grow, everything stays as it was.
-fn shelve<B: ?Discard + Allocator>(
+fn shelve<B: ?Discard + ?Send + Allocator>(
     top: Option<Page>,
     left: Parts<Page>,
     from: Issuer,
@@ -2194,7 +2201,7 @@ fn shelve<B: ?Discard + Allocator>(
             let mut list: Vec<Page, B> = Vec::from_parts(left, from, kept, named);
             let before: List<Snap<Page>> = Vec::elems(snap!(list));
             let alike: @(before === l) = _;
-            match list.try_push(page) {
+            match list.push(page) {
                 Ok(_) => {
                     let m: List<Snap<Page>> = Vec::elems(snap!(list));
                     let pushed = pushed_same(before, l, p, m, alike, _);
@@ -2254,11 +2261,11 @@ fn shelve<B: ?Discard + Allocator>(
 
 // A proof under an equation of its proposition, both ways.
 logic fn folded<p: Prop, q: Prop>(same: @(p === q), h: @(q)) -> @(p) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 logic fn opened_by<p: Prop, q: Prop>(same: @(p === q), h: @(p)) -> @(q) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 // No page is left where there was none.
@@ -2289,7 +2296,7 @@ logic fn kept_whole<root: HeapStake>(
     was: @(whole(g.rest, g.l) === both(root, old)),
     same: @(new === old),
 ) -> @(whole(g.rest, g.l) === both(root, new)) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 logic fn turned_whole<root: HeapStake, old: HeapStake, new: HeapStake>(
@@ -2309,7 +2316,7 @@ logic fn turned_whole<root: HeapStake, old: HeapStake, new: HeapStake>(
         prove!(_) by |g: Goal| g.substitute().check()
     };
     let found = follow(one, two);
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 logic fn turned_agree(
@@ -2349,7 +2356,7 @@ logic fn popped(
 ) -> @(c === both(bytes_of(x), both(root, later_pages(m)))) {
     let more = later_push(m, p, l, x, last, is);
     let found = both_swap(root, bytes_of(x), later_pages(m));
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 logic fn same_pages(
@@ -2360,7 +2367,7 @@ logic fn same_pages(
     was: @(c === both(root, later_pages(l))),
     same: @(m === l),
 ) -> @(c === both(root, later_pages(m))) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 logic fn no_later(
@@ -2376,7 +2383,7 @@ logic fn no_later(
 
 // Gives the pages on the list back to their allocator, and leaves the claim
 // to `root`.
-fn free_pages<c: HeapStake, B: ?Discard + Allocator>(
+fn free_pages<c: HeapStake, B: ?Discard + ?Send + Allocator>(
     left: Vec<Page, B>,
     root: HeapStake,
     from: Issuer,
@@ -2443,7 +2450,7 @@ logic fn opened_agree(
     let last: @(live === 0) = _;
     let known: @(0 === 0 && 0 === 0) = prove!(_) by |g: Goal| g.substitute().check();
     let found = agree_opened(x, out, at, size, al, here, aligned, new);
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 logic fn opened_whole(
@@ -2474,7 +2481,7 @@ logic fn taken_same(
     one: @(now === top),
     two: @(m === l),
 ) -> @(taken(now, m) === taken(top, l)) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 logic fn front_same(
@@ -2485,7 +2492,7 @@ logic fn front_same(
     was: @(page === front(root, top)),
     same: @(now === top),
 ) -> @(page === front(root, now)) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 // The arena goes on to the page `x`, with the last one on the list.
@@ -2554,7 +2561,7 @@ logic fn taken_apart(
     let split: @(taken(top, l) === both(taken(top, List::Nil), later_pages(l))) =
         taken_split(top, l);
     let found = back(both_assoc(bytes_of(root), taken(top, List::Nil), later_pages(l)));
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 // The pieces of an arena that was emptied: the page it was made with, if it
@@ -3113,7 +3120,7 @@ impl Body {
     // Goes on to a new page from `pages`, with room for `size` bytes aligned
     // to `align`. What is left of the old one waits for the end. Nothing
     // changes if there is no such page.
-    fn turn<B: ?Discard + Allocator>(
+    fn turn<B: ?Discard + ?Send + Allocator>(
         self,
         size: usize,
         align: usize,
@@ -3141,7 +3148,7 @@ impl Body {
         (false, self)
     }
 
-    fn onto<B: ?Discard + Allocator, a: Loc, n: Nat>(
+    fn onto<B: ?Discard + ?Send + Allocator, a: Loc, n: Nat>(
         self,
         raw: Raw<a, n>,
         len: usize,
@@ -3373,9 +3380,11 @@ impl Body {
 
     // Empties the arena once nothing is lent. The page it lends from stays,
     // and the page it was made with. The others go back.
-    fn clear<B: ?Discard + Allocator>(self, pages: &mut B, named: @(B::id() === self.from)) -> (
-        next: Body,
-    )
+    fn clear<B: ?Discard + ?Send + Allocator>(
+        self,
+        pages: &mut B,
+        named: @(B::id() === self.from),
+    ) -> (next: Body)
         needs(none: @(self.says.busy === 0))
         gives(
             @(next.says.root === self.says.root && next.loans === self.loans),
@@ -3475,7 +3484,7 @@ impl Body {
 
     // Everything back, once nothing is lent: `c` is the claim to `x`, the
     // page it was made with.
-    fn end<B: ?Discard + Allocator>(
+    fn end<B: ?Discard + ?Send + Allocator>(
         self,
         x: Span,
         c: HeapStake,
@@ -3865,7 +3874,7 @@ logic fn same_state(
     was: @(s.of === State::Is(b)),
     is: @(t.of === State::Is(c)),
 ) -> @(s === t ==> b === c) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 // Two arenas of one key are one arena.
@@ -3943,7 +3952,7 @@ logic fn lease_is(
 impl Body {
     // Lends `size` bytes aligned to `align`, if this page has room.
     // Otherwise it goes on to a new page. None if there is no such page.
-    fn take<B: ?Discard + Allocator>(
+    fn take<B: ?Discard + ?Send + Allocator>(
         self,
         size: usize,
         align: usize,
@@ -4079,7 +4088,7 @@ logic fn home_at(
     same: @(y === x),
     is: @(h === home(x, from)),
 ) -> @(h === home(y, from)) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 logic fn home_of(
@@ -4121,7 +4130,7 @@ logic fn page_at(
     by: @(from === source),
     is: @(is_page(given, x, source)),
 ) -> @(is_page(given, y, from)) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 logic fn is_page_none(
@@ -4147,7 +4156,7 @@ logic fn is_page_some(
 }
 
 // `says` comes first, as it does in the body.
-struct Arena<k: ArenaKey, B: ?Discard + Allocator> {
+struct Arena<k: ArenaKey, B: ?Discard + ?Send + Allocator> {
     says: Says,
     body: Body,
     // the page a caller gave it, if one did, and the receipt that gives it
@@ -4215,7 +4224,7 @@ logic fn ledger_named(
     h: @(i === Issuer::Ledger(a)),
     e: @(a === b),
 ) -> @(i === Issuer::Ledger(b)) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 // The key of an arena that was made with the page `x` of `source`.
@@ -4260,7 +4269,7 @@ logic fn key_page(
 
 // The arena goes on with the body `next`, which says the same of its ledger
 // and its home.
-fn go_on<k: ArenaKey, B: ?Discard + Allocator, s: ArenaBook>(
+fn go_on<k: ArenaKey, B: ?Discard + ?Send + Allocator, s: ArenaBook>(
     seen: Seen,
     is: @(s === all_of_it(seen)),
     share: Share<
@@ -4306,7 +4315,7 @@ fn go_on<k: ArenaKey, B: ?Discard + Allocator, s: ArenaBook>(
 
 // An arena that lends from the page `x`, which `source` takes back, and then
 // takes pages from `pages`. `x` starts at `base`, aligned to `align`.
-fn start<B: ?Discard + Allocator, c: HeapStake>(
+fn start<B: ?Discard + ?Send + Allocator, c: HeapStake>(
     x: Span,
     source: Issuer,
     given: Option<Given>,
@@ -4357,7 +4366,7 @@ fn start<B: ?Discard + Allocator, c: HeapStake>(
     (key, arena)
 }
 
-impl<k: ArenaKey, B: ?Discard + Allocator> Arena<k, B> {
+impl<k: ArenaKey, B: ?Discard + ?Send + Allocator> Arena<k, B> {
     logic fn live(self: Snap<Self>) -> Nat {
         self.says.busy
     }
@@ -4654,7 +4663,7 @@ logic fn body_from(
 ) -> @(id === from) {
     let parts = home_is(root, page, id, is);
     let mine: @(root.from === id) = _;
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 logic fn says_agree(
@@ -4679,18 +4688,18 @@ logic fn stakes_agree(
     first: @(a === all_of_it(x)),
     second: @(b === all_of_it(y)),
 ) -> @(a === b) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 logic fn seen_body(x: Seen, y: Seen, e: @(x === y)) -> @(x.body === y.body) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 logic fn seen_given(x: Seen, y: Seen, e: @(x === y)) -> @(x.given === y.given) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
-impl<k: ArenaKey, B: ?Discard + Allocator> Fungible for Arena<k, B> {
+impl<k: ArenaKey, B: ?Discard + ?Send + Allocator> Fungible for Arena<k, B> {
     fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) {
         let either: @(
             a.stake === b.stake
@@ -4725,7 +4734,7 @@ impl<k: ArenaKey, B: ?Discard + Allocator> Fungible for Arena<k, B> {
     }
 }
 
-impl<k: ArenaKey, B: ?Discard + Allocator> Allocator for Arena<k, B> {
+impl<k: ArenaKey, B: ?Discard + ?Send + Allocator> Allocator for Arena<k, B> {
     logic fn id() -> Issuer {
         Issuer::Ledger(k.loans)
     }

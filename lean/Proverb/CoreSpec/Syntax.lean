@@ -38,11 +38,21 @@ inductive Len where
   | param (name : String)
   deriving Repr, DecidableEq, Inhabited
 
+/-- What a type binder of a trait value type is marked: `?Discard`
+(`types.param.discard`) and `?Send` (`types.class.send`). -/
+structure BinderMarks where
+  maybeLinear : Bool := false
+  maybeLocal : Bool := false
+  deriving Repr, BEq, DecidableEq, Inhabited
+
+instance : Coe Bool BinderMarks := ⟨fun maybeLinear => { maybeLinear }⟩
+
 mutual
 /-- Runtime types (`core.syntax.types`). A struct, enum or union is applied
 to types and const arguments, in the order of its parameters, and to
-logical indices, which are terms. `logical` is a logical type in a field or
-parameter position. -/
+logical indices, which are terms. `logical` is a type of the logic, `ty`, in a
+field or parameter position or among the arguments of a type, with its form
+as the source has it. -/
 inductive CTy (Tm LT : Type) where
   /-- `size` marks `usize`/`isize`: the target's width, a type of its own
   (source identities are retained, `core.syntax.types`). -/
@@ -78,16 +88,30 @@ inductive CTy (Tm LT : Type) where
   (`core.syntax.const`). It is the type of nothing: it stands only where the
   declaration has a const parameter. -/
   | const (arg : Len)
-  | logical (ty : LT)
+  | logical (ty : LT) (form : Form Tm LT)
   /-- `Any<|I.., ..; A1, ..| T>`, a trait value type (`core.any.type`). One
   type binder per entry of `binders`: its bound set, each bound a trait and
-  its arguments after the receiver, in trait declaration order, and whether
-  it is `?Discard`. One logical binder per entry of `logicals`. Binders have
+  its arguments after the receiver, in trait declaration order, and what it
+  is marked. One logical binder per entry of `logicals`. Binders have
   no names: `body` writes type binder `i` of the trait value type `d` levels
   out as `.param (anyBinder d i)`, and logical binder `j` as the logical
   variable `anyLogical d j` (`d = 0` for the innermost). -/
-  | any (binders : List (List (String × List (CTy Tm LT)) × Bool)) (logicals : List LT)
+  | any (binders : List (List (String × List (CTy Tm LT)) × BinderMarks)) (logicals : List LT)
       (body : CTy Tm LT)
+
+/-- Which type of the logic an argument of a type is (`core.type.logical`),
+as far as `ty`, what it is to proofs, doesn't say: the models of two runtime
+types can be one type to proofs. Proofs see nothing of it. `plain` says that
+`ty` tells all; `snap T` and `model T` are `Snap<T>` and `ModelOf<T>`;
+`parts` are the forms of its arguments that are types, in order, as
+`List<ModelOf<T>>` is `parts [model T]`; `self T` is a type `T` that stands
+there itself, as `List<T>` is `parts [self T]`. -/
+inductive Form (Tm LT : Type) where
+  | plain
+  | snap (ty : CTy Tm LT)
+  | model (ty : CTy Tm LT)
+  | self (ty : CTy Tm LT)
+  | parts (forms : List (Form Tm LT))
 
 /-- Evidence that a requirement `X: I<B..; t..>` holds
 (`core.check.evidence`): an implementation by name, at its type parameters'
@@ -103,6 +127,7 @@ inductive Ev (Tm LT : Type) where
 end
 
 instance {Tm LT : Type} : Inhabited (CTy Tm LT) := ⟨.never⟩
+instance {Tm LT : Type} : Inhabited (Form Tm LT) := ⟨.plain⟩
 instance {Tm LT : Type} : Inhabited (Ev Tm LT) := ⟨.bound .never 0 []⟩
 
 
@@ -160,12 +185,32 @@ inductive Const where
   | str (value : String)
   deriving Repr, DecidableEq, Inhabited
 
+/-- What a static starts with: a constant expression, evaluated
+(`const.expr`). It holds data only, and its type gives the types of its
+parts. -/
+inductive Datum where
+  | const (c : Const)
+  /-- A tuple's components or a struct's fields, in the type's order. -/
+  | fields (xs : List Datum)
+  /-- A variant of an enum or a union, with its payload. -/
+  | variant (v : String) (xs : List Datum)
+  | array (xs : List Datum)
+  /-- An array of one value at every index. -/
+  | repeated (x : Datum)
+  /-- Data written in the module `m`, as a constant of that module is: it
+  builds the sealed structs of `m` (`core.check.sealed`). -/
+  | within (m : String) (x : Datum)
+  deriving Repr, Inhabited
+
 /-- A place a join point or loop lists, `x -> v`: the variable `v` names
-the place's content in the join's body. Where every arrival leaves the
+the place's content in the join's body. The place is the local `place`, or
+with `fields` the field below it they lead to, `x.f -> v`: the rest of the
+local keeps what it holds at the statement. Where every arrival leaves the
 place one value, `x -> v := t` defines the variable as that value, and each
 arrival's content must convert to it (`core.check.join`). -/
 structure Listed (Tm : Type) where
   place : String
+  fields : List String := []
   var : String
   value : Option Tm := none
   deriving Repr, DecidableEq, Inhabited
@@ -197,6 +242,19 @@ inductive Operand (Tm LT : Type) where
   | param (n : String)
   | fnAddr (g : String) (types : List (CTy Tm LT)) (indices : List Tm) (evidence : List (Ev Tm LT) := [])
 end
+
+/-- The place that is listed. -/
+def Listed.at {Tm LT : Type} (xv : Listed Tm) : Place Tm LT :=
+  xv.fields.foldl .field (.loc xv.place)
+
+/-- The fields of the local `x` that are listed, each as the path to it: the
+empty path where all of `x` is. -/
+def Listed.fieldsOf {Tm : Type} (x : String) (listed : List (Listed Tm)) : List (List String) :=
+  (listed.filter (·.place == x)).map (·.fields)
+
+/-- The place as printed, `x.f`. -/
+def Listed.shown {Tm : Type} (xv : Listed Tm) : String :=
+  ".".intercalate (xv.place :: xv.fields)
 
 /-- The parts of a shared tuple of places: a place, or a tuple of parts with
 a term for each proof component of its type, in order
@@ -405,12 +463,19 @@ structure TyParam (Tm LT : Type) where
   bounds : List (Bound Tm LT) := []
   /-- Marked `?Discard` (`types.param.discard`): no `drop` exists for it. -/
   maybeLinear : Bool := false
+  /-- Marked `?Send` (`types.class.send`): it also stands for types whose
+  values have to stay on one thread. -/
+  maybeLocal : Bool := false
   /-- Bounded `Copy` (`types.param.copy`): its values may be copied
   (`core.check.generic`). -/
   copy : Bool := false
   /-- Bounded `Phantom` (`types.class.phantom`): its values have no runtime
   representation (`types.class.phantom`, `erase.phantom`). -/
   phantom : Bool := false
+
+/-- A binder's marks as those of a type parameter. -/
+def BinderMarks.param {Tm LT : Type} (m : BinderMarks) : TyParam Tm LT :=
+  { name := "", maybeLinear := m.maybeLinear, maybeLocal := m.maybeLocal }
 
 /-- The parameter as an argument: what its declaration is applied to at its
 own parameters. -/
@@ -491,10 +556,64 @@ inductive MemOp where
   the block by `&mut`: entering gives the address of that place, whose bytes
   are uninitialized from then on, and leaving has no run-time part. -/
   | enterInline | leaveInline
+  /-- The bytes of a mem block that a claim gives the right to, and back
+  (`mem.block.raw`): the block's pointer for its first byte's, and the other
+  way round. Neither has a run-time effect. -/
+  | inlineBytes | inlineBlock
+  /-- The storage of a `static mut` (`static.mut.handle`), whose place each
+  takes by `&`. `staticMark<T>` marks the storage as held and tells whether
+  it was free; `staticStorage<T>` gives its address; `staticUnmark<T>` marks
+  it free again. A static's value does not say what its storage holds, so a
+  write to it through its address contradicts no borrow. -/
+  | staticMark | staticStorage | staticUnmark
   /-- `size_of<T>()` and `align_of<T>()` (RFC 0082 `mach.value`): constants
   of the target, opaque to proofs (D167). -/
   | sizeOf | alignOf
   deriving Repr, DecidableEq, Inhabited, BEq
+
+/-- The operation hands out the bytes of a mem block, so that a program is
+not built if it does so to a block that has none (`mem.block.uninit`). -/
+def MemOp.lendsBytes : MemOp → Bool
+  | .enterInline | .inlineBytes => true
+  | _ => false
+
+/-- The orders of an atomic step (`mach.atomic`), those of C++20. -/
+inductive Order where
+  | relaxed | acquire | release | acqRel | seqCst
+  deriving Repr, DecidableEq, Inhabited
+
+/-- An atomic step (`mach.atomic`). All but `fence` are at the pointer that is
+their first argument, on an integer, a `bool` or a pointer:
+- `load(p) -> T`, `store(p, v)`, and `swap(p, v) -> T`, which gives the old
+  value;
+- `compareExchange(p, expected, v) -> (bool, T)` writes `v` if the place holds
+  `expected`, and tells whether it did and what the place held;
+- the others leave the old value combined with `v` and give the old value.
+  `add` and `sub` wrap.
+
+Each takes its order after these, as a value of a type parameter: a struct
+declared to be that order (`StructDecl.order`). `compareExchange` takes a
+second one, for when it only loads. -/
+inductive AtomicOp where
+  | load | store | swap | compareExchange
+  | add | sub | and | or | xor | min | max
+  | fence
+  deriving Repr, DecidableEq, Inhabited
+
+/-- How many values of the place's type the step takes. -/
+def AtomicOp.values : AtomicOp → Nat
+  | .load | .fence => 0
+  | .compareExchange => 2
+  | _ => 1
+
+/-- How many orders the step takes. -/
+def AtomicOp.orders : AtomicOp → Nat
+  | .compareExchange => 2
+  | _ => 1
+
+/-- How many of the step's parameters have a run-time part or are orders. -/
+def AtomicOp.own (op : AtomicOp) : Nat :=
+  (if op == .fence then 0 else 1) + op.values + op.orders
 
 /-- The primitive operation a bodyless function is (`core.check.prim`).
 Elaboration sets it from the standard library item's language attribute,
@@ -524,6 +643,7 @@ inductive Intrinsic where
   the parameter's type: only `std` can build an `Abort` (`perm.struct`). -/
   | abort
   | mem (op : MemOp)
+  | atomic (op : AtomicOp)
   deriving Repr, DecidableEq, Inhabited
 
 /-- The operation takes a proof that its result is exact. -/

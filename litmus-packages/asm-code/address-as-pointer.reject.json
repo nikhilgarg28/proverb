@@ -2,7 +2,8 @@
   "question": "On x86-64, may the result of address arithmetic be read as a pointer that the program does not name?",
   "spec": [
     "asm.reg.read",
-    "mem.no-local-ptr"
+    "mem.no-local-ptr",
+    "mem.addr"
   ],
   "rfc": "0121",
   "issue": "issues/asm-code.md",

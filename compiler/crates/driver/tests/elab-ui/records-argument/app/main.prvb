@@ -1,0 +1,13 @@
+use foundation::corp::Holding;
+use std::heap::HeapStake;
+use std::perm::Heap;
+
+fn id<T: ?Discard>(x: T) -> T {
+    x
+}
+
+fn given<x: HeapStake>(claim: Holding<HeapStake, Heap, x>) -> Holding<HeapStake, Heap, x> {
+    id(claim)
+}
+
+fn main() {}

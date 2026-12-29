@@ -1,0 +1,17 @@
+{
+  "question": "May a `Merged` be given for a type parameter?",
+  "spec": [
+    "perm.merged"
+  ],
+  "rfc": "0049",
+  "issue": "issues/drop-needs-and-gives.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::perm::{Fungible, Merged};\n\n#[derive(Phantom, Fungible)]\npub struct Journal { _seal: () }\n\nfn with<N: ?Discard + Fungible>() needs(&mut N) {}\npub fn client() needs(&mut Journal) { with<Merged<Journal, Journal>>(); }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "unsized"
+  }
+}

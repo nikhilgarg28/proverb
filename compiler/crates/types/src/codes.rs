@@ -89,6 +89,14 @@ pub const SPEC_INCOMPLETE: Code = Code(253);
 pub const TRAIT_VALUE_TYPE: Code = Code(254);
 /// `ops.reachable`: a statement after one that cannot finish
 pub const UNREACHABLE_STATEMENT: Code = Code(255);
+/// RFC 0052 `types.class.literal`: `Literal` derived for a type with a part
+/// that cannot be written out
+pub const LITERAL_FIELD: Code = Code(260);
+/// RFC 0052 `const.item`, `static.class`: a constant or a static of a type
+/// that is not `Literal`
+pub const NOT_LITERAL: Code = Code(262);
+/// `const.expr`: an initializer that is not a constant expression
+pub const NOT_CONSTANT: Code = Code(330);
 /// RFC 0080 `types.class.phantom`: `Phantom` derived for a type with a
 /// runtime part
 pub const PHANTOM_FIELD: Code = Code(264);
@@ -110,6 +118,8 @@ pub const HOLE_NOT_PROOF: Code = Code(270);
 pub const UNDETERMINED_PARAMETER: Code = Code(281);
 /// `gen.infer.known`: a type that nothing in the function fixes
 pub const UNDETERMINED_TYPE: Code = Code(334);
+/// `ops.statement.value`: a statement whose value nothing uses
+pub const IGNORED_VALUE: Code = Code(289);
 /// A `Drop` implementation that is not for its type at the type's own
 /// parameters with exactly its bounds (`core.check.drop-def`)
 pub const DROP_HEAD: Code = Code(259);
@@ -119,7 +129,8 @@ pub const INVALID_AMBIENT: Code = Code(282);
 pub const ENDLESS_SEARCH: Code = Code(288);
 /// RFC 0082 `env.birth`, RFC 0090 `env.fresh`: a trusted declaration that
 /// gives or changes another module's permission, or takes a block without
-/// naming its allocator
+/// naming its allocator. RFC 0134 `thread.current`: a signature that takes or
+/// gives a thread's own `Current`
 pub const FOREIGN_PERMISSION: Code = Code(290);
 pub const COMPUTED_CONST_ARGUMENT: Code = Code(294);
 pub const CONST_ARGUMENT_IN_HEAD: Code = Code(295);
@@ -138,7 +149,7 @@ pub const BINDING_NAMED_AS_VARIANT: Code = Code::warning(5);
 
 /// Only the Chapter 13 path emits these. Its diagnostic examples run
 /// in xtask and the CLI suite, outside the default pipeline UI tests.
-pub const CHAPTER13_ONLY: &[Code] = &[STATIC_LINEAR];
+pub const CHAPTER13_ONLY: &[Code] = &[STATIC_LINEAR, NOT_LITERAL, NOT_CONSTANT];
 
 /// Every code emitted by this stage of the default pipeline.
 pub const ALL: &[Code] = &[
@@ -201,6 +212,7 @@ pub const ALL: &[Code] = &[
     TRAIT_VALUE_TYPE,
     UNREACHABLE_STATEMENT,
     PHANTOM_FIELD,
+    LITERAL_FIELD,
     NOT_ERASABLE,
     NOT_FUNGIBLE,
     LOGIC_REFERENCE,
@@ -208,6 +220,7 @@ pub const ALL: &[Code] = &[
     HOLE_NOT_PROOF,
     UNDETERMINED_PARAMETER,
     UNDETERMINED_TYPE,
+    IGNORED_VALUE,
     DROP_HEAD,
     INVALID_AMBIENT,
     ENDLESS_SEARCH,

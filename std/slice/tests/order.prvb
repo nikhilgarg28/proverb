@@ -1,0 +1,203 @@
+// Sorting and selection. An element's rank says where a stable sort must
+// put it, so each result is compared element by element. The six inputs
+// have ties, equal keys on different values, and both extremes.
+use std::cmp::Ordering;
+use std::iter::{Compare, Mapper};
+use std::slice::SliceOrder;
+use std::test::{TestResult, expect};
+
+struct Falling {}
+
+impl SliceOrder<u32> for Falling {
+    fn compare(&mut self, a: &u32, b: &u32) -> Ordering {
+        b.cmp(&a)
+    }
+}
+
+struct Rising {}
+
+impl Compare<u32> for Rising {
+    type Output = bool;
+
+    fn before(&mut self, x: u32, y: u32) -> bool {
+        x <= y
+    }
+}
+
+struct Tens {}
+
+impl Mapper<u32> for Tens {
+    type Needs = ();
+
+    type Output = u32;
+
+    fn apply(&mut self, x: u32) -> u32 needs(&()) {
+        x / 10
+    }
+}
+
+fn inputs() -> [[u32; 5]; 6] {
+    [
+        [23, 11, 21, 11, 12],
+        [0, 1, 2, 3, 4],
+        [42, 41, 32, 22, 11],
+        [11, 11, 11, 11, 11],
+        [19, 11, 14, 12, 10],
+        [4294967295, 0, 12, 11, 0],
+    ]
+}
+
+enum Order {
+    Up,
+    Down,
+    Digit,
+}
+
+// Where a stable sort of the first `n` elements puts element `i`: after
+// everything that comes before it, and after its equals to the left.
+fn rank(a: &[u32; 5], n: usize, i: usize, order: &Order) -> usize needs(@(i < 5)) {
+    let mut at = 0usize;
+    for j in 0usize..5 {
+        let (x, y) = match order {
+            Order::Up => (a[j], a[i]),
+            Order::Down => (a[i], a[j]),
+            Order::Digit => (a[j] / 10, a[i] / 10),
+        };
+        if j < n && (x < y || x == y && j < i) {
+            at = at.wrapping_add(1);
+        }
+    }
+    at
+}
+
+// Whether `sorted` has the first `n` elements of `a` in `order`, and the
+// others where they were.
+fn sorts(a: &[u32; 5], n: usize, order: Order, sorted: &[u32; 5]) -> bool {
+    for i in 0usize..5 {
+        let to = if i < n {
+            rank(&a, n, i, &order)
+        } else {
+            i
+        };
+        if to >= 5 || sorted[to] != a[i] {
+            return false;
+        }
+    }
+    true
+}
+
+#[test]
+fn sorts_put_every_element_at_its_rank() -> TestResult {
+    let all = inputs();
+    let mut ok = true;
+    for case in 0usize..6 {
+        let a = all[case];
+        for n in 0usize..6 {
+            let mut up = a;
+            up[..n].sort();
+            let mut down = a;
+            down[..n].sort_by(Falling {});
+            let mut digit = a;
+            digit[..n].sort_by_key(Tens {});
+            ok = ok && sorts(&a, n, Order::Up, &up) && sorts(&a, n, Order::Down, &down);
+            ok = ok && sorts(&a, n, Order::Digit, &digit);
+            let mut any_up = a;
+            any_up[..n].sort_unstable();
+            let mut any_down = a;
+            any_down[..n].sort_unstable_by(Falling {});
+            ok = ok && sorts(&a, n, Order::Up, &any_up) && sorts(&a, n, Order::Down, &any_down);
+            // Equal keys may come in any order. A natural sort of the result
+            // shows that it holds the original elements.
+            let mut any_digit = a;
+            any_digit[..n].sort_unstable_by_key(Tens {});
+            for i in 0usize..5 {
+                ok = ok && any_digit[i] / 10 == digit[i] / 10;
+            }
+            any_digit[..n].sort();
+            ok = ok && sorts(&a, n, Order::Up, &any_digit);
+        }
+    }
+    expect(ok)
+}
+
+#[test]
+fn sortedness_looks_at_each_pair_of_neighbours() -> TestResult {
+    let all = inputs();
+    let mut ok = true;
+    for case in 0usize..6 {
+        let a = all[case];
+        for n in 0usize..6 {
+            let mut up = true;
+            let mut digit = true;
+            for i in 0usize..4 {
+                if i + 1 < n {
+                    up = up && a[i] <= a[i + 1];
+                    digit = digit && a[i] / 10 <= a[i + 1] / 10;
+                }
+            }
+            ok = ok && a[..n].check_sorted() == up && a[..n].is_sorted() == up;
+            ok = ok && a[..n].is_sorted_by(Rising {}) == up;
+            ok = ok && a[..n].is_sorted_by_key(Tens {}) == digit;
+        }
+    }
+    expect(ok)
+}
+
+#[test]
+fn selection_parts_the_slice_around_one_rank() -> TestResult {
+    let all = inputs();
+    let mut ok = true;
+    for case in 0usize..6 {
+        let a = all[case];
+        for n in 1usize..6 {
+            let mut up = a;
+            up[..n].sort();
+            for i in 0usize..n {
+                // Sorting the two sides on their own sorts the whole.
+                let mut natural = a;
+                {
+                    let s = &mut natural[..n];
+                    let _in: @(i < s.len()) = _;
+                    let (left, pivot, right) = &mut s.select_nth_unstable(i);
+                    ok = ok && pivot == up[i] && left.len() == i;
+                    left.sort_unstable();
+                    right.sort_unstable();
+                }
+                ok = ok && sorts(&a, n, Order::Up, &natural);
+                // The three parts cover the range and leave the rest alone.
+                let mut down = a;
+                {
+                    let s = &mut down[..n];
+                    let _in: @(i < s.len()) = _;
+                    let (left, pivot, right) = &mut s.select_nth_unstable_by(i, Falling {});
+                    ok = ok && pivot == up[n - 1 - i];
+                    left.fill(101);
+                    pivot = 102;
+                    right.fill(103);
+                }
+                for j in 0usize..5 {
+                    let want = if j < i {
+                        101u32
+                    } else if j == i {
+                        102u32
+                    } else if j < n {
+                        103u32
+                    } else {
+                        a[j]
+                    };
+                    ok = ok && down[j] == want;
+                }
+                let mut digit = a;
+                {
+                    let s = &mut digit[..n];
+                    let _in: @(i < s.len()) = _;
+                    let (_left, pivot, _right) = &mut s.select_nth_unstable_by_key(i, Tens {});
+                    ok = ok && pivot / 10 == up[i] / 10;
+                }
+                digit[..n].sort_unstable();
+                ok = ok && sorts(&a, n, Order::Up, &digit);
+            }
+        }
+    }
+    expect(ok)
+}

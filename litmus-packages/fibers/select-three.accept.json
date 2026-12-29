@@ -1,0 +1,13 @@
+{
+  "question": "Can a function wait for the first of three things?",
+  "spec": [
+    "select.first"
+  ],
+  "rfc": "0150",
+  "issue": "issues/waiting-and-fibers.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::sync::{Receiver, Stop};\nuse std::task::{First3, Turns};\nuse std::time::Interval;\n\nfn next(turns: &mut Turns, a: &mut Receiver<u32>, b: &mut Receiver<bool>, tick: &mut Interval) -> Result<u32, Stop>\n    needs(&mut Suspend)\n{\n    match turns.select((&mut a, &mut b, &mut tick))? {\n        First3::A(Some(n)) => Ok(n),\n        First3::B(Some(yes)) => Ok(if yes { 1 } else { 0 }),\n        First3::C(_) => Ok(0),\n        First3::A(None) => Err(Stop::Closed),\n        First3::B(None) => Err(Stop::Closed),\n    }\n}\n"
+  }
+}
