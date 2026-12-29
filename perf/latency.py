@@ -20,8 +20,8 @@ def summarize(rows):
     if exits:
         times["process_exit_ms"] = middle(exits)
     records = [r["cache"] for r in rows]
-    cache = {"backend": records[0]["backend"]}
-    if cache["backend"] == "gravel":
+    cache = {}
+    if all(record["backend"] == "gravel" for record in records):
         for field in ("reads", "hits", "puts", "batches"):
             cache[field] = middle(record[field] for record in records)
         if all("read_batches" in record for record in records):
@@ -37,11 +37,10 @@ def main():
     for line in sys.stdin:
         r = json.loads(line)
         if r["sample"]:
-            groups[r["functions"], r["mode"], r["fresh"], r.get("version", "candidate"),
-                   r["cache"]["backend"]].append(r)
+            groups[r["functions"], r["mode"], r["fresh"], r.get("version", "candidate")].append(r)
     if not groups:
         raise SystemExit("expected session.py measurements after sample zero")
-    for (count, mode, fresh, version, _), rows in sorted(groups.items()):
+    for (count, mode, fresh, version), rows in sorted(groups.items()):
         print(json.dumps(dict(functions=count, mode=mode, fresh=fresh, version=version,
                               **summarize(rows))))
 

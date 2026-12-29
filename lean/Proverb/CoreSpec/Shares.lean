@@ -98,7 +98,7 @@ def charterWitness (C : KTerm) (fields : List KTerm) : KTerm :=
 /-- The `Charter` trait: its interface is `Charter.interface` at the
 receiver. -/
 def charterTrait : TraitDecl :=
-  { name := "Charter", interface := .lam (.sort 1) (charter (.bound 0)) }
+  { name := "Charter", interface := .lam (.sort 1) (charter (.bound 0)), maybeLocal := true }
 
 /-! ## Type keys (`logic.typeid`)
 
@@ -123,7 +123,8 @@ def typedInductive : ProofKernel.Inductive :=
 Core gives its witness at a type from the type itself (`Kernel.evDict`);
 no implementation names it. -/
 def typedTrait : TraitDecl :=
-  { name := "Typed", interface := .lam (.sort 1) (.app (c "Typed.interface") (.bound 0)) }
+  { name := "Typed", interface := .lam (.sort 1) (.app (c "Typed.interface") (.bound 0))
+    maybeLocal := true }
 
 /-- A program with type keys: `TypeId` and `Typed`. -/
 def withTypeIds (P : Program) : Program :=

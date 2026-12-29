@@ -7,7 +7,7 @@ use foundation::marker::{Copy, Logical, Phantom};
 use foundation::logical::Nat;
 
 #[attr(Lang { item: "fungible" })]
-pub trait Fungible {
+pub trait Fungible: ?Send {
     fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b));
 }
 
@@ -18,7 +18,7 @@ impl Fungible for () {
 }
 
 #[attr(Lang { item: "charter" })]
-pub trait Charter: Logical {
+pub trait Charter: ?Send + Logical {
     logic fn join(a: Self, b: Self) -> Self;
 
     logic fn valid(a: Self) -> Prop;
@@ -40,7 +40,7 @@ pub trait Charter: Logical {
 
 #[derive(Logical, Copy)]
 #[attr(Lang { item: "asset" })]
-pub struct Asset<C: ?Discard + Charter> {
+pub struct Asset<C: ?Discard + ?Send + Charter> {
     key: Nat,
 }
 
@@ -50,17 +50,17 @@ pub struct Asset<C: ?Discard + Charter> {
 // (RFC 0080 D25).
 #[derive(Phantom)]
 #[attr(Lang { item: "share" })]
-pub struct Share<C: ?Discard + Charter, asset: Asset<C>, stake: C> {
+pub struct Share<C: ?Discard + ?Send + Charter, asset: Asset<C>, stake: C> {
     _seal: (),
 }
 
-impl<C: ?Discard + Charter, asset: Asset<C>, stake: C> Fungible for Share<C, asset, stake> {
+impl<C: ?Discard + ?Send + Charter, asset: Asset<C>, stake: C> Fungible for Share<C, asset, stake> {
     fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) {
         _
     }
 }
 
-impl<C: ?Discard + Charter, prior: Asset<C>, old: C> Share<C, prior, old> {
+impl<C: ?Discard + ?Send + Charter, prior: Asset<C>, old: C> Share<C, prior, old> {
     #[attr(Erase)]
     pub trusted "Create supplies a fresh asset"
     fn create(stake: C, valid: @(C::valid(stake))) -> (at: Asset<C>, share: Share<C, at, stake>);
