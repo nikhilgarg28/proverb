@@ -13,17 +13,74 @@ logic fn observed<K: Copy + Key, V: Copy>(
     forall |w: ModelOf<V>| visible<K, V>(xs, k, w) ==> r === Some(w)
 }
 
+// Change only the name of the predicate the caller sees.
+logic fn keep_placed<K: Copy + Key, V: Copy>(
+    before: Table<K, V>,
+    after: Table<K, V>,
+    k: ModelOf<K>,
+    keep: @(
+        forall |q: ModelOf<K>|
+            !(q == k)
+                ==> forall |w: ModelOf<V>|
+                    visible<K, V>(before, q, w) ==> visible<K, V>(after, q, w)
+    ),
+) -> @(
+    forall |q: ModelOf<K>|
+        !(q == k) ==> forall |w: ModelOf<V>| placed(before, q, w) ==> placed(after, q, w)
+) {
+    |q, apart, w, hit| {
+        let prior =
+            subst(prove!(placed(before, q, w) === unfold!(placed(before, q, w))), |p: Prop| p, hit);
+        subst(
+            std::logical::sym(prove!(placed(after, q, w) === unfold!(placed(after, q, w)))),
+            |p: Prop| p,
+            keep(q, apart, w, prior),
+        )
+    }
+}
+
 fn put<K: Copy + Key, V: Copy>(m: &mut [Slot<K, V>], k: K, v: V)
     needs(@(!full_for(snapshots(snap!(m)), k)))
-    gives(@(placed(snapshots(snap!(final!(m))), k, v)))
+    gives(
+        @(placed(snapshots(snap!(final!(m))), k, v)),
+        @(
+            forall |q: ModelOf<K>|
+                !(q == k)
+                    ==> forall |w: ModelOf<V>|
+                        placed(snapshots(snap!(m)), q, w)
+                            ==> placed(snapshots(snap!(final!(m))), q, w)
+        ),
+    )
 {
-    let Ok(_) =
-        super::insert(&mut m, k, v) else {
-            std::ops::unreachable(_)
-        };
+    let before = snapshots(snap!(m));
+    let result # (_, _, _, _, keep) = super::insert(&mut m, k, v);
+    let Ok(_) = result else {
+        std::ops::unreachable(_)
+    };
     let xs = snapshots(snap!(m));
+    let _others = keep_placed<K, V>(before, xs, model!(k), keep);
     let _placed: @(placed(xs, k, v)) = prove!(_)
         by |g: std::proof::Goal| g.open(names!(placed)).check();
+}
+
+fn remove<K: Copy + Key, V: Copy>(m: &mut [Slot<K, V>], k: K) -> (r: Option<V>)
+    gives(
+        @(observed(snapshots(snap!(m)), k, r)),
+        @(
+            forall |q: ModelOf<K>|
+                !(q == k)
+                    ==> forall |w: ModelOf<V>|
+                        placed(snapshots(snap!(m)), q, w)
+                            ==> placed(snapshots(snap!(final!(m))), q, w)
+        ),
+    )
+{
+    let before = snapshots(snap!(m));
+    let r # (_, _, keep, reads) = super::remove(&mut m, k);
+    let _others = keep_placed<K, V>(before, snapshots(snap!(m)), model!(k), keep);
+    let _observed: @(observed(before, k, r)) = prove!(_)
+        by |g: std::proof::Goal| g.open(names!(observed)).check();
+    r
 }
 
 fn get<K: Copy + Key, V: Copy>(m: &[Slot<K, V>], k: K) -> (r: Option<V>)
@@ -106,5 +163,18 @@ fn overwrite<K: Copy + Key, V: Copy>(m: &mut [Slot<K, V>], k: K, first: V, secon
         by {
             let xs = snapshots(snap!(m));
             read_after_write<K, V>(xs, model!(k), model!(second), model!(r), _, _)
+        };
+}
+
+fn erase_other<K: Copy + Key, V: Copy>(m: &mut [Slot<K, V>], k: K, v: V, other: K)
+    needs(@(!full_for(snapshots(snap!(m)), k)), @(!(k == other)))
+{
+    let () # (wrote, _) = put(&mut m, k, v);
+    let _old # (_, keep) = remove(&mut m, other);
+    let r # (read) = get(&m, k);
+    prove!(r === Some(v))
+        by {
+            let still = keep(model!(k), _, model!(v), wrote);
+            read_after_write(snapshots(snap!(m)), model!(k), model!(v), model!(r), still, read)
         };
 }

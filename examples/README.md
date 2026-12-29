@@ -10,7 +10,7 @@ different package can rely on. Run it from the repository root with
 
 | For an example of | Program | What the proof leaves to tests |
 |---|---|---|
-| A generic API with opaque facts and public theorems | [Hash map](hashmap/) | Other keys surviving deletion |
+| A generic API with opaque facts and public theorems | [Hash map](hashmap/) | Absence of the removed key after deletion |
 | Byte copies and overlapping matches | [LZ4](lz4/) | Acceptance of general compressed blocks |
 | A custom grammar and a proof about a selected field | [JSON](json/) | Which valid inputs the parser accepts |
 | Composing range and prefix proofs | [B+ tree](bplus/) | Whether scans skip eligible keys |

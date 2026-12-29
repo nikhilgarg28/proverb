@@ -53,3 +53,52 @@ fn run_updates() needs(Abort) {
         hashmap::tombstone_has_room<u32, u32>(snapshots<Slot<u32, u32>>(snap!(slots)), 7, 0, _, _);
     assert(last_write(&mut slots, 7u32, &writes[..]) == Some(4));
 }
+
+// Every other key can be edited, including one with the same hash.
+// Only the public contracts of insert, remove and get are in scope.
+fn across_edits<K: Copy + Key, V: Copy>(
+    slots: &mut [Slot<K, V>],
+    key: K,
+    value: V,
+    edits: &[(K, Option<V>)],
+) -> (answer: Option<V>)
+    needs(@(!full_for(snapshots(snap!(slots)), key)))
+    gives(@(answer === Some(value)))
+{
+    let Ok(_) =
+        hashmap::insert(&mut slots, key, value) else {
+            std::ops::unreachable(_)
+        };
+    let mut seen: @(hashmap::visible<K, V>(snapshots(snap!(slots)), key, value)) = _;
+    let mut i = 0usize;
+    while i < edits.len() {
+        let entry = edits[i];
+        let (other, replacement) = entry;
+        if key != other {
+            match replacement {
+                Some(v) => {
+                    let _result # (_, _, _, _, keep) = hashmap::insert(&mut slots, other, v);
+                    seen = keep(model!(key), _, model!(value), seen);
+                }
+                None => {
+                    let _old # (_, _, keep) = hashmap::remove(&mut slots, other);
+                    seen = keep(model!(key), _, model!(value), seen);
+                },
+            }
+        }
+        i += 1;
+    }
+    let answer # (reads, _) = hashmap::get(&slots, key);
+    let _same = reads(model!(value), seen);
+    answer
+}
+
+#[test]
+fn cross_a_deleted_home_slot() needs(Abort) {
+    let mut table = [Slot::Live(0u32, 90u32), Slot::Deleted, Slot::Empty];
+    let mut slots = &mut table[..];
+    let _room =
+        hashmap::tombstone_has_room<u32, u32>(snapshots<Slot<u32, u32>>(snap!(slots)), 3, 1, _, _);
+    let edits = [(0u32, None), (6u32, Some(27u32)), (6u32, None)];
+    assert(across_edits(&mut slots, 3, 41, &edits[..]) == Some(41));
+}

@@ -199,7 +199,7 @@ public operations separate from any private representation lemma.
 
 | Example | Next property to establish |
 |---|---|
-| Hash map | Lookup survives edits to other keys, including a colliding deletion. |
+| Hash map | [Proved for unequal keys](hashmap/DIARY.md#keeping-another-key-readable), including colliding deletions. Absence of a removed key needs a separate law and a condition on duplicates. |
 | JSON | A specified nonempty family of valid requests always succeeds. |
 | LZ4 | Decoding every successful encoding recovers the input. Test general valid blocks too. Multiple encodings can represent the same bytes. |
 | B+ tree | Every eligible key appears exactly once in the scan, in order and subject to the result limit. |
@@ -208,12 +208,12 @@ public operations separate from any private representation lemma.
 ### 6. Evaluate proof tests and specification mutation
 
 [The scenario runner](PROGRAMS.md#checking-the-scenarios) now compares
-all seven functions outside the nine proof blocks. Every omission failed
-at the affected claim. It also verifies five mutated programs and requires
-an independent client to catch each change. All nine rejections and five
-client failures repeated on [#973][polish] at `a3231ae9c`. The cases cover a colliding
-key after deletion, a nonempty JSON query, an LZ4 match, scan completeness
-and the choice of fitting block. Keep the stronger behavior in the client
+all eight functions outside ten proof blocks. A deletion to `Empty`
+used to pass the verifier and fail the client. It now fails at the proof
+of passage through the changed slot. A second mutation leaves the
+deleted entry in place. That still verifies and fails a client. The
+[earlier run][polish] at `a3231ae9c` covered the original nine proof
+omissions and five client failures. Keep the stronger behavior in the client
 where the public contract intentionally leaves it unspecified.
 
 If compiler enforcement becomes a language guarantee, give it one RFC

@@ -265,3 +265,100 @@ pub(crate) logic fn build_prefix<K: Copy + Key, V: Copy>(
         h,
     )
 }
+
+// One edit preserves every visible binding for a different key. The old
+// slot cannot contain it and the replacement allows its probe to pass.
+pub(crate) logic fn preserve<K: Copy + Key, V: Copy>(
+    before: List<Snap<Slot<K, V>>>,
+    after: List<Snap<Slot<K, V>>>,
+    changed: ModelOf<K>,
+    pos: Nat,
+    prev: @(pos < length(before)),
+    now: @(pos < length(after)),
+    size: @(length(after) === length(before)),
+    allowed: @(
+        forall |k: ModelOf<K>|
+            forall |v: ModelOf<V>|
+                Slot<K, V>::model(read_at(before, pos, prev)) === Slot::Live(k, v) ==> k == changed
+    ),
+    pass: @(
+        forall |k: ModelOf<K>|
+            !(k == changed) ==> passes<K, V>(true, Slot<K, V>::model(read_at(after, pos, now)), k)
+    ),
+    unchanged: @(
+        forall |j: Nat|
+            !(j === pos)
+                ==> forall |b: @(j < length(before))|
+                    forall |a: @(j < length(after))| read_at(after, j, a) === read_at(before, j, b)
+    ),
+) -> @(
+    forall |key: ModelOf<K>|
+        !(key == changed)
+            ==> forall |v: ModelOf<V>|
+                visible<K, V>(before, key, v) ==> visible<K, V>(after, key, v)
+) {
+    |key, different, v, hit| {
+        let Exists::Witness(i) @ _both =
+            subst(
+                prove!(visible<K, V>(before, key, v) === unfold!(visible<K, V>(before, key, v))),
+                |p: Prop| p,
+                hit,
+            );
+        let b: @(i < length(before)) = _;
+        let a: @(i < length(after)) = _;
+        let live: @(
+            forall |h: @(i < length(before))|
+                prefix<K, V>(before, key, true, rank<K>(key, length(before), i))
+                    && Slot<K, V>::model(read_at(before, i, h)) === Slot::Live(key, v)
+        ) = _;
+        let _hit = live(b);
+        let cell: @(Slot<K, V>::model(read_at(before, i, b)) === Slot::Live(key, v)) = _;
+        let apart: @(!(i === pos)) =
+            |_eq| {
+                let same: @(read_at(before, i, b) === read_at(before, pos, prev)) = prove!(_)
+                    by |g: Goal| g.search(names!());
+                let there =
+                    subst(
+                        same,
+                        |s: Snap<Slot<K, V>>| Slot<K, V>::model(s) === Slot::Live(key, v),
+                        cell,
+                    );
+                different(allowed(key, v, there))
+            };
+        let still =
+            subst(
+                sym(unchanged(i, apart, b, a)),
+                |s: Snap<Slot<K, V>>| Slot<K, V>::model(s) === Slot::Live(key, v),
+                cell,
+            );
+        let path = earlier_cells<K, V>(before, key, true, rank<K>(key, length(before), i), _);
+        let earlier =
+            build_prefix<K, V>(
+                after,
+                key,
+                true,
+                rank<K>(key, length(after), i),
+                |j, d, lt| {
+                    if decide!(j === pos) {
+                        let eq: @(read_at(after, pos, now) === read_at(after, j, d)) = prove!(_)
+                            by |g: Goal| g.search(names!());
+                        subst(
+                            eq,
+                            |s: Snap<Slot<K, V>>| passes<K, V>(true, Slot<K, V>::model(s), key),
+                            pass(key, different),
+                        )
+                    } else {
+                        let old: @(j < length(before)) = _;
+                        let prior =
+                            subst(size, |n: Nat| rank<K>(key, n, j) < rank<K>(key, n, i), lt);
+                        subst(
+                            sym(unchanged(j, _, old, d)),
+                            |s: Snap<Slot<K, V>>| passes<K, V>(true, Slot<K, V>::model(s), key),
+                            path(j, old, prior),
+                        )
+                    }
+                },
+            );
+        show_visible<K, V>(after, key, v, i, a, earlier, still)
+    }
+}
