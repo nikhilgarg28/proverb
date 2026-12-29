@@ -207,13 +207,24 @@ A suggested step cannot introduce its own premises. Check its proof
 and the result postcondition independently. A mismatch still reports
 P0312 at the differing pair.
 
-Under `coerces<A,B>()`, the library must prove that `takes<A,B>(a)`
-entails `exists |b: Snap<B>| same_parts<A,B>(a,b)`. Use this theorem,
-`choose` and `choose_spec` of `logic.choice` to name the erased target,
-then `parts_one` for uniqueness. Keep the predicates opaque. No pattern
-match on a proof or runtime metadata computation by choice is permitted.
-The byte bridge similarly needs an existence proof from `valid` and
-`fits` and uses `reads_one` with its layout guard.
+Use one internal form of the consuming operation with a logical result
+predicate `post` on `Snap<B>`. For source snapshot `a`, require
+
+```text
+exists |b: Snap<B>| reinterprets<A,B>(a,b) && post(b)
+    && (forall |c: Snap<B>| post(c) ==> b === c)
+```
+
+The operation guarantees `post(snap!(result))`. The explicit `reinterpret`
+above uses `post(b) = (b === y)`. For structural conversion use
+`post(b) = same_parts<A,B>(a,b)`. Under `coerces<A,B>()`, the library must
+prove that `takes<A,B>(a)` entails existence of such a `b` and derive
+uniqueness by `parts_one`. For bytes, prove existence of `reads` from
+`valid` and `fits` and use `reads_one` with its layout guard. The library
+matches the existence proof only to build another proof
+(`logic.prop.match.proof`). No choice operator is required. The operation
+consumes its argument once. It cannot compute bytes or metadata from a
+proof or synthesize a value based on existence alone.
 
 A fixed-layout record eligible for the following rule has one structural
 part. Its key consists of the ordered exact field types and offsets,

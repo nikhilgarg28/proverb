@@ -160,3 +160,46 @@ rebuilds the embedded host library from scratch and checks an empty
 main. Its process and cache are fresh for every sample. The script
 alternates order and reports process CPU seconds and median ratios.
 The absolute clock times depend on the host.
+
+## Production checks after the experiment
+
+The fixed-input study above stays pinned. Three modules on this branch
+test the proposed compiler boundary against current Core and the machine.
+
+* [Protection](../../lean/Proverb/CoreSpec/Protection.lean) classifies
+  record fields after substitution. A nominal or abstract field remains
+  one whole slot. The proof quantifies over an arbitrary ordered list of
+  duties inside each slot, including duplicates.
+* [ProtectedMove](../../lean/Proverb/CoreSpec/ProtectedMove.lean) compares
+  two independently realized records. It derives framed preservation in
+  every Corp from equality of the issued sequences. The inputs must justify
+  the field translation, its ordinary Copy law and the accounting of the
+  original whole record. There is no assumption that the issued subset
+  accounts for the record.
+* [RepresentationImage](../../lean/Proverb/CoreSpec/RepresentationImage.lean)
+  checks layout bounds recursively and requires decoding on every source
+  image. Its consuming request uses a unique result predicate. The
+  [Proverb prototype](Witness.prvb) checks the direct, structural and byte
+  proof construction without extracting a value from a proposition.
+  Supplying the existence and representation lemmas is separate work.
+
+From the checkout root, with the repository toolchains installed, run
+
+```sh
+(cd lean && lake build Proverb.CoreSpec.RepresentationImage && lake env lean --run RepresentationTests.lean)
+(cd compiler && cargo test -p proverb-core --lib chapter13::protection)
+proverb check spikes/representation-proofs/Witness.prvb --offline --threads 1
+```
+
+The generator uses seed 187 and the same 64-bit recurrence and cases in
+Lean and Rust. Each checks 1,024 accepted lists against the expected
+indices and 1,024 refusals after insertion of an unsupported type. Lean
+also exercises oversized elements inside zero-length arrays and inactive
+variants on 32-bit and 64-bit targets. Replacing the direct `repr(y)`
+premise with `y === y`, or substituting a reflexivity proof for the byte
+layout bound, must fail with P0312.
+
+This proves a move conditional on a correct field translation and image
+proof. It does not implement source-level proof synthesis, authorize
+opening foreign or protocol-sensitive representations, or prove the
+simulation of an escaping or mutable loan.

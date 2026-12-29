@@ -274,10 +274,19 @@ the combined API. None of its direct cases requires this proposal.
 
 The `coerce` strategy preserves the exact-fact shortcut and ordered
 fallback of `coerce.match`, including under binders and implications.
-A checked existence lemma turns `takes` with `coerces` into a witness of
-`same_parts`. Use `choose_spec` and `parts_one` for the erased witness and
-its uniqueness. For bytes, prove existence from validity and fit, then
-use `reads_one`. Neither proof may determine a runtime count.
+The private form of the consuming operation takes a logical result
+predicate. The caller proves that a unique result satisfying it exists
+and admits every source image with the same protected occurrences.
+An explicit `reinterpret(x,y)` uses equality to `y`. A structural call
+uses `same_parts`, and a byte call uses `reads`. The machine returns the
+original representation and the checker records that predicate.
+
+This formulation avoids depending on `choose`, which [RFC 0070](0070-inductive-propositions.md)
+left unimplemented. The [checked Proverb example](../../spikes/representation-proofs/Witness.prvb)
+uses `parts_one` and `reads_one` and matches an existential only to prove
+another proposition. Its transport and existence premises still need
+proofs for the corresponding layouts. Neither proof may determine a
+runtime count.
 
 The compiler supplies target layout and the ordered protected parts of
 each type. It checks projection and construction rights in the **caller**
