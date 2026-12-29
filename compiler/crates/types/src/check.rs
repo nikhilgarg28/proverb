@@ -15488,6 +15488,17 @@ impl<'c, 'r> Fcx<'c, 'r> {
         for s in subs.iter().filter(|s| !is_rest(s)) {
             self.pattern(*s, elem, mode);
         }
+        if !self.logic && mode == Mode::Val && len.is_some() && self.binds_owned(p) {
+            self.report(
+                Diagnostic::new(
+                    codes::MOVE_ELEMENT,
+                    "a pattern cannot move out of an array element",
+                    p.span(),
+                    "the element is not Copy",
+                )
+                .help("match the array by reference to borrow its elements"),
+            );
+        }
         // `rest @ ..`: an array of what is left when an array is matched
         // by value, else a slice
         if let Some(r) = rest

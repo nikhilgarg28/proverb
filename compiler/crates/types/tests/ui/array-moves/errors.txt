@@ -1,0 +1,7 @@
+error[P0314]: a pattern cannot move out of an array element
+ --> app/main.prvb:4:9
+  |
+4 |     let [x, _] = a;
+  |         ^^^^^^ the element is not Copy
+help: match the array by reference to borrow its elements
+

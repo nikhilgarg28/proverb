@@ -1368,7 +1368,7 @@ values-drop/not-discard-with-drop.reject.prvb:7 P0216: reported
 values-element/assign-linear-element.reject.prvb:8 P0311: reported
 values-element/fact-about-old-version.reject.prvb:10 P0312: reported
 values-element/generic-enum-shared-array.reject.prvb:14 P0312: reported
-values-element/move-out-of-element.reject.prvb:7 P0314: not yet: moving out of this place
+values-element/move-out-of-element.reject.prvb:7 P0314: reported
 values-exclusive/exchange-linear-entry-final-variant-2.reject.prvb:15 P0312: reported
 values-exclusive/exchange-linear-entry-final-variant-3.reject.prvb:23 P0312: reported
 values-exclusive/exchange-linear-entry-final.reject.prvb:11 P0312: reported

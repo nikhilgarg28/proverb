@@ -13315,10 +13315,22 @@ impl<'a> Body<'a> {
         let mut fs = Vec::new();
         let Some(x) = field_path(p, &mut fs).map(str::to_string) else {
             let mut whole = p;
-            while let c::Place::Field { p, .. } | c::Place::Elem { p, .. } = whole {
+            while let c::Place::Field { p, .. } = whole {
                 whole = p;
             }
             return match whole {
+                c::Place::Elem { .. } => Err(Unsupported {
+                    node,
+                    file: None,
+                    construct: "moving out of an element".into(),
+                    internal: false,
+                    diagnostic: Some(SourceError {
+                        file: self.tys.d.file,
+                        code: proverb_types::codes::MOVE_ELEMENT.0,
+                        message: SourceMessage::Plain("cannot move out of an element of an array or slice"),
+                        help: "Borrow the element or exchange it for another value with `replace`.".into(),
+                    }),
+                }),
                 c::Place::Stat { .. } => Err(Unsupported {
                     node,
                     file: None,
@@ -20705,11 +20717,38 @@ impl<'a> Body<'a> {
         // Every successful path agrees on a place for each alias. Begin
         // the holds at the common continuation, after the decision tree
         // has finished reading the scrutinee and before any use.
+        // One exclusive loan of the scrutinee covers all element
+        // bindings. Separate holds would require proving that the loans
+        // of the array do not overlap at each subsequent use.
+        let mut arrays: Vec<(c::Place, String)> = vec![];
         for (x, mode) in pat_bindings(pat) {
             if mode != t::BindMode::ByValue {
                 let Some(place) = self.aliases.get(&x).cloned() else {
                     return unsupported(pat.node, "a reference pattern without a matched place");
                 };
+                if mode == t::BindMode::ByRefMut
+                    && matches!(pat.kind, t::PatKind::Slice { .. })
+                    && let c::Place::Elem { p, index, proof } = &place
+                {
+                    let held = match arrays.iter().find(|(q, _)| q == p.as_ref()) {
+                        Some((_, x)) => x.clone(),
+                        None => {
+                            let name = self.hold_place((**p).clone(), true);
+                            arrays.push(((**p).clone(), name.clone()));
+                            self.holds.push(name.clone());
+                            name
+                        }
+                    };
+                    self.aliases.insert(
+                        x,
+                        c::Place::Elem {
+                            p: Box::new(c::Place::Loc { x: held }),
+                            index: index.clone(),
+                            proof: *proof,
+                        },
+                    );
+                    continue;
+                }
                 let h = self.hold_path(x, place, mode == t::BindMode::ByRefMut);
                 self.holds.push(h);
             }
@@ -20965,7 +21004,7 @@ impl<'a> Body<'a> {
                 self.tree(rows, arms, exits, end, depth, dest, arrivals)
             }
             Step::Elems(n) => {
-                let rows = self.copy_elems(rows, &col, n)?;
+                let rows = self.place_elems(rows, &col, n)?;
                 self.tree(rows, arms, exits, end, depth, dest, arrivals)
             }
             Step::Compare => match self.compare_split(&rows, &col)? {
@@ -22067,19 +22106,12 @@ impl<'a> Body<'a> {
             }
             t::PatKind::Slice { .. } => {
                 let t::Ty::Array {
-                    elem,
+                    elem: _,
                     len: t::LenKey::Lit(n),
                 } = self.tys.d.ty(col.ty)
                 else {
                     return unsupported(col.pat.node, "a slice pattern on a slice");
                 };
-                let elem = self.body_ty(col.pat.node, *elem)?;
-                if !self.copy(&elem) {
-                    return unsupported(
-                        col.pat.node,
-                        "a slice pattern on an array whose elements are not `Copy`",
-                    );
-                }
                 Step::Elems(*n)
             }
             t::PatKind::Lit(t::Lit::Bool(_)) => {
@@ -22249,11 +22281,11 @@ impl<'a> Body<'a> {
                 row.cols.remove(i);
                 let new = subs.into_iter().map(|(k, p)| Col {
                     place: place(k),
-                    by_value: true,
+                    by_value: col.by_value,
                     ty: p.ty,
                     pat: p,
                     known: None,
-                    copied: true,
+                    copied: col.by_value,
                 });
                 row.cols.splice(i..i, new);
             }
@@ -22262,12 +22294,10 @@ impl<'a> Body<'a> {
         self.normalize(out)
     }
 
-    /// Copy each element some row names out of the array place of `col`
-    /// into a temporary of its own, its bound a hole
-    /// (`core.check.element`), and split the rows onto them: an element
-    /// place is only ever copied, so what the rows test or bind is a
-    /// copy.
-    fn copy_elems<'e>(&mut self, rows: Vec<Row<'e>>, col: &Col<'e>, n: u64) -> R<Vec<Row<'e>>> {
+    /// A borrow binds the element place itself. Only a by-value
+    /// column needs a temporary copy. Core checks each constant index
+    /// against the array bound (`core.check.element`).
+    fn place_elems<'e>(&mut self, rows: Vec<Row<'e>>, col: &Col<'e>, n: u64) -> R<Vec<Row<'e>>> {
         let mut named = BTreeSet::new();
         for row in &rows {
             if let Some(subs) = self.elem_subs(row, col, n)? {
@@ -22282,11 +22312,15 @@ impl<'a> Body<'a> {
         let at = mem::replace(&mut self.at, col.pat.node);
         let mut temps = BTreeMap::new();
         for k in named {
-            let x = self.temp(elem.clone());
             let id = self.next_id;
             self.next_id += 1;
             let proof = self.id(&c::TmTree::Hole { id });
             let p = elem_place(&col.place, k, width, proof);
+            if !col.by_value {
+                temps.insert(k, p);
+                continue;
+            }
+            let x = self.temp(elem.clone());
             self.write(
                 c::Place::Loc { x: x.clone() },
                 c::RVal::Use {
@@ -22353,8 +22387,8 @@ impl<'a> Body<'a> {
 
 enum Step {
     Product(Vec<String>),
-    /// A slice pattern on an array of `n` `Copy` elements: the elements it
-    /// names are copied out, each at an index shown in bounds.
+    /// A slice pattern on an array of known length. A borrowed
+    /// scrutinee keeps its element places throughout the arm.
     Elems(u64),
     Test(Vec<(String, usize)>),
     /// A literal or range on an integer or `char`: tested by comparisons.
