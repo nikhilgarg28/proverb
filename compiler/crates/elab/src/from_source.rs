@@ -917,6 +917,48 @@ mod tests {
     }
 
     #[test]
+    fn logical_struct_proof_fields() {
+        check_logical_definition(
+            "#[derive(Logical)] struct Positive { n: Nat, pos: @(0 < n) }
+             logic fn make(n: Nat, h: @(0 < n)) -> Positive { Positive { pos: _, n } }
+             logic fn read(p: Positive) -> @(0 < p.n) { let h = p.pos; h }
+             logic fn split(p: Positive) -> @(0 < p.n) {
+                 match p { Positive { n, pos } => pos }
+             }
+             #[derive(Logical)] struct Same<A: Logical> { x: A, y: A, eq: @(x === y) }
+             logic fn eq<A: Logical>(p: Same<A>) -> @(p.x === p.y) { p.eq }
+             #[derive(Logical)] struct Rose { n: Nat, pos: @(0 < n), kids: Many<Rose> }
+             #[derive(Logical)] enum Many<T: Logical> { Nil, Cons(T, Many<T>) }
+             #[derive(Logical)] struct Outer { inner: Positive }
+             logic fn wrap(inner: Positive) -> Outer { Outer { inner } }",
+            true,
+        );
+    }
+
+    #[test]
+    fn logical_struct_proof_fields_reject_stale_evidence() {
+        for body in [
+            "logic fn bad(n: Nat, pos: @(0 < n)) -> Positive { Positive { n: 0, pos } }",
+            "logic fn bad(n: Nat, pos: @(0 < n)) -> Positive { Positive { n: 0, pos: _ } }",
+            "logic fn bad(p: Positive, q: Positive) -> @(0 < p.n) { q.pos }",
+        ] {
+            check_logical_definition(
+                &format!("#[derive(Logical)] struct Positive {{ n: Nat, pos: @(0 < n) }} {body}"),
+                false,
+            );
+        }
+    }
+
+    #[test]
+    fn logical_struct_proof_fields_name_earlier_proofs() {
+        check_logical_definition(
+            "#[derive(Logical)] struct Twice { n: Nat, ok: @(0 < n), eq: @(ok === ok) }
+             logic fn read(x: Twice) -> @(x.ok === x.ok) { x.eq }",
+            true,
+        );
+    }
+
+    #[test]
     fn logical_parameters_can_be_reused_without_a_copy_bound() {
         check_logical_definition(
             "#[derive(Logical)] struct Key { at: Nat }

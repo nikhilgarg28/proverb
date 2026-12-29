@@ -8153,8 +8153,8 @@ pub fn emit_adt(
                     } else {
                         e.written_ty(written, f.ty)?
                     };
-                    // a proof field's local is never read; its type is
-                    // given below
+                    // Reserve the local. Its checked type is installed
+                    // before translating any later field that may read it.
                     e.declare(name, &f.name, ty, false);
                 }
             }
@@ -8174,18 +8174,14 @@ pub fn emit_adt(
                     _ if f.proof => return unsupported(decl, "a proof field of a tuple struct"),
                     _ => e.ty(decl, f.ty)?,
                 };
+                if dependent && f.logical {
+                    e.locals[indices.len() + i].ty = ty;
+                }
                 out.push(t::FieldDecl {
                     name: f.name.clone(),
                     ty,
                     public: matches!(f.vis, proverb_resolve::Vis::Public),
                 });
-            }
-            if dependent {
-                for (i, f) in adt.fields.iter().enumerate() {
-                    if f.logical {
-                        e.locals[indices.len() + i].ty = out[i].ty;
-                    }
-                }
             }
             let fields = out;
             e.type_impls(decl)?;

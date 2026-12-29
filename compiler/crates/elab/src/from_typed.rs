@@ -1071,6 +1071,9 @@ pub struct LogicalAdt {
     /// of a runtime struct or enum takes, each before the argument's model
     /// type. Empty for a logical one.
     pub snapshots: BTreeSet<usize>,
+    /// Logical struct fields whose recursor returns evidence in Prop.
+    /// Empty for a structure without proofs and for runtime models.
+    pub proofs: Vec<bool>,
     pub ctors: Vec<LogicalCtor>,
 }
 
@@ -1859,8 +1862,14 @@ impl Env {
                 t::DeclKind::Struct(s) => {
                     aggregates.push(d);
                     if s.logical {
-                        env.logical_adts
-                            .insert(path.to_string(), LogicalAdt::of(path, &s.type_params));
+                        let mut adt = LogicalAdt::of(path, &s.type_params);
+                        for (i, field) in s.fields.iter().enumerate() {
+                            if matches!(d.ty(field.ty), t::Ty::Proof(_)) {
+                                adt.proofs.resize(i + 1, false);
+                                adt.proofs[i] = true;
+                            }
+                        }
+                        env.logical_adts.insert(path.to_string(), adt);
                     } else {
                         inputs.structs.insert(path, &s.type_params);
                         // a struct's indices key its type, outside its
@@ -5724,7 +5733,15 @@ fn late_inductives(p: &c::Program, open: &Open<'_>, library: &c::Program) -> BTr
     let uses: Vec<(&str, BTreeSet<&str>)> = p
         .inductives
         .iter()
-        .map(|i| (i.name.as_str(), owned(inductive_uses(i), &types)))
+        .map(|i| {
+            // A definition such as List.length shares its prefix with a
+            // type, but is admitted separately from the constructors.
+            let (mut deps, rest): (BTreeSet<_>, _) = inductive_uses(i)
+                .into_iter()
+                .partition(|name| defined.contains(*name));
+            deps.extend(owned(rest, &types));
+            (i.name.as_str(), deps)
+        })
         .collect();
     // definitions follow a snapshot type
     let snaps: Vec<String> = p.snaps.iter().map(|d| d.type_name()).collect();
