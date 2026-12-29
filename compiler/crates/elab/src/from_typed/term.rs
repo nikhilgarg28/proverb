@@ -407,6 +407,27 @@ impl Sought {
     }
 }
 
+/// Whether `sought` occurs in `t`, with what was seen of the parts of other
+/// terms in `seen`.
+pub(super) fn holds(st: &Store, t: Tm, sought: Sought, seen: &mut FxMap<Id, bool>) -> bool {
+    fn go(st: &Store, id: Id, sought: Sought, seen: &mut FxMap<Id, bool>) -> bool {
+        if sought.is_not_in(st, id) {
+            return false;
+        }
+        if let Some(&found) = seen.get(&id) {
+            return found;
+        }
+        let mut found = id == sought.term.0
+            || c::terms::is_tm(st, id) && after(st, Tm::from(id), sought.term).is_some();
+        if !found {
+            st.children(id, &mut |c| found = found || go(st, c, sought, seen));
+        }
+        seen.insert(id, found);
+        found
+    }
+    go(st, t.0, sought, seen)
+}
+
 /// `t` with each occurrence of `target`, a term with no loose binder,
 /// replaced by the bound variable `depth` binders outside `t`. A call that
 /// gives a function occurs in a longer one too: `f(a)` in `f(a, b)`.

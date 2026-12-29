@@ -1,0 +1,16 @@
+{
+  "question": "May a loop that runs callbacks be lent for the whole step?",
+  "spec": [
+    "foreign.frame"
+  ],
+  "rfc": "0115",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/loop.h": "struct event_loop;\nvoid run_due(struct event_loop *l);\n",
+    "app/src/lib.prvb": "use std::thread::{Current, ThreadId};\n\nimport c \"loop.h\" {\n    pub struct event_loop;\n    trusted \"runs every handler that is due\"\n    fn run_due(l: &mut event_loop);\n}\n\npub fn step<t: ThreadId>(l: &mut event_loop<t>) needs(&Current<t>) { run_due(&mut l) }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "`import` of foreign code awaits the parser"
+  }
+}
