@@ -484,7 +484,7 @@ impl Rules<'_, '_> {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::chapter13) enum Position<'a> {
     Need,
-    Borrowed(&'a str, &'a str),
+    Borrowed(&'a str, &'a str, &'a str),
     Result,
 }
 
@@ -535,12 +535,20 @@ pub(in crate::chapter13) fn entry(
     // Do not lend that bound to an arbitrary logical snapshot or to
     // the result of the borrow, even at the same type.
     let loan = match call.position {
-        Position::Borrowed(x, param) if domains.is_empty() && kind == TAKES && args.len() == 17 => {
+        Position::Borrowed(x, param, target)
+            if domains.is_empty() && kind == TAKES && args.len() == 17 =>
+        {
             call.inst
                 .types
                 .iter()
                 .find(|(n, _)| n == param)
                 .is_some_and(|(_, t)| t == a)
+                && call
+                    .inst
+                    .types
+                    .iter()
+                    .find(|(n, _)| n == target)
+                    .is_some_and(|(_, t)| t == b)
                 && call
                     .inst
                     .terms
@@ -550,6 +558,15 @@ pub(in crate::chapter13) fn entry(
         }
         _ => false,
     };
+    if let Position::Borrowed(_, from, to) = call.position
+        && kind == TAKES
+        && domains.len() == 1
+        && call.inst.types.iter().any(|(n, t)| n == to && t == a)
+        && call.inst.types.iter().any(|(n, t)| n == from && t == b)
+    {
+        *mismatch =
+            Some("cannot restore the source after every replacement through this view".into());
+    }
     let close = |st: &mut Store, body: Tm| {
         let ty = domains.iter().rev().fold(body, |p, d| mk::pi(st, *d, p));
         LogicalTy::Ty { r#type: ty }

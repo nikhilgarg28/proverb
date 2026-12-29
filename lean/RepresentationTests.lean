@@ -68,10 +68,11 @@ private def loanBound (P : Program) : Bool := Id.run do
   let goal := fun v => MatchParts.relation P MatchParts.takes src dst [v]
   let proper := goal (.var "v")
   let loan := (logic P).takesLoan
-  return loan "p" "A" σ (.ty proper) &&
-    !loan "p" "B" σ (.ty proper) &&
-    !loan "p" "A" σ (.ty (goal (.var "other"))) &&
-    !loan "p" "A" σ (.ty (.pi (c "True") proper))
+  return loan "p" "A" "B" σ (.ty proper) &&
+    !loan "p" "A" "A" σ (.ty proper) &&
+    !loan "p" "B" "B" σ (.ty proper) &&
+    !loan "p" "A" "B" σ (.ty (goal (.var "other"))) &&
+    !loan "p" "A" "B" σ (.ty (.pi (c "True") proper))
 
 private def recordsAgree (base : Program) : Bool := Id.run do
   let other := {header with name := "Other", fields := [("tag",.int 8 false false),("n",word)]}

@@ -197,20 +197,21 @@ inductive ArgsOk : State Tm LT → List (Arg Tm LT) → List (String × Mode × 
 /-- Only an actual borrowed source supplies a bound on the number of
 bytes. The bound belongs to its incoming snapshot. It does not apply to
 a different snapshot in a contract or under a binder. -/
-def partsLoan (fs : FnSig Tm LT) : Option (String × String) :=
-  match fs.params with
-  | [(x,.shr,.param a)] | [(x,.mut,.param a)] => some (x,a)
-  | _ => none
+def partsLoan (fs : FnSig Tm LT) : Option (String × String × String) :=
+  match fs.params, fs.ret with
+  | [(x,.shr,.param a)], .places [(false,.param b)]
+  | [(x,.mut,.param a)], .places [(true,.param b)] => some (x,a,b)
+  | _, _ => none
 
 /-- The logical arguments of a call against its `needs` block
 (`core.check.call`): each a term checked by the kernel against the declared
 type with earlier parameters replaced. -/
-inductive LArgsOk (loan : Option (String × String)) : State Tm LT → Inst Tm LT → List (LArg Tm LT) →
+inductive LArgsOk (loan : Option (String × String × String)) : State Tm LT → Inst Tm LT → List (LArg Tm LT) →
     List (NeedsParam LT) → Inst Tm LT → Prop
   | nil {S σ} : LArgsOk loan S σ [] [] σ
   | term {S σ σ2 t q as qs} :
       (let goal := K.subst σ q.ty
-       let bound := loan.any fun (x,a) => K.takesLoan x a σ goal
+       let bound := loan.any fun (x,a,b) => K.takesLoan x a b σ goal
        let A := K.partsEntry false bound S.module S.logic σ goal
        K.hasType (S.imageScope K σ A).logic t A) →
       LArgsOk loan S (σ.bind q.name t) as qs σ2 →

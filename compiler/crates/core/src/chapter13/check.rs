@@ -2288,11 +2288,14 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     let want = k.subst(self.st, &inst, &q.ty);
                     let mut mismatch = None;
                     use super::coerce::rules::{Call, Position, entry};
-                    let position = match fs.params.as_slice() {
-                        [(x, (Mode::Shr | Mode::Mut, Ty::Param { name }))] => {
-                            Position::Borrowed(x, name)
-                        }
-                        _ => Position::Need,
+                    let position = if let FnResult::Places { components } = &fs.ret
+                        && let [(exclusive, Ty::Param { name: to })] = components.as_slice()
+                        && let [(x, (mode, Ty::Param { name: from }))] = fs.params.as_slice()
+                        && matches!((mode, exclusive), (Mode::Shr, false) | (Mode::Mut, true))
+                    {
+                        Position::Borrowed(x, from, to)
+                    } else {
+                        Position::Need
                     };
                     let want = entry(
                         k,

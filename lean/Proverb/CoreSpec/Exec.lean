@@ -1009,12 +1009,12 @@ def args (S : State Tm LT) : List (Arg Tm LT) → List (String × Mode × CTy Tm
   | _, _, _ => throw (err "core.check.call" "the arguments do not match the parameters")
 
 /-- `LArgsOk`. -/
-def largs (loan : Option (String × String)) (S : State Tm LT) : List (LArg Tm LT) → List (NeedsParam LT) → Inst Tm LT →
+def largs (loan : Option (String × String × String)) (S : State Tm LT) : List (LArg Tm LT) → List (NeedsParam LT) → Inst Tm LT →
     M Tm LT (Inst Tm LT)
   | [], [], σ => pure σ
   | .term t :: as, q :: qs, σ => do
     let A := K.subst σ q.ty
-    let bound := loan.any fun (x,a) => K.takesLoan x a σ A
+    let bound := loan.any fun (x,a,b) => K.takesLoan x a b σ A
     let A := K.partsEntry false bound S.module S.logic σ A
     let localScope := S.imageScope K σ A
     let t ← termHere K O localScope t A
