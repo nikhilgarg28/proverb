@@ -5,5 +5,5 @@
 - **Rules or area:** ch11 trust and C, ch15 `text.lit.c`, `foreign.borrow.text`
 - **Source:** project thread "Migrate large C++ codebases gradually" (card, choice I11 of RFC 0115)
 - **Serves:** —
-- **Recorded in:** RFC 0115 (proposed), issue `foreign-boundary`
+- **Recorded in:** RFC 0115, issue `foreign-boundary`
 - **Audit:** —

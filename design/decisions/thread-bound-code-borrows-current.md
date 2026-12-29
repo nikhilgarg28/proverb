@@ -5,5 +5,5 @@
 - **Rules or area:** ch11 trust and C, `foreign.thread`, `foreign.thread.current`, `foreign.thread.other`, `foreign.thread.object`
 - **Source:** project thread "Migrate large C++ codebases gradually" (choice I12 of RFC 0115). Until 2026-12-25 08:06Z the type was called `Here<t>`
 - **Serves:** —
-- **Recorded in:** RFC 0115 (proposed), issue `foreign-boundary`
+- **Recorded in:** RFC 0115, issue `foreign-boundary`
 - **Audit:** —

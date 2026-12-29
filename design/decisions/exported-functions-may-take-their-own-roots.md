@@ -5,5 +5,5 @@
 - **Rules or area:** ch11 trust and C, `foreign.roots`, `foreign.roots.import`, `foreign.caller`, `fn.entry.roots`
 - **Source:** project thread "Design concurrency for Proverb" (choice I14 of RFC 0115)
 - **Serves:** —
-- **Recorded in:** RFC 0115 (proposed), issue `foreign-boundary`
+- **Recorded in:** RFC 0115, issue `foreign-boundary`
 - **Audit:** —
