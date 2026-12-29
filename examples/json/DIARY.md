@@ -246,6 +246,16 @@ strict bound and a write without a bound on one path. An explicit
 block still ends its local facts. To carry one out of that block I
 need to update a proof binding inside it.
 
+I repeated a reduced pair of short-circuit calls 16, 32, 64 and
+128 times at `ead7a99fe`. Separate functions took median process CPU
+times of 375, 496, 408 and 676 ms. One chain took 401, 494, 403 and
+981 ms. Requiring the false strict bound on the last cursor failed at
+all four sizes (515, 352, 421 and 507 ms separately, 315, 322, 378 and
+609 ms in one chain). Each median is over three one-worker release
+checks in alternating size order under concurrent load. These include
+startup. They test both paths at increasing sizes and are too noisy
+to infer an asymptotic bound.
+
 ### Reduced cases
 
 Each of these independent library files got P0300 under `proverb check`.

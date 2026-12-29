@@ -13,7 +13,7 @@ a reference test today without enabling the proposed language rule.
 
 | Work | Design | Build | First useful result |
 |---|---|---|---|
-| Slice snapshots and range proofs | [RFC 0181, #962][slices] | [#971][slice-build] · draft | A locally checked split and merge and four rejection tests. Next, use the same client with std and direct snapshot operations. |
+| Slice snapshots and range proofs | [RFC 0181, #962][slices] | [#971][slice-build] · draft | The [three free calls](ranges/README.md) checked in the tree, LZ4 and allocator. Next, use std and direct snapshot operations in those clients. |
 | Methods on proof receivers | [RFC 0182, #970][methods] | [#972][method-build] · draft | Free-lemma clients and three rejection tests. Next, check the method form against the same obligations. |
 | Proof argument inference | [Existing RFC 0088, #317][inference] | [Build #974][inference-build] · draft, with small fixes in [#973][polish] | The type checker already matches some written propositions. Resolve the open scope questions once for every call site. |
 | Mutable slice lengths | [RFC 0176, #940][len] | [#943][len-build] | [LZ4 retest](lz4/DIARY.md#which-length-proofs-can-go-away) removed the copy loop witness. The contract still needs the bound. The decoder timed out. |
@@ -68,7 +68,13 @@ sources need a separate decision if they require a new inference rule.
 
 ### 3. Build the two RFCs
 
-**RFC 0181.** After acceptance, prove `compose`, `join` and `at` for
+**RFC 0181.** The [local library trial](ranges/README.md) now covers
+all three clients. Each rejected both a data error and an invalid proof.
+The 20 integration tests passed and the three entry points emitted the
+same C bytes as before. The tree benefits most. For a single untouched
+tag in the allocator, the pointwise contract is easier to consume.
+
+After acceptance, prove `compose`, `join` and `at` for
 `RangeEq` as three ordinary free lemmas in std. Resolve each supported
 snapshot operation to a fixed logical operation. Keep exact reads as
 `Snap<T>` and require physical bounds. Compare explicit and abbreviated
@@ -101,10 +107,10 @@ to a private body. Keep implementation changes in the paired build PR.
 | Option match in an explicit proof | The [allocator proof](allocators/DIARY.md#starting-with-a-fresh-arena) uses the existing [explicit case rule](../design/decisions/explicit-value-cases.md). [#973][polish] checks both arms, a named equation and a payload. Missing or stale premises fail. |
 | Generic proposition with a logical trait member | [Four driver tests in #973][polish] cover a downstream caller, missing and mismatched bounds, a growing cycle and a live slot. All nine map tests passed with the [private witness](hashmap/visible.patch). Reuse [#902][hash] for equal-key hash laws. |
 | Array contents and comparisons | The [fresh arena](allocators/initial.patch) uses `repeated_at` from [#973][polish]. Driver tests cover arbitrary elements, an empty array, an interior slice and a stale read after a write. Investigate the [cost of the literal bound](allocators/DIARY.md#cost-of-spelling-the-bound) on successful and rejected inputs. Keep the existing checked length theorem and avoid expanding the list. The [B+ tree scan test](bplus/DIARY.md#comparing-a-complete-scan-buffer) exercises the checked fixed-array comparison in [#973][polish], including an intentionally wrong final cell. Reuse [#941][borrow] for views and test whether it closes the const-capacity gap. |
-| Proof failures | The two [proof failure examples][polish] now keep their source locations, including after edits. The [LZ4 test](lz4/DIARY.md#reading-the-failed-round-trip) retains binder and buffer names. Driver tests distinguish earlier values and name facts outside the goal. Ambiguous closures still need work. Show a matching `forall` and its missing argument. [P0232][polish] now suggests extracting a proof helper. Check text and JSON after shifting the source. |
+| Proof failures | The two [proof failure examples][polish] now keep their source locations, including after edits. The [LZ4 test](lz4/DIARY.md#reading-the-failed-round-trip) retains binder and buffer names. Driver tests distinguish earlier values and name facts outside the goal. The [map hint](hashmap/DIARY.md#moving-both-inputs-of-a-remainder) suggests applying the fact to `v` and supplying one more argument. A strategy can name `reads`. The bare hole and ambiguous closures still lack some names. [P0232][polish] now suggests extracting a proof helper. Check text and JSON after shifting the source. |
 | Tests and linking | [The assertion report](lz4/DIARY.md#locating-an-assertion-in-a-helper) on [#973][polish] follows the executed branch and the current source across edits. Tests check single evaluation, explicit aborts and reuse. [W0007](lz4/DIARY.md#finding-a-pending-body-before-linking) in [#973][polish] follows the executable dependency graph from main. The tests check both outputs after moving the call, two implementations of the same method and an unused helper. |
-| Proof transport | Try reusable congruence and cursor lemmas with `subst` and `congr`. Reduce frame and copy proofs to the range operations. Keep a separate fill-value fact. Check an overlapping LZ4 match and a cursor that actually moved. |
-| Performance and conventions | Report expensive functions and obligations on demand. Measure unchanged core work separately from typed-body reuse. Compare equivalent generated loops after refactoring. The [guide](README.md#coming-from-rust) covers `&mut` places, discarded results and the `Heap` constraint. |
+| Proof transport | [Binary congruence](hashmap/congr2.patch) moved both operands of a remainder and [two endpoints](json/congr2.patch) of a JSON span. Swapping either pair failed. The [range trial](ranges/README.md) kept the overlapping match recurrence and fill value separate. The cursor test advances on both short-circuit paths. |
+| Performance and conventions | [Proof timings](#where-the-checker-spent-time) identify individual requests and separate core work from typed-body reuse. [Erasure checks](ranges/README.md#erasure-and-cost) compare the same executable paths. The [guide](README.md#coming-from-rust) covers `&mut` places, discarded results and the `Heap` constraint. |
 
 ### 5. Test specification adequacy independently
 
@@ -122,6 +128,38 @@ diagnostics and
 erasure. Use explicit public lemmas for reusable laws. A private test
 cannot silently strengthen a client's assumptions. Keep mutation runs
 opt-in and outside normal checking.
+
+## Where the checker spent time
+
+With the [#973 driver][polish] at `ead7a99fe`, start with a fresh copy
+of each package, then repeat in place and once more after inserting
+`// shifted` as the first line of `src/lib.prvb`.
+
+```sh
+proverb check --lib --threads 1 --proof-timings --timings-json times.json
+```
+
+The fresh check reused no typed bodies. Both repeats reused all 127.
+The `chapter13-check` reports still contained 1,609 proof requests per
+pass across the five packages. That distinction matters when deciding
+whether a slow edit is a cache failure. The opt-in timing data covers
+body checking, excluding standalone logic definitions. A single request
+can handle several holes and has **one** elapsed time.
+
+| Package | Typed bodies reused on repeat | Bodies with timing data | Requests | Hole occurrences without a site / total | Expensive requests |
+|---|---:|---:|---:|---:|---|
+| JSON | 37 | 34 | 705 | 489 / 773 | [`quad`](json/src/strings.prvb#L262) |
+| Map | 35 | 11 | 139 | 72 / 131 | [`probe`](hashmap/src/lib.prvb#L208) |
+| Tree | 21 | 18 | 271 | 119 / 313 | [`copy_keys`](bplus/src/impl.prvb#L63) |
+| Allocator | 23 | 11 | 236 | 132 / 290 | [`paint`](allocators/src/impl.prvb#L227) and `take` |
+| LZ4 | 11 | 7 | 258 | 112 / 329 | [`unpack`](lz4/src/impl.prvb#L127) |
+
+The four underscores in JSON's `Hex::Digit` had four distinct byte
+ranges in one request. LZ4's largest request landed on the proof of
+`copy` all three times. A missing location can be a generated
+obligation. Counting it as the nearest written underscore would
+misattribute work. The same compiler rejected all nine omissions and
+the five verified mutations failed their independent client tests.
 
 ## Compile-time acceptance criteria
 

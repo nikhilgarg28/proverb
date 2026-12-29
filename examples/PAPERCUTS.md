@@ -74,14 +74,14 @@ features available to a client today.
 | Make examples easy to find and copy | [#952][952] moves the collection to `examples/`. The [guide](README.md) gives agents and people a path from a public contract through its implementation to an independent caller. |
 | Give captured slices the logical sequence operations | [RFC 0181][slice] in [#962][962] proposes `snap!(s).len()`, indexing, subranges and the other list operations. Today `model!(s).len()` checks. `snapshots(snap!(s))` extracts the element list from a snapshot that also carries size evidence. `snap!(s).len()` gives P0203. |
 | Avoid writing `u8::model(read_at(xs, i, _))` | In a proposition over a runtime slice, `s[i]` already gives the modeled byte. With `xs: List<Snap<u8>>` the read returns an exact snapshot. RFC 0181 keeps that distinction. A lossy custom model cannot establish preservation of every field. General automatic conversion and a logical indexing trait are deferred. |
-| Cut down the copy, prefix, frame and preservation lemmas | [#962][962] replaces the proposed family of helpers with `RangeEq` and three free lemmas. `compose` chains copies, `join` joins adjacent ranges and `at` recovers one element. Prefix extension is a join with a singleton. Use two reads and transitivity for the LZ4 relationship. An allocator fill and a cursor update still need their own value facts. |
+| Cut down the copy, prefix, frame and preservation lemmas | [#962][962] replaces the proposed family of helpers with `RangeEq` and three free lemmas. `compose` chains copies, `join` joins adjacent ranges and `at` recovers one element. Prefix extension is a join with a singleton. The [three checked clients](ranges/README.md) use a single local implementation. LZ4 still needs a recurrence for overlapping matches. A paint still needs a fill-value fact. |
 | Discover lemmas through `h.` and reuse them across modules | [RFC 0182][methods] in [#970][970] generalizes the receiver sketch from #962. A library can attach checked methods to `@(Sorted(xs))` or `@(RangeEq(...))`. No general `Range` data type is required. Completion can list the public signatures. Neither the method checker nor completion ships in this proposal. |
 | Stop repeating unchanged slice lengths | Accepted RFC 0176 on [#940][940] and the implementation on [#943][943] are open drafts. The [LZ4 copy loop](lz4/DIARY.md#which-length-proofs-can-go-away) dropped its length witness on #943. A changed byte still failed. The signature needed its own bound and the decoder retest timed out. |
 | Express a map with hidden storage | [#902][902] proposes `Hash` with a law for equal keys. [#941][941] works on borrowing and array views. The [checked private array wrapper](hashmap/DIARY.md#keeping-the-slots-private) uses #973 to prove capacity and read after insertion. The failure contract still mentions the representation. |
-| Make proof transport cheaper | `kept`, `written`, `subst`, `congr` and `trans` already work. Still wanted are a remainder congruence lemma, cursor lemmas and easier transport inside an existing proof type. [RFC 0120](../design/rfcs/0120-remove-rewrite.md) removed `rewrite`. Try library lemmas first. |
-| Explain how to use a quantified fact | [RFC 0104](../design/rfcs/0104-proof-holes.md) bounds implicit work. [Explicit search](../design/rfcs/0144-by-search.md) also missed the map's `forall`. Suggest the relevant `#` binding and missing argument. For P0232 [#973][polish] now suggests a proof-returning helper when unpacking a witness. [RFC 0131](../design/rfcs/0131-let-takes-a-proof-apart.md) permits some destructuring without letting a witness escape. |
+| Make proof transport cheaper | [#973][polish] adds `congr2` for two changing inputs. It covers [remainder](hashmap/DIARY.md#moving-both-inputs-of-a-remainder) and [transport inside a proposition](json/DIARY.md#moving-both-ends-of-a-span). The [cursor check](json/DIARY.md#a-bound-on-both-short-circuit-paths) reuses the common postcondition. [RFC 0120](../design/rfcs/0120-remove-rewrite.md) removed `rewrite`. Try library lemmas first. |
+| Explain how to use a quantified fact | [RFC 0104](../design/rfcs/0104-proof-holes.md) bounds implicit work. [Explicit search](../design/rfcs/0144-by-search.md) also missed the map's `forall`. [#973][polish] suggests `v` and one more argument. The [strategy diagnostic](hashmap/DIARY.md#moving-both-inputs-of-a-remainder) names `reads`. For P0232 [#973][polish] now suggests a proof-returning helper when unpacking a witness. [RFC 0131](../design/rfcs/0131-let-takes-a-proof-apart.md) permits some destructuring without letting a witness escape. |
 | Warn at check time about reachable pending std bodies | [W0007 in #973](lz4/DIARY.md#finding-a-pending-body-before-linking) points to a reachable use and its pending declaration. A library check without main and a dead helper stay quiet. A build still rejects a missing body. |
-| Make slow checks explainable | Stage timings exist. Still wanted are costs by function and obligation, the search time and a useful failure location. [Slow refusal after a sorted search](../issues/slow-refusal-after-a-sorted-search.md) is related. In [JSON](json/DIARY.md#cost-of-the-projection-proof) a warm rebuild reused 36 of 36 typed bodies and spent 1,633 ms in core checking. |
+| Make slow checks explainable | [#973][polish] adds opt-in [per-function and per-request timings](PLAN.md#where-the-checker-spent-time). Some generated holes have no source site and grouped holes share one measurement. [Slow refusal after a sorted search](../issues/slow-refusal-after-a-sorted-search.md) is related. In [JSON](json/DIARY.md#cost-of-the-projection-proof) a warm rebuild reused 36 of 36 typed bodies and spent 1,633 ms in core checking. |
 | Reduce repeated work | [#889][889], [#890][890] and [#899][899] merged improvements to dev checks, sharing and std parallelism. The JSON measurement above is a reason to measure unchanged core checking independently. It is not a prediction for a newer compiler. |
 | Separate runtime regressions from proof cost | The [LZ4 diary](lz4/DIARY.md#runtime-and-checking-cost) records a change in the generated loop after extracting a helper. Inlining recovered the speed locally. Compare erased code and equivalent executable paths before attributing a change to proofs. |
 | Make Rust differences easy to diagnose | `&mut` parameters already denote places (P0206). Ignoring a value requires `let _ =` (P0289). The map benchmark used inline storage because its defined `extern fn` could not require `Heap`. The [guide](README.md#coming-from-rust) links each convention to a working example. |
@@ -97,9 +97,9 @@ the scope of each build.
    applications, named facts and both projection cases before building
    method chains. `sym(h(0))` is the shortest example of the cost to a
    client. Fixing the spelling alone leaves this failure untouched.
-2. **Try the three range lemmas in real clients.** Start with the tree's
-   split and merge, then the allocator's untouched tags. Compare the code
-   and check time with free calls and with the proposed receiver form.
+2. **Run the range clients against std.** Compare [the local calls](ranges/README.md)
+   with the proposed snapshot operations and receiver form. Keep the
+   rejected edits, typed-body counts and emitted C comparisons.
 3. **Make the next failure actionable.** Show the inner goal, source
    names, matching quantified fact and time spent there. Keep a failing
    assertion with a known location as the equivalent test for runtime code.
@@ -118,25 +118,25 @@ the scope of each build.
 [base]: https://github.com/nikhilgarg28/proverb/commit/6537054edd02f3ee24aafc2a2aa07c27743e68f9
 [slice]: https://github.com/nikhilgarg28/proverb/blob/7b2a35410ea0d3665d303c1cef8eedda8151d05f/design/rfcs/0181-slice-proofs.md
 [methods]: https://github.com/nikhilgarg28/proverb/blob/f0bcf000756e542fd021243a6fab3ccd5914c6c1/design/rfcs/0182-proof-methods.md
-[branch-join-bound]: https://github.com/nikhilgarg28/proverb/blob/cbb140611495bf4a010af38508860256d3a57987/issues/branch-join-bound.md
-[byte-string-slice]: https://github.com/nikhilgarg28/proverb/blob/cbb140611495bf4a010af38508860256d3a57987/issues/byte-string-slice.md
-[capture-slice-expression]: https://github.com/nikhilgarg28/proverb/blob/cbb140611495bf4a010af38508860256d3a57987/issues/capture-slice-expression.md
-[checked-add-body]: https://github.com/nikhilgarg28/proverb/blob/cbb140611495bf4a010af38508860256d3a57987/issues/checked-add-body.md
-[compare-fixed-arrays]: https://github.com/nikhilgarg28/proverb/blob/cbb140611495bf4a010af38508860256d3a57987/issues/compare-fixed-arrays.md
-[option-match-proof]: https://github.com/nikhilgarg28/proverb/blob/cbb140611495bf4a010af38508860256d3a57987/issues/option-match-proof.md
-[proof-inner-expression]: https://github.com/nikhilgarg28/proverb/blob/cbb140611495bf4a010af38508860256d3a57987/issues/proof-inner-expression.md
-[prop-logical-trait-bounds]: https://github.com/nikhilgarg28/proverb/blob/cbb140611495bf4a010af38508860256d3a57987/issues/prop-logical-trait-bounds.md
-[repeated-array-contents]: https://github.com/nikhilgarg28/proverb/blob/cbb140611495bf4a010af38508860256d3a57987/issues/repeated-array-contents.md
-[returned-proof-after-match]: https://github.com/nikhilgarg28/proverb/blob/cbb140611495bf4a010af38508860256d3a57987/issues/returned-proof-after-match.md
-[strategy-runtime-names]: https://github.com/nikhilgarg28/proverb/blob/cbb140611495bf4a010af38508860256d3a57987/issues/strategy-runtime-names.md
-[test-assert-locations]: https://github.com/nikhilgarg28/proverb/blob/cbb140611495bf4a010af38508860256d3a57987/issues/test-assert-locations.md
-[try-generic-index-bound]: https://github.com/nikhilgarg28/proverb/blob/cbb140611495bf4a010af38508860256d3a57987/issues/try-generic-index-bound.md
-[zero-length-array-repeat]: https://github.com/nikhilgarg28/proverb/blob/cbb140611495bf4a010af38508860256d3a57987/issues/zero-length-array-repeat.md
-[proof-inference-call-results]: https://github.com/nikhilgarg28/proverb/blob/cbb140611495bf4a010af38508860256d3a57987/issues/proof-inference-call-results.md
-[proof-inference-fact-names]: https://github.com/nikhilgarg28/proverb/blob/cbb140611495bf4a010af38508860256d3a57987/issues/proof-inference-fact-names.md
-[proof-inference-named-propositions]: https://github.com/nikhilgarg28/proverb/blob/cbb140611495bf4a010af38508860256d3a57987/issues/proof-inference-named-propositions.md
-[proof-inference-projected-terms]: https://github.com/nikhilgarg28/proverb/blob/cbb140611495bf4a010af38508860256d3a57987/issues/proof-inference-projected-terms.md
-[proof-inference-proof-expressions]: https://github.com/nikhilgarg28/proverb/blob/cbb140611495bf4a010af38508860256d3a57987/issues/proof-inference-proof-expressions.md
-[proof-inference-proof-fields]: https://github.com/nikhilgarg28/proverb/blob/cbb140611495bf4a010af38508860256d3a57987/issues/proof-inference-proof-fields.md
+[branch-join-bound]: https://github.com/nikhilgarg28/proverb/blob/0369520bb4f56a5209231ab3b1b37c77cee31bb1/issues/branch-join-bound.md
+[byte-string-slice]: https://github.com/nikhilgarg28/proverb/blob/0369520bb4f56a5209231ab3b1b37c77cee31bb1/issues/byte-string-slice.md
+[capture-slice-expression]: https://github.com/nikhilgarg28/proverb/blob/0369520bb4f56a5209231ab3b1b37c77cee31bb1/issues/capture-slice-expression.md
+[checked-add-body]: https://github.com/nikhilgarg28/proverb/blob/0369520bb4f56a5209231ab3b1b37c77cee31bb1/issues/checked-add-body.md
+[compare-fixed-arrays]: https://github.com/nikhilgarg28/proverb/blob/0369520bb4f56a5209231ab3b1b37c77cee31bb1/issues/compare-fixed-arrays.md
+[option-match-proof]: https://github.com/nikhilgarg28/proverb/blob/0369520bb4f56a5209231ab3b1b37c77cee31bb1/issues/option-match-proof.md
+[proof-inner-expression]: https://github.com/nikhilgarg28/proverb/blob/0369520bb4f56a5209231ab3b1b37c77cee31bb1/issues/proof-inner-expression.md
+[prop-logical-trait-bounds]: https://github.com/nikhilgarg28/proverb/blob/0369520bb4f56a5209231ab3b1b37c77cee31bb1/issues/prop-logical-trait-bounds.md
+[repeated-array-contents]: https://github.com/nikhilgarg28/proverb/blob/0369520bb4f56a5209231ab3b1b37c77cee31bb1/issues/repeated-array-contents.md
+[returned-proof-after-match]: https://github.com/nikhilgarg28/proverb/blob/0369520bb4f56a5209231ab3b1b37c77cee31bb1/issues/returned-proof-after-match.md
+[strategy-runtime-names]: https://github.com/nikhilgarg28/proverb/blob/0369520bb4f56a5209231ab3b1b37c77cee31bb1/issues/strategy-runtime-names.md
+[test-assert-locations]: https://github.com/nikhilgarg28/proverb/blob/0369520bb4f56a5209231ab3b1b37c77cee31bb1/issues/test-assert-locations.md
+[try-generic-index-bound]: https://github.com/nikhilgarg28/proverb/blob/0369520bb4f56a5209231ab3b1b37c77cee31bb1/issues/try-generic-index-bound.md
+[zero-length-array-repeat]: https://github.com/nikhilgarg28/proverb/blob/0369520bb4f56a5209231ab3b1b37c77cee31bb1/issues/zero-length-array-repeat.md
+[proof-inference-call-results]: https://github.com/nikhilgarg28/proverb/blob/0369520bb4f56a5209231ab3b1b37c77cee31bb1/issues/proof-inference-call-results.md
+[proof-inference-fact-names]: https://github.com/nikhilgarg28/proverb/blob/0369520bb4f56a5209231ab3b1b37c77cee31bb1/issues/proof-inference-fact-names.md
+[proof-inference-named-propositions]: https://github.com/nikhilgarg28/proverb/blob/0369520bb4f56a5209231ab3b1b37c77cee31bb1/issues/proof-inference-named-propositions.md
+[proof-inference-projected-terms]: https://github.com/nikhilgarg28/proverb/blob/0369520bb4f56a5209231ab3b1b37c77cee31bb1/issues/proof-inference-projected-terms.md
+[proof-inference-proof-expressions]: https://github.com/nikhilgarg28/proverb/blob/0369520bb4f56a5209231ab3b1b37c77cee31bb1/issues/proof-inference-proof-expressions.md
+[proof-inference-proof-fields]: https://github.com/nikhilgarg28/proverb/blob/0369520bb4f56a5209231ab3b1b37c77cee31bb1/issues/proof-inference-proof-fields.md
 [polish]: https://github.com/nikhilgarg28/proverb/pull/973
 [inference-build]: https://github.com/nikhilgarg28/proverb/pull/974
