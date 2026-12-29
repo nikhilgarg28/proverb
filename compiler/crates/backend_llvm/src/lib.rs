@@ -353,12 +353,14 @@ have:
         ir.push_str(THREADS);
         // A thread frees the slot stack that it used.
         ir.push_str(match p.uses_slot_stack() {
-            true => "define internal void @pv_thread_ends() {
+            true => {
+                "define internal void @pv_thread_ends() {
   %base = load ptr, ptr @pv_slot_base, align 8
   call void @free(ptr %base)
   ret void
 }
-",
+"
+            }
             false => "define internal void @pv_thread_ends() { ret void }\n",
         });
     }

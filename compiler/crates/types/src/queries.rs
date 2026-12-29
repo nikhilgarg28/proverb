@@ -436,8 +436,12 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
     /// Whether this bound is `Closed`, plainly written.
     fn is_closed(&self, file: FileId, node: u32) -> bool {
         let bound = self.reader.node(file, node);
-        let class = (bound.child(K::PathType).and_then(last_segment))
-            .is_some_and(|n| matches!(std_name(self.reader.def(file, n.index())), Some(("Closed", _, _))));
+        let class = (bound.child(K::PathType).and_then(last_segment)).is_some_and(|n| {
+            matches!(
+                std_name(self.reader.def(file, n.index())),
+                Some(("Closed", _, _))
+            )
+        });
         class && bound.child(K::Question).is_none() && bound.child(K::Bang).is_none()
     }
 

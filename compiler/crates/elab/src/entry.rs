@@ -241,7 +241,10 @@ pub fn host_entry(
                 (SUSPEND, c::Mode::Mut) => c::Arg::Mut { p },
                 _ => return Ok(None),
             });
-            if lent.iter().any(|(_, other): &(_, Kept)| other.local == kept.local) {
+            if lent
+                .iter()
+                .any(|(_, other): &(_, Kept)| other.local == kept.local)
+            {
                 return Ok(None);
             }
             if kept.local == CURRENT {

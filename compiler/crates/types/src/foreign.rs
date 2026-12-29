@@ -284,11 +284,12 @@ pub(crate) fn types(reader: &Reader<'_>, values: &Values<'_>) -> Vec<(FileId, Di
 /// `start` declaration (RFC 0080 D7, D19).
 pub(crate) fn trusted_roots(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
     let world = &reader.resolved().world;
-    let roots: Vec<(ItemId, &crate::AdtSig)> = ["root.abort", "root.heap", "root.globals", "root.spawn"]
-        .into_iter()
-        .filter_map(|lang| world.lang_item(lang))
-        .filter_map(|id| Some((id, sigs.adts.get(&id)?)))
-        .collect();
+    let roots: Vec<(ItemId, &crate::AdtSig)> =
+        ["root.abort", "root.heap", "root.globals", "root.spawn"]
+            .into_iter()
+            .filter_map(|lang| world.lang_item(lang))
+            .filter_map(|id| Some((id, sigs.adts.get(&id)?)))
+            .collect();
     // Heap is declared in its own module. Identify the single entry
     // grant by declaration, independently of where the roots are defined.
     let start = world.lang_item("start").map(|id| {

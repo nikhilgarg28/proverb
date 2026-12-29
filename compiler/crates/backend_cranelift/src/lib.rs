@@ -1,7 +1,7 @@
 //! Native object generation for the current core fragment on Linux x86-64.
 mod abi;
-mod layout;
 mod helpers;
+mod layout;
 mod lower;
 
 use abi::Abi;

@@ -1,0 +1,86 @@
+//~ exit 42
+// Four threads add to one number, through generic code with locals of its
+// own, and the last owner ends the number.
+use std::alloc::Malloc;
+use std::sync::{Arc, Atomic, Relaxed};
+use std::thread::{Current, Job, Thread, ThreadId, spawn};
+
+#[derive(!Discard)]
+struct Adds<T: ?Discard> {
+    count: Arc<Atomic<u64>>,
+    times: u64,
+    given: T,
+}
+
+fn swapped<T: ?Discard, U: ?Discard>(a: T, b: U) -> (U, T) {
+    let x = a;
+    let y = b;
+    (y, x)
+}
+
+impl<T: ?Discard> Job for Adds<T> {
+    type Output = (T, Arc<Atomic<u64>>);
+
+    fn run<t: ThreadId>(self) -> (T, Arc<Atomic<u64>>) needs(&Current<t>, &mut Suspend) {
+        let Adds { count, times, given } = self;
+        let mut i = 0u64;
+        while i < times {
+            let _ = count.get().fetch_add(1u64, Relaxed {});
+            i = i.wrapping_add(1);
+        }
+        swapped(count, given)
+    }
+}
+
+fn end(count: Arc<Atomic<u64>>) -> u64 needs(&Heap, m: &mut Malloc) {
+    match count.into_inner() {
+        Some(n) => n.into_inner(),
+        None => 0,
+    }
+}
+
+fn go<T: Closed + ?Discard>(count: &Arc<Atomic<u64>>, given: T) -> Result<Thread<(T, Arc<Atomic<u64>>)>, Adds<T>>
+    needs(&Spawn, &Abort)
+{
+    spawn(Adds { count: count.clone(), times: 100000, given })
+}
+
+fn finish<T>(started: Result<Thread<(T, Arc<Atomic<u64>>)>, Adds<T>>, none: T) -> (T, u64)
+    needs(&Heap, m: &mut Malloc, &mut Suspend)
+{
+    match started {
+        Ok(thread) => {
+            let (given, count) = thread.join();
+            (given, end(count))
+        }
+        Err(job) => {
+            let Adds { count, times: _, given: _ } = job;
+            (none, end(count))
+        }
+    }
+}
+
+fn main() -> u32 needs(Abort, Heap, Spawn, &mut Suspend) {
+    let mut _m = Malloc {};
+    match Atomic::new(0u64) {
+        Err(_n) => 1,
+        Ok(n) => match Arc::new(n) {
+            Err(n) => {
+                let _ = n.into_inner();
+                2
+            }
+            Ok(count) => {
+                let a = go(&count, 1u8);
+                let b = go(&count, (2u32, 3u64));
+                let c = go(&count, 4u64);
+                let d = go(&count, ());
+                let (one, w) = finish(a, 0u8);
+                let ((two, three), x) = finish(b, (0u32, 0u64));
+                let (four, y) = finish(c, 0u64);
+                let ((), z) = finish(d, ());
+                let all = end(count).wrapping_add(w).wrapping_add(x).wrapping_add(y).wrapping_add(z);
+                if all == 400000 && one == 1 && two == 2 && three == 3 && four == 4 { 42 } else { 3 }
+            }
+        },
+    }
+}
