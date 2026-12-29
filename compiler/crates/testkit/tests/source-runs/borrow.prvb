@@ -1,6 +1,6 @@
 //~ exit 42
 use std::borrow::{Borrow, BorrowMut, ToOwned, borrowed};
-use std::logical::{ModelOf, Equiv, PartialEquiv, TotalOrder};
+use std::logical::{ModelOf, Equiv, PartialEquiv, PartialOrder};
 use std::proof::Goal;
 use std::hash::{Hash, Hasher, DefaultHasher};
 use std::cmp::Ord;
@@ -103,16 +103,16 @@ logic fn same_trace<Q: Hash, K: Borrow<Q> + Hash>(x: ModelOf<K>) -> @(
 logic fn same_order<Q: Ord, K: Borrow<Q> + Ord>(
     a: ModelOf<K>,
     b: ModelOf<K>,
-    h: @(<ModelOf<K> as TotalOrder>::le(a, b)),
-) -> @(<ModelOf<Q> as TotalOrder>::le(K::view(a), K::view(b))) {
+    h: @(<ModelOf<K> as PartialOrder>::le(a, b)),
+) -> @(<ModelOf<Q> as PartialOrder>::le(K::view(a), K::view(b))) {
     <K as Borrow<Q>>::preserves_le(a, b, h)
 }
 
 logic fn same_key_order<Q: Ord, K: Borrow<Q> + Ord>(
     a: ModelOf<K>,
     b: ModelOf<K>,
-    h: @(<ModelOf<Q> as TotalOrder>::le(K::view(a), K::view(b))),
-) -> @(<ModelOf<K> as TotalOrder>::le(a, b)) {
+    h: @(<ModelOf<Q> as PartialOrder>::le(K::view(a), K::view(b))),
+) -> @(<ModelOf<K> as PartialOrder>::le(a, b)) {
     <K as Borrow<Q>>::reflects_le(a, b, h)
 }
 

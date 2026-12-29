@@ -130,7 +130,7 @@ pub(super) fn expand_file(world: &mut World, id: FileId) {
                 }
                 if let Some(relation) = world
                     .model_relation(id)
-                    .filter(|k| *k != "logic.total_order")
+                    .filter(|k| !matches!(*k, "logic.total_order" | "logic.partial_order"))
                     .or_else(|| {
                         ["cmp.partial_eq", "cmp.eq"]
                             .into_iter()

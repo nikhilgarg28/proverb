@@ -1,0 +1,202 @@
+//~ exit 42
+use std::cmp::{Ord, PartialOrd, Ordering, min, max};
+use std::logical::{ModelOf, PartialOrder, PartialEquiv, False};
+use std::proof::Goal;
+
+struct Id {
+    n: u32,
+    tag: u32,
+}
+
+impl Model for Id {
+    type M = Nat;
+
+    logic fn model(s: Snap<Self>) -> Nat {
+        u32::model(s.n)
+    }
+}
+
+impl PartialEq for Id {
+    fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {
+        self.n == other.n
+    }
+}
+
+impl Eq for Id {}
+
+impl PartialOrd for Id {
+    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>)
+        gives(
+            @(match r {
+                Some(o) => match o {
+                    Ordering::Less => <ModelOf<Self> as PartialOrder>::le(self, other)
+                        && !<ModelOf<Self> as PartialOrder>::le(other, self)
+                        && !(self == other),
+                    Ordering::Equal => self == other
+                        && <ModelOf<Self> as PartialOrder>::le(self, other)
+                        && <ModelOf<Self> as PartialOrder>::le(other, self),
+                    Ordering::Greater => <ModelOf<Self> as PartialOrder>::le(other, self)
+                        && !<ModelOf<Self> as PartialOrder>::le(self, other)
+                        && !(self == other),
+                },
+                None => !<ModelOf<Self> as PartialOrder>::le(self, other)
+                    && !<ModelOf<Self> as PartialOrder>::le(other, self)
+                    && !(self == other),
+            }),
+        )
+    {
+        self.n.partial_cmp(&other.n)
+    }
+}
+
+impl Ord for Id {
+    fn cmp(&self, other: &Self) -> (r: Ordering)
+        gives(
+            @(match r {
+                Ordering::Less => <ModelOf<Self> as PartialOrder>::le(self, other)
+                    && !<ModelOf<Self> as PartialOrder>::le(other, self)
+                    && !(self == other),
+                Ordering::Equal => self == other && <ModelOf<Self> as PartialOrder>::le(self, other)
+                    && <ModelOf<Self> as PartialOrder>::le(other, self),
+                Ordering::Greater => <ModelOf<Self> as PartialOrder>::le(other, self)
+                    && !<ModelOf<Self> as PartialOrder>::le(self, other)
+                    && !(self == other),
+            }),
+        )
+    {
+        self.n.cmp(&other.n)
+    }
+}
+
+use std::cmp::compare_agreement;
+
+fn agreement<T: ?Discard + Ord>(a: &T, b: &T) -> (r: (Option<Ordering>, Ordering))
+    gives(@(r.0 === Some(r.1)))
+{
+    let p # hp = a.partial_cmp(&b);
+    let c # hc = a.cmp(&b);
+    let same = compare_agreement<T>(model!(a), model!(b), p, c, hp, hc);
+    (p, c)
+}
+
+// Like NaN, even a value compared with itself is unordered.
+struct Unordered {
+    tag: u8,
+}
+
+impl PartialEquiv for ModelOf<Unordered> {
+    logic fn equiv(a: Self, b: Self) -> Prop {
+        False
+    }
+
+    logic fn symm(a: Self, b: Self, h: @(a == b)) -> @(b == a) {
+        prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv))
+    }
+
+    logic fn trans(a: Self, b: Self, c: Self, h: @(a == b), k: @(b == c)) -> @(a == c) {
+        prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv))
+    }
+}
+
+impl PartialOrder for ModelOf<Unordered> {
+    logic fn le(a: Self, b: Self) -> Prop {
+        False
+    }
+
+    logic fn le_antisym(
+        a: Self,
+        b: Self,
+        ab: @(<Self as PartialOrder>::le(a, b)),
+        ba: @(<Self as PartialOrder>::le(b, a)),
+    ) -> @(a == b) {
+        prove!(_)
+            by |g: Goal| g.search(names!(<Self as PartialOrder>::le, <Self as PartialEquiv>::equiv))
+    }
+
+    logic fn le_trans(
+        a: Self,
+        b: Self,
+        c: Self,
+        ab: @(<Self as PartialOrder>::le(a, b)),
+        bc: @(<Self as PartialOrder>::le(b, c)),
+    ) -> @(<Self as PartialOrder>::le(a, c)) {
+        prove!(_) by |g: Goal| g.search(names!(<Self as PartialOrder>::le))
+    }
+
+    logic fn le_of_equiv(a: Self, b: Self, eq: @(a == b)) -> @(
+        <Self as PartialOrder>::le(a, b) && <Self as PartialOrder>::le(b, a)
+    ) {
+        prove!(_)
+            by |g: Goal| g.search(names!(<Self as PartialOrder>::le, <Self as PartialEquiv>::equiv))
+    }
+}
+
+trait UnorderedLaw: PartialOrder {
+    logic fn neither(a: Self, b: Self) -> @(!<Self as PartialOrder>::le(a, b) && !(a == b));
+}
+
+impl UnorderedLaw for ModelOf<Unordered> {
+    logic fn neither(a: Self, b: Self) -> @(!<Self as PartialOrder>::le(a, b) && !(a == b)) {
+        let deny: @(False ==> False) = |bad| bad;
+        prove!(_)
+            by |g: Goal| g.open(names!(<Self as PartialOrder>::le, <Self as PartialEquiv>::equiv))
+                .check()
+    }
+}
+
+impl PartialEq for Unordered {
+    fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {
+        let h = <ModelOf<Self> as UnorderedLaw>::neither(model!(self), model!(other));
+        false
+    }
+}
+
+impl PartialOrd for Unordered {
+    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>)
+        gives(
+            @(match r {
+                Some(o) => match o {
+                    Ordering::Less => <ModelOf<Self> as PartialOrder>::le(self, other)
+                        && !<ModelOf<Self> as PartialOrder>::le(other, self)
+                        && !(self == other),
+                    Ordering::Equal => self == other
+                        && <ModelOf<Self> as PartialOrder>::le(self, other)
+                        && <ModelOf<Self> as PartialOrder>::le(other, self),
+                    Ordering::Greater => <ModelOf<Self> as PartialOrder>::le(other, self)
+                        && !<ModelOf<Self> as PartialOrder>::le(self, other)
+                        && !(self == other),
+                },
+                None => !<ModelOf<Self> as PartialOrder>::le(self, other)
+                    && !<ModelOf<Self> as PartialOrder>::le(other, self)
+                    && !(self == other),
+            }),
+        )
+    {
+        let ab = <ModelOf<Self> as UnorderedLaw>::neither(model!(self), model!(other));
+        let ba = <ModelOf<Self> as UnorderedLaw>::neither(model!(other), model!(self));
+        None
+    }
+}
+
+fn main() -> u32 {
+    let a = Id { n: 1, tag: 2 };
+    let b = Id { n: 1, tag: 40 };
+    let pair = agreement(&a, &b);
+    let u = Unordered { tag: 0 };
+    let left = (0u8, Unordered { tag: 1 });
+    let right = (1u8, Unordered { tag: 2 });
+    let early = (Unordered { tag: 3 }, 0u8);
+    let late = (Unordered { tag: 4 }, 1u8);
+    if pair.1.is_eq() && !(u < u) && !(u <= u) && !(u >= u) && !(u > u) && left < right
+        && early.partial_cmp(&late).is_none() {
+        let lo = min(a, b);
+        let hi = max(Id { n: 1, tag: 2 }, Id { n: 1, tag: 40 });
+        if lo.tag == 2 && hi.tag == 40 {
+            42
+        } else {
+            0
+        }
+    } else {
+        0
+    }
+}
