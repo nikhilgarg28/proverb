@@ -20,6 +20,10 @@ pub(super) trait Visit<'a> {
         tys.iter().for_each(|u| self.ty(*u));
     }
 
+    fn prop_types(&mut self, _prop: t::PathId, types: &[t::TyId]) {
+        self.tys(types);
+    }
+
     fn terms(&mut self, terms: &[t::TermId]) {
         let d = self.tree();
         for e in terms {
@@ -220,8 +224,14 @@ pub(super) trait Visit<'a> {
                 self.expr(f);
                 self.exprs(args);
             }
-            K::PropApp { types, args, .. } => {
-                self.tys(types);
+            K::PropApp {
+                prop,
+                types,
+                impls,
+                args,
+            } => {
+                self.prop_types(*prop, types);
+                self.impls(impls);
                 self.exprs(args);
             }
             K::PropBuild {

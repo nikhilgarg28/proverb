@@ -15,7 +15,7 @@ use std::logical::{
     subst,
 };
 
-logic fn project_opens<T: Logical + Copy, M: Logical + Copy>(
+logic fn project_opens<T: Logical, M: Logical>(
     xs: List<T>,
     f: T -> M,
     i: Nat,
@@ -410,7 +410,7 @@ logic fn ends<rest: List<Nat>, whole: List<Nat>, radix: Nat, acc: Nat>(
     trans(sym(before), no_more(rest, radix, Some(acc))(n))
 }
 
-logic fn end_eq<X: Logical + Copy, M: Logical + Copy>(
+logic fn end_eq<X: Logical, M: Logical>(
     xs: List<X>,
     f: X -> M,
     i: Nat,
@@ -674,11 +674,9 @@ fn numeral<T: Copy + Magnitude>(s: &[u8], from: usize, radix: u32, most: T) -> (
     }
 }
 
-logic fn all_opens<T: Logical + Copy, M: Logical + Copy>(
-    xs: List<T>,
-    f: T -> M,
-    b: @(0 < length(xs)),
-) -> @(List::Cons(f(read_at(xs, 0, b)), drop_list(1, project(xs, f))) === project(xs, f)) {
+logic fn all_opens<T: Logical, M: Logical>(xs: List<T>, f: T -> M, b: @(0 < length(xs))) -> @(
+    List::Cons(f(read_at(xs, 0, b)), drop_list(1, project(xs, f))) === project(xs, f)
+) {
     trans(sym(project_opens(xs, f, 0, b)), drop_zero(project(xs, f)))
 }
 
@@ -689,11 +687,9 @@ fn whole_opens<T: ?Discard + Model>(s: &[T])
     let _e = all_opens(snapshots<T>(snap!(s)), |x: Snap<T>| <T as Model>::model(x), _);
 }
 
-logic fn empty_eq<X: Logical + Copy, M: Logical + Copy>(
-    xs: List<X>,
-    f: X -> M,
-    h: @(0 === length(xs)),
-) -> @(length(project(xs, f)) === 0) {
+logic fn empty_eq<X: Logical, M: Logical>(xs: List<X>, f: X -> M, h: @(0 === length(xs))) -> @(
+    length(project(xs, f)) === 0
+) {
     trans(project_length(xs, f), sym(h))
 }
 

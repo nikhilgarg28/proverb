@@ -4244,6 +4244,50 @@ fn has_witness(sigs: &Sigs, interface: ItemId, found: &mut FastMap<ItemId, bool>
 /// supertraits: `Eq for Option<T>` that of `ModelOf<Option<T>>: Equiv`.
 pub(crate) fn inherit_bounds(sigs: &mut Sigs, resolved: &Resolved) {
     let model = resolved.world.lang_item("model");
+    // Like a logic function, a proposition can pass its parameters to
+    // another definition. Its constructors need the same supertraits.
+    let props = match &sigs.pending {
+        Some(pending) => pending.props.clone(),
+        None => {
+            let mut ids: Vec<_> = sigs
+                .props
+                .unrecorded()
+                .iter()
+                .filter(|(id, p)| {
+                    !p.bounds.is_empty() && !sigs.done(resolved.world.item(**id).file)
+                })
+                .map(|(id, _)| *id)
+                .collect();
+            ids.sort_unstable_by_key(|id| id.0);
+            ids
+        }
+    };
+    for id in props {
+        let p = sigs.props.get_mut(&id).expect("a client's proposition");
+        // The trait cycle check follows this pass. Bound even a malformed
+        // chain whose type arguments keep growing, and never use a partial
+        // list of evidence to check a proposition.
+        if p.arms.is_some()
+            && !add_supers(
+                &mut sigs.interner,
+                &sigs.traits,
+                model,
+                &mut p.bounds,
+                crate::queries::CLOSURE_LIMIT,
+            )
+        {
+            let item = resolved.world.item(id);
+            sigs.diags.push((
+                item.file,
+                Diagnostic::new(
+                    codes::GENERIC_REQUIREMENT,
+                    format!("too many inherited requirements for `{}`", item.name),
+                    item.name_span,
+                    "the bounds exceed the trait requirement limit",
+                ),
+            ));
+        }
+    }
     let mut logical_impls = std::collections::BTreeSet::new();
     for i in sigs.pending_ids() {
         let f = sigs.fns.original_mut(i).expect("a client's function");
@@ -4300,6 +4344,16 @@ fn explicit_supers(
     model: Option<ItemId>,
     bounds: &mut Vec<TraitApplication>,
 ) {
+    add_supers(interner, traits, model, bounds, usize::MAX);
+}
+
+fn add_supers(
+    interner: &mut crate::ty::Interner,
+    traits: &crate::record::ItemTable<TraitSig>,
+    model: Option<ItemId>,
+    bounds: &mut Vec<TraitApplication>,
+    limit: usize,
+) -> bool {
     let mut i = 0;
     while i < bounds.len() {
         let b = &bounds[i];
@@ -4324,12 +4378,20 @@ fn explicit_supers(
             {
                 continue;
             }
+            // A direct cycle already has a dedicated diagnostic (P0247).
+            if parent.interface == bounds[i - 1].interface {
+                continue;
+            }
             let bound = parent.instantiate(interner, &args);
             if !bounds.contains(&bound) {
+                if bounds.len() >= limit {
+                    return false;
+                }
                 bounds.insert(i, bound);
             }
         }
     }
+    true
 }
 
 /// A logical signature names a run-time type parameter only through its

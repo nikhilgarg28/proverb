@@ -263,8 +263,21 @@ impl FactSearch {
         if let Some(fact) = self.split_needed(id, k, st, l, a) {
             return Some(Why::Note(split_advice(st, fact, names).into()));
         }
-        let why = stopped(id, k, st, l, a)?;
-        why.by_its_size_or_form().then(|| note(&why))
+        if super::holes::is_written(id) {
+            return None;
+        }
+        if let Some(why) = stopped(id, k, st, l, a)
+            && why.by_its_size_or_form()
+        {
+            return Some(note(&why));
+        }
+        quantified_advice(st, l, prop_of(a)?, |x| {
+            names
+                .iter()
+                .find(|(y, _)| x == y)
+                .map(|(_, label)| label.clone())
+        })
+        .map(|msg| Why::Note(msg.into()))
     }
 
     /// The proof of `a` for the hole `id`, which `hole` is with its
@@ -282,7 +295,7 @@ impl FactSearch {
             return written(id, k, st, l, a).ok_or(None);
         }
         if let View::App { .. } = st.tm_view(hole) {
-            return super::strategy::prove(self, k, st, l, hole, a).map_err(Some);
+            return super::strategy::prove(self, k, st, l, hole, a, None).map_err(Some);
         }
         self.check(k, st, l, a).ok_or(None)
     }
@@ -329,6 +342,39 @@ fn check(
     check_aside(k, st, l, a, failure)
 }
 
+/// A repetition's length, or an index bound stated at that length.
+/// Require the exact bound in scope. Do not restart search on a new goal.
+fn repeated_bound(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    goal: Tm,
+) -> Option<Tm> {
+    let proof = if let Some([lo, len]) = args_of(st, goal, "Nat.le") {
+        let e = super::arrays::repeated_length(k, st, l, len)?;
+        let at = tm!(st, ["Nat.le" lo (e.v)]);
+        let p = by_a_fact(st, l, at)?;
+        let body = tm!(st, ["Nat.le" lo {1}]);
+        e.transport(st, body, p)
+    } else {
+        let [ty, a, b] = args_of(st, goal, "Eq")?;
+        if !is_const(st, ty, "Nat") {
+            return None;
+        }
+        let (len, n, reverse) = match (st.tm_view(a), st.tm_view(b)) {
+            (View::App { .. }, View::Nat { .. }) => (a, b, false),
+            (View::Nat { .. }, View::App { .. }) => (b, a, true),
+            _ => return None,
+        };
+        let e = super::arrays::repeated_length(k, st, l, len)?;
+        if e.v != n {
+            return None;
+        }
+        if reverse { e.back(st).h } else { e.h }
+    };
+    has_type(k, st, l, proof, &prop(goal)).then_some(proof)
+}
+
 /// Whether `goal` compares two numbers.
 fn compares(st: &Store, goal: Tm) -> bool {
     match head_const(st, goal) {
@@ -353,7 +399,7 @@ fn comparison(
     if !compares(st, goal) {
         return None;
     }
-    if let Some(p) = reflexivity(k, st, l, goal) {
+    if let Some(p) = repeated_bound(k, st, l, goal).or_else(|| reflexivity(k, st, l, goal)) {
         return Some(p);
     }
     match super::linear::prove(k, st, l, goal) {
@@ -619,7 +665,7 @@ impl c::check::Search for FactSearch {
         let kernel = context.kernel;
         let l = visible(l);
         if let Some(request) = context.request {
-            let proof = super::strategy::prove(self, kernel, st, &l, request, a);
+            let proof = super::strategy::prove(self, kernel, st, &l, request, a, Some(&context));
             return proof.map_err(Some);
         }
         let found = solve_id(id, kernel, st, &l, a);
@@ -670,7 +716,8 @@ impl c::check::Search for FactSearch {
         {
             let goal = prop(ty);
             let proof =
-                super::strategy::prove(self, context.kernel, st, &l, hole, &goal).map_err(Some)?;
+                super::strategy::prove(self, context.kernel, st, &l, hole, &goal, Some(&context))
+                    .map_err(Some)?;
             return match context.kernel.has_type(st, &l, &proof, &goal) {
                 true => Ok(vec![(id, proof)]),
                 false => Err(None),
@@ -3466,6 +3513,7 @@ fn derive_reporting(
         .or_else(|| congruence(k, st, l, goal))
         .or_else(|| same_constructor(k, st, l, goal))
         .or_else(|| same_record(k, st, l, goal, known))
+        .or_else(|| structure_from_fields(k, st, l, goal, known))
         .or_else(|| cases_along(k, st, l, goal, known))
         .or_else(|| refine(k, st, l, goal))
         .or_else(|| contradiction(k, st, l, goal, known))
@@ -4898,6 +4946,103 @@ fn split_needed(
 /// (`logic.unreachable.logic`).
 const IMPOSSIBLE: &str = "the facts here contradict each other, so this case can't happen; write `unreachable(_)` for it";
 
+/// A suggestion after a failed proof. Match the conclusion of a
+/// quantified fact against the goal, syntactically, at one named value.
+/// Never use the suggestion as evidence or call search to find premises.
+/// The matching budget is shared by all candidates. Identical subterms
+/// compare by ID. Nothing here unfolds a definition or looks for a proof.
+pub(super) fn quantified_advice(
+    st: &Store,
+    l: &[(String, c::LogicalTy)],
+    goal: Tm,
+    name: impl Fn(&str) -> Option<String>,
+) -> Option<String> {
+    let mut left = 256usize;
+    let mut todo = vec![];
+    for (x, ty) in l.iter().rev() {
+        let Some(mut conclusion) = prop_of(ty) else {
+            continue;
+        };
+        let mut args = 0;
+        while let View::Pi { body, .. } = st.tm_view(conclusion) {
+            left = left.checked_sub(1)?;
+            args += 1;
+            conclusion = body;
+        }
+        // The first argument must occur in the conclusion. Remaining
+        // arguments are requested, never assumed to be available.
+        if args == 0 || st.info(conclusion.0).loose() != args {
+            continue;
+        }
+        let mut value = None;
+        todo.clear();
+        todo.push((conclusion, goal));
+        let mut ok = true;
+        while let Some((a, b)) = todo.pop() {
+            left = left.checked_sub(1)?;
+            if a == b {
+                continue;
+            }
+            match (st.tm_view(a), st.tm_view(b)) {
+                (View::Bound { i }, View::Var { x: y })
+                    if i + 1 == args && value.is_none_or(|v| v == y) =>
+                {
+                    value = Some(y);
+                }
+                (View::App { f, args: u }, View::App { f: g, args: v })
+                    if f == g && u.len() == v.len() =>
+                {
+                    if u.len() > left.saturating_sub(todo.len()) {
+                        return None;
+                    }
+                    todo.extend(st.args_items(u).into_iter().zip(st.args_items(v)));
+                }
+                (
+                    View::Variant { s, v, values: us },
+                    View::Variant {
+                        s: t,
+                        v: w,
+                        values: vs,
+                    },
+                ) if s == t && v == w => {
+                    let n = st.items(us.list).len() - us.skip as usize;
+                    if n > left.saturating_sub(todo.len()) {
+                        return None;
+                    }
+                    if n != st.items(vs.list).len() - vs.skip as usize {
+                        ok = false;
+                        break;
+                    }
+                    todo.extend(st.tms_items(us).into_iter().zip(st.tms_items(vs)));
+                }
+                _ => {
+                    ok = false;
+                    break;
+                }
+            }
+        }
+        if ok
+            && let Some(y) = value
+            && let Some(value) = name(st.name(y))
+        {
+            let fact = match name(x) {
+                Some(x) => format!("the quantified fact `{x}`"),
+                None if x.starts_with("$b") => "a quantified fact in scope".to_owned(),
+                None => continue,
+            };
+            let rest = match args - 1 {
+                0 => String::new(),
+                1 => " and supply one more argument".into(),
+                n => format!(" and supply {n} more arguments"),
+            };
+            return Some(format!(
+                "the conclusion of {fact} matches here at `{value}`. Apply the fact to `{value}`{rest}"
+            ));
+        }
+    }
+    None
+}
+
 /// What the program can write where [`split_needed`] finds `fact`.
 /// `names` has the program's name of each local that goes by another here.
 fn split_advice(st: &Store, fact: Tm, names: &[(String, String)]) -> String {
@@ -5637,6 +5782,143 @@ fn same_constructor(
         let h = derive_t(k, st, l, eq)?;
         Some(Along { level, ty, t, v, h })
     })
+}
+
+/// One level of extensionality for a proof-carrying logical structure (RFC 0188).
+/// Use only equations already present. No calls back into search.
+fn structure_from_fields(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    goal: Tm,
+    known: &Facts,
+) -> Option<Tm> {
+    const MAX_FIELDS: usize = 16;
+    let [ty, x, y] = eq_parts(st, goal)?;
+    let (name, _, args) = spine(st, ty)?;
+    let ind = k.inductive(name)?;
+    let [ctor] = ind.ctors.as_slice() else {
+        return None;
+    };
+    if !ctor.name.ends_with(".mk") || args.len() != ind.params as usize {
+        return None;
+    }
+    // Reject wide telescopes before embedding their fields.
+    let mut rest = &*ctor.r#type;
+    let mut arity = 0;
+    while let proverb_core::proof_kernel::Term::Pi { body, .. } = rest {
+        arity += 1;
+        if arity > MAX_FIELDS + args.len() {
+            return None;
+        }
+        rest = body;
+    }
+    let head = CtorValue {
+        ind,
+        ctor: 0,
+        params: args.to_vec(),
+        fields: vec![],
+        written: None,
+    };
+    let (domains, 0) = head.telescope(st, 0)? else {
+        return None;
+    };
+    let n = domains.len();
+    if n == 0 || n > MAX_FIELDS {
+        return None;
+    }
+    // A field type under the earlier fields, instantiated at their
+    // values. The shift keeps outer binders out of the telescope.
+    let at = |st: &mut Store, mut domain, prefix: &[Tm]| {
+        for (i, &v) in prefix.iter().enumerate().rev() {
+            let v = shift(st, v, i as u32);
+            domain = instantiate(st, domain, v);
+        }
+        domain
+    };
+    let (mut xs, mut ys, mut reads, mut evidence) = (vec![], vec![], vec![], vec![]);
+    let mut facts = Vec::new();
+    let receiver = mk::bound(st, 0);
+    for (i, &domain) in domains.iter().enumerate() {
+        let actual = at(st, domain, &xs);
+        let proof = proof_domain(k, st, l, actual);
+        if !proof && has_loose(st, domain) {
+            return None;
+        }
+        let under = at(st, domain, &reads);
+        let motive = mk::lam(st, ty, under);
+        let field = mk::bound(st, (n - i - 1) as u32);
+        let minor = lams(st, &domains, field);
+        let level = if proof { 0 } else { 1 };
+        let rec = mk::c(st, &format!("{}.rec", ind.name), &[level]);
+        let get = mk::apps(st, rec, args.iter().copied().chain([motive, minor]));
+        let a = mk::app(st, get, x);
+        let b = mk::app(st, get, y);
+        let h = if proof {
+            None
+        } else {
+            let eq = tm!(st, ["Eq" @[1] domain a b]);
+            Some(known.iter().find(|(_, p)| *p == eq)?.0)
+        };
+        facts.push(h);
+        reads.push(mk::app(st, get, receiver));
+        evidence.push(proof);
+        xs.push(a);
+        ys.push(b);
+    }
+    // RFC 0104 leaves equality of plain records to the programmer.
+    // Only transport data when there is a certificate to carry along.
+    if !evidence.contains(&true) || facts.iter().all(Option::is_none) {
+        return None;
+    }
+    // Equality to the constructor for every well-typed set of
+    // certificates. This permits transport along the data equations
+    // without reusing certificates at the wrong data.
+    let state = |st: &mut Store, data: &[Tm]| {
+        let mut certs = vec![];
+        let mut values = vec![];
+        for (i, &domain) in domains.iter().enumerate() {
+            if evidence[i] {
+                certs.push(at(st, domain, &values));
+                for v in &mut values {
+                    *v = shift(st, *v, 1);
+                }
+                values.push(mk::bound(st, 0));
+            } else {
+                values.push(shift(st, data[i], certs.len() as u32));
+            }
+        }
+        let make = konst(st, &ctor.name);
+        let rhs = mk::apps(st, make, args.iter().copied().chain(values));
+        let mut body = tm!(st, ["Eq" @[1] ty x rhs]);
+        for d in certs.into_iter().rev() {
+            body = mk::pi(st, d, body);
+        }
+        body
+    };
+    let mut initial = state(st, &xs);
+    let mut certs = vec![];
+    while let Some((domain, body)) = pi(st, initial) {
+        certs.push(domain);
+        initial = body;
+    }
+    let refl = tm!(st, ["Eq.refl" @[1] ty x]);
+    let refl = lams(st, &certs, refl);
+    let mut data = ys.clone();
+    for (i, proof) in evidence.iter().enumerate() {
+        if *proof {
+            data[i] = xs[i];
+        }
+    }
+    let all = by_fields(st, refl, (&xs, &data), &state, &mut |_, i| {
+        Some(Along::new(domains[i], xs[i], ys[i], facts[i]?))
+    })?;
+    let actual = ys
+        .into_iter()
+        .zip(evidence)
+        .filter_map(|(y, p)| p.then_some(y));
+    let result = mk::apps(st, all, actual);
+    has_type(k, st, l, result, &prop(goal)).then_some(result)
 }
 
 /// A record value written out (after head reduction): its shape and
@@ -7097,6 +7379,45 @@ mod comparison_tests {
         assert!(order_le(&k, st, &l, z, x).is_none());
         l.push((format!("{END_FACT}h"), prop(st, &konst("True"))));
         assert!(order_le(&k, st, &visible(&l), x, z).is_none());
+    }
+
+    #[test]
+    fn a_captured_repeat_uses_the_length_lemma_before_computation() {
+        let st = &mut c::new_store();
+        let k = c::kernel::Kernel::new(st, c::prelude());
+        let nat = super::konst(st, "Nat");
+        let [x, xs, j] = ["x", "xs", "j"].map(|name| mk::var(st, name));
+        let n = mk::nat(st, 24);
+        let list = tm!(st, ["List" nat]);
+        let value = tm!(st, ["List.replicate" nat n x]);
+        let len = tm!(st, ["List.length" nat xs]);
+        let known = tm!(st, ["List.length_replicate" nat n x]);
+        let captured = c::LogicalTy::Defined {
+            r#type: super::prop(list).into(),
+            value,
+        };
+        let mut scope = vec![
+            ("x".into(), super::prop(nat)),
+            ("xs".into(), captured),
+            ("j".into(), super::prop(nat)),
+        ];
+        let bound = tm!(st, ["Nat.le" j n]);
+        scope.push(("b".into(), super::prop(bound)));
+        let length = tm!(st, ["Eq" @[1] nat len n]);
+        let reverse = tm!(st, ["Eq" @[1] nat n len]);
+        let read = tm!(st, ["Nat.le" j len]);
+        for goal in [length, reverse, read] {
+            let target = super::prop(goal);
+            let proof = solve_id(1, &k, st, &scope, &target).unwrap();
+            k.check(st, &scope, &proof, &target).unwrap();
+            // Reflexivity could prove the same fact by counting the entire list.
+            assert!(occurs(st, known, proof));
+        }
+        scope.pop();
+        assert_eq!(repeated_bound(&k, st, &scope, read), None);
+        let wrong = mk::nat(st, 25);
+        let goal = tm!(st, ["Eq" @[1] nat len wrong]);
+        assert_eq!(repeated_bound(&k, st, &scope, goal), None);
     }
 
     #[test]

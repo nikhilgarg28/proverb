@@ -481,9 +481,8 @@ pub struct Body {
     /// The expressions of run-time code whose value is a `Nat`, or has one
     /// as its model, and stands where an `Int` is expected, sorted.
     pub to_int: Vec<u32>,
-    /// The type arguments of each declared proposition applied in logical
-    /// code, by the application's node.
-    pub prop_types: FastMap<u32, Vec<Ty>>,
+    /// Type arguments and evidence for their bounds, by application node.
+    pub prop_types: FastMap<u32, PropArguments>,
     /// The `needs` entries and the names of proofs that nothing in the
     /// source names, by declaring token, sorted: whether a proof found by
     /// search uses each is elaboration's to say (RFC 0050 U2).
@@ -702,6 +701,12 @@ fn retain_implementations(into: &mut Vec<ImplId>, selected: impl IntoIterator<It
     }
 }
 
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub struct PropArguments {
+    pub types: Vec<Ty>,
+    pub impls: Vec<CallImpl>,
+}
+
 #[derive(Debug, Clone)]
 pub struct BodyCall {
     /// Argument position, literal node (possibly at a local binding),
@@ -819,6 +824,9 @@ struct Fcx<'c, 'r> {
     /// The `@(..)` written for a proof local of this body, by its
     /// declaring token: its stated proposition (`logic.call.infer.proposition`).
     stated: FastMap<u32, u32>,
+    /// Field types already checked in logical code. A later proof argument
+    /// can use these even when we aren't retaining the whole typed body.
+    logical_fields: FastMap<u32, Ty>,
     loops: Vec<LoopCx<'r>>,
     /// The carriers of the try blocks around, innermost last: where a `?`
     /// goes (`ops.try.control`).
@@ -902,7 +910,7 @@ struct Fcx<'c, 'r> {
     /// `Body::to_int`
     to_int: Vec<u32>,
     /// `Body::prop_types`
-    prop_types: Vec<(u32, Vec<Ty>)>,
+    prop_types: Vec<(u32, ItemId, Vec<Ty>)>,
     /// the declared proposition whose arms are being checked
     declaring: Option<props::Declaring<'r>>,
     /// what the pattern being checked takes apart, where it is written
@@ -1261,6 +1269,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             ignored: Vec::new(),
             closure_initializers: FastMap::default(),
             stated: FastMap::default(),
+            logical_fields: FastMap::default(),
             loops: Vec::new(),
             try_targets: Vec::new(),
             diags: Vec::new(),
@@ -4816,53 +4825,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 }
                 _ => {}
             }
-            // what the callee's bounds fix, `T: Tr<N = U>`, holds here
-            for e in &callee.equalities {
-                let written_projection = self.tys.subst(e.projection, arguments);
-                let projection = self.resolved_type(written_projection);
-                let value = self.tys.subst(e.value, arguments);
-                let value = self.resolved_type(value);
-                if self.unify(projection, value) {
-                    continue;
-                }
-                let binding = self.cx.reader.node(e.file, e.node);
-                let written = binding.text(self.cx.reader.text(e.file)).to_string();
-                let (named, is, wanted) = (
-                    self.show(written_projection),
-                    self.show(projection),
-                    self.show(value),
-                );
-                let abstract_projection = matches!(self.kind(projection), Kind::Associated(..));
-                let (message, label, help) = if abstract_projection {
-                    (
-                        format!(
-                            "`{}` requires `{named}` to be `{wanted}`, which is not known here",
-                            callee.name
-                        ),
-                        format!("`{named}` is not known to be `{wanted}`"),
-                        format!("fix it in the caller's bound too: `{written}`"),
-                    )
-                } else {
-                    (
-                        format!(
-                            "`{named}` is `{is}`, and `{}` requires `{wanted}`",
-                            callee.name
-                        ),
-                        format!("this is `{is}`"),
-                        "use a type whose associated type is the one required".to_string(),
-                    )
-                };
-                let d = Diagnostic::new(codes::GENERIC_REQUIREMENT, message, span, label);
-                let d = self
-                    .point(
-                        d,
-                        e.file,
-                        binding.span(),
-                        format!("the signature requires `{written}`"),
-                    )
-                    .help(help);
-                self.report(d);
-            }
+            self.check_associated_equalities(span, &callee.name, &callee.equalities, arguments);
         }
         // An opening is checked only after the ordinary call's evidence
         // is available, even for clients that do not retain typed bodies.
@@ -5047,10 +5010,21 @@ impl<'c, 'r> Fcx<'c, 'r> {
             })
             .collect();
         opened.sort_by_key(|o| o.index);
-        let prop_types: FastMap<u32, Vec<Ty>> = std::mem::take(&mut self.prop_types)
-            .into_iter()
-            .map(|(n, types)| (n, types.iter().map(|t| self.final_type(*t)).collect()))
-            .collect();
+        let mut prop_types = FastMap::default();
+        let mut selections = Vec::new();
+        for (node, prop, types) in std::mem::take(&mut self.prop_types) {
+            let types: Vec<_> = types.into_iter().map(|ty| self.final_type(ty)).collect();
+            let impls = self.proposition_evidence(node, prop, &types, &mut selections);
+            if self.cx.locals {
+                prop_types.insert(node, PropArguments { types, impls });
+            }
+        }
+        // Each concrete implementation is a dependency once, in order of
+        // first use. Repeated propositions must not scan a growing list.
+        if !selections.is_empty() {
+            let mut seen: std::collections::HashSet<_> = implementations.iter().copied().collect();
+            implementations.extend(selections.into_iter().filter(|id| seen.insert(*id)));
+        }
         FnResult {
             diags: self.diags,
             locals,
@@ -5609,6 +5583,60 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.call_impls(&required, &picked, 0)
             }
             _ => None,
+        }
+    }
+
+    /// A bound such as `T: Tr<N = U>` requires the same associated type
+    /// at a logic call and at a proposition application.
+    fn check_associated_equalities(
+        &mut self,
+        span: Span,
+        name: &str,
+        equalities: &[crate::items::Equality],
+        arguments: &[Ty],
+    ) {
+        for e in equalities {
+            let written_projection = self.tys.subst(e.projection, arguments);
+            let projection = self.resolved_type(written_projection);
+            let value = self.tys.subst(e.value, arguments);
+            let value = self.resolved_type(value);
+            if self.unify(projection, value) {
+                continue;
+            }
+            let binding = self.cx.reader.node(e.file, e.node);
+            let written = binding.text(self.cx.reader.text(e.file)).to_string();
+            let (named, is, wanted) = (
+                self.show(written_projection),
+                self.show(projection),
+                self.show(value),
+            );
+            let abstract_projection = matches!(self.kind(projection), Kind::Associated(..));
+            let (message, label, help) = if abstract_projection {
+                (
+                    format!(
+                        "`{}` requires `{named}` to be `{wanted}`, which is not known here",
+                        name
+                    ),
+                    format!("`{named}` is not known to be `{wanted}`"),
+                    format!("fix it in the caller's bound too: `{written}`"),
+                )
+            } else {
+                (
+                    format!("`{named}` is `{is}`, and `{}` requires `{wanted}`", name),
+                    format!("this is `{is}`"),
+                    "use a type whose associated type is the one required".to_string(),
+                )
+            };
+            let d = Diagnostic::new(codes::GENERIC_REQUIREMENT, message, span, label);
+            let d = self
+                .point(
+                    d,
+                    e.file,
+                    binding.span(),
+                    format!("the signature requires `{written}`"),
+                )
+                .help(help);
+            self.report(d);
         }
     }
 
@@ -8193,7 +8221,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             K::CallExpr => self.call(n),
             K::MethodCall => self.method_call(n),
-            K::FieldExpr => self.field(n),
+            K::FieldExpr => {
+                let ty = self.field(n);
+                if self.logic {
+                    self.logical_fields.insert(n.index(), ty);
+                }
+                ty
+            }
             K::IndexExpr => self.index(n),
             K::BinExpr => self.binary(n),
             K::ChainExpr => self.chain(n),
@@ -11041,7 +11075,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 continue;
             };
             let due = self.cx.reader.node(f.file, due);
-            if let (Some(due), Some(stated)) = (proposition_of(due), proposition_of(stated)) {
+            if let (Some(due), Some(stated)) = (
+                proposition_of(&self.cx.reader, f.file, due),
+                proposition_of(&self.cx.reader, self.file, stated),
+            ) {
                 let mut here = vec![None; open.len()];
                 self.match_proposition(f, args, due, stated, &open, &mut here);
                 // A fact the function needs speaks of its arguments as they
@@ -11337,7 +11374,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         false
     }
 
-    /// The `@(..)` written for what `arg` names: a parameter or a local of
+    /// The proof type written for what `arg` names: a parameter or a local of
     /// this body declared with a proof type.
     fn stated_proposition(&self, arg: Node<'r>) -> Option<Node<'r>> {
         let arg = unparen(arg);
@@ -11360,10 +11397,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
         Some(self.cx.reader.node(self.file, at))
     }
 
-    /// The type of a term written in this body, where it is a name: a
-    /// local, or a logical generic of this fn.
+    /// The type of a name or checked projection in a stated proposition.
+    /// Reuse the field selection, including its receiver's type arguments.
     fn term_type(&self, at: Node<'r>) -> Option<Ty> {
         let at = unparen(at);
+        if at.kind() == K::FieldExpr {
+            return self.logical_fields.get(&at.index()).copied();
+        }
         if at.kind() != K::PathExpr {
             return None;
         }
@@ -11384,6 +11424,19 @@ impl<'c, 'r> Fcx<'c, 'r> {
         self.f.logical_tys.get(i).copied().flatten()
     }
 
+    /// The same declared proposition is a type path in `@P(x)` and a
+    /// call expression in `@(P(x))`. Keep the argument nodes in their file.
+    fn prop_application(&self, file: FileId, n: Node<'r>) -> Option<(ItemId, Node<'r>)> {
+        let (path, values) = match n.kind() {
+            K::PathType => (n, n.child(K::ValueArgs)?),
+            K::CallExpr => (first_expr(n)?, n.child(K::Args)?),
+            _ => return None,
+        };
+        let name = last_segment(path)?;
+        let (id, _) = self.prop_of(self.cx.reader.def(file, name.index()))?;
+        Some((id, values))
+    }
+
     /// Matches `due`, in `f`'s file, against `stated`, in this one
     /// (`logic.call.infer.proposition`): part by part, as written, with
     /// the call's `args` put in for `f`'s parameters. Where `due` names
@@ -11401,20 +11454,34 @@ impl<'c, 'r> Fcx<'c, 'r> {
     ) {
         let reader = &self.cx.reader;
         let (due, stated) = (unparen(due), unparen(stated));
-        if due.kind() == K::PathExpr
-            && let [seg] = segments(due)[..]
-            && let Some(Def::Local(l)) = reader.def(f.file, seg.index())
-        {
+        if let Some(decl) = index_binding(reader, f.file, due) {
             if let Some(i) = f
                 .generics
                 .iter()
-                .position(|g| g.decl == l.decl && g.kind == GenericKind::Logical)
+                .position(|g| g.decl == decl && g.kind == GenericKind::Logical)
                 && open.get(i) == Some(&true)
                 && found[i].is_none()
             {
                 found[i] = Some(stated);
             }
             return;
+        }
+        // Never infer from the arguments of an unrelated proposition.
+        match (
+            self.prop_application(f.file, due),
+            self.prop_application(self.file, stated),
+        ) {
+            (None, None) => {}
+            (Some((p, ds)), Some((q, ss))) if p == q => {
+                let (ds, ss) = (exprs(ds), exprs(ss));
+                if ds.len() == ss.len() {
+                    for (d, s) in ds.into_iter().zip(ss) {
+                        self.match_proposition(f, args, d, s, open, found);
+                    }
+                }
+                return;
+            }
+            _ => return,
         }
         if due.kind() != stated.kind() {
             return;
@@ -13322,22 +13389,21 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 let implementation = self.nominal_comparison(id, t, &interfaces, selected);
                 (implementation.is_some(), implementation)
             }
-            // a tuple compares through std's implementation for its arity
-            // (`gen.std.tuple-impl`), once its components compare
-            Kind::Tuple(_) => {
+            // Once the components compare, use the library implementation
+            // for this aggregate (`gen.std.equality`, `gen.std.tuple-impl`).
+            Kind::Tuple(_) | Kind::Array(..) => {
                 if !self.comparable_as(t, &interfaces, selected) {
                     return (false, None);
                 }
-                (true, self.tuple_comparison(t, &interfaces, selected))
+                (true, self.aggregate_comparison(t, &interfaces, selected))
             }
             _ => (self.comparable_as(t, &interfaces, selected), None),
         }
     }
 
-    /// std's implementation of one of `interfaces` for the tuple `actual`
-    /// (`gen.std.tuple-impl`). `None` where std declares none, as a test
-    /// world without std does not.
-    fn tuple_comparison(
+    /// Select an aggregate implementation when the library supplies one.
+    /// Test worlds without std can still check the component bounds.
+    fn aggregate_comparison(
         &mut self,
         actual: Ty,
         interfaces: &[&str],
@@ -13357,13 +13423,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 let head = sigs.impls[id.0 as usize].self_ty;
                 // the arity exactly, so an erroneous component cannot pick
                 // another arity's implementation
-                let same_arity = match (self.kind(head), self.kind(actual)) {
+                let same_shape = match (self.kind(head), self.kind(actual)) {
                     (Kind::Tuple(h), Kind::Tuple(a)) => {
                         self.tys.list(h).len() == self.tys.list(a).len()
                     }
+                    (Kind::Array(..), Kind::Array(..)) => true,
                     _ => false,
                 };
-                if same_arity && crate::coherence::receiver_may_match(sigs, &self.tys, head, actual)
+                if same_shape && crate::coherence::receiver_may_match(sigs, &self.tys, head, actual)
                 {
                     if self.cx.locals {
                         selected.push(id);
@@ -16536,9 +16603,17 @@ fn logic_operator_member(item: &str) -> Option<&'static str> {
     })
 }
 
-/// The proposition written in a proof type `@(..)`.
-fn proposition_of(proof: Node<'_>) -> Option<Node<'_>> {
-    proof.child(K::ParenExpr).or_else(|| proof.child(K::Lit))
+/// Both parenthesized propositions and the direct spellings `@P(..)` and
+/// `@p`. A bare name must refer to a local in the file that declared it.
+fn proposition_of<'a>(reader: &Reader<'_>, file: FileId, proof: Node<'a>) -> Option<Node<'a>> {
+    proof
+        .child(K::ParenExpr)
+        .or_else(|| proof.child(K::Lit))
+        .or_else(|| {
+            proof.child(K::PathType).filter(|p| {
+                p.child(K::ValueArgs).is_some() || index_binding(reader, file, *p).is_some()
+            })
+        })
 }
 
 /// `e` without the parentheses around it.

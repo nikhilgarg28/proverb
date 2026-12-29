@@ -141,10 +141,17 @@ pub(super) fn request(
     strategy: Tree,
     within: &str,
     locals: impl IntoIterator<Item = (String, Tree)>,
+    quantified: Vec<String>,
     names: Vec<Tree>,
 ) -> Tree {
     let within = c::tree::c(&format!("{WITHIN}{within}"), &[]);
-    let place = locals.into_iter().fold(within, |all, (name, local)| {
+    let start = if quantified.is_empty() {
+        within
+    } else {
+        let labels = format!("{QUANTIFIED}{}", quantified.join(" "));
+        applied(within, c::tree::c(&labels, &[]))
+    };
+    let place = locals.into_iter().fold(start, |all, (name, local)| {
         let name = c::tree::c(&format!("{NAMED}{name}"), &[]);
         applied(applied(all, name), local)
     });
@@ -156,6 +163,8 @@ pub(super) fn request(
 const WITHIN: &str = "$within ";
 /// Before the program's name for a local, in a request.
 const NAMED: &str = "$named ";
+/// Source identifiers of the leading universal binders of the written goal.
+const QUANTIFIED: &str = "$forall ";
 
 /// The crate of the declaration `path`.
 pub(super) fn crate_of(path: &str) -> &str {
@@ -320,7 +329,8 @@ struct Host<'a, 'p> {
     /// `foundation::proof::`, the module of the types.
     module: String,
     /// The program's names for locals.
-    names: Vec<(String, String)>,
+    names: show::Names,
+    quantified: Vec<String>,
     given: Vec<Tm>,
     gives: Vec<Option<Rc<Gives>>>,
     /// The facts of the context of the proof, the oldest first.
@@ -347,6 +357,7 @@ pub(super) fn prove(
     l: &[(String, c::LogicalTy)],
     hole: Tm,
     want: &c::LogicalTy,
+    site: Option<&c::check::SearchContext<'_, '_>>,
 ) -> Result<Tm, Why> {
     let (id, args) = mk::spine(st, hole);
     let (View::Hole { id }, [strategy, place, given @ ..]) = (st.tm_view(id), args.as_slice())
@@ -390,12 +401,6 @@ pub(super) fn prove(
     let (within, locals) = mk::spine(st, *place);
     let within = mk::as_const(st, within).and_then(|name| name.strip_prefix(WITHIN));
     let within = within.unwrap_or_default().to_string();
-    let names = locals.chunks(2).filter_map(|pair| {
-        let &[name, local] = pair else { return None };
-        let name = mk::as_const(st, name)?.strip_prefix(NAMED)?;
-        Some((mk::as_var(st, local)?.to_string(), name.to_string()))
-    });
-    let names = names.collect();
     let l = Rc::new(l.to_vec());
     let mut host = Host {
         logic: Logic::new(k, st, l.clone()),
@@ -403,7 +408,8 @@ pub(super) fn prove(
         search,
         within,
         module: String::new(),
-        names,
+        names: show::Names::new(),
+        quantified: vec![],
         given: given.to_vec(),
         gives: given.iter().map(|_| None).collect(),
         known: None,
@@ -420,6 +426,7 @@ pub(super) fn prove(
     let due = host.due(l.clone(), want);
     if let Some((step, reason)) = direct {
         host.tried = Some((step, due));
+        host.diagnostic_names(site, &locals);
         let (want, mut e) = host.left(due);
         e.message = format!("cannot prove {want} by {step}");
         e.notes.extend(reason);
@@ -436,7 +443,10 @@ pub(super) fn prove(
             );
             Ok(proof)
         }
-        Err(stop) => Err(host.why(stop, due)),
+        Err(stop) => {
+            host.diagnostic_names(site, &locals);
+            Err(host.why(stop, due))
+        }
     }
 }
 
@@ -507,6 +517,56 @@ impl Host<'_, '_> {
 
     // ---- what the diagnostic says ----
 
+    /// A fact can mention a result not read in the goal. Label only the
+    /// exact variable still in the place. In particular do not follow
+    /// equations to earlier versions or add reads to the proof request.
+    fn diagnostic_names(
+        &mut self,
+        site: Option<&c::check::SearchContext<'_, '_>>,
+        mut locals: &[Tm],
+    ) {
+        // Successful strategies need neither a name index nor the
+        // context's runtime locals. Decode the labels only on failure.
+        let st = &*self.logic.st;
+        if let Some((&x, rest)) = locals.split_first()
+            && let Some(ids) = mk::as_const(st, x).and_then(|n| n.strip_prefix(QUANTIFIED))
+        {
+            self.quantified = ids.split_whitespace().map(str::to_owned).collect();
+            locals = rest;
+        }
+        for &[label, local] in locals.as_chunks::<2>().0 {
+            if let Some(name) = mk::as_const(st, label).and_then(|n| n.strip_prefix(NAMED))
+                && !name.contains(['$', '%'])
+                && let Some(x) = mk::as_var(st, local)
+            {
+                self.names
+                    .entry(x.to_owned())
+                    .or_insert_with(|| name.to_owned());
+            }
+        }
+        let Some(site) = site else { return };
+        for (name, value) in site.current_values() {
+            if name.contains(['$', '%']) || name == "_" {
+                continue;
+            }
+            let current = mk::as_var(self.logic.st, value);
+            if current != Some(name) {
+                // The variable with the parameter's original name still
+                // refers to the value on entry, even after an assignment.
+                self.names
+                    .entry(name.to_owned())
+                    .or_insert_with(|| format!("{name} (earlier)"));
+            }
+            if let Some(x) = current
+                && x.starts_with(['$', '%'])
+            {
+                self.names
+                    .entry(x.to_owned())
+                    .or_insert_with(|| name.to_owned());
+            }
+        }
+    }
+
     fn why(&mut self, stop: Option<Stop>, due: GoalId) -> Why {
         let hole = self.hole;
         let plain = |message: String, label: &str, help: &str| {
@@ -572,7 +632,54 @@ impl Host<'_, '_> {
         let l = Context::clone(&self.goals[goal.0].l);
         let want = self.goals[goal.0].want;
         let facts = self.facts_of(goal);
-        let mut show = show::Show::new(&mut self.logic, l, &self.names);
+        // Each intro peels a Pi off the original goal. Replay only
+        // that prefix. After a rewrite or a split it would be wrong
+        // to give the resulting binders names from a different term.
+        // Every parent predates its child, so this walk is bounded.
+        let mut path = vec![];
+        let mut cursor = goal;
+        let mut labels = self.quantified.as_slice();
+        while !labels.is_empty() && cursor != due {
+            let step = &self.goals[cursor.0].from;
+            let parent = match step {
+                From::Itself(Some(Part { of, .. }))
+                | From::Known { of, .. }
+                | From::Rewritten { of, .. }
+                    if of.0 < cursor.0 =>
+                {
+                    *of
+                }
+                _ => {
+                    labels = &[];
+                    break;
+                }
+            };
+            path.push(step);
+            cursor = parent;
+        }
+        for step in path.into_iter().rev() {
+            match (step, labels.split_first()) {
+                (From::Known { .. }, _) => {}
+                (
+                    From::Itself(Some(Part {
+                        is: PartKind::Rest(x, _),
+                        ..
+                    })),
+                    Some((label, rest)),
+                ) => {
+                    self.names.insert(x.clone(), label.clone());
+                    labels = rest;
+                }
+                _ => {
+                    labels = &[];
+                    break;
+                }
+            }
+        }
+        let advice = search::quantified_advice(self.logic.st, &l, want, |x| {
+            show::local_name(&self.names, x)
+        });
+        let mut show = show::Show::new(&mut self.logic, l, &mut self.names, labels);
         let want = show.goal(want);
         let known = facts.iter().filter_map(|f| show.fact(f.says));
         let known: Vec<String> = known.collect();
@@ -581,6 +688,7 @@ impl Host<'_, '_> {
             let known: Vec<String> = known.iter().rev().map(|f| format!("`{f}`")).collect();
             notes.push(format!("known here: {}", known.join(", ")));
         }
+        notes.extend(advice.map(|text| format!("{text}.")));
         let e = Unfound {
             hole: self.hole,
             code: crate::codes::PROOF_NOT_FOUND.0,

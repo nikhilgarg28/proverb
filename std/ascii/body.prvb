@@ -118,7 +118,7 @@ logic fn transfer_index(p: Nat -> Prop, i: Nat, j: Nat, eq: @(j === i), next: @(
     prove!(_) by |g: Goal| g.substitute().check()
 }
 
-logic fn not_all<T: Logical + Copy>(
+logic fn not_all<T: Logical>(
     xs: List<T>,
     f: T -> Nat,
     most: Nat,
@@ -131,7 +131,7 @@ logic fn not_all<T: Logical + Copy>(
     _
 }
 
-logic fn not_same<T: Logical + Copy>(
+logic fn not_same<T: Logical>(
     xs: List<T>,
     ys: List<T>,
     f: T -> Nat,
@@ -154,7 +154,7 @@ logic fn not_same<T: Logical + Copy>(
     _
 }
 
-logic fn same_cell<T: Logical + Copy>(
+logic fn same_cell<T: Logical>(
     xs: List<T>,
     i: Nat,
     x: T,
@@ -170,7 +170,7 @@ logic fn same_cell<T: Logical + Copy>(
     law(before, after)
 }
 
-logic fn other_cell<T: Logical + Copy>(
+logic fn other_cell<T: Logical>(
     xs: List<T>,
     i: Nat,
     x: T,
@@ -650,7 +650,7 @@ fn viewed(s: &[u8], lo: usize, hi: usize)
         );
 }
 
-logic fn end_index<X: Logical + Copy>(xs: List<X>, f: X -> Nat, i: Nat, b: @(i < length(xs))) -> @(
+logic fn end_index<X: Logical>(xs: List<X>, f: X -> Nat, i: Nat, b: @(i < length(xs))) -> @(
     whitespace(f(read_at(xs, i, b))) === true
         ==> trimmed_end(take_list(i + 1, project(xs, f)))
             === trimmed_end(take_list(i, project(xs, f)))
@@ -663,7 +663,7 @@ logic fn end_index<X: Logical + Copy>(xs: List<X>, f: X -> Nat, i: Nat, b: @(i <
     }
 }
 
-logic fn end_at<X: Logical + Copy>(xs: List<X>, f: X -> Nat, i: Nat, b: @(i < length(xs))) -> @(
+logic fn end_at<X: Logical>(xs: List<X>, f: X -> Nat, i: Nat, b: @(i < length(xs))) -> @(
     whitespace(f(read_at(xs, i, b))) === false
         ==> trimmed_end(take_list(i + 1, project(xs, f))) === take_list(i + 1, project(xs, f))
 ) {

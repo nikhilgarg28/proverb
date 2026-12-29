@@ -210,11 +210,6 @@ fn collect_trees<T>(trees: Vec<(u32, Result<T, typed_out::Unsupported>)>) -> Res
                     SourceMessage::Plain("logical code cannot call a runtime function"),
                     "Call a logic fn here, or compute the value in runtime code and pass it in.",
                 ),
-                Some(SourceProblem::UnrestrictedLogicalCarrier) => (
-                    crate::codes::NOT_YET.0,
-                    SourceMessage::Plain("a pure logic function needs Copy evidence for this logical type parameter"),
-                    "This type could be a permission. Add a Copy bound if only copyable values are needed.",
-                ),
                 Some(SourceProblem::MissingRecordIndices) => (
                     proverb_types::codes::WRONG_COUNT.0,
                     SourceMessage::Plain("this record type requires logical indices"),
@@ -919,6 +914,118 @@ mod tests {
             }
         };
         assert_eq!(result.is_ok(), valid, "{text}: {result:?}");
+    }
+
+    #[test]
+    fn extensionality_uses_every_direct_data_fact() {
+        check_logical_definition(
+            "#[derive(Logical)] struct Positive { n: Nat, pos: @(0 < n) }
+             logic fn equal(a: Positive, b: Positive, h: @(a.n === b.n)) -> @(a === b) { _ }
+             #[derive(Logical)] struct Window { lo: Nat, hi: Nat, valid: @(lo <= hi) }
+             logic fn both(a: Window, b: Window, r: @(a.hi === b.hi), l: @(a.lo === b.lo)) -> @(a === b) { _ }
+             #[derive(Logical)] struct Pair<T: Logical> { a: T, b: T, consistent: @(a === b) }
+             logic fn pair<T: Logical>(x: Pair<T>, y: Pair<T>, a: @(x.a === y.a), b: @(x.b === y.b)) -> @(x === y) { _ }",
+            true,
+        );
+    }
+
+    #[test]
+    fn extensionality_never_forgets_data() {
+        for other in ["tag: Nat", "condition: Prop, evidence: @condition"] {
+            check_logical_definition(
+                &format!(
+                    "#[derive(Logical)] struct Tagged {{ n: Nat, pos: @(0 < n), {other} }}
+                  logic fn equal(a: Tagged, b: Tagged, h: @(a.n === b.n)) -> @(a === b) {{ _ }}"
+                ),
+                false,
+            );
+        }
+    }
+
+    #[test]
+    fn extensionality_leaves_plain_records_alone() {
+        check_logical_definition(
+            "#[derive(Logical)] struct Pair { a: Nat, b: Nat }
+             logic fn same(p: Pair, q: Pair, h: @(p.a === q.a), k: @(p.b === q.b)) -> @(p === q) { _ }",
+            false,
+        );
+    }
+
+    #[test]
+    fn extensionality_width_limit() {
+        for n in [16, 17] {
+            let fields = (0..(n - 1))
+                .map(|i| format!("v{i}: Nat"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let facts = (0..(n - 1))
+                .map(|i| format!("h{i}: @(a.v{i} === b.v{i})"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            check_logical_definition(
+                &format!(
+                    "#[derive(Logical)] struct Row {{ {fields}, positive: @(0 < v0) }}
+                logic fn equal(a: Row, b: Row, {facts}) -> @(a === b) {{ _ }}"
+                ),
+                n == 16,
+            );
+        }
+    }
+
+    #[test]
+    fn logical_struct_proof_fields() {
+        check_logical_definition(
+            "#[derive(Logical)] struct Positive { n: Nat, pos: @(0 < n) }
+             logic fn make(n: Nat, h: @(0 < n)) -> Positive { Positive { pos: _, n } }
+             logic fn read(p: Positive) -> @(0 < p.n) { let h = p.pos; h }
+             logic fn split(p: Positive) -> @(0 < p.n) {
+                 match p { Positive { n, pos } => pos }
+             }
+             #[derive(Logical)] struct Wrapped<A: Logical> { item: A }
+             logic fn wrap_item<A: Logical>(item: A) -> Wrapped<A> { Wrapped { item } }
+             logic fn unwrap<A: Logical>(w: Wrapped<A>) -> A { w.item }
+             #[derive(Logical)] struct Same<A: Logical> { x: A, y: A, eq: @(x === y) }
+             logic fn eq<A: Logical>(p: Same<A>) -> @(p.x === p.y) { p.eq }
+             #[derive(Logical)] struct Rose { n: Nat, pos: @(0 < n), kids: Many<Rose> }
+             #[derive(Logical)] enum Many<T: Logical> { Nil, Cons(T, Many<T>) }
+             #[derive(Logical)] struct Outer { inner: Positive }
+             logic fn wrap(inner: Positive) -> Outer { Outer { inner } }",
+            true,
+        );
+    }
+
+    #[test]
+    fn logical_struct_proof_fields_reject_stale_evidence() {
+        for body in [
+            "logic fn bad(n: Nat, pos: @(0 < n)) -> Positive { Positive { n: 0, pos } }",
+            "logic fn bad(n: Nat, pos: @(0 < n)) -> Positive { Positive { n: 0, pos: _ } }",
+            "logic fn bad(p: Positive, q: Positive) -> @(0 < p.n) { q.pos }",
+        ] {
+            check_logical_definition(
+                &format!("#[derive(Logical)] struct Positive {{ n: Nat, pos: @(0 < n) }} {body}"),
+                false,
+            );
+        }
+    }
+
+    #[test]
+    fn logical_struct_proof_fields_name_earlier_proofs() {
+        check_logical_definition(
+            "#[derive(Logical)] struct Twice { n: Nat, ok: @(0 < n), eq: @(ok === ok) }
+             logic fn read(x: Twice) -> @(x.ok === x.ok) { x.eq }",
+            true,
+        );
+    }
+
+    #[test]
+    fn logical_parameters_can_be_reused_without_a_copy_bound() {
+        check_logical_definition(
+            "#[derive(Logical)] struct Key { at: Nat }
+             logic fn keep<T: Logical>(x: T) -> T { x }
+             logic fn twice<T: Logical>(x: T) -> (T, T) { (keep(x), x) }
+             logic fn use_key(k: Key) -> (Key, Key) { twice(k) }",
+            true,
+        );
     }
 
     #[test]
