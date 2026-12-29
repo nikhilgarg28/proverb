@@ -1,6 +1,6 @@
 # RFC 0192: The permissions of threads and fibers need no import
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/names-of-permissions.md
 - **Supersedes:** none
 

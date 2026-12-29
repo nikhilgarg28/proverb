@@ -1,7 +1,8 @@
 # Let the permissions of threads and fibers be used without an import
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** RFC 0192, accepted 2026-12-29
 - **Blocks:** the build of `spawn` and `join` (RFC 0134)
 - **Rules:** `mod.prelude`
 
@@ -18,3 +19,4 @@ The examples of RFCs 0134 and 0150 use `Spawn`, `Suspend`, `Deadlock` and `Sched
 ## Log
 
 - 2026-12-29: found by `cargo xtask check` on the build of `spawn`.
+- 2026-12-29: the owner accepted RFC 0192.
