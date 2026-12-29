@@ -1222,18 +1222,12 @@ fn enum_decl(st: &Store, e: &EnumDecl) -> String {
 }
 
 fn trait_decl(st: &Store, t: &TraitDecl) -> String {
-    let params = (t.params.iter())
-        .map(|p| {
-            let marks = [
-                (&t.maybe_linear_params, "?Discard"),
-                (&t.maybe_local_params, "?Send"),
-            ];
-            let marks = marks.iter().filter(|(marked, _)| marked.contains(p));
-            match marks.map(|(_, mark)| *mark).collect::<Vec<_>>() {
-                marks if marks.is_empty() => p.to_string(),
-                marks => format!("{p}: {}", marks.join(" + ")),
-            }
-        })
+    // As in the model, print the declared parameters after Self. Only
+    // Self's bound needs the indices.
+    let params = kernel::lead_at(t, vec![])
+        .iter()
+        .skip(1)
+        .map(|p| ty_param(st, p))
         .collect();
     let mut bounds: Vec<String> = t.supers.iter().map(|x| bound(st, x)).collect();
     if t.maybe_local {
