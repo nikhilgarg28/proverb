@@ -27,12 +27,10 @@ impl<T: ?Discard, A: ?Discard + Allocator> Box<T, A> {
     pub fn new(x: T) -> (r: Result<Self, T>)
         needs(&Heap, alloc: &mut A)
         gives(
-            @(
-                match snap!(r) {
-                    Ok(b) => Self::value(b) === snap!(x),
-                    Err(y) => y === snap!(x),
-                }
-            ),
+            @(match snap!(r) {
+                Ok(b) => Self::value(b) === snap!(x),
+                Err(y) => y === snap!(x),
+            }),
         );
 
     // The value, out of the box; the block goes back to the allocator.
@@ -93,6 +91,12 @@ impl<T: ?Discard, A: ?Discard + Allocator> VacantBox<T, A> {
 
     // Return an unused allocation to its original allocator.
     pub fn release(self) needs(alloc: &mut A);
+}
+
+// Transform the payload in place when the two layouts agree.
+impl<T, A: ?Discard + Allocator> Box<T, A> {
+    pub fn map<U = T>(self, f: |T| -> U) -> Box<U, A>
+        needs(@(layout_size<T>() === layout_size<U>()), @(layout_align<T>() === layout_align<U>()));
 }
 
 // Convert the payload through R while keeping the same allocation.

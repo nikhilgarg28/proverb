@@ -1,4 +1,4 @@
-//! What the contracts of std's slices and arrays do not let a caller do.
+//! What the contracts of std do not let a caller do.
 //!
 //! Every function in `tests/std-refusals/` asks std for more than it gives:
 //! it skips a condition, claims a result that is too strong, or lets a
@@ -81,6 +81,11 @@ fn slices_refuse_what_their_contracts_exclude() {
 }
 
 #[test]
+fn results_require_variant_and_discard_evidence() {
+    each_is_refused("results.prvb");
+}
+
+#[test]
 fn arrays_refuse_what_their_contracts_exclude() {
     each_is_refused("arrays.prvb");
 }
@@ -134,4 +139,32 @@ fn unmarked(s: &[u32]) {
     ]
     .map(|(name, problem)| (name.to_string(), problem.map(str::to_string)));
     assert_eq!(found, expected);
+}
+
+#[test]
+fn hash_must_feed_the_declared_trace() {
+    let program = include_str!("std-refusals/hash.prvb");
+    if let Some(failure) = wrong(program) {
+        panic!("inconsistent hash implementation {failure}");
+    }
+}
+
+#[test]
+fn equivalent_keys_cannot_trace_an_ignored_field() {
+    // The write now agrees with the trace. Only the equality law should fail.
+    let program = include_str!("std-refusals/hash.prvb")
+        .replace(" //~ error[P0312]", "")
+        .replace("List::Cons(x.id,", "List::Cons(x.ignored,")
+        .replace(
+            "g.search(names!(Self::trace))",
+            "g.search(names!(Self::trace)) //~ error[P0312]",
+        );
+    if let Some(failure) = wrong(&program) {
+        panic!("hash of ignored field {failure}");
+    }
+}
+
+#[test]
+fn narrowing_needs_the_bound_or_abort_authority() {
+    each_is_refused("convert.prvb");
 }

@@ -308,6 +308,27 @@ fn param_name(generics: &[crate::items::Generic], i: usize) -> String {
     }
 }
 
+/// Logical calls need the dictionary for an associated bound just as
+/// they do for an explicit projected where clause. Share the selection
+/// and ordering between the interface and its implementation.
+fn projected_logic_bound(
+    sigs: &Sigs,
+    tr: &crate::items::TraitSig,
+    a: &crate::items::AssociatedSig,
+    b: &crate::items::TraitApplication,
+) -> bool {
+    !a.indexed
+        && !a.logical
+        && !tr.bounds.contains(b)
+        && sigs.traits.get(&b.interface).is_some_and(|target| {
+            // Nested projections need explicit bindings. Introducing
+            // fresh hidden types here would lose equalities already
+            // known for e.g. Expand<Output = J>, J: Iterator<Item = B>.
+            target.associated.is_empty()
+                && target.methods.iter().any(|m| sigs.fns[m.0 as usize].logic)
+        })
+}
+
 /// The typed tree of a trait declaration. Its type parameters are the
 /// trait's own, without `Self`; a bound on `Self` is a supertrait.
 pub fn emit_trait(resolved: &Resolved, sigs: &Sigs, id: ItemId) -> R<t::TypedDecl> {
@@ -339,7 +360,7 @@ pub fn emit_trait(resolved: &Resolved, sigs: &Sigs, id: ItemId) -> R<t::TypedDec
             _ => own.push(b.clone()),
         }
     }
-    let (mut type_params, wheres) = e.type_params(decl, &scope, &own, false)?;
+    let (mut type_params, mut wheres) = e.type_params(decl, &scope, &own, false)?;
     type_params.remove(0);
     let mut assoc_decls = Vec::new();
     for a in &tr.associated {
@@ -357,7 +378,15 @@ pub fn emit_trait(resolved: &Resolved, sigs: &Sigs, id: ItemId) -> R<t::TypedDec
         }
         let mut bounds = Vec::new();
         for b in &a.bounds {
-            bounds.push(e.trait_ref(member, b)?);
+            let bound = e.trait_ref(member, b)?;
+            if projected_logic_bound(sigs, tr, a, b) {
+                let ty = e.ty(member, b.receiver)?;
+                wheres.push(t::WhereBound {
+                    ty,
+                    bound: bound.clone(),
+                });
+            }
+            bounds.push(bound);
         }
         assoc_decls.push(t::AssocDecl {
             name: a.name.clone(),
@@ -665,7 +694,21 @@ pub fn emit_impl(
     }
     let mut assoc_impls = Vec::new();
     for (name, met) in &assoc_met {
-        assoc_impls.push((name.clone(), e.trait_mets(decl, met)?));
+        let mets = e.trait_mets(decl, met)?;
+        if let Some((Def::Item(id), _)) = &imp.interface
+            && let Some(tr) = sigs.traits.get(id)
+            && let Some(a) = tr.associated.iter().find(|a| a.name == *name)
+        {
+            for (b, (_, found)) in a.bounds.iter().zip(&mets) {
+                if projected_logic_bound(sigs, tr, a, b) {
+                    let Some(found) = found else {
+                        return unsupported(decl, "an implementation missing an associated bound");
+                    };
+                    where_impls.push(found.clone());
+                }
+            }
+        }
+        assoc_impls.push((name.clone(), mets));
     }
     let mut member_impls = Vec::new();
     for (name, met) in &member_met {

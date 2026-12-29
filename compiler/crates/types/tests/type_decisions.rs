@@ -32,11 +32,12 @@ fn components_and_declaration_identity_control_comparisons() {
 }
 #[test]
 fn pointer_width_changes_bounds_without_changing_type_identity() {
-    let r = resolve(PackageSource::from_example(
+    let sources = PackageSource::from_example(
         "fn u() -> usize { 4294967296usize } fn i() -> isize { -2147483649isize } fn z() -> usize { -0usize }",
-    ));
+    );
     for (width, expected) in [(PointerWidth::W32, 3), (PointerWidth::W64, 1)] {
         let t = Target::new(width, Target::host().endian);
+        let r = resolve(proverb_resolve::with_std_for_target(sources.clone(), t));
         let c = check_for_target(&r, 1, true, t);
         assert_eq!(c.errors(), expected, "{}", c.render(&r));
     }

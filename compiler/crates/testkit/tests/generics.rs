@@ -880,3 +880,42 @@ fn users_cannot_select_the_std_element_projection() {
     accepted(&source.replace("a.project_element(i)", "a[i]"));
     assert!(with_program(source, Target::host(), |_, _| ()).is_err());
 }
+
+#[test]
+fn default_method_gets_trait_and_method_argument_evidence() {
+    accepted(
+        r#"
+        trait Value { fn read(&self) -> u32; }
+        impl Value for u32 { fn read(&self) -> u32 { self } }
+        trait Pick<A: Value> {
+            fn pick<B: Value>(&self, a: A, b: B) -> u32 {
+                if a.read() == 0 { b.read() } else { a.read() }
+            }
+        }
+        struct K {}
+        impl Pick<u32> for K {}
+        fn via<A: Value, T: Pick<A>>(k: &T, a: A) -> u32 { k.pick(a, 42u32) }
+        fn main() -> u32 { let k = K {}; k.pick(0u32, via(&k, 0u32)) }
+        "#,
+    );
+}
+
+#[test]
+fn an_associated_bound_supplies_logical_member_evidence() {
+    accepted(
+        r#"
+        use std::logical::ModelOf;
+        trait Measure: Model {
+            logic fn size(x: ModelOf<Self>) -> Nat;
+        }
+        logic fn measure<T: Measure>(x: ModelOf<T>) -> Nat { T::size(x) }
+        trait Factory: Model {
+            type Output: Measure;
+            logic fn initial(x: ModelOf<Self>) -> ModelOf<Self::Output>;
+            fn size(&self) -> (r: u32)
+                gives(@(r === measure<Self::Output>(Self::initial(self))));
+        }
+        fn main() {}
+        "#,
+    );
+}
