@@ -465,12 +465,15 @@ pub enum LawCondition<I> {
     Logical,
 }
 
+/// Proof method names paired with their conditions on trait parameter slots.
+pub type LawGuards<I> = Vec<(String, Vec<(usize, LawCondition<I>)>)>;
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TraitDecl {
     /// Required proof members with method-local bounds on trait parameters.
     /// Zero denotes Self, the remaining positions denote trait arguments.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub law_guards: Vec<(String, Vec<(usize, LawCondition<PathId>)>)>,
+    pub law_guards: LawGuards<PathId>,
     /// Receiver and type parameter ownership requirements (Copy, Discard).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub param_classes: Vec<(String, (bool, bool))>,
