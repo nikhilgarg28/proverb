@@ -3513,6 +3513,7 @@ fn derive_reporting(
         .or_else(|| congruence(k, st, l, goal))
         .or_else(|| same_constructor(k, st, l, goal))
         .or_else(|| same_record(k, st, l, goal, known))
+        .or_else(|| structure_from_fields(k, st, l, goal, known))
         .or_else(|| cases_along(k, st, l, goal, known))
         .or_else(|| refine(k, st, l, goal))
         .or_else(|| contradiction(k, st, l, goal, known))
@@ -5781,6 +5782,141 @@ fn same_constructor(
         let h = derive_t(k, st, l, eq)?;
         Some(Along { level, ty, t, v, h })
     })
+}
+
+/// One level of extensionality for a logical structure (RFC 0185).
+/// Use only equations already present. No calls back into search.
+fn structure_from_fields(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    goal: Tm,
+    known: &Facts,
+) -> Option<Tm> {
+    const MAX_FIELDS: usize = 16;
+    let [ty, x, y] = eq_parts(st, goal)?;
+    let (name, _, args) = spine(st, ty)?;
+    let ind = k.inductive(name)?;
+    let [ctor] = ind.ctors.as_slice() else {
+        return None;
+    };
+    if !ctor.name.ends_with(".mk") || args.len() != ind.params as usize {
+        return None;
+    }
+    // Reject wide telescopes before embedding their fields.
+    let mut rest = &*ctor.r#type;
+    let mut arity = 0;
+    while let proverb_core::proof_kernel::Term::Pi { body, .. } = rest {
+        arity += 1;
+        if arity > MAX_FIELDS + args.len() {
+            return None;
+        }
+        rest = body;
+    }
+    let head = CtorValue {
+        ind,
+        ctor: 0,
+        params: args.to_vec(),
+        fields: vec![],
+        written: None,
+    };
+    let (domains, 0) = head.telescope(st, 0)? else {
+        return None;
+    };
+    let n = domains.len();
+    if n == 0 || n > MAX_FIELDS {
+        return None;
+    }
+    // A field type under the earlier fields, instantiated at their
+    // values. The shift keeps outer binders out of the telescope.
+    let at = |st: &mut Store, mut domain, prefix: &[Tm]| {
+        for (i, &v) in prefix.iter().enumerate().rev() {
+            let v = shift(st, v, i as u32);
+            domain = instantiate(st, domain, v);
+        }
+        domain
+    };
+    let (mut xs, mut ys, mut reads, mut evidence) = (vec![], vec![], vec![], vec![]);
+    let mut facts = Vec::new();
+    let receiver = mk::bound(st, 0);
+    for (i, &domain) in domains.iter().enumerate() {
+        let actual = at(st, domain, &xs);
+        let proof = proof_domain(k, st, l, actual);
+        if !proof && has_loose(st, domain) {
+            return None;
+        }
+        let under = at(st, domain, &reads);
+        let motive = mk::lam(st, ty, under);
+        let field = mk::bound(st, (n - i - 1) as u32);
+        let minor = lams(st, &domains, field);
+        let level = if proof { 0 } else { 1 };
+        let rec = mk::c(st, &format!("{}.rec", ind.name), &[level]);
+        let get = mk::apps(st, rec, args.iter().copied().chain([motive, minor]));
+        let a = mk::app(st, get, x);
+        let b = mk::app(st, get, y);
+        let h = if proof {
+            None
+        } else {
+            let eq = tm!(st, ["Eq" @[1] domain a b]);
+            Some(known.iter().find(|(_, p)| *p == eq)?.0)
+        };
+        facts.push(h);
+        reads.push(mk::app(st, get, receiver));
+        evidence.push(proof);
+        xs.push(a);
+        ys.push(b);
+    }
+    if facts.iter().all(Option::is_none) {
+        return None;
+    }
+    // Equality to the constructor for every well-typed set of
+    // certificates. This permits transport along the data equations
+    // without reusing certificates at the wrong data.
+    let state = |st: &mut Store, data: &[Tm]| {
+        let mut certs = vec![];
+        let mut values = vec![];
+        for (i, &domain) in domains.iter().enumerate() {
+            if evidence[i] {
+                certs.push(at(st, domain, &values));
+                for v in &mut values {
+                    *v = shift(st, *v, 1);
+                }
+                values.push(mk::bound(st, 0));
+            } else {
+                values.push(shift(st, data[i], certs.len() as u32));
+            }
+        }
+        let make = konst(st, &ctor.name);
+        let rhs = mk::apps(st, make, args.iter().copied().chain(values));
+        let mut body = tm!(st, ["Eq" @[1] ty x rhs]);
+        for d in certs.into_iter().rev() {
+            body = mk::pi(st, d, body);
+        }
+        body
+    };
+    let mut initial = state(st, &xs);
+    let mut certs = vec![];
+    while let Some((domain, body)) = pi(st, initial) {
+        certs.push(domain);
+        initial = body;
+    }
+    let refl = tm!(st, ["Eq.refl" @[1] ty x]);
+    let refl = lams(st, &certs, refl);
+    let mut data = ys.clone();
+    for (i, proof) in evidence.iter().enumerate() {
+        if *proof {
+            data[i] = xs[i];
+        }
+    }
+    let all = by_fields(st, refl, (&xs, &data), &state, &mut |_, i| {
+        Some(Along::new(domains[i], xs[i], ys[i], facts[i]?))
+    })?;
+    let actual = ys
+        .into_iter()
+        .zip(evidence)
+        .filter_map(|(y, p)| p.then_some(y));
+    let result = mk::apps(st, all, actual);
+    has_type(k, st, l, result, &prop(goal)).then_some(result)
 }
 
 /// A record value written out (after head reduction): its shape and

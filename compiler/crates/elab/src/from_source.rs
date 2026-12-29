@@ -917,6 +917,53 @@ mod tests {
     }
 
     #[test]
+    fn extensionality_uses_every_direct_data_fact() {
+        check_logical_definition(
+            "#[derive(Logical)] struct Positive { n: Nat, pos: @(0 < n) }
+             logic fn equal(a: Positive, b: Positive, h: @(a.n === b.n)) -> @(a === b) { _ }
+             #[derive(Logical)] struct Window { lo: Nat, hi: Nat, valid: @(lo <= hi) }
+             logic fn both(a: Window, b: Window, r: @(a.hi === b.hi), l: @(a.lo === b.lo)) -> @(a === b) { _ }
+             #[derive(Logical)] struct Pair<T: Logical> { a: T, b: T, consistent: @(a === b) }
+             logic fn pair<T: Logical>(x: Pair<T>, y: Pair<T>, a: @(x.a === y.a), b: @(x.b === y.b)) -> @(x === y) { _ }",
+            true,
+        );
+    }
+
+    #[test]
+    fn extensionality_never_forgets_data() {
+        for other in ["tag: Nat", "condition: Prop, evidence: @condition"] {
+            check_logical_definition(
+                &format!(
+                    "#[derive(Logical)] struct Tagged {{ n: Nat, pos: @(0 < n), {other} }}
+                  logic fn equal(a: Tagged, b: Tagged, h: @(a.n === b.n)) -> @(a === b) {{ _ }}"
+                ),
+                false,
+            );
+        }
+    }
+
+    #[test]
+    fn extensionality_width_limit() {
+        for n in [16, 17] {
+            let fields = (0..n)
+                .map(|i| format!("v{i}: Nat"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let facts = (0..n)
+                .map(|i| format!("h{i}: @(a.v{i} === b.v{i})"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            check_logical_definition(
+                &format!(
+                    "#[derive(Logical)] struct Row {{ {fields} }}
+                logic fn equal(a: Row, b: Row, {facts}) -> @(a === b) {{ _ }}"
+                ),
+                n == 16,
+            );
+        }
+    }
+
+    #[test]
     fn logical_struct_proof_fields() {
         check_logical_definition(
             "#[derive(Logical)] struct Positive { n: Nat, pos: @(0 < n) }
