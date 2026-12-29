@@ -35,10 +35,34 @@ Each of these programs is correct and is refused.
    fn main() -> i32 { let _a = apply(double); 0i32 }
    ```
 
-**Done when** each program checks and runs.
+4. A closure parameter passed on to another function, where the closure's
+   result is a type parameter with a bound. The error is P0200. Without
+   `Copy` on both it is accepted, and `Copy` on only one of them is an error
+   too.
+
+   ```proverb-loose
+   struct W { a: u32 }
+   impl W { fn go<R: Copy>(self, _f: |&u32| -> R) -> u32 { self.a } }
+   fn on<R: Copy>(w: W, f: |&u32| -> R) -> u32 { w.go(f) }
+   fn main() -> i32 { let _a = on(W { a: 1u32 }, [] |x| *x); 0i32 }
+   ```
+
+   The type of such a closure parameter names its result as an associated
+   type if the result has no bound, and as a type argument otherwise
+   (`closure_parameter` in `syntax/src/expansion.rs`). The two don't fit
+   each other, and the second leaves nothing to infer the result from. For
+   this reason std leaves `?Send` off the results of closures that
+   `min_by`, `try_fold` and the like pass on, so those have `Send`, though
+   `types.class.send` asks for the mark on every type parameter of std.
+
+**Done when** each program checks and runs, and std marks those results.
 
 ## Log
 
 ### 2026-12-23
 
 Found while fixing the messages for a closure that does not fit its call.
+
+### 2026-12-26
+
+Item 4, found while marking std's type parameters with `?Send`.

@@ -15,7 +15,7 @@ use std::logical::{
     subst,
 };
 
-logic fn project_opens<T: Logical + Copy, M: Logical + Copy>(
+logic fn project_opens<T: ?Send + Logical + Copy, M: ?Send + Logical + Copy>(
     xs: List<T>,
     f: T -> M,
     i: Nat,
@@ -32,7 +32,7 @@ logic fn project_opens<T: Logical + Copy, M: Logical + Copy>(
 }
 
 // The rest of a slice from `i` is its element at `i` and the rest after it.
-fn rest_opens<T: ?Discard + Model>(s: &[T], i: usize)
+fn rest_opens<T: ?Discard + ?Send + Model>(s: &[T], i: usize)
     needs(@(i < s.len()))
     gives(@(drop_list(i, model!(s)) === List::Cons(s[i], drop_list(i + 1, model!(s)))))
 {
@@ -410,7 +410,7 @@ logic fn ends<rest: List<Nat>, whole: List<Nat>, radix: Nat, acc: Nat>(
     trans(sym(before), no_more(rest, radix, Some(acc))(n))
 }
 
-logic fn end_eq<X: Logical + Copy, M: Logical + Copy>(
+logic fn end_eq<X: ?Send + Logical + Copy, M: ?Send + Logical + Copy>(
     xs: List<X>,
     f: X -> M,
     i: Nat,
@@ -423,7 +423,7 @@ logic fn end_eq<X: Logical + Copy, M: Logical + Copy>(
     _
 }
 
-fn at_end<T: ?Discard + Model>(s: &[T], i: usize)
+fn at_end<T: ?Discard + ?Send + Model>(s: &[T], i: usize)
     needs(@(i === s.len()))
     gives(@(length(drop_list<ModelOf<T>>(i, s)) === 0))
 {
@@ -432,7 +432,7 @@ fn at_end<T: ?Discard + Model>(s: &[T], i: usize)
 
 // Reads the digit at `i`: `acc` is the value of the digits before it, and the
 // result is the value with it.
-fn read<T: Copy + Magnitude>(
+fn read<T: ?Send + Copy + Magnitude>(
     s: &[u8],
     radix: u32,
     base: T,
@@ -509,7 +509,7 @@ fn read<T: Copy + Magnitude>(
     }
 }
 
-fn digits<T: Copy + Magnitude>(s: &[u8], from: usize, radix: u32, most: T) -> (
+fn digits<T: ?Send + Copy + Magnitude>(s: &[u8], from: usize, radix: u32, most: T) -> (
     r: Result<T, IntErrorKind>,
 )
     needs(@(from <= s.len()), @(radix <= 36))
@@ -632,7 +632,7 @@ logic fn unsigned_whole<b: Nat, rest: List<Nat>, text: List<Nat>>(
 }
 
 // Reads the digits from `from` on, at least one.
-fn numeral<T: Copy + Magnitude>(s: &[u8], from: usize, radix: u32, most: T) -> (
+fn numeral<T: ?Send + Copy + Magnitude>(s: &[u8], from: usize, radix: u32, most: T) -> (
     r: Result<T, IntErrorKind>,
 )
     needs(@(from <= s.len()), @(radix <= 36))
@@ -674,7 +674,7 @@ fn numeral<T: Copy + Magnitude>(s: &[u8], from: usize, radix: u32, most: T) -> (
     }
 }
 
-logic fn all_opens<T: Logical + Copy, M: Logical + Copy>(
+logic fn all_opens<T: ?Send + Logical + Copy, M: ?Send + Logical + Copy>(
     xs: List<T>,
     f: T -> M,
     b: @(0 < length(xs)),
@@ -682,14 +682,14 @@ logic fn all_opens<T: Logical + Copy, M: Logical + Copy>(
     trans(sym(project_opens(xs, f, 0, b)), drop_zero(project(xs, f)))
 }
 
-fn whole_opens<T: ?Discard + Model>(s: &[T])
+fn whole_opens<T: ?Discard + ?Send + Model>(s: &[T])
     needs(@(0 < s.len()))
     gives(@(List::Cons(s[0], drop_list(1, model!(s))) === model!(s)))
 {
     let _e = all_opens(snapshots<T>(snap!(s)), |x: Snap<T>| <T as Model>::model(x), _);
 }
 
-logic fn empty_eq<X: Logical + Copy, M: Logical + Copy>(
+logic fn empty_eq<X: ?Send + Logical + Copy, M: ?Send + Logical + Copy>(
     xs: List<X>,
     f: X -> M,
     h: @(0 === length(xs)),
@@ -697,7 +697,7 @@ logic fn empty_eq<X: Logical + Copy, M: Logical + Copy>(
     trans(project_length(xs, f), sym(h))
 }
 
-fn whole_empty<T: ?Discard + Model>(s: &[T])
+fn whole_empty<T: ?Discard + ?Send + Model>(s: &[T])
     needs(@(0 === s.len()))
     gives(@(length(model!(s)) === 0))
 {
@@ -712,7 +712,9 @@ logic fn no_unsigned<text: List<Nat>>(radix: Nat, most: Nat, n: @(length(text) =
 }
 
 // Reads digits that may follow a `+`.
-fn unsigned<T: Copy + Magnitude>(s: &[u8], radix: u32, most: T) -> (r: Result<T, IntErrorKind>)
+fn unsigned<T: ?Send + Copy + Magnitude>(s: &[u8], radix: u32, most: T) -> (
+    r: Result<T, IntErrorKind>,
+)
     needs(@(radix <= 36))
     gives(
         @(
@@ -870,7 +872,7 @@ logic fn over_most<text: List<Nat>, radix: Nat, most: Nat>(
 
 // Reads digits that may follow a `+` or a `-`. `most` is the greatest value
 // and `least` the least one without its sign.
-fn signed<T: Copy + Magnitude>(s: &[u8], radix: u32, least: T, most: T) -> (
+fn signed<T: ?Send + Copy + Magnitude>(s: &[u8], radix: u32, least: T, most: T) -> (
     r: Result<Signed<T>, IntErrorKind>,
 )
     needs(@(radix <= 36))
@@ -969,7 +971,7 @@ logic fn bounds<text: List<Nat>, radix: Nat, sl: Nat, sm: Nat, least: Nat, most:
     subst(em, |x: Nat| outside(signed_value(text, radix), -least, x), low)
 }
 
-fn read_unsigned<T: Model, W: Copy + Reads<T>>(text: &[u8], radix: u32) -> (
+fn read_unsigned<T: ?Send + Model, W: ?Send + Copy + Reads<T>>(text: &[u8], radix: u32) -> (
     r: Result<T, IntErrorKind>,
 )
     needs(@(radix <= 36))
@@ -1001,7 +1003,7 @@ fn read_unsigned<T: Model, W: Copy + Reads<T>>(text: &[u8], radix: u32) -> (
     }
 }
 
-fn read_signed<T: Model, W: Copy + ReadsSigned<T>>(text: &[u8], radix: u32) -> (
+fn read_signed<T: ?Send + Model, W: ?Send + Copy + ReadsSigned<T>>(text: &[u8], radix: u32) -> (
     r: Result<T, IntErrorKind>,
 )
     needs(@(radix <= 36))
@@ -1039,7 +1041,7 @@ fn read_signed<T: Model, W: Copy + ReadsSigned<T>>(text: &[u8], radix: u32) -> (
     }
 }
 
-impl<T: Copy + Zeroable> NonZero<T> {
+impl<T: ?Send + Copy + Zeroable> NonZero<T> {
     fn new(value: T) -> Option<Self> {
         let zero = value.is_zero();
         if zero {

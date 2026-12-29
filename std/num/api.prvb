@@ -127,7 +127,7 @@ pub logic fn outside(v: Option<Int>, least: Int, most: Int) -> Prop {
 
 // What reading digits needs of an unsigned type: its values as numbers,
 // the small ones, and one step of a numeral.
-pub(crate) trait Magnitude {
+pub(crate) trait Magnitude: ?Send {
     logic fn size(v: ModelOf<Self>) -> Nat;
 
     fn small(n: u32) -> (r: Self) needs(@(n <= 36)) gives(@(Self::size(r) === n));
@@ -147,23 +147,23 @@ pub(crate) trait Magnitude {
 }
 
 // A number read with its sign.
-pub(crate) enum Signed<T> {
+pub(crate) enum Signed<T: ?Send> {
     Positive(T),
     Negative(T),
 }
 
 // What a loop over a slice knows: at `i`, the rest of the list is the
 // element there and the rest after it, and at the end nothing is left.
-pub(crate) fn rest_opens<T: ?Discard + Model>(s: &[T], i: usize)
+pub(crate) fn rest_opens<T: ?Discard + ?Send + Model>(s: &[T], i: usize)
     needs(@(i < s.len()))
     gives(@(drop_list(i, model!(s)) === List::Cons(s[i], drop_list(i + 1, model!(s)))));
 
-pub(crate) fn at_end<T: ?Discard + Model>(s: &[T], i: usize)
+pub(crate) fn at_end<T: ?Discard + ?Send + Model>(s: &[T], i: usize)
     needs(@(i === s.len()))
     gives(@(length(drop_list<ModelOf<T>>(i, s)) === 0));
 
 // Reads digits that may follow a `+`.
-pub(crate) fn unsigned<T: Copy + Magnitude>(s: &[u8], radix: u32, most: T) -> (
+pub(crate) fn unsigned<T: ?Send + Copy + Magnitude>(s: &[u8], radix: u32, most: T) -> (
     r: Result<T, IntErrorKind>,
 )
     needs(@(radix <= 36))
@@ -179,7 +179,7 @@ pub(crate) fn unsigned<T: Copy + Magnitude>(s: &[u8], radix: u32, most: T) -> (
 
 // Reads digits that may follow a `+` or a `-`. `most` is the greatest value
 // and `least` the least one without its sign.
-pub(crate) fn signed<T: Copy + Magnitude>(s: &[u8], radix: u32, least: T, most: T) -> (
+pub(crate) fn signed<T: ?Send + Copy + Magnitude>(s: &[u8], radix: u32, least: T, most: T) -> (
     r: Result<Signed<T>, IntErrorKind>,
 )
     needs(@(radix <= 36))
@@ -196,7 +196,7 @@ pub(crate) fn signed<T: Copy + Magnitude>(s: &[u8], radix: u32, least: T, most: 
     );
 
 // A magnitude that `T`, an unsigned type, is read as.
-pub(crate) trait Reads<T: Model>: Magnitude {
+pub(crate) trait Reads<T: ?Send + Model>: ?Send + Magnitude {
     // The number a `T` stands for.
     logic fn nat(v: ModelOf<T>) -> Nat;
 
@@ -210,9 +210,10 @@ pub(crate) trait Reads<T: Model>: Magnitude {
 }
 
 // The `T` that a text is written for, read as the magnitude `W`.
-pub(crate) fn read_unsigned<T: Model, W: Copy + Reads<T>>(text: &[u8], radix: u32) -> (
-    r: Result<T, IntErrorKind>,
-)
+pub(crate) fn read_unsigned<T: ?Send + Model, W: ?Send + Copy + Reads<T>>(
+    text: &[u8],
+    radix: u32,
+) -> (r: Result<T, IntErrorKind>)
     needs(@(radix <= 36))
     gives(
         @(
@@ -224,7 +225,7 @@ pub(crate) fn read_unsigned<T: Model, W: Copy + Reads<T>>(text: &[u8], radix: u3
     );
 
 // A magnitude that `T`, a signed type, is read as after its sign.
-pub(crate) trait ReadsSigned<T: Model>: Magnitude {
+pub(crate) trait ReadsSigned<T: ?Send + Model>: ?Send + Magnitude {
     // The number a `T` stands for.
     logic fn int(v: ModelOf<T>) -> Int;
 
@@ -246,9 +247,10 @@ pub(crate) trait ReadsSigned<T: Model>: Magnitude {
 }
 
 // The same for a signed type.
-pub(crate) fn read_signed<T: Model, W: Copy + ReadsSigned<T>>(text: &[u8], radix: u32) -> (
-    r: Result<T, IntErrorKind>,
-)
+pub(crate) fn read_signed<T: ?Send + Model, W: ?Send + Copy + ReadsSigned<T>>(
+    text: &[u8],
+    radix: u32,
+) -> (r: Result<T, IntErrorKind>)
     needs(@(radix <= 36))
     gives(
         @(
@@ -260,7 +262,7 @@ pub(crate) fn read_signed<T: Model, W: Copy + ReadsSigned<T>>(text: &[u8], radix
     );
 
 // A type with a zero, which `NonZero` leaves out.
-pub trait Zeroable: Model {
+pub trait Zeroable: ?Send + Model {
     // The zero, as a model.
     logic fn zero_value() -> ModelOf<Self>;
 
@@ -269,19 +271,19 @@ pub trait Zeroable: Model {
 
 // A type whose values can be read from ASCII digits in a radix, as the
 // `from_ascii_radix` of the integer types does.
-pub trait ReadAscii {
+pub trait ReadAscii: ?Send {
     fn read_ascii(text: &[u8], radix: u32) -> Result<Self, IntErrorKind>
         needs(@(2 <= radix && radix <= 36));
 }
 
 // A `T` that is not its zero.
 #[derive(Copy)]
-pub struct NonZero<T: Copy + Zeroable> {
+pub struct NonZero<T: ?Send + Copy + Zeroable> {
     value: T,
     nonzero: @(!(value === T::zero_value())),
 }
 
-impl<T: Copy + Zeroable> NonZero<T> {
+impl<T: ?Send + Copy + Zeroable> NonZero<T> {
     // `None` for zero.
     pub fn new(value: T) -> Option<Self>;
 
