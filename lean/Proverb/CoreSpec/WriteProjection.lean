@@ -38,6 +38,7 @@ structure Lens (src : Domain P S D lower caller A) (dst : Domain P S D lower cal
   putGet : ∀ x y, get (put x y) = y
   putPut : ∀ x y z, put (put x y) z = put x z
   view : ∀ x, Transport (src.point x) (dst.point (get x))
+  back : ∀ x, Transport (dst.point (get x)) (src.point x)
   align : S.Vs.align (lower src.ty) = S.Vs.align (lower dst.ty)
   encode : ∀ x, S.Vs.encode (src.point x).val = S.Vs.encode (dst.point (get x)).val
 
@@ -48,6 +49,7 @@ def Lens.comp (l : Lens src dst) (r : Lens dst endp) : Lens src endp where
   putGet x z := by rw [l.putGet,r.putGet]
   putPut x y z := by rw [l.putGet,r.putPut,l.putPut]
   view x := (l.view x).trans (r.view (l.get x))
+  back x := (r.back (l.get x)).trans (l.back x)
   align := l.align.trans r.align
   encode x := (l.encode x).trans (r.encode (l.get x))
 
@@ -58,6 +60,14 @@ theorem Lens.restore (l : Lens src dst) (x : A) (y : B) :
   have e := l.encode (l.put x y)
   rw [l.putGet] at h e
   exact ⟨h,e⟩
+
+/-- The reverse direction is needed even for images that neither
+encoder produces. This preserves the mask under an in-place update. -/
+theorem Lens.write_image (l : Lens src dst) (x : A) (y : B) (bs : List AByte) :
+    (dst.point y).admits bs ↔ (src.point (l.put x y)).admits bs := by
+  have back := l.back (l.put x y)
+  rw [l.putGet] at back
+  exact ⟨back.accepts bs, (l.restore x y).1.accepts bs⟩
 
 /-- On close, all intermediate writes disappear from the restored
 owner. This equality covers its hidden history, even after reborrows. -/

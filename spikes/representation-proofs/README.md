@@ -163,7 +163,7 @@ The absolute clock times depend on the host.
 
 ## Production checks after the experiment
 
-The fixed-input study above stays pinned. Six modules on this branch
+The fixed-input study above stays pinned. Seven modules on this branch
 test the proposed compiler boundary against current Core and the machine.
 
 * [Protection](../../lean/Proverb/CoreSpec/Protection.lean) classifies
@@ -201,6 +201,12 @@ test the proposed compiler boundary against current Core and the machine.
   both encoders to write the same bytes. It derives stake equality even
   when the source and target carry different ghosts. Closing after
   several replacements keeps the result of the last one.
+* [ReleaseGuard](../../lean/Proverb/CoreSpec/ReleaseGuard.lean) proves
+  that the existing executable release checker excludes live children
+  and checks the initialized components of a yield. An open tuple of
+  components can pass that test with a parent obligation still outstanding.
+  Restoring a single record requires the reassembled, typed whole value.
+  The module states that extra guard. Wiring it to the lens is still due.
 
 From the checkout root, with the repository toolchains installed, run
 
@@ -211,11 +217,12 @@ proverb check spikes/representation-proofs/Witness.prvb --offline --threads 1
 proverb check spikes/representation-proofs/Headers.prvb --offline --threads 1
 ```
 
-The production check audits each public theorem and tries three changes
+The production check audits each public theorem and tries four changes
 in temporary files. It drops opaque objects from the field correspondence,
-removes the incoming holding, and makes the first write win. A proof of
-composition alone did not catch the third change. The theorem about the
-owner on close after a list of writes does.
+removes the incoming holding, makes the first write win and allows a
+component list to stand in for a whole record. A proof of composition
+alone did not catch the third change. The theorem about the owner on
+close after a list of writes does.
 
 The generator uses seed 187 and the same 64-bit recurrence and cases in
 Lean and Rust. Each checks 1,024 accepted lists against the expected

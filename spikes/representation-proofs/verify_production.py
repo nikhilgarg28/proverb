@@ -9,7 +9,7 @@ import tempfile
 LEAN = Path(__file__).resolve().parents[2] / "lean"
 CORE = LEAN / "Proverb/CoreSpec"
 MODULES = ("Protection", "ProtectedMove", "RepresentationImage",
-           "SharedProjection", "RecordProjection", "WriteProjection")
+           "SharedProjection", "RecordProjection", "WriteProjection", "ReleaseGuard")
 PREFIX = "Proverb.CoreSpec.Kernel.Protection."
 STANDARD = {"propext", "Classical.choice", "Quot.sound"}
 
@@ -34,7 +34,7 @@ def audit(tmp):
     if len(names) != len(set(names)) or not names:
         raise SystemExit("Expected distinct public theorem names")
     path = tmp / "Axioms.lean"
-    path.write_text("import Proverb.CoreSpec.WriteProjection\n"
+    path.write_text("import Proverb.CoreSpec.ReleaseGuard\n"
                     + "".join(f"#print axioms {n}\n" for n in names))
     result = check(path)
     for name in names:
@@ -53,6 +53,8 @@ def mutants(tmp):
          "S.gst (S.Vs.ghost (dst.point y).val)"),
         ("WriteProjection", "put x y) z = put x z", "put x y) z = put x y",
          "case cons"),
+        ("ReleaseGuard", "c = .whole value ∧", "yieldedWhole c = .ok [value] ∧",
+         "⊢ False"),
     ]
     for i, (module, old, new, expected) in enumerate(cases):
         source = (CORE / f"{module}.lean").read_text()
@@ -69,7 +71,7 @@ if __name__ == "__main__":
     parser.add_argument("--mutants", action="store_true")
     args = parser.parse_args()
     os.environ.pop("LEAN_PATH", None)
-    subprocess.run(["lake", "build", "Proverb.CoreSpec.WriteProjection"], cwd=LEAN, check=True)
+    subprocess.run(["lake", "build", "Proverb.CoreSpec.ReleaseGuard"], cwd=LEAN, check=True)
     subprocess.run(["lake", "env", "lean", "--run", "RepresentationTests.lean"], cwd=LEAN, check=True)
     with tempfile.TemporaryDirectory(prefix="production-repr-") as work:
         audit(Path(work))
