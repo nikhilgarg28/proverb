@@ -1079,6 +1079,59 @@ pub logic fn store_hits(a: Loc, size: Nat, b: Loc, width: Nat) -> bool {
     }
 }
 
+logic fn ranges_meet(
+    a: Addr,
+    size: Nat,
+    b: Addr,
+    width: Nat,
+    c: Addr,
+    some: @(size !== 0),
+    first: @(covers(a, size, c) === true),
+    second: @(covers(b, width, c) === true),
+) -> @(a.blk === b.blk && overlaps(a.off, size, b.off, width) === true) {
+    let one = covers_is(a, size, c, first);
+    let two = covers_is(b, width, c, second);
+    let all = span_some(size, some);
+    let before: @(b.off < a.off + size) = _;
+    let after: @(a.off < b.off + span(width)) = _;
+    let bytes: @(0 < size) = _;
+    let hit: @(overlaps(a.off, size, b.off, width) === true) = prove!(_)
+        by |g: Goal| g.search(names!(overlaps));
+    let blk: @(a.blk === b.blk) = _;
+    _
+}
+
+// Two ranges that both cover `c`, one of them with bytes: a write to that one
+// hits a record at the other.
+pub logic fn covered_hits(
+    a: Loc,
+    size: Nat,
+    b: Loc,
+    width: Nat,
+    c: Addr,
+    some: @(size !== 0),
+    first: @(covers(a.addr(), size, c) === true),
+    second: @(covers(b.addr(), width, c) === true),
+) -> @(store_hits(a, size, b, width) === true) {
+    let meet: @(
+        a.addr().blk === b.addr().blk
+            && overlaps(a.addr().off, size, b.addr().off, width) === true
+    ) =
+        ranges_meet(a.addr(), size, b.addr(), width, c, some, first, second);
+    let known: @(store_hits(a, size, b, width) === unfold!(store_hits(a, size, b, width))) = _;
+    if same(a, b) {
+        _
+    } else {
+        let known2: @(same(a, b) === false) = _;
+        if decide!(a.addr.blk === b.addr.blk) {
+            let over: @(overlaps(a.addr.off, size, b.addr.off, width) === true) = _;
+            _
+        } else {
+            unreachable(_)
+        }
+    }
+}
+
 // A record map need not enumerate its domain. Quantify over lookups.
 pub logic fn clearable(m: Mem, a: Loc, size: Nat) -> Prop {
     forall |b: Loc|
