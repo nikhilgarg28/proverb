@@ -1,0 +1,15 @@
+{
+  "question": "May a Some type have a logical binder?",
+  "spec": [
+    "gen.some.type"
+  ],
+  "rfc": "0066",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "struct Token<k: Lifetime> { n: u32 }\n\nfn live<j: Lifetime>(t: Token<j>) -> Some<|k: Lifetime| -> Token<k>> {\n    t\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "a `Some` type binds only types"
+  }
+}
