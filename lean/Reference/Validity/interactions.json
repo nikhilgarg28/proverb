@@ -8805,5 +8805,58 @@
         "scope": "Two independently justified exits can pass the same indexed template at different versions. A missing exit proof fails."
       }
     ]
+  },
+  "Loop parameters and incoming values": {
+    "rules": [
+      "elab.kept",
+      "logic.kept",
+      "logic.kept.deed",
+      "logic.kept.loop",
+      "logic.version"
+    ],
+    "open": "Connect the columns to concrete Core syntax, the computation of listed places and whole-program control-flow construction.",
+    "evidence": [
+      {
+        "proof": "CarryLayout.agrees",
+        "rules": [
+          "elab.kept",
+          "logic.kept.loop"
+        ],
+        "scope": "Successful elaboration is exactly source invariant admission followed by the column relation in declaration order."
+      },
+      {
+        "proof": "CarryFlow.required_iff",
+        "rules": [
+          "elab.kept",
+          "logic.kept.loop"
+        ],
+        "scope": "An outer binding gets a parameter precisely when there is a write to that key on some path."
+      },
+      {
+        "proof": "CarryHistory.stale",
+        "rules": [
+          "elab.kept",
+          "logic.kept",
+          "logic.version"
+        ],
+        "scope": "After valid entry a write overlapping a required read since the last assignment causes rejection on a returning edge."
+      },
+      {
+        "proof": "CarrySchedule.instantiated",
+        "rules": [
+          "elab.kept",
+          "logic.version"
+        ],
+        "scope": "The same type template gives the header type and the type of every incoming argument when read at its own store."
+      },
+      {
+        "proof": "CarryPermission.transfer",
+        "rules": [
+          "elab.kept",
+          "logic.kept.deed"
+        ],
+        "scope": "A written transport produces a valid parameter argument with the same identity at the full destination type."
+      }
+    ]
   }
 }

@@ -3366,6 +3366,29 @@ example : RuleTask.apply (some (Transforms.KeptProofJoin.stage template ⟨zero,
     ⟨[],flag,.left .whole⟩ [overwritten,overwritten])) .pending = .reject () := rfl
 end
 
+section
+open Validity.CarryCases (family good header layout stale schedule chainLoop)
+open Validity.CarryPermission (template)
+open Validity.KeptDeedExamples (chain after start)
+
+example : RuleTask.apply (some (Transforms.CarryLayout.stage family header good))
+    .pending = .advance (.filled layout) := rfl
+
+example : RuleTask.apply (some (Transforms.CarryLayout.stage family header stale))
+    .pending = .reject .notReestablished := rfl
+
+example : RuleTask.apply (some (Transforms.CarrySchedule.stage family header good schedule))
+    .pending = .advance (.filled layout) := rfl
+
+example : RuleTask.apply (some (Transforms.CarryLayout.stage (template chain) header (chainLoop after)))
+    .pending = .advance (.filled [⟨(),
+      Validity.VersionRead.read (Validity.CarryParameter.version header) (template chain ()),
+      21,[some 22]⟩]) := rfl
+
+example : RuleTask.apply (some (Transforms.CarryLayout.stage (template chain) header (chainLoop start)))
+    .pending = .reject .notReestablished := rfl
+end
+
 -- The existence of a semantic interpretation uses classical logic.
 -- No other decision judgment may obtain it by choice.
 open Lean in
@@ -3830,7 +3853,11 @@ run_cmd do
         `Reference.Validity.KeptProofWalk, `Reference.Validity.KeptProofHistory,
         `Reference.Validity.KeptProofJoin, `Reference.Validity.KeptProofProgram,
         `Reference.Validity.KeptProofCases, `Reference.Validity.KeptProofArms,
-        `Reference.Validity.KeptProofGives].any
+        `Reference.Validity.KeptProofGives,
+        `Reference.Validity.CarryParameter, `Reference.Validity.CarryGate,
+        `Reference.Validity.CarryLayout, `Reference.Validity.CarryHistory,
+        `Reference.Validity.CarryFlow, `Reference.Validity.CarryPermission,
+        `Reference.Validity.CarrySchedule, `Reference.Validity.CarryCases].any
         (·.isPrefixOf user) && !user.isInternal && user != ``Validity.ClassicalGuard.satisfiable then
       for ax in ← collectAxioms name do
         unless #[``propext, ``Quot.sound].contains ax do

@@ -4421,6 +4421,96 @@
       }
     ]
   },
+  "elab.kept": {
+    "complete": "Lower a resolved loop to its logical parameter columns. The inputs supply outer declaration order, typed stores, listed place names and the edges targeting this loop. The path adapter derives assignment marks and last values from checked writes. Control-flow and place analysis, term checking, permission acquisition and ordinary type normalization precede this boundary.",
+    "parts": [
+      {
+        "quote": "A kept binding declared outside a loop and assigned inside it becomes a logical parameter of the loop, with its declared type as the parameter type, read at the contents the loop's listed places have at the top.",
+        "scope": "Select outer bindings assigned on any path. Use the full template read at the header. Listed places use their top parameters and others retain the surrounding names.",
+        "exhaustive": "Columns correspond position by position to the selected declarations. Substituting each incoming store into a parameter recovers the type of its argument. Reordering or repeating validation visits has no effect on any successful column or rejection.",
+        "proofs": [
+          "CarryParameter.listed",
+          "CarryParameter.unchanged",
+          "CarryParameter.sent",
+          "CarryParameter.arguments",
+          "CarryParameter.issued",
+          "CarryLayout.columns",
+          "CarryLayout.emitted",
+          "CarryLayout.failed",
+          "CarryLayout.agrees",
+          "CarryLayout.keys",
+          "CarryLayout.at_key",
+          "CarryLayout.order",
+          "CarrySchedule.original",
+          "CarrySchedule.independent",
+          "CarrySchedule.success",
+          "CarrySchedule.failure",
+          "CarrySchedule.instantiated",
+          "CarryFlow.required_iff",
+          "CarryCases.indexed",
+          "CarryCases.types",
+          "CarryCases.permuted"
+        ]
+      },
+      {
+        "quote": "The binding's value on entry is the argument on entry.",
+        "scope": "Pass the actual incoming term on entry. A term with the wrong type prevents elaboration even if no edge returns to the header.",
+        "exhaustive": "The entry check covers every assigned outer binding. The emitted term is exactly the term in the entry slot, regardless of how many other values share its type.",
+        "proofs": [
+          "CarryGate.checked",
+          "CarryGate.entered",
+          "CarryGate.incoming",
+          "CarryGate.selected",
+          "CarryGate.rejected",
+          "CarryParameter.issued",
+          "CarryLayout.at_key",
+          "CarryHistory.each_argument",
+          "CarryCases.indexed"
+        ]
+      },
+      {
+        "quote": "At each `continue`, the binding's current value is the argument.",
+        "scope": "Pass the last assigned term on an edge back to this top. If there was no assignment on that path, forward the loop parameter. Keep positions of other exits empty. Carry permission identities with their complete index vector.",
+        "exhaustive": "Assignment histories cover all finite sequences of writes to arbitrary keys. The argument relation accounts for every exit form. The permission encoding reflects the entire head and index vector and the transport bridge preserves identity.",
+        "proofs": [
+          "CarryFlow.retained",
+          "CarryFlow.latest",
+          "CarryFlow.required_iff",
+          "CarryFlow.passed",
+          "CarryFlow.forwarded",
+          "CarryPermission.faithful",
+          "CarryPermission.captured",
+          "CarryPermission.fits",
+          "CarryPermission.transfer",
+          "CarryParameter.sent",
+          "CarryParameter.arguments",
+          "CarryHistory.on_return",
+          "CarryCases.cursor",
+          "CarryCases.indexed"
+        ]
+      },
+      {
+        "quote": "A binding not reassigned on some path since a place it reads was written has a value of the wrong type there, and the `continue` does not check: this is the error \"kept fact not re-established\".",
+        "scope": "At a continue the stored type must match the template at those versions. On a valid entry, any stale required argument yields the kept fact not re-established error.",
+        "exhaustive": "The source invariant and the emitted columns agree on all resolved inputs. The proof history gives an exact criterion for staleness after arbitrary writes. Entry failure takes priority here when there are multiple faults. The contract proves a justified rejection in either case.",
+        "proofs": [
+          "CarryHistory.each_argument",
+          "CarryHistory.from_trace",
+          "CarryHistory.stale",
+          "CarryHistory.on_return",
+          "CarryGate.rejected",
+          "CarryLayout.failed",
+          "CarryLayout.agrees",
+          "CarryCases.missed",
+          "CarryCases.cursor"
+        ]
+      }
+    ],
+    "witnesses": {
+      "litmus/logic-kept/kept-proof-of-an-element-variant-2.reject.prvb": "CarryCases.missed",
+      "litmus/logic-kept/kept-proof-of-an-element.accept.prvb": "CarryCases.indexed"
+    }
+  },
   "elab.loop.writes": {
     "open": "Derive paths back and exits from written control flow, determine facts read and prove the full rules for conditions, bodies, exits and nested loops.",
     "parts": [
@@ -13505,7 +13595,10 @@
           "KeptProofArms.repair",
           "KeptProofArms.after_index",
           "KeptProofGives.projects",
-          "KeptProofGives.agreement"
+          "KeptProofGives.agreement",
+          "CarryHistory.from_trace",
+          "CarryHistory.stale",
+          "CarryHistory.on_return"
         ]
       }
     ],
@@ -13567,7 +13660,12 @@
           "KeptDeedBind.observed",
           "KeptDeedTerms.different_version",
           "KeptDeedExamples.advance",
-          "KeptDeedExamples.loop"
+          "KeptDeedExamples.loop",
+          "CarryPermission.faithful",
+          "CarryPermission.captured",
+          "CarryPermission.fits",
+          "CarryPermission.transfer",
+          "CarryCases.cursor"
         ]
       },
       {
@@ -13703,7 +13801,15 @@
           "KeptDeedWritten.checked",
           "KeptDeedWritten.chain_loop",
           "KeptProofInit.written",
-          "KeptProofProgram.back"
+          "KeptProofProgram.back",
+          "CarryGate.checked",
+          "CarryGate.incoming",
+          "CarryGate.selected",
+          "CarryLayout.agrees",
+          "CarryLayout.keys",
+          "CarryHistory.each_argument",
+          "CarryFlow.required_iff",
+          "CarryCases.missed"
         ]
       },
       {
@@ -17066,7 +17172,13 @@
           "KeptProofHistory.kept",
           "KeptProofJoin.history",
           "KeptProofArms.component",
-          "KeptProofGives.agreement"
+          "KeptProofGives.agreement",
+          "CarryParameter.listed",
+          "CarryParameter.unchanged",
+          "CarryHistory.from_trace",
+          "CarryHistory.stale",
+          "CarrySchedule.instantiated",
+          "CarryCases.types"
         ]
       },
       {

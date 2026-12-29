@@ -998,6 +998,54 @@
       "verdict Proverb.CoreSpec.writesHere": ["here"]
     }
   },
+  "Elaboration": {
+    "CarryCases": {
+      "Reference.Validity.CarryLayout.emit": ["cursor", "indexed", "missed"],
+      "Reference.Validity.CarryParameter.issue": ["types"],
+      "Reference.Validity.CarrySchedule.inspect": ["permuted"]
+    },
+    "CarrySchedule": {
+      "Reference.Validity.CarrySchedule.inspect": ["failure", "independent", "original"],
+      "evidence": ["instantiated"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.CarrySchedule.inspect": ["success"]
+    },
+    "CarryPermission": {
+      "Reference.Validity.CarryPermission.shape": ["faithful"],
+      "evidence": ["captured", "fits", "transfer"]
+    },
+    "CarryFlow": {
+      "Reference.Validity.CarryParameter.argument": ["forwarded", "passed"],
+      "Reference.Validity.LoopExitBindings.required": ["required_iff"],
+      "evidence": ["latest", "retained"]
+    },
+    "CarryHistory": {
+      "Reference.Validity.CarryLayout.emit": ["stale"],
+      "Reference.Validity.CarryParameter.argument": ["on_return"],
+      "evidence": ["each_argument", "from_trace"]
+    },
+    "CarryLayout": {
+      "Reference.Validity.CarryGate.select": ["order"],
+      "Reference.Validity.CarryLayout.emit": ["failed"],
+      "evidence": ["at_key", "columns", "keys"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.CarryLayout.emit": ["agrees", "emitted"]
+    },
+    "CarryGate": {
+      "Reference.Validity.CarryGate.entryOk": ["entered"],
+      "Reference.Validity.CarryGate.select": ["rejected"],
+      "stage": ["gate", "stage"],
+      "verdict Reference.Validity.CarryGate.check": ["checked"],
+      "verdict Reference.Validity.CarryGate.select": ["selected"],
+      "verdict Reference.Validity.LoopExitBindings.run": ["incoming"]
+    },
+    "CarryParameter": {
+      "Reference.Validity.CarryParameter.argument": ["sent"],
+      "Reference.Validity.CarryParameter.issue": ["issued"],
+      "Reference.Validity.CarryParameter.version": ["listed", "unchanged"],
+      "evidence": ["arguments"]
+    }
+  },
   "Erasure": {
     "ElideCases": {
       "Reference.Validity.Stage.check": ["arguments", "halves_join", "jump", "observe", "pair", "spin", "ticket", "token"]

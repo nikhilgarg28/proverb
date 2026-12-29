@@ -878,6 +878,14 @@ import Reference.Validity.KeptProofProgram
 import Reference.Validity.KeptProofCases
 import Reference.Validity.KeptProofArms
 import Reference.Validity.KeptProofGives
+import Reference.Validity.CarryParameter
+import Reference.Validity.CarryGate
+import Reference.Validity.CarryLayout
+import Reference.Validity.CarryHistory
+import Reference.Validity.CarryFlow
+import Reference.Validity.CarryPermission
+import Reference.Validity.CarrySchedule
+import Reference.Validity.CarryCases
 import Reference.Validity.SelfCases
 import Reference.Validity.NamedDecision
 import Reference.Validity.NamedCases

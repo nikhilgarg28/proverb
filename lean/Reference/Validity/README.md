@@ -733,6 +733,37 @@ The local resolver leaves the derivation of ordinary evidence to the
 surrounding rules. Generation consumes the resolved form as described
 below.
 
+### Elaboration of kept loop parameters
+
+[CarryFlow](CarryFlow.lean) derives the assigned keys from the writes on
+each resolved path. Select a binding precisely when it was declared outside
+the loop and some path assigns it. An assignment on a path leaving the
+loop still counts for selection. On a path back to the top the last write
+wins. If there was none, pass the loop parameter itself.
+
+[CarryLayout](CarryLayout.lean) emits one column per selected declaration,
+in declaration order. Each column holds its type at the supplied header,
+the entry term and one argument position per source edge. An edge away
+from this top has an empty position. [CarrySchedule](CarrySchedule.lean)
+proves that visiting the edges in any order, even with repetitions, gives
+the identical columns in the original positions. Reading a header template
+in a valid incoming store recovers the argument's actual type.
+
+[CarryGate](CarryGate.lean) checks the same premises as the source loop
+invariant. The model checks the entry first. This chooses a justified
+diagnostic when faults coexist. Given a valid entry, a stale argument on a
+back edge produces `notReestablished`. [CarryHistory](CarryHistory.lean)
+derives that rejection from a write overlapping a saved read.
+[CarryPermission](CarryPermission.lean) connects typed permission transfers
+to the same columns without losing their identity or any index.
+
+[CarryCases](CarryCases.lean) includes the two indexed-element examples,
+two bindings with distinct terms, an untouched declaration, a repeated
+inspection of an edge and a chain whose cursor changes. The stage begins
+with resolved paths, stores, normalized templates and listed places. The
+output is the logical parameter and argument part of the loop. Producing
+the entire enclosing Core statement is a separate obligation.
+
 ### Kept proof declarations and uses
 
 [KeptProofProgram](KeptProofProgram.lean) composes a mutable declaration,
