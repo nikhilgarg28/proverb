@@ -140,6 +140,39 @@
     }
   },
   "Core checking": {
+    "ReplaceEmpty": {
+      "Reference.Validity.ReplaceForm.choose": ["divergence"],
+      "evidence": ["field", "occupied", "vacant"]
+    },
+    "ReplaceWitness": {
+      "Reference.Validity.ReplaceFlow.run": ["literal"],
+      "evidence": ["accepted", "premises"]
+    },
+    "ReplaceCases": {
+      "Reference.Validity.PartInstall.exchange": ["generic", "second"],
+      "Reference.Validity.ReplaceCases.option": ["payload"],
+      "Reference.Validity.ReplaceGate.requireOld": ["shared", "vacancy", "whole"],
+      "evidence": ["array_facts", "dependent", "indices"]
+    },
+    "ReplaceAgreement": {
+      "evidence": ["agreement", "functional"],
+      "verdict Reference.Validity.ReplaceFlow.run": ["checked"]
+    },
+    "ReplaceCore": {
+      "Reference.Validity.ReplaceCore.applyWrite": ["rebuild"],
+      "Reference.Validity.ReplaceGate.requireOld": ["static_root"],
+      "evidence": ["exactWrite", "exclusive", "variants"],
+      "verdict Reference.Validity.ReplaceCore.applyWrite": ["same"]
+    },
+    "ReplaceFlow": {
+      "stage": ["stage"],
+      "verdict Reference.Validity.ReplaceFlow.run": ["ran"]
+    },
+    "ReplaceGate": {
+      "Reference.Validity.ReplaceGate.requireOld": ["self_move"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.ReplaceGate.requireOld": ["ready"]
+    },
     "PartLoanCases": {
       "Reference.Validity.PartState.change": ["blocked", "bump", "computed", "outer_index", "partial_again", "same_bound", "saved"],
       "Reference.Validity.PartWrite.put": ["overwritten"],
@@ -1237,6 +1270,13 @@
     }
   },
   "Elaboration": {
+    "ReplaceForm": {
+      "Reference.Validity.PartInstall.exchange": ["same_value"],
+      "Reference.Validity.ReplaceForm.choose": ["boundary", "open_record"],
+      "evidence": ["incompatible", "mandatory"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.ReplaceForm.choose": ["chosen"]
+    },
     "PartCleanup": {
       "Reference.Validity.PartCleanup.update": ["denied", "destructor", "fill", "framed", "linear", "missing", "open_doc", "open_file", "plain", "replace", "supplied"],
       "stage": ["stage"],
@@ -1747,6 +1787,12 @@
     }
   },
   "Execution": {
+    "ReplaceHome": {
+      "Reference.Validity.ReplaceHome.transfer": ["equal_terms"],
+      "evidence": ["counted", "preserved", "projected"],
+      "stage": ["stage"],
+      "verdict Reference.Validity.ReplaceHome.transfer": ["transferred"]
+    },
     "PartExchange": {
       "Reference.Validity.PartInstall.assign": ["refused"],
       "Reference.Validity.PartInstall.exchange": ["assignment", "changed", "names", "replaced"],

@@ -1004,6 +1004,15 @@ import Reference.Validity.PartInstall
 import Reference.Validity.PartExchange
 import Reference.Validity.PartLoanCases
 import Reference.Validity.PartCleanup
+import Reference.Validity.ReplaceGate
+import Reference.Validity.ReplaceFlow
+import Reference.Validity.ReplaceAgreement
+import Reference.Validity.ReplaceHome
+import Reference.Validity.ReplaceForm
+import Reference.Validity.ReplaceCases
+import Reference.Validity.ReplaceWitness
+import Reference.Validity.ReplaceEmpty
+import Reference.Validity.ReplaceCore
 import Reference.Validity.SelfCases
 import Reference.Validity.NamedDecision
 import Reference.Validity.NamedCases

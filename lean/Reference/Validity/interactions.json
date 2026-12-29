@@ -9613,5 +9613,160 @@
         "scope": "A linear old element permits exchange but rejects implicit destruction."
       }
     ]
+  },
+  "Core replacement and value homes": {
+    "rules": [
+      "core.check.assign",
+      "core.check.call.part",
+      "core.check.case",
+      "core.check.element",
+      "core.check.hold",
+      "core.check.move",
+      "core.check.replace",
+      "core.check.select",
+      "core.check.static",
+      "core.ctx.own",
+      "core.ghost.homes",
+      "core.syntax.none",
+      "elab.table",
+      "mach.assign",
+      "values.element.move"
+    ],
+    "open": "Compose the individual readers for all inputs and include every source-side decision on which form to emit.",
+    "evidence": [
+      {
+        "proof": "ReplaceFlow.ran",
+        "rules": [
+          "core.check.replace",
+          "core.check.call.part",
+          "core.check.hold"
+        ],
+        "scope": "Readers agree on the operand state, target authorization and write judgment."
+      },
+      {
+        "proof": "ReplaceCore.rebuild",
+        "rules": [
+          "core.check.replace",
+          "core.check.case",
+          "core.check.select"
+        ],
+        "scope": "If a payload was selected, its enclosing place must be restored before the inner write."
+      },
+      {
+        "proof": "ReplaceCases.array_facts",
+        "rules": [
+          "core.check.replace",
+          "core.check.case"
+        ],
+        "scope": "An element step on each side suffices to invalidate knowledge regardless of the indices or remaining suffixes."
+      },
+      {
+        "proof": "ReplaceHome.preserved",
+        "rules": [
+          "core.check.replace",
+          "core.ctx.own",
+          "core.ghost.homes"
+        ],
+        "scope": "Both exchanged values change homes without losing or duplicating tokens."
+      },
+      {
+        "proof": "ReplaceHome.projected",
+        "rules": [
+          "core.check.replace",
+          "core.ctx.own",
+          "core.check.call.part"
+        ],
+        "scope": "The old content returned by the write is exactly the one transferred with all its holdings."
+      },
+      {
+        "proof": "ReplaceGate.self_move",
+        "rules": [
+          "core.check.replace",
+          "core.check.move"
+        ],
+        "scope": "An operand which consumed the destination cannot leave a whole value to replace."
+      },
+      {
+        "proof": "ReplaceCore.static_root",
+        "rules": [
+          "core.check.replace",
+          "core.check.static"
+        ],
+        "scope": "A static is not a writable target, independently of the other premises."
+      },
+      {
+        "proof": "ReplaceCases.second",
+        "rules": [
+          "core.check.replace",
+          "values.element.move"
+        ],
+        "scope": "The bounded two-element array returns its second element and accepts the new one at the same position."
+      },
+      {
+        "proof": "ReplaceEmpty.vacant",
+        "rules": [
+          "core.check.replace",
+          "core.check.assign",
+          "core.syntax.none"
+        ],
+        "scope": "Any primitive assignment, including logical field initialization, needs a vacant destination."
+      },
+      {
+        "proof": "ReplaceForm.mandatory",
+        "rules": [
+          "core.check.replace",
+          "elab.table",
+          "core.check.element"
+        ],
+        "scope": "Elements and their subplaces have to use exchange under both readings."
+      },
+      {
+        "proof": "ReplaceForm.open_record",
+        "rules": [
+          "core.check.replace",
+          "elab.table",
+          "mach.assign"
+        ],
+        "scope": "The sequence saves remaining fields before installation and finishes them afterwards."
+      }
+    ]
+  },
+  "Initialized plain field translation": {
+    "rules": [
+      "core.check.assign",
+      "core.check.replace",
+      "elab.table",
+      "mach.assign"
+    ],
+    "open": "Resolve the conflicting translations under the literal initialized-place row and the chapter 13 plain-field exception. No disagreement on the final stored value is asserted.",
+    "evidence": [
+      {
+        "proof": "ReplaceForm.incompatible",
+        "rules": [
+          "core.check.replace",
+          "elab.table"
+        ],
+        "scope": "No single step list implements both literal prescriptions on the same initialized plain field.",
+        "result": "conflict"
+      },
+      {
+        "proof": "ReplaceForm.same_value",
+        "rules": [
+          "core.check.replace",
+          "elab.table",
+          "mach.assign"
+        ],
+        "scope": "Both forms give the same installed value when the destination can be made empty."
+      },
+      {
+        "proof": "ReplaceEmpty.divergence",
+        "rules": [
+          "core.check.replace",
+          "elab.table",
+          "core.check.assign"
+        ],
+        "scope": "On the opened pair the two directives differ and immediately emitting the primitive assignment would fail."
+      }
+    ]
   }
 }

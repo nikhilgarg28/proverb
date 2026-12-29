@@ -738,6 +738,46 @@ The local resolver leaves the derivation of ordinary evidence to the
 surrounding rules. Generation consumes the resolved form as described
 below.
 
+### Core replacement and plain fields
+
+[ReplaceFlow](ReplaceFlow.lean) evaluates the new operand, then asks
+for the place in the resulting context. [ReplaceGate](ReplaceGate.lean)
+needs a whole, sized, nonlogical target, write access and conversion in
+that context. [ReplaceCore](ReplaceCore.lean) instantiates access and
+writeback with Core. This restores a selected variant before writing
+its payload, rules out a dependent path and invalidates variant knowledge
+even at another potentially overlapping index.
+
+[ReplaceAgreement](ReplaceAgreement.lean) proves the exact equivalence
+with the chapter 13 replacement judgment assuming agreement on this
+input's operand, place and conversion premises and the ordinary write
+context. It also proves uniqueness of the resulting type, term and
+store. The [literal witness](ReplaceWitness.lean) supplies those local
+premises for a Boolean assignment given the same-type conversion.
+[Other cases](ReplaceCases.lean) exercise the independent failure modes.
+[ReplaceHome](ReplaceHome.lean) transfers the old holdings to the result
+without a drop. It preserves the number of occurrences of every token,
+even when the terms at the two homes coincide.
+
+[ReplaceForm](ReplaceForm.lean) compares the literal translation row
+in chapter 14 with the special case for plain fields in chapter 13.
+The plans disagree exactly on initialized plain locals and field paths.
+[ReplaceEmpty](ReplaceEmpty.lean) shows why simply issuing `:=` on
+the old whole field would fail. Establishing vacancy is an obligation.
+The proof does not add a Core statement for it. See the
+[open question](https://github.com/nikhilgarg28/proverb/blob/grounding-design/issues/plain-place-lowering.md)
+for the existing use of `clear`. The conflict in the interaction register
+concerns the shape of generated code. Both readings give the same
+new cell value.
+
+The [axiom checks](../TransformationTests.lean) audit the generic
+decisions separately from the existing Core definitions. The latter
+depend transitively on classical choice through ordered string lookup.
+The new bridge modules may inherit it through Core, the existing
+access, retention and write proofs, and the listed String instances.
+Their other direct dependencies are checked. The ordinary axiom
+audit on all typed bindings remains in force.
+
 ### Part writes and assignment
 
 For a whole array `a`, which facts about `a[..]` hold after an exclusive

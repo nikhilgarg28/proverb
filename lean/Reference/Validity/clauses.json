@@ -841,7 +841,11 @@
           "ParameterMove.reinitialize",
           "ParameterMove.restored_move",
           "MergedEffect.forgotten",
-          "MergedReturn.set_target"
+          "MergedReturn.set_target",
+          "ReplaceEmpty.vacant",
+          "ReplaceEmpty.occupied",
+          "ReplaceEmpty.field",
+          "ReplaceEmpty.divergence"
         ],
         "authority": {
           "chapter": "spec/49-proposed-drop-contracts.md",
@@ -920,7 +924,14 @@
           "PartLoanCases.bump",
           "PartLoanCases.partial_again",
           "PartLoanCases.outer_index",
-          "PartLoanCases.concrete"
+          "PartLoanCases.concrete",
+          "ReplaceFlow.ran",
+          "ReplaceCore.same",
+          "ReplaceCore.exactWrite",
+          "ReplaceHome.projected",
+          "ReplaceCases.whole",
+          "ReplaceCases.dependent",
+          "ReplaceWitness.literal"
         ],
         "authority": {
           "chapter": "spec/49-proposed-drop-contracts.md",
@@ -1026,7 +1037,9 @@
           "Symbolic.no_payload",
           "Symbolic.logic",
           "Projection.variant",
-          "Retention.payload_source"
+          "Retention.payload_source",
+          "ReplaceCore.rebuild",
+          "ReplaceCases.payload"
         ],
         "quote": "G[p@Vi -> ti.payload]",
         "scope": "Given separated enum and union tables, payload lookup agrees with the declarative alternatives. When a write is under a recorded arm payload, the real checker first installs the arm value and then updates the place. A failure at either step has its own cause, also within a write sequence. The first entry whose payload path is a prefix is selected exactly, with no such entry at a root. This preserves the logical context. Justifying the order for nested cases remains open. A known enum or union payload resolves exactly when its fields exist in the declaration table. Its symbolic content uses the first surviving value recorded for the same place and variant, or the current whole value when none exists. This specifies lookup behavior on the given state. Establishing the runtime meaning of these records remains open."
@@ -1038,14 +1051,17 @@
           "Retention.affects",
           "Retention.known",
           "Retention.payload",
-          "Retention.write"
+          "Retention.write",
+          "ReplaceCases.indices",
+          "ReplaceCases.array_facts"
         ],
         "quote": "Two paths may meet where they take equal steps up to a step that is an element or range step in both, whatever the two index terms are, since two indices not proved apart may name one position.",
         "scope": "The directed path test accepts prefixes and pairs with any two index steps after an equal prefix. On a direct write the known variants and payload terms each retain exactly the facts outside this relation. A write through a recorded payload accounts for the arm update too."
       },
       {
         "proofs": [
-          "FieldMove.outside_payload"
+          "FieldMove.outside_payload",
+          "ReplaceCore.variants"
         ],
         "quote": "`p@Vi` stays usable in an arm until the arm writes a place that `p` may be part of.",
         "scope": "A local with exactly one field step lies outside every recorded variant payload, so its direct write requires no preliminary update through an arm."
@@ -1324,7 +1340,8 @@
           "PartExchange.full",
           "PartExchange.changed",
           "PartExchange.assignment",
-          "PartExchange.replaced"
+          "PartExchange.replaced",
+          "ReplaceForm.mandatory"
         ]
       }
     ],
@@ -2457,7 +2474,12 @@
           "AliasAccess.field",
           "AliasAccess.twice",
           "AliasAccess.reaccess",
-          "AliasAccess.outer"
+          "AliasAccess.outer",
+          "ReplaceGate.ready",
+          "ReplaceFlow.ran",
+          "ReplaceCore.exclusive",
+          "ReplaceCases.whole",
+          "ReplaceCases.shared"
         ]
       },
       {
@@ -3238,7 +3260,9 @@
           "ParameterMove.restored_move",
           "ParameterMove.choice",
           "ParameterMove.move_local",
-          "FieldArguments.local_move"
+          "FieldArguments.local_move",
+          "ReplaceGate.self_move",
+          "ReplaceCases.vacancy"
         ],
         "quote": "G(p) = t T not Copy ---------------------------------------------- move p has value t, and leaves G[p -> _|_]",
         "scope": "For resolved places the actual move is equivalent to OperandOk including write-back, and failures follow the first unmet requirement. The context requires Copy agreement and the write premises. For a local the content becomes moved, access and type stay fixed, other locals are unchanged, and a following move or copy is rejected with its operand label."
@@ -3663,11 +3687,33 @@
     ]
   },
   "core.check.replace": {
-    "open": "Formalize the ordered operand checks, write restrictions, variant invalidation and transfer of ownership, then connect the element case to the general write.",
     "parts": [
       {
-        "quote": "It leaves the state that a call passing `p` by `&mut` leaves when the callee gives back `o`'s value (`Writes`, [core.check.call.part](13-core.md)): a payload that `case &mut` fixed, or a union payload that `select` made usable, first makes its enclosing place whole with the arm's value; the write is refused through a field that a sibling's type depends on; and the variant facts of every place `p` may meet are forgotten ([core.check.case](13-core.md)).",
-        "scope": "An in-bounds replacement updates the designated element and leaves the sequence length fixed.",
+        "quote": "`replace(&mut p, o)` writes a whole value into a place that holds one. It evaluates `o` first, then the index operands on `p`'s path, so `p` names the position they have after `o`.",
+        "scope": "Check the operand first, then resolve the place including index operands in its resulting store. Only a whole cell supplies an old value.",
+        "exhaustive": "Composition quantifies over the complete output of each operand and place stage. The successful result fixes the store supplied to every subsequent test.",
+        "proofs": [
+          "ReplaceFlow.ran",
+          "ReplaceGate.self_move",
+          "ReplaceCases.vacancy"
+        ]
+      },
+      {
+        "quote": "Then `p` must be whole and of a sized type `T` that is not logical (neither a permission nor a logical trait value), and `p` must be writable: rooted in an owned local, a parameter or hold name of mode `&mut`, or an exclusive component an accessor yielded, not rooted in a static, and not used against a hold in force ([core.check.hold](13-core.md)). `o`'s type converts to `T`.",
+        "scope": "Exclude unsized and logical targets. Require exclusive access and absence of conflicting holds after operand effects. Use type conversion in the same context.",
+        "exhaustive": "The test is equivalent to those conditions on every resolved place. The Core access relation covers owned, lent and yielded paths and rejects statics.",
+        "proofs": [
+          "ReplaceGate.ready",
+          "ReplaceCore.exclusive",
+          "ReplaceCore.static_root",
+          "ReplaceCases.shared",
+          "ReplaceCases.whole"
+        ]
+      },
+      {
+        "quote": "Its value is `p`'s content at that point. It leaves the state that a call passing `p` by `&mut` leaves when the callee gives back `o`'s value (`Writes`, [core.check.call.part](13-core.md)): a payload that `case &mut` fixed, or a union payload that `select` made usable, first makes its enclosing place whole with the arm's value; the write is refused through a field that a sibling's type depends on; and the variant facts of every place `p` may meet are forgotten ([core.check.case](13-core.md)).",
+        "scope": "Return the old term at the target type. Invoke the same write judgment as for a mutable argument. Restore a selected payload before the inner write, reject dependent paths and forget affected variant facts including other index terms.",
+        "exhaustive": "Apply the existing recursive write correspondence to the entire path. Both the known variant and its payload obey the exact retention predicate at every observed address.",
         "proofs": [
           "ViewRange.replaced",
           "PartAccess.exchange",
@@ -3678,10 +3724,74 @@
           "PartExchange.assignment",
           "PartExchange.replaced",
           "PartCleanup.replace",
-          "PartCleanup.framed"
+          "PartCleanup.framed",
+          "ReplaceCore.same",
+          "ReplaceCore.exactWrite",
+          "ReplaceCore.rebuild",
+          "ReplaceCore.variants",
+          "ReplaceCases.dependent",
+          "ReplaceCases.indices",
+          "ReplaceCases.array_facts",
+          "ReplaceCases.payload",
+          "ReplaceCases.generic",
+          "ReplaceCases.second"
+        ]
+      },
+      {
+        "quote": "It never drops: the old value, with everything `Held<T>` lists of it, is the result, owned by the target of the `:=` ([core.ctx.own](13-core.md)).",
+        "scope": "Transfer the operand into the place and the old value including every holding into the vacant result home. No token is created or lost even when the two content terms are equal.",
+        "exhaustive": "With the frame fixed, the old and new token inventories are permutations. Successful transfers characterize the complete values of both new homes and consume the operand.",
+        "proofs": [
+          "ReplaceHome.transferred",
+          "ReplaceHome.preserved",
+          "ReplaceHome.counted",
+          "ReplaceHome.equal_terms",
+          "ReplaceHome.projected"
+        ]
+      },
+      {
+        "quote": "Elaboration writes a place that holds a value this way, and drops the old value it yields afterwards ([mach.assign](82-proposed-machine-model.md)). An element, a place under an element and a payload are written in no other way.",
+        "scope": "For an initialized nonplain place, finish the old temporary after replacement. Use exchange for elements, places below them and payloads even for plain types.",
+        "exhaustive": "Both proposed readings agree on these forms. The machine judgment supplies post-installation cleanup.",
+        "proofs": [
+          "ReplaceForm.chosen",
+          "ReplaceForm.mandatory",
+          "ReplaceForm.same_value"
+        ]
+      },
+      {
+        "quote": "A local or a field path of one is assigned with `:=` ([core.check.assign](13-core.md)) when it is moved-out, when its old value is plain and so has no drop, or when some of its fields are moved out: the fields still in it are then moved to temporaries first.",
+        "scope": "Partition simple local and field paths by occupancy. Both readings agree on a vacant place and on saving remaining fields before initialization of an open record. The two generated programs for a plain field differ. The existing Core initializer requires vacancy even for a plain field.",
+        "proofs": [
+          "ReplaceForm.boundary",
+          "ReplaceForm.open_record",
+          "ReplaceForm.incompatible",
+          "ReplaceEmpty.vacant",
+          "ReplaceEmpty.occupied",
+          "ReplaceEmpty.field",
+          "ReplaceEmpty.divergence"
+        ]
+      },
+      {
+        "quote": "``` o has type T' and value t under G, L, leaving G1, L1 T' converts to T G1(p) = t0 p : T, sized, not logical, writable Writes(G1, p, t) = G2 ---------------------------------------------- replace(&mut p, o) has type T and value t0, and leaves G2 ```",
+        "scope": "Derive exactly the displayed Core judgment from ordinary operand, place, conversion and write premises for the same input. Instantiate the interface at a Boolean literal and local.",
+        "exhaustive": "Invert the unique replacement constructor in both directions. When the premise stages characterize those subjudgments, the resulting type, old content and final state are unique.",
+        "proofs": [
+          "ReplaceAgreement.agreement",
+          "ReplaceAgreement.checked",
+          "ReplaceAgreement.functional",
+          "ReplaceWitness.premises",
+          "ReplaceWitness.literal",
+          "ReplaceWitness.accepted"
         ]
       }
-    ]
+    ],
+    "open": "Resolve the distinct translations prescribed for an initialized plain field under elab.table and this paragraph. The Core operation is characterized independently of that source question. See issues/plain-place-lowering.md on the companion branch.",
+    "witnesses": {
+      "litmus/core-semantics/element-replaced-generic.accept.prvb": "ReplaceCases.second",
+      "litmus/core-semantics/element-replaced.accept.prvb": "PartExchange.replaced",
+      "litmus/core-semantics/payload-replaced.accept.prvb": "ReplaceCases.payload"
+    }
   },
   "core.check.return": {
     "open": "Check result typing, logical entries, final substitution and accessor transfers, including the function gives sequence and the distinguished destructor receiver.",
@@ -3728,7 +3838,8 @@
     "parts": [
       {
         "proofs": [
-          "Projection.variant"
+          "Projection.variant",
+          "ReplaceCore.rebuild"
         ],
         "quote": "makes p@V usable in the rest of the statement",
         "scope": "Given an existing known-variant entry and distinct enum and union interpretations, the real payload resolver agrees with PlaceOk. It reports core.check.select for a whole parent whose variant is unknown, and core.check.case if a known variant has no declared fields entry."
@@ -3743,7 +3854,8 @@
           "Access.root",
           "Write.here",
           "Write.root_error",
-          "Read.static_move"
+          "Read.static_move",
+          "ReplaceCore.static_root"
         ],
         "quote": "It is never the operand of `move`, the target of `:=`, opened, passed or held by `&mut`, the place of a `take` or `put`, or ended.",
         "scope": "A static root has no exclusive access. The direct write stage cannot update one and reports core.check.static. Some callers reject such uses earlier at the access test. The move operand always rejects a static, including a whole, sized static whose type permits an ordinary local move."
@@ -3971,6 +4083,23 @@
           "DropTransfer.delivered",
           "DropTransfer.only_move",
           "DropTransfer.all_held"
+        ]
+      }
+    ]
+  },
+  "core.ctx.own": {
+    "open": "Identify and track all homes over complete stores and declarations, including open and static storage and every other primitive operation.",
+    "parts": [
+      {
+        "quote": "`replace` (proposed, RFC 0067: the old value's holdings go to the target of its `:=`, the operand's into the place)",
+        "scope": "Project a typed replacement to its two value homes and a frame. Transfer exactly the old holdings into the empty destination and the incoming holdings into the place.",
+        "exhaustive": "Both the transfer and the permutation of holdings are proved independently of the terms. Every token keeps its exact multiplicity.",
+        "proofs": [
+          "ReplaceHome.transferred",
+          "ReplaceHome.preserved",
+          "ReplaceHome.counted",
+          "ReplaceHome.equal_terms",
+          "ReplaceHome.projected"
         ]
       }
     ]
@@ -4367,6 +4496,21 @@
       }
     ]
   },
+  "core.ghost.homes": {
+    "open": "Prove agreement with the memory ledger and the rest of the listed transfers across frames and cells.",
+    "parts": [
+      {
+        "quote": "Checking preserves this: `unpack`, `pack`, `take`, `put` and `replace` (proposed, RFC 0067) move shares between homes without creating or losing any.",
+        "scope": "The replacement step preserves each share count and uniqueness in an arbitrary frame of other homes.",
+        "proofs": [
+          "ReplaceHome.transferred",
+          "ReplaceHome.preserved",
+          "ReplaceHome.counted",
+          "ReplaceHome.equal_terms"
+        ]
+      }
+    ]
+  },
   "core.ghost.linear": {
     "complete": "The ghost projection enumerates every home and every obligation occurrence, with distinct labels for move-only, linear and permission tokens. Its history relation records the conservation effects of already authorized transfers, destruction and creation of enclosing duties. It cannot authorize an operation. Rules for the underlying places and changes to permission stakes are separate.",
     "parts": [
@@ -4569,6 +4713,21 @@
         ],
         "quote": "`D` holds the declarations of a program: structs, enums and unions",
         "scope": "For the actual kernel adapter, unique names in the enum and union table preclude the same type having both kinds of payloads. The two interfaces also agree on the dependency predicate."
+      }
+    ]
+  },
+  "core.syntax.none": {
+    "open": "Check the full list of excluded constructs against the syntax and the remaining rules.",
+    "parts": [
+      {
+        "quote": "and no assignment to an initialized place.",
+        "scope": "The two Core assignment constructors, including the logical-field constructor, both require a moved-out target.",
+        "exhaustive": "Invert an arbitrary Core derivation for the assignment statement and exhibit an exact empty place derivation.",
+        "proofs": [
+          "ReplaceEmpty.vacant",
+          "ReplaceEmpty.occupied",
+          "ReplaceEmpty.field"
+        ]
       }
     ]
   },
@@ -5614,6 +5773,25 @@
       "litmus/logic-facts/exits-else-writes-other.accept.prvb": "WrittenExtra.fresh",
       "litmus/logic-facts/exits-else-writes.reject.prvb": "WrittenExtra.invalidated"
     }
+  },
+  "elab.table": {
+    "open": "Cover the rest of the translation table and resolve the canonical form for a plain destination. The two readings have the same post-installation value and different Core steps.",
+    "parts": [
+      {
+        "quote": "| `p = e;` on an initialized place | `t := replace(&mut p, r)`, then the drop of `t` ([mach.assign](82-proposed-machine-model.md)); for an element of a built-in array or slice, [elab.element](#rules-that-need-more-than-a-table-row) | | `p = e;` on a place with a field moved out | Each field still in `p` moved to a temporary, then `p := r`, then the drops of the temporaries |",
+        "scope": "Compare whole-value replacement and the saved-field plan. The local and field special case in chapter 13 cannot also give the same instructions as the literal initialized-place row on plain values.",
+        "proofs": [
+          "ReplaceForm.chosen",
+          "ReplaceForm.boundary",
+          "ReplaceForm.mandatory",
+          "ReplaceForm.open_record",
+          "ReplaceForm.incompatible",
+          "ReplaceForm.same_value",
+          "ReplaceEmpty.field",
+          "ReplaceEmpty.divergence"
+        ]
+      }
+    ]
   },
   "erase.phantom": {
     "complete": "After classification, erase by role at the resolved leaves of values and call boundaries. Separate evaluation and reborrow checks from payload transfer. This judgment takes the class of a type as input. Which runtime enum declarations can acquire that class is tracked under types.class.phantom. Raw borrows remain second class. The stored-reference convention applies to runtime pointer storage, without licensing a new source form.",
@@ -18594,7 +18772,9 @@
         "proofs": [
           "PartCleanup.fill",
           "PartCleanup.plain",
-          "PartExchange.assignment"
+          "PartExchange.assignment",
+          "ReplaceForm.open_record",
+          "ReplaceForm.same_value"
         ]
       }
     ],
@@ -28173,7 +28353,9 @@
           "PartAccess.exchange",
           "PartExchange.full",
           "PartExchange.changed",
-          "PartExchange.replaced"
+          "PartExchange.replaced",
+          "ReplaceCases.generic",
+          "ReplaceCases.second"
         ]
       },
       {

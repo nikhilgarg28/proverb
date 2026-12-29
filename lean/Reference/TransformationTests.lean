@@ -3626,6 +3626,62 @@ example : RuleTask.apply (some (Transforms.PartInstall.stage (fun _ : Nat => fal
 
 end
 
+section
+open Proverb.CoreSpec
+open Validity.ReplaceWitness (atSite input localState)
+
+example {M L : Type} [DecidableEq M] (K : Logic M L) (D : Decls M L) (O : Oracle M L)
+    (ctx : Validity.Write.Context D O) (x : M) (v : Bool) :
+    RuleTask.apply (some (Transforms.ReplaceFlow.stage (Validity.ReplaceCore.effects K D O)
+      (atSite K x v) (Validity.ReplaceCore.exactWrite K D O ctx) (input x v)))
+      .pending = .advance (.filled ⟨.bool,x,localState (K.const (.bool v))⟩) := rfl
+
+example {M L : Type} [DecidableEq M] (K : Logic M L) (x : M) :
+    RuleTask.apply (some (Transforms.ReplaceGate.stage (Validity.ReplaceCore.access K) (fun _ _ _ => true)
+      ⟨.bool,x,localState x⟩ ⟨⟨.loc "flag",[]⟩,.bool,.moved⟩)) .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.ReplaceHome.stage Nat
+    ⟨⟨7,[.permission 3]⟩,some ⟨7,[.permission 4]⟩,none,[]⟩)) .pending =
+    .advance (.filled ⟨⟨7,[.permission 4]⟩,none,some ⟨7,[.permission 3]⟩,[]⟩) := rfl
+
+example : RuleTask.apply (some (Transforms.ReplaceHome.stage Nat
+    ⟨⟨7,[]⟩,some ⟨9,[]⟩,some ⟨3,[]⟩,[]⟩)) .pending = .reject () := rfl
+
+example : RuleTask.apply (some (Transforms.ReplaceForm.stage .pathRule .fields .plain))
+    .pending = .advance (.filled .requireVacancy) := rfl
+
+example : RuleTask.apply (some (Transforms.ReplaceForm.stage .initializedRow .fields .plain))
+    .pending = .advance (.filled .exchange) := rfl
+
+example : RuleTask.apply (some (Transforms.ReplaceForm.stage .pathRule .underElement .plain))
+    .pending = .advance (.filled .exchange) := rfl
+
+end
+
+-- The existing Core state and judgment definitions use the standard
+-- library's ordered String instances. Restrict additional dependencies
+-- to Core, its existing correspondence proofs and these instances.
+open Lean in
+run_cmd do
+  let env ← getEnv
+  let links := [`Reference.Validity.ReplaceCore, `Reference.Validity.ReplaceAgreement,
+    `Reference.Validity.ReplaceCases, `Reference.Validity.ReplaceWitness,
+    `Reference.Validity.ReplaceEmpty]
+  let mut checked : NameSet := {}
+  for (n, val) in env.constants do
+    let root := privateToUserName n
+    if links.any (·.isPrefixOf root) then
+      for dep in val.getUsedConstantsAsSet do
+        if checked.contains dep then continue
+        checked := checked.insert dep
+        let d := privateToUserName dep
+        unless links.any (·.isPrefixOf d) ||
+            [`Proverb.CoreSpec, `Reference.Validity.Write, `Reference.Validity.Retention,
+              `Reference.Validity.Access].any (·.isPrefixOf d) ||
+            [`String.instLinearOrderPackage,`String.instTransOrd,`String.instLawfulOrderOrd].contains d do
+          if (← collectAxioms dep).contains ``Classical.choice then
+            throwError "{n} brings in classical choice through {dep}"
+
 -- The existence of a semantic interpretation uses classical logic.
 -- No other decision judgment may obtain it by choice.
 open Lean in
@@ -4155,7 +4211,9 @@ run_cmd do
         `Reference.Validity.PartWidth, `Reference.Validity.PartLoan,
         `Reference.Validity.PartLoanCases, `Reference.Validity.PartStack,
         `Reference.Validity.PartInstall, `Reference.Validity.PartExchange,
-        `Reference.Validity.PartCleanup].any
+        `Reference.Validity.PartCleanup,
+        `Reference.Validity.ReplaceGate, `Reference.Validity.ReplaceFlow,
+        `Reference.Validity.ReplaceHome, `Reference.Validity.ReplaceForm].any
         (·.isPrefixOf user) && !user.isInternal && user != ``Validity.ClassicalGuard.satisfiable then
       for ax in ← collectAxioms name do
         unless #[``propext, ``Quot.sound].contains ax do
