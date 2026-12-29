@@ -54,6 +54,7 @@ consume a slice, resize a loan or construct a dynamically sized value.
 | `types.param.type` | `litmus/gen-trait/unsized-view.accept.prvb`, `litmus/gen-trait/unsized-view.reject.prvb` |
 | `core.ctx.unsized` | `litmus/gen-trait/unsized-view.accept.prvb`, `litmus/gen-trait/unsized-view.reject.prvb` |
 | `types.static` | `litmus/gen-trait/unsized-view.accept.prvb`, `litmus/gen-trait/unsized-view.reject.prvb` |
+| `types.static.form` | `litmus/types-static/form-nested.accept.prvb`, `litmus/types-static/form-local-array.reject.prvb` |
 
 ## Interactions
 
