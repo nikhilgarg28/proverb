@@ -1,0 +1,94 @@
+use std::collections::HashMap;
+use std::logical::Map;
+use std::perm::Heap;
+
+fn lookup_can_miss(m: &HashMap<u32, u32, Malloc>, k: &u32) {
+    let r = m.get(&k);
+    let _hit: @(snap!(r) === Some(snap!(k))) = _; //~ error[P0312]
+}
+
+fn replacement_need_not_grow(m: &mut HashMap<u32, u32, Malloc>) needs(&Heap) {
+    let n = m.len();
+    match m.try_insert(1, 2) {
+        Ok(_) => {
+            let now = m.len();
+            let _more: @(n < now) = _; //~ error[P0312]
+        },
+        Err(_) => (),
+    }
+}
+
+fn unchecked_index(m: &HashMap<u32, u32, Malloc>, i: usize) {
+    let e = &m.entry_at(i); //~ error[P0312]
+    let _key = e.key;
+}
+
+fn removal_can_miss(m: &mut HashMap<u32, u32, Malloc>, k: &u32) {
+    let before = m.len();
+    let _ = m.remove(&k);
+    let after = m.len();
+    let _smaller: @(after < before) = _; //~ error[P0312]
+}
+
+// The fast path alone establishes no exclusion proof.
+fn unchecked_miss(m: &HashMap<u32, u32, Malloc>, k: &u32) {
+    match m.get(&k) {
+        None => {
+            let _no: @(forall |v: Snap<u32>| !Map::binds(HashMap::view(snap!(m)), k, v)) = _; //~ error[P0312]
+        },
+        Some(_) => (),
+    }
+}
+
+fn wrong_key(m: &HashMap<u32, u32, Malloc>, k: &u32, other: &u32) {
+    match m.get_checked(&k) {
+        Some(v) => {
+            let _different: @(Map::binds(HashMap::view(snap!(m)), other, snap!(v))) = _; //~ error[P0312]
+        },
+        None => (),
+    }
+}
+
+fn removal_cannot_use_the_new_view(m: &mut HashMap<u32, u32, Malloc>, k: &u32) {
+    match m.remove(&k) {
+        Some(v) => {
+            let _still_there: @(Map::binds(HashMap::view(snap!(m)), k, snap!(v))) = _; //~ error[P0312]
+        },
+        None => (),
+    }
+}
+
+fn mutable_lookup_requires_membership(m: &mut HashMap<u32, u32, Malloc>, k: &u32) {
+    m.get_mut(&k) = 5; //~ error[P0312]
+}
+
+fn mutable_index_can_be_stale(m: &mut HashMap<u32, u32, Malloc>, k: &u32) {
+    match m.entry(&k) {
+        Some(i) => {
+            m.clear();
+            m.value_at_mut(i) = 0; //~ error[P0312]
+        },
+        None => (),
+    }
+}
+
+fn checked_miss_does_not_entitle_a_write(m: &mut HashMap<u32, u32, Malloc>, k: &u32) {
+    if !m.contains_key_checked(&k) {
+        m.get_mut(&k) = 42; //~ error[P0312]
+    }
+}
+
+fn a_reservation_can_fail(m: &mut HashMap<u32, u32, Malloc>, extra: usize) needs(&Heap) {
+    let n = m.len();
+    let _ = m.try_reserve(extra);
+    let after = m.capacity();
+    let _enough: @(n + extra <= after) = _; //~ error[P0312]
+}
+
+fn drain_does_not_copy(m: &mut HashMap<u32, u32, Malloc>) {
+    let n = m.len();
+    let it = m.drain();
+    it.deinit();
+    let after = m.len();
+    let _same: @(after === n) = _; //~ error[P0312]
+}
