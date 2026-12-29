@@ -58,3 +58,21 @@ and JSON at the same call with and without the later hole, after a line
 edit, after a different error in the hole and after both repairs.
 `a_bad_context_reports_its_entry_even_after_a_shared_prefix` checks
 repeated names and recovery across two invalid entries.
+
+### 2026-12-29, PR #973, cost of a later hole
+
+[A long chain of aliases](https://github.com/nikhilgarg28/proverb/blob/fc48664ea/examples/allocators/DIARY.md#how-much-does-reporting-the-right-call-cost)
+exposed wasted work even after the error moved to the right call.
+At 512 aliases, both main and `a3231ae9c` spent over five seconds
+rejecting a bad argument followed by a hole. Removing only the hole
+brought the rejection below 250 ms. A temporary timer showed that
+both search and the explanation of its failure ran under the invalid
+binding.
+
+When the walk reaches a hole under new definitions, check for a
+rejected binding before collecting candidate proofs or explaining a
+failed search. The kernel already retains the checked prefix. Use the
+same error path that locates the rejected argument.
+`a_bad_definition_stops_the_walk_before_a_later_hole` checks that an
+ill-typed definition stops filling even when its stated type matches
+the goal exactly. A valid definition works both before and after it.
