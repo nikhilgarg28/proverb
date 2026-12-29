@@ -28,3 +28,13 @@ pub fn capture(s: &[u8]) {
     let _size: @(snap!(s).len() === s.len()) = _;
     let _same: @(snap!(s).len() === snapshots(snap!(s)).len()) = _;
 }
+
+// The local has no annotation to tell the checker that it is logical.
+pub fn local_size(s: &[u8]) {
+    let snap = snap!(s);
+    let items = snapshots(snap);
+    let n = items.len();
+    let from_snapshot = snap.len();
+    let _same: @(n === from_snapshot) = _;
+    let _check: @(from_snapshot === s.len()) = _;
+}

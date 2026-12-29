@@ -20,6 +20,7 @@ fn slice_snapshot_as_list() {
     );
     for (from, to) in [
         ("    s[i]", "    s[s.len()]"),
+        ("n === from_snapshot", "n === from_snapshot + 1"),
         (
             "snap!(s).len() === s.len()",
             "snap!(s).len() === s.len() + 1",

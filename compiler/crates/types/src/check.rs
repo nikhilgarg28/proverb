@@ -12712,7 +12712,16 @@ impl<'c, 'r> Fcx<'c, 'r> {
         // Choose the receiver once, then use normal visibility,
         // ambiguity and argument checks. A bad direct call never
         // falls back to the view.
-        let rty = if self.logic
+        // An unannotated let in a runtime body checks its initializer
+        // before it knows that the result is erased. A snapshot or
+        // logical record already fixes the receiver's phase.
+        let logical_receiver = self.logic
+            || match self.kind(rty) {
+                Kind::Std(Std::Snap, _) => true,
+                Kind::Adt(id, _) => self.cx.sigs.adts.get(&id).is_some_and(|adt| adt.logical),
+                _ => false,
+            };
+        let rty = if logical_receiver
             && self.cx.sigs.derived_method(&name).is_none()
             && !self.has_own_method(rty, &name)
             && let Some(view) = self.logical_view(rty)
@@ -12727,8 +12736,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         // Resolve the list length by identity so the index and the
         // written premise use exactly the same proposition, including
         // when they refer to a projected list.
-        if self.logic
-            && name == "len"
+        if name == "len"
             && let Some(elem) = self.list_element(rty)
             && let Some(item) = self.cx.reader.std().lang_item("list.len")
             && let Some(&fid) = self.cx.sigs.fn_of_item.get(&item)
