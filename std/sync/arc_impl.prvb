@@ -131,72 +131,75 @@ use std::sync::counted::{
     shown,
 };
 use std::sync::counting::{
-    never_wraps,
-    loads_none,
-    more_there,
-    nothing_there,
-    owner_there,
-    second_offset,
-    sane_room,
-    sane_of,
-    offs,
-    cleared,
-    above,
     Plan,
-    complete,
-    count_rec,
-    on_complete,
+    above,
+    again_steps,
     at_one,
     change,
-    lifted,
-    shell_left,
+    cleared,
     clone_steps,
+    complete,
+    count_rec,
     down,
     downgrade_steps,
     drop_steps,
-    again_steps,
-    weak_drop_steps,
     few,
-    none_with,
     fewer_of,
     first_came,
     first_end,
     first_ends,
     first_in,
-    lent,
+    fit_in,
+    fits_there,
+    half,
     left,
+    lent,
+    lifted,
+    loads_none,
     mark_in,
     mark_taken,
     more_of,
+    more_there,
+    never_wraps,
+    new_inside,
     no_more,
+    none_with,
+    nothing_there,
+    offs,
+    on_complete,
     own,
     owner,
-    unnamed,
-    weak,
+    owner_may,
     owner_sees,
+    owner_there,
+    owner_to,
+    reads_here,
     sane,
+    sane_of,
+    sane_room,
     second_came,
     second_end,
     second_ends,
     second_in,
+    second_offset,
     sees,
+    shell_left,
+    small_rem,
     spot,
     steps_here,
-    reads_here,
     tag,
+    tagged,
+    unnamed,
     up,
     upgrade_from,
     value_in,
     value_taken,
-    weak_sees,
-    within_here,
-    new_inside,
     valued,
-    tagged,
-    half,
-    small_rem,
-    fits_there,
-    fit_in,
+    weak,
+    weak_drop_steps,
+    weak_sees,
+    weak_to,
+    within_here,
 };
 use std::alloc::{Allocator, Raw, SYS};
 use std::ops::abort;
@@ -875,7 +878,7 @@ logic fn owner_up<T: ?Discard + ?Send>(
     let at: @((j.recs)(a) === Option::Some(atomic_rec<usize>())) =
         first_there<T>(a, s.s, f, held_in(plan<T>(a, s.s)));
     let h: @(steps_at<Counted, usize>(Owns::stake(s, a), a)) =
-        steps_here(owner(j), j, a, owner_sees(j, a, atomic_rec<usize>(), at));
+        steps_here(owner(j), j, a, owner_sees(j, a, atomic_rec<usize>(), at), owner_to(j, a, _));
     let same: @(a === j.strong) = _;
     let k: @(
         steps<Counted>(
@@ -1085,7 +1088,13 @@ logic fn weak_down<T: ?Discard + ?Send>(
     let o = second_offset(plan<T>(a, s), _);
     let same: @(second(a) === second(j.strong)) = _;
     let h: @(steps_at<Counted, usize>(one(second(a).addr().blk, weak(j)), second(a))) =
-        steps_here(weak(j), j, second(a), weak_sees(j, second(a), atomic_rec<usize>(), at));
+        steps_here(
+            weak(j),
+            j,
+            second(a),
+            weak_sees(j, second(a), atomic_rec<usize>(), at),
+            weak_to(j, second(a), _),
+        );
     let k: @(
         steps<Counted>(
             second(a),
@@ -1743,7 +1752,7 @@ logic fn owner_down<T: ?Discard + ?Send>(
     let o = sane_room(plan<T>(a, s), _);
     let same: @(a === j.strong) = _;
     let h: @(steps_at<Counted, usize>(one(a.addr().blk, owner(j)), a)) =
-        steps_here(owner(j), j, a, owner_sees(j, a, atomic_rec<usize>(), at));
+        steps_here(owner(j), j, a, owner_sees(j, a, atomic_rec<usize>(), at), owner_to(j, a, _));
     let k: @(
         steps<Counted>(
             a,
@@ -2637,6 +2646,7 @@ logic fn value_there<T: ?Discard + ?Send>(
             copyable<T>(),
             owner_sees(j, spot(k), rec_of<T>(s.s.value, copyable<T>()), at),
             fit,
+            owner_may(k, j, layout_size<T>(), _, _),
         );
     let h: @(reads<Counted, T>(Owns::stake(s, a), l, s.s.value, copyable<T>())) =
         subst(
@@ -2784,7 +2794,13 @@ logic fn owner_waits<T: ?Discard + ?Send>(
         second_there<T>(a, s, ok, held_in(k));
     let same: @(second(a) === second(j.strong)) = _;
     let h: @(steps_at<Counted, usize>(one(second(a).addr().blk, owner(j)), second(a))) =
-        steps_here(owner(j), j, second(a), owner_sees(j, second(a), atomic_rec<usize>(), at));
+        steps_here(
+            owner(j),
+            j,
+            second(a),
+            owner_sees(j, second(a), atomic_rec<usize>(), at),
+            owner_to(j, second(a), _),
+        );
     let u: @(
         steps<Counted>(
             second(a),
@@ -2869,7 +2885,13 @@ logic fn wait_again<T: ?Discard + ?Send>(
         second_there<T>(a, s, ok, Option::None);
     let same: @(second(a) === second(j.strong)) = _;
     let h: @(steps_at<Counted, usize>(one(second(a).addr().blk, weak(j)), second(a))) =
-        steps_here(weak(j), j, second(a), weak_sees(j, second(a), atomic_rec<usize>(), at));
+        steps_here(
+            weak(j),
+            j,
+            second(a),
+            weak_sees(j, second(a), atomic_rec<usize>(), at),
+            weak_to(j, second(a), _),
+        );
     let u: @(
         steps<Counted>(
             second(a),
@@ -3115,7 +3137,7 @@ logic fn wait_sees<T: ?Discard + ?Send>(
     let at: @((j.recs)(a) === Option::Some(atomic_rec<usize>())) =
         first_there<T>(a, s, ok, Option::None);
     let h: @(steps_at<Counted, usize>(one(a.addr().blk, weak(j)), a)) =
-        steps_here(weak(j), j, a, weak_sees(j, a, atomic_rec<usize>(), at));
+        steps_here(weak(j), j, a, weak_sees(j, a, atomic_rec<usize>(), at), weak_to(j, a, _));
     let b: @(x === one(a.addr().blk, weak(j))) = is;
     let h2 = subst(sym(b), |z: Parts| steps_at<Counted, usize>(z, a), h);
     subst(sym(e), |z: Loc| steps_at<Counted, usize>(x, z), h2)
