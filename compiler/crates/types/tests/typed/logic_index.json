@@ -302,7 +302,7 @@
   "paths": [
     "logic_index::at",
     "foundation::logical::List",
-    "foundation::logical::len",
+    "foundation::logical::length",
     "foundation::logical::to_nat",
     "foundation::logical::get"
   ],
