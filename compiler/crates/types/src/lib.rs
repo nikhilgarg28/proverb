@@ -858,6 +858,14 @@ fn run(
                     });
                 }
             }
+            if export {
+                // Those that are not exported come last, so that the others
+                // have the numbers of their trees.
+                jobs.sort_by_key(|job| match *job {
+                    Job::Function(i) => sigs.fns[i].restated_by.is_some(),
+                    _ => false,
+                });
+            }
             Arc::new(jobs)
         },
         |p| p.jobs.clone(),
@@ -1877,11 +1885,20 @@ fn run(
         failed.sort_unstable();
         failed.dedup();
         let trees = partial.as_ref().or(checked.exported.as_ref());
+        // The session keeps a row for each tree. A specification's copy of a
+        // function has none: an edit that reaches it is not followed.
+        let restated = |job: &Job| match *job {
+            Job::Function(i) => checked.sigs.fns[i].restated_by.is_some(),
+            _ => false,
+        };
+        let rows = jobs.partition_point(|job| !restated(job));
         let known = trees.filter(|trees| {
             let stands = |(job, (_, tree)): (&Job, &typed_out::SharedExport)| {
                 tree.is_ok() || failed.binary_search(job).is_ok()
             };
-            trees.len() == jobs.len() && jobs.iter().zip(trees.iter()).all(stands)
+            trees.len() == rows
+                && reports.jobs.keys().all(|&index| index < rows)
+                && jobs.iter().zip(trees.iter()).all(stands)
         });
         let known = known.filter(|_| only_jobs_report && memo.declarations.is_some());
         if let (Some(trees), Some(source), Some(calls), Some(inputs), Some(read)) = (
@@ -1895,6 +1912,12 @@ fn run(
                 written: failed,
                 ..Default::default()
             });
+            let (mut jobs, mut sites) = (jobs, sites);
+            if rows < jobs.len() {
+                Arc::make_mut(&mut jobs).truncate(rows);
+                sites.truncate(rows);
+                job_reads.truncate(rows);
+            }
             memo.snapshot = Some(Snapshot {
                 source: source.clone(),
                 revision: checked.export_revision.clone(),
