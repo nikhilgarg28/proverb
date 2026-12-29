@@ -101,6 +101,10 @@ They are separate from the owner's decisions.
 | `fn.contract.tail.branches`, `ops.loop.gives` | A list on a loop exit belongs to that loop. Check the outer function's returned annotation separately. The proposed labeled block rule has its own boundary. | [Loop exits](../spec/40-proposed-loop-exits.md), [proposed labels](../spec/97-proposed-loop-labels.md). |
 | `elab.join`, `elab.loop.writes` | Count writes on paths to this merge. A return does not write a later join. A loop top sees paths back, while the exit also sees paths out. Keep effects of scope cleanup on the path. | [Loop writes](../spec/132-proposed-loop-writes.md), [path proof](https://github.com/nikhilgarg28/proverb/blob/spike-rule-derivations/lean/Reference/Validity/JoinReach.lean). |
 | `core.check.join`, `core.check.loop`, `values.open.join` | Compare states after required cleanup. Only a free plain local can merge a remaining mixed whole and moved state as unavailable. The head requires agreement. A transfer to an outer loop travels through the inner loop. | [Plain locals](core-plain-locals-at-join.md), [loop exits](loop-exit-moved-on-one-path.md), [nested control](core-continue-to-an-outer-loop.md). |
+| `elab.join`, `logic.kept`, `logic.kept.loop` | A stale entry can cross a branch with its saved values. For each read that is stale on any arriving path, introduce a historical argument before the kept proof and supply it on every incoming jump. The proof can be refreshed before use. A loop head still requires the current template at entry and on every back edge. | [M1-507](chapter13-migration-expectations.md), [accepted repair](../litmus/logic-kept/kept-past-values-at-join.accept.prvb), [rejected use](../litmus/logic-kept/kept-in-match-arms.reject.prvb). |
+| `elab.join`, `logic.facts.exits` | Anonymous propositions use structural comparison after resolving result identities. The model fixes positions by first occurrence in the given histories, independently of checking order. This is a numbering convention. Named entries and anonymous propositions remain separate. | [Decision 6](m1-owner-decisions.md#6-common-facts-at-ordinary-joins), [elaboration](../spec/14-elaboration.md). |
+| `elab.join`, `elab.loop.writes` | RFC 0132 changes which **place writes** count. The adjacent kept binding clause still says assigned in some branch. For a reachable join, list an outer binding assigned even on a leaving branch, but require arguments only on paths that arrive. For a join with no arrivals, emit no continuation. | [Revised rules](../spec/132-proposed-loop-writes.md#revised-rules), [original paragraph](../spec/14-elaboration.md). |
+| `elab.join`, `ops.loop`, `perm.root` | A negative loop example fails inside its helper because `abort!()` has no `Abort` argument. This earlier error does not test the break. Keep the example and also check the hypothetical exit with one moved permission and one whole. | [Original rejection](../litmus/perm-record/owned-permissions-loop-backedges-variant-3.reject.prvb), [control targeting a continue](../litmus/perm-record/owned-permissions-loop-backedges-variant-2.reject.prvb). |
 
 ## Implementation findings
 
@@ -169,3 +173,12 @@ readings alongside them. All decided example files remain unchanged here.
 Added the two signature questions and recorded the scope of loop exits,
 write paths, cleanup and nested transfers. Source disjointness is proved
 separately from the unresolved formation of handwritten signatures.
+
+### 2026-12-29, saved proofs at branch joins
+
+Recorded how a stale proof crosses an ordinary merge, how anonymous
+propositions get parameter positions and which paths generate arguments
+for assigned bindings. These readings leave the loop head check intact.
+
+The loop permission example with a missing abort capability is recorded
+separately from the hypothetical verdict on its exit.
