@@ -28,7 +28,9 @@ def inner (s : FnSig KTm KTy) (body : Stmt KTm KTy) : Option String := do
   guard (tmp == lhs && tmp == rhs && tmp != param && x == param && t == dst)
   let .fn g := f.callee | none
   let [.param u,.param v] := f.types | none
-  guard (u == src && v == dst && f.evidence.isEmpty && f.indices.isEmpty)
+  -- move_image has one logical selector. The original entry has none.
+  -- Neither contributes a runtime operand or changes the two types.
+  guard (u == src && v == dst && f.evidence.isEmpty && f.indices.length ≤ 1)
   return g
 
 def folds (library : String → Option Intrinsic) (s : FnSig KTm KTy) (b : Stmt KTm KTy) : Bool :=
@@ -48,13 +50,15 @@ theorem called_move (library : String → Option Intrinsic) (s : FnSig KTm KTy)
 private def testSig : FnSig KTm KTy :=
   { typeParams := [{name := "X"},{name := "Y"}], params := [("a", .val, .param "X")],
     ret := .owned (.param "Y") }
-private def body (first result : String) : Stmt KTm KTy :=
+private def body (first result : String) (indices : List KTm := []) : Stmt KTm KTy :=
   .var "r" (.param "Y") (.assign (.loc "r")
-    (.call {callee := .fn "g", types := [.param first,.param "Y"]}
+    (.call {callee := .fn "g", types := [.param first,.param "Y"], indices}
       [.val (.move (.loc "a"))] [] [] [])
     (.ret (.move (.loc result)) []))
 private def primitive : String → Option Intrinsic := fun _ => some (.mem .coerce)
 #guard folds primitive testSig (body "X" "r")
+#guard folds primitive testSig (body "X" "r" [.var "post"])
+#guard !folds primitive testSig (body "X" "r" [.var "post",.var "extra"])
 #guard folds primitive testSig (.letE "a0" (.ty (c "Nat")) (.nat 0) (body "X" "r"))
 #guard !folds primitive testSig (.letE "a0" (.ty (c "Nat")) (.nat 0) (body "X" "a"))
 #guard !folds primitive testSig (body "X" "a")

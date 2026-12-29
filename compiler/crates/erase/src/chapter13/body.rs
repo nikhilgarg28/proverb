@@ -97,7 +97,9 @@ fn forwarded_move<'p>(sig: &c::FnSig, body: &'p c::Stmt) -> Option<&'p str> {
         && x == param
         && u == src
         && v == dst
-        && f.indices.is_empty()
+        // The result selector of move_image is a logical argument.
+        // Both it and the original selector-free move have one operand.
+        && f.indices.len() <= 1
         && f.evidence.is_empty()
         && apart.is_empty())
     .then_some(g)
@@ -3451,6 +3453,27 @@ fn only_an_exact_runtime_forwarder_can_be_folded() {
     let body = make(&a, "x", "tmp");
     assert_eq!(forwarded_move(&sig, &body), Some("arbitrary"));
     let mut store = c::new_store();
+    let post = c::terms::mk::var(&mut store, "post");
+    let with_indices = |indices| {
+        let mut selected = body.clone();
+        let c::Stmt::Var { rest, .. } = &mut selected else {
+            unreachable!()
+        };
+        let c::Stmt::Assign {
+            r: c::RVal::Call { f, .. },
+            ..
+        } = rest.as_mut()
+        else {
+            unreachable!()
+        };
+        f.indices = indices;
+        selected
+    };
+    assert_eq!(
+        forwarded_move(&sig, &with_indices(vec![post])),
+        Some("arbitrary")
+    );
+    assert_eq!(forwarded_move(&sig, &with_indices(vec![post, post])), None);
     let binding = c::Stmt::LetE {
         x: "snapshot".into(),
         ty: c::LogicalTy::Ty {
