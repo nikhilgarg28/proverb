@@ -1,0 +1,16 @@
+{
+  "question": "Is a header named in a `use` rejected?",
+  "spec": [
+    "mod.import"
+  ],
+  "rfc": "0115",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use \"stdlib.h\" {\n    trusted \"C standard: the absolute value\"\n    fn abs(x: i32) -> i32;\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "declarations of C code are written in `import c`"
+  }
+}
