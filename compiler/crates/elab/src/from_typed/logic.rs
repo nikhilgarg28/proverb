@@ -8766,7 +8766,11 @@ impl Types<'_> {
             if ty.takes(&lowered, &t_::c("Int", &[])) && self.sort(a.node, a.ty)? == Sort::Nat {
                 t = t_::int_of_nat(t);
             }
+            // An open proof has no proposition here yet. Reading it
+            // eagerly would either lose its version or reject an applied
+            // guarantee before the call can reach the fill pass.
             if !solved.is_empty()
+                && !self.open_proof(a, s)
                 && let Some(domain) = ty.domain(&lowered)
             {
                 let given = self.arg_type(a, &t, s)?;

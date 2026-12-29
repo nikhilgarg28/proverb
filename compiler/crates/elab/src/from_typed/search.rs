@@ -793,23 +793,25 @@ fn complete_holes(
     if let (View::LetE { ty, value, body }, Some(want)) = (st.tm_view(t), prop_of(a))
         && st.tm_view(body) == (View::Bound { i: 0 })
         && c::terms::hole(st, value).is_none()
-        && has_holes(st, ty)
+        && has_holes(st, value)
     {
-        let name = |id: u32| format!("?hole{id}");
-        let of_call = value.holes(st);
-        let metas: Vec<u32> = ty
-            .holes(st)
-            .into_iter()
-            .map(|(i, _)| i)
-            .filter(|i| of_call.iter().any(|(j, _)| j == i))
-            .collect();
-        let as_vars: Vec<(u32, Tm)> = metas.iter().map(|i| (*i, mk::var(st, &name(*i)))).collect();
-        let pattern = ty.fill(st, &as_vars);
-        let mut solved: Vec<(String, Option<Tm>)> =
-            metas.iter().map(|i| (name(*i), None)).collect();
-        first_order_match(st, pattern, want, &mut solved);
-        for (i, (_, v)) in metas.iter().zip(solved) {
-            fills.push((*i, v.ok_or(None)?));
+        // A result may say nothing about some of its parameters. Read
+        // the arguments first, with their actual captured propositions.
+        let mut solved = FxMap::default();
+        captured_arguments(k, st, l, value, &mut solved);
+        if has_holes(st, ty) {
+            let of_call: FxMap<_, _> = value.holes(st).into_iter().collect();
+            let slot = |st: &Store, term, _| match st.tm_view(term) {
+                View::Hole { id } if of_call.contains_key(&id) => Some(id),
+                _ => None,
+            };
+            first_order_match(st, ty, want, &slot, &mut solved);
+        }
+        // Keep the order of the holes in the term, independent of map order.
+        for (id, _) in value.holes(st) {
+            if let Some(term) = solved.remove(&id) {
+                fills.push((id, term));
+            }
         }
     }
     proofs(search, k, st, l, t, 0, &mut fills)?;
@@ -825,45 +827,107 @@ fn complete_holes(
     Ok(fills)
 }
 
-/// First-order matching of `pattern` with `t`: each unsolved name of
-/// `solved` that `pattern` meets is the term of `t` there, where that term
-/// names no binder around it. No unfolding, and a part that does not match
-/// solves nothing.
-fn first_order_match(st: &mut Store, pattern: Tm, t: Tm, solved: &mut [(String, Option<Tm>)]) {
+/// Runtime calls put their evidence into the current context. A bare
+/// logical argument of a call marked by `call_at` can be a binder in a
+/// later proof parameter even if it does not occur in the result. Read
+/// each domain once, with its indices pointing into the preceding actuals.
+/// Do not instantiate the remaining telescope or revisit the caller's code.
+fn captured_arguments(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    value: Tm,
+    solved: &mut FxMap<u32, Tm>,
+) {
+    let View::App { f, args } = st.tm_view(value) else {
+        return;
+    };
+    let args = st.args_items(args);
+    if !args
+        .iter()
+        .any(|&a| matches!(st.tm_view(a), View::Hole { .. }))
+    {
+        return;
+    }
+    let Some((mut ty, _)) = k.type_of(st, l, &f) else {
+        return;
+    };
+    let locals: FxMap<_, _> = l.iter().map(|(name, ty)| (name.as_str(), ty)).collect();
+    for (j, &arg) in args.iter().enumerate() {
+        let Some((domain, body)) = pi(st, ty) else {
+            break;
+        };
+        ty = body;
+        let View::Var { x } = st.tm_view(arg) else {
+            continue;
+        };
+        let Some(given) = locals.get(st.name(x)).and_then(|ty| prop_of(ty)) else {
+            continue;
+        };
+        let slot = |st: &Store, term, depth| {
+            let View::Bound { i } = st.tm_view(term) else {
+                return None;
+            };
+            let index = j.checked_sub(i.checked_sub(depth)? as usize + 1)?;
+            match st.tm_view(args[index]) {
+                View::Hole { id } => Some(id),
+                _ => None,
+            }
+        };
+        first_order_match(st, domain, given, &slot, solved);
+    }
+}
+
+/// Read the first candidate at a parameter position. A term containing
+/// a binder from inside the proposition or another hole cannot escape.
+/// The kernel checks the resulting application, including repeated uses.
+fn first_order_match(
+    st: &mut Store,
+    pattern: Tm,
+    t: Tm,
+    slot: &impl Fn(&Store, Tm, u32) -> Option<u32>,
+    solved: &mut FxMap<u32, Tm>,
+) {
     fn go(
         st: &mut Store,
         (pattern, t): (Tm, Tm),
         depth: u32,
-        solved: &mut [(String, Option<Tm>)],
+        slot: &impl Fn(&Store, Tm, u32) -> Option<u32>,
+        solved: &mut FxMap<u32, Tm>,
         seen: &mut FxMap<(Tm, Tm, u32), ()>,
     ) {
-        if !st.info(pattern.0).has_var() || seen.insert((pattern, t, depth), ()).is_some() {
+        let info = st.info(pattern.0);
+        if (!info.has_hole() && info.loose() <= depth)
+            || seen.insert((pattern, t, depth), ()).is_some()
+        {
+            return;
+        }
+        if let Some(id) = slot(st, pattern, depth) {
+            if !has_holes(st, t)
+                && let Some(term) = unshift(st, t, depth)
+            {
+                solved.entry(id).or_insert(term);
+            }
             return;
         }
         match (st.tm_view(pattern), st.tm_view(t)) {
-            (View::Var { x }, _) => {
-                let found = solved.iter_mut().find(|(y, _)| y == st.name(x));
-                if let Some((_, slot @ None)) = found {
-                    *slot = unshift(st, t, depth);
-                }
-            }
             (View::App { .. }, View::App { .. }) => {
                 if let Some((heads, args)) = aligned(st, pattern, t) {
-                    go(st, heads, depth, solved, seen);
+                    go(st, heads, depth, slot, solved, seen);
                     for pair in args {
-                        go(st, pair, depth, solved, seen);
+                        go(st, pair, depth, slot, solved, seen);
                     }
                 }
             }
             (View::Pi { domain: d, body: p }, View::Pi { domain: e, body: q })
             | (View::Lam { domain: d, body: p }, View::Lam { domain: e, body: q }) => {
-                go(st, (d, e), depth, solved, seen);
-                go(st, (p, q), depth + 1, solved, seen);
+                go(st, (d, e), depth, slot, solved, seen);
+                go(st, (p, q), depth + 1, slot, solved, seen);
             }
             _ => {}
         }
     }
-    go(st, (pattern, t), 0, solved, &mut FxMap::default());
+    go(st, (pattern, t), 0, slot, solved, &mut FxMap::default());
 }
 
 /// The proof holes of `t` written under binders (a premise of a

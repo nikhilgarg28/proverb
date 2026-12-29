@@ -244,7 +244,8 @@ impl<'r> Fcx<'_, 'r> {
                     .iter()
                     .position(|&(key, _)| key == decl)?;
                 let field = self.cx.sigs.adts[&item].fields.get(i)?;
-                let ty = self.tys.subst(field.ty, &self.tys.list(args).to_vec());
+                let args = self.tys.list(args).to_vec();
+                let ty = self.tys.subst(field.ty, &args);
                 if let Some(view) = view {
                     return Some(self.part_model(view, ty));
                 }
