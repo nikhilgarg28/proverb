@@ -6,10 +6,9 @@
 
 use crate::codes;
 use crate::items::{Generic, GenericKind, Reader, Sigs, TraitApplication, last_segment};
-use crate::ty::{HIDDEN_LOCAL, Interner, Kind, List, Std, Store, Ty};
+use crate::ty::{FastMap, HIDDEN_LOCAL, Interner, Kind, List, Std, Store, Ty};
 use proverb_resolve::{Def, FileId, ItemId};
 use proverb_syntax::{Diagnostic, Kind as K};
-use std::collections::HashMap;
 
 /// How many nodes an associated type in the table may have, and how many of
 /// them a declaration may reach. A declaration that goes past this, because
@@ -34,7 +33,8 @@ impl Reached {
     }
 }
 
-pub(crate) type Table = HashMap<ItemId, Reached>;
+/// Its order is the same in every run, since it is stored with std.
+pub(crate) type Table = FastMap<ItemId, Reached>;
 
 /// Work out what each declaration still to go through reaches: the least
 /// answer. It names others, whose rows are there or are worked out with it.
