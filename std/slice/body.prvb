@@ -13,6 +13,7 @@ use std::logical::{
     subst,
     view_length,
     take_length,
+    drop_length,
     take_whole,
     False,
     take_index,
@@ -4931,61 +4932,6 @@ impl<T> [T] {
     }
 }
 
-impl<T: PartialOrd> [T] {
-    fn is_sorted(&self) -> (ok: bool) gives(@(!ok ==> 1 < self.len())) {
-        let mut i = 1usize;
-        let mut pos: @(0 < i) = _;
-        while i < self.len() {
-            if !(self[i - 1] <= self[i]) {
-                return false;
-            }
-            i += 1;
-            pos = _;
-        }
-        true
-    }
-}
-
-impl<T: Copy> [T] {
-    fn is_sorted_by<F: Compare<T, Output = bool>>(&self, mut compare: F) -> (ok: bool)
-        gives(@(!ok ==> 1 < self.len()))
-    {
-        let mut i = 1usize;
-        let mut pos: @(0 < i) = _;
-        while i < self.len() {
-            if !compare.before(self[i - 1], self[i]) {
-                return false;
-            }
-            i += 1;
-            pos = _;
-        }
-        true
-    }
-
-    fn is_sorted_by_key<K: PartialOrd, F: Mapper<T, Output = K, Needs = ()>>(&self, mut key: F) -> (
-        ok: bool,
-    )
-        gives(@(!ok ==> 1 < self.len()))
-    {
-        if self.len() == 0 {
-            return true;
-        }
-        let mut a = key.apply(self[0]);
-        let mut i = 1usize;
-        let mut pos: @(0 < i) = _;
-        while i < self.len() {
-            let b = key.apply(self[i]);
-            if !a.le(&b) {
-                return false;
-            }
-            a = b;
-            i += 1;
-            pos = _;
-        }
-        true
-    }
-}
-
 logic fn no_earlier_pair(p: Prop, j: Nat, k: Nat, h: @(j < 1), l: @(k < j)) -> @(p) {
     let z: @(j === 0) = _;
     let e: @(k < 0) = _;
@@ -4993,20 +4939,137 @@ logic fn no_earlier_pair(p: Prop, j: Nat, k: Nat, h: @(j < 1), l: @(k < j)) -> @
     _
 }
 
-fn ordered<T: ?Discard + Model + Ord>(x: &T, y: &T) -> (r: bool)
-    gives(@(r <==> <ModelOf<T> as PartialOrder>::le(x, y)))
-{
-    match x.cmp(&y) {
-        Ordering::Less => true,
-        Ordering::Equal => true,
-        Ordering::Greater => false,
-    }
+// One adjacent test extends the proof for the whole prefix by transitivity.
+logic fn sorted_intro<T: ?Discard + Model + PartialOrd>(
+    s: Snap<[T]>,
+    h: @(
+        forall |j: Nat|
+            forall |hj: @(j < length(snapshots<T>(s)))|
+                forall |k: Nat|
+                    k < j
+                        ==> forall |hk: @(k < length(snapshots<T>(s)))|
+                            <ModelOf<T> as PartialOrder>::le(
+                                T::model(read_at(snapshots<T>(s), k, hk)),
+                                T::model(read_at(snapshots<T>(s), j, hj)),
+                            )
+    ),
+) -> @(sorted(s)) {
+    let rule: @(
+        (
+            forall |j: Nat|
+                forall |hj: @(j < length(snapshots<T>(s)))|
+                    forall |k: Nat|
+                        k < j
+                            ==> forall |hk: @(k < length(snapshots<T>(s)))|
+                                <ModelOf<T> as PartialOrder>::le(
+                                    T::model(read_at(snapshots<T>(s), k, hk)),
+                                    T::model(read_at(snapshots<T>(s), j, hj)),
+                                )
+        )
+            ==> (sorted(s))
+    ) = prove!(_) by |g: Goal| g.open(names!(sorted)).check();
+    rule(h)
 }
 
-// Extend the proof for the prefix using one adjacent comparison.
-impl<T: ?Discard + Model + Ord> [T] {
-    fn check_sorted(&self) -> (ok: bool)
+logic fn sorted_pairs<T: ?Discard + Model + PartialOrd>(s: Snap<[T]>, h: @(sorted(s))) -> @(
+    forall |j: Nat|
+        forall |hj: @(j < length(snapshots<T>(s)))|
+            forall |k: Nat|
+                k < j
+                    ==> forall |hk: @(k < length(snapshots<T>(s)))|
+                        <ModelOf<T> as PartialOrder>::le(
+                            T::model(read_at(snapshots<T>(s), k, hk)),
+                            T::model(read_at(snapshots<T>(s), j, hj)),
+                        )
+) {
+    let rule: @(
+        (sorted(s))
+            ==> (
+                forall |j: Nat|
+                    forall |hj: @(j < length(snapshots<T>(s)))|
+                        forall |k: Nat|
+                            k < j
+                                ==> forall |hk: @(k < length(snapshots<T>(s)))|
+                                    <ModelOf<T> as PartialOrder>::le(
+                                        T::model(read_at(snapshots<T>(s), k, hk)),
+                                        T::model(read_at(snapshots<T>(s), j, hj)),
+                                    )
+            )
+    ) = prove!(_) by |g: Goal| g.open(names!(sorted)).check();
+    rule(h)
+}
+
+logic fn offset_index(i: Nat, n: Nat, off: Nat, hi: Nat, h: @(i < n), size: @(n + off === hi)) -> @(
+    i + off < hi
+) {
+    _
+}
+
+logic fn sorted_range<T: ?Discard + Model + PartialOrd>(
+    s: Snap<[T]>,
+    part: Snap<[T]>,
+    lo: Nat,
+    hi: Nat,
+    ordered: @(sorted(s)),
+    start: @(lo <= hi),
+    end: @(hi <= length(snapshots<T>(s))),
+    same: @(snapshots<T>(part) === drop_list(lo, take_list(hi, snapshots<T>(s)))),
+) -> @(sorted(part)) {
+    let xs = snapshots<T>(s);
+    let ys = snapshots<T>(part);
+    let prefix = take_list(hi, xs);
+    let range = drop_list(lo, prefix);
+    let a: @(length(prefix) === hi) = take_length(xs, hi)(end);
+    let b: @(length(range) + lo === length(prefix)) = drop_length(prefix, lo)(_);
+    let c = congr(same, |l: List<Snap<T>>| length(l));
+    let size: @(length(ys) + lo === hi) = trans(congr(c, |n: Nat| n + lo), trans(b, a));
+    let pairs = sorted_pairs(s, ordered);
+    sorted_intro(
+        part,
+        |j: Nat, hj: @(j < length(ys)), k: Nat, lt: @(k < j), hk: @(k < length(ys))| {
+            let jh = offset_index(j, length(ys), lo, hi, hj, size);
+            let kh = offset_index(k, length(ys), lo, hi, hk, size);
+            let jo: @(j + lo < length(xs)) = _;
+            let ko: @(k + lo < length(xs)) = _;
+            let jr = subst(c, |n: Nat| j < n, hj);
+            let kr = subst(c, |n: Nat| k < n, hk);
+            let right =
+                trans(
+                    read_same_list(ys, range, j, same, hj, jr),
+                    view_index(xs, lo, hi, j, j + lo, _, jh, end, jr, jo),
+                );
+            let left =
+                trans(
+                    read_same_list(ys, range, k, same, hk, kr),
+                    view_index(xs, lo, hi, k, k + lo, _, kh, end, kr, ko),
+                );
+            let original = pairs(j + lo, jo, k + lo, _, ko);
+            let shifted =
+                subst(
+                    sym(left),
+                    |x: Snap<T>| <ModelOf<T> as PartialOrder>::le(
+                        T::model(x),
+                        T::model(read_at(xs, j + lo, jo)),
+                    ),
+                    original,
+                );
+            subst(
+                sym(right),
+                |x: Snap<T>| <ModelOf<T> as PartialOrder>::le(
+                    T::model(read_at(ys, k, hk)),
+                    T::model(x),
+                ),
+                shifted,
+            )
+        },
+    )
+}
+
+impl<T: ?Discard + Model + PartialOrd> [T] {
+    fn is_sorted(&self) -> (ok: bool)
         gives(
+            @(ok <==> sorted(snap!(self))),
+            @(!ok ==> 1 < self.len()),
             @(
                 ok
                     <==> (
@@ -5040,7 +5103,7 @@ impl<T: ?Discard + Model + Ord> [T] {
             );
         while i < self.len() {
             let p = i - 1;
-            let good = ordered(&self[p], &self[i]);
+            let good = self[p] <= self[i];
             if !good {
                 let _no: @(
                     !(
@@ -5079,6 +5142,23 @@ impl<T: ?Discard + Model + Ord> [T] {
                         let _bad = known(model!(i), _, model!(p), _, _);
                         let _yes = prove!(good);
                         _
+                    };
+                let no: @(!sorted(snap!(self))) =
+                    |order: @(sorted(snap!(self)))| {
+                        let rows = sorted_pairs(snap!(self), order);
+                        let all: @(
+                            forall |j: Nat|
+                                j < self.len()
+                                    ==> forall |k: Nat|
+                                        k < j
+                                            ==> k < self.len()
+                                                ==> <ModelOf<T> as PartialOrder>::le(
+                                                    self[k],
+                                                    self[j],
+                                                )
+                        ) =
+                            |j, hj, k, lt, hk| rows(j, hj, k, lt, hk);
+                        _no(all)
                     };
                 return false;
             }
@@ -5145,7 +5225,80 @@ impl<T: ?Discard + Model + Ord> [T] {
                                 ==> <ModelOf<T> as PartialOrder>::le(self[k], self[j])
         ) =
             |j, b| prior(j, _, b);
+        let confirmed = sorted_intro(snap!(self), |j, hj, k, lt, hk| _all(j, hj, k, lt, hk));
         true
+    }
+}
+
+impl<T: Copy> [T] {
+    fn is_sorted_by<F: Compare<T, Output = bool>>(&self, mut compare: F) -> (ok: bool)
+        gives(@(!ok ==> 1 < self.len()))
+    {
+        let mut i = 1usize;
+        let mut pos: @(0 < i) = _;
+        while i < self.len() {
+            if !compare.before(self[i - 1], self[i]) {
+                return false;
+            }
+            i += 1;
+            pos = _;
+        }
+        true
+    }
+
+    fn is_sorted_by_key<K: PartialOrd, F: Mapper<T, Output = K, Needs = ()>>(&self, mut key: F) -> (
+        ok: bool,
+    )
+        gives(@(!ok ==> 1 < self.len()))
+    {
+        if self.len() == 0 {
+            return true;
+        }
+        let mut a = key.apply(self[0]);
+        let mut i = 1usize;
+        let mut pos: @(0 < i) = _;
+        while i < self.len() {
+            let b = key.apply(self[i]);
+            if !a.le(&b) {
+                return false;
+            }
+            a = b;
+            i += 1;
+            pos = _;
+        }
+        true
+    }
+}
+
+fn ordered<T: ?Discard + Model + Ord>(x: &T, y: &T) -> (r: bool)
+    gives(@(r <==> <ModelOf<T> as PartialOrder>::le(x, y)))
+{
+    match x.cmp(&y) {
+        Ordering::Less => true,
+        Ordering::Equal => true,
+        Ordering::Greater => false,
+    }
+}
+
+// Retain the original total-order spelling for existing callers.
+impl<T: ?Discard + Model + Ord> [T] {
+    fn check_sorted(&self) -> (ok: bool)
+        gives(
+            @(ok <==> sorted(snap!(self))),
+            @(
+                ok
+                    <==> (
+                        forall |j: Nat|
+                            j < self.len()
+                                ==> forall |k: Nat|
+                                    k < j
+                                        ==> k < self.len()
+                                            ==> <ModelOf<T> as PartialOrder>::le(self[k], self[j])
+                    )
+            ),
+        )
+    {
+        self.is_sorted()
     }
 }
 
@@ -5257,6 +5410,194 @@ fn upper<T: ?Discard + Ord + Model>(s: &[T], key: &T) -> (i: usize)
     lo
 }
 
+// Rewrite only the borrowed operand. The caller retains the original
+// key's index and the callee proves the order of the view at that index.
+fn borrowed_le<T: ?Discard + Model + Borrow<Q>, Q: ?Discard + Model + Ord>(x: &T, key: &Q) -> (
+    r: bool,
+)
+    gives(@(r <==> <ModelOf<Q> as PartialOrder>::le(T::view(x), key)))
+{
+    let v = &x.borrow();
+    let image: @(v === T::view(x)) = _;
+    let le # h = ordered(&v, &key);
+    let _answer = subst(image, |z: ModelOf<Q>| le <==> <ModelOf<Q> as PartialOrder>::le(z, key), h);
+    le
+}
+
+fn borrowed_found<T: ?Discard + Model + Borrow<Q>, Q: ?Discard + Model + Ord>(x: &T, key: &Q) -> (
+    r: bool,
+)
+    needs(before: @(<ModelOf<Q> as PartialOrder>::le(T::view(x), key)))
+    gives(@(r ==> T::view(x) == key), @(!r ==> !<ModelOf<Q> as PartialOrder>::le(key, T::view(x))))
+{
+    let v = &x.borrow();
+    let image: @(v === T::view(x)) = _;
+    let le = subst(sym(image), |z: ModelOf<Q>| <ModelOf<Q> as PartialOrder>::le(z, key), before);
+    let eq # (yes, no) = found_at(&v, &key) # (le);
+    let _hit = subst(image, |z: ModelOf<Q>| eq ==> z == key, yes);
+    let _miss = subst(image, |z: ModelOf<Q>| !eq ==> !<ModelOf<Q> as PartialOrder>::le(key, z), no);
+    eq
+}
+
+// Only borrow at the midpoint. The ordering law transports sortedness
+// to every other key without materializing a slice of views.
+fn upper_borrowed<T: ?Discard + Ord + Model + Borrow<Q>, Q: ?Discard + Ord + Model>(
+    s: &[T],
+    key: &Q,
+) -> (i: usize)
+    needs(
+        sorted: @(
+            forall |j: Nat|
+                j < s.len()
+                    ==> forall |k: Nat|
+                        k < j ==> k < s.len() ==> <ModelOf<T> as PartialOrder>::le(s[k], s[j])
+        ),
+    )
+    gives(
+        @(i <= s.len()),
+        @(
+            forall |k: Nat|
+                k < i
+                    ==> k < s.len()
+                        ==> <ModelOf<Q> as PartialOrder>::le(<T as Borrow<Q>>::view(s[k]), key)
+        ),
+        @(
+            forall |k: Nat|
+                i <= k
+                    ==> k < s.len()
+                        ==> !<ModelOf<Q> as PartialOrder>::le(<T as Borrow<Q>>::view(s[k]), key)
+        ),
+    )
+{
+    let mut lo = 0usize;
+    let mut hi = s.len();
+    let mut span: @(lo <= hi) = _;
+    let mut end: @(hi <= s.len()) = _;
+    let mut small: @(
+        forall |k: Nat|
+            k < lo
+                ==> k < s.len()
+                    ==> <ModelOf<Q> as PartialOrder>::le(<T as Borrow<Q>>::view(s[k]), key)
+    ) =
+        |k, lt, _b| exclude_interval(
+            <ModelOf<Q> as PartialOrder>::le(<T as Borrow<Q>>::view(s[k]), key),
+            k,
+            model!(lo),
+            lt,
+            _,
+        );
+    let mut large: @(
+        forall |k: Nat|
+            hi <= k
+                ==> k < s.len()
+                    ==> !<ModelOf<Q> as PartialOrder>::le(<T as Borrow<Q>>::view(s[k]), key)
+    ) =
+        |k, _ge, b| exclude_interval(
+            !<ModelOf<Q> as PartialOrder>::le(<T as Borrow<Q>>::view(s[k]), key),
+            k,
+            s.len(),
+            b,
+            _,
+        );
+    while lo < hi {
+        let m = middle(lo, hi);
+        let le = borrowed_le<T, Q>(&s[m], &key);
+        if le {
+            let hit: @(<ModelOf<Q> as PartialOrder>::le(<T as Borrow<Q>>::view(s[m]), key)) = _;
+            let left: @(
+                forall |k: Nat|
+                    k < m + 1
+                        ==> k < s.len()
+                            ==> <ModelOf<Q> as PartialOrder>::le(<T as Borrow<Q>>::view(s[k]), key)
+            ) =
+                |k, _lt| if decide!(k < m) {
+                    |_b| {
+                        let before =
+                            <T as Borrow<Q>>::preserves_le(
+                                s[k],
+                                s[m],
+                                sorted(model!(m), _, k, _, _),
+                            );
+                        <ModelOf<Q> as PartialOrder>::le_trans(
+                            <T as Borrow<Q>>::view(s[k]),
+                            <T as Borrow<Q>>::view(s[m]),
+                            key,
+                            before,
+                            hit,
+                        )
+                    }
+                } else {
+                    transfer_index(
+                        |z: Nat| z < s.len()
+                            ==> <ModelOf<Q> as PartialOrder>::le(<T as Borrow<Q>>::view(s[z]), key),
+                        model!(m),
+                        k,
+                        _,
+                        |_b| hit,
+                    )
+                };
+            lo = m + 1;
+            small = left;
+            span = _;
+        } else {
+            let miss: @(!<ModelOf<Q> as PartialOrder>::le(<T as Borrow<Q>>::view(s[m]), key)) =
+                |_h| {
+                    let _yes = prove!(le);
+                    _
+                };
+            let right: @(
+                forall |k: Nat|
+                    m <= k
+                        ==> k < s.len()
+                            ==> !<ModelOf<Q> as PartialOrder>::le(<T as Borrow<Q>>::view(s[k]), key)
+            ) =
+                |k, _ge| if decide!(m < k) {
+                    |_b, bad| {
+                        let after =
+                            <T as Borrow<Q>>::preserves_le(
+                                s[m],
+                                s[k],
+                                sorted(k, _, model!(m), _, _),
+                            );
+                        miss(
+                            <ModelOf<Q> as PartialOrder>::le_trans(
+                                <T as Borrow<Q>>::view(s[m]),
+                                <T as Borrow<Q>>::view(s[k]),
+                                key,
+                                after,
+                                bad,
+                            ),
+                        )
+                    }
+                } else {
+                    transfer_index(
+                        |z: Nat| z < s.len()
+                            ==> !<ModelOf<Q> as PartialOrder>::le(
+                                <T as Borrow<Q>>::view(s[z]),
+                                key,
+                            ),
+                        model!(m),
+                        k,
+                        _,
+                        |_b| miss,
+                    )
+                };
+            hi = m;
+            large = right;
+            span = _;
+            end = _;
+        }
+    }
+    let _above: @(
+        forall |k: Nat|
+            lo <= k
+                ==> k < s.len()
+                    ==> !<ModelOf<Q> as PartialOrder>::le(<T as Borrow<Q>>::view(s[k]), key)
+    ) =
+        |k, _ge, b| large(k, _, b);
+    lo
+}
+
 fn found_at<T: ?Discard + Model + Ord>(x: &T, key: &T) -> (r: bool)
     needs(@(<ModelOf<T> as PartialOrder>::le(x, key)))
     gives(@(r ==> x == key), @(!r ==> !<ModelOf<T> as PartialOrder>::le(key, x)))
@@ -5271,16 +5612,7 @@ fn found_at<T: ?Discard + Model + Ord>(x: &T, key: &T) -> (r: bool)
 // The predecessor of the first greater element is the last possible match.
 impl<T: ?Discard + Model + Ord> [T] {
     fn binary_search(&self, key: &T) -> (r: Result<usize, usize>)
-        needs(
-            sorted: @(
-                forall |j: Nat|
-                    j < self.len()
-                        ==> forall |k: Nat|
-                            k < j
-                                ==> k < self.len()
-                                    ==> <ModelOf<T> as PartialOrder>::le(self[k], self[j])
-            ),
-        )
+        needs(order: @(sorted(snap!(self))))
         gives(
             @(match r {
                 Ok(i) => i < self.len() && (i < self.len() ==> self[i] == key)
@@ -5312,6 +5644,16 @@ impl<T: ?Discard + Model + Ord> [T] {
             }),
         )
     {
+        let rows = sorted_pairs(snap!(self), order);
+        let sorted: @(
+            forall |j: Nat|
+                j < self.len()
+                    ==> forall |k: Nat|
+                        k < j
+                            ==> k < self.len()
+                                ==> <ModelOf<T> as PartialOrder>::le(self[k], self[j])
+        ) =
+            |j, hj, k, lt, hk| rows(j, hj, k, lt, hk);
         let cut = upper(&self, &key);
         let left: @(
             forall |k: Nat|
@@ -5380,6 +5722,178 @@ impl<T: ?Discard + Model + Ord> [T] {
         ) =
             |k, lt, _b| exclude_interval(
                 !<ModelOf<T> as PartialOrder>::le(key, self[k]),
+                k,
+                model!(cut),
+                lt,
+                _,
+            );
+        Err(cut)
+    }
+
+    // Search borrowed views in a slice sorted by the stored keys. As in
+    // binary_search, the last matching index wins.
+    fn binary_search_borrowed<Q: ?Discard + Model + Ord>(&self, key: &Q) -> (
+        r: Result<usize, usize>,
+    )
+    where T: Borrow<Q>
+        needs(order: @(sorted(snap!(self))))
+        gives(
+            @(match r {
+                Ok(i) => i < self.len()
+                    && (i < self.len() ==> <T as Borrow<Q>>::view(self[i]) == key)
+                    && (
+                        forall |k: Nat|
+                            k < i
+                                ==> k < self.len()
+                                    ==> <ModelOf<Q> as PartialOrder>::le(
+                                        <T as Borrow<Q>>::view(self[k]),
+                                        key,
+                                    )
+                    )
+                    && (
+                        forall |k: Nat|
+                            i < k
+                                ==> k < self.len()
+                                    ==> !<ModelOf<Q> as PartialOrder>::le(
+                                        <T as Borrow<Q>>::view(self[k]),
+                                        key,
+                                    )
+                    ),
+                Err(i) => i <= self.len()
+                    && (
+                        forall |k: Nat|
+                            k < i
+                                ==> k < self.len()
+                                    ==> !<ModelOf<Q> as PartialOrder>::le(
+                                        key,
+                                        <T as Borrow<Q>>::view(self[k]),
+                                    )
+                    )
+                    && (
+                        forall |k: Nat|
+                            i <= k
+                                ==> k < self.len()
+                                    ==> !<ModelOf<Q> as PartialOrder>::le(
+                                        <T as Borrow<Q>>::view(self[k]),
+                                        key,
+                                    )
+                    ),
+            }),
+        )
+    {
+        let rows = sorted_pairs(snap!(self), order);
+        let sorted: @(
+            forall |j: Nat|
+                j < self.len()
+                    ==> forall |k: Nat|
+                        k < j
+                            ==> k < self.len()
+                                ==> <ModelOf<T> as PartialOrder>::le(self[k], self[j])
+        ) =
+            |j, hj, k, lt, hk| rows(j, hj, k, lt, hk);
+        let cut = upper_borrowed<T, Q>(&self, &key);
+        let left: @(
+            forall |k: Nat|
+                k < cut
+                    ==> k < self.len()
+                        ==> <ModelOf<Q> as PartialOrder>::le(<T as Borrow<Q>>::view(self[k]), key)
+        ) = _;
+        let right: @(
+            forall |k: Nat|
+                cut <= k
+                    ==> k < self.len()
+                        ==> !<ModelOf<Q> as PartialOrder>::le(<T as Borrow<Q>>::view(self[k]), key)
+        ) = _;
+        let _hi: @(
+            forall |k: Nat|
+                cut < k
+                    ==> k < self.len()
+                        ==> !<ModelOf<Q> as PartialOrder>::le(<T as Borrow<Q>>::view(self[k]), key)
+        ) =
+            |k, _h, b| right(k, _, b);
+        if 0 < cut {
+            let p = cut - 1;
+            let h: @(p < cut) = _;
+            let b: @(p < self.len()) = _;
+            let _before: @(<ModelOf<Q> as PartialOrder>::le(<T as Borrow<Q>>::view(self[p]), key)) =
+                left(model!(p), h, b);
+            let equal = borrowed_found<T, Q>(&self[p], &key);
+            if equal {
+                let _lo: @(
+                    forall |k: Nat|
+                        k < p
+                            ==> k < self.len()
+                                ==> <ModelOf<Q> as PartialOrder>::le(
+                                    <T as Borrow<Q>>::view(self[k]),
+                                    key,
+                                )
+                ) =
+                    |k, _h, b| left(k, _, b);
+                let _hi: @(
+                    forall |k: Nat|
+                        p < k
+                            ==> k < self.len()
+                                ==> !<ModelOf<Q> as PartialOrder>::le(
+                                    <T as Borrow<Q>>::view(self[k]),
+                                    key,
+                                )
+                ) =
+                    |k, _h, b| right(k, _, b);
+                return Ok(p);
+            }
+            let miss: @(
+                !<ModelOf<Q> as PartialOrder>::le(key, <T as Borrow<Q>>::view(self[p]))
+            ) = _;
+            let below: @(
+                forall |k: Nat|
+                    k < cut
+                        ==> k < self.len()
+                            ==> !<ModelOf<Q> as PartialOrder>::le(
+                                key,
+                                <T as Borrow<Q>>::view(self[k]),
+                            )
+            ) =
+                |k, _h| if decide!(k < p) {
+                    |_b, bad| {
+                        let before =
+                            <T as Borrow<Q>>::preserves_le(
+                                self[k],
+                                self[p],
+                                sorted(model!(p), _, k, _, _),
+                            );
+                        miss(
+                            <ModelOf<Q> as PartialOrder>::le_trans(
+                                key,
+                                <T as Borrow<Q>>::view(self[k]),
+                                <T as Borrow<Q>>::view(self[p]),
+                                bad,
+                                before,
+                            ),
+                        )
+                    }
+                } else {
+                    transfer_index(
+                        |z: Nat| z < self.len()
+                            ==> !<ModelOf<Q> as PartialOrder>::le(
+                                key,
+                                <T as Borrow<Q>>::view(self[z]),
+                            ),
+                        model!(p),
+                        k,
+                        _,
+                        |_b| miss,
+                    )
+                };
+            return Err(cut);
+        }
+        let _strict: @(
+            forall |k: Nat|
+                k < cut
+                    ==> k < self.len()
+                        ==> !<ModelOf<Q> as PartialOrder>::le(key, <T as Borrow<Q>>::view(self[k]))
+        ) =
+            |k, lt, _b| exclude_interval(
+                !<ModelOf<Q> as PartialOrder>::le(key, <T as Borrow<Q>>::view(self[k])),
                 k,
                 model!(cut),
                 lt,
@@ -6219,6 +6733,7 @@ fn insert_step<T: ?Discard + Model + Ord, original: List<Snap<T>>, i: Nat>(
 impl<T: ?Discard + Model + Ord> [T] {
     fn sort(&mut self)
         gives(
+            @(sorted(snap!(final!(self)))),
             @(
                 forall |j: Nat|
                     j < final!(self).len()
@@ -6345,6 +6860,15 @@ impl<T: ?Discard + Model + Ord> [T] {
                 full,
                 done,
             );
+        let all: @(
+            forall |j: Nat|
+                j < self.len()
+                    ==> forall |k: Nat|
+                        k < j
+                            ==> k < self.len()
+                                ==> <ModelOf<T> as PartialOrder>::le(self[k], self[j])
+        ) = _;
+        let confirmed = sorted_intro(snap!(self), |j, hj, k, lt, hk| all(j, hj, k, lt, hk));
     }
 }
 
@@ -6427,6 +6951,7 @@ mod sort;
 impl<T: ?Discard + Model + Ord> [T] {
     fn sort_unstable(&mut self)
         gives(
+            @(sorted(snap!(final!(self)))),
             @(
                 forall |j: Nat|
                     j < final!(self).len()
@@ -6442,7 +6967,16 @@ impl<T: ?Discard + Model + Ord> [T] {
             @(permutation(snapshots<T>(snap!(self)), snapshots<T>(snap!(final!(self))))),
         )
     {
-        sort::unstable(&mut self)
+        sort::unstable(&mut self);
+        let all: @(
+            forall |j: Nat|
+                j < self.len()
+                    ==> forall |k: Nat|
+                        k < j
+                            ==> k < self.len()
+                                ==> <ModelOf<T> as PartialOrder>::le(self[k], self[j])
+        ) = _;
+        let confirmed = sorted_intro(snap!(self), |j, hj, k, lt, hk| all(j, hj, k, lt, hk));
     }
 }
 

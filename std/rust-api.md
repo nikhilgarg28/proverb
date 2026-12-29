@@ -168,6 +168,27 @@ implementations are unavailable.
 `ToOwned::to_owned` and `clone_into` both guarantee the original model when
 the owned result is borrowed again.
 
+### Ordered lookup
+
+Use `s.is_sorted()` for the executable check and `@(sorted(snap!(s)))`
+for the proof. Import `std::slice::sorted`. The snapshot carries a
+length bound alongside the list returned by `snapshots<T>(snap!(s))`.
+The ordering applies to the model of each element. Every earlier element must be
+at most every later one. The proof can be passed through a function's
+`needs`, produced by either sort, or built with `sorted_intro`. Use
+`sorted_pairs` to get the comparison at any two ordered positions.
+The same-key `binary_search` requires only `Ord`. There is no general
+identity implementation of `Borrow<T>` for all ordered types.
+
+The executable check needs only `PartialOrd`. Incomparable neighbors fail this test. The
+existing `check_sorted()` for total orders delegates to it. On an unchanged
+slice of `K: Ord + Borrow<Q>`, use this fact with `binary_search_borrowed`
+and a query of type `Q: Ord`. The method compares the borrowed view without
+copying the key. It returns the last equal index or the insertion point
+between strictly smaller and strictly greater views. The
+[external client](../compiler/crates/testkit/tests/source-runs/ordered-lookup.prvb)
+checks the public guarantees and searches tuple keys by their inner value.
+
 ### Copy on write
 
 Within a lending scope, `borrowed(r)` infers `Cow<Ref<k, T>, T::Owned>`.
