@@ -1,0 +1,336 @@
+# RFC 0187: Proof-directed reinterpretation
+
+- **Status:** draft
+- **Issue:** issues/proof-directed-reinterpretation.md
+- **Supersedes:** none
+
+## Summary
+
+Let a programmer supply the target snapshot and prove that a change of
+type preserves its representation and every protected obligation. Keep
+`coerce` for the stronger structural guarantee and `transmute` for the
+familiar byte contract. Give both a common semantic justification.
+
+This extends [RFC 0111](0111-repr-and-transmute.md). It would change
+[the derive decision](../decisions/transmute-needs-a-derive.md) by admitting
+an additional, explicit route. A type author still controls access.
+Acceptance would authorize the [proposed rules](../../spec/187-proposed-proof-directed-reinterpretation.md)
+and a later, model-first implementation. The existing compiler, language
+model, decided examples and trust declarations are unchanged. The Lean
+experiment ran. The new Proverb examples are paper proposals.
+
+## Motivation
+
+```proverb
+#[repr(C)]
+struct Local { kind: u8, id: u32 }
+#[repr(C)]
+struct Wire { kind: u8, id: u32 }
+
+fn change(x: Local) -> Wire {
+    let y: Snap<Wire> = Wire { kind: snap!(x).kind, id: snap!(x).id };
+    reinterpret(x, y)
+}
+```
+
+On a target with four-byte alignment for `u32`, these values have three
+bytes of padding. Neither should promise to expose all eight bytes. Yet the
+same storage holds the requested target for every possible filling of the
+padding. Going through `[u8; 8]` asks the programmer to prove something
+strictly stronger than the operation needs.
+
+A different problem arises with `struct Event { code: u8, history: Nat }`.
+The byte 7 may describe either event 7 with no history or event 7 after a
+million prior events. A caller that knows the history should be able to
+supply it. An archive that never stored it cannot promise to recover it.
+
+## Design
+
+### What a programmer writes
+
+New names in this section are proposed members of `foundation::mem`.
+Existing logical arguments, `needs` proofs and snapshot constructors suffice.
+
+```proverb
+fn reinterpret<A: ?Discard, B: ?Discard>(x: A, y: Snap<B>) -> (z: B)
+    needs(@(reinterprets<A, B>(snap!(x), y)))
+    gives(@(snap!(z) === y));
+
+#[repr(transparent)]
+struct Percent { n: u8, ok: @(n <= 100) }
+
+fn percent(n: u8) -> Percent
+    needs(@(n <= 100))
+{
+    let y: Snap<Percent> = Percent { n: snap!(n), ok: _ };
+    reinterpret(n, y)
+}
+
+fn convert<A: ?Discard, B: ?Discard>(
+    x: A, y: Snap<B>, h: @(reinterprets<A, B>(snap!(x), y))
+) -> (z: B)
+    gives(@(snap!(z) === y))
+{
+    reinterpret(x, y)
+}
+```
+
+In `percent` the target literal itself requires the bound. A caller can get
+it from a branch or a theorem. In `convert` the programmer supplies the
+proof `h` explicitly. Ordinary proof lookup can use it. Only `x` exists at
+runtime. A by-value operation can still involve a move or ABI copy.
+
+For a private `Percent`, its author can instead export a theorem that
+produces the witness and its proof given a byte and a bound. Exporting a
+function that happens to return `Snap<Percent>` alone is insufficient.
+The distinction protects constructors even for an empty token or a wrapper
+with no physical secret. A caller may use a proved public conversion
+without inspecting private fields.
+
+### What has to be proved
+
+For typed snapshots `x` and `y` of equal extent, require
+
+```text
+Every image m decoded as x with x's record
+also decodes as y with y's record.
+
+protected(A, x) = protected(B, y)
+```
+
+The first line quantifies over live storage, including inactive bytes and
+pointer fragments. It is directional. The second compares **ordered typed
+occurrences**, including zero-size duties and multiplicity. The compiler
+supplies both interpretations. Programmers prove facts about them. There
+is no user implementation of the primitive, unchecked cast, layout axiom or
+trusted validator.
+
+A proof library should expose the following introduction rules. For
+automatic use, a local `needs` procedure checks an exact fact first, then
+identity and visible layouts, leaving elementary facts to existing proof
+rules. It never guesses the witness or an intermediate type. The names
+in this table describe proof steps, independent of final library spelling.
+
+| Evidence | Permitted conclusion |
+|---|---|
+| An intact typed leaf | Identity, including any opaque obligations |
+| Two consecutive conversions through the same intermediate snapshot | Their composition |
+| Visible fixed fields, offsets, tags and gap widths | Split or join the representation in layout order |
+| Equal scalar data or equal provenance fragments | The same storage satisfies the target leaf |
+| A target gap of the same width | Forget that storage, provided all protected parts are accounted for |
+| A pure logical witness or a proved predicate | Supply a zero-width field or a refinement |
+| Element proofs and an explicit count | Repeat, concatenate or regroup with the corresponding boundary proof |
+| A theorem exported by the defining module | Use exactly its conclusion subject to its premises |
+
+For `change`, expand the two visible layouts, prove identity on `kind`,
+identity on the gap and identity on `id`, then concatenate twice. Neither
+struct carries a protected part. Replacing the target's `kind` by zero fails
+for source kind 1. Inserting a target byte inside the gap fails on a source
+with that byte uninitialized. Removing a source byte into target padding can
+succeed. Such a move can lose information and has no automatic inverse.
+
+The sequence of protected parts comes from typing and the ordinary ownership
+rules. Its accounting law says that summing the contributions gives the
+holdings of the ghost record. Equality of sums would lose a zero-stake duty
+and could conflate different obligations. Every `impl Drop` and every
+declared `!Discard` adds a nominal seal for the whole value, even when
+empty. Its contents still contribute their original holdings.
+Marks must be globally disjoint by kind and injective in the protected
+payload. In particular a reference includes its scope, access mode and
+referent identity down to the logical cell. A zero-size slot can share an
+address with another slot. Keep thread and effect markers such as
+`OneThread` even when no stake is present. Unknown parameters cross intact.
+The implementation must reject any constructor for which it cannot establish these facts. Keep the
+existing [large record discipline](../decisions/ghost-records-hold-dyn.md).
+
+### Loans and restoration
+
+A shared `view_as(x, y)` proves the same relation for the borrowed value
+plus the actual range, address alignment and permission to read it. It
+observes the original record without retagging the cell. A proof for a
+value at an aligned destination is insufficient at an odd source address.
+
+```proverb
+fn edit(p: &mut Percent) -> &mut u8 {
+    view_mut_as(p, field_lens<Percent, u8>())  // reject, 101 can be written
+}
+```
+
+For a mutable loan we must explain every write the borrower can legally
+make. Use a logical lens with a source domain, getter and total setter.
+The getter preserves exactly the image mask and protected sequence. The
+setter restores a valid owner inside the domain, reads back exactly the
+replacement, leaves the owner unchanged on a no-op and makes the last
+replacement decisive. See the three equations in the proposed chapter.
+The source domain can be restricted by the entry check. The target ranges
+over **all** its legal values at this extent. Thus a checked `u8` can be
+lent as a `Percent`. The reverse loan above fails.
+
+For an owner with history `h`, a view may hide `h` and keep it unchanged.
+A more informative example exposes `h / 2` and writes back
+`2 * replacement + h % 2`. Always exposing zero works for an immutable
+view and fails readback after writing one. Logical arguments in setters
+never run at runtime. They must use only information available in the
+proof context and prove the restored invariants.
+
+Compose lenses through nested exclusive loans. A field write decomposes
+the view into left context, the field and right context. Only the field
+range changes physically. The caller supplies the incoming field's
+resources and receives the displaced field's resources. The other fields
+stay framed. This proof covers completed replacements. A move out of a field or an
+edit that makes a dependent field stale temporarily opens the target.
+Suspend the parent, account for each field and check dependencies on close.
+Apply the setter only to whole values. Before lending an ordinary `&mut B`,
+prove the full open-place protocol for `B` whenever applicable. Likewise,
+a typed reborrow or a call to `with_cell` must preserve the original
+identity and restore the parent's record. These are production proof gates.
+A split additionally needs disjoint protected occurrences,
+including for zero-size fields. Types with unstable shared access or
+address-sensitive invariants stay opaque without a separate access rule.
+
+### Which rules can move into libraries?
+
+| Current operation | Common proof and additional premise |
+|---|---|
+| `coerce`, `coerce_ref`, `coerce_mut` | Identical typed parts give the proof without inspecting their bits. `takes` supplies the target. `returns` supplies restoration at reachable extents. Keep the stronger result and the familiar inference. |
+| `IntoBytes` | Every value has a complete initialized data image and no protected obligations to shed. |
+| `TryFromBytes` | A validator proves a witness on success. A complete validator also proves that rejection rules out witnesses. |
+| `FromBytes`, `zeroed` | Prove a witness for every fitting input or for the all-zero input respectively. Preserve the existing uniqueness contracts when using those APIs. |
+| `transmute`, `view` and their checked forms | Compose output and input proofs for the same data. For mutable access additionally prove restoration. |
+| `align_to` and slice casts | Split a live loan, prove count, address, bounds, per-element validity and any necessary disjointness. |
+| `coerce_inner`, `recast` | Consume the exclusive grant. Prove separate live and allocation extents, spare storage, allocator and alignment obligations. Keep count metadata for zero-size parts. |
+
+These become proof-producing library specifications in principle. A
+compiler can still derive certificates, solve common premises, present
+specific diagnostics and lower operations. It must establish layout,
+protected-part completeness, access authority, loan scope, and correct
+bookkeeping for moves, borrows, writes and allocation changes. **One
+representation proposition does not make these operational effects
+interchangeable.**
+
+The signatures above specify checked Core operations. They cannot be
+implemented by assuming bodyless declarations. The existing
+`trusted.transmute` entry covers chapter 111. Adoption requires recording
+the actual Core and backend obligations and proving the new rules,
+including erasure, before implementation. It grants no new library trust.
+
+Retain the byte classes, derives and existing `check` forms during migration.
+No new field annotation is required. A user may write an ordinary checked
+function, branch on `n <= 100` and call `percent` on success. The runtime
+test need only prove what its contract claims. Logical data may come from
+a parameter, a specified default, a proved computation, or additional wire
+data. An arbitrary proposition need not be executable. Validity expressed as
+existence alone gives neither a unique history nor a deterministic decoding
+API. A lossless codec must prove its own round trip.
+
+`same_type` still tests actual type identity. A common union read must work
+for every possible active alternative. Pointer addresses and tag arithmetic
+supply no permission. The common relation proves none of these independent
+premises by itself.
+
+### What the Lean experiment establishes
+
+The [proof ledger](../../spikes/representation-proofs/README.md) records
+the exact model revision and reproduction steps. The experiment is
+disposable evidence. The proposed rules above stand on their own.
+
+| Milestone | Result | Limit |
+|---|---|---|
+| M1, relation | Recovered the old image condition with equal ghost records. Proved composition, target typing, holdings preservation, framed moves and shared observation. | A caller must possess the source and the appropriate loan. |
+| M2, representation | Constructed a machine from compositional layouts, with a partial decoder and an independent accounting law. Proved equivalence of the mask proof and machine relation. | A source-type translation still has to classify every protected effect, certify layouts and respect visibility. |
+| M3, existing APIs | Derived structural coercion for the existing shape algebra from nominal leaf laws, including unsized counts. Derived byte proofs and the checked mutable case under explicit hypotheses. | This is semantic recovery in the model. Feature-by-feature compiler equivalence remains a build gate. |
+| M4, execution | Proved nested and repeated edits, a physical field write with incoming and outgoing resources under a heap invariant, exclusive whole-cell retyping and capacity arithmetic. | Sequential model, one exclusive root cell for the generalized heap step. Existing same-record repartition is separate. No general multi-cell ghost rewrite, open-place simulation or concurrency theorem. |
+
+The experiment also refutes a tempting shortcut. Equal canonical encodings
+and ghost records, even with the current structural encoding laws, need
+not imply acceptance of every live image. The counterexample concerns the sufficiency of the proof premises.
+It establishes no compiler bug. The
+compositional construction closes it for the modeled layouts.
+
+### Independent audit of Rust practice
+
+The [source audit](../../spikes/representation-proofs/audit/README.md)
+examines 86 selected sites across 48 pinned releases. Of these, 33 fit a
+direct proof, 10 add a copy or owner operation, 17 require a separate
+protocol, 22 expose gaps and four are controls. These are manually
+classified examples with family-level proofs. They give no prevalence
+estimate or assurance that a particular Rust crate is sound.
+
+A bytemuck-style checked slice needs size, alignment, valid elements and
+write closure. A bounded unaligned read can copy without ever making a
+misaligned reference. An rkyv-style root can use a validated shared view.
+Two buffers with identical root bytes can disagree about the presence of a
+relative target. The traversal has to prove its own range and alias facts.
+
+The design cannot justify **all** sampled operations. Recovering an erased
+lifetime requires a live owner and loan protocol. Rc and Arc need a shared
+control block and last-drop invariant. Atomic publication, pin projection,
+custom wide pointers, dynamic symbols and SIMD additionally require their
+own semantic or ABI contracts. Keep those obligations separate. Reject
+unjustified lifetime extension, permission synthesis and destructor loss.
+
+## Rules
+
+| Rule | Examples |
+|---|---|
+| `reprchange.authority` | `litmus-packages/representation-change/seal.accept.json`, `litmus-packages/representation-change/seal.reject.json` |
+| `reprchange.borrow` | `litmus-packages/representation-change/alignment.accept.json`, `litmus-packages/representation-change/alignment.reject.json` |
+| `reprchange.derived` | `litmus-packages/representation-change/percent.accept.json`, `litmus-packages/representation-change/percent.reject.json`, `litmus-packages/representation-change/regroup.accept.json`, `litmus-packages/representation-change/regroup.reject.json` |
+| `reprchange.image` | `litmus-packages/representation-change/padded.accept.json`, `litmus-packages/representation-change/padded.reject.json` |
+| `reprchange.owner` | `litmus-packages/representation-change/spare.accept.json`, `litmus-packages/representation-change/spare.reject.json` |
+| `reprchange.parts` | `litmus-packages/representation-change/history.accept.json`, `litmus-packages/representation-change/history.reject.json`, `litmus-packages/representation-change/ticket.accept.json`, `litmus-packages/representation-change/ticket.reject.json` |
+| `reprchange.write` | `litmus-packages/representation-change/mutable.accept.json`, `litmus-packages/representation-change/mutable.reject.json` |
+
+## Interactions
+
+| Area | Effect |
+|---|---|
+| Types and interfaces | Add a sealed predicate, explicit operations and logical lens certificates. Retain the chapter 111 names and bounds. |
+| Contracts, logic and proofs | Witnesses and helper theorems are ordinary checked terms. Only complete validators owe the converse. |
+| Ownership and permissions | Preserve ordered obligations. Consume once, reborrow, or exchange exclusive grants according to the operation. |
+| Erasure and runtime behavior | Erase witnesses and setters. Only actual tests, metadata computations, copies and writes execute. |
+| Modules, compilation and caching | Respect field visibility and exported theorems. Key certificates on target layout, type definition, protected classification and imported proof dependencies. |
+| C interoperability | A fixed C layout exposes offsets. It supplies no external lifetime, ABI for a call, initialization or provenance. |
+| Diagnostics | Report the first missing image, private constructor, protected occurrence, alignment, restoration or capacity premise. No new diagnostic number is reserved. |
+| Trust model and Lean model | Keep the trusted surface fixed. A later build must justify the translation and all instruction effects against the production model. |
+
+## Alternatives
+
+Keep RFC 0111 alone. This preserves current implementation cost and
+excludes direct padded conversions. Requiring equal ghost records loses
+explicit histories and refinements. Arbitrary user-provided decoders or an
+unchecked trait would let a library assert away its own obligations.
+A single bidirectional bit equality would also lose safe one-way moves.
+Removing `coerce` or the byte classes now would discard useful contracts
+and make simple cases more verbose.
+
+## Prior art
+
+[Rust transmute](https://doc.rust-lang.org/std/mem/fn.transmute.html)
+requires validity on both sides and warns that padding need not be preserved.
+[bytemuck](https://docs.rs/bytemuck/) and
+[zerocopy](https://docs.rs/zerocopy/) separate classes of data and checked
+operations. [rkyv](https://docs.rs/rkyv/) validates archived graphs.
+[Well-behaved lenses](https://doi.org/10.1145/1232420.1232424) motivate the
+restoration laws. The proposed rule additionally preserves each protected
+occurrence and the actual set of storage images.
+
+## Unresolved questions
+
+The [owner decision](../../issues/proof-directed-reinterpretation.md)
+blocks adoption. I recommend the explicit route with retained conveniences.
+A fresh review found that empty destructors, `!Discard`, logical slots,
+temporary open states and proof synthesis needed explicit treatment. The
+draft now covers those obligations. Further review should focus on source
+`Copy` versus protected occurrences, typed reborrows, arbitrary setter
+certificates and the multi-cell boundary.
+
+After a decision, first rederive the layout and protected-part translation
+in the production Lean model and prove its connection to actual source
+constructors. Then prove each machine operation, including multi-cell
+allocation transitions before exposing them. Next add checked proof
+constructors and library derivations. Finally replay every existing RFC 0111
+example unchanged alongside the new cases, verify diagnostics and erased
+code on supported targets, and run the repository performance gates.
+Block any unsupported constructor or operation. Removal of existing APIs
+and extensions for the Rust gaps would need further decisions.

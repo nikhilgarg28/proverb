@@ -1,0 +1,12 @@
+{
+  "question": "Which alignment lets the same eight bytes support the loan?",
+  "spec": [
+    "reprchange.borrow"
+  ],
+  "rfc": "0187",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "use foundation::mem::{view_as, reinterprets};\n\n#[repr(C, align(8))]\nstruct Block { bytes: [u8; 8] }\n#[repr(C, align(8))]\nstruct Line { bytes: [u8; 8] }\n\nfn read(x: &Block, y: Snap<Line>) -> &Line\n    needs(@(reinterprets<Block, Line>(snap!(x), y)))\n{\n    view_as(x, y)\n}\n\nfn main() {}\n"
+  }
+}

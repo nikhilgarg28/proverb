@@ -1,0 +1,142 @@
+# Can one proof justify structural and bit reinterpretation?
+
+**Yes for the modeled sequential fragment.** A value change needs universal
+image inclusion and preservation of protected occurrences. An arbitrary
+logical witness can change the erased record. A mutable loan needs a lawful
+way to restore the owner after every permitted write. Changing an exclusive
+allocation requires its own permission transition. The [Rust audit](audit/README.md)
+identifies cases where the missing input lies outside this proposition.
+
+This is a disposable Lean experiment against the machine in PR 914. No
+production module imports it. It supplies neither a compiler extension nor
+a library implementation.
+
+## Reproduce
+
+From the repository root with Python 3, Git and Lean 4.36.0 on `PATH`, run
+
+```sh
+git cat-file -e 5a13be68c76833cbc39d58c9bcb639cf65bd3cf6^{commit} ||
+  git fetch origin 5a13be68c76833cbc39d58c9bcb639cf65bd3cf6
+python3 spikes/representation-proofs/verify.py --mutants
+```
+
+Use `--repo PATH` to read the pinned commit from another local checkout.
+[verify.py](verify.py) reads the 22 transitive production modules from Git
+and builds them and the 11 experimental modules in a fresh temporary
+directory. It checks every local `theorem` and 15 named imported results
+using `#print axioms`. The run checked 110 local theorems. Only Lean's
+`propext`, `Quot.sound` and `Classical.choice` occurred. There are no new
+axioms or admitted proofs. Classical choice constructs specification-level
+inverses and witnesses. It makes no executable search or validation claim.
+
+The optional negative controls ask Lean to turn a hole into data, lose a
+grant, and read a different first byte from a padded struct. Each invalid
+proof attempt failed with a mismatch. The independent impossibility
+theorems below are stronger evidence. The controls alone only check that
+those particular proof terms fail.
+
+## M1. Separate the representation from the logical witness
+
+[Transport.lean](Transport.lean) works first over the existing `Values` and
+`Setting` interfaces. `ReadsAs` quantifies over every actual image of the
+source. `old_iff` identifies the old `GhostCast.Accepts` for a typed source
+with this condition plus equal records. `Carries` adds source typing, size
+and equal ordered tokens from a fixed `Policy`. Its `target`, `trans`,
+`holdings`, `move` and `read` prove the corresponding machine facts. `viaBorrow`
+derives a raw read and the target decode from the source place permission,
+alignment and relation, leaving the typed record intact. A
+`Policy` must explain all holdings. It is a parameter of the machine.
+
+`Example.strict` changes a natural while preserving a full Heap cell
+stake. `noDuplicate` and `noForge` reject two copies of that grant or its
+creation. `noLossEvenWithoutStake` shows the failure of comparing aggregate
+holdings alone. A zero-stake ticket can disappear from that comparison.
+
+## M2. Construct layouts and their decoder
+
+[Layout.lean](Layout.lean) assigns each snapshot a fixed length mask.
+`none` permits any storage, including an uninitialized cell. `some v`
+requires the actual `AByte`, including provenance for pointer fragments.
+`realized` prevents vacuous inclusion. `split` and `merge` support arbitrary
+padded compositions. `Code` proves width, accounting on ghost records and
+uniqueness given one image and record. Constructors cover injectively
+encoded scalars, pointer fragments, pure data, tokens, pads, products,
+arrays, alternatives, physical tags, refinements and nominal protection.
+
+[Decode.lean](Decode.lean) builds `Table.machine` and a partial inverse over
+a dependent sum of types. `Table.bridge` proves both directions between
+mask inclusion plus equal parts (`Maps`) and `Carries` for this machine.
+No per-cast decoder law is assumed. `Table.moves` instantiates the framed
+move. The table uses typed records throughout and sets `plain` to `none`.
+The separate `fromBytes` theorem bridges actual chapter 111 byte readers
+and writers when both sides have no protected parts.
+
+The compiler would have to prove its translation into this algebra. It
+must ensure disjoint, injective nominal marks, account for each nested
+holding once, preserve all zero-stake duties and prevent opaque values
+from being opened without authority. `Code.protect` accepts a marking
+function. `sameSealed` requires injectivity. An arbitrary instantiation
+does not enforce global freshness or classify a source language destructor.
+
+## M3. Recover the two API families
+
+* [Structural.lean](Structural.lean) takes a `BasisKit` with one code and an
+  injective, width-correct representation per nominal base. `run` constructs
+  a code for **any** existing `Shape` at a given part count. `determine`,
+  `account`, `same`, `sized` and `flatten` handle variable extents, zero
+  sentinels and generic regrouping. No `Copy` premise is used.
+* [Mutable.lean](Mutable.lean) derives `BasisKit.structural` from `Takes`
+  and `ReturnsAt` at reachable extents. [Recovery.lean](Recovery.lean)
+  derives `emit`, `parse`, `zeroed`, `viaBytes` and `byteLens`. The last
+  needs determined reads, complete output images and every input pattern
+  valid at the owner. `twoHistories` refutes unique reconstruction of an
+  arbitrary natural. `noRetarget` prevents changing a
+  logical cell at the same address. `noThreadEscape`, `noExtend`,
+  `noUpgrade`, `noDrop` and `noCopy` are negative results in a nominal
+  model. The table conservatively sets `copyable` only when the stored
+  list is empty. A move cannot duplicate a lease. A separate source
+  `Copy` rule may duplicate a shared `Ref`. Copy equivalence with the
+  source language is outside this experiment.
+* `Transport.encodingGap` constructs a countermodel to deriving live
+  image inclusion from `PartEncoding.Realizes` alone. Even matching
+  canonical bytes and ghost records are insufficient. `ofSame` states
+  the missing image laws for an abstract machine. `BasisKit.run` supplies
+  a concrete compositional construction.
+* [Cases.lean](Cases.lean) exercises padded narrowing and forbidden widening,
+  output holes, word packing, bounded unaligned copy, a user refinement,
+  impossible mutable widening, active union choice and physical tags.
+  [Sites.lean](Sites.lean) adds arbitrary-length checked mutable slices,
+  validated regrouping, address and capacity counterexamples and a proof
+  that one root byte cannot establish a relative target's bounds.
+
+## M4. Account for reads, writes and owners
+
+`Lens` requires equal masks and parts on read, identity on writing back
+the current view, readback of any replacement and last-write consistency.
+`compose`, `hide`, `edits`, `commute` and `writable` prove closure under
+nesting, arbitrary hidden data and finite edit traces. `Transport.replace`
+uses the existing typed mutable-place interface. `Example.putGet` uses
+the replacement history and preserves a hidden low bit. A constant
+history fails `fixedWriteImpossible`.
+
+[Patch.lean](Patch.lean) proves a contiguous subfield edit, framing
+untouched storage even when padding differs from its canonical encoding.
+`Apart` tracks byte and protected ranges. `physicallyIndependent` proves
+commutation of disjoint physical writes. [HeapPatch.lean](HeapPatch.lean)
+proves `Table.fieldWrite`. From a full typed root cell, incoming field
+holdings and an arbitrary frame, it obtains one raw byte-range write,
+the new owner observation, the displaced field holdings and the heap
+invariant. `refreshBooks` handles a different admissible padding image.
+The raw step uses byte alignment. Issuing a typed view still requires
+the target and projection alignment checks.
+
+[Owned.lean](Owned.lean) proves `Table.owned` for one exclusive cell with
+unchanged raw storage and equal allocation alignment. `capacity`,
+`eachCell` and `changeStride` model a live prefix and spare bytes as one
+extent. `originalCells` treats subrange observation with the same ghost
+record. PR 914 proves its existing `OwnedCast` operations separately.
+These theorems leave generalized multi-cell ghost changes, allocator
+contracts, temporarily open fields, typed reborrows, source-to-machine
+elaboration, concurrent access and custom loan protocols open. They do not certify a Rust allocator, code generator
+or an arbitrary foreign memory provider.

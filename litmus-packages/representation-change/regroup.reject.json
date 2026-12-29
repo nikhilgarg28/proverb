@@ -1,0 +1,16 @@
+{
+  "question": "Can a structural proof regroup an arbitrary non-discardable element?",
+  "spec": [
+    "reprchange.derived"
+  ],
+  "rfc": "0187",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "use foundation::mem::Coerce;\n\nfn flat<T: ?Discard>(x: [[T; 3]; 2]) -> [T; 5] {\n    x.coerce()\n}\n\nfn main() {}\n"
+  },
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "cannot prove"
+  }
+}

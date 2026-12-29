@@ -1,0 +1,204 @@
+# 187. Proposed proof-directed reinterpretation (RFC 0187)
+
+This entire chapter is a proposal. It adds an explicit route alongside
+[chapter 111](111-proposed-fixed-layouts.md). The existing methods, derives,
+diagnostics and visibility rules keep their current requirements.
+
+## Values
+
+r[reprchange.image]
+For runtime types `A` and `B`, `foundation::mem` supplies the sealed proposition
+`reinterprets<A,B>(x: Snap<A>, y: Snap<B>)`. Its introduction requires the
+authorities below, well-formed snapshots, equal byte extents, preserved protected
+parts and the following implication for **every** storage image `m` of that extent.
+
+```text
+decode(A, m, ghost(x)) = some(x)  implies  decode(B, m, ghost(y)) = some(y)
+```
+
+Every well-formed source has at least its encoded image. A data byte requires
+the exact byte, a pointer fragment the exact provenance and fragment index.
+Padding accepts any content, including uninitialized storage. One may forget a
+byte into padding. A hole in the source alone establishes no target byte.
+The active variant supplies its payload, with padding for inactive storage.
+A stored tag is data. An erased choice must be supplied by the witness.
+
+The following new function consumes the source once and returns the specified
+target. `y`, the proof and any logical record change erase. It performs no
+validation, allocation, byte transformation or call to a destructor. An ordinary
+value move may copy storage into a suitably aligned destination.
+
+```proverb
+fn reinterpret<A: ?Discard, B: ?Discard>(x: A, y: Snap<B>) -> (z: B)
+    needs(@(reinterprets<A, B>(snap!(x), y)))
+    gives(@(snap!(z) === y));
+```
+
+r[reprchange.parts]
+A representation includes an ordered sequence of protected occurrences.
+The compiler determines the sequence independently for each type. Concatenate
+in field and element order, including zero-size elements. Use only the active
+alternative. Preserve the sequence exactly, including type, value, identity,
+multiplicity, loan scope and mode. An embedded pointer or reference retains
+its full `Loc`, including origin and logical cell (`mem.cell.identity`,
+`mem.deeds`). Two slots may have the same address. Only a separately
+certified loan projection or owner operation can change the slot mapping.
+Protect thread and effect markers, including `OneThread`, even when erased.
+An obligation may contribute no holding.
+The sum of all contributions must agree with the holdings in the record.
+A nominal barrier adds its own duty while accounting for nested holdings once.
+
+Preserve each grant, claim, borrow, destruction obligation and opaque linear
+value under its own identity. An opaque parameter can pass unchanged. A
+declaration of `!Discard` and every `impl Drop` each seal the whole value,
+even with public fields, no bytes, no stake or an empty destructor body.
+This operation cannot end such a duty by destructuring. Ordinary explicit
+destructuring remains governed by `values.open.owned`. Preserve `Held<T>`
+and the enclosing obligation of `types.logical.held` throughout. An empty
+protected sequence never confers `Copy` (`types.class.copy`).
+Location-sensitive, pinned, interior-mutable, atomic and foreign representations require independent
+access rules. Reject changes through such boundaries in their absence.
+The usual move, discard, copy, effect, lifetime and permission rules still apply.
+
+A field classified as pure logical data has zero bytes and no protected
+occurrence. Its new value may be supplied explicitly, including an arbitrary
+logical history or proposition. Every proof field must type-check at its
+actual dependencies. Erasure alone never establishes purity. A snapshot of a
+permission describes it and cannot supply it.
+
+r[reprchange.authority]
+Only compiler-issued layout and protection facts may introduce an elementary
+representation proof. Public rules include identity, transitivity, composition
+at equal offsets, array repetition, holes, typed leaves, refinement by a
+checked proof and the active variant. A representation can be decomposed only
+where the corresponding fields are visible and can be constructed or taken
+apart legally. Fixed layout supplies offsets, without granting field access.
+For an opaque type use identity on the intact leaf or a theorem proved and
+exported by the defining module. An exported theorem can authorize exactly the
+relation it proves, including its preconditions. Returning a target snapshot
+alone conveys no constructor authority. Preserve any existing author opt-in
+for the chapter 111 APIs. User code cannot define the decoder, declare a new
+protection classification, or add a trusted introduction rule.
+
+For an unsolved `reinterprets` entry of `needs`, extend `fn.contract.find`
+only at this head. Use an exact fact first, then identity of identical typed
+snapshots. Otherwise decompose accessible fixed layouts, following fields
+in order and stopping at opaque or protected leaves. Match offsets and
+extents, compare protected occurrences, prove fixed tags, ignore target
+holes and ask for equality of corresponding data or intact typed leaves.
+Use ordinary proof steps for the resulting equalities and refinements.
+Descend only into strict sublayouts, using one indexed proof for a repeated
+element. Stop at an unknown layout or ambiguous alternative. There is no
+search for intermediate types, witnesses, arbitrary theorems or setters.
+To use composition or an exported proof, supply it as a fact explicitly.
+This adds no general search step to `logic.hole.principle`.
+
+## Places
+
+r[reprchange.borrow]
+`view_as<A,B>(&A, Snap<B>) -> &B` requires the same proposition on the borrowed
+snapshot and the target witness. The source loan covers the full live range
+and permits every target read. Require the actual address to satisfy target
+alignment, bounds, provenance, correct metadata and a valid shared access mode.
+The source record stays at its original type. The view borrows that place for
+at most the input loan and exposes the target witness. It grants no additional
+ownership. Exclude unstable shared storage unless a separate rule maintains the
+view under every allowed change. Before issuing a view, justify all uses
+available at its type, including reborrows, lifetime projection and
+`with_cell` or `with_raw` where available. Preserve the parent origin,
+restore its typed record and do not leak a grant at the alternate type
+(`mach.type`, `mem.lend`, `life.rules`). If one such use lacks a valid
+translation, reject the view. A by-value unaligned load requires a bounded
+initialized copy into suitable storage and the normal right to copy.
+
+r[reprchange.write]
+`view_mut_as<A,B>(&mut A, Lens<A,B>) -> &mut B` also requires exclusive access.
+`Lens` is a logical certificate with a source domain `D`, `get: D → Snap<B>`
+and `put: D × Snap<B> → D`. Check membership initially. For every `x` in `D`
+require a permitted reinterpretation to `get(x)` with identical representation
+masks and protected sequences. Require authority in both directions. For all
+well-formed replacement values `y` and `z` of the view at this extent, require
+
+```text
+put(x, get(x))     = x
+get(put(x, y))     = y
+put(put(x, y), z)  = put(x, z)
+```
+
+The owner after a write of `y` is `put(x,y)`. This specifies entry and final
+snapshots for the accessor. Materialize no callback. Compose nested getters in
+loan order and setters in reverse order. A subfield update requires the proved
+decomposition into left context, field and right context. Exchange just that
+field's obligations and update the original record. These judgments apply
+to whole snapshots. Opening the target suspends whole-owner observation.
+Track the initialized fields, moves, fixed dependency indices and remaining
+duties under the exclusive parent hold (`values.open.dependent`). Recheck
+dependencies on close, then apply the setter to the whole result. Require
+all child loans ended and every field present before restoration
+(`values.open.borrowed`, `values.open.sound` and `fn.accessor.restore`).
+Reject issuance of an ordinary mutable view unless the implementation
+supports every legal edit of its target, including such open states.
+Simultaneous disjoint loans require disjoint byte and protected ranges,
+valid loan identities and permission to split. Otherwise
+borrow the whole place exclusively. `field_lens<A,B>()` synthesizes this
+certificate for a visible transparent single payload, retaining other pure
+fields and proving all dependent fields again for every replacement. Failure
+to restore the source rejects the lens. General certificates are introduced
+by supplying pure logical functions for the domain, getter and setter and
+proofs of all the above laws, including access in both directions. These
+functions take snapshots only. The law proofs quantify over typed values,
+so the certificate grants no rights to manufacture an input.
+
+## Derived operations
+
+r[reprchange.derived]
+A checked structural proof of `same_parts` at the required extent supplies
+the image and occurrence facts from the same nominal leaf representations.
+Retain the ordinary `coerces` and `takes` premises and require `returns` at
+reachable extents for a mutable structural view. The existing structural
+entry points retain their stronger postconditions.
+
+For bytes, an output witness requires a complete initialized data image and
+an empty protected sequence. An input witness must accept the actual data
+image and require no protected occurrence. Validity is existence of such a
+witness. An API promising a unique result needs uniqueness or a specified,
+proved selection function. A runtime test must establish the successful
+branch and, if it claims completeness, the converse. Rejection by the test
+must preserve the caller's promised resources. No executable decision
+procedure follows from an arbitrary proposition. These facts can be proved
+by users or derived. The existing byte classes retain their contracts.
+
+r[reprchange.owner]
+An allocation change additionally consumes the exclusive owner and all
+affected typed permissions. `partition_fits<A,B>(n,c,m,d)` is a logical
+predicate of natural counts. Its introduction checks the four following
+arithmetic obligations with the existing size and natural-number rules.
+Concrete counts reduce directly. For symbolic counts supply the equalities
+and bounds as proof facts.
+
+```text
+n ≤ c  and  m ≤ d
+n * size(A) = m * size(B)
+c * size(A) = d * size(B)
+```
+
+Require this predicate for the old and new live counts and capacities,
+representable counts, and a representation proof for the live prefix. Keep
+spare storage unavailable as live data. Preserve allocation identity, allocator
+and deallocation contract, including alignment. Retain the original allocation
+record when access alignment differs. Keep the positive-stride requirements of
+`recast`. For structural operations on zero-sized parts, obtain counts from
+typed metadata and retain every logical occurrence. Reissue exactly the
+destination permissions once. Any remaining aliases, including shared owners,
+preclude this exclusive operation.
+
+## Scope of the exceptions
+
+Read `ops.no-reinterpret` with just the additional operations of this
+chapter. For `mem.retype` only the exclusive owner transition changes
+the type recorded for a live cell. A borrowed view uses its parent.
+The `mach.value` change is to reason over all images admitted by the
+decoder and to permit the witnessed logical record change. Target layout
+and ordinary whole-value load and store rules remain in force. The new
+signatures specify checked Core operations. They grant no permission to
+introduce an assumed, bodyless declaration or a user-defined primitive.

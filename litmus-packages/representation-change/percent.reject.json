@@ -1,0 +1,16 @@
+{
+  "question": "Does a valid byte suffice when the caller also specifies the exact result?",
+  "spec": [
+    "reprchange.derived"
+  ],
+  "rfc": "0187",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "use foundation::mem::reinterpret;\n\n#[repr(transparent)]\nstruct Percent { n: u8, ok: @(n <= 100) }\n\nfn percent(n: u8, y: Snap<Percent>) -> Percent\n    needs(@(n <= 100))\n{\n    reinterpret(n, y)\n}\n\nfn main() {}\n"
+  },
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "cannot prove the target image"
+  }
+}
