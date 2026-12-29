@@ -1,0 +1,655 @@
+// Separate chaining. Heads and links use one-based indices, with zero
+// denoting the empty chain. Growing the buffer cannot invalidate a link.
+use std::alloc::Allocator;
+use std::borrow::Borrow;
+use std::logical::Equiv;
+use std::hash::{Hash, Hasher, DefaultHasher};
+use std::logical::{List, len, get, ModelOf};
+use foundation::logical::{append, set};
+use std::proof::Goal;
+use std::perm::Heap;
+use std::vec::Vec;
+
+// Clients can inspect exact stored keys and values in the logical
+// entry list. The routing link stays private.
+pub struct Entry<K, V> {
+    pub key: K,
+    pub value: V,
+    next: usize,
+}
+
+struct Change<K, V> {
+    old: V,
+    new_entry: Snap<Entry<K, V>>,
+}
+
+fn overwrite<K, V: Copy>(
+    e: &mut Entry<K, V>,
+    value: V,
+    xs: List<Snap<Entry<K, V>>>,
+    i: Nat,
+    h: @(i < len(xs)),
+    read: @(snap!(e) === (get(xs, i) # (h))),
+) -> (r: Change<K, V>)
+    gives(
+        @(snap!(r.old) === (get(xs, i) # (h)).value),
+        @(set(xs, i, snap!(final!(e))) === set(xs, i, r.new_entry)),
+        @(r.new_entry.key === (get(xs, i) # (h)).key),
+        @(r.new_entry.next === (get(xs, i) # (h)).next),
+        @(r.new_entry.value === snap!(value)),
+    )
+{
+    let identity: @(snap!(e.key) === (get(xs, i) # (h)).key) =
+        std::logical::congr(read, |x: Snap<Entry<K, V>>| x.key);
+    let linked: @(snap!(e.next) === (get(xs, i) # (h)).next) =
+        std::logical::congr(read, |x: Snap<Entry<K, V>>| x.next);
+    let prior: @(snap!(e.value) === (get(xs, i) # (h)).value) =
+        std::logical::congr(read, |x: Snap<Entry<K, V>>| x.value);
+    let old = e.value;
+    e.value = value;
+    let new_entry: Snap<Entry<K, V>> = snap!(e);
+    Change { old, new_entry }
+}
+
+// A small deterministic table. Sixteen buckets share one growable
+// allocation. Lookup is linear in the length of one chain. Use only
+// with trusted keys. The fixed builder offers no collision resistance.
+#[derive(!Discard)]
+pub struct HashMap<K: Hash, V: Copy, A: ?Discard + Allocator> {
+    heads: [usize; 16],
+    entries: Vec<Entry<K, V>, A>,
+}
+
+fn bucket<Q: ?Discard + Hash>(key: &Q) -> (i: usize) gives(@(i < 16)) {
+    let mut state = DefaultHasher::new();
+    key.hash(&mut state);
+    (state.finish() % 16) as usize
+}
+
+impl<K: Hash, V: Copy, A: ?Discard + Allocator> HashMap<K, V, A> {
+    pub logic fn entries(self: Snap<Self>) -> List<Snap<Entry<K, V>>> {
+        Vec::elems(self.entries)
+    }
+
+    logic fn expose(s: Snap<Self>) -> @(Self::entries(s) === Vec::elems(s.entries)) {
+        prove!(_) by |g: Goal| g.open(names!(Self::entries)).check()
+    }
+
+    pub fn new() -> (r: Self)
+        gives(@(Self::entries(snap!(r)) === List::Nil), @(len(Self::entries(snap!(r))) === 0))
+    {
+        let s = Self { heads: [0usize; 16], entries: Vec::new() };
+        let eq = Self::expose(snap!(s));
+        let n: @(len(Self::entries(snap!(s))) === len(Vec::elems(snap!(s.entries)))) =
+            std::logical::congr(eq, |xs: List<Snap<Entry<K, V>>>| len(xs));
+        s
+    }
+
+    pub fn len(&self) -> (r: usize) gives(@(r === len(Self::entries(snap!(self))))) {
+        let eq = Self::expose(snap!(self));
+        let n: @(len(Self::entries(snap!(self))) === len(Vec::elems(snap!(self.entries)))) =
+            std::logical::congr(eq, |xs: List<Snap<Entry<K, V>>>| len(xs));
+        self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> (r: bool) gives(@(r <==> len(Self::entries(snap!(self))) === 0)) {
+        self.len() == 0
+    }
+
+    fn find(&self, key: &K, b: usize) -> (r: Option<usize>)
+        needs(@(b < 16))
+        gives(
+            @(match r {
+                Some(i) => i < len(Vec::elems(snap!(self.entries)))
+                    && (
+                        forall |h: @(i < len(Vec::elems(snap!(self.entries))))|
+                            K::model((get(Vec::elems(snap!(self.entries)), i) # (h)).key) == key
+                    ),
+                None => true,
+            }),
+        )
+    {
+        let mut link = self.heads[b];
+        let n = self.entries.len();
+        while 0 < link && link <= n {
+            let i = link - 1;
+            let h: @(i < len(Vec::elems(snap!(self.entries)))) = _;
+            let e = &self.entries.at(i);
+            if e.key == key {
+
+                let stored: @(snap!(e) === (get(Vec::elems(snap!(self.entries)), i) # (h))) = _;
+                let matched: @(K::model(snap!(e.key)) == key) = _;
+                let ok: @(K::model((get(Vec::elems(snap!(self.entries)), i) # (h)).key) == key) =
+                    std::logical::subst(
+                        stored,
+                        |x: Snap<Entry<K, V>>| K::model(x.key) == key,
+                        matched,
+                    );
+                let all: @(
+                    forall |b: @(i < len(Vec::elems(snap!(self.entries))))|
+                        K::model((get(Vec::elems(snap!(self.entries)), i) # (b)).key) == key
+                ) =
+                    |_b: @(i < len(Vec::elems(snap!(self.entries))))| ok;
+                return Some(i);
+            }
+            // Entries link to earlier insertions. Check the direction
+            // locally so the search also terminates on a malformed chain.
+            if e.next >= link {
+                return None;
+            }
+            link = e.next;
+        }
+        None
+    }
+
+    pub logic fn maps(xs: List<Snap<Entry<K, V>>>, key: ModelOf<K>, value: Snap<V>) -> Prop {
+        exists |i: Nat|
+            i < len(xs)
+                && (
+                    forall |h: @(i < len(xs))|
+                        K::model((get(xs, i) # (h)).key) == key
+                            && (get(xs, i) # (h)).value === value
+                )
+    }
+
+    // Expose a matching index without giving clients access to storage.
+    pub logic fn maps_at(
+        xs: List<Snap<Entry<K, V>>>,
+        key: ModelOf<K>,
+        value: Snap<V>,
+        hit: @(Self::maps(xs, key, value)),
+    ) -> @(
+        exists |i: Nat|
+            i < len(xs)
+                && (
+                    forall |h: @(i < len(xs))|
+                        K::model((get(xs, i) # (h)).key) == key
+                            && (get(xs, i) # (h)).value === value
+                )
+    ) {
+        let rule: @(
+            Self::maps(xs, key, value)
+                ==> (
+                    exists |i: Nat|
+                        i < len(xs)
+                            && (
+                                forall |h: @(i < len(xs))|
+                                    K::model((get(xs, i) # (h)).key) == key
+                                        && (get(xs, i) # (h)).value === value
+                            )
+                )
+        ) = prove!(_) by |g: Goal| g.open(names!(Self::maps)).check();
+        rule(hit)
+    }
+
+    pub fn get(&self, key: &K) -> (r: Option<V>)
+        gives(
+            @(match snap!(r) {
+                Some(v) => Self::maps(Self::entries(snap!(self)), key, v),
+                None => true,
+            }),
+        )
+    {
+        match self.find(&key, bucket(&key)) {
+            Some(i) => {
+                let e = &self.entries.at(i);
+
+                let h: @(i < len(Vec::elems(snap!(self.entries)))) = _;
+                let eq: @(snap!(e) === (get(Vec::elems(snap!(self.entries)), i) # (h))) = _;
+                let value: @(
+                    (get(Vec::elems(snap!(self.entries)), i) # (h)).value === snap!(e.value)
+                ) =
+                    std::logical::congr(std::logical::sym(eq), |x: Snap<Entry<K, V>>| x.value);
+                let law: @(
+                    forall |p: @(i < len(Vec::elems(snap!(self.entries))))|
+                        K::model((get(Vec::elems(snap!(self.entries)), i) # (p)).key) == key
+                ) = _;
+                let same = law(h);
+                let both: @(
+                    forall |p: @(i < len(Vec::elems(snap!(self.entries))))|
+                        K::model((get(Vec::elems(snap!(self.entries)), i) # (p)).key) == key
+                            && (get(Vec::elems(snap!(self.entries)), i) # (p)).value
+                                === snap!(e.value)
+                ) =
+                    |_p: @(i < len(Vec::elems(snap!(self.entries))))| _;
+                let hit: @(
+                    exists |j: Nat|
+                        j < len(Vec::elems(snap!(self.entries)))
+                            && (
+                                forall |h: @(j < len(Vec::elems(snap!(self.entries))))|
+                                    K::model((get(Vec::elems(snap!(self.entries)), j) # (h)).key)
+                                        == key
+                                        && (get(Vec::elems(snap!(self.entries)), j) # (h)).value
+                                            === snap!(e.value)
+                            )
+                ) = Exists::Witness(model!(i)) @ _;
+                let present: @(
+                    Self::maps(Vec::elems(snap!(self.entries)), key, snap!(e.value))
+                ) = prove!(_) by |g: Goal| g.open(names!(Self::maps)).check();
+                let view: @(Self::entries(snap!(self)) === Vec::elems(snap!(self.entries))) =
+                    Self::expose(snap!(self));
+                let found: @(Self::maps(Self::entries(snap!(self)), key, snap!(e.value))) =
+                    std::logical::subst(
+                        std::logical::sym(view),
+                        |xs: List<Snap<Entry<K, V>>>| Self::maps(xs, key, snap!(e.value)),
+                        present,
+                    );
+                Some(e.value)
+            },
+            None => None,
+        }
+    }
+
+    pub fn contains_key(&self, key: &K) -> (r: bool)
+        gives(@(r ==> (exists |v: Snap<V>| Self::maps(Self::entries(snap!(self)), key, v))))
+    {
+        match self.get(&key) {
+            Some(value) => {
+                let hit: @(
+                    exists |v: Snap<V>| Self::maps(Self::entries(snap!(self)), key, v)
+                ) = Exists::Witness(snap!(value)) @ _;
+                true
+            },
+            None => false,
+        }
+    }
+
+    // The borrowed key has the same hash trace as its owner. Compare
+    // the borrowed view to disambiguate keys in the same chain.
+    pub fn get_borrowed<Q: ?Discard + Hash>(&self, key: &Q) -> (r: Option<V>)
+    where K: Borrow<Q>
+        gives(
+            @(match snap!(r) {
+                Some(v) => exists |k: ModelOf<K>|
+                    <K as Borrow<Q>>::view(k) == key
+                        && Self::maps(Self::entries(snap!(self)), k, v),
+                None => true,
+            }),
+        )
+    {
+        let b = bucket(&key);
+        let mut link = self.heads[b];
+        let n = self.entries.len();
+        while 0 < link && link <= n {
+            let i = link - 1;
+            let e = &self.entries.at(i);
+            let q = &e.key.borrow();
+            if q == key {
+                let h: @(i < len(Vec::elems(snap!(self.entries)))) = _;
+                let eq: @(snap!(e) === (get(Vec::elems(snap!(self.entries)), i) # (h))) = _;
+                let value: @(
+                    (get(Vec::elems(snap!(self.entries)), i) # (h)).value === snap!(e.value)
+                ) =
+                    std::logical::congr(std::logical::sym(eq), |x: Snap<Entry<K, V>>| x.value);
+                let myself = <ModelOf<K> as Equiv>::refl(model!(e.key));
+                let same: @(
+                    K::model((get(Vec::elems(snap!(self.entries)), i) # (h)).key) == e.key
+                ) =
+                    std::logical::subst(
+                        eq,
+                        |x: Snap<Entry<K, V>>| K::model(x.key) == e.key,
+                        myself,
+                    );
+                let both: @(
+                    forall |p: @(i < len(Vec::elems(snap!(self.entries))))|
+                        K::model((get(Vec::elems(snap!(self.entries)), i) # (p)).key) == e.key
+                            && (get(Vec::elems(snap!(self.entries)), i) # (p)).value
+                                === snap!(e.value)
+                ) =
+                    |_p: @(i < len(Vec::elems(snap!(self.entries))))| _;
+                let hit: @(
+                    exists |j: Nat|
+                        j < len(Vec::elems(snap!(self.entries)))
+                            && (
+                                forall |h: @(j < len(Vec::elems(snap!(self.entries))))|
+                                    K::model((get(Vec::elems(snap!(self.entries)), j) # (h)).key)
+                                        == e.key
+                                        && (get(Vec::elems(snap!(self.entries)), j) # (h)).value
+                                            === snap!(e.value)
+                            )
+                ) = Exists::Witness(model!(i)) @ _;
+                let present: @(
+                    Self::maps(Vec::elems(snap!(self.entries)), e.key, snap!(e.value))
+                ) = prove!(_) by |g: Goal| g.open(names!(Self::maps)).check();
+                let view: @(Self::entries(snap!(self)) === Vec::elems(snap!(self.entries))) =
+                    Self::expose(snap!(self));
+                let found: @(Self::maps(Self::entries(snap!(self)), e.key, snap!(e.value))) =
+                    std::logical::subst(
+                        std::logical::sym(view),
+                        |xs: List<Snap<Entry<K, V>>>| Self::maps(xs, e.key, snap!(e.value)),
+                        present,
+                    );
+                let image: @(q === <K as Borrow<Q>>::view(e.key)) = _;
+                let yes: @(q == key) = _;
+                let matched: @(<K as Borrow<Q>>::view(e.key) == key) =
+                    std::logical::subst(image, |z: ModelOf<Q>| z == key, yes);
+                let hit_key: @(
+                    exists |k: ModelOf<K>|
+                        <K as Borrow<Q>>::view(k) == key
+                            && Self::maps(Self::entries(snap!(self)), k, snap!(e.value))
+                ) = Exists::Witness(model!(e.key)) @ _;
+                return Some(e.value);
+            }
+            // Entries link to earlier insertions. Check the direction
+            // locally so the search also terminates on a malformed chain.
+            if e.next >= link {
+                return None;
+            }
+            link = e.next;
+        }
+        None
+    }
+
+    pub logic fn added(
+        xs: List<Snap<Entry<K, V>>>,
+        ys: List<Snap<Entry<K, V>>>,
+        k: Snap<K>,
+        v: Snap<V>,
+    ) -> Prop {
+        exists |e: Snap<Entry<K, V>>|
+            e.key === k && e.value === v && ys === append(xs, List::Cons(e, List::Nil))
+    }
+
+    pub logic fn replaced(
+        xs: List<Snap<Entry<K, V>>>,
+        ys: List<Snap<Entry<K, V>>>,
+        k: ModelOf<K>,
+        old: Snap<V>,
+        v: Snap<V>,
+    ) -> Prop {
+        exists |i: Nat|
+            i < len(xs)
+                && (
+                    forall |h: @(i < len(xs))|
+                        K::model((get(xs, i) # (h)).key) == k && (get(xs, i) # (h)).value === old
+                            && (
+                                exists |e: Snap<Entry<K, V>>|
+                                    e.key === (get(xs, i) # (h)).key && e.value === v
+                                        && e.next === (get(xs, i) # (h)).next
+                                        && ys === set(xs, i, e)
+                            )
+                )
+    }
+
+    logic fn transition(
+        xs: List<Snap<Entry<K, V>>>,
+        ys: List<Snap<Entry<K, V>>>,
+        k: Snap<K>,
+        v: Snap<V>,
+        pair0: Snap<(K, V)>,
+        r: Snap<Result<Option<V>, (K, V)>>,
+    ) -> Prop {
+        match r {
+            Ok(prior) => match prior {
+                Some(old) => len(ys) === len(xs) && Self::replaced(xs, ys, K::model(k), old, v),
+                None => len(ys) === len(xs) + 1 && Self::added(xs, ys, k, v),
+            },
+            Err(pair) => pair === pair0 && ys === xs,
+        }
+    }
+
+    // An equal key keeps its original representation. A new key joins
+    // the end of the entry list. Failure returns both inputs unchanged.
+    pub fn try_insert(&mut self, key: K, value: V) -> (r: Result<Option<V>, (K, V)>)
+        needs(&Heap, alloc: &mut A)
+        gives(
+            @(match snap!(r) {
+                Ok(prior) => match prior {
+                    Some(old) => len(Self::entries(snap!(final!(self))))
+                        === len(Self::entries(snap!(self)))
+                        && Self::replaced(
+                            Self::entries(snap!(self)),
+                            Self::entries(snap!(final!(self))),
+                            key,
+                            old,
+                            snap!(value),
+                        ),
+                    None => len(Self::entries(snap!(final!(self))))
+                        === len(Self::entries(snap!(self))) + 1
+                        && Self::added(
+                            Self::entries(snap!(self)),
+                            Self::entries(snap!(final!(self))),
+                            snap!(key),
+                            snap!(value),
+                        ),
+                },
+                Err(pair) => pair === snap!((key, value))
+                    && Self::entries(snap!(final!(self))) === Self::entries(snap!(self)),
+            }),
+        )
+    {
+        let before: Snap<Self> = snap!(self);
+        let k: Snap<K> = snap!(key);
+        let v: Snap<V> = snap!(value);
+        let pair0: Snap<(K, V)> = snap!((key, value));
+        let r = self.insert_raw(key, value);
+        let left: @(Self::entries(before) === Vec::elems(before.entries)) = Self::expose(before);
+        let right: @(Self::entries(snap!(self)) === Vec::elems(snap!(self.entries))) =
+            Self::expose(snap!(self));
+        let concrete: @(
+            Self::transition(
+                Vec::elems(before.entries),
+                Vec::elems(snap!(self.entries)),
+                k,
+                v,
+                pair0,
+                snap!(r),
+            )
+        ) = prove!(_) by |g: Goal| g.open(names!(Self::transition)).check();
+        let start: @(
+            Self::transition(
+                Self::entries(before),
+                Vec::elems(snap!(self.entries)),
+                k,
+                v,
+                pair0,
+                snap!(r),
+            )
+        ) =
+            std::logical::subst(
+                std::logical::sym(left),
+                |xs: List<Snap<Entry<K, V>>>| Self::transition(
+                    xs,
+                    Vec::elems(snap!(self.entries)),
+                    k,
+                    v,
+                    pair0,
+                    snap!(r),
+                ),
+                concrete,
+            );
+        let end: @(
+            Self::transition(
+                Self::entries(before),
+                Self::entries(snap!(self)),
+                k,
+                v,
+                pair0,
+                snap!(r),
+            )
+        ) =
+            std::logical::subst(
+                std::logical::sym(right),
+                |ys: List<Snap<Entry<K, V>>>| Self::transition(
+                    Self::entries(before),
+                    ys,
+                    k,
+                    v,
+                    pair0,
+                    snap!(r),
+                ),
+                start,
+            );
+        let promise: @(
+            Self::transition(
+                Self::entries(before),
+                Self::entries(snap!(self)),
+                k,
+                v,
+                pair0,
+                snap!(r),
+            )
+                ==> match snap!(r) {
+                    Ok(prior) => match prior {
+                        Some(old) => len(Self::entries(snap!(self))) === len(Self::entries(before))
+                            && Self::replaced(
+                                Self::entries(before),
+                                Self::entries(snap!(self)),
+                                K::model(k),
+                                old,
+                                v,
+                            ),
+                        None => len(Self::entries(snap!(self))) === len(Self::entries(before)) + 1
+                            && Self::added(Self::entries(before), Self::entries(snap!(self)), k, v),
+                    },
+                    Err(pair) => pair === pair0
+                        && Self::entries(snap!(self)) === Self::entries(before),
+                }
+        ) = prove!(_) by |g: Goal| g.open(names!(Self::transition)).check();
+        let guarantee = promise(end);
+        r
+    }
+
+    // The vector guarantees are in terms of Vec::elems. Translate
+    // them to the public entries model in try_insert.
+    fn insert_raw(&mut self, key: K, value: V) -> (r: Result<Option<V>, (K, V)>)
+        needs(&Heap, alloc: &mut A)
+        gives(
+            @(match snap!(r) {
+                Ok(prior) => match prior {
+                    Some(old) => len(Vec::elems(snap!(final!(self)).entries))
+                        === len(Vec::elems(snap!(self.entries)))
+                        && Self::replaced(
+                            Vec::elems(snap!(self.entries)),
+                            Vec::elems(snap!(final!(self)).entries),
+                            key,
+                            old,
+                            snap!(value),
+                        ),
+                    None => len(Vec::elems(snap!(final!(self)).entries))
+                        === len(Vec::elems(snap!(self.entries))) + 1
+                        && Self::added(
+                            Vec::elems(snap!(self.entries)),
+                            Vec::elems(snap!(final!(self)).entries),
+                            snap!(key),
+                            snap!(value),
+                        ),
+                },
+                Err(pair) => pair === snap!((key, value))
+                    && Vec::elems(snap!(final!(self)).entries) === Vec::elems(snap!(self.entries)),
+            }),
+        )
+    {
+        let b = bucket(&key);
+        match self.find(&key, b) {
+            Some(i) => {
+                let xs: List<Snap<Entry<K, V>>> = Vec::elems(snap!(self.entries));
+                let h: @(i < len(Vec::elems(snap!(self.entries)))) = _;
+                let law: @(
+                    forall |p: @(i < len(Vec::elems(snap!(self.entries))))|
+                        K::model((get(Vec::elems(snap!(self.entries)), i) # (p)).key) == key
+                ) = _;
+                let same = law(h);
+                let change = overwrite(&mut self.entries.at_mut(i), value, xs, model!(i), h, _);
+                let old = change.old;
+                let new_entry: Snap<Entry<K, V>> = change.new_entry;
+                let b: @(i < len(xs)) = h;
+                let changed: @(Vec::elems(snap!(self.entries)) === set(xs, i, new_entry)) = _;
+                let kept: @(
+                    exists |x: Snap<Entry<K, V>>|
+                        x.key === (get(xs, i) # (b)).key && x.value === snap!(value)
+                            && x.next === (get(xs, i) # (b)).next
+                            && Vec::elems(snap!(self.entries)) === set(xs, i, x)
+                ) = Exists::Witness(new_entry) @ _;
+                let both: @(
+                    forall |p: @(i < len(xs))|
+                        K::model((get(xs, i) # (p)).key) == key
+                            && (get(xs, i) # (p)).value === snap!(old)
+                            && (
+                                exists |x: Snap<Entry<K, V>>|
+                                    x.key === (get(xs, i) # (p)).key && x.value === snap!(value)
+                                        && x.next === (get(xs, i) # (p)).next
+                                        && Vec::elems(snap!(self.entries)) === set(xs, i, x)
+                            )
+                ) =
+                    |_p: @(i < len(xs))| _;
+                let done: @(
+                    exists |j: Nat|
+                        j < len(xs)
+                            && (
+                                forall |p: @(j < len(xs))|
+                                    K::model((get(xs, j) # (p)).key) == key
+                                        && (get(xs, j) # (p)).value === snap!(old)
+                                        && (
+                                            exists |x: Snap<Entry<K, V>>|
+                                                x.key === (get(xs, j) # (p)).key
+                                                    && x.value === snap!(value)
+                                                    && x.next === (get(xs, j) # (p)).next
+                                                    && Vec::elems(snap!(self.entries))
+                                                        === set(xs, j, x)
+                                        )
+                            )
+                ) = Exists::Witness(model!(i)) @ _;
+                let updated: @(
+                    Self::replaced(
+                        xs,
+                        Vec::elems(snap!(self.entries)),
+                        key,
+                        snap!(old),
+                        snap!(value),
+                    )
+                ) = prove!(_) by |g: Goal| g.open(names!(Self::replaced)).check();
+                Ok(Some(old))
+            },
+            None => {
+                let e = Entry { key, value, next: self.heads[b] };
+                let entry: Snap<Entry<K, V>> = snap!(e);
+                let old: List<Snap<Entry<K, V>>> = Vec::elems(snap!(self.entries));
+                match self.entries.push(e) {
+                    Ok(_) => {
+                        self.heads[b] = self.entries.len();
+                        let hit: @(
+                            exists |x: Snap<Entry<K, V>>|
+                                x.key === entry.key && x.value === entry.value
+                                    && Vec::elems(snap!(self.entries))
+                                        === append(old, List::Cons(x, List::Nil))
+                        ) = Exists::Witness(entry) @ _;
+                        let more: @(
+                            Self::added(
+                                old,
+                                Vec::elems(snap!(self.entries)),
+                                entry.key,
+                                entry.value,
+                            )
+                        ) = prove!(_) by |g: Goal| g.open(names!(Self::added)).check();
+                        Ok(None)
+                    },
+                    Err(rejected) => Err((rejected.key, rejected.value)),
+                }
+            },
+        }
+    }
+
+    pub fn clear(&mut self)
+        gives(
+            @(Self::entries(snap!(final!(self))) === List::Nil),
+            @(len(Self::entries(snap!(final!(self)))) === 0),
+        )
+    {
+        self.entries.clear();
+        self.heads = [0usize; 16];
+        let eq = Self::expose(snap!(self));
+        let none: @(Self::entries(snap!(self)) === List::Nil) = _;
+        let size: @(len(Self::entries(snap!(self))) === len<Snap<Entry<K, V>>>(List::Nil)) =
+            std::logical::congr(none, |xs: List<Snap<Entry<K, V>>>| len(xs));
+        let nil = foundation::logical::len_nil<Snap<Entry<K, V>>>();
+    }
+
+    // Release the buffer with the same allocator type used at growth.
+    pub fn deinit(self) needs(alloc: &mut A) {
+        let HashMap { heads: _heads, entries } = self;
+        let mut data = entries;
+        data.clear();
+        data.deinit();
+    }
+}

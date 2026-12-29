@@ -1,0 +1,18 @@
+use std::collections::HashMap;
+use std::perm::Heap;
+
+fn lookup_can_miss(m: &HashMap<u32, u32, Malloc>, k: &u32) {
+    let r = m.get(&k);
+    let _hit: @(snap!(r) === Some(snap!(k))) = _; //~ error[P0312]
+}
+
+fn replacement_need_not_grow(m: &mut HashMap<u32, u32, Malloc>) needs(&Heap) {
+    let n = m.len();
+    match m.try_insert(1, 2) {
+        Ok(_) => {
+            let now = m.len();
+            let _more: @(n < now) = _; //~ error[P0312]
+        },
+        Err(_) => (),
+    }
+}
