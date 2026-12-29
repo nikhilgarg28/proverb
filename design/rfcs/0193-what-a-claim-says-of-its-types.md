@@ -89,7 +89,7 @@ pub trait Sole<K: Corp, I>: State<K::Stake, I> { .. }                   // nobod
 pub trait Still<K: Corp, I>: State<K::Stake, I> { .. }                  // it doesn't change while the claim is lent
 ```
 
-`impl Over<Heap, Loc> for Filled<T> { type Of = (T,); .. }` is what `Box<T, A>` rests on. `Bare`, the fourth, goes: a
+`impl Over<Heap, Loc> for Full<T> { type Of = (T,); .. }` is what `Box<T, A>` rests on. `Bare`, the fourth, goes: a
 claim that owns nothing of value has an `Of` that doesn't list it. `Weak<T>` lists only a private type of std. `Still`
 isn't needed for memory that is `Exact`, where the third law says it for all claims.
 
