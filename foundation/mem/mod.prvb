@@ -1251,9 +1251,25 @@ fn borrow_view_mut<A: ?Discard + IntoBytes + FromBytes, B: ?Discard + IntoBytes 
         @(A::reads(B::bytes(snap!(final!(b))), snap!(final!(a)))),
     );
 
-// For a fitted layout, the reader class supplies completeness. The
-// writer and reader together supply transport on equal extents. Use
-// the two laws only at the selected source and destination types.
+// The reader's meaning, the writer's encode law and uniqueness are
+// ordinary proofs. What remains for the machine is a complete decoder
+// and transport for a common data image with no protected parts.
+logic fn byte_transport<A: ?Discard + IntoBytes, B: TryFromBytes>(
+    a: Snap<A>, b: Snap<B>,
+    size: @(layout_size<A>() === layout_size<B>()),
+    read: @(B::reads(A::bytes(a), b)),
+    common: @(layout_size<A>() === layout_size<B>() ==>
+        (forall |bs: List<Snap<u8>>| forall |x: Snap<B>|
+            A::represents(bs, a) ==> B::represents(bs, x) ==> reinterprets<A, B>(a, x))),
+) -> @(reinterprets<A, B>(a, b)) {
+    let count = A::bytes_count(a);
+    let ready: @(fits<A>(len(A::bytes(a)))) = prove!(_) by |g: Goal| g.open(names!(fits, value_size)).check();
+    let source = A::encode(a, ready);
+    let meaning = B::meaning(A::bytes(a), b);
+    let target: @(B::represents(A::bytes(a), b)) = _;
+    common(size)(A::bytes(a))(b)(source)(target)
+}
+
 logic fn byte_certificate<A: ?Discard + IntoBytes, B: TryFromBytes>(
     a: Snap<A>,
     size: @(layout_size<A>() === layout_size<B>()),
@@ -1262,7 +1278,8 @@ logic fn byte_certificate<A: ?Discard + IntoBytes, B: TryFromBytes>(
     layout_fits<A>() ==> layout_fits<B>()
         ==> (B::valid(A::bytes(a)) ==> (exists |b: Snap<B>| B::reads(A::bytes(a), b)))
         ==> (layout_size<A>() === layout_size<B>() ==>
-            (forall |b: Snap<B>| B::reads(A::bytes(a), b) ==> reinterprets<A, B>(a, b)))
+            (forall |bs: List<Snap<u8>>| forall |b: Snap<B>|
+                A::represents(bs, a) ==> B::represents(bs, b) ==> reinterprets<A, B>(a, b)))
         ==> request<B>(
             |b: Snap<B>| reinterprets<A, B>(a, b),
             |b: Snap<B>| B::reads(A::bytes(a), b),
@@ -1271,11 +1288,13 @@ logic fn byte_certificate<A: ?Discard + IntoBytes, B: TryFromBytes>(
     |_fa: @(layout_fits<A>())| |fb: @(layout_fits<B>())|
         |complete: @(B::valid(A::bytes(a)) ==> (exists |b: Snap<B>| B::reads(A::bytes(a), b)))|
             |transfer: @(layout_size<A>() === layout_size<B>() ==>
-                (forall |b: Snap<B>| B::reads(A::bytes(a), b) ==> reinterprets<A, B>(a, b)))|
+                (forall |bs: List<Snap<u8>>| forall |b: Snap<B>|
+                    A::represents(bs, a) ==> B::represents(bs, b) ==> reinterprets<A, B>(a, b)))|
                 request_bytes<B>(
                     A::bytes(a),
                     |b: Snap<B>| reinterprets<A, B>(a, b),
-                    transfer(size),
+                    |b: Snap<B>| |read: @(B::reads(A::bytes(a), b))|
+                        byte_transport<A, B>(a, b, size, read, transfer),
                     complete(valid),
                     fb,
                 )
@@ -1293,8 +1312,8 @@ fn take_representation<A: ?Discard + IntoBytes, B: TryFromBytes>(a: A) -> (b: B)
                 ==> (B::valid(A::bytes(snap!(a))) ==>
                     (exists |x: Snap<B>| B::reads(A::bytes(snap!(a)), x)))
                 ==> (layout_size<A>() === layout_size<B>() ==>
-                    (forall |x: Snap<B>|
-                        B::reads(A::bytes(snap!(a)), x) ==> reinterprets<A, B>(snap!(a), x)))
+                    (forall |bs: List<Snap<u8>>| forall |x: Snap<B>|
+                        A::represents(bs, snap!(a)) ==> B::represents(bs, x) ==> reinterprets<A, B>(snap!(a), x)))
                 ==> request<B>(
                     |x: Snap<B>| reinterprets<A, B>(snap!(a), x),
                     |x: Snap<B>| B::reads(A::bytes(snap!(a)), x),

@@ -253,6 +253,21 @@ test the proposed compiler boundary against current Core and the machine.
   components can pass that test with a parent obligation still outstanding.
   Restoring a single record requires the reassembled, typed whole value.
   The module states that extra guard. Wiring it to the lens is still due.
+* [FieldLens](../../lean/Proverb/CoreSpec/FieldLens.lean) characterizes
+  a one-field wrapper's restoration obligation. A setter uses the
+  replacement's dependent proof. It preserves the exact typed parts
+  and the set of accepted images in both directions.
+* [OwnerPartition](../../lean/Proverb/CoreSpec/OwnerPartition.lean)
+  proves preservation of live cells, empty cells, unrelated records,
+  holdings and storage. The proof for structural owners uses the actual
+  bytes of a field even when its representation allows several paddings.
+  It keeps logical indices when a cell occupies zero bytes. The byte
+  recast uses a positive stride and an exclusive carve of both grids.
+* [ByteCertificate](../../lean/Proverb/CoreSpec/ByteCertificate.lean)
+  relates a successful machine decoder to a witness and proves transport
+  from a common data image with empty protected sequences. It also
+  gives a counterexample to deriving completeness from a one-way
+  soundness proof for a validator.
 * [MoveForwarder](../../lean/Proverb/CoreSpec/MoveForwarder.lean)
   checks the complete runtime shape of a library wrapper with two type
   parameters, a moved argument and one returned temporary. The call must
@@ -272,8 +287,9 @@ proverb check spikes/representation-proofs/Witness.prvb --offline --threads 1
 proverb check spikes/representation-proofs/Headers.prvb --offline --threads 1
 ```
 
-The production check audits each public theorem and tries nine changes
-in temporary files. It drops the mandatory seal, shifts a ghost to the
+The production check audits each public theorem and tries thirteen changes
+in temporary files. It drops the capacity equality, discards a replacement,
+changes a length ratio, rejects a legal erased argument, drops the mandatory seal, shifts a ghost to the
 next field, permits copying a marked record, drops opaque objects from
 the field correspondence,
 removes the incoming holding, makes the first write win, allows a
@@ -307,6 +323,6 @@ them. There is no decomposition of an enum, a union, a foreign object
 or a nominal owner. Its claims are about Core and the machine. They
 depend on faithful Rust lowering, per-record decoder laws and the
 original place protocol. The theorems give no authority to open foreign
-memory or other protected protocols. Escaping views, a temporarily
-uninitialized field and retagging a multi-cell allocation require
-separate reasoning.
+memory or other protected protocols. A general escaping lens still needs
+a proof for temporarily uninitialized fields and nested loans. The owned
+transition requires the entire exclusive carve and the original receipt.

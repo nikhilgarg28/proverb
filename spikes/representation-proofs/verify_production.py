@@ -10,7 +10,7 @@ LEAN = Path(__file__).resolve().parents[2] / "lean"
 CORE = LEAN / "Proverb/CoreSpec"
 MODULES = ("Protection", "ProtectedMove", "RecordTranslation", "RepresentationImage",
            "SharedProjection", "RecordProjection", "WriteProjection", "ReleaseGuard",
-           "MoveForwarder", "Consuming", "LoanCount")
+           "MoveForwarder", "Consuming", "LoanCount", "FieldLens", "OwnerPartition", "ByteCertificate")
 PREFIX = "Proverb.CoreSpec.Kernel.Protection."
 STANDARD = {"propext", "Classical.choice", "Quot.sound"}
 
@@ -36,7 +36,7 @@ def audit(tmp):
     if len(names) != len(set(names)) or not names:
         raise SystemExit("Expected distinct public theorem names")
     path = tmp / "Axioms.lean"
-    path.write_text("import Proverb.CoreSpec.LoanCount\nimport Proverb.CoreSpec.Consuming\nimport Proverb.CoreSpec.MoveForwarder\n"
+    path.write_text("import Proverb.CoreSpec.ByteCertificate\nimport Proverb.CoreSpec.OwnerPartition\nimport Proverb.CoreSpec.FieldLens\nimport Proverb.CoreSpec.LoanCount\nimport Proverb.CoreSpec.Consuming\nimport Proverb.CoreSpec.MoveForwarder\n"
                     "import Proverb.CoreSpec.ReleaseGuard\nimport Proverb.CoreSpec.RecordTranslation\n"
                     + "".join(f"#print axioms {n}\n" for n in names))
     result = check(path)
@@ -50,6 +50,11 @@ def audit(tmp):
 
 def mutants(tmp):
     cases = [
+        ("OwnerPartition", "k * s = j * d ∧ n * s = m * d", "k * s = j * d ∧ True",
+         "Invalid rewrite argument"),
+        ("FieldLens", "⟨y, restores_iff.mp restore y⟩", "_x", "rfl"),
+        ("LoanCount", "some (true, s / d)", "some (true, s / d + 1)", "Type mismatch"),
+        ("MoveForwarder", "f.indices.length ≤ 1", "f.indices.isEmpty", "did not evaluate to `true`"),
         ("RecordTranslation", ".seal u :: extraMarks u p", "extraMarks u p",
          "case ptr"),
         ("RecordTranslation", "⟨t, S.Vs.ghost (src i t).val,", "⟨t, S.Vs.ghost (src (i+1) t).val,",
@@ -86,7 +91,8 @@ if __name__ == "__main__":
     os.environ.pop("LEAN_PATH", None)
     subprocess.run(["lake", "build", "Proverb.CoreSpec.ReleaseGuard",
                     "Proverb.CoreSpec.RecordTranslation", "Proverb.CoreSpec.Consuming",
-                    "Proverb.CoreSpec.MoveForwarder"], cwd=LEAN, check=True)
+                    "Proverb.CoreSpec.MoveForwarder", "Proverb.CoreSpec.FieldLens",
+                    "Proverb.CoreSpec.OwnerPartition", "Proverb.CoreSpec.ByteCertificate"], cwd=LEAN, check=True)
     subprocess.run(["lake", "env", "lean", "--run", "RepresentationTests.lean"], cwd=LEAN, check=True)
     with tempfile.TemporaryDirectory(prefix="production-repr-") as work:
         audit(Path(work))
