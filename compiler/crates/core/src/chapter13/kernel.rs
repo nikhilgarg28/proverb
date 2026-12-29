@@ -7553,7 +7553,17 @@ impl<'p> Kernel<'p> {
 
     /// What the instantiation `s` puts in for the variables `asked` for:
     /// those of its type parameters, then its own.
-    fn terms_of(&self, st: &mut Store, s: &Inst, asked: &Asked) -> Vec<(String, Tm)> {
+    fn terms_of(
+        &self,
+        st: &mut Store,
+        s: &Inst,
+        asked: impl FnOnce(&Store) -> Asked,
+    ) -> Vec<(String, Tm)> {
+        if s.types.is_empty() {
+            // Its own are there already.
+            return s.terms.clone();
+        }
+        let asked = asked(st);
         let of_types = |x: &String| s.types.iter().any(|(a, _)| is_of(x, a));
         let names: Vec<String> = asked
             .0
@@ -7617,18 +7627,22 @@ impl<'p> Kernel<'p> {
     }
 
     pub fn subst(&self, st: &mut Store, s: &Inst, a: &LogicalTy) -> LogicalTy {
-        let asked = Asked::by(|note| {
-            a.any_var(st, note);
-        });
-        let terms = self.terms_of(st, s, &asked);
+        let asked = |st: &Store| {
+            Asked::by(|note| {
+                a.any_var(st, note);
+            })
+        };
+        let terms = self.terms_of(st, s, asked);
         a.subst(st, &terms)
     }
 
     pub fn subst_tm(&self, st: &mut Store, s: &Inst, t: &Tm) -> Tm {
-        let asked = Asked::by(|note| {
-            t.any_var(st, note);
-        });
-        let terms = self.terms_of(st, s, &asked);
+        let asked = |st: &Store| {
+            Asked::by(|note| {
+                t.any_var(st, note);
+            })
+        };
+        let terms = self.terms_of(st, s, asked);
         t.subst(st, &terms)
     }
 
@@ -7653,10 +7667,12 @@ impl<'p> Kernel<'p> {
     /// its parameters first takes the evidence of the bound it projects
     /// from, which then becomes the evidence the instantiation gives.
     pub fn subst_ty(&self, st: &mut Store, s: &Inst, t: &Ty) -> Ty {
-        let asked = Asked::by(|note| {
-            t.any_term_var(st, note);
-        });
-        let terms = self.terms_of(st, s, &asked);
+        let asked = |st: &Store| {
+            Asked::by(|note| {
+                t.any_term_var(st, note);
+            })
+        };
+        let terms = self.terms_of(st, s, asked);
         let impls = self.impls();
         let u = impls
             .annotate_ev(

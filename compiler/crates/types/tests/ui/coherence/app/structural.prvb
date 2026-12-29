@@ -1,8 +1,8 @@
 trait Tag {}
 impl Tag for (u32,bool) {}
 impl Tag for (u32,bool) {}
-impl Tag for [u32;2] {}
-impl Tag for [u32;2] {}
+impl<const N: usize> Tag for [u32;N] {}
+impl<const M: usize> Tag for [u32;M] {}
 impl Tag for [u32] {}
 impl Tag for [u32] {}
 trait Get<T> {fn get(&self)->T;}

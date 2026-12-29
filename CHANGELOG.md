@@ -3,6 +3,18 @@
 What changed in the specification and why. The specification itself states
 only the current rules; the history lives here.
 
+## 2026-12-29
+
+### One boundary for every other language (RFC 0115, accepted, being built)
+
+- Foreign declarations are written `import c "header.h" { .. }`, and `use` is for Proverb modules only (`mod.import`).
+- Borrows, slices, `Box`, foreign objects (`Foreign<T>`), `&CStr`, `Option`, `Result` and callbacks cross in both
+  directions, besides plain values. Exported functions may borrow or take the roots they need
+  ([chapter 115](spec/115-proposed-foreign-boundary.md)).
+- What a foreign caller and a foreign function promise is written out (`foreign.caller`, `foreign.frame`), and the trust
+  report lists it. A foreign object stays on its thread unless its declaration claims otherwise.
+- Ordinary code may call an `extern fn` pointer (`trust.abi.call`).
+
 ## 2026-12-27
 
 ### Four more steps for claims (RFC 0174, accepted)
@@ -742,6 +754,20 @@ on main through the landing steps.
   `False`. The owner accepted the RFC on 2026-12-13.
 
 ## 2026-12-12
+
+### `Some`, the static trait value type (RFC 0066)
+
+- `gen.some.*` (new, chapter 23): `Some<|S: B| -> Body>` hides a type
+  where a function's parameter, result or `let` type says so. A result
+  hides one type per function and generic arguments; a parameter is an
+  anonymous type parameter; a `let` has its own opaque type. Hiding is
+  implicit, there is no constructor, and a `Some` has no run-time
+  representation. A compile-time-only function hides a type per call,
+  and in it the opaque type of a `let` or call does not leave its block.
+  The type checker enforces opacity; the core sees hidden types.
+- `syntax.any.type` and `mod.prelude` (revised): `Some` is declared in
+  `std::any`, is in the prelude, and takes the binder form.
+- The owner accepted the RFC on PR #196.
 
 ### Numerals as values of bounded integer types ([RFC 0068](design/rfcs/0068-bounded-integer-numerals.md))
 
