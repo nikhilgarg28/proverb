@@ -115,8 +115,9 @@ Accesses to distinct fields of one struct do not conflict.
 r[values.exclusive.elements]
 Two `&mut` accesses to elements of one built-in slice or array are allowed
 when their indices are proved different. The obligation is discharged as a
-hole. For any other type, indexing is an accessor that borrows the whole
-receiver.
+hole. Two accesses at the same evaluated index snapshot are always
+rejected, whatever facts are in scope. For any other type, indexing is an
+accessor that borrows the whole receiver.
 
 r[values.element.move]
 An element of a built-in array or slice is never moved out. It is copied if
@@ -142,6 +143,11 @@ initialized or moved-out.
 r[values.open.move]
 Moving a field out of a place opens the place and leaves the field
 moved-out. At run time this is a bitwise copy; there is no flag.
+
+r[values.moved]
+A local whose value has been moved out may not be read, borrowed, or moved
+again. An assignment may initialize it where the ordinary assignment rules
+permit it. Ending the scope of a moved local does not drop its former value.
 
 r[values.open.use]
 While a place is open, each initialized field may be used on its own.

@@ -1,0 +1,9 @@
+//~ question: Can a moved local be passed by value again?
+//~ spec: values.moved
+
+struct R { n: u32 }
+fn consume(r: R) {}
+fn run(r: R) {
+    consume(r);
+    consume(r); //~ error[P0310]: moved
+}
