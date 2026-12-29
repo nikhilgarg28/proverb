@@ -1,0 +1,21 @@
+pub spec mod cell {
+    pub fn set(dst: &mut u32, x: u32) gives(@(final!(dst) === x));
+
+    pub fn get(src: &u32) -> (r: u32) gives(@(r === src));
+}
+
+impl mod cell {
+    fn set(dst: &mut u32, x: u32) gives(@(final!(dst) === x)) {
+        dst = x;
+    }
+
+    fn get(src: &u32) -> (r: u32) gives(@(r === src)) {
+        src
+    }
+
+    fn read_back(dst: &mut u32, x: u32) {
+        let _ # (_w) = set(&mut dst, x);
+        let y # (_r) = get(&dst);
+        prove!(y === x);
+    }
+}
