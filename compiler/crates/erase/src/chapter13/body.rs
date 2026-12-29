@@ -1823,6 +1823,20 @@ impl<'p> Fx<'_, 'p> {
             }
             c::RVal::Array { elems, .. } => Some(Value::Array(self.operands(elems)?)),
             c::RVal::Repeated { o, .. } => match self.operand(o)? {
+                // Const specialization can make the destination empty. The
+                // initializer has already run. The runtime repeat instruction
+                // requires a positive count, just as for a literal count.
+                Some(_)
+                    if matches!(
+                        t,
+                        Ty::Array {
+                            len: c::Len::Lit { n: 0 },
+                            ..
+                        }
+                    ) =>
+                {
+                    Some(Value::Array(Vec::new()))
+                }
                 Some(o) => Some(Value::ArrayRepeat(o)),
                 None => return Err(unsupported("an array of logical values")),
             },

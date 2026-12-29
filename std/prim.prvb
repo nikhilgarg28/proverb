@@ -83,7 +83,12 @@ impl i128 {
             ),
         )
     {
-        ..
+        let (_wrapped, overflow) = self.overflowing_add(b);
+        if overflow {
+            None
+        } else {
+            Some(self + b)
+        }
     }
 
     #[attr(Lang { item: "intrinsic.add.overflowing.i128" })]
@@ -1350,7 +1355,12 @@ impl i16 {
             ),
         )
     {
-        ..
+        let (_wrapped, overflow) = self.overflowing_add(b);
+        if overflow {
+            None
+        } else {
+            Some(self + b)
+        }
     }
 
     #[attr(Lang { item: "intrinsic.add.overflowing.i16" })]
@@ -2541,7 +2551,12 @@ impl i32 {
             ),
         )
     {
-        ..
+        let (_wrapped, overflow) = self.overflowing_add(b);
+        if overflow {
+            None
+        } else {
+            Some(self + b)
+        }
     }
 
     #[attr(Lang { item: "intrinsic.add.overflowing.i32" })]
@@ -3763,7 +3778,12 @@ impl i64 {
             ),
         )
     {
-        ..
+        let (_wrapped, overflow) = self.overflowing_add(b);
+        if overflow {
+            None
+        } else {
+            Some(self + b)
+        }
     }
 
     #[attr(Lang { item: "intrinsic.add.overflowing.i64" })]
@@ -5011,7 +5031,12 @@ impl i8 {
             ),
         )
     {
-        ..
+        let (_wrapped, overflow) = self.overflowing_add(b);
+        if overflow {
+            None
+        } else {
+            Some(self + b)
+        }
     }
 
     #[attr(Lang { item: "intrinsic.add.overflowing.i8" })]
@@ -6182,7 +6207,12 @@ impl isize {
             ),
         )
     {
-        ..
+        let (_wrapped, overflow) = self.overflowing_add(b);
+        if overflow {
+            None
+        } else {
+            Some(self + b)
+        }
     }
 
     #[attr(Lang { item: "intrinsic.add.overflowing.isize" })]
@@ -7435,7 +7465,12 @@ impl u128 {
             ),
         )
     {
-        ..
+        let (_wrapped, overflow) = self.overflowing_add(b);
+        if overflow {
+            None
+        } else {
+            Some(self + b)
+        }
     }
 
     #[attr(Lang { item: "intrinsic.add.overflowing.u128" })]
@@ -8619,7 +8654,12 @@ impl u16 {
             ),
         )
     {
-        ..
+        let (_wrapped, overflow) = self.overflowing_add(b);
+        if overflow {
+            None
+        } else {
+            Some(self + b)
+        }
     }
 
     #[attr(Lang { item: "intrinsic.add.overflowing.u16" })]
@@ -9675,7 +9715,12 @@ impl u32 {
             ),
         )
     {
-        ..
+        let (_wrapped, overflow) = self.overflowing_add(b);
+        if overflow {
+            None
+        } else {
+            Some(self + b)
+        }
     }
 
     #[attr(Lang { item: "intrinsic.add.overflowing.u32" })]
@@ -10733,7 +10778,12 @@ impl u64 {
             ),
         )
     {
-        ..
+        let (_wrapped, overflow) = self.overflowing_add(b);
+        if overflow {
+            None
+        } else {
+            Some(self + b)
+        }
     }
 
     #[attr(Lang { item: "intrinsic.add.overflowing.u64" })]
@@ -11860,7 +11910,12 @@ impl u8 {
             ),
         )
     {
-        ..
+        let (_wrapped, overflow) = self.overflowing_add(b);
+        if overflow {
+            None
+        } else {
+            Some(self + b)
+        }
     }
 
     #[attr(Lang { item: "intrinsic.add.overflowing.u8" })]
@@ -12897,7 +12952,12 @@ impl usize {
             ),
         )
     {
-        ..
+        let (_wrapped, overflow) = self.overflowing_add(b);
+        if overflow {
+            None
+        } else {
+            Some(self + b)
+        }
     }
 
     #[attr(Lang { item: "intrinsic.add.overflowing.usize" })]

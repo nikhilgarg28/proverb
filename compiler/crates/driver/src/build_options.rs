@@ -53,6 +53,7 @@ Over it, the least recently used ones are removed.
   --types                     print local types while checking source
   --timings                   print compiler stage timings to stderr
   --timings-json <path>        write a machine-readable compiler timing report
+  --proof-timings              include body and proof search times in --timings-json
   --trust-report <path>        write assumptions from admitted Core as JSON
   --json                      render compiler diagnostics as JSON
   --deny-warnings             fail the build when the source has warnings
@@ -164,6 +165,7 @@ pub struct Options {
     pub types: bool,
     pub timings: bool,
     pub timings_json: Option<PathBuf>,
+    pub proof_timings: bool,
     pub trust_report: Option<PathBuf>,
     pub json: bool,
     /// Warnings fail the build, for continuous integration (RFC 0050 W1).
@@ -233,6 +235,7 @@ impl Options {
             types: false,
             timings: false,
             timings_json: None,
+            proof_timings: false,
             trust_report: None,
             json: false,
             deny_warnings: false,
@@ -351,6 +354,7 @@ impl Options {
                 "--executable" => result.executable_check = true,
                 "--types" => result.types = true,
                 "--timings" => result.timings = true,
+                "--proof-timings" => result.proof_timings = true,
                 "--json" => result.json = true,
                 "--deny-warnings" => result.deny_warnings = true,
                 "--verify-incremental" => result.verify_incremental = true,
@@ -406,6 +410,9 @@ impl Options {
             }
             result.paths.push(".".into());
             result.default_source_path = true;
+        }
+        if result.proof_timings && (result.timings_json.is_none() || result.types || result.core) {
+            return Err("--proof-timings requires a source proof check with --timings-json".into());
         }
         if result.core && result.target_given {
             return Err("core input already carries target assumptions; select the target when compiling source".into());
@@ -516,6 +523,8 @@ impl Options {
     }
     /// How generic functions are compiled: through shared bodies in dev
     /// builds, specialized in release builds (owner default, 2026-12-09).
+    /// A test's assertions say which one failed. Overrides of std do not
+    /// promise the built-in assertion's calling convention.
     pub fn erasure(&self) -> proverb_erase::chapter13::Policy {
         use proverb_erase::chapter13::{Entries, Policy, Specialization};
         Policy {
@@ -525,6 +534,7 @@ impl Options {
                 Specialization::AlwaysShare
             },
             entries: Entries::Called,
+            test_assertions: self.test_build && self.standard.is_none(),
         }
     }
     /// How often a function is checked: once in dev builds, while its proofs

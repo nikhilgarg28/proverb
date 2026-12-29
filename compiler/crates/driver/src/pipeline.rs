@@ -173,13 +173,16 @@ pub struct Metadata {
     growth: Growth,
 }
 /// Only a missing runtime binding needs a pending declaration's span.
-/// Live sessions already retain the resolution snapshot. One-shot builds
-/// instead release the tables before codegen and keep just the locations.
+/// A check with a main, like a live session, can wait for the first
+/// unresolved dependency before indexing these spans. One-shot builds
+/// release the tables before codegen and keep just the locations.
+type PendingLocations = std::collections::HashMap<String, (usize, Span)>;
+
 #[derive(Default)]
 enum PendingStd {
     #[default]
     None,
-    Owned(std::collections::HashMap<String, (usize, Span)>),
+    Owned(PendingLocations),
     Live(
         std::sync::Arc<proverb_resolve::Resolved>,
         std::sync::Arc<proverb_types::items::Sigs>,
@@ -189,33 +192,62 @@ enum PendingStd {
 fn pending_declarations<'a>(
     resolved: &'a proverb_resolve::Resolved,
     sigs: &'a proverb_types::items::Sigs,
+    names: Option<&'a std::collections::HashSet<&str>>,
 ) -> impl Iterator<Item = (String, (usize, Span))> + 'a {
-    sigs.fns.numbered().filter_map(move |(id, f)| {
-        let file = resolved.world.file(f.file);
-        (resolved.world.in_std(file.module)
-            && file
-                .parsed
-                .tree
-                .node(f.node)
-                .child(proverb_syntax::Kind::Block)
-                .is_some_and(proverb_resolve::to_come))
-        .then(|| {
-            (
-                proverb_types::typed_out::fn_path(resolved, sigs, id),
-                (f.file.0 as usize, f.name_span),
-            )
+    sigs.fns
+        .headers()
+        .filter(move |(_, name, _, _)| names.is_none_or(|set| set.contains(name)))
+        .filter_map(move |(id, _, file_id, node)| {
+            let file = resolved.world.file(file_id);
+            (resolved.world.in_std(file.module)
+                && file
+                    .parsed
+                    .tree
+                    .node(node)
+                    .child(proverb_syntax::Kind::Block)
+                    .is_some_and(proverb_resolve::to_come))
+            .then(|| {
+                let f = &sigs.fns[id.0 as usize];
+                (
+                    proverb_types::typed_out::fn_path(resolved, sigs, id),
+                    (f.file.0 as usize, f.name_span),
+                )
+            })
         })
-    })
 }
 
 impl Metadata {
-    pub(super) fn pending_location(&self, path: &str) -> Option<(usize, Span)> {
+    /// Check all missing bindings together. Narrow the candidates by the
+    /// final identifier before looking at any standard library syntax.
+    /// Only the full path can identify a declaration (e.g. two impls
+    /// declaring the same method).
+    pub(super) fn pending_locations<'p>(
+        &self,
+        paths: std::collections::BTreeSet<&'p str>,
+    ) -> std::collections::BTreeMap<&'p str, (usize, Span)> {
+        if paths.is_empty() {
+            return Default::default();
+        }
         match &self.pending_std {
-            PendingStd::None => None,
-            PendingStd::Owned(index) => index.get(path).copied(),
-            PendingStd::Live(resolved, sigs) => pending_declarations(resolved, sigs)
-                .filter_map(|(name, location)| (name == path).then_some(location))
-                .last(),
+            PendingStd::None => Default::default(),
+            PendingStd::Owned(index) => paths
+                .into_iter()
+                .filter_map(|path| Some((path, *index.get(path)?)))
+                .collect(),
+            PendingStd::Live(resolved, sigs) => {
+                // fn_path qualifies file-local names with # and reserves
+                // $ symbols for non-source spellings. Do not filter those.
+                let names = paths
+                    .iter()
+                    .map(|path| {
+                        let (_, name) = path.rsplit_once("::")?;
+                        Some(name.split_once('#').map_or(name, |p| p.0))
+                    })
+                    .collect::<Option<std::collections::HashSet<_>>>();
+                pending_declarations(resolved, sigs, names.as_ref())
+                    .filter_map(|(name, at)| Some((*paths.get(name.as_str())?, at)))
+                    .collect()
+            }
         }
     }
 }
@@ -1466,16 +1498,6 @@ pub fn load_in(
     } else {
         Default::default()
     };
-    let executable = !options.only_checks();
-    let pending_std = if !executable {
-        PendingStd::None
-    } else if session.is_some() {
-        PendingStd::Live(resolved.clone(), checked.sigs.clone())
-    } else {
-        PendingStd::Owned(timings.measure("pending-declarations", || {
-            pending_declarations(&resolved, &checked.sigs).collect()
-        }))
-    };
     let (interface_slot, foreign) = match session.as_mut() {
         Some((_, state)) => (Some(&mut state.interface), Some(&mut state.foreign)),
         None => (None, None),
@@ -1520,6 +1542,16 @@ pub fn load_in(
         main,
         start,
     } = interface;
+    let executable = !options.only_checks();
+    let pending_std = if !executable && main.is_none() {
+        PendingStd::None
+    } else if !executable || session.is_some() {
+        PendingStd::Live(resolved.clone(), checked.sigs.clone())
+    } else {
+        PendingStd::Owned(timings.measure("pending-declarations", || {
+            pending_declarations(&resolved, &checked.sigs, None).collect()
+        }))
+    };
     // An override was resolved and type checked together with the
     // user package. Elaborate those same trees, including their bodies.
     // Only the built-in library has a reusable checked prefix.

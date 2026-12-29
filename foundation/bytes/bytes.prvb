@@ -40,7 +40,7 @@ pub logic fn ne_decide(i: Nat, j: Nat, d: @(i !== j)) -> @(decide!(i === j) === 
 }
 
 // `f` with `i` mapped to `v`.
-pub logic fn upd<T: ?Send + Logical + Copy>(f: Nat -> T, i: Nat, v: T) -> Nat -> T {
+pub logic fn upd<T: ?Send + Logical>(f: Nat -> T, i: Nat, v: T) -> Nat -> T {
     |j: Nat| if decide!(i === j) {
         v
     } else {
@@ -48,19 +48,13 @@ pub logic fn upd<T: ?Send + Logical + Copy>(f: Nat -> T, i: Nat, v: T) -> Nat ->
     }
 }
 
-pub logic fn upd_same<T: ?Send + Logical + Copy>(f: Nat -> T, i: Nat, v: T) -> @(
-    upd(f, i, v)(i) === v
-) {
+pub logic fn upd_same<T: ?Send + Logical>(f: Nat -> T, i: Nat, v: T) -> @(upd(f, i, v)(i) === v) {
     prove!(_) by |g: Goal| g.simplify(names!(upd)).check()
 }
 
-pub logic fn upd_other<T: ?Send + Logical + Copy>(
-    f: Nat -> T,
-    i: Nat,
-    v: T,
-    j: Nat,
-    d: @(i !== j),
-) -> @(upd(f, i, v)(j) === f(j)) {
+pub logic fn upd_other<T: ?Send + Logical>(f: Nat -> T, i: Nat, v: T, j: Nat, d: @(i !== j)) -> @(
+    upd(f, i, v)(j) === f(j)
+) {
     prove!(_) by |g: Goal| g.open(names!(upd, ne_decide)).check()
 }
 

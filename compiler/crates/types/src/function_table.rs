@@ -136,6 +136,13 @@ impl Functions {
         self.image.as_ref().map_or(0, |p| p.entries.len())
     }
 
+    /// Inspect names and declaration nodes without decoding mapped signatures.
+    pub fn headers(&self) -> impl Iterator<Item = (crate::FnId, &str, FileId, u32)> {
+        record(Dep::Whole);
+        self.locations()
+            .map(|(id, (file, node))| (id, self.name(id.0 as usize), file, node))
+    }
+
     pub(crate) fn locations(&self) -> impl Iterator<Item = (crate::FnId, (FileId, u32))> {
         self.image
             .iter()

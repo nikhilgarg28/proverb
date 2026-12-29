@@ -147,7 +147,7 @@ fn an_error_is_located_at_its_statement_in_every_chain() {
                 c::Functions::new(&broken).into_positions(),
             )
             .unwrap();
-            let Err(e) = link::lower_one(&cx, &instance) else {
+            let Err(e) = link::lower_one(&cx, Specialization::AlwaysShare.into(), &instance) else {
                 panic!("{name}: no error at {path:?}");
             };
             assert_eq!(e.path, path, "{name}: {e}");
@@ -707,6 +707,7 @@ fn leaving_out_uncalled_members_changes_nothing_else() {
         ] {
             let erase = |entries, threads| {
                 let policy = Policy {
+                    test_assertions: false,
                     specialization,
                     entries,
                 };

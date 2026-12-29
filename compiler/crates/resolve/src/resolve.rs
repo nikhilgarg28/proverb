@@ -2068,9 +2068,9 @@ impl<'w> R<'w> {
         let mut def = if let Some(anchor) = anchor {
             anchor
         } else if names.len() > 1
-            && let Some(p) = self
+            && self
                 .existing(self.text(first), false)
-                .filter(|d| self.proposition(*d))
+                .is_some_and(|d| self.proposition(d))
         {
             if self.existing(self.text(first), true).is_some() {
                 self.error(Diagnostic::new(codes::UNDECIDED_QUALIFIER,
@@ -2080,7 +2080,10 @@ impl<'w> R<'w> {
                     .help("use distinct declaration names for the proposition and the type"));
                 Def::Unresolved
             } else {
-                p
+                // The probe above discards import origins. Record the
+                // selected value just as for an unqualified use (W0001).
+                self.type_namespace = false;
+                self.lookup(first)
             }
         } else {
             self.lookup(first)

@@ -99,6 +99,8 @@ struct Shared<'a> {
     free: Option<Decl>,
     /// Writes a message to `stderr`. A unit reports it to its host instead.
     fputs: Option<Decl>,
+    /// Tells the test launcher which assertion fails, before the abort.
+    assertion: Option<Decl>,
     abort: Decl,
     wide_div_rem: Option<[Decl; 4]>,
     messages: &'a [(DataId, usize)],
@@ -605,11 +607,15 @@ fn emit_input(
             )
         }
     };
+    let mut reports_assertions = false;
     let mut functions = Declared(Vec::with_capacity(function_ids.len()));
     let mut jobs = Vec::new();
     for &id in &function_ids {
         let f = &p.functions[id];
         let defined = defines(id);
+        if defined && proverb_erase::chapter13::assertions::parameter(f).is_some() {
+            reports_assertions = true;
+        }
         if !defined && lazy.is_none() && part.is_none() {
             continue;
         }
@@ -724,6 +730,12 @@ fn emit_input(
     let fputs = match prepared {
         Some(_) => Some(imported(&mut module, "fputs", &[I64, I64], Some(I32))?),
         None => None,
+    };
+    let assertion = match prepared {
+        Some(_) if reports_assertions => {
+            Some(imported(&mut module, "pv_test_assertion", &[I64], None)?)
+        }
+        _ => None,
     };
     let bodies = || (function_ids.iter()).filter(|&&id| defines(id));
     let statements = || bodies().flat_map(|&id| &p.functions[id].statements);
@@ -906,6 +918,7 @@ fn emit_input(
         aligned_alloc,
         free,
         fputs,
+        assertion,
         abort,
         wide_div_rem,
         messages: &messages,

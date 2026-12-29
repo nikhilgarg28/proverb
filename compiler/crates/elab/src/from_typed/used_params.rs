@@ -457,6 +457,15 @@ impl<'a, K: Known> Visit<'a> for Walk<'a, K> {
         self.of_type(ty, Used::Values);
     }
 
+    // A proposition's parameters precede its indices. Constructors
+    // and elimination use the same arguments, including exact types.
+    fn prop_types(&mut self, prop: t::PathId, types: &[t::TyId]) {
+        let path = self.d.path_of(prop);
+        for (i, u) in types.iter().enumerate() {
+            self.of_type(*u, self.callee(path, i));
+        }
+    }
+
     fn call(&mut self, callee: &'a t::Callee) {
         let path = self.d.path_of(callee.item);
         for (i, u) in callee.types.iter().enumerate() {

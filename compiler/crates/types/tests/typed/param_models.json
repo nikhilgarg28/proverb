@@ -1195,10 +1195,41 @@
                       "types": [],
                       "logical": [
                         {
-                          "node": 399,
+                          "node": 378,
                           "ty": 2,
                           "role": "prop",
-                          "kind": "hole"
+                          "kind": {
+                            "logicOp": {
+                              "op": "gt",
+                              "args": [
+                                {
+                                  "node": 379,
+                                  "ty": 1,
+                                  "role": "term",
+                                  "kind": {
+                                    "model": {
+                                      "node": 379,
+                                      "ty": 0,
+                                      "role": "runtime",
+                                      "kind": {
+                                        "local": 0
+                                      }
+                                    }
+                                  }
+                                },
+                                {
+                                  "node": 383,
+                                  "ty": 1,
+                                  "role": "term",
+                                  "kind": {
+                                    "lit": {
+                                      "int": "1"
+                                    }
+                                  }
+                                }
+                              ]
+                            }
+                          }
                         },
                         {
                           "node": 399,

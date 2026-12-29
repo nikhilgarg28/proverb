@@ -2146,7 +2146,13 @@ impl Kernel {
             let value = self.instantiate(value, &variables)?;
             if check {
                 let checked = self.sort_of(ty).and_then(|_| self.infer(value));
-                let vt = self.under_failed(checked, &variables)?;
+                let vt = self.under_failed(checked, &variables).inspect_err(|why| {
+                    // A bad argument belongs to this value unless a nested
+                    // let has already located it more precisely.
+                    if self.mismatched_let.is_none() && why.ends_with(WRONG_PROOF) {
+                        self.mismatched_let = Some((body, variables.len() as u32));
+                    }
+                })?;
                 if !self.equal(vt, ty)? {
                     self.mismatched_let = Some((body, variables.len() as u32));
                     return Err("let value does not have its annotated type".into());

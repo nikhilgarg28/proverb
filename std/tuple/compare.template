@@ -2,7 +2,7 @@
 // Whether `r` is how `a` and `b` compare, as the contract of `Ord::cmp`
 // states it. `same` is whether they are equal: `Ord` takes that from
 // `PartialEq`, not from the order.
-logic fn compares<T: ?Send + TotalOrder + Copy>(a: T, b: T, same: Prop, r: ModelOf<Ordering>) -> Prop {
+logic fn compares<T: ?Send + TotalOrder>(a: T, b: T, same: Prop, r: ModelOf<Ordering>) -> Prop {
     match r {
         Ordering::Less => T::le(a, b) && !T::le(b, a) && !same,
         Ordering::Equal => same && T::le(a, b) && T::le(b, a),
@@ -11,7 +11,7 @@ logic fn compares<T: ?Send + TotalOrder + Copy>(a: T, b: T, same: Prop, r: Model
 }
 
 // How `a` and `b` compare, once the result is known to be `c`.
-logic fn at<T: ?Send + TotalOrder + Copy>(
+logic fn at<T: ?Send + TotalOrder>(
     a: T, b: T, same: Prop, r: ModelOf<Ordering>, c: ModelOf<Ordering>,
     h: @(compares<T>(a, b, same, r)), e: @(r === c)
 ) -> @(compares<T>(a, b, same, c)) {
@@ -21,7 +21,7 @@ logic fn at<T: ?Send + TotalOrder + Copy>(
 // A longer tuple is ordered as the pair of its prefix and its last
 // component. Each case is proved once, on such a pair, where `s` says
 // that the prefixes are equal and `t` that the last components are.
-logic fn prefix_less<P: ?Send + TotalOrder + Copy, L: ?Send + TotalOrder + Copy>(
+logic fn prefix_less<P: ?Send + TotalOrder, L: ?Send + TotalOrder>(
     p: P, q: P, x: L, y: L, s: Prop, t: Prop,
     first: ModelOf<Ordering>, h: @(compares<P>(p, q, s, first)), e: @(first === Ordering::Less)
 ) -> @(compares<(P, L)>((p, x), (q, y), s && t, Ordering::Less)) {
@@ -34,7 +34,7 @@ logic fn prefix_less<P: ?Send + TotalOrder + Copy, L: ?Send + TotalOrder + Copy>
     both
 }
 
-logic fn prefix_greater<P: ?Send + TotalOrder + Copy, L: ?Send + TotalOrder + Copy>(
+logic fn prefix_greater<P: ?Send + TotalOrder, L: ?Send + TotalOrder>(
     p: P, q: P, x: L, y: L, s: Prop, t: Prop,
     first: ModelOf<Ordering>, h: @(compares<P>(p, q, s, first)), e: @(first === Ordering::Greater)
 ) -> @(compares<(P, L)>((p, x), (q, y), s && t, Ordering::Greater)) {
@@ -48,7 +48,7 @@ logic fn prefix_greater<P: ?Send + TotalOrder + Copy, L: ?Send + TotalOrder + Co
     both
 }
 
-logic fn last_less<P: ?Send + TotalOrder + Copy, L: ?Send + TotalOrder + Copy>(
+logic fn last_less<P: ?Send + TotalOrder, L: ?Send + TotalOrder>(
     p: P, q: P, x: L, y: L, s: Prop, t: Prop,
     first: ModelOf<Ordering>, h: @(compares<P>(p, q, s, first)),
     e: @(first === Ordering::Equal),
@@ -64,7 +64,7 @@ logic fn last_less<P: ?Send + TotalOrder + Copy, L: ?Send + TotalOrder + Copy>(
     both
 }
 
-logic fn last_equal<P: ?Send + TotalOrder + Copy, L: ?Send + TotalOrder + Copy>(
+logic fn last_equal<P: ?Send + TotalOrder, L: ?Send + TotalOrder>(
     p: P, q: P, x: L, y: L, s: Prop, t: Prop,
     first: ModelOf<Ordering>, h: @(compares<P>(p, q, s, first)),
     e: @(first === Ordering::Equal),
@@ -80,7 +80,7 @@ logic fn last_equal<P: ?Send + TotalOrder + Copy, L: ?Send + TotalOrder + Copy>(
     both
 }
 
-logic fn last_greater<P: ?Send + TotalOrder + Copy, L: ?Send + TotalOrder + Copy>(
+logic fn last_greater<P: ?Send + TotalOrder, L: ?Send + TotalOrder>(
     p: P, q: P, x: L, y: L, s: Prop, t: Prop,
     first: ModelOf<Ordering>, h: @(compares<P>(p, q, s, first)),
     e: @(first === Ordering::Equal),
@@ -97,7 +97,7 @@ logic fn last_greater<P: ?Send + TotalOrder + Copy, L: ?Send + TotalOrder + Copy
 }
 
 // After a tie, the last component decides.
-logic fn last_decides<P: ?Send + TotalOrder + Copy, L: ?Send + TotalOrder + Copy>(
+logic fn last_decides<P: ?Send + TotalOrder, L: ?Send + TotalOrder>(
     p: P, q: P, x: L, y: L, s: Prop, t: Prop, first: ModelOf<Ordering>, r: ModelOf<Ordering>,
     h: @(compares<P>(p, q, s, first)), e: @(first === Ordering::Equal), k: @(compares<L>(x, y, t, r))
 ) -> @(compares<(P, L)>((p, x), (q, y), s && t, r)) {

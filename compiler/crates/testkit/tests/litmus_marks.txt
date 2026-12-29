@@ -933,7 +933,7 @@ perm-charter/inherent-charter-contract-variant-4.reject.prvb:56 P0200: reported
 perm-charter/inherent-charter-owner-index-variant-3.reject.prvb:63 P0200: reported
 perm-charter/methods-charter-impl-bound-variant-2.reject.prvb:29 P0224: wrong: reports P0310
 perm-charter/methods-charter-impl-bound-variant-3.reject.prvb:28 P0224: wrong: reports P0310
-perm-charter/opaque-keys-asset-variant-2.reject.prvb:91 P0312: not yet: a value whose model the compiler does not compute
+perm-charter/opaque-keys-asset-variant-2.reject.prvb:91 P0312: not yet: a result part a later one names, after a part it does not
 perm-charter/opaque-keys-asset-variant-3.reject.prvb:102 P0300: wrong: reports P0225
 perm-charter/opaque-keys-asset-variant-4.reject.prvb:98 P0200: reported
 perm-charter/snapshots-with-charter-actions-variant-2.reject.prvb:28 P0312: reported
@@ -1033,9 +1033,9 @@ perm-record/calls-pass-owned-records-variant-2.reject.prvb:78 P0312: reported
 perm-record/calls-pass-owned-records-variant-3.reject.prvb:62 P0311: reported
 perm-record/calls-shared-permission-requirements-variant-2.reject.prvb:83 P0224: reported
 perm-record/calls-shared-permission-requirements-variant-3.reject.prvb:93 P0202: stopped: P0311 on line 94
-perm-record/charter-packed-permission-variant-3.reject.prvb:55 P0200: not yet: a logical value of this type
-perm-record/charter-packed-permission-variant-4.reject.prvb:58 P0200: not yet: a logical value of this type
-perm-record/constructed-nominal-permission.reject.prvb:57 P0312: not yet: a logical value of this type
+perm-record/charter-packed-permission-variant-3.reject.prvb:55 P0200: not yet: using a logical binding as a runtime place
+perm-record/charter-packed-permission-variant-4.reject.prvb:58 P0200: not yet: using a logical binding as a runtime place
+perm-record/constructed-nominal-permission.reject.prvb:57 P0312: not yet: using a logical binding as a runtime place
 perm-record/contract-output-rebinds-record-variant-2.reject.prvb:105 P0224: reported
 perm-record/contract-projects-indexed-field-variant-2.reject.prvb:21 P0312: reported
 perm-record/contract-projects-indexed-field-variant-3.reject.prvb:17 P0312: reported
@@ -1062,10 +1062,10 @@ perm-record/owned-permissions-reaching-arms-variant-2.reject.prvb:15 P0310: wron
 perm-record/owned-record-storage-variant-2.reject.prvb:64 P0312: reported
 perm-record/owned-record-transfer-variant-5.reject.prvb:85 P0224: reported
 perm-record/owned-records-move-fields-variant-2.reject.prvb:61 P0311: reported
-perm-record/owned-wrapper-identity-variant-2.reject.prvb:63 P0311: not yet: a logical value of this type
-perm-record/owned-wrapper-identity-variant-3.reject.prvb:64 P0311: not yet: a logical value of this type
+perm-record/owned-wrapper-identity-variant-2.reject.prvb:63 P0311: not yet: dropping a value of this type
+perm-record/owned-wrapper-identity-variant-3.reject.prvb:64 P0311: not yet: dropping a value of this type
 perm-record/owned-wrapper-identity-variant-4.reject.prvb:70 P0200: reported
-perm-record/owned-wrapper-identity-variant-5.reject.prvb:64 P0310: not yet: a logical value of this type
+perm-record/owned-wrapper-identity-variant-5.reject.prvb:64 P0310: not yet: dropping a value of this type
 perm-record/packed-permissions-opaque-index-variant-2.reject.prvb:58 P0312: wrong: reported on line 51
 perm-record/packed-permissions-opaque-index-variant-3.reject.prvb:66 P0224: wrong: reports P0200
 perm-record/requirements-shared-permission-values-variant-3.reject.prvb:82 P0200: stopped: P0312 on line 56
@@ -1183,7 +1183,6 @@ types-class/copy-not-discard.reject.prvb:5 P0215: reported
 types-class/copy-with-drop.reject.prvb:5 P0215: reported
 types-class/evidence-type-args-discard.reject.prvb:8 P0225: reported
 types-class/linear-field-undeclared.reject.prvb:7 P0216: reported
-types-class/linear-logical-parameters.reject.prvb:4 P0300: reported
 types-class/literal-generic-argument.reject.prvb:8 P0262: reported
 types-class/literal-pointer-field.reject.prvb:6 P0260: reported
 types-class/literal-with-drop.reject.prvb:6 P0260: reported
@@ -1267,7 +1266,7 @@ types-logical/recursive-mutual.reject.prvb:6 P0239: reported
 types-logical/recursive-mutual.reject.prvb:9 P0239: reported
 types-logical/recursive-negative.reject.prvb:6 P0239: reported
 types-logical/recursive-non-uniform.reject.prvb:6 P0239: reported
-types-logical/recursive-proof-about-self.reject.prvb:9 P0239: not yet: a logical value of this type
+types-logical/recursive-proof-about-self.reject.prvb:9 P0239: core rejects
 types-logical/recursive-through-logic-fn.reject.prvb:9 P0239: stopped: P0111 on line 11
 types-logical/runtime-backing-returned-index.reject.prvb:4 P0100: reported
 types-logical/signed-models-variant-2.reject.prvb:4 P0312: reported

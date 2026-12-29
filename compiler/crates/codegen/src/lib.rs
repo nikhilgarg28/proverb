@@ -82,6 +82,16 @@ impl<'p> Interface<'p> {
     pub fn program(&self) -> &'p Program {
         self.program
     }
+
+    /// The same closure as a build, including addresses in dictionaries.
+    /// A check can inspect it before any bindings have been supplied.
+    pub fn reachable_from(
+        &self,
+        root: usize,
+    ) -> std::result::Result<BTreeSet<usize>, PreparationError> {
+        let selection = Selection::build(self.program, Some(&[root]))?;
+        Ok(selection.selected.expect("selection with an explicit root"))
+    }
 }
 
 /// Publication can assign external names without changing any code or

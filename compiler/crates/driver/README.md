@@ -26,7 +26,12 @@ proverb build --core program.json --timings --timings-json target/timings.json
 
 `check` verifies a library without requiring an entry or runtime binding
 implementations; `--executable` additionally validates the original `main`
-signature. `--types` prints local types. `typecheck` retains the earlier
+signature. With a `main`, a reachable standard library declaration whose
+body is still `{ .. }` produces [W0007](../../../diagnostics/W0007.md).
+The check can still succeed. A build that needs the body fails. The
+warning follows references retained by the executable, including function
+pointers. It does not predict which branch will run.
+`--types` prints local types. `typecheck` retains the earlier
 name/type-only command. The developer commands `parse`, `resolve`, `elab`,
 `erase`, `emit-c`, `emit-header` and `explain` remain available.
 
@@ -175,6 +180,31 @@ available cores. C compiler and linker processes use their default workers.
 For reproducible synthetic measurements with tool versions and repeated
 samples, use `cargo xtask bench-backends --record`.
 
+For a slow source check, add `--proof-timings` to a command with
+`--timings-json`. For example, run
+`proverb check --lib --threads 1 --proof-timings --timings-json times.json`.
+To see the slowest function bodies first, run
+
+```sh
+jq '.stages[] | select(.stage == "chapter13-check") | .bodies
+    | sort_by(-.work_ms) | .[:10][] | {function, file, declaration, work_ms}' times.json
+```
+
+Each body lists its `requests` in execution order. `solve` asks for a
+proof, `complete` fills a term that can contain several holes, `stated`
+recovers a local proposition and `join` computes common facts. A request
+reports `found` when applicable. One group of holes shares one elapsed
+time. IDs are local to the body and revision. A known source site has
+a one-based line and a half-open byte range in the function's file.
+A generated hole without a precise site has `source: null`.
+
+Body times include checking the evidence and any second pass. Request
+times are part of the body time. Parallel jobs may overlap, and these
+observations add overhead. They do not add to the stage totals as separate
+stages. A failed body still reports work performed up to rejection.
+Declarations checked during elaboration, including standalone logic
+definitions, are outside this stage. Without the flag there are no
+request timers or per-body reports.
 
 ## Selected target assumptions
 
@@ -300,6 +330,14 @@ fresh children. A passing test needs a successful outcome and exit. The
 runner finishes the selected tests in a failing target. Use `--no-fail-fast` to
 continue to later targets. Failed tests display up to 8 KiB each from their
 separately spooled stdout and stderr. Output from passing tests stays hidden.
+
+When a direct call to the built-in `assert` aborts, the runner also
+reports the file, line, column and source expression of that call when
+available. The JSON `finished` event then has an `assertion` object with
+`file`, `line`, `column` and `expression`. The expression is source code.
+The runner never evaluates it again or formats its operands. Explicit
+aborts and missing or ambiguous source locations retain the process
+diagnostic alone. The optional location has no effect on pass or fail.
 
 For example:
 

@@ -10,7 +10,7 @@ use crate::pipeline::{self, Failure, Metadata, PackageInput, Result};
 use crate::timings::Timings;
 use proverb_core::chapter13::check::FunctionPositions;
 use proverb_core::generics::instances::Instances;
-use proverb_erase::chapter13::{Checked13, Erasure, LibraryInstances};
+use proverb_erase::chapter13::{Checked13, Erasure, LibraryInstances, assertions};
 use proverb_resolve::Resolved;
 use proverb_resolve::organization::FileInput;
 use proverb_syntax::{Kind, Node, Span, parse_module};
@@ -1507,6 +1507,80 @@ fn check_rest(
     Ok(())
 }
 
+#[derive(serde::Serialize)]
+struct Assertion<'a> {
+    file: &'a str,
+    line: usize,
+    column: usize,
+    expression: &'a str,
+}
+
+/// Only failed assertions need source. Resolve the entire batch in one
+/// pass, so a reused native image can still report an edited line or
+/// changed whitespace. Skip ambiguous or unavailable origins.
+fn assertion_locations<'a>(
+    loaded: &'a Metadata,
+    program: &proverb_core::chapter13::Program,
+    failed: impl Iterator<Item = u64>,
+) -> std::collections::HashMap<u64, Assertion<'a>> {
+    use proverb_core::chapter13::{self as c, lookup::declared};
+    use std::collections::{HashMap, HashSet};
+    let wanted: HashSet<_> = failed.collect();
+    if wanted.is_empty() {
+        return HashMap::new();
+    }
+    let mut locations = HashMap::new();
+    let mut seen = HashSet::new();
+    let mut files = HashMap::new();
+    for (i, owner) in program.bodies.names().enumerate() {
+        let Some(origin) = declared(&loaded.origins, owner) else {
+            continue;
+        };
+        let body = program.bodies.read(i);
+        c::erase::statements(&body, |stmt, path| {
+            let c::Stmt::Assign {
+                p: c::Place::Loc { x },
+                ..
+            } = stmt
+            else {
+                return;
+            };
+            if !matches!(c::erase::target(stmt).map(|f| &f.callee), Some(c::Callee::Fn { g }) if g == assertions::ASSERT)
+            {
+                return;
+            }
+            let site = assertions::site(owner, x);
+            if !wanted.contains(&site) {
+                return;
+            }
+            if !seen.insert(site) {
+                locations.remove(&site);
+                return;
+            }
+            let Some(node) = origin.origins.value_at(path) else {
+                return;
+            };
+            let file = &loaded.files[origin.file as usize];
+            let span = file.span_of(node.0);
+            let file: &proverb_resolve::File = file;
+            let source = files.entry(origin.file).or_insert_with(|| file.source());
+            let (line, column) = source.line_col(span.start);
+            if let Some(expression) = file.text.get(span.start as usize..span.end as usize) {
+                locations.insert(
+                    site,
+                    Assertion {
+                        file: &file.path,
+                        line,
+                        column,
+                        expression,
+                    },
+                );
+            }
+        });
+    }
+    locations
+}
+
 fn run_target(
     pending: &Pending,
     checked: &proverb_codegen::VerifiedProgram,
@@ -1652,9 +1726,22 @@ fn run_target(
         return Ok(false);
     }
     results.sort_by_key(|(i, _, _)| *i);
+    let assertions = assertion_locations(
+        loaded,
+        &pending.target.loaded.core.program,
+        results
+            .iter()
+            .filter_map(|(_, outcome, _)| outcome.as_ref().ok()?.as_ref()?.site()),
+    );
     let mut failures = 0;
     for (i, outcome, duration) in results {
         let name = &loaded.tests[i].name;
+        let assertion = outcome
+            .as_ref()
+            .ok()
+            .and_then(|r| r.as_ref())
+            .and_then(TestFailure::site)
+            .and_then(|site| assertions.get(&site));
         let (status, failure) = match &outcome {
             Ok(None) => ("ok", None),
             Ok(Some(reason)) => ("failed", Some(reason.message())),
@@ -1691,16 +1778,16 @@ fn run_target(
                 Ok(Some(TestFailure::Code(code))) => Some(*code),
                 _ => None,
             };
-            flags.event(
-                "finished",
-                options,
-                serde_json::json!({
-                    "name": name, "status": status, "duration_seconds": duration.as_secs_f64(),
-                    "diagnostic": failure, "code": code,
-                    "stdout": captures.as_ref().map(|(out, _)| out),
-                    "stderr": captures.as_ref().map(|(_, err)| err),
-                }),
-            );
+            let mut event = serde_json::json!({
+                "name": name, "status": status, "duration_seconds": duration.as_secs_f64(),
+                "diagnostic": failure, "code": code,
+                "stdout": captures.as_ref().map(|(out, _)| out),
+                "stderr": captures.as_ref().map(|(_, err)| err),
+            });
+            if let Some(assertion) = assertion {
+                event["assertion"] = serde_json::json!(assertion);
+            }
+            flags.event("finished", options, event);
             timings.mark("report");
         } else {
             match outcome {
@@ -1710,6 +1797,12 @@ fn run_target(
                     error.message = format!("test `{name}`: {}", error.message);
                     pipeline::render_failure(&error, options);
                 }
+            }
+            if let Some(a) = assertion {
+                eprintln!(
+                    "{}:{}:{}: assertion failed: {}",
+                    a.file, a.line, a.column, a.expression
+                );
             }
             if let Some((stdout, stderr)) = captures {
                 stdout.show("stdout");
@@ -1876,10 +1969,22 @@ const LAUNCHER: &str = concat!(
     "#include <stdlib.h>\n",
     r#"extern const size_t pv_test_count;
 extern NumericReport (*const pv_test_entries[])(void);
+// Diagnostic only. A passing result must come from a normal exit and
+// the ordinary Report frame. The assertion still calls abort.
+static const char *report_path;
+void pv_test_assertion(uint64_t site) {
+  FILE *out = fopen(report_path, "wb");
+  if (!out) return;
+  unsigned char bytes[9] = {'A'};
+  for (size_t i = 0; i < 8; ++i) bytes[i + 1] = (unsigned char)(site >> (8 * i));
+  fwrite(bytes, 1, sizeof bytes, out);
+  fclose(out);
+}
 int main(int argc, char **argv) {
   if (argc != 3) return 2;
   unsigned long index = strtoul(argv[1], NULL, 10);
   if (index >= pv_test_count) return 2;
+  report_path = argv[2];
   NumericReport outcome = pv_test_entries[index]();
   unsigned char bytes[5];
   size_t len;
@@ -1907,13 +2012,18 @@ enum TestFailure {
     #[cfg(jit)]
     Abort(jitter::isolate::TestAbort, &'static str),
     Code(u32),
+    Assertion(u64, String),
     Process(String),
 }
 
 #[cfg(jit)]
 fn guest_abort(abort: jitter::isolate::TestAbort, nocapture: bool) -> Result<Option<TestFailure>> {
-    let message = proverb_backend_cranelift::abort_message(abort.0)
-        .ok_or_else(|| backend_error(format!("unknown Jitter abort message {}", abort.0)))?;
+    let message = proverb_backend_cranelift::abort_message(if assertions::is_site(abort.0) {
+        4
+    } else {
+        abort.0
+    })
+    .ok_or_else(|| backend_error(format!("unknown Jitter abort message {}", abort.0)))?;
     if nocapture {
         eprint!("{message}");
     }
@@ -1921,12 +2031,21 @@ fn guest_abort(abort: jitter::isolate::TestAbort, nocapture: bool) -> Result<Opt
 }
 
 impl TestFailure {
+    fn site(&self) -> Option<u64> {
+        match self {
+            Self::Assertion(site, _) => Some(*site),
+            #[cfg(jit)]
+            Self::Abort(abort, _) if assertions::is_site(abort.0) => Some(abort.0),
+            _ => None,
+        }
+    }
+
     fn message(&self) -> String {
         match self {
             #[cfg(jit)]
             Self::Abort(reason, _) => reason.to_string(),
             Self::Code(code) => format!("error code {code}"),
-            Self::Process(reason) => reason.clone(),
+            Self::Process(reason) | Self::Assertion(_, reason) => reason.clone(),
         }
     }
 }
@@ -2093,11 +2212,20 @@ fn child(
         thread::sleep(remaining.min(Duration::from_millis(5)));
     };
     timings.execution += execution.elapsed();
+    let mut frame = Vec::new();
+    let read = fs::File::open(report).and_then(|f| f.take(10).read_to_end(&mut frame));
     if !status.success() {
+        if read.is_ok()
+            && let [b'A', bytes @ ..] = frame.as_slice()
+            && let Ok(bytes) = bytes.try_into()
+        {
+            let site = u64::from_le_bytes(bytes);
+            if assertions::is_site(site) {
+                return Ok(Some(TestFailure::Assertion(site, status.to_string())));
+            }
+        }
         return Ok(Some(TestFailure::Process(status.to_string())));
     }
-    let mut frame = Vec::new();
-    let read = fs::File::open(report).and_then(|f| f.take(6).read_to_end(&mut frame));
     if read.is_err() {
         return Ok(decode_frame(&[]));
     }

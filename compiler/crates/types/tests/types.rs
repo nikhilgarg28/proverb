@@ -48,6 +48,39 @@ fn recorded(path: &Path, produced: &str, wrong: &mut Vec<String>) {
     }
 }
 
+/// Record the source spelling of a library binding, including the origin
+/// of a generated one. A layout change in std can move thousands of locals
+/// without changing a single binding. Case-specific dumps below still test
+/// the exact line and column, as does the comparison across UI packages.
+fn library_bindings(
+    checked: &proverb_types::Checked,
+    resolved: &proverb_resolve::Resolved,
+) -> String {
+    use std::fmt::Write;
+
+    let mut out = String::new();
+    for (types, file) in checked.files.iter().zip(&resolved.world.files) {
+        if types.locals.is_empty() {
+            continue;
+        }
+        if !file.path.starts_with("foundation/") && !file.path.starts_with("std/") {
+            break;
+        }
+        let source = file.source();
+        writeln!(out, "{}:", file.path).unwrap();
+        for (span, name, ty) in &types.locals {
+            let shown = source.shown(*span);
+            let binding = &source.text[shown.start as usize..shown.end as usize];
+            if binding == name {
+                writeln!(out, "  {name}: {ty}").unwrap();
+            } else {
+                writeln!(out, "  {name} at {binding:?}: {ty}").unwrap();
+            }
+        }
+    }
+    out
+}
+
 /// Each directory of `tests/ui` holds one or more packages, each a
 /// directory. Its errors, name resolution's and type checking's, are
 /// recorded in `errors.txt`, and if there is a `types.txt`, the type of
@@ -94,7 +127,12 @@ fn packages_check_as_recorded() {
             if let Some(first) = &library {
                 assert_eq!(first, shared, "different library in {}", case.display());
             } else {
-                recorded(&here().join("tests/library-types.txt"), shared, &mut wrong);
+                let bindings = library_bindings(&checked, &resolved);
+                recorded(
+                    &here().join("tests/library-types.txt"),
+                    &bindings,
+                    &mut wrong,
+                );
                 library = Some(shared.to_owned());
             }
             recorded(&types, local, &mut wrong);

@@ -98,7 +98,6 @@ pub struct Unsupported {
 pub enum SourceProblem {
     /// A runtime function called from logical code (`logic.fn`).
     RuntimeCallInLogic,
-    UnrestrictedLogicalCarrier,
     /// A call whose `needs` entry names an opaque key (a lifetime, a
     /// location) the call does not fix (`fn.contract.determined`): the
     /// callee's parameter.
@@ -1811,6 +1810,8 @@ impl<'a> Emit<'a> {
         name.index() > 0 && self.node(name.index() - 1).kind() == K::Mut
     }
 
+    // Prefix names synthesized for desugaring with $ so they cannot
+    // shadow a user binding or appear as source names in proof errors.
     fn declare(&mut self, token: Node<'_>, name: &str, ty: t::TyId, mutable: bool) -> t::LocalId {
         let id = t::LocalId(self.locals.len() as u32);
         self.locals.push(t::LocalDecl {
@@ -1983,34 +1984,6 @@ impl<'a> Emit<'a> {
         self.given_tys = gives.iter().map(|g| g.ty).collect();
         // `#[decreases(e)]`: the measure, logical code over the parameters
         // (`logic.fn.total`)
-        // A pure term can be copied or forgotten. A bare logical type
-        // parameter can also denote a permission. Until the call can be
-        // classified parametrically, require Copy or a stake witness
-        // before export. Check the contract first so a permission
-        // step used as a term is diagnosed at the offending expression.
-        if f.logic {
-            let inputs = f
-                .params
-                .iter()
-                .filter(|p| p.mode == Mode::Val)
-                .map(|p| p.ty);
-            for ty in inputs.chain([f.ret]) {
-                if let Kind::Param(i) = self.view.kind(ty)
-                    && let Some(g) = f.generics.get(i as usize)
-                    && g.decl != u32::MAX // implicit Self is supplied by the witness
-                    && g.kind == GenericKind::Type
-                    && g.logical
-                    && !self.is_copy(ty)
-                    && !f.bounds.iter().any(|b| b.receiver == ty && b.is_charter(self.resolved))
-                {
-                    return Err(Unsupported {
-                        node: g.decl,
-                        what: "an unrestricted logical type parameter".into(),
-                        problem: Some(SourceProblem::UnrestrictedLogicalCarrier),
-                    });
-                }
-            }
-        }
         let decreases = match decl.children().find_map(proverb_syntax::decreases_measure) {
             Some(m) => {
                 let was = std::mem::replace(&mut self.logic, true);
@@ -2325,7 +2298,7 @@ impl<'a> Emit<'a> {
             let ty = part(self, decl, w, ty)?;
             let local = match name {
                 Some(name) => self.declare(name, name.text(self.text), ty, false),
-                None => self.declare(at, "part", ty, false),
+                None => self.declare(at, "$part", ty, false),
             };
             // a logical result's type is logical, which elaboration checks
             if r < leading {
@@ -5276,6 +5249,11 @@ impl<'a> Emit<'a> {
                     t::Lit::Char(c as u32)
                 }
             }
+            K::Str if text.starts_with("b\"") => match proverb_syntax::lex::byte_string_value(text)
+            {
+                Some(bytes) => t::Lit::Bytes(bytes),
+                None => return unsupported(at, "a byte string the compiler cannot read"),
+            },
             K::Str => match proverb_syntax::lex::string_value(text) {
                 Some(s) => t::Lit::Str(s),
                 None => return unsupported(at, "a string literal the compiler cannot read"),
@@ -5457,7 +5435,7 @@ impl<'a> Emit<'a> {
         }
         let token = self.resolved.world.file(self.file).parsed.tree.node(id);
         let ty = self.opaque_ty(token, item)?;
-        let local = self.declare(token, "key", ty, false);
+        let local = self.declare(token, "$key", ty, false);
         self.scope_keys.insert(id, local);
         Ok(local)
     }
@@ -5525,7 +5503,7 @@ impl<'a> Emit<'a> {
                             return unsupported(*name, "a key this stage did not type");
                         };
                         let ty = self.ty(*name, entry.key)?;
-                        let key = self.declare(*name, "key", ty, false);
+                        let key = self.declare(*name, "$key", ty, false);
                         self.scope_keys.insert(id, key);
                         let whole = t::Expr {
                             node: t::NodeId(name.index()),
@@ -5571,7 +5549,7 @@ impl<'a> Emit<'a> {
                     Some(&local) => local,
                     None => {
                         let ty = self.ty(*c, entry.key)?;
-                        let local = self.declare(*c, "key", ty, false);
+                        let local = self.declare(*c, "$key", ty, false);
                         self.scope_keys.insert(id, local);
                         local
                     }
@@ -5676,7 +5654,7 @@ impl<'a> Emit<'a> {
                     ..place.clone()
                 };
                 let ty = self.ty(at, types.0)?;
-                let key = self.declare(at, "key", ty, false);
+                let key = self.declare(at, "$key", ty, false);
                 parts.push(self.using_head(at, place, key, types, found, exclusive)?);
             }
         }
@@ -5727,8 +5705,8 @@ impl<'a> Emit<'a> {
         };
         let mut branch = self.try_member_call(n, branch_ty, vec![operand])?;
         self.name_continuing(n, &mut branch);
-        let v = self.declare(q, "v", out, false);
-        let r = self.declare(q, "r", residual, false);
+        let v = self.declare(q, "$v", out, false);
+        let r = self.declare(q, "$r", residual, false);
         let bind = |local, ty| t::Pat {
             node: t::NodeId(q.index()),
             ty,
@@ -5916,7 +5894,7 @@ impl<'a> Emit<'a> {
                 // Name a projected cursor once, just as in
                 // { let it = &mut place; for x in &mut it { .. } }.
                 let ty = place.ty;
-                let local = self.declare(for_tok, "it", ty, true);
+                let local = self.declare(for_tok, "$it", ty, true);
                 binding = Some(t::Stmt::Let {
                     pat: t::Pat {
                         node: place.node,
@@ -5937,7 +5915,7 @@ impl<'a> Emit<'a> {
             return unsupported(head_node, "a `for` loop over a lent collection");
         } else {
             let head = self.value(head_node)?;
-            let it = self.declare(for_tok, "it", head.ty, true);
+            let it = self.declare(for_tok, "$it", head.ty, true);
             (head, Some(it))
         };
         let iter_ty = head.ty;
@@ -5966,7 +5944,7 @@ impl<'a> Emit<'a> {
                 needs,
             },
         );
-        let item = self.declare(in_tok, "item", item_ty, false);
+        let item = self.declare(in_tok, "$item", item_ty, false);
         let item_read = t::Expr {
             node: t::NodeId(in_tok.index()),
             ty: item_ty,
@@ -8203,15 +8181,18 @@ pub fn emit_adt(
                     } else {
                         e.written_ty(written, f.ty)?
                     };
-                    // a proof field's local is never read; its type is
-                    // given below
+                    // Reserve the local. Its checked type is installed
+                    // before translating any later field that may read it.
                     e.declare(name, &f.name, ty, false);
                 }
             }
             let mut out = Vec::new();
             for (i, f) in adt.fields.iter().enumerate() {
                 let written = named.get(i).map(|&(_, ty)| ty);
-                let value = sigs.logical_value(e.view.kind(f.ty));
+                let value = match e.view.kind(f.ty) {
+                    Kind::Param(i) => adt.generics.get(i as usize).is_some_and(|g| g.logical),
+                    kind => sigs.logical_value(kind),
+                };
                 let permission = f.logical && !f.proof && !value;
                 if permission && (!dependent || written.is_none()) {
                     return unsupported(
@@ -8224,18 +8205,14 @@ pub fn emit_adt(
                     _ if f.proof => return unsupported(decl, "a proof field of a tuple struct"),
                     _ => e.ty(decl, f.ty)?,
                 };
+                if dependent && f.logical {
+                    e.locals[indices.len() + i].ty = ty;
+                }
                 out.push(t::FieldDecl {
                     name: f.name.clone(),
                     ty,
                     public: matches!(f.vis, proverb_resolve::Vis::Public),
                 });
-            }
-            if dependent {
-                for (i, f) in adt.fields.iter().enumerate() {
-                    if f.logical {
-                        e.locals[indices.len() + i].ty = out[i].ty;
-                    }
-                }
             }
             let fields = out;
             e.type_impls(decl)?;

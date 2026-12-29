@@ -763,27 +763,25 @@ impl Model for Page {
 // The bytes of a list of pages, `x` giving each one's place. The proofs
 // about it take any type of page, so that none of them repeats what a page
 // holds.
-logic fn pages<P: ?Send + Logical + Copy>(l: List<P>, x: P -> Span) -> HeapStake {
+logic fn pages<P: ?Send + Logical>(l: List<P>, x: P -> Span) -> HeapStake {
     match l {
         List::Nil => no_bytes(),
         List::Cons(p, more) => both(bytes_of(x(p)), pages(more, x)),
     }
 }
 
-logic fn pages_nil<P: ?Send + Logical + Copy>(x: P -> Span) -> @(
-    pages<P>(List::Nil, x) === no_bytes()
-) {
+logic fn pages_nil<P: ?Send + Logical>(x: P -> Span) -> @(pages<P>(List::Nil, x) === no_bytes()) {
     prove!(pages<P>(List::Nil, x) === unfold!(pages<P>(List::Nil, x)))
 }
 
-logic fn pages_cons<P: ?Send + Logical + Copy>(p: P, more: List<P>, x: P -> Span) -> @(
+logic fn pages_cons<P: ?Send + Logical>(p: P, more: List<P>, x: P -> Span) -> @(
     pages(List::Cons(p, more), x) === both(bytes_of(x(p)), pages(more, x))
 ) {
     prove!(pages(List::Cons(p, more), x) === unfold!(pages(List::Cons(p, more), x)))
 }
 
 // One page more at the end.
-logic fn pages_push<P: ?Send + Logical + Copy>(l: List<P>, p: P, x: P -> Span) -> @(
+logic fn pages_push<P: ?Send + Logical>(l: List<P>, p: P, x: P -> Span) -> @(
     pages(append(l, List::Cons(p, List::Nil)), x) === both(bytes_of(x(p)), pages(l, x))
 ) {
     match l {
@@ -876,20 +874,20 @@ logic fn later_push(
 
 // Every page of a list is from the allocator `from`, `by` giving each one's.
 // The proofs take any type of page, as those about `pages` do.
-logic fn all_by<P: ?Send + Logical + Copy>(l: List<P>, by: P -> Issuer, from: Issuer) -> Prop {
+logic fn all_by<P: ?Send + Logical>(l: List<P>, by: P -> Issuer, from: Issuer) -> Prop {
     match l {
         List::Nil => true,
         List::Cons(p, more) => by(p) === from && all_by(more, by, from),
     }
 }
 
-logic fn all_by_nil<P: ?Send + Logical + Copy>(by: P -> Issuer, from: Issuer) -> @(
+logic fn all_by_nil<P: ?Send + Logical>(by: P -> Issuer, from: Issuer) -> @(
     all_by<P>(List::Nil, by, from)
 ) {
     _
 }
 
-logic fn all_by_cons<P: ?Send + Logical + Copy>(
+logic fn all_by_cons<P: ?Send + Logical>(
     p: P,
     more: List<P>,
     by: P -> Issuer,
@@ -900,7 +898,7 @@ logic fn all_by_cons<P: ?Send + Logical + Copy>(
     _
 }
 
-logic fn all_by_prepend<P: ?Send + Logical + Copy>(
+logic fn all_by_prepend<P: ?Send + Logical>(
     p: P,
     more: List<P>,
     by: P -> Issuer,
@@ -912,7 +910,7 @@ logic fn all_by_prepend<P: ?Send + Logical + Copy>(
 }
 
 // One page more at the end, and one less.
-logic fn all_by_push<P: ?Send + Logical + Copy>(
+logic fn all_by_push<P: ?Send + Logical>(
     l: List<P>,
     p: P,
     by: P -> Issuer,
@@ -933,12 +931,7 @@ logic fn all_by_push<P: ?Send + Logical + Copy>(
     }
 }
 
-logic fn all_by_pop<P: ?Send + Logical + Copy>(
-    l: List<P>,
-    p: P,
-    by: P -> Issuer,
-    from: Issuer,
-) -> @(
+logic fn all_by_pop<P: ?Send + Logical>(l: List<P>, p: P, by: P -> Issuer, from: Issuer) -> @(
     all_by(append(l, List::Cons(p, List::Nil)), by, from) ==> all_by(l, by, from) && by(p) === from
 ) {
     match l {
@@ -981,7 +974,7 @@ logic fn all_by_pop<P: ?Send + Logical + Copy>(
     }
 }
 
-logic fn all_by_same<P: ?Send + Logical + Copy>(
+logic fn all_by_same<P: ?Send + Logical>(
     l: List<P>,
     m: List<P>,
     by: P -> Issuer,

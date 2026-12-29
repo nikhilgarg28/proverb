@@ -107,7 +107,7 @@ fn a_pending_std_body_can_be_checked_but_cannot_be_linked() {
     let w = Workspace::new();
     w.write(
         "main.prvb",
-        "fn main() { let _result = 1u32.checked_add(2u32); }",
+        "fn main() { let _result = 2i32.checked_sub(1i32); }",
     );
     success(w.run(&["check", "main.prvb"]));
     w.write("app", "previous");
@@ -117,12 +117,82 @@ fn a_pending_std_body_can_be_checked_but_cannot_be_linked() {
     assert_eq!(d["code"], "P0300", "{d}");
     let message = d["message"].as_str().unwrap();
     assert!(
-        message.contains("checked_add") && !message.contains("impl#"),
+        message.contains("checked_sub") && !message.contains("impl#"),
         "{d}"
     );
     assert_eq!(d["file"], "std/prim.prvb", "{d}");
     assert_eq!(d["primary"]["column"], 12, "{d}");
     assert_eq!(fs::read_to_string(w.0.join("app")).unwrap(), "previous");
+}
+
+#[test]
+fn pending_std_warnings_follow_reachable_calls_and_current_source_positions() {
+    let w = Workspace::new();
+    let source = "fn unused() { let _never = 2i32.checked_sub(1i32); }\n\
+                  fn helper() {\n    let _first = 2i32.checked_sub(1i32);\n    let _again = 3i32.checked_sub(2i32);\n}\n";
+    let program = format!("{source}fn main() {{ helper(); }}\n");
+    w.write("main.prvb", &program);
+    let first = success(w.run(&["check", "main.prvb"]));
+    let rendered = text(&first);
+    for part in [
+        "warning[W0007]",
+        "the standard library function `checked_sub` has no implementation yet",
+        "main.prvb:3:18",
+        "2i32.checked_sub(1i32)",
+        "std/prim.prvb:",
+        "declared here with a pending body",
+        "use an implemented operation",
+        "1 warning",
+    ] {
+        assert!(rendered.contains(part), "missing {part} in {rendered}");
+    }
+    assert!(!rendered.contains("impl#"), "{rendered}");
+    let check = |line, args: &[&str]| {
+        let out = success(w.run(args));
+        // A single warning for both calls. The unused helper came first.
+        let d: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(d["code"], "W0007", "{d}");
+        assert_eq!(d["severity"], "warning");
+        assert!(d["file"].as_str().unwrap().ends_with("main.prvb"), "{d}");
+        assert_eq!(d["primary"]["line"], line);
+        assert_eq!(d["primary"]["column"], 18);
+        assert_eq!(d["related"][0]["file"], "std/prim.prvb");
+    };
+    let args = ["check", "main.prvb", "--json"];
+    check(3, &args);
+    check(3, &args);
+    check(3, &["check", "main.prvb", "--json", "--executable"]);
+    w.write("main.prvb", format!("// moved\n{program}"));
+    check(4, &["check", "main.prvb", "--json", "--verify-incremental"]);
+    let denied = w.run(&["check", "main.prvb", "--deny-warnings"]);
+    assert!(!denied.status.success() && text(&denied).contains("W0007"));
+    for quiet in [source.to_string(), program.replace("helper();", "")] {
+        w.write("main.prvb", &quiet);
+        let out = success(w.run(&["check", "main.prvb", "--json", "--deny-warnings"]));
+        assert!(out.stdout.is_empty(), "{}", text(&out));
+    }
+    w.write("main.prvb", &program);
+    check(3, &args);
+    // The same method spelling can identify two different pending bodies.
+    w.write(
+        "main.prvb",
+        "fn main() {
+    let _a = 3i8.checked_sub(2i8);
+    let _b = 4i32.checked_sub(3i32);
+}
+",
+    );
+    let two = success(w.run(&args));
+    let ds = serde_json::Deserializer::from_slice(&two.stdout)
+        .into_iter::<Value>()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    assert_eq!(ds.len(), 2, "{ds:?}");
+    for (i, d) in ds.iter().enumerate() {
+        assert_eq!(d["code"], "W0007");
+        assert_eq!(d["primary"]["line"], i + 2);
+    }
+    assert_ne!(ds[0]["related"][0]["line"], ds[1]["related"][0]["line"]);
 }
 
 #[test]
@@ -135,7 +205,7 @@ fn chapter13_live_pending_binding_is_diagnosed_only_when_reached() {
     for reach in [false, true, false] {
         let body = if reach { "pending();" } else { "" };
         w.write("src/lib.prvb", format!(
-            "fn pending() {{ let _result = 1u32.checked_add(2u32); }}\n#[test] fn report() {{ {body} }}"
+            "fn pending() {{ let _result = 2i32.checked_sub(1i32); }}\n#[test] fn report() {{ {body} }}"
         ));
         let (events, done) = request();
         assert_eq!(done["success"], !reach, "{events:?}");
@@ -143,7 +213,7 @@ fn chapter13_live_pending_binding_is_diagnosed_only_when_reached() {
             let d = events.iter().find(|d| d["code"] == "P0300").unwrap();
             assert_eq!(d["file"], "std/prim.prvb");
             assert_eq!(d["primary"]["column"], 12);
-            assert!(d["message"].as_str().unwrap().contains("checked_add"));
+            assert!(d["message"].as_str().unwrap().contains("checked_sub"));
             assert!(!events.iter().any(|e| e["event"] == "finished"));
         }
     }
@@ -527,6 +597,101 @@ fn build_run_statuses_profiles_and_stage_timings() {
                 assert_eq!(run.status.code(), Some(code), "{}", text(&run));
             }
         }
+    }
+}
+
+#[test]
+fn proof_timings_locate_real_work_even_after_a_rejected_edit() {
+    let w = Workspace::new();
+    let src = r#"pub fn read(xs: &[u8], i: usize) -> u8
+    needs(@(i < xs.len()))
+{
+    let _pair: @(i === i) = std::logical::trans<Nat, i, i, i>(_, _);
+    xs[i]
+}
+"#;
+    let args = ["check", "main.prvb", "--timings-json", "time.json"];
+    let stage = || {
+        let report: Value =
+            serde_json::from_slice(&fs::read(w.0.join("time.json")).unwrap()).unwrap();
+        report["stages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["stage"] == "chapter13-check")
+            .unwrap()
+            .clone()
+    };
+    w.write("main.prvb", src);
+    success(w.run(&args));
+    assert!(stage().get("bodies").is_none());
+    let fail = w.run(&["check", "main.prvb", "--proof-timings"]);
+    assert!(!fail.status.success() && text(&fail).contains("--timings-json"));
+    for (i, ok) in [true, false, true].into_iter().enumerate() {
+        let mut edited = format!("{}{src}", "// moved\n".repeat(i));
+        if !ok {
+            edited = edited.replace("i < xs", "i <= xs");
+        }
+        w.write("main.prvb", &edited);
+        let out = w.run(&[
+            "check",
+            "main.prvb",
+            "--timings-json",
+            "time.json",
+            "--proof-timings",
+            "--threads",
+            "2",
+            "--verify-incremental",
+        ]);
+        assert_eq!(out.status.success(), ok, "{}", text(&out));
+        if !ok {
+            assert!(text(&out).contains("P0312"), "{}", text(&out));
+        }
+        let sample = stage();
+        let body = sample["bodies"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| {
+                item["function"]
+                    .as_str()
+                    .is_some_and(|s| s.ends_with("read"))
+            })
+            .unwrap_or_else(|| panic!("{sample}"));
+        assert!(body["work_ms"].as_f64().unwrap() >= 0.0);
+        assert!(body["file"].as_str().unwrap().ends_with("main.prvb"));
+        assert_eq!(body["declaration"]["line"], i + 1);
+        let group = body["requests"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["holes"].as_array().unwrap().len() == 2)
+            .unwrap_or_else(|| panic!("{body}"));
+        let mut starts = vec![];
+        for item in group["holes"].as_array().unwrap() {
+            let span = &item["source"];
+            assert_eq!(span["line"], i + 4, "{body}");
+            let start = span["start"].as_u64().unwrap() as usize;
+            let end = span["end"].as_u64().unwrap() as usize;
+            assert_eq!(&edited[start..end], "_");
+            starts.push(start);
+        }
+        assert_ne!(starts[0], starts[1]);
+        let site = body["requests"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|event| {
+                event["holes"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|hole| hole["source"]["line"] == i + 5)
+            })
+            .unwrap_or_else(|| panic!("{body}"));
+        assert_eq!(site["kind"], "solve");
+        assert_eq!(site["found"], ok);
+        assert!(site["work_ms"].as_f64().unwrap() <= body["work_ms"].as_f64().unwrap());
     }
 }
 
@@ -1059,8 +1224,8 @@ fn cli_diagnostic_pages_are_executable_examples() {
     let w = Workspace::new();
     for page in [
         "P0023", "P0113", "P0121", "P0122", "P0123", "P0124", "P0125", "P0126", "P0127", "P0128",
-        "P0251", "P0252", "P0253", "W0001", "W0002", "W0003", "W0004", "W0005", "W0006", "P0902",
-        "P0903", "P0904", "P0905", "P0908", "P0909",
+        "P0251", "P0252", "P0253", "W0001", "W0002", "W0003", "W0004", "W0005", "W0006", "W0007",
+        "P0902", "P0903", "P0904", "P0905", "P0908", "P0909",
     ] {
         success(w.run(&["explain", page]));
         let text = fs::read_to_string(root().join(format!("diagnostics/{page}.md"))).unwrap();
@@ -3150,6 +3315,108 @@ fn focused_tests_reuse_the_launcher_and_can_run_from_a_cached_suite() {
     assert_reuse(&edited, "test-link", 0, 1);
     let release = success(w.run(&["test", "--profile", "release", "a", "--", "--exact"]));
     assert_eq!(release.stdout, first.stdout);
+}
+
+#[test]
+fn test_assertion_location_follows_execution_across_edits() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname=\"assertions\"\n");
+    let source = r#"fn check_branch<T: Copy>(c: bool, _value: T) needs(&Abort) {
+    if c {
+        assert(!c);
+    } else {
+        assert(c);
+    }
+}
+fn flip(x: &mut bool) -> bool { x = !x; x }
+#[test] fn branch() needs(Abort) { check_branch(true, 4u32); }
+#[test] fn once() needs(Abort) {
+    let mut bit = false;
+    assert(flip(&mut bit));
+    assert(bit);
+}
+#[test] fn explicit() needs(Abort) { abort!(); }
+"#;
+    let reports = |flags: &[&str], line: usize, expression: &str| {
+        let out = w.run(
+            &[
+                &["test", "--json", "--verify-incremental", "--timings"],
+                flags,
+            ]
+            .concat(),
+        );
+        assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+        assert!(!text(&out).contains("jitter-fallback"), "{}", text(&out));
+        let rows: Vec<_> = serde_json::Deserializer::from_slice(&out.stdout)
+            .into_iter::<Value>()
+            .map(|r| r.unwrap())
+            .filter(|r| r["event"] == "finished")
+            .collect();
+        let get = |name: &str| {
+            rows.iter()
+                .find(|r| r["name"] == name)
+                .unwrap_or_else(|| panic!("missing {name} in {}", text(&out)))
+        };
+        let report = get("branch");
+        assert_eq!(report["status"], "failed", "{report}");
+        let site = &report["assertion"];
+        assert!(
+            site["file"]
+                .as_str()
+                .is_some_and(|s| s.ends_with("src/lib.prvb")),
+            "{report}"
+        );
+        assert_eq!(site["line"], line, "{report}");
+        assert_eq!(site["column"], 9, "{report}");
+        assert_eq!(site["expression"], expression, "{report}");
+        assert_eq!(get("explicit")["status"], "failed");
+        assert!(get("explicit").get("assertion").is_none());
+        assert_eq!(get("once")["status"], "ok");
+    };
+    w.write("src/lib.prvb", source);
+    let text_out = w.run(&["test"]);
+    assert_eq!(text_out.status.code(), Some(1), "{}", text(&text_out));
+    assert!(
+        text(&text_out).contains("src/lib.prvb:3:9: assertion failed: assert(!c)"),
+        "{}",
+        text(&text_out)
+    );
+    reports(&[], 3, "assert(!c)");
+    reports(&["--release"], 3, "assert(!c)");
+    #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+    reports(&["--jit", "--release"], 3, "assert(!c)");
+    // A whitespace-only edit can reuse every lowered instance. A
+    // position cached in native code would point at the wrong line.
+    let command = w.command(&[
+        "test",
+        "--session",
+        "--timings",
+        "--verify-incremental",
+        "branch",
+    ]);
+    let (mut child, mut request) = live_session(command, w.0.join("log"));
+    let (cold, _) = request();
+    assert!(cold.iter().any(|r| r["assertion"]["line"] == 3), "{cold:?}");
+    w.write("src/lib.prvb", format!("// shifted\n{source}"));
+    let (warm, revision) = request();
+    assert!(warm.iter().any(|r| r["assertion"]["line"] == 4), "{warm:?}");
+    let counts = revision_counts(revision["stages"].as_array().unwrap(), "erased-instance");
+    assert!(
+        !counts.is_empty() && counts.iter().all(|(_, work)| *work == 0),
+        "{counts:?}"
+    );
+    drop(request);
+    assert_eq!(child.wait().unwrap().code(), Some(1));
+    reports(&[], 4, "assert(!c)");
+    #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+    reports(&["--jit", "--release"], 4, "assert(!c)");
+    let changed = source.replace("check_branch(true, 4u32)", "check_branch(false, 4u32)");
+    w.write("src/lib.prvb", changed);
+    reports(&[], 5, "assert(c)");
+    reports(&["--release"], 5, "assert(c)");
+    #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+    reports(&["--jit", "--release"], 5, "assert(c)");
 }
 
 #[test]
@@ -6044,6 +6311,47 @@ fn main() -> u32 {
             );
         }
     }
+}
+
+#[test]
+fn snapshot_of_a_full_slice_reads_the_current_elements() {
+    let w = Workspace::new();
+    let source = r#"use std::logical::{snapshots, length};
+
+fn array<const N: usize>(a: &[u8; N]) {
+    prove!(length(snapshots(snap!(a[..]))) === N);
+}
+
+fn slice(s: &[u8]) {
+    prove!(snap!(s[..]) === snap!(s));
+}
+
+fn local() {
+    let mut a = [1u8];
+    let old = snap!(a[..]);
+    {
+        let named = &a[..];
+        prove!(snap!(named) === old);
+    }
+    a[0] = 2;
+    let named2 = &a[..];
+    prove!(snap!(named2) === snap!(a[..]));
+}
+"#;
+    let args = ["check", "main.prvb"];
+    w.write("main.prvb", source);
+    success(w.run(&args));
+
+    // The pre-write snapshot cannot stand in for the post-write one.
+    let stale = source.replace("snap!(named2) === snap!(a[..])", "snap!(named2) === old");
+    w.write("main.prvb", &stale);
+    let out = w.run(&args);
+    let errors = text(&out);
+    assert!(!out.status.success(), "{errors}");
+    assert!(
+        errors.contains("P0312") && errors.contains("named2"),
+        "{errors}"
+    );
 }
 
 #[test]
@@ -11910,6 +12218,173 @@ fn logical_reads_observe_exclusive_reborrows() {
 }
 
 #[test]
+fn byte_string_escapes_are_checked_and_storage_is_immutable() {
+    let w = Workspace::new();
+    for (source, code, snippet) in [
+        (
+            r#"fn count(b: &[u8]) -> usize { b.len() }
+fn bad() -> usize { count(b"abc\xZ2") }
+"#,
+            "P0003",
+            r"\xZ2",
+        ),
+        (
+            r#"fn touch(b: &mut [u8]) {
+    if b.len() > 0 {
+        b[0] = 4;
+    }
+}
+fn bad() { touch(&mut b"abc"); }
+"#,
+            "P0220",
+            r#"b"abc""#,
+        ),
+    ] {
+        w.write("main.prvb", source);
+        let out = w.run(&["check", "main.prvb", "--json"]);
+        let errors = String::from_utf8_lossy(&out.stdout);
+        assert!(!out.status.success(), "{errors}");
+        let diagnostic: Value = serde_json::from_str(errors.lines().next().unwrap()).unwrap();
+        assert_eq!(diagnostic["code"], code, "{errors}");
+        let span = &diagnostic["primary"];
+        let at = source.find(snippet).unwrap();
+        assert_eq!(span["start"], at);
+        assert_eq!(span["end"], at + snippet.len());
+    }
+}
+
+#[test]
+fn infer_logic_arguments_from_both_fields_of_a_stated_equality() {
+    let w = Workspace::new();
+    let args = ["check", "main.prvb"];
+    let source = r#"use std::logical::{Equiv, ExactEquiv, exact};
+struct Pair<T: Copy> { x: T, y: T }
+logic fn from_fields(p: Pair<Nat>, h: @(p.x == p.y)) -> @(p.x === p.y) {
+    exact(h)
+}
+logic fn generic<T: Copy + ExactEquiv>(p: Pair<T>, h: @(p.x == p.y)) -> @(p.x === p.y) {
+    exact(h)
+}
+"#;
+    w.write("main.prvb", source);
+    success(w.run(&args));
+
+    // The selected type comes from the fields. It does not let the
+    // requested result choose a different order or a different receiver.
+    for wrong in [
+        source.replacen("p.x === p.y", "p.y === p.x", 1),
+        source
+            .replace("p: Pair<Nat>,", "p: Pair<Nat>, q: Pair<Nat>,")
+            .replacen("p.x === p.y", "q.x === q.y", 1),
+    ] {
+        w.write("main.prvb", wrong);
+        let out = w.run(&args);
+        let errors = text(&out);
+        assert!(
+            !out.status.success() && errors.contains("P0312"),
+            "{errors}"
+        );
+    }
+    w.write(
+        "main.prvb",
+        source.replace("Copy + ExactEquiv", "Copy + Equiv"),
+    );
+    let out = w.run(&args);
+    let errors = text(&out);
+    assert!(
+        !out.status.success() && errors.contains("P0225") && errors.contains("ExactEquiv"),
+        "{errors}"
+    );
+}
+
+#[test]
+fn infer_logic_arguments_from_bare_and_parenthesized_local_propositions() {
+    let w = Workspace::new();
+    let args = ["check", "main.prvb"];
+    let declarations = r#"logic fn bare<p: Prop>(h: @p) -> @p { h }
+logic fn grouped<p: Prop>(h: @(p)) -> @(p) { h }
+"#;
+    let clients = r#"logic fn aa(v: Prop, h: @v) -> @v { bare(h) }
+logic fn ab(v: Prop, h: @v) -> @v { grouped(h) }
+logic fn ba(v: Prop, h: @(v)) -> @v { bare(h) }
+logic fn bb(v: Prop, h: @(v)) -> @v { grouped(h) }
+logic fn shadow(v: Prop, h: @v) -> @v {
+    let v: Prop = false;
+    let _use = v;
+    bare(h)
+}
+"#;
+    w.write("main.prvb", format!("{declarations}{clients}"));
+    success(w.run(&args));
+    w.write(
+        "main.prvb",
+        format!("{declarations}logic fn missing(v: Prop) -> @v {{ bare(_) }}"),
+    );
+    let out = w.run(&args);
+    let errors = text(&out);
+    assert!(
+        !out.status.success() && errors.contains("P0281"),
+        "{errors}"
+    );
+}
+
+#[test]
+fn infer_logic_arguments_from_either_spelling_of_a_declared_proposition() {
+    let w = Workspace::new();
+    let source = r#"prop Run(a: Nat, b: Nat) {
+    Same => { a === b }
+}
+logic fn evidence<p: Prop>(h: @(p)) -> @(p) { h }
+logic fn whole(x: Nat, y: Nat, h: @Run(x, y)) -> @(Run(x, y)) { evidence(h) }
+logic fn join<a: Nat, b: Nat, c: Nat>(
+    ab: @Run(a, b), bc: @(Run(b, c)),
+) -> @Run(a, c) {
+    let Run::Same @ left = ab;
+    let Run::Same @ right = bc;
+    Run::Same @ (std::logical::trans(left, right))
+}
+logic fn same(x: Nat, y: Nat, z: Nat, p: @Run(x, y), q: @(Run(y, z))) -> @Run(x, z) {
+    join(p, q)
+}
+logic fn mixed(x: Nat, y: Nat, t: Nat, z: Nat,
+               p: @(Run(x, y)), q: @Run(t, z), h: @(t === y)) -> @Run(x, z) {
+    join(p, q)
+}
+"#;
+    let args = ["check", "main.prvb"];
+    w.write("main.prvb", source);
+    success(w.run(&args));
+
+    // Arguments under a different proposition cannot determine a.
+    let other = source.replace("p: @Run(x, y)", "p: @Other(x, y)");
+    let other = format!("prop Other(a: Nat, b: Nat) {{ Same => {{ a === b }} }}\n{other}");
+    for different in [
+        other.clone(),
+        other
+            .replace("@Run(a, b)", "@(Run(a, b))")
+            .replace("@Other(x, y)", "@(Other(x, y))"),
+    ] {
+        w.write("main.prvb", different);
+        let out = w.run(&args);
+        let errors = text(&out);
+        assert!(
+            !out.status.success() && errors.contains("P0281"),
+            "{errors}"
+        );
+    }
+
+    // The two occurrences of b still require evidence that t equals y.
+    w.write("main.prvb", source.replace(", h: @(t === y)", ""));
+    let out = w.run(&args);
+    let errors = text(&out);
+    assert!(!out.status.success(), "{errors}");
+    assert!(
+        errors.contains("P0312") && !errors.contains("P0281"),
+        "{errors}"
+    );
+}
+
+#[test]
 fn nested_explicit_proofs_must_establish_the_outer_proposition() {
     let w = Workspace::new();
     let check = |proof: &str| {
@@ -12386,6 +12861,119 @@ fn main() {}
     }
 }
 
+#[test]
+fn strategy_errors_name_current_values_read_in_the_goal() {
+    let w = Workspace::new();
+    for (source, want) in [
+        (
+            r#"fn get(n: usize) -> Option<usize> { Some(n) }
+fn f(x: usize, y: usize) {
+    if let Some(a) = get(x) {
+        if let Some(b) = get(y) {
+            prove!(a + x <= b || b + y <= a) by search;
+        }
+    }
+}"#,
+            "a + x <= b || b + y <= a",
+        ),
+        (
+            r#"fn write(_out: &mut [u8]) {}
+fn f(out: &mut [u8]) {
+    write(&mut out);
+    prove!(forall |i: Nat| i < out.len() ==> out[i] === 0) by search;
+}"#,
+            "could not prove `forall |i: Nat| i < List::length(out) ==> out[i] === 0`",
+        ),
+        (
+            r#"fn get(n: usize) -> Option<usize> { Some(n) }
+fn other(x: usize, y: usize) {
+    if let Some(a) = get(x) {
+        if let Some(b) = get(y) {
+            if a < b {
+                prove!(a === 7) by search;
+            }
+        }
+    }
+}"#,
+            "known here: `a < b`",
+        ),
+        (
+            r#"fn step(a: &mut usize) gives(@(final!(a) < 15)) { a = 10; }
+fn f(mut n: usize) needs(@(n < 5)) {
+    step(&mut n);
+    prove!(n < 5) by search;
+}"#,
+            "known here: `n < 15`, `n (earlier) < 5`",
+        ),
+        (
+            r#"fn previous(mut count: usize) {
+    if count < 10 {
+        count = 17;
+        prove!(count === 0) by search;
+    }
+}"#,
+            "known here: `count (earlier) < 10`",
+        ),
+        (
+            r#"fn two(out: &[u8]) {
+    prove!(forall |left: Nat, right: Nat| left < out.len() ==> right < out.len() ==> out[left] === out[right]) by search;
+}"#,
+            "forall |left: Nat| forall |right: Nat| left < List::length(out) ==> right < List::length(out) ==> out[left] === out[right]",
+        ),
+        (
+            r#"logic fn foo(x: Nat) -> @(forall |index: Nat| index < x) {
+    prove!(forall |index: Nat| index < x) by search
+}"#,
+            "could not prove `forall |index: Nat| index < x`",
+        ),
+        (
+            r#"fn get(n: usize) -> Option<usize> { Some(n) }
+fn f(x: usize) {
+    if let Some(item) = get(x) {
+        if item < x { prove!(x === 7) by search; }
+    }
+}"#,
+            "known here: `item < x`",
+        ),
+        (
+            r#"use std::proof::Goal;
+logic fn lemma(x: Nat) -> @(forall |offset: Nat| offset < x) {
+    prove!(forall |offset: Nat| offset < x) by |g: Goal| g.intro(|h: Goal| h.check())
+}"#,
+            "could not prove `offset < x`",
+        ),
+    ] {
+        w.write("main.prvb", source);
+        for json in [false, true] {
+            let mut args = vec!["check", "main.prvb", "--verify-incremental"];
+            if json {
+                args.push("--json");
+            }
+            let out = w.run(&args);
+            let errors = if json {
+                String::from_utf8(out.stdout).unwrap()
+            } else {
+                text(&out)
+            };
+            assert_eq!(out.status.code(), Some(1), "{errors}");
+            assert!(
+                errors.contains("P0312") && errors.contains(want),
+                "{errors}"
+            );
+            assert!(!errors.contains(['$', '%']), "{errors}");
+        }
+    }
+    w.write(
+        "main.prvb",
+        r#"fn step(a: &mut usize) gives(@(final!(a) < 15)) { a = 10; }
+fn f(mut n: usize) needs(@(n < 5)) {
+    step(&mut n);
+    prove!(n < 15) by search;
+}"#,
+    );
+    success(w.run(&["check", "main.prvb", "--verify-incremental"]));
+}
+
 /// In run-time code, what a strategy was left with is said in the words of
 /// the program: the compiler's own names of values are not shown.
 #[test]
@@ -12421,8 +13009,8 @@ pub fn last(xs: [u32; 4]) -> u32 {
         "|g: Goal| if decide!(n < 3) { g.check() } else { g.search(names!(small)) };\n        }",
     );
     let cases = [
-        (limit, "`check` could not prove `xs[_] < 10`"),
-        (limit, "known here: `xs[_] < 11`, `small(0)`"),
+        (limit, "`check` could not prove `xs[i] < 10`"),
+        (limit, "known here: `xs[i] < 11`, `small(0)`"),
         (on_value, "the value of `xs` is not known here"),
     ];
     for ((right, wrong), says) in cases {
@@ -12433,6 +13021,10 @@ pub fn last(xs: [u32; 4]) -> u32 {
         let errors = text(&out);
         assert!(!out.status.success(), "{errors}");
         assert!(errors.contains(says), "{says}: {errors}");
+        assert!(
+            !errors.contains("it.start") && !errors.contains("item ==="),
+            "{errors}"
+        );
         assert!(!errors.contains(['$', '%']), "{errors}");
     }
 }
@@ -12579,6 +13171,41 @@ logic fn pair_empty(
 #[test]
 fn proof_hole_packages_reach_their_decided_verdicts() {
     assert_eq!(packages_reach_their_verdicts("proof-holes", &[]), 33);
+}
+
+#[test]
+fn try_keeps_the_index_bound_under_an_unrelated_eq_requirement() {
+    let w = Workspace::new();
+    let source = r#"pub struct Bag<K: Copy, V: Copy, const N: usize> { xs: [(K, V); N] }
+
+impl<K: Copy + Eq, V: Copy, const N: usize> Bag<K, V, N> {
+    fn index(&self, i: usize) -> (r: Option<usize>)
+        gives(@(match r { Some(j) => j < N, None => true }))
+    {
+        if i < N { Some(i) } else { None }
+    }
+
+    pub fn get(&self, pos: usize) -> Option<V> {
+        let i = self.index(pos)?;
+        let (_, v) = self.xs[i];
+        Some(v)
+    }
+}
+"#;
+    w.write("main.prvb", source);
+    let out = w.run(&["check", "main.prvb"]);
+    assert!(out.status.success(), "{}", text(&out));
+
+    // Branching on Some exposes a guarantee. It cannot create one.
+    let missing = source.replace("gives(@(match r { Some(j) => j < N, None => true }))", "");
+    w.write("main.prvb", &missing);
+    let out = w.run(&["check", "main.prvb"]);
+    let errors = text(&out);
+    assert!(!out.status.success(), "{errors}");
+    assert!(
+        errors.contains("P0312") && errors.contains("self.xs[i]"),
+        "{errors}"
+    );
 }
 
 /// RFC 0002's examples. The two over a `using` block wait for scopes of
@@ -15356,4 +15983,884 @@ fn main() {}
         assert!(shown.contains(unused), "{unused}: {shown}");
     }
     assert_eq!(shown.matches("\"warning\"").count(), 4, "{shown}");
+}
+
+#[test]
+fn a_wrong_proof_argument_is_not_blamed_on_a_later_hole() {
+    let w = Workspace::new();
+    let source = r#"use std::logical::trans;
+logic fn client(x: Nat, y: Nat, z: Nat, first: @(x === y), second: @(y === z)) -> @(x === z) {
+    let both: @(x === z) = trans<Nat, x, y, z>(first, first);
+    let _inside: @(0 < 1) = _;
+    both
+}"#;
+    let call = "trans<Nat, x, y, z>(first, first)";
+    // With a hole we fail while filling it. Without one we fail when
+    // admitting the definition. Both errors belong to the same call.
+    for (edited, line) in [
+        (source.to_owned(), 3),
+        (format!("// moved\n{source}"), 4),
+        (source.replace("    let _inside: @(0 < 1) = _;\n", ""), 3),
+    ] {
+        w.write("main.prvb", &edited);
+        let out = w.run(&["check", "main.prvb"]);
+        let errors = text(&out);
+        assert_eq!(out.status.code(), Some(1), "{errors}");
+        assert!(errors.contains(&format!("main.prvb:{line}:28")), "{errors}");
+        assert!(errors.contains("proof passed to a call"), "{errors}");
+        let out = w.run(&["check", "main.prvb", "--json", "--verify-incremental"]);
+        assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+        let d: Value = serde_json::from_slice(&out.stdout).unwrap();
+        let start = edited.find(call).unwrap();
+        assert_eq!(d["code"], "P0312", "{d}");
+        assert_eq!(d["primary"]["start"], start, "{d}");
+        assert_eq!(d["primary"]["end"], start + call.len(), "{d}");
+        assert_eq!(d["primary"]["line"], line, "{d}");
+    }
+
+    let valid = source.replace("first, first", "first, second");
+    w.write("main.prvb", valid.replace("0 < 1", "1 < 0"));
+    let out = w.run(&["check", "main.prvb", "--verify-incremental"]);
+    let errors = text(&out);
+    assert_eq!(out.status.code(), Some(1), "{errors}");
+    assert!(errors.contains("main.prvb:4:29"), "{errors}");
+    w.write("main.prvb", valid);
+    success(w.run(&["check", "main.prvb", "--verify-incremental"]));
+}
+
+#[test]
+fn proof_inputs_keep_their_site_and_annotation_after_an_edit() {
+    let w = Workspace::new();
+    for (source, code, input, line, column, claims, repaired) in [
+        (
+            r#"fn demo(n: usize) {
+    let prior: @(forall |j: Nat| j < n ==> j < n) = |_j, p| p;
+    let _prev: @(forall |j: Nat| j < n ==> j + 1 < n) =
+        |j, p| {
+            prior(j, p)
+        };
+}"#,
+            "P0200",
+            "prior(j, p)",
+            5,
+            13,
+            &["j + 1 < n", "j < n ==> j < n"][..],
+            ("j + 1 < n", "j < n"),
+        ),
+        (
+            r#"fn decode(token: u8) {
+    let low = token & 7;
+    let _lo: @(low === (token & 15)) = _;
+}"#,
+            "P0312",
+            "_",
+            3,
+            40,
+            &["low === (token & 15)", "low"][..],
+            ("token & 7", "token & 15"),
+        ),
+    ] {
+        for shift in [0, 1] {
+            let edited = format!("{}{}", "// moved\n".repeat(shift), source);
+            w.write("main.prvb", &edited);
+            let out = w.run(&["check", "main.prvb"]);
+            let errors = text(&out);
+            assert_eq!(out.status.code(), Some(1), "{errors}");
+            assert!(
+                errors.contains(&format!("main.prvb:{}:{column}", line + shift)),
+                "{errors}"
+            );
+            let out = w.run(&["check", "main.prvb", "--json"]);
+            assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+            let d: Value = serde_json::from_slice(&out.stdout).unwrap();
+            assert_eq!(d["code"], code, "{d}");
+            let start = edited.rfind(input).unwrap();
+            assert_eq!(d["primary"]["start"], start, "{d}");
+            assert_eq!(d["primary"]["end"], start + input.len(), "{d}");
+            assert_eq!(d["primary"]["line"], line + shift, "{d}");
+            assert_eq!(d["primary"]["column"], column, "{d}");
+            if code == "P0312" {
+                assert!(errors.contains("let low = token & 7;"), "{errors}");
+                assert_eq!(d["message"], "cannot prove `low === (token & 15)`");
+                let why = "no fact in scope proves what this needs";
+                assert_eq!(d["primary"]["label"], why, "{d}");
+                assert!(errors.contains(why), "{errors}");
+            }
+            for (site, claim) in claims.iter().enumerate() {
+                let span = &d["secondary"][site];
+                let index = |key: &str| span[key].as_u64().unwrap() as usize;
+                let shown = &edited[index("start")..index("end")];
+                assert!(
+                    shown.contains(claim) && errors.contains(claim),
+                    "{d}\n{errors}"
+                );
+            }
+        }
+        w.write("main.prvb", source.replace(repaired.0, repaired.1));
+        success(w.run(&["check", "main.prvb", "--verify-incremental"]));
+    }
+
+    // A binding before a write is not the value the failed claim read.
+    w.write(
+        "main.prvb",
+        r#"fn changed(x: u8) {
+    let mut low = 0u8;
+    low = x;
+    let _lo: @(low === 0) = _;
+}"#,
+    );
+    let out = w.run(&["check", "main.prvb"]);
+    let errors = text(&out);
+    assert!(
+        errors.contains("P0312") && !errors.contains("bound here"),
+        "{errors}"
+    );
+}
+
+/// The interface of a generic proposition's bound is a parameter of
+/// the inductive family, including in a downstream package.
+#[test]
+fn proposition_interfaces_cross_packages_and_follow_changed_evidence() {
+    let w = Workspace::new();
+    for name in ["lib", "app"] {
+        fs::create_dir_all(w.0.join(name).join("src")).unwrap();
+    }
+    w.write("lib/Proverb.toml", "[package]\nname = \"keys\"\n");
+    w.write(
+        "app/Proverb.toml",
+        r#"[package]
+name = "consumer"
+[dependencies]
+keys = { path = "../lib", public = true }
+"#,
+    );
+    let keys = r#"use std::logical::ModelOf;
+pub trait Key: Eq {
+    logic fn hash_code(key: ModelOf<Self>) -> Nat;
+}
+
+impl Key for u32 {
+    logic fn hash_code(key: Nat) -> Nat { key }
+}
+
+pub prop Seen<K: Copy + Key>(key: ModelOf<K>, hash: Nat) {
+    Here => { K::hash_code(key) === hash }
+}
+"#;
+    let app = r#"use keys::{Key, Seen};
+use std::logical::ModelOf;
+
+pub logic fn pack<K: Copy + Key>(key: ModelOf<K>, hash: Nat, h: @(K::hash_code(key) === hash))
+    -> @Seen<K>(key, hash) {
+    Seen::Here @ h
+}
+
+pub logic fn read<K: Copy + Key>(key: ModelOf<K>, hash: Nat, h: @Seen<K>(key, hash))
+    -> @(K::hash_code(key) === hash) {
+    let Seen::Here @ eq = h;
+    eq
+}
+
+pub logic fn round_trip(key: Nat, hash: Nat, h: @(u32::hash_code(key) === hash))
+    -> @(u32::hash_code(key) === hash) {
+    let seen: @Seen<u32>(key, hash) = pack<u32>(key, hash, h);
+    read<u32>(key, hash, seen)
+}
+"#;
+    let check = || w.run(&["check", "app", "--verify-incremental", "--timings"]);
+    w.write("lib/src/lib.prvb", keys);
+    w.write("app/src/lib.prvb", app);
+    assert_reuse(&success(check()), "typed-body", 0, 4);
+    assert_reuse(&success(check()), "typed-body", 4, 0);
+    // The application, the trait and the selected impl move independently.
+    w.write(
+        "lib/src/lib.prvb",
+        format!("pub fn unrelated() {{}}\n{keys}"),
+    );
+    w.write("app/src/lib.prvb", format!("// shifted\n{app}"));
+    success(check());
+    for (wrong, expect) in [
+        (
+            app.replace("-> @Seen<K>(key, hash)", "-> @Seen<K>(key, hash + 1)"),
+            "P0312",
+        ),
+        (
+            format!(
+                "{app}\npub logic fn missing(key: Nat, hash: Nat, _h: @Seen<u16>(key, hash)) -> @(key === key) {{ _ }}"
+            ),
+            "P0225",
+        ),
+    ] {
+        assert_ne!(wrong, app);
+        w.write("app/src/lib.prvb", wrong);
+        let out = check();
+        let err = text(&out);
+        assert_eq!(out.status.code(), Some(1), "{err}");
+        assert!(err.contains(expect) && !err.contains("P0900"), "{err}");
+    }
+    w.write("app/src/lib.prvb", app);
+    success(check());
+    w.write("lib/src/lib.prvb", keys);
+    success(check());
+    // The public condition changed despite all the API names remaining the same.
+    w.write(
+        "lib/src/lib.prvb",
+        keys.replace("=== hash }", "=== hash + 1 }"),
+    );
+    let out = check();
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+    assert!(text(&out).contains("P0312"), "{}", text(&out));
+    assert_reuse(&out, "typed-body", 1, 3);
+    w.write("lib/src/lib.prvb", keys);
+    success(check());
+}
+
+#[test]
+fn proposition_interfaces_require_the_declared_associated_type() {
+    let w = Workspace::new();
+    let source = r#"trait Kind {
+    type Tag;
+    logic fn is_valid() -> Prop;
+}
+impl Kind for u32 {
+    type Tag = u8;
+    logic fn is_valid() -> Prop { true }
+}
+prop Chosen<K: Copy + Kind<Tag = u16>>(n: Nat) {
+    Ready => { K::is_valid() && n === 42 }
+}
+logic fn example(n: Nat, _h: @Chosen<u32>(n)) -> @(n === n) { _ }
+"#;
+    w.write("main.prvb", source);
+    let check = || w.run(&["check", "main.prvb", "--verify-incremental"]);
+    let out = check();
+    let errors = text(&out);
+    assert_eq!(out.status.code(), Some(1), "{errors}");
+    assert!(
+        errors.contains("P0225") && errors.contains("u8") && errors.contains("u16"),
+        "{errors}"
+    );
+    w.write(
+        "main.prvb",
+        source.replace("Kind<Tag = u16>", "Kind<Tag = u8>"),
+    );
+    success(check());
+}
+
+#[test]
+fn proposition_interfaces_keep_snapshots_distinct_from_models() {
+    let w = Workspace::new();
+    let source = r#"use std::logical::{List, length, read_at, ModelOf, Model};
+
+trait Key: Eq {
+    logic fn hash_code(key: ModelOf<Self>) -> Nat;
+}
+
+logic fn hash_of<K: Copy + Key>(key: ModelOf<K>) -> Nat {
+    K::hash_code(key)
+}
+
+#[derive(Copy, Model)]
+enum Slot<K: Copy, V: Copy> {
+    Empty,
+    Live(K, V),
+}
+
+prop Seen<K: Copy + Key, V: Copy>(
+    xs: List<Snap<Slot<K, V>>>, key: ModelOf<K>, v: ModelOf<V>, hash: Nat,
+) {
+    At(i: Nat) => {
+        (b: i < length(xs))
+            && hash_of<K>(key) === hash
+            && Slot<K, V>::model(read_at(xs, i, b)) === Slot::Live(key, v)
+    }
+}
+
+logic fn pack<K: Copy + Key, V: Copy>(
+    xs: List<Snap<Slot<K, V>>>, key: ModelOf<K>, v: ModelOf<V>, i: Nat,
+    b: @(i < length(xs)),
+    h: @(Slot<K, V>::model(read_at(xs, i, b)) === Slot::Live(key, v)),
+) -> @Seen<K, V>(xs, key, v, hash_of<K>(key)) {
+    Seen::At(i) @ (b, _, h)
+}
+
+logic fn read<K: Copy + Key, V: Copy>(
+    xs: List<Snap<Slot<K, V>>>, key: ModelOf<K>, v: ModelOf<V>, hash: Nat,
+    h: @Seen<K, V>(xs, key, v, hash),
+) -> @(hash_of<K>(key) === hash) {
+    let Seen::At(_i) @ (_b, code, _cell) = h;
+    code
+}
+"#;
+    w.write("main.prvb", source);
+    let check = || w.run(&["check", "main.prvb", "--verify-incremental"]);
+    success(check());
+    w.write(
+        "main.prvb",
+        source.replace("=== Slot::Live(key, v)),", "=== Slot::Empty),"),
+    );
+    let out = check();
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+    assert!(text(&out).contains("P0312"), "{}", text(&out));
+    w.write("main.prvb", source);
+    success(check());
+}
+
+#[test]
+fn proposition_interfaces_stop_growing_supertrait_cycles() {
+    let w = Workspace::new();
+    let source = r#"trait Loop<T>: Loop<(T, u32)> {}
+prop Bad<K: Copy + Loop<u32>>(n: Nat) {
+    Here => { n === n }
+}
+"#;
+    w.write("main.prvb", source);
+    let out = w.run(&["check", "main.prvb", "--verify-incremental"]);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+    assert!(text(&out).contains("P0247"), "{}", text(&out));
+}
+
+#[test]
+fn logical_impl_evidence_keeps_constants_in_the_receiver_and_trait_arguments() {
+    let w = Workspace::new();
+    let source = r#"trait Marker { logic fn always() -> Prop; }
+impl<const N: usize> Marker for [u32; N] { logic fn always() -> Prop { true === true } }
+fn require_marker<T: Marker>(_a: &T) {}
+
+trait Family<A> { logic fn valid() -> Prop; }
+struct Token {}
+impl<const N: usize> Family<[u32; N]> for Token { logic fn valid() -> Prop { true === true } }
+fn require_family<A, T: Family<A>>(_x: &T, _a: &A) {}
+
+fn call(x: &Token, a: &[u32; 2]) {
+    require_marker(&a);
+    require_family(&x, &a);
+}
+"#;
+    let check = |input: &str| {
+        w.write("main.prvb", input);
+        w.run(&["check", "main.prvb", "--verify-incremental"])
+    };
+    success(check(source));
+    let missing = check(&source.replace("[u32; 2]", "[u8; 2]"));
+    assert!(
+        !missing.status.success() && text(&missing).contains("P0225"),
+        "{}",
+        text(&missing)
+    );
+    success(check(source));
+}
+
+#[test]
+fn binary_congruence_transports_values_and_predicates() {
+    let w = Workspace::new();
+    let source = r#"use std::logical::{congr2, subst};
+
+logic fn home(a: Nat, b: Nat, x: Nat, y: Nat, l: @(a === b), r: @(x === y)) -> @(a % x === b % y) {
+    congr2(l, r, |n: Nat, d: Nat| n % d)
+}
+
+logic fn span(a: Nat, b: Nat, x: Nat, y: Nat, l: @(a === b), r: @(x === y), h: @(a < x)) -> @(b < y) {
+    let same = congr2(l, r, |i: Nat, j: Nat| i < j);
+    subst(same, |p: Prop| p, h)
+}
+
+logic fn mixed(a: Nat, b: Nat, x: bool, y: bool, l: @(a === b), r: @(x === y)) -> @(
+    (a === 0 && x) === (b === 0 && y)
+) {
+    congr2(l, r, |i: Nat, c: bool| i === 0 && c)
+}
+"#;
+    let check = |src: &str| {
+        w.write("main.prvb", src);
+        w.run(&[
+            "check",
+            "main.prvb",
+            "--verify-incremental",
+            "--deny-warnings",
+        ])
+    };
+    success(check(source));
+    for bad in [
+        source.replace("n % d", "d % n"),
+        source.replace("i < j", "j < i"),
+        source.replace("b < y", "b + 1 < y"),
+    ] {
+        let out = check(&bad);
+        assert!(
+            !out.status.success() && text(&out).contains("P0312"),
+            "{}",
+            text(&out)
+        );
+    }
+    success(check(source));
+}
+
+#[test]
+fn fixed_array_comparisons_borrow_and_follow_the_element_relation() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"arraycmp\"\n");
+    // The serial is deliberately absent from the model. Equal arrays can
+    // have different bytes. Both non-Copy inputs must still be usable.
+    w.write(
+        "src/lib.prvb",
+        r#"use std::logical::Model;
+
+struct Item {
+    value: u32,
+    serial: u32,
+}
+
+impl Model for Item {
+    type M = Nat;
+    logic fn model(s: Snap<Self>) -> Nat { u32::model(s.value) }
+}
+
+impl PartialEq for Item {
+    fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {
+        self.value == other.value
+    }
+}
+
+fn same(a: [u32; 2]) -> bool { a == [1u32, 2] }
+
+fn generic<T: ?Discard + PartialEq, const N: usize>(a: &[T; N], b: &[T; N]) -> (r: bool)
+    gives(@(r <==> a == b))
+{
+    a == b
+}
+
+fn require_eq<T: Eq>(_x: &T) {}
+
+#[test]
+fn compare() needs(Abort) {
+    let a = [1u32, 2];
+    let b = [1u32, 3];
+    assert(same(a));
+    assert(!same(b));
+    assert(a != b);
+    assert(a[1] == 2);
+    assert(b[0] == 1);
+    let x = [0u8; 0];
+    let y = [1u8; 0];
+    assert(x == y);
+    assert(!(x != y));
+    assert(generic(&a, &a));
+    require_eq(&a);
+    assert([a, b] != [b, a]);
+    let first = [Item { value: 1, serial: 2 }];
+    let second = [Item { value: 1, serial: 3 }];
+    assert(first == second);
+    assert(!(first != second));
+    assert(first[0].serial == 2);
+    assert(second[0].serial == 3);
+}
+"#,
+    );
+    let result = success(w.run(&["test", "--verify-incremental"]));
+    assert_eq!(result.stdout, b"test compare ... ok\n");
+}
+
+#[test]
+fn fixed_array_comparisons_check_element_bounds_types_lengths_and_laws() {
+    let w = Workspace::new();
+    for (source, code) in [
+        (
+            "fn bad(a: &[u32; 2], b: &[u32; 3]) -> bool { a == b }",
+            "P0200",
+        ),
+        (
+            "fn bad(a: &[u32; 2], b: &[u8; 2]) -> bool { a != b }",
+            "P0200",
+        ),
+        (
+            "struct Item { x: u32 } fn bad(a: &[Item; 0], b: &[Item; 0]) -> bool { a == b }",
+            "P0206",
+        ),
+        (
+            "fn bad(a: &[u32; 2], b: &[u32; 2]) -> (r: bool) gives(@(r <==> a == b)) { a != b }",
+            "P0312",
+        ),
+    ] {
+        w.write("main.prvb", source);
+        let failed = w.run(&["check", "main.prvb", "--verify-incremental"]);
+        assert!(
+            !failed.status.success() && text(&failed).contains(code),
+            "{source}: {}",
+            text(&failed)
+        );
+    }
+}
+
+#[test]
+fn repeated_elements_are_available_through_full_and_interior_slice_loans() {
+    let w = Workspace::new();
+    let source = r#"use std::logical::{Model, length, read_at, repeated_at, snapshots, take_index, drop_index, take_list, take_length, congr, trans};
+
+fn first(v: u8) {
+    let a = [v; 8];
+    let s = &a[..];
+    let xs = snapshots(snap!(s));
+    let x = snap!(v);
+    let _len: @(length(xs) === 8) = _;
+    let _all: @(forall |j: Nat| j < 8 ==> s[j] === v) = |j, b| {
+        let same: @(read_at(xs, j, _) === x) = repeated_at(8, x, j)(b);
+        congr(same, |byte: Snap<u8>| u8::model(byte))
+    };
+}
+
+fn empty(v: u8) {
+    let a = [v; 0];
+    let s = &a[..];
+    let _len: @(length(snapshots(snap!(s))) === 0) = _;
+}
+
+fn inside(v: u8) {
+    let a = [v; 8];
+    let s = &a[..];
+    let xs = snapshots(snap!(s));
+    let mid = &s[2..6];
+    let ys = snapshots(snap!(mid));
+    let x = snap!(v);
+    let _len: @(length(xs) === 8) = _;
+    let _middle: @(length(ys) === 4) = _;
+    let _first: @(length(take_list(6, xs)) === 6) = take_length(xs, 6)(_);
+    let _all: @(forall |j: Nat| j < 4 ==> mid[j] === v) = |j: Nat, _b| {
+        let t: @(j + 2 < length(take_list(6, xs))) = _;
+        let b: @(j + 2 < length(xs)) = _;
+        let start: @(read_at(ys, j, _) === read_at(take_list(6, xs), j + 2, _)) =
+            drop_index(take_list(6, xs), 2)(j, _b, t);
+        let old = take_index(xs, 6)(j + 2, t, b);
+        let same: @(read_at(xs, j + 2, _) === x) = repeated_at(8, x, j + 2)(b);
+        congr(trans(start, trans(old, same)), |byte: Snap<u8>| u8::model(byte))
+    };
+}
+
+fn changed(v: u8) {
+    let mut a = [v; 8];
+    let s = &mut a[..];
+    let before = snapshots(snap!(s));
+    let _len: @(length(before) === 8) = _;
+    let b: @(3 < length(before)) = _;
+    let x = snap!(v);
+    let was: @(read_at(before, 3, b) === x) = repeated_at(8, x, 3)(b);
+    let current = snapshots(snap!(s));
+    let _len_after: @(length(current) === 8) = _;
+    let _now: @(read_at(current, 3, _) === x) = was;
+}
+"#;
+    let check = |program: &str| {
+        w.write("main.prvb", program);
+        w.run(&["check", "main.prvb", "--verify-incremental"])
+    };
+    success(check(source));
+    for (wrong, code) in [
+        (source.replace("j < 8", "j < 9"), "P0312"),
+        (source.replace("mid[j] === v", "mid[j] === 0"), "P0200"),
+        (
+            source.replace("let current =", "s[3] = 1; let current ="),
+            "P0200",
+        ),
+        (
+            r#"use std::logical::{read_at, repeated_at, snapshots};
+fn empty(v: u8) {
+    let a = [v; 0];
+    let s = &a[..];
+    let xs = snapshots(snap!(s));
+    let _bad: @(read_at(xs, 0, _) === snap!(v)) = repeated_at(0, snap!(v), 0)(_);
+}
+"#
+            .to_owned(),
+            "P0312",
+        ),
+    ] {
+        let out = check(&wrong);
+        let errors = text(&out);
+        assert_eq!(out.status.code(), Some(1), "{errors}");
+        assert!(errors.contains(code), "{errors}");
+    }
+    success(check(source));
+}
+
+#[test]
+fn proposition_qualifiers_use_the_import_in_builds_and_patterns() {
+    let w = Workspace::new();
+    let header = r#"mod evidence {
+    pub prop Known(n: Nat) {
+        Same => { n === n }
+    }
+}
+use crate::evidence::Known as Witness;
+"#;
+    let check = |body: &str| {
+        w.write("main.prvb", format!("{header}\n{body}\n"));
+        w.run(&[
+            "check",
+            "main.prvb",
+            "--deny-warnings",
+            "--verify-incremental",
+        ])
+    };
+    let build = "logic fn pack(n: Nat) -> @evidence::Known(n) { Witness::Same @ _ }";
+    let pattern = "logic fn read(n: Nat, h: @evidence::Known(n)) -> @(n === n) { let Witness::Same @ eq = h; eq }";
+    success(check(build));
+    success(check(pattern));
+    let out = check("logic fn read(n: Nat, _h: @evidence::Known(n)) -> @(n === n) { _ }");
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+    let warning = text(&out);
+    assert!(
+        warning.contains("W0001") && warning.contains("Witness"),
+        "{warning}"
+    );
+    success(check(pattern));
+}
+
+#[test]
+fn a_proof_match_uses_the_equation_of_the_current_read() {
+    let w = Workspace::new();
+    let source = r#"fn result(r: Option<usize>) needs(@(r === Some(0))) {
+    prove!(r === Some(0)) by {
+        match r {
+            Some(_) => _,
+            None => std::ops::unreachable(_),
+        }
+    };
+}
+"#;
+    let check = |program: &str| {
+        w.write("main.prvb", program);
+        w.run(&["check", "main.prvb", "--verify-incremental"])
+    };
+    success(check(source));
+    // The named arm exposes the same equation. Its payload is determined
+    // by that equation and the premise together.
+    success(check(&source.replace(
+        "Some(_) => _,",
+        "here: Some(i) => { let _case: @(r === Some(i)) = here; let _zero: @(i === 0) = _; _ },",
+    )));
+    for wrong in [
+        source.replace(" needs(@(r === Some(0)))", ""),
+        source.replace("needs(@(r === Some(0)))", "needs(@(r === Some(1)))"),
+        source.replace("needs(@(r === Some(0)))", "needs(@(r === None))"),
+        source
+            .replace("result(r:", "result(mut r:")
+            .replace("prove!", "r = None; prove!"),
+        source
+            .replace("result(r:", "result(s: Option<usize>, r:")
+            .replace("match r", "match s"),
+    ] {
+        let out = check(&wrong);
+        let errors = text(&out);
+        assert_eq!(out.status.code(), Some(1), "{errors}");
+        assert!(
+            errors.contains("P0312") && !errors.contains("P0300"),
+            "{errors}"
+        );
+    }
+    success(check(source));
+}
+
+#[test]
+fn a_failed_goal_can_point_to_a_quantified_fact_at_a_known_argument() {
+    let w = Workspace::new();
+    let source = r#"logic fn client(v: Nat, r: Option<Nat>, reads: @(forall |x: Nat| x < 5 ==> r === Some(x)), hit: @(v < 5)) -> @(r === Some(v)) {
+    prove!(r === Some(v))
+}
+"#;
+    let check = |src: &str| {
+        w.write("main.prvb", src);
+        w.run(&["check", "main.prvb", "--json"])
+    };
+    for suffix in ["", " by |g: std::proof::Goal| g.check()"] {
+        let text = source.replace(
+            "prove!(r === Some(v))",
+            &format!("prove!(r === Some(v)){suffix}"),
+        );
+        for shift in [0, 1] {
+            let out = check(&format!("{}{text}", "// moved\n".repeat(shift)));
+            assert_eq!(out.status.code(), Some(1));
+            let d: Value = serde_json::from_slice(&out.stdout).unwrap();
+            assert_eq!(d["code"], "P0312", "{d}");
+            assert_eq!(d["primary"]["line"], 2 + shift, "{d}");
+            let log = d.to_string();
+            assert!(
+                log.contains("quantified fact `reads`")
+                    && log.contains("Apply")
+                    && log.contains("`v`")
+                    && log.contains("one more argument")
+                    && !log.contains("argument.."),
+                "{log}"
+            );
+        }
+    }
+    // A similar conclusion about another result cannot prove this one.
+    let wrong = source
+        .replace("v: Nat,", "v: Nat, other: Option<Nat>,")
+        .replace("==> r === Some(x)", "==> other === Some(x)");
+    let out = check(&wrong);
+    let log = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        !out.status.success() && log.contains("P0312") && !log.contains("quantified fact"),
+        "{log}"
+    );
+    // The same quantified variable cannot stand for two different arguments.
+    let repeated = source
+        .replace("r: Option<Nat>", "other: Nat")
+        .replace("r === Some(x)", "x === x")
+        .replace("r === Some(v)", "v === other");
+    let out = check(&repeated);
+    let log = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        !out.status.success() && log.contains("P0312") && !log.contains("quantified fact"),
+        "{log}"
+    );
+    success(check(
+        &source.replace("prove!(r === Some(v))", "reads(v, hit)"),
+    ));
+}
+
+#[test]
+fn cursor_bounds_follow_current_values_on_short_circuit_paths() {
+    let w = Workspace::new();
+    let source = r#"
+fn eat(input: &[u8], pos: &mut usize, c: u8) -> (matched: bool)
+    needs(@(pos <= input.len()))
+    gives(
+        @(pos <= final!(pos)),
+        @(final!(pos) <= input.len()),
+        @(matched ==> final!(pos) === pos + 1),
+        @(!matched ==> final!(pos) === pos),
+    )
+{
+    if pos < input.len() && input[pos] == c {
+        pos += 1;
+        true
+    } else {
+        false
+    }
+}
+fn pair(input: &[u8], pos: &mut usize) -> bool
+    needs(@(pos <= input.len()))
+    gives(@(final!(pos) <= input.len()))
+{
+    let _both = eat(&input, &mut pos, 97) && eat(&input, &mut pos, 98);
+    eat(&input, &mut pos, 99)
+}
+"#;
+    let check = |s: &str| {
+        w.write("main.prvb", s);
+        w.run(&["check", "main.prvb", "--verify-incremental"])
+    };
+    for op in ["&&", "||"] {
+        let good = source.replace("&& eat", &format!("{op} eat"));
+        success(check(&good));
+        let moved = good
+            .replace(
+                "    let _both",
+                "    let before = model!(pos);\n    let _both",
+            )
+            .replace(
+                "    eat(&input, &mut pos, 99)",
+                "    prove!(before === pos);\n    eat(&input, &mut pos, 99)",
+            );
+        let strict = good.replace(
+            "    eat(&input, &mut pos, 99)",
+            "    prove!(pos < input.len());\n    eat(&input, &mut pos, 99)",
+        );
+        let broken = good
+            .replace(
+                "fn pair(",
+                "fn damage(p: &mut usize) -> bool { p = 100; true }\nfn pair(",
+            )
+            .replace("eat(&input, &mut pos, 98)", "damage(&mut pos)");
+        for (bad, at) in [
+            (moved, "before === pos"),
+            (strict, "pos < input.len()"),
+            (broken, "eat(&input, &mut pos, 99)"),
+        ] {
+            let out = check(&bad);
+            let log = text(&out);
+            assert!(
+                !out.status.success() && log.contains("P0312") && log.contains(at),
+                "{log}"
+            );
+        }
+        success(check(&good));
+    }
+    let ordinary = source.replace(
+        "let _both = eat(&input, &mut pos, 97) && eat(&input, &mut pos, 98);",
+        "if eat(&input, &mut pos, 97) { let _b = eat(&input, &mut pos, 98); }",
+    );
+    // A statement's guarantee ends with its explicit block
+    // (logic.facts.exits). It can be carried by a kept binding.
+    let out = check(&ordinary);
+    let log = text(&out);
+    assert!(
+        !out.status.success() && log.contains("P0312") && log.contains("eat(&input, &mut pos, 99)"),
+        "{log}"
+    );
+    let kept = ordinary.replace(
+        "if eat(&input, &mut pos, 97) { let _b = eat(&input, &mut pos, 98); }",
+        "let mut valid: @(pos <= input.len()) = _;
+    if eat(&input, &mut pos, 97) {
+        let _b = eat(&input, &mut pos, 98);
+        valid = _;
+    } else {
+        valid = _;
+    }",
+    );
+    success(check(&kept));
+}
+
+#[test]
+fn explain_a_kept_proof_immediately_after_a_branch() {
+    let w = Workspace::new();
+    let source = r#"fn descend(p: bool, n: usize) -> (i: usize)
+    needs(@(0 < n), @(n <= 16))
+    gives(@(i < n))
+{
+    let mut lo = 0usize;
+    let mut hi = n;
+    let mut bounds: @(lo < hi && hi <= n) = _;
+    while lo + 1 < hi {
+        let mid = (lo + hi) / 2;
+        let _inside: @(lo < mid && mid < hi) = _;
+        if p {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+        bounds = _;
+    }
+    lo
+}
+"#;
+    let check = |program: &str| {
+        w.write("main.prvb", program);
+        w.run(&["check", "main.prvb", "--verify-incremental", "--json"])
+    };
+    let diagnostic = |program: &str| {
+        let out = check(program);
+        let errors = String::from_utf8(out.stdout).unwrap();
+        assert_eq!(out.status.code(), Some(1), "{errors}");
+        let error: Value = serde_json::from_str(&errors).unwrap();
+        assert_eq!(error["code"], "P0312", "{errors}");
+        error
+    };
+    for (prefix, offset) in [("", 0), ("\n\n", 2)] {
+        let d = diagnostic(&format!("{prefix}{source}"));
+        assert_eq!(d["primary"]["line"], 16 + offset, "{d}");
+        assert_eq!(d["secondary"][0]["line"], 11 + offset, "{d}");
+        assert!(d.to_string().contains("same form on every path"), "{d}");
+        assert!(d.to_string().contains("moving `bounds = _`"), "{d}");
+    }
+    let carried = source
+        .replace("        bounds = _;\n", "")
+        .replace(" = mid;", " = mid;\n            bounds = _;");
+    success(check(&carried));
+    let bad_arm = diagnostic(&carried.replace("lo = mid;", "lo = hi;"));
+    assert_eq!(bad_arm["primary"]["line"], 13, "{bad_arm}");
+    assert!(!bad_arm.to_string().contains("each arm"), "{bad_arm}");
+    success(check(&carried));
 }

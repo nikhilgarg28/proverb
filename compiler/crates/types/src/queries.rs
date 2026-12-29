@@ -1044,7 +1044,7 @@ fn standard_projections<const N: usize>(
     reader: &Reader<'_>,
     sigs: &Sigs,
     store: &mut impl Store,
-    scope: &FnSig,
+    (scope, bounds): (&FnSig, &[TraitApplication]),
     receiver: Ty,
     lang: &str,
     ask: impl FnOnce(
@@ -1059,7 +1059,7 @@ fn standard_projections<const N: usize>(
     let trait_scope = scope.trait_owner.is_some();
     let mut builder = Builder::new(reader, sigs, &*store);
     let encoded = builder.encode(receiver, trait_scope)?;
-    let context = builder.function_scope(scope, &scope.bounds)?;
+    let context = builder.function_scope(scope, bounds)?;
     builder.needs.push(id);
     let mut env = Environment::new(builder.finish()?, &context);
     let goal = model::TraitApplication {
@@ -1102,10 +1102,30 @@ pub(crate) fn try_parts(
     scope: &FnSig,
     carrier: Ty,
 ) -> Result<Option<(Ty, Ty)>> {
-    let parts = standard_projections(reader, sigs, store, scope, carrier, "try", |project| {
-        Ok([project("Output", vec![])?, project("Residual", vec![])?])
-    })?;
-    Ok(parts.map(|[output, residual]| (output, residual)))
+    let mut query = |bounds: &[TraitApplication]| {
+        standard_projections(
+            reader,
+            sigs,
+            store,
+            (scope, bounds),
+            carrier,
+            "try",
+            |project| Ok([project("Output", vec![])?, project("Residual", vec![])?]),
+        )
+        .map(|parts| parts.map(|[output, residual]| (output, residual)))
+    };
+    let verdict = query(&scope.bounds);
+    // As in parameter_requirements, unrelated bounds (e.g. K: Eq)
+    // may require logical witnesses outside the selection fragment.
+    // Only a successful independent proof of both projections carries
+    // back to the stronger scope. Keep the original error otherwise.
+    if verdict.is_err()
+        && !scope.bounds.is_empty()
+        && let Ok(Some(parts)) = query(&[])
+    {
+        return Ok(Some(parts));
+    }
+    verdict
 }
 
 /// Project the item of the written iterator. A loop never inserts a conversion.
@@ -1120,7 +1140,7 @@ pub(crate) fn iteration_item(
         reader,
         sigs,
         store,
-        scope,
+        (scope, &scope.bounds),
         receiver,
         "iterator",
         |project| Ok([project("Item", vec![])?]),
@@ -1178,7 +1198,8 @@ pub(crate) fn scope_entry(
     exclusive: bool,
 ) -> Result<Option<ScopeEntry>> {
     let lang = if exclusive { "scope_mut" } else { "scope" };
-    let entry = standard_projections(reader, sigs, store, scope, receiver, lang, |project| {
+    let caller = (scope, scope.bounds.as_slice());
+    let entry = standard_projections(reader, sigs, store, caller, receiver, lang, |project| {
         let key = project("Key", vec![])?;
         let term = match &key {
             model::Ty::Apply(model::Data::Item(id), types, indices)
