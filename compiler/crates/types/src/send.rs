@@ -33,6 +33,7 @@ impl Reached {
     }
 }
 
+/// Its order is the same in every run, since it is stored with std.
 pub(crate) type Table = FastMap<ItemId, Reached>;
 
 /// Work out what each declaration still to go through reaches: the least
