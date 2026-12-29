@@ -89,7 +89,9 @@ impl<T: ?Discard + PartialEq, const N: usize> PartialEq for [T; N] {
             let _y: @(read_at(ys, n, j) === right[n]) =
                 project_read(snapshots(snap!(right)), |s: Snap<T>| T::model(s), model!(n))(t, j);
             // A single different pair refutes equality of the whole lists.
-            if left[n] != right[n] {
+            // Index is in std, above foundation. Borrow the physical
+            // elements directly. Core still checks both bounds.
+            if left.project_element(n) != right.project_element(n) {
                 let no: @(!(xs == ys)) =
                     |yes: @(xs == ys)| {
                         let q: @(

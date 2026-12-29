@@ -43,3 +43,12 @@ and a non-copyable element whose model ignores one field. That field
 still has its original value after comparison. The rejection cases cover
 unequal lengths, incompatible elements, the missing bound even at length
 zero and a function promising equality while returning inequality.
+
+The built-in `foundation` crate must also work with a replacement std
+that has no `Index`. After the full suite exposed this dependency, I
+changed the runtime reads to `project_element`, the same library-only
+place projection used by the index implementation. Both physical bounds
+remain checked by Core. The representation tests can now check only their
+selected modules. The array function in
+`litmus/type-numeric/aggregate-equality.accept.prvb` gains a typed tree.
+Its neighboring slice comparison remains unsupported.
