@@ -72,6 +72,28 @@ fn the_logic_distinguishes_array_lengths() {
     );
 }
 
+// A library move is an ordinary generic call. Even a forwarding body
+// needs the concrete record when its argument is an array with cleanup.
+// Exercise the same requirement without any representation operation.
+#[test]
+fn a_forwarder_can_pass_an_open_array_to_another_generic_call() {
+    runs::runs(
+        r#"
+fn keep<T: ?Discard>(x: T) -> T { x }
+fn relay<T: ?Discard>(xs: [[T; 2]; 1]) -> [[T; 2]; 1] {
+    keep<[[T; 2]; 1]>(xs)
+}
+fn through<T: ?Discard>(xs: [[T; 2]; 1]) -> [[T; 2]; 1] {
+    relay<T>(xs)
+}
+fn main() -> u32 {
+    let y = through([[13u32, 42u32]]);
+    y[0][1]
+}
+"#,
+    );
+}
+
 #[test]
 fn wrappers_borrows_and_regrouping_preserve_parts() {
     runs::runs(

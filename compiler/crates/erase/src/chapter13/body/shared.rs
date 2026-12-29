@@ -3723,11 +3723,25 @@ pub(crate) fn lower_shared_glue(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered>
     ))
 }
 
+/// A shared call builds a record even for an argument that the callee
+/// only moves. Dynamic arrays with cleanup lack an entry in record_drop_dyn.
+/// Follow exactly the child records that record() builds. Specialize the
+/// caller so it can pass the concrete drop entry, including for nested arrays.
+fn needs_array_drop(cx: &Cx<'_>, ty: &Ty) -> bool {
+    match ty {
+        Ty::Array { .. } => mentions_param(ty) && !cx.plain(ty),
+        Ty::Tuple { elems, .. } | Ty::Named { args: elems, .. } => {
+            elems.iter().any(|part| needs_array_drop(cx, part))
+        }
+        _ => false,
+    }
+}
+
 /// Whether a call at `types`, with the evidence `evs` for the bounds of
-/// `params`, needs a table for a composite type that depends on a parameter.
+/// `params`, needs a concrete record or a table for a composite type.
 /// A shared body has static tables for concrete types and the caller's tables
 /// for parameters, but cannot make one. None if the types do not fit.
-fn needs_new_table(
+fn needs_concrete_record(
     cx: &Cx<'_>,
     params: &[c::TyParam],
     types: &[Ty],
@@ -3735,6 +3749,9 @@ fn needs_new_table(
     evs: &[c::Ev],
 ) -> Option<bool> {
     outer.extend(bind(params, types).ok()?);
+    if types.iter().any(|ty| needs_array_drop(cx, ty)) {
+        return Some(true);
+    }
     let evs = c::kernel::evidence_for(params, evs);
     Some(params.iter().zip(types).any(|(p, u)| {
         !matches!(u, Ty::Param { .. })
@@ -3971,14 +3988,14 @@ fn requirement(cx: &Cx<'_>, name: &str) -> Option<Requirement> {
                     // through the receiver's table: the member's own type
                     // parameters
                     Some(Ty::Param { .. }) => {
-                        let new_table = || {
+                        let record = || {
                             let members = runtime_members(cx, r#trait).ok()?;
                             let (_, sig) = members.into_iter().find(|(n, _)| n == m)?;
                             let outer = trait_subst(cx, r#trait, &args).ok()?;
                             let own = target.own_evidence(&sig.type_params);
-                            needs_new_table(cx, &sig.type_params, &types, outer, own)
+                            needs_concrete_record(cx, &sig.type_params, &types, outer, own)
                         };
-                        needs.concrete |= new_table() == Some(true);
+                        needs.concrete |= record() == Some(true);
                         continue;
                     }
                     // A shared body has tables for its type parameters' bounds
@@ -3994,10 +4011,10 @@ fn requirement(cx: &Cx<'_>, name: &str) -> Option<Requirement> {
             }
         };
         if types.iter().any(mentions_param) {
-            let new_table = cx
-                .signature(&g)
-                .and_then(|sig| needs_new_table(cx, &sig.type_params, &types, vec![], &evidence));
-            needs.concrete |= new_table == Some(true);
+            let record = cx.signature(&g).and_then(|sig| {
+                needs_concrete_record(cx, &sig.type_params, &types, vec![], &evidence)
+            });
+            needs.concrete |= record == Some(true);
             needs.callees.push(g);
         }
     }

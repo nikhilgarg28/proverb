@@ -1136,6 +1136,15 @@ partial def misaligned (t : Kernel.Ty) (seen : List Kernel.Ty := []) : Bool :=
         made (((enumVariants P t).toOption.getD []).flatMap (·.2)))
   | _ => false
 
+/-- A shared call passes a drop entry for each dynamic argument. Array
+cleanup is available at concrete types only. Follow the same children as
+`record` when passing a nested type. -/
+partial def needsArrayDrop (t : Kernel.Ty) : Bool :=
+  match t with
+  | .array .. => mentionsParam t && !isPlain P t
+  | .tuple ts .. | .named _ ts .. => ts.any needsArrayDrop
+  | _ => false
+
 /-- Whether the call `f`, in the body of a generic function whose type
 parameters are not known, needs what that function's shared body cannot
 give it: the member table of a bound at a type that is not a type parameter
@@ -1173,7 +1182,7 @@ def needsSpecializing (forced : List String) (f : Target KTm KTy) : Bool :=
   | some (g, ts, params, s, evs) =>
     let dynamic := ts.any mentionsParam
     let throughTable := g.isNone
-    (dynamic && g.any forced.contains) ||
+    (dynamic && (g.any forced.contains || ts.any (needsArrayDrop P))) ||
     ((dynamic || throughTable) && (params.zip ts).any fun (p, u) =>
       !(u matches .param _) &&
         (boundRefs P p).any fun b => mentionsParam u || (boundAt P b params s evs).args.any mentionsParam)
