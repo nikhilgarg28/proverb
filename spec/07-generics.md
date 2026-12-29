@@ -37,23 +37,16 @@ returning a proof. An implementation must define it, which means proving it.
 Generic code uses a law by calling it: `T::trans(a, b, c, ab, bc)`.
 
 ```
-trait TotalOrder: Equiv {                        // implemented by logical types
+trait PartialOrder: PartialEquiv {
     logic fn le(a: Self, b: Self) -> Prop;
-    logic fn le_refl(a: Self) -> @(le(a, a));
-    logic fn le_trans(a: Self, b: Self, c: Self, ab: @(le(a, b)), bc: @(le(b, c))) -> @(le(a, c));
-    logic fn le_total(a: Self, b: Self) -> @(le(a, b) || le(b, a));
-    logic fn le_antisym(a: Self, b: Self, ab: @(le(a, b)), ba: @(le(b, a))) -> @(a == b);
-}
-
-trait Ord: Eq where ModelOf<Self>: TotalOrder {  // implemented by runtime types
-    fn cmp(&self, other: &Self) -> (o: Ordering)
-        gives(@(o !== Greater <==> self <= other), @(o === Equal <==> self == other));
-}
-
-impl Ord for u32 {
-    fn cmp(&self, other: &u32) -> Ordering { .. }    // no law to prove here: the laws are Nat's
+    logic fn le_trans(a: Self, b: Self, c: Self, ab: @(Self::le(a, b)), bc: @(Self::le(b, c))) -> @(Self::le(a, c));
+    logic fn le_antisym(a: Self, b: Self, ab: @(Self::le(a, b)), ba: @(Self::le(b, a))) -> @(a == b);
+    logic fn le_of_equiv(a: Self, b: Self, eq: @(a == b)) -> @(Self::le(a, b) && Self::le(b, a));
 }
 ```
+
+See [the order signatures](logical.md) for the total extension and
+the runtime members that establish the correspondence on each call.
 
 r[gen.trait.contract]
 A trait member's signature is the signature every caller sees, including
@@ -191,7 +184,7 @@ Relations on logical types are traits whose members are logic fns.
 | `PartialEquiv` | `equiv(a, b) -> Prop`; symmetric and transitive. It is what `==` means on the type |
 | `Equiv: PartialEquiv` | Reflexive as well |
 | `PartialOrder: PartialEquiv` | `le(a, b) -> Prop` is transitive. Both directions hold together exactly when `a == b`. |
-| `TotalOrder: Equiv + PartialOrder` | The inherited relation is total and decidable. It is reflexive by equivalence. |
+| `TotalOrder: Equiv + PartialOrder` | The inherited relation is total. It is reflexive by equivalence. |
 
 The laws hold of every value of the logical type, not only of models that
 some runtime value has. `Int`, `Nat`, `Bool` and the bounded integers

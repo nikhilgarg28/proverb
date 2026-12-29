@@ -1,6 +1,6 @@
 # RFC 0184: Partial and total comparison share one model order
 
-- **Status:** draft
+- **Status:** accepted
 - **Issue:** issues/one-model-order.md
 - **Supersedes:** none
 
@@ -32,8 +32,8 @@ fn in_order<T: PartialOrd>(a: &T, b: &T) -> (r: bool) gives(@(r <==> a <= b)) {
 [Chapter 7](../../spec/07-generics.md) gives all four outcomes.
 PartialOrder extends PartialEquiv. It owns le, transitivity, antisymmetry
 up to equivalence and both directions of le from equivalence. TotalOrder
-inherits that relation, adds Equiv and retains totality, reflexivity and
-decidability. A relation may be nonreflexive where equality is nonreflexive.
+inherits that relation, adds Equiv and retains totality and reflexivity. The existing library continues to
+provide le_decidable on TotalOrder pending the [placement decision](../../issues/logical-order-cases.md). A relation may be nonreflexive where equality is nonreflexive.
 Incomparability of two values does not imply either is incomparable to all
 values. In particular an earlier decisive tuple field can bypass such a field.
 
@@ -54,10 +54,16 @@ do not imply identity of representations.
 
 | Rule | Examples |
 |---|---|
-| `gen.std.logical` | `litmus-packages/order-contracts/id.accept.json`, `litmus-packages/order-contracts/reverse.reject.json` |
+| `gen.std.logical` | `litmus-packages/order-contracts/tie-proof.accept.json`, `litmus-packages/order-contracts/one-way.reject.json` |
 | `gen.std` | `litmus-packages/order-contracts/id.accept.json`, `litmus-packages/order-contracts/only-total.reject.json` |
-| `gen.std.compare` | `litmus-packages/order-contracts/id.accept.json`, `litmus-packages/order-contracts/unordered.reject.json`, `litmus-packages/order-contracts/tie.reject.json`, `litmus-packages/order-contracts/reverse.reject.json` |
+| `gen.std.compare` | `litmus-packages/order-contracts/agreement.accept.json`, `litmus-packages/order-contracts/id.accept.json`, `litmus-packages/order-contracts/unordered.reject.json`, `litmus-packages/order-contracts/tie.reject.json`, `litmus-packages/order-contracts/reverse.reject.json` |
 | `logic.eq.equiv` | `litmus-packages/order-contracts/generic.accept.json`, `litmus-packages/order-contracts/converse.reject.json` |
+
+## Reworded rules
+
+| Rule |
+|---|
+| `gen.trait.laws` |
 
 ## Interactions
 
@@ -88,6 +94,6 @@ checked postconditions on models.
 
 ## Unresolved questions
 
-None for these contracts. Implement logical evidence first, then migrate
+No new question for these contracts. Implement logical evidence first, then migrate
 each comparison and consumer. Exercise the package boundaries and check
 the library for both pointer widths. General float support remains separate.
