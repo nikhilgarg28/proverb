@@ -1733,3 +1733,8 @@ fn clone_preserves_the_model_and_copy_snapshots() {
 fn partial_and_total_comparison_share_one_model_order() {
     assert_source_returns_42(include_str!("source-runs/order.prvb"));
 }
+
+#[test]
+fn borrowed_search_reports_last_equal_or_strict_cut() {
+    assert_source_returns_42(include_str!("source-runs/ordered-lookup.prvb"));
+}

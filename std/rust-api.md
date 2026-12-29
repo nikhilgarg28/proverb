@@ -168,6 +168,18 @@ implementations are unavailable.
 `ToOwned::to_owned` and `clone_into` both guarantee the original model when
 the owned result is borrowed again.
 
+### Ordered lookup
+
+`is_sorted()` proves that every earlier element is at most every later one.
+It needs only `PartialOrd`. Incomparable neighbors fail this test. The
+existing `check_sorted()` for total orders delegates to it. On an unchanged
+slice of `K: Ord + Borrow<Q>`, use this fact with `binary_search_borrowed`
+and a query of type `Q: Ord`. The method compares the borrowed view without
+copying the key. It returns the last equal index or the insertion point
+between strictly smaller and strictly greater views. The
+[external client](../compiler/crates/testkit/tests/source-runs/ordered-lookup.prvb)
+checks the public guarantees and searches tuple keys by their inner value.
+
 ### Copy on write
 
 Within a lending scope, `borrowed(r)` infers `Cow<Ref<k, T>, T::Owned>`.

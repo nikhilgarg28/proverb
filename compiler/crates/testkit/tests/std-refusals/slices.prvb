@@ -263,3 +263,14 @@ fn split_first_of_any(s: &[u32]) -> u32 {
 fn emptiness_is_upside_down(s: &[u32]) -> (r: bool) gives(@(r <==> 0 < s.len())) {
     s.is_empty() //~ error[P0312]
 }
+
+fn borrowed_search_needs_an_ordered_slice(s: &[(u32,)], query: &u32) {
+    let _r = s.binary_search_borrowed(&query); //~ error[P0312]
+}
+
+fn borrowed_search_cannot_reuse_a_stale_order(s: &mut [(u32,)], query: &u32) {
+    if s.is_sorted() && 0 < s.len() {
+        s[0] = (100u32,);
+        let _r = s.binary_search_borrowed(&query); //~ error[P0312]
+    }
+}

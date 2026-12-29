@@ -187,7 +187,10 @@ fn main() -> u32 {
     let right = (1u8, Unordered { tag: 2 });
     let early = (Unordered { tag: 3 }, 0u8);
     let late = (Unordered { tag: 4 }, 1u8);
+    let pair_unordered = [Unordered { tag: 0 }, Unordered { tag: 1 }];
     if pair.1.is_eq() && !(u < u) && !(u <= u) && !(u >= u) && !(u > u) && left < right
+        && pair_unordered[..1].is_sorted()
+        && !pair_unordered[..].is_sorted()
         && early.partial_cmp(&late).is_none() {
         let lo = min(a, b);
         let hi = max(Id { n: 1, tag: 2 }, Id { n: 1, tag: 40 });

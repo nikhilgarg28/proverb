@@ -1,3 +1,4 @@
+use std::borrow::Borrow;
 use std::logical::{
     Model,
     snapshots,
@@ -770,8 +771,22 @@ pub logic fn preserve_permutation<X: Logical + Copy>(
                 ==> p(xs)
 );
 
-impl<T: PartialOrd> [T] {
-    pub fn is_sorted(&self) -> (ok: bool) gives(@(!ok ==> 1 < self.len()));
+impl<T: ?Discard + Model + PartialOrd> [T] {
+    pub fn is_sorted(&self) -> (ok: bool)
+        gives(
+            @(!ok ==> 1 < self.len()),
+            @(
+                ok
+                    <==> (
+                        forall |j: Nat|
+                            j < self.len()
+                                ==> forall |k: Nat|
+                                    k < j
+                                        ==> k < self.len()
+                                            ==> <ModelOf<T> as PartialOrder>::le(self[k], self[j])
+                    )
+            ),
+        );
 }
 
 impl<T: Copy> [T] {
@@ -861,6 +876,66 @@ impl<T: ?Discard + Model + Ord> [T] {
                             i <= k
                                 ==> k < self.len()
                                     ==> !<ModelOf<T> as PartialOrder>::le(self[k], key)
+                    ),
+            }),
+        );
+
+    // Search borrowed views in a slice sorted by the stored keys. As in
+    // binary_search, the last matching index wins.
+    pub fn binary_search_borrowed<Q: ?Discard + Model + Ord>(&self, key: &Q) -> (
+        r: Result<usize, usize>,
+    )
+    where T: Borrow<Q>
+        needs(
+            sorted: @(
+                forall |j: Nat|
+                    j < self.len()
+                        ==> forall |k: Nat|
+                            k < j
+                                ==> k < self.len()
+                                    ==> <ModelOf<T> as PartialOrder>::le(self[k], self[j])
+            ),
+        )
+        gives(
+            @(match r {
+                Ok(i) => i < self.len()
+                    && (i < self.len() ==> <T as Borrow<Q>>::view(self[i]) == key)
+                    && (
+                        forall |k: Nat|
+                            k < i
+                                ==> k < self.len()
+                                    ==> <ModelOf<Q> as PartialOrder>::le(
+                                        <T as Borrow<Q>>::view(self[k]),
+                                        key,
+                                    )
+                    )
+                    && (
+                        forall |k: Nat|
+                            i < k
+                                ==> k < self.len()
+                                    ==> !<ModelOf<Q> as PartialOrder>::le(
+                                        <T as Borrow<Q>>::view(self[k]),
+                                        key,
+                                    )
+                    ),
+                Err(i) => i <= self.len()
+                    && (
+                        forall |k: Nat|
+                            k < i
+                                ==> k < self.len()
+                                    ==> !<ModelOf<Q> as PartialOrder>::le(
+                                        key,
+                                        <T as Borrow<Q>>::view(self[k]),
+                                    )
+                    )
+                    && (
+                        forall |k: Nat|
+                            i <= k
+                                ==> k < self.len()
+                                    ==> !<ModelOf<Q> as PartialOrder>::le(
+                                        <T as Borrow<Q>>::view(self[k]),
+                                        key,
+                                    )
                     ),
             }),
         );

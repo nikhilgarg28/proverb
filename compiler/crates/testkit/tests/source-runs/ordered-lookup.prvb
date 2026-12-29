@@ -1,0 +1,61 @@
+//~ exit 42
+use std::borrow::Borrow;
+use std::logical::{ModelOf, PartialOrder};
+
+fn lookup<Q: ?Discard + Ord, K: ?Discard + Borrow<Q> + Ord>(
+    keys: &[K],
+    query: &Q,
+    index: usize,
+    hit: bool,
+) -> bool {
+    if !keys.is_sorted() {
+        return false;
+    }
+    match keys.binary_search_borrowed(&query) {
+        Ok(i) => {
+            let valid: @(i < keys.len()) = _;
+            let found: @(i < keys.len() ==> <K as Borrow<Q>>::view(keys[i]) == query) = _;
+            let _same = found(valid);
+            let _last: @(
+                forall |k: Nat|
+                    i < k
+                        ==> k < keys.len()
+                            ==> !<ModelOf<Q> as PartialOrder>::le(K::view(keys[k]), query)
+            ) = _;
+            hit && i == index
+        },
+        Err(i) => {
+            let _cut: @(i <= keys.len()) = _;
+            let _left: @(
+                forall |k: Nat|
+                    k < i
+                        ==> k < keys.len()
+                            ==> !<ModelOf<Q> as PartialOrder>::le(query, K::view(keys[k]))
+            ) = _;
+            let _right: @(
+                forall |k: Nat|
+                    i <= k
+                        ==> k < keys.len()
+                            ==> !<ModelOf<Q> as PartialOrder>::le(K::view(keys[k]), query)
+            ) = _;
+            !hit && i == index
+        },
+    }
+}
+
+fn main() -> u32 {
+    let keys = [(2u32,), (4u32,), (4u32,), (9u32,)];
+    let bad = [(4u32,), (2u32,)];
+    let (lo, first, mid, duplicate, last, hi) = (1u32, 2u32, 3u32, 4u32, 9u32, 10u32);
+    if lookup(&keys[..0], &first, 0, false) && lookup(&keys[..], &lo, 0, false)
+        && lookup(&keys[..], &first, 0, true)
+        && lookup(&keys[..], &mid, 1, false)
+        && lookup(&keys[..], &duplicate, 2, true)
+        && lookup(&keys[..], &last, 3, true)
+        && lookup(&keys[..], &hi, 4, false)
+        && !bad[..].is_sorted() {
+        42
+    } else {
+        1
+    }
+}
