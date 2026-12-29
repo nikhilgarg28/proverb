@@ -142,7 +142,7 @@ impl Fx<'_, '_> {
                 if !held.is_runtime() {
                     continue;
                 }
-                let mut x = self.temp(held.clone());
+                let mut x = self.temp(held);
                 binds.push(x);
                 if held == RTy::unit() {
                     continue;

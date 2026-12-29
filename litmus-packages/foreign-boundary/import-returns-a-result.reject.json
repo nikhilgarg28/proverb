@@ -1,16 +1,16 @@
 {
-    "question": "Is an imported C function that returns a `Result` rejected, since the struct for it is one that Proverb generates?",
-    "spec": [
-        "foreign.result"
-    ],
-    "rfc": "0115",
-    "entry": "app",
-    "files": {
-        "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-        "app/src/lib.prvb": "import c \"names.h\" {\n    trusted \"how many names, or an error number\" fn names_count() -> Result<u32, i32>;\n}\n"
-    },
-    "error": {
-        "path": "app/src/lib.prvb",
-        "contains": "a C function cannot return an `Option` or `Result` that is not one pointer"
-    }
+  "question": "Is an imported C function that returns a `Result` rejected, since the struct for it is one that Proverb generates?",
+  "spec": [
+    "foreign.result"
+  ],
+  "rfc": "0115",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "import c \"names.h\" {\n    trusted \"how many names, or an error number\" fn names_count() -> Result<u32, i32>;\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "a C function cannot return an `Option` or `Result` that is not one pointer"
+  }
 }

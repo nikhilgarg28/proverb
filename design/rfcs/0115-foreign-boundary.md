@@ -1023,12 +1023,12 @@ them all. None waits.
 
 **What has been run.** The Lean model and the compiler have the chapter built, on a branch that
 stays apart until this RFC is accepted: steps 1, 2 and 5 of the build below, and 3, 4 and 6 in
-part. 95 of the 145 examples give the result that they should there. The others wait for work
+part. 96 of the 145 examples give the result that they should there. The others wait for work
 that is not done:
 
 | Examples | What they wait for |
 |---|---|
-| 41 | `Send`, `std::thread`, `Current<t>` and `Suspend` of RFCs 0134 and 0150, and `needs` on an `extern fn` pointer |
+| 40 | `Send`, `std::thread`, `Current<t>` and `Suspend` of RFCs 0134 and 0150, and `needs` on an `extern fn` pointer |
 | 5 | `kind`, `search` and two providers in `[native]` |
 | 2 | `c".."` literals |
 | 2 | floats across the boundary |
