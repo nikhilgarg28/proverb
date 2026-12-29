@@ -8,6 +8,6 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "use std::rc::Rc;\nuse std::thread::{Current, ThreadId};\n\npub struct Doc { parts: Rc<u32> }\n\npub extern fn doc_parts<t: ThreadId>(d: &Doc) -> u32 needs(&Current<t>) { d.parts.* }\n"
+    "app/src/lib.prvb": "use std::rc::Rc;\nuse std::thread::{Current, ThreadId};\n\npub struct Doc { parts: Rc<u32>, count: u32 }\n\npub extern fn doc_parts<t: ThreadId>(d: &Doc) -> u32 needs(&Current<t>) { d.count }\n"
   }
 }
