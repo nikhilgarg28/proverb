@@ -71,6 +71,14 @@ def isHex (b : UInt8) : Bool := isDigit b || (b ≥ 65 && b ≤ 70) || (b ≥ 97
 def charLen (b : UInt8) : Nat :=
   if b < 0x80 then 1 else if b < 0xE0 then 2 else if b < 0xF0 then 3 else 4
 
+/-- Where a backquote, `$` and a parenthesis mean something for templates
+(`macro.template`). -/
+inductive Mode where
+  /-- directly in a template that opens at this offset -/
+  | template (start : Nat)
+  /-- in the parentheses of a splice, with how many are open -/
+  | code (depth : Nat)
+
 structure St where
   src : ByteArray
   pos : Nat := 0
@@ -79,6 +87,8 @@ structure St where
   lifetimeSaid : Bool := false
   /-- a name byte above 127 was met outside any literal or comment -/
   uncovered : Bool := false
+  /-- the templates and splices the text at `pos` stands in, innermost first -/
+  modes : List Mode := []
 
 abbrev L := StateM St
 
@@ -291,6 +301,24 @@ partial def token : L Unit := do
   if b == 32 || b == 9 || b == 10 || b == 13 then adv 1
   else if b == 47 && b1 == 47 then
     while !(← atEnd) && (← at? 0) != 10 do adv 1
+  else if b == 96 then
+    -- a backquote closes the template it stands in, and opens one anywhere else
+    adv 1
+    match (← get).modes with
+    | .template _ :: rest => modify (fun s => { s with modes := rest }); push "TemplateClose" start
+    | ms => modify (fun s => { s with modes := .template start :: ms }); push "TemplateOpen" start
+  else if b == 36 && (match (← get).modes with | .template _ :: _ => true | _ => false) then
+    adv 1
+    push "Dollar" start
+    -- `$(`: the splice's own code, up to its `)`
+    if (← at? 0) == 40 then modify fun s => { s with modes := .code 0 :: s.modes }
+  else if (b == 40 || b == 41) && (match (← get).modes with | .code _ :: _ => true | _ => false) then
+    modify fun s => match s.modes with
+      | .code d :: rest =>
+        let d := if b == 40 then d + 1 else d - 1
+        { s with modes := if d == 0 then rest else .code d :: rest }
+      | _ => s
+    punctuation start
   else if b == 34 then adv 1; stringBody start 1 true false; push "Str" start
   else if b == 114 && (← rawHashes) then rawString start
   else if b == 102 && b1 == 34 then formatLiteral start
@@ -436,6 +464,12 @@ partial def preamble : L Unit := do
 
 partial def run : L Unit := do
   if ← atEnd then
+    -- a template with no closing backquote, reported where it opens,
+    -- outermost first
+    for m in (← get).modes.reverse do
+      match m with
+      | .template start => err 2 start
+      | .code _ => pure ()
     let s ← get
     push "Eof" s.src.size
     return
