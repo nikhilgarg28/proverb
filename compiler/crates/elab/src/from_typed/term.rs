@@ -446,8 +446,7 @@ pub(super) fn under(st: &mut Store, t: Tm, names: &[String]) -> Option<Tm> {
 /// `t`, written under the binders of `names`, outermost first, with each of
 /// their variables named: [`under`] undone.
 pub(super) fn open(st: &mut Store, t: Tm, names: &[String]) -> Tm {
-    let ids: Vec<Tm> = names.iter().rev().map(|x| mk::var(st, x)).collect();
-    if ids.is_empty() || !has_loose(st, t) {
+    if names.is_empty() || !has_loose(st, t) {
         return t;
     }
     replace(
@@ -459,9 +458,12 @@ pub(super) fn open(st: &mut Store, t: Tm, names: &[String]) -> Tm {
                 return None;
             };
             let i = i.checked_sub(depth)?;
-            Some(match ids.get(i as usize) {
-                Some(x) => *x,
-                None => mk::bound(st, i - ids.len() as u32 + depth),
+            // A binder's domain usually mentions only a few of its
+            // predecessors. Intern just those, even for a wide signature.
+            Some(if (i as usize) < names.len() {
+                mk::var(st, &names[names.len() - 1 - i as usize])
+            } else {
+                mk::bound(st, i - names.len() as u32 + depth)
             })
         },
     )
@@ -762,6 +764,17 @@ pub(super) fn value_parts(st: &Store, t: Tm) -> TmIds {
 mod tests {
     use super::*;
     use std::sync::Arc;
+
+    #[test]
+    fn opening_a_prefix_keeps_inner_and_outer_binders_distinct() {
+        let st = &mut c::new_store();
+        let names = ["first".to_owned(), "unused".to_owned(), "last".to_owned()];
+        let t = tm!(st, [fun {2} [{1} [{3} [{0} {4}]]]]);
+        let first = mk::var(st, "first");
+        let last = mk::var(st, "last");
+        let expected = tm!(st, [fun first [last [first [{0} {1}]]]]);
+        assert_eq!(open(st, t, &names), expected);
+    }
 
     #[test]
     fn later_definitions_see_only_their_predecessors() {
