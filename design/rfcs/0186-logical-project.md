@@ -14,17 +14,25 @@ continue to apply. No other conversion follows the inserted call.
 ## Motivation
 
 A bounded list has data and a certificate. Counting the elements should
-take `length(bounded)`. An ordinary generic identity function should
+take `bounded.len()`. An ordinary generic identity function should
 still return the bounded list. Callers can separately request a bound
 about `bounded.projection()`. The two guarantees serve different purposes.
 
 ## Design
 
 ```proverb-loose
-use std::logical::{List, Project, length};
+use std::logical::{List, Project};
 
 logic fn count<X: Project<Target = List<Nat>>>(x: X) -> Nat {
-    length(x)
+    x.len()
+}
+
+logic fn at(xs: List<Nat>, i: Nat, h: @(i < xs.len())) -> Nat {
+    xs[i]
+}
+
+logic fn read<X: Project<Target = List<Nat>>>(x: X, i: Nat, h: @(i < x.len())) -> Nat {
+    at(x, i, h)
 }
 
 logic fn recover<X: Project>(a: X, b: X, h: @(a.projection() === b.projection())) -> @(a === b) {
@@ -33,8 +41,9 @@ logic fn recover<X: Project>(a: X, b: X, h: @(a.projection() === b.projection())
 ```
 
 [The proposed rules](../../spec/186-proposed-logical-project.md) identify
-the trait by library identity. For `count`, the known target at the bound
-suffices. There is no speculative selection based on a missing type.
+the trait by library identity. In `count` the bound supplies one target
+for receiver lookup. In `read` the first argument of `at` requires a list.
+The bound on the index refers to that very list in both signatures. There is no speculative selection based on a missing type.
 A library can supply alternative views with ordinary named functions.
 The implication from equal inputs to equal views follows by congruence.
 The reverse direction is checked once in each implementation, using
