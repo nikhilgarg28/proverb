@@ -476,10 +476,6 @@ fn same_instances(name: &str, old: &c::FnSig, new: &c::FnSig) -> bool {
     root(old) == root(new)
         && c::exactly(|| old.type_params == new.type_params)
         && old.generic == new.generic
-        // whether its result is converted for foreign code
-        && (old.c_abi, new.c_abi) != (true, false)
-        && (old.c_abi, new.c_abi) != (false, true)
-        && (!new.c_abi || c::exactly(|| old.ret == new.ret))
         && (old.erased, &old.intrinsic) == (new.erased, &new.intrinsic)
 }
 
@@ -575,7 +571,12 @@ impl Snapshot {
         for (_, old) in &edits.previous_signatures {
             let Some((name, old)) = old else { continue };
             let new = cx.fn_id(name).map(|i| &cx.p.fns[i].1);
-            if !new.is_some_and(|new| same_instances(name, old, new)) {
+            // the function that converts its result goes with a signature
+            // that needs none
+            let converts = |sig| super::body::result::converts(cx, sig).unwrap_or(false);
+            if !new
+                .is_some_and(|new| same_instances(name, old, new) && converts(old) == converts(new))
+            {
                 self.remove(name, |_| true, &mut removed);
                 self.due.rechosen.insert(name.as_str().into());
             }
