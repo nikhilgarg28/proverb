@@ -33,6 +33,6 @@ fn foundation_suggests_the_first_available_coercion_step() {
         } else {
             mask.trailing_zeros() + 1
         };
-        assert_eq!(n.number(), Some(first.into()), "mask {mask:07b}");
+        assert_eq!(n.number(), Some(first), "mask {mask:07b}");
     }
 }
