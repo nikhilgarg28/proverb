@@ -19,7 +19,18 @@ def child_cpu_ms():
     return (usage.ru_utime + usage.ru_stime) * 1000
 
 
-def check_pair(driver, package, cpu=False):
+def edit_bench(root):
+    # All five binaries call this function from main. Change its body
+    # without touching the contract or any of its callers.
+    path = root / "src/main.prvb"
+    text = path.read_text()
+    signature = "pub extern fn bench(seed: u32) -> u32 {"
+    if text.count(signature) != 1:
+        raise ValueError(f"expected one benchmark entry in {path}")
+    path.write_text(text.replace(signature, signature + "\n    let _ = 0u8;"))
+
+
+def check_pair(driver, package, modes, cpu=False):
     # A fresh process can still have a warm package cache. Verify the work
     # rather than inferring it from wall time or the process boundary.
     with tempfile.TemporaryDirectory() as tmp:
@@ -28,7 +39,9 @@ def check_pair(driver, package, cpu=False):
             HERE, work, dirs_exist_ok=True, ignore=shutil.ignore_patterns("target", "__pycache__")
         )
         pair = {}
-        for mode in ("fresh", "unchanged"):
+        for mode in modes:
+            if mode == "edited":
+                edit_bench(work / package)
             if cpu:
                 start = child_cpu_ms()
             report = compile_sample(driver, work / package, "check", work)
@@ -40,8 +53,10 @@ def check_pair(driver, package, cpu=False):
                 if not counts[0] or counts[1]:
                     raise ValueError(f"unexpected fresh work for {package} from {driver}: {counts}")
                 bodies = counts[0]
-            elif counts != (0, bodies):
-                raise ValueError(f"unexpected unchanged work for {package} from {driver}: {counts}")
+            else:
+                changed = 1 if mode == "edited" else 0
+                if counts != (changed, bodies - changed):
+                    raise ValueError(f"unexpected {mode} work for {package} from {driver}: {counts}")
             pair[mode] = report
         return pair
 
@@ -70,7 +85,13 @@ def main():
     parser.add_argument(
         "--cpu", action="store_true", help="compare child CPU time on Unix, keeping wall times in JSON"
     )
+    parser.add_argument(
+        "--edit", action="store_true", help="also edit one benchmark body and check caller reuse"
+    )
     args = parser.parse_args()
+    modes = ["fresh", "unchanged"]
+    if args.edit:
+        modes.append("edited")
     if args.cpu:
         try:
             child_cpu_ms()
@@ -86,13 +107,13 @@ def main():
     for i in range(-1, args.samples):
         for name, pairs in samples.items():
             order = ["base", "head"] if i % 2 == 0 else ["head", "base"]
-            pair = {key: check_pair(drivers[key], name, args.cpu) for key in order}
+            pair = {key: check_pair(drivers[key], name, modes, args.cpu) for key in order}
             if i >= 0:
                 pairs.append(pair)
 
     summary = {}
     for name, pairs in samples.items():
-        summary[name] = {mode: summarize(pairs, mode, field) for mode in ("fresh", "unchanged")}
+        summary[name] = {mode: summarize(pairs, mode, field) for mode in modes}
         if not args.json:
             for mode, row in summary[name].items():
                 print(

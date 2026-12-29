@@ -156,6 +156,25 @@ round-trip proof show `out[x20] === input[x20]`. I can tell the two
 buffers apart now. I still have to work out what `x20` stands for.
 
 
+### Checking addition at both pointer widths
+
+The checked addition experiment exposed a cross-target issue after
+I adopted the unsigned comparison in [#893](https://github.com/nikhilgarg28/proverb/pull/893).
+A normal host build could run all the examples while the
+[32-bit check](https://github.com/nikhilgarg28/proverb/actions/runs/52433835843/job/162199909898)
+rejected the generated `18446744073709551615usize` in the same source.
+It added an unrelated P0207 to seven tests. The compiler can check one
+resolved package under more than one target, so regenerating the source
+for the host alone was insufficient.
+
+The fix in [#973](https://github.com/nikhilgarg28/proverb/pull/973)
+uses `self.overflowing_add(b)` and returns `None` if its overflow bit
+is set. On the other arm the operation's contract justifies `self + b`.
+The [pointer-width test](https://github.com/nikhilgarg28/proverb/blob/a3231ae9c/compiler/crates/types/tests/type_decisions.rs#L34)
+again reports exactly the intended errors on each target. The
+[executable test](https://github.com/nikhilgarg28/proverb/blob/a3231ae9c/compiler/crates/driver/tests/chapter13_runs.rs#L92)
+now checks adding zero and one to `usize::MAX` as well.
+
 ### Finding a pending body before linking
 
 After [#973](https://github.com/nikhilgarg28/proverb/pull/973) supplied

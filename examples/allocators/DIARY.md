@@ -232,6 +232,15 @@ with explicit versions failed too, but on `6537054ed` the compiler
 blamed the following proof of `0 < 1`. The bad call had already made
 the context unusable at that point.
 
+On [#973](https://github.com/nikhilgarg28/proverb/pull/973) at
+`a8c679fca` the same edit produced P0312 on the call to `compose`
+at 565:60. Before the fix I got 566:40 on the following underscore.
+The compiler now keeps the first failing entry while checking the
+context. The [regression test](https://github.com/nikhilgarg28/proverb/blob/a8c679fca/compiler/crates/driver/tests/build_commands.rs#L15383)
+checks the span in text and JSON after moving the call and after
+removing the hole. With a good call and a false bound, the error
+moves to the bound.
+
 ## Measurements
 
 Five samples of `python3 examples/bench.py allocators --samples 5 --json`

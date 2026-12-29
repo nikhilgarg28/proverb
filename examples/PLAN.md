@@ -35,9 +35,10 @@ checked field selections in named proof arguments. The byte string fix
 uses immutable arrays for shared byte slices, including embedded zeroes
 and bytes above 127. The [hash map witness](hashmap/DIARY.md#packaging-the-probe-witness)
 now checks with the same private helpers as the existential version.
-Keep successful, rejected and runtime controls together. The six unsigned
-`checked_add` bodies now match [#893][numeric] at `c29de3327`. Keep one
-copy when combining the PRs. Signed overflow still has separate tests.
+Keep successful, rejected and runtime controls together. The [pointer-width checks](lz4/DIARY.md#checking-addition-at-both-pointer-widths)
+caught a 64-bit maximum in the unsigned bodies shared with [#893][numeric]
+at `c29de3327`. Keep the `overflowing_add` implementation in [#973][polish]
+when combining those branches. Signed overflow still has separate tests.
 The pending-body tests use signed `checked_sub`.
 
 For remaining work, use the following queues. Group these tasks in the relevant PR. If a fix needs a new semantic rule,
@@ -193,7 +194,10 @@ differences and the smallest and largest differences in milliseconds.
 Use `--json` to keep driver hashes and the individual stage reports.
 On Unix, add `--cpu` to compare child CPU time including startup.
 JSON keeps the wall reports and identifies `child_cpu_ms` as the
-summary field. Use `--package json` to isolate one workload. This
+summary field. Add `--edit` for a third check after inserting
+`let _ = 0u8;` into `bench` in each temporary copy. The runner requires
+one recomputed typed body and reuse of every other body, including
+`main`. Use `--package json` to isolate one workload. This
 measures checking only. Run the client tests and incremental suite separately.
 
 At `e0a30a909` on [#973][polish], the five-package paired median
@@ -229,6 +233,37 @@ programs, with the minimum and maximum paired differences in ms.
 The slowdown did not repeat. Even CPU time varied widely under load.
 Use instruction counts to check small changes. These measurements
 exclude the later proof location and length changes.
+
+### One proof supplying many arguments
+
+I used a single proposition `Binding(x0, …, xN)` over natural numbers
+and a lemma `keep` that returns its proof unchanged. The caller gives
+`keep(h)` no explicit arguments. In one version both declarations use
+`@(Binding(…))`. In the other the caller uses `@Binding(…)`. Swapping
+the last two arguments in the caller's result must fail. This exercises
+existing inference and the spelling fix, independently of the new
+sources of evidence proposed in RFC 0088.
+
+The following are median type-check times in ms across eight alternating
+pairs per case with the release driver at `0369520bb`, one thread and
+one pinned CPU. Every positive case checked. Each swap failed with
+P0312 or P0200. Only the number of arguments changed.
+
+| Arguments | Both grouped | Mixed spelling | Swapped, grouped | Swapped, mixed |
+|---:|---:|---:|---:|---:|
+| 16 | 3.72 | 3.41 | 3.48 | 3.24 |
+| 32 | 3.34 | 4.23 | 3.55 | 3.42 |
+| 64 | 4.34 | 4.61 | 4.23 | 3.97 |
+| 128 | 5.23 | 5.47 | 5.73 | 5.38 |
+| 256 | 7.27 | 7.17 | 6.90 | 6.68 |
+| 512 | 12.40 | 12.62 | 11.73 | 12.64 |
+
+Neither spelling showed a sudden increase in the medians. These are
+elapsed times under load. In particular, the 128-argument successful
+pairs ranged from −4.48 to +21.78 ms. Structural work counters are
+still necessary to judge the cost of new inference rules.
+
+### Review criteria
 
 **Target zero overhead on unchanged code.** These are engineering targets
 for reviewing the PRs. The repository's existing gates still apply.
