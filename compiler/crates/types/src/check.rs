@@ -16,6 +16,7 @@ mod by;
 pub(crate) mod chain;
 mod decided;
 pub(crate) use decided::decider_site;
+mod macros;
 mod patterns;
 mod pointers;
 pub(crate) mod props;
@@ -1139,6 +1140,19 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
                 .any(|d| (span.start..=span.end).contains(&d.primary.span.start)))
     {
         return FnResult::default();
+    }
+    if decl.kind() == K::MacroItem {
+        // The written result selects the template grammar. After a bad
+        // result type the parser may only have saved the template's tokens.
+        if matches!(sigs.interner.global_kind(f.ret), Kind::Error) {
+            return FnResult::default();
+        }
+        if let Err(diagnostic) = macros::fixed(cx, f, decl) {
+            return FnResult {
+                diags: vec![(f.file, *diagnostic)],
+                ..FnResult::default()
+            };
+        }
     }
     if let Some(diagnostic) = crate::foreign::function(&cx.reader, cx.foreign, f) {
         return FnResult {
@@ -7615,6 +7629,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.result = result;
                 self.check_place(exprs(n)[0], exp, self.mutable_place == Some(n.index()))
             }
+            K::TemplateExpr => self.template(n, exp),
+            K::Splice => self.splice(n, exp),
+            K::BangExpr => {
+                let t = self.macro_use(n);
+                self.expect(n, t, exp);
+                t
+            }
             K::ByExpr => {
                 self.result = result;
                 self.by_expr(n, exp)
@@ -9714,6 +9735,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         self.call_fn(n, fid, last, &args, None)
                     }
                     (ItemKind::Fn, None) => self.unchecked_args(&args),
+                    (ItemKind::Macro, _) => self.macro_called(last, &args),
                     // `P(e, ..)`: a declared proposition at its arguments
                     (ItemKind::Prop, _) if self.cx.sigs.props.contains_key(&id) => {
                         self.apply_prop(n, callee, id, &args);
@@ -14105,6 +14127,18 @@ impl<'c, 'r> Fcx<'c, 'r> {
             };
         };
         let adt = &self.cx.sigs.adts[&id];
+        if adt.name == "Expr" && self.cx.reader.std().lang_item("macros.expr") == Some(id) {
+            self.report(
+                Diagnostic::new(
+                    codes::MACRO_STAGE,
+                    "an expression cannot be built as a struct",
+                    last.span(),
+                    "code has no runtime value",
+                )
+                .help("write the expression itself, or use a template in a macro"),
+            );
+            return self.error_ty();
+        }
         if adt.kind != AdtKind::Struct {
             let name = adt.name.clone();
             self.report(Diagnostic::new(

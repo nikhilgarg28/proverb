@@ -1,0 +1,3 @@
+macro fn id(x: Expr<u32>) -> Expr<u32> {
+    `$x
+}

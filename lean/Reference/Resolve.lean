@@ -64,7 +64,7 @@ def codes : List String :=
   ["P0100", "P0101", "P0102", "P0103", "P0104", "P0105", "P0106", "P0107", "P0108", "P0109", "P0110", "P0111", "P0112", "P0114", "P0115", "P0116", "P0119", "P0120", "P0129", "P0130"]
 
 def itemKinds : List String :=
-  ["FnItem", "StructItem", "EnumItem", "UnionItem", "TraitItem", "TypeItem",
+  ["FnItem", "MacroItem", "StructItem", "EnumItem", "UnionItem", "TraitItem", "TypeItem",
    "ConstItem", "StaticItem", "PropItem", "PermItem"]
 
 def patternKinds : List String :=
@@ -150,7 +150,7 @@ def Item.attributed (it : Item) : Nat × Nat := it.spec.getD (it.file, it.node)
 /-- A declaration belongs to exactly one source namespace. Proposition and
 permission families name types; their constructors are values. -/
 def typeKind (k : String) : Bool :=
-  !["FnItem", "ConstItem", "StaticItem", "PropItem"].contains k
+  !["FnItem", "MacroItem", "ConstItem", "StaticItem", "PropItem"].contains k
 
 /-- Whether a declaration is in the type namespace (`ty`) or the value
 namespace; a tuple struct is in both. -/
@@ -1481,7 +1481,7 @@ partial def itemContents (n : Nat) (vis : Vis) (origin : DeclarationOrigin) : M 
   let f := c.f
   let skip := ["Generics", "Vis", "Attr"]
   match f.kind n with
-  | "FnItem" => function n origin
+  | "FnItem" | "MacroItem" => function n origin
   | "StructItem" =>
     push
     generics n
