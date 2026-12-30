@@ -84,6 +84,7 @@ only the current rules; the history lives here.
 - Logic fns may call each other when each has `#[decreases(e)]` and each call has a smaller measure
   (`logic.fn.total.group`). It was the error P0326.
 - `litmus/types-logical/recursive-mutual`, where `Even` and `Odd` hold each other, is accepted now.
+
 ### Which logic bodies proofs see (RFC 0063, accepted, being built)
 
 - `open logic fn` lets callers rely on the function's body: proof search reads a call as the body, and `unfold!` opens
