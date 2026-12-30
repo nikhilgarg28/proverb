@@ -170,3 +170,13 @@ accepted:
   `p(true)` and `p(false)` it doesn't find `p(b)`. An `if b` around two proofs
   works.
 - An error writes a field of a logical struct as `match p { .. }`.
+
+### 2026-12-26, `matches!` on a snapshot
+
+With `s, t: Snap<E>` for an enum `E`, `e: @(s === t)` and
+`h: @(matches!(t, E::Yes(_)))`, `g.search(names!())` proves
+`matches!(s, E::Yes(_))`. `g.substitute().check()` and `_` don't, and the error
+writes the goal as `..`. With `ModelOf<E>` in place of `Snap<E>`,
+`g.substitute().check()` proves it. Such a `matches!` was refused (P0300) until
+the snapshot types of RFC 0108 were built, so nothing worked before that stopped
+working.

@@ -26,7 +26,7 @@ What tells two built-in forms apart is part of the form or an argument:
 | Form | Part of the form | Arguments |
 |---|---|---|
 | A primitive type | Its kind and width, `usize` and `isize` apart from the others | None |
-| `Ptr T`, `[T]`, `str`, `!` | Which it is | `T` |
+| `Ptr T`, `static T`, `[T]`, `str`, `!` | Which it is | `T` |
 | `[T; n]` | | `T` and `n` |
 | A tuple type | How many parts, and which earlier parts each part names | The parts |
 | `fn(..) -> R needs(..) gives(..)` | Whether it is `extern`, the mode of each parameter and entry, and which are entries | Their types |

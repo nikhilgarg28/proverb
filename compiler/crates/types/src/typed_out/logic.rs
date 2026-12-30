@@ -209,6 +209,12 @@ impl<'a> Emit<'a> {
         {
             return self.dependent_tuple_ty(syntax, l);
         }
+        if syntax.kind() == K::FnType
+            && let Kind::FnPtr(list, ret, false) = self.view.kind(ty)
+            && let Some(id) = self.written_pointer_ty(syntax, list, ret)?
+        {
+            return Ok(id);
+        }
         // a tuple's parts, each as written
         if syntax.kind() == K::TupleType
             && let Kind::Tuple(l) = self.view.kind(ty)
@@ -657,6 +663,43 @@ impl<'a> Emit<'a> {
             K::Lit => return self.lit_term(n),
             K::PathExpr if self.unit_variant(n).is_some() => self.unit_variant(n).unwrap(),
             K::FieldExpr if !self.field_of_place(n) => return self.logic_field(n),
+            K::CallExpr | K::PathExpr
+                if let Some(&(crate::BuiltinOp::Size(member), at)) =
+                    self.body.builtins.get(&n.index()) =>
+            {
+                let Some(&of) = self.body.exprs.get(&at) else {
+                    return unsupported(n, "a size of a type that is not known");
+                };
+                let of = self.ty(n, of)?;
+                let args = match n.kind() {
+                    K::CallExpr => Some(
+                        n.child(K::Args)
+                            .map(crate::check::exprs)
+                            .unwrap_or_default()
+                            .into_iter()
+                            .map(|a| self.term(a))
+                            .collect::<R<Vec<_>>>()?,
+                    ),
+                    _ => None,
+                };
+                let proof = args.is_some() && matches!(member, t::SizeMember::Equation(_));
+                if let t::Ty::Adt { path, .. } = self.tys[of.0 as usize]
+                    && !self.sized.contains(&path)
+                {
+                    self.sized.push(path);
+                }
+                let kind = t::ExprKind::Size { member, of, args };
+                if proof {
+                    let ty = self.proof_from_callee(n);
+                    return Ok(t::Expr {
+                        node: t::NodeId(n.index()),
+                        ty,
+                        role: t::Role::Proof,
+                        kind,
+                    });
+                }
+                kind
+            }
             K::PathExpr if crate::items::pointer_width_path(n, self.text, |i| self.def_at(i)) => {
                 return Ok(t::Expr {
                     node: t::NodeId(n.index()),
@@ -1596,9 +1639,7 @@ impl<'a> Emit<'a> {
 
     /// Whether `n`, a field, is of a place, which is read as run-time code.
     fn field_of_place(&self, n: Node<'a>) -> bool {
-        n.children()
-            .find(|c| !c.is_token())
-            .is_some_and(|base| self.place_expr(base))
+        self.base(n).is_some_and(|base| self.place_expr(base))
     }
 
     /// Field `field` of the value at `base`, of type `ty` there, as a

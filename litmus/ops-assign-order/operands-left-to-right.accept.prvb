@@ -1,0 +1,11 @@
+//~ question: Does a plain operator still read its left operand first?
+//~ spec: ops.assign.order
+//~ rfc: 0161
+
+fn main() -> u32 {
+    let mut x = 40u32;
+    let y = x + { x = 100; 2 };
+    prove!(y === 42);
+    y + x
+}
+//~ run: main() => 142

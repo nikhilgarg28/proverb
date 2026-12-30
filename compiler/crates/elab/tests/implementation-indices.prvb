@@ -4,6 +4,7 @@
 // witness it is given.
 use foundation::logical::Nat;
 use foundation::option::Option;
+use std::proof::Goal;
 
 trait Named {
     logic fn id() -> Nat;
@@ -40,8 +41,7 @@ impl<k: Nat> Named for X<k> {
 
 impl<k: Nat> X<k> {
     logic fn id_is() -> @(<Self as Named>::id() === k) {
-        rewrite <Self as Named>::id() => unfold!(<Self as Named>::id());
-        _
+        prove!(_) by |g: Goal| g.open(names!(<Self as Named>::id)).check()
     }
 }
 

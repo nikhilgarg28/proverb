@@ -19,6 +19,7 @@ use std::alloc::{Allocator, Raw};
 use std::heap::{Bytes, Grant, HeapStake, Slot, cell_of, init, take};
 use std::logical::Snap;
 use std::perm::{Abort, Heap};
+use std::proof::Goal;
 
 logic fn exchanged(x: HeapStake) -> @(exchanges<Heap>(x, x)) {
     exchanges_by<Heap>(
@@ -43,13 +44,11 @@ fn renewed<T: ?Discard, a: Loc>(full: Grant<T, a, FULL>) -> (kept: Grant<T, a, F
 logic fn present<T: ?Discard>(s: Snap<Slot<T>>, v: Snap<T>, at: @(s === Slot::Init(v))) -> @(
     matches!(s, Slot::Init(_))
 ) {
-    rewrite s => Slot::Init(v) by at;
-    _
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 logic fn power(x: Nat, y: Nat, e: @(x === y), h: @(is_pow2(y))) -> @(is_pow2(x)) {
-    rewrite x => y by e;
-    h
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 fn exercise(a: Loc, n: Nat, block: Raw<a, n>, system: &mut Malloc) -> u32
