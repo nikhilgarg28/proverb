@@ -162,7 +162,7 @@ pub struct Metadata {
     /// Those of the program's functions.
     pub origins: Origins,
     pub tests: std::sync::Arc<crate::testing::TestList>,
-    pub inputs: Vec<PathBuf>,
+    pub inputs: SourcePaths,
     /// Each imported function's program path and C name.
     pub imports: Vec<(String, String)>,
     /// Linker arguments for the native libraries that the packages name.
@@ -606,10 +606,41 @@ fn only_small_projections_collapse_pass_pools() {
     }
 }
 
+/// The files that a program was read from, which no output may replace.
+#[derive(Default)]
+pub struct SourcePaths {
+    paths: Vec<PathBuf>,
+    /// The files of whole crates. Each edit has them, and only a build that
+    /// writes an output goes through them.
+    files: Vec<Rows>,
+}
+
+impl SourcePaths {
+    fn extend(&mut self, more: &Self) {
+        self.paths.extend_from_slice(&more.paths);
+        self.files.extend_from_slice(&more.files);
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &Path> {
+        let files = self.files.iter().flat_map(|files| &**files);
+        let files = files.map(|file| &*file.module.physical_path);
+        self.paths.iter().map(|path| &**path).chain(files)
+    }
+}
+
+impl FromIterator<PathBuf> for SourcePaths {
+    fn from_iter<T: IntoIterator<Item = PathBuf>>(paths: T) -> Self {
+        Self {
+            paths: paths.into_iter().collect(),
+            files: Vec::new(),
+        }
+    }
+}
+
 struct ManifestSources {
     restored_declarations: Option<usize>,
     crates: Inputs,
-    inputs: Vec<PathBuf>,
+    inputs: SourcePaths,
     report_wrappers: crate::testing::ReportWrappers,
     /// The files of the root package as they were selected.
     source: Rows,
@@ -648,7 +679,7 @@ fn read_manifest_sources(
     package: &PackageInput<'_>,
     graph: &crate::package_graph::Reachable<'_>,
     timings: &mut Timings,
-    protected: &mut Vec<PathBuf>,
+    protected: &mut SourcePaths,
 ) -> Result<ManifestSources> {
     let mut crates = Inputs {
         edges: graph.edges.clone(),
@@ -656,8 +687,8 @@ fn read_manifest_sources(
     };
     let mut report_wrappers = crate::testing::ReportWrappers::default();
     let mut source = Rows::default();
-    let mut inputs: Vec<_> = package.resolution.inputs.iter().cloned().collect();
-    protected.extend(inputs.iter().cloned());
+    let mut inputs = SourcePaths::from_iter(package.resolution.inputs.iter().cloned());
+    protected.extend(&inputs);
     let pinned = live.as_ref().and_then(|s| s.modules.pin());
     let mut restored_declarations = None;
     let mut projections = 0;
@@ -830,14 +861,11 @@ fn read_manifest_sources(
             source = bridged.source;
         }
         trusted.push(bridged.trusted);
-        inputs.extend(
-            bridged
-                .files
-                .iter()
-                .map(|file| file.module.physical_path.clone()),
-        );
-        inputs.extend(selected.workspace_manifest.iter().cloned());
-        inputs.push(selected.manifest.clone());
+        inputs.files.push(bridged.files.clone());
+        inputs
+            .paths
+            .extend(selected.workspace_manifest.iter().cloned());
+        inputs.paths.push(selected.manifest.clone());
         // Aliases govern user lookup. The index keeps same-named local
         // instances distinct for generated names within this build.
         let name = match index {
@@ -866,7 +894,7 @@ fn read_manifest_sources(
         crate::dependency_trust::check(graph, package.resolution, &trusted)
     })?;
 
-    protected.extend(inputs.iter().cloned());
+    protected.extend(&inputs);
     Ok(ManifestSources {
         restored_declarations,
         crates,
@@ -882,7 +910,7 @@ pub(crate) fn selected_files(
     package: PackageInput<'_>,
     state: &mut FrontendSession,
     timings: &mut Timings,
-    protected: &mut Vec<PathBuf>,
+    protected: &mut SourcePaths,
 ) -> Result<Rows> {
     let graph = package.graph.reachable(package.root);
     let state = Some(state);
@@ -919,16 +947,14 @@ fn add_manifest_std(options: &Options, crates: &mut Inputs) -> Result<()> {
 }
 
 /// Inspect a replacement library without a client crate.
-pub(crate) fn standard_only(
-    options: &Options,
-) -> Result<(proverb_resolve::Resolved, Vec<PathBuf>)> {
+pub(crate) fn standard_only(options: &Options) -> Result<(proverb_resolve::Resolved, SourcePaths)> {
     load_standard(options, &mut Default::default())
 }
 
 fn load_standard(
     options: &Options,
     wrappers: &mut crate::testing::ReportWrappers,
-) -> Result<(proverb_resolve::Resolved, Vec<PathBuf>)> {
+) -> Result<(proverb_resolve::Resolved, SourcePaths)> {
     if !options.default_source_path || options.standard.is_none() {
         return Err(Failure::new(
             1,
@@ -981,7 +1007,7 @@ pub fn resolve_manifest(
         &package,
         &graph,
         &mut timings,
-        &mut Vec::new(),
+        &mut SourcePaths::default(),
     )?;
     let prefix = manifest_prefix(options, &mut timings);
     Ok(
@@ -1004,7 +1030,7 @@ pub fn resolve_manifest(
 pub fn load(
     options: &Options,
     timings: &mut Timings,
-    protected: &mut Vec<PathBuf>,
+    protected: &mut SourcePaths,
     package: Option<PackageInput<'_>>,
     consumer: Consumer,
 ) -> Result<Loaded> {
@@ -1118,7 +1144,7 @@ pub enum Consumer {
 pub fn load_in(
     options: &Options,
     timings: &mut Timings,
-    protected: &mut Vec<PathBuf>,
+    protected: &mut SourcePaths,
     package: Option<PackageInput<'_>>,
     mut session: Option<(
         Option<&crate::testing::HarnessOptions>,
@@ -1141,7 +1167,7 @@ pub fn load_in(
                 files: vec![],
                 origins: Default::default(),
                 tests: Default::default(),
-                inputs: vec![path.clone()],
+                inputs: SourcePaths::from_iter([path.clone()]),
                 imports: vec![],
                 link_arguments: vec![],
                 cache: None,
@@ -1301,7 +1327,7 @@ pub fn load_in(
     } else {
         let (resolved, inputs) =
             timings.measure("resolve", || load_standard(options, &mut report_wrappers))?;
-        protected.extend(inputs.iter().cloned());
+        protected.extend(&inputs);
         (std::sync::Arc::new(resolved), inputs)
     };
     // A mistake in the call that registers a test ends the report.

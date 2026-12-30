@@ -121,6 +121,11 @@ impl Index {
         self.functions.get(key).copied()
     }
 
+    /// How many functions have a slot.
+    pub fn held(&self) -> usize {
+        self.functions.len()
+    }
+
     fn set(&mut self, t: &RTy, id: TypeId) {
         self.types.insert(*t, id);
         self.typed.add(t, |each| t.names(each));

@@ -806,7 +806,7 @@ fn finish(options: &Options, timings: &Timings, result: Result<bool>) -> ExitCod
 struct Loader<'a> {
     resolution: &'a Resolution,
     flags: &'a HarnessOptions,
-    inputs: Vec<PathBuf>,
+    inputs: pipeline::SourcePaths,
     /// Shared only across adjacent loads. A live target keeps its own
     /// successful graph inputs even if a sibling has different generics.
     instances: Option<Instances>,
@@ -975,7 +975,7 @@ fn run_targets(
 ) -> Result<bool> {
     if let Some(directory) = &options.standard {
         let complete = pipeline::Consumer::Complete;
-        let loaded = pipeline::load(options, timings, &mut Vec::new(), None, complete)?;
+        let loaded = pipeline::load(options, timings, &mut Default::default(), None, complete)?;
         let pending = Pending {
             target: Target::new(loaded, None, options.clone()),
             directory: directory.parent().unwrap().to_owned(),
@@ -1018,7 +1018,7 @@ fn run_targets(
     let mut loader = Loader {
         resolution: &resolution,
         flags,
-        inputs: Vec::new(),
+        inputs: Default::default(),
         instances: (production.len() + targets.len() > 1).then(Default::default),
         tested: None,
     };
