@@ -40,7 +40,7 @@ r[elab.table]
 | `let mut x = e;` | The same; mutability is a surface check |
 | An integer literal | A constant carrying its resolved integer type and checked value |
 | A struct literal containing permissions | An open destination, field initializations and `put`s, then `pack` |
-| Explicit by-value struct destructuring | `destruct`, then each field's binding and cleanup |
+| By-value `let` with a struct or tuple pattern | From an owned place, `unpack` before a field move when needed, then bind the requested fields and leave the ignored parts in place ([ops.pat.let-place](31-proposed-patterns-and-matching.md#patterns)). For a temporary, bind the requested fields and clean up the remainder |
 | `p = e;` on an initialized place | `t := replace(&mut p, r)`, then the drop of `t` ([mach.assign](82-proposed-machine-model.md)); for an element of a built-in array or slice, [elab.element](#rules-that-need-more-than-a-table-row) |
 | `p = e;` on a place with a field moved out | Each field still in `p` moved to a temporary, then `p := r`, then the drops of the temporaries |
 | A place going out of scope | Its drop, then `end x` |

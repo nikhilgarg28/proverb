@@ -1,0 +1,31 @@
+//~ question: Can a continue preserve the local for later loop exits?
+//~ spec: values.open.join, core.check.loop
+
+struct Guard {
+    n: u32,
+}
+
+impl Drop for Guard {
+    type Needs = ();
+
+    type NeedsMut = ();
+
+    type Gives = ();
+
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}
+}
+
+fn consume(_r: Guard) {}
+
+fn keep_on_continue(again: bool, take: bool, r: Guard) {
+    loop {
+        if again {
+            continue;
+        }
+        if take {
+            consume(r);
+            break;
+        }
+        break;
+    }
+}
