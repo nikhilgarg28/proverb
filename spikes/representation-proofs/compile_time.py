@@ -17,6 +17,12 @@ def source(kind):
         return ("use foundation::mem::TryFromBytes;\n"
                 "#[repr(C)] #[derive(TryFromBytes)]\n"
                 f"pub struct Header {{ {fields} }}\nfn main() {{}}\n")
+    if kind == "distinct":
+        text = "use foundation::mem::Coerce;\n"
+        for i in range(1000):
+            text += f"#[repr(transparent)] struct Id{i} {{ value: u32 }}\n"
+            text += f"fn f{i}(x: u32) -> Id{i} {{ x.coerce() }}\n"
+        return text + "fn main() {}\n"
     calls = kind != "ordinary"
     text = "use foundation::mem::Coerce;\n" if calls else ""
     text += "#[repr(transparent)] struct Id { value: u32 }\n"
@@ -75,7 +81,7 @@ def main():
     parser.add_argument("--std-samples", type=int,
                         help="override --samples only for the cold std workload")
     cases = ["coerce", "ordinary", "std"]
-    parser.add_argument("--cases", nargs="+", choices=cases + ["fixed", "varied", "reader"], default=cases)
+    parser.add_argument("--cases", nargs="+", choices=cases + ["fixed", "varied", "distinct", "reader"], default=cases)
     parser.add_argument("--timings", action="store_true", help="also time the Core checker in ms")
     parser.add_argument("--stage", action="append", default=[],
                         help="report a named stage in ms on warm workloads (repeatable)")

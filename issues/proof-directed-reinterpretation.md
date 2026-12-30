@@ -765,3 +765,29 @@ rejection cases in the five affected topics still failed at their expected
 diagnostics, including the package cases. Both new examples exported
 and replayed. Replacing just the nested field proof with `True.intro`
 in a separate accepted Core program failed at `core.check.call`.
+
+**Integration checks still needed.** A trial with `git merge-tree` against
+`219220a7` reported 186 conflicted paths here and 180 on #914 alone.
+No merge was made. The signatures on that revision give concrete tests
+for the second gate. This is a source inventory, not a test result.
+
+* Use two projections with the same bytes and different histories.
+  Try to promote each through `Grant::get`, `Grants::get`, `Box::get`
+  and `StaticCell::get`. A projection gives no new grant. Exercise
+  `StaticMut::acquire` and `release` with the wrong location as well.
+* Follow `Arc::get`, `clone`, `downgrade`, `Weak::clone` and successful
+  `upgrade`. Check that each new handle keeps the original claim and
+  the original value. Include a copied reference, a generic forwarder
+  and a reborrow. The history inequality in `agreement.reject` alone
+  cannot test this.
+* Refuse to replace an `Atomic` protocol with a plain read or write.
+  Check that a projected `Current<t>` cannot change its thread or lose
+  `OneThread` even at size zero. Repeat with `?Send` through an unknown
+  field. Test ordinary use of each accessor as a positive control.
+
+[The measurements](../spikes/representation-proofs/compile_time.md#local-field-proofs-2026-12-30)
+show why varying the type matters. Repeating one transparent pair took
+8.60% less CPU with two workers. For 1,000 distinct wrappers the same
+compiler took 12.55% more. The additional one-worker profile still took
+5.82% more CPU, with a 34.97% increase in elapsed Core checking time.
+Keep the 5% limit. Do not expand the migration on these results.

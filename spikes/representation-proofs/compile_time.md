@@ -541,3 +541,94 @@ time. In the type checker, looking up resolved uses and finding syntax
 children accounted for 4.35% and 4.15% of 4,421,733,552 instructions.
 Those profiles include the embedded library. Multiplying their
 numbers by twenty would count the library twenty times.
+
+## Local field proofs, 2026-12-30
+
+The release binaries are #914 at `5a13be68` and #994 at `521d656f`.
+The later edits at `fe03b9b0` add a client and a test. The new compiler
+can use an independent child image proof inside a record. Foundation
+compares ordered field descriptions, including visible, reversible
+projections. The compiler still proposes shapes, checks the route and
+generates proof conditions. This measures the cost of that implementation.
+
+The new `distinct` workload uses 1,000 `u32` conversions into 1,000
+different transparent types. The `coerce` case repeats a single pair.
+The `varied` case changes array lengths. The small
+`reader` control derives a reader for eight fields. The `std` case
+rebuilds the standard library from scratch.
+
+The [samples](compile_time_samples.jsonl) include both sweeps. The first
+(`pieces-load`) used 15 pairs per warm comparison and three cold pairs
+alongside builds, tests and instruction counting. Treat it as exploratory.
+The repeat used two CPUs for the benchmarks. During the first serial
+`distinct` case I finished pinning the background jobs to other CPUs.
+I repeated that case with per-stage timing as `pieces-profile-1`.
+There was still shared host and memory traffic.
+
+To repeat, use the release binaries above as OLD and NEW. Each warm
+test here reused the corresponding binary's own prebuilt sysroot and
+called `compile_time.run` with a fresh item cache, alternating which
+binary ran first. The equivalent CLI builds fresh sysroots once before
+starting its warm samples. Adjust the CPU numbers for the host.
+
+```sh
+bench=spikes/representation-proofs/compile_time.py
+for n in 1 2
+do
+  taskset -c 2,3 python3 "$bench" "$OLD" "$NEW" --threads "$n" --samples 31 \
+    --cases distinct varied fixed coerce ordinary reader --timings
+done
+taskset -c 2,3 python3 "$bench" "$OLD" "$NEW" --threads 1 --samples 31 \
+  --cases distinct --timings --stage typecheck --stage std-load \
+  --stage chapter13-frontend --stage erase
+taskset -c 2,3 python3 "$bench" "$OLD" "$NEW" --threads 1 --samples 5 --cases std
+```
+
+The number after the run name is the worker count. CPU is total process
+time in ms. Change compares the column medians. Paired is the median of
+the ratios within each pair. Over counts pairs that used over 5% more
+CPU. Core compares medians of elapsed time in `chapter13-check`.
+
+| Run | Case | Pairs | #914 CPU | #994 CPU | Change | Paired | Over | Core |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| pieces-1 | distinct | 31 | 773.13 | 886.85 | +14.71% | +11.29% | 18 | +38.57% |
+| pieces-1 | varied | 31 | 472.23 | 450.16 | -4.67% | -7.99% | 7 | -2.02% |
+| pieces-1 | fixed | 31 | 327.29 | 315.14 | -3.71% | -5.39% | 2 | -30.64% |
+| pieces-1 | coerce | 31 | 304.49 | 296.20 | -2.72% | -4.88% | 7 | -10.92% |
+| pieces-1 | ordinary | 31 | 256.71 | 247.87 | -3.45% | -3.90% | 6 | -9.38% |
+| pieces-1 | reader | 31 | 426.72 | 433.01 | +1.47% | -0.59% | 10 | -20.17% |
+| pieces-2 | distinct | 31 | 631.69 | 710.95 | +12.55% | +11.81% | 28 | +33.88% |
+| pieces-2 | varied | 31 | 529.72 | 553.75 | +4.54% | +4.27% | 14 | +11.60% |
+| pieces-2 | fixed | 31 | 548.61 | 420.45 | -23.36% | -20.69% | 2 | -59.36% |
+| pieces-2 | coerce | 31 | 444.53 | 406.31 | -8.60% | -8.46% | 1 | -35.15% |
+| pieces-2 | ordinary | 31 | 297.92 | 308.34 | +3.50% | +1.94% | 13 | +8.15% |
+| pieces-2 | reader | 31 | 433.61 | 440.34 | +1.55% | +0.90% | 13 | -21.22% |
+| pieces-profile-1 | distinct | 31 | 1,006.48 | 1,065.11 | +5.82% | +5.34% | 16 | +34.97% |
+| pieces-1 | std | 5 | 19,810.36 | 19,431.31 | -1.91% | -2.81% | 0 | – |
+
+**The 5% gate remains open.** The cost hidden by repeating one type
+pair shows up when the target types differ. In the two-worker run,
+28 of the 31 pairs of `distinct` exceeded the limit. Switching to one
+worker did not eliminate the regression. The first serial comparison
+included concurrent activity on the same CPUs. The additional
+`pieces-profile-1` run on separate CPUs still measured +5.82% CPU
+(16 of 31 pairs over budget). The size of the slowdown varies between
+runs. A pass on `varied` in this sample does not erase previous misses.
+
+| Elapsed stage in pieces-profile-1 | #914 ms | #994 ms | Change |
+|---|---:|---:|---:|
+| typecheck | 94.89 | 95.65 | +0.80% |
+| std-load | 121.25 | 126.32 | +4.18% |
+| chapter13-frontend | 217.47 | 204.87 | -5.80% |
+| chapter13-check | 277.51 | 374.57 | +34.97% |
+| erase | 62.74 | 57.24 | -8.77% |
+
+Core is the largest measured stage increase. Stage medians are elapsed
+times and cannot be added to obtain the change in process CPU.
+The existing proposal cache uses exact type pairs for these inputs.
+A thousand different nominal wrappers cannot reuse one pair's entry.
+The measurements do not attribute the whole increase to the cache.
+A replacement should compare proof construction and proof checking
+separately on both workloads. Even if the construction can be shared,
+the evidence must still refer to each actual type, visible constructor
+and payload.
