@@ -56,6 +56,16 @@ elab "compilerFixture% " path:str index:num : term => do
   | .ok inputs => return toExpr inputs
   | .error why => throwError "{path.getString}, case {index.getNat}: {why}"
 
+def AcceptedFile : List Input → Prop
+  | [] => True
+  | p :: ps =>
+    (match (task p).result with
+    | .accept _ => True
+    | _ => False) ∧ AcceptedFile ps
+
+macro "agreementWitness " name:ident " from " ps:term : command =>
+  `(theorem $name : AcceptedFile $ps ∧ File $ps := by deriveFile)
+
 structure Case where
   name : String
   inputs : List Input

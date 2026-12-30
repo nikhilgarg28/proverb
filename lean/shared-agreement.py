@@ -434,7 +434,7 @@ def certify(rows, work, seed, limit, jobs):
     pool = [row["name"] for row in rows if row["model"] == "accept"]
     names = random.Random(seed).sample(pool, min(limit, len(pool)))
     if not names:
-        return names
+        return [], {}
     exported = json.loads((work / "trees.json").read_text())
     by_name = {case["name"]: case for case in exported["cases"]}
     exported["cases"] = [by_name[name] for name in names]
@@ -445,15 +445,34 @@ def certify(rows, work, seed, limit, jobs):
         "set_option maxRecDepth 8000", "",
     ]
     def check(start):
-        witnesses = [f'witness generated_{index} from compilerFixture% "certified.json" {index} expect none'
-                     for index in range(start, min(start + 10, len(names)))]
+        batch = names[start:start + 10]
+        witnesses = [f'agreementWitness generated_{index} from compilerFixture% "certified.json" {index}'
+                     for index in range(start, start + len(batch))]
         file = work / f"GeneratedAgreement{start}.lean"
         file.write_text("\n".join(tests + witnesses + ["end Reference.Shared.Sample"]) + "\n")
-        command(["lake", "env", "lean", file], LEAN)
+        result = subprocess.run(["lake", "env", "lean", "--json", file], cwd=LEAN, text=True, capture_output=True)
+        failures = {}
+        for line in result.stdout.splitlines():
+            try:
+                message = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if message.get("severity") != "error":
+                continue
+            index = (message.get("pos") or {}).get("line", 0) - len(tests) - 1
+            detail = str(message.get("data", "Lean certificate failed"))
+            if 0 <= index < len(batch):
+                failures.setdefault(batch[index], detail)
+            else:
+                return dict.fromkeys(batch, detail)
+        if result.returncode and not failures:
+            detail = result.stderr.strip() or f"Lean exited with status {result.returncode}"
+            return dict.fromkeys(batch, detail)
+        return failures
 
     with ThreadPoolExecutor(max_workers=min(jobs, 4)) as pool:
-        list(pool.map(check, range(0, len(names), 10)))
-    return names
+        failures = {name: why for batch in pool.map(check, range(0, len(names), 10)) for name, why in batch.items()}
+    return [name for name in names if name not in failures], failures
 
 
 def difference(row):
@@ -575,7 +594,7 @@ def main():
                 failed |= any(result["outcome"] != "detected" for result in mutations.values())
             cert_start = time.monotonic()
             try:
-                verified = certify(rows, work, args.seed, args.certificates, args.jobs)
+                verified, refusals = certify(rows, work, args.seed, args.certificates, args.jobs)
             except subprocess.CalledProcessError as error:
                 summary["certificate_error"] = str(error)
                 failed = True
@@ -584,6 +603,10 @@ def main():
                 print(f"{len(verified)} Core certificates in {cert_seconds}s", flush=True)
                 summary["certificates"] = verified
                 summary["certificate_seconds"] = cert_seconds
+                summary["certificate_failures"] = refusals
+                for name, why in refusals.items():
+                    print(f'{name}: {why.splitlines()[0]}', flush=True)
+                failed |= bool(refusals)
     if args.out:
         args.out.write_text(json.dumps(summary, indent=2) + "\n")
     return int(failed)
