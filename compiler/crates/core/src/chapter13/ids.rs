@@ -112,6 +112,7 @@ impl Ty {
             Ty::Ptr { target: t }
             | Ty::Static { target: t }
             | Ty::Array { elem: t, .. }
+            | Ty::Value { r#type: t, .. }
             | Ty::Slice { elem: t } => t.ids(m),
             Ty::Tuple { elems, .. } => types(elems, m),
             Ty::Named {

@@ -311,10 +311,11 @@ impl Canon<'_> {
     }
 
     fn program(&self) -> Result<J, String> {
-        let statics = self
-            .p
-            .statics
-            .iter()
+        // in the order of their names, since a program can't see another
+        let mut statics: Vec<_> = self.p.statics.iter().collect();
+        statics.sort_by_key(|s| &s.name);
+        let statics = statics
+            .into_iter()
             .map(|s| {
                 Ok(json!([
                     s.name,

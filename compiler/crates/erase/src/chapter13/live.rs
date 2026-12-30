@@ -132,6 +132,7 @@ fn store_independent(ty: &c::Ty) -> bool {
         } => !indices.is_empty() || !evidence.0.iter().all(evidence_independent),
         Ty::Logical { .. } | Ty::Any { .. } | Ty::Param { .. } => true,
         Ty::Array { len, .. } | Ty::Const { arg: len } => len.param().is_some(),
+        Ty::Value { arg, .. } => arg.param().is_some(),
         Ty::Int { .. }
         | Ty::Bool
         | Ty::Char
@@ -222,7 +223,8 @@ impl LibraryInstances {
             && body.reads.iter().all(|id| id.is_some_and(|id| id < n))
             && body.slots.data.iter().all(|data| match data {
                 super::body::Data::Static(name) => base.statics.iter().any(|d| d.name == *name),
-                super::body::Data::Table(_) => true,
+                // its name and its value are one
+                super::body::Data::Value(_) | super::body::Data::Table(_) => true,
             })
             && matches!(
                 *input.key,
@@ -333,7 +335,7 @@ impl Entry {
     fn new(input: Instance, reads: Vec<Option<usize>>, slots: &LocalSlots) -> Self {
         let statics = slots.data.iter().filter_map(|data| match data {
             Data::Static(name) => Some(name.clone()),
-            Data::Table(_) => None,
+            Data::Value(_) | Data::Table(_) => None,
         });
         Self {
             input,

@@ -73,9 +73,10 @@ fn mentions(t: &Ty, a: &str) -> bool {
     let all = |ts: &[Ty]| ts.iter().any(|t| mentions(t, a));
     match t {
         Ty::Param { name } => name == a,
-        Ty::Ptr { target: t } | Ty::Slice { elem: t } => mentions(t, a),
+        Ty::Ptr { target: t } | Ty::Static { target: t } | Ty::Slice { elem: t } => mentions(t, a),
         Ty::Array { elem, len } => len_mentions(len, a) || mentions(elem, a),
         Ty::Const { arg } => len_mentions(arg, a),
+        Ty::Value { arg, .. } => arg.param() == Some(a),
         Ty::Tuple { elems: ts, .. } | Ty::Named { args: ts, .. } | Ty::Assoc { args: ts, .. } => {
             all(ts)
         }

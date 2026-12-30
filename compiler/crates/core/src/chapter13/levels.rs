@@ -59,9 +59,10 @@ impl Kernel<'_> {
                 }) && evidence.0.iter().all(|e| self.evidence_levels_ok(st, l, e))
                     && args.iter().all(|a| self.type_levels_in(st, a, l))
             }
-            Ty::Ptr { target: t } | Ty::Slice { elem: t } | Ty::Array { elem: t, .. } => {
-                self.type_levels_in(st, t, l)
-            }
+            Ty::Ptr { target: t }
+            | Ty::Static { target: t }
+            | Ty::Slice { elem: t }
+            | Ty::Array { elem: t, .. } => self.type_levels_in(st, t, l),
             Ty::Tuple { elems, .. } => elems.iter().all(|a| self.type_levels_in(st, a, l)),
             Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret, .. } => params
                 .iter()

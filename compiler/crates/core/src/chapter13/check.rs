@@ -1479,7 +1479,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     .iter()
                     .all(|e| self.k.evidence_levels_ok(self.st, l, e)),
             Rule::LevelCheck,
-            "a type argument has the wrong level"
+            "the type argument has the wrong level"
         );
         need!(
             self.k.member_bounds(self.st, f),
@@ -1931,6 +1931,22 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     "{n} is not a const parameter in scope"
                 );
                 Ok((t, v, s))
+            }
+            Operand::Value(o) => {
+                let (ty, arg) = o.parts();
+                need!(
+                    !ty.unsized_(),
+                    Rule::CtxUnsized,
+                    "an unsized value is not an operand"
+                );
+                let v = super::values::value_term(self.st, ty, arg);
+                let of = k.snap(self.st, ty);
+                need!(
+                    k.has_type(self.st, &s.logic, &v, &of),
+                    Rule::CheckConstArg,
+                    "the argument is not a value of the type of a const parameter in scope"
+                );
+                Ok((ty.clone(), v, s))
             }
             Operand::FnAddr {
                 g,
@@ -5851,7 +5867,7 @@ fn trait_defaults_ok(k: &Kernel<'_>, st: &mut Store, t: &super::TraitDecl) -> Ch
                 && fs.type_params[lead.len()..] == msig.type_params[..]
                 && fs.type_params.iter().zip(&lead).all(|(q, r)| {
                     q.name == r.name
-                            && q.r#const == r.r#const
+                            && (q.r#const, &q.ty) == (r.r#const, &r.ty)
                         // the default may ask more classes than the trait:
                         // a call of it gives them (`member_bounds`)
                         && (q.copy || !r.copy)
@@ -6315,7 +6331,7 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, i: &super::Impl) -> Chk<()> {
             // parameter and result types are compared, up to conversion, by
             // `entries_convert`
             let signature = if fs.params.len() == exp.params.len()
-                && fs.type_params.iter().map(|q| q.r#const).eq(exp.type_params.iter().map(|q| q.r#const))
+                && fs.type_params.iter().map(|q| (q.r#const, &q.ty)).eq(exp.type_params.iter().map(|q| (q.r#const, &q.ty)))
                 && fs.results == exp.results
             {
                 entries_convert(&under, st, &i.indices, &fs, &exp)
@@ -8305,7 +8321,7 @@ fn drop_ok(
     };
     let drops = super::kernel::drop_trait(p);
     let same = |(q, p): (&super::TyParam, &super::TyParam)| {
-        let binder = |q: &super::TyParam| (q.r#const, q.maybe_linear, q.copy);
+        let binder = |q: &super::TyParam| (q.r#const, q.ty.clone(), q.maybe_linear, q.copy);
         q.name == p.name
             && binder(q) == binder(p)
             && (q.any_level == p.any_level || (derived && p.any_level))
@@ -9565,7 +9581,10 @@ fn own_model_ok(k: &Kernel<'_>, st: &mut Store, d: &super::StructDecl) -> Chk<()
     for a in &d.type_params {
         xs.push(mk::var(st, &a.name));
         if a.r#const {
-            xs.push(mk::var(st, &super::kernel::fits_var(&a.name)));
+            // a value's type says what it may be, and a number needs a proof
+            if a.ty.is_none() {
+                xs.push(mk::var(st, &super::kernel::fits_var(&a.name)));
+            }
             continue;
         }
         xs.push(mk::var(st, &super::kernel::model_name(&a.name)));
@@ -10201,6 +10220,7 @@ impl Session {
         let mut nodes = vec![];
         for &(i, _) in &functions {
             super::any::collect(p.fns[i].1.signature_types(), &mut nodes);
+            super::any::bound_values(&p.fns[i].1, &mut nodes);
         }
         let read = (checks.iter()).filter(|&(_, &new)| new || !retyped.is_empty());
         let read: Vec<_> = read.map(|(&i, _)| p.bodies.read(i)).collect();
@@ -10226,7 +10246,7 @@ impl Session {
             let (name, sig) = &p.fns[i];
             let row: Declared<'_> = (name, sig, body.is_some());
             names::function(name, sig).ok()?;
-            consts.signature(name, sig).ok()?;
+            consts.signature(st, name, sig).ok()?;
             signature_levels(&k, st, name, &sig.type_params, &[], sig).ok()?;
             foreign.signature(name, sig).ok()?;
             binds_once(&[], sig).ok()?;
@@ -10293,7 +10313,7 @@ impl Session {
             Err(e) => {
                 let functions = Functions::retained(p, directory);
                 let jobs = checks.keys().map(|&i| functions.ordinary_job(i));
-                return Some(Err(super::consts::first_error(p, &functions, jobs, e)));
+                return Some(Err(super::consts::first_error(st, p, &functions, jobs, e)));
             }
         };
         let fresh: crate::intern::FxMap<_, _> = fills
@@ -10456,7 +10476,7 @@ fn check_program_bodies(
         st, p, base, index, filling, library, threads, session, kept_logic,
     )
     .map_err(|error| match function_bodies(p, base) {
-        Ok(index) => super::consts::first_error(p, &index.functions, index.jobs, error),
+        Ok(index) => super::consts::first_error(st, p, &index.functions, index.jobs, error),
         Err(_) => error,
     })
 }
@@ -10486,6 +10506,7 @@ fn check_named(
         p,
         library.map(|lib| lib.body_types()),
         threads,
+        true,
     )?;
     let directory = functions.directory.clone();
     let runtime =
@@ -10761,7 +10782,7 @@ fn check_job(
     body: &Stmt,
     filling: Option<Filling<'_>>,
 ) -> Chk<BodyResult> {
-    super::consts::Consts::of(k.program).body(&sig.type_params, body)?;
+    super::consts::Consts::of(k.program).body(st, &sig.type_params, body)?;
     super::foreign::Foreign::of(k.program).body(k.functions(), name, &sig.type_params, body)?;
     k.checking(name);
     let result = check_recorded(k, st, sig, body, filling);

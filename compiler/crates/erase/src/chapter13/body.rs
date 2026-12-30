@@ -29,6 +29,8 @@ pub(crate) use shared::{Constraints, byte_ptr, thunk_abi};
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) enum Data {
     Static(String),
+    /// An argument for a const parameter, or what a handle in one leads to.
+    Value(std::sync::Arc<c::StaticDecl>),
     Table(usize),
 }
 
@@ -621,6 +623,22 @@ impl<'p> Fx<'_, 'p> {
             c::Operand::Param { n } => {
                 self.type_id(self.cx.usize_rty());
                 Some(self.cx.usize_const(self.const_value(n)?))
+            }
+            c::Operand::Value(o) => {
+                let Ty::Value { r#type, arg } = self.close(o.ty()) else {
+                    unreachable!("closing a type keeps an argument one");
+                };
+                let c::ValueArg::Data { d } = &*arg else {
+                    return Err(unsupported("an unsubstituted const parameter"));
+                };
+                if let c::Datum::Const { c } = d {
+                    return self.operand(&c::Operand::Const { c: c.clone() });
+                }
+                if !self.rty(&r#type)?.is_runtime() {
+                    return Ok(None);
+                }
+                let value = super::data::value(self.cx.st, &r#type, d);
+                Some(Operand::Read(self.data_place(Data::Value(value))))
             }
             c::Operand::FnAddr {
                 g, types, evidence, ..

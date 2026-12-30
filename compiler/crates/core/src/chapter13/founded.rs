@@ -56,6 +56,10 @@ impl<'a> Measure<'a> {
         if let Ty::Const { arg } | Ty::Array { len: arg, .. } = t {
             self.consts.extend(arg.param());
         }
+        if let Ty::Value { arg, .. } = t {
+            self.consts.extend(arg.param());
+            return;
+        }
         if matches!(t, Ty::Const { .. }) {
             return;
         }
@@ -519,6 +523,7 @@ fn mentioned<'t>(t: &'t Ty, out: &mut Vec<&'t str>) {
             mentioned(t, out);
         }
         Ty::Any { body, .. } => mentioned(body, out),
+        Ty::Value { r#type, .. } => mentioned(r#type, out),
         _ => {}
     }
 }

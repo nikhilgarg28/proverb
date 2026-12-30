@@ -65,7 +65,7 @@ fn names_a_type(t: &Ty) -> bool {
         | Ty::Static { target: t }
         | Ty::Slice { elem: t }
         | Ty::Array { elem: t, .. } => names_a_type(t),
-        Ty::Any { body, .. } => names_a_type(body),
+        Ty::Any { body: t, .. } | Ty::Value { r#type: t, .. } => names_a_type(t),
         Ty::Tuple { elems, .. } => elems.iter().any(names_a_type),
         Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret, .. } => {
             names_a_type(ret) || params.iter().any(names_a_type)

@@ -3,8 +3,8 @@
 use super::body::TableAt;
 use super::ty::{ClosedType, RTy, bind};
 use super::{
-    Cx, Instance, InstanceKey, RECORD_DROP, RECORD_DROP_NONE, RuntimeStatic, Table, body, bound_at,
-    bound_refs, runtime_members, trait_decl, unsupported,
+    Cx, Instance, InstanceKey, RECORD_DROP, RECORD_DROP_NONE, Table, body, bound_at, bound_refs,
+    runtime_members, trait_decl, unsupported,
 };
 use crate::{IntegerValue, Operand, Result, Static, TypeId};
 use proverb_core::chapter13::List;
@@ -134,6 +134,26 @@ pub(super) fn block(cx: &Cx<'_>, members: &Members, given: Given) -> Result<Vec<
     Ok(words)
 }
 
+/// Data of a program that other data holds the address of.
+#[derive(Clone)]
+pub(super) enum Held {
+    /// By its place in `Cx::statics`.
+    Static(usize),
+    Value(Arc<c::StaticDecl>),
+}
+
+/// The value `d` of the type `t`, an argument for a const parameter, as a
+/// static of its own: its name says all of it (`Kernel.valueName`), so equal
+/// values are one static.
+pub(super) fn value(st: &proverb_store::terms::Store, t: &Ty, d: &c::Datum) -> Arc<c::StaticDecl> {
+    Arc::new(c::StaticDecl {
+        name: c::values::value_name(st, t, d),
+        ty: t.clone(),
+        init: d.clone(),
+        mutable: false,
+    })
+}
+
 pub(super) struct Recipe {
     pub item: Static,
     pub types: Vec<RTy>,
@@ -142,8 +162,8 @@ pub(super) struct Recipe {
     pub members: Option<(Members, usize)>,
     /// The functions it refers to after those.
     pub imports: Vec<Instance>,
-    /// The statics whose addresses it holds, by their place in `Cx::statics`.
-    pub statics: Vec<usize>,
+    /// The data whose addresses it holds.
+    pub statics: Vec<Held>,
 }
 
 /// The functions of one member table. Its first words are the trait's
@@ -300,6 +320,12 @@ impl Members {
 }
 
 impl Recipe {
+    /// The address of `data`, as the next word.
+    fn held(&mut self, data: Held) {
+        self.item.init.push(Operand::Address(self.statics.len()));
+        self.statics.push(data);
+    }
+
     fn new(name: String, storage: RTy) -> Self {
         Self {
             item: Static {
@@ -416,8 +442,7 @@ fn datum(cx: &Cx<'_>, t: &Ty, d: &c::Datum, out: &mut Recipe) -> Result<()> {
                 .static_ids
                 .get(x.as_str())
                 .ok_or_else(|| unsupported("the address of a static with no runtime value"))?;
-            out.item.init.push(Operand::Address(out.statics.len()));
-            out.statics.push(i);
+            out.held(Held::Static(i));
             let decl = cx.statics[i].decl;
             let len = match (&**target, decl.init.text(), cx.close(&decl.ty, &vec![])) {
                 (Ty::Str, Some(text), _) => Some(text.len() as u64),
@@ -433,14 +458,38 @@ fn datum(cx: &Cx<'_>, t: &Ty, d: &c::Datum, out: &mut Recipe) -> Result<()> {
             };
             out.item.init.extend(len.map(|n| cx.usize_const(n)));
         }
+        (c::Datum::Handle { x }, Ty::Static { target }) => {
+            out.held(Held::Value(value(cx.st, target, x)));
+            let len = x.text().map(|text| cx.usize_const(text.len() as u64));
+            out.item.init.extend(len);
+        }
+        (c::Datum::Slice { n, x }, Ty::Static { target }) => {
+            let Ty::Slice { elem } = &**target else {
+                return Err(unsupported("a slice of a type that is not one"));
+            };
+            let len = c::Len::Lit { n: *n };
+            let elem = elem.clone();
+            let of = Ty::Array { elem, len };
+            out.held(Held::Value(value(cx.st, &of, x)));
+            out.item.init.push(cx.usize_const(*n));
+        }
         _ => return Err(unsupported("an array of a type that is not one")),
     }
     Ok(())
 }
 
-pub(super) fn source(cx: &Cx<'_>, s: &RuntimeStatic<'_>) -> Result<Recipe> {
-    let mut out = Recipe::new(s.decl.name.clone(), s.storage);
-    if let Some(text) = s.decl.init.text() {
+/// How the program's data stores a static: the bytes of a `str`, and any
+/// other value as its type says.
+pub(super) fn storage(cx: &Cx<'_>, decl: &c::StaticDecl) -> Result<RTy> {
+    match decl.init.text() {
+        Some(text) => Ok(RTy::array(RTy::int(8, false), text.len() as u64)),
+        None => cx.rty(&decl.ty),
+    }
+}
+
+pub(super) fn source(cx: &Cx<'_>, decl: &c::StaticDecl, storage: RTy) -> Result<Recipe> {
+    let mut out = Recipe::new(decl.name.clone(), storage);
+    if let Some(text) = decl.init.text() {
         out.item.init = text
             .bytes()
             .map(|b| Operand::Integer {
@@ -451,18 +500,18 @@ pub(super) fn source(cx: &Cx<'_>, s: &RuntimeStatic<'_>) -> Result<Recipe> {
             .collect();
         return Ok(out);
     }
-    if !s.decl.mutable {
-        datum(cx, &s.decl.ty, &s.decl.init, &mut out)?;
+    if !decl.mutable {
+        datum(cx, &decl.ty, &decl.init, &mut out)?;
         return Ok(out);
     }
     let stored = cx
-        .static_mut_of(&s.decl.ty)
+        .static_mut_of(&decl.ty)
         .ok_or_else(|| unsupported("a static mut whose place is not a `StaticMut`"))?;
     // A `static mut` starts out free: its storage and its mark are each a
     // union that holds a value. A type with no bytes has no storage.
     if cx.rty(&stored)?.is_runtime() {
         out.item.variants.push(1);
-        datum(cx, &stored, &s.decl.init, &mut out)?;
+        datum(cx, &stored, &decl.init, &mut out)?;
     }
     out.item.variants.push(1);
     out.item.init.push(Operand::Bool(false));

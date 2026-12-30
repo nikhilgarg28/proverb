@@ -19,7 +19,7 @@ use super::snaps::SnapDecl;
 use super::terms::{ShapeId, ShapeView, Terms, TmId, View, mk};
 use super::{
     Bound, Callee, Const, EnumDecl, Ev, Form, Integer, Len, List, LogicalTy, Name, Program, Shape,
-    StructDecl, Tm, Ty, TyParam, exactly, form,
+    StructDecl, Tm, Ty, TyParam, ValueArg, exactly, form,
 };
 use crate::layered::LayeredVec;
 use crate::proof_kernel::{
@@ -312,6 +312,7 @@ pub fn tuple_scope_impl(
                 any_level: false,
                 name: format!("A{j}").into(),
                 r#const: false,
+                ty: None,
                 bounds: vec![Bound::new(i)],
                 maybe_linear: true,
                 maybe_local: true,
@@ -379,6 +380,7 @@ pub fn discard_impl(p: &super::Program, name: &str, st: Option<&mut Store>) -> O
         any_level: false,
         name: "T".into(),
         r#const: false,
+        ty: None,
         bounds: vec![],
         maybe_linear: false,
         maybe_local: true,
@@ -446,6 +448,7 @@ pub fn lead_at(t: &super::TraitDecl, indices: Vec<Tm>) -> Vec<TyParam> {
         any_level: t.marked_params.iter().any(|p| p == "Self"),
         name: Name::new("Self"),
         r#const: false,
+        ty: None,
         bounds: vec![Bound {
             r#trait: t.name.clone().into(),
             args: t.params.iter().map(|p| Ty::Param { name: (*p) }).collect(),
@@ -472,6 +475,7 @@ pub fn lead_at(t: &super::TraitDecl, indices: Vec<Tm>) -> Vec<TyParam> {
             any_level: t.marked_params.contains(p),
             name: *p,
             r#const: false,
+            ty: None,
             bounds: vec![],
             maybe_linear: t.maybe_linear_params.contains(p),
             maybe_local: t.maybe_local_params.contains(p),
@@ -1528,6 +1532,7 @@ impl Ty {
             Ty::Const { arg } => Ty::Const {
                 arg: arg.subst(types),
             },
+            Ty::Value { r#type, arg } => arg.subst(r#type, types),
             Ty::Slice { elem } => Ty::Slice { elem: one(elem) },
             Ty::Tuple { elems, proofs } => Ty::Tuple {
                 elems: all(elems).into(),
@@ -1634,6 +1639,7 @@ impl Ty {
             Ty::Const { arg } => Ty::Const {
                 arg: arg.subst(types),
             },
+            Ty::Value { r#type, arg } => arg.subst(r#type, types),
             Ty::Slice { elem } => Ty::Slice {
                 elem: one(st, elem),
             },
@@ -1874,7 +1880,7 @@ fn ctor_of(st: &mut Store, t: Tm, v: &str) -> Option<Tm> {
 
 /// What a const parameter `a` replaced by the argument `n` puts for the
 /// variables of [`const_var_context`] (`Kernel.constVarTerms`).
-fn const_var_terms(st: &mut Store, width: u32, a: &str, n: &Len) -> [(String, Tm); 2] {
+pub(super) fn const_var_terms(st: &mut Store, width: u32, a: &str, n: &Len) -> [(String, Tm); 2] {
     let fits = match n {
         Len::Lit { n } => embed(st, &numeral_le(u128::from(*n), usize_max(width))),
         Len::Param { name } => mk::var(st, &fits_var(name)),
@@ -1896,6 +1902,12 @@ pub(super) fn param_renaming(st: &mut Store, types: &[(Name, Ty)]) -> Vec<(Strin
             } => {
                 out.push((a.to_string(), mk::var(st, b)));
                 out.push((fits_var(a), mk::var(st, &fits_var(b))));
+                continue;
+            }
+            Ty::Value { arg, .. } => {
+                if let Some(b) = arg.param() {
+                    out.push((a.to_string(), mk::var(st, b)));
+                }
                 continue;
             }
             _ => continue,
@@ -3014,6 +3026,25 @@ fn plain_fuel(c: &Classes, fuel: u32, t: &Ty) -> bool {
     }
 }
 
+/// Where data is written: in a static's initializer, there in the module
+/// named, or as an argument of a type.
+#[derive(Clone, Copy)]
+enum Written<'a> {
+    Static(Option<&'a str>),
+    Argument,
+}
+
+/// `a` stands for `t`, as it already does if `s` has it.
+fn bind_to(s: &mut Vec<(Name, Ty)>, a: &Name, t: &Ty) -> Option<()> {
+    match lookup(&*s, a.as_str()) {
+        Some(u) => (u == t).then_some(()),
+        None => {
+            s.push((*a, t.clone()));
+            Some(())
+        }
+    }
+}
+
 /// `t` is the pattern `p` with each of `vars` replaced, extending `s`
 /// (`Kernel.matchTy`, first-order matching). A const parameter stands for a
 /// const argument as a type parameter stands for a type (`gen.impl.const`).
@@ -3025,13 +3056,13 @@ pub fn match_ty(vars: &[&str], s: &mut Vec<(Name, Ty)>, p: &Ty, t: &Ty) -> Optio
                 arg: Len::Param { name: a },
             },
             Ty::Const { .. },
-        ) if vars.contains(&a.as_str()) => match lookup(&*s, a.as_str()) {
-            Some(u) => (u == t).then_some(()),
-            None => {
-                s.push((*a, t.clone()));
-                Some(())
-            }
-        },
+        ) if vars.contains(&a.as_str()) => bind_to(s, a, t),
+        (Ty::Value { arg, .. }, Ty::Value { .. })
+            if let ValueArg::Param { name: a } = &**arg
+                && vars.contains(&a.as_str()) =>
+        {
+            bind_to(s, a, t)
+        }
         (Ty::Ptr { target: p }, Ty::Ptr { target: t })
         | (Ty::Static { target: p }, Ty::Static { target: t }) => match_ty(vars, s, p, t),
         (Ty::Slice { elem: p }, Ty::Slice { elem: t }) => match_ty(vars, s, p, t),
@@ -3101,6 +3132,7 @@ impl Ty {
         match self {
             Ty::Param { .. } | Ty::Any { .. } => false,
             Ty::Const { arg } | Ty::Array { len: arg, .. } if arg.param().is_some() => false,
+            Ty::Value { arg, .. } => arg.param().is_none(),
             Ty::Ptr { target: t }
             | Ty::Static { target: t }
             | Ty::Slice { elem: t }
@@ -3140,6 +3172,7 @@ fn const_arg(n: &Len) -> Ty {
 pub fn const_params_of(t: &Ty, out: &mut Vec<Name>) {
     match t {
         Ty::Const { arg } => out.extend(arg.param().map(Name::new)),
+        Ty::Value { arg, .. } => out.extend(arg.param().map(Name::new)),
         Ty::Array { elem, len } => {
             out.extend(len.param().map(Name::new));
             const_params_of(elem, out)
@@ -3227,6 +3260,25 @@ pub(super) fn logical_names<'v>(
     constants
 }
 
+/// `x`, which is the type or argument `p`, stands for `t` in `s`.
+fn solve(s: &mut Vec<(Name, Ty)>, x: &Name, p: &Ty, t: &Ty) -> Option<()> {
+    if t == p {
+        return Some(());
+    }
+    let t = t.subst_types(s);
+    let mut ps = vec![];
+    ty_params_of(&t, &mut ps);
+    if ps.contains(x) {
+        return None;
+    }
+    let one = [(*x, t.clone())];
+    for e in s.iter_mut() {
+        e.1 = e.1.subst_types(&one);
+    }
+    s.push((*x, t));
+    Some(())
+}
+
 /// A most general substitution of `vars` making two types equal
 /// (`Kernel.unifyTy`, first-order unification with the occurs check).
 pub fn unify_ty(vars: &[Name], s: &mut Vec<(Name, Ty)>, a: &Ty, b: &Ty) -> Option<()> {
@@ -3238,6 +3290,9 @@ pub fn unify_ty(vars: &[Name], s: &mut Vec<(Name, Ty)>, a: &Ty, b: &Ty) -> Optio
         } if is_var(name) => lookup(s, name.as_str())
             .cloned()
             .unwrap_or_else(|| t.clone()),
+        Ty::Value { arg, .. } if let Some(name) = arg.param() => {
+            lookup(s, name).cloned().unwrap_or_else(|| t.clone())
+        }
         _ => t.clone(),
     };
     let (a, b) = (walk(a, s), walk(b, s));
@@ -3257,22 +3312,14 @@ pub fn unify_ty(vars: &[Name], s: &mut Vec<(Name, Ty)>, a: &Ty, b: &Ty) -> Optio
             p @ Ty::Const {
                 arg: Len::Param { name: x },
             },
-        ) if is_var(x) && lookup(&*s, x.as_str()).is_none() => {
-            if t == p {
-                return Some(());
-            }
-            let t = t.subst_types(s);
-            let mut ps = vec![];
-            ty_params_of(&t, &mut ps);
-            if ps.contains(x) {
-                return None;
-            }
-            let one = [(*x, t.clone())];
-            for e in s.iter_mut() {
-                e.1 = e.1.subst_types(&one);
-            }
-            s.push((*x, t));
-            Some(())
+        ) if is_var(x) && lookup(&*s, x.as_str()).is_none() => solve(s, x, p, t),
+        (p @ Ty::Value { arg, .. }, t @ Ty::Value { .. })
+        | (t @ Ty::Value { .. }, p @ Ty::Value { arg, .. })
+            if let ValueArg::Param { name: x } = &**arg
+                && is_var(x)
+                && lookup(&*s, x.as_str()).is_none() =>
+        {
+            solve(s, x, p, t)
         }
         (Ty::Ptr { target: p }, Ty::Ptr { target: t })
         | (Ty::Static { target: p }, Ty::Static { target: t }) => unify_ty(vars, s, p, t),
@@ -3901,9 +3948,11 @@ impl<'p> Impls<'p, '_> {
         let width = self.program.pointer_width.unwrap_or(64);
         let mut out = vec![];
         for (a, t) in types {
-            if let Ty::Const { arg } = t {
-                out.extend(const_var_terms(st, width, a, arg));
-            }
+            out.extend(
+                super::values::arg_terms(st, width, a, t)
+                    .into_iter()
+                    .flatten(),
+            );
         }
         out
     }
@@ -3935,7 +3984,7 @@ impl<'p> Impls<'p, '_> {
         let mut variables: Vec<(Name, Ty, Vec<Ty>)> = vec![];
         let mut dicts: Vec<(String, super::Ev)> = vec![];
         for (a, t) in types {
-            if matches!(t, Ty::Const { .. }) {
+            if t.is_const() {
                 continue;
             }
             variables.push((*a, t.clone(), vec![]));
@@ -5508,6 +5557,7 @@ impl<'p> Kernel<'p> {
             any_level: false,
             name: Name::new(v),
             r#const: false,
+            ty: None,
             bounds,
             maybe_linear: false,
             maybe_local: false,
@@ -6213,8 +6263,7 @@ impl<'p> Kernel<'p> {
         };
         let mut out = vec![];
         for (a, t) in types.iter().filter(|(a, _)| asked.of(a)) {
-            if let Ty::Const { arg } = t {
-                let terms = const_var_terms(st, self.usize(), a, arg);
+            if let Some(terms) = super::values::arg_terms(st, self.usize(), a, t) {
                 out.extend(terms.into_iter().filter(|(x, _)| asked.has(x)));
                 continue;
             }
@@ -6519,7 +6568,7 @@ impl<'p> Kernel<'p> {
         // a logical field of type `ModelOf<a>` names `a::model`, the type
         // argument's model type (`types.logical.model`)
         for (a, t) in &types {
-            if matches!(t, Ty::Const { .. }) {
+            if t.is_const() {
                 continue;
             }
             if asked.has(&model_name(a)) {
@@ -7058,8 +7107,8 @@ impl<'p> Kernel<'p> {
         let mut levels = vec![];
         let mut sigma = Vec::with_capacity(2 * args.len());
         for (a, u) in params.iter().zip(args) {
-            if let Ty::Const { arg } = u {
-                sigma.extend(const_var_terms(st, self.usize(), &a.name, arg));
+            if let Some(terms) = super::values::arg_terms(st, self.usize(), &a.name, u) {
+                sigma.extend(terms);
                 continue;
             }
             let ty = self.image_within(st, at, u);
@@ -7107,8 +7156,9 @@ impl<'p> Kernel<'p> {
                 {
                     let mut sigma = vec![];
                     for (a, u) in d.type_params.iter().zip(args) {
-                        if let Ty::Const { arg } = u {
-                            sigma.extend(const_var_terms(st, self.usize(), &a.name, arg));
+                        if let Some(terms) = super::values::arg_terms(st, self.usize(), &a.name, u)
+                        {
+                            sigma.extend(terms);
                             continue;
                         }
                         let image = self.image_within(st, next, u);
@@ -7506,9 +7556,8 @@ impl<'p> Kernel<'p> {
                 {
                     let mut xs = vec![];
                     for (_, u) in d.type_params.iter().zip(args) {
-                        if let Ty::Const { arg } = u {
-                            let terms = const_var_terms(st, self.usize(), "", arg);
-                            xs.extend(terms.map(|(_, t)| t));
+                        if let Some(terms) = super::values::arg_terms(st, self.usize(), "", u) {
+                            xs.extend(terms.into_iter().map(|(_, t)| t));
                             continue;
                         }
                         xs.push(self.image_within(st, at, u));
@@ -7749,10 +7798,10 @@ impl<'p> Kernel<'p> {
         params: &[TyParam],
         args: &[Ty],
     ) -> bool {
-        params
-            .iter()
-            .zip(args)
-            .all(|(q, t)| q.r#const || self.type_level_ok(st, l, t, q.any_level))
+        params.iter().zip(args).all(|(q, t)| match q.r#const {
+            true => q.takes(t),
+            false => self.type_level_ok(st, l, t, q.any_level),
+        })
     }
 
     pub(super) fn under_any(&self, binders: &[super::AnyBinder]) -> Kernel<'p> {
@@ -7865,7 +7914,13 @@ impl<'p> Kernel<'p> {
         };
         let mut out = vec![];
         for a in self.scope.iter().filter(|a| a.r#const) {
-            out.extend(const_var_context(st, self.usize(), &a.name));
+            match &a.ty {
+                Some(t) => {
+                    let r#type = self.image(st, t);
+                    out.push((a.name.to_string(), LogicalTy::Ty { r#type }));
+                }
+                None => out.extend(const_var_context(st, self.usize(), &a.name)),
+            }
         }
         let mut dicts = vec![];
         for a in self.scope.iter().filter(|a| !a.r#const) {
@@ -9656,10 +9711,23 @@ impl<'p> Kernel<'p> {
         t: &Ty,
         d: &super::Datum,
     ) -> Result<Tm, &'static str> {
-        self.datum_in(st, t, d, None, &mut Default::default())
+        self.datum_in(st, t, d, Written::Static(None), &mut Default::default())
     }
 
-    /// [`datum`](Self::datum) for a part in `module`. `held` has the values
+    /// The value of `d` as an argument for a const parameter of the closed
+    /// type `t`, or why it is none (`core.syntax.const.arg`). A handle holds
+    /// its content, and the type checker answers for where a sealed struct
+    /// may be built.
+    pub(super) fn argument(
+        &self,
+        st: &mut Store,
+        t: &Ty,
+        d: &super::Datum,
+    ) -> Result<Tm, &'static str> {
+        self.datum_in(st, t, d, Written::Argument, &mut Default::default())
+    }
+
+    /// [`datum`](Self::datum) for a part written at `at`. `held` has the values
     /// found so far of statics whose addresses the data holds, so that two
     /// addresses of one static cost no more than one.
     fn datum_in<'a>(
@@ -9667,12 +9735,14 @@ impl<'p> Kernel<'p> {
         st: &mut Store,
         t: &Ty,
         d: &'a super::Datum,
-        module: Option<&'a str>,
+        at: Written<'a>,
         held: &mut std::collections::HashMap<&'a str, Tm>,
     ) -> Result<Tm, &'static str> {
         use super::Datum;
         const OTHER: &str = "the initializer has another type";
+        const IN_STATIC: &str = "the initializer holds an argument's handle";
         let t = self.norm_ty(st, t);
+        let argument = matches!(at, Written::Argument);
         let mut each = |st: &mut Store, us: &[Ty], xs: &'a [Datum]| {
             if us.len() != xs.len() {
                 return Err("the initializer has another number of parts than its type");
@@ -9682,7 +9752,7 @@ impl<'p> Kernel<'p> {
             }
             us.iter()
                 .zip(xs)
-                .map(|(u, x)| self.datum_in(st, u, x, module, held))
+                .map(|(u, x)| self.datum_in(st, u, x, at, held))
                 .collect()
         };
         match d {
@@ -9695,7 +9765,10 @@ impl<'p> Kernel<'p> {
             }
             Datum::Fields { xs } => {
                 let fs = self.fields_of(st, &t).ok_or(OTHER)?;
-                if matches!(t, Ty::Named { .. }) && !self.destructible(&t, module) {
+                if let Written::Static(module) = at
+                    && matches!(t, Ty::Named { .. })
+                    && !self.destructible(&t, module)
+                {
                     return Err("the initializer builds a sealed struct");
                 }
                 let (names, us): (Vec<_>, Vec<_>) = fs.into_iter().unzip();
@@ -9737,7 +9810,7 @@ impl<'p> Kernel<'p> {
                 }
                 let ts = xs
                     .iter()
-                    .map(|x| self.datum_in(st, elem, x, module, held))
+                    .map(|x| self.datum_in(st, elem, x, at, held))
                     .collect::<Result<Vec<_>, _>>()?;
                 Ok(self.array(st, elem, &ts))
             }
@@ -9749,10 +9822,36 @@ impl<'p> Kernel<'p> {
                 else {
                     return Err(OTHER);
                 };
-                let x = self.datum_in(st, elem, x, module, held)?;
+                let x = self.datum_in(st, elem, x, at, held)?;
                 Ok(self.repeated(st, elem, &x, len))
             }
-            Datum::Within { m, x } => self.datum_in(st, &t, x, Some(m), held),
+            Datum::Within { .. } if argument => Err("an argument names no module"),
+            Datum::Within { m, x } => self.datum_in(st, &t, x, Written::Static(Some(m)), held),
+            Datum::Handle { .. } | Datum::Slice { .. } if !argument => Err(IN_STATIC),
+            Datum::Handle { x } => {
+                let Ty::Static { target } = &t else {
+                    return Err(OTHER);
+                };
+                self.datum_in(st, target, x, at, held)
+            }
+            Datum::Slice { n, x } => {
+                let Ty::Static { target } = &t else {
+                    return Err(OTHER);
+                };
+                let Ty::Slice { elem } = &**target else {
+                    return Err(OTHER);
+                };
+                if u128::from(*n) > self.usize_max() {
+                    return Err("the value has too many elements");
+                }
+                let whole = Ty::Array {
+                    elem: elem.clone(),
+                    len: Len::Lit { n: *n },
+                };
+                let value = self.datum_in(st, &whole, x, at, held)?;
+                Ok(self.whole_range(st, &whole, &value, *n))
+            }
+            Datum::Address { .. } if argument => Err("an argument names no static"),
             Datum::Address { x } => {
                 let Ty::Static { target } = &t else {
                     return Err(OTHER);
@@ -9766,7 +9865,7 @@ impl<'p> Kernel<'p> {
                 let mut value = |st: &mut Store| match held.get(&**x) {
                     Some(v) => Ok(*v),
                     None => {
-                        let v = self.datum_in(st, &of, &d.init, None, held)?;
+                        let v = self.datum_in(st, &of, &d.init, Written::Static(None), held)?;
                         held.insert(x, v);
                         Ok(v)
                     }
@@ -9780,15 +9879,21 @@ impl<'p> Kernel<'p> {
                         },
                     ) if elem == e => {
                         let whole = value(st)?;
-                        let (lo, hi) = (mk::nat(st, 0), mk::nat(st, *n));
-                        let fits = embed(st, &numeral_le(u128::from(*n), self.usize_max()));
-                        Ok(self.range(st, &of, &whole, &lo, &hi, fits))
+                        Ok(self.whole_range(st, &of, &whole, *n))
                     }
                     (target, of) if target == of => value(st),
                     _ => Err(OTHER),
                 }
             }
         }
+    }
+
+    /// The value `whole` of the type `t`, an array of `n` elements, as a slice
+    /// of all of them.
+    fn whole_range(&self, st: &mut Store, t: &Ty, whole: &Tm, n: u64) -> Tm {
+        let (lo, hi) = (mk::nat(st, 0), mk::nat(st, n));
+        let fits = embed(st, &numeral_le(u128::from(n), self.usize_max()));
+        self.range(st, t, whole, &lo, &hi, fits)
     }
 
     /// The value of the static `d`: its initializer's, if it is not a

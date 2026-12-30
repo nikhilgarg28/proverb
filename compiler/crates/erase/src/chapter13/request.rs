@@ -33,6 +33,8 @@ pub struct LocalBody<'e, 'p> {
 /// in this revision. Its method addresses are resolved by the collector.
 pub enum DataRef<'a> {
     Static(&'a str),
+    /// An argument for a const parameter, or what a handle in one leads to.
+    Value(&'a std::sync::Arc<c::StaticDecl>),
     /// A member table, with the type's evidence for the bound's trait.
     Members(&'a c::Bound, &'a c::Ty, &'a [c::Ev]),
     Record(&'a c::Ty),
@@ -224,6 +226,7 @@ impl<'e, 'p> LocalBody<'e, 'p> {
     pub fn data(&self) -> impl ExactSizeIterator<Item = DataRef<'_>> {
         self.body.slots.data.iter().map(|data| match data {
             body::Data::Static(name) => DataRef::Static(name),
+            body::Data::Value(decl) => DataRef::Value(decl),
             body::Data::Table(k) => match &self.body.slots.tables[*k] {
                 (Table::Members(b), t, e) => DataRef::Members(b, t, e),
                 (Table::Record, t, _) => DataRef::Record(t),
@@ -326,6 +329,7 @@ impl<'b, 'e, 'p> DataRequest<'b, 'e, 'p> {
         let cx = &self.plan.cx;
         match self.item {
             DataRef::Static(name) => Ok(DataKey::Static(name.into())),
+            DataRef::Value(decl) => Ok(DataKey::Static(decl.name.clone())),
             DataRef::Record(t) => Ok(DataKey::Record(cx.closed_type(t, &[])?)),
             DataRef::Members(bound, t, e) => DataKey::members(cx.st, cx.closed_type(t, e)?, bound),
         }
@@ -334,7 +338,11 @@ impl<'b, 'e, 'p> DataRequest<'b, 'e, 'p> {
     pub fn lower(&self) -> Result<LocalData<'e, 'p>> {
         let cx = &self.plan.cx;
         let recipe = match self.item {
-            DataRef::Static(name) => super::data::source(cx, &cx.statics[cx.static_ids[name]])?,
+            DataRef::Static(name) => {
+                let s = &cx.statics[cx.static_ids[name]];
+                super::data::source(cx, s.decl, s.storage)?
+            }
+            DataRef::Value(decl) => super::data::source(cx, decl, super::data::storage(cx, decl)?)?,
             DataRef::Record(t) => {
                 super::data::table(cx, &Table::Record, t, &[], &cx.closed_type(t, &[])?)?
             }
@@ -360,9 +368,14 @@ impl<'e, 'p> LocalData<'e, 'p> {
     }
     /// The addresses of statics index these requests.
     pub fn data_requests(&self) -> impl ExactSizeIterator<Item = DataRequest<'_, 'e, 'p>> {
-        self.recipe.statics.iter().map(|&i| DataRequest {
+        self.recipe.statics.iter().map(|held| DataRequest {
             plan: self.plan,
-            item: DataRef::Static(&self.plan.cx.statics[i].decl.name),
+            item: match held {
+                super::data::Held::Static(i) => {
+                    DataRef::Static(&self.plan.cx.statics[*i].decl.name)
+                }
+                super::data::Held::Value(decl) => DataRef::Value(decl),
+            },
         })
     }
     /// Function operands index these requests, including witness thunks

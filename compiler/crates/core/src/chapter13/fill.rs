@@ -111,7 +111,7 @@ impl Operand {
     fn map(&mut self, m: &mut dyn Map) {
         match self {
             Operand::Copy { p } | Operand::Move { p } | Operand::StaticAddr { p } => p.map(m),
-            Operand::Const { .. } | Operand::Param { .. } => {}
+            Operand::Const { .. } | Operand::Param { .. } | Operand::Value(_) => {}
             Operand::FnAddr {
                 g: _,
                 types: ts,

@@ -207,13 +207,46 @@ pub enum Mode {
 }
 
 /// A const argument (`core.syntax.const`), which is also what the length of
-/// an array type is: a number, or a const parameter by its name. Every const
-/// parameter is a `usize`.
+/// an array type is: a number, or a const parameter by its name. A const
+/// parameter of another type takes a [`ValueArg`].
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Len {
     Lit { n: u64 },
     Param { name: Name },
+}
+
+/// An argument for a const parameter of another type than `usize`
+/// (`core.syntax.const.arg`): a value, or a const parameter by its name.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ValueArg {
+    Data { d: Datum },
+    Param { name: Name },
+}
+
+impl ValueArg {
+    /// The const parameter it is.
+    pub fn param(&self) -> Option<&str> {
+        match self {
+            ValueArg::Param { name } => Some(name),
+            ValueArg::Data { .. } => None,
+        }
+    }
+
+    /// This argument of the type `ty` with const parameters replaced
+    /// (`ValueArg.subst`).
+    pub fn subst(self: &std::sync::Arc<Self>, ty: &Ty, types: &[(Name, Ty)]) -> Ty {
+        if let ValueArg::Param { name } = &**self
+            && let Some((_, t @ Ty::Value { .. })) = types.iter().find(|(a, _)| a == name)
+        {
+            return t.clone();
+        }
+        Ty::Value {
+            r#type: Box::new(ty.clone()),
+            arg: self.clone(),
+        }
+    }
 }
 
 impl Len {
@@ -320,6 +353,13 @@ pub enum Ty {
     /// where the declaration has a const parameter.
     Const {
         arg: Len,
+    },
+    /// An argument for a const parameter of the type `type`, which is not
+    /// `usize` (`core.syntax.const.arg`). It stands where `Const` does. The
+    /// type names no parameter.
+    Value {
+        r#type: Box<Ty>,
+        arg: std::sync::Arc<ValueArg>,
     },
     /// A type of the logic, `ty`, in a field or parameter position or among
     /// the arguments of a type, with its form as the source has it.
@@ -577,7 +617,7 @@ pub fn any_binder_out(x: &str) -> Option<String> {
 }
 
 /// A constant: an integer carries its value and its resolved type.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Const {
     Int {
@@ -602,10 +642,11 @@ pub enum Const {
     },
 }
 
-/// What a static starts with: a constant expression, evaluated
+/// What a static starts with, and a value that a type has as an argument
+/// (`core.syntax.const.arg`): a constant expression, evaluated
 /// (`const.expr`). It holds data only, and its type gives the types of its
 /// parts (`CoreSpec.Datum`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Datum {
     Const {
@@ -638,6 +679,17 @@ pub enum Datum {
     Address {
         x: String,
     },
+    /// In an argument of a type, a handle: the address of some static that
+    /// holds `x`.
+    Handle {
+        x: Box<Datum>,
+    },
+    /// In an argument of a type, a handle to a slice: the address of some
+    /// static that holds `x`, an array of `n` elements, as a slice of them.
+    Slice {
+        n: u64,
+        x: Box<Datum>,
+    },
 }
 
 impl Datum {
@@ -656,7 +708,10 @@ impl Datum {
             Datum::Fields { xs } | Datum::Variant { xs, .. } | Datum::Array { xs } => {
                 xs.iter().flat_map(Datum::addresses).collect()
             }
-            Datum::Repeated { x } | Datum::Within { x, .. } => x.addresses(),
+            Datum::Repeated { x }
+            | Datum::Within { x, .. }
+            | Datum::Handle { x }
+            | Datum::Slice { x, .. } => x.addresses(),
             Datum::Address { x } => vec![x],
         }
     }
@@ -723,6 +778,9 @@ pub enum Operand {
     Param {
         n: String,
     },
+    /// The value of an argument for a const parameter of another type than
+    /// `usize` (`core.syntax.const.arg`).
+    Value(ValueOperand),
     FnAddr {
         g: String,
         types: List<Ty>,
@@ -737,6 +795,54 @@ pub enum Operand {
     StaticAddr {
         p: Place,
     },
+}
+
+/// An argument for a const parameter, as the operand that is its value: the
+/// [`Ty::Value`] itself, since it is one of the types that a body writes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "ValueForm", into = "ValueForm")]
+pub struct ValueOperand(Ty);
+
+#[derive(Serialize, Deserialize)]
+struct ValueForm {
+    r#type: Box<Ty>,
+    arg: std::sync::Arc<ValueArg>,
+}
+
+impl ValueOperand {
+    pub fn new(r#type: Ty, arg: std::sync::Arc<ValueArg>) -> ValueOperand {
+        let r#type = Box::new(r#type);
+        ValueOperand(Ty::Value { r#type, arg })
+    }
+
+    /// The argument among those of types.
+    pub fn ty(&self) -> &Ty {
+        &self.0
+    }
+
+    /// Its type, and which value of it.
+    pub fn parts(&self) -> (&Ty, &std::sync::Arc<ValueArg>) {
+        match &self.0 {
+            Ty::Value { r#type, arg } => (r#type, arg),
+            _ => unreachable!("made of a type and an argument"),
+        }
+    }
+}
+
+impl From<ValueForm> for ValueOperand {
+    fn from(ValueForm { r#type, arg }: ValueForm) -> Self {
+        ValueOperand(Ty::Value { r#type, arg })
+    }
+}
+
+impl From<ValueOperand> for ValueForm {
+    fn from(o: ValueOperand) -> Self {
+        let (r#type, arg) = o.parts();
+        ValueForm {
+            r#type: Box::new(r#type.clone()),
+            arg: arg.clone(),
+        }
+    }
 }
 
 /// A runtime argument and its mode.
@@ -1636,10 +1742,15 @@ pub struct TyParam {
     #[serde(default, skip_serializing_if = "terms::omit_false")]
     pub any_level: bool,
     pub name: Name,
-    /// `const name: usize`, whose argument is a number (`core.syntax.const`).
-    /// It has no bounds and none of the marks below.
+    /// `const name: usize`, whose argument is a number (`core.syntax.const`),
+    /// or a const parameter of the type `ty`. It has no bounds and none of
+    /// the marks below.
     #[serde(default, skip_serializing_if = "terms::omit_false")]
     pub r#const: bool,
+    /// The type of a const parameter that is not a `usize`
+    /// (`core.syntax.const.arg`).
+    #[serde(default, rename = "type", skip_serializing_if = "Option::is_none")]
+    pub ty: Option<Box<Ty>>,
     pub bounds: Vec<Bound>,
     /// Marked `?Discard` (`types.param.discard`): no `drop` exists for it.
     #[serde(default)]
@@ -1662,11 +1773,34 @@ pub struct TyParam {
     pub maybe_foreign: bool,
 }
 
+impl Ty {
+    /// An argument for a const parameter.
+    pub fn is_const(&self) -> bool {
+        matches!(self, Ty::Const { .. } | Ty::Value { .. })
+    }
+}
+
 impl TyParam {
+    /// `t` is an argument for this const parameter: one of its type
+    /// (`core.check.const.arg`, `Kernel.argTypeOk`).
+    pub fn takes(&self, t: &Ty) -> bool {
+        match (&self.ty, t) {
+            (None, Ty::Const { .. }) => true,
+            (Some(u), Ty::Value { r#type, .. }) => u == r#type,
+            _ => false,
+        }
+    }
+
     /// The parameter as an argument: what its declaration is applied to at
     /// its own parameters (`TyParam.arg`).
     pub fn arg(&self) -> Ty {
         let name = self.name;
+        if let Some(ty) = &self.ty {
+            return Ty::Value {
+                r#type: ty.clone(),
+                arg: std::sync::Arc::new(ValueArg::Param { name }),
+            };
+        }
         match self.r#const {
             true => Ty::Const {
                 arg: Len::Param { name },
@@ -1679,10 +1813,11 @@ impl TyParam {
 /// Each argument is of its parameter's kind: a const one for a const
 /// parameter, a type for any other (`core.check.const`, `kindsMatch`).
 pub fn kinds_match(params: &[TyParam], args: &[Ty]) -> bool {
-    params
-        .iter()
-        .zip(args)
-        .all(|(q, t)| q.r#const == matches!(t, Ty::Const { .. }))
+    params.iter().zip(args).all(|(q, t)| match t {
+        Ty::Const { .. } => q.r#const && q.ty.is_none(),
+        Ty::Value { .. } => q.r#const && q.ty.is_some(),
+        _ => !q.r#const,
+    })
 }
 
 /// An owned result, or the places an accessor yields with their modes
@@ -3042,6 +3177,7 @@ pub mod snaps;
 pub mod terms;
 pub mod tree;
 pub mod typeid;
+pub mod values;
 
 #[cfg(test)]
 mod tests;

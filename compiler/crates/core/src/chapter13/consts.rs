@@ -6,11 +6,13 @@ use super::check::{Chk, int_width_ok};
 use super::error::{CoreError, Rule};
 use super::foreign::Foreign;
 use super::functions::{Body, Functions};
-use super::kernel::{lead, usize_max};
+use super::kernel::{Kernel, lead, usize_max};
 use super::lookup::declared;
 use super::naming::Table;
+use super::values::{canonical, leads_to};
 use super::{
-    Arg, Callee, FnSig, Len, Operand, Program, RVal, Stmt, Target, Ty, TyParam, kinds_match,
+    Arg, Callee, FnSig, Len, Operand, Program, RVal, Stmt, Target, Ty, TyParam, ValueArg,
+    kinds_match,
 };
 use proverb_store::terms::Store;
 
@@ -41,8 +43,10 @@ fn type_arguments<'t>(callee: &'t str, types: &'t [Ty], f: Visit<'_, 't>) {
 }
 
 fn operand<'t>(o: &'t Operand, f: Visit<'_, 't>) {
-    if let Operand::FnAddr { g, types, .. } = o {
-        type_arguments(g, types, f);
+    match o {
+        Operand::FnAddr { g, types, .. } => type_arguments(g, types, f),
+        Operand::Value(o) => f(Written::Ty(o.ty())),
+        _ => {}
     }
 }
 
@@ -193,6 +197,8 @@ pub(super) struct Consts<'p> {
     /// `usize`'s largest value.
     max: u128,
     program: &'p Program,
+    /// What the check of a value reads of the program, made for the first.
+    kernel: std::cell::OnceCell<Kernel<'p>>,
 }
 
 fn has_const(params: &[TyParam]) -> bool {
@@ -204,7 +210,12 @@ impl<'p> Consts<'p> {
         Consts {
             max: usize_max(program.pointer_width.unwrap_or(64)),
             program,
+            kernel: Default::default(),
         }
+    }
+
+    fn kernel(&self) -> &Kernel<'p> {
+        self.kernel.get_or_init(|| Kernel::of_types(self.program))
     }
 
     /// The parameters of the struct or enum `name`, if it has a const one.
@@ -227,8 +238,8 @@ impl<'p> Consts<'p> {
 
     /// Check integer widths on the same walk as const arguments, including
     /// nested types (`constArgsOk`). Build the diagnostic at the declaration.
-    fn ty(&self, scope: &[TyParam], t: &Ty) -> Result<(), Invalid> {
-        let all = |ts: &[Ty]| ts.iter().try_for_each(|t| self.ty(scope, t));
+    fn ty(&self, st: &mut Store, scope: &[TyParam], t: &Ty) -> Result<(), Invalid> {
+        let mut all = |ts: &[Ty]| ts.iter().try_for_each(|t| self.ty(st, scope, t));
         match t {
             Ty::Int { width, size, .. } => {
                 if !int_width_ok(self.program.pointer_width.unwrap_or(64), *width, *size) {
@@ -238,27 +249,28 @@ impl<'p> Consts<'p> {
             Ty::Param { name } if scope.iter().any(|q| q.r#const && q.name == *name) => {
                 return Err(Invalid::Const);
             }
-            Ty::Const { .. } => return Err(Invalid::Const),
+            Ty::Const { .. } | Ty::Value { .. } => return Err(Invalid::Const),
             Ty::Array { elem, len } => {
                 self.arg(scope, len)?;
-                self.ty(scope, elem)?;
+                self.ty(st, scope, elem)?;
             }
             Ty::Ptr { target: t } | Ty::Static { target: t } | Ty::Slice { elem: t } => {
-                self.ty(scope, t)?;
+                self.ty(st, scope, t)?;
             }
             Ty::Named { name, args, .. } => match self.declared(name) {
                 Some(params) => {
-                    if !kinds_match(params, args) {
+                    let taken = |(q, t): (&TyParam, &Ty)| !q.r#const || q.takes(t);
+                    if !kinds_match(params, args) || !params.iter().zip(args).all(taken) {
                         return Err(Invalid::Const);
                     }
-                    args.iter().try_for_each(|t| self.argument(scope, t))?;
+                    args.iter().try_for_each(|t| self.argument(st, scope, t))?;
                 }
                 None => all(args)?,
             },
             Ty::Tuple { elems: ts, .. } | Ty::Assoc { args: ts, .. } => all(ts)?,
             Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret, .. } => {
                 all(params)?;
-                self.ty(scope, ret)?;
+                self.ty(st, scope, ret)?;
             }
             Ty::Any { binders, body, .. } => {
                 for b in binders {
@@ -266,23 +278,82 @@ impl<'p> Consts<'p> {
                         all(&e.1)?;
                     }
                 }
-                self.ty(scope, body)?;
+                self.ty(st, scope, body)?;
             }
             _ => {}
         }
         Ok(())
     }
 
-    fn argument(&self, scope: &[TyParam], t: &Ty) -> Result<(), Invalid> {
+    fn argument(&self, st: &mut Store, scope: &[TyParam], t: &Ty) -> Result<(), Invalid> {
         match t {
             Ty::Const { arg } => self.arg(scope, arg),
-            t => self.ty(scope, t),
+            Ty::Value { r#type, arg } => self.value(st, scope, r#type, arg),
+            t => self.ty(st, scope, t),
         }
+    }
+
+    /// `arg` is an argument for a const parameter of the type `t`: a value of
+    /// one, or a parameter in scope (`core.syntax.const.arg`,
+    /// `Kernel.valueArgOk`).
+    fn value(
+        &self,
+        st: &mut Store,
+        scope: &[TyParam],
+        t: &Ty,
+        arg: &ValueArg,
+    ) -> Result<(), Invalid> {
+        let need = |ok: bool, rule, why| ok.then_some(()).ok_or(Invalid::Value(rule, why));
+        let d = match arg {
+            ValueArg::Param { name } => {
+                let is = |q: &TyParam| q.name == *name && q.ty.as_deref() == Some(t);
+                return need(
+                    scope.iter().any(is),
+                    Rule::SyntaxConstArg,
+                    "an argument names no const parameter in scope of its type",
+                );
+            }
+            ValueArg::Data { d } => d,
+        };
+        need(
+            self.kernel().value_type_ok(st, t),
+            Rule::SyntaxConstArg,
+            "the type of an argument may not be a const parameter's",
+        )?;
+        need(
+            canonical(d),
+            Rule::CheckConstArg,
+            "an argument is not in the form that equal values share",
+        )?;
+        let value = self.kernel().argument(st, t, d);
+        value.map_err(|why| Invalid::Value(Rule::SyntaxConstArg, why))?;
+        Ok(())
+    }
+
+    /// The types of the const parameters of `decl` may be ones, and do not
+    /// lead back to it (`core.syntax.const.arg`).
+    fn parameter_types(&self, st: &mut Store, decl: &str, scope: &[TyParam]) -> Chk<()> {
+        for q in scope {
+            let Some(t) = &q.ty else { continue };
+            let bad = |why: &str| {
+                let detail = format!("the type of the const parameter {} {why}", q.name);
+                Err(CoreError::new(Rule::SyntaxConstArg, detail).in_decl(decl))
+            };
+            if !q.r#const || !self.kernel().value_type_ok(st, t) {
+                return bad("may not be one's");
+            }
+            self.ty(st, &[], t).map_err(|e| e.at(decl))?;
+            if leads_to(self.program, t, decl) {
+                return bad("leads back to it");
+            }
+        }
+        Ok(())
     }
 
     /// The parameters of a declaration and the types `ts` it writes.
     fn declaration<'t>(
         &self,
+        st: &mut Store,
         decl: &str,
         scope: &'t [TyParam],
         ts: impl IntoIterator<Item = &'t Ty>,
@@ -293,13 +364,14 @@ impl<'p> Consts<'p> {
         }) {
             return Err(bad("a const parameter with a bound or a mark").in_decl(decl));
         }
+        self.parameter_types(st, decl, scope)?;
         let bounds = scope
             .iter()
             .flat_map(|q| &q.bounds)
             .flat_map(|b| b.args.iter().chain(b.bindings.iter().map(|(_, t)| t)));
         bounds
             .chain(ts)
-            .try_for_each(|t| self.ty(scope, t))
+            .try_for_each(|t| self.ty(st, scope, t))
             .map_err(|e| e.at(decl))
     }
 
@@ -310,7 +382,7 @@ impl<'p> Consts<'p> {
         match table {
             Table::Struct => {
                 let d = &p.structs[i];
-                self.declaration(&d.name, &d.type_params, d.fields.iter().map(|f| &f.1))?;
+                self.declaration(st, &d.name, &d.type_params, d.fields.iter().map(|f| &f.1))?;
                 if let Some(n) = &d.align {
                     self.arg(&d.type_params, n).map_err(|e| e.at(&d.name))?;
                 }
@@ -318,21 +390,21 @@ impl<'p> Consts<'p> {
             Table::Enum => {
                 let d = &p.enums[i];
                 let payloads = d.variants.iter().flat_map(|v| &v.1);
-                self.declaration(&d.name, &d.type_params, payloads)?;
+                self.declaration(st, &d.name, &d.type_params, payloads)?;
             }
             Table::Static => {
                 if let Some(d) = p.statics.get(i) {
-                    self.declaration(&d.name, &[], [&d.ty])?;
+                    self.declaration(st, &d.name, &[], [&d.ty])?;
                 }
             }
             Table::Trait => {
                 let t = &p.traits[i];
                 let lead = lead(st, t);
-                self.declaration(&t.name, &lead, [])?;
+                self.declaration(st, &t.name, &lead, [])?;
                 for (m, sig) in &t.members {
                     let decl = format!("{}::{m}", t.name);
                     let scope = [&*lead, &*sig.type_params].concat();
-                    self.declaration(&decl, &scope, sig.signature_types())?;
+                    self.declaration(st, &decl, &scope, sig.signature_types())?;
                     // a member table has one entry for a member, whatever
                     // its arguments
                     if has_const(&sig.type_params) {
@@ -348,26 +420,26 @@ impl<'p> Consts<'p> {
                     .map_or(i.r#trait.as_str(), |(_, f)| f.as_str());
                 let head = std::iter::once(&i.ty).chain(&i.args);
                 let types = head.chain(i.assoc_tys.iter().map(|(_, t)| t));
-                self.declaration(decl, &i.type_params, types)?;
+                self.declaration(st, decl, &i.type_params, types)?;
             }
             _ => {}
         }
         Ok(())
     }
 
-    pub fn signature(&self, name: &str, sig: &FnSig) -> Chk<()> {
-        self.declaration(name, &sig.type_params, sig.signature_types())
+    pub fn signature(&self, st: &mut Store, name: &str, sig: &FnSig) -> Chk<()> {
+        self.declaration(st, name, &sig.type_params, sig.signature_types())
     }
 
     /// The body of a function with the type parameters `scope`. The
     /// caller adds the declaration's name.
-    pub fn body(&self, scope: &[TyParam], body: &Stmt) -> Chk<()> {
+    pub fn body(&self, st: &mut Store, scope: &[TyParam], body: &Stmt) -> Chk<()> {
         let mut result = Ok(());
         written(body, &mut |w| {
             if result.is_ok() {
                 result = match w {
                     Written::Const(arg) => self.arg(scope, arg),
-                    Written::Ty(t) | Written::Argument(_, _, t) => self.argument(scope, t),
+                    Written::Ty(t) | Written::Argument(_, _, t) => self.argument(st, scope, t),
                 }
                 .map_err(Invalid::into_error);
             }
@@ -379,6 +451,7 @@ impl<'p> Consts<'p> {
 enum Invalid {
     Width,
     Const,
+    Value(Rule, &'static str),
 }
 
 impl Invalid {
@@ -388,6 +461,7 @@ impl Invalid {
                 CoreError::new(Rule::SyntaxTypes, "invalid integer width for this target")
             }
             Self::Const => misplaced(),
+            Self::Value(rule, why) => CoreError::new(rule, why),
         }
     }
 
@@ -411,6 +485,7 @@ fn misplaced() -> CoreError {
 /// checked before anything else about them, so a misplaced one is reported
 /// first. A check that succeeds has looked at both where it read each body.
 pub(super) fn first_error<'p>(
+    st: &mut Store,
     p: &'p Program,
     functions: &Functions<'p>,
     bodies: impl IntoIterator<Item = Body<'p>>,
@@ -420,7 +495,7 @@ pub(super) fn first_error<'p>(
     let mut misplaced = None;
     for job in bodies.into_iter().filter(|job| !job.checked) {
         let (scope, body) = (&job.sig.type_params, job.body.read());
-        if let Err(e) = consts.body(scope, &body) {
+        if let Err(e) = consts.body(st, scope, &body) {
             return e.in_decl(job.name);
         }
         if misplaced.is_none() {
@@ -437,7 +512,7 @@ pub(super) fn first_error<'p>(
 pub(super) fn consts_ok(st: &mut Store, p: &Program, base: Option<&Program>) -> Chk<()> {
     let consts = Consts::of(p);
     rows_after(p, base).try_for_each(|(table, i)| consts.row(st, table, i))?;
-    signatures_after(p, base).try_for_each(|(name, sig)| consts.signature(name, sig))
+    signatures_after(p, base).try_for_each(|(name, sig)| consts.signature(st, name, sig))
 }
 
 /// The types, statics, traits and implementations the program declares after

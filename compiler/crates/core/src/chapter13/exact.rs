@@ -230,6 +230,12 @@ impl<D: Declarations> Walk<'_, D> {
                 self.head(Head::Array, is)
             }
             Ty::Const { arg } => self.number(arg),
+            Ty::Value { r#type, arg } => {
+                let ty = self.d.image(self.st, r#type);
+                let term = super::values::value_term(self.st, r#type, arg);
+                let none = Around::of(unit_ty(self.st));
+                self.value(&none, ty, term)
+            }
             Ty::Param { name } if any_binder_depth(name).is_none() => {
                 let of = mk::var(self.st, &exact_name(name));
                 mk::app(self.st, of, around.holds)
@@ -293,7 +299,7 @@ impl<D: Declarations> Walk<'_, D> {
                 }
                 _ => self.unknown(t),
             },
-            Ty::Any { .. } => match any_skeleton(t) {
+            Ty::Any { .. } => match any_skeleton(self.st, t) {
                 Some((skeleton, holes)) => {
                     let mut is = vec![self.name(name_number(&skeleton))];
                     is.extend(self.all(around, &holes));
@@ -568,6 +574,7 @@ pub(super) fn always_exact(t: &Ty) -> bool {
         | Ty::Const {
             arg: Len::Lit { .. },
         } => true,
+        Ty::Value { arg, .. } => arg.param().is_none(),
         Ty::Param { name } => any_binder_depth(name).is_none(),
         Ty::Ptr { target: t }
         | Ty::Static { target: t }

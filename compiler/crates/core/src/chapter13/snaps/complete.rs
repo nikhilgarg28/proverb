@@ -6,7 +6,7 @@
 use super::{SnapDecl, mentions_itself, owner};
 use crate::chapter13::kernel::Kernel;
 use crate::chapter13::terms::{TmId as Tm, named_shapes};
-use crate::chapter13::{Definition, Program};
+use crate::chapter13::{Datum, Definition, Program, Ty};
 use crate::intern::{FxMap, FxSet};
 use crate::layered::LayeredVec;
 use crate::proof_kernel::{CheckedLogicEnv, Inductive};
@@ -113,6 +113,9 @@ struct Order<'a> {
     library: (usize, usize, usize),
     snaps: FxMap<String, usize>,
     inductives: FxMap<String, Inductive>,
+    /// The definitions of the values that types have as arguments, by name,
+    /// until they are placed.
+    values: FxMap<String, Definition>,
     recursor: Recursor<'a>,
     placed: Vec<usize>,
     s: Sequence,
@@ -129,8 +132,24 @@ impl Order<'_> {
             {
                 let i = i.clone();
                 self.inductive(st, path, i);
+            } else if self.values.contains_key(c) {
+                self.value(st, path, c);
             }
         }
+    }
+
+    /// Places the definition of the value `name`.
+    fn value(&mut self, st: &mut Store, path: &mut Vec<String>, name: &str) {
+        let Some(d) = self.values.remove(name) else {
+            return;
+        };
+        let mut uses = d.r#type.constants();
+        uses.extend(d.value.constants());
+        path.push(name.to_string());
+        self.want(st, path, &uses);
+        path.pop();
+        self.s.done.insert(d.name.clone());
+        self.s.definitions.push(d);
     }
 
     fn push(&mut self, mut i: Inductive) {
@@ -233,7 +252,15 @@ impl Order<'_> {
 /// the library `library` that has one (`Program.withSnapshots`). An inductive
 /// declaration goes after the definitions it names, and a definition that
 /// names a snapshot type after that type.
-pub fn complete(st: &mut Store, p: &Program, library: &Program, recursor: Recursor<'_>) -> Program {
+/// `values` are those that types have as arguments, each defined after what
+/// it names.
+pub fn complete(
+    st: &mut Store,
+    p: &Program,
+    library: &Program,
+    values: &[(Ty, Datum)],
+    recursor: Recursor<'_>,
+) -> Program {
     let sizes = (
         library.definitions.len(),
         library.inductives.len(),
@@ -244,6 +271,11 @@ pub fn complete(st: &mut Store, p: &Program, library: &Program, recursor: Recurs
         let mut program = p.clone();
         let snaps = derive(st, &program, library, &banned);
         program.snaps.extend(snaps);
+        let values = crate::chapter13::values::definitions(st, &program, values).into_iter();
+        let values = values.filter(|d| program.definitions.position(&d.name).is_none());
+        let values: FxMap<_, _> = values.map(|d| (d.name.clone(), d)).collect();
+        let mut names: Vec<String> = values.keys().cloned().collect();
+        names.sort();
         let mut order = Order {
             snaps: (program.snaps.iter().enumerate().skip(sizes.2))
                 .map(|(i, d)| (d.name.clone(), i))
@@ -252,6 +284,7 @@ pub fn complete(st: &mut Store, p: &Program, library: &Program, recursor: Recurs
                 .map(|i| (i.name.clone(), i.clone()))
                 .collect(),
             library: sizes,
+            values,
             program,
             recursor: &mut *recursor,
             placed: vec![],
@@ -280,6 +313,9 @@ pub fn complete(st: &mut Store, p: &Program, library: &Program, recursor: Recurs
         }
         for at in sizes.2..order.program.snaps.len() {
             order.snap(st, &mut vec![], at);
+        }
+        for name in names {
+            order.value(st, &mut vec![], &name);
         }
         if !order.s.banned.is_empty() {
             banned.append(&mut order.s.banned);
@@ -325,14 +361,15 @@ fn replaced<T: Clone>(list: &LayeredVec<T>, library: usize, own: Vec<T>) -> Laye
 /// `library` is a prefix of `p` that is checked and complete.
 pub fn with_snapshots(st: &mut Store, p: &Program, library: &Program) -> Program {
     let functions = crate::chapter13::functions::Functions::new(p);
-    let prepared = crate::chapter13::any::prepare_types(&functions, st, p, None, 1);
+    let prepared = crate::chapter13::any::prepare_types(&functions, st, p, None, 1, false);
     let p = match &prepared {
         Ok(p) => p,
         // the checker says why
         Err(_) => p,
     };
     let reserved = &p.reserved;
-    complete(st, p, library, &mut |st, is, ds, rec, u| {
+    let values = crate::chapter13::values::written(p, library);
+    complete(st, p, library, &values, &mut |st, is, ds, rec, u| {
         let is = library.inductives.iter().chain(is);
         let mut env = CheckedLogicEnv::with_inductives_in(st, is, vec![])?;
         env.reserve(reserved.iter());
