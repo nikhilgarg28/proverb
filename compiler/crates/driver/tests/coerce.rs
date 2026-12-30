@@ -1909,3 +1909,37 @@ fn rebuilding_a_linear_record_moves_its_owner_exactly_once() {
     let moved = program.replace("Wire { p, n }", "let _other = p; Wire { p, n }");
     runs::refused(&moved, "P0310", "no longer available");
 }
+
+#[test]
+fn two_presentations_share_a_key_only_if_both_recover_their_values() {
+    let src = r#"
+use foundation::mem::coerce_via;
+
+#[repr(transparent)]
+struct Local { n: u32 }
+#[repr(transparent)]
+struct Wire { bits: u32 }
+
+fn send(a: Local) -> (b: Wire)
+    gives(@(snap!(a).n === snap!(b).bits))
+{
+    coerce_via<Local, Wire, u32>(
+        a,
+        |x: Snap<Local>| x.n,
+        |n: Snap<u32>| Local { n },
+        |x: Snap<Wire>| x.bits,
+        |bits: Snap<u32>| Wire { bits },
+    )
+}
+
+fn main() -> u32 { send(Local { n: 42 }).bits }
+"#;
+    runs::runs(src);
+    let lost = src
+        .replace(
+            "struct Wire { bits: u32 }",
+            "struct Wire { bits: u32, h: Nat }",
+        )
+        .replace("Wire { bits }", "Wire { bits, h: 0 }");
+    runs::refused(&lost, "P0312", "cannot prove the condition");
+}

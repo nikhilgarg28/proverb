@@ -58,6 +58,41 @@ theorem Presents.fields {c : Whole B U} {other : U → Piece S D}
   ⟨fun v => (x.forward v.1).fields (y.forward v.2),
    fun v => (x.backward v.1).fields (y.backward v.2)⟩
 
+/-- Use the source as the key of the destination, as required by
+Foundation's coerce_with. Each endpoint knows only its own presentation. -/
+def Whole.via (src : Whole A K) (dst : Whole B K) : Whole B A where
+  key y := src.build (dst.key y)
+  build x := dst.build (src.key x)
+  value y := by rw [src.complete, dst.value]
+  complete x := by rw [dst.complete, src.value]
+
+/-- The result is unique at a fixed common key. This does not assert
+that two arbitrary presentations of the same type are interchangeable. -/
+theorem Whole.via_unique (src : Whole A K) (dst : Whole B K) (x : A) (y : B) :
+    y = (src.via dst).build x ↔ src.key x = dst.key y := by
+  change y = dst.build (src.key x) ↔ _
+  constructor
+  · rintro rfl
+    exact (dst.complete _).symm
+  · intro h
+    rw [h, dst.value]
+
+/-- Both image proofs must pass through exactly the same middle piece.
+The round trips alone would not justify either step. -/
+theorem Presents.via (src : Presents a left part) (dst : Presents b right part) :
+    Presents (a.via b) right left := by
+  constructor
+  · intro y
+    change PieceProof (right y) (left (a.build (b.key y)))
+    have h := src.backward (a.build (b.key y))
+    rw [a.complete] at h
+    exact (dst.forward y).trans h
+  · intro y
+    change PieceProof (left (a.build (b.key y))) (right y)
+    have h := src.forward (a.build (b.key y))
+    rw [a.complete] at h
+    exact h.trans (dst.backward y)
+
 variable {basis : Coerce.Basis} {tag : basis.B}
 
 def Whole.recordTy (a : Whole A (basis.Val tag)) : Coerce.Ty basis where

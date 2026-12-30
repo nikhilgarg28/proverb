@@ -1140,6 +1140,48 @@ pub fn coerce_ref_with<A: ?Discard, B: ?Discard>(
     y
 }
 
+#[attr(Erase)]
+fn certify_image<A: ?Discard, B: ?Discard>(x: Snap<A>, y: Snap<B>)
+    needs(@(reinterprets<A, B>(x, y)))
+    gives(@(reinterprets<A, B>(x, y)))
+{}
+
+// The two endpoints present a common key. The value proofs compose by
+// congruence. The images must also compose at the very same middle snapshot.
+pub fn coerce_via<A: ?Discard, B: ?Discard, K: ?Discard>(
+    a: A,
+    left: Snap<A> -> Snap<K>,
+    build_left: Snap<K> -> Snap<A>,
+    right: Snap<B> -> Snap<K>,
+    build_right: Snap<K> -> Snap<B>,
+) -> (b: B)
+    needs(
+        first: @(forall |x: Snap<A>| build_left(left(x)) === x),
+        first_all: @(forall |k: Snap<K>| left(build_left(k)) === k),
+        second: @(forall |y: Snap<B>| build_right(right(y)) === y),
+        second_all: @(forall |k: Snap<K>| right(build_right(k)) === k),
+        @(reinterprets<A, K>(snap!(a), left(snap!(a)))),
+        @(reinterprets<K, A>(left(snap!(a)), snap!(a))),
+        @(reinterprets<K, B>(left(snap!(a)), build_right(left(snap!(a))))),
+        @(reinterprets<B, K>(build_right(left(snap!(a))), left(snap!(a)))),
+    )
+    gives(@(left(snap!(a)) === right(snap!(b))))
+{
+    let forward: Snap<A> -> Snap<B> = |x: Snap<A>| build_right(left(x));
+    let backward: Snap<B> -> Snap<A> = |y: Snap<B>| build_left(right(y));
+    let v: @(forall |y: Snap<B>| forward(backward(y)) === y) =
+        |y: Snap<B>| trans(congr(first_all(right(y)), build_right), second(y));
+    let c: @(forall |x: Snap<A>| backward(forward(x)) === x) =
+        |x: Snap<A>| trans(congr(second_all(left(x)), build_left), first(x));
+    certify_image<A, B>(snap!(a), build_right(left(snap!(a))));
+    certify_image<B, A>(build_right(left(snap!(a))), snap!(a));
+    let x = snap!(a);
+    let b = coerce_with<A, B>(a, forward, backward);
+    let y: @(snap!(b) === forward(x)) = _;
+    let done = trans(sym(second_all(left(x))), sym(congr(y, right)));
+    b
+}
+
 pub logic fn map_slice<A: ?Discard, B: ?Discard>(
     x: Snap<[A]>,
     f: Snap<A> -> Snap<B>,

@@ -925,3 +925,25 @@ It says nothing about authority to destruct or construct, layout or
 the contents of copyable fields. The example still spells out the
 move. Opening every linear record for an arbitrary image proof would
 bypass the enclosing obligation, including for an empty record.
+
+### 2026-12-30, composing two keys in Foundation
+
+`coerce_via` accepts two projections and two builders. Foundation
+composes both round trips and uses the caller's four image facts at
+one intermediate snapshot. The result exposes equality of the two
+projections. It makes no claim about other choices of key, or about
+`same_parts`. No new Core rule or trusted declaration is needed.
+
+[CommonKey](../spikes/representation-proofs/CommonKey.prvb) now
+supplies the four functions and two explicit image checks. Proof
+search supplies the round trips. The driver test with two wrappers
+of u32 needs no explicit checks and fails with P0312 if the second
+builder silently initializes an arbitrary history to zero. Both
+CommonKey and the owner example passed Core replay and returned
+42 on C, Cranelift and LLVM in both profiles with this library.
+
+Lean checks `Whole.via_unique` and `Presents.via`. Replacing the
+destination's storage interpretation of the key with an unrelated
+one broke both image compositions. The production audit checked 112
+public theorems and rejected 34 mutations. Automatic discovery of the
+projections and the removal of the structural contract remain open.
