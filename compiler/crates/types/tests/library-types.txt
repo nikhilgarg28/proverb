@@ -29425,10 +29425,10 @@ std/heap/heap_impl.prvb:
   15689:46 r: Option<Rec>
   15692:9 x: HeapStake
   15698:10 _v: View
-  15698:21 rest: HeapStake
-  15698:39 b: Addr
-  15698:49 _h: _
-  15698:54 some: @(..)
+  15698:21 _rest: HeapStake
+  15698:40 b: Addr
+  15698:50 _h: _
+  15698:55 some: @(..)
   15699:13 in_: @(..)
   15701:17 here: @(..)
   15702:17 full: @(..)

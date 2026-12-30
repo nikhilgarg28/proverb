@@ -41,11 +41,11 @@ use super::embedded::SetAside;
 use super::linear::Eliminator;
 use super::readings::{Scoped, follows, reading};
 use super::term::{
-    Along, Sought, Tm, abstract_term, aligned, any, any_part, applied_after, args_of, beta_head,
-    bind_var, bool_const, bool_eq, bool_value, by_place, closed, each, each_of, eq_at, eq_parts,
-    field, has_loose, head, head_const, holds, is_app, is_const, is_nat, konst, lets, negation,
-    occurs, pi, plain_parts, replace, rewrite_term, spine, split_last, subst_var, tm, under, used,
-    value_parts, visit,
+    Along, Sought, Tm, abstract_term, aligned, any, applied_after, args_of, beta_head, bind_var,
+    bool_const, bool_eq, bool_value, by_place, closed, each, each_of, eq_at, eq_parts, field,
+    has_loose, head, head_const, holds, is_const, is_nat, konst, lets, negation, occurs, pi,
+    plain_parts, replace, rewrite_term, spine, split_last, subst_var, tm, under, used, value_parts,
+    visit,
 };
 use super::{by_form, deciders, decisions, equations as steps, open_bodies};
 
@@ -2179,7 +2179,7 @@ fn solve_reporting(
     // shifts state and `linear` computes at numerals: the goal and the
     // facts are read at `pow2`, moved along the theorem elaboration
     // proves from `pow`'s equations (`from_typed::pow2_lemma`).
-    let eqs = pow2_equations(k, st, l, goal);
+    let eqs = super::powers::equations(k, st, l, goal);
     if !eqs.is_empty()
         && let Some(p) = along(k, st, l, goal, &eqs, "$pow2")
     {
@@ -2671,26 +2671,6 @@ fn bounded_numerals(
     Some(solve_grown(k, st, l, &inner, goal).and_then(|p| lets(st, p, &moved)))
 }
 
-/// The head of `t`, where it is a constant at no universe level.
-fn plain_head(st: &Store, t: Tm) -> Option<&str> {
-    match spine(st, t) {
-        Some((name, levels, _)) if levels.is_empty() => Some(name),
-        _ => None,
-    }
-}
-
-/// The closed applications in `ts` whose head is a constant, each once.
-fn pow_apps(st: &Store, ts: &[Tm]) -> Vec<Tm> {
-    let mut out = vec![];
-    each_of(st, ts, plain_parts, &mut |t| {
-        if is_app(st, t) && plain_head(st, t).is_some() && !has_loose(st, t) {
-            out.push(t);
-        }
-        false
-    });
-    out
-}
-
 /// The rewrites in force where `l` stands, in the order written
 /// (`logic.rewrite`): elaboration states each `rewrite t => u by h;` of
 /// a run-time body as the fact `$rewrite{n} : t = u`. The caller has already
@@ -2822,219 +2802,6 @@ fn model_parts(st: &Store, t: Tm) -> TmIds {
         View::Model { t, .. } => TmIds::from_slice(&[t]),
         _ => plain_parts(st, t),
     }
-}
-
-/// `pow` and `n` where `t` is `pow(2, n)`, for a constant `pow`, and `n`
-/// names no binder outside it.
-fn power_of_two(st: &Store, t: Tm) -> Option<(&str, Tm)> {
-    let (pow, args) = mk::spine(st, t);
-    let [two, n] = args[..] else {
-        return None;
-    };
-    if !is_nat(st, two, "2") || has_loose(st, n) {
-        return None;
-    }
-    match st.tm_view(pow) {
-        View::Const { name, levels } if st.items(levels).is_empty() => Some((st.name(name), n)),
-        _ => None,
-    }
-}
-
-/// `pow(2, n) === pow2(n)` for the term `call` and the library fn `pow`,
-/// where its theorem states that.
-fn pow2_equation(
-    k: &c::kernel::Kernel<'_>,
-    st: &mut Store,
-    l: &[(String, c::LogicalTy)],
-    call: Tm,
-    n: Tm,
-    pow: &str,
-) -> Option<Along> {
-    let ty = konst(st, "Nat");
-    let to = tm!(st, ["pow2" n]);
-    let lemma = konst(st, &super::pow2_lemma(pow));
-    let h = mk::app(st, lemma, n);
-    let claim = prop(tm!(st, ["Eq" @[1] ty call to]));
-    has_type(k, st, l, h, &claim).then_some(Along::new(ty, call, to, h))
-}
-
-/// For each `pow(2, n)` in the goal or the facts, where `pow` has the
-/// theorem `pow.pow2 : forall n, pow(2, n) = pow2(n)`, the equation
-/// `pow(2, n) === pow2(n)` by that theorem at `n`. The theorem's
-/// presence is the kernel's: its instance must check.
-fn pow2_equations(
-    k: &c::kernel::Kernel<'_>,
-    st: &mut Store,
-    l: &[(String, c::LogicalTy)],
-    goal: Tm,
-) -> Vec<Along> {
-    fn collect(st: &Store, ts: &[Tm]) -> Vec<Tm> {
-        let mut out = vec![];
-        each_of(st, ts, plain_parts, &mut |t| {
-            if power_of_two(st, t).is_some() {
-                out.push(t);
-            }
-            false
-        });
-        out
-    }
-    let props: Vec<Tm> = std::iter::once(goal)
-        .chain(l.iter().filter_map(|(_, t)| prop_of(t)))
-        .collect();
-    let mut out: Vec<Along> = vec![];
-    let mut pows: Vec<String> = vec![];
-    for call in collect(st, &props) {
-        let Some((pow, n)) = power_of_two(st, call).map(|(pow, n)| (pow.to_owned(), n)) else {
-            continue;
-        };
-        if let Some(e) = pow2_equation(k, st, l, call, n, &pow) {
-            out.push(e);
-            if !pows.contains(&pow) {
-                pows.push(pow);
-            }
-        }
-    }
-    // Reading the library's fns through their bodies is needed only where
-    // the context states something with the prelude's `pow2` (Core's
-    // shifts): elsewhere `pow(2, n)` meets nothing stated with `pow2`.
-    let pow2 = konst(st, "pow2");
-    let values = l.iter().filter_map(|(_, a)| match a {
-        c::LogicalTy::Defined { value, .. } => Some(*value),
-        _ => None,
-    });
-    let mut seen = FxMap::default();
-    if !(props.iter().copied().chain(values))
-        .any(|t| any_part(st, t, &mut seen, &mut |t| t == pow2))
-    {
-        return out;
-    }
-    let applied = pow_apps(st, &props);
-    if pows.is_empty() {
-        // No `pow(2, n)` written: the library's `pow` is found one or two
-        // layers into a fn the goal or a fact applies.
-        let mut frontier = applied.clone();
-        let mut tried: Vec<String> = vec![];
-        for _ in 0..2 {
-            let mut next = vec![];
-            for t in frontier {
-                let Some(g) = plain_head(st, t).map(str::to_owned) else {
-                    continue;
-                };
-                if g == "pow2" || tried.contains(&g) {
-                    continue;
-                }
-                let body = k.unfold_head(st, l, &t, &g);
-                tried.push(g);
-                let Some(body) = body else {
-                    continue;
-                };
-                for call in collect(st, &[body]) {
-                    let Some((pow, n)) = power_of_two(st, call).map(|(pow, n)| (pow.to_owned(), n))
-                    else {
-                        continue;
-                    };
-                    if !pows.contains(&pow) && pow2_equation(k, st, l, call, n, &pow).is_some() {
-                        pows.push(pow);
-                    }
-                }
-                for t in pow_apps(st, &[body]) {
-                    if !next.contains(&t) {
-                        next.push(t);
-                    }
-                }
-            }
-            if !pows.is_empty() {
-                break;
-            }
-            frontier = next;
-        }
-        if pows.is_empty() {
-            return out;
-        }
-    }
-    // A fn whose body names `pow(2, n)` or such an application, one
-    // layer (std's `shl(a, n)` is `a * pow2(n)`, its `pow2(n)` is
-    // `pow(2, n)`): its application is read through its body, by
-    // conversion, so the theorem reaches the `pow` inside.
-    let mut cands = applied;
-    // heads read as `pow2` (one argument) and heads read through their body
-    let mut aliases: Vec<String> = vec![];
-    let mut skipped: Vec<String> = vec![];
-    // Which fn is `pow(2, _)` is read off its body, never found by asking
-    // the kernel whether an application converts to one: that would compute
-    // `pow2` at whatever numeral some unrelated constant is applied to.
-    let as_power = |st: &Store, body: Tm, pows: &[String]| {
-        let (pow, n) = power_of_two(st, body)?;
-        pows.iter().any(|p| p == pow).then(|| (pow.to_owned(), n))
-    };
-    let mut i = 0;
-    while i < cands.len() {
-        let call = cands[i];
-        i += 1;
-        let Some(g) = plain_head(st, call).map(str::to_owned) else {
-            continue;
-        };
-        if g == "pow2"
-            || pows.contains(&g)
-            || skipped.contains(&g)
-            || out.iter().any(|e| e.t == call)
-        {
-            continue;
-        }
-        // the body of the fn applied, one layer
-        let Some(body) = k.unfold_head(st, l, &call, &g) else {
-            skipped.push(g);
-            continue;
-        };
-        // a body that is `pow(2, n)`: the application is `pow2(n)`
-        if let Some((pow, n)) = as_power(st, body, &pows)
-            && let Some(e) = pow2_equation(k, st, l, call, n, &pow)
-        {
-            out.push(e);
-            if !aliases.contains(&g) {
-                aliases.push(g);
-            }
-            continue;
-        }
-        // a body naming `pow` or an alias
-        let mut inner = pow_apps(st, &[body]);
-        let mut names_pow = inner.iter().any(|t| {
-            plain_head(st, *t).is_some_and(|h| pows.iter().chain(&aliases).any(|known| known == h))
-        });
-        for &t in &inner {
-            if names_pow {
-                break;
-            }
-            if let Some(h) = plain_head(st, t).map(str::to_owned)
-                && h != "pow2"
-                && !skipped.contains(&h)
-                && let Some(layer) = k.unfold_head(st, l, &t, &h)
-                && let Some((pow, n)) = as_power(st, layer, &pows)
-                && pow2_equation(k, st, l, t, n, &pow).is_some()
-            {
-                aliases.push(h);
-                names_pow = true;
-            }
-        }
-        let equation = names_pow
-            .then(|| {
-                ["Nat", "Int"].into_iter().find_map(|ty| {
-                    let ty = konst(st, ty);
-                    let h = tm!(st, ["Eq.refl" @[1] ty call]);
-                    let claim = prop(tm!(st, ["Eq" @[1] ty call body]));
-                    has_type(k, st, l, h, &claim).then_some(Along::new(ty, call, body, h))
-                })
-            })
-            .flatten();
-        let Some(e) = equation else {
-            skipped.push(g);
-            continue;
-        };
-        out.push(e);
-        // the body's own applications are candidates too
-        cands.append(&mut inner);
-    }
-    out
 }
 
 /// A scope and a goal read along equations ([`read_along`]).

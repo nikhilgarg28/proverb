@@ -236,6 +236,15 @@ struct Context {
     ids: Vec<ContextId>,
 }
 
+/// The form of a type or proposition that reduces no further
+/// ([`Kernel::form`]). Two of different forms are never equal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Form {
+    Pi,
+    /// An inductive type, by its constant.
+    Of(Id),
+}
+
 impl Context {
     /// The first `n` variables.
     fn truncate(&mut self, n: usize) {
@@ -2267,6 +2276,19 @@ impl Kernel {
         self.instantiate(body, &[arg]).map(Some)
     }
 
+    /// What `t` is where it reduces no further whatever its parts are.
+    fn form(&self, t: Id) -> Option<Form> {
+        let (head, _) = self.spine(t);
+        match self.node(head) {
+            Node::Pi(..) => Some(Form::Pi),
+            Node::Constant(name, _) => {
+                let name = name.as_str();
+                let given = matches!(name, "Eq" | "Nat.le" | "And" | "Or" | "True" | "False");
+                (given || self.inductive_types.contains_key(name)).then_some(Form::Of(head))
+            }
+            _ => None,
+        }
+    }
     /// Whether `a` and `b`, which each have a type, are equal.
     /// A caller checks them first: here their types are only read
     /// ([`Self::known_type`]). Reduction keeps a term's type, and the parts
@@ -3856,7 +3878,11 @@ impl CheckedLogicEnv {
         self.here([target])?;
         let (k, telescope) = (&mut self.kernel, &self.telescope);
         let ty = k.known_type(target)?;
+        let form = k.form(target);
         let mut same = |u: Id| {
+            if form.is_some_and(|f| k.form(u).is_some_and(|g| f != g)) {
+                return Ok(false);
+            }
             k.stands_under(telescope, u)?;
             let t = k.known_type(u)?;
             Ok::<_, String>(k.equal(t, ty)? && k.equal(u, target)?)
@@ -5162,6 +5188,57 @@ mod take_tests {
         assert_eq!(env.first_known_equal_here(nat, &[open, nat]), Ok(Some(1)));
         env.set_telescope(0, &[(constant("Nat"), None)]).unwrap();
         env.check_ids_here(open, nat).unwrap();
+    }
+
+    /// A search never compares two propositions of different forms, so none
+    /// of them may be equal; what a definition stands for has no form.
+    #[test]
+    fn propositions_of_different_forms_are_not_equal() {
+        let c = |name: &str| Term::Constant {
+            name: name.into(),
+            levels: vec![],
+        };
+        let app = |f: Term, a: Term| Term::App {
+            r#fn: Box::new(f),
+            arg: Box::new(a),
+        };
+        let both = |name: &str| app(app(c(name), c("True")), c("True"));
+        let zero = || Term::Nat { value: "0".into() };
+        let equal = Term::Constant {
+            name: "Eq".into(),
+            levels: vec![1],
+        };
+        let props = [
+            c("True"),
+            c("False"),
+            both("And"),
+            both("Or"),
+            app(app(c("Nat.le"), zero()), zero()),
+            app(app(app(equal, c("Nat")), zero()), zero()),
+            Term::Pi {
+                domain: Box::new(c("True")),
+                body: Box::new(c("True")),
+            },
+        ];
+        let truth = Definition {
+            name: "truth".into(),
+            r#type: Term::Sort { level: 0 }.into(),
+            value: c("True").into(),
+            opaque_body: false,
+        };
+        let mut env = CheckedLogicEnv::new(vec![truth]).unwrap();
+        env.set_telescope(0, &[]).unwrap();
+        let ids = props.map(|t| env.input_here(&t).unwrap());
+        for (i, &a) in ids.iter().enumerate() {
+            for (j, &b) in ids.iter().enumerate() {
+                assert_eq!(env.kernel.form(a) == env.kernel.form(b), i == j);
+                assert_eq!(env.equal_ids_here(a, b), Ok(i == j));
+            }
+            assert_eq!(env.first_known_equal_here(a, &ids), Ok(Some(i)));
+        }
+        let truth = env.input_here(&c("truth")).unwrap();
+        assert_eq!(env.kernel.form(truth), None);
+        assert_eq!(env.first_known_equal_here(truth, &ids), Ok(Some(0)));
     }
 
     /// Copies of one environment agree on what a variable is, also where a
