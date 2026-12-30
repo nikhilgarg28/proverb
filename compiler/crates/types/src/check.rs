@@ -5412,7 +5412,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     (
                         d,
                         BodyLocal {
-                            opaque_linear: l.mode == Mode::Val && self.opaque_linear(ty),
+                            opaque_linear: l.mode == Mode::Val
+                                && self.opaque_linear(
+                                    source_projections.get(&d).copied().unwrap_or(ty),
+                                ),
                             ty,
                             mode: l.mode,
                             mutable: l.mutable,

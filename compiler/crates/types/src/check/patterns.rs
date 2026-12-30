@@ -975,6 +975,30 @@ impl<'c, 'r> Fcx<'c, 'r> {
             Kind::Param(i) => {
                 self.local_witness(i).is_some() && self.f.generics[i as usize].maybe_linear
             }
+            Kind::Associated(id, member, l, _) => {
+                let mut receiver = self.tys.list(l).first().copied();
+                while let Some(t) = receiver {
+                    match self.kind(t) {
+                        Kind::Associated(_, _, args, _) => {
+                            receiver = self.tys.list(args).first().copied()
+                        }
+                        Kind::Opaque(..) | Kind::Param(_) => {
+                            if let Kind::Param(i) = self.kind(t)
+                                && self.local_witness(i).is_none()
+                            {
+                                return false;
+                            }
+                            return self.cx.sigs.traits.get(&id).is_some_and(|tr| {
+                                tr.associated
+                                    .iter()
+                                    .any(|a| a.token == member && !a.discard)
+                            });
+                        }
+                        _ => return false,
+                    }
+                }
+                false
+            }
             Kind::Tuple(l) => self.tys.list(l).iter().any(|&t| self.opaque_linear(t)),
             Kind::Array(e, _) | Kind::Slice(e) => self.opaque_linear(e),
             Kind::Adt(id, l) => self.cx.sigs.adts.get(&id).is_some_and(|a| {

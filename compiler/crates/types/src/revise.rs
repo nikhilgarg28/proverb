@@ -619,42 +619,8 @@ impl Sigs {
     /// declared at the same addresses, and the others after all rows. The
     /// old ones that have no successor are gone.
     fn take_in(&mut self, part: Sigs, old: &Rows, revised: &mut Revised) -> Pending {
-        let from = part.interner;
-        let mut memo = FastMap::default();
-        let interner = &mut self.interner;
-        let mut mv = |t: Ty| interner.import(&from, t, &mut memo);
-        let by_item = |items: &mut Vec<ItemId>| items.sort_unstable_by_key(|id| id.0);
-
-        let mut pending = Pending::default();
-        let mut adts: FastMap<ItemId, AdtSig> = part.adts.into_iter().collect();
-        pending.adts = adts.keys().copied().collect();
-        by_item(&mut pending.adts);
-        for id in &pending.adts {
-            adts.get_mut(id).expect("a row").map_types(&mut mv);
-        }
         let mut fns: Vec<FnSig> = part.fns.into_iter().collect();
-        fns.iter_mut().for_each(|f| f.map_types(&mut mv));
         let mut impls: Vec<ImplSig> = part.impls.into_iter().collect();
-        impls.iter_mut().for_each(|imp| imp.map_types(&mut mv));
-        let mut traits: FastMap<ItemId, TraitSig> = part.traits.into_iter().collect();
-        pending.traits = traits.keys().copied().collect();
-        by_item(&mut pending.traits);
-        for id in &pending.traits {
-            traits.get_mut(id).expect("a row").map_types(&mut mv);
-        }
-        let mut values: Vec<(ItemId, Ty)> = part.values.into_iter().collect();
-        values.sort_unstable_by_key(|(id, _)| id.0);
-        values.iter_mut().for_each(|(_, ty)| *ty = mv(*ty));
-        let mut props: Vec<(ItemId, PropSig)> = part.props.into_iter().collect();
-        props.sort_unstable_by_key(|(id, _)| id.0);
-        props.iter_mut().for_each(|(_, p)| p.map_types(&mut mv));
-        let written: Vec<_> = (from.written.iter())
-            .map(|&(t, file, node)| (mv(t), file, node))
-            .collect();
-        for (t, file, node) in written {
-            Store::written(&mut self.interner, t, file, node);
-        }
-
         // Implementations first: a function names the one that it is in.
         let first = self.impls.unrecorded().len();
         let mut next = first;
@@ -684,6 +650,52 @@ impl Sigs {
             revised.gone.iter().map(|(_, id)| id.0 as usize),
             numbers.collect::<Vec<_>>().into_iter().zip(fns),
         );
+        // Opaque types name their declaring function, not its position
+        // in this edit. Relocate those identities before interning types,
+        // just as we do for methods and associated constants below.
+        let mut from = part.interner;
+        from.map_items(Some, &mut |id, _| Some(id), &mut |id| {
+            Some(FnId(now[id.0 as usize] as u32))
+        })
+        .expect("the part keeps all its declarations");
+        let mut memo = FastMap::default();
+        let interner = &mut self.interner;
+        let mut mv = |t: Ty| interner.import(&from, t, &mut memo);
+        let by_item = |items: &mut Vec<ItemId>| items.sort_unstable_by_key(|id| id.0);
+
+        let mut pending = Pending::default();
+        let mut adts: FastMap<ItemId, AdtSig> = part.adts.into_iter().collect();
+        pending.adts = adts.keys().copied().collect();
+        by_item(&mut pending.adts);
+        for id in &pending.adts {
+            adts.get_mut(id).expect("a row").map_types(&mut mv);
+        }
+        for &i in &now {
+            self.fns
+                .original_mut(i)
+                .expect("a revised function")
+                .map_types(&mut mv);
+        }
+        impls.iter_mut().for_each(|imp| imp.map_types(&mut mv));
+        let mut traits: FastMap<ItemId, TraitSig> = part.traits.into_iter().collect();
+        pending.traits = traits.keys().copied().collect();
+        by_item(&mut pending.traits);
+        for id in &pending.traits {
+            traits.get_mut(id).expect("a row").map_types(&mut mv);
+        }
+        let mut values: Vec<(ItemId, Ty)> = part.values.into_iter().collect();
+        values.sort_unstable_by_key(|(id, _)| id.0);
+        values.iter_mut().for_each(|(_, ty)| *ty = mv(*ty));
+        let mut props: Vec<(ItemId, PropSig)> = part.props.into_iter().collect();
+        props.sort_unstable_by_key(|(id, _)| id.0);
+        props.iter_mut().for_each(|(_, p)| p.map_types(&mut mv));
+        let written: Vec<_> = (from.written.iter())
+            .map(|&(t, file, node)| (mv(t), file, node))
+            .collect();
+        for (t, file, node) in written {
+            Store::written(&mut self.interner, t, file, node);
+        }
+
         for (&i, &at) in now.iter().zip(&places) {
             let id = FnId(i as u32);
             match old.fns.get(&at) {

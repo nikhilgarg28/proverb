@@ -12050,6 +12050,32 @@ impl<'a> Body<'a> {
     }
 
     fn run(&mut self, b: &t::Block) -> R<Closed> {
+        // Keep the source telescope in the logical context. These definitions
+        // specialize to the witness in Core, but are parameters during search.
+        let mut declared = BTreeSet::new();
+        for (node, u) in self.opaque {
+            let Some((_, params)) = &u.public else {
+                continue;
+            };
+            for (name, ty) in params {
+                if !declared.insert(name.clone()) {
+                    continue;
+                }
+                let Ok([snap, model, reader, ..]) = self.tys.type_arg_terms(*node, *ty) else {
+                    continue;
+                };
+                let sort = c::terms::mk::sort(self.st, 1);
+                let snap = self.id(&snap);
+                let model = self.id(&model);
+                let reader = self.id(&reader);
+                let a = c::terms::mk::var(self.st, name);
+                let r = c::terms::mk::var(self.st, &c::kernel::model_name(name));
+                let arrow = c::terms::mk::pi(self.st, a, r);
+                self.let_known(name.clone(), sort, snap);
+                self.let_known(c::kernel::model_name(name), sort, model);
+                self.let_known(c::kernel::model_fn_name(name), arrow, reader);
+            }
+        }
         // a logical parameter that is `mut` is a kept binding
         // (`logic.kept`)
         for h in self.contract.clone() {
@@ -16158,7 +16184,7 @@ impl<'a> Body<'a> {
         // subsequent calls and control flow introduce other logical names.
         let hidden = match &dest {
             Dest::Place(p @ c::Place::Loc { .. }, _)
-                if self.source_use(e.node).is_some_and(|u| u.witness) =>
+                if self.source_use(e.node).is_some_and(|u| u.public.is_some()) =>
             {
                 Some(p.clone())
             }
@@ -16181,9 +16207,12 @@ impl<'a> Body<'a> {
     /// Keep the source abstraction on each newly bound witness, including
     /// parts extracted by a pattern from a compound return value.
     fn record_opaque(&mut self, node: t::NodeId, ty: t::TyId, place: &c::Place) {
-        if let Some(t) = self.place_snapshot(place)
+        if let Some((public, _)) = self.source_use(node).and_then(|u| u.public.as_ref())
+            && let Ok([domain, range, reader, ..]) = self.tys.type_arg_terms(node, *public)
+            && let Some(t) = self.place_snapshot(place)
             && let Ok(snap) = self.tys.snapshot_type(node, ty)
             && let Ok(model) = self.tys.model_type(node, ty)
+            && let Ok(image) = self.tys.model_of(node, ty, t.clone())
         {
             let value = self.id(&t);
             let snapshot = self.id(&snap);
@@ -16193,17 +16222,18 @@ impl<'a> Body<'a> {
                 ty: search::entry(self.st, snapshot),
                 value,
             });
-            if snap != model
-                && let Ok(image) = self.tys.model_of(node, ty, t)
-            {
-                let value = self.id(&image);
-                let ty = self.id(&model);
-                self.push(Frame::LetE {
-                    x: format!("{x}.model"),
-                    ty: search::entry(self.st, ty),
-                    value,
-                });
-            }
+            let image = self.id(&image);
+            let model = self.id(&model);
+            self.push(Frame::LetE {
+                x: format!("{x}.model"),
+                ty: search::entry(self.st, model),
+                value: image,
+            });
+            let domain = self.id(&domain);
+            let range = self.id(&range);
+            let reader = self.id(&reader);
+            let ty = c::terms::mk::pi(self.st, domain, range);
+            self.let_known(format!("{x}.public"), ty, reader);
         }
     }
 
@@ -22561,7 +22591,10 @@ impl<'a> Body<'a> {
             let dst = c::Place::Loc { x: name };
             self.write(dst.clone(), r);
             let local = &self.locals[x.0 as usize];
-            if self.source_use(local.node).is_some_and(|u| u.witness) {
+            if self
+                .source_use(local.node)
+                .is_some_and(|u| u.public.is_some())
+            {
                 self.record_opaque(local.node, local.ty, &dst);
             }
             if consume {

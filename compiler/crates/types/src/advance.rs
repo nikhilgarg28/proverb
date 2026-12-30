@@ -309,7 +309,9 @@ impl ResidentBodies {
             }
             (None, None) => return,
         };
-        if !saved.sigs.hidden.is_empty() || !saved.sigs.hidden_reads.is_empty() {
+        // A declaration edit can introduce the very first opaque result.
+        // Its provider must be discovered before the new callers are exported.
+        if edit.is_some() || !saved.sigs.hidden.is_empty() || !saved.sigs.hidden_reads.is_empty() {
             let (Some(base), Some(next)) = (base.as_ref(), next.as_mut()) else {
                 return;
             };

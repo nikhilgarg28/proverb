@@ -660,6 +660,9 @@ struct Extra(std::cell::OnceCell<Box<(crate::ty::Interner, Extra)>>);
 type OpaquePaths = Vec<Vec<String>>;
 
 struct Emit<'a> {
+    /// During proof type emission, do not unfold an existential witness.
+    public: Option<Vec<(Ty, String)>>,
+    witness_names: FastMap<Ty, String>,
     owner: Option<crate::items::ImplId>,
     projecting: Vec<Ty>,
     /// Where the types found while emitting are kept.
@@ -904,6 +907,8 @@ impl<'a> Emit<'a> {
             resolved,
             sigs,
             body,
+            public: None,
+            witness_names: FastMap::default(),
             generics,
             value_params: Vec::new(),
             field_params: Vec::new(),
@@ -1541,6 +1546,22 @@ impl<'a> Emit<'a> {
     }
 
     fn ty_in(&mut self, at: Node<'_>, ty: Ty, args: Option<&[t::TyId]>) -> R<t::TyId> {
+        if let Some(parameters) = &mut self.public
+            && (matches!(self.view.kind(ty), Kind::Opaque(..))
+                || (args.is_none()
+                    && matches!(self.view.kind(ty),Kind::Param(i) if self.body.let_hidden.iter().any(|h|h.0==i))))
+        {
+            let n = self.witness_names.len();
+            let name = self
+                .witness_names
+                .entry(ty)
+                .or_insert_with(|| format!("$some{n}"))
+                .clone();
+            if !parameters.iter().any(|(t, _)| *t == ty) {
+                parameters.push((ty, name.clone()));
+            }
+            return Ok(self.intern(t::Ty::Param(name)));
+        }
         let out = match self.view.kind(ty) {
             Kind::Int(i) => t::Ty::Int(int_ty(i)),
             Kind::Float(w) => t::Ty::Float { width: w as u32 },
@@ -2112,7 +2133,7 @@ impl<'a> Emit<'a> {
     fn opaque_use(&self, ty: Ty) -> Option<t::OpaqueUse> {
         let linear = self.opaque_paths(ty, None, &mut vec![])?;
         Some(t::OpaqueUse {
-            witness: matches!(self.view.kind(ty), Kind::Opaque(..) | Kind::Param(_)),
+            public: None,
             by_move: !self.is_copy(ty),
             linear,
         })
@@ -2149,8 +2170,18 @@ impl<'a> Emit<'a> {
             }
             // A projection through an opaque receiver may normalize to a
             // Copy representation. Its public bounds still govern moves.
-            Kind::Associated(_, _, l, _) => {
+            Kind::Associated(id, member, l, _) => {
                 self.opaque_paths(*self.view.list(l).first()?, args, active)?;
+                if self
+                    .sigs
+                    .traits
+                    .get(&id)?
+                    .associated
+                    .iter()
+                    .any(|a| a.token == member && !a.discard)
+                {
+                    paths.push(vec![]);
+                }
             }
             Kind::Tuple(l) => {
                 let mut found = false;
@@ -2217,7 +2248,7 @@ impl<'a> Emit<'a> {
             .unwrap_or(ty)
     }
 
-    fn opaque_uses(&self) -> Vec<(t::NodeId, t::OpaqueUse)> {
+    fn opaque_uses(&mut self) -> Vec<(t::NodeId, t::OpaqueUse)> {
         if self.sigs.hidden.is_empty() && self.body.let_hidden.is_empty() {
             return vec![];
         }
@@ -2239,6 +2270,32 @@ impl<'a> Emit<'a> {
             }
         }
         out.sort_by_key(|p| p.0);
+        // Use the ordinary type emitter for every nesting depth. Only
+        // the treatment of the witness itself differs from runtime emission.
+        for (node, u) in &mut out {
+            let Some(ty) = self
+                .body
+                .locals
+                .get(&node.0)
+                .map(|l| l.ty)
+                .or_else(|| self.body.exprs.get(&node.0).copied())
+            else {
+                continue;
+            };
+            let at = self.node(node.0);
+            self.public = Some(vec![]);
+            let public = self.ty(at, ty);
+            let params = self.public.take().unwrap();
+            if !params.is_empty()
+                && let Ok(public) = public
+                && let Ok(subst) = params
+                    .into_iter()
+                    .map(|(ty, name)| self.ty(at, ty).map(|id| (name, id)))
+                    .collect::<R<Vec<_>>>()
+            {
+                u.public = Some((public, subst));
+            }
+        }
         out
     }
 

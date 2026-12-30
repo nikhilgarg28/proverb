@@ -634,3 +634,188 @@ fn main() -> u32 {{ let m = h0().mk(); let _k = m; m.tag() }}"
         );
     }
 }
+
+#[test]
+fn opaque_proofs_agree_with_generic_callers() {
+    let w = Workspace::new();
+    for (body, valid) in [
+        ("let p = [a, a]; prove!(p === p);", true),
+        ("let p = Some((a, 1u32)); prove!(p === p);", true),
+        ("let p = ((a, 1u32), 2u32); prove!(p === p);", true),
+        (
+            "let p = M { v: a, n: 1 }; let q = M { v: a, n: 1 }; prove!(p === q);",
+            true,
+        ),
+        ("let p = (a, 1u32); let q = same(p); prove!(p === q);", true),
+        ("let (u,b)=pair();let c=same(u);prove!(u===c);", true),
+        ("let p=pair(); let (u,b)=p;let q=(u,b);prove!(p===q);", true),
+        ("let p=[a,a];let q=same(p);prove!(p===q);", true),
+        ("let b=same(a);let p=[a,a];let q=[a,b];prove!(p===q);", true),
+        ("let (u,b) = pair(); prove!(u === b);", false),
+        ("let b=mk(); let p=[a,a];let q=[a,b];prove!(p===q);", false),
+        (
+            "let b=mk(); let p=Some((a,1u32));let q=Some((b,1u32));prove!(p===q);",
+            false,
+        ),
+    ] {
+        for witness in [
+            "generic",
+            "3u32",
+            "()",
+            "true",
+            "[1u32,2u32]",
+            "(1u32,2u32)",
+        ] {
+            let caller = if witness == "generic" {
+                format!(
+                    "fn f<S:Copy>(a:S,b:S,ab:(S,S)){{ {} }}",
+                    body.replace("pair()", "ab").replace("let b=mk();", "")
+                )
+            } else {
+                format!(
+                    "fn mk()->Some<|S: Copy| -> S> {{ {witness} }}
+                    fn pair()->Some<|S: Copy| -> (S,S)> {{ ({witness},{witness}) }}
+                    fn f(){{let a=mk(); {body} }}"
+                )
+            };
+            w.write(
+                "main.prvb",
+                format!(
+                    "struct M<T> {{ v:T, n:u32 }}
+                fn same<T: Copy>(x:T)->(r:T) gives(@(r === x)) {{x}}
+                {caller}
+                fn main(){{}}"
+                ),
+            );
+            let out = w.run(&["check", "main.prvb"]);
+            let err = String::from_utf8_lossy(&out.stderr);
+            assert!(
+                out.status.success() == valid
+                    && (valid || err.contains("P0312"))
+                    && !err.contains("P09"),
+                "{witness}: {body}: {err}"
+            );
+        }
+    }
+}
+
+#[test]
+fn associated_discard_requires_a_public_promise() {
+    let w = Workspace::new();
+    for hidden in ["A", "B"] {
+        for (body, valid) in [
+            ("let m=h().mk();", false),
+            ("let _=h().mk();", false),
+            ("let p=W{v:h().mk()};", false),
+            (
+                "let x=Slot::Full(h().mk());match x {Slot::Full(_)=>{},Slot::Empty=>{}}",
+                false,
+            ),
+            ("let v=h().mk();if c {v.end();}", false),
+            ("let x=h().mk();x.end();", true),
+            (
+                "let x=Slot::Full(h().mk());match x {Slot::Full(a)=>a.end(),Slot::Empty=>{}}",
+                true,
+            ),
+        ] {
+            w.write(
+                "main.prvb",
+                format!(
+                    "trait Fin {{fn end(self);}}
+impl Fin for u32 {{ fn end(self){{}} }}
+trait Mk {{ type Out: Fin + ?Discard; fn mk(self) -> Self::Out; }}
+struct A {{}}
+struct B {{}}
+#[derive(!Discard)]
+struct Linear {{ n:u32 }}
+impl Fin for Linear {{ fn end(self) {{let Linear {{n}}=self;}} }}
+impl Mk for A {{ type Out=u32; fn mk(self)->u32 {{1u32}} }}
+impl Mk for B {{ type Out=Linear; fn mk(self)->Linear {{ Linear {{n: 1}} }} }}
+struct W<T:?Discard>{{v:T}}
+enum Slot<T:?Discard> {{Full(T),Empty}}
+fn h() -> Some<|S: Mk| -> S> {{ {hidden} {{}} }}
+fn f(c:bool){{{body}}}
+fn main(){{}}"
+                ),
+            );
+            let out = w.run(&["check", "main.prvb"]);
+            let err = String::from_utf8_lossy(&out.stderr);
+            assert!(
+                out.status.success() == valid
+                    && (valid || err.contains("P0311") || err.contains("P0245"))
+                    && !err.contains("P09"),
+                "{hidden}: {body}: {err}"
+            );
+        }
+    }
+}
+
+/// Cross the constructors rather than testing each at just one depth.
+/// Keep the generic caller and its existential versions in the same live
+/// workspace so that changes in function numbering also exercise replay.
+#[test]
+fn opaque_constructor_products_preserve_public_equations() {
+    let w = Workspace::new();
+    let constructors = [
+        "(@,1u32)",
+        "(2u32,@)",
+        "Some(@)",
+        "[@,@]",
+        "M{v:@,n:1}",
+        "E::L(@)",
+    ];
+    for witness in [
+        "generic",
+        "3u32",
+        "()",
+        "true",
+        "[1u32,2u32]",
+        "(1u32,2u32)",
+    ] {
+        let mut program = String::from(
+            "#[derive(Copy)]
+struct M<T> { v:T, n:u32 }
+#[derive(Copy)]
+enum E<T> { L(T), R }
+fn same<T:Copy>(x:T)->(r:T) gives(@(r === x)) { x }
+fn main() {}
+",
+        );
+        if witness != "generic" {
+            program.push_str(&format!("fn mk()->Some<|S:Copy|->S>{{{witness}}}\n"));
+        }
+        for (i, outer) in constructors.iter().enumerate() {
+            for (j, inner) in constructors.iter().enumerate() {
+                let shape = outer.replace('@', inner);
+                let make = |name: &str| shape.replace('@', name);
+                let head = if witness == "generic" {
+                    "<S:Copy>(a:S){"
+                } else {
+                    "(){let a=mk();"
+                };
+                program.push_str(&format!(
+                    "fn test{i}_{j}{head}
+                    let b=same(a);
+                    let p={};
+                    let q={};
+                    let r={};
+                    let t=same(p);
+                    prove!(p === q);
+                    prove!(p === r);
+                    prove!(p === t);
+                }}\n",
+                    make("a"),
+                    make("a"),
+                    make("b")
+                ));
+            }
+        }
+        w.write("main.prvb", program);
+        let out = w.run(&["check", "main.prvb"]);
+        assert!(
+            out.status.success(),
+            "{witness}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+}
