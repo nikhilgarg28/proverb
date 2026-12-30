@@ -5,11 +5,12 @@
 
 use super::super::holes::{instantiate, map_free, shift, subst_under, unshift};
 use super::super::{Env, SnapShape, trees};
-use super::{by_name, equation_name};
+use super::{BY, EQUATION, by_name, equation_name};
 use c::tree as t_;
 use c::{ShapeTree, TmTree};
 use proverb_core::chapter13 as c;
 use proverb_core::chapter13::snaps;
+use proverb_core::proof_kernel::Level;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -122,6 +123,48 @@ impl Env {
         let d = self.sized(name)?;
         let n = d.params().len();
         Some((0..n).map(|i| self.stores(name, i, &mut vec![])).collect())
+    }
+
+    /// Which argument of the type the kernel names `name` gives each of its
+    /// levels; none for a level that no argument gives. What is defined with
+    /// the type takes the same ones.
+    fn level_slots(&self, name: &str) -> Vec<Option<usize>> {
+        let Some(owner) = snaps::owner(name) else {
+            return self.adt_slots(name).into_iter().map(Some).collect();
+        };
+        let (Some(d), Some((ps, _))) = (self.snap_shapes.get(owner), self.core_params(owner))
+        else {
+            return vec![];
+        };
+        // the levels are numbered over the whole scope of the declaration
+        let names = self.runtime_level_names(ps);
+        let slots = names.iter().map(|n| d.params.iter().position(|x| x == n));
+        let mut slots: Vec<_> = slots.collect();
+        let used = slots.iter().rposition(Option::is_some);
+        slots.truncate(used.map_or(0, |last| last + 1));
+        slots
+    }
+
+    /// The levels that the type the kernel names `name`, its constructors and
+    /// its size take at `args`.
+    pub(in super::super) fn size_levels(&self, name: &str, args: &[TmTree]) -> Vec<Level> {
+        let at = |i: Option<usize>| i.and_then(|i| args.get(i));
+        let slots = self.level_slots(name).into_iter();
+        slots
+            .map(|i| at(i).map_or(Level::Num(1), |t| self.level_of(t)))
+            .collect()
+    }
+
+    /// The same slots for a definition of a size or of an equation of one.
+    pub(in super::super) fn size_constant_slots(&self, c: &str) -> Option<Vec<Option<usize>>> {
+        let of = match c.strip_suffix(EQUATION) {
+            // of a type, or of a constructor
+            Some(of) if self.sized(of).is_none() => of.rsplit_once('.')?.0,
+            Some(of) => of,
+            None => c.strip_suffix(BY)?,
+        };
+        self.sized(of)?;
+        Some(self.level_slots(of))
     }
 
     /// The kernel's name of the type at `path`, where that type has a size.
@@ -316,9 +359,10 @@ impl Env {
         let stored = self.size_functions(name)?;
         let functions = (args.iter().zip(stored)).filter(|(_, stored)| *stored);
         let functions = functions.map(|(t, _)| self.size_function(t));
-        let args = args.iter().map(|t| (*t).clone());
-        let all: Vec<TmTree> = args.chain(functions).chain([x]).collect();
-        Some(t_::apps(t_::c(&by_name(name), &[]), all))
+        let args: Vec<TmTree> = args.iter().map(|t| (*t).clone()).collect();
+        let by = t_::at_levels(&by_name(name), self.size_levels(name, &args));
+        let all: Vec<TmTree> = args.into_iter().chain(functions).chain([x]).collect();
+        Some(t_::apps(by, all))
     }
 
     /// The size of the values of the type `t`, as a function.
@@ -343,9 +387,10 @@ impl Env {
     ) -> Option<(TmTree, TmTree)> {
         let d = self.sized(name)?;
         let shapes = d.fields();
+        let levels = self.size_levels(name, args);
         let head = |c: &str| {
             let all = args.iter().chain(functions).cloned();
-            t_::apps(t_::c(c, &[]), all)
+            t_::apps(t_::at_levels(c, levels.clone()), all)
         };
         let (parts, whole, values, proof) = match of {
             Of::Struct(x, names) => {
@@ -374,7 +419,9 @@ impl Env {
             .chain((values.into_iter().enumerate()).map(|(i, v)| (value_var(i), v)))
             .collect();
         let size = t_::app(head(&by_name(name)), whole);
-        let sum = subst_under(&sum, &sub);
+        let mut sum = subst_under(&sum, &sub);
+        // a size in it takes the levels of what the parameters stand for
+        self.field_levels(&mut sum, &[]);
         Some((proof, t_::eq(t_::c("Nat", &[]), size, sum)))
     }
 }
@@ -406,7 +453,7 @@ fn type_at(t: &TmTree) -> Option<(&str, Vec<&TmTree>)> {
 struct Pair<'a> {
     /// The arguments and universes that `PSigma` and what reads a pair take.
     args: Vec<&'a TmTree>,
-    levels: Vec<proverb_core::proof_kernel::Level>,
+    levels: Vec<Level>,
     first: &'a TmTree,
     second: &'a TmTree,
 }
@@ -415,7 +462,10 @@ impl Pair<'_> {
     /// What `get` reads of the pair `x`.
     fn part(&self, get: &str, x: &TmTree) -> TmTree {
         let args = self.args.iter().map(|a| (*a).clone());
-        t_::apps(t_::at_levels(get, self.levels.clone()), args.chain([x.clone()]))
+        t_::apps(
+            t_::at_levels(get, self.levels.clone()),
+            args.chain([x.clone()]),
+        )
     }
 }
 

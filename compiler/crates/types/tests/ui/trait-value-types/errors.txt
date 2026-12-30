@@ -1,29 +1,3 @@
-error[P0225]: `Full<T>` does not satisfy `Send` required by `smaller`
-    --> std/boxed_impl.prvb:192:21
-     |
- 192 |         let state = Claim::smaller(b.cell, |s| Full::measure_by(s, f));
-     |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Full<T>` is not known to satisfy `Send`
-    ::: foundation/corp/corp.prvb:1714:38
-     |
-1714 | impl<K: ?Discard, I: Logical + Copy, G: ?Discard, i: I> Claim<K, I, G, i> {
-     |                                      - `G` requires `Send` by default
-     |
-     = `Full<T>` is a right to a `T`, which is marked `?Send`
-help: use a type with `Send` evidence, or change the function's declared requirements and check its body again
-
-error[P0225]: `Live<T>` does not satisfy `Send` required by `smaller`
-    --> std/vec_impl.prvb:2726:13
-     |
-2726 |             corp::Claim<
-     |             ^^^^^^^^^^^^ `Live<T>` is not known to satisfy `Send`
-    ::: foundation/corp/corp.prvb:1714:38
-     |
-1714 | impl<K: ?Discard, I: Logical + Copy, G: ?Discard, i: I> Claim<K, I, G, i> {
-     |                                      - `G` requires `Send` by default
-     |
-     = `Live<T>` is a right to a `T`, which is marked `?Send`
-help: use a type with `Send` evidence, or change the function's declared requirements and check its body again
-
 warning[W0002]: the parameter `v` is never used
   --> app/main.prvb:31:13
    |

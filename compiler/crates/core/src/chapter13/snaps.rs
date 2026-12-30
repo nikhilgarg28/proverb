@@ -14,7 +14,7 @@ use super::terms::{
 };
 use super::{Definition, LogicalTy, Program};
 use crate::layered::{Keyed, LayeredVec};
-use crate::proof_kernel::{CheckedLogicEnv, Ctor, Inductive, Term, stored};
+use crate::proof_kernel::{CheckedLogicEnv, Ctor, Inductive, stored};
 use crate::shared::SharedTerm;
 use proverb_store::terms::{Id, Store, Sym};
 use serde::{Deserialize, Serialize};
@@ -520,19 +520,16 @@ pub fn mentions_itself(i: &Inductive) -> bool {
     (i.ctors.iter()).any(|c| c.r#type.read(in_field) == Some(true))
 }
 
-/// The type of the recursor `rec` at the universe `u`, as `env` has it.
+/// The type of the recursor `rec` at the universe `u`, as `env` has it, over
+/// the level parameters of its type.
 pub fn recursor_type(
     st: &mut Store,
     env: &mut CheckedLogicEnv,
     rec: &str,
     u: u32,
 ) -> Result<Tm, String> {
-    let rec = Term::Constant {
-        name: rec.to_string(),
-        levels: vec![u.into()],
-    };
-    let checked = env.with_store(st, |env| env.infer(rec))?;
-    stored::intern(st, checked.type_()).map(super::terms::TmId)
+    let ty = env.with_store(st, |env| env.recursor_type(rec, u))?;
+    stored::intern(st, &ty).map(super::terms::TmId)
 }
 
 /// Checks the snapshot types of `p` at the positions `rows`, the logic

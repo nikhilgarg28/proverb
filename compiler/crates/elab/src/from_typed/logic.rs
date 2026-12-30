@@ -3174,9 +3174,7 @@ impl Types<'_> {
         }
         let ty = self.snapshot_type(node, of)?;
         let (name, params) = match &ty {
-            c::TmTree::ShapeTy { s }
-                if let c::ShapeTree::Named { name, args } = &**s =>
-            {
+            c::TmTree::ShapeTy { s } if let c::ShapeTree::Named { name, args } = &**s => {
                 (c::snaps::type_name(name), args.clone())
             }
             ty => match super::trees::spine(ty) {
@@ -3188,7 +3186,11 @@ impl Types<'_> {
             return unsupported(node, "the size of a value of this type");
         };
         let count = stored.iter().filter(|s| **s).count();
-        let by = t_::apps(t_::c(&sizes::by_name(&name), &[]), params.clone());
+        let levels = self.env.size_levels(&name, &params);
+        let by = t_::apps(
+            t_::at_levels(&sizes::by_name(&name), levels.clone()),
+            params.clone(),
+        );
         let Some(args) = args else {
             return match (member, count) {
                 (t::SizeMember::Equation(_), _) => {
@@ -3249,7 +3251,7 @@ impl Types<'_> {
                         return unsupported(node, "a size of this variant");
                     };
                     let all = params.iter().chain(values).cloned();
-                    t_::apps(t_::c(&c, &[]), all)
+                    t_::apps(t_::at_levels(&c, levels.clone()), all)
                 }
             })
         };
@@ -12522,6 +12524,7 @@ impl super::Env {
         vars: &[(String, proverb_core::proof_kernel::Level)],
     ) {
         use c::TmTree as T;
+        use proverb_core::proof_kernel::Level;
         let path = name
             .strip_suffix(".rec")
             .or_else(|| {
@@ -12552,6 +12555,23 @@ impl super::Env {
             && let (Some(carrier), Some(level)) = (args.last(), levels.last_mut())
         {
             *level = self.level_under(carrier, vars);
+        }
+        let at_slot = |slot: usize, i: Option<usize>, levels: &[Level]| {
+            let Some(a) = i.and_then(|i| args.iter().rev().nth(i)) else {
+                return Level::Num(1);
+            };
+            // A closed telescope inside an unfolding already
+            // carries its instantiation. Its de Bruijn variables
+            // are outside the named environment used here.
+            match (&**a, levels.get(slot)) {
+                (T::Bound { .. }, Some(level)) => level.clone(),
+                _ => self.level_under(a, vars),
+            }
+        };
+        if let Some(slots) = self.size_constant_slots(name) {
+            let new = slots.into_iter().enumerate();
+            *levels = new.map(|(j, i)| at_slot(j, i, levels)).collect();
+            return;
         }
         let slots = if matches!(
             name,
@@ -12588,19 +12608,9 @@ impl super::Env {
             };
             *levels = slots
                 .into_iter()
-                .filter_map(|i| args.iter().rev().nth(i))
+                .filter(|i| *i < args.len())
                 .enumerate()
-                .map(|(slot, a)| {
-                    // A closed telescope inside an unfolding already
-                    // carries its instantiation. Its de Bruijn variables
-                    // are outside the named environment used here.
-                    if matches!(&**a, T::Bound { .. })
-                        && let Some(level) = levels.get(slot)
-                    {
-                        return level.clone();
-                    }
-                    self.level_under(a, vars)
-                })
+                .map(|(slot, i)| at_slot(slot, Some(i), levels))
                 .chain(motive)
                 .collect();
         }

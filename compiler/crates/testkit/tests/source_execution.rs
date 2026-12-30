@@ -918,6 +918,11 @@ fn recursion_on_run_time_values_ends_by_their_measure() {
     assert_source_returns_42(include_str!("source-runs/measure-of-lists-and-trees.prvb"));
 }
 
+#[test]
+fn a_measure_works_at_the_upper_type_level() {
+    assert_source_returns_42(include_str!("source-runs/measure-at-the-upper-level.prvb"));
+}
+
 /// The model of a type depends on its arguments' models alone where its
 /// fields do, so a fact about an `Option<Nat>` is one about an
 /// `Option<usize>` (`types.logical.model.structural`).

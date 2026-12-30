@@ -5813,13 +5813,7 @@ fn fill_definitions(
         if let Some(d) = i.checked_sub(first_size).map(|i| &sizes[i]) {
             let rec = format!("{}.rec", d.name);
             let stored = |name: &str| env.size_functions(name);
-            let level_params = waiting
-                .iter()
-                .flatten()
-                .chain(p.inductives.iter())
-                .chain(base.program.inductives.iter())
-                .find(|i| i.name == d.name)
-                .map_or(0, |i| i.level_params);
+            let level_params = k.view().level_params_of(&d.name);
             let made = sizes::definitions(
                 st,
                 &d.name,
