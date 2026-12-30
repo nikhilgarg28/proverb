@@ -292,26 +292,23 @@ impl FactSearch {
         self.check(k, st, l, a).ok_or(None)
     }
 
-    /// The proof of `a` for the hole `id` with no request, or why there is
-    /// none.
+    /// The proof of `a` for a hole with no request, or why there is none.
     pub(super) fn unasked(
         &self,
-        id: u32,
         kernel: &c::kernel::Kernel<'_>,
         st: &mut Store,
         l: &[(String, c::LogicalTy)],
         a: &c::LogicalTy,
     ) -> Result<Tm, Option<Why>> {
         if let Some((l, a)) = &open_bodies::opened(kernel, st, l, a) {
-            return self.unasked_as_is(id, kernel, st, l, a);
+            return self.unasked_as_is(kernel, st, l, a);
         }
-        self.unasked_as_is(id, kernel, st, l, a)
+        self.unasked_as_is(kernel, st, l, a)
     }
 
     /// [`Self::unasked`] in a scope whose `open` fns are opened.
     fn unasked_as_is(
         &self,
-        id: u32,
         kernel: &c::kernel::Kernel<'_>,
         st: &mut Store,
         l: &[(String, c::LogicalTy)],
@@ -659,15 +656,15 @@ impl c::check::Search for FactSearch {
         l: &[(String, c::LogicalTy)],
         a: &c::LogicalTy,
     ) -> Result<c::Tm, Option<Why>> {
-        let Some(id) = context.hole else {
+        if context.hole.is_none() {
             return Err(None);
-        };
+        }
         let kernel = context.kernel;
         let l = visible(l);
         if let Some(request) = context.request {
             return super::strategy::prove(self, kernel, st, &l, request, a);
         }
-        self.unasked(id, kernel, st, &l, a)
+        self.unasked(kernel, st, &l, a)
     }
 
     fn complete(

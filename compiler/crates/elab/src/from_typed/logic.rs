@@ -11883,10 +11883,6 @@ impl super::Env {
         t_::at_levels(name, levels)
     }
 
-    pub(super) fn eq(&self, ty: c::TmTree, a: c::TmTree, b: c::TmTree) -> c::TmTree {
-        t_::apps(t_::at_levels("Eq", [self.level_of(&ty)]), [ty, a, b])
-    }
-
     pub(super) fn large(&self, ty: &c::TmTree) -> bool {
         self.large_over(ty, &[])
     }
