@@ -5,7 +5,7 @@
 use foundation::logical::len;
 
 fn check(v: &Vec<u32, Malloc>)
-    needs(@(v.len() === len(model!(v))))
+    needs(@(v.len() === len(model!(v))), @(model!(v).len() === v.len()))
 {}
 
 fn main() {}
