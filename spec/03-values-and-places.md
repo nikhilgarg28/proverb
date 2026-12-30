@@ -228,10 +228,10 @@ the temporary. When the match exits, ordinary cleanup drops any parts
 left in that temporary before the enclosing computation continues.
 
 For an enum scrutinee, a by-value arm that binds a payload field may
-take the variant apart. If the enum is nonplain and an arm moves it,
-every arm consumes it. An arm that takes an enum variant apart drops
-the unbound payload when the arm ends. An arm that only tests a variant
-retains its place when the match does not require consumption.
+take the variant apart. A by-value match on a nonplain enum consumes it
+in every arm when any arm moves out of a variant. In other matches, a
+tag-only arm retains its place. An arm that takes an enum variant apart
+drops the unbound payload when the arm ends.
 
 r[values.match.assign]
 In an arm of a `match &mut` whose pattern binds no names, the whole

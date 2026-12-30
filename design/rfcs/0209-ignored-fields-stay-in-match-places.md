@@ -1,4 +1,4 @@
-# RFC 0208: Ignored fields stay in match places
+# RFC 0209: Ignored fields stay in match places
 
 - **Status:** accepted
 - **Issue:** issues/ignored-fields-in-match-places.md

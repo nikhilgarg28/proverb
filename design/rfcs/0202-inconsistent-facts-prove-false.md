@@ -147,6 +147,17 @@ address more than one site.
 | `std/result.prvb` | `131:21`, `136:21`, `200:21`, `205:21` |
 | `std/slice/body.prvb` | `3386:13`, `3803:13`, `3811:13`, `5015:5`, `5169:5` |
 
+At each site, the existing contradiction proof supplies the argument
+to an explicit `unreachable(..)`. In `id_eq_sound`, for example:
+
+```proverb
+TypeId::App(_, _) => prove!(_) by |g: Goal| g.search(names!(id_eq)),
+```
+
+```proverb
+TypeId::App(_, _) => unreachable(prove!(_) by |g: Goal| g.search(names!(id_eq))),
+```
+
 Two of 2,635 standalone litmus programs and one package change from
 acceptance to P0312. The package audit attempted 2,324 of 2,806
 entries. Another 482 are pending, paper-only or lack a source entry.
