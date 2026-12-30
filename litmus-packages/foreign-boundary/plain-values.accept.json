@@ -1,0 +1,12 @@
+{
+  "question": "May every kind of plain value be a parameter of a defined extern function?",
+  "spec": [
+    "foreign.value"
+  ],
+  "rfc": "0115",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "#[derive(Copy)]\npub extern struct Point { x: f64, y: f64 }\n\npub extern fn shift(p: Point, by: f64) -> Point { Point { x: by, y: p.y } }\npub extern fn wide(a: u64, b: i64, c: usize, d: isize, e: f32) -> u64 { a }\npub extern fn is_digit(c: char) -> bool { c == '7' }\npub extern fn has_next(p: Option<Ptr<u8>>) -> bool { p.is_some() }\npub extern fn same(p: Ptr<u8>) -> Ptr<u8> { p }\npub extern fn is_set(f: Option<extern fn(u32) -> u32>) -> bool { f.is_some() }\n"
+  }
+}
