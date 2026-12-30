@@ -18,7 +18,7 @@ use crate::bytes::{pad16, u32_at, u64_at};
 
 pub const MAGIC: [u8; 8] = *b"PRVBSTOR";
 /// Changes whenever any stored layout changes.
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;
 const HEADER: usize = 64;
 
 /// The kinds of section a file may hold. A reader asks for the kinds it

@@ -56,7 +56,9 @@ pub(super) fn body(k: &c::kernel::Kernel<'_>, st: &mut Store, t: Tm, left: &mut 
         let (head, args) = mk::spine(st, t);
         let name = mk::as_const(st, head).filter(|name| k.is_open(name))?;
         let name = name.to_owned();
-        let mut value = k.body(st, &name)?;
+        let (_, levels, _) = super::term::spine(st, head)?;
+        let value = k.body(st, &name)?;
+        let mut value = c::instantiate_levels(st, value, &levels)?;
         for &arg in &args {
             let View::Lam { body, .. } = st.tm_view(value) else {
                 return None;

@@ -1016,6 +1016,7 @@ fn run(
                             result = check::check_written_types(&cx, id);
                         }
                         typed_out::Header::Impl(i) => {
+                            result = check::check_impl_header(&cx, ImplId(i as u32));
                             for k in 0..sigs.impls[i].associated.len() {
                                 let r = check::check_associated(&cx, ImplId(i as u32), k);
                                 result.diags.extend(r.diags);

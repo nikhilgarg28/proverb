@@ -1157,6 +1157,12 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
     ) -> Chk<()> {
         let k = self.k;
         need!(
+            cs.iter()
+                .all(|t| k.type_level_ok(self.st, &s.logic, t, false)),
+            Rule::LevelCheck,
+            "a hidden type must be ordinary"
+        );
+        need!(
             super::any::in_any(&[], binders)
                 .iter()
                 .zip(cs)
@@ -1462,6 +1468,14 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             super::kinds_match(type_params, &f.types),
             Rule::CheckConst,
             "a const argument stands for a type, or a type for a const argument"
+        );
+        need!(
+            self.k.levels_ok(self.st, l, type_params, &f.types)
+                && f.evidence
+                    .iter()
+                    .all(|e| self.k.evidence_levels_ok(self.st, e)),
+            Rule::LevelCheck,
+            "a type argument has the wrong level"
         );
         need!(
             self.k.member_bounds(self.st, f),
@@ -4272,6 +4286,19 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
     pub fn check_stmt(&mut self, sig: &FnSig, j: Joins<'_>, s: State, st: &Stmt) -> Chk<()> {
         let (mut s, mut st, mut n) = (s, st, 0u32);
         loop {
+            {
+                let mut ok = true;
+                super::consts::written_here(st, &mut |w| {
+                    if let super::consts::Written::Ty(t) = w {
+                        ok = ok && self.k.type_levels_in(self.st, t, &s.logic);
+                    }
+                });
+                need!(
+                    ok,
+                    Rule::LevelCheck,
+                    "an argument of a type has the wrong level"
+                );
+            }
             match self.step(sig, j, s, st) {
                 Ok(Some((s1, rest))) => (s, st, n) = (s1, rest, n + 1),
                 Ok(None) => return Ok(()),
@@ -5525,11 +5552,11 @@ fn check_pass<'k>(
     body: &Stmt,
     search: Option<&'k dyn Search>,
 ) -> Chk<BodyResult> {
+    let entry = entry_state(k, st, sig);
     if sig.erased {
         erase::erased_sig(k, st, sig)?;
         erase::erased_body(k, st, body)?;
     }
-    let entry = entry_state(k, st, sig);
     let logic = entry.logic.clone();
     let mut c = Checker::new(k, st);
     c.module = sig.module.clone();
@@ -5704,6 +5731,39 @@ fn traits_ok(k: &Kernel<'_>, st: &mut Store, base: Option<&Program>) -> Chk<()> 
 /// A default body is a function over `Self: I` and the trait's parameters,
 /// then the member's own, with the member's signature.
 fn trait_defaults_ok(k: &Kernel<'_>, st: &mut Store, t: &super::TraitDecl) -> Chk<()> {
+    {
+        need!(
+            t.param_decls.is_empty() || t.param_decls.iter().map(|p| &p.name).eq(&t.params),
+            Rule::CheckTrait,
+            "inconsistent parameter declarations in {}",
+            t.name
+        );
+        need!(
+            t.marked_params
+                .iter()
+                .all(|n| n == "Self" || t.params.contains(n))
+                && t.marked_assocs.iter().all(|n| t.assocs.contains(n)),
+            Rule::Level,
+            "unknown type marked in {}",
+            t.name
+        );
+        let lead = super::kernel::lead(st, t);
+        k.declaration_levels(st, &t.name, &lead, [])?;
+        for (m, sig) in &t.members {
+            need!(
+                !sig.type_params.iter().any(|p| p.any_level),
+                Rule::Level,
+                "a member cannot introduce a level parameter"
+            );
+            signature_levels(
+                k,
+                st,
+                m,
+                &[lead.as_slice(), sig.type_params.as_slice()].concat(),
+                sig,
+            )?;
+        }
+    }
     need!(
         t.maybe_linear_assocs.iter().all(|n| t.assocs.contains(n)),
         Rule::CheckTrait,
@@ -5869,6 +5929,16 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, i: &super::Impl) -> Chk<()> {
         let Some(t) = declared(&p.traits, &i.r#trait) else {
             fail!(Rule::CheckTrait, "no trait {}", i.r#trait)
         };
+        {
+            let under=k.scoped(i.type_params.clone());
+            k.declaration_levels(st,&i.name,&i.type_params,std::iter::once(&i.ty).chain(&i.args).chain(i.assoc_tys.iter().map(|(_,t)|t)))?;
+            let lead=super::kernel::lead(st,t);
+            let head:Vec<_>=std::iter::once(i.ty.clone()).chain(i.args.iter().cloned()).collect();
+            need!(under.levels_ok(st,&i.indices,&lead,&head), Rule::LevelCheck,"the implementation has an argument of the wrong level");
+            for (n,u) in &i.assoc_tys {
+                need!(under.type_level_ok(st,&i.indices,u,t.marked_assocs.contains(n)),Rule::LevelCheck,"the associated type has the wrong level");
+            }
+        }
         let vars: Vec<Name> = i
             .type_params
             .iter()
@@ -6017,6 +6087,23 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, i: &super::Impl) -> Chk<()> {
                 q.name
             );
         }
+        let mut types = vec![(Name::new("Self"), i.ty.clone())];
+        types.extend(t.params.iter().cloned().zip(i.args.iter().cloned()));
+        // Substitute the trait's indices together with its type variables.
+        // An implementation index may shadow a name in the trait.
+        let mut terms = super::kernel::index_names(&t.indices, &i.trait_indices);
+        if !i.argument_evidence.is_empty() {
+            let asked = super::kernel::Asked::by(|note| {for p in &t.param_decls {for b in &p.bounds { for x in &b.indices { x.any_var(st,note); } for t in b.args.iter().chain(b.bindings.iter().map(|(_,t)|t)) { t.any_term_var(st,note); } }}}); terms.extend(under.type_model_terms(st, &types, &[], &asked));
+        }
+        let mut proofs = i.argument_evidence.iter();
+        for (param, arg) in t.param_decls.iter().zip(&i.args) {
+            for bound in &param.bounds {
+                let goal = bound.subst_all(st, &types, &terms);
+                need!(proofs.next().is_some_and(|e| under.proves_bound(st,e,arg,&goal)),
+                    Rule::CheckEvidence, "unproved argument bound of {}", i.r#trait);
+            }
+        }
+        need!(proofs.next().is_none(), Rule::CheckEvidence, "extra trait argument evidence");
         for n in &t.assocs {
             let Some(value) = lookup(&i.assoc_tys, n.as_str()) else {
                 fail!(
@@ -6065,7 +6152,7 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, i: &super::Impl) -> Chk<()> {
             // an associated type with logical parameters is a function of
             // them
             let own = super::kernel::self_ev(st, i);
-            let assocs = t
+            let assocs:Vec<_> = t
                 .assocs
                 .iter()
                 .map(|n| {
@@ -6087,7 +6174,7 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, i: &super::Impl) -> Chk<()> {
                     as_.iter().rev().fold(m, |body, d| mk::lam(st, *d, body))
                 })
                 .collect();
-            let args = i.args.iter().map(|u| under.model_image(st, u)).collect();
+            let args:Vec<_> = i.args.iter().map(|u| under.model_image(st, u)).collect();
             let mut dicts = vec![];
             // each supertrait dictionary the interface takes is the one its
             // evidence gives, followed from the trait's own supertraits
@@ -6104,7 +6191,12 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, i: &super::Impl) -> Chk<()> {
                 dicts.push(w);
             }
             let me = under.model_image(st, &i.ty);
-            let want = super::kernel::dict_ty(st, t, me, args, assocs, dicts);
+            let models:Vec<_>=std::iter::once(me).chain(args).chain(assocs).collect();
+            let Some(interface)=under.interface_at(st,t,&models,&i.indices) else {
+                fail!(Rule::LevelCheck,"the trait's interface has the wrong levels");
+            };
+            let want = mk::apps(st,interface,models.into_iter().chain(dicts));
+
             let mut scope = under.scope_context(st).to_vec();
             scope.extend(i.indices.iter().cloned());
             if under
@@ -6155,6 +6247,7 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, i: &super::Impl) -> Chk<()> {
             // parameters; the member's own parameters by their bounds
             // (`core.check.evidence`)
             let mut evs = vec![(Name::new("Self"), vec![super::kernel::self_ev(st, i)])];
+            evs.extend(super::kernel::evidence_for(&t.param_decls, &i.argument_evidence));
             evs.extend(msig.type_params.iter().zip(&fs.type_params).map(|(u, v)| {
                 (u.name, super::kernel::bound_evs(v))
             }));
@@ -7967,7 +8060,7 @@ fn bound_ok(p: &Program) -> Chk<()> {
 /// (`Kernel.isDisjunction`).
 fn is_disjunction(d: &crate::proof_kernel::Inductive) -> bool {
     use super::tree::{apps, bound, c, lower_under, pi};
-    let prop = || TT::Sort { u: 0 };
+    let prop = || TT::Sort { u: 0.into() };
     let over = |body| lower_under(&[], &pi(prop(), pi(prop(), body)));
     // under `p`, `q` and a proof of the side
     let side = |i| pi(bound(i), apps(c("Or", &[]), [bound(2), bound(1)]));
@@ -8184,6 +8277,7 @@ fn drop_ok(
         let binder = |q: &super::TyParam| (q.r#const, q.maybe_linear, q.copy);
         q.name == p.name
             && binder(q) == binder(p)
+            && (q.any_level == p.any_level || (derived && p.any_level))
             && q.bounds.starts_with(&p.bounds)
             && (q.bounds[p.bounds.len()..].iter())
                 .all(|b| q.maybe_linear && drops.is_some_and(|t| t.name == b.r#trait))
@@ -9199,6 +9293,37 @@ fn check_foreign(k: &Kernel<'_>, st: &mut Store, sig: &FnSig) -> Chk<()> {
     Ok(())
 }
 
+/// A dependent type argument in a signature can refer to the preceding
+/// parameters. In particular its proof fields are checked in that scope.
+fn signature_levels(
+    k: &Kernel<'_>,
+    st: &mut Store,
+    name: &str,
+    params: &[TyParam],
+    sig: &FnSig,
+) -> Chk<()> {
+    k.declaration_levels(st, name, params, [])?;
+    let under = k.scoped(params.to_vec());
+    let mut l = sig.generic.clone();
+    for (i, t) in sig.signature_types().enumerate() {
+        if i == sig.params.len() {
+            l.extend(sig.needs.iter().map(|q| (q.name.clone(), q.ty.clone())));
+            l.extend(sig.gives.iter().take(sig.results).cloned());
+        }
+        if !under.type_levels_in(st, t, &l) {
+            return Err(CoreError::new(
+                Rule::LevelCheck,
+                "an argument of a type has the wrong level",
+            )
+            .in_decl(name));
+        }
+        if let Some((x, _)) = sig.params.get(i) {
+            l.push((x.clone(), under.snap(st, t)));
+        }
+    }
+    Ok(())
+}
+
 /// A represented tuple's snapshot binds each component at the universe
 /// selected by its proof position. Check that telescope even for an unused
 /// parameter or a function without a body. Only preceding binders are in scope.
@@ -9212,9 +9337,6 @@ fn check_tuple_signature(k: &Kernel<'_>, st: &mut Store, sig: &FnSig) -> Chk<()>
     let k = k.scoped(sig.type_params.clone());
     let mut logic = entry_logic(&k, st, sig);
     logic.extend(sig.gives.iter().take(sig.results).cloned());
-    let sort = LogicalTy::Ty {
-        r#type: mk::sort(st, 1),
-    };
     for (i, t) in sig.signature_types().enumerate() {
         if !dependent(t) {
             continue;
@@ -9228,7 +9350,7 @@ fn check_tuple_signature(k: &Kernel<'_>, st: &mut Store, sig: &FnSig) -> Chk<()>
         if let LogicalTy::Snap { s } = snap {
             let image = mk::shape_ty(st, s);
             need!(
-                k.has_type(st, ctx, &image, &sort),
+                k.sort_of(st, ctx, &image).is_some_and(|u| u != 0),
                 Rule::TypesTupleDependent,
                 "the dependent tuple's snapshot is ill-typed at its listed proof positions"
             );
@@ -9257,6 +9379,37 @@ fn declaration_checks(
         None => super::founded::founded_ok(st, p)?,
     }
     super::founded::finite_ok(p)?;
+    {
+        for d in &p.structs {
+            k.declaration_levels(st, &d.name, &d.type_params, [])?;
+            let under = k.scoped(d.type_params.clone());
+            let mut l = d.indices.clone();
+            for (x, t) in &d.fields {
+                if !under.type_levels_in(st, t, &l) {
+                    return Err(CoreError::new(
+                        Rule::LevelCheck,
+                        "an argument of a type has the wrong level",
+                    )
+                    .in_decl(&d.name));
+                }
+                l.push((x.clone(), under.snap(st, t)));
+            }
+        }
+        for d in &p.enums {
+            k.declaration_levels(
+                st,
+                &d.name,
+                &d.type_params,
+                d.variants.iter().flat_map(|v| &v.1),
+            )?;
+        }
+        for d in &p.statics {
+            k.declaration_levels(st, &d.name, &[], [&d.ty])?;
+        }
+        for (name, sig) in k.functions().admission_signatures() {
+            signature_levels(k, st, name, &sig.type_params, sig)?;
+        }
+    }
     bound_ok(p)?;
     copy_decls_ok(st, p, k.functions())?;
     p.structs
@@ -9417,6 +9570,11 @@ fn results_ok(k: &Kernel<'_>, st: &mut Store, (name, sig, defined): Declared<'_>
 }
 
 fn static_ok(k: &Kernel<'_>, st: &mut Store, d: &super::StaticDecl) -> Chk<()> {
+    need!(
+        k.type_level_ok(st, &[], &d.ty, false),
+        Rule::LevelCheck,
+        "a static must have ordinary type"
+    );
     let mut ty = k.norm_ty(st, &d.ty);
     let place = ty.clone();
     if d.mutable {
@@ -9933,6 +10091,7 @@ impl Session {
             let row: Declared<'_> = (name, sig, body.is_some());
             names::function(name, sig).ok()?;
             consts.signature(name, sig).ok()?;
+            signature_levels(&k, st, name, &sig.type_params, sig).ok()?;
             foreign.signature(name, sig).ok()?;
             binds_once(&[], sig).ok()?;
             params_ok(name, &sig.type_params).ok()?;
