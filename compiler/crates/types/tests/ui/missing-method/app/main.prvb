@@ -1,0 +1,8 @@
+// A method that a slice, an array, a text or a `Vec` doesn't have.
+
+use std::alloc::Malloc;
+
+fn of_a_slice(xs: &[u8]) { xs.nope(); }
+fn of_an_array(xs: [u8; 4]) { xs.nope(); }
+fn of_a_text(s: &str) { s.nope(); }
+fn of_a_vec(v: &Vec<u8, Malloc>) { v.nope(); }

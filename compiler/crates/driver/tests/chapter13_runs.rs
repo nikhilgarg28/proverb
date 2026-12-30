@@ -823,6 +823,99 @@ fn main() -> u32 {
 }
 
 #[test]
+fn pattern_bindings_drop_before_outer_values_at_joins() {
+    let workspace = Workspace::new();
+    workspace.write(
+        "main.prvb",
+        r#"import c "stdio.h" { trusted "C standard" fn putchar(c: i32) -> i32; }
+
+struct R { tag: i32 }
+impl Drop for R {
+    type Needs = ();
+    type NeedsMut = ();
+    type Gives = ();
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {
+        let _ = putchar(self.tag);
+    }
+}
+fn eat(_r: R) {}
+fn test(_r: R) -> bool { false }
+
+use std::perm::Fungible;
+#[derive(Phantom, Fungible)]
+pub struct Key { _seal: () }
+
+struct G { tag: i32 }
+impl Drop for G {
+    type Needs = ();
+    type NeedsMut = ();
+    type Gives = Key;
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {
+        let _ = putchar(self.tag);
+        let _k = Key { _seal: () };
+    }
+}
+fn eat_giving(_r: G) gives(Key) {}
+fn test_giving(_r: G) -> bool gives(Key) { false }
+
+fn by_match(o: Option<R>, r: R) {
+    match o { Some(_q) => {} None => { eat(r); } }
+}
+fn by_let(o: Option<R>, r: R) {
+    if let Some(_q) = o {} else { eat(r); }
+}
+fn by_chain(o: Option<R>, r: R, pass: bool) {
+    if let Some(_q) = o && pass && test(r) {} else { let _ = putchar(46i32); }
+}
+fn nested(o: Option<R>, p: Option<R>, r: R) {
+    match o {
+        Some(_q) => { if let Some(_s) = p {} else { eat(r); } }
+        None => { eat(r); }
+    }
+}
+fn giving_match(o: Option<R>, r: G) {
+    match o { Some(_q) => {} None => { eat_giving(r); } }
+}
+fn giving_let(o: Option<R>, r: G) {
+    if let Some(_q) = o {} else { eat_giving(r); }
+}
+fn giving_chain(o: Option<R>, r: G, pass: bool) {
+    if let Some(_q) = o && pass && test_giving(r) {} else { let _ = putchar(46i32); }
+}
+fn main() -> u32 {
+    by_match(Some(R { tag: 81i32 }), R { tag: 82i32 });
+    by_let(Some(R { tag: 81i32 }), R { tag: 82i32 });
+    by_chain(Some(R { tag: 81i32 }), R { tag: 82i32 }, false);
+    by_chain(Some(R { tag: 81i32 }), R { tag: 82i32 }, true);
+    nested(Some(R { tag: 81i32 }), Some(R { tag: 83i32 }), R { tag: 82i32 });
+    giving_match(Some(R { tag: 81i32 }), G { tag: 82i32 });
+    giving_let(Some(R { tag: 81i32 }), G { tag: 82i32 });
+    giving_chain(Some(R { tag: 81i32 }), G { tag: 82i32 }, false);
+    giving_chain(Some(R { tag: 81i32 }), G { tag: 82i32 }, true);
+    0
+}
+"#,
+    );
+    for profile in ["dev", "release"] {
+        let out = workspace.run(&["run", "--backend", "c", "--profile", profile, "main.prvb"]);
+        assert!(
+            out.status.success(),
+            "{profile}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        // A failed link drops Q before R unless test already consumed R.
+        // The inner join drops S then R while Q lives until the outer join.
+        // Both failures reach else without the Key, whether the join
+        // or test_giving dropped G.
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout),
+            concat!("QRQRQR.RQ.SRQ", "QRQRQR.RQ."),
+            "{profile}"
+        );
+    }
+}
+
+#[test]
 fn generic_associated_results_use_the_selected_drop() {
     let scratch = &Workspace::new().0;
     let source = concat!(

@@ -2024,14 +2024,6 @@ impl<'a> Emit<'a> {
                 return unsupported(decl, "a method with no type for `self`");
             };
             let token = tree.node(token);
-            // An explicit receiver other than Self needs a witness for
-            // its Deref target (fn.method.receiver). No such evidence is
-            // passed to typed emission yet. A logic fn's receiver is a
-            // typed logical parameter, `self: Snap<Self>`, with no Deref
-            // (`logic.fn.signature`).
-            if !f.logic && f.written_receiver.is_some() && Some(self_ty) != f.self_ty {
-                return unsupported(token, "a receiver whose Deref target must be checked");
-            }
             let ty = self.ty(token, self_ty)?;
             let local = self.declare(token, "self", ty, false);
             params.push(t::Param {
@@ -4621,7 +4613,38 @@ impl<'a> Emit<'a> {
         let &(crate::BuiltinOp::Element, receiver) = self.body.builtins.get(&n.index())? else {
             return None;
         };
-        Some(self.node(receiver))
+        Some(self.led(n, self.node(receiver)))
+    }
+
+    /// What the dot or the brackets of `n` are on: `base`, or the step from
+    /// it that they leave out, by its token (`ops.deref.dot`,
+    /// `ops.deref.index`).
+    fn led(&self, n: Node<'_>, base: Node<'a>) -> Node<'a> {
+        let site = crate::check::deref::step_site(n).index();
+        if site != n.index() && self.body.calls.contains_key(&site) {
+            self.node(site)
+        } else {
+            base
+        }
+    }
+
+    /// What `n`, a field, an index, a step or parentheses, is a part of.
+    fn base(&self, n: Node<'_>) -> Option<Node<'a>> {
+        let base = n.children().find(|c| !c.is_token())?;
+        Some(self.led(n, self.node(base.index())))
+    }
+
+    /// `x.*`, or the step that the dot or the bracket `n` leaves out: a
+    /// call that yields the place `x` leads to (`ops.deref`).
+    fn step(&mut self, n: Node<'a>) -> R<t::ExprKind> {
+        let from = if n.is_token() { n.parent() } else { Some(n) };
+        let base = from.and_then(|from| from.children().find(|c| !c.is_token()));
+        let Some(base) = base else {
+            return unsupported(n, "a step from nothing");
+        };
+        let call = self.operator_member_call(n, &[base])?;
+        let ty = self.expr_ty(n)?;
+        Ok(t::ExprKind::Deref(Box::new(self.node_expr(n, ty, call))))
     }
 
     /// Whether the expression names a place.
@@ -4637,14 +4660,9 @@ impl<'a> Emit<'a> {
                     if self.resolved.world.item(id).kind == ItemKind::Static)
             }
             K::MethodCall if let Some(base) = self.element_base(n) => self.place_expr(base),
-            K::FieldExpr | K::IndexExpr => n
-                .children()
-                .find(|c| !c.is_token())
-                .is_some_and(|base| self.place_expr(base)),
-            K::ParenExpr | K::ByExpr => n
-                .children()
-                .find(|c| !c.is_token())
-                .is_some_and(|inner| self.place_expr(inner)),
+            K::FieldExpr | K::IndexExpr | K::ParenExpr | K::ByExpr => {
+                self.base(n).is_some_and(|base| self.place_expr(base))
+            }
             // an accessor's result is a place (`fn.accessor`)
             _ => self.accessor_call(n),
         }
@@ -4659,12 +4677,15 @@ impl<'a> Emit<'a> {
                 .find(|c| !c.is_token())
                 .is_some_and(|c| self.accessor_call(c));
         }
-        matches!(n.kind(), K::CallExpr | K::MethodCall | K::IndexExpr)
-            && self
-                .body
-                .calls
-                .get(&n.index())
-                .is_some_and(|c| self.sigs.fns[c.function.0 as usize].ret_mode != Mode::Val)
+        // and a step, written or left out before a dot or a bracket
+        matches!(
+            n.kind(),
+            K::CallExpr | K::MethodCall | K::IndexExpr | K::DerefExpr | K::Dot | K::LBracket
+        ) && self
+            .body
+            .calls
+            .get(&n.index())
+            .is_some_and(|c| self.sigs.fns[c.function.0 as usize].ret_mode != Mode::Val)
     }
 
     /// Whether `n` is a place reached through a call of an accessor that
@@ -4672,14 +4693,13 @@ impl<'a> Emit<'a> {
     /// of one.
     fn mutable_accessor_place(&self, n: Node<'_>) -> bool {
         match n.kind() {
-            K::CallExpr | K::MethodCall => self
+            K::CallExpr | K::MethodCall | K::DerefExpr | K::Dot | K::LBracket => self
                 .body
                 .calls
                 .get(&n.index())
                 .is_some_and(|c| self.sigs.fns[c.function.0 as usize].ret_mode == Mode::Mut),
-            K::FieldExpr | K::IndexExpr | K::ParenExpr | K::ByExpr => n
-                .children()
-                .find(|c| !c.is_token())
+            K::FieldExpr | K::IndexExpr | K::ParenExpr | K::ByExpr => self
+                .base(n)
                 .is_some_and(|base| self.mutable_accessor_place(base)),
             _ => false,
         }
@@ -4778,7 +4798,9 @@ impl<'a> Emit<'a> {
 
     /// The base of the field expression `n`, and the field it names.
     fn field_step(&self, n: Node<'a>) -> R<(Node<'a>, String)> {
-        let base = n.children().find(|c| !c.is_token()).unwrap();
+        let base = self
+            .base(n)
+            .ok_or_else(|| Unsupported::new(n.index(), "a field of nothing"))?;
         let field = n
             .children()
             .filter(|c| matches!(c.kind(), K::Ident | K::Int))
@@ -4841,7 +4863,7 @@ impl<'a> Emit<'a> {
             }
             K::FieldExpr => {
                 let field = n.child(K::Int)?.text(self.text);
-                let base = self.evidence_place(n.children().find(|c| !c.is_token())?)?;
+                let base = self.evidence_place(self.base(n)?)?;
                 let t::Ty::Tuple(parts) = &self.tys[base.ty.0 as usize] else {
                     return None;
                 };
@@ -5017,6 +5039,7 @@ impl<'a> Emit<'a> {
                 let (Some(base), Some(index)) = (parts.next(), parts.next()) else {
                     return unsupported(n, "an index with a missing part");
                 };
+                let base = self.led(n, base);
                 if index.kind() == K::RangeExpr {
                     self.index_range(n, base, index)?
                 } else if self.projects_element(n) {
@@ -5026,6 +5049,7 @@ impl<'a> Emit<'a> {
                     self.operator_member_call(n, &[base, index])?
                 }
             }
+            K::DerefExpr | K::Dot | K::LBracket => self.step(n)?,
             K::MatchExpr => {
                 let kind = self.match_expr(n)?;
                 self.branches_pass_on(n.index(), &kind);
@@ -6628,7 +6652,6 @@ impl<'a> Emit<'a> {
             t::ExprKind::Use { place, .. } | t::ExprKind::Borrow { place, .. } => {
                 return self.stated_binding(place);
             }
-            t::ExprKind::Deref { base, via: None } => return self.stated_binding(base),
             t::ExprKind::Local(x) => {
                 let mut bindings = self.stated_bindings.iter();
                 let Some(&(_, logical)) = bindings.rfind(|(runtime, _)| runtime == x) else {
@@ -7202,19 +7225,16 @@ impl<'a> Emit<'a> {
     /// literal, or a place reached by fields and built-in indexing with
     /// such operands.
     fn pure(&self, n: Node<'_>) -> bool {
-        fn inner(n: Node<'_>) -> Vec<Node<'_>> {
-            n.children().filter(|c| !c.is_token()).collect()
-        }
+        let base = || self.base(n).is_some_and(|base| self.pure(base));
         match n.kind() {
             K::Lit => true,
             K::PathExpr => self.place_expr(n),
-            K::ParenExpr | K::FieldExpr => inner(n).first().is_some_and(|b| self.pure(*b)),
+            K::ParenExpr | K::FieldExpr => base(),
             K::IndexExpr => {
-                let parts = inner(n);
+                let index = n.children().filter(|c| !c.is_token()).nth(1);
                 !self.body.calls.contains_key(&n.index())
-                    && parts.len() == 2
-                    && parts[1].kind() != K::RangeExpr
-                    && parts.iter().all(|p| self.pure(*p))
+                    && base()
+                    && index.is_some_and(|i| i.kind() != K::RangeExpr && self.pure(i))
             }
             _ => false,
         }
@@ -7442,6 +7462,72 @@ impl<'a> Emit<'a> {
         })
     }
 
+    /// The call `op_assign(&mut x, e)` of `x op= e`, with `e` bound to a
+    /// local before `x` is reached (`ops.deref`), where reaching `x` takes
+    /// more than naming a part of a local.
+    fn right_side_first(
+        &mut self,
+        n: Node<'a>,
+        value: Node<'a>,
+        mut call: t::ExprKind,
+    ) -> R<t::ExprKind> {
+        let t::ExprKind::Call { args, .. } = &mut call else {
+            return Ok(call);
+        };
+        let [place, rhs] = args.as_mut_slice() else {
+            return Ok(call);
+        };
+        let mut at = &*place;
+        while let t::ExprKind::Borrow { place: base, .. } | t::ExprKind::Field { base, .. } =
+            &at.kind
+        {
+            at = base;
+        }
+        if matches!(at.kind, t::ExprKind::Local(_)) || matches!(rhs.kind, t::ExprKind::Lit(_)) {
+            return Ok(call);
+        }
+        let Some(&ty) = self.body.exprs.get(&value.index()) else {
+            return unsupported(value, "an operand the compiler could not type");
+        };
+        let node = t::NodeId(value.index());
+        let local = t::LocalId(self.locals.len() as u32);
+        self.locals.push(t::LocalDecl {
+            name: "$rhs".to_string(),
+            ty: rhs.ty,
+            mutable: false,
+            node,
+        });
+        let place = Box::new(self.node_expr(value, rhs.ty, t::ExprKind::Local(local)));
+        let mode = if self.is_copy(ty) {
+            t::UseMode::Copy
+        } else {
+            t::UseMode::Move
+        };
+        let read = self.node_expr(value, rhs.ty, t::ExprKind::Use { mode, place });
+        let pat = t::Pat {
+            node,
+            ty: rhs.ty,
+            kind: t::PatKind::Bind {
+                local,
+                mode: t::BindMode::ByValue,
+                sub: None,
+            },
+        };
+        let bound = t::Stmt::Let {
+            name: None,
+            pat,
+            init: Some(std::mem::replace(rhs, read)),
+            els: None,
+        };
+        let ty = self.expr_ty(n)?;
+        Ok(t::ExprKind::Block(t::Block {
+            node: t::NodeId(n.index()),
+            ty,
+            stmts: vec![bound],
+            tail: Some(Box::new(self.node_expr(n, ty, call))),
+        }))
+    }
+
     fn assign(&mut self, n: Node<'a>) -> R<t::ExprKind> {
         let mut sides = n.children().filter(|c| !c.is_token());
         let (Some(place), Some(value)) = (sides.next(), sides.next()) else {
@@ -7457,7 +7543,8 @@ impl<'a> Emit<'a> {
         if op != "=" && self.body.calls.contains_key(&n.index()) {
             // `x op= e` on a type that is not built in: its `OpAssign`
             // member, with `&mut x` (`ops.trait.assign`)
-            return self.operator_member_call(n, &[place, value]);
+            let call = self.operator_member_call(n, &[place, value])?;
+            return self.right_side_first(n, value, call);
         }
         let target = Box::new(self.expr(place)?);
         let rhs = Box::new(self.value(value)?);
@@ -7753,7 +7840,7 @@ impl<'a> Emit<'a> {
         let &(crate::BuiltinOp::Length, receiver) = self.body.builtins.get(&n.index())? else {
             return None;
         };
-        Some(self.node(receiver))
+        Some(self.led(n, self.node(receiver)))
     }
 
     fn method_call(&mut self, n: Node<'a>) -> R<t::ExprKind> {
@@ -7773,7 +7860,7 @@ impl<'a> Emit<'a> {
         if sig.receiver.is_none() {
             return unsupported(n, "a method call of a function with no `self`");
         }
-        let mut written = vec![recv];
+        let mut written = vec![self.led(n, recv)];
         if let Some(list) = n.child(K::Args) {
             written.extend(list.children().filter(|c| !c.is_token()));
         }

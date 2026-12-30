@@ -182,6 +182,7 @@ impl<'a> Formatter<'a> {
                     | WithPerms
                     | MethodCall
                     | FieldExpr
+                    | DerefExpr
                     | LetStmt
             ) {
                 if !inside && matches!(sep, Wrap | Soft) {
@@ -325,6 +326,7 @@ fn spacing(k: Kind, p: Kind, c: Kind, inside: bool) -> Gap {
         return Tight;
     }
     if p == Dot
+        || c == DotStar
         || matches!(
             c,
             GenericArgs | Generics | ValueArgs | TupleFieldList | AnyNames
