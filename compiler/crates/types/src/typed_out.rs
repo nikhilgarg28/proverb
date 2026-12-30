@@ -3660,13 +3660,23 @@ impl<'a> Emit<'a> {
         }
         // A named proof takes its proposition from the instantiated
         // signature in Core. Do not evaluate the operands a second time.
-        for &(position, token) in &call.output_names {
+        let mut names: Vec<(usize, Option<u32>)> = (call.output_names.iter())
+            .map(|&(position, token)| (position, Some(token)))
+            .collect();
+        // and so does one that a `let` around a form with branches names
+        if self.ends_a_named_form(n) {
+            names.extend(self.given_proofs(sig).map(|position| (position, None)));
+        }
+        for (position, token) in names {
             if outputs.iter().any(|(slot, _)| *slot == position) {
                 continue;
             }
-            let name = self.node(token);
+            let (name, text) = match token {
+                Some(token) => (self.node(token), self.node(token).text(self.text)),
+                None => (n, "_"),
+            };
             let ty = self.proof_from_callee(name);
-            let local = self.declare(name, name.text(self.text), ty, false);
+            let local = self.declare(name, text, ty, false);
             outputs.push((
                 position,
                 t::Give {
@@ -5189,6 +5199,17 @@ impl<'a> Emit<'a> {
         }
     }
 
+    /// Whether `n` is an element of an array or slice that logical code
+    /// names (`logic.index.list`). Run-time code indexes by a call.
+    fn indexed_in_logic(&self, n: Node<'a>) -> bool {
+        n.kind() == K::IndexExpr
+            && !self.body.calls.contains_key(&n.index())
+            && self
+                .base(n)
+                .and_then(|base| self.body.exprs.get(&base.index()))
+                .is_some_and(|&ty| matches!(self.view.kind(ty), Kind::Array(..) | Kind::Slice(_)))
+    }
+
     /// Whether `n` is a call of an accessor (`fn.accessor`).
     fn accessor_call(&self, n: Node<'_>) -> bool {
         // `f(..) # (h)`: the call, given its entries
@@ -5563,6 +5584,18 @@ impl<'a> Emit<'a> {
                 let base = self.led(n, base);
                 if index.kind() == K::RangeExpr {
                     self.index_range(n, base, index)?
+                } else if self.indexed_in_logic(n) {
+                    // the index is a term, not run-time code: checking
+                    // recorded no call of `Index` (`logic.index.list`)
+                    let was = std::mem::replace(&mut self.logic, true);
+                    let index = self.term(index);
+                    self.logic = was;
+                    t::ExprKind::Index {
+                        base: Box::new(self.expr(base)?),
+                        index: Box::new(index?),
+                        via: None,
+                        proof: None,
+                    }
                 } else if self.projects_element(n) {
                     let (_, callee) = self.callee(n)?;
                     self.element_place(n, base, index, Some(callee))?

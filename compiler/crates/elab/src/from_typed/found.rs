@@ -180,6 +180,13 @@ impl<'b> Body<'b> {
         rest: &mut Rest<'b, '_>,
     ) -> R<Verdict> {
         match &pat.kind {
+            // such a value's pattern is a case on its snapshot, which the
+            // search opens
+            t::PatKind::Struct { .. } | t::PatKind::Variant { .. }
+                if self.tys.holds_snapshots(pat.ty) =>
+            {
+                Ok(None)
+            }
             t::PatKind::Wild => rest(self, w, prop, sure),
             t::PatKind::Deref(inner) => self.matches(w, prop, inner, at, sure, rest),
             t::PatKind::Bind { local, sub, .. } => {
@@ -418,16 +425,18 @@ impl<'b> Body<'b> {
         pat: &t::Pat,
         rest: &mut Rest<'b, '_>,
     ) -> R<Verdict> {
-        let (path, adt, _) = self.tys.adt_at(pat.node, pat.ty)?;
+        let (_, adt, _) = self.tys.adt_at(pat.node, pat.ty)?;
         let of = adt.params.len();
         let variants = adt.ctors.iter().map(|(name, fields)| (name, fields.len()));
         let variants: Vec<(String, usize)> = variants.map(|(v, n)| (v.clone(), n)).collect();
-        let rec = format!("{path}.rec");
-        let (Some((states, value)), Some((_, mut levels, args))) =
-            (split_last(self.st, prop), term::spine(self.st, prop))
-        else {
+        let (Some((states, value)), Some((ty, by, levels, args))) = (
+            split_last(self.st, prop),
+            term::elimination(self.st, prop, 1),
+        ) else {
             return Ok(None);
         };
+        // whether each case has a hypothesis for a field of the same type
+        let (ty, hypotheses) = (ty.to_string(), by.hypotheses());
         // the parameters, the motive, the arms and the value
         let Some(View::Lam { domain: whole, .. }) = args.get(of).map(|m| self.st.tm_view(*m))
         else {
@@ -463,7 +472,7 @@ impl<'b> Body<'b> {
                 .iter()
                 .zip(&domains)
                 .rev()
-                .filter(|(_, d)| **d == whole)
+                .filter(|(_, d)| hypotheses && **d == whole)
             {
                 let field = mk::app(self.st, states, *x);
                 let field = not(self.st, field);
@@ -480,12 +489,7 @@ impl<'b> Body<'b> {
         let any = mk::app(self.st, states, any);
         let any = not(self.st, any);
         let motive = mk::lam(self.st, whole, any);
-        // The contradiction eliminates into False, one sort below the pattern predicate.
-        let Some(result) = levels.last_mut() else {
-            return Ok(None);
-        };
-        *result = 0;
-        let rec = mk::c(self.st, &rec, &levels);
+        let rec = by.at(self.st, &ty, &levels, 0);
         let args = args[..of].iter().copied().chain([motive]);
         let args: Vec<c::Tm> = args.chain(never).chain([value]).collect();
         Ok(Some((false, mk::apps(self.st, rec, args))))

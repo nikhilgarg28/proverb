@@ -990,6 +990,12 @@ fn echo<T:Copy>(x:T) -> (r:T) gives(@(id(r) === id(x))) { x }
 fn mkm<A:Copy>(x:A) -> (r:M<A>) gives(@(r.v === x)) { M {v:x,n:1} }
 fn sw<A:Copy,B:Copy>(x:A,y:B) -> (r:(B,A)) gives(@(r.0 === y), @(r.1 === x)) { (y,x) }
 fn setp<T:Copy>(p:&mut T,v:T) gives(@(final!(p) === v)) { p=v; }
+#[derive(Copy)]
+enum K<T> { A(T), B }
+fn either<T:Copy>(x:T)->(r:Option<T>) gives(@(r===None || r===Some(x))) {Some(x)}
+fn readp<T:Copy>(p:&(T,u32))->(r:T) gives(@(r===p.0)){p.0}
+fn unchanged<T:Copy>(p:&mut M<T>) gives(@(final!(p)===p)){}
+fn first<T:Copy>(p:&[T;2])->(r:Option<T>) gives(@(r===Some(p[0]))){Some(p[0])}
 fn none<T:Copy>(_x:T)->(r:Option<T>) gives(@(r===None)){None}
 fn clr<T:Copy>(p:&mut Option<T>) gives(@(final!(p)===None)){p=None;}
 fn setmv<T:Copy>(p:&mut M<T>,v:T) gives(@(final!(p).v===v)){p.v=v;}
@@ -1090,6 +1096,11 @@ fn main() {}
             // No payload supplies the type of the right-hand constructor.
             "let mut o=Some(a);o=None;prove!(o===None);",
             "let o=none(a);prove!(o===None);",
+            "let mut o=K::A(a);o=K::B;prove!(o===K::B);",
+            "let r=either(a);prove!(r===None || r===Some(a));",
+            "let p=(a,3u32);let r=readp(&p);prove!(r===a);",
+            "let mut p=M{v:a,n:3};unchanged(&mut p);prove!(p.v===a);",
+            "let p=[a,a];let r=first(&p);prove!(r===Some(a));",
             "let mut o=Some(a);o=None;let h:@(o===None)=_;",
             "let p=[([a],false)];let q=same(p);prove!(p===q);",
             "let mut o=Some(a);clr(&mut o);prove!(o===None);",
@@ -1169,6 +1180,8 @@ fn main() {}
         for body in [
             "let o=Some(a);let r=present(o);prove!(r===match o {Some(_)=>false,None=>true});",
             "let o=Some(a);prove!(o===None);",
+            "let o=K::A(a);prove!(o===K::B);",
+            "let r=either(a);prove!(r===None);",
             "let o=none(a);prove!(o===Some(a));",
             "let mut p=M{v:a,n:3};setmv(&mut p,c);prove!(p.v===a);",
             "let r=sel(None,a);prove!(r===c);",
