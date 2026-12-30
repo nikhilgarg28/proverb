@@ -1601,8 +1601,26 @@ impl<'a> Emit<'a> {
     }
 
     /// Whether `n`, a field, is of a place, which is read as run-time code.
+    /// An element of a logical `List` is a value of the logic, not a place.
     fn field_of_place(&self, n: Node<'a>) -> bool {
-        self.base(n).is_some_and(|base| self.place_expr(base))
+        self.base(n)
+            .is_some_and(|base| self.place_expr(base) && !self.in_logical_list(base))
+    }
+
+    /// Whether the path `n` goes through an element of a logical `List`.
+    fn in_logical_list(&self, n: Node<'a>) -> bool {
+        let Some(base) = self.base(n) else {
+            return false;
+        };
+        let list = n.kind() == K::IndexExpr
+            && self.body.exprs.get(&base.index()).is_some_and(|&ty| {
+                matches!(self.view.kind(ty), Kind::Adt(id, _)
+                    if Some(id) == self.resolved.world.lang_item("list"))
+            });
+        match n.kind() {
+            K::FieldExpr | K::IndexExpr | K::ParenExpr => list || self.in_logical_list(base),
+            _ => false,
+        }
     }
 
     /// Field `field` of the value at `base`, of type `ty` there, as a
