@@ -1496,6 +1496,9 @@ values-open/declared-linear-emptied.reject.prvb:11 P0311: reported
 values-open/drop-type-field-moved.reject.prvb:14 P0304: reported
 values-open/drop-type-overwritten-open.reject.prvb:17 P0304: reported
 values-open/drop-type-taken-by-pattern.reject.prvb:17 P0304: reported
+values-open/loop-back-edge-move.reject.prvb:19 P0305: reported
+values-open/loop-exit-cannot-drop-linear.reject.prvb:19 P0311: reported
+values-open/loop-exit-reuse-moved.reject.prvb:27 P0310: reported
 values-open/nested-stale-field.reject.prvb:8 P0313: reported
 values-open/open-at-end-of-borrow.reject.prvb:7 P0306: stopped: P0100 on line 4
 values-open/stale-field.reject.prvb:12 P0313: reported

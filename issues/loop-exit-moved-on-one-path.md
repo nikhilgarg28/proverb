@@ -1,7 +1,8 @@
 # A value moved before only some of a loop's exits is refused
 
 - **Kind:** task
-- **Status:** open
+- **Status:** closed
+- **Closed by:** [PR #1030](https://github.com/nikhilgarg28/proverb/pull/1030), which adds the drop at each exit that kept the local.
 - **Blocks:** none
 - **Rules:** `values.open.join`, `core.check.loop`
 
