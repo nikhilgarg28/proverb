@@ -74,6 +74,14 @@ projected-constant.reject.json
 proof-as-parameter.reject.json
 proof-false.reject.json
 proof.accept.json
+size-behind-pointer-of-parameter.accept.json
+size-chain.accept.json
+size-circle-hidden-call.reject.json
+size-circle-hidden.reject.json
+size-circle-in-proof.reject.json
+size-circle-unused.accept.json
+size-circle.reject.json
+state-of-itself.accept.json
 text-compared.accept.json
 text-in-trait.accept.json
 text-length.accept.json
@@ -82,6 +90,9 @@ text-reference.reject.json
 text-stored.accept.json
 text-unmarked.reject.json
 text-unsized.reject.json
+trait-constant-argument-fixed.reject.json
+trait-constant-argument-wrong.reject.json
+trait-constant-argument.accept.json
 trait-constant-length-fixed.reject.json
 trait-constant-length.accept.json
 type-without-end.reject.json
