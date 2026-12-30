@@ -1,0 +1,14 @@
+error[P0221]: `keep_beside` cannot pass this between threads
+  --> app/main.prvb:17:31
+   |
+17 | pub extern fn keep_beside(_p: Ptr<Pair<Foreign<window>, Local>>) {}
+   |                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Ptr<Pair<Foreign<window>, Local>>` lacks `Send`, so it crosses only where the function borrows a `Current`
+help: list `&Current<t>` in `needs`, so that it stays on that thread
+
+error[P0221]: `keep_unknown` cannot pass this between threads
+  --> app/main.prvb:25:32
+   |
+25 | pub extern fn keep_unknown(_p: Ptr<Holds>) {}
+   |                                ^^^^^^^^^^ `Ptr<Holds>` lacks `Send`, so it crosses only where the function borrows a `Current`
+help: list `&Current<t>` in `needs`, so that it stays on that thread
+
