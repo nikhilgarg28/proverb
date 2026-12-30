@@ -3049,6 +3049,7 @@ pub enum SourceMessage {
     /// The local of this type that would serve a call's entry already serves
     /// another one (`fn.contract.find.choice`).
     TakenEntry(Box<str>),
+    HeldByBlock(Box<str>),
     /// What a call takes from a `Merged`, a permission of this type among it,
     /// is in no one of its sides (`perm.merged`).
     SidesApart(Box<str>),
@@ -3114,6 +3115,9 @@ impl SourceMessage {
             }
             Self::NoHeldAtExit(_) => {
                 "the `using` block is left here without the permission its scope takes back".into()
+            }
+            Self::HeldByBlock(ty) => {
+                format!("`{ty}` is held by the `using` block until it ends")
             }
             Self::TakenEntry(ty) => format!("this call needs two permissions of type `{ty}`"),
             Self::SidesApart(ty) => format!(
@@ -10837,6 +10841,23 @@ impl Types<'_> {
         }
     }
 
+    /// What a `using` block holds, which a call in it needs
+    /// (`ops.using.needs`).
+    fn held_by_block(&self, node: t::NodeId, ty: t::TyId) -> Unsupported {
+        Unsupported {
+            node,
+            construct: "an entry that a `using` block holds".into(),
+            internal: false,
+            file: None,
+            diagnostic: Some(SourceError {
+                file: self.d.file,
+                code: crate::codes::PERMISSION_NOT_IN_SCOPE.0,
+                message: SourceMessage::HeldByBlock(self.written(ty).into()),
+                help: "Move this call out of the block.".into(),
+            }),
+        }
+    }
+
     fn missing_entry(&self, node: t::NodeId, ty: t::TyId, mode: t::Mode) -> Unsupported {
         Unsupported {
             node,
@@ -11605,6 +11626,8 @@ struct Body<'a> {
     /// The permissions that a `using` block gives its body to borrow only
     /// (`ops.using.needs`).
     borrow_only: BTreeSet<t::LocalId>,
+    /// The holds of what a `using` block keeps from its body.
+    block_keeps: BTreeSet<String>,
     /// What leaves the `using` blocks here: a `return`, `break` or
     /// `continue`, or the block itself where its body ends.
     leaving: Option<t::NodeId>,
@@ -12590,6 +12613,7 @@ impl<'a> Body<'a> {
             opaque_fields: BTreeMap::new(),
             moved_reads: vec![],
             borrow_only: BTreeSet::new(),
+            block_keeps: BTreeSet::new(),
             leaving: None,
             tuples: BTreeSet::new(),
             level: 0,
@@ -15919,6 +15943,7 @@ impl<'a> Body<'a> {
         for place in self.held_parts(&mut holds.parts) {
             let x = self.hold_place(place.clone(), true);
             self.alias_holds.push((level, x.clone()));
+            self.block_keeps.insert(x.clone());
             *place = c::Place::Loc { x };
         }
         Ok(lent)
