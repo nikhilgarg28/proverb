@@ -2318,6 +2318,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                             k,
                             self.st,
                             self.module.as_deref(),
+                            &s.logic,
                             &inst,
                             &want,
                             &mut mismatch,

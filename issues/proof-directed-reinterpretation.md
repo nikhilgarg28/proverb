@@ -226,3 +226,28 @@ the order markers in Core and the machine together. The tests of a
 nominal barrier on this branch cannot certify a later implementation of
 those types. Repeat the CPU comparison and the CI instruction gate on
 the integrated tree.
+
+### 2026-12-30, checking supplied proofs
+
+A quantified proof of `takes<A, A>` used to fail when supplied explicitly.
+Replay simplified the requirement to a quantified truth and checked the
+argument against that different type. Keep the declared type for `takes`
+and `returns`, including all outer binders. Replay can offer a local
+implication from the side conditions. A supplied proof can ignore that
+implication. A filled hole uses an ordinary application that Core checks
+again. Only a sealed declaration of the expected arity and the exact
+type arguments can receive this introduction.
+
+For two image proofs, transitivity needs one and the same middle endpoint.
+Compare all eight arguments of its type as well as the snapshot. The rule
+from `Transport.trans` takes the conjunction of both facts as a premise.
+It requires no access to the fields of the middle type. A generic caller
+can use the two proofs for a single move without constructing a runtime
+intermediate. Both the positive and negative programs are in
+[the driver tests](../compiler/crates/driver/tests/coerce.rs).
+
+The single-loan release rule now requires the entire record. A list of
+whole fields can still represent separate yields. It cannot establish
+that one dependent record has been reassembled. The executable Lean
+check implies that distinction. The typing part of `restore_single`
+still depends on the invariant for whole locals.

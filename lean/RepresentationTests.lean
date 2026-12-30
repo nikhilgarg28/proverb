@@ -56,11 +56,20 @@ private def introductions (base : Program) : Bool := Id.run do
     unless L.partsNeed σ forged condition == (forged,none) do return false
   let goal := fun y => MatchParts.relation P "foundation::mem::reinterprets" word dst [.var "x",y]
   let p := goal (.var "y")
-  if (K.imageIntro (some "client") σ (.ty p)).isSome then return false
+  if (K.imageIntro (some "client") [] σ (.ty p)).isSome then return false
   for ds in [[], [{relation with opaqueBody := false}], [{relation with type := telescope 17}]] do
     let changed := {P with definitions := ds}
-    if ((logic changed).imageIntro (some "vault") σ (.ty p)).isSome then return false
-  let intro := K.imageIntro (some "vault") σ
+    if ((logic changed).imageIntro (some "vault") [] σ (.ty p)).isSome then return false
+  -- A private endpoint can be reached through two checked facts.
+  let bridge := named "Middle"
+  let first := MatchParts.relation P "foundation::mem::reinterprets" word bridge [.var "x",.var "mid"]
+  let next := fun ty v => MatchParts.relation P "foundation::mem::reinterprets" ty dst [v,.var "y"]
+  let compose := fun q => K.imageIntro (some "client") [("a",.ty first), ("b",.ty q)] σ (.ty p)
+  let second := next bridge (.var "mid")
+  unless compose second == some (.ty (.pi (andProp first second) (p.lift 1 0))) do return false
+  if (compose (next bridge (.var "other"))).isSome then return false
+  if (compose (next (named "Other") (.var "mid"))).isSome then return false
+  let intro := K.imageIntro (some "vault") [] σ
   let some (.ty (.pi cond result)) := intro (.ty p) | return false
   unless cond == eq (image P word) (.var "x") (K.part (.var "y") (.field "n"))
       && result == p.lift 1 0 do return false
@@ -69,7 +78,7 @@ private def introductions (base : Program) : Bool := Id.run do
   let self := MatchParts.relation P "foundation::mem::reinterprets" dst dst [.var "x",.var "y"]
   let some (.ty (.pi openGoal _)) := intro (.ty self) | return false
   unless openGoal == eq (image P word) (K.part (.var "x") (.field "n")) (K.part (.var "y") (.field "n")) do return false
-  let some (.ty (.pi closedGoal _)) := K.imageIntro (some "client") σ (.ty self) | return false
+  let some (.ty (.pi closedGoal _)) := K.imageIntro (some "client") [] σ (.ty self) | return false
   unless closedGoal == eq (image P dst) (.var "x") (.var "y") do return false
   let some (_,args) := MatchParts.call p [] | return false
   let forged := apps (c "foundation::mem::reinterprets") (args.set 0 (c "Bool"))
@@ -77,7 +86,7 @@ private def introductions (base : Program) : Bool := Id.run do
   let protectedDecl := {sealedRecord with fields := [("n",word),("seal",.tuple [.tuple [] []] [])]}
   let Q := {P with structs := [protectedDecl]}
   let altered := MatchParts.relation Q "foundation::mem::reinterprets" word dst [.var "x",.var "y"]
-  return ((logic Q).imageIntro (some "vault") σ (.ty altered)).isNone
+  return ((logic Q).imageIntro (some "vault") [] σ (.ty altered)).isNone
 
 private def loanBound (P : Program) : Bool := Id.run do
   let src : Ty := .slice (.array word (.lit 3))

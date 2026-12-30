@@ -268,6 +268,35 @@ pub(super) fn parts_need(
     )
 }
 
+/// Transport.trans. Only combine actual proofs. This checks every
+/// argument, including both halves of the intermediate dictionary and
+/// the exact intermediate snapshot. No visibility test or field read.
+fn via(st: &mut Store, facts: &[(String, LogicalTy)], args: &[Tm; 18]) -> Option<Tm> {
+    let head = mk::c(st, RELATION, &[]);
+    let edges: Vec<_> = facts
+        .iter()
+        .filter_map(|(_, ty)| {
+            let LogicalTy::Ty { r#type: p } = *ty else {
+                return None;
+            };
+            let values = mk::args_of::<18>(st, p, RELATION)?;
+            (mk::spine(st, p).0 == head).then_some((p, values))
+        })
+        .collect();
+    for (p, x) in &edges {
+        if x[..8] != args[..8] || x[16] != args[16] {
+            continue;
+        }
+        for (q, y) in &edges {
+            if x[8..16] == y[..8] && x[17] == y[16] && y[8..16] == args[8..16] && y[17] == args[17]
+            {
+                return Some(kernel::and_prop(st, *p, *q));
+            }
+        }
+    }
+    None
+}
+
 /// Kernel.Protection.introduction. Bind the theorem to all arguments of
 /// both actual types, including the two dictionaries and their indices.
 /// A missing introduction does not preclude an ordinary proof.
@@ -275,6 +304,7 @@ pub(super) fn introduction(
     k: &Kernel<'_>,
     st: &mut Store,
     module: Option<&str>,
+    facts: &[(String, LogicalTy)],
     inst: &Inst,
     goal: &LogicalTy,
     mismatch: &mut Option<String>,
@@ -283,10 +313,16 @@ pub(super) fn introduction(
         return None;
     };
     let args = mk::args_of::<18>(st, p, RELATION)?;
-    if !installed(k) {
+    if !installed(k) || mk::spine(st, p).0 != mk::c(st, RELATION, &[]) {
         return None;
     }
     let (a, b) = canonical_pair(k, st, inst, &args)?;
+    if let Some(domain) = via(st, facts, &args) {
+        let body = shift(st, p, 1);
+        return Some(LogicalTy::Ty {
+            r#type: mk::pi(st, domain, body),
+        });
+    }
     let domain = match leaves(k, st, module, (a, args[16]), (b, args[17])) {
         Ok(domain) => domain,
         Err(note) => {
@@ -473,7 +509,7 @@ mod tests {
             let goal = LogicalTy::Ty {
                 r#type: mk::apps(st, f, args.iter().copied()),
             };
-            introduction(&k, st, Some(m), &inst, &goal, &mut None)
+            introduction(&k, st, Some(m), &[], &inst, &goal, &mut None)
         };
         assert_eq!(args.len(), 18);
         assert_eq!(fact(&mut st, "app", &args), None);

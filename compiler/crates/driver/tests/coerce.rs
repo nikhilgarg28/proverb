@@ -998,3 +998,54 @@ fn main() -> u32 {
 "#,
     );
 }
+
+#[test]
+fn two_image_proofs_compose_at_one_exact_middle_snapshot() {
+    runs::runs(
+        r#"
+use foundation::mem::{reinterpret, reinterprets};
+
+fn through<A: ?Discard, B: ?Discard, C: ?Discard>(x: A, mid: Snap<B>, end: Snap<C>) -> (z: C)
+    needs(
+        @(reinterprets<A, B>(snap!(x), mid)),
+        @(reinterprets<B, C>(mid, end)),
+    )
+    gives(@(snap!(z) === end))
+{
+    reinterpret<A, C>(x, end)
+}
+
+#[repr(C)] struct Local { n: u32 }
+#[repr(C)] struct Wire { bits: u32 }
+
+fn main() -> u32 {
+    let local = Local { n: 42 };
+    let mid = snap!(local).n;
+    let end: Snap<Wire> = Wire { bits: mid };
+    through<Local, u32, Wire>(local, mid, end).bits
+}
+"#,
+    );
+}
+
+#[test]
+fn two_unrelated_witnesses_of_the_middle_type_do_not_compose() {
+    runs::refused(
+        r#"
+use foundation::mem::{reinterpret, reinterprets};
+
+fn wrong<A: ?Discard, B: ?Discard, C: ?Discard>(x: A, m: Snap<B>, n: Snap<B>, end: Snap<C>) -> C
+    needs(
+        @(reinterprets<A, B>(snap!(x), m)),
+        @(reinterprets<B, C>(n, end)),
+    )
+{
+    reinterpret<A, C>(x, end)
+}
+
+fn main() {}
+"#,
+        "P0312",
+        "the whole layout and its parts must fit the target",
+    );
+}

@@ -450,7 +450,7 @@ structure Logic (Tm LT : Type) where
   partsNeed : Inst Tm LT → LT → LT → LT × Option LT := fun _ _ condition => (condition, none)
   /-- A single scoped representation introduction at a needs entry.
   Recompute this fact even when replaying an already filled call. -/
-  imageIntro : Option String → Inst Tm LT → LT → Option LT := fun _ _ _ => none
+  imageIntro : Option String → List (String × LT) → Inst Tm LT → LT → Option LT := fun _ _ _ _ => none
   substTm : Inst Tm LT → Tm → Tm
   /-- Substitution carries evidence (`core.check.evidence`, RFC 0089): a
   type before an instantiation, each projection of one of its parameters
@@ -966,7 +966,7 @@ def addLogic (S : State Tm LT) (xs : List (String × LT)) : State Tm LT :=
 
 def imageScope (S : State Tm LT) (K : Logic Tm LT) (σ : Inst Tm LT) (A : LT)
     (intro : Option LT) : State Tm LT :=
-  match intro.orElse (fun _ => K.imageIntro S.module σ A) with
+  match intro.orElse (fun _ => K.imageIntro S.module S.logic σ A) with
   | some fact =>
     if S.logic.any (·.1 == "#image.intro") then S
     else S.addLogic [("#image.intro", fact)]

@@ -5665,10 +5665,26 @@ def partsNeed (P : Program) (σ : Inst KTm KTy) (goal condition : KTy) :
   let .ty q := condition | return (goal, none)
   return (goal, some (.ty (.pi q (p.lift 1 0))))
 
+/-- Transitivity of two supplied image proofs (Transport.trans). The
+middle endpoint includes every argument of the type, the hidden
+dictionaries, and the precise witness. No field is opened here. -/
+def via (facts : MatchParts.Facts) (args : List KTm) : Option KTm := do
+  let edges := facts.filterMap fun (_,ty) => do
+    let .ty p := ty | none
+    let ("foundation::mem::reinterprets",xs) ← MatchParts.call p [] | none
+    guard (xs.length == 18 && p == apps (c "foundation::mem::reinterprets") xs)
+    return (p, xs.take 8, (xs.drop 8).take 8, xs[16]?, xs[17]?)
+  for (p,a,b,x,y) in edges do
+    if a == args.take 8 && x == args[16]? then
+      for (q,b',d,y',z) in edges do
+        if b == b' && y == y' && d == (args.drop 8).take 8 && z == args[17]? then
+          return andProp p q
+  none
+
 /-- This supplies a conditional theorem. The proof argument itself
 still checks at the original proposition in both judgments. -/
 def introduction (K : Logic KTm KTy) (P : Program) (m : Option String)
-    (σ : Inst KTm KTy) (goal : KTy) : Option KTy := do
+    (facts : MatchParts.Facts) (σ : Inst KTm KTy) (goal : KTy) : Option KTy := do
   let .ty p := goal | none
   let ("foundation::mem::reinterprets",args) ← MatchParts.call p [] | none
   guard (args.length == 18 && installed P)
@@ -5677,6 +5693,8 @@ def introduction (K : Logic KTm KTy) (P : Program) (m : Option String)
   let (_, B) ← find (← args[12]?)
   let (x,y) := (← args[16]?, ← args[17]?)
   guard (MatchParts.relation P "foundation::mem::reinterprets" A B [x,y] == p)
+  if let some both := via facts args then
+    return .ty (.pi both (p.lift 1 0))
   guard (fitsAt P 64 A && fitsAt P 64 B)
   -- Equality suffices for an intact value. A caller who can open a
   -- record can also change pure history even at the very same type.
