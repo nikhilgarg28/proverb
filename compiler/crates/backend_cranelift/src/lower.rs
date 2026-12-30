@@ -1421,8 +1421,17 @@ impl Lower<'_, '_> {
     fn store_old(&mut self, old: &Option<Place>, ty: TypeId, value: ir::Value) {
         if let Some(old) = old {
             let (to, _) = self.place(old);
-            self.store(to, Value { ty, value });
+            if self.scalar(ty).is_some() {
+                self.store(to, Value { ty, value });
+            } else {
+                self.b.ins().store(MemFlagsData::new(), value, to, 0);
+            }
         }
+    }
+    /// The type of an atomic step on a value of the type `ty`: a struct or
+    /// an enum there is one pointer (`Program::one_pointer`).
+    fn atomic_type(&self, ty: TypeId) -> ir::Type {
+        self.scalar(ty).unwrap_or(types::I64)
     }
     /// Linux's system call for waiting at an address, without a time limit.
     fn futex(&mut self, at: ir::Value, operation: u32, value: ir::Value) {
@@ -1493,11 +1502,17 @@ impl Lower<'_, '_> {
             Stmt::Atomic {
                 op, old, at, value, ..
             } => {
-                let value = value.as_ref().map(|v| self.operand(v).value);
+                let value = value.as_ref().map(|v| {
+                    let Value { ty, value } = self.operand(v);
+                    match self.scalar(ty) {
+                        Some(_) => value,
+                        None => (self.b.ins()).load(types::I64, MemFlagsData::new(), value, 0),
+                    }
+                });
                 let (ptr, ty) = self.place(at);
                 let flags = MemFlagsData::new();
+                let t = self.atomic_type(ty);
                 let Some(value) = value else {
-                    let t = self.scalar(ty).ok_or("an atomic step on a wide value")?;
                     let found = self.b.ins().atomic_load(t, flags, ptr);
                     self.store_old(old, ty, found);
                     return Ok(true);
@@ -1526,7 +1541,6 @@ impl Lower<'_, '_> {
                         return Err("an atomic step with a value it doesn't take".into());
                     }
                 };
-                let t = self.scalar(ty).ok_or("an atomic step on a wide value")?;
                 let found = self.b.ins().atomic_rmw(t, flags, rmw, ptr, value);
                 self.store_old(old, ty, found);
             }

@@ -413,6 +413,43 @@ impl Emit<'_> {
             (format!("&({at})"), c_type(ty))
         }
     }
+    /// A step on a struct or an enum that is one pointer.
+    fn atomic_handle(
+        &mut self,
+        op: AtomicOp,
+        order: Order,
+        old: Option<&Place>,
+        at: &Place,
+        value: Option<&Operand>,
+    ) {
+        let ty = c_type(self.p.place_ty(self.f, at));
+        let at = self.place(at);
+        self.line("{");
+        self.depth += 1;
+        if let Some(value) = value {
+            let value = self.operand(value);
+            self.line(format!("{ty} pv_with = {value};"));
+        }
+        match old {
+            None => {
+                let order = c_write_order(order);
+                self.line(format!("__atomic_store(&({at}), &pv_with, {order});"));
+            }
+            Some(old) => {
+                let order = c_order(order);
+                let old = self.place(old);
+                self.line(format!("{ty} pv_found;"));
+                self.line(match op {
+                    AtomicOp::Load => format!("__atomic_load(&({at}), &pv_found, {order});"),
+                    _ => format!("__atomic_exchange(&({at}), &pv_with, &pv_found, {order});"),
+                });
+                self.line(format!("{old} = pv_found;"));
+                self.read_first(order, "*(void *volatile *)&pv_found");
+            }
+        }
+        self.depth -= 1;
+        self.line("}");
+    }
     /// An atomic step other than an exchange with a condition. The order of
     /// one that reads and is no acquire is completed by `PV_READ_FIRST`
     /// (`mach.thread`).
@@ -424,6 +461,9 @@ impl Emit<'_> {
         at: &Place,
         value: Option<&Operand>,
     ) {
+        if self.p.one_pointer(self.p.place_ty(self.f, at)).is_some() {
+            return self.atomic_handle(op, order, old, at, value);
+        }
         let (at, ty) = self.atomic_place(at);
         let value = value.map(|v| format!("({ty})({})", self.operand(v)));
         let value = value.unwrap_or_default();

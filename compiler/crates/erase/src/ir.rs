@@ -1275,6 +1275,16 @@ impl Program {
             pointer,
         })
     }
+    /// The pointer that a value of the struct or enum `ty` is in memory, or
+    /// `None` if it holds more or something else. A null one is the variant
+    /// without a payload (`Program::nullable`).
+    pub fn one_pointer(&self, ty: TypeId) -> Option<TypeId> {
+        match self.types[ty.0] {
+            Type::Struct(_) => self.sole_pointer(ty).map(|(_, pointer)| pointer),
+            Type::Enum(e) => self.nullable(e).map(|n| n.pointer),
+            _ => None,
+        }
+    }
     /// The value C sees for a parameter or result of type `ty` of an
     /// imported function, and the path to it (`trust.import.types`): a
     /// tuple with one part that has a runtime form is that part, and an

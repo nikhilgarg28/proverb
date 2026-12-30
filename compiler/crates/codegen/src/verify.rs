@@ -945,7 +945,7 @@ impl Verify<'_> {
             Type::Pointer(_) => {
                 matches!(op, A::Load | A::Store | A::Swap | A::CompareExchange)
             }
-            _ => false,
+            _ => matches!(op, A::Load | A::Store | A::Swap) && self.p.one_pointer(ty).is_some(),
         };
         if !fits {
             return Err("an atomic step on a value of this type".into());

@@ -1069,8 +1069,9 @@ impl Lower<'_> {
         }
     }
     /// The type of an atomic step's value, and its alignment.
+    /// A struct or an enum there is one pointer (`Program::one_pointer`).
     fn atomic_type(&self, ty: TypeId) -> (String, u32) {
-        let t = scalar(self.p, ty).expect("an atomic step's value is one scalar");
+        let t = scalar(self.p, ty).unwrap_or_else(|| "ptr".into());
         (t, self.layouts[ty.0].align)
     }
     /// After a step that found a value of the type `t` and is no acquire, keep
@@ -1101,7 +1102,11 @@ impl Lower<'_> {
     fn store_old(&mut self, old: Option<Place>, ty: TypeId, found: String) {
         if let Some(old) = old {
             let (to, _) = self.place(&old);
-            self.store(&to, &Val { ty, v: found });
+            if scalar(self.p, ty).is_some() {
+                self.store(&to, &Val { ty, v: found });
+            } else {
+                self.ins(format!("store ptr {found}, ptr {to}, align 1"));
+            }
         }
     }
     /// Linux's system call for waiting at an address, without a time limit.
@@ -1157,7 +1162,13 @@ impl Lower<'_> {
                 at,
                 value,
             } => {
-                let value = value.map(|v| self.operand(&v).v);
+                let value = value.map(|v| {
+                    let Val { ty, v } = self.operand(&v);
+                    match scalar(self.p, ty) {
+                        Some(_) => v,
+                        None => self.expr(format!("load ptr, ptr {v}, align 1")),
+                    }
+                });
                 let (ptr, ty) = self.place(&at);
                 let (t, align) = self.atomic_type(ty);
                 let to = llvm_order(order);

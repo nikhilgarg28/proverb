@@ -1607,6 +1607,9 @@ impl<'p> Fx<'_, 'p> {
             Ty::Int { width, .. } => *width <= 64,
             Ty::Bool => !matches!(op, A::Add | A::Sub | A::Min | A::Max),
             Ty::Ptr { .. } => matches!(op, A::Load | A::Store | A::Swap | A::CompareExchange),
+            // A handle or an `Option` of one. The verifier of the runtime
+            // program sees that it is one pointer.
+            Ty::Named { .. } => matches!(op, A::Load | A::Store | A::Swap),
             _ => false,
         };
         if !known {
