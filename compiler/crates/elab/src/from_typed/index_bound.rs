@@ -23,10 +23,9 @@ const CASE: &str = "$index.case";
 
 type Scope<'a> = &'a [(String, c::LogicalTy)];
 
-/// The proof of the bound `want` for the hole `id`.
+/// The proof of the bound `want`.
 pub(super) fn prove(
     search: &FactSearch,
-    id: u32,
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,
     l: Scope<'_>,
@@ -35,12 +34,11 @@ pub(super) fn prove(
     // `A::bound(in_bounds(v, i))`, where the assurance is known
     let member = search::reduce_head(k, st, l, want).unwrap_or(want);
     let Some(valid) = search::unfold_predicate(k, st, l, member) else {
-        return search.unasked(id, k, st, l, &prop(want));
+        return search.unasked(k, st, l, &prop(want));
     };
     let scope = open_bodies::opened(k, st, l, &prop(valid));
     let bounds = Bounds {
         search,
-        id,
         k,
         l,
         opened: scope.as_ref().map_or(l, |(scope, _)| scope),
@@ -48,8 +46,8 @@ pub(super) fn prove(
     if let Some(p) = (bounds.compare(st, valid, None)).or_else(|| bounds.kept(st, valid, WRITES)) {
         return Ok(p);
     }
-    let found = search.unasked(id, k, st, l, &prop(valid));
-    found.or_else(|why| search.unasked(id, k, st, l, &prop(want)).map_err(|_| why))
+    let found = search.unasked(k, st, l, &prop(valid));
+    found.or_else(|why| search.unasked(k, st, l, &prop(want)).map_err(|_| why))
 }
 
 /// What `IndexMut::index_mut` gives of the indices it does not write:
@@ -82,7 +80,6 @@ impl Kept {
 /// Where bounds are proved.
 struct Bounds<'a, 'k> {
     search: &'a FactSearch,
-    id: u32,
     k: &'a c::kernel::Kernel<'k>,
     l: Scope<'a>,
     /// `l`, with its calls of `open` fns opened.
@@ -130,7 +127,7 @@ impl Bounds<'_, '_> {
                 self.kept(st, write.before, writes)?
             }
             None => {
-                let found = (self.search).unasked(self.id, k, st, l, &prop(write.before));
+                let found = (self.search).unasked(k, st, l, &prop(write.before));
                 found.ok()?
             }
         };

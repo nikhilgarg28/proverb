@@ -1,0 +1,17 @@
+{
+  "question": "Does a proof know nothing of the text of a const parameter?",
+  "spec": [
+    "core.check.static-addr",
+    "types.param.const.value"
+  ],
+  "rfc": "0211",
+  "entry": "app",
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "prove"
+  },
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "fn name<const NAME: Static<str>>() -> (r: Static<str>) gives(@(snap!(r) === snap!(\"north\"))) { NAME }\nfn main() {}\n"
+  }
+}

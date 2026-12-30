@@ -170,3 +170,12 @@ a constant could follow an implementation that is built from itself. So an initi
 `C::Unsigned::FLAG`, which RFC 0138 allowed. Nikhil accepted the RFC with that
 change (16:18 UTC, [decision](../design/decisions/rfc-0210-accepted.md)).
 A Lean model of it showed one more circle, through a supertrait. Nikhil agreed to refuse that too (16:34 UTC).
+
+### 2026-12-30, const arguments in the core
+
+[RFC 0211](../design/rfcs/0211-const-values-in-the-core.md) lets the core hold const arguments of other types than `usize`. Nikhil accepted it (18:08 UTC,
+[decision](../design/decisions/rfc-0211-accepted.md)).
+
+`[u8; C::BLOCK]` was in its first draft. A size may need a constant that needs that size, and two reviews broke every
+rule that judges one declaration at a time. It gets RFC 0213. Nikhil chose that the core follows the arguments of a whole program
+itself, as `const.eval.order` does (17:51 UTC).
