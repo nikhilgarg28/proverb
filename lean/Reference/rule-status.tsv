@@ -60,6 +60,7 @@ const.eval.order	outside the fragment
 const.eval.supplied	outside the fragment
 const.expr	partly	Reference.Shared.JsonInput.lengthDecl	Handles a decimal literal and a sum of two such literals. Other constant expressions are deferred.
 const.impl	outside the fragment
+const.impl.projected	outside the fragment
 const.item	partly	Reference.Shared.JsonInput.lengthDecl	Reads usize length declarations in a single file. Other constant types are deferred.
 const.local	outside the fragment
 const.logical.place	outside the fragment
@@ -156,6 +157,7 @@ core.check.select	outside the fragment
 core.check.snapshot.inductive	outside the fragment
 core.check.snapshot.ptr	outside the fragment
 core.check.static	outside the fragment
+core.check.static-addr	outside the fragment
 core.check.static-mut	outside the fragment
 core.check.step	outside the fragment
 core.check.take	outside the fragment
@@ -718,6 +720,7 @@ ops.abort	outside the fragment
 ops.abort.authority	outside the fragment
 ops.as.value	outside the fragment
 ops.assert	outside the fragment
+ops.assign.order	applies, not modelled		Assignments to an array element can occur. The order of the value and the indices of the place is unmodelled.
 ops.assurance	outside the fragment
 ops.block.gives	outside the fragment
 ops.block.label	outside the fragment
