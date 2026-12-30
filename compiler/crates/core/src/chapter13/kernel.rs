@@ -1197,6 +1197,7 @@ fn carries_evidence(t: &Ty) -> bool {
     match t {
         Ty::Assoc { .. } => true,
         Ty::Ptr { target: t }
+        | Ty::Static { target: t }
         | Ty::Slice { elem: t }
         | Ty::Array { elem: t, .. }
         | Ty::Any { body: t, .. } => carries_evidence(t),
@@ -1295,6 +1296,9 @@ impl Ty {
         };
         match self {
             Ty::Ptr { target } => Ty::Ptr {
+                target: one(st, target, f),
+            },
+            Ty::Static { target } => Ty::Static {
                 target: one(st, target, f),
             },
             Ty::Array { elem, len } => Ty::Array {
@@ -1428,6 +1432,9 @@ impl Ty {
             Ty::Ptr { target } => Ty::Ptr {
                 target: Box::new(target.map_ev(st, f)),
             },
+            Ty::Static { target } => Ty::Static {
+                target: Box::new(target.map_ev(st, f)),
+            },
             Ty::Array { elem, len } => Ty::Array {
                 elem: Box::new(elem.map_ev(st, f)),
                 len: len.clone(),
@@ -1509,6 +1516,9 @@ impl Ty {
         let all = |ts: &[Ty]| ts.iter().map(|t| t.subst_types(types)).collect::<Vec<_>>();
         match self {
             Ty::Ptr { target } => Ty::Ptr {
+                target: one(target),
+            },
+            Ty::Static { target } => Ty::Static {
                 target: one(target),
             },
             Ty::Array { elem, len } => Ty::Array {
@@ -1612,6 +1622,9 @@ impl Ty {
             |st: &mut Store, ts: &[Tm]| ts.iter().map(|t| t.subst(st, s)).collect::<Vec<_>>();
         match self {
             Ty::Ptr { target } => Ty::Ptr {
+                target: one(st, target),
+            },
+            Ty::Static { target } => Ty::Static {
                 target: one(st, target),
             },
             Ty::Array { elem, len } => Ty::Array {
@@ -2901,6 +2914,7 @@ fn copy_fuel(c: &Classes, fuel: u32, t: &Ty) -> bool {
         | Ty::Char
         | Ty::Float { .. }
         | Ty::Ptr { .. }
+        | Ty::Static { .. }
         | Ty::FnPtr { .. }
         | Ty::ExternFn { .. } => true,
         Ty::Tuple { elems, .. } => elems.iter().all(copy),
@@ -2968,6 +2982,7 @@ fn plain_fuel(c: &Classes, fuel: u32, t: &Ty) -> bool {
         | Ty::Char
         | Ty::Float { .. }
         | Ty::Ptr { .. }
+        | Ty::Static { .. }
         | Ty::FnPtr { .. }
         | Ty::ExternFn { .. }
         | Ty::Never => true,
@@ -3017,7 +3032,8 @@ pub fn match_ty(vars: &[&str], s: &mut Vec<(Name, Ty)>, p: &Ty, t: &Ty) -> Optio
                 Some(())
             }
         },
-        (Ty::Ptr { target: p }, Ty::Ptr { target: t }) => match_ty(vars, s, p, t),
+        (Ty::Ptr { target: p }, Ty::Ptr { target: t })
+        | (Ty::Static { target: p }, Ty::Static { target: t }) => match_ty(vars, s, p, t),
         (Ty::Slice { elem: p }, Ty::Slice { elem: t }) => match_ty(vars, s, p, t),
         (Ty::Array { elem: p, len: n }, Ty::Array { elem: t, len: m }) => {
             match_ty(vars, s, &const_arg(n), &const_arg(m))?;
@@ -3085,9 +3101,10 @@ impl Ty {
         match self {
             Ty::Param { .. } | Ty::Any { .. } => false,
             Ty::Const { arg } | Ty::Array { len: arg, .. } if arg.param().is_some() => false,
-            Ty::Ptr { target: t } | Ty::Slice { elem: t } | Ty::Array { elem: t, .. } => {
-                t.is_closed()
-            }
+            Ty::Ptr { target: t }
+            | Ty::Static { target: t }
+            | Ty::Slice { elem: t }
+            | Ty::Array { elem: t, .. } => t.is_closed(),
             Ty::Tuple { elems, .. } => elems.iter().all(Ty::is_closed),
             Ty::Named { args, evidence, .. } | Ty::Assoc { args, evidence, .. } => {
                 args.iter().all(Ty::is_closed) && evidence.0.iter().all(Ev::is_closed)
@@ -3127,7 +3144,9 @@ pub fn const_params_of(t: &Ty, out: &mut Vec<Name>) {
             out.extend(len.param().map(Name::new));
             const_params_of(elem, out)
         }
-        Ty::Ptr { target: t } | Ty::Slice { elem: t } => const_params_of(t, out),
+        Ty::Ptr { target: t } | Ty::Static { target: t } | Ty::Slice { elem: t } => {
+            const_params_of(t, out)
+        }
         Ty::Tuple { elems: ts, .. } | Ty::Named { args: ts, .. } | Ty::Assoc { args: ts, .. } => {
             ts.iter().for_each(|t| const_params_of(t, out))
         }
@@ -3142,9 +3161,10 @@ pub fn const_params_of(t: &Ty, out: &mut Vec<Name>) {
 pub fn ty_params_of(t: &Ty, out: &mut Vec<Name>) {
     match t {
         Ty::Param { name } => out.push(*name),
-        Ty::Ptr { target: t } | Ty::Slice { elem: t } | Ty::Array { elem: t, .. } => {
-            ty_params_of(t, out)
-        }
+        Ty::Ptr { target: t }
+        | Ty::Static { target: t }
+        | Ty::Slice { elem: t }
+        | Ty::Array { elem: t, .. } => ty_params_of(t, out),
         Ty::Tuple { elems: ts, .. } | Ty::Named { args: ts, .. } | Ty::Assoc { args: ts, .. } => {
             ts.iter().for_each(|t| ty_params_of(t, out))
         }
@@ -3162,9 +3182,10 @@ pub fn ty_params_of(t: &Ty, out: &mut Vec<Name>) {
 pub fn ty_params_in(st: &Store, vars: &[Name], t: &Ty, out: &mut Vec<Name>) {
     match t {
         Ty::Param { name } => out.push(*name),
-        Ty::Ptr { target: t } | Ty::Slice { elem: t } | Ty::Array { elem: t, .. } => {
-            ty_params_in(st, vars, t, out)
-        }
+        Ty::Ptr { target: t }
+        | Ty::Static { target: t }
+        | Ty::Slice { elem: t }
+        | Ty::Array { elem: t, .. } => ty_params_in(st, vars, t, out),
         Ty::Tuple { elems: ts, .. } | Ty::Named { args: ts, .. } | Ty::Assoc { args: ts, .. } => {
             ts.iter().for_each(|t| ty_params_in(st, vars, t, out))
         }
@@ -3253,7 +3274,8 @@ pub fn unify_ty(vars: &[Name], s: &mut Vec<(Name, Ty)>, a: &Ty, b: &Ty) -> Optio
             s.push((*x, t));
             Some(())
         }
-        (Ty::Ptr { target: p }, Ty::Ptr { target: t }) => unify_ty(vars, s, p, t),
+        (Ty::Ptr { target: p }, Ty::Ptr { target: t })
+        | (Ty::Static { target: p }, Ty::Static { target: t }) => unify_ty(vars, s, p, t),
         (Ty::Slice { elem: p }, Ty::Slice { elem: t }) => unify_ty(vars, s, p, t),
         (Ty::Array { elem: p, len: n }, Ty::Array { elem: t, len: m }) => {
             unify_ty(vars, s, &const_arg(n), &const_arg(m))?;
@@ -3390,6 +3412,7 @@ pub fn index_names(indices: &[(String, LogicalTy)], terms: &[Tm]) -> Vec<(String
 pub fn index_pairs(p: &Ty, t: &Ty, out: &mut Vec<(Tm, Tm)>) {
     match (p, t) {
         (Ty::Ptr { target: p }, Ty::Ptr { target: t })
+        | (Ty::Static { target: p }, Ty::Static { target: t })
         | (Ty::Slice { elem: p }, Ty::Slice { elem: t })
         | (Ty::Array { elem: p, .. }, Ty::Array { elem: t, .. }) => index_pairs(p, t, out),
         (Ty::Tuple { elems: ps, .. }, Ty::Tuple { elems: ts, .. }) => {
@@ -4476,6 +4499,9 @@ impl<'p> Impls<'p, '_> {
             Ty::Ptr { target } => Ty::Ptr {
                 target: Box::new(self.annotate_ev(cx, read, params, evs, target)),
             },
+            Ty::Static { target } => Ty::Static {
+                target: Box::new(self.annotate_ev(cx, read, params, evs, target)),
+            },
             Ty::Array { elem, len } => Ty::Array {
                 elem: Box::new(self.annotate_ev(cx, read, params, evs, elem)),
                 len: len.clone(),
@@ -5057,6 +5083,9 @@ impl<'p> Impls<'p, '_> {
             Ty::Ptr { target } => Ty::Ptr {
                 target: Box::new(self.norm_in(st, target, seen)),
             },
+            Ty::Static { target } => Ty::Static {
+                target: Box::new(self.norm_in(st, target, seen)),
+            },
             Ty::Array { elem, len } => Ty::Array {
                 elem: Box::new(self.norm_in(st, elem, seen)),
                 len: len.clone(),
@@ -5488,6 +5517,13 @@ impl<'p> Kernel<'p> {
         }])
         .find_scope_context(st)
         .0
+    }
+
+    /// Whether the static `name` is a `static mut`, whose storage the program
+    /// writes.
+    pub(super) fn is_static_mut(&self, name: &str) -> bool {
+        let at = self.program.static_position(name);
+        at.is_some_and(|i| self.program.statics[i].mutable)
     }
 
     /// Keep the admitted declarations, with a fresh telescope. No
@@ -6883,6 +6919,8 @@ impl<'p> Kernel<'p> {
                 let text = slice_ty(st, self.usize(), byte);
                 scalar(st, text)
             }
+            // the address is no part of it (`types.static`)
+            Ty::Static { target } if at.fuel > 0 => self.shape_within(st, next, target),
             Ty::Slice { elem } if at.fuel > 0 => {
                 let e = self.shape_within(st, next, elem)?;
                 let e = e.as_type(st);
@@ -7158,6 +7196,7 @@ impl<'p> Kernel<'p> {
                 let byte = c(st, "Nat", &[]);
                 Some(list_ty(st, byte))
             }
+            Ty::Static { target } if at.fuel > 0 => self.model_within(st, next, target),
             Ty::Array { elem, .. } | Ty::Slice { elem } if at.fuel > 0 => {
                 let m = match self.model_within(st, next, elem) {
                     Some(m) => m,
@@ -7224,7 +7263,9 @@ impl<'p> Kernel<'p> {
                 self.declares_own(name) || args.iter().any(|u| self.holds_own(u))
             }
             Ty::Tuple { elems, .. } => elems.iter().any(|u| self.holds_own(u)),
-            Ty::Array { elem, .. } | Ty::Slice { elem } => self.holds_own(elem),
+            Ty::Array { elem, .. } | Ty::Slice { elem } | Ty::Static { target: elem } => {
+                self.holds_own(elem)
+            }
             Ty::Assoc { .. } => self.program.structs.iter().any(|d| d.own.is_some()),
             _ => false,
         }
@@ -7396,6 +7437,7 @@ impl<'p> Kernel<'p> {
             mk::lam(st, domain, body)
         };
         match self.norm_ty(st, t) {
+            Ty::Static { target } => return self.model_fn_within(st, walk, at, &target),
             Ty::Char => {
                 use super::tree as tr;
                 return tr::id(
@@ -7753,8 +7795,8 @@ impl<'p> Kernel<'p> {
         }
         // A function pointer, and what holds one, has no snapshot type, so
         // no term is given for it. The same goes for a model that would name
-        // one. A tuple, an array and a slice then answer for their parts. The
-        // arguments of a declared type are checked where it is written.
+        // one. A tuple, an array, a slice and a handle then answer for their
+        // parts. The arguments of a declared type are checked where it is written.
         // Never discard a supplied image that fails to type.
         let snap = self.shape_of_ty(st, t).map(|s| s.as_type(st));
         let model = (self.model_of_ty(st, t))
@@ -7769,7 +7811,7 @@ impl<'p> Kernel<'p> {
                 Ty::Tuple { elems, .. } => {
                     elems.iter().all(|t| self.type_level_ok(st, l, t, marked))
                 }
-                Ty::Array { elem, .. } | Ty::Slice { elem } => {
+                Ty::Array { elem, .. } | Ty::Slice { elem } | Ty::Static { target: elem } => {
                     self.type_level_ok(st, l, elem, marked)
                 }
                 _ => false,
@@ -8612,6 +8654,7 @@ impl<'p> Kernel<'p> {
     ) -> bool {
         match (t, u) {
             (Ty::Ptr { target: t }, Ty::Ptr { target: u })
+            | (Ty::Static { target: t }, Ty::Static { target: u })
             | (Ty::Slice { elem: t }, Ty::Slice { elem: u }) => {
                 self.same_skeleton(st, l, t, u, true, logical)
             }
@@ -9604,12 +9647,25 @@ impl<'p> Kernel<'p> {
         st: &mut Store,
         t: &Ty,
         d: &super::Datum,
-        module: Option<&str>,
+    ) -> Result<Tm, &'static str> {
+        self.datum_in(st, t, d, None, &mut Default::default())
+    }
+
+    /// [`datum`](Self::datum) for a part in `module`. `held` has the values
+    /// found so far of statics whose addresses the data holds, so that two
+    /// addresses of one static cost no more than one.
+    fn datum_in<'a>(
+        &'a self,
+        st: &mut Store,
+        t: &Ty,
+        d: &'a super::Datum,
+        module: Option<&'a str>,
+        held: &mut std::collections::HashMap<&'a str, Tm>,
     ) -> Result<Tm, &'static str> {
         use super::Datum;
         const OTHER: &str = "the initializer has another type";
         let t = self.norm_ty(st, t);
-        let each = |st: &mut Store, us: &[Ty], xs: &[Datum]| {
+        let mut each = |st: &mut Store, us: &[Ty], xs: &'a [Datum]| {
             if us.len() != xs.len() {
                 return Err("the initializer has another number of parts than its type");
             }
@@ -9618,7 +9674,7 @@ impl<'p> Kernel<'p> {
             }
             us.iter()
                 .zip(xs)
-                .map(|(u, x)| self.datum(st, u, x, module))
+                .map(|(u, x)| self.datum_in(st, u, x, module, held))
                 .collect()
         };
         match d {
@@ -9673,7 +9729,7 @@ impl<'p> Kernel<'p> {
                 }
                 let ts = xs
                     .iter()
-                    .map(|x| self.datum(st, elem, x, module))
+                    .map(|x| self.datum_in(st, elem, x, module, held))
                     .collect::<Result<Vec<_>, _>>()?;
                 Ok(self.array(st, elem, &ts))
             }
@@ -9685,10 +9741,45 @@ impl<'p> Kernel<'p> {
                 else {
                     return Err(OTHER);
                 };
-                let x = self.datum(st, elem, x, module)?;
+                let x = self.datum_in(st, elem, x, module, held)?;
                 Ok(self.repeated(st, elem, &x, len))
             }
-            Datum::Within { m, x } => self.datum(st, &t, x, Some(m)),
+            Datum::Within { m, x } => self.datum_in(st, &t, x, Some(m), held),
+            Datum::Address { x } => {
+                let Ty::Static { target } = &t else {
+                    return Err(OTHER);
+                };
+                let d = (self.program)
+                    .static_position(x)
+                    .map(|i| &self.program.statics[i])
+                    .filter(|d| !d.mutable)
+                    .ok_or("the initializer is not the address of an immutable static")?;
+                let of = self.norm_ty(st, &d.ty);
+                let mut value = |st: &mut Store| match held.get(&**x) {
+                    Some(v) => Ok(*v),
+                    None => {
+                        let v = self.datum_in(st, &of, &d.init, None, held)?;
+                        held.insert(x, v);
+                        Ok(v)
+                    }
+                };
+                match (&**target, &of) {
+                    (
+                        Ty::Slice { elem },
+                        Ty::Array {
+                            elem: e,
+                            len: Len::Lit { n },
+                        },
+                    ) if elem == e => {
+                        let whole = value(st)?;
+                        let (lo, hi) = (mk::nat(st, 0), mk::nat(st, *n));
+                        let fits = embed(st, &numeral_le(u128::from(*n), self.usize_max()));
+                        Ok(self.range(st, &of, &whole, &lo, &hi, fits))
+                    }
+                    (target, of) if target == of => value(st),
+                    _ => Err(OTHER),
+                }
+            }
         }
     }
 
@@ -9697,7 +9788,7 @@ impl<'p> Kernel<'p> {
     pub(super) fn static_value(&self, st: &mut Store, d: &super::StaticDecl) -> Tm {
         if !d.mutable {
             return self
-                .datum(st, &d.ty, &d.init, None)
+                .datum(st, &d.ty, &d.init)
                 .unwrap_or_else(|why| mk::unrepresented(st, why));
         }
         match self.static_mut_shapes(st, &d.ty) {
@@ -9877,12 +9968,14 @@ impl<'p> Kernel<'p> {
         }
     }
 
-    /// For a target of `enter` of a scope trait and the key it gave, the `exit` of the
-    /// same implementation at that key: the member at the same receiver, or
-    /// the function the implementation names, at the same arguments and
-    /// evidence, the key its last logical argument (`Kernel.scopeExitOf`,
-    /// `core.check.enter.pinned`).
-    pub fn exit_of(&self, f: &super::Target, key: Tm) -> Option<super::Target> {
+    /// For a target of `enter` of a scope trait and the logical results it
+    /// gave, the `exit` of the same implementation: the member at the same
+    /// receiver, or the function the implementation names, at the same
+    /// arguments and evidence. The key is its last logical argument: one
+    /// that `enter` gave (`Scope`), or was called at (`During`)
+    /// (`Kernel.scopeExitOf`, `core.check.enter.pinned`,
+    /// `core.check.enter.key`).
+    pub fn exit_of(&self, f: &super::Target, keys: &[Tm]) -> Option<super::Target> {
         let callee = match &f.callee {
             Callee::Member {
                 r#trait,
@@ -9906,7 +9999,7 @@ impl<'p> Kernel<'p> {
         Some(super::Target {
             callee,
             types: f.types.clone(),
-            indices: f.indices.iter().copied().chain([key]).collect(),
+            indices: f.indices.iter().chain(keys).copied().collect(),
             evidence: f.evidence.clone(),
         })
     }

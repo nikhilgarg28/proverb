@@ -226,6 +226,7 @@ when it is out of date.
 | [`inline f(..)` and `jump f(..)` are planned as one later RFC about how a call is made](inline-and-jump-at-a-call.md) | 2026-12-24 20:44Z | calls (no rule yet) | — |
 | [Use IntoIterator as the canonical name for by-value iteration](into-iterator-name.md) | 2026-12-20 | gen.std.iter, ops.for.consume, std.iter.into | — |
 | [`receive` and `read_many` give what io_uring does well, and work without it; the ring itself needs `trusted`](io-uring-is-behind-two-calls.md) | 2026-12-26 01:44Z | `std.io.receive`, `std.io.many`, `std.io.linux` (proposed) | — |
+| [On macOS, Jitter's runs share code through a memory object of the kernel, `proverb run` gets a copy, and each run ends itself](jitter-on-macos-shares-memory-with-its-runs.md) | 2026-12-30 16:22Z | Jitter, development builds | — |
 | [Decision 6: common facts at joins by structural equality; filling pass writes explicit parameters](join-facts-by-structural-equality.md) | 2026-12-15 | ch14 | D91 |
 | [**Keep Lean simple, no performance work; it is the oracle**](keep-lean-simple-oracle.md) | 2026-12-12 05:30Z | Lean | D59 |
 | [The trusted kernel checks arithmetic certificates itself, with a Lean proof of the rule](kernel-checks-arithmetic-certificates.md) | 2026-12-25 21:49Z | `logic.hole.linear.certificate` (RFC 0147), `trusted.kernel.linear` | — |
@@ -394,6 +395,7 @@ when it is out of date.
 | [RFC 0193 is accepted: a claim to memory goes to another thread only with a proof about its types](rfc-0193-accepted.md) | 2026-12-29 23:29Z | `corp.send`, `types.class.send`, `types.owner`, `types.owner.circle`, `types.owner.hidden`, `mach.atomic.step`, `corp.apart` | — |
 | [RFC 0204 is accepted: a claim has a way only to what lies there](rfc-0204-accepted.md) | 2026-12-30 06:52Z | `types.owner`, `types.owner.circle` | — |
 | [RFC 0205 is accepted: one trusted function names a value that is proven to exist](rfc-0205-accepted.md) | 2026-12-30 06:52Z | `logic.choice` | — |
+| [RFC 0210 is accepted: constants need no declaration in the core](rfc-0210-accepted.md) | 2026-12-30 16:18Z | `core.syntax.const.item`, `core.check.const.item`, `const.impl.projected`, `const.eval.order`, `core.check.trait.acyclic` | — |
 | [RFCs 0004-0007, 0009, 0010 accepted (spellings, numerics, organisation, generic declarations, i128, shared reference models)](rfcs-0004-0007-0009-0010-accepted.md) | before 2026-12-08 | ch02-07, 16, 17 | D2 |
 | [RFC 0008 (explicit unfolding) and RFC 0011 (local proof assumptions) proposed, never accepted; ch11/ch16/ch22 cite them](rfcs-0008-0011-proposed-not-accepted.md) | before 2026-12-08 | ch11, 16, 22 | D3 |
 | [RFCs 0028 (grammar), 0029 (patterns), 0035 (comparison chains), 0031 (recursive logical types), 0036 (proof slots), 0038 accepted](rfcs-0028-0029-0031-0035-0036-0038-accepted.md) | 2026-12-09 | ch30, 31, 33, 36, 37, 13 | D12 |
@@ -462,6 +464,7 @@ when it is out of date.
 | [A static of type `ThreadLocal<T>` has one value for each thread](thread-locals-are-a-type-of-static.md) | 2026-12-25 22:44Z | `static.thread` (proposed) | — |
 | [A thread is joined: its handle cannot be forgotten, and there is no `detach`](threads-are-joined.md) | 2026-12-25 08:12Z | `thread.join` (proposed) | — |
 | [Three trusted functions with checked bodies make references to parts: `project_ref`, `project_mut` and `split_mut`; no others](three-trusted-projections.md) | 2026-12-23 04:26Z | `life.rules`, `life.project`, `life.project.exclusive`, `life.split`, `mod.std.trusted.checked`, `core.check.accessor-def` | — |
+| [The core gets no declaration for constants: they are built from logic fns and functions](trait-constants-from-functions.md) | 2026-12-30 15:46Z | `core.syntax.const.item`, `core.check.const.item` | — |
 | [A logical member of an implementation may name an index that the implementation's type or the trait's type arguments fix; one that only the trait's own indices fix is still an argument of the member](trait-members-name-their-types-indices.md) | 2026-12-23 | `core.check.trait`, `mem.alloc.arena` | — |
 | [Nikhil: a trait value that carries a permission is an ordinary trait value whose hidden type is Phantom (built with AnyMk, opened with OpenAny, Phantom when its body and every binder bound are Phantom, so it erases). Core's held trait-value forms (AnyHold, take/put of an Any) are deleted and the dyn-held litmus cases rewritten](trait-value-carrying-permission-is-phantom.md) | 2026-12-18 08:29Z | Core core.any.held; RFC 0080 slice 5 | — |
 | [Trait values: RFCs 0012, 0053, 0022, 0057, 0059 accepted; one bound per trait sorted by declaration; Core carries hidden types](trait-values-rfcs-accepted.md) | 2026-12-10 | ch23, ch25 | D51 |

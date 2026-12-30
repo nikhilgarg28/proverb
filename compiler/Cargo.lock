@@ -901,6 +901,7 @@ dependencies = [
  "proverb-codegen",
  "proverb-erase",
  "proverb-target",
+ "target-lexicon",
 ]
 
 [[package]]
