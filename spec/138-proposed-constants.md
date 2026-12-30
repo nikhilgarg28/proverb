@@ -85,6 +85,20 @@ impl<C: Int> Int for Wide<C> { const BITS: u32 = C::BITS; .. }                 /
 impl<C: Int> Int for Wide<C> { const BITS: u32 = C::Unsigned::BITS; .. }       // reject: const.impl.projected
 ```
 
+r[const.impl.projected.size]
+A size counts too. An initializer that names `size_of<T>()` or `align_of<T>()` names the constants
+that the size of `T` needs (`const.eval.order`), with the arguments put in. And in an
+implementation with type parameters, no associated type that it gives needs, for its size, a
+constant by a path that `const.impl.projected` refuses. What is behind a pointer or a `Static` is
+not needed.
+
+```
+impl<C: Int> Int for A<C> { type Out = [u8; C::LEN]; .. }                     // accept
+impl<C: Int> Int for A<C> { type Out = Ptr<[u8; C::Unsigned::LEN]>; .. }      // accept
+impl<C: Int> Int for A<C> { type Out = [u8; C::Unsigned::LEN]; .. }           // reject: const.impl.projected.size
+impl<C: Int> Int for B<C> { const LEN: usize = size_of<C::Out>(); .. }        // accept
+```
+
 r[const.trait]
 A trait may declare a constant, `const NAME: T;`, or one with a default,
 `const NAME: T = e;`. (`gen.trait` gains constants among a trait's
@@ -649,3 +663,20 @@ in a `where` clause, and not where it is the bound of an associated type. So no 
 supertrait with constants. The proofs in a model count everywhere. For `core.check.impl.founded.limit` a model
 is not a logical member. The core refuses a model whose path to a constant has an associated type in it,
 as `const.impl.projected` says.
+
+r[core.syntax.const.arg]
+A const argument in the core, and the length of an array type, is one of:
+
+- a closed value of the parameter's type, which is a scalar, a text, or a tuple, array, struct or
+  enum variant of such values (`usize` for a length);
+- a const parameter in scope, of the same type;
+- a constant of a trait, with the trait's arguments and the evidence for its receiver, as an associated
+  type is written ([core.ty.assoc](17-generic-declarations.md)).
+
+Its term is the snapshot of the value, a variable of type `Snap<T>`, or the constant's model (`core.syntax.const.item`).
+
+r[core.check.const.arg]
+Two const arguments are the same when they are equal as written: values part by part, and a constant by its trait, name,
+arguments and evidence. No proof makes two the same. A constant whose arguments and evidence name no
+type parameter, no const parameter and no hidden type is replaced by its value wherever types are compared. The program gives that value, and the core checks once that
+the constant's model at those arguments equals the value's snapshot. An instance is built only when each const argument in it is a value.

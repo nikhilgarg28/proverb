@@ -170,3 +170,9 @@ a constant could follow an implementation that is built from itself. So an initi
 `C::Unsigned::FLAG`, which RFC 0138 allowed. Nikhil accepted the RFC with that
 change (16:18 UTC, [decision](../design/decisions/rfc-0210-accepted.md)).
 A Lean model of it showed one more circle, through a supertrait. Nikhil agreed to refuse that too (16:34 UTC).
+
+### 2026-12-30, const arguments in the core
+
+[RFC 0211](../design/rfcs/0211-const-arguments-in-the-core.md) is the part that RFC 0210 left out: a const argument in the core
+is a value, a parameter or the constant of a trait. Open for Nikhil: whether to accept it, with its one new
+refusal, `const.impl.projected.size`.

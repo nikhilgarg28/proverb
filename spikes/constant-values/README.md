@@ -47,3 +47,7 @@ associated type, since `const.impl.projected` keeps initializers from reading it
 that set as given, with the condition that it holds whatever its members name. A size
 of a type, a logic fn and a proof stand in it as one more constant each. Const arguments
 and bounds are left out.
+
+[RFC 0211](../../design/rfcs/0211-const-arguments-in-the-core.md) adds the sizes of associated types, which an array length can make depend on a constant. The model needs nothing
+new for them: such a size is one more member of the evidence, numbered like a constant, and `const.impl.projected.size` gives what
+it reads the same form.

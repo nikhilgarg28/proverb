@@ -1,0 +1,21 @@
+{
+  "question": "Is a constant of a type parameter, as a const argument, rejected as the same as its value?",
+  "spec": [
+    "core.syntax.const.arg",
+    "core.check.const.arg",
+    "types.arg.const.same"
+  ],
+  "rfc": "0211",
+  "entry": "app",
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "expected `Flag<false>`"
+  },
+  "unparsed": {
+    "app/src/main.prvb": "a trait constant without a value awaits its grammar"
+  },
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "trait Cipher { const BLOCK: usize; const WIDE: bool = Self::BLOCK > 16; }\nstruct Flag<const ON: bool> {}\nfn narrow<C: Cipher>(c: &C, f: Flag<C::WIDE>) -> Flag<false> { f }\nfn main() {}\n"
+  }
+}
