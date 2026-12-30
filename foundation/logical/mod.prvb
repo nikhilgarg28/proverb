@@ -830,10 +830,10 @@ logic fn list_trans<T: ?Send + PartialEquiv>(
                 List::Nil => prove!(_) by |g: Goal| g.search(names!(list_equiv)),
                 List::Cons(_, _) => prove!(_) by |g: Goal| g.search(names!(list_equiv)),
             },
-            List::Cons(_, _) => prove!(_) by |g: Goal| g.search(names!(list_equiv)),
+            List::Cons(_, _) => unreachable(prove!(_) by |g: Goal| g.search(names!(list_equiv))),
         },
         List::Cons(_x, _xs) => match b {
-            List::Nil => prove!(_) by |g: Goal| g.search(names!(list_equiv)),
+            List::Nil => unreachable(prove!(_) by |g: Goal| g.search(names!(list_equiv))),
             List::Cons(_y, _ys) => match c {
                 List::Nil => prove!(_) by |g: Goal| g.search(names!(list_equiv)),
                 List::Cons(_z, _zs) => prove!(_) by |g: Goal| g.search(names!(list_equiv)),
@@ -887,10 +887,10 @@ logic fn list_exact<T: ?Send + ExactEquiv>(a: List<T>, b: List<T>, h: @(list_equ
     match a {
         List::Nil => match b {
             List::Nil => _,
-            List::Cons(_, _) => prove!(_) by |g: Goal| g.search(names!(list_equiv)),
+            List::Cons(_, _) => unreachable(prove!(_) by |g: Goal| g.search(names!(list_equiv))),
         },
         List::Cons(x, xs) => match b {
-            List::Nil => prove!(_) by |g: Goal| g.search(names!(list_equiv)),
+            List::Nil => unreachable(prove!(_) by |g: Goal| g.search(names!(list_equiv))),
             List::Cons(y, ys) => {
                 let both: @(x == y && list_equiv(xs, ys)) = prove!(_)
                     by |g: Goal| g.learn(names!(list_equiv)).check();
@@ -2178,7 +2178,7 @@ pub logic fn take_index<X: ?Send + Logical + Copy>(xs: List<X>, i: Nat) -> @(
             |_k, _h, _b| {
                 let z: @(length(take_list(0, List::Cons(x, rest))) === 0) = _;
                 let no: @(Impossible) = _;
-                _
+                unreachable(_)
             },
             |j, k| index_cases(
                 |m: Nat| forall |h: @(m < length(List::Cons(x, take_list(j, rest))))|
@@ -2210,7 +2210,7 @@ pub logic fn drop_next<X: ?Send + Logical + Copy>(xs: List<X>, i: Nat) -> @(
         List::Nil => |_h| {
             let z: @(length(xs) === 0) = _;
             let no: @(Impossible) = _;
-            _
+            unreachable(_)
         },
         List::Cons(x, rest) => index_cases(
             |j: Nat| forall |h: @(j < length(List::Cons(x, rest)))|
@@ -2246,7 +2246,7 @@ pub logic fn drop_index<X: ?Send + Logical + Copy>(xs: List<X>, i: Nat) -> @(
         List::Nil => |_k, _h, _b| {
             let z: @(length(xs) === 0) = _;
             let no: @(Impossible) = _;
-            _
+            unreachable(_)
         },
         List::Cons(x, rest) => index_cases(
             |j: Nat| forall |k: Nat|
@@ -2300,7 +2300,7 @@ logic fn reconstruct<X: ?Send + Logical + Copy>(xs: List<X>, i: Nat) -> @(
         List::Nil => |_h| {
             let z: @(length(xs) === 0) = _;
             let no: @(Impossible) = _;
-            _
+            unreachable(_)
         },
         List::Cons(x, rest) => index_cases(
             |j: Nat| forall |h: @(j < length(List::Cons(x, rest)))|

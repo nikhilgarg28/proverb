@@ -14268,6 +14268,26 @@ fn proof_hole_packages_reach_their_decided_verdicts() {
     assert_eq!(packages_reach_their_verdicts("proof-holes", &[]), 33);
 }
 
+#[test]
+fn inconsistent_facts_prove_only_false() {
+    assert_eq!(packages_reach_their_verdicts("inconsistent-facts", &[]), 11);
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        "logic fn unrelated(p: Prop, q: Prop, yes: @(p), no: @(!p)) -> @(q) { _ }",
+    );
+    let out = w.run(&["check", "main.prvb"]);
+    let msg = text(&out);
+    assert!(
+        !out.status.success()
+            && msg.contains("P0312")
+            && msg.contains("yes: @(")
+            && msg.contains("no: @(")
+            && msg.contains("unreachable(_)"),
+        "{msg}"
+    );
+}
+
 /// RFC 0201's examples: terms that the facts make equal are the same to a
 /// hole, and where that stops.
 #[test]

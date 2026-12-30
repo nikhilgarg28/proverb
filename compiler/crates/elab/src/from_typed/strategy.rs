@@ -381,6 +381,28 @@ pub(super) fn wanted(
     show::Show::new(&mut logic, Context::clone(&l), &[]).whole(goal)
 }
 
+/// Prefer source spellings, including the binder when it has a name.
+pub(super) fn describe_fact(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    names: &[(String, String)],
+    name: &str,
+    ty: &c::LogicalTy,
+) -> Option<String> {
+    let t = prop_of(ty)?;
+    let l = Rc::new(l.to_vec());
+    let mut logic = Logic::new(k, st, l.clone());
+    let t = logic.read(&l, t);
+    let fact = show::Show::new(&mut logic, Context::clone(&l), names).fact(t);
+    match (show::local_name(names, name), fact) {
+        (Some(x), Some(p)) => Some(format!("`{x}: @({p})`")),
+        (Some(x), None) => Some(format!("`{x}`")),
+        (None, Some(p)) => Some(format!("`{p}`")),
+        _ => None,
+    }
+}
+
 /// The proof of `want` that `hole`, a hole applied to its [`request`], asks
 /// for: of a strategy, or of an index for its bound.
 pub(super) fn prove(

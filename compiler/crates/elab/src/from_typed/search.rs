@@ -240,9 +240,8 @@ impl FactSearch {
         k.asking_at_most(GOALS_FOR_ADVICE, || split_needed(k, st, l, prop_of(a)?))
     }
 
-    /// Whether the facts rule out the place where [`Self::check`] finds no
-    /// proof of `a`: they contradict each other ([`IMPOSSIBLE`]), as the
-    /// `unreachable(_)` that this advises finds it.
+    /// Explain the contradiction using the hypotheses actually referenced
+    /// by the proof of False that `unreachable(_)` would use.
     fn impossible(
         &self,
         id: u32,
@@ -250,14 +249,31 @@ impl FactSearch {
         st: &mut Store,
         l: &[(String, c::LogicalTy)],
         a: &c::LogicalTy,
-    ) -> bool {
+        names: &[(String, String)],
+    ) -> Option<Why> {
         if super::holes::is_written(id) || prop_of(a).is_none_or(|a| is_const(st, a, "False")) {
-            return false;
+            return None;
         }
         let falsity = tm!(st, ["False"]);
-        k.asking_at_most(GOALS_FOR_ADVICE, || {
-            self.check(k, st, l, &prop(falsity)).is_some()
-        })
+        let proof = k.asking_at_most(GOALS_FOR_ADVICE, || self.check(k, st, l, &prop(falsity)))?;
+        let mut used = Vec::new();
+        for (name, ty) in l {
+            if proof.any_var(st, &|x| x == name)
+                && prop_of(ty).is_some_and(|t| proof_domain(k, st, l, t))
+                && let Some(fact) = super::strategy::describe_fact(k, st, l, names, name, ty)
+            {
+                used.push(fact);
+            }
+        }
+        let message = if used.is_empty() {
+            IMPOSSIBLE.to_owned()
+        } else {
+            format!(
+                "{IMPOSSIBLE}. The proof of `False` uses {}",
+                used.join(" and ")
+            )
+        };
+        Some(Why::Note(message.into()))
     }
 
     /// Why there is no [`Self::check`], where the program can do something
@@ -273,8 +289,8 @@ impl FactSearch {
         a: &c::LogicalTy,
         names: &[(String, String)],
     ) -> Option<Why> {
-        if self.impossible(id, k, st, l, a) {
-            return Some(Why::Note(IMPOSSIBLE.into()));
+        if let Some(reason) = self.impossible(id, k, st, l, a, names) {
+            return Some(reason);
         }
         if let Some(fact) = self.split_needed(id, k, st, l, a) {
             return Some(Why::Note(split_advice(st, fact, names).into()));
@@ -294,13 +310,15 @@ impl FactSearch {
         l: &[(String, c::LogicalTy)],
         a: &c::LogicalTy,
     ) -> Result<Tm, Option<Why>> {
-        if super::holes::is_written(id) {
-            return written(id, k, st, l, a).ok_or(None);
-        }
-        if let View::App { .. } = st.tm_view(hole) {
-            return super::strategy::prove(self, k, st, l, hole, a);
-        }
-        self.check(k, st, l, a).ok_or(None)
+        at_hole(l, || {
+            if super::holes::is_written(id) {
+                return written(id, k, st, l, a).ok_or(None);
+            }
+            if let View::App { .. } = st.tm_view(hole) {
+                return super::strategy::prove(self, k, st, l, hole, a);
+            }
+            self.check(k, st, l, a).ok_or(None)
+        })
     }
 
     /// The proof of `a` for the hole `id` with no request, or why there is
@@ -352,8 +370,8 @@ impl FactSearch {
         if prop_of(a).is_some_and(|a| kernel.mentions_unrepresented(st, l, a)) {
             return Err(Some(Why::Note(UNREPRESENTED.into())));
         }
-        if self.impossible(id, kernel, st, l, a) {
-            return Err(Some(Why::Note(IMPOSSIBLE.into())));
+        if let Some(reason) = self.impossible(id, kernel, st, l, a, &[]) {
+            return Err(Some(reason));
         }
         if let Some(fact) = self.split_needed(id, kernel, st, l, a) {
             return Err(Some(Why::Note(split_advice(st, fact, &[]).into())));
@@ -713,10 +731,13 @@ impl c::check::Search for FactSearch {
         };
         let kernel = context.kernel;
         let l = visible(l);
-        if let Some(request) = context.request {
-            return super::strategy::prove(self, kernel, st, &l, request, a);
-        }
-        self.unasked(id, kernel, st, &l, a)
+        at_hole(&l, || {
+            if let Some(request) = context.request {
+                super::strategy::prove(self, kernel, st, &l, request, a)
+            } else {
+                self.unasked(id, kernel, st, &l, a)
+            }
+        })
     }
 
     fn complete(
@@ -735,7 +756,9 @@ impl c::check::Search for FactSearch {
             && !has_holes(st, ty)
         {
             let goal = prop(ty);
-            let proof = super::strategy::prove(self, context.kernel, st, &l, hole, &goal)?;
+            let proof = at_hole(&l, || {
+                super::strategy::prove(self, context.kernel, st, &l, hole, &goal)
+            })?;
             return match context.kernel.has_type(st, &l, &proof, &goal) {
                 true => Ok(vec![(id, proof)]),
                 false => Err(None),
@@ -2077,7 +2100,11 @@ fn solve_whole(
     a: &c::LogicalTy,
     failure: &mut Option<super::linear::GaveUp>,
 ) -> Option<Tm> {
-    solve_new(k, st, &[], l, a, failure)
+    if HOLE.with_borrow(Option::is_some) {
+        solve_new(k, st, &[], l, a, failure)
+    } else {
+        at_hole(l, || solve_new(k, st, &[], l, a, failure))
+    }
 }
 
 /// The goal `a` in a scope that is new: a hole's, or one that a step made of
@@ -3226,6 +3253,67 @@ fn by_form(
     }
 }
 
+// A premise or case introduced during search can close that case. It
+// cannot make a contradiction already at the hole prove an unrelated goal.
+// Save the original facts across recursive calls and check them lazily,
+// only when search actually attempts elimination (logic.hole.fact).
+struct HoleScope {
+    facts: Vec<(String, c::LogicalTy)>,
+    inconsistent: Option<bool>,
+}
+
+thread_local! {
+    static HOLE: std::cell::RefCell<Option<HoleScope>> = const { std::cell::RefCell::new(None) };
+}
+
+fn at_hole<R>(l: &[(String, c::LogicalTy)], run: impl FnOnce() -> R) -> R {
+    struct Restore(Option<HoleScope>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            HOLE.replace(self.0.take());
+        }
+    }
+    let _restore = Restore(HOLE.replace(Some(HoleScope {
+        facts: l.to_vec(),
+        inconsistent: None,
+    })));
+    run()
+}
+
+pub(super) fn entry_inconsistent(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    fallback: &[(String, c::LogicalTy)],
+) -> bool {
+    HOLE.with(|scope| {
+        if let Some(result) = scope.borrow().as_ref().and_then(|s| s.inconsistent) {
+            return result;
+        }
+        // A probe of False must not recursively probe its own assumptions.
+        let mut root = scope.replace(Some(HoleScope {
+            facts: Vec::new(),
+            inconsistent: Some(false),
+        }));
+        let l = root.as_ref().map_or(fallback, |s| s.facts.as_slice());
+        let result = k.keeping_found(|| {
+            let goal = konst(st, "False");
+            let known = facts(k, st, l);
+            ex_falso(k, st, l, goal, &known).is_some()
+                || decided_both_ways(k, st, l, true, &known).is_some()
+                || absurd(k, st, l, goal, &known).is_some()
+                || contradiction(k, st, l, goal, &known).is_some()
+                || constructors_differ(k, st, l, goal, &known).is_some()
+                || refine(k, st, l, goal).is_some()
+                || super::table::prove(k, st, l, goal).is_some()
+        });
+        if let Some(root) = &mut root {
+            root.inconsistent = Some(result);
+        }
+        scope.replace(root);
+        result
+    })
+}
+
 /// Which facts with two sides [`side_left`] tries. The order changes the work
 /// of a search and not what it finds.
 #[derive(Clone, Copy)]
@@ -3553,6 +3641,12 @@ fn intro(
     let body = instantiate(st, body, var);
     // a new fact, so the forward step is taken again
     let proof = solve_with_new(k, st, l, &inner, body)?;
+    if is_const(st, body, "False")
+        && !proof.any_var(st, &|x| *x == h)
+        && entry_inconsistent(k, st, l)
+    {
+        return None;
+    }
     let proof = bind_var(st, proof, &h)?;
     Some(mk::lam(st, domain, proof))
 }
@@ -3830,6 +3924,9 @@ fn refine(
     }
     let falsity = konst(st, "False");
     let p = proofs[first_same(k, st, l, falsity, &ats)?];
+    if goal != falsity && entry_inconsistent(k, st, l) {
+        return None;
+    }
     Some(tm!(st, ["False.elim" @[0] goal p]))
 }
 
@@ -4227,6 +4324,9 @@ impl Ask {
         }
         let falsity = konst(st, "False");
         let p = solve_with_new(k, st, l, &inner, falsity)?;
+        if goal != falsity && entry_inconsistent(k, st, l) {
+            return None;
+        }
         Some(tm!(st, ["False.elim" @[0] goal p]))
     }
 }
@@ -5592,6 +5692,9 @@ fn ex_falso(
             .or_else(|| refuted(k, st, l, known))
     };
     let p = follows(k, st, l, |read| &mut read.falsity, any)?;
+    if entry_inconsistent(k, st, l) {
+        return None;
+    }
     Some(tm!(st, ["False.elim" @[0] goal p]))
 }
 
@@ -5642,6 +5745,9 @@ fn absurd(
     let falsity = follows(k, st, l, |read| &mut read.absurd, denied)?;
     if is_const(st, goal, "False") {
         return Some(falsity);
+    }
+    if entry_inconsistent(k, st, l) {
+        return None;
     }
     Some(tm!(st, ["False.elim" @[0] goal falsity]))
 }

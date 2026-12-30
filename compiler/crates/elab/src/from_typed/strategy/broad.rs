@@ -151,6 +151,8 @@ struct Branch {
     comparisons: usize,
     /// Whether this is the proof of a premise.
     nested: bool,
+    /// A case or proof premise introduced after the hole.
+    introduced: bool,
     /// Whether the round of guessed instances was made.
     guessed: bool,
     /// How many goals led here.
@@ -193,6 +195,8 @@ struct Broad<'h, 'a, 'p> {
     /// What each call compared by [`Self::congruences`] is.
     sorts: FxMap<Tm, Sort>,
     steps: usize,
+    initial_branch: Option<Branch>,
+    initially_absurd: Option<bool>,
 }
 
 impl Host<'_, '_> {
@@ -263,6 +267,8 @@ impl Host<'_, '_> {
             matched: FxMap::default(),
             sorts: FxMap::default(),
             steps: 0,
+            initial_branch: None,
+            initially_absurd: None,
         };
         let mut b = broad.branch(l, goal);
         for (says, lemma) in lemmas {
@@ -271,6 +277,7 @@ impl Host<'_, '_> {
         for (name, value) in values {
             broad.open_call(&mut b, name, value);
         }
+        broad.initial_branch = Some(b.clone());
         let proof = broad.prove(b, want, DEPTH);
         let steps = broad.steps as u64;
         m.charge(steps * STEP)?;
@@ -1435,10 +1442,18 @@ impl<'a, 'p> Broad<'_, 'a, 'p> {
             let (x, var) = self.local();
             b.l.push((x.clone(), prop(domain)));
             if self.is_prop(&b, domain) {
+                b.introduced = true;
                 self.learn(&mut b, var, domain);
             }
             let body = instantiate(self.st(), body, var);
+            let entered = b.introduced;
             let p = self.prove(b, body, depth)?;
+            if is_const(self.st(), body, "False")
+                && !p.any_var(self.st(), &|name| *name == x)
+                && !self.allows_elimination(entered, body)
+            {
+                return None;
+            }
             let st = self.st();
             let p = bind_var(st, p, &x)?;
             let p = mk::lam(st, domain, p);
@@ -1721,7 +1736,9 @@ impl<'a, 'p> Broad<'_, 'a, 'p> {
             return Some(h);
         }
         let absurd = falsehood(self.st());
-        if let Some(h) = self.arithmetic(b, absurd) {
+        if let Some(h) = self.arithmetic(b, absurd)
+            && (goal == absurd || self.allows_elimination(b.introduced, absurd))
+        {
             return Some(ex_falso(self.st(), goal, h));
         }
         // an equation of a variable found on the way
@@ -1760,12 +1777,30 @@ impl<'a, 'p> Broad<'_, 'a, 'p> {
         self.split(b, goal, d, depth - 1)
     }
 
+    fn allows_elimination(&mut self, introduced: bool, falsity: Tm) -> bool {
+        if !introduced {
+            self.initially_absurd = Some(true);
+            return false;
+        }
+        if let Some(denied) = self.initially_absurd {
+            return !denied;
+        }
+        // While proving False at entry, do not probe recursively.
+        self.initially_absurd = Some(false);
+        let root = self.initial_branch.take().expect("initial branch");
+        let denied = self.prove(root, falsity, DEPTH).is_some();
+        self.initially_absurd = Some(denied);
+        !denied
+    }
+
     fn close(&mut self, b: &Branch, goal: Tm) -> Option<Tm> {
         if let Some(h) = self.known(b, goal) {
             return Some(h);
         }
         let absurd = falsehood(self.st());
-        if let Some(h) = self.known(b, absurd) {
+        if let Some(h) = self.known(b, absurd)
+            && (goal == absurd || self.allows_elimination(b.introduced, absurd))
+        {
             return Some(ex_falso(self.st(), goal, h));
         }
         if arithmetic(self.st(), goal) {
@@ -1860,6 +1895,7 @@ impl<'a, 'p> Broad<'_, 'a, 'p> {
     fn case(&mut self, b: &Branch, goal: Tm, p: Tm, depth: u32) -> Option<Tm> {
         let (x, var) = self.local();
         let mut inner = b.inner();
+        inner.introduced = true;
         inner.l.push((x.clone(), prop(p)));
         self.learn(&mut inner, var, p);
         let proof = self.prove(inner, goal, depth)?;
