@@ -871,9 +871,14 @@ impl Lower<'_, '_> {
         for (value, pass) in values.iter().zip(&abi.args) {
             match pass {
                 Pass::Scalar(_) | Pass::Pointer => args.push(value.value),
-                Pass::Chunks(n) => args.extend(self.chunks(*value, *n)?),
+                Pass::Chunks { count, skipped } => {
+                    for _ in 0..*skipped {
+                        args.push(self.b.ins().iconst(types::I64, 0));
+                    }
+                    args.extend(self.chunks(*value, *count)?);
+                }
                 Pass::ForeignSlice => args.extend(self.foreign_parts(*value)),
-                Pass::Stack(_) => args.push(self.padded(*value)?),
+                Pass::Stack | Pass::Copy => args.push(self.padded(*value)?),
                 Pass::Void => (),
             }
         }
@@ -888,7 +893,7 @@ impl Lower<'_, '_> {
                 ty: result,
                 value: self.b.ins().iconst(types::I64, 0),
             },
-            Pass::Chunks(_) => {
+            Pass::Chunks { .. } => {
                 let ptr = self.stack(result)?;
                 for (i, value) in returned.iter().enumerate() {
                     self.b
@@ -902,7 +907,7 @@ impl Lower<'_, '_> {
                 self.foreign_slice(ptr, result, returned[0], returned[1]);
                 self.load(ptr, result)
             }
-            Pass::Stack(_) => unreachable!(),
+            Pass::Stack | Pass::Copy => unreachable!(),
         };
         Ok(value)
     }
@@ -938,10 +943,10 @@ impl Lower<'_, '_> {
                 self.store(self.sret.unwrap(), value);
                 vec![]
             }
-            Pass::Chunks(n) => self.chunks(value, n)?,
+            Pass::Chunks { count, .. } => self.chunks(value, count)?,
             Pass::Void => vec![],
             Pass::ForeignSlice => self.foreign_parts(value).to_vec(),
-            Pass::Stack(_) => unreachable!(),
+            Pass::Stack | Pass::Copy => unreachable!(),
         };
         self.b.ins().return_(&returned);
         Ok(())
@@ -1740,18 +1745,21 @@ impl Lower<'_, '_> {
             Binding::ReadU32 | Binding::TakeU32 => self.load(args[0].value, self.f.result),
             Binding::AlignedAlloc => {
                 // C11 takes only a nonzero multiple of the alignment as the
-                // size; any block of at least the size asked for meets the
+                // size, and macOS only an alignment of a pointer or more. Any
+                // block of at least the size and alignment asked for meets the
                 // contract.
+                let word = self.b.ins().iconst(types::I64, 8);
+                let align = self.b.ins().umax(args[0].value, word);
                 let one = self.b.ins().iconst(types::I64, 1);
                 let zero = self.b.ins().icmp_imm_u(IntCC::Equal, args[1].value, 0);
                 let n = self.b.ins().select(zero, one, args[1].value);
-                let mask = self.b.ins().iadd_imm_s(args[0].value, -1);
+                let mask = self.b.ins().iadd_imm_s(align, -1);
                 let (sum, over) = self.b.ins().uadd_overflow(n, mask);
                 let fits = self.b.ins().icmp_imm_u(IntCC::Equal, over, 0);
                 self.require(fits, 5);
                 let keep = self.b.ins().bnot(mask);
                 let size = self.b.ins().band(sum, keep);
-                let ptr = self.raw_call(&self.shared.imports[&id], &[args[0].value, size])[0];
+                let ptr = self.raw_call(&self.shared.imports[&id], &[align, size])[0];
                 let present = self.b.ins().icmp_imm_s(IntCC::NotEqual, ptr, 0);
                 self.require(present, 5);
                 Value {
@@ -1850,18 +1858,19 @@ pub(super) fn function(func: &mut ir::Function, shared: &Shared<'_>, job: &Job) 
                 );
                 next += 1;
             }
-            Pass::Pointer | Pass::Stack(_) => {
+            Pass::Pointer | Pass::Copy | Pass::Stack => {
                 lower.copy(ptr, params[next], shared.layouts[ty.0].size);
                 next += 1;
             }
-            Pass::Chunks(n) => {
-                for i in 0..*n {
+            Pass::Chunks { count, skipped } => {
+                next += skipped;
+                for i in 0..*count {
                     lower
                         .b
                         .ins()
                         .store(MemFlagsData::new(), params[next + i], ptr, (i * 8) as i32);
                 }
-                next += n;
+                next += count;
             }
             Pass::Void | Pass::ForeignSlice => unreachable!(),
         }

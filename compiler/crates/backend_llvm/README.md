@@ -1,11 +1,14 @@
 # LLVM backend
 
 This backend lowers verified runtime IR directly to LLVM IR and emits PIC
-ELF objects for Linux x86-64. It does not translate through C. It works with
+objects: ELF for Linux on x86-64 and 64-bit ARM, and Mach-O for macOS on
+Apple silicon. It does not translate through C. It works with
 the shared library of LLVM 23 or 19 and loads it lazily: `libLLVM-23.so` if it
-is installed, else `libLLVM-19.so` (`libllvm19` on Debian/Ubuntu).
+is installed, else `libLLVM-19.so` (`libllvm19` on Debian/Ubuntu). On macOS it
+looks for Homebrew's `llvm@23`, `llvm` and `llvm@19`.
 `PROVERB_LLVM_LIBRARY` can select an absolute path instead. A Rust toolchain
-for Linux x86-64 ships LLVM 23 as `lib/libLLVM.so.23.*` in its sysroot.
+ships LLVM 23 in its sysroot, as `lib/libLLVM.so.23.*` on Linux and
+`lib/libLLVM.dylib` on macOS.
 Other backends and `check` do not load LLVM. The version is checked before
 initializing the target. Rust builds need neither LLVM development headers
 nor `llvm-config`; the small C API boundary is isolated in `src/llvm.rs`.
@@ -22,8 +25,9 @@ binding. Publication eligibility remains shared backend policy.
 Development uses LLVM's `default<O0>` pass pipeline and no machine optimization;
 release uses `default<O3>` and aggressive machine optimization. There is no
 fast math, LTO, source debug information, unwind information, incremental
-cache or cross compilation. The default CPU is the x86-64 baseline, which
-makes output independent of the build machine's optional instructions.
+cache or cross compilation. The default CPU is the oldest that the
+system runs on: x86-64's baseline, any 64-bit ARM on Linux, the M1 on macOS.
+This makes output independent of the build machine's optional instructions.
 `NativeOptions::cpu` (`--target-cpu`) selects a newer x86-64 level or the
 build machine's own features.
 Objects retain frame pointers. Core target assumptions must match the host.
@@ -96,8 +100,8 @@ next has words of its own, so the backend accesses the shared word in pieces
 that match them. Otherwise LLVM keeps the value in memory after inlining. Larger
 values use addresses with callee copies and an explicit result destination.
 A borrow is an address, and a borrowed slice also a length. Extern adapters
-implement the Linux x86-64 System V integer-class C ABI: aggregate eightbytes,
-whole-argument register exhaustion, stack arguments, and memory results.
+implement the integer class of the host's C ABI, which
+[`c_call`](../codegen/src/c_call.rs) describes for this backend and Cranelift.
 Eightbyte marshaling uses padded storage rather than out-of-bounds loads.
 Only named exports have external linkage; ordinary functions and private
 extern adapters are internal. The C backend renders the common public header.

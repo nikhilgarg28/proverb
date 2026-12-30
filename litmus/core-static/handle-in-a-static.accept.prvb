@@ -1,0 +1,17 @@
+//~ question: May a static hold the addresses of other statics, and is what they lead to known?
+//~ spec: core.syntax.types, core.syntax.decls, core.dyn.static, types.static.form, types.static.read
+//~ rfc: 0161
+
+static SMALL: u32 = 2;
+static LARGE: u32 = 40;
+static HANDLE: Static<u32> = LARGE;
+static BOTH: [Static<u32>; 2] = [SMALL, LARGE];
+
+fn main() -> u32 {
+    let large = HANDLE.get();
+    prove!(large === 40);
+    let small = BOTH[0].get();
+    prove!(small === 2);
+    large + small
+}
+//~ run: main() => 42

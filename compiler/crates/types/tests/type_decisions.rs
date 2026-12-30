@@ -594,6 +594,22 @@ fn a_let_names_only_the_entries_that_leave_a_block() {
 }
 
 #[test]
+fn trait_const_slots_share_the_receivers_parameter_history() {
+    let declarations = "struct Buf<const N:usize> { items:[u8;N] } trait Tag<T,const N:usize> {}";
+    for head in [
+        "impl Tag<u8,4> for u16 {}",
+        "impl<const N:usize> Tag<u8,N> for Buf<N> {}",
+        "impl<const N:usize> Tag<Buf<N>,N> for u16 {}",
+        "impl<const N:usize,const M:usize> Tag<Buf<4>,M> for Buf<N> {}",
+    ] {
+        let diagnostics = errors(&format!("{declarations} {head}"));
+        assert!(diagnostics.contains("P0295"), "{head}: {diagnostics}");
+    }
+    let head = "impl<const N:usize,const M:usize> Tag<u8,M> for Buf<N> {}";
+    assert!(errors(&format!("{declarations} {head}")).is_empty());
+}
+
+#[test]
 fn implementation_heads_admit_each_array_length_parameter_once() {
     let prefix = "trait Tag {} trait View<A> {} struct Boxed<T> { value: T }";
     for (head, rejected) in [

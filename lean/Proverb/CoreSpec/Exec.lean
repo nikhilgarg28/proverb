@@ -34,6 +34,7 @@ mutual
 type equality, being canonical (`core.check.evidence`, RFC 0089). -/
 partial def CTy.stripEv : CTy Tm LT → CTy Tm LT
   | .ptr t => .ptr t.stripEv
+  | .static t => .static t.stripEv
   | .array t n => .array t.stripEv n
   | .slice t => .slice t.stripEv
   | .tuple ts ps => .tuple (ts.map CTy.stripEv) ps
@@ -73,7 +74,7 @@ structure Oracle (Tm LT : Type) where
   levelsOk : List (String × LT) → List (TyParam Tm LT) → List (CTy Tm LT) → Bool
   /-- `Decls.lentOnly`. -/
   lentOnly : CTy Tm LT → Bool := fun _ => false
-  memberBounds : Target Tm LT → Bool
+  memberBounds : List (String × LT) → Target Tm LT → Bool
   /-- Whether an instantiated logical component is a proof. -/
   proofType : List (String × LT) → LT → Bool
   hasType : List (String × LT) → Tm → LT → Bool
@@ -83,7 +84,7 @@ structure Oracle (Tm LT : Type) where
   same : List (String × LT) → Tm → Tm → Bool := fun _ _ _ => false
   implements : CTy Tm LT → Bound Tm LT → Bool
   /-- `Decls.proves`. -/
-  proves : Ev Tm LT → CTy Tm LT → Bound Tm LT → Bool
+  proves : List (String × LT) → Ev Tm LT → CTy Tm LT → Bound Tm LT → Bool
   copy : CTy Tm LT → Bool
   plain : CTy Tm LT → Bool
   /-- `Decls.anyType`. -/
@@ -483,6 +484,8 @@ def memOpOk (op : MemOp) (sig : FnSig Tm LT) (phantom : CTy Tm LT → Bool)
     ptr T p && phantom claim && (match sig.ret with | .places [(false, r)] => isParam T r | _ => false)
   | .viaMut, T :: _, [(.val, p), (.mut, claim)] =>
     ptr T p && phantom claim && (match sig.ret with | .places [(true, r)] => isParam T r | _ => false)
+  | .staticGet, [T], [(.val, .static h)] =>
+    isParam T h && (match sig.ret with | .places [(false, r)] => isParam T r | _ => false)
   | .sizeOf, [_], [] | .alignOf, [_], [] =>
     match sig.ret with | .owned r => usize r | _ => false
   | _, _, _ => false
@@ -639,7 +642,7 @@ def instantiate (L : List (String × LT)) (typeParams : List (TyParam Tm LT))
   need (kindsMatch typeParams f.types)
     (err "core.check.const" "a const argument stands for a type, or a type for a const argument")
   need (O.levelsOk L typeParams f.types) (err "core.level.check" "the type argument has the wrong level")
-  need (O.memberBounds f)
+  need (O.memberBounds L f)
     (err "core.check.evidence" "the evidence for a member call's receiver does not prove its trait")
   let own := f.ownEvidence typeParams
   need (own.length == (typeParams.map (·.bounds.length)).sum)
@@ -647,7 +650,7 @@ def instantiate (L : List (String × LT)) (typeParams : List (TyParam Tm LT))
   let types := (typeParams.map TyParam.name).zip f.types
   let σ ← indices K O L { types, params := typeParams, evidence := evidenceFor typeParams own } f.indices generic
   let reqs := (typeParams.zip f.types).flatMap fun e => e.1.bounds.map (e.2, ·)
-  need ((reqs.zip own).all fun e => O.proves e.2 e.1.1 (K.substBound σ e.1.2))
+  need ((reqs.zip own).all fun e => O.proves L e.2 e.1.1 (K.substBound σ e.1.2))
     (err "core.check.evidence" "the evidence for a type argument's bound does not prove it")
   need ((typeParams.zip f.types).all fun e => !e.1.phantom || O.phantom e.2)
     (err "types.class.phantom" "a type argument bounded Phantom has a runtime representation")
@@ -869,6 +872,14 @@ def operand (S : State Tm LT) : Operand Tm LT → M Tm LT (CTy Tm LT × Tm × St
         .fnPtr (sig.params.map fun q => q.2.1) (sig.params.map fun q => K.substTy σ q.2.2)
           (K.substTy σ R)
     pure (T, K.fnAddr g, S)
+  | .staticAddr p => do
+    let (rp, T, c) ← place S p
+    let .stat x := rp.root
+      | throw (err "core.check.static-addr" "the place is not in a static")
+    need (!D.staticMut x) (err "core.check.static-addr" "the place is in a `static mut`")
+    let .whole t := c | throw (err "core.check.static-addr" "the place is not whole")
+    need (!T.isLogical) (err "core.check.static-addr" "the place has no address")
+    pure (.static T, t, S)
 end
 
 /-- `OperandsOk`. -/
@@ -1310,8 +1321,8 @@ def rval (S : State Tm LT) (dest : CTy Tm LT) : RVal Tm LT → M Tm LT (CTy Tm L
     let S ← if D.scopeExit f.callee then do
       -- `RValOk.exitCall`
       let x ← match as with
-        | [.shr (.loc x), .val _] | [.mut (.loc x), .val _] => pure x
-        | _ => throw (err "core.check.enter.pinned" "exit is called with &x for the hold and a permission by value")
+        | .shr (.loc x) :: _ | .mut (.loc x) :: _ => pure x
+        | _ => throw (err "core.check.enter.pinned" "exit is called with &x for the hold")
       let some h := S.holds.find? (·.name == x) | throw (err "core.check.enter.pinned" s!"{x} is not a hold")
       need (h.entered && !h.exited && h.exitFn == some f)
         (err "core.check.enter.pinned" "no scope is entered through this hold, or the function is not its exit")
@@ -1488,7 +1499,7 @@ def rval (S : State Tm LT) (dest : CTy Tm LT) : RVal Tm LT → M Tm LT (CTy Tm L
     let bs := (binders.zip Cs).flatMap fun e => (boundsAt K Cs ts e.1.1).map (e.2, ·)
     need (evs.length == bs.length)
       (err "core.check.evidence" "a trait value gives the wrong number of pieces of evidence")
-    need ((bs.zip evs).all fun (cb, e) => O.proves e cb.1 cb.2)
+    need ((bs.zip evs).all fun (cb, e) => O.proves S.logic e cb.1 cb.2)
       (err "core.check.evidence" "the evidence for a witness's bound does not prove it")
     need ((binders.zip Cs).all fun e => O.classes e.1.2.param e.2)
       (err "core.any.construct" "a witness lacks a class its binder asks for")
@@ -2097,41 +2108,30 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
   | .release x zs s => do
     let S1 ← releases K D O S x zs
     inRest <| checkStmt sig J S1 s
-  | .enter v f x key facts s => do
-    need (O.writtenLevelsOk S.logic (.enter v f x key facts s)) (err "core.level.check" "an argument of a type has the wrong level")
+  | .enter v f x as bs s => do
+    need (O.writtenLevelsOk S.logic (.enter v f x as bs s)) (err "core.level.check" "an argument of a type has the wrong level")
     let some fs := D.sig f.callee f.evidence | throw (err "core.check.enter" "no such function")
-    need (D.scopeEnter f.callee) (err "core.check.enter" "the function does not implement Scope::enter")
-    need (fs.results == 1) (err "core.check.enter" "enter returns one logical key")
-    let σ0 ← instantiate K O S.logic fs.typeParams fs.generic f
-    closedArgs K S fs f
+    need (D.scopeEnter f.callee) (err "core.check.enter" "the function does not implement a scope trait's enter")
     let some h := S.holds.find? (·.name == x) | throw (err "core.check.enter" s!"{x} is not bound by a hold")
     need (!h.entered) (err "core.check.enter" "the hold was entered before")
     let some l := S.lookup x | throw (err "core.ctx" s!"no local {x}")
     let exclusive := fs.params.head?.any (fun p => p.2.1 == .mut)
     need (l.access == .lent exclusive) (err "core.check.enter" "the hold is not of the mode enter takes")
-    let .whole t := l.content | throw (err "core.check.enter" "the held place is not whole")
-    let [(self, mode, P)] := fs.params | throw (err "core.check.enter" "enter takes &self alone")
-    need (mode != .val) (err "core.check.enter" "enter takes &self alone")
-    need (O.convTy S.logic [] l.ty (K.substTy σ0 P)) (err "core.check.enter" "the held place has another type")
-    let own : RPlace Tm := { root := .loc x }
-    need (if exclusive then canWrite K S own else canRead K S own)
-      (err "core.check.hold" s!"the place {x} entered is itself held")
-    need fs.needs.isEmpty (err "core.check.enter" "enter has a needs block")
+    let .whole _ := l.content | throw (err "core.check.enter" "the held place is not whole")
+    let arg := if exclusive then .mut (.loc x) else .shr (.loc x)
+    let (fs, σ, S, ws, _) ← passes K D O S f (arg :: as) [] []
     let .owned R := fs.ret | throw (err "core.check.enter" "enter yields places")
-    -- `enter(&mut self)` may write the place it holds
-    let (S, σ0) ← if exclusive then do
-        let w ← fresh S
-        pure (S.rewritten K.snap K.var x l.ty w, (σ0.bind self t).bind (finalName self) (K.var w))
-      else pure (S, σ0.bind self t)
-    let (S0, σ) ← gives K S σ0 [key] (fs.gives.take 1)
+    let S ← writesAll K D O S ws
+    let keys := bs.take fs.results
+    let (S0, σ) ← gives K S σ keys (fs.gives.take fs.results)
     need (decide (v ∉ S0.names)) (err "core.check.enter" s!"the name {v} is not fresh")
     let T := K.substTy σ R
     let (S1, _) ← gives K
       { S0 with
         locals := S0.locals ++ [(v, { ty := T, content := .whole (K.var v) })]
         logic := S0.logic ++ [(v, K.snap T)] }
-      (σ.bind fs.result (K.var v)) facts (fs.gives.drop 1)
-    let some target := D.exitOf f (K.var key)
+      (σ.bind fs.result (K.var v)) (bs.drop fs.results) (fs.gives.drop fs.results)
+    let some target := D.exitOf f (keys.map K.var)
       | throw (err "core.check.enter.pinned" "the implementation names no exit")
     inRest <| checkStmt sig J
       { S1 with

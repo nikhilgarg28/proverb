@@ -194,13 +194,18 @@ pub(crate) fn article(name: &str) -> &'static str {
 
 /// The declarations' types, and those of foreign objects themselves.
 pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
-    let mut objects: Vec<_> = sigs.adts.values().filter(|a| a.foreign_object).collect();
-    if objects.is_empty() {
+    let pending: Vec<_> = sigs
+        .pending_adts()
+        .iter()
+        .map(|id| &sigs.adts[id])
+        .collect();
+    // One that an edit declares can be named by what the edit leaves alone.
+    let every = sigs.pending.is_some() && pending.iter().any(|a| a.foreign_object);
+    if sigs.pending.is_none() && !sigs.adts.values().any(|a| a.foreign_object) {
         return vec![];
     }
-    objects.sort_by_key(|a| a.item.0);
     let mut out = Vec::new();
-    for a in objects {
+    for a in pending.iter().filter(|a| a.foreign_object) {
         fields(reader, sigs, a, &mut out);
     }
     let mut no_size = |file: FileId, t: Ty, borrowed: bool, span: Span| {
@@ -208,14 +213,23 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic
             out.push((file, unsized_value(&sigs.adts[&id].name, span)));
         }
     };
-    for (_, f) in (sigs.fns.beside_image()).filter(|(_, f)| !sigs.done(f.file)) {
+    let mut functions: Vec<_> = sigs.pending_functions().collect();
+    let mut adts = pending;
+    let mut impls: Vec<_> = (sigs.pending_impls().into_iter())
+        .map(|i| &sigs.impls[i])
+        .collect();
+    if every {
+        functions = sigs.fns.beside_image().map(|(_, f)| f).collect();
+        adts = sigs.adts.values().collect();
+        adts.sort_by_key(|a| a.item.0);
+        impls = sigs.impls.iter().collect();
+    }
+    for f in functions {
         signature(f, &mut |t, borrowed, span| {
             no_size(f.file, t, borrowed, span)
         });
     }
-    let mut adts: Vec<_> = sigs.adts.values().filter(|a| !a.logical).collect();
-    adts.sort_by_key(|a| a.item.0);
-    for a in adts {
+    for a in adts.into_iter().filter(|a| !a.logical) {
         for f in a.fields.iter().filter(|f| !f.logical) {
             no_size(a.file, f.ty, false, f.span);
         }
@@ -225,7 +239,7 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic
             }
         }
     }
-    for i in sigs.impls.iter().filter(|i| i.interface.is_some()) {
+    for i in impls.into_iter().filter(|i| i.interface.is_some()) {
         let decl = reader.node(i.file, i.node);
         let span = decl
             .children()
