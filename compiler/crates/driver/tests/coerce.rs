@@ -778,6 +778,27 @@ fn convert(x: u32) -> Big needs(@(x === 42)) { x.coerce() }
 }
 
 #[test]
+fn returning_an_array_still_checks_every_element_obligation() {
+    // Neither a known layout pair nor a visible constructor proves
+    // that all the input values satisfy the target's guards.
+    for program in [
+        r#"
+use foundation::mem::Coerce;
+#[repr(transparent)] struct NonZero { n: u32, h: @(n !== 0) }
+fn forward(xs: [u32; 3]) -> [NonZero; 3] { xs.coerce() }
+fn main() {}
+"#,
+        r#"
+use foundation::mem::{coerces, Coerce};
+fn forward<T, U>(xs: [T; 3]) -> [U; 3] needs(@(coerces<T, U>())) { xs.coerce() }
+fn main() {}
+"#,
+    ] {
+        runs::refused(program, "P0312", "cannot prove");
+    }
+}
+
+#[test]
 fn the_checked_library_move_does_not_generate_an_array_thunk() {
     let w = workspace::Workspace::new();
     w.write(

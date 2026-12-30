@@ -346,7 +346,15 @@ impl Rules<'_, '_> {
         x: Tm,
         width: Option<Tm>,
     ) -> Option<Option<Tm>> {
+        // Try replay without an element first. A proof field, a
+        // supplied relation or a slice count needs its value and
+        // stops that pass. If the step produced no obligations, no
+        // indexed term (or discarded constructor) is needed.
         let mut sub = Vec::new();
+        if self.conditions(TAKES, step, a, b, None, &mut sub).is_some() && sub.is_empty() {
+            return Some(None);
+        }
+        sub.clear();
         let count = self.length(outer, x)?;
         let mut v = self.element(outer, x);
         if width.is_some() {
@@ -377,6 +385,9 @@ impl Rules<'_, '_> {
             Step::Identical => Some(x.map(Built::new)),
             Step::TypeId | Step::Record => Some(None),
             Step::Fact => {
+                if kind == TAKES && x.is_none() {
+                    return None;
+                }
                 if kind != COERCES {
                     goals.push(self.relation(kind, a, b, x.as_slice()));
                 }
@@ -397,10 +408,11 @@ impl Rules<'_, '_> {
                     return Some(None);
                 }
                 if guard && v.is_none() {
+                    let x = x?;
                     let var = mk::bound(self.st, 0);
                     let mut guards = vec![];
                     self.construct(b, Built::new(var), &mut guards)?;
-                    let source = shift(self.st, x?, 1);
+                    let source = shift(self.st, x, 1);
                     let premise = self.relation(SAME, a, &u, &[source, var]);
                     let body = all(self.st, guards);
                     let body = shift(self.st, body, 1);

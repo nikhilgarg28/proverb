@@ -2375,10 +2375,21 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
     /// `GivesOk`.
     fn gives(
         &mut self,
+        s: State,
+        inst: Inst,
+        xs: &[String],
+        gs: &[(String, LogicalTy)],
+    ) -> Chk<(State, Inst)> {
+        self.bind_gives(s, inst, xs, gs, true)
+    }
+
+    fn bind_gives(
+        &mut self,
         mut s: State,
         mut inst: Inst,
         xs: &[String],
         gs: &[(String, LogicalTy)],
+        project: bool,
     ) -> Chk<(State, Inst)> {
         let k = self.k;
         need!(
@@ -2393,19 +2404,23 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             // A caller may pass the named guarantee to another lemma.
             // Replay supplies an elimination rule for the sealed
             // relation. Using it still requires a proof of that relation.
-            let extra = entry(
-                k,
-                self.st,
-                self.module.as_deref(),
-                &s.logic,
-                Call {
-                    inst: &inst,
-                    position: Position::Result,
-                },
-                &a,
-                &mut None,
-            )
-            .and_then(|q| super::protection::result_elim(k, self.st, &inst, &a, q));
+            let extra = if project {
+                entry(
+                    k,
+                    self.st,
+                    self.module.as_deref(),
+                    &s.logic,
+                    Call {
+                        inst: &inst,
+                        position: Position::Result,
+                    },
+                    &a,
+                    &mut None,
+                )
+                .and_then(|q| super::protection::result_elim(k, self.st, &inst, &a, q))
+            } else {
+                None
+            };
             s.logic.push((x.clone(), a));
             if let Some(elim) = extra {
                 let label = format!("{}{x}", super::protection::RESULT);
@@ -3210,7 +3225,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
     }
 
     /// `RValOk`.
-    fn rval(&mut self, s: State, dest: &Ty, r: &RVal) -> Chk<(Ty, Tm, State)> {
+    fn rval(&mut self, s: State, dest: &Ty, r: &RVal, returned: bool) -> Chk<(Ty, Tm, State)> {
         let k = self.k;
         match r {
             RVal::Term { value } => {
@@ -3306,8 +3321,18 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 let r = k.subst_ty(self.st, &inst, r);
                 let s3 = s3.add_logic([(res.clone(), self.result_ty(&f.callee, &fs, &inst, &r))]);
                 let v = var(self.st, &res);
-                let (s4, _) =
-                    self.gives(s3, inst.bind(&fs.result, v), &binds[bn..], &fs.gives[n..])?;
+                // Keep the declared guarantee and check its binder in
+                // every case. Only its auxiliary field equations are
+                // dead at a proof-free return of this exact type.
+                // Another binder could observe their reserved name.
+                let project = !(returned && r == *dest && fs.gives[n..].len() == 1);
+                let (s4, _) = self.bind_gives(
+                    s3,
+                    inst.bind(&fs.result, v),
+                    &binds[bn..],
+                    &fs.gives[n..],
+                    project,
+                )?;
                 // the names bound to results declared `Closed`
                 let closed = binds
                     .iter()
@@ -4270,7 +4295,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             }
         }
         let expected = self.k.subst_ty(self.st, &inst, &declared);
-        let (actual, value, s) = self.rval(s, &expected, r)?;
+        let (actual, value, s) = self.rval(s, &expected, r, false)?;
         let Some(slot) = fields.iter_mut().find(|e| e.0 == field) else {
             fail!(Rule::CheckConstruct, "the open struct has no such field")
         };
@@ -4331,7 +4356,18 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 {
                     return Ok(Some((self.init_term(s, q, f, r)?, rest)));
                 }
-                let (t2, v, s1) = self.rval(s, &t, r)?;
+                let returned = matches!(
+                    (p, r, rest.as_ref(), &sig.ret),
+                    (
+                        Place::Loc { x },
+                        RVal::Call { .. },
+                        Stmt::Ret { o: Operand::Move { p: Place::Loc { x: y } }
+                            | Operand::Copy { p: Place::Loc { x: y } }, gives },
+                        FnResult::Owned { ty }
+                    ) if x == y && gives.is_empty() && sig.gives.is_empty()
+                        && *ty == t && super::coerce::store_free(&t)
+                );
+                let (t2, v, s1) = self.rval(s, &t, r, returned)?;
                 self.require_type(&s1.logic, &t2, &t, Rule::CheckAssign, || {
                     "the value has another type".into()
                 })?;
