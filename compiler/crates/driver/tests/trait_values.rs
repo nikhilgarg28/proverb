@@ -1037,16 +1037,27 @@ fn main() {}
         let mut valid = header.clone();
         // Re-inspecting an outer binder after refinement can compile
         // to a constructor application instead of a bare variable.
-        for (j, branches) in [
-            "Some(_) => match i {Some(_) => true,None => false}, None => false",
-            "Some(_) => true, None => match i {Some(_) => false, None => true}",
+        // The second match has one impossible runtime arm (RFC 0202).
+        // Keep both constructors in the contract and in the caller's goal.
+        for (j, (branches, runtime)) in [
+            (
+                "Some(_) => match i {Some(_) => true,None => false}, None => false",
+                "Some(_) => match i {Some(_) => true,None => unreachable(_)}, None => false",
+            ),
+            (
+                "Some(_) => true, None => match i {Some(_) => false, None => true}",
+                "Some(_) => true, None => match i {Some(_) => unreachable(_), None => true}",
+            ),
         ]
         .into_iter()
         .enumerate()
         {
-            let m = format!("match o {{Some(i) => match i {{{branches}}},None => false}}");
+            let nested =
+                |arms: &str| format!("match o {{Some(i) => match i {{{arms}}},None => false}}");
+            let m = nested(branches);
+            let body = nested(runtime);
             valid.push_str(&format!(
-                "fn again{j}<T:Copy>(o:Option<Option<T>>)->(r:bool) gives(@(r==={m})) {{ {m} }}\n"
+                "fn again{j}<T:Copy>(o:Option<Option<T>>)->(r:bool) gives(@(r==={m})) {{ {body} }}\n"
             ));
             valid.push_str(&caller(
                 110 + j,
