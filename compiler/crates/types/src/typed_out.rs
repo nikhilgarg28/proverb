@@ -1546,10 +1546,17 @@ impl<'a> Emit<'a> {
     }
 
     fn ty_in(&mut self, at: Node<'_>, ty: Ty, args: Option<&[t::TyId]>) -> R<t::TyId> {
-        if let Some(parameters) = &mut self.public
-            && (matches!(self.view.kind(ty), Kind::Opaque(..))
-                || (args.is_none()
-                    && matches!(self.view.kind(ty),Kind::Param(i) if self.body.let_hidden.iter().any(|h|h.0==i))))
+        // A projection through a hidden receiver is itself abstract until
+        // a public equality resolves it. Give each distinct projection its
+        // own parameter before runtime normalization can expose its witness.
+        if self.public.is_some()
+            && args.is_none()
+            && matches!(
+                self.view.kind(ty),
+                Kind::Opaque(..) | Kind::Param(_) | Kind::Associated(..)
+            )
+            && self.opaque_paths(ty, None, &mut vec![]).is_some()
+            && let Some(parameters) = &mut self.public
         {
             let n = self.witness_names.len();
             let name = self
@@ -2284,13 +2291,17 @@ impl<'a> Emit<'a> {
             };
             let at = self.node(node.0);
             self.public = Some(vec![]);
-            let public = self.ty(at, ty);
+            let source = self.source_type(node.0, ty);
+            let public = self.ty(at, source);
             let params = self.public.take().unwrap();
             if !params.is_empty()
                 && let Ok(public) = public
                 && let Ok(subst) = params
                     .into_iter()
-                    .map(|(ty, name)| self.ty(at, ty).map(|id| (name, id)))
+                    .map(|(param, name)| {
+                        self.ty(at, if param == source { ty } else { param })
+                            .map(|id| (name, id))
+                    })
                     .collect::<R<Vec<_>>>()
             {
                 u.public = Some((public, subst));

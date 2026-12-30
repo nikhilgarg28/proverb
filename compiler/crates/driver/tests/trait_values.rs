@@ -819,3 +819,45 @@ fn main() {}
         );
     }
 }
+
+#[test]
+fn projected_types_and_branch_facts_do_not_reveal_singletons() {
+    let w = Workspace::new();
+    for (ty, value) in [("()", "()"), ("u32", "1u32"), ("bool", "true")] {
+        for source in ["h().mk()", "mk()"] {
+            for (claim, ok) in [
+                ("prove!(a === b);", false),
+                ("let s=snap!(a);let t=snap!(b);prove!(s === t);", false),
+                (
+                    "let p=Some((a,1u32));let q=Some((b,1u32));prove!(p===q);",
+                    false,
+                ),
+                ("if different(a,b){unreachable(_)}", false),
+                ("if different(a,b){prove!(true);}", true),
+                ("let c=same(a);prove!(c===a);", true),
+            ] {
+                w.write(
+                    "main.prvb",
+                    format!(
+                        "trait Mk {{type Out: Copy;fn mk(self)->Self::Out;}}
+struct A {{}}
+impl Mk for A {{type Out={ty}; fn mk(self)->Self::Out {{{value}}}}}
+fn h()->Some<|S:Mk|->S>{{A{{}}}}
+fn mk()->Some<|S:Copy|->S>{{{value}}}
+fn same<T:Copy>(x:T)->(r:T) gives(@(r===x)){{x}}
+fn different<T:Copy>(x:T,y:T)->(r:bool) gives(@(r === true ==> !(x === y))) {{false}}
+fn main(){{let a={source};let b={source};{claim}}}"
+                    ),
+                );
+                let out = w.run(&["check", "main.prvb"]);
+                let err = String::from_utf8_lossy(&out.stderr);
+                assert!(
+                    out.status.success() == ok
+                        && (ok || err.contains("P0312"))
+                        && !err.contains("P09"),
+                    "{ty} {source} {claim}: {err}"
+                );
+            }
+        }
+    }
+}

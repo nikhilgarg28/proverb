@@ -764,10 +764,10 @@ impl AbstractSnapshots {
             };
             out.scope.push((name.clone(), ty));
         }
-        any(st, prop_of(goal)?, &mut |t| {
-            out.snapshots.contains_key(&t) || out.models.contains_key(&t)
-        })
-        .then_some(out)
+        // A fact about a private type can imply an unrelated proposition
+        // by contradiction. The entire context must stay parametric even
+        // when the goal itself is closed.
+        Some(out)
     }
 
     /// Rebuild constructor annotations using the public snapshot type at
