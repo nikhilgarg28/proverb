@@ -40,3 +40,18 @@ fn all_that_wait_are_woken() {
 fn nobody_sleeps_at_another_value() {
     assert_source_returns_42(include_str!("source-runs/thread-no-sleep.prvb"));
 }
+
+#[test]
+fn a_mutex_gives_its_value_back() {
+    assert_source_returns_42(include_str!("source-runs/mutex-replace.prvb"));
+}
+
+#[test]
+fn a_mutex_guards_a_value_of_no_size() {
+    assert_source_returns_42(include_str!("source-runs/mutex-of-nothing.prvb"));
+}
+
+#[test]
+fn four_threads_add_under_one_mutex() {
+    assert_source_returns_42(include_str!("source-runs/mutex-many-threads.prvb"));
+}

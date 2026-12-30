@@ -34,6 +34,11 @@ fn an_enum_s_own_drop_takes_its_payload() {
 }
 
 #[test]
+fn a_union_with_cleanup_passes_through_generic_code() {
+    assert_source_returns_42(include_str!("source-runs/union-with-cleanup.prvb"));
+}
+
+#[test]
 fn what_a_drop_gives_is_found_at_each_way_out() {
     assert_source_returns_42(include_str!("source-runs/drop-gives.prvb"));
 }
