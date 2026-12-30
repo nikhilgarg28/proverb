@@ -653,7 +653,16 @@ def reconcile (K : Logic T L) (rules : SourceRules T L) (w : World) (h : Header)
     moved := xs.filter (fun x => arrivals.all fun (_,a) => moved a.after x)
     facts, entry }
 
+-- Evaluate children before packing. A saved operand is consumed exactly
+-- once, even when its field occurs out of declaration order.
+inductive Construction (T L : Type) where
+  | unpack (root : String)
+  | save (x : String) (ty : CTy T L) (value : Operand T L)
+  | record (x : String) (ty : CTy T L) (order : List String) (slots : List (String × Operand T L))
+  | variant (x : String) (ty : CTy T L) (tag : String) (slots : List (Operand T L))
+
 inductive Plan (T L : Type) where
+  | prepare (steps : List (Construction T L)) (next : Plan T L)
   | done
   | ret (o : Operand T L) (exits : List (Cleanup T L))
   | bind (x : String) (ty : CTy T L) (o : Operand T L) (next : Plan T L)
@@ -683,10 +692,32 @@ structure Selected (T L : Type) where
   op : Operand T L
   value : T
   after : Flow T L
-  unpack : Option String := none
+  setup : Option (String ⊕ List (Construction T L)) := none
 
 def Selected.wrap (a : Selected T L) (k : Plan T L) :=
-  match a.unpack with | none => k | some x => .unpack x k
+  match a.setup with
+  | none => k
+  | some (.inl x) => .unpack x k
+  | some (.inr steps) => .prepare steps k
+
+def Selected.save (a : Selected T L) (x : String) : List (Construction T L) :=
+  let before := match a.setup with
+    | none => []
+    | some (.inl root) => [.unpack root]
+    | some (.inr steps) => steps
+  before ++ [.save x a.ty a.op]
+
+structure Children (T L : Type) where
+  steps : List (Construction T L)
+  slots : List (String × Operand T L)
+  values : List (String × T)
+  after : Flow T L
+
+def savedChild (w : World) (ty : CTy T L) (x : String) : Operand T L :=
+  if w.copies ty then .copy (.loc x) else .move (.loc x)
+
+def Children.prepend (rest : Children T L) (w : World) (field x : String) (a : Selected T L) : Children T L :=
+  ⟨a.save x ++ rest.steps,(field,savedChild w a.ty x)::rest.slots,(field,a.value)::rest.values,rest.after⟩
 
 def whole (rules : SourceRules T L) (w : World) (s : Context T L) (p x : String) :
     Build (CTy T L × Access × T) := do
@@ -702,6 +733,7 @@ def whole (rules : SourceRules T L) (w : World) (s : Context T L) (p x : String)
     Build.blocked n "packing an open place"
   | _ => .blocked n "unavailable projection"
 
+mutual
 def select (K : Logic T L) (rules : SourceRules T L) (w : World) (s : Context T L) (p : String)
     (a : Atom) : Build (Selected T L) := do
   match a with
@@ -750,8 +782,45 @@ def select (K : Logic T L) (rules : SourceRules T L) (w : World) (s : Context T 
       return ← RuleSite.modelError .source p "field mode"
     if owner.access != .owned then return ← .blocked (src p "values.open.move") "move from borrowed field"
     let unpack := match owner.content with | .whole _ => some x | _ => none
-    return ⟨u,.move (.field (.loc x) f),z,post,unpack⟩
+    return ⟨u,.move (.field (.loc x) f),z,post,unpack.map Sum.inl⟩
+  | .record t fs =>
+    let some d := w.records.lookup t | return ← RuleSite.modelError .source p "typed record"
+    let children ← selectFields K rules w s p fs
+    let order := d.fields.map Prod.fst
+    let some values := order.mapM (fun f => (children.values.lookup f).map (f,·))
+      | return ← RuleSite.modelError .source p "typed fields"
+    let ty : CTy T L := (Ty.record t).core
+    let x := "$value." ++ p
+    let steps := children.steps ++ [.record x ty order children.slots]
+    return ⟨ty,savedChild w ty x,K.struct ty values,children.after,some (.inr steps)⟩
+  | .variant t tag args =>
+    let children ← selectArgs K rules w s p args
+    let ty : CTy T L := (Ty.enumType t).core
+    let x := "$value." ++ p
+    let steps := children.steps ++ [.variant x ty tag (children.slots.map Prod.snd)]
+    return ⟨ty,savedChild w ty x,K.variant ty tag (children.values.map Prod.snd),children.after,some (.inr steps)⟩
   | _ => .blocked (src p "elab.decides") "operand"
+termination_by structural a
+
+def selectFields (K : Logic T L) (rules : SourceRules T L) (w : World) (s : Context T L) (p : String) :
+    List (String × Atom) → Build (Children T L)
+  | [] => pure ⟨[],[],[],s.flow⟩
+  | (f,a)::fs => do
+    let q := p ++ ".field." ++ f
+    let child ← select K rules w s q a
+    let rest ← selectFields K rules w {s with flow := child.after} p fs
+    return rest.prepend w f ("$child." ++ q) child
+termination_by structural children => children
+
+def selectArgs (K : Logic T L) (rules : SourceRules T L) (w : World) (s : Context T L) (p : String) :
+    List Atom → Build (Children T L)
+  | [] => pure ⟨[],[],[],s.flow⟩
+  | a::xs => do
+    let child ← select K rules w s (p ++ ".arg") a
+    let rest ← selectArgs K rules w {s with flow := child.after} (p ++ ".next") xs
+    return rest.prepend w "" ("$child." ++ p) child
+termination_by structural children => children
+end
 
 abbrev Source (T L : Type) := Context T L → Build (Plan T L × Context T L)
 

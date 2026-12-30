@@ -55,7 +55,8 @@ def atomType (w : World) (env : Names) : Atom → Option Ty
   | .field x f => do
     let fields ← (← env.lookup x).fieldTypes w
     fields.lookup f
-  | .construct t _ => some (.record t)
+  | .record t _ => some (.record t)
+  | .variant t .. => some (.enumType t)
   | .element x _ => do
     let .array t _ ← env.lookup x | none
     return t
@@ -149,6 +150,7 @@ end
 
 abbrev Bindings := List (String × String)
 
+mutual
 def Atom.rename (name : String → String) : Atom → Atom
   | .localVar x => .localVar (name x)
   | .field x f => .field (name x) f
@@ -156,7 +158,21 @@ def Atom.rename (name : String → String) : Atom → Atom
   | .callValue f a => .callValue f (a.rename name)
   | .element x i => .element (name x) i
   | .annotated a t => .annotated (a.rename name) t
+  | .record t fs => .record t (renameFields name fs)
+  | .variant t v xs => .variant t v (renameArgs name xs)
   | a => a
+termination_by structural a => a
+
+def Atom.renameFields (name : String → String) : List (String × Atom) → List (String × Atom)
+  | [] => []
+  | (f,a)::fs => (f,a.rename name)::renameFields name fs
+termination_by structural children => children
+
+def Atom.renameArgs (name : String → String) : List Atom → List Atom
+  | [] => []
+  | a::xs => a.rename name :: renameArgs name xs
+termination_by structural children => children
+end
 
 -- Resolve the initializer before introducing the new binder.
 def resolve (p : String) (layer : Layer (Bindings → Tree)) (env : Bindings) : Tree :=
@@ -300,9 +316,9 @@ def valuesModesCallSite : Rule TypeInput Ty where
 def typesStructLiteral : Rule TypeInput Ty where
   id := "types.struct.literal"
   checkParts := ["literal fields"]
-  applies input := match input.node with | .atom (.construct ..) => true | _ => false
+  applies input := match input.node with | .atom (.record ..) => true | _ => false
   says input := match input.node with
-    | .atom (.construct t fs) => match input.world.records.lookup t with
+    | .atom (.record t fs) => match input.world.records.lookup t with
       | none => {}
       | some d =>
         let names := fs.map Prod.fst
@@ -458,6 +474,7 @@ def typeValueCall (w : World) (p f : String) (arg : Option Ty) : Build Ty :=
   else
     typeCall w p f [(.val,arg)]
 
+mutual
 def typeAtom (w : World) (env : Names) (p : String) (a : Atom) : Build Ty := do
   let here : TypeInput := {node := .atom a, world := w, locals := env}
   match a with
@@ -472,14 +489,41 @@ def typeAtom (w : World) (env : Names) (p : String) (a : Atom) : Build Ty := do
     else typeAnswer p here "expression type"
   | .applied f x => typeValueCall w p f (env.lookup x)
   | .callValue f value => typeValueCall w p f (some (← typeAtom w env (p ++ ".argument") value))
-  | .construct t _ =>
-    if (w.records.lookup t).isNone then
-      return ← .blocked (atType p "types.struct.literal") "record resolution"
+  | .record t fs =>
+    let some decl := w.records.lookup t
+      | return ← .blocked (atType p "mod.names.lookup") "mod.names.lookup"
     typeCheck p here ["literal fields"]
-    .blocked (atType p "core.check.pack") "aggregate packing"
+    typeFields w env p decl.fields fs
+    return .record t
+  | .variant t tag args =>
+    let some ts := (w.enums.lookup t).bind (·.variants.lookup tag)
+      | return ← .blocked (atType p "mod.names.lookup") "mod.names.lookup"
+    unless args.length == ts.length do
+      return ← .blocked (atType p "types.enum") "variant constructor arity"
+    typeArgs w env p ts args
+    return .enumType t
   | .element .. =>
     typeCheck p here ["element can be copied"]
     .blocked (atType p "core.check.element") "by-value element"
+termination_by structural a
+
+def typeFields (w : World) (env : Names) (p : String) (decl : Names) :
+    List (String × Atom) → Build Unit
+  | [] => pure ()
+  | (f,a)::fs => do
+    let t ← typeAtom w env (p ++ "." ++ f) a
+    typeCheck p {node := .expect (some t) (decl.lookup f),world := w} ["type agreement"]
+    typeFields w env p decl fs
+termination_by structural children => children
+
+def typeArgs (w : World) (env : Names) (p : String) (ts : List Ty) : List Atom → Build Unit
+  | [] => pure ()
+  | a::xs => do
+    let t ← typeAtom w env (p ++ ".arg") a
+    typeCheck p {node := .expect (some t) ts.head?,world := w} ["type agreement"]
+    typeArgs w env (p ++ ".next") ts.tail xs
+termination_by structural children => children
+end
 
 abbrev Typing := Names → Build Unit
 
@@ -646,6 +690,41 @@ def slot (w : World) (env : Env) (p : String) : Atom → Slot
   | .annotated a _ => slot w env p a
   | a => ((atomType w (knownLocals env) a).map Slot.known).getD .unknown
 
+-- The same child paths identify integer choices in inference, replay and
+-- candidate validation. A child gets only its own declared field type.
+mutual
+def childUses (w : World) (env : Env) (p : String) : Atom → List Use
+  | .record t fs => fieldUses w env p ((w.records.lookup t).map (·.fields) |>.getD []) fs
+  | .variant t tag xs =>
+    argUses w env p (((w.enums.lookup t).bind (·.variants.lookup tag)).getD []) xs
+  | .applied f x => match (w.functions.lookup f).map Header.params with
+    | some [(_, .val, t)] => [⟨localSlot env x,.known t,false⟩]
+    | _ => []
+  | .callValue f a =>
+    let q := p ++ ".argument"
+    match (w.functions.lookup f).map Header.params with
+    | some [(_, .val, t)] => ⟨slot w env q a,.known t,false⟩ :: childUses w env q a
+    | _ => []
+  | _ => []
+termination_by structural a => a
+
+def fieldUses (w : World) (env : Env) (p : String) (decl : Names) : List (String × Atom) → List Use
+  | [] => []
+  | (f,a)::fs =>
+    let q := p ++ "." ++ f
+    let own := (decl.lookup f).toList.map fun t => Use.mk (slot w env q a) (.known t) false
+    own ++ childUses w env q a ++ fieldUses w env p decl fs
+termination_by structural children => children
+
+def argUses (w : World) (env : Env) (p : String) (ts : List Ty) : List Atom → List Use
+  | [] => []
+  | a::xs =>
+    let q := p ++ ".arg"
+    let own := ts.head?.toList.map fun t => Use.mk (slot w env q a) (.known t) false
+    own ++ childUses w env q a ++ argUses w env (p ++ ".next") ts.tail xs
+termination_by structural children => children
+end
+
 def uses (w : World) (r : Ty) (p : String) (node : Layer (Env → List Use)) (env : Env) :
     List Use :=
   let op := slot w env p
@@ -654,12 +733,7 @@ def uses (w : World) (r : Ty) (p : String) (node : Layer (Env → List Use)) (en
   let passed := fun f x => match (w.functions.lookup f).map Header.params with
     | some [(_, .val, t)] => [need x t]
     | _ => []
-  let arg := fun a => match a with
-    | .applied f x => passed f x
-    | .callValue f value => match (w.functions.lookup f).map Header.params with
-      | some [(_, .val, t)] => [⟨slot w env (p ++ ".argument") value,.known t,false⟩]
-      | _ => []
-    | _ => []
+  let arg := childUses w env p
   match node with
   | .ret a => ⟨op a,.known r,false⟩ :: arg a
   | .bind x (.annotated a t) k _ =>
@@ -751,6 +825,7 @@ def spellInteger (n : Nat) (neg : Bool) (t : Ty) : Option Atom := do
   return if neg && !signed then .negativeUnsigned n bits
     else .num (if neg then -(Int.ofNat n) else Int.ofNat n) bits signed
 
+mutual
 def resolveAtom (choose : String → List Ty → Build Ty) (edges : List Use) (p : String) :
     Atom → Build Atom
   | .integer n neg written => do
@@ -762,7 +837,25 @@ def resolveAtom (choose : String → List Ty → Build Ty) (edges : List Use) (p
     return a
   | .annotated a _ => resolveAtom choose edges p a
   | .callValue f value => .callValue f <$> resolveAtom choose edges (p ++ ".argument") value
+  | .record t fs => .record t <$> resolveFields choose edges p fs
+  | .variant t tag xs => .variant t tag <$> resolveArgs choose edges p xs
   | a => pure a
+termination_by structural a => a
+
+def resolveFields (choose : String → List Ty → Build Ty) (edges : List Use) (p : String) :
+    List (String × Atom) → Build (List (String × Atom))
+  | [] => pure []
+  | (f,a)::fs => do
+    return (f,← resolveAtom choose edges (p ++ "." ++ f) a)::(← resolveFields choose edges p fs)
+termination_by structural children => children
+
+def resolveArgs (choose : String → List Ty → Build Ty) (edges : List Use) (p : String) :
+    List Atom → Build (List Atom)
+  | [] => pure []
+  | a::xs => do
+    return (← resolveAtom choose edges (p ++ ".arg") a)::(← resolveArgs choose edges (p ++ ".next") xs)
+termination_by structural children => children
+end
 
 def retype (choose : String → List Ty → Build Ty) (edges : List Use) (p : String) :
     Layer (Build Tree) → Build Tree
@@ -862,6 +955,19 @@ def checkIntegerType (site : String) (fixed : List Ty) (candidate : Ty) : Build 
     .gap "integer inference"
   IntegerTyping.chooseType site fixed candidate policy
 
+-- Compound expressions are checked recursively below. Compare only
+-- leaves here so kernel reduction never needs a derived nested BEq.
+def sameLeaf : Atom → Atom → Bool
+  | .unit, .unit => true
+  | .bool x, .bool y => x == y
+  | .num n w s, .num m v t => n == m && w == v && s == t
+  | .negativeUnsigned n w, .negativeUnsigned m v => n == m && w == v
+  | .localVar x, .localVar y => x == y
+  | .field x f, .field y g | .applied x f, .applied y g => x == y && f == g
+  | .element x i, .element y j => x == y && i == j
+  | _, _ => false
+
+mutual
 def atom (w : World) (edges : List IntegerTyping.Use) (env : Names)
     (bindings : Bindings) (site : String) (candidate : Atom) : Atom → Build Unit
   | .annotated value t => do
@@ -878,13 +984,42 @@ def atom (w : World) (edges : List IntegerTyping.Use) (env : Names)
       | _,_ => .invalidCandidate (atType site "") "expected an integer literal"
     let some expected := IntegerTyping.spellInteger n neg t
       | return ← .blocked (atType site "types.primitive") "target-sized integer literal"
-    requireShape site (expected == candidate)
+    requireShape site (sameLeaf expected candidate)
   | .callValue f a => do
     let .callValue g b := candidate
       | return ← .invalidCandidate (atType site "") "expected a value call"
     requireShape site (f == g)
     atom w edges env bindings (site ++ ".argument") b a
-  | a => requireShape site (a.rename (name bindings) == candidate)
+  | .record t fs => do
+    let .record u gs := candidate | return ← requireShape site false
+    requireShape site (t == u)
+    fields w edges env bindings site gs fs
+  | .variant t v xs => do
+    let .variant u z ys := candidate | return ← requireShape site false
+    requireShape site (t == u && v == z)
+    args w edges env bindings site ys xs
+  | a => requireShape site (sameLeaf (a.rename (name bindings)) candidate)
+termination_by structural a => a
+
+def fields (w : World) (edges : List IntegerTyping.Use) (env : Names)
+    (bindings : Bindings) (p : String) (gs : List (String × Atom)) : List (String × Atom) → Build Unit
+  | [] => requireShape p gs.isEmpty
+  | (f,a)::fs => do
+    let (g,b)::rest := gs | return ← requireShape p false
+    requireShape p (f == g)
+    atom w edges env bindings (p ++ "." ++ f) b a
+    fields w edges env bindings p rest fs
+termination_by structural children => children
+
+def args (w : World) (edges : List IntegerTyping.Use) (env : Names)
+    (bindings : Bindings) (p : String) (ys : List Atom) : List Atom → Build Unit
+  | [] => requireShape p ys.isEmpty
+  | a::xs => do
+    let b::rest := ys | return ← requireShape p false
+    atom w edges env bindings (p ++ ".arg") b a
+    args w edges env bindings (p ++ ".next") rest xs
+termination_by structural children => children
+end
 
 mutual
 def shape (w : World) (edges : List IntegerTyping.Use) (env : Names) (bindings : Bindings) (p : String) :

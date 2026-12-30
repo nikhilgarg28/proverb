@@ -100,9 +100,17 @@ def callParts (f : File) (e : Nat) : Except String (String × Array Nat) := do
   let args ← child f e "Args"
   return (fn,f.nodes args)
 
+def variantPath (f : File) (n : Nat) : Option (String × String) := do
+  let #[ty,tag] := f.nodes n | none
+  guard (f.kind n == "PathExpr" && #[ty,tag].all fun i =>
+    f.kind i == "PathSeg" && (f.nodes i).isEmpty)
+  return (← (ident f ty).toOption,← (ident f tag).toOption)
+
 partial def atom (f : File) (n : Nat) : Except String Atom := do
   match f.kind n with
-  | "PathExpr" => return .localVar (← simplePath f n)
+  | "PathExpr" =>
+    if let some (ty,tag) := variantPath f n then return .variant ty tag []
+    return .localVar (← simplePath f n)
   | "Lit" =>
     if let some k := f.child n "Int" then integer (f.text k) false
     else if f.has n "True" then pure (.bool true)
@@ -114,6 +122,9 @@ partial def atom (f : File) (n : Nat) : Except String Atom := do
     integer (f.text (← child f e "Int")) true
   | "FieldExpr" => return .field (← simplePath f (← node f n 0)) (← fieldName f n)
   | "CallExpr" =>
+    if let some (ty,tag) := variantPath f (← node f n 0) then
+      let args := f.nodes (← child f n "Args")
+      return .variant ty tag (← args.mapM (atom f)).toList
     let (name,args) ← callParts f n
     let #[arg] := args | throw "call arity outside fragment"
     match ← atom f arg with
@@ -126,12 +137,11 @@ partial def atom (f : File) (n : Nat) : Except String Atom := do
   | "StructExpr" =>
     let name ← simplePath f (← node f n 0)
     let fields ← ((f.nodes n).drop 1).mapM fun part => do
-      unless f.kind part == "FieldInit" && f.has part "Colon" do
-        throw "record initializer outside fragment"
-      let v ← atom f (← node f part 0)
-      let .integer magnitude negative _ := v | throw "noninteger field initializer"
-      return (← ident f part,if negative then -(Int.ofNat magnitude) else Int.ofNat magnitude)
-    return .construct name fields.toList
+      unless f.kind part == "FieldInit" do throw "record initializer outside fragment"
+      let field ← ident f part
+      let v ← if f.has part "Colon" then atom f (← node f part 0) else pure (.localVar field)
+      return (field,v)
+    return .record name fields.toList
   | "IndexExpr" =>
     let idx ← node f n 1
     return .element (← simplePath f (← node f n 0)) (← lengthAtom f [] idx)
@@ -280,6 +290,10 @@ where
           if rest.isEmpty then return transfer
           return .afterTerminal transfer (← next ())
         | "CallExpr" =>
+          if (variantPath f (← node f e 0)).isSome then
+            let a ← atom f e
+            if rest.isEmpty && !f.has st "Semi" && outer then return .ret a
+            return .statement a (← next ())
           let (name,args) ← callParts f e
           if let #[a,b] := args then
             let (x,i) ← elemArg f a

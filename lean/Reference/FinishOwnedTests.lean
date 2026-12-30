@@ -75,13 +75,26 @@ witness matchWholeAfterField from fixture% "finish/owned/match_whole_after_field
 witness loopAfterSplit from fixture% "finish/owned/case_00395.prvb"
     expect none
 
+witness flagsLiteral from fixture% "finish/construction/bool_fields.accept.prvb"
+    expect none
+witness unitVariant from fixture% "finish/construction/unit_variant.accept.prvb"
+    expect none
+witness variantPayload from fixture% "finish/construction/variant_payload.accept.prvb"
+    expect none
+
+-- The constructor must save the first operand before reading the next.
+#guard verdict (fixture% "finish/construction/read_first.accept.prvb") == none
+#guard verdict (fixture% "finish/construction/move_first.reject.prvb") == some (.reject "values.moved")
+#guard verdict (fixture% "finish/construction/same_argument.reject.prvb") == some (.reject "values.moved")
+#guard verdict (fixture% "finish/construction/nested.accept.prvb") == none
+
 def ownedCases : List Case :=
   [deferredAssigned,deferredPaths,deferredLoopReassign,partialSame,partialDrop,partialPlain,
    fieldReinitialize,fieldUnderEmptyRoot,fieldUnderMovedRoot,
    letRecordRest,letRecordKeepsDrop,letTupleWildcard,letWholeWildcard,
    letWholeAfterField,letRootHasDrop,
    enumCopy,enumDrop,enumTagOnly,enumPlain,enumPlainReuse,enumUnreachable,enumPayloadEscape,enumIncomplete,
-   matchRecordRest,matchTupleWildcard,matchWholeAfterField,loopAfterSplit]
+   matchRecordRest,matchTupleWildcard,matchWholeAfterField,loopAfterSplit,flagsLiteral,unitVariant,variantPayload]
 
 #guard ownedCases.all fun c => verdict c.inputs == c.status
 

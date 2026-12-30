@@ -269,11 +269,35 @@ def transferAt (K : Logic T L) (p : String) (head exit : JoinSummary T L) (q : S
   let some edge := j.incoming.lookup q | return ← .blocked n "loop edge"
   closeAt K q (← Build.act n out) edge.before.names edge.cleanup
 
+def constructionNames (steps : List (Construction T L)) : List String :=
+  steps.filterMap fun
+    | .unpack _ => none
+    | .save x .. | .record x .. | .variant x .. => some x
+
+def constructAt (p : String) (body : Body T L) : List (Construction T L) → Build (Body T L)
+  | [] => pure body
+  | step::steps => do
+    let rest ← constructAt p body steps
+    let put := fun x ty rhs => Build.act (coreAt p "core.check.assign")
+      (Stmt.var x ty (.assign (.loc x) rhs rest))
+    match step with
+    | .unpack x => Build.act (coreAt p "core.check.unpack") (.unpack (.loc x) rest)
+    | .save x ty o => put x ty (.use (← operand p o))
+    | .record x ty order slots =>
+      let some fs := order.mapM (fun f => (slots.lookup f).map (f,·))
+        | return ← RuleSite.modelError .lower p "record field order"
+      put x ty (← Build.act (coreAt p "core.check.construct") (.struct ty fs []))
+    | .variant x ty tag slots =>
+      put x ty (← Build.act (coreAt p "core.check.construct") (.variant ty tag slots []))
+
 mutual
 def lowerWith (K : Logic T L) (s : Search T L) (h : Header)
     (edge : String → Direction → Build (Body T L)) (p : String) (k : Body T L)
     (live : List String) : Plan T L → Build (Body T L)
   | .done => .done k
+  | .prepare steps next =>
+    Build.stage (lowerWith K s h edge p k (constructionNames steps ++ live) next) fun rest =>
+    constructAt p rest steps
   | .transfer d => edge p d
   | .loop head exit body next => do
     let send := transferAt K p head exit

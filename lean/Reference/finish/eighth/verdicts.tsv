@@ -1,0 +1,40 @@
+assign_drops_old.accept.prvb	gap	assignment with Drop
+assign_from_moved.reject.prvb	gap	assignment with Drop
+assign_immutable.reject.prvb	reject	values.local
+enum_assign_in_arms.accept.prvb	accept
+enum_assign_missing.reject.prvb	reject	values.local
+enum_build.accept.prvb	accept
+enum_build_then_use.reject.prvb	reject	values.moved
+enum_build_twice.reject.prvb	reject	values.moved
+enum_copy_payload.accept.prvb	accept
+enum_double_payload.reject.prvb	reject	values.moved
+enum_loop_break.accept.prvb	accept
+enum_loop_moved_again.reject.prvb	reject	core.check.loop
+enum_match_moved.reject.prvb	reject	values.moved
+enum_missing_arm.reject.prvb	reject	ops.match.exhaustive
+enum_outer_moved_each_arm.accept.prvb	accept
+enum_outer_moved_some.accept.prvb	accept
+enum_outer_some_then_use.reject.prvb	reject	values.open.join
+enum_payload_escape.reject.prvb	gap	mod.names.lookup
+enum_payload_struct.accept.prvb	accept
+enum_payload_type.reject.prvb	reject	values.modes.call-site
+enum_swap_order.accept.prvb	accept
+enum_tag_then_whole.accept.prvb	accept
+enum_two_arms_drop.accept.prvb	accept
+enum_use_after.reject.prvb	reject	values.open.join
+enum_wrong_arity.reject.prvb	gap	variant or payload pattern outside fragment
+init_twice.reject.prvb	reject	values.local
+let_struct.accept.prvb	accept
+let_struct_rest_use.accept.prvb	accept
+let_struct_use.reject.prvb	reject	values.open.close
+match_in_if.accept.prvb	accept
+match_in_if_use.reject.prvb	reject	values.open.join
+match_nested.accept.prvb	accept
+struct_build.accept.prvb	accept
+struct_build_missing.reject.prvb	reject	types.struct.literal
+struct_nested_partial.accept.prvb	unsupported	unsupported path segment
+struct_nested_refill.accept.prvb	unsupported	unsupported path segment
+struct_nested_whole.reject.prvb	unsupported	unsupported path segment
+tuple_field_twice.reject.prvb	reject	values.open.use
+tuple_fields.accept.prvb	accept
+uninit_read.reject.prvb	reject	values.local
