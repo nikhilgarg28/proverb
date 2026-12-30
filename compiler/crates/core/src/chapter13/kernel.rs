@@ -5757,9 +5757,12 @@ impl<'p> Kernel<'p> {
                 };
                 out.push((l, layout));
             }
-            for (x, name) in exact {
-                if wanted.has(&name) {
-                    out.push((name, self.exact_as(st, x, t)));
+            if exact.iter().any(|(_, name)| wanted.has(name)) {
+                let terms = self.exact_terms(st, t);
+                for (x, name) in exact {
+                    if wanted.has(&name) {
+                        out.push((name, terms[x as usize]));
+                    }
                 }
             }
         };
@@ -6435,7 +6438,10 @@ impl<'p> Kernel<'p> {
     }
 
     fn shape_within(&self, st: &mut Store, at: &Within<'_>, t: &Ty) -> Option<Shape> {
-        if !matches!(t, Ty::Named { .. } | Ty::Assoc { .. } | Ty::Any { .. }) {
+        if !matches!(
+            t,
+            Ty::Named { .. } | Ty::Assoc { .. } | Ty::Any { .. } | Ty::Array { .. }
+        ) {
             return self.find_shape(st, at, t);
         }
         let find = |st: &mut Store| self.find_shape(st, at, t);
@@ -6648,7 +6654,7 @@ impl<'p> Kernel<'p> {
     }
 
     fn model_within(&self, st: &mut Store, at: &Within<'_>, t: &Ty) -> Option<Tm> {
-        if !matches!(t, Ty::Named { .. } | Ty::Assoc { .. }) {
+        if !matches!(t, Ty::Named { .. } | Ty::Assoc { .. } | Ty::Array { .. }) {
             return self.find_model(st, at, t);
         }
         let find = |st: &mut Store| self.find_model(st, at, t);

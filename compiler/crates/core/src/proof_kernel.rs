@@ -2065,7 +2065,14 @@ impl Kernel {
                 }
             }
             ft = body;
-            list = self.values.push(list, a);
+            // A closed remainder cannot refer to any argument checked
+            // so far. Later parameters may still depend on one another.
+            if self.binders(body) == 0 {
+                put = i + 1;
+                list = Values::NONE;
+            } else {
+                list = self.values.push(list, a);
+            }
         }
         self.put_values(ft, &args[put..], list, 0)
     }
@@ -4630,6 +4637,27 @@ mod context_tests {
             value: value.into(),
         }
     }
+    #[test]
+    fn a_closed_suffix_can_introduce_fresh_dependencies() {
+        let mut k = Kernel::default();
+        // (ignored : Nat) → (A : Type) → A → A
+        let nat = k.constant("Nat");
+        let ty = k.sort(1).unwrap();
+        let b0 = k.intern(Node::Bound(0));
+        let b1 = k.intern(Node::Bound(1));
+        let tail = k.intern(Node::Pi(b0, b1));
+        let suffix = k.intern(Node::Pi(ty, tail));
+        let full = k.intern(Node::Pi(nat, suffix));
+        let f = k.local(0, full, None).unwrap();
+        let five = k.input(&n("5")).unwrap();
+        let partial = k.app(f, five);
+        assert_eq!(k.infer(partial).unwrap(), suffix);
+        let good = k.apps(f, &[five, nat, five]);
+        assert_eq!(k.infer(good).unwrap(), nat);
+        let bad = k.apps(f, &[five, nat, nat]);
+        assert!(k.infer(bad).is_err());
+    }
+
     #[test]
     fn skipping_closed_subterms_still_rebases_dependent_binders() {
         let mut k = Kernel::default();
