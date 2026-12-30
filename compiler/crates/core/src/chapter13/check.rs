@@ -10164,150 +10164,158 @@ fn check_local(
     let mut out = vec![];
     let schedule = plan.schedule;
     let reorder = schedule.requests.is_some() || proverb_work::workers(schedule.threads) > 1;
-    let first = impls.len();
-    if reorder && first + bodies.iter().filter(|b| !b.checked).take(2).count() > 1 {
-        use super::ids::{Ids, Moved};
-        let parent = std::mem::take(st).seal();
-        *st = Store::over_sealed(parent.clone());
-        let mut jobs = bodies;
-        // Record dense pending positions during compaction. Library and
-        // replayed judgments own no work. A declaration may own multiple
-        // pending bodies, including generated ones.
-        let mut positions = crate::intern::JobPositions::default();
-        let mut keys = Vec::new();
-        jobs.retain(|b| {
-            if b.checked {
-                return false;
-            }
-            if schedule.requests.is_some() {
-                let key = plan.key(b.name);
-                positions.insert(key, first + keys.len());
-                keys.push(key);
-            }
-            true
-        });
-        let locate = |key: &[u8; 32], offset| positions.get(key, offset);
-        let jobs = &jobs;
-        let shared = &parent;
-        // Each worker copies the admitted logic once. Its cached
-        // judgments and telescope never leave its own term store.
-        let logic = k.shared();
-        let result = schedule.ordered_with_index(
-            first + jobs.len(),
-            |i| match i.checked_sub(first) {
-                None => plan.key(impl_owner(impls[i])),
-                Some(i) => keys
-                    .get(i)
-                    .copied()
-                    .unwrap_or_else(|| plan.key(jobs[i].name)),
-            },
-            Some(&locate),
-            || {
-                let worker = logic.worker();
-                move || {
-                    let mut kernel = worker();
-                    if tracking {
-                        kernel.record_reads();
-                    }
-                    // In a full check, keep a bounded store per worker as
-                    // in the sequential loop. This amortizes lowering the
-                    // same closed dictionaries. Each job still rescopes
-                    // the kernel and checks its own terms. Tracking needs
-                    // the exact reads of each body, so keep it isolated.
-                    let batch = if tracking { 1 } else { 64 };
-                    let mut local = Store::over_sealed(shared.clone());
-                    let start = local.counts().places;
-                    let mut jobs_in_store = 0;
-                    move |i: usize| {
-                        if jobs_in_store == batch || local.counts().places - start >= 32 * 1024 {
-                            local = Store::over_sealed(shared.clone());
-                            jobs_in_store = 0;
-                        }
-                        jobs_in_store += 1;
-                        let Some(i) = i.checked_sub(first) else {
-                            kernel.rescope(vec![]);
-                            kernel.checking(impl_owner(impls[i]));
-                            impl_ok(&kernel, &mut local, impls[i])?;
-                            // Only bodies record what they read.
-                            kernel.take_reads();
-                            return Ok(None);
-                        };
-                        let job = &jobs[i];
-                        kernel.rescope(super::any::fn_scope(&mut local, job.sig, job.body));
-                        let BodyResult { mut fills, reads } =
-                            check_job(&kernel, &mut local, job.name, job.sig, job.body, filling)?;
-                        if fills.is_empty() {
-                            return Ok(Some((reads, None)));
-                        }
-                        // Only escaping terms need to leave the worker.
-                        // Keep checking other bodies while the reducer
-                        // interns these terms in declaration order.
-                        let mut terms = Store::over_sealed(shared.clone());
-                        let mut moved = Moved::new(&local, &mut terms);
-                        for term in fills.terms_mut() {
-                            *term = moved.tm(*term);
-                        }
-                        Ok(Some((reads, Some((terms, fills)))))
-                    }
-                }
-            },
-            |i, result: Chk<_>| {
-                let Some(i) = i.checked_sub(first) else {
-                    return result.map(|_| ());
-                };
-                let job = &jobs[i];
-                match result.map(|done| done.expect("a body has a result")) {
-                    Ok((reads, Some((terms, mut fills)))) => {
-                        record(job.name, reads);
-                        let mut moved = Moved::new(&terms, st);
-                        for term in fills.terms_mut() {
-                            *term = moved.tm(*term);
-                        }
-                        out.push((job.slot, fills));
-                    }
-                    Ok((reads, None)) => record(job.name, reads),
-                    Err(e) => return Err(e.in_decl(job.name)),
-                }
-                Ok::<_, CoreError>(())
-            },
-        );
-        // A failed worker pass must not grow the next revision's lineage either.
+    let parallel =
+        reorder && impls.len() + bodies.iter().filter(|b| !b.checked).take(2).count() > 1;
+    let mut pending = bodies.into_iter();
+    let first = if parallel {
+        impls.len()
+    } else {
+        for i in impls {
+            k.checking(impl_owner(i));
+            impl_ok(&k, st, i)?;
+        }
         if tracking {
-            st.rejoin(parent);
+            k.record_reads();
         }
-        result?;
-        return Ok(out);
-    }
-    for i in impls {
-        k.checking(impl_owner(i));
-        impl_ok(&k, st, i)?;
-    }
-    if tracking {
-        k.record_reads();
-    }
-    for Body {
-        signature: _,
-        slot,
-        name,
-        sig,
-        body,
-        checked,
-    } in bodies
-    {
-        if checked {
-            continue;
+        // A small serial pass can fill directly in the caller's store.
+        // When distinct instantiations keep growing that store, check
+        // the remaining jobs on the same worker in bounded batches.
+        // Only their solutions should outlive those batches. A session
+        // recording dependencies keeps its existing lineage throughout.
+        let start = st.counts().places;
+        for job in pending.by_ref() {
+            if job.checked {
+                continue;
+            }
+            k.rescope(super::any::fn_scope(st, job.sig, job.body));
+            let BodyResult { fills, reads } =
+                check_job(&k, st, job.name, job.sig, job.body, filling)
+                    .map_err(|e| e.in_decl(job.name))?;
+            record(job.name, reads);
+            if !fills.is_empty() {
+                out.push((job.slot, fills));
+            }
+            if !tracking && st.counts().places - start >= 8192 {
+                break;
+            }
         }
-        k.rescope(super::any::fn_scope(st, sig, body));
-        match check_job(&k, st, name, sig, body, filling) {
-            Ok(BodyResult { fills, reads }) => {
-                record(name, reads);
-                if !fills.is_empty() {
-                    out.push((slot, fills));
+        if pending.len() == 0 {
+            return Ok(out);
+        }
+        // All implementations and the prefix of bodies are already done.
+        0
+    };
+
+    use super::ids::{Ids, Moved};
+    let parent = std::mem::take(st).seal();
+    *st = Store::over_sealed(parent.clone());
+    let mut jobs: Vec<_> = pending.collect();
+    // Record dense pending positions during compaction. Library and
+    // replayed judgments own no work. A declaration may own multiple
+    // pending bodies, including generated ones.
+    let mut positions = crate::intern::JobPositions::default();
+    let mut keys = Vec::new();
+    jobs.retain(|b| {
+        if b.checked {
+            return false;
+        }
+        if schedule.requests.is_some() {
+            let key = plan.key(b.name);
+            positions.insert(key, first + keys.len());
+            keys.push(key);
+        }
+        true
+    });
+    let locate = |key: &[u8; 32], offset| positions.get(key, offset);
+    let jobs = &jobs;
+    let shared = &parent;
+    // Each worker copies the admitted logic once. Its cached
+    // judgments and telescope never leave its own term store.
+    let logic = k.shared();
+    let result = schedule.ordered_with_index(
+        first + jobs.len(),
+        |i| match i.checked_sub(first) {
+            None => plan.key(impl_owner(impls[i])),
+            Some(i) => keys
+                .get(i)
+                .copied()
+                .unwrap_or_else(|| plan.key(jobs[i].name)),
+        },
+        Some(&locate),
+        || {
+            let worker = logic.worker();
+            move || {
+                let mut kernel = worker();
+                if tracking {
+                    kernel.record_reads();
+                }
+                // In a full check, keep a bounded store per worker as
+                // in the sequential loop. This amortizes lowering the
+                // same closed dictionaries. Each job still rescopes
+                // the kernel and checks its own terms. Tracking needs
+                // the exact reads of each body, so keep it isolated.
+                let batch = if tracking { 1 } else { 64 };
+                let mut local = Store::over_sealed(shared.clone());
+                let start = local.counts().places;
+                let mut jobs_in_store = 0;
+                move |i: usize| {
+                    if jobs_in_store == batch || local.counts().places - start >= 32 * 1024 {
+                        local = Store::over_sealed(shared.clone());
+                        jobs_in_store = 0;
+                    }
+                    jobs_in_store += 1;
+                    let Some(i) = i.checked_sub(first) else {
+                        kernel.rescope(vec![]);
+                        kernel.checking(impl_owner(impls[i]));
+                        impl_ok(&kernel, &mut local, impls[i])?;
+                        // Only bodies record what they read.
+                        kernel.take_reads();
+                        return Ok(None);
+                    };
+                    let job = &jobs[i];
+                    kernel.rescope(super::any::fn_scope(&mut local, job.sig, job.body));
+                    let BodyResult { mut fills, reads } =
+                        check_job(&kernel, &mut local, job.name, job.sig, job.body, filling)?;
+                    if fills.is_empty() {
+                        return Ok(Some((reads, None)));
+                    }
+                    // Only escaping terms need to leave the worker.
+                    // Keep checking other bodies while the reducer
+                    // interns these terms in declaration order.
+                    let mut terms = Store::over_sealed(shared.clone());
+                    let mut moved = Moved::new(&local, &mut terms);
+                    for term in fills.terms_mut() {
+                        *term = moved.tm(*term);
+                    }
+                    Ok(Some((reads, Some((terms, fills)))))
                 }
             }
-            Err(e) => return Err(e.in_decl(name)),
-        }
+        },
+        |i, result: Chk<_>| {
+            let Some(i) = i.checked_sub(first) else {
+                return result.map(|_| ());
+            };
+            let job = &jobs[i];
+            match result.map(|done| done.expect("a body has a result")) {
+                Ok((reads, Some((terms, mut fills)))) => {
+                    record(job.name, reads);
+                    let mut moved = Moved::new(&terms, st);
+                    for term in fills.terms_mut() {
+                        *term = moved.tm(*term);
+                    }
+                    out.push((job.slot, fills));
+                }
+                Ok((reads, None)) => record(job.name, reads),
+                Err(e) => return Err(e.in_decl(job.name)),
+            }
+            Ok::<_, CoreError>(())
+        },
+    );
+    // A failed worker pass must not grow the next revision's lineage either.
+    if tracking {
+        st.rejoin(parent);
     }
+    result?;
     Ok(out)
 }
 

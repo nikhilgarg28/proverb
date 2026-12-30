@@ -1454,6 +1454,16 @@ use foundation::mem::Coerce;
 fn main() {}
 "#,
     );
+    // Grow the serial checker's scratch store before checking the
+    // guarded calls. Every array has a different exact type.
+    src.push_str("#[repr(transparent)] struct Word { n: u32 }\n");
+    for n in 1..=100 {
+        writeln!(
+            src,
+            "fn words{n}(xs: [u32; {n}]) -> [Word; {n}] {{ xs.coerce() }}"
+        )
+        .unwrap();
+    }
     for i in 0..160 {
         writeln!(
             src,
@@ -1478,11 +1488,13 @@ fn main() {}
 
     src.push_str("fn missing(x: u32) -> NonZero { x.coerce() }\n");
     w.write("main.prvb", &src);
-    let bad = w.run(&["check", "main.prvb", "--threads", "2"]);
-    let message = String::from_utf8_lossy(&bad.stderr);
-    assert!(!bad.status.success());
-    assert!(
-        message.contains("P0312") && message.contains("fn missing"),
-        "{message}"
-    );
+    for workers in ["1", "2"] {
+        let bad = w.run(&["check", "main.prvb", "--threads", workers]);
+        let message = String::from_utf8_lossy(&bad.stderr);
+        assert!(!bad.status.success());
+        assert!(
+            message.contains("P0312") && message.contains("fn missing"),
+            "{message}"
+        );
+    }
 }
