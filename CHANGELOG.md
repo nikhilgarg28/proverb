@@ -11,6 +11,16 @@ only the current rules; the history lives here.
 - The core forms a handle with `&static p` and reads it with `static_get` (`core.check.static-addr`), and a static
   may hold the address of another. No static may lead back to itself.
 
+### Drop outer locals on try exits (RFC 0206, accepted)
+
+- A reaching `try` exit drops a retained outer local when another exit
+  consumed it and the ordinary join permits the drop (`ops.try.join`).
+
+### Ignored fields in by-value let stay in the place (RFC 0207, accepted)
+
+- In a by-value `let` from an owned place, `_` and `..` leave the covered
+  fields in that place (`ops.pat.let-place`).
+
 ### Equal terms are the same to a hole (RFC 0201, accepted)
 
 - Where the facts make two terms equal, `_` treats them as the same term everywhere: from `i === j` and `v[i] < 7`
