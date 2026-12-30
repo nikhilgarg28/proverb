@@ -5491,13 +5491,21 @@ pub enum Passes {
 struct Filling<'s> {
     search: &'s dyn Search,
     passes: Passes,
+    written: Option<Written<'s>>,
 }
+
+/// Where the function of a name is written: its file, and its place there.
+/// A session keeps functions in an order of its own, so it says this to have
+/// the error of a failed check be that of the body written first. It is
+/// asked only after a failure.
+pub type Written<'s> = &'s (dyn Fn(&str) -> Option<(u32, u32)> + Sync);
 
 /// Fill with `search`, in two passes.
 fn twice(search: &dyn Search) -> Filling<'_> {
     Filling {
         search,
         passes: Passes::Two,
+        written: None,
     }
 }
 
@@ -8506,7 +8514,11 @@ pub fn check_and_fill_indexed(
     library: Option<&super::kernel::LibraryKernel>,
     threads: usize,
 ) -> Chk<FunctionPositions> {
-    let filling = Some(Filling { search, passes });
+    let filling = Some(Filling {
+        search,
+        passes,
+        written: None,
+    });
     let (fills, directory) = check_program_bodies(st, p, filling, library, threads, None, None)?;
     apply_fills(st, p, fills, threads);
     Ok(directory)
@@ -8891,10 +8903,23 @@ impl<'lib, S: Search> FillingSession<'lib, S> {
         p: &mut Program,
         threads: usize,
     ) -> Chk<(usize, FunctionPositions)> {
+        self.check_and_fill_written(st, p, threads, None)
+    }
+
+    /// [`Self::check_and_fill_indexed`] of a program whose functions are not
+    /// in the order of their source: `written` gives that order.
+    pub fn check_and_fill_written(
+        &mut self,
+        st: &mut Store,
+        p: &mut Program,
+        threads: usize,
+        written: Option<Written<'_>>,
+    ) -> Chk<(usize, FunctionPositions)> {
         let mut logic = self.elaborated.take();
         let filling = Filling {
             search: &self.search,
             passes: self.passes,
+            written,
         };
         let (fills, directory) = check_program_bodies(
             st,
@@ -10840,6 +10865,7 @@ fn check_local(
         // Each worker copies the admitted logic once. Its cached
         // judgments and telescope never leave its own term store.
         let logic = k.shared();
+        let mut failed = None;
         let result = proverb_work::ordered_with(
             first + jobs.len(),
             threads,
@@ -10903,11 +10929,22 @@ fn check_local(
                         out.push((job.slot, fills));
                     }
                     Ok((reads, None)) => record(job.name, reads),
-                    Err(e) => return Err(e.in_decl(job.name)),
+                    Err(e) => {
+                        failed = Some(i);
+                        return Err(e.in_decl(job.name));
+                    }
                 }
                 Ok::<_, CoreError>(())
             },
         );
+        let result = result.map_err(|error| match failed {
+            Some(at) => {
+                let worker = logic.worker();
+                let mut local = Store::over_sealed(parent.clone());
+                first_written(&mut worker(), &mut local, jobs, at, filling, error)
+            }
+            None => error,
+        });
         // A failed worker pass must not grow the next revision's lineage either.
         if tracking {
             st.rejoin(parent);
@@ -10923,16 +10960,17 @@ fn check_local(
     if tracking {
         k.record_reads();
     }
-    for Body {
-        signature: _,
-        slot,
-        name,
-        sig,
-        body,
-        checked,
-    } in bodies
-    {
-        if checked {
+    for (at, job) in bodies.iter().enumerate() {
+        let Body {
+            signature: _,
+            slot,
+            name,
+            sig,
+            body,
+            checked,
+        } = job;
+        let (slot, name) = (*slot, *name);
+        if *checked {
             continue;
         }
         let body = body.read();
@@ -10944,10 +10982,46 @@ fn check_local(
                     out.push((slot, fills));
                 }
             }
-            Err(e) => return Err(e.in_decl(name)),
+            Err(e) => {
+                let error = e.in_decl(name);
+                return Err(first_written(&mut k, st, &bodies, at, filling, error));
+            }
         }
     }
     Ok(out)
+}
+
+/// `error` is that of the body at `at`, the first in `bodies` to fail. Where
+/// the caller says where bodies are written, check those after it that are
+/// written before it, and give the first error in the source.
+fn first_written(
+    k: &mut Kernel<'_>,
+    st: &mut Store,
+    bodies: &[Body<'_>],
+    at: usize,
+    filling: Option<Filling<'_>>,
+    error: CoreError,
+) -> CoreError {
+    let Some(written) = filling.and_then(|f| f.written) else {
+        return error;
+    };
+    let Some(failed) = written(bodies[at].name) else {
+        return error;
+    };
+    let mut before: Vec<_> = (bodies[at + 1..].iter())
+        .filter(|job| !job.checked)
+        .filter_map(|job| Some((written(job.name)?, job)))
+        .filter(|&(place, _)| place < failed)
+        .collect();
+    before.sort_unstable_by_key(|&(place, _)| place);
+    for (_, job) in before {
+        let body = job.body.read();
+        k.rescope(super::any::fn_scope(st, job.sig, &body));
+        if let Err(e) = check_job(k, st, job.name, job.sig, &body, filling) {
+            return e.in_decl(job.name);
+        }
+    }
+    error
 }
 
 /// The logical indices of a type, at any depth, in order: those of each
