@@ -407,6 +407,23 @@ fn check(
     {
         return Some(p);
     }
+    if !step("whole") {
+        return None;
+    }
+    let found = rest(k, st, l, a, failure);
+    if let Some(goal) = prop_of(a) {
+        needed(k, st, l, a, goal, found);
+    }
+    found
+}
+
+fn rest(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    a: &c::LogicalTy,
+    failure: &mut Option<super::linear::GaveUp>,
+) -> Option<Tm> {
     if let Some(goal) = prop_of(a)
         && let Some(known) = Measured::of(k, st, l, goal)
     {
@@ -414,6 +431,31 @@ fn check(
         return known.restore(st, p);
     }
     check_aside(k, st, l, a, failure)
+}
+
+/// Trial: which steps the goal needs.
+fn needed(k: &c::kernel::Kernel<'_>, st: &mut Store, l: &[(String, c::LogicalTy)], a: &c::LogicalTy, goal: Tm, found: Option<Tm>) {
+    use std::io::Write;
+    let Ok(path) = std::env::var("NEED_LOG") else { return };
+    let right = |st: &mut Store, p: Option<Tm>| p.is_some_and(|p| has_type(k, st, l, p, a));
+    let mut out = String::new();
+    if right(st, found) {
+        let mut need = vec![];
+        for s in include_str!("/tmp/steps.txt").lines() {
+            if s == "whole" { continue; }
+            NOW.with(|n| n.set(s));
+            super::readings::forget(k, st);
+            let p = rest(k, st, l, a, &mut None);
+            if !right(st, p) { need.push(s); }
+        }
+        NOW.with(|n| n.set(""));
+        super::readings::forget(k, st);
+        out += &format!("MISS [{}] {}\n", need.join(" "), show(st, goal, 7));
+        for (x, a) in l { if let Some(t) = prop_of(a) { out += &format!("      {x}: {}\n", show(st, t, 6)); } }
+    } else {
+        out += &format!("NONE [] {}\n", show(st, goal, 7));
+    }
+    let _ = std::fs::OpenOptions::new().create(true).append(true).open(path).and_then(|mut f| f.write_all(out.as_bytes()));
 }
 
 /// Whether `goal` compares two numbers.
@@ -532,11 +574,11 @@ fn check_scope(
     failure: &mut Option<super::linear::GaveUp>,
 ) -> Option<Tm> {
     if let Some(goal) = prop_of(a)
-        && let Some(p) = known_values_read(k, st, l, goal)
+        && let Some(p) = step("known_values_read").then(|| known_values_read(k, st, l, goal)).flatten()
     {
         return Some(p);
     }
-    solve_whole(k, st, l, a, failure).or_else(|| read_one_fact(k, st, l, prop_of(a)?))
+    solve_whole(k, st, l, a, failure).or_else(|| step("read_one_fact").then(|| read_one_fact(k, st, l, prop_of(a)?)).flatten())
 }
 
 pub(super) const END_FACT: &str = "$end.";
@@ -2115,7 +2157,7 @@ fn solve_reporting(
     if !k.may_ask() {
         return None;
     }
-    if let Some(p) = field_writeback(k, st, l, stated)
+    if let Some(p) = step("field_writeback").then(|| field_writeback(k, st, l, stated)).flatten()
         && has_type(k, st, l, p, a)
     {
         return Some(p);
@@ -2123,7 +2165,7 @@ fn solve_reporting(
     // An `==` goal by one law step (`logic.hole.laws`), before the goal is
     // read component by component.
     let laws = super::laws::Laws::of(st, l);
-    if laws.concerns(st, stated) {
+    if step("laws") && laws.concerns(st, stated) {
         // the known facts only: the full search comes after
         let known = facts(k, st, l);
         let mut equal =
@@ -2145,7 +2187,7 @@ fn solve_reporting(
     let goal = written_fields(k.snaps(), st, goal, &mut FxMap::default());
     let changed = goal != stated;
     let a = &prop(goal);
-    if let Some(p) = comparison_iff(k, st, l, goal).or_else(|| ordering_prefix(k, st, l, goal))
+    if let Some(p) = step("comparison_iff").then(|| comparison_iff(k, st, l, goal)).flatten().or_else(|| step("ordering_prefix").then(|| ordering_prefix(k, st, l, goal)).flatten())
         && has_type(k, st, l, p, a)
     {
         return Some(p);
@@ -2166,16 +2208,16 @@ fn solve_reporting(
         }
     }
     let joined = join_values(k, st, l, goal);
-    if !joined.is_empty() {
+    if step("joined") && !joined.is_empty() {
         let eqs: Vec<Along> = written.iter().copied().chain(joined).collect();
-        if let Some(p) = along(k, st, l, goal, &eqs, "$rewritten:")
+        if let Some(p) = step("along").then(|| along(k, st, l, goal, &eqs, "$rewritten:")).flatten()
             && has_type(k, st, l, p, a)
         {
             return Some(p);
         }
     }
-    if !written.is_empty() {
-        if let Some(p) = along(k, st, l, goal, &written, "$rewritten:") {
+    if step("written") && !written.is_empty() {
+        if let Some(p) = step("along").then(|| along(k, st, l, goal, &written, "$rewritten:")).flatten() {
             return Some(p);
         }
         // A conjunction whose parts are compared along the rewrites one by
@@ -2194,7 +2236,7 @@ fn solve_reporting(
     // facts are read at `pow2`, moved along the theorem elaboration
     // proves from `pow`'s equations (`from_typed::pow2_lemma`).
     let eqs = super::powers::equations(k, st, l, goal);
-    if !eqs.is_empty()
+    if step("pow2") && !eqs.is_empty()
         && let Some(p) = along(k, st, l, goal, &eqs, "$pow2")
     {
         return Some(p);
@@ -2202,7 +2244,7 @@ fn solve_reporting(
     // the length of an array's contents is its type's (RFC 0031): a
     // goal naming it is the goal at the length
     // (else the goal as written, which a fact may prove verbatim)
-    if let Some(known) = AtLengths::of(k, st, l, goal)
+    if step("lengths") && let Some(known) = AtLengths::of(k, st, l, goal)
         && let Some(p) = solve_t(k, st, l, known.goal)
         && let p = known.back(st, p)
         // Abstracting a length can break the dependent bound of a
@@ -2213,7 +2255,7 @@ fn solve_reporting(
     }
     // a bounded integer equals a numeral exactly when its value does
     // (`types.logical.snapshot.int`)
-    if let Some(p) = bounded_numerals(k, st, l, goal) {
+    if let Some(p) = step("bounded_numerals").then(|| bounded_numerals(k, st, l, goal)).flatten() {
         return p;
     }
     // A rewritten goal can have a different failure. Only report the
@@ -2233,14 +2275,14 @@ fn solve_reporting(
         some.then(|| along(k, st, l, goal, &eqs, CASE_VALUE))?
     };
     let named = eqs.iter().any(|e| occurs(st, e.t, goal));
-    side(st, Sides::Only)
-        .or_else(|| named.then(|| at_values(st)).flatten())
-        .or_else(|| derive_reporting(k, st, l, a, failure))
+    step("side_Only").then(|| side(st, Sides::Only)).flatten()
+        .or_else(|| (named && step("at_values")).then(|| at_values(st)).flatten())
+        .or_else(|| step("derive_reporting").then(|| derive_reporting(k, st, l, a, failure)).flatten())
         // before the steps that search a larger scope again
-        .or_else(|| side(st, Sides::Near))
-        .or_else(|| forward_step(k, st, l, a))
-        .or_else(|| equality_step(k, st, l, goal))
-        .or_else(|| (!named).then(|| at_values(st)).flatten())
+        .or_else(|| step("side_Near").then(|| side(st, Sides::Near)).flatten())
+        .or_else(|| step("forward_step").then(|| forward_step(k, st, l, a)).flatten())
+        .or_else(|| step("equality_step").then(|| equality_step(k, st, l, goal)).flatten())
+        .or_else(|| (!named && step("at_values")).then(|| at_values(st)).flatten())
 }
 
 /// [`solve_reporting`] for the goal of a hole.
@@ -2272,7 +2314,7 @@ fn solve_new(
     if found.is_some() || prop_of(a).is_some_and(|t| has_parts(st, t)) {
         return found;
     }
-    models_step(k, st, outer, l, a).or_else(|| side_left(k, st, l, prop_of(a)?, Sides::Far))
+    step("models_step").then(|| models_step(k, st, outer, l, a)).flatten().or_else(|| step("side_Far").then(|| side_left(k, st, l, prop_of(a)?, Sides::Far)).flatten())
 }
 
 /// Whether [`by_parts`] proves `goal`: `p && q`, `p ==> q` or `forall |x| p`,
@@ -3448,7 +3490,7 @@ fn derive_reporting(
     };
     // An `==` goal by one law step (`logic.hole.laws`).
     let laws = super::laws::Laws::of(st, l);
-    if laws.concerns(st, goal) {
+    if step("laws") && laws.concerns(st, goal) {
         let known = facts(k, st, l);
         if let Some(p) = laws.goal(st, goal, &known, &mut |st, eq| derive_t(k, st, l, eq)) {
             return Some(p);
@@ -3456,7 +3498,7 @@ fn derive_reporting(
     }
     // After a constructor rewrite an equivalence may reduce to a
     // reflexive equality. Unfold once and let conversion check the proof.
-    if let Some(body) = predicate_body(k, st, l, goal)
+    if let Some(body) = step("predicate_body").then(|| predicate_body(k, st, l, goal)).flatten()
         && let Some(proof) = reflexivity(k, st, l, body)
     {
         return Some(proof);
@@ -3496,37 +3538,37 @@ fn derive_reporting(
         return Some(p);
     }
     let known = &facts(k, st, l);
-    if let Some(t) = fact_from(k, st, l, goal, known)
-        .or_else(|| direct_match(k, st, l, goal, known))
-        .or_else(|| equation(k, st, l, goal))
-        .or_else(|| reflect(k, st, l, goal, known))
-        .or_else(|| bool_branch(k, st, l, goal))
-        .or_else(|| double_negation(k, st, l, goal))
+    if let Some(t) = step("fact_from").then(|| fact_from(k, st, l, goal, known)).flatten()
+        .or_else(|| step("direct_match").then(|| direct_match(k, st, l, goal, known)).flatten())
+        .or_else(|| step("equation").then(|| equation(k, st, l, goal)).flatten())
+        .or_else(|| step("reflect").then(|| reflect(k, st, l, goal, known)).flatten())
+        .or_else(|| step("bool_branch").then(|| bool_branch(k, st, l, goal)).flatten())
+        .or_else(|| step("double_negation").then(|| double_negation(k, st, l, goal)).flatten())
         // before `not_both`, which searches for a refutation of each side
         // in full, even when a fact in scope concludes the goal
-        .or_else(|| modus_ponens(k, st, l, goal, known))
-        .or_else(|| not_both(k, st, l, goal))
-        .or_else(|| rewrite(k, st, l, goal, known))
-        .or_else(|| nat_difference(k, st, l, goal))
-        .or_else(|| congruence(k, st, l, goal))
-        .or_else(|| same_constructor(k, st, l, goal))
-        .or_else(|| same_record(k, st, l, goal, known))
-        .or_else(|| cases_along(k, st, l, goal, known))
-        .or_else(|| refine(k, st, l, goal))
-        .or_else(|| contradiction(k, st, l, goal, known))
-        .or_else(|| absurd(k, st, l, goal, known))
-        .or_else(|| constructors_differ(k, st, l, goal, known))
-        .or_else(|| ex_falso(k, st, l, goal, known))
-        .or_else(|| complete(k, st, l, goal))
-        .or_else(|| intro(k, st, l, goal))
-        .or_else(|| if_split(k, st, l, goal))
+        .or_else(|| step("modus_ponens").then(|| modus_ponens(k, st, l, goal, known)).flatten())
+        .or_else(|| step("not_both").then(|| not_both(k, st, l, goal)).flatten())
+        .or_else(|| step("rewrite").then(|| rewrite(k, st, l, goal, known)).flatten())
+        .or_else(|| step("nat_difference").then(|| nat_difference(k, st, l, goal)).flatten())
+        .or_else(|| step("congruence").then(|| congruence(k, st, l, goal)).flatten())
+        .or_else(|| step("same_constructor").then(|| same_constructor(k, st, l, goal)).flatten())
+        .or_else(|| step("same_record").then(|| same_record(k, st, l, goal, known)).flatten())
+        .or_else(|| step("cases_along").then(|| cases_along(k, st, l, goal, known)).flatten())
+        .or_else(|| step("refine").then(|| refine(k, st, l, goal)).flatten())
+        .or_else(|| step("contradiction").then(|| contradiction(k, st, l, goal, known)).flatten())
+        .or_else(|| step("absurd").then(|| absurd(k, st, l, goal, known)).flatten())
+        .or_else(|| step("constructors_differ").then(|| constructors_differ(k, st, l, goal, known)).flatten())
+        .or_else(|| step("ex_falso").then(|| ex_falso(k, st, l, goal, known)).flatten())
+        .or_else(|| step("complete").then(|| complete(k, st, l, goal)).flatten())
+        .or_else(|| step("intro").then(|| intro(k, st, l, goal)).flatten())
+        .or_else(|| step("if_split").then(|| if_split(k, st, l, goal)).flatten())
     {
         return Some(t);
     }
-    if let Some(t) = open_matches(k, st, l, goal) {
+    if let Some(t) = step("open_matches").then(|| open_matches(k, st, l, goal)).flatten() {
         return Some(t);
     }
-    if let Some(t) = by_computation(k, st, l, goal) {
+    if let Some(t) = step("by_computation").then(|| by_computation(k, st, l, goal)).flatten() {
         return Some(t);
     }
     by_form(k, st, l, goal, known, failure).or_else(|| {
@@ -3560,14 +3602,14 @@ fn by_form(
     }
     let (head, _, args) = spine(st, goal)?;
     match (head, &args[..]) {
-        ("Eq", _) => reflexivity(k, st, l, goal)
-            .or_else(|| singleton(k, st, l, goal))
-            .or_else(|| opening(k, st, l, goal))
+        ("Eq", _) => step("reflexivity").then(|| reflexivity(k, st, l, goal)).flatten()
+            .or_else(|| step("singleton").then(|| singleton(k, st, l, goal)).flatten())
+            .or_else(|| step("opening").then(|| opening(k, st, l, goal)).flatten())
             .or_else(|| linear(st))
-            .or_else(|| decider_false(k, st, l, goal))
-            .or_else(|| steps::reversed(k, st, l, goal, known))
-            .or_else(|| steps::through(k, st, l, goal, known))
-            .or_else(|| steps::arguments(k, st, l, goal)),
+            .or_else(|| step("decider_false").then(|| decider_false(k, st, l, goal)).flatten())
+            .or_else(|| step("reversed").then(|| steps::reversed(k, st, l, goal, known)).flatten())
+            .or_else(|| step("through").then(|| steps::through(k, st, l, goal, known)).flatten())
+            .or_else(|| step("arguments").then(|| steps::arguments(k, st, l, goal)).flatten()),
         ("False", []) => linear(st),
         ("Int.le", &[zero, e]) if is_int_zero(st, zero) => {
             int_nonneg(k, st, l, e).or_else(|| linear(st))
@@ -7772,5 +7814,38 @@ mod comparison_tests {
             assert_eq!(last, i + 1 == fields.len());
         }
         assert_eq!(comparison_field(st, both, fields.len()), None);
+    }
+}
+
+/// Trial: whether a step is on.
+fn step(name: &str) -> bool {
+    static OFF: std::sync::LazyLock<Vec<String>> = std::sync::LazyLock::new(|| {
+        let off = std::env::var("STEP_OFF").unwrap_or_default();
+        off.split(',').map(str::to_owned).collect()
+    });
+    !OFF.iter().any(|n| n == name) && NOW.with(|n| n.get() != name)
+}
+
+thread_local!(static NOW: std::cell::Cell<&'static str> = const { std::cell::Cell::new("") });
+
+
+pub(super) fn show(st: &Store, t: Tm, d: u32) -> String {
+    if d == 0 { return "..".into(); }
+    let many = |v: &[Tm]| v.iter().map(|t| show(st, *t, d - 1)).collect::<Vec<_>>().join(", ");
+    match st.tm_view(t) {
+        View::Var { x } => st.name(x).to_owned(),
+        View::Bound { i } => format!("#{i}"),
+        View::Const { name, .. } => st.name(name).rsplit("::").next().unwrap_or("").to_owned(),
+        View::App { f, args } => format!("{}({})", show(st, f, d - 1), many(&st.args_items(args))),
+        View::Lam { body, .. } => format!("(\\{})", show(st, body, d - 1)),
+        View::Pi { domain, body } => format!("({} -> {})", show(st, domain, d - 1), show(st, body, d - 1)),
+        View::Field { t, f } => format!("{}.{}", show(st, t, d - 1), st.name(f)),
+        View::Record { values, .. } => format!("{{{}}}", many(&st.tms_items(values))),
+        View::Variant { v, values, .. } => format!("{}<{}>", st.name(v), many(&st.tms_items(values))),
+        View::IsBool { t, value } => format!("[{} is {value}]", show(st, t, d - 1)),
+        View::Cases { t, arms, .. } => format!("cases {} [{}]", show(st, t, d - 1), many(&st.tms_items(arms))),
+        View::Nat { n } => st.digits(n).to_string(),
+        View::Model { t, .. } => format!("model({})", show(st, t, d - 1)),
+        v => format!("{v:?}").split(' ').next().unwrap_or("").to_owned(),
     }
 }

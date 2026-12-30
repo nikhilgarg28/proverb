@@ -49,6 +49,11 @@ fn keeping<R>(
     })
 }
 
+/// Trial.
+pub(super) fn forget(k: &c::kernel::Kernel<'_>, st: &mut Store) {
+    keeping(k, st, |kept, _| *kept = Memory::default());
+}
+
 /// `f` with the last walk of a scope ([`super::embedded`]). What `f` calls
 /// finds none.
 pub(super) fn walked<R>(
