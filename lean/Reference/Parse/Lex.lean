@@ -49,7 +49,7 @@ def keywords : List (String × String) :=
 def marks : List (String × String) :=
   [("===", "EqEqEq"), ("==>", "Implies"), ("!==", "NeEq"), ("..=", "DotDotEq"),
    ("==", "EqEq"), ("=>", "FatArrow"), ("!=", "Ne"), ("->", "Arrow"), ("::", "ColonColon"),
-   ("..", "DotDot"), ("+=", "PlusEq"), ("-=", "MinusEq"), ("*=", "StarEq"),
+   ("..", "DotDot"), (".*", "DotStar"), ("+=", "PlusEq"), ("-=", "MinusEq"), ("*=", "StarEq"),
    ("/=", "SlashEq"), ("%=", "PercentEq"), ("^=", "CaretEq"),
    ("(", "LParen"), (")", "RParen"), ("{", "LBrace"), ("}", "RBrace"), ("[", "LBracket"),
    ("]", "RBracket"), (",", "Comma"), (";", "Semi"), (":", "Colon"), (".", "Dot"),

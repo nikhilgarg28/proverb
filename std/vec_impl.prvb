@@ -4406,3 +4406,24 @@ impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> IndexMut<usize> for V
             )
     }
 }
+
+impl<T: ?Discard, A: ?Discard + Allocator> Deref for Vec<T, A> {
+    fn deref(&self) -> (r: &[T])
+        needs(&Self::Needs)
+        gives(@(unfold!(Self::shows(snap!(self), snap!(r)))))
+    {
+        self.as_slice()
+    }
+}
+
+impl<T: ?Discard, A: ?Discard + Allocator> DerefMut for Vec<T, A> {
+    fn deref_mut(&mut self) -> (r: &mut [T])
+        needs(&<Self as Deref>::Needs)
+        gives(
+            @(unfold!(<Self as Deref>::shows(snap!(self), snap!(r)))),
+            @(unfold!(<Self as Deref>::shows(snap!(final!(self)), snap!(final!(r))))),
+        )
+    {
+        self.as_mut_slice()
+    }
+}

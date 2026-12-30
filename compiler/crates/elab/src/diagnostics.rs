@@ -321,6 +321,11 @@ fn chapter13_failure(e: &proverb_core::chapter13::error::CoreError) -> Failure {
             "a mutable argument is missing a value when this function returns",
             "Replace the moved value on every path before returning to the caller.",
         ),
+        Some(Cause::LentExclusively) => Failure::new(
+            307,
+            "conflicting borrows: this reads a place that is lent exclusively",
+            "Read it into a local first, or end the exclusive borrow before this.",
+        ),
         Some(Cause::MoveFromShared) => Failure::new(
             crate::codes::MOVED_FROM_SHARED.0,
             "a value cannot be moved through a shared borrow",

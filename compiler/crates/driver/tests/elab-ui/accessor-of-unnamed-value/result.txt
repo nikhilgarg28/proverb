@@ -1,0 +1,8 @@
+exit: 1
+error[P0220]: the value that this place is reached through has no name, so it ends with this statement
+ --> app/main.prvb:9:9
+  |
+9 |     let p = &make().spot();
+  |         ^ here
+help: Bind it with a `let` of its own, to name the value first.
+
