@@ -19,7 +19,7 @@ impl Drop for Guard {
 #[derive(!Discard)]
 struct Ticket { n: u32 }
 fn empty<T: ?Discard>() -> [Slot<T>; 100] { [Slot::Uninit; 100] }
-pub fn main() -> ([Slot<u32>; 100], [Slot<Guard>; 100], [Slot<Ticket>; 100], usize) {
+fn main() -> ([Slot<u32>; 100], [Slot<Guard>; 100], [Slot<Ticket>; 100], usize) {
     let a = empty<u32>();
     let b = empty<Guard>();
     let c = empty<Ticket>();
