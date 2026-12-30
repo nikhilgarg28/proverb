@@ -2266,7 +2266,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
     fn largs(
         &mut self,
         fs: &FnSig,
-        s: State,
+        mut s: State,
         largs: &[LArg],
         mut inst: Inst,
     ) -> Chk<(State, Inst)> {
@@ -2312,8 +2312,10 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     .unwrap_or_else(|| want.clone());
                     let (want, intro) =
                         super::protection::parts_need(k, self.st, &inst, want, condition);
-                    let mut local;
-                    let scope = if let Some(intro) = intro.or_else(|| {
+                    // This call owns the state. Extend only its logical
+                    // context, for this argument alone.
+                    let before = s.logic.len();
+                    if let Some(intro) = intro.or_else(|| {
                         super::protection::introduction(
                             k,
                             self.st,
@@ -2325,14 +2327,10 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         )
                     }) && !s.logic.iter().any(|(x, _)| x == super::protection::INTRO)
                     {
-                        local = s.clone();
-                        local.logic.push((super::protection::INTRO.into(), intro));
-                        &local
-                    } else {
-                        &s
-                    };
-                    let t = self.term_here(scope, t, &want).map_err(|mut err| {
-                        if (err.why.is_none() || scope.logic.len() != s.logic.len())
+                        s.logic.push((super::protection::INTRO.into(), intro));
+                    }
+                    let t = self.term_here(&s, t, &want).map_err(|mut err| {
+                        if (err.why.is_none() || s.logic.len() != before)
                             && let Some(note) = mismatch
                         {
                             err.why = Some(Box::new(Why::Note(note.into_boxed_str())));
@@ -2354,7 +2352,9 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     // directly, even if a structural route suggested a
                     // different side condition. Use no generated facts
                     // when checking this alternative.
-                    let checked = k.has_type(self.st, &scope.logic, &t, &want) || {
+                    let checked = k.has_type(self.st, &s.logic, &t, &want);
+                    s.logic.truncate(before);
+                    let checked = checked || {
                         let declared = k.subst(self.st, &inst, &q.ty);
                         declared != want && k.has_type(self.st, &s.logic, &t, &declared)
                     };

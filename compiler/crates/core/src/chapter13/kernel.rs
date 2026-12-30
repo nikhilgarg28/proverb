@@ -2416,6 +2416,9 @@ struct KnownTypes {
     models: OfType<Stands, Option<Tm>>,
     /// [`Kernel::model_fn_within`].
     model_fns: OfType<(Stands, Stands), Tm>,
+    /// Ordinary layout arguments. Associated bindings have a
+    /// different normal form and must still take their own path.
+    layouts: OfType<(), Tm>,
     /// [`Kernel::exact_terms`].
     exacts: OfType<(), [Tm; 4]>,
     /// The projections replaced by what implementations give
@@ -5878,14 +5881,22 @@ impl<'p> Kernel<'p> {
     /// The layout of a runtime type ([`super::layout`]). A type
     /// parameter's is its own variable, as is an associated type's of one.
     pub fn layout(&self, st: &mut Store, t: &Ty) -> Tm {
-        let layout = super::layout::layout_of(&mut self.layout_declarations(st), t);
-        match layout {
-            Some(l) => super::tree::id(st, &l),
-            None => {
-                let t = self.norm_ty(st, t);
-                super::any::unknown_of(st, "the layout", &t)
-            }
-        }
+        self.once(
+            st,
+            |k| &mut k.layouts,
+            (),
+            t,
+            |st| {
+                let layout = super::layout::layout_of(&mut self.layout_declarations(st), t);
+                match layout {
+                    Some(l) => super::tree::id(st, &l),
+                    None => {
+                        let t = self.norm_ty(st, t);
+                        super::any::unknown_of(st, "the layout", &t)
+                    }
+                }
+            },
+        )
     }
 
     fn binding_layout(&self, st: &mut Store, t: &Ty) -> Tm {
@@ -9427,6 +9438,40 @@ mod image_tests {
             r#type: mk::pi(st, x, body),
         };
         assert_eq!(k.subst(st, &inst, &ty), ty.subst(st, &entries));
+    }
+
+    #[test]
+    fn repeated_dictionary_checks_share_a_layout_only_in_the_same_store() {
+        let p = Program::default();
+        let mut st = Store::new();
+        let k = Kernel::new(&mut st, &p);
+        let array = |n| Ty::Array {
+            elem: Box::new(Ty::Bool),
+            len: Len::Lit { n },
+        };
+        let a = k.layout(&mut st, &array(7));
+        for _ in 0..100 {
+            assert_eq!(k.layout(&mut st, &array(7)), a);
+        }
+        let count = || {
+            k.types
+                .closed
+                .borrow()
+                .layouts
+                .0
+                .values()
+                .map(Vec::len)
+                .sum::<usize>()
+        };
+        assert_eq!(count(), 1);
+        assert_ne!(k.layout(&mut st, &array(8)), a);
+        assert_eq!(count(), 2);
+        let mut next = Store::new();
+        mk::var(&mut next, "other");
+        let fresh = Kernel::new(&mut next, &p);
+        let expected = fresh.layout(&mut next, &array(7));
+        assert_eq!(k.layout(&mut next, &array(7)), expected);
+        assert_eq!(count(), 1);
     }
 
     #[test]
