@@ -4803,9 +4803,8 @@ mod quotient_tests {
             ..Kernel::default()
         };
         let prelude = crate::chapter13::prelude();
-        for i in prelude.inductives.iter().filter(|i| i.name == "List") {
-            k.admit_inductive(i).unwrap();
-        }
+        let list = prelude.inductives.iter().filter(|i| i.name == "List");
+        k.admit_inductives(list).unwrap();
         for d in prelude.definitions.iter() {
             let mut d = d.clone();
             change(&mut d);
