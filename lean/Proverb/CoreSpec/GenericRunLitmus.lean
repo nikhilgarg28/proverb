@@ -870,12 +870,14 @@ fn finish<T: ?Discard + Drop>(x: T, r: &T::Needs, w: &mut T::NeedsMut) -> T::Giv
 -/
 
 /-- `main` ends one `Entry` in a generic body and one by its own `drop`, and
-a `Plain` and a `Guard`, whose drop asks for nothing, in the generic one:
+a `Plain` and an `Ender`, whose drop asks for nothing, in the generic one
+(`Ender`, not a second `Guard`, so that no name is declared twice):
 `1`, `6` and at last `11` are in the total. -/
 def dropContractProgram (P : Program) : Program :=
   let named (n : String) : Ty := .named n [] [] []
   let unitT : Ty := .tuple []
   let entry := named "Entry"
+  let ender := named "Ender"
   let out (N : String) (t : Ty) : Ty := .assoc "Drop" N [t] [] []
   let sig (ps : List TyParam) (m : Mode) (self r w g : Ty) : Sg :=
     { typeParams := ps, params := [("self", m, self), ("r", .shr, r), ("w", .mut, w)], ret := .owned g
@@ -891,12 +893,13 @@ def dropContractProgram (P : Program) : Program :=
       interface := .lam (.sort 1) (.lam (.sort 1) (.lam (.sort 1) (.lam (.sort 1) boolTy)))
       members := [("drop", sig [] .mut self (out "Needs" self) (out "NeedsMut" self) (out "Gives" self))] }
   let P := { P with
-    structs := (P.structs.filter (·.name != "Guard")) ++
-      [{ guardDecl with drop := some "guard_ends" }, { name := "Entry", fields := [("n", u32)], drop := some "entry_drop" },
+    structs := P.structs ++
+      [{ name := "Ender", fields := [("n", u32)], drop := some "guard_ends" },
+        { name := "Entry", fields := [("n", u32)], drop := some "entry_drop" },
         { name := "Plain", fields := [("n", u32)] }]
     traits := P.traits ++ [dropTrait]
-    impls := P.impls ++ [impl "drop_entry" entry u32 u32 "entry_drop", impl "drop_guard" guard unitT unitT "guard_ends"]
-    fns := P.fns ++ [("entry_drop", sig [] .mut entry unitT u32 u32), ("guard_ends", sig [] .mut guard unitT unitT unitT),
+    impls := P.impls ++ [impl "drop_entry" entry u32 u32 "entry_drop", impl "drop_guard" ender unitT unitT "guard_ends"]
+    fns := P.fns ++ [("entry_drop", sig [] .mut entry unitT u32 u32), ("guard_ends", sig [] .mut ender unitT unitT unitT),
       ("finish", sig [{ name := "T", maybeLinear := true, bounds := ["Drop"] }] .val T (out "Needs" T) (out "NeedsMut" T)
         (out "Gives" T))]
     bodies := P.bodies ++ [
@@ -912,11 +915,11 @@ def dropContractProgram (P : Program) : Program :=
       [.val (.move (loc x)), .shr (loc "unit"), .mut (loc w)] [] [] []
   let sum (a b : String) : RVal KTm KTy := call "add" [] [.val (.copy (loc a)), .val (.copy (loc b))]
   program P u32 <| set "total" u32 (.use (int 1 32 false)) <| set "unit" unitT (.use (.const .unit)) <|
-    set "none" unitT (.use (.const .unit)) <| new "a" entry 5 <| new "b" entry 5 <| new "c" (named "Plain") 7 <| new "d" guard 8 <|
+    set "none" unitT (.use (.const .unit)) <| new "a" entry 5 <| new "b" entry 5 <| new "c" (named "Plain") 7 <| new "d" ender 8 <|
     set "x" u32 (ends "a" entry (.impl "drop_entry" [] [] []) "total") <|
     set "y" u32 (call "entry_drop" [] [.val (.move (loc "b")), .shr (loc "unit"), .mut (loc "total")]) <|
     set "u" unitT (ends "c" (named "Plain") (.impl discardImplName [named "Plain"] [] []) "none") <|
-    set "v" unitT (ends "d" guard (.impl "drop_guard" [] [] []) "none") <|
+    set "v" unitT (ends "d" ender (.impl "drop_guard" [] [] []) "none") <|
     set "s" u32 (sum "x" "y") <| set "t" u32 (sum "s" "total") <| .ret (.copy (loc "t")) []
 
 def programs (base : Program) : List (String × Program) :=
