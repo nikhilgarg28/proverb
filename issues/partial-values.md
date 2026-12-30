@@ -168,9 +168,11 @@ Waits for: Steps 2 and 3, and the accepted RFC.
 
 May be two pull requests: `Slot`'s methods first, then the trait and the derive.
 In this step `finish` of a struct moves its fields, which needs nothing from
-PR 994. Cover generic, nested and private fields. A trait whose associated type
-nests (`Partible` for a pair) is not supported on main today: fix that or report
-what it takes.
+PR 994. `Partible` gets all members of `partial.trait` but `converts`, which needs
+`reinterprets` and comes with Step 6. Cover generic and nested structs. A tuple is one
+slot, and a struct with a field that can be named in fewer places than the struct is
+refused (`partial.derive.reject`). A trait whose associated type nests (`Partible` for
+an array of arrays) is not supported on main today: fix that or report what it takes.
 
 Checked by: the ported cases of PR 233; `finish` with one slot unwritten, which is
 rejected with an error that names the field; and a helper that takes
@@ -182,8 +184,11 @@ Waits for: PR 994, and the accepted RFC.
 
 The one step that adds something trusted: the erased function
 `slot_image` in `std::partial`, as `partial.slot.convert` of RFC 0216 writes it. The
-core gets no conversion rule. `witness` of RFC 0205 is the model for such a function,
-and is not built yet either. If PR 994 turns out not to take proofs from such a
+core gets no conversion rule. `never_wraps` in
+`std/sync/counting.prvb` is the model for such a function. PR 994 needs two changes for
+it: its relation has to allow a `T` that is not `Send`, and its form for exclusive
+loans a reading that is only defined where the partial value is full. Its check of
+arrays has to take a proof that two element types have equal size and alignment. If PR 994 turns out not to take proofs from such a
 function, stop and say so. First the statement
 and its proof in Lean, then the function. A `Slot<T>` known to be `Init(x)` converts to `x`; `x` always
 converts to `Init(x)`. The compiler must also know that `Slot<T>` and `T` have the
@@ -210,8 +215,9 @@ drop test that counts destructors when filling stops halfway.
 
 Waits for: Step 7.
 
-`v.reserve_spare(n)` lends the unused capacity as `&mut [Slot<T>]`, and
-`commit(k)` keeps the first `k`, proved `Init`. Use the fact about the filled
+`v.reserve(n)` makes room and can fail like `push`. `v.spare()` lends the unused
+capacity as `&mut [Slot<T>]` and never allocates, and `commit(k)` keeps the first `k`,
+proved `Init` (`partial.spare`). Use the fact about the filled
 prefix that `Vec` keeps already, and share it with `Filling`.
 
 Checked by: PR 233's rejected cases (no prefix, no empty suffix, no bound, another
