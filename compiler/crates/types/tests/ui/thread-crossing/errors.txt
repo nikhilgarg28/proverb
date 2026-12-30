@@ -5,17 +5,24 @@ error[P0221]: `each` cannot be a C function
    |                ^^^^^^^^^^^^^^^^^^^^^^^^^ `each` may call `f`, so it borrows `&Abort` too
 help: list it in the `needs` of the declaration
 
-error[P0221]: `keep_beside` cannot pass this between threads
-  --> app/main.prvb:21:31
+error[P0221]: `each_waiting` cannot be a C function
+  --> app/main.prvb:16:24
    |
-21 | pub extern fn keep_beside(_p: Ptr<Pair<Foreign<window>, Local>>) {}
+16 |     fn each_waiting(f: extern fn() needs(&Deadlock));
+   |                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `each_waiting` may call `f`, so it borrows `&Deadlock` too
+help: list it in the `needs` of the declaration
+
+error[P0221]: `keep_beside` cannot pass this between threads
+  --> app/main.prvb:24:31
+   |
+24 | pub extern fn keep_beside(_p: Ptr<Pair<Foreign<window>, Local>>) {}
    |                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Ptr<Pair<Foreign<window>, Local>>` lacks `Send`, so it crosses only where the function borrows a `Current`
 help: list `&Current<t>` in `needs`, so that it stays on that thread
 
 error[P0221]: `keep_unknown` cannot pass this between threads
-  --> app/main.prvb:29:32
+  --> app/main.prvb:32:32
    |
-29 | pub extern fn keep_unknown(_p: Ptr<Holds>) {}
+32 | pub extern fn keep_unknown(_p: Ptr<Holds>) {}
    |                                ^^^^^^^^^^ `Ptr<Holds>` lacks `Send`, so it crosses only where the function borrows a `Current`
 help: list `&Current<t>` in `needs`, so that it stays on that thread
 

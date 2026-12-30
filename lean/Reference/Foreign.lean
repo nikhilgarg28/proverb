@@ -260,7 +260,8 @@ def callbackRootsError (w : World) (s : FnSig) : Option Nat := Id.run do
   let own := (((f.child s.node "Needs").map f.nodes).getD #[]).toList.filterMap fun item =>
     if f.kind item != "ContractItem" then none else
     ((f.nodes item).find? (fun t => isType (f.kind t))).map (modeTy w sc)
-  let roots := ["root.abort", "root.heap", "root.globals", "root.spawn", "suspend"]
+  let roots := ["root.abort", "root.heap", "root.globals", "root.spawn", "root.deadlock",
+    "suspend"]
   let ps := ((f.child s.node "Params").map f.nodes).getD #[]
   for p in s.params do
     let (_, _, entries) := (callbackEntries w p.ty |>.run ([], []))
