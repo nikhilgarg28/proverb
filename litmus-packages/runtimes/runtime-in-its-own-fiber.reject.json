@@ -1,0 +1,17 @@
+{
+  "question": "Can a fiber own a runtime, perhaps the one that runs it?",
+  "spec": [
+    "rt.own.loop"
+  ],
+  "rfc": "0151",
+  "issue": "issues/runtimes-io-and-simulation.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::fiber::{Fiber, Fifo, ReadyFiber, Runtime, System};\n\ntype Frames = Runtime<Fifo<ReadyFiber>, System>;\n\nfn bury(rt: &mut Frames, other: Frames) -> Fiber<Frames> needs(&Abort) { rt.start([other] || other).or_abort() }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "Runtime"
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "question": "May an exported function test what it cannot ask of its caller?",
+  "spec": [
+    "foreign.caller"
+  ],
+  "rfc": "0115",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn restart(s: &[u8], i: usize) -> u8 needs(@(i < s.len())) { s[i] }\n\npub extern fn restart_at(s: &[u8], i: usize) -> Option<u8> {\n    if i >= s.len() { return None; }\n    Some(restart(&s, i))\n}\n"
+  }
+}

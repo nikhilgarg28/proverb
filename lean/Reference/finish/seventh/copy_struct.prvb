@@ -1,0 +1,11 @@
+#[derive(Copy)]
+struct S {
+    a: u32,
+}
+
+fn g(s: S) {}
+
+fn f(s: S) {
+    g(s);
+    g(s);
+}

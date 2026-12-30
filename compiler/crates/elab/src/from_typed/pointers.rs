@@ -48,13 +48,12 @@ fn first_part(st: &mut Store, t: c::Tm, x: &str) -> (c::Tm, proverb_store::terms
     use c::terms::mk;
     let whole = mk::var(st, x);
     let first = mk::field(st, whole, "0");
-    let first = st.node(first.0);
     let name = "$first";
     let part = mk::var(st, name);
     let t = c::Tm::from(st.rewrite(
         t.0,
         &|i| !i.has_var(),
-        &mut |_, n| (n == first).then_some(part.0),
+        &mut |_, n| (n == first.0).then_some(part.0),
         &mut Default::default(),
     ));
     (t, st.sym(name))
@@ -77,8 +76,7 @@ fn forward(
     if sig.results > 0 {
         return unsupported(node, "a pointer to a function with a logical result");
     }
-    let classes = env.classes(&sig.type_params);
-    let read = |p: c::Place, ty: &c::Ty| match classes.copy(ty) {
+    let read = |p: c::Place, ty: &c::Ty| match env.copy(&sig.type_params, ty) {
         true => c::Operand::Copy { p },
         false => c::Operand::Move { p },
     };
@@ -97,7 +95,13 @@ fn forward(
     for (i, q) in sig.needs.iter().enumerate() {
         params.push((
             q.name.clone(),
-            (c::Mode::Val, c::Ty::Logical { ty: q.ty.clone() }),
+            (
+                c::Mode::Val,
+                c::Ty::Logical {
+                    ty: q.ty.clone(),
+                    form: c::Form::Plain,
+                },
+            ),
         ));
         largs.push(c::LArg::Term {
             t: c::tree::id(
@@ -113,7 +117,7 @@ fn forward(
     // the permissions of `gives` are parts of the result already
     let parts = match ret {
         c::Ty::Tuple { elems, .. } if permissions => elems.clone(),
-        _ => vec![ret.clone()],
+        _ => vec![ret.clone()].into(),
     };
     let result = "$returned";
     let part = |i: usize| match permissions {
@@ -123,7 +127,7 @@ fn forward(
         },
         false => local(result),
     };
-    let mut elems = parts.clone();
+    let mut elems = parts.to_vec();
     let mut binds = vec![];
     let mut logical = vec![];
     for (_, entry) in &sig.gives {
@@ -141,6 +145,7 @@ fn forward(
             ty: c::LogicalTy::Ty {
                 r#type: c::terms::bind_names(st, prop, &[(of, depth)], 0),
             },
+            form: c::Form::Plain,
         });
         let given = format!("$given {}", binds.len());
         logical.push(c::tree::id(st, &Term::Var { x: given.clone() }));
@@ -170,8 +175,11 @@ fn forward(
     let (ty, rest) = if logical.is_empty() {
         (ret.clone(), done(result, ret))
     } else {
-        let proofs = (parts.len()..elems.len()).collect();
-        let whole = c::Ty::Tuple { elems, proofs };
+        let proofs = (parts.len()..elems.len()).collect::<Vec<_>>().into();
+        let whole = c::Ty::Tuple {
+            elems: elems.into(),
+            proofs,
+        };
         let operands = (parts.iter().enumerate())
             .map(|(i, ty)| read(part(i), ty))
             .collect();
@@ -234,7 +242,7 @@ impl Body<'_> {
     /// the proofs that a call takes and gives.
     fn pointer_parts(&mut self, f: &t::Expr) -> R<(Vec<c::Ty>, c::Ty)> {
         match self.ty(f)? {
-            c::Ty::FnPtr { params, ret, .. } => Ok((params, *ret)),
+            c::Ty::FnPtr { params, ret, .. } => Ok((params.to_vec(), *ret)),
             _ => bug(f.node, "a call through what is not a pointer"),
         }
     }
@@ -255,8 +263,8 @@ impl Body<'_> {
         for (c::LArg::Term { t }, ty) in terms.iter().zip(&params[params.len() - proofs.len()..]) {
             // a proof is no operand by itself, but a part of a tuple is
             let one = c::Ty::Tuple {
-                elems: vec![ty.clone()],
-                proofs: vec![0],
+                elems: vec![ty.clone()].into(),
+                proofs: vec![0].into(),
             };
             let x = self.temp(one.clone());
             let whole = c::Place::Loc { x };

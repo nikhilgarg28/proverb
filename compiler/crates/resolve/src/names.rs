@@ -47,6 +47,7 @@ pub const PRELUDE: &[(&str, &str)] = &[
     ("align_of", "mem"),
     ("Copy", "marker"),
     ("Discard", "marker"),
+    ("Send", "marker"),
     ("Drop", "marker"),
     ("Logical", "marker"),
     ("Phantom", "marker"),
@@ -85,6 +86,8 @@ pub const PRELUDE: &[(&str, &str)] = &[
     ("Abort", "perm"),
     ("Heap", "perm"),
     ("Globals", "perm"),
+    ("Spawn", "thread"),
+    ("Suspend", "thread"),
     (ANY.0, ANY.1),
 ];
 
@@ -110,6 +113,8 @@ pub const BUILTIN: &[(&str, &str, Standing)] = &[
     ("Ptr", "mem", Standing::Type),
     ("Copy", "marker", Standing::Trait),
     ("Discard", "marker", Standing::Trait),
+    // the class of types whose values may be used on every thread (`types.class.send`)
+    ("Send", "marker", Standing::Trait),
     ("Logical", "marker", Standing::Trait),
     // the class of types with no runtime representation (`types.class.phantom`)
     ("Phantom", "marker", Standing::Trait),
@@ -159,8 +164,6 @@ pub const PLANNED: &[(&str, &str, Standing)] = &[
     ("Cell", "mem", Standing::Family),
     ("range_at", "mem", Standing::Function),
     ("range_at_mut", "mem", Standing::Function),
-    ("range_slice", "mem", Standing::Function),
-    ("range_slice_mut", "mem", Standing::Function),
     ("move_range", "mem", Standing::Function),
     ("offset", "mem", Standing::Function),
     ("cast", "mem", Standing::Function),
@@ -170,8 +173,6 @@ pub const PLANNED: &[(&str, &str, Standing)] = &[
     ("Lent", "lifetime", Standing::Type),
     ("Iterate", "iter", Standing::Trait),
     ("IterateMut", "iter", Standing::Trait),
-    ("Deref", "ops", Standing::Trait),
-    ("DerefMut", "ops", Standing::Trait),
     ("Hash", "hash", Standing::Trait),
     ("Debug", "fmt", Standing::Trait),
     ("ModelOf", "logical", Standing::Trait),

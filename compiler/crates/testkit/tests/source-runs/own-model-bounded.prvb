@@ -1,0 +1,43 @@
+//~ exit 42
+// A generic type with a bounded parameter states its own model, and code
+// that uses it at other types reads that model.
+use foundation::logical::{List, Nat, Snap};
+use std::logical::{Model, ModelOf};
+
+trait Mark { logic fn id() -> Nat; }
+struct One {}
+impl Mark for One { logic fn id() -> Nat { 1 } }
+
+struct Bag<T, A: Mark> {
+    x: T,
+    a: A,
+    n: u32,
+}
+
+impl<T, A: Mark> Model for Bag<T, A> {
+    type M = ModelOf<T>;
+    logic fn model(s: Snap<Self>) -> ModelOf<T> {
+        <T as Model>::model(s.x)
+    }
+}
+
+impl<T, A: Mark> Bag<T, A> {
+    logic fn first(self: Snap<Self>) -> Snap<T> { self.x }
+
+    logic fn modeled(self: Snap<Self>) -> @(
+        <Self as Model>::model(self) === <T as Model>::model(Self::first(self))
+    ) {
+        let a: @(<Self as Model>::model(self) === <T as Model>::model(self.x)) = _;
+        let b = prove!(Self::first(self) === unfold!(Self::first(self)));
+        let c: @(<T as Model>::model(Self::first(self)) === <T as Model>::model(self.x)) =
+            foundation::logical::congr(b, |x: Snap<T>| <T as Model>::model(x));
+        foundation::logical::trans(a, foundation::logical::sym(c))
+    }
+}
+
+fn get(b: &Bag<u32, One>) -> (r: u32) gives(@(r === b)) { b.x }
+
+fn main() -> u32 {
+    let b: Bag<u32, One> = Bag { x: 42, a: One {}, n: 7 };
+    get(&b)
+}

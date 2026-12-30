@@ -306,6 +306,8 @@ pub const HIDDEN_LINEAR: u8 = 1;
 pub const HIDDEN_COPY: u8 = 2;
 /// A type binder's bound includes `Logical`.
 pub const HIDDEN_LOGICAL: u8 = 4;
+/// A type binder's bound includes `?Send`.
+pub const HIDDEN_LOCAL: u8 = 8;
 
 impl Kind {
     /// The number that a const argument is.
@@ -478,6 +480,12 @@ impl Interner {
         self.kind(t)
     }
 
+    /// The kind of a type of the declarations; none for one that a body made
+    /// for itself.
+    pub fn shared_kind(&self, t: Ty) -> Option<Kind> {
+        (t.0 & LOCAL == 0).then(|| self.kind(t))
+    }
+
     pub fn global_list(&self, l: List) -> &[Ty] {
         self.list(l)
     }
@@ -593,6 +601,14 @@ pub struct Types<'g> {
 }
 
 impl<'g> Types<'g> {
+    /// These types as they are now, to read.
+    pub(crate) fn view(&self) -> View<'_> {
+        View {
+            global: self.global,
+            local: &self.local,
+        }
+    }
+
     /// The trait value types this body wrote that the declarations do not
     /// hold, with where each is first written.
     pub(crate) fn written_here(&self) -> &[(Ty, FileId, u32)] {

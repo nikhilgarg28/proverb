@@ -14,27 +14,29 @@ use foundation::logical::{Nat, pow, pow2_pos};
 // a type parameter are unknown. Of any layout the alignment is a power of
 // two and divides the size (`layout_align_pow`, `layout_size_mul`).
 #[attr(Lang { item: "layout.size" })]
-pub logic fn layout_size<T: ?Discard>() -> Nat;
+pub logic fn layout_size<T: ?Discard + ?Send>() -> Nat;
 
 #[attr(Lang { item: "layout.align" })]
-pub logic fn layout_align<T: ?Discard>() -> Nat;
+pub logic fn layout_align<T: ?Discard + ?Send>() -> Nat;
 
 // The exponent of `T`'s alignment, and its size in units of its alignment:
 // the kernel's `Layout.log` and `Layout.count`, of which `layout_align`
 // and `layout_size` are made.
 #[attr(Lang { item: "layout.log" })]
-pub logic fn layout_log<T: ?Discard>() -> Nat;
+pub logic fn layout_log<T: ?Discard + ?Send>() -> Nat;
 
 #[attr(Lang { item: "layout.count" })]
-pub logic fn layout_count<T: ?Discard>() -> Nat;
+pub logic fn layout_count<T: ?Discard + ?Send>() -> Nat;
 
 // `T`'s alignment is two to the power `layout_log<T>()`.
-pub logic fn layout_align_pow<T: ?Discard>() -> @(layout_align<T>() === pow(2, layout_log<T>())) {
+pub logic fn layout_align_pow<T: ?Discard + ?Send>() -> @(
+    layout_align<T>() === pow(2, layout_log<T>())
+) {
     _
 }
 
 // `T`'s size is a whole number of its alignments: the alignment divides it.
-pub logic fn layout_size_mul<T: ?Discard>() -> @(
+pub logic fn layout_size_mul<T: ?Discard + ?Send>() -> @(
     layout_size<T>() === layout_count<T>() * layout_align<T>()
 ) {
     prove!(layout_size<T>() === layout_count<T>() * layout_align<T>())
@@ -62,7 +64,7 @@ pub logic fn pow2_says(n: Nat, h: @(is_pow2(n))) -> @(!(forall |k: Nat| n !== po
 
 // What equals a power of two is one.
 pub logic fn pow2_same(n: Nat, m: Nat, same: @(n === m), power: @(is_pow2(n))) -> @(is_pow2(m)) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 // No power of two is zero.
@@ -81,7 +83,7 @@ pub logic fn pow2_some(n: Nat, power: @(is_pow2(n))) -> @(0 < n) {
 }
 
 // `T`'s alignment is a power of two.
-pub logic fn layout_align_is_pow2<T: ?Discard>() -> @(is_pow2(layout_align<T>())) {
+pub logic fn layout_align_is_pow2<T: ?Discard + ?Send>() -> @(is_pow2(layout_align<T>())) {
     let found = pow2_is_pow2(layout_log<T>());
     prove!(_) by |g: Goal| g.substitute().check()
 }
@@ -89,10 +91,10 @@ pub logic fn layout_align_is_pow2<T: ?Discard>() -> @(is_pow2(layout_align<T>())
 // The size and alignment of `T` on the target, in bytes: constants of the
 // target (`mach.value`), the machine's `size_of` and `align_of`.
 #[attr(Lang { item: "mem.size_of" })]
-pub fn size_of<T: ?Discard>() -> (s: usize) gives(@(s === layout_size<T>()));
+pub fn size_of<T: ?Discard + ?Send>() -> (s: usize) gives(@(s === layout_size<T>()));
 
 #[attr(Lang { item: "mem.align_of" })]
-pub fn align_of<T: ?Discard>() -> (s: usize) gives(@(s === layout_align<T>()));
+pub fn align_of<T: ?Discard + ?Send>() -> (s: usize) gives(@(s === layout_align<T>()));
 
 // An address and a location are layer 0's and layer 1's (RFC 0082
 // `mach.model`).
@@ -108,7 +110,7 @@ pub struct Frac {
 
 // A pointer's logical description (RFC 0082 `mach.model`): `p.loc`, with
 // `p.loc.addr() === p.addr()`.
-impl<T: ?Discard> Ptr<T> {
+impl<T: ?Discard + ?Send> Ptr<T> {
     pub logic fn loc(self) -> Loc {
         ..
     }
@@ -137,9 +139,9 @@ pub logic fn aligned(a: Loc, al: Nat) -> Prop {
 
 // The range-based add method lives in std::heap.
 // Its offset proof needs the bound and the stake of the borrowed run.
-impl<T: ?Discard> Ptr<T> {
+impl<T: ?Discard + ?Send> Ptr<T> {
     // A pointer cast preserves the whole logical location, including the
     // zero-size cell index. It neither accesses nor retags the allocation.
     #[attr(Lang { item: "mem.ptr_cast" })]
-    pub fn cast<U: ?Discard>(self) -> (q: Ptr<U>) gives(@(q.loc() === self.loc()));
+    pub fn cast<U: ?Discard + ?Send>(self) -> (q: Ptr<U>) gives(@(q.loc() === self.loc()));
 }

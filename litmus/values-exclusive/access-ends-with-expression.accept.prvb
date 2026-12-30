@@ -3,5 +3,5 @@
 
 fn main() {
     let mut v: Vec<usize, Malloc> = Vec::new();
-    v.push(v.len());            // the read of v.len() ends before the exclusive access begins
+    let _ = v.push(v.len());            // the read of v.len() ends before the exclusive access begins
 }

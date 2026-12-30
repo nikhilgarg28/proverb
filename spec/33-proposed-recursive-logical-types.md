@@ -16,8 +16,9 @@ type of a field (a *direct* self-reference) or a nested self-reference
 It is never inside a logical function type, a proof type, a permission, a
 type parameter's argument, an associated type, `Snap`, `ModelOf`, an
 opaque logical type or a trait, and never in a logical index. The type
-parameters of a logical struct or enum are logical types in `Type`: a
-proof type or a runtime type is not an argument for one. A violation is
+parameters of a logical struct or enum are logical types of the levels
+that [logic.level.param](05-logic.md) allows. A proof type or a runtime
+type is not an argument for one. A violation is
 P0239, which names the field and the position.
 
 ```
@@ -91,7 +92,8 @@ is P0312.
 
 r[core.decl.inductive]
 Each logical struct and enum of a program is an inductive declaration of
-the logic in `D`, in `Type`: one parameter per type parameter, one
+the logic in `D`, at the least level that holds its fields, with a level
+parameter for each marked type parameter. It has one parameter per type parameter, one
 constructor per variant (`mk` for a struct), and one constructor argument
 per field in order. The kernel admits it by Lean 4's rules for inductive
 types without indices: uniform parameters, strict positivity, and nested
@@ -120,4 +122,4 @@ until the owner decides the RFC.
 | `logic.fn.total` | Adds a reference to `logic.fn.total.nested` for what counts as structural. |
 | `core.syntax.programs` | A program also lists its inductive declarations, admitted before its logical definitions. |
 | `core.syntax.decls` | "logic functions and logical types" becomes "logic functions, and logical types as inductive declarations ([core.decl.inductive](33-proposed-recursive-logical-types.md))". |
-| `core.syntax.terms` | Adds: the kernel's prelude includes `Acc`, `WellFounded`, `WellFounded.fix`, `WellFounded.fix_eq`, the well-foundedness of `<` on `Nat`, and `PProd`, as fixed constants with written types; recursors and these constants may have universe parameters, definitions have none. |
+| `core.syntax.terms` | Adds: the kernel's prelude includes `Acc`, `WellFounded`, `WellFounded.fix`, `WellFounded.fix_eq`, the well-foundedness of `<` on `Nat`, and `PProd`, as fixed constants with written types; definitions, inductive types, recursors and these constants may have level parameters. |

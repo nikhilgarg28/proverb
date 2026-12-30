@@ -1,0 +1,36 @@
+// A thread lends its `Current` and never gives it away (`thread.current`).
+
+use std::thread::{Current, ThreadId};
+
+#[derive(!Discard)]
+struct Held<t: ThreadId> {
+    own: Current<t>,
+}
+
+fn on<t: ThreadId>(n: u32) -> u32
+    needs(&Current<t>)
+{
+    n
+}
+
+fn lent<t: ThreadId>(n: u32) -> u32
+    needs(&Current<t>)
+{
+    on<t>(n)
+}
+
+fn by_parameter<t: ThreadId>(c: &Current<t>) -> u32 {
+    on<t>(1u32) # (&c)
+}
+
+fn keep<t: ThreadId>(c: Current<t>) -> Current<t> {
+    c
+}
+
+fn change<t: ThreadId>(c: &mut Current<t>) {}
+
+fn inside<t: ThreadId>(c: (u32, Held<t>)) {
+    inside<t>(c)
+}
+
+fn main() {}

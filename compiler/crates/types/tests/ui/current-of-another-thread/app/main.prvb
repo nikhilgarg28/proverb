@@ -1,0 +1,18 @@
+// What needs the right of one thread can't use another's (`thread.current`).
+
+use std::thread::{Current, ThreadId};
+
+fn on<t: ThreadId>(n: u32) -> u32
+    needs(&Current<t>)
+{
+    n
+}
+
+// only `u`'s is there
+fn other<t: ThreadId, u: ThreadId>(n: u32) -> u32
+    needs(&Current<u>)
+{
+    on<t>(n)
+}
+
+fn main() {}

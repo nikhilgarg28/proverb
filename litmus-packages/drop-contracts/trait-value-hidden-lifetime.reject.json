@@ -1,0 +1,17 @@
+{
+  "question": "Is a trait value linear if its drop needs a lifetime that it hides?",
+  "spec": [
+    "values.drop.discard"
+  ],
+  "rfc": "0049",
+  "issue": "issues/drop-needs-and-gives.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::lifetime::{Alive, Lifetime, Ref};\n\npub struct Cursor<k: Lifetime> { at: Ref<k, u32> }\nimpl<k: Lifetime> Drop for Cursor<k> {\n    type Needs = Alive<k>;\n    type NeedsMut = ();\n    type Gives = ();\n    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}\n}\n\npub fn lose(c: Any<|k: Lifetime| -> Cursor<k>>) {}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "cannot be discarded"
+  }
+}

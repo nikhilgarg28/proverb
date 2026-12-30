@@ -1,0 +1,13 @@
+//~ question: May a share be given to a generic function, in code generic over its charter?
+//~ spec: mach.type.arg
+//~ rfc: 0166
+
+use std::perm::{Asset, Charter, Share};
+
+fn id<T: ?Discard>(x: T) -> T { x }
+
+fn pass<C: Charter, a: Asset<C>, s: C>(held: Share<C, a, s>) -> Share<C, a, s> {
+    id<Share<C, a, s>>(held) //~ error[P0336]: `Share<C, a, s>` has an argument that may hold typed records
+}
+
+fn main() -> u32 { 0 }

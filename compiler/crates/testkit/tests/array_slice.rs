@@ -837,14 +837,15 @@ trait Cell {
     fn cell(&self) -> &u32;
     fn cell_mut(&mut self) -> &mut u32;
 }
-impl Cell for [u32; 1] {
-    fn cell(&self) -> &u32 { &self[0] }
-    fn cell_mut(&mut self) -> &mut u32 { &mut self[0] }
+struct Cells { data: [u32; 1] }
+impl Cell for Cells {
+    fn cell(&self) -> &u32 { &self.data[0] }
+    fn cell_mut(&mut self) -> &mut u32 { &mut self.data[0] }
 }
 fn shared<T: Cell>(x: &T) -> &u32 { x.cell() }
 fn exclusive<T: Cell>(x: &mut T) -> &mut u32 { x.cell_mut() }
 fn main() -> u32 {
-    let mut a = [0u32];
+    let mut a = Cells { data: [0u32] };
     exclusive(&mut a) = 42;
     shared(&a)
 }
@@ -991,7 +992,8 @@ struct Counter { n: usize }
 impl Generate for Counter {
     type Output = usize;
     type Needs = ();
-    fn generate(&mut self) -> Option<usize> needs(&()) {
+    type NeedsMut = ();
+    fn generate(&mut self) -> Option<usize> needs(&(), &mut ()) {
         if self.n == 0 { return None; }
         self.n = self.n - 1;
         Some(self.n)
@@ -1019,8 +1021,9 @@ struct Cursor<k: Lifetime, R> {
 impl<k: Lifetime> Generate for Cursor<k, RefMut<k, [u32]>> {
     type Output = RefMut<k, u32>;
     type Needs = Alive<k>;
+    type NeedsMut = ();
 
-    fn generate(&mut self) -> Option<RefMut<k, u32>> needs(&Alive<k>) {
+    fn generate(&mut self) -> Option<RefMut<k, u32>> needs(&Alive<k>, &mut ()) {
         let rest = replace(&mut self.source, None);
         match rest {
             None => None,

@@ -1,0 +1,18 @@
+struct Kept<F> { f: F }
+
+trait Step { fn step(&self, n: u32) -> u32; }
+
+fn keep<F: Step>(f: F) -> Kept<F> { Kept { f: f } }
+
+fn main() -> u32 {
+    let mut n = 0u32;
+    let by = 2u32;
+    // `map` puts the closure in the iterator that it returns.
+    let t = (0u32..4u32)
+        .map([&mut n] |x| { n = n.wrapping_add(1u32); x })
+        .fold(0u32, [] |a, x| a.wrapping_add(x));
+    let _k = keep([&by] |x| x.wrapping_add(by));
+    let later = [&by] |x| x.wrapping_add(by);
+    let _p = (later, 1u32);
+    t
+}

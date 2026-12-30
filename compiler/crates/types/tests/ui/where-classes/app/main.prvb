@@ -1,0 +1,56 @@
+// A `where` clause may ask a class of a parameter in scope. The body may use
+// it, and each call has to have it (`gen.param.kinds`).
+use std::marker::OneThread;
+
+trait Give: ?Send {
+    fn end(self) -> u32 where Self: Discard { lose(self) }
+    fn two(&self) -> (Self, Self) where Self: Copy { twice(&self) }
+    fn away(self) -> Self where Self: Send { send(self) }
+    // nothing says that `Self` may be dropped
+    fn forget(self) -> u32 { lose(self) }
+}
+
+struct Plain { x: u32 }
+impl Give for Plain {}
+
+#[derive(!Discard)]
+struct Linear { x: u32 }
+impl Give for Linear {}
+
+struct Stay { x: u32, _one: OneThread }
+impl Give for Stay {}
+
+fn lose<T: ?Send>(_x: T) -> u32 { 1 }
+fn twice<T: Copy + ?Send>(x: &T) -> (T, T) { (x, x) }
+fn send<T: ?Discard>(x: T) -> T { x }
+
+fn asked<T: ?Discard>(x: T) -> u32 where T: Discard { lose(x) }
+
+fn right() -> u32 {
+    let a = (Plain { x: 1 }).away();
+    asked(a) + (Plain { x: 2 }).end()
+}
+
+fn ended(l: Linear) -> u32 { l.end() }
+fn dropped(l: Linear) -> u32 { asked(l) }
+fn copied(p: Plain) -> (Plain, Plain) { p.two() }
+fn left(s: Stay) -> Stay { s.away() }
+fn generic<T: Give + ?Discard>(x: T) -> u32 { x.end() }
+fn passed<T: Give + ?Discard>(x: T) -> u32 where T: Discard { x.end() }
+
+// on an implementation and on a type
+trait Ends { fn stop(self) -> u32; }
+struct Hold<T: ?Discard> { v: T }
+impl<T: ?Discard> Ends for Hold<T> where T: Discard {
+    fn stop(self) -> u32 { lose(self) }
+}
+fn stopped(h: Hold<Plain>) -> u32 { h.stop() }
+fn stuck(h: Hold<Linear>) -> u32 { h.stop() }
+
+struct Pair<T: ?Send> where T: Send { v: T }
+fn made(p: Plain) -> Pair<Plain> { Pair { v: p } }
+fn unmade(s: Stay) -> Pair<Stay> { Pair { v: s } }
+
+fn both<T: ?Discard>(x: &T) -> T where T: Copy { x }
+
+fn main() {}

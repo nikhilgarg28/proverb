@@ -1,0 +1,17 @@
+{
+  "question": "Can a group's fiber be ignored when its result must be used up?",
+  "spec": [
+    "fiber.group"
+  ],
+  "rfc": "0150",
+  "issue": "issues/waiting-and-fibers.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::fiber;\n\n#[derive(!Discard)]\npub struct Ticket { id: u32 }\n\nfn lose(id: u32) needs(&mut Suspend, &Schedule, &Abort) {\n    using fiber::group() as mut g { let _ = g.spawn([id] || Ticket { id }).or_abort(); }\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "Ticket"
+  }
+}

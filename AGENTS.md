@@ -191,6 +191,23 @@ commit of the base that the branch contains, or if an average line of
 the standard library costs over 5% more to check; a pull request that is
 meant to cost more carries the label `compile-time-change` and says why.
 
+### Incremental compilation
+
+Preserve incremental work across the entire pipeline, from source selection
+and proof checking through erasure, native caching and Jitter. When changing
+one of these paths, run the [incremental regression suite](perf/README.md#incremental-regression-suite).
+For a new reuse path add a positive work budget and a negative control
+that changes a real dependency. Check observable results and compare with
+fresh compilation, including rejection and recovery. Keep the gates active
+for both AOT and Jitter. Explain any change to an existing budget in the PR.
+
+Use declaration identities and local coordinates in retained results.
+Resolve byte positions against the current revision when needed. A change
+to one body should not require walking every declaration or copying the
+file's syntax. Include a work counter for hidden scans or bulk copies
+where existing hit counts would miss them. Measure warm edits at multiple
+sizes and record remaining size-dependent costs in the compile-time log.
+
 ## Writing
 
 - Documents are canonical. They describe the language as it is, not how it
@@ -226,7 +243,7 @@ cargo xtask lean-compare erase    # litmus-chapter13: chapter 13 erasure against
 cargo xtask lean-compare instances # litmus-chapter13, and source programs after std: the instances each function has (`gen.recursion`) against Lean's Instances model (needs `lake build core-instances`); --only <text>, --verbose
 cargo xtask messages              # no diagnostic uses diagnostics/banned-words.txt; --record rewrites known-leaks.txt
 cargo xtask lean-compare resolve  # name resolution against its Lean reference (needs `lake build reference`); --only <text>, --verbose
-cargo xtask lean-compare types    # type checking against its Lean reference, likewise
+cargo xtask lean-compare types    # type checking against its Lean reference, likewise; --pointer-bits 32 or 64 compares one of the two widths
 cargo run -p proverb-driver -- parse <file>..   # `proverb parse`: syntax errors; --tree prints the tree, --json the errors
 cargo run -p proverb-driver -- resolve <dir>..  # `proverb resolve`: name errors in packages; --names prints what each name refers to
 cargo run -p proverb-driver -- check <dir>..    # check source through core/IR; --executable also validates main
@@ -247,6 +264,7 @@ BLESS=1 cargo test -p proverb-testkit --test litmus_marks  # re-record what happ
 cargo xtask bench                 # time the core checker; --record --note "<what changed>" adds a line to perf/log.jsonl
 cargo xtask bench-backends --record # backend pipeline including C compilation/linking
 cargo xtask bench-gate --base origin/main   # instructions the core checker executes, against a base (needs valgrind)
+cargo xtask tuned-build           # a release `proverb` that compiles faster, built in two passes (needs `rustup component add llvm-tools`)
 cargo test --workspace
 cargo fmt --all && cargo clippy --workspace --all-targets -- -D warnings
 

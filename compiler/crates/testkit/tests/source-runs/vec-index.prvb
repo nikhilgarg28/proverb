@@ -1,0 +1,53 @@
+//~ exit 42
+use std::alloc::Allocator;
+use std::logical::length;
+use std::perm::{Abort, Heap};
+
+// `v[i]` reads and writes an element of a vector in place, and a write
+// leaves every other index valid.
+fn total<A: ?Discard + Allocator>(v: &Vec<u32, A>) -> u32 needs(&Abort) {
+    let mut sum: u32 = 0;
+    for i in 0..v.len() {
+        sum = sum.wrapping_add(v[i]);
+    }
+    sum
+}
+
+fn swap<A: ?Discard + Allocator>(v: &mut Vec<u32, A>, i: usize, j: usize)
+    needs(@(i < length(model!(v))), @(j < length(model!(v))))
+{
+    let a = v[i];
+    v[i] = v[j];
+    v[j] = a;
+}
+
+fn bump(n: &mut u32) {
+    n = n.wrapping_add(1);
+}
+
+// The models of a slice and of a vector are lists of the same type, on
+// either side of `===`.
+fn same_elements<T: Copy>(s: &[T], v: &Vec<T, Malloc>) needs(@(model!(s) === model!(v))) {
+    prove!(model!(v) === model!(s));
+}
+
+fn main() -> u32 needs(Abort, Heap) {
+    let mut v: Vec<u32, Malloc> = Vec::new();
+    v.push(10).or_abort();
+    v.push(20).or_abort();
+    v.push(5).or_abort();
+    v[1] = 21;
+    v[2] = v[2].wrapping_add(5);
+    bump(&mut v[1]);
+    v[0] = v[2];
+    if v.len() == 3 {
+        swap(&mut v, 0, 1);
+    }
+    let mut sum = total(&v);
+    if v.len() == 0 || v[0] != 22 {
+        sum = 0;
+    }
+    v.clear();
+    v.deinit();
+    sum
+}

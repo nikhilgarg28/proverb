@@ -24,6 +24,7 @@ fn program(bytes: u64) -> Program {
                 local: LocalId(0),
                 mode: Mode::Value,
                 limits: None,
+                apart: true,
             }],
             result: unit,
             locals: locals
@@ -77,7 +78,8 @@ fn program(bytes: u64) -> Program {
                 &locals,
                 statements,
             ),
-        ],
+        ]
+        .into(),
         ..Program::default()
     }
 }
