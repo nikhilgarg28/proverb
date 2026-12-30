@@ -13,6 +13,6 @@
   },
   "error": {
     "path": "app/main.prvb",
-    "contains": "is not `Discard`"
+    "contains": "does not satisfy `Discard` required by `first`"
   }
 }
