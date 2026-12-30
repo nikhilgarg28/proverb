@@ -29,41 +29,43 @@ vocabulary; the lemmas are proved with tactics and exported like
 namespace Proverb.CoreSpec.ListLemmas
 open NatLemmas
 
-inductive PList (T : Type) : Type where
+universe u
+
+inductive PList (T : Type u) : Type u where
   | Nil : PList T
   | Cons : T → PList T → PList T
 
-/-- `List.length`, as the prelude defines it (`Lists.length`). -/
-noncomputable def length {T : Type} (l : PList T) : Nat :=
+/-- `List.length`, as the prelude defines it. -/
+noncomputable def length {T : Type u} (l : PList T) : Nat :=
   PList.rec (motive := fun _ => Nat) 0 (fun _ _ ih => ih + 1) l
 
-noncomputable def get {T : Type} (l : PList T) : (i : Nat) → i < length l → T :=
+noncomputable def get {T : Type u} (l : PList T) : (i : Nat) → i < length l → T :=
   PList.rec (motive := fun l => (i : Nat) → i < length l → T)
     (fun i h => False.elim (not_succ_le_zero' i h))
     (fun x r ih i => Nat.rec (motive := fun i => i < length (PList.Cons x r) → T)
       (fun _ => x) (fun j _ h => ih j (le_of_succ_le_succ' (Nat.succ j) (length r) h)) i)
     l
 
-noncomputable def modify {T : Type} (l : PList T) (i : Nat) (f : T → T) : PList T :=
+noncomputable def modify {T : Type u} (l : PList T) (i : Nat) (f : T → T) : PList T :=
   PList.rec (motive := fun _ => Nat → PList T) (fun _ => PList.Nil)
     (fun x r ih i => Nat.rec (motive := fun _ => PList T) (PList.Cons (f x) r) (fun j _ => PList.Cons x (ih j)) i)
     l i
 
-noncomputable def take {T : Type} (n : Nat) (l : PList T) : PList T :=
+noncomputable def take {T : Type u} (n : Nat) (l : PList T) : PList T :=
   PList.rec (motive := fun _ => Nat → PList T) (fun _ => PList.Nil)
     (fun x _ ih n => Nat.rec (motive := fun _ => PList T) PList.Nil (fun j _ => PList.Cons x (ih j)) n)
     l n
 
-noncomputable def drop {T : Type} (n : Nat) (l : PList T) : PList T :=
+noncomputable def drop {T : Type u} (n : Nat) (l : PList T) : PList T :=
   Nat.rec (motive := fun _ => PList T → PList T) (fun l => l)
     (fun _ ih l => PList.rec (motive := fun _ => PList T) PList.Nil (fun _ r _ => ih r) l)
     n l
 
-noncomputable def replicate {T : Type} (n : Nat) (v : T) : PList T :=
+noncomputable def replicate {T : Type u} (n : Nat) (v : T) : PList T :=
   Nat.rec (motive := fun _ => PList T) PList.Nil (fun _ r => PList.Cons v r) n
 
 /-- `length (modify l i f) = length l`. -/
-theorem length_modify {T : Type} (l : PList T) : (i : Nat) → (f : T → T) → length (modify l i f) = length l := by
+theorem length_modify {T : Type u} (l : PList T) : (i : Nat) → (f : T → T) → length (modify l i f) = length l := by
   induction l with
   | Nil => intro _ _; exact Eq.refl _
   | Cons x r ih =>
@@ -74,17 +76,17 @@ theorem length_modify {T : Type} (l : PList T) : (i : Nat) → (f : T → T) →
 
 /-- A fact of a list's length holds of the length of the list with one
 element replaced: a slice's `usize` range and an array's length. -/
-theorem modify_keeps (T : Type) (P : Nat → Prop) (l : PList T) (i : Nat) (f : T → T) (h : P (length l)) :
+theorem modify_keeps (T : Type u) (P : Nat → Prop) (l : PList T) (i : Nat) (f : T → T) (h : P (length l)) :
     P (length (modify l i f)) :=
   Eq.rec (motive := fun n _ => P n) h (length_modify l i f).symm
 
 /-- Restore in place. Stop at the cut even if the replacement is longer.
 A short input leaves the remainder unchanged. No element is inserted or removed. -/
-noncomputable def overwrite {T : Type} (xs : PList T) (l : PList T) (i : Nat) : PList T :=
+noncomputable def overwrite {T : Type u} (xs : PList T) (l : PList T) (i : Nat) : PList T :=
   PList.rec (motive := fun _ => PList T → Nat → PList T) (fun a _ => a)
     (fun x _ ih a j => ih (modify a j (fun _ => x)) (Nat.succ j)) xs l i
 
-theorem length_overwrite {T : Type} (xs : PList T) :
+theorem length_overwrite {T : Type u} (xs : PList T) :
     (l : PList T) → (i : Nat) → length (overwrite xs l i) = length l := by
   induction xs with
   | Nil => intro _ _; exact Eq.refl _
@@ -92,20 +94,20 @@ theorem length_overwrite {T : Type} (xs : PList T) :
     intro l i
     exact (ih (modify l i (fun _ => x)) (Nat.succ i)).trans (length_modify l i (fun _ => x))
 
-noncomputable def splice {T : Type} (l : PList T) (lo hi : Nat) (xs : PList T) : PList T :=
+noncomputable def splice {T : Type u} (l : PList T) (lo hi : Nat) (xs : PList T) : PList T :=
   overwrite (take (Nat.sub hi lo) xs) l lo
 
-theorem splice_keeps (T : Type) (P : Nat → Prop) (l : PList T) (lo hi : Nat) (xs : PList T)
+theorem splice_keeps (T : Type u) (P : Nat → Prop) (l : PList T) (lo hi : Nat) (xs : PList T)
     (h : P (length l)) : P (length (splice l lo hi xs)) :=
   Eq.rec (motive := fun n _ => P n) h (length_overwrite (take (Nat.sub hi lo) xs) l lo).symm
 
 /-- `length (replicate n v) = n`. -/
-theorem length_replicate (T : Type) (n : Nat) (v : T) : length (replicate n v) = n := by
+theorem length_replicate (T : Type u) (n : Nat) (v : T) : length (replicate n v) = n := by
   induction n with
   | zero => exact Eq.refl _
   | succ k ih => exact congrArg (fun n => Nat.add n 1) ih
 
-theorem take_le {T : Type} (l : PList T) : (n : Nat) → Nat.le (length (take n l)) n := by
+theorem take_le {T : Type u} (l : PList T) : (n : Nat) → Nat.le (length (take n l)) n := by
   induction l with
   | Nil => intro n; exact zero_le' n
   | Cons x r ih =>
@@ -114,7 +116,7 @@ theorem take_le {T : Type} (l : PList T) : (n : Nat) → Nat.le (length (take n 
     | zero => exact Nat.le.refl
     | succ j => exact succ_le_succ' _ _ (ih j)
 
-theorem drop_le {T : Type} (n : Nat) : (l : PList T) → Nat.le (length (drop n l)) (length l) := by
+theorem drop_le {T : Type u} (n : Nat) : (l : PList T) → Nat.le (length (drop n l)) (length l) := by
   induction n with
   | zero => intro l; exact Nat.le.refl
   | succ k ih =>
@@ -125,12 +127,12 @@ theorem drop_le {T : Type} (n : Nat) : (l : PList T) → Nat.le (length (drop n 
 
 /-- The range `lo..hi` of a list is at most `hi` long, so a range of an
 array or a slice fits `usize` when `hi` does. -/
-theorem range_le (T : Type) (lo hi : Nat) (l : PList T) :
+theorem range_le (T : Type u) (lo hi : Nat) (l : PList T) :
     Nat.le (length (drop lo (take hi l))) hi :=
   le_trans _ _ _ (drop_le lo (take hi l)) (take_le l hi)
 
 /-- `length (take n l) = n` where `l` has as many. -/
-theorem length_take {T : Type} (l : PList T) :
+theorem length_take {T : Type u} (l : PList T) :
     (n : Nat) → Nat.le n (length l) → length (take n l) = n := by
   induction l with
   | Nil =>
@@ -145,7 +147,7 @@ theorem length_take {T : Type} (l : PList T) :
     | succ j => exact congrArg (fun n => Nat.add n 1) (ih j (le_of_succ_le_succ' _ _ h))
 
 /-- `length (drop n l) + n = length l` where `l` has `n`. -/
-theorem length_drop {T : Type} (n : Nat) :
+theorem length_drop {T : Type u} (n : Nat) :
     (l : PList T) → Nat.le n (length l) → Nat.add (length (drop n l)) n = length l := by
   induction n with
   | zero => intro l _; exact Eq.refl _
@@ -157,7 +159,7 @@ theorem length_drop {T : Type} (n : Nat) :
 
 /-- The range `lo..hi` of a list of length `n` is `hi - lo` long, as the
 bounds proof of a range place gives it: a fact of every range borrowed. -/
-theorem length_range (T : Type) (l : PList T) (lo hi n : Nat)
+theorem length_range (T : Type u) (l : PList T) (lo hi n : Nat)
     (h : And (Nat.le lo hi) (Nat.le hi n)) (e : length l = n) :
     Nat.add (length (drop lo (take hi l))) lo = hi :=
   have k : length (take hi l) = hi := length_take l hi (Eq.rec (motive := fun m _ => Nat.le hi m) h.right e.symm)
@@ -165,12 +167,12 @@ theorem length_range (T : Type) (l : PList T) (lo hi n : Nat)
 
 /-- `i < n` and `length l = n` give `i < length l`: an index in an array's
 bounds is in its list's. -/
-theorem index_lt (T : Type) (l : PList T) (i n : Nat) (h : Nat.le (Nat.succ i) n) (e : length l = n) :
+theorem index_lt (T : Type u) (l : PList T) (i n : Nat) (h : Nat.le (Nat.succ i) n) (e : length l = n) :
     Nat.le (Nat.succ i) (length l) :=
   Eq.rec (motive := fun m _ => Nat.le (Nat.succ i) m) h e.symm
 
 #export_definitions exported [
-  "List.get", get; "List.modify", modify; "List.take", take; "List.drop", drop; "List.replicate", replicate;
+  "List.length", length; "List.get", get; "List.modify", modify; "List.take", take; "List.drop", drop; "List.replicate", replicate;
   "List.length_modify", length_modify; "List.modify_keeps", modify_keeps; "List.length_replicate", length_replicate;
   "List.overwrite", overwrite; "List.length_overwrite", length_overwrite;
   "List.splice", splice; "List.splice_keeps", splice_keeps;

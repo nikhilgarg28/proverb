@@ -67,8 +67,9 @@ fn pair_get(x: &Pair) -> (result: val bool) {
     return (copy x.a)
 }
 
-fn main(b: [u8; 2]) -> (result: val bool; pf: Eq.{1} Nat (List.length (PSigma.{1, 0} Nat u8.fits) (PSigma.fst.{1, 0} (List (PSigma.{1, 0} Nat u8.fits)) @cb73d4ac b)) 3) {
-    return (true; PSigma.snd.{1, 0} (List (PSigma.{1, 0} Nat u8.fits)) @cb73d4ac b)
+fn main(b: [u8; 2]) -> (result: val bool; pf: Eq.{1} Nat (List.length.{1} (PSigma.{1, 0} Nat u8.fits) (PSigma.fst.{1, 0} (List.{1} (PSigma.{1, 0} Nat u8.fits)) @44ebfb76 b)) 3) {
+    return (true; PSigma.snd.{1, 0} (List.{1} (PSigma.{1, 0} Nat u8.fits)) @44ebfb76 b)
 }
 
-@cb73d4ac := fun _: List (PSigma.{1, 0} Nat u8.fits) => Eq.{1} Nat (List.length (PSigma.{1, 0} Nat u8.fits) #0) 2
+@272d872d := Eq.{1} Nat (List.length.{1} (PSigma.{1, 0} Nat u8.fits) #0) 2
+@44ebfb76 := fun _: List.{1} (PSigma.{1, 0} Nat u8.fits) => @272d872d

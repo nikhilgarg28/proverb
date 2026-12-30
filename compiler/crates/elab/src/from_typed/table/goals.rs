@@ -336,13 +336,14 @@ impl Table {
             let [no, yes] = proofs[..] else { return None };
             tm!(st, ["Bool.rec" @[0] motive no yes on])
         } else {
-            let (name, params) = mk::spine(st, ty);
-            let name = mk::as_const(st, name)?.to_owned();
+            let (name, mut levels, params) = crate::from_typed::term::spine(st, ty)?;
+            let name = name.to_owned();
             let ind = cx.k.inductive(&name)?;
             for ctor in 0..ind.ctors.len() {
                 let value = CtorValue {
                     ind,
                     ctor,
+                    levels: levels.clone(),
                     params: params.to_vec(),
                     fields: vec![],
                     written: None,
@@ -351,12 +352,13 @@ impl Table {
                 if recursive > 0 {
                     return None;
                 }
-                let made = mk::c(st, &ind.ctors[ctor].name, &[]);
+                let made = mk::c(st, &ind.ctors[ctor].name, &levels);
                 let args = params.iter().copied().chain(bounds(st, fields.len()));
                 let made = mk::apps(st, made, args);
                 prove(self, st, &fields, made)?;
             }
-            let rec = mk::c(st, &format!("{name}.rec"), &[0]);
+            levels.push(0);
+            let rec = mk::c(st, &format!("{name}.rec"), &levels);
             mk::apps(
                 st,
                 rec,

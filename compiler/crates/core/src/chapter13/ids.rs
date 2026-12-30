@@ -296,6 +296,9 @@ impl EnumDecl {
 impl TraitDecl {
     pub fn ids(&mut self, m: &mut dyn Ids) {
         let TraitDecl {
+            param_decls,
+            marked_params: _,
+            marked_assocs: _,
             name: _,
             interface,
             params: _,
@@ -315,6 +318,7 @@ impl TraitDecl {
             defaults: _,
             assoc_params,
         } = self;
+        ty_params(param_decls, m);
         *interface = m.tm(*interface);
         logical(indices, m);
         named(assoc_bounds, m, Bound::ids);
@@ -340,6 +344,7 @@ impl Impl {
             assoc_binders: _,
             members: _,
             supers,
+            argument_evidence,
             assoc_evidence,
             member_evidence,
         } = self;
@@ -351,6 +356,7 @@ impl Impl {
         terms(trait_indices, m);
         named(assoc_tys, m, Ty::ids);
         evidence(supers, m);
+        evidence(argument_evidence, m);
         named(assoc_evidence, m, |es, m| evidence(es, m));
         named(member_evidence, m, |es, m| named(es, m, Ev::ids));
     }

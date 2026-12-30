@@ -115,16 +115,13 @@ fn right_side<'t>(r: &'t RVal, f: Visit<'_, 't>) {
 /// The types and lengths a body writes, in order (`stmtTys`).
 pub(super) fn written<'t>(mut s: &'t Stmt, f: Visit<'_, 't>) {
     loop {
+        written_here(s, f);
         s = match s {
-            Stmt::Var { ty, rest, .. } => {
-                f(Written::Ty(ty));
-                rest
-            }
-            Stmt::Assign { r, rest, .. } => {
-                right_side(r, f);
-                rest
-            }
-            Stmt::LetE { rest, .. }
+            Stmt::Var { rest, .. }
+            | Stmt::Assign { rest, .. }
+            | Stmt::Enter { rest, .. }
+            | Stmt::HoldCall { rest, .. }
+            | Stmt::LetE { rest, .. }
             | Stmt::Unpack { rest, .. }
             | Stmt::Destruct { rest, .. }
             | Stmt::Pack { rest, .. }
@@ -135,22 +132,6 @@ pub(super) fn written<'t>(mut s: &'t Stmt, f: Visit<'_, 't>) {
             | Stmt::Bind { rest, .. }
             | Stmt::Hold { rest, .. }
             | Stmt::Release { rest, .. } => rest,
-            Stmt::HoldCall {
-                f: callee,
-                args,
-                rest,
-                ..
-            } => {
-                target(callee, f);
-                arguments(args, f);
-                rest
-            }
-            Stmt::Enter {
-                f: callee, rest, ..
-            } => {
-                target(callee, f);
-                rest
-            }
             Stmt::Case { arms, .. } => {
                 arms.iter().for_each(|a| written(&a.1.1, f));
                 return;
@@ -163,17 +144,31 @@ pub(super) fn written<'t>(mut s: &'t Stmt, f: Visit<'_, 't>) {
                 written(body, f);
                 rest
             }
-            Stmt::OpenAny { ty, body, .. } => {
-                f(Written::Ty(ty));
-                body
-            }
-            Stmt::Ret { o, .. } => return operand(o, f),
-            Stmt::Jump { .. }
+            Stmt::OpenAny { body, .. } => body,
+            Stmt::Ret { .. }
+            | Stmt::Jump { .. }
             | Stmt::Continue { .. }
             | Stmt::Break { .. }
             | Stmt::RetPlaces { .. }
             | Stmt::Absurd { .. } => return,
         };
+    }
+}
+
+/// Only the annotations whose variables are in scope at this statement.
+pub(super) fn written_here<'t>(s: &'t Stmt, f: Visit<'_, 't>) {
+    match s {
+        Stmt::Var { ty, .. } | Stmt::OpenAny { ty, .. } => f(Written::Ty(ty)),
+        Stmt::Assign { r, .. } => right_side(r, f),
+        Stmt::HoldCall {
+            f: callee, args, ..
+        } => {
+            target(callee, f);
+            arguments(args, f);
+        }
+        Stmt::Enter { f: callee, .. } => target(callee, f),
+        Stmt::Ret { o, .. } => operand(o, f),
+        _ => {}
     }
 }
 
@@ -267,7 +262,7 @@ impl<'p> Consts<'p> {
     ) -> Chk<()> {
         if scope.iter().any(|q| {
             let marked = q.maybe_linear || q.maybe_local || q.copy || q.phantom;
-            q.r#const && (marked || !q.bounds.is_empty())
+            q.r#const && (marked || q.any_level || !q.bounds.is_empty())
         }) {
             return Err(bad("a const parameter with a bound or a mark").in_decl(decl));
         }

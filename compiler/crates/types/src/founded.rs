@@ -1013,12 +1013,21 @@ impl<'s> Solver<'s> {
         depth: u32,
     ) -> Option<Vec<Ty>> {
         let app = imp.application()?;
-        if app.arguments.len() + 1 != actual.len() {
+        // Selection uses the ordinary arguments. Evidence for a fully
+        // applied bound must also agree at every logical position.
+        let args = if actual.len() > app.arguments.len() + 1 {
+            let tr = self.sigs.traits.get(&app.interface)?;
+            ordered_arguments(tr, &app.arguments, &imp.interface_indices)
+                .collect::<Option<Vec<_>>>()?
+        } else {
+            app.arguments
+        };
+        if args.len() + 1 != actual.len() {
             return None;
         }
         let mut subst: Vec<Option<Ty>> = vec![None; imp.generics.len()];
         if !std::iter::once(app.receiver)
-            .chain(app.arguments.iter().copied())
+            .chain(args)
             .zip(actual)
             .all(|(p, &a)| matches(store, p, a, &mut subst))
         {
@@ -1380,14 +1389,29 @@ pub(crate) fn trait_head(
     receiver: Ty,
     arguments: &[Ty],
 ) -> Vec<Ty> {
-    let mut arguments = arguments.iter().copied();
     std::iter::once(receiver)
-        .chain(t.generics.iter().map(|g| match g.kind {
-            GenericKind::Logical => store.mk(Kind::Unknown),
-            _ => arguments.next().unwrap_or_else(|| store.mk(Kind::Unknown)),
-        }))
+        .chain(
+            ordered_arguments(t, arguments, &[])
+                .map(|arg| arg.unwrap_or_else(|| store.mk(Kind::Unknown))),
+        )
         .collect()
 }
+
+// The implementation stores types and indices separately. Substitution
+// and matching both use the declaration order, including interleaved indices.
+fn ordered_arguments<'a>(
+    t: &'a crate::items::TraitSig,
+    arguments: &'a [Ty],
+    indices: &'a [Ty],
+) -> impl Iterator<Item = Option<Ty>> + 'a {
+    let mut types = arguments.iter().copied();
+    let mut indices = indices.iter().copied();
+    t.generics.iter().map(move |g| match g.kind {
+        GenericKind::Logical => indices.next(),
+        _ => types.next(),
+    })
+}
+
 /// A bound names all of a trait's parameters; its application keeps
 /// the types.
 pub(crate) fn trait_types(t: &crate::items::TraitSig, arguments: Vec<Ty>) -> Vec<Ty> {
@@ -1439,6 +1463,54 @@ pub(crate) fn where_evidence(
             solver.evidence(store, &goal)
         })
         .collect()
+}
+
+/// Bounds on the trait arguments (excluding Self), in declaration order.
+/// The caller needs the dictionaries even for a closed implementation:
+/// substituting the argument type alone leaves its logical members free.
+pub(crate) fn argument_evidence(
+    sigs: &Sigs,
+    store: &mut crate::ty::Types<'_>,
+    id: crate::items::ImplId,
+) -> Vec<Vec<AssocMet>> {
+    let imp = &sigs.impls[id.0 as usize];
+    let Some(app) = imp.application() else {
+        return vec![];
+    };
+    let Some(tr) = sigs.traits.get(&app.interface) else {
+        return vec![];
+    };
+    let head: Vec<_> = std::iter::once(app.receiver)
+        .chain(
+            ordered_arguments(tr, &app.arguments, &imp.interface_indices)
+                .map(|arg| arg.unwrap_or_else(|| store.mk(Kind::Unknown))),
+        )
+        .collect();
+    let mut solver = Solver::new(sigs, Some(id));
+    solver.assume(store, &imp.bounds);
+    let mut out = vec![];
+    for (j, g) in tr.generics.iter().enumerate() {
+        if g.kind == GenericKind::Logical {
+            continue;
+        }
+        let mut met = vec![];
+        for r in &tr.bounds {
+            if !matches!(store.kind(r.receiver), Kind::Param(k) if k as usize == j+1) {
+                continue;
+            }
+            let goal = TraitApplication {
+                interface: r.interface,
+                receiver: head[j + 1],
+                arguments: r.arguments.iter().map(|t| store.subst(*t, &head)).collect(),
+            };
+            met.push((r.interface, solver.evidence(store, &goal)));
+        }
+        out.push(met);
+    }
+    if out.iter().all(Vec::is_empty) {
+        out.clear();
+    }
+    out
 }
 
 /// A bound's trait and what meets it, `None` where it is not met.

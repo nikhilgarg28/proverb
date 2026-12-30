@@ -210,7 +210,10 @@ pub(super) fn forward_at(
 /// from where `t` stands), shifting under `t`'s own binders; `None` where
 /// `t` has a form this walk does not look into.
 pub(super) fn abstract_var(t: &c::TmTree, x: &str, depth: u32) -> Option<c::TmTree> {
-    abstract_term(t, &c::TmTree::Var { x: x.to_string() }, depth)
+    super::binding::bind(t.clone(), &|u| match u {
+        c::TmTree::Var { x: name } if name == x => Some(depth),
+        _ => None,
+    })
 }
 
 /// `t` with each occurrence of `target`, a term with no loose binder,
@@ -219,19 +222,10 @@ pub(super) fn abstract_term(t: &c::TmTree, target: &c::TmTree, depth: u32) -> Op
     super::binding::bind(t.clone(), &|u| (u == target).then_some(depth))
 }
 
-/// The constant that `t` is, or that it applies to arguments.
-pub(super) fn head_name(mut t: &c::TmTree) -> Option<&str> {
-    while let c::TmTree::App { f, .. } = t {
-        t = f;
-    }
-    match t {
-        c::TmTree::Const { name, .. } => Some(name),
-        _ => None,
-    }
-}
-
 /// The head constant of `t` and its arguments.
-pub(super) fn spine(t: &c::TmTree) -> Option<(&str, &[u32], Vec<&c::TmTree>)> {
+pub(super) fn spine(
+    t: &c::TmTree,
+) -> Option<(&str, &[proverb_core::proof_kernel::Level], Vec<&c::TmTree>)> {
     let mut args = Vec::new();
     let mut f = t;
     while let c::TmTree::App { f: g, a } = f {

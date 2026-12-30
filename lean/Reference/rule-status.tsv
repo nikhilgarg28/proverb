@@ -513,7 +513,7 @@ logic.fn.total.nested	outside the fragment
 logic.fn.total.prop	outside the fragment
 logic.forms	outside the fragment
 logic.hole	partly	Reference.Shared.logicHole	Kernel checking of supplied terms. The sample linear solver is absent.
-logic.hole.equal	applies, not modelled		General equality saturation from RFC 0201 is outside the sample proof-hole rules.
+logic.hole.equal	applies, not modelled		Known equalities between terms can occur in scope. The sample search compares terms as they are written.
 logic.hole.fact	partly	Reference.Shared.logicHoleFact	Known index facts and symmetry supplied by the sample search. General fact inference is deferred.
 logic.hole.goal	outside the fragment
 logic.hole.laws	outside the fragment

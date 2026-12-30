@@ -26,7 +26,7 @@ fn f(a: T) -> T {
 /// The scope that every test starts from: numbers, a function on them, a
 /// predicate of them, two propositions and a `bool`.
 fn start(st: &mut Store) -> Vec<Entry> {
-    let sort = || T::Sort { u: 0 };
+    let sort = || T::Sort { u: 0.into() };
     [
         ("x", nats()),
         ("y", nats()),
@@ -117,7 +117,7 @@ fn an_if_is_its_case_at_a_known_value() {
     check(&[d_is(true)], goal("y"), false);
     check(&[], goal("x"), false);
     // nothing fixes `d`: a goal by cases on it is proved in each
-    let sort = c::tree::lam(konst("Bool", &[]), T::Sort { u: 0 });
+    let sort = c::tree::lam(konst("Bool", &[]), T::Sort { u: 0.into() });
     let by_d = |yes, no| apps(konst("Bool.rec", &[1]), [sort.clone(), no, yes, var("d")]);
     check(&[], by_d(d_is(true), d_is(false)), true);
     check(&[], by_d(d_is(true), d_is(true)), false);

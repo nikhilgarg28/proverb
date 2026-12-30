@@ -1501,6 +1501,27 @@ pub(crate) fn check_impl_header(cx: &Cx<'_>, id: ImplId) -> FnResult {
     for ty in decl.children().filter(|c| is_type_node(c.kind())) {
         proposition_at(ty, &names, &mut found);
     }
+    if !imp.interface_indices.is_empty()
+        && let Some(app) = imp.application()
+    {
+        let mut store = crate::ty::Types::with_local(&cx.sigs.interner, Default::default());
+        let evidence = crate::founded::argument_evidence(cx.sigs, &mut store, id);
+        for (arg, proofs) in app.arguments.iter().zip(evidence) {
+            if let Some((tr, _)) = proofs.iter().find(|(_, proof)| proof.is_none()) {
+                let name = &cx.reader.item(*tr).name;
+                let scope = impl_scope(cx, id, String::new(), imp.node, decl.span(), imp.self_ty);
+                let mut fcx = Fcx::new(cx, &scope);
+                let shown = fcx.show(*arg);
+                fcx.report(Diagnostic::new(
+                    codes::GENERIC_REQUIREMENT,
+                    format!("`{shown}` does not satisfy `{name}` at the given arguments"),
+                    decl.span(),
+                    "the trait requires this bound",
+                ));
+                return fcx.finish();
+            }
+        }
+    }
     if found.is_empty() {
         return FnResult::default();
     }
