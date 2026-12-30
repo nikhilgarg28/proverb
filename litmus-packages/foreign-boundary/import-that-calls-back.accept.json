@@ -1,0 +1,16 @@
+{
+  "question": "Does an import that calls an exported function borrow the root it needs?",
+  "spec": [
+    "foreign.roots.import"
+  ],
+  "rfc": "0115",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/tables.h": "void check_tables(void);\n",
+    "app/src/lib.prvb": "use std::perm::Abort;\n\npub extern fn table_check(t: &[u8]) needs(&Abort) { assert(t.len() >= 48); }\n\nimport c \"tables.h\" {\n    trusted \"calls table_check on each table\"\n    fn check_tables() needs(&Abort);\n}\n\npub fn start() needs(&Abort) { check_tables() }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "`import` of foreign code awaits the parser"
+  }
+}
