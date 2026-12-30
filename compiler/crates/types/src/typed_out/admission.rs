@@ -137,12 +137,17 @@ impl<'a> Declarations<'a> {
         let n = world.file(f.file).parsed.tree.node(f.node);
         let error = match n.child(K::Block) {
             // a logical constant's body is its initializer (`const.logical`)
-            None if !world.is_spec_block(f.file) && n.kind() != K::ConstItem => Diagnostic::new(
-                Code(115),
-                "a function declaration needs an implementation",
-                f.name_span,
-                "a signature alone cannot establish its contract",
-            ),
+            None if !world.is_spec_block(f.file)
+                && n.kind() != K::ConstItem
+                && n.constant_named().is_none() =>
+            {
+                Diagnostic::new(
+                    Code(115),
+                    "a function declaration needs an implementation",
+                    f.name_span,
+                    "a signature alone cannot establish its contract",
+                )
+            }
             Some(block) if crate::check::elided(block) => Diagnostic::new(
                 Code(111),
                 "a body to come is allowed only in the standard library",
@@ -303,9 +308,18 @@ impl<'a> Declarations<'a> {
                     .child(proverb_syntax::Kind::Ident)
                     .map_or(decl.span(), |n| n.span());
                 let spot = Spot::associated(imp, k);
-                let value = declared_value(&cx.reader, sigs, spot);
+                let value = match declared_value(&cx.reader, sigs, spot) {
+                    // its value depends on the parameters: what is proved and
+                    // emitted is the constant's function (`const.impl`)
+                    Err(NoValue::Unsupported)
+                        if !imp.generics.is_empty() && imp.consts[k].function.is_some() =>
+                    {
+                        Ok(())
+                    }
+                    value => value.map(drop),
+                };
                 let found = crate::check::check_associated_constant(&cx, id, k);
-                settle(spot, imp.file, name, found, value.map(drop));
+                settle(spot, imp.file, name, found, value);
             }
             errors.extend(led.iter().filter_map(|path| {
                 let path: Vec<_> = path.iter().map(|&id| Spot::Item(id)).collect();

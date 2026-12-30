@@ -1262,6 +1262,24 @@ impl Tree {
 }
 
 impl<'t> Node<'t> {
+    /// The declaration of a constant, given that or its name.
+    pub fn constant_named(self) -> Option<Self> {
+        let at = |index| Node {
+            tree: self.tree,
+            index,
+            bias: self.bias,
+        };
+        match self.kind() {
+            Kind::ConstItem => Some(self),
+            Kind::Ident => (0..self.index)
+                .rev()
+                .map(at)
+                .find(|n| !n.is_token() && n.kind() == Kind::ConstItem)
+                .filter(|n| n.child(Kind::Ident).map(|name| name.index) == Some(self.index)),
+            _ => None,
+        }
+    }
+
     /// Where this element is in its tree. With `Tree::node` it is a way to
     /// keep hold of an element without borrowing the tree.
     #[inline]

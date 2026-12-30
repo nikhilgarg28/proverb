@@ -1145,6 +1145,7 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
     let sigs = cx.sigs;
     let f = &sigs.fns[id.0 as usize];
     let decl = cx.reader.node(f.file, f.node);
+    let decl = decl.constant_named().unwrap_or(decl);
     let block = decl.child(K::Block);
     // where the syntax is wrong, the tree may be the parser's guess; a
     // syntax error inside the declaration is in its own text
@@ -1184,7 +1185,9 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
     fcx.signature_arguments();
     fcx.signature_sized();
     fcx.result_modes(decl);
-    if !fcx.diags.is_empty() || (written.is_none() && !has_propositions(decl, &names)) {
+    let promises = sigs.model_of_constant(id).is_some();
+    if !fcx.diags.is_empty() || (written.is_none() && !promises && !has_propositions(decl, &names))
+    {
         return FnResult {
             diags: fcx.diags,
             ..FnResult::default()
@@ -1193,6 +1196,7 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
     fcx.bind_value_params();
     fcx.params(decl);
     fcx.signature(decl);
+    fcx.promised_value(id, decl);
     fcx.signature_unfolds = fcx.unfolds.len();
     fcx.measure(decl);
     fcx.decidable(decl);
@@ -1243,6 +1247,18 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
 }
 
 impl<'c, 'r> Fcx<'c, 'r> {
+    /// The function that gives the value of a trait's constant promises that
+    /// it is the one proofs read (`const.trait`): that use, at the name.
+    fn promised_value(&mut self, value: FnId, decl: Node<'r>) {
+        let Some(model) = self.cx.sigs.model_of_constant(value) else {
+            return;
+        };
+        let name = decl.child(K::Ident).expect("a constant with a name");
+        let own = 0..self.f.generics.len() as u32;
+        let application: Vec<Ty> = own.map(|i| self.mk(Kind::Param(i))).collect();
+        self.logical(|s| s.call_signature(name, model, name, &[], None, Some(&application)));
+    }
+
     /// A checker of code in the scope of `f`: its generics, bounds, `Self`
     /// and owner.
     /// In the body, a parameter written as a logical type argument of
@@ -10231,8 +10247,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         };
         let name = last.text(self.text).to_string();
         if let [.., qualifier, _] = names.as_slice()
-            && let Some(Def::Item(interface)) =
-                self.cx.reader.def(self.file, qualifier.index())
+            && let Some(Def::Item(interface)) = self.cx.reader.def(self.file, qualifier.index())
             && self.cx.sigs.traits.contains_key(&interface)
             && let Some(segment) = callee
                 .children()
@@ -10260,9 +10275,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     .iter()
                     .position(|g| g.decl == local.decl)
                     .map(|i| self.mk(Kind::Param(i as u32))),
-                Some(Def::SelfType) => self.f.self_ty.filter(|t| {
-                    matches!(self.kind(*t), Kind::Param(_) | Kind::Associated(..))
-                }),
+                Some(Def::SelfType) => self
+                    .f
+                    .self_ty
+                    .filter(|t| matches!(self.kind(*t), Kind::Param(_) | Kind::Associated(..))),
                 _ => None,
             }
         } else {
@@ -10392,9 +10408,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 Method::Fn(fid, owner) => {
                     self.call_selected_on(n, fid, owner, last, args, None, Some(receiver))
                 }
-                Method::Member(fid) => {
-                    self.call_member_of(n, last, fid, args, receiver, None)
-                }
+                Method::Member(fid) => self.call_member_of(n, last, fid, args, receiver, None),
                 Method::Unknown => self.unchecked_args(args),
                 Method::Missing => {
                     self.unchecked_args(args);
@@ -10451,9 +10465,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 return self.call_trait_member(n, last, fid, args, &[receiver]);
             }
             return match self.find_primitive_method(kind, primitive, &name, last, true) {
-                Method::Fn(fid, owner) => {
-                    self.call_selected(n, fid, owner, last, args, None)
-                }
+                Method::Fn(fid, owner) => self.call_selected(n, fid, owner, last, args, None),
                 Method::Member(fid) => {
                     let receiver = self.mk(kind);
                     self.call_member_of(n, last, fid, args, receiver, None)
@@ -10477,9 +10489,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 Method::Fn(fid, owner) => {
                     self.call_selected_on(n, fid, owner, last, args, None, Some(receiver))
                 }
-                Method::Member(fid) => {
-                    self.call_member_of(n, last, fid, args, receiver, None)
-                }
+                Method::Member(fid) => self.call_member_of(n, last, fid, args, receiver, None),
                 Method::Unknown => self.unchecked_args(args),
                 Method::Missing => {
                     self.unchecked_args(args);
@@ -10495,8 +10505,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             let owner_type = self.qualifier_type(callee, id);
             match self.find_method(id, &name, last, true, owner_type) {
                 Method::Fn(fid, owner) => {
-                    return self
-                        .call_selected_on(n, fid, owner, last, args, None, owner_type);
+                    return self.call_selected_on(n, fid, owner, last, args, None, owner_type);
                 }
                 Method::Member(fid) => {
                     let receiver = match owner_type {
@@ -10721,7 +10730,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let shown = name.text(self.text);
         self.not_a_value(
             name,
-            format!("`{shown}` is a constant, and is not called: it is used by its name, `{shown}`"),
+            format!(
+                "`{shown}` is a constant, and is not called: it is used by its name, `{shown}`"
+            ),
         );
     }
 
@@ -11293,6 +11304,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
         checked_rhs: Option<Ty>,
     ) -> Ty {
         let sigs = self.cx.sigs;
+        // code that runs takes a trait's constant from the function that
+        // gives its value, and a proof from the other (`const.trait`)
+        let of_constant = match self.logic {
+            true => sigs.model_of_constant(fid),
+            false => sigs.value_of_constant(fid),
+        };
+        let fid = of_constant.unwrap_or(fid);
         let f = &sigs.fns[fid.0 as usize];
         // Once the callee is known, no argument or inferred type can
         // make a runtime call legal here. Avoid misleading mode errors.

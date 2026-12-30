@@ -272,6 +272,7 @@ fn emit_function(
 ) -> R<(t::TypedDecl, SignatureEnd)> {
     let f = &sigs.fns[id.0 as usize];
     let decl = resolved.world.file(f.file).parsed.tree.node(f.node);
+    let decl = decl.constant_named().unwrap_or(decl);
     let extra = Extra::default();
     let mut e = Emit::new(resolved, sigs, body, &f.generics, f.file);
     e.extra = Some(&extra);
@@ -2086,7 +2087,15 @@ impl<'a> Emit<'a> {
         } = self.result(decl, f, written_ret)?;
         let needs = self.needs(decl, f)?;
         // Written contract slots retain their original numbering.
-        let gives = self.gives(decl, f)?;
+        let mut gives = self.gives(decl, f)?;
+        let result = match valued_constant(f, decl) {
+            Some(name) => {
+                let (result, promise) = self.promised_value(name, ret)?;
+                gives.push(promise);
+                Some(result)
+            }
+            None => result,
+        };
         self.given_tys = gives.iter().map(|g| g.ty).collect();
         // `#[decreases(e)]`: the measure, logical code over the parameters
         // (`logic.fn.total`)
@@ -2153,23 +2162,29 @@ impl<'a> Emit<'a> {
         };
         // a constant's body is its initializer (`const.logical`)
         let body = if decl.kind() == K::ConstItem {
-            let Some(init) = decl
+            // a trait's may have none (`const.trait`)
+            let init = decl
                 .children()
                 .skip_while(|c| c.kind() != K::Eq)
-                .find(|c| crate::check::is_expr(c.kind()))
-            else {
+                .find(|c| crate::check::is_expr(c.kind()));
+            if init.is_none() && f.trait_owner.is_none() {
                 return unsupported(decl, "a constant without an initializer");
-            };
+            }
             let was = std::mem::replace(&mut self.logic, f.logic);
-            let value = self.value(init);
+            let value = init.map(|init| (init, self.value(init)));
             self.logic = was;
-            let value = value?;
-            Some(t::Block {
-                node: t::NodeId(init.index()),
-                ty: value.ty,
-                stmts: Vec::new(),
-                tail: Some(Box::new(value)),
-            })
+            match value {
+                Some((init, value)) => {
+                    let value = value?;
+                    Some(t::Block {
+                        node: t::NodeId(init.index()),
+                        ty: value.ty,
+                        stmts: Vec::new(),
+                        tail: Some(Box::new(value)),
+                    })
+                }
+                None => None,
+            }
         } else {
             match decl.child(K::Block).filter(|b| !crate::check::elided(*b)) {
                 // in a run-time body, a value's proof parts take their
@@ -2223,7 +2238,10 @@ impl<'a> Emit<'a> {
                 erased: false,
                 erase: f.erase,
                 c_abi: decl.child(K::Extern).is_some() || crate::objects::imported(decl),
-                constant: f.logic && decl.kind() == K::ConstItem,
+                constant: f.logic
+                    && decl.kind() == K::ConstItem
+                    && f.owner.is_none()
+                    && f.trait_owner.is_none(),
                 open: f.open,
             },
             unwritten: self
@@ -2263,6 +2281,42 @@ impl<'a> Emit<'a> {
             });
         }
         Ok(out)
+    }
+
+    /// What the function that gives the value of a trait's constant promises
+    /// (`const.trait`): its result is the constant that proofs read, whose
+    /// use stands at the constant's `name`. With the local of the result.
+    fn promised_value(&mut self, name: Node<'a>, ret: t::TyId) -> R<(t::LocalId, t::Give)> {
+        let result = self.declare(name, "value", ret, false);
+        let term = |kind| t::Expr {
+            node: t::NodeId(name.index()),
+            ty: ret,
+            role: t::Role::Term,
+            kind,
+        };
+        let constant = term(t::ExprKind::Call {
+            callee: self.any_callee(name)?.1,
+            args: Vec::new(),
+            needs: Vec::new(),
+        });
+        let equation = t::Expr {
+            node: t::NodeId(name.index()),
+            ty: self.intern(t::Ty::Prop),
+            role: t::Role::Prop,
+            kind: t::ExprKind::LogicOp {
+                op: t::LogicOp::StrictEq,
+                args: vec![term(t::ExprKind::Local(result)), constant],
+            },
+        };
+        let id = t::TermId(self.terms.len() as u32);
+        self.terms.push(equation);
+        let ty = self.intern(t::Ty::Proof(id));
+        let promise = t::Give {
+            local: self.declare(name, "_", ty, false),
+            ty,
+            at_release: false,
+        };
+        Ok((result, promise))
     }
 
     fn gives(&mut self, decl: Node<'a>, f: &'a FnSig) -> R<Vec<t::Give>> {
@@ -4313,6 +4367,11 @@ impl<'a> Emit<'a> {
         if !self.body.calls.contains_key(&n.index()) {
             return unsupported(n, "a constant whose value is not known");
         }
+        self.constant_call(n)
+    }
+
+    /// The call of a constant's function that the name `n` is.
+    fn constant_call(&mut self, n: Node<'a>) -> R<t::ExprKind> {
         let (_, callee) = self.any_callee(n)?;
         Ok(t::ExprKind::Call {
             callee,
@@ -5174,11 +5233,17 @@ impl<'a> Emit<'a> {
                     Some(Def::Member) => {
                         let reader = crate::items::Reader::new(self.resolved);
                         let cx = crate::constants::ConstCx::of_body(&reader, self.sigs);
-                        let Some(constant) = cx.member(self.file, n) else {
-                            return unsupported(n, "this name as a value");
-                        };
-                        let value = crate::constants::associated_value(cx, &constant);
-                        self.constant_use(n, value)?
+                        match cx.member(self.file, n) {
+                            Some(constant) => {
+                                let value = crate::constants::associated_value(cx, &constant);
+                                self.constant_use(n, value)?
+                            }
+                            // a trait's, of a type that only a use fixes
+                            None if self.body.calls.contains_key(&n.index()) => {
+                                self.constant_call(n)?
+                            }
+                            None => return unsupported(n, "this name as a value"),
+                        }
                     }
                     Some(Def::Variant(id, v)) => {
                         let variant = self.enum_variant(n, id, v)?;
@@ -5209,6 +5274,10 @@ impl<'a> Emit<'a> {
                 }
             }
             K::DerefExpr | K::Dot | K::LBracket => self.step(n)?,
+            // `<S as Tr>::NAME` (`const.trait`)
+            K::QualifiedExpr if self.body.calls.contains_key(&n.index()) => {
+                self.constant_call(n)?
+            }
             K::MatchExpr => {
                 let kind = self.match_expr(n)?;
                 self.branches_pass_on(n.index(), &kind);
@@ -9139,6 +9208,12 @@ fn mentions_component(view: &View<'_>, t: Ty, depth: u32, r: u32) -> bool {
 
 /// A part of a written result list: the part, its name and its type.
 type ResultPart<'a> = (Node<'a>, Option<Node<'a>>, Option<Node<'a>>);
+
+/// The name of the constant whose value `f`, declared at `decl`, gives, if
+/// it is one of a trait (`const.trait`).
+fn valued_constant<'a>(f: &FnSig, decl: Node<'a>) -> Option<Node<'a>> {
+    decl.child(K::Ident).filter(|name| name.index() == f.node)
+}
 
 struct Results {
     logical: Vec<t::LocalId>,

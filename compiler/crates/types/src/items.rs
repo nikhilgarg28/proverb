@@ -5357,12 +5357,15 @@ fn interface(
         let Some(tnode) = c.children().find(|t| is_type_node(t.kind())) else {
             continue;
         };
-        constants.push((c, lower.ty(tnode), logical_type_node(reader, item.file, tnode)));
+        constants.push((
+            c,
+            lower.ty(tnode),
+            logical_type_node(reader, item.file, tnode),
+        ));
     }
     let outer_logical = logical_tys(&mut lower, item.file, &outer);
     for (c, ty, logical) in constants {
-        methods.push(FnId(sigs.fns.len() as u32));
-        sigs.fns.push(FnSig {
+        let model = FnSig {
             inherited_generics: outer.len(),
             generics: outer.clone(),
             logical_tys: outer_logical.clone(),
@@ -5370,8 +5373,12 @@ fn interface(
             trait_owner: Some(id),
             vis: item.vis,
             bounds: vec![app.clone()],
-            ..constant_fn(reader, item.file, c, ty, logical, None)
-        });
+            ..constant_fn(reader, item.file, c, ty, true, None)
+        };
+        for f in trait_constant(reader, model, logical) {
+            methods.push(FnId(sigs.fns.len() as u32));
+            sigs.fns.push(f);
+        }
     }
     // what the trait's bounds fix holds in its members too
     for &m in &methods {
@@ -6218,14 +6225,20 @@ fn implementation(
                 f.vis = declared.vis;
                 f.visibility_file = declared.file;
             }
-            let fid = FnId(sigs.fns.len() as u32);
-            sigs.fns.push(f);
-            let imp = &mut sigs.impls[id.0 as usize];
-            imp.consts[k].function = Some(fid);
-            // a member of its trait, as its functions are (`const.trait`)
+            // one of a trait is members of it (`const.trait`)
             if of_trait {
-                imp.methods.push(fid);
+                f.logic = true;
+                for member in trait_constant(reader, f, logical) {
+                    let member_id = FnId(sigs.fns.len() as u32);
+                    sigs.fns.push(member);
+                    sigs.impls[id.0 as usize].methods.push(member_id);
+                }
+            } else {
+                sigs.fns.push(f);
             }
+            // the last one: of the two, the one of its value
+            let function = FnId(sigs.fns.len() as u32 - 1);
+            sigs.impls[id.0 as usize].consts[k].function = Some(function);
         }
     }
 }
@@ -6235,6 +6248,27 @@ fn constants_in(decl: Node<'_>) -> impl Iterator<Item = Node<'_>> {
     (decl.child(K::ItemList).into_iter())
         .flat_map(|list| list.children())
         .filter(|c| c.kind() == K::ConstItem)
+}
+
+/// What follows a constant's name in that of the function that gives its
+/// value at run time. No source identifier can spell it.
+const VALUE: &str = "$value";
+
+/// The members that a trait's constant is (`const.trait`), given the first:
+/// the logic function that proofs read, at the declaration, and for a
+/// constant of a run-time type the function that gives the value, at the
+/// declaration's name, which promises that it is the one proofs read.
+fn trait_constant(reader: &Reader<'_>, mut model: FnSig, logical: bool) -> Vec<FnSig> {
+    model.open = true;
+    let name = reader.node(model.file, model.node).child(K::Ident);
+    let value = name.filter(|_| !logical).map(|name| FnSig {
+        name: format!("{}{VALUE}", model.name),
+        node: name.index(),
+        logic: false,
+        open: false,
+        ..model.clone()
+    });
+    std::iter::once(model).chain(value).collect()
 }
 
 /// Whether a constant of this type has a value with parts.
@@ -6297,6 +6331,32 @@ impl Sigs {
     /// implementation.
     pub(crate) fn has_function(&self, of: crate::associated::Root, name: &str) -> bool {
         self.members_named(of, name).is_some() || self.derived_method(name).is_some()
+    }
+
+    /// Of the two functions that a trait's constant is, the one of its
+    /// value, given the one that proofs read (`const.trait`).
+    pub(crate) fn value_of_constant(&self, model: FnId) -> Option<FnId> {
+        let f = &self.fns[model.0 as usize];
+        let siblings = f.logic.then(|| self.siblings(f))??;
+        (siblings.iter().copied())
+            .find(|m| self.fns[m.0 as usize].name.strip_suffix(VALUE) == Some(&f.name))
+    }
+
+    /// The other way: the function that proofs read.
+    pub(crate) fn model_of_constant(&self, value: FnId) -> Option<FnId> {
+        let f = &self.fns[value.0 as usize];
+        let name = f.name.strip_suffix(VALUE)?;
+        let siblings = self.siblings(f)?;
+        (siblings.iter().copied()).find(|m| self.fns[m.0 as usize].name == name)
+    }
+
+    /// The members of the implementation or the trait that `f` is in.
+    fn siblings(&self, f: &FnSig) -> Option<&[FnId]> {
+        Some(match (f.owner, f.trait_owner) {
+            (Some(owner), _) => &self.impls[owner.0 as usize].methods,
+            (None, Some(owner)) => &self.traits.get(&owner)?.methods,
+            (None, None) => return None,
+        })
     }
 
     /// The members of this name that the implementations for the type `of`

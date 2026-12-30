@@ -118,6 +118,8 @@ fn required(
                 .iter()
                 .any(|id| sigs.fns[id.0 as usize].name == m.name)
             && !has_default(reader.node(m.file, m.node))
+            // a constant is missing once, not also as its value
+            && reader.node(m.file, m.node).kind() != K::Ident
         {
             missing.push((member_noun(reader, m), &m.name, m.file, m.name_span));
         }

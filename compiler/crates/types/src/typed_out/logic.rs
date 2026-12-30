@@ -679,7 +679,7 @@ impl<'a> Emit<'a> {
                 t::ExprKind::FnItem(self.any_callee(n)?.1)
             }
             // a logical constant: a call of it (`const.logical`)
-            K::PathExpr if self.calls_logic_fn(n) => t::ExprKind::Call {
+            K::PathExpr | K::QualifiedExpr if self.calls_logic_fn(n) => t::ExprKind::Call {
                 callee: self.any_callee(n)?.1,
                 args: Vec::new(),
                 needs: Vec::new(),
