@@ -3722,18 +3722,15 @@ impl<'p> Impls<'p, '_> {
     /// The bounds a bound `b` on the receiver `t` brings: `b` and,
     /// transitively, each supertrait at its arguments, with `Self` the
     /// receiver and the trait's parameters `b`'s arguments, breadth first
-    /// (`Kernel.Program.closureAt`).
+    /// (`Kernel.Program.closureAt`). Requires an acyclic supertrait graph.
     pub fn closure_at(&self, st: &mut Store, t: &Ty, b: &Bound) -> Vec<Bound> {
         let mut seen: Vec<Bound> = vec![];
-        let mut todo = std::collections::VecDeque::from([(b.clone(), 0)]);
-        while let Some((c, depth)) = todo.pop_front() {
+        let mut todo = std::collections::VecDeque::from([b.clone()]);
+        while let Some(c) = todo.pop_front() {
             if seen.contains(&c) {
                 continue;
             }
-            // Declaration checks can use bounds before cycles are ruled
-            // out. Only a cycle can take as many steps as there are traits.
-            if depth < self.program.traits.len()
-                && let Some(tr) = declared(&self.program.traits, &c.r#trait)
+            if let Some(tr) = declared(&self.program.traits, &c.r#trait)
                 && !tr.supers.is_empty()
             {
                 let mut sigma = vec![(Name::new("Self"), t.clone())];
@@ -3750,7 +3747,7 @@ impl<'p> Impls<'p, '_> {
                 todo.extend(tr.supers.iter().map(|s| {
                     let mut s = s.subst_all(st, &sigma, &renaming);
                     s.indices = s.indices.iter().map(|x| x.subst(st, &iota)).collect();
-                    (s, depth + 1)
+                    s
                 }));
             }
             seen.push(c);
@@ -3815,10 +3812,8 @@ impl<'p> Impls<'p, '_> {
         seen
     }
 
-    /// The traits a bound on `i` brings, by name. While checking for
-    /// cycles we cannot follow instantiated bounds: a cycle can grow
-    /// their arguments at every step without ever repeating a bound.
-    pub fn bound_closure(&self, _st: &mut Store, i: &str) -> Vec<Name> {
+    /// The traits a bound on `i` brings, once per name regardless of arguments.
+    pub fn bound_closure(&self, i: &str) -> Vec<Name> {
         let mut names = vec![Name::new(i)];
         let mut next = 0;
         while next < names.len() {
@@ -5732,8 +5727,8 @@ impl<'p> Kernel<'p> {
     }
 
     /// The traits a bound on `i` brings ([`Impls::bound_closure`]).
-    pub fn bound_closure(&self, st: &mut Store, i: &str) -> Vec<Name> {
-        self.impls().bound_closure(st, i)
+    pub fn bound_closure(&self, i: &str) -> Vec<Name> {
+        self.impls().bound_closure(i)
     }
 
     /// [`Impls::norm_ty`].

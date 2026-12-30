@@ -2152,18 +2152,119 @@ fn growing_supertrait_cycles_are_rejected_by_name() {
         assert_eq!(e.decl, "Grow");
         assert_eq!(e.detail, "Grow is its own supertrait");
 
-        // Queries during declaration checking can precede cycle rejection.
+        // The name-only query visits each trait once.
         let impls = super::kernel::Impls::new(&p, &[]);
-        let names = impls.bound_closure(&mut st, edges[0].0);
+        let names = impls.bound_closure(edges[0].0);
         assert!(
             names
                 .iter()
                 .map(|n| n.as_str())
                 .eq(edges.iter().map(|e| e.0))
         );
-        let bounds = impls.closure_at(&mut st, &Ty::Bool, &p.traits[0].supers[0]);
-        assert!(bounds.len() <= p.traits.len() + 1);
     }
+}
+
+/// S<A: G<bool>> before G acquires its cyclic supertraits.
+fn bounded_struct(st: &mut Store) -> Program {
+    use serde_json::json;
+    let mut p = Program::default();
+    // A depth limit based on the number of traits still permits a large tree.
+    for i in 0..10 {
+        p.traits.push(from_json(
+            st,
+            json!({
+                "name": format!("L{i}"), "interface": var_json("iface")
+            }),
+        ));
+    }
+    p.traits.push(from_json(
+        st,
+        json!({
+            "name": "G", "params": ["T"], "interface": var_json("iface")
+        }),
+    ));
+    p.structs.push(from_json(
+        st,
+        json!({
+            "name": "S", "plain": true, "indices": [], "fields": [["x", "bool"]],
+            "typeParams": [{"name": "A", "bounds": [{"trait": "G", "args": ["bool"]}]}]
+        }),
+    ));
+    p
+}
+
+fn grow_supertraits(st: &mut Store, p: &mut Program) {
+    use serde_json::json;
+    let t = json!({"param": {"name": "T"}});
+    let ptr = json!({"ptr": {"target": t}});
+    let g = p.traits.find_mut(|t| t.name == "G").unwrap();
+    g.supers = from_json(
+        st,
+        json!([
+            {"trait": "G", "args": [ptr]},
+            {"trait": "G", "args": [{"ptr": {"target": ptr}}]},
+            {"trait": "G", "args": [{"slice": {"elem": t}}]}
+        ]),
+    );
+}
+
+fn assert_g_cycle(e: super::error::CoreError) {
+    assert_eq!(e.rule, super::error::Rule::CheckTrait);
+    assert_eq!(e.decl, "G");
+    assert_eq!(e.detail, "G is its own supertrait");
+}
+
+#[test]
+fn branching_cycle_before_struct_bounds() {
+    let mut st = super::new_store();
+    let mut p = bounded_struct(&mut st);
+    grow_supertraits(&mut st, &mut p);
+    assert_g_cycle(super::check::check_program(&mut st, &p).unwrap_err());
+}
+
+fn with_bounded_snapshot(st: &mut Store) -> Program {
+    let p = bounded_struct(st).complete_after(st, super::prelude());
+    assert!(p.snaps.iter().any(|s| s.name == "S"));
+    p
+}
+
+#[test]
+fn branching_cycle_before_snapshot_diagnostics() {
+    let mut st = super::new_store();
+    let mut p = with_bounded_snapshot(&mut st);
+    grow_supertraits(&mut st, &mut p);
+    assert_g_cycle(super::check::check_program(&mut st, &p).unwrap_err());
+}
+
+#[test]
+fn branching_cycle_in_a_live_trait_edit() {
+    use serde_json::json;
+    let mut st = super::new_store();
+    let library = super::kernel::LibraryKernel::admit(&mut st, super::prelude()).unwrap();
+    let mut live = super::check::FillingSession::new(NewestFact, Some(&library));
+    let mut p = with_bounded_snapshot(&mut st);
+    // A shared client function enables the live replacement path.
+    p.fns.push(from_json(
+        &mut st,
+        json!(["run", {
+            "cAbi": false, "dropDef": false, "erased": false, "generic": [],
+            "gives": [], "needs": [], "params": [], "result": "result",
+            "results": 0, "typeParams": [], "ret": {"owned": {"ty": "bool"}}
+        }]),
+    ));
+    p.bodies.push(from_json(
+        &mut st,
+        json!(["run", {"ret": {
+            "gives": [], "o": {"const": {"c": {"bool": {"value": true}}}}
+        }}]),
+    ));
+    p.share_clients();
+    live.check_and_fill(&mut st, &mut p, 1).unwrap();
+    let mut bad = p.clone();
+    grow_supertraits(&mut st, &mut bad);
+    assert_g_cycle(live.check_and_fill(&mut st, &mut bad, 1).unwrap_err());
+    live.check_and_fill(&mut st, &mut p, 1).unwrap();
+    assert!(live.sparse());
 }
 
 #[test]
