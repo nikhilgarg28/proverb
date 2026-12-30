@@ -217,6 +217,9 @@ jobs:
       - name: Standard library unit tests
         working-directory: compiler
         run: cargo run --locked -p proverb-driver --bin proverb -- test --std -- --require-match
+      - name: Test Jitter
+        working-directory: jitter
+        run: cargo test --locked -p jitter
 
   # Everything that is compared with the Lean model, in four jobs side by side.
   model:

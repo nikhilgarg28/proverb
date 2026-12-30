@@ -340,27 +340,37 @@ fn state_is_private_and_no_end_of_a_run_leaves_its_process() -> Result<()> {
 fn a_call_that_waits_for_its_body_keeps_every_argument() -> Result<()> {
     let client = c_client()?;
     let factory = factory();
+    // More than there are registers for on any CPU. `z` needs all of its
+    // register, and the result goes where a hidden argument says.
     let parameters = "long a, long b, long c, long d, long e, long f, double p, double q, \
-         double r, double s, double t, double u, double v, double w, long g, double x";
+         double r, double s, double t, double u, double v, pair z, long g, long h, long i, \
+         double x";
+    let types = "typedef double pair __attribute__((vector_size(16)));
+         typedef struct { double sum; long more[7]; } large;";
     let program = Fixture::new(&[
         (
             "main",
             &format!(
-                "double jitter_call_mix({parameters});
+                "{types}
+                large jitter_call_mix({parameters});
                 unsigned long jitter_body_main(unsigned long x) {{
-                    return jitter_call_mix(x, 2, 3, 4, 5, 6, .5, 1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5,
-                        7, 8.5) == x + 1234567.0;
+                    pair z = {{ 7.5, 9.5 }};
+                    large result = jitter_call_mix(x, 2, 3, 4, 5, 6, .5, 1.5, 2.5, 3.5, 4.5, 5.5,
+                        6.5, z, 7, 8, 9, 8.5);
+                    return result.sum == x + 1234567.0 && result.more[6] == 8;
                 }}"
             ),
         ),
         (
             "mix",
             &format!(
-                "double jitter_body_mix({parameters}) {{
-                    int kept = b == 2 && c == 3 && d == 4 && e == 5 && f == 6 && g == 7
-                        && p == .5 && q == 1.5 && r == 2.5 && s == 3.5 && t == 4.5 && u == 5.5
-                        && v == 6.5 && w == 7.5 && x == 8.5;
-                    return kept ? a + 1234567.0 : 0;
+                "{types}
+                large jitter_body_mix({parameters}) {{
+                    int kept = b == 2 && c == 3 && d == 4 && e == 5 && f == 6 && g == 7 && h == 8
+                        && i == 9 && p == .5 && q == 1.5 && r == 2.5 && s == 3.5 && t == 4.5
+                        && u == 5.5 && v == 6.5 && z[0] == 7.5 && z[1] == 9.5 && x == 8.5;
+                    large result = {{ kept ? a + 1234567.0 : 0, {{ [6] = h }} }};
+                    return result;
                 }}"
             ),
         ),
@@ -368,6 +378,163 @@ fn a_call_that_waits_for_its_body_keeps_every_argument() -> Result<()> {
     let (image, _) = factory.prepare(&client, program, &[])?;
     let run = image.run("main", 1, BUDGET)?;
     assert_eq!((run.value, run.materialized.len()), (1, 2));
+    Ok(())
+}
+
+/// `count` functions that add their number to what they get.
+fn adders(count: usize) -> Vec<(String, String)> {
+    let adder = |i| (format!("f{i}"), adds(&format!("f{i}"), i as u32));
+    (0..count).map(adder).collect()
+}
+
+/// C that calls each of them once, from `first` on, and adds up the results.
+fn sum_of_adders(first: usize, count: usize) -> String {
+    let calls = (0..count).map(|i| format!("sum += jitter_call_f{}(n);", (first + i) % count));
+    calls.collect()
+}
+
+fn declared(count: usize) -> String {
+    let declare = |i| format!("unsigned long jitter_call_f{i}(unsigned long);");
+    (0..count).map(declare).collect()
+}
+
+/// The threads of a run get to functions that others of them are waiting for,
+/// or just got.
+#[test]
+fn threads_of_a_run_share_what_it_asks_for() -> Result<()> {
+    const COUNT: usize = 40;
+    const THREADS: usize = 4;
+    let client = c_client()?;
+    let mut functions = adders(COUNT);
+    let mut main = format!(
+        "{} void *jitter_thread_start(void (*)(void **, void **), void *);
+        void *jitter_thread_join(void *);",
+        declared(COUNT)
+    );
+    for thread in 0..THREADS {
+        main += &format!("void jitter_call_work{thread}(void **, void **);");
+        let work = format!(
+            "{} void jitter_body_work{thread}(void **result, void **argument) {{
+                unsigned long n = (unsigned long)*argument, sum = 0;
+                for (int i = 0; i < 100; i++) {{ {} }}
+                *result = (void *)sum;
+            }}",
+            declared(COUNT),
+            sum_of_adders(thread * 7, COUNT)
+        );
+        functions.push((format!("work{thread}"), work));
+    }
+    let each = |f: fn(usize) -> String| (0..THREADS).map(f).collect::<String>();
+    main += &format!(
+        "unsigned long jitter_body_main(unsigned long n) {{
+            void *threads[{THREADS}];
+            unsigned long sum = jitter_call_f0(n);
+            {} {}
+            return sum;
+        }}",
+        each(|i| format!("threads[{i}] = jitter_thread_start(jitter_call_work{i}, (void *)n);")),
+        each(|i| format!("sum += (unsigned long)jitter_thread_join(threads[{i}]);")),
+    );
+    functions.push(("main".into(), main));
+    let functions: Vec<_> = functions.iter().map(|(n, s)| (&n[..], &s[..])).collect();
+    let expected = |n| {
+        let once = COUNT as u64 * n + (COUNT * (COUNT - 1) / 2) as u64;
+        n + THREADS as u64 * 100 * once
+    };
+    let factory = factory();
+    // The second image finds all bodies, but its first run still asks for them.
+    for _ in 0..2 {
+        let (image, _) = factory.prepare(&client, Fixture::new(&functions)?, &[])?;
+        for n in [3, 4] {
+            assert_eq!(image.run("main", n, BUDGET)?.value, expected(n));
+        }
+    }
+    assert_eq!(count(&client.stats().emitted), functions.len() as u64);
+    Ok(())
+}
+
+/// Runs that started before a function was linked for another one of them.
+#[test]
+fn runs_that_go_on_get_what_others_asked_for() -> Result<()> {
+    const COUNT: usize = 60;
+    let client = c_client()?;
+    let main = format!(
+        "{} unsigned long jitter_body_main(unsigned long n) {{
+            unsigned long sum = 0;
+            {}
+            return sum;
+        }}",
+        declared(COUNT),
+        // Longer than linking takes, so that the runs meet again and again.
+        sum_of_adders(0, COUNT).replace(';', "; for (volatile int i = 0; i < 20000; i++) {}")
+    );
+    let mut functions = adders(COUNT);
+    functions.push(("main".into(), main));
+    let functions: Vec<_> = functions.iter().map(|(n, s)| (&n[..], &s[..])).collect();
+    let (image, _) = factory().prepare(&client, Fixture::new(&functions)?, &[])?;
+    let linked = thread::scope(|scope| {
+        let runs: Vec<_> = (0..8u64)
+            .map(|n| {
+                let image = &image;
+                scope.spawn(move || {
+                    let run = image.run("main", n, BUDGET).unwrap();
+                    assert_eq!(
+                        run.value,
+                        COUNT as u64 * n + (COUNT * (COUNT - 1) / 2) as u64
+                    );
+                    run.materialized.len()
+                })
+            })
+            .collect();
+        runs.into_iter()
+            .map(|run| run.join().unwrap())
+            .sum::<usize>()
+    });
+    assert_eq!(linked, functions.len());
+    Ok(())
+}
+
+/// Each new body is next to the one that ran just before it, so a CPU may have
+/// fetched what was there earlier.
+#[test]
+fn new_code_next_to_code_that_ran_is_what_runs() -> Result<()> {
+    const COUNT: u64 = 400;
+    let calls: Vec<_> = (0..COUNT).map(|i| format!("call f{i}")).collect();
+    let mut text = format!("main = {}\n", calls.join(" | "));
+    for i in 0..COUNT {
+        text += &format!("f{i} = add {i}\n");
+    }
+    let (image, _) = factory().prepare(&client()?, demo::program(&text)?, &[])?;
+    for n in [1, 7] {
+        assert_eq!(
+            image.run("main", n, BUDGET)?.value,
+            n + COUNT * (COUNT - 1) / 2
+        );
+    }
+    Ok(())
+}
+
+/// A `bl` of 64-bit ARM reaches 128 MiB.
+#[test]
+fn a_call_can_go_farther_than_one_instruction_reaches() -> Result<()> {
+    let client = c_client()?;
+    let source = "extern const unsigned char jitter_data_wide[];
+        unsigned long jitter_call_near(unsigned long);
+        void *memset(void *, int, unsigned long);
+        unsigned long jitter_body_main(unsigned long n) {
+            volatile unsigned long size = 8;
+            unsigned long all;
+            memset(&all, 1, size);
+            return jitter_call_near(n) + jitter_data_wide[n] + (all & 1);
+        }";
+    let near = adds("near", 1);
+    let mut program = Fixture::new(&[("main", source), ("near", &near)])?;
+    let mut wide = vec![0; 130 << 20];
+    wide[5] = 30;
+    let wide = Initializer::new(8, wide, vec![]);
+    program.initialized.insert("wide".into(), wide.into());
+    let (image, _) = factory().prepare(&client, program, &[])?;
+    assert_eq!(image.run("main", 5, BUDGET)?.value, 37);
     Ok(())
 }
 
@@ -577,10 +744,18 @@ fn an_early_worker_serves_the_first_image() -> Result<()> {
 #[test]
 fn a_run_writes_its_errors_where_its_host_does_and_the_worker_keeps_no_stream() -> Result<()> {
     use std::os::unix::fs::MetadataExt;
+    // `fstat`, without the C library
     let source = "unsigned long jitter_body_inode(unsigned long fd) {
         unsigned long stat[18], result;
+    #ifdef __aarch64__
+        register unsigned long x0 __asm__(\"x0\") = fd, x8 __asm__(\"x8\") = 80;
+        register unsigned long *x1 __asm__(\"x1\") = stat;
+        __asm__ volatile(\"svc #0\" : \"+r\"(x0) : \"r\"(x1), \"r\"(x8) : \"memory\");
+        result = x0;
+    #else
         __asm__ volatile(\"syscall\" : \"=a\"(result)
             : \"0\"(5ul), \"D\"(fd), \"S\"(stat) : \"rcx\", \"r11\", \"memory\");
+    #endif
         return result ? 0 : stat[1];
     }";
     let program = Fixture::new(&[("inode", source)])?;

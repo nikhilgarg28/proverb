@@ -12,6 +12,8 @@ mod linker;
 pub use crate::space::offers;
 use linker::Linker;
 pub use linker::Links;
+#[cfg(target_arch = "aarch64")]
+mod own;
 mod threads;
 mod whole;
 pub use whole::{Changes, Linked, Whole};
@@ -20,6 +22,8 @@ mod worker;
 use crate::space::{Body, Slots};
 use crate::{Client, Origin, Snapshot, Timing, Timings};
 use anyhow::{Context, Result};
+#[cfg(target_arch = "aarch64")]
+pub(crate) use own::find_slot;
 use rustix::process::{Signal, pidfd_send_signal};
 use std::{
     io,
@@ -28,6 +32,8 @@ use std::{
     time::{Duration, Instant},
 };
 use wire::{Event, Socket};
+#[cfg(target_arch = "x86_64")]
+pub(crate) use worker::find;
 #[doc(hidden)]
 pub use worker::worker_main;
 

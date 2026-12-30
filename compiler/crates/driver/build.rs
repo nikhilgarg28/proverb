@@ -7,7 +7,7 @@ use std::path::PathBuf;
 fn main() {
     println!("cargo::rustc-check-cfg=cfg(jit)");
     let target = |fact: &str| std::env::var(format!("CARGO_CFG_TARGET_{fact}")).unwrap();
-    if target("OS") == "linux" && target("ARCH") == "x86_64" {
+    if target("OS") == "linux" && matches!(&*target("ARCH"), "x86_64" | "aarch64") {
         println!("cargo::rustc-cfg=jit");
     }
     let dir =
