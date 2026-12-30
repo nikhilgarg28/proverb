@@ -5,6 +5,13 @@ only the current rules; the history lives here.
 
 ## 2026-12-30
 
+### Constants need no declaration in the core (RFC 0210, accepted)
+
+- A constant with parameters is a logic fn and a function in the core, and so is a constant of a trait
+  (`core.syntax.const.item`, `core.check.const.item`). RFC 0138 had a declaration for them.
+- In generic code, an initializer may no longer name a constant by a path with an associated type of a type
+  parameter in it, such as `C::Unsigned::BITS` (`const.impl.projected`). A constant could be defined by itself that way.
+
 ### `Static<T>` in the core, and the order of `x += e` (RFC 0161, accepted)
 
 - Every assignment runs its right side first, `x += e` too (`ops.assign.order`).

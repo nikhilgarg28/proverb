@@ -1,6 +1,6 @@
 # RFC 0210: constants from what the core has
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/constants.md
 - **Supersedes:** none
 
@@ -11,8 +11,7 @@ back. The compiler builds a constant from logic fns, functions and implementatio
 for constants in traits on a decision card on 2026-12-30.
 
 Two rules about the core are replaced, and one rule is added: an initializer in generic code may not name a constant of
-an associated type of a type parameter, see [below](#what-an-initializer-may-no-longer-name). RFC 0138 allowed that, and one of its accepted examples becomes a rejected one, so
-this needs Nikhil's decision. Accepting this RFC authorizes the builds in pull requests 918 and 1068.
+an associated type of a type parameter, see [below](#what-an-initializer-may-no-longer-name). RFC 0138 allowed that, and one of its accepted examples becomes a rejected one. Accepting this RFC authorizes the builds in pull requests 918 and 1068.
 
 ## Motivation
 
