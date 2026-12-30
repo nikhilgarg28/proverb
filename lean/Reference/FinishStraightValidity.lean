@@ -83,10 +83,11 @@ def Direct : Atom → Prop
 
 /-- The straight-line fragment can select values, perform cleanup, and
 call functions by value or with separate indexed mutable arguments.
-It excludes branches, loops, transfer, standalone expression statements,
-assignment, deferred initialization, and syntax following a terminal. -/
+A complete function ends in an explicit or implicit return. The slice
+excludes fallthrough to a block continuation, branches, loops, transfer,
+standalone expression statements, assignment, deferred initialization
+and syntax following a terminal. -/
 inductive Straight : Tree → Prop
-  | done : Straight .done
   | implicitUnit : Straight .implicitReturn
   | ret : Direct a → Straight (.ret a)
   | bind : Direct a → Straight next → Straight (.bind x a next)
@@ -120,10 +121,6 @@ private theorem straightNode (K : Logic T L) (rules : SourceRules T L) (w : Worl
     (accepted : Build.Yields (tree.fold (sourceNode K rules w header) p s) (plan,output)) :
     BodyValid K rules w p names s tree plan := by
   induction straight generalizing names p s plan output with
-  | done =>
-    change Work.Outcome.accept (Plan.done,s) = Work.Outcome.accept (plan,output) at accepted
-    cases accepted
-    exact .finish
   | implicitUnit =>
     simp only [Tree.fold,sourceNode] at accepted
     obtain ⟨v,picked,h⟩ := Build.stage_accept accepted
@@ -281,6 +278,47 @@ theorem localSelection (K : Logic T L) (w : World) (s : Context T L) (p x : Stri
         exact ⟨x,_,.moved,rfl,localHere,.here,rfl⟩
     · have notOwner : (m != .owned) = true := bne_iff_ne.mpr owner
       simp [Build.Yields,select,localHere,canCopy,notOwner,Build.blocked,Work.result,Work.replay] at accepted
+
+/-- A copying field read consults the declaration and carries the same
+snapshot to Core. Runtime fields in this fragment have no dependent types. -/
+theorem copiedFieldSelection (K : Logic T L) (laws : LogicLaws K) (w : World)
+    (s : Context T L) (p x f : String) (ty : Ty)
+    (root : s.flow.lookup x = some ⟨rootTy,m,.whole value⟩)
+    (fields : w.fields rootTy = some table) (fieldTy : table.lookup f = some ty.core)
+    (copyable : w.copies (ty.core : CTy T L) = true) (noHolds : s.flow.holds = [])
+    (accepted : Build.Yields (select K (sourceRules K) w s p (.field x f)) v) :
+    OperandOk K (declarations K w) s.flow v.op v.ty v.value v.after := by
+  have consensus : RuleSite.Valid (sourceRules K) ["field mode","owned field access","local content"]
+      ⟨.field x f,w,s⟩ [("field mode",.copy),("local content",.preserve)] := by
+    simp [RuleSite.Valid,RuleSite.claims,sourceRules,valuesOpenJoin,valuesMoved,valuesModesBare,
+      valuesOpenOwned,valuesOpenMove,typesStruct,valuesLocal,opsLoop,elabJoin,elabDecides,
+      logicFactsFlow,elabDropOrder,valuesDropSource,logicVersion,fnContractFinal,root,fields,fieldTy,
+      copyable,allRules]
+    simp [RuleSite.resolve,RuleSite.supplied,RuleSite.covered,RuleSite.failed]
+    have order : RuleSite.sortBy id (["field mode", "local content"].eraseDups) =
+        ["field mode","local content"] := by decide
+    rw [order]
+    simp [RuleSite.mergeAnswers,RuleSite.mergePart]
+    rfl
+  simp only [select] at accepted
+  obtain ⟨⟨owner,access,snapshot⟩,found,accepted⟩ := Build.stage_accept accepted
+  have same : Build.Yields (whole (sourceRules K) w s p x) (rootTy,m,value) := by
+    simp [whole,root]
+    rfl
+  cases Work.Outcome.accept.inj (found.symm.trans same)
+  simp only [fields,fieldTy] at accepted
+  change ((RuleSite.run .source p _ _ _).run allRules _).result = _ at accepted
+  rw [RuleSite.run_ok consensus] at accepted
+  change Work.Outcome.accept (Selected.mk ty.core (.copy (.field (.loc x) f))
+    (K.part value (.field f)) s.flow none) = _ at accepted
+  cases accepted
+  have coreFields : (declarations K w).fieldsOf rootTy = some table := by
+    change (w.fields rootTy).orElse _ = _
+    rw [fields]
+    rfl
+  have place := PlaceOk.wholeField (K := K) (D := declarations K w) (.loc root) coreFields fieldTy
+  rw [laws.subst_represented] at place
+  exact .copy place copyable (runtimeShape ty).1 (by intro e mem; simp [State.held,noHolds] at mem)
 
 end CoreStage
 

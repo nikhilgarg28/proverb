@@ -1,6 +1,6 @@
 import Reference.FinishCore
 import Reference.FinishLogic
-import Reference.FinishStraightValidity
+import Reference.FinishAgreement
 
 namespace Reference.Shared.Sample
 open Proverb.CoreSpec
@@ -183,6 +183,28 @@ example : ¬ SourceStage.ValidWith logic (contraryLiteral :: sourceRules logic)
 example : CoreStage.Valid logic {} {params := [], result := .int 8 true}
     (.ret (.const (.int (-128) 8 true false)) []) :=
   CoreStage.integerReturn logic fragmentLogicLaws {} (-128) 8 true rfl
+
+private def unsignedLiteral : Input :=
+  ⟨{}, {params := [], result := .int 8 false}, .ret (.integer 255 false none)⟩
+
+private def typedLiteral : Input :=
+  {unsignedLiteral with body := .ret (.num 255 8 false)}
+
+example : CoreStage.Valid logic unsignedLiteral.world unsignedLiteral.header (bodyOf unsignedLiteral) := by
+  apply literalAgreement logic fragmentLogicLaws {} unsignedLiteral.body
+    (.int : PrimitiveLiteral (.num 255 8 false) (.int 8 false) (.int 255 8 false false))
+  · exact TypingStage.typing_valid (typed := typedLiteral) rfl
+  · exact SourceStage.source_valid logic (sourceRules logic) typedLiteral (.ret trivial) rfl
+  · exact LoweringStage.lower_valid logic search typedLiteral.header
+      (fun _ _ => .blocked (coreAt "" "core.check.loop") "outside loop")
+      .ret ⟨rfl,trivial⟩
+
+example : LoweringStage.Valid logic swapping.header (planOf swapping) (bodyOf swapping) :=
+  LoweringStage.lower_valid logic search swapping.header
+    (fun _ _ => .blocked (coreAt "" "core.check.loop") "outside loop")
+    (.elements .ret) ⟨rfl,⟨rfl,rfl,rfl,trivial⟩⟩
+
+example : ¬ SourceStage.Straight .done := by intro h; cases h
 
 example : fits 0 0 true = false := rfl
 

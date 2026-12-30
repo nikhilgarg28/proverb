@@ -156,6 +156,7 @@ def Ty.core : Ty → CTy T L
 from stage output and from proofs of the Core statement rules. -/
 structure LogicLaws (K : Logic T L) : Prop where
   conv_refl : ∀ (ctx : List (String × L)) (t : Ty), K.convTy ctx [] t.core t.core
+  subst_represented : ∀ (σ : Inst T L) (t : Ty), K.substTy σ t.core = t.core
 
 def Ty.word := Ty.int 64 false true
 

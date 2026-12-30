@@ -389,7 +389,7 @@ def typeNode (implicit : List String) (w : World) (r : Ty) (p : String) (layer :
   | .loop _ b k => b env; k env
   | .implicitReturn => if implicit.contains p then check (some .unit) (some r) else pure ()
   | .afterTerminal t k => t env; k env
-  | .ret a => check (some (← typeAtom w env p a)) (some r)
+  | .ret a => Build.stage (typeAtom w env p a) fun t => check (some t) (some r)
   | .bind x a k => k ((x,← typeAtom w env p a)::env)
   | .call f x k =>
     ignored (← typeCall w p f [(.val,env.lookup x)]) false
@@ -636,11 +636,11 @@ def typingDeclarations (p : Input) (rules := typingRules) : Build Unit := do
   for q in p.header.needs do
     typeCheck "needs" ⟨.need q,p.world,env,true⟩ ["contract operand types"] rules
 
-def checkTypedBody (p : Input) (candidate : Tree) : Build Unit := do
+def checkTypedBody (p : Input) (candidate : Tree) : Build Unit :=
   let reach := candidate.fold (reachNode p.world) "body"
-  reach.check true
   let env := p.header.params.map fun (x,_,t) => (x,t)
-  candidate.fold (typeNode reach.implicit p.world p.header.result) "body" env
+  Build.stage (reach.check true) fun () =>
+    candidate.fold (typeNode reach.implicit p.world p.header.result) "body" env
 
 namespace TypingCandidate
 
@@ -724,12 +724,12 @@ def shape (w : World) (edges : List IntegerTyping.Use) (env : Names) (bindings :
     shape w edges env bindings (p ++ ".next") k rest
   | _,_ => requireShape p false
 
-def checkBody (p : Input) (candidate : Tree) : Build Unit := do
+def checkBody (p : Input) (candidate : Tree) : Build Unit :=
   let env := p.header.params.map fun (x,_,t) => (x,t)
   let slots := env.map fun (x,t) => (x,IntegerTyping.Slot.known t)
   let uses := p.body.fold (IntegerTyping.uses p.world p.header.result) "body" slots
-  shape p.world uses env (env.map fun (x,_) => (x,x)) "body" p.body candidate
-  checkTypedBody p candidate
+  Build.stage (shape p.world uses env (env.map fun (x,_) => (x,x)) "body" p.body candidate)
+    (fun () => checkTypedBody p candidate)
 
 def check (p : Input) (candidate : Tree) (rules := typingRules) : Build Unit :=
   Build.stage (typingDeclarations p rules) (fun _ => checkBody p candidate)

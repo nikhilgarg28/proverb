@@ -210,6 +210,18 @@ theorem run_ready [DecidableEq α] {rules : List (Rule ι α)} {required input c
   rw [ok]
   exact readyAdvanceFold _ _ _
 
+theorem run_failed [DecidableEq α] {rules : List (Rule ι α)} {required input}
+    (failed : resolve required (claims allRules input rules) = .error reason)
+    (k : List (String × α) → Work β) :
+    ((run stage site required input rules rejectAs).run allRules k).result ≠ .accept out := by
+  change (emit stage site rejectAs (claims allRules input rules)
+    (resolve required (claims allRules input rules)) k).result ≠ _
+  rw [failed]
+  cases reason with
+  | gap why => simp [emit,Work.result,Work.replay]
+  | reject ids =>
+    cases ids <;> cases rejectAs <;> simp [emit,Work.result,Work.replay,allRules]
+
 theorem accepted_valid [DecidableEq α] {rules : List (Rule ι α)} {required input candidate}
     (accepted : ((run stage site required input rules).run allRules Work.done).result =
       .accept candidate) : Valid rules required input candidate := by

@@ -513,7 +513,7 @@ def select (K : Logic T L) (rules : SourceRules T L) (w : World) (s : Context T 
       Build.blocked (src p "values.modes.bare") "unavailable projection"
     | _ => .blocked (src p "values.modes.bare") "unavailable projection"
   | .field x f =>
-    let (ty,m,y) ← whole rules w s p x
+    Build.stage (whole rules w s p x) fun (ty,m,y) => do
     let some fs := w.fields ty | return ← .blocked (src p "types.struct") "fields"
     let some u := fs.lookup f | return ← .blocked (src p "types.struct") "field"
     let z := K.part y (.field f)

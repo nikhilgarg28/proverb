@@ -90,7 +90,14 @@ def logic : Logic Term SortOf where
   outside _ _ _ := .unavailable
   rangesApart _ _ _ _ := .unavailable
 
-theorem fragmentLogicLaws : LogicLaws logic := ⟨fun _ _ => rfl⟩
+theorem fragmentLogicLaws : LogicLaws logic := by
+  refine ⟨fun _ _ => rfl,?_⟩
+  intro σ ty
+  induction ty with
+  | array elem n ih =>
+    change CTy.array (logic.substTy σ elem.core) (.lit n) = .array elem.core (.lit n)
+    rw [ih]
+  | _ => rfl
 
 -- The executable oracle for this concrete logic and these declarations.
 -- This check is separate from the kernel-checked corpus certificates.
