@@ -40,7 +40,7 @@ def keywords : List (String × String) :=
    ("use", "Use"), ("in", "In"), ("interface", "OldInterface"), ("trait", "Trait"),
    ("let", "Let"), ("logic", "Logic"), ("loop", "Loop"), ("match", "Match"),
    ("move", "Move"), ("mut", "Mut"), ("prop", "Prop"), ("prove", "Prove"),
-   ("pub", "Pub"), ("return", "Return"), ("rewrite", "Rewrite"), ("unfold", "Unfold"),
+   ("pub", "Pub"), ("return", "Return"), ("rewrite", "OldRewrite"), ("unfold", "Unfold"),
    ("self", "SelfLower"), ("Self", "SelfUpper"), ("static", "Static"),
    ("struct", "Struct"), ("true", "True"), ("trusted", "Trusted"), ("try", "Try"), ("type", "Type"),
    ("union", "Union"), ("using", "Using"), ("where", "Where"), ("while", "While")]

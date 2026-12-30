@@ -112,6 +112,7 @@ core.check.call-pointer	outside the fragment
 core.check.call.part	partly	Proverb.CoreSpec.LentOk.part	Certified for mutable array elements.
 core.check.case	partly	Proverb.CoreSpec.Checks.case	Certified for bool arms.
 core.check.closure	outside the fragment
+core.check.const.arg	outside the fragment
 core.check.const.item	outside the fragment
 core.check.construct	outside the fragment
 core.check.copy	partly	Proverb.CoreSpec.OperandOk.copy	Certified in the emitted Core fragment.
@@ -198,6 +199,7 @@ core.shape	outside the fragment
 core.sound.kernel	outside the fragment
 core.sound.statement	outside the fragment
 core.sound.trusted	outside the fragment
+core.syntax.const.arg	outside the fragment
 core.syntax.const.item	outside the fragment
 core.syntax.decls	outside the fragment
 core.syntax.float	outside the fragment

@@ -1,0 +1,17 @@
+{
+  "question": "May the type of a const parameter name another const parameter?",
+  "spec": [
+    "core.syntax.const.arg",
+    "types.param.const"
+  ],
+  "rfc": "0211",
+  "entry": "app",
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "cannot be the type of a const parameter"
+  },
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "struct Table<const N: usize, const A: [u8; N]> {}\nfn main() {}\n"
+  }
+}
