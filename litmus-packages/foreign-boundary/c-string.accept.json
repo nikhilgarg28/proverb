@@ -1,0 +1,17 @@
+{
+  "question": "May text that ends in a zero byte cross as one pointer?",
+  "spec": [
+    "foreign.borrow.text",
+    "foreign.borrow.result"
+  ],
+  "rfc": "0115",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/text.h": "#include <stdint.h>\n#include <stdio.h>\nstatic inline const char *lib_version(void) { return \"1.0\"; }\n",
+    "app/src/lib.prvb": "use std::ffi::{CStr, c_int};\n\nimport c \"text.h\" {\n    trusted \"C standard puts: writes the text and a line end; negative on failure\"\n    fn puts(s: &CStr) -> c_int;\n    trusted \"the version of the library, a constant text\"\n    fn lib_version() -> &CStr;\n}\n\npub extern fn greet(name: &CStr) -> bool { puts(c\"hello\") >= 0 && puts(&name) >= 0 }\npub fn version() -> bool { puts(&lib_version()) >= 0 }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "`import` of foreign code awaits the parser"
+  }
+}

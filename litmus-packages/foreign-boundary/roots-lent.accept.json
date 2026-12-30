@@ -1,0 +1,13 @@
+{
+  "question": "May a defined extern function borrow the right to end the program?",
+  "spec": [
+    "foreign.roots",
+    "foreign.value.phantom"
+  ],
+  "rfc": "0115",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::perm::Abort;\n\npub extern fn table_check(t: &[u8]) needs(&Abort) { assert(t.len() >= 48); }\n"
+  }
+}
