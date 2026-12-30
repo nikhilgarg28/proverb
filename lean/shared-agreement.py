@@ -329,28 +329,127 @@ def structural_text(source):
 
 UNCOVERED = {
     ("types.primitive", "contract operand types"): "indexed contracts use correctly typed parameters",
-    ("types.primitive", "integer type choice"): "generated integers have explicit suffixes",
+    ("types.primitive", "integer type choice"): "generated integers use suffixes or a fixed field or parameter type",
     ("ops.int.neg", "signed negation"): "unsigned literals are nonnegative",
-    ("types.struct.literal", "literal fields"): "records enter as parameters, rather than aggregate literals",
     ("values.element.move", "element can be copied"): "the generator borrows, but does not move array elements",
     ("types.array", "array element type"): "array elements stay u32 through swap",
     ("ops.statement.value", "statement result"): "scalar call results are used or bound",
     ("ops.statement.result", "statement result"): "mutations rarely leave an isolated value in statement position",
-    ("types.class.copy", "Copy declaration"): "the generator declares no explicit Copy derives",
+    ("types.class.copy", "Copy declaration"): "derived Copy enums only carry scalar payloads",
     ("mod.names.collision", "distinct declarations"): "generated declaration names are fresh",
-    ("types.decl.finite", "finite inline records"): "record fields are scalars",
+    ("types.decl.finite", "finite inline records"): "declaration dependencies are acyclic",
     ("values.open.join", "join agreement"): "construction tracks moves and avoids reusing partially moved roots",
-    ("values.open.owned", "owned field access"): "record field reads copy scalar fields",
+    ("values.open.owned", "owned field access"): "generated moves come from owners without a Drop implementation",
     ("values.local", "initialized local"): "each generated let has an initializer",
     ("ops.loop", "loop target"): "generated transfers reside within loops",
 }
 
 
+def aggregate(rng, family):
+    """Generate related ownership tests with one varying producer and consumer."""
+    pick = rng.choice
+    if family == "linear":
+        # Keep the enclosing obligation live by returning the owner.
+        ty = pick(("u32", "bool", "(u32, bool)"))
+        fields = pick(("a: L, b: L", "b: L, a: L"))
+        pat = pick(("a: _, ..", "b: _, ..", "..", "a: _, b: _"))
+        return (f"#[derive(!Discard)] struct L {{ n: {ty} }}\n"
+                f"#[derive(!Discard)] struct Pair {{ {fields} }}\n"
+                f"fn f(p: Pair) -> Pair {{ let Pair {{ {pat} }} = p; p }}\n")
+
+    path, other = rng.sample(("a", "b"), 2)
+    fields = pick(("a: R, b: R", "b: R, a: R"))
+    variants = pick(("A(R, R), B(P), C", "C, B(P), A(R, R)"))
+    header = ("struct R { n: u32 }\n" + DROP +
+              f"struct P {{ {fields} }}\nstruct Q {{ p: P, c: R }}\nenum E {{ {variants} }}\n"
+              "fn eat(_g: R) {}\nfn pair(_p: P) {}\nfn whole(_q: Q) {}\n"
+              "fn pass(g: R) -> R { g }\nfn num(x: u32) -> u32 { x }\n")
+    arg = pick(("g", "pass(g)", "R { n: num(3) }", "pass(R { n: 4 })"))
+    second = pick(("h", "pass(h)", "R { n: 2 }", "g"))
+    record = f"P {{ {path}: {arg}, {other}: {second} }}"
+    args = "g: R, h: R"
+    if family == "build":
+        value = pick((record, f"P {{ {path}: {arg} }}", f"P {{ a: {arg}, a: h }}",
+                      f"P {{ a: {arg}, extra: h }}"))
+        variant = pick((f"E::B({value})", f"E::A({arg}, {second})", f"E::A({arg})"))
+        body = f"let e = {variant}; " + pick(("", "eat(g);", "eat(h);"))
+    elif family == "nested":
+        args += ", q: Q"
+        body = f"let mut q = q; eat(q.p.{path}); "
+        if rng.getrandbits(1):
+            body += f"q.p.{path} = {arg}; "
+        body += pick(("whole(q);", "pair(q.p);", "eat(q.c);", f"eat(q.p.{other});",
+                      f"eat(q.p.{path});", f"q.p.{other} = {second}; whole(q);"))
+    elif family == "assign":
+        args += ", p: P"
+        body = pick((f"let mut x = h; x = {arg}; eat(x);",
+                     f"let mut p = p; p.{path} = {arg}; pair(p);",
+                     f"let mut p = p; p = {record}; pair(p);"))
+        body += pick(("", " eat(g);", " eat(h);"))
+    elif family == "pattern":
+        args += ", e: E"
+        pat = pick(("a, _", "_, a", "a", "a, _, _"))
+        scrutinee = pick(("e", f"E::A({arg}, {second})", f"E::B({record})", "E::C"))
+        arms = [f"E::A({pat}) => {{ eat(a); }}", "E::B(p) => { pair(p); }", "E::C => {}"]
+        rng.shuffle(arms)
+        if rng.randrange(5) == 0:
+            arms.pop()
+        body = f"match {scrutinee} {{ {', '.join(arms)}, }}"
+    elif family == "tuple":
+        args += ", t: (R, R)"
+        which = rng.randrange(2)
+        pat = pick(("x, _", "_, x", "x, _, _"))
+        body = pick((f"let ({pat}) = t; eat(x); eat(t.{which});",
+                     f"match t {{ ({pat}) => {{ eat(x); }}, }} eat(t.{which});"))
+    elif family == "deferred":
+        args += ", e: E"
+        init = pick(("x = g;", "x = h;", ""))
+        again = pick(("", "x = h;"))
+        body = ("let x: R; match e { E::A(a, _) => { x = a; }, "
+                f"E::B(p) => {{ x = p.{path}; }}, E::C => {{ {init} }}, }} {again} eat(x);")
+    elif family == "copy":
+        header += "#[derive(Copy)] enum Flag { Off, On(u32) }\n"
+        value = pick(("Flag::Off", "Flag::On(num(3))", "Flag::On(g.n)"))
+        body = (f"let flag = {value}; match flag {{ Flag::Off => {{}}, Flag::On(x) => {{}}, }} "
+                + pick(("let again = flag;", "eat(g);", "eat(h);")))
+    elif family == "temporary":
+        pat = pick((f"{path}: x, ..", f"{path}: x, {other}: _"))
+        body = pick((f"let P {{ {pat} }} = {record}; eat(x);",
+                     f"match ({record}) {{ P {{ {pat} }} => {{ eat(x); }}, }}"))
+        body += pick(("", " eat(h);", " eat(g);"))
+    else:
+        args += ", e: E, c: bool"
+        use = pick(("eat(g);", "eat(h);", ""))
+        alt = pick(("eat(g);", "eat(h);", ""))
+        arms = f"E::A(x, _) => {{ eat(x); {use} }}, E::B(_) => {{ {alt} }}, E::C => {{}},"
+        if family == "loop":
+            body = f"loop {{ match e {{ {arms} }} break; }}"
+        else:
+            body = f"if c {{ match e {{ {arms} }} }} else {{ {alt} }}"
+        body += pick(("", " eat(h);", " eat(g);"))
+    return header + f"fn f({args}) {{ {body} }}\n"
+
+
 def generate(seed, count):
     rng = random.Random(seed)
     cases, seen = [], set()
+    families = ("build", "nested", "assign", "pattern", "temporary", "loop", "branch",
+                "linear", "tuple", "deferred", "copy")
     while len(cases) < count:
-        source = Grow(rng).program()
+        # Rotate through every family before sampling further combinations.
+        # Small families eventually exhaust their distinct shapes.
+        if len(cases) % 4 == 0:
+            index = len(cases) // 4
+            family = families[index % len(families)]
+            source = aggregate(rng, family)
+            for _ in range(8):
+                if structural_text(source) not in seen:
+                    break
+                source = aggregate(rng, rng.choice(("nested", "pattern", "build", "temporary")))
+            else:
+                source = Grow(rng).program()
+        else:
+            source = Grow(rng).program()
         shape = structural_text(source)
         if shape not in seen:
             cases.append(source)
@@ -686,7 +785,9 @@ def main():
                 print(f"{reason}: found at program {n}", flush=True)
             summary["first_known_difference"] = min(first.values(), default=None)
             summary["first_known_difference_by_cause"] = first
-            failed = any(counts.get(k, 0) for k in ("different", "core-refusal", "unavailable"))
+            failed = any(key not in {"agree", "known-difference", "gap", "unsupported"} for key in counts)
+            # A conflict or silent site must fail even if another stage masks it.
+            failed |= any(row[phase] in {"conflict", "silent"} for row in rows for phase in ("source", "model"))
             failed |= any(verdict in ("core-refusal", "rewrite-error") for _, verdict in alternates)
             if args.mutations:
                 mutations = runpy.run_path(str(LEAN / "shared-mutations.py"))["generated"](work)
