@@ -1973,3 +1973,31 @@ fn main() {}"#;
     let missing_law = program.replace("valid_bool_reads(bs, h)", "_");
     refused(&missing_law, "P0312", "proves");
 }
+
+#[test]
+fn fixed_array_readers_keep_the_count_independently_of_byte_size() {
+    let program = r#"use foundation::logical::List;
+use foundation::mem::{valid_array_reads, valid_unit_reads, valid_bool_reads, layout_fits, TryFromBytes};
+
+logic fn fixed<const N: usize>(
+    b: List<Snap<u8>>,
+    v: @(<[bool; N] as TryFromBytes>::valid(b)),
+    ready: @(layout_fits<[bool; N]>()),
+) -> @(exists |s: Snap<[bool; N]>| <[bool; N] as TryFromBytes>::reads(b, s)) {
+    valid_array_reads<bool, N>(b, v, ready, |xs: List<Snap<u8>>| |h| valid_bool_reads(xs, h))
+}
+
+logic fn empty(b: List<Snap<u8>>, v: @(<[(); 17] as TryFromBytes>::valid(b))) -> @(
+    exists |s: Snap<[(); 17]>| <[(); 17] as TryFromBytes>::reads(b, s)
+) {
+    valid_array_reads<(), 17>(b, v, _, |xs: List<Snap<u8>>| |h| valid_unit_reads(xs, h))
+}
+fn main() {}"#;
+    accepted(program);
+    let missing_layout = program
+        .replace("    ready: @(layout_fits<[bool; N]>()),\n", "")
+        .replace("b, v, ready,", "b, v, _,");
+    refused(&missing_layout, "P0312", "proves");
+    let wrong_count = program.replace("valid_array_reads<(), 17>", "valid_array_reads<(), 0>");
+    refused(&wrong_count, "P0312", "does not prove the proposition");
+}
