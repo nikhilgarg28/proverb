@@ -1,0 +1,9 @@
+error[P0338]: a value of `Bare` could own itself
+   --> app/main.prvb:212:8
+    |
+212 | struct Bare<x: HeapStake> {
+    |        ^^^^ values tied into a circle would never be cleaned up
+    |
+    = `Bare` owns a value of any type, as far as its claim to memory says
+help: hold a `Claim` whose state implements `Over`, which says the types that it owns
+

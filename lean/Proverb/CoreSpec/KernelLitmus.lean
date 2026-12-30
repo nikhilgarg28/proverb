@@ -744,6 +744,60 @@ def superDictCases : List TraitCase :=
                 traits := [sureTrait [] ["Flag"]], impls := [flagImpl, sureImpl]
                 sig := concreteSig, body := getOf pair "p", expect := "core.check.trait" } ]
 
+/-- `trait Above<K: Flag> { law above: @(flag(K) === true) }`: its interface
+takes the `Flag` dictionary of its parameter (`TraitDecl.paramDicts`). -/
+def aboveTrait (bounds : List Bound := ["Flag"]) : TraitDecl :=
+  { name := "Above", params := ["K"], paramDecls := [{ name := "K", bounds }], paramDicts := [("K", "Flag")]
+    interface := .lam (.sort 1) (.lam (.sort 1) (.lam boolTy (eq boolTy (.bound 0) star))) }
+
+/-- `impl Above<Pair> for bool`: its witness proves that the flag of `Pair`
+is `true`. -/
+def aboveImpl : Impl :=
+  { name := "above_bool", ty := .bool, trait := "Above", args := [pair], witness := refl boolTy star
+    argumentEvidence := [flagEv pair] }
+
+/-- Dictionaries of a trait's own parameters in its interface
+(`core.check.trait`): the witness is checked at those the implementation's
+argument evidence gives, and a bound's dictionary is typed at the slots of
+its arguments' bounds, wherever those parameters are declared. A supertrait
+may be applied to an associated type of a parameter's bound. -/
+def paramDictCases : List TraitCase :=
+  let above : Bound := { trait := "Above", args := [.param "K"] }
+  let given (params : List TyParam) (fact : KTm) : Sig :=
+    { typeParams := params, ret := .owned .bool
+      gives := [("h", .ty (eq boolTy (v (dictName "K" "Flag")) fact))] }
+  let T : TyParam := { name := "T", bounds := [above] }
+  let K : TyParam := { name := "K", bounds := ["Flag"] }
+  let base : TraitCase :=
+    { name := "", traits := [aboveTrait], impls := [flagImpl, aboveImpl]
+      sig := { ret := .owned .bool }, body := retBool true, expect := "ok" }
+  let byBound := retTrue [.term (v (dictName "T" "Above"))]
+  let up : TraitDecl := { name := "Up", params := ["S"], interface := .lam (.sort 1) (.lam (.sort 1) boolTy) }
+  let sub : TraitDecl :=
+    { name := "Sub", params := ["K"], paramDecls := [{ name := "K", bounds := ["Flag"] }]
+      interface := .lam (.sort 1) (.lam (.sort 1) boolTy)
+      supers := [{ trait := "Up", args := [outOf (.param "K")] }] }
+  let applied (S : Ty) : List Impl :=
+    [flagImpl, { name := "up_bool", ty := .bool, trait := "Up", args := [S], witness := star },
+      { name := "sub_bool", ty := .bool, trait := "Sub", args := [pair], witness := star
+        argumentEvidence := [flagEv pair], supers := [.impl "up_bool" [] [] []] }]
+  [ { base with name := "an implementation whose witness holds at its argument's witness" },
+    { base with name := "an implementation whose witness fails at its argument's witness"
+                impls := [{ flagImpl with witness := no }, aboveImpl], expect := "core.check.trait" },
+    { base with name := "a law about a parameter's bound, through a bound"
+                sig := given [K, T] star, body := byBound },
+    { base with name := "a law about a parameter that is declared after the bounded one"
+                sig := given [T, K] star, body := byBound },
+    { base with name := "a law about a parameter's bound that says something else"
+                sig := given [K, T] no, body := byBound, expect := "core.check.join" },
+    { base with name := "an interface over a dictionary that no bound of its parameter gives"
+                traits := [aboveTrait []], impls := [flagImpl, { aboveImpl with argumentEvidence := [] }]
+                expect := "core.check.trait" },
+    { base with name := "a supertrait at an associated type of a parameter's bound"
+                traits := [up, sub], impls := applied .bool },
+    { base with name := "a supertrait at another type than a parameter's associated type"
+                traits := [up, sub], impls := applied u8, expect := "core.check.evidence" } ]
+
 /-- `fn fixed<T: Flag<Out = bool>>(x: T::Out) -> bool { x }`: a bound that
 fixes an associated type. -/
 def fixedSig (bound : Bound := { trait := "Flag", bindings := [("Out", .bool)] }) : Sig :=
@@ -1906,7 +1960,7 @@ def traitCases : List TraitCase := proofFieldModelCases ++ nestedProofModelCases
     sig := callerSig, body := retBool true, expect := "core.check.join" },
   { name := "an erased function implementing a runtime member",
     fns := [("pair_get", { pairGetSig with erased := true })], sig := concreteSig, body := getOf pair "p",
-    expect := "fn.erase" }] ++ binderCases ++ genericImplCases ++ heldCases ++ siblingEvidenceCases ++ arrayEvidenceCases ++ shapeLiftCases ++ superCases ++ superDictCases ++ superAssocCases ++ superProjectionCases ++ bindingCases ++ snapBindingCases ++ assocSnapCases ++ paramVarCases ++ dictBindingCases ++ defaultCases ++ indexCases ++ recursiveCases ++ selfFactCases
+    expect := "fn.erase" }] ++ binderCases ++ genericImplCases ++ heldCases ++ siblingEvidenceCases ++ arrayEvidenceCases ++ shapeLiftCases ++ superCases ++ superDictCases ++ paramDictCases ++ superAssocCases ++ superProjectionCases ++ bindingCases ++ snapBindingCases ++ assocSnapCases ++ paramVarCases ++ dictBindingCases ++ defaultCases ++ indexCases ++ recursiveCases ++ selfFactCases
 
 /-- A trait case as a program: `withDecls`, the trait `Flag`, the case's
 implementations and functions, and its `main`. -/

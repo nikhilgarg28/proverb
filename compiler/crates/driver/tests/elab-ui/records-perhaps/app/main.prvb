@@ -1,7 +1,7 @@
 use foundation::corp::{Corp, Holding};
 use std::perm::Charter;
 
-fn id<T: ?Discard>(x: T) -> T {
+fn id<T: ?Discard + ?Send>(x: T) -> T {
     x
 }
 

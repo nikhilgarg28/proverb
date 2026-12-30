@@ -5959,7 +5959,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             cx.sigs,
             &mut self.tys,
             Some(f),
-            &f.generics,
+            crate::queries::Place::of(f),
             t,
             show,
         )

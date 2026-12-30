@@ -28,6 +28,17 @@ error[P0225]: this implementation of `PartialEq` needs `<Record as Model>::M: Pa
    = `PartialEq` requires `<Self as Model>::M: PartialEquiv` of every type that implements it
 help: implement that trait for the type, or bound the implementation's type parameters so that it holds
 
+error[P0225]: `Nat` does not satisfy `Sum<bool>` required by `sum`
+   --> app/main.prvb:12:29
+    |
+ 12 | fn sum_bool(x: u32) needs(@(x + true > 0)) {}
+    |                             ^^^^^^^^ missing `Nat: Sum<bool>`
+   ::: foundation/logical/mod.prvb:451:14
+    |
+451 |     logic fn sum(a: Self, b: Rhs) -> Output;
+    |              --- the signature requires `Nat: Sum<bool>`
+help: provide an applicable implementation, or declare the required bound on the caller's type parameter
+
 error[P0200]: expected `<Nat as Sum<bool>>::Output`, found `{integer}`
   --> app/main.prvb:12:40
    |

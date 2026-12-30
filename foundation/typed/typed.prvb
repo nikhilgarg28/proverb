@@ -1313,6 +1313,16 @@ pub logic fn keep_record_missed(
     prove!(_) by |g: Goal| g.simplify(names!(keep_record)).check()
 }
 
+pub logic fn keep_record_hit(
+    a: Loc,
+    size: Nat,
+    b: Loc,
+    r: Rec,
+    m: @(store_hits(a, size, b, r.width) === true),
+) -> @(keep_record(a, size, b, Option::Some(r)) === Option::None) {
+    prove!(_) by |g: Goal| g.simplify(names!(keep_record)).check()
+}
+
 // The records after a write, place by place.
 pub logic fn after_store_at(m: Mem, a: Loc, fresh: Rec, b: Loc) -> @(
     (after_store(m, a, fresh).recs)(b)

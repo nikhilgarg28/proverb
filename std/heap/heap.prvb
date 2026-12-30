@@ -43,6 +43,7 @@ use foundation::mem::{
     layout_size,
     pow2_is_pow2,
 };
+use std::owning::{away, away_of, parted, parted_of, way_of};
 use std::alloc::{AllocId, Allocator, Issuer, Malloc, Raw, SYS, is_pow2};
 use std::loans;
 use std::loans::{Lent, Loans};
@@ -66,7 +67,12 @@ use foundation::corp::atomic::seen::{
 use foundation::corp::{
     Access,
     Corp,
+    Exact,
+    Over,
+    Types,
     View,
+    is_a,
+    is_record,
     clash,
     put_fresh,
     put_fresh_recs,
@@ -399,6 +405,55 @@ impl Corp for Heap {
     logic fn brings(l: Loc, w: Word, d: HeapStake) -> Prop;
 
     logic fn overwritten(l: Loc) -> Prop;
+}
+
+// A claim to a cell tells of its own cell alone, so a type's rights to the heap
+// may go to another thread when the types in its cells may (`corp.send`).
+impl Exact for Heap {
+    logic fn unseen(
+        v: View,
+        x: HeapStake,
+        rest: HeapStake,
+        l: Loc,
+        h: @(<Heap as Corp>::books(v, <HeapStake as Charter>::join(x, rest))),
+        not: @(!<Heap as Corp>::owns(x, l)),
+    ) -> @(
+        exists |o: HeapStake|
+            <Heap as Corp>::books(removed(v, l), <HeapStake as Charter>::join(x, o))
+    );
+
+    logic fn kept(
+        v: View,
+        x: HeapStake,
+        y: HeapStake,
+        rest: HeapStake,
+        l: Loc,
+        r: Rec,
+        before: @(<Heap as Corp>::books(v, <HeapStake as Charter>::join(x, rest))),
+        after: @(<Heap as Corp>::books(v, <HeapStake as Charter>::join(y, rest))),
+        at: @((v.recs)(l) === Option::Some(r)),
+        o: @(<Heap as Corp>::owns(y, l)),
+    ) -> @(<Heap as Corp>::owns(x, l));
+
+    logic fn stays(
+        v: View,
+        w: View,
+        x: HeapStake,
+        rest: HeapStake,
+        more: HeapStake,
+        l: Loc,
+        before: @(<Heap as Corp>::books(v, <HeapStake as Charter>::join(x, rest))),
+        after: @(<Heap as Corp>::books(w, <HeapStake as Charter>::join(x, more))),
+        o: @(<Heap as Corp>::owns(x, l)),
+    ) -> @((v.recs)(l) === (w.recs)(l));
+
+    logic fn alone(
+        b: Loc,
+        u: Word,
+        d: HeapStake,
+        l: Loc,
+        h: @(<Heap as Corp>::brings(b, u, d)),
+    ) -> @(!<Heap as Corp>::owns(d, l));
 }
 
 // What a cell holds (replaces `Empty`/`Full`).
@@ -993,6 +1048,144 @@ pub fn move_cells<T: ?Discard + ?Send, a: Loc, b: Loc, n: Nat>(
 // The snapshot in an initialized slot.
 pub logic fn filled<T: ?Discard + ?Send>(v: Snap<T>) -> Snap<Slot<T>>;
 
+// In the heap a claim has a way to what it owns itself, and to nothing else.
+pub logic fn heap_away(x: HeapStake, l: Loc, h: @(!<Heap as Corp>::owns(x, l))) -> @(
+    away<Heap>(x, l)
+);
+
+pub logic fn heap_way(x: HeapStake, l: Loc, h: @(!away<Heap>(x, l))) -> @(
+    <Heap as Corp>::owns(x, l)
+);
+
+// A run of cells owns values of its type, and whoever has the run is the only
+// one who owns them.
+pub logic fn run_has<T: ?Discard + ?Send>(
+    a: Loc,
+    xs: List<Snap<Slot<T>>>,
+    v: View,
+    rest: HeapStake,
+    l: Loc,
+    r: Rec,
+    h: @(<Heap as Corp>::books(v, <HeapStake as Charter>::join(run_of<T>(a, xs), rest))),
+    at: @((v.recs)(l) === Option::Some(r)),
+    o: @(<Heap as Corp>::owns(run_of<T>(a, xs), l)),
+) -> @(is_a<T>(r));
+
+pub logic fn run_sole<T: ?Discard + ?Send>(
+    a: Loc,
+    xs: List<Snap<Slot<T>>>,
+    l: Loc,
+    rest: HeapStake,
+    both: @(<HeapStake as Charter>::valid(<HeapStake as Charter>::join(run_of<T>(a, xs), rest))),
+) -> @(!<Heap as Corp>::owns(run_of<T>(a, xs), l) || !<Heap as Corp>::owns(rest, l));
+
+// What an atomic owns is its place for atomic steps.
+pub logic fn shared_record<T: Typed>(
+    a: Loc,
+    v: View,
+    rest: HeapStake,
+    l: Loc,
+    h: @(<Heap as Corp>::books(v, <HeapStake as Charter>::join(shared_cell<T>(a), rest))),
+    o: @(<Heap as Corp>::owns(shared_cell<T>(a), l)),
+) -> @((v.recs)(l) === Option::Some(atomic_rec<T>()));
+
+// If two together don't own what is at `l`, neither does.
+pub logic fn neither(
+    x: HeapStake,
+    y: HeapStake,
+    m: HeapStake,
+    l: Loc,
+    both: @(
+        <HeapStake as Charter>::valid(
+            <HeapStake as Charter>::join(x, <HeapStake as Charter>::join(y, m)),
+        )
+    ),
+    no: @(!<Heap as Corp>::owns(<HeapStake as Charter>::join(y, m), l)),
+) -> @(!<Heap as Corp>::owns(y, l) && !<Heap as Corp>::owns(m, l));
+
+pub logic fn heap_parted(
+    x: HeapStake,
+    rest: HeapStake,
+    l: Loc,
+    h: @(!<Heap as Corp>::owns(x, l)),
+) -> @(parted<Heap>(x, rest, l));
+
+// `x` without its rights to values.
+pub logic fn unvalued(x: HeapStake) -> HeapStake;
+
+pub logic fn unvalued_empty() -> @(
+    unvalued(<HeapStake as Charter>::empty()) === <HeapStake as Charter>::empty()
+);
+
+pub logic fn unvalued_join(
+    x: HeapStake,
+    y: HeapStake,
+    h: @(unvalued(x) === x),
+    k: @(unvalued(y) === y),
+) -> @(unvalued(<HeapStake as Charter>::join(x, y)) === <HeapStake as Charter>::join(x, y));
+
+pub logic fn unvalued_bytes(x: Span) -> @(unvalued(bytes_of(x)) === bytes_of(x));
+
+// The state of a claim to blocks and bytes that owns no value. The index is
+// its stake.
+#[derive(Phantom)]
+pub struct Storage {}
+
+impl State<HeapStake, HeapStake> for Storage {
+    logic fn holds(self: Snap<Self>, x: HeapStake) -> Prop;
+
+    logic fn stake(self: Snap<Self>, x: HeapStake) -> HeapStake;
+}
+
+impl Over<Heap, HeapStake> for Storage {
+    type Of = ();
+
+    logic fn over(
+        self: Snap<Self>,
+        i: HeapStake,
+        v: View,
+        rest: HeapStake,
+        l: Loc,
+        r: Rec,
+        h: @(<Heap as Corp>::books(v, <HeapStake as Charter>::join(Self::stake(self, i), rest))),
+        at: @((v.recs)(l) === Option::Some(r)),
+        plain: @(r.steps === false),
+        way: @(!parted<Heap>(Self::stake(self, i), rest, l)),
+    ) -> @(<() as Types>::have(r));
+}
+
+#[attr(Erase)]
+pub fn as_storage<x: HeapStake>(h: Holding<HeapStake, Heap, x>) -> (
+    c: corp::Claim<Heap, HeapStake, Storage, x>,
+)
+    needs(@(unvalued(x) === x));
+
+#[attr(Erase)]
+pub fn from_storage<x: HeapStake>(c: corp::Claim<Heap, HeapStake, Storage, x>) -> (
+    h: Holding<HeapStake, Heap, x>,
+)
+    needs(@(unvalued(x) === x));
+
+// The one who has a whole cell is the only one who owns what is in it.
+pub logic fn cell_sole<T: ?Discard + ?Send>(
+    a: Loc,
+    s: Snap<Slot<T>>,
+    l: Loc,
+    rest: HeapStake,
+    both: @(<HeapStake as Charter>::valid(<HeapStake as Charter>::join(cell_of<T>(a, s), rest))),
+) -> @(!<Heap as Corp>::owns(cell_of<T>(a, s), l) || !<Heap as Corp>::owns(rest, l));
+
+// A filled cell owns one record, that of its value.
+pub logic fn cell_record<T: ?Discard + ?Send>(
+    a: Loc,
+    x: Snap<T>,
+    v: View,
+    rest: HeapStake,
+    l: Loc,
+    h: @(<Heap as Corp>::books(v, <HeapStake as Charter>::join(cell_of<T>(a, filled<T>(x)), rest))),
+    o: @(<Heap as Corp>::owns(cell_of<T>(a, filled<T>(x)), l)),
+) -> @((v.recs)(l) === Option::Some(rec_of<T>(x, copyable<T>())));
+
 pub logic fn filled_is<T: ?Discard + ?Send>(v: Snap<T>) -> @(filled<T>(v) === Slot::Init(v));
 
 // Initialize the first spare slot and return the original range index.
@@ -1203,3 +1396,20 @@ pub logic fn nothing_else(
 pub logic fn all_overwritten(l: Loc) -> @(<Heap as Corp>::overwritten(l));
 
 pub logic fn nothing_owned() -> @(atomic::may_lie<Heap>(<HeapStake as Charter>::empty()));
+
+// Nobody gets at a value with a claim that doesn't own it (`corp.send`).
+pub logic fn heap_hidden(
+    v: View,
+    x: HeapStake,
+    y: HeapStake,
+    m: HeapStake,
+    l: Loc,
+    r: Rec,
+    h: @(
+        <Heap as Corp>::books(
+            v,
+            <HeapStake as Charter>::join(x, <HeapStake as Charter>::join(y, m)),
+        )
+    ),
+    not: @(!<Heap as Corp>::owns(y, l)),
+) -> @(corp::hidden<Heap>(y, l, r));

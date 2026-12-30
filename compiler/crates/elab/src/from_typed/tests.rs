@@ -4094,6 +4094,7 @@ fn a_member_read_through_the_interface_is_its_projection_at_the_arguments() {
         ],
         wheres: vec![],
         supers: vec![],
+        takes: vec![],
         families: BTreeMap::new(),
         projections: Default::default(),
         assocs: vec![],

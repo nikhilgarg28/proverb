@@ -852,6 +852,11 @@ pub struct Interface {
     /// of `params`.
     #[serde(default)]
     pub supers: Vec<(String, c::TmTree)>,
+    /// The bounds of the trait's own type parameters whose dictionaries the
+    /// interface takes between its associated types and those of `supers`
+    /// (`TraitDecl::param_dicts`, `core.check.trait`), in order.
+    #[serde(default)]
+    pub takes: Vec<ParamDict>,
     /// The types of its parameters that are not types themselves: an
     /// associated type with its own logical parameters is a family over
     /// them (`gen.assoc`).
@@ -859,6 +864,18 @@ pub struct Interface {
     families: BTreeMap<String, c::TmTree>,
     #[serde(skip)]
     projections: Projections,
+}
+
+/// A bound of a trait's type parameter whose dictionary the trait's
+/// interface takes.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ParamDict {
+    /// The parameter's position among the trait's type parameters.
+    pub param: usize,
+    /// The bound's trait, by its path.
+    pub r#trait: String,
+    /// The dictionary's type over the interface's parameters before it.
+    pub ty: c::TmTree,
 }
 
 /// The projection of each member of an [`Interface`] over the interface's
@@ -927,21 +944,25 @@ pub fn where_assoc(k: usize, n: &str) -> String {
 
 impl Interface {
     /// Its parameters with their types, which name the parameters before
-    /// them: each type in `Type`, or a family of types, then each
-    /// supertrait's dictionary.
+    /// them: each type in `Type`, or a family of types, then the
+    /// dictionaries of its parameters' bounds and of its supertraits.
     pub fn param_domains(&self) -> Vec<(String, c::TmTree)> {
-        let types = self.params.len() - self.supers.len();
-        self.params
-            .iter()
-            .enumerate()
-            .map(|(j, x)| match j.checked_sub(types) {
-                Some(s) => (x.clone(), self.supers[s].1.clone()),
-                None => {
-                    let family = self.families.get(x).cloned();
-                    (x.clone(), family.unwrap_or(c::TmTree::Sort { u: 1.into() }))
-                }
-            })
+        let (types, dicts) = self.params.split_at(self.types());
+        let types = types.iter().map(|x| {
+            let family = self.families.get(x).cloned();
+            (x.clone(), family.unwrap_or(c::TmTree::Sort { u: 1.into() }))
+        });
+        let takes = self.takes.iter().map(|d| &d.ty);
+        let of_dicts = takes.chain(self.supers.iter().map(|(_, ty)| ty));
+        types
+            .chain(dicts.iter().cloned().zip(of_dicts.cloned()))
             .collect()
+    }
+
+    /// How many of its parameters are types or families of them: all but
+    /// the dictionaries, which are the last.
+    fn types(&self) -> usize {
+        self.params.len() - self.takes.len() - self.supers.len()
     }
 
     /// The interface as Core's family of types: a function of its
@@ -2004,15 +2025,17 @@ impl Env {
         // A trait's logical members, from their declarations; a trait one
         // of whose members does not lower has no interface, and the member
         // reports why.
-        // A trait is built after the traits of its `where` bounds, whose
-        // interfaces its own names (`gen.trait.where`).
+        // A trait is built after the traits whose interfaces its own may
+        // name: those of its `where` bounds (`gen.trait.where`), its
+        // supertraits and those of its parameters' bounds.
         for (d, _) in order::rounds(
             &traits,
             |(d, _)| d.path_of(d.path),
             |(d, tr)| {
-                tr.wheres
-                    .iter()
-                    .map(|w| d.path_of(w.bound.r#trait))
+                let wheres = tr.wheres.iter().map(|w| &w.bound);
+                let params = tr.type_params.iter().flat_map(|q| &q.bounds);
+                (wheres.chain(&tr.supertraits).chain(params))
+                    .map(|b| d.path_of(b.r#trait))
                     .collect()
             },
         ) {
@@ -3029,7 +3052,7 @@ pub enum Elaborated {
     /// With its interface come the definitions of the decider it declares
     /// (`gen.std.decidable-eq`).
     Trait(
-        c::TraitDecl,
+        Box<c::TraitDecl>,
         Option<proverb_core::proof_kernel::Inductive>,
         Vec<proverb_core::proof_kernel::Definition>,
     ),
@@ -3770,8 +3793,20 @@ fn elaborate_with_reads(
             let slots = iface
                 .map(|i| env.adt_slots(&i.name))
                 .unwrap_or_else(|| trivial_slots(env, &name));
+            let param_decls = tys.ty_params(st, d.node, &tr.type_params)?;
+            let param_dicts = (iface.iter().flat_map(|i| &i.takes))
+                .map(|dict| {
+                    // the bound written, else a supertrait's of one
+                    let q = &param_decls[dict.param];
+                    let r#trait = env.core_trait(&dict.r#trait);
+                    let written = q.bounds.iter().find(|b| b.r#trait == r#trait);
+                    let bound = written.cloned().unwrap_or_else(|| c::Bound::new(r#trait));
+                    (q.name, bound)
+                })
+                .collect();
             let trait_decl = c::TraitDecl {
-                param_decls: tys.ty_params(st, d.node, &tr.type_params)?,
+                param_decls,
+                param_dicts,
                 marked_params: std::iter::once("Self")
                     .chain(tr.type_params.iter().map(|p| p.name.as_str()))
                     .enumerate()
@@ -3816,7 +3851,7 @@ fn elaborate_with_reads(
                         iface
                             .iter()
                             .flat_map(|i| &i.assocs)
-                            .filter(|n| super_assoc(n).is_some())
+                            .filter(|n| other_assoc(n).is_some())
                             .map(c::Name::from),
                     )
                     .collect(),
@@ -3834,7 +3869,7 @@ fn elaborate_with_reads(
                         iface
                             .iter()
                             .flat_map(|i| &i.assocs)
-                            .filter(|n| super_assoc(n).is_some())
+                            .filter(|n| other_assoc(n).is_some())
                             .map(c::Name::from),
                     )
                     .collect(),
@@ -3905,7 +3940,7 @@ fn elaborate_with_reads(
                     });
                 }
             }
-            Ok(Elaborated::Trait(trait_decl, inductive, deciders))
+            Ok(Elaborated::Trait(Box::new(trait_decl), inductive, deciders))
         }
         t::DeclKind::Impl(i) => {
             let Some(tr) = &i.r#trait else {
@@ -4026,11 +4061,27 @@ fn elaborate_with_reads(
             if let Some(iface) = env.interfaces.get(path) {
                 for (n, m) in iface.assocs.iter().zip(models) {
                     if !assoc_tys.iter().any(|(a, _)| a == n) {
-                        // a supertrait's is a type, as its implementation has it
+                        // a supertrait's is a type, as its implementation has
+                        // it, and so is that of a parameter's bound
                         let of_super = super_assoc(n).and_then(|(s, m)| super_type(d, i, s, m));
-                        let ty = match of_super {
-                            Some(u) => tys.ty(st, d.node, u)?,
-                            None => logical_ty(st, &m, c::Form::Plain),
+                        let ty = match (of_super, param_assoc(n)) {
+                            (Some(u), _) => tys.ty(st, d.node, u)?,
+                            (None, Some((k, s, m))) => {
+                                let r = param_met(d, i, k, s);
+                                let (Some(r), Some(&u)) = (r, tr.args.get(k)) else {
+                                    return unsupported(d.node, UNMET_ARGUMENT);
+                                };
+                                let at = [tys.ty(st, d.node, u)?];
+                                let ev = tys.evidence(st, d.node, r, &at, &[])?;
+                                let mut ty = assoc_of(env, s, m, at.into());
+                                if let c::Ty::Assoc { args, evidence, .. } = &mut ty
+                                    && !matches!(args[0], c::Ty::Param { .. })
+                                {
+                                    *evidence = c::Evidence(vec![ev].into());
+                                }
+                                ty
+                            }
+                            (None, None) => logical_ty(st, &m, c::Form::Plain),
                         };
                         assoc_tys.push((c::Name::new(n), ty));
                     }
@@ -4265,6 +4316,44 @@ fn super_assoc(n: &str) -> Option<(&str, &str)> {
     n.strip_prefix(SUPER_ASSOC)?.split_once('.')
 }
 
+/// The interface's hidden associated type for the associated type `n` of
+/// the trait `s`, a bound of the trait's type parameter `i`, where a member
+/// names it or the type of a dictionary does: fixed wherever the trait is
+/// applied, by that type of the argument. `n` may itself be hidden, in `s`'s
+/// interface.
+const PARAM_ASSOC: &str = "$param";
+
+fn param_assoc_name(i: usize, s: &str, n: &str) -> String {
+    format!("{PARAM_ASSOC}{i}.{s}.{n}")
+}
+
+fn param_assoc(n: &str) -> Option<(usize, &str, &str)> {
+    let (i, rest) = n.strip_prefix(PARAM_ASSOC)?.split_once('.')?;
+    let (s, n) = rest.split_once('.')?;
+    Some((i.parse().ok()?, s, n))
+}
+
+/// The trait and the name of the associated type that the hidden one `n`
+/// stands for: a supertrait's or that of a bound of a type parameter.
+fn other_assoc(n: &str) -> Option<(&str, &str)> {
+    super_assoc(n).or_else(|| param_assoc(n).map(|(_, s, n)| (s, n)))
+}
+
+/// What meets the bound on the trait `s` of the `k`th type parameter of the
+/// trait that `i` implements.
+fn param_met<'a>(
+    d: &t::TypedDecl,
+    i: &'a t::ImplDecl,
+    k: usize,
+    s: &str,
+) -> Option<&'a t::ImplRef> {
+    let met = i.argument_impls.get(k)?;
+    let (_, r) = met.iter().find(|(p, _)| d.path_of(*p) == s)?;
+    r.as_ref()
+}
+
+const UNMET_ARGUMENT: &str = "a trait argument not known to meet its bounds";
+
 /// The run-time structs and enums on the way to their layouts
 /// ([`Env::adts`]), with what waits for those.
 struct Layouts<'a, 't> {
@@ -4449,6 +4538,7 @@ fn build_interface(
         supers: vec![],
         families,
         projections: Projections::default(),
+        takes: vec![],
     };
     let built = (|| -> Option<()> {
         for (k, (w, (j, js, field))) in tr.wheres.iter().zip(bounds).enumerate() {
@@ -4562,7 +4652,9 @@ fn build_interface(
                     iface.params.push(q.name.clone());
                 }
             }
-            match iface_supers(env, d, tr, &path, &mut iface) {
+            let whole = iface_supers(env, d, tr, &path, &mut iface)
+                .and_then(|()| iface_takes(env, d, tr, &mut iface));
+            match whole {
                 Ok(()) => Some(iface),
                 Err(why) => {
                     env.refused_supers.insert(path, why.to_string());
@@ -4579,13 +4671,19 @@ fn build_interface(
 /// projected from it.
 fn super_projection(env: &Env, n: &str, recv: c::Ty) -> Option<c::Ty> {
     let (s, name) = super_assoc(n)?;
-    Some(c::Ty::Assoc {
+    Some(assoc_of(env, s, name, vec![recv]))
+}
+
+/// The associated type `name` of the trait `s` at `at`, a type parameter's
+/// or `Self`'s, which carries no evidence.
+fn assoc_of(env: &Env, s: &str, name: &str, at: Vec<c::Ty>) -> c::Ty {
+    c::Ty::Assoc {
         r#trait: env.core_trait(s).into(),
         name: name.to_string().into(),
-        args: vec![recv].into(),
+        args: at.into(),
         indices: vec![].into(),
         evidence: Default::default(),
-    })
+    }
 }
 
 /// The associated type `n` of the supertrait `s` of the trait that the
@@ -4831,6 +4929,143 @@ fn iface_supers(
     Ok(())
 }
 
+/// A bound whose trait's logic uses a bound of its own parameter, applied to
+/// an argument that is no type parameter: Core's bound has no place for the
+/// argument's evidence.
+const CONCRETE_ARGUMENT: &str = "a bound on a trait whose logic uses its parameter's bounds, \
+    at an argument that is not a type parameter";
+const PARAM_SNAPSHOT: &str = "a trait's logic that names `Snap` of an associated type of one of \
+    its parameters, or passes the parameter to a logic fn";
+const PARAM_INDEXED: &str = "a trait's logic that names an associated type with logical \
+    parameters of one of its parameters";
+const PARAM_SUPER: &str = "a trait's logic that names an associated type that a parameter has \
+    by a supertrait of its bound, which the parameter's bounds do not list";
+
+/// The bounds of the type parameters of the trait `tr` that a member type of
+/// `iface`, or the type of a supertrait's dictionary, names, added to it: the
+/// associated types as hidden ones ([`PARAM_ASSOC`]), then the dictionaries
+/// ([`Interface::takes`]), each after those of its supertraits that its own
+/// interface takes. Only a bound without arguments is one of them; one with
+/// arguments that is named stays an unknown name.
+fn iface_takes(
+    env: &Env,
+    d: &t::TypedDecl,
+    tr: &t::TraitDecl,
+    iface: &mut Interface,
+) -> Result<(), &'static str> {
+    let named = |iface: &Interface, p: &str| {
+        let members = iface.members.iter().map(|(_, ty)| ty);
+        let supers = iface.supers.iter().map(|(_, ty)| ty);
+        members.chain(supers).any(|ty| ty.any_var(&|v| v == p))
+    };
+    fn add(env: &Env, s: &str, chosen: &mut Vec<String>) {
+        if chosen.iter().any(|c| c == s) {
+            return;
+        }
+        for (t, _) in env.interfaces.get(s).iter().flat_map(|si| &si.supers) {
+            add(env, t, chosen);
+        }
+        chosen.push(s.to_string());
+    }
+    for (i, q) in tr.type_params.iter().enumerate() {
+        let written: Vec<&t::TraitRef> = (q.bounds.iter())
+            .filter(|b| b.args.is_empty() && b.indices.is_empty())
+            .filter(|b| d.path_of(b.r#trait) != MODEL)
+            .collect();
+        let is_written = |s: &str| written.iter().any(|b| d.path_of(b.r#trait) == s);
+        let mut closure: Vec<&str> = vec![];
+        for b in &written {
+            let s = d.path_of(b.r#trait);
+            for s in std::iter::once(s).chain(env.supers_of(s)) {
+                if !closure.contains(&s) {
+                    closure.push(s);
+                }
+            }
+        }
+        let mut chosen = vec![];
+        for s in &closure {
+            let x = c::kernel::dict_name(&q.name, &env.core_trait(s));
+            if env.interfaces.contains_key(*s) && named(iface, &x) {
+                add(env, s, &mut chosen);
+            }
+        }
+        // the associated types, those of the dictionaries' types included
+        let hide = |iface: &mut Interface, s: &str, n: &str| {
+            if !is_written(s) {
+                return Err(PARAM_SUPER);
+            }
+            let indexed = env.indexed_assocs.get(s).into_iter().flatten();
+            if indexed.into_iter().any(|x| x == n) {
+                return Err(PARAM_INDEXED);
+            }
+            let x = c::kernel::model_name(&c::kernel::assoc_name(&q.name, s, n));
+            iface.hide(tr, param_assoc_name(i, s, n), x);
+            Ok(())
+        };
+        for s in &closure {
+            let own = env.trait_assocs.get(*s).into_iter().flatten();
+            let of_wheres = (env.interfaces.get(*s).into_iter())
+                .flat_map(|si| &si.assocs)
+                .filter(|n| n.starts_with("$where"));
+            for n in own.chain(of_wheres) {
+                let snapshot = c::kernel::assoc_name(&q.name, s, n);
+                if named(iface, &c::kernel::model_name(&snapshot)) {
+                    hide(iface, s, n)?;
+                }
+                if named(iface, &snapshot) {
+                    return Err(PARAM_SNAPSHOT);
+                }
+            }
+        }
+        for s in chosen {
+            let si = &env.interfaces[&s];
+            if !si.families.is_empty() {
+                return Err(PARAM_INDEXED);
+            }
+            let model = c::kernel::model_name(&q.name);
+            let mut vals = vec![c::TmTree::Var { x: model }];
+            for n in &si.assocs {
+                // as `Types::assoc_term` names them at the parameter
+                let x = if n == RECEIVER_SNAPSHOT {
+                    iface.hide(tr, format!("{ARGUMENT_SNAPSHOT}{i}"), q.name.clone());
+                    q.name.clone()
+                } else if assoc_snapshot(n).is_some() {
+                    return Err(PARAM_SNAPSHOT);
+                } else {
+                    let (of, n) = super_assoc(n).unwrap_or((s.as_str(), n));
+                    let fixed = (written.iter())
+                        .filter(|b| d.path_of(b.r#trait) == of)
+                        .flat_map(|b| &b.bindings)
+                        .find(|(m, _)| m == n);
+                    if let Some((_, u)) = fixed {
+                        let image = Types::new(env, d).image(d.node, *u);
+                        vals.push(image.map_err(|_| PARAM_INDEXED)?);
+                        continue;
+                    }
+                    hide(iface, of, n)?;
+                    c::kernel::model_name(&c::kernel::assoc_name(&q.name, of, n))
+                };
+                vals.push(c::TmTree::Var { x });
+            }
+            vals.extend(si.super_dicts_at(env, &q.name));
+            let ty = c::tree::apps(
+                c::tree::c(&si.name, &vec![1; env.adt_slots(&si.name).len()]),
+                vals,
+            );
+            let x = c::kernel::dict_name(&q.name, &env.core_trait(&s));
+            // after the types and the parameters' dictionaries so far
+            let at = iface.params.len() - iface.supers.len();
+            iface.params.insert(at, x);
+            iface.takes.push(ParamDict {
+                param: i,
+                r#trait: s,
+                ty,
+            });
+        }
+    }
+    Ok(())
+}
+
 /// The type of the dictionary of the supertrait `s`, applied as `b` to
 /// arguments over the trait's own parameters (`core.check.trait`): its
 /// interface at `Self`'s model, at the models of the arguments, and at
@@ -4846,7 +5081,10 @@ fn applied_super_dict(
     b: &t::TraitRef,
 ) -> Option<c::TmTree> {
     let si = &env.interfaces[s];
-    if !si.supers.is_empty() || si.params.len() != 1 + b.args.len() + si.assocs.len() {
+    if !si.supers.is_empty()
+        || !si.takes.is_empty()
+        || si.params.len() != 1 + b.args.len() + si.assocs.len()
+    {
         return None;
     }
     let tys = Types::new(env, d);
@@ -8493,6 +8731,16 @@ impl Types<'_> {
                 // a supertrait's associated type is that of the receiver
                 let me = c::Ty::Param { name: recv.into() };
                 if let Some(ty) = super_projection(self.env, n, me) {
+                    bindings.push((n.into(), ty));
+                    continue;
+                }
+                // that of a parameter's bound is the argument's
+                if let Some((i, s, m)) = param_assoc(n) {
+                    let at = &out.args[i];
+                    if !matches!(at, c::Ty::Param { .. }) {
+                        return unsupported(node, CONCRETE_ARGUMENT);
+                    }
+                    let ty = assoc_of(self.env, s, m, vec![at.clone()]);
                     bindings.push((n.into(), ty));
                     continue;
                 }
