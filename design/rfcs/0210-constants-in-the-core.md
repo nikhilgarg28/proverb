@@ -1,6 +1,6 @@
 # RFC 0210: constants from what the core has
 
-- **Status:** draft
+- **Status:** proposed
 - **Issue:** issues/constants.md
 - **Supersedes:** none
 
