@@ -685,3 +685,83 @@ commit, `6537054e`. Name resolution and type checking exceeded that
 baseline by 32.59% and 19.19%. Against #914 on identical generated
 files the corresponding increases were 3.83% and 2.37%. Both
 performance checks remain open. No exception was applied to #994.
+
+### 2026-12-30, five rules and the structural pilot
+
+The [review](https://github.com/nikhilgarg28/proverb/pull/994#pullrequestreview-6563350999)
+and [landing clarification](https://github.com/nikhilgarg28/proverb/pull/994#issuecomment-8227756087)
+keep this work on #994, with #914 unmerged. The RFC is a draft.
+[ImagePieces](../lean/Proverb/CoreSpec/ImagePieces.lean) checks the
+five local rules. Their conclusion is directional. Identity does not
+inspect a type parameter. Joined prefixes fix the next offset. Element
+count remains observable even for empty cells. A logical field needs
+a well-typed witness and no duties. A hole accepts data in one direction.
+The intermediate layout must fit in a composition. Conditional fit on
+both sides would incorrectly make an impossible intermediate sufficient.
+
+A second review found two missing hypotheses. A proof about a whole
+value must also describe a window at an arbitrary offset to be used
+inside a record. A child can be opened only if the parent accounts
+for the same value and every duty of the child. The new proofs state
+both requirements. A pointer's typed seal can survive a copy of the
+underlying copyable pointer. An extra mark still prevents duplication.
+The production audit checked 109 public theorems and rejected 33 mutations.
+This is a conditional result. The supplying codecs and the translation
+of raw and pure fields still have to meet `WellFormed`. Revisit shared
+claims, thread markers, atomics and owners when integrating main.
+
+**Decision for the owner.** Should `&[Log]` project to `&[u32]` by
+`coerce_ref` when `Log` also holds an arbitrary logical history?
+The recommendation is to keep the reversible API unchanged and add a
+directional element projection for slices. Two one-element slices with
+the same number and histories 1 and 2 project to the same slice. The
+current postcondition, `parts_back` and `parts_one`, would prove the
+histories equal. [Whole.history](../lean/Proverb/CoreSpec/PieceCoerce.lean)
+shows the contradiction. Changing the postcondition of `coerce_ref`
+would require a separate compatibility decision and changes to every
+client relying on that implication. A directional projection needs the
+runtime source count, a pointwise witness and stable read permission.
+
+The size comparison uses the five Rust sources under
+`compiler/crates/core/src/chapter13` below. Stop at the first
+`#[cfg(test)]`, then exclude empty lines and lines whose first token
+starts with `//`. This reproduces both review totals.
+
+| File | #914 | Reviewed #994 | Local rule pilot |
+|---|---:|---:|---:|
+| `coerce.rs` | 175 | 136 | 148 |
+| `coerce/rules.rs` | 537 | 632 | 687 |
+| `coerce/route.rs` | 0 | 239 | 246 |
+| `protection.rs` | 0 | 430 | 474 |
+| `protection/contract.rs` | 0 | 47 | 47 |
+| Total | 712 | 1,484 | 1,602 |
+
+The prototype misses the size target. The five image rules cannot
+by themselves prove a reversible structural relation. The structural
+pilot still checks a route, generates conditions and checks the stored
+contract. Deleting those checks in isolation would allow a hand-written
+Core definition to choose what a successful comparison proves.
+[PieceCoerce](../lean/Proverb/CoreSpec/PieceCoerce.lean) derives the
+stronger laws from two round trips through canonical parts plus an
+independent correspondence to storage. The next experiment should give
+Foundation the typed projection and constructor for each endpoint and
+have it construct these two proofs. Measure that replacement against the
+same baseline before migrating another operation.
+
+[CanonicalParts](../spikes/representation-proofs/CanonicalParts.prvb)
+tests the mathematical part of that experiment in Proverb. One endpoint
+is its own key. The other supplies an ordinary projection and constructor.
+The two round trips imply existence and uniqueness. A separate proof of
+`reinterprets` for the changed child justifies a move at an arbitrary
+generic prefix. Both directions run on all three backends. No new trust
+is needed for these proofs. The missing part is supplying these typed
+operations to a generic Foundation strategy with the proper visibility
+and layout evidence, and connecting its result to the public contracts.
+
+[FieldProofs](../spikes/representation-proofs/FieldProofs.prvb) shows the
+other case. A directional projection can keep the original history with
+the owner. The driver rejects the reversible slice claim above. All 107
+rejection cases in the five affected topics still failed at their expected
+diagnostics, including the package cases. Both new examples exported
+and replayed. Replacing just the nested field proof with `True.intro`
+in a separate accepted Core program failed at `core.check.call`.

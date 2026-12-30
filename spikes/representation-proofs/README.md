@@ -376,3 +376,59 @@ original place protocol. The theorems give no authority to open foreign
 memory or other protected protocols. A general escaping lens still needs
 a proof for temporarily uninitialized fields and nested loans. The owned
 transition requires the entire exclusive carve and the original receipt.
+
+## Local proofs and reversible conversions
+
+The revised [draft](../../design/rfcs/0187-proof-directed-reinterpretation.md)
+separates two obligations. The [image rules](../../lean/Proverb/CoreSpec/ImagePieces.lean)
+prove that a particular target can inhabit the same storage. The
+[structural laws](../../lean/Proverb/CoreSpec/PieceCoerce.lean) require
+a unique value on **both** sides. Here are two clients of the release
+compiler on this branch. Both return 42. Neither uses a trusted declaration.
+
+* [FieldProofs](FieldProofs.prvb) supplies a theorem about a nested
+  field and chooses a history of 99. The caller still knows that
+  history after projecting the owner. The slice operation returns
+  one element. A whole-slice projection would need a directional
+  contract and a proof about the count and each element.
+* [CanonicalParts](CanonicalParts.prvb) uses the snapshot of
+  `Local<T>` as a common key. The source has the identity presentation.
+  The destination projects an `Id` and rebuilds it. Ordinary Proverb
+  proves that each key has exactly one result by applying the two
+  round trips. The proof works for an arbitrary prefix `T`. To move
+  either way the caller also proves the field image. A bijection on its
+  own says nothing about offsets or the preservation of obligations.
+
+Run the following with a release driver on this branch.
+
+```sh
+for example in FieldProofs CanonicalParts
+do
+    file="spikes/representation-proofs/$example.prvb"
+    proverb check "$file" --offline || exit 1
+    for backend in c cranelift llvm
+    do
+        for profile in dev release
+        do
+            code=0
+            proverb run "$file" --offline --backend "$backend" --profile "$profile" || code=$?
+            test "$code" = 42 || exit 1
+        done
+    done
+done
+```
+
+In independent runs on `CanonicalParts`, removing the universal
+uniqueness proof in `select`, building a constant zero in the constructor
+passed to `select`, and removing the `u32` to `Id` image proof each gave
+P0312. The checker can also infer uniqueness for this particular record.
+The generic lemma proves the result independently of that inference.
+A driver test replaces just the child evidence in an otherwise valid
+export. Replaying the original succeeds and replaying the edit fails
+with `core.check.call`.
+
+These clients supply the typed projections by hand. The compiler still
+uses its own structural matcher and generates conditions for `coerce`.
+The [issue](../../issues/proof-directed-reinterpretation.md) records the
+remaining differences and the [measurements](compile_time.md) compare
+the implementations.
