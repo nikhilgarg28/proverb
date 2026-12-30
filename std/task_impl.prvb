@@ -1,0 +1,13 @@
+// Waiting: the bodies of task.prvb.
+
+fn wait_until_woken(a: &Atomic<u32>, old: u32) needs(&mut Suspend, &Deadlock) {
+    a.wait_while(old)
+}
+
+fn wake_one(a: &Atomic<u32>) {
+    a.wake(false)
+}
+
+fn wake_all(a: &Atomic<u32>) {
+    a.wake(true)
+}
