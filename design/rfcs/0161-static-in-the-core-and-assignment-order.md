@@ -1,6 +1,6 @@
 # RFC 0161: `Static<T>` in the core, and the order of `x += e`
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/static-in-the-core.md
 - **Supersedes:** none
 

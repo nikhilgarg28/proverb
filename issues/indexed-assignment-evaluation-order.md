@@ -23,5 +23,5 @@ observable difference for a decision.
 
 ### 2026-12-26
 Every assignment evaluates its right side first. RFC 0148 says so for places with an index or a step. On a
-decision card the owner chose the same for `x += e`. The rule is `ops.assign.order`, written by RFC 0161. In the
+decision card Nikhil chose the same for `x += e`. The rule is `ops.assign.order`, written by RFC 0161. In the
 example, `a[i] = { i = 2; 9 }` writes the element at 2.

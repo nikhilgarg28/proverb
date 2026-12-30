@@ -5,7 +5,7 @@ only the current rules; the history lives here.
 
 ## 2026-12-30
 
-### `Static<T>` in the core, and the order of `x += e` (RFC 0161, proposed)
+### `Static<T>` in the core, and the order of `x += e` (RFC 0161, accepted)
 
 - Every assignment runs its right side first, `x += e` too (`ops.assign.order`).
 - The core forms a handle with `&static p` and reads it with `static_get` (`core.check.static-addr`), and a static

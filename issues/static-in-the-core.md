@@ -1,7 +1,8 @@
 # Accept RFC 0161, `Static<T>` in the core and the order of `x += e`?
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** RFC 0161, accepted 2026-12-30
 - **Blocks:** none
 - **Rules:** `core.check.static-addr`, `core.syntax.types`, `core.syntax.places`, `core.syntax.decls`, `core.dyn.static`, `ops.assign.order`, `elab.element`
 
@@ -20,3 +21,6 @@ The recommendation is to accept.
 
 ### 2026-12-26
 Opened with the RFC.
+
+### 2026-12-30
+Nikhil accepted the RFC on a decision card.
