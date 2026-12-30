@@ -641,7 +641,10 @@ pub fn main() -> u32 needs(Abort) { kernel(7) }",
         false,
     );
     assert_eq!(text.matches("call i32 @fputs(").count(), 1, "{text}");
-    assert!(text.matches("call void @pv_abort(ptr").count() >= 2, "{text}");
+    assert!(
+        text.matches("call void @pv_abort(ptr").count() >= 2,
+        "{text}"
+    );
 }
 
 /// A conversion that Core proved exact says so to LLVM; one that drops bits
