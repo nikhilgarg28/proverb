@@ -1,3 +1,4 @@
+use proverb_codegen::c_call::Convention;
 use std::path::PathBuf;
 
 pub const HELP: &str = "\
@@ -21,11 +22,14 @@ Over it, the least recently used ones are removed.
                               (default: --cache for dev, --no-cache for release)
   --jit | --aot               run: compile into memory, or write an executable first
                               (default: --jit for dev on Linux x86-64, else --aot)
-  --backend cranelift|llvm|c   Linux x86-64: dev uses Cranelift, release LLVM O3;
+  --backend cranelift|llvm|c   dev uses Cranelift, release LLVM O3, on Linux on
+                              x86-64 and 64-bit ARM and on macOS on Apple silicon;
                               other hosts default to C
-  --target-cpu <cpu>          processors an LLVM build may run on: x86-64 (default),
-                              x86-64-v2, x86-64-v3, x86-64-v4, or native (this one);
-                              also sets cfg(target_feature = ..), so check takes it
+  --target-cpu <cpu>          processors an LLVM build may run on: x86-64, x86-64-v2,
+                              x86-64-v3, x86-64-v4, generic (64-bit ARM), apple-m1, or
+                              native (this one); the default is the oldest that the
+                              system runs on; also sets cfg(target_feature = ..), so
+                              check takes it
   --emit <kind>               exe (default), obj, c, header, clif, or llvm-ir;
                               all except exe are libraries with no host launcher
   -o, --output <path>          output file (default: target/<profile>/<name>[suffix])
@@ -434,7 +438,9 @@ impl Options {
             && matches!(mode, Mode::Run | Mode::Test)
             && backend.is_none_or(|backend| backend == Backend::Cranelift);
         result.jit = match jit {
-            Some(true) if !cfg!(jit) => return Err("--jit needs Linux on x86-64".into()),
+            Some(true) if !cfg!(jit) => {
+                return Err("--jit needs Linux on x86-64 or ARM, or macOS on ARM".into());
+            }
             Some(true) if !possible => {
                 return Err(
                     "--jit compiles with Cranelift; leave out --backend and --toolchain".into(),
@@ -450,13 +456,9 @@ impl Options {
             Emit::C | Emit::Header => Backend::C,
             Emit::Clif => Backend::Cranelift,
             Emit::LlvmIr => Backend::Llvm,
-            _ if result.release && cfg!(all(target_os = "linux", target_arch = "x86_64")) => {
-                Backend::Llvm
-            }
-            _ if !result.release && cfg!(all(target_os = "linux", target_arch = "x86_64")) => {
-                Backend::Cranelift
-            }
-            _ => Backend::C,
+            _ if Convention::host().is_none() => Backend::C,
+            _ if result.release => Backend::Llvm,
+            _ => Backend::Cranelift,
         });
         if let Some(cpu) = result.target_cpu {
             let llvm = result.emit != Emit::Header && result.backend == Backend::Llvm;
