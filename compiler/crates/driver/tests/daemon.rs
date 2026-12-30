@@ -480,7 +480,7 @@ fn a_saved_source_is_checked_before_the_next_command() {
 
 /// A run after an edit links what changed again, and what an earlier program
 /// had is still there.
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[cfg(jit)]
 #[test]
 fn a_program_in_memory_goes_on_from_the_last_one() {
     const FIRST: [&str; 5] = ["2u32", "30u32", "5u32", "7u32", "(x: u32)"];
