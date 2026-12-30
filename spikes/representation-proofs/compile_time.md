@@ -461,3 +461,83 @@ timer. Its median paired change on the repeat was −0.18%. The CPU
 budget uses the entire process, and the repository separately checks
 per-stage instructions against the merge base. Neither establishes
 an elapsed-time bound for a particular stage.
+
+## Short serial tails, 2026-12-30
+
+At `7c9ad17f`, switching stores after 8,192 term slots brought the
+long-function instruction check to 888,106,547 instructions, 14.92%
+above the merge base. There are only 20 long functions. Setting up
+a worker discards useful caches, and a short tail gives it little
+opportunity to reuse the replacements. At `b40568d1` the serial
+checker keeps its store if less than one full batch of 64 jobs remains.
+The same workload took 685,131,624 instructions, 11.34% below the
+merge base. The parallel path is unchanged.
+
+These [samples](compile_time_samples.jsonl) use the same release flags
+and #914 control. As above, CPU is process time in milliseconds, Core
+is elapsed time in the checking stage and the change compares column
+medians. The new build exported the same five programs and proof
+terms after excluding the library identity.
+
+```sh
+taskset -c 3 python3 "$bench" "$OLD" "$NEW" --samples 101 --std-samples 11 --cases varied fixed coerce ordinary reader std --timings
+taskset -c 2,3 python3 "$bench" "$OLD" "$NEW" --samples 101 --threads 2 --cases varied fixed coerce ordinary reader --timings
+taskset -c 2,3 python3 "$bench" "$OLD" "$NEW" --samples 201 --threads 2 --cases varied --timings
+```
+
+| Run | Case | Pairs | #914 CPU | #994 CPU | CPU change | Core change |
+|---|---|---:|---:|---:|---:|---:|
+| `tail-1` | varied | 101 | 692.54 | 702.83 | +1.49% | +7.08% |
+| `tail-1` | fixed | 101 | 484.46 | 461.10 | -4.82% | -23.69% |
+| `tail-1` | coerce | 101 | 466.30 | 480.21 | +2.98% | -6.50% |
+| `tail-1` | ordinary | 101 | 380.15 | 383.22 | +0.81% | -5.93% |
+| `tail-1` | reader | 101 | 572.56 | 588.36 | +2.76% | -22.62% |
+| `tail-1` | std | 11 | 15,871.16 | 15,750.19 | -0.76% | – |
+| `tail-2` | varied | 101 | 544.37 | 577.18 | +6.03% | +14.07% |
+| `tail-2` | fixed | 101 | 532.70 | 400.24 | -24.86% | -58.68% |
+| `tail-2` | coerce | 101 | 423.17 | 380.42 | -10.10% | -28.51% |
+| `tail-2` | ordinary | 101 | 298.58 | 297.63 | -0.32% | -25.14% |
+| `tail-2` | reader | 101 | 392.81 | 405.43 | +3.21% | -20.05% |
+| `repeat-tail-2` | varied | 201 | 475.68 | 508.92 | +6.99% | +10.49% |
+
+**The 5% CPU budget remains open.** Ten of eleven comparisons are
+within budget. Varied lengths with two workers exceeded it in both
+runs. The 201-pair repeat used 33.24 ms more CPU per 1,000 functions.
+131 of those pairs exceeded 5%. The corresponding elapsed Core timer
+rose 10.49%. The 4.93% result on the previous release was marginal
+and did not hold up on repetition.
+
+### Instruction counts
+
+These are the repository's Callgrind workloads. The local
+`xtask bench-gate-run --base origin/main` run at `43aa345f` supplied
+the base counts at the common ancestor `6537054e`. Reused the exact
+generated files in `compiler/target/bench` and the same `bench-one`
+commands, counting the measured function and dividing by the reported
+`per` as `xtask` does. The #994 column uses `b40568d1` for Core,
+elaboration, filling and std. The source, resolution and type-checking
+rows are from `7c9ad17f`, before the change confined to Core body
+scheduling. Rebuilt #914 at `5a13be68` for the two front-end rows.
+The package consists of twenty copies of the same litmus files.
+
+| Case | Merge base | #914 | #994 | #994 vs base |
+|---|---:|---:|---:|---:|
+| small | 232,700,964 | – | 149,077,972 | -35.94% |
+| long | 772,799,270 | – | 685,131,624 | -11.34% |
+| source | 385,969,747 | – | 347,561,984 | -9.95% |
+| package | 7,765,950,991 | 9,917,401,980 | 10,297,187,743 | +32.59% |
+| types | 39,717,058,998 | 46,244,404,783 | 47,338,938,074 | +19.19% |
+| elab | 1,105,737,667 | – | 1,113,416,468 | +0.69% |
+| fill | 177,955,724 | – | 94,238,963 | -47.04% |
+| std/line | 537,480 | – | 540,525 | +0.57% |
+
+The instruction check against the merge base still fails on name
+resolution and type checking. The same inputs show that #994 adds
+3.83% and 2.37% respectively on top of #914. The older exception on
+#914 does not apply here. The one-copy profiles spent 106,892,980
+of 1,080,272,282 resolution instructions in derive expansion. Name
+lookup, path handling and walking the generated syntax also cost
+time. In the type checker, looking up resolved uses and finding syntax
+children accounted for 4.35% and 4.15% of 4,421,733,552 instructions.
+Those profiles include the embedded library. Multiplying their
+numbers by twenty would count the library twenty times.

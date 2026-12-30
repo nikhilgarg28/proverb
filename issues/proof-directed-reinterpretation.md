@@ -664,3 +664,24 @@ clients. Lean again accepted the 12,573 library judgments with the same
 programs. Instance selection agreed on 894 Core and 260 source programs.
 Erasure agreed on 854 programs including specialization, shared bodies
 and the size threshold.
+
+### 2026-12-30, serial tails and the two controls
+
+At `b40568d1` a serial pass continues directly when fewer than 64 jobs
+remain. The long-function instruction count fell from 888,106,547 to
+685,131,624. The Core suite passed all 169 tests again, including
+serial and parallel replay. All 141 conversion, byte, memory and
+policy tests and 22 proof clients passed. The five timing workloads
+retained their proofs. The library, source, instance and erasure
+comparisons with Lean repeated with the same results. The separate
+80-test type suite finished, including agreement across worker counts.
+
+The [new samples and instruction counts](../spikes/representation-proofs/compile_time.md#short-serial-tails-2026-12-30)
+supersede the marginal CPU result above. With two workers, 1,000
+distinct array lengths took 6.03% more CPU than #914 in 101 pairs and
+6.99% more in a further 201 pairs. The other ten comparisons stayed
+within 5%. The repository instruction gate compares with an older
+commit, `6537054e`. Name resolution and type checking exceeded that
+baseline by 32.59% and 19.19%. Against #914 on identical generated
+files the corresponding increases were 3.83% and 2.37%. Both
+performance checks remain open. No exception was applied to #994.
