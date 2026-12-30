@@ -259,7 +259,10 @@ fn assignment_replaces_then_drops_the_old_value() {
         &w,
         "struct Res { v: u32 }
 impl Drop for Res {
-    fn drop(&mut self) { }
+    type Needs = ();
+    type NeedsMut = ();
+    type Gives = ();
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { }
 }
 struct Holder { r: Res, n: u32 }
 
@@ -392,11 +395,17 @@ fn assignment_over_an_open_place_drops_what_is_left_after_the_write() {
         &w,
         "struct Seal { n: u32 }
 impl Drop for Seal {
-    fn drop(&mut self) { }
+    type Needs = ();
+    type NeedsMut = ();
+    type Gives = ();
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { }
 }
 struct Cord { n: u32 }
 impl Drop for Cord {
-    fn drop(&mut self) { }
+    type Needs = ();
+    type NeedsMut = ();
+    type Gives = ();
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { }
 }
 struct Doc { cord: Cord, seal: Seal, n: u32 }
 struct Desk { doc: Doc, n: u32 }
@@ -453,12 +462,18 @@ fn a_pattern_that_only_copies_keeps_the_drop() {
         &w,
         "struct Seal { n: u32 }
 impl Drop for Seal {
-    fn drop(&mut self) { }
+    type Needs = ();
+    type NeedsMut = ();
+    type Gives = ();
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { }
 }
 struct Doc { seal: Seal, n: u32 }
 struct Desk { doc: Doc, n: u32 }
 impl Drop for Desk {
-    fn drop(&mut self) { }
+    type Needs = ();
+    type NeedsMut = ();
+    type Gives = ();
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { }
 }
 
 fn flat(s: Seal) -> u32 { let Seal { n, .. } = s; n }
@@ -504,11 +519,17 @@ fn a_field_read_off_a_call_drops_the_rest_at_once() {
         &w,
         "struct Seal { n: u32 }
 impl Drop for Seal {
-    fn drop(&mut self) { }
+    type Needs = ();
+    type NeedsMut = ();
+    type Gives = ();
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { }
 }
 struct Cord { n: u32 }
 impl Drop for Cord {
-    fn drop(&mut self) { }
+    type Needs = ();
+    type NeedsMut = ();
+    type Gives = ();
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { }
 }
 struct Doc { cord: Cord, seal: Seal, n: u32 }
 

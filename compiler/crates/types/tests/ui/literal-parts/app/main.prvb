@@ -6,7 +6,7 @@ enum Found { No, At(Ptr<u8>) }
 struct Kept { line: u32 }
 #[derive(Literal)]
 struct Closed { line: u32 }
-impl Drop for Closed { fn drop(&mut self) {} }
+impl Drop for Closed { type Needs = (); type NeedsMut = (); type Gives = (); fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {} }
 #[derive(Literal)]
 union Slot<T> { Empty, Full(T) }
 #[derive(Literal)]

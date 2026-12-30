@@ -76,7 +76,7 @@ struct Wide {
     value: u32,
 }
 
-fn total<A: ?Discard + Allocator>() -> u32 needs(&Heap, &Abort, &mut A) {
+fn total<A: ?Discard + Allocator>() -> u32 needs(&Heap, &Abort, &mut A, &A::Needs, &mut A::NeedsMut) {
     let mut v: Vec<u32, A> = Vec::new();
     v.push(3).or_abort();
     v.push(4).or_abort();

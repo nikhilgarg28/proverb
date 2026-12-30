@@ -1,0 +1,4 @@
+fn run(a: u32) -> u32 {
+    let b = a;
+    a
+}

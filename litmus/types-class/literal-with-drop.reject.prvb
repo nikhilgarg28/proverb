@@ -6,5 +6,8 @@
 struct Guard { id: u32 } //~ error[P0260]: a type with a destructor
 
 impl Drop for Guard {
-    fn drop(&mut self) {}
+    type Needs = ();
+    type NeedsMut = ();
+    type Gives = ();
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}
 }

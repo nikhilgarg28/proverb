@@ -13,6 +13,6 @@
   },
   "error": {
     "path": "app/main.prvb",
-    "contains": "cannot be discarded"
+    "contains": "a linear value would be discarded here"
   }
 }

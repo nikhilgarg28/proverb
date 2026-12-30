@@ -6,7 +6,8 @@ struct Values {}
 impl Step for Numbers {
     type Item = u32;
     type Needs = ();
-    fn next(&mut self) -> Option<u32> needs(&()) { Option::None }
+    type NeedsMut = ();
+    fn next(&mut self) -> Option<u32> needs(&(), &mut ()) { Option::None }
 }
 impl IntoIterator for Values {
     type IntoIter = Numbers;
@@ -28,7 +29,8 @@ struct Both {}
 impl Step for Both {
     type Item = bool;
     type Needs = ();
-    fn next(&mut self) -> Option<bool> needs(&()) { Option::None }
+    type NeedsMut = ();
+    fn next(&mut self) -> Option<bool> needs(&(), &mut ()) { Option::None }
 }
 impl IntoIterator for Both {
     type IntoIter = Numbers;
@@ -50,7 +52,8 @@ struct Conditional<T> { value: T }
 impl<T: Enabled> Step for Conditional<T> {
     type Item = T;
     type Needs = ();
-    fn next(&mut self) -> Option<T> needs(&()) { Option::None }
+    type NeedsMut = ();
+    fn next(&mut self) -> Option<T> needs(&(), &mut ()) { Option::None }
 }
 fn eligible(source: Conditional<Ready>) { for value in source { let item: Ready = value; } }
 fn unmet(source: Conditional<NoIteration>) { for value in source {} }

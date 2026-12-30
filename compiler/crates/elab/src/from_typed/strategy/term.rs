@@ -665,6 +665,21 @@ impl<'a, 'p> Logic<'a, 'p> {
         if arity(self.st, t) == 0 {
             return self.settle(t);
         }
+        // Slice models use the list recursor directly. Read the library's
+        // structural map the same way so a lemma about project matches the
+        // model of the slice after a borrow, at both element levels.
+        const PROJECT: &str = "foundation::logical::project";
+        if let Some((PROJECT, levels, args)) = spine(self.st, t)
+            && args.len() == 4
+            && let Some(body) = self.k.body(self.st, PROJECT)
+            && let Some(body) = c::instantiate_levels(self.st, body, &levels)
+        {
+            let call = apps(self.st, body, &args);
+            let expanded = beta_head(self.st, call);
+            if head_const(self.st, expanded) == Some("List.rec") {
+                return self.settle(expanded);
+            }
+        }
         if let Some(("Bool.rec", _, args)) = spine(self.st, t)
             && let [_, no, yes, value, rest @ ..] = args.as_slice()
             && let Some(value) = mk::as_const(self.st, *value)
@@ -688,7 +703,15 @@ impl<'a, 'p> Logic<'a, 'p> {
                 return apps(self.st, made[i], rest);
             }
         }
-        mk::apps(self.st, f, args)
+        // Reducing the arguments can expose the constructor of a nested
+        // projection, for example the dictionary of a supertrait.
+        let call = mk::apps(self.st, f, args);
+        if call != t
+            && let Some(arm) = self.iota(call)
+        {
+            return self.settle(arm);
+        }
+        call
     }
 }
 
