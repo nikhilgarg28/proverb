@@ -130,6 +130,7 @@ when it is out of date.
 | [A dev build checks each function once, while its proofs are found; a release build and std check it again with all of them written in](dev-builds-check-a-function-once.md) | 2026-12-26 15:31Z | `elab.hole`, `trusted.core-checker`; the profiles of the compiler | — |
 | [Where the branches of an `if` or `match` give different permissions, the permissions stay in their branches and are dropped there; it is not an error](differing-branches-drop-permissions.md) | 2026-12-25 07:46Z | `fn.contract.tail.branches` | — |
 | [Runtime closures list direct captures explicitly, including mutable owned state with `[mut x]`](direct-captures.md) | 2026-12-20 | fn.closure, syntax.expr | — |
+| [A try exit may drop a whole outer local that another exit consumed, if the drop is permitted there](drop-an-outer-local-at-a-try-join.md) | 2026-12-30 | `ops.try.join`, `values.drop.discard`, `values.drop.call` | — |
 | [`Drop` impl bounds equal the type's](drop-impl-bounds-equal-type.md) (superseded by [An implementation of `Drop` may bound a parameter by `Drop`](drop-impls-may-bound-a-parameter-by-drop.md)) | 2026-12-09 | Core | D21 |
 | [An implementation of `Drop` may bound by `Drop` a parameter that its type marks `?Discard`](drop-impls-may-bound-a-parameter-by-drop.md) | 2026-12-10 09:42Z | `values.drop.param` (proposed), `core.check.drop-def` | — |
 | [A `drop` may list `&mut Suspend`, and std does not use that where cleanup can fail in a way that matters](drop-may-wait.md) | 2026-12-26 01:15Z | `values.drop.contract`, `drop.waits` (proposed) | — |
@@ -213,6 +214,7 @@ when it is out of date.
 | [Nikhil: a `_` value that inference does not make a proof (or the expected proposition) is a user error, P0270: `let r = Some((0, _));` with no stated type asks for the type, since nothing is inferred at a join](hole-that-is-no-proof-is-p0270.md) | 2026-12-18 19:02Z | types.tuple.dependent | — |
 | [`_` uses a fact with two sides, `p \|\| q` or an `if`, only where the other facts rule one side out; it never proves a goal once for each side](hole-uses-a-side-only-when-the-other-is-impossible.md) | 2026-12-23 07:41Z | `logic.hole.ruled-out`, `logic.hole.fact` (RFC 0104, H2) | — |
 | [An `if` on `cfg!` leaves out the branch that is not selected, and no signature contains `cfg!`](if-cfg-leaves-out-the-other-branch.md) | 2026-12-24 19:39Z | `cfg.helpers`, `cfg.placement` (proposed revisions) | — |
+| [An ignored field in a by-value let stays in its original owned place](ignored-fields-stay-in-let-places.md) | 2026-12-30 | `ops.pat.let-place`, `elab.table` | — |
 | [Impls on structural models (`ModelOf<Option<T>>`); `Maybe<T>` a separate logical type (RFC 0072)](impls-on-structural-models.md) | 2026-12-13 03:58Z | ch07 | D72 |
 | [Impls may restate contracts with their own logic fns unfolded (same contract); concrete callers see it](impls-restate-contracts-unfolded.md) | 2026-12-09 | ch41 | D33 |
 | [Impls restate full trait signatures, contracts included](impls-restate-full-trait-signatures.md) | 2026-12-09 | ch07 | D22 |
@@ -388,6 +390,8 @@ when it is out of date.
 | [RFC 0175 is accepted: how a waiting fiber keeps its memory](rfc-0175-accepted.md) | 2026-12-27 07:27Z | `fiber.memory`, `fiber.cut`, `fiber.frame`, `fiber.trace`, `trusted.fibers` | — |
 | [RFC 0192 is accepted: the permissions of threads and fibers need no import](rfc-0192-accepted.md) | 2026-12-29 19:49Z | `mod.prelude` | — |
 | [RFC 0193 is accepted: a claim to memory goes to another thread only with a proof about its types](rfc-0193-accepted.md) | 2026-12-29 23:29Z | `corp.send`, `types.class.send`, `types.owner`, `types.owner.circle`, `types.owner.hidden`, `mach.atomic.step`, `corp.apart` | — |
+| [RFC 0204 is accepted: a claim has a way only to what lies there](rfc-0204-accepted.md) | 2026-12-30 06:52Z | `types.owner`, `types.owner.circle` | — |
+| [RFC 0205 is accepted: one trusted function names a value that is proven to exist](rfc-0205-accepted.md) | 2026-12-30 06:52Z | `logic.choice` | — |
 | [RFCs 0004-0007, 0009, 0010 accepted (spellings, numerics, organisation, generic declarations, i128, shared reference models)](rfcs-0004-0007-0009-0010-accepted.md) | before 2026-12-08 | ch02-07, 16, 17 | D2 |
 | [RFC 0008 (explicit unfolding) and RFC 0011 (local proof assumptions) proposed, never accepted; ch11/ch16/ch22 cite them](rfcs-0008-0011-proposed-not-accepted.md) | before 2026-12-08 | ch11, 16, 22 | D3 |
 | [RFCs 0028 (grammar), 0029 (patterns), 0035 (comparison chains), 0031 (recursive logical types), 0036 (proof slots), 0038 accepted](rfcs-0028-0029-0031-0035-0036-0038-accepted.md) | 2026-12-09 | ch30, 31, 33, 36, 37, 13 | D12 |

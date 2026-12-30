@@ -534,3 +534,33 @@ fn generic_field_read_keeps_the_field_level() {
         ) -> @(q.first === x) { _ }",
     );
 }
+
+/// The types that evidence, an implementation's head, a bound and a member
+/// name are read under the logical parameters of the declaration they are in.
+#[test]
+fn types_that_name_a_logical_parameter_are_type_arguments() {
+    const ARENA: &str = "use std::alloc::{Arena, ArenaKey, Malloc};
+        use std::vec::Vec;\n";
+    let accepted = |source: &str| accepted(&format!("{ARENA}{source}"));
+    // the evidence for `Vec<..>: Drop` holds `Arena<k, Malloc>`
+    accepted(
+        "fn first<T: ?Discard + Drop<Gives = ()>>(a: T, b: T) -> T needs(&T::Needs, &mut T::NeedsMut) { a }
+        fn arena<k: ArenaKey>(v: Vec<u8, Arena<k, Malloc>>, w: Vec<u8, Arena<k, Malloc>>)
+            -> Vec<u8, Arena<k, Malloc>> needs(&mut Arena<k, Malloc>) { first(v, w) }",
+    );
+    accepted(
+        "trait Named { fn name(&self) -> u32; }
+        impl<k: ArenaKey> Named for Vec<u8, Arena<k, Malloc>> { fn name(&self) -> u32 { 7 } }",
+    );
+    accepted(
+        "trait Uses<A: ?Discard> { fn go(&self) -> u32; }
+        fn run<k: ArenaKey, T: ?Discard + Uses<Vec<u8, Arena<k, Malloc>>>>(t: &T) -> u32 { t.go() }",
+    );
+    accepted(
+        "trait Reads<k: ArenaKey> { fn read(&self, v: &Vec<u8, Arena<k, Malloc>>) -> u32; }
+        struct One {}
+        impl<k: ArenaKey> Reads<k> for One {
+            fn read(&self, v: &Vec<u8, Arena<k, Malloc>>) -> u32 { 1 }
+        }",
+    );
+}

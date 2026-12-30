@@ -135,7 +135,7 @@ pub(super) fn of(st: &mut Store, goal: Tm) -> Option<Decider> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::search::{has_type, solve};
+    use super::super::search::{check, has_type};
     use super::super::trees::prop;
     use super::*;
     use c::TmTree;
@@ -277,7 +277,7 @@ mod tests {
                 ("h".to_string(), prop(st, &fact)),
             ];
             let ty = prop(st, &goal);
-            let proof = solve(&k, st, &l, &ty);
+            let proof = check(&k, st, &l, &ty, &mut None);
             assert_eq!(proof.is_some(), proved, "{fact:?} gives {goal:?}");
             if let Some(proof) = proof {
                 assert!(has_type(&k, st, &l, proof, &ty));
