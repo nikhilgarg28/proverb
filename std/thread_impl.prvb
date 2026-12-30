@@ -30,6 +30,18 @@ impl Spawn {
     }
 }
 
+impl Fungible for Deadlock {
+    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) {
+        _
+    }
+}
+
+impl Deadlock {
+    fn duplicate(&mut self) -> Self {
+        Deadlock { _seal: () }
+    }
+}
+
 struct Thread<R: ?Discard> {
     thread: Running<Finished<R>>,
 }

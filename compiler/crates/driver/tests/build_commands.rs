@@ -9129,6 +9129,7 @@ fn an_entry_asks_only_for_the_thread_it_runs_on() {
         "<t: ThreadId>() needs(Heap, &Current<t>, Abort)",
         "() needs(&mut Suspend, Spawn)",
         "<t: ThreadId>() needs(&mut Suspend, Heap, &Current<t>)",
+        "() needs(Deadlock, &mut Suspend)",
     ] {
         edit(signature);
         success(w.run(&["test"]));
@@ -9155,6 +9156,11 @@ fn an_entry_asks_only_for_the_thread_it_runs_on() {
             "takes its roots by value",
         ),
         (
+            "() needs(&Deadlock)",
+            "takes its roots by value",
+            "takes its roots by value",
+        ),
+        (
             "() needs(&Suspend)",
             "takes `Suspend` with `&mut`",
             "takes `Suspend` with `&mut`",
@@ -9176,6 +9182,26 @@ fn an_entry_asks_only_for_the_thread_it_runs_on() {
         assert!(!out.status.success());
         assert!(text(&out).contains(main), "{signature}: {}", text(&out));
     }
+}
+
+// The waits reach the system's own sleep, also from code compiled in memory.
+#[test]
+fn a_test_may_wait_for_a_thread_that_it_started() {
+    let program = include_str!("../../testkit/tests/source-runs/thread-turns.prvb");
+    let main = "fn main() -> u32 needs(Abort, ";
+    assert!(program.contains(main));
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname=\"suite\"\n");
+    w.write(
+        "src/lib.prvb",
+        format!(
+            "{}\n#[test]\nfn turns() needs(Abort, Heap, Spawn, Deadlock, &mut Suspend) \
+             {{ if go() != 42 {{ std::ops::abort() }} }}\n",
+            program.replace(main, "fn go() -> u32 needs(&Abort, ")
+        ),
+    );
+    success(w.run(&["test"]));
 }
 
 #[test]
