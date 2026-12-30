@@ -88,6 +88,7 @@ mod results;
 mod rows;
 mod said;
 mod search;
+mod sizes;
 mod snaps;
 mod strategy;
 mod table;
@@ -829,6 +830,13 @@ pub(crate) fn bound_name(lang: &str) -> Option<String> {
         _ => return None,
     };
     Some(name.to_string())
+}
+
+/// Whether the prelude's type `name` is one that no program builds or takes
+/// apart (`core.check.reserved`), so that nothing may be read from its
+/// values, their sizes included.
+pub(crate) fn is_reserved(name: &str) -> bool {
+    name == "Asset"
 }
 
 /// A logic fn's type or const parameter.
@@ -3326,6 +3334,8 @@ struct Open<'a> {
     deciders: Vec<PendingDecider>,
     /// Declared propositions, whose conditions may.
     propositions: Vec<props::PendingProp>,
+    /// The types whose sizes are to be defined.
+    sizes: Vec<sizes::Sized>,
 }
 
 /// Gives the program its functions, and says which of their contracts leave
@@ -5601,12 +5611,16 @@ fn assemble<'d>(
     // Share the ready rows while admission puts them in dependency order.
     let ready = p.definitions.clone();
     let uses = definition_uses(&ready, &pending, threads);
+    let sized = (decls.iter().map(|d| d.borrow()))
+        .flat_map(|d| d.sized.iter().map(|path| d.path_of(*path)));
+    let sizes = env.sizes_named(sized, &p, base);
     let open = Open {
         ready: &ready,
         pending: &pending,
         uses,
         deciders,
         propositions,
+        sizes,
     };
     logical_cycles(st, env, &p, &open, &sites)?;
     // A cycle is told through the definitions that the program writes.
@@ -5618,6 +5632,7 @@ fn assemble<'d>(
         || !open.pending.is_empty()
         || !open.deciders.is_empty()
         || !open.propositions.is_empty()
+        || !open.sizes.is_empty()
         || !sigs.insert(functions(st, &mut p)?).is_empty()
     {
         let mut functions = |st: &mut Store, p: &mut c::Program| match sigs.take() {
@@ -5703,12 +5718,17 @@ fn inductive_uses(i: &proverb_core::proof_kernel::Inductive) -> BTreeSet<&str> {
 
 /// `used`, each constructor or recursor (`T.c`, `T.rec`, `T.rec_k`) of
 /// one of `types` by that type: a constructor's name extends its type's.
+/// So does that of a definition among `defined`, which stays.
 fn owned<'a, S: std::borrow::Borrow<str> + Ord>(
     used: BTreeSet<&'a str>,
     types: &BTreeSet<S>,
+    defined: &BTreeSet<&str>,
 ) -> BTreeSet<&'a str> {
     used.into_iter()
         .map(|u| {
+            if defined.contains(u) {
+                return u;
+            }
             let mut end = u.len();
             while let Some(dot) = u[..end].rfind('.') {
                 if types.contains(&u[..dot]) {
@@ -5729,6 +5749,7 @@ fn late_inductives(p: &c::Program, open: &Open<'_>, library: &c::Program) -> BTr
         pending,
         deciders,
         propositions,
+        sizes,
         ..
     } = open;
     let mut defined: BTreeSet<&str> = p.definitions.iter().map(|d| d.name.as_str()).collect();
@@ -5736,6 +5757,11 @@ fn late_inductives(p: &c::Program, open: &Open<'_>, library: &c::Program) -> BTr
     defined.extend(declared.iter().map(String::as_str));
     defined.extend(pending.iter().map(|d| d.name.as_str()));
     defined.extend(deciders.iter().map(|d| d.name.as_str()));
+    defined.extend(
+        sizes
+            .iter()
+            .flat_map(|d| d.names.iter().map(String::as_str)),
+    );
     defined.extend(library.definitions.iter().map(|d| d.name.as_str()));
     let library_late: BTreeSet<&str> = library
         .inductives
@@ -5752,7 +5778,7 @@ fn late_inductives(p: &c::Program, open: &Open<'_>, library: &c::Program) -> BTr
     let uses: Vec<(&str, BTreeSet<&str>)> = p
         .inductives
         .iter()
-        .map(|i| (i.name.as_str(), owned(inductive_uses(i), &types)))
+        .map(|i| (i.name.as_str(), owned(inductive_uses(i), &types, &defined)))
         .collect();
     // definitions follow a snapshot type
     let snaps: Vec<String> = p.snaps.iter().map(|d| d.type_name()).collect();
@@ -5824,6 +5850,7 @@ fn fill_definitions(
         uses,
         deciders,
         propositions,
+        sizes,
     } = open;
     // Admission reads the data and logic declarations. Keep client
     // executable bodies and signatures out of the temporary program.
@@ -5877,8 +5904,16 @@ fn fill_definitions(
         let names = names.chain(of.map(|d| d.name.as_str()));
         items.push(order::Item::new(names, inductive_uses(i)));
     }
+    for d in &sizes {
+        let uses = d.uses.iter().map(String::as_str).collect();
+        items.push(order::Item::new(d.names.iter().map(String::as_str), uses));
+    }
+    let size_names = sizes
+        .iter()
+        .flat_map(|d| d.names.iter().map(String::as_str));
+    let size_names: BTreeSet<&str> = size_names.collect();
     for item in &mut items {
-        item.uses = owned(mem::take(&mut item.uses), &owners);
+        item.uses = owned(mem::take(&mut item.uses), &owners, &size_names);
         item.names.iter().for_each(|name| {
             item.uses.remove(name);
         });
@@ -5917,8 +5952,31 @@ fn fill_definitions(
     // One that waits is declared again where it is admitted.
     p.inductives.make_mut().retain(|i| !late.contains(&i.name));
     let mut waiting: Vec<_> = waiting.into_iter().map(Some).collect();
+    let first_size = first_declared + propositions.len() + waiting.len();
     for (turn, step) in steps.iter().enumerate() {
         let i = step.item;
+        if let Some(d) = i.checked_sub(first_size).map(|i| &sizes[i]) {
+            let rec = format!("{}.rec", d.name);
+            let stored = |name: &str| env.size_functions(name);
+            let level_params = k.view().level_params_of(&d.name);
+            let made = sizes::definitions(
+                st,
+                &d.name,
+                d.fields.as_deref(),
+                &stored,
+                level_params,
+                |st, u| k.view().recursor_type(st, &rec, u),
+            );
+            let refused = |name: &str, error| sources.not_admitted(name, error, None);
+            let made = made
+                .map_err(|why| refused(&d.name, c::kernel::Unadmitted::snapshot(&d.name, why)))?;
+            for d in made {
+                k.admit_definition_located(st, d.clone())
+                    .map_err(|error| refused(&d.name, error))?;
+                p.definitions.push(d);
+            }
+            continue;
+        }
         if i < ready.len() {
             let d = ready.get(i).unwrap();
             k.admit_definition_located(st, d.clone())

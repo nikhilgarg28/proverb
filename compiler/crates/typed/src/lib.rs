@@ -73,6 +73,10 @@ pub struct TypedDecl {
     /// first-use order. Only the expression itself licenses proof transport.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub opened_bodies: Vec<PathId>,
+    /// The types whose sizes ([`ExprKind::Size`]) the tree names, in the
+    /// order of their first use.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sized: Vec<PathId>,
     /// For each instance in `tys` of a struct or enum whose type parameters
     /// have trait bounds, what meets each bound, in the order of the
     /// parameters and then of the bounds on each, where this declaration
@@ -770,6 +774,19 @@ pub enum ImplRef {
     },
 }
 
+/// What the compiler declares on a type about the size of its values.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SizeMember {
+    /// `T::measure(s)`, of a type with no type parameters.
+    Size,
+    /// `T::measure_by(s, f1, ..)`, given the size of each type argument.
+    By,
+    /// The equation at a variant, by its position, or at the fields of a
+    /// struct.
+    Equation(u32),
+}
+
 /// The `drop` that ends a value of type `ty`, and what its contract asks
 /// and gives there.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1346,6 +1363,14 @@ pub enum ExprKind {
         name: String,
         args: Vec<Expr>,
     },
+    /// A size declaration of the type `of` (`types.logical.size`,
+    /// `types.snapshot.size`), at arguments or, where none are written, as a
+    /// function.
+    Size {
+        member: SizeMember,
+        of: TyId,
+        args: Option<Vec<Expr>>,
+    },
     /// `prove!(P) by e`. The outer type requires P and the supplied
     /// expression retains its own type, even for another proof request.
     ByProof(Box<Expr>),
@@ -1792,6 +1817,7 @@ mod tests {
                     tail: None,
                 }),
             }),
+            sized: vec![],
         };
         let text = serde_json::to_string(&decl).unwrap();
         let back: TypedDecl = serde_json::from_str(&text).unwrap();
