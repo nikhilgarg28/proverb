@@ -1,5 +1,5 @@
 pub use proverb_core::chapter13::{AtomicOp, Order};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::ops::{Index as At, IndexMut as AtMut};
 use std::sync::Arc;
 
@@ -63,6 +63,9 @@ pub enum Linkage {
     Internal,
     C,
     Export(String),
+    /// A call with the C ABI through a pointer: the function has no body, and is
+    /// what the address in its first parameter is of, given the others.
+    Through,
 }
 impl Linkage {
     pub fn is_internal(&self) -> bool {
@@ -83,7 +86,10 @@ pub const SLOT_ALIGN: u64 = 16;
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 pub enum Type {
     U32,
-    Integer { bits: u32, signed: bool },
+    Integer {
+        bits: u32,
+        signed: bool,
+    },
     Bool,
     Char,
     Float(u32),
@@ -93,6 +99,9 @@ pub enum Type {
     Array(TypeId, u64),
     Slice(TypeId),
     FnPtr(Vec<(Mode, TypeId)>, TypeId),
+    /// The address of a function that foreign code calls (`fn.pointer.extern`).
+    /// It is only passed on, so nothing here depends on its signature.
+    ForeignFn,
     Enum(usize),
 }
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
@@ -108,6 +117,12 @@ pub struct Struct {
     pub discard: bool,
     /// The backend must not qualify a layout by silently losing logical fields.
     pub has_erased_fields: bool,
+    /// An object that foreign code makes (`foreign.object.foreign`). Its one
+    /// field gives it an address like any other place. Nothing here reads or
+    /// writes that byte, and a backend promises nothing about it: foreign
+    /// code may change the object while it is borrowed.
+    #[serde(default)]
+    pub foreign: bool,
     pub fields: Vec<Field>,
     /// The alignment in bytes that the struct is declared with, a power of
     /// two (`layout.repr.align`). It counts where a value has bytes and its
@@ -130,6 +145,11 @@ pub struct Enum {
     /// A union (`types.union`): no tag is stored, every payload starts at
     /// offset 0.
     pub untagged: bool,
+    /// The integer type of the tag of an `extern enum` (`layout.repr.tag`): a
+    /// value is a struct of C of the tag and a union of the payloads. The tag
+    /// of any other enum that stores one is a `u32`.
+    #[serde(default)]
+    pub tag: Option<TypeId>,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 pub struct LocalId(pub usize);
@@ -143,8 +163,9 @@ pub struct Local {
 /// unless both are `Shared` or the parameter isn't [`Param::apart`]. A backend
 /// may rely on that in a function, but not in a call through a pointer, whose
 /// type doesn't say which places may overlap.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 pub enum Mode {
+    #[default]
     Value,
     Shared,
     Mutable,
@@ -216,6 +237,104 @@ impl Function {
             self.result,
         )
     }
+    /// The address that a call through a pointer goes to.
+    pub fn through(&self) -> Option<&Param> {
+        match self.linkage {
+            Linkage::Through => self.params.first(),
+            _ => None,
+        }
+    }
+    /// The parameters of the C function that this one is or calls.
+    pub fn c_params(&self) -> &[Param] {
+        &self.params[usize::from(self.through().is_some())..]
+    }
+}
+/// What C calls a type in the header, where the type here does not say
+/// (`foreign.value`, `foreign.borrow`, `foreign.object`). For a slice it is
+/// what C calls an element.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum CType {
+    /// The type here says it.
+    #[default]
+    Plain,
+    /// A `usize` or `isize`, which is `size_t` or `ptrdiff_t`.
+    Size,
+    /// A pointer to a type of this name.
+    Pointer(Box<CType>),
+    /// A `str` or a `CStr`, whose bytes C calls `char`.
+    Text,
+    /// An `extern enum` without payloads, which is its tag and has this name.
+    Tag(String),
+    /// A type of this name that C never looks inside.
+    Object(String),
+    /// A struct of a tag and a union (`foreign.result`).
+    Result(Box<CResult>),
+    /// A pointer to a function, as C writes the type (`foreign.callback.type`).
+    Function(String),
+}
+impl CType {
+    /// The objects that it names, itself, behind pointers or in a union.
+    pub fn objects(&self) -> Vec<&str> {
+        match self {
+            CType::Object(name) => vec![name],
+            CType::Pointer(of) => of.objects(),
+            CType::Result(of) => of.members.iter().flat_map(|(_, m)| m.objects()).collect(),
+            CType::Plain | CType::Size | CType::Text | CType::Tag(_) | CType::Function(_) => vec![],
+        }
+    }
+}
+/// How the header declares the struct that C gets for an `Option` or a
+/// `Result`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct CResult {
+    pub name: String,
+    /// The members of the union, in the order of the variants that have one.
+    pub members: Vec<(String, CType)>,
+}
+/// A parameter of an exported function as its source declares it.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct ExportParam {
+    pub name: String,
+    pub of: CType,
+}
+/// The result of an exported function as its source declares it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct ExportResult {
+    /// A borrowed result is a pointer or a slice in the function itself.
+    pub mode: Mode,
+    pub of: CType,
+    /// The struct that holds a borrowed slice or text (`foreign.names`).
+    pub view: Option<String>,
+}
+/// A promise that C makes when it calls a defined `extern fn`
+/// (`foreign.caller`).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Promise {
+    /// The parameter that `says` is about, by position, a receiver first. A
+    /// promise about the whole call has none and is a sentence.
+    pub of: Option<usize>,
+    pub says: String,
+}
+/// How C declares an exported function.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct ExportSignature {
+    pub params: Vec<ExportParam>,
+    pub result: ExportResult,
+    /// What a caller promises, which the header says above the function.
+    pub promises: Vec<Promise>,
+}
+/// What the C header takes from the source of a program's exports. Nothing
+/// else depends on it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Header {
+    /// Exported functions, by their C names.
+    pub functions: std::collections::BTreeMap<String, ExportSignature>,
+    /// The fields of the structs that C sees, by the names of [`Struct`]s, and
+    /// the payloads of the enums, one variant after the other, by the names of
+    /// [`Enum`]s.
+    pub fields: std::collections::BTreeMap<String, Vec<CType>>,
+    /// The targets of published aliases, by their C names.
+    pub aliases: std::collections::BTreeMap<String, CType>,
 }
 /// The functions or statics of a program. Copies of the program share each
 /// of them until one copy writes it.
@@ -343,6 +462,8 @@ pub struct Program {
     pub target: Option<proverb_target::Target>,
     pub statics: Rows<Static>,
     pub type_exports: Vec<(String, Option<TypeId>)>,
+    #[serde(default)]
+    pub header: Header,
     pub types: Vec<Type>,
     pub structs: Vec<Struct>,
     pub enums: Vec<Enum>,
@@ -353,6 +474,10 @@ pub struct Program {
     /// Generated storage is identified by its receiver and complete
     /// bound. The printed name alone can omit logical indices.
     pub generated_data: std::collections::BTreeMap<usize, [u8; 32]>,
+    /// The C function that an instance of a generic import calls, by the name
+    /// of its declaration (`foreign.callback`): C has one for all of them.
+    #[serde(default)]
+    pub imported_instances: std::collections::BTreeMap<usize, String>,
 }
 
 pub(crate) fn source_symbol(name: &str) -> [u8; 32] {
@@ -446,6 +571,9 @@ pub enum Proj {
         variant: usize,
         field: usize,
     },
+    /// The tag of an `extern enum`, as an integer. Only what C sees of a value
+    /// goes through it (`Program::c_value`).
+    Tag,
 }
 impl Place {
     pub fn local(l: LocalId) -> Self {
@@ -495,8 +623,12 @@ impl Place {
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 pub enum Operand {
     Function(usize),
-    /// The address of a static, as a byte pointer. Only the value of another
-    /// static has it. A function borrows the static instead.
+    /// The address by which foreign code calls the function, a
+    /// [`Type::ForeignFn`]. Its linkage is not internal.
+    ForeignFn(usize),
+    /// The address of a static: a pointer to its type, or a byte pointer in a
+    /// member table. Only the value of another static has it. A function
+    /// borrows the static instead.
     Address(usize),
     Read(Place),
     U32(u32),
@@ -706,12 +838,23 @@ pub enum Stmt {
     },
     /// A fence of an order other than `relaxed`.
     Fence(Order),
+    /// Stop the thread until another one wakes it, if the word at the pointer
+    /// holds this `u32`. It may also go on without a cause.
+    Wait(Operand, Operand),
+    /// Wake one of the threads that wait at the pointer, or all of them. The
+    /// pointer is not read through.
+    Wake {
+        at: Operand,
+        all: bool,
+    },
 }
 
 /// An index interpreted in the surrounding program or instance. Statement
 /// and local IDs, projections and variant ordinals are function-local.
 pub enum GlobalRef<I, T> {
     Function(I),
+    /// A function by the address that foreign code calls.
+    ForeignFn(I),
     Static(I),
     Struct(I),
     Enum(I),
@@ -742,6 +885,7 @@ macro_rules! globals {
             ) -> Result<(), E> {
                 match o {
                     Operand::Function(id) => visit(GlobalRef::Function(id)),
+                    Operand::ForeignFn(id) => visit(GlobalRef::ForeignFn(id)),
                     Operand::Address(id) => visit(GlobalRef::Static(id)),
                     Operand::Read(p) => place(p, visit),
                     Operand::SizeOf(t) | Operand::AlignOf(t) | Operand::IsPointer(t) => {
@@ -808,8 +952,12 @@ macro_rules! globals {
                     place(p, &mut visit)?;
                 }
                 Stmt::If(o, ..) | Stmt::Case(o, _) | Stmt::Return(o)
-                | Stmt::Assert(o) | Stmt::Free(o) | Stmt::SlotRelease(o) | Stmt::Store(_, o) => {
+                | Stmt::Assert(o) | Stmt::Free(o) | Stmt::SlotRelease(o) | Stmt::Store(_, o)
+                | Stmt::Wake { at: o, .. } => {
                     operand(o, &mut visit)?;
+                }
+                Stmt::Wait(a, b) => {
+                    for o in [a, b] { operand(o, &mut visit)?; }
                 }
                 Stmt::CopyBytes(a, b, n) | Stmt::MoveBytes(a, b, n) | Stmt::SetBytes(a, b, n) => {
                     for o in [a, b, n] { operand(o, &mut visit)?; }
@@ -893,7 +1041,11 @@ impl Stmt {
                 visit(b);
                 visit(n);
             }
-            Stmt::Free(o) | Stmt::SlotRelease(o) => visit(o),
+            Stmt::Free(o) | Stmt::SlotRelease(o) | Stmt::Wake { at: o, .. } => visit(o),
+            Stmt::Wait(at, old) => {
+                visit(at);
+                visit(old);
+            }
             Stmt::Atomic { value, .. } => value.iter().for_each(visit),
             Stmt::CompareExchange { expected, new, .. } => {
                 visit(expected);
@@ -921,6 +1073,11 @@ impl Stmt {
 }
 
 impl Program {
+    /// Whether a place of the type is an object that foreign code makes.
+    pub fn is_foreign_object(&self, t: TypeId) -> bool {
+        matches!(self.types[t.0], Type::Struct(s) if self.structs[s].foreign)
+    }
+
     /// Whether a function has an atomic step or a fence.
     pub fn uses_atomics(&self) -> bool {
         self.functions.iter().any(|f| {
@@ -931,6 +1088,12 @@ impl Program {
                 )
             })
         })
+    }
+
+    /// Whether a function waits to be woken, or wakes others.
+    pub fn uses_waits(&self) -> bool {
+        let waits = |s: &Stmt| matches!(s, Stmt::Wait(..) | Stmt::Wake { .. });
+        (self.functions.iter()).any(|f| f.statements.iter().any(waits))
     }
 
     /// Whether a function starts threads or waits for them.
@@ -965,6 +1128,7 @@ impl Program {
                 .fields
                 .get(field)
                 .copied(),
+            (Type::Enum(e), Proj::Tag) => self.enums[*e].tag,
             _ => None,
         }
     }
@@ -1035,6 +1199,18 @@ impl Program {
         }
         Some((path, t))
     }
+    /// The width in bits of the tag of an enum that stores one.
+    pub fn tag_bits(&self, e: usize) -> u32 {
+        match self.enums[e].tag.map(|t| &self.types[t.0]) {
+            Some(Type::Integer { bits, .. }) => *bits,
+            _ => 32,
+        }
+    }
+    /// Whether some variant of the enum has a payload with bytes.
+    pub fn has_payload(&self, e: usize) -> bool {
+        let mut fields = self.enums[e].variants.iter().flat_map(|v| &v.fields);
+        fields.any(|t| !self.zero_sized(*t))
+    }
     /// The one field that is not zero-sized, with its position.
     fn sole_field(&self, fields: impl Iterator<Item = TypeId>) -> Option<(usize, TypeId)> {
         let mut live = fields.enumerate().filter(|&(_, t)| !self.zero_sized(t));
@@ -1042,7 +1218,7 @@ impl Program {
         live.next().is_none().then_some(sole)
     }
     /// Whether a value of the type is one pointer and nothing else: a
-    /// pointer, alone or in structs whose other fields have no bytes.
+    /// pointer or the address of a foreign function, alone or in structs whose other fields have no bytes.
     pub fn is_pointer(&self, ty: TypeId) -> bool {
         self.sole_pointer(ty).is_some()
     }
@@ -1062,7 +1238,8 @@ impl Program {
                 t = s.fields[*i].ty;
             }
         }
-        matches!(self.types[pointer.0], Type::Pointer(_)).then_some((path, pointer))
+        matches!(self.types[pointer.0], Type::Pointer(_) | Type::ForeignFn)
+            .then_some((path, pointer))
     }
     /// How an enum of two variants is stored when one has no runtime
     /// payload and the other's runtime payload is one pointer: as that
@@ -1073,6 +1250,7 @@ impl Program {
         let Enum {
             variants,
             untagged: false,
+            tag: None,
             ..
         } = &self.enums[e]
         else {
@@ -1100,13 +1278,22 @@ impl Program {
     /// The value C sees for a parameter or result of type `ty` of an
     /// imported function, and the path to it (`trust.import.types`): a
     /// tuple with one part that has a runtime form is that part, and an
-    /// enum stored as a nullable pointer is that pointer. A struct that an
-    /// import block declares is itself a C type.
+    /// enum stored as a nullable pointer is that pointer. An `extern enum`
+    /// without payloads is its tag. A struct that an import block declares is
+    /// itself a C type.
     pub fn c_value(&self, ty: TypeId) -> (Vec<Proj>, TypeId) {
         if let Type::Enum(e) = self.types[ty.0]
             && let Some(n) = self.nullable(e)
         {
             return (n.path, n.pointer);
+        }
+        if let Type::Enum(e) = self.types[ty.0]
+            && let Some(tag) = self.enums[e].tag
+        {
+            return match self.has_payload(e) {
+                true => (vec![], ty),
+                false => (vec![Proj::Tag], tag),
+            };
         }
         if let Type::Struct(s) = self.types[ty.0]
             && self.structs[s].linkage.is_internal()

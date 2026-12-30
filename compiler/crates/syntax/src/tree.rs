@@ -246,8 +246,7 @@ fn is_logic(row: impl Fn(u32) -> Elem, i: u32, e: Elem) -> bool {
         | Kind::ProveExpr
         | Kind::AssumeExpr
         | Kind::UnfoldExpr
-        | Kind::QuantExpr
-        | Kind::RewriteStmt => true,
+        | Kind::QuantExpr => true,
         // `logic` stands before the keyword of the declaration
         Kind::FnItem | Kind::ConstItem => {
             let children = std::iter::successors(Some(i + 1), |&at| Some(row(at).next));

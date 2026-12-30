@@ -137,6 +137,7 @@ fn store_independent(ty: &c::Ty) -> bool {
         | Ty::Char
         | Ty::Float { .. }
         | Ty::Ptr { .. }
+        | Ty::Static { .. }
         | Ty::Slice { .. }
         | Ty::Str
         | Ty::Tuple { .. }
@@ -246,7 +247,7 @@ impl LibraryInstances {
     ) -> Result<(Program, usize)> {
         let policy = policy.into();
         enum Source {
-            Local(LocalSlots),
+            Local(Box<LocalSlots>),
             Candidate(Arc<Unlinked>),
             Hit(Arc<Unlinked>),
         }
@@ -278,7 +279,7 @@ impl LibraryInstances {
                         Source::Candidate(Arc::new(Unlinked { input, body })),
                     ))
                 } else {
-                    Ok((body.function, Source::Local(body.slots)))
+                    Ok((body.function, Source::Local(Box::new(body.slots))))
                 }
             },
             |source| match source {
@@ -572,7 +573,12 @@ impl Snapshot {
         for (_, old) in &edits.previous_signatures {
             let Some((name, old)) = old else { continue };
             let new = cx.fn_id(name).map(|i| &cx.p.fns[i].1);
-            if !new.is_some_and(|new| same_instances(name, old, new)) {
+            // the function that converts its result goes with a signature
+            // that needs none
+            let converts = |sig| super::body::result::converts(cx, sig).unwrap_or(false);
+            if !new
+                .is_some_and(|new| same_instances(name, old, new) && converts(old) == converts(new))
+            {
                 self.remove(name, |_| true, &mut removed);
                 self.due.rechosen.insert(name.as_str().into());
             }
@@ -593,6 +599,7 @@ impl Snapshot {
             let ir = Arc::make_mut(&mut self.ir);
             let old = ir.functions.replace(i, self.index.empty());
             ir.generated_symbols.remove(&i);
+            ir.imported_instances.remove(&i);
             due.written.entry(i).or_insert(Some(old));
             due.slots.remove(&i);
         }
@@ -643,16 +650,24 @@ impl Snapshot {
         for slot in forgotten.tables {
             linker.vacate(slot);
         }
-        let mut start = |(name, sig): &(String, c::FnSig)| {
-            let root = Instance::root(name, sig)?;
-            linker.job(&root)
+        let mut start = |(name, sig): &(String, c::FnSig), jobs: &mut Vec<_>| -> Result<()> {
+            let Some(root) = Instance::root(name, sig) else {
+                return Ok(());
+            };
+            jobs.extend(linker.job(&root));
+            jobs.extend(linker.result_job(cx, name, sig)?);
+            Ok(())
         };
         if self.whole {
-            let new = declared.iter().filter_map(|&i| start(cx.p.fns.get(i)?));
-            jobs.extend(new);
+            for &i in &declared {
+                if let Some(f) = cx.p.fns.get(i) {
+                    start(f, &mut jobs)?;
+                }
+            }
         } else if wanted.is_none() {
-            let fns = (cx.prebuilt..cx.p.fns.len()).map(|i| &cx.p.fns[i]);
-            jobs.extend(fns.filter_map(start));
+            for f in (cx.prebuilt..cx.p.fns.len()).map(|i| &cx.p.fns[i]) {
+                start(f, &mut jobs)?;
+            }
             for i in 0..cx.statics.len() {
                 linker.source(i);
             }
@@ -760,7 +775,7 @@ impl Snapshot {
         let removed: HashSet<_> = removed.iter().collect();
         let vacant = |i: usize| self.ir.statics[i].name.is_empty();
         let gone = |o: &crate::Operand| match o {
-            crate::Operand::Function(i) => removed.contains(i),
+            crate::Operand::Function(i) | crate::Operand::ForeignFn(i) => removed.contains(i),
             crate::Operand::Address(i) => vacant(*i),
             _ => false,
         };
@@ -772,7 +787,9 @@ impl Snapshot {
                     && statements.all(|stmt| {
                         let fresh = stmt.try_for_each_global(|r| {
                             let stale = match r {
-                                GlobalRef::Function(i) => removed.contains(i),
+                                GlobalRef::Function(i) | GlobalRef::ForeignFn(i) => {
+                                    removed.contains(i)
+                                }
                                 GlobalRef::Type(t) => types.contains(t),
                                 GlobalRef::Static(_)
                                 | GlobalRef::Struct(_)
@@ -867,14 +884,14 @@ impl LinkedPatch {
 
     /// Bring a copy of the preceding program up to date with `ir`.
     pub fn apply(&self, copy: &mut Program, ir: &Program) {
-        fn symbols(
-            copy: &mut BTreeMap<usize, [u8; 32]>,
-            new: &BTreeMap<usize, [u8; 32]>,
+        fn symbols<T: Clone>(
+            copy: &mut BTreeMap<usize, T>,
+            new: &BTreeMap<usize, T>,
             slots: &[usize],
         ) {
             for i in slots {
                 match new.get(i) {
-                    Some(symbol) => copy.insert(*i, *symbol),
+                    Some(symbol) => copy.insert(*i, symbol.clone()),
                     None => copy.remove(i),
                 };
             }
@@ -883,6 +900,11 @@ impl LinkedPatch {
         symbols(
             &mut copy.generated_symbols,
             &ir.generated_symbols,
+            &self.functions,
+        );
+        symbols(
+            &mut copy.imported_instances,
+            &ir.imported_instances,
             &self.functions,
         );
         copy.statics.update(&ir.statics, &self.statics);
@@ -1256,7 +1278,7 @@ impl<'p> PendingRevision<'_, 'p> {
                 checked,
                 ir: old.ir.clone(),
                 retained_checks,
-                retained_instances: old.slots.iter().flatten().count(),
+                retained_instances: old.index.held(),
                 lowered_instances: 0,
                 linked_instances: 0,
                 patch: Some((old.given.clone(), LinkedPatch::of(&old.ir))),
@@ -1336,12 +1358,13 @@ impl Snapshot {
         let Some((mut old, (lowered, patch))) = patched else {
             return Self::link(checked, plan, roots, library, threads);
         };
+        debug_assert_eq!(old.index.held(), old.slots.iter().flatten().count());
         let base = std::mem::replace(&mut old.given, Arc::downgrade(&old.ir));
         let revision = Revision {
             checked,
             ir: old.ir.clone(),
             retained_checks: 0,
-            retained_instances: old.slots.iter().flatten().count() - lowered,
+            retained_instances: old.index.held() - lowered,
             lowered_instances: lowered,
             linked_instances: patch.functions.len(),
             patch: Some((base, patch)),

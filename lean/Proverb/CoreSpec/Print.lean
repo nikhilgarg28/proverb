@@ -139,6 +139,7 @@ partial def ty : CTy KTm KTy → String
   | .char => "char"
   | .float w => "f" ++ toString w
   | .ptr t => "Ptr<" ++ ty t ++ ">"
+  | .static t => "static " ++ ty t
   | .array t n => "[" ++ ty t ++ "; " ++ len n ++ "]"
   | .slice t => "[" ++ ty t ++ "]"
   | .str => "str"
@@ -146,7 +147,8 @@ partial def ty : CTy KTm KTy → String
   | .tuple ts .. => "(" ++ commas (ts.map ty) ++ ")"
   | .named n args is _ => n ++ generics (args.map ty) (is.map term)
   | .fnPtr ms ps r => "fn(" ++ commas ((ms.zip ps).map fun (m, p) => mode m ++ ty p) ++ ") -> " ++ ty r
-  | .externFn ps r => "extern fn(" ++ commas (ps.map ty) ++ ") -> " ++ ty r
+  | .externFn ms ps r =>
+    "extern fn(" ++ commas ((ms.zip ps).map fun (m, p) => mode m ++ ty p) ++ ") -> " ++ ty r
   | .assoc i n args is _ => i ++ "::" ++ n ++ generics (args.map ty) (is.map term)
   | .never => "!"
   | .param n => n
@@ -180,6 +182,7 @@ partial def datum : Datum → String
   | .variant v xs => v ++ "(" ++ commas (xs.map datum) ++ ")"
   | .array xs => "[" ++ commas (xs.map datum) ++ "]"
   | .repeated x => "[" ++ datum x ++ "; _]"
+  | .address x => "&static " ++ x
   | .within m x => m ++ "{" ++ datum x ++ "}"
 
 mutual
@@ -197,6 +200,7 @@ partial def operand : Operand KTm KTy → String
   | .const c => const c
   | .param n => n
   | .fnAddr g tys is _ => "fn " ++ g ++ generics (tys.map ty) (is.map term)
+  | .staticAddr p => "&static " ++ place p
 end
 
 def places (ps : List (Place KTm KTy)) : String := "(" ++ commas (ps.map place) ++ ")"
@@ -319,8 +323,8 @@ partial def stmt (d : Nat) : Stmt KTm KTy → String
   | .holdCall x f args largs bs ap s =>
       line ("hold " ++ x ++ " = " ++ call f args largs bs ap ++ ";") s
   | .release x bs s => line ("release " ++ x ++ binds bs ++ ";") s
-  | .enter v f x k facts s =>
-      line ("enter " ++ v ++ " := " ++ target f ++ "(&" ++ x ++ ") -> (" ++ commas (k :: facts) ++ ");") s
+  | .enter v f x args bs s =>
+      line ("enter " ++ v ++ " := " ++ target f ++ "(" ++ commas (("&" ++ x) :: args.map arg) ++ ") -> (" ++ commas bs ++ ");") s
 where
   line (text : String) (s : Stmt KTm KTy) : String := indent d ++ text ++ "\n" ++ stmt d s
   arm (head : String) (s : Stmt KTm KTy) : String :=
@@ -334,7 +338,7 @@ def bound (b : Kernel.Bound) : String :=
 def tyParam (p : Kernel.TyParam) : String :=
   if p.const then "const " ++ p.name ++ ": usize" else
   let bounds := (if p.maybeLinear then ["?Discard"] else []) ++ (if p.maybeLocal then ["?Send"] else [])
-    ++ (if p.copy then ["Copy"] else [])
+    ++ (if p.copy then ["Copy"] else []) ++ (if p.maybeForeign then ["?Foreign"] else [])
     ++ p.bounds.map bound
   match bounds with
   | [] => p.name
@@ -370,7 +374,7 @@ def intrinsic : CoreSpec.Intrinsic → String
   | .mem op => match op with
       | .load => "load" | .take => "take" | .store => "store" | .copy => "copy"
       | .move => "move" | .writeBytes => "write_bytes" | .via => "via" | .viaMut => "via_mut" | .offset => "offset"
-      | .ptrCast => "ptr_cast"
+      | .ptrCast => "ptr_cast" | .staticGet => "static_get"
       | .reserveSystem => "reserve_system" | .returnSystem => "return_system"
       | .enterInline => "enter_inline" | .leaveInline => "leave_inline"
       | .inlineBytes => "inline_bytes" | .inlineBlock => "inline_block"
@@ -425,7 +429,7 @@ def structDecl (s : Kernel.StructDecl) : String :=
 
 def enumDecl (e : Kernel.EnumDecl) : String :=
   (if e.plain then "#[plain]\n" else "") ++ (if e.linear then "#[linear]\n" else "") ++ (if e.copy then "#[copy]\n" else "")
-    ++ dropAttr e.drop ++ "enum " ++ e.name ++ generics (e.typeParams.map tyParam) [] ++ " { "
+    ++ (e.tag.elim "" fun t => s!"#[repr(C, {ty t})]\n") ++ dropAttr e.drop ++ "enum " ++ e.name ++ generics (e.typeParams.map tyParam) [] ++ " { "
     ++ commas (e.variants.map fun (v, ts) => match ts with
       | [] => v
       | _ => v ++ "(" ++ commas (ts.map ty) ++ ")") ++ " }\n"

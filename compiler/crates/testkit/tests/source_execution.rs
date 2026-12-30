@@ -89,6 +89,11 @@ fn a_value_is_dropped_early() {
 }
 
 #[test]
+fn split_loop_exits_drop_a_value_once_before_the_join() {
+    assert_source_returns_42(include_str!("source-runs/loop-exit-drop.prvb"));
+}
+
+#[test]
 fn derived_drops_borrow_what_their_parts_need() {
     assert_source_returns_42(include_str!("source-runs/drop-with-permissions.prvb"));
 }
@@ -572,6 +577,11 @@ fn a_matches_fact_is_read_at_a_value_that_is_known() {
 }
 
 #[test]
+fn a_match_fact_is_read_at_a_variant_that_holds_a_tuple() {
+    assert_source_returns_42(include_str!("source-runs/match-facts-over-tuples.prvb"));
+}
+
+#[test]
 fn an_inherent_implementation_can_ask_more_than_its_type() {
     assert_source_returns_42(include_str!("source-runs/inherent-impl-bounds.prvb"));
 }
@@ -943,6 +953,16 @@ fn lists_and_trees_have_facts() {
     assert_source_returns_42(include_str!("source-runs/facts-about-lists-and-trees.prvb"));
 }
 
+#[test]
+fn recursion_on_run_time_values_ends_by_their_measure() {
+    assert_source_returns_42(include_str!("source-runs/measure-of-lists-and-trees.prvb"));
+}
+
+#[test]
+fn a_measure_works_at_the_upper_type_level() {
+    assert_source_returns_42(include_str!("source-runs/measure-at-the-upper-level.prvb"));
+}
+
 /// The model of a type depends on its arguments' models alone where its
 /// fields do, so a fact about an `Option<Nat>` is one about an
 /// `Option<usize>` (`types.logical.model.structural`).
@@ -1134,16 +1154,30 @@ fn erased_member_calls_select_the_override_or_default() {
             )
             .replace("<bool as CertifyDeed>", "<S as CertifyDeed>")
             + "\nfn main() -> u32 { certify<bool>() }";
-        let relay = program.replace(
-            "<bool as CertifyDeed>::observe<Piece, key, e>(&share)",
-            "certify<bool, Piece, key, e>(&share)",
-        ) + include_str!("../../elab/tests/deed-charter-relay.prvb");
-        assert!(relay.contains("certify<bool, Piece, key, e>(&share)"));
-        for call in [program, &generic, &relay] {
+        // Method parameters have ordinary level. Exercise both bodies at
+        // Piece, and test the level-polymorphic relay separately below.
+        for call in [program, &generic] {
             source::compare_with(call, "returns 42", false, |ir| {
                 assert!(ir.functions.iter().all(|f| !f.name.contains("observe")));
             });
         }
+    }
+}
+
+#[test]
+fn erased_member_calls_relay_a_generic_charter() {
+    let laws = include_str!("../../elab/tests/charter-laws.prvb");
+    let member = include_str!("../../elab/tests/deed-charter-trait.prvb");
+    let source = laws.replace("fn main() -> u32 { 42 }", member);
+    let relay = source.replace(
+        "<By<Piece> as CertifyDeed<Piece>>::observe<key, e>(&share)",
+        "certify<Piece, By<Piece>, key, e>(&share)",
+    ) + include_str!("../../elab/tests/deed-charter-relay.prvb");
+    assert!(relay.contains("certify<Piece, By<Piece>, key, e>(&share)"));
+    for call in [&source, &relay] {
+        source::compare_with(call, "returns 42", false, |ir| {
+            assert!(ir.functions.iter().all(|f| !f.name.contains("observe")));
+        });
     }
 }
 
@@ -1691,6 +1725,27 @@ fn an_assert_form_proves_only_its_condition() {
 #[test]
 fn const_parameters_size_types_and_functions() {
     assert_source_returns_42(include_str!("source-runs/const-parameters.prvb"));
+}
+
+/// `ops.deref`: what the examples of `litmus-packages/deref` leave out.
+#[test]
+fn an_assignment_evaluates_its_value_then_the_indices_of_its_place() {
+    assert_source_returns_42(include_str!("source-runs/step-order.prvb"));
+}
+
+#[test]
+fn an_index_has_the_value_from_when_it_is_evaluated() {
+    assert_source_returns_42(include_str!("source-runs/index-read-in-time.prvb"));
+}
+
+#[test]
+fn parts_of_a_value_behind_a_step_are_places() {
+    assert_source_returns_42(include_str!("source-runs/step-parts.prvb"));
+}
+
+#[test]
+fn generic_code_follows_a_step_by_its_bounds() {
+    assert_source_returns_42(include_str!("source-runs/step-generic.prvb"));
 }
 
 #[test]

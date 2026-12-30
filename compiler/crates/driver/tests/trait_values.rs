@@ -350,23 +350,41 @@ fn main() {{ send(hidden()); }}
 #[test]
 fn a_trait_value_cannot_hide_a_linear_payload_from_clear() {
     let w = Workspace::new();
-    w.write(
-        "main.prvb",
-        "
+    // Name Vec's method directly so that a failed bound cannot send
+    // method lookup through Deref to a slice. Check Discard independently
+    // since clear now requires Drop<Gives = ()>.
+    for (body, bound) in [
+        (
+            "fn clear(v: &mut Vec<Message, Malloc>) { Vec::clear(&mut v); }",
+            "Drop",
+        ),
+        (
+            "fn require<T: Discard>(_x: &T) {} fn reject(v: &Message) { require(&v); }",
+            "Discard",
+        ),
+    ] {
+        w.write(
+            "main.prvb",
+            format!(
+                "
 use std::boxed::Box;
-trait Show { fn show(&self) -> u32; }
+trait Show {{ fn show(&self) -> u32; }}
 type Message = Any<|S: Show| -> Box<S, Malloc>>;
-fn clear(v: &mut Vec<Message, Malloc>) { v.clear(); }
-fn main() {}
-",
-    );
-    let out = check_opaque(&w);
-    let error = String::from_utf8_lossy(&out.stderr);
-    assert_eq!(out.status.code(), Some(1), "{out:?}");
-    assert!(
-        error.contains("P0225") && error.contains("Discard") && !error.contains("P0907"),
-        "{error}"
-    );
+{body}
+fn main() {{}}
+"
+            ),
+        );
+        let out = check_opaque(&w);
+        let error = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        assert!(
+            error.contains("P0225")
+                && error.contains(&format!("does not satisfy `{bound}`"))
+                && !error.contains("P0907"),
+            "{error}"
+        );
+    }
 }
 
 #[test]

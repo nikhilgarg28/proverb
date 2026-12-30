@@ -1,0 +1,17 @@
+{
+  "question": "Does `p <==> q` make `p` and `q` the same inside another proposition?",
+  "spec": [
+    "logic.hole.equal",
+    "logic.eq.replace"
+  ],
+  "rfc": "0201",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "logic fn moved(r: Prop -> Prop, p: Prop, q: Prop, e: @(p <==> q), h: @(r(q))) -> @(r(p)) { _ }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "no fact in scope proves what this needs"
+  }
+}

@@ -103,7 +103,7 @@ partial def checkTargetWidth : Ty → Except String Unit
   | .assoc _ self ts _ _ _ => checkTargetWidth self *> ts.forM checkTargetWidth
   | .ptr t | .array t _ | .slice t => checkTargetWidth t
   | .fnPtr ps r => (ps.map Prod.snd).forM checkTargetWidth *> checkTargetWidth r
-  | .externFn ps r => ps.forM checkTargetWidth *> checkTargetWidth r
+  | .externFn ps r => (ps.map Prod.snd).forM checkTargetWidth *> checkTargetWidth r
   | _ => pure ()
 
 /-- This pass validates all declarations, including unused implementations.

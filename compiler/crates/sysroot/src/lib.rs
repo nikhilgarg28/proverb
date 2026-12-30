@@ -308,9 +308,7 @@ pub fn prepare_session(target: Target, trace: &Startup<'_>, work: impl FnOnce() 
     let Some(bytes) = trace.measure("map", 0, || Bytes::map(&file(&dir()?, target))) else {
         return false;
     };
-    let threads = std::thread::available_parallelism()
-        .map_or(1, usize::from)
-        .min(4);
+    let threads = proverb_work::workers(0).min(4);
     let Some((library, prefix)) = restore_session(bytes, target, trace, threads, work) else {
         return false;
     };
@@ -838,9 +836,10 @@ mod tests {
             };
             for (name, after) in [("First", None), ("Second", Some("first"))] {
                 p.inductives.push(Inductive {
+                    level_params: 0,
                     name: name.into(),
                     params: 0,
-                    r#type: Term::Sort { level: 1 }.into(),
+                    r#type: Term::Sort { level: 1.into() }.into(),
                     ctors: vec![],
                     after: after.map(str::to_owned),
                 });

@@ -54,11 +54,11 @@ pub enum TmTree {
         i: u32,
     },
     Sort {
-        u: u32,
+        u: crate::proof_kernel::Level,
     },
     Const {
         name: String,
-        levels: Vec<u32>,
+        levels: Vec<crate::proof_kernel::Level>,
     },
     App {
         f: Arc<TmTree>,
@@ -257,6 +257,12 @@ pub enum Ty {
     Ptr {
         target: Box<Ty>,
     },
+    /// The address of a value of type `target` that is in the compiled
+    /// program, which may be `str` or a slice. Its snapshot is the value's
+    /// (`types.static`).
+    Static {
+        target: Box<Ty>,
+    },
     Array {
         elem: Box<Ty>,
         len: Len,
@@ -290,6 +296,7 @@ pub enum Ty {
         ret: Box<Ty>,
     },
     ExternFn {
+        modes: List<Mode>,
         params: List<Ty>,
         ret: Box<Ty>,
     },
@@ -658,6 +665,11 @@ pub enum Datum {
         m: String,
         x: Box<Datum>,
     },
+    /// The address of the static `x`, declared before the static this is in.
+    /// At the type `static [T]`, of an array as a slice of all its elements.
+    Address {
+        x: String,
+    },
 }
 
 impl Datum {
@@ -666,6 +678,18 @@ impl Datum {
             c: Const::Str {
                 value: value.into(),
             },
+        }
+    }
+
+    /// The statics whose addresses the data holds.
+    pub fn addresses(&self) -> Vec<&str> {
+        match self {
+            Datum::Const { .. } => vec![],
+            Datum::Fields { xs } | Datum::Variant { xs, .. } | Datum::Array { xs } => {
+                xs.iter().flat_map(Datum::addresses).collect()
+            }
+            Datum::Repeated { x } | Datum::Within { x, .. } => x.addresses(),
+            Datum::Address { x } => vec![x],
         }
     }
 
@@ -739,6 +763,11 @@ pub enum Operand {
         /// (`core.check.evidence`).
         #[serde(default)]
         evidence: List<Ev>,
+    },
+    /// `&static p`, the address of a place in a static that is not a
+    /// `static mut` (`core.check.static-addr`).
+    StaticAddr {
+        p: Place,
     },
 }
 
@@ -1428,14 +1457,15 @@ pub enum Stmt {
         #[serde(with = "block::rest_of_block")]
         rest: Box<Stmt>,
     },
-    /// `v := f[key](&x) gives(facts..); s` (`core.check.enter`): the
-    /// `Scope::enter` call for the hold `x`.
+    /// `enter v := f(&x, args..) -> (binds..); s` (`core.check.enter`): the
+    /// call of a scope trait's `enter` for the hold `x`. `binds` name its
+    /// logical results: its key, if it gives one, and then its facts.
     Enter {
         v: String,
         f: Target,
         x: String,
-        key: String,
-        facts: Vec<String>,
+        args: Vec<Arg>,
+        binds: Vec<String>,
         #[serde(with = "block::rest_of_block")]
         rest: Box<Stmt>,
     },
@@ -1635,6 +1665,8 @@ impl<'de> Deserialize<'de> for Bound {
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TyParam {
+    #[serde(default, skip_serializing_if = "terms::omit_false")]
+    pub any_level: bool,
     pub name: Name,
     /// `const name: usize`, whose argument is a number (`core.syntax.const`).
     /// It has no bounds and none of the marks below.
@@ -1656,6 +1688,10 @@ pub struct TyParam {
     /// runtime representation.
     #[serde(default, skip_serializing_if = "terms::omit_false")]
     pub phantom: bool,
+    /// May stand for a foreign object (`foreign.object.foreign`), so a value
+    /// of it is only ever behind a borrow or a pointer.
+    #[serde(default, skip_serializing_if = "terms::omit_false")]
+    pub maybe_foreign: bool,
 }
 
 impl TyParam {
@@ -1854,6 +1890,9 @@ pub enum MemOp {
     StaticMark,
     StaticStorage,
     StaticUnmark,
+    /// `static_get<T>(h: static T) -> &T` (`types.static.read`): the place
+    /// that `h` is the address of. No permission is needed to read it.
+    StaticGet,
 }
 
 impl MemOp {
@@ -2066,11 +2105,35 @@ pub struct EnumDecl {
     /// (`core.check.select`) and holds no tag at run time.
     #[serde(default, skip_serializing_if = "terms::omit_false")]
     pub union: bool,
+    /// The type of an `extern enum`'s tag, an integer (`layout.repr.tag`): a
+    /// value is a struct of C of the tag and a union of the payloads. Any other
+    /// enum has a tag of the compiler's choice, or none.
+    #[serde(default, skip_serializing_if = "terms::omit_none")]
+    pub tag: Option<Ty>,
     /// Declared `Phantom` (`types.class.phantom`): no runtime
     /// representation. It has at most one variant, and every payload is
     /// Phantom (`core.check.phantom`).
     #[serde(default, skip_serializing_if = "terms::omit_false")]
     pub phantom: bool,
+}
+
+impl EnumDecl {
+    /// `foreign.result`: an enum of two variants, each of which holds nothing
+    /// or one value of a type parameter, such as `Option` and `Result`. Without
+    /// cleanup of its own, nothing is lost when its parts go into a struct of
+    /// C: a derived `drop` only ends the parts.
+    pub fn is_tagged(&self) -> bool {
+        !self.union
+            && self.tag.is_none()
+            && !self.linear
+            && (self.drop.is_none() || self.derived_drop)
+            && self.variants.len() == 2
+            && self.variants.iter().all(|(_, held)| match &held[..] {
+                [] => true,
+                [Ty::Param { name }] => self.type_params.iter().any(|p| &p.name == name),
+                _ => false,
+            })
+    }
 }
 
 /// A struct; a field's type may mention the type parameters and indices.
@@ -2137,6 +2200,13 @@ pub struct StructDecl {
     /// (`core.check.sealed`).
     #[serde(default, skip_serializing_if = "terms::omit_none")]
     pub sealed: Option<String>,
+    /// The type of an object that foreign code makes
+    /// (`foreign.object.foreign`). Its fields are logical and only contracts
+    /// read them. The last one, [`FOREIGN_REST`], stands for everything the
+    /// declaration does not say, so that no two objects are proved equal
+    /// (`foreign.object.fields`).
+    #[serde(default, skip_serializing_if = "terms::omit_false")]
+    pub foreign: bool,
     /// Declared `#[repr(align(n))]` (`layout.repr.align`): its values are
     /// aligned to `n`, where that is a [`proverb_target::alignment`] and they would be
     /// aligned to less. A const parameter may stand for `n`.
@@ -2177,6 +2247,56 @@ impl StructDecl {
     }
 }
 
+impl StructDecl {
+    /// `foreign.own.cross`: a sealed linear struct over a type that may stand
+    /// for a foreign object, whose first field is a pointer to it and whose
+    /// other fields are logical. Its module alone can say what holding one
+    /// means, and the pointer is all of it that runs, so it crosses to foreign
+    /// code as that pointer.
+    pub fn owns_foreign(&self) -> bool {
+        let ([param], [(_, Ty::Ptr { target }), rest @ ..]) =
+            (&self.type_params[..], &self.fields[..])
+        else {
+            return false;
+        };
+        param.maybe_foreign
+            && self.sealed.is_some()
+            && self.linear
+            && self.drop.is_none()
+            && self.indices.is_empty()
+            && matches!(&**target, Ty::Param { name } if *name == param.name)
+            && rest.iter().all(|(_, t)| t.is_logical())
+    }
+
+    /// `foreign.own.cross`: a sealed struct that holds one value of its
+    /// first type parameter where a pointer leads, such as std's `Box`. The
+    /// pointer is its first field, and its other fields leave nothing that
+    /// runs: they are logical, or of a type that `phantom` knows. So it crosses
+    /// to foreign code as that pointer, and foreign code that gives one back
+    /// gives what it was given (`foreign.caller`).
+    pub fn owns_object(&self, phantom: impl Fn(&str) -> bool) -> bool {
+        let ([param, ..], [(_, Ty::Ptr { target }), rest @ ..]) =
+            (&self.type_params[..], &self.fields[..])
+        else {
+            return false;
+        };
+        !param.maybe_foreign
+            && self.sealed.is_some()
+            // what it holds is ended by name, or by the type's own `drop`, which
+            // doesn't run on what foreign code is given (`values.drop.discharges`)
+            && (self.linear || self.drop.is_some())
+            && self.indices.is_empty()
+            && matches!(&**target, Ty::Param { name } if *name == param.name)
+            && rest.iter().all(|(_, t)| {
+                t.is_logical() || matches!(t, Ty::Named { name, .. } if phantom(name))
+            })
+    }
+}
+
+/// The field of a foreign object that stands for what its declaration does
+/// not say. No source name has this form.
+pub const FOREIGN_REST: &str = "%rest";
+
 /// A struct's own model: its model type, a term over the logical
 /// variables of the struct's type parameters (each `a`'s snapshot type
 /// `a`, model type `a::model` and model function `a::model_of`), and the
@@ -2201,6 +2321,14 @@ pub struct OwnModel {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TraitDecl {
+    /// Flags and bounds of the parameters after Self. Older inputs with
+    /// names only describe ordinary, discardable, unbounded parameters.
+    #[serde(default, skip_serializing_if = "terms::omit_empty")]
+    pub param_decls: Vec<TyParam>,
+    #[serde(default, skip_serializing_if = "terms::omit_empty")]
+    pub marked_params: Vec<Name>,
+    #[serde(default, skip_serializing_if = "terms::omit_empty")]
+    pub marked_assocs: Vec<Name>,
     pub name: String,
     pub interface: Tm,
     /// The trait's type parameters after the receiver.
@@ -2274,6 +2402,9 @@ pub struct TraitDecl {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Impl {
+    /// Evidence of the bounds of the trait's arguments, in parameter order.
+    #[serde(default, skip_serializing_if = "terms::omit_empty")]
+    pub argument_evidence: Vec<Ev>,
     /// Its name, by which evidence names it (`core.check.evidence`):
     /// unique in the program.
     #[serde(default)]
@@ -2419,6 +2550,13 @@ pub struct Program {
     /// through an exclusive hold (`core.check.enter`), if the program has it.
     #[serde(default)]
     pub scope_trait_mut: Option<String>,
+    /// The traits that are `std`'s language items `during` and
+    /// `during_mut`: scopes entered for a key that already exists
+    /// (`core.check.enter.key`), if the program has them.
+    #[serde(default, skip_serializing_if = "terms::omit_none")]
+    pub during_trait: Option<String>,
+    #[serde(default, skip_serializing_if = "terms::omit_none")]
+    pub during_trait_mut: Option<String>,
     /// The struct that is `std`'s language item `one_thread`: a type that
     /// reaches it has no `Send` (`types.class.send`).
     #[serde(default)]
@@ -2508,7 +2646,7 @@ impl Program {
             let mut defs = std::mem::take(&mut out.definitions).into_vec();
             for d in &mut defs {
                 if env.is_proof(d)? {
-                    d.value = crate::proof_kernel::Term::Sort { level: 0 }.into();
+                    d.value = crate::proof_kernel::Term::Sort { level: 0.into() }.into();
                     d.opaque_body = true;
                 }
             }
@@ -2582,6 +2720,12 @@ impl Program {
             scope_trait_mut: self
                 .scope_trait_mut
                 .filter(|i| base.scope_trait_mut.as_ref() != Some(i)),
+            during_trait: self
+                .during_trait
+                .filter(|i| base.during_trait.as_ref() != Some(i)),
+            during_trait_mut: self
+                .during_trait_mut
+                .filter(|i| base.during_trait_mut.as_ref() != Some(i)),
             one_thread: self
                 .one_thread
                 .filter(|i| base.one_thread.as_ref() != Some(i)),
@@ -2627,6 +2771,8 @@ impl Program {
             open,
             scope_trait: _,
             scope_trait_mut: _,
+            during_trait: _,
+            during_trait_mut: _,
             one_thread: _,
         } = self;
         inductives.share_clients();
@@ -2656,6 +2802,8 @@ impl Program {
                     && self.scalar_align == base.scalar_align))
                 && keeps(&self.scope_trait, &base.scope_trait)
                 && keeps(&self.scope_trait_mut, &base.scope_trait_mut)
+                && keeps(&self.during_trait, &base.during_trait)
+                && keeps(&self.during_trait_mut, &base.during_trait_mut)
                 && keeps(&self.one_thread, &base.one_thread)
                 && self.inductives.starts_with(&base.inductives)
                 && self.definitions.starts_with(&base.definitions)
@@ -2712,6 +2860,10 @@ impl Program {
             scope_trait_mut: self
                 .scope_trait_mut
                 .or_else(|| prelude.scope_trait_mut.clone()),
+            during_trait: self.during_trait.or_else(|| prelude.during_trait.clone()),
+            during_trait_mut: self
+                .during_trait_mut
+                .or_else(|| prelude.during_trait_mut.clone()),
             one_thread: self.one_thread.or_else(|| prelude.one_thread.clone()),
         }
     }
@@ -2900,6 +3052,7 @@ pub mod erase;
 pub mod error;
 pub mod exact;
 pub mod fill;
+mod foreign;
 pub mod form;
 pub mod founded;
 mod functions;
@@ -2907,6 +3060,8 @@ pub use functions::Functions;
 pub mod ids;
 pub mod kernel;
 pub mod layout;
+mod levels;
+pub use levels::instantiate as instantiate_levels;
 pub mod lookup;
 pub mod lower;
 pub mod mentions;

@@ -212,6 +212,12 @@ impl<'a> Emit<'a> {
         {
             return self.dependent_tuple_ty(syntax, l);
         }
+        if syntax.kind() == K::FnType
+            && let Kind::FnPtr(list, ret, false) = self.view.kind(ty)
+            && let Some(id) = self.written_pointer_ty(syntax, list, ret)?
+        {
+            return Ok(id);
+        }
         // a tuple's parts, each as written
         if syntax.kind() == K::TupleType
             && let Kind::Tuple(l) = self.view.kind(ty)
@@ -502,7 +508,8 @@ impl<'a> Emit<'a> {
             for (i, l) in locals.iter().enumerate() {
                 if let Some(local) = self.body.locals.get(&l.node.0) {
                     let ty = self.source_type(l.node.0, local.ty);
-                    if self.opaque_paths(ty, None, &mut vec![]).is_some()
+                    if (self.opaque_paths(ty, None, &mut vec![]).is_some()
+                        || matches!(self.view.kind(ty), Kind::Std(crate::ty::Std::Snap, _)))
                         && let Ok(ty) = self.ty(p, ty)
                     {
                         self.locals[i].ty = ty;
@@ -699,6 +706,43 @@ impl<'a> Emit<'a> {
             K::Lit => return self.lit_term(n),
             K::PathExpr if self.unit_variant(n).is_some() => self.unit_variant(n).unwrap(),
             K::FieldExpr if !self.field_of_place(n) => return self.logic_field(n),
+            K::CallExpr | K::PathExpr
+                if let Some(&(crate::BuiltinOp::Size(member), at)) =
+                    self.body.builtins.get(&n.index()) =>
+            {
+                let Some(&of) = self.body.exprs.get(&at) else {
+                    return unsupported(n, "a size of a type that is not known");
+                };
+                let of = self.ty(n, of)?;
+                let args = match n.kind() {
+                    K::CallExpr => Some(
+                        n.child(K::Args)
+                            .map(crate::check::exprs)
+                            .unwrap_or_default()
+                            .into_iter()
+                            .map(|a| self.term(a))
+                            .collect::<R<Vec<_>>>()?,
+                    ),
+                    _ => None,
+                };
+                let proof = args.is_some() && matches!(member, t::SizeMember::Equation(_));
+                if let t::Ty::Adt { path, .. } = self.tys[of.0 as usize]
+                    && !self.sized.contains(&path)
+                {
+                    self.sized.push(path);
+                }
+                let kind = t::ExprKind::Size { member, of, args };
+                if proof {
+                    let ty = self.proof_from_callee(n);
+                    return Ok(t::Expr {
+                        node: t::NodeId(n.index()),
+                        ty,
+                        role: t::Role::Proof,
+                        kind,
+                    });
+                }
+                kind
+            }
             K::PathExpr if crate::items::pointer_width_path(n, self.text, |i| self.def_at(i)) => {
                 return Ok(t::Expr {
                     node: t::NodeId(n.index()),
@@ -1540,6 +1584,17 @@ impl<'a> Emit<'a> {
         if let t::ExprKind::Local(id) = e.kind {
             e.ty = self.locals[id.0 as usize].ty;
         }
+        // The checked expression may already have normalized an
+        // associated type. The model and its operand must both use
+        // the source projection when reading the public proposition.
+        let checked = if self.public.is_some()
+            && let t::ExprKind::Local(id) = e.kind
+        {
+            let decl = self.locals[id.0 as usize].node.0;
+            self.source_type(decl, checked)
+        } else {
+            checked
+        };
         // a logical value, of a built-in or a declared logical type
         let Some(model) = self.model_ty(n, checked)? else {
             e.role = self.role(e.ty);
@@ -1641,9 +1696,7 @@ impl<'a> Emit<'a> {
 
     /// Whether `n`, a field, is of a place, which is read as run-time code.
     fn field_of_place(&self, n: Node<'a>) -> bool {
-        n.children()
-            .find(|c| !c.is_token())
-            .is_some_and(|base| self.place_expr(base))
+        self.base(n).is_some_and(|base| self.place_expr(base))
     }
 
     /// Field `field` of the value at `base`, of type `ty` there, as a
@@ -1909,8 +1962,9 @@ impl<'a> Emit<'a> {
                 continue;
             }
             // a struct written in logic is built there, as a logical
-            // value: its fields are terms (a closure among them)
-            let built = m == Mode::Val && a.kind() == K::StructExpr;
+            // value: its fields are terms (a closure among them). What a
+            // borrow holds at its end is no place of this call either
+            let built = m == Mode::Val && matches!(a.kind(), K::StructExpr | K::FinalExpr);
             // A logical index reads the list model. Even when inference
             // chose an opaque element, there is no runtime Index call.
             let indexed = m == Mode::Val

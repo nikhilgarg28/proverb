@@ -56,10 +56,10 @@ logical type that contains the snapshot of a runtime type that contains it is
 P0239, at the logical type.
 
 r[types.group.size]
-Each member has `size_by`, `size` and their equations as
+Each member has `measure_by`, `measure` and their equations as
 [types.logical.size](33-proposed-recursive-logical-types.md) and
 [types.snapshot.size](108-proposed-recursive-types-in-proofs.md) state them. The
-size of a field whose type is another member is that member's size.
+measure of a field whose type is another member is that member's measure.
 
 r[logic.fn.total.group]
 A logic fn *depends on* every declaration named in its signature, its measure
@@ -91,7 +91,7 @@ through a trait's logic members stays `core.check.generic-logic`'s.
 r[core.decl.inductive.group]
 An inductive declaration of
 [core.decl.inductive](33-proposed-recursive-logical-types.md) names one or more
-types `T1, .., Tn`, all in `Type` and with the same parameters, and their
+types `T1, .., Tn`, all at one level and with the same parameters, and their
 constructors. A group of logical types, or of snapshot types
 ([core.check.snapshot.inductive](108-proposed-recursive-types-in-proofs.md)), is
 one declaration, its members in the order of their full paths. The parameters of

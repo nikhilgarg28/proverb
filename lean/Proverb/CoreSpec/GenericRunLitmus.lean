@@ -85,6 +85,7 @@ def callEv (f : String) (types : List Ty) : List Ev :=
   | "pass_dyn", t :: _ | "pass_u32", t :: _ | "keep_dyn", t :: _ => [passEv t]
   | "by_byte", [_] => [.impl "mix_u32_mix8" [] [] []]
   | "within", [t] => [scopeEv t]
+  | "both_within", _ => [.impl "during_u8" [] [] []]
   | "by_half", [_] => [.impl "mix_u32_mix16" [] [] []]
   | _, _ => []
 
@@ -403,7 +404,7 @@ def withinSig : Sg :=
     ret := .owned u32 }
 def withinBody : S :=
   .hold "held" false (loc "x") [] <|
-  .enter "in" { callee := .member "Scope" [T] "enter", evidence := [.bound T 0 []] } "held" "key" [] <| .unpack (loc "in") <|
+  .enter "in" { callee := .member "Scope" [T] "enter", evidence := [.bound T 0 []] } "held" [] ["key"] <| .unpack (loc "in") <|
   .var "out" (.tuple []) <|
   .assign (loc "out") (.call { callee := .member "Scope" [T] "exit", indices := [.var "key"], evidence := [.bound T 0 []] }
     [.shr (loc "held"), .val (.move (.field (loc "in") "1"))] [] [] []) <|
@@ -601,6 +602,81 @@ def lengthsProgram (base : Program) : Program :=
     .ret (.copy (loc "r")) []
   { P with fns := ("relay", relaySig) :: P.fns, bodies := ("relay", .ret (.move (loc "o")) []) :: P.bodies }
 
+/-! Two places entered for one key through a bound
+(`core.check.enter.key`): `enter` borrows the key's permission, an erased
+argument, and `exit` needs what the key's end proves.
+
+    trait During {
+        type Inside;
+        fn enter<k: Nat>(&self, p: &Alive<k>) -> Self::Inside;
+        fn exit<k: Nat>(&self) needs(over: @(k === k));
+    }
+-/
+def aliveTy (k : KTm) : Ty := .named "Alive" [] [k] []
+def aliveDecl : StructDecl :=
+  { name := "Alive", indices := [("i", .ty (c "Nat"))], fields := [("_seal", .tuple [])], plain := true, phantom := true }
+def overTy : KTy := .ty (apps (c "Eq" [1]) [c "Nat", .var "k", .var "k"])
+def overProof (k : KTm) : KTm := apps (c "Eq.refl" [1]) [c "Nat", k]
+def duringEnterSig (recv inside : Ty) : Sg :=
+  { params := [("x", .shr, recv), ("p", .shr, aliveTy (.var "k"))], generic := [("k", .ty (c "Nat"))]
+    ret := .owned inside }
+def duringExitSig (recv : Ty) : Sg :=
+  { params := [("x", .shr, recv)], needs := [{ name := "over", ty := overTy }]
+    generic := [("k", .ty (c "Nat"))], ret := .owned (.tuple []) }
+def duringTrait : TraitDecl :=
+  { name := "During", interface := .lam (.sort 1) (.lam (.sort 1) boolTy), assocs := ["Inside"]
+    members := [("enter", duringEnterSig (.param "Self") (.assoc "During" "Inside" [.param "Self"] [] [])),
+      ("exit", duringExitSig (.param "Self"))] }
+def duringImpl : Impl :=
+  { name := "during_u8", ty := u8, trait := "During", witness := star, assocTys := [("Inside", u32)]
+    members := [("enter", "u8_during_enter"), ("exit", "u8_during_exit")] }
+def beginSig : Sg :=
+  { ret := .owned (aliveTy (.var "k")), gives := [("k", .ty (c "Nat"))], results := 1 }
+def beginBody : S :=
+  .var "p" (aliveTy (.nat 0)) <| .assign (loc "p") (.struct (aliveTy (.nat 0)) [("_seal", .const .unit)] []) <|
+  .ret (.move (loc "p")) [.term (.nat 0)]
+def endSig : Sg :=
+  { params := [("p", .val, aliveTy (.var "k"))], generic := [("k", .ty (c "Nat"))], ret := .owned (.tuple [])
+    gives := [("over", overTy)] }
+
+/-- `fn both_within<T: During>(x: &T, y: &T, n: u32) -> u32 { using (x, y) as _ { n } }` -/
+def bothWithinSig : Sg :=
+  { typeParams := [{ name := "T", bounds := ["During"] }], params := [("x", .shr, T), ("y", .shr, T), ("n", .val, u32)]
+    ret := .owned u32 }
+def bothWithinBody : S :=
+  let enter (r held : String) (rest : S) : S :=
+    .enter r { callee := .member "During" [T] "enter", indices := [.var "k"], evidence := [.bound T 0 []] } held
+      [.shr (loc "alive")] [] rest
+  let exit (held : String) (rest : S) : S :=
+    .var (held ++ "_out") (.tuple []) <| .assign (loc (held ++ "_out"))
+      (.call { callee := .member "During" [T] "exit", indices := [.var "k"], evidence := [.bound T 0 []] }
+        [.shr (loc held)] [.term (.var "dead")] [] []) rest
+  let drop (r : String) (rest : S) : S :=
+    .var (r ++ "_drop") (.tuple []) <| .assign (loc (r ++ "_drop"))
+      (call "drop" [.assoc "During" "Inside" [T] [] [.bound T 0 []]] [.val (.move (loc r))]) rest
+  .var "alive" (aliveTy (.var "k")) <| .assign (loc "alive") (.call { callee := .fn "alive_begin" } [] [] ["k"] []) <|
+  .hold "held" false (loc "x") [] <| .hold "held2" false (loc "y") [] <| enter "in" "held" <| enter "in2" "held2" <|
+  drop "in2" <| drop "in" <|
+  .var "u" (.tuple []) <| .assign (loc "u")
+    (.call { callee := .fn "alive_end", indices := [.var "k"] } [.val (.move (loc "alive"))] [] ["dead"] []) <|
+  exit "held2" <| exit "held" <| .release "held2" [] <| .release "held" [] <| .ret (.copy (loc "n")) []
+
+/-- A program whose `main` calls `both_within` on a `u8`. -/
+def duringProgram (P : Program) : Program :=
+  let P := { P with
+    structs := P.structs ++ [aliveDecl]
+    traits := P.traits ++ [duringTrait]
+    impls := P.impls ++ [duringImpl]
+    duringTrait? := some "During"
+    fns := P.fns ++ [("u8_during_enter", duringEnterSig u8 u32), ("u8_during_exit", duringExitSig u8),
+      ("alive_begin", beginSig), ("alive_end", endSig), ("both_within", bothWithinSig)]
+    bodies := P.bodies ++ [("u8_during_enter", .ret (int 40 32 false) []), ("u8_during_exit", .ret (.const .unit) []),
+      ("alive_begin", beginBody), ("alive_end", .ret (.const .unit) [.term (overProof (.var "k"))]),
+      ("both_within", bothWithinBody)] }
+  let call_ (n : Int) := ("both_within", [u8], [.shr (loc "x"), .shr (loc "x"), .val (int n 32 false)])
+  program P u32 <| .var "x" u8 <| .assign (loc "x") (.use (int 3 8 false)) <|
+    addCalls (call_ 2) (call_ 5)
+
 /-- A program whose `main` calls `within` on a `u8`, which it enters through
 its bound: in a shared body no implementation is chosen until run time. A
 tuple of scopes has the built-in implementation, which enters each
@@ -757,18 +833,19 @@ def chosenProgram (P : Program) : Program :=
   program P u32 <| set "a" (ask north) <| set "b" (ask south) <| set "c" (wrap north 3) <| set "d" (wrap south 4) <|
     set "e" (sum "a" "b") <| set "f" (sum "c" "d") <| set "g" (sum "e" "f") <| .ret (.copy (loc "g")) []
 
-/-- Functions called through their addresses. One takes a tuple whose parts
-lie apart at a call, and a generic function calls a pointer whose type names
-its type parameter:
+/-- Functions called through their addresses, of the C ABI or of Proverb's. One
+takes a tuple whose parts lie apart at a call, and a generic function calls a
+pointer whose type names its type parameter:
 
     fn keep(ctx: &mut (u32, u32), n: &u32) -> u32 { ctx.1 = *n; ctx.0 }
     fn same(ctx: &mut T, n: &u32) -> u32 { *n }      // `T` is u64, then ()
     fn through<T>(ctx: &mut T, n: &u32, f: fn(&mut T, &u32) -> u32) -> u32 { f(ctx, n) }
--/
-def pointerCallProgram (base : Program) : Program :=
+
+In the C form each is an `extern fn`, and the tuple is taken by one address. -/
+def pointerCallProgram (base : Program) (cAbi : Bool) : Program :=
   let pair : Ty := .tuple [u32, u32]
   let params (t : Ty) : List (String × Mode × Ty) := [("ctx", .mut, t), ("n", .shr, u32)]
-  let f (t : Ty) : Ty := .fnPtr [.mut, .shr] [t, u32] u32
+  let f (t : Ty) : Ty := if cAbi then .externFn [.mut, .shr] [t, u32] u32 else .fnPtr [.mut, .shr] [t, u32] u32
   let address (g : String) (t : Ty) (rest : S) : S :=
     .var g (f t) <| .assign (loc g) (.use (.fnAddr g [] [])) rest
   let into (x : String) (v : RVal KTm KTy) (rest : S) : S := .var x u32 <| .assign (loc x) v rest
@@ -791,7 +868,7 @@ def pointerCallProgram (base : Program) : Program :=
     sum "s1" "a" "b" <| sum "s2" "s1" "c" <| sum "s3" "s2" "d" <| sum "s4" "s3" "e" <|
     into "left" (.use (.copy (.field (loc "whole") "1"))) <|
     sum "s5" "s4" "left" <| sum "s6" "s5" "y" <| .ret (.copy (loc "s6")) []
-  let c (t : Ty) : Sg := { params := params t, ret := .owned u32 }
+  let c (t : Ty) : Sg := { params := params t, ret := .owned u32, cAbi }
   { P with
     fns := [("keep", c pair), ("same", c u64), ("same_unit", c (.tuple [])),
       ("through", { typeParams := [{ name := "T" }], params := params T ++ [("f", .val, f T)], ret := .owned u32 })]
@@ -869,12 +946,14 @@ fn finish<T: ?Discard + Drop>(x: T, r: &T::Needs, w: &mut T::NeedsMut) -> T::Giv
 -/
 
 /-- `main` ends one `Entry` in a generic body and one by its own `drop`, and
-a `Plain` and a `Guard`, whose drop asks for nothing, in the generic one:
+a `Plain` and an `Ender`, whose drop asks for nothing, in the generic one
+(`Ender`, not a second `Guard`, so that no name is declared twice):
 `1`, `6` and at last `11` are in the total. -/
 def dropContractProgram (P : Program) : Program :=
   let named (n : String) : Ty := .named n [] [] []
   let unitT : Ty := .tuple []
   let entry := named "Entry"
+  let ender := named "Ender"
   let out (N : String) (t : Ty) : Ty := .assoc "Drop" N [t] [] []
   let sig (ps : List TyParam) (m : Mode) (self r w g : Ty) : Sg :=
     { typeParams := ps, params := [("self", m, self), ("r", .shr, r), ("w", .mut, w)], ret := .owned g
@@ -890,12 +969,13 @@ def dropContractProgram (P : Program) : Program :=
       interface := .lam (.sort 1) (.lam (.sort 1) (.lam (.sort 1) (.lam (.sort 1) boolTy)))
       members := [("drop", sig [] .mut self (out "Needs" self) (out "NeedsMut" self) (out "Gives" self))] }
   let P := { P with
-    structs := (P.structs.filter (·.name != "Guard")) ++
-      [{ guardDecl with drop := some "guard_ends" }, { name := "Entry", fields := [("n", u32)], drop := some "entry_drop" },
+    structs := P.structs ++
+      [{ name := "Ender", fields := [("n", u32)], drop := some "guard_ends" },
+        { name := "Entry", fields := [("n", u32)], drop := some "entry_drop" },
         { name := "Plain", fields := [("n", u32)] }]
     traits := P.traits ++ [dropTrait]
-    impls := P.impls ++ [impl "drop_entry" entry u32 u32 "entry_drop", impl "drop_guard" guard unitT unitT "guard_ends"]
-    fns := P.fns ++ [("entry_drop", sig [] .mut entry unitT u32 u32), ("guard_ends", sig [] .mut guard unitT unitT unitT),
+    impls := P.impls ++ [impl "drop_entry" entry u32 u32 "entry_drop", impl "drop_guard" ender unitT unitT "guard_ends"]
+    fns := P.fns ++ [("entry_drop", sig [] .mut entry unitT u32 u32), ("guard_ends", sig [] .mut ender unitT unitT unitT),
       ("finish", sig [{ name := "T", maybeLinear := true, bounds := ["Drop"] }] .val T (out "Needs" T) (out "NeedsMut" T)
         (out "Gives" T))]
     bodies := P.bodies ++ [
@@ -911,19 +991,21 @@ def dropContractProgram (P : Program) : Program :=
       [.val (.move (loc x)), .shr (loc "unit"), .mut (loc w)] [] [] []
   let sum (a b : String) : RVal KTm KTy := call "add" [] [.val (.copy (loc a)), .val (.copy (loc b))]
   program P u32 <| set "total" u32 (.use (int 1 32 false)) <| set "unit" unitT (.use (.const .unit)) <|
-    set "none" unitT (.use (.const .unit)) <| new "a" entry 5 <| new "b" entry 5 <| new "c" (named "Plain") 7 <| new "d" guard 8 <|
+    set "none" unitT (.use (.const .unit)) <| new "a" entry 5 <| new "b" entry 5 <| new "c" (named "Plain") 7 <| new "d" ender 8 <|
     set "x" u32 (ends "a" entry (.impl "drop_entry" [] [] []) "total") <|
     set "y" u32 (call "entry_drop" [] [.val (.move (loc "b")), .shr (loc "unit"), .mut (loc "total")]) <|
     set "u" unitT (ends "c" (named "Plain") (.impl discardImplName [named "Plain"] [] []) "none") <|
-    set "v" unitT (ends "d" guard (.impl "drop_guard" [] [] []) "none") <|
+    set "v" unitT (ends "d" ender (.impl "drop_guard" [] [] []) "none") <|
     set "s" u32 (sum "x" "y") <| set "t" u32 (sum "s" "total") <| .ret (.copy (loc "t")) []
 
 def programs (base : Program) : List (String × Program) :=
   (cases.map fun (name, R, body) => (s!"generic runs, {name}", program base R body))
     ++ [("generic runs, a function called at two lengths of an array inside an enum", lengthsProgram base),
-      ("generic runs, calls through the addresses of functions", pointerCallProgram base),
+      ("generic runs, calls through the addresses of functions of the C ABI", pointerCallProgram base true),
+      ("generic runs, calls through the addresses of functions", pointerCallProgram base false),
       ("generic runs, a scope entered through a bound", scopeProgram base),
       ("generic runs, a tuple of scopes entered through a bound", scopeProgram base true),
+      ("generic runs, two scopes entered for one key through a bound", duringProgram base),
       ("generic runs, types with no value at run time choose what runs", chosenProgram base),
       ("generic runs, values end by drops that borrow and give", dropContractProgram base)]
     ++ (nestedPlacesCases.map fun (name, f) =>

@@ -78,9 +78,10 @@ fn main() -> u32 needs(Heap, Abort) {
 }
 
 /// A block is at a multiple of its alignment in every place a value can be.
-/// `mprotect` fails unless its argument is at a page's start.
+/// `mprotect` fails unless its argument is at a page's start, and a page is
+/// larger than the 4 KiB here on macOS.
 #[test]
-#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[cfg(target_os = "linux")]
 fn a_block_has_the_alignment_written() {
     runs(
         r#"
@@ -89,7 +90,7 @@ use std::ffi::c_void;
 use std::mem::{MemBlock, Ptr};
 use std::perm::{Abort, Heap};
 
-use "sys/mman.h" {
+import c "sys/mman.h" {
     trusted "mprotect(2) at the rights a page has: fails unless it is at a page's start"
     fn mprotect(p: Ptr<c_void>, size: usize, rights: i32) -> i32;
 }
@@ -214,7 +215,7 @@ fn a_block_goes_back_to_no_allocator() {
              const CALLED: AllocId = hidden();\n\
              struct Own {{ n: u32 }}\n\
              impl Own {{ const ORIGIN: AllocId = INLINE; }}\n\
-             use \"pool.h\" {{\n    trusted \"takes back any block\"\n    \
+             import c \"pool.h\" {{\n    trusted \"takes back any block\"\n    \
              fn pool_free<a: Loc>(p: Ptr<u8>, f: Fresh<a, 4, 16, {origin}>);\n}}\n\
              fn main() {{}}"
         );

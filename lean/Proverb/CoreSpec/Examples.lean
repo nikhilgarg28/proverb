@@ -109,10 +109,11 @@ def decls : Decls String LTy where
     | .fn "sink", _ => some sinkSig
     | .fn "both", _ => some bothSig
     | _, _ => none
-  memberBounds _ := True
+  levelsOk _ _ _ := True
+  memberBounds _ _ := True
   erasable _ := False
   implements _ _ := False
-  proves _ _ _ := False
+  proves _ _ _ _ := False
   copy
     | .bool | .int _ _ _ => True
     | _ => False
@@ -183,7 +184,7 @@ example : FnChecks toy decls mainSig useOnce := by
   · apply RValOk.call
     · apply Passes.intro
       · rfl
-      · exact ⟨True.intro, rfl, fun _ _ h => h, rfl, rfl, IndicesOk.nil, by simp [consumeSig]⟩
+      · exact ⟨True.intro, rfl, fun _ _ h => h, rfl, True.intro, rfl, IndicesOk.nil, by simp [consumeSig]⟩
       · exact ⟨fun _ _ h => absurd h List.not_mem_nil, fun _ _ h => absurd h List.not_mem_nil⟩
       · exact fun _ _ h => absurd h List.not_mem_nil
       · intro h; simp_all
@@ -244,7 +245,9 @@ example : ¬ FnChecks toy decls mainSig useTwice := by
   cases h with | var _ _ _ h =>
   cases h with | assign hpx _ _ hr _ hw h =>
   obtain ⟨rfl, _, _⟩ := hpx.loc_inv
-  cases hr with | call hp _ _ _ hws hg0 _ hg =>
+  cases hr with
+  | exitCall _ hx => simp [decls] at hx
+  | call hp _ _ _ hws hg0 _ hg =>
   cases hp with | intro hf _ _ _ _ ha hl _ =>
   simp [decls] at hf; subst hf
   cases ha with | val ho _ _ ha =>
@@ -264,7 +267,9 @@ example : ¬ FnChecks toy decls mainSig useTwice := by
   cases hrx
   cases h with | var _ _ _ h =>
   cases h with | assign _ _ _ hr _ _ _ =>
-  cases hr with | call hp _ _ _ _ _ _ _ =>
+  cases hr with
+  | exitCall _ hx => simp [decls] at hx
+  | call hp _ _ _ _ _ _ _ =>
   cases hp with | intro hf _ _ _ _ ha _ _ =>
   simp [decls] at hf; subst hf
   cases ha with | val ho _ _ _ =>
@@ -282,7 +287,9 @@ example : ¬ FnChecks toy decls mainSig leak := by
   cases h with | var _ _ _ h =>
   cases h with | assign hpx _ _ hr _ hw h =>
   obtain ⟨rfl, _, _⟩ := hpx.loc_inv
-  cases hr with | call hp _ _ _ hws hg0 _ hg =>
+  cases hr with
+  | exitCall _ hx => simp [decls] at hx
+  | call hp _ _ _ hws hg0 _ hg =>
   cases hp with | intro hf _ _ _ _ ha hl _ =>
   simp [decls] at hf; subst hf
   cases ha with | shr _ _ _ ha =>
@@ -482,7 +489,7 @@ example : FnChecks toy decls pairSig takeApart := by
   · apply RValOk.call
     · apply Passes.intro
       · rfl
-      · exact ⟨True.intro, rfl, fun _ _ h => h, rfl, rfl, IndicesOk.nil, by simp [sinkSig]⟩
+      · exact ⟨True.intro, rfl, fun _ _ h => h, rfl, True.intro, rfl, IndicesOk.nil, by simp [sinkSig]⟩
       · exact ⟨fun _ _ h => absurd h List.not_mem_nil, fun _ _ h => absurd h List.not_mem_nil⟩
       · exact fun _ _ h => absurd h List.not_mem_nil
       · intro h; simp_all
@@ -609,7 +616,7 @@ example : FnChecks toy decls pickSig (callBoth ["pn"]) := by
   · apply RValOk.call
     · apply Passes.intro
       · rfl
-      · exact ⟨True.intro, rfl, fun _ _ h => h, rfl, rfl, IndicesOk.nil, by simp [bothSig]⟩
+      · exact ⟨True.intro, rfl, fun _ _ h => h, rfl, True.intro, rfl, IndicesOk.nil, by simp [bothSig]⟩
       · exact ⟨fun _ _ h => absurd h List.not_mem_nil, fun _ _ h => absurd h List.not_mem_nil⟩
       · exact fun _ _ h => absurd h List.not_mem_nil
       · intro h; simp_all
@@ -676,7 +683,9 @@ example : ¬ FnChecks toy decls pickSig (callBoth []) := by
   simp only [FnSig.called, Bool.false_eq_true, ↓reduceIte] at h
   cases h with | var _ _ _ h =>
   cases h with | assign _ _ _ hr _ _ _ =>
-  cases hr with | call hp _ _ _ _ _ _ _ =>
+  cases hr with
+  | exitCall _ hx => simp [decls] at hx
+  | call hp _ _ _ _ _ _ _ =>
   cases hp with | intro hf _ _ _ _ ha hl hap =>
   simp [decls] at hf; subst hf
   cases ha with | «mut» hp1 _ _ _ _ ha =>

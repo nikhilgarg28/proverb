@@ -111,6 +111,10 @@ pub enum AdtKind {
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct AdtSig {
     pub foreign: bool,
+    /// declared in an `import` block with at most logical fields: an object
+    /// that only foreign code makes (`foreign.object.foreign`)
+    #[serde(default)]
+    pub foreign_object: bool,
     pub item: ItemId,
     pub kind: AdtKind,
     /// declared `struct Name(T, ..);`, with fields `0`, `1`, ..
@@ -130,6 +134,9 @@ pub struct AdtSig {
     /// The const argument of `#[repr(align(n))]` (`layout.repr.align`).
     #[serde(default)]
     pub align: Option<Ty>,
+    /// The type of the tag of an `extern enum` (`layout.repr.tag`).
+    #[serde(default)]
+    pub tag: Option<IntTy>,
     /// declared `: Copy`, `: !Discard`, `: Logical`
     pub copy: bool,
     pub not_discard: bool,
@@ -572,6 +579,11 @@ pub struct ImplSig {
     /// Ordinary trait type arguments. Logical positions are omitted; None
     /// explicitly records a head this stage cannot represent yet.
     pub interface_args: Option<Vec<Ty>>,
+    /// Written arguments of a trait with const parameters. The declaration
+    /// check needs their original positions even when the selection engine
+    /// cannot represent the trait application yet (gen.impl.const).
+    #[serde(default)]
+    pub(crate) const_trait_arguments: Box<[(GenericKind, Ty)]>,
     /// The trait's logical arguments, in order (`impl<a: AllocId>
     /// Tagged<a> for Owned<a>`): selection and coherence ignore them
     /// (`gen.impl.coherence`), the typed tree carries them.
@@ -837,6 +849,14 @@ pub struct Sigs {
     /// contents
     #[serde(skip)]
     pub list_adt: Option<ItemId>,
+    /// std's `Foreign` (lang item `foreign`): the right to one foreign object
+    /// (`foreign.own`)
+    #[serde(skip)]
+    pub foreign_adt: Option<ItemId>,
+    /// std's `Box` (lang item `box`), which foreign code holds as one pointer
+    /// (`foreign.own.cross`)
+    #[serde(skip)]
+    pub box_adt: Option<ItemId>,
     /// std's `Drop` (lang item `drop`): what runs when a value goes out
     /// of scope (`values.drop`)
     #[serde(skip)]
@@ -847,6 +867,8 @@ pub struct Sigs {
     #[serde(skip)]
     pub unreachable: Option<ItemId>,
     pub adts: crate::record::ItemTable<AdtSig>,
+    /// Those of `adts` that are declared `extern`.
+    pub(crate) foreign_adts: std::collections::BTreeSet<ItemId>,
     pub fns: crate::function_table::Functions,
     pub traits: crate::record::ItemTable<TraitSig>,
     pub fn_of_item: crate::record::ItemTable<FnId>,
@@ -1062,6 +1084,15 @@ impl Sigs {
 }
 
 impl Sigs {
+    pub(crate) fn insert_adt(&mut self, id: ItemId, adt: AdtSig) {
+        if adt.foreign {
+            self.foreign_adts.insert(id);
+        } else {
+            self.foreign_adts.remove(&id);
+        }
+        self.adts.insert(id, adt);
+    }
+
     /// Save only the columns of a portable file shard. In particular,
     /// never pin the revision's short-head index or derived lookup tables.
     pub(crate) fn for_replay(&self) -> Self {
@@ -1070,6 +1101,7 @@ impl Sigs {
             target: self.target,
             interner: self.interner.for_replay(),
             adts: self.adts.clone(),
+            foreign_adts: self.foreign_adts.clone(),
             fns: self.fns.clone(),
             traits: self.traits.clone(),
             fn_of_item: self.fn_of_item.clone(),
@@ -1733,9 +1765,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 for c in n.children() {
                     match c.kind() {
                         K::Arrow => after_arrow = true,
-                        // a C function takes its parameters by value
-                        // (`trust.abi.definition`)
-                        K::RefType if !after_arrow && !ext => {
+                        K::RefType if !after_arrow => {
                             let mutable = c.child(K::Mut).is_some();
                             let inner = match c.children().find(|x| is_type_node(x.kind())) {
                                 Some(t) => self.ty(t),
@@ -1743,7 +1773,17 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                             };
                             params.push(self.mk(Kind::Lent(inner, mutable)));
                         }
-                        k if is_type_node(k) && after_arrow => result = Some(self.ty(c)),
+                        k if is_type_node(k) && after_arrow => {
+                            // `-> (r: u32)` is a `u32` with a name
+                            let mut parts = c.children().filter(|p| !p.is_token());
+                            let only = match (parts.next(), parts.next()) {
+                                (Some(p), None) if p.kind() == K::Param => {
+                                    p.children().find(|t| is_type_node(t.kind()))
+                                }
+                                _ => None,
+                            };
+                            result = Some(self.ty(only.unwrap_or(c)));
+                        }
                         k if is_type_node(k) => params.push(self.ty(c)),
                         _ => {}
                     }
@@ -2404,6 +2444,11 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
         let l = self.interner.mk_list(&args);
         let full = self.mk(Kind::Adt(id, l));
         self.note_filled(reference, &parameters, &args, given, full);
+        if let Some(d) =
+            crate::objects::foreign_argument(self.reader, self.file, id, self.interner, &args, list)
+        {
+            self.diags.push((self.file, d));
+        }
         full
     }
 
@@ -2573,6 +2618,62 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             );
         }
         align
+    }
+
+    /// The type of the tag of the enum `name` (`layout.repr.tag`). `foreign`
+    /// is an `extern enum`, `variants` their number, and `bytes` says that some
+    /// payload has bytes, as far as its declaration tells.
+    fn declared_tag(
+        &mut self,
+        name: &str,
+        foreign: bool,
+        variants: usize,
+        bytes: bool,
+        tag: proverb_syntax::DeclaredTag<'r>,
+    ) -> Option<IntTy> {
+        let written = tag.ty.text(self.reader.text(self.file));
+        let span = tag.ty.span();
+        let wrong =
+            |message: String, label: &str| Diagnostic::new(codes::REPR, message, span, label);
+        let ty = IntTy::from_name(written)?;
+        let bits = ty.bits(self.target);
+        let most = bits - u32::from(ty.signed());
+        let diag = if !foreign {
+            wrong(
+                format!("`{name}` is not an `extern enum`"),
+                "only an `extern enum` can choose the type of its tag so far",
+            )
+            .help("remove the attribute, or declare the enum with `extern`")
+        } else if bits > 64 {
+            wrong(format!("a tag cannot be a `{written}`"), "over 64 bits")
+        } else if variants == 0 {
+            wrong(
+                format!("`{name}` has no variant"),
+                "there is no value to store a tag of",
+            )
+            .help("remove the attribute")
+        } else if most < usize::BITS && (variants - 1) >> most != 0 {
+            wrong(
+                format!("`{name}` has more variants than `{written}` has tags"),
+                "too small",
+            )
+            .help("name a larger type")
+        } else if bytes && !tag.c {
+            wrong(
+                format!("a variant of `{name}` has a payload"),
+                "says where the tag is, and not where the payloads are",
+            )
+            .fix(
+                "lay the payloads out as C does",
+                Span::new(span.start, span.start),
+                "C, ",
+            )
+        } else {
+            return Some(ty);
+        };
+        self.diags.push((self.file, diag));
+        // the declaration has a tag, so nothing else reports that it has none
+        foreign.then_some(ty)
     }
 
     pub(crate) fn logical_argument(&mut self, arg: Node<'r>) -> Ty {
@@ -3968,9 +4069,9 @@ fn generic_of(reader: &Reader<'_>, file: FileId, p: Node<'_>, name: Node<'_>) ->
                             generic.opaque_index = opaque_index_type(reader, d);
                         }
                     }
-                    // `Self::Key` or `T::Key`: an associated type, never a
-                    // trait, so the parameter is a value of it
-                    Some(Def::Member) => {
+                    // `Self`, or `Self::Key` or `T::Key`, an associated type:
+                    // never a trait, so the parameter is a value of it
+                    Some(Def::SelfType | Def::Member) => {
                         generic.kind = GenericKind::Logical;
                     }
                     _ => {
@@ -4499,10 +4600,7 @@ fn collect_merged(
     // runs of files, a few for each thread, so that each run is worth an
     // interner of its own. How the files are cut into runs does not change
     // the merged signatures: `merge` imports them file by file.
-    let threads = match threads {
-        0 => std::thread::available_parallelism().map_or(1, |t| t.get()),
-        t => t,
-    };
+    let threads = proverb_work::workers(threads);
     let todo = world.files.len() - done;
     let runs = (threads * 4).min(todo).max(1);
     let per = if cache.is_some() {
@@ -4665,6 +4763,8 @@ fn finish(mut sigs: Sigs, resolved: &Resolved) -> Sigs {
     sigs.one_thread = resolved.world.lang_item("one_thread");
     runtime_parameters_in_logic(&mut sigs);
     sigs.list_adt = resolved.world.lang_item("list");
+    sigs.foreign_adt = resolved.world.lang_item("foreign");
+    sigs.box_adt = resolved.world.lang_item("box");
     sigs.unreachable = resolved.world.lang_item("unreachable");
     sigs
 }
@@ -5186,6 +5286,7 @@ fn data(
     let class_decl = reader.node(class_file, class_node);
     derive_arguments(reader, class_file, class_decl, &mut sigs.diags);
     let align = proverb_syntax::declared_align(class_decl);
+    let tag = proverb_syntax::declared_tag(class_decl, reader.text(class_file));
     let spec_generics = (align.is_some() && class_file != file)
         .then(|| read_generics(reader, class_file, class_decl, &[]));
     let args: Vec<Ty> = (0..generics.len() as u32)
@@ -5222,6 +5323,7 @@ fn data(
     let logical_tys = logical_tys(&mut lower, file, &generics);
     let mut fields = Vec::new();
     let mut variants = Vec::new();
+    let mut payload_bytes = false;
     for c in decl.children() {
         match c.kind() {
             K::FieldList => {
@@ -5286,7 +5388,13 @@ fn data(
                         Some(t) => t
                             .children()
                             .filter(|x| !x.is_token())
-                            .map(|x| lower.ty(x))
+                            .map(|x| {
+                                let ty = lower.ty(x);
+                                let written = x.unparenthesized_type();
+                                payload_bytes |= !(logical_type_node(lower.reader, file, written)
+                                    || logical_param(lower.interner.kind(ty), &generics));
+                                ty
+                            })
                             .collect(),
                         None => Vec::new(),
                     };
@@ -5333,10 +5441,21 @@ fn data(
         let bytes = !logical && !phantom && fields.iter().any(|f| !f.logical);
         lower.declared_align(&item.name, foreign, bytes, n)
     });
-    sigs.adts.insert(
+    let tag = tag.and_then(|tag| {
+        let foreign = decl.child(K::Extern).is_some();
+        lower.file = class_file;
+        lower.declared_tag(&item.name, foreign, variants.len(), payload_bytes, tag)
+    });
+    let foreign_object = crate::objects::imported(decl)
+        && (fields.is_empty()
+            || fields
+                .iter()
+                .any(|f| crate::objects::describes(&*lower.interner, f)));
+    sigs.insert_adt(
         id,
         AdtSig {
             foreign: decl.child(K::Extern).is_some(),
+            foreign_object,
             item: id,
             kind,
             tuple: decl.child(K::TupleFieldList).is_some(),
@@ -5349,6 +5468,7 @@ fn data(
             fields,
             variants,
             align,
+            tag,
             copy,
             not_discard,
             logical,
@@ -5827,7 +5947,7 @@ pub(crate) fn joined(
         // One insertion at a time, never `extend`: a map's layout, and so
         // the order it is walked in, depends on how much it reserved.
         for (id, adt) in adts {
-            out.adts.insert(id, adt);
+            out.insert_adt(id, adt);
         }
         out.fns.extend(fns);
         out.impls.extend(impls);
@@ -5918,6 +6038,9 @@ impl ImplSig {
         }
         for t in self.interface_args.iter_mut().flatten() {
             *t = mv(*t);
+        }
+        for (_, ty) in &mut self.const_trait_arguments {
+            *ty = mv(*ty);
         }
         let logical = self.logical_tys.iter_mut().flatten();
         for t in self.interface_indices.iter_mut().chain(logical) {
@@ -6222,6 +6345,7 @@ fn implementation(
         Some((reader.def(file, last.index())?, last.text(text).to_string()))
     });
     let mut interface_indices = Vec::new();
+    let mut const_trait_arguments = Box::default();
     let interface_args: Option<Vec<Ty>> = match (iface, interface.as_ref()) {
         (Some(path), Some((Def::Item(id), _))) => {
             let parameters = sigs.coherence_parameters.entry(*id).or_insert_with(|| {
@@ -6241,6 +6365,13 @@ fn implementation(
                         interface_indices.push(lower.trait_argument(argument, Some(parameter)));
                     }
                 }
+            }
+            if parameters.contains(&GenericKind::Const) {
+                const_trait_arguments = parameters
+                    .iter()
+                    .copied()
+                    .zip(args.iter().copied())
+                    .collect();
             }
             lower.trait_defaults(*id, &declared, &mut args, self_ty);
             if args.len() != parameters.len() || parameters.contains(&GenericKind::Const) {
@@ -6326,6 +6457,7 @@ fn implementation(
         self_ty,
         interface,
         interface_args,
+        const_trait_arguments,
         interface_indices,
         generics: generics.clone(),
         logical_tys,

@@ -73,6 +73,10 @@ pub struct TypedDecl {
     /// first-use order. Only the expression itself licenses proof transport.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub opened_bodies: Vec<PathId>,
+    /// The types whose sizes ([`ExprKind::Size`]) the tree names, in the
+    /// order of their first use.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sized: Vec<PathId>,
     /// For each instance in `tys` of a struct or enum whose type parameters
     /// have trait bounds, what meets each bound, in the order of the
     /// parameters and then of the bounds on each, where this declaration
@@ -193,6 +197,10 @@ pub struct TyParam {
     /// A function parameter requiring closed type arguments (`gen.any.closed`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub closed: bool,
+    /// The parameter of std's `Foreign`, which may stand for a foreign object
+    /// (`foreign.object.foreign`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub maybe_foreign: bool,
     /// `const N: usize`: its arguments are [`Ty::Const`]
     /// (`types.param.const`). It has no bounds and no class of its own.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -444,6 +452,11 @@ pub struct StructDecl {
     pub ambient: bool,
     #[serde(default)]
     pub c_abi: bool,
+    /// The type of an object that foreign code makes
+    /// (`foreign.object.foreign`): its fields are logical, and are not all
+    /// there is to it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub foreign_object: bool,
     /// `foundation::perm::Merged` (`perm.merged`): its two fields,
     /// [`LEFT_SIDE`] and [`RIGHT_SIDE`], may be one place.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -493,6 +506,9 @@ pub struct StructDecl {
 pub struct EnumDecl {
     pub type_params: Vec<TyParam>,
     pub variants: Vec<(String, Vec<FieldDecl>)>,
+    /// The type of an `extern enum`'s tag (`layout.repr.tag`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tag: Option<IntTy>,
     pub logical: bool,
     /// Declared `Copy`, as for a struct.
     #[serde(default)]
@@ -531,6 +547,9 @@ pub struct PermDecl {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TraitDecl {
+    /// Whether Self is Logical directly or through a supertrait.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub logical: bool,
     pub type_params: Vec<TyParam>,
     /// `trait T: ?Send`: a type that stays on one thread may implement it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -610,6 +629,9 @@ pub struct ImplDecl {
     /// arguments.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub where_impls: Vec<ImplRef>,
+    /// Evidence for bounds on each type argument after Self.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub argument_impls: Vec<Vec<TraitMet>>,
     /// What meets each supertrait with logical members of the implemented
     /// trait, and with associated types where that trait has logical
     /// members, at this implementation's type and arguments, by the
@@ -778,6 +800,19 @@ pub enum ImplRef {
         elems: Vec<TyId>,
         impls: Vec<ImplRef>,
     },
+}
+
+/// What the compiler declares on a type about the size of its values.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SizeMember {
+    /// `T::measure(s)`, of a type with no type parameters.
+    Size,
+    /// `T::measure_by(s, f1, ..)`, given the size of each type argument.
+    By,
+    /// The equation at a variant, by its position, or at the fields of a
+    /// struct.
+    Equation(u32),
 }
 
 /// The `drop` that ends a value of type `ty`, and what its contract asks
@@ -961,12 +996,10 @@ pub enum ExprKind {
     Len {
         base: Box<Expr>,
     },
-    /// `*base`, written or automatic; `via` is the `Deref` member when not
-    /// built in.
-    Deref {
-        base: Box<Expr>,
-        via: Option<Callee>,
-    },
+    /// `x.*`, written or left out before a dot or a bracket: the place
+    /// that this call of `Deref::deref` or `DerefMut::deref_mut` yields
+    /// (`ops.deref`).
+    Deref(Box<Expr>),
     /// A place read by value: every read is marked a move or a copy.
     Use {
         mode: UseMode,
@@ -1222,7 +1255,12 @@ pub enum ExprKind {
     /// language item `scope`); a tuple of them is entered part by part,
     /// left to right, and exited right to left (`gen.scope.tuple`). `P`
     /// binds what is inside: the one head's, or the tuple of each head's.
+    /// Every place is held first. Then each of `periods` begins, and the
+    /// heads are entered; on each way out the periods end, and then the
+    /// heads are exited (`ops.using.period.one`).
     Using {
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        periods: Vec<UsingPeriod>,
         heads: Vec<UsingHead>,
         pat: Option<Pat>,
         body: Block,
@@ -1361,6 +1399,14 @@ pub enum ExprKind {
     Builtin {
         name: String,
         args: Vec<Expr>,
+    },
+    /// A size declaration of the type `of` (`types.logical.size`,
+    /// `types.snapshot.size`), at arguments or, where none are written, as a
+    /// function.
+    Size {
+        member: SizeMember,
+        of: TyId,
+        args: Option<Vec<Expr>>,
     },
     /// `prove!(P) by e`. The outer type requires P and the supplied
     /// expression retains its own type, even for another proof request.
@@ -1531,15 +1577,22 @@ pub enum Stmt {
         name: Option<LocalId>,
     },
     Expr(Expr),
-    /// `rewrite from => to by proof;` (`logic.rewrite`): `from` and `to`
-    /// are terms of one type, or two propositions; `proof` proves
-    /// `from === to`, or `from <==> to` for propositions, and `None` is a
-    /// hole. It holds from here to the end of the enclosing block.
-    Rewrite {
-        from: Box<Expr>,
-        to: Box<Expr>,
-        proof: Option<Box<Expr>>,
-    },
+}
+
+/// The time that scopes of one `using` head share: a key of a type that
+/// implements `std::lifetime::Period` (`ops.using.period`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UsingPeriod {
+    /// The first head entered during it.
+    pub node: NodeId,
+    /// The key's type, and what makes it a `Period`.
+    pub ty: TyId,
+    pub period: ImplRef,
+    /// What is held until it ends: `<P as Period>::Held<k>` at the key.
+    pub held: TyId,
+    /// The locals that are the key and what is held.
+    pub key: LocalId,
+    pub pin: LocalId,
 }
 
 /// One place a `using` block enters (`ExprKind::Using`).
@@ -1554,6 +1607,11 @@ pub struct UsingHead {
     /// by `&`, as `Scope` (`ops.using.exclusive`).
     #[serde(default)]
     pub exclusive: bool,
+    /// Which of the block's `periods` the scope is entered during, as
+    /// `std::lifetime::During` or `DuringMut`: `held`, `key` and `pin` are
+    /// that period's. None for a `Scope`, which has its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub period: Option<u32>,
     /// What entering the scope binds inside: `<S as Scope>::Inside<k>`
     /// at its key (`ops.using.head`).
     pub inside: TyId,
@@ -1653,6 +1711,15 @@ pub enum Ty {
         needs: Vec<(Mode, TyId)>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         gives: Vec<TyId>,
+        /// What the propositions in `gives` call the result.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        result: Option<LocalId>,
+    },
+    /// `extern fn(P1, .., Pn) -> R` (`fn.pointer.extern`)
+    ExternFn {
+        modes: Vec<Mode>,
+        params: Vec<TyId>,
+        ret: TyId,
     },
     Closure(PathId),
     // Logical types.
@@ -1818,6 +1885,7 @@ mod tests {
                     tail: None,
                 }),
             }),
+            sized: vec![],
         };
         let text = serde_json::to_string(&decl).unwrap();
         let back: TypedDecl = serde_json::from_str(&text).unwrap();

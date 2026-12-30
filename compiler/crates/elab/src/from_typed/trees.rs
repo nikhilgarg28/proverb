@@ -103,71 +103,6 @@ pub(super) fn unapplied(mut t: c::TmTree) -> (c::TmTree, Vec<c::TmTree>) {
     (t, args)
 }
 
-/// `t` occurs in `u`.
-pub(super) fn occurs(t: &c::TmTree, u: &c::TmTree) -> bool {
-    let mut found = false;
-    super::binding::visit(u, 0, &mut |node, depth| {
-        if node != t {
-            return false;
-        }
-        found |= *node != c::TmTree::Bound { i: depth };
-        true
-    })
-    .is_some()
-        && found
-}
-
-/// A proof of `body` at `t` from `p`, a proof of it at `v`, and `h`, a
-/// proof of `t = v` at `ty`, a type of the universe `level`: `Eq.rec` along
-/// `v = t`, which is `h` turned around by `Eq.rec`. `body` is the motive's
-/// body, under the binders of the value (index 1) and of its equation.
-pub(super) fn transport_at(
-    level: u32,
-    ty: &c::TmTree,
-    t: &c::TmTree,
-    v: &c::TmTree,
-    h: &c::TmTree,
-    body: c::TmTree,
-    p: c::TmTree,
-) -> c::TmTree {
-    let eq = |a: c::TmTree, b: c::TmTree| apps(c::tree::c("Eq", &[level]), [ty.clone(), a, b]);
-    let rec = |motive_eq: c::TmTree,
-               motive_body: c::TmTree,
-               minor: c::TmTree,
-               from: c::TmTree,
-               to: c::TmTree,
-               h: c::TmTree| {
-        let motive = c::TmTree::Lam {
-            domain: Arc::new(ty.clone()),
-            body: Arc::new(c::TmTree::Lam {
-                domain: Arc::new(motive_eq),
-                body: Arc::new(motive_body),
-            }),
-        };
-        apps(
-            c::tree::c("Eq.rec", &[0, level]),
-            [ty.clone(), from, motive, minor, to, h],
-        )
-    };
-    // `v = t`, from `h : t = v`.
-    let back = rec(
-        eq(t.clone(), c::TmTree::Bound { i: 0 }),
-        eq(c::TmTree::Bound { i: 1 }, t.clone()),
-        apps(c::tree::c("Eq.refl", &[level]), [ty.clone(), t.clone()]),
-        t.clone(),
-        v.clone(),
-        h.clone(),
-    );
-    rec(
-        eq(v.clone(), c::TmTree::Bound { i: 0 }),
-        body,
-        p,
-        v.clone(),
-        t.clone(),
-        back,
-    )
-}
-
 /// A proof of `body` at `v` from `p`, a proof of it at `t`, and `h`, a
 /// proof of `t = v` at `ty`: `Eq.rec` along `h`.
 pub(super) fn forward(
@@ -210,7 +145,10 @@ pub(super) fn forward_at(
 /// from where `t` stands), shifting under `t`'s own binders; `None` where
 /// `t` has a form this walk does not look into.
 pub(super) fn abstract_var(t: &c::TmTree, x: &str, depth: u32) -> Option<c::TmTree> {
-    abstract_term(t, &c::TmTree::Var { x: x.to_string() }, depth)
+    super::binding::bind(t.clone(), &|u| match u {
+        c::TmTree::Var { x: name } if name == x => Some(depth),
+        _ => None,
+    })
 }
 
 /// `t` with each occurrence of `target`, a term with no loose binder,
@@ -219,19 +157,10 @@ pub(super) fn abstract_term(t: &c::TmTree, target: &c::TmTree, depth: u32) -> Op
     super::binding::bind(t.clone(), &|u| (u == target).then_some(depth))
 }
 
-/// The constant that `t` is, or that it applies to arguments.
-pub(super) fn head_name(mut t: &c::TmTree) -> Option<&str> {
-    while let c::TmTree::App { f, .. } = t {
-        t = f;
-    }
-    match t {
-        c::TmTree::Const { name, .. } => Some(name),
-        _ => None,
-    }
-}
-
 /// The head constant of `t` and its arguments.
-pub(super) fn spine(t: &c::TmTree) -> Option<(&str, &[u32], Vec<&c::TmTree>)> {
+pub(super) fn spine(
+    t: &c::TmTree,
+) -> Option<(&str, &[proverb_core::proof_kernel::Level], Vec<&c::TmTree>)> {
     let mut args = Vec::new();
     let mut f = t;
     while let c::TmTree::App { f: g, a } = f {

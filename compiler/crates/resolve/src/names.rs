@@ -88,6 +88,7 @@ pub const PRELUDE: &[(&str, &str)] = &[
     ("Globals", "perm"),
     ("Spawn", "thread"),
     ("Suspend", "thread"),
+    ("Deadlock", "thread"),
     (ANY.0, ANY.1),
     (SOME.0, SOME.1),
 ];

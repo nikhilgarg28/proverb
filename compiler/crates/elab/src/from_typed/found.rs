@@ -423,7 +423,7 @@ impl<'b> Body<'b> {
         let variants = adt.ctors.iter().map(|(name, fields)| (name, fields.len()));
         let variants: Vec<(String, usize)> = variants.map(|(v, n)| (v.clone(), n)).collect();
         let rec = format!("{path}.rec");
-        let (Some((states, value)), Some((_, _, args))) =
+        let (Some((states, value)), Some((_, mut levels, args))) =
             (split_last(self.st, prop), term::spine(self.st, prop))
         else {
             return Ok(None);
@@ -480,7 +480,12 @@ impl<'b> Body<'b> {
         let any = mk::app(self.st, states, any);
         let any = not(self.st, any);
         let motive = mk::lam(self.st, whole, any);
-        let rec = mk::c(self.st, &rec, &[0]);
+        // The contradiction eliminates into False, one sort below the pattern predicate.
+        let Some(result) = levels.last_mut() else {
+            return Ok(None);
+        };
+        *result = 0;
+        let rec = mk::c(self.st, &rec, &levels);
         let args = args[..of].iter().copied().chain([motive]);
         let args: Vec<c::Tm> = args.chain(never).chain([value]).collect();
         Ok(Some((false, mk::apps(self.st, rec, args))))

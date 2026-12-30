@@ -108,6 +108,7 @@ kinds! {
         Colon "`:`",
         ColonColon "`::`",
         Dot "`.`",
+        DotStar "`.*`",
         DotDot "`..`",
         DotDotEq "`..=`",
         Arrow "`->`",
@@ -162,7 +163,7 @@ kinds! {
         Forall "forall",
         If "if",
         Impl "impl",
-        OldImport "import",
+        Import "import",
         Use "use",
         In "in",
         OldInterface "interface",
@@ -177,7 +178,7 @@ kinds! {
         Prove "prove",
         Pub "pub",
         Return "return",
-        Rewrite "rewrite",
+        OldRewrite "rewrite",
         Unfold "unfold",
         SelfLower "self",
         SelfUpper "Self",
@@ -308,7 +309,6 @@ kinds! {
 
         // statements
         LetStmt,
-        RewriteStmt,
         ExprStmt,
 
         // expressions
@@ -368,6 +368,7 @@ kinds! {
         CallExpr,
         MethodCall,
         FieldExpr,
+        DerefExpr,
         IndexExpr,
         TryExpr,
         WithPerms,

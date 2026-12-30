@@ -61,12 +61,13 @@ impl<'a> From<&'a SavedUse> for InstanceUse<'a> {
 fn names_a_type(t: &Ty) -> bool {
     match t {
         Ty::Named { .. } | Ty::Assoc { .. } => true,
-        Ty::Ptr { target: t } | Ty::Slice { elem: t } | Ty::Array { elem: t, .. } => {
-            names_a_type(t)
-        }
+        Ty::Ptr { target: t }
+        | Ty::Static { target: t }
+        | Ty::Slice { elem: t }
+        | Ty::Array { elem: t, .. } => names_a_type(t),
         Ty::Any { body, .. } => names_a_type(body),
         Ty::Tuple { elems, .. } => elems.iter().any(names_a_type),
-        Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
+        Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret, .. } => {
             names_a_type(ret) || params.iter().any(names_a_type)
         }
         _ => false,

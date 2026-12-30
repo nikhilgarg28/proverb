@@ -41,9 +41,9 @@ def instanceLimit : Nat := 1000000
 left of an associated type after normalizing has no definition here, and is
 an unknown type. -/
 partial def nesting : Ty → Nat
-  | .ptr t | .array t _ | .slice t => 1 + nesting t
+  | .ptr t | .static t | .array t _ | .slice t => 1 + nesting t
   | .tuple ts _ | .named _ ts _ _ => 1 + deepest ts
-  | .fnPtr _ ps r | .externFn ps r => 1 + deepest (r :: ps)
+  | .fnPtr _ ps r | .externFn _ ps r => 1 + deepest (r :: ps)
   | .any bs _ t => 1 + deepest (t :: bs.flatMap fun b => b.1.flatMap fun e => e.2.1 ++ e.2.2.map Prod.snd)
   | _ => 1
 where
@@ -74,6 +74,7 @@ type left in a normalized type is one unknown type, or one more where it
 comes out of a trait value. -/
 partial def key : Ty → String
   | .ptr t => s!"*({key t})"
+  | .static t => s!"&({key t})"
   | .array t (.lit n) => s!"[{key t}; {n}]"
   | .array t (.param n) => s!"[{key t}; {n}]"
   | .const (.lit n) => s!"{n}"
@@ -82,7 +83,7 @@ partial def key : Ty → String
   | .tuple ts _ => s!"({keys ts})"
   | .named n ts _ _ => s!"{n}<{keys ts}>"
   | .fnPtr ms ps r => s!"fn {ms.map (·.key)}({keys ps}) {key r}"
-  | .externFn ps r => s!"extern({keys ps}) {key r}"
+  | .externFn ms ps r => s!"extern {ms.map (·.key)}({keys ps}) {key r}"
   | t@(.assoc ..) => if isHidden t then "?any" else "?"
   | .param n => n
   | .any bs ls t =>
@@ -112,9 +113,9 @@ structure Instance where
 partial def shown : Ty → List String
   | .param a | .const (.param a) => [a]
   | .array t (.param n) => n :: shown t
-  | .ptr t | .array t _ | .slice t => shown t
+  | .ptr t | .static t | .array t _ | .slice t => shown t
   | .tuple ts _ | .named _ ts _ _ => ts.flatMap shown
-  | .fnPtr _ ps r | .externFn ps r => (ps ++ [r]).flatMap shown
+  | .fnPtr _ ps r | .externFn _ ps r => (ps ++ [r]).flatMap shown
   | .any bs _ t => (t :: bs.flatMap fun b => b.1.flatMap fun e => e.2.1 ++ e.2.2.map Prod.snd).flatMap shown
   | _ => []
 
@@ -167,7 +168,7 @@ def rvalNeeds : RVal KTm KTy → List Need
 partial def needs : Stmt KTm KTy → List Need
   | .assign _ r s => rvalNeeds r ++ needs s
   | .holdCall _ f args _ _ _ s => .call f :: args.flatMap argNeeds ++ needs s
-  | .enter _ f _ _ _ s => .call f :: needs s
+  | .enter _ f _ args _ s => .call f :: args.flatMap argNeeds ++ needs s
   | .case o _ arms => operandNeeds o ++ arms.flatMap (needs ·.2.2)
   | .casePlace _ _ _ arms => arms.flatMap (needs ·.2)
   | .selectVal o _ _ _ _ s => operandNeeds o ++ needs s

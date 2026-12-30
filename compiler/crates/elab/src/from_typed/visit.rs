@@ -27,16 +27,20 @@ pub(super) trait Visit<'a> {
         }
     }
 
+    fn implementation(&mut self, _path: t::PathId, args: &[t::TyId]) {
+        self.tys(args);
+    }
     fn impls(&mut self, impls: &'a [t::ImplRef]) {
         for r in impls {
             match r {
                 t::ImplRef::Impl {
+                    path,
                     args,
                     indices,
                     impls,
                     ..
                 } => {
-                    self.tys(args);
+                    self.implementation(*path, args);
                     self.terms(indices);
                     self.impls(impls);
                 }
@@ -57,7 +61,12 @@ pub(super) trait Visit<'a> {
     }
 
     fn block(&mut self, b: &'a t::Block) {
-        for s in &b.stmts {
+        self.statements(&b.stmts);
+        self.exprs(b.tail.as_deref());
+    }
+
+    fn statements(&mut self, stmts: &'a [t::Stmt]) {
+        for s in stmts {
             match s {
                 t::Stmt::Let { pat, init, els, .. } => {
                     self.pat(pat);
@@ -65,13 +74,8 @@ pub(super) trait Visit<'a> {
                     els.iter().for_each(|b| self.block(b));
                 }
                 t::Stmt::Expr(e) => self.expr(e),
-                t::Stmt::Rewrite { from, to, proof } => {
-                    self.exprs([&**from, &**to]);
-                    self.exprs(proof.as_deref());
-                }
             }
         }
-        self.exprs(b.tail.as_deref());
     }
 
     fn pat(&mut self, p: &'a t::Pat) {
@@ -115,7 +119,16 @@ pub(super) trait Visit<'a> {
         }
     }
 
+    fn at(&mut self, _node: t::NodeId) {}
+    fn runtime(&mut self, _e: &'a t::Expr) {
+        self.unread();
+    }
+    fn proposition(&mut self, _path: t::PathId, types: &[t::TyId]) {
+        self.tys(types);
+    }
+
     fn expr(&mut self, e: &'a t::Expr) {
+        self.at(e.node);
         self.ty(e.ty);
         match &e.kind {
             K::AnyMk {
@@ -154,7 +167,7 @@ pub(super) trait Visit<'a> {
                 self.expr(call);
                 self.call(by);
             }
-            K::Field { base, .. } | K::Len { base } => self.expr(base),
+            K::Field { base, .. } | K::Len { base } | K::Deref(base) => self.expr(base),
             K::Index {
                 base,
                 index,
@@ -164,10 +177,6 @@ pub(super) trait Visit<'a> {
                 self.exprs([&**base, &**index]);
                 via.iter().for_each(|c| self.call(c));
                 self.proof(proof);
-            }
-            K::Deref { base, via } => {
-                self.expr(base);
-                via.iter().for_each(|c| self.call(c));
             }
             K::Use { place, .. } | K::Borrow { place, .. } => self.expr(place),
             K::Tuple(es) | K::Array(es) => self.exprs(es),
@@ -181,6 +190,10 @@ pub(super) trait Visit<'a> {
                 self.proof(proof);
             }
             K::LogicOp { args, .. } | K::Builtin { args, .. } => self.exprs(args),
+            K::Size { of, args, .. } => {
+                self.ty(*of);
+                self.exprs(args.iter().flatten());
+            }
             K::Cast { value, proof } => {
                 self.expr(value);
                 self.proof(proof);
@@ -230,8 +243,8 @@ pub(super) trait Visit<'a> {
                 self.expr(f);
                 self.exprs(args);
             }
-            K::PropApp { types, args, .. } => {
-                self.tys(types);
+            K::PropApp { prop, types, args } => {
+                self.proposition(*prop, types);
                 self.exprs(args);
             }
             K::PropBuild {
@@ -271,7 +284,7 @@ pub(super) trait Visit<'a> {
             | K::Break { .. }
             | K::Continue { .. }
             | K::Return(_)
-            | K::Giving { .. } => self.unread(),
+            | K::Giving { .. } => self.runtime(e),
         }
     }
 }

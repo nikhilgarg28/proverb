@@ -49,6 +49,10 @@ pub enum Rule {
     CheckClear,
     #[serde(rename = "core.check.bind")]
     CheckBind,
+    #[serde(rename = "core.level")]
+    Level,
+    #[serde(rename = "core.level.check")]
+    LevelCheck,
     #[serde(rename = "core.check.const")]
     CheckConst,
     #[serde(rename = "core.check.construct")]
@@ -69,6 +73,8 @@ pub enum Rule {
     CheckEnterPinned,
     #[serde(rename = "core.check.fn-address")]
     CheckFnAddress,
+    #[serde(rename = "core.check.static-addr")]
+    CheckStaticAddr,
     #[serde(rename = "core.check.hold")]
     CheckHold,
     #[serde(rename = "core.check.instance")]
@@ -159,6 +165,8 @@ pub enum Rule {
     MemBlockUninit,
     #[serde(rename = "logic.transport")]
     LogicTransport,
+    #[serde(rename = "foreign.object.foreign")]
+    ForeignObject,
     #[serde(rename = "perm.struct")]
     PermStruct,
     #[serde(rename = "types.class.phantom")]
@@ -184,6 +192,8 @@ impl Rule {
             Rule::CheckCase => "core.check.case",
             Rule::CheckClear => "core.check.clear",
             Rule::CheckBind => "core.check.bind",
+            Rule::Level => "core.level",
+            Rule::LevelCheck => "core.level.check",
             Rule::CheckConst => "core.check.const",
             Rule::CheckConstruct => "core.check.construct",
             Rule::CheckCopy => "core.check.copy",
@@ -195,6 +205,7 @@ impl Rule {
             Rule::CheckInstance => "core.check.instance",
             Rule::CheckEnterPinned => "core.check.enter.pinned",
             Rule::CheckFnAddress => "core.check.fn-address",
+            Rule::CheckStaticAddr => "core.check.static-addr",
             Rule::CheckHold => "core.check.hold",
             Rule::CheckHoldExit => "core.check.hold.exit",
             Rule::CheckJoin => "core.check.join",
@@ -246,6 +257,7 @@ impl Rule {
             Rule::GenRecursion => "gen.recursion",
             Rule::MemBlockUninit => "mem.block.uninit",
             Rule::LogicTransport => "logic.transport",
+            Rule::ForeignObject => "foreign.object.foreign",
             Rule::PermStruct => "perm.struct",
             Rule::TypesClassPhantom => "types.class.phantom",
             Rule::TypesTupleDependent => "types.tuple.dependent",
@@ -275,6 +287,8 @@ pub enum Cause {
     UnavailableCopy,
     UnavailableMove,
     MoveFromShared,
+    /// An argument is lent by `&` while its place is held by `&mut`.
+    LentExclusively,
     PartlyMoved,
     InconsistentMove,
     IncompleteReturn,
@@ -296,6 +310,9 @@ pub enum Cause {
     ReturnGuarantee,
     PermissionType,
     RecordIndices,
+    /// Function pointer types that differ only in the proofs that a call
+    /// takes and gives.
+    PointerProofs,
     /// An erased function that can reach a cycle, possibly indirectly.
     ErasedCycle(String),
     FieldIndex(Box<FieldIndex>),

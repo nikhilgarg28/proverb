@@ -14,6 +14,6 @@
     "app/src/lib.prvb": "use std::boxed::Box;\nuse std::perm::Fungible;\nuse std::thread::{Current, ThreadId};\n\n#[derive(Phantom, !Discard)]\npub struct Timers<id: Nat> { _seal: () }\n\nimpl<id: Nat> Fungible for Timers<id> {\n    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ }\n}\n\nimport c \"loop.h\" {\n    pub struct event_loop<id: Nat>;\n    pub struct timer<id: Nat>;\n\n    trusted \"keeps ctx, and calls due with it and the timer from loop_run\"\n    fn timer_start<id: Nat, t: ThreadId, C>(\n        of: &timer<id, t>, ctx: Box<C, Malloc>,\n        due: extern fn(&mut C, &timer<id, t>) needs(&mut Timers<id>, &Current<t>),\n    ) needs(&mut Timers<id>, &Current<t>);\n    trusted \"the timer is not due any more\"\n    fn timer_stop<id: Nat>(t: &timer<id>) needs(&mut Timers<id>);\n    trusted \"calls what is due, one after the other\"\n    fn loop_run<id: Nat>(l: &mut event_loop<id>) needs(&mut Timers<id>);\n}\n\npub struct Count { left: u32 }\n\nextern fn tick<id: Nat, t: ThreadId>(c: &mut Count, of: &timer<id, t>) needs(&mut Timers<id>, &Current<t>) {\n    if c.left == 0 { timer_stop(&of); } else { c.left = c.left - 1; }\n}\n\npub fn count<id: Nat, t: ThreadId>(l: &mut event_loop<id, t>, of: &timer<id, t>, c: Box<Count, Malloc>)\n    needs(&mut Timers<id>, &Current<t>)\n{\n    timer_start(&of, c, tick);\n    loop_run(&mut l);\n}\n"
   },
   "unparsed": {
-    "app/src/lib.prvb": "`import` of foreign code awaits the parser"
+    "app/src/lib.prvb": "`needs` in the type of an `extern fn` pointer awaits the parser"
   }
 }

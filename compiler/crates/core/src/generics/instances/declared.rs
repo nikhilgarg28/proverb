@@ -100,7 +100,7 @@ pub(super) struct Implementation {
 }
 
 /// A struct, enum or union.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct Declared {
     pub drop: Option<FnId>,
     /// `drop` is derived: it ends the fields in order.
@@ -108,7 +108,8 @@ pub(super) struct Declared {
     /// What `drop` borrows after the value, and what it returns, over the
     /// type's parameters.
     pub drop_asks: Vec<Id>,
-    /// The types of its fields, each once.
+    /// The types of its fields, each once, without those of which nothing is
+    /// asked: no value of them needs an end, and all can be copied.
     pub fields: Vec<Id>,
     pub linear: bool,
     pub copy: bool,
@@ -221,12 +222,16 @@ impl<'p> Follow<'p> {
                 let target = self.ty(target, names);
                 (Head::Ptr, self.kept.types.list(&[target]))
             }
+            Ty::Static { target } => {
+                let target = self.ty(target, names);
+                (Head::Static, self.kept.types.list(&[target]))
+            }
             Ty::FnPtr { modes, params, ret } => {
                 let s = types.sym(&format!("fn {modes:?}"));
                 (Head::Fn(s), self.signature(params, ret, names))
             }
-            Ty::ExternFn { params, ret } => {
-                let s = types.sym("extern fn");
+            Ty::ExternFn { modes, params, ret } => {
+                let s = types.sym(&format!("extern fn {modes:?}"));
                 (Head::Fn(s), self.signature(params, ret, names))
             }
             Ty::Any {
@@ -614,7 +619,12 @@ impl<'p> Follow<'p> {
         let names = Names::of(params);
         let mut field = |f: &mut Self, t: &Ty| {
             let t = f.ty(t, &names);
-            if !out.fields.contains(&t) {
+            let asked = match f.kept.types.node(t).head {
+                Head::Leaf(s) => matches!(f.kept.types.name(s), STR | NEVER),
+                Head::Ptr | Head::Fn(_) | Head::Const(_) => false,
+                _ => true,
+            };
+            if asked && !out.fields.contains(&t) {
                 out.fields.push(t);
             }
         };
@@ -742,6 +752,7 @@ pub(crate) fn asks<'a>(body: &'a Stmt, mut visit: impl FnMut(Ask<'a>, &[u32])) {
             needs(InstanceUse::Call(target));
         }
         if let Stmt::HoldCall { args, .. }
+        | Stmt::Enter { args, .. }
         | Stmt::Assign {
             r: RVal::Call { args, .. } | RVal::CallPtr { args, .. },
             ..
@@ -790,7 +801,7 @@ pub(crate) fn asks<'a>(body: &'a Stmt, mut visit: impl FnMut(Ask<'a>, &[u32])) {
         }
         match s {
             Stmt::Ret { o, .. } | Stmt::Case { o, .. } | Stmt::SelectVal { o, .. } => address(o),
-            Stmt::HoldCall { args, .. } => arguments(args, &mut address),
+            Stmt::HoldCall { args, .. } | Stmt::Enter { args, .. } => arguments(args, &mut address),
             Stmt::Assign { r, .. } => match r {
                 RVal::Use { o }
                 | RVal::Repeated { o, .. }

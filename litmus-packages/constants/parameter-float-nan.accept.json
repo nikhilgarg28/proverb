@@ -1,0 +1,13 @@
+{
+  "question": "Is a type with a NaN as const argument the same as itself?",
+  "spec": [
+    "core.check.const.arg",
+    "types.arg.const.same"
+  ],
+  "rfc": "0211",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "use std::float::Total;\nstruct S<const X: Total<f64>> {}\nconst NAN: Total<f64> = Total(f64::NAN);\nfn same(s: S<NAN>) -> S<NAN> { s }\nfn main() -> u32 { 0 }\n"
+  }
+}

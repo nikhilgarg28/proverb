@@ -48,6 +48,7 @@ inductive OperandUses : State Tm LT → Operand Tm LT → List (RPlace Tm × Mod
   | const {S c} : OperandUses S (.const c) []
   | param {S n} : OperandUses S (.param n) []
   | fnAddr {S g Ts is es} : OperandUses S (.fnAddr g Ts is es) []
+  | staticAddr {S p} : OperandUses S (.staticAddr p) []
 
 /-- The parts of a tuple of places (`core.check.place-tuple`): each is a whole
 place that can be read (`&`) or written (`&mut`), with its type and content. -/
@@ -517,12 +518,13 @@ inductive RValOk : State Tm LT → RVal Tm LT → CTy Tm LT → Tm → State Tm 
       RValOk S (.call f args largs binds us) (K.substTy σ1 R) (K.var r)
         (S4.close (closedBinds fs.closed binds fs.gives))
   /-- `core.check.enter.pinned`: `exit` is passed `&x` for a hold a scope
-  was entered through, or `&mut x` for an exclusive one, and a permission
-  by value, and is the function the same implementation names, at the key
-  of the entry. Which permission of the type it is does not matter. An exclusive exit
+  was entered through, or `&mut x` for an exclusive one, and is the function
+  the same implementation names, at the key of the entry. Its other
+  arguments, such as a permission by value or a proof, are those of any
+  call. An exclusive exit
   is passed a new value, since the scope may have written the place, and
   writes back another. -/
-  | exitCall {exclusive : Bool} {arg : Arg Tm LT} {o : Operand Tm LT} {S Sx S2 S3 S3' S4 f fs x h l R r w binds us σ σ1 σ' ws used} :
+  | exitCall {exclusive : Bool} {arg : Arg Tm LT} {S Sx S2 S3 S3' S4 f args largs fs x h l R r w binds us σ σ1 σ' ws used} :
       D.sig f.callee f.evidence = some fs → D.scopeExit f.callee = true →
       h ∈ S.holds → h.name = x → h.entered = true → h.exited = false →
       h.exitFn = some f →
@@ -532,19 +534,21 @@ inductive RValOk : State Tm LT → RVal Tm LT → CTy Tm LT → Tm → State Tm 
       Passes K D
         { Sx with holds := Sx.holds.map fun h' =>
             if h'.name = x then { h' with own := none, exited := true } else h' }
-        f [arg, .val o] [] us fs σ S2 ws used →
+        f (arg :: args) largs us fs σ S2 ws used →
       D.scopeEnter f.callee = false → fs.ret = .owned R →
       WritesAll K D S2 ws S3 →
       GivesOk K S3 σ (binds.take fs.results) (fs.gives.take fs.results) S3' σ1 →
       S3'.fresh r →
       GivesOk K (S3'.addLogic [(r, K.resultTy fs σ1 R)]) (σ1.bind fs.result (K.var r))
         (binds.drop fs.results) (fs.gives.drop fs.results) S4 σ' →
-      RValOk S (.call f [arg, .val o] [] binds us) (K.substTy σ1 R) (K.var r)
+      RValOk S (.call f (arg :: args) largs binds us) (K.substTy σ1 R) (K.var r)
         (S4.close (closedBinds fs.closed binds fs.gives))
   /-- `core.check.call-pointer`: nothing is passed in a `needs` block and
-  nothing is given; no two arguments overlap unless both are `&`. -/
-  | callPtr {S S1 S2 S3 o args ms Ts R c σ ws used held r} :
-      OperandOk K D S o (.fnPtr ms Ts R) c S1 → ms.length = Ts.length →
+  nothing is given; no two arguments overlap unless both are `&`. A pointer to
+  a function of the C ABI is called as any other. -/
+  | callPtr {S S1 S2 S3 o args T ms Ts R c σ ws used held r} :
+      (T = .fnPtr ms Ts R ∨ T = .externFn ms Ts R) →
+      OperandOk K D S o T c S1 → ms.length = Ts.length →
       ArgsOk K D S1 args (pointerParams ms Ts) {} S2 σ ws used held →
       ApartAll K S1.logic used [] → WritesAll K D S2 ws S3 → S3.fresh r →
       RValOk S (.callPtr o args) R (K.var r) (S3.addLogic [(r, K.snap R)])
@@ -594,7 +598,7 @@ inductive RValOk : State Tm LT → RVal Tm LT → CTy Tm LT → Tm → State Tm 
   the old content is the value, and nothing is dropped. -/
   | replace {S S1 S2 p rp o T U t t0} :
       OperandOk K D S o U t S1 → PlaceOk K D S1 p rp T (.whole t0) →
-      T.unsized = false → T.isLogical = false → S1.canWrite K rp →
+      D.unsized T = false → T.isLogical = false → S1.canWrite K rp →
       K.convTy S1.logic [] U T → Writes K D S1 rp (.whole t) S2 →
       RValOk S (.replace p o) T t0 S2
   /-- `core.any.construct`, `core.any.witness`: the operand has the body's
@@ -606,11 +610,12 @@ inductive RValOk : State Tm LT → RVal Tm LT → CTy Tm LT → Tm → State Tm 
   fresh content. -/
   | anyMk {S S1 T binders ls body Cs ts evs o U u x} :
       T = .any binders ls body → D.anyType T → Cs.length = binders.length → ts.length = ls.length →
+      D.levelsOk S.logic (Cs.map fun _ => { name := "" }) Cs →
       OperandOk K D S o U u S1 → K.convTy S.logic [] U (anyAt K Cs ts body) →
       -- one piece of evidence for each bound of each binder, proving it
       evs.length = ((binders.zip Cs).flatMap fun e => (boundsAt K Cs ts e.1.1).map (e.2, ·)).length →
       (∀ p ∈ ((binders.zip Cs).flatMap fun e => (boundsAt K Cs ts e.1.1).map (e.2, ·)).zip evs,
-        D.proves p.2 p.1.1 p.1.2 ∧ (p.1.2.bindings = [] ∨ D.implements p.1.1 p.1.2)) →
+        D.proves S.logic p.2 p.1.1 p.1.2 ∧ (p.1.2.bindings = [] ∨ D.implements p.1.1 p.1.2)) →
       (∀ e ∈ binders.zip Cs, D.classes e.1.2.param e.2) →
       (∀ e ∈ ls.zip ts,
         K.hasType S.logic e.2 (K.subst { terms := ts.mapIdx fun j t => (anyLogical 0 j, t) } e.1)) →
@@ -700,7 +705,7 @@ def Place.noStatic : Place Tm LT → Bool
 def Operand.noStatic : Operand Tm LT → Bool
   | .copy p | .move p => p.noStatic
   | .const _ | .param _ => true
-  | .fnAddr .. => false
+  | .fnAddr .. | .staticAddr _ => false
 end
 
 def Arg.noStatic : Arg Tm LT → Bool
@@ -967,7 +972,7 @@ statements"); `R` is the current function's signature. -/
 inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
   /-- `var x: T; s`; never of an unsized type (`core.ctx.unsized`). -/
   | var {J S x T s} :
-      S.fresh x → T.unsized = false → ¬ D.lentOnly T →
+      S.fresh x → D.unsized T = false → ¬ D.lentOnly T →
       Checks J (S.addLocal x { ty := T, content := .moved }) s →
       Checks J S (.var x T s)
   /-- `core.check.assign`: the place is moved-out, and assignment never
@@ -1245,39 +1250,37 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
       Releases K D S x zs S1 → Checks J S1 s →
       Checks J S (.release x zs s)
   /-- `core.check.enter`: `x` is bound by a hold not entered before, of the
-  mode `enter` takes its receiver by: `&`, or `&mut` for an exclusive scope; `v` is the runtime result; the key and the facts are bound as for
-  a call, and the hold records the implementation's `exit` at the key.
-  `x` is passed as an argument is, so a
-  hold of `x` taken before the entry and still in force excludes it. An `enter` that takes `&mut` may write
-  the place, whose content is new after it, and the place is held by `&mut`
-  until the exit (`core.check.enter.exclusive`). -/
-  | enter {exclusive : Bool} {J S Sx S0 S1 v f fs x key facts target σ1 h l t self P R σ0 σx σ' w s} :
-      D.sig f.callee f.evidence = some fs → D.scopeEnter f.callee = true → fs.results = 1 →
-      Instantiates K D S.logic fs.typeParams fs.generic f σ0 →
-      ClosedArgs K S fs f →
+  mode `enter` takes its receiver by: `&`, or `&mut` for an exclusive scope.
+  `enter` is passed `x` and its other arguments, and gives its results, as a
+  call does; `v` is its runtime result. So a hold of `x` taken before the
+  entry and still in force excludes it, and an `enter` that takes `&mut` may
+  write the place, whose content is new after it. The hold records the
+  implementation's `exit` at the key: the logical argument that `enter` was
+  called at, or the one it gave (`Decls.exitOf`). An exclusive scope's place
+  is held by `&mut` until the exit (`core.check.enter.exclusive`). -/
+  | enter {exclusive : Bool} {arg : Arg Tm LT} {J S S1 S2 S3 S4 v f fs x args binds target σ σ1 σ' ws used h l t R s} :
+      D.sig f.callee f.evidence = some fs → D.scopeEnter f.callee = true →
       h ∈ S.holds → h.name = x → h.entered = false →
       S.lookup x = some l → l.access = .lent exclusive → l.content = .whole t →
-      fs.params = [(self, (if exclusive then .mut else .shr), P)] → K.convTy S.logic [] l.ty (K.substTy σ0 P) →
-      (if exclusive then S.canWrite K { root := .loc x } else S.canRead K { root := .loc x }) →
-      fs.needs = [] → fs.ret = .owned R → S.fresh w →
-      Sx = (if exclusive then S.rewritten K.snap K.var x l.ty w else S) →
-      σx = (if exclusive then (σ0.bind self t).bind (finalName self) (K.var w) else σ0.bind self t) →
-      GivesOk K Sx σx [key] (fs.gives.take 1) S0 σ1 →
-      S0.fresh v →
+      arg = (if exclusive then .mut (.loc x) else .shr (.loc x)) →
+      Passes K D S f (arg :: args) [] [] fs σ S1 ws used → fs.ret = .owned R →
+      WritesAll K D S1 ws S2 →
+      GivesOk K S2 σ (binds.take fs.results) (fs.gives.take fs.results) S3 σ1 →
+      S3.fresh v →
       GivesOk K
-        { S0 with
-          locals := S0.locals ++ [(v, { ty := K.substTy σ1 R, content := .whole (K.var v) })]
-          logic := S0.logic ++ [(v, K.snap (K.substTy σ1 R))] }
-        (σ1.bind fs.result (K.var v)) facts (fs.gives.drop 1) S1 σ' →
-      D.exitOf f (K.var key) = some target →
+        { S3 with
+          locals := S3.locals ++ [(v, { ty := K.substTy σ1 R, content := .whole (K.var v) })]
+          logic := S3.logic ++ [(v, K.snap (K.substTy σ1 R))] }
+        (σ1.bind fs.result (K.var v)) (binds.drop fs.results) (fs.gives.drop fs.results) S4 σ' →
+      D.exitOf f ((binds.take fs.results).map K.var) = some target →
       Checks J
-        { S1 with
-          holds := S1.holds.map fun h' =>
+        { S4 with
+          holds := S4.holds.map fun h' =>
             if h'.name = x then
               { h' with entered := true, exitFn := some target
                         own := if exclusive then some { root := .loc x } else none }
             else h' } s →
-      Checks J S (.enter v f x key facts s)
+      Checks J S (.enter v f x args binds s)
 
 /-- A function's body checks against its signature, starting from its
 parameters whole at their own names and its `needs` block in `L`
@@ -1301,12 +1304,30 @@ def FnChecks (body : Stmt Tm LT) : Prop :=
       closedVars := sig.closed
       module := sig.module } body
 
-/-- `core.check.foreign`: the conservative entry rules for a defined C-ABI
-function. Its types are complete, every parameter is by value, it has no
-logical parameters and no `needs`. -/
+/-- What a borrow that crosses may cover, in either direction
+(`foreign.borrow`, `foreign.borrow.result`): a plain value, an object, a slice
+of plain values, or with `&` a text. -/
+def ForeignLoanOk (exclusive : Bool) (T : CTy Tm LT) : Prop :=
+  D.complete T ∨ D.object T ∨ (∃ E, T = .slice E ∧ D.complete E) ∨
+    (exclusive = false ∧ T = .str)
+
+/-- What foreign code may pass for one parameter: a plain value, the right to
+one of its own objects or a box (`foreign.own.cross`), a borrow, or a right that the
+signature lists: lent with `&`, or a new one for the call (`foreign.roots`). -/
+def ForeignParamOk : Mode → CTy Tm LT → Prop
+  | .val, T => D.complete T ∨ D.owner T ∨ D.lendable T
+  | .mut, T => ForeignLoanOk D true T
+  | .shr, T => ForeignLoanOk D false T ∨ D.lendable T
+
+/-- `core.check.foreign`: the entry rules for a defined C-ABI function. It has
+no logical or const parameters and no `needs`: foreign code proves nothing. It
+may have type parameters, which its caller cannot see (`foreign.callback.generic`). The function
+has each right at most once, lent or its own. -/
 def ForeignEntryOk : Prop :=
-  sig.typeParams = [] ∧ sig.generic = [] ∧ sig.needs = [] ∧
-  (∀ q ∈ sig.params, q.2.1 = .val ∧ D.complete q.2.2) ∧
-  (∃ R, sig.ret = .owned R ∧ (R = .tuple [] ∨ D.complete R))
+  (∀ q ∈ sig.typeParams, q.const = false) ∧ sig.generic = [] ∧ sig.needs = [] ∧
+  (∀ q ∈ sig.params, ForeignParamOk D q.2.1 q.2.2) ∧
+  sig.params.Pairwise (fun p q => D.lendable p.2.2 → p.2.2 ≠ q.2.2) ∧
+  ((∃ R, sig.ret = .owned R ∧ (R = .tuple [] ∨ D.complete R ∨ D.owner R ∨ D.tagged R)) ∨
+    ∃ exclusive T, sig.ret = .places [(exclusive, T)] ∧ ForeignLoanOk D exclusive T)
 
 end Proverb.CoreSpec

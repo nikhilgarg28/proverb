@@ -456,9 +456,7 @@ fn place(e: &t::Expr) -> bool {
     use t::ExprKind as K;
     match &e.kind {
         K::Local(_) => true,
-        K::Use { place: p, .. } | K::Field { base: p, .. } | K::Deref { base: p, via: None } => {
-            place(p)
-        }
+        K::Use { place: p, .. } | K::Field { base: p, .. } => place(p),
         K::Index {
             base, proof: None, ..
         } => place(base),
@@ -502,7 +500,7 @@ impl Types<'_> {
             } if place(scrutinee) => {
                 let ty = self.model_type(scrutinee.node, scrutinee.ty).ok()?;
                 let value = self.model(scrutinee, s).ok()?;
-                let prop = TmTree::Sort { u: 0 };
+                let prop = TmTree::Sort { u: 0.into() };
                 let guard = &mut |s: &mut logic::Scope| match guard {
                     None => Ok(tr::c("True", &[])),
                     Some(g) => match self.states(g, s) {

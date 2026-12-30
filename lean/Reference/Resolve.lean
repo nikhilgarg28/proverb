@@ -57,12 +57,13 @@ def prelude : List (String × String) :=
    ("check", "proof"), ("compute", "proof"), ("linear", "proof"), ("search", "proof"),
    ("Lifetime", "lifetime"), ("Abort", "perm"), ("Heap", "perm"), ("Globals", "perm"),
    ("Spawn", "thread"), ("Suspend", "thread"),
+   ("Deadlock", "thread"),
    ("Any", "any"), ("Some", "any")]
 
 /-- The error codes this reference reports. The comparison leaves out the
 others. -/
 def codes : List String :=
-  ["P0100", "P0101", "P0102", "P0103", "P0104", "P0105", "P0106", "P0107", "P0108", "P0109", "P0110", "P0111", "P0112", "P0114", "P0115", "P0116", "P0119", "P0120", "P0129", "P0130"]
+  ["P0100", "P0101", "P0102", "P0103", "P0104", "P0105", "P0106", "P0107", "P0108", "P0109", "P0110", "P0111", "P0112", "P0114", "P0115", "P0116", "P0119", "P0120", "P0129", "P0130", "P0133"]
 
 def itemKinds : List String :=
   ["FnItem", "StructItem", "EnumItem", "UnionItem", "TraitItem", "TypeItem",
@@ -226,18 +227,6 @@ def moduleAt (w : World) (pkg : Nat) (dirs : List String) : World × Nat := Id.r
       w := { w with modules := mods }
       m := c
   return (w, m)
-
-/-- Imported C declarations belong to the surrounding module. The header
-itself introduces neither a module nor a source function body. -/
-partial def fileDecls (f : SFile) (root : Nat) : Array Nat := Id.run do
-  let nodes := f.nodes root
-  if !nodes.any (fun n => f.kind n == "ForeignBlock") then return nodes
-  let mut out := #[]
-  for n in nodes do
-    if f.kind n == "ForeignBlock" then
-      if let some l := f.child n "ItemList" then out := out ++ fileDecls f l
-    else out := out.push n
-  return out
 
 /-- Whether a declaration of a spec is open (`mod.spec`): a function
 without a body, a struct whose fields end `..`. The implementation
@@ -1030,6 +1019,13 @@ def probe (segs : Array Nat) (ty : Bool) : M Def := do
   set saved
   return d
 
+/-- The language of an `import` is `c`, the one there is a provider for
+(`mod.import.language`). -/
+def provider (block : Nat) : M Unit := do
+  let f := (← read).f
+  if let some language := f.child block "Ident" then
+    if f.text language != "c" then report "P0133" language
+
 mutual
 
 /-- A path written as `PathSeg` nodes, in an expression or a type. -/
@@ -1336,9 +1332,9 @@ partial def generics (n : Nat) : M Unit := do
         let saved ← get
         let d ← path heads true
         set saved
-        -- `Self::Key` or `T::Key`: an associated type, never a trait, so
-        -- a parameter it bounds is a value of it
-        ty := !(c.w.logicalType d || match d with | .member => true | _ => false)
+        -- `Self`, or `Self::Key` or `T::Key`, an associated type: never a
+        -- trait, so a parameter it bounds is a value of it
+        ty := !(c.w.logicalType d || match d with | .member | .selfType => true | _ => false)
     modify fun s => { s with localTypes := s.localTypes.set! (first + i) (names[i]!.2.1, ty) }
   -- `gen.param.default.order`: no default mentions its own parameter or a
   -- later one, and none is missing after the first. No list of arguments
@@ -1488,10 +1484,15 @@ partial def item (n : Nat) (origin : DeclarationOrigin := .source) : M Unit := d
 partial def itemContents (n : Nat) (vis : Vis) (origin : DeclarationOrigin) : M Unit := do
   let c ← read
   let f := c.f
-  let skip := ["Generics", "Vis", "Attr"]
+  let skip := ["Generics", "Vis", "Attr", "TrustedNote"]
   match f.kind n with
   | "FnItem" => function n origin
   | "StructItem" =>
+    -- `trusted ".." struct x` is a claim about foreign code
+    -- (`foreign.thread.object`)
+    if let some t := f.child n "TrustedNote" then
+      let reason := (f.child t "Str").any fun tok => validTrustReason (f.text tok)
+      if origin matches .source || !reason then trustError t
     push
     generics n
     -- `#[repr(align(e))]` is over the const parameters (`layout.repr.align`)
@@ -1598,6 +1599,7 @@ partial def itemContents (n : Nat) (vis : Vis) (origin : DeclarationOrigin) : M 
       if f.kind x == "Eq" then modify fun s => { s with signature := none }
       else if !f.isToken x then visit x
   | "ForeignBlock" =>
+    provider n
     if let some list := f.child n "ItemList" then
       for decl in fileDecls f list do
         if itemKinds.contains (f.kind decl) || f.kind decl == "ImplItem" then
@@ -1787,6 +1789,20 @@ partial def visit (n : Nat) : M Unit := do
       params n "component"
       pop
     else for c in f.nodes n do visit c
+  -- a pointer type: only its `gives` sees the names of the result (`fn.pointer`)
+  | "FnType" =>
+    let mut arrow := false
+    let mut result := none
+    let mut given := none
+    for c in f.children n do
+      if f.kind c == "Arrow" then arrow := true
+      else if f.kind c == "Gives" then given := some c
+      else if arrow && f.kind c == "TupleType" && (f.child c "Param").isSome then result := some c
+      else if !f.isToken c then visit c
+    push
+    if let some c := result then params c "component"
+    if let some c := given then visit c
+    pop
   | "ProofType" =>
     for c in f.nodes n do
       if f.kind c == "PathType" then segPath c false else visit c
@@ -2083,6 +2099,7 @@ def resolveFile (w : World) (pre : List (String × Def)) (fi : Nat) : FileResult
     moduleImports
     for c in f.nodes 0 do
       if f.kind c == "ForeignBlock" then
+        provider c
         if let some l := f.child c "ItemList" then
           for d in fileDecls f l do
             if itemKinds.contains (f.kind d) || f.kind d == "ImplItem" then item d .header

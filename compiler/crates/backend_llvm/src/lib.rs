@@ -6,6 +6,7 @@ mod lower;
 pub use llvm::llvm_major;
 use proverb_codegen::{
     Options, Prepared, Result,
+    c_call::Convention,
     native_layout::{StaticPart, layouts, static_parts},
 };
 use proverb_erase::*;
@@ -22,26 +23,84 @@ pub struct NativeOptions {
     pub cpu: TargetCpu,
 }
 
+/// What LLVM and the C library call the parts of a platform.
+struct Host {
+    triple: &'static str,
+    /// The start of the names of LLVM's functions for the processor.
+    family: &'static str,
+    /// The oldest processor that a build is for unless it names another.
+    baseline: TargetCpu,
+    /// The variable that C's `stderr` is.
+    stderr: &'static str,
+}
+/// That of the machine this runs on, if this backend knows it.
+const HOST: Option<Host> = match Convention::host() {
+    Some(Convention::X86_64) => Some(Host {
+        triple: "x86_64-unknown-linux-gnu",
+        family: "X86",
+        baseline: TargetCpu::X86_64,
+        stderr: "stderr",
+    }),
+    Some(Convention::Arm64) => Some(Host {
+        triple: "aarch64-unknown-linux-gnu",
+        family: "AArch64",
+        baseline: TargetCpu::Arm64,
+        stderr: "stderr",
+    }),
+    // The oldest system and processor of Apple's own with this architecture.
+    Some(Convention::AppleArm64) => Some(Host {
+        triple: "arm64-apple-macosx11.0.0",
+        family: "AArch64",
+        baseline: TargetCpu::AppleM1,
+        stderr: "__stderrp",
+    }),
+    None => None,
+};
+fn host() -> Result<&'static Host> {
+    HOST.as_ref().ok_or_else(|| {
+        "the LLVM backend supports Linux on x86-64 and 64-bit ARM, and macOS on Apple silicon; use the C backend on this host".into()
+    })
+}
+
 /// The processors that the object may run on.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TargetCpu {
     /// Every x86-64 processor.
-    #[default]
-    Baseline,
-    V2,
-    V3,
-    V4,
+    X86_64,
+    X86_64V2,
+    X86_64V3,
+    X86_64V4,
+    /// Every 64-bit ARM processor.
+    Arm64,
+    /// Every one of Apple's for macOS.
+    AppleM1,
     /// This machine, with every feature LLVM finds on it.
     Native,
 }
+/// Every processor that this machine's system runs on.
+impl Default for TargetCpu {
+    fn default() -> Self {
+        HOST.as_ref().map_or(Self::Native, |host| host.baseline)
+    }
+}
 impl TargetCpu {
-    const ALL: [Self; 5] = [Self::Baseline, Self::V2, Self::V3, Self::V4, Self::Native];
+    const ALL: [Self; 7] = [
+        Self::X86_64,
+        Self::X86_64V2,
+        Self::X86_64V3,
+        Self::X86_64V4,
+        Self::Arm64,
+        Self::AppleM1,
+        Self::Native,
+    ];
     pub fn name(self) -> &'static str {
         match self {
-            Self::Baseline => "x86-64",
-            Self::V2 => "x86-64-v2",
-            Self::V3 => "x86-64-v3",
-            Self::V4 => "x86-64-v4",
+            Self::X86_64 => "x86-64",
+            Self::X86_64V2 => "x86-64-v2",
+            Self::X86_64V3 => "x86-64-v3",
+            Self::X86_64V4 => "x86-64-v4",
+            Self::Arm64 => "generic",
+            Self::AppleM1 => "apple-m1",
             Self::Native => "native",
         }
     }
@@ -146,9 +205,7 @@ fn emit_impl(
     native: &NativeOptions,
     entry: Option<usize>,
 ) -> Result<Output> {
-    if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
-        return Err("the LLVM backend currently supports Linux x86-64 hosts only; use the C backend on this host".into());
-    }
+    let host = host()?;
     let start = Instant::now();
     let p = prepared.program();
     if p.target
@@ -157,9 +214,12 @@ fn emit_impl(
         return Err("core target assumptions do not match the LLVM backend; use C emission with a matching target toolchain".into());
     }
     let layouts = layouts(p)?;
-    let mut ir = String::from(
-        "target triple = \"x86_64-unknown-linux-gnu\"\n\
-@stderr = external global ptr\n\
+    let mut ir = format!(
+        "target triple = \"{}\"\n@{} = external global ptr\n",
+        host.triple, host.stderr
+    );
+    ir.push_str(
+        "\
 declare i32 @fputs(ptr, ptr)\n\
 declare void @abort() noreturn\n\
 declare ptr @malloc(i64)\n\
@@ -244,19 +304,23 @@ declare { i32, i1 } @llvm.umul.with.overflow.i32(i32, i32)\n",
         }
         let l = &layouts[s.ty.0];
         let mut bytes = vec![0u8; l.size as usize];
-        // Addresses (a member table) split the bytes into a
-        // packed struct of byte runs and pointers.
+        // The addresses of functions (a member table) and of other statics
+        // split the bytes into a packed struct of byte runs and pointers.
         let mut addresses = vec![];
         let visit = |at: u32, part: StaticPart<'_>| {
             let at = at as usize;
-            let (v, ty) = match part {
+            let (v, size) = match part {
                 StaticPart::Tag(v) => {
                     bytes[at..at + 4].copy_from_slice(&v.to_le_bytes());
                     return Ok(());
                 }
-                StaticPart::Scalar(ty, v) => (v, ty),
+                StaticPart::Address(id) => {
+                    addresses.push((at, format!("@pv_s{id}")));
+                    return Ok(());
+                }
+                StaticPart::Length(v) => (v, 8),
+                StaticPart::Scalar(ty, v) => (v, layouts[ty.0].size as usize),
             };
-            let size = layouts[ty.0].size as usize;
             let bits = match v {
                 Operand::U32(n) => u128::from(*n),
                 Operand::Integer { value, .. } => value.bits(),
@@ -269,10 +333,6 @@ declare { i32, i1 } @llvm.umul.with.overflow.i32(i32, i32)\n",
                 Operand::IsPointer(t) => u128::from(p.is_pointer(*t)),
                 Operand::Function(f) => {
                     addresses.push((at, format!("@pv_f{f}")));
-                    return Ok(());
-                }
-                Operand::Address(s) => {
-                    addresses.push((at, format!("@pv_s{s}")));
                     return Ok(());
                 }
                 _ => return Err("unsupported LLVM static initializer".into()),
@@ -349,6 +409,9 @@ have:
             proverb_erase::SLOT_STACK_BYTES,
         ));
     }
+    if p.uses_waits() {
+        ir.push_str("declare i64 @syscall(i64, ...)\n");
+    }
     if p.uses_threads() {
         ir.push_str(THREADS);
         // A thread frees the slot stack that it used.
@@ -412,7 +475,7 @@ have:
     Ok(Output {
         object: out.object,
         ir: out.ir,
-        target: "x86_64-unknown-linux-gnu".into(),
+        target: host.triple.into(),
         lower_ms,
         verify_ms: out.verify_ms,
         optimize_ms: out.optimize_ms,
@@ -436,6 +499,7 @@ const MESSAGES: &[&str] = &[
     "proverb: integer shift overflow\n",
     "proverb: negative shift count\n",
     "proverb: slot stack overflow\n",
+    "proverb: a slice from foreign code has more bytes than any object can\n",
 ];
 
 #[cfg(test)]

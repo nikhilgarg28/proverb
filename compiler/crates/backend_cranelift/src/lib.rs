@@ -1,4 +1,5 @@
-//! Native object generation for the current core fragment on Linux x86-64.
+//! Native object generation for the current core fragment, for the machine that
+//! this runs on.
 mod abi;
 mod helpers;
 mod layout;
@@ -16,12 +17,15 @@ use cranelift_module::{
 };
 use cranelift_object::{ObjectBuilder, ObjectModule};
 use layout::Layout;
-use proverb_codegen::{Binding, Options, Prepared, Reference, Result};
+use proverb_codegen::{Binding, Options, Prepared, Reference, Result, c_call::Convention};
 use proverb_erase::{Linkage, Program, Stmt, Type, TypeId, map_items};
 use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, btree_map::Entry};
 use std::sync::Arc;
 use std::time::Instant;
+use target_lexicon::{BinaryFormat, Triple};
+
+const UNSUPPORTED: &str = "the Cranelift backend supports Linux on x86-64 and 64-bit ARM, and macOS on Apple silicon; use the C backend on this host";
 
 #[derive(Clone, Debug, Default)]
 pub struct NativeOptions {
@@ -96,11 +100,15 @@ struct Shared<'a> {
     type_ids: &'a HashMap<&'a Type, TypeId>,
     layouts: &'a [Layout],
     functions: &'a Declared<Decl>,
+    /// The functions whose address is given to foreign code, as it calls them.
+    foreign: &'a BTreeMap<usize, Decl>,
     /// The C function that each function without a body calls, if any.
     imports: &'a HashMap<usize, Decl>,
     /// Of the C library, where a body here takes or returns system memory.
     aligned_alloc: Option<Decl>,
     free: Option<Decl>,
+    /// The C library's way to call the system, for waits.
+    syscall: Option<Decl>,
     /// Writes a message to `stderr`. A unit reports it to its host instead.
     fputs: Option<Decl>,
     abort: Decl,
@@ -173,6 +181,19 @@ impl<'a> Whole<'a> {
     }
 }
 
+/// Only a function's body can take the address that foreign code calls.
+pub const NO_FOREIGN_FN: &str = "a static refers to a function by the address foreign code calls";
+
+/// Image-wide storage layout shared by independently emitted units
+/// and the AOT slot stack, in base and top order.
+pub const SLOT_STORAGE: [(&str, u64, u64); 2] = [
+    (
+        "pv_slot_base",
+        proverb_erase::SLOT_STACK_BYTES,
+        proverb_erase::SLOT_ALIGN,
+    ),
+    ("pv_slot_top", 8, 8),
+];
 /// What compiled code calls to run on several threads, of which an object of a
 /// native program defines its own copies and a unit's host has them.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -222,6 +243,7 @@ const MESSAGES: &[&str] = &[
     "proverb: integer shift overflow\n",
     "proverb: negative shift count\n",
     "proverb: slot stack overflow\n",
+    "proverb: a slice from foreign code has more bytes than any object can\n",
 ];
 
 /// The same diagnostics as the AOT abort path. The isolated process
@@ -325,7 +347,8 @@ pub struct UnitBackend {
 
 impl UnitBackend {
     pub fn new(native: &NativeOptions) -> Result<Self> {
-        let isa = native_isa(native)?;
+        // Jitter links ELF objects on every system.
+        let isa = isa(native, BinaryFormat::Elf)?;
         use std::fmt::Write;
         let mut identity = format!("{}\n{}\n", isa.triple(), isa.flags());
         for flag in isa.isa_flags() {
@@ -397,12 +420,25 @@ pub fn emit_address_table(
     module.finish().emit().map_err(|e| e.to_string())
 }
 
+/// For objects that the linker of this system takes.
 fn native_isa(native: &NativeOptions) -> Result<Arc<dyn cranelift_codegen::isa::TargetIsa>> {
+    isa(native, BinaryFormat::host())
+}
+
+/// For this processor and the calls of this system.
+fn isa(
+    native: &NativeOptions,
+    format: BinaryFormat,
+) -> Result<Arc<dyn cranelift_codegen::isa::TargetIsa>> {
     let mut flags = settings::builder();
     // It looks for mistakes of this crate, not of the program, and takes a
     // third of Cranelift's time. The tests are built with debug assertions,
     // so they run it.
     let verifier = cfg!(debug_assertions).to_string();
+    let tls_model = match format {
+        BinaryFormat::Macho => "macho",
+        _ => "elf_gd",
+    };
     for (name, value) in [
         ("opt_level", if native.optimize { "speed" } else { "none" }),
         ("is_pic", "true"),
@@ -414,13 +450,18 @@ fn native_isa(native: &NativeOptions) -> Result<Arc<dyn cranelift_codegen::isa::
         // a stack overflow always faults on the guard page.
         ("enable_probestack", "true"),
         // The storage of a thread, which `System::state` is.
-        ("tls_model", "elf_gd"),
+        ("tls_model", tls_model),
         ("probestack_strategy", "inline"),
     ] {
         flags.set(name, value).map_err(|e| e.to_string())?;
     }
-    cranelift_native::builder()
-        .map_err(str::to_string)?
+    let triple = Triple {
+        binary_format: format,
+        ..Triple::host()
+    };
+    let mut builder = cranelift_codegen::isa::lookup(triple).map_err(|e| e.to_string())?;
+    cranelift_native::infer_native_flags(&mut builder).map_err(str::to_string)?;
+    builder
         .finish(settings::Flags::new(flags))
         .map_err(|e| e.to_string())
 }
@@ -521,28 +562,32 @@ fn write_static<'a>(
     let layout = layout_of(s.ty)?;
     layout::static_parts(p, s, &lookup, |offset, part| {
         let at = offset as usize;
-        let (ty, value) = match part {
+        let (size, value) = match part {
             layout::StaticPart::Tag(v) => {
                 write(at, &v.to_le_bytes());
                 return Ok(());
             }
-            layout::StaticPart::Scalar(ty, value) => (ty, value),
+            layout::StaticPart::Address(id) => {
+                if layout_of(p.statics[id].ty)?.size == 0 {
+                    write(
+                        at,
+                        &proverb_codegen::native_layout::no_bytes_address(p).to_le_bytes(),
+                    );
+                    return Ok(());
+                }
+                return relocate(offset, Reference::Static(id));
+            }
+            layout::StaticPart::Length(value) => (8, value),
+            layout::StaticPart::Scalar(ty, value) => (layout_of(ty)?.size as usize, value),
         };
-        let size = layout_of(ty)?.size as usize;
         if at
             .checked_add(size)
             .is_none_or(|end| end > layout.size as usize)
         {
             return Err("native static word exceeds its layout".into());
         }
-        match value {
-            proverb_erase::Operand::Function(id) => {
-                return relocate(offset, Reference::Function(*id));
-            }
-            proverb_erase::Operand::Address(id) => {
-                return relocate(offset, Reference::Static(*id));
-            }
-            _ => {}
+        if let proverb_erase::Operand::Function(callee) = value {
+            return relocate(offset, Reference::Function(*callee));
         }
         let bits = match value {
             proverb_erase::Operand::U32(n) => u128::from(*n),
@@ -578,9 +623,7 @@ fn emit_input(
     part: Option<ObjectPart<'_>>,
     threads: usize,
 ) -> Result<Output> {
-    if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
-        return Err("the Cranelift prototype supports Linux x86-64 hosts only; use the C backend on this host".into());
-    }
+    let convention = Convention::host().ok_or(UNSUPPORTED)?;
     let started = Instant::now();
     let mut local_options = Options::default();
     let (p, options, prepared, lazy) = match input {
@@ -630,7 +673,8 @@ fn emit_input(
             let mut statics = BTreeSet::new();
             for &id in part.functions {
                 proverb_codegen::references(&p.functions[id], |item| match item {
-                    proverb_codegen::Reference::Function(id) => {
+                    proverb_codegen::Reference::Function(id)
+                    | proverb_codegen::Reference::ForeignFn(id) => {
                         functions.insert(id);
                     }
                     proverb_codegen::Reference::Static(id) => {
@@ -656,6 +700,18 @@ fn emit_input(
             )
         }
     };
+    // The functions whose address the code here gives to foreign code.
+    let mut given = BTreeSet::new();
+    let mut foreign = BTreeMap::new();
+    for &id in &function_ids {
+        if defines(id) {
+            proverb_codegen::references(&p.functions[id], |referenced_item| {
+                if let proverb_codegen::Reference::ForeignFn(callee) = referenced_item {
+                    given.insert(callee);
+                }
+            });
+        }
+    }
     let mut functions = Declared(Vec::with_capacity(function_ids.len()));
     let mut jobs = Vec::new();
     for &id in &function_ids {
@@ -694,13 +750,25 @@ fn emit_input(
         if lazy.is_none() && defines(id) && f.body.is_some() && !f.linkage.is_internal() {
             let (name, linkage) = match &f.linkage {
                 Linkage::Export(name) => (name.clone(), NativeLinkage::Export),
+                _ if part.is_some() => (format!("pv_c{id}"), NativeLinkage::Hidden),
                 _ => (format!("pv_c{id}"), NativeLinkage::Local),
             };
             let decl = declare(&mut module, &name, Abi::c(p, f, layouts)?, linkage)?;
+            foreign.insert(id, decl.clone());
             jobs.push(Job {
                 decl,
                 kind: Kind::Export(id),
             });
+        }
+    }
+    // An import, or a function that another part of the program defines.
+    if let Some(prepared) = prepared {
+        for id in given {
+            if let Entry::Vacant(e) = foreign.entry(id) {
+                let abi = Abi::c(p, &p.functions[id], layouts)?;
+                let name = prepared.foreign_symbol(id);
+                e.insert(declare(&mut module, &name, abi, NativeLinkage::Import)?);
+            }
         }
     }
     if let Some(id) = entry.filter(|&id| defines(id)) {
@@ -792,13 +860,23 @@ fn emit_input(
         true => Some(imported(&mut module, "free", &[I64], None)?),
         false => None,
     };
+    let waits = |s: &Stmt| matches!(s, Stmt::Wait(..) | Stmt::Wake { .. });
+    let syscall = match statements().any(waits) {
+        true => Some(imported(&mut module, "syscall", &[I64; 5], Some(I64))?),
+        false => None,
+    };
     let mut imports = HashMap::new();
     for &id in &function_ids {
         let f = &p.functions[id];
         if !defines(id) || f.body.is_some() {
             continue;
         }
-        let decl = match &options.bindings[&f.name] {
+        // the compiler writes some bodies itself, such as that of a call
+        // through a C pointer
+        let Some(binding) = options.bindings.get(&f.name) else {
+            continue;
+        };
+        let decl = match binding {
             Binding::AllocU32 => imported(&mut module, "malloc", &[I64], Some(I64))?,
             Binding::AlignedAlloc => {
                 imported(&mut module, "aligned_alloc", &[I64, I64], Some(I64))?
@@ -817,8 +895,13 @@ fn emit_input(
         imports.insert(id, decl);
     }
     let (stderr, messages) = if prepared.is_some() {
+        // The variable that C's `stderr` is.
+        let stderr = match convention {
+            Convention::X86_64 | Convention::Arm64 => "stderr",
+            Convention::AppleArm64 => "__stderrp",
+        };
         let stderr = module
-            .declare_data("stderr", NativeLinkage::Import, false, false)
+            .declare_data(stderr, NativeLinkage::Import, false, false)
             .map_err(|e| e.to_string())?;
         let mut messages = Vec::new();
         for message in MESSAGES {
@@ -904,6 +987,7 @@ fn emit_input(
                         let other = module.declare_data_in_data(*id, &mut data);
                         data.write_data_addr(at, other, 0);
                     }
+                    Reference::ForeignFn(_) => return Err(NO_FOREIGN_FN.into()),
                 }
                 Ok(())
             },
@@ -970,9 +1054,11 @@ fn emit_input(
         type_ids: &whole.type_ids,
         layouts,
         functions: &functions,
+        foreign: &foreign,
         imports: &imports,
         aligned_alloc,
         free,
+        syscall,
         fputs,
         abort,
         wide_div_rem,

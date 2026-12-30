@@ -10,9 +10,6 @@
     "app/src/each.h": "void once(void *ctx, void (*f)(void *));\n",
     "app/src/lib.prvb": "import c \"each.h\" {\n    trusted \"calls f with ctx\"\n    fn once<C>(ctx: C, f: extern fn(C));\n}\n"
   },
-  "unparsed": {
-    "app/src/lib.prvb": "`import` of foreign code awaits the parser"
-  },
   "error": {
     "path": "app/src/lib.prvb",
     "contains": "a type parameter crosses only behind a pointer"

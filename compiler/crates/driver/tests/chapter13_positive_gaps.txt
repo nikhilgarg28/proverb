@@ -1,12 +1,14 @@
-allocator/box-new-in.accept.prvb P0300
-allocator/global-is-ambient.accept.prvb P0300
+allocator/global-is-ambient.accept.prvb P0312
 allocator/origin-alias-of-named.accept.prvb P0908
-conservative-extern/private-callback.accept.prvb P0300
 const-item/const-static-text.accept.prvb P0100
 core-semantics/charter-empty.accept.prvb P0312
 core-semantics/permission-struct.accept.prvb P0300
+core-static/handle-in-a-static.accept.prvb P0100
+core-static/handle-in-memory.accept.prvb P0100
+core-static/list-of-handles.accept.prvb P0100
+core-static/place-of-a-handle.accept.prvb P0100
+core-static/size-of-a-handle.accept.prvb P0100
 fn-accessor/accessor-write-updates-model.accept.prvb P0230
-fn-accessor/shared-accessors-generic-records.accept.prvb P0300
 fn-closure/closure-consumes-once.accept.prvb P0300
 fn-closure/for-filter-captures-ref.accept.prvb P0203
 fn-closure/move-closure-stored.accept.prvb P0300
@@ -18,7 +20,6 @@ fn-contract/proof-requirement-shared-record.accept.prvb P0312
 fn-contract/sparse-named-inputs-outputs.accept.prvb P0300
 fn-contract/unit-arguments-requirements.accept.prvb P0300
 gen-exact-equiv/runtime-laws-bound.accept.prvb P0312
-gen-instance/two-keys-one-instance.accept.prvb P0300
 gen-recursion/nested-closures.accept.prvb P0100
 gen-trait/typed-members-erased-permissions-variant-2.accept.prvb P0312
 gen-trait/typed-members-erased-permissions-variant-3.accept.prvb P0300
@@ -29,7 +30,7 @@ gen-trait/typed-members-erased-permissions-variant-7.accept.prvb P0312
 gen-trait/typed-members-erased-permissions.accept.prvb P0300
 life-final/smaller-mut.accept.prvb P0201
 life-lend/mutable-scopes-restore-referent.accept.prvb P0312
-life-lend/using-lend-mut.accept.prvb P0300
+life-lend/using-lend-mut.accept.prvb P0210
 logic-call-infer/nested-call.accept.prvb P0100
 logic-decide/derived-with-fields.accept.prvb P0300
 logic-fn/recursion-inside-part-of-body.accept.prvb P0300
@@ -59,7 +60,7 @@ ops-union/union-known-variant.accept.prvb P0312
 ops-union/union-read-in-place.accept.prvb P0312
 ops-union/union-written-in-place.accept.prvb P0312
 ops-using/deed-borrowed-by-helper.accept.prvb P0201
-ops-using/using-block-value.accept.prvb P0203
+ops-using/using-block-value.accept.prvb P0200
 ops-using/using-early-return.accept.prvb P0300
 ops-using/using-in-loop.accept.prvb P0203
 perm-charter/charter-steps-construct-records.accept.prvb P0312
@@ -109,7 +110,7 @@ perm-record/charter-runtime-record-needs.accept.prvb P0312
 perm-record/contract-output-rebinds-record-variant-3.accept.prvb P0312
 perm-record/contract-output-rebinds-record-variant-4.accept.prvb P0312
 perm-record/contract-output-rebinds-record.accept.prvb P0312
-perm-record/contract-record-output-key-variant-2.accept.prvb P0300
+perm-record/contract-record-output-key-variant-2.accept.prvb P0224
 perm-record/contract-record-output-key.accept.prvb P0312
 perm-record/exclusive-record-reborrow.accept.prvb P0312
 perm-record/local-records-pack-indices.accept.prvb P0312
@@ -153,16 +154,14 @@ types-groups/even-and-odd.accept.prvb P0326
 types-groups/expr-and-statement.accept.prvb P0300
 types-groups/generic-group.accept.prvb P0300
 types-groups/held-in-a-group.accept.prvb P0300
-types-groups/literals-of-syntax.accept.prvb P0203
+types-groups/literals-of-syntax.accept.prvb P0300
 types-groups/logical-group.accept.prvb P0239
 types-groups/logical-through-list.accept.prvb P0239
 types-groups/through-associated-type.accept.prvb P0300
 types-logical/model-of-opaque-element.accept.prvb P0300
 types-logical/recursive-proof-of-other-field.accept.prvb P0300
-types-logical/size-equation.accept.prvb P0300
 types-logical/snapshot-numeral-inferred.accept.prvb P0225
 types-param/linear-elements-consumed.accept.prvb P0300
-types-recursive/values-of-a-list.accept.prvb P0203
 types-slice/array-loan.accept.prvb P0100
 types-slice/empty-array-loan.accept.prvb P0100
 types-static/address-for-c.accept.prvb P0100
@@ -175,6 +174,7 @@ types-static/read-through-dot.accept.prvb P0100
 types-static/static-equal-by-contents.accept.prvb P0100
 types-static/static-field.accept.prvb P0100
 types-static/text-address-for-c.accept.prvb P0100
+types-static/value-in-logic.accept.prvb P0100
 values-alias/alias-as-accessor-result.accept.prvb P0300
 values-alias/alias-per-iteration.accept.prvb P0100
 values-alias/alias-read-keeps-root-readable.accept.prvb P0230
@@ -182,6 +182,6 @@ values-alias/alias-returned-final.accept.prvb P0230
 values-alias/alias-slice.accept.prvb P0230
 values-exclusive/access-ends-with-expression.accept.prvb P0224
 values-match/match-moves-per-arm.accept.prvb P0100
-values-modes/modes-at-call-site.accept.prvb P0300
+values-modes/modes-at-call-site.accept.prvb P0224
 values-open/dependent-fields-reassigned.accept.prvb P0300
 values-open/open-and-restore.accept.prvb P0100

@@ -12,6 +12,7 @@ use std::perm::{Heap, Merged};
 use std::mem::representation::{Encode, Decode};
 use foundation::mem::{layout_align, layout_size};
 
+#[attr(Lang { item: "box" })]
 pub struct Box<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> {
     ..,
 }
@@ -19,6 +20,12 @@ pub struct Box<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> {
 impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> Box<T, A> {
     // The value as it is in the box.
     pub logic fn value(self: Snap<Self>) -> Snap<T>;
+
+    // The value is smaller than its box, by any size `f` of it: a logic fn
+    // that goes on with the value of a box gets a smaller one.
+    pub logic fn smaller(b: Snap<Self>, f: Snap<T> -> Nat) -> @(
+        f(Self::value(b)) < Self::measure_by(b, f)
+    );
 
     // `x` in a new box, or `x` back if the allocator has no room.
     pub fn new(x: T) -> (r: Result<Self, T>)

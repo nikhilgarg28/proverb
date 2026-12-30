@@ -10,7 +10,7 @@
 
 use super::{
     ContextId, Id,
-    fork::{ForkMap, ForkTable},
+    fork::{ForkMap, ForkTable, Share},
 };
 use proverb_store::terms::Counts;
 use std::hash::Hash;
@@ -22,6 +22,14 @@ pub(super) trait Reach {
     fn reach(&self) -> Counts;
 }
 
+impl Reach for proverb_store::terms::List {
+    fn reach(&self) -> Counts {
+        Counts {
+            lists: self.0 + 1,
+            ..Default::default()
+        }
+    }
+}
 impl Reach for Id {
     #[inline]
     fn reach(&self) -> Counts {
@@ -49,7 +57,21 @@ macro_rules! names_no_term {
 }
 // A context's number is never given to another, so an answer under a
 // forgotten context is never found.
-names_no_term!(u32, bool, String, Vec<u32>, ContextId);
+names_no_term!(u32, bool, String, ContextId);
+impl Reach for Vec<u32> {
+    fn reach(&self) -> Counts {
+        let lists = self
+            .iter()
+            .copied()
+            .max()
+            .and_then(|u| u.checked_sub(proverb_store::terms::levels::OPEN))
+            .map_or(0, |i| i + 1);
+        Counts {
+            lists,
+            ..Default::default()
+        }
+    }
+}
 macro_rules! tuples {
     ($(($($t:ident $i:tt),*))*) => {
         $(impl<$($t: Reach),*> Reach for ($($t,)*) {
@@ -174,8 +196,8 @@ impl<K: Reach + Hash + Eq + Clone, V: Reach + Clone> Memo<K, V> {
     /// Let forks made from now on read what there is ([`ForkMap::share`]).
     /// They work in stores that have all of it, and so need not know the
     /// keys either.
-    pub fn share(&mut self) {
-        self.map.share();
+    pub fn share(&mut self, which: Share) {
+        self.map.share(which);
         self.settled = Some(self.reach);
         self.new.clear();
     }
@@ -230,8 +252,8 @@ impl<T: Clone + Default> Dense<T> {
     }
 
     /// Let forks made from now on read what there is ([`ForkTable::share`]).
-    pub fn share(&mut self) {
-        self.known.share();
+    pub fn share(&mut self, which: Share) {
+        self.known.share(which);
     }
 }
 
@@ -288,7 +310,7 @@ mod tests {
             all.remove(&(gone, 0));
             // Go on in a fork. The one it was made of stays as it is.
             let before = shared.then(|| {
-                memo.share();
+                memo.share(Share::Many);
                 (memo.clone(), all.clone())
             });
             let gone = |id: Id| match id.var() {

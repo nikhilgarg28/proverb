@@ -28,9 +28,10 @@ mod image;
 pub mod items;
 pub mod keys;
 mod live;
-pub use live::MadeCalls;
+pub use live::{CallTable, MadeCalls, Through};
 pub mod logical_access;
 mod members;
+mod objects;
 mod projection;
 mod queries;
 pub mod record;
@@ -40,6 +41,7 @@ mod revise;
 mod select;
 mod send;
 mod specs;
+pub use foreign::{ResultStruct, ViewNames, c_text};
 pub use specs::closure_restatement;
 pub mod ty;
 pub mod typed_out;
@@ -147,6 +149,13 @@ pub struct ExportVersion {
     revision: u32,
 }
 
+impl ExportVersion {
+    /// Whether this is `parent` or a later revision of the same export.
+    fn edits(&self, parent: &Self) -> bool {
+        Arc::ptr_eq(&self.base, &parent.base) && parent.revision <= self.revision
+    }
+}
+
 /// An export that is new or another one than before.
 #[derive(Clone)]
 pub struct Replacement {
@@ -212,8 +221,7 @@ impl Checked {
 
     /// Whether this edits the revision `parent`.
     fn edits(&self, parent: &ExportVersion) -> bool {
-        let version = &self.export_revision.version;
-        Arc::ptr_eq(&version.base, &parent.base) && parent.revision <= version.revision
+        self.export_revision.version.edits(parent)
     }
 
     /// Whether this edits only bodies of the revision `parent`.
@@ -398,7 +406,7 @@ impl TypesPrefix {
         let identities = sigs.identities.clone();
         let reader = Reader::new(resolved);
         derive(&reader, &mut sigs);
-        let foreign = foreign::Values::new(&sigs);
+        let foreign = foreign::Values::new(reader, &sigs);
         let reports = reports(&reader, &sigs, &foreign, threads);
         let _ = collect_hidden(resolved, &mut sigs, threads, 0, false, |_| true);
         sigs.hidden_reads.clear();
@@ -613,7 +621,7 @@ fn refresh_hidden(
         sigs.hidden.remove(id);
         sigs.hidden_reads.remove(id);
     }
-    let foreign = foreign::Values::new(sigs);
+    let foreign = foreign::Values::new(Reader::new(resolved), sigs);
     let cx = body_context(Reader::new(resolved), sigs, &foreign, locals);
     let results = proverb_resolve::in_parallel(functions.len(), threads, |k| {
         let id = functions[k];
@@ -912,7 +920,7 @@ fn run(
     } = found;
     let incremental = cache.zip(table.as_deref());
     let reader = Reader::new(resolved);
-    let foreign = foreign::Values::new(&sigs);
+    let foreign = foreign::Values::new(reader, &sigs);
     let cx = body_context(reader, &sigs, &foreign, locals);
     let layouts = keys::layouts(&identities, &resolved.world, &foreign);
     // Only a retained signature table certifies identical numbering.
@@ -1137,6 +1145,7 @@ fn run(
                             result = check::check_written_types(&cx, id);
                         }
                         typed_out::Header::Impl(i) => {
+                            result = check::check_impl_header(&cx, ImplId(i as u32));
                             for k in 0..sigs.impls[i].associated.len() {
                                 let r = check::check_associated(&cx, ImplId(i as u32), k);
                                 result.diags.extend(r.diags);
@@ -2363,7 +2372,7 @@ fn declaration_reports(
     threads: usize,
 ) -> Vec<(FileId, Diagnostic)> {
     type Pass = fn(&Reader<'_>, &Sigs) -> Vec<(FileId, Diagnostic)>;
-    const PASSES: [Pass; 15] = [
+    const PASSES: [Pass; 18] = [
         erased_signatures,
         growth::check,
         own_clashes,
@@ -2375,6 +2384,9 @@ fn declaration_reports(
         founded::requirements,
         defaults::check,
         foreign::trusted_roots,
+        foreign::exclusive_results,
+        foreign::imported_parameters,
+        objects::check,
         births::check,
         births::current,
         contract_permissions,
@@ -3399,17 +3411,21 @@ fn const_heads(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
             .filter(|c| items::is_type_node(c.kind()))
             .collect();
         let mut seen = Vec::new();
-        let arguments = imp.interface_args.as_deref().unwrap_or_default();
-        let heads = [
-            (written.last(), std::slice::from_ref(&imp.self_ty)),
-            (written.first(), arguments),
-        ];
-        for (at, types) in heads {
-            let Some(at) = at else { continue };
-            let mut consts = Vec::new();
-            for &ty in types {
-                const_arguments(&sigs.interner, sigs, ty, &mut consts);
+        let mut receiver = Vec::new();
+        const_arguments(&sigs.interner, sigs, imp.self_ty, &mut receiver);
+        let mut arguments = Vec::new();
+        for &ty in imp.interface_args.iter().flatten() {
+            const_arguments(&sigs.interner, sigs, ty, &mut arguments);
+        }
+        for &(kind, ty) in &imp.const_trait_arguments {
+            match kind {
+                GenericKind::Const => arguments.push(ty),
+                GenericKind::Type => const_arguments(&sigs.interner, sigs, ty, &mut arguments),
+                GenericKind::Logical => {}
             }
+        }
+        for (at, consts) in [(written.last(), receiver), (written.first(), arguments)] {
+            let Some(at) = at else { continue };
             // the first wrong one of each type is reported
             for a in consts {
                 let (message, label) = match sigs.interner.kind(a) {
@@ -3721,18 +3737,6 @@ fn associated_classes(
     out
 }
 
-/// The implicit declarations of a logical data type (types.logical.size).
-/// Reserve exactly the equations it has, so unrelated prefixes stay usable.
-fn size_member(adt: &AdtSig, name: &str) -> bool {
-    adt.logical
-        && (name == "size_by"
-            || (name == "size" && adt.generics.is_empty())
-            || name.strip_prefix("size_eq_").is_some_and(|variant| {
-                adt.variants.iter().any(|v| v.name == variant)
-                    || (adt.kind == AdtKind::Struct && variant == adt.name)
-            }))
-}
-
 /// Two own members of a type with one name: an error at the later
 /// (`mod.method.clash`). A type's own members are the methods and constants
 /// of its `impl` blocks in the module that declares it, traits' included.
@@ -3775,21 +3779,6 @@ fn own_clashes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
                 ("constant", c.name.as_str(), imp.file, span)
             });
             for member @ (what, name, file, span) in methods.chain(constants) {
-                if sigs.adts.get(adt).is_some_and(|a| size_member(a, name)) {
-                    out.push((
-                        file,
-                        Diagnostic::new(
-                            codes::METHOD_CLASH,
-                            format!(
-                                "`{}` already has a logical size declaration named `{name}`",
-                                world.item(*adt).name
-                            ),
-                            span,
-                            "this declaration is supplied by the compiler",
-                        ),
-                    ));
-                    continue;
-                }
                 match seen.iter().find(|(_, other, ..)| *other == name) {
                     Some(&(first, _, first_file, first_span)) => {
                         let second = if first == what {

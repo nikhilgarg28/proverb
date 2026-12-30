@@ -22,7 +22,7 @@ error[P0324]: the proof is about `seven()`, which has no name in logic
 8 | fn call(h: @(8 < pow2(32))) -> u32 { seven() + 1 by h }
   |                                      ^^^^^^^ an operand the proposition cannot name
   |
-  = a proof given with `by` is of a proposition about the operands, and a call, a block or a dereference through `Deref` is not a value the logic can name
+  = a proof given with `by` is of a proposition about the operands, and a call, a block or what a value leads to is not a value the logic can name
 help: bind it to a local first, `let x = ..;`, and use `x`; or write `by linear`
 
 error[P0323]: `xs[..]` needs no proof

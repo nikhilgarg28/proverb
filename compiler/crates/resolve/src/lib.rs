@@ -95,6 +95,14 @@ pub struct TraitImport {
     pub warning: Diagnostic,
 }
 
+impl FileNames {
+    /// The module-level imports that the file used, each by its number and
+    /// with the node that used it, in no set order.
+    pub fn used_imports(&self) -> &[(u32, usize)] {
+        &self.used_imports
+    }
+}
+
 pub struct Resolved {
     epoch: Option<DeclarationEpoch>,
     revision: Option<BodyRevision>,

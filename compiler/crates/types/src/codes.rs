@@ -29,6 +29,17 @@ pub const NOT_A_PLACE: Code = Code(220);
 
 pub const FOREIGN_ENTRY: Code = Code(221);
 pub const FOREIGN_TYPE: Code = Code(222);
+/// One name for two things in the generated C header (`foreign.names`).
+pub const FOREIGN_NAME: Code = Code(331);
+/// A declaration that lends a place to be changed and borrows nothing with
+/// `&mut` (`foreign.borrow.result`).
+pub const FOREIGN_LOAN: Code = Code(332);
+/// An object that foreign code makes, built, changed or taken apart by
+/// Proverb code, or declared with fields it cannot have
+/// (`foreign.object.foreign`, `foreign.object.fields`)
+pub const FOREIGN_OBJECT: Code = Code(333);
+/// A `Foreign` of a type that no import declares (`foreign.own`)
+pub const FOREIGN_ARGUMENT: Code = Code(335);
 pub const CLASS_IMPLEMENTED: Code = Code(223);
 
 pub const USING_KEY_ESCAPE: Code = Code(234);
@@ -49,7 +60,7 @@ pub const STATIC_WRITTEN: Code = Code(228);
 /// Logical code cannot call runtime functions, including erased ones (`logic.fn`).
 pub const RUNTIME_CALL_IN_LOGIC: Code = Code(230);
 /// a C function called with nothing `trusted` to vouch for it
-/// (`trust.abi.call`)
+/// (`trust.import.all-trusted`)
 pub const UNTRUSTED_FOREIGN: Code = Code(231);
 /// `by` after an operation that owes no proof (`ops.by.ops`)
 pub const NO_PROOF_SLOT: Code = Code(323);
@@ -95,7 +106,8 @@ pub const LITERAL_FIELD: Code = Code(260);
 /// RFC 0052 `const.item`, `static.class`: a constant or a static of a type
 /// that is not `Literal`
 pub const NOT_LITERAL: Code = Code(262);
-/// `types.static`, `perm.merged`: an unsized type where a value would stand
+/// `types.static`, `perm.merged`, `foreign.object.foreign`: an unsized type,
+/// or one of unknown size, where a value would stand
 pub const UNSIZED: Code = Code(263);
 /// `const.expr`: an initializer that is not a constant expression
 pub const NOT_CONSTANT: Code = Code(330);
@@ -190,6 +202,10 @@ pub const ALL: &[Code] = &[
     NOT_A_PLACE,
     FOREIGN_ENTRY,
     FOREIGN_TYPE,
+    FOREIGN_NAME,
+    FOREIGN_LOAN,
+    FOREIGN_OBJECT,
+    FOREIGN_ARGUMENT,
     CLASS_IMPLEMENTED,
     USING_KEY_ESCAPE,
     SCOPE_CALLED,

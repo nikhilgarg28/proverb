@@ -9,7 +9,7 @@
 //! logical binders and the body all stand inside the binders.
 
 use super::bodies::BodyRef;
-use super::consts::{Written, written};
+use super::consts::written;
 use super::kernel::{Kernel, apps, c, unit_ty};
 use super::naming::Table;
 use super::terms::{ShapeView, Terms, View, mk};
@@ -146,6 +146,7 @@ pub fn ty_key(st: &Store, t: &Ty) -> String {
         Ty::Str => "str".into(),
         Ty::Never => "never".into(),
         Ty::Ptr { target } => format!("(ptr {})", k(target)),
+        Ty::Static { target } => format!("(static {})", k(target)),
         Ty::Slice { elem } => format!("(slice {})", k(elem)),
         Ty::Array { elem, len: n } => format!("(array {} {})", k(elem), len(n)),
         Ty::Const { arg } => format!("(const {})", len(arg)),
@@ -182,7 +183,7 @@ pub fn ty_key(st: &Store, t: &Ty) -> String {
             types(args),
             keys(st, indices)
         ),
-        Ty::FnPtr { modes, params, ret } => {
+        Ty::FnPtr { modes, params, ret } | Ty::ExternFn { modes, params, ret } => {
             let modes: Vec<&str> = (modes.iter())
                 .map(|m| match m {
                     Mode::Val => "val",
@@ -190,9 +191,18 @@ pub fn ty_key(st: &Store, t: &Ty) -> String {
                     Mode::Mut => "mut",
                 })
                 .collect();
-            format!("(fn [{}]{} {})", modes.join(", "), types(params), k(ret))
+            let head = match t {
+                Ty::ExternFn { .. } => "extern",
+                _ => "fn",
+            };
+            format!(
+                "({head} [{}]{} {})",
+                modes.join(", "),
+                types(params),
+                k(ret)
+            )
         }
-        Ty::ExternFn { params, ret } => format!("(extern{} {})", types(params), k(ret)),
+
         Ty::Any {
             binders,
             logicals,
@@ -299,6 +309,9 @@ impl Ty {
             Ty::Ptr { target } => Ty::Ptr {
                 target: one(st, target),
             },
+            Ty::Static { target } => Ty::Static {
+                target: one(st, target),
+            },
             Ty::Array { elem, len } => Ty::Array {
                 elem: one(st, elem),
                 len: len.clone(),
@@ -326,7 +339,8 @@ impl Ty {
                 params: all(st, params).into(),
                 ret: one(st, ret),
             },
-            Ty::ExternFn { params, ret } => Ty::ExternFn {
+            Ty::ExternFn { modes, params, ret } => Ty::ExternFn {
+                modes: modes.clone(),
                 params: all(st, params).into(),
                 ret: one(st, ret),
             },
@@ -419,14 +433,16 @@ impl Ty {
         let one = |t: &Ty| t.any_part(name, term, logical);
         let all = |ts: &[Ty]| ts.iter().any(one);
         match self {
-            Ty::Ptr { target: t } | Ty::Slice { elem: t } => one(t),
+            Ty::Ptr { target: t } | Ty::Static { target: t } | Ty::Slice { elem: t } => one(t),
             Ty::Array { elem, len } => len.param().is_some_and(name) || one(elem),
             Ty::Const { arg } => arg.param().is_some_and(name),
             Ty::Tuple { elems, .. } => all(elems),
             Ty::Named { args, indices, .. } | Ty::Assoc { args, indices, .. } => {
                 all(args) || indices.iter().any(term)
             }
-            Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => all(params) || one(ret),
+            Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret, .. } => {
+                all(params) || one(ret)
+            }
             Ty::Param { name: a } => name(a),
             Ty::Logical { ty, form } => logical(ty) || form.any(&mut |t| one(t)),
             Ty::Any {
@@ -506,6 +522,8 @@ pub fn in_any(scope: &[TyParam], bs: &[AnyBinder]) -> Vec<TyParam> {
             maybe_local: marks.maybe_local,
             copy: false,
             phantom: false,
+            any_level: false,
+            maybe_foreign: false,
         }))
         .collect()
 }
@@ -519,13 +537,14 @@ fn mentions_any_binder(k: usize, lvl: usize, t: &Ty) -> bool {
     let all = |ts: &[Ty], lvl: usize| ts.iter().any(|t| mentions_any_binder(k, lvl, t));
     match t {
         Ty::Param { name } => any_binder_depth(name).is_some_and(|d| d >= lvl && d < lvl + k),
-        Ty::Ptr { target: t } | Ty::Slice { elem: t } | Ty::Array { elem: t, .. } => {
-            mentions_any_binder(k, lvl, t)
-        }
+        Ty::Ptr { target: t }
+        | Ty::Static { target: t }
+        | Ty::Slice { elem: t }
+        | Ty::Array { elem: t, .. } => mentions_any_binder(k, lvl, t),
         Ty::Tuple { elems: ts, .. } | Ty::Named { args: ts, .. } | Ty::Assoc { args: ts, .. } => {
             all(ts, lvl)
         }
-        Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
+        Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret, .. } => {
             all(params, lvl) || mentions_any_binder(k, lvl, ret)
         }
         Ty::Any { binders, body, .. } => {
@@ -566,6 +585,7 @@ fn any_skeleton_at(k: usize, t: &Ty, holes: &mut Vec<Ty>) -> Option<String> {
     match t {
         Ty::Param { name } => Some(name.to_string()),
         Ty::Ptr { target } => Some(format!("Ptr<{}>", any_skeleton_at(k, target, holes)?)),
+        Ty::Static { target } => Some(format!("#static<{}>", any_skeleton_at(k, target, holes)?)),
         Ty::Slice { elem } => Some(format!("[{}]", any_skeleton_at(k, elem, holes)?)),
         Ty::Array {
             elem,
@@ -585,7 +605,7 @@ fn any_skeleton_at(k: usize, t: &Ty, holes: &mut Vec<Ty>) -> Option<String> {
             indices,
             ..
         } if indices.is_empty() => Some(format!("{trait}::{name}<{}>", list(args, holes)?)),
-        Ty::FnPtr { modes, params, ret } => {
+        Ty::FnPtr { modes, params, ret } | Ty::ExternFn { modes, params, ret } => {
             let ps = params
                 .iter()
                 .map(|t| any_skeleton_at(k, t, holes))
@@ -604,12 +624,12 @@ fn any_skeleton_at(k: usize, t: &Ty, holes: &mut Vec<Ty>) -> Option<String> {
                 })
                 .collect();
             let r = any_skeleton_at(k, ret, holes)?;
-            Some(format!("fn({}) -> {r}", ps.join(", ")))
-        }
-        Ty::ExternFn { params, ret } => {
-            let ps = list(params, holes)?;
-            let r = any_skeleton_at(k, ret, holes)?;
-            Some(format!("extern fn({ps}) -> {r}"))
+            let c = if matches!(t, Ty::ExternFn { .. }) {
+                "extern "
+            } else {
+                ""
+            };
+            Some(format!("{c}fn({}) -> {r}", ps.join(", ")))
         }
         Ty::Any {
             binders,
@@ -677,13 +697,17 @@ pub fn any_const(skeleton: &str) -> String {
 /// so nothing is known of its values but equality. It is a definition, not
 /// an axiom: its body is `PUnit`.
 fn any_definition(skeleton: &str, n: usize) -> Definition {
-    let sort = || Box::new(Term::Sort { level: 1 });
-    let mut r#type = Term::Sort { level: 1 };
+    let mut r#type = Term::Sort { level: 1.into() };
     let mut value = Term::Constant {
         name: "PUnit".into(),
-        levels: vec![1],
+        levels: vec![1.into()],
     };
-    for _ in 0..n {
+    for i in (0..n).rev() {
+        let sort = || {
+            Box::new(Term::Sort {
+                level: crate::proof_kernel::Level::param(i as u32),
+            })
+        };
         r#type = Term::Pi {
             domain: sort(),
             body: Box::new(r#type),
@@ -694,6 +718,7 @@ fn any_definition(skeleton: &str, n: usize) -> Definition {
         };
     }
     Definition {
+        level_params: n as u32,
         name: any_const(skeleton),
         r#type: r#type.into(),
         value: value.into(),
@@ -718,7 +743,13 @@ impl Kernel<'_> {
         }
         let (skeleton, holes) = any_skeleton(&self.norm_ty(st, t))?;
         let args: Vec<Tm> = holes.iter().map(|h| image(st, h)).collect();
-        let f = c(st, &any_const(&skeleton), &[]);
+        let mut levels = vec![];
+        {
+            for a in &args {
+                levels.push(self.sort_of(st, &[], a)?);
+            }
+        }
+        let f = c(st, &any_const(&skeleton), &levels);
         let ty = apps(st, f, args);
         Some(mk::scalar(st, ty))
     }
@@ -781,9 +812,10 @@ impl Kernel<'_> {
 /// including nested ones (`admissionNodes`).
 fn admission_nodes<'t>(t: &'t Ty, out: &mut Vec<&'t Ty>) {
     match t {
-        Ty::Ptr { target: t } | Ty::Slice { elem: t } | Ty::Array { elem: t, .. } => {
-            admission_nodes(t, out)
-        }
+        Ty::Ptr { target: t }
+        | Ty::Static { target: t }
+        | Ty::Slice { elem: t }
+        | Ty::Array { elem: t, .. } => admission_nodes(t, out),
         Ty::Tuple { elems, proofs } => {
             if !proofs.is_empty() {
                 out.push(t);
@@ -793,7 +825,7 @@ fn admission_nodes<'t>(t: &'t Ty, out: &mut Vec<&'t Ty>) {
         Ty::Named { args: ts, .. } | Ty::Assoc { args: ts, .. } => {
             ts.iter().for_each(|t| admission_nodes(t, out))
         }
-        Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
+        Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret, .. } => {
             params.iter().for_each(|t| admission_nodes(t, out));
             admission_nodes(ret, out)
         }
@@ -821,7 +853,7 @@ pub(super) fn collect<'t>(types: impl IntoIterator<Item = &'t Ty>, out: &mut Vec
 /// The types of [`collect`] that a body writes.
 pub(super) fn stmt_tys<'t>(body: &'t Stmt, out: &mut Vec<&'t Ty>) {
     written(body, &mut |w| {
-        if let Written::Ty(t) = w {
+        if let Some(t) = w.ty() {
             admission_nodes(t, out);
         }
     });
@@ -1113,6 +1145,7 @@ fn opened_scope(st: &mut Store, mut s: &Stmt, out: &mut Vec<TyParam>) {
                         .collect();
                     let ts: Vec<Tm> = logicals.iter().map(|x| mk::var(st, x)).collect();
                     out.extend(types.iter().zip(binders).map(|(x, b)| TyParam {
+                        any_level: false,
                         name: x.clone().into(),
                         r#const: false,
                         bounds: bounds_at(st, &cs, &ts, &b.0),
@@ -1120,6 +1153,7 @@ fn opened_scope(st: &mut Store, mut s: &Stmt, out: &mut Vec<TyParam>) {
                         maybe_local: b.1.maybe_local,
                         copy: false,
                         phantom: false,
+                        maybe_foreign: false,
                     }));
                 }
                 body

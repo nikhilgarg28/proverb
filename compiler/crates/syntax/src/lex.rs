@@ -29,7 +29,7 @@ pub struct Lexed {
     pub diags: Vec<Diagnostic>,
 }
 
-const INT_SUFFIXES: &[&str] = &[
+pub(crate) const INT_SUFFIXES: &[&str] = &[
     "u8", "u16", "u32", "u64", "u128", "usize", "i8", "i16", "i32", "i64", "i128", "isize",
 ];
 const FLOAT_SUFFIXES: &[&str] = &["f32", "f64"];
@@ -814,6 +814,7 @@ impl Lexer<'_> {
             (b"->", Arrow),
             (b"::", ColonColon),
             (b"..", DotDot),
+            (b".*", DotStar),
             (b"+=", PlusEq),
             (b"-=", MinusEq),
             (b"*=", StarEq),
@@ -866,6 +867,7 @@ impl Lexer<'_> {
             b'.' => match (at(1), at(2)) {
                 (b'.', b'=') => (3, DotDotEq),
                 (b'.', _) => (2, DotDot),
+                (b'*', _) => (2, DotStar),
                 _ => (1, Dot),
             },
             b'-' if at(1) == b'>' => (2, Arrow),

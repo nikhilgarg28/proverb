@@ -1,6 +1,6 @@
 //! Reads the relocatable object of one function, and writes it out for the
 //! address at which it will run.
-use crate::valid_name;
+use crate::{arch, valid_name};
 use anyhow::{Context, Result, bail, ensure};
 use object::{
     Object as _, ObjectSection, ObjectSymbol, RelocationFlags, RelocationTarget, SectionFlags,
@@ -10,7 +10,7 @@ use std::collections::HashMap;
 
 /// What compiled code may call besides functions of the program. A worker
 /// says where they are in the processes that it forks.
-pub(crate) const RUNTIME: [&str; 14] = [
+pub(crate) const RUNTIME: [&str; 15] = [
     "jitter_abort",
     "jitter_scratch",
     "jitter_thread_start",
@@ -21,6 +21,7 @@ pub(crate) const RUNTIME: [&str; 14] = [
     "malloc",
     "aligned_alloc",
     "free",
+    "syscall",
     "__udivti3",
     "__divti3",
     "__umodti3",
@@ -64,10 +65,9 @@ enum Target {
 }
 
 #[derive(Clone, Copy)]
-enum Field {
+pub(crate) enum Field {
     Absolute,
-    /// The distance from the field, in 32 bits.
-    Relative,
+    Part(arch::Part),
 }
 
 struct Fix {
@@ -75,10 +75,19 @@ struct Fix {
     field: Field,
     target: Target,
     addend: i64,
+    /// Where there is room for a stub, if a call may need one.
+    stub: Option<u64>,
+}
+
+/// How far it is from `at` to `to`, if that fits.
+pub(crate) fn distance(at: u64, to: u64) -> Result<[u8; 4]> {
+    let distance = i32::try_from(to.wrapping_sub(at) as i64);
+    Ok(distance.context("a call too far")?.to_le_bytes())
 }
 
 /// An object as it will lie in memory: its sections, then a table of the
-/// addresses that it reads instead of writing them into the code.
+/// addresses that it reads instead of writing them into the code, and stubs
+/// for its calls.
 pub(crate) struct Object<'a> {
     pub imports: Vec<Import<'a>>,
     /// Where the function starts.
@@ -97,7 +106,7 @@ impl<'a> Object<'a> {
         ensure!(
             file.format() == object::BinaryFormat::Elf
                 && file.kind() == object::ObjectKind::Relocatable
-                && file.architecture() == object::Architecture::X86_64,
+                && file.architecture() == arch::ELF,
             "wrong native target"
         );
         let mut this = Self {
@@ -159,6 +168,7 @@ impl<'a> Object<'a> {
         ensure!(this.body < this.size, "a function outside its object");
 
         let mut table = HashMap::new();
+        let mut stubs = HashMap::new();
         for section in file.sections() {
             let Some(&start) = placed.get(&section.index()) else {
                 continue;
@@ -182,27 +192,31 @@ impl<'a> Object<'a> {
                 let RelocationFlags::Elf { r_type } = relocation.flags() else {
                     bail!("not an ELF relocation")
                 };
-                let (field, target) = match r_type {
-                    elf::R_X86_64_64 => (Field::Absolute, target),
-                    elf::R_X86_64_PC32 | elf::R_X86_64_PLT32 => (Field::Relative, target),
-                    elf::R_X86_64_GOTPCREL
-                    | elf::R_X86_64_GOTPCRELX
-                    | elf::R_X86_64_REX_GOTPCRELX => {
-                        let entry = match table.get(&target) {
-                            Some(&at) => at,
-                            None => {
-                                let at = this.reserve(8, 8)?;
-                                table.insert(target, at);
-                                at
-                            }
-                        };
-                        (Field::Relative, Target::Local(entry))
+                let (field, in_table) = arch::relocation(r_type, relocation.addend())
+                    .with_context(|| format!("unsupported relocation {r_type:?}"))?;
+                let mut room =
+                    |places: &mut HashMap<Target, u64>, size, align| match places.get(&target) {
+                        Some(&at) => Ok(at),
+                        None => {
+                            let at = this.reserve(size, align)?;
+                            places.insert(target, at);
+                            anyhow::Ok(at)
+                        }
+                    };
+                let stub = match (field, target) {
+                    (Field::Part(part), Target::Import(_)) if part.branches() => {
+                        ensure!(relocation.addend() == 0, "a call into a function");
+                        Some(room(&mut stubs, arch::STUB as u64, 4)?)
                     }
-                    _ => bail!("unsupported relocation {r_type:?}"),
+                    _ => None,
+                };
+                let target = match in_table {
+                    true => Target::Local(room(&mut table, 8, 8)?),
+                    false => target,
                 };
                 let width = match field {
                     Field::Absolute => 8,
-                    Field::Relative => 4,
+                    Field::Part(_) => 4,
                 };
                 ensure!(
                     offset
@@ -215,6 +229,7 @@ impl<'a> Object<'a> {
                     field,
                     target,
                     addend: relocation.addend(),
+                    stub,
                 });
             }
         }
@@ -223,6 +238,7 @@ impl<'a> Object<'a> {
             field: Field::Absolute,
             target,
             addend: 0,
+            stub: None,
         }));
         Ok(this)
     }
@@ -250,10 +266,17 @@ impl<'a> Object<'a> {
             let field = &mut out[fix.at as usize..];
             match fix.field {
                 Field::Absolute => field[..8].copy_from_slice(&value.to_le_bytes()),
-                Field::Relative => {
-                    let distance = value.wrapping_sub(address + fix.at) as i64;
-                    let distance = i32::try_from(distance).context("a call too far")?;
-                    field[..4].copy_from_slice(&distance.to_le_bytes());
+                Field::Part(part) => {
+                    let at = address + fix.at;
+                    let field = field.first_chunk_mut().context("an instruction cut off")?;
+                    match fix.stub {
+                        Some(stub) if !part.reaches(at, value) => {
+                            part.write(field, at, address + stub)?;
+                            let code = arch::stub(address + stub, value)?;
+                            out[stub as usize..][..code.len()].copy_from_slice(&code);
+                        }
+                        _ => part.write(field, at, value)?,
+                    }
                 }
             }
         }

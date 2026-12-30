@@ -109,6 +109,17 @@ impl Types<'_> {
         }
     }
 
+    /// Whether the logical results of the function `e` calls are its whole
+    /// result.
+    pub(super) fn only_results(&self, e: &t::Expr) -> bool {
+        match &e.kind {
+            t::ExprKind::Call { callee, .. } => {
+                self.gives_count(&self.path(callee.item)).only_results
+            }
+            _ => false,
+        }
+    }
+
     /// The terms a call of a generic function gives its type parameters'
     /// logical variables (`Kernel.typeTerms` with models): each one's
     /// snapshot type, model type, model function and layout, and for each
@@ -479,19 +490,11 @@ impl Body<'_> {
             return Ok(());
         }
         let output = match bound {
-            // compared with the declared result along the rewrites in force
-            // (`logic.rewrite.compare`)
-            Some(name) if self.rewrites_in_force() => c::LArg::Term {
-                t: self.returned_hole(&name),
-            },
             Some(name) => c::LArg::Term {
                 t: self.id(&c::TmTree::Var { x: name }),
             },
-            None => match self.returned_along(checked)? {
-                Some(t) => c::LArg::Term { t },
-                None => c::LArg::Term {
-                    t: self.logic_id(checked)?,
-                },
+            None => c::LArg::Term {
+                t: self.logic_id(checked)?,
             },
         };
         let ty = self.split_type(layout, e.node)?;
@@ -744,7 +747,25 @@ impl Body<'_> {
         let selected = (elems.iter())
             .map(|u| u.names_assoc() || u.any_name(self.st, &|y| !known(y)))
             .collect::<Vec<_>>();
-        let c::Ty::Tuple { mut elems, proofs } = r.whole.subst(self.st, &sigma, &values) else {
+        // A proof in this tuple can mention a trait projection at the
+        // callee's model level. Give it the same levels as the call.
+        let mut levels = vec![];
+        if let Some(sig) = self.tys.env.type_levels.get(&path) {
+            for name in &sig.level_binders {
+                let level = values
+                    .iter()
+                    .find(|(n, _)| n == name)
+                    .map(|(_, v)| self.tys.scoped_level(&c::tree::tree(self.st, *v)))
+                    .unwrap_or_else(|| 1.into());
+                let Ok(level) = level.intern(self.st) else {
+                    return bug(node, "a level of a dependent result");
+                };
+                levels.push(level);
+            }
+        }
+        let c::Ty::Tuple { mut elems, proofs } =
+            r.whole.subst_at(self.st, &sigma, &values, &levels)
+        else {
             return bug(node, "a dependent result that is not a tuple");
         };
         if selected.contains(&true) {
@@ -868,8 +889,11 @@ impl Body<'_> {
             };
             return self.ret(o, Some(ty), None);
         }
-        let t::ExprKind::Tuple(parts) = &e.kind else {
-            return self.return_whole(e);
+        let parts = match &e.kind {
+            // a logical result and nothing else
+            _ if self.only_logical => std::slice::from_ref(e),
+            t::ExprKind::Tuple(parts) => parts,
+            _ => return self.return_whole(e),
         };
         let rest = &parts[k.min(parts.len())..];
         // as the body's types name them: a logical local the body defines
@@ -889,6 +913,10 @@ impl Body<'_> {
         // the run-time part's type names the logical results, which are
         // the terms given for them here
         self.result_terms = terms;
+        if self.only_logical {
+            let unit = c::Operand::Const { c: c::Const::Unit };
+            return self.ret(unit, Some(c::Ty::unit()), None);
+        }
         let mut elems = Vec::with_capacity(rest.len());
         let mut tys = Vec::with_capacity(rest.len());
         for (i, part) in rest.iter().enumerate() {

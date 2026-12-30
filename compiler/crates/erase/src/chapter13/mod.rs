@@ -644,6 +644,8 @@ impl Instance {
             | InstanceKey::Shared(_)
             | InstanceKey::Glue(_)
             | InstanceKey::RecordDrop(_)
+            | InstanceKey::CResult { .. }
+            | InstanceKey::ForeignCall(_)
             | InstanceKey::SharedTupleGlue(_)
             | InstanceKey::SharedArrayGlue(_) => {}
         }
@@ -691,6 +693,16 @@ pub enum InstanceKey {
     SharedNamedGlue(Name, Vec<u64>),
     SharedTupleGlue(usize),
     SharedArrayGlue(u64),
+    /// What foreign code calls for an exported function whose result C sees
+    /// as a struct (`foreign.result`).
+    CResult {
+        name: Name,
+        arguments: Vec<RuntimeType>,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        chosen: Vec<Chosen>,
+    },
+    /// The call through a pointer of this `extern fn` type.
+    ForeignCall(ClosedType),
 }
 
 /// The one copy of a key, by which instances are compared.
@@ -737,10 +749,13 @@ impl InstanceKey {
         match self {
             Self::Function {
                 arguments, chosen, ..
+            }
+            | Self::CResult {
+                arguments, chosen, ..
             } => (arguments, chosen),
             // Trait arguments already appear in the display label.
             Self::Thunk { receiver: t, .. } => t.parts(),
-            Self::Glue(t) | Self::RecordDrop(Some(t)) => t.parts(),
+            Self::Glue(t) | Self::RecordDrop(Some(t)) | Self::ForeignCall(t) => t.parts(),
             _ => (&[], &[]),
         }
     }
@@ -758,6 +773,13 @@ pub(crate) enum Table {
     Record,
 }
 
+/// What the name of the function that foreign code calls has behind the name
+/// of the function that it calls ([`InstanceKey::CResult`]).
+pub(crate) const C_RESULT: &str = "<result>";
+
+/// The name of every call through a pointer to foreign code
+/// ([`InstanceKey::ForeignCall`]).
+pub(crate) const FOREIGN_CALL: &str = "$call";
 impl Table {
     /// The names of the declarations that the one for `receiver` is made
     /// from, by this evidence for the trait.
@@ -1064,6 +1086,7 @@ pub struct Foreign {
     /// C layouts, including ones reachable only through a header.
     pub structs: Vec<(String, Option<String>)>,
     pub aliases: Vec<(c::Name, c::Ty)>,
+    pub header: crate::Header,
 }
 
 impl Foreign {
@@ -1073,6 +1096,8 @@ impl Foreign {
             functions,
             structs,
             aliases,
+            // It only describes the others.
+            header: _,
         } = self;
         functions.is_empty() && structs.is_empty() && aliases.is_empty()
     }

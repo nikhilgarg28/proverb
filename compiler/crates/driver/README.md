@@ -76,7 +76,7 @@ check but not lower yet. `test` finds them too: it prints its results, then
 lowers the rest of each target without compiling it, and fails if that finds an
 error. `run` leaves them to `test`, `check` and `build`.
 
-On Linux the daemon also checks ahead. When a `.prvb` file or a `Proverb.toml`
+On Linux and macOS the daemon also checks ahead. When a `.prvb` file or a `Proverb.toml`
 is saved beside the sources of the last `check`, `build`, `run` or `test`, it
 does what that command did up to the point where others would see it: it runs
 no test or program, prints nothing and writes no artifact. The next command
@@ -96,7 +96,7 @@ after three hours without a command. `PROVERB_DAEMON_IDLE` sets another number
 of seconds. With 0 it leaves after each command, as tests and measurements
 want it, and the command ends when its results are on disk.
 
-On Linux it also leaves after a command that left it with more than half of
+On Linux and macOS it also leaves after a command that left it with more than half of
 the machine's memory, or of what its container may use.
 `PROVERB_DAEMON_MEMORY` sets another limit in MB. The next command starts a
 new daemon, which holds only what the program has then.
@@ -114,8 +114,9 @@ libraries. Headers use the same extern admission/publication policy for all
 backends. Only approved pub extern definitions have public foreign names.
 Ordinary function layouts and calling conventions remain internal details.
 
-`--profile dev` defaults to Cranelift on Linux x86-64 and C elsewhere.
-`--profile release` defaults to LLVM on Linux x86-64 and C elsewhere. Explicit `--backend c|cranelift|llvm` overrides
+On Linux (x86-64 and 64-bit ARM) and macOS (Apple silicon), `--profile dev`
+defaults to Cranelift and `--profile release` to LLVM. Elsewhere both default
+to C. Explicit `--backend c|cranelift|llvm` overrides
 that choice. C uses `-O0`/`-O2`; Cranelift uses no optimization/speed
 optimization. LLVM uses O0/O3. All preserve overflow checks, assertions and explicit aborts.
 Both profiles check every proof where it is used. `release` then checks each
@@ -124,7 +125,8 @@ function again with the proofs found for it written in.
 implies LLVM; conflicting explicit
 backends are errors. Native objects have no source debug or unwind information.
 
-An LLVM build runs on every x86-64 processor unless `--target-cpu` names a
+An LLVM build runs on every processor that the system runs on (`x86-64`, on ARM
+`generic` for Linux and `apple-m1` for macOS) unless `--target-cpu` names a
 newer set: `x86-64-v2`, `x86-64-v3`, `x86-64-v4`, or `native` for the features
 of the build machine. Cranelift always uses the features of the build machine.
 The flag is an error where LLVM generates no code.
@@ -144,7 +146,7 @@ shell command. C builds invoke compilation and linking separately. Cranelift and
 emit objects in process and uses CC only for final linking. C text, headers,
 Cranelift/LLVM IR and native object emission need no external compiler.
 LLVM emission requires `libLLVM-23.so` or `libLLVM-19.so` (`libllvm19` on
-Debian/Ubuntu), or an absolute path supplied with `PROVERB_LLVM_LIBRARY`. It is loaded only when
+Debian/Ubuntu), on macOS `llvm@23` or `llvm@19` from Homebrew, or an absolute path supplied with `PROVERB_LLVM_LIBRARY`. It is loaded only when
 that backend is selected; no silent fallback changes the requested backend. `check`
 uses neither compiler nor linker. This prototype supplies only the five
 model memory primitives, not arbitrary trusted FFI imports or test bindings.
@@ -324,7 +326,7 @@ bodies and test registration when their inputs agree.
 Production and test contexts select separate declaration sets. A live
 session can also reuse elaboration and proof results across requests.
 
-On Linux x86-64, development tests compile the target with Cranelift and link
+Where Cranelift is the default, development tests compile the target with it and link
 a small C launcher. A changed body can reuse other functions' native code.
 A filter change can reuse the same native object. The linker and fresh test
 children still run. Use `proverb test --timings` to see phase times and reuse
@@ -390,7 +392,7 @@ a serial check.
 
 ### C headers
 
-Each `use "x.h"` block is checked against its header by the C compiler. The
+Each `import c "x.h"` block is checked against its header by the C compiler. The
 daemon keeps what the host's compiler accepted, with the size and times of
 every file that it read, and runs it again when one of them is another file,
 or when a file is there now that it would have read instead. A toolchain
@@ -398,7 +400,8 @@ from a lock file and `--verify-incremental` always run it.
 
 ### Tests in memory
 
-On Linux x86-64 a development build runs tests without an executable, with
+On Linux (x86-64 and 64-bit ARM) and macOS (Apple silicon) a development build
+runs tests without an executable, with
 [Jitter](../../../jitter/README.md). `--aot` writes one instead. With
 `--release`, `--jit` requests optimized code.
 

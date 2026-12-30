@@ -73,7 +73,9 @@ fn covers(patch: &chapter13::LinkedPatch, p: &Program) -> bool {
     for (i, f) in p.functions.iter().enumerate() {
         if patch.functions.binary_search(&i).is_err() {
             references(f, |r| {
-                stale |= matches!(r, Reference::Function(id) if moved[id]);
+                stale |= matches!(
+                    r, Reference::Function(id) | Reference::ForeignFn(id) if moved[id]
+                );
             });
         }
     }
@@ -197,13 +199,30 @@ fn check_types(
             match p.types[t.0] {
                 Type::Array(t, _) => work.push((t, false)),
                 Type::Struct(s) => work.extend(p.structs[s].fields.iter().map(|f| (f.ty, false))),
-                Type::Enum(e) => work.extend(
-                    p.enums[e]
-                        .variants
-                        .iter()
-                        .flat_map(|v| &v.fields)
-                        .map(|t| (*t, false)),
-                ),
+                Type::Enum(e) => {
+                    let d = &p.enums[e];
+                    if let Some(tag) = d.tag {
+                        let integer = matches!(
+                            p.types.get(tag.0),
+                            Some(
+                                Type::U32
+                                    | Type::Integer {
+                                        bits: 8 | 16 | 32 | 64,
+                                        ..
+                                    }
+                            )
+                        );
+                        if d.untagged || !integer {
+                            return Err(format!("{}: invalid type of a tag", d.name));
+                        }
+                    }
+                    work.extend(
+                        d.variants
+                            .iter()
+                            .flat_map(|v| &v.fields)
+                            .map(|t| (*t, false)),
+                    );
+                }
                 _ => (),
             }
         }
@@ -229,6 +248,12 @@ fn verify_program(
         .is_some_and(|(&id, _)| id >= p.functions.len())
     {
         return Err("generated symbol without a function".into());
+    }
+    if p.imported_instances
+        .last_key_value()
+        .is_some_and(|(&id, _)| id >= p.functions.len())
+    {
+        return Err("imported instance without a function".into());
     }
     if p.generated_data
         .last_key_value()
@@ -278,6 +303,14 @@ fn verify_program(
                     return Err(format!("{}: limits do not fit the parameter", f.name));
                 }
             }
+        }
+        if f.linkage == Linkage::Through
+            && (f.body.is_some()
+                || !parameters(f).next().is_some_and(|(mode, t)| {
+                    mode == Mode::Value && p.types[t.0] == Type::ForeignFn
+                }))
+        {
+            return Err(format!("{}: no address to call through", f.name));
         }
         if f.body.is_none()
             && f.statements
@@ -426,6 +459,7 @@ impl Verify<'_> {
                 Proj::Payload { variant, field } => self.p.project(ty, proj).ok_or_else(|| {
                     format!("payload field {field} of variant {variant} of a non-enum or unknown variant")
                 })?,
+                Proj::Tag => return Err("a place in a tag".into()),
             };
         }
         Ok(ty)
@@ -456,6 +490,14 @@ impl Verify<'_> {
                     .get(id)
                     .ok_or_else(|| format!("unknown function {id}"))?;
                 self.ty(f.pointer_type())
+            }
+            Operand::ForeignFn(id) => {
+                let f = self.p.functions.get(id);
+                let f = f.ok_or_else(|| format!("unknown function {id}"))?;
+                if f.body.is_some() && f.linkage.is_internal() || f.through().is_some() {
+                    return Err(format!("{}: foreign code cannot call it", f.name));
+                }
+                self.ty(Type::ForeignFn)
             }
             Operand::Address(_) => Err("the address of a static outside a static".into()),
             Operand::Read(ref p) => self.place(p),
@@ -531,22 +573,53 @@ impl Verify<'_> {
                     self.initializer(s, *t, rest)?;
                 }
             }
+            Type::Slice(element) => {
+                let data = self.held_static(s, rest.0.next())?;
+                let len = rest.0.next().ok_or_else(|| differs(s))?;
+                let whole = match *len {
+                    Operand::U32(n) => u128::from(n),
+                    Operand::Integer { value, .. } => value.bits(),
+                    _ => return Err(differs(s)),
+                };
+                if !matches!(self.p.types[data.0], Type::Array(t, n)
+                    if t == element && u128::from(n) == whole)
+                {
+                    return Err(format!("{}: a slice is not of its whole static", s.name));
+                }
+                self.expect(self.operand(len)?, self.ty(self.p.usize_type())?)?;
+            }
             _ => {
                 let o = rest.0.next().ok_or_else(|| differs(s))?;
-                let Operand::Address(id) = *o else {
+                if !matches!(o, Operand::Address(_)) {
                     return self.expect(self.operand(o)?, t);
+                }
+                let Type::Pointer(target) = self.p.types[t.0] else {
+                    return Err(differs(s));
                 };
-                self.static_ty(id)?;
+                let held = self.held_static(s, Some(o))?;
+                // a member table holds the addresses of others as byte pointers
                 let byte = Type::Integer {
                     bits: 8,
                     signed: false,
                 };
-                if !matches!(self.p.types[t.0], Type::Pointer(t) if self.p.types[t.0] == byte) {
-                    return Err("the address of a static is a byte pointer".into());
+                if self.p.types[target.0] != byte {
+                    self.expect(held, target)?;
                 }
             }
         }
         Ok(())
+    }
+    /// The type of the static whose address `s` holds as `o`. Its bytes never
+    /// change.
+    fn held_static(&self, s: &Static, o: Option<&Operand>) -> Result<TypeId> {
+        let Some(&Operand::Address(id)) = o else {
+            return Err(differs(s));
+        };
+        let t = self.static_ty(id)?;
+        if self.p.shared_writes(t) {
+            return Err(format!("{}: holds the address of a static mut", s.name));
+        }
+        Ok(t)
     }
     fn operands(&self, values: &[Operand], types: impl IntoIterator<Item = TypeId>) -> Result<()> {
         let mut types = types.into_iter();
@@ -1018,6 +1091,13 @@ impl Verify<'_> {
                     Stmt::Store(l, o) => self.expect(self.operand(o)?, self.pointee(*l)?)?,
                     Stmt::Free(o) => {
                         self.pointer(o)?;
+                    }
+                    Stmt::Wait(at, old) => {
+                        self.pointer(at)?;
+                        self.expect(self.operand(old)?, self.ty(Type::U32)?)?;
+                    }
+                    Stmt::Wake { at, .. } => {
+                        self.pointer(at)?;
                     }
                     Stmt::SlotRelease(mark) => self.expect(self.operand(mark)?, self.word()?)?,
                     Stmt::CopyBytes(dst, src, n) | Stmt::MoveBytes(dst, src, n) => {

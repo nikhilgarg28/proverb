@@ -41,7 +41,9 @@ impl Emit<'_> {
             out = match proj {
                 Proj::Deref => format!("(*({out}))"),
                 Proj::Element(ix) => format!("{out}.data[{}]", self.index(ix)),
-                Proj::Field(_) | Proj::Payload { .. } => within(self.p, out, ty, &[proj]),
+                Proj::Field(_) | Proj::Payload { .. } | Proj::Tag => {
+                    within(self.p, out, ty, &[proj])
+                }
             };
             ty = self.p.project(ty, proj).expect("verified place");
         }
@@ -56,6 +58,9 @@ impl Emit<'_> {
             Operand::SizeOf(t) | Operand::AlignOf(t) => layout_word(self.p, o, t),
             Operand::IsPointer(t) => self.p.is_pointer(t).to_string(),
             Operand::Function(id) => c_function(id),
+            Operand::ForeignFn(id) => {
+                format!("((pv_foreign){})", foreign::foreign_name(self.p, id))
+            }
             Operand::Address(_) => unreachable!("only the value of a static has it"),
             Operand::Integer { .. } => constant(o),
             Operand::U32(n) => format!("UINT32_C({n})"),
@@ -388,6 +393,7 @@ impl Emit<'_> {
                     Operand::Integer { bits, signed, .. } => Type::Integer { bits, signed },
                     Operand::Bool(_) | Operand::IsPointer(_) => Type::Bool,
                     Operand::Char(_) => Type::Char,
+                    Operand::ForeignFn(_) => Type::ForeignFn,
                     Operand::Unit => Type::Unit,
                     Operand::SizeOf(_) | Operand::AlignOf(_) => self.p.usize_type(),
                     _ => unreachable!(),
@@ -641,6 +647,16 @@ impl Emit<'_> {
                 }
             }
             Stmt::Free(o) => self.line(format!("free({});", self.operand(o))),
+            Stmt::Wait(at, old) => self.line(format!(
+                "pv_wait({}, {});",
+                self.operand(at),
+                self.operand(old)
+            )),
+            Stmt::Wake { at, all } => self.line(format!(
+                "pv_wake({}, {});",
+                self.operand(at),
+                u8::from(*all)
+            )),
             Stmt::SlotRelease(mark) => self.line(format!("pv_slot_top = {};", self.operand(mark))),
             Stmt::CopyBytes(dst, src, n) => self.line(format!(
                 "if (({2}) != 0) memcpy({0}, {1}, (size_t)({2}));",

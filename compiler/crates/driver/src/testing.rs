@@ -413,10 +413,12 @@ pub(crate) fn discover(
 ) -> Result<bool> {
     let world = &resolved.world;
     let wrappers = wrappers.by_file(world);
-    let changed = session.files.update(world, |id, file| match wrappers(id) {
-        Some(wrappers) => discover_in(resolved, checked, wrappers, id, file),
-        None => Ok(vec![]),
-    })?;
+    let changed = session
+        .files
+        .update(resolved, |id, file| match wrappers(id) {
+            Some(wrappers) => discover_in(resolved, checked, wrappers, id, file),
+            None => Ok(vec![]),
+        })?;
     if changed {
         let mut all: Vec<_> = session.files.values().flatten().cloned().collect();
         all.sort_by(|a, b| a.name.cmp(&b.name));
@@ -597,7 +599,7 @@ const HELP: &str = "usage: proverb test [CARGO OPTIONS] [FILTER ...] [-- HARNESS
   --cache | --no-cache          go on from earlier commands, or do everything again
                                 (default: --cache, and --no-cache with --release)
   --jit | --aot                 compile the tests into memory, or write an executable
-                                (default: --jit on Linux x86-64, and --aot with --release)
+                                (default: --jit where it works, and --aot with --release)
 \
   --no-run | --no-fail-fast
 \
@@ -806,7 +808,7 @@ fn finish(options: &Options, timings: &Timings, result: Result<bool>) -> ExitCod
 struct Loader<'a> {
     resolution: &'a Resolution,
     flags: &'a HarnessOptions,
-    inputs: Vec<PathBuf>,
+    inputs: pipeline::SourcePaths,
     /// Shared only across adjacent loads. A live target keeps its own
     /// successful graph inputs even if a sibling has different generics.
     instances: Option<Instances>,
@@ -921,7 +923,7 @@ impl Loader<'_> {
         let Some(unused) = found else {
             return Ok(false);
         };
-        build.report(&unused, options)?;
+        build.report(&unused, kept, options)?;
         Ok(true)
     }
 
@@ -975,7 +977,7 @@ fn run_targets(
 ) -> Result<bool> {
     if let Some(directory) = &options.standard {
         let complete = pipeline::Consumer::Complete;
-        let loaded = pipeline::load(options, timings, &mut Vec::new(), None, complete)?;
+        let loaded = pipeline::load(options, timings, &mut Default::default(), None, complete)?;
         let pending = Pending {
             target: Target::new(loaded, None, options.clone()),
             directory: directory.parent().unwrap().to_owned(),
@@ -1018,7 +1020,7 @@ fn run_targets(
     let mut loader = Loader {
         resolution: &resolution,
         flags,
-        inputs: Vec::new(),
+        inputs: Default::default(),
         instances: (production.len() + targets.len() > 1).then(Default::default),
         tested: None,
     };
@@ -1067,7 +1069,8 @@ struct Pending {
 
 /// Check these targets and run their tests. Then check the targets of
 /// `production`, and translate the code of all that no test reaches: a test
-/// run says what is wrong wherever it is, but not before its results.
+/// run says what is wrong wherever it is, but not before its results. If the
+/// tests leave a core free, both go on at once.
 fn run_loaded(
     mut pending: Vec<Pending>,
     flags: &HarnessOptions,
@@ -1085,16 +1088,64 @@ fn run_loaded(
         timings.mark("test-check");
     }
     drop(library);
-    let passed = run_checked(&pending, programs, flags, timings, live.as_deref())?;
-    let checked = production(&pending, timings, live.as_deref_mut())?;
-    if !flags.list {
-        let tested = pending.iter().map(|pending| &pending.target);
-        let alone = checked.is_empty();
-        for target in checked.iter().chain(tested) {
-            check_rest(target, alone, timings, live.as_deref_mut())?;
+    let pending = &pending[..];
+    #[cfg(jit)]
+    let (jitter, keep) = match &live {
+        Some(session) => (session.jitter.clone(), true),
+        None => (Arc::default(), false),
+    };
+    let tests = |timings: &mut Timings| {
+        run_checked(
+            pending,
+            programs,
+            flags,
+            timings,
+            #[cfg(jit)]
+            (&jitter, keep),
+        )
+    };
+    let rest = |timings: &mut Timings| -> Result<()> {
+        let checked = production(pending, timings, live.as_deref_mut())?;
+        if !flags.list {
+            let tested = pending.iter().map(|pending| &pending.target);
+            let alone = checked.is_empty();
+            for target in checked.iter().chain(tested) {
+                check_rest(target, alone, timings, live.as_deref_mut())?;
+            }
+            timings.mark("rest");
         }
-        timings.mark("rest");
+        Ok(())
+    };
+    let selected = |pending: &Pending| {
+        let tests = &pending.target.loaded.metadata.tests;
+        tests.matching(&flags.selection).len()
+    };
+    let count: usize = pending.iter().map(selected).sum();
+    // The parts of a request that is timed on the wall clock follow each other.
+    if flags.list || count >= proverb_work::workers(0) || timings.wall.is_some() {
+        let passed = tests(timings)?;
+        rest(timings)?;
+        return Ok(passed);
     }
+    let (passed, (rest, messages)) = thread::scope(|scope| {
+        let tests = move || {
+            let mut timings = Timings::new();
+            (tests(&mut timings), timings.stages)
+        };
+        let tests = thread::Builder::new()
+            .stack_size(1 << 30)
+            .spawn_scoped(scope, tests)
+            .expect("a thread for the tests");
+        let rest = pipeline::held(|| rest(timings));
+        let (passed, stages) = tests
+            .join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+        timings.stages.extend(stages);
+        (passed, rest)
+    });
+    let passed = passed?;
+    messages.print();
+    rest?;
     Ok(passed)
 }
 
@@ -1103,7 +1154,7 @@ fn run_checked(
     programs: Vec<proverb_codegen::VerifiedProgram>,
     flags: &HarnessOptions,
     timings: &mut Timings,
-    #[cfg_attr(not(jit), expect(unused_variables))] live: Option<&Session>,
+    #[cfg(jit)] jitter: (&crate::jit::Resources, bool),
 ) -> Result<bool> {
     let count = pending
         .iter()
@@ -1131,11 +1182,6 @@ fn run_checked(
         }
     }
     let mut results = true;
-    #[cfg(jit)]
-    let (jitter, keep) = match live {
-        Some(session) => (session.jitter.clone(), true),
-        None => (Arc::default(), false),
-    };
     for (pending, checked) in pending.iter().zip(&programs) {
         let target = &pending.target;
         let (loaded, config) = (&target.loaded.metadata, &target.options);
@@ -1191,7 +1237,7 @@ fn run_checked(
             flags,
             timings,
             #[cfg(jit)]
-            (&jitter, keep),
+            jitter,
         )?;
         if !results && !flags.no_fail_fast {
             break;
@@ -1564,9 +1610,7 @@ fn run_target(
         return Ok(true);
     }
 
-    let jobs = flags
-        .jobs
-        .unwrap_or_else(|| thread::available_parallelism().map_or(1, usize::from));
+    let jobs = flags.jobs.unwrap_or_else(|| proverb_work::workers(0));
     let timeout = flags.timeout.unwrap_or(Duration::from_secs(60));
     #[cfg(jit)]
     let test_names = &loaded.tests;
@@ -1727,7 +1771,7 @@ fn run_target(
 enum Runner {
     Aot((PathBuf, Vec<usize>)),
     #[cfg(jit)]
-    Jitter(crate::jit::Runner),
+    Jitter(Box<crate::jit::Runner>),
 }
 
 fn build(
@@ -1779,7 +1823,7 @@ fn build(
     }));
     timings.mark("runner-lookup");
     let interface = checked.interface();
-    let bindings = crate::build::bindings(loaded, options);
+    let bindings = crate::build::bindings(interface.program(), loaded, options);
     let roots = loaded.tests.roots(checked, tests);
     let prepared = timings
         .measure("test-native-prepare", || {
@@ -1803,7 +1847,7 @@ fn build(
         if let Some(image) =
             result.map_err(|e| backend_error(format!("preparing Jitter image: {e:#}")))?
         {
-            return Ok(Runner::Jitter(image));
+            return Ok(Runner::Jitter(image.into()));
         }
         timings.add("jitter-fallback", 0.);
     }

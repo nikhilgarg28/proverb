@@ -2,6 +2,7 @@
 
 use crate::source::{PackageSource, Vis};
 use proverb_syntax::configuration::{Configuration, decode_string, select};
+use proverb_syntax::hash::FastMap;
 use proverb_syntax::tree::TokenEdit;
 use proverb_syntax::{Kind, Node, Parsed, SourceText, Span, Tree, parse_module};
 use std::collections::{BTreeMap, BTreeSet};
@@ -141,6 +142,17 @@ pub trait Sources {
     /// A number that is another one once `canonical` or `exists` answers
     /// something else than before. None if nobody watches for that.
     fn answers(&mut self) -> Option<u64> {
+        None
+    }
+    /// The revision of all the texts that were read. None if nobody keeps
+    /// track of them.
+    fn texts(&mut self) -> Option<u64> {
+        None
+    }
+    /// The files whose text may be another one than at the revision
+    /// `since`. The load takes all others as they were. None if it has to
+    /// ask for each text.
+    fn changed(&mut self, _since: u64) -> Option<Vec<PathBuf>> {
         None
     }
 }
@@ -317,15 +329,15 @@ impl Block {
     }
 
     /// Whether both declare the same modules from the same files, wherever
-    /// the declarations stand. Not for one with an error or with a spec:
-    /// whether a block of it is loaded depends on others.
+    /// the declarations stand. Not for one with an error. Which blocks of a
+    /// module with a spec are loaded follows from the declarations of all
+    /// files, so it is the same where every file declares the same.
     fn declares_same(&self, other: &Self) -> bool {
         self.error.is_none()
             && other.error.is_none()
             && self.declares.len() == other.declares.len()
             && self.declares.iter().zip(&other.declares).all(|(a, b)| {
-                (a.kind, b.kind) == (None, None)
-                    && (&a.name, a.visibility, &a.path) == (&b.name, b.visibility, &b.path)
+                (&a.name, a.kind, a.visibility, &a.path) == (&b.name, b.kind, b.visibility, &b.path)
                     && match (&a.inline, &b.inline) {
                         (Some(a), Some(b)) => a.declares_same(b),
                         (a, b) => a.is_none() && b.is_none(),
@@ -449,18 +461,18 @@ impl Loaded {
         items.into_iter().any(|n| n.kind() == Kind::Frontmatter)
     }
 
-    /// Put its modules in place of those of `old`, which declares the same.
-    fn replace(&self, old: &Self, rows: &mut Rows) {
+    /// Put its modules in place of those that it had when it declared the
+    /// same.
+    fn replace(&self, rows: &mut Rows) {
         let mut places = self.rows.iter().copied();
-        let blocks = [&old.selection.block, &self.selection.block];
         let rows = Arc::make_mut(rows).as_mut_slice();
-        self.replace_block(blocks, &mut places, rows);
+        self.replace_block(&self.selection.block, &mut places, rows);
         debug_assert!(places.next().is_none());
     }
 
     fn replace_block(
         &self,
-        [old, new]: [&Block; 2],
+        block: &Block,
         places: &mut impl Iterator<Item = usize>,
         rows: &mut [Arc<FileInput>],
     ) {
@@ -468,23 +480,33 @@ impl Loaded {
         rows[at] = Arc::new(FileInput {
             path: rows[at].path.clone(),
             text: self.text.clone(),
-            parsed: new.parsed.clone(),
+            parsed: block.parsed.clone(),
             module: rows[at].module.clone(),
         });
-        let moved = |(a, b): (&Declared, &Declared)| a.name_at != b.name_at;
-        if old.declares.iter().zip(&new.declares).any(moved) {
-            // They stand in the order of their declarations.
-            let mut names = new.declares.iter().map(|d| d.name_at);
-            for row in &mut rows[at + 1..] {
-                if row.module.declared_in.is_some_and(|(by, _)| by == at) {
-                    let name = names.next().expect("one module for each declaration");
-                    Arc::make_mut(row).module.declared_in = Some((at, name));
+        // They stand in the order of their declarations.
+        let mut rest = at + 1..rows.len();
+        for declared in &block.declares {
+            let by_this = |&row: &usize| {
+                let by = rows[row].module.declared_in;
+                by.is_some_and(|(by, _)| by == at)
+            };
+            let row = rest.find(by_this).expect("one module for each declaration");
+            let declared_in = Some((at, declared.name_at));
+            if rows[row].module.declared_in != declared_in {
+                let module = &mut Arc::make_mut(&mut rows[row]).module;
+                module.declared_in = declared_in;
+                if let Some(block) = &mut module.block {
+                    block.name_at = declared.name_at;
                 }
             }
-        }
-        for (old, new) in old.declares.iter().zip(&new.declares) {
-            if let (Some(old), Some(new)) = (&old.inline, &new.inline) {
-                self.replace_block([old, new], places, rows);
+            let block = rows[row].module.block.as_ref();
+            if block.is_some_and(|block| block.unloaded.is_some()) {
+                // Its entry has no items, and stands in this file.
+                let place = places.next();
+                debug_assert_eq!(place, Some(row));
+                Arc::make_mut(&mut rows[row]).text = self.text.clone();
+            } else if let Some(inline) = &declared.inline {
+                self.replace_block(inline, places, rows);
             }
         }
     }
@@ -496,7 +518,13 @@ struct Last {
     root: PathBuf,
     configuration: Configuration,
     answers: Option<u64>,
+    /// the revision of the texts of `files`
+    texts: Option<u64>,
     files: Vec<Loaded>,
+    /// Where each file is in `files`. Links can give two modules one file.
+    places: FastMap<PathBuf, Vec<usize>>,
+    /// Those that had errors at the last load, and are here as before.
+    broken: Vec<usize>,
     rows: Rows,
 }
 
@@ -580,15 +608,23 @@ impl CrateSession {
             ..
         } = loader;
         self.work = work;
+        let texts = sources.texts();
         let rows = Arc::new(rows);
         // The last revision without errors is the one that the next one is
         // compared with.
         if rows.iter().all(|row| row.parsed.diags.is_empty()) {
+            let mut places = FastMap::<_, Vec<_>>::default();
+            for (i, file) in files.iter().enumerate() {
+                places.entry(file.canonical.clone()).or_default().push(i);
+            }
             self.last = Some(Last {
                 package,
                 root: root.to_owned(),
                 configuration: cfg.clone(),
                 answers,
+                texts,
+                places,
+                broken: Vec::new(),
                 files,
                 rows: rows.clone(),
             });
@@ -603,7 +639,19 @@ impl Last {
     fn replace(&mut self, sources: &mut dyn Sources) -> Option<(Rows, Work)> {
         let mut work = Work::default();
         let mut changed = Vec::new();
-        for (i, file) in self.files.iter().enumerate() {
+        let asked = self.asked(sources);
+        if cfg!(debug_assertions) {
+            for (i, file) in self.files.iter().enumerate() {
+                let same = |text: SourceText| text.same(&file.text);
+                let same = sources.read(&file.canonical).is_ok_and(same);
+                assert!(same || asked.contains(&i), "{:?}", file.canonical);
+            }
+        }
+        // The root is the first file.
+        (work.root, work.same) = (true, self.files.len() - 1);
+        work.same -= asked.iter().filter(|&&i| i != 0).count();
+        for i in asked {
+            let file = &self.files[i];
             let text = sources.read(&file.canonical).ok()?;
             if text.same(&file.text) {
                 work.count(file, true, false);
@@ -621,14 +669,30 @@ impl Last {
         let clean = |(_, file): &(_, Loaded)| file.selection.whole.diags.is_empty();
         let (clean, broken): (Vec<_>, Vec<_>) = changed.into_iter().partition(clean);
         for (i, file) in clean {
-            file.replace(&self.files[i], &mut self.rows);
+            file.replace(&mut self.rows);
             self.files[i] = file;
         }
         let mut rows = self.rows.clone();
+        self.broken.clear();
         for (i, file) in broken {
-            file.replace(&self.files[i], &mut rows);
+            file.replace(&mut rows);
+            self.broken.push(i);
         }
+        self.texts = sources.texts();
         Some((rows, work))
+    }
+
+    /// The places in `files` of those that may have another text now.
+    fn asked(&self, sources: &mut dyn Sources) -> Vec<usize> {
+        let changed = self.texts.and_then(|since| sources.changed(since));
+        let Some(changed) = changed else {
+            return (0..self.files.len()).collect();
+        };
+        let places = changed.iter().filter_map(|file| self.places.get(file));
+        let mut asked: Vec<_> = places.flatten().chain(&self.broken).copied().collect();
+        asked.sort_unstable();
+        asked.dedup();
+        asked
     }
 }
 
@@ -877,7 +941,9 @@ impl<'a> Loader<'a> {
                 (loaded, false, false)
             }
         };
-        if !(self.single_file && loaded.logical.is_empty()) && loaded.has_manifest() {
+        // One that is the same had none when it was loaded.
+        let may_have = self.single_file && loaded.logical.is_empty();
+        if !same && !may_have && loaded.has_manifest() {
             return Err(invalid(format!(
                 "{}: an embedded manifest is read only at the top of a single-file package; \
                  this file belongs to a package with a Proverb.toml",

@@ -492,6 +492,10 @@ pub logic fn keeps_of<K: ?Send + Corp>(
     h
 }
 
+logic fn neither_right(p: Prop, q: Prop, r: Prop, no: @(!p), parts: @(p <==> (q || r))) -> @(!r) {
+    _
+}
+
 // A claim that is alone stays so with more beside it.
 pub logic fn keeps_frame<K: ?Send + Corp>(
     y: <K as Corp>::Stake,
@@ -551,7 +555,13 @@ pub logic fn keeps_frame<K: ?Send + Corp>(
                                 all,
                             ),
                         );
-                    _
+                    neither_right(
+                        K::owns(<<K as Corp>::Stake as Charter>::join(frame, rest), l),
+                        K::owns(frame, l),
+                        K::owns(rest, l),
+                        both,
+                        parts,
+                    )
                 };
             beside
         };
@@ -1699,6 +1709,16 @@ pub struct Claim<K: ?Discard + ?Send, I: ?Send + Logical + Copy, G: ?Discard + ?
             state
         },
     >,
+}
+
+impl<K: ?Discard + ?Send, I: ?Send + Logical + Copy, G: ?Discard + ?Send, i: I> Claim<K, I, G, i> {
+    // The state is smaller than the claim that holds it.
+    pub logic fn smaller(c: Snap<Self>, f: Snap<G> -> Nat) -> @(
+        f(c.state) < Self::measure_by(c, f)
+    ) {
+        let whole = Self::measure_eq(c, f);
+        _
+    }
 }
 
 // A claim to a stake, read as a claim to a state with that stake.

@@ -169,7 +169,9 @@ def variantsOf (P : Kernel.Program) : Kernel.Ty → Option (List (String × List
 
 /-- The number of cells of a value P of a sized type. -/
 partial def size (P : Kernel.Program) : Kernel.Ty → Except Stop Nat
-  | .int .. | .bool | .char | .float _ | .ptr _ | .fnPtr .. | .externFn .. => pure 1
+  -- the address of a slice or text comes with its length
+  | .static (.slice _) | .static .str => pure 2
+  | .int .. | .bool | .char | .float _ | .ptr _ | .static _ | .fnPtr .. | .externFn .. => pure 1
   | .array T (Len.lit n) => return n * (← size P T)
   | .tuple Ts .. => Ts.foldlM (fun n T => return n + (← size P T)) 0
   | .never | .logical .. => pure 0
@@ -252,7 +254,8 @@ partial def bytesOf (P : Kernel.Program) : Kernel.Ty → Except Stop (Nat × Nat
   | .bool => pure (1, 1)
   | .char => pure (4, 4)
   | .float w => pure (w / 8, P.scalarAlign.float w)
-  | .ptr _ | .fnPtr .. | .externFn .. => pure (P.usize / 8, P.usize / 8)
+  | .static (.slice _) | .static .str => pure (2 * (P.usize / 8), P.usize / 8)
+  | .ptr _ | .static _ | .fnPtr .. | .externFn .. => pure (P.usize / 8, P.usize / 8)
   | .array T (Len.lit n) => do
     let (s, a) ← bytesOf P T
     pure (n * s, if n * s == 0 then 1 else a)
@@ -261,18 +264,21 @@ partial def bytesOf (P : Kernel.Program) : Kernel.Ty → Except Stop (Nat × Nat
   | T@(.named n _ _ _) => do
     if let some vs := variantsOf P T then
       let ls ← vs.mapM fun v => bytesTuple P v.2
+      let declared := (P.enums.find? (·.name == n)).bind (·.tag)
       -- one pointer or nothing: the pointer, null for nothing
       if let ([a, b], [x, y]) := (vs, ls) then
-        if !(P.enums.any fun d => d.name == n && d.union) then
+        if declared.isNone && !(P.enums.any fun d => d.name == n && d.union) then
           if (y.1 == 0 && (← isPointer P a.2)) || (x.1 == 0 && (← isPointer P b.2)) then
             return (P.usize / 8, P.usize / 8)
       let size := ls.foldl (fun k l => max k l.1) 0
       let align := ls.foldl (fun k l => max k l.2) 1
       if P.enums.any (fun d => d.name == n && d.union) then
         return (alignUp size align, align)
-      if size == 0 then return (4, 4)
-      let start := alignUp 4 align
-      let al := max 4 align
+      -- an `extern enum` names the type of its tag (`layout.repr.tag`)
+      let (tag, tagAlign) ← declared.elim (pure (4, 4)) (bytesOf P)
+      if size == 0 then return (tag, tagAlign)
+      let start := alignUp tag align
+      let al := max tagAlign align
       return (alignUp (start + size) al, al)
     match fieldsOf P T with
     | some fs =>
@@ -287,7 +293,8 @@ aligned to no more, and the others have no bytes. -/
 partial def isPointer (P : Kernel.Program) (Ts : List Kernel.Ty) : Except Stop Bool := do
   let sized ← Ts.filterM fun T => return (← bytesOf P T).1 != 0
   match sized with
-  | [.ptr _] => pure true
+  | [.static (.slice _)] | [.static .str] => pure false
+  | [.ptr _] | [.static _] => pure true
   | [.tuple Ts ..] => isPointer P Ts
   | [T] => match fieldsOf P T with
     | some fs => return (P.declaredAlign T).all (· ≤ P.usize / 8) && (← isPointer P (fs.map (·.2)))
@@ -316,6 +323,8 @@ right kind, each enum's tag in range, then that variant's payload. -/
 partial def decodes (P : Kernel.Program) : Kernel.Ty → List Cell → Except Stop (Bool × List Cell)
   | .int .., .int _ :: rest | .float _, .int _ :: rest | .bool, .bool _ :: rest
   | .char, .char _ :: rest | .ptr _, .ptr .. :: rest => pure (true, rest)
+  | .static (.slice _), .ptr .. :: .int _ :: rest | .static .str, .ptr .. :: .int _ :: rest => pure (true, rest)
+  | .static _, .ptr .. :: rest => pure (true, rest)
   | .fnPtr .., .fn .. :: rest | .externFn .., .fn .. :: rest => pure (true, rest)
   | .never, _ => pure (false, [])
   | .logical .., cs => pure (true, cs)
@@ -360,7 +369,8 @@ partial def filled (P : Kernel.Program) (b : Nat) : Kernel.Ty → Except Stop (L
   | .char =>
     let c := (repeatByte b 32 false).toNat
     pure [if c < 0xD800 ∨ (0xDFFF < c ∧ c < 0x110000) then .char c else .empty]
-  | .ptr _ | .fnPtr .. | .externFn .. => pure [.empty]
+  | .static (.slice _) | .static .str => pure [.empty, .empty]
+  | .ptr _ | .static _ | .fnPtr .. | .externFn .. => pure [.empty]
   | .never | .logical .. => pure []
   | .array T (Len.lit n) => do
     let one ← filled P b T
@@ -574,6 +584,9 @@ partial def operand (P : Kernel.Program) (fr : Frame) : Operand KTm KTy → M (L
   | .const c => pure (constCells c)
   | .param n => return [.int (← constValue fr (.param n))]
   | .fnAddr g ts _ es => pure [.fn g (ts.map (close P fr)) (es.map (closeEv P fr))]
+  | .staticAddr p => do
+    let .at l _ len ← place P fr p | stuck "the address of a tuple of places"
+    pure (.ptr l.block l.off :: (len.map fun n => .int n).toList)
 
 partial def read (P : Kernel.Program) : Binding → M (List Cell)
   | .at l T _ => do readCells l (← sizeM P T)
@@ -788,6 +801,12 @@ partial def memOp (P : Kernel.Program) (op : MemOp) (types : List Kernel.Ty) (ar
   let ptrAt (b : Binding) : M Loc := do
     let [.ptr blk off] ← read P b | stuck "a memory operation on a value that is not a pointer"
     pure ⟨blk, off⟩
+  if op == .staticGet then
+    let [h] := args | stuck "a static's place with the wrong arguments"
+    match ← read P h with
+    | [.ptr blk off] => return .retPlaces [.at ⟨blk, off⟩ T none]
+    | [.ptr blk off, .int n] => return .retPlaces [.at ⟨blk, off⟩ T (some n.toNat)]
+    | _ => stuck "a handle that is not an address"
   if op == .ptrCast then
     let [p] := args | stuck "a pointer cast with the wrong arguments"
     let l ← ptrAt p
@@ -1014,12 +1033,12 @@ partial def exec (P : Kernel.Program) (fr : Frame) : Stmt KTm KTy → M Flow
     | _ => stuck "an accessor that yields no place"
   -- `core.check.enter`: calls `enter` on the held place and binds `v`, a new
   -- local of the result's type. `&` and `&mut` pass the same place.
-  | .enter v f x _ _ s => do
+  | .enter v f x args _ s => do
     let some (g, types, evs) ← resolve P fr f | stuck "enter names no function"
     let some sig := runtimeSig P g | stuck s!"{g} is not a runtime function"
     let .owned T := sig.ret | stuck "enter returns no value"
     let T := close P (frameAt sig types evs) T
-    let l ← alloc (← value P fr (.call f [.shr (.loc x)] [] [] []))
+    let l ← alloc (← value P fr (.call f (.shr (.loc x) :: args) [] [] []))
     exec P { fr with names := (v, .at l T none) :: fr.names } s
   -- `core.any.dyn`: the opened type names are bound to the witnesses in the
   -- frame, as a call binds its type arguments; `pack` has no effect.
@@ -1132,10 +1151,16 @@ partial def datumCells (P : Kernel.Program) (T : Kernel.Ty) : Datum → M (List 
     let cs ← datumCells P U x
     return (List.replicate n cs).flatten
   | .within _ x => datumCells P T x
+  | .address x => do
+    let some (.at l U len) := (← get).statics.lookup x | stuck s!"no static {x}"
+    let len := match T, Kernel.normTy P U with
+      | .static (.slice _), .array _ (.lit n) => some n
+      | _, _ => len
+    pure (.ptr l.block l.off :: (len.map fun n => .int n).toList)
 
 /-- Store every static before the run starts. -/
 def allocStatics (P : Kernel.Program) : M Unit :=
-  P.statics.forM fun d => do
+  (Kernel.staticsInOrder P).forM fun d => do
     if let some T := if d.mutable then staticMutOf P d.ty else none then
       let cs ← datumCells P (Kernel.normTy P T) d.init
       let (size, align) ← bytesM P T

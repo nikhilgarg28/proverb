@@ -14,7 +14,7 @@ use super::terms::{
 };
 use super::{Definition, LogicalTy, Program};
 use crate::layered::{Keyed, LayeredVec};
-use crate::proof_kernel::{CheckedLogicEnv, Ctor, Inductive, Term, stored};
+use crate::proof_kernel::{CheckedLogicEnv, Ctor, Inductive, stored};
 use crate::shared::SharedTerm;
 use proverb_store::terms::{Id, Store, Sym};
 use serde::{Deserialize, Serialize};
@@ -151,13 +151,54 @@ impl SnapDecl {
         format!("{}.snap.cases{u}", self.name)
     }
 
+    /// Snapshot parameters are the used part of the declaration's scope.
+    /// Keep its level indices, including gaps left by unused parameters.
+    pub(super) fn level_slots(&self, st: &Store) -> Vec<(usize, u32)> {
+        self.params
+            .iter()
+            .enumerate()
+            .filter_map(|(i, (_, a))| {
+                let LogicalTy::Ty { r#type } = a else {
+                    return None;
+                };
+                let View::Sort { u } = st.tm_view(*r#type) else {
+                    return None;
+                };
+                let [0, j, 0] = st.level_parts(u)? else {
+                    return None;
+                };
+                Some((i, *j))
+            })
+            .collect()
+    }
+
+    fn levels(&self, st: &mut Store) -> Vec<u32> {
+        let n = self
+            .level_slots(st)
+            .iter()
+            .map(|(_, j)| j + 1)
+            .max()
+            .unwrap_or(0);
+        (0..n)
+            .map(|i| st.level_param(i).expect("snapshot level"))
+            .collect()
+    }
+
+    fn constant(&self, st: &mut Store, name: &str) -> Tm {
+        let us = self.levels(st);
+        mk::c(st, name, &us)
+    }
+
     /// Case analysis into `Sort u`: the recursor, and for a type that
     /// mentions itself, whose recursor also takes what is known of its
     /// parts, a definition by it.
-    pub fn cases(&self, st: &mut Store, u: u32) -> Tm {
+    pub fn cases(&self, st: &mut Store, u: u32, mut us: Vec<u32>) -> Tm {
         match self.recursive {
-            true => mk::c(st, &self.cases_name(u), &[]),
-            false => mk::c(st, &format!("{}.snap.rec", self.name), &[u]),
+            true => mk::c(st, &self.cases_name(u), &us),
+            false => {
+                us.push(u);
+                mk::c(st, &format!("{}.snap.rec", self.name), &us)
+            }
         }
     }
 
@@ -171,6 +212,37 @@ impl SnapDecl {
         (self.variants.iter())
             .map(|(v, fields)| (st.sym(v), inst_names_shape(st, *fields, &names)))
             .collect()
+    }
+
+    /// Specialize the declaration's levels before inserting the caller's
+    /// terms, whose own level parameters must remain untouched.
+    pub fn record_at(
+        &self,
+        k: &Kernel<'_>,
+        st: &mut Store,
+        l: &[(String, LogicalTy)],
+        args: &[Tm],
+    ) -> Option<Shape> {
+        if !self.is_struct || args.len() != self.params.len() {
+            return None;
+        }
+        let mut us = vec![];
+        for (i, j) in self.level_slots(st) {
+            us.resize(us.len().max(j as usize + 1), 1);
+            us[j as usize] = k.sort_of(st, l, &args[i])?;
+        }
+        let raw = mk::shape_ty(st, self.variants.first()?.1);
+        let at = super::levels::instantiate(st, raw, &us)?;
+        let View::ShapeTy { s } = st.tm_view(at) else {
+            return None;
+        };
+        let names: Vec<_> = self
+            .params
+            .iter()
+            .zip(args)
+            .map(|((x, _), a)| (st.sym(x), *a))
+            .collect();
+        Some(inst_names_shape(st, s, &names))
     }
 
     /// The fields of variant `i`, over the parameters by name.
@@ -228,10 +300,17 @@ impl SnapDecl {
             });
             fields.push(ts);
         }
-        let sort = mk::sort(st, 1);
+        let us = self.levels(st);
+        let level = fields
+            .iter()
+            .flatten()
+            .try_fold(1, |u, &(_, v)| st.level_max(u, v))?;
+        let level = us.into_iter().try_fold(level, |u, v| st.level_max(u, v))?;
+        let sort = mk::sort(st, level);
         let r#type = close(st, mk::pi, &params, sort);
         Ok(Declared {
             inductive: Inductive {
+                level_params: self.levels(st).len() as u32,
                 name: self.type_name(),
                 params: params.len() as u32,
                 r#type: shared(st, r#type),
@@ -245,7 +324,7 @@ impl SnapDecl {
 
     /// The type at its parameters, which are `k` binders out.
     fn applied(&self, st: &mut Store, k: u32) -> Tm {
-        let head = mk::c(st, &self.type_name(), &[]);
+        let head = self.constant(st, &self.type_name());
         let ps = bounds(st, self.params.len() as u32, k);
         mk::apps(st, head, ps)
     }
@@ -292,7 +371,7 @@ impl SnapDecl {
         for (i, (ts, (v, _))) in d.fields.iter().zip(&self.variants).enumerate() {
             let (i, m) = (i as u32, ts.len() as u32);
             // under the parameters, the motive and the arms before this one
-            let ctor = mk::c(st, &self.ctor(v), &[]);
+            let ctor = self.constant(st, &self.ctor(v));
             let mut args = bounds(st, n, i + 1 + m);
             args.extend(bounds(st, m, 0));
             let made = mk::apps(st, ctor, args);
@@ -355,14 +434,22 @@ impl SnapDecl {
         let to = mk::app(st, motive, value);
         let to = close(st, mk::pi, &binders, to);
         let r#type = close(st, mk::pi, &d.params, to);
-        let head = mk::c(st, &format!("{}.snap.rec", self.name), &[u]);
+        let mut us = self.levels(st);
+        us.push(u);
+        let head = mk::c(st, &format!("{}.snap.rec", self.name), &us);
         let mut all = bounds(st, n, depth);
         all.extend(args);
         all.push(value);
         let body = mk::apps(st, head, all);
         let body = close(st, mk::lam, &binders, body);
         let value = close(st, mk::lam, &d.params, body);
-        Ok(definition(st, self.cases_name(u), r#type, value))
+        Ok(definition(
+            st,
+            d.inductive.level_params,
+            self.cases_name(u),
+            r#type,
+            value,
+        ))
     }
 
     /// The definitions that read a struct's fields; none for an enum or
@@ -385,7 +472,7 @@ impl SnapDecl {
                 let Some(before) = (i as u32).checked_sub(1 + j) else {
                     return mk::bound(st, j - i as u32 + 1 + depth);
                 };
-                let get = mk::c(st, &names[before as usize], &[]);
+                let get = self.constant(st, &names[before as usize]);
                 let mut args = bounds(st, n, 1 + depth);
                 args.push(mk::bound(st, depth));
                 mk::apps(st, get, args)
@@ -405,11 +492,18 @@ impl SnapDecl {
             };
             let mut args = bounds(st, n, 1);
             args.extend([family, arm, mk::bound(st, 0)]);
-            let cases = self.cases(st, u);
+            let us = self.levels(st);
+            let cases = self.cases(st, u, us);
             let body = mk::apps(st, cases, args);
             let body = mk::lam(st, domain, body);
             let value = close(st, mk::lam, &d.params, body);
-            out.push(definition(st, names[i].clone(), r#type, value));
+            out.push(definition(
+                st,
+                d.inductive.level_params,
+                names[i].clone(),
+                r#type,
+                value,
+            ));
         }
         out
     }
@@ -426,19 +520,16 @@ pub fn mentions_itself(i: &Inductive) -> bool {
     (i.ctors.iter()).any(|c| c.r#type.read(in_field) == Some(true))
 }
 
-/// The type of the recursor `rec` at the universe `u`, as `env` has it.
+/// The type of the recursor `rec` at the universe `u`, as `env` has it, over
+/// the level parameters of its type.
 pub fn recursor_type(
     st: &mut Store,
     env: &mut CheckedLogicEnv,
     rec: &str,
     u: u32,
 ) -> Result<Tm, String> {
-    let rec = Term::Constant {
-        name: rec.to_string(),
-        levels: vec![u],
-    };
-    let checked = env.with_store(st, |env| env.infer(rec))?;
-    stored::intern(st, checked.type_()).map(super::terms::TmId)
+    let ty = env.with_store(st, |env| env.recursor_type(rec, u))?;
+    stored::intern(st, &ty).map(super::terms::TmId)
 }
 
 /// Checks the snapshot types of `p` at the positions `rows`, the logic
@@ -506,19 +597,19 @@ pub(super) fn row_ok(k: &Kernel<'_>, st: &mut Store, p: &Program, i: usize) -> C
 }
 
 /// The `n` variables `k` binders out, the outermost first.
-fn bounds(st: &mut Store, n: u32, k: u32) -> Vec<Tm> {
+pub fn bounds(st: &mut Store, n: u32, k: u32) -> Vec<Tm> {
     (0..n).rev().map(|i| mk::bound(st, i + k)).collect()
 }
 
 /// `body` under a binder made by `mk` for each of `ts`, each under those
 /// before it.
-fn close(st: &mut Store, mk: fn(&mut Store, Tm, Tm) -> Tm, ts: &[Tm], body: Tm) -> Tm {
+pub fn close(st: &mut Store, mk: fn(&mut Store, Tm, Tm) -> Tm, ts: &[Tm], body: Tm) -> Tm {
     ts.iter().rev().fold(body, |b, &t| mk(st, t, b))
 }
 
 /// The domains of a function type, each under those before it, and what it
 /// ends in.
-fn domains(st: &Store, mut t: Tm) -> (Vec<Tm>, Tm) {
+pub fn domains(st: &Store, mut t: Tm) -> (Vec<Tm>, Tm) {
     let mut out = vec![];
     while let View::Pi { domain, body } = st.tm_view(t) {
         out.push(domain);
@@ -531,8 +622,15 @@ fn shared(st: &Store, t: Tm) -> SharedTerm {
     SharedTerm::alone(st, t.0).expect("lowering leaves kernel terms only")
 }
 
-fn definition(st: &Store, name: String, r#type: Tm, value: Tm) -> Definition {
+pub fn definition(
+    st: &Store,
+    level_params: u32,
+    name: String,
+    r#type: Tm,
+    value: Tm,
+) -> Definition {
     Definition {
+        level_params,
         name,
         r#type: shared(st, r#type),
         value: shared(st, value),

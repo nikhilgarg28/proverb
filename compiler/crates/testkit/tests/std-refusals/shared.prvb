@@ -54,7 +54,7 @@ fn an_owner_changes_nothing(a: &Arc<u32>) {
 }
 
 fn the_value_is_shared_not_given(a: &Arc<Atomic<u32>>) -> u32 needs(&Heap, m: &mut Malloc) {
-    a.get().into_inner() //~ error[P0300]
+    a.get().into_inner() //~ error[P0308]
 }
 
 fn the_value_stays_the_same(a: Arc<u32>) -> (r: Option<u32>)

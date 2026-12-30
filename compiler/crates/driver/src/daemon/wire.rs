@@ -16,7 +16,7 @@ use std::{
     io::{self, IoSlice, IoSliceMut, Read, Write},
     mem::MaybeUninit,
     os::{
-        fd::{AsFd, BorrowedFd, OwnedFd},
+        fd::{BorrowedFd, OwnedFd},
         unix::{
             ffi::{OsStrExt, OsStringExt},
             fs::MetadataExt,
@@ -25,6 +25,9 @@ use std::{
     },
     path::PathBuf,
 };
+
+#[cfg(jit)]
+use std::os::fd::AsFd;
 
 pub(super) type Environment = BTreeMap<OsString, OsString>;
 
@@ -199,7 +202,16 @@ impl Reply {
                 let names: Vec<u8> = names
                     .flat_map(|name| [name.as_bytes(), b"\0"].concat())
                     .collect();
-                to.write_all(&names)
+                to.write_all(&names)?;
+                // macOS can lose a descriptor that is closed here before it
+                // arrived. The command closes its end when it has them.
+                #[cfg(target_os = "macos")]
+                {
+                    to.shutdown(std::net::Shutdown::Write)?;
+                    to.set_read_timeout(Some(std::time::Duration::from_secs(1)))?;
+                    let _ = to.read(&mut [0]);
+                }
+                Ok(())
             }
         }
     }
@@ -256,6 +268,7 @@ pub(super) fn gone(e: &io::Error) -> bool {
 mod tests {
     use super::*;
     use std::fs::File;
+    use std::os::fd::AsFd;
 
     #[test]
     fn a_request_arrives_with_its_streams() {
