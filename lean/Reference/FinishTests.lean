@@ -43,7 +43,7 @@ def ids (cases : List Case) := (traces cases).flatten.eraseDups
 
 -- Every rule seen in the suite has a decided body to which Case.traceKnockout
 -- applies. No separate syntax inventory is consulted by the pipeline.
-#guard corpus.length == 193
+#guard corpus.length == 194
 #guard (ids corpus).all (fun id => id ∈ ids decided)
 
 def documentedRules : List String :=

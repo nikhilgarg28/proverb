@@ -12,9 +12,13 @@ impl Drop for Guard {
     fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}
 }
 
-struct Pair { a: Guard, b: Guard }
+struct Pair {
+    a: Guard,
+    b: Guard,
+}
 
 fn consume(_x: Guard) {}
+
 fn consume_pair(_x: Pair) {}
 
 fn f(p: (Guard, Guard)) {

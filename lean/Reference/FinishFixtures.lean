@@ -160,6 +160,9 @@ partial def block (result : Ty) (outer : Bool) : Parser Tree := do
       return .valueIf x a b false (← block result outer)
     let yes ← block result false
     let no ← if ← eat "else" then do want "{"; block result false else pure Tree.done
+    if outer then
+      if let (.ret _, .ret _) := (yes, no) then
+        if ← eat "}" then return .tailIf x yes no
     return .branch x yes no (← block result outer)
   if ← eat "match" then
     let root ← pop
@@ -169,6 +172,7 @@ partial def block (result : Ty) (outer : Bool) : Parser Tree := do
       let some pat ← localPattern first | throw "unknown place match pattern"
       want "="; want ">"; want "{"
       let arm ← block result false
+      discard (eat ",")
       want "}"
       discard (eat ";")
       return .matchPlace pat root arm (← block result outer)
@@ -244,7 +248,7 @@ def need (cs : List (String × Nat)) : Parser Need := do
   if op == "!" then throw "malformed comparison"
   if op == "≠" then return .apart x y
   unless op == "<" do throw "unsupported comparison"
-  if let some n := cs.lookup y then return .bound x n
+  if let some n := cs.lookup y <|> y.toNat? then return .bound x n
   return .lt x y
 
 def parse (cs : List (String × Nat)) : Parser (List Input) := do

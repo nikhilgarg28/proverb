@@ -168,6 +168,21 @@ theorem fieldClosed (x : String) (t : CTy T L) :
     (Content.opened [(x,t,.moved)] false).hasAnyOpen = false := by
   simp [Content.hasAnyOpen]
 
+-- Discarding a local tests cleanup or Drop in the source world. Let the
+-- kernel check that closed Boolean test instead of unfolding the source
+-- program in the elaborator for every temporary and every return.
+open Lean Meta Elab Tactic in
+elab "plainProof" : tactic => withMainContext do
+  let g ← getMainGoal
+  let target ← instantiateMVars (← g.getType)
+  let .ok test := Kernel.whnf (← getEnv) (← getLCtx) target
+    | throwError "cannot reduce plain test"
+  let some (_,left,right) := test.eq? | throwError "expected Boolean test"
+  unless Kernel.isDefEqGuarded (← getEnv) (← getLCtx) left right do
+    throwError "not plain"
+  g.assign (← mkEqRefl right)
+  replaceMainGoal []
+
 macro "checkReturn" : tactic => `(tactic| (
   apply Checks.ret
   · rfl
@@ -179,9 +194,9 @@ macro "checkReturn" : tactic => `(tactic| (
   · repeat' first | exact ListedWhole.nil | (apply ListedWhole.cons; exact PlaceOk.loc rfl; exact True.intro)
   · eachMember (first
       | exact fun _ _ => Discardable.moved
-      | exact fun _ _ => Discardable.plain rfl
-      | exact fun _ _ => Discardable.opened rfl
-          (by eachMember (first | exact Discardable.moved | exact Discardable.plain rfl))
+      | exact fun _ _ => Discardable.plain (by plainProof)
+      | exact fun _ _ => Discardable.opened (by plainProof)
+          (by eachMember (first | exact Discardable.moved | exact Discardable.plain (by plainProof)))
       | (intro owned drops; first | (cases owned; done) | (cases drops; done)))
   · eachMember (first | exact movedClosed | exact wholeClosed _ | exact fieldClosed _ _ | decideCore)
   · intro drops
@@ -408,8 +423,9 @@ macro "endProof" : tactic => `(tactic| (
   · rfl
   · first
     | exact Discardable.moved
-    | exact Discardable.plain rfl
-    | exact Discardable.opened rfl (by eachMember (first | exact Discardable.moved | exact Discardable.plain rfl))
+    | (apply Discardable.plain; plainProof)
+    | exact Discardable.opened (by plainProof)
+        (by eachMember (first | exact Discardable.moved | exact Discardable.plain (by plainProof)))
   · emptyMem))
 
 open Lean Meta Elab Tactic in
@@ -438,34 +454,6 @@ private def proofJoin (listed : List (Listed T)) (unavailable moved : List Strin
     (entry : Flow T L) : JoinSummary T L :=
   {incoming := [], unavailable, moved, listed, facts := [], entry}
 
-open Lean Meta in
-private partial def joinList (value : Expr) : MetaM Expr := do
-  let .ok value := Kernel.whnf (← getEnv) (← getLCtx) value
-    | throwError "cannot reduce a join list"
-  if value.isAppOf ``List.nil then return value
-  unless value.isAppOf ``List.cons do
-    throwError "a join list did not reduce to a constructor"
-  let args := value.getAppArgs
-  let .ok item := Kernel.whnf (← getEnv) (← getLCtx) args[1]!
-    | throwError "cannot reduce a join entry"
-  let rest ← joinList args[2]!
-  return mkAppN value.getAppFn #[args[0]!, item, rest]
-
-open Lean Meta in
-private def joinForProof (summary state : Expr) (hasExit hasShape : Bool) : MetaM Expr := do
-  let field (name : Name) := do
-    let value ← instantiateMVars (← mkAppM name #[summary])
-    if name != ``JoinSummary.entry then return ← joinList value
-    let .ok value := Kernel.whnf (← getEnv) (← getLCtx) value
-      | throwError "cannot reduce the join entry state"
-    return value
-  let listed ← field ``JoinSummary.listed
-  let empty := mkApp (mkConst ``List.nil [.zero]) (mkConst ``String)
-  let unavailable ← if hasExit then field ``JoinSummary.unavailable else pure empty
-  let moved ← if hasExit then field ``JoinSummary.moved else pure empty
-  let entry ← if hasShape then field ``JoinSummary.entry else pure state
-  mkAppM ``proofJoin #[listed,unavailable,moved,entry]
-
 -- Reduce closed constructor data without normalizing proof arguments or
 -- unfolding the next statement. The kernel checks every resulting cast.
 open Lean Meta in
@@ -482,6 +470,21 @@ private partial def normalizeCoreData (value : Expr) : MetaM Expr := do
         args := args.set! i (← visit args[i]!)
       return mkAppN v.getAppFn args
   (visit value).run
+
+open Lean Meta in
+private def joinForProof (summary state : Expr) (hasExit hasShape : Bool) : MetaM Expr := do
+  let field (name : Name) := do
+    let value ← instantiateMVars (← mkAppM name #[summary])
+    if name != ``JoinSummary.entry then return ← normalizeCoreData value
+    let .ok value := Kernel.whnf (← getEnv) (← getLCtx) value
+      | throwError "cannot reduce the join entry state"
+    return value
+  let listed ← field ``JoinSummary.listed
+  let empty := mkApp (mkConst ``List.nil [.zero]) (mkConst ``String)
+  let unavailable ← if hasExit then field ``JoinSummary.unavailable else pure empty
+  let moved ← if hasExit then field ``JoinSummary.moved else pure empty
+  let entry ← if hasShape then field ``JoinSummary.entry else pure state
+  mkAppM ``proofJoin #[listed,unavailable,moved,entry]
 
 open Lean Meta in
 private def closedOperands (statement : Expr) (hasTail : Bool) : MetaM Expr := do
@@ -636,6 +639,8 @@ elab "coreBodyProof" : tactic => withMainContext do
 open Lean Elab Tactic in
 partial def proveBody : TacticM Unit := do
   unless (← getGoals).isEmpty do
+    -- Do not retain reductions of earlier continuations across statements.
+    Lean.Meta.resetCache
     evalTactic (← `(tactic| coreBodyProof))
     proveBody
 

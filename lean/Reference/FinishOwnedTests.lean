@@ -68,13 +68,18 @@ witness matchTupleWildcard from fixture% "finish/owned/match_tuple_wildcard.prvb
 witness matchWholeAfterField from fixture% "finish/owned/match_whole_after_field.prvb"
     expect (some (.reject "values.open.close"))
 
+-- Seed 1004, case 395. The loop lists the array after a split that
+-- consumed a Drop parameter on just one path.
+witness loopAfterSplit from fixture% "finish/owned/case_00395.prvb"
+    expect none
+
 def ownedCases : List Case :=
   [deferredAssigned,deferredPaths,deferredLoopReassign,partialSame,partialDrop,partialPlain,
    fieldReinitialize,fieldUnderEmptyRoot,fieldUnderMovedRoot,
    letRecordRest,letRecordKeepsDrop,letTupleWildcard,letWholeWildcard,
    letWholeAfterField,letRootHasDrop,
    enumCopy,enumDrop,enumTagOnly,enumPlain,enumPlainReuse,enumUnreachable,enumIncomplete,
-   matchRecordRest,matchTupleWildcard,matchWholeAfterField]
+   matchRecordRest,matchTupleWildcard,matchWholeAfterField,loopAfterSplit]
 
 #guard ownedCases.all fun c => verdict c.inputs == c.status
 

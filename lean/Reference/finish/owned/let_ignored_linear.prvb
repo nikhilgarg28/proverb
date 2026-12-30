@@ -1,7 +1,11 @@
 #[derive(!Discard)]
-struct Ticket { n: u32 }
+struct Ticket {
+    n: u32,
+}
 
-fn eat(_x: Ticket) needs(&Abort) { loop {} }
+fn eat(_x: Ticket) needs(&Abort) {
+    loop {}
+}
 
 fn f(p: (Ticket, Ticket)) needs(&Abort) {
     let (a, _) = p;
