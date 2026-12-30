@@ -1,0 +1,117 @@
+// Same representation, two different logical records. The key includes
+// the erased history. Projecting only the u32 would lose a round trip.
+// The key exists only as a snapshot, never as a temporary runtime value.
+
+use foundation::logical::{trans, congr, sym};
+use foundation::mem::{coerce_with, reinterprets};
+
+#[attr(Erase)]
+fn certify<A: ?Discard, B: ?Discard>(x: Snap<A>, y: Snap<B>)
+    needs(@(reinterprets<A, B>(x, y)))
+    gives(@(reinterprets<A, B>(x, y)))
+{}
+
+// The two endpoints present a common key. The value proofs compose by
+// congruence. The images must also compose at the very same middle snapshot.
+fn via<A: ?Discard, B: ?Discard, K: ?Discard>(
+    a: A,
+    left: Snap<A> -> Snap<K>,
+    build_left: Snap<K> -> Snap<A>,
+    right: Snap<B> -> Snap<K>,
+    build_right: Snap<K> -> Snap<B>,
+) -> (b: B)
+    needs(
+        first: @(forall |x: Snap<A>| build_left(left(x)) === x),
+        first_all: @(forall |k: Snap<K>| left(build_left(k)) === k),
+        second: @(forall |y: Snap<B>| build_right(right(y)) === y),
+        second_all: @(forall |k: Snap<K>| right(build_right(k)) === k),
+        @(reinterprets<A, K>(snap!(a), left(snap!(a)))),
+        @(reinterprets<K, A>(left(snap!(a)), snap!(a))),
+        @(reinterprets<K, B>(left(snap!(a)), build_right(left(snap!(a))))),
+        @(reinterprets<B, K>(build_right(left(snap!(a))), left(snap!(a)))),
+    )
+    gives(@(left(snap!(a)) === right(snap!(b))))
+{
+    let forward: Snap<A> -> Snap<B> = |x: Snap<A>| build_right(left(x));
+    let backward: Snap<B> -> Snap<A> = |y: Snap<B>| build_left(right(y));
+    let v: @(forall |y: Snap<B>| forward(backward(y)) === y) =
+        |y: Snap<B>| trans(congr(first_all(right(y)), build_right), second(y));
+    let c: @(forall |x: Snap<A>| backward(forward(x)) === x) =
+        |x: Snap<A>| trans(congr(second_all(left(x)), build_left), first(x));
+    certify<A, B>(snap!(a), build_right(left(snap!(a))));
+    certify<B, A>(build_right(left(snap!(a))), snap!(a));
+    let x = snap!(a);
+    let b = coerce_with<A, B>(a, forward, backward);
+    let y: @(snap!(b) === forward(x)) = _;
+    let done = trans(sym(second_all(left(x))), sym(congr(y, right)));
+    b
+}
+
+#[repr(transparent)]
+struct Local {
+    n: u32,
+    history: Nat,
+}
+
+#[repr(transparent)]
+struct Wire {
+    bits: u32,
+    epoch: Nat,
+}
+
+#[repr(transparent)]
+struct Key {
+    payload: u32,
+    stamp: Nat,
+}
+
+fn convert(a: Local) -> (b: Wire)
+    gives(@(snap!(a).n === snap!(b).bits), @(snap!(a).history === snap!(b).epoch))
+{
+    let left: Snap<Local> -> Snap<Key> = |x: Snap<Local>| Key { payload: x.n, stamp: x.history };
+    let build_left: Snap<Key> -> Snap<Local> =
+        |k: Snap<Key>| Local { n: k.payload, history: k.stamp };
+    let right: Snap<Wire> -> Snap<Key> = |y: Snap<Wire>| Key { payload: y.bits, stamp: y.epoch };
+    let build_right: Snap<Key> -> Snap<Wire> =
+        |k: Snap<Key>| Wire { bits: k.payload, epoch: k.stamp };
+    let local: @(forall |x: Snap<Local>| build_left(left(x)) === x) =
+        |x: Snap<Local>| {
+            let e: @(x === Local { n: x.n, history: x.history }) = _;
+            sym(e)
+        };
+    let wire: @(forall |y: Snap<Wire>| build_right(right(y)) === y) =
+        |y: Snap<Wire>| {
+            let e: @(y === Wire { bits: y.bits, epoch: y.epoch }) = _;
+            sym(e)
+        };
+    let all: @(forall |k: Snap<Key>| left(build_left(k)) === k) =
+        |k: Snap<Key>| {
+            let e: @(k === Key { payload: k.payload, stamp: k.stamp }) = _;
+            sym(e)
+        };
+    let x = snap!(a);
+    let k: Snap<Key> = Key { payload: x.n, stamp: x.history };
+    let y: Snap<Wire> = Wire { bits: k.payload, epoch: k.stamp };
+    certify<Local, Key>(x, k);
+    certify<Key, Local>(k, x);
+    certify<Key, Wire>(k, y);
+    certify<Wire, Key>(y, k);
+    // Name each proof at the concrete constructors. Their types convert
+    // to the applications of the projection and builder in the signature.
+    let to_key: @(reinterprets<Local, Key>(x, k)) = _;
+    let to_local: @(reinterprets<Key, Local>(k, x)) = _;
+    let to_wire: @(reinterprets<Key, Wire>(k, y)) = _;
+    let from_wire: @(reinterprets<Wire, Key>(y, k)) = _;
+    let b = via<Local, Wire, Key>(a, left, build_left, right, build_right)
+        # (local, all, wire, all, to_key, to_local, to_wire, from_wire);
+    let eq: @(left(x) === right(snap!(b))) = _;
+    let n = congr(eq, |k: Snap<Key>| k.payload);
+    let history = congr(eq, |k: Snap<Key>| k.stamp);
+    b
+}
+
+fn main() -> u32 {
+    let w = convert(Local { n: 42, history: 99 });
+    let _still: @(snap!(w).epoch === 99) = _;
+    w.bits
+}

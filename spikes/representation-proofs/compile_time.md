@@ -741,3 +741,76 @@ The ordinary `bench-run --record` attempted on the earlier pilot
 the 200-copy package exceeded the host's memory limit. No performance
 record was produced. The twenty-copy Callgrind package is independent
 of that failed run.
+
+## Checking snapshot equations in one store, 2026-12-30
+
+The candidate at `a3e1adb6` lowers the expected constructor and field
+getter types into the current store. Core compares both the getter type
+and its body. It still checks the number, names, order and types of the
+constructors, recursion, uniqueness and opacity. A hand-written tree
+still compares structurally. Elaboration can construct the definitions
+without packing a second copy of the inductive type.
+
+This saved 47,651,793 instructions on the one-worker distinct driver
+invocation above. The new count of 2,280,594,188 is 3.13% above #914.
+The [process CPU samples](compile_time_samples.jsonl) use the same
+flags and two-CPU affinity as the bindings runs, passing only the
+baseline and candidate. The first sweep used 61 pairs for distinct
+wrappers, 21 per other warm case and five cold pairs. The two-worker
+confirmation used 101 pairs each on distinct wrappers and varied
+lengths. The host was shared. Other verification ran on separate CPUs,
+subject to the same host resource limit. Neither this measurement nor
+the earlier ones sets a bound on a single call.
+
+| Build | Workload | Pairs | #914 CPU ms | #994 CPU ms | CPU change | Paired | Over | Core |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| snapshots-1 | distinct | 61 | 684.29 | 709.82 | +3.73% | +2.42% | 24 | +22.21% |
+| snapshots-1 | varied | 21 | 529.90 | 519.84 | -1.90% | -3.77% | 5 | -3.05% |
+| snapshots-1 | coerce | 21 | 335.60 | 323.18 | -3.70% | -9.27% | 6 | -18.26% |
+| snapshots-1 | fixed | 21 | 341.88 | 314.97 | -7.87% | -7.16% | 2 | -42.07% |
+| snapshots-1 | ordinary | 21 | 272.84 | 268.48 | -1.60% | +1.33% | 7 | +2.16% |
+| snapshots-1 | reader | 21 | 487.70 | 492.14 | +0.91% | +2.26% | 9 | -20.84% |
+| snapshots-2 | distinct | 61 | 750.64 | 784.13 | +4.46% | +4.86% | 30 | +12.56% |
+| snapshots-2 | varied | 21 | 579.58 | 574.96 | -0.80% | +2.90% | 8 | -5.33% |
+| snapshots-2 | coerce | 21 | 466.06 | 419.42 | -10.01% | -4.97% | 6 | -9.72% |
+| snapshots-2 | fixed | 21 | 499.77 | 402.94 | -19.38% | -23.65% | 3 | -58.66% |
+| snapshots-2 | ordinary | 21 | 302.54 | 310.95 | +2.78% | +3.10% | 9 | +9.04% |
+| snapshots-2 | reader | 21 | 445.96 | 433.60 | -2.77% | -0.81% | 5 | -16.80% |
+| snapshots-1 | std | 5 | 15,637.78 | 15,100.56 | -3.44% | -5.96% | 1 | – |
+| snapshots-confirm-2 | distinct | 101 | 682.01 | 723.01 | +6.01% | +5.30% | 53 | +12.23% |
+| snapshots-confirm-2 | varied | 101 | 575.64 | 588.06 | +2.16% | +1.68% | 32 | +7.43% |
+
+The two-worker confirmation of distinct wrappers missed the 5% gate
+under both summaries. Its stage timers give the following medians.
+
+| Elapsed stage | #914 ms | #994 ms | Change |
+|---|---:|---:|---:|
+| typecheck | 57.16 | 56.54 | -1.08% |
+| std-load | 77.48 | 76.07 | -1.82% |
+| chapter13-frontend | 140.93 | 136.12 | -3.41% |
+| chapter13-check | 163.55 | 183.54 | +12.23% |
+| erase | 43.19 | 50.14 | +16.09% |
+
+### Repository instruction gate
+
+I repeated the two failing Callgrind comparisons on `81871a7a`. The
+subsequent snapshot patch affects Core and elaboration. Resolution and
+type checking precede those stages. The release `xtask bench-one` runs
+used the same twenty logical copies of 2,784 inputs, sorted module list
+and measured functions as before. Each directory pointed to the same
+unchanged source tree. Counts for the two controls come from the
+[earlier comparison](#short-serial-tails-2026-12-30).
+
+| Case | Merge base | #914 | #994 | Change vs #914 | Change vs base |
+|---|---:|---:|---:|---:|---:|
+| package | 7,765,950,991 | 9,917,401,980 | 10,299,858,811 | +3.86% | +32.63% |
+| types | 39,717,058,998 | 46,244,404,783 | 47,389,657,240 | +2.48% | +19.32% |
+
+The #914 build already exceeds the common base on both stages. No
+waiver applies here. In the twenty-copy profile, derive expansion
+including parsing generated tokens used 2,000,297,351 instructions,
+19.42% of resolution. Even subtracting that entire cost in isolation
+would leave 8,299,561,460 instructions, above the 8,154,248,541 budget.
+Resolution of the generated declarations and checking their proof
+bodies also matter. These measurements cover all derives and do not
+assign the entire regression to byte derives.

@@ -856,3 +856,47 @@ The automatic API still depends on structural condition generation in
 `coerce/rules.rs`, replay and the stored parts contract. The replacement
 must construct the canonical equations and proofs for that path as well.
 The explicit examples alone do not authorize removing those checks.
+
+### 2026-12-30, two independently presented records
+
+[CommonKey](../spikes/representation-proofs/CommonKey.prvb) exercises
+the other case of `PieceCoerce`. Each record projects to a third type
+and has its own builder. The client composes the round trips by
+congruence and uses Foundation's `coerce_with` at the original endpoints.
+The key contains a u32 and an erased Nat. Both image directions go
+through the very same key snapshot. It proves that a history of 99 is
+preserved even though only 42, the u32 field, is returned. Changing
+the history projection to zero failed at the first reconstruction law
+(P0200). Removing the backward image premise and its argument failed
+at the reverse composition (P0312).
+
+The new example passed the same six backend and profile combinations
+and its exported Core checked. In the C release output the conversion
+copies one payload. I added an external wrapper to the generated C that
+takes a variable u32 and returns the converted field. GCC 14.2 with
+`-O2` on x86-64 emitted `movl %edi, %eax` and `ret`. This check does
+not measure the cost of unspecialized generic calls or other backends.
+
+### 2026-12-30, repeat after changing snapshot checking
+
+The [release comparison](../spikes/representation-proofs/compile_time.md#checking-snapshot-equations-in-one-store-2026-12-30)
+at `a3e1adb6` passed all 13 comparisons in the first sweep. A longer
+repeat with two workers measured +2.16% on varied array lengths but
++6.01% on distinct nominal wrappers. The repository instruction
+comparison still fails against the common base for resolution (+32.63%)
+and types (+19.32%). The 5% gate remains open. Keep automatic proof
+construction, removal of the stored contract and the rest of the
+migration pending. No exception was applied.
+
+The bindings build passed 170 Core tests. The snapshot build passed
+171, including incorrect equations for two fields of the same type,
+an opaque body, incorrect or missing constructors and a duplicate
+inductive. Serial and parallel model comparisons passed. The 152
+targeted tests and 107 rejections passed again. Workspace Clippy and
+formatting passed. Lean accepted 5,034 definitions and 353 inductive
+types, with 12,596 library judgments and the 13 previously unfinished
+arithmetic declarations. It accepted 18,381 judgments in 1,019
+checking programs. The program comparison leaves out 1,788 inputs
+that did not check. Lean ran on `81871a7a`. Regenerating the inputs
+on `a3e1adb6` produced identical declarations and term stores for both
+the standard library and program comparison.
