@@ -94,12 +94,12 @@ is a change of its interface, like any implementation that others can see.
 RFC 0187 lets a program change the type of a value when it proves that the new
 type reads the same bytes and keeps every obligation. It has five steps for such
 proofs, and none of them looks into a `Slot`. This RFC adds the missing fact, as a
-pair of trusted lemmas in `std`, one for each direction (`partial.slot.convert`):
+trusted function in `std` that is erased and only gives proofs (`partial.slot.convert`):
 
 > A `Slot<T>` that is `Init(x)` has the bytes and the obligations of `x`.
 
-The core needs no conversion rule for that. The compiler has to learn two things: to
-accept a trusted `logic fn`, whose promise is assumed, and that a `Slot<T>` has the
+The core needs no conversion rule for that. The function has the form of
+`witness` from RFC 0205. The compiler has to learn one thing: that a `Slot<T>` has the
 size and the alignment of `T` for a `T` that is not known yet
 (`partial.slot.layout`), which arrays of slots need. RFC 0187 has to allow a `T` that
 is not `Send`. `finish` itself is not trusted: it works for
@@ -129,7 +129,7 @@ struct with such fields must be: that would be an obligation of its own, which
 
 ### What becomes trusted
 
-- The two lemmas about `Slot` in `std`, with a proof in Lean from the way that a union
+- The function `slot_image` in `std`, with a proof in Lean from the way that a union
   without a run-time tag is laid out.
 - That the compiler gives a derived partial struct the layout of its original,
   which matters once the compiler is free to reorder fields. Without
@@ -179,12 +179,12 @@ The build tests it on the generated code.
 | Modules, compilation and caching | `SPartial` changes when `S` changes, or when a field's type gains or loses `Partible` |
 | C interoperability | None |
 | Diagnostics | A `finish` that is refused names the fields that were not written |
-| Trust model and Lean model | Two trusted lemmas of `std` about `Slot`, proved in Lean, and the layout of a derived type |
+| Trust model and Lean model | One trusted function of `std` about `Slot`, proved in Lean, and the layout of a derived type |
 
 ## Alternatives
 
 - **The fact about `Slot` as a step in the core.** The first text had it so. The
-  same fact is trusted either way, and a lemma in `std` adds no conversion rule
+  same fact is trusted either way, and a function in `std` adds no conversion rule
   to the core.
 - **`reinterpret` without a proof.** It would read slots that were never filled.
 - **A special `finish` in the core**, as built in

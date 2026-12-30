@@ -25,4 +25,4 @@ Should partial values work as
 The owner called the design ready for implementation. This is its text as rules.
 
 Asked why the core needs a rule for this, and whether a trusted function would do,
-the text was changed: the fact about `Slot` is a trusted lemma of `std`.
+the text was changed: the fact about `Slot` is given by a trusted function of `std`.

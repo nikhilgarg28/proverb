@@ -15,7 +15,7 @@ On acceptance these rules make an exception to rules that stand elsewhere:
 | The array form `[o; n]` of chapter 13 | With `Slot::Uninit` or `T::uninit()` for `o`, the element need not be `Copy`, and `T::uninit()` is called for each (`partial.slot.repeat`) |
 | `ops.union`, `values.drop.union` | A slot that is `Discard` can be let go and assigned over with its variant unknown (`partial.drop`) |
 | `values.drop.discard` | A derived partial struct, or an array of slots or of such structs, is let go as `partial.drop` says. For slots known to be `Uninit` that does what `forget_empty` does (`mem.inline.forget`) |
-| `mod.std.trusted`, `reprchange.authority` (RFC 0187) | `std::partial` has two trusted lemmas that give a proof of `reinterprets`, and the library strategy for it uses them without being given them (`partial.slot.convert`). `design/TRUST.md` gets a row for them on acceptance |
+| `mod.std.trusted`, `reprchange.authority` (RFC 0187) | `std::partial` has a trusted function that gives proofs of `reinterprets` (`partial.slot.convert`), with a row in `design/TRUST.md` on acceptance |
 | `gen.derive` | `Partible` is derived by the compiler, as `Copy` is, and not from a shape |
 
 r[partial.slot]
@@ -44,23 +44,21 @@ of `std::partial`, all of it is empty slots, and no byte is written. One written
 hand can have a `nothing()` with bytes in it, which its `uninit` then writes.
 
 r[partial.slot.convert]
-`std::partial` has two trusted lemmas (`mod.std.trusted`), which say what no
-rule of the core does:
+`std::partial` has one trusted function (`mod.std.trusted`). It is erased, as
+`witness` of RFC 0205 is, so a call costs nothing:
 
 ```proverb-loose
-trusted "the payload is at offset 0, and nothing else is stored"
-pub logic fn from_filled<T: ?Discard + ?Send>(x: Snap<T>)
-    -> @(reinterprets<Slot<T>, T>(Slot::Init(x), x));
-
-trusted "the payload is at offset 0, and nothing else is stored"
-pub logic fn to_filled<T: ?Discard + ?Send>(x: Snap<T>)
-    -> @(reinterprets<T, Slot<T>>(x, Slot::Init(x)));
+#[attr(Erase)]
+pub trusted "a filled slot stores its value at offset 0, and nothing else"
+fn slot_image<T: ?Discard + ?Send>() -> (
+    filled: @(forall |x: Snap<T>| reinterprets<Slot<T>, T>(Slot::Init(x), x)),
+    back: @(forall |x: Snap<T>| reinterprets<T, Slot<T>>(x, Slot::Init(x))),
+);
 ```
 
-They hold for every `T` whose layout fits, so they need no premise. A trusted `logic
-fn` has no body, and what it promises is assumed. There is no such lemma for
-`Slot::Uninit`. The library strategy for `reinterprets`
-uses them for a slot inside a struct or an array. `x`
+It holds for every `T` whose layout fits, so it needs no premise. It promises
+nothing of `Slot::Uninit`. A proof for a struct or an array takes these facts as it
+takes any other, and the library strategy for `reinterprets` stays as it is. `x`
 crosses it whole, at its own type, so nothing has to be known of what is inside
 it, and its obligations stay as they were. The slot adds none.
 
@@ -81,10 +79,11 @@ pub trait Partible: ?Discard {
         -> @(Self::opened(Self::value(p, h)) === p);
     logic fn returns(v: Snap<Self>)
         -> @(Self::value(Self::opened(v), Self::opens(v)) === v);
-    logic fn to_partial(v: Snap<Self>)
-        -> @(reinterprets<Self, Self::Partial>(v, Self::opened(v)));
-    logic fn from_partial(v: Snap<Self>)
-        -> @(reinterprets<Self::Partial, Self>(Self::opened(v), v));
+    #[attr(Erase)]
+    fn converts() -> (
+        to: @(forall |v: Snap<Self>| reinterprets<Self, Self::Partial>(v, Self::opened(v))),
+        from: @(forall |v: Snap<Self>| reinterprets<Self::Partial, Self>(Self::opened(v), v)),
+    );
 }
 
 pub type Partial<T: Partible> = <T as Partible>::Partial;
