@@ -5,7 +5,7 @@ mod route;
 pub(super) mod rules;
 use super::{Len, Ty, kernel::Kernel, lookup::declared};
 use proverb_store::terms::Store;
-pub(super) use route::store_free;
+pub(super) use route::{field_route, store_free};
 pub use route::{mismatch, propose};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

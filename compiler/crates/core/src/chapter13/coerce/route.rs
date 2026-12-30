@@ -29,6 +29,45 @@ fn call(st: &mut Store, name: &str, args: impl IntoIterator<Item = Tm>) -> Tm {
     mk::apps(st, f, args)
 }
 
+/// Present the accessible field positions to Foundation. The result
+/// only suggests which positions to keep. No position in this table
+/// can establish either a field equality or permission to drop one.
+pub(in crate::chapter13) fn field_route(
+    k: &super::Kernel<'_>,
+    st: &mut Store,
+    left: &[(Ty, Tm, u128)],
+    right: &[(Ty, Tm, u128)],
+) -> Option<Vec<bool>> {
+    let mut keys = vec![];
+    let mut quote = |fields: &[(Ty, Tm, u128)]| {
+        let mut tail = mk::c(st, "foundation::mem::Evidence.Empty", &[]);
+        for (ty, _, offset) in fields.iter().rev() {
+            let t = mk::nat(st, key(&mut keys, ty));
+            let p = crate::chapter13::kernel::nat(st, *offset);
+            tail = call(st, "foundation::mem::Evidence.Pair", [t, p, tail]);
+        }
+        tail
+    };
+    let args = [quote(left), quote(right)];
+    let mut term = call(st, "foundation::mem::field_route", args);
+    let mut steps = Vec::with_capacity(left.len());
+    // Bound even a malformed suggestion by the input size.
+    for _ in 0..=left.len() {
+        let normal = k.whnf(st, &[], &term)?;
+        let (head, args) = mk::spine(st, normal);
+        let tag = mk::as_const(st, head)?.strip_prefix("foundation::mem::FieldRoute.")?;
+        match (tag, args.as_slice()) {
+            ("End", []) if steps.len() == left.len() => return Some(steps),
+            ("Keep" | "Forget", [rest]) => {
+                steps.push(tag == "Keep");
+                term = *rest;
+            }
+            _ => return None,
+        }
+    }
+    None
+}
+
 impl Inputs {
     fn shape(&mut self, cx: &mut At<'_, '_>, ty: &Ty) -> Option<Tm> {
         let mut spine = vec![];

@@ -1092,3 +1092,50 @@ fn main() {
         "cannot prove the target image",
     );
 }
+
+#[test]
+fn a_move_and_a_shared_read_can_forget_data_in_target_padding() {
+    runs::runs(
+        r#"
+use foundation::mem::{reinterpret, view_as};
+
+#[repr(C)] struct Full { tag: u8, flags: u8, code: u16, number: u32 }
+#[repr(C)] struct Header { tag: u8, number: u32 }
+
+fn trim(x: Full) -> Header {
+    let y: Snap<Header> = Header { tag: snap!(x).tag, number: snap!(x).number };
+    {
+        let h = &view_as<Full, Header>(&x, y);
+        if h.tag != 7 { return Header { tag: 0, number: 1 }; }
+        if h.number != 42 { return Header { tag: 0, number: 2 }; }
+    }
+    reinterpret<Full, Header>(x, y)
+}
+
+fn main() -> u32 {
+    let r = trim(Full { tag: 7, flags: 255, code: 65535, number: 42 });
+    if r.tag == 7 { r.number } else { 0 }
+}
+"#,
+    );
+}
+
+#[test]
+fn no_witness_can_read_a_byte_from_source_padding() {
+    runs::refused(
+        r#"
+use foundation::mem::reinterpret;
+
+#[repr(C)] struct Header { tag: u8, number: u32 }
+#[repr(C)] struct Full { tag: u8, flags: u8, number: u32 }
+
+fn invent(x: Header) -> Full {
+    let y: Snap<Full> = Full { tag: snap!(x).tag, flags: 0, number: snap!(x).number };
+    reinterpret<Header, Full>(x, y)
+}
+fn main() {}
+"#,
+        "P0312",
+        "no matching initialized source field at its offset",
+    );
+}

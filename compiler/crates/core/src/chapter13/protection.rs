@@ -139,6 +139,8 @@ fn exposed(
     Ok(out)
 }
 
+const MISSING_FIELD: &str = "a target field has no matching initialized source field at its offset";
+
 fn leaves(
     k: &Kernel<'_>,
     st: &mut Store,
@@ -158,16 +160,64 @@ fn leaves(
     }
     let left = left?;
     let right = exposed(k, st, module, b, y)?;
-    if size != other || left.len() != right.len() {
+    if size != other {
         return Err("the layouts do not match");
     }
-    let mut goals = vec![];
-    for ((t, v), (u, w)) in left.into_iter().zip(right) {
-        if t != u {
-            return Err("the typed fields do not match");
+    // Equal arity forces every source position to be kept. For
+    // different arities ask the library which positions to forget.
+    let mut place = |fields: Vec<(Ty, Tm)>| {
+        let mut next = 0_u128;
+        fields
+            .into_iter()
+            .map(|(ty, v)| {
+                let (n, align) = layout::dimensions(&mut k.layout_declarations(st), &ty)?;
+                let offset = next.next_multiple_of(align);
+                next = offset + n;
+                Some((ty, v, offset))
+            })
+            .collect::<Option<Vec<_>>>()
+    };
+    let left = place(left).ok_or(unknown)?;
+    let right = place(right).ok_or(unknown)?;
+    let steps = match left.len().cmp(&right.len()) {
+        std::cmp::Ordering::Less => return Err(MISSING_FIELD),
+        std::cmp::Ordering::Equal => vec![true; left.len()],
+        std::cmp::Ordering::Greater => {
+            super::coerce::field_route(k, st, &left, &right).ok_or(MISSING_FIELD)?
         }
-        let image = k.image(st, &t);
-        goals.push(kernel::eq(st, image, v, w));
+    };
+    replay_fields(k, st, left, right, steps)
+}
+
+/// Replay Kernel.Protection.projectFields independently of the
+/// proposal, including coverage of the entire source and target.
+fn replay_fields(
+    k: &Kernel<'_>,
+    st: &mut Store,
+    left: Vec<(Ty, Tm, u128)>,
+    right: Vec<(Ty, Tm, u128)>,
+    steps: Vec<bool>,
+) -> Result<Tm, &'static str> {
+    if left.len() != steps.len() {
+        return Err(MISSING_FIELD);
+    }
+    let mut goals = vec![];
+    let mut dst = right.into_iter().peekable();
+    for ((t, v, offset), keep) in left.into_iter().zip(steps) {
+        let matches = dst.peek().is_some_and(|(u, _, p)| t == *u && offset == *p);
+        if matches != keep {
+            return Err(MISSING_FIELD);
+        }
+        if keep {
+            let (_, w, _) = dst.next().ok_or(MISSING_FIELD)?;
+            let image = k.image(st, &t);
+            goals.push(kernel::eq(st, image, v, w));
+        } else if treatment(&t) != Treatment::Data {
+            return Err("this move cannot preserve a protected part");
+        }
+    }
+    if dst.next().is_some() {
+        return Err(MISSING_FIELD);
     }
     Ok(goals
         .into_iter()
@@ -389,6 +439,42 @@ mod tests {
             indices: vec![],
             evidence: Default::default(),
         }
+    }
+
+    #[test]
+    fn replay_refuses_wrong_offsets_truncated_routes_and_dropped_empty_arrays() {
+        let p = Program::default();
+        let mut st = Store::new();
+        let k = Kernel::new(&mut st, &p);
+        let x = mk::c(&mut st, "Bool.true", &[]);
+        let one = (Ty::Bool, x, 0);
+        let two = (Ty::Bool, x, 1);
+        let z = (
+            Ty::Array {
+                elem: Box::new(Ty::Bool),
+                len: Len::Lit { n: 0 },
+            },
+            x,
+            1,
+        );
+        let mut replay = |a, b, steps| replay_fields(&k, &mut st, a, b, steps).is_ok();
+        assert!(replay(
+            vec![one.clone(), two.clone()],
+            vec![one.clone()],
+            vec![true, false]
+        ));
+        assert!(!replay(vec![one.clone()], vec![two.clone()], vec![true]));
+        assert!(!replay(
+            vec![one.clone(), two],
+            vec![one.clone()],
+            vec![true]
+        ));
+        assert!(!replay(
+            vec![one.clone(), z],
+            vec![one.clone()],
+            vec![true, false]
+        ));
+        assert!(!replay(vec![], vec![one], vec![]));
     }
 
     #[test]

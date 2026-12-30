@@ -491,6 +491,35 @@ enum Evidence {
     Pair(Nat, Nat, Evidence),
 }
 
+// A field route consumes every source position, including positions
+// of size zero. Each pair is a local type key and an absolute offset.
+// The checker independently verifies every equality and refuses to
+// forget a protected occurrence, even if this function suggests it.
+#[derive(Logical)]
+enum FieldRoute {
+    Missing,
+    End,
+    Keep(FieldRoute),
+    Forget(FieldRoute),
+}
+
+logic fn field_route(source: Evidence, target: Evidence) -> FieldRoute {
+    match source {
+        Evidence::Empty => match target {
+            Evidence::Empty => FieldRoute::End,
+            _ => FieldRoute::Missing,
+        },
+        Evidence::Pair(t, p, rest) => match target {
+            Evidence::Pair(u, q, tail) => if decide!(t === u && p === q) {
+                FieldRoute::Keep(field_route(rest, tail))
+            } else {
+                FieldRoute::Forget(field_route(rest, target))
+            },
+            Evidence::Empty => FieldRoute::Forget(field_route(rest, target)),
+        },
+    }
+}
+
 #[derive(Logical)]
 enum Route {
     Missing,
