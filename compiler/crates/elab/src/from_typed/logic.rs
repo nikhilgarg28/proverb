@@ -49,6 +49,7 @@ pub(super) enum Sort {
 pub(super) struct Scope<'s> {
     /// The locals of the logic: the generic group, `needs` and `gives`.
     pub logical: &'s [t::LocalId],
+    pub(super) opaque: &'s [(t::NodeId, t::OpaqueUse)],
     /// The run-time locals whose model a term may take: the parameters and
     /// the result of a signature; none in a body yet.
     pub modeled: &'s [t::LocalId],
@@ -586,6 +587,7 @@ impl<'s> Scope<'s> {
     ) -> Scope<'s> {
         Scope {
             logical,
+            opaque: &[],
             modeled,
             names,
             parts: vec![],
@@ -1170,7 +1172,7 @@ impl Types<'_> {
             t::Ty::Param(_) | t::Ty::Snap(_) | t::Ty::Arrow { .. } | t::Ty::Ptr(_) => {
                 Sort::Other(ty)
             }
-            t::Ty::Tuple(_) => Sort::Other(ty),
+            t::Ty::Tuple(_) | t::Ty::Array { .. } | t::Ty::Slice(_) => Sort::Other(ty),
             t::Ty::Assoc { args, .. }
                 if matches!(args.first().map(|a| self.d.ty(*a)), Some(t::Ty::Param(_)))
                     || args.first().is_some_and(|a| self.bound_param(*a).is_some()) =>
@@ -1259,6 +1261,7 @@ impl Types<'_> {
                 })
             }
             t::Ty::Snap(u) => self.snapshot_type(node, *u),
+            t::Ty::Array { .. } | t::Ty::Slice(_) => self.model_type(node, ty),
             t::Ty::Ptr(_) => self.snapshot_type(node, ty),
             t::Ty::Arrow { .. } => self.arrow_component(node, ty, None),
             // `<a as I<..>>::N`: the variable Core gives the bound `a: I`
@@ -7578,7 +7581,21 @@ impl Types<'_> {
             }
             return self.model(inner, s);
         }
-        self.snapshot(inner, s)
+        let value = self.snapshot(inner, s)?;
+        // Keep an explicitly requested snapshot distinct from its model
+        // even when the private reader is the identity. This ascription
+        // specializes by ordinary let reduction in Core.
+        if let Ok(i) = s.opaque.binary_search_by_key(&inner.node, |x| x.0)
+            && let Some((public, _)) = &s.opaque[i].1.public
+            && let Ok(ty) = self.snapshot_type(inner.node, *public)
+        {
+            return Ok(c::TmTree::LetE {
+                ty: Arc::new(ty),
+                value: Arc::new(value),
+                body: Arc::new(c::TmTree::Bound { i: 0 }),
+            });
+        }
+        Ok(value)
     }
 
     /// A value of `ty` is a logical value, its own snapshot and model, also
@@ -11881,7 +11898,7 @@ pub(super) fn const_terms(w: u32, n: &c::Len) -> [c::TmTree; 2] {
 }
 
 /// [`type_vars`] as binders, each with its type at the pointer width `w`.
-fn type_var_binders(w: u32, a: &str) -> [(String, c::TmTree); 8] {
+pub(super) fn type_var_binders(w: u32, a: &str) -> [(String, c::TmTree); 8] {
     let var = |x: &str| c::TmTree::Var { x: x.to_string() };
     let sort = c::TmTree::Sort { u: 1 };
     let [

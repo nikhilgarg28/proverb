@@ -199,7 +199,7 @@ fn within(st: &mut Store, m: Tm, at: Tm, list: Tm) -> Option<((Tm, Tm), Tm)> {
 
 /// The numeral that an index written out is, itself or as the value of its
 /// snapshot.
-fn index_numeral(st: &Store, t: Tm) -> Option<u128> {
+pub(super) fn index_numeral(st: &Store, t: Tm) -> Option<u128> {
     let t = args_of(st, t, "PSigma.fst")
         .and_then(|[_, _, pair]| args_of(st, pair, "PSigma.mk"))
         .map_or(t, |[_, _, n, _]| n);

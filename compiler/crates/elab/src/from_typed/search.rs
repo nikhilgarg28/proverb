@@ -700,6 +700,12 @@ impl AbstractSnapshots {
                 },
             );
             out.models.insert(image, v);
+            let reduced = Self::projected(k, st, v);
+            if reduced != v {
+                let info = out.snapshots[&v];
+                out.snapshots.entry(reduced).or_insert(info);
+                out.models.insert(Self::projected(k, st, image), reduced);
+            }
             // Contract instantiation uses the general reader, whereas a
             // source expression can use the direct conversion. Both denote
             // the model of this same snapshot.
@@ -707,6 +713,22 @@ impl AbstractSnapshots {
             let applied = mk::app(st, f, v);
             let contract = Self::beta(st, applied);
             out.models.insert(contract, v);
+        }
+        // A case introduces both a payload and a constructor equation.
+        // The constructor is built by Core rather than a source expression.
+        for (_, fact) in l {
+            if let Some([_, lhs, rhs]) = prop_of(fact).and_then(|p| eq_parts(st, p)) {
+                for (source, constructed) in [(lhs, rhs), (rhs, lhs)] {
+                    if let Some(&info) = out.snapshots.get(&source)
+                        && matches!(
+                            st.tm_view(constructed),
+                            View::Variant { .. } | View::Record { .. }
+                        )
+                    {
+                        out.snapshots.entry(constructed).or_insert(info);
+                    }
+                }
+            }
         }
         // Call contracts can use a definitionally equal reader with
         // different internal conversions. Compare the functions only,
@@ -760,9 +782,14 @@ impl AbstractSnapshots {
                     L::Snap { s }
                 }
                 _ if declared.is_some() => entry(st, declared?.snapshot),
-                _ => out.generalize(st, ty),
+                _ => out.generalize(k, st, ty),
             };
             out.scope.push((name.clone(), ty));
+            // A single unusable fact must not invalidate unrelated proofs.
+            // Never fall back to the representation-specific proposition.
+            if k.context_error(st, &out.scope).is_some() {
+                out.scope.pop();
+            }
         }
         // A fact about a private type can imply an unrelated proposition
         // by contradiction. The entire context must stay parametric even
@@ -801,17 +828,41 @@ impl AbstractSnapshots {
                 let v = st.name(v).to_owned();
                 mk::variant(st, s, &v, &values)
             }
+            (View::SetField { t, f, v }, _) => {
+                let t = self.snapshot(st, t);
+                let v = self.snapshot(st, v);
+                st.tm(View::SetField { t, f, v })
+            }
             (View::App { .. }, _) => {
                 // Dependent constructors carry their type arguments explicitly.
                 let mut annotations = FxMap::default();
                 Self::annotations(st, info.concrete.0, info.snapshot.0, &mut annotations);
-                replace(st, t, &|_, _| false, &mut |st, u, _| {
-                    if u != t && self.snapshots.contains_key(&u) {
-                        Some(self.snapshot(st, u))
-                    } else {
-                        annotations.get(&u).copied()
+                // Index and bound arguments are independent of the
+                // element type. Retain them verbatim even when their
+                // proofs mention the private representation.
+                let mut independent = FxMap::default();
+                visit(st, t, &mut |u, _| {
+                    if let Some([_, _, i, h]) = args_of(st, u, "List.get") {
+                        independent.insert(i, ());
+                        independent.insert(h, ());
                     }
-                })
+                    if let Some([_, _, i, _]) = args_of(st, u, "List.modify") {
+                        independent.insert(i, ());
+                    }
+                    false
+                });
+                replace(
+                    st,
+                    t,
+                    &|_, id| independent.contains_key(&Tm::from(id)),
+                    &mut |st, u, _| {
+                        if u != t && self.snapshots.contains_key(&u) {
+                            Some(self.snapshot(st, u))
+                        } else {
+                            annotations.get(&u).copied()
+                        }
+                    },
+                )
             }
             _ => t,
         }
@@ -855,6 +906,13 @@ impl AbstractSnapshots {
     }
 
     fn public_term(&self, st: &mut Store, t: Tm) -> Option<(Tm, Tm)> {
+        if let View::LetE { ty, value, body } = st.tm_view(t)
+            && matches!(st.tm_view(body), View::Bound { i: 0 })
+            && let Some(info) = self.snapshots.get(&value)
+            && info.snapshot == ty
+        {
+            return Some((ty, self.snapshot(st, value)));
+        }
         let source = t;
         let t = beta_head(st, t);
         let v = self
@@ -882,33 +940,176 @@ impl AbstractSnapshots {
         Some((info.snapshot, self.snapshot(st, t)))
     }
 
-    fn term(&self, st: &mut Store, t: Tm) -> Tm {
-        replace(st, t, &|_, _| false, &mut |st, p, _| {
-            if let Some([_, x, y]) = eq_parts(st, p)
-                && let Some((a, x)) = self.public_term(st, x)
-                && let Some((b, y)) = self.public_term(st, y)
-                && a == b
-            {
-                return Some(tm!(st,["Eq" @[1] a x y]));
+    /// Re-infer a call's type arguments from its public arguments. Match
+    /// the formal domains by position. Replacing occurrences of the private
+    /// type globally would also rewrite unrelated arguments of that type.
+    fn application(
+        &self,
+        k: &c::kernel::Kernel<'_>,
+        st: &mut Store,
+        f: Tm,
+        args: &[Tm],
+    ) -> Option<Tm> {
+        let (mut signature, _) = k.type_of(st, &self.scope, &f)?;
+        let mut params = vec![];
+        let mut positions = vec![];
+        for (i, &arg) in args.iter().enumerate() {
+            let (domain, body) = pi(st, signature)?;
+            let actual = if matches!(st.tm_view(domain), View::Sort { u: 1 }) {
+                let name = format!("$infer{i}");
+                let var = mk::var(st, &name);
+                params.push((name, None));
+                positions.push(i);
+                var
+            } else {
+                if !params.is_empty()
+                    && !has_loose(st, arg)
+                    && let Some((ty, _)) = k.type_of(st, &self.scope, &arg)
+                {
+                    let ty = beta_head(st, ty);
+                    first_order_match(st, domain, ty, &mut params);
+                }
+                arg
+            };
+            signature = instantiate(st, body, actual);
+        }
+        let mut fixed = args.to_vec();
+        for (i, (_, ty)) in positions.into_iter().zip(params) {
+            if let Some(ty) = ty {
+                fixed[i] = ty;
             }
-            self.public_term(st, p).map(|(_, v)| v)
-        })
+        }
+        (fixed != args).then(|| mk::apps(st, f, fixed))
     }
 
-    fn generalize(&self, st: &mut Store, t: &c::LogicalTy) -> c::LogicalTy {
+    // Read through source constructors before looking up the snapshot.
+    // Only project written components. Never reduce a private parameter.
+    fn projected(k: &c::kernel::Kernel<'_>, st: &mut Store, t: Tm) -> Tm {
+        let mut t = written_fields(k.snaps(), st, t, &mut FxMap::default());
+        // A read may expose another read, in either order. Every
+        // successful projection removes at least one constructor.
+        loop {
+            let before = t;
+            t = replace(st, t, &|_, _| false, &mut |st, v, _| {
+                let [_, mut list, i, _] = args_of(st, v, "List.get")?;
+                if let Some([_, _, pair]) = args_of(st, list, "PSigma.fst")
+                    && let Some([_, _, values, _]) = args_of(st, pair, "PSigma.mk")
+                {
+                    list = values;
+                }
+                let mut n = super::arrays::index_numeral(st, i)?;
+                loop {
+                    if let Some([_, old, at, update]) = args_of(st, list, "List.modify") {
+                        if n == super::arrays::index_numeral(st, at)? {
+                            let View::Lam { body, .. } = st.tm_view(update) else {
+                                return None;
+                            };
+                            return unshift(st, body, 1);
+                        }
+                        list = old;
+                        continue;
+                    }
+                    let [_, x, rest] = args_of(st, list, "List.Cons")?;
+                    if n == 0 {
+                        return Some(x);
+                    }
+                    list = rest;
+                    n -= 1;
+                }
+            });
+            t = written_fields(k.snaps(), st, t, &mut FxMap::default());
+            if t == before {
+                return t;
+            }
+        }
+    }
+
+    fn term(&self, k: &c::kernel::Kernel<'_>, st: &mut Store, t: Tm) -> Tm {
+        fn go(
+            view: &AbstractSnapshots,
+            k: &c::kernel::Kernel<'_>,
+            st: &mut Store,
+            id: Id,
+            memo: &mut FxMap<Id, Id>,
+        ) -> Id {
+            if let Some(&done) = memo.get(&id) {
+                return done;
+            }
+            let result = if terms::is_tm(st, id)
+                && let Some([_, x, y]) = eq_parts(st, Tm::from(id))
+                && let Some((a, x)) = view.public_term(st, x)
+                && let Some((b, y)) = view.public_term(st, y)
+                && a == b
+            {
+                tm!(st,["Eq" @[1] a x y]).0
+            } else if terms::is_tm(st, id)
+                && let Some((_, v)) = view.public_term(st, Tm::from(id))
+            {
+                v.0
+            } else {
+                let mapped = st.map_children(id, &mut |st, c, _| go(view, k, st, c, memo));
+                if mapped != id
+                    && terms::is_tm(st, mapped)
+                    && let View::Record { s, values } = st.tm_view(Tm::from(mapped))
+                    && let ShapeView::Record { name, fields } = st.shape_view(s)
+                    && st.name(name) == "()"
+                {
+                    let mut parts = mk::parts_named(st, fields);
+                    for ((_, shape), value) in parts.iter_mut().zip(st.tms_items(values)) {
+                        if let Some((ty, _)) = k.type_of(st, &view.scope, &value) {
+                            let ty = beta_head(st, ty);
+                            *shape = mk::scalar(st, ty);
+                        }
+                    }
+                    let s = mk::record_shape(st, "()", &parts);
+                    st.tm(View::Record { s, values }).0
+                } else if terms::is_tm(st, mapped)
+                    && (mapped != id || st.info(mapped).has_var())
+                    && let View::App { f, args } = st.tm_view(Tm::from(mapped))
+                    && matches!(st.tm_view(f), View::Const { .. })
+                    && let Some(call) = view.application(k, st, f, &st.args_items(args))
+                {
+                    call.0
+                } else {
+                    mapped
+                }
+            };
+            memo.insert(id, result);
+            result
+        }
+        let t = Self::projected(k, st, t);
+        Tm::from(go(self, k, st, t.0, &mut FxMap::default()))
+    }
+
+    fn generalize(
+        &self,
+        k: &c::kernel::Kernel<'_>,
+        st: &mut Store,
+        t: &c::LogicalTy,
+    ) -> c::LogicalTy {
         use c::LogicalTy as L;
         match t {
-            L::Ty { r#type } => prop(self.term(st, *r#type)),
+            L::Ty { r#type } => prop(self.term(k, st, *r#type)),
             L::Defined { r#type, value } => {
-                let ty = self.generalize(st, r#type);
+                let ty = self.generalize(k, st, r#type);
                 // A preceding checked fact is available at its public
                 // proposition. Its proof term has already been specialized.
                 if ty != **r#type {
                     ty
                 } else {
+                    let public = self.term(k, st, *value);
+                    let ty = if public != *value
+                        && !k.proof_type(st, &self.scope, &ty)
+                        && let Some((ty, _)) = k.type_of(st, &self.scope, &public)
+                    {
+                        let ty = beta_head(st, ty);
+                        entry(st, ty)
+                    } else {
+                        ty
+                    };
                     L::Defined {
                         r#type: ty.into(),
-                        value: self.term(st, *value),
+                        value: public,
                     }
                 }
             }
@@ -1000,7 +1201,7 @@ impl c::check::Search for FactSearch {
             }
         };
         if let Some(view) = AbstractSnapshots::capture(kernel, st, &l, a) {
-            let goal = view.generalize(st, a);
+            let goal = view.generalize(kernel, st, a);
             let proof = prove(st, &view.scope, &goal)?;
             kernel
                 .check(st, &view.scope, &proof, &goal)

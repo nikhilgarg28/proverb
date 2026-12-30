@@ -777,6 +777,7 @@ fn opaque_constructor_products_preserve_public_equations() {
 struct M<T> { v:T, n:u32 }
 #[derive(Copy)]
 enum E<T> { L(T), R }
+logic fn id<T: Logical + Copy>(x:T)->T {x}
 fn same<T:Copy>(x:T)->(r:T) gives(@(r === x)) { x }
 fn main() {}
 ",
@@ -803,6 +804,9 @@ fn main() {}
                     prove!(p === q);
                     prove!(p === r);
                     prove!(p === t);
+                    prove!(id(p) === id(q));
+                    prove!(id(p) === id(r));
+                    prove!(id(p) === id(t));
                 }}\n",
                     make("a"),
                     make("a"),
@@ -858,6 +862,142 @@ fn main(){{let a={source};let b={source};{claim}}}"
                     "{ty} {source} {claim}: {err}"
                 );
             }
+        }
+    }
+}
+
+#[test]
+fn opaque_results_in_allocating_containers() {
+    let w = Workspace::new();
+    for source in ["1u32", "one()"] {
+        w.write(
+            "main.prvb",
+            r#"
+trait Show { fn show(&self) -> u32; fn end(self); }
+impl Show for u32 { fn show(&self) -> u32 { self } fn end(self) {} }
+fn one() -> Some<|S: Show| -> S> { 1u32 }
+fn eat<T: Show>(b: Box<T, Malloc>) needs(&Heap, &Abort) { b.into_inner().end() }
+fn boxed<T: ?Discard>(b: Box<T, Malloc>) -> Box<T, Malloc> { b }
+fn vector<T>(x:T) -> Vec<T,Malloc> needs(&Heap,&Abort) {
+    let mut v:Vec<T,Malloc> = Vec::new();
+    v.push(x).or_abort();
+    v
+}
+fn main() needs(Heap, Abort) {
+    eat(Box::new(VALUE).or_abort());
+    let b: Any<|S:Show| -> Box<S,Malloc>> = Any(Box::new(VALUE).or_abort());
+    let Any(inner) = b;
+    eat(inner);
+    let pair = boxed(Box::new((VALUE,1u32)).or_abort());
+    let (x,n) = pair.into_inner();
+    x.end();
+    let nested = boxed(Box::new(boxed(Box::new(VALUE).or_abort())).or_abort());
+    eat(nested.into_inner());
+    let mut v = vector(VALUE);
+    if let Some(y) = v.pop() { y.end(); }
+    v.clear();
+    v.deinit();
+}
+"#
+            .replace("VALUE", source),
+        );
+        let out = w.run(&["check", "main.prvb"]);
+        assert!(
+            out.status.success(),
+            "{source}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+}
+
+#[test]
+fn opaque_proofs_follow_values_through_control_flow_and_updates() {
+    let w = Workspace::new();
+    let prelude = r#"
+#[derive(Copy)]
+struct M<T> { v:T, n:u32 }
+fn same<T:Copy>(x:T) -> (r:T) gives(@(r === x)) { x }
+logic fn id<T:Logical + Copy>(x:T) -> T { x }
+fn echo<T:Copy>(x:T) -> (r:T) gives(@(id(r) === id(x))) { x }
+fn main() {}
+"#;
+    // Keep witnesses with the same representation as the ordinary fields,
+    // the integer bounds proofs, and the containers under test.
+    for hidden in [
+        "generic",
+        "3u32",
+        "true",
+        "()",
+        "(1u32,2u32)",
+        "[1u32,2u32]",
+    ] {
+        let caller = |i: usize, body: &str| {
+            if hidden == "generic" {
+                format!("fn f{i}<S:Copy>(n:u32,a:S,c:S){{{body}}}\n")
+            } else {
+                format!("fn f{i}(n:u32){{let a=mk();let c=mk();{body}}}\n")
+            }
+        };
+        let mut header = prelude.to_string();
+        if hidden != "generic" {
+            header.push_str(&format!("fn mk()->Some<|S:Copy|->S>{{{hidden}}}\n"));
+        }
+        let mut valid = header.clone();
+        for (i, body) in [
+            "let mut x=a; if n<5 { x=c; } let b=same(x); if n<10 { let m=n+1; } prove!(b===x);",
+            "let mut x=a; while n<5 { let b=same(x); prove!(b===x); x=c; } let b=same(x); prove!(x===b);",
+            "let mut x=a; while n<5 { x=same(x); } let b=same(x); if n<10 { let m=n+1; }",
+            "let x=if n<4 {a} else {c}; let b=same(x); prove!(b===x);",
+            "if let Some(x)=Some(a) { prove!(x===a); let b=same(x); if n<10 { let m=n+1; } }",
+            "let p=[a,a]; let q=p[1]; prove!(p[0]===a); prove!(q===a);",
+            "let mut p=M {v:a,n:1}; p.n=2; prove!(p.v===a); p.v=c; prove!(p.n===2u32);",
+            "let mut p=M {v:a,n:1}; if n<10 {p.n=2;} prove!(p.v===a);",
+            "let b=echo(a); if n<10 {let m=n+1;} prove!(id(b)===id(a));",
+            "prove!(id(a)===id(a));",
+            "let x=Some(a);let y=same(x);prove!(id(x)===id(y));",
+            "let x=id(a); prove!(x===x);",
+            "let x=snap!(a); let y=snap!(a); prove!(id(x)===id(y));",
+            "let p=[[a,a],[c,c]]; let q=p[1]; prove!(q[0]===c); prove!(p[1][0]===c);",
+            "let mut p=M{v:a,n:1}; p.n=2; let q=same(p); prove!(p===q);",
+            "let mut p=[a,a]; p[1]=c; let q=same(p); prove!(p===q);",
+            "let mut p=M{v:a,n:1}; p.v=c; let q=M{v:c,n:1}; prove!(p===q);",
+            "let mut p=M{v:a,n:1}; if n<5 {p.v=c;} let q=same(p); prove!(p===q);",
+            "prove!(id((a,1u32))===id((a,1u32)));",
+            "let p=[a,c]; prove!(id(p[0])===id(a));",
+            "let mut p=[a,a]; p[0]=c; prove!(p[0]===c); prove!(p[1]===a);",
+            "let mut p=M {v:a,n:1}; if n<10 {p.v=c;} let b=same(p.v); prove!(p.v===b);",
+            "let mut p=M {v:a,n:1}; while n<10 {p.v=c;} let b=same(p.v); prove!(b===p.v);",
+            "let p=[(a,1u32),(c,2u32)]; let (v,m)=p[1]; prove!(v===c);",
+        ].into_iter().enumerate() {
+            valid.push_str(&caller(i,body));
+        }
+        w.write("main.prvb", valid);
+        let out = w.run(&["check", "main.prvb"]);
+        assert!(
+            out.status.success(),
+            "{hidden}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        // Check negatives separately so a failure cannot mask another claim.
+        for body in [
+            "let x=if n<4 {a} else {c}; prove!(x===a);",
+            "let p=[a,c]; prove!(p[1]===a);",
+            "let mut p=M {v:a,n:1}; p.v=c; prove!(p.v===a);",
+            "if let Some(x)=Some(a) { prove!(x===c); }",
+            "let b=echo(a); prove!(id(b)===id(c));",
+            "let mut p=[a,c]; p[0]=c; prove!(p[0]===a);",
+            "let mut p=M{v:a,n:1}; if n<5 {p.v=c;} prove!(p.v===a);",
+            "let x=snap!(a); let y=snap!(c); prove!(id(x)===id(y));",
+            // A model equality gives no equality of snapshots.
+            "let b=same(a); prove!(id(snap!(b))===id(snap!(a)));",
+        ] {
+            w.write("main.prvb", format!("{header}{}", caller(0, body)));
+            let out = w.run(&["check", "main.prvb"]);
+            let err = String::from_utf8_lossy(&out.stderr);
+            assert!(
+                !out.status.success() && err.contains("P0312") && !err.contains("P09"),
+                "{hidden}, {body}: {err}"
+            );
         }
     }
 }

@@ -11044,6 +11044,8 @@ struct Body<'a> {
     /// Core sees these moves as a read followed by a clear. Preserve
     /// the distinction for diagnosing a later use of the local.
     opaque_moves: BTreeSet<String>,
+    /// Source types of fields that can be listed independently at a join.
+    opaque_fields: BTreeMap<String, BTreeMap<Vec<String>, (t::NodeId, t::TyId)>>,
     opaque: &'a [(t::NodeId, t::OpaqueUse)],
     opaque_linear: BTreeMap<String, Vec<Vec<String>>>,
     moved_reads: Vec<t::NodeId>,
@@ -11911,6 +11913,7 @@ impl<'a> Body<'a> {
             exits: BTreeMap::new(),
             used_up: BTreeMap::new(),
             opaque_moves: BTreeSet::new(),
+            opaque_fields: BTreeMap::new(),
             moved_reads: vec![],
             leaving: None,
             tuples: BTreeSet::new(),
@@ -12061,19 +12064,15 @@ impl<'a> Body<'a> {
                 if !declared.insert(name.clone()) {
                     continue;
                 }
-                let Ok([snap, model, reader, ..]) = self.tys.type_arg_terms(*node, *ty) else {
+                let Ok(args) = self.tys.type_arg_terms(*node, *ty) else {
                     continue;
                 };
-                let sort = c::terms::mk::sort(self.st, 1);
-                let snap = self.id(&snap);
-                let model = self.id(&model);
-                let reader = self.id(&reader);
-                let a = c::terms::mk::var(self.st, name);
-                let r = c::terms::mk::var(self.st, &c::kernel::model_name(name));
-                let arrow = c::terms::mk::pi(self.st, a, r);
-                self.let_known(name.clone(), sort, snap);
-                self.let_known(c::kernel::model_name(name), sort, model);
-                self.let_known(c::kernel::model_fn_name(name), arrow, reader);
+                // Readers of nested types can mention layout and exact type
+                // arguments as well as the snapshot and model.
+                let binders = logic::type_var_binders(self.tys.env.pointer_width, name);
+                for ((x, ty), value) in binders.into_iter().zip(args) {
+                    self.let_fact(x, &ty, &value);
+                }
             }
         }
         // a logical parameter that is `mut` is a kept binding
@@ -14098,6 +14097,17 @@ impl<'a> Body<'a> {
         if self.linear_left(&x, &fs) {
             return Err(self.unconsumed_linear());
         }
+        // A join can give a field its own name, independently of the
+        // aggregate that contains it. Retain its source type too.
+        if self
+            .source_use(value.node)
+            .is_some_and(|u| u.public.is_some())
+        {
+            self.opaque_fields
+                .entry(x.clone())
+                .or_default()
+                .insert(fs.clone(), (value.node, value.ty));
+        }
         // When the aggregate is still whole after evaluating the RHS,
         // replace just this field. Opening its parent would also require
         // exclusive access to every sibling (values.alias.exclusive).
@@ -14188,6 +14198,8 @@ impl<'a> Body<'a> {
                 parent.remove(&inner[depth - 1]);
             }
         }
+        // Only the closed record has a snapshot.
+        self.record_local(&x);
         for t in olds {
             self.drop_local(&t)?;
         }
@@ -14233,11 +14245,17 @@ impl<'a> Body<'a> {
         let old = self.temp(ty);
         // The place changes too: a join after this lists it.
         self.wrote(&p);
+        let owner = root(&p)
+            .filter(|_| !self.opaque.is_empty())
+            .map(str::to_owned);
         self.write_at(
             e.node,
             c::Place::Loc { x: old.clone() },
             c::RVal::Replace { p, o },
         );
+        if let Some(x) = owner {
+            self.record_local(&x);
+        }
         self.drop_local(&old)?;
         self.unit_into(dest);
         Ok(())
@@ -16204,6 +16222,35 @@ impl<'a> Body<'a> {
         r
     }
 
+    /// A write to a subplace, a control-flow merge and a loop header can
+    /// all change the snapshot without evaluating a new source expression.
+    fn record_local(&mut self, x: &str) {
+        if !self.opaque.is_empty()
+            && self.seg.flow.whole.contains(x)
+            && let Some(i) = self.names.iter().position(|name| name == x)
+        {
+            let local = &self.locals[i];
+            let root = c::Place::Loc { x: x.to_owned() };
+            self.record_opaque(local.node, local.ty, &root);
+            if let Some(fields) = self.opaque_fields.get(x).cloned() {
+                for (path, (node, ty)) in fields {
+                    let place = path
+                        .into_iter()
+                        .fold(root.clone(), |p, f| c::Place::Field { p: Box::new(p), f });
+                    self.record_opaque(node, ty, &place);
+                }
+            }
+        }
+    }
+
+    fn record_listed(&mut self, listed: &[c::Listed]) {
+        if !self.opaque.is_empty() {
+            for x in listed.iter().map(|l| &l.place).collect::<BTreeSet<_>>() {
+                self.record_local(x);
+            }
+        }
+    }
+
     /// Keep the source abstraction on each newly bound witness, including
     /// parts extracted by a pattern from a compound return value.
     fn record_opaque(&mut self, node: t::NodeId, ty: t::TyId, place: &c::Place) {
@@ -17012,6 +17059,11 @@ impl<'a> Body<'a> {
     ) -> R<()> {
         let (flow, listed) = self.merge(scope, arrivals)?;
         let kept = self.join_kept(&j, &mut params)?;
+        let listed_places = if self.opaque.is_empty() {
+            vec![]
+        } else {
+            listed.clone()
+        };
         self.push(Frame::Join {
             j,
             listed,
@@ -17019,6 +17071,7 @@ impl<'a> Body<'a> {
             rest,
         });
         self.seg.flow = flow;
+        self.record_listed(&listed_places);
         self.after_kept(kept)
     }
 
@@ -17362,6 +17415,11 @@ impl<'a> Body<'a> {
                     fx.seg.flow.dirty.remove(h);
                     proved.extend(prop.map(|prop| (*h, prop)));
                 }
+                if !fx.opaque.is_empty() {
+                    for x in &head.scope {
+                        fx.record_local(x);
+                    }
+                }
                 fx.after_kept(proved)?;
                 body(fx, i)?;
                 Ok(params)
@@ -17514,6 +17572,11 @@ impl<'a> Body<'a> {
         };
         params.extend(kept_params);
         inits.extend(kept_inits);
+        let exit_places = if self.opaque.is_empty() {
+            vec![]
+        } else {
+            exit_listed.clone()
+        };
         self.push(Frame::Loop {
             l,
             listed,
@@ -17524,6 +17587,7 @@ impl<'a> Body<'a> {
             body: stmt,
         });
         self.seg.flow = flow;
+        self.record_listed(&exit_places);
         self.after_kept(proved)?;
         if let Some(z) = never {
             let t = self.id(&c::TmTree::Var { x: z });
@@ -17602,6 +17666,11 @@ impl<'a> Body<'a> {
             K::FreshField { mode, value, path } => self.fresh_field(e, *mode, value, path),
             K::Use { mode, place } if !later => {
                 let p = self.place(place)?;
+                if matches!(p, c::Place::Field { .. })
+                    && root(&p).is_some_and(|x| self.seg.flow.whole.contains(x))
+                {
+                    self.record_opaque(e.node, e.ty, &p);
+                }
                 Ok(match mode {
                     t::UseMode::Copy => c::Operand::Copy { p },
                     t::UseMode::Move => {
@@ -19883,6 +19952,7 @@ impl<'a> Body<'a> {
         let own = self.next_id;
         let mut s = logic::Scope::in_body(&self.contract, &self.names, own);
         s.goal = goal;
+        s.opaque = self.opaque;
         s.parts = parts;
         s.entry = self.entry_params();
         s.prerequisites = Some(vec![]);

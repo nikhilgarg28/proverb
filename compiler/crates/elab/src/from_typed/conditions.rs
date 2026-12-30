@@ -1110,6 +1110,7 @@ impl<'b> Body<'b> {
         let came = params.first().map(|(x, _)| mk::var(self.st, x));
         let known = self.scoped_facts.len();
         let ((saved, start, out), path) = self.on_path(flow, |fx| {
+            fx.record_listed(&listed);
             let kept = fx.join_kept(&j, &mut params)?;
             if common {
                 fx.keep_common(&mut params);
