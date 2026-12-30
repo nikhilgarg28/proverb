@@ -972,31 +972,133 @@ logic fn restore_parts<A: ?Discard, B: ?Discard>(
     }
 }
 
-// The structural loan keeps the existing count and release rules.
-// Its two selectors are proofs. Neither executes on entry or release.
-#[attr(Lang { item: "mem.coerce_mut" })]
-fn edit_image<A: ?Discard, B: ?Discard>(
-    a: &mut A,
-    post: Snap<A> -> Snap<B> -> Prop,
-) -> (b: &mut B)
-    needs(
-        @(coerces<A, B>()),
-        @(returns<A, B>()),
-        @(forall |x: Snap<A>| forall |y: Snap<B>| post(x)(y) ==> same_parts<A, B>(x, y)),
-        @(
-            layout_fits<A>() ==> layout_fits<B>()
-                ==> request<B>(|y: Snap<B>| reinterprets<A, B>(snap!(a), y), post(snap!(a)))
-        ),
-        @(
+// Structural edits use the part count fixed when the loan starts.
+logic fn parts_edit<A: ?Discard, B: ?Discard>(post: Snap<A> -> Snap<B> -> Prop) -> Prop {
+    coerces<A, B>() && returns<A, B>()
+        && (forall |x: Snap<A>| forall |y: Snap<B>| post(x)(y) ==> same_parts<A, B>(x, y))
+        && (
             forall |y: Snap<B>|
-                layout_fits<B>() ==> layout_fits<A>() ==> takes<B, A>(y)
-                    ==> request<A>(|x: Snap<A>| reinterprets<B, A>(y, x), |x: Snap<A>| post(x)(y))
+                layout_fits<B>()
+                    ==> layout_fits<A>()
+                        ==> takes<B, A>(y)
+                            ==> request<A>(
+                                |x: Snap<A>| reinterprets<B, A>(y, x),
+                                |x: Snap<A>| post(x)(y),
+                            )
+        )
+}
+
+// Freeze the setter at the input. Its range is a closed domain for
+// this loan. Every replacement must have the same image in both
+// directions. The equation with read makes the setter injective.
+logic fn whole_edit<A: ?Discard, B: ?Discard>(
+    a: Snap<A>,
+    post: Snap<A> -> Snap<B> -> Prop,
+) -> Prop {
+    layout_align<B>() === layout_align<A>()
+        && (
+            exists |read: Snap<A> -> Snap<B>|
+                exists |write: Snap<B> -> Snap<A>|
+                    write(read(a)) === a && (forall |y: Snap<B>| read(write(y)) === y)
+                        && (forall |y: Snap<B>| reinterprets<B, A>(y, write(y)))
+                        && (forall |y: Snap<B>| reinterprets<A, B>(write(y), y))
+                        && (forall |x: Snap<A>| forall |y: Snap<B>| post(x)(y) <==> x === write(y))
+        )
+}
+
+#[attr(Lang { item: "mem.coerce_mut" })]
+fn edit_image<A: ?Discard, B: ?Discard>(a: &mut A, post: Snap<A> -> Snap<B> -> Prop) -> (b: &mut B)
+    needs(
+        @(parts_edit<A, B>(post) || whole_edit<A, B>(snap!(a), post)),
+        @(
+            layout_fits<A>()
+                ==> layout_fits<B>()
+                    ==> request<B>(|y: Snap<B>| reinterprets<A, B>(snap!(a), y), post(snap!(a)))
         ),
     )
+    gives(@(post(snap!(a))(snap!(b))), @(post(snap!(final!(a)))(snap!(final!(b)))));
+
+logic fn structural_edit<A: ?Discard, B: ?Discard>(
+    layout: @(coerces<A, B>()),
+    back: @(returns<A, B>()),
+) -> @(parts_edit<A, B>(|a: Snap<A>| |b: Snap<B>| same_parts<A, B>(a, b))) {
+    let _post = parts_post<A, B>();
+    let _restore = restore_parts<A, B>(layout);
+    prove!(_) by |g: Goal| g.open(names!(parts_edit)).check()
+}
+
+logic fn whole_lens<A: ?Discard, B: ?Discard>(
+    a: Snap<A>,
+    read: Snap<A> -> Snap<B>,
+    write: Snap<B> -> Snap<A>,
+    aligned: @(layout_align<B>() === layout_align<A>()),
+    first: @(write(read(a)) === a),
+    again: @(forall |y: Snap<B>| read(write(y)) === y),
+    back: @(forall |y: Snap<B>| reinterprets<B, A>(y, write(y))),
+    front: @(forall |y: Snap<B>| reinterprets<A, B>(write(y), y)),
+) -> @(whole_edit<A, B>(a, |x: Snap<A>| |y: Snap<B>| x === write(y))) {
+    let _same: @(forall |x: Snap<A>| forall |y: Snap<B>| x === write(y) <==> x === write(y)) = _;
+    let _law: @(
+        exists |getter: Snap<A> -> Snap<B>|
+            exists |setter: Snap<B> -> Snap<A>|
+                setter(getter(a)) === a && (forall |y: Snap<B>| getter(setter(y)) === y)
+                    && (forall |y: Snap<B>| reinterprets<B, A>(y, setter(y)))
+                    && (forall |y: Snap<B>| reinterprets<A, B>(setter(y), y))
+                    && (forall |x: Snap<A>| forall |y: Snap<B>| x === write(y) <==> x === setter(y))
+    ) = Exists::Witness(read) @ (Exists::Witness(write) @ _);
+    prove!(_) by |g: Goal| g.open(names!(whole_edit)).check()
+}
+
+logic fn whole_entry<A: ?Discard, B: ?Discard>(
+    a: Snap<A>,
+    read: Snap<A> -> Snap<B>,
+    write: Snap<B> -> Snap<A>,
+    first: @(write(read(a)) === a),
+    again: @(forall |y: Snap<B>| read(write(y)) === y),
+    front: @(forall |y: Snap<B>| reinterprets<A, B>(write(y), y)),
+) -> @(
+    layout_fits<A>()
+        ==> layout_fits<B>()
+            ==> request<B>(|y: Snap<B>| reinterprets<A, B>(a, y), |y: Snap<B>| a === write(y))
+) {
+    let _h = subst(first, |x: Snap<A>| reinterprets<A, B>(x, read(a)), front(read(a)));
+    let _equal = logical::sym(first);
+    let _one: @(forall |y: Snap<B>| a === write(y) ==> read(a) === y) =
+        |y: Snap<B>| |h: @(a === write(y))| logical::trans(logical::congr(h, read), again(y));
+    let here: @(
+        exists |y: Snap<B>|
+            reinterprets<A, B>(a, y) && a === write(y)
+                && (forall |z: Snap<B>| a === write(z) ==> y === z)
+    ) = Exists::Witness(read(a)) @ _;
+    prove!(_) by |g: Goal| g.open(names!(request)).check()
+}
+
+pub fn view_mut_with<A: ?Discard, B: ?Discard>(
+    owner: &mut A,
+    read: Snap<A> -> Snap<B>,
+    write: Snap<B> -> Snap<A>,
+) -> (out: &mut B)
+    needs(
+        aligned: @(layout_align<B>() === layout_align<A>()),
+        first: @(write(read(snap!(owner))) === snap!(owner)),
+        again: @(forall |y: Snap<B>| read(write(y)) === y),
+        back: @(forall |y: Snap<B>| reinterprets<B, A>(y, write(y))),
+        front: @(forall |y: Snap<B>| reinterprets<A, B>(write(y), y)),
+    )
     gives(
-        @(post(snap!(a))(snap!(b))),
-        @(post(snap!(final!(a)))(snap!(final!(b)))),
-    );
+        @(snap!(owner) === write(snap!(out))),
+        @(snap!(final!(owner)) === write(snap!(final!(out)))),
+    )
+{
+    let a = snap!(owner);
+    let law = whole_lens<A, B>(a, read, write, aligned, first, again, back, front);
+    let can: @(
+        parts_edit<A, B>(|x: Snap<A>| |y: Snap<B>| x === write(y))
+            || whole_edit<A, B>(a, |x: Snap<A>| |y: Snap<B>| x === write(y))
+    ) = Or::Right @ law;
+    edit_image<A, B>(&mut owner, |x: Snap<A>| |y: Snap<B>| x === write(y))
+        # (can, whole_entry<A, B>(a, read, write, first, again, front))
+}
 
 logic fn parts_post<A: ?Discard, B: ?Discard>() -> @(
     forall |x: Snap<A>| forall |y: Snap<B>| same_parts<A, B>(x, y) ==> same_parts<A, B>(x, y)
@@ -1040,9 +1142,8 @@ derive impl<T: ?Discard> Coerce for T {
         gives(@(same_parts<T, B>(snap!(self), snap!(b))))
     {
         let a: Snap<T> = snap!(self);
-        move_image<T, B>(self, |b: Snap<B>| same_parts<T, B>(a, b)) # (
-            parts_certificate<T, B>(a, layout, valid),
-        )
+        move_image<T, B>(self, |b: Snap<B>| same_parts<T, B>(a, b))
+            # (parts_certificate<T, B>(a, layout, valid))
     }
 
     fn coerce_ref<B: ?Discard>(&self) -> (b: &B)
@@ -1051,26 +1152,29 @@ derive impl<T: ?Discard> Coerce for T {
     {
         let a = snap!(self);
         let _layout = coerces_layout<T, B>(layout);
-        project_image<T, B>(&self, |b: Snap<B>| same_parts<T, B>(a, b)) # (
-            _, parts_certificate<T, B>(a, layout, valid),
-        )
+        project_image<T, B>(&self, |b: Snap<B>| same_parts<T, B>(a, b))
+            # (_, parts_certificate<T, B>(a, layout, valid))
     }
 
     fn coerce_mut<B: ?Discard>(&mut self) -> (b: &mut B)
-        needs(layout: @(coerces<T, B>()), valid: @(takes<T, B>(snap!(self))), back: @(returns<T, B>()))
+        needs(
+            layout: @(coerces<T, B>()),
+            valid: @(takes<T, B>(snap!(self))),
+            back: @(returns<T, B>()),
+        )
         gives(
             @(same_parts<T, B>(snap!(self), snap!(b))),
             @(same_parts<T, B>(snap!(final!(self)), snap!(final!(b)))),
         )
     {
         let a = snap!(self);
-        edit_image<T, B>(&mut self, |x: Snap<T>| |y: Snap<B>| same_parts<T, B>(x, y)) # (
-            layout,
-            back,
-            parts_post<T, B>(),
-            parts_certificate<T, B>(a, layout, valid),
-            restore_parts<T, B>(layout),
-        )
+        let h = structural_edit<T, B>(layout, back);
+        let can: @(
+            parts_edit<T, B>(|x: Snap<T>| |y: Snap<B>| same_parts<T, B>(x, y))
+                || whole_edit<T, B>(a, |x: Snap<T>| |y: Snap<B>| same_parts<T, B>(x, y))
+        ) = Or::Left @ h;
+        edit_image<T, B>(&mut self, |x: Snap<T>| |y: Snap<B>| same_parts<T, B>(x, y))
+            # (can, parts_certificate<T, B>(a, layout, valid))
     }
 }
 

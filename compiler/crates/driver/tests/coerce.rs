@@ -1166,3 +1166,57 @@ fn main() -> u32 { reversed<u32, u32>() }
         "expected logical type",
     );
 }
+
+#[test]
+fn a_setter_keeps_the_owner_history_through_successive_writes() {
+    runs::runs(
+        r#"
+use foundation::mem::view_mut_with;
+
+#[repr(C)] struct Counter { n: u32, epoch: Nat }
+
+fn edit(owner: &mut Counter) -> (v: &mut u32)
+    gives(
+        @(snap!(owner) === Counter { n: snap!(v), epoch: snap!(owner).epoch }),
+        @(snap!(final!(owner)) === Counter { n: snap!(final!(v)), epoch: snap!(owner).epoch }),
+    )
+{
+    let original = snap!(owner);
+    view_mut_with<Counter, u32>(
+        &mut owner,
+        |a: Snap<Counter>| a.n,
+        |n: Snap<u32>| Counter { n: n, epoch: original.epoch },
+    )
+}
+
+fn main() -> u32 {
+    let mut owner = Counter { n: 1, epoch: 7 };
+    {
+        let n = &mut edit(&mut owner);
+        if n != 1 { return 2; }
+        n = 27;
+        n = 42;
+    }
+    let _same: @(snap!(owner).epoch === 7) = _;
+    owner.n
+}
+"#,
+    );
+}
+
+#[test]
+fn a_constant_setter_cannot_discard_a_replacement() {
+    runs::refused(
+        r#"
+use foundation::mem::view_mut_with;
+
+fn main() {
+    let mut x = 1u32;
+    let bad = &mut view_mut_with<u32, u32>(&mut x, |n: Snap<u32>| n, |_n: Snap<u32>| 1);
+    bad = 2;
+}
+"#,
+        "P0312",
+        "no fact in scope proves",
+    );
+}
