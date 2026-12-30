@@ -2287,6 +2287,7 @@ fn integer_width_admission() {
     }
 }
 
+#[test]
 fn implementation_overlap_keeps_the_two_binder_scopes_disjoint() {
     use serde_json::{Value, json};
 
