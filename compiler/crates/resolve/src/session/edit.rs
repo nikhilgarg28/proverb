@@ -8,11 +8,11 @@ use super::{FileChange, Source};
 use crate::imports::{ImportNote, OldScope};
 use crate::positions::OldItems;
 use crate::{
-    File, FileId, FileNames, Item, ItemId, ItemKind, ModuleId, Resolved, Vis, World,
+    File, FileId, FileNames, Item, ItemId, ItemKind, ModuleId, Resolved, Vis, World, codes,
     comparison_derives, exposure, imports, resolve,
 };
 use proverb_syntax::hash::{FastHasher, FastMap, FastSet};
-use proverb_syntax::{Change, Kind, Node, SourceText, Tree};
+use proverb_syntax::{Change, Diagnostic, Kind, Node, SourceText, Tree};
 use std::hash::Hasher;
 use std::sync::Arc;
 
@@ -275,7 +275,14 @@ impl<'a> Edit<'a> {
             let (old, new) = (&self.last.sources[*i], &self.given[*i]);
             !changes[*i].is_empty() || new.text.map().is_some() && !new.text.same(&old.text)
         };
-        let edited: Vec<_> = (0..self.given.len()).filter(differs).collect();
+        // A spec that stands in one file with what was edited says the same
+        // as before, in another place.
+        let (moved, edited): (Vec<_>, Vec<_>) =
+            (0..self.given.len()).filter(differs).partition(|&i| {
+                let change = &changes[i];
+                let same = change.keeps_declarations() && change.bodies().is_empty();
+                same && !self.stands_apart(self.id(i))
+            });
         let mut imported = Vec::new();
         for &i in &edited {
             let id = self.id(i);
@@ -283,13 +290,17 @@ impl<'a> Edit<'a> {
             // The names that derives bind avoid every name in the text.
             if new.text.contains(comparison_derives::PREFIX)
                 || !(self.world.organized_modules).contains_key(&self.world.file(id).module)
+                || !self.stands_apart(id)
             {
                 return None;
             }
             imported.push(imports::imported_names(self.world, id));
             self.write(i);
         }
-        self.declare(&edited, changes)?;
+        for &i in &moved {
+            self.write(i);
+        }
+        self.declare(&edited, &moved, changes)?;
         let mut other_imports = false;
         for (&i, old) in edited.iter().zip(imported) {
             let id = self.id(i);
@@ -307,7 +318,7 @@ impl<'a> Edit<'a> {
                 self.touch((self.world.file(id).module, name.clone()), true);
             }
         }
-        self.spread();
+        self.spread()?;
         let mut found = Found::default();
         let mut names = FastMap::default();
         let reached = (0..self.given.len()).filter(|&i| self.reached[i] > Reached::Nothing);
@@ -328,12 +339,37 @@ impl<'a> Edit<'a> {
         while !files.is_empty() {
             self.resolve(&files, &mut found, &mut names)?;
             files = self.used_otherwise(&found);
+            if !files.iter().all(|&id| self.stands_apart(id)) {
+                return None;
+            }
             self.import(&files, &mut found, &mut names)?;
         }
         if other_imports && !resolve::package_cycles(self.world).is_empty() {
             return None;
         }
         self.exposes_nothing(&found).then_some(found)
+    }
+
+    /// Whether a file has no part in a spec. Those rules compare files with
+    /// each other, so an edit that reaches one is not followed. Only a file
+    /// declared under a spec or an implementation, at any depth, can name
+    /// what an implementation declares. If a name in a spec means something
+    /// else, the spec's own file is reached.
+    fn stands_apart(&self, id: FileId) -> bool {
+        let world = &*self.world;
+        if world.spec_blocks.is_empty() {
+            return true;
+        }
+        let blocks = |id: FileId| {
+            let mut files = world.module(world.file(id).module).files.iter();
+            files.any(|file| world.spec_blocks.contains_key(file))
+        };
+        let declares = |id: &FileId| world.declared_in.get(id).map(|&(parent, _)| parent);
+        // Where a module has no implementation, a warning says so in the file
+        // that declares it.
+        let warned = |d: &Diagnostic| d.code == codes::INCOMPLETE_MODULE;
+        !std::iter::successors(Some(id), declares).any(blocks)
+            && !self.last.names[id.0 as usize].diags.iter().any(warned)
     }
 
     /// Put a file as it is written now in its place.
@@ -355,8 +391,9 @@ impl<'a> Edit<'a> {
 
     /// Declare the items of the files with another text. One that is still
     /// there keeps its number, and no other takes the number of one that is
-    /// gone. None if two have one name.
-    fn declare(&mut self, edited: &[usize], changes: &[Change]) -> Option<()> {
+    /// gone. None if two have one name. The items of the `moved` files only
+    /// stand somewhere else.
+    fn declare(&mut self, edited: &[usize], moved: &[usize], changes: &[Change]) -> Option<()> {
         let world = &*self.world;
         let anchors = Arc::make_mut(&mut self.anchors);
         let mut rows: Vec<(ItemId, Option<Item>)> = Vec::new();
@@ -415,6 +452,17 @@ impl<'a> Edit<'a> {
             }
             touched.extend(added);
             self.items.push((i, ids));
+        }
+        for &i in moved {
+            let id = FileId((self.first + i) as u32);
+            let tree = &world.file(id).parsed.tree;
+            // What an implementation writes again has no item of its own.
+            let mut stand = world.declared_items(id).into_iter();
+            for &id in &self.last.items[i] {
+                let item = stand.find(|item| world.item(id).node == item.node)?;
+                anchors[id.0 as usize] = tree.node(item.node).span().start;
+                rows.push((id, Some(item)));
+            }
         }
         let len = world.items.len();
         let is_new = |id: ItemId| id.0 as usize >= len;
@@ -496,8 +544,8 @@ impl<'a> Edit<'a> {
     }
 
     /// Find the files that a name reaches which can mean something else,
-    /// and what else can through them.
-    fn spread(&mut self) {
+    /// and what else can through them. None if one has a part in a spec.
+    fn spread(&mut self) -> Option<()> {
         while !self.pending.is_empty() {
             let names = std::mem::take(&mut self.pending);
             let hashes = names.iter().enumerate();
@@ -511,6 +559,9 @@ impl<'a> Edit<'a> {
             });
             for (i, passed) in passed.into_iter().enumerate() {
                 let Some(passed) = passed else { continue };
+                if !self.stands_apart(self.id(i)) {
+                    return None;
+                }
                 let here = self.world.file(self.id(i)).module;
                 for (name, on) in passed.names {
                     self.touch((here, name), on);
@@ -521,6 +572,7 @@ impl<'a> Edit<'a> {
                 self.reached[i] = self.reached[i].max(Reached::Names);
             }
         }
+        Some(())
     }
 
     /// What those of some names do to a file that it has. `hashes` has the

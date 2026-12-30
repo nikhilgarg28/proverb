@@ -86,6 +86,8 @@ pub const PRELUDE: &[(&str, &str)] = &[
     ("Abort", "perm"),
     ("Heap", "perm"),
     ("Globals", "perm"),
+    ("Spawn", "thread"),
+    ("Suspend", "thread"),
     (ANY.0, ANY.1),
     (SOME.0, SOME.1),
 ];
