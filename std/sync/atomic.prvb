@@ -78,6 +78,7 @@ impl<T: Atom + Counter + Copy + Typed> Atomic<T> {
 // `static NEXT: Atomic<u64> = 0;` is a number that every thread can reach.
 impl<T: Atom + Copy + Typed> Global for Atomic<T> {
     type Start = T;
+
     type Storage = Stored<T, ()>;
 
     fn at(place: Ptr<Stored<T, ()>>) -> Atomic<T>;

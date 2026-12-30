@@ -3,6 +3,7 @@
 //~ rfc: 0134
 
 use std::marker::{Global, Stored};
+use std::perm::Globals;
 
 pub struct Mine { pub n: u32 }
 
@@ -14,4 +15,4 @@ impl Global for Mine {
 
 static ONE: Mine = 7;
 
-fn n() -> u32 needs(&std::perm::Globals) { ONE.n }
+fn n() -> u32 needs(&Globals) { ONE.n }

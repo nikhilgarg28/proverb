@@ -341,6 +341,10 @@ perm-struct/remains-linear-dropped.reject.prvb: P0216
 range-loops/range-ends-differ.reject.prvb: P0200
 static-mut/static-mut-no-permission.reject.prvb: P0228 P0200
 static-read/static-written.reject.prvb: P0228
+static-shared/lent-mut.reject.prvb: P0228
+static-shared/not-trusted.reject.prvb: P0340
+static-shared/own-storage.reject.prvb: P0340
+static-shared/second-handle.reject.prvb: P0229
 text-lit/from-static.accept.prvb: P0200
 text-lit/literal-without-from-static.reject.prvb: P0200
 trust-conditional/conditional-result-perm.accept.prvb: P0201 P0205 P0205 P0205 P0205 P0205

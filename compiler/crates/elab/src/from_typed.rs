@@ -1626,9 +1626,7 @@ impl Env {
             match &d.kind {
                 t::DeclKind::Static {
                     ty, mutable, init, ..
-                } => {
-                    statics.push((path, d, *ty, *mutable, init))
-                }
+                } => statics.push((path, d, *ty, *mutable, init)),
                 t::DeclKind::Fn(f) => {
                     if !f.needs.is_empty()
                         || !f.gives.is_empty()
@@ -20264,11 +20262,7 @@ impl<'a> Body<'a> {
                     self.split_value_gives(e, call, &values)?
                 }
             }
-            K::Local(_)
-            | K::Field { .. }
-            | K::Deref { .. }
-            | K::Static(_)
-            | K::Handle { .. } => {
+            K::Local(_) | K::Field { .. } | K::Deref { .. } | K::Static(_) | K::Handle { .. } => {
                 return unsupported(e.node, "a place read without a move or a copy");
             }
             K::Closure(_) => return unsupported(e.node, "a closure"),

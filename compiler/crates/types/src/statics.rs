@@ -15,15 +15,18 @@ pub(crate) fn find(reader: &Reader<'_>, sigs: &mut Sigs) {
     // those of an earlier version of the session's files
     let known = sigs.shared.unrecorded().keys().copied();
     let old: Vec<_> = known
-        .filter(|&id| world.items.get(id.0 as usize).is_none_or(|item| !sigs.done(item.file)))
+        .filter(|&id| {
+            world
+                .items
+                .get(id.0 as usize)
+                .is_none_or(|item| !sigs.done(item.file))
+        })
         .collect();
     for id in old {
         sigs.shared.remove(&id);
     }
-    let (Some(global), Some(handle)) = (
-        world.lang_item(GLOBAL),
-        world.lang_item(STATIC_MUT),
-    ) else {
+    let (Some(global), Some(handle)) = (world.lang_item(GLOBAL), world.lang_item(STATIC_MUT))
+    else {
         return;
     };
     let Some(tr) = sigs.traits.get(&global) else {
@@ -52,11 +55,13 @@ pub(crate) fn find(reader: &Reader<'_>, sigs: &mut Sigs) {
             [start, storage].map(|token| {
                 let (args, none) = (store.mk_list(&[ty]), store.mk_list(&[]));
                 let asked = store.mk(Kind::Associated(global, token, args, none));
-                let named = crate::queries::normalize(reader, sigs, &mut store, &scope, asked).ok()?;
-                (!matches!(store.kind(named), Kind::Associated(..) | Kind::Error | Kind::Unknown))
-                    .then(|| {
-                        import_type(&mut found, store.view(), named, &mut FastMap::default())
-                    })
+                let named =
+                    crate::queries::normalize(reader, sigs, &mut store, &scope, asked).ok()?;
+                (!matches!(
+                    store.kind(named),
+                    Kind::Associated(..) | Kind::Error | Kind::Unknown
+                ))
+                .then(|| import_type(&mut found, store.view(), named, &mut FastMap::default()))
             })
         };
         let [Some(start), Some(storage)] = types else {
@@ -103,10 +108,7 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic
         }
         let trusted = imp.methods.iter().any(|f| {
             let f = &sigs.fns[f.0 as usize];
-            reader
-                .node(f.file, f.node)
-                .child(K::TrustedNote)
-                .is_some()
+            reader.node(f.file, f.node).child(K::TrustedNote).is_some()
         });
         if !trusted && !world.in_std(world.file(imp.file).module) {
             let d = Diagnostic::new(
