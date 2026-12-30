@@ -7,6 +7,8 @@ use std::partial::{Partible, Partial};
 #[derive(Partible)]
 struct Point { x: u32, y: u64 }
 
+fn clear(p: &mut Partial<Point>) {}
+
 fn f(x: &mut Point) {
-    let _p: &mut Partial<Point> = x; //~ error[P0200]: the borrower could leave a field `Uninit`
+    clear(&mut x); //~ error[P0200]: the borrower could leave a field `Uninit`
 }

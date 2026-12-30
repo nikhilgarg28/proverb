@@ -11,7 +11,9 @@ On acceptance these rules make an exception to rules that stand elsewhere:
 |---|---|
 | `layout.order` | The struct that `partial.derive` declares takes the order of the original (`partial.derive.layout`) |
 | `types.class.discard.fields`, `values.drop.fields` | That struct may have a field that is not `Discard` without saying so (`partial.drop`) |
-| `values.drop.discard` | A union is `Discard` only as `partial.slot.discard` says, and a derived partial struct or an array of slots is let go as `partial.drop` says. For slots known to be `Uninit` that does what `forget_empty` does (`mem.inline.forget`) |
+| `types.class.discard.param` | `Slot<T>` is `Discard` as `partial.slot.discard` says, not wherever `T` is. Other unions stay as they are |
+| `ops.union`, `values.drop.union` | A slot that is `Discard` can be let go and assigned over with its variant unknown (`partial.drop`) |
+| `values.drop.discard` | A derived partial struct, or an array of slots or of partial values, is let go as `partial.drop` says. For slots known to be `Uninit` that does what `forget_empty` does (`mem.inline.forget`) |
 | `gen.derive` | `Partible` is derived by the compiler, as `Copy` is, and not from a shape |
 
 r[partial.slot]
@@ -22,7 +24,7 @@ a `&mut` loan ends, `s` is `Init` of what it left. `s.take()` requires `Init(x)`
 gives `x` and leaves `Uninit`.
 
 r[partial.slot.discard]
-`Slot<T>` is `Discard` only where letting a `T` go does nothing. So a slot of a type
+`Slot<T>` is `Discard` exactly where letting a `T` go does nothing. So a slot of a type
 with a destructor can't be given to code that lets go of any `Discard` value.
 
 r[partial.slot.layout]
@@ -32,8 +34,11 @@ at offset 0. Making `Slot::Uninit` writes no byte, and neither does making
 
 r[partial.slot.repeat]
 `[Slot::Uninit; N]` is an array of `N` slots that are each `Uninit`, for every `T`,
-also one that is not `Copy`. `[T::uninit(); N]` is the same for a `Partible` type
-`T`: `N` values that are each `T::nothing()`, for which no byte is written.
+also one that is not `Copy`. For a `Partible` type `T`, `[T::uninit(); N]` calls
+`T::uninit()` once for each element, so each is `T::nothing()`, and its type need not
+be `Copy`. Where this implementation and those of the fields inside it are derived or
+of `std::partial`, all of it is empty slots, and no byte is written. One written by
+hand can have a `nothing()` with bytes in it, which its `uninit` then writes.
 
 r[partial.slot.convert]
 For every snapshot `x` of `T`, `reinterprets<Slot<T>, T>(Slot::Init(x), x)` and
@@ -117,9 +122,10 @@ r[partial.drop]
 `SPartial` is `Discard` exactly where all its fields are, and has no obligation
 beside theirs. Wherever a value of that type is let go, at the end of a scope, by an
 assignment over it or by `let _ = p`, that is done field by
-field: a slot is let go where it is known to be `Uninit`, or `Init` of a value that
-can be let go, or where it is `Copy`. So does an array of slots, with one fact for
-all elements where they are not `Copy`.
+field: a slot is let go where it is `Discard`, or known to be `Uninit`, or `Init` of a value
+that can be let go. An array of slots or of partial values, at any depth, is let go
+element by element in the same way, with one fact for all elements where they are
+not `Discard`.
 
 r[partial.finish]
 `std::partial::finish<T>(p)` takes a `Partial<T>` with a proof of `T::full(p)` and

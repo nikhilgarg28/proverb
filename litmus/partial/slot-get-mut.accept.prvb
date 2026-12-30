@@ -6,8 +6,7 @@ use std::partial::Slot;
 
 fn f() -> u32 {
     let mut s: Slot<u32> = Slot::Init(1);
-    let x = s.get_mut();
-    x = 5;
+    s.get_mut() = 5;
     prove!(s === Slot::Init(5));
     s.take()
 }
