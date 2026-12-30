@@ -238,7 +238,7 @@ impl<'a, F: Fn(&str) -> Seen> Walk<'a, F> {
             t::Ty::Adt { args, .. } | t::Ty::Assoc { args, .. } => {
                 args.iter().for_each(|u| self.snapshot(*u));
             }
-            t::Ty::FnPtr { params, ret, .. } => {
+            t::Ty::FnPtr { params, ret, .. } | t::Ty::ExternFn { params, ret, .. } => {
                 params.iter().chain([ret]).for_each(|u| self.snapshot(*u));
             }
             t::Ty::Int(_)

@@ -94,8 +94,12 @@ pub fn llvm_major() -> Result<u32> {
     Ok(api()?.version()[0])
 }
 fn api() -> Result<&'static Api> {
-    static API: OnceLock<Result<Api>> = OnceLock::new();
-    API.get_or_init(|| {
+    static API: OnceLock<Api> = OnceLock::new();
+    if let Some(found) = API.get() {
+        return Ok(found);
+    }
+    // Not kept if it fails: somebody may install LLVM and try again.
+    let load = || {
         // SAFETY: explicit toolchain dependency, never selected from source input.
         let a = unsafe { Api::load(library()?)? };
         unsafe {
@@ -111,9 +115,9 @@ fn api() -> Result<&'static Api> {
             (a.LLVMInitializeX86AsmPrinter)();
         }
         Ok(a)
-    })
-    .as_ref()
-    .map_err(Clone::clone)
+    };
+    let api = load()?;
+    Ok(API.get_or_init(|| api))
 }
 unsafe fn message(a: &Api, p: *mut c_char) -> String {
     if p.is_null() {

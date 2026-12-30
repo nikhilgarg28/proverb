@@ -3,7 +3,8 @@
 use super::Follow;
 use super::types::{Head, Id, List, NONE, Sym, Types};
 use crate::chapter13::{
-    self as c, AnyBinder, Callee, Intrinsic, Len, Operand, RVal, Stmt, Ty, TyParam, erase,
+    self as c, AnyBinder, BinderMarks, Callee, Intrinsic, Len, Name, Operand, RVal, Stmt, Ty,
+    TyParam, erase,
 };
 use crate::intern::FxSet;
 use std::sync::Arc;
@@ -102,18 +103,25 @@ pub(super) struct Implementation {
 #[derive(Debug, Default)]
 pub(super) struct Declared {
     pub drop: Option<FnId>,
+    /// `drop` is derived: it ends the fields in order.
+    pub derived_drop: bool,
+    /// What `drop` borrows after the value, and what it returns, over the
+    /// type's parameters.
+    pub drop_asks: Vec<Id>,
     /// The types of its fields, each once.
     pub fields: Vec<Id>,
     pub linear: bool,
     pub copy: bool,
     pub plain: bool,
     pub union: bool,
+    /// Two lists of permissions merged.
+    pub merged: bool,
 }
 
 /// The binders of a trait value type: each binder's bounds, as a trait and
 /// the number of its arguments, and whether it is `?Discard`.
 #[derive(Debug, PartialEq, Eq)]
-pub(super) struct Binders(pub Vec<(Vec<(Sym, usize)>, bool)>);
+pub(super) struct Binders(pub Vec<(Vec<(Sym, usize)>, BinderMarks)>);
 
 /// The names of the type parameters that a type is written over, by
 /// position.
@@ -127,11 +135,11 @@ impl<'a> Names<'a> {
 
 /// The type parameters that a trait's members are written over.
 fn lead(t: &c::TraitDecl) -> impl Iterator<Item = &str> {
-    std::iter::once("Self").chain(t.params.iter().map(String::as_str))
+    std::iter::once("Self").chain(t.params.iter().map(|x| &**x))
 }
 
 impl<'p> Follow<'p> {
-    fn list(&mut self, ts: &'p [Ty], names: &Names<'_>) -> List {
+    fn list(&mut self, ts: &[Ty], names: &Names<'_>) -> List {
         let ts: Vec<Id> = ts.iter().map(|t| self.ty(t, names)).collect();
         self.kept.types.list(&ts)
     }
@@ -149,7 +157,7 @@ impl<'p> Follow<'p> {
         self.kept.types.leaf(head)
     }
 
-    fn ty(&mut self, t: &'p Ty, names: &Names<'_>) -> Id {
+    fn ty(&mut self, t: &Ty, names: &Names<'_>) -> Id {
         let types = &mut self.kept.types;
         let leaf = |types: &mut Types, name: &str| {
             let s = types.sym(name);
@@ -218,8 +226,8 @@ impl<'p> Follow<'p> {
                 let s = types.sym(&format!("fn {modes:?}"));
                 (Head::Fn(s), self.signature(params, ret, names))
             }
-            Ty::ExternFn { params, ret } => {
-                let s = types.sym("extern fn");
+            Ty::ExternFn { modes, params, ret } => {
+                let s = types.sym(&format!("extern fn {modes:?}"));
                 (Head::Fn(s), self.signature(params, ret, names))
             }
             Ty::Any {
@@ -241,21 +249,21 @@ impl<'p> Follow<'p> {
         self.kept.types.make(head, parts)
     }
 
-    fn signature(&mut self, params: &'p [Ty], ret: &'p Ty, names: &Names<'_>) -> List {
+    fn signature(&mut self, params: &[Ty], ret: &Ty, names: &Names<'_>) -> List {
         let mut parts: Vec<Id> = params.iter().map(|t| self.ty(t, names)).collect();
         parts.push(self.ty(ret, names));
         self.kept.types.list(&parts)
     }
 
     /// The form of a trait value type, without the types it mentions.
-    fn binders(&mut self, binders: &'p [AnyBinder], logicals: usize) -> Sym {
+    fn binders(&mut self, binders: &[AnyBinder], logicals: usize) -> Sym {
         let types = &mut self.kept.types;
         let form = Binders(
             binders
                 .iter()
-                .map(|(bounds, linear)| {
+                .map(|(bounds, marks)| {
                     let bounds = bounds.iter().map(|(i, args)| (types.sym(i), args.len()));
-                    (bounds.collect(), *linear)
+                    (bounds.collect(), *marks)
                 })
                 .collect(),
         );
@@ -264,7 +272,7 @@ impl<'p> Follow<'p> {
         s
     }
 
-    fn bound(&mut self, b: &'p c::Bound, names: &Names<'_>) -> Bound {
+    fn bound(&mut self, b: &c::Bound, names: &Names<'_>) -> Bound {
         let args = self.list(&b.args, names);
         let fixed = b
             .bindings
@@ -278,7 +286,7 @@ impl<'p> Follow<'p> {
         }
     }
 
-    fn params(&mut self, params: &'p [TyParam], names: &Names<'_>) -> Params {
+    fn params(&mut self, params: &[TyParam], names: &Names<'_>) -> Params {
         params
             .iter()
             .map(|p| Param {
@@ -290,18 +298,18 @@ impl<'p> Follow<'p> {
             .collect()
     }
 
-    pub(super) fn function_params(&mut self, sig: &'p c::FnSig) -> Params {
+    pub(super) fn function_params(&mut self, sig: &c::FnSig) -> Params {
         self.params(&sig.type_params, &Names::of(&sig.type_params))
     }
 
     /// What the body number `at`, of `name`, asks for, whether or not it can
     /// run.
-    pub(super) fn body(&mut self, name: &str, params: &'p [TyParam], at: usize) -> Body {
-        let p = self.p;
+    pub(super) fn body(&mut self, name: &str, params: &[TyParam], at: usize) -> Body {
+        let uses = self.p.bodies.uses(at);
         let mut names = Names::of(params);
         let mut out = Body::default();
         let mut seen: FxSet<Need> = FxSet::default();
-        p.bodies.asks(at, |ask| match ask {
+        uses.asks(|ask| match ask {
             Ask::Opens { ty, types } => {
                 let ty = self.ty(ty, &names);
                 let unknown = types
@@ -328,8 +336,8 @@ impl<'p> Follow<'p> {
     /// Where the body `body` first asks for its need number `at`.
     pub(super) fn place_of(
         &mut self,
-        params: &'p [TyParam],
-        body: &'p Stmt,
+        params: &[TyParam],
+        body: &Stmt,
         at: usize,
     ) -> Option<Vec<u32>> {
         let mut names = Names::of(params);
@@ -350,7 +358,7 @@ impl<'p> Follow<'p> {
         found
     }
 
-    fn need(&mut self, ask: InstanceUse<'p>, names: &Names<'_>) -> Option<Need> {
+    fn need(&mut self, ask: InstanceUse<'_>, names: &Names<'_>) -> Option<Need> {
         Some(match ask {
             InstanceUse::Call(target) => {
                 let types = &target.types;
@@ -379,11 +387,11 @@ impl<'p> Follow<'p> {
                 ty: self.ty(ty, names),
                 types: self.list(types, names),
             },
-            InstanceUse::Lends(..) => return None,
+            InstanceUse::Lends(..) | InstanceUse::Pointer(..) => return None,
         })
     }
 
-    pub(super) fn read_trait(&mut self, t: &'p c::TraitDecl) -> Trait {
+    pub(super) fn read_trait(&mut self, t: &c::TraitDecl) -> Trait {
         let names = Names(lead(t).collect());
         let own: Vec<Id> = (0..names.0.len() as u32)
             .map(|i| self.kept.types.leaf(Head::Param(i)))
@@ -442,7 +450,7 @@ impl<'p> Follow<'p> {
             .iter()
             .map(|(n, b)| (self.kept.types.sym(n), self.bound(b, &names)))
             .collect();
-        let mut all = |ns: &[String]| ns.iter().map(|n| self.kept.types.sym(n)).collect();
+        let mut all = |ns: &[Name]| ns.iter().map(|n| self.kept.types.sym(n)).collect();
         Trait {
             brings,
             params: t.params.len(),
@@ -456,7 +464,7 @@ impl<'p> Follow<'p> {
     }
 
     /// Each member with its function, if a program runs that as one.
-    fn named(&mut self, members: &[(String, String)]) -> Vec<(Sym, Option<FnId>)> {
+    fn named(&mut self, members: &[(Name, Name)]) -> Vec<(Sym, Option<FnId>)> {
         members
             .iter()
             .map(|(m, g)| {
@@ -470,11 +478,11 @@ impl<'p> Follow<'p> {
     }
 
     /// The type `t` of a declaration with the type parameters `params`.
-    pub(super) fn over(&mut self, t: &'p Ty, params: &'p [TyParam]) -> Id {
+    pub(super) fn over(&mut self, t: &Ty, params: &[TyParam]) -> Id {
         self.ty(t, &Names::of(params))
     }
 
-    pub(super) fn read_implementation(&mut self, i: &'p c::Impl) -> Implementation {
+    pub(super) fn read_implementation(&mut self, i: &c::Impl) -> Implementation {
         let names = Names::of(&i.type_params);
         let head: Vec<Id> = std::iter::once(&i.ty)
             .chain(&i.args)
@@ -557,21 +565,49 @@ impl<'p> Follow<'p> {
         }
     }
 
+    /// The built-in implementation of `Drop` for a type that is `Discard`
+    /// (`values.drop.discard`): it asks for nothing and gives nothing. Its
+    /// member is the primitive `drop`, so there is no function to name.
+    pub(super) fn drop_of_discard(&mut self, r#trait: Sym) -> Implementation {
+        let types = &mut self.kept.types;
+        let of = types.leaf(Head::Param(0));
+        let params: Params = Arc::new([Param {
+            name: types.sym("T"),
+            bounds: Arc::new([]),
+            linear: false,
+            copy: false,
+        }]);
+        let head = types.list(&[of]);
+        let unit = types.of(Head::Tuple, &[]);
+        let declared = self.declared_trait(r#trait);
+        let assocs = declared.iter().flat_map(|t| &t.assocs);
+        let assocs = assocs.map(|&a| (a, unit)).collect();
+        Implementation {
+            params,
+            head,
+            assocs,
+            members: vec![],
+        }
+    }
+
     pub(super) fn read_declared(&mut self, d: Declaration<'p>) -> Declared {
         let mut out = Declared::default();
         let (params, drop) = match d {
             Declaration::Struct(d) => {
                 (out.linear, out.copy, out.plain) = (d.linear, d.copy, d.plain);
+                out.derived_drop = d.derived_drop;
+                out.merged = d.merged;
                 (&d.type_params, &d.drop)
             }
             Declaration::Enum(d) => {
                 (out.linear, out.copy, out.plain) = (d.linear, d.copy, d.plain);
+                out.derived_drop = d.derived_drop;
                 out.union = d.union;
                 (&d.type_params, &d.drop)
             }
         };
         let names = Names::of(params);
-        let mut field = |f: &mut Self, t: &'p Ty| {
+        let mut field = |f: &mut Self, t: &Ty| {
             let t = f.ty(t, &names);
             if !out.fields.contains(&t) {
                 out.fields.push(t);
@@ -588,6 +624,16 @@ impl<'p> Follow<'p> {
             Callable::Function(f) => Some(f),
             Callable::Drop | Callable::Lends(_) => None,
         });
+        // the parameters after the value, and the result
+        if let Some(sig) = out.drop.and_then(|_| self.signature_of(drop.as_deref()?)) {
+            let mut asks: Vec<Id> = (sig.params.iter().skip(1))
+                .map(|q| self.ty(&q.1.1, &names))
+                .collect();
+            if let c::FnResult::Owned { ty } = &sig.ret {
+                asks.push(self.ty(ty, &names));
+            }
+            out.drop_asks = asks;
+        }
         out
     }
 }
@@ -637,6 +683,10 @@ pub enum InstanceUse<'a> {
     /// (`values.place.tuple`), by position; no target for a call through a
     /// pointer. They need no instance.
     Lends(Option<&'a c::Target>, Vec<usize>),
+    /// A call through a pointer held in the local, if it is in one, with
+    /// the types that the body declares the local with: none for a
+    /// parameter, or for a borrowed place. It needs no instance.
+    Pointer(Option<&'a str>, Vec<&'a Ty>),
 }
 
 /// What the check reads of a body, in order.
@@ -654,6 +704,30 @@ pub fn instance_uses<'a>(body: &'a Stmt, mut visit: impl FnMut(InstanceUse<'a>, 
             visit(ask, path);
         }
     });
+}
+
+/// The local that a place is in, if it is in one.
+fn local_of(p: &c::Place) -> Option<&str> {
+    use c::Place as P;
+    match p {
+        P::Loc { x } => Some(x),
+        P::Stat { .. } => None,
+        P::Field { p, .. }
+        | P::Elem { p, .. }
+        | P::Range { p, .. }
+        | P::Payload { p, .. }
+        | P::AnyPayload { p } => local_of(p),
+    }
+}
+
+/// The types that a body declares a local with.
+fn declared_types<'a>(body: &'a Stmt, local: Option<&str>) -> Vec<&'a Ty> {
+    let mut types = vec![];
+    erase::statements(body, |s, _| match s {
+        Stmt::Var { x, ty, .. } if local == Some(x) => types.push(ty),
+        _ => {}
+    });
+    types
 }
 
 pub(crate) fn asks<'a>(body: &'a Stmt, mut visit: impl FnMut(Ask<'a>, &[u32])) {
@@ -677,6 +751,18 @@ pub(crate) fn asks<'a>(body: &'a Stmt, mut visit: impl FnMut(Ask<'a>, &[u32])) {
             if !parts.is_empty() {
                 needs(InstanceUse::Lends(erase::target(s), parts));
             }
+        }
+        if let Stmt::Assign {
+            r:
+                RVal::CallPtr {
+                    o: Operand::Copy { p } | Operand::Move { p },
+                    ..
+                },
+            ..
+        } = s
+        {
+            let local = local_of(p);
+            needs(InstanceUse::Pointer(local, declared_types(body, local)));
         }
         if let Stmt::Assign {
             r: RVal::AnyMk { ty, witnesses, .. },

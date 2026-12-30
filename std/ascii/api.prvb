@@ -178,5 +178,7 @@ impl Generate for EscapeDefault {
 
     type Needs = ();
 
-    fn generate(&mut self) -> Option<u8> needs(&Self::Needs);
+    type NeedsMut = ();
+
+    fn generate(&mut self) -> Option<u8> needs(&Self::Needs, &mut Self::NeedsMut);
 }

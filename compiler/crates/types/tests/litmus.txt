@@ -12,7 +12,6 @@ allocator/origin-alias-of-inline.reject.prvb: P0290
 allocator/origin-associated-const.reject.prvb: P0290
 allocator/origin-from-logic-fn.reject.prvb: P0290
 conservative-extern/alias-target.reject.prvb: P0222
-conservative-extern/borrow.reject.prvb: P0221
 conservative-extern/elided-gives.reject.prvb: P0221
 conservative-extern/elided-needs.reject.prvb: P0221
 conservative-extern/extern-enum.reject.prvb: P0222
@@ -150,6 +149,11 @@ logic-fn/logical-body-abstract-type.reject.prvb: P0200
 logic-fn/logical-conditionals-branch-facts-variant-3.reject.prvb: P0200
 logic-fn/logical-conditionals-branch-facts-variant-5.reject.prvb: P0200 P0200
 logic-fn/logical-conditionals-branch-facts.reject.prvb: P0200
+logic-fn/open-body-private.reject.prvb: P0257
+logic-fn/open-missing-in-impl.reject.prvb: P0258
+logic-fn/open-no-body.reject.prvb: P0283
+logic-fn/open-only-in-impl.reject.prvb: P0258
+logic-fn/open-recursive.reject.prvb: P0283
 logic-fn/pure-logic-shared-inputs-variant-3.reject.prvb: P0202 P0202
 logic-fn/pure-logic-shared-inputs-variant-4.reject.prvb: P0202
 logic-fn/pure-logic-shared-inputs-variant-5.reject.prvb: P0220
@@ -340,7 +344,6 @@ static-mut/static-mut-no-permission.reject.prvb: P0228 P0200
 static-read/static-written.reject.prvb: P0228
 text-lit/from-static.accept.prvb: P0200
 text-lit/literal-without-from-static.reject.prvb: P0200
-trust-abi/extern-fn-call-untrusted.reject.prvb: P0231
 trust-conditional/conditional-result-perm.accept.prvb: P0201 P0205 P0205 P0205 P0205 P0205
 type-numeric/accessor-place.reject.prvb: P0220
 type-numeric/aggregate-equality.reject.prvb: P0206
@@ -357,6 +360,9 @@ type-numeric/statement-result.reject.prvb: P0200
 type-numeric/target-type-identity.reject.prvb: P0200
 type-numeric/tuple-arity.reject.prvb: P0206
 type-numeric/unsigned-negation.reject.prvb: P0206
+types-class/copy-generic-bound.reject.prvb: P0225
+types-class/copy-generic-field.reject.prvb: P0215
+types-class/copy-generic-own-drop.reject.prvb: P0215 P0225
 types-class/copy-not-discard.reject.prvb: P0215
 types-class/copy-with-drop.reject.prvb: P0215
 types-class/evidence-type-args-discard.reject.prvb: P0225
@@ -475,8 +481,6 @@ values-match/nested-constructor-not-binding-variant-4.reject.prvb: P0200
 values-match/sibling-tag-decisions-variant-2.reject.prvb: P0241
 values-match/sibling-tag-decisions-variant-3.reject.prvb: P0214
 values-match/sibling-tag-decisions.reject.prvb: P0214
-values-open/open-and-restore.accept.prvb: P0216
-values-open/open-at-end-of-borrow.reject.prvb: P0216
 values-open/states-differ-at-join.reject.prvb: P0216
 values-place-tuple/part-in-another-mode.reject.prvb: P0202 P0202
 values-place-tuple/part-not-a-place.reject.prvb: P0220 P0210

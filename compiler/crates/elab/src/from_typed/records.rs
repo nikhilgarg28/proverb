@@ -209,7 +209,7 @@ impl<'e> Types<'e> {
     /// Whether the signature of the function declared here stores a value of a
     /// type that has a value of the type `of` as its argument. That limits
     /// `of` to ordinary types (`logic.level.param`).
-    fn limited(&self, of: t::TyId) -> bool {
+    pub(super) fn limited(&self, of: t::TyId) -> bool {
         let (t::DeclKind::Fn(f) | t::DeclKind::LogicFn(f)) = &self.d.kind else {
             return true;
         };

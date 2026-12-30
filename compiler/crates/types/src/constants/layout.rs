@@ -207,7 +207,26 @@ impl<'r> Eval<'_, 'r> {
             .map(|payload| self.product(payload))
             .collect::<R<Vec<_>>>()?;
         let bytes = variants.iter().any(|l| l.count > 0);
-        fits(bytes, self.rule().sum(&variants, union))
+        let rule = self.rule();
+        // a struct of C: the tag, then the union of the payloads
+        // (`layout.repr.tag`)
+        if let Some(tag) = self.declared_tag(id)
+            && !union
+        {
+            let payloads = fits(bytes, rule.sum(&variants, true))?;
+            let tag = rule.int(tag.bits(self.cx.target));
+            return fits(true, rule.product([tag, payloads]));
+        }
+        fits(bytes, rule.sum(&variants, union))
+    }
+
+    /// The type of the tag that an enum is declared with.
+    fn declared_tag(&self, id: ItemId) -> Option<IntTy> {
+        // an open enum of a spec has it there
+        let (file, node) = self.reader.unrecorded().world.attributed(id);
+        let text = self.reader.text(file);
+        let tag = proverb_syntax::declared_tag(self.reader.node(file, node), text)?;
+        IntTy::from_name(tag.ty.text(text))
     }
 
     /// Whether a value of the type `ty` does not exist when the program runs

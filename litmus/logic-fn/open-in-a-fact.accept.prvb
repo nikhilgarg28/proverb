@@ -1,0 +1,7 @@
+//~ question: Is a fact that calls an open logic fn read by its body?
+//~ spec: logic.search.bodies
+//~ rfc: 0063
+
+open logic fn small(n: Nat) -> Prop { n < 100 }
+open logic fn both(n: Nat, m: Nat) -> Prop { small(n) && small(m) }
+fn first(n: u32, m: u32) needs(@(both(n, m))) { prove!(n < 100); }

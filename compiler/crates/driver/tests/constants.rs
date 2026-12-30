@@ -211,6 +211,11 @@ fn a_constant_knows_the_size_and_alignment_of_a_type() {
         "Short",
         "Rows<u8, 3>",
         "Node",
+        "extern fn(u32) -> u32",
+        "Option<extern fn(u32) -> u32>",
+        "Kind",
+        "Item",
+        "Option<Item>",
     ];
     let each = |name: &str| -> String {
         let calls = types.map(|ty| format!("{name}<{ty}>()"));
@@ -248,6 +253,12 @@ type Short = Pair<u8, (u8, u16)>;
 type Row<T, const N: usize> = [T; N];
 struct Rows<T, const N: usize> {{ rows: Row<[T; N], 2>, last: u32 }}
 struct Node {{ next: Option<Ptr<Node>>, pad: [u8; PAD] }}
+#[repr(i16)]
+#[derive(Copy)]
+extern enum Kind {{ Deletion, Value }}
+#[repr(C, u8)]
+#[derive(Copy)]
+extern enum Item {{ Empty, Full(u64), Half(u16) }}
 const PAD: usize = 64 - size_of<Option<Ptr<Node>>>();
 const SIZES: [usize; {n}] = [{}];
 const ALIGNS: [usize; {n}] = [{}];

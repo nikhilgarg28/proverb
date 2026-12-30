@@ -1,0 +1,11 @@
+{
+  "question": "May a Some type stand inside a result type?",
+  "spec": [
+    "gen.some.position"
+  ],
+  "rfc": "0066",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\nstruct Num { n: u32 }\nimpl Show for Num { fn show(&self) -> u32 { self.n } }\n\nfn maybe(b: bool) -> Option<Some<|S: Show| -> S>> {\n    if b { Some(Num { n: 1 }) } else { None }\n}\n"
+  }
+}

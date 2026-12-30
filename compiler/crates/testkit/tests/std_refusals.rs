@@ -95,6 +95,21 @@ fn a_memory_cell_keeps_the_exact_type_of_its_value() {
     each_is_refused("records.prvb");
 }
 
+/// The programs are whole files here: most of each is the Corp itself.
+#[test]
+fn a_corp_never_allows_accesses_that_clash() {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/corp-refusals");
+    for name in ["corp-readers-write.prvb", "store-without-right.prvb"] {
+        let text = fs::read_to_string(folder.join(name)).unwrap();
+        assert_eq!(wrong(&text), None, "{name}");
+    }
+}
+
+#[test]
+fn threads_are_joined_once_by_who_may_wait() {
+    each_is_refused("threads.prvb");
+}
+
 #[test]
 fn a_function_that_should_not_pass_fails_this_test() {
     let text = "\
@@ -134,4 +149,28 @@ fn unmarked(s: &[u32]) {
     ]
     .map(|(name, problem)| (name.to_string(), problem.map(str::to_string)));
     assert_eq!(found, expected);
+}
+
+#[test]
+fn shared_values_refuse_what_their_contracts_exclude() {
+    each_is_refused("shared.prvb");
+}
+
+/// The proofs behind an atomic step go by what an order says of itself, so
+/// nobody else may declare one, with or without the trait that seals them.
+#[test]
+fn nobody_adds_an_order_of_their_own() {
+    let order = "use foundation::corp::atomic::StepOrder;
+struct Mine {}
+impl StepOrder for Mine { //~ error[P0225]
+    logic fn releases() -> bool { true }
+    logic fn acquires() -> bool { true }
+}
+fn main() {}
+";
+    assert_eq!(wrong(order), None);
+    let seal = "use foundation::corp::atomic::known::Known; //~ error[P0103]
+fn main() {}
+";
+    assert_eq!(wrong(seal), None);
 }

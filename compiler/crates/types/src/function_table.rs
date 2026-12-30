@@ -8,6 +8,7 @@ use proverb_resolve::positions::{Anchored, Positions};
 use proverb_syntax::{Span, Tree, hash::FastSet};
 use std::ops::{Index, IndexMut};
 
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, OnceLock};
 
 type Rows = Table<FnSig, FnKey>;
@@ -28,7 +29,8 @@ pub struct Functions {
 
 struct View {
     positions: Positions<FnSig>,
-    all: OnceLock<Rows>,
+    /// Whether someone went through all functions.
+    read: AtomicBool,
 }
 impl Anchored for FnSig {
     fn location(&self) -> (FileId, u32) {
@@ -51,7 +53,7 @@ impl Anchored for FnSig {
 struct Image {
     bytes: bytes::Bytes,
     entries: Vec<Entry>,
-    reads: std::sync::atomic::AtomicUsize,
+    reads: AtomicUsize,
 }
 
 struct Entry {
@@ -67,8 +69,7 @@ impl Image {
         e.value.get_or_init(|| {
             let f = postcard::from_bytes(&self.bytes[e.body.clone()])
                 .expect("checked toolchain function signature round-trips");
-            self.reads
-                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            self.reads.fetch_add(1, Relaxed);
             Box::new(f)
         })
     }
@@ -126,12 +127,9 @@ impl Functions {
     }
 
     pub(crate) fn image_work(&self) -> (usize, usize) {
-        self.image.as_ref().map_or((0, 0), |p| {
-            (
-                p.entries.len(),
-                p.reads.load(std::sync::atomic::Ordering::Relaxed),
-            )
-        })
+        self.image
+            .as_ref()
+            .map_or((0, 0), |p| (p.entries.len(), p.reads.load(Relaxed)))
     }
 
     fn prefix(&self) -> usize {
@@ -162,9 +160,10 @@ impl Functions {
         &self[i].name
     }
 
-    /// A row as it was collected. This is still there when the function is
-    /// gone, for what the last revision says of it.
-    pub(crate) fn original(&self, i: usize) -> Option<&FnSig> {
+    /// A row as it was collected, for a caller that reads no position in it.
+    /// This is still there when the function is gone, for what the last
+    /// revision says of it.
+    pub fn original(&self, i: usize) -> Option<&FnSig> {
         match i.checked_sub(self.prefix()) {
             None => Some(self.image.as_ref()?.read(i)),
             Some(j) => self.rows.unrecorded().get(j),
@@ -210,7 +209,7 @@ impl Functions {
         let prior = self.view.as_ref().map(|v| &v.positions);
         self.view = Some(Arc::new(View {
             positions: Positions::advance(prior, anchors, moved),
-            all: OnceLock::new(),
+            read: AtomicBool::new(false),
         }));
     }
 
@@ -218,7 +217,7 @@ impl Functions {
     /// even if every declaration happened to keep its old position.
     pub fn position_work(&self) -> (usize, bool) {
         self.view.as_ref().map_or((0, false), |v| {
-            (v.positions.translated(), v.all.get().is_some())
+            (v.positions.translated(), v.read.load(Relaxed))
         })
     }
 
@@ -234,7 +233,12 @@ impl Functions {
     }
     pub fn get(&self, i: usize) -> Option<&FnSig> {
         record(Dep::Fn(crate::FnId(i as u32)));
-        let f = self.original(i).filter(|_| self.lives(i))?;
+        self.lives(i).then(|| self.placed(i))?
+    }
+
+    /// A row with its present positions.
+    fn placed(&self, i: usize) -> Option<&FnSig> {
+        let f = self.original(i)?;
         Some(match &self.view {
             Some(v) if i >= self.prefix() => v.positions.get(i, f),
             _ => f,
@@ -265,39 +269,26 @@ impl Functions {
         first: usize,
     ) -> impl DoubleEndedIterator<Item = (usize, &FnSig)> {
         record(Dep::Whole);
-        let rows = self.current().unrecorded();
-        let prefix = self.prefix();
-        (first..prefix + rows.len())
+        if let Some(v) = &self.view {
+            v.read.store(true, Relaxed);
+        }
+        (first..self.prefix() + self.rows.unrecorded().len())
             .filter(|i| self.lives(*i))
-            .map(move |i| {
-                let f = match i.checked_sub(prefix) {
-                    Some(j) => &rows[j],
-                    None => self.image.as_ref().unwrap().read(i),
-                };
-                (i, f)
-            })
+            .filter_map(|i| Some((i, self.placed(i)?)))
     }
 
-    fn current(&self) -> &Rows {
-        let Some(v) = &self.view else {
-            return &self.rows;
-        };
-        v.all.get_or_init(|| {
-            let mut all = self.rows.clone();
-            let rows = self.rows.unrecorded().iter().enumerate();
-            for (j, f) in rows.filter(|(j, _)| self.lives(j + self.prefix())) {
-                let moved = v.positions.get(j + self.prefix(), f);
-                if !std::ptr::eq(f, moved) {
-                    all[j] = moved.clone();
+    fn edit(&mut self) -> &mut Rows {
+        if let Some(v) = self.view.take() {
+            let prefix = self.prefix();
+            for i in prefix..prefix + self.rows.unrecorded().len() {
+                let f = &self.rows.unrecorded()[i - prefix];
+                if self.lives(i) {
+                    let moved = v.positions.get(i, f);
+                    if !std::ptr::eq(f, moved) {
+                        self.rows[i - prefix] = moved.clone();
+                    }
                 }
             }
-            all
-        })
-    }
-    fn edit(&mut self) -> &mut Rows {
-        if self.view.is_some() {
-            self.rows = self.current().clone();
-            self.view = None;
         }
         &mut self.rows
     }

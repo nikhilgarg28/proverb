@@ -53,18 +53,18 @@ trait Table {
 }
 
 macro_rules! tables {
-    ($($table:ty [$given:ty] { ($there:pat, $row:pat) => $same:expr })+) => {$(
+    ($($table:ty [$given:ty] { ($this:ident, $i:ident) => $there:expr, $push:ident })+) => {$(
         impl Table for $table {
             type Row = $given;
             fn len(&self) -> usize {
                 self.len()
             }
-            fn holds(&self, i: usize, $row: &Self::Row) -> bool {
-                let $there = &self[i];
-                c::exactly(|| $same)
+            fn holds(&self, $i: usize, row: &Self::Row) -> bool {
+                let $this = self;
+                c::exactly(|| $there == *row)
             }
             fn push(&mut self, row: Self::Row) {
-                self.push(row)
+                self.$push(row)
             }
             fn set(&mut self, i: usize, row: Self::Row) {
                 self.set(i, row)
@@ -77,15 +77,15 @@ macro_rules! tables {
 }
 
 tables! {
-    c::Signatures [(String, c::FnSig)] { (there, row) => there == row }
-    c::Bodies [c::SharedBody] { (there, row) => *there == **row }
-    LayeredVec<c::StaticDecl> [c::StaticDecl] { (there, row) => there == row }
-    LayeredVec<c::StructDecl> [c::StructDecl] { (there, row) => there == row }
-    LayeredVec<c::EnumDecl> [c::EnumDecl] { (there, row) => there == row }
-    LayeredVec<SnapDecl> [SnapDecl] { (there, row) => there == row }
-    LayeredVec<c::TraitDecl> [c::TraitDecl] { (there, row) => there == row }
-    LayeredVec<c::Impl> [c::Impl] { (there, row) => there == row }
-    LayeredVec<FnOrigins> [FnOrigins] { (there, row) => there == row }
+    c::Signatures [(String, c::FnSig)] { (table, i) => table[i], push }
+    c::Bodies [c::SharedBody] { (table, i) => table.row(i), push_shared }
+    LayeredVec<c::StaticDecl> [c::StaticDecl] { (table, i) => table[i], push }
+    LayeredVec<c::StructDecl> [c::StructDecl] { (table, i) => table[i], push }
+    LayeredVec<c::EnumDecl> [c::EnumDecl] { (table, i) => table[i], push }
+    LayeredVec<SnapDecl> [SnapDecl] { (table, i) => table[i], push }
+    LayeredVec<c::TraitDecl> [c::TraitDecl] { (table, i) => table[i], push }
+    LayeredVec<c::Impl> [c::Impl] { (table, i) => table[i], push }
+    LayeredVec<FnOrigins> [FnOrigins] { (table, i) => table[i], push }
 }
 
 /// What an edit does to one table.
@@ -255,20 +255,22 @@ impl Givers {
 
     /// Bring the numbers in line with an edit, and have `change` say which
     /// rows the program gains and loses by it. The library's stand in its
-    /// own.
-    fn revise<Row>(
+    /// own. `row` makes the row of what is given under a name.
+    fn revise<Given, Row>(
         &mut self,
-        by: Shared<Row>,
+        by: Shared<Given>,
         library: impl Fn(&str) -> bool,
+        row: impl Fn(&str, Given) -> Row,
         change: &mut Change<Row>,
     ) {
-        for (name, (by, row)) in by.0 {
+        for (name, (by, given)) in by.0 {
             let givers = self.0.entry(name.clone()).or_default();
             let now = u32::try_from(i64::from(*givers) + by).expect("givers counted before");
             let before = std::mem::replace(givers, now);
             match (before, now) {
                 (0, 1..) if !library(&name) => {
-                    let row = row.expect("a row that a new declaration gives");
+                    let given = given.expect("what a new declaration gives");
+                    let row = row(&name, given);
                     change.now.push((name, row));
                 }
                 (1.., 0) if !library(&name) => change.old.push(name),
@@ -363,9 +365,9 @@ struct Changes {
     /// the names of the old definitions and inductive types
     logic: Vec<String>,
     now: Logic,
-    /// the primitives that functions call, as rows of `fns`
-    prims: Shared<(String, c::FnSig)>,
-    /// the constants that handles lead to, as rows of `statics`
+    /// the primitives that functions call
+    prims: Shared<Arc<c::FnSig>>,
+    /// the constants that handles lead to
     placed: Shared<c::StaticDecl>,
     /// what the trait members that come give their traits
     members: FxMap<String, Declared>,
@@ -377,7 +379,7 @@ impl Changes {
     fn leave(&mut self, rows: Rows) {
         self.fns.left(rows.fns.into_iter().map(|(name, _)| name));
         let bodies = rows.bodies.iter();
-        self.bodies.left(bodies.map(|body| body.0.clone()));
+        self.bodies.left(bodies.map(|body| body.name().to_owned()));
         self.statics.left(rows.statics.into_iter().map(|s| s.name));
         self.structs.left(rows.structs.into_iter().map(|s| s.name));
         self.enums.left(rows.enums.into_iter().map(|e| e.name));
@@ -395,7 +397,7 @@ impl Changes {
 
     fn come(&mut self, rows: Rows) {
         self.fns.come(rows.fns, |(name, _)| name);
-        self.bodies.come(rows.bodies, |body| &body.0);
+        self.bodies.come(rows.bodies, c::SharedBody::name);
         self.statics.come(rows.statics, |s| &s.name);
         self.structs.come(rows.structs, |s| &s.name);
         self.enums.come(rows.enums, |e| &e.name);
@@ -404,9 +406,7 @@ impl Changes {
         self.origins.come(rows.origins, |o| &o.name);
         self.now.definitions.extend(rows.definitions);
         self.now.inductives.extend(rows.inductives);
-        let prims = rows.prims.into_iter();
-        self.prims
-            .come(prims.map(|(name, sig)| (name.clone(), (name, sig))));
+        self.prims.come(rows.prims);
         self.placed.come(rows.placed);
     }
 
@@ -426,6 +426,18 @@ impl Changes {
 }
 
 impl ElaborationCache {
+    /// Learn now what the declarations say of each other. The first edit
+    /// that changes one would do it otherwise.
+    pub fn prepare(&mut self) {
+        if let Some(last) = &mut self.previous
+            && let Some(assembly) = &mut last.assembly
+        {
+            assembly.names.get_or_insert_with(|| Names::of(&last.items));
+            let of = || Admission::of(&assembly.library, &assembly.program);
+            assembly.admission.get_or_insert_with(of);
+        }
+    }
+
     /// Order a program's own rows as this session keeps them, and what is
     /// known of each function in the same way.
     pub fn place(
@@ -619,6 +631,10 @@ impl ElaborationCache {
     ) {
         let old = self.previous.as_ref().expect("a revision was replaced");
         assert!(old.env.agrees(env), "an edit left another environment");
+        if old.assembly.is_none() {
+            // The host refused an entry, so the caller rejects the program.
+            return;
+        }
         let (edited, edited_origins) = edited;
         self.place_named(library, &mut program, &mut origins);
         fn same_rows<T: Clone + PartialEq + std::fmt::Debug>(
@@ -731,10 +747,12 @@ impl Assembly {
         let come: Vec<String> = fns.now.iter().map(|(name, _)| name.clone()).collect();
         let library = &self.library;
         let known = |name: &str| library.fns.named(name).is_some();
-        self.prims.revise(changes.prims, known, &mut fns);
+        let row = |name: &str, sig| (name.to_owned(), Arc::unwrap_or_clone(sig));
+        self.prims.revise(changes.prims, known, row, &mut fns);
         let mut statics = changes.statics;
         let known = |name: &str| library.statics.iter().any(|d| d.name == name);
-        self.placed.revise(changes.placed, known, &mut statics);
+        let row = |_: &str, constant| constant;
+        self.placed.revise(changes.placed, known, row, &mut statics);
         tables.fns.revise(&mut program.fns, fns);
         tables.bodies.revise(&mut program.bodies, changes.bodies);
         tables.statics.revise(&mut program.statics, statics);
@@ -761,7 +779,9 @@ impl Assembly {
             old.retain(|old| *old != name);
             self.entries.insert(function, name.clone());
             sigs.now.push((name.clone(), (name.clone(), sig)));
-            bodies.now.push((name.clone(), Arc::new((name, body))));
+            bodies
+                .now
+                .push((name.clone(), c::SharedBody::new(name, &body)));
         }
         (sigs.old, bodies.old) = (old.clone(), old);
         tables.fns.revise(&mut program.fns, sigs);
@@ -846,7 +866,7 @@ impl Snapshot {
             if let Some(entry) = self.items.get(key) {
                 let rows = entry.rows(&self.env, *key);
                 rows.unfilled.is_empty().then_some(())?;
-                (rows.bound.is_empty() && !rows.shared).then_some(())?;
+                (rows.bound.is_empty()).then_some(())?;
                 changes.leave(rows);
             }
         }
@@ -869,7 +889,7 @@ impl Snapshot {
         let width = env.pointer_width;
         let mut now = std::mem::replace(env, Env::empty(width)).source(&decls);
         for name in &reach.names {
-            if let Some(opened) = now.source_logic.get_mut(name) {
+            if let Some(opened) = now.source_logic.get_mut(&**name) {
                 *opened = reach.opens(name);
             }
         }
@@ -928,7 +948,6 @@ impl Snapshot {
             };
             let mut rows = entry.rows(&self.env, *key);
             if !rows.bound.is_empty()
-                || rows.shared
                 || !rows.unfilled.definitions.is_empty()
                 || rows.unfilled.decider.is_some()
                 || rows.unfilled.proposition.is_some()
@@ -981,7 +1000,7 @@ impl Snapshot {
                 rows.fns.clear();
                 rows.unfilled.signature.clear();
             }
-            if !rows.unfilled.is_empty() || !rows.bound.is_empty() || rows.shared {
+            if !rows.unfilled.is_empty() || !rows.bound.is_empty() {
                 return None;
             }
             // A decider can call it, and may not come to use `classical!`:
@@ -1079,9 +1098,16 @@ impl Snapshot {
             d.recursive = snaps::mentions_itself(&made.inductive);
             declare(&mut linked, &d);
             let now = &made.inductive;
-            let kept = declared(&program.inductives, &now.name).is_some_and(|old| {
-                (old.params, &old.r#type, &old.ctors) == (now.params, &now.r#type, &now.ctors)
-            });
+            let old = declared(&program.inductives, &now.name);
+            // Field getters use the result sort of nested snapshots. The
+            // linked declarations still have the previous sorts, so rebuild
+            // together if a snapshot changed its level binders or type.
+            if old
+                .is_some_and(|old| old.level_params != now.level_params || old.r#type != now.r#type)
+            {
+                return None;
+            }
+            let kept = old.is_some_and(|old| old.params == now.params && old.ctors == now.ctors);
             if kept && declared(&program.snaps, &d.name) == Some(&d) {
                 same.insert(d.name);
                 continue;

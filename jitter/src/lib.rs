@@ -14,7 +14,7 @@ pub use revision::{Initializer, Revision, Snapshot, Zeroed};
 mod timing;
 use anyhow::{Context, Result, ensure};
 pub use engine::{Client, Stats};
-use std::{collections::BTreeMap, sync::Arc};
+use std::{any::Any, collections::BTreeMap, sync::Arc};
 pub use timing::{Origin, Source, Stages, Timing, Timings};
 
 use jitter_store::hash;
@@ -27,6 +27,7 @@ pub struct Function {
     source: Bytes,
     source_digest: Key,
     environment: Key,
+    prepared: Option<Arc<dyn Any + Send + Sync>>,
 }
 impl Function {
     /// The input can be source bytes or an immutable compiler input handle.
@@ -38,7 +39,21 @@ impl Function {
             source_digest: blake3::hash(&source).into(),
             source,
             environment,
+            prepared: None,
         })
+    }
+
+    /// With something that spares the code generator work if it is asked for
+    /// the object. It must follow from the source.
+    pub fn with_prepared(self, prepared: Arc<dyn Any + Send + Sync>) -> Self {
+        Self {
+            prepared: Some(prepared),
+            ..self
+        }
+    }
+
+    pub fn prepared<T: 'static>(&self) -> Option<&T> {
+        self.prepared.as_ref()?.downcast_ref()
     }
 
     pub fn name(&self) -> &str {

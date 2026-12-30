@@ -48,6 +48,7 @@ pub const PRELUDE: &[(&str, &str)] = &[
     ("align_of", "mem"),
     ("Copy", "marker"),
     ("Discard", "marker"),
+    ("Send", "marker"),
     ("Drop", "marker"),
     ("Logical", "marker"),
     ("Phantom", "marker"),
@@ -86,6 +87,8 @@ pub const PRELUDE: &[(&str, &str)] = &[
     ("Abort", "perm"),
     ("Heap", "perm"),
     ("Globals", "perm"),
+    ("Spawn", "thread"),
+    ("Suspend", "thread"),
     (ANY.0, ANY.1),
 ];
 
@@ -113,6 +116,8 @@ pub const BUILTIN: &[(&str, &str, Standing)] = &[
     ("Static", "mem", Standing::Type),
     ("Copy", "marker", Standing::Trait),
     ("Discard", "marker", Standing::Trait),
+    // the class of types whose values may be used on every thread (`types.class.send`)
+    ("Send", "marker", Standing::Trait),
     ("Logical", "marker", Standing::Trait),
     // the class of types with no runtime representation (`types.class.phantom`)
     ("Phantom", "marker", Standing::Trait),

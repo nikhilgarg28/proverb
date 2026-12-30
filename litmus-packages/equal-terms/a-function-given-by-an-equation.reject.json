@@ -1,0 +1,16 @@
+{
+  "question": "Is a call of a function value evaluated by an equation of the function?",
+  "spec": [
+    "logic.hole.equal"
+  ],
+  "rfc": "0201",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "struct Step { f: Nat -> Nat }\n\nlogic fn next(s: Step, e: @(s === Step { f: |n: Nat| (s.f)(n + 1) })) -> @((s.f)(0) <= (s.f)(1)) { _ }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "no fact in scope proves what this needs"
+  }
+}

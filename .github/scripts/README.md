@@ -11,8 +11,8 @@ merge base. New semantic expectations are listed explicitly as pending in
 the job summary. When such a range also leaves `.github/` alone, its compiler,
 model and regression corpus are exactly the base's, which main has already
 checked, so CI skips the jobs that only run them (`skip_implementation`):
-the tests in `repository`, and `model`, `reproducible-linux-c` and
-`compile-time`. A range that changes CI itself still runs them. On a push to main the pre-push commit is the base; on a PR or restack
+the tests in `repository`, and `model`, `model-proofs`, `model-types`,
+`reproducible-linux-c` and `compile-time`. A range that changes CI itself still runs them. On a push to main the pre-push commit is the base; on a PR or restack
 run it is the merge base with the target branch. The
 original checkout retains every proposed fixture for repository, syntax and
 expectation checks. An implementation PR always tests its complete corpus.
@@ -29,6 +29,12 @@ open PR's `compile-time-change` label, just as a pull-request event does. It
 requires the same repository, branch, commit and main base; absent approval
 runs the gate and a failed API read fails the job. Tests reject missing labels,
 stale commits, other branches/repositories and closed PRs.
+
+The comparisons with the Lean model run in four jobs side by side: `model`
+has the model's own tests, `model-proofs` proof terms and execution, and
+`model-types` name resolution and type checking, once for each pointer width.
+They start from [`actions/model-setup`](../actions/model-setup/action.yml)
+and share one Lean and one Rust cache, which only main saves.
 
 ## Reproduce a Linux C executable
 

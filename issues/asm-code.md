@@ -290,3 +290,10 @@ All are repaired, with two more examples.
 
 The owner accepted RFC 0130 on 2026-12-25, with that text. Its rules are in chapter 121, and the
 examples `label-unused` and `label-without-its-jump` are accepted ones now.
+
+2026-12-26: `if cfg!(..)` leaves out the branch that is not selected, in all code, and `cfg!` is an
+error in a signature (`cfg.helpers`, `cfg.placement`). Built apart from asm code, where the
+statements of the selected branch stand in place of the `if`; that part comes with the asm chain.
+The program of `cfg-helpers.reject.json` is accepted now, as RFC 0121 says, and has moved into
+`cfg-helpers.accept.json`. `cfg-if-in-a-constant.reject.json` is not checked, since
+RFC 0138 reverses it.

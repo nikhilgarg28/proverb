@@ -9,6 +9,9 @@ use std::{
 mod workspace;
 use workspace::Workspace;
 
+/// Where a package keeps the results of its builds.
+const DATABASE: &str = "target/proverb-cache/gravel-4-v1";
+
 fn success(out: Output) -> Output {
     assert!(
         out.status.success(),
@@ -148,6 +151,89 @@ fn chapter13_live_pending_binding_is_diagnosed_only_when_reached() {
     assert!(child.wait().unwrap().success());
 }
 
+/// A test run also says what cannot be translated in code that none of its
+/// tests reach, but it gives their results first.
+#[test]
+fn a_test_run_translates_what_its_tests_do_not_reach() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"rest\"\n");
+    // The body of `unused` is an edit that no test sees. It can call a
+    // function that is refused.
+    let write = |unused: &str| {
+        w.write(
+            "src/lib.prvb",
+            format!(
+                "pub struct Tail<T> {{ n: u32, xs: [T] }}\n\
+                 fn same<T>(t: &Tail<T>) -> (r: &Tail<T>) {{ t }}\n\
+                 pub fn unused(_t: &Tail<u32>) -> u32 {{ {unused} }}\n\
+                 pub fn used() -> u32 {{ 1u32 }}\n\
+                 #[test] fn works() -> Result<(), u32> {{\n\
+                     if used() == 1u32 {{ Ok(()) }} else {{ Err(1u32) }}\n\
+                 }}\n\
+                 #[test] fn other() {{}}\n"
+            ),
+        );
+    };
+    let refused = "same(&_t).n";
+    let message = "a place that holds a slice next to other fields";
+    let commands: [(&[&str], &str); 5] = [
+        (&["works"], "test works ... ok\n"),
+        (&["works", "--no-cache"], "test works ... ok\n"),
+        (&["missing"], "running 0 tests\n"),
+        (&["--no-run"], ""),
+        (&["--", "--list"], "other: test\nworks: test\n"),
+    ];
+    for (args, printed) in commands {
+        let args = [&["test"], args].concat();
+        write("2u32");
+        success(w.run(&args));
+        write(refused);
+        let out = w.run(&args);
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(stdout.starts_with(printed), "{args:?}: {stdout}");
+        let listed = args.contains(&"--list");
+        assert_eq!(out.status.success(), listed, "{args:?}: {}", text(&out));
+        assert_eq!(
+            text(&out).contains(message),
+            !listed,
+            "{args:?}: {}",
+            text(&out)
+        );
+    }
+
+    // A session translates again only what an edit leads to.
+    write("2u32");
+    let command = w.command(&["test", "--session", "--timings", "works"]);
+    let (mut child, mut request) = live_session(command, w.0.join("stderr"));
+    let mut step = |unused: &str| {
+        write(unused);
+        let (events, done) = request();
+        let at = |found: &dyn Fn(&Value) -> bool| events.iter().position(found);
+        let finished = at(&|e| e["event"] == "finished").expect("a result");
+        assert_eq!(events[finished]["status"], "ok", "{events:?}");
+        let error = at(&|e| e["code"] == "P0300");
+        assert_eq!(done["success"], error.is_none(), "{events:?}");
+        assert!(error.is_none_or(|error| error > finished), "{events:?}");
+        let stages = done["stages"].as_array().unwrap();
+        (error.is_none(), revision_counts(stages, "rest-instance"))
+    };
+    let (fine, first) = step("2u32");
+    assert!(fine && first.len() == 1);
+    assert_eq!(step("2u32"), (true, vec![(0, 0)]));
+    let one = |all: &[(u64, u64)]| all.iter().map(|(a, b)| (a + b - 1, 1)).collect::<Vec<_>>();
+    assert_eq!(step("3u32"), (true, one(&first)));
+    for _ in 0..2 {
+        assert!(!step(refused).0);
+    }
+    let (fine, _) = step("4u32");
+    assert!(fine);
+    assert_eq!(step("5u32"), (true, one(&first)));
+    drop(step);
+    drop(request);
+    assert!(child.wait().unwrap().success());
+}
+
 #[test]
 fn float_abi_limitation_is_reported_at_the_declaration() {
     let w = Workspace::new();
@@ -170,6 +256,14 @@ fn float_abi_limitation_is_reported_at_the_declaration() {
         (
             "pub extern type Float = f32;",
             "this extern alias names a float",
+        ),
+        (
+            "pub extern fn run(f: extern fn(u32, f64)) -> u32 { 1 }",
+            "extern signature",
+        ),
+        (
+            "pub extern fn some() -> Option<f64> { None }",
+            "extern signature",
         ),
     ] {
         w.write("main.prvb", source);
@@ -685,10 +779,20 @@ fn abort_and_overflow_remain_failures_in_every_profile() {
                     "--profile",
                     profile,
                 ]);
-                assert_eq!(out.status.code(), Some(exit), "{}", text(&out));
+                assert_eq!(shell_code(out.status), Some(exit), "{}", text(&out));
             }
         }
     }
+}
+
+/// What a shell says of a command. `proverb run` goes on as the program, so
+/// a signal that ends the program ends the command.
+fn shell_code(status: std::process::ExitStatus) -> Option<i32> {
+    #[cfg(unix)]
+    if let Some(signal) = std::os::unix::process::ExitStatusExt::signal(&status) {
+        return Some(128 + signal);
+    }
+    status.code()
 }
 
 #[test]
@@ -911,7 +1015,14 @@ fn configurations_share_the_items_they_select_alike() {
         )
     };
     let reuse = |profile: &str| {
-        let out = w.run(&["check", "--profile", profile, "--timings-json", "time.json"]);
+        let out = w.run(&[
+            "check",
+            "--cache",
+            "--profile",
+            profile,
+            "--timings-json",
+            "time.json",
+        ]);
         let t: Value = serde_json::from_slice(&fs::read(w.0.join("time.json")).unwrap()).unwrap();
         let stage = |name: &str| {
             t["stages"]
@@ -2451,7 +2562,7 @@ fn warm_builds_distinguish_bodies_checked_contexts_and_configuration() {
     } else {
         "c"
     };
-    let args = ["run", "--backend", backend, "--timings"];
+    let args = ["run", "--aot", "--backend", backend, "--timings"];
     let cold = w.run(&args);
     assert_eq!(cold.status.code(), Some(3), "{}", text(&cold));
     assert!(
@@ -2459,7 +2570,7 @@ fn warm_builds_distinguish_bodies_checked_contexts_and_configuration() {
         "{}",
         text(&cold)
     );
-    // One for each file of the package. It reaches nothing of std.
+    // One for each file with a function that `main` reaches.
     let objects = match backend {
         "cranelift" => reuse_counts(&cold, "native-object").1,
         _ => 0,
@@ -2488,11 +2599,11 @@ fn warm_builds_distinguish_bodies_checked_contexts_and_configuration() {
     assert_eq!(restored.status.code(), Some(7), "{}", text(&restored));
 
     let mut damaged = 0;
-    for context in fs::read_dir(w.0.join("target/proverb-cache/v1")).unwrap() {
-        let bodies = context.unwrap().path().join("typed-body");
-        if bodies.is_dir() {
-            for archive in fs::read_dir(bodies).unwrap() {
-                fs::write(archive.unwrap().path(), "corrupt").unwrap();
+    for shard in fs::read_dir(w.0.join(DATABASE)).unwrap() {
+        let shard = shard.unwrap().path();
+        if shard.is_dir() {
+            for file in fs::read_dir(shard).unwrap() {
+                fs::write(file.unwrap().path(), "corrupt").unwrap();
                 damaged += 1;
             }
         }
@@ -2501,6 +2612,10 @@ fn warm_builds_distinguish_bodies_checked_contexts_and_configuration() {
     let rebuilt = w.run(&args);
     assert_eq!(rebuilt.status.code(), Some(7), "{}", text(&rebuilt));
     assert_reuse(&rebuilt, "typed-body", 0, 3);
+    // It begins a new database for the results of this build.
+    let warm = w.run(&args);
+    assert_eq!(warm.status.code(), Some(7), "{}", text(&warm));
+    assert_reuse(&warm, "typed-body", 3, 0);
 }
 
 #[test]
@@ -2676,11 +2791,12 @@ fn a_test_build_reuses_every_body_outside_its_tests() {
     lib("parse(parse(x))");
     let dev = success(w.run(&["check", "--timings"]));
     let (_, typed) = reuse_counts(&dev, "typed-body");
-    // the test and the function that runs it are checked, nothing else
+    // the test and the function that runs it are checked, nothing else, and
+    // the library is not checked again without them
     let test = success(w.run(&["test", "--no-run", "--timings"]));
     assert_eq!(
         stage_counts(&text(&test), "typed-body").collect::<Vec<_>>(),
-        [(typed, 0), (typed, 2)]
+        [(typed, 2)]
     );
     // the dev build's entries are still there
     lib("parse((parse(x)))");
@@ -2692,12 +2808,11 @@ fn a_test_build_reuses_every_body_outside_its_tests() {
     );
 }
 
-/// The item store keeps every text's entry within its size budget, and
-/// over it removes the least recently used: an entry this build used is
-/// never removed (RFC 0056, R4).
+/// The database keeps the result of every text within its size budget
+/// (RFC 0056, R4).
 #[test]
-fn the_item_store_drops_its_least_recently_used_entries_over_budget() {
-    for (budget, removed) in [(None, 0), (Some("1"), 1)] {
+fn the_database_forgets_what_goes_over_its_budget() {
+    for budget in [None, Some("1")] {
         let w = Workspace::new();
         fs::create_dir(w.0.join("src")).unwrap();
         w.write("Proverb.toml", "[package]\nname = \"budget\"\n");
@@ -2715,16 +2830,15 @@ fn the_item_store_drops_its_least_recently_used_entries_over_budget() {
             if let Some(budget) = budget {
                 command.env("PROVERB_CACHE_BUDGET", budget);
             }
-            command.output().unwrap()
+            reuse_counts(&success(command.output().unwrap()), "typed-body")
         };
         lib("parse(parse(x))");
-        let (_, typed) = reuse_counts(&success(check()), "typed-body");
+        let (_, typed) = check();
         lib("parse((parse(x)))");
-        assert_reuse(&success(check()), "typed-body", typed - 1, 1);
-        // the first text of `twice` is still stored, unless the budget
-        // removed it as the oldest entry
+        let kept = |rows| if budget.is_none() { rows } else { 0 };
+        assert_eq!(check(), (kept(typed - 1), typed - kept(typed - 1)));
         lib("parse(parse(x))");
-        assert_reuse(&success(check()), "typed-body", typed - removed, removed);
+        assert_eq!(check(), (kept(typed), typed - kept(typed)));
     }
 }
 
@@ -2957,14 +3071,14 @@ fn test_only_edits_preserve_production_and_list_still_checks_proofs() {
     w.write("src/lib.prvb", source("let x = 7u32; ordinary();"));
     let changed = success(w.run(&args));
     let log = text(&changed);
-    // The production function is reused. In the test target only a's
-    // body changes, leaving ordinary, b and both report bridges intact.
+    // Only a's body changes, leaving ordinary, b and both report bridges
+    // intact. The tests only add to the library, so it has no other check.
     assert_eq!(
         stage_counts(&log, "typed-body").collect::<Vec<_>>(),
-        [(1, 0), (4, 1)],
+        [(4, 1)],
         "{log}"
     );
-    assert_eq!(log.matches("chapter13-check").count(), 2, "{log}");
+    assert_eq!(log.matches("chapter13-check").count(), 1, "{log}");
 
     w.write(
         "src/lib.prvb",
@@ -2998,37 +3112,37 @@ fn focused_tests_reuse_the_launcher_and_can_run_from_a_cached_suite() {
         "src/support.prvb",
         "fn size(s: &str) -> usize { s.len() } pub fn value() -> usize { size(\"1234567\") }",
     );
-    let first = success(w.run(&["test", "--timings", "a", "--", "--exact"]));
+    let first = success(w.run(&["test", "--aot", "--timings", "a", "--", "--exact"]));
     assert_eq!(first.stdout, b"test a ... ok\n");
     let (_, focused_compiled) = reuse_counts(&first, "native-functions");
-    let warm = success(w.run(&["test", "--timings", "a", "--", "--exact"]));
+    let warm = success(w.run(&["test", "--aot", "--timings", "a", "--", "--exact"]));
     assert_eq!(warm.stdout, b"test a ... ok\n");
     assert_reuse(&warm, "test-executable", 1, 0);
     w.write("src/lib.prvb", source(22));
-    let unchanged = success(w.run(&["test", "--timings", "a", "--", "--exact"]));
+    let unchanged = success(w.run(&["test", "--aot", "--timings", "a", "--", "--exact"]));
     assert_eq!(unchanged.stdout, first.stdout);
     assert_eq!(reuse_counts(&unchanged, "native-object").1, 0);
     assert_reuse(&unchanged, "test-link", 1, 0);
-    let second = w.run(&["test", "--timings", "b", "--", "--exact"]);
+    let second = w.run(&["test", "--aot", "--timings", "b", "--", "--exact"]);
     assert!(!second.status.success());
     assert_eq!(second.stdout, b"test b ... FAILED (error code 22)\n");
     assert_reuse(&second, "test-launcher", 1, 0);
     assert_reuse(&second, "test-link", 0, 1);
-    let suite = w.run(&["test", "--timings"]);
+    let suite = w.run(&["test", "--aot", "--timings"]);
     assert!(!suite.status.success());
     assert_eq!(
         suite.stdout,
         b"test a ... ok\ntest b ... FAILED (error code 22)\n"
     );
     fs::remove_dir_all(w.0.join("target/proverb-cache")).unwrap();
-    let cold_suite = w.run(&["test", "--timings"]);
+    let cold_suite = w.run(&["test", "--aot", "--timings"]);
     assert_eq!(cold_suite.stdout, suite.stdout);
     assert!(
         reuse_counts(&cold_suite, "native-functions").1 > focused_compiled,
         "{}",
         text(&cold_suite)
     );
-    let from_suite = w.run(&["test", "--timings", "b", "--", "--exact"]);
+    let from_suite = w.run(&["test", "--aot", "--timings", "b", "--", "--exact"]);
     assert!(!from_suite.status.success());
     assert_eq!(from_suite.stdout, second.stdout);
     assert_reuse(&from_suite, "test-executable", 1, 0);
@@ -3038,7 +3152,7 @@ fn focused_tests_reuse_the_launcher_and_can_run_from_a_cached_suite() {
         text(&from_suite)
     );
     w.write("src/lib.prvb", source(23));
-    let edited = w.run(&["test", "--timings", "b", "--", "--exact"]);
+    let edited = w.run(&["test", "--aot", "--timings", "b", "--", "--exact"]);
     assert!(!edited.status.success());
     assert_eq!(edited.stdout, b"test b ... FAILED (error code 23)\n");
     assert_reuse(&edited, "test-link", 0, 1);
@@ -3131,7 +3245,15 @@ chmod +x "$2"
     let cc = w.0.join("fake-cc");
     fs::set_permissions(&cc, fs::Permissions::from_mode(0o755)).unwrap();
     let output = w
-        .command(&["test", "--", "--test-threads", "2", "--timeout", "2s"])
+        .command(&[
+            "test",
+            "--aot",
+            "--",
+            "--test-threads",
+            "2",
+            "--timeout",
+            "2s",
+        ])
         .env("CC", &cc)
         .output()
         .unwrap();
@@ -3151,7 +3273,7 @@ chmod +x "$2"
 
     for flag in ["--show-output", "--nocapture"] {
         let visible = success(
-            w.command(&["test", "passes", "--", flag])
+            w.command(&["test", "--aot", "passes", "--", flag])
                 .env("CC", &cc)
                 .env("PROVERB_TEST_PASS_ONLY", "1")
                 .output()
@@ -3161,7 +3283,7 @@ chmod +x "$2"
     }
 
     let output = w
-        .command(&["test", "passes"])
+        .command(&["test", "--aot", "passes"])
         .env("CC", &cc)
         .env("NO_TEST_EXECUTABLE", "1")
         .output()
@@ -3238,6 +3360,7 @@ pub struct Cursor {}
 impl Iterator for Cursor {
     type Item = u32;
     type Needs = ();
+    type NeedsMut = ();
     logic fn step(b: ModelOf<Self>, item: ModelOf<Option<u32>>, a: ModelOf<Self>) -> Prop {
         item === Option::None && a === b
     }
@@ -3246,7 +3369,7 @@ impl Iterator for Cursor {
     logic fn within_step(o: ModelOf<Self>, b: ModelOf<Self>, item: ModelOf<Option<u32>>,
         a: ModelOf<Self>, w: @(unfold!(Self::within(o, b))), s: @(unfold!(Self::step(b, item, a))))
         -> @(unfold!(Self::within(o, a))) { _ }
-    fn next(&mut self) -> (item: Option<u32>) needs(&())
+    fn next(&mut self) -> (item: Option<u32>) needs(&(), &mut ())
         gives(@(unfold!(Self::step(self, item, final!(self))))) { Option::None }
 }
 impl IntoIterator for Values {
@@ -4579,7 +4702,7 @@ fn dependency_trust_checks_each_edge_before_reusing_a_build() {
     };
     let clean = "pub fn sample() -> u32 { 42u32 }";
     let trusted = r#"
-use "time.h" { trusted "matches the documented clock interface" fn clock() -> i64; }
+import c "time.h" { trusted "matches the documented clock interface" fn clock() -> i64; }
 pub fn sample() -> u32 { 42u32 }
 "#;
     app("");
@@ -4635,7 +4758,7 @@ fn trust_approvals_follow_active_optional_edges_and_cannot_come_from_workspace_d
         r#"
 #[cfg(feature = "foreign")]
 mod runtime {
-    use "time.h" { trusted "matches the documented clock interface" fn clock() -> i64; }
+    import c "time.h" { trusted "matches the documented clock interface" fn clock() -> i64; }
 }
 pub fn run() {}
 "#,
@@ -4684,6 +4807,179 @@ pub fn run() {}
     assert!(!invalid.status.success() && text(&invalid).contains("member's dependency entry"));
 }
 
+/// `foreign.report`: the header says above each function what its caller
+/// promises, and the trust report has the same words for each function that C
+/// may call, by its name or its address.
+#[test]
+fn the_header_and_the_report_say_what_a_caller_promises() {
+    let w = Workspace::new();
+    w.write(
+        "list.h",
+        "struct list; void list_free(struct list *v, void *ctx, \
+         void (*done)(void *, const unsigned char *));",
+    );
+    w.write(
+        "main.prvb",
+        r#"
+use std::ffi::{CStr, Foreign};
+use std::perm::{Abort, Globals, Heap};
+
+import c "list.h" {
+    pub struct list { pub len: Nat }
+    trusted "ends the list, and calls done once with the same ctx"
+    fn list_free<C>(v: Foreign<list>, ctx: &mut C, done: extern fn(&mut C, &u8));
+}
+
+pub struct Parser { count: u32 }
+#[derive(Copy)]
+pub extern struct Key { letter: char, n: u32 }
+
+pub extern fn mix(x: u32, y: bool) -> u32 { if y { x } else { 0 } }
+pub extern fn fill(_out: &mut [u32], _from: &[u32], _name: &str, _c: &CStr) { }
+pub extern fn first(v: &[u8]) -> &[u8] { &v }
+pub extern fn slot(n: &mut u32, _k: Key) -> &mut u32 { &mut n }
+pub extern fn look(_p: &Parser, _v: &list) needs(&Abort, &Globals) { }
+extern fn seen(_n: &mut u32, _x: &u8) { }
+extern fn never(_n: &mut u32) { }
+pub extern fn finish(v: Foreign<list>, n: &mut u32) needs(Heap) { list_free(v, &mut n, seen) }
+"#,
+    );
+    success(w.run(&[
+        "build",
+        "--emit",
+        "header",
+        "-o",
+        "out.h",
+        "--trust-report",
+        "report.json",
+        "main.prvb",
+    ]));
+    let header = fs::read_to_string(w.0.join("out.h")).unwrap();
+    let (_, functions) = header.split_once("extern \"C\" {\n#endif\n").unwrap();
+    let (functions, _) = functions.split_once("#ifdef").unwrap();
+    // a function that asks for nothing of its own has no comment
+    let expected = r#"uint32_t mix(uint32_t x, bool y);
+/* The caller promises:
+ * - `out` points to as many valid values as its length says; nothing else reads or writes it during the call.
+ * - `from` points to as many valid values as its length says; nothing writes to it during the call.
+ * - `name` points to as many bytes of valid UTF-8 as its length says; nothing writes to it during the call.
+ * - `c` points to a text that ends with a zero byte; nothing writes to it during the call.
+ * - No argument overlaps one that may be written to or is given away.
+ */
+void fill(uint32_t *out, size_t out_len, const uint32_t *from, size_t from_len, const char *name, size_t name_len, const char *c);
+/* The caller promises:
+ * - `v` points to as many valid values as its length says; nothing writes to it during the call.
+ * - What is said above of the call holds for as long as the result is used.
+ */
+Slice_u8 first(const uint8_t *v, size_t v_len);
+/* The caller promises:
+ * - `n` points to a valid value; nothing else reads or writes it during the call.
+ * - `k` has a valid value in each field.
+ * - What is said above of the call holds for as long as the result is used, which then points to valid values.
+ */
+uint32_t *slot(uint32_t *n, Key k);
+/* The caller promises:
+ * - `p` points to a live object that this library gave out; nothing writes to it during the call.
+ * - `v` points to a live object; nothing but its own library writes to it during the call.
+ * - The program may be ended during the call.
+ * - The library's global variables may be used during the call.
+ */
+void look(const struct Parser *p, const struct list *v);
+/* The caller promises:
+ * - `v` points to a live object that the caller hands over and does not use afterwards.
+ * - `n` points to a valid value; nothing else reads or writes it during the call.
+ * - No argument overlaps one that may be written to or is given away.
+ * - Memory may be allocated and freed during the call and at any time after it.
+ */
+void finish(struct list *v, uint32_t *n);
+"#;
+    assert_eq!(functions, expected);
+
+    let report: Value =
+        serde_json::from_slice(&fs::read(w.0.join("report.json")).unwrap()).unwrap();
+    let callers = report["foreign_callers"].as_array().unwrap();
+    let names: Vec<_> = callers.iter().map(|c| c["symbol"].as_str()).collect();
+    // C has the address of `seen`, and no way to call `never`
+    let exported = ["mix", "fill", "first", "slot", "look", "finish"];
+    assert_eq!(
+        names.iter().flatten().copied().collect::<Vec<_>>(),
+        exported
+    );
+    assert_eq!(names.len(), exported.len() + 1);
+    let seen = callers.iter().find(|c| c["symbol"].is_null()).unwrap();
+    assert_eq!(seen["name"], "main::seen");
+    assert_eq!(seen["evidence"], "assumed");
+    assert_eq!(seen["promises"][0]["parameter"], "_n");
+    for c in callers.iter().filter(|c| c["symbol"].is_string()) {
+        for p in c["promises"].as_array().unwrap() {
+            assert!(functions.contains(p["says"].as_str().unwrap()), "{p}");
+        }
+    }
+    let imported = report["assumptions"].as_array().unwrap();
+    let imported = imported.iter().find(|a| a["name"] == "main::list_free");
+    let imported = imported.unwrap();
+    assert_eq!(imported["prototype_evidence"], "compiler");
+    assert_eq!(imported["evidence"], "assumed");
+}
+
+/// `foreign.report`: `trusted` before a struct of an import is a claim that
+/// nobody checks, so a report lists it and a dependency needs approval for it.
+#[test]
+fn a_claim_about_a_foreign_struct_is_reported_and_needs_approval() {
+    let w = Workspace::new();
+    let import = "import c \"list.h\" {\n\
+         pub trusted \"a list keeps nothing outside itself\" struct list;\n\
+         pub struct other;\n\
+         }\n";
+    w.write("list.h", "struct list; struct other;");
+    w.write("main.prvb", format!("{import}fn main() {{}}"));
+    success(w.run(&["check", "--trust-report", "report.json", "main.prvb"]));
+    let report: Value =
+        serde_json::from_slice(&fs::read(w.0.join("report.json")).unwrap()).unwrap();
+    let claims = report["claims"].as_array().unwrap();
+    // the one that std makes comes first
+    let [of_std, claim] = claims.as_slice() else {
+        panic!("{claims:?}")
+    };
+    assert_eq!(of_std["name"], "CStr");
+    assert_eq!(claim["name"], "list");
+    assert_eq!(claim["kind"], "any-thread");
+    assert_eq!(
+        claim["source"]["reason"],
+        "a list keeps nothing outside itself"
+    );
+    let input = claim["source"]["input"].as_u64().unwrap() as usize;
+    let path = report["inputs"][input]["path"].as_str().unwrap();
+    assert!(path.ends_with("main.prvb"), "{path}");
+
+    fs::create_dir_all(w.0.join("app/src")).unwrap();
+    fs::create_dir_all(w.0.join("hal/src")).unwrap();
+    w.write(
+        "hal/Proverb.toml",
+        "[package]\nname=\"hal\"\nversion=\"1.4.2\"",
+    );
+    w.write("hal/src/list.h", "struct list; struct other;");
+    w.write(
+        "hal/src/lib.prvb",
+        format!("{import}pub fn value() -> u32 {{ 42 }}"),
+    );
+    w.write("app/src/lib.prvb", "pub fn value() -> u32 { hal::value() }");
+    let manifest = |approval: &str| {
+        w.write(
+            "app/Proverb.toml",
+            format!("[package]\nname=\"app\"\n[dependencies]\nhal={{path=\"../hal\"{approval}}}"),
+        );
+    };
+    manifest("");
+    let missing = w.run(&["check", "app"]);
+    assert!(!missing.status.success(), "{}", text(&missing));
+    for part in ["P0905", "(trusted struct `list` in "] {
+        assert!(text(&missing).contains(part), "{}", text(&missing));
+    }
+    manifest(", trusted = \"=1.4.2\"");
+    success(w.run(&["check", "app"]));
+}
+
 #[test]
 fn dependency_trust_is_enforced_for_run_and_for_test_only_edges() {
     let w = Workspace::new();
@@ -4696,7 +4992,7 @@ fn dependency_trust_is_enforced_for_run_and_for_test_only_edges() {
     w.write(
         "hal/src/lib.prvb",
         r#"
-use "time.h" { trusted "matches the documented clock interface" fn clock() -> i64; }
+import c "time.h" { trusted "matches the documented clock interface" fn clock() -> i64; }
 pub fn value() -> u32 { 42u32 }
 "#,
     );
@@ -4739,7 +5035,7 @@ pub fn value() -> u32 { 42u32 }
     w.write(
         "hal/src/lib.prvb",
         r#"
-use "time.h" { trusted "matches the documented clock interface" fn clock() -> i64; }
+import c "time.h" { trusted "matches the documented clock interface" fn clock() -> i64; }
 pub fn value() -> u32 { let _ticks = clock(); 42u32 }
 "#,
     );
@@ -4749,7 +5045,7 @@ pub fn value() -> u32 { let _ticks = clock(); 42u32 }
     w.write(
         "hal/src/lib.prvb",
         r#"
-use "time.h" { trusted "matches the documented clock interface" fn clock() -> u32; }
+import c "time.h" { trusted "matches the documented clock interface" fn clock() -> u32; }
 pub fn value() -> u32 { if clock() == 0u32 { 0u32 } else { 42u32 } }
 "#,
     );
@@ -4759,6 +5055,1248 @@ pub fn value() -> u32 { if clock() == 0u32 { 0u32 } else { 42u32 } }
         "{}",
         text(&contradicted),
     );
+}
+
+/// `main.prvb`, linked with `c.c`, returns 42 on every backend and profile.
+fn runs_with_c(w: &Workspace) {
+    use std::os::unix::fs::PermissionsExt;
+    success(
+        Command::new("cc")
+            .args(["-c", "c.c", "-o", "c.o"])
+            .current_dir(&w.0)
+            .output()
+            .unwrap(),
+    );
+    // the C compiler, with the object added where it links
+    let object = w.0.join("c.o");
+    w.write(
+        "cc",
+        format!(
+            "#!/bin/sh\nfor a; do case \"$a\" in -c|-fsyntax-only) exec cc \"$@\";; esac; done\nexec cc \"$@\" '{}'\n",
+            object.display()
+        ),
+    );
+    fs::set_permissions(w.0.join("cc"), fs::Permissions::from_mode(0o755)).unwrap();
+    for backend in backends() {
+        for profile in ["dev", "release"] {
+            let run = w
+                .command(&[
+                    "run",
+                    "main.prvb",
+                    "--backend",
+                    backend,
+                    "--profile",
+                    profile,
+                ])
+                .env("CC", w.0.join("cc"))
+                .output()
+                .unwrap();
+            assert_eq!(
+                run.status.code(),
+                Some(42),
+                "{backend} {profile}: {}",
+                text(&run)
+            );
+        }
+    }
+}
+
+/// A borrow reaches a C function as an address, and a slice as an address and a
+/// length (`foreign.borrow`). C never sees a null for an empty one
+/// (`foreign.borrow.empty`), and a borrowed result is a pointer.
+#[test]
+fn borrows_reach_c_functions() {
+    let w = Workspace::new();
+    w.write(
+        "c.h",
+        r#"
+#include <stddef.h>
+#include <stdint.h>
+struct pair { int32_t a, b; };
+int32_t first(const struct pair *p);
+int32_t *second(struct pair *p);
+int64_t sum(int32_t *xs, size_t n);
+void fill(void *p, size_t n);
+size_t zeros(const char *p, size_t n);
+size_t text(const char *p, size_t n, size_t *nulls);
+size_t wide(const uint64_t *p, size_t n);
+"#,
+    );
+    w.write(
+        "c.c",
+        r#"
+#include "c.h"
+int32_t first(const struct pair *p) { return p->a; }
+int32_t *second(struct pair *p) { return &p->b; }
+int64_t sum(int32_t *xs, size_t n) { int64_t s = 0; while (n--) s += *xs++; return s; }
+void fill(void *p, size_t n) { for (char *c = p; n--; c++) *c = 7; }
+size_t zeros(const char *p, size_t n) { size_t s = 0; while (n--) s += !*p++; return s; }
+size_t text(const char *p, size_t n, size_t *nulls) { *nulls += !p; return n; }
+size_t wide(const uint64_t *p, size_t n) { return p && (uintptr_t)p % 8 == 0 ? n : 99; }
+"#,
+    );
+    w.write(
+        "main.prvb",
+        r#"
+import c "c.h" {
+    #[derive(Copy)]
+    pub struct pair { a: i32, b: i32 }
+    trusted "reads a" fn first(p: &pair) -> i32;
+    trusted "b, a part of p" fn second(p: &mut pair) -> &mut i32;
+    trusted "adds, and writes to none" fn sum(xs: &[i32]) -> i64;
+    trusted "writes sevens" fn fill(xs: &mut [u8]);
+    trusted "counts zeros" fn zeros(xs: &[u8]) -> usize;
+    trusted "the length, and counts null" fn text(s: &str, nulls: &mut usize) -> usize;
+    trusted "the length, or 99 for an address no u64 has" fn wide(xs: &[u64]) -> usize;
+}
+fn main() -> u32 {
+    let mut p = pair { a: 1, b: 2 };
+    second(&mut p) = 40;
+    if first(&p) != 1 || p.b != 40 { return 1; }
+    let xs = [1i32, 2, 3];
+    if sum(&xs[..]) != 6 || sum(&xs[1..]) != 5 { return 2; }
+    let mut bytes = [0u8; 4];
+    fill(&mut bytes[1..3]);
+    if zeros(&bytes[..]) != 2 || bytes[1] != 7 { return 3; }
+    let mut nulls = 0usize;
+    if text(&"abc", &mut nulls) != 3 || text(&"", &mut nulls) != 0 || nulls != 0 { return 4; }
+    let none: [u64; 0] = [];
+    if wide(&none[..]) != 0 { return 5; }
+    42
+}
+"#,
+    );
+    runs_with_c(&w);
+}
+
+/// Proverb lends and borrows an object that C makes, and proves with the
+/// logical fields of its declaration (`foreign.object.foreign`,
+/// `foreign.object.fields`).
+#[test]
+fn objects_of_c_are_borrowed() {
+    let w = Workspace::new();
+    w.write(
+        "list.h",
+        r#"
+#include <stddef.h>
+#include <stdint.h>
+struct list;
+struct list *list_of(uint32_t *key);
+const struct list *list_shared(void);
+void list_push(struct list *v, int32_t x);
+size_t list_len(const struct list *v);
+const int32_t *list_at(const struct list *v, size_t i);
+"#,
+    );
+    w.write(
+        "c.c",
+        r#"
+#include "list.h"
+struct list { size_t n; int32_t x[8]; };
+static struct list one;
+struct list *list_of(uint32_t *key) { (void)key; return &one; }
+const struct list *list_shared(void) { return &one; }
+void list_push(struct list *v, int32_t x) { v->x[v->n++] = x; }
+size_t list_len(const struct list *v) { return v->n; }
+const int32_t *list_at(const struct list *v, size_t i) { return &v->x[i]; }
+"#,
+    );
+    let declarations = r#"
+import c "list.h" {
+    pub struct list { pub len: Nat }
+
+    trusted "the one list" fn list_of(key: &mut u32) -> &mut list;
+    trusted "the one list" fn list_shared() -> &list;
+    trusted "adds x" fn list_push(v: &mut list, x: i32) gives(@(final!(v).len === v.len + 1));
+    trusted "the count" fn list_len(v: &list) -> (n: usize) gives(@(n === v.len));
+    trusted "one item" fn list_at(v: &list, i: usize) -> &i32 needs(@(i < v.len));
+}
+"#;
+    w.write(
+        "main.prvb",
+        format!(
+            r#"{declarations}
+fn fill(v: &mut list) -> i32 gives(@(final!(v).len === v.len + 2)) {{
+    list_push(&mut v, 40);
+    list_push(&mut v, 2);
+    list_at(&v, 1)
+}}
+fn length(v: &list) -> (n: usize) gives(@(n === v.len)) {{ list_len(&v) }}
+fn main() -> u32 {{
+    let mut key = 0u32;
+    let second = {{ let v = &mut list_of(&mut key); fill(&mut v) }};
+    if second == 2 && length(&list_shared()) == 2 {{ 42 }} else {{ 1 }}
+}}
+"#
+        ),
+    );
+    runs_with_c(&w);
+    // equal fields do not make equal objects: C knows more than they say
+    for (body, proves) in [
+        ("needs(@(v === w)) gives(@(w === v)) {}", true),
+        ("needs(@(v.len === w.len)) gives(@(v === w)) {}", false),
+        ("gives(@(v === w)) {}", false),
+    ] {
+        w.write(
+            "main.prvb",
+            format!("{declarations}fn f(v: &list, w: &list) {body}\nfn main() -> u32 {{ 42 }}\n"),
+        );
+        let check = w.run(&["check", "main.prvb"]);
+        assert_eq!(check.status.success(), proves, "{body}\n{}", text(&check));
+        assert!(proves || text(&check).contains("P0312"), "{}", text(&check));
+    }
+}
+
+/// A permission ties a statement to the database that it points to. C sees
+/// neither the permission nor the number they share.
+#[test]
+fn objects_of_c_keep_others() {
+    let w = Workspace::new();
+    w.write(
+        "db.h",
+        r#"
+#include <stdint.h>
+struct db;
+struct stmt;
+struct db *db_open(int32_t rows);
+struct stmt *db_prepare(struct db *d);
+int32_t stmt_step(struct stmt *s);
+void stmt_end(struct stmt *s);
+int32_t db_close(struct db *d);
+"#,
+    );
+    w.write(
+        "c.c",
+        r#"
+#include <stdlib.h>
+#include "db.h"
+struct db { int32_t rows, open; };
+struct stmt { struct db *of; };
+struct db *db_open(int32_t rows) {
+    struct db *d = malloc(sizeof *d);
+    d->rows = rows;
+    d->open = 0;
+    return d;
+}
+struct stmt *db_prepare(struct db *d) {
+    struct stmt *s = malloc(sizeof *s);
+    s->of = d;
+    d->open++;
+    return s;
+}
+int32_t stmt_step(struct stmt *s) { return s->of->rows--; }
+void stmt_end(struct stmt *s) { s->of->open--; free(s); }
+int32_t db_close(struct db *d) { int32_t open = d->open; free(d); return open; }
+"#,
+    );
+    w.write(
+        "main.prvb",
+        r#"use std::ffi::Foreign;
+use std::perm::Fungible;
+
+#[derive(Phantom, !Discard)]
+struct Connected<id: Nat> { _seal: () }
+
+impl<id: Nat> Fungible for Connected<id> {
+    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ }
+}
+
+import c "db.h" {
+    trusted "a database keeps nothing outside itself"
+    struct db<id: Nat>;
+    trusted "a statement changes its database, for which each function takes the permission"
+    struct stmt<id: Nat>;
+
+    trusted "opens a database"
+    fn db_open(rows: i32) -> (id: Nat, right: Connected<id>, d: Foreign<db<id>>);
+    trusted "the statement keeps a pointer to the database"
+    fn db_prepare<id: Nat>(d: &mut db<id>) -> Foreign<stmt<id>> needs(&mut Connected<id>);
+    trusted "changes the database that the statement was made for"
+    fn stmt_step<id: Nat>(s: &mut stmt<id>) -> i32 needs(&mut Connected<id>);
+    trusted "ends the statement"
+    fn stmt_end<id: Nat>(s: Foreign<stmt<id>>) needs(&mut Connected<id>);
+    trusted "ends the database"
+    fn db_close<id: Nat>(d: Foreign<db<id>>) -> i32 needs(right: Connected<id>);
+}
+
+fn main() -> u32 {
+    let (id, mut right, mut d) = db_open(7);
+    let mut first = db_prepare(&mut d.get_mut());
+    let mut second = db_prepare(&mut d.get_mut());
+    let a = stmt_step(&mut first.get_mut());
+    let b = stmt_step(&mut second.get_mut());
+    stmt_end(first);
+    stmt_end(second);
+    let open = db_close(d);
+    if a == 7 && b == 6 && open == 0 { 42 } else { 1 }
+}
+"#,
+    );
+    runs_with_c(&w);
+}
+
+/// C calls functions of Proverb with a context that it only passes on
+/// (`foreign.callback`, `foreign.callback.generic`): whatever the context is, C
+/// has one address that is not null.
+#[test]
+fn c_calls_back_with_a_context() {
+    let w = Workspace::new();
+    w.write(
+        "sort.h",
+        r#"
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+void sort_by(uint32_t *items, size_t n, void *ctx,
+             bool (*less)(void *, const uint32_t *, const uint32_t *));
+uint32_t each(const uint32_t *items, size_t n, void *ctx,
+              void (*f)(void *, const uint32_t *), void (*done)(void *));
+int compare(uint32_t a, uint32_t b, int (*by)(const uint32_t *, const uint32_t *));
+uint32_t c_twice(uint32_t x);
+uint32_t apply(uint32_t (*f)(uint32_t), uint32_t x);
+"#,
+    );
+    w.write(
+        "c.c",
+        r#"
+#include "sort.h"
+void sort_by(uint32_t *items, size_t n, void *ctx,
+             bool (*less)(void *, const uint32_t *, const uint32_t *)) {
+    for (size_t i = 1; i < n; i++)
+        for (size_t j = i; j > 0 && less(ctx, &items[j], &items[j - 1]); j--) {
+            uint32_t t = items[j];
+            items[j] = items[j - 1];
+            items[j - 1] = t;
+        }
+}
+uint32_t each(const uint32_t *items, size_t n, void *ctx,
+              void (*f)(void *, const uint32_t *), void (*done)(void *)) {
+    if (!ctx) return 1;
+    for (size_t i = 0; i < n; i++) f(ctx, &items[i]);
+    if (done) done(ctx);
+    return 0;
+}
+int compare(uint32_t a, uint32_t b, int (*by)(const uint32_t *, const uint32_t *)) {
+    return by(&a, &b);
+}
+uint32_t c_twice(uint32_t x) { return 2 * x; }
+uint32_t apply(uint32_t (*f)(uint32_t), uint32_t x) { return f(x); }
+"#,
+    );
+    w.write(
+        "main.prvb",
+        r#"import c "sort.h" {
+    trusted "calls less with ctx and two of the items, only during the call"
+    fn sort_by<C>(items: &mut [u32], ctx: &mut C, less: extern fn(&mut C, &u32, &u32) -> bool);
+    trusted "calls f with ctx and each item, and then done"
+    fn each<C>(items: &[u32], ctx: &mut C, f: extern fn(&mut C, &u32),
+               done: Option<extern fn(&mut C)>) -> u32;
+    trusted "calls by once"
+    fn compare(a: u32, b: u32, by: extern fn(&u32, &u32) -> i32) -> i32;
+    trusted "twice x" fn c_twice(x: u32) -> u32;
+    trusted "f of x" fn apply(f: extern fn(u32) -> u32, x: u32) -> u32;
+}
+
+pub trait Visit { fn item(&mut self, x: &u32); }
+extern fn visit<V: Visit>(v: &mut V, x: &u32) { v.item(&x) }
+
+struct Order<T> { calls: T, down: bool }
+extern fn ordered(o: &mut Order<u32>, a: &u32, b: &u32) -> bool {
+    o.calls = o.calls.wrapping_add(1);
+    if o.down { b < a } else { a < b }
+}
+
+struct Last { x: u32, ended: bool }
+impl Visit for Last { fn item(&mut self, x: &u32) { self.x = x; } }
+extern fn ended(l: &mut Last) { l.ended = true; }
+
+struct Nothing { }
+impl Visit for Nothing { fn item(&mut self, x: &u32) { } }
+
+#[derive(Phantom)]
+struct Silent { }
+impl Visit for Silent { fn item(&mut self, x: &u32) { } }
+
+impl Visit for (u32, u64) {
+    fn item(&mut self, x: &u32) {
+        self.0 = self.0.wrapping_add(x);
+        self.1 = self.1.wrapping_add(1);
+    }
+}
+// the two places of `t` need not lie side by side here
+fn total(items: &[u32], t: &mut (u32, u64)) -> u32 { each(&items, &mut t, visit, None) }
+
+extern fn by_value(a: &u32, b: &u32) -> i32 { if a < b { -1 } else if a == b { 0 } else { 1 } }
+extern fn next(x: u32) -> u32 { x.wrapping_add(1) }
+
+fn main() -> u32 {
+    let mut items = [3u32, 1, 2];
+    let mut o = Order { calls: 0u32, down: false };
+    sort_by(&mut items[..], &mut o, ordered);
+    let up = items[0] == 1 && items[1] == 2 && items[2] == 3 && o.calls > 0;
+    o.down = true;
+    sort_by(&mut items[..], &mut o, ordered);
+    let down = items[0] == 3 && items[2] == 1;
+
+    let mut last = Last { x: 0, ended: false };
+    let a = each(&items[..], &mut last, visit, Some(ended));
+    let mut nothing = Nothing { };
+    let b = each(&items[..], &mut nothing, visit, None);
+    let mut silent = Silent { };
+    let c = each(&items[..], &mut silent, visit, None);
+    let mut t = (0u32, 0u64);
+    let d = total(&items[..], &mut t);
+    let visited = a == 0 && b == 0 && c == 0 && d == 0
+        && last.x == 1 && last.ended && t.0 == 6 && t.1 == 3;
+
+    let f: extern fn(u32) -> u32 = c_twice;
+    let named = apply(f, 4) == 8 && apply(next, 4) == 5
+        && compare(1, 2, by_value) == -1 && compare(2, 2, by_value) == 0;
+    if up && down && visited && named { 42 } else { 1 }
+}
+"#,
+    );
+    runs_with_c(&w);
+}
+
+/// C keeps a context in a box and lends it to a callback later, and calls
+/// functions whose types its header writes out (`foreign.callback.type`).
+#[test]
+fn c_keeps_a_context_and_types_its_callbacks() {
+    let w = Workspace::new();
+    w.write(
+        "events.h",
+        r#"
+#include <stddef.h>
+#include <stdint.h>
+struct job;
+void on_event(void *ctx, uint32_t (*run)(void *, uint32_t));
+uint32_t fire(uint32_t n);
+uint32_t with_job(struct job *j, uint32_t (*run)(struct job *, const char *, size_t));
+"#,
+    );
+    w.write(
+        "c.c",
+        r#"
+#include "events.h"
+static void *kept;
+static uint32_t (*kept_run)(void *, uint32_t);
+void on_event(void *ctx, uint32_t (*run)(void *, uint32_t)) {
+    kept = ctx;
+    kept_run = run;
+}
+uint32_t fire(uint32_t n) { return kept_run(kept, n); }
+uint32_t with_job(struct job *j, uint32_t (*run)(struct job *, const char *, size_t)) {
+    return run(j, "four", 4);
+}
+"#,
+    );
+    w.write(
+        "main.prvb",
+        r#"use std::alloc::Malloc;
+use std::boxed::Box;
+
+import c "events.h" {
+    trusted "keeps ctx, and lends it to run"
+    fn on_event<C>(ctx: Box<C, Malloc>, run: extern fn(&mut C, u32) -> u32);
+    trusted "calls run" fn fire(n: u32) -> u32;
+    trusted "calls run once" fn with_job(j: &mut job, run: extern fn(&mut job, &str) -> u32) -> u32;
+}
+
+struct job { sum: u32 }
+extern fn add(j: &mut job, n: u32) -> u32 {
+    j.sum = j.sum.wrapping_add(n);
+    j.sum
+}
+extern fn text(j: &mut job, s: &str) -> u32 {
+    j.sum = u32::truncate(s.len());
+    j.sum
+}
+
+fn main() -> u32 needs(Heap, Abort) {
+    let mut j = job { sum: 1 };
+    let named = with_job(&mut j, text) == 4 && j.sum == 4;
+    on_event(Box::new(j).or_abort(), add);
+    let ran = fire(10) == 14 && fire(20) == 34;
+    if named && ran { 42 } else { 1 }
+}
+"#,
+    );
+    runs_with_c(&w);
+}
+
+/// A library gives out a table of functions, as the comparators of a database
+/// are, and Proverb code calls what is in it (`foreign.frame`).
+#[test]
+fn proverb_calls_the_functions_in_a_table_of_c() {
+    let w = Workspace::new();
+    w.write(
+        "order.h",
+        r#"
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+struct order {
+    int32_t (*compare)(const uint8_t *, size_t, const uint8_t *, size_t);
+    void (*note)(void *, uint32_t);
+};
+struct order bytewise(void);
+"#,
+    );
+    w.write(
+        "c.c",
+        r#"
+#include "order.h"
+#include <string.h>
+static int32_t compare(const uint8_t *a, size_t n, const uint8_t *b, size_t m) {
+    int r = memcmp(a, b, n < m ? n : m);
+    return r ? (r < 0 ? -1 : 1) : (n > m) - (n < m);
+}
+static void note(void *sum, uint32_t by) { *(uint32_t *)sum += by; }
+struct order bytewise(void) { return (struct order){compare, note}; }
+"#,
+    );
+    w.write(
+        "main.prvb",
+        r#"import c "order.h" {
+    #[derive(Copy)]
+    pub struct order {
+        pub compare: extern fn(&[u8], &[u8]) -> i32,
+        pub note: extern fn(&mut u32, u32),
+    }
+    trusted "gives functions that keep to their types" fn bytewise() -> order;
+}
+
+fn compare(by: order, a: &[u8], b: &[u8], count: &mut u32) -> i32 {
+    let note = by.note;
+    note(&mut count, 20);
+    let compare = by.compare;
+    compare(&a, &b)
+}
+
+fn main() -> u32 {
+    let by = bytewise();
+    let mut n = 2u32;
+    let one = [1u8, 2];
+    let two = [1u8, 3];
+    let less = compare(by, &one[..], &two[..], &mut n) == -1;
+    let same = compare(by, &one[..], &one[..], &mut n) == 0;
+    if less && same { n } else { 1 }
+}
+"#,
+    );
+    runs_with_c(&w);
+}
+
+/// The structs that a header declares may hold arrays (`foreign.value.struct`).
+/// They cross as C passes them, in registers or in memory, both ways.
+#[test]
+fn structs_of_c_with_arrays_cross_by_value() {
+    let w = Workspace::new();
+    let header = r#"
+#include <stdint.h>
+struct tiny { uint8_t b[3]; };
+struct key { uint8_t bytes[4]; uint32_t n; };
+struct pair { uint64_t w[2]; };
+struct odd { uint16_t a[3]; uint8_t c; uint32_t d[2]; };
+struct grid { uint16_t cell[2][3]; int64_t at; uint8_t *text[2]; };
+struct large { uint8_t b[17]; struct key keys[2]; };
+struct tiny tiny_next(struct tiny t);
+struct key key_next(struct key k, uint32_t by);
+struct pair pair_swap(uint32_t a, struct pair p);
+struct odd odd_next(struct odd o);
+struct grid grid_next(struct grid g);
+uint8_t *grid_text(void);
+uint8_t grid_read(struct grid g);
+struct large large_next(struct large l, struct key k);
+"#;
+    w.write("arrays.h", header);
+    w.write(
+        "c.c",
+        r#"
+#include "arrays.h"
+struct tiny tiny_next(struct tiny t) { t.b[2] += t.b[0]; return t; }
+struct key key_next(struct key k, uint32_t by) { k.bytes[3] += k.bytes[1]; k.n += by; return k; }
+struct pair pair_swap(uint32_t a, struct pair p) {
+    uint64_t t = p.w[0];
+    p.w[0] = p.w[1] + a;
+    p.w[1] = t;
+    return p;
+}
+struct odd odd_next(struct odd o) { o.a[2] += o.c; o.d[1] += o.a[0]; return o; }
+struct grid grid_next(struct grid g) { g.cell[1][2] += g.cell[0][1]; g.at = -g.at; return g; }
+uint8_t *grid_text(void) { static uint8_t text = 7; return &text; }
+uint8_t grid_read(struct grid g) { return *g.text[0] + *g.text[1]; }
+struct large large_next(struct large l, struct key k) {
+    l.b[16] += 1;
+    l.keys[1] = k;
+    return l;
+}
+"#,
+    );
+    let source = r#"import c "arrays.h" {
+    #[derive(Copy)] pub struct tiny { b: [u8; 3] }
+    #[derive(Copy)] pub struct key { bytes: [u8; 4], n: u32 }
+    #[derive(Copy)] pub struct pair { w: [u64; 2] }
+    #[derive(Copy)] pub struct odd { a: [u16; 3], c: u8, d: [u32; 2] }
+    #[derive(Copy)] pub struct grid { cell: [[u16; 3]; 2], at: i64, text: [Ptr<u8>; 2] }
+    #[derive(Copy)] pub struct large { b: [u8; 17], keys: [key; 2] }
+    trusted "adds b[0] to b[2]" fn tiny_next(t: tiny) -> tiny;
+    trusted "adds bytes[1] to bytes[3], and by to n" fn key_next(k: key, by: u32) -> key;
+    trusted "swaps, and adds a to the first" fn pair_swap(a: u32, p: pair) -> pair;
+    trusted "adds c to a[2], and a[0] to d[1]" fn odd_next(o: odd) -> odd;
+    trusted "adds cell[0][1] to cell[1][2], and negates at" fn grid_next(g: grid) -> grid;
+    trusted "the address of a 7" fn grid_text() -> Ptr<u8>;
+    trusted "adds what text points to" fn grid_read(g: grid) -> u8;
+    trusted "adds 1 to b[16], and puts k in keys[1]" fn large_next(l: large, k: key) -> large;
+}
+
+fn main() -> u32 {
+    let t = tiny_next(tiny { b: [1, 2, 3] });
+    let k = key_next(key { bytes: [1, 2, 3, 4], n: 5 }, 6);
+    let p = pair_swap(1, pair { w: [10, 20] });
+    let o = odd_next(odd { a: [1, 2, 3], c: 4, d: [5, 6] });
+    let at = grid_text();
+    let g = grid_next(grid { cell: [[1, 2, 3], [4, 5, 6]], at: 9, text: [at, at] });
+    let l = large_next(large { b: [3; 17], keys: [k, k] }, key { bytes: [9, 8, 7, 6], n: 5 });
+    let first = t.b[0] == 1 && t.b[1] == 2 && t.b[2] == 4;
+    let second = k.bytes[0] == 1 && k.bytes[3] == 6 && k.n == 11;
+    let third = p.w[0] == 21 && p.w[1] == 10;
+    let fourth = o.a[2] == 7 && o.c == 4 && o.d[0] == 5 && o.d[1] == 7;
+    let fifth = g.cell[0][0] == 1 && g.cell[1][2] == 8 && g.at == -9
+        && grid_read(g) == 14;
+    let sixth = l.b[0] == 3 && l.b[16] == 4 && l.keys[0].n == 11 && l.keys[1].bytes[0] == 9
+        && l.keys[1].n == 5;
+    if first && second && third && fourth && fifth && sixth { 42 } else { 1 }
+}
+"#;
+    w.write("main.prvb", source);
+    runs_with_c(&w);
+    // the header has the last word on the length and the element
+    for (c, field) in [
+        ("uint8_t bytes[5]; uint32_t n;", "bytes"),
+        ("int8_t bytes[4]; uint32_t n;", "bytes"),
+        ("uint32_t bytes; uint32_t n;", "bytes"),
+    ] {
+        w.write(
+            "arrays.h",
+            header.replace("uint8_t bytes[4]; uint32_t n;", c),
+        );
+        let bad = w.run(&["check", "main.prvb"]);
+        let shown = text(&bad);
+        assert!(!bad.status.success(), "{c}: {shown}");
+        assert!(shown.contains("P0909") && shown.contains(field), "{shown}");
+    }
+}
+
+/// An object that C makes for Proverb to end (`foreign.own`,
+/// `foreign.own.cross`): it comes and goes as one pointer, in imports and in
+/// exports, and contracts follow its logical fields.
+#[test]
+fn objects_of_c_are_owned() {
+    let w = Workspace::new();
+    w.write(
+        "list.h",
+        r#"
+#include <stddef.h>
+#include <stdint.h>
+struct list;
+struct key { int32_t bits; };
+struct list *list_new(void);
+void list_push(struct list *v, int32_t x);
+size_t list_len(const struct list *v);
+int32_t list_last(const struct list *v);
+void list_free(void *v);
+void list_end(struct list *v);
+struct key *key_new(void);
+void key_free(struct key *k);
+int32_t left(void);
+int32_t drive(void);
+"#,
+    );
+    w.write(
+        "c.c",
+        r#"
+#include <stdlib.h>
+#include "list.h"
+struct list { size_t n; int32_t x[8]; };
+static int32_t alive;
+struct list *list_new(void) { alive++; return calloc(1, sizeof(struct list)); }
+void list_push(struct list *v, int32_t x) { v->x[v->n++] = x; }
+size_t list_len(const struct list *v) { return v->n; }
+int32_t list_last(const struct list *v) { return v->x[v->n - 1]; }
+void list_free(void *v) { alive--; free(v); }
+struct key *key_new(void) { struct key *k = malloc(sizeof *k); alive++; k->bits = 5; return k; }
+void key_free(struct key *k) { alive--; free(k); }
+int32_t left(void) { return alive; }
+extern struct list *pushed(struct list *v, int32_t x);
+extern size_t finish(struct list *v);
+int32_t drive(void) {
+    struct list *v = pushed(pushed(list_new(), 1), 2);
+    return finish(v) == 2 && alive == 0 ? 42 : 1;
+}
+"#,
+    );
+    let declarations = r#"
+use std::ffi::Foreign;
+
+import c "list.h" {
+    pub struct list { pub len: Nat }
+    #[derive(Copy)]
+    pub trusted "a key is one block of memory, and the C heap has its own lock"
+    struct key { pub bits: i32 }
+
+    trusted "an empty list" fn list_new() -> (v: Foreign<list>) gives(@(v.value().len === 0));
+    trusted "adds x" fn list_push(v: &mut list, x: i32) gives(@(final!(v).len === v.len + 1));
+    trusted "the count" fn list_len(v: &list) -> (n: usize) gives(@(n === v.len));
+    trusted "the last item" fn list_last(v: &list) -> i32 needs(@(0 < v.len));
+    trusted "ends the list" fn list_free(v: Foreign<list>);
+    trusted "a new key" fn key_new() -> Foreign<key>;
+    trusted "ends the key" fn key_free(k: Foreign<key>);
+    trusted "how many live" fn left() -> i32;
+    trusted "calls the two exports" fn drive() -> i32;
+}
+"#;
+    let exports = r#"
+pub extern fn pushed(v: Foreign<list>, x: i32) -> Foreign<list> {
+    let mut v = v;
+    list_push(&mut v.get_mut(), x);
+    v
+}
+pub extern fn finish(v: Foreign<list>) -> usize {
+    let n = list_len(&v.get());
+    list_free(v);
+    n
+}
+"#;
+    w.write(
+        "main.prvb",
+        format!(
+            r#"{declarations}{exports}
+fn push_two(v: &mut Foreign<list>) gives(@(final!(v).value().len === v.value().len + 2)) {{
+    list_push(&mut v.get_mut(), 40);
+    list_push(&mut v.get_mut(), 2);
+}}
+fn counted() -> (n: usize) gives(@(n === 2)) {{
+    let mut v = list_new();
+    push_two(&mut v);
+    let n = list_len(&v.get());
+    list_free(v);
+    n
+}}
+fn last() -> i32 {{
+    let mut v = list_new();
+    push_two(&mut v);
+    let x = list_last(&v.get());
+    list_free(v);
+    x
+}}
+fn bits() -> i32 {{
+    let mut k = key_new();
+    k.get_mut().bits = 9;
+    let b = k.get().bits;
+    key_free(k);
+    b
+}}
+fn main() -> u32 {{
+    if counted() != 2 || last() != 2 || bits() != 9 || left() != 0 {{ return 1; }}
+    if drive() == 42 {{ 42 }} else {{ 2 }}
+}}
+"#
+        ),
+    );
+    runs_with_c(&w);
+    success(w.run(&["build", "--emit", "header", "-o", "out.h", "main.prvb"]));
+    let header = std::fs::read_to_string(w.0.join("out.h")).unwrap();
+    for line in [
+        "struct list;\n",
+        "struct list *pushed(struct list *v, int32_t x);",
+        "size_t finish(struct list *v);",
+    ] {
+        assert!(header.contains(line), "no `{line}` in\n{header}");
+    }
+    for (code, expected) in [
+        // the duty to end it
+        (
+            "fn f() { let v = list_new(); }",
+            "P0311]: a linear value would be discarded here",
+        ),
+        (
+            "fn f(v: Foreign<list>) { list_free(v); list_free(v); }",
+            "P0310]: this value is no longer available",
+        ),
+        // only foreign code makes one
+        (
+            "fn f(v: &Foreign<list>) -> Ptr<list> { v.pointer }",
+            "P0204]: the field `pointer` of `Foreign` is visible only in its module",
+        ),
+        (
+            "fn f(p: Ptr<list>) -> Foreign<list> { Foreign { pointer: p } }",
+            "P0204]: the field `pointer` of `Foreign` is visible only in its module",
+        ),
+        (
+            "struct mine { x: u32 } fn f(v: Foreign<mine>) -> Foreign<mine> { v }",
+            "P0335]: `Foreign` holds what foreign code made, and `mine` is a Proverb type",
+        ),
+        (
+            "fn f(v: &Foreign<u32>) {}",
+            "P0335]: `Foreign` takes a type that an `import` declares",
+        ),
+        (
+            "fn f<T>(v: &Foreign<T>) {}",
+            "P0335]: `Foreign` takes a type that an `import` declares",
+        ),
+        // C has no name for where a `Foreign` is kept
+        (
+            "pub extern fn f(v: &Foreign<list>) {}",
+            "parameter `v`: `Foreign<list>` has no name in C",
+        ),
+        (
+            "import c \"list.h\" { trusted \"t\" fn list_end(v: Foreign<key>); }",
+            "`Foreign<key>` does not match `struct list *`",
+        ),
+    ] {
+        w.write(
+            "main.prvb",
+            format!("{declarations}{code}\nfn main() -> u32 {{ 42 }}\n"),
+        );
+        let check = w.run(&["check", "main.prvb"]);
+        assert!(
+            !check.status.success() && text(&check).contains(expected),
+            "{code}\n{}",
+            text(&check)
+        );
+    }
+}
+
+/// An object of Proverb that C keeps and gives back (`foreign.own.cross`), and
+/// an owner that may be missing: each is one pointer.
+#[test]
+fn boxes_and_missing_owners_are_pointers_to_c() {
+    let w = Workspace::new();
+    w.write(
+        "keep.h",
+        r#"
+#include <stdbool.h>
+#include <stdint.h>
+struct Parser;
+struct list;
+void keep(struct Parser *p);
+struct Parser *give_back(void);
+void *any(void *p);
+struct list *list_try(bool ok);
+int32_t list_end(struct list *v);
+int32_t *address(int32_t *p);
+void list_close(struct list *v);
+int32_t drive(void);
+"#,
+    );
+    w.write(
+        "c.c",
+        r#"
+#include <stdlib.h>
+#include "keep.h"
+struct list { int32_t x; };
+static struct Parser *kept;
+void keep(struct Parser *p) { kept = p; }
+struct Parser *give_back(void) { struct Parser *p = kept; kept = NULL; return p; }
+void *any(void *p) { return p; }
+struct list *list_try(bool ok) {
+    struct list *v = ok ? malloc(sizeof *v) : NULL;
+    if (v) v->x = 3;
+    return v;
+}
+int32_t list_end(struct list *v) { int32_t x = v ? v->x : 0; free(v); return x; }
+int32_t *address(int32_t *p) { return p; }
+extern struct Parser *parser_new(int32_t depth);
+extern int32_t parser_free(struct Parser *p);
+extern struct list *passed(struct list *v);
+int32_t drive(void) {
+    if (parser_free(NULL) != 0 || parser_free(parser_new(8)) != 8 || passed(NULL)) return 1;
+    return list_end(passed(list_try(true)));
+}
+"#,
+    );
+    let declarations = r#"
+use std::boxed::Box;
+use std::ffi::Foreign;
+use std::perm::{Abort, Heap};
+
+pub struct Parser { depth: i32 }
+
+import c "keep.h" {
+    pub struct list;
+    trusted "keeps it until it is asked for" fn keep(p: Box<Parser, Malloc>);
+    trusted "gives what it kept, once" fn give_back() -> Option<Box<Parser, Malloc>>;
+    trusted "gives back what it takes" fn any(p: Option<Box<Parser, Malloc>>) -> Option<Box<Parser, Malloc>>;
+    trusted "a new list, or none" fn list_try(ok: bool) -> Option<Foreign<list>>;
+    trusted "ends the list, if there is one" fn list_end(v: Option<Foreign<list>>) -> i32;
+    trusted "gives back what it takes" fn address(p: Option<Ptr<i32>>) -> Option<Ptr<i32>>;
+    trusted "calls the exports" fn drive() -> i32;
+}
+"#;
+    w.write(
+        "main.prvb",
+        format!(
+            r#"{declarations}
+pub extern fn parser_new(depth: i32) -> Box<Parser, Malloc> needs(&Heap, &Abort) {{
+    Box::new(Parser {{ depth }}).or_abort()
+}}
+pub extern fn parser_free(p: Option<Box<Parser, Malloc>>) -> i32 {{ depth(p) }}
+pub extern fn passed(v: Option<Foreign<list>>) -> Option<Foreign<list>> {{ v }}
+
+fn depth(p: Option<Box<Parser, Malloc>>) -> i32 {{
+    match p {{ Some(b) => {{ b.into_inner().depth }} None => {{ 0 }} }}
+}}
+fn main() -> u32 needs(Heap, Abort) {{
+    if depth(give_back()) != 0 {{ return 1; }}
+    keep(Box::new(Parser {{ depth: 5 }}).or_abort());
+    if depth(any(give_back())) != 5 || depth(any(None)) != 0 {{ return 2; }}
+    if list_end(list_try(true)) != 3 || list_end(list_try(false)) != 0 {{ return 3; }}
+    match address(None) {{ Some(_) => {{ return 4; }} None => {{}} }}
+    if drive() == 3 {{ 42 }} else {{ 5 }}
+}}
+"#
+        ),
+    );
+    runs_with_c(&w);
+    // a box that C gives back is dropped, and freed, like any box
+    w.write(
+        "main.prvb",
+        format!("{declarations}fn f() {{ let p = give_back(); }}\nfn main() -> u32 {{ 42 }}\n"),
+    );
+    let check = w.run(&["check", "main.prvb"]);
+    assert!(check.status.success(), "{}", text(&check));
+    for (code, expected) in [
+        (
+            "fn f(p: Box<Parser, Malloc>) -> i32 { keep(p); p.get().depth }",
+            "P0310]: this value is no longer available",
+        ),
+        // a `Box` comes back alone
+        (
+            "import c \"keep.h\" { trusted \"t\" fn other() -> (p: Box<Parser, Malloc>, n: Nat); }",
+            "P0290]: a trusted declaration outside `std::boxed` cannot give `Box`",
+        ),
+        (
+            "pub extern fn f(p: Option<u32>) {}",
+            "parameter `p`: `Option<u32>` crosses only as a result",
+        ),
+        (
+            "pub extern fn f(p: Option<Option<Ptr<u32>>>) {}",
+            "parameter `p`: `Option<Option<Ptr<u32>>>` crosses only as a result",
+        ),
+        (
+            "pub extern fn f(p: Box<(u32, u32), Malloc>) {}",
+            "parameter `p`: `(u32, u32)` cannot cross to foreign code",
+        ),
+        (
+            "pub struct Pair<T> { a: T } pub extern fn f(p: Box<Pair<u32>, Malloc>) {}",
+            "parameter `p`: `Pair<u32>` has no name in C",
+        ),
+        (
+            "import c \"keep.h\" { trusted \"t\" fn list_close(v: Box<Parser, Malloc>); }",
+            "`Box<Parser, Malloc>` does not match `struct list *`",
+        ),
+    ] {
+        w.write(
+            "main.prvb",
+            format!("{declarations}{code}\nfn main() -> u32 {{ 42 }}\n"),
+        );
+        let check = w.run(&["check", "main.prvb"]);
+        assert!(
+            !check.status.success() && text(&check).contains(expected),
+            "{code}\n{}",
+            text(&check)
+        );
+    }
+}
+
+/// An exported function returns an `Option` or a `Result` to C as a struct of a
+/// tag and a union, which the generated header declares (`foreign.result`).
+#[test]
+fn options_and_results_are_structs_to_c() {
+    let w = Workspace::new();
+    w.write(
+        "drive.h",
+        "#include <stdint.h>\nuint32_t drive(const uint8_t *p, uint32_t n);\n",
+    );
+    let declarations = r#"
+use std::boxed::Box;
+use std::perm::{Abort, Heap};
+
+#[derive(Copy)]
+pub extern struct Point { x: u32, y: u64, z: u64 }
+pub struct Parser { depth: u32 }
+"#;
+    w.write(
+        "main.prvb",
+        format!(
+            r#"{declarations}
+import c "drive.h" {{
+    trusted "calls the exports" fn drive(p: &u8, n: u32) -> u32;
+}}
+
+pub extern fn first(d: &[u8]) -> Option<u8> {{ if d.len() == 0 {{ None }} else {{ Some(d[0]) }} }}
+pub extern fn trailer(d: &[u8]) -> Result<usize, u8> {{
+    if d.len() < 5 {{ Err(7) }} else {{ Ok(d.len() - 5) }}
+}}
+pub extern fn check(ok: bool) -> Result<(), ()> {{ if ok {{ Ok(()) }} else {{ Err(()) }} }}
+pub extern fn point(n: u32) -> Option<Point> {{
+    if n == 0 {{ None }} else {{ Some(Point {{ x: n, y: 9, z: 11 }}) }}
+}}
+pub extern fn nested(n: u32) -> Option<Result<u16, i64>> {{
+    if n == 0 {{ return None; }}
+    if n == 1 {{ Some(Ok(300)) }} else {{ Some(Err(-5)) }}
+}}
+pub extern fn address(p: Option<Ptr<u32>>) -> Result<Option<Ptr<u32>>, u8> {{ Ok(p) }}
+pub extern fn parser_new(depth: u32) -> Result<Box<Parser, Malloc>, u32> needs(&Heap, &Abort) {{
+    if depth == 0 {{ Err(42) }} else {{ Ok(Box::new(Parser {{ depth }}).or_abort()) }}
+}}
+// `Ok` is one pointer and `Err` holds nothing, yet it is no `Option`
+pub extern fn parser_check(p: Box<Parser, Malloc>) -> Result<Box<Parser, Malloc>, ()> {{ Ok(p) }}
+pub extern fn parser_free(p: Box<Parser, Malloc>) -> u32 {{ p.into_inner().depth }}
+
+// Proverb code gets the value itself
+fn inside(d: &[u8; 6]) -> u32 {{
+    match trailer(&d[..]) {{ Ok(n) => {{ if n == 1 {{ 1 }} else {{ 2 }} }} Err(_) => {{ 0 }} }}
+}}
+fn main() -> u32 {{
+    let bytes = [3u8, 1, 4, 1, 5, 9];
+    if inside(&bytes) != 1 {{ return 1; }}
+    drive(&bytes[0], 6)
+}}
+"#
+        ),
+    );
+    success(w.run(&["build", "--emit", "header", "-o", "out.h", "main.prvb"]));
+    let header = std::fs::read_to_string(w.0.join("out.h")).unwrap();
+    for line in [
+        "typedef struct Option_u8 { uint8_t tag; union { uint8_t some; }; } Option_u8;",
+        "typedef struct Result_usize_u8 { uint8_t tag; union { size_t ok; uint8_t err; }; } Result_usize_u8;",
+        "typedef struct Result_unit_unit { uint8_t tag; } Result_unit_unit;",
+        "union { Result_u16_i64 some; }; } Option_Result_u16_i64;",
+        "union { struct Parser *ok; uint32_t err; }; } Result_Box_Parser_u32;",
+        "Option_u8 first(const uint8_t *d, size_t d_len);",
+        "#define PROVERB_Option_u8\n",
+    ] {
+        assert!(header.contains(line), "no `{line}` in\n{header}");
+    }
+    for name in ["Option_Point", "Result_Box_Parser_unit"] {
+        assert!(!header.contains(&format!("PROVERB_{name}")), "{header}");
+    }
+    w.write(
+        "c.c",
+        r#"
+#include "out.h"
+#include "drive.h"
+uint32_t drive(const uint8_t *p, uint32_t n) {
+    Option_u8 a = first(p, n);
+    if (a.tag != 0 || a.some != 3 || first(p, 0).tag != 1) return 2;
+    Result_usize_u8 b = trailer(p, n), c = trailer(p, 2);
+    if (b.tag != 0 || b.ok != 1 || c.tag != 1 || c.err != 7) return 3;
+    if (check(true).tag != 0 || check(false).tag != 1) return 4;
+    Option_Point q = point(8);
+    if (q.tag != 0 || q.some.x != 8 || q.some.y != 9 || q.some.z != 11 || point(0).tag != 1) return 5;
+    Option_Result_u16_i64 x = nested(1), y = nested(2);
+    if (nested(0).tag != 1 || x.tag != 0 || x.some.tag != 0 || x.some.ok != 300) return 6;
+    if (y.tag != 0 || y.some.tag != 1 || y.some.err != -5) return 7;
+    uint32_t word = 0;
+    if (address(&word).ok != &word || address(NULL).tag != 0 || address(NULL).ok) return 8;
+    Result_Box_Parser_u32 none = parser_new(0), some = parser_new(42);
+    if (none.tag != 1 || none.err != 42 || some.tag != 0) return 9;
+    Result_Box_Parser_unit same = parser_check(some.ok);
+    if (same.tag != 0 || same.ok != some.ok) return 10;
+    return parser_free(same.ok);
+}
+"#,
+    );
+    runs_with_c(&w);
+    for (code, expected) in [
+        // nothing is said about how one lies in memory
+        (
+            "pub extern fn f(p: Option<u32>) {}",
+            "parameter `p`: `Option<u32>` crosses only as a result",
+        ),
+        (
+            "pub extern fn f(p: &mut Result<u32, ()>) {}",
+            "parameter `p`: `Result<u32, ()>` crosses only as a result",
+        ),
+        (
+            "#[derive(Copy)] pub extern struct S { a: Option<u32> }",
+            "field `a`: `Option` cannot cross to foreign code by value",
+        ),
+        (
+            "pub extern fn f() -> Option<(u32, u32)> { None }",
+            "result: `(u32, u32)` cannot cross to foreign code",
+        ),
+        (
+            "pub extern fn f() -> Result<u32, Parser> { Ok(1) }",
+            "result: `Parser` crosses only behind a pointer",
+        ),
+        (
+            "pub extern fn f() -> Option<u8> { None } pub extern struct Option_u8 { a: u32 }",
+            "P0331]: the C header has one name, `Option_u8`, for two things",
+        ),
+    ] {
+        w.write(
+            "main.prvb",
+            format!("{declarations}{code}\nfn main() -> u32 {{ 42 }}\n"),
+        );
+        let check = w.run(&["check", "main.prvb"]);
+        assert!(
+            !check.status.success() && text(&check).contains(expected),
+            "{code}\n{}",
+            text(&check)
+        );
+    }
+}
+
+/// An `extern enum` (`foreign.value.enum`) is its tag to C, or a struct of its
+/// tag and a union, wherever a plain value stands.
+#[test]
+fn extern_enums_are_tags_and_structs_to_c() {
+    let w = Workspace::new();
+    w.write("drive.h", "#include <stdint.h>\nuint32_t drive(void);\n");
+    // `u8` numbers 256 variants
+    let many: Vec<_> = (0..256).map(|i| format!("V{i}")).collect();
+    let many = many.join(", ");
+    w.write(
+        "main.prvb",
+        format!(
+            r#"
+import c "drive.h" {{ trusted "calls the exports" fn drive() -> u32; }}
+
+#[repr(u8)] #[derive(Copy)]
+pub extern enum Kind {{ Deletion, Value }}
+#[repr(i64)] #[derive(Copy)]
+pub extern enum Wide {{ A, B, C }}
+#[repr(C, u8)] #[derive(Copy)]
+pub extern enum Shape {{ Dot, FarAway(u64), Pair(u16, Kind), Placed(Point) }}
+#[derive(Copy)]
+pub extern struct Point {{ x: u32, kind: Kind, hidden: Hidden }}
+#[repr(u16)] #[derive(Copy)]
+extern enum Hidden {{ No, Yes }}
+#[repr(C, usize)] #[derive(Copy)]
+pub extern enum Large {{ None, Some(u8) }}
+#[repr(u8)] #[derive(Copy)]
+pub extern enum Many {{ {many} }}
+
+pub extern fn other(k: Kind) -> Kind {{
+    match k {{ Kind::Value => Kind::Deletion, Kind::Deletion => Kind::Value }}
+}}
+pub extern fn flip(k: &mut Kind) {{ k = other(k); }}
+pub extern fn wide(w: Wide) -> u32 {{ match w {{ Wide::A => 1, Wide::B => 2, Wide::C => 3 }} }}
+pub extern fn second(ks: &[Kind]) -> Option<Kind> {{
+    if ks.len() < 2 {{ None }} else {{ Some(ks[1]) }}
+}}
+pub extern fn check(n: u32) -> Result<u32, Kind> {{ if n == 0 {{ Err(Kind::Value) }} else {{ Ok(n) }} }}
+pub extern fn shape(n: u32) -> Shape {{
+    if n == 0 {{ return Shape::Dot; }}
+    if n == 1 {{ return Shape::FarAway(1 << 40); }}
+    if n == 2 {{ return Shape::Pair(500, Kind::Value); }}
+    Shape::Placed(Point {{ x: n, kind: Kind::Value, hidden: Hidden::Yes }})
+}}
+pub extern fn sum(s: Shape) -> u64 {{
+    match s {{
+        Shape::Dot => 0,
+        Shape::FarAway(n) => n,
+        Shape::Pair(a, k) => {{ let n = match k {{ Kind::Value => 1, Kind::Deletion => 0 }}; (a as u64).wrapping_add(n) }}
+        Shape::Placed(p) => {{ let n = match p.hidden {{ Hidden::Yes => 1, Hidden::No => 0 }}; (p.x as u64).wrapping_add(n) }}
+    }}
+}}
+pub extern fn large(l: &Large) -> u32 {{ match l {{ Large::None => 0, Large::Some(n) => n as u32 }} }}
+pub extern fn many(m: Many) -> u32 {{ match m {{ Many::V0 => 1, Many::V255 => 2, _ => 3 }} }}
+
+fn main() -> u32 {{ drive() }}
+"#
+        ),
+    );
+    success(w.run(&["build", "--emit", "header", "-o", "out.h", "main.prvb"]));
+    let header = std::fs::read_to_string(w.0.join("out.h")).unwrap();
+    for line in [
+        "typedef uint8_t Kind;",
+        "enum { Kind_Deletion = 0, Kind_Value = 1 };",
+        "typedef int64_t Wide;",
+        "Kind other(Kind k);",
+        "void flip(Kind *k);",
+        "Option_Kind second(const Kind *ks, size_t ks_len);",
+        "union { Kind some; }; } Option_Kind;",
+        "union { uint32_t ok; Kind err; }; } Result_u32_Kind;",
+        " far_away;\n",
+        " _0; Kind _1; } pair;\n",
+        "uint64_t sum(Shape s);",
+    ] {
+        assert!(header.contains(line), "no `{line}` in\n{header}");
+    }
+    assert!(!header.contains("Hidden"), "{header}");
+    w.write(
+        "c.c",
+        r#"
+#include "out.h"
+#include "drive.h"
+uint32_t drive(void) {
+    Kind k = Kind_Value, ks[2] = {Kind_Deletion, Kind_Value};
+    if (sizeof(Kind) != 1 || sizeof(Wide) != 8 || sizeof(Shape) != 16) return 2;
+    flip(&k);
+    if (k != Kind_Deletion || other(k) != Kind_Value) return 3;
+    if (wide(Wide_A) != 1 || wide(Wide_C) != 3) return 4;
+    if (second(ks, 2).some != Kind_Value || second(ks, 1).tag != 1) return 5;
+    if (check(0).err != Kind_Value || check(9).ok != 9) return 6;
+    Shape dot = shape(0), far = shape(1), pair = shape(2), placed = shape(7);
+    if (dot.tag != Shape_Dot || far.tag != Shape_FarAway || far.far_away != 1ull << 40) return 7;
+    if (pair.pair._0 != 500 || pair.pair._1 != Kind_Value) return 8;
+    if (placed.placed.x != 7 || placed.placed.kind != Kind_Value) return 9;
+    if (sum(dot) != 0 || sum(far) != 1ull << 40 || sum(pair) != 501 || sum(placed) != 8) return 10;
+    Large l = {.tag = Large_Some, .some = 200};
+    if (sizeof l != 16 || large(&l) != 200) return 11;
+    if (many(Many_V0) != 1 || many(Many_V255) != 2 || many(Many_V128) != 3) return 12;
+    return 42;
+}
+"#,
+    );
+    runs_with_c(&w);
+    for (code, expected) in [
+        (
+            "#[derive(Copy)] extern enum E { A, B }",
+            "an `extern enum` names the type of its tag with `repr`",
+        ),
+        (
+            "#[repr(u8)] extern enum E { A, B }",
+            "extern types must be Copy",
+        ),
+        (
+            "#[repr(u8)] #[derive(Copy)] extern enum E { A, B(u32) }",
+            "P0296]: a variant of `E` has a payload",
+        ),
+        (
+            "#[repr(u128)] #[derive(Copy)] extern enum E { A, B }",
+            "P0296]: a tag cannot be a `u128`",
+        ),
+        (
+            "#[repr(u8)] #[derive(Copy)] extern enum E { }",
+            "P0296]: `E` has no variant",
+        ),
+        (
+            "#[repr(u8)] #[derive(Copy)] enum E { A, B }",
+            "P0296]: `E` is not an `extern enum`",
+        ),
+        (
+            "struct P { x: u32 } #[repr(C, u8)] #[derive(Copy)] extern enum E { A, B((u32, u32)) }",
+            "variant `B`: `(u32, u32)` cannot cross to foreign code",
+        ),
+        (
+            "#[repr(u8)] #[derive(Copy)] pub extern enum E { A } #[derive(Copy)] pub extern struct E_A { x: u32 }",
+            "P0331]: the C header has one name, `E_A`, for two things",
+        ),
+    ] {
+        w.write("main.prvb", format!("{code}\nfn main() -> u32 {{ 42 }}\n"));
+        let check = w.run(&["check", "main.prvb"]);
+        assert!(
+            !check.status.success() && text(&check).contains(expected),
+            "{code}\n{}",
+            text(&check)
+        );
+    }
 }
 
 /// `_` knows that equal structs have equal fields, where a goal or a fact
@@ -4796,6 +6334,197 @@ fn equal_structs_have_equal_fields() {
         assert!(proves || text(&check).contains("P0312"), "{}", text(&check));
     }
 }
+
+/// What a borrow may differ in from its header, and what an error says about
+/// the rest (`foreign.borrow.header`).
+#[test]
+fn a_borrow_is_checked_against_its_header() {
+    let w = Workspace::new();
+    w.write(
+        "c.h",
+        "#include <stddef.h>\n#include <stdint.h>\nstruct pair { int32_t a, b; };\n\
+         int32_t one(int32_t *p);\nconst void *any(void *p);\nint32_t *lend(struct pair *p);\n\
+         void bytes(const signed char *p, size_t n, void *q, size_t m);\n\
+         void items(int32_t *p, size_t n);\nvoid ints(const int32_t *p, int n);\n\
+         size_t find(const char *p, size_t n, int (*test)(int, int));\n",
+    );
+    let check = |declarations: &str| {
+        w.write(
+            "main.prvb",
+            format!(
+                "import c \"c.h\" {{\n#[derive(Copy)] pub struct pair {{ a: i32, b: i32 }}\n{declarations}\n}}\nfn main() -> u32 {{ 42 }}\n"
+            ),
+        );
+        w.run(&["check", "main.prvb"])
+    };
+    success(check(
+        "trusted \"t\" fn one(p: &i32) -> i32;\n\
+         trusted \"t\" fn any(p: &pair) -> &pair;\n\
+         trusted \"t\" fn lend(p: &mut pair) -> &mut i32;\n\
+         trusted \"t\" fn bytes(p: &[u8], q: &mut [u8]);\n\
+         trusted \"t\" fn items(p: &[i32]);",
+    ));
+    for (declaration, expected) in [
+        (
+            "one(p: &u32) -> i32",
+            vec!["`&u32` does not match `int32_t *`"],
+        ),
+        // a parameter that is no borrow has the header's type and no other
+        (
+            "one(p: &i32) -> i64",
+            vec![
+                "`one` does not have this prototype",
+                "`c.h` has `int32_t one(int32_t *)`",
+            ],
+        ),
+        (
+            "lend(p: &mut pair) -> &mut u32",
+            vec!["`&mut u32` does not match `int32_t *`"],
+        ),
+        (
+            "any(p: &mut pair) -> &mut pair",
+            vec!["`&mut pair` does not match `const void *`"],
+        ),
+        (
+            "bytes(p: &mut [u8], q: &[u8])",
+            vec!["`&mut [u8]` does not match `const signed char *`"],
+        ),
+        ("items(p: &str)", vec!["`&str` does not match `int32_t *`"]),
+        (
+            "items(p: &i32)",
+            vec![
+                "`items` does not have this prototype",
+                "`c.h` has `void items(int32_t *, size_t)`",
+            ],
+        ),
+        (
+            "ints(p: &[i32])",
+            vec!["the length of a slice is a `size_t`, and `ints` takes `int`"],
+        ),
+        (
+            "find(p: &str, n: usize) -> usize",
+            vec![
+                "`find` does not have this prototype",
+                "`c.h` has `size_t find(",
+            ],
+        ),
+        (
+            "absent(p: &str) -> usize",
+            vec!["`absent` does not have this prototype"],
+        ),
+        (
+            "lend(p: &mut pair) -> &[i32]",
+            vec!["a C function cannot return a borrowed slice or text"],
+        ),
+    ] {
+        let out = check(&format!("trusted \"t\" fn {declaration};"));
+        assert!(!out.status.success(), "{declaration}");
+        for e in expected {
+            assert!(text(&out).contains(e), "{declaration}\n{}", text(&out));
+        }
+        assert_eq!(text(&out).matches("error[").count(), 1, "{}", text(&out));
+    }
+}
+
+/// The type of a callback in a header (`foreign.callback.type`): where it writes
+/// out what a `void *` stands for, only the name of a function has that type.
+#[test]
+fn a_callback_is_checked_against_its_header() {
+    let w = Workspace::new();
+    w.write(
+        "c.h",
+        "#include <stdbool.h>\n#include <stddef.h>\n#include <stdint.h>\nstruct state;\n\
+         typedef bool (*test)(void *, const int32_t *);\n\
+         void each(void *ctx, void (*f)(void *, const int32_t *));\n\
+         bool any(void *ctx, test f);\n\
+         void posted(void *ctx, void (*f)(struct state *, int32_t));\n\
+         void number(void *ctx, void (*f)(size_t, int32_t));\n\
+         void fixed(void *ctx, void (*f)(const struct state *, int32_t));\n\
+         void maybe(void (*f)(int32_t));\n\
+         void sort(void *ctx, void (*f)(void *, const void *));\n\
+         void items(void (*f)(const int32_t *, size_t));\n",
+    );
+    let check = |declaration: &str, body: &str| {
+        w.write(
+            "main.prvb",
+            format!(
+                "import c \"c.h\" {{\ntrusted \"t\" fn {declaration};\n}}\n\
+                 extern fn seen<T>(_c: &mut T, _x: &i32) {{ }}\n\
+                 extern fn found(_c: &mut u64, _x: &i32) -> bool {{ true }}\n\
+                 extern fn told(_c: &mut u64, _x: i32) {{ }}\n\
+                 extern fn one(_x: i32) {{ }}\n\
+                 extern fn all(_x: &[i32]) {{ }}\n\
+                 fn main() -> u32 {{ let mut n = 0u64; {body} 42 }}\n"
+            ),
+        );
+        w.run(&["check", "main.prvb"])
+    };
+    let each = "each<C>(ctx: &mut C, f: extern fn(&mut C, &i32))";
+    let posted = "posted<C>(ctx: &mut C, f: extern fn(&mut C, i32))";
+    let maybe = "maybe(f: Option<extern fn(i32)>)";
+    let variable = "let f: extern fn(&mut u64, i32) = told; posted(&mut n, f);";
+    for (declaration, body) in [
+        (each, "each(&mut n, seen);"),
+        // C's type is the one that every such pointer has
+        (
+            "sort<C>(ctx: &mut C, f: extern fn(&mut C, &i32))",
+            "let f: extern fn(&mut u64, &i32) = seen; sort(&mut n, f);",
+        ),
+        (
+            "any<C>(ctx: &mut C, f: extern fn(&mut C, &i32) -> bool) -> bool",
+            "let _ = any(&mut n, found);",
+        ),
+        // what `C` stands for may be behind any pointer
+        (posted, "posted(&mut n, told);"),
+        (maybe, "maybe(Some(one)); maybe(None);"),
+        ("items(f: extern fn(&[i32]))", "items(all);"),
+    ] {
+        success(check(declaration, body));
+    }
+    for (declaration, body, expected) in [
+        (
+            "each<C>(ctx: &mut C, f: extern fn(&mut C, &u32))",
+            "",
+            "`extern fn(&mut C, &u32)` does not match `void (*)(void *, const int32_t *)`",
+        ),
+        (
+            "each<C>(ctx: &mut C, f: extern fn(&mut C, &i32) -> bool)",
+            "",
+            "`extern fn(&mut C, &i32) -> bool` does not match `void (*)(void *, const int32_t *)`",
+        ),
+        (
+            "each<C>(ctx: &mut C, f: extern fn(&mut C, &mut i32))",
+            "",
+            "`extern fn(&mut C, &mut i32)` does not match `void (*)(void *, const int32_t *)`",
+        ),
+        (
+            "items(f: extern fn(&i32))",
+            "",
+            "`extern fn(&i32)` does not match `void (*)(const int32_t *, size_t)`",
+        ),
+        (
+            "number<C>(ctx: &mut C, f: extern fn(&mut C, i32))",
+            "",
+            "`extern fn(&mut C, i32)` does not match `void (*)(size_t, int32_t)`",
+        ),
+        (
+            "fixed<C>(ctx: &mut C, f: extern fn(&mut C, i32))",
+            "",
+            "`extern fn(&mut C, i32)` does not match `void (*)(const struct state *, int32_t)`",
+        ),
+        (
+            posted,
+            variable,
+            "this argument does not have the C type that `posted` takes",
+        ),
+    ] {
+        let out = check(declaration, body);
+        assert!(!out.status.success(), "{declaration} {body}");
+        assert!(text(&out).contains(expected), "{}", text(&out));
+        assert_eq!(text(&out).matches("error[").count(), 1, "{}", text(&out));
+    }
+}
+
 /// `const Ptr<T>` in an import block is C's `const T *`, which the header
 /// check compares exactly; the mark adds no type (D126, M1-615).
 #[test]
@@ -4808,8 +6537,8 @@ fn a_const_mark_spells_a_pointer_to_const() {
     let import = |params: &str| {
         format!(
             "use std::ffi::{{c_char, c_int}};\n\
-             use \"string.h\" {{ trusted \"C standard\" fn strlen(s: {params}) -> usize; }}\n\
-             use \"unistd.h\" {{ trusted \"POSIX\" fn execv(path: const Ptr<c_char>, argv: const Ptr<Ptr<c_char>>) -> c_int; }}\n\
+             import c \"string.h\" {{ trusted \"C standard\" fn strlen(s: {params}) -> usize; }}\n\
+             import c \"unistd.h\" {{ trusted \"POSIX\" fn execv(path: const Ptr<c_char>, argv: const Ptr<Ptr<c_char>>) -> c_int; }}\n\
              fn main() -> u32 {{ 42u32 }}\n"
         )
     };
@@ -4825,7 +6554,7 @@ fn a_const_mark_spells_a_pointer_to_const() {
     // the mark on the inner pointer is `const char **`, not `char *const *`
     let inner = check(
         "use std::ffi::{c_char, c_int};\n\
-         use \"unistd.h\" { trusted \"POSIX\" fn execv(path: const Ptr<c_char>, argv: Ptr<const Ptr<c_char>>) -> c_int; }\n\
+         import c \"unistd.h\" { trusted \"POSIX\" fn execv(path: const Ptr<c_char>, argv: Ptr<const Ptr<c_char>>) -> c_int; }\n\
          fn main() -> u32 { 42u32 }\n",
     );
     assert!(
@@ -4836,7 +6565,7 @@ fn a_const_mark_spells_a_pointer_to_const() {
     // the mark outside an import block, and on a type that is not `Ptr`
     for source in [
         "use std::ffi::c_char;\nfn length(s: const Ptr<c_char>) -> usize { 0usize }\nfn main() -> u32 { 42u32 }\n",
-        "use std::ffi::c_int;\nuse \"stdlib.h\" { trusted \"C standard\" fn abs(n: const c_int) -> c_int; }\nfn main() -> u32 { 42u32 }\n",
+        "use std::ffi::c_int;\nimport c \"stdlib.h\" { trusted \"C standard\" fn abs(n: const c_int) -> c_int; }\nfn main() -> u32 { 42u32 }\n",
     ] {
         let misused = check(source);
         assert!(
@@ -4872,7 +6601,9 @@ fn a_source_file_is_a_single_file_package() {
     let lock = fs::read_to_string(state.join(&entry).join("Proverb.lock")).unwrap();
     assert!(lock.contains("name = \"hello_world\""), "{lock}");
     assert!(lock.contains("path = \"hello-world.prvb\""), "{lock}");
+    success(w.run(&["build", "--manifest-path", "hello-world.prvb"]));
     assert!(state.join(&entry).join("target/dev/hello-world").is_file());
+    assert_eq!(names(&w.0), ["hello-world.prvb"]);
     w.write(
         "unit.prvb",
         "#[test]\nfn works() { let x = 1u32; }\nfn main() {}\n",
@@ -4998,6 +6729,41 @@ fn a_standard_library_directory_replaces_the_built_in_one() {
     success(w.run(&["check", "--std", std, "app"]));
     let out = w.run(&["check", "--std", "missing", "main.prvb"]);
     assert!(text(&out).contains("missing"), "{}", text(&out));
+}
+
+/// The proofs of `Arc` need the order that each of its steps names
+/// (`mach.atomic.step`): with a weaker one, std isn't accepted.
+#[test]
+fn a_weaker_order_in_arc_is_refused() {
+    let weaker = [
+        // what the other owners did comes before the last one drops
+        ("            Release {},", "            Relaxed {},"),
+        ("fence_acquiring(Acquire {}, more)", "acquired(more)"),
+        // a new owner sees the value that the others wrote
+        ("            Acquire {},", "            Relaxed {},"),
+    ];
+    std::thread::scope(|threads| {
+        for (order, weak) in weaker {
+            threads.spawn(move || {
+                let w = Workspace::new();
+                let std = w.0.join("std");
+                copy_sources(
+                    concat!(env!("CARGO_MANIFEST_DIR"), "/../../../std").as_ref(),
+                    &std,
+                );
+                let arc = std.join("sync/arc_impl.prvb");
+                let text = fs::read_to_string(&arc).unwrap();
+                assert_eq!(text.matches(order).count(), 1, "`{order}` in {arc:?}");
+                fs::write(&arc, text.replace(order, weak)).unwrap();
+                w.write("main.prvb", "fn main() {}\n");
+                let out = w.run(&["check", "--std", "std", "main.prvb"]);
+                let message = String::from_utf8_lossy(&out.stderr);
+                assert!(!out.status.success(), "`{weak}` is accepted");
+                assert!(message.contains("arc_impl.prvb"), "{message}");
+                assert!(message.contains("P0312"), "{message}");
+            });
+        }
+    });
 }
 
 /// A body that depends on the whole program is checked again after every
@@ -5150,6 +6916,30 @@ fn chapter13_root_grants_are_exclusive_to_external_entry() {
 }
 
 #[test]
+fn a_file_that_is_not_a_program_hides_the_errors_that_follow_from_it() {
+    let w = Workspace::new();
+    w.write(
+        "Proverb.toml",
+        "[package]\nname = \"broken\"\nversion = \"0.1.0\"\n",
+    );
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("src/lib.prvb", "mod a; mod b;");
+    w.write(
+        "src/b.prvb",
+        "use super::a::inner::f; fn g() -> u32 { f() }",
+    );
+    let inner = "pub mod inner { pub fn f() -> u32 { 1u32 } }";
+    w.write("src/a.prvb", format!("{inner} fn h( -> u32 {{ 1u32 }}"));
+    let out = w.run(&["check", "--lib"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(text(&out).contains("P0010"), "{}", text(&out));
+    assert!(!text(&out).contains("P0103"), "{}", text(&out));
+    assert!(!text(&out).contains("src/b.prvb"), "{}", text(&out));
+    w.write("src/a.prvb", format!("{inner} fn h() -> u32 {{ 1u32 }}"));
+    success(w.run(&["check", "--lib"]));
+}
+
+#[test]
 fn chapter13_reports_the_admitted_environment_and_actual_grants() {
     let w = Workspace::new();
     w.write(
@@ -5280,7 +7070,7 @@ fn chapter13_accounts_for_declarations_before_export() {
         ("fn claim() -> u32; fn call() -> u32 { claim() }", "P0115"),
         ("fn later() -> u32 { .. }", "P0111"),
         (
-            r#"use "cache.h" { fn reset_cache(); } fn f() { reset_cache(); }"#,
+            r#"import c "cache.h" { fn reset_cache(); } fn f() { reset_cache(); }"#,
             "P0231",
         ),
     ] {
@@ -5297,7 +7087,7 @@ fn chapter13_accounts_for_declarations_before_export() {
     w.write("cache.h", "void unused(void);\n");
     w.write(
         "main.prvb",
-        r#"use "cache.h" { fn unused(); } fn main() {}"#,
+        r#"import c "cache.h" { fn unused(); } fn main() {}"#,
     );
     success(w.run(&args));
 }
@@ -5403,7 +7193,7 @@ fn chapter13_constructor_facts_require_sameness_across_edits() {
     let w = Workspace::new();
     // `==` on a `May` is not known to be sameness, as it is on an `Option`
     // (`logic.hole.laws`)
-    let run = |op: &str, cache: &str| {
+    let run = |op: &str| {
         w.write(
             "main.prvb",
             format!(
@@ -5416,14 +7206,14 @@ fn chapter13_constructor_facts_require_sameness_across_edits() {
                  fn both(m: Option<u32>, x: u32) -> u32 needs(h: @(m == Some(x))) {{ some(m) }}"
             ),
         );
-        w.command(&["check", "main.prvb"])
-            .env("PROVERB_KV_DIR", w.0.join(cache))
-            .output()
-            .unwrap()
+        w.run(&["check", "main.prvb"])
     };
-    success(run("===", "live"));
-    for cache in ["live", "cold"] {
-        let out = run("==", cache);
+    for forget in [false, true] {
+        success(run("==="));
+        if forget {
+            w.forget();
+        }
+        let out = run("==");
         assert_eq!(out.status.code(), Some(1), "{}", text(&out));
         assert!(
             text(&out).contains("error[P0312]: cannot prove the condition required by this call"),
@@ -5431,7 +7221,7 @@ fn chapter13_constructor_facts_require_sameness_across_edits() {
             text(&out)
         );
     }
-    success(run("===", "live"));
+    success(run("==="));
 }
 
 #[test]
@@ -5537,13 +7327,14 @@ fn chapter13_named_let_preserves_only_nonmoving_scrutinees() {
         w.write(
             "main.prvb",
             format!(
-                "fn get(m: Option<u32>, x: u32) -> u32 needs(@(m === Some(x))) {{ x }}
+                "struct Kept {{ n: u32 }}
+                 fn get(m: Option<u32>, x: u32) -> u32 needs(@(m === Some(x))) {{ x }}
                  fn copied(m: Option<u32>) -> u32 {{
                      h: let Some(x) = m else {{ return 0; }};
                      get(m, x)#(h)
                  }}
-                 fn moved(m: Option<Option<u32>>) -> Option<u32> {{
-                     let Some(x) = m else {{ return None; }};
+                 fn moved(m: Option<Kept>) -> Kept {{
+                     let Some(x) = m else {{ return Kept {{ n: 0 }}; }};
                      {after_move}
                  }}"
             ),
@@ -5588,7 +7379,6 @@ fn chapter13_named_alternatives_pass_the_arm_proof_to_the_shared_body() {
     );
 }
 
-#[cfg(feature = "kv")]
 #[test]
 fn chapter13_linear_proves_only_from_the_facts_of_this_check() {
     let w = Workspace::new();
@@ -5603,10 +7393,7 @@ fn chapter13_linear_proves_only_from_the_facts_of_this_check() {
             }}"
             ),
         );
-        w.command(&["check", "--verify-incremental"])
-            .env("PROVERB_KV_DIR", w.0.join("cache"))
-            .output()
-            .unwrap()
+        w.run(&["check", "--verify-incremental"])
     };
     // Two strict inequalities imply a gap of at least two.
     for goal in ["a < c", "a + 2 <= c", "a < b && a + 2 <= c"] {
@@ -6214,7 +8001,7 @@ fn chapter13_requires_consumption_before_automatic_field_cleanup() {
     let ticket = "#[derive(!Discard)] struct Ticket { id: u32 }";
     for body in [
         "fn lose(t: Ticket) {}",
-        "struct Auto { t: Ticket } impl Drop for Auto { fn drop(&mut self) {} }",
+        "struct Auto { t: Ticket } impl Drop for Auto { type Needs = (); type NeedsMut = (); type Gives = (); fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {} }",
     ] {
         w.write("main.prvb", format!("{ticket}\n{body}"));
         let out = w.run(&args);
@@ -6276,7 +8063,6 @@ fn chapter13_test_bridges_are_checked_before_selection() {
     assert!(bad.stdout.is_empty());
 }
 
-#[cfg(feature = "kv")]
 #[test]
 fn chapter13_rechecks_inherited_associated_types_after_a_trait_edit() {
     let w = Workspace::new();
@@ -6288,27 +8074,27 @@ fn chapter13_rechecks_inherited_associated_types_after_a_trait_edit() {
          struct S {} impl Value<u32> for S {}
          fn read(x: <S as Value<u32>>::Output) -> u32 { x }",
     );
-    let run = |default: &str, directory: &str| {
+    let run = |default: &str| {
         w.write(
             "src/values.prvb",
             format!("pub(crate) trait Value<A> {{ type Output = {default}; }}"),
         );
-        w.command(&["check", "--timings", "--verify-incremental"])
-            .env("PROVERB_KV_DIR", w.0.join(directory))
-            .output()
-            .unwrap()
+        w.run(&["check", "--timings", "--verify-incremental"])
     };
-    success(run("A", "live"));
-    assert_reuse(&success(run("A", "live")), "typed-body", 1, 0);
-    for directory in ["live", "cold"] {
-        let out = run("bool", directory);
+    for forget in [false, true] {
+        success(run("A"));
+        assert_reuse(&success(run("A")), "typed-body", 1, 0);
+        if forget {
+            w.forget();
+        }
+        let out = run("bool");
         assert_eq!(out.status.code(), Some(1), "{}", text(&out));
         assert!(text(&out).contains("P0200"), "{}", text(&out));
     }
-    assert_reuse(&success(run("A", "live")), "typed-body", 1, 0);
+    assert_eq!(reuse_counts(&success(run("A")), "typed-body").1, 1);
+    assert_reuse(&success(run("A")), "typed-body", 1, 0);
 }
 
-#[cfg(feature = "kv")]
 #[test]
 fn chapter13_kv_remaps_logical_calls_and_rechecks_opened_equations() {
     for verify in [false, true] {
@@ -6327,10 +8113,7 @@ fn chapter13_kv_remaps_logical_calls_and_rechecks_opened_equations() {
             if verify {
                 args.push("--verify-incremental");
             }
-            w.command(&args)
-                .env("PROVERB_KV_DIR", w.0.join("db"))
-                .output()
-                .unwrap()
+            w.command(&args).output().unwrap()
         };
         let cold = success(check("", "0", "Nat"));
         assert_reuse(&cold, "typed-body", 0, 2);
@@ -6356,18 +8139,12 @@ fn chapter13_kv_remaps_logical_calls_and_rechecks_opened_equations() {
     }
 }
 
-#[cfg(feature = "kv")]
 #[test]
 fn chapter13_kv_replays_typed_bodies_across_processes() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();
     w.write("Proverb.toml", "[package]\nname = \"suite\"\n");
-    let check = || {
-        w.command(&["check", "--timings", "--verify-incremental"])
-            .env("PROVERB_KV_DIR", w.0.join("db"))
-            .output()
-            .unwrap()
-    };
+    let check = || w.run(&["check", "--timings", "--verify-incremental"]);
     w.write(
         "src/lib.prvb",
         "fn leaf() -> u32 { 1u32 } fn caller() -> u32 { leaf() }",
@@ -6375,12 +8152,7 @@ fn chapter13_kv_replays_typed_bodies_across_processes() {
     let cold = success(check());
     let (_, typed) = reuse_counts(&cold, "typed-body");
     assert!(typed >= 2, "{}", text(&cold));
-    let artifact = if std::env::var_os("PROVERB_KV_BACKEND").is_some_and(|v| v == "lmdb") {
-        "db/lmdb-v1/data.mdb"
-    } else {
-        "db/gravel-4-v1/SHARDS"
-    };
-    assert!(w.0.join(artifact).exists());
+    assert!(w.0.join(DATABASE).join("SHARDS").exists());
     assert_reuse(&cold, "typed-export", 0, 2);
     let warm = success(check());
     assert_reuse(&warm, "typed-body", typed, 0);
@@ -6403,7 +8175,7 @@ fn chapter13_kv_replays_typed_bodies_across_processes() {
     );
 }
 
-#[cfg(feature = "jitter")]
+#[cfg(jit)]
 #[test]
 fn chapter13_jitter_reuses_callers_and_checks_before_guest_execution() {
     let w = Workspace::new();
@@ -6412,8 +8184,9 @@ fn chapter13_jitter_reuses_callers_and_checks_before_guest_execution() {
     let run = || {
         w.command(&[
             "test",
-            "--jitter",
+            "--jit",
             "--release",
+            "--cache",
             "--timings",
             "probe",
             "--",
@@ -6422,7 +8195,6 @@ fn chapter13_jitter_reuses_callers_and_checks_before_guest_execution() {
             "--format",
             "json",
         ])
-        .env("PROVERB_KV_DIR", w.0.join("db"))
         .output()
         .unwrap()
     };
@@ -6533,7 +8305,106 @@ fn chapter13_jitter_reuses_callers_and_checks_before_guest_execution() {
     assert_reuse(&restored, "jitter-object", compiled, 0);
 }
 
-#[cfg(feature = "jitter")]
+/// A program in memory ends as its executable does, and has the streams and
+/// the process of its command.
+#[cfg(jit)]
+#[test]
+fn chapter13_jitter_runs_programs_like_their_executables() {
+    use std::os::unix::process::ExitStatusExt;
+    let w = Workspace::new();
+    w.write("Proverb.toml", "[package]\nname = \"app\"\n");
+    fs::create_dir(w.0.join("src")).unwrap();
+    let table = r#"
+        struct Two<T> { a: T, b: T }
+        fn pair<T>(a: T, b: T) -> Two<T> { Two { a, b } }
+        fn last<T: Copy>(a: T, b: T) -> T { let both = pair(a, b); let r = &both; r.b }
+        trait Step { fn step(self, x: u32) -> u32; }
+        impl Step for usize { fn step(self, x: u32) -> u32 { x.wrapping_add(1u32) } }
+        impl Step for u64 { fn step(self, x: u32) -> u32 { x.wrapping_add(2u32) } }
+        fn via<T: Step>(by: T, x: u32) -> u32 { by.step(x) }
+        static LAST: u32 = 30u32;
+        fn wide(x: u128) -> u128 { x / 3u128 }
+        fn again(stop: bool) -> u32 { if stop { 0u32 } else { main() } }
+        fn main() -> u32 {
+            let x = via(0usize, via(0u64, last(1u32, LAST)));
+            x.wrapping_add(again(wide(9u128) == 3u128)).wrapping_add(256u32)
+        }"#;
+    for (source, code, signal) in [
+        (table, Some(33), None),
+        ("fn main() {}", Some(0), None),
+        (
+            "use std::perm::Abort; fn main() needs(Abort) { abort!(); }",
+            None,
+            Some(6),
+        ),
+        (
+            "fn deep(n: u32) -> u32 { deep(n.wrapping_add(1u32)).wrapping_add(n) }
+             fn main() -> u32 { deep(0u32) }",
+            None,
+            Some(11),
+        ),
+    ] {
+        w.write("src/main.prvb", source);
+        let _ = fs::remove_dir_all(w.0.join("target/dev"));
+        let mut said = vec![];
+        for flags in [&["--jit"][..], &["--jit", "--no-cache"], &[], &["--aot"]] {
+            let out = w.run(&[&["run"][..], flags].concat());
+            let log = text(&out);
+            assert_eq!(out.status.code(), code, "{flags:?} {log}");
+            assert_eq!(out.status.signal(), signal, "{flags:?} {log}");
+            let aot = flags == ["--aot"];
+            assert_eq!(log.contains(" in memory "), !aot, "{log}");
+            assert_eq!(w.0.join("target/dev").exists(), aot);
+            let (_, rest) = log.split_once("Built ").unwrap();
+            said.push(rest.split_once('\n').unwrap().1.to_owned());
+        }
+        assert!(said.iter().all(|s| *s == said[3]), "{said:?}");
+    }
+}
+
+/// What C prints is written when the program ends, wherever it runs.
+#[cfg(jit)]
+#[test]
+fn a_program_in_memory_calls_the_c_library() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"suite\"\n");
+    let program = |change: &str| {
+        w.write(
+            "src/main.prvb",
+            format!(
+                r#"import c "ctype.h" {{ trusted "C standard" fn {change}(c: i32) -> i32; }}
+                import c "stdio.h" {{ trusted "C standard" fn putchar(c: i32) -> i32; }}
+                #[derive(Copy)] struct Pair {{ left: f32, right: f64 }}
+                fn bits(p: &Pair) -> bool {{
+                    p.left.to_bits() == 0x7fc12345u32
+                        && p.right.to_bits() == 0x7ff8_0000_0000_0042u64
+                }}
+                fn pair(left: f32) -> Pair {{
+                    Pair {{ left, right: f64::from_bits(0x7ff8_0000_0000_0042) }}
+                }}
+                fn main() -> u32 {{
+                    let _h = putchar({change}(104i32));
+                    let pair = pair(f32::from_bits(0x7fc12345));
+                    if bits(&pair) {{ 42u32 }} else {{ 1u32 }}
+                }}"#
+            ),
+        );
+    };
+    let run = |flag: &str, printed: &str| {
+        let out = w.run(&["run", flag]);
+        assert_eq!(out.status.code(), Some(42), "{}", text(&out));
+        assert_eq!(String::from_utf8_lossy(&out.stdout), printed);
+        assert_eq!(text(&out).contains(" in memory "), flag == "--jit");
+    };
+    program("toupper");
+    run("--jit", "H");
+    run("--aot", "H");
+    program("tolower");
+    run("--jit", "h");
+}
+
+#[cfg(jit)]
 #[test]
 fn chapter13_jitter_preserves_integer_widths_across_calls_and_data() {
     let w = Workspace::new();
@@ -6569,8 +8440,14 @@ fn chapter13_jitter_preserves_integer_widths_across_calls_and_data() {
     );
     let run = |flags: &[&str]| {
         let out = w
-            .command(&[&["test"][..], flags, &["--release", "--timings", "--json"]].concat())
-            .env("PROVERB_KV_DIR", w.0.join("db"))
+            .command(
+                &[
+                    &["test"][..],
+                    flags,
+                    &["--release", "--cache", "--timings", "--json"],
+                ]
+                .concat(),
+            )
             .output()
             .unwrap();
         assert_eq!(out.status.code(), Some(1), "{}", text(&out));
@@ -6582,11 +8459,11 @@ fn chapter13_jitter_preserves_integer_widths_across_calls_and_data() {
         assert!(!text(&out).contains("jitter-fallback"), "{}", text(&out));
         out
     };
-    let cold = run(&["--jitter"]);
+    let cold = run(&["--jit"]);
     let (hits, total) = reuse_counts(&cold, "jitter-object");
     assert_eq!(hits, 0);
     assert!(total >= 4);
-    assert_reuse(&run(&["--jitter"]), "jitter-object", total, 0);
+    assert_reuse(&run(&["--jit"]), "jitter-object", total, 0);
     run(&[]);
 }
 
@@ -6613,7 +8490,7 @@ fn slices_of_bools_are_lent_and_read() {
     }
 }
 
-#[cfg(feature = "jitter")]
+#[cfg(jit)]
 #[test]
 fn chapter13_jitter_packs_array_literals_repetition_and_borrowed_elements() {
     check_jitter_leaf_edit(1, |value| {
@@ -6626,7 +8503,7 @@ fn chapter13_jitter_packs_array_literals_repetition_and_borrowed_elements() {
     });
 }
 
-#[cfg(feature = "jitter")]
+#[cfg(jit)]
 #[test]
 fn chapter13_jitter_preserves_slice_bounds_and_reuses_the_reader() {
     check_jitter_leaf_edit(1, |value| {
@@ -6643,7 +8520,7 @@ fn chapter13_jitter_preserves_slice_bounds_and_reuses_the_reader() {
     });
 }
 
-#[cfg(feature = "jitter")]
+#[cfg(jit)]
 #[test]
 fn chapter13_jitter_demands_only_the_linked_readers_data() {
     let w = Workspace::new();
@@ -6659,14 +8536,14 @@ fn chapter13_jitter_demands_only_the_linked_readers_data() {
          #[test] fn probe() -> Result<(),u32> { Err(read(true)) }",
     );
     for _ in 0..2 {
-        let (out, rows) = failing_reports(&w, &["--jitter"]);
+        let (out, rows) = failing_reports(&w, &["--jit"]);
         assert!(rows.iter().any(|r| r["code"] == 42), "{rows:?}");
         let log = text(&out);
         assert!(log.contains("1 of 2 plain initializers ready"), "{log}");
     }
 }
 
-#[cfg(feature = "jitter")]
+#[cfg(jit)]
 #[test]
 fn chapter13_jitter_reuses_the_reader_of_changed_immutable_data() {
     check_jitter_leaf_edit(0, |value| {
@@ -6680,7 +8557,7 @@ fn chapter13_jitter_reuses_the_reader_of_changed_immutable_data() {
     });
 }
 
-#[cfg(feature = "jitter")]
+#[cfg(jit)]
 #[test]
 fn chapter13_jitter_reuses_the_borrower_of_changed_immutable_data() {
     check_jitter_leaf_edit(0, |value| {
@@ -6693,7 +8570,7 @@ fn chapter13_jitter_reuses_the_borrower_of_changed_immutable_data() {
     });
 }
 
-#[cfg(feature = "jitter")]
+#[cfg(jit)]
 #[test]
 fn chapter13_jitter_reuses_the_caller_and_dispatcher_of_an_edited_callback() {
     check_jitter_leaf_edit(1, |value| {
@@ -6705,7 +8582,7 @@ fn chapter13_jitter_reuses_the_caller_and_dispatcher_of_an_edited_callback() {
     });
 }
 
-#[cfg(feature = "jitter")]
+#[cfg(jit)]
 fn check_jitter_leaf_edit(rebuilt: usize, source: impl Fn(u32) -> String) {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();
@@ -6719,11 +8596,17 @@ fn check_jitter_leaf_edit(rebuilt: usize, source: impl Fn(u32) -> String) {
                 &[
                     &["test"][..],
                     flags,
-                    &["--release", "--timings", "--", "--format", "json"],
+                    &[
+                        "--release",
+                        "--cache",
+                        "--timings",
+                        "--",
+                        "--format",
+                        "json",
+                    ],
                 ]
                 .concat(),
             )
-            .env("PROVERB_KV_DIR", w.0.join("db"))
             .output()
             .unwrap();
         assert!(!out.status.success());
@@ -6736,41 +8619,37 @@ fn check_jitter_leaf_edit(rebuilt: usize, source: impl Fn(u32) -> String) {
         out
     };
     edit(37, "");
-    let cold = run(&["--jitter"], 37);
+    let cold = run(&["--jit"], 37);
     let (hits, count) = reuse_counts(&cold, "jitter-object");
     assert_eq!(hits, 0);
     assert!(count >= 3);
     let extra = "static UNRELATED: u32 = 9u32;";
     edit(37, extra);
-    assert_reuse(&run(&["--jitter"], 37), "jitter-object", count, 0);
+    assert_reuse(&run(&["--jit"], 37), "jitter-object", count, 0);
     edit(42, extra);
     assert_reuse(
-        &run(&["--jitter"], 42),
+        &run(&["--jit"], 42),
         "jitter-object",
         count - rebuilt,
         rebuilt,
     );
     run(&[], 42);
     edit(37, "");
-    assert_reuse(&run(&["--jitter"], 37), "jitter-object", count, 0);
+    assert_reuse(&run(&["--jit"], 37), "jitter-object", count, 0);
 }
 
-#[cfg(feature = "jitter")]
+#[cfg(jit)]
 fn failing_reports(w: &Workspace, opts: &[&str]) -> (Output, Vec<Value>) {
     failing_reports_with(w, opts, &["--test-threads", "2"])
 }
 
-#[cfg(feature = "jitter")]
+#[cfg(jit)]
 fn failing_reports_with(w: &Workspace, opts: &[&str], harness: &[&str]) -> (Output, Vec<Value>) {
     let mut args = vec!["test", "--timings"];
     args.extend_from_slice(opts);
     args.extend(["--", "--format", "json"]);
     args.extend_from_slice(harness);
-    let out = w
-        .command(&args)
-        .env("PROVERB_KV_DIR", w.0.join("db"))
-        .output()
-        .unwrap();
+    let out = w.command(&args).output().unwrap();
     assert_eq!(out.status.code(), Some(1), "{}", text(&out));
     let rows: Vec<Value> = String::from_utf8(out.stdout.clone())
         .unwrap()
@@ -6784,7 +8663,7 @@ fn failing_reports_with(w: &Workspace, opts: &[&str], harness: &[&str]) -> (Outp
     (out, rows)
 }
 
-#[cfg(feature = "jitter")]
+#[cfg(jit)]
 #[test]
 fn chapter13_jitter_erases_nested_shared_loans_like_aot() {
     let w = Workspace::new();
@@ -6796,19 +8675,19 @@ fn chapter13_jitter_erases_nested_shared_loans_like_aot() {
         "src/lib.prvb",
         format!("{src}\n#[test] fn probe() -> Result<(), u32> {{ Err(main()) }}"),
     );
-    let (cold, lazy) = failing_reports(&w, &["--jitter", "--verify-incremental"]);
+    let (cold, lazy) = failing_reports(&w, &["--jit", "--verify-incremental"]);
     assert!(lazy.iter().any(|row| row["code"] == 42), "{lazy:?}");
     let (hits, emitted) = reuse_counts(&cold, "jitter-object");
     assert_eq!(hits, 0);
     assert!(emitted > 0);
-    let (warm, cached) = failing_reports(&w, &["--jitter", "--verify-incremental"]);
+    let (warm, cached) = failing_reports(&w, &["--jit", "--verify-incremental"]);
     assert_reuse(&warm, "jitter-object", emitted, 0);
     assert_eq!(cached, lazy);
-    let (_, eager) = failing_reports(&w, &[]);
+    let (_, eager) = failing_reports(&w, &["--aot"]);
     assert_eq!(eager, lazy);
 }
 
-#[cfg(feature = "jitter")]
+#[cfg(jit)]
 #[test]
 fn chapter13_jitter_shares_generic_tables_across_native_readers() {
     let w = Workspace::new();
@@ -6827,7 +8706,7 @@ fn chapter13_jitter_shares_generic_tables_across_native_readers() {
         }
     "#;
     w.write("src/lib.prvb", src);
-    let (cold, lazy) = failing_reports(&w, &["--jitter"]);
+    let (cold, lazy) = failing_reports(&w, &["--jit"]);
     assert!(lazy.iter().any(|row| row["code"] == 42), "{lazy:?}");
     let log = text(&cold);
     let relocations = log
@@ -6852,14 +8731,14 @@ fn chapter13_jitter_shares_generic_tables_across_native_readers() {
     };
     let (ready, selected) = tables(&log);
     assert!(ready >= 2 && ready <= selected, "{log}");
-    let (warm, cached) = failing_reports(&w, &["--jitter"]);
+    let (warm, cached) = failing_reports(&w, &["--jit"]);
     assert_eq!(tables(&text(&warm)), (ready, selected));
     assert_eq!(cached, lazy);
     let (hits, emitted) = reuse_counts(&cold, "jitter-object");
     assert_eq!(hits, 0);
     assert!(emitted > 0);
     assert_reuse(&warm, "jitter-object", emitted, 0);
-    let (_, eager) = failing_reports(&w, &[]);
+    let (_, eager) = failing_reports(&w, &["--aot"]);
     assert_eq!(lazy, eager);
 
     // The unentered reader remains eligible. Its private tables must not
@@ -6868,15 +8747,15 @@ fn chapter13_jitter_shares_generic_tables_across_native_readers() {
         "src/lib.prvb",
         src.replace("second() == 10u32", "second() == 11u32"),
     );
-    let (out, skipped) = failing_reports(&w, &["--jitter"]);
+    let (out, skipped) = failing_reports(&w, &["--jit"]);
     let (loaded, eligible) = tables(&text(&out));
     assert_eq!(eligible, selected, "{}", text(&out));
     assert!(loaded > 0 && loaded < ready, "{}", text(&out));
     assert!(skipped.iter().any(|row| row["code"] == 1), "{skipped:?}");
-    assert_eq!(skipped, failing_reports(&w, &[]).1);
+    assert_eq!(skipped, failing_reports(&w, &["--aot"]).1);
 }
 
-#[cfg(feature = "jitter")]
+#[cfg(jit)]
 #[test]
 fn chapter13_jitter_reports_child_aborts_and_continues_without_fallback() {
     let w = Workspace::new();
@@ -6896,7 +8775,7 @@ fn chapter13_jitter_reports_child_aborts_and_continues_without_fallback() {
     let run = |flags: &[&str], jobs: &str| {
         let (out, mut rows) = failing_reports_with(
             &w,
-            &[flags, &["--release", "-j", jobs]].concat(),
+            &[flags, &["--release", "--cache", "-j", jobs]].concat(),
             &["--test-threads", jobs],
         );
         // The host may collect a core for either child, even under
@@ -6927,7 +8806,7 @@ fn chapter13_jitter_reports_child_aborts_and_continues_without_fallback() {
     );
     assert!(eager.iter().any(|r| r["code"] == 37));
     for jobs in ["1", "2"] {
-        let (out, lazy) = run(&["--jitter"], jobs);
+        let (out, lazy) = run(&["--jit"], jobs);
         let log = text(&out);
         assert!(
             log.contains("jitter-object") && !log.contains("jitter-fallback"),
@@ -6937,7 +8816,7 @@ fn chapter13_jitter_reports_child_aborts_and_continues_without_fallback() {
     }
 }
 
-#[cfg(feature = "jitter")]
+#[cfg(jit)]
 #[test]
 fn chapter13_jitter_and_aot_report_timeout_and_run_the_next_test() {
     let w = Workspace::new();
@@ -6950,11 +8829,11 @@ fn chapter13_jitter_and_aot_report_timeout_and_run_the_next_test() {
     let run = |flags: &[&str]| {
         failing_reports_with(
             &w,
-            &[flags, &["--release", "-j", "2"]].concat(),
+            &[flags, &["--release", "--cache", "-j", "2"]].concat(),
             &["--timeout", "1s", "--test-threads", "1"],
         )
     };
-    let (out, lazy) = run(&["--jitter"]);
+    let (out, lazy) = run(&["--jit"]);
     assert!(text(&out).contains("jitter-object"), "{}", text(&out));
     assert_eq!(lazy[0]["name"], "hangs");
     assert_eq!(lazy[0]["status"], "failed");
@@ -6964,7 +8843,7 @@ fn chapter13_jitter_and_aot_report_timeout_and_run_the_next_test() {
     assert_eq!(lazy, run(&[]).1);
 }
 
-#[cfg(feature = "jitter")]
+#[cfg(jit)]
 #[test]
 fn chapter13_jitter_qualifies_only_the_selected_callback_signatures() {
     let w = Workspace::new();
@@ -7032,9 +8911,12 @@ fn chapter13_jitter_qualifies_only_the_selected_callback_signatures() {
         ("oversize", &[44][..]),
     ] {
         let run = |flags: &[&str]| {
-            failing_reports(&w, &[flags, &["--release", "-j", "2", filter]].concat())
+            failing_reports(
+                &w,
+                &[flags, &["--release", "--cache", "-j", "2", filter]].concat(),
+            )
         };
-        let (cold, reports) = run(&["--jitter"]);
+        let (cold, reports) = run(&["--jit"]);
         let log = text(&cold);
         let codes: Vec<_> = reports
             .iter()
@@ -7044,7 +8926,7 @@ fn chapter13_jitter_qualifies_only_the_selected_callback_signatures() {
         assert!(log.contains("jitter-object"), "{log}");
         assert!(!log.contains("jitter-fallback"), "{log}");
         if filter == "oversize" {
-            let (warm, cached) = run(&["--jitter"]);
+            let (warm, cached) = run(&["--jit"]);
             assert_eq!(cached, reports);
             // Earlier filters can already have populated common helpers.
             assert!(reuse_counts(&cold, "jitter-object").1 > 0);
@@ -7056,7 +8938,7 @@ fn chapter13_jitter_qualifies_only_the_selected_callback_signatures() {
     }
 }
 
-#[cfg(feature = "jitter")]
+#[cfg(jit)]
 #[test]
 fn chapter13_jitter_and_aot_agree_on_selected_reports_and_fallback() {
     let w = Workspace::new();
@@ -7074,34 +8956,35 @@ fn chapter13_jitter_and_aot_agree_on_selected_reports_and_fallback() {
         let log = text(&out);
         assert!(rows.iter().any(|r| r["code"] == 37), "{log}");
         let counts: Vec<_> = stage_counts(&log, "erased-instance").collect();
-        assert_eq!(counts.len(), 2, "{log}");
-        assert!(counts.iter().all(|c| c.0 == 0), "{counts:?}");
-        assert!(counts[1].1 > 0, "{counts:?}");
+        // A comparison goes over the library without its tests too.
+        let targets = 1 + usize::from(opts.contains(&"--verify-incremental"));
+        assert_eq!(counts.len(), targets, "{log}");
+        assert!(counts[0].1 > 0, "{counts:?}");
         (log, rows)
     };
-    let (log, lazy) = run(&["--jitter", "--release", "-j", "2"]);
+    let (log, lazy) = run(&["--jit", "--release", "--cache", "-j", "2"]);
     assert!(log.contains("jitter-object"), "{log}");
-    let (shared_log, shared) = run(&["--jitter", "-j", "1"]);
+    let (shared_log, shared) = run(&["--jit", "-j", "1"]);
     assert!(
         shared_log.contains("jitter-object") && !shared_log.contains("jitter-fallback"),
         "{shared_log}"
     );
-    let (verified, eager) = run(&["-j", "1", "--verify-incremental"]);
+    let (verified, eager) = run(&["--aot", "-j", "1", "--verify-incremental"]);
     assert!(verified.contains("verify-erasure"), "{verified}");
     assert_eq!(lazy, eager);
     assert_eq!(shared, eager);
 
-    // A floating-point signature is outside the unit ABI. A cold
-    // selection must fall back before starting any guest.
+    // What C can call is no unit. A cold selection must fall back before
+    // starting any guest.
     w.write(
         "src/lib.prvb",
         r#"
-        fn float(x: f32) -> f32 { x }
-        #[test] fn passes() { let _x: fn(f32) -> f32 = float; }
+        pub extern fn called(x: u32) -> u32 { x }
+        #[test] fn passes() { let _x = called(1u32); }
         #[test] fn reports() -> Result<(),u32> { Err(37u32) }
     "#,
     );
-    let (fallback, rows) = run(&["--jitter", "--release", "-j", "1"]);
+    let (fallback, rows) = run(&["--jit", "--release", "--cache", "-j", "1"]);
     assert!(
         fallback.contains("jitter-fallback") && !fallback.contains("jitter-object"),
         "{fallback}"
@@ -7109,7 +8992,7 @@ fn chapter13_jitter_and_aot_agree_on_selected_reports_and_fallback() {
     assert_eq!(rows, eager);
 }
 
-#[cfg(feature = "jitter")]
+#[cfg(jit)]
 #[test]
 fn chapter13_nested_shared_calls_use_one_slot_stack_per_test() {
     let w = Workspace::new();
@@ -7131,9 +9014,9 @@ fn chapter13_nested_shared_calls_use_one_slot_stack_per_test() {
     "#,
     );
     // Run the lazy path before allowing eager executable reuse.
-    let (cold, a) = failing_reports(&w, &["--jitter"]);
-    let (warm, b) = failing_reports(&w, &["--jitter"]);
-    let (_, eager) = failing_reports(&w, &[]);
+    let (cold, a) = failing_reports(&w, &["--jit"]);
+    let (warm, b) = failing_reports(&w, &["--jit"]);
+    let (_, eager) = failing_reports(&w, &["--aot"]);
     for out in [&cold, &warm] {
         let log = text(out);
         assert!(
@@ -7153,7 +9036,7 @@ fn chapter13_nested_shared_calls_use_one_slot_stack_per_test() {
     }
 }
 
-#[cfg(feature = "jitter")]
+#[cfg(jit)]
 #[test]
 fn chapter13_jitter_keeps_the_objects_of_each_codegen_profile() {
     let w = Workspace::new();
@@ -7162,8 +9045,14 @@ fn chapter13_jitter_keeps_the_objects_of_each_codegen_profile() {
     w.write("src/lib.prvb", "fn leaf() {} #[test] fn probe() {leaf()}");
     let run = |profile: &str| {
         let out = w
-            .command(&["test", "--jitter", "--timings", "--profile", profile])
-            .env("PROVERB_KV_DIR", w.0.join("db"))
+            .command(&[
+                "test",
+                "--jit",
+                "--cache",
+                "--timings",
+                "--profile",
+                profile,
+            ])
             .output()
             .unwrap();
         assert!(out.status.success(), "{}", text(&out));
@@ -7219,17 +9108,85 @@ fn chapter13_test_entries_only_grant_explicit_roots() {
 }
 
 #[test]
-fn chapter13_live_eager_requests_check_edits_and_recover() {
-    exercise_live_requests(false, false);
+fn an_entry_asks_only_for_the_thread_it_runs_on() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname=\"suite\"\n");
+    let edit = |signature: &str| {
+        w.write(
+            "src/lib.prvb",
+            format!(
+                "use std::perm::{{Abort, Heap}}; use std::thread::{{Current, ThreadId}}; \
+             fn on<t: ThreadId>() needs(&Current<t>) {{}} #[test] fn check{signature} {{}}"
+            ),
+        );
+    };
+    for signature in [
+        "<t: ThreadId>() needs(&Current<t>)",
+        "<t: ThreadId>() needs(Heap, &Current<t>, Abort)",
+        "() needs(&mut Suspend, Spawn)",
+        "<t: ThreadId>() needs(&mut Suspend, Heap, &Current<t>)",
+    ] {
+        edit(signature);
+        success(w.run(&["test"]));
+        w.write("main.prvb", format!(
+            "use std::perm::{{Abort, Heap}}; use std::thread::{{Current, ThreadId}}; fn main{signature} {{}}"
+        ));
+        success(w.run(&["check", "--executable", "main.prvb"]));
+    }
+    for (signature, test, main) in [
+        (
+            "<t: ThreadId>()",
+            "without arguments",
+            "but the thread it runs on",
+        ),
+        ("<T>()", "without arguments", "but the thread it runs on"),
+        (
+            "<t: ThreadId, u: ThreadId>() needs(&Current<t>, &Current<u>)",
+            "without arguments",
+            "but the thread it runs on",
+        ),
+        (
+            "<t: ThreadId>() needs(&Current<t>, &Heap)",
+            "takes its roots by value",
+            "takes its roots by value",
+        ),
+        (
+            "() needs(&Suspend)",
+            "takes `Suspend` with `&mut`",
+            "takes `Suspend` with `&mut`",
+        ),
+        (
+            "<t: ThreadId>() needs(Current<t>)",
+            "only lends its `Current`",
+            "only lends its `Current`",
+        ),
+    ] {
+        edit(signature);
+        let out = w.run(&["test"]);
+        assert!(!out.status.success());
+        assert!(text(&out).contains(test), "{signature}: {}", text(&out));
+        w.write("main.prvb", format!(
+            "use std::perm::{{Abort, Heap}}; use std::thread::{{Current, ThreadId}}; fn main{signature} {{}}"
+        ));
+        let out = w.run(&["check", "--executable", "main.prvb"]);
+        assert!(!out.status.success());
+        assert!(text(&out).contains(main), "{signature}: {}", text(&out));
+    }
 }
 
-#[cfg(feature = "jitter")]
+#[test]
+fn chapter13_live_eager_requests_check_edits_and_recover() {
+    exercise_live_requests(false, true);
+}
+
+#[cfg(jit)]
 #[test]
 fn chapter13_live_jitter_requests_check_edits_and_recover() {
     exercise_live_requests(true, true);
 }
 
-#[cfg(feature = "jitter")]
+#[cfg(jit)]
 #[test]
 fn chapter13_live_jitter_keeps_memory_artifacts_across_images() {
     exercise_live_requests(true, false);
@@ -7250,13 +9207,20 @@ fn chapter13_live_signature_adds_a_type_without_relocating_an_unchanged_body() {
         ]),
         w.0.join("stderr"),
     );
-    for (i, ty) in ["u32", "[u32; 773]", "u32"].iter().enumerate() {
+    let types = [
+        ("u32", "0u32"),
+        ("[u32; 773]", "[0u32; 773]"),
+        ("u32", "0u32"),
+    ];
+    for (i, (ty, value)) in types.into_iter().enumerate() {
         w.write(
             "src/lib.prvb",
             format!(
-                "fn first(_a:{ty}) -> u32 {{ 1u32 }}
-             fn later(_a:[u32; 792]) -> u32 {{ 2u32 }}
-             #[test] fn report() -> Result<(),u32> {{ Err(42u32) }}"
+                "fn first(_a:&{ty}) -> u32 {{ 1u32 }}
+             fn later(_a:&[u32; 792]) -> u32 {{ 2u32 }}
+             fn lent() -> u32 {{ let x: {ty} = {value}; first(&x) }}
+             fn both() -> u32 {{ let x = [0u32; 792]; lent().wrapping_add(later(&x)) }}
+             #[test] fn report() -> Result<(),u32> {{ Err(both().wrapping_add(39u32)) }}"
             ),
         );
         let (events, done) = request();
@@ -7268,11 +9232,12 @@ fn chapter13_live_signature_adds_a_type_without_relocating_an_unchanged_body() {
                 revision_counts(stages, "verified-type-table"),
                 [(1, 0), (1, 0)]
             );
-            // Only first changes. The new type comes before the one that
-            // later uses in a clean build, but it does not move that one.
+            // Only `first` and its caller change. The new type comes before
+            // the one that `later` uses in a clean build, but it does not
+            // move that one.
             for kind in ["erased-instance", "linked-instance"] {
                 let counts = revision_counts(stages, kind)[0];
-                assert!(counts.0 > 0 && counts.1 == 1, "{kind}: {counts:?}");
+                assert!(counts.0 > 0 && counts.1 == 2, "{kind}: {counts:?}");
             }
         }
     }
@@ -7299,9 +9264,10 @@ fn chapter13_live_needs_edit_updates_the_limits_of_a_parameter() {
     );
     for (needs, erased) in [
         ("n <= 100", None),
-        ("n <= 200", Some(1)),
-        ("n <= 200 && n != 150", Some(0)),
-        ("n <= 100", Some(1)),
+        ("n <= 200", Some(2)),
+        // Only the proof in the caller changes.
+        ("n <= 200 && n != 150", Some(1)),
+        ("n <= 100", Some(2)),
     ] {
         w.write(
             "src/lib.prvb",
@@ -7316,6 +9282,7 @@ fn chapter13_live_needs_edit_updates_the_limits_of_a_parameter() {
         assert_eq!(report["code"], 42);
         if let Some(erased) = erased {
             let stages = done["stages"].as_array().unwrap();
+            // the function and its caller
             assert_eq!(revision_counts(stages, "erased-instance")[0].1, erased);
         }
     }
@@ -7348,7 +9315,7 @@ fn chapter13_live_signature_patch_keeps_unrelated_runtime_checks() {
             format!(
                 "fn unrelated() -> u32 {{ 7u32 }}
              fn leaf(_x:{ty}) -> u32 {{ {code}u32 }}
-             #[test] fn report() -> Result<(),u32> {{ Err(leaf({arg})) }}"
+             #[test] fn report() -> Result<(),u32> {{ let _ = unrelated(); Err(leaf({arg})) }}"
             ),
         );
         let (events, done) = request();
@@ -7360,7 +9327,8 @@ fn chapter13_live_signature_patch_keeps_unrelated_runtime_checks() {
         if code != 10 {
             let linked = revision_counts(stages, "linked-instance");
             assert_eq!(linked, revision_counts(stages, "erased-instance"));
-            assert_eq!((linked[0].1, linked[1].1), (1, 2));
+            // No test reaches anything in the library as others use it.
+            assert_eq!((linked[0].1, linked[1]), (2, (0, 0)));
             assert_eq!(
                 revision_counts(stages, "verified-type-table"),
                 [(1, 0), (1, 0)]
@@ -7369,17 +9337,16 @@ fn chapter13_live_signature_patch_keeps_unrelated_runtime_checks() {
                 revision_counts(stages, "verified-foreign"),
                 [(1, 0), (1, 0)]
             );
-            // The production target publishes directly. The test target
-            // additionally changes the caller and republishes its bridge.
-            assert!(checks[0].0 > 0 && checks[0].1 == 1, "{checks:?}");
-            assert!(checks[1].0 > 0 && checks[1].1 >= 2, "{checks:?}");
+            // The caller changes too, and its bridge is published again.
+            assert!(checks[0].0 > 0 && checks[0].1 >= 2, "{checks:?}");
+            assert_eq!(checks[1], (0, 0));
         }
     }
     drop(request);
     assert_eq!(child.wait().unwrap().code(), Some(1));
 }
 
-#[cfg(feature = "jitter")]
+#[cfg(jit)]
 #[test]
 fn chapter13_live_second_generic_caller_relocates_only_itself() {
     for jitter in [false, true] {
@@ -7387,9 +9354,7 @@ fn chapter13_live_second_generic_caller_relocates_only_itself() {
         fs::create_dir(w.0.join("src")).unwrap();
         w.write("Proverb.toml", "[package]\nname = \"edges\"\n");
         let mut args = vec!["test", "--session", "--timings", "--verify-incremental"];
-        if jitter {
-            args.push("--jitter");
-        }
+        args.push(if jitter { "--jit" } else { "--aot" });
         args.push("report");
         let (mut child, mut request) = live_session(w.command(&args), w.0.join("stderr"));
         for code in 10..14 {
@@ -7404,7 +9369,7 @@ fn chapter13_live_second_generic_caller_relocates_only_itself() {
                     "fn identity<T>(x:T)->T {{ x }}
                 fn anchor()->u32 {{ identity(1u32) }}
                 fn leaf()->u32 {{ {expr} }}
-                #[test] fn report() -> Result<(),u32> {{ Err(leaf()) }}"
+                #[test] fn report() -> Result<(),u32> {{ let _ = anchor(); Err(leaf()) }}"
                 ),
             );
             let (events, done) = request();
@@ -7422,11 +9387,8 @@ fn chapter13_live_second_generic_caller_relocates_only_itself() {
             if code > 10 {
                 for name in ["erased-instance", "linked-instance"] {
                     let counts = revision_counts(stages, name);
-                    assert_eq!(counts.len(), 2);
-                    assert!(
-                        counts.iter().all(|&(hits, work)| hits > 0 && work == 1),
-                        "{name} {counts:?}"
-                    );
+                    assert_eq!((counts.len(), counts[1]), (2, (0, 0)));
+                    assert!(counts[0].0 > 0 && counts[0].1 == 1, "{name} {counts:?}");
                 }
             }
         }
@@ -7435,12 +9397,8 @@ fn chapter13_live_second_generic_caller_relocates_only_itself() {
     }
 }
 
-#[cfg(feature = "kv")]
 #[test]
 fn chapter13_kv_source_revision_pins_the_module_set_and_checks_new_edges() {
-    if std::env::var_os("PROVERB_KV_BACKEND").is_some_and(|v| v != "gravel") {
-        return;
-    }
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();
     w.write("Proverb.toml", "[package]\nname = \"sources\"\n");
@@ -7450,8 +9408,7 @@ fn chapter13_kv_source_revision_pins_the_module_set_and_checks_new_edges() {
     w.write("src/math.prvb", math);
     w.write("src/other.prvb", "pub fn answer() -> u32 { 9u32 }");
     let run = |line: &str, expected: Option<u64>| {
-        let mut command = w.command(&["test", "--session", "--timings"]);
-        command.env("PROVERB_KV_DIR", w.0.join("db"));
+        let command = w.command(&["test", "--session", "--timings"]);
         let (mut child, mut request) = live_requests(command, w.0.join("stderr"));
         let (events, done) = request(line);
         drop(request);
@@ -7487,8 +9444,7 @@ fn chapter13_kv_source_revision_pins_the_module_set_and_checks_new_edges() {
     // frontend must never report it twice or publish a runnable revision.
     // Check recovery in the same process against the unedited disk source.
     let rejected = |jobs: &str| {
-        let mut command = w.command(&["test", "--session", "--timings", "-j", jobs]);
-        command.env("PROVERB_KV_DIR", w.0.join("db"));
+        let command = w.command(&["test", "--session", "--timings", "-j", jobs]);
         let (mut child, mut request) = live_requests(command, w.0.join("stderr"));
         let (events, done) = request(&edit(id, "prove!(false) by compute; next()"));
         assert_eq!(done["success"], false);
@@ -7531,7 +9487,7 @@ fn chapter13_kv_source_revision_pins_the_module_set_and_checks_new_edges() {
         .filter(|s| s["stage"] == "checked-components")
         .map(|s| s["modules"].as_u64().unwrap())
         .collect();
-    assert_eq!(activated, [3, 3]);
+    assert_eq!(activated, [3]);
     run(&edit(id, "missing()"), None);
     run(&edit(id, "false"), None);
     run(&edit(&"0".repeat(64), "next()"), None);
@@ -7546,7 +9502,7 @@ fn chapter13_kv_source_revision_pins_the_module_set_and_checks_new_edges() {
             .iter()
             .filter(|s| s["stage"] == "checked-components")
             .count(),
-        2
+        1
     );
     w.write(
         "src/math.prvb",
@@ -7556,7 +9512,6 @@ fn chapter13_kv_source_revision_pins_the_module_set_and_checks_new_edges() {
     run("run", None);
 }
 
-#[cfg(feature = "kv")]
 #[test]
 fn chapter13_kv_restart_checks_changed_private_components_and_recovers() {
     let w = Workspace::new();
@@ -7574,7 +9529,6 @@ fn chapter13_kv_restart_checks_changed_private_components_and_recovers() {
             ),
         );
     };
-    let gravel = std::env::var_os("PROVERB_KV_BACKEND").is_none_or(|v| v == "gravel");
     for (value, ty, success, omitted) in [
         ("true", "u32", false, None), // failed checks leave no index
         ("3u32", "u32", true, None),
@@ -7584,8 +9538,7 @@ fn chapter13_kv_restart_checks_changed_private_components_and_recovers() {
         ("4u32", "u32", true, Some(3)),
     ] {
         write(value, ty);
-        let mut command = w.command(&["test", "--session", "--timings"]);
-        command.env("PROVERB_KV_DIR", w.0.join("db"));
+        let command = w.command(&["test", "--session", "--timings"]);
         let (mut child, mut request) = live_session(command, w.0.join("stderr"));
         let (events, done) = request();
         assert_eq!(done["success"], success, "{events:?}");
@@ -7596,10 +9549,9 @@ fn chapter13_kv_restart_checks_changed_private_components_and_recovers() {
             .filter(|s| s["stage"] == "checked-components")
             .map(|s| s["omitted"].as_u64().unwrap())
             .collect::<Vec<_>>();
-        let expected = if gravel { omitted } else { None };
         assert_eq!(
             slices,
-            expected.map_or_else(Vec::new, |n| vec![n; if success { 2 } else { 1 }]),
+            omitted.map_or_else(Vec::new, |n| vec![n]),
             "{value}"
         );
         if value == "4u32" {
@@ -7617,7 +9569,6 @@ fn chapter13_kv_restart_checks_changed_private_components_and_recovers() {
     }
 }
 
-#[cfg(feature = "kv")]
 #[test]
 fn chapter13_kv_library_check_restarts_without_projecting_full_outputs() {
     let w = Workspace::new();
@@ -7631,7 +9582,6 @@ fn chapter13_kv_library_check_restarts_without_projecting_full_outputs() {
         let output = w
             .command(&["check", "--timings-json", "report.json"])
             .args(flags)
-            .env("PROVERB_KV_DIR", w.0.join("db"))
             .output()
             .unwrap();
         assert_eq!(output.status.success(), ok, "{}", text(&output));
@@ -7643,16 +9593,14 @@ fn chapter13_kv_library_check_restarts_without_projecting_full_outputs() {
             .iter()
             .any(|s| s["stage"] == "checked-components")
     };
-    let gravel = std::env::var_os("PROVERB_KV_BACKEND").is_none_or(|v| v == "gravel");
     assert!(!check("1u32", &[], true));
-    assert_eq!(check("true", &[], false), gravel);
+    assert!(check("true", &[], false));
     assert!(!check("true", &["--verify-incremental"], false));
-    assert_eq!(check("3u32", &[], true), gravel);
+    assert!(check("3u32", &[], true));
     assert!(!check("4u32", &["--types"], true));
     assert!(!check("b()", &[], true));
 }
 
-#[cfg(feature = "kv")]
 #[test]
 fn chapter13_kv_revision_pages_recheck_content_signatures_and_proofs() {
     for verify in [false, true] {
@@ -7670,7 +9618,6 @@ fn chapter13_kv_revision_pages_recheck_content_signatures_and_proofs() {
                 ),
             );
             let mut command = w.command(&["test", "--session", "--timings"]);
-            command.env("PROVERB_KV_DIR", w.0.join("db"));
             if verify {
                 command.arg("--verify-incremental");
             }
@@ -7695,28 +9642,20 @@ fn chapter13_kv_revision_pages_recheck_content_signatures_and_proofs() {
                 .clone()
         };
         let first = restart("Nat", "0", None);
-        let gravel = std::env::var_os("PROVERB_KV_BACKEND").is_none_or(|v| v == "gravel");
-        assert_eq!(first["restart_writes"], u64::from(gravel));
+        assert_eq!(first["restart_writes"], 1);
         let stale = restart("Nat", "1", Some("P0312"));
-        if gravel {
-            assert_eq!(stale["restart_matches"], 2, "{stale}");
-            assert_eq!(stale["restart_writes"], 0);
-        }
+        assert_eq!(stale["restart_matches"], 4, "{stale}");
+        assert_eq!(stale["restart_writes"], 0);
         let repaired = restart("Nat", "0", None);
-        if gravel {
-            assert_eq!(repaired["restart_matches"], 3);
-        }
+        assert_eq!(repaired["restart_matches"], 5, "{repaired}");
         let invalid = restart("bool", "true", Some("P0200"));
-        if gravel {
-            assert_eq!(invalid["restart_matches"], 1);
-        }
+        assert_eq!(invalid["restart_matches"], 3, "{invalid}");
         restart("Nat", "0", None);
     }
 }
 
-#[cfg(feature = "kv")]
 #[test]
-fn chapter13_live_sibling_replay_rechecks_test_only_equations() {
+fn chapter13_live_sibling_replay_rechecks_equations_of_its_own() {
     for verify in [false, true] {
         let w = Workspace::new();
         fs::create_dir(w.0.join("src")).unwrap();
@@ -7725,14 +9664,13 @@ fn chapter13_live_sibling_replay_rechecks_test_only_equations() {
         if verify {
             command.arg("--verify-incremental");
         }
-        command.env("PROVERB_KV_DIR", w.0.join("db"));
         let (mut child, mut request) = live_session(command, w.0.join("stderr"));
         for value in [1, 0] {
             w.write(
                 "src/lib.prvb",
                 format!(
-                    "#[cfg(not(test))] logic fn zero() -> Nat {{ 0 }}
-                 #[cfg(test)] logic fn zero() -> Nat {{ {value} }}
+                    "#[cfg(test)] logic fn zero() -> Nat {{ 0 }}
+                 #[cfg(not(test))] logic fn zero() -> Nat {{ {value} }}
                  logic fn law() -> @(zero() === 0) {{ prove!(zero() === unfold!(zero())) }}
                  fn shared() -> u32 {{ 23u32 }}
                  #[test] fn report() {{}}"
@@ -7758,10 +9696,11 @@ fn chapter13_live_sibling_replay_rechecks_test_only_equations() {
     }
 }
 
-#[cfg(feature = "kv")]
 #[test]
 fn chapter13_live_logical_exports_still_require_current_proofs() {
     for verify in [false, true] {
+        // A comparison goes over the library without its tests too.
+        let targets = 1 + usize::from(verify);
         let w = Workspace::new();
         fs::create_dir(w.0.join("src")).unwrap();
         w.write("Proverb.toml", "[package]\nname = \"logical_exports\"\n");
@@ -7769,8 +9708,7 @@ fn chapter13_live_logical_exports_still_require_current_proofs() {
         if verify {
             args.push("--verify-incremental");
         }
-        let mut command = w.command(&args);
-        command.env("PROVERB_KV_DIR", w.0.join("db"));
+        let command = w.command(&args);
         let (mut child, mut request) = live_session(command, w.0.join("stderr"));
         for (code, value) in [(1, 0), (2, 0), (3, 1), (4, 0)] {
             w.write(
@@ -7787,7 +9725,7 @@ fn chapter13_live_logical_exports_still_require_current_proofs() {
             assert_eq!(done["success"], value == 0, "edit {code}: {events:?}");
             if code == 2 {
                 let counts = revision_counts(stages, "typed-export");
-                assert_eq!(counts.len(), 2);
+                assert_eq!(counts.len(), targets);
                 assert!(
                     counts.iter().all(|&(hits, work)| hits >= 2 && work == 1),
                     "{counts:?}"
@@ -7796,7 +9734,7 @@ fn chapter13_live_logical_exports_still_require_current_proofs() {
             if value != 0 {
                 // A retained type derivation for law cannot prove it under
                 // the changed equation. No erasure or guest may run.
-                assert_eq!(revision_counts(stages, "typed-export"), [(1, 2)]);
+                assert_eq!(revision_counts(stages, "typed-export"), [(3, 2)]);
                 assert!(revision_counts(stages, "erased-instance").is_empty());
                 assert!(!events.iter().any(|e| e["event"] == "finished"));
                 assert!(events.iter().any(|e| e["code"] == "P0312"), "{events:?}");
@@ -7807,14 +9745,12 @@ fn chapter13_live_logical_exports_still_require_current_proofs() {
     }
 }
 
-#[cfg(feature = "kv")]
 #[test]
 fn chapter13_live_relocates_node_exports_but_refreshes_byte_positions() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();
     w.write("Proverb.toml", "[package]\nname = \"relocated\"\n");
-    let mut command = w.command(&["test", "--session", "--timings", "report"]);
-    command.env("PROVERB_KV_DIR", w.0.join("db"));
+    let command = w.command(&["test", "--session", "--timings", "report"]);
     let (mut child, mut request) = live_session(command, w.0.join("stderr"));
     for (i, value) in [11, 1234, 1235, 9, 11].into_iter().enumerate() {
         w.write("src/lib.prvb",format!("fn leaf() -> u32 {{ {value}u32 }} fn caller() -> u32 {{ leaf() }} #[test] fn report() -> Result<(),u32> {{ Err(caller()) }}"));
@@ -7826,19 +9762,17 @@ fn chapter13_live_relocates_node_exports_but_refreshes_byte_positions() {
         }
         let shifted = i != 2;
         let stages = done["stages"].as_array().unwrap();
-        for name in [
-            "root-projections",
-            "resolved-environment",
-            "interface-revisions",
+        for (name, looks) in [
+            // The files of the library without its tests are selected too.
+            ("root-projections", 2),
+            ("resolved-environment", 1),
+            ("interface-revisions", 1),
         ] {
-            assert_eq!(
-                revision_counts(stages, name),
-                [(1, 0); 2],
-                "{name} at {value}"
-            );
+            let kept = vec![(1, 0); looks];
+            assert_eq!(revision_counts(stages, name), kept, "{name} at {value}");
         }
-        assert_eq!(revision_counts(stages, "typed-export"), [(1, 1), (3, 1)]);
-        assert_eq!(revision_counts(stages, "elaborated-decl"), [(1, 1), (3, 1)]);
+        assert_eq!(revision_counts(stages, "typed-export"), [(3, 1)]);
+        assert_eq!(revision_counts(stages, "elaborated-decl"), [(3, 1)]);
         for stage in stages.iter().filter(|s| s["stage"] == "resident-bodies") {
             assert_eq!(stage["declarations_reused"], true);
             assert_eq!(stage["visited"], 1);
@@ -7849,10 +9783,11 @@ fn chapter13_live_relocates_node_exports_but_refreshes_byte_positions() {
     assert_eq!(child.wait().unwrap().code(), Some(1));
 }
 
-#[cfg(feature = "kv")]
 #[test]
 fn chapter13_live_exports_track_alternating_edits_in_one_file() {
     for verify in [false, true] {
+        // A comparison goes over the library without its tests too.
+        let targets = 1 + usize::from(verify);
         let w = Workspace::new();
         fs::create_dir(w.0.join("src")).unwrap();
         w.write("Proverb.toml", "[package]\nname = \"edits\"\n");
@@ -7861,8 +9796,7 @@ fn chapter13_live_exports_track_alternating_edits_in_one_file() {
             args.push("--verify-incremental");
         }
         args.push("report");
-        let mut command = w.command(&args);
-        command.env("PROVERB_KV_DIR", w.0.join("db"));
+        let command = w.command(&args);
         let (mut child, mut request) = live_session(command, w.0.join("stderr"));
         // Same positions and token kinds throughout. Reverting a literal
         // can hit portable storage but must replace the last live tree.
@@ -7932,13 +9866,13 @@ fn chapter13_live_exports_track_alternating_edits_in_one_file() {
                 })
                 .map(|s| s["source_bytes"].as_u64().unwrap())
                 .collect();
-            assert_eq!(bytes.len(), 2);
+            assert_eq!(bytes.len(), targets);
             assert!(bytes.iter().all(|&n| n > 0));
             if let Some(previous) = retained.replace(bytes.clone()) {
                 assert_eq!(bytes, previous);
             }
             let counts = revision_counts(done["stages"].as_array().unwrap(), "typed-export");
-            assert_eq!(counts.len(), 2);
+            assert_eq!(counts.len(), targets);
             for (hits, rebuilt) in counts {
                 if let Some(n) = misses {
                     assert_eq!(rebuilt, n, "{one} {two} {call}");
@@ -7953,14 +9887,12 @@ fn chapter13_live_exports_track_alternating_edits_in_one_file() {
     }
 }
 
-#[cfg(feature = "kv")]
 #[test]
 fn chapter13_live_rechecks_unselected_values_under_shared_declarations() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();
     w.write("Proverb.toml", "[package]\nname = \"untaken\"\n");
-    let mut command = w.command(&["test", "--session", "--timings", "report"]);
-    command.env("PROVERB_KV_DIR", w.0.join("db"));
+    let command = w.command(&["test", "--session", "--timings", "report"]);
     let (mut child, mut request) = live_session(command, w.0.join("stderr"));
     for (i, ty) in ["u32", "u64", "u32"].iter().enumerate() {
         w.write(
@@ -7976,17 +9908,18 @@ fn chapter13_live_rechecks_unselected_values_under_shared_declarations() {
             .iter()
             .filter(|s| s["stage"] == "resident-bodies" && s["declarations_reused"] == true)
             .count();
-        assert_eq!(hits, [0, 1, 2][i], "{done}");
+        assert_eq!(hits, [0, 1, 1][i], "{done}");
         assert_eq!(events.iter().any(|e| e["event"] == "finished"), i != 1);
     }
     drop(request);
     assert!(child.wait().unwrap().success());
 }
 
-#[cfg(feature = "kv")]
 #[test]
 fn chapter13_live_exports_require_current_positions_and_headers() {
     for verify in [false, true] {
+        // A comparison goes over the library without its tests too.
+        let targets = 1 + usize::from(verify);
         let w = Workspace::new();
         fs::create_dir(w.0.join("src")).unwrap();
         w.write("Proverb.toml", "[package]\nname = \"exports\"\n");
@@ -7995,8 +9928,7 @@ fn chapter13_live_exports_require_current_positions_and_headers() {
             args.push("--verify-incremental");
         }
         args.push("report");
-        let mut command = w.command(&args);
-        command.env("PROVERB_KV_DIR", w.0.join("db"));
+        let command = w.command(&args);
         let (mut child, mut request) = live_session(command, w.0.join("stderr"));
         for (code, arg, pad, retain, moved) in [
             (11, "x", "", false, false),
@@ -8022,9 +9954,12 @@ fn chapter13_live_exports_require_current_positions_and_headers() {
             let stages = done["stages"].as_array().unwrap();
             // The resolution follows an edit to a header too.
             let hit = if code == 11 { (0, 1) } else { (1, 0) };
-            assert_eq!(revision_counts(stages, "resolved-environment"), [hit, hit]);
+            assert_eq!(
+                revision_counts(stages, "resolved-environment"),
+                vec![hit; targets]
+            );
             let counts = revision_counts(stages, "typed-export");
-            assert_eq!(counts.len(), 2);
+            assert_eq!(counts.len(), targets);
             for (hits, misses) in counts {
                 // A check on the side collects the signatures again, and has
                 // no export at the new positions to compare with.
@@ -8054,7 +9989,10 @@ fn chapter13_live_exports_require_current_positions_and_headers() {
     }
 }
 
-#[cfg(feature = "kv")]
+/// A function that a test build leaves out, so that the library needs a check
+/// of its own.
+const UNTESTED: &str = "#[cfg(not(test))] fn untested() {}";
+
 fn assert_single_body_per_target(stages: &[Value]) {
     for (name, count) in [
         ("resident-bodies", "visited"),
@@ -8073,7 +10011,6 @@ fn assert_single_body_per_target(stages: &[Value]) {
 /// A program whose functions lean on more than each other's signatures: a
 /// trait's contract that an implementation restates, lemmas, a text and a
 /// static.
-#[cfg(feature = "kv")]
 const PROVED_PROGRAM: &str = r#"
 use std::iter::Iterator;
 use std::logical::ModelOf;
@@ -8082,6 +10019,7 @@ struct Countdown { n: usize }
 impl Iterator for Countdown {
     type Item = usize;
     type Needs = ();
+    type NeedsMut = ();
     logic fn step(b: ModelOf<Self>, item: ModelOf<Option<usize>>, a: ModelOf<Self>) -> Prop {
         if decide!(b.n === 0) { item === None && a === b }
         else { item === Some(b.n) && a.n + 1 === b.n }
@@ -8092,7 +10030,7 @@ impl Iterator for Countdown {
         a: ModelOf<Self>, w: @(unfold!(Self::within(o, b))), s: @(unfold!(Self::step(b, item, a))))
         -> @(unfold!(Self::within(o, a))) { if decide!(b.n === 0) { _ } else { _ } }
     fn next(&mut self) -> (item: Option<usize>)
-        needs(&())
+        needs(&(), &mut ())
         gives(@(unfold!(Self::step(self, item, final!(self)))))
     {
         if h: self.n == 0 { None }
@@ -8113,7 +10051,6 @@ fn total() -> usize {
 
 /// An edit inside a function redoes that function alone, whatever kinds of
 /// declaration its program has.
-#[cfg(feature = "kv")]
 #[test]
 fn chapter13_live_edits_stay_sparse_beside_contracts_texts_and_statics() {
     for verify in [false, true] {
@@ -8125,10 +10062,9 @@ fn chapter13_live_edits_stay_sparse_beside_contracts_texts_and_statics() {
             args.push("--verify-incremental");
         }
         args.push("report");
-        let mut command = w.command(&args);
-        command.env("PROVERB_KV_DIR", w.0.join("db"));
+        let command = w.command(&args);
         let (mut child, mut request) = live_session(command, w.0.join("stderr"));
-        let mut source = PROVED_PROGRAM.to_string();
+        let mut source = format!("{PROVED_PROGRAM}{UNTESTED}");
         for (from, to, code, sparse) in [
             ("", "", 26, false),
             // Another length, so the static that holds the text changes type.
@@ -8163,14 +10099,12 @@ fn chapter13_live_edits_stay_sparse_beside_contracts_texts_and_statics() {
 /// A body that names a static is not elaborated again when the static's
 /// value is another one, but a proof in it that rests on the value is
 /// checked against it.
-#[cfg(feature = "kv")]
 #[test]
 fn chapter13_live_a_proof_follows_the_value_of_a_static() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();
     w.write("Proverb.toml", "[package]\nname = \"valued\"\n");
-    let mut command = w.command(&["test", "--session", "--timings", "report"]);
-    command.env("PROVERB_KV_DIR", w.0.join("db"));
+    let command = w.command(&["test", "--session", "--timings", "report"]);
     let (mut child, mut request) = live_session(command, w.0.join("stderr"));
     for (i, (limit, proved, holds)) in [(3, 3, true), (4, 3, false), (3, 3, true), (4, 4, true)]
         .into_iter()
@@ -8197,8 +10131,7 @@ fn chapter13_live_a_proof_follows_the_value_of_a_static() {
             let stages = done["stages"].as_array().unwrap();
             let elaborated = stages.iter().filter(|s| s["stage"] == "elaborated-decl");
             let again: Vec<_> = elaborated.map(|s| &s["recomputed"]).collect();
-            // The tests' target never saw the value that failed.
-            assert_eq!(again, [1, 0]);
+            assert_eq!(again, [1]);
         }
     }
     drop(request);
@@ -8259,14 +10192,12 @@ fn chapter13_live_a_length_follows_a_constant_of_an_implementation() {
 /// A proof is found again when an edit changes a strategy that it runs, or a
 /// definition that the strategy opens. The closures of proofs are no
 /// callbacks, so none of these edits expands anything.
-#[cfg(feature = "kv")]
 #[test]
 fn chapter13_live_proofs_follow_the_strategies_that_find_them() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();
     w.write("Proverb.toml", "[package]\nname = \"found\"\n");
-    let mut command = w.command(&["test", "--session", "--timings", "report"]);
-    command.env("PROVERB_KV_DIR", w.0.join("db"));
+    let command = w.command(&["test", "--session", "--timings", "report"]);
     let (mut child, mut request) = live_session(command, w.0.join("stderr"));
     let base = [
         ("RUNS", "g.linear()"),
@@ -8333,7 +10264,6 @@ fn chapter13_live_proofs_follow_the_strategies_that_find_them() {
 }
 
 /// Declarations of each kind that lean on each other's headers.
-#[cfg(feature = "kv")]
 const DECLARED_PROGRAM: &str = r#"
 use std::logical::ModelOf;
 struct Point { x: u32 }
@@ -8363,17 +10293,14 @@ fn alone(n: u32) -> u32 { n }
 
 /// Replacements in a program's text, what its test then reports or the error,
 /// and how many declarations each target elaborates again.
-#[cfg(feature = "kv")]
 type LiveEdit<'a> = (&'a [(&'a str, &'a str)], Result<u32, &'a str>, Option<u32>);
 
 /// Follow the edits in one session, which never starts over.
-#[cfg(feature = "kv")]
 fn live_edits(program: &str, edits: &[LiveEdit<'_>]) {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();
     w.write("Proverb.toml", "[package]\nname = \"declared\"\n");
-    let mut command = w.command(&["test", "--session", "--timings", "report"]);
-    command.env("PROVERB_KV_DIR", w.0.join("db"));
+    let command = w.command(&["test", "--session", "--timings", "report"]);
     let (mut child, mut request) = live_session(command, w.0.join("stderr"));
     let mut source = program.to_string();
     for &(edits, expected, again) in edits {
@@ -8409,7 +10336,6 @@ fn live_edits(program: &str, edits: &[LiveEdit<'_>]) {
 }
 
 /// An edit of any declaration redoes what it reaches, and nothing else.
-#[cfg(feature = "kv")]
 #[test]
 fn chapter13_live_edits_of_any_declaration_stay_sparse() {
     live_edits(
@@ -8525,7 +10451,6 @@ fn chapter13_live_edits_of_any_declaration_stay_sparse() {
 /// Every use of an implementation names it, also one far away through the
 /// bounds of others: a function made for a type, a table and a struct that
 /// holds a value of it.
-#[cfg(feature = "kv")]
 #[test]
 fn chapter13_live_edits_of_implementations_reach_their_uses() {
     let program = r#"
@@ -8599,20 +10524,72 @@ fn total() -> u32 {
     );
 }
 
+/// Results come first. Then the library is checked as others use it, and a
+/// mistake there fails the command. What both versions have is reported once.
+#[test]
+fn test_results_come_before_errors_in_the_library_without_tests() {
+    let steps = [
+        ("7u32", "7u32", ["W0001", "finished"].as_slice()),
+        ("7u32", "true", &["W0001", "finished", "P0200"]),
+        ("true", "7u32", &["W0001", "P0200"]),
+        ("true", "true", &["W0001", "P0200"]),
+        ("7u32", "7u32", &["W0001", "finished"]),
+    ];
+    let exercise = |w: &Workspace, run: &mut dyn FnMut() -> (Vec<Value>, bool)| {
+        for (tested, untested, expected) in steps {
+            w.write(
+                "src/lib.prvb",
+                format!(
+                    "use std::cmp::Ordering;
+                     #[cfg(test)] fn value() -> u32 {{ {tested} }}
+                     #[cfg(not(test))] fn value() -> u32 {{ {untested} }}
+                     #[test] fn report() {{ let _ = value(); }}"
+                ),
+            );
+            let (rows, success) = run();
+            let shown = rows.iter().filter_map(|row| match row["event"].as_str() {
+                None => row["code"].as_str(),
+                event => event.filter(|e| *e == "finished"),
+            });
+            assert_eq!(shown.collect::<Vec<_>>(), expected, "{rows:?}");
+            assert_eq!(success, !expected.contains(&"P0200"), "{rows:?}");
+        }
+    };
+    let new = || {
+        let w = Workspace::new();
+        fs::create_dir(w.0.join("src")).unwrap();
+        w.write("Proverb.toml", "[package]\nname = \"ordered\"\n");
+        w
+    };
+    let w = new();
+    exercise(&w, &mut || {
+        let out = w.run(&["test", "--json"]);
+        let rows = String::from_utf8(out.stdout).unwrap();
+        let rows = rows.lines().map(|row| serde_json::from_str(row).unwrap());
+        (rows.collect(), out.status.success())
+    });
+    let w = new();
+    let (mut child, mut request) = live_session(w.command(&["test", "--session"]), w.0.join("log"));
+    exercise(&w, &mut || {
+        let (events, done) = request();
+        (events, done["success"] == true)
+    });
+    drop(request);
+    assert!(child.wait().unwrap().success());
+}
+
 /// A session can start from a program with errors. What it finds of the rest
 /// is kept until the program is right, whatever is edited before that.
-#[cfg(feature = "kv")]
 #[test]
 fn chapter13_live_errors_keep_what_is_known_of_the_rest() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();
     w.write("Proverb.toml", "[package]\nname = \"wrong\"\n");
-    let mut command = w.command(&["test", "--session", "--timings", "report"]);
-    command.env("PROVERB_KV_DIR", w.0.join("db"));
+    let command = w.command(&["test", "--session", "--timings", "report"]);
     let (mut child, mut request) = live_session(command, w.0.join("stderr"));
     // How many declarations are checked, and the errors or the result.
     for (point, sum, other, visited, expected) in [
-        ("x: u32", "p.x + true", "7", 4, Err(1)),
+        ("x: u32", "p.x + true", "7", 6, Err(1)),
         // The error stays, beside another function's edit.
         ("x: u32", "p.x + true", "8", 2, Err(1)),
         ("x: u32", "p.x + true", "true", 2, Err(2)),
@@ -8644,14 +10621,150 @@ fn chapter13_live_errors_keep_what_is_known_of_the_rest() {
     assert_eq!(child.wait().unwrap().code(), Some(1));
 }
 
-#[cfg(feature = "kv")]
+/// A call through a bound goes straight to the trait's default while no
+/// implementation overrides it, and through the receiver's table otherwise.
+#[test]
+fn chapter13_live_calls_of_defaults_follow_overrides() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"defaults\"\n");
+    let command = w.command(&["test", "--session", "--verify-incremental", "report"]);
+    let (mut child, mut request) = live_session(command, w.0.join("stderr"));
+    let plain = "s.sides().wrapping_mul(2)";
+    // A shared body cannot make the table for `Held<S>`, so neither this
+    // function nor the default that calls it can be shared.
+    let specialized = "s.sides().wrapping_mul(count<Held<S>>())";
+    for (measure, one, two, expected) in [
+        (plain, "", "", 24),
+        (plain, "", "fn twice(&self) -> u32 { 7 }", 27),
+        (
+            plain,
+            "fn twice(&self) -> u32 { 5 }",
+            "fn twice(&self) -> u32 { 7 }",
+            57,
+        ),
+        (plain, "fn twice(&self) -> u32 { 5 }", "", 54),
+        (specialized, "fn twice(&self) -> u32 { 5 }", "", 58),
+        (specialized, "", "", 48),
+        (plain, "", "", 24),
+        (specialized, "", "", 48),
+        (plain, "", "", 24),
+        (plain, "fn special(&self) -> u32 { 1 }", "", 25),
+        (plain, "", "", 24),
+    ] {
+        let source = format!(
+            "trait Extra {{ fn extra(&self) -> u32; }}
+            trait Shape {{
+                fn sides(&self) -> u32;
+                fn twice(&self) -> u32 {{ measure(&self) }}
+                fn special(&self) -> u32 where Self: Extra {{ self.extra() }}
+            }}
+            trait Count {{ fn count() -> u32; }}
+            struct Held<T: ?Discard> {{ shape: T }}
+            impl<T: Shape + ?Discard> Count for Held<T> {{ fn count() -> u32 {{ 4 }} }}
+            fn count<C: Count + ?Discard>() -> u32 {{ C::count() }}
+            fn measure<S: Shape + ?Discard>(s: &S) -> u32 {{ {measure} }}
+            struct One {{}}
+            struct Two {{}}
+            impl Extra for One {{ fn extra(&self) -> u32 {{ 0 }} }}
+            impl Shape for One {{ fn sides(&self) -> u32 {{ 1 }} {one} }}
+            impl Shape for Two {{ fn sides(&self) -> u32 {{ 2 }} {two} }}
+            fn twice<S: Shape>(s: &S) -> u32 {{ s.twice() }}
+            fn special<S: Shape>(s: &S) -> u32 where S: Extra {{ s.special() }}
+            #[test] fn report() -> Result<(), u32> {{
+                let (one, two) = (One {{}}, Two {{}});
+                let both = twice(&one).wrapping_mul(10).wrapping_add(twice(&two));
+                Err(both.wrapping_add(special(&one)))
+            }}"
+        );
+        w.write("src/lib.prvb", &source);
+        let (events, _) = request();
+        let ran = events.iter().find(|e| e["event"] == "finished");
+        let ran = ran.unwrap_or_else(|| panic!("{events:?}"));
+        assert_eq!(ran["code"], expected, "{source}");
+    }
+    drop(request);
+    assert_eq!(child.wait().unwrap().code(), Some(1));
+}
+
+/// All types that a generic implementation covers have one entry in their
+/// tables for each of its functions that can be shared. An edit of such a
+/// function can end that, and so can one of what it calls.
+#[test]
+fn chapter13_live_tables_follow_what_can_be_shared() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"tables\"\n");
+    let command = w.command(&["test", "--session", "--verify-incremental", "report"]);
+    let (mut child, mut request) = live_session(command, w.0.join("stderr"));
+    let shared = "self.shape.sides().wrapping_add(1)";
+    // A shared body cannot make the table for `Held<S>`.
+    let specialized = "self.shape.sides().wrapping_add(count<Held<S>>())";
+    let through = "self.shape.sides().wrapping_add(more<S>())";
+    for (sides, more, head, expected) in [
+        (shared, "1", "S: Shape", 67),
+        (specialized, "1", "S: Shape", 145),
+        (shared, "1", "S: Shape", 67),
+        (through, "3", "S: Shape", 119),
+        (through, "count<Held<S>>()", "S: Shape", 145),
+        (through, "3", "S: Shape", 119),
+        (through, "3", "S: Shape + Extra", 119),
+        (shared, "3", "S: Extra + Shape", 67),
+        (shared, "3", "S: Shape", 67),
+    ] {
+        let source = format!(
+            "trait Extra {{ fn extra(&self) -> u32; }}
+            trait Shape {{
+                fn sides(&self) -> u32;
+                fn twice(&self) -> u32 {{ self.sides().wrapping_mul(2) }}
+                fn times<N: Extra>(&self, n: &N) -> u32 {{ self.sides().wrapping_mul(n.extra()) }}
+            }}
+            trait Count {{ fn count() -> u32; }}
+            struct Held<T> {{ shape: T }}
+            struct Pair<A, B> {{ a: A, b: B }}
+            impl<T> Count for Held<T> {{ fn count() -> u32 {{ 4 }} }}
+            fn count<C: Count>() -> u32 {{ C::count() }}
+            fn more<S>() -> u32 {{ {more} }}
+            struct One {{}}
+            impl Extra for One {{ fn extra(&self) -> u32 {{ 3 }} }}
+            impl Shape for One {{
+                fn sides(&self) -> u32 {{ 1 }}
+                fn twice(&self) -> u32 {{ 2 }}
+            }}
+            impl<{head}> Shape for Held<S> {{ fn sides(&self) -> u32 {{ {sides} }} }}
+            impl<S: Extra> Extra for Held<S> {{ fn extra(&self) -> u32 {{ self.shape.extra() }} }}
+            impl<A: Shape, B: Shape> Shape for Pair<A, B> {{
+                fn sides(&self) -> u32 {{ self.a.sides().wrapping_add(self.b.sides()) }}
+                fn times<N: Extra>(&self, n: &N) -> u32 {{
+                    self.a.times(&n).wrapping_add(self.b.times(&n))
+                }}
+            }}
+            fn all<S: Shape>(s: &S) -> u32 {{
+                let n = One {{}};
+                s.twice().wrapping_mul(5).wrapping_add(s.times(&n))
+            }}
+            #[test] fn report() -> Result<(), u32> {{
+                let two = Held {{ shape: Held {{ shape: One {{}} }} }};
+                let pair = Pair {{ a: One {{}}, b: Pair {{ a: two, b: One {{}} }} }};
+                Err(all(&pair).wrapping_add(2))
+            }}"
+        );
+        w.write("src/lib.prvb", &source);
+        let (events, _) = request();
+        let ran = events.iter().find(|e| e["event"] == "finished");
+        let ran = ran.unwrap_or_else(|| panic!("{events:?}"));
+        assert_eq!(ran["code"], expected, "{source}");
+    }
+    drop(request);
+    assert_eq!(child.wait().unwrap().code(), Some(1));
+}
+
 #[test]
 fn chapter13_live_relative_headers_follow_moved_diagnostics_and_repair() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();
     w.write("Proverb.toml", "[package]\nname = \"relative\"\n");
-    let mut cmd = w.command(&["test", "--session", "--timings", "report"]);
-    cmd.env("PROVERB_KV_DIR", w.0.join("db"));
+    let cmd = w.command(&["test", "--session", "--timings", "report"]);
     let (mut child, mut request) = live_session(cmd, w.0.join("stderr"));
     for (body, code) in [
         ("1u32", Some(1)),
@@ -8694,14 +10807,12 @@ fn chapter13_live_relative_headers_follow_moved_diagnostics_and_repair() {
     assert_eq!(child.wait().unwrap().code(), Some(1));
 }
 
-#[cfg(feature = "kv")]
 #[test]
 fn chapter13_live_generic_method_reenters_its_impl_scope() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();
     w.write("Proverb.toml", "[package]\nname = \"generic\"\n");
-    let mut cmd = w.command(&["test", "--session", "--timings", "report"]);
-    cmd.env("PROVERB_KV_DIR", w.0.join("db"));
+    let cmd = w.command(&["test", "--session", "--timings", "report"]);
     let (mut child, mut request) = live_session(cmd, w.0.join("stderr"));
     for (i, body) in ["x", "Self::own(x)", "let y: T = x; y", "Self::bad(x)", "x"]
         .into_iter()
@@ -8715,7 +10826,8 @@ fn chapter13_live_generic_method_reenters_its_impl_scope() {
                  fn own(x: T) -> T {{ x }}
                  fn again(x: T) -> T {{ {body} }}
              }}
-             #[test] fn report() -> Result<(),u32> {{ Err(Wrap::again(3u32)) }}"
+             #[test] fn report() -> Result<(),u32> {{ Err(Wrap::again(3u32)) }}
+             {UNTESTED}"
             ),
         );
         let (events, done) = request();
@@ -8732,15 +10844,14 @@ fn chapter13_live_generic_method_reenters_its_impl_scope() {
         }
         if matches!(i, 1 | 2) {
             let stages = done["stages"].as_array().unwrap();
-            assert_eq!(revision_counts(stages, "typed-export"), [(1, 1), (3, 1)]);
-            assert_eq!(revision_counts(stages, "checked-body"), [(1, 1), (3, 1)]);
+            assert_eq!(revision_counts(stages, "typed-export"), [(3, 1), (2, 1)]);
+            assert_eq!(revision_counts(stages, "checked-body"), [(3, 1), (2, 1)]);
         }
     }
     drop(request);
     assert_eq!(child.wait().unwrap().code(), Some(1));
 }
 
-#[cfg(feature = "kv")]
 #[test]
 fn chapter13_live_methods_and_functions_share_mixed_module_revisions() {
     let w = Workspace::new();
@@ -8748,10 +10859,11 @@ fn chapter13_live_methods_and_functions_share_mixed_module_revisions() {
     w.write("Proverb.toml", "[package]\nname = \"mixed\"\n");
     w.write(
         "src/lib.prvb",
-        "mod math;\n#[test] fn report() -> Result<(),u32> { Err(self::math::answer()) }",
+        format!(
+            "mod math;\n{UNTESTED}\n#[test] fn report() -> Result<(),u32> {{ Err(self::math::answer()) }}"
+        ),
     );
-    let mut cmd = w.command(&["test", "--session", "--timings", "report"]);
-    cmd.env("PROVERB_KV_DIR", w.0.join("db"));
+    let cmd = w.command(&["test", "--session", "--timings", "report"]);
     let (mut child, mut request) = live_session(cmd, w.0.join("stderr"));
     let source = |read: &str, other: &str, id: &str| {
         format!(
@@ -8789,9 +10901,9 @@ fn chapter13_live_methods_and_functions_share_mixed_module_revisions() {
         if i > 0 {
             let stages = done["stages"].as_array().unwrap();
             assert_eq!(revision_counts(stages, "resolved-environment"), [(1, 0); 2]);
-            assert_eq!(revision_counts(stages, "typed-export"), [(3, 1), (5, 1)]);
-            assert_eq!(revision_counts(stages, "elaborated-decl"), [(6, 1), (8, 1)]);
-            assert_eq!(revision_counts(stages, "checked-body"), [(3, 1), (5, 1)]);
+            assert_eq!(revision_counts(stages, "typed-export"), [(5, 1), (4, 1)]);
+            assert_eq!(revision_counts(stages, "elaborated-decl"), [(8, 1), (7, 1)]);
+            assert_eq!(revision_counts(stages, "checked-body"), [(5, 1), (4, 1)]);
             assert_single_body_per_target(stages);
         }
     }
@@ -8848,14 +10960,12 @@ fn chapter13_live_methods_and_functions_share_mixed_module_revisions() {
     assert_eq!(child.wait().unwrap().code(), Some(1));
 }
 
-#[cfg(feature = "kv")]
 #[test]
 fn chapter13_live_root_edit_preserves_external_modules_and_rechecks_moved_bindings() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();
     w.write("Proverb.toml", "[package]\nname = \"root_edit\"\n");
-    let mut cmd = w.command(&["test", "--session", "--timings", "report"]);
-    cmd.env("PROVERB_KV_DIR", w.0.join("db"));
+    let cmd = w.command(&["test", "--session", "--timings", "report"]);
     let (mut child, mut request) = live_session(cmd, w.0.join("stderr"));
     let mut run = |before: bool, arg: &str, helper: &str, code: u64| {
         let item = format!("fn pick() -> u32 {{ self::math::answer({arg}) }}");
@@ -8866,7 +10976,9 @@ fn chapter13_live_root_edit_preserves_external_modules_and_rechecks_moved_bindin
         };
         w.write(
             "src/lib.prvb",
-            format!("{source}\n#[test] fn report() -> Result<(),u32> {{ Err(pick()) }}"),
+            format!(
+                "{source}\n#[test] fn report() -> Result<(),u32> {{ Err(pick()) }}\n{UNTESTED}"
+            ),
         );
         w.write(
             "src/math.prvb",
@@ -8897,7 +11009,6 @@ fn chapter13_live_root_edit_preserves_external_modules_and_rechecks_moved_bindin
     assert_eq!(child.wait().unwrap().code(), Some(1));
 }
 
-#[cfg(feature = "kv")]
 #[test]
 fn chapter13_live_body_splices_survive_module_discovery() {
     let w = Workspace::new();
@@ -8905,10 +11016,11 @@ fn chapter13_live_body_splices_survive_module_discovery() {
     w.write("Proverb.toml", "[package]\nname = \"separate\"\n");
     w.write(
         "src/lib.prvb",
-        "mod math;\n#[test] fn report() -> Result<(),u32> { Err(self::math::answer(3u32)) }",
+        format!(
+            "mod math;\n{UNTESTED}\n#[test] fn report() -> Result<(),u32> {{ Err(self::math::answer(3u32)) }}"
+        ),
     );
-    let mut cmd = w.command(&["test", "--session", "--timings", "report"]);
-    cmd.env("PROVERB_KV_DIR", w.0.join("db"));
+    let cmd = w.command(&["test", "--session", "--timings", "report"]);
     let (mut child, mut request) = live_session(cmd, w.0.join("stderr"));
     for (i, (body, expected)) in [
         ("id(x)", 3),
@@ -8932,7 +11044,7 @@ fn chapter13_live_body_splices_survive_module_discovery() {
         if i > 0 {
             let stages = done["stages"].as_array().unwrap();
             assert_eq!(revision_counts(stages, "resolved-environment"), [(1, 0); 2]);
-            assert_eq!(revision_counts(stages, "typed-export"), [(1, 1), (3, 1)]);
+            assert_eq!(revision_counts(stages, "typed-export"), [(3, 1), (2, 1)]);
             assert_single_body_per_target(stages);
         }
     }
@@ -8940,7 +11052,6 @@ fn chapter13_live_body_splices_survive_module_discovery() {
     assert_eq!(child.wait().unwrap().code(), Some(1));
 }
 
-#[cfg(feature = "kv")]
 #[test]
 fn chapter13_live_structural_edits_rebind_calls_and_recheck_obligations() {
     for verify in [false, true] {
@@ -8952,8 +11063,7 @@ fn chapter13_live_structural_edits_rebind_calls_and_recheck_obligations() {
             args.push("--verify-incremental");
         }
         args.push("report");
-        let mut command = w.command(&args);
-        command.env("PROVERB_KV_DIR", w.0.join("db"));
+        let command = w.command(&args);
         let (mut child, mut request) = live_session(command, w.0.join("stderr"));
         for (i, (body, code)) in [
             ("one(1u32)", Some(1)),
@@ -8977,7 +11087,8 @@ fn chapter13_live_structural_edits_rebind_calls_and_recheck_obligations() {
                  fn two(_x: u32) -> u32 {{ 2u32 }}
                  fn guard(x: u32, ok: bool) -> u32 needs(@(ok === true)) {{ x }}
                  fn caller() -> u32 {{ edit() }}
-                 #[test] fn report() -> Result<(),u32> {{ Err(caller()) }}"
+                 #[test] fn report() -> Result<(),u32> {{ Err(caller()) }}
+                 {UNTESTED}"
                 ),
             );
             let (events, done) = request();
@@ -8988,8 +11099,8 @@ fn chapter13_live_structural_edits_rebind_calls_and_recheck_obligations() {
                 if !verify && matches!(i, 1 | 2) {
                     let stages = done["stages"].as_array().unwrap();
                     assert_eq!(revision_counts(stages, "resolved-environment"), [(1, 0); 2]);
-                    assert_eq!(revision_counts(stages, "typed-export"), [(4, 1), (6, 1)]);
-                    assert_eq!(revision_counts(stages, "checked-body"), [(4, 1), (6, 1)]);
+                    assert_eq!(revision_counts(stages, "typed-export"), [(6, 1), (5, 1)]);
+                    assert_eq!(revision_counts(stages, "checked-body"), [(6, 1), (5, 1)]);
                 }
             } else {
                 assert!(runs.is_empty(), "{events:?}");
@@ -9010,12 +11121,11 @@ fn chapter13_live_structural_edits_rebind_calls_and_recheck_obligations() {
 }
 
 #[test]
-#[cfg(feature = "kv")]
 fn chapter13_live_worker_checks_edited_callers_against_current_contracts() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();
     w.write("Proverb.toml", "[package]\nname = \"stream\"\n");
-    let mut command = w.command(&[
+    let command = w.command(&[
         "test",
         "--session",
         "--verify-incremental",
@@ -9024,7 +11134,6 @@ fn chapter13_live_worker_checks_edited_callers_against_current_contracts() {
         "1",
         "report",
     ]);
-    command.env("PROVERB_KV_DIR", w.0.join("db"));
     let (mut child, mut request) = live_session(command, w.0.join("stderr"));
     for code in 11..=15 {
         let need = code != 13;
@@ -9121,17 +11230,12 @@ fn chapter13_live_growth_checks_unreachable_generic_body_edits() {
 
 #[test]
 fn chapter13_live_growth_tracks_the_callback_but_ignores_literal_edits() {
-    for jitter in [false, true]
-        .into_iter()
-        .filter(|j| !j || cfg!(feature = "jitter"))
-    {
+    for jitter in [false, true].into_iter().filter(|j| !j || cfg!(jit)) {
         let w = Workspace::new();
         fs::create_dir(w.0.join("src")).unwrap();
         w.write("Proverb.toml", "[package]\nname = \"callbacks\"\n");
         let mut args = vec!["test", "--session", "--verify-incremental", "--timings"];
-        if jitter {
-            args.push("--jitter");
-        }
+        args.push(if jitter { "--jit" } else { "--aot" });
         args.push("report");
         let command = w.command(&args);
         let (mut child, mut request) = live_session(command, w.0.join("stderr"));
@@ -9180,7 +11284,6 @@ fn chapter13_live_growth_tracks_the_callback_but_ignores_literal_edits() {
 /// Expansion writes new trees for a package with callback literals. Only a
 /// target whose own files changed may expand again: the others keep their
 /// trees, so resolution recognizes them.
-#[cfg(feature = "kv")]
 #[test]
 fn chapter13_live_callbacks_expand_only_in_edited_targets() {
     let w = Workspace::new();
@@ -9202,8 +11305,7 @@ fn chapter13_live_callbacks_expand_only_in_edited_targets() {
         );
     };
     let args = ["test", "--session", "--verify-incremental", "--timings"];
-    let mut command = w.command(&args);
-    command.env("PROVERB_KV_DIR", w.0.join("db"));
+    let command = w.command(&args);
     let (mut child, mut request) = live_session(command, w.0.join("stderr"));
     target("first", "x.wrapping_add(k)", 41);
     let (kept, new, edited) = ((1, 0), (0, 1), (1, 1));
@@ -9245,7 +11347,6 @@ fn chapter13_live_callbacks_expand_only_in_edited_targets() {
 /// that could change one expands again. A debug build repeats each expansion
 /// that was kept and compares it; `--verify-incremental` would keep none here,
 /// since it reads every file afresh.
-#[cfg(feature = "kv")]
 #[test]
 fn chapter13_live_callbacks_follow_edits_in_other_functions() {
     let w = Workspace::new();
@@ -9266,10 +11367,9 @@ fn chapter13_live_callbacks_follow_edits_in_other_functions() {
         )
     };
     let args = ["test", "--session", "--timings"];
-    let mut command = w.command(&args);
-    command.env("PROVERB_KV_DIR", w.0.join("db"));
+    let command = w.command(&args);
     let (mut child, mut request) = live_session(command, w.0.join("stderr"));
-    let (kept, new, own) = ((1, 0), (0, 1), (1, 1));
+    let (kept, own) = ((1, 0), (1, 1));
     let same = "n.wrapping_add(6u32)";
     w.write("src/lib.prvb", file("mod inner;", same));
     w.write("src/inner.prvb", file("", same));
@@ -9302,9 +11402,9 @@ fn chapter13_live_callbacks_follow_edits_in_other_functions() {
             (
                 "apply([n] |x| x.wrapping_add(n)).wrapping_add(4u32)",
                 true,
-                new,
+                own,
             ),
-            ("n.wrapping_add(6u32)", true, new),
+            ("n.wrapping_add(6u32)", true, kept),
             ("n.wrapping_add(5u32)", false, kept),
             ("n.wrapping_add(6u32)", true, kept),
         ] {
@@ -9313,12 +11413,7 @@ fn chapter13_live_callbacks_follow_edits_in_other_functions() {
             let stages = done["stages"].as_array().unwrap();
             assert_eq!(done["success"], success, "{name}: {body}: {events:?}");
             let counts = revision_counts(stages, "callback-expansion");
-            // An invalid library stops the request before the test target.
-            let expected = match body {
-                "n.missing(6u32)" => vec![kept],
-                _ => vec![expansions; 2],
-            };
-            assert_eq!(counts, expected, "{name}: {body}");
+            assert_eq!(counts, [expansions], "{name}: {body}");
         }
     }
     drop(request);
@@ -9328,7 +11423,6 @@ fn chapter13_live_callbacks_follow_edits_in_other_functions() {
 /// Declarations come, go and move around functions with callbacks. Only a
 /// function that changed is expanded again, and only if it has a callback.
 /// A debug build repeats each expansion that was kept and compares it.
-#[cfg(feature = "kv")]
 #[test]
 fn chapter13_live_callbacks_follow_edits_of_declarations() {
     let w = Workspace::new();
@@ -9337,6 +11431,7 @@ fn chapter13_live_callbacks_follow_edits_of_declarations() {
     // Pieces of one file. An edit replaces some of them for one request.
     let pieces = [
         ("head", ""),
+        ("untested", UNTESTED),
         (
             "nested",
             "fn nested(n: u32) -> u32 {
@@ -9391,10 +11486,9 @@ fn chapter13_live_callbacks_follow_edits_of_declarations() {
     };
     let base = 3 + 10 + 2 + 6 + 3 + 7;
     let args = ["test", "--session", "--timings", "total"];
-    let mut command = w.command(&args);
-    command.env("PROVERB_KV_DIR", w.0.join("db"));
+    let command = w.command(&args);
     let (mut child, mut request) = live_session(command, w.0.join("stderr"));
-    // of the library, and of its tests
+    // of the tests, and of the library without them
     let (kept, new, own) = ([(1, 0); 2], [(0, 1); 2], [(1, 1); 2]);
     w.write("src/lib.prvb", file(&[]));
     request();
@@ -9481,7 +11575,7 @@ fn chapter13_live_callbacks_follow_edits_of_declarations() {
             2,
             kept,
         ),
-        (&[], base, [(1, 0), (1, 1)]),
+        (&[], base, [(1, 1), (1, 0)]),
         // other declarations that nothing with a callback names
         (
             &[(
@@ -9492,28 +11586,41 @@ fn chapter13_live_callbacks_follow_edits_of_declarations() {
             kept,
         ),
         (&[], base, kept),
-        // another name of the function that callers are expanded with
-        (&[("tail", "use self::apply as given;")], base, new),
-        (&[], base, new),
+        // another name of the function that takes a callback
+        (&[("tail", "use self::apply as given;")], base, kept),
+        (&[], base, kept),
         // another test, in front of the one that writes a callback
         (&[("head", "#[test] fn totally() {}")], base, kept),
         (&[], base, kept),
         // Functions change places. The one that is in front now is as if
-        // written anew: `user`, which is expanded together with another
-        // function, then `plain`, which the test calls.
+        // written anew: `user`, which writes a callback, then `plain`, which
+        // the test calls.
         (
             &[
                 ("plain", "fn user(n: u32) -> u32 { apply([n] |x| x.wrapping_mul(n)) }"),
                 ("user", "fn plain(n: u32) -> u32 { n.wrapping_add(1u32) }"),
             ],
             base,
-            new,
+            own,
         ),
-        (&[], base, [(1, 0), (1, 1)]),
-        // what every caller is expanded with, and a type
+        (&[], base, [(1, 1), (1, 0)]),
+        // the body of what takes a callback, then its signature with the
+        // caller, and a type
         (
             &[("apply", "fn apply(f: |u32| -> u32) -> u32 { f(3u32) }")],
             base + 5,
+            own,
+        ),
+        (&[], base, own),
+        (
+            &[
+                ("apply", "fn apply(f: |u32, u32| -> u32) -> u32 { f(2u32, 1u32) }"),
+                (
+                    "user",
+                    "fn user(n: u32) -> u32 { apply([n] |x, y| x.wrapping_mul(n).wrapping_add(y)) }",
+                ),
+            ],
+            base + 1,
             new,
         ),
         (&[], base, new),
@@ -9553,16 +11660,16 @@ fn chapter13_live_callbacks_report_the_places_of_the_edited_file() {
     };
     let args = ["test", "--session", "--timings"];
     let (mut child, mut request) = live_session(w.command(&args), w.0.join("stderr"));
-    let (kept, new) = ((1, 0), (0, 1));
+    let (kept, new, own) = ((1, 0), (0, 1), (1, 1));
     let closure = "apply([n, f] |x| { let _x = x; f(n) == 2u32 })";
     let spaced = "apply([n, f] |x| {\n\n let _x = x;   f(n) == 2u32 })";
     for (edited, closure, expansions) in [
         ("n", closure, new),
         ("n.wrapping_add(1u32)", closure, kept),
         ("let m = n;\n\n m", closure, kept),
-        ("let m = n;\n\n m", spaced, new),
+        ("let m = n;\n\n m", spaced, own),
         ("n", spaced, kept),
-        ("n", closure, new),
+        ("n", closure, own),
     ] {
         let text = file(edited, closure);
         w.write("src/lib.prvb", &text);
@@ -9598,7 +11705,8 @@ fn chapter13_live_function_lists_keep_other_results() {
              fn pair<T: Copy>(x: T) -> T {{ x }}
              fn last() -> u32 {{ pair(caller()).wrapping_add(pair(one(1u32))) }}
              {tail}
-             #[test] fn report() -> Result<(), u32> {{ Err(last()) }}"
+             #[test] fn report() -> Result<(), u32> {{ Err(last()) }}
+             {UNTESTED}"
         )
     };
     let new = "fn new() -> u32 { one(5u32).wrapping_add(5u32) }";
@@ -9611,11 +11719,10 @@ fn chapter13_live_function_lists_keep_other_results() {
         if verify {
             args.push("--verify-incremental");
         }
-        let mut command = w.command(&args);
-        command.env("PROVERB_KV_DIR", w.0.join("db"));
+        let command = w.command(&args);
         let (mut child, mut request) = live_session(command, w.0.join("stderr"));
         let mut failed = false;
-        // What is checked again, in the library and in its tests: what
+        // What is checked again, with the tests and without them: what
         // stands in the edited source, and what calls a moved function.
         for (step, (text, codes, checked)) in [
             (source("", "", ""), Some(vec![2]), None),
@@ -9630,7 +11737,7 @@ fn chapter13_live_function_lists_keep_other_results() {
                 Some([1, 1]),
             ),
             // a test and the function that reports it
-            (source("", "", test), Some(vec![1, 2]), Some([0, 2])),
+            (source("", "", test), Some(vec![1, 2]), Some([2, 0])),
             (source("", "", &new.replace("one", "missing")), None, None),
             (source("", "", new), Some(vec![2]), Some([1, 1])),
             // a generic function, and one that a lookup by name can meet
@@ -9668,7 +11775,7 @@ fn chapter13_live_function_lists_keep_other_results() {
                 // unless they have to look at everything for a comparison
                 // or after an error. A function that moved is another tree,
                 // and the bound of `pair` is a name of the edited file.
-                if cfg!(feature = "kv") && !verify && !failed {
+                if !verify && !failed {
                     for stage in ["typed-export", "elaborated-decl"] {
                         let mut fresh = fresh(stage).into_iter().zip(expected);
                         let few = fresh.all(|(n, e)| (e..=e + 2).contains(&n));
@@ -9689,7 +11796,6 @@ fn chapter13_live_function_lists_keep_other_results() {
 /// takes and gives, the places that it lends and the texts that it holds.
 /// Debug builds compare each of these programs with one elaborated as a
 /// whole. A revision that elaboration refuses leaves the last one in place.
-#[cfg(feature = "kv")]
 #[test]
 fn chapter13_live_headers_reach_their_callers_alone() {
     #[derive(Clone)]
@@ -9795,8 +11901,7 @@ fn chapter13_live_headers_reach_their_callers_alone() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();
     w.write("Proverb.toml", "[package]\nname = \"headers\"\n");
-    let mut command = w.command(&["test", "--session", "--timings"]);
-    command.env("PROVERB_KV_DIR", w.0.join("db"));
+    let command = w.command(&["test", "--session", "--timings"]);
     let (mut child, mut request) = live_session(command, w.0.join("stderr"));
     for (step, (text, expected)) in steps.into_iter().enumerate() {
         w.write("src/lib.prvb", text);
@@ -9963,14 +12068,14 @@ fn chapter13_batch_growth_checks_test_only_generics_before_filtering() {
             .unwrap();
         let log = text(&out);
         let counts: Vec<_> = stage_counts(&log, "finite-instantiation").collect();
-        // The library has no function of its own. Its tests are functions too.
-        assert_eq!(counts.len(), 2, "{log}");
-        assert!(counts[0].1 == 0 && counts[1].1 > 0, "{log}");
+        // The tests are functions too, and what they need is followed.
+        assert!(counts[0].1 > 0, "{log}");
         if extra.contains("Wrap") {
+            assert_eq!(counts.len(), 1, "{log}");
             assert!(!out.status.success() && log.contains("P0237"), "{log}");
         } else {
+            assert_eq!(counts.len(), 2, "{log}");
             assert!(out.status.success(), "{log}");
-            assert!(log.contains("verify-growth"), "{log}");
         }
     }
 }
@@ -9979,10 +12084,7 @@ fn chapter13_batch_growth_checks_test_only_generics_before_filtering() {
 /// method never change. Only the available implementations do.
 #[test]
 fn chapter13_live_method_lookup_rechecks_absence_and_candidate_sets() {
-    for jitter in [false, true]
-        .into_iter()
-        .filter(|j| !j || cfg!(feature = "jitter"))
-    {
+    for jitter in [false, true].into_iter().filter(|j| !j || cfg!(jit)) {
         let w = Workspace::new();
         fs::create_dir(w.0.join("src")).unwrap();
         w.write("Proverb.toml", "[package]\nname = \"lookup\"\n");
@@ -9999,12 +12101,9 @@ fn chapter13_live_method_lookup_rechecks_absence_and_candidate_sets() {
         "#,
         );
         let mut args = vec!["test", "--session", "--verify-incremental", "--timings"];
-        if jitter {
-            args.push("--jitter");
-        }
+        args.push(if jitter { "--jit" } else { "--aot" });
         args.push("report");
-        let mut command = w.command(&args);
-        command.env("PROVERB_KV_DIR", w.0.join("db"));
+        let command = w.command(&args);
         let (mut child, mut request) = live_session(command, w.0.join("stderr"));
         let base = "pub struct Data {}
             pub trait A { fn n(&self) -> u32; }
@@ -10041,20 +12140,14 @@ fn chapter13_live_method_lookup_rechecks_absence_and_candidate_sets() {
 
 #[test]
 fn chapter13_live_bridge_slots_follow_relocated_tests() {
-    for jitter in [false, true]
-        .into_iter()
-        .filter(|j| !j || cfg!(feature = "jitter"))
-    {
+    for jitter in [false, true].into_iter().filter(|j| !j || cfg!(jit)) {
         let w = Workspace::new();
         fs::create_dir(w.0.join("src")).unwrap();
         w.write("Proverb.toml", "[package]\nname = \"bridges\"\n");
         let mut args = vec!["test", "--session", "--verify-incremental", "--timings"];
-        if jitter {
-            args.push("--jitter");
-        }
+        args.push(if jitter { "--jit" } else { "--aot" });
         args.push("report");
-        let mut command = w.command(&args);
-        command.env("PROVERB_KV_DIR", w.0.join("db"));
+        let command = w.command(&args);
         let (mut child, mut request) = live_session(command, w.0.join("stderr"));
         let extra = "#[test] fn other() -> Result<(),u32> { Err(99u32) }";
         for (prefix, code) in [("", 11), ("", 12), (extra, 13), (extra, 14), ("", 15)] {
@@ -10073,7 +12166,6 @@ fn chapter13_live_bridge_slots_follow_relocated_tests() {
     }
 }
 
-#[cfg(feature = "kv")]
 #[test]
 fn chapter13_live_source_ranges_are_revision_bound_and_do_not_modify_disk() {
     let w = Workspace::new();
@@ -10082,8 +12174,7 @@ fn chapter13_live_source_ranges_are_revision_bound_and_do_not_modify_disk() {
     let source =
         "// β\nfn leaf() -> u32 { 7u32 } #[test] fn report() -> Result<(),u32> { Err(leaf()) }";
     w.write("src/lib.prvb", source);
-    let mut command = w.command(&["test", "--session", "--timings", "report"]);
-    command.env("PROVERB_KV_DIR", w.0.join("db"));
+    let command = w.command(&["test", "--session", "--timings", "report"]);
     let (mut child, mut request) = live_requests(command, w.0.join("stderr"));
     let start = source.find("7u32").unwrap();
     let edit = |base: usize, width: usize, text: &str| {
@@ -10112,14 +12203,13 @@ fn chapter13_live_source_ranges_are_revision_bound_and_do_not_modify_disk() {
     assert_eq!(child.wait().unwrap().code(), Some(1));
 }
 
-#[cfg(feature = "kv")]
-#[cfg(feature = "jitter")]
+#[cfg(jit)]
 #[test]
 fn chapter13_live_blank_worker_waits_for_acceptance_and_survives_rejection() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();
     w.write("Proverb.toml", "[package]\nname = \"blank\"\n");
-    let mut command = w.command(&["test", "--session", "--timings", "--jitter", "report"]);
+    let mut command = w.command(&["test", "--session", "--timings", "--jit", "report"]);
     command.env("PROVERB_JITTER_TIMINGS", "1");
     let (mut child, mut request) = live_session(command, w.0.join("stderr"));
     w.write(
@@ -10190,7 +12280,6 @@ fn chapter13_live_rejects_stale_and_invalid_source_ranges_before_execution() {
     for (base, start, end) in [(0, 3, 5), (1, 4, 5), (1, 6, 5), (1, 0, 999)] {
         let mut child = w
             .command(&["test", "--session", "report"])
-            .env("PROVERB_KV_DIR", w.0.join("db"))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -10266,22 +12355,17 @@ fn revision_counts(stages: &[Value], name: &str) -> Vec<(u64, u64)> {
         .collect::<Vec<_>>()
 }
 
-fn exercise_live_requests(jitter: bool, persistent: bool) {
+fn exercise_live_requests(jitter: bool, verify: bool) {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();
     w.write("Proverb.toml", "[package]\nname = \"suite\"\n");
     let mut args = vec!["test", "--session", "--release", "--timings", "-j", "2"];
     if jitter {
-        args.push("--jitter");
+        args.push("--jit");
     }
-    if persistent {
-        args.push("report");
-    }
-    // Check both targets against the serial implementation during eager
-    // and persistent runs. The memory-only runner exercises the default.
-    let verify = !jitter || persistent;
+    // Check both targets against the serial implementation.
     if verify {
-        args.push("--verify-incremental");
+        args.extend(["report", "--verify-incremental"]);
     }
     let comparisons = |stages: &[Value], elaborated: usize, admitted: usize, erased: usize| {
         for (name, count) in [
@@ -10289,6 +12373,7 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
             ("verify-admission", admitted),
             ("verify-erasure", erased),
             ("verify-publication", erased),
+            ("verify-rest", erased),
         ] {
             assert_eq!(
                 stages.iter().filter(|e| e["stage"] == name).count(),
@@ -10298,12 +12383,7 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
         }
     };
     let log = w.0.join("stderr");
-    let mut command = w.command(&args);
-    if persistent {
-        command.env("PROVERB_KV_DIR", w.0.join("db"));
-    } else {
-        command.env_remove("PROVERB_KV_DIR");
-    }
+    let command = w.command(&args);
     let (mut child, mut request) = live_session(command, log);
     let counts = revision_counts;
     let mut objects = 0;
@@ -10332,7 +12412,8 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
             fn require(x: bool) needs(@(x === {needs})) {{}}
             fn unused() {{ require({arg}); }}
             fn caller() -> u32 {{ leaf() }}
-            #[test] fn report() -> Result<(),u32> {{ {result} }}"
+            #[test] fn report() -> Result<(),u32> {{ {result} }}
+            {UNTESTED}"
             ),
         );
         let (events, done) = request();
@@ -10349,66 +12430,44 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
             .iter()
             .filter(|s| s["stage"] == "resident-bodies")
             .collect();
-        if persistent {
-            assert_eq!(memory.len(), if i == 3 { 1 } else { 2 });
-            for (index, (entry, (hits, misses))) in
-                memory.iter().zip(counts("typed-body")).enumerate()
-            {
-                assert!(entry["retained_bytes"].as_u64().unwrap() > 0);
-                if i == 0 {
-                    if index == 0 {
-                        assert_eq!(entry["hits"], 0);
-                    } else {
-                        assert!(hits > 0);
-                        assert_eq!(entry["hits"], hits);
-                    }
-                } else if i == 1 {
+        assert_eq!(memory.len(), if i == 3 { 1 } else { 2 });
+        for (index, (entry, (hits, misses))) in memory.iter().zip(counts("typed-body")).enumerate()
+        {
+            assert!(entry["retained_bytes"].as_u64().unwrap() > 0);
+            if i == 0 {
+                if index == 0 {
+                    assert_eq!(entry["hits"], 0);
+                } else {
                     assert!(hits > 0);
                     assert_eq!(entry["hits"], hits);
-                } else if i == 2 {
-                    // Both targets lose the edited leaf in memory. The test
-                    // target can still find the new result on disk.
+                }
+            } else if i == 1 {
+                assert!(hits > 0);
+                assert_eq!(entry["hits"], hits);
+            } else if i == 2 {
+                // Both targets lose the edited leaf in memory. Production
+                // can still find the new result with the test target's.
+                assert_eq!(hits + misses, [6, 5][index]);
+                assert_eq!(misses, 1 - index as u64);
+                if verify {
                     assert_eq!(entry["hits"], hits + misses - 1);
                 }
             }
-        } else {
-            assert!(memory.is_empty());
         }
         // Raw elaboration is reusable independently of proof admission.
-        // Only production reached elaboration for the rejected edit, so
-        // reverting it rebuilds one raw declaration there and none in tests.
-        let dispatch = done["stages"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|s| s["stage"] == "priority-dispatch");
-        if persistent && i != 3 {
-            // The report and bridge start with priority. Resolving
-            // report adds caller, but does not transitively add leaf.
-            let stage = dispatch.unwrap();
-            let jobs = stage["jobs"].as_u64().unwrap();
-            assert!(jobs >= 2);
-            if i == 0 {
-                assert_eq!(stage["erasure"], 3);
-                // Caller can already be typing when report resolves.
-                // All three subsequent passes see its request.
-                assert!((11..=12).contains(&jobs), "{stage}");
-            } else if i == 1 {
-                assert_eq!(stage["erasure"], 0);
-            }
-        } else {
-            assert!(dispatch.is_none());
-        }
+        // Only the test target reached elaboration for the rejected edit, so
+        // reverting it rebuilds one raw declaration there and none without
+        // tests.
         let raw = counts("elaborated-decl");
         // Both targets stream declarations independent of scheduling.
-        // A rejected production edit never reaches the test target.
+        // What the test target rejects is not checked without tests.
         let environments: Vec<_> = stages
             .iter()
             .filter(|e| e["stage"] == "elaboration-ready")
             .map(|e| e["environment_reused"].as_bool().unwrap())
             .collect();
-        // On revert the test headers still match. Production last
-        // elaborated the rejected contract and must rebuild its view.
+        // On revert the headers of production still match. The test target
+        // last elaborated the rejected contract and must rebuild its view.
         let mut expected = vec![matches!(i, 1 | 2 | 5)];
         if i != 3 {
             expected.push(i != 0 && i < 6);
@@ -10416,10 +12475,11 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
         assert_eq!(environments, expected, "request {i}");
         // The leaf has no other paths. Both live targets can elaborate it
         // on the typing worker on edit and revert, before global admission.
+        // Only a run that compares the kept results has work for workers.
         for stage in stages.iter().filter(|e| e["stage"] == "elaboration-ready") {
             assert_eq!(
                 stage["fresh"],
-                usize::from(matches!(i, 2 | 5)),
+                usize::from(verify && matches!(i, 2 | 5)),
                 "request {i}"
             );
         }
@@ -10428,19 +12488,17 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
             .filter(|e| e["stage"] == "elaboration-ready")
             .map(|e| e["jobs"].as_u64().unwrap())
             .collect::<Vec<_>>();
-        assert_eq!(
-            prepared,
-            raw.iter().map(|&(hits, _)| hits).collect::<Vec<_>>(),
-            "request {i}"
-        );
+        let hits = raw.iter().map(|&(hits, _)| hits);
+        let visited = hits.map(|hits| if verify { hits } else { 0 });
+        assert_eq!(prepared, visited.collect::<Vec<_>>(), "request {i}");
         match i {
-            0 => assert_eq!(raw, [(0, 4), (0, 6)]),
-            1 => assert_eq!(raw, [(4, 0), (6, 0)]),
-            2 | 5 => assert_eq!(raw, [(3, 1), (5, 1)]),
-            3 => assert_eq!(raw, [(3, 1)]),
-            4 => assert_eq!(raw, [(3, 1), (6, 0)]),
-            7 => assert_eq!(raw, [(2, 2), (4, 2)]),
-            6 => assert_eq!(raw, [(2, 2), (3, 3)]),
+            0 => assert_eq!(raw, [(0, 6), (0, 5)]),
+            1 => assert_eq!(raw, [(6, 0), (5, 0)]),
+            2 | 5 => assert_eq!(raw, [(5, 1), (4, 1)]),
+            3 => assert_eq!(raw, [(5, 1)]),
+            4 => assert_eq!(raw, [(5, 1), (5, 0)]),
+            7 => assert_eq!(raw, [(4, 2), (3, 2)]),
+            6 => assert_eq!(raw, [(3, 3), (3, 2)]),
             _ => unreachable!(),
         }
         if i == 3 {
@@ -10449,7 +12507,7 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
             assert!(
                 !stages
                     .iter()
-                    .any(|s| s["stage"] == "jitter-prepare" || s["stage"] == "test-erase")
+                    .any(|s| s["stage"] == "jitter-prepare" || s["stage"] == "erase")
             );
             continue;
         }
@@ -10460,17 +12518,16 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
         // Both independent sessions keep their admitted logic across it.
         let admission = if i == 0 { (0, 1) } else { (1, 0) };
         assert_eq!(counts("admitted-logic"), [admission; 2], "revision {i}");
-        // Production publishes the linked IR directly. Test publication
-        // exports a bridge but can recycle the previous unpinned image.
+        // Test publication exports a bridge but can recycle the previous
+        // unpinned image. Production publishes the linked IR directly.
         let copies = counts("published-function");
         assert_eq!(copies.len(), 2);
-        assert_eq!(copies[0].1, 0);
+        assert_eq!(copies[1].1, 0);
         match i {
-            0 => assert_eq!(copies[1].0, 0),
-            6 => assert!(copies[1].0 > 0 && copies[1].1 == 2, "{copies:?}"),
-            7 => assert!(copies[1].0 > 0 && copies[1].1 == 1, "{copies:?}"),
-            1 | 4 => assert_eq!(copies[1].1, 0),
-            2 | 5 => assert_eq!(copies[1].1, 1, "revision {i}"),
+            0 => assert_eq!(copies[0].0, 0),
+            6 => assert!(copies[0].0 > 0 && copies[0].1 == 1, "{copies:?}"),
+            1 | 4 | 7 => assert_eq!(copies[0].1, 0),
+            2 | 5 => assert_eq!(copies[0].1, 1, "revision {i}"),
             _ => unreachable!(),
         }
         // Even header edits in this sequence relocate into the existing
@@ -10478,15 +12535,15 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
         let table = if i == 0 { (0, 1) } else { (1, 0) };
         assert_eq!(counts("verified-type-table"), [table; 2], "revision {i}");
         assert_eq!(counts("verified-foreign"), [table; 2], "revision {i}");
-        let bodies = counts("verified-ir-body");
-        assert_eq!(bodies.len(), 2);
-        for (hits, work) in bodies {
-            match i {
-                0 => assert!(hits == 0 && work > 0),
-                1 | 4 => assert!(hits > 0 && work == 0),
-                2 | 5 | 7 => assert!(hits > 0 && work == 1),
-                _ => {}
-            }
+        let [(hits, work), library] = counts("verified-ir-body")[..] else {
+            panic!("two targets")
+        };
+        assert_eq!(library, (0, 0));
+        match i {
+            0 => assert!(hits == 0 && work > 0),
+            1 | 4 | 7 => assert!(hits > 0 && work == 0),
+            2 | 5 => assert!(hits > 0 && work == 1),
+            _ => {}
         }
         for name in [
             "checked-body",
@@ -10496,20 +12553,29 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
         ] {
             let both = counts(name);
             assert_eq!(both.len(), 2, "{name} {both:?}");
-            for (expected, (hits, work)) in [1, 2].into_iter().zip(both) {
+            for (expected, (hits, work)) in [2, 1].into_iter().zip(both.clone()) {
+                let linked = matches!(name, "erased-instance" | "linked-instance");
+                // No test reaches anything in the library as others use it.
+                if expected == 1 && name != "checked-body" {
+                    let work = u64::from(!linked && i == 0);
+                    let hit = u64::from(!linked && i != 0);
+                    assert_eq!(both[1], (hit, work), "{i} {name}");
+                    continue;
+                }
                 match i {
-                    6 if matches!(name, "erased-instance" | "linked-instance") => {
-                        // The proof changed, but the ABI did not. Only the
-                        // caller and the test's report function changed code.
-                        assert!(hits > 0 && work == expected, "{i} {name} {hits} {work}");
+                    6 if linked => {
+                        // Only the test's report function changed code.
+                        // Nothing runs what has the edited contract.
+                        assert!(hits > 0 && work == 1, "{i} {name} {hits} {work}");
                     }
                     6 | 7 if name == "checked-body" => {
                         // The edited requirement invalidates its own body
                         // and its caller. The independent leaf still hits.
                         assert!(hits > 0 && work >= 2, "{i} {name} {hits} {work}");
                     }
-                    7 if name != "verified-interface" => assert!(hits > 0 && work == 1),
-                    0 | 6 | 7 => assert!(hits == 0 && work > 0, "{i} {name} {hits} {work}"),
+                    // The caller of the edited contract runs in no test.
+                    7 => assert!(hits > 0 && work == 0, "{i} {name} {hits} {work}"),
+                    0 | 6 => assert!(hits == 0 && work > 0, "{i} {name} {hits} {work}"),
                     1 | 4 => assert!(hits > 0 && work == 0, "{i} {name} {hits} {work}"),
                     _ => assert_eq!(work, 1, "{i} {name}"),
                 }
@@ -10526,7 +12592,7 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
         }
         if jitter {
             let native = counts("jitter-object");
-            let image_hit = matches!(i, 1 | 4);
+            let image_hit = matches!(i, 1 | 4 | 7);
             assert_eq!(
                 counts("jitter-runner"),
                 [(u64::from(image_hit), u64::from(!image_hit))],
@@ -10557,12 +12623,11 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
             assert_eq!(units["digest_only"], plans[0].0, "revision {i}");
             match i {
                 0 => assert!(plans[0].0 == 0 && plans[0].1 > 0, "{i} {plans:?}"),
-                1 | 4 => assert_eq!(
+                1 | 4 | 7 => assert_eq!(
                     plans,
                     [(0, 0)],
                     "a retained image must avoid unit resolution"
                 ),
-                7 => assert!(plans[0].0 > 0 && plans[0].1 == 0, "{i} {plans:?}"),
                 // Only the entry and the changed leaf are resolved. The other
                 // functions stand where the image before had them.
                 2 | 5 => assert_eq!(plans, [(1, 1)], "{i}"),
@@ -10580,7 +12645,9 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
                     objects = native[0].1;
                     assert!(objects >= 3);
                 }
-                1 | 4 => assert_eq!(native, [(0, 0)], "a retained image must avoid object reads"),
+                1 | 4 | 7 => {
+                    assert_eq!(native, [(0, 0)], "a retained image must avoid object reads");
+                }
                 2 => assert_eq!(native, [(0, 1)]),
                 // The return to an earlier leaf needs no object at all.
                 5 => assert_eq!(native, [(0, 0)]),
@@ -10589,7 +12656,7 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
             let links = counts("jitter-link");
             match i {
                 0 => assert_eq!(links, [(0, objects)]),
-                1 | 4 => assert_eq!(links, [(0, 0)]),
+                1 | 4 | 7 => assert_eq!(links, [(0, 0)]),
                 2 => assert_eq!(links, [(objects - 1, 1)]),
                 5 => assert_eq!(links, [(objects, 0)]),
                 _ => {}
@@ -10635,7 +12702,8 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
                  fn name_only(n: u32) -> u32 needs(@(p(n))) {{ n }}
                  static VALUE: u32 = {data}u32;
                  fn read() -> u32 {{ VALUE }}
-                 #[test] fn report() -> Result<(), u32> {{ Err(read()) }}"
+                 #[test] fn report() -> Result<(), u32> {{ Err(read()) }}
+                 {UNTESTED}"
             ),
         );
         let (events, done) = request();
@@ -10659,23 +12727,27 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
         if i == 0 {
             continue;
         }
+        // A session that follows an edit elaborates what names the predicate
+        // in its header too, and finds that it is as before.
         let recomputed = match i {
             1 => 2,
             2 => 3,
             _ => 0,
         };
+        let named = u64::from(!verify && i != 3);
         for (stage, work) in [
-            ("elaborated-decl", recomputed),
+            ("elaborated-decl", recomputed + named),
             ("linked-instance", 0),
             ("verified-interface", u64::from(i == 2)),
         ] {
             let both = counts(stages, stage);
             assert_eq!(both.len(), 2);
-            assert!(both.iter().all(|&(_, n)| n == work), "{i} {stage} {both:?}");
+            let library = if stage == "elaborated-decl" { work } else { 0 };
+            assert_eq!((both[0].1, both[1].1), (work, library), "{i} {stage}");
         }
         let checked = counts(stages, "checked-body");
-        // The library has three bodies, and its tests add two.
-        let expected = [3, 5].map(|bodies| (bodies - recomputed, recomputed));
+        // The library has four bodies, and its tests add two but leave out one.
+        let expected = [5, 4].map(|bodies| (bodies - recomputed, recomputed));
         assert_eq!(checked, expected, "revision {i}");
         if jitter {
             let recipes = counts(stages, "jitter-data");
@@ -10711,7 +12783,8 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
              fn caller() -> u32 {{ read() }}
              #[test] fn report() -> Result<(), u32> {{
                  if caller() == 42u32 {{ Ok(()) }} else {{ Err(caller()) }}
-             }}"
+             }}
+             {UNTESTED}"
             ),
         );
         let (events, done) = request();
@@ -10730,20 +12803,18 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
             assert!(events.iter().any(|e| e["code"] == expected), "{events:?}");
         }
         if i == 0 {
-            // The client static is new to both targets. Neither target
-            // should lower the library's own functions.
+            // Only what the test reaches is lowered.
             let both = counts(stages, "erased-instance");
-            assert_eq!(both.len(), 2);
-            let work = [both[0].1, both[1].1];
-            assert_eq!(work, [2, 4], "{both:?}");
+            assert_eq!((both.len(), both[1]), (2, (0, 0)));
+            assert!(both[0].1 > 0, "{both:?}");
             continue;
         }
-        assert_eq!(counts(stages, "checked-body"), [(1, 1), (3, 1)]);
+        assert_eq!(counts(stages, "checked-body"), [(3, 1), (2, 1)]);
         let erased = counts(stages, "erased-instance");
-        assert_eq!(erased.len(), 2);
-        assert!(erased.iter().all(|&(hits, work)| hits > 0 && work == 0));
+        assert_eq!((erased.len(), erased[1]), (2, (0, 0)));
+        assert!(erased[0].0 > 0 && erased[0].1 == 0, "{erased:?}");
         assert_eq!(counts(stages, "linked-instance"), erased);
-        assert_eq!(counts(stages, "verified-interface"), [(0, 1), (0, 1)]);
+        assert_eq!(counts(stages, "verified-interface"), [(0, 1), (1, 0)]);
         if jitter {
             let native = counts(stages, "jitter-object");
             assert_eq!(native.len(), 1, "{stages:?}");
@@ -10767,7 +12838,8 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
                  #[test] fn report() -> Result<(), u32> {{
                      let value = caller(63u32);
                      if value == 63u32 {{ Ok(()) }} else {{ Err(value) }}
-                 }}"
+                 }}
+                 {UNTESTED}"
             ),
         );
         let (events, done) = request();
@@ -10775,7 +12847,7 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
         let raw = counts(stages, "elaborated-decl");
         if i == 1 {
             assert_eq!(done["success"], false);
-            assert_eq!(raw, [(1, 1)]);
+            assert_eq!(raw, [(3, 1)]);
             assert!(events.iter().any(|e| e["code"] == "P0312"), "{events:?}");
             assert!(events.iter().all(|e| e.get("event").is_none()));
             assert!(counts(stages, "erased-instance").is_empty());
@@ -10783,7 +12855,7 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
             comparisons(stages, 2, 2, 2);
             assert_eq!(done["success"], true, "{events:?}");
             if i == 2 {
-                assert_eq!(raw, [(1, 1), (4, 0)]);
+                assert_eq!(raw, [(3, 1), (3, 0)]);
             }
         }
     }
@@ -11607,14 +13679,13 @@ fn accessor_fact_timing_is_a_caller_dependency() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();
     w.write("Proverb.toml", "[package]\nname = \"suite\"\n");
-    let mut command = w.command(&[
+    let command = w.command(&[
         "test",
         "--session",
         "--release",
         "--timings",
         "--verify-incremental",
     ]);
-    command.env_remove("PROVERB_KV_DIR");
     let (mut child, mut request) = live_session(command, w.0.join("stderr"));
     for fact in ["out === p", "final!(out) === final!(p)", "out === p"] {
         w.write(
@@ -11641,7 +13712,7 @@ fn accessor_fact_timing_is_a_caller_dependency() {
             "{stages:?}"
         );
         assert_eq!(
-            revision_counts(stages, "elaborated-decl")[0],
+            revision_counts(stages, "elaborated-decl")[1],
             (0, 2),
             "{fact}"
         );
@@ -11650,11 +13721,13 @@ fn accessor_fact_timing_is_a_caller_dependency() {
     assert!(child.wait().unwrap().success());
 }
 
-/// Checks each example of `litmus-packages/<topic>` as a package, but those
+/// Checks each example of `litmus-packages/<topic>` as a package, or those
+/// of a folder whose names begin as `<folder>/<name>` says, but not those
 /// the parser does not read and those `pending`: an accepted one checks,
 /// and a rejected one stops with its expected text in the first error.
 /// Returns how many were checked.
 fn packages_reach_their_verdicts(topic: &str, pending: &[&str]) -> usize {
+    let (topic, start) = topic.split_once('/').unwrap_or((topic, ""));
     let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../../litmus-packages")
         .join(topic);
@@ -11662,6 +13735,10 @@ fn packages_reach_their_verdicts(topic: &str, pending: &[&str]) -> usize {
         .unwrap()
         .map(|e| e.unwrap().path())
         .filter(|p| p.extension().is_some_and(|e| e == "json"))
+        .filter(|p| {
+            p.file_name()
+                .is_some_and(|n| n.to_string_lossy().starts_with(start))
+        })
         .collect();
     paths.sort();
     let check = |path: &std::path::Path| -> Option<Result<(), String>> {
@@ -11719,6 +13796,17 @@ fn packages_reach_their_verdicts(topic: &str, pending: &[&str]) -> usize {
     let failures: Vec<_> = results.iter().filter_map(|r| r.as_ref().err()).collect();
     assert!(failures.is_empty(), "{failures:#?}");
     results.len()
+}
+
+/// RFC 0159 permits the two cases with a member's own logical
+/// parameter to remain pending while they stop at P0300.
+#[test]
+fn type_level_packages_reach_their_verdicts() {
+    let pending = [
+        "member-parameter.accept.json",
+        "member-parameter-at-record.reject.json",
+    ];
+    assert_eq!(packages_reach_their_verdicts("type-levels", &pending), 18);
 }
 
 /// Owner decision 10: the source prelude stays fixed, so the proof-slot
@@ -12228,6 +14316,13 @@ fn proof_hole_packages_reach_their_decided_verdicts() {
     assert_eq!(packages_reach_their_verdicts("proof-holes", &[]), 33);
 }
 
+/// RFC 0201's examples: terms that the facts make equal are the same to a
+/// hole, and where that stops.
+#[test]
+fn equal_term_packages_reach_their_decided_verdicts() {
+    assert_eq!(packages_reach_their_verdicts("equal-terms", &[]), 15);
+}
+
 /// RFC 0002's examples. The two over a `using` block wait for scopes of
 /// any type, which only the built-in lending has today.
 #[test]
@@ -12241,7 +14336,7 @@ fn try_block_packages_reach_their_decided_verdicts() {
     assert_eq!(packages_reach_their_verdicts("try-blocks", &pending), 55);
 }
 
-#[cfg(feature = "jitter")]
+#[cfg(jit)]
 #[test]
 fn chapter13_jitter_verification_exercises_demand_with_a_cached_aot_suite() {
     let w = Workspace::new();
@@ -12251,17 +14346,15 @@ fn chapter13_jitter_verification_exercises_demand_with_a_cached_aot_suite() {
         "src/lib.prvb",
         "#[test] fn report() -> Result<(), u32> { Err(42u32) }",
     );
-    let (_, expected) = failing_reports(&w, &[]);
-    let (warm, _) = failing_reports(&w, &["--jitter"]);
-    assert_reuse(&warm, "test-executable", 1, 0);
-    let (lazy, actual) = failing_reports(&w, &["--jitter", "--verify-incremental"]);
+    let (_, expected) = failing_reports(&w, &["--aot"]);
+    let (lazy, actual) = failing_reports(&w, &["--jit", "--verify-incremental"]);
     assert_eq!(actual, expected);
     assert!(text(&lazy).contains("jitter-object"), "{}", text(&lazy));
-    let (again, _) = failing_reports(&w, &[]);
+    let (again, _) = failing_reports(&w, &["--aot"]);
     assert_reuse(&again, "test-executable", 1, 0);
 }
 
-#[cfg(feature = "jitter")]
+#[cfg(jit)]
 #[test]
 fn chapter13_live_projection_checks_shared_selected_roots_and_rejects_bad_unselected_code() {
     let w = Workspace::new();
@@ -12283,7 +14376,7 @@ fn chapter13_live_projection_checks_shared_selected_roots_and_rejects_bad_unsele
         w.command(&[
             "test",
             "--session",
-            "--jitter",
+            "--jit",
             "--verify-incremental",
             "--timings",
             "pick",
@@ -12520,6 +14613,39 @@ fn main() -> u32 {
     assert_eq!(result.status.code(), Some(42), "{}", text(&result));
 }
 
+/// The two checks run side by side, and what is reported must not depend on
+/// which of them ends first.
+#[test]
+fn a_growing_call_is_reported_before_a_failing_proof() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"growing\"\n");
+    let growing = r#"
+struct Wrap<T> { value: T }
+
+fn recurse<T>(again: bool, x: T) -> u32 {
+    let result = if again { recurse(again, Wrap { value: x }) } else { 0 };
+    result
+}
+"#;
+    let failing = r#"
+fn low(x: u32) -> (r: u32) gives(@(r < 5u32)) {
+    x # (_)
+}
+"#;
+    let check = |source: String| {
+        w.write("src/main.prvb", format!("{source}\nfn main() {{}}\n"));
+        let result = w.run(&["check", "--threads", "4"]);
+        assert!(!result.status.success(), "{}", text(&result));
+        let report = text(&result);
+        let growing = report.contains("error[P0237]");
+        (growing, report.matches("error[").count())
+    };
+    assert_eq!(check(failing.into()), (false, 1));
+    assert_eq!(check(format!("{growing}{failing}")), (true, 1));
+    assert_eq!(check(growing.into()), (true, 1));
+}
+
 #[test]
 fn spec_compares_associated_bindings_by_type() {
     let w = Workspace::new();
@@ -12728,7 +14854,7 @@ fn ambient_entries_are_checked_empty_constructors() {
         "#[derive(Ambient)] pub enum Key { K }",
         "fn bad<T: Ambient>(_x: T) {}",
         "#[derive(Ambient, !Discard)] pub struct Key {}",
-        "#[derive(Ambient)] pub struct Key {} impl Drop for Key { fn drop(&mut self) {} }",
+        "#[derive(Ambient)] pub struct Key {} impl Drop for Key { type Needs = (); type NeedsMut = (); type Gives = (); fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {} }",
     ] {
         w.write(
             "main.prvb",
@@ -14038,35 +16164,65 @@ fn main() -> u32 {
 }
 
 #[test]
-fn callback_loans_exclusive_group_requires_a_single_place() {
+fn callback_loans_exclusive_group_in_one_place_or_in_parts() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();
     w.write("Proverb.toml", "[package]\nname = \"exclusive_group\"\n");
     let source = r#"
 fn borrow() needs(_g: &mut ((), ((), ()))) {}
 fn forward() needs(g: &mut ((), ((), ()))) { borrow() # (&mut g); }
+fn separate() needs(a: &mut (), b: &mut ((), ())) { borrow(); }
 fn main() -> u32 {
     let mut group = ((), ((), ()));
     forward() # (&mut group);
+    let mut first = ();
+    let mut rest = ((), ());
+    separate() # (&mut first, &mut rest);
     42u32
 }
 "#;
     w.write("src/main.prvb", source);
     let out = w.run(&["run"]);
     assert_eq!(out.status.code(), Some(42), "{}", text(&out));
+}
+
+#[test]
+fn generic_functions_call_pointers_whose_types_name_their_parameters() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"generic_pointers\"\n");
     w.write(
         "src/main.prvb",
-        format!(
-            "{source}
-        fn separate() needs(a: &mut (), b: &mut ((), ())) {{ borrow(); }}"
-        ),
+        r#"
+struct Job<T> { step: fn(&mut T, &u32) -> u32 }
+
+fn through<T>(ctx: &mut T, n: &u32, f: fn(&mut T, &u32) -> u32) -> u32 { f(&mut ctx, &n) }
+fn field<T>(ctx: &mut T, n: &u32, job: &Job<T>) -> u32 { (job.step)(&mut ctx, &n) }
+fn value<T, U>(x: T, f: fn(T) -> U) -> U { f(x) }
+
+fn keep(ctx: &mut u64, n: &u32) -> u32 { ctx = 4u64; n }
+fn both(ctx: &mut (u8, u32), n: &u32) -> u32 { ctx.0 = 1u8; ctx.1.wrapping_add(n) }
+fn half(x: u64) -> u8 { if x == 4u64 { 2u8 } else { 0u8 } }
+
+fn main() -> u32 {
+    let mut x = 3u64;
+    let mut pair = (0u8, 30u32);
+    let n = 5u32;
+    let job = Job { step: both };
+    let a = through(&mut x, &n, keep);
+    let b = field(&mut pair, &n, &job);
+    let c = value(x, half);
+    if pair.0 == 1u8 && c == 2u8 { a.wrapping_add(b).wrapping_add(2u32) } else { 0u32 }
+}
+"#,
     );
-    let out = w.run(&["check"]);
-    assert!(
-        !out.status.success() && text(&out).contains("P0224"),
-        "{}",
-        text(&out)
-    );
+    for backend in backends() {
+        for profile in ["dev", "release"] {
+            let out = w.run(&["run", "--backend", backend, "--profile", profile]);
+            let code = out.status.code();
+            assert_eq!(code, Some(42), "{backend} {profile}: {}", text(&out));
+        }
+    }
 }
 
 #[test]
@@ -14323,6 +16479,232 @@ fn main()->u32 {let mut k=1u32;api::apply(40u32,[&mut k] |x| {k=k.wrapping_add(x
     );
 }
 
+/// RFC 0115 is built in steps. The examples that wait for a later step are
+/// listed with what they need.
+#[test]
+fn foreign_boundary_packages_reach_their_verdicts() {
+    // floats across the boundary, and literals of bytes
+    let results = [
+        "c-string-with-a-zero-inside.reject.json",
+        "enum-with-tag.accept.json",
+        "plain-values.accept.json",
+    ];
+    // permissions in the types of callbacks
+    let callbacks = ["callback-needs-more.reject.json"];
+    // `Current`, `Send` and `Suspend`
+    let threads = [
+        "callback-on-a-pool.reject.json",
+        "closure-with-a-current.accept.json",
+        "current-as-a-context.reject.json",
+        "current-behind-a-ref.reject.json",
+        "current-behind-an-associated-type.reject.json",
+        "current-given-back.reject.json",
+        "current-lent-to-be-changed.reject.json",
+        "current-taken.reject.json",
+        "current-to-generic-code.reject.json",
+        "current-to-marked-code.accept.json",
+        "exported-index.reject.json",
+        "exported-thread-that-nothing-names.reject.json",
+        "function-with-its-own-rules.accept.json",
+        "kept-context.accept.json",
+        "mark-beside-an-unmarked-trait.reject.json",
+        "context-on-other-threads.accept.json",
+        "loan-used-by-workers.accept.json",
+        "object-for-any-thread.accept.json",
+        "one-thread-object-anywhere.reject.json",
+        "one-thread-object-on-its-thread.accept.json",
+        "marked-parameter-to-a-pool.reject.json",
+        "permission-of-a-job.accept.json",
+        "state-as-an-object.accept.json",
+        "struct-that-names-a-tied-object.accept.json",
+        "tied-object-without-its-thread.reject.json",
+        "two-threads-at-once.reject.json",
+        "window-carried-by-workers.accept.json",
+        "window-on-another-thread.reject.json",
+        "window-on-its-thread.accept.json",
+        "window-used-by-workers.reject.json",
+        "window-without-its-thread.reject.json",
+    ];
+    // `kind`, `search` and two providers in `[native.<name>]`
+    let declarations = [
+        "native-absolute-path.reject.json",
+        "native-library.accept.json",
+        "native-outside-the-package.reject.json",
+        "native-two-providers.reject.json",
+        "native-without-link.reject.json",
+    ];
+    let pending = [&results[..], &callbacks, &threads, &declarations].concat();
+    assert_eq!(
+        packages_reach_their_verdicts("foreign-boundary", &pending),
+        96
+    );
+}
+
+/// `test` checks a library without its tests on its own only where the tests
+/// do more than add to it. What is wrong only there is still reported.
+#[test]
+fn a_library_is_checked_once_where_its_tests_only_add_to_it() {
+    let base = "pub struct Held { pub n: u32 }\n\
+        pub trait Size { fn extent(&self) -> u32; }\n\
+        pub fn next(x: u32) -> u32 { x.wrapping_add(1u32) }\n\
+        pub fn apply(f: |u32| -> u32, x: u32) -> u32 { f(x) }\n\
+        pub fn shifted(x: u32) -> u32 { apply(|n| n.wrapping_add(2u32), x) }\n";
+    let test = "#[test] fn works() needs(Abort) { assert(next(1u32) == 2u32); }\n";
+    // the rest of the file, whether one check does, and what the other says
+    let cases: &[(&str, bool, Option<&str>)] = &[
+        ("", true, None),
+        (
+            "#[cfg(test)] mod inner { use crate::next; #[test] fn a() { let _x = next(1u32); } }",
+            true,
+            None,
+        ),
+        (
+            "#[test] fn c() { let _x = apply(|n| n, 1u32); }",
+            true,
+            None,
+        ),
+        (
+            "#[cfg(test)] fn helper() -> u32 { 1u32 }\n#[test] fn a() { let _x = helper(); }",
+            true,
+            None,
+        ),
+        (
+            "#[cfg(test)] struct Mock {}\n#[cfg(test)] impl Size for Mock { fn extent(&self) -> u32 { 1u32 } }",
+            true,
+            None,
+        ),
+        (
+            "#[cfg(test)] trait Seen { fn seen(&self) -> u32; }\n#[cfg(test)] impl Seen for Held { fn seen(&self) -> u32 { 1u32 } }",
+            true,
+            None,
+        ),
+        // a name that only tests have
+        (
+            "#[cfg(test)] fn helper() -> u32 { 1u32 }\npub fn uses() -> u32 { helper() }",
+            false,
+            Some("helper"),
+        ),
+        (
+            "#[cfg(test)] mod inner { pub fn f() -> u32 { 1u32 } }\npub fn uses() -> u32 { crate::inner::f() }",
+            false,
+            Some("inner"),
+        ),
+        (
+            "#[cfg(test)] fn helper(n: u32) -> u32 { n }\npub fn uses() -> u32 { apply(|n| helper(n), 1u32) }",
+            false,
+            Some("helper"),
+        ),
+        // an implementation that ordinary code can select
+        (
+            "#[cfg(test)] impl Size for Held { fn extent(&self) -> u32 { 1u32 } }\npub fn uses(h: &Held) -> u32 { h.extent() }",
+            false,
+            Some("extent"),
+        ),
+        (
+            "#[cfg(test)] type Alias = Held;\n#[cfg(test)] impl Size for Alias { fn extent(&self) -> u32 { 1u32 } }\npub fn uses(h: &Held) -> u32 { h.extent() }",
+            false,
+            Some("extent"),
+        ),
+        (
+            "#[cfg(test)] impl Held { fn own(&self) -> u32 { 1u32 } }\npub fn uses(h: &Held) -> u32 { h.own() }",
+            false,
+            Some("own"),
+        ),
+        // a closure of a test is a type and an implementation too
+        (
+            "#[cfg(test)] fn helper(n: u32) -> u32 { n }\n#[test] fn a() { let _x = apply(|n| helper(n), 1u32); }",
+            true,
+            None,
+        ),
+        // what a configuration changes
+        (
+            "#[cfg(not(test))] pub fn broken() -> u32 { missing() }",
+            false,
+            Some("missing"),
+        ),
+        ("pub fn choice() -> bool { cfg!(test) }", false, None),
+        (
+            "#[cfg(test)] pub fn one() -> u32 { 1u32 }\n#[cfg(not(test))] pub fn one() -> u32 { true }",
+            false,
+            Some("one"),
+        ),
+        // an import that is unused without the tests
+        (
+            "mod part { pub fn f() -> u32 { 1u32 } }\nuse crate::part::f;\n#[test] fn a() { let _x = f(); }",
+            true,
+            Some("unused import"),
+        ),
+        (
+            "mod part { pub trait Own { fn own(&self) -> u32; } impl Own for u32 { fn own(&self) -> u32 { 1u32 } } }\nuse crate::part::Own;\n#[test] fn a() { let _x = 1u32.own(); }",
+            true,
+            Some("unused import"),
+        ),
+        (
+            "mod part { pub trait Own { fn own(&self) -> u32; } impl Own for u32 { fn own(&self) -> u32 { 1u32 } } }\nuse crate::part::Own;\n#[test] fn a() { let _x = 1u32.own(); }\npub fn b() -> u32 { 1u32.own() }",
+            true,
+            None,
+        ),
+        (
+            "mod part { pub fn f(n: u32) -> u32 { n } }\nuse crate::part::f;\n#[test] fn a() { let _x = apply(|n| f(n), 1u32); }",
+            true,
+            Some("unused import"),
+        ),
+        (
+            "mod part { pub fn f(n: u32) -> u32 { n } }\nuse crate::part::f;\npub fn b() -> u32 { apply(|n| f(n), 1u32) }",
+            true,
+            None,
+        ),
+    ];
+    std::thread::scope(|scope| {
+        for (i, (rest, once, says)) in cases.iter().enumerate() {
+            scope.spawn(move || {
+                let w = Workspace::new();
+                fs::create_dir(w.0.join("src")).unwrap();
+                w.write("Proverb.toml", "[package]\nname = \"counted\"\n");
+                w.write("src/lib.prvb", format!("{base}{test}{rest}\n"));
+                let out = w.run(&["test", "--timings"]);
+                let shown = text(&out);
+                assert!(
+                    String::from_utf8_lossy(&out.stdout).contains("test works ... ok"),
+                    "case {i}: {shown}"
+                );
+                let (known, checked) = reuse_counts(&out, "library-check");
+                assert_eq!(
+                    (known, checked),
+                    (usize::from(*once), usize::from(!once)),
+                    "case {i}: {shown}"
+                );
+                if let Some(says) = says {
+                    assert!(shown.contains(says), "case {i}: {shown}");
+                }
+                // The check of the library alone agrees.
+                let alone = w.run(&["check"]);
+                let reports = |shown: &str| -> std::collections::BTreeSet<String> {
+                    let heads = shown
+                        .lines()
+                        .filter(|l| l.starts_with("warning[") || l.starts_with("error["));
+                    heads.map(str::to_owned).collect()
+                };
+                let (of_check, of_test) = (reports(&text(&alone)), reports(&shown));
+                assert!(
+                    of_check.is_subset(&of_test),
+                    "case {i}: {shown}\n{}",
+                    text(&alone)
+                );
+                if says.is_none() {
+                    assert!(!shown.contains("unused import"), "case {i}: {shown}");
+                }
+                assert_eq!(
+                    alone.status.success(),
+                    out.status.success(),
+                    "case {i}: {shown}\n{}",
+                    text(&alone)
+                );
+            });
+        }
+    });
+}
+
 #[test]
 fn changing_the_type_of_an_empty_cell_requires_the_whole_grant() {
     let w = Workspace::new();
@@ -14399,7 +16781,7 @@ fn a_test_calls_the_c_functions_that_a_build_calls() {
     let w = Workspace::new();
     fs::create_dir_all(w.0.join("src")).unwrap();
     w.write("Proverb.toml", "[package]\nname = \"distance\"\n");
-    let source = "use \"stdlib.h\" { trusted \"C17 7.22.6.1\" fn abs(x: i32) -> i32; }\n\
+    let source = "import c \"stdlib.h\" { trusted \"C17 7.22.6.1\" fn abs(x: i32) -> i32; }\n\
                   pub fn distance(x: i32) -> i32 { abs(x) }\n\
                   #[test]\n\
                   fn is_not_negative() needs(Abort) { std::ops::assert(distance(-3) == 3); }\n\
@@ -14472,7 +16854,7 @@ fn native_workspace(app: &str, level: &str) -> Workspace {
     );
     w.write(
         "level/src/lib.prvb",
-        "use \"level.h\" { trusted \"returns a number\" fn host_level() -> u32; }\n\
+        "import c \"level.h\" { trusted \"returns a number\" fn host_level() -> u32; }\n\
          pub fn get() -> u32 { host_level() }\n\
          #[test]\nfn is_forty_two() needs(Abort) { std::ops::assert(get() == 42); }\n",
     );
@@ -14773,4 +17155,151 @@ fn main() -> u32 needs(Heap, Abort) {
         assert!(!bad.status.success());
         assert!(text(&bad).contains(message), "{}", text(&bad));
     }
+}
+
+/// `if cfg!(..)` leaves out the branch that is not selected, and `cfg!` is
+/// refused in a signature (RFC 0121 `cfg.helpers`, `cfg.placement`).
+#[test]
+fn cfg_packages_reach_their_decided_verdicts() {
+    // RFC 0138 allows the `if` that this example has refused
+    let reversed = ["cfg-if-in-a-constant.reject.json"];
+    let checked = packages_reach_their_verdicts("asm-code/cfg-", &reversed);
+    assert_eq!(checked, 14);
+    let helpers = packages_reach_their_verdicts("code-organization/cfg-helpers", &[]);
+    assert_eq!(helpers, 1);
+}
+
+/// A name that stands only in a branch that configuration leaves out may be
+/// used in another build, so there is no warning that it is unused.
+#[test]
+fn a_name_in_a_branch_that_is_left_out_is_not_unused() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        r#"use std::option::Option;
+use std::result::Result;
+
+fn early(on: bool, other: u32, never: u32) -> u32 {
+    let size: u32 = 4;
+    let spare: u32 = 5;
+    if cfg!(false) && on { missing(size, other) } else { 0 }
+}
+
+fn in_a_block(x: u32) -> u32 {
+    use std::cmp::Ordering;
+    use std::mem::size_of;
+    if cfg!(true) { x } else { Ordering::missing(x) }
+}
+
+fn imported(x: u32) -> u32 {
+    if cfg!(true) { x } else { let y: Option<u32> = 4; x }
+}
+
+fn main() {}
+"#,
+    );
+    let out = w.run(&["check", "--json", "main.prvb"]);
+    assert!(out.status.success(), "{}", text(&out));
+    let shown = String::from_utf8_lossy(&out.stdout);
+    for unused in ["`Result`", "`never`", "`spare`", "`size_of`"] {
+        assert!(shown.contains(unused), "{unused}: {shown}");
+    }
+    assert_eq!(shown.matches("\"warning\"").count(), 4, "{shown}");
+}
+
+/// The body of a function that takes a closure is followed as well where
+/// a trait or a specification states its signature again, and what is
+/// wrong with the closure there is reported as in a fresh build.
+#[test]
+fn chapter13_live_callbacks_follow_the_bodies_of_stated_signatures() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"stated\"\n");
+    let file = |method: &str, function: &str, inner: &str| {
+        format!(
+            "mod inner;
+             spec mod api {{ pub fn given(x: u32, f: |u32| -> u32) -> u32; }}
+             impl mod api {{ fn given(x: u32, f: |u32| -> u32) -> u32 {{ {inner} }} }}
+             trait Fed {{ fn fed(&self, f: |u32| -> u32) -> u32; }}
+             struct Held {{ n: u32 }}
+             impl Fed for Held {{ fn fed(&self, f: |u32| -> u32) -> u32 {{ {method} }} }}
+             fn apply(f: |u32| -> u32) -> u32 {{ {function} }}
+             #[test] fn total() -> Result<(), u32> {{
+                 let held = Held {{ n: 3u32 }};
+                 let k = 1u32;
+                 let a = held.fed([k] |x| x.wrapping_add(k));
+                 let b = apply([k] |x| x.wrapping_mul(k)).wrapping_add(inner::twice(5u32));
+                 Err(a.wrapping_add(b).wrapping_add(api::given(7u32, [k] |x| x.wrapping_add(k))))
+             }}"
+        )
+    };
+    let twice = |by: u32| {
+        format!("pub fn twice(n: u32) -> u32 {{ crate::apply([n] |x| x.wrapping_add({by}u32)) }}")
+    };
+    let args = ["test", "--session", "--timings"];
+    let (mut child, mut request) = live_session(w.command(&args), w.0.join("stderr"));
+    let base = ["f(self.n)", "f(2u32)", "f(x)"];
+    let stored = "let kept = (f, 1u32); 1u32";
+    for (i, ([method, function, inner], by)) in [
+        (base, 0),
+        ([base[0], "f(3u32)", base[2]], 0),
+        ([base[0], "f(3u32)", base[2]], 7),
+        (["f(4u32)", base[1], base[2]], 0),
+        ([base[0], "f(5u32)", base[2]], 0),
+        ([base[0], base[1], "f(x).wrapping_add(1u32)"], 0),
+        (base, 9),
+        ([stored, base[1], base[2]], 9),
+        (base, 9),
+        ([base[0], stored, base[2]], 9),
+        (base, 9),
+        ([base[0], base[1], stored], 9),
+        ([base[0], base[1], "f(x, x)"], 9),
+        (base, 9),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        w.write("src/lib.prvb", file(method, function, inner));
+        w.write("src/inner.prvb", twice(by));
+        let (events, done) = request();
+        let alone = Workspace::new();
+        fs::create_dir(alone.0.join("src")).unwrap();
+        for name in ["Proverb.toml", "src/lib.prvb", "src/inner.prvb"] {
+            fs::copy(w.0.join(name), alone.0.join(name)).unwrap();
+        }
+        let command = alone.command(&args);
+        let (mut other, mut fresh) = live_session(command, alone.0.join("stderr"));
+        let (expected, _) = fresh();
+        drop(fresh);
+        other.wait().unwrap();
+        let said = |events: &[Value]| {
+            let told = events
+                .iter()
+                .filter(|e| e["event"] == "finished" || e["code"].is_string());
+            let told = told.map(|e| {
+                let at = &e["primary"];
+                (
+                    e["code"].clone(),
+                    e["message"].clone(),
+                    at["start"].clone(),
+                    at["end"].clone(),
+                )
+            });
+            told.collect::<Vec<_>>()
+        };
+        let counts = revision_counts(done["stages"].as_array().unwrap(), "callback-expansion");
+        // No other function is expanded again. The one that a trait or a
+        // specification states still takes the whole package.
+        if matches!(i, 1 | 2) {
+            assert_eq!(counts, [(1, 1)], "{i}");
+        }
+        assert_eq!(
+            said(&events),
+            said(&expected),
+            "{i}: {method}; {function}; {inner}; {by}"
+        );
+        assert!(!said(&events).is_empty(), "{events:?}");
+    }
+    drop(request);
+    child.wait().unwrap();
 }

@@ -230,35 +230,39 @@ fn an_edit_with_an_error_leaves_the_last_revision_to_follow() {
     let mut package = Crate::new("errors");
     let start = [("lib.prvb", ROOT), ("helpers.prvb", HELPERS)];
     package.resolve(&start);
-    for (lib, helpers) in [
+    for (follows, lib, helpers) in [
         // a name that nothing declares
-        (&[("self.x }", "missing }")][..], &[][..]),
+        (true, &[("self.x }", "missing }")][..], &[][..]),
         // the errors are in the other file
-        (&[], &[("pub fn area(side: u32) -> u32 { side }", "")]),
-        (&[], &[("pub fn area", "fn area")]),
-        (&[], &[("pub struct Shape", "pub struct Form")]),
+        (true, &[], &[("pub fn area(side: u32) -> u32 { side }", "")]),
+        (true, &[], &[("pub fn area", "fn area")]),
+        (true, &[], &[("pub struct Shape", "pub struct Form")]),
         // two items of one name, and an item with the name of an import
-        (&[("fn second", "fn first() {}\nfn second")], &[]),
-        (&[("fn second", "fn area() {}\nfn second")], &[]),
+        (false, &[("fn second", "fn first() {}\nfn second")], &[]),
+        (false, &[("fn second", "fn area() {}\nfn second")], &[]),
         (
+            true,
             &[("use std::iter::Iterator;", "use std::iter::Iterators;")],
             &[],
         ),
         // after changes that are undone
         (
+            true,
             &[
                 ("fn second", "struct Added {}\nfn other"),
                 ("struct Point", "struct Place"),
             ],
             &[],
         ),
-        (&[("mod helpers;", "mod helpers; fn")], &[]),
+        // text that is not a program
+        (false, &[("mod helpers;", "mod helpers; fn")], &[]),
     ] {
         let texts = [at(lib, ROOT), at(helpers, HELPERS)];
         let edit = [("lib.prvb", &texts[0][..]), ("helpers.prvb", &texts[1][..])];
         let (resolved, followed) = package.resolve(&edit);
         assert_ne!(resolved.errors(), 0, "{lib:?} {helpers:?}");
-        assert!(!followed);
+        assert_eq!(followed, follows, "{lib:?} {helpers:?}");
+        drop(resolved);
         let (resolved, followed) = package.resolve(&start);
         assert_eq!(resolved.errors(), 0);
         assert!(followed, "{lib:?} {helpers:?}");
@@ -373,7 +377,17 @@ const MODULES: [(&str, Choices<'static>); 4] = [
                 "",
                 "fn uses() -> u32 { area(1u32) }",
                 "fn uses() -> u32 { super::top() }",
+                "fn uses() -> u32 { missing(1u32) }",
             ],
+            // text that is not a program
+            &[
+                "",
+                "",
+                "",
+                "fn half( -> u32 { 1u32 }",
+                "struct Half { x: u32",
+            ],
+            &["", "", "use super::names::Missing;"],
             &["", "fn picks(n: u32) -> u32 { match n { Round => 1u32 } }"],
             // a name that is a type and a function, as an argument
             &["struct Both { x: u32 } fn Both() -> u32 { 1u32 }"],
@@ -415,9 +429,124 @@ const MODULES: [(&str, Choices<'static>); 4] = [
     ),
 ];
 
+/// What a spec and its implementation can say of the files around them. The
+/// module `inner` stands in the implementation and sees what is private there.
+const SPECS: [(&str, Choices<'static>); 3] = [
+    (
+        "lib.prvb",
+        &[
+            &["mod near;\n"],
+            &[
+                "",
+                "// above\n",
+                "fn above() {}\n",
+                "fn above(x: u32) -> u32 { x }\n",
+            ],
+            &["spec mod shut {\npub fn size(x: u32) -> u32;\n\
+                 pub struct Part { x: super::near::Word }\n"],
+            &[
+                "",
+                "pub logic fn opened(n: Nat) -> Nat { unfold!(base(n)) }",
+                "pub logic fn opened(n: Nat) -> Nat { unfold!(super::near::far(n)) }",
+                "pub logic fn base(n: Nat) -> Nat { n }\npub logic fn opened(n: Nat) -> Nat { unfold!(base(n)) }",
+                "pub fn more(x: u32) -> u32;",
+            ],
+            &[
+                "}\nimpl mod shut {\nmod inner;\nfn size(x: u32) -> u32 { x }\nlogic fn hidden(n: Nat) -> Nat { n }\n",
+            ],
+            &["", "", "fn more(x: u32) -> u32 { super::near::least(x) }"],
+            &["}\n"],
+            &["", "", "fn beside(p: &self::shut::Part) -> u32 { 1u32 }"],
+            &["", "", "fn after() -> u32 { self::shut::size(2u32) }"],
+        ],
+    ),
+    (
+        "near.prvb",
+        &[
+            &["pub struct Word { x: u32 }", "pub struct Word { x: u64 }"],
+            &[
+                "pub fn least(x: u32) -> u32 { x }",
+                "pub fn least(x: u32) -> u32 { added(x) }",
+                "pub fn least(x: u32, y: u32) -> u32 { x }",
+            ],
+            &[
+                "fn added(x: u32) -> u32 { x }",
+                "fn added(x: u32) -> u32 { 1u32 }",
+            ],
+            &[
+                "pub logic fn far(n: Nat) -> Nat { n }",
+                "pub logic fn far(n: Nat) -> Nat { further(n) }",
+            ],
+            &["logic fn further(n: Nat) -> Nat { n }"],
+            &["", "fn uses() -> u32 { crate::shut::size(1u32) }"],
+            &["", "fn other() {}"],
+        ],
+    ),
+    (
+        "shut/inner.prvb",
+        &[
+            &[
+                "pub logic fn base(n: Nat) -> Nat { n }",
+                "pub logic fn base(n: Nat) -> Nat { kept(n) }",
+                "pub logic fn base(n: Nat) -> Nat { super::hidden(n) }",
+            ],
+            &["logic fn kept(n: Nat) -> Nat { n }"],
+            &["", "fn other() {}"],
+        ],
+    ),
+];
+
+#[test]
+fn edits_beside_a_spec_are_followed() {
+    let mut package = Crate::new("beside");
+    fs::create_dir_all(package.dir.join("shut")).unwrap();
+    let mut texts = SPECS.map(|(path, parts)| {
+        let first = parts.iter().map(|list| format!("{}\n", list[0]));
+        (path, first.collect::<String>())
+    });
+    let mut resolve = |texts: &[(&str, String)]| {
+        let files: Vec<_> = texts
+            .iter()
+            .map(|(path, text)| (*path, &text[..]))
+            .collect();
+        let (resolved, followed) = package.resolve(&files);
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        followed
+    };
+    resolve(&texts);
+    for (file, added, follows) in [
+        (1, "fn new(x: u32) -> u32 { least(x) }\n", true),
+        (1, "struct New { x: u32 }\n", true),
+        // it sees what is private in the implementation
+        (2, "fn new() {}\n", false),
+        // above the spec in its file, and a change that the spec can see
+        (0, "fn new() {}\n", true),
+        (0, "struct Newer { x: u32 }\n", true),
+    ] {
+        texts[file].1.insert_str(0, added);
+        assert_eq!(resolve(&texts), follows, "{added}");
+    }
+}
+
 #[test]
 fn random_edits_mean_the_same_as_a_fresh_resolution() {
-    let mut package = Crate::new("random");
+    random_edits("random", &MODULES, 3000, 9);
+}
+
+#[test]
+fn random_edits_beside_a_spec_mean_the_same() {
+    random_edits("specs", &SPECS, 500, 6);
+}
+
+/// At least `tenths` of the edits are followed.
+fn random_edits<const N: usize>(
+    name: &str,
+    modules: &[(&str, Choices<'_>); N],
+    rounds: usize,
+    tenths: usize,
+) {
+    let mut package = Crate::new(name);
+    fs::create_dir_all(package.dir.join("shut")).unwrap();
     let mut state = 0x9e37_79b9_7f4a_7c15u64;
     let mut random = |n: usize| {
         state ^= state << 13;
@@ -425,28 +554,28 @@ fn random_edits_mean_the_same_as_a_fresh_resolution() {
         state ^= state << 17;
         (state % n as u64) as usize
     };
-    let mut chosen = MODULES.map(|(_, choices)| vec![0; choices.len()]);
+    let mut chosen = modules.map(|(_, choices)| vec![0; choices.len()]);
     let text = |file: usize, chosen: &[usize]| -> String {
-        let parts = MODULES[file].1.iter().zip(chosen);
+        let parts = modules[file].1.iter().zip(chosen);
         parts.map(|(list, &i)| format!("{}\n", list[i])).collect()
     };
-    let texts: Vec<_> = (0..MODULES.len()).map(|i| text(i, &chosen[i])).collect();
-    let files = MODULES.iter().zip(&texts);
+    let texts: Vec<_> = (0..modules.len()).map(|i| text(i, &chosen[i])).collect();
+    let files = modules.iter().zip(&texts);
     let files: Vec<_> = files.map(|((path, _), text)| (*path, &text[..])).collect();
     let (resolved, _) = package.resolve(&files);
     assert_eq!(resolved.errors(), 0, "{}", resolved.render());
     drop(resolved);
     let (mut clean, mut followed) = (0, 0);
-    let rounds = std::env::var("PROVERB_ROUNDS").map_or(3000, |n| n.parse().unwrap());
+    let rounds = std::env::var("PROVERB_ROUNDS").map_or(rounds, |n| n.parse().unwrap());
     for _ in 0..rounds {
         let last = chosen.clone();
         for _ in 0..=random(3) {
-            let file = random(MODULES.len());
+            let file = random(modules.len());
             let part = random(chosen[file].len());
-            chosen[file][part] = random(MODULES[file].1[part].len());
+            chosen[file][part] = random(modules[file].1[part].len());
         }
-        let texts: Vec<_> = (0..MODULES.len()).map(|i| text(i, &chosen[i])).collect();
-        let files = MODULES.iter().zip(&texts);
+        let texts: Vec<_> = (0..modules.len()).map(|i| text(i, &chosen[i])).collect();
+        let files = modules.iter().zip(&texts);
         let files: Vec<_> = files.map(|((path, _), text)| (*path, &text[..])).collect();
         // The session compares what it follows with a fresh resolution.
         let (resolved, was_followed) = package.resolve(&files);
@@ -458,7 +587,7 @@ fn random_edits_mean_the_same_as_a_fresh_resolution() {
         }
     }
     println!("{clean} of {rounds} without errors, {followed} followed");
-    assert!(followed * 10 > clean * 9 && clean * 4 > rounds);
+    assert!(followed * 10 > rounds * tenths && clean * 4 > rounds);
 }
 
 /// The declarations of a list, each by its name, or its text up to a brace

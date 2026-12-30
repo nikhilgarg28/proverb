@@ -701,6 +701,8 @@ impl<'e, 'r> Eval<'e, 'r> {
                 let parts = parts.map(|c| component(c).map_or(Want::Unknown, within));
                 return Ok(Shape::Tuple(parts.collect()));
             }
+            // `fn.pointer.extern`: an `Option` of one is a nullable pointer
+            K::FnType if n.child(K::Extern).is_some() => return Ok(Shape::Pointer),
             K::FnType => return Ok(Shape::Function),
             K::NeverType => return Ok(Shape::Empty),
             _ if logical_type_node(self.reader, file, n) => return Ok(Shape::Empty),
@@ -772,6 +774,7 @@ impl<'e, 'r> Eval<'e, 'r> {
             Kind::Adt(id, l) => Shape::Data(id, list(l).collect()),
             Kind::Std(Std::Static, l) => Shape::Static(list(l).next().unwrap_or(Want::Unknown)),
             Kind::Std(Std::Ptr, _) => Shape::Pointer,
+            Kind::FnPtr(_, _, true) => Shape::Pointer,
             Kind::FnPtr(..) => Shape::Function,
             _ => Shape::Other,
         }

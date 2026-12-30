@@ -54,7 +54,7 @@ fn declarations<'s>(reader: &Reader<'_>, sigs: &'s Sigs, self_param: Ty) -> Vec<
         if !defaults(&tr.generics) {
             continue;
         }
-        let mut generics = vec![self_generic()];
+        let mut generics = vec![self_generic(tr.local)];
         generics.extend(tr.generics.iter().cloned());
         declarations.push(Declaration {
             row: Row::Trait(id),

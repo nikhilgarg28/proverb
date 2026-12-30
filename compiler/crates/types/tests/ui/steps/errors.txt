@@ -155,7 +155,7 @@ error[P0225]: `Point` does not satisfy `Index<usize>` required by `index`
     |                ^^^^ missing `Point: Index<usize>`
    ::: std/ops.prvb:444:8
     |
-444 |     fn index<A: Assurance = Proved>(&self, i: I) -> (r: &Self::Output)
+444 |     fn index<A: ?Send + Assurance = Proved>(&self, i: I) -> (r: &Self::Output)
     |        ----- the signature requires `Point: Index<usize>`
 help: provide an applicable implementation, or declare the required bound on the caller's type parameter
 
@@ -166,7 +166,7 @@ error[P0225]: `Point` does not satisfy `Copy` required by `get`
    |                                                          ^^^^^^^ `Point` is not known to satisfy `Copy`
   ::: std/lifetime/body.prvb:10:19
    |
-10 | impl<k: Lifetime, T: Copy> Ref<k, T> {
+10 | impl<k: Lifetime, T: ?Send + Copy> Ref<k, T> {
    |                   - `T` requires `Copy`
 help: use a type with `Copy` evidence, or change the function's declared requirements and check its body again
 

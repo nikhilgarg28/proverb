@@ -102,6 +102,11 @@ impl Fcx<'_, '_> {
         let Some(data) = self.cx.sigs.adts.get(&id) else {
             return;
         };
+        if !data.merged {
+            for i in 0..self.tys.len(list) {
+                self.sized(self.tys.at(list, i), span, "a type argument");
+            }
+        }
         if data.generics.len() == self.tys.len(list) {
             self.logical_arguments(data, list, span);
         }
@@ -159,9 +164,13 @@ impl Fcx<'_, '_> {
                 return;
             }
         };
+        let lacks = match failure {
+            Failure::Class(_, crate::queries::Class::Send) => self.why_local(argument),
+            _ => None,
+        };
         let shown = self.show(argument);
         let applied = self.show(ty);
-        self.report(Diagnostic::new(
+        let d = Diagnostic::new(
             codes::GENERIC_REQUIREMENT,
             format!(
                 "`{shown}` does not satisfy `{requirement}` required by `{}`",
@@ -169,7 +178,8 @@ impl Fcx<'_, '_> {
             ),
             span,
             format!("`{applied}` requires `{shown}: {requirement}`"),
-        ));
+        );
+        self.report(d.noted(lacks));
     }
 
     /// The value that a `Static<T>` leads to is written out when the program

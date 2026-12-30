@@ -12,6 +12,7 @@
   },
   "error": {
     "path": "app/src/main.prvb",
+    "stage": "syntax",
     "contains": "write a space after `.*`"
   }
 }
