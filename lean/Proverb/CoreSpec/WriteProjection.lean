@@ -42,6 +42,50 @@ structure Lens (src : Domain P S D lower caller A) (dst : Domain P S D lower cal
   align : S.Vs.align (lower src.ty) = S.Vs.align (lower dst.ty)
   encode : ∀ x, S.Vs.encode (src.point x).val = S.Vs.encode (dst.point (get x)).val
 
+/-- Canonical record storage. A store places each field at the next
+aligned offset and leaves the gap and final padding uninitialized.
+A read still has to tolerate every possible content of those holes. -/
+def fieldBytes (lower : Ty → S.Vs.Ty) (extent off : Nat) :
+    List (Occurrence S D) → List AByte
+  | [] => List.replicate (extent - off) .uninit
+  | f :: fs =>
+    let t := lower f.ty
+    let p := Storage.alignUp off (S.Vs.align t)
+    List.replicate (p - off) .uninit ++ S.Vs.encode f.value ++
+      fieldBytes lower extent (p + S.Vs.size t) fs
+
+def FieldEncoder (x : Endpoint P S D lower caller) : Prop :=
+  S.Vs.encode x.val = fieldBytes lower (S.Vs.size (lower x.ty)) 0 x.runtimeFields
+
+/-- Given two *individual* record codecs, it suffices to prove ordered
+field equality for the getter and the three lens equations. The source
+domain may carry arbitrary pure history. Neither direction of transport,
+the equality of encodings nor the exchange of holdings is a user axiom. -/
+def recordLens (get : A → B) (put : A → B → A)
+    (gp : ∀ x, put x (get x) = x)
+    (pg : ∀ x y, get (put x y) = y)
+    (pp : ∀ x y z, put (put x y) z = put x z)
+    (layout : Storage.bytesOf P src.ty = Storage.bytesOf P dst.ty)
+    (left : ∀ x, FieldDecoder (src.point x) ∧ FieldEncoder (src.point x) ∧
+      S.Vs.hasTy (src.point x).val (lower (src.point x).ty))
+    (right : ∀ y, FieldDecoder (dst.point y) ∧ FieldEncoder (dst.point y) ∧
+      S.Vs.hasTy (dst.point y).val (lower (dst.point y).ty))
+    (fields : ∀ x, (src.point x).runtimeFields = (dst.point (get x)).runtimeFields)
+    (entry : A) : Lens src dst := by
+  have sizes (x : A) : Storage.bytesOf P (src.point x).ty =
+      Storage.bytesOf P (dst.point (get x)).ty := by rw [src.fixed, dst.fixed, layout]
+  have read (x : A) := records (left x).1 (right (get x)).1 (left x).2.2 (sizes x) (fields x)
+  refine ⟨get,put,gp,pg,pp,fun x => (read x).1,?_,?_,?_⟩
+  · intro x
+    exact (records (right (get x)).1 (left x).1 (right (get x)).2.2
+      (sizes x).symm (fields x).symm).1
+  · simpa only [src.fixed,dst.fixed] using (read entry).2
+  · intro x
+    have l := (left x).2.1
+    have r := (right (get x)).2.1
+    unfold FieldEncoder at l r
+    rw [l,r,(read x).1.extent,fields x]
+
 def Lens.comp (l : Lens src dst) (r : Lens dst endp) : Lens src endp where
   get x := r.get (l.get x)
   put x z := l.put x (r.put (l.get x) z)

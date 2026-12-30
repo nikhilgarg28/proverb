@@ -83,6 +83,80 @@ theorem records (src : FieldDecoder x) (dst : FieldDecoder y)
     exact read
   · rw [x.selectedFields,y.selectedFields,fields]
 
+/-- Interpret the executable plan with the sizes of the actual machine
+types. If its equality obligations hold, *every* readable source image
+satisfies the target fields. The proof also accounts for all zero-size
+occurrences, even when skipping other fields leaves the same offset. -/
+def fieldPlan (lower : Ty → S.Vs.Ty) :=
+  projectFields (α := Occurrence S D) (·.ty)
+    (fun t => some (S.Vs.size (lower t), S.Vs.align (lower t)))
+
+theorem project_reads {fs gs : List (Occurrence S D)} {i j : Nat}
+    {pairs : List (Occurrence S D × Occurrence S D)}
+    (plan : fieldPlan (D := D) lower fs gs i j = some pairs)
+    (agree : ∀ pair ∈ pairs, pair.1 = pair.2) :
+    protectedFields fs = protectedFields gs ∧
+      ∀ bs, fieldReads lower bs i fs → fieldReads lower bs j gs := by
+  unfold fieldPlan at plan
+  induction fs generalizing gs i j pairs with
+  | nil =>
+    cases gs with
+    | nil => exact ⟨rfl,fun _ _ => trivial⟩
+    | cons => simp [projectFields] at plan
+  | cons f fs ih =>
+    let next := Storage.alignUp i (S.Vs.align (lower f.ty)) + S.Vs.size (lower f.ty)
+    have skip (data : treatment f.ty = .data)
+        (rest : fieldPlan (D := D) lower fs gs next j = some pairs) :
+        protectedFields (f :: fs) = protectedFields gs ∧
+          ∀ bs, fieldReads lower bs i (f :: fs) → fieldReads lower bs j gs := by
+      obtain ⟨kept,h⟩ := ih rest agree
+      refine ⟨?_, fun bs r => h bs r.2.2⟩
+      simpa [protectedFields,data] using kept
+    cases gs with
+    | nil =>
+      simp [projectFields, guard] at plan
+      split at plan
+      · exact skip (by assumption) (by simpa [fieldPlan, next] using plan)
+      · contradiction
+    | cons g gs =>
+      simp [projectFields] at plan
+      split at plan
+      · rename_i same
+        simp [Option.bind_eq_some_iff] at plan
+        obtain ⟨tail,rest,rfl⟩ := plan
+        have e : f = g := agree (f,g) (by simp)
+        subst g
+        obtain ⟨kept,h⟩ := ih rest (fun p hp => agree p (by simp [hp]))
+        refine ⟨?_,?_⟩
+        · simp only [protectedFields, List.filter_cons] at kept ⊢
+          rw [kept]
+        · intro bs r
+          exact ⟨by rw [← same.1]; exact r.1, by rw [← same.1]; exact r.2.1, h bs r.2.2⟩
+      · simp [guard] at plan
+        split at plan
+        · exact skip (by assumption) (by simpa [fieldPlan, next] using plan)
+        · contradiction
+
+/-- One-way movement may forget data in a target hole. Only the
+matched occurrences have equalities. No converse follows. -/
+theorem projected_records (src : FieldDecoder x) (dst : FieldDecoder y)
+    (typed : S.Vs.hasTy x.val (lower x.ty))
+    (layout : Storage.bytesOf P x.ty = Storage.bytesOf P y.ty)
+    {pairs : List (Occurrence S D × Occurrence S D)}
+    (plan : fieldPlan (D := D) lower x.runtimeFields y.runtimeFields 0 0 = some pairs)
+    (agree : ∀ pair ∈ pairs, pair.1 = pair.2) :
+    Transport x y ∧ S.Vs.align (lower x.ty) = S.Vs.align (lower y.ty) := by
+  obtain ⟨kept,reads⟩ := project_reads plan agree
+  rw [x.layout,y.layout] at layout
+  injection layout with pair
+  have extent : S.Vs.size (lower x.ty) = S.Vs.size (lower y.ty) := congrArg Prod.fst pair
+  refine ⟨⟨typed,extent,?_,?_⟩,congrArg Prod.snd pair⟩
+  · intro bs read
+    rw [src bs] at read
+    rw [dst bs, ← extent]
+    exact ⟨read.1, reads bs read.2⟩
+  · rw [x.selectedFields,y.selectedFields,kept]
+
 /-- The source address and block alignment are both multiples of the
 target alignment. A smaller alignment suffices when the layouts have
 the required power-of-two alignment. This includes a nonzero offset. -/

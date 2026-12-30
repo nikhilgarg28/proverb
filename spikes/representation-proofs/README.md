@@ -230,7 +230,10 @@ test the proposed compiler boundary against current Core and the machine.
   alignments the proof allows weakening, including at a nonzero byte
   offset. A single read through the parent can justify two projections
   without equating the witnesses. Only two original observations have
-  to agree.
+  to agree. The executable `projectFields` also permits forgetting
+  an ordinary data field in target padding. `project_reads` proves
+  the one-way implication for every byte fill. An empty array still
+  participates in the ordered protected sequence.
 * [LoanCount](../../lean/Proverb/CoreSpec/LoanCount.lean) derives the
   result length from the ordered parts of a checked slice loan. A join
   multiplies by an integral ratio and a cut divides without remainder.
@@ -247,6 +250,9 @@ test the proposed compiler boundary against current Core and the machine.
   both encoders to write the same bytes. It derives stake equality even
   when the source and target carry different ghosts. Closing after
   several replacements keeps the result of the last one.
+  `recordLens` derives both directions of transport and the encoding
+  equation from the individual field codecs, equal layout and ordered
+  fields, and the three user equations on the getter and setter.
 * [ReleaseGuard](../../lean/Proverb/CoreSpec/ReleaseGuard.lean) proves
   that the existing executable release checker excludes live children
   and checks the initialized components of a yield. An open tuple of
@@ -294,15 +300,15 @@ proverb check spikes/representation-proofs/Witness.prvb --offline --threads 1
 proverb check spikes/representation-proofs/Headers.prvb --offline --threads 1
 ```
 
-The production check audits each public theorem and tries thirteen changes
-in temporary files. It drops the capacity equality, discards a replacement,
-changes a length ratio, rejects a legal erased argument, drops the mandatory seal, shifts a ghost to the
-next field, permits copying a marked record, drops opaque objects from
-the field correspondence,
-removes the incoming holding, makes the first write win, allows a
-component list to stand in for a whole record, weakens the source writer
-to a reader and permits a move wrapper
-to return a different local. A proof of composition
+The production check audits each public theorem and tries sixteen changes
+in temporary files. Two changes ignore the field offset and allow forgetting
+protected fields. Others drop the capacity equality, discard a replacement,
+change a length ratio, reject a legal erased argument, drop the mandatory
+seal, shift a ghost to the next field, permit copying a marked record,
+omit opaque objects from field correspondence, remove the incoming
+holding, make the first write win, bind the wrong final value, allow a
+component list to stand in for a whole record, weaken the source writer
+to a reader and permit a move wrapper to return a different local. A proof of composition
 alone did not catch the first-write-wins change. The theorem about the owner on
 close after a list of writes does.
 

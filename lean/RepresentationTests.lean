@@ -107,6 +107,22 @@ private def loanBound (P : Program) : Bool := Id.run do
     !loan "p" "A" "B" σ (.ty (goal (.var "other"))) &&
     !loan "p" "A" "B" σ (.ty (.pi (c "True") proper))
 
+private def directional (base : Program) : Bool := Id.run do
+  let byte : Ty := .int 8 false false
+  let half : Ty := .int 16 false false
+  let empty : Ty := .array byte (.lit 0)
+  let plan := fun a b => projectFields id (fun t => (Storage.bytesOf base t).toOption) a b 0 0
+  let lhs := [byte,byte,half,word]
+  let rhs := [byte,word]
+  unless plan lhs rhs == some [(byte,byte),(word,word)] do return false
+  unless plan [word,byte] [word] == some [(word,word)] do return false
+  unless plan [byte,empty,word] [byte,empty,word] ==
+      some [(byte,byte),(empty,empty),(word,word)] do return false
+  for (a,b) in [(rhs,lhs),([half,byte,word],rhs),([byte,empty,word],rhs),
+                (rhs,[byte,empty,word]),([word,empty],[word])] do
+    if (plan a b).isSome then return false
+  return true
+
 private def recordsAgree (base : Program) : Bool := Id.run do
   let arrayKey := fun t =>
     let d := {header with fields := [("prefix",t),("payload",word)]}
@@ -201,6 +217,7 @@ def main : IO UInt32 := do
   unless barriers P do IO.println "FAIL nominal barriers"; return 1
   unless introductions P do IO.println "FAIL scoped image theorem"; return 1
   unless loanBound P do IO.println "FAIL loan origin"; return 1
+  unless directional P do IO.println "FAIL directional padding"; return 1
   unless recordsAgree P do IO.println "FAIL record key"; return 1
   unless nested P do IO.println "FAIL nested proof witnesses"; return 1
   unless bounds P do IO.println "FAIL recursive layout bounds"; return 1

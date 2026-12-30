@@ -5681,6 +5681,25 @@ def via (facts : MatchParts.Facts) (args : List KTm) : Option KTm := do
           return andProp p q
   none
 
+/-- Walk both layouts in declaration order. At the same address and
+type, retain the field and require a proof of its value. Otherwise
+advance only the source, and only past ordinary data. In particular
+a protected zero-size field cannot disappear into a padding interval. -/
+def projectFields {α : Type} (ty : α → Ty) (dims : Ty → Option (Nat × Nat)) :
+    List α → List α → Nat → Nat → Option (List (α × α))
+  | [], [], _, _ => some []
+  | [], _ :: _, _, _ => none
+  | f :: fs, gs, i, j => do
+    let (n,a) ← dims (ty f)
+    let p := Storage.alignUp i a
+    if let g :: rest := gs then
+      let (m,b) ← dims (ty g)
+      let q := Storage.alignUp j b
+      if p == q && ty f == ty g then
+        return (f,g) :: (← projectFields ty dims fs rest (p+n) (q+m))
+    guard (treatment (ty f) == .data)
+    projectFields ty dims fs gs (p+n) j
+
 /-- Rebuild all enclosing quantifiers and implications around the
 field obligations. The body uses the same bound variables throughout.
 A fact outside this telescope cannot stand for its bound witnesses. -/
@@ -5706,11 +5725,8 @@ def imagePremise (K : Logic KTm KTy) (P : Program) (m : Option String)
   guard (layout == (← (Storage.bytesOf P B).toOption))
   let left ← exposed K P m A x
   let right ← exposed K P m B y
-  guard (left.length == right.length)
-  let goals ← (left.zip right).mapM fun ((t,a),(u,b)) => do
-    guard (t == u)
-    return eq (image P t) a b
-  return MatchParts.all goals
+  let pairs ← projectFields Prod.fst (fun t => (Storage.bytesOf P t).toOption) left right 0 0
+  return MatchParts.all (pairs.map fun ((t,a),(_,b)) => eq (image P t) a b)
 
 /-- This supplies a conditional theorem. The proof argument itself
 still checks at the original proposition in both judgments. -/

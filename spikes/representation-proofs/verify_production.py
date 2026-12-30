@@ -49,6 +49,25 @@ def audit(tmp):
 
 
 def mutants(tmp):
+    # Recheck the actual machine theorem against a private copy of
+    # the modified planner, without rebuilding the entire kernel.
+    kernel = (CORE / "Kernel.lean").read_text()
+    start = kernel.index("def projectFields ")
+    end = kernel.index("\n/--", start)
+    planner = kernel[start:end].replace("projectFields", "badPlan")
+    source = (CORE / "RecordProjection.lean").read_text()
+    source = source.replace("projectFields", "badPlan").replace("def fieldPlan", planner + "\ndef fieldPlan")
+    for i, (old, new, expected) in enumerate([
+        ("p == q && ty f == ty g", "ty f == ty g", "same"),
+        ("guard (treatment (ty f) == .data)", "guard true", "split"),
+    ]):
+        if source.count(old) != 1:
+            raise SystemExit(f"Update projection mutation site: {old}")
+        path = tmp / f"BadPlan{i}.lean"
+        path.write_text(source.replace(old, new))
+        check(path, negative=expected)
+        print(f"Rejected mutation in projectFields replacing {old} with {new}", flush=True)
+
     cases = [
         ("OwnerPartition", "k * s = j * d ∧ n * s = m * d", "k * s = j * d ∧ True",
          "Invalid rewrite argument"),
@@ -65,7 +84,8 @@ def mutants(tmp):
          "case cons.some.intact"),
         ("WriteProjection", "(join (S.gst (S.Vs.ghost v)) frame)", "frame",
          "S.gst (S.Vs.ghost (dst.point y).val)"),
-        ("WriteProjection", "put x y) z = put x z", "put x y) z = put x y",
+        ("WriteProjection", "putPut : ∀ x y z, put (put x y) z = put x z",
+         "putPut : ∀ x y z, put (put x y) z = put x y",
          "case cons"),
         ("ReleaseGuard", "σ.bind (finalName result) t) binds finals = .ok",
          "σ.bind (finalName result) (K.var name)) binds finals = .ok", "Application type mismatch"),
