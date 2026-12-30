@@ -13,6 +13,7 @@ mod births;
 mod check;
 pub mod codes;
 mod coherence;
+mod const_parameters;
 mod constants;
 mod count;
 mod defaults;
@@ -2205,13 +2206,14 @@ fn declaration_reports(
     threads: usize,
 ) -> Vec<(FileId, Diagnostic)> {
     type Pass = fn(&Reader<'_>, &Sigs) -> Vec<(FileId, Diagnostic)>;
-    const PASSES: [Pass; 18] = [
+    const PASSES: [Pass; 19] = [
         erased_signatures,
         growth::check,
         own_clashes,
         coherence::check,
         drop_heads,
         const_heads,
+        const_parameters::check,
         members::check,
         members::open_marks,
         founded::requirements,

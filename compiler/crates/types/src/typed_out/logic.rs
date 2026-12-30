@@ -1589,7 +1589,9 @@ impl<'a> Emit<'a> {
         {
             return Ok(expr);
         }
-        if let Some(Def::Local(l)) = self.def_of_path(n) {
+        if let Some(Def::Local(l)) = self.def_of_path(n)
+            && self.const_name(l.decl).is_none()
+        {
             let Some(&id) = self.local_index.get(&l.decl) else {
                 return unsupported(n, "a name bound outside this declaration");
             };

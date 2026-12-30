@@ -1858,7 +1858,12 @@ impl<'e, 'r> Eval<'e, 'r> {
         let text = self.reader.text(file);
         let value = match lit.child(K::Str) {
             Some(tok) if !negative => written_text(tok.text(text)),
-            _ => (lit.children().next()).and_then(|tok| scalar(tok, text, negative)),
+            _ => {
+                // an argument's literal has its sign in it, `Shift<-3>`
+                let negative = negative != lit.child(K::Minus).is_some();
+                (lit.children().find(|c| c.kind() != K::Minus))
+                    .and_then(|tok| scalar(tok, text, negative))
+            }
         };
         value.ok_or(NoValue::Unsupported)
     }

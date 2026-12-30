@@ -144,18 +144,49 @@ type Heads<'a, 'r> = (
     proverb_target::Target,
 );
 
+type Scope<'g> = (
+    FileId,
+    &'g [Generic],
+    Option<Ty>,
+    Option<TraitApplication>,
+);
+
 /// The default `node` of `parameter`, and what is wrong with it.
-fn read<S: crate::ty::Store>(
-    (reader, heads, aliases, target): Heads<'_, '_>,
+fn read<S: Store>(
+    heads: Heads<'_, '_>,
     interner: &mut S,
-    (file, generics, self_ty, trait_context): (
-        FileId,
-        &[Generic],
-        Option<Ty>,
-        Option<TraitApplication>,
-    ),
+    scope: Scope<'_>,
     parameter: &Generic,
     node: u32,
+) -> (Ty, Vec<(FileId, Diagnostic)>) {
+    let (reader, file) = (heads.0, scope.0);
+    in_scope(heads, interner, scope, |lower| {
+        let node = reader.node(file, node);
+        match parameter.kind {
+            GenericKind::Const => lower.argument_of(parameter, file, node),
+            _ => lower.ty(node),
+        }
+    })
+}
+
+/// The type that the const parameter `p` of `file` is declared with; what is
+/// wrong with it is reported where its declaration is read.
+pub(crate) fn const_type(
+    reader: &Reader<'_>,
+    sigs: &Sigs,
+    types: &mut Types<'_>,
+    (file, p): (FileId, &Generic),
+) -> Ty {
+    let heads = (reader, &*sigs.short_heads, &sigs.aliases, sigs.target);
+    in_scope(heads, types, (file, &[], None, None), |lower| lower.const_type(file, p)).0
+}
+
+/// What `f` reads in the scope of a declaration, and what is wrong with it.
+fn in_scope<'r, S: Store>(
+    (reader, heads, aliases, target): Heads<'_, 'r>,
+    interner: &mut S,
+    (file, generics, self_ty, trait_context): Scope<'_>,
+    f: impl FnOnce(&mut Lower<'_, 'r, S>) -> Ty,
 ) -> (Ty, Vec<(FileId, Diagnostic)>) {
     let mut diags = Vec::new();
     let mut lower = Lower {
@@ -183,12 +214,7 @@ fn read<S: crate::ty::Store>(
         filled: None,
         equalities: Vec::new(),
     };
-    let node = reader.node(file, node);
-    let ty = if parameter.kind == GenericKind::Const {
-        lower.argument_of(parameter, file, node)
-    } else {
-        lower.ty(node)
-    };
+    let ty = f(&mut lower);
     (ty, diags)
 }
 
