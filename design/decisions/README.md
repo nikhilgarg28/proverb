@@ -226,6 +226,7 @@ when it is out of date.
 | [`inline f(..)` and `jump f(..)` are planned as one later RFC about how a call is made](inline-and-jump-at-a-call.md) | 2026-12-24 20:44Z | calls (no rule yet) | — |
 | [Use IntoIterator as the canonical name for by-value iteration](into-iterator-name.md) | 2026-12-20 | gen.std.iter, ops.for.consume, std.iter.into | — |
 | [`receive` and `read_many` give what io_uring does well, and work without it; the ring itself needs `trusted`](io-uring-is-behind-two-calls.md) | 2026-12-26 01:44Z | `std.io.receive`, `std.io.many`, `std.io.linux` (proposed) | — |
+| [On macOS, Jitter's runs share code through a memory object of the kernel, `proverb run` gets a copy, and each run ends itself](jitter-on-macos-shares-memory-with-its-runs.md) | 2026-12-30 16:22Z | Jitter, development builds | — |
 | [Decision 6: common facts at joins by structural equality; filling pass writes explicit parameters](join-facts-by-structural-equality.md) | 2026-12-15 | ch14 | D91 |
 | [**Keep Lean simple, no performance work; it is the oracle**](keep-lean-simple-oracle.md) | 2026-12-12 05:30Z | Lean | D59 |
 | [The trusted kernel checks arithmetic certificates itself, with a Lean proof of the rule](kernel-checks-arithmetic-certificates.md) | 2026-12-25 21:49Z | `logic.hole.linear.certificate` (RFC 0147), `trusted.kernel.linear` | — |
