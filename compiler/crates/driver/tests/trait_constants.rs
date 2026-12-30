@@ -185,7 +185,7 @@ fn main() {}";
 /// Where the implementation is known, such a constant may be named.
 #[test]
 fn a_known_associated_type_has_constants() {
-    accepted(
+    runs(
         "trait Int { const BITS: u32; type Unsigned: Int; }
 struct A {}
 struct B {}
