@@ -1749,7 +1749,7 @@ pub struct TyParam {
     pub r#const: bool,
     /// The type of a const parameter that is not a `usize`
     /// (`core.syntax.const.arg`).
-    #[serde(default, rename = "type", skip_serializing_if = "Option::is_none")]
+    #[serde(default, rename = "type", skip_serializing_if = "terms::omit_none")]
     pub ty: Option<Box<Ty>>,
     pub bounds: Vec<Bound>,
     /// Marked `?Discard` (`types.param.discard`): no `drop` exists for it.
