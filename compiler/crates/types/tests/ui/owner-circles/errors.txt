@@ -1,45 +1,54 @@
 error[P0338]: a value of `Node` could own itself
-   --> app/main.prvb:455:8
+   --> app/main.prvb:456:8
     |
-455 | struct Node {
+456 | struct Node {
     |        ^^^^ values tied into a circle would never be cleaned up
     |
     = `Node` owns `Node` together with others and where it can change
 help: hold one of them by a `Weak`, which owns nothing, or give it one owner
 
 error[P0338]: a value of `Both` could own itself
-   --> app/main.prvb:461:8
+   --> app/main.prvb:462:8
     |
-461 | struct Both {
+462 | struct Both {
     |        ^^^^ values tied into a circle would never be cleaned up
     |
     = `Both` owns `Both` together with others, which owns `Both` where it can change
 help: hold one of them by a `Weak`, which owns nothing, or give it one owner
 
 error[P0338]: a value of `There` could own itself
-   --> app/main.prvb:468:8
+   --> app/main.prvb:469:8
     |
-468 | struct There {
+469 | struct There {
     |        ^^^^^ values tied into a circle would never be cleaned up
     |
     = `There` owns `Back` together with others, which owns `There` where it can change
 help: hold one of them by a `Weak`, which owns nothing, or give it one owner
 
 error[P0338]: a value of `Back` could own itself
-   --> app/main.prvb:473:6
+   --> app/main.prvb:474:6
     |
-473 | enum Back {
+474 | enum Back {
     |      ^^^^ values tied into a circle would never be cleaned up
     |
     = `Back` owns `There` where it can change, which owns `Back` together with others
 help: hold one of them by a `Weak`, which owns nothing, or give it one owner
 
 error[P0338]: a value of `<Red as Key>::Link` could own itself
-   --> app/main.prvb:491:10
+   --> app/main.prvb:492:10
     |
-491 |     type Link = Cell<Joint<Red>, 0>;
+492 |     type Link = Cell<Joint<Red>, 0>;
     |          ^^^^ values tied into a circle would never be cleaned up
     |
     = `<Red as Key>::Link` owns `<Red as Key>::Link` together with others and where it can change
+help: hold one of them by a `Weak`, which owns nothing, or give it one owner
+
+error[P0338]: a value of `Relay` could own itself
+   --> app/main.prvb:497:8
+    |
+497 | struct Relay {
+    |        ^^^^^ values tied into a circle would never be cleaned up
+    |
+    = `Relay` owns `Relay` together with others and where it can change
 help: hold one of them by a `Weak`, which owns nothing, or give it one owner
 

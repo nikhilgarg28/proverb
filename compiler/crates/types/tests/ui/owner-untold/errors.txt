@@ -1,12 +1,3 @@
-error[P0338]: a value of `OpenCell` could own itself
-  --> std/heap/heap_impl.prvb:39:8
-   |
-39 | struct OpenCell<T: ?Discard + ?Send, a: Loc, f: Frac> {
-   |        ^^^^^^^^ values tied into a circle would never be cleaned up
-   |
-   = `OpenCell` owns a value of any type, as far as its claim to memory says
-help: hold a `Claim` whose state implements `Over`, which says the types that it owns
-
 error[P0338]: a value of `Bare` could own itself
    --> app/main.prvb:212:8
     |
