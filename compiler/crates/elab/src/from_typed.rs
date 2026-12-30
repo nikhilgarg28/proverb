@@ -15187,6 +15187,7 @@ impl<'a> Body<'a> {
         exit: ScopeExit,
         returned: &[c::Ty],
         over: &[String],
+        taken: Option<c::Operand>,
     ) -> R<()> {
         let place = c::Place::Loc { x: x.into() };
         let mut args = vec![if exit.exclusive {
@@ -15204,6 +15205,7 @@ impl<'a> Body<'a> {
             return Ok(());
         }
         let from = match self.held_at_exit(&exit) {
+            _ if taken.is_some() => taken,
             Some(from) if from != exit.place => Some(self.take_held(from, &exit)?),
             _ => None,
         };
@@ -15224,14 +15226,15 @@ impl<'a> Body<'a> {
 
     /// End a period, which takes the permission held for it. Returns the
     /// names of the proofs that it is over.
-    fn end_period(&mut self, end: &PeriodEnd) -> R<Vec<String>> {
+    fn end_period(&mut self, end: &PeriodEnd, taken: Option<c::Operand>) -> R<Vec<String>> {
         let Some(period_trait) = &self.tys.env.period_trait else {
             return unsupported(end.node, "a `using` block with no `Period` trait");
         };
-        let Some(from) = self.held_at_exit_for(&end.place, &end.held) else {
-            return Err(self.no_held(&end.place));
+        let held = match (taken, self.held_at_exit_for(&end.place, &end.held)) {
+            (Some(held), _) => held,
+            (None, Some(from)) => self.take_part(self.at, c::Place::Loc { x: from }, &end.held)?,
+            (None, None) => return Err(self.no_held(&end.place)),
         };
-        let held = self.take_part(self.at, c::Place::Loc { x: from }, &end.held)?;
         let gives = self.tys.gives_count(&format!("{period_trait}::end"));
         let over: Vec<String> = (0..gives.immediate).map(|_| self.fresh("over")).collect();
         self.call_for_unit(
@@ -15396,27 +15399,50 @@ impl<'a> Body<'a> {
         // the periods ended here, by the place of what each one held, and
         // the proofs that they are over
         let mut ended: BTreeMap<String, Vec<String>> = BTreeMap::new();
-        for x in xs.into_iter().rev() {
-            if let Some(exit) = self.exits.get(&x).cloned() {
-                // what the block declares is dropped while it still holds
-                // its permissions, so before a period ends (`values.drop`)
-                if !exit.periods.is_empty() {
-                    let held = exit.periods.iter().map(|p| p.held.clone());
-                    let kept: Vec<c::Ty> = returned.iter().cloned().chain(held).collect();
-                    self.drop_inside(&exit.place, &kept)?;
+        // permissions taken from a named local before the drops, by place
+        let mut taken: BTreeMap<String, c::Operand> = BTreeMap::new();
+        for x in xs.iter().rev() {
+            if let Some(exit) = self.exits.get(x).cloned() {
+                // What the block declares is dropped before its periods end.
+                // Only where a place is empty is a local's permission taken,
+                // and before the drops (`values.drop.order`).
+                if exit.periods.iter().any(|p| !ended.contains_key(&p.place)) {
+                    let mut ends: Vec<(String, c::Ty)> = (exit.periods.iter())
+                        .map(|p| (p.place.clone(), p.held.clone()))
+                        .collect();
+                    // the head's other scopes, which end after the periods
+                    ends.extend(
+                        // newest first, the order in which they end
+                        (xs.iter().rev().filter_map(|y| self.exits.get(y)))
+                            .filter(|e| {
+                                !e.during && std::sync::Arc::ptr_eq(&e.periods, &exit.periods)
+                            })
+                            .map(|e| (e.place.clone(), e.held.clone())),
+                    );
+                    for (place, held) in ends {
+                        if let Some(from) = self.held_at_exit_for(&place, &held)
+                            && from != place
+                        {
+                            let held = self.take_part(self.at, c::Place::Loc { x: from }, &held)?;
+                            taken.insert(place, held);
+                        }
+                    }
+                    self.drop_inside(&exit.place, returned)?;
                 }
                 for period in exit.periods.iter() {
                     if !ended.contains_key(&period.place) {
-                        let over = self.end_period(period)?;
+                        let held = taken.remove(&period.place);
+                        let over = self.end_period(period, held)?;
                         ended.insert(period.place.clone(), over);
                     }
                 }
                 let over = ended.get(&exit.place).cloned().unwrap_or_default();
-                self.exit_scope(&x, exit, returned, &over)?;
+                let held = taken.remove(&exit.place);
+                self.exit_scope(x, exit, returned, &over, held)?;
             }
-            self.seg.flow.whole.remove(&x);
-            self.seg.flow.open.remove(&x);
-            self.release_hold(x);
+            self.seg.flow.whole.remove(x);
+            self.seg.flow.open.remove(x);
+            self.release_hold(x.clone());
         }
         Ok(())
     }

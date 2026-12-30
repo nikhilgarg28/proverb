@@ -165,6 +165,8 @@ pub(super) fn classify(table: &mut Table, input: &[impl Borrow<t::TypedDecl>]) {
     // of a trait with such a supertrait; `Charter` is the one that takes a
     // level. A dictionary's receiver has the sort of its interface's first
     // argument, so an associated type bounded by one of them stays ordinary.
+    // This is a limit of the compiler, not `logic.level.param`: `Self` of a
+    // `Period` cannot be a type that holds a `Rec`.
     let mut closed: BTreeSet<&str> = ds
         .iter()
         .filter(|d| matches!(d.kind, D::Trait(_)))
