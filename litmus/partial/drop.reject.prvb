@@ -1,0 +1,11 @@
+//~ question: Can a slot with a destructor go out of scope when it is not known whether it is filled?
+//~ spec: partial.drop
+//~ rfc: 0216
+
+use std::partial::Slot;
+
+struct Name { id: u32 }
+impl Drop for Name { fn drop(&mut self) {} }
+
+fn f(s: Slot<Name>) { //~ error[P0311]: the slot can hold a `Name`
+}

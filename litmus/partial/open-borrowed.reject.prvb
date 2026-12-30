@@ -2,6 +2,7 @@
 //~ spec: partial.finish.mut
 //~ rfc: 0216
 
+use foundation::mem::Coerce;
 use std::partial::Slot;
 
 fn f(x: &mut u32) {

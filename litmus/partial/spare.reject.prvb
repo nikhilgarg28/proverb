@@ -2,8 +2,13 @@
 //~ spec: partial.spare
 //~ rfc: 0216
 
-fn two(v: &mut Vec<u8>) {
-    let mut r = v.reserve_spare(2);
-    r.slots()[1].write(2);
-    r.commit(2); //~ error[P0312]: slot 0 is not known to be `Init`
+use std::alloc::Allocator;
+
+fn one<A: ?Discard + Allocator>(v: &mut Vec<u8, A>) {
+    let r = v.spare();
+    if r.slots().len() == 0 {
+        r.commit(0);
+        return;
+    }
+    r.commit(1); //~ error[P0312]: slot 0 is not known to be `Init`
 }

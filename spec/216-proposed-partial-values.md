@@ -2,12 +2,20 @@
 
 **The rules in this chapter are from
 [RFC 0216](../design/rfcs/0216-partial-values.md), a draft that the owner has not
-accepted.** They change no other rule. The conversions build on
+accepted.** The conversions build on
 [RFC 0187](../design/rfcs/README.md), which is a draft too, and wait for it.
 
+On acceptance these rules make an exception to rules that stand elsewhere:
+
+| Rule | What changes |
+|---|---|
+| `layout.order` | The struct that `partial.derive` declares takes the order of the original (`partial.derive.layout`) |
+| `types.class.discard.fields`, `values.drop.fields` | That struct may have a field that is not `Discard` without saying so (`partial.drop`) |
+| `gen.derive` | `Partible` is derived by the compiler, as `Copy` is, and not from a shape |
+
 r[partial.slot]
-`std::heap` has `union Slot<T> { Uninit, Init(T) }`, which `std::partial` exports
-too. It is `Copy` where `T` is. `s.write(x)` requires that `s` is `Uninit` and
+`std::heap` has `union Slot<T: ?Discard + ?Send> { Uninit, Init(T) }`, which
+`std::partial` exports too. It is `Copy` where `T` is, and was not before. `s.write(x)` requires that `s` is `Uninit` and
 leaves `Init(x)`. `s.get()` and `s.get_mut()` require `Init(x)` and lend `x`; when
 a `&mut` loan ends, `s` is `Init` of what it left. `s.take()` requires `Init(x)`,
 gives `x` and leaves `Uninit`.
@@ -17,11 +25,16 @@ r[partial.slot.layout]
 at offset 0. Making `Slot::Uninit` writes no byte, and neither does making
 `[Slot::Uninit; N]` or assigning either of them.
 
+r[partial.slot.repeat]
+`[Slot::Uninit; N]` is an array of `N` slots that are each `Uninit`, for every `T`,
+also one that is not `Copy`.
+
 r[partial.slot.convert]
 For every snapshot `x` of `T`, `reinterprets<Slot<T>, T>(Slot::Init(x), x)` and
 `reinterprets<T, Slot<T>>(x, Slot::Init(x))` hold. There is no such proof for
-`Slot::Uninit`. This is one more step of a proof on a region of storage: it
-carries the parts of `x` across unchanged, and adds none.
+`Slot::Uninit`. This is one more step of a proof on a region of storage. `x`
+crosses it whole, at its own type, so nothing has to be known of what is inside
+it, and its obligations stay as they were. The slot adds none.
 
 r[partial.trait]
 A type is `Partible` if it has a type `Partial`, its value with nothing filled,
@@ -31,13 +44,15 @@ and proofs that a filled one converts to the type and back:
 pub trait Partible: ?Discard {
     type Partial: ?Discard;
     fn uninit() -> (p: Self::Partial) gives(@(snap!(p) === Self::nothing()));
-    logic fn nothing() -> Snap<Self::Partial>;
-    logic fn full(p: Snap<Self::Partial>) -> Prop;
-    logic fn opened(v: Snap<Self>) -> Snap<Self::Partial>;
-    logic fn value(p: Snap<Self::Partial>, h: @(Self::full(p))) -> Snap<Self>;
+    open logic fn nothing() -> Snap<Self::Partial>;
+    open logic fn full(p: Snap<Self::Partial>) -> Prop;
+    open logic fn opened(v: Snap<Self>) -> Snap<Self::Partial>;
+    open logic fn value(p: Snap<Self::Partial>, h: @(Self::full(p))) -> Snap<Self>;
     logic fn opens(v: Snap<Self>) -> @(Self::full(Self::opened(v)));
     logic fn closes(p: Snap<Self::Partial>, h: @(Self::full(p)))
         -> @(Self::opened(Self::value(p, h)) === p);
+    logic fn returns(v: Snap<Self>)
+        -> @(Self::value(Self::opened(v), Self::opens(v)) === v);
     logic fn to_partial(v: Snap<Self>)
         -> @(reinterprets<Self, Self::Partial>(v, Self::opened(v)));
     logic fn from_partial(v: Snap<Self>)
@@ -52,8 +67,9 @@ promise only a conversion that it proves.
 
 r[partial.trait.std]
 The integer types, the floats, `bool` and `char` are `Partible` with
-`Partial = Slot<Self>`. A tuple and `[T; N]` are `Partible` where their parts are,
-with a tuple of the parts' partial types and `[Partial<T>; N]`.
+`Partial = Slot<Self>`. `[T; N]` is `Partible` where `T` is, with
+`[Partial<T>; N]`. A tuple is not: the order of its parts in memory depends on
+their types (`layout.order`), so a tuple of slots can have another one.
 
 r[partial.derive]
 `#[derive(Partible)]` on a struct `S` declares `SPartial`, with the parameters and
@@ -61,24 +77,40 @@ the visibility of `S`, and implements `Partible` for `S`. `SPartial` has the
 fields of `S`, with their names, order and visibility. The type of a field is
 found from the type that is written for it in `S`:
 
-- for a tuple or an array, the same tuple or array of what is found for its parts;
+- for an array, the array of what is found for its elements;
 - for a type that is `Partible` where `S` is declared, its `Partial`;
-- for any other type `F`, `Slot<F>`.
+- for any other type `F`, a tuple among them, `Slot<F>`.
 
-A type parameter `T` is `Partible` here only if `S` declares `T: Partible`.
+A type parameter `T` is `Partible` here only if `S` declares `T: Partible`. A type
+that derives `Partible` counts as one that is. A declaration that is called
+`SPartial` already is an error, as two of one name are.
 
 r[partial.derive.reject]
-The derive is refused on an enum and on a union, on a struct with a `Drop`
-implementation of its own or `!Discard`, and on a struct with a proof or a
-permission among its fields, or with a field whose type mentions another field.
+The derive is refused on
+
+- an enum and a union;
+- a struct with a `Drop` implementation of its own, or `!Discard`;
+- a struct with a proof, a permission or a logical value among its fields, or with
+  a field whose type mentions another field;
+- a struct with a field that can be named in fewer places than the struct. Whoever
+  can fill all fields can make the struct, also one whose fields have no bytes.
 
 r[partial.derive.layout]
 `SPartial` has the layout of `S`: the same size and alignment, and each field at
-the same offset, for all arguments of the parameters.
+the same offset, for all arguments of the parameters. Its spare values are those
+that its own fields leave (`layout.spare`), so a field that is a slot gives none.
+The compiler supplies this fact, which the conversions of `partial.trait` rest on.
+
+r[partial.drop]
+`SPartial` is `Discard` exactly where all its fields are, and has no obligation
+beside theirs. A place of that type goes out of scope as its fields do, one by
+one: a slot is let go where it is known to be `Uninit`, or `Init` of a value that
+can be let go, or where it is `Copy`. So does an array of slots, with one fact for
+all elements where they are not `Copy`.
 
 r[partial.finish]
 `std::partial::finish<T>(p)` takes a `Partial<T>` with a proof of `T::full(p)` and
-returns the `T` whose `opened` is `p`. `open<T>(v)` takes a `T` and returns
+returns the `v` with `T::opened(v) === p`, which is the only one. `open<T>(v)` takes a `T` and returns
 `T::opened(v)`. Both have forms for `&`, and for `Box` in the same allocation.
 `finish` has one for `&mut`: when the loan ends, the partial value is `opened` of
 what it left. `[Slot<T>; N]` and `&mut [Slot<T>]` have the same for any `T`. None
@@ -89,8 +121,8 @@ A `&mut T` does not convert to `&mut Partial<T>`, since the borrower could leave
 slot `Uninit`.
 
 r[partial.spare]
-`v.reserve_spare(n)` borrows a `Vec` and lends the unused part of its capacity, at
-least `n` slots, all `Uninit`. `r.slots()` is a `&mut [Slot<T>]` of it. The
-reservation has to be ended with `r.commit(k)`, which requires that the first `k`
-slots are `Init` and the others `Uninit`. The vector then has those `k` values
-after the ones it had.
+`v.spare()` borrows a `Vec<T, A>` by `&mut` and lends the part of its capacity that
+is not in use, with every slot `Uninit`. It allocates nothing. `r.slots()` is a
+`&mut [Slot<T>]` of it. The result is `!Discard`, and only `r.commit(k)` ends it,
+which requires that the first `k` slots are `Init` and the others `Uninit`. The
+vector then has those `k` values after the ones it had.

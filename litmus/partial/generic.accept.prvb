@@ -9,6 +9,6 @@ fn through<T: Partible>(v: T) -> T {
     finish(p)
 }
 
-fn f() -> (u32, [bool; 4]) {
-    through((7u32, [true; 4]))
+fn f() -> [bool; 4] {
+    through([true; 4])
 }

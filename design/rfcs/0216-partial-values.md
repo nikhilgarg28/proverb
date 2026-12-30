@@ -73,7 +73,15 @@ can say that every even one is `Init`. For the common case the library has
 A field whose type is `Partible` is replaced by its partial type, so an outer
 struct can be filled field by field at any depth. Any other field is one slot: an
 enum has no parts that exist before its variant is chosen, and a type with a
-destructor must be whole when that runs.
+destructor must be whole when that runs. So is a tuple. The compiler orders the parts
+of a tuple in memory by their types (`layout.order`), and `(Slot<u8>, Slot<bool>)`
+gets another order than `(u8, bool)`. A struct has the same problem, which is why
+its partial form takes the order of the original (`partial.derive.layout`).
+
+A struct with a private field can't have a partial form if the struct itself is
+visible in more places. Whoever fills all fields makes the struct, and if the
+private field has no bytes, there is nothing to fill. Such a type is one slot in the
+types that contain it.
 
 The choice is made where the struct is declared. An implementation of `Partible`
 belongs to the package of the type or of the trait, so it is always in view there.
@@ -88,22 +96,26 @@ proofs, and none of them looks into a `Slot`. This RFC adds a sixth:
 
 > A `Slot<T>` that is `Init(x)` has the bytes and the obligations of `x`.
 
-From it and the steps for fields and elements follow the conversions for structs,
-tuples and arrays of any length, without a loop. From RFC 0187's rules for loans
-and owners follow those for `&`, `&mut` and `Box`. So `finish` needs no rule of its
-own. The derive writes ordinary code, and its proofs are checked.
+From it and the steps for fields and elements follow the conversions for structs
+and arrays of any length, without a loop. From RFC 0187's rules for loans
+and owners follow those for `&`, `&mut` and `Box`. So `finish` is a
+library function, and an implementation of `Partible` by hand has to prove its
+conversion. For a derived one the compiler supplies one fact, that the two structs
+have one layout.
 
 Going from `T` to `Partial<T>` always works by value and through `&`. Through `&mut`
 it doesn't (`partial.finish.mut`): the borrower could empty a slot, and the owner
 would still take the value for a whole `T`.
 
-### Empty slots at the end of a scope
+### When filling stops halfway
 
-No new rule is needed. `values.drop.union` and `ops.union` let a union be dropped
-where its variant is known, and `Uninit` drops as nothing, whatever `T` is. For a
-`Copy` type nothing has to be known, by what RFC 0121 says of unions that are
-`Copy`. For an array of other types a program shows which slots are filled, and
-drops or takes those.
+`values.drop.union` and `ops.union` let a union be dropped where its variant is
+known, and `Uninit` drops as nothing, whatever `T` is. For a `Copy` type nothing has
+to be known, by what RFC 0121 says of unions that are `Copy`. A partial struct is
+let go field by field in the same way (`partial.drop`), also when it holds a value
+with a destructor, which then runs. It can't be declared `!Discard`, as another
+struct with such fields must be: that would be an obligation of its own, which
+`finish` could not carry over to the original.
 
 ### What becomes trusted
 
@@ -117,21 +129,29 @@ drops or takes those.
 The heap needs nothing new. `Grant<Partial<T>, ..>` is the permission to a partly
 built object.
 
+### A vector's unused capacity
+
+`v.spare()` lends it as slots, and `commit(k)` makes the first `k` of them elements.
+It does not allocate, so it can't fail. Making room first is a function of its own
+in the library, `v.reserve(n)`, which takes the allocator and can fail like `push`.
+
 ## Rules
 
 | Rule | Examples |
 |---|---|
-| `partial.slot` | `litmus/partial/slot.accept.prvb`, `litmus/partial/slot.reject.prvb`, `litmus/partial/slot-written-twice.reject.prvb` |
+| `partial.slot` | `litmus/partial/slot-written-twice.reject.prvb`, `litmus/partial/slot.accept.prvb`, `litmus/partial/slot.reject.prvb` |
 | `partial.slot.layout` | `litmus/partial/slot-size.accept.prvb`, `litmus/partial/slot-size.reject.prvb` |
+| `partial.slot.repeat` | `litmus/partial/finish-empty.accept.prvb`, `litmus/partial/repeat.accept.prvb`, `litmus/partial/repeat.reject.prvb` |
 | `partial.slot.convert` | `litmus/partial/finish-array.accept.prvb`, `litmus/partial/finish-array.reject.prvb` |
 | `partial.trait` | `litmus/partial/generic.accept.prvb`, `litmus/partial/generic.reject.prvb` |
-| `partial.trait.std` | `litmus/partial/generic.accept.prvb`, `litmus/partial/no-implementation.reject.prvb` |
-| `partial.derive` | `litmus/partial/nested.accept.prvb`, `litmus/partial/nested.reject.prvb` |
-| `partial.derive.reject` | `litmus/partial/derive-with-enum-field.accept.prvb`, `litmus/partial/derive-on-enum.reject.prvb` |
+| `partial.trait.std` | `litmus/partial/generic.accept.prvb`, `litmus/partial/no-implementation.reject.prvb`, `litmus/partial/tuple.reject.prvb` |
+| `partial.derive` | `litmus/partial/derive-with-enum-field.accept.prvb`, `litmus/partial/nested.accept.prvb`, `litmus/partial/nested.reject.prvb` |
+| `partial.derive.reject` | `litmus/partial/derive-on-enum.reject.prvb`, `litmus/partial/derive-with-enum-field.accept.prvb`, `litmus/partial/derive-with-proof.reject.prvb`, `litmus/partial/private-field.reject.prvb` |
 | `partial.derive.layout` | `litmus/partial/finish-borrowed.accept.prvb`, `litmus/partial/lookalike.reject.prvb` |
-| `partial.finish` | `litmus/partial/finish.accept.prvb`, `litmus/partial/finish.reject.prvb` |
+| `partial.drop` | `litmus/partial/drop.accept.prvb`, `litmus/partial/drop.reject.prvb`, `litmus/partial/repeat.accept.prvb` |
+| `partial.finish` | `litmus/partial/finish-array.accept.prvb`, `litmus/partial/finish-array.reject.prvb`, `litmus/partial/finish-borrowed.accept.prvb`, `litmus/partial/finish-box.accept.prvb`, `litmus/partial/finish-empty.accept.prvb`, `litmus/partial/finish.accept.prvb`, `litmus/partial/finish.reject.prvb` |
 | `partial.finish.mut` | `litmus/partial/finish-borrowed.accept.prvb`, `litmus/partial/open-borrowed.reject.prvb` |
-| `partial.spare` | `litmus/partial/spare.accept.prvb`, `litmus/partial/spare.reject.prvb`, `litmus/partial/spare-not-ended.reject.prvb` |
+| `partial.spare` | `litmus/partial/spare-left.reject.prvb`, `litmus/partial/spare-not-ended.reject.prvb`, `litmus/partial/spare.accept.prvb`, `litmus/partial/spare.reject.prvb` |
 
 That no store is made can't be shown by an example that is accepted or rejected.
 The build tests it on the generated code.

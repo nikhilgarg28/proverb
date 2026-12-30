@@ -1,7 +1,9 @@
-//~ question: Can a reservation of unused capacity just go out of scope?
+//~ question: Can the loan of unused capacity just go out of scope?
 //~ spec: partial.spare
 //~ rfc: 0216
 
-fn two(v: &mut Vec<u8>) {
-    let r = v.reserve_spare(2); //~ error[P0311]: the reservation has to be ended with `commit`
+use std::alloc::Allocator;
+
+fn one<A: ?Discard + Allocator>(v: &mut Vec<u8, A>) {
+    let r = v.spare(); //~ error[P0311]: the loan has to be ended with `commit`
 }

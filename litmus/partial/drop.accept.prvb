@@ -1,0 +1,21 @@
+//~ question: Can a partly filled struct be taken apart when filling stops halfway?
+//~ spec: partial.drop
+//~ rfc: 0216
+
+use std::partial::Partible;
+
+#[derive(Partible)]
+struct Trip { days: u32, name: Name }
+
+struct Name { ticket: u32 }
+impl Drop for Name { fn drop(&mut self) {} }
+
+fn f(name: Name, days: Option<u32>) -> Option<Trip> {
+    let mut t = Trip::uninit();
+    t.name.write(name);
+    let Some(d) = days else {
+        return None; // drops the name, and nothing for `days`
+    };
+    t.days.write(d);
+    Some(std::partial::finish(t))
+}
