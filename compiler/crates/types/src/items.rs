@@ -362,6 +362,9 @@ pub struct FnSig {
     /// compiled program (`fn.erase`, RFC 0080).
     #[serde(default)]
     pub erase: bool,
+    /// `open logic fn` (`logic.fn.open`): proof search sees its body.
+    #[serde(default)]
+    pub open: bool,
     pub owner: Option<ImplId>,
     pub self_ty: Option<Ty>,
     pub trait_owner: Option<ItemId>,
@@ -6020,6 +6023,7 @@ fn constant_fn(
             .map(|t| t.span()),
         logic,
         erase: false,
+        open: false,
         owner: owner.map(|(id, _)| id),
         self_ty: imp.map(|i| i.self_ty),
         trait_owner: None,
@@ -6461,6 +6465,7 @@ fn function(
         ret_span,
         logic,
         erase: proverb_resolve::erase_attr(n, text),
+        open: n.child(K::OpenMark).is_some(),
         owner,
         self_ty,
         trait_owner: None,

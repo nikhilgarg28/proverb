@@ -1,0 +1,99 @@
+error[P0283]: `recursive` cannot be `open`
+ --> app/main.prvb:4:1
+  |
+4 | open logic fn recursive(n: Nat) -> Nat { if decide!(n === 0) { 0 } else { recursive(n - 1) } }
+  | ^^^^ written here
+  |                                                                           ---------------- the recursive call
+  |
+  = its body calls it, and a recursive body is never seen by proof search
+help: remove `open`; a proof can still open one application with `unfold!`
+
+error[P0283]: `measured` cannot be `open`
+ --> app/main.prvb:6:1
+  |
+6 | open logic fn measured(n: Nat) -> Nat { if h: decide!(n > 0) { measured(n - 1) } else { 0 } }
+  | ^^^^ written here
+  |
+  = a fn with `#[decreases]` is recursive, and a recursive body is never seen by proof search
+help: remove `open`; a proof can still open one application with `unfold!`
+
+error[P0283]: `bodiless` cannot be `open`
+ --> app/main.prvb:7:1
+  |
+7 | open logic fn bodiless(n: Nat) -> Nat;
+  | ^^^^ written here
+  |
+  = it has no body to see
+help: give it a body, or remove `open`
+
+error[P0283]: `counted` cannot be `open`
+  --> app/main.prvb:12:5
+   |
+12 |     open logic fn counted(self) -> Nat { self.counted() }
+   |     ^^^^ written here
+   |                                          -------------- the recursive call
+   |
+   = its body calls it, and a recursive body is never seen by proof search
+help: remove `open`; a proof can still open one application with `unfold!`
+
+error[P0258]: `spec` is `open` in `Store`, and not here
+  --> app/main.prvb:16:14
+   |
+10 |     open logic fn spec(self) -> Nat;
+   |                   ---- declared here
+...
+16 |     logic fn spec(self) -> Nat { 1 }
+   |              ^^^^ differs from the trait's declaration
+   |
+   = a member of an implementation has the signature its trait declares, with `Self` and the trait's parameters in place
+help: write `open logic fn`: the trait decides whether its member's body is seen by proof search
+
+error[P0258]: `plain` is `open` here, and not in `Store`
+  --> app/main.prvb:17:19
+   |
+11 |     logic fn plain(self) -> Nat;
+   |              ----- declared here
+...
+17 |     open logic fn plain(self) -> Nat { 2 }
+   |                   ^^^^^ differs from the trait's declaration
+   |
+   = a member of an implementation has the signature its trait declares, with `Self` and the trait's parameters in place
+help: remove `open`: the trait decides whether its member's body is seen by proof search
+
+error[P0283]: `spec` cannot be `open`
+  --> app/main.prvb:22:5
+   |
+22 |     open logic fn spec(self) -> Nat { self.spec() }
+   |     ^^^^ written here
+   |                                       ----------- the recursive call
+   |
+   = its body calls it, and a recursive body is never seen by proof search
+help: remove `open`; a proof can still open one application with `unfold!`
+
+error[P0257]: the open body of `spec` names the private field `v`
+  --> app/main.prvb:28:19
+   |
+28 |     open logic fn spec(self) -> Nat { let c = Cell { v: 0 }; c.spec() }
+   |                   ^^^^ some callers of `spec` cannot name `v`
+   |
+   = proofs that call an `open` fn rely on its body
+help: make `v` as visible as `spec`, or remove `open`
+
+error[P0257]: the open body of `first` names the private field `a`
+  --> app/main.prvb:44:19
+   |
+44 | pub open logic fn first(p: Snap<Pair>) -> Prop { p.a === 0 }
+   |                   ^^^^^ some callers of `first` cannot name `a`
+   |
+   = proofs that call an `open` fn rely on its body
+help: make `a` as visible as `first`, or remove `open`
+
+error[P0257]: the open body of `helped` names the private helper `inner`
+  --> app/main.prvb:47:19
+   |
+47 | pub open logic fn helped(n: Nat) -> Nat { inner(n) }
+   |                   ^^^^^^ some callers of `helped` cannot name `inner`
+   |
+   = proofs that call an `open` fn rely on its body
+help: make `inner` as visible as `helped`, or remove `open`
+
