@@ -46,7 +46,7 @@ fn a_trait_constant_of_a_known_type_is_a_value() {
     runs(
         "const SUM: u32 = <A as Block>::SIZE + B::SIZE;
 static KEPT: u32 = C::SIZE;
-struct T { at: [u8; C::WIDTH], more: [u8; A::HALF] }
+struct T { at: [u8; C::WIDTH], more: [u8; <A as Block>::HALF] }
 const BYTES: usize = size_of<T>();
 trait Block {
     const SIZE: u32 = 4 + 2;
