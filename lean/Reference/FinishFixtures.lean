@@ -284,7 +284,7 @@ def parse (cs : List (String × Nat)) : Parser (List Input) := do
       let fields ← commaList "}" do
         let x ← pop
         want ":"
-        return (x, ← ty cs)
+        return (x, ← ty cs (w.enums.map Prod.fst))
       w := {w with records := (name,{fields,copy := deriveCopy}) :: w.records}
     | "enum" =>
       let name ← pop
