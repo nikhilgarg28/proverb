@@ -1737,6 +1737,51 @@ def adtNotDiscard (w : World) (a : Adt) : Bool :=
         | some (.builtin _ "Discard") | some (.planned _ "Discard") => true
         | _ => false
 
+/-- Whether a trait declares its associated type `name` as `Copy`. -/
+def declaresCopyPart (w : World) (owner name : String) : Bool := (w.locate owner).any fun (fi, n) =>
+  let f := w.files[fi]!.src
+  (((f.child n "ItemList").map f.nodes).getD #[]).any fun a =>
+    f.kind a == "TypeItem" && ((f.child a "Ident").map f.text) == some name && (Queries.associatedClass w fi a).copy
+
+/-- Whether a declaration bounds its type parameter by `Copy`. -/
+def copyBound (w : World) (file : Nat) (g : Generic) : Bool :=
+  let tf := w.files[file]!
+  g.boundNodes.any fun b =>
+    ((tf.src.child b "PathType").bind (fun p => (segments tf.src p).1.back?)).any fun tok =>
+      match tf.names[tok]? with
+      | some (.builtin _ "Copy") | some (.planned _ "Copy") => true
+      | _ => false
+
+/-- Whether values of a type are copied rather than moved. -/
+partial def copyTy (t : Ty) : B Bool := do
+  match ← shallow t with
+  | .int _ | .float _ | .bool | .char | .never | .ptr _ | .fnPtr .. => return true
+  | .tuple ts => ts.allM copyTy
+  | .array e _ => copyTy e
+  | .adt key args =>
+    let w := (← read).w
+    let some a := w.adts[key]? | return false
+    if !a.copy then return false
+    -- a logical type holds nothing, and may contain itself directly
+    if hasClass w a.file a.node "Logical" then return true
+    -- where each of its parts is, at its arguments (`types.class.copy.param`)
+    let parts := (a.fields.toList.filter (!·.logical)).map (·.ty) ++ a.variants.toList.flatMap (·.2)
+    parts.allM fun part => do
+      let part := part.subst args.toArray
+      match part with
+      | .assoc owner name (receiver :: _) =>
+        if w.lang.get? "model" == some owner || declaresCopyPart w owner name then return true
+        -- what an implementation gives is not looked up here
+        return !(receiver matches .param _ | .assoc ..)
+      | .nat | .logicInt | .prop | .arrow .. | .snap _ | .proof | .any .. => return true
+      | _ => copyTy part
+  | .assoc owner name _ => return declaresCopyPart (← read).w owner name
+  | .param i =>
+    let cx ← read
+    let some g := (← scope).generics[i]? | return false
+    return g.copyClass || copyBound cx.w (← scope).file g
+  | _ => return false
+
 /-- Whether values of a type must be used exactly once
 (`types.class.discard`). -/
 partial def linearTy (t : Ty) : B Bool := do
@@ -1747,6 +1792,8 @@ partial def linearTy (t : Ty) : B Bool := do
     let w := (← read).w
     let some a := w.adts[key]? | return false
     if adtNotDiscard w a then return true
+    -- a `Copy` value is `Discard` (`types.class.copy`)
+    if a.copy && (← copyTy t) then return false
     let tf := w.files[a.file]!
     for (g, u) in a.generics.toList.zip args do
       if genericMaybeLinear tf g then
@@ -1828,51 +1875,6 @@ partial def positionalDropped (subs : Array Nat) (parts : List Ty) : B (Option N
       if let some found ← droppedPart s parts[i]! then return some found
   return none
 end
-
-/-- Whether a trait declares its associated type `name` as `Copy`. -/
-def declaresCopyPart (w : World) (owner name : String) : Bool := (w.locate owner).any fun (fi, n) =>
-  let f := w.files[fi]!.src
-  (((f.child n "ItemList").map f.nodes).getD #[]).any fun a =>
-    f.kind a == "TypeItem" && ((f.child a "Ident").map f.text) == some name && (Queries.associatedClass w fi a).copy
-
-/-- Whether a declaration bounds its type parameter by `Copy`. -/
-def copyBound (w : World) (file : Nat) (g : Generic) : Bool :=
-  let tf := w.files[file]!
-  g.boundNodes.any fun b =>
-    ((tf.src.child b "PathType").bind (fun p => (segments tf.src p).1.back?)).any fun tok =>
-      match tf.names[tok]? with
-      | some (.builtin _ "Copy") | some (.planned _ "Copy") => true
-      | _ => false
-
-/-- Whether values of a type are copied rather than moved. -/
-partial def copyTy (t : Ty) : B Bool := do
-  match ← shallow t with
-  | .int _ | .float _ | .bool | .char | .never | .ptr _ | .fnPtr .. => return true
-  | .tuple ts => ts.allM copyTy
-  | .array e _ => copyTy e
-  | .adt key args =>
-    let w := (← read).w
-    let some a := w.adts[key]? | return false
-    if !a.copy then return false
-    -- a logical type holds nothing, and may contain itself directly
-    if hasClass w a.file a.node "Logical" then return true
-    -- where each of its parts is, at its arguments (`types.class.copy.param`)
-    let parts := (a.fields.toList.filter (!·.logical)).map (·.ty) ++ a.variants.toList.flatMap (·.2)
-    parts.allM fun part => do
-      let part := part.subst args.toArray
-      match part with
-      | .assoc owner name (receiver :: _) =>
-        if w.lang.get? "model" == some owner || declaresCopyPart w owner name then return true
-        -- what an implementation gives is not looked up here
-        return !(receiver matches .param _ | .assoc ..)
-      | .nat | .logicInt | .prop | .arrow .. | .snap _ | .proof | .any .. => return true
-      | _ => copyTy part
-  | .assoc owner name _ => return declaresCopyPart (← read).w owner name
-  | .param i =>
-    let cx ← read
-    let some g := (← scope).generics[i]? | return false
-    return g.copyClass || copyBound cx.w (← scope).file g
-  | _ => return false
 
 /-- The fields a place selects from its root, outermost last; an index or a
 step selects an unknown part, so the path stops before it. -/

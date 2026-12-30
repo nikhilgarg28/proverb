@@ -1,0 +1,13 @@
+//~ question: May a struct hold a type declared `Copy` that has a linear value in it here?
+//~ spec: types.class.copy.param
+//~ spec: types.class.discard.fields
+
+#[derive(!Discard)]
+struct Ticket { id: u32 }
+
+#[derive(Copy)]
+struct Slot<T: ?Discard> { held: T }
+
+struct Desk { slot: Slot<Ticket> } //~ error[P0216]: `slot` holds a `Ticket`
+
+fn main() {}

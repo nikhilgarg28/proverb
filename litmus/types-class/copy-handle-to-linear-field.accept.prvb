@@ -1,0 +1,15 @@
+//~ question: May a struct hold a `Copy` handle to a linear type without declaring `!Discard`?
+//~ spec: types.class.copy
+//~ spec: types.class.discard.fields
+
+#[derive(!Discard)]
+struct Ticket { id: u32 }
+
+#[derive(Copy)]
+struct Handle<T: ?Discard> { at: Ptr<T> }
+
+struct Desk { first: Handle<Ticket>, last: Handle<Ticket> }
+
+fn swap(d: Desk) -> Desk { Desk { first: d.last, last: d.first } }
+
+fn main() {}
