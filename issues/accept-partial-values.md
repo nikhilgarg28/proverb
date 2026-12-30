@@ -12,8 +12,8 @@ Should partial values work as
 
 ## Options
 
-1. Yes (recommended). One step is added to the trusted core: a `Slot<T>` that is
-   `Init(x)` has the bytes of `x`.
+1. Yes (recommended). `std` gets one trusted fact, that a `Slot<T>` that is
+   `Init(x)` has the bytes of `x`. The core gets no rule.
 2. Only the slots, without the derive and the conversion. Arrays can then skip
    their initialization, but a full array of slots becomes an ordinary array only
    by a loop that copies it.
@@ -23,3 +23,6 @@ Should partial values work as
 ### 2026-12-30, project thread on `Partible` and partial values
 
 The owner called the design ready for implementation. This is its text as rules.
+
+Asked why the core needs a rule for this, and whether a trusted function would do,
+the text was changed: the fact about `Slot` is a trusted lemma of `std`.

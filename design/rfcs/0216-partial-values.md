@@ -13,8 +13,8 @@ time. A partial value is an ordinary value with a `Slot` at each leaf.
 one into the struct without running code.
 
 The owner called this design ready for implementation on 2026-12-30. What is still
-to be accepted is this text. One step is added to the trusted core, for `Slot`. It
-is a step of the conversions of RFC 0187, which is a draft of its own
+to be accepted is this text. No rule is added to the core. `std` gets one
+trusted fact about `Slot`, for the conversions of RFC 0187, which is a draft of its own
 ([PR 994](https://github.com/nikhilgarg28/proverb/pull/994)) and brings chapter 111
 with it. Nothing here has been
 built, and the examples have only been parsed.
@@ -93,11 +93,15 @@ is a change of its interface, like any implementation that others can see.
 
 RFC 0187 lets a program change the type of a value when it proves that the new
 type reads the same bytes and keeps every obligation. It has five steps for such
-proofs, and none of them looks into a `Slot`. This RFC adds a sixth:
+proofs, and none of them looks into a `Slot`. This RFC adds the missing fact, as a
+pair of trusted lemmas in `std`, one for each direction (`partial.slot.convert`):
 
 > A `Slot<T>` that is `Init(x)` has the bytes and the obligations of `x`.
 
-From it and the steps for fields and elements follow the conversions for structs
+The core needs no new rule for that. `finish` itself is not trusted: it works for
+every `Partible` type, so trusting it would be trusting each implementation.
+
+From this fact and the steps for fields and elements follow the conversions for structs
 and arrays of any length, without a loop. From RFC 0187's rules for loans
 and owners follow those for `&`, `&mut` and `Box`. So `finish` is a
 library function, and an implementation of `Partible` by hand has to prove its
@@ -121,7 +125,7 @@ struct with such fields must be: that would be an obligation of its own, which
 
 ### What becomes trusted
 
-- The `Slot` step in the kernel, with a proof in Lean from the way that a union
+- The two lemmas about `Slot` in `std`, with a proof in Lean from the way that a union
   without a run-time tag is laid out.
 - That the compiler gives a derived partial struct the layout of its original,
   which matters once the compiler is free to reorder fields. Without
@@ -171,10 +175,13 @@ The build tests it on the generated code.
 | Modules, compilation and caching | `SPartial` changes when `S` changes, or when a field's type gains or loses `Partible` |
 | C interoperability | None |
 | Diagnostics | A `finish` that is refused names the fields that were not written |
-| Trust model and Lean model | One step for `Slot`, proved in Lean, and the layout of a derived type |
+| Trust model and Lean model | Two trusted lemmas of `std` about `Slot`, proved in Lean, and the layout of a derived type |
 
 ## Alternatives
 
+- **The fact about `Slot` as a step in the core.** The first text had it so. The
+  same fact is trusted either way, and a lemma in `std` leaves the core as it is.
+- **`reinterpret` without a proof.** It would read slots that were never filled.
 - **A special `finish` in the core**, as built in
   [PR 233](https://github.com/nikhilgarg28/proverb/pull/233). It is a second
   mechanism beside RFC 0187 for the same thing, with its own relation between types.
