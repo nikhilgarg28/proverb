@@ -80,7 +80,7 @@ pub(super) fn relations<'a>(
         if [PARTIAL, EQUIV, EXACT, bytes::INTO, bytes::FROM, bytes::TRY]
             .contains(&format!("{}.interface", m.r#trait).as_str())
         {
-            relation_of(st, m.witness, &mut out);
+            relation_of(st, program, m.witness, &mut out);
         }
     }
     for d in program.definitions.iter().chain(more) {
@@ -105,7 +105,7 @@ pub(super) fn relations<'a>(
         if d.name.ends_with(".witness")
             && let Ok(id) = d.value.intern(st)
         {
-            relation_of(st, c::terms::TmId(id), &mut out);
+            relation_of(st, program, c::terms::TmId(id), &mut out);
         }
     }
     out
@@ -113,7 +113,7 @@ pub(super) fn relations<'a>(
 
 /// Adds to `out` what the witness `w`, open or a function of what it is
 /// open over, gives of the relation it is about.
-fn relation_of(st: &Store, mut w: Tm, out: &mut Relations) {
+fn relation_of(st: &Store, program: &c::Program, mut w: Tm, out: &mut Relations) {
     while let View::Lam { body, .. } = st.tm_view(w) {
         w = body;
     }
@@ -121,7 +121,7 @@ fn relation_of(st: &Store, mut w: Tm, out: &mut Relations) {
         return;
     };
     if matches!(interface, bytes::INTO | bytes::FROM | bytes::TRY) {
-        bytes::record(st, out, interface, w);
+        bytes::record(st, program, out, interface, w);
         return;
     }
     let Some((laws, _)) = members(interface) else {
@@ -336,15 +336,7 @@ impl Known<'_, '_> {
 /// The parameters and the fields of the written dictionary `dict` of the
 /// interface `name`.
 fn literal(st: &Store, dict: Tm, name: &str) -> Option<(TmIds, TmIds)> {
-    let count = match name {
-        // valid, reads, meaning, one, complete, sound. Runtime check
-        // is absent. Splitting one slot too late loses valid_tag and
-        // the universal reader law from the supertrait dictionary.
-        bytes::TRY => 6,
-        bytes::INTO => 4,
-        bytes::FROM => 1,
-        _ => members(name)?.1,
-    };
+    let count = members(name)?.1;
     let (f, _, args) = spine(st, dict)?;
     if f.strip_suffix(".mk") != Some(name) {
         return None;

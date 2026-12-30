@@ -3,8 +3,8 @@
 //! of a dictionary; neither its definition nor a byte is inspected.
 use super::super::term::{abstract_term, beta_head, each, eq_parts, plain_parts, rewrite_term};
 use super::{
-    Along, Known, Relations, Store, Terms, Tm, TmIds, View, c, fields, head_const, konst, literal,
-    mk, pi, project, spine,
+    Along, Known, Relations, Store, Terms, Tm, TmIds, View, c, fields, head_const, konst, mk, pi,
+    project, spine,
 };
 
 pub(super) const INTO: &str = "foundation::mem::IntoBytes.interface";
@@ -12,11 +12,49 @@ pub(super) const FROM: &str = "foundation::mem::FromBytes.interface";
 pub(super) const TRY: &str = "foundation::mem::TryFromBytes.interface";
 const PART: &str = "foundation::mem::part";
 
+/// Byte dictionaries have a dependent telescope. Use the parameter
+/// boundary of the declared constructor, so that adding a law after
+/// `valid` cannot silently select `reads` instead. Ignore partial or
+/// over-applied constructors. The proof kernel checks every use.
+fn literal(st: &Store, program: &c::Program, dict: Tm, interface: &str) -> Option<(TmIds, TmIds)> {
+    let (name, _, args) = spine(st, dict)?;
+    if name.strip_suffix(".mk") != Some(interface) {
+        return None;
+    }
+    let class = c::lookup::declared(&program.inductives, interface)?;
+    let [ctor] = class.ctors.as_slice() else {
+        return None;
+    };
+    if ctor.name != name {
+        return None;
+    }
+    let mut tail = &*ctor.r#type;
+    let mut arity = 0;
+    while let proverb_core::proof_kernel::Term::Pi { body, .. } = tail {
+        arity += 1;
+        tail = body;
+    }
+    if arity != args.len() {
+        return None;
+    }
+    let (params, fields) = args.split_at_checked(class.params as usize)?;
+    if fields.is_empty() {
+        return None;
+    }
+    Some((TmIds::from_slice(params), TmIds::from_slice(fields)))
+}
+
 /// The implementation of FromBytes supplies the law for its *super*
 /// dictionary's valid. In particular, no name is derived from a type's
 /// spelling or the order in which implementations were seen.
-pub(super) fn record(st: &Store, out: &mut Relations, interface: &str, w: Tm) {
-    let Some((params, fs)) = literal(st, w, interface) else {
+pub(super) fn record(
+    st: &Store,
+    program: &c::Program,
+    out: &mut Relations,
+    interface: &str,
+    w: Tm,
+) {
+    let Some((params, fs)) = literal(st, program, w, interface) else {
         return;
     };
     if interface == TRY {
@@ -28,7 +66,7 @@ pub(super) fn record(st: &Store, out: &mut Relations, interface: &str, w: Tm) {
     let (op, law, member) = match (interface, &params[..], &fs[..]) {
         (INTO, _, [bytes, count, ..]) => (*bytes, *count, "bytes_count"),
         (FROM, [.., reader], [any]) => {
-            let Some((_, fields)) = literal(st, *reader, TRY) else {
+            let Some((_, fields)) = literal(st, program, *reader, TRY) else {
                 return;
             };
             (fields[0], *any, "any")
@@ -71,7 +109,7 @@ impl Operation {
                 return None;
             }
             let actual = known.k.whnf(st, known.l, &dict).unwrap_or(dict);
-            if let Some((_, fs)) = literal(st, actual, interface) {
+            if let Some((_, fs)) = literal(st, known.k.program(), actual, interface) {
                 let (name, _, params) = spine(st, fs[0])?;
                 return Some((Self::Named(name.to_owned(), params), x));
             }
@@ -173,7 +211,7 @@ pub(super) fn from_evidence(
     }
     let reader = *params.last()?;
     let dict = known.k.whnf(st, known.l, &reader).unwrap_or(reader);
-    let (_, members) = literal(st, dict, TRY)?;
+    let (_, members) = literal(st, known.k.program(), dict, TRY)?;
     let (valid, _, args) = spine(st, members[0])?;
     let target = Operation::Named(valid.to_owned(), args);
     let any = target.law_at(known, st, "any", depth)?;
