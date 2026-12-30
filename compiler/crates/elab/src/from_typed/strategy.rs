@@ -413,12 +413,12 @@ pub(super) fn prove(
     hole: Tm,
     want: &c::LogicalTy,
 ) -> Result<Tm, Option<Why>> {
-    let (id, args) = mk::spine(st, hole);
-    if let (View::Hole { id }, [asks, ..]) = (st.tm_view(id), args.as_slice())
+    let (head, args) = mk::spine(st, hole);
+    if let (View::Hole { .. }, [asks, ..]) = (st.tm_view(head), args.as_slice())
         && is_const(st, *asks, INDEX)
         && let Some(want) = prop_of(want)
     {
-        return index_bound::prove(search, id, k, st, l, want);
+        return index_bound::prove(search, k, st, l, want);
     }
     by_strategy(search, k, st, l, hole, want).map_err(Some)
 }
@@ -803,7 +803,7 @@ impl Host<'_, '_> {
         let mut known = vec![];
         for (x, ty) in l.iter() {
             // what elaboration notes for itself
-            if [search::END_FACT, search::WRITTEN_FACT, "$rewrite"]
+            if [search::END_FACT, search::CONTINUED_FACT]
                 .iter()
                 .any(|p| x.starts_with(p))
             {

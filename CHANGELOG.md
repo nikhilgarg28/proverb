@@ -5,6 +5,12 @@ only the current rules; the history lives here.
 
 ## 2026-12-30
 
+### Const parameters of any plain type in the core (RFC 0211, accepted)
+
+- A const argument in the core is a finished value of the parameter's type, such as `true`, `'x'` or a text, or a const parameter
+  (`core.syntax.const.arg`). Two are the same when they are equal part by part (`core.check.const.arg`).
+- The type of a const parameter may not lead back to the declaration that has the parameter (`types.param.const`).
+
 ### Constants need no declaration in the core (RFC 0210, accepted)
 
 - A constant with parameters is a logic fn and a function in the core, and so is a constant of a trait
@@ -61,6 +67,15 @@ only the current rules; the history lives here.
 - On x86-64, a fence for the compiler alone keeps a `Relaxed` read before later stores (`trusted.atomics`).
 
 ## 2026-12-26
+
+### `measure`, for recursion on lists and trees (RFC 0154, accepted, not on main yet)
+
+- The number that the compiler gives each value of a struct or enum, so that a recursive logic fn can say
+  why it ends, is `T::measure(x)` and `T::measure_by(x, ..)`, not `size` and `size_by`
+  (`types.logical.size`, `types.snapshot.size`).
+- A type's own member of that name wins. It was the error P0219.
+- `measure_by` asks for a function only for a type parameter whose values the type holds, and an array
+  counts as the list of its elements.
 
 ### Which logic bodies proofs see (RFC 0063, accepted, being built)
 
