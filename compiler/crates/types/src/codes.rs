@@ -268,4 +268,5 @@ pub const ALL: &[Code] = &[
     OPEN_NAMES_HIDDEN,
     OPEN_DIFFERS,
     OPEN_MISPLACED,
+    CONSTANT_CIRCLE,
 ];

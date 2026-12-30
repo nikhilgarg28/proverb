@@ -10140,7 +10140,6 @@ fn chapter13_live_a_proof_follows_the_value_of_a_static() {
 
 /// An array length that names a constant of an implementation is another one
 /// after an edit of that constant, also where only its file was written.
-#[cfg(feature = "kv")]
 #[test]
 fn chapter13_live_a_length_follows_a_constant_of_an_implementation() {
     let w = Workspace::new();
@@ -10155,8 +10154,7 @@ fn chapter13_live_a_length_follows_a_constant_of_an_implementation() {
          fn read() -> u32 { if ALL == 4 { 4 } else if ALL == 8 { 8 } else { 1 } }
          #[test] fn report() -> Result<(), u32> { Err(read()) }",
     );
-    let mut command = w.command(&["test", "--session", "--timings", "report"]);
-    command.env("PROVERB_KV_DIR", w.0.join("db"));
+    let command = w.command(&["test", "--session", "--timings", "report"]);
     let (mut child, mut request) = live_session(command, w.0.join("stderr"));
     let edits = [
         ("pub const SIZE: usize = 4;", Some(4)),
