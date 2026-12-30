@@ -1243,3 +1243,69 @@ fn main() -> u32 { read(Word { n: 42 }) }
 "#,
     );
 }
+
+#[test]
+fn only_the_defining_module_can_supply_the_private_construction_step() {
+    let w = workspace::Workspace::new();
+    std::fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"app\"\n");
+    w.write(
+        "src/gate.prvb",
+        r#"
+use foundation::mem::reinterprets;
+#[repr(transparent)]
+pub struct Id { pub n: u32, seal: () }
+
+#[attr(Erase)]
+fn certify<A: ?Discard, B: ?Discard>(a: Snap<A>, b: Snap<B>)
+    needs(@(reinterprets<A, B>(a, b)))
+    gives(@(reinterprets<A, B>(a, b)))
+{}
+
+#[attr(Erase)]
+pub fn authorize(a: Snap<u32>, b: Snap<Id>)
+    needs(@(a === b.n))
+    gives(@(reinterprets<u32, Id>(a, b)))
+{
+    certify<u32, Id>(a, b);
+}
+"#,
+    );
+    let client = r#"
+use foundation::mem::reinterpret;
+use crate::gate::{Id, authorize};
+mod gate;
+
+fn make(n: u32, y: Snap<Id>) -> Id
+    needs(@(snap!(n) === y.n))
+{
+    authorize(snap!(n), y);
+    reinterpret(n, y)
+}
+
+fn main() {}
+"#;
+    let check = |source: &str| {
+        w.write("src/main.prvb", source);
+        w.run(&["check", "--manifest-path", "Proverb.toml", "--offline"])
+    };
+    let ok = check(client);
+    assert!(
+        ok.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ok.stderr)
+    );
+
+    // Keep exactly the same snapshot and numeric equality. A private
+    // unit field still requires authority from its defining module.
+    let no_proof = client
+        .replace("{Id, authorize}", "Id")
+        .replace("authorize(snap!(n), y);", "");
+    let out = check(&no_proof);
+    let reason = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success());
+    assert!(
+        reason.contains("P0312") && reason.contains("constructor is private"),
+        "{reason}"
+    );
+}
