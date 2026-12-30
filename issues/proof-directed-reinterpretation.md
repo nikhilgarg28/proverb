@@ -387,3 +387,50 @@ the proof of the UTF-8 recurrence. The kernel checks the dependent
 pair in each case. A 64-bit big-endian run of the compiler front end
 and Core checker checked and replayed the integer, float, character and
 text proofs. This run does not exercise a big-endian machine backend.
+
+### 2026-12-30, checking the actual bytes of a loan
+
+A named `same_parts` result can now be passed directly to `parts_back`.
+The checker retains that result and adds the equations from a successful
+visible projection separately. The regression at `6812ab59` previously
+failed. All 45 structural tests then passed together.
+
+At `46e8646c`, `TryFromBytes::complete` constructs an existential witness
+given validity and a fitting layout. Primitive, slice and array proofs
+supply the witnesses for the corresponding implementations. Record
+derives open each field's existential, prove the erased fields in order
+and build the record inside the proof. A tagged union opens just the
+selected case. An enum with a writer additionally needs the digits of
+the tested tag to agree with the writer. Rewriting the two known tag
+equalities explicitly avoids unbounded reduction of a symbolic word.
+These pieces do no work in the runtime validator.
+
+The byte selector uses this witness, the reader's meaning and uniqueness
+laws and the writer's exact image. The carve change takes a reading for
+the live prefix. Spare capacity still has a separate extent proof.
+`request_common` and `checked_reading` in
+[ByteCertificate](../lean/Proverb/CoreSpec/ByteCertificate.lean) explain
+where the machine uses the exact same byte list. The production audit
+checked 84 theorems and rejected 22 mutations. Two of the mutations
+substitute an empty list for the actual input.
+
+The reference paths at `b6cc2a5a` pass a conditional reading at the loan's
+extent. A checked reference uses the validator on the exact byte slice.
+An aligned middle uses the universal reader given its length. On release
+an exclusive reference requires the owner's universal reader for the
+replacement's image. An isolated standard library check admitted the
+proofs and rejected replacing the call to `B::check` by `true` with
+P0312. This work leaves the existing trusted address, extent, split
+and lifetime rules in place. No trusted declaration was added.
+An ordinary helper over a type parameter did not carry the byte count
+rule for unsized receivers. Keeping the proof at the actual view or
+slice retains the correct rule.
+
+The first release comparison after extending the pilot found a repeatable
+regression for 1,000 distinct array lengths. All nine alternating pairs
+missed the budget, with a median CPU increase of 17.47%. Cachegrind
+measured 1,993,479,636 instructions against 1,772,649,958 on the control.
+The change at `6440fa99` checks the exact type arguments once and supplies
+the conclusion directly when no condition remains. Replacing each of the
+16 arguments in turn still fails the test. The pilot results do not
+establish the performance of this expanded build.
