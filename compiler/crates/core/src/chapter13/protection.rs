@@ -93,6 +93,8 @@ pub fn record(
 // The fact exists for one argument, during both filling and replay.
 // No declaration, constructor or fixed layout alone proves its premise.
 pub const INTRO: &str = "#image.intro";
+pub const RESULT: &str = "#parts.result.";
+pub const RELATED: &str = "foundation::mem::related";
 const RELATION: &str = "foundation::mem::reinterprets";
 
 /// Keep the entire typed array, including its length. Even an empty
@@ -336,6 +338,45 @@ pub(super) fn parts_need(
             r#type: mk::pi(st, q, conclusion),
         }),
     )
+}
+
+/// Authorize the result equations only from the sealed relation at
+/// the two actual types. Retain the telescope around both the required
+/// evidence and its conclusion (Kernel.Protection.resultElim).
+pub(super) fn result_elim(
+    k: &Kernel<'_>,
+    st: &mut Store,
+    inst: &Inst,
+    result: &LogicalTy,
+    equations: LogicalTy,
+) -> Option<LogicalTy> {
+    use super::terms::{Terms, View};
+    let LogicalTy::Ty { r#type: mut p } = *result else {
+        return None;
+    };
+    let LogicalTy::Ty { r#type: q } = equations else {
+        return None;
+    };
+    let mut binders = vec![];
+    while let View::Pi { domain, body } = st.tm_view(p) {
+        binders.push(domain);
+        p = body;
+    }
+    let args = mk::args_of::<18>(st, p, super::coerce::rules::SAME)?;
+    if !sealed(k, RELATED, 18) || mk::spine(st, p).0 != mk::c(st, super::coerce::rules::SAME, &[]) {
+        return None;
+    }
+    canonical_pair(k, st, inst, &args)?;
+    let head = mk::c(st, RELATED, &[]);
+    let relation = mk::apps(st, head, args);
+    let premise = binders
+        .into_iter()
+        .rev()
+        .fold(relation, |r, d| mk::pi(st, d, r));
+    let body = shift(st, q, 1);
+    Some(LogicalTy::Ty {
+        r#type: mk::pi(st, premise, body),
+    })
 }
 
 /// Transport.trans. Only combine actual proofs. This checks every
@@ -627,7 +668,9 @@ mod tests {
         p.definitions.push(d.clone());
         assert!(!installed(&Kernel::new(&mut st, &p)));
         d.opaque_body = true;
-        p.definitions.set(0, d);
+        p.definitions.set(0, d.clone());
+        d.name = RELATED.into();
+        p.definitions.push(d);
         let k = Kernel::new(&mut st, &p);
         let inst = Inst {
             types: vec![("A".into(), word), ("B".into(), named("Number"))],
@@ -660,10 +703,28 @@ mod tests {
         let original = fact(&mut st, "vault", &args).expect("visible payload");
         args[17] = mk::var(&mut st, "z");
         assert_ne!(fact(&mut st, "vault", &args), Some(original));
+        args[17] = y;
+        // A matching result name only introduces an implication.
+        // The proof has to pass its actual witness to parts_related.
+        let same = mk::c(&mut st, super::super::coerce::rules::SAME, &[]);
+        let related = mk::c(&mut st, RELATED, &[]);
+        let premise = mk::apps(&mut st, related, args.iter().copied());
+        let project = |st: &mut Store, args: &[Tm]| {
+            let result = LogicalTy::Ty {
+                r#type: mk::apps(st, same, args.iter().copied()),
+            };
+            result_elim(&k, st, &inst, &result, LogicalTy::Ty { r#type: projected })
+        };
+        let expected = mk::pi(&mut st, premise, projected);
+        assert_eq!(
+            project(&mut st, &args),
+            Some(LogicalTy::Ty { r#type: expected })
+        );
         for i in 0..16 {
             let mut forged = args.clone();
             forged[i] = mk::var(&mut st, "wrong");
             assert_eq!(fact(&mut st, "vault", &forged), None, "argument {i}");
+            assert_eq!(project(&mut st, &forged), None, "result argument {i}");
         }
     }
 

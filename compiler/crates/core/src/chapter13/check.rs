@@ -2391,8 +2391,8 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             let a = k.subst(self.st, &inst, a);
             use super::coerce::rules::{Call, Position, entry};
             // A caller may pass the named guarantee to another lemma.
-            // Keep its declared type even when structural replay also
-            // supplies the equations for the corresponding fields.
+            // Replay supplies an elimination rule for the sealed
+            // relation. Using it still requires a proof of that relation.
             let extra = entry(
                 k,
                 self.st,
@@ -2404,12 +2404,13 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 },
                 &a,
                 &mut None,
-            );
+            )
+            .and_then(|q| super::protection::result_elim(k, self.st, &inst, &a, q));
             s.logic.push((x.clone(), a));
-            if let Some(eq) = extra {
-                let label = format!("#parts.result.{x}");
+            if let Some(elim) = extra {
+                let label = format!("{}{x}", super::protection::RESULT);
                 if !s.has_name(&label) {
-                    s.logic.push((label, eq));
+                    s.logic.push((label, elim));
                 }
             }
             inst = inst.bind(w, var(self.st, x));

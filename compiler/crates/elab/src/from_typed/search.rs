@@ -614,6 +614,58 @@ fn stopped(
     super::linear::prove(k, st, l, goal).err()
 }
 
+/// Project the forward relation from a named guarantee, applying the
+/// proof to the same bound variables as the result. Only the resulting
+/// kernel term, including the library projection, survives elaboration.
+fn result_equations(
+    st: &mut Store,
+    name: &str,
+    label: &str,
+    rule: &c::LogicalTy,
+) -> Option<(Tm, Tm)> {
+    let (mut premise, equations) = implication(st, prop_of(rule)?)?;
+    let mut domains = vec![];
+    while let Some((d, body)) = pi(st, premise) {
+        domains.push(d);
+        premise = body;
+    }
+    let args = mk::args_of::<18>(st, premise, c::protection::RELATED)?;
+    let mut h = mk::var(st, name);
+    for i in (0..u32::try_from(domains.len()).ok()?).rev() {
+        let v = mk::bound(st, i);
+        h = mk::app(st, h, v);
+    }
+    let f = mk::c(st, "foundation::mem::parts_related", &[]);
+    let projector = mk::apps(st, f, args);
+    let proof = mk::app(st, projector, h);
+    let proof = domains
+        .into_iter()
+        .rev()
+        .fold(proof, |p, d| mk::lam(st, d, p));
+    let elim = mk::var(st, label);
+    Some((mk::app(st, elim, proof), equations))
+}
+
+/// Expose equations to ordinary search, leaving the original result
+/// binding available as evidence. Substitute each proof back into the
+/// solution before it can leave the search. Replay only sees the rule.
+fn project_results(
+    st: &mut Store,
+    l: &mut std::borrow::Cow<'_, [(String, c::LogicalTy)]>,
+) -> Vec<(String, Tm)> {
+    let mut proofs = Vec::new();
+    for i in 0..l.len() {
+        let (label, rule) = &l[i];
+        if let Some(name) = label.strip_prefix(c::protection::RESULT)
+            && let Some((proof, equations)) = result_equations(st, name, label, rule)
+        {
+            proofs.push((label.clone(), proof));
+            l.to_mut()[i].1 = prop(equations);
+        }
+    }
+    proofs
+}
+
 impl c::check::Search for FactSearch {
     fn solve(
         &self,
@@ -636,22 +688,23 @@ impl c::check::Search for FactSearch {
             return Err(None);
         };
         let kernel = context.kernel;
-        let l = visible(l);
+        let mut l = visible(l);
+        let projections = project_results(st, &mut l);
         if let Some(request) = context.request {
             let proof = super::strategy::prove(self, kernel, st, &l, request, a);
-            return proof.map_err(Some);
+            return proof.map(|p| p.subst(st, &projections)).map_err(Some);
         }
         let found = solve_id(id, kernel, st, &l, a);
         // The kernel reads no goal about such a value, so a proof found
         // for one fails its check.
         if unrepresented(st, a) {
             return match found {
-                Ok(p) if kernel.check(st, &l, &p, a).is_ok() => Ok(p),
+                Ok(p) if kernel.check(st, &l, &p, a).is_ok() => Ok(p.subst(st, &projections)),
                 _ => Err(Some(Why::Note(UNREPRESENTED.into()))),
             };
         }
         let why = match found {
-            Ok(p) => return Ok(p),
+            Ok(p) => return Ok(p.subst(st, &projections)),
             Err(why) => why,
         };
         if !super::holes::is_written(id)
@@ -680,7 +733,8 @@ impl c::check::Search for FactSearch {
         t: &c::Tm,
         a: &c::LogicalTy,
     ) -> Result<Vec<(u32, c::Tm)>, Option<Why>> {
-        let l = visible(l);
+        let mut l = visible(l);
+        let projections = project_results(st, &mut l);
         // The outermost proof hole has no preceding substitutions and
         // no binders to cross. Keep the same use-site check as proofs().
         if let Some((id, ty, hole)) = super::holes::hole_at(st, *t)
@@ -691,11 +745,15 @@ impl c::check::Search for FactSearch {
             let proof =
                 super::strategy::prove(self, context.kernel, st, &l, hole, &goal).map_err(Some)?;
             return match context.kernel.has_type(st, &l, &proof, &goal) {
-                true => Ok(vec![(id, proof)]),
+                true => Ok(vec![(id, proof.subst(st, &projections))]),
                 false => Err(None),
             };
         }
-        complete_holes(self, context.kernel, st, &l, *t, a)
+        let mut filled = complete_holes(self, context.kernel, st, &l, *t, a)?;
+        for (_, proof) in &mut filled {
+            *proof = proof.subst(st, &projections);
+        }
+        Ok(filled)
     }
 
     fn stated(

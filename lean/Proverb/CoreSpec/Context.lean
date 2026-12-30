@@ -444,8 +444,8 @@ structure Logic (Tm LT : Type) where
   /-- Only a loan of a real place has the trusted byte bound. -/
   partsEntry : Bool → Option String → List (String × LT) → Inst Tm LT → LT → LT :=
     fun _ _ _ _ A => A
-  /-- Additional equations at a structural result. The result variable
-  retains the type declared by the callee. -/
+  /-- An elimination rule for the sealed relation at a structural result.
+  The result variable retains the type declared by the callee. -/
   partsResult : Option String → List (String × LT) → Inst Tm LT → LT → Option LT :=
     fun _ _ _ _ => none
   /-- Given a replayed side condition, return the actual goal and
@@ -975,9 +975,9 @@ def givesScope (S : State Tm LT) (K : Logic Tm LT) (σ : Inst Tm LT) (x : String
   let S' := S.addLogic [(x,A)]
   match K.partsResult S.module S.logic σ A with
   | none => S'
-  | some eq =>
+  | some elim =>
     let label := "#parts.result." ++ x
-    if S'.names.contains label then S' else S'.addLogic [(label,eq)]
+    if S'.names.contains label then S' else S'.addLogic [(label,elim)]
 
 def imageScope (S : State Tm LT) (K : Logic Tm LT) (σ : Inst Tm LT) (A : LT)
     (intro : Option LT) : State Tm LT :=

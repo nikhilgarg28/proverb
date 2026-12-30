@@ -5652,6 +5652,31 @@ def consequent : KTm → KTm
   | .pi _ rest => consequent rest
   | t => t
 
+/-- Only the sealed relation on the actual types can authorize the
+field equations. A result whose name is `same_parts` does not suffice.
+Keep every enclosing binder on both sides of the implication. -/
+def relatedPremise (P : Program) (σ : Inst KTm KTy) (p : KTm) : Option KTm := do
+  if let .pi domain body := p then
+    return .pi domain (← relatedPremise P σ body)
+  let (name,args) ← MatchParts.call p []
+  guard (name == MatchParts.sameParts && args.length == 18)
+  let related := "foundation::mem::related"
+  guard (installed P related)
+  let find (t : KTm) := σ.types.find? fun (_, T) => exactTerm P T == t
+  let (_, A) ← find (← args[4]?)
+  let (_, B) ← find (← args[12]?)
+  guard (MatchParts.relation P name A B (args.drop 16) == p)
+  return apps (c related) args
+
+/-- The proof term must apply this implication to a proof of the
+relation. Foundation's projection provides that proof from the result. -/
+def resultElim (K : Logic KTm KTy) (P : Program) (m : Option String)
+    (L : MatchParts.Facts) (σ : Inst KTm KTy) (a : KTy) : Option KTy := do
+  let .ty q ← MatchParts.entry K P true false m L σ a | none
+  let .ty p := a | none
+  let premise ← relatedPremise P σ p
+  return .ty (.pi premise (q.lift 1 0))
+
 /-- For a structural validity or restoration proof the replayed side
 condition is only a premise. Preserve the entire original conclusion,
 including its binders. In particular an existing proof needs no route.
@@ -5752,7 +5777,7 @@ def logic (P : Program) : Logic KTm KTy :=
   { K with
     takesLoan := MatchParts.takesLoan P
     partsEntry := fun loan m L σ a => (MatchParts.entry K P false loan m L σ a).getD a
-    partsResult := MatchParts.entry K P true false
+    partsResult := Protection.resultElim K P
     partsNeed := Protection.partsNeed P
     imageIntro := Protection.introduction K P }
 

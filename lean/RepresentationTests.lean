@@ -32,15 +32,31 @@ private def introductions (base : Program) : Bool := Id.run do
   let relation : Proverb.ProofKernel.Definition :=
     {name := "foundation::mem::reinterprets", type := telescope 18,
      value := .constant "True" [], opaqueBody := true}
-  let P := {base with structs := [sealedRecord], definitions := [relation]}
+  let related := {relation with name := "foundation::mem::related"}
+  let P := {base with structs := [sealedRecord], definitions := [relation,related]}
   let K := logic P
   let dst := named "Header"
   let σ : Inst KTm KTy := {types := [("A",word),("B",dst)]}
-  -- A named result is a proof at its declared type, even when the
-  -- identity case also yields a direct equality. A collision cannot
-  -- replace an earlier proof in the caller's scope.
-  let same := KTy.ty (MatchParts.relation P MatchParts.sameParts word word [.var "x",.var "y"])
-  let extra := KTy.ty (eq (image P word) (.var "x") (.var "y"))
+  -- The public result retains its type. The only added fact requires
+  -- the forward relation at the same arguments. Neither the public
+  -- name nor an arbitrary definition of the private name suffices.
+  let args := [KTm.var "x",KTm.var "y"]
+  let goal := MatchParts.relation P MatchParts.sameParts word word args
+  let same := KTy.ty goal
+  let domain := MatchParts.relation P related.name word word args
+  let extra := KTy.ty (.pi domain (eq (image P word) (.var "x") (.var "y")))
+  for ds in [[], [{related with opaqueBody := false}], [{related with type := telescope 17}]] do
+    let bad := logic {P with definitions := ds}
+    if (bad.partsResult none [] σ same).isSome then return false
+  let some (_,xs) := MatchParts.call goal [] | return false
+  for i in [:16] do
+    let forged := KTy.ty (apps (c MatchParts.sameParts) (xs.set i (c "wrong")))
+    if (K.partsResult none [] σ forged).isSome then return false
+  let quantified := MatchParts.relation P MatchParts.sameParts word word [.bound 0,.var "y"]
+  let expected := MatchParts.relation P related.name word word [.bound 0,.var "y"]
+  let some (.ty (.pi premise _)) := K.partsResult none [] σ (.ty (.pi (image P word) quantified))
+    | return false
+  unless premise == .pi (image P word) expected do return false
   let S : State KTm KTy := {}
   let label := "#parts.result.h"
   unless (S.givesScope K σ "h" same).logic == [("h",same),(label,extra)] do return false

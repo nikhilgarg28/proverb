@@ -334,6 +334,16 @@ pub logic fn parts_back<A: ?Discard, B: ?Discard>(
     prove!(_) by |g: Goal| g.search(names!(same_parts))
 }
 
+// A result authorizes equations only through this projection. The
+// converse would also have to establish both uniqueness conditions.
+logic fn parts_related<A: ?Discard, B: ?Discard>(
+    a: Snap<A>,
+    b: Snap<B>,
+    h: @(same_parts<A, B>(a, b)),
+) -> @(related<A, B>(a, b)) {
+    prove!(_) by |g: Goal| g.search(names!(same_parts, image))
+}
+
 pub logic fn parts_one<A: ?Discard, B: ?Discard>(
     a: Snap<A>,
     b: Snap<B>,
