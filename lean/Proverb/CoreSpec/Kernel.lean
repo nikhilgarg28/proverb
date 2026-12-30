@@ -1682,6 +1682,8 @@ structure Reached where
 /-- The declarations of a program over the kernel logic. -/
 structure Program where
   env : Lean.Environment
+  /-- A context already checked by the proof kernel, when checking a body against a replayed library. -/
+  proofContext : Option ProofKernel.Admitted := none
   /-- A missing header denotes the original 64-bit corpus. -/
   pointerWidth? : Option Nat := none
   /-- How the target aligns scalars. -/
@@ -4380,16 +4382,18 @@ where
     -- kernel refuses it (`core.syntax.decls`)
     return { s with inductives := s.inductives ++ P.inductives.filter (!s.done.contains ·.name) }
 
+def Program.checkTerm (P : Program) (term type : KTerm) : Except String Unit :=
+  match P.proofContext with
+  | some A => A.check term type
+  | none => ProofKernel.check P.env ⟨P.inductives, P.definitions, P.reserved, term, type⟩
+
 /-- `L |- t : A`, by the kernel. -/
 def check (P : Program) (L : List (String × KTy)) (t : KTm) (A : KTy) : Except String Unit := do
   let L := scopeContext P ++ L
   let (names, types) := telescope P.types L
   let term ← lower P.types L names [] t
   let type ← lowerTy P.types L names [] A
-  ProofKernel.check P.env
-    { inductives := P.inductives, definitions := P.definitions, reserved := P.reserved
-      term := closeLam types term
-      type := closePi types type }
+  P.checkTerm (closeLam types term) (closePi types type)
 
 /-- `t` with its free variables at or above `cutoff` raised by `n`. -/
 def shiftFrom (n cutoff : Nat) (t : KTerm) : KTerm :=
@@ -4407,7 +4411,10 @@ it. The type inferred for the closed term binds each variable by a `Pi`,
 and a defined one by a `let` or not at all (its value put in its place):
 a type that does not bind a defined variable is weakened past it. -/
 def inferUnder (P : Program) (types : List Entry) (t : KTerm) : Except String KTerm := do
-  let mut type ← ProofKernel.infer P.env P.definitions (closeLam types t) P.inductives P.reserved
+  let term := closeLam types t
+  let mut type ← match P.proofContext with
+    | some A => A.infer term
+    | none => ProofKernel.infer P.env P.definitions term P.inductives P.reserved
   let mut missing : List Bool := []
   for (_, v) in types do
     match v, type with
@@ -4427,10 +4434,8 @@ def sameTerm (P : Program) (types : List Entry) (a b : KTerm) : Except String Un
   if a == b then return
   let A ← inferUnder P types a
   let .sort u ← inferUnder P types A | throw "the type of an index is not in a universe"
-  ProofKernel.check P.env
-    { inductives := P.inductives, definitions := P.definitions, reserved := P.reserved
-      term := closeLam types (kapps (kc "Eq.refl" [u]) [A, a])
-      type := closePi types (kapps (kc "Eq" [u]) [A, a, b]) }
+  P.checkTerm (closeLam types (kapps (kc "Eq.refl" [u]) [A, a]))
+    (closePi types (kapps (kc "Eq" [u]) [A, a, b]))
 
 /-- Two logical terms the kernel converts to each other, given `L`
 (`core.check.join`). -/
@@ -4512,10 +4517,8 @@ def convertible (P : Program) (L : List (String × KTy)) (A B : KTy) : Except St
   | _, _ =>
     let a ← lowerTy P.types L names [] A
     let b ← lowerTy P.types L names [] B
-    ProofKernel.check P.env
-      { inductives := P.inductives, definitions := P.definitions, reserved := P.reserved
-        term := closeLam types (.lam a (.bound 0))
-        type := closePi types (.pi a (RuntimeModel.shift 1 b)) }
+    P.checkTerm (closeLam types (.lam a (.bound 0)))
+      (closePi types (.pi a (RuntimeModel.shift 1 b)))
 
 def accepted : Except String Unit → Bool
   | .ok _ => true

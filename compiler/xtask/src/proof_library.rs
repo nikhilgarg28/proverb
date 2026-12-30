@@ -29,6 +29,16 @@ pub fn compare(root: &Path) -> bool {
     reported(library(root))
 }
 
+/// Write the same checked proof declarations as `diff-library`.
+pub fn export_declarations(path: &Path) -> Result<(), String> {
+    let mut st = c::new_store();
+    let (_, _, logic) = proverb_sysroot::elaborated(&mut st, Target::LITTLE_64, 0)?;
+    let mut out = Output::default();
+    let json = out.declarations(&logic.declarations(), (0, 0))?;
+    fs::write(path.with_extension("terms"), out.terms.write()).map_err(|e| e.to_string())?;
+    fs::write(path.with_extension("proof.json"), json.to_string()).map_err(|e| e.to_string())
+}
+
 /// The example programs whose path has `only` in it, or all.
 pub fn compare_programs(root: &Path, only: Option<&str>) -> bool {
     reported(programs(root, only))

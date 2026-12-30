@@ -57,6 +57,16 @@ private def fieldKnown (row : KTm) (field : String) : Bool :=
 #guard !fieldKnown (indexedRow "List.get" [.var "h"]) "missing"
 #guard !fieldKnown (indexedRow "List.modify" [.var "h"]) "value"
 
+-- The source projection used by the shared model cannot stand in for
+-- Core's proof-bearing read of an element of a u32[4].
+run_cmd do
+  let K := logic (Integers.withIntegers {env := ← Lean.getEnv})
+  let source := K.part (.var "xs") (.elem (.nat 0))
+  let core := K.elem (.array (.int 32 false false) (.lit 4)) (.var "xs") (.nat 0) (.var "h")
+  unless source == .unrepresented "an element of a sequence, read by elem" &&
+      source != core && core.anyVar (· == "h") do
+    throwError "expected an unrepresented source projection and a proof-bearing Core read"
+
 -- Float bit conversion has no proof parameter and never changes width.
 private def bitsOK (a b : Ty) : Bool :=
   intrinsicOk .floatBits (primSig .floatBits [a] b)
