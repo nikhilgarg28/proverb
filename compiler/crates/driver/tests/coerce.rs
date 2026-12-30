@@ -1049,3 +1049,46 @@ fn main() {}
         "the whole layout and its parts must fit the target",
     );
 }
+
+#[test]
+fn a_conversion_can_be_certified_for_all_input_snapshots() {
+    runs::runs(
+        r#"
+use foundation::mem::{reinterpret, reinterprets};
+
+fn map_image<A: ?Discard, B: ?Discard>(x: A, as_b: Snap<A> -> Snap<B>) -> (out: B)
+    needs(ok: @(forall |a: Snap<A>| reinterprets<A, B>(a, as_b(a))))
+    gives(@(snap!(out) === as_b(snap!(x))))
+{
+    let a = snap!(x);
+    reinterpret<A, B>(x, as_b(a)) # (ok(a))
+}
+
+#[repr(C)] struct Field { data: u32 }
+fn main() -> u32 {
+    let out = map_image<u32, Field>(42, |a: Snap<u32>| Field { data: a });
+    out.data
+}
+"#,
+    );
+}
+
+#[test]
+fn a_constant_projection_cannot_justify_a_universal_conversion() {
+    runs::refused(
+        r#"
+use foundation::mem::reinterprets;
+
+fn all<A: ?Discard, B: ?Discard>(as_b: Snap<A> -> Snap<B>)
+    needs(@(forall |a: Snap<A>| reinterprets<A, B>(a, as_b(a))))
+{}
+
+#[repr(C)] struct Field { data: u32 }
+fn main() {
+    all<u32, Field>(|_a: Snap<u32>| Field { data: 42 });
+}
+"#,
+        "P0312",
+        "cannot prove the target image",
+    );
+}

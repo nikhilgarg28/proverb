@@ -312,12 +312,23 @@ pub(super) fn introduction(
     let LogicalTy::Ty { r#type: p } = *goal else {
         return None;
     };
-    let args = mk::args_of::<18>(st, p, RELATION)?;
-    if !installed(k) || mk::spine(st, p).0 != mk::c(st, RELATION, &[]) {
+    use super::terms::{Terms, View};
+    // The side condition must quantify over the very same snapshots.
+    // This includes any proofs bound by implications in the premise.
+    let mut binders = Vec::new();
+    let mut tail = p;
+    while let View::Pi { domain, body } = st.tm_view(tail) {
+        binders.push(domain);
+        tail = body;
+    }
+    let args = mk::args_of::<18>(st, tail, RELATION)?;
+    if !installed(k) || mk::spine(st, tail).0 != mk::c(st, RELATION, &[]) {
         return None;
     }
     let (a, b) = canonical_pair(k, st, inst, &args)?;
-    if let Some(domain) = via(st, facts, &args) {
+    if binders.is_empty()
+        && let Some(domain) = via(st, facts, &args)
+    {
         let body = shift(st, p, 1);
         return Some(LogicalTy::Ty {
             r#type: mk::pi(st, domain, body),
@@ -330,6 +341,10 @@ pub(super) fn introduction(
             return None;
         }
     };
+    let domain = binders
+        .into_iter()
+        .rev()
+        .fold(domain, |result, d| mk::pi(st, d, result));
     *mismatch = Some("cannot prove the target image from the corresponding source fields".into());
     let body = shift(st, p, 1);
     Some(LogicalTy::Ty {

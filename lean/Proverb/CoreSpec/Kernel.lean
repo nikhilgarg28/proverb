@@ -5681,11 +5681,13 @@ def via (facts : MatchParts.Facts) (args : List KTm) : Option KTm := do
           return andProp p q
   none
 
-/-- This supplies a conditional theorem. The proof argument itself
-still checks at the original proposition in both judgments. -/
-def introduction (K : Logic KTm KTy) (P : Program) (m : Option String)
-    (facts : MatchParts.Facts) (σ : Inst KTm KTy) (goal : KTy) : Option KTy := do
-  let .ty p := goal | none
+/-- Rebuild all enclosing quantifiers and implications around the
+field obligations. The body uses the same bound variables throughout.
+A fact outside this telescope cannot stand for its bound witnesses. -/
+def imagePremise (K : Logic KTm KTy) (P : Program) (m : Option String)
+    (facts : MatchParts.Facts) (σ : Inst KTm KTy) (p : KTm) : Option KTm := do
+  if let .pi domain body := p then
+    return .pi domain (← imagePremise K P m [] σ body)
   let ("foundation::mem::reinterprets",args) ← MatchParts.call p [] | none
   guard (args.length == 18 && installed P)
   let find (t : KTm) := σ.types.find? fun (_, T) => exactTerm P T == t
@@ -5694,12 +5696,12 @@ def introduction (K : Logic KTm KTy) (P : Program) (m : Option String)
   let (x,y) := (← args[16]?, ← args[17]?)
   guard (MatchParts.relation P "foundation::mem::reinterprets" A B [x,y] == p)
   if let some both := via facts args then
-    return .ty (.pi both (p.lift 1 0))
+    return both
   guard (fitsAt P 64 A && fitsAt P 64 B)
   -- Equality suffices for an intact value. A caller who can open a
   -- record can also change pure history even at the very same type.
   if A == B && (x == y || (exposed K P m A x).isNone) then
-    return .ty (.pi (eq (image P A) x y) (p.lift 1 0))
+    return eq (image P A) x y
   let layout ← (Storage.bytesOf P A).toOption
   guard (layout == (← (Storage.bytesOf P B).toOption))
   let left ← exposed K P m A x
@@ -5708,7 +5710,15 @@ def introduction (K : Logic KTm KTy) (P : Program) (m : Option String)
   let goals ← (left.zip right).mapM fun ((t,a),(u,b)) => do
     guard (t == u)
     return eq (image P t) a b
-  return .ty (.pi (MatchParts.all goals) (p.lift 1 0))
+  return MatchParts.all goals
+
+/-- This supplies a conditional theorem. The proof argument itself
+still checks at the original proposition in both judgments. -/
+def introduction (K : Logic KTm KTy) (P : Program) (m : Option String)
+    (facts : MatchParts.Facts) (σ : Inst KTm KTy) (goal : KTy) : Option KTy := do
+  let .ty p := goal | none
+  let premise ← imagePremise K P m facts σ p
+  return .ty (.pi premise (p.lift 1 0))
 
 end Protection
 
