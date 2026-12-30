@@ -681,6 +681,18 @@ pub(super) fn beta_head(st: &mut Store, t: Tm) -> Tm {
     }
 }
 
+/// `t` with every redex in it reduced, under its binders too.
+pub(super) fn beta_all(st: &mut Store, t: Tm) -> Tm {
+    replace(st, t, &|_, _| false, &mut |st, u, _| {
+        let (f, args) = mk::spine(st, u);
+        if args.is_empty() || !matches!(st.tm_view(f), View::Lam { .. }) {
+            return None;
+        }
+        let reduced = beta_head(st, u);
+        Some(beta_all(st, reduced))
+    })
+}
+
 /// An equation `h : t = v` at the type `ty`, of universe `level`.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Along {
