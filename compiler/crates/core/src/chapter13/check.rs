@@ -8592,6 +8592,23 @@ fn function_bodies<'a>(p: &'a Program, base: Option<&Program>) -> Chk<BodyIndex<
         Rule::SyntaxDecls,
         "unsupported scalar alignment"
     );
+    // One entry for each named data type in D (core.ctx). Struct,
+    // enum and union lookups use the same name. Include the checked
+    // prefix so an extension cannot change what a library name means.
+    let mut data = crate::intern::FxSet::default();
+    data.reserve(p.structs.len() + p.enums.len());
+    for name in p
+        .structs
+        .iter()
+        .map(|d| &d.name)
+        .chain(p.enums.iter().map(|d| &d.name))
+    {
+        if !data.insert(name) {
+            return Err(
+                CoreError::new(Rule::SyntaxDecls, "duplicate type declaration").in_decl(name),
+            );
+        }
+    }
     let functions = Functions::new(p);
     if let Some(name) = &functions.duplicate {
         return Err(

@@ -53,5 +53,8 @@ proverb-testkit = { path = "../testkit" }
 libc = "0.2"
 jitter = { path = "../../../jitter" }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
+
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1", features = ["event", "fs", "net", "param", "process", "stdio", "time"] }

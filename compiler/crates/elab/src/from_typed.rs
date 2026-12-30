@@ -3740,8 +3740,9 @@ fn elaborate_with_reads(
                 }
                 None => None,
             };
-            let interface = match iface {
-                Some(i) => i.family(env),
+            let assocs = iface.map_or(&tr.assocs, |i| &i.assocs);
+            let (interface, slots) = match iface {
+                Some(i) => (i.family(env), env.adt_slots(&i.name)),
                 None => trivial_interface(&tys, d, tr)?,
             };
             let interface = c::tree::id(st, &interface);
@@ -3774,9 +3775,6 @@ fn elaborate_with_reads(
                         .collect()
                 })
                 .unwrap_or_default();
-            let slots = iface
-                .map(|i| env.adt_slots(&i.name))
-                .unwrap_or_else(|| trivial_slots(env, &name));
             let trait_decl = c::TraitDecl {
                 param_decls: tys.ty_params(st, d.node, &tr.type_params)?,
                 marked_params: std::iter::once("Self")
@@ -3785,9 +3783,8 @@ fn elaborate_with_reads(
                     .filter(|(i, _)| slots.contains(i))
                     .map(|(_, n)| c::Name::new(n))
                     .collect(),
-                marked_assocs: iface
-                    .into_iter()
-                    .flat_map(|i| &i.assocs)
+                marked_assocs: assocs
+                    .iter()
                     .enumerate()
                     .filter(|(j, _)| slots.contains(&(1 + tr.type_params.len() + j)))
                     .map(|(_, n)| c::Name::new(n))
@@ -3810,9 +3807,7 @@ fn elaborate_with_reads(
                         ))
                     })
                     .collect::<R<_>>()?,
-                assocs: (iface.map_or(&tr.assocs, |i| &i.assocs).iter())
-                    .map(c::Name::from)
-                    .collect(),
+                assocs: assocs.iter().map(c::Name::from).collect(),
                 // a supertrait's associated type is what the supertrait says
                 maybe_linear_assocs: tr
                     .assoc_decls
@@ -3827,8 +3822,7 @@ fn elaborate_with_reads(
                             .map(c::Name::from),
                     )
                     .collect(),
-                lent_assocs: iface
-                    .map_or(&tr.assocs, |i| &i.assocs)
+                lent_assocs: assocs
                     .iter()
                     .filter(|n| t::lent_assoc(super_assoc(n).map_or(n, |(_, n)| n)))
                     .map(c::Name::from)
@@ -4915,17 +4909,11 @@ fn over_domains(domains: Vec<(String, c::TmTree)>, body: c::TmTree) -> c::TmTree
 /// receiver, the trait's arguments and its associated types, every interface
 /// is `PUnit`, and every implementation's witness is its one value
 /// (`TraitDecl.dictTy`).
-fn trivial_slots(env: &Env, path: &str) -> Vec<usize> {
-    env.type_levels
-        .get(path)
-        .into_iter()
-        .flat_map(|s| &s.params)
-        .enumerate()
-        .filter_map(|(j, (_, marked))| marked.then_some(j))
-        .collect()
-}
-
-fn trivial_interface(tys: &Types<'_>, d: &t::TypedDecl, tr: &t::TraitDecl) -> R<c::TmTree> {
+fn trivial_interface(
+    tys: &Types<'_>,
+    d: &t::TypedDecl,
+    tr: &t::TraitDecl,
+) -> R<(c::TmTree, Vec<usize>)> {
     let families = assoc_families(tys, d, tr)?;
     let path = d.path_of(d.path);
     let types = std::iter::once("Self")
@@ -4938,12 +4926,28 @@ fn trivial_interface(tys: &Types<'_>, d: &t::TypedDecl, tr: &t::TraitDecl) -> R<
             (x, family.unwrap_or(c::TmTree::Sort { u: 1.into() }))
         })
         .collect();
-    for (i, slot) in trivial_slots(tys.env, path).into_iter().enumerate() {
+    // Core instantiates the marked domains in binder order. Indexed
+    // associated types keep their family domains instead of a sort.
+    let mut slots = Vec::new();
+    if let Some(sig) = tys.env.type_levels.get(path) {
+        for (i, (_, marked)) in sig.params.iter().enumerate() {
+            if *marked {
+                slots.push(i);
+            }
+        }
+        for (j, name) in tr.assocs.iter().enumerate() {
+            let slot = sig.params.len() + j;
+            if sig.assocs.contains(name) && !families.contains_key(&domains[slot].0) {
+                slots.push(slot);
+            }
+        }
+    }
+    for (i, &slot) in slots.iter().enumerate() {
         domains[slot].1 = c::TmTree::Sort {
             u: proverb_core::proof_kernel::Level::param(i as u32),
         };
     }
-    Ok(over_domains(domains, c::tree::c("PUnit", &[1])))
+    Ok((over_domains(domains, c::tree::c("PUnit", &[1])), slots))
 }
 
 /// The variable for the model of `Self`'s associated type `n` in the

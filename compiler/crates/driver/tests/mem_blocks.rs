@@ -78,9 +78,10 @@ fn main() -> u32 needs(Heap, Abort) {
 }
 
 /// A block is at a multiple of its alignment in every place a value can be.
-/// `mprotect` fails unless its argument is at a page's start.
+/// `mprotect` fails unless its argument is at a page's start, and a page is
+/// larger than the 4 KiB here on macOS.
 #[test]
-#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[cfg(target_os = "linux")]
 fn a_block_has_the_alignment_written() {
     runs(
         r#"

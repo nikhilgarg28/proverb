@@ -225,6 +225,10 @@ fn a_program_runs_as_the_command_and_not_in_the_daemon() {
         ("--jit", "/memfd:jitter-"),
         ("--aot", executable.to_str().unwrap()),
     ] {
+        // Only there does a program run from memory.
+        if code == "--jit" && !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+            continue;
+        }
         let mut command = w.start(&["run", code]);
         if cfg!(target_os = "linux") {
             let maps = format!("/proc/{}/maps", command.id());
@@ -390,7 +394,7 @@ fn a_command_goes_on_from_what_the_others_did() {
 
 /// A command finds everything done that a save made necessary, and nobody saw
 /// any of it before.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 fn a_saved_source_is_checked_before_the_next_command() {
     let program = |one: &str| {

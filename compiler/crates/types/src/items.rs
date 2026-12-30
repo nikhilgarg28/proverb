@@ -542,6 +542,11 @@ pub struct ImplSig {
     /// Ordinary trait type arguments. Logical positions are omitted; None
     /// explicitly records a head this stage cannot represent yet.
     pub interface_args: Option<Vec<Ty>>,
+    /// Written arguments of a trait with const parameters. The declaration
+    /// check needs their original positions even when the selection engine
+    /// cannot represent the trait application yet (gen.impl.const).
+    #[serde(default)]
+    pub(crate) const_trait_arguments: Box<[(GenericKind, Ty)]>,
     /// The trait's logical arguments, in order (`impl<a: AllocId>
     /// Tagged<a> for Owned<a>`): selection and coherence ignore them
     /// (`gen.impl.coherence`), the typed tree carries them.
@@ -5750,6 +5755,9 @@ impl ImplSig {
         for t in self.interface_args.iter_mut().flatten() {
             *t = mv(*t);
         }
+        for (_, ty) in &mut self.const_trait_arguments {
+            *ty = mv(*ty);
+        }
         let logical = self.logical_tys.iter_mut().flatten();
         for t in self.interface_indices.iter_mut().chain(logical) {
             *t = mv(*t);
@@ -6025,6 +6033,7 @@ fn implementation(
         Some((reader.def(file, last.index())?, last.text(text).to_string()))
     });
     let mut interface_indices = Vec::new();
+    let mut const_trait_arguments = Box::default();
     let interface_args: Option<Vec<Ty>> = match (iface, interface.as_ref()) {
         (Some(path), Some((Def::Item(id), _))) => {
             let parameters = sigs.coherence_parameters.entry(*id).or_insert_with(|| {
@@ -6044,6 +6053,13 @@ fn implementation(
                         interface_indices.push(lower.trait_argument(argument, Some(parameter)));
                     }
                 }
+            }
+            if parameters.contains(&GenericKind::Const) {
+                const_trait_arguments = parameters
+                    .iter()
+                    .copied()
+                    .zip(args.iter().copied())
+                    .collect();
             }
             lower.trait_defaults(*id, &declared, &mut args, self_ty);
             if args.len() != parameters.len() || parameters.contains(&GenericKind::Const) {
@@ -6129,6 +6145,7 @@ fn implementation(
         self_ty,
         interface,
         interface_args,
+        const_trait_arguments,
         interface_indices,
         generics: generics.clone(),
         logical_tys,
