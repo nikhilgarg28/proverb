@@ -1,6 +1,6 @@
 # RFC 0216: Partial values
 
-- **Status:** draft
+- **Status:** proposed
 - **Issue:** issues/accept-partial-values.md
 - **Supersedes:** none
 
@@ -15,7 +15,8 @@ one into the struct without running code.
 The owner called this design ready for implementation on 2026-12-30. What is still
 to be accepted is this text. One step is added to the trusted core, for `Slot`. It
 is a step of the conversions of RFC 0187, which is a draft of its own
-([PR 994](https://github.com/nikhilgarg28/proverb/pull/994)). Nothing here has been
+([PR 994](https://github.com/nikhilgarg28/proverb/pull/994)) and brings chapter 111
+with it. Nothing here has been
 built, and the examples have only been parsed.
 
 ## Motivation
@@ -104,7 +105,8 @@ conversion. For a derived one the compiler supplies one fact, that the two struc
 have one layout.
 
 Going from `T` to `Partial<T>` always works by value and through `&`. Through `&mut`
-it doesn't (`partial.finish.mut`): the borrower could empty a slot, and the owner
+it doesn't (`partial.finish.mut`), since a loan has to map back whatever the
+borrower leaves (`reprchange.write`). The borrower could empty a slot, and the owner
 would still take the value for a whole `T`.
 
 ### When filling stops halfway
@@ -139,17 +141,19 @@ in the library, `v.reserve(n)`, which takes the allocator and can fail like `pus
 
 | Rule | Examples |
 |---|---|
-| `partial.slot` | `litmus/partial/slot-written-twice.reject.prvb`, `litmus/partial/slot.accept.prvb`, `litmus/partial/slot.reject.prvb` |
+| `partial.slot` | `litmus/partial/slot-get-mut.accept.prvb`, `litmus/partial/slot-in-slot.reject.prvb`, `litmus/partial/slot-written-twice.reject.prvb`, `litmus/partial/slot.accept.prvb`, `litmus/partial/slot.reject.prvb` |
+| `partial.slot.discard` | `litmus/partial/slot-discard.accept.prvb`, `litmus/partial/slot-discard.reject.prvb` |
 | `partial.slot.layout` | `litmus/partial/slot-size.accept.prvb`, `litmus/partial/slot-size.reject.prvb` |
-| `partial.slot.repeat` | `litmus/partial/finish-empty.accept.prvb`, `litmus/partial/repeat.accept.prvb`, `litmus/partial/repeat.reject.prvb` |
+| `partial.slot.repeat` | `litmus/partial/array-of-structs.accept.prvb`, `litmus/partial/finish-empty.accept.prvb`, `litmus/partial/repeat.accept.prvb`, `litmus/partial/repeat.reject.prvb` |
 | `partial.slot.convert` | `litmus/partial/finish-array.accept.prvb`, `litmus/partial/finish-array.reject.prvb` |
 | `partial.trait` | `litmus/partial/generic.accept.prvb`, `litmus/partial/generic.reject.prvb` |
 | `partial.trait.std` | `litmus/partial/generic.accept.prvb`, `litmus/partial/no-implementation.reject.prvb`, `litmus/partial/tuple.reject.prvb` |
+| `partial.trait.array` | `litmus/partial/array-of-structs.accept.prvb`, `litmus/partial/array-of-structs.reject.prvb` |
 | `partial.derive` | `litmus/partial/derive-with-enum-field.accept.prvb`, `litmus/partial/nested.accept.prvb`, `litmus/partial/nested.reject.prvb` |
-| `partial.derive.reject` | `litmus/partial/derive-on-enum.reject.prvb`, `litmus/partial/derive-with-enum-field.accept.prvb`, `litmus/partial/derive-with-proof.reject.prvb`, `litmus/partial/private-field.reject.prvb` |
+| `partial.derive.reject` | `litmus/partial/derive-on-enum.reject.prvb`, `litmus/partial/derive-with-drop.reject.prvb`, `litmus/partial/derive-with-enum-field.accept.prvb`, `litmus/partial/derive-with-proof.reject.prvb`, `litmus/partial/private-field.reject.prvb` |
 | `partial.derive.layout` | `litmus/partial/finish-borrowed.accept.prvb`, `litmus/partial/lookalike.reject.prvb` |
 | `partial.drop` | `litmus/partial/drop.accept.prvb`, `litmus/partial/drop.reject.prvb`, `litmus/partial/repeat.accept.prvb` |
-| `partial.finish` | `litmus/partial/finish-array.accept.prvb`, `litmus/partial/finish-array.reject.prvb`, `litmus/partial/finish-borrowed.accept.prvb`, `litmus/partial/finish-box.accept.prvb`, `litmus/partial/finish-empty.accept.prvb`, `litmus/partial/finish.accept.prvb`, `litmus/partial/finish.reject.prvb` |
+| `partial.finish` | `litmus/partial/finish-array.accept.prvb`, `litmus/partial/finish-array.reject.prvb`, `litmus/partial/finish-borrowed.accept.prvb`, `litmus/partial/finish-box.accept.prvb`, `litmus/partial/finish-empty.accept.prvb`, `litmus/partial/finish-slice.accept.prvb`, `litmus/partial/finish.accept.prvb`, `litmus/partial/finish.reject.prvb` |
 | `partial.finish.mut` | `litmus/partial/finish-borrowed.accept.prvb`, `litmus/partial/open-borrowed.reject.prvb` |
 | `partial.spare` | `litmus/partial/spare-left.reject.prvb`, `litmus/partial/spare-not-ended.reject.prvb`, `litmus/partial/spare.accept.prvb`, `litmus/partial/spare.reject.prvb` |
 
@@ -162,7 +166,7 @@ The build tests it on the generated code.
 |---|---|
 | Types and interfaces | One new trait, a derive that declares a type, and a type alias |
 | Contracts, logic and proofs | A function can take `&mut PointPartial` and promise which fields it fills. Proofs about many elements depend on the speed of proofs about arrays (RFC 0214) |
-| Ownership and permissions | A slot that is `Init` holds what its value holds. Nothing can be lost: a slot whose variant isn't known can't be dropped unless its type is `Copy` |
+| Ownership and permissions | A slot that is `Init` holds what its value holds. `Slot<T>` is `Discard` only where letting a `T` go does nothing. Nothing can be lost: a slot whose variant isn't known can't be dropped unless its type is `Copy` |
 | Erasure and runtime behavior | Which variant a slot is exists in proofs only. No flag, no store for `Uninit`, no code for a conversion |
 | Modules, compilation and caching | `SPartial` changes when `S` changes, or when a field's type gains or loses `Partible` |
 | C interoperability | None |

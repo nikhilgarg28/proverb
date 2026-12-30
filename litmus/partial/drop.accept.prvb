@@ -8,7 +8,12 @@ use std::partial::Partible;
 struct Trip { days: u32, name: Name }
 
 struct Name { ticket: u32 }
-impl Drop for Name { fn drop(&mut self) {} }
+impl Drop for Name {
+    type Needs = ();
+    type NeedsMut = ();
+    type Gives = ();
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}
+}
 
 fn f(name: Name, days: Option<u32>) -> Option<Trip> {
     let mut t = Trip::uninit();

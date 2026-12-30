@@ -865,10 +865,12 @@ partial.finish	outside the fragment
 partial.finish.mut	outside the fragment
 partial.slot	outside the fragment
 partial.slot.convert	outside the fragment
+partial.slot.discard	outside the fragment
 partial.slot.layout	outside the fragment
 partial.slot.repeat	outside the fragment
 partial.spare	outside the fragment
 partial.trait	outside the fragment
+partial.trait.array	outside the fragment
 partial.trait.std	outside the fragment
 perm.asset	outside the fragment
 perm.charter	outside the fragment

@@ -2,9 +2,11 @@
 //~ spec: partial.finish.mut
 //~ rfc: 0216
 
-use foundation::mem::Coerce;
-use std::partial::Slot;
+use std::partial::{Partible, Partial};
 
-fn f(x: &mut u32) {
-    let s: &mut Slot<u32> = x.coerce_mut(); //~ error[P0312]: a `Slot` that is `Uninit` is no `u32`
+#[derive(Partible)]
+struct Point { x: u32, y: u64 }
+
+fn f(x: &mut Point) {
+    let _p: &mut Partial<Point> = x; //~ error[P0200]: the borrower could leave a field `Uninit`
 }

@@ -1,0 +1,11 @@
+//~ question: Can the filled slots of a slice be lent as values?
+//~ spec: partial.finish
+//~ rfc: 0216
+
+use std::partial::Slot;
+
+fn f(s: &mut [Slot<u32>]) -> &mut [u32]
+    needs(@(forall |i: Nat| i < len(s) ==> matches!(s[i], Slot::Init(_))))
+{
+    s.finish_mut()
+}

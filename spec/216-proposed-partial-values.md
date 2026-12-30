@@ -1,7 +1,7 @@
 # 216. Proposed: partial values (RFC 0216)
 
 **The rules in this chapter are from
-[RFC 0216](../design/rfcs/0216-partial-values.md), a draft that the owner has not
+[RFC 0216](../design/rfcs/0216-partial-values.md), which the owner has not
 accepted.** The conversions build on
 [RFC 0187](../design/rfcs/README.md), which is a draft too, and wait for it.
 
@@ -11,6 +11,7 @@ On acceptance these rules make an exception to rules that stand elsewhere:
 |---|---|
 | `layout.order` | The struct that `partial.derive` declares takes the order of the original (`partial.derive.layout`) |
 | `types.class.discard.fields`, `values.drop.fields` | That struct may have a field that is not `Discard` without saying so (`partial.drop`) |
+| `values.drop.discard` | A union is `Discard` only as `partial.slot.discard` says, and a derived partial struct or an array of slots is let go as `partial.drop` says. For slots known to be `Uninit` that does what `forget_empty` does (`mem.inline.forget`) |
 | `gen.derive` | `Partible` is derived by the compiler, as `Copy` is, and not from a shape |
 
 r[partial.slot]
@@ -20,6 +21,10 @@ leaves `Init(x)`. `s.get()` and `s.get_mut()` require `Init(x)` and lend `x`; wh
 a `&mut` loan ends, `s` is `Init` of what it left. `s.take()` requires `Init(x)`,
 gives `x` and leaves `Uninit`.
 
+r[partial.slot.discard]
+`Slot<T>` is `Discard` only where letting a `T` go does nothing. So a slot of a type
+with a destructor can't be given to code that lets go of any `Discard` value.
+
 r[partial.slot.layout]
 `Slot<T>` has the size and the alignment of `T`, for every `T`, and the payload is
 at offset 0. Making `Slot::Uninit` writes no byte, and neither does making
@@ -27,7 +32,8 @@ at offset 0. Making `Slot::Uninit` writes no byte, and neither does making
 
 r[partial.slot.repeat]
 `[Slot::Uninit; N]` is an array of `N` slots that are each `Uninit`, for every `T`,
-also one that is not `Copy`.
+also one that is not `Copy`. `[T::uninit(); N]` is the same for a `Partible` type
+`T`: `N` values that are each `T::nothing()`, for which no byte is written.
 
 r[partial.slot.convert]
 For every snapshot `x` of `T`, `reinterprets<Slot<T>, T>(Slot::Init(x), x)` and
@@ -71,6 +77,12 @@ The integer types, the floats, `bool` and `char` are `Partible` with
 `[Partial<T>; N]`. A tuple is not: the order of its parts in memory depends on
 their types (`layout.order`), so a tuple of slots can have another one.
 
+r[partial.trait.array]
+For an array the members go by the elements. `full(p)` says that each `p[i]` is
+full. The lemmas `nothing_at`, `opened_at` and `value_at` of `std::partial` say that
+the element at `i` of `nothing()`, `opened(v)` and `value(p, h)` is `T::nothing()`,
+`T::opened(v[i])` and `T::value(p[i], _)`. Proof search uses them.
+
 r[partial.derive]
 `#[derive(Partible)]` on a struct `S` declares `SPartial`, with the parameters and
 the visibility of `S`, and implements `Partible` for `S`. `SPartial` has the
@@ -103,17 +115,20 @@ The compiler supplies this fact, which the conversions of `partial.trait` rest o
 
 r[partial.drop]
 `SPartial` is `Discard` exactly where all its fields are, and has no obligation
-beside theirs. A place of that type goes out of scope as its fields do, one by
-one: a slot is let go where it is known to be `Uninit`, or `Init` of a value that
+beside theirs. Wherever a value of that type is let go, at the end of a scope, by an
+assignment over it or by `let _ = p`, that is done field by
+field: a slot is let go where it is known to be `Uninit`, or `Init` of a value that
 can be let go, or where it is `Copy`. So does an array of slots, with one fact for
 all elements where they are not `Copy`.
 
 r[partial.finish]
 `std::partial::finish<T>(p)` takes a `Partial<T>` with a proof of `T::full(p)` and
 returns the `v` with `T::opened(v) === p`, which is the only one. `open<T>(v)` takes a `T` and returns
-`T::opened(v)`. Both have forms for `&`, and for `Box` in the same allocation.
-`finish` has one for `&mut`: when the loan ends, the partial value is `opened` of
-what it left. `[Slot<T>; N]` and `&mut [Slot<T>]` have the same for any `T`. None
+`T::opened(v)`, with a proof that it is `full`. `finish_ref` and `open_ref` do so for
+a `&`, within what `reprchange.borrow` allows, and `finish_box` and `open_box` for a
+`Box`, in the same allocation. `finish_mut` lends a full partial value as a
+`&mut T`: when the loan ends, the partial value is `opened` of what it left, and
+`full`. `[Slot<T>; N]` and `&mut [Slot<T>]` have the same for any `T`. None
 of them runs any code but the move of its argument.
 
 r[partial.finish.mut]
@@ -123,6 +138,7 @@ slot `Uninit`.
 r[partial.spare]
 `v.spare()` borrows a `Vec<T, A>` by `&mut` and lends the part of its capacity that
 is not in use, with every slot `Uninit`. It allocates nothing. `r.slots()` is a
-`&mut [Slot<T>]` of it. The result is `!Discard`, and only `r.commit(k)` ends it,
+`&mut [Slot<T>]` of it: its elements are the slots as they are, and the slots are
+then what the loan left. The result is `!Discard`, and only `r.commit(k)` ends it,
 which requires that the first `k` slots are `Init` and the others `Uninit`. The
 vector then has those `k` values after the ones it had.
