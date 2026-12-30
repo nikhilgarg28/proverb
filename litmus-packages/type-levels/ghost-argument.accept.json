@@ -1,0 +1,13 @@
+{
+  "question": "May a function that runs take a record as a ghost argument of any logical type?",
+  "spec": [
+    "logic.level.param",
+    "core.level.check"
+  ],
+  "rfc": "0159",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use foundation::marker::{Copy, Logical};\nuse foundation::typed::Rec;\n\nfn ignore<S: Logical + Copy>(a: S) -> u32 { 42 }\n\nfn f(a: Rec) -> u32 { ignore<Rec>(a) }\n"
+  }
+}

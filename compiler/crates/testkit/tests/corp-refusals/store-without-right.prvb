@@ -1,0 +1,40 @@
+// May a Corp allow a store because its books hold afterwards, without saying that the claim allows a write there? No (`corp.apart`).
+
+use foundation::corp::{Corp, alone, keeps_of, stores, stores_of, view};
+use foundation::logical::Snap;
+use foundation::marker::typeid;
+use foundation::mem::Loc;
+use foundation::perm::Charter;
+use foundation::typed::{Mem, copyable, store, stored};
+
+// The books hold after the store, and `y` owns the place. But a store of the
+// value that is there already leaves the books as they are, so they don't say
+// that nobody reads the place meanwhile.
+logic fn without_a_right<K: Corp, T: ?Discard>(
+    x: <K as Corp>::Stake,
+    a: Loc,
+    v: Snap<T>,
+    y: <K as Corp>::Stake,
+    owner: @(copyable<T>() === false ==> alone<K>(y, a)),
+    held: @(
+        forall |m: Mem|
+            forall |rest: <K as Corp>::Stake|
+                K::books(view(m, typeid<K>()), <<K as Corp>::Stake as Charter>::join(x, rest))
+                    ==> (
+                        (m.tags)(a.addr().blk) === typeid<K>()
+                            && store(m, a, v, copyable<T>(), stored(m, a, v, copyable<T>()))
+                            && K::books(
+                                view(stored(m, a, v, copyable<T>()), typeid<K>()),
+                                <<K as Corp>::Stake as Charter>::join(y, rest),
+                            )
+                    )
+    ),
+) -> @(stores<K, T>(x, a, v, copyable<T>(), y)) {
+    stores_of<K, T>(x, a, v, copyable<T>(), y, _, keeps_of<K>(y, a, copyable<T>(), owner), held) //~ error[P0312]: cannot prove
+}
+
+fn main() -> u32 {
+    0
+}
+
+//~ if-run: a thread could write a place that another one reads at the same time

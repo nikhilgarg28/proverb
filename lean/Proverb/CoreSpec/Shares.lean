@@ -25,11 +25,12 @@ private def closed : Except String KTerm → KTm
 by language item; a source program cannot build one, since the key is
 private to `std::perm` and nothing there builds one. -/
 def assetInductive : ProofKernel.Inductive :=
-  { name := "Asset", params := 1, type := .pi (.sort 1) (.sort 1)
+  let u := ProofKernel.Univ.param 0
+  { name := "Asset", levelParams? := some 1, params := 1, type := .pi (.sort u) (.sort 1)
     ctors := [{ name := "Asset.mk"
-                type := .pi (.sort 1) (.pi (.constant "Nat" []) (.app (.constant "Asset" []) (.bound 1))) }] }
+                type := .pi (.sort u) (.pi (.constant "Nat" []) (.app (.constant "Asset" [u]) (.bound 1))) }] }
 
-def asset (C : KTm) : KTm := .app (c "Asset") C
+def asset (C : KTm) : KTm := .app (c "Asset" [1]) C
 /-- A closed term as a definition of the kernel, at the type the kernel
 infers for it. A term the kernel rejects, or one that could not be built,
 gives a definition whose admission fails, so every check that names it is
@@ -59,15 +60,24 @@ def charterFieldTypes : List KTerm :=
   | .lam _ body => fields body
   | _ => []
 
+/-- The only indexed constant in a law is equality on the carrier. -/
+private def charterFieldAt (u : ProofKernel.Univ) : KTerm → KTerm
+  | .constant "Eq" _ => .constant "Eq" [u]
+  | .app f a => .app (charterFieldAt u f) (charterFieldAt u a)
+  | .pi d b => .pi (charterFieldAt u d) (charterFieldAt u b)
+  | t => t
+
 /-- `Charter`'s interface as elaboration builds a trait's (`TraitDecl.dictTy`):
 the one-constructor inductive `Charter.interface C` over the carrier, its
 constructor `mk` taking the fields in order. `std`'s `Charter`, bound to it
 by its language item, must elaborate to this declaration exactly. -/
 def charterInductive : ProofKernel.Inductive :=
-  let result : KTerm := .app (.constant "Charter.interface" []) (.bound charterFieldTypes.length)
-  { name := "Charter.interface", params := 1, type := .pi (.sort 1) (.sort 1)
+  let u := ProofKernel.Univ.param 0
+  let fields := charterFieldTypes.map (charterFieldAt u)
+  let result : KTerm := .app (.constant "Charter.interface" [u]) (.bound fields.length)
+  { name := "Charter.interface", levelParams? := some 1, params := 1, type := .pi (.sort u) (.sort u)
     ctors := [{ name := "Charter.interface.mk"
-                type := .pi (.sort 1) (charterFieldTypes.foldr .pi result) }] }
+                type := .pi (.sort u) (fields.foldr .pi result) }] }
 
 /-- A field type with `C` for the carrier, bound `j` binders out. -/
 private def withCarrier (C : KTm) : Nat → KTerm → KTm
@@ -83,22 +93,24 @@ whose type mentions no field before it (`join`, `valid` or `empty`). -/
 def project (C w : KTm) (k : Nat) : KTm :=
   let domains := charterFieldTypes.mapIdx fun j t => withCarrier C j t
   let minor := domains.foldr .lam (.bound (domains.length - 1 - k))
-  let motive := KTm.lam (.app (c "Charter.interface") C) (withCarrier C k (charterFieldTypes[k]!))
-  apps (c "Charter.interface.rec" [1]) [C, motive, minor, w]
+  let motive := KTm.lam (.app (c "Charter.interface" [1]) C) (withCarrier C k (charterFieldTypes[k]!))
+  apps (c "Charter.interface.rec" [1, 1]) [C, motive, minor, w]
 
 /-- The type of a witness of `Charter` for the carrier `C`. -/
-def charter (C : KTm) : KTm := .app (c "Charter.interface") C
+def charter (C : KTm) : KTm := .app (c "Charter.interface" [1]) C
 def join (C w a b : KTm) : KTm := apps (project C w 0) [a, b]
 def valid (C w a : KTm) : KTm := .app (project C w 1) a
 
 /-- A witness of `Charter` for `C` from its fields, in order. -/
 def charterWitness (C : KTerm) (fields : List KTerm) : KTerm :=
-  (C :: fields).foldl .app (.constant "Charter.interface.mk" [])
+  (C :: fields).foldl .app (.constant "Charter.interface.mk" [1])
 
 /-- The `Charter` trait: its interface is `Charter.interface` at the
 receiver. -/
 def charterTrait : TraitDecl :=
-  { name := "Charter", interface := .lam (.sort 1) (charter (.bound 0)) }
+  let u := ProofKernel.Univ.param 0
+  { name := "Charter", maybeLocal := true, markedParams := ["Self"]
+    interface := .lam (.sort u) (.app (c "Charter.interface" [u]) (.bound 0)) }
 
 /-! ## Type keys (`logic.typeid`)
 
@@ -123,7 +135,8 @@ def typedInductive : ProofKernel.Inductive :=
 Core gives its witness at a type from the type itself (`Kernel.evDict`);
 no implementation names it. -/
 def typedTrait : TraitDecl :=
-  { name := "Typed", interface := .lam (.sort 1) (.app (c "Typed.interface") (.bound 0)) }
+  { name := "Typed", interface := .lam (.sort 1) (.app (c "Typed.interface") (.bound 0))
+    maybeLocal := true }
 
 /-- A program with type keys: `TypeId` and `Typed`. -/
 def withTypeIds (P : Program) : Program :=
@@ -142,7 +155,7 @@ def withCharters (P : Program) : Program :=
 /-- The witnesses of `Charter` for `Bool` and `()` the corpus uses, as
 kernel definitions `Charter.bool` and `Charter.unit`. -/
 def withWitnesses (P : Program) : Program :=
-  let charterAt (carrier : KTerm) : KTerm := .app (.constant "Charter.interface" []) carrier
+  let charterAt (carrier : KTerm) : KTerm := .app (.constant "Charter.interface" [1]) carrier
   let bool : KTerm := .constant "Bool" []
   let unit : KTerm := .constant "PUnit" [1]
   { P with definitions := P.definitions ++

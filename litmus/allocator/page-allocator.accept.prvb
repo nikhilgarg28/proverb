@@ -16,7 +16,7 @@ use std::perm::Heap;
 struct Libc {}
 const LIBC: AllocId = AllocId::of<Libc>();
 
-use "stdlib.h" {
+import c "stdlib.h" {
     trusted "aligned_alloc(3): size fresh bytes at the alignment, or null"
     fn aligned_alloc(align: usize, size: usize)
         -> Option<(a: Loc, n: Nat, p: Ptr<c_void>, f: Fresh<a, n, 4096, LIBC>, at: @(p.loc() === a && n === size))>
@@ -62,12 +62,16 @@ impl Fungible for Pages {
 }
 
 impl Allocator for Pages {
+    type Needs = ();
+
+    type NeedsMut = ();
+
     logic fn id() -> Issuer { Issuer::Direct(LIBC) }
 
     fn alloc(&mut self, size: usize, align: usize)
         -> Option<(a: Loc, n: Nat, raw: Raw<a, n>, h: @(n === size
             && raw.ticket.issuer() === Self::id() && raw.bytes.align() >= align))>
-        needs(&Heap, @(size > 0 && is_pow2(align)))
+        needs(&Heap, &Self::Needs, &mut Self::NeedsMut, @(size > 0 && is_pow2(align)))
     {
         if align > 4096 { None } else { match page(size) {
             None => None,
@@ -83,7 +87,7 @@ impl Allocator for Pages {
     }
 
     fn free<a: Loc, n: Nat>(&mut self, raw: Raw<a, n>)
-        needs(@(n > 0 && raw.ticket.issuer() === Self::id()))
+        needs(&Self::Needs, &mut Self::NeedsMut, @(n > 0 && raw.ticket.issuer() === Self::id()))
     {
         let id: @(<Pages as Allocator>::id() === Issuer::Direct(LIBC)) = Pages::id_is();
         let ours: @(raw.ticket.issuer() === <Pages as Allocator>::id()) = _;

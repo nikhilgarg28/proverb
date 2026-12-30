@@ -1,0 +1,14 @@
+{
+  "question": "Does proof search see the body of an open logic fn in another module?",
+  "spec": [
+    "logic.fn.open",
+    "logic.search.bodies"
+  ],
+  "rfc": "0063",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "mod m;\nlogic fn next(n: Nat) -> @(m::shown(n) === n + 1) { _ }\n",
+    "app/src/m.prvb": "pub open logic fn shown(n: Nat) -> Nat { n + 1 }\n"
+  }
+}

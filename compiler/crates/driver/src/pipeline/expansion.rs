@@ -44,7 +44,7 @@ struct Expansion {
 
 /// Where each declaration of a file that was rewritten started and where it
 /// starts now, and last where its source ended. The generated items follow.
-type Places = Arc<Vec<(u32, u32)>>;
+pub(super) type Places = Arc<Vec<(u32, u32)>>;
 
 /// What an edit is compared with, to tell that it leaves an expansion alone.
 #[derive(Clone, Default)]
@@ -55,56 +55,9 @@ pub(super) struct Trace {
     /// functions are expanded again, so that an item which comes back is the
     /// one that it was for every later stage.
     left: Vec<Option<splice::Left>>,
-    /// The names of functions whose callers are rewritten with them, or
-    /// whose bodies are copied.
-    names: Arc<HashSet<String>>,
-    /// What each import alias can stand for, by the names in its path.
-    aliases: Arc<HashMap<String, HashSet<String>>>,
 }
 
 impl Trace {
-    pub(super) fn name(&mut self, name: &str) {
-        if !self.names.contains(name) {
-            Arc::make_mut(&mut self.names).insert(name.to_owned());
-        }
-    }
-
-    /// Whether a name can be one of the functions that expansion treats
-    /// together with their callers. An alias can stand for another alias.
-    fn shares(&self, name: &str) -> bool {
-        fn shares(trace: &Trace, name: &str, depth: usize) -> bool {
-            trace.names.contains(name)
-                || (trace.aliases.get(name)).is_some_and(|names| {
-                    depth == 0 || names.iter().any(|name| shares(trace, name, depth - 1))
-                })
-        }
-        shares(self, name, 8)
-    }
-
-    /// Whether a declaration can be expanded together with others: it has a
-    /// callback type, or names something that is.
-    fn joins<'t>(&self, item: Node<'t>, text: impl Fn(Node<'t>) -> &'t str) -> bool {
-        let mut callbacks = item.callbacks();
-        let mut names = item.subtree().filter(|n| n.kind() == Kind::Ident);
-        callbacks.any(|n| n.kind() == Kind::ClosureType) || names.any(|n| self.shares(text(n)))
-    }
-
-    /// Record the import aliases of a file.
-    fn alias(&mut self, file: &FileInput) {
-        let (parsed, text) = (&file.parsed, &file.text);
-        let uses = parsed.tree.root().children();
-        let uses = uses.filter(|n| n.kind() == Kind::UseItem);
-        let renames = |n: &Node<'_>| n.kind() == Kind::UseTree && n.child(Kind::As).is_some();
-        for tree in uses.flat_map(Node::subtree).filter(renames) {
-            let names = tree.children().filter(|n| n.kind() == Kind::Ident);
-            let mut names = names.map(|n| n.text(text).to_owned()).collect::<Vec<_>>();
-            if let Some(alias) = names.pop() {
-                let aliases = Arc::make_mut(&mut self.aliases);
-                aliases.entry(alias).or_default().extend(names);
-            }
-        }
-    }
-
     /// The records of the package's files, in their order.
     pub(super) fn files(&mut self, files: usize) -> impl Iterator<Item = FileTrace<'_>> {
         if self.places.len() < files {
@@ -114,28 +67,15 @@ impl Trace {
         let files = self.places.iter_mut().zip(&mut self.left);
         files.map(|(places, left)| FileTrace { places, left })
     }
+}
 
-    /// Whether the function at `at` neither writes a callback nor names
-    /// anything that expansion treats together with its callers. Nothing in
-    /// its body is then read or changed by the expansion.
-    fn ignores(&self, parsed: &Parsed, text: &SourceText, at: u32) -> Option<bool> {
-        let (item, _) = parsed.tree.function_at(at)?;
-        self.ignores_item(item, text)
-    }
-
-    fn ignores_item(&self, item: Node<'_>, text: &SourceText) -> Option<bool> {
-        let span = item.span();
-        let source = text.slice(span.start as usize..span.end as usize)?;
-        if callbacks::crowds(source) {
-            return Some(false);
-        }
-        let name = |n: Node<'_>| {
-            let name = n.span().start - span.start..n.span().end - span.start;
-            &source[name.start as usize..name.end as usize]
-        };
-        let mut names = item.subtree().filter(|n| n.kind() == Kind::Ident);
-        Some(!splice::has_callbacks(item) && !names.any(|n| self.shares(name(n))))
-    }
+/// Whether the function at `at` writes no callback and nothing that looks
+/// like a generated name. Expansion then neither reads nor changes its body.
+fn ignores(parsed: &Parsed, text: &SourceText, at: u32) -> Option<bool> {
+    let (item, _) = parsed.tree.function_at(at)?;
+    let span = item.span();
+    let source = text.slice(span.start as usize..span.end as usize)?;
+    Some(!callbacks::crowds(source) && !splice::has_callbacks(item))
 }
 
 /// The record of one file.
@@ -249,7 +189,7 @@ impl Expansion {
                 old,
                 new,
                 to,
-                changes: splice::Changes::between(&self.trace, old, new, open.unwrap_or(&none))?,
+                changes: splice::Changes::between(old, new, open.unwrap_or(&none))?,
             };
             let wrappers = wrappers.get(slot).map_or(&[][..], |file| file);
             let places = self.trace.places.get(slot).and_then(Option::as_ref);
@@ -264,9 +204,6 @@ impl Expansion {
     }
 
     fn take(&mut self, step: Step, inputs: &Inputs, wrappers: &Arc<Vec<FileWrappers>>) {
-        for slot in step.declared {
-            self.trace.alias(&inputs.files[slot]);
-        }
         let to = Arc::make_mut(&mut self.to.files).as_mut_slice();
         for (slot, (old, new)) in self.from.files.iter().zip(&*inputs.files).enumerate() {
             if Arc::ptr_eq(old, new) {
@@ -279,10 +216,11 @@ impl Expansion {
         if !step.files.is_empty() && !wrappers.is_empty() {
             let to = Arc::make_mut(&mut self.to_wrappers).as_mut_slice();
             for (slot, file) in &step.files {
-                to[*slot] = match file {
-                    Some(file) => file.wrappers.clone(),
-                    None => wrappers[*slot].clone(),
-                };
+                // The files of other packages follow, and have none.
+                if let Some((to, source)) = to.get_mut(*slot).zip(wrappers.get(*slot)) {
+                    let rewritten = file.as_ref().map(|file| &file.wrappers);
+                    to.clone_from(rewritten.unwrap_or(source));
+                }
             }
         }
         for (slot, file) in step.files {
@@ -312,8 +250,8 @@ impl Expansion {
         let at = u32::try_from(edit.start).ok()?;
         if !old.diags.is_empty()
             || !new.diags.is_empty()
-            || !self.trace.ignores(old, old_text, at)?
-            || !self.trace.ignores(new, new_text, at)?
+            || !ignores(old, old_text, at)?
+            || !ignores(new, new_text, at)?
         {
             return None;
         }
@@ -388,12 +326,20 @@ fn same_parse(a: &Parsed, b: &Parsed) -> bool {
 }
 
 impl ExpansionSession {
+    /// Where the last expansion put the declarations of each file, without
+    /// an entry for one that it did not rewrite.
+    pub(super) fn places(&self) -> Vec<Option<Places>> {
+        self.0
+            .as_ref()
+            .map_or_else(Vec::new, |last| last.trace.places.clone())
+    }
+
     /// Expand beside the shipped library, or follow the last expansion.
     pub(super) fn expand(
         &mut self,
         options: &Options,
         prefix: &proverb_sysroot::Prefix,
-        live: Option<Live<'_>>,
+        mut live: Live<'_>,
         inputs: Inputs,
         wrappers: &mut Arc<Vec<FileWrappers>>,
         timings: &mut Timings,
@@ -404,31 +350,18 @@ impl ExpansionSession {
         }
         if let Some(last) = &mut self.0
             && let Some((expanded, open)) =
-                last.advance(options, prefix, live, &inputs, wrappers)?
+                last.advance(options, prefix, live.reborrow(), &inputs, wrappers)?
         {
             timings.reuse("callback-expansion", 1, usize::from(open));
             return Ok(expanded);
         }
         timings.reuse("callback-expansion", 0, 1);
-        let (from, from_wrappers) = (inputs.clone(), wrappers.clone());
-        let mut trace = Trace::default();
-        let bridges = Arc::make_mut(wrappers).as_mut_slice();
-        let expanded = expand_callbacks(options, Some(prefix), inputs, bridges, &mut trace)?;
-        if let Expanded::Ready(to) = &expanded
-            && !requires_expansion(&to.files)
-        {
-            for file in &*from.files {
-                trace.alias(file);
-            }
-            self.0 = Some(Expansion {
-                from,
-                from_wrappers,
-                to: to.clone(),
-                to_wrappers: wrappers.clone(),
-                trace,
-            });
+        let (next, outcome) = Expansion::whole(options, prefix, live, inputs, wrappers)?;
+        wrappers.clone_from(&next.to_wrappers);
+        if outcome.is_complete(&next) {
+            self.0 = Some(next);
         }
-        Ok(expanded)
+        Ok(Expanded::Resolved(outcome))
     }
 }
 
@@ -507,8 +440,42 @@ fn requires_expansion(files: &[Arc<FileInput>]) -> bool {
     files.iter().any(|file| file.parsed.tree.has_callbacks())
 }
 
+/// Expand for a build that keeps nothing for the next one.
+pub(super) fn expand_once(
+    options: &Options,
+    prefix: Option<&proverb_sysroot::Prefix>,
+    inputs: Inputs,
+    wrappers: &mut Arc<Vec<FileWrappers>>,
+) -> Result<Expanded> {
+    let Some(prefix) = prefix else {
+        let wrappers = Arc::make_mut(wrappers).as_mut_slice();
+        return expand_callbacks(options, None, inputs, wrappers, &mut Trace::default());
+    };
+    if !requires_expansion(&inputs.files) {
+        return Ok(Expanded::Ready(inputs));
+    }
+    let live = Live {
+        resolution: &mut ResolutionSession::default(),
+        bodies: &mut ResidentBodies::default(),
+        cache: None,
+        target: options.target,
+        threads: options.threads,
+    };
+    let (next, outcome) = Expansion::whole(options, prefix, live, inputs, wrappers)?;
+    wrappers.clone_from(&next.to_wrappers);
+    // The rounds numbered the declarations as they came. The numbers of such
+    // a build are those that its expanded sources have on their own.
+    Ok(if outcome.is_complete(&next) {
+        Expanded::Ready(next.to)
+    } else {
+        Expanded::Resolved(outcome)
+    })
+}
+
 /// Lower callback literals of packages with manifests to ordinary items,
 /// after adding the library that `--std` names where there is no `prefix`.
+/// This keeps nothing between its rounds. It serves where there is no
+/// prebuilt library, and to check an expansion that does.
 pub(super) fn expand_callbacks(
     options: &Options,
     prefix: Option<&proverb_sysroot::Prefix>,

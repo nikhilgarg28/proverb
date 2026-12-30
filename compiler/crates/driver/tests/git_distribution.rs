@@ -670,7 +670,7 @@ fn a_git_release_approval_checks_the_selected_version_even_with_a_lock() {
         &f.repo,
         "codec/src/lib.prvb",
         r#"
-use "time.h" { trusted "matches the documented clock interface" fn clock() -> i64; }
+import c "time.h" { trusted "matches the documented clock interface" fn clock() -> i64; }
 pub fn value() -> u32 { 42u32 }
 "#,
     );

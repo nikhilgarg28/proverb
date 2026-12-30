@@ -55,7 +55,7 @@ impl Declared<'_> {
     /// it by position.
     fn fields(&self) -> Vec<Vec<ShapeTree>> {
         let scalar = |t: &TmTree| match t {
-            TmTree::ShapeTy { s } => s.clone(),
+            TmTree::ShapeTy { s } => (**s).clone(),
             t => ShapeTree::Scalar {
                 r#type: Arc::new(t.clone()),
             },
@@ -406,7 +406,7 @@ fn type_at(t: &TmTree) -> Option<(&str, Vec<&TmTree>)> {
 struct Pair<'a> {
     /// The arguments and universes that `PSigma` and what reads a pair take.
     args: Vec<&'a TmTree>,
-    levels: Vec<u32>,
+    levels: Vec<proverb_core::proof_kernel::Level>,
     first: &'a TmTree,
     second: &'a TmTree,
 }
@@ -415,7 +415,7 @@ impl Pair<'_> {
     /// What `get` reads of the pair `x`.
     fn part(&self, get: &str, x: &TmTree) -> TmTree {
         let args = self.args.iter().map(|a| (*a).clone());
-        t_::apps(t_::c(get, &self.levels), args.chain([x.clone()]))
+        t_::apps(t_::at_levels(get, self.levels.clone()), args.chain([x.clone()]))
     }
 }
 
