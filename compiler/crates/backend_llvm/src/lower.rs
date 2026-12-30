@@ -25,6 +25,7 @@ struct Lower<'a> {
     type_ids: &'a HashMap<&'a Type, TypeId>,
     layouts: &'a [Layout],
     f: &'a Function,
+    slots: &'a proverb_codegen::slots::Plan,
     /// Whether to tell LLVM that borrowed slices can be read in full.
     readable: bool,
     abi: Abi,
@@ -1114,7 +1115,7 @@ impl Lower<'_> {
     }
     /// Whether control can reach the statement after this subtree.
     fn stmt(&mut self, id: StmtId) -> bool {
-        match self.f.statements[id.0].clone() {
+        match self.slots.statement(self.f, id).clone() {
             Stmt::Free(o) => {
                 let p = self.operand(&o).v;
                 self.ins(format!("call void @free(ptr {p})"));
@@ -1415,8 +1416,12 @@ impl Lower<'_> {
             .collect()
     }
     fn setup(&mut self) {
-        for l in &self.f.locals {
-            let ptr = self.stack(l.ty);
+        for (i, l) in self.f.locals.iter().enumerate() {
+            let ptr = if self.slots.unused(i) {
+                self.no_bytes()
+            } else {
+                self.stack(l.ty)
+            };
             self.locals.push(ptr);
         }
         let mut next = usize::from(matches!(self.abi.result, Pass::Pointer));
@@ -1551,7 +1556,9 @@ pub(crate) fn function(
     if f.body.is_none() && !prepared.called().contains(&id) {
         return Ok(String::new());
     }
+    let slots = proverb_codegen::slots::Plan::new(p, f);
     let make = |foreign| Lower {
+        slots: &slots,
         prepared,
         p,
         type_ids,

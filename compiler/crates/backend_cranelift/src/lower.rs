@@ -40,6 +40,7 @@ struct Lower<'a, 'b> {
     b: FunctionBuilder<'b>,
     shared: &'a Shared<'a>,
     f: &'a Function,
+    slots: &'a proverb_codegen::slots::Plan,
     abi: &'a Abi,
     locals: Vec<ir::Value>,
     sret: Option<ir::Value>,
@@ -1435,7 +1436,7 @@ impl Lower<'_, '_> {
     }
     /// Return whether control can reach the following statement.
     fn stmt(&mut self, id: StmtId) -> Result<bool> {
-        match &self.f.statements[id.0] {
+        match self.slots.statement(self.f, id) {
             Stmt::Free(o) => {
                 let free = self.shared.free.as_ref().expect("declared for a release");
                 let p = self.operand(o).value;
@@ -1817,7 +1818,9 @@ pub(super) fn function(func: &mut ir::Function, shared: &Shared<'_>, job: &Job) 
     b.append_block_params_for_function_params(entry);
     b.switch_to_block(entry);
     let params = b.block_params(entry).to_vec();
+    let slots = proverb_codegen::slots::Plan::new(shared.p, f);
     let mut lower = Lower {
+        slots: &slots,
         b,
         shared,
         f,
@@ -1840,8 +1843,12 @@ pub(super) fn function(func: &mut ir::Function, shared: &Shared<'_>, job: &Job) 
         scratch: None,
     };
     if !matches!(job.kind, Kind::Entry(_) | Kind::Report(_)) {
-        for l in &f.locals {
-            let ptr = lower.stack(l.ty)?;
+        for (i, l) in f.locals.iter().enumerate() {
+            let ptr = if lower.slots.unused(i) {
+                lower.no_bytes()
+            } else {
+                lower.stack(l.ty)?
+            };
             lower.locals.push(ptr);
         }
     }

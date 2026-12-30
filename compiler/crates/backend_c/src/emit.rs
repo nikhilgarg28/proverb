@@ -3,6 +3,7 @@ use super::*;
 struct Emit<'p> {
     p: &'p Program,
     f: &'p Function,
+    slots: &'p proverb_codegen::slots::Plan,
     out: String,
     depth: usize,
     next: usize,
@@ -482,7 +483,7 @@ impl Emit<'_> {
         }
     }
     fn stmt(&mut self, id: StmtId) {
-        let s = &self.f.statements[id.0];
+        let s = self.slots.statement(self.f, id);
         match s {
             Stmt::Block(ss) => {
                 for s in ss {
@@ -735,7 +736,9 @@ pub(super) fn function(p: &Program, id: usize) -> String {
             breaks[*id] = true;
         }
     }
+    let slots = proverb_codegen::slots::Plan::new(p, f);
     let mut e = Emit {
+        slots: &slots,
         p,
         f,
         out: String::new(),
@@ -750,7 +753,7 @@ pub(super) fn function(p: &Program, id: usize) -> String {
     ));
     e.depth = 1;
     for (id, local) in f.locals.iter().enumerate() {
-        if p.zero_sized(local.ty) {
+        if slots.unused(id) || p.zero_sized(local.ty) {
             continue;
         }
         if !f.params.iter().any(|p| p.local.0 == id) {

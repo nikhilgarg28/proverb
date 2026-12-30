@@ -8,6 +8,7 @@ pub use foreign::{
 pub mod frame;
 pub mod futex;
 pub mod native_layout;
+pub mod slots;
 pub use entry::{CheckedMain, Entry, validate_entry_roots};
 mod unit;
 mod verify;
