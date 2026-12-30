@@ -54,6 +54,11 @@ fn a_value_is_dropped_early() {
 }
 
 #[test]
+fn split_loop_exits_drop_a_value_once_before_the_join() {
+    assert_source_returns_42(include_str!("source-runs/loop-exit-drop.prvb"));
+}
+
+#[test]
 fn derived_drops_borrow_what_their_parts_need() {
     assert_source_returns_42(include_str!("source-runs/drop-with-permissions.prvb"));
 }
