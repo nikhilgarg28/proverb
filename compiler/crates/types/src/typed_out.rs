@@ -712,6 +712,7 @@ struct Emit<'a> {
     /// The language items among `paths` (`TypedDecl.langs`).
     langs: Vec<(t::PathId, String)>,
     opened_bodies: Vec<t::PathId>,
+    sized: Vec<t::PathId>,
     /// What finds the proof at each node, where it is not `check`
     /// (`TypedDecl.strategies`).
     strategies: BTreeMap<t::NodeId, t::Strategy>,
@@ -901,6 +902,7 @@ impl<'a> Emit<'a> {
             path_index: FastMap::default(),
             langs: Vec::new(),
             opened_bodies: Vec::new(),
+            sized: Vec::new(),
             bounded: Vec::new(),
             strategies: BTreeMap::new(),
             tys: Vec::new(),
@@ -959,6 +961,7 @@ impl<'a> Emit<'a> {
             lang,
             langs: self.langs,
             opened_bodies: self.opened_bodies,
+            sized: self.sized,
             strategies: self.strategies.into_iter().collect(),
             path,
             paths: self.paths,
@@ -1876,6 +1879,8 @@ impl<'a> Emit<'a> {
                 .list(l)
                 .iter()
                 .any(|&p| self.view.kind(p) == Kind::Proof || self.has_proof_part(p)),
+            Kind::FnPtr(l, ..) => (self.view.list(l).iter())
+                .any(|&p| matches!(self.view.kind(p), Kind::Entry(t, _) if self.view.kind(t) == Kind::Proof)),
             _ => false,
         }
     }
@@ -2026,14 +2031,6 @@ impl<'a> Emit<'a> {
                 return unsupported(decl, "a method with no type for `self`");
             };
             let token = tree.node(token);
-            // An explicit receiver other than Self needs a witness for
-            // its Deref target (fn.method.receiver). No such evidence is
-            // passed to typed emission yet. A logic fn's receiver is a
-            // typed logical parameter, `self: Snap<Self>`, with no Deref
-            // (`logic.fn.signature`).
-            if !f.logic && f.written_receiver.is_some() && Some(self_ty) != f.self_ty {
-                return unsupported(token, "a receiver whose Deref target must be checked");
-            }
             let ty = self.ty(token, self_ty)?;
             let local = self.declare(token, "self", ty, false);
             params.push(t::Param {
@@ -2378,6 +2375,16 @@ impl<'a> Emit<'a> {
             let ty = part(self, decl, w, ret)?;
             let local = self.declare(name, name.text(self.text), ty, false);
             self.components.clear();
+            // a logical value is no value of the program: it is bound by
+            // the call, which returns nothing else (`fn.result.logical`)
+            if self.logical_result(f) {
+                return Ok(Results {
+                    logical: vec![local],
+                    ret: self.intern(t::Ty::Tuple(Vec::new())),
+                    result: None,
+                    parts: Vec::new(),
+                });
+            }
             return Ok(Results {
                 logical,
                 ret: ty,
@@ -2501,6 +2508,36 @@ impl<'a> Emit<'a> {
             );
         }
         Ok(leading)
+    }
+
+    /// Whether the only part of a run-time function's result, which it
+    /// names, is a logical value, as its trait declares it.
+    fn logical_result(&self, f: &FnSig) -> bool {
+        if f.logic {
+            return false;
+        }
+        let f = self.declared_by_trait(f).unwrap_or(f);
+        let reader = crate::items::Reader::new(self.resolved);
+        let decl = self.resolved.world.file(f.file).parsed.tree.node(f.node);
+        let written = (decl.child(K::Ret))
+            .and_then(|r| r.child(K::NamedRet))
+            .and_then(|named| named.child(K::Param))
+            .and_then(|p| {
+                p.children()
+                    .find(|c| crate::items::is_type_node(c.kind()))
+                    .map(Node::unparenthesized_type)
+            });
+        written.is_some_and(|w| {
+            w.kind() != K::ProofType
+                && (crate::items::logical_type_node(&reader, f.file, w)
+                    || match self.view.kind(f.ret) {
+                        Kind::Associated(id, token, ..) => {
+                            crate::items::associated_logical(&reader, id, token)
+                        }
+                        Kind::Param(i) => f.generics.get(i as usize).is_some_and(|g| g.logical),
+                        _ => false,
+                    })
+        })
     }
 
     /// The declaration in its trait of an implementation's method.
@@ -3150,13 +3187,23 @@ impl<'a> Emit<'a> {
         }
         // A named proof takes its proposition from the instantiated
         // signature in Core. Do not evaluate the operands a second time.
-        for &(position, token) in &call.output_names {
+        let mut names: Vec<(usize, Option<u32>)> = (call.output_names.iter())
+            .map(|&(position, token)| (position, Some(token)))
+            .collect();
+        // and so does one that a `let` around a form with branches names
+        if self.ends_a_named_form(n) {
+            names.extend(self.given_proofs(sig).map(|position| (position, None)));
+        }
+        for (position, token) in names {
             if outputs.iter().any(|(slot, _)| *slot == position) {
                 continue;
             }
-            let name = self.node(token);
+            let (name, text) = match token {
+                Some(token) => (self.node(token), self.node(token).text(self.text)),
+                None => (n, "_"),
+            };
             let ty = self.proof_from_callee(name);
-            let local = self.declare(name, name.text(self.text), ty, false);
+            let local = self.declare(name, text, ty, false);
             outputs.push((
                 position,
                 t::Give {
@@ -3416,7 +3463,7 @@ impl<'a> Emit<'a> {
     fn unreachable_proof(&self, n: Node<'a>) -> Option<Node<'a>> {
         match n.kind() {
             k if proverb_syntax::identity::is_declaration(k) => return None,
-            K::ProveExpr | K::UnfoldExpr | K::RewriteStmt | K::SnapExpr | K::ModelExpr => {
+            K::ProveExpr | K::UnfoldExpr | K::SnapExpr | K::ModelExpr => {
                 return Some(n);
             }
             K::LetStmt if n.proof_annotation().is_some() => return Some(n),
@@ -3476,7 +3523,6 @@ impl<'a> Emit<'a> {
                         stmts.push(t::Stmt::Expr(self.value(inner)?));
                     }
                 }
-                K::RewriteStmt => stmts.push(self.rewrite_stmt(*s)?),
                 // a declaration in a block is a declaration of its own, with
                 // a tree of its own; it runs nothing here (`mod.names.block`)
                 K::FnItem
@@ -3523,34 +3569,6 @@ impl<'a> Emit<'a> {
             stmts,
             tail,
         })
-    }
-
-    /// `rewrite t => u by p;` (`logic.rewrite`): its parts are logical.
-    fn rewrite_stmt(&mut self, s: Node<'a>) -> R<t::Stmt> {
-        // the parts as type checking read them
-        let parts = crate::check::exprs(s);
-        let [from, to, ref proof @ ..] = parts[..] else {
-            return unsupported(s, "a rewrite with a side missing");
-        };
-        let was = std::mem::replace(&mut self.logic, true);
-        let out = (|| {
-            Ok(t::Stmt::Rewrite {
-                from: Box::new(self.term(from)?),
-                to: Box::new(self.term(to)?),
-                proof: match proof.first() {
-                    Some(&p) => Some(Box::new(match self.evidence(p)? {
-                        Evidence::Proof(term) => *term,
-                        Evidence::Strategy(strategy) => {
-                            self.found_by(p, strategy);
-                            self.open_proof(p)
-                        }
-                    })),
-                    None => None,
-                },
-            })
-        })();
-        self.logic = was;
-        out
     }
 
     fn let_stmt(&mut self, s: Node<'a>) -> R<t::Stmt> {
@@ -3727,15 +3745,17 @@ impl<'a> Emit<'a> {
                 value.ty = ty;
             }
         }
-        // A written permission retains its indices. A binding without an
+        // A written permission retains its indices, and a pointer type the
+        // propositions of its contract. A binding without an
         // annotation gets them from the checked source of the permission.
         if let Some(&raw) = self.body.pats.get(&pattern.index())
             && let t::PatKind::Bind { local, .. } = pat.kind
         {
             let indexed_record = matches!(self.view.kind(raw), Kind::Adt(item, _)
                 if self.sigs.adts.get(&item).is_some_and(|a| !a.indices.is_empty()));
+            let pointer = matches!(self.view.kind(raw), Kind::FnPtr(..));
             if let Some(w) = written
-                && indexed_record
+                && (indexed_record || pointer && self.has_proof_part(raw))
             {
                 pat.ty = self.written_ty(w, raw)?;
                 self.locals[local.0 as usize].ty = pat.ty;
@@ -4619,7 +4639,38 @@ impl<'a> Emit<'a> {
         let &(crate::BuiltinOp::Element, receiver) = self.body.builtins.get(&n.index())? else {
             return None;
         };
-        Some(self.node(receiver))
+        Some(self.led(n, self.node(receiver)))
+    }
+
+    /// What the dot or the brackets of `n` are on: `base`, or the step from
+    /// it that they leave out, by its token (`ops.deref.dot`,
+    /// `ops.deref.index`).
+    fn led(&self, n: Node<'_>, base: Node<'a>) -> Node<'a> {
+        let site = crate::check::deref::step_site(n).index();
+        if site != n.index() && self.body.calls.contains_key(&site) {
+            self.node(site)
+        } else {
+            base
+        }
+    }
+
+    /// What `n`, a field, an index, a step or parentheses, is a part of.
+    fn base(&self, n: Node<'_>) -> Option<Node<'a>> {
+        let base = n.children().find(|c| !c.is_token())?;
+        Some(self.led(n, self.node(base.index())))
+    }
+
+    /// `x.*`, or the step that the dot or the bracket `n` leaves out: a
+    /// call that yields the place `x` leads to (`ops.deref`).
+    fn step(&mut self, n: Node<'a>) -> R<t::ExprKind> {
+        let from = if n.is_token() { n.parent() } else { Some(n) };
+        let base = from.and_then(|from| from.children().find(|c| !c.is_token()));
+        let Some(base) = base else {
+            return unsupported(n, "a step from nothing");
+        };
+        let call = self.operator_member_call(n, &[base])?;
+        let ty = self.expr_ty(n)?;
+        Ok(t::ExprKind::Deref(Box::new(self.node_expr(n, ty, call))))
     }
 
     /// Whether the expression names a place.
@@ -4635,14 +4686,9 @@ impl<'a> Emit<'a> {
                     if self.resolved.world.item(id).kind == ItemKind::Static)
             }
             K::MethodCall if let Some(base) = self.element_base(n) => self.place_expr(base),
-            K::FieldExpr | K::IndexExpr => n
-                .children()
-                .find(|c| !c.is_token())
-                .is_some_and(|base| self.place_expr(base)),
-            K::ParenExpr | K::ByExpr => n
-                .children()
-                .find(|c| !c.is_token())
-                .is_some_and(|inner| self.place_expr(inner)),
+            K::FieldExpr | K::IndexExpr | K::ParenExpr | K::ByExpr => {
+                self.base(n).is_some_and(|base| self.place_expr(base))
+            }
             // an accessor's result is a place (`fn.accessor`)
             _ => self.accessor_call(n),
         }
@@ -4657,12 +4703,15 @@ impl<'a> Emit<'a> {
                 .find(|c| !c.is_token())
                 .is_some_and(|c| self.accessor_call(c));
         }
-        matches!(n.kind(), K::CallExpr | K::MethodCall | K::IndexExpr)
-            && self
-                .body
-                .calls
-                .get(&n.index())
-                .is_some_and(|c| self.sigs.fns[c.function.0 as usize].ret_mode != Mode::Val)
+        // and a step, written or left out before a dot or a bracket
+        matches!(
+            n.kind(),
+            K::CallExpr | K::MethodCall | K::IndexExpr | K::DerefExpr | K::Dot | K::LBracket
+        ) && self
+            .body
+            .calls
+            .get(&n.index())
+            .is_some_and(|c| self.sigs.fns[c.function.0 as usize].ret_mode != Mode::Val)
     }
 
     /// Whether `n` is a place reached through a call of an accessor that
@@ -4670,14 +4719,13 @@ impl<'a> Emit<'a> {
     /// of one.
     fn mutable_accessor_place(&self, n: Node<'_>) -> bool {
         match n.kind() {
-            K::CallExpr | K::MethodCall => self
+            K::CallExpr | K::MethodCall | K::DerefExpr | K::Dot | K::LBracket => self
                 .body
                 .calls
                 .get(&n.index())
                 .is_some_and(|c| self.sigs.fns[c.function.0 as usize].ret_mode == Mode::Mut),
-            K::FieldExpr | K::IndexExpr | K::ParenExpr | K::ByExpr => n
-                .children()
-                .find(|c| !c.is_token())
+            K::FieldExpr | K::IndexExpr | K::ParenExpr | K::ByExpr => self
+                .base(n)
                 .is_some_and(|base| self.mutable_accessor_place(base)),
             _ => false,
         }
@@ -4776,7 +4824,9 @@ impl<'a> Emit<'a> {
 
     /// The base of the field expression `n`, and the field it names.
     fn field_step(&self, n: Node<'a>) -> R<(Node<'a>, String)> {
-        let base = n.children().find(|c| !c.is_token()).unwrap();
+        let base = self
+            .base(n)
+            .ok_or_else(|| Unsupported::new(n.index(), "a field of nothing"))?;
         let field = n
             .children()
             .filter(|c| matches!(c.kind(), K::Ident | K::Int))
@@ -4839,7 +4889,7 @@ impl<'a> Emit<'a> {
             }
             K::FieldExpr => {
                 let field = n.child(K::Int)?.text(self.text);
-                let base = self.evidence_place(n.children().find(|c| !c.is_token())?)?;
+                let base = self.evidence_place(self.base(n)?)?;
                 let t::Ty::Tuple(parts) = &self.tys[base.ty.0 as usize] else {
                     return None;
                 };
@@ -5015,6 +5065,7 @@ impl<'a> Emit<'a> {
                 let (Some(base), Some(index)) = (parts.next(), parts.next()) else {
                     return unsupported(n, "an index with a missing part");
                 };
+                let base = self.led(n, base);
                 if index.kind() == K::RangeExpr {
                     self.index_range(n, base, index)?
                 } else if self.projects_element(n) {
@@ -5024,6 +5075,7 @@ impl<'a> Emit<'a> {
                     self.operator_member_call(n, &[base, index])?
                 }
             }
+            K::DerefExpr | K::Dot | K::LBracket => self.step(n)?,
             K::MatchExpr => {
                 let kind = self.match_expr(n)?;
                 self.branches_pass_on(n.index(), &kind);
@@ -5195,6 +5247,17 @@ impl<'a> Emit<'a> {
                         crate::BuiltinOp::ArraySnapshots | crate::BuiltinOp::ArraySize,
                         _
                     ))
+                ) =>
+            {
+                let was = std::mem::replace(&mut self.logic, true);
+                let e = self.term(n);
+                self.logic = was;
+                return e;
+            }
+            K::CallExpr
+                if matches!(
+                    self.body.builtins.get(&n.index()),
+                    Some((crate::BuiltinOp::Size(_), _))
                 ) =>
             {
                 let was = std::mem::replace(&mut self.logic, true);
@@ -5540,6 +5603,14 @@ impl<'a> Emit<'a> {
         } else {
             components.iter().map(|c| c.index()).collect()
         };
+        // scopes that share a `Period` have one key (`ops.using.period.key`)
+        let mut keyed = Vec::with_capacity(ids.len());
+        for &id in &ids {
+            let at = self.body.scopes.get(&id).map_or(id, |entry| entry.at);
+            if !keyed.contains(&at) {
+                keyed.push(at);
+            }
+        }
         // `using<k>`, `using<(j, k)>`: each name is its scope's key
         let mut named = vec![];
         if let Some(pattern) = n
@@ -5554,15 +5625,15 @@ impl<'a> Emit<'a> {
                 }
             }
             let names: Vec<Node<'a>> = match p.kind() {
-                K::TuplePat if components.len() > 1 => {
+                K::TuplePat if keyed.len() > 1 => {
                     p.children().filter(|c| is_pattern(c.kind())).collect()
                 }
                 _ => vec![p],
             };
-            if names.len() != ids.len() {
+            if names.len() != keyed.len() {
                 return unsupported(pattern, "a key pattern of another shape than the head");
             }
-            for (name, &id) in names.iter().zip(&ids) {
+            for (name, &id) in names.iter().zip(&keyed) {
                 match name.kind() {
                     K::WildPat => {}
                     K::IdentPat => {
@@ -5611,7 +5682,9 @@ impl<'a> Emit<'a> {
             places.push(self.expr(place)?);
         }
         // each scope's key and the deed held inside it are locals of the
-        // block from its start (`ops.using.key`, `ops.using.deed`)
+        // block from its start (`ops.using.key`, `ops.using.deed`), and one
+        // of each for the scopes that share a `Period`
+        let mut periods: Vec<(u32, t::UsingPeriod)> = vec![];
         let mut scopes = Vec::with_capacity(places.len());
         for (&id, c) in ids.iter().zip(&components) {
             let Some(entry) = self.body.scopes.get(&id) else {
@@ -5624,26 +5697,64 @@ impl<'a> Emit<'a> {
                 );
             };
             let key = match self.view.kind(entry.key) {
-                Kind::ScopedIndex(scope, item) if scope == id => self.scope_key(id, item)?,
+                Kind::ScopedIndex(scope, item) if scope == entry.at => {
+                    self.scope_key(entry.at, item)?
+                }
                 // a key of another logical type, a parameter's projection
                 // among them, is a local of that type no type names
-                _ => match self.scope_keys.get(&id) {
+                _ => match self.scope_keys.get(&entry.at) {
                     Some(&local) => local,
                     None => {
                         let ty = self.ty(*c, entry.key)?;
                         let local = self.declare(*c, "key", ty, false);
-                        self.scope_keys.insert(id, local);
+                        self.scope_keys.insert(entry.at, local);
                         local
                     }
                 },
             };
-            scopes.push((key, entry, evidence));
+            let period = if entry.during {
+                let known = periods.iter().position(|(at, _)| *at == entry.at);
+                let at = match known {
+                    Some(i) => i,
+                    None => {
+                        let Some(period) = &entry.period else {
+                            return unsupported(
+                                *c,
+                                "a scope whose `Period` the compiler could not find",
+                            );
+                        };
+                        let held = self.ty(*c, entry.held)?;
+                        let period = t::UsingPeriod {
+                            node: t::NodeId(c.index()),
+                            ty: self.locals[key.0 as usize].ty,
+                            period: self.impl_ref(*c, period)?,
+                            held,
+                            key,
+                            pin: self.declare(*c, "_", held, false),
+                        };
+                        periods.push((entry.at, period));
+                        periods.len() - 1
+                    }
+                };
+                Some((at as u32, periods[at].1.pin))
+            } else {
+                None
+            };
+            scopes.push((key, period, entry, evidence));
         }
         let mut heads = Vec::with_capacity(places.len());
-        for ((place, c), (key, entry, evidence)) in places.into_iter().zip(&components).zip(scopes)
+        for ((place, c), (key, period, entry, evidence)) in
+            places.into_iter().zip(&components).zip(scopes)
         {
             let types = (entry.key, entry.inside, entry.held);
-            heads.push(self.using_head(*c, place, key, types, evidence, entry.exclusive)?);
+            heads.push(self.using_head(
+                *c,
+                place,
+                (key, period),
+                types,
+                evidence,
+                entry.exclusive,
+            )?);
         }
         let pat = match n.children().find(|c| is_pattern(c.kind())) {
             Some(p) => Some(self.pattern(p)?),
@@ -5654,7 +5765,12 @@ impl<'a> Emit<'a> {
         let mut list = self.passing.remove(&body.node.0).unwrap_or_default();
         list.retain(|p| self.outlives(p.ty, first));
         self.pass_on(n.index(), list);
-        Ok(t::ExprKind::Using { heads, pat, body })
+        Ok(t::ExprKind::Using {
+            periods: periods.into_iter().map(|(_, period)| period).collect(),
+            heads,
+            pat,
+            body,
+        })
     }
 
     /// Bind each name of the pattern `p` to the part it names of the logical
@@ -5698,12 +5814,14 @@ impl<'a> Emit<'a> {
 
     /// The scope at `place`, entered with the key `key`: of `types`, its
     /// key's type, what is inside and what is held. A tuple of scopes is
-    /// its components', each entered on its own (`gen.scope.tuple`).
+    /// its components', each entered on its own (`gen.scope.tuple`). With
+    /// `period`, which of the block's it is entered during and the local
+    /// held for that, the key is the period's.
     fn using_head(
         &mut self,
         at: Node<'a>,
         place: t::Expr,
-        key: t::LocalId,
+        (key, period): (t::LocalId, Option<(u32, t::LocalId)>),
         types: (Ty, Ty, Ty),
         evidence: &CallImpl,
         exclusive: bool,
@@ -5714,13 +5832,18 @@ impl<'a> Emit<'a> {
                 Kind::Tuple(l) => self.view.list(l).get(i).copied(),
                 _ => None,
             };
+            // what scopes entered during one period share is each one's
+            let shared = |ty: Ty, i: usize| match period {
+                Some(_) => Some(ty),
+                None => component(ty, i),
+            };
             let mut each = Vec::with_capacity(nested.len());
             for (i, found) in nested.iter().enumerate() {
                 let (Some(receiver), Some(key), Some(inside), Some(held)) = (
                     component(goal.receiver, i),
-                    component(types.0, i),
+                    shared(types.0, i),
                     component(types.1, i),
-                    component(types.2, i),
+                    shared(types.2, i),
                 ) else {
                     return unsupported(at, "this tuple of scopes");
                 };
@@ -5735,8 +5858,14 @@ impl<'a> Emit<'a> {
                     },
                     ..place.clone()
                 };
-                let ty = self.ty(at, types.0)?;
-                let key = self.declare(at, "key", ty, false);
+                let key = match period {
+                    Some(_) => key,
+                    None => {
+                        let ty = self.ty(at, types.0)?;
+                        self.declare(at, "key", ty, false)
+                    }
+                };
+                let key = (key, period);
                 parts.push(self.using_head(at, place, key, types, found, exclusive)?);
             }
         }
@@ -5745,10 +5874,14 @@ impl<'a> Emit<'a> {
             place,
             scope: self.impl_ref(at, evidence)?,
             exclusive,
+            period: period.map(|(i, _)| i),
             inside: self.ty(at, types.1)?,
             held,
             key,
-            pin: self.declare(at, "_", held, false),
+            pin: match period {
+                Some((_, pin)) => pin,
+                None => self.declare(at, "_", held, false),
+            },
             parts,
         })
     }
@@ -6626,7 +6759,6 @@ impl<'a> Emit<'a> {
             t::ExprKind::Use { place, .. } | t::ExprKind::Borrow { place, .. } => {
                 return self.stated_binding(place);
             }
-            t::ExprKind::Deref { base, via: None } => return self.stated_binding(base),
             t::ExprKind::Local(x) => {
                 let mut bindings = self.stated_bindings.iter();
                 let Some(&(_, logical)) = bindings.rfind(|(runtime, _)| runtime == x) else {
@@ -7200,19 +7332,16 @@ impl<'a> Emit<'a> {
     /// literal, or a place reached by fields and built-in indexing with
     /// such operands.
     fn pure(&self, n: Node<'_>) -> bool {
-        fn inner(n: Node<'_>) -> Vec<Node<'_>> {
-            n.children().filter(|c| !c.is_token()).collect()
-        }
+        let base = || self.base(n).is_some_and(|base| self.pure(base));
         match n.kind() {
             K::Lit => true,
             K::PathExpr => self.place_expr(n),
-            K::ParenExpr | K::FieldExpr => inner(n).first().is_some_and(|b| self.pure(*b)),
+            K::ParenExpr | K::FieldExpr => base(),
             K::IndexExpr => {
-                let parts = inner(n);
+                let index = n.children().filter(|c| !c.is_token()).nth(1);
                 !self.body.calls.contains_key(&n.index())
-                    && parts.len() == 2
-                    && parts[1].kind() != K::RangeExpr
-                    && parts.iter().all(|p| self.pure(*p))
+                    && base()
+                    && index.is_some_and(|i| i.kind() != K::RangeExpr && self.pure(i))
             }
             _ => false,
         }
@@ -7440,6 +7569,72 @@ impl<'a> Emit<'a> {
         })
     }
 
+    /// The call `op_assign(&mut x, e)` of `x op= e`, with `e` bound to a
+    /// local before `x` is reached (`ops.deref`), where reaching `x` takes
+    /// more than naming a part of a local.
+    fn right_side_first(
+        &mut self,
+        n: Node<'a>,
+        value: Node<'a>,
+        mut call: t::ExprKind,
+    ) -> R<t::ExprKind> {
+        let t::ExprKind::Call { args, .. } = &mut call else {
+            return Ok(call);
+        };
+        let [place, rhs] = args.as_mut_slice() else {
+            return Ok(call);
+        };
+        let mut at = &*place;
+        while let t::ExprKind::Borrow { place: base, .. } | t::ExprKind::Field { base, .. } =
+            &at.kind
+        {
+            at = base;
+        }
+        if matches!(at.kind, t::ExprKind::Local(_)) || matches!(rhs.kind, t::ExprKind::Lit(_)) {
+            return Ok(call);
+        }
+        let Some(&ty) = self.body.exprs.get(&value.index()) else {
+            return unsupported(value, "an operand the compiler could not type");
+        };
+        let node = t::NodeId(value.index());
+        let local = t::LocalId(self.locals.len() as u32);
+        self.locals.push(t::LocalDecl {
+            name: "$rhs".to_string(),
+            ty: rhs.ty,
+            mutable: false,
+            node,
+        });
+        let place = Box::new(self.node_expr(value, rhs.ty, t::ExprKind::Local(local)));
+        let mode = if self.is_copy(ty) {
+            t::UseMode::Copy
+        } else {
+            t::UseMode::Move
+        };
+        let read = self.node_expr(value, rhs.ty, t::ExprKind::Use { mode, place });
+        let pat = t::Pat {
+            node,
+            ty: rhs.ty,
+            kind: t::PatKind::Bind {
+                local,
+                mode: t::BindMode::ByValue,
+                sub: None,
+            },
+        };
+        let bound = t::Stmt::Let {
+            name: None,
+            pat,
+            init: Some(std::mem::replace(rhs, read)),
+            els: None,
+        };
+        let ty = self.expr_ty(n)?;
+        Ok(t::ExprKind::Block(t::Block {
+            node: t::NodeId(n.index()),
+            ty,
+            stmts: vec![bound],
+            tail: Some(Box::new(self.node_expr(n, ty, call))),
+        }))
+    }
+
     fn assign(&mut self, n: Node<'a>) -> R<t::ExprKind> {
         let mut sides = n.children().filter(|c| !c.is_token());
         let (Some(place), Some(value)) = (sides.next(), sides.next()) else {
@@ -7455,7 +7650,8 @@ impl<'a> Emit<'a> {
         if op != "=" && self.body.calls.contains_key(&n.index()) {
             // `x op= e` on a type that is not built in: its `OpAssign`
             // member, with `&mut x` (`ops.trait.assign`)
-            return self.operator_member_call(n, &[place, value]);
+            let call = self.operator_member_call(n, &[place, value])?;
+            return self.right_side_first(n, value, call);
         }
         let target = Box::new(self.expr(place)?);
         let rhs = Box::new(self.value(value)?);
@@ -7751,7 +7947,7 @@ impl<'a> Emit<'a> {
         let &(crate::BuiltinOp::Length, receiver) = self.body.builtins.get(&n.index())? else {
             return None;
         };
-        Some(self.node(receiver))
+        Some(self.led(n, self.node(receiver)))
     }
 
     fn method_call(&mut self, n: Node<'a>) -> R<t::ExprKind> {
@@ -7771,7 +7967,7 @@ impl<'a> Emit<'a> {
         if sig.receiver.is_none() {
             return unsupported(n, "a method call of a function with no `self`");
         }
-        let mut written = vec![recv];
+        let mut written = vec![self.led(n, recv)];
         if let Some(list) = n.child(K::Args) {
             written.extend(list.children().filter(|c| !c.is_token()));
         }

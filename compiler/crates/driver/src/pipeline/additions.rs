@@ -19,7 +19,7 @@ use proverb_resolve::organization::{FileInput, Rows};
 use proverb_resolve::{BodyRevision, Def, FileId, ItemId, ItemKind, ModuleId, Resolved, Uses};
 use proverb_syntax::hash::{FastMap, FastSet};
 use proverb_syntax::{Diagnostic, Kind, Node, Tree};
-use proverb_types::MadeCalls;
+use proverb_types::{CallTable, MadeCalls, Through};
 use std::sync::Arc;
 
 /// The warnings about imports that only the tests use, each with its file.
@@ -95,12 +95,17 @@ impl TestBuild {
         let changed = kept.follow(self, first, &others(&self.source, without)?, threads);
         let now = self.resolved.body_revision();
         if let (Some(answer), Some(now), Some(changed)) = (&mut kept.answer, now, changed)
-            && answer.holds(self, now, &changed)
+            && answer.holds(self, now, &changed, &kept.files)
         {
             answer.of = now.clone();
+            answer.calls.table = self.calls.table().clone();
             return answer.unused.clone();
         }
-        let mut calls = Calls::default();
+        let mut calls = Calls {
+            table: self.calls.table().clone(),
+            traits: FastSet::default(),
+            made: FastMap::default(),
+        };
         let unused = self.unused_without(first, kept, &mut calls, threads);
         kept.answer = now.cloned().map(|of| Answer {
             of,
@@ -145,13 +150,16 @@ impl TestBuild {
             .map(|i| FileId(i as u32))
             .collect();
         let unused = (self.resolved).imports_unused_without(&ids, is_left_out, |traits| {
-            *calls = Calls {
-                traits: traits.clone(),
-                made: self.calls.through(&self.resolved, traits, threads),
-            };
-            let counted = calls.made.iter();
-            let counted = counted.filter(|((file, node), _)| !is_left_out(*file, *node));
-            counted.flat_map(|(_, called)| called).copied().collect()
+            calls.traits = traits.clone();
+            let made = self.calls.through(&self.resolved, traits, threads);
+            let made = made.into_iter().map(|one| {
+                let origin = build.declaration((one.file, one.node));
+                (one.number, (one, origin.map(|(_, origin)| origin)))
+            });
+            calls.made = made.collect();
+            let counted = calls.made.values().map(|(one, _)| one);
+            let counted = counted.filter(|one| !is_left_out(one.file, one.node));
+            counted.flat_map(|one| &one.called).copied().collect()
         });
         Some(
             unused
@@ -162,10 +170,15 @@ impl TestBuild {
     }
 
     /// Print the warnings that `only_adds_to` found, as that build would.
-    pub(crate) fn report(&self, unused: &[(usize, Diagnostic)], options: &Options) -> Result<()> {
+    pub(crate) fn report(
+        &self,
+        unused: &[(usize, Diagnostic)],
+        kept: &mut Kept,
+        options: &Options,
+    ) -> Result<()> {
         let warnings = unused.iter().map(|(file, d)| (*file, d));
         let files = &self.resolved.world.files;
-        let warnings = Reports::default().print(files, warnings, options.json);
+        let warnings = kept.reports.print(files, warnings, options.json);
         if warnings.new > 0 && !options.json {
             emit(false, crate::warning_count(warnings.new));
         }
@@ -178,16 +191,26 @@ impl TestBuild {
 }
 
 /// What the other build has of a file of the test build.
-#[derive(Clone)]
-enum Other {
-    File(Arc<FileInput>),
+#[derive(Clone, Copy)]
+enum Other<F = Arc<FileInput>> {
+    File(F),
     Nothing,
     /// All but the tests.
     Untested,
 }
 
+impl Other<&Arc<FileInput>> {
+    fn cloned(self) -> Other {
+        match self {
+            Self::File(file) => Other::File(file.clone()),
+            Self::Nothing => Other::Nothing,
+            Self::Untested => Other::Untested,
+        }
+    }
+}
+
 /// This for each file. None if the test build lacks one of the others.
-fn others(tests: &Rows, without: Option<&Rows>) -> Option<Vec<Other>> {
+fn others<'a>(tests: &Rows, without: Option<&'a Rows>) -> Option<Vec<Other<&'a Arc<FileInput>>>> {
     let Some(without) = without else {
         return Some(vec![Other::Untested; tests.len()]);
     };
@@ -199,7 +222,7 @@ fn others(tests: &Rows, without: Option<&Rows>) -> Option<Vec<Other>> {
                     && file.module.logical_path == other.module.logical_path
                     && file.module.block == other.module.block
         };
-        let other = rest.next_if(same).cloned();
+        let other = rest.next_if(same);
         other.map_or(Other::Nothing, Other::File)
     });
     let files = files.collect();
@@ -211,6 +234,7 @@ fn others(tests: &Rows, without: Option<&Rows>) -> Option<Vec<Other>> {
 pub(crate) struct Kept {
     files: Vec<KeptFile>,
     answer: Option<Answer>,
+    reports: Reports,
     /// How many of them were as before, and how many were looked at.
     pub(crate) compared: (usize, usize),
 }
@@ -226,45 +250,71 @@ struct Answer {
 }
 
 /// The calls that decide whether the import of a trait is used.
-#[derive(Default)]
 struct Calls {
+    /// What all functions call.
+    table: CallTable,
     /// The traits, each with the module of its import.
     traits: FastSet<(ModuleId, ItemId)>,
-    /// Those of them that a function calls, by its place.
-    made: FastMap<Place, Vec<(ModuleId, ItemId)>>,
+    /// The functions that call one of them, by number, each with the origin
+    /// of its declaration.
+    made: FastMap<usize, (Through, Option<Origin>)>,
 }
 
 impl Answer {
     /// Whether it is still right for `now`, where all files say the same as
-    /// before and only `changed` had to be asked again. If a declaration is
-    /// another one, or a warning can have moved, this does not try to tell.
-    fn holds(&self, build: &TestBuild, now: &BodyRevision, changed: &[FileId]) -> bool {
+    /// before and only `changed` had to be asked again. If more than this can
+    /// follow has changed, or a warning can have moved, this does not try to
+    /// tell.
+    fn holds(
+        &self,
+        build: &TestBuild,
+        now: &BodyRevision,
+        changed: &[FileId],
+        files: &[KeptFile],
+    ) -> bool {
         if self.of.same(now) {
             return changed.is_empty();
         }
-        let Some(edits) = now.changes_since(&self.of) else {
+        // Calls find their trait through the header of an implementation.
+        let is_header = |&(file, node): &Place| {
+            let kind = build.resolved.world.file(file).parsed.tree.node(node);
+            matches!(kind.kind(), Kind::ImplItem | Kind::TraitItem)
+        };
+        let followed = now.changes_since(&self.of).is_some()
+            || (now.declarations_since(&self.of))
+                .is_some_and(|of| !of.changed.iter().any(is_header));
+        let Some(unused) = self.unused.as_ref().filter(|_| followed) else {
+            return followed;
+        };
+        let warned = |(at, _): &(usize, Diagnostic)| changed.contains(&FileId(*at as u32));
+        !unused.iter().any(warned)
+            && build.imported_traits().eq(self.traits.iter().copied())
+            && (self.calls.traits.is_empty() || self.calls.hold(build, changed, files))
+    }
+}
+
+impl Calls {
+    /// Whether functions of the same origins call the same traits as before.
+    fn hold(&self, build: &TestBuild, changed: &[FileId], files: &[KeptFile]) -> bool {
+        let Some(edited) = build.calls.changed_since(&self.table) else {
             return false;
         };
-        let Some(unused) = &self.unused else {
-            return true;
+        let same = |number: &usize| {
+            let now = (build.calls).through_one(&build.resolved, &self.traits, *number);
+            let before = self.made.get(number).map(|(one, _)| &one.called);
+            now.as_ref().map(|one| &one.called) == before
         };
-        let resolved = &build.resolved;
-        let same_calls = |&(file, node): &Place| {
-            let function = resolved.world.file(file).parsed.tree.node(node);
-            let nodes = node..function.end_index();
-            // The functions in it have calls of their own.
-            let mut inside = resolved.files[file.0 as usize].local_functions.iter();
-            let before = self.calls.made.get(&(file, node));
-            !inside.any(|at| *at != node && nodes.contains(at))
-                && (build.calls)
-                    .through_one(resolved, &self.calls.traits, (file, node))
-                    .is_some_and(|calls| calls == before.map_or(&[][..], |calls| calls))
+        // One of the compiler's own can be of either build.
+        let stays = |(one, origin): &(Through, Option<Origin>)| {
+            let says = files.iter().find(|kept| kept.of.file == one.file);
+            let says = says.and_then(|kept| kept.says.as_deref());
+            let now = says.and_then(|says| says.declaration(one.node));
+            matches!(now, Some((_, now)) if Some(now) == *origin && now != Origin::Generated)
         };
-        !unused
-            .iter()
-            .any(|(at, _)| changed.contains(&FileId(*at as u32)))
-            && build.imported_traits().eq(self.traits.iter().copied())
-            && (self.calls.traits.is_empty() || edits.iter().all(same_calls))
+        edited.iter().all(same)
+            && (self.made.values())
+                .filter(|(one, _)| changed.contains(&one.file))
+                .all(stays)
     }
 }
 
@@ -285,25 +335,69 @@ struct Revision {
     uses: Uses,
 }
 
+/// The same of a file as it is now. Most files are as before, so this holds
+/// none of it.
+struct Now<'a> {
+    file: FileId,
+    first: usize,
+    source: &'a Arc<FileInput>,
+    other: Other<&'a Arc<FileInput>>,
+    places: Option<&'a Places>,
+    tree: &'a Tree,
+    uses: &'a Uses,
+}
+
+impl<'a> Now<'a> {
+    fn new(
+        build: &'a TestBuild,
+        first: usize,
+        slot: usize,
+        other: Other<&'a Arc<FileInput>>,
+    ) -> Self {
+        let file = first + slot;
+        Self {
+            file: FileId(file as u32),
+            first,
+            source: &build.source[slot],
+            other,
+            places: build.places.get(slot).and_then(Option::as_ref),
+            tree: &build.resolved.world.files[file].parsed.tree,
+            uses: &build.resolved.files[file].uses,
+        }
+    }
+
+    fn revision(&self) -> Revision {
+        Revision {
+            file: self.file,
+            first: self.first,
+            source: self.source.clone(),
+            other: self.other.cloned(),
+            places: self.places.cloned(),
+            tree: self.tree.clone(),
+            uses: self.uses.clone(),
+        }
+    }
+}
+
 impl Revision {
-    fn same(&self, other: &Self) -> bool {
-        let others = match (&self.other, &other.other) {
+    fn is(&self, now: &Now<'_>) -> bool {
+        let others = match (&self.other, now.other) {
             (Other::File(a), Other::File(b)) => Arc::ptr_eq(a, b),
             (Other::Nothing, Other::Nothing) | (Other::Untested, Other::Untested) => true,
             _ => false,
         };
-        let places = match (&self.places, &other.places) {
+        let places = match (&self.places, now.places) {
             (Some(a), Some(b)) => Arc::ptr_eq(a, b),
             (None, None) => true,
             _ => false,
         };
-        (self.file, self.first) == (other.file, other.first)
-            && Arc::ptr_eq(&self.source, &other.source)
+        (self.file, self.first) == (now.file, now.first)
+            && Arc::ptr_eq(&self.source, now.source)
             && others
             && places
-            && self.tree.shares_layout(&other.tree)
-            && self.tree.shares_addresses(&other.tree)
-            && self.uses.same_revision(&other.uses)
+            && self.tree.shares_layout(now.tree)
+            && self.tree.shares_addresses(now.tree)
+            && self.uses.same_revision(now.uses)
     }
 }
 
@@ -314,28 +408,17 @@ impl Kept {
         &mut self,
         build: &TestBuild,
         first: usize,
-        others: &[Other],
+        others: &[Other<&Arc<FileInput>>],
         threads: usize,
     ) -> Option<Vec<FileId>> {
-        let revision = |(slot, other): (usize, &Other)| {
-            let file = first + slot;
-            Revision {
-                file: FileId(file as u32),
-                first,
-                source: build.source[slot].clone(),
-                other: other.clone(),
-                places: build.places.get(slot).cloned().flatten(),
-                tree: build.resolved.world.files[file].parsed.tree.clone(),
-                uses: build.resolved.files[file].uses.clone(),
-            }
-        };
         let mut same = self.files.len() == others.len();
         self.files.truncate(others.len());
         let mut changed = Vec::new();
-        for (slot, of) in others.iter().enumerate().map(revision).enumerate() {
+        for (slot, other) in others.iter().enumerate() {
+            let now = Now::new(build, first, slot, *other);
             match self.files.get(slot) {
-                Some(kept) if kept.of.same(&of) => {}
-                _ => changed.push((slot, of)),
+                Some(kept) if kept.of.is(&now) => {}
+                _ => changed.push((slot, now.revision())),
             }
         }
         let files = changed.iter().map(|(_, of)| of.file).collect();

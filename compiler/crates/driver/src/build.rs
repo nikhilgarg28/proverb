@@ -89,7 +89,7 @@ fn normalized(path: &Path) -> PathBuf {
     }
     out
 }
-fn protect(path: &Path, inputs: &[PathBuf]) -> Result<()> {
+fn protect(path: &Path, inputs: &pipeline::SourcePaths) -> Result<()> {
     let target = normalized(path);
     if inputs.iter().any(|p| {
         normalized(p) == target
@@ -781,12 +781,14 @@ fn emit(
                         source
                     } else {
                         let optimize = if options.release { "-O2" } else { "-O0" };
-                        let [standard, probes] = proverb_backend_c::COMPILER_FLAGS;
+                        let flags = |more: &[&'static str]| {
+                            [proverb_backend_c::COMPILER_FLAGS, more].concat()
+                        };
                         if pinned_exe {
                             let executable = scratch.path.join("program");
                             timings.measure("c-compile-and-link", || {
                                 gcc(
-                                    &[standard, probes, optimize, "-fPIC"],
+                                    &flags(&[optimize, "-fPIC"]),
                                     &source,
                                     &executable,
                                     &loaded.link_arguments,
@@ -798,7 +800,7 @@ fn emit(
                             let object = scratch.path.join("program.o");
                             timings.measure("c-compile", || {
                                 gcc(
-                                    &[standard, probes, optimize, "-fPIC", "-c"],
+                                    &flags(&[optimize, "-fPIC", "-c"]),
                                     &source,
                                     &object,
                                     &[],
@@ -1249,7 +1251,7 @@ fn execute(
             "Choose distinct paths for --output, --timings-json, and --trust-report.",
         ));
     }
-    let mut inputs = options.paths.clone();
+    let mut inputs = pipeline::SourcePaths::from_iter(options.paths.iter().cloned());
     let toolchain = package
         .as_ref()
         .and_then(|input| input.resolution.toolchain.as_ref());
@@ -1319,9 +1321,11 @@ fn execute(
         return Ok(ExitCode::SUCCESS.into());
     }
     let (backend, profile) = (options.backend.name(), options.profile());
+    #[cfg(not(jit))]
+    let Artifact::File(artifact) = artifact.expect("every other command builds something");
+    #[cfg(jit)]
     let artifact = match artifact.expect("every other command builds something") {
         Artifact::File(path) => path,
-        #[cfg(jit)]
         Artifact::Memory(program) => {
             let source = options.manifest.as_ref().unwrap_or(&options.paths[0]);
             eprintln!(

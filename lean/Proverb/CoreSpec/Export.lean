@@ -517,6 +517,8 @@ structure Exported where
   reserved : List String := []
   scopeTrait : Option String := none
   scopeTraitMut : Option String := none
+  duringTrait? : Option String := none
+  duringTraitMut? : Option String := none
   oneThread : Option String := none
   deriving ToJson, FromJson
 
@@ -525,14 +527,18 @@ def Program.exported (P : Program) : Exported :=
     inductives := P.inductives, definitions := P.definitions, structs := P.structs, enums := P.enums, traits := P.traits, impls := P.impls
     fns := P.fns
     erasedFns := P.erasedFns, bodies := P.bodies, statics := P.statics, bound := P.bound, reserved := P.reserved,
-    scopeTrait := P.scopeTrait, scopeTraitMut := P.scopeTraitMut, oneThread := P.oneThread }
+    scopeTrait := P.scopeTrait, scopeTraitMut := P.scopeTraitMut
+    duringTrait? := P.duringTrait?, duringTraitMut? := P.duringTraitMut?
+    oneThread := P.oneThread }
 
 def Exported.program (env : Lean.Environment) (E : Exported) : Program :=
   { env, pointerWidth? := E.pointerWidth?, scalarAlign := E.scalarAlign?.getD {}
     inductives := E.inductives, definitions := E.definitions, structs := E.structs, enums := E.enums, traits := E.traits, impls := E.impls
     fns := E.fns
     erasedFns := E.erasedFns, bodies := E.bodies, statics := E.statics, bound := E.bound, reserved := E.reserved,
-    scopeTrait := E.scopeTrait, scopeTraitMut := E.scopeTraitMut, oneThread := E.oneThread }
+    scopeTrait := E.scopeTrait, scopeTraitMut := E.scopeTraitMut
+    duringTrait? := E.duringTrait?, duringTraitMut? := E.duringTraitMut?
+    oneThread := E.oneThread }
 
 /-- The declarations of `E` after those of `prelude`. The prelude is the
 part every program of a corpus shares (the share rules, the `Charter`
@@ -560,6 +566,8 @@ def Exported.own (E prelude : Exported) : Except String Exported := do
     reserved := ← rest "reserved" E.reserved prelude.reserved
     scopeTrait := if E.scopeTrait == prelude.scopeTrait then none else E.scopeTrait
     scopeTraitMut := if E.scopeTraitMut == prelude.scopeTraitMut then none else E.scopeTraitMut
+    duringTrait? := if E.duringTrait? == prelude.duringTrait? then none else E.duringTrait?
+    duringTraitMut? := if E.duringTraitMut? == prelude.duringTraitMut? then none else E.duringTraitMut?
     oneThread := if E.oneThread == prelude.oneThread then none else E.oneThread }
 
 /-- A program's own declarations after the prelude's. -/
@@ -580,6 +588,8 @@ def Exported.after (E prelude : Exported) : Exported :=
     -- each scope item is declared once, in the prelude or the program
     scopeTrait := E.scopeTrait <|> prelude.scopeTrait
     scopeTraitMut := E.scopeTraitMut <|> prelude.scopeTraitMut
+    duringTrait? := E.duringTrait? <|> prelude.duringTrait?
+    duringTraitMut? := E.duringTraitMut? <|> prelude.duringTraitMut?
     oneThread := E.oneThread <|> prelude.oneThread }
 
 /-- The program's own declarations written as JSON text, read back, and

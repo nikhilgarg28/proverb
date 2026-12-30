@@ -506,11 +506,8 @@ impl Body<'_> {
         // the proofs last: they may be about the parts after them
         for (p, part) in written.iter().zip(&parts) {
             match part {
-                Part::Proof => proofs.push(match self.returned_along(p)? {
-                    Some(t) => c::LArg::Term { t },
-                    None => c::LArg::Term {
-                        t: self.logic_id(p)?,
-                    },
+                Part::Proof => proofs.push(c::LArg::Term {
+                    t: self.logic_id(p)?,
                 }),
                 Part::Release => proofs.push(c::LArg::Term {
                     t: self.release_proof(p)?,

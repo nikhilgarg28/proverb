@@ -1,0 +1,17 @@
+//~ question: Is a handle that was stored in memory still a handle to the same value when it is read back?
+//~ spec: mach.type, mach.value, types.static
+//~ rfc: 0161
+
+use std::boxed::Box;
+use std::perm::{Abort, Heap};
+
+static LARGE: u32 = 40;
+
+fn main() -> u32 needs(Heap, Abort) {
+    let h: Static<u32> = LARGE;
+    let b: Box<Static<u32>, Malloc> = Box::new(h).or_abort();
+    let n = b.into_inner().get();
+    prove!(n === 40);
+    n
+}
+//~ run: main() => 40

@@ -1,0 +1,11 @@
+//~ question: Is the size of a handle known where the type that it leads to is a type parameter?
+//~ spec: mach.value, mach.value.size
+//~ rfc: 0161
+
+use foundation::mem::layout_size;
+
+logic fn sized<T: Literal>() -> @(layout_size<Static<T>>() === layout_size<usize>()) {
+    _ //~ error[P0312]: cannot prove
+}
+
+fn main() {}

@@ -223,13 +223,6 @@ pub fn rejection<'a>(
     {
         return Ok((f.file, range_proof().at(tree.node(range.0), text)));
     }
-    // a written proof returned along the rewrites in force that does not
-    // prove the result: the return's failure, as without them
-    if let Some(Cause::Hole(id)) = &e.cause
-        && f.origins.returned.contains(id)
-    {
-        failure = Failure::new(312, JOIN_PROOF, JOIN_PROOF_HELP);
-    }
     let guarantee = match &e.cause {
         Some(Cause::ReturnGuarantee) => true,
         Some(Cause::Hole(id)) => f.origins.guarantees.contains(id),
@@ -320,6 +313,11 @@ fn chapter13_failure(e: &proverb_core::chapter13::error::CoreError) -> Failure {
             306,
             "a mutable argument is missing a value when this function returns",
             "Replace the moved value on every path before returning to the caller.",
+        ),
+        Some(Cause::LentExclusively) => Failure::new(
+            307,
+            "conflicting borrows: this reads a place that is lent exclusively",
+            "Read it into a local first, or end the exclusive borrow before this.",
         ),
         Some(Cause::MoveFromShared) => Failure::new(
             crate::codes::MOVED_FROM_SHARED.0,
@@ -428,19 +426,22 @@ fn chapter13_failure(e: &proverb_core::chapter13::error::CoreError) -> Failure {
             "the logical indices of this record do not match the required type",
             "Check the index arguments on the record, the binding and the function signature.",
         ),
+        Some(Cause::BranchProofs) => Failure::new(
+            201,
+            "the branches do not give the same proofs, so a `let` cannot name them",
+            "Name what a branch proves in a `let` inside the branch.",
+        ),
+        Some(Cause::PointerProofs) => Failure::new(
+            200,
+            "the pointer's type does not state the same proofs as the function's",
+            "Write the propositions in the `needs` and `gives` of the pointer type as the function has them.",
+        ),
         Some(Cause::PermissionType) => Failure::new(
             200,
             "the permission does not have the required type",
             "Check that the permission and all its indices match the required permission.",
         ),
         Some(Cause::NestedBinding(_)) => compiler_bug(e),
-        // a written proof met along the rewrites in force that does not
-        // prove what is due is the same mismatch as without them
-        Some(Cause::Hole(id)) if crate::from_typed::written_proof_hole(id) => Failure::new(
-            200,
-            "the term does not have the expected logical type",
-            "Check the proposition and its arguments. A callee's signature cannot open a logical body for the caller.",
-        ),
         Some(Cause::Hole(_)) => Failure::new(
             312,
             "no fact in scope proves what this needs",

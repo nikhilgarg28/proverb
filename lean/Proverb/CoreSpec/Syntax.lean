@@ -61,6 +61,9 @@ inductive CTy (Tm LT : Type) where
   | char
   | float (width : Nat)
   | ptr (target : CTy Tm LT)
+  /-- `static T`: the address of a value of type `T` that is in the compiled
+  program, which may be `str` or a slice. Its snapshot is the value's. -/
+  | static (target : CTy Tm LT)
   | array (elem : CTy Tm LT) (len : Len)
   | slice (elem : CTy Tm LT)
   | str
@@ -198,10 +201,20 @@ inductive Datum where
   | array (xs : List Datum)
   /-- An array of one value at every index. -/
   | repeated (x : Datum)
+  /-- The address of the static `x`, declared before the static this is in. At
+  the type `static [T]`, of an array as a slice of all its elements. -/
+  | address (x : String)
   /-- Data written in the module `m`, as a constant of that module is: it
   builds the sealed structs of `m` (`core.check.sealed`). -/
   | within (m : String) (x : Datum)
   deriving Repr, Inhabited
+
+/-- The statics whose addresses the data holds. -/
+partial def Datum.addresses : Datum → List String
+  | .const _ => []
+  | .fields xs | .variant _ xs | .array xs => xs.flatMap addresses
+  | .repeated x | .within _ x => x.addresses
+  | .address x => [x]
 
 /-- A place a join point or loop lists, `x -> v`: the variable `v` names
 the place's content in the join's body. The place is the local `place`, or
@@ -242,6 +255,9 @@ inductive Operand (Tm LT : Type) where
   /-- The value of a const parameter, a `usize` (`core.syntax.const`). -/
   | param (n : String)
   | fnAddr (g : String) (types : List (CTy Tm LT)) (indices : List Tm) (evidence : List (Ev Tm LT) := [])
+  /-- `&static p`, the address of a place in a static that is not
+  `static mut` (`core.check.static-addr`). -/
+  | staticAddr (p : Place Tm LT)
 end
 
 /-- The place that is listed. -/
@@ -504,9 +520,11 @@ inductive Stmt (Tm LT : Type) where
       (binds : List String) (apart : List Tm) (rest : Stmt Tm LT) (value : Option String := none)
   /-- `release x -> (z..); s` -/
   | release (x : String) (binds : List String) (rest : Stmt Tm LT)
-  /-- `enter v := f(&x) -> (key, facts..); s`: enters the scope the hold `x`
-  holds (`core.check.enter`). -/
-  | enter (v : String) (f : Target Tm LT) (x : String) (key : String) (facts : List String) (rest : Stmt Tm LT)
+  /-- `enter v := f(&x, arg..) -> (y..); s`: enters the scope the hold `x`
+  holds (`core.check.enter`). `y..` name the logical results of `f`, its key
+  if it gives one, and then its facts. -/
+  | enter (v : String) (f : Target Tm LT) (x : String) (args : List (Arg Tm LT)) (binds : List String)
+      (rest : Stmt Tm LT)
 
 /-- A parameter of a `needs` block: a pure logical parameter
 (`core.syntax.functions`). Permissions are ordinary parameters (RFC 0080). -/
@@ -647,6 +665,9 @@ inductive MemOp where
   /-- `size_of<T>()` and `align_of<T>()` (RFC 0082 `mach.value`): constants
   of the target, opaque to proofs (D167). -/
   | sizeOf | alignOf
+  /-- `static_get<T>(h: static T) -> &T` (`types.static.read`): the place
+  that `h` is the address of. No permission is needed to read it. -/
+  | staticGet
   deriving Repr, DecidableEq, Inhabited, BEq
 
 /-- The operation hands out the bytes of a mem block, so that a program is

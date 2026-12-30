@@ -11,7 +11,7 @@ use foundation::logical::{List, Nat, Snap, append, get, len, length, project, se
 use foundation::mem::{layout_align, layout_size};
 use std::alloc::{Allocator, Issuer};
 use std::logical::{Model, ModelOf};
-use std::ops::{Assurance, Index, IndexMut};
+use std::ops::{Assurance, Deref, DerefMut, Index, IndexMut};
 use std::perm::{Heap, Merged};
 
 pub struct Vec<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> {
@@ -21,6 +21,15 @@ pub struct Vec<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> {
 impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> Vec<T, A> {
     // The elements, in order.
     pub logic fn elems(self: Snap<Self>) -> List<Snap<T>>;
+
+    // An element is smaller than its vector, by any size `f` of it: a logic
+    // fn that goes on with an element of a vector gets a smaller value.
+    pub logic fn smaller(
+        v: Snap<Self>,
+        i: Nat,
+        f: Snap<T> -> Nat,
+        h: @(i < len(Self::elems(v))),
+    ) -> @(f(get(Self::elems(v), i) # (h)) < Self::measure_by(v, f));
 
     // What proofs see of a vector: the models of its elements.
     pub logic fn modeled(self: Snap<Self>) -> @(
@@ -246,6 +255,30 @@ impl<T: ?Discard + ?Send + Drop<Gives = ()>, A: ?Discard + ?Send + Allocator> Dr
     type Gives = ();
 
     fn drop(&mut self) needs(&Self::Needs, &mut Self::NeedsMut) gives(Self::Gives);
+}
+
+// `v.*` is the elements as a slice.
+impl<T: ?Discard, A: ?Discard + Allocator> Deref for Vec<T, A> {
+    type Target = [T];
+
+    type Needs = ();
+
+    logic fn shows(p: Snap<Self>, v: Snap<[T]>) -> Prop {
+        snapshots<T>(v) === Vec::elems(p)
+    }
+
+    fn deref(&self) -> (r: &[T])
+        needs(&Self::Needs)
+        gives(@(unfold!(Self::shows(snap!(self), snap!(r)))));
+}
+
+impl<T: ?Discard, A: ?Discard + Allocator> DerefMut for Vec<T, A> {
+    fn deref_mut(&mut self) -> (r: &mut [T])
+        needs(&<Self as Deref>::Needs)
+        gives(
+            @(unfold!(<Self as Deref>::shows(snap!(self), snap!(r)))),
+            @(unfold!(<Self as Deref>::shows(snap!(final!(self)), snap!(final!(r))))),
+        );
 }
 
 // A vector whose type does not say which allocator its block is from. A
