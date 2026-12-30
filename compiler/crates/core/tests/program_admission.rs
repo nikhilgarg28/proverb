@@ -192,10 +192,19 @@ fn slice_length_and_its_proof_use_the_checked_target() {
             body[1]["var"]["ty"]["int"]["width"] = json!(width);
             let mut st = c::new_store();
             let p = read(&mut st, p).complete_after(&mut st, c::prelude());
+            // A malformed usize is rejected at admission. Check the assignment
+            // separately so that earlier error cannot mask a stale proof.
+            let admission = c::check::check_program(&mut st, &p);
+            let k = c::kernel::Kernel::new(&mut st, &p);
+            let (_, sig) = p.fns.iter().find(|(n, _)| n == "main").unwrap();
+            let body = p.bodies.find("main").unwrap().read().into_owned();
+            let assignment = c::check::check_fn(&k, &mut st, sig, &body);
             if target == width {
-                c::check::check_program(&mut st, &p).unwrap();
+                admission.unwrap();
+                assignment.unwrap();
             } else {
-                refused(&mut st, &p, "core.check.assign");
+                assert_eq!(admission.unwrap_err().rule.id(), "core.syntax.types");
+                assert_eq!(assignment.unwrap_err().rule.id(), "core.check.assign");
             }
         }
     }

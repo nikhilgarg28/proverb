@@ -51,6 +51,8 @@ reject the program under the rule the mistake breaks (`Mistake.rule`). -/
 inductive Mistake where
   /-- A constant one past its type's range. -/
   | literal
+  /-- An integer literal whose annotation is invalid on this target. -/
+  | width
   /-- A call argument of another width than the parameter's. -/
   | argType
   /-- A primitive shift declared with a signed count. -/
@@ -90,10 +92,11 @@ inductive Mistake where
 def Mistake.all : List Mistake :=
   [.literal, .argType, .primSig, .readBeforeWrite, .unknownLocal, .arity, .resultType,
    .missingArm, .duplicateArm, .noField, .useAfterMove, .moveInLoop, .unlistedWrite,
-   .mutAlias, .argMode, .unknownLoop, .unlistedField]
+   .mutAlias, .argMode, .unknownLoop, .unlistedField, .width]
 
 def Mistake.slug : Mistake → String
   | .literal => "literal"
+  | .width => "integer-width"
   | .argType => "arg-type"
   | .primSig => "prim-sig"
   | .readBeforeWrite => "read-before-write"
@@ -113,7 +116,7 @@ def Mistake.slug : Mistake → String
 
 /-- The rule the checker must reject a program under for this mistake. -/
 def Mistake.rule : Mistake → String
-  | .literal => "core.check.literal"
+  | .literal | .width => "core.check.literal"
   | .argType | .arity => "core.check.call"
   | .primSig => "core.check.prim"
   | .readBeforeWrite => "core.check.copy"
@@ -406,6 +409,11 @@ def Gen.planted (g : Gen) (m : Mistake) (c : Ctx) (rest : Gen → Ctx → S × G
     let v : Int := if isSigned T then 2 ^ (width T - 1) else 2 ^ width T
     let (r, g) := rest g c
     (.var z T (.assign (loc z) (.use (.const (.int v (width T) (isSigned T) false))) r), g)
+  | .width =>
+    -- Fuzz programs use a 64-bit target. Keep the destination well formed.
+    let (r, g) := rest g c
+    let o : Op := .const (.int 0 (if isSigned T then 7 else 32) (isSigned T) (!isSigned T))
+    (.var z T (.assign (loc z) (.use o) r), g)
   | .argType =>
     let U : Ty := .int (if width T == 8 then 16 else 8) (isSigned T) false
     let (f, g) := g.prim (.arith .add .wrapping) [T, T] T

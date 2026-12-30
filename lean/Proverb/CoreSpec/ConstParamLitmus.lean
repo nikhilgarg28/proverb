@@ -101,8 +101,8 @@ def byteOfN (x : String) (rest : S) : S :=
   let_ x u8 (call "to_byte" [] [.val (.param "N")]) rest
 
 /-- The value of the const parameter `n`: its number and that it fits. -/
-def valueOf (n : String) : KTm :=
-  apps (c "PSigma.mk" [1, 0]) [embed (RuntimeModel.integerSnapshot 64 false).1, c (fitsName 64 false),
+def valueOf (n : String) (word : Nat := 64) : KTm :=
+  apps (c "PSigma.mk" [1, 0]) [embed (RuntimeModel.integerSnapshot word false).1, c (fitsName word false),
     .var n, .var (fitsVar n)]
 
 def loc_ (x : String) : Arg KTm KTy := .shr (loc x)
@@ -118,7 +118,9 @@ def owned (x p : String) (n : Nat) (rest : S) : S :=
   let_ x (own u32 (lit n)) (.struct (own u32 (lit n)) [("v", int 5 32 false), ("p", .copy (loc p))] []) rest
 
 /-- The functions a case can call. -/
-def fns : List (String × KernelLitmus.Sig × Option S) := [
+def fns (word : Nat) : List (String × KernelLitmus.Sig × Option S) :=
+  let usize : Ty := .int word false true
+  [
   ("fill", { typeParams := onN, params := [("x", .val, u8)], ret := .owned (buf N) },
     some <| let_ "r" (buf N) (.struct (buf N) [("b", .copy (loc "b"))] []) (.ret (.move (loc "r")) [])
       |> fun rest => let_ "b" (bytes lenN) (.repeated (.copy (loc "x")) lenN) rest),
@@ -126,8 +128,8 @@ def fns : List (String × KernelLitmus.Sig × Option S) := [
     some <| byteOfN "r" <| .ret (.copy (loc "r")) []),
   -- the length of the array is the number `N` stands for
   ("count", { typeParams := onN, params := [("b", .shr, buf N)], ret := .owned usize
-              gives := [("same", .ty (eq (intTy 64 false) (v "result") (valueOf "N")))] },
-    some <| .ret (.param "N") [.term (refl (intTy 64 false) (valueOf "N"))]),
+              gives := [("same", .ty (eq (intTy word false) (v "result") (valueOf "N" word)))] },
+    some <| .ret (.param "N") [.term (refl (intTy word false) (valueOf "N" word))]),
   ("tagged", { typeParams := onN, params := [], ret := .owned (tag (v "N")) },
     some <| let_ "t" (tag (v "N")) (.struct (tag (v "N")) [] []) <| .ret (.move (loc "t")) []),
   ("take_tag", { params := [("t", .val, tag (.nat 4))], ret := .owned unit },
@@ -175,8 +177,9 @@ def ret (n : Int) : S := .ret (int n 8 false) []
 
 def case_ (name : String) (body : S) (expect : String := "ok") (structs : List StructDecl := [])
     (impls : List Impl := []) (more : List (String × KernelLitmus.Sig × Option S) := [])
-    (enums : List EnumDecl := []) (traits : List TraitDecl := []) (typeParams : List TyParam := []) : TraitCase :=
-  let fns := fns.filter (fun f => !more.any (·.1 == f.1)) ++ more
+    (enums : List EnumDecl := []) (traits : List TraitDecl := []) (typeParams : List TyParam := [])
+    (word : Nat := 64) : TraitCase :=
+  let fns := (fns word).filter (fun f => !more.any (·.1 == f.1)) ++ more
   { name, body, expect, traits := sizedTrait :: traits
     structs := [bufDecl, ownDecl, aroundDecl, packedDecl, tagDecl, heldDecl] ++ structs
     enums := [maybeDecl, maybeBufDecl] ++ enums, impls := [flagImpl, sizedBuf] ++ impls
@@ -351,9 +354,10 @@ def oddCases : List TraitCase := [
     (more := [("holds", { params := [("x", .val, u8)], ret := .owned u8 },
       some <| .var "p" (.ptr (at_ u8 (lit 0))) <| .ret (.copy (loc "x")) [])])]
 
-/-- For a target whose `usize` has 32 bits. -/
+/-- The helper signatures and their fit proofs use the same 32-bit `usize`
+as the target, so only the const argument is out of range. -/
 def narrowCases : List (TraitCase × Option Int) :=
-  [(case_ "a number that does not fit usize"
+  [(case_ "a number that does not fit usize" (word := 32)
     (let_ "u" u8 (call "through" [lit (2 ^ 32)] [.val (int 1 8 false)]) <| ret 0) "core.check.const", none)]
 
 def narrow (P : Program) : Program := { P with pointerWidth? := some 32 }

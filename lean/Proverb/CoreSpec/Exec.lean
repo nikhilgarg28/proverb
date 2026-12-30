@@ -368,6 +368,11 @@ def constTy : Const → Chk (CTy Tm LT)
   | .unit => pure (.tuple [])
   | .str _ => pure .str
 
+/-- Validate the annotation before computing any bounds from its width. -/
+def constTyAt (word : Nat) (c : Const) : Chk (CTy Tm LT) := do
+  need (c.widthOk word) (err "core.check.literal" "invalid integer width for this target")
+  constTy c
+
 /-- The width and signedness of an integer type. -/
 def CTy.intOf? : CTy Tm LT → Option (Nat × Bool)
   | .int w s _ => some (w, s)
@@ -846,7 +851,7 @@ def operand (S : State Tm LT) : Operand Tm LT → M Tm LT (CTy Tm LT × Tm × St
     let S' ← writes K D O S rp .moved
     pure (T, t, S')
   | .const c => do
-    let T ← constTy c
+    let T ← constTyAt D.usize c
     need (!T.unsized) (err "core.ctx.unsized" "an unsized constant is not an operand")
     pure (T, K.const c, S)
   | .param n => do

@@ -1249,8 +1249,17 @@ inductive WritesAll : State Tm LT → List (RPlace Tm × Tm) → State Tm LT →
   | cons {S S1 S2 p t rest} : Writes K D S p (.whole t) S1 → WritesAll S1 rest S2 →
       WritesAll S ((p, t) :: rest) S2
 
-/-- `core.check.literal`: a constant has its type, and an integer is in its
-type's range. -/
+/-- `core.syntax.types`: the width is already resolved, including for
+`usize` and `isize`. Their marker preserves identity at the target width. -/
+def intWidthOk (word width : Nat) (size : Bool) : Bool :=
+  [8, 16, 32, 64, 128].contains width && (!size || width == word)
+
+def Const.widthOk (word : Nat) : Const → Bool
+  | .int _ w _ z => intWidthOk word w z
+  | _ => true
+
+/-- The payload judgment of `core.check.literal`. The operand rule checks
+the annotation against the target as well. -/
 inductive ConstOk : Const → CTy Tm LT → Prop
   | unsigned {n w z} : 0 ≤ n → n < 2 ^ w → ConstOk (.int n w false z) (.int w false z)
   | signed {n w z} : 0 < w → -(2 ^ (w - 1)) ≤ n → n < 2 ^ (w - 1) →
@@ -1409,7 +1418,7 @@ inductive OperandOk : State Tm LT → Operand Tm LT → CTy Tm LT → Tm → Sta
       PlaceOk S p rp T (.whole t) → ¬ D.copy T → D.unsized T = false → ¬ D.lentOnly T → T.isLogical = false →
       S.canWrite K rp → Writes K D S rp .moved S' →
       OperandOk S (.move p) T t S'
-  | const {S c T} : ConstOk c T → OperandOk S (.const c) T (K.const c) S
+  | const {S c T} : Const.widthOk D.usize c = true → ConstOk c T → OperandOk S (.const c) T (K.const c) S
   /-- `core.check.const`: the kernel types the content where the parameter is
   in scope. -/
   | param {S n} : K.hasType S.logic (K.constParam n) (K.snap (.int D.usize false true)) →

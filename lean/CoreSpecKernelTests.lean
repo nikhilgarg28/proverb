@@ -323,6 +323,39 @@ example : splice (splice four 0 2 (.Cons 9 (.Cons 8 .Nil))) 2 4 (.Cons 7 (.Cons 
     .Cons 9 (.Cons 8 (.Cons 7 (.Cons 6 .Nil))) := rfl
 end
 
+-- Test admission with matching annotations and with a bad operand in an
+-- otherwise valid body. A mismatch with the return type must not mask it.
+private def integerWidths (env : Lean.Environment) : Bool := Id.run do
+  for target in [32, 64] do
+    for signed in [false, true] do
+      let check (w : Nat) (size : Bool) (value : Int) (ret : Ty) : String :=
+        let p : Program :=
+          { env, pointerWidth? := some target,
+            fns := [("main", {params := [], ret := .owned ret})],
+            bodies := [("main", .ret (.const (.int value w signed size)) [])] }
+        match p.check with
+        | .ok () => "ok"
+        | .error e => e.rule
+      for w in [8, 16, 32, 64, 128] do
+        unless check w false 0 (.int w signed false) == "ok" do return false
+      let good : Ty := .int target signed true
+      unless check target true 0 good == "ok" do return false
+      for (w, z) in [(0, false), (7, false), (256, false), (96 - target, true), (8, true)] do
+        let bad : Ty := .int w signed z
+        unless check w z 0 bad == "core.syntax.types" &&
+               check w z 0 good == "core.check.literal" &&
+               check target true 0 (.ptr bad) == "core.syntax.types" do return false
+      unless check 8 false 256 (.int 8 signed false) == "core.check.literal" do return false
+      -- A static needs the same base as the rest of the program: the level
+      -- check of its type refuses it on a bare environment.
+      let base := Exact.withExactTypes (Lists.withLists (Integers.withIntegers (Pointers.withPointers (Shares.withWitnesses (Shares.withCharters (Shares.withTypeIds { env }))))))
+      let p0 : Program := { base with pointerWidth? := some target }
+      let p : Program :=
+        { p0 with statics := [{ name := "K", ty := good, init := .const (.int 0 (96 - target) signed true) }] }
+      let .error e := p.check | return false
+      unless e.rule == "core.check.static" && e.detail == "invalid integer width for this target" do
+        return false
+  return true
 /-- Three paths to Shared. Its duplicate queue entries must not hide Base. -/
 private def sharedSupertraits (env : Lean.Environment) : Bool :=
   let decl (name : String) (parents : List String) : TraitDecl :=
@@ -374,6 +407,9 @@ def main (args : List String) : IO UInt32 := do
   let growing : Program := { env, traits := fillers ++ [g], structs := [bounded] }
   unless (growing.check matches .error { rule := "core.check.trait", .. }) do
     IO.println "FAIL a cycle whose arguments grow in several ways"
+    bad := bad + 1
+  unless integerWidths env do
+    IO.println "FAIL Core integer width admission"
     bad := bad + 1
   unless sharedSupertraits env do
     IO.println "FAIL inherited bounds through shared supertraits"
@@ -501,9 +537,15 @@ def main (args : List String) : IO UInt32 := do
     for width in [32, 64] do
       let test := sliceLengthAt width
       let program := traitProgram { P with pointerWidth? := some target } test
-      let ok := match program.check with
+      -- Admission rejects a malformed usize before body checking. Exercise
+      -- the assignment rule independently, even when admission fails.
+      let admission := match program.check with
+        | .ok _ => target == width
+        | .error e => target != width && e.rule == "core.syntax.types"
+      let body := match checkFn program.withSnapshots test.sig test.body with
         | .ok _ => target == width
         | .error e => target != width && e.rule == "core.check.assign"
+      let ok := admission && body
       unless ok do bad := bad + 1
       IO.println s!"{if ok then "ok " else "FAIL"} {test.name} on a {target}-bit target"
   let split : Sig := { params := [("a", .mut, .array u32 (.lit 4))]

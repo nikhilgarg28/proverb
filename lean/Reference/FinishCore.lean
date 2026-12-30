@@ -79,10 +79,10 @@ macro "plainWrite" : tactic => `(tactic| (
   · rfl))
 
 macro "opProof" : tactic => `(tactic| first
-  | exact OperandOk.const ConstOk.unit
-  | exact OperandOk.const ConstOk.bool
-  | exact OperandOk.const (ConstOk.unsigned (by decide) (by decide))
-  | exact OperandOk.const (ConstOk.signed (by decide) (by decide) (by decide))
+  | exact OperandOk.const rfl ConstOk.unit
+  | exact OperandOk.const rfl ConstOk.bool
+  | exact OperandOk.const (by decide) (ConstOk.unsigned (by decide) (by decide))
+  | exact OperandOk.const (by decide) (ConstOk.signed (by decide) (by decide) (by decide))
   | exact OperandOk.copy (PlaceOk.loc rfl) rfl rfl (fragmentValue _ _ _) (by emptyMem)
   | exact OperandOk.copy (PlaceOk.wholeField (PlaceOk.loc rfl) rfl rfl) rfl rfl (fragmentValue _ _ _) (by emptyMem)
   | exact OperandOk.move (PlaceOk.openField (PlaceOk.loc rfl) rfl) (fun h => nomatch h) rfl (fragmentValue _ _ _)

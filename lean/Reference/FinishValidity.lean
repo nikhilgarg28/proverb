@@ -39,7 +39,8 @@ open Proverb.CoreSpec
 namespace CoreStage
 
 theorem constantReturn [DecidableEq T] (K : Logic T L) (laws : LogicLaws K)
-    (w : World) (result : Ty) (constant : Const) (ok : ConstOk constant (result.core : CTy T L)) :
+    (w : World) (result : Ty) (constant : Const) (width : constant.widthOk 64 = true)
+    (ok : ConstOk constant (result.core : CTy T L)) :
     Valid K w {params := [], result} (.ret (.const constant) []) := by
   refine ⟨(fun h => nomatch h), ?_⟩
   apply Checks.ret
@@ -47,7 +48,7 @@ theorem constantReturn [DecidableEq T] (K : Logic T L) (laws : LogicLaws K)
   · exact Nat.zero_le _
   · exact Nat.zero_le _
   · intro _ h; cases h
-  · exact OperandOk.const ok
+  · exact OperandOk.const width ok
   · exact laws.conv_refl _ result
   · exact ListedWhole.nil
   · intro _ h; cases h
@@ -67,12 +68,14 @@ theorem literalRange (n : Int) (width : Nat) (signed : Bool)
     exact .signed fitsWidth.1 fitsWidth.2.1 fitsWidth.2.2
 
 /-- Agreement for the direct integer return. The range premise is the
-registered literal check and conversion uses the logic-only law. -/
+registered literal check, the width is one that Core has
+(`core.syntax.types`) and conversion uses the logic-only law. -/
 theorem integerReturn [DecidableEq T] (K : Logic T L) (laws : LogicLaws K) (w : World)
-    (n : Int) (width : Nat) (signed : Bool) (fitsWidth : fits n width signed = true) :
+    (n : Int) (width : Nat) (signed : Bool) (known : intWidthOk 64 width false = true)
+    (fitsWidth : fits n width signed = true) :
     Valid K w {params := [], result := .int width signed false}
       (.ret (.const (.int n width signed false)) []) :=
-  constantReturn K laws w _ _ (literalRange n width signed fitsWidth)
+  constantReturn K laws w _ _ known (literalRange n width signed fitsWidth)
 
 end CoreStage
 
