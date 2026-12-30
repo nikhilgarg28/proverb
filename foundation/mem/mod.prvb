@@ -237,14 +237,17 @@ pub logic fn value_size<T: ?Discard>(_x: Snap<T>) -> Nat {
 // A change of element type has to preserve the live prefix and the
 // full capacity separately. This arithmetic fact grants no access.
 pub logic fn partition_fits<A: ?Discard, B: ?Discard>(n: Nat, c: Nat, m: Nat, d: Nat) -> Prop {
-    n <= c && m <= d
-        && n * layout_size<A>() === m * layout_size<B>()
+    n <= c && m <= d && n * layout_size<A>() === m * layout_size<B>()
         && c * layout_size<A>() === d * layout_size<B>()
 }
 
 pub logic fn partition_by_counts<A: ?Discard, B: ?Discard>(
-    n: Nat, c: Nat, m: Nat, d: Nat,
-    left: @(n <= c), right: @(m <= d),
+    n: Nat,
+    c: Nat,
+    m: Nat,
+    d: Nat,
+    left: @(n <= c),
+    right: @(m <= d),
     live: @(n * layout_size<A>() === m * layout_size<B>()),
     capacity: @(c * layout_size<A>() === d * layout_size<B>()),
 ) -> @(partition_fits<A, B>(n, c, m, d)) {
@@ -254,8 +257,12 @@ pub logic fn partition_by_counts<A: ?Discard, B: ?Discard>(
 // A positive target stride lets us recover the second inequality.
 // At zero stride it has to come from independent count evidence.
 pub logic fn partition_by_extent<A: ?Discard, B: ?Discard>(
-    n: Nat, c: Nat, m: Nat, d: Nat,
-    left: @(n <= c), positive: @(0 < layout_size<B>()),
+    n: Nat,
+    c: Nat,
+    m: Nat,
+    d: Nat,
+    left: @(n <= c),
+    positive: @(0 < layout_size<B>()),
     live: @(n * layout_size<A>() === m * layout_size<B>()),
     capacity: @(c * layout_size<A>() === d * layout_size<B>()),
 ) -> @(partition_fits<A, B>(n, c, m, d)) {
@@ -272,7 +279,8 @@ pub logic fn partition_by_extent<A: ?Discard, B: ?Discard>(
 // A structural change leaves every count alone, including when
 // the stride is zero. No division or nonempty hypothesis is needed.
 pub logic fn structural_partition<A: ?Discard, B: ?Discard>(
-    c: Nat, layout: @(coerces<A, B>()),
+    c: Nat,
+    layout: @(coerces<A, B>()),
 ) -> @(forall |n: Nat| n <= c ==> partition_fits<A, B>(n, c, n, c)) {
     let equal = coerces_layout<A, B>(layout);
     let size: @(layout_size<A>() === layout_size<B>()) = _;
@@ -369,11 +377,16 @@ logic fn each<A: ?Discard, B: ?Discard>() -> Prop {
 // and transport. The uniqueness proof comes from parts_one.
 logic fn structural_move<A: ?Discard, B: ?Discard>() -> Prop {
     forall |a: Snap<A>|
-        layout_fits<A>() ==> layout_fits<B>() ==> takes<A, B>(a)
-            ==> (
-                (exists |b: Snap<B>| same_parts<A, B>(a, b))
-                    && (forall |b: Snap<B>| same_parts<A, B>(a, b) ==> reinterprets<A, B>(a, b))
-            )
+        layout_fits<A>()
+            ==> layout_fits<B>()
+                ==> takes<A, B>(a)
+                    ==> (
+                        (exists |b: Snap<B>| same_parts<A, B>(a, b))
+                            && (
+                                forall |b: Snap<B>|
+                                    same_parts<A, B>(a, b) ==> reinterprets<A, B>(a, b)
+                            )
+                    )
 }
 
 // If every replacement can be converted back, the same holds for
@@ -797,11 +810,7 @@ logic fn request<B: ?Discard>(accepts: Snap<B> -> Prop, post: Snap<B> -> Prop) -
     exists |b: Snap<B>| accepts(b) && post(b) && (forall |c: Snap<B>| post(c) ==> b === c)
 }
 
-logic fn request_exact<B: ?Discard>(
-    accepts: Snap<B> -> Prop,
-    y: Snap<B>,
-    h: @(accepts(y)),
-) -> @(
+logic fn request_exact<B: ?Discard>(accepts: Snap<B> -> Prop, y: Snap<B>, h: @(accepts(y))) -> @(
     exists |b: Snap<B>| accepts(b) && b === y && (forall |c: Snap<B>| c === y ==> b === c)
 ) {
     Exists::Witness(y) @ _
@@ -813,7 +822,9 @@ logic fn request_parts<A: ?Discard, B: ?Discard>(
     transport: @(forall |b: Snap<B>| same_parts<A, B>(a, b) ==> accepts(b)),
     valid: @(exists |b: Snap<B>| same_parts<A, B>(a, b)),
 ) -> @(
-    exists |b: Snap<B>| accepts(b) && same_parts<A, B>(a, b) && (forall |c: Snap<B>| same_parts<A, B>(a, c) ==> b === c)
+    exists |b: Snap<B>|
+        accepts(b) && same_parts<A, B>(a, b)
+            && (forall |c: Snap<B>| same_parts<A, B>(a, c) ==> b === c)
 ) {
     match valid {
         Exists::Witness(b) @ hb => {
@@ -832,7 +843,8 @@ logic fn request_bytes<B: ?Discard + TryFromBytes>(
     valid: @(exists |b: Snap<B>| B::reads(bytes, b)),
     fits: @(layout_fits<B>()),
 ) -> @(
-    exists |b: Snap<B>| accepts(b) && B::reads(bytes, b) && (forall |c: Snap<B>| B::reads(bytes, c) ==> b === c)
+    exists |b: Snap<B>|
+        accepts(b) && B::reads(bytes, b) && (forall |c: Snap<B>| B::reads(bytes, c) ==> b === c)
 ) {
     match valid {
         Exists::Witness(b) @ hb => {
@@ -855,8 +867,9 @@ pub logic fn reinterprets<A: ?Discard, B: ?Discard>(x: Snap<A>, y: Snap<B>) -> P
 fn move_image<A: ?Discard, B: ?Discard>(a: A, post: Snap<B> -> Prop) -> (b: B)
     needs(
         cert: @(
-            layout_fits<A>() ==> layout_fits<B>()
-                ==> request<B>(|b: Snap<B>| reinterprets<A, B>(snap!(a), b), post)
+            layout_fits<A>()
+                ==> layout_fits<B>()
+                    ==> request<B>(|b: Snap<B>| reinterprets<A, B>(snap!(a), b), post)
         ),
     )
     gives(@(post(snap!(b))));
@@ -866,11 +879,15 @@ logic fn exact_certificate<A: ?Discard, B: ?Discard>(
     y: Snap<B>,
     h: @(reinterprets<A, B>(a, y)),
 ) -> @(
-    layout_fits<A>() ==> layout_fits<B>()
-        ==> request<B>(|b: Snap<B>| reinterprets<A, B>(a, b), |b: Snap<B>| b === y)
+    layout_fits<A>()
+        ==> layout_fits<B>()
+            ==> request<B>(|b: Snap<B>| reinterprets<A, B>(a, b), |b: Snap<B>| b === y)
 ) {
-    |_fa: @(layout_fits<A>())| |_fb: @(layout_fits<B>())|
-        request_exact<B>(|b: Snap<B>| reinterprets<A, B>(a, b), y, h)
+    |_fa: @(layout_fits<A>())| |_fb: @(layout_fits<B>())| request_exact<B>(
+        |b: Snap<B>| reinterprets<A, B>(a, b),
+        y,
+        h,
+    )
 }
 
 logic fn parts_certificate<A: ?Discard, B: ?Discard>(
@@ -878,16 +895,25 @@ logic fn parts_certificate<A: ?Discard, B: ?Discard>(
     layout: @(coerces<A, B>()),
     valid: @(takes<A, B>(a)),
 ) -> @(
-    layout_fits<A>() ==> layout_fits<B>()
-        ==> request<B>(|b: Snap<B>| reinterprets<A, B>(a, b), |b: Snap<B>| same_parts<A, B>(a, b))
+    layout_fits<A>()
+        ==> layout_fits<B>()
+            ==> request<B>(
+                |b: Snap<B>| reinterprets<A, B>(a, b),
+                |b: Snap<B>| same_parts<A, B>(a, b),
+            )
 ) {
     let rule: @(
         forall |x: Snap<A>|
-            layout_fits<A>() ==> layout_fits<B>() ==> takes<A, B>(x)
-                ==> (
-                    (exists |b: Snap<B>| same_parts<A, B>(x, b))
-                        && (forall |b: Snap<B>| same_parts<A, B>(x, b) ==> reinterprets<A, B>(x, b))
-                )
+            layout_fits<A>()
+                ==> layout_fits<B>()
+                    ==> takes<A, B>(x)
+                        ==> (
+                            (exists |b: Snap<B>| same_parts<A, B>(x, b))
+                                && (
+                                    forall |b: Snap<B>|
+                                        same_parts<A, B>(x, b) ==> reinterprets<A, B>(x, b)
+                                )
+                        )
     ) = prove!(_) by |g: Goal| g.search(names!(coerces, structural_move));
     |fa: @(layout_fits<A>())| |fb: @(layout_fits<B>())| {
         let pair = rule(a)(fa)(fb)(valid);
@@ -910,8 +936,9 @@ fn project_image<A: ?Discard, B: ?Discard>(a: &A, post: Snap<B> -> Prop) -> (b: 
     needs(
         @(layout_align<B>() <= layout_align<A>()),
         @(
-            layout_fits<A>() ==> layout_fits<B>()
-                ==> request<B>(|b: Snap<B>| reinterprets<A, B>(snap!(a), b), post)
+            layout_fits<A>()
+                ==> layout_fits<B>()
+                    ==> request<B>(|b: Snap<B>| reinterprets<A, B>(snap!(a), b), post)
         ),
     )
     gives(@(post(snap!(b))));
@@ -924,29 +951,36 @@ pub fn view_as<A: ?Discard, B: ?Discard>(x: &A, y: Snap<B>) -> (b: &B)
     gives(@(snap!(b) === y))
 {
     let a = snap!(x);
-    project_image<A, B>(&x, |b: Snap<B>| b === y) # (aligned_target, exact_certificate<A, B>(a, y, h))
+    project_image<A, B>(&x, |b: Snap<B>| b === y)
+        # (aligned_target, exact_certificate<A, B>(a, y, h))
 }
 
 logic fn reverse_request<A: ?Discard, B: ?Discard>(
     y: Snap<B>,
-    found: @(request<A>(
-        |x: Snap<A>| reinterprets<B, A>(y, x),
-        |x: Snap<A>| same_parts<B, A>(y, x),
-    )),
+    found: @(
+        request<A>(|x: Snap<A>| reinterprets<B, A>(y, x), |x: Snap<A>| same_parts<B, A>(y, x))
+    ),
 ) -> @(
-    exists |x: Snap<A>| reinterprets<B, A>(y, x) && same_parts<A, B>(x, y)
-        && (forall |z: Snap<A>| same_parts<A, B>(z, y) ==> x === z)
+    exists |x: Snap<A>|
+        reinterprets<B, A>(y, x) && same_parts<A, B>(x, y)
+            && (forall |z: Snap<A>| same_parts<A, B>(z, y) ==> x === z)
 ) {
-    let open: @(unfold!(request<A>(
-        |x: Snap<A>| reinterprets<B, A>(y, x),
-        |x: Snap<A>| same_parts<B, A>(y, x),
-    ))) = found;
+    let open: @(
+        unfold!(
+            request<A>(|x: Snap<A>| reinterprets<B, A>(y, x), |x: Snap<A>| same_parts<B, A>(y, x))
+        )
+    ) = found;
     match open {
         Exists::Witness(x) @ h => {
             let _forward = parts_back<B, A>(y, x, _);
             let _one: @(forall |z: Snap<A>| same_parts<A, B>(z, y) ==> x === z) =
-                |z: Snap<A>| |other: @(same_parts<A, B>(z, y))|
-                    parts_one<B, A>(y, x, z, _, parts_back<A, B>(z, y, other));
+                |z: Snap<A>| |other: @(same_parts<A, B>(z, y))| parts_one<B, A>(
+                    y,
+                    x,
+                    z,
+                    _,
+                    parts_back<A, B>(z, y, other),
+                );
             Exists::Witness(x) @ _
         },
     }
@@ -955,15 +989,15 @@ logic fn reverse_request<A: ?Discard, B: ?Discard>(
 // A reachable replacement has the same part count as the original
 // owner. The returns law gives takes in the reverse direction there.
 // Select the owner using the forward postcondition at both endpoints.
-logic fn restore_parts<A: ?Discard, B: ?Discard>(
-    layout: @(coerces<A, B>()),
-) -> @(
+logic fn restore_parts<A: ?Discard, B: ?Discard>(layout: @(coerces<A, B>())) -> @(
     forall |y: Snap<B>|
-        layout_fits<B>() ==> layout_fits<A>() ==> takes<B, A>(y)
-            ==> request<A>(
-                |x: Snap<A>| reinterprets<B, A>(y, x),
-                |x: Snap<A>| same_parts<A, B>(x, y),
-            )
+        layout_fits<B>()
+            ==> layout_fits<A>()
+                ==> takes<B, A>(y)
+                    ==> request<A>(
+                        |x: Snap<A>| reinterprets<B, A>(y, x),
+                        |x: Snap<A>| same_parts<A, B>(x, y),
+                    )
 ) {
     let reverse = coerces_back<A, B>(layout);
     |y: Snap<B>| |fb: @(layout_fits<B>())| |fa: @(layout_fits<A>())| |valid: @(takes<B, A>(y))| {
@@ -1346,8 +1380,8 @@ pub trait IntoBytes: ByteRepresentation {
         )
         gives(@(B::reads(Self::bytes(snap!(self)), snap!(b))))
     {
-        let cert = byte_certificate<Self, B>(snap!(self), size, valid);
-        take_representation<Self, B>(self) # (size, valid, cert)
+        let cert = byte_certificate<Self, B>(snap!(self), valid);
+        take_representation<Self, B>(self) # (size, cert)
     }
 
     fn try_transmute<B: TryFromBytes>(self) -> (r: Result<B, Self>)
@@ -1381,7 +1415,8 @@ pub trait IntoBytes: ByteRepresentation {
             @(B::reads(Self::bytes(snap!(self)), snap!(b))),
         )
     {
-        borrow_view<Self, B>(&self) # (size, align, valid)
+        let entry = reading<B>(Self::bytes(snap!(self)), valid);
+        borrow_view<Self, B>(&self) # (size, align, entry)
     }
 
     #[attr(Lang { item: "bytes.view_mut" })]
@@ -1399,7 +1434,21 @@ pub trait IntoBytes: ByteRepresentation {
             @(Self::reads(B::bytes(snap!(final!(b))), snap!(final!(self)))),
         )
     {
-        borrow_view_mut<Self, B>(&mut self) # (size, source, align, valid)
+        let entry = reading<B>(Self::bytes(snap!(self)), valid);
+        // Keep the entry extent of this particular loan, including for slices.
+        // Every replacement of that extent can be read back by the owner.
+        let initial = snap!(self);
+        let back: @(
+            forall |y: Snap<B>|
+                value_size<B>(y) === value_size<Self>(initial) ==> readable<Self>(B::bytes(y))
+        ) =
+            |y: Snap<B>| |same: @(value_size<B>(y) === value_size<Self>(initial))| {
+                let n = logical::trans(B::bytes_count(y), same);
+                let fitted: @(fits<Self>(len(B::bytes(y)))) =
+                    subst(logical::sym(n), |k: Nat| fits<Self>(k), source);
+                reading<Self>(B::bytes(y), Self::any(B::bytes(y), fitted))
+            };
+        borrow_view_mut<Self, B>(&mut self) # (size, source, align, entry, back)
     }
 
 }
@@ -1435,6 +1484,12 @@ pub trait TryFromBytes: ByteRepresentation {
         f: @(layout_fits<Self>()),
     ) -> @(x === y);
 
+    // A successful validator must yield an actual snapshot. Keep the
+    // witness under Exists so validation has no second runtime pass.
+    logic fn complete(b: List<Snap<u8>>, v: @(Self::valid(b)), f: @(layout_fits<Self>())) -> @(
+        exists |x: Snap<Self>| Self::reads(b, x)
+    );
+
     logic fn sound(b: List<Snap<u8>>, x: Snap<Self>, r: @(Self::reads(b, x))) -> @(Self::valid(b));
 }
 
@@ -1443,12 +1498,38 @@ pub trait FromBytes: TryFromBytes {
     logic fn any(b: List<Snap<u8>>, n: @(fits<Self>(len(b)))) -> @(Self::valid(b));
 }
 
+// A successful read fixes a unique snapshot whose representation
+// accepts exactly this input. This includes inputs with unused padding.
+pub logic fn readable<B: ?Discard + TryFromBytes>(bs: List<Snap<u8>>) -> Prop {
+    layout_fits<B>() ==> request<B>(|b: Snap<B>| B::represents(bs, b), |b: Snap<B>| B::reads(bs, b))
+}
+
+pub logic fn reading<B: ?Discard + TryFromBytes>(bs: List<Snap<u8>>, valid: @(B::valid(bs))) -> @(
+    readable<B>(bs)
+) {
+    let proof: @(
+        layout_fits<B>()
+            ==> request<B>(|b: Snap<B>| B::represents(bs, b), |b: Snap<B>| B::reads(bs, b))
+    ) =
+        |fits: @(layout_fits<B>())| request_bytes<B>(
+            bs,
+            |b: Snap<B>| B::represents(bs, b),
+            |b: Snap<B>| |_read: @(B::reads(bs, b))| {
+                let _meaning = B::meaning(bs, b);
+                _
+            },
+            B::complete(bs, valid, fits),
+            fits,
+        );
+    prove!(_) by |g: Goal| g.open(names!(readable)).check()
+}
+
 #[attr(Lang { item: "mem.view" })]
 fn borrow_view<A: ?Discard + IntoBytes, B: ?Discard + TryFromBytes>(a: &A) -> (b: &B)
     needs(
         @(fits<B>(value_size<A>(snap!(a)))),
         @(layout_align<B>() <= layout_align<A>()),
-        @(B::valid(A::bytes(snap!(a)))),
+        @(readable<B>(A::bytes(snap!(a)))),
     )
     gives(
         @(value_size<B>(snap!(b)) === value_size<A>(snap!(a))),
@@ -1463,7 +1544,11 @@ fn borrow_view_mut<A: ?Discard + IntoBytes + FromBytes, B: ?Discard + IntoBytes 
         @(fits<B>(value_size<A>(snap!(a)))),
         @(fits<A>(value_size<A>(snap!(a)))),
         @(layout_align<B>() <= layout_align<A>()),
-        @(B::valid(A::bytes(snap!(a)))),
+        @(readable<B>(A::bytes(snap!(a)))),
+        @(
+            forall |y: Snap<B>|
+                value_size<B>(y) === value_size<A>(snap!(a)) ==> readable<A>(B::bytes(y))
+        ),
     )
     gives(
         @(value_size<B>(snap!(b)) === value_size<A>(snap!(a))),
@@ -1471,82 +1556,56 @@ fn borrow_view_mut<A: ?Discard + IntoBytes + FromBytes, B: ?Discard + IntoBytes 
         @(A::reads(B::bytes(snap!(final!(b))), snap!(final!(a)))),
     );
 
-// The reader's meaning, the writer's encode law and uniqueness are
-// ordinary proofs. What remains for the machine is a complete decoder
-// and transport for a common data image with no protected parts.
-logic fn byte_transport<A: ?Discard + IntoBytes, B: TryFromBytes>(
-    a: Snap<A>, b: Snap<B>,
-    size: @(layout_size<A>() === layout_size<B>()),
-    read: @(B::reads(A::bytes(a), b)),
-    common: @(layout_size<A>() === layout_size<B>() ==>
-        (forall |bs: List<Snap<u8>>| forall |x: Snap<B>|
-            A::represents(bs, a) ==> B::represents(bs, x) ==> reinterprets<A, B>(a, x))),
-) -> @(reinterprets<A, B>(a, b)) {
-    let count = A::bytes_count(a);
-    let ready: @(fits<A>(len(A::bytes(a)))) = prove!(_) by |g: Goal| g.open(names!(fits, value_size)).check();
-    let source = A::encode(a, ready);
-    let meaning = B::meaning(A::bytes(a), b);
-    let target: @(B::represents(A::bytes(a), b)) = _;
-    common(size)(A::bytes(a))(b)(source)(target)
+// The source's writer emits a single exact image. Both representations
+// accept that list, including any bytes ignored by the destination.
+// CoreSpec.Kernel.Protection.request_common uses the sealed classes'
+// empty protected occurrences to turn this proof into a move.
+logic fn byte_move<A: ?Discard + IntoBytes, B: TryFromBytes>(a: Snap<A>) -> Prop {
+    layout_fits<B>()
+        ==> request<B>(
+            |b: Snap<B>| A::represents(A::bytes(a), a) && B::represents(A::bytes(a), b),
+            |b: Snap<B>| B::reads(A::bytes(a), b),
+        )
 }
 
 logic fn byte_certificate<A: ?Discard + IntoBytes, B: TryFromBytes>(
     a: Snap<A>,
-    size: @(layout_size<A>() === layout_size<B>()),
     valid: @(B::valid(A::bytes(a))),
-) -> @(
-    layout_fits<A>() ==> layout_fits<B>()
-        ==> (B::valid(A::bytes(a)) ==> (exists |b: Snap<B>| B::reads(A::bytes(a), b)))
-        ==> (layout_size<A>() === layout_size<B>() ==>
-            (forall |bs: List<Snap<u8>>| forall |b: Snap<B>|
-                A::represents(bs, a) ==> B::represents(bs, b) ==> reinterprets<A, B>(a, b)))
-        ==> request<B>(
-            |b: Snap<B>| reinterprets<A, B>(a, b),
-            |b: Snap<B>| B::reads(A::bytes(a), b),
-        )
-) {
-    |_fa: @(layout_fits<A>())| |fb: @(layout_fits<B>())|
-        |complete: @(B::valid(A::bytes(a)) ==> (exists |b: Snap<B>| B::reads(A::bytes(a), b)))|
-            |transfer: @(layout_size<A>() === layout_size<B>() ==>
-                (forall |bs: List<Snap<u8>>| forall |b: Snap<B>|
-                    A::represents(bs, a) ==> B::represents(bs, b) ==> reinterprets<A, B>(a, b)))|
-                request_bytes<B>(
-                    A::bytes(a),
-                    |b: Snap<B>| reinterprets<A, B>(a, b),
-                    |b: Snap<B>| |read: @(B::reads(A::bytes(a), b))|
-                        byte_transport<A, B>(a, b, size, read, transfer),
-                    complete(valid),
-                    fb,
-                )
+) -> @(byte_move<A, B>(a)) {
+    let count = A::bytes_count(a);
+    let ready: @(fits<A>(len(A::bytes(a)))) = prove!(_)
+        by |g: Goal| g.open(names!(fits, value_size)).check();
+    let source = A::encode(a, ready);
+    let proof: @(
+        layout_fits<B>()
+            ==> request<B>(
+                |b: Snap<B>| A::represents(A::bytes(a), a) && B::represents(A::bytes(a), b),
+                |b: Snap<B>| B::reads(A::bytes(a), b),
+            )
+    ) =
+        |fb: @(layout_fits<B>())| request_bytes<B>(
+            A::bytes(a),
+            |b: Snap<B>| A::represents(A::bytes(a), a) && B::represents(A::bytes(a), b),
+            |b: Snap<B>| |_read: @(B::reads(A::bytes(a), b))| {
+                let _meaning = B::meaning(A::bytes(a), b);
+                _
+            },
+            B::complete(A::bytes(a), valid, fb),
+            fb,
+        );
+    prove!(_) by |g: Goal| g.open(names!(byte_move)).check()
 }
 
-// The class-specific entry to the consuming move. Specialize the
-// selector to reads. A borrowed byte slice still uses a separate load.
 #[attr(Lang { item: "mem.transmute" })]
 fn take_representation<A: ?Discard + IntoBytes, B: TryFromBytes>(a: A) -> (b: B)
-    needs(
-        @(layout_size<A>() === layout_size<B>()),
-        @(B::valid(A::bytes(snap!(a)))),
-        @(
-            layout_fits<A>() ==> layout_fits<B>()
-                ==> (B::valid(A::bytes(snap!(a))) ==>
-                    (exists |x: Snap<B>| B::reads(A::bytes(snap!(a)), x)))
-                ==> (layout_size<A>() === layout_size<B>() ==>
-                    (forall |bs: List<Snap<u8>>| forall |x: Snap<B>|
-                        A::represents(bs, snap!(a)) ==> B::represents(bs, x) ==> reinterprets<A, B>(snap!(a), x)))
-                ==> request<B>(
-                    |x: Snap<B>| reinterprets<A, B>(snap!(a), x),
-                    |x: Snap<B>| B::reads(A::bytes(snap!(a)), x),
-                )
-        ),
-    )
+    needs(@(layout_size<A>() === layout_size<B>()), @(byte_move<A, B>(snap!(a))))
     gives(@(B::reads(A::bytes(snap!(a)), snap!(b))));
 
 #[attr(Lang { item: "mem.read_representation" })]
 fn read_representation<B: TryFromBytes>(a: &[u8]) -> (b: B)
     needs(
         @(len(<[u8] as IntoBytes>::bytes(snap!(a))) === layout_size<B>()),
-        @(B::valid(<[u8] as IntoBytes>::bytes(snap!(a)))),
+        @(readable<B>(<[u8] as IntoBytes>::bytes(snap!(a)))),
     )
     gives(@(B::reads(<[u8] as IntoBytes>::bytes(snap!(a)), snap!(b))));
 
@@ -2707,6 +2766,14 @@ impl TryFromBytes for u8 {
                 .check()
     }
 
+    logic fn complete(
+        b: List<Snap<u8>>,
+        v: @(<u8 as TryFromBytes>::valid(b)),
+        _f: @(layout_fits<u8>()),
+    ) -> @(exists |x: Snap<u8>| <u8 as TryFromBytes>::reads(b, x)) {
+        valid_u8_reads(b, v)
+    }
+
     logic fn sound(b: List<Snap<u8>>, x: Snap<u8>, r: @(<u8 as TryFromBytes>::reads(b, x))) -> @(
         <u8 as TryFromBytes>::valid(b)
     ) {
@@ -2774,6 +2841,14 @@ impl TryFromBytes for u16 {
             by |g: Goal| g
                 .open(names!(<u16 as TryFromBytes>::reads, <u16 as ByteRepresentation>::represents))
                 .check()
+    }
+
+    logic fn complete(
+        b: List<Snap<u8>>,
+        v: @(<u16 as TryFromBytes>::valid(b)),
+        _f: @(layout_fits<u16>()),
+    ) -> @(exists |x: Snap<u16>| <u16 as TryFromBytes>::reads(b, x)) {
+        valid_u16_reads(b, v)
     }
 
     logic fn sound(b: List<Snap<u8>>, x: Snap<u16>, r: @(<u16 as TryFromBytes>::reads(b, x))) -> @(
@@ -2845,6 +2920,14 @@ impl TryFromBytes for u32 {
                 .check()
     }
 
+    logic fn complete(
+        b: List<Snap<u8>>,
+        v: @(<u32 as TryFromBytes>::valid(b)),
+        _f: @(layout_fits<u32>()),
+    ) -> @(exists |x: Snap<u32>| <u32 as TryFromBytes>::reads(b, x)) {
+        valid_u32_reads(b, v)
+    }
+
     logic fn sound(b: List<Snap<u8>>, x: Snap<u32>, r: @(<u32 as TryFromBytes>::reads(b, x))) -> @(
         <u32 as TryFromBytes>::valid(b)
     ) {
@@ -2912,6 +2995,14 @@ impl TryFromBytes for u64 {
             by |g: Goal| g
                 .open(names!(<u64 as TryFromBytes>::reads, <u64 as ByteRepresentation>::represents))
                 .check()
+    }
+
+    logic fn complete(
+        b: List<Snap<u8>>,
+        v: @(<u64 as TryFromBytes>::valid(b)),
+        _f: @(layout_fits<u64>()),
+    ) -> @(exists |x: Snap<u64>| <u64 as TryFromBytes>::reads(b, x)) {
+        valid_u64_reads(b, v)
     }
 
     logic fn sound(b: List<Snap<u8>>, x: Snap<u64>, r: @(<u64 as TryFromBytes>::reads(b, x))) -> @(
@@ -2989,6 +3080,14 @@ impl TryFromBytes for u128 {
                     names!(<u128 as TryFromBytes>::reads, <u128 as ByteRepresentation>::represents),
                 )
                 .check()
+    }
+
+    logic fn complete(
+        b: List<Snap<u8>>,
+        v: @(<u128 as TryFromBytes>::valid(b)),
+        _f: @(layout_fits<u128>()),
+    ) -> @(exists |x: Snap<u128>| <u128 as TryFromBytes>::reads(b, x)) {
+        valid_u128_reads(b, v)
     }
 
     logic fn sound(
@@ -3077,6 +3176,14 @@ impl TryFromBytes for usize {
                 .check()
     }
 
+    logic fn complete(
+        b: List<Snap<u8>>,
+        v: @(<usize as TryFromBytes>::valid(b)),
+        _f: @(layout_fits<usize>()),
+    ) -> @(exists |x: Snap<usize>| <usize as TryFromBytes>::reads(b, x)) {
+        valid_usize_reads(b, v)
+    }
+
     logic fn sound(
         b: List<Snap<u8>>,
         x: Snap<usize>,
@@ -3153,6 +3260,14 @@ impl TryFromBytes for i8 {
                 .check()
     }
 
+    logic fn complete(
+        b: List<Snap<u8>>,
+        v: @(<i8 as TryFromBytes>::valid(b)),
+        _f: @(layout_fits<i8>()),
+    ) -> @(exists |x: Snap<i8>| <i8 as TryFromBytes>::reads(b, x)) {
+        valid_i8_reads(b, v)
+    }
+
     logic fn sound(b: List<Snap<u8>>, x: Snap<i8>, r: @(<i8 as TryFromBytes>::reads(b, x))) -> @(
         <i8 as TryFromBytes>::valid(b)
     ) {
@@ -3220,6 +3335,14 @@ impl TryFromBytes for i16 {
             by |g: Goal| g
                 .open(names!(<i16 as TryFromBytes>::reads, <i16 as ByteRepresentation>::represents))
                 .check()
+    }
+
+    logic fn complete(
+        b: List<Snap<u8>>,
+        v: @(<i16 as TryFromBytes>::valid(b)),
+        _f: @(layout_fits<i16>()),
+    ) -> @(exists |x: Snap<i16>| <i16 as TryFromBytes>::reads(b, x)) {
+        valid_i16_reads(b, v)
     }
 
     logic fn sound(b: List<Snap<u8>>, x: Snap<i16>, r: @(<i16 as TryFromBytes>::reads(b, x))) -> @(
@@ -3291,6 +3414,14 @@ impl TryFromBytes for i32 {
                 .check()
     }
 
+    logic fn complete(
+        b: List<Snap<u8>>,
+        v: @(<i32 as TryFromBytes>::valid(b)),
+        _f: @(layout_fits<i32>()),
+    ) -> @(exists |x: Snap<i32>| <i32 as TryFromBytes>::reads(b, x)) {
+        valid_i32_reads(b, v)
+    }
+
     logic fn sound(b: List<Snap<u8>>, x: Snap<i32>, r: @(<i32 as TryFromBytes>::reads(b, x))) -> @(
         <i32 as TryFromBytes>::valid(b)
     ) {
@@ -3358,6 +3489,14 @@ impl TryFromBytes for i64 {
             by |g: Goal| g
                 .open(names!(<i64 as TryFromBytes>::reads, <i64 as ByteRepresentation>::represents))
                 .check()
+    }
+
+    logic fn complete(
+        b: List<Snap<u8>>,
+        v: @(<i64 as TryFromBytes>::valid(b)),
+        _f: @(layout_fits<i64>()),
+    ) -> @(exists |x: Snap<i64>| <i64 as TryFromBytes>::reads(b, x)) {
+        valid_i64_reads(b, v)
     }
 
     logic fn sound(b: List<Snap<u8>>, x: Snap<i64>, r: @(<i64 as TryFromBytes>::reads(b, x))) -> @(
@@ -3435,6 +3574,14 @@ impl TryFromBytes for i128 {
                     names!(<i128 as TryFromBytes>::reads, <i128 as ByteRepresentation>::represents),
                 )
                 .check()
+    }
+
+    logic fn complete(
+        b: List<Snap<u8>>,
+        v: @(<i128 as TryFromBytes>::valid(b)),
+        _f: @(layout_fits<i128>()),
+    ) -> @(exists |x: Snap<i128>| <i128 as TryFromBytes>::reads(b, x)) {
+        valid_i128_reads(b, v)
     }
 
     logic fn sound(
@@ -3523,6 +3670,14 @@ impl TryFromBytes for isize {
                 .check()
     }
 
+    logic fn complete(
+        b: List<Snap<u8>>,
+        v: @(<isize as TryFromBytes>::valid(b)),
+        _f: @(layout_fits<isize>()),
+    ) -> @(exists |x: Snap<isize>| <isize as TryFromBytes>::reads(b, x)) {
+        valid_isize_reads(b, v)
+    }
+
     logic fn sound(
         b: List<Snap<u8>>,
         x: Snap<isize>,
@@ -3599,6 +3754,14 @@ impl TryFromBytes for f32 {
                 .check()
     }
 
+    logic fn complete(
+        b: List<Snap<u8>>,
+        v: @(<f32 as TryFromBytes>::valid(b)),
+        _f: @(layout_fits<f32>()),
+    ) -> @(exists |x: Snap<f32>| <f32 as TryFromBytes>::reads(b, x)) {
+        valid_f32_reads(b, v)
+    }
+
     logic fn sound(b: List<Snap<u8>>, x: Snap<f32>, r: @(<f32 as TryFromBytes>::reads(b, x))) -> @(
         <f32 as TryFromBytes>::valid(b)
     ) {
@@ -3668,6 +3831,14 @@ impl TryFromBytes for f64 {
                 .check()
     }
 
+    logic fn complete(
+        b: List<Snap<u8>>,
+        v: @(<f64 as TryFromBytes>::valid(b)),
+        _f: @(layout_fits<f64>()),
+    ) -> @(exists |x: Snap<f64>| <f64 as TryFromBytes>::reads(b, x)) {
+        valid_f64_reads(b, v)
+    }
+
     logic fn sound(b: List<Snap<u8>>, x: Snap<f64>, r: @(<f64 as TryFromBytes>::reads(b, x))) -> @(
         <f64 as TryFromBytes>::valid(b)
     ) {
@@ -3735,6 +3906,14 @@ impl TryFromBytes for () {
             by |g: Goal| g
                 .open(names!(<() as TryFromBytes>::reads, <() as ByteRepresentation>::represents))
                 .check()
+    }
+
+    logic fn complete(
+        b: List<Snap<u8>>,
+        v: @(<() as TryFromBytes>::valid(b)),
+        _f: @(layout_fits<()>()),
+    ) -> @(exists |x: Snap<()>| <() as TryFromBytes>::reads(b, x)) {
+        valid_unit_reads(b, v)
     }
 
     logic fn sound(b: List<Snap<u8>>, x: Snap<()>, r: @(<() as TryFromBytes>::reads(b, x))) -> @(
@@ -3826,6 +4005,14 @@ impl TryFromBytes for bool {
                     names!(<bool as TryFromBytes>::reads, <bool as ByteRepresentation>::represents),
                 )
                 .check()
+    }
+
+    logic fn complete(
+        b: List<Snap<u8>>,
+        v: @(<bool as TryFromBytes>::valid(b)),
+        _f: @(layout_fits<bool>()),
+    ) -> @(exists |x: Snap<bool>| <bool as TryFromBytes>::reads(b, x)) {
+        valid_bool_reads(b, v)
     }
 
     logic fn sound(
@@ -3989,6 +4176,14 @@ impl TryFromBytes for char {
                     names!(<char as TryFromBytes>::reads, <char as ByteRepresentation>::represents),
                 )
                 .check()
+    }
+
+    logic fn complete(
+        b: List<Snap<u8>>,
+        v: @(<char as TryFromBytes>::valid(b)),
+        _f: @(layout_fits<char>()),
+    ) -> @(exists |x: Snap<char>| <char as TryFromBytes>::reads(b, x)) {
+        valid_char_reads(b, v)
     }
 
     logic fn sound(
@@ -4676,6 +4871,16 @@ impl<T: TryFromBytes, const N: usize> TryFromBytes for [T; N] {
                 .check()
     }
 
+    logic fn complete(
+        b: List<Snap<u8>>,
+        v: @(<[T; N] as TryFromBytes>::valid(b)),
+        f: @(layout_fits<[T; N]>()),
+    ) -> @(exists |x: Snap<[T; N]>| <[T; N] as TryFromBytes>::reads(b, x)) {
+        let _size = array_size<T, N>(f);
+        let elem: @(layout_fits<T>()) = _;
+        valid_array_reads<T, N>(b, v, f, |bs: List<Snap<u8>>| |h| T::complete(bs, h, elem))
+    }
+
     logic fn sound(
         b: List<Snap<u8>>,
         x: Snap<[T; N]>,
@@ -4949,6 +5154,19 @@ impl<T: TryFromBytes> TryFromBytes for [T] {
                 _
             };
         prove!(_) by |g: Goal| g.open(names!(<[T] as ByteRepresentation>::represents)).check()
+    }
+
+    logic fn complete(
+        b: List<Snap<u8>>,
+        v: @(<[T] as TryFromBytes>::valid(b)),
+        f: @(layout_fits<[T]>()),
+    ) -> @(exists |x: Snap<[T]>| <[T] as TryFromBytes>::reads(b, x)) {
+        let elem: @(layout_fits<T>()) = _;
+        let expand = prove!(
+            <[T] as TryFromBytes>::valid(b) ==> len(b) / layout_size<T>() <= USIZE_MAX
+        )
+            by |g: Goal| g.open(names!(<[T] as TryFromBytes>::valid)).check();
+        valid_slice_reads<T>(b, v, expand(v), |bs: List<Snap<u8>>| |h| T::complete(bs, h, elem))
     }
 
     logic fn sound(b: List<Snap<u8>>, x: Snap<[T]>, r: @(<[T] as TryFromBytes>::reads(b, x))) -> @(
@@ -5253,8 +5471,9 @@ logic fn snapshot_str(
 pub logic fn valid_str_reads(xs: List<Snap<u8>>, valid: @(<str as TryFromBytes>::valid(xs))) -> @(
     exists |x: Snap<str>| <str as TryFromBytes>::reads(xs, x)
 ) {
-    let facts = prove!(<str as TryFromBytes>::valid(xs)
-            ==> len(xs) <= USIZE_MAX && remaining(xs, 0))
+    let facts = prove!(
+        <str as TryFromBytes>::valid(xs) ==> len(xs) <= USIZE_MAX && remaining(xs, 0)
+    )
         by |g: Goal| g.open(names!(<str as TryFromBytes>::valid, utf8, fits)).check();
     let _accepted = facts(valid);
     let _count = length_is_len(xs);
@@ -5400,6 +5619,14 @@ impl TryFromBytes for str {
                 .check()
     }
 
+    logic fn complete(
+        b: List<Snap<u8>>,
+        v: @(<str as TryFromBytes>::valid(b)),
+        _f: @(layout_fits<str>()),
+    ) -> @(exists |x: Snap<str>| <str as TryFromBytes>::reads(b, x)) {
+        valid_str_reads(b, v)
+    }
+
     logic fn sound(b: List<Snap<u8>>, x: Snap<str>, r: @(<str as TryFromBytes>::reads(b, x))) -> @(
         <str as TryFromBytes>::valid(b)
     ) {
@@ -5520,7 +5747,8 @@ pub fn read_field<T: TryFromBytes>(b: &[u8], i: usize) -> (x: T)
     let _back = prove!(part(xs, i, layout_size<T>()) === <[u8] as IntoBytes>::bytes(snap!(p)));
     let _length: @(len(<[u8] as IntoBytes>::bytes(snap!(p))) === layout_size<T>()) =
         subst(_back, |q: List<Snap<u8>>| len(q) === layout_size<T>(), _width);
-    let x = read_representation<T>(&p) # (_length, _valid);
+    let read = reading<T>(<[u8] as IntoBytes>::bytes(snap!(p)), _valid);
+    let x = read_representation<T>(&p) # (_length, read);
     let _read: @(T::reads(<[u8] as IntoBytes>::bytes(snap!(p)), snap!(x))) = _;
     let _part_read = subst(_exact, |q: List<Snap<u8>>| T::reads(q, snap!(x)), _read);
     x
@@ -5980,8 +6208,8 @@ logic fn reads_cons<T>(
     first: @(p(0)(x)),
     rest: @(forall |i: Nat| forall |h: @(i < length(xs))| p(i + 1)(read_at(xs, i, h))),
 ) -> @(
-    forall |i: Nat| forall |h: @(i < length(List::Cons(x, xs)))|
-        p(i)(read_at(List::Cons(x, xs), i, h))
+    forall |i: Nat|
+        forall |h: @(i < length(List::Cons(x, xs)))| p(i)(read_at(List::Cons(x, xs), i, h))
 ) {
     let _step: @(length(List::Cons(x, xs)) === length(xs) + 1) = _;
     |i: Nat| logical::index_cases(
@@ -6004,8 +6232,9 @@ logic fn collect_reads<T>(
     each: @(forall |i: Nat| i < len(positions) ==> (exists |x: Snap<T>| p(i)(x))),
     goal: Prop,
     send: @(
-        forall |xs: List<Snap<T>>| length(xs) === len(positions) ==>
-            (forall |i: Nat| forall |h: @(i < length(xs))| p(i)(read_at(xs, i, h))) ==> goal
+        forall |xs: List<Snap<T>>|
+            length(xs) === len(positions)
+                ==> (forall |i: Nat| forall |h: @(i < length(xs))| p(i)(read_at(xs, i, h))) ==> goal
     ),
 ) -> @(goal) {
     match positions {
@@ -6013,7 +6242,9 @@ logic fn collect_reads<T>(
             let _zero = logical::len_nil<Nat>();
             let empty: List<Snap<T>> = List::Nil;
             let _size: @(length(empty) === 0) = _;
-            let all: @(forall |i: Nat| forall |h: @(i < length(empty))| p(i)(read_at(empty, i, h))) =
+            let all: @(
+                forall |i: Nat| forall |h: @(i < length(empty))| p(i)(read_at(empty, i, h))
+            ) =
                 |i: Nat| |h: @(i < length(empty))| unreachable(_);
             send(empty)(_)(all)
         },
@@ -6069,7 +6300,8 @@ pub logic fn valid_array_reads<T: TryFromBytes, const N: usize>(
     let _shape = array_size<T, N>(ready);
     let expand = prove!(
         <[T; N] as TryFromBytes>::valid(b) ==> unfold!(<[T; N] as TryFromBytes>::valid(b))
-    ) by |g: Goal| g.open(names!(<[T; N] as TryFromBytes>::valid)).check();
+    )
+        by |g: Goal| g.open(names!(<[T; N] as TryFromBytes>::valid)).check();
     let _open = expand(valid);
     let each: @(
         forall |i: Nat| i < N ==> T::valid(part(b, i * layout_size<T>(), layout_size<T>()))
@@ -6078,25 +6310,31 @@ pub logic fn valid_array_reads<T: TryFromBytes, const N: usize>(
     collect_reads<T>(
         logical::repeat<Nat>(N, 0),
         |i: Nat| |x: Snap<T>| T::reads(part(b, i * layout_size<T>(), layout_size<T>()), x),
-        |i: Nat| |lt: @(i < len(logical::repeat<Nat>(N, 0)))|
-            complete(part(b, i * layout_size<T>(), layout_size<T>()))(each(i)(_)),
+        |i: Nat| |lt: @(i < len(logical::repeat<Nat>(N, 0)))| complete(
+            part(b, i * layout_size<T>(), layout_size<T>()),
+        )(each(i)(_)),
         exists |s: Snap<[T; N]>| <[T; N] as TryFromBytes>::reads(b, s),
         |xs: List<Snap<T>>| |size: @(length(xs) === len(logical::repeat<Nat>(N, 0)))| |all| {
             let n: @(length(xs) === N) = _;
             let view = array_of<T, N>(xs, n);
             let _items: @(
-                layout_size<[T; N]>() === N * layout_size<T>() ==>
-                    forall |i: Nat| forall |h: @(i < N)|
-                        T::reads(part(b, i * layout_size<T>(), layout_size<T>()), array_at<T, N>(view, i, h))
-            ) = |_layout| |i: Nat| |h: @(i < N)| {
-                let lt: @(i < length(xs)) = _;
-                let eq = array_of_at<T, N>(xs, n, i, h, lt);
-                subst(
-                    logical::sym(eq),
-                    |v: Snap<T>| T::reads(part(b, i * layout_size<T>(), layout_size<T>()), v),
-                    all(i)(lt),
-                )
-            };
+                layout_size<[T; N]>() === N * layout_size<T>()
+                    ==> forall |i: Nat|
+                        forall |h: @(i < N)|
+                            T::reads(
+                                part(b, i * layout_size<T>(), layout_size<T>()),
+                                array_at<T, N>(view, i, h),
+                            )
+            ) =
+                |_layout| |i: Nat| |h: @(i < N)| {
+                    let lt: @(i < length(xs)) = _;
+                    let eq = array_of_at<T, N>(xs, n, i, h, lt);
+                    subst(
+                        logical::sym(eq),
+                        |v: Snap<T>| T::reads(part(b, i * layout_size<T>(), layout_size<T>()), v),
+                        all(i)(lt),
+                    )
+                };
             let read = prove!(<[T; N] as TryFromBytes>::reads(b, view))
                 by |g: Goal| g.open(names!(<[T; N] as TryFromBytes>::reads)).check();
             Exists::Witness(view) @ read
@@ -6712,23 +6950,34 @@ pub logic fn valid_slice_reads<T: TryFromBytes>(
 ) -> @(exists |s: Snap<[T]>| <[T] as TryFromBytes>::reads(b, s)) {
     let n = len(b) / layout_size<T>();
     let expand = prove!(
-        <[T] as TryFromBytes>::valid(b) ==> (fits<[T]>(len(b)) &&
-            (forall |i: Nat| i < len(b) / layout_size<T>()
-                ==> T::valid(part(b, i * layout_size<T>(), layout_size<T>()))))
-    ) by |g: Goal| g.open(names!(<[T] as TryFromBytes>::valid)).check();
+        <[T] as TryFromBytes>::valid(b)
+            ==> (
+                fits<[T]>(len(b))
+                    && (
+                        forall |i: Nat|
+                            i < len(b) / layout_size<T>()
+                                ==> T::valid(part(b, i * layout_size<T>(), layout_size<T>()))
+                    )
+            )
+    )
+        by |g: Goal| g.open(names!(<[T] as TryFromBytes>::valid)).check();
     let _known = expand(valid);
-    let each: @(forall |i: Nat| i < n ==> T::valid(part(b, i * layout_size<T>(), layout_size<T>()))) = _;
+    let each: @(
+        forall |i: Nat| i < n ==> T::valid(part(b, i * layout_size<T>(), layout_size<T>()))
+    ) = _;
     let _count = logical::repeat_spec<Nat>(n, 0);
     collect_reads<T>(
         logical::repeat<Nat>(n, 0),
         |i: Nat| |x: Snap<T>| T::reads(part(b, i * layout_size<T>(), layout_size<T>()), x),
-        |i: Nat| |lt: @(i < len(logical::repeat<Nat>(n, 0)))|
-            complete(part(b, i * layout_size<T>(), layout_size<T>()))(each(i)(_)),
+        |i: Nat| |lt: @(i < len(logical::repeat<Nat>(n, 0)))| complete(
+            part(b, i * layout_size<T>(), layout_size<T>()),
+        )(each(i)(_)),
         exists |s: Snap<[T]>| <[T] as TryFromBytes>::reads(b, s),
         |xs: List<Snap<T>>| |size: @(length(xs) === len(logical::repeat<Nat>(n, 0)))| |_all| {
             let max: @(length(xs) <= USIZE_MAX) = _;
             let _eq = length_is_len<Snap<T>>(xs);
-            let _ok = prove!(reads_sequence<T>(b, xs)) by |g: Goal| g.open(names!(reads_sequence)).check();
+            let _ok = prove!(reads_sequence<T>(b, xs))
+                by |g: Goal| g.open(names!(reads_sequence)).check();
             let view = slice_of<T>(xs, max);
             let _law = slice_of_list<T>(xs, max);
             let read = prove!(<[T] as TryFromBytes>::reads(b, view))
@@ -6761,9 +7010,9 @@ logic fn one_byte_reads(b: List<Snap<u8>>, size: @(len(b) === 1)) -> @(
             let empty: @(len(tail) === 0) = prove!(_) by |g: Goal| g.substitute().check();
             let _stop = len_zero<Snap<u8>>(tail, empty);
             let read: @(<u8 as TryFromBytes>::reads(List::Cons(x, tail), x)) = prove!(_)
-                by |g: Goal| g
-                    .open(names!(<u8 as TryFromBytes>::reads, <u8 as IntoBytes>::bytes))
-                    .substitute().check();
+                by |g: Goal| g.open(names!(<u8 as TryFromBytes>::reads, <u8 as IntoBytes>::bytes))
+                    .substitute()
+                    .check();
             Exists::Witness(x) @ read
         },
     }
@@ -6777,8 +7026,11 @@ pub logic fn valid_bool_reads(b: List<Snap<u8>>, valid: @(<bool as TryFromBytes>
     let _bounds = means(valid);
     match one_byte_reads(b, _) {
         Exists::Witness(x) @ h => {
-            let expand = prove!(<u8 as TryFromBytes>::reads(b, x) ==> b === List::Cons(x, List::Nil))
-                by |g: Goal| g.open(names!(<u8 as TryFromBytes>::reads, <u8 as IntoBytes>::bytes)).check();
+            let expand = prove!(
+                <u8 as TryFromBytes>::reads(b, x) ==> b === List::Cons(x, List::Nil)
+            )
+                by |g: Goal| g.open(names!(<u8 as TryFromBytes>::reads, <u8 as IntoBytes>::bytes))
+                    .check();
             let single = expand(h);
             let _code = prove!(digit(List::Cons(x, List::Nil), 0) === x.as_nat())
                 by |g: Goal| g.open(names!(digit)).check();
@@ -6814,23 +7066,35 @@ logic fn bool_at_byte(
         let _only = prove!(x.as_nat() === 0) by |g: Goal| g.check();
         let byte: Snap<u8> = 0;
         let zero: @(x === byte) = same_u8(x, byte, prove!(x.as_nat() === byte.as_nat()));
-        let same = subst(
-            logical::sym(zero),
-            |v: Snap<u8>| <bool as TryFromBytes>::reads(List::Cons(v, List::Nil), false),
-            false_byte(false, _),
-        );
-        let read = subst(logical::sym(single), |bs: List<Snap<u8>>| <bool as TryFromBytes>::reads(bs, false), same);
+        let same =
+            subst(
+                logical::sym(zero),
+                |v: Snap<u8>| <bool as TryFromBytes>::reads(List::Cons(v, List::Nil), false),
+                false_byte(false, _),
+            );
+        let read =
+            subst(
+                logical::sym(single),
+                |bs: List<Snap<u8>>| <bool as TryFromBytes>::reads(bs, false),
+                same,
+            );
         Exists::Witness(false) @ read
     } else {
         let _only = prove!(x.as_nat() === 1) by |g: Goal| g.check();
         let byte: Snap<u8> = 1;
         let one: @(x === byte) = same_u8(x, byte, prove!(x.as_nat() === byte.as_nat()));
-        let same = subst(
-            logical::sym(one),
-            |v: Snap<u8>| <bool as TryFromBytes>::reads(List::Cons(v, List::Nil), true),
-            true_byte(true, _),
-        );
-        let read = subst(logical::sym(single), |bs: List<Snap<u8>>| <bool as TryFromBytes>::reads(bs, true), same);
+        let same =
+            subst(
+                logical::sym(one),
+                |v: Snap<u8>| <bool as TryFromBytes>::reads(List::Cons(v, List::Nil), true),
+                true_byte(true, _),
+            );
+        let read =
+            subst(
+                logical::sym(single),
+                |bs: List<Snap<u8>>| <bool as TryFromBytes>::reads(bs, true),
+                same,
+            );
         Exists::Witness(true) @ read
     }
 }
@@ -7515,22 +7779,26 @@ logic fn digit_bound(xs: List<Snap<u8>>, i: Nat) -> @(digit(xs, i) < 256) {
 // The validator checks only the three high digits. Recover the full
 // scalar from all four bytes and exclude surrogates before pairing.
 #[attr(Lang { item: "char.of_scalar" })]
-logic fn snapshot_char(
-    n: Nat,
-    _range: @(n <= 0x10FFFF && (n <= 0xD7FF || 0xE000 <= n)),
-) -> Snap<char> {
+logic fn snapshot_char(n: Nat, _range: @(n <= 0x10FFFF && (n <= 0xD7FF || 0xE000 <= n))) -> Snap<
+    char,
+> {
     ..
 }
 
 logic fn digits_scalar(
-    n: Nat, a: Nat, b: Nat, c: Nat, d: Nat,
+    n: Nat,
+    a: Nat,
+    b: Nat,
+    c: Nat,
+    d: Nat,
     _number: @(n === a + 256 * b + 65536 * c + 16777216 * d),
     _a: @(a < 256),
     _b: @(b < 256),
     code: @(scalar_code(d, c, b)),
 ) -> @(n <= 0x10FFFF && (n <= 0xD7FF || 0xE000 <= n)) {
-    let valid = prove!(scalar_code(d, c, b) ==>
-        d === 0 && c <= 16 && (c === 0 ==> !(216 <= b && b < 224)))
+    let valid = prove!(
+        scalar_code(d, c, b) ==> d === 0 && c <= 16 && (c === 0 ==> !(216 <= b && b < 224))
+    )
         by |g: Goal| g.open(names!(scalar_code)).check();
     let _digits = valid(code);
     let _top = prove!(n <= 0x10FFFF) by |g: Goal| g.linear();
@@ -7553,28 +7821,171 @@ logic fn digits_scalar(
 pub logic fn valid_char_reads(xs: List<Snap<u8>>, valid: @(<char as TryFromBytes>::valid(xs))) -> @(
     exists |x: Snap<char>| <char as TryFromBytes>::reads(xs, x)
 ) {
-    let intro = prove!(<char as TryFromBytes>::valid(xs) ==> len(xs) === 4
-            && scalar_code(digit(xs, CHAR_TOP), digit(xs, CHAR_HIGH), digit(xs, CHAR_MID)))
+    let intro = prove!(
+        <char as TryFromBytes>::valid(xs)
+            ==> len(xs) === 4
+                && scalar_code(digit(xs, CHAR_TOP), digit(xs, CHAR_HIGH), digit(xs, CHAR_MID))
+    )
         by |g: Goal| g.open(names!(<char as TryFromBytes>::valid, fits)).check();
     let _facts = intro(valid);
     let _decoded = unpack(xs, 4, _);
     let _power = power4();
     let n = pack(ordered(xs));
-    let _code = subst(prove!(digits(n, 4) === xs),
-        |bs: List<Snap<u8>>| n === code32(bs), decode32(n, _));
+    let _code =
+        subst(prove!(digits(n, 4) === xs), |bs: List<Snap<u8>>| n === code32(bs), decode32(n, _));
     let number = prove!(
-        n === digit(xs, CHAR_LOW) + 256 * digit(xs, CHAR_MID) + 65536 * digit(xs, CHAR_HIGH)
-            + 16777216 * digit(xs, CHAR_TOP)
-    ) by |g: Goal| g.open(names!(code32)).check();
-    let range = digits_scalar(
-        n, digit(xs, CHAR_LOW), digit(xs, CHAR_MID), digit(xs, CHAR_HIGH), digit(xs, CHAR_TOP),
-        number, digit_bound(xs, CHAR_LOW), digit_bound(xs, CHAR_MID), _,
-    );
+        n
+            === digit(xs, CHAR_LOW) + 256 * digit(xs, CHAR_MID) + 65536 * digit(xs, CHAR_HIGH)
+                + 16777216 * digit(xs, CHAR_TOP)
+    )
+        by |g: Goal| g.open(names!(code32)).check();
+    let range =
+        digits_scalar(
+            n,
+            digit(xs, CHAR_LOW),
+            digit(xs, CHAR_MID),
+            digit(xs, CHAR_HIGH),
+            digit(xs, CHAR_TOP),
+            number,
+            digit_bound(xs, CHAR_LOW),
+            digit_bound(xs, CHAR_MID),
+            _,
+        );
     let v = snapshot_char(n, range);
     let read = prove!(<char as TryFromBytes>::reads(xs, v))
         by |g: Goal| g.open(names!(<char as TryFromBytes>::reads, <char as IntoBytes>::bytes))
             .check();
     Exists::Witness(v) @ read
+}
+
+// An enum whose tag is the complete stored representation can use a
+// numeric tag test. Both widths matter. Extra bytes are not constrained
+// by equality of a fixed number of low digits.
+logic fn recover_code(
+    xs: List<Snap<u8>>,
+    width: Nat,
+    code: List<Snap<u8>> -> Nat,
+    size: @(len(xs) === width),
+    decode: @(forall |n: Nat| n < pow(256, width) ==> n === code(digits(n, width))),
+) -> @(digits(code(xs), width) === xs) {
+    let _decoded = unpack(xs, width, size);
+    let n = pack(ordered(xs));
+    let eq: @(n === code(xs)) =
+        subst(prove!(digits(n, width) === xs), |bs: List<Snap<u8>>| n === code(bs), decode(n)(_));
+    let encoded: @(digits(n, width) === xs) = _;
+    subst(eq, |v: Nat| digits(v, width) === xs, encoded)
+}
+
+logic fn same_code(
+    xs: List<Snap<u8>>,
+    ys: List<Snap<u8>>,
+    width: Nat,
+    code: List<Snap<u8>> -> Nat,
+    left: @(len(xs) === width),
+    right: @(len(ys) === width),
+    same: @(code(xs) === code(ys)),
+    decode: @(forall |n: Nat| n < pow(256, width) ==> n === code(digits(n, width))),
+) -> @(xs === ys) {
+    let x = recover_code(xs, width, code, left, decode);
+    let y = recover_code(ys, width, code, right, decode);
+    let step = logical::congr(same, |n: Nat| digits(n, width));
+    logical::trans(logical::sym(x), logical::trans(step, y))
+}
+
+pub logic fn same_code8(
+    xs: List<Snap<u8>>,
+    ys: List<Snap<u8>>,
+    left: @(len(xs) === 1),
+    right: @(len(ys) === 1),
+    same: @(code8(xs) === code8(ys)),
+) -> @(xs === ys) {
+    let _power = power1();
+    same_code(
+        xs,
+        ys,
+        1,
+        |bs: List<Snap<u8>>| code8(bs),
+        left,
+        right,
+        same,
+        |n: Nat| |_bound| decode8(n, _),
+    )
+}
+
+pub logic fn same_code16(
+    xs: List<Snap<u8>>,
+    ys: List<Snap<u8>>,
+    left: @(len(xs) === 2),
+    right: @(len(ys) === 2),
+    same: @(code16(xs) === code16(ys)),
+) -> @(xs === ys) {
+    let _power = power2();
+    same_code(
+        xs,
+        ys,
+        2,
+        |bs: List<Snap<u8>>| code16(bs),
+        left,
+        right,
+        same,
+        |n: Nat| |_bound| decode16(n, _),
+    )
+}
+
+pub logic fn same_code32(
+    xs: List<Snap<u8>>,
+    ys: List<Snap<u8>>,
+    left: @(len(xs) === 4),
+    right: @(len(ys) === 4),
+    same: @(code32(xs) === code32(ys)),
+) -> @(xs === ys) {
+    let _power = power4();
+    same_code(
+        xs,
+        ys,
+        4,
+        |bs: List<Snap<u8>>| code32(bs),
+        left,
+        right,
+        same,
+        |n: Nat| |_bound| decode32(n, _),
+    )
+}
+
+pub logic fn same_code64(
+    xs: List<Snap<u8>>,
+    ys: List<Snap<u8>>,
+    left: @(len(xs) === 8),
+    right: @(len(ys) === 8),
+    same: @(code64(xs) === code64(ys)),
+) -> @(xs === ys) {
+    let _power = power8();
+    same_code(
+        xs,
+        ys,
+        8,
+        |bs: List<Snap<u8>>| code64(bs),
+        left,
+        right,
+        same,
+        |n: Nat| |_bound| decode64(n, _),
+    )
+}
+
+pub logic fn same_code_word(
+    xs: List<Snap<u8>>,
+    ys: List<Snap<u8>>,
+    left: @(len(xs) === layout_size<usize>()),
+    right: @(len(ys) === layout_size<usize>()),
+    same: @(code_word(xs) === code_word(ys)),
+) -> @(xs === ys) {
+    if decide!(layout_size<usize>() === 4) {
+        let eq = prove!(code32(xs) === code32(ys)) by |g: Goal| g.open(names!(code_word)).check();
+        same_code32(xs, ys, _, _, eq)
+    } else {
+        let eq = prove!(code64(xs) === code64(ys)) by |g: Goal| g.open(names!(code_word)).check();
+        same_code64(xs, ys, _, _, eq)
+    }
 }
 
 logic fn scalar_digits(

@@ -31,11 +31,12 @@ impl Declaration<'_> {
         let xs = quote!("xs");
         let tags = self.explicit_tags();
         let value = |v: i128, runtime: bool| {
-            // For a negative isize count down from the target's largest
-            // word. Keep the number visible to the tag-disjointness proof.
+            // Complement |v| - 1 at the target width. This also keeps the
+            // comparison in Nat. Subtraction produces Int, which can
+            // force reduction of a symbolic word during substitution.
             if suffix == "_word" && v < 0 {
                 let distance = Tokens::integer(v.unsigned_abs() - 1);
-                let encoded = quote!("("[m]"::USIZE_MAX - "[distance]")");
+                let encoded = quote!("("[m]"::USIZE_MAX ^ "[distance]")");
                 if runtime {
                     return quote!("("[encoded]" as u64)");
                 }
@@ -48,9 +49,10 @@ impl Declaration<'_> {
         let bytes = quote!("<[u8] as "[m]"::IntoBytes>::bytes(snap!(b))");
         let mut alternatives = Vec::new();
         let mut payloads = Tokens::default();
-        let subst = quote!("prove!(_) by |g:"[g]"| g.substitute().check()");
         let mut equal = Tokens::default();
         let mut sound = Tokens::default();
+        let mut complete = Tokens::default();
+        let choice = |i: usize| Tokens::ident(format!("_choice{i}"));
         let mut arms = Tokens::default();
         let mut cases = Tokens::default();
         let tag_bytes = quote!("<"[tag_ty]" as "[m]"::IntoBytes>::bytes");
@@ -71,7 +73,11 @@ impl Declaration<'_> {
                 "let "[repr]" = prove!("[val]" === "[value(*tag,false)]");"
                 "let "[ok]" = tag == "[val]";"
                 "let "[eq]" = prove!("[ok]" <==> tag === "[val]");"
-                "let "[proof]": @("[ok]" <==> "[test]") = "[subst]";"
+                // Rewrite only the raw tag and the compared constant. General
+                // substitution can try to evaluate code_word on symbolic bytes.
+                "let "[proof]": @("[ok]" <==> "[test]") = "
+                    [l]"::subst(_number, |w:"[l]"::Nat| "[ok]" <==> w === "[value(*tag,false)]","
+                        [l]"::subst("[repr]", |v:"[l]"::Nat| "[ok]" <==> tag === v, "[eq]"));"
             ));
             // A variant is a C record in the payload union. The
             // union starts at the next aligned byte after the tag.
@@ -81,6 +87,7 @@ impl Declaration<'_> {
             let mut second = vec![];
             let mut proofs = Tokens::default();
             let mut facts = Tokens::default();
+            let mut payload_reads = Vec::new();
             let head = quote!([m]"::layout_size<"[tag_ty]">()");
             let head_size = quote!([m]"::size_of<"[tag_ty]">()");
             let mut end = None;
@@ -163,6 +170,10 @@ impl Declaration<'_> {
                 test = quote!("("[test]" && "[accepts(&xs,&offset)]")");
                 valid = quote!("("[valid]" && "[accepts(&b,&offset)]")");
                 reads = quote!("("[reads]" && <"[ty]" as "[read]">::reads("[part(&b,&offset)]","[x]"))");
+                payload_reads.push(quote!(
+                    "match <"[ty]" as "[read]">::complete("[part(&b,&offset)]",_,_) {
+                        Exists::Witness("[x]") @ "[id("reading")]" => "
+                ));
                 let y = id("other");
                 let same = id("same");
                 proofs.splice(&quote!(
@@ -201,6 +212,41 @@ impl Declaration<'_> {
                 cases.splice(&quote!([name]"::"[case]"=> prove!(_) by |g:"[g]"| g.open(names!("
                         [reader]"::reads, <"[receiver]" as "[m]"::ByteRepresentation>::represents, <"[receiver]" as "[m]"::IntoBytes>::bytes)).check(),"));
             }
+            // Validity joins the cases with a left-associated disjunction.
+            // Open only the chosen case. Each payload field gets its own
+            // reading, including fields with a zero-width representation.
+            let tag_proof = if cx.writes {
+                let unique = Tokens::ident(format!("same_code{suffix}"));
+                let data = quote!([tag_bytes]"("[literal(*tag)]")");
+                quote!(
+                    "let _count = "[m]"::bytes_len<"[tag_ty]">("[literal(*tag)]");
+                     let _code = "[m]"::"[digits]"("[literal(*tag)]");
+                     let _digits: @("[predicate(&data,*tag)]") = _;
+                     let _encoded = "[m]"::"[unique]"(b,"[data]",_,_,_);"
+                )
+            } else {
+                Tokens::default()
+            };
+            let mut build = quote!(
+                "{"[tag_proof]"
+                let _snapshot: "[l]"::Snap<Self> = "[name]"::"[case][bindings]";
+                let _read = prove!(" [reader]"::reads(b,_snapshot))
+                    by |g:"[g]"|g.open(names!(" [reader]"::reads)).check();
+                Exists::Witness(_snapshot) @ _read }"
+            );
+            for payload in payload_reads.into_iter().rev() {
+                build = quote!([payload][build]", }");
+            }
+            complete = if i == 0 {
+                build
+            } else {
+                quote!(
+                    "match "[choice(i)]"{
+                        Or::Left @ "[choice(i-1)]" => "[complete]",
+                        Or::Right @ _case => "[build]",
+                    }"
+                )
+            };
             sound.splice(&quote!(
                 [name]"::"[case][bindings]"=> |_branch| {"
                 [facts]"let _choice: @("[valid]") = _; _ },"
@@ -300,6 +346,15 @@ impl Declaration<'_> {
                     "[fits]" && (match x {"[arms]"})
                 }
                 "[cx.meaning(receiver, &quote!("match x {"[cases]"}"))]"
+                logic fn complete(b:"[list]",v:@(<Self as "[m]"::TryFromBytes>::valid(b)),_ready:@("[m]"::layout_fits<Self>())) -> @(
+                    exists |x:"[l]"::Snap<Self>| <Self as "[m]"::TryFromBytes>::reads(b,x)
+                ) {
+                    let _see = prove!(" [reader]"::valid(b) ==> unfold!(" [reader]"::valid(b)))
+                        by |g:"[g]"| g.open(names!(" [reader]"::valid)).check();
+                    let _valid = _see(v);
+                    let "[choice(tags.len()-1)]": @("[choices]") = _;"
+                    [complete]
+                "}
                 logic fn sound(b:"[list]",x:"[l]"::Snap<Self>,r:@(<Self as "[read]">::reads(b,x))) -> @(<Self as "[read]">::valid(b)) {
                     let _see = prove!(" [reader]"::reads(b,x) ==> unfold!(" [reader]"::reads(b,x)))
                         by |g:"[g]"| g.open(names!(" [reader]"::reads)).check();
@@ -447,7 +502,7 @@ fn tag_law(
             "let _decoded = "[l]"::trans("[l]"::sym(_code), _bits);");
         if word {
             let bits = if n < 0 {
-                quote!("("[m]"::USIZE_MAX - "[Tokens::integer(n.unsigned_abs()-1)]")")
+                quote!("("[m]"::USIZE_MAX ^ "[Tokens::integer(n.unsigned_abs()-1)]")")
             } else {
                 literal(n)
             };

@@ -1,3 +1,4 @@
+mod complete;
 mod guard;
 
 use super::{Declaration, K, Tokens, fields, join, quote};
@@ -592,6 +593,7 @@ impl Declaration<'_> {
                 logic fn valid(b:"[list]") -> Prop {"[body(&values)]"}
                 logic fn reads(b:"[list]", x: "[l]"::Snap<Self>) -> Prop {"[read_body]"}"
                 [one][sound]
+                [cx.complete_record(receiver, &parts, &self.witness_record(cx, &guarded), &values, bounds)]
                 [cx.record_meaning(receiver, &parts, &reads, &fits, generic_repeat)]
                 "fn check(b: &[u8]) -> (ok: bool)
                     gives(@("[m]"::layout_fits<Self>() ==> (ok <==> <Self as "[read]">::valid("[bytes]"))))

@@ -14356,8 +14356,10 @@ fn recast<A: IntoBytes, B: TryFromBytes, a: Loc, z: Nat, n: Nat>(
     let count: @(len(slots) === n) = g.counted();
     let filled = prefix_facts(slots, k, full);
     let bounds = foundation::mem::partition_by_extent<A, B>(k, n, j, m, _, _, _, _);
+    let live_bytes = <[A] as IntoBytes>::bytes(values<A>(slots, k, full));
+    let selected = foundation::mem::reading<[B]>(live_bytes, _);
     let (h, next) = change_carve<A, B, a, z, n>(g, rest, k, m, j)
-        # (_, _, bounds, _, full, _);
+        # (_, _, bounds, _, full, selected);
     (q, h, next)
 }
 
@@ -14378,7 +14380,7 @@ fn change_carve<A: IntoBytes, B: TryFromBytes, a: Loc, z: Nat, n: Nat>(
         @(foundation::mem::partition_fits<A, B>(k, n, j, m)),
         @(layout_align<B>() <= rest.align()),
         full: @(filled_prefix(g.slots(), k)),
-        @(<[B] as TryFromBytes>::valid(<[A] as IntoBytes>::bytes(values<A>(g.slots(), k, full)))),
+        @(foundation::mem::readable<[B]>(<[A] as IntoBytes>::bytes(values<A>(g.slots(), k, full)))),
     )
     gives(
         live: @(filled_prefix(h.slots(), j)),

@@ -95,7 +95,7 @@ enum Arg {
     Proof(usize),
 }
 
-fn numbered(stem: &str, i: usize) -> Tokens {
+pub(super) fn numbered(stem: &str, i: usize) -> Tokens {
     Tokens::ident(format!("_{stem}{i}"))
 }
 
@@ -239,6 +239,33 @@ impl<'a> Guarded<'a> {
 
     pub(super) fn statements<'b>(&'b self, b: &'b Tokens) -> impl Iterator<Item = Tokens> + 'b {
         (0..self.guards.len()).map(move |i| self.universal(b, i))
+    }
+
+    /// Specialize a valid guard at the actual field witnesses, then
+    /// supply any earlier proof arguments before opening its definition.
+    pub(super) fn evidence(&self, i: usize) -> Tokens {
+        let l = self.cx.logical;
+        let Some(guard) = self.guards.get(i) else {
+            // Leave malformed field declarations to the type checker.
+            return Tokens::default();
+        };
+        let actual = self.condition(i, 0, false, false);
+        let all = numbered("all", i);
+        let mut applied = quote!([all]);
+        for stem in ["stored", "read"] {
+            for j in 0..guard.data {
+                applied.splice(&quote!("("[numbered(stem,j)]")"));
+            }
+        }
+        for j in 0..i {
+            applied.splice(&quote!("("[numbered("evidence",j)]")"));
+        }
+        let op = numbered("open", i);
+        quote!(
+            "let "[all]": @("[self.universal(&quote!("b"),i)]") = _;
+             let "[op]" = prove!(" [actual]" === unfold!(" [actual]"));
+             let "[numbered("evidence",i)]" = "[l]"::subst("[op]",|_q:Prop| _q,"[applied]");"
+        )
     }
 
     fn equivalence(&self, xs: &Tokens, i: usize) -> Tokens {

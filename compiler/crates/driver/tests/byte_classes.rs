@@ -2026,3 +2026,65 @@ logic fn read_{ty}(b: List<Snap<u8>>, h: @(<{ty} as TryFromBytes>::valid(b))) ->
     let missing = misapplied.replace(", h: @(<u16 as TryFromBytes>::valid(b))", "");
     refused(&missing, "P0312", "proves");
 }
+
+#[test]
+fn every_validator_supplies_a_reading_at_an_admitted_layout() {
+    let program = r#"
+use foundation::logical::List;
+use foundation::mem::{TryFromBytes, layout_fits};
+
+#[repr(C)]
+#[derive(TryFromBytes)]
+struct Limit {
+    n: u8,
+    #[check(n <= 100)] small: @(n <= 100),
+}
+#[repr(C, u8)]
+#[derive(TryFromBytes)]
+enum Message { Empty, Data(Limit, bool) }
+
+logic fn decode<T: ?Discard + TryFromBytes>(
+    b: List<Snap<u8>>,
+    h: @(T::valid(b)),
+    f: @(layout_fits<T>()),
+) -> @(exists |x: Snap<T>| T::reads(b, x)) {
+    T::complete(b, h, f)
+}
+
+logic fn messages(
+    b: List<Snap<u8>>,
+    h: @(<[Message] as TryFromBytes>::valid(b)),
+    f: @(layout_fits<[Message]>()),
+) -> @(exists |x: Snap<[Message]>| <[Message] as TryFromBytes>::reads(b, x)) {
+    <[Message] as TryFromBytes>::complete(b, h, f)
+}
+
+// A read-only signed tag has no writer from which to recover the
+// snapshot. The validity proof must select the right constructor.
+#[repr(isize)]
+#[derive(TryFromBytes)]
+enum Code { Cold = -2, Warm, Hot = 31 }
+
+logic fn code(
+    b: List<Snap<u8>>,
+    h: @(<Code as TryFromBytes>::valid(b)),
+) -> @(exists |x: Snap<Code>| <Code as TryFromBytes>::reads(b, x)) {
+    decode<Code>(b, h, _)
+}
+
+fn main() {}
+"#;
+    accepted(program);
+    let generic = format!(
+        "{}fn main() {{}}",
+        program.split_once("logic fn messages").unwrap().0
+    );
+    let unchecked = generic
+        .replace("h: @(T::valid(b)),", "")
+        .replace("T::complete(b, h, f)", "T::complete(b, _, f)");
+    refused(&unchecked, "P0312", "proves");
+    let unbounded = generic
+        .replace("f: @(layout_fits<T>()),", "")
+        .replace("T::complete(b, h, f)", "T::complete(b, h, _)");
+    refused(&unbounded, "P0312", "proves");
+}
