@@ -22,33 +22,21 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// The declarations with a judgement that Lean's kernel doesn't finish: it
-/// refuses none of them. See `issues/lean-unfinished-judgements.md`.
-const UNFINISHED: &[&str] = &[
-    "std::prim::impl#7401e0184f7628d95be906d7eae1c41fdec4a89c700894bebd441c1c9bd39f36::negative",
-    "std::prim::impl#ea9a8141b57fc2e77b5554e58a3766db12e789213d10f3aff0bf51f44d1b86e8::negative",
-    "std::prim::impl#fe67bbe80216210a786e07b89bd2ce17c847f65eee4873db0510cb62dd6cc9df::negative",
-    "std::prim::impl#e2822ea62fa27715df08c8b938b015ef2dbe3a6d7b2429eae9fdc3bc3ae769d0::negative",
-    "std::prim::impl#14467380913d0c930bbbfaa22e802b2b2ca38af2a07f07c5dc0b0f2440daea83::wrapping_sub",
-    "std::prim::impl#14467380913d0c930bbbfaa22e802b2b2ca38af2a07f07c5dc0b0f2440daea83::overflowing_sub",
-    "std::prim::impl#35b8c9854fe7912357b437c1542912dcccec30ccc33b5231c2ac7f0b86c4659f::not",
-    "std::prim::impl#8a0ebd363ef26a1f95475216d15b4441a471af4e9e3fade3566bb0950a3fddcf::wrapping_sub",
-    "std::prim::impl#8a0ebd363ef26a1f95475216d15b4441a471af4e9e3fade3566bb0950a3fddcf::overflowing_sub",
-    "std::prim::impl#d1a7e8fb5b894992589f69d65eeb5075d13630243dd5fe8f6836779a77490fc3::not",
-    "std::prim::impl#1e7882394ea4f2a5a51eedfbf5cf4e1f95e591f1533416c27b0df7e20135f41a::wrapping_sub",
-    "std::prim::impl#1e7882394ea4f2a5a51eedfbf5cf4e1f95e591f1533416c27b0df7e20135f41a::overflowing_sub",
-    "std::prim::impl#de7037d38e4fab0d00b27c54c5eb7f09d07eab8cbd504ee343d81d0b9400efd5::not",
-    "std::prim::impl#3002f72b271c535156bf817bdfe6815e3a211ae9bf966f8a53741d314cfac338::wrapping_sub",
-    "std::prim::impl#3002f72b271c535156bf817bdfe6815e3a211ae9bf966f8a53741d314cfac338::overflowing_sub",
-    "std::prim::impl#6a7f198495270c50359d58dc7f3ac4062cfc345632f6dbac7c96236ef3cd176f::not",
-    "std::prim::impl#0bcaef23b7126b9e6040b2ecc317a637388e4299ef5e19f484a4b2a35ab9e9ac::not",
-];
-
 /// Where the example programs are.
 const PROGRAMS: [&str; 2] = ["litmus", "examples"];
 
 pub fn compare(root: &Path) -> bool {
     reported(library(root))
+}
+
+/// Write the same checked proof declarations as `diff-library`.
+pub fn export_declarations(path: &Path) -> Result<(), String> {
+    let mut st = c::new_store();
+    let (_, _, logic) = proverb_sysroot::elaborated(&mut st, Target::LITTLE_64, 0)?;
+    let mut out = Output::default();
+    let json = out.declarations(&logic.declarations(), (0, 0))?;
+    fs::write(path.with_extension("terms"), out.terms.write()).map_err(|e| e.to_string())?;
+    fs::write(path.with_extension("proof.json"), json.to_string()).map_err(|e| e.to_string())
 }
 
 /// The example programs whose path has `only` in it, or all.
@@ -174,13 +162,13 @@ impl Output {
             ctors.push(json!({"name": c.name, "type": self.term(&c.r#type)?}));
         }
         Ok(json!({
-            "name": i.name, "params": i.params, "type": ty, "ctors": ctors, "after": i.after,
+            "levelParams":i.level_params,"name": i.name, "params": i.params, "type": ty, "ctors": ctors, "after": i.after,
         }))
     }
 
     fn definition(&mut self, d: &Definition) -> Result<Value, String> {
         Ok(json!({
-            "name": d.name,
+            "levelParams":d.level_params,"name": d.name,
             "type": self.term(&d.r#type)?,
             "value": self.term(&d.value)?,
             "opaqueBody": d.opaque_body,
@@ -196,7 +184,7 @@ impl Output {
         judgements
             .list
             .iter()
-            .map(|j| json!({"at": j.at, "term": copy(j.term), "type": copy(j.r#type)}))
+            .map(|j| json!({"levelParams":j.level_params,"at": j.at, "term": copy(j.term), "type": copy(j.r#type)}))
             .collect()
     }
 
@@ -232,6 +220,7 @@ impl Output {
         let mut wrong = vec![];
         for (name, proof) in [("wrong.True", "True.intro"), ("wrong.last", &last.name)] {
             wrong.push(self.definition(&Definition {
+                level_params: 0,
                 name: name.into(),
                 r#type: constant("False").into(),
                 value: constant(proof).into(),
@@ -241,10 +230,6 @@ impl Output {
         library["wrong"] = wrong.into();
         library["judgements"] = match judgements {
             Some(judgements) => self.judgements(judgements),
-            None => json!([]),
-        };
-        library["unfinished"] = match judgements {
-            Some(_) => json!(UNFINISHED),
             None => json!([]),
         };
         library["programs"] = json!([]);
@@ -261,7 +246,7 @@ impl Output {
     ) -> Result<Value, String> {
         let inductives = std.inductives.iter().map(|i| &i.name);
         let definitions = std.definitions.iter().map(|d| &d.name);
-        let count = (inductives.len(), definitions.len());
+        let count = (std.inductives.len(), std.definitions.len());
         if !inductives.eq(all.inductives.iter().map(|i| &i.name).take(count.0))
             || !definitions.eq(all.definitions.iter().map(|d| &d.name).take(count.1))
         {

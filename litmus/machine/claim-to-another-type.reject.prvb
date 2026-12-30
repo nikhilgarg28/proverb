@@ -1,0 +1,185 @@
+//~ question: Can a claim to a cell of one type become a claim to the cell at another type?
+//~ spec: mach.model, mach.type, corp.trait
+//~ rfc: 0166
+
+use foundation::corp::{Corp, Holding, View, exchanges, exchanges_by};
+use foundation::logical::trans;
+use foundation::mem::{
+    FULL,
+    Loc,
+    align_of,
+    is_pow2,
+    layout_align,
+    layout_align_is_pow2,
+    layout_size,
+    size_of,
+};
+use foundation::perm::Charter;
+use foundation::proof::Goal;
+use std::alloc::{Allocator, Raw};
+use std::heap::{Bytes, Grant, HeapStake, Slot, cell_of, filled, filled_is, init, take};
+use std::logical::{Model, Snap};
+use std::perm::{Abort, Heap};
+
+// A number, and what proofs know of another one.
+type Left = P<(u64, Snap<u64>)>;
+
+// The same two the other way round.
+type Right = P<(Snap<u64>, u64)>;
+
+// The model is `()`, so that proofs see no difference between `P<A>` and `P<B>`.
+#[derive(Copy)]
+struct P<X: Copy> {
+    both: X,
+}
+
+impl<X: Copy> Model for P<X> {
+    type M = ();
+
+    logic fn model(s: Snap<Self>) -> () {
+        ()
+    }
+}
+
+logic fn exchanged(x: HeapStake) -> @(exchanges<Heap>(x, x)) {
+    exchanges_by<Heap>(
+        x,
+        x,
+        |v: View| |rest: HeapStake| |
+            h: @(<Heap as Corp>::books(v, <HeapStake as Charter>::join(x, rest))),
+        | h,
+    )
+}
+
+logic fn moved(x: HeapStake, y: HeapStake, same: @(x === y)) -> @(exchanges<Heap>(x, y)) {
+    let k = exchanged(x);
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+fn conv<T: ?Discard, U: ?Discard, a: Loc>(
+    g: Grant<T, a, FULL>,
+    s: Snap<Slot<T>>,
+    t: Snap<Slot<U>>,
+) -> (kept: Grant<U, a, FULL>)
+    needs(at: @(g.slot() === s), same: @(cell_of<T>(a, s) === cell_of<U>(a, t)))
+    gives(@(kept.slot() === t))
+{
+    let claim = g.into_holding(s) # (at);
+    let again =
+        Holding::exchange(claim, cell_of<U>(a, t), moved(cell_of<T>(a, s), cell_of<U>(a, t), same));
+    Grant::from_holding(t, again)
+}
+
+logic fn present<T: ?Discard>(s: Snap<Slot<T>>, v: Snap<T>, at: @(s === Slot::Init(v))) -> @(
+    matches!(s, Slot::Init(_))
+) {
+    rewrite s => Slot::Init(v) by at;
+    _
+}
+
+// one claim, two types
+logic fn alike(
+    a: Loc,
+    av: Snap<Left>,
+    bv: Snap<Right>,
+    m: @(cell_of<Left>(a, Slot::Init(av)) === cell_of<Right>(a, Slot::Init(bv))),
+    s: Snap<Slot<Left>>,
+    t: Snap<Slot<Right>>,
+    x: @(s === Slot::Init(av)),
+    y: @(t === Slot::Init(bv)),
+) -> @(cell_of<Left>(a, s) === cell_of<Right>(a, t)) {
+    let l: @(cell_of<Left>(a, s) === cell_of<Left>(a, Slot::Init(av))) = prove!(_)
+        by |g: Goal| g.substitute().check();
+    let r: @(cell_of<Right>(a, Slot::Init(bv)) === cell_of<Right>(a, t)) = prove!(_)
+        by |g: Goal| g.substitute().check();
+    trans(trans(l, m), r)
+}
+
+logic fn inside<T: ?Discard>(x: Snap<T>, y: Snap<T>, h: @(Slot::Init(x) === Slot::Init(y))) -> @(
+    x === y
+) {
+    _
+}
+
+fn taking<T: ?Discard, a: Loc>(q: Ptr<T>, g: Grant<T, a, FULL>, v: Snap<T>) -> (
+    w: T,
+    empty: Grant<T, a, FULL>,
+)
+    needs(there: @(q.loc() === a), full: @(g.slot() === Slot::Init(v)))
+    gives(@(snap!(w) === v), @(empty.slot() === Slot::Uninit))
+{
+    let hb = Grant::slot(snap!(g));
+    let live = present<T>(hb, v, full);
+    let hbf: @(hb === Slot::Init(v)) = full;
+    let (w, empty) = take(q, g) # (there, live);
+    let taken: @(hb === Slot::Init(snap!(w))) = _;
+    let is_n: @(snap!(w) === v) = _;
+    (w, empty)
+}
+
+logic fn power(x: Nat, y: Nat, e: @(x === y), h: @(is_pow2(y))) -> @(is_pow2(x)) {
+    rewrite x => y by e;
+    h
+}
+
+fn exercise(a: Loc, n: Nat, block: Raw<a, n>, system: &mut Malloc) -> u64
+    needs(
+        @(n > 0),
+        @(n === layout_size<Left>()),
+        @(layout_align<Left>() <= block.bytes.align()),
+        @(block.ticket.issuer() === Malloc::id()),
+    )
+{
+    let Raw { ptr: raw, at, bytes, ticket, paired } = block;
+    let (empty, rest) = bytes.into_grant<Left>();
+    let p: Ptr<Left> = raw.cast();
+    let cast: @(p.loc() === raw.loc()) = _;
+    let here: @(p.loc() === a) = trans(cast, at);
+    let seven: u64 = 7;
+    let wild: u64 = 20;
+    let value: Left = P { both: (wild, snap!(seven)) };
+    let honest: Right = P { both: (snap!(wild), seven) };
+    let av = snap!(value);
+    let bv = snap!(honest);
+    let m: @(cell_of<Left>(a, Slot::Init(av)) === cell_of<Right>(a, Slot::Init(bv))) = _; //~ error[P0312]: no fact in scope proves what this needs
+    let full = init(p, empty, value);
+    let o: Snap<Slot<Left>> = Grant::slot(snap!(full));
+    let i: Snap<Slot<Right>> = filled<Right>(bv);
+    let oo: @(o === Slot::Init(av)) = _;
+    let ii: @(i === Slot::Init(bv)) = filled_is<Right>(bv);
+    let other = conv<Left, Right, a>(full, o, i) # (_, alike(a, av, bv, m, o, i, oo, ii));
+    let q: Ptr<Right> = p.cast();
+    let there: @(q.loc() === a) = trans(_, here);
+    let before = snap!(other);
+    let bi: @(before.slot() === i) = _;
+    let full2: @(before.slot() === Slot::Init(bv)) = trans(bi, ii);
+    let (forged, empty) = taking<Right, a>(q, other, bv) # (there, full2);
+    let bytes = Bytes::from_grant(empty, rest);
+    system.free(Raw { ptr: raw, at, bytes, ticket, paired: _ });
+    let read = forged.both.1;
+    prove!(read === 7);
+    read
+}
+
+fn main() -> u32 needs(Heap, Abort) {
+    let mut system = Malloc {};
+    let size = size_of<Left>();
+    let align = align_of<Left>();
+    if size == 0 {
+        return 3;
+    }
+    let ok = power(align, layout_align<Left>(), _, layout_align_is_pow2<Left>());
+    let n = match system.alloc(size, align) {
+        Some((a, n, block, facts)) => exercise(a, n, block, &mut system),
+        None => 7,
+    };
+    if n == 7 {
+        0
+    } else if n == 20 {
+        20
+    } else {
+        1
+    }
+}
+
+//~ if-run: `read === 7` is proved and `read` is 20

@@ -1,0 +1,16 @@
+{
+  "question": "Is an `Option` that is not a pointer rejected as an extern parameter?",
+  "spec": [
+    "foreign.result"
+  ],
+  "rfc": "0115",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "pub extern fn or_zero(x: Option<u32>) -> u32 { match x { Some(n) => n, None => 0 } }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`Option<u32>` crosses only as a result"
+  }
+}

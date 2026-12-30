@@ -8,6 +8,8 @@ use super::{
     t,
 };
 use c::TmTree as Term;
+use proverb_core::chapter13::List;
+use std::sync::Arc;
 
 pub(super) fn name(path: &str) -> String {
     format!("$contract {path}")
@@ -448,8 +450,8 @@ pub(super) fn written(
     Ok(Some(Opening {
         call,
         body,
-        ty: Some(Term::Sort { u: 0 }),
-        level: 1,
+        ty: Some(Term::Sort { u: 0.into() }),
+        level: 1.into(),
         proof,
     }))
 }
@@ -477,7 +479,7 @@ pub(super) fn logical(
                 call: up(&step.call),
                 body: up(&step.body),
                 ty: step.ty.as_ref().map(up),
-                level: step.level,
+                level: step.level.clone(),
                 proof: up(&step.proof),
             };
             step.open(&arg)
@@ -491,12 +493,12 @@ pub(super) fn logical(
     let mut ty = steps.last().map_or(ret, |s| &s.call).clone();
     for d in abstract_domains.into_iter().rev() {
         ty = Term::Pi {
-            domain: Box::new(d.clone()),
-            body: Box::new(ty),
+            domain: Arc::new(d.clone()),
+            body: Arc::new(ty),
         };
         value = Term::Lam {
-            domain: Box::new(d.clone()),
-            body: Box::new(value),
+            domain: Arc::new(d.clone()),
+            body: Arc::new(value),
         };
     }
     (ty, value)
@@ -505,7 +507,7 @@ pub(super) fn logical(
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Adapter {
     pub sig: c::FnSig,
-    pub body: c::Stmt,
+    pub body: c::SharedBody,
     pub origins: super::ContractOrigins,
 }
 
@@ -518,9 +520,7 @@ pub(super) fn own_call(st: &mut super::Store, path: &str, sig: &c::FnSig) -> c::
         types: sig
             .type_params
             .iter()
-            .map(|p| c::Ty::Param {
-                name: p.name.clone(),
-            })
+            .map(|p| c::Ty::Param { name: p.name })
             .collect(),
         indices: sig.generic.iter().map(|(x, _)| term(x)).collect(),
         // each bound by itself (`core.check.evidence`)
@@ -529,11 +529,9 @@ pub(super) fn own_call(st: &mut super::Store, path: &str, sig: &c::FnSig) -> c::
             .iter()
             .flat_map(|p| {
                 (0..p.bounds.len()).map(|k| c::Ev::Bound {
-                    recv: c::Ty::Param {
-                        name: p.name.clone(),
-                    },
+                    recv: c::Ty::Param { name: p.name },
                     k,
-                    via: vec![],
+                    via: List::new(),
                 })
             })
             .collect(),
@@ -558,7 +556,7 @@ pub(super) fn runtime(
     }
     let local = |x: &str| Place::Loc { x: x.to_owned() };
     let operand = |x: &str, ty| {
-        if env.classes(&sig.type_params).copy(ty) {
+        if env.copy(&sig.type_params, ty) {
             Operand::Copy { p: local(x) }
         } else {
             Operand::Move { p: local(x) }
@@ -767,11 +765,12 @@ pub(super) fn runtime(
             }),
         },
     };
+    let name = name(path);
     Ok(Adapter {
         sig: contract,
-        body,
+        body: c::SharedBody::new(name.clone(), &body),
         origins: super::ContractOrigins {
-            name: name(path),
+            name,
             gives: f
                 .gives
                 .iter()

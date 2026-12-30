@@ -25,7 +25,7 @@ struct Entry { file: Open, index: u32 }
 #[derive(!Discard)]
 enum Found { Entry(Entry), Missing }
 
-use "files.h" {
+import c "files.h" {
     trusted "files_open: only `files` can say this"
     fn files_open() -> Open;
     trusted "files_reset: only `files` can say this"
@@ -36,7 +36,7 @@ use "files.h" {
     fn files_seen(seen: &mut Seen) -> Seen;
 }
 
-use "pool.h" {
+import c "pool.h" {
     trusted "pool_slot: a cell in the heap's books"
     fn pool_slot() -> (a: Loc, p: Ptr<u32>, g: Grant<u32, a, 1>);
     trusted "pool_put: does not say which allocator's bytes these are"

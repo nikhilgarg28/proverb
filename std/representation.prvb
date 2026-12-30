@@ -4,7 +4,7 @@
 
 use std::proof::Goal;
 
-pub trait Encode<R: ?Discard> {
+pub trait Encode<R: ?Discard + ?Send>: ?Send {
     logic fn encoded(x: Snap<Self>) -> Snap<R>;
 
     fn encode(self) -> (r: R) gives(@(snap!(r) === Self::encoded(snap!(self))));
@@ -12,7 +12,7 @@ pub trait Encode<R: ?Discard> {
 
 // The destination advertises the exact precondition for reconstruction.
 // It must restore its own proof fields and preserve the representation.
-pub trait Decode<R: ?Discard>: Encode<R> {
+pub trait Decode<R: ?Discard + ?Send>: ?Send + Encode<R> {
     logic fn accepts(r: Snap<R>) -> Prop;
 
     fn decode(r: R) -> (out: Self)
@@ -20,26 +20,34 @@ pub trait Decode<R: ?Discard>: Encode<R> {
         gives(@(Self::encoded(snap!(out)) === snap!(r)));
 }
 
-logic fn transport<R: ?Discard, U: ?Discard + Decode<R>>(
+logic fn transport<R: ?Discard + ?Send, U: ?Discard + ?Send + Decode<R>>(
     x: Snap<R>,
     y: Snap<R>,
     e: @(y === x),
     h: @(U::accepts(x)),
 ) -> @(U::accepts(y)) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
-logic fn chain<R: ?Discard>(x: Snap<R>, y: Snap<R>, z: Snap<R>, e: @(x === y), f: @(y === z)) -> @(
-    x === z
-) {
-    prove!(_) by |g: Goal| g.search(names!())
+logic fn chain<R: ?Discard + ?Send>(
+    x: Snap<R>,
+    y: Snap<R>,
+    z: Snap<R>,
+    e: @(x === y),
+    f: @(y === z),
+) -> @(x === z) {
+    prove!(_) by search
 }
 
 // The caller chooses R and proves that the destination accepts the
 // source representation. A codec for a word can use to_bits/from_bits.
 // This proves equality in R. It makes no claim about padding, physical
 // layout or storage reuse, which require separate evidence.
-pub fn convert<R: ?Discard, T: ?Discard + Encode<R>, U: ?Discard + Decode<R>>(x: T) -> (y: U)
+pub fn convert<
+    R: ?Discard + ?Send,
+    T: ?Discard + ?Send + Encode<R>,
+    U: ?Discard + ?Send + Decode<R>,
+>(x: T) -> (y: U)
     needs(ok: @(U::accepts(T::encoded(snap!(x)))))
     gives(@(U::encoded(snap!(y)) === T::encoded(snap!(x))))
 {
@@ -55,7 +63,7 @@ pub fn convert<R: ?Discard, T: ?Discard + Encode<R>, U: ?Discard + Decode<R>>(x:
 }
 
 // A total decoder can discharge the same precondition for every R.
-pub trait TotalDecode<R: ?Discard>: Decode<R> {
+pub trait TotalDecode<R: ?Discard + ?Send>: ?Send + Decode<R> {
     logic fn accepts_all(x: Snap<R>) -> @(Self::accepts(x));
 }
 

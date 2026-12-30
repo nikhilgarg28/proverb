@@ -10,6 +10,7 @@ struct Countdown { n: usize }
 impl Iterator for Countdown {
     type Item = usize;
     type Needs = ();
+    type NeedsMut = ();
     logic fn step(b: ModelOf<Self>, item: ModelOf<Option<usize>>, a: ModelOf<Self>) -> Prop {
         if decide!(b.n === 0) { item === None && a === b }
         else { item === Some(b.n) && a.n + 1 === b.n }
@@ -22,7 +23,7 @@ impl Iterator for Countdown {
         s: @(if decide!(b.n === 0) { item === None && a === b } else { item === Some(b.n) && a.n + 1 === b.n }))
         -> @(a.n <= o.n) { _ }
     fn next(&mut self) -> (item: Option<usize>)
-        needs(&())
+        needs(&(), &mut ())
         gives(@(if decide!(self.n === 0) { item === None && final!(self) === self }
                 else { item === Some(self.n) && final!(self).n + 1 === self.n }))
     {

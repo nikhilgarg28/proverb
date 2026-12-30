@@ -1,0 +1,5 @@
+// Its own errors are reported here, and those of a caller's closure there.
+pub fn apply(f: |u32| -> u32) -> u32 {
+    let wrong: bool = f(1u32);
+    f(true)
+}

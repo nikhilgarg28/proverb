@@ -1,0 +1,17 @@
+{
+  "question": "Is an `Option` that is not a pointer rejected behind a borrow in an extern signature?",
+  "spec": [
+    "foreign.result",
+    "foreign.borrow"
+  ],
+  "rfc": "0115",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "pub extern fn forget(x: &mut Option<u32>) { x = None; }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`Option<u32>` crosses only as a result"
+  }
+}

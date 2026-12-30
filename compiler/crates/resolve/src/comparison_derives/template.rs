@@ -1,15 +1,19 @@
 //! Built-in derive templates. The resolver supplies the selected trait
 //! and bound paths. No lookup or string parsing happens in these templates.
-use proverb_syntax::{Kind as K, Node, expansion::Tokens, quote};
+use proverb_syntax::{
+    Kind as K, Node,
+    expansion::{Input, Tokens},
+    quote,
+};
 
 pub(super) struct Declaration<'a> {
     decl: Node<'a>,
-    text: &'a str,
+    text: &'a Input<'a>,
     params: Vec<Node<'a>>,
 }
 
 impl<'a> Declaration<'a> {
-    pub(super) fn new(decl: Node<'a>, text: &'a str) -> Self {
+    pub(super) fn new(decl: Node<'a>, text: &'a Input<'a>) -> Self {
         let params = decl
             .child(K::Generics)
             .into_iter()
@@ -44,7 +48,7 @@ impl<'a> Declaration<'a> {
         }
         let is_compared = |p: Node<'_>| {
             p.child(K::Ident)
-                .is_some_and(|n| compared.contains(&n.text(text)))
+                .is_some_and(|n| compared.contains(&n.text(*text)))
         };
         // `T: DecidableEq` for a logical type, which makes `T` logical, and
         // `ModelOf<T>: DecidableEq` for a model
@@ -61,7 +65,7 @@ impl<'a> Declaration<'a> {
                 let comma = written
                     .children()
                     .last()
-                    .is_some_and(|c| c.text(text) == ",");
+                    .is_some_and(|c| c.text(*text) == ",");
                 let sep = if comma {
                     Tokens::default()
                 } else {
@@ -83,6 +87,146 @@ impl<'a> Declaration<'a> {
             "-> @(<Self as" [path] ">::same(a, b) === true <==> a === b) { _ }"
             "}"
         )
+    }
+
+    /// The implementation of `path`, the trait `Drop`, which lets the fields
+    /// go. `Needs`, `NeedsMut` and the bounds on parameters follow from the
+    /// types of the fields, which are not known here: the type checker works
+    /// them out (`values.drop.derive`).
+    pub(super) fn drop(&self, path: &Tokens, receiver: &Tokens) -> Tokens {
+        let Self { decl, text, params } = self;
+        let constraints = decl
+            .child(K::WhereClause)
+            .map(|n| Tokens::capture(n, text))
+            .unwrap_or_default();
+        quote!(
+            "impl" [generic_list(params, text, Some(&|_| None))] [path] "for" [receiver] [constraints] "{"
+            "type Gives = ();"
+            "fn drop(&mut self) needs(&Self::Needs, &mut Self::NeedsMut) gives(Self::Gives) { }"
+            "}"
+        )
+    }
+
+    /// The implementation of `path`, the trait `Fungible`
+    /// (`fn.contract.entries`). For `struct Page<n: Nat> { body: Entry, at: Nat, p: @(at === n) }`:
+    ///
+    /// ```text
+    /// impl<n: Nat> Fungible for Page<n> {
+    ///     fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) {
+    ///         logic fn equal<n: Nat>(a: Snap<Page<n>>, b: Snap<Page<n>>, _h0: @(a.body === b.body)) -> @(a === b) {
+    ///             match a { Page { body: _a0, at: _a1, p: _a2 } => match b { Page { body: _b0, at: _b1, p: _b2 } => _ } }
+    ///         }
+    ///         let _h0 = <Entry as Fungible>::same(&a.body, &b.body);
+    ///         equal(snap!(a), snap!(b), _h0)
+    ///     }
+    /// }
+    /// ```
+    ///
+    /// A field that a proof field gives a value, as `at` here, needs no
+    /// `Fungible` type. Two values of an enum need not have one variant, so
+    /// an enum with several fails this proof.
+    pub(super) fn fungible(&self, path: &Tokens, receiver: &Tokens, equal: &Tokens) -> Tokens {
+        let Self { decl, text, params } = self;
+        let all: Vec<Node<'_>> = decl
+            .children()
+            .filter(|n| matches!(n.kind(), K::FieldList | K::TupleFieldList))
+            .flat_map(|l| l.children())
+            .filter(|f| matches!(f.kind(), K::Field | K::TupleField))
+            .collect();
+        let tuple = decl.child(K::TupleFieldList).is_some();
+        let key = |i: usize, f: Node<'_>| {
+            f.child(K::Ident)
+                .map_or_else(|| Tokens::index(i), |n| Tokens::capture(n, text))
+        };
+        let given = self.given(&all);
+        let mut parts = Parts::default();
+        let mut whole = vec![];
+        let mut patterns = [vec![], vec![]];
+        for (i, f) in all.iter().enumerate() {
+            let named = |n: Node<'_>| given.contains(&n.text(*text));
+            let fixed = f.child(K::ProofType).is_some() || f.child(K::Ident).is_some_and(named);
+            let ty = f.children().find(|c| c.kind().is_type_node());
+            let key = key(i, *f);
+            let [a, b] = match ty {
+                Some(ty) if !fixed && ty.children().any(|c| !c.is_token()) => {
+                    whole.push(ty.text(*text));
+                    parts.add(Tokens::capture(ty, text), path, &key)
+                }
+                _ => parts.unread(),
+            };
+            for (patterns, value) in patterns.iter_mut().zip([a, b]) {
+                patterns.push(if tuple {
+                    value
+                } else {
+                    quote!([key] ":" [value])
+                });
+            }
+        }
+        let Parts {
+            proofs,
+            facts,
+            args: given_facts,
+            ..
+        } = parts;
+        let bounded = |p: Node<'_>| {
+            p.child(K::Ident)
+                .is_some_and(|n| whole.contains(&n.text(*text)))
+                .then_some(path)
+        };
+        let constraints = decl
+            .child(K::WhereClause)
+            .map(|n| Tokens::capture(n, text))
+            .unwrap_or_default();
+        let plain = generic_list(params, text, Some(&|_| None));
+        let args = generic_list(params, text, None);
+        let model = quote!("Snap<" [receiver] ">");
+        let mut proof = quote!("_");
+        if !all.is_empty() {
+            let name = Tokens::capture(decl.child(K::Ident).unwrap(), text);
+            let [a, b] = patterns;
+            for (side, parts) in [("b", b), ("a", a)] {
+                let parts = join(parts.into_iter(), quote!(","));
+                let pattern = if tuple {
+                    quote!([name] "(" [parts] ")")
+                } else {
+                    quote!([name] "{" [parts] "}")
+                };
+                proof = quote!("match" [Tokens::ident(side)] "{" [pattern] "=>" [proof] ", }");
+            }
+        }
+        quote!(
+            "impl" [generic_list(params, text, Some(&bounded))] [path] "for" [receiver] [constraints] "{"
+            "fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) {"
+            "logic fn" [equal] [plain] "(a:" [model] ", b:" [model] [facts] ") -> @(a === b)" [constraints] "{" [proof] "}"
+            [proofs] [equal] [args] "(snap!(a), snap!(b)" [given_facts] ")"
+            "} }"
+        )
+    }
+
+    /// The fields that a proof field says are equal to something: `at` by
+    /// `p: @(at === n)`. What it is equal to may name only the fields
+    /// before it, so that no two fields give each other their value.
+    fn given(&self, all: &[Node<'a>]) -> Vec<&'a str> {
+        let names: Vec<&str> = all
+            .iter()
+            .filter_map(|f| Some(f.child(K::Ident)?.text(self.text)))
+            .collect();
+        let mut equations = vec![];
+        for proof in all.iter().filter_map(|f| f.child(K::ProofType)) {
+            for c in proof.children() {
+                equated(c, &mut equations);
+            }
+        }
+        equations
+            .into_iter()
+            .filter_map(|(field, value)| {
+                let field = field.text(self.text);
+                let at = names.iter().position(|n| *n == field)?;
+                let mut used = vec![];
+                idents(value, self.text, &mut used);
+                (!used.iter().any(|u| names[at..].contains(u))).then_some(field)
+            })
+            .collect()
     }
 
     /// The variants without fields, where the derived `eq` compares their
@@ -286,8 +430,60 @@ fn fields<'a>(decl: Node<'a>) -> impl Iterator<Item = Node<'a>> {
     variants.filter(|c| c.kind() != K::ProofType).chain(own)
 }
 
+/// What [`Declaration::fungible`] writes for the fields of a struct that
+/// their types make equal.
+#[derive(Default)]
+struct Parts {
+    /// `let _h0 = <Entry as Fungible>::same(&a.body, &b.body);`
+    proofs: Tokens,
+    /// `, _h0: @(a.body === b.body)`
+    facts: Tokens,
+    /// `, _h0`
+    args: Tokens,
+    /// How many names there are in the patterns.
+    names: usize,
+}
+
+impl Parts {
+    /// The patterns, in the two values, of a field.
+    fn unread(&mut self) -> [Tokens; 2] {
+        let n = self.names;
+        self.names += 1;
+        ["a", "b"].map(|side| Tokens::ident(format!("_{side}{n}")))
+    }
+
+    /// The patterns of the field `key` of type `ty`, for which this adds
+    /// the proof and the fact.
+    fn add(&mut self, ty: Tokens, path: &Tokens, key: &Tokens) -> [Tokens; 2] {
+        let fact = Tokens::ident(format!("_h{}", self.names));
+        self.proofs.splice(
+            &quote!("let" [fact] "= <" [ty] "as" [path] ">::same(&a." [key] ", &b." [key] ");"),
+        );
+        self.facts
+            .splice(&quote!("," [fact] ": @(a." [key] "=== b." [key] ")"));
+        self.args.splice(&quote!(","[fact]));
+        self.unread()
+    }
+}
+
+/// Each side of an equation that `n` says, with the other side.
+fn equated<'a>(n: Node<'a>, out: &mut Vec<(Node<'a>, Node<'a>)>) {
+    if !matches!(n.kind(), K::ParenExpr | K::BinExpr) {
+        return;
+    }
+    let parts: Vec<Node<'_>> = n.children().filter(|c| !c.is_token()).collect();
+    let says = |k: K| n.child(k).is_some();
+    if says(K::EqEqEq) || says(K::EqEq) {
+        if let [x, y] = parts[..] {
+            out.extend([(x, y), (y, x)]);
+        }
+    } else if n.kind() == K::ParenExpr || says(K::Amp) {
+        parts.into_iter().for_each(|c| equated(c, out));
+    }
+}
+
 /// Every name in `n`.
-fn idents<'a>(n: Node<'a>, text: &'a str, out: &mut Vec<&'a str>) {
+fn idents<'a>(n: Node<'a>, text: &'a Input<'a>, out: &mut Vec<&'a str>) {
     if n.kind() == K::Ident {
         out.push(n.text(text));
     }
@@ -406,7 +602,7 @@ fn part_type(laws: &Laws<'_>, ty: Tokens) -> Tokens {
 /// enum, a `match` on each value in turn, the same of the payload in each arm
 /// with the same variant on every side, and in an arm with another variant,
 /// the assumed relation, which is `false` there.
-fn law(decl: Node<'_>, text: &str, laws: &Laws<'_>, path: &Tokens, l: Law) -> Tokens {
+fn law(decl: Node<'_>, text: &Input<'_>, laws: &Laws<'_>, path: &Tokens, l: Law) -> Tokens {
     // `PartialEquiv`'s own laws are read through its path; `Equiv`'s
     // `refl` through `Equiv`'s
     let (assumed, proved) = l.relations();
@@ -566,7 +762,7 @@ fn law(decl: Node<'_>, text: &str, laws: &Laws<'_>, path: &Tokens, l: Law) -> To
 /// for `None` the names alone.
 fn generic_list<'a, 'b>(
     params: &[Node<'a>],
-    text: &str,
+    text: &Input<'_>,
     bound: Option<&dyn Fn(Node<'a>) -> Option<&'b Tokens>>,
 ) -> Tokens {
     if params.is_empty() {
@@ -601,7 +797,7 @@ fn generic_list<'a, 'b>(
 /// arm of a variant without fields, by its place among those.
 fn compare(
     decl: Node<'_>,
-    text: &str,
+    text: &Input<'_>,
     runtime_trait: Option<&Tokens>,
     unit: &dyn Fn(usize) -> Option<Tokens>,
 ) -> Tokens {
@@ -619,7 +815,7 @@ fn compare(
 }
 
 /// Two values of one variant with the same fields, decided.
-fn decided(decl: Node<'_>, text: &str) -> Tokens {
+fn decided(decl: Node<'_>, text: &Input<'_>) -> Tokens {
     let values = (quote!("a"), quote!("b"), Tokens::default());
     let comparison = |left: Tokens, right: Tokens| quote!([left] "===" [right]);
     fieldwise(
@@ -637,7 +833,7 @@ fn decided(decl: Node<'_>, text: &str) -> Tokens {
 /// and `unit` is as [`compare`] has it.
 fn fieldwise(
     decl: Node<'_>,
-    text: &str,
+    text: &Input<'_>,
     (a, b, borrow): (Tokens, Tokens, Tokens),
     comparison: &dyn Fn(Tokens, Tokens) -> Tokens,
     whole: &dyn Fn(Tokens) -> Tokens,

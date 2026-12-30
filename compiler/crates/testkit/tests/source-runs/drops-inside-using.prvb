@@ -1,0 +1,61 @@
+//~ exit 42
+// What a `using` block declares is dropped while the block still holds its
+// permission, on every way out.
+use std::lifetime::{Alive, Lifetime, Ref};
+
+struct Cursor<k: Lifetime> {
+    at: Ref<k, u32>,
+    v: Vec<u32, Malloc>,
+}
+
+impl<k: Lifetime> Drop for Cursor<k> {
+    type Needs = Alive<k>;
+
+    type NeedsMut = Malloc;
+
+    type Gives = ();
+
+    fn drop(&mut self) needs(&Self::Needs, &mut Self::NeedsMut) gives(Self::Gives) {}
+}
+
+fn look(n: &u32) -> u32 {
+    let mut total = 0u32;
+    using n.lend() as r {
+        let _c = Cursor { at: r, v: Vec::new() };
+        total = 1;
+    }
+    total
+}
+
+fn early(n: &u32, b: bool) -> u32 {
+    using n.lend() as r {
+        let _c = Cursor { at: r, v: Vec::new() };
+        if b {
+            return 7;
+        }
+        5
+    }
+}
+
+fn rounds(n: &u32) -> u32 {
+    let mut i = 0u32;
+    while i < 9 {
+        using n.lend() as r {
+            let _c = Cursor { at: r, v: Vec::new() };
+            if i == 4 {
+                break;
+            }
+        }
+        i = i + 1;
+    }
+    i
+}
+
+fn main() -> u32 {
+    let n = 3u32;
+    if look(&n) == 1 && early(&n, true) == 7 && early(&n, false) == 5 && rounds(&n) == 4 {
+        42
+    } else {
+        1
+    }
+}
