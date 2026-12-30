@@ -1063,10 +1063,7 @@ impl Verify<'_> {
                     }
                     Stmt::Wait(at, old) => {
                         self.pointer(at)?;
-                        self.expect(
-                            self.operand(old)?,
-                            self.ty(Type::U32)?,
-                        )?;
+                        self.expect(self.operand(old)?, self.ty(Type::U32)?)?;
                     }
                     Stmt::Wake { at, .. } => {
                         self.pointer(at)?;
