@@ -14328,6 +14328,73 @@ fn inconsistent_facts_prove_only_false() {
     );
 }
 
+/// RFC 0202 applies to an implied separation condition just as it does
+/// to a source hole, even when the goal itself introduces a premise.
+#[test]
+fn contradictions_at_a_hole_do_not_discharge_unrelated_goals() {
+    let w = Workspace::new();
+    let mut failures = Vec::new();
+    let mut check = |source: String, expected: Option<&str>| {
+        w.write("main.prvb", &source);
+        let out = w.run(&["check", "main.prvb"]);
+        let msg = text(&out);
+        let ok = match expected {
+            Some(reason) => !out.status.success() && msg.contains("P0312") && msg.contains(reason),
+            None => out.status.success(),
+        };
+        if !ok {
+            failures.push(format!("{source}\n{msg}"));
+        }
+    };
+    for facts in [
+        "p: Prop, h: @(p), n: @(!p)",
+        "d: bool, h: @(d === true), n: @(d === false)",
+        "k: Nat, e: @(Option::Some(k) === Option::None)",
+        "h: @(False)",
+        "p: Prop, s: Prop, i0: @(p ==> s), h: @(p), n: @(!s)",
+    ] {
+        for goal in [
+            "q",
+            "!q",
+            "a !== b",
+            "!!q",
+            "!(q && r)",
+            "q && r",
+            "q || r",
+            "q ==> r",
+            "forall |x: Nat| x !== 0",
+        ] {
+            check(
+                format!(
+                    "use std::logical::{{False}};\nlogic fn f(q: Prop, r: Prop, a: Nat, b: Nat, {facts}) -> @({goal}) {{ _ }}"
+                ),
+                Some("no fact in scope proves"),
+            );
+        }
+        check(
+            format!(
+                "use std::logical::{{False}};\nuse std::mem::swap;\nfn f(xs: &mut [u32; 4], i: usize, j: usize, {facts}) {{ if i < 4 && j < 4 {{ swap(&mut xs[i], &mut xs[j]); }} }}"
+            ),
+            Some("cannot prove the condition required by this call"),
+        );
+    }
+    for source in [
+        "logic fn f(p: Prop, q: Prop, h: @(p && !p)) -> @(!q) { _ }",
+        "logic fn f(a: Nat, b: Nat, c: Nat, d: Nat, h: @(a === b), n: @(a !== b)) -> @(c !== d) { _ }",
+    ] {
+        check(source.into(), Some("no fact in scope proves"));
+    }
+    check("use std::mem::swap;\nfn f(xs: &mut [u32; 4], i: usize, j: usize, k: usize, h: @(k === i), n: @(k !== i)) { if i < 4 && j < 4 { swap(&mut xs[i], &mut xs[j]); } }".into(),
+        Some("cannot prove the condition required by this call"));
+    for source in [
+        "logic fn f(p: Prop, h: @(p), n: @(!p)) -> @(false) { _ }",
+        "logic fn f(k: Nat, e: @(Option::Some(k) === Option::None)) -> @(false) { _ }",
+    ] {
+        check(source.into(), None);
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 /// RFC 0201's examples: terms that the facts make equal are the same to a
 /// hole, and where that stops.
 #[test]

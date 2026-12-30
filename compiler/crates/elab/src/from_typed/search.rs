@@ -415,6 +415,18 @@ pub(super) fn check(
     {
         return Some(p);
     }
+    // The surface proposition @(false) elaborates to false === true.
+    // Ask the same question as for False and transport its proof to the
+    // Boolean spelling, including contradictions found outside arithmetic.
+    if let Some(goal) = prop_of(a)
+        && let Some((term, true)) = decided(st, goal)
+        && is_const(st, term, "Bool.false")
+    {
+        let falsity = konst(st, "False");
+        if let Some(p) = check(k, st, l, &prop(falsity), failure) {
+            return Some(tm!(st, ["False.elim" @[0] goal p]));
+        }
+    }
     if let Some(goal) = prop_of(a)
         && let Some(p) =
             comparison(k, st, l, goal, failure).or_else(|| joined_comparisons(k, st, l, goal))
