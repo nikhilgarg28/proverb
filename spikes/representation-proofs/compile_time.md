@@ -651,3 +651,93 @@ These five counts stay within budget. This was a partial run.
 It did not repeat the source, package or types cases. The prior
 resolution and type-checking failures against the merge base remain
 open in addition to the release-driver regression against #914.
+
+## Reversible keys and directional slices, 2026-12-30
+
+The comparator remains #914 at `5a13be68`. The Foundation build
+(`3232b639`) shares evaluations of the library's closed route function.
+Replay checks each result at its actual types. The bindings build (`81871a7a`) adds
+reuse of interned formal parameters and the closed portion of opaque
+storage. Both include the new Foundation proofs. Both still check
+structural implications supplied by the existing Core matcher.
+
+The [raw samples](compile_time_samples.jsonl) include all completed
+rows, including an initial run under load and the completed row of an
+interrupted repeat. Those two runs overlapped other tests or benchmarks.
+The three-driver sweep alternated forward and reverse order on CPUs 1
+and 2 with a separate warmed sysroot per driver. The first row briefly
+overlapped another timing run. The two-driver repeat used the same CPUs
+and fresh item caches. Background jobs on the shared host contribute
+noise. The cold std check rebuilt the sysroot on every invocation.
+For example, the warm runs used the following flags with the per-stage
+timers enabled.
+
+```sh
+bench=spikes/representation-proofs/compile_time.py
+for threads in 1 2
+do
+    taskset -c 1,2 python3 "$bench" "$OLD" "$FOUNDATION" "$BINDINGS" \
+        --cases distinct varied fixed coerce ordinary reader --samples 15 --threads "$threads" \
+        --stage typecheck --stage std-load --stage chapter13-frontend --stage chapter13-check --stage erase
+    taskset -c 1,2 python3 "$bench" "$OLD" "$BINDINGS" \
+        --cases distinct --samples 31 --threads "$threads" \
+        --stage typecheck --stage std-load --stage chapter13-frontend --stage chapter13-check --stage erase
+done
+taskset -c 1,2 python3 "$bench" "$OLD" "$BINDINGS" --cases std --samples 5 --threads 1
+```
+
+The suffix gives the worker count. CPU change compares column medians.
+Paired change is the median of per-pair ratios. The next column counts
+individual pairs over the 5% limit. The last column reports elapsed
+time in `chapter13-check`.
+
+| Build | Workload | Pairs | #914 CPU ms | #994 CPU ms | CPU change | Paired | Over | Core |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| foundation-load-1 | distinct | 11 | 682.20 | 784.93 | +15.06% | +17.81% | 8 | +34.31% |
+| foundation-rerun-1 | distinct | 15 | 620.66 | 609.50 | -1.80% | -1.72% | 5 | +43.39% |
+| foundation-sweep-1 | distinct | 15 | 714.42 | 752.09 | +5.27% | +9.95% | 9 | +25.10% |
+| bindings-sweep-1 | distinct | 15 | 714.42 | 699.57 | -2.08% | +1.38% | 7 | +18.51% |
+| foundation-sweep-2 | distinct | 15 | 800.87 | 840.21 | +4.91% | +2.12% | 6 | +12.21% |
+| bindings-sweep-2 | distinct | 15 | 800.87 | 832.02 | +3.89% | +6.10% | 8 | +6.70% |
+| foundation-sweep-1 | varied | 15 | 540.20 | 543.58 | +0.63% | +4.54% | 7 | +3.66% |
+| bindings-sweep-1 | varied | 15 | 540.20 | 527.91 | -2.28% | -0.02% | 4 | -9.53% |
+| foundation-sweep-2 | varied | 15 | 579.53 | 593.67 | +2.44% | +0.35% | 6 | +4.12% |
+| bindings-sweep-2 | varied | 15 | 579.53 | 577.86 | -0.29% | -0.55% | 5 | +2.71% |
+| foundation-sweep-1 | fixed | 15 | 394.12 | 358.82 | -8.96% | -7.00% | 2 | -32.50% |
+| bindings-sweep-1 | fixed | 15 | 394.12 | 363.37 | -7.80% | -8.45% | 0 | -39.02% |
+| foundation-sweep-2 | fixed | 15 | 607.91 | 454.78 | -25.19% | -23.95% | 0 | -65.87% |
+| bindings-sweep-2 | fixed | 15 | 607.91 | 438.84 | -27.81% | -25.97% | 0 | -68.52% |
+| foundation-sweep-1 | coerce | 15 | 379.62 | 382.91 | +0.86% | -2.15% | 7 | -9.84% |
+| bindings-sweep-1 | coerce | 15 | 379.62 | 379.14 | -0.13% | -0.28% | 7 | -12.56% |
+| foundation-sweep-2 | coerce | 15 | 495.62 | 436.53 | -11.92% | -11.93% | 2 | -50.70% |
+| bindings-sweep-2 | coerce | 15 | 495.62 | 427.07 | -13.83% | -17.05% | 1 | -46.26% |
+| foundation-sweep-1 | ordinary | 15 | 342.42 | 359.29 | +4.93% | +0.49% | 5 | +10.55% |
+| bindings-sweep-1 | ordinary | 15 | 342.42 | 329.33 | -3.82% | -2.26% | 5 | -3.12% |
+| foundation-sweep-2 | ordinary | 15 | 384.09 | 385.12 | +0.27% | -2.42% | 3 | -0.98% |
+| bindings-sweep-2 | ordinary | 15 | 384.09 | 377.39 | -1.75% | -3.70% | 3 | -17.88% |
+| foundation-sweep-1 | reader | 15 | 502.80 | 518.79 | +3.18% | +0.63% | 6 | -20.85% |
+| bindings-sweep-1 | reader | 15 | 502.80 | 523.73 | +4.16% | +2.66% | 7 | -22.75% |
+| foundation-sweep-2 | reader | 15 | 549.61 | 577.00 | +4.98% | +2.40% | 5 | -26.43% |
+| bindings-sweep-2 | reader | 15 | 549.61 | 546.43 | -0.58% | +1.14% | 2 | -30.16% |
+| bindings-repeat-1 | distinct | 31 | 703.65 | 744.14 | +5.75% | +3.32% | 15 | +34.36% |
+| bindings-repeat-2 | distinct | 31 | 811.94 | 887.98 | +9.36% | +5.54% | 16 | +12.92% |
+| bindings-1 | std | 5 | 21,635.26 | 20,101.89 | -7.09% | -6.18% | 0 | – |
+
+The 15-sample bindings sweep stayed inside the 5% CPU budget on all
+twelve warm comparisons. The 31-pair repeat missed it on distinct
+nominal wrappers with both worker counts. With one worker, the two
+summaries even fall on opposite sides of the limit. Every measured
+distinct run spent more elapsed time checking Core. The short sweep
+alone is insufficient to clear the gate.
+
+Callgrind on one complete driver invocation for the same 1,000 distinct
+wrappers, with one worker, a warm sysroot, a fresh cache and the JSON
+timing flag, counted 2,211,348,780 instructions for #914 and 2,328,245,981
+for the bindings build (+5.29%). This compares the full process. The
+separate per-stage CI counter measures selected functions in `xtask`.
+
+The ordinary `bench-run --record` attempted on the earlier pilot
+(`521d656f`) also reported 1,069 errors on `imports-qualified`. Checking
+the 200-copy package exceeded the host's memory limit. No performance
+record was produced. The twenty-copy Callgrind package is independent
+of that failed run.

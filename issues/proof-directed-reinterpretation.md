@@ -821,3 +821,38 @@ The owner retained the 5% compile-time budget. The architectural goal
 is to move structural proof construction out of Core into Foundation.
 The earlier line count is useful for comparison but does not decide
 whether the migration can proceed.
+
+### 2026-12-30, library proofs for keys, result selection and whole slices
+
+[Foundation](../foundation/mem/mod.prvb) now proves `select_key` from
+the two round trips. A key determines a unique value, and rebuilding a
+key and projecting it again returns that key. `coerce_with` and
+`coerce_ref_with` require independent image evidence in both directions.
+The shared operation also checks alignment. [CanonicalParts](../spikes/representation-proofs/CanonicalParts.prvb)
+supplies the projections, constructors and proofs at the two endpoints.
+The existing structural and byte request functions now both call the
+same `select_result` proof. Neither a user-selected bijection nor a
+directional image proves the canonical `same_parts` relation.
+
+[SliceView](../spikes/representation-proofs/SliceView.prvb) instead uses
+`map_slice`, `slice_image` and `view_as`. It checks the empty slice and a
+two-element slice. The second number is 42, and the proof can still read
+99 as the second history from the owner. The pointwise slice rule requires
+matching layouts and preserves the count, even at zero stride. The erased
+array and wrapper cases must also agree about that count. A missing
+element proof, a constant projection and regrouping zero-size cells are
+rejected. The reversible API continues to refuse the lost history.
+
+Both examples returned 42 on C, Cranelift and LLVM in dev and release.
+Their exported Core checked independently. The targeted suites passed
+62 coercion, 69 byte, 15 memory and 6 policy tests. All 107 negative
+examples retained their diagnostics. The Lean audit covered 109 public
+theorems and rejected 33 mutations. No trusted declaration was added.
+
+The library route evaluator can share a result for identical closed
+constructor inputs. It caches only the proposed sequence of constructors.
+Each caller replays that proposal with its own types, scope and evidence.
+The automatic API still depends on structural condition generation in
+`coerce/rules.rs`, replay and the stored parts contract. The replacement
+must construct the canonical equations and proofs for that path as well.
+The explicit examples alone do not authorize removing those checks.
