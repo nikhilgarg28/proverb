@@ -3052,7 +3052,7 @@ pub enum Elaborated {
     /// With its interface come the definitions of the decider it declares
     /// (`gen.std.decidable-eq`).
     Trait(
-        c::TraitDecl,
+        Box<c::TraitDecl>,
         Option<proverb_core::proof_kernel::Inductive>,
         Vec<proverb_core::proof_kernel::Definition>,
     ),
@@ -3940,7 +3940,7 @@ fn elaborate_with_reads(
                     });
                 }
             }
-            Ok(Elaborated::Trait(trait_decl, inductive, deciders))
+            Ok(Elaborated::Trait(Box::new(trait_decl), inductive, deciders))
         }
         t::DeclKind::Impl(i) => {
             let Some(tr) = &i.r#trait else {
