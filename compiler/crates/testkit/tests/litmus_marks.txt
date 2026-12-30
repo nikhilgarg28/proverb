@@ -1127,6 +1127,13 @@ static-mut-cell/page-unaligned.reject.prvb:14 P0312: reported
 static-mut-cell/static-past-the-limit.reject.prvb:9 P0901: reported
 static-mut-cell/without-globals.reject.prvb:9 P0224: reported
 static-read/static-written.reject.prvb:7 P0228: reported
+static-shared/lent-mut.reject.prvb:11 P0228: reported
+static-shared/moved-out.reject.prvb:12 P0308: reported
+static-shared/no-globals.reject.prvb:9 P0224: reported
+static-shared/not-trusted.reject.prvb:9 P0340: reported
+static-shared/own-storage.reject.prvb:9 P0340: reported
+static-shared/second-handle.reject.prvb:9 P0229: reported
+static-shared/wrong-start.reject.prvb:7 P0200: reported
 text-char/as-u32-is-not-the-next-scalar.reject.prvb:8 P0312: reported
 text-lit/literal-without-from-static.reject.prvb:8 P0200: reported
 trust-abi/extern-fn-call-untrusted.reject.prvb:4 P0231: wrong: accepted
