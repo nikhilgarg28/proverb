@@ -228,6 +228,8 @@ impl StructDecl {
         let StructDecl {
             c_abi: _,
             name: _,
+            merged: _,
+            derived_drop: _,
             type_params,
             indices,
             fields,
@@ -242,6 +244,7 @@ impl StructDecl {
             phantom: _,
             sealed: _,
             align: _,
+            order: _,
         } = self;
         ty_params(type_params, m);
         logical(indices, m);
@@ -269,6 +272,7 @@ impl EnumDecl {
         let EnumDecl {
             linear: _,
             name: _,
+            derived_drop: _,
             type_params,
             variants,
             plain: _,
@@ -300,6 +304,7 @@ impl TraitDecl {
             maybe_linear_params: _,
             maybe_local_params: _,
             copy_assocs: _,
+            lent_assocs: _,
             assoc_bounds,
             supers,
             super_dicts,

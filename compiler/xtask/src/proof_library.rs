@@ -22,24 +22,6 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// The declarations with a judgement that Lean's kernel doesn't finish: it
-/// refuses none of them. See `issues/lean-unfinished-judgements.md`.
-const UNFINISHED: &[&str] = &[
-    "std::prim::impl#58ea06b5d3e3b7d9bdeafbfa7ce79198db99c74d415bac6375c06450123b7509::wrapping_sub",
-    "std::prim::impl#58ea06b5d3e3b7d9bdeafbfa7ce79198db99c74d415bac6375c06450123b7509::overflowing_sub",
-    "std::prim::impl#bbc70c0a528993c4bd20f813c545d0e3f1fae2e5b4adc10c13f9ec869e93dfba::not",
-    "std::prim::impl#5c36f53781e39b122e57ac9cc8f43b240d20a6324a1e642b48eeb5befb68988e::wrapping_sub",
-    "std::prim::impl#5c36f53781e39b122e57ac9cc8f43b240d20a6324a1e642b48eeb5befb68988e::overflowing_sub",
-    "std::prim::impl#cbd740a6012e3b424e69370fb884f6d570480683de6d663ca706be205277192a::not",
-    "std::prim::impl#076b8a7ce0271399aae3ad7a32a1009bf4c4eebec7c18ca179f2d370a12aad6c::wrapping_sub",
-    "std::prim::impl#076b8a7ce0271399aae3ad7a32a1009bf4c4eebec7c18ca179f2d370a12aad6c::overflowing_sub",
-    "std::prim::impl#f2fe30cbe4b8e171665d9cae38d1c2720a82bc934c263678d56835aca8cb1550::not",
-    "std::prim::impl#3949a08e265b228c03098ebf11c068131d2f718763063e468fe0030b80174351::wrapping_sub",
-    "std::prim::impl#3949a08e265b228c03098ebf11c068131d2f718763063e468fe0030b80174351::overflowing_sub",
-    "std::prim::impl#dc005f1a8fc8ab88f8fedbfe90d94221fa5fb28a1b7f18fc140a0e2b4bf2f74b::not",
-    "std::prim::impl#c2d5b7153970fc69e9a9f88236271a7c2a887815cae90c7715ce16a8db140cce::not",
-];
-
 /// Where the example programs are.
 const PROGRAMS: [&str; 2] = ["litmus", "examples"];
 
@@ -237,10 +219,6 @@ impl Output {
         library["wrong"] = wrong.into();
         library["judgements"] = match judgements {
             Some(judgements) => self.judgements(judgements),
-            None => json!([]),
-        };
-        library["unfinished"] = match judgements {
-            Some(_) => json!(UNFINISHED),
             None => json!([]),
         };
         library["programs"] = json!([]);

@@ -908,6 +908,25 @@ fn eligible_body(
                 operand(src)?;
                 operand(n)?;
             }
+            Stmt::Atomic { old, at, value, .. } => {
+                old.iter().try_for_each(local)?;
+                local(at)?;
+                value.iter().try_for_each(&mut operand)?;
+            }
+            Stmt::CompareExchange {
+                done,
+                old,
+                at,
+                expected,
+                new,
+                ..
+            } => {
+                for p in [done, old, at] {
+                    local(p)?;
+                }
+                operand(expected)?;
+                operand(new)?;
+            }
             Stmt::If(o, ..)
             | Stmt::Case(o, _)
             | Stmt::Return(o)
@@ -921,6 +940,7 @@ fn eligible_body(
             | Stmt::Continue(_)
             | Stmt::End(_)
             | Stmt::Abort
+            | Stmt::Fence(_)
             | Stmt::Unreachable => {}
         }
     }
@@ -1513,6 +1533,7 @@ mod tests {
             local: LocalId(0),
             mode: Mode::Value,
             limits: None,
+            apart: true,
         });
         let mut new = old.clone();
         new.locals[0].name = "y".into();

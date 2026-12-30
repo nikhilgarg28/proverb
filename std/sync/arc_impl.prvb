@@ -1,0 +1,3483 @@
+// `Arc` and `Weak`: the implementation of arc.prvb.
+
+use foundation::corp::{
+    View,
+    clean_on_return,
+    clean_on_return_of,
+    offset,
+    release,
+    adopt,
+    Born,
+    Claim,
+    Corp,
+    Holding,
+    State,
+    end_claim,
+    exchange_beside,
+    exchanges,
+    valid,
+    holding,
+    holding_of,
+    claim as claim_of,
+    no_claim,
+    may_read,
+    may_read_of,
+    reads,
+    takes,
+    within,
+    store_at,
+    stores,
+    take_at,
+};
+use foundation::corp::atomic::{
+    Acquire,
+    Atom,
+    back,
+    Counter,
+    Relaxed,
+    Release,
+    StepOrder,
+    acquired,
+    begin,
+    begins,
+    compare_exchange,
+    ends,
+    fence_acquiring,
+    fetch_add,
+    fetch_sub,
+    finish,
+    load,
+    loads,
+    step_from,
+    steps,
+    steps_at,
+};
+use foundation::logical::{
+    pow2,
+    Nat,
+    congr,
+    pow,
+    pow2_grows,
+    pow2_pos,
+    pow2_next,
+    pred,
+    pred_pos,
+    subst,
+    sym,
+    trans,
+};
+use foundation::mem::{
+    Addr,
+    Loc,
+    Ptr,
+    align_of,
+    is_pow2,
+    layout_align,
+    layout_align_is_pow2,
+    layout_size,
+    pow2_is_pow2,
+    pow2_same,
+    pow2_says,
+    size_of,
+};
+use foundation::typed::{
+    copyable,
+    Rec,
+    Word,
+    atomic_rec,
+    block_aligned,
+    block_alignment,
+    record_width,
+    block_factor,
+    multiple,
+    multiple_of,
+    multiple_through,
+    rec_of,
+};
+use foundation::bytes::Block;
+use std::sync::blocks::{inside, inside_in, no_recs, no_recs_at};
+use std::proof::Goal;
+use std::sync::handles::{
+    at_first,
+    at_second,
+    blank,
+    gone,
+    mix_comm,
+    newborn,
+    newborn_alone,
+    add_same,
+    Info,
+    Lying,
+    Many,
+    Part,
+    part,
+    again,
+    mix,
+    name,
+    second,
+    shell,
+    sole,
+};
+use std::sync::counted::{
+    within as within_one,
+    Counted,
+    Parts,
+    all_keep,
+    lies_at,
+    merge,
+    merge_none,
+    none,
+    one,
+    shown,
+};
+use std::sync::counting::{
+    Plan,
+    above,
+    again_steps,
+    at_one,
+    change,
+    cleared,
+    clone_steps,
+    complete,
+    count_rec,
+    down,
+    downgrade_steps,
+    drop_steps,
+    few,
+    fewer_of,
+    first_came,
+    first_end,
+    first_ends,
+    first_in,
+    fit_in,
+    fits_there,
+    half,
+    left,
+    lent,
+    lifted,
+    loads_none,
+    mark_in,
+    mark_taken,
+    more_of,
+    more_there,
+    never_wraps,
+    new_inside,
+    no_more,
+    none_with,
+    nothing_there,
+    offs,
+    on_complete,
+    own,
+    owner,
+    owner_may,
+    owner_sees,
+    owner_there,
+    owner_to,
+    reads_here,
+    sane,
+    sane_of,
+    sane_room,
+    second_came,
+    second_end,
+    second_ends,
+    second_in,
+    second_offset,
+    sees,
+    shell_left,
+    small_rem,
+    spot,
+    steps_here,
+    tag,
+    tagged,
+    unnamed,
+    up,
+    upgrade_from,
+    value_in,
+    value_taken,
+    valued,
+    weak,
+    weak_drop_steps,
+    weak_sees,
+    weak_to,
+    within_here,
+};
+use std::alloc::{Allocator, Raw, SYS};
+use std::ops::abort;
+
+// ---- Where the value lies behind the two counts. ----
+
+#[decreases(x)]
+logic fn power_multiple(y: Nat, x: Nat, h: @(y <= x)) -> @(multiple(pow(2, x), pow(2, y))) {
+    if decide!(x === y) {
+        let e: @(pow(2, x) === 1 * pow(2, y)) = {
+            let a: @(pow(2, x) === pow(2, y)) = _;
+            let b: @(1 * pow(2, y) === pow(2, y)) = _;
+            trans(a, sym(b))
+        };
+        multiple_of(pow(2, x), pow(2, y), 1, e)
+    } else {
+        let dec: @(pred(x) + 1 === x) = pred_pos(x, _);
+        let last: @(pow(2, x) === 2 * pow(2, pred(x))) = pow2_next(x, pred(x), dec);
+        let ih = power_multiple(y, pred(x), _);
+        multiple_through(
+            pow(2, x),
+            pow(2, pred(x)),
+            pow(2, y),
+            multiple_of(pow(2, x), pow(2, pred(x)), 2, last),
+            ih,
+        )
+    }
+}
+
+logic fn power_order(y: Nat, x: Nat, h: @(pow(2, y) <= pow(2, x))) -> @(y <= x) {
+    if decide!(y <= x) {
+        _
+    } else {
+        let g: @(2 * pow(2, x) <= pow(2, y)) = pow2_grows(x, y, _);
+        let p: @(1 <= pow(2, x)) = pow2_pos(x);
+        unreachable(_)
+    }
+}
+
+// The larger of two powers of two is a multiple of the other.
+logic fn larger_power(b: Nat, a: Nat, pb: @(is_pow2(b)), pa: @(is_pow2(a)), h: @(a <= b)) -> @(
+    multiple(b, a)
+) {
+    if g: classical!(multiple(b, a)) {
+        g
+    } else {
+        let left: @(!(forall |k: Nat| b !== pow(2, k))) = pow2_says(b, pb);
+        let none: @(forall |k: Nat| b !== pow(2, k)) =
+            |k: Nat| |e: @(b === pow(2, k))| {
+                let right: @(!(forall |j: Nat| a !== pow(2, j))) = pow2_says(a, pa);
+                let no: @(forall |j: Nat| a !== pow(2, j)) =
+                    |j: Nat| |f: @(a === pow(2, j))| {
+                        let o: @(pow(2, j) <= pow(2, k)) = _;
+                        let m = power_multiple(j, k, power_order(j, k, o));
+                        let m1 = subst(sym(e), |z: Nat| multiple(z, pow(2, j)), m);
+                        let m2: @(multiple(b, a)) = subst(sym(f), |z: Nat| multiple(b, z), m1);
+                        unreachable(_)
+                    };
+                unreachable(_)
+            };
+        unreachable(_)
+    }
+}
+
+logic fn counts_size() -> Nat {
+    layout_size<usize>() + layout_size<usize>()
+}
+
+logic fn counts_power() -> @(is_pow2(counts_size())) {
+    let e: @(counts_size() === 4 || (counts_size() === 8 || counts_size() === 16)) = _;
+    let four: @(is_pow2(4)) = pow2_is_pow2(2);
+    let eight: @(is_pow2(8)) = pow2_is_pow2(3);
+    let sixteen: @(is_pow2(16)) = pow2_is_pow2(4);
+    match e {
+        Or::Left @ h => pow2_same(4, counts_size(), sym(h), four),
+        Or::Right @ o => match o {
+            Or::Left @ h => pow2_same(8, counts_size(), sym(h), eight),
+            Or::Right @ h => pow2_same(16, counts_size(), sym(h), sixteen),
+        },
+    }
+}
+
+logic fn front<T: ?Discard + ?Send>() -> Nat {
+    if decide!(layout_align<T>() <= counts_size()) {
+        counts_size()
+    } else {
+        layout_align<T>()
+    }
+}
+
+logic fn front_fits<T: ?Discard + ?Send>() -> @(
+    is_pow2(front<T>()) && counts_size() <= front<T>() && layout_align<T>() <= front<T>()
+) {
+    let p = counts_power();
+    let q = layout_align_is_pow2<T>();
+    if d: decide!(layout_align<T>() <= counts_size()) {
+        let e: @(front<T>() === counts_size()) = prove!(_)
+            by |g: Goal| g.simplify(names!(front)).check();
+        let r = pow2_same(counts_size(), front<T>(), sym(e), p);
+        _
+    } else {
+        let e: @(front<T>() === layout_align<T>()) = prove!(_)
+            by |g: Goal| g.simplify(names!(front)).check();
+        let r = pow2_same(layout_align<T>(), front<T>(), sym(e), q);
+        _
+    }
+}
+
+logic fn front_aligned<T: ?Discard + ?Send>() -> @(
+    multiple(front<T>(), layout_align<T>()) && multiple(front<T>(), layout_align<usize>())
+        && multiple(layout_size<usize>(), layout_align<usize>())
+) {
+    let f = front_fits<T>();
+    let a = larger_power(front<T>(), layout_align<T>(), _, layout_align_is_pow2<T>(), _);
+    let u: @(layout_align<usize>() <= counts_size()) = _;
+    let b = larger_power(front<T>(), layout_align<usize>(), _, layout_align_is_pow2<usize>(), _);
+    let c =
+        multiple_of(
+            layout_size<usize>(),
+            layout_align<usize>(),
+            foundation::mem::layout_count<usize>(),
+            foundation::mem::layout_size_mul<usize>(),
+        );
+    _
+}
+
+// ---- The two steps that count, for any claim that allows them. ----
+
+logic fn up_as(
+    l: Loc,
+    x: Parts,
+    z: Parts,
+    free: Parts,
+    zn: @(z === none()),
+    k: @(
+        steps<Counted>(
+            l,
+            x,
+            none(),
+            free,
+            no_more(),
+            more_of(l.addr().blk),
+            more_of(l.addr().blk),
+            |v: Nat| up(v),
+        )
+    ),
+) -> @(
+    steps<Counted>(
+        l,
+        x,
+        z,
+        free,
+        no_more(),
+        more_of(l.addr().blk),
+        more_of(l.addr().blk),
+        |v: Nat| (v + usize::number(snap!(1usize))) % usize::modulus(),
+    )
+) {
+    let a: @(
+        steps<Counted>(
+            l,
+            x,
+            z,
+            free,
+            no_more(),
+            more_of(l.addr().blk),
+            more_of(l.addr().blk),
+            |v: Nat| up(v),
+        )
+    ) =
+        subst(
+            sym(zn),
+            |s: Parts| steps<Counted>(
+                l,
+                x,
+                s,
+                free,
+                no_more(),
+                more_of(l.addr().blk),
+                more_of(l.addr().blk),
+                |v: Nat| up(v),
+            ),
+            k,
+        );
+    a
+}
+
+logic fn down_as(
+    l: Loc,
+    x: Parts,
+    z: Parts,
+    end: Nat -> Parts -> Parts,
+    zn: @(z === none()),
+    k: @(
+        steps<Counted>(
+            l,
+            none(),
+            x,
+            none(),
+            end,
+            fewer_of(l.addr().blk),
+            no_more(),
+            |v: Nat| down(v),
+        )
+    ),
+) -> @(
+    steps<Counted>(
+        l,
+        z,
+        x,
+        none(),
+        end,
+        fewer_of(l.addr().blk),
+        no_more(),
+        |v: Nat| back(v, usize::number(snap!(1usize)), usize::modulus()),
+    )
+) {
+    let a: @(
+        steps<Counted>(l, z, x, none(), end, fewer_of(l.addr().blk), no_more(), |v: Nat| down(v))
+    ) =
+        subst(
+            sym(zn),
+            |s: Parts| steps<Counted>(
+                l,
+                s,
+                x,
+                none(),
+                end,
+                fewer_of(l.addr().blk),
+                no_more(),
+                |v: Nat| down(v),
+            ),
+            k,
+        );
+    a
+}
+
+logic fn beside_nothing(
+    l: Loc,
+    x: Parts,
+    z: Parts,
+    zn: @(z === none()),
+    h: @(steps_at<Counted, usize>(x, l)),
+) -> @(steps_at<Counted, usize>(merge(x, z), l) && steps_at<Counted, usize>(merge(z, x), l)) {
+    let a = subst(sym(merge_none(x)), |s: Parts| steps_at<Counted, usize>(s, l), h);
+    let b = subst(sym(none_with(x)), |s: Parts| steps_at<Counted, usize>(s, l), h);
+    let c: @(steps_at<Counted, usize>(merge(x, z), l)) =
+        subst(sym(zn), |s: Parts| steps_at<Counted, usize>(merge(x, s), l), a);
+    let d: @(steps_at<Counted, usize>(merge(z, x), l)) =
+        subst(sym(zn), |s: Parts| steps_at<Counted, usize>(merge(s, x), l), b);
+    _
+}
+
+// One more claim.
+fn count_up<x: Parts>(p: Ptr<usize>, h: &Holding<Parts, Counted, x>, free: Parts) -> (
+    got: Holding<Parts, Counted, free>,
+)
+    needs(
+        at: @(steps_at<Counted, usize>(x, p.loc())),
+        k: @(
+            steps<Counted>(
+                p.loc(),
+                x,
+                none(),
+                free,
+                no_more(),
+                more_of(p.loc().addr().blk),
+                more_of(p.loc().addr().blk),
+                |v: Nat| up(v),
+            )
+        ),
+        &Abort,
+    )
+{
+    let (z, zt, nothing) = no_claim<Parts, Counted>();
+    let zn: @(z === none()) = zt;
+    let w = beside_nothing(p.loc(), x, z, zn, at);
+    let here: @(steps_at<Counted, usize>(merge(x, z), p.loc())) = _;
+    let ok = up_as(p.loc(), x, z, free, zn, k);
+    let sends: @(z === none() || Relaxed::releases() === true) = _;
+    let (l, _d, old, got, more) # (came, seen) =
+        fetch_add(
+            p,
+            1,
+            Relaxed {},
+            &h,
+            nothing,
+            free,
+            no_more(),
+            more_of(p.loc().addr().blk),
+            more_of(p.loc().addr().blk),
+        );
+    let e: @(l === none()) = came;
+    end_claim(acquired(more));
+    if old > usize::MAX / 2 {
+        abort()
+    }
+    got
+}
+
+// Only the last one is to get something.
+logic fn only_last(l: Loc, end: Nat -> Parts -> Parts) -> Prop {
+    forall |v: Nat|
+        forall |d: Parts|
+            v !== 1 ==> lies_at(l, Word::Bits(v), d) ==> few(l, d) ==> end(v)(d) === none()
+}
+
+logic fn not_last(
+    l: Loc,
+    end: Nat -> Parts -> Parts,
+    h: @(only_last(l, end)),
+    v: Nat,
+    d: Parts,
+    n: @(v !== 1),
+    s: @(lies_at(l, Word::Bits(v), d)),
+    f: @(few(l, d)),
+    c: Parts,
+    e: @(c === end(v)(d)),
+) -> @(c === none()) {
+    let all: @(unfold!(only_last(l, end))) = h;
+    let a: @(end(v)(d) === none()) = all(v)(d)(n)(s)(f);
+    trans(e, a)
+}
+
+// One claim less. Whoever finds a 1 is the last, and gets what `end` says.
+fn count_down<x: Parts>(
+    p: Ptr<usize>,
+    h: Holding<Parts, Counted, x>,
+    end: Nat -> Parts -> Parts,
+) -> (l: Parts, d: Parts, old: usize, got: Holding<Parts, Counted, l>)
+    needs(
+        at: @(steps_at<Counted, usize>(x, p.loc())),
+        k: @(
+            steps<Counted>(
+                p.loc(),
+                none(),
+                x,
+                none(),
+                end,
+                fewer_of(p.loc().addr().blk),
+                no_more(),
+                |v: Nat| down(v),
+            )
+        ),
+        o: @(only_last(p.loc(), end)),
+    )
+    gives(
+        @(l === end(usize::number(snap!(old)))(d)),
+        @(lies_at(p.loc(), Word::Bits(usize::number(snap!(old))), d)),
+        @(few(p.loc(), d)),
+    )
+{
+    let (z, zt, nothing) = no_claim<Parts, Counted>();
+    let zn: @(z === none()) = zt;
+    let w = beside_nothing(p.loc(), x, z, zn, at);
+    let here: @(steps_at<Counted, usize>(merge(z, x), p.loc())) = _;
+    let ok = down_as(p.loc(), x, z, end, zn, k);
+    let sends: @(x === none() || Release::releases() === true) = _;
+    let (l, d, old, got, more) # (came, seen) =
+        fetch_sub(
+            p,
+            1,
+            Release {},
+            &nothing,
+            h,
+            none(),
+            end,
+            fewer_of(p.loc().addr().blk),
+            no_more(),
+        );
+    never_wraps(p.loc(), usize::number(snap!(old)), d, seen);
+    end_claim(got);
+    end_claim(nothing);
+    if old == 1 {
+        (l, d, old, fence_acquiring(Acquire {}, more))
+    } else {
+        let n: @(usize::number(snap!(old)) !== 1) = _;
+        let e = not_last(p.loc(), end, o, usize::number(snap!(old)), d, n, seen, _, l, came);
+        (l, d, old, acquired(more))
+    }
+}
+
+logic fn first_only(
+    l: Loc,
+    j: Info,
+    u: @(layout_size<usize>() !== 0),
+    off: @(l.addr().off === 0),
+) -> @(only_last(l, first_ends(l.addr().blk, j))) {
+    let all: @(
+        forall |v: Nat|
+            forall |d: Parts|
+                v !== 1
+                    ==> lies_at(l, Word::Bits(v), d)
+                        ==> few(l, d) ==> first_ends(l.addr().blk, j)(v)(d) === none()
+    ) =
+        |v: Nat| |d: Parts| |n: @(v !== 1)| |h: @(lies_at(l, Word::Bits(v), d))| |f: @(few(l, d))| {
+            let same: @(
+                first_ends(l.addr().blk, j)(v)(d) === first_ends(l.addr().blk, j)(v)(d)
+            ) = _;
+            let a = first_came(l, j, v, d, first_ends(l.addr().blk, j)(v)(d), u, off, h, f, same);
+            _
+        };
+    all
+}
+
+logic fn second_only(l: Loc, j: Info, off: @(l.addr().off !== 0)) -> @(
+    only_last(l, second_ends(l.addr().blk, j))
+) {
+    let all: @(
+        forall |v: Nat|
+            forall |d: Parts|
+                v !== 1
+                    ==> lies_at(l, Word::Bits(v), d)
+                        ==> few(l, d) ==> second_ends(l.addr().blk, j)(v)(d) === none()
+    ) =
+        |v: Nat| |d: Parts| |n: @(v !== 1)| |h: @(lies_at(l, Word::Bits(v), d))| |f: @(few(l, d))| {
+            let same: @(
+                second_ends(l.addr().blk, j)(v)(d) === second_ends(l.addr().blk, j)(v)(d)
+            ) = _;
+            let a = second_came(l, j, v, d, second_ends(l.addr().blk, j)(v)(d), off, h, f, same);
+            _
+        };
+    all
+}
+
+// ---- A claim that a step just made gets its name. ----
+
+logic fn named(b: Nat, j: Info, w: Info, e: @(shell(j) === w)) -> @(
+    exchanges<Counted>(
+        merge(one(b, owner(j)), one(b, unnamed())),
+        merge(one(b, owner(j)), one(b, weak(w))),
+    )
+) {
+    let from: @(
+        mix(owner(j), unnamed())
+            === part(Lying::None, Many::Some(0, j), Many::None, 1, Lying::None, Lying::None)
+    ) = _;
+    let to: @(
+        mix(owner(j), weak(shell(j)))
+            === part(
+                Lying::None,
+                Many::Some(0, j),
+                Many::Some(0, shell(j)),
+                0,
+                Lying::None,
+                Lying::None,
+            )
+    ) = _;
+    let a = trans(at_one(b, owner(j), unnamed()), congr(from, |p: Part| one(b, p)));
+    let c = trans(at_one(b, owner(j), weak(shell(j))), congr(to, |p: Part| one(b, p)));
+    let m =
+        change(
+            merge(one(b, owner(j)), one(b, unnamed())),
+            one(b, part(Lying::None, Many::Some(0, j), Many::None, 1, Lying::None, Lying::None)),
+            merge(one(b, owner(j)), one(b, weak(shell(j)))),
+            one(
+                b,
+                part(
+                    Lying::None,
+                    Many::Some(0, j),
+                    Many::Some(0, shell(j)),
+                    0,
+                    Lying::None,
+                    Lying::None,
+                ),
+            ),
+            a,
+            c,
+            lifted(
+                b,
+                part(Lying::None, Many::Some(0, j), Many::None, 1, Lying::None, Lying::None),
+                part(
+                    Lying::None,
+                    Many::Some(0, j),
+                    Many::Some(0, shell(j)),
+                    0,
+                    Lying::None,
+                    Lying::None,
+                ),
+                name(j),
+            ),
+        );
+    subst(
+        e,
+        |z: Info| exchanges<Counted>(
+            merge(one(b, owner(j)), one(b, unnamed())),
+            merge(one(b, owner(j)), one(b, weak(z))),
+        ),
+        m,
+    )
+}
+
+logic fn named_again(b: Nat, j: Info) -> @(
+    exchanges<Counted>(
+        merge(one(b, weak(j)), one(b, unnamed())),
+        merge(one(b, weak(j)), one(b, weak(j))),
+    )
+) {
+    let from: @(
+        mix(weak(j), unnamed())
+            === part(Lying::None, Many::None, Many::Some(0, j), 1, Lying::None, Lying::None)
+    ) = _;
+    let two =
+        congr(
+            add_same(0, 0, j),
+            |m: Many| part(Lying::None, Many::None, m, 0, Lying::None, Lying::None),
+        );
+    let to: @(
+        mix(weak(j), weak(j))
+            === part(Lying::None, Many::None, Many::Some(1, j), 0, Lying::None, Lying::None)
+    ) = two;
+    let a = trans(at_one(b, weak(j), unnamed()), congr(from, |p: Part| one(b, p)));
+    let c = trans(at_one(b, weak(j), weak(j)), congr(to, |p: Part| one(b, p)));
+    change(
+        merge(one(b, weak(j)), one(b, unnamed())),
+        one(b, part(Lying::None, Many::None, Many::Some(0, j), 1, Lying::None, Lying::None)),
+        merge(one(b, weak(j)), one(b, weak(j))),
+        one(b, part(Lying::None, Many::None, Many::Some(1, j), 0, Lying::None, Lying::None)),
+        a,
+        c,
+        lifted(
+            b,
+            part(Lying::None, Many::None, Many::Some(0, j), 1, Lying::None, Lying::None),
+            part(Lying::None, Many::None, Many::Some(1, j), 0, Lying::None, Lying::None),
+            again(j),
+        ),
+    )
+}
+
+// ---- What the claim of a handle says. ----
+
+// The right to give the block back. It has no bytes. It lies in the block, so
+// that whoever is last finds it there.
+#[derive(Phantom, !Discard)]
+struct Birth {
+    a: Loc,
+    n: Nat,
+    al: Nat,
+    born: Born<Counted, a, n, al, SYS>,
+}
+
+#[derive(Phantom)]
+struct Contents<T: ?Discard + ?Send> {
+    value: Snap<T>,
+    n: Nat,
+    al: Nat,
+    birth: Snap<Birth>,
+}
+
+logic fn plan<T: ?Discard + ?Send>(a: Loc, s: Snap<Contents<T>>) -> Plan {
+    Plan {
+        start: a,
+        off: front<T>(),
+        size: s.n,
+        align: s.al,
+        held: rec_of<T>(s.value, copyable<T>()),
+        mark: rec_of<Birth>(s.birth, copyable<Birth>()),
+    }
+}
+
+logic fn fine<T: ?Discard + ?Send>(a: Loc, s: Snap<Contents<T>>) -> Prop {
+    sane(plan<T>(a, s)) && s.birth.a === a && s.birth.n === s.n && s.birth.al === s.al
+        && block_aligned(s.al, layout_align<T>())
+        && is_pow2(s.al)
+        && front<T>() + 1 <= s.n
+}
+
+#[derive(Phantom)]
+struct Owns<T: ?Discard + ?Send> {
+    s: Snap<Contents<T>>,
+}
+
+#[derive(Phantom)]
+struct Waits<T: ?Discard + ?Send> {
+    s: Snap<Contents<T>>,
+}
+
+impl<T: ?Discard + ?Send> State<Parts, Loc> for Owns<T> {
+    logic fn holds(self: Snap<Self>, a: Loc) -> Prop {
+        fine<T>(a, self.s)
+    }
+
+    logic fn stake(self: Snap<Self>, a: Loc) -> Parts {
+        own(plan<T>(a, self.s), owner(lent(plan<T>(a, self.s))))
+    }
+}
+
+impl<T: ?Discard + ?Send> State<Parts, Loc> for Waits<T> {
+    logic fn holds(self: Snap<Self>, a: Loc) -> Prop {
+        fine<T>(a, self.s)
+    }
+
+    logic fn stake(self: Snap<Self>, a: Loc) -> Parts {
+        own(plan<T>(a, self.s), weak(left(plan<T>(a, self.s))))
+    }
+}
+
+// One of the owners of a value on the heap.
+struct Arc<T: ?Discard> {
+    ptr: Ptr<usize>,
+    a: Loc,
+    at: @(ptr.loc() === a),
+    cell: Claim<Counted, Loc, Owns<T>, a>,
+}
+
+// A handle that doesn't keep the value.
+struct Weak<T: ?Discard> {
+    ptr: Ptr<usize>,
+    a: Loc,
+    at: @(ptr.loc() === a),
+    cell: Claim<Counted, Loc, Waits<T>, a>,
+}
+
+// ---- More handles. ----
+
+logic fn first_of_two(k: Plan, v: Option<Rec>, s: @(sane(k))) -> @(
+    complete(k, v)(k.start) === count_rec()
+) {
+    let c = on_complete(k, v, s);
+    _
+}
+
+logic fn second_of_two(k: Plan, v: Option<Rec>, s: @(sane(k))) -> @(
+    complete(k, v)(second(k.start)) === count_rec()
+) {
+    let c = on_complete(k, v, s);
+    _
+}
+
+logic fn held_in(k: Plan) -> Option<Rec> {
+    Option::Some(k.held)
+}
+
+// An owner sees both counts, and so does whoever waits.
+logic fn first_there<T: ?Discard + ?Send>(
+    a: Loc,
+    s: Snap<Contents<T>>,
+    ok: @(fine<T>(a, s)),
+    v: Option<Rec>,
+) -> @(complete(plan<T>(a, s), v)(a) === Option::Some(atomic_rec<usize>())) {
+    let f: @(unfold!(fine<T>(a, s))) = ok;
+    first_of_two(plan<T>(a, s), v, _)
+}
+
+logic fn second_there<T: ?Discard + ?Send>(
+    a: Loc,
+    s: Snap<Contents<T>>,
+    ok: @(fine<T>(a, s)),
+    v: Option<Rec>,
+) -> @(complete(plan<T>(a, s), v)(second(a)) === Option::Some(atomic_rec<usize>())) {
+    let f: @(unfold!(fine<T>(a, s))) = ok;
+    second_of_two(plan<T>(a, s), v, _)
+}
+
+logic fn owner_up<T: ?Discard + ?Send>(
+    l: Loc,
+    a: Loc,
+    s: Snap<Owns<T>>,
+    e: @(l === a),
+    ok: @(Owns::holds(s, a)),
+) -> @(
+    steps_at<Counted, usize>(Owns::stake(s, a), l)
+        && steps<Counted>(
+            l,
+            Owns::stake(s, a),
+            none(),
+            Owns::stake(s, a),
+            no_more(),
+            more_of(l.addr().blk),
+            more_of(l.addr().blk),
+            |v: Nat| up(v),
+        )
+) {
+    let f: @(fine<T>(a, s.s)) = ok;
+    let j = lent(plan<T>(a, s.s));
+    let at: @((j.recs)(a) === Option::Some(atomic_rec<usize>())) =
+        first_there<T>(a, s.s, f, held_in(plan<T>(a, s.s)));
+    let h: @(steps_at<Counted, usize>(Owns::stake(s, a), a)) =
+        steps_here(owner(j), j, a, owner_sees(j, a, atomic_rec<usize>(), at), owner_to(j, a, _));
+    let same: @(a === j.strong) = _;
+    let k: @(
+        steps<Counted>(
+            a,
+            Owns::stake(s, a),
+            none(),
+            Owns::stake(s, a),
+            no_more(),
+            more_of(a.addr().blk),
+            more_of(a.addr().blk),
+            |v: Nat| up(v),
+        )
+    ) =
+        clone_steps(a, j, same);
+    let h2 = subst(sym(e), |z: Loc| steps_at<Counted, usize>(Owns::stake(s, a), z), h);
+    let k2 =
+        subst(
+            sym(e),
+            |z: Loc| steps<Counted>(
+                z,
+                Owns::stake(s, a),
+                none(),
+                Owns::stake(s, a),
+                no_more(),
+                more_of(z.addr().blk),
+                more_of(z.addr().blk),
+                |v: Nat| up(v),
+            ),
+            k,
+        );
+    _
+}
+
+fn owner_more<T: ?Discard + ?Send, a: Loc, x: Parts>(
+    p: Ptr<usize>,
+    c: &Claim<Counted, Loc, Owns<T>, a>,
+) -> (r: Claim<Counted, Loc, Owns<T>, a>)
+    needs(at: @(p.loc() === a), is: @(Owns::stake(c.state, a) === x), &Abort)
+    gives(@(r.state === c.state))
+{
+    let state = c.state;
+    let ok = valid(&c);
+    let w = owner_up<T>(p.loc(), a, state, at, ok);
+    let h1: @(steps_at<Counted, usize>(x, p.loc())) =
+        subst(is, |z: Parts| steps_at<Counted, usize>(z, p.loc()), _);
+    let k1: @(
+        steps<Counted>(
+            p.loc(),
+            x,
+            none(),
+            x,
+            no_more(),
+            more_of(p.loc().addr().blk),
+            more_of(p.loc().addr().blk),
+            |v: Nat| up(v),
+        )
+    ) =
+        subst(
+            is,
+            |z: Parts| steps<Counted>(
+                p.loc(),
+                z,
+                none(),
+                z,
+                no_more(),
+                more_of(p.loc().addr().blk),
+                more_of(p.loc().addr().blk),
+                |v: Nat| up(v),
+            ),
+            _,
+        );
+    let got = count_up<x>(p, &holding_of<Parts, Counted, Loc, Owns<T>, x, a>(&c), x);
+    claim_of<Parts, Counted, Loc, Owns<T>, x, a>(got, state) # (ok, sym(is))
+}
+
+impl<T: ?Discard> Arc<T> {
+    logic fn value(self: Snap<Self>) -> Snap<T> {
+        self.cell.state.s.value
+    }
+
+    logic fn same_value(x: Snap<Self>, y: Snap<Self>, e: @(x.cell.state === y.cell.state)) -> @(
+        Self::value(x) === Self::value(y)
+    ) {
+        congr(e, |z: Snap<Owns<T>>| z.s.value)
+    }
+
+    // One more owner of the same value.
+    fn clone(&self) -> (r: Arc<T>)
+        needs(&Abort)
+        gives(@(Self::value(snap!(r)) === Self::value(snap!(self))))
+    {
+        let at: @(self.ptr.loc() === self.a) = self.at;
+        let cell =
+            owner_more<
+                T,
+                {
+                    self.a
+                },
+                {
+                    Owns::stake(self.cell.state, self.a)
+                },
+            >(self.ptr, &self.cell);
+        let r = Arc { ptr: self.ptr, a: self.a, at: self.at, cell };
+        let same = Self::same_value(snap!(r), snap!(self), _);
+        r
+    }
+}
+
+// ---- The way back to the allocator. ----
+
+// The block of whoever holds all of it, with nothing stored, may go back.
+logic fn gives_back(i: Nat, n: Nat, al: Nat) -> @(
+    clean_on_return<Counted>(i, one(i, newborn(n, al)))
+) {
+    clean_on_return_of<Counted>(
+        i,
+        one(i, newborn(n, al)),
+        |v: View| |rest: Parts| |h: @(all_keep(v, merge(rest, one(i, newborn(n, al)))))| {
+            let all: @(
+                forall |j: Nat|
+                    Part::keeps(
+                        (v.blocks)(j),
+                        inside(v.recs, j),
+                        (merge(rest, one(i, newborn(n, al))).at)(j),
+                    )
+            ) = h;
+            let k: @(
+                Part::keeps((v.blocks)(i), inside(v.recs, i), mix((rest.at)(i), newborn(n, al)))
+            ) =
+                subst(
+                    within_one(rest, i, newborn(n, al)),
+                    |q: Part| Part::keeps((v.blocks)(i), inside(v.recs, i), q),
+                    all(i),
+                );
+            let k2 =
+                subst(
+                    mix_comm((rest.at)(i), newborn(n, al)),
+                    |q: Part| Part::keeps((v.blocks)(i), inside(v.recs, i), q),
+                    k,
+                );
+            let r = nothing_left((v.blocks)(i), inside(v.recs, i), (rest.at)(i), n, al, k2);
+            |l: Loc| |here: @(l.addr().blk === i)| {
+                let a = inside_in(v.recs, i, l, here);
+                let b = congr(r, |f: Loc -> Option<Rec>| f(l));
+                trans(sym(a), trans(b, no_recs_at(l)))
+            }
+        },
+    )
+}
+
+logic fn nothing_left(
+    b: Option<Block>,
+    r: Loc -> Option<Rec>,
+    f: Part,
+    n: Nat,
+    al: Nat,
+    h: @(Part::keeps(b, r, mix(newborn(n, al), f))),
+) -> @(r === no_recs()) {
+    match b {
+        Option::Some(c) => {
+            let e = newborn_alone(c, r, f, n, al, h);
+            _
+        },
+        Option::None => {
+            let e: @(mix(newborn(n, al), f) === blank() && r === no_recs()) = h;
+            _
+        },
+    }
+}
+
+logic fn to_above(k: Plan) -> Word -> Parts -> Parts {
+    |_w: Word| |_d: Parts| own(k, sole(2, above(k)))
+}
+
+logic fn to_cleared(k: Plan) -> Word -> Parts -> Parts {
+    |_w: Word| |_d: Parts| own(k, sole(2, cleared(k)))
+}
+
+// Whoever waits may take one from the second count.
+logic fn weak_down<T: ?Discard + ?Send>(
+    l: Loc,
+    a: Loc,
+    s: Snap<Contents<T>>,
+    x: Parts,
+    e: @(l === second(a)),
+    ok: @(fine<T>(a, s)),
+    is: @(x === own(plan<T>(a, s), weak(left(plan<T>(a, s))))),
+) -> @(
+    steps_at<Counted, usize>(x, l)
+        && steps<Counted>(
+            l,
+            none(),
+            x,
+            none(),
+            second_ends(l.addr().blk, left(plan<T>(a, s))),
+            fewer_of(l.addr().blk),
+            no_more(),
+            |v: Nat| down(v),
+        )
+        && only_last(l, second_ends(l.addr().blk, left(plan<T>(a, s))))
+        && l.addr().off !== 0
+) {
+    let f: @(unfold!(fine<T>(a, s))) = ok;
+    let j = left(plan<T>(a, s));
+    let at: @((j.recs)(second(a)) === Option::Some(atomic_rec<usize>())) =
+        second_there<T>(a, s, ok, Option::None);
+    let o = second_offset(plan<T>(a, s), _);
+    let same: @(second(a) === second(j.strong)) = _;
+    let h: @(steps_at<Counted, usize>(one(second(a).addr().blk, weak(j)), second(a))) =
+        steps_here(
+            weak(j),
+            j,
+            second(a),
+            weak_sees(j, second(a), atomic_rec<usize>(), at),
+            weak_to(j, second(a), _),
+        );
+    let k: @(
+        steps<Counted>(
+            second(a),
+            none(),
+            one(second(a).addr().blk, weak(j)),
+            none(),
+            second_ends(second(a).addr().blk, j),
+            fewer_of(second(a).addr().blk),
+            no_more(),
+            |v: Nat| down(v),
+        )
+    ) =
+        weak_drop_steps(second(a), j, same);
+    let n: @(second(a).addr().off !== 0) = _;
+    let u = second_only(second(a), j, n);
+    let b: @(x === one(second(a).addr().blk, weak(j))) = is;
+    let h2 = subst(sym(b), |z: Parts| steps_at<Counted, usize>(z, second(a)), h);
+    let k2 =
+        subst(
+            sym(b),
+            |z: Parts| steps<Counted>(
+                second(a),
+                none(),
+                z,
+                none(),
+                second_ends(second(a).addr().blk, j),
+                fewer_of(second(a).addr().blk),
+                no_more(),
+                |v: Nat| down(v),
+            ),
+            k,
+        );
+    let h3 = subst(sym(e), |z: Loc| steps_at<Counted, usize>(x, z), h2);
+    let k3 =
+        subst(
+            sym(e),
+            |z: Loc| steps<Counted>(
+                z,
+                none(),
+                x,
+                none(),
+                second_ends(z.addr().blk, j),
+                fewer_of(z.addr().blk),
+                no_more(),
+                |v: Nat| down(v),
+            ),
+            k2,
+        );
+    let u3 = subst(sym(e), |z: Loc| only_last(z, second_ends(z.addr().blk, j)), u);
+    let n3 = subst(sym(e), |z: Loc| z.addr().off !== 0, n);
+    _
+}
+
+logic fn birth_size() -> @(layout_size<Birth>() === 0 && layout_align<Birth>() === 1) {
+    _
+}
+
+logic fn birth_fits<T: ?Discard + ?Send>(a: Loc, s: Snap<Contents<T>>, ok: @(fine<T>(a, s))) -> @(
+    multiple(plan<T>(a, s).off, layout_align<Birth>())
+        && block_aligned(plan<T>(a, s).align, layout_align<Birth>())
+) {
+    let z = birth_size();
+    let one: @(layout_align<Birth>() === 1) = _;
+    let m = multiple_of(front<T>(), 1, front<T>(), _);
+    let b: @(block_aligned(s.al, 1)) = block_factor(s.al, 1, s.al, _);
+    let m1: @(multiple(plan<T>(a, s).off, layout_align<Birth>())) =
+        subst(sym(one), |q: Nat| multiple(front<T>(), q), m);
+    let b1: @(block_aligned(plan<T>(a, s).align, layout_align<Birth>())) =
+        subst(sym(one), |q: Nat| block_aligned(s.al, q), b);
+    _
+}
+
+// The four steps with which the last handle empties the block.
+logic fn last_steps<T: ?Discard + ?Send>(a: Loc, s: Snap<Contents<T>>, ok: @(fine<T>(a, s))) -> @(
+    ends<Counted, usize>(
+        own(plan<T>(a, s), sole(2, left(plan<T>(a, s)))),
+        second(a),
+        to_above(plan<T>(a, s)),
+    )
+        && ends<Counted, usize>(
+            own(plan<T>(a, s), sole(2, above(plan<T>(a, s)))),
+            a,
+            to_cleared(plan<T>(a, s)),
+        )
+        && takes<Counted, Birth>(
+            own(plan<T>(a, s), sole(2, cleared(plan<T>(a, s)))),
+            tag(plan<T>(a, s)),
+            s.birth,
+            copyable<Birth>(),
+            own(plan<T>(a, s), newborn(s.n, s.al)),
+        )
+) {
+    let f: @(unfold!(fine<T>(a, s))) = ok;
+    let k = plan<T>(a, s);
+    let z = birth_size();
+    let w = birth_fits<T>(a, s, ok);
+    let u = front_aligned<T>();
+    let e1: @(ends<Counted, usize>(own(k, sole(2, left(k))), second(a), to_above(k))) =
+        second_end(k, _, _);
+    let e2: @(ends<Counted, usize>(own(k, sole(2, above(k))), a, to_cleared(k))) = first_end(k, _);
+    let e3: @(
+        takes<Counted, Birth>(
+            own(k, sole(2, cleared(k))),
+            tag(k),
+            s.birth,
+            copyable<Birth>(),
+            own(k, newborn(s.n, s.al)),
+        )
+    ) =
+        mark_taken<Birth>(k, s.birth, copyable<Birth>(), _, _, _, _, _);
+    _
+}
+
+// What is left of a weak handle's claim gives the block back, if it was last.
+fn wait_no_more<T: ?Discard + ?Send, a: Loc, x: Parts>(
+    p: Ptr<usize>,
+    q: Ptr<usize>,
+    t: Ptr<Birth>,
+    s: Snap<Contents<T>>,
+    h: Holding<Parts, Counted, x>,
+)
+    needs(
+        &Heap,
+        m: &mut Malloc,
+        ok: @(fine<T>(a, s)),
+        is: @(x === own(plan<T>(a, s), weak(left(plan<T>(a, s))))),
+        at: @(p.loc() === a),
+        at2: @(q.loc() === second(a)),
+        at3: @(t.loc() === tag(plan<T>(a, s))),
+    )
+{
+    let w = weak_down<T>(q.loc(), a, s, x, at2, ok, is);
+    let (l, d, old, got) =
+        count_down<x>(q, h, second_ends(q.loc().addr().blk, left(plan<T>(a, s))));
+    let c = second_came(q.loc(), left(plan<T>(a, s)), usize::number(snap!(old)), d, l, _, _, _, _);
+    if old == 1 {
+        let all = last_steps<T>(a, s, ok);
+        let l1: @(l === own(plan<T>(a, s), sole(2, left(plan<T>(a, s))))) =
+            last_whole<T>(q.loc(), a, s, l, at2, _);
+        let e1: @(ends<Counted, usize>(l, q.loc(), to_above(plan<T>(a, s)))) =
+            moved_end(
+                own(plan<T>(a, s), sole(2, left(plan<T>(a, s)))),
+                l,
+                second(a),
+                q.loc(),
+                to_above(plan<T>(a, s)),
+                l1,
+                at2,
+                _,
+            );
+        let (_d1, y1, _v1, h1) # (c1, _s1) = finish(q, got, to_above(plan<T>(a, s)));
+        let e2: @(ends<Counted, usize>(y1, p.loc(), to_cleared(plan<T>(a, s)))) =
+            moved_end(
+                own(plan<T>(a, s), sole(2, above(plan<T>(a, s)))),
+                y1,
+                a,
+                p.loc(),
+                to_cleared(plan<T>(a, s)),
+                c1,
+                at,
+                _,
+            );
+        let (_d2, y2, _v2, h2) # (c2, _s2) = finish(p, h1, to_cleared(plan<T>(a, s)));
+        let e3: @(
+            takes<Counted, Birth>(
+                y2,
+                t.loc(),
+                s.birth,
+                copyable<Birth>(),
+                own(plan<T>(a, s), newborn(s.n, s.al)),
+            )
+        ) =
+            moved_take<T>(a, s, y2, t.loc(), c2, at3, _);
+        let (birth, h3) =
+            take_at<
+                Birth,
+                Parts,
+                Counted,
+                y2,
+                {
+                    s.birth
+                },
+                {
+                    own(plan<T>(a, s), newborn(s.n, s.al))
+                },
+            >(t, h2);
+        give<
+            T,
+            a,
+            {
+                own(plan<T>(a, s), newborn(s.n, s.al))
+            },
+        >(p, birth, s, h3)
+    } else {
+        end_claim(got)
+    }
+}
+
+logic fn last_whole<T: ?Discard + ?Send>(
+    l: Loc,
+    a: Loc,
+    s: Snap<Contents<T>>,
+    x: Parts,
+    e: @(l === second(a)),
+    is: @(x === one(l.addr().blk, sole(2, left(plan<T>(a, s))))),
+) -> @(x === own(plan<T>(a, s), sole(2, left(plan<T>(a, s))))) {
+    subst(e, |z: Loc| x === one(z.addr().blk, sole(2, left(plan<T>(a, s)))), is)
+}
+
+logic fn moved_end(
+    x: Parts,
+    y: Parts,
+    l: Loc,
+    l2: Loc,
+    f: Word -> Parts -> Parts,
+    e: @(y === x),
+    g: @(l2 === l),
+    h: @(ends<Counted, usize>(x, l, f)),
+) -> @(ends<Counted, usize>(y, l2, f)) {
+    let a = subst(sym(e), |z: Parts| ends<Counted, usize>(z, l, f), h);
+    subst(sym(g), |z: Loc| ends<Counted, usize>(y, z, f), a)
+}
+
+logic fn moved_take<T: ?Discard + ?Send>(
+    a: Loc,
+    s: Snap<Contents<T>>,
+    y: Parts,
+    l: Loc,
+    e: @(y === own(plan<T>(a, s), sole(2, cleared(plan<T>(a, s))))),
+    g: @(l === tag(plan<T>(a, s))),
+    h: @(
+        takes<Counted, Birth>(
+            own(plan<T>(a, s), sole(2, cleared(plan<T>(a, s)))),
+            tag(plan<T>(a, s)),
+            s.birth,
+            copyable<Birth>(),
+            own(plan<T>(a, s), newborn(s.n, s.al)),
+        )
+    ),
+) -> @(
+    takes<Counted, Birth>(y, l, s.birth, copyable<Birth>(), own(plan<T>(a, s), newborn(s.n, s.al)))
+) {
+    let b =
+        subst(
+            sym(e),
+            |z: Parts| takes<Counted, Birth>(
+                z,
+                tag(plan<T>(a, s)),
+                s.birth,
+                copyable<Birth>(),
+                own(plan<T>(a, s), newborn(s.n, s.al)),
+            ),
+            h,
+        );
+    subst(
+        sym(g),
+        |z: Loc| takes<Counted, Birth>(
+            y,
+            z,
+            s.birth,
+            copyable<Birth>(),
+            own(plan<T>(a, s), newborn(s.n, s.al)),
+        ),
+        b,
+    )
+}
+
+fn give<T: ?Discard + ?Send, a: Loc, x: Parts>(
+    p: Ptr<usize>,
+    birth: Birth,
+    s: Snap<Contents<T>>,
+    h: Holding<Parts, Counted, x>,
+)
+    needs(
+        &Heap,
+        m: &mut Malloc,
+        ok: @(fine<T>(a, s)),
+        at: @(p.loc() === a),
+        same: @(snap!(birth) === s.birth),
+        is: @(x === own(plan<T>(a, s), newborn(s.n, s.al))),
+    )
+{
+    let f: @(unfold!(fine<T>(a, s))) = ok;
+    let r = sane_room(plan<T>(a, s), _);
+    let ea0: @(birth.a === s.birth.a) = congr(same, |z: Snap<Birth>| z.a);
+    let en0: @(birth.n === s.birth.n) = congr(same, |z: Snap<Birth>| z.n);
+    let el0: @(birth.al === s.birth.al) = congr(same, |z: Snap<Birth>| z.al);
+    let ea1: @(birth.a === a) = trans(ea0, _);
+    let en1: @(birth.n === s.n) = trans(en0, _);
+    let el1: @(birth.al === s.al) = trans(el0, _);
+    let Birth { a: a1, n, al, born } = birth;
+    let ea: @(a1 === a) = ea1;
+    let en: @(n === s.n) = en1;
+    let el: @(al === s.al) = el1;
+    let is1: @(x === one(a1.addr().blk, newborn(n, al))) =
+        as_born(a, a1, s.n, n, s.al, al, x, ea, en, el, is);
+    let bs: @(x === Counted::born(Addr { blk: a1.addr().blk, off: 0 }, n, al)) = is1;
+    let clean: @(clean_on_return<Counted>(a1.addr().blk, x)) =
+        subst(
+            sym(is1),
+            |z: Parts| clean_on_return<Counted>(a1.addr().blk, z),
+            gives_back(a1.addr().blk, n, al),
+        );
+    let fresh = release(born, h);
+    let b: Ptr<u8> = p.cast();
+    let there: @(b.loc() === a1) = {
+        let c: @(b.loc() === p.loc()) = _;
+        trans(c, trans(at, sym(ea)))
+    };
+    let u: @(layout_size<usize>() + layout_size<usize>() <= front<T>()) = _;
+    let v: @(front<T>() + 1 <= s.n) = _;
+    let some: @(n > 0) = _;
+    let pow2: @(is_pow2(al)) = pow2_same(s.al, al, sym(el), _);
+    let raw: Raw<a1, n> = Raw::adopt<al, SYS>(b);
+    m.free(raw)
+}
+
+logic fn as_born(
+    a: Loc,
+    a1: Loc,
+    n: Nat,
+    n1: Nat,
+    al: Nat,
+    al1: Nat,
+    x: Parts,
+    e: @(a1 === a),
+    f: @(n1 === n),
+    g: @(al1 === al),
+    h: @(x === one(a.addr().blk, newborn(n, al))),
+) -> @(x === one(a1.addr().blk, newborn(n1, al1))) {
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+// ---- Pointers into the block. ----
+
+fn front_of<T: ?Discard + ?Send>() -> (n: usize) gives(@(n === front<T>())) {
+    let one = size_of<usize>();
+    let small: @(layout_size<usize>() <= 8) = _;
+    let fits: @(one + one < pow2(usize::BITS)) = _;
+    let two = (one + one) by fits;
+    let align = align_of<T>();
+    let sum: @(two === layout_size<usize>() + layout_size<usize>()) = _;
+    let e: @(two === counts_size()) = trans(sum, counts_are());
+    let f: @(align === layout_align<T>()) = _;
+    if align <= two {
+        let c: @(front<T>() === counts_size()) = front_low<T>(_);
+        two
+    } else {
+        let c: @(front<T>() === layout_align<T>()) = front_high<T>(_);
+        align
+    }
+}
+
+logic fn counts_are() -> @(layout_size<usize>() + layout_size<usize>() === counts_size()) {
+    _
+}
+
+logic fn front_low<T: ?Discard + ?Send>(h: @(layout_align<T>() <= counts_size())) -> @(
+    front<T>() === counts_size()
+) {
+    if d: decide!(layout_align<T>() <= counts_size()) {
+        prove!(_) by |g: Goal| g.simplify(names!(front)).check()
+    } else {
+        unreachable(_)
+    }
+}
+
+logic fn front_high<T: ?Discard + ?Send>(h: @(!(layout_align<T>() <= counts_size()))) -> @(
+    front<T>() === layout_align<T>()
+) {
+    if d: decide!(layout_align<T>() <= counts_size()) {
+        unreachable(_)
+    } else {
+        prove!(_) by |g: Goal| g.simplify(names!(front)).check()
+    }
+}
+
+// The second count, the value and the right to the block lie inside it.
+logic fn inside_block(a: Loc, front: Nat, x: Parts) -> Prop {
+    within<Counted>(x, second(a), layout_size<usize>())
+        && within<Counted>(x, a.elem<u8>(front), layout_size<u8>())
+        && within<Counted>(x, a.elem<u8>(front).elem<()>(1), layout_size<()>())
+}
+
+logic fn all_inside<T: ?Discard + ?Send>(
+    a: Loc,
+    s: Snap<Contents<T>>,
+    ok: @(fine<T>(a, s)),
+    p: Part,
+    j: Info,
+    z: @(j.size === s.n),
+    c: Rec,
+    h: @(sees(p, j, a, c)),
+) -> @(inside_block(a, front<T>(), one(a.addr().blk, p))) {
+    let f: @(unfold!(fine<T>(a, s))) = ok;
+    let k = plan<T>(a, s);
+    let o = offs(k, _);
+    let r = sane_room(k, _);
+    let o1: @(second(a).addr().off === layout_size<usize>()) = _;
+    let o2: @(a.elem<u8>(front<T>()).addr().off === front<T>()) = _;
+    let o3: @(a.elem<u8>(front<T>()).elem<()>(1).addr().off === front<T>()) = _;
+    let u: @(layout_size<usize>() + layout_size<usize>() <= front<T>()) = _;
+    let v: @(front<T>() + 1 <= s.n) = _;
+    let b: @(layout_size<u8>() === 1 && layout_size<()>() === 0) = _;
+    let l1 = within_here(p, j, a, c, second(a), layout_size<usize>(), h, _, _);
+    let l2 = within_here(p, j, a, c, a.elem<u8>(front<T>()), layout_size<u8>(), h, _, _);
+    let l3 =
+        within_here(p, j, a, c, a.elem<u8>(front<T>()).elem<()>(1), layout_size<()>(), h, _, _);
+    let all: @(unfold!(inside_block(a, front<T>(), one(a.addr().blk, p)))) = _;
+    all
+}
+
+logic fn owner_inside<T: ?Discard + ?Send>(a: Loc, s: Snap<Owns<T>>, ok: @(Owns::holds(s, a))) -> @(
+    inside_block(a, front<T>(), Owns::stake(s, a))
+) {
+    let f: @(fine<T>(a, s.s)) = ok;
+    let j = lent(plan<T>(a, s.s));
+    let at: @((j.recs)(a) === Option::Some(atomic_rec<usize>())) =
+        first_there<T>(a, s.s, f, held_in(plan<T>(a, s.s)));
+    all_inside<T>(
+        a,
+        s.s,
+        f,
+        owner(j),
+        j,
+        _,
+        atomic_rec<usize>(),
+        owner_sees(j, a, atomic_rec<usize>(), at),
+    )
+}
+
+logic fn wait_inside<T: ?Discard + ?Send>(
+    a: Loc,
+    s: Snap<Waits<T>>,
+    ok: @(Waits::holds(s, a)),
+) -> @(inside_block(a, front<T>(), Waits::stake(s, a))) {
+    let f: @(fine<T>(a, s.s)) = ok;
+    let j = left(plan<T>(a, s.s));
+    let at: @((j.recs)(a) === Option::Some(atomic_rec<usize>())) =
+        first_there<T>(a, s.s, f, Option::None);
+    all_inside<T>(
+        a,
+        s.s,
+        f,
+        weak(j),
+        j,
+        _,
+        atomic_rec<usize>(),
+        weak_sees(j, a, atomic_rec<usize>(), at),
+    )
+}
+
+logic fn at_front(b: Loc, a: Loc, n: Nat, m: Nat, e: @(b === a), f: @(n === m)) -> @(
+    b.elem<u8>(n) === a.elem<u8>(m)
+) {
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+fn owner_second<T: ?Discard + ?Send, a: Loc>(
+    p: Ptr<usize>,
+    c: &Claim<Counted, Loc, Owns<T>, a>,
+) -> (q: Ptr<usize>)
+    needs(at: @(p.loc() === a), h: @(inside_block(a, front<T>(), Owns::stake(c.state, a))))
+    gives(@(q.loc() === second(a)))
+{
+    let f: @(unfold!(inside_block(a, front<T>(), Owns::stake(c.state, a)))) = h;
+    let e: @(p.loc().elem<usize>(1) === second(a)) = congr(at, |z: Loc| z.elem<usize>(1));
+    let w: @(
+        within<Counted>(Owns::stake(c.state, a), p.loc().elem<usize>(1), layout_size<usize>())
+    ) =
+        subst(
+            sym(e),
+            |z: Loc| within<Counted>(Owns::stake(c.state, a), z, layout_size<usize>()),
+            _,
+        );
+    let q = offset(p, &c, 1);
+    let r: @(q.loc() === second(a)) = trans(_, e);
+    q
+}
+
+fn owner_value<T: ?Discard + ?Send, a: Loc>(p: Ptr<usize>, c: &Claim<Counted, Loc, Owns<T>, a>) -> (
+    v: Ptr<T>,
+)
+    needs(at: @(p.loc() === a), h: @(inside_block(a, front<T>(), Owns::stake(c.state, a))))
+    gives(@(v.loc() === a.elem<u8>(front<T>())))
+{
+    let f: @(unfold!(inside_block(a, front<T>(), Owns::stake(c.state, a)))) = h;
+    let n = front_of<T>();
+    let b: Ptr<u8> = p.cast();
+    let bl: @(b.loc() === a) = {
+        let i: @(b.loc() === p.loc()) = _;
+        trans(i, at)
+    };
+    let e: @(b.loc().elem<u8>(n) === a.elem<u8>(front<T>())) =
+        at_front(b.loc(), a, n, front<T>(), bl, _);
+    let w: @(within<Counted>(Owns::stake(c.state, a), b.loc().elem<u8>(n), layout_size<u8>())) =
+        subst(sym(e), |z: Loc| within<Counted>(Owns::stake(c.state, a), z, layout_size<u8>()), _);
+    let q = offset(b, &c, n);
+    let r: @(q.loc() === a.elem<u8>(front<T>())) = trans(_, e);
+    let v: Ptr<T> = q.cast();
+    let u: @(v.loc() === a.elem<u8>(front<T>())) = {
+        let i: @(v.loc() === q.loc()) = _;
+        trans(i, r)
+    };
+    v
+}
+
+fn wait_second<T: ?Discard + ?Send, a: Loc>(
+    p: Ptr<usize>,
+    c: &Claim<Counted, Loc, Waits<T>, a>,
+) -> (q: Ptr<usize>)
+    needs(at: @(p.loc() === a), h: @(inside_block(a, front<T>(), Waits::stake(c.state, a))))
+    gives(@(q.loc() === second(a)))
+{
+    let f: @(unfold!(inside_block(a, front<T>(), Waits::stake(c.state, a)))) = h;
+    let e: @(p.loc().elem<usize>(1) === second(a)) = congr(at, |z: Loc| z.elem<usize>(1));
+    let w: @(
+        within<Counted>(Waits::stake(c.state, a), p.loc().elem<usize>(1), layout_size<usize>())
+    ) =
+        subst(
+            sym(e),
+            |z: Loc| within<Counted>(Waits::stake(c.state, a), z, layout_size<usize>()),
+            _,
+        );
+    let q = offset(p, &c, 1);
+    let r: @(q.loc() === second(a)) = trans(_, e);
+    q
+}
+
+fn wait_value<T: ?Discard + ?Send, a: Loc>(p: Ptr<usize>, c: &Claim<Counted, Loc, Waits<T>, a>) -> (
+    v: Ptr<T>,
+)
+    needs(at: @(p.loc() === a), h: @(inside_block(a, front<T>(), Waits::stake(c.state, a))))
+    gives(@(v.loc() === a.elem<u8>(front<T>())))
+{
+    let f: @(unfold!(inside_block(a, front<T>(), Waits::stake(c.state, a)))) = h;
+    let n = front_of<T>();
+    let b: Ptr<u8> = p.cast();
+    let bl: @(b.loc() === a) = {
+        let i: @(b.loc() === p.loc()) = _;
+        trans(i, at)
+    };
+    let e: @(b.loc().elem<u8>(n) === a.elem<u8>(front<T>())) =
+        at_front(b.loc(), a, n, front<T>(), bl, _);
+    let w: @(within<Counted>(Waits::stake(c.state, a), b.loc().elem<u8>(n), layout_size<u8>())) =
+        subst(sym(e), |z: Loc| within<Counted>(Waits::stake(c.state, a), z, layout_size<u8>()), _);
+    let q = offset(b, &c, n);
+    let r: @(q.loc() === a.elem<u8>(front<T>())) = trans(_, e);
+    let v: Ptr<T> = q.cast();
+    let u: @(v.loc() === a.elem<u8>(front<T>())) = {
+        let i: @(v.loc() === q.loc()) = _;
+        trans(i, r)
+    };
+    v
+}
+
+fn wait_birth<T: ?Discard + ?Send, a: Loc>(v: Ptr<T>, c: &Claim<Counted, Loc, Waits<T>, a>) -> (
+    t: Ptr<Birth>,
+)
+    needs(
+        at: @(v.loc() === a.elem<u8>(front<T>())),
+        h: @(inside_block(a, front<T>(), Waits::stake(c.state, a))),
+    )
+    gives(@(t.loc() === a.elem<u8>(front<T>()).elem<()>(1)))
+{
+    let f: @(unfold!(inside_block(a, front<T>(), Waits::stake(c.state, a)))) = h;
+    let b: Ptr<()> = v.cast();
+    let bl: @(b.loc() === a.elem<u8>(front<T>())) = {
+        let i: @(b.loc() === v.loc()) = _;
+        trans(i, at)
+    };
+    let e: @(b.loc().elem<()>(1) === a.elem<u8>(front<T>()).elem<()>(1)) =
+        congr(bl, |z: Loc| z.elem<()>(1));
+    let w: @(within<Counted>(Waits::stake(c.state, a), b.loc().elem<()>(1), layout_size<()>())) =
+        subst(sym(e), |z: Loc| within<Counted>(Waits::stake(c.state, a), z, layout_size<()>()), _);
+    let q = offset(b, &c, 1);
+    let r: @(q.loc() === a.elem<u8>(front<T>()).elem<()>(1)) = trans(_, e);
+    let t: Ptr<Birth> = q.cast();
+    let u: @(t.loc() === a.elem<u8>(front<T>()).elem<()>(1)) = {
+        let i: @(t.loc() === q.loc()) = _;
+        trans(i, r)
+    };
+    t
+}
+
+// ---- The last owner and the last handle. ----
+
+logic fn waits<T: ?Discard + ?Send>(s: Snap<Contents<T>>) -> Snap<Waits<T>> {
+    Waits { s }
+}
+
+logic fn owns<T: ?Discard + ?Send>(s: Snap<Contents<T>>) -> Snap<Owns<T>> {
+    Owns { s }
+}
+
+// A handle that doesn't keep the value goes. The last one gives the block back.
+fn wait_end<T: ?Discard + ?Send, a: Loc>(p: Ptr<usize>, c: Claim<Counted, Loc, Waits<T>, a>)
+    needs(&Heap, m: &mut Malloc, at: @(p.loc() === a))
+{
+    let state = c.state;
+    let ok = valid(&c);
+    let f: @(fine<T>(a, state.s)) = ok;
+    let inside = wait_inside<T>(a, state, ok);
+    let q = wait_second<T, a>(p, &c);
+    let v = wait_value<T, a>(p, &c);
+    let t = wait_birth<T, a>(v, &c);
+    let h =
+        holding<
+            Parts,
+            Counted,
+            Loc,
+            Waits<T>,
+            {
+                Waits::stake(state, a)
+            },
+            a,
+        >(c);
+    wait_no_more<
+        T,
+        a,
+        {
+            Waits::stake(state, a)
+        },
+    >(p, q, t, state.s, h)
+}
+
+// Whoever owns may take one from the first count.
+logic fn owner_down<T: ?Discard + ?Send>(
+    l: Loc,
+    a: Loc,
+    s: Snap<Contents<T>>,
+    x: Parts,
+    e: @(l === a),
+    ok: @(fine<T>(a, s)),
+    is: @(x === own(plan<T>(a, s), owner(lent(plan<T>(a, s))))),
+) -> @(
+    steps_at<Counted, usize>(x, l)
+        && steps<Counted>(
+            l,
+            none(),
+            x,
+            none(),
+            first_ends(l.addr().blk, lent(plan<T>(a, s))),
+            fewer_of(l.addr().blk),
+            no_more(),
+            |v: Nat| down(v),
+        )
+        && only_last(l, first_ends(l.addr().blk, lent(plan<T>(a, s))))
+        && l.addr().off === 0
+) {
+    let f: @(unfold!(fine<T>(a, s))) = ok;
+    let j = lent(plan<T>(a, s));
+    let at: @((j.recs)(a) === Option::Some(atomic_rec<usize>())) =
+        first_there<T>(a, s, ok, held_in(plan<T>(a, s)));
+    let o = sane_room(plan<T>(a, s), _);
+    let same: @(a === j.strong) = _;
+    let h: @(steps_at<Counted, usize>(one(a.addr().blk, owner(j)), a)) =
+        steps_here(owner(j), j, a, owner_sees(j, a, atomic_rec<usize>(), at), owner_to(j, a, _));
+    let k: @(
+        steps<Counted>(
+            a,
+            none(),
+            one(a.addr().blk, owner(j)),
+            none(),
+            first_ends(a.addr().blk, j),
+            fewer_of(a.addr().blk),
+            no_more(),
+            |v: Nat| down(v),
+        )
+    ) =
+        drop_steps(a, j, same);
+    let n: @(a.addr().off === 0) = _;
+    let u = first_only(a, j, _, n);
+    let b: @(x === one(a.addr().blk, owner(j))) = is;
+    let h2 = subst(sym(b), |z: Parts| steps_at<Counted, usize>(z, a), h);
+    let k2 =
+        subst(
+            sym(b),
+            |z: Parts| steps<Counted>(
+                a,
+                none(),
+                z,
+                none(),
+                first_ends(a.addr().blk, j),
+                fewer_of(a.addr().blk),
+                no_more(),
+                |v: Nat| down(v),
+            ),
+            k,
+        );
+    let h3 = subst(sym(e), |z: Loc| steps_at<Counted, usize>(x, z), h2);
+    let k3 =
+        subst(
+            sym(e),
+            |z: Loc| steps<Counted>(
+                z,
+                none(),
+                x,
+                none(),
+                first_ends(z.addr().blk, j),
+                fewer_of(z.addr().blk),
+                no_more(),
+                |v: Nat| down(v),
+            ),
+            k2,
+        );
+    let u3 = subst(sym(e), |z: Loc| only_last(z, first_ends(z.addr().blk, j)), u);
+    let n3 = subst(sym(e), |z: Loc| z.addr().off === 0, n);
+    _
+}
+
+logic fn last_owner<T: ?Discard + ?Send>(
+    l: Loc,
+    a: Loc,
+    s: Snap<Contents<T>>,
+    x: Parts,
+    e: @(l === a),
+    is: @(x === one(l.addr().blk, sole(1, lent(plan<T>(a, s))))),
+) -> @(x === own(plan<T>(a, s), sole(1, lent(plan<T>(a, s))))) {
+    subst(e, |z: Loc| x === one(z.addr().blk, sole(1, lent(plan<T>(a, s)))), is)
+}
+
+// The value may be moved out, and then the claim to an empty block becomes one more handle that waits.
+logic fn value_goes<T: ?Discard + ?Send>(
+    a: Loc,
+    s: Snap<Contents<T>>,
+    x: Parts,
+    l: Loc,
+    ok: @(fine<T>(a, s)),
+    is: @(x === own(plan<T>(a, s), sole(1, lent(plan<T>(a, s))))),
+    e: @(l === a.elem<u8>(front<T>())),
+) -> @(
+    takes<Counted, T>(
+        x,
+        l,
+        s.value,
+        copyable<T>(),
+        own(plan<T>(a, s), sole(1, left(plan<T>(a, s)))),
+    )
+        && exchanges<Counted>(
+            own(plan<T>(a, s), sole(1, left(plan<T>(a, s)))),
+            own(plan<T>(a, s), weak(left(plan<T>(a, s)))),
+        )
+) {
+    let f: @(unfold!(fine<T>(a, s))) = ok;
+    let k = plan<T>(a, s);
+    let u = front_aligned<T>();
+    let t: @(
+        takes<Counted, T>(
+            own(k, sole(1, lent(k))),
+            spot(k),
+            s.value,
+            copyable<T>(),
+            own(k, sole(1, left(k))),
+        )
+    ) =
+        value_taken<T>(k, s.value, copyable<T>(), _, _, _, _);
+    let t1 =
+        subst(
+            sym(is),
+            |z: Parts| takes<Counted, T>(
+                z,
+                spot(k),
+                s.value,
+                copyable<T>(),
+                own(k, sole(1, left(k))),
+            ),
+            t,
+        );
+    let t2 =
+        subst(
+            sym(e),
+            |z: Loc| takes<Counted, T>(x, z, s.value, copyable<T>(), own(k, sole(1, left(k)))),
+            t1,
+        );
+    let c: @(left(k) === shell(left(k))) = sym(shell_left(k, Option::None, _));
+    let g: @(exchanges<Counted>(own(k, sole(1, left(k))), own(k, weak(left(k))))) =
+        lifted(a.addr().blk, sole(1, left(k)), weak(left(k)), gone(left(k), c));
+    _
+}
+
+fn owner_end<T: ?Discard + ?Send, a: Loc>(p: Ptr<usize>, c: Claim<Counted, Loc, Owns<T>, a>) -> (
+    r: Option<T>,
+)
+    needs(&Heap, m: &mut Malloc, at: @(p.loc() === a))
+    gives(
+        @(
+            match snap!(r) {
+                Option::Some(x) => x === c.state.s.value,
+                Option::None => true,
+            }
+        ),
+    )
+{
+    let state = c.state;
+    let ok = valid(&c);
+    let f: @(fine<T>(a, state.s)) = ok;
+    let inside = owner_inside<T>(a, state, ok);
+    let v = owner_value<T, a>(p, &c);
+    let h =
+        holding<
+            Parts,
+            Counted,
+            Loc,
+            Owns<T>,
+            {
+                Owns::stake(state, a)
+            },
+            a,
+        >(c);
+    owner_no_more<
+        T,
+        a,
+        {
+            Owns::stake(state, a)
+        },
+    >(p, v, state.s, h)
+}
+
+fn owner_no_more<T: ?Discard + ?Send, a: Loc, x: Parts>(
+    p: Ptr<usize>,
+    v: Ptr<T>,
+    s: Snap<Contents<T>>,
+    h: Holding<Parts, Counted, x>,
+) -> (r: Option<T>)
+    needs(
+        &Heap,
+        m: &mut Malloc,
+        ok: @(fine<T>(a, s)),
+        is: @(x === own(plan<T>(a, s), owner(lent(plan<T>(a, s))))),
+        at: @(p.loc() === a),
+        at2: @(v.loc() === a.elem<u8>(front<T>())),
+    )
+    gives(
+        @(
+            match snap!(r) {
+                Option::Some(v) => v === s.value,
+                Option::None => true,
+            }
+        ),
+    )
+{
+    let w = owner_down<T>(p.loc(), a, s, x, at, ok, is);
+    let (l, d, old, got) = count_down<x>(p, h, first_ends(p.loc().addr().blk, lent(plan<T>(a, s))));
+    let c =
+        first_came(p.loc(), lent(plan<T>(a, s)), usize::number(snap!(old)), d, l, _, _, _, _, _);
+    if old == 1 {
+        let l1: @(l === own(plan<T>(a, s), sole(1, lent(plan<T>(a, s))))) =
+            last_owner<T>(p.loc(), a, s, l, at, _);
+        let g = value_goes<T>(a, s, l, v.loc(), ok, l1, at2);
+        let (value, h1) =
+            take_at<
+                T,
+                Parts,
+                Counted,
+                l,
+                {
+                    s.value
+                },
+                {
+                    own(plan<T>(a, s), sole(1, left(plan<T>(a, s))))
+                },
+            >(v, got);
+        let h2 = Holding::exchange(h1, own(plan<T>(a, s), weak(left(plan<T>(a, s)))), _);
+        let cell =
+            claim_of<
+                Parts,
+                Counted,
+                Loc,
+                Waits<T>,
+                {
+                    own(plan<T>(a, s), weak(left(plan<T>(a, s))))
+                },
+                a,
+            >(h2, waits<T>(s));
+        wait_end<T, a>(p, cell);
+        Option::Some(value)
+    } else {
+        end_claim(got);
+        Option::None
+    }
+}
+
+impl<T: ?Discard> Arc<T> {
+    // Gives this owner away. The last one gets the value, which goes with
+    // the block's memory if nobody waits any more.
+    fn into_inner(self) -> (r: Option<T>)
+        needs(&Heap, m: &mut Malloc)
+        gives(
+            @(
+                match snap!(r) {
+                    Option::Some(x) => x === Self::value(snap!(self)),
+                    Option::None => true,
+                }
+            ),
+        )
+    {
+        let Arc { ptr, a, at, cell } = self;
+        owner_end<T, a>(ptr, cell)
+    }
+}
+
+impl<T: ?Discard> Weak<T> {
+    fn release(self) needs(&Heap, m: &mut Malloc) {
+        let Weak { ptr, a, at, cell } = self;
+        wait_end<T, a>(ptr, cell)
+    }
+}
+
+// ---- A new block. ----
+
+// A block that is big enough, with nothing in it.
+#[derive(Phantom)]
+struct Room<T: ?Discard + ?Send> {
+    n: Nat,
+    al: Nat,
+}
+
+impl<T: ?Discard + ?Send> State<Parts, Loc> for Room<T> {
+    logic fn holds(self: Snap<Self>, a: Loc) -> Prop {
+        a.addr().off === 0 && front<T>() + 1 <= self.n
+    }
+
+    logic fn stake(self: Snap<Self>, a: Loc) -> Parts {
+        one(a.addr().blk, newborn(self.n, self.al))
+    }
+}
+
+logic fn by_one(n: Nat, k: Nat, e: @(k === 1)) -> @(n * k === n) {
+    let c: @(n * k === n * 1) = congr(e, |z: Nat| n * z);
+    let d: @(n * 1 === n) = _;
+    trans(c, d)
+}
+
+logic fn room<T: ?Discard + ?Send>(n: Nat, al: Nat) -> Snap<Room<T>> {
+    Room { n, al }
+}
+
+logic fn room_is<T: ?Discard + ?Send>(
+    a: Loc,
+    n: Nat,
+    al: Nat,
+    s: Snap<Room<T>>,
+    e: @(s === room<T>(n, al)),
+) -> @(Room::stake(s, a) === one(a.addr().blk, newborn(n, al))) {
+    subst(sym(e), |z: Snap<Room<T>>| Room::stake(z, a) === one(a.addr().blk, newborn(n, al)), _)
+}
+
+logic fn room_inside<T: ?Discard + ?Send>(a: Loc, s: Snap<Room<T>>, ok: @(Room::holds(s, a))) -> @(
+    inside_block(a, front<T>(), Room::stake(s, a))
+) {
+    let f: @(a.addr().off === 0 && front<T>() + 1 <= s.n) = ok;
+    let u: @(layout_size<usize>() + layout_size<usize>() <= front<T>()) = two_fit<T>();
+    let b: @(layout_size<u8>() === 1 && layout_size<()>() === 0) = _;
+    let z: @(a.addr().off === 0) = _;
+    let m1: @(second(a).addr().off === a.addr().off + 1 * layout_size<usize>()) = _;
+    let m2: @(1 * layout_size<usize>() === layout_size<usize>()) = _;
+    let o1: @(second(a).addr().off === layout_size<usize>()) = _;
+    let m3: @(
+        a.elem<u8>(front<T>()).addr().off === a.addr().off + front<T>() * layout_size<u8>()
+    ) = _;
+    let b1: @(layout_size<u8>() === 1) = _;
+    let m4: @(front<T>() * layout_size<u8>() === front<T>()) =
+        by_one(front<T>(), layout_size<u8>(), b1);
+    let o2: @(a.elem<u8>(front<T>()).addr().off === front<T>()) = _;
+    let b2: @(layout_size<()>() === 0) = _;
+    let m5: @(
+        a.elem<u8>(front<T>()).elem<()>(1).addr().off
+            === a.elem<u8>(front<T>()).addr().off + 1 * layout_size<()>()
+    ) = _;
+    let o3: @(a.elem<u8>(front<T>()).elem<()>(1).addr().off === front<T>()) = _;
+    let l1 = new_inside(s.n, s.al, a.addr().blk, second(a), layout_size<usize>(), _, _);
+    let l2 = new_inside(s.n, s.al, a.addr().blk, a.elem<u8>(front<T>()), layout_size<u8>(), _, _);
+    let l3 =
+        new_inside(
+            s.n,
+            s.al,
+            a.addr().blk,
+            a.elem<u8>(front<T>()).elem<()>(1),
+            layout_size<()>(),
+            _,
+            _,
+        );
+    let all: @(unfold!(inside_block(a, front<T>(), one(a.addr().blk, newborn(s.n, s.al))))) = _;
+    all
+}
+
+logic fn two_fit<T: ?Discard + ?Send>() -> @(
+    layout_size<usize>() + layout_size<usize>() <= front<T>()
+) {
+    let f = front_fits<T>();
+    let c: @(counts_size() <= front<T>()) = _;
+    subst(sym(counts_are()), |k: Nat| k <= front<T>(), c)
+}
+
+fn room_second<T: ?Discard + ?Send, a: Loc>(p: Ptr<usize>, c: &Claim<Counted, Loc, Room<T>, a>) -> (
+    q: Ptr<usize>,
+)
+    needs(at: @(p.loc() === a), h: @(inside_block(a, front<T>(), Room::stake(c.state, a))))
+    gives(@(q.loc() === second(a)))
+{
+    let f: @(unfold!(inside_block(a, front<T>(), Room::stake(c.state, a)))) = h;
+    let e: @(p.loc().elem<usize>(1) === second(a)) = congr(at, |z: Loc| z.elem<usize>(1));
+    let w: @(
+        within<Counted>(Room::stake(c.state, a), p.loc().elem<usize>(1), layout_size<usize>())
+    ) =
+        subst(
+            sym(e),
+            |z: Loc| within<Counted>(Room::stake(c.state, a), z, layout_size<usize>()),
+            _,
+        );
+    let q = offset(p, &c, 1);
+    let r: @(q.loc() === second(a)) = trans(_, e);
+    q
+}
+
+fn room_value<T: ?Discard + ?Send, a: Loc>(p: Ptr<usize>, c: &Claim<Counted, Loc, Room<T>, a>) -> (
+    v: Ptr<T>,
+)
+    needs(at: @(p.loc() === a), h: @(inside_block(a, front<T>(), Room::stake(c.state, a))))
+    gives(@(v.loc() === a.elem<u8>(front<T>())))
+{
+    let f: @(unfold!(inside_block(a, front<T>(), Room::stake(c.state, a)))) = h;
+    let n = front_of<T>();
+    let b: Ptr<u8> = p.cast();
+    let bl: @(b.loc() === a) = {
+        let i: @(b.loc() === p.loc()) = _;
+        trans(i, at)
+    };
+    let e: @(b.loc().elem<u8>(n) === a.elem<u8>(front<T>())) =
+        at_front(b.loc(), a, n, front<T>(), bl, _);
+    let w: @(within<Counted>(Room::stake(c.state, a), b.loc().elem<u8>(n), layout_size<u8>())) =
+        subst(sym(e), |z: Loc| within<Counted>(Room::stake(c.state, a), z, layout_size<u8>()), _);
+    let q = offset(b, &c, n);
+    let r: @(q.loc() === a.elem<u8>(front<T>())) = trans(_, e);
+    let v: Ptr<T> = q.cast();
+    let u: @(v.loc() === a.elem<u8>(front<T>())) = {
+        let i: @(v.loc() === q.loc()) = _;
+        trans(i, r)
+    };
+    v
+}
+
+fn room_birth<T: ?Discard + ?Send, a: Loc>(v: Ptr<T>, c: &Claim<Counted, Loc, Room<T>, a>) -> (
+    t: Ptr<Birth>,
+)
+    needs(
+        at: @(v.loc() === a.elem<u8>(front<T>())),
+        h: @(inside_block(a, front<T>(), Room::stake(c.state, a))),
+    )
+    gives(@(t.loc() === a.elem<u8>(front<T>()).elem<()>(1)))
+{
+    let f: @(unfold!(inside_block(a, front<T>(), Room::stake(c.state, a)))) = h;
+    let b: Ptr<()> = v.cast();
+    let bl: @(b.loc() === a.elem<u8>(front<T>())) = {
+        let i: @(b.loc() === v.loc()) = _;
+        trans(i, at)
+    };
+    let e: @(b.loc().elem<()>(1) === a.elem<u8>(front<T>()).elem<()>(1)) =
+        congr(bl, |z: Loc| z.elem<()>(1));
+    let w: @(within<Counted>(Room::stake(c.state, a), b.loc().elem<()>(1), layout_size<()>())) =
+        subst(sym(e), |z: Loc| within<Counted>(Room::stake(c.state, a), z, layout_size<()>()), _);
+    let q = offset(b, &c, 1);
+    let r: @(q.loc() === a.elem<u8>(front<T>()).elem<()>(1)) = trans(_, e);
+    let t: Ptr<Birth> = q.cast();
+    let u: @(t.loc() === a.elem<u8>(front<T>()).elem<()>(1)) = {
+        let i: @(t.loc() === q.loc()) = _;
+        trans(i, r)
+    };
+    t
+}
+
+// A value without bytes gets one, so that a pointer to it stays inside the block.
+fn body_of<T: ?Discard + ?Send>() -> (n: usize) gives(@(1 <= n), @(layout_size<T>() <= n)) {
+    let n = size_of<T>();
+    let e: @(n === layout_size<T>()) = _;
+    if n == 0 {
+        1
+    } else {
+        n
+    }
+}
+
+fn block_align_of<T: ?Discard + ?Send>() -> (n: usize)
+    gives(@(is_pow2(n)), @(layout_align<T>() <= n), @(layout_align<usize>() <= n))
+{
+    let a = align_of<T>();
+    let b = align_of<usize>();
+    let e: @(a === layout_align<T>()) = _;
+    let f: @(b === layout_align<usize>()) = _;
+    let p: @(is_pow2(a)) = subst(sym(e), |k: Nat| is_pow2(k), layout_align_is_pow2<T>());
+    let q: @(is_pow2(b)) = subst(sym(f), |k: Nat| is_pow2(k), layout_align_is_pow2<usize>());
+    if a <= b {
+        b
+    } else {
+        a
+    }
+}
+
+logic fn contents<T: ?Discard + ?Send>(value: Snap<T>, n: Nat, al: Nat, birth: Snap<Birth>) -> Snap<
+    Contents<T>,
+> {
+    Contents { value, n, al, birth }
+}
+
+logic fn contents_is<T: ?Discard + ?Send>(value: Snap<T>, n: Nat, al: Nat, birth: Snap<Birth>) -> @(
+    contents<T>(value, n, al, birth).value === value
+        && contents<T>(value, n, al, birth).birth === birth
+        && contents<T>(value, n, al, birth).n === n
+        && contents<T>(value, n, al, birth).al === al
+) {
+    _
+}
+
+logic fn contents_value<T: ?Discard + ?Send>(
+    value: Snap<T>,
+    n: Nat,
+    al: Nat,
+    birth: Snap<Birth>,
+) -> @(value === contents<T>(value, n, al, birth).value) {
+    _
+}
+
+logic fn contents_birth<T: ?Discard + ?Send>(
+    value: Snap<T>,
+    n: Nat,
+    al: Nat,
+    birth: Snap<Birth>,
+) -> @(birth === contents<T>(value, n, al, birth).birth) {
+    _
+}
+
+logic fn all_fine<T: ?Discard + ?Send>(
+    a: Loc,
+    s: Snap<Contents<T>>,
+    off: @(a.addr().off === 0),
+    b1: @(s.birth.a === a),
+    b2: @(s.birth.n === s.n),
+    b3: @(s.birth.al === s.al),
+    p: @(is_pow2(s.al)),
+    q: @(layout_align<T>() <= s.al),
+    r: @(layout_align<usize>() <= s.al),
+    u: @(front<T>() + 1 <= s.n),
+    v: @(front<T>() + layout_size<T>() <= s.n),
+) -> @(fine<T>(a, s)) {
+    let k = plan<T>(a, s);
+    let two = two_fit<T>();
+    let w: @(k.held.width === layout_size<T>()) = record_width<T>(s.value, copyable<T>());
+    let z = birth_size();
+    let y0: @(k.mark.width === layout_size<Birth>()) =
+        record_width<Birth>(s.birth, copyable<Birth>());
+    let y: @(k.mark.width === 0) = _;
+    let al1 = block_alignment<T>(s.al, p, q);
+    let al2 = block_alignment<usize>(s.al, p, r);
+    let m = front_aligned<T>();
+    let h: @(k.off + k.held.width <= k.size) = _;
+    let some: @(layout_size<usize>() !== 0) = _;
+    let room: @(2 <= k.off) = {
+        let j: @(2 <= front<T>()) = _;
+        j
+    };
+    let c: @(sane(k)) = sane_of(k, _, _, _, _, h, y, _, al2);
+    let all: @(unfold!(fine<T>(a, s))) = _;
+    all
+}
+
+// The four writes that fill a new block.
+logic fn new_steps<T: ?Discard + ?Send>(a: Loc, s: Snap<Contents<T>>, ok: @(fine<T>(a, s))) -> @(
+    stores<Counted, T>(
+        own(plan<T>(a, s), newborn(s.n, s.al)),
+        a.elem<u8>(front<T>()),
+        s.value,
+        copyable<T>(),
+        own(plan<T>(a, s), sole(0, valued(plan<T>(a, s)))),
+    )
+        && stores<Counted, Birth>(
+            own(plan<T>(a, s), sole(0, valued(plan<T>(a, s)))),
+            a.elem<u8>(front<T>()).elem<()>(1),
+            s.birth,
+            copyable<Birth>(),
+            own(plan<T>(a, s), sole(0, tagged(plan<T>(a, s)))),
+        )
+        && begins<Counted, usize>(
+            own(plan<T>(a, s), sole(0, tagged(plan<T>(a, s)))),
+            second(a),
+            Word::Bits(1),
+            own(plan<T>(a, s), at_second(1, half(plan<T>(a, s)))),
+            own(plan<T>(a, s), sole(0, half(plan<T>(a, s)))),
+        )
+        && begins<Counted, usize>(
+            own(plan<T>(a, s), sole(0, half(plan<T>(a, s)))),
+            a,
+            Word::Bits(1),
+            own(plan<T>(a, s), at_first(1, lent(plan<T>(a, s)))),
+            own(plan<T>(a, s), owner(lent(plan<T>(a, s)))),
+        )
+) {
+    let f: @(unfold!(fine<T>(a, s))) = ok;
+    let k = plan<T>(a, s);
+    let z = birth_size();
+    let w = birth_fits<T>(a, s, ok);
+    let u = front_aligned<T>();
+    let n: @(shown(1, Word::Bits(1))) = one_shown();
+    let e1: @(
+        stores<Counted, T>(
+            own(k, newborn(s.n, s.al)),
+            a.elem<u8>(front<T>()),
+            s.value,
+            copyable<T>(),
+            own(k, sole(0, valued(k))),
+        )
+    ) =
+        value_in<T>(k, s.value, copyable<T>(), _, _, _, _);
+    let e2: @(
+        stores<Counted, Birth>(
+            own(k, sole(0, valued(k))),
+            a.elem<u8>(front<T>()).elem<()>(1),
+            s.birth,
+            copyable<Birth>(),
+            own(k, sole(0, tagged(k))),
+        )
+    ) =
+        mark_in<Birth>(k, s.birth, copyable<Birth>(), _, _, _, _, _);
+    let e3: @(
+        begins<Counted, usize>(
+            own(k, sole(0, tagged(k))),
+            second(a),
+            Word::Bits(1),
+            own(k, at_second(1, half(k))),
+            own(k, sole(0, half(k))),
+        )
+    ) =
+        second_in(k, Word::Bits(1), n, _, _);
+    let e4: @(
+        begins<Counted, usize>(
+            own(k, sole(0, half(k))),
+            a,
+            Word::Bits(1),
+            own(k, at_first(1, lent(k))),
+            own(k, owner(lent(k))),
+        )
+    ) =
+        first_in(k, Word::Bits(1), n, _);
+    _
+}
+
+logic fn one_shown() -> @(shown(1, Word::Bits(1))) {
+    let h: @(1 < <usize as Counter>::modulus()) = _;
+    let r = small_rem(1, h);
+    let e: @(Word::Bits(1) === Word::Bits(1 % <usize as Counter>::modulus())) =
+        congr(sym(r), |n: Nat| Word::Bits(n));
+    e
+}
+
+// Writes the value, the right to the block, and both counts.
+fn fill<T: ?Discard + ?Send, a: Loc>(
+    p: Ptr<usize>,
+    q: Ptr<usize>,
+    v: Ptr<T>,
+    t: Ptr<Birth>,
+    value: T,
+    birth: Birth,
+    s: Snap<Contents<T>>,
+    h: Holding<
+        Parts,
+        Counted,
+        {
+            own(plan<T>(a, s), newborn(s.n, s.al))
+        },
+    >,
+) -> (c: Claim<Counted, Loc, Owns<T>, a>)
+    needs(
+        ok: @(fine<T>(a, s)),
+        v1: @(snap!(value) === s.value),
+        b1: @(snap!(birth) === s.birth),
+        at: @(p.loc() === a),
+        at2: @(q.loc() === second(a)),
+        at3: @(v.loc() === a.elem<u8>(front<T>())),
+        at4: @(t.loc() === a.elem<u8>(front<T>()).elem<()>(1)),
+    )
+    gives(@(c.state === owns<T>(s)))
+{
+    let all = new_steps<T>(a, s, ok);
+    let e1 =
+        moved_store<T>(
+            own(plan<T>(a, s), newborn(s.n, s.al)),
+            a.elem<u8>(front<T>()),
+            v.loc(),
+            s.value,
+            snap!(value),
+            own(plan<T>(a, s), sole(0, valued(plan<T>(a, s)))),
+            at3,
+            v1,
+            _,
+        );
+    let h1 =
+        store_at<
+            T,
+            Parts,
+            Counted,
+            {
+                own(plan<T>(a, s), newborn(s.n, s.al))
+            },
+            {
+                own(plan<T>(a, s), sole(0, valued(plan<T>(a, s))))
+            },
+        >(v, value, h);
+    let e2 =
+        moved_store<Birth>(
+            own(plan<T>(a, s), sole(0, valued(plan<T>(a, s)))),
+            a.elem<u8>(front<T>()).elem<()>(1),
+            t.loc(),
+            s.birth,
+            snap!(birth),
+            own(plan<T>(a, s), sole(0, tagged(plan<T>(a, s)))),
+            at4,
+            b1,
+            _,
+        );
+    let h2 =
+        store_at<
+            Birth,
+            Parts,
+            Counted,
+            {
+                own(plan<T>(a, s), sole(0, valued(plan<T>(a, s))))
+            },
+            {
+                own(plan<T>(a, s), sole(0, tagged(plan<T>(a, s))))
+            },
+        >(t, birth, h1);
+    let e3 =
+        moved_begin(
+            own(plan<T>(a, s), sole(0, tagged(plan<T>(a, s)))),
+            second(a),
+            q.loc(),
+            own(plan<T>(a, s), at_second(1, half(plan<T>(a, s)))),
+            own(plan<T>(a, s), sole(0, half(plan<T>(a, s)))),
+            at2,
+            _,
+        );
+    let h3 =
+        begin<
+            usize,
+            Parts,
+            Counted,
+            {
+                own(plan<T>(a, s), sole(0, tagged(plan<T>(a, s))))
+            },
+            {
+                own(plan<T>(a, s), sole(0, half(plan<T>(a, s))))
+            },
+        >(q, 1, own(plan<T>(a, s), at_second(1, half(plan<T>(a, s)))), h2);
+    let e4 =
+        moved_begin(
+            own(plan<T>(a, s), sole(0, half(plan<T>(a, s)))),
+            a,
+            p.loc(),
+            own(plan<T>(a, s), at_first(1, lent(plan<T>(a, s)))),
+            own(plan<T>(a, s), owner(lent(plan<T>(a, s)))),
+            at,
+            _,
+        );
+    let h4 =
+        begin<
+            usize,
+            Parts,
+            Counted,
+            {
+                own(plan<T>(a, s), sole(0, half(plan<T>(a, s))))
+            },
+            {
+                own(plan<T>(a, s), owner(lent(plan<T>(a, s))))
+            },
+        >(p, 1, own(plan<T>(a, s), at_first(1, lent(plan<T>(a, s)))), h3);
+    claim_of<
+        Parts,
+        Counted,
+        Loc,
+        Owns<T>,
+        {
+            own(plan<T>(a, s), owner(lent(plan<T>(a, s))))
+        },
+        a,
+    >(h4, owns<T>(s))
+}
+
+logic fn moved_store<T: ?Discard + ?Send>(
+    x: Parts,
+    l: Loc,
+    l2: Loc,
+    w: Snap<T>,
+    w2: Snap<T>,
+    y: Parts,
+    e: @(l2 === l),
+    f: @(w2 === w),
+    h: @(stores<Counted, T>(x, l, w, copyable<T>(), y)),
+) -> @(stores<Counted, T>(x, l2, w2, copyable<T>(), y)) {
+    let a = subst(sym(e), |z: Loc| stores<Counted, T>(x, z, w, copyable<T>(), y), h);
+    subst(sym(f), |z: Snap<T>| stores<Counted, T>(x, l2, z, copyable<T>(), y), a)
+}
+
+logic fn moved_begin(
+    x: Parts,
+    l: Loc,
+    l2: Loc,
+    d: Parts,
+    y: Parts,
+    e: @(l2 === l),
+    h: @(begins<Counted, usize>(x, l, Word::Bits(1), d, y)),
+) -> @(begins<Counted, usize>(x, l2, <usize as Atom>::word(snap!(1usize)), d, y)) {
+    let w: @(<usize as Atom>::word(snap!(1usize)) === Word::Bits(1)) = _;
+    let a = subst(sym(e), |z: Loc| begins<Counted, usize>(x, z, Word::Bits(1), d, y), h);
+    subst(sym(w), |z: Word| begins<Counted, usize>(x, l2, z, d, y), a)
+}
+
+impl<T: ?Discard> Arc<T> {
+    // Moves `value` into a block of its own. Without memory for one it
+    // gives the value back.
+    fn new(value: T) -> (r: Result<Arc<T>, T>)
+        needs(&Heap, m: &mut Malloc)
+        gives(
+            @(
+                match snap!(r) {
+                    Result::Ok(a) => Self::value(a) === snap!(value),
+                    Result::Err(v) => v === snap!(value),
+                }
+            ),
+        )
+    {
+        let id = Malloc::id_is();
+        let start = front_of<T>();
+        let two = two_fit<T>();
+        let body = body_of<T>();
+        let align = block_align_of<T>();
+        if body > usize::MAX - start {
+            return Result::Err(value);
+        }
+        let size = start + body;
+        let some: @(size > 0) = _;
+        match m.alloc(size, align) {
+            Option::None => Result::Err(value),
+            Option::Some((a, n, raw, _h)) => {
+                let al: Nat = std::heap::Bytes::block_align(snap!(raw.bytes));
+                let least = std::heap::Bytes::block_align_least(snap!(raw.bytes));
+                let enough: @(align <= al) = _;
+                let (b, f) = raw.release<al, SYS>();
+                let (born, h, zero) =
+                    adopt<Parts, Counted>(a, n, al, SYS, one(a.addr().blk, newborn(n, al)), f);
+                let p: Ptr<usize> = b.cast();
+                let at: @(p.loc() === a) = _;
+                let fits: @(front<T>() + 1 <= n) = _;
+                let hold: @(Room::holds(room<T>(n, al), a)) = {
+                    let q: @(a.addr().off === 0 && front<T>() + 1 <= n) = _;
+                    q
+                };
+                let c =
+                    claim_of<
+                        Parts,
+                        Counted,
+                        Loc,
+                        Room<T>,
+                        {
+                            one(a.addr().blk, newborn(n, al))
+                        },
+                        a,
+                    >(h, room<T>(n, al));
+                let good = valid(&c);
+                let inside = room_inside<T>(a, c.state, good);
+                let q = room_second<T, a>(p, &c);
+                let v = room_value<T, a>(p, &c);
+                let t = room_birth<T, a>(v, &c);
+                let was = room_is<T>(a, n, al, c.state, _);
+                let h =
+                    holding<
+                        Parts,
+                        Counted,
+                        Loc,
+                        Room<T>,
+                        {
+                            one(a.addr().blk, newborn(n, al))
+                        },
+                        a,
+                    >(c);
+                let birth = Birth { a, n, al, born };
+                let s: Snap<Contents<T>> = contents<T>(snap!(value), n, al, snap!(birth));
+                let a0: @(birth.a === a) = _;
+                let n0: @(birth.n === n) = _;
+                let l0: @(birth.al === al) = _;
+                let is = contents_is<T>(snap!(value), n, al, snap!(birth));
+                let b1: @(s.birth.a === a) = a0;
+                let b2: @(s.birth.n === s.n) = n0;
+                let b3: @(s.birth.al === s.al) = l0;
+                let q1: @(layout_align<T>() <= al) = _;
+                let q2: @(layout_align<usize>() <= al) = _;
+                let r1: @(front<T>() + layout_size<T>() <= n) = _;
+                let pw: @(is_pow2(al)) = _;
+                let ok = all_fine<T>(a, s, _, b1, b2, b3, pw, q1, q2, fits, r1);
+                let v1: @(snap!(value) === s.value) =
+                    contents_value<T>(snap!(value), n, al, snap!(birth));
+                let w1: @(snap!(birth) === s.birth) =
+                    contents_birth<T>(snap!(value), n, al, snap!(birth));
+                let cell = fill<T, a>(p, q, v, t, value, birth, s, h);
+                let kept = owns_is<T>(cell.state, s, _);
+                let r = Arc { ptr: p, a, at, cell };
+                let same: @(Self::value(snap!(r)) === s.value) =
+                    same_inside<T>(snap!(r).cell.state.s, s, _);
+                Result::Ok(r)
+            },
+        }
+    }
+}
+
+// ---- Reading the value. ----
+
+logic fn value_there<T: ?Discard + ?Send>(
+    l: Loc,
+    a: Loc,
+    s: Snap<Owns<T>>,
+    e: @(l === a.elem<u8>(front<T>())),
+    ok: @(Owns::holds(s, a)),
+) -> @(may_read<T, Parts, Counted, Loc, Owns<T>>(s, a, l, s.s.value)) {
+    let f0: @(fine<T>(a, s.s)) = ok;
+    let f: @(unfold!(fine<T>(a, s.s))) = f0;
+    let k = plan<T>(a, s.s);
+    let j = lent(k);
+    let c = on_complete(k, held_in(k), _);
+    let at: @((j.recs)(spot(k)) === Option::Some(rec_of<T>(s.s.value, copyable<T>()))) = _;
+    let o = offs(k, _);
+    let r = sane_room(k, _);
+    let w: @(k.held.width === layout_size<T>()) = record_width<T>(s.s.value, copyable<T>());
+    let u = front_aligned<T>();
+    let o1: @(spot(k).addr().off === front<T>()) = _;
+    let m: @(multiple(spot(k).addr().off, layout_align<T>())) =
+        subst(sym(o1), |z: Nat| multiple(z, layout_align<T>()), _);
+    let o3: @(spot(k).addr().off === k.off) = _;
+    let b0: @(k.off + k.held.width <= k.size) = _;
+    let b1: @(spot(k).addr().off + k.held.width <= k.size) =
+        subst(sym(o3), |z: Nat| z + k.held.width <= k.size, b0);
+    let b2: @(spot(k).addr().off + layout_size<T>() <= j.size) =
+        subst(w, |z: Nat| spot(k).addr().off + z <= k.size, b1);
+    let fit: @(fit_in<T>(j, spot(k))) = fits_there<T>(j, spot(k), b2, m, _);
+    let g: @(reads<Counted, T>(own(k, owner(j)), spot(k), s.s.value, copyable<T>())) =
+        reads_here<T>(
+            owner(j),
+            j,
+            spot(k),
+            s.s.value,
+            copyable<T>(),
+            owner_sees(j, spot(k), rec_of<T>(s.s.value, copyable<T>()), at),
+            fit,
+            owner_may(k, j, layout_size<T>(), _, _),
+        );
+    let h: @(reads<Counted, T>(Owns::stake(s, a), l, s.s.value, copyable<T>())) =
+        subst(
+            sym(e),
+            |z: Loc| reads<Counted, T>(Owns::stake(s, a), z, s.s.value, copyable<T>()),
+            g,
+        );
+    may_read_of<T, Parts, Counted, Loc, Owns<T>>(s, a, l, s.s.value, h)
+}
+
+fn owner_get<T: ?Discard + ?Send, a: Loc>(p: Ptr<usize>, c: &Claim<Counted, Loc, Owns<T>, a>) -> (
+    e: &T,
+)
+    needs(at: @(p.loc() === a))
+    gives(@(snap!(e) === c.state.s.value))
+{
+    let ok = valid(&c);
+    let inside = owner_inside<T>(a, c.state, ok);
+    let v = owner_value<T, a>(p, &c);
+    let r = value_there<T>(v.loc(), a, c.state, _, ok);
+    foundation::corp::borrow(v, &c, c.state.s.value)
+}
+
+// ---- Handles that don't keep the value. ----
+
+logic fn moved_up(
+    l: Loc,
+    l2: Loc,
+    x: Parts,
+    y: Parts,
+    free: Loc -> Parts,
+    e: @(l2 === l),
+    g: @(y === x),
+    h: @(steps_at<Counted, usize>(x, l)),
+    k: @(
+        steps<Counted>(
+            l,
+            x,
+            none(),
+            free(l),
+            no_more(),
+            more_of(l.addr().blk),
+            more_of(l.addr().blk),
+            |v: Nat| up(v),
+        )
+    ),
+) -> @(
+    steps_at<Counted, usize>(y, l2)
+        && steps<Counted>(
+            l2,
+            y,
+            none(),
+            free(l2),
+            no_more(),
+            more_of(l2.addr().blk),
+            more_of(l2.addr().blk),
+            |v: Nat| up(v),
+        )
+) {
+    let h1 = subst(sym(g), |z: Parts| steps_at<Counted, usize>(z, l), h);
+    let k1 =
+        subst(
+            sym(g),
+            |z: Parts| steps<Counted>(
+                l,
+                z,
+                none(),
+                free(l),
+                no_more(),
+                more_of(l.addr().blk),
+                more_of(l.addr().blk),
+                |v: Nat| up(v),
+            ),
+            k,
+        );
+    let h2 = subst(sym(e), |z: Loc| steps_at<Counted, usize>(y, z), h1);
+    let k2 =
+        subst(
+            sym(e),
+            |z: Loc| steps<Counted>(
+                z,
+                y,
+                none(),
+                free(z),
+                no_more(),
+                more_of(z.addr().blk),
+                more_of(z.addr().blk),
+                |v: Nat| up(v),
+            ),
+            k1,
+        );
+    _
+}
+
+logic fn waits_is<T: ?Discard + ?Send>(
+    x: Snap<Waits<T>>,
+    s: Snap<Contents<T>>,
+    e: @(x === waits<T>(s)),
+) -> @(x.s === s) {
+    let i: @(waits<T>(s).s === s) = _;
+    trans(congr(e, |z: Snap<Waits<T>>| z.s), i)
+}
+
+logic fn same_inside<T: ?Discard + ?Send>(
+    x: Snap<Contents<T>>,
+    y: Snap<Contents<T>>,
+    e: @(x === y),
+) -> @(x.value === y.value) {
+    congr(e, |z: Snap<Contents<T>>| z.value)
+}
+
+logic fn unnamed_at(l: Loc) -> Parts {
+    one(l.addr().blk, unnamed())
+}
+
+logic fn owner_waits<T: ?Discard + ?Send>(
+    l: Loc,
+    a: Loc,
+    s: Snap<Contents<T>>,
+    x: Parts,
+    e: @(l === second(a)),
+    ok: @(fine<T>(a, s)),
+    is: @(x === own(plan<T>(a, s), owner(lent(plan<T>(a, s))))),
+) -> @(
+    steps_at<Counted, usize>(x, l)
+        && steps<Counted>(
+            l,
+            x,
+            none(),
+            unnamed_at(l),
+            no_more(),
+            more_of(l.addr().blk),
+            more_of(l.addr().blk),
+            |v: Nat| up(v),
+        )
+        && exchanges<Counted>(
+            merge(x, unnamed_at(l)),
+            merge(x, own(plan<T>(a, s), weak(left(plan<T>(a, s))))),
+        )
+) {
+    let f: @(unfold!(fine<T>(a, s))) = ok;
+    let k = plan<T>(a, s);
+    let j = lent(k);
+    let at: @((j.recs)(second(a)) === Option::Some(atomic_rec<usize>())) =
+        second_there<T>(a, s, ok, held_in(k));
+    let same: @(second(a) === second(j.strong)) = _;
+    let h: @(steps_at<Counted, usize>(one(second(a).addr().blk, owner(j)), second(a))) =
+        steps_here(
+            owner(j),
+            j,
+            second(a),
+            owner_sees(j, second(a), atomic_rec<usize>(), at),
+            owner_to(j, second(a), _),
+        );
+    let u: @(
+        steps<Counted>(
+            second(a),
+            one(second(a).addr().blk, owner(j)),
+            none(),
+            unnamed_at(second(a)),
+            no_more(),
+            more_of(second(a).addr().blk),
+            more_of(second(a).addr().blk),
+            |v: Nat| up(v),
+        )
+    ) =
+        downgrade_steps(second(a), j, same);
+    let b: @(x === one(second(a).addr().blk, owner(j))) = is;
+    let m =
+        moved_up(
+            second(a),
+            l,
+            one(second(a).addr().blk, owner(j)),
+            x,
+            |z: Loc| unnamed_at(z),
+            e,
+            b,
+            h,
+            u,
+        );
+    let c: @(shell(j) === left(k)) = shell_left(k, held_in(k), _);
+    let n: @(
+        exchanges<Counted>(
+            merge(own(k, owner(j)), unnamed_at(second(a))),
+            merge(own(k, owner(j)), own(k, weak(left(k)))),
+        )
+    ) =
+        named(a.addr().blk, j, left(k), c);
+    let n1 =
+        subst(
+            sym(is),
+            |z: Parts| exchanges<Counted>(
+                merge(z, unnamed_at(second(a))),
+                merge(z, own(k, weak(left(k)))),
+            ),
+            n,
+        );
+    let n2 =
+        subst(
+            sym(e),
+            |z: Loc| exchanges<Counted>(merge(x, unnamed_at(z)), merge(x, own(k, weak(left(k))))),
+            n1,
+        );
+    _
+}
+
+logic fn wait_again<T: ?Discard + ?Send>(
+    l: Loc,
+    a: Loc,
+    s: Snap<Contents<T>>,
+    x: Parts,
+    e: @(l === second(a)),
+    ok: @(fine<T>(a, s)),
+    is: @(x === own(plan<T>(a, s), weak(left(plan<T>(a, s))))),
+) -> @(
+    steps_at<Counted, usize>(x, l)
+        && steps<Counted>(
+            l,
+            x,
+            none(),
+            unnamed_at(l),
+            no_more(),
+            more_of(l.addr().blk),
+            more_of(l.addr().blk),
+            |v: Nat| up(v),
+        )
+        && exchanges<Counted>(
+            merge(x, unnamed_at(l)),
+            merge(x, own(plan<T>(a, s), weak(left(plan<T>(a, s))))),
+        )
+) {
+    let f: @(unfold!(fine<T>(a, s))) = ok;
+    let k = plan<T>(a, s);
+    let j = left(k);
+    let at: @((j.recs)(second(a)) === Option::Some(atomic_rec<usize>())) =
+        second_there<T>(a, s, ok, Option::None);
+    let same: @(second(a) === second(j.strong)) = _;
+    let h: @(steps_at<Counted, usize>(one(second(a).addr().blk, weak(j)), second(a))) =
+        steps_here(
+            weak(j),
+            j,
+            second(a),
+            weak_sees(j, second(a), atomic_rec<usize>(), at),
+            weak_to(j, second(a), _),
+        );
+    let u: @(
+        steps<Counted>(
+            second(a),
+            one(second(a).addr().blk, weak(j)),
+            none(),
+            unnamed_at(second(a)),
+            no_more(),
+            more_of(second(a).addr().blk),
+            more_of(second(a).addr().blk),
+            |v: Nat| up(v),
+        )
+    ) =
+        again_steps(second(a), j, same);
+    let b: @(x === one(second(a).addr().blk, weak(j))) = is;
+    let m =
+        moved_up(
+            second(a),
+            l,
+            one(second(a).addr().blk, weak(j)),
+            x,
+            |z: Loc| unnamed_at(z),
+            e,
+            b,
+            h,
+            u,
+        );
+    let n: @(
+        exchanges<Counted>(
+            merge(own(k, weak(j)), unnamed_at(second(a))),
+            merge(own(k, weak(j)), own(k, weak(j))),
+        )
+    ) =
+        named_again(a.addr().blk, j);
+    let n1 =
+        subst(
+            sym(is),
+            |z: Parts| exchanges<Counted>(
+                merge(z, unnamed_at(second(a))),
+                merge(z, own(k, weak(j))),
+            ),
+            n,
+        );
+    let n2 =
+        subst(
+            sym(e),
+            |z: Loc| exchanges<Counted>(merge(x, unnamed_at(z)), merge(x, own(k, weak(j)))),
+            n1,
+        );
+    _
+}
+
+fn owner_to_wait<T: ?Discard + ?Send, a: Loc, x: Parts>(
+    p: Ptr<usize>,
+    c: &Claim<Counted, Loc, Owns<T>, a>,
+) -> (r: Claim<Counted, Loc, Waits<T>, a>)
+    needs(at: @(p.loc() === a), is: @(Owns::stake(c.state, a) === x), &Abort)
+    gives(@(r.state.s === c.state.s))
+{
+    let s = c.state.s;
+    let ok = valid(&c);
+    let inside = owner_inside<T>(a, c.state, ok);
+    let q = owner_second<T, a>(p, &c);
+    let w = owner_waits<T>(q.loc(), a, s, x, _, ok, sym(is));
+    let got =
+        count_up<x>(q, &holding_of<Parts, Counted, Loc, Owns<T>, x, a>(&c), unnamed_at(q.loc()));
+    let named =
+        exchange_beside<
+            Parts,
+            Counted,
+            x,
+            {
+                unnamed_at(q.loc())
+            },
+        >(
+            &holding_of<Parts, Counted, Loc, Owns<T>, x, a>(&c),
+            got,
+            own(plan<T>(a, s), weak(left(plan<T>(a, s)))),
+            _,
+        );
+    let r =
+        claim_of<
+            Parts,
+            Counted,
+            Loc,
+            Waits<T>,
+            {
+                own(plan<T>(a, s), weak(left(plan<T>(a, s))))
+            },
+            a,
+        >(named, waits<T>(s));
+    let kept = waits_is<T>(r.state, s, _);
+    r
+}
+
+fn wait_more<T: ?Discard + ?Send, a: Loc, x: Parts>(
+    p: Ptr<usize>,
+    c: &Claim<Counted, Loc, Waits<T>, a>,
+) -> (r: Claim<Counted, Loc, Waits<T>, a>)
+    needs(at: @(p.loc() === a), is: @(Waits::stake(c.state, a) === x), &Abort)
+    gives(@(r.state.s === c.state.s))
+{
+    let s = c.state.s;
+    let ok = valid(&c);
+    let inside = wait_inside<T>(a, c.state, ok);
+    let q = wait_second<T, a>(p, &c);
+    let w = wait_again<T>(q.loc(), a, s, x, _, ok, sym(is));
+    let got =
+        count_up<x>(q, &holding_of<Parts, Counted, Loc, Waits<T>, x, a>(&c), unnamed_at(q.loc()));
+    let named =
+        exchange_beside<
+            Parts,
+            Counted,
+            x,
+            {
+                unnamed_at(q.loc())
+            },
+        >(
+            &holding_of<Parts, Counted, Loc, Waits<T>, x, a>(&c),
+            got,
+            own(plan<T>(a, s), weak(left(plan<T>(a, s)))),
+            _,
+        );
+    let r =
+        claim_of<
+            Parts,
+            Counted,
+            Loc,
+            Waits<T>,
+            {
+                own(plan<T>(a, s), weak(left(plan<T>(a, s))))
+            },
+            a,
+        >(named, waits<T>(s));
+    let kept = waits_is<T>(r.state, s, _);
+    r
+}
+
+impl<T: ?Discard> Arc<T> {
+    fn get(&self) -> (e: &T) gives(@(snap!(e) === Self::value(snap!(self)))) {
+        let at: @(self.ptr.loc() === self.a) = self.at;
+        owner_get<
+            T,
+            {
+                self.a
+            },
+        >(self.ptr, &self.cell)
+    }
+
+    // A handle that doesn't keep the value.
+    fn downgrade(&self) -> (r: Weak<T>)
+        needs(&Abort)
+        gives(@(Weak::value(snap!(r)) === Self::value(snap!(self))))
+    {
+        let at: @(self.ptr.loc() === self.a) = self.at;
+        let cell =
+            owner_to_wait<
+                T,
+                {
+                    self.a
+                },
+                {
+                    Owns::stake(self.cell.state, self.a)
+                },
+            >(self.ptr, &self.cell);
+        let r = Weak { ptr: self.ptr, a: self.a, at: self.at, cell };
+        let same: @(Weak::value(snap!(r)) === Self::value(snap!(self))) =
+            same_inside<T>(snap!(r).cell.state.s, snap!(self).cell.state.s, _);
+        r
+    }
+}
+
+impl<T: ?Discard> Weak<T> {
+    fn clone(&self) -> (r: Weak<T>)
+        needs(&Abort)
+        gives(@(Self::value(snap!(r)) === Self::value(snap!(self))))
+    {
+        let at: @(self.ptr.loc() === self.a) = self.at;
+        let cell =
+            wait_more<
+                T,
+                {
+                    self.a
+                },
+                {
+                    Waits::stake(self.cell.state, self.a)
+                },
+            >(self.ptr, &self.cell);
+        let r = Weak { ptr: self.ptr, a: self.a, at: self.at, cell };
+        let same: @(Self::value(snap!(r)) === Self::value(snap!(self))) =
+            same_inside<T>(snap!(r).cell.state.s, snap!(self).cell.state.s, _);
+        r
+    }
+}
+
+// ---- From a handle that waits to an owner. ----
+
+logic fn next_word(
+    a: Snap<usize>,
+    b: Snap<usize>,
+    plus: @(usize::model(b) === usize::model(a) + 1),
+) -> @(<usize as Atom>::word(b) === Word::Bits(up(usize::model(a)))) {
+    let m: @(<usize as Counter>::modulus() === usize::MAX + 1) = _;
+    let b1: @(usize::model(b) <= usize::MAX) = _;
+    let f: @(usize::model(a) + 1 < <usize as Counter>::modulus()) = _;
+    let r: @((usize::model(a) + 1) % <usize as Counter>::modulus() === usize::model(a) + 1) =
+        small_rem(usize::model(a) + 1, f);
+    let e: @(up(usize::model(a)) === usize::model(b)) = trans(r, sym(plus));
+    congr(sym(e), |n: Nat| Word::Bits(n))
+}
+
+logic fn none_if(
+    b: bool,
+    l: Parts,
+    t: Parts,
+    no: @(t === none()),
+    y: @(b ==> l === none()),
+    n: @(!b ==> l === t),
+) -> @(l === none()) {
+    if h: b {
+        _
+    } else {
+        let e: @(l === t) = _;
+        trans(e, no)
+    }
+}
+
+logic fn none_there(w: Word, d: Parts) -> @(nothing_there()(w)(d) === none()) {
+    _
+}
+
+// Whoever waits reads the first count,
+logic fn wait_sees<T: ?Discard + ?Send>(
+    l: Loc,
+    a: Loc,
+    s: Snap<Contents<T>>,
+    x: Parts,
+    e: @(l === a),
+    ok: @(fine<T>(a, s)),
+    is: @(x === own(plan<T>(a, s), weak(left(plan<T>(a, s))))),
+) -> @(steps_at<Counted, usize>(x, l)) {
+    let f: @(unfold!(fine<T>(a, s))) = ok;
+    let j = left(plan<T>(a, s));
+    let at: @((j.recs)(a) === Option::Some(atomic_rec<usize>())) =
+        first_there<T>(a, s, ok, Option::None);
+    let h: @(steps_at<Counted, usize>(one(a.addr().blk, weak(j)), a)) =
+        steps_here(weak(j), j, a, weak_sees(j, a, atomic_rec<usize>(), at), weak_to(j, a, _));
+    let b: @(x === one(a.addr().blk, weak(j))) = is;
+    let h2 = subst(sym(b), |z: Parts| steps_at<Counted, usize>(z, a), h);
+    subst(sym(e), |z: Loc| steps_at<Counted, usize>(x, z), h2)
+}
+
+// and may make one more owner out of a count that is not 0.
+logic fn wait_up<T: ?Discard + ?Send>(
+    l: Loc,
+    a: Loc,
+    s: Snap<Contents<T>>,
+    x: Parts,
+    e: @(l === a),
+    ok: @(fine<T>(a, s)),
+    is: @(x === own(plan<T>(a, s), weak(left(plan<T>(a, s))))),
+    v: Nat,
+    w: Word,
+    some: @(v !== 0),
+    next: @(w === Word::Bits(up(v))),
+) -> @(
+    step_from<Counted>(
+        l,
+        x,
+        none(),
+        none(),
+        owner_there(l.addr().blk, lent(plan<T>(a, s))),
+        more_there(l.addr().blk),
+        nothing_there(),
+        Word::Bits(v),
+        w,
+    )
+) {
+    let f: @(unfold!(fine<T>(a, s))) = ok;
+    let k = plan<T>(a, s);
+    let q = lent(k);
+    let j = left(k);
+    let c = on_complete(k, held_in(k), _);
+    let hf: @((q.recs)(q.value) === q.held) = _;
+    let same: @(a === j.strong) = _;
+    let u: @(
+        step_from<Counted>(
+            a,
+            one(a.addr().blk, weak(j)),
+            none(),
+            none(),
+            owner_there(a.addr().blk, q),
+            more_there(a.addr().blk),
+            nothing_there(),
+            Word::Bits(v),
+            w,
+        )
+    ) =
+        upgrade_from(a, j, v, w, some, q, shell_left(k, held_in(k), _), hf, next, same);
+    let b: @(x === one(a.addr().blk, weak(j))) = is;
+    let u1 =
+        subst(
+            sym(b),
+            |z: Parts| step_from<Counted>(
+                a,
+                z,
+                none(),
+                none(),
+                owner_there(a.addr().blk, q),
+                more_there(a.addr().blk),
+                nothing_there(),
+                Word::Bits(v),
+                w,
+            ),
+            u,
+        );
+    subst(
+        sym(e),
+        |z: Loc| step_from<Counted>(
+            z,
+            x,
+            none(),
+            none(),
+            owner_there(z.addr().blk, q),
+            more_there(z.addr().blk),
+            nothing_there(),
+            Word::Bits(v),
+            w,
+        ),
+        u1,
+    )
+}
+
+fn read_count<x: Parts>(p: Ptr<usize>, h: &Holding<Parts, Counted, x>) -> usize
+    needs(at: @(steps_at<Counted, usize>(x, p.loc())))
+{
+    let ok: @(
+        forall |v: Snap<usize>|
+            loads<Counted>(p.loc(), x, nothing_there(), <usize as Atom>::word(v))
+    ) =
+        |v: Snap<usize>| loads_none(p.loc(), x, <usize as Atom>::word(v));
+    let (c, d, n, more) # (came, seen) = load(p, Relaxed {}, &h, nothing_there());
+    let e: @(c === none()) = trans(came, none_there(<usize as Atom>::word(snap!(n)), d));
+    end_claim(acquired(more));
+    n
+}
+
+// One try to go from the count `old` to one more. A new owner gets what the
+// owner before did, so this acquires.
+fn try_owner<T: ?Discard + ?Send, a: Loc, x: Parts>(
+    p: Ptr<usize>,
+    old: usize,
+    s: Snap<Contents<T>>,
+    h: &Holding<Parts, Counted, x>,
+) -> (l: Parts, done: bool, seen: usize, got: Holding<Parts, Counted, l>)
+    needs(
+        at: @(p.loc() === a),
+        ok: @(fine<T>(a, s)),
+        is: @(x === own(plan<T>(a, s), weak(left(plan<T>(a, s))))),
+        some: @(old !== 0),
+        less: @(old <= usize::MAX / 2),
+    )
+    gives(
+        @(done ==> l === own(plan<T>(a, s), owner(lent(plan<T>(a, s))))),
+        @(!done ==> l === none()),
+    )
+{
+    let here0 = wait_sees<T>(p.loc(), a, s, x, at, ok, is);
+    let (z, zt, nothing) = no_claim<Parts, Counted>();
+    let zn: @(z === none()) = zt;
+    let w = beside_nothing(p.loc(), x, z, zn, here0);
+    let here: @(steps_at<Counted, usize>(merge(x, z), p.loc())) = _;
+    let new = old + 1;
+    let next = next_word(snap!(old), snap!(new), _);
+    let k0 =
+        wait_up<T>(
+            p.loc(),
+            a,
+            s,
+            x,
+            at,
+            ok,
+            is,
+            usize::model(snap!(old)),
+            <usize as Atom>::word(snap!(new)),
+            _,
+            next,
+        );
+    let ok2: @(
+        step_from<Counted>(
+            p.loc(),
+            x,
+            z,
+            none(),
+            owner_there(p.loc().addr().blk, lent(plan<T>(a, s))),
+            more_there(p.loc().addr().blk),
+            nothing_there(),
+            <usize as Atom>::word(snap!(old)),
+            <usize as Atom>::word(snap!(new)),
+        )
+    ) =
+        subst(
+            sym(zn),
+            |y: Parts| step_from<Counted>(
+                p.loc(),
+                x,
+                y,
+                none(),
+                owner_there(p.loc().addr().blk, lent(plan<T>(a, s))),
+                more_there(p.loc().addr().blk),
+                nothing_there(),
+                <usize as Atom>::word(snap!(old)),
+                <usize as Atom>::word(snap!(new)),
+            ),
+            k0,
+        );
+    let not: @(
+        forall |u: Snap<usize>|
+            loads<Counted>(p.loc(), merge(x, z), nothing_there(), <usize as Atom>::word(u))
+    ) =
+        |u: Snap<usize>| loads_none(p.loc(), merge(x, z), <usize as Atom>::word(u));
+    let sends: @(z === none() || Acquire::releases() === true) = _;
+    let (g, l, c, d, done, seen, got, more, copy) # (_brings, same, other) =
+        compare_exchange(
+            p,
+            old,
+            new,
+            Acquire {},
+            Relaxed {},
+            &h,
+            nothing,
+            none(),
+            owner_there(p.loc().addr().blk, lent(plan<T>(a, s))),
+            more_there(p.loc().addr().blk),
+            nothing_there(),
+            nothing_there(),
+        );
+    let cn: @(c === none()) =
+        none_if(
+            snap!(done),
+            c,
+            nothing_there()(<usize as Atom>::word(snap!(seen)))(d),
+            none_there(<usize as Atom>::word(snap!(seen)), d),
+            _,
+            _,
+        );
+    let gn: @(g === none()) = none_if(snap!(done), g, z, zn, _, _);
+    end_claim(got);
+    end_claim(acquired(copy));
+    let yes: @(done ==> l === own(plan<T>(a, s), owner(lent(plan<T>(a, s))))) =
+        owner_came<T>(p.loc(), a, s, l, <usize as Atom>::word(snap!(seen)), d, at, snap!(done), _);
+    (l, done, seen, acquired(more))
+}
+
+logic fn owner_came<T: ?Discard + ?Send>(
+    l: Loc,
+    a: Loc,
+    s: Snap<Contents<T>>,
+    y: Parts,
+    w: Word,
+    d: Parts,
+    e: @(l === a),
+    b: bool,
+    h: @(b ==> y === owner_there(l.addr().blk, lent(plan<T>(a, s)))(w)(d)),
+) -> @(b ==> y === own(plan<T>(a, s), owner(lent(plan<T>(a, s))))) {
+    |t: @(b === true)| {
+        let q: @(y === one(l.addr().blk, owner(lent(plan<T>(a, s))))) = h(t);
+        subst(e, |z: Loc| y === one(z.addr().blk, owner(lent(plan<T>(a, s)))), q)
+    }
+}
+
+fn wait_to_owner<T: ?Discard + ?Send, a: Loc, x: Parts>(
+    p: Ptr<usize>,
+    c: &Claim<Counted, Loc, Waits<T>, a>,
+) -> (r: Option<Claim<Counted, Loc, Owns<T>, a>>)
+    needs(at: @(p.loc() === a), is: @(Waits::stake(c.state, a) === x), &Abort)
+    gives(
+        @(
+            match r {
+                Option::Some(o) => o.state.s === c.state.s,
+                Option::None => true,
+            }
+        ),
+    )
+{
+    let s = c.state.s;
+    let ok = valid(&c);
+    let good: @(fine<T>(a, s)) = ok;
+    let is2: @(x === own(plan<T>(a, s), weak(left(plan<T>(a, s))))) = sym(is);
+    let here = wait_sees<T>(p.loc(), a, s, x, at, good, is2);
+    let mut old = read_count<x>(p, &holding_of<Parts, Counted, Loc, Waits<T>, x, a>(&c));
+    loop {
+        if old == 0 {
+            return Option::None
+        }
+        if old > usize::MAX / 2 {
+            abort()
+        }
+        let (l, done, seen, got) = try_owner<T, a, x>(
+            p,
+            old,
+            s,
+            &holding_of<Parts, Counted, Loc, Waits<T>, x, a>(&c),
+        )
+            # (at, good, is2, _, _);
+        if done {
+            let o = claim_of<Parts, Counted, Loc, Owns<T>, l, a>(got, owns<T>(s));
+            let kept = owns_is<T>(o.state, s, _);
+            return Option::Some(o)
+        }
+        end_claim(got);
+        old = seen;
+    }
+}
+
+logic fn owns_is<T: ?Discard + ?Send>(
+    x: Snap<Owns<T>>,
+    s: Snap<Contents<T>>,
+    e: @(x === owns<T>(s)),
+) -> @(x.s === s) {
+    let i: @(owns<T>(s).s === s) = _;
+    trans(congr(e, |z: Snap<Owns<T>>| z.s), i)
+}
+
+impl<T: ?Discard> Weak<T> {
+    // The value that the owners had when this handle was made.
+    logic fn value(self: Snap<Self>) -> Snap<T> {
+        self.cell.state.s.value
+    }
+
+    fn upgrade(&self) -> (r: Option<Arc<T>>)
+        needs(&Abort)
+        gives(
+            @(
+                match snap!(r) {
+                    Option::Some(a) => Arc::value(a) === Self::value(snap!(self)),
+                    Option::None => true,
+                }
+            ),
+        )
+    {
+        let at: @(self.ptr.loc() === self.a) = self.at;
+        match wait_to_owner<
+            T,
+            {
+                self.a
+            },
+            {
+                Waits::stake(self.cell.state, self.a)
+            },
+        >(self.ptr, &self.cell) {
+            Option::None => Option::None,
+            Option::Some(cell) => {
+                let r = Arc { ptr: self.ptr, a: self.a, at: self.at, cell };
+                let same: @(Arc::value(snap!(r)) === Self::value(snap!(self))) =
+                    same_inside<T>(snap!(r).cell.state.s, snap!(self).cell.state.s, _);
+                Option::Some(r)
+            },
+        }
+    }
+}
+
+impl<T: ?Discard> Arc<T> {
+    // How many owners there were a moment ago.
+    fn strong_count(&self) -> usize {
+        let at: @(self.ptr.loc() === self.a) = self.at;
+        owners_seen<
+            T,
+            {
+                self.a
+            },
+            {
+                Owns::stake(self.cell.state, self.a)
+            },
+        >(self.ptr, &self.cell)
+    }
+}
+
+fn owners_seen<T: ?Discard + ?Send, a: Loc, x: Parts>(
+    p: Ptr<usize>,
+    c: &Claim<Counted, Loc, Owns<T>, a>,
+) -> usize
+    needs(at: @(p.loc() === a), is: @(Owns::stake(c.state, a) === x))
+{
+    let ok = valid(&c);
+    let w = owner_up<T>(p.loc(), a, c.state, at, ok);
+    let h1: @(steps_at<Counted, usize>(x, p.loc())) =
+        subst(is, |z: Parts| steps_at<Counted, usize>(z, p.loc()), _);
+    read_count<x>(p, &holding_of<Parts, Counted, Loc, Owns<T>, x, a>(&c))
+}

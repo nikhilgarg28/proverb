@@ -51,9 +51,23 @@ use std::mem::representation::{Encode, Decode};
 use std::perm::{Asset, Charter, Fungible};
 use foundation::bytes::{Addr, Block, fresh_bytes, ne_decide};
 use foundation::corp;
+use foundation::corp::atomic;
+use foundation::corp::atomic::seen;
+use foundation::corp::atomic::seen::{
+    begins_by,
+    clear,
+    clear_of,
+    ends_by,
+    removed,
+    removed_at,
+    written,
+    written_at,
+};
 use foundation::corp::{
+    Access,
     Corp,
     View,
+    clash,
     put_fresh,
     put_fresh_recs,
     put_fresh_same,
@@ -69,9 +83,14 @@ use foundation::typed;
 use foundation::typed::{
     Mem,
     Rec,
+    Word,
+    atomic_rec,
     cell_at,
     copyable,
     eq_decide,
+    keep_record,
+    keep_record_missed,
+    keep_record_none,
     same,
     same_refl,
     same_eq,
@@ -113,7 +132,7 @@ use foundation::corp::{
     takes,
     takes_of,
 };
-use foundation::marker::{typeid, id_eq, id_eq_sound};
+use foundation::marker::{Typed, typeid, id_eq, id_eq_sound};
 
 // ---------------------------------------------------------------------
 // The Heap Corp (`heap.grant`)
@@ -343,6 +362,43 @@ impl Corp for Heap {
         at: @((v.recs)(l) === Option::Some(r)),
         linear: @(r.copyable === false),
     ) -> @(Self::owns(x, l));
+
+    // Nothing lies at a place for atomic steps: whoever may use the cell may
+    // read and write any value there, and learns nothing by it.
+    logic fn allows(x: HeapStake, b: Addr, a: Access) -> Prop;
+
+    logic fn allows_inside(
+        v: View,
+        x: HeapStake,
+        b: Addr,
+        a: Access,
+        h: @(Self::books(v, x)),
+        k: @(Self::allows(x, b, a)),
+    ) -> @(matches!((v.blocks)(b.blk), Option::Some(_)));
+
+    logic fn allows_apart(
+        v: View,
+        x: HeapStake,
+        y: HeapStake,
+        b: Addr,
+        a: Access,
+        c: Access,
+        h: @(Self::books(v, <Self::Stake as Charter>::join(x, y))),
+        k: @(Self::allows(x, b, a)),
+        l: @(Self::allows(y, b, c)),
+    ) -> @(clash(a, c) === false);
+
+    logic fn allows_born(i: Nat, n: Nat, al: Nat, off: Nat, h: @(off < n)) -> @(
+        Self::allows(
+            Self::born(Addr { blk: i, off: 0 }, n, al),
+            Addr { blk: i, off: off },
+            Access::Write,
+        )
+    );
+
+    logic fn brings(l: Loc, w: Word, d: HeapStake) -> Prop;
+
+    logic fn overwritten(l: Loc) -> Prop;
 }
 
 // What a cell holds (replaces `Empty`/`Full`).
@@ -603,6 +659,11 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
         le: @(d <= Self::align(s)),
         m: @(typed::multiple(k, d)),
     ) -> @(d <= Self::align_at(s, k));
+
+    // The block's alignment is a power of two, and no less than theirs.
+    pub logic fn block_align_least(s: Snap<Self>) -> @(
+        is_pow2(Self::block_align(s)) && Self::align(s) <= Self::block_align(s)
+    );
 
     // The first `k` bytes, and the rest.
     pub fn split_at(self, k: Nat) -> (b: Loc, m: Nat, l: Bytes<a, k>, r: Bytes<b, m>)
@@ -1086,3 +1147,53 @@ pub fn whole<T: ?Discard + ?Send, a: Loc>(l: Grant<T, a, HALF>, r: Grant<T, a, H
 )
     needs(same: @(l.slot() === r.slot()))
     gives(@(g.slot() === l.slot()));
+
+// ---------------------------------------------------------------------
+// Cells for atomic steps (`mach.atomic`)
+// ---------------------------------------------------------------------
+
+// The stake of a whole cell that is only used by atomic steps on a `T`.
+pub logic fn shared_cell<T: Typed>(a: Loc) -> HeapStake;
+
+// An empty cell becomes one, whatever is written first,
+pub logic fn shared_begins<T: Typed>(a: Loc, w: Word) -> @(
+    atomic::begins<Heap, T>(
+        cell_of<T>(a, emptied<T>()),
+        a,
+        w,
+        <HeapStake as Charter>::empty(),
+        shared_cell<T>(a),
+    )
+);
+
+// takes atomic steps,
+pub logic fn shared_steps<T: Typed>(a: Loc) -> @(atomic::steps_at<Heap, T>(shared_cell<T>(a), a));
+
+// and is an empty cell again when its last value is read.
+pub logic fn shared_ends<T: Typed + atomic::Atom>(a: Loc) -> @(
+    atomic::ends<Heap, T>(
+        shared_cell<T>(a),
+        a,
+        |_w: Word| |_d: HeapStake| cell_of<T>(a, emptied<T>()),
+    )
+);
+
+pub logic fn emptied<T: ?Discard + ?Send>() -> Snap<Slot<T>>;
+
+pub logic fn emptied_is<T: ?Discard + ?Send>() -> @(emptied<T>() === Slot::Uninit);
+
+// Nothing is anywhere, and any value may be left with it.
+pub logic fn nothing_lies(l: Loc, w: Word) -> @(
+    <Heap as Corp>::brings(l, w, <HeapStake as Charter>::empty())
+);
+
+pub logic fn nothing_else(
+    l: Loc,
+    w: Word,
+    d: HeapStake,
+    h: @(<Heap as Corp>::brings(l, w, d)),
+) -> @(d === <HeapStake as Charter>::empty());
+
+pub logic fn all_overwritten(l: Loc) -> @(<Heap as Corp>::overwritten(l));
+
+pub logic fn nothing_owned() -> @(atomic::may_lie<Heap>(<HeapStake as Charter>::empty()));

@@ -3352,6 +3352,7 @@ pub struct Cursor {}
 impl Iterator for Cursor {
     type Item = u32;
     type Needs = ();
+    type NeedsMut = ();
     logic fn step(b: ModelOf<Self>, item: ModelOf<Option<u32>>, a: ModelOf<Self>) -> Prop {
         item === Option::None && a === b
     }
@@ -3360,7 +3361,7 @@ impl Iterator for Cursor {
     logic fn within_step(o: ModelOf<Self>, b: ModelOf<Self>, item: ModelOf<Option<u32>>,
         a: ModelOf<Self>, w: @(unfold!(Self::within(o, b))), s: @(unfold!(Self::step(b, item, a))))
         -> @(unfold!(Self::within(o, a))) { _ }
-    fn next(&mut self) -> (item: Option<u32>) needs(&())
+    fn next(&mut self) -> (item: Option<u32>) needs(&(), &mut ())
         gives(@(unfold!(Self::step(self, item, final!(self))))) { Option::None }
 }
 impl IntoIterator for Values {
@@ -5116,6 +5117,41 @@ fn a_standard_library_directory_replaces_the_built_in_one() {
     assert!(text(&out).contains("missing"), "{}", text(&out));
 }
 
+/// The proofs of `Arc` need the order that each of its steps names
+/// (`mach.atomic.step`): with a weaker one, std isn't accepted.
+#[test]
+fn a_weaker_order_in_arc_is_refused() {
+    let weaker = [
+        // what the other owners did comes before the last one drops
+        ("            Release {},", "            Relaxed {},"),
+        ("fence_acquiring(Acquire {}, more)", "acquired(more)"),
+        // a new owner sees the value that the others wrote
+        ("            Acquire {},", "            Relaxed {},"),
+    ];
+    std::thread::scope(|threads| {
+        for (order, weak) in weaker {
+            threads.spawn(move || {
+                let w = Workspace::new();
+                let std = w.0.join("std");
+                copy_sources(
+                    concat!(env!("CARGO_MANIFEST_DIR"), "/../../../std").as_ref(),
+                    &std,
+                );
+                let arc = std.join("sync/arc_impl.prvb");
+                let text = fs::read_to_string(&arc).unwrap();
+                assert_eq!(text.matches(order).count(), 1, "`{order}` in {arc:?}");
+                fs::write(&arc, text.replace(order, weak)).unwrap();
+                w.write("main.prvb", "fn main() {}\n");
+                let out = w.run(&["check", "--std", "std", "main.prvb"]);
+                let message = String::from_utf8_lossy(&out.stderr);
+                assert!(!out.status.success(), "`{weak}` is accepted");
+                assert!(message.contains("arc_impl.prvb"), "{message}");
+                assert!(message.contains("P0312"), "{message}");
+            });
+        }
+    });
+}
+
 /// A body that depends on the whole program is checked again after every
 /// edit of it. The examples use closures, scopes, loops and trait values.
 #[test]
@@ -5263,6 +5299,30 @@ fn chapter13_root_grants_are_exclusive_to_external_entry() {
         assert!(text(&out).contains(code), "{}", text(&out));
         assert!(text(&out).contains("`start`"), "{}", text(&out));
     }
+}
+
+#[test]
+fn a_file_that_is_not_a_program_hides_the_errors_that_follow_from_it() {
+    let w = Workspace::new();
+    w.write(
+        "Proverb.toml",
+        "[package]\nname = \"broken\"\nversion = \"0.1.0\"\n",
+    );
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("src/lib.prvb", "mod a; mod b;");
+    w.write(
+        "src/b.prvb",
+        "use super::a::inner::f; fn g() -> u32 { f() }",
+    );
+    let inner = "pub mod inner { pub fn f() -> u32 { 1u32 } }";
+    w.write("src/a.prvb", format!("{inner} fn h( -> u32 {{ 1u32 }}"));
+    let out = w.run(&["check", "--lib"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(text(&out).contains("P0010"), "{}", text(&out));
+    assert!(!text(&out).contains("P0103"), "{}", text(&out));
+    assert!(!text(&out).contains("src/b.prvb"), "{}", text(&out));
+    w.write("src/a.prvb", format!("{inner} fn h() -> u32 {{ 1u32 }}"));
+    success(w.run(&["check", "--lib"]));
 }
 
 #[test]
@@ -6327,7 +6387,7 @@ fn chapter13_requires_consumption_before_automatic_field_cleanup() {
     let ticket = "#[derive(!Discard)] struct Ticket { id: u32 }";
     for body in [
         "fn lose(t: Ticket) {}",
-        "struct Auto { t: Ticket } impl Drop for Auto { fn drop(&mut self) {} }",
+        "struct Auto { t: Ticket } impl Drop for Auto { type Needs = (); type NeedsMut = (); type Gives = (); fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {} }",
     ] {
         w.write("main.prvb", format!("{ticket}\n{body}"));
         let out = w.run(&args);
@@ -8338,6 +8398,7 @@ struct Countdown { n: usize }
 impl Iterator for Countdown {
     type Item = usize;
     type Needs = ();
+    type NeedsMut = ();
     logic fn step(b: ModelOf<Self>, item: ModelOf<Option<usize>>, a: ModelOf<Self>) -> Prop {
         if decide!(b.n === 0) { item === None && a === b }
         else { item === Some(b.n) && a.n + 1 === b.n }
@@ -8348,7 +8409,7 @@ impl Iterator for Countdown {
         a: ModelOf<Self>, w: @(unfold!(Self::within(o, b))), s: @(unfold!(Self::step(b, item, a))))
         -> @(unfold!(Self::within(o, a))) { if decide!(b.n === 0) { _ } else { _ } }
     fn next(&mut self) -> (item: Option<usize>)
-        needs(&())
+        needs(&(), &mut ())
         gives(@(unfold!(Self::step(self, item, final!(self)))))
     {
         if h: self.n == 0 { None }
@@ -13077,7 +13138,7 @@ fn ambient_entries_are_checked_empty_constructors() {
         "#[derive(Ambient)] pub enum Key { K }",
         "fn bad<T: Ambient>(_x: T) {}",
         "#[derive(Ambient, !Discard)] pub struct Key {}",
-        "#[derive(Ambient)] pub struct Key {} impl Drop for Key { fn drop(&mut self) {} }",
+        "#[derive(Ambient)] pub struct Key {} impl Drop for Key { type Needs = (); type NeedsMut = (); type Gives = (); fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {} }",
     ] {
         w.write(
             "main.prvb",
@@ -14371,35 +14432,65 @@ fn main() -> u32 {
 }
 
 #[test]
-fn callback_loans_exclusive_group_requires_a_single_place() {
+fn callback_loans_exclusive_group_in_one_place_or_in_parts() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();
     w.write("Proverb.toml", "[package]\nname = \"exclusive_group\"\n");
     let source = r#"
 fn borrow() needs(_g: &mut ((), ((), ()))) {}
 fn forward() needs(g: &mut ((), ((), ()))) { borrow() # (&mut g); }
+fn separate() needs(a: &mut (), b: &mut ((), ())) { borrow(); }
 fn main() -> u32 {
     let mut group = ((), ((), ()));
     forward() # (&mut group);
+    let mut first = ();
+    let mut rest = ((), ());
+    separate() # (&mut first, &mut rest);
     42u32
 }
 "#;
     w.write("src/main.prvb", source);
     let out = w.run(&["run"]);
     assert_eq!(out.status.code(), Some(42), "{}", text(&out));
+}
+
+#[test]
+fn generic_functions_call_pointers_whose_types_name_their_parameters() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"generic_pointers\"\n");
     w.write(
         "src/main.prvb",
-        format!(
-            "{source}
-        fn separate() needs(a: &mut (), b: &mut ((), ())) {{ borrow(); }}"
-        ),
+        r#"
+struct Job<T> { step: fn(&mut T, &u32) -> u32 }
+
+fn through<T>(ctx: &mut T, n: &u32, f: fn(&mut T, &u32) -> u32) -> u32 { f(&mut ctx, &n) }
+fn field<T>(ctx: &mut T, n: &u32, job: &Job<T>) -> u32 { (job.step)(&mut ctx, &n) }
+fn value<T, U>(x: T, f: fn(T) -> U) -> U { f(x) }
+
+fn keep(ctx: &mut u64, n: &u32) -> u32 { ctx = 4u64; n }
+fn both(ctx: &mut (u8, u32), n: &u32) -> u32 { ctx.0 = 1u8; ctx.1.wrapping_add(n) }
+fn half(x: u64) -> u8 { if x == 4u64 { 2u8 } else { 0u8 } }
+
+fn main() -> u32 {
+    let mut x = 3u64;
+    let mut pair = (0u8, 30u32);
+    let n = 5u32;
+    let job = Job { step: both };
+    let a = through(&mut x, &n, keep);
+    let b = field(&mut pair, &n, &job);
+    let c = value(x, half);
+    if pair.0 == 1u8 && c == 2u8 { a.wrapping_add(b).wrapping_add(2u32) } else { 0u32 }
+}
+"#,
     );
-    let out = w.run(&["check"]);
-    assert!(
-        !out.status.success() && text(&out).contains("P0224"),
-        "{}",
-        text(&out)
-    );
+    for backend in backends() {
+        for profile in ["dev", "release"] {
+            let out = w.run(&["run", "--backend", backend, "--profile", profile]);
+            let code = out.status.code();
+            assert_eq!(code, Some(42), "{backend} {profile}: {}", text(&out));
+        }
+    }
 }
 
 #[test]

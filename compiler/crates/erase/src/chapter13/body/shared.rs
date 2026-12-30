@@ -253,7 +253,7 @@ pub(crate) fn byte_ptr() -> RTy {
 }
 
 /// Whether a type mentions a type parameter.
-fn mentions_param(t: &Ty) -> bool {
+pub(super) fn mentions_param(t: &Ty) -> bool {
     super::super::ty::any_component(t, &|u| matches!(u, Ty::Param { .. }))
 }
 
@@ -1266,12 +1266,17 @@ impl Fx<'_, '_> {
             }
             CArg::Shr { p } | CArg::Mut { p } => match self.place(p)? {
                 PlaceL::Whole(q, _) => q,
+                _ if super::partless(t) => {
+                    let b = self.no_bytes();
+                    out.push(b);
+                    return Ok(());
+                }
                 apart => {
                     let parts = self.parts(apart)?;
                     self.gather(mode, &parts, t, out)?
                 }
             },
-            CArg::Shrs { ps } | CArg::Muts { ps } => {
+            CArg::Shrs { ps } | CArg::Muts { ps, .. } => {
                 let parts = self.lent(ps)?;
                 self.gather(mode, &parts, t, out)?
             }
@@ -2054,6 +2059,7 @@ pub(crate) fn lower_shared(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
             local: r,
             mode: Mode::Value,
             limits: None,
+            apart: true,
         });
         records.insert(p.name, r);
     }
@@ -2067,6 +2073,7 @@ pub(crate) fn lower_shared(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
                 local: l,
                 mode: Mode::Value,
                 limits: None,
+                apart: true,
             });
             tables.push(TableSlot {
                 param: p.name.to_string(),
@@ -2083,6 +2090,7 @@ pub(crate) fn lower_shared(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
                 local: l,
                 mode: Mode::Value,
                 limits: None,
+                apart: true,
             });
             dyn_params.push((x.clone(), l, t.clone()));
         } else {
@@ -2096,6 +2104,7 @@ pub(crate) fn lower_shared(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
                 local: l,
                 mode: Mode::Value,
                 limits: None,
+                apart: true,
             });
             (Some((l, ret.clone())), RTy::unit())
         }
@@ -2388,6 +2397,12 @@ impl Fx<'_, '_> {
             let sig = self
                 .read_sig(f)
                 .ok_or_else(|| unsupported("a call of a function the program does not declare"))?;
+            let closed = close_sig(self.cx, &sig, &bind(&sig.type_params, args)?, &vec![]);
+            // Nothing calls the glue of a type whose `drop` asks or gives
+            // (`values.drop.discard`).
+            let Some(given) = super::drops_freely(&closed) else {
+                return Ok(self.emit(Stmt::Block(vec![])));
+            };
             let mut out = vec![];
             for u in args {
                 let r = self.record(u)?;
@@ -2411,9 +2426,35 @@ impl Fx<'_, '_> {
                 }
             }
             out.push(Arg::Value(Operand::Read(Place::local(x))));
+            let start = self.stmts.len();
+            let shared = shared_sig(self.cx, Some(sig))?;
+            let lent = shared.params.iter().zip(&closed.params).enumerate();
+            for (i, (declared, (_, (mode, t)))) in lent.skip(1) {
+                if mentions_param(&declared.1.1) {
+                    let b = self.no_bytes();
+                    out.push(Arg::Value(b));
+                    continue;
+                }
+                let x = format!("$dropped{i}");
+                self.names.insert(x.clone(), super::nothing(t));
+                let p = c::Place::Loc { x };
+                let a = match mode {
+                    CMode::Shr => CArg::Shr { p },
+                    _ => CArg::Mut { p },
+                };
+                self.arg(*mode, t, &a, &mut out)?;
+            }
             let g = self.shared_callee(f);
-            let u = self.temp(RTy::unit());
-            return Ok(self.emit(Stmt::Assign(Place::local(u), Value::Call(g, out))));
+            let ret = self.rty(given)?;
+            let u = self.temp(ret);
+            let call = self.emit(Stmt::Assign(Place::local(u), Value::Call(g, out)));
+            // the call alone, unless what it lends had to be made first
+            if self.stmts.len() == start + 1 {
+                return Ok(call);
+            }
+            let mut block = vec![];
+            self.flush(start, &mut block);
+            return Ok(self.emit(Stmt::Block(block)));
         }
         let layout = self.layout(t)?;
         let parts = |fx: &mut Self, ts: &[Ty], offs: &[Option<Operand>]| -> Result<Vec<StmtId>> {
@@ -2630,6 +2671,7 @@ fn aborting_entry(cx: &Cx<'_>, name: String, r#trait: &str, sig: &c::FnSig) -> R
             local: fx.new_local(&format!("arg{i}"), ty),
             mode,
             limits: None,
+            apart: true,
         })
         .collect();
     let result = fx.type_id(*output);
@@ -2673,6 +2715,16 @@ pub(crate) fn lower_thunk(
         return aborting_entry(cx, name, r#trait, sig);
     };
     if !sig.type_params.is_empty() {
+        // One body for all of the member's own types can't borrow a `Merged`
+        // of them, whose parts lie apart, so a function that calls the member
+        // is specialized (`lends_dynamic_parts`) and never reads the entry.
+        let own = &sig.type_params;
+        let borrows_merged = |q: &(String, (CMode, Ty))| {
+            q.1.0 != CMode::Val && cx.may_overlap(&q.1.1, &Subst::new(), &vec![], own)
+        };
+        if sig.params.iter().any(borrows_merged) {
+            return aborting_entry(cx, format!("{}<thunk>", instance_name(inst)), r#trait, sig);
+        }
         return lower_generic_thunk(cx, inst, r#trait, m, sig, evidence.into());
     }
     let (mut fx, closed) = thunk_fx(cx, inst, r#trait, sig, &s)?;
@@ -2698,6 +2750,7 @@ pub(crate) fn lower_thunk(
             local: l,
             mode: Mode::Value,
             limits: None,
+            apart: true,
         });
         let bind = fx.at_address(l, ct)?;
         fx.names.insert(x.clone(), bind);
@@ -2717,6 +2770,7 @@ pub(crate) fn lower_thunk(
             local: out,
             mode: Mode::Value,
             limits: None,
+            apart: true,
         });
         // `ret_rt` is runtime: a logical result is `()` (`result_rty`).
         let dst = fx.typed_pointer(out, ret_rt);
@@ -2942,6 +2996,7 @@ impl Passed {
                 local,
                 mode: Mode::Value,
                 limits: None,
+                apart: true,
             });
             local
         };
@@ -3037,6 +3092,7 @@ impl Fx<'_, '_> {
             local,
             mode: Mode::Value,
             limits: None,
+            apart: true,
         };
         (local, param)
     }
@@ -3054,6 +3110,7 @@ impl Fx<'_, '_> {
                 local,
                 mode: Mode::Value,
                 limits: None,
+                apart: true,
             });
         };
         let mut records = FxMap::default();
@@ -3268,6 +3325,7 @@ pub(crate) fn lower_shared_glue(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered>
             local,
             mode: Mode::Value,
             limits: None,
+            apart: true,
         })
         .collect();
     let mark = fx.new_local("mark", cx.usize_rty());
@@ -3474,6 +3532,16 @@ fn drop_targets(cx: &Cx<'_>, t: &Ty, out: &mut Vec<c::Target>) {
     match &t {
         Ty::Named { args, evidence, .. } => {
             if let Some(f) = cx.drop_fn(&t) {
+                // a `drop` that asks or gives runs only where it is called
+                let free = cx.signature(f).is_some_and(|sig| {
+                    let s = bind(&sig.type_params, args);
+                    s.is_ok_and(|s| {
+                        super::drops_freely(&close_sig(cx, &sig, &s, &vec![])).is_some()
+                    })
+                });
+                if !free {
+                    return;
+                }
                 out.push(c::Target {
                     callee: Callee::Fn { g: f.into() },
                     types: args.clone(),
@@ -3520,6 +3588,15 @@ fn requirement(cx: &Cx<'_>, name: &str) -> Option<Requirement> {
     let sig = cx.signature(name)?;
     if sig.type_params.is_empty() || sig.intrinsic.is_some() {
         return None;
+    }
+    // What a type's `drop` asks and gives is known only at the type, so a
+    // function that ends values of any type is specialized.
+    let ends = |p: &c::TyParam| {
+        let drop = c::kernel::drop_trait(cx.p);
+        drop.is_some_and(|d| p.bounds.iter().any(|b| b.r#trait == d.name))
+    };
+    if sig.type_params.iter().any(ends) {
+        return Some(Requirement::concrete());
     }
     // The shared table ABI only has entries for owned results. Even
     // forwarding a table needs a representable entry for every accessor.
@@ -3582,6 +3659,14 @@ fn requirement(cx: &Cx<'_>, name: &str) -> Option<Requirement> {
         InstanceUse::Lends(target, parts) => {
             concrete |= lends_dynamic_parts(cx, target, &parts);
         }
+        // What the pointer points to takes its arguments as its own types
+        // say. A shared body knows only an address for them.
+        InstanceUse::Pointer(local, declared) => {
+            let params = sig.params.iter().filter(|(x, _)| Some(x.as_str()) == local);
+            let mut types = params.map(|(_, (_, t))| t).chain(declared).peekable();
+            // the type of a borrowed place is not written
+            concrete |= types.peek().is_none() || types.any(mentions_param);
+        }
         InstanceUse::TraitValue(..) => {}
     });
     // No program is built with a value of a type that asks for no alignment.
@@ -3639,6 +3724,11 @@ fn requirement(cx: &Cx<'_>, name: &str) -> Option<Requirement> {
             }
         };
         if types.iter().any(mentions_param) {
+            // an atomic step is one machine operation at a known type and
+            // order
+            needs.concrete |= cx
+                .signature(&g)
+                .is_some_and(|sig| matches!(sig.intrinsic, Some(c::Intrinsic::Atomic { .. })));
             let new_table = cx
                 .signature(&g)
                 .and_then(|sig| needs_new_table(cx, &sig.type_params, &types, vec![], &evidence));

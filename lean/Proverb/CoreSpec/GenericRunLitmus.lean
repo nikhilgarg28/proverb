@@ -667,6 +667,8 @@ def nestedPlaces : List (String × Sg × S) :=
     ("pass_whole", onNest, passOn (call "set_whole" [] [.mut x])),
     ("pass_inner", onNest, passOn (call "set_inner" [] [.mut x1])),
     ("pass_parts", onNest, passOn (call "set_parts" [] [.muts [.field x "0", x1]])),
+    ("pass_leaves", onNest,
+      passOn (call "set_parts" [] [.muts [.field x "0", .field x1 "0", .field x1 "1"] (joins [0, 0, 0, 2, 2])])),
     -- a part of generic type, of which a caller writes back what changed
     ("set_second", { typeParams := [{ name := "T" }], params := [("x", .mut, .tuple [u32, T]), ("v", .val, T)], ret := .owned T },
       .var "old" T <| .assign (loc "old") (.replace x1 (.move (loc "v"))) <| .ret (.move (loc "old")) []),
@@ -699,6 +701,7 @@ def nestedPlacesProgram (P : Program) (f : String) : Program :=
 def nestedPlacesCases : List (String × String) :=
   [ ("written part by part", "set_parts"), ("written at once", "set_whole"), ("read and exchanged", "swap_out"),
     ("passed on", "pass_whole"), ("its inner tuple passed on", "pass_inner"), ("passed on as places", "pass_parts"),
+    ("passed on as nested places", "pass_leaves"),
     ("with a part of generic type", "second_of"), ("passed through a bound", "bump_of") ]
 
 /-! ### Types with no value at run time
@@ -754,13 +757,177 @@ def chosenProgram (P : Program) : Program :=
   program P u32 <| set "a" (ask north) <| set "b" (ask south) <| set "c" (wrap north 3) <| set "d" (wrap south 4) <|
     set "e" (sum "a" "b") <| set "f" (sum "c" "d") <| set "g" (sum "e" "f") <| .ret (.copy (loc "g")) []
 
+/-- Functions called through their addresses. One takes a tuple whose parts
+lie apart at a call, and a generic function calls a pointer whose type names
+its type parameter:
+
+    fn keep(ctx: &mut (u32, u32), n: &u32) -> u32 { ctx.1 = *n; ctx.0 }
+    fn same(ctx: &mut T, n: &u32) -> u32 { *n }      // `T` is u64, then ()
+    fn through<T>(ctx: &mut T, n: &u32, f: fn(&mut T, &u32) -> u32) -> u32 { f(ctx, n) }
+-/
+def pointerCallProgram (base : Program) : Program :=
+  let pair : Ty := .tuple [u32, u32]
+  let params (t : Ty) : List (String × Mode × Ty) := [("ctx", .mut, t), ("n", .shr, u32)]
+  let f (t : Ty) : Ty := .fnPtr [.mut, .shr] [t, u32] u32
+  let address (g : String) (t : Ty) (rest : S) : S :=
+    .var g (f t) <| .assign (loc g) (.use (.fnAddr g [] [])) rest
+  let into (x : String) (v : RVal KTm KTy) (rest : S) : S := .var x u32 <| .assign (loc x) v rest
+  let through (r g : String) (t : Ty) (ctx : String) : S → S :=
+    into r (call "through" [t] [.mut (loc ctx), .shr (loc "n"), .val (.copy (loc g))])
+  let sum (r a b : String) : S → S :=
+    into r (call "add" [] [.val (.copy (loc a)), .val (.copy (loc b))])
+  let P := program base u32 <|
+    into "n" (.use (int 7 32 false)) <|
+    .var "whole" pair <| .assign (loc "whole") (.tuple [int 100 32 false, int 0 32 false]) <|
+    into "x" (.use (int 1000 32 false)) <| into "y" (.use (int 0 32 false)) <|
+    .var "wide" u64 <| .assign (loc "wide") (.use (int 5 64 false)) <|
+    .var "none" (.tuple []) <| .assign (loc "none") (.use (.const .unit)) <|
+    address "keep" pair <| address "same" u64 <| address "same_unit" (.tuple []) <|
+    -- 100, and then 1000, which leaves 7 in `y`
+    into "a" (.callPtr (.copy (loc "keep")) [.mut (loc "whole"), .shr (loc "n")]) <|
+    into "b" (.callPtr (.copy (loc "keep")) [.muts [loc "x", loc "y"], .shr (loc "n")]) <|
+    through "c" "keep" pair "whole" <| through "d" "same" u64 "wide" <|
+    through "e" "same_unit" (.tuple []) "none" <|
+    sum "s1" "a" "b" <| sum "s2" "s1" "c" <| sum "s3" "s2" "d" <| sum "s4" "s3" "e" <|
+    into "left" (.use (.copy (.field (loc "whole") "1"))) <|
+    sum "s5" "s4" "left" <| sum "s6" "s5" "y" <| .ret (.copy (loc "s6")) []
+  let c (t : Ty) : Sg := { params := params t, ret := .owned u32 }
+  { P with
+    fns := [("keep", c pair), ("same", c u64), ("same_unit", c (.tuple [])),
+      ("through", { typeParams := [{ name := "T" }], params := params T ++ [("f", .val, f T)], ret := .owned u32 })]
+      ++ P.fns
+    bodies := [("keep", .unpack (loc "ctx") <| .clear (.field (loc "ctx") "1") <|
+        .assign (.field (loc "ctx") "1") (.use (.copy (loc "n"))) <| .pack (loc "ctx") [] <|
+        .ret (.copy (.field (loc "ctx") "0")) []),
+      ("same", .ret (.copy (loc "n")) []), ("same_unit", .ret (.copy (loc "n")) []),
+      ("through", into "r" (.callPtr (.copy (loc "f")) [.mut (loc "ctx"), .shr (loc "n")]) <|
+        .ret (.copy (loc "r")) [])] ++ P.bodies }
+
+/-! ### `Merged` places (`core.check.merged`)
+
+At run time a `Merged` is the pair of its sides, which may be one place. -/
+
+def mergedDecl : StructDecl :=
+  { name := "Merged", merged := true
+    typeParams := [{ name := "A", maybeLinear := true }, { name := "B", maybeLinear := true }]
+    fields := [(leftSide, .param "A"), (rightSide, .param "B")] }
+
+def mergedInner : Ty := .named "Merged" [inner, u32] [] []
+
+def mergedFns : List (String × Sg × S) :=
+  let onMerged : Sg := { params := [("m", .mut, mergedInner)], ret := .owned u32 }
+  let m := loc "m"
+  let l := Place.field (.field m leftSide) "0"
+  let r := Place.field m rightSide
+  let put (x : String) (p : Place KTm KTy) (o : Operand KTm KTy) (rest : S) : S :=
+    .var x u32 <| .assign (loc x) (.replace p o) rest
+  [ -- the right side is written, then the left, and the right is read again
+    ("write_sides", onMerged, put "old" r (int 7 32 false) <|
+      .var "s" u32 <| .assign (loc "s") (call "add" [] [.val (.copy l), .val (int 1 32 false)]) <|
+      put "was" l (.copy (loc "s")) <| .ret (.copy r) []),
+    ("pass_merged", onMerged, passOn (call "write_sides" [] [.mut m])),
+    ("pass_sides", onMerged,
+      passOn (call "write_sides" [] [.muts [.field m leftSide, r] [.place, .place, .merged]])),
+    ("read_sides", { onMerged with params := [("m", .shr, mergedInner)] },
+      passOn (call "add" [] [.val (.copy l), .val (.copy r)])),
+    ("lend_shared", onMerged, .var "w" u32 <| .assign (loc "w") (call "write_sides" [] [.mut m]) <|
+      passOn (call "read_sides" [] [.shr m])) ]
+
+/-- `main` lends `f` a tuple and `right`, one place for the tuple's first
+part when `right` is that part, and returns the sum of the result and of what
+the places then hold. -/
+def mergedProgram (P : Program) (f : String) (right : Place KTm KTy) : Program :=
+  let P := { P with
+    structs := P.structs ++ [mergedDecl]
+    fns := P.fns ++ mergedFns.map (fun (n, s, _) => (n, s))
+    bodies := P.bodies ++ mergedFns.map (fun (n, _, b) => (n, b)) }
+  let b := loc "b"
+  program P u32 <| .var "a" u32 <| .assign (loc "a") (.use (int 10 32 false)) <|
+    .var "b" inner <| .assign b (.tuple [int 20 32 false, int 30 64 false]) <|
+    .var "r" u32 <| .assign (loc "r") (call f [] [.muts [b, right] [.place, .place, .merged]]) <|
+    .var "s" u32 <| .assign (loc "s") (call "add" [] [.val (.copy (loc "a")), .val (.copy (.field b "0"))]) <|
+    .var "t" u32 <| .assign (loc "t") (call "add" [] [.val (.copy (loc "r")), .val (.copy (loc "s"))]) <|
+    .ret (.copy (loc "t")) []
+
+def mergedRuns (base : Program) : List (String × Program) :=
+  ["write_sides", "pass_merged", "pass_sides", "lend_shared"].flatMap fun f =>
+    [(s!"merged places, {f}, one place for both sides", mergedProgram base f (.field (loc "b") "0")),
+      (s!"merged places, {f}, a place for each side", mergedProgram base f (loc "a"))]
+
+/-! ### The contract of `Drop` (`core.check.drop-def`)
+
+A drop is a call that takes the value and borrows what its `drop` needs:
+```
+struct Entry { n: u32 }
+impl Drop for Entry {
+  type Needs = (); type NeedsMut = u32; type Gives = u32;
+  fn drop(&mut self, r: &(), w: &mut u32) -> u32 { let old = *w; *w = old + self.n; old }
+}
+struct Plain { n: u32 }                    // meets `Drop` as every `Discard` type does
+fn finish<T: ?Discard + Drop>(x: T, r: &T::Needs, w: &mut T::NeedsMut) -> T::Gives { x.drop(r, w) }
+```
+-/
+
+/-- `main` ends one `Entry` in a generic body and one by its own `drop`, and
+a `Plain` and a `Guard`, whose drop asks for nothing, in the generic one:
+`1`, `6` and at last `11` are in the total. -/
+def dropContractProgram (P : Program) : Program :=
+  let named (n : String) : Ty := .named n [] [] []
+  let unitT : Ty := .tuple []
+  let entry := named "Entry"
+  let out (N : String) (t : Ty) : Ty := .assoc "Drop" N [t] [] []
+  let sig (ps : List TyParam) (m : Mode) (self r w g : Ty) : Sg :=
+    { typeParams := ps, params := [("self", m, self), ("r", .shr, r), ("w", .mut, w)], ret := .owned g
+      dropDef := m == .mut }
+  let self : Ty := .param "Self"
+  let impl (name : String) (ty w g : Ty) (f : String) : Impl :=
+    { name, ty, trait := "Drop", witness := star, members := [("drop", f)]
+      assocTys := [("Needs", unitT), ("NeedsMut", w), ("Gives", g)] }
+  let set (x : String) (t : Ty) (r : RVal KTm KTy) (rest : S) : S := .var x t (.assign (loc x) r rest)
+  let n : Place KTm KTy := .field (loc "self") "n"
+  let dropTrait : TraitDecl :=
+    { name := "Drop", assocs := ["Needs", "NeedsMut", "Gives"]
+      interface := .lam (.sort 1) (.lam (.sort 1) (.lam (.sort 1) (.lam (.sort 1) boolTy)))
+      members := [("drop", sig [] .mut self (out "Needs" self) (out "NeedsMut" self) (out "Gives" self))] }
+  let P := { P with
+    structs := (P.structs.filter (·.name != "Guard")) ++
+      [{ guardDecl with drop := some "guard_ends" }, { name := "Entry", fields := [("n", u32)], drop := some "entry_drop" },
+        { name := "Plain", fields := [("n", u32)] }]
+    traits := P.traits ++ [dropTrait]
+    impls := P.impls ++ [impl "drop_entry" entry u32 u32 "entry_drop", impl "drop_guard" guard unitT unitT "guard_ends"]
+    fns := P.fns ++ [("entry_drop", sig [] .mut entry unitT u32 u32), ("guard_ends", sig [] .mut guard unitT unitT unitT),
+      ("finish", sig [{ name := "T", maybeLinear := true, bounds := ["Drop"] }] .val T (out "Needs" T) (out "NeedsMut" T)
+        (out "Gives" T))]
+    bodies := P.bodies ++ [
+      ("entry_drop", set "s" u32 (call "add" [] [.val (.copy (loc "w")), .val (.copy n)]) <|
+        set "old" u32 (.replace (loc "w") (.copy (loc "s"))) <| .ret (.copy (loc "old")) []),
+      ("guard_ends", .ret (.const .unit) []),
+      ("finish", set "g" (out "Gives" T)
+        (.call { callee := .member "Drop" [T] "drop", evidence := [.bound T 0 []] }
+          [.val (.move (loc "self")), .shr (loc "r"), .mut (loc "w")] [] [] []) <| .ret (.move (loc "g")) [])] }
+  let new (x : String) (t : Ty) (k : Int) : S → S := set x t (.struct t [("n", int k 32 false)] [])
+  let ends (x : String) (t : Ty) (ev : Ev) (w : String) : RVal KTm KTy :=
+    .call { callee := .fn "finish", types := [t], evidence := [ev] }
+      [.val (.move (loc x)), .shr (loc "unit"), .mut (loc w)] [] [] []
+  let sum (a b : String) : RVal KTm KTy := call "add" [] [.val (.copy (loc a)), .val (.copy (loc b))]
+  program P u32 <| set "total" u32 (.use (int 1 32 false)) <| set "unit" unitT (.use (.const .unit)) <|
+    set "none" unitT (.use (.const .unit)) <| new "a" entry 5 <| new "b" entry 5 <| new "c" (named "Plain") 7 <| new "d" guard 8 <|
+    set "x" u32 (ends "a" entry (.impl "drop_entry" [] [] []) "total") <|
+    set "y" u32 (call "entry_drop" [] [.val (.move (loc "b")), .shr (loc "unit"), .mut (loc "total")]) <|
+    set "u" unitT (ends "c" (named "Plain") (.impl discardImplName [named "Plain"] [] []) "none") <|
+    set "v" unitT (ends "d" guard (.impl "drop_guard" [] [] []) "none") <|
+    set "s" u32 (sum "x" "y") <| set "t" u32 (sum "s" "total") <| .ret (.copy (loc "t")) []
+
 def programs (base : Program) : List (String × Program) :=
   (cases.map fun (name, R, body) => (s!"generic runs, {name}", program base R body))
     ++ [("generic runs, a function called at two lengths of an array inside an enum", lengthsProgram base),
+      ("generic runs, calls through the addresses of functions", pointerCallProgram base),
       ("generic runs, a scope entered through a bound", scopeProgram base),
       ("generic runs, a tuple of scopes entered through a bound", scopeProgram base true),
-      ("generic runs, types with no value at run time choose what runs", chosenProgram base)]
-    ++ nestedPlacesCases.map fun (name, f) =>
-      (s!"generic runs, a nested tuple of places lent by &mut, {name}", nestedPlacesProgram base f)
+      ("generic runs, types with no value at run time choose what runs", chosenProgram base),
+      ("generic runs, values end by drops that borrow and give", dropContractProgram base)]
+    ++ (nestedPlacesCases.map fun (name, f) =>
+      (s!"generic runs, a nested tuple of places lent by &mut, {name}", nestedPlacesProgram base f))
+    ++ mergedRuns base
 
 end Proverb.CoreSpec.Kernel.GenericRunLitmus

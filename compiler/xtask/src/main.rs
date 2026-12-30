@@ -92,12 +92,24 @@ fn main() -> ExitCode {
                 flag(&args, "--only").as_deref(),
                 args.iter().any(|a| a == "--verbose"),
             ),
-            Some(stage) => reference::compare(
-                &root,
-                stage,
-                flag(&args, "--only").as_deref(),
-                args.iter().any(|a| a == "--verbose"),
-            ),
+            Some(stage) => {
+                let bits = flag(&args, "--pointer-bits");
+                if (args.iter().any(|a| a == "--pointer-bits") && bits.is_none())
+                    || bits
+                        .as_ref()
+                        .is_some_and(|b| stage != "types" || !["32", "64"].contains(&b.as_str()))
+                {
+                    eprintln!("error: `--pointer-bits` is 32 or 64, for the stage `types`");
+                    std::process::exit(2);
+                }
+                reference::compare(
+                    &root,
+                    stage,
+                    flag(&args, "--only").as_deref(),
+                    args.iter().any(|a| a == "--verbose"),
+                    bits.map(|b| b.parse().expect("it is 32 or 64")),
+                )
+            }
             None => usage(),
         },
         Some("diff-unfolding") => unfolding::compare(&root),
@@ -213,7 +225,8 @@ fn usage() -> bool {
          \x20 shared-input <output.json> [--only <text>] [--fixtures]\n\
          \x20 shared-lower <case-list.json> <output.json>\n\
          \x20 lean-compare <stage> [--only <text>] [--verbose]\n\
-         \x20                           a stage against its Lean reference (resolve, types, instances, ..)\n\
+         \x20                           a stage against its Lean reference (resolve, types, instances, ..);\n\
+         \x20                           types: for both pointer widths, or --pointer-bits 32 or 64\n\
          \x20 bench [--record] [--note <text>] [--only <program>]\n\
          \x20                           time the core checker; --record adds to perf/log.jsonl\n\
          \x20 bench-backends [--functions N] [--units N] [--threads N] [--runs N] [--record] [--note TEXT]\n\

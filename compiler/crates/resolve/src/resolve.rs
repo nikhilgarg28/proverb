@@ -1839,7 +1839,17 @@ impl<'w> R<'w> {
                     .map(|id| self.w.item(*id))
                     .filter(|item| item.module != self.f.module)
             };
-            let elsewhere = same_name().find(|item| self.w.visible(item, self.id));
+            // One that an import can reach: another package's only through
+            // modules that it exports. `foundation` is what std is made of,
+            // so a name that std has too is meant from there.
+            let here = self.w.module(self.f.module).package;
+            let elsewhere = same_name()
+                .filter(|item| {
+                    self.w.visible(item, self.id)
+                        && (self.w.module(item.module).package == here
+                            || self.w.exported_module(item.module))
+                })
+                .min_by_key(|item| self.w.module(item.module).path[0] == "foundation");
             let hidden = same_name().find(|item| !self.w.visible(item, self.id));
             if m.gone.is_some() {
                 // the declaration that is out of scope is the likely intent
@@ -3924,7 +3934,12 @@ impl<'w> R<'w> {
     fn walk(&mut self, n: Node<'w>) {
         match n.kind() {
             k if k.is_token() => {}
-            Kind::Error | Kind::Attr | Kind::Vis | Kind::UseItem | Kind::TrustedNote => {}
+            Kind::Error
+            | Kind::Attr
+            | Kind::Vis
+            | Kind::UseItem
+            | Kind::TrustedNote
+            | Kind::OpenMark => {}
             Kind::AssumeExpr => {
                 let diagnostic = if let Some((declaration, marker)) = self.trusted_body {
                     self.owned_assumptions.push(crate::AssumptionSite {

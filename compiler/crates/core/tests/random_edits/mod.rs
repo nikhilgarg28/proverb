@@ -55,7 +55,19 @@ fn corpus() -> Vec<Value> {
             && p["scopeTrait"].is_null()
             && p["scopeTraitMut"].is_null()
     };
-    let mut all: Vec<_> = programs.filter(followed).collect();
+    // Programs side by side would declare more than one `Merged`, so only
+    // those that name it do.
+    let without_merged = |mut p: Value| {
+        let structs = p["structs"].as_array_mut().map(std::mem::take);
+        let (merged, others): (Vec<_>, Vec<_>) =
+            (structs.into_iter().flatten()).partition(|d| d["merged"].as_bool() == Some(true));
+        p["structs"] = Value::Array(others);
+        let named = |d: &Value| p.to_string().contains(&d["name"].to_string());
+        let kept: Vec<_> = merged.into_iter().filter(|d| named(d)).collect();
+        p["structs"].as_array_mut().unwrap().extend(kept);
+        p
+    };
+    let mut all: Vec<_> = programs.filter(followed).map(without_merged).collect();
     all.extend((0..4).map(colors));
     all
 }
@@ -125,7 +137,7 @@ fn renamed(p: &Value, prefix: &str) -> Value {
             Value::Array(items) => items.iter_mut().for_each(|v| rename(v, own, prefix)),
             // These hold words of the format, which can also be names.
             Value::Object(items) => (items.iter_mut())
-                .filter(|(key, _)| !["op", "intrinsic"].contains(&key.as_str()))
+                .filter(|(key, _)| !["op", "intrinsic", "order"].contains(&key.as_str()))
                 .for_each(|(_, v)| rename(v, own, prefix)),
             _ => {}
         }

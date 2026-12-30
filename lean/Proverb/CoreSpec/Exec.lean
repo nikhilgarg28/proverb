@@ -68,6 +68,8 @@ deriving instance BEq for Hold
 (`Logic.hasType`, `Logic.conv`, `Logic.convTy`, and the predicates of
 `Decls`). -/
 structure Oracle (Tm LT : Type) where
+  /-- `Decls.lentOnly`. -/
+  lentOnly : CTy Tm LT → Bool := fun _ => false
   memberBounds : Target Tm LT → Bool
   /-- Whether an instantiated logical component is a proof. -/
   proofType : List (String × LT) → LT → Bool
@@ -90,6 +92,8 @@ structure Oracle (Tm LT : Type) where
   linear : CTy Tm LT → Bool := fun _ => false
   /-- `Decls.dropImpl`. -/
   dropImpl : CTy Tm LT → Bool := fun _ => false
+  /-- `Decls.partsDiscard`. -/
+  partsDiscard : CTy Tm LT → Bool := fun _ => true
   complete : CTy Tm LT → Bool
   erasable : CTy Tm LT → Bool
   /-- `Decls.sealedFrom`. -/
@@ -184,7 +188,7 @@ def pathSep : List (RProj Tm) → List (RProj Tm) → Option (Sep LT)
     if a = b then pathSep p q
     else
       match a, b with
-      | .field _, .field _ => some .disjoint
+      | .field f, .field g => if otherSide f = some g then some .overlap else some .disjoint
       | .elem i, .elem j => some (.given (K.ne i j))
       | .elem i, .range lo hi => some (.given (K.outside i lo hi))
       | .range lo hi, .elem i => some (.given (K.outside i lo hi))
@@ -284,7 +288,7 @@ def replace : CTy Tm LT → Content Tm LT → List (RProj Tm) → Content Tm LT 
     else throw (err "core.check.call.part" "the path leaves the value or goes through a field a sibling's type mentions")
   | _, _, _, _ => throw (err "core.check.move" "a part of a whole value is not moved-out or opened; unpack first")
 
-/-- `Writes`. -/
+/-- `WritesHere`. -/
 def writesHere (S : State Tm LT) (p : RPlace Tm) (c : Content Tm LT) : Chk (State Tm LT) :=
   match p.root with
   | .stat x => throw (err "core.check.static" s!"the static {x} is not written")
@@ -295,17 +299,39 @@ def writesHere (S : State Tm LT) (p : RPlace Tm) (c : Content Tm LT) : Chk (Stat
       let c1 ← replace K D O l.ty l.content p.path c
       pure ((S.setContent x c1).forget p)
 
+/-- The next fresh name, checked to be unused in `S`. -/
+def fresh (S : State Tm LT) : M Tm LT String := do
+  let g ← get
+  let x := s!"%{g.next}"
+  set { g with next := g.next + 1 }
+  if x ∈ S.names then throw (err "core.ctx" s!"the name {x} is taken") else pure x
+
+/-- `Unknown`. -/
+def unknown (x : String) (S : State Tm LT) :
+    List (List (RProj Tm) × CTy Tm LT) → M Tm LT (State Tm LT)
+  | [] => pure S
+  | (q, T) :: rest => do
+    let w ← fresh S
+    let S1 ← writesHere K D O (S.addLogic [(w, K.snap T)]) ⟨.loc x, q⟩ (.whole (K.var w))
+    unknown x S1 rest
+
 /-- `Writes`: a write through a payload a `case` fixed first sets the place
-to the arm's value of it. -/
-def writes (S : State Tm LT) (p : RPlace Tm) (c : Content Tm LT) : Chk (State Tm LT) :=
-  match S.payloadUnder p with
-  | none => writesHere K D O S p c
-  | some e => do
-    let S0 ← writesHere K D O S e.1 (.whole e.2.2)
-    writesHere K D O S0 p c
+to the arm's value of it, and one in a side of a `Merged` leaves nothing
+known of the other. -/
+def writes (S : State Tm LT) (p : RPlace Tm) (c : Content Tm LT) : M Tm LT (State Tm LT) := do
+  let S1 ← match S.payloadUnder p with
+    | none => writesHere K D O S p c
+    | some e => do
+      let S0 ← writesHere K D O S e.1 (.whole e.2.2)
+      writesHere K D O S0 p c
+  let .loc x := p.root | pure S1
+  let some l := S.lookup x | pure S1
+  let some qs := twins D l.ty [] p.path
+    | throw (err "core.check.merged" "the other side of the place written has no type")
+  unknown K D O x S1 qs
 
 /-- `WritesAll`. -/
-def writesAll (S : State Tm LT) : List (RPlace Tm × Tm) → Chk (State Tm LT)
+def writesAll (S : State Tm LT) : List (RPlace Tm × Tm) → M Tm LT (State Tm LT)
   | [] => pure S
   | (p, t) :: rest => do
     let S1 ← writes K D O S p (.whole t)
@@ -448,11 +474,47 @@ def memOpOk (op : MemOp) (sig : FnSig Tm LT) (phantom : CTy Tm LT → Bool)
     match sig.ret with | .owned r => usize r | _ => false
   | _, _, _ => false
 
+/-- The signature has the run-time shape of the atomic step (`mach.atomic`):
+the pointer, the values, the orders, and then only parameters with no run-time
+part. An order is a value of a type parameter of its own. What the step gives
+is the only part of the result with bytes. -/
+def atomicOk (op : AtomicOp) (sig : FnSig Tm LT) (phantom : CTy Tm LT → Bool) : Bool :=
+  let ps : List (Mode × CTy Tm LT) := sig.params.map (fun (_, m, t) => (m, t))
+  let own (a : String) : Bool := sig.typeParams.any (·.name == a)
+  let place : Option String := match ps.head? with
+    | some (Mode.val, CTy.ptr (CTy.param a)) => if own a then some a else none
+    | _ => none
+  let value : Mode × CTy Tm LT → Bool
+    | (Mode.val, .param a) => some a == place
+    | _ => false
+  let order : Mode × CTy Tm LT → Bool
+    | (Mode.val, .param a) => own a && some a != place
+    | _ => false
+  let first := if op == .fence then 0 else 1
+  let gives : List (CTy Tm LT) := match sig.ret with
+    | .owned (.tuple ts _) => ts.filter (!phantom ·)
+    | .owned t => if phantom t then [] else [t]
+    | _ => []
+  let value? : CTy Tm LT → Bool := fun t => value (Mode.val, t)
+  !sig.erased && !sig.cAbi && (sig.ret matches .owned _) &&
+  (op == .fence || place.isSome) && ps.length ≥ op.own &&
+  ((ps.drop first).take op.values).all value &&
+  ((ps.drop (first + op.values)).take op.orders).all order &&
+  (ps.drop op.own).all (fun (m, t) => m != Mode.mut && phantom t) &&
+  (match op, gives with
+    | .store, [] | .fence, [] => true
+    | .store, _ | .fence, _ => false
+    | .compareExchange, [.bool, t] => value? t
+    | .compareExchange, _ => false
+    | _, [t] => value? t
+    | _, _ => false)
+
 def intrinsicOk (i : Intrinsic) (sig : FnSig Tm LT) (phantom : CTy Tm LT → Bool := fun _ => false)
     (staticMut : CTy Tm LT → Option (CTy Tm LT) := fun _ => none) : Bool :=
   -- A memory operation (`mach.model`) is checked for its runtime shape; its
   -- contract is its declaration's.
   if let .mem op := i then memOpOk op sig phantom staticMut else
+  if let .atomic op := i then atomicOk op sig phantom else
   let proofs (m : OpMode) := if m == .proved then 1 else 0
   let result (m : OpMode) (a r : CTy Tm LT) : Bool :=
     if m == .overflowing then
@@ -558,6 +620,8 @@ def closedGives (S : State Tm LT) (closed : List String) (args : List (LArg Tm L
 /-- `Instantiates`. -/
 def instantiate (L : List (String × LT)) (typeParams : List (TyParam Tm LT))
     (generic : List (String × LT)) (f : Target Tm LT) : Chk (Inst Tm LT) := do
+  need ((f.callee.args ++ f.types).all fun T => !O.lentOnly T)
+    (err "core.check.merged" "a type that is only lent is given for a type parameter")
   need (f.types.length == typeParams.length) (err "core.check.call" "the number of type arguments differs")
   need (kindsMatch typeParams f.types)
     (err "core.check.const" "a const argument stands for a type, or a type for a const argument")
@@ -656,13 +720,13 @@ def termHere (S : State Tm LT) (t : Tm) (A : LT) : M Tm LT Tm := do
 
 /-- `ApartFrom`: the proofs left after one use is set against the later
 ones. -/
-def apartFrom (S : State Tm LT) (a : RPlace Tm × Mode) :
-    List (RPlace Tm × Mode) → List Tm → M Tm LT (List Tm)
+def apartFrom (S : State Tm LT) (a : Use Tm) :
+    List (Use Tm) → List Tm → M Tm LT (List Tm)
   | [], us => pure us
   | b :: rest, us =>
-    if a.2 == .shr && b.2 == .shr then apartFrom S a rest us
+    if a.mode == .shr && b.mode == .shr || waysMerged a.way b.way then apartFrom S a rest us
     else
-      match placeSep K a.1 b.1, us with
+      match placeSep K a.place b.place, us with
       | some .disjoint, us => apartFrom S a rest us
       | some (.given P), u :: us' => do
         let u ← termHere K O S u P
@@ -672,7 +736,7 @@ def apartFrom (S : State Tm LT) (a : RPlace Tm × Mode) :
       | _, _ => throw (err "core.check.apart" "two places overlap")
 
 /-- `ApartAll`. -/
-def apartAll (S : State Tm LT) : List (RPlace Tm × Mode) → List Tm → M Tm LT Unit
+def apartAll (S : State Tm LT) : List (Use Tm) → List Tm → M Tm LT Unit
   | [], [] => pure ()
   | [], _ :: _ => throw (err "core.check.apart" "a proof is given for no pair")
   | a :: rest, us => do
@@ -751,6 +815,7 @@ def operand (S : State Tm LT) : Operand Tm LT → M Tm LT (CTy Tm LT × Tm × St
     let .whole t := c | throw (err "core.check.copy" "the place is not whole")
     need (O.copy T) (err "core.check.copy" "the type is not Copy")
     need (!T.unsized) (err "core.ctx.unsized" "an unsized place is not copied")
+    need (!O.lentOnly T) (err "core.check.merged" "a place that is only lent is not copied")
     need (canRead K S rp) (err "core.check.hold" "the place is held by &mut")
     pure (T, t, S)
   | .move p => do
@@ -758,6 +823,7 @@ def operand (S : State Tm LT) : Operand Tm LT → M Tm LT (CTy Tm LT × Tm × St
     let .whole t := c | throw (err "core.check.move" "the place is not whole")
     need (!O.copy T) (err "core.check.move" "the type is Copy")
     need (!T.unsized) (err "core.ctx.unsized" "an unsized place is not moved")
+    need (!O.lentOnly T) (err "core.check.merged" "a place that is only lent is not moved")
     need (!T.isLogical) (err "core.check.put" "a place of permission type is not moved")
     need (canWrite K S rp) (err "core.check.hold" "the place is held, or is not the function's to move")
     let S' ← writes K D O S rp .moved
@@ -809,13 +875,6 @@ def operandUses (S : State Tm LT) : Operand Tm LT → M Tm LT (List (RPlace Tm �
 
 /-! ## Arguments -/
 
-/-- The next fresh name, checked to be unused in `S`. -/
-def fresh (S : State Tm LT) : M Tm LT String := do
-  let g ← get
-  let x := s!"%{g.next}"
-  set { g with next := g.next + 1 }
-  if x ∈ S.names then throw (err "core.ctx" s!"the name {x} is taken") else pure x
-
 /-- `LentOk`: how the place `p`, resolved to `rp` of type `T`, is written
 after a call that takes it by `&mut`. -/
 def lent (S : State Tm LT) (p : Place Tm LT) (rp : RPlace Tm) (T : CTy Tm LT) :
@@ -842,6 +901,12 @@ def grouped (S : State Tm LT) (x : String) : Grouped Tm (CTy Tm LT × Tm) → CT
     need (O.convTy S.logic [] T U) (err "core.check.call" s!"the argument for {x} has another type")
     pure t
   | .node parts es, U => do
+    if let some (A, B) := D.sides U then
+      let [g, h] := parts | throw (err "core.check.merged" s!"the argument for {x} does not give the two sides")
+      need es.isEmpty (err "core.check.merged" s!"proofs are passed for {x}, which has none")
+      let a ← grouped S x g A
+      let b ← grouped S x h B
+      return K.struct U [(leftSide, a), (rightSide, b)]
     let T@(.tuple Us ps) := O.norm U
       | throw (err "core.check.call" s!"the argument for {x} has another type")
     let some fs := D.fieldsOf T
@@ -878,7 +943,7 @@ end
 
 /-- `ArgsOk`. -/
 def args (S : State Tm LT) : List (Arg Tm LT) → List (String × Mode × CTy Tm LT) → Inst Tm LT →
-    M Tm LT (State Tm LT × Inst Tm LT × List (RPlace Tm × Tm) × List (RPlace Tm × Mode) ×
+    M Tm LT (State Tm LT × Inst Tm LT × List (RPlace Tm × Tm) × List (Use Tm) ×
       List (RPlace Tm × Mode))
   | [], [], σ => pure (S, σ, [], [], [])
   | .val o :: as, (x, .val, P) :: ps, σ => do
@@ -886,14 +951,14 @@ def args (S : State Tm LT) : List (Arg Tm LT) → List (String × Mode × CTy Tm
     let (T, t, S1) ← operand K D O S o
     need (O.convTy S.logic [] T (K.substTy σ P)) (err "core.check.call" s!"the argument for {x} has another type")
     let (S2, σ2, ws, used, held) ← args S1 as ps (σ.bind x t)
-    pure (S2, σ2, ws, u ++ used, held)
+    pure (S2, σ2, ws, u.map .plain ++ used, held)
   | .shr p :: as, (x, .shr, P) :: ps, σ => do
     let (rp, T, c) ← place K D O S p
     let .whole t := c | throw (err "core.check.call" s!"the place passed for {x} is not whole")
     need (canRead K S rp) (err "core.check.hold" s!"the place passed for {x} is held by &mut")
     need (O.convTy S.logic [] T (K.substTy σ P)) (err "core.check.call" s!"the argument for {x} has another type")
     let (S2, σ2, ws, used, held) ← args S as ps (σ.bind x t)
-    pure (S2, σ2, ws, (rp, .shr) :: used, (rp, .shr) :: held)
+    pure (S2, σ2, ws, .plain (rp, .shr) :: used, (rp, .shr) :: held)
   | .mut p :: as, (x, .mut, P) :: ps, σ => do
     let (rp, T, c) ← place K D O S p
     let .whole t := c | throw (err "core.check.call" s!"the place passed for {x} is not whole")
@@ -903,7 +968,7 @@ def args (S : State Tm LT) : List (Arg Tm LT) → List (String × Mode × CTy Tm
     let v ← fresh S
     let (S2, σ2, ws, used, held) ←
       args (S.addLogic [(v, K.snap l.ty)]) as ps ((σ.bind x t).bind (finalName x) (l.final (K.var v)))
-    pure (S2, σ2, (l.place, K.var v) :: ws, (rp, .mut) :: used, (rp, .mut) :: held)
+    pure (S2, σ2, (l.place, K.var v) :: ws, .plain (rp, .mut) :: used, (rp, .mut) :: held)
   | .shrs qs :: as, (x, .shr, P) :: ps, σ => do
     let parts ← qs.mapM fun q => do
       let (rp, T, c) ← place K D O S q
@@ -913,7 +978,7 @@ def args (S : State Tm LT) : List (Arg Tm LT) → List (String × Mode × CTy Tm
     let T := CTy.tuple (parts.map (·.2.1))
     need (O.convTy S.logic [] T (K.substTy σ P)) (err "core.check.call" s!"the argument for {x} has another type")
     let (S2, σ2, ws, used, held) ← args S as ps (σ.bind x (K.tuple T (parts.map (·.2.2))))
-    pure (S2, σ2, ws, parts.map (fun e => (e.1, Mode.shr)) ++ used,
+    pure (S2, σ2, ws, parts.map (fun e => .plain (e.1, Mode.shr)) ++ used,
       parts.map (fun e => (e.1, Mode.shr)) ++ held)
   | .group qs shape proofs :: as, (x, .shr, P) :: ps, σ => do
     let parts ← qs.mapM fun q => do
@@ -925,24 +990,28 @@ def args (S : State Tm LT) : List (Arg Tm LT) → List (String × Mode × CTy Tm
       | throw (err "core.check.place-tuple" "invalid shared tuple shape")
     let t ← grouped K D O S x g (K.substTy σ P)
     let (S2, σ2, ws, used, held) ← args S as ps (σ.bind x t)
-    pure (S2, σ2, ws, parts.map (fun e => (e.1, Mode.shr)) ++ used,
+    pure (S2, σ2, ws, parts.map (fun e => .plain (e.1, Mode.shr)) ++ used,
       parts.map (fun e => (e.1, Mode.shr)) ++ held)
-  | .muts qs :: as, (x, .mut, P) :: ps, σ => do
+  | .muts qs shape :: as, (x, .mut, P) :: ps, σ => do
     let parts ← qs.mapM fun q => do
       let (rp, T, c) ← place K D O S q
       let .whole t := c | throw (err "core.check.place-tuple" s!"a part passed for {x} is not whole")
       need (canWrite K S rp) (err "core.check.hold" s!"a part passed for {x} is held, or is not exclusive")
       pure (rp, T, t, ← lent K D O S q rp T)
-    let T := CTy.tuple (parts.map (·.2.1))
+    let shape := mutShape qs.length shape
+    let bad := err "core.check.place-tuple" "invalid shape of a tuple of places"
+    let some (T, t) := lentTuple K D shape (parts.map fun e => (e.2.1, e.2.2.1)) | throw bad
     need (O.convTy S.logic [] T (K.substTy σ P)) (err "core.check.call" s!"the argument for {x} has another type")
     let ls := parts.map (·.2.2.2)
     let v ← fresh S
+    let some T' := groupFold (lentTy D) shape (ls.map (·.ty)) | throw bad
+    let some paths := groupPaths qs.length shape | throw bad
+    let news := paths.map (lentPart K (K.var v))
+    let some f := lentFinal K D shape (parts.map (·.2.1)) ls news (K.var v) | throw bad
     let (S2, σ2, ws, used, held) ←
-      args (S.addLogic [(v, K.snap (.tuple (ls.map (·.ty))))]) as ps
-        ((σ.bind x (K.tuple T (parts.map (·.2.2.1)))).bind (finalName x)
-          (lentTuple K (parts.map (·.2.1)) ls (K.var v)))
-    pure (S2, σ2, ls.mapIdx (fun i l => (l.place, lentPart K (K.var v) i)) ++ ws,
-      parts.map (fun e => (e.1, Mode.mut)) ++ used, parts.map (fun e => (e.1, Mode.mut)) ++ held)
+      args (S.addLogic [(v, K.snap T')]) as ps ((σ.bind x t).bind (finalName x) f)
+    pure (S2, σ2, ls.zipWith (fun l t => (l.place, t)) news ++ ws,
+      parts.zipWith (fun e path => ⟨e.1, .mut, x :: path⟩) paths ++ used, parts.map (fun e => (e.1, Mode.mut)) ++ held)
   | _, _, _ => throw (err "core.check.call" "the arguments do not match the parameters")
 
 /-- `LArgsOk`. -/
@@ -1141,6 +1210,8 @@ def enters (base : State Tm LT) (listed : List (Listed Tm)) (params : List (Stri
   need (unavailable.all fun x => (mergeable O base x || moved.contains x) && x ∉ listed.map (·.place))
     (err "core.check.join" "a local that merges as unavailable is not plain and unborrowed, nor moved-out on every path")
   let at_ ← writesAll K D O base (listed.map fun xv => (xv.resolved, K.var xv.var))
+  need (at_.logic.length == base.logic.length)
+    (err "core.check.merged" "a side of a `Merged` is listed apart from the other")
   pure
     { locals := at_.locals.map (fun e =>
         match shaped.lookup e.1 with
@@ -1262,6 +1333,7 @@ def rval (S : State Tm LT) (dest : CTy Tm LT) : RVal Tm LT → M Tm LT (CTy Tm L
   | .struct ty rf lf => do
     let some fs := D.fieldsOf ty | throw (err "core.syntax.statements" "not a struct type")
     need (!O.sealedFrom ty S.module) (err "perm.struct" "the struct is sealed: it is built only in its own module")
+    need (!O.lentOnly ty) (err "core.check.merged" "a type that is only lent has no values")
     need ((fs.filter fun e => !e.2.isLogical).map Prod.fst == rf.map Prod.fst)
       (err "core.syntax.statements" "the runtime fields given are not the struct's")
     need ((fs.filter fun e => e.2.isLogical).map Prod.fst == lf.map Prod.fst)
@@ -1421,7 +1493,7 @@ def yieldedWhole : Content Tm LT → Chk (List Tm)
   | .moved | .anyOpen .. => throw (err "core.check.release" "the yielded place is not whole")
 
 /-- `Releases`. The names `zs` are given for the hold of an accessor call. -/
-def releases (S : State Tm LT) (x : String) (zs : List String) : Chk (State Tm LT) := do
+def releases (S : State Tm LT) (x : String) (zs : List String) : M Tm LT (State Tm LT) := do
   let some h := S.holds.find? (·.name == x) | throw (err "core.check.release" s!"{x} is not a hold in force")
   need (!h.entered || h.exited) (err "core.check.enter.pinned" "the scope entered through the hold has not been exited")
   need (S.held.all fun e => e.1.root != .loc x) (err "core.check.release" "a hold derived from this one is in force")
@@ -1606,16 +1678,22 @@ def dropSelf (sig : FnSig Tm LT) (S : State Tm LT) : Bool :=
   !sig.dropDef ||
     match sig.params.head? with
     | none => false
-    | some (x, _, _) =>
+    | some (x, _, T) =>
       match S.lookup x with
-      | some { content := .whole _, .. } => true
+      | some { content := .moved, .. } => true
+      | some { content := .whole _, .. } => O.partsDiscard T
       | some { content := .opened fs _, .. } =>
         fs.all fun e =>
-          match e.2.2 with
-          | .moved => true
-          | .whole _ => O.plain e.2.1 || O.droppable e.2.1
-          | .opened _ _ | .anyOpen .. => false
+          discardable O e.2.1 e.2.2 || match e.2.2 with
+            | .whole _ => O.droppable e.2.1
+            | _ => false
       | _ => false
+
+/-- `MayTakeApart`. -/
+def mayTakeApart (sig : FnSig Tm LT) (o : Operand Tm LT) (T : CTy Tm LT) : Bool :=
+  !O.dropImpl T || sig.dropDef && match sig.params, o with
+    | (x, _) :: _, .move (.loc y) => decide (x = y)
+    | _, _ => false
 
 /-- `core.check.logical-results`: a return's first `n` gives are the logical
 results' terms, each wanted at its declared type with the earlier ones
@@ -1649,6 +1727,7 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
   | .var x T s => do
     need (decide (x ∉ S.names)) (err "core.syntax.statements" s!"the name {x} is not fresh")
     need (!T.unsized) (err "core.ctx.unsized" "a local of an unsized type")
+    need (!O.lentOnly T) (err "core.check.merged" "a local of a type that is only lent")
     inRest <| checkStmt sig J (S.addLocal x { ty := T, content := .moved }) s
   | .assign p r s => do
     let (rp, T, c) ← place K D O S p
@@ -1692,6 +1771,7 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
     let (rp, T, c) ← place K D O S p
     let some fs := D.fieldsOf T | throw (err "core.check.unpack" "not a struct")
     need (!O.sealedFrom T S.module) (err "perm.struct" "the struct is sealed: its fields are opened only in its own module")
+    need (!O.lentOnly T) (err "core.check.merged" "a place that is only lent is not opened")
     need (canWrite K S rp) (err "core.check.hold" "the place is held, or is not exclusive")
     match c with
     | .whole t =>
@@ -1781,6 +1861,8 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
     let some vs := D.variants T | throw (err "core.check.case" "not an enum or a bool")
     need (arms.map Prod.fst == vs.map Prod.fst) (err "core.check.case" "the arms are not the variants")
     need (decide (h ∉ S.names)) (err "core.check.case" s!"the name {h} is not fresh")
+    need (mayTakeApart O sig o T || arms.all (·.2.1.isNone))
+      (err "core.check.case" "a value with a `drop` of its own is taken apart")
     let mut i := 0
     for a in arms.attach do
       have : sizeOf a.1.2.2 < 1 + sizeOf o + sizeOf h + sizeOf arms := by
@@ -1909,7 +1991,8 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
     need (O.convTy S1.logic [] T R) (err "core.check.return" "the result has another type")
     need (S1.locals.all fun e => !e.2.content.hasAnyOpen)
       (err "core.any.exit" "a trait value is still open at a return; pack it first")
-    need (S1.locals.all fun e => e.2.access != .owned || discardable O e.2.ty e.2.content)
+    need (S1.locals.all fun e =>
+        e.2.access != .owned || sig.dropsSelf e.1 || discardable O e.2.ty e.2.content)
       (err "core.check.return" "a local is neither moved-out nor plain")
     need (dropSelf O sig S1) (err "core.check.drop-def" "self is neither whole nor open with droppable fields")
     need S1.holds.isEmpty (err "core.check.hold.exit" "a hold is in force at a return")
@@ -1959,7 +2042,7 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
     let .whole t := c | throw (err "core.check.hold" "the place is not whole")
     need (!ex || !(rp.root matches .stat _)) (err "core.check.static" "a static is not held by &mut")
     need (!ex || exclusive S rp) (err "core.check.hold" "a &mut hold of a place that is not exclusive")
-    let left ← apartFrom K O S (rp, modeOf ex) S.held us
+    let left ← apartFrom K O S (.plain (rp, modeOf ex)) (S.held.map .plain) us
     need left.isEmpty (err "core.check.apart" "a proof is given for no pair")
     need (decide (x ∉ S.names)) (err "core.check.hold" s!"the name {x} is not fresh")
     inRest <| checkStmt sig J
@@ -2086,7 +2169,7 @@ partial def erasedBody : Stmt Tm LT → Chk Unit
 
 /-- The state a function body is checked from (`FnChecks`). -/
 def entryState (sig : FnSig Tm LT) : State Tm LT :=
-    { locals := sig.params.map fun q =>
+    { locals := sig.called.params.map fun q =>
         (q.1, { ty := q.2.2
                 access := (match q.2.1 with
                   | .val => .owned

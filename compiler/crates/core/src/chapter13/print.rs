@@ -498,7 +498,19 @@ fn arg(st: &Store, a: &Arg) -> String {
                 .map_or_else(|| "?".into(), |g| grouped(st, &g))
         ),
         Arg::Shrs { ps } => format!("&{}", places(st, ps)),
-        Arg::Muts { ps } => format!("&mut {}", places(st, ps)),
+        Arg::Muts { ps, shape } if shape.is_empty() => format!("&mut {}", places(st, ps)),
+        Arg::Muts { ps, shape } => {
+            let parts = ps.iter().map(|p| place(st, p));
+            let joined = super::group_fold(shape, parts, |j, parts| {
+                let name = if j == super::Join::Merged {
+                    "merged"
+                } else {
+                    ""
+                };
+                Some(format!("{name}({})", commas(parts.into_iter())))
+            });
+            format!("&mut {}", joined.unwrap_or_else(|| "?".into()))
+        }
     }
 }
 
@@ -1084,6 +1096,21 @@ fn intrinsic(i: Intrinsic) -> String {
             MemOp::ViaMut => "via_mut",
             MemOp::SizeOf => "size_of",
             MemOp::AlignOf => "align_of",
+        }
+        .into(),
+        Intrinsic::Atomic { op } => match op {
+            AtomicOp::Load => "atomic load",
+            AtomicOp::Store => "atomic store",
+            AtomicOp::Swap => "atomic swap",
+            AtomicOp::CompareExchange => "atomic compare_exchange",
+            AtomicOp::Add => "atomic add",
+            AtomicOp::Sub => "atomic sub",
+            AtomicOp::And => "atomic and",
+            AtomicOp::Or => "atomic or",
+            AtomicOp::Xor => "atomic xor",
+            AtomicOp::Min => "atomic min",
+            AtomicOp::Max => "atomic max",
+            AtomicOp::Fence => "atomic fence",
         }
         .into(),
     }

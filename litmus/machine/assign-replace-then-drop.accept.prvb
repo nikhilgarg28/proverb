@@ -7,7 +7,10 @@ use std::perm::Abort;
 
 struct Res { n: u32 }
 impl Drop for Res {
-    fn drop(&mut self) { }                         // no run result shows the order; step 1i's elaboration test checks it
+    type Needs = ();
+    type NeedsMut = ();
+    type Gives = ();
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { }                         // no run result shows the order; step 1i's elaboration test checks it
 }
 struct Holder { r: Res }
 
