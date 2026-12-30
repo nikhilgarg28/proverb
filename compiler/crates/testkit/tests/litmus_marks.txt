@@ -1136,7 +1136,7 @@ trust-assume/trust-marker-keeps-obligations-variant-3.reject.prvb:7 P0312: repor
 trust-conditional/conditional-result-perm-unmatched.reject.prvb:11 P0312: not yet: this type
 trust-import/const-mark-not-pointer.reject.prvb:7 P0131: reported
 trust-import/const-mark-outside-import.reject.prvb:6 P0131: reported
-trust-import/fixed-width-for-c-name.reject.prvb:6 P0909: stopped: P0908 on line 5
+trust-import/fixed-width-for-c-name.reject.prvb:6 P0909: reported
 trust-import/header-trust-no-binding.reject.prvb:5 P0908: reported
 trust-import/import-without-trusted.reject.prvb:5 P0231: reported
 type-numeric/accessor-dependent-parent.reject.prvb:7 P0313: reported
