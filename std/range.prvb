@@ -15,22 +15,22 @@ use std::logical::ModelOf;
 // (`ops.for.iter`); `let mut r = a..b; for i in &mut r` steps `r` in place,
 // so the loop can state facts about `r` (`ops.for.place`).
 #[attr(Lang { item: "range" })]
-pub struct Range<T> {
+pub struct Range<T: ?Send> {
     pub start: T,
     pub end: T,
 }
 
 // A fresh cursor over the remaining range. The bounds are copied, so the
 // cursor is independent of subsequent changes to the original range.
-impl<T: Copy> Range<T> {
+impl<T: ?Send + Copy> Range<T> {
     pub fn iter(&self) -> Iter<Self, T> {
         Iter { source: Range { start: self.start, end: self.end } }
     }
 }
 
-impl<T> FusedIterator for Range<T> {}
+impl<T: ?Send> FusedIterator for Range<T> {}
 
-impl<T: Copy> Restart for Range<T> {
+impl<T: ?Send + Copy> Restart for Range<T> {
     fn restart(&self) -> Self {
         Range { start: self.start, end: self.end }
     }
@@ -64,6 +64,8 @@ impl Iterator for Range<u8> {
     type Item = u8;
 
     type Needs = ();
+
+    type NeedsMut = ();
 
     fn size_hint(&self) -> (usize, Option<usize>) {
         if self.start >= self.end {
@@ -112,7 +114,7 @@ impl Iterator for Range<u8> {
     }
 
     fn next(&mut self) -> (item: Option<u8>)
-        needs(&())
+        needs(&(), &mut ())
         gives(@(unfold!(Self::step(self, item, final!(self)))))
     {
         if h: self.start < self.end {
@@ -128,7 +130,7 @@ impl Iterator for Range<u8> {
 
 // The same half-open interval is shared by the front and back cursors.
 impl Back for Range<u8> {
-    fn next_back(&mut self) -> Option<u8> needs(&()) {
+    fn next_back(&mut self) -> Option<u8> needs(&(), &mut ()) {
         if h: self.start < self.end {
             self.end = self.end - 1u8;
             Some(self.end)
@@ -156,6 +158,8 @@ impl Iterator for Range<u16> {
     type Item = u16;
 
     type Needs = ();
+
+    type NeedsMut = ();
 
     fn size_hint(&self) -> (usize, Option<usize>) {
         if self.start >= self.end {
@@ -204,7 +208,7 @@ impl Iterator for Range<u16> {
     }
 
     fn next(&mut self) -> (item: Option<u16>)
-        needs(&())
+        needs(&(), &mut ())
         gives(@(unfold!(Self::step(self, item, final!(self)))))
     {
         if h: self.start < self.end {
@@ -220,7 +224,7 @@ impl Iterator for Range<u16> {
 
 // The same half-open interval is shared by the front and back cursors.
 impl Back for Range<u16> {
-    fn next_back(&mut self) -> Option<u16> needs(&()) {
+    fn next_back(&mut self) -> Option<u16> needs(&(), &mut ()) {
         if h: self.start < self.end {
             self.end = self.end - 1u16;
             Some(self.end)
@@ -248,6 +252,8 @@ impl Iterator for Range<u32> {
     type Item = u32;
 
     type Needs = ();
+
+    type NeedsMut = ();
 
     fn size_hint(&self) -> (usize, Option<usize>) {
         if self.start >= self.end {
@@ -296,7 +302,7 @@ impl Iterator for Range<u32> {
     }
 
     fn next(&mut self) -> (item: Option<u32>)
-        needs(&())
+        needs(&(), &mut ())
         gives(@(unfold!(Self::step(self, item, final!(self)))))
     {
         if h: self.start < self.end {
@@ -312,7 +318,7 @@ impl Iterator for Range<u32> {
 
 // The same half-open interval is shared by the front and back cursors.
 impl Back for Range<u32> {
-    fn next_back(&mut self) -> Option<u32> needs(&()) {
+    fn next_back(&mut self) -> Option<u32> needs(&(), &mut ()) {
         if h: self.start < self.end {
             self.end = self.end - 1u32;
             Some(self.end)
@@ -340,6 +346,8 @@ impl Iterator for Range<u64> {
     type Item = u64;
 
     type Needs = ();
+
+    type NeedsMut = ();
 
     fn size_hint(&self) -> (usize, Option<usize>) {
         if self.start >= self.end {
@@ -388,7 +396,7 @@ impl Iterator for Range<u64> {
     }
 
     fn next(&mut self) -> (item: Option<u64>)
-        needs(&())
+        needs(&(), &mut ())
         gives(@(unfold!(Self::step(self, item, final!(self)))))
     {
         if h: self.start < self.end {
@@ -404,7 +412,7 @@ impl Iterator for Range<u64> {
 
 // The same half-open interval is shared by the front and back cursors.
 impl Back for Range<u64> {
-    fn next_back(&mut self) -> Option<u64> needs(&()) {
+    fn next_back(&mut self) -> Option<u64> needs(&(), &mut ()) {
         if h: self.start < self.end {
             self.end = self.end - 1u64;
             Some(self.end)
@@ -432,6 +440,8 @@ impl Iterator for Range<u128> {
     type Item = u128;
 
     type Needs = ();
+
+    type NeedsMut = ();
 
     fn size_hint(&self) -> (usize, Option<usize>) {
         if self.start >= self.end {
@@ -480,7 +490,7 @@ impl Iterator for Range<u128> {
     }
 
     fn next(&mut self) -> (item: Option<u128>)
-        needs(&())
+        needs(&(), &mut ())
         gives(@(unfold!(Self::step(self, item, final!(self)))))
     {
         if h: self.start < self.end {
@@ -496,7 +506,7 @@ impl Iterator for Range<u128> {
 
 // The same half-open interval is shared by the front and back cursors.
 impl Back for Range<u128> {
-    fn next_back(&mut self) -> Option<u128> needs(&()) {
+    fn next_back(&mut self) -> Option<u128> needs(&(), &mut ()) {
         if h: self.start < self.end {
             self.end = self.end - 1u128;
             Some(self.end)
@@ -524,6 +534,8 @@ impl Iterator for Range<usize> {
     type Item = usize;
 
     type Needs = ();
+
+    type NeedsMut = ();
 
     fn size_hint(&self) -> (usize, Option<usize>) {
         if self.start >= self.end {
@@ -572,7 +584,7 @@ impl Iterator for Range<usize> {
     }
 
     fn next(&mut self) -> (item: Option<usize>)
-        needs(&())
+        needs(&(), &mut ())
         gives(@(unfold!(Self::step(self, item, final!(self)))))
     {
         if h: self.start < self.end {
@@ -588,7 +600,7 @@ impl Iterator for Range<usize> {
 
 // The same half-open interval is shared by the front and back cursors.
 impl Back for Range<usize> {
-    fn next_back(&mut self) -> Option<usize> needs(&()) {
+    fn next_back(&mut self) -> Option<usize> needs(&(), &mut ()) {
         if h: self.start < self.end {
             self.end = self.end - 1usize;
             Some(self.end)
@@ -616,6 +628,8 @@ impl Iterator for Range<i8> {
     type Item = i8;
 
     type Needs = ();
+
+    type NeedsMut = ();
 
     fn size_hint(&self) -> (usize, Option<usize>) {
         if self.start >= self.end {
@@ -664,7 +678,7 @@ impl Iterator for Range<i8> {
     }
 
     fn next(&mut self) -> (item: Option<i8>)
-        needs(&())
+        needs(&(), &mut ())
         gives(@(unfold!(Self::step(self, item, final!(self)))))
     {
         if h: self.start < self.end {
@@ -680,7 +694,7 @@ impl Iterator for Range<i8> {
 
 // The same half-open interval is shared by the front and back cursors.
 impl Back for Range<i8> {
-    fn next_back(&mut self) -> Option<i8> needs(&()) {
+    fn next_back(&mut self) -> Option<i8> needs(&(), &mut ()) {
         if h: self.start < self.end {
             self.end = self.end - 1i8;
             Some(self.end)
@@ -708,6 +722,8 @@ impl Iterator for Range<i16> {
     type Item = i16;
 
     type Needs = ();
+
+    type NeedsMut = ();
 
     fn size_hint(&self) -> (usize, Option<usize>) {
         if self.start >= self.end {
@@ -756,7 +772,7 @@ impl Iterator for Range<i16> {
     }
 
     fn next(&mut self) -> (item: Option<i16>)
-        needs(&())
+        needs(&(), &mut ())
         gives(@(unfold!(Self::step(self, item, final!(self)))))
     {
         if h: self.start < self.end {
@@ -772,7 +788,7 @@ impl Iterator for Range<i16> {
 
 // The same half-open interval is shared by the front and back cursors.
 impl Back for Range<i16> {
-    fn next_back(&mut self) -> Option<i16> needs(&()) {
+    fn next_back(&mut self) -> Option<i16> needs(&(), &mut ()) {
         if h: self.start < self.end {
             self.end = self.end - 1i16;
             Some(self.end)
@@ -800,6 +816,8 @@ impl Iterator for Range<i32> {
     type Item = i32;
 
     type Needs = ();
+
+    type NeedsMut = ();
 
     fn size_hint(&self) -> (usize, Option<usize>) {
         if self.start >= self.end {
@@ -848,7 +866,7 @@ impl Iterator for Range<i32> {
     }
 
     fn next(&mut self) -> (item: Option<i32>)
-        needs(&())
+        needs(&(), &mut ())
         gives(@(unfold!(Self::step(self, item, final!(self)))))
     {
         if h: self.start < self.end {
@@ -864,7 +882,7 @@ impl Iterator for Range<i32> {
 
 // The same half-open interval is shared by the front and back cursors.
 impl Back for Range<i32> {
-    fn next_back(&mut self) -> Option<i32> needs(&()) {
+    fn next_back(&mut self) -> Option<i32> needs(&(), &mut ()) {
         if h: self.start < self.end {
             self.end = self.end - 1i32;
             Some(self.end)
@@ -892,6 +910,8 @@ impl Iterator for Range<i64> {
     type Item = i64;
 
     type Needs = ();
+
+    type NeedsMut = ();
 
     fn size_hint(&self) -> (usize, Option<usize>) {
         if self.start >= self.end {
@@ -940,7 +960,7 @@ impl Iterator for Range<i64> {
     }
 
     fn next(&mut self) -> (item: Option<i64>)
-        needs(&())
+        needs(&(), &mut ())
         gives(@(unfold!(Self::step(self, item, final!(self)))))
     {
         if h: self.start < self.end {
@@ -956,7 +976,7 @@ impl Iterator for Range<i64> {
 
 // The same half-open interval is shared by the front and back cursors.
 impl Back for Range<i64> {
-    fn next_back(&mut self) -> Option<i64> needs(&()) {
+    fn next_back(&mut self) -> Option<i64> needs(&(), &mut ()) {
         if h: self.start < self.end {
             self.end = self.end - 1i64;
             Some(self.end)
@@ -984,6 +1004,8 @@ impl Iterator for Range<i128> {
     type Item = i128;
 
     type Needs = ();
+
+    type NeedsMut = ();
 
     fn size_hint(&self) -> (usize, Option<usize>) {
         if self.start >= self.end {
@@ -1032,7 +1054,7 @@ impl Iterator for Range<i128> {
     }
 
     fn next(&mut self) -> (item: Option<i128>)
-        needs(&())
+        needs(&(), &mut ())
         gives(@(unfold!(Self::step(self, item, final!(self)))))
     {
         if h: self.start < self.end {
@@ -1048,7 +1070,7 @@ impl Iterator for Range<i128> {
 
 // The same half-open interval is shared by the front and back cursors.
 impl Back for Range<i128> {
-    fn next_back(&mut self) -> Option<i128> needs(&()) {
+    fn next_back(&mut self) -> Option<i128> needs(&(), &mut ()) {
         if h: self.start < self.end {
             self.end = self.end - 1i128;
             Some(self.end)
@@ -1076,6 +1098,8 @@ impl Iterator for Range<isize> {
     type Item = isize;
 
     type Needs = ();
+
+    type NeedsMut = ();
 
     fn size_hint(&self) -> (usize, Option<usize>) {
         if self.start >= self.end {
@@ -1124,7 +1148,7 @@ impl Iterator for Range<isize> {
     }
 
     fn next(&mut self) -> (item: Option<isize>)
-        needs(&())
+        needs(&(), &mut ())
         gives(@(unfold!(Self::step(self, item, final!(self)))))
     {
         if h: self.start < self.end {
@@ -1140,7 +1164,7 @@ impl Iterator for Range<isize> {
 
 // The same half-open interval is shared by the front and back cursors.
 impl Back for Range<isize> {
-    fn next_back(&mut self) -> Option<isize> needs(&()) {
+    fn next_back(&mut self) -> Option<isize> needs(&(), &mut ()) {
         if h: self.start < self.end {
             self.end = self.end - 1isize;
             Some(self.end)

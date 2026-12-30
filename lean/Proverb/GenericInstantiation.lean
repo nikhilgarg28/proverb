@@ -29,7 +29,7 @@ private partial def typeQueries : Ty → List Query
   | .assoc n s ts _ m _ => ⟨.associated n m,s :: ts⟩ :: (s :: ts).flatMap typeQueries
   | .ptr t | .array t _ | .slice t => typeQueries t
   | .fnPtr ps r => (r :: ps.map (·.2)).flatMap typeQueries
-  | .externFn ps r => (r :: ps).flatMap typeQueries
+  | .externFn ps r => (r :: ps.map (·.2)).flatMap typeQueries
   | _ => []
 private def targetQuery : CallTarget → Query
   | .function n ts _ => ⟨.function n,ts⟩
@@ -124,7 +124,7 @@ private partial def hasProjection : Ty → Bool
   | .apply _ ts _ => ts.any hasProjection
   | .ptr t | .array t _ | .slice t => hasProjection t
   | .fnPtr ps r => hasProjection r || ps.any (fun (_,t) => hasProjection t)
-  | .externFn ps r => hasProjection r || ps.any hasProjection
+  | .externFn ps r => hasProjection r || ps.any (fun (_,t) => hasProjection t)
   | _ => false
 private partial def patternVars : GenericHead.Pattern → List Nat
   | .variable n => [n]

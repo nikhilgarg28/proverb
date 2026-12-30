@@ -44,8 +44,9 @@ register read as a value ([core.asm.part.code](153-proposed-asm-parts.md)), is r
 
 The number of a register is the one that the architecture gives it in the encoding of instructions. On
 x86-64 `rax`, `rcx`, `rdx`, `rbx`, `rsp`, `rbp`, `rsi` and `rdi` are 0 to 7. Every register with a number
-in its name has that number, on both architectures, and `xmm3` is 3 at every width. Equal numbers mean one
-register only within a class.
+in its name has that number on x86-64 and on aarch64, and `xmm3` is 3 at every width. On riscv64 `ra` is 1,
+`t0` to `t2` are 5 to 7, `s0` and `s1` 8 and 9, `a0` to `a7` 10 to 17, `s2` to `s11` 18 to 27, and `t3` to `t6`
+28 to 31. Equal numbers mean one register only within a class.
 
 Elaboration names a pointer for the variable first and then for the place in it, so the alignment of the
 whole and the distance between two parts of it are known (`core.place.ptr`).

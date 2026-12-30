@@ -76,12 +76,53 @@ logic has the value and nothing of its address. What tells a handle in memory fr
 exact type in the record of its cell ([mach.type](166-proposed-exact-types.md)). The layout of a
 `static T` is in [mach.value.size](82-proposed-machine-model.md).
 
+r[core.level]
+`D` marks each type parameter and each associated type that takes types of any
+level. The variables of the logic that a marked one brings
+([core.check.trait](13-core.md)), its snapshot type and its model type, are each
+of a sort `Type p` with a level parameter `p` of its own. Those of an unmarked
+one are of `Type 0`. A declaration's level parameters are those of its type
+parameters, and of the associated types that its bounds bring, in that order; an
+associated type that a bound fixes brings none. The logical types, interfaces,
+witnesses and definitions that Core makes from a declaration, and the context in
+which a body is checked, take them as parameters. A use of the declaration puts in
+the levels of the types it is used at. The mark of a type parameter of a trait's
+member, or of a hidden type of a trait value, is an error. No other mark is an error
+by itself. A wrong one on a declaration whose body is checked makes a check of
+[core.level.check](13-core.md) or of the kernel fail. On a trusted
+declaration it is part of what is trusted.
+
+r[core.level.check]
+Wherever Core puts types in for type parameters or associated types (a call, the
+address of a function, a type's arguments, evidence, an implementation's
+associated types, the types that a trait value hides), the snapshot type and the
+model type of each type put in for an unmarked one are of `Type 0` under the
+context of the use, and those put in for a marked one are of `Type l` for some
+level `l`. A proof type counts as one of `Type 0`.
+
+r[core.kernel.level]
+A definition, an inductive type and the constructors, projections and recursors
+of one take a fixed number of level parameters. A constant is used with that many
+levels. A level is a number, a level parameter of the declaration being checked,
+a level plus one, or the larger of two. The parameters of a declaration stand for
+`Type 0` and what is above it, never for `Prop`, and `Prop` is not put in for one.
+Two levels are equal when they have the same value for all values of the
+parameters; there is no other way from a type of one level to one of another. The
+type of a constant, and what it unfolds to, are its declaration's with the levels put
+in. A field of an inductive type, other than a proposition, has at most the type's
+level for all values of the parameters. The types of one declaration have one level.
+A declaration is admitted once, with its parameters open. The recursor of a type
+that is no proposition takes the level of its result as one parameter more. For that
+one, and for the levels of the kernel's built-in constants, `Prop` may be put in,
+as today. `funext` takes one level for the argument's type and one for the result's.
+
 r[core.syntax.terms]
 Logical terms `t`, propositions `P` and proof terms are those of the logic
 (chapter 5). The core does not define them; it uses one judgement from the
 kernel, `L |- t : A`, where `L` is a logical context. A term never has a
 permission type and never mentions a permission variable, except to read
-its snapshot.
+its snapshot. Definitions, inductive types, recursors and the polymorphic
+constants of the prelude may have level parameters (`core.kernel.level`).
 
 Two terms are the core's own, because they read the snapshot encoding.
 `cases t : R {a1, .., an}` eliminates `t`, a snapshot of an enum, into

@@ -134,7 +134,12 @@ all of that run is claimed as part of it, with each of its cells claimed whole.
 So no exchange gives up a value stored in the Heap. At a Corp's asset, a claim
 is created only by a birth, given up only by a retire, and otherwise split,
 joined, or changed by an access the books allow or by an exchange that keeps
-the books for every rest; `update` is refused there. `reads<C, T>(x, a, v)`
+the books for every rest; `update` is refused there. The claim to the empty
+stake is an exception: `no_claim` makes one and `end_claim` gives one up, at
+any time. `exchange_beside` exchanges a claim to `x` for one to `y` while a
+claim to `b` in the same books is lent to it. The caller proves that the
+exchange of `join(b, x)` for `join(b, y)` keeps the books for every rest. The
+claim to `b` stays as it is. `reads<C, T>(x, a, v)`
 holds when `a` is in a block of `C` and, in every memory that `C`'s books
 accept with `x` joined to some rest, observing a `T` at `a` gives `v`;
 `writes<C, T>(x, a, v, y)` holds when `a` is in a block of `C` and
@@ -187,7 +192,8 @@ outside `foundation::corp` may assign or replace the state, or lend it
 exclusively. `claim(h, x)` turns a Holding into a Claim with the state `x`,
 given a proof that its stake is `G::stake(x, i)` and one of `G::holds(x,
 i)`; `holding(c)` turns it back, and `valid(&c)` gives
-`G::holds(c.state, i)`.
+`G::holds(c.state, i)`. `holding_of(&c)` lends the Holding of the stake
+`G::stake(c.state, i)` for as long as `c` is lent.
 
 r[ptr.borrow]
 A `Ptr<T>` does not implement `Deref`, so `*p` is rejected. Two trusted
@@ -241,7 +247,9 @@ accepted only in the module that declares that type, or a descendant. When that 
 memory is born into that Corp with the stake `born`; a declaration that
 takes such Shares by value retires the block and takes back its whole
 `born` stake. Its contract has to make sure that every record left in the
-block is copyable.
+block is copyable. The steps of `corp.trait` and `corp.claim` on claims alone,
+which `foundation::corp` declares for every Corp, are no such declarations: they
+make and take back no memory.
 
 r[mach.assign]
 Every assignment `p = e` to an initialized place installs the new value

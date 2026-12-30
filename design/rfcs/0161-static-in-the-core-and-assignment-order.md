@@ -12,7 +12,7 @@ Two builds need rules that no accepted RFC writes down.
    doesn't say how the core forms a handle, how it reads one, or how one static holds the address of another. This
    RFC does. The core gets one operand, `&static p`, and one trusted function, `static_get`. One statement of
    RFC 0052 changes: a handle is formed from a place, and no longer together with a fact about its address.
-2. **The order of `x += e`.** The right side of every assignment runs first. The owner chose this on a decision card
+2. **The order of `x += e`.** The right side of every assignment runs first. Nikhil chose this on a decision card
    on 2026-12-26. RFC 0148 already has it for `b.* += e`. The compiler on main reads `x` first.
 
 The second changes what programs do: `x += f(&mut x)` adds to what `f` left in `x`, as in Rust. The first changes
