@@ -245,7 +245,7 @@ fn tuple_drops() -> String {
              \x20   type Gives = ();\n\
              \x20   fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {{}}\n\
              }}\n",
-            fields(n, |i| format!("A{i}: ?Discard + Drop<Gives = ()>")),
+            fields(n, |i| format!("A{i}: ?Discard + ?Send + Drop<Gives = ()>")),
             fields(n, |i| format!("A{i}")),
             fields(n, |i| format!("A{i}::Needs")),
         ));
