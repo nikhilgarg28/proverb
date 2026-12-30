@@ -56,11 +56,6 @@ mod holes;
 mod index_bound;
 mod laws;
 
-/// Whether the hole `id` stands for a written proof met along the rewrites
-/// in force (the diagnostic reports it as that proof's mismatch).
-pub(crate) fn written_proof_hole(id: u32) -> bool {
-    holes::is_written(id)
-}
 mod linear;
 mod live;
 mod records;
@@ -88,6 +83,7 @@ mod results;
 mod rows;
 mod said;
 mod search;
+mod sizes;
 mod snaps;
 mod strategy;
 mod table;
@@ -829,6 +825,13 @@ pub(crate) fn bound_name(lang: &str) -> Option<String> {
         _ => return None,
     };
     Some(name.to_string())
+}
+
+/// Whether the prelude's type `name` is one that no program builds or takes
+/// apart (`core.check.reserved`), so that nothing may be read from its
+/// values, their sizes included.
+pub(crate) fn is_reserved(name: &str) -> bool {
+    name == "Asset"
 }
 
 /// A logic fn's type or const parameter.
@@ -3349,6 +3352,8 @@ struct Open<'a> {
     deciders: Vec<PendingDecider>,
     /// Declared propositions, whose conditions may.
     propositions: Vec<props::PendingProp>,
+    /// The types whose sizes are to be defined.
+    sizes: Vec<sizes::Sized>,
 }
 
 /// Gives the program its functions, and says which of their contracts leave
@@ -3490,7 +3495,6 @@ fn elaborate_with_reads(
                             bounds: body.bounds,
                             ranges: body.ranges,
                             strategies: body.strategies,
-                            returned: body.returned,
                             guarantees: body.guarantees,
                         },
                         prims,
@@ -5639,12 +5643,16 @@ fn assemble<'d>(
     // Share the ready rows while admission puts them in dependency order.
     let ready = p.definitions.clone();
     let uses = definition_uses(&ready, &pending, threads);
+    let sized = (decls.iter().map(|d| d.borrow()))
+        .flat_map(|d| d.sized.iter().map(|path| d.path_of(*path)));
+    let sizes = env.sizes_named(sized, &p, base);
     let open = Open {
         ready: &ready,
         pending: &pending,
         uses,
         deciders,
         propositions,
+        sizes,
     };
     logical_cycles(st, env, &p, &open, &sites)?;
     // A cycle is told through the definitions that the program writes.
@@ -5656,6 +5664,7 @@ fn assemble<'d>(
         || !open.pending.is_empty()
         || !open.deciders.is_empty()
         || !open.propositions.is_empty()
+        || !open.sizes.is_empty()
         || !sigs.insert(functions(st, &mut p)?).is_empty()
     {
         let mut functions = |st: &mut Store, p: &mut c::Program| match sigs.take() {
@@ -5743,12 +5752,17 @@ fn inductive_uses(i: &proverb_core::proof_kernel::Inductive) -> BTreeSet<&str> {
 
 /// `used`, each constructor or recursor (`T.c`, `T.rec`, `T.rec_k`) of
 /// one of `types` by that type: a constructor's name extends its type's.
+/// So does that of a definition among `defined`, which stays.
 fn owned<'a, S: std::borrow::Borrow<str> + Ord>(
     used: BTreeSet<&'a str>,
     types: &BTreeSet<S>,
+    defined: &BTreeSet<&str>,
 ) -> BTreeSet<&'a str> {
     used.into_iter()
         .map(|u| {
+            if defined.contains(u) {
+                return u;
+            }
             let mut end = u.len();
             while let Some(dot) = u[..end].rfind('.') {
                 if types.contains(&u[..dot]) {
@@ -5769,6 +5783,7 @@ fn late_inductives(p: &c::Program, open: &Open<'_>, library: &c::Program) -> BTr
         pending,
         deciders,
         propositions,
+        sizes,
         ..
     } = open;
     let mut defined: BTreeSet<&str> = p.definitions.iter().map(|d| d.name.as_str()).collect();
@@ -5776,6 +5791,11 @@ fn late_inductives(p: &c::Program, open: &Open<'_>, library: &c::Program) -> BTr
     defined.extend(declared.iter().map(String::as_str));
     defined.extend(pending.iter().map(|d| d.name.as_str()));
     defined.extend(deciders.iter().map(|d| d.name.as_str()));
+    defined.extend(
+        sizes
+            .iter()
+            .flat_map(|d| d.names.iter().map(String::as_str)),
+    );
     defined.extend(library.definitions.iter().map(|d| d.name.as_str()));
     let library_late: BTreeSet<&str> = library
         .inductives
@@ -5792,7 +5812,7 @@ fn late_inductives(p: &c::Program, open: &Open<'_>, library: &c::Program) -> BTr
     let uses: Vec<(&str, BTreeSet<&str>)> = p
         .inductives
         .iter()
-        .map(|i| (i.name.as_str(), owned(inductive_uses(i), &types)))
+        .map(|i| (i.name.as_str(), owned(inductive_uses(i), &types, &defined)))
         .collect();
     // definitions follow a snapshot type
     let snaps: Vec<String> = p.snaps.iter().map(|d| d.type_name()).collect();
@@ -5926,6 +5946,7 @@ fn fill_definitions(
         uses,
         deciders,
         propositions,
+        sizes,
     } = open;
     // Admission reads the data and logic declarations. Keep client
     // executable bodies and signatures out of the temporary program.
@@ -5979,8 +6000,16 @@ fn fill_definitions(
         let names = names.chain(of.map(|d| d.name.as_str()));
         items.push(order::Item::new(names, inductive_uses(i)));
     }
+    for d in &sizes {
+        let uses = d.uses.iter().map(String::as_str).collect();
+        items.push(order::Item::new(d.names.iter().map(String::as_str), uses));
+    }
+    let size_names = sizes
+        .iter()
+        .flat_map(|d| d.names.iter().map(String::as_str));
+    let size_names: BTreeSet<&str> = size_names.collect();
     for item in &mut items {
-        item.uses = owned(mem::take(&mut item.uses), &owners);
+        item.uses = owned(mem::take(&mut item.uses), &owners, &size_names);
         item.names.iter().for_each(|name| {
             item.uses.remove(name);
         });
@@ -6019,8 +6048,31 @@ fn fill_definitions(
     // One that waits is declared again where it is admitted.
     p.inductives.make_mut().retain(|i| !late.contains(&i.name));
     let mut waiting: Vec<_> = waiting.into_iter().map(Some).collect();
+    let first_size = first_declared + propositions.len() + waiting.len();
     for (turn, step) in steps.iter().enumerate() {
         let i = step.item;
+        if let Some(d) = i.checked_sub(first_size).map(|i| &sizes[i]) {
+            let rec = format!("{}.rec", d.name);
+            let stored = |name: &str| env.size_functions(name);
+            let level_params = k.view().level_params_of(&d.name);
+            let made = sizes::definitions(
+                st,
+                &d.name,
+                d.fields.as_deref(),
+                &stored,
+                level_params,
+                |st, u| k.view().recursor_type(st, &rec, u),
+            );
+            let refused = |name: &str, error| sources.not_admitted(name, error, None);
+            let made = made
+                .map_err(|why| refused(&d.name, c::kernel::Unadmitted::snapshot(&d.name, why)))?;
+            for d in made {
+                k.admit_definition_located(st, d.clone())
+                    .map_err(|error| refused(&d.name, error))?;
+                p.definitions.push(d);
+            }
+            continue;
+        }
         if i < ready.len() {
             let d = ready.get(i).unwrap();
             k.admit_definition_located(st, d.clone())
@@ -9662,9 +9714,6 @@ pub struct Origins {
     pub ranges: Vec<t::NodeId>,
     /// Where the strategy that fills a hole is written.
     pub strategies: BTreeMap<u32, t::NodeId>,
-    /// The holes of written proofs a return compares with the declared
-    /// result along the rewrites in force (`logic.rewrite.compare`).
-    pub returned: BTreeSet<u32>,
     /// The holes of the function's `gives`, proved where a try block that
     /// is its result is left (`ops.try.block`).
     pub guarantees: BTreeSet<u32>,
@@ -10955,8 +11004,6 @@ struct Body<'a> {
     ranges: Vec<t::NodeId>,
     /// Where the strategy that fills a hole is written.
     strategies: BTreeMap<u32, t::NodeId>,
-    /// The written-proof holes a return compares with the result.
-    returned: BTreeSet<u32>,
     /// The holes of the `gives` proved at the exits of a try block.
     guarantees: BTreeSet<u32>,
     /// Locals a pattern binds by `&` or `&mut` (`ops.pat.modes`): each
@@ -11065,7 +11112,7 @@ struct Body<'a> {
     tuples: BTreeSet<String>,
     /// How many blocks the current statement is inside.
     level: usize,
-    /// Names introduced by calls, proofs and rewrites. Each is visible
+    /// Names introduced by calls and proofs. Each is visible
     /// to implicit proof search until the end of its source block.
     /// The facts the enclosing source blocks established, each with the
     /// level of the block it belongs to.
@@ -11964,7 +12011,6 @@ impl<'a> Body<'a> {
             bounds: BTreeMap::new(),
             ranges: vec![],
             strategies: BTreeMap::new(),
-            returned: BTreeSet::new(),
             guarantees: BTreeSet::new(),
             aliases: BTreeMap::new(),
             alias_temps: BTreeSet::new(),
@@ -15805,7 +15851,6 @@ impl<'a> Body<'a> {
         self.at = match s {
             t::Stmt::Let { pat, .. } => pat.node,
             t::Stmt::Expr(e) => e.node,
-            t::Stmt::Rewrite { from, .. } => from.node,
         };
         match s {
             // A diverging initializer produces no binding, even when
@@ -16065,9 +16110,6 @@ impl<'a> Body<'a> {
                 }
             }
             t::Stmt::Expr(e) => self.expr_into(e, Dest::Discard)?,
-            t::Stmt::Rewrite { from, to, proof } => {
-                self.rewrite(from, to, proof.as_deref())?;
-            }
         }
         if !self.ended() {
             self.end_temps(depth)?;
@@ -16134,123 +16176,6 @@ impl<'a> Body<'a> {
             let given = self.given_after(declared);
             self.end_block_but(depth, &given)?;
         }
-        Ok(())
-    }
-
-    /// Whether a `rewrite` is in force here (see [`Self::rewrite`]).
-    fn rewrites_in_force(&self) -> bool {
-        self.scoped_facts
-            .iter()
-            .any(|(x, _)| x.starts_with("$rewrite"))
-    }
-
-    /// A written proof `a` where it meets the proposition due, compared
-    /// along the rewrites in force (`logic.rewrite.compare`): a hole the
-    /// search fills from that proof alone, moved along them. `None` with
-    /// no rewrite in force, or for a proof that is no fact here and states
-    /// no proposition.
-    fn written_along(&mut self, a: &t::Expr) -> R<Option<c::Tm>> {
-        if !self.rewrites_in_force() || matches!(a.kind, t::ExprKind::Hole) {
-            return Ok(None);
-        }
-        let t::Ty::Proof(p) = self.tys.d.ty(a.ty) else {
-            return Ok(None);
-        };
-        let value = self.logic_term(a)?;
-        let x = match value {
-            // a proof binding is a fact in scope already
-            c::TmTree::Var { x } => x,
-            // another proof becomes one at the proposition it states
-            _ if !matches!(self.tys.d.term(*p).kind, t::ExprKind::Hole) => {
-                let prop = self.logic_term(self.tys.d.term(*p))?;
-                let x = self.fresh("given");
-                self.let_fact(x.clone(), &prop, &value);
-                self.scoped_facts.push((x.clone(), self.level));
-                x
-            }
-            _ => return Ok(None),
-        };
-        Ok(Some(self.written_hole(&x)))
-    }
-
-    /// The hole filled from the fact `x` alone along the rewrites in force
-    /// (see [`Self::written_along`]), which a marker fact names.
-    fn written_hole(&mut self, x: &str) -> c::Tm {
-        self.written_hole_id(x).1
-    }
-
-    /// [`Self::written_hole`], with the hole's id.
-    fn written_hole_id(&mut self, x: &str) -> (u32, c::Tm) {
-        let n = self.next_id;
-        self.next_id += 1;
-        let marker = format!("{}{n}.{x}", search::WRITTEN_FACT);
-        self.let_fact(
-            marker,
-            &c::tree::c("True", &[]),
-            &c::tree::c("True.intro", &[]),
-        );
-        let id = holes::written_proof(n);
-        (id, self.id(&c::TmTree::Hole { id }))
-    }
-
-    /// The written proof `a` returned as the function's checked result,
-    /// met along the rewrites in force like a written argument
-    /// ([`Self::written_along`]); its hole is a return's, whose failure
-    /// is the return's (`logic.rewrite.compare`).
-    pub(super) fn returned_along(&mut self, a: &t::Expr) -> R<Option<c::Tm>> {
-        let from = self.next_id;
-        let t = self.written_along(a)?;
-        if t.is_some() {
-            self.returned
-                .extend((from..self.next_id).map(holes::written_proof));
-        }
-        Ok(t)
-    }
-
-    /// The hole of a call's proof `x` returned as the function's checked
-    /// result ([`Self::returned_along`]).
-    pub(super) fn returned_hole(&mut self, x: &str) -> c::Tm {
-        let (id, t) = self.written_hole_id(x);
-        self.returned.insert(id);
-        t
-    }
-
-    /// `rewrite t => u by h;` in a run-time body (`logic.rewrite`):
-    /// the fact `$rewrite{n} : t = u`, by `h` or a hole for it, in force
-    /// to the end of the enclosing block. The search proves each goal
-    /// after it with the goal and the facts read along the rewrites in
-    /// force, in the order written (`search::rewrites`).
-    fn rewrite(&mut self, from: &t::Expr, to: &t::Expr, proof: Option<&t::Expr>) -> R<()> {
-        let prop = matches!(self.tys.d.ty(from.ty), t::Ty::Prop);
-        // propositions are rewritten along an equation of them; `<==>`
-        // would need propositional extensionality, which Core lacks
-        if prop
-            && let Some(p) = proof
-            && let t::Ty::Proof(q) = self.tys.d.ty(p.ty)
-            && matches!(
-                self.tys.d.term(*q).kind,
-                t::ExprKind::LogicOp {
-                    op: t::LogicOp::Iff,
-                    ..
-                }
-            )
-        {
-            return unsupported(from.node, "a rewrite of a proposition along `<==>`");
-        }
-        let ty = self.tys.logical_type(from.node, from.ty)?;
-        let t = self.logic_term(from)?;
-        let u = self.logic_term(to)?;
-        let h = match proof {
-            Some(p) => self.logic_term(p)?,
-            None => {
-                let id = self.next_id;
-                self.next_id += 1;
-                c::TmTree::Hole { id }
-            }
-        };
-        let x = self.fresh("rewrite");
-        self.let_fact(x.clone(), &self.tys.env.eq(ty, t, u), &h);
-        self.scoped_facts.push((x, self.level));
         Ok(())
     }
 
@@ -19507,9 +19432,15 @@ impl<'a> Body<'a> {
             // `branch` says is found with the proof (`ops.try.fact`)
             t::ExprKind::Continued(given) => {
                 let given = self.local(*given);
-                let (id, _) = self.written_hole_id(&given);
-                let prop = c::TmTree::Hole { id: self.next_id };
-                self.next_id += 1;
+                let n = self.next_id;
+                self.next_id += 2;
+                self.let_fact(
+                    format!("{}{n}.{given}", search::CONTINUED_FACT),
+                    &c::tree::c("True", &[]),
+                    &c::tree::c("True.intro", &[]),
+                );
+                let id = holes::continued(n);
+                let prop = c::TmTree::Hole { id: n + 1 };
                 (prop, c::TmTree::Hole { id }, vec![])
             }
             t::ExprKind::Prove(p) => {
@@ -20678,12 +20609,6 @@ impl<'a> Body<'a> {
                 let mut early: Vec<(usize, String, c::TmTree, c::TmTree)> = vec![];
                 let target = self.tys.path(callee.item);
                 for (i, a) in proofs.into_iter().enumerate() {
-                    // a written proof meets its parameter as compared along
-                    // the rewrites in force (`logic.rewrite.compare`)
-                    if let Some(t) = self.written_along(a)? {
-                        largs.push(c::LArg::Term { t });
-                        continue;
-                    }
                     let (value, openings) = self.logic_with_openings(a)?;
                     let value = self
                         .tys

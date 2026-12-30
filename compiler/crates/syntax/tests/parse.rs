@@ -308,7 +308,7 @@ fn unfold_is_a_delimited_proof_expression_in_every_value_position() {
         "unfold!(next(n))",
         "let h = unfold!(next(n)); h",
         "helper(unfold!(next(n)))",
-        "rewrite next(n) => n + 1 by unfold!(next(n)); _",
+        "let h: @(unfold!(next(n)) === n + 1) = _; h",
     ] {
         let text = format!("logic fn law(n: Nat) -> @(next(n) === n + 1) {{ {body} }}");
         let parsed = parse(&text);
