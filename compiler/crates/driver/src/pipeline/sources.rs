@@ -3,8 +3,8 @@ use super::Timings;
 use super::disk::{Paths, Seen};
 use crate::restart::archive::Archive;
 use proverb_resolve::organization::Sources;
+use proverb_syntax::hash::FastMap;
 use proverb_syntax::{Parsed, SourceText};
-use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -24,7 +24,7 @@ struct ModuleInputs {
     base: Option<String>,
     paths: Paths,
     /// The files that the last requests read, by their paths without links.
-    modules: HashMap<PathBuf, Module>,
+    modules: FastMap<PathBuf, Module>,
     // Set only for the current request. The next plain run reloads disk.
     edit: Option<(PathBuf, SourceText)>,
 }
