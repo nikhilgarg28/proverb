@@ -297,7 +297,7 @@ impl FactSearch {
         l: &[(String, c::LogicalTy)],
         a: &c::LogicalTy,
     ) -> Result<Tm, Option<Why>> {
-        at_hole(l, || {
+        at_hole(k, l, || {
             if let View::App { .. } = st.tm_view(hole) {
                 return super::strategy::prove(self, k, st, l, hole, a);
             }
@@ -690,7 +690,7 @@ impl c::check::Search for FactSearch {
         }
         let kernel = context.kernel;
         let l = visible(l);
-        at_hole(&l, || {
+        at_hole(kernel, &l, || {
             if let Some(request) = context.request {
                 super::strategy::prove(self, kernel, st, &l, request, a)
             } else {
@@ -715,7 +715,7 @@ impl c::check::Search for FactSearch {
             && !has_holes(st, ty)
         {
             let goal = prop(ty);
-            let proof = at_hole(&l, || {
+            let proof = at_hole(context.kernel, &l, || {
                 super::strategy::prove(self, context.kernel, st, &l, hole, &goal)
             })?;
             return match context.kernel.has_type(st, &l, &proof, &goal) {
@@ -2060,7 +2060,7 @@ fn solve_whole(
     if HOLE.with_borrow(Option::is_some) {
         solve_new(k, st, &[], l, a, failure)
     } else {
-        at_hole(l, || solve_new(k, st, &[], l, a, failure))
+        at_hole(k, l, || solve_new(k, st, &[], l, a, failure))
     }
 }
 
@@ -3217,7 +3217,7 @@ fn by_form(
 // Save the original facts across recursive calls and check them lazily,
 // only when search actually attempts elimination (logic.hole.fact).
 struct HoleScope {
-    facts: Vec<(String, c::LogicalTy)>,
+    facts: c::followed::Logic,
     inconsistent: Option<bool>,
 }
 
@@ -3225,7 +3225,11 @@ thread_local! {
     static HOLE: std::cell::RefCell<Option<HoleScope>> = const { std::cell::RefCell::new(None) };
 }
 
-fn at_hole<R>(l: &[(String, c::LogicalTy)], run: impl FnOnce() -> R) -> R {
+fn at_hole<R>(
+    k: &c::kernel::Kernel<'_>,
+    l: &[(String, c::LogicalTy)],
+    run: impl FnOnce() -> R,
+) -> R {
     struct Restore(Option<HoleScope>);
     impl Drop for Restore {
         fn drop(&mut self) {
@@ -3233,7 +3237,7 @@ fn at_hole<R>(l: &[(String, c::LogicalTy)], run: impl FnOnce() -> R) -> R {
         }
     }
     let _restore = Restore(HOLE.replace(Some(HoleScope {
-        facts: l.to_vec(),
+        facts: k.keep_scope(l),
         inconsistent: None,
     })));
     run()
@@ -3250,10 +3254,10 @@ pub(super) fn entry_inconsistent(
         }
         // A probe of False must not recursively probe its own assumptions.
         let mut root = scope.replace(Some(HoleScope {
-            facts: Vec::new(),
+            facts: Default::default(),
             inconsistent: Some(false),
         }));
-        let l = root.as_ref().map_or(fallback, |s| s.facts.as_slice());
+        let l = root.as_ref().map_or(fallback, |s| &s.facts[..]);
         let result = k.keeping_found(|| {
             let goal = konst(st, "False");
             let known = facts(k, st, l);

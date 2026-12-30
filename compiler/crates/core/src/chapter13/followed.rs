@@ -66,36 +66,43 @@ impl From<Vec<Entry>> for Logic {
 }
 
 /// The [`Logic`] that judgements are made in at the moment: a slice of its
-/// entries, by its address, has its marks.
+/// entries, by its address, has its marks. As it is kept here, no other list
+/// can be at that address.
 #[derive(Default)]
-pub struct Current(RefCell<Option<(*const Entry, Shared<u64>)>>);
+pub struct Current(RefCell<Option<Logic>>);
 
-/// While this lives, the list it was made of is the current one. It borrows
-/// the list, so nothing can change what is at its address until then.
+/// While this lives, the list it was made of is the current one.
 pub struct Within<'a> {
     current: &'a Current,
-    before: Option<(*const Entry, Shared<u64>)>,
-    _list: &'a Logic,
+    before: Option<Logic>,
 }
 
 impl Current {
-    pub fn enter<'a>(&'a self, list: &'a Logic) -> Within<'a> {
-        let now = (list.entries.as_ptr(), list.marks.clone());
+    pub fn enter(&self, list: &Logic) -> Within<'_> {
         Within {
             current: self,
-            before: self.0.replace(Some(now)),
-            _list: list,
+            before: self.0.replace(Some(list.clone())),
         }
+    }
+
+    /// The list that `l` is, in full or the start of it, where it is the
+    /// current one.
+    fn whole(&self, l: &[Entry]) -> Option<Logic> {
+        let current = self.0.borrow();
+        let same = |list: &&Logic| std::ptr::eq(list.as_ptr(), l.as_ptr()) && l.len() <= list.len();
+        current.as_ref().filter(same).cloned()
+    }
+
+    /// `l` to keep, without a copy where it is the current list.
+    pub fn keep(&self, l: &[Entry]) -> Logic {
+        let whole = self.whole(l).filter(|list| list.len() == l.len());
+        whole.unwrap_or_else(|| l.to_vec().into())
     }
 
     /// The marks of `l`, where it is the current list or the start of it;
     /// none of any other.
     pub fn marks(&self, l: &[Entry]) -> Marks {
-        let current = self.0.borrow();
-        let known = current
-            .as_ref()
-            .filter(|(at, marks)| std::ptr::eq(*at, l.as_ptr()) && l.len() <= marks.len());
-        Marks(known.map(|(_, marks)| marks.clone()))
+        Marks(self.whole(l).map(|list| list.marks))
     }
 }
 
@@ -237,6 +244,8 @@ mod tests {
             assert_eq!(current.marks(&b[1..]).at(0), 0);
         }
         assert_ne!(current.marks(&a).at(0), 0);
+        assert!(std::ptr::eq(current.keep(&a).as_ptr(), a.as_ptr()));
+        assert_eq!(current.keep(&b[..1])[..], b[..1]);
         drop(outer);
         assert_eq!(current.marks(&a).at(0), 0);
     }

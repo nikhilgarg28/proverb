@@ -5630,13 +5630,18 @@ impl<'p> Kernel<'p> {
 
     /// While the result lives, judgements in `l` find what they share with the
     /// last ones by its marks ([`super::followed`]).
-    pub(super) fn within<'a>(&'a self, l: &'a Logic) -> followed::Within<'a> {
+    pub(super) fn within(&self, l: &Logic) -> followed::Within<'_> {
         self.current.enter(l)
     }
 
     /// The marks of `l`, where judgements are [made in it](Self::within).
     pub fn marks(&self, l: &[(String, LogicalTy)]) -> Marks {
         self.current.marks(l)
+    }
+
+    /// `l` to keep, without a copy where judgements are [made in it](Self::within).
+    pub fn keep_scope(&self, l: &[(String, LogicalTy)]) -> Logic {
+        self.current.keep(l)
     }
 
     /// `search`, which fills one hole, with a table for what it finds. A
