@@ -1023,24 +1023,33 @@ structure GenericFnDecl where
   logical : Bool := false
   deriving Inhabited
 
-/-- What a permission is over (`types.owner`): nothing for a type that is no
-permission. -/
-inductive Over where
+/-- What a type is a right to (`types.owner`). -/
+inductive Right where
+  /-- no permission -/
   | nothing
-  /-- its type arguments, as it implements `Over` or holds no claim -/
+  /-- a permission other than the next two: to its type arguments -/
   | arguments
-  | everyType
+  /-- `Claim<K, I, S, i>`, to what the state `S` names -/
+  | state
+  /-- `Holding<S, K, x>` or `Taken<S, K, O, x>`, which don't say -/
+  | stake
+  deriving Repr, BEq, Inhabited
+
+/-- The traits by which a claim to memory says what it owns (`types.owner`,
+`corp.send`). -/
+structure OwnerTraits where
+  over : String := "Over"
+  named : String := "Of"
+  sole : String := "Sole"
+  still : String := "Still"
+  exact : String := "Exact"
+  sendOnly : String := "SendOnly"
   deriving Repr, BEq, Inhabited
 
 structure GenericStructDecl where
   /-- `std::marker::OneThread` (`types.class.send`) -/
   oneThread : Bool := false
-  over : Over := .nothing
-  /-- which of `Sole`, `Still` and `Bare` a permission implements
-  (`types.owner`) -/
-  sole : Bool := false
-  still : Bool := false
-  bare : Bool := false
+  right : Right := .nothing
   parameters : List TypeParameter := []
   indices : List String := []
   bounds : List TraitApplication := []
@@ -1139,6 +1148,7 @@ structure Program where
   /-- What each generic struct reaches (`Generics.withReached`). Without it
   `Send` is not asked of any type: nothing here has to stay on one thread. -/
   reached : Option (List (String × Reached)) := none
+  ownerTraits : OwnerTraits := {}
   pointerBits : Option Nat := none
   /-- Independently checked pure logical definitions; never runtime entries. -/
   logicalDefinitions : List ProofKernel.Definition := []
