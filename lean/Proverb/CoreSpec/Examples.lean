@@ -110,10 +110,10 @@ def decls : Decls String LTy where
     | .fn "both", _ => some bothSig
     | _, _ => none
   levelsOk _ _ _ := True
-  memberBounds _ := True
+  memberBounds _ _ := True
   erasable _ := False
   implements _ _ := False
-  proves _ _ _ := False
+  proves _ _ _ _ := False
   copy
     | .bool | .int _ _ _ => True
     | _ => False
