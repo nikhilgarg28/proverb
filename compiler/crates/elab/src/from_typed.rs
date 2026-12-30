@@ -20824,6 +20824,7 @@ impl<'a> Body<'a> {
         match ce {
             ChainEnd::If { els, depth, .. } => {
                 self.leave_scope(self.level)?;
+                self.end_to(*depth)?;
                 self.drop_doomed(els)?;
                 self.end_to(*depth)?;
                 arrivals.push((els.clone(), self.seg.flow.clone()));
@@ -21149,8 +21150,12 @@ impl<'a> Body<'a> {
         if self.ended() {
             return Ok(());
         }
-        self.drop_doomed(end)?;
+        // The join can only require drops of locals that predate the
+        // pattern bindings, including those shared by alternative patterns.
         self.end_to(inner)?;
+        self.end_to(outer)?;
+        self.drop_doomed(end)?;
+        // The outer drops can give permissions to this path.
         self.end_to(outer)?;
         if self.return_result(end)? {
             return Ok(());
