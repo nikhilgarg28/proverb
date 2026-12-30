@@ -822,7 +822,13 @@ fn theirs(v: &Value) -> BTreeMap<String, Answer> {
 
 /// Export only the compiler trees. The shared rule model derives its
 /// own binding IDs and types, and runs independently of compiler answers.
-pub fn shared_input(root: &Path, out: &Path, filter: Option<&str>, fixtures: bool) -> bool {
+pub fn shared_input(
+    root: &Path,
+    out: &Path,
+    filter: Option<&str>,
+    fixtures: bool,
+    generated: Option<&Path>,
+) -> bool {
     let mut kinds = Vec::new();
     let mut cases = Vec::new();
     let directory = if fixtures {
@@ -830,8 +836,11 @@ pub fn shared_input(root: &Path, out: &Path, filter: Option<&str>, fixtures: boo
     } else {
         "litmus"
     };
-    for path in repo::files(&root.join(directory), "prvb") {
-        let name = repo::rel(root, &path);
+    let directory = generated
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| root.join(directory));
+    for path in repo::files(&directory, "prvb") {
+        let name = repo::rel(generated.unwrap_or(root), &path);
         if filter.is_some_and(|needle| !name.contains(needle)) {
             continue;
         }
@@ -856,6 +865,26 @@ pub fn shared_input(root: &Path, out: &Path, filter: Option<&str>, fixtures: boo
     });
     if let Err(e) = fs::write(out, value.to_string()) {
         eprintln!("cannot write {}: {e}", out.display());
+        return false;
+    }
+    true
+}
+
+/// Export the exact checked prefix used by this compiler's Core output.
+pub fn shared_library(out: &Path) -> bool {
+    let export = || -> Result<(), Box<dyn std::error::Error>> {
+        let library = proverb_sysroot::ensure(proverb_target::Target::LITTLE_64, &mut |warning| {
+            eprintln!("{warning}");
+        })?;
+        let mut store = library.new_store();
+        let json = proverb_core::chapter13::terms::with_store(&mut store, || {
+            serde_json::to_vec(&library.program)
+        })?;
+        fs::write(out, json)?;
+        Ok(())
+    };
+    if let Err(error) = export() {
+        eprintln!("shared-library: {error}");
         return false;
     }
     true
