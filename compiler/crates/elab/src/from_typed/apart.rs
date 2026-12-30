@@ -43,15 +43,18 @@ impl PlaceGroup {
 }
 
 /// What serves a part of an entry.
+#[derive(Clone)]
 enum Part {
     Held(Held),
+    /// A place that a `using` block holds (`ops.using.needs`).
+    Place(c::Place),
     Unit,
     /// A new permission of this ambient type.
     Ambient(t::TyId),
 }
 
 /// The parts of an entry in order, and what joins them.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(super) struct Parts {
     parts: Vec<Part>,
     shape: Vec<c::Join>,
@@ -98,6 +101,14 @@ impl Parts {
             parts: vec![Part::Held(held)],
             shape: vec![c::Join::Place],
         }
+    }
+
+    /// The permissions in scope that serve parts of it.
+    pub fn held(&self) -> impl Iterator<Item = &Held> {
+        self.parts.iter().filter_map(|part| match part {
+            Part::Held(held) => Some(held),
+            _ => None,
+        })
     }
 }
 
@@ -462,6 +473,20 @@ impl Body<'_> {
         Ok(())
     }
 
+    /// The places in scope that serve `parts`, for a hold of each to replace.
+    pub(super) fn held_parts<'p>(&self, parts: &'p mut Parts) -> Vec<&'p mut c::Place> {
+        let mut out = vec![];
+        for part in &mut parts.parts {
+            if let Part::Held(held) = part {
+                *part = Part::Place(self.held_place(held));
+            }
+            if let Part::Place(place) = part {
+                out.push(place);
+            }
+        }
+        out
+    }
+
     /// The argument that passes `parts` for an entry of type `ty`, borrowed or
     /// moved as `m`.
     pub(super) fn pass_parts(
@@ -475,6 +500,7 @@ impl Body<'_> {
         for part in parts.parts {
             ps.push(match part {
                 Part::Held(held) => self.held_place(&held),
+                Part::Place(place) => place,
                 Part::Unit if m == t::Mode::Val => {
                     let o = c::Operand::Const { c: c::Const::Unit };
                     return Ok(c::Arg::Val { o });

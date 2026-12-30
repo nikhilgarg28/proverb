@@ -13472,33 +13472,42 @@ impl Scope for Small {
     type Key = Nat;
     type Inside<k: Nat> = u32;
     type Held<k: Nat> = ();
+    type Needs = ();
+    type NeedsMut = ();
+    type Holds = ();
     logic fn entered<k: Nat>(s: ModelOf<Self>, x: ModelOf<u32>) -> Prop { x === s.v }
-    fn enter(&self) -> (k: Nat, x: u32) gives((), @(x === self.v)) { (0, self.v) }
-    fn exit<k: Nat>(&self) needs(_h: ()) {}
+    fn enter(&self) -> (k: Nat, x: u32) needs(&Needs, &mut NeedsMut, &mut Holds) gives((), @(x === self.v)) { (0, self.v) }
+    fn exit<k: Nat>(&self) needs(_h: (), &Needs, &mut NeedsMut, &mut Holds) {}
 }
 impl Scope for Wide {
     type Key = ();
     type Inside<k: ()> = u64;
     type Held<k: ()> = ();
+    type Needs = ();
+    type NeedsMut = ();
+    type Holds = ();
     logic fn entered<k: ()>(s: ModelOf<Self>, x: ModelOf<u64>) -> Prop { x === s.v }
-    fn enter(&self) -> (k: (), x: u64) gives((), @(x === self.v)) { ((), self.v) }
-    fn exit<k: ()>(&self) needs(_h: ()) {}
+    fn enter(&self) -> (k: (), x: u64) needs(&Needs, &mut NeedsMut, &mut Holds) gives((), @(x === self.v)) { ((), self.v) }
+    fn exit<k: ()>(&self) needs(_h: (), &Needs, &mut NeedsMut, &mut Holds) {}
 }
 impl ScopeMut for Count {
     type Key = ();
     type Inside<k: ()> = u32;
     type Held<k: ()> = ();
+    type Needs = ();
+    type NeedsMut = ();
+    type Holds = ();
     logic fn entered<k: ()>(s: ModelOf<Self>, x: ModelOf<u32>) -> Prop { x === s.now }
-    fn enter(&mut self) -> (k: (), x: u32) gives((), @(x === self.now)) { ((), self.now) }
-    fn exit<k: ()>(&mut self) needs(_h: ()) { self.now = self.now.wrapping_add(1u32); }
+    fn enter(&mut self) -> (k: (), x: u32) needs(&Needs, &mut NeedsMut, &mut Holds) gives((), @(x === self.now)) { ((), self.now) }
+    fn exit<k: ()>(&mut self) needs(_h: (), &Needs, &mut NeedsMut, &mut Holds) { self.now = self.now.wrapping_add(1u32); }
 }
-fn within<S: Scope>(s: &S, n: u32) -> u32 { using s as _x { n } }
-fn within_mut<S: ScopeMut>(s: &mut S, n: u32) -> u32 { using s as _x { n } }
-fn twice<S: Scope>(s: &S) -> u32 {
+fn within<S: Scope>(s: &S, n: u32) -> u32 needs(&S::Needs, &mut S::NeedsMut, &mut S::Holds) { using s as _x { n } }
+fn within_mut<S: ScopeMut>(s: &mut S, n: u32) -> u32 needs(&S::Needs, &mut S::NeedsMut, &mut S::Holds) { using s as _x { n } }
+fn twice<S: Scope<Needs = (), NeedsMut = (), Holds = ()>>(s: &S) -> u32 {
     using s as _x { using s as _y { within(&s, 2u32) } }
 }
-fn pair<A: Scope, B: Scope>(p: &(A, B)) -> u32 { within(&p, 1u32) }
-fn nested<A: Scope>(p: &(A, (A, A))) -> u32 { within(&p, 1u32) }
+fn pair<A: Scope, B: Scope>(p: &(A, B)) -> u32 needs(&A::Needs, &mut A::NeedsMut, &mut A::Holds, &B::Needs, &mut B::NeedsMut, &mut B::Holds) { within(&p, 1u32) }
+fn nested<A: Scope<Needs = (), NeedsMut = (), Holds = ()>>(p: &(A, (A, A))) -> u32 { within(&p, 1u32) }
 fn main() -> u32 {
     let x = Small { v: 5u32 };
     let y = Wide { v: 7u64 };
@@ -13561,8 +13570,11 @@ impl ScopeMut for Gate {
     type Key = Visit;
     type Inside<v: Visit> = u32;
     type Held<v: Visit> = Pass<v>;
+    type Needs = ();
+    type NeedsMut = ();
+    type Holds = ();
     logic fn entered<v: Visit>(s: ModelOf<Self>, x: ModelOf<u32>) -> Prop { x === s.visits }
-    fn enter(&mut self) -> (v: Visit, x: u32) gives(Pass<v>, @(x === self.visits)) {
+    fn enter(&mut self) -> (v: Visit, x: u32) needs(&Needs, &mut NeedsMut, &mut Holds) gives(Pass<v>, @(x === self.visits)) {
         let was = self.visits;
         self.inside = self.inside.wrapping_add(1u32);
         self.visits = was.wrapping_add(1u32);
@@ -13570,7 +13582,7 @@ impl ScopeMut for Gate {
         let pass: Pass<v> = Pass { _s: () };
         (v, was) # (pass, _)
     }
-    fn exit<v: Visit>(&mut self) needs(pass: Pass<v>) {
+    fn exit<v: Visit>(&mut self) needs(pass: Pass<v>, &Needs, &mut NeedsMut, &mut Holds) {
         let Pass { _s } = pass;
         self.inside = self.inside.wrapping_sub(1u32);
     }
@@ -13584,9 +13596,12 @@ impl Scope for Cell {
     type Key = Nat;
     type Inside<k: Nat> = u32;
     type Held<k: Nat> = ();
+    type Needs = ();
+    type NeedsMut = ();
+    type Holds = ();
     logic fn entered<k: Nat>(s: ModelOf<Self>, x: ModelOf<u32>) -> Prop { x === s.v }
-    fn enter(&self) -> (k: Nat, x: u32) gives((), @(x === self.v)) { (0, self.v) }
-    fn exit<k: Nat>(&self) needs(h: ()) { }
+    fn enter(&self) -> (k: Nat, x: u32) needs(&Needs, &mut NeedsMut, &mut Holds) gives((), @(x === self.v)) { (0, self.v) }
+    fn exit<k: Nat>(&self) needs(h: (), &Needs, &mut NeedsMut, &mut Holds) { }
 }
 "#,
     );
@@ -13595,8 +13610,8 @@ impl Scope for Cell {
         r#"
 use gate::{admit, Cell, Gate};
 use std::lifetime::{Scope, ScopeMut};
-fn within<S: Scope>(s: &S, n: u32) -> u32 { using s as _x { n } }
-fn within_mut<S: ScopeMut>(s: &mut S, n: u32) -> u32 { using s as _x { n } }
+fn within<S: Scope>(s: &S, n: u32) -> u32 needs(&S::Needs, &mut S::NeedsMut, &mut S::Holds) { using s as _x { n } }
+fn within_mut<S: ScopeMut>(s: &mut S, n: u32) -> u32 needs(&S::Needs, &mut S::NeedsMut, &mut S::Holds) { using s as _x { n } }
 fn both(t: &(Cell, Cell)) -> (r: u32) gives(@(r === t.1.v)) { using t as (_a, b) { b } }
 fn early(g: &mut Gate, stop: bool) -> u32 {
     using g as x { if stop { return x; } }

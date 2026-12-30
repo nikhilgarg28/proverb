@@ -4,7 +4,7 @@
 
 use std::lifetime::Scope;
 
-fn enter_any<S: Scope>(s: &S) {
+fn enter_any<S: Scope>(s: &S) needs(&S::Needs, &mut S::NeedsMut, &mut S::Holds) {
     using s as _x {
     }
 }

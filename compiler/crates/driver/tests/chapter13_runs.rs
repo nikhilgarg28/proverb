@@ -1026,9 +1026,10 @@ impl<c: Nat> Fungible for Tok<c> { fn same(a: &Self, b: &Self) -> @(snap!(a) ===
 pub struct Lock { n: u32 }
 impl Scope for Lock {
     type Key = Nat; type Inside<c: Nat> = u32; type Held<c: Nat> = Tok<c>;
+    type Needs = (); type NeedsMut = (); type Holds = ();
     logic fn entered<c: Nat>(s: ModelOf<Self>, x: ModelOf<u32>) -> Prop { x === s.n }
-    fn enter(&self) -> (c: Nat, x: u32) gives(Tok<c>, @(x === self.n)) { let _ = putchar(108i32); let t: Tok<0> = Tok { _seal: () }; (0, self.n) # (t, _) }
-    fn exit<c: Nat>(&self) needs(o: Tok<c>) { let _ = putchar(117i32); let Tok { _seal: _ } = o; }
+    fn enter(&self) -> (c: Nat, x: u32) needs(&Needs, &mut NeedsMut, &mut Holds) gives(Tok<c>, @(x === self.n)) { let _ = putchar(108i32); let t: Tok<0> = Tok { _seal: () }; (0, self.n) # (t, _) }
+    fn exit<c: Nat>(&self) needs(o: Tok<c>, &Needs, &mut NeedsMut, &mut Holds) { let _ = putchar(117i32); let Tok { _seal: _ } = o; }
 }
 fn tmake<c: Nat>() -> Tok<c> { Tok { _seal: () } }
 fn ttake<c: Nat>() needs(o: Tok<c>) { let Tok { _seal: _ } = o; }

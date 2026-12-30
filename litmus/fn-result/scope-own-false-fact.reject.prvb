@@ -11,9 +11,12 @@ impl Scope for Counter {
     type Key = Nat;
     type Inside<k: Nat> = u32;
     type Held<k: Nat> = ();
+    type Needs = ();
+    type NeedsMut = ();
+    type Holds = ();
     logic fn entered<k: Nat>(s: ModelOf<Self>, x: ModelOf<u32>) -> Prop { x === s.n }
-    fn enter(&self) -> (k: Nat, x: u32) gives((), @(x === self.n)) { (0, 7u32) } //~ error[P0312]: 7 is not self.n
-    fn exit<k: Nat>(&self) needs(()) {}
+    fn enter(&self) -> (k: Nat, x: u32) needs(&Needs, &mut NeedsMut, &mut Holds) gives((), @(x === self.n)) { (0, 7u32) } //~ error[P0312]: 7 is not self.n
+    fn exit<k: Nat>(&self) needs((), &Needs, &mut NeedsMut, &mut Holds) {}
 }
 
 fn main() {}
