@@ -209,7 +209,12 @@ fn a_command_ends_its_streams_and_leaves_its_test_worker() {
         success(&w.run(&["test", "--jit"]));
         assert!(start.elapsed() < Duration::from_secs(60), "it never ends");
         let id = w.daemon().unwrap().as_raw_pid();
-        fs::read_to_string(format!("/proc/{id}/task/{id}/children")).unwrap()
+        if cfg!(target_os = "linux") {
+            return fs::read_to_string(format!("/proc/{id}/task/{id}/children")).unwrap();
+        }
+        let id = id.to_string();
+        let found = Command::new("pgrep").args(["-P", &id]).output().unwrap();
+        String::from_utf8(found.stdout).unwrap()
     };
     let workers = test();
     assert_eq!(workers.split_whitespace().count(), 1, "{workers}");
@@ -230,18 +235,22 @@ fn a_program_runs_as_the_command_and_not_in_the_daemon() {
             continue;
         }
         let mut command = w.start(&["run", code]);
-        if cfg!(target_os = "linux") {
-            let maps = format!("/proc/{}/maps", command.id());
-            eventually(|| {
-                fs::read_to_string(&maps)
-                    .ok()?
-                    .contains(mapped)
-                    .then_some(())
-            });
-            // The daemon is free meanwhile.
-            success(&w.run(&["check"]));
-            assert!(!w.status().contains("busy"), "{}", w.status());
-        }
+        let id = command.id().to_string();
+        eventually(|| {
+            let runs = if cfg!(target_os = "linux") {
+                let maps = fs::read_to_string(format!("/proc/{id}/maps")).ok()?;
+                maps.contains(mapped)
+            } else {
+                // Waiting for the daemon takes less than a tenth of a second.
+                let used = Command::new("ps").args(["-o", "time=", "-p", &id]).output();
+                let used = used.unwrap().stdout;
+                !used.trim_ascii().starts_with(b"0:00.0")
+            };
+            runs.then_some(())
+        });
+        // The daemon is free meanwhile.
+        success(&w.run(&["check"]));
+        assert!(!w.status().contains("busy"), "{}", w.status());
         command.kill().unwrap();
         command.wait().unwrap();
     }
