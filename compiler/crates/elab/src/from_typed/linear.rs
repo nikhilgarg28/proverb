@@ -25,12 +25,21 @@
 //! The search is untrusted: the proof is checked before
 //! it is proposed, and again where the hole stands.
 
+use proverb_core::{phase, count};
 mod plan;
 pub use plan::{PlanStore, Plans};
 
 mod derivation;
 mod direct;
 mod share;
+mod native;
+
+/// Study only: which trials run, by the environment.
+pub(super) fn trial(name: &str) -> bool {
+    use std::sync::LazyLock;
+    static ON: LazyLock<String> = LazyLock::new(|| std::env::var("TRIAL").unwrap_or_default());
+    ON.split(',').any(|x| x == name)
+}
 
 use super::binding;
 use super::term::{self, Along, Tm, bind_var, bool_const, is_const, konst, tm};
@@ -940,6 +949,7 @@ fn comparisons(st: &mut Store, h: Tm, prop: Tm) -> Vec<Fact> {
 
 /// A comparison in scope: what it states (an equation is two `<=`), and
 /// the atoms it is reached from.
+#[derive(Clone)]
 struct Premise {
     states: Vec<Fact>,
     atoms: Vec<Tm>,
@@ -960,6 +970,8 @@ struct Scope<'a, 'k> {
     normal: FxMap<Tm, Tm>,
     atoms: FxMap<Tm, Rc<[Tm]>>,
     own: FxMap<Tm, Rc<Own>>,
+    /// Study only: in a scope of how many entries each was read.
+    log: Vec<(usize, bool, Tm)>,
     /// The comparisons in scope, once a goal needs them.
     premises: Option<Rc<[Premise]>>,
     /// By index, a premise that a refutation left out: nothing it names was
@@ -998,6 +1010,7 @@ impl<'a, 'k> Scope<'a, 'k> {
             normal: FxMap::default(),
             atoms: FxMap::default(),
             own: FxMap::default(),
+            log: vec![],
             premises: None,
             left: vec![],
             reached: Reached::default(),
@@ -1034,8 +1047,37 @@ impl<'a, 'k> Scope<'a, 'k> {
         if let Some(found) = &self.premises {
             return Rc::clone(found);
         }
+        let _p = phase!("lin:premises");
+        if trial("keepp") {
+            let found = PREMISES.with(|kept| {
+                let kept = &mut *kept.borrow_mut();
+                let from = kept.enter(st, self.l);
+                if from < self.l.len() {
+                    let facts = super::search::facts_from(self.k, st, self.l, from);
+                    let new = self.premises_of(st, facts);
+                    kept.chunks.push((self.l.len(), new));
+                }
+                kept.chunks.iter().rev().flat_map(|(_, c)| c.iter().cloned()).collect::<Vec<_>>()
+            });
+            count!("n:premises", found.len());
+            self.left = vec![false; found.len()];
+            let found: Rc<[Premise]> = found.into();
+            self.premises = Some(Rc::clone(&found));
+            return found;
+        }
+        let facts = super::search::facts_in_scope(self.k, st, self.l);
+        let found = self.premises_of(st, facts);
+        count!("n:premises", found.len());
+        self.left = vec![false; found.len()];
+        let found: Rc<[Premise]> = found.into();
+        self.premises = Some(Rc::clone(&found));
+        found
+    }
+
+    fn premises_of(&mut self, st: &mut Store, facts: Vec<(Tm, Tm)>) -> Vec<Premise> {
         let mut found = vec![];
-        for (h, p) in super::search::facts_in_scope(self.k, st, self.l) {
+        for (h, p) in facts {
+            count!("n:linfacts", 1);
             let mut states = comparisons(st, h, p);
             if states.is_empty() {
                 continue;
@@ -1048,9 +1090,6 @@ impl<'a, 'k> Scope<'a, 'k> {
             let atoms = atoms.order;
             found.push(Premise { states, atoms });
         }
-        self.left = vec![false; found.len()];
-        let found: Rc<[Premise]> = found.into();
-        self.premises = Some(Rc::clone(&found));
         found
     }
 
@@ -1125,6 +1164,7 @@ impl<'a, 'k> Scope<'a, 'k> {
         let atoms = atoms.order;
         let own = Rc::new(Own { facts, atoms });
         self.own.insert(a, Rc::clone(&own));
+        self.log.push((self.l.len(), true, a));
         own
     }
 
@@ -1202,12 +1242,14 @@ impl<'a, 'k> Scope<'a, 'k> {
 
     /// The facts of the problem that starts from `start`.
     fn facts_for(&mut self, st: &mut Store, start: Vec<Fact>) -> Result<Vec<Fact>, GaveUp> {
+        let _p = phase!("lin:read");
         let mut facts = self.reach(st, start)?;
         for f in &mut facts {
             *f = self.normal_fact(st, *f);
         }
         let powers = powers(st, &facts);
         facts.extend(powers);
+        count!("n:taken", facts.len());
         Ok(facts)
     }
 
@@ -1248,6 +1290,7 @@ impl<'a, 'k> Scope<'a, 'k> {
             _ => t,
         };
         self.normal.insert(t, r);
+        self.log.push((self.l.len(), false, t));
         r
     }
 
@@ -1736,6 +1779,20 @@ fn subtractions(st: &Store, facts: &[Fact]) -> Vec<(Tm, Tm)> {
     out
 }
 
+/// Study only: what `linear` read for the goals before.
+#[derive(Default)]
+struct Read {
+    serial: u64,
+    l: Vec<(String, c::LogicalTy)>,
+    normal: FxMap<Tm, Tm>,
+    atoms: FxMap<Tm, Rc<[Tm]>>,
+    own: FxMap<Tm, Rc<Own>>,
+    log: Vec<(usize, bool, Tm)>,
+}
+
+thread_local! { static PREMISES: std::cell::RefCell<super::search::Kept<Premise>> = std::cell::RefCell::default(); static READ: std::cell::RefCell<Read> = std::cell::RefCell::default(); }
+thread_local! { static NATIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+
 /// `False` from the facts, splitting into cases (at most `SPLITS` deep)
 /// where they do not show it as they are: most proofs need no split, and
 /// each doubles the work.
@@ -1747,6 +1804,13 @@ fn cases(
     store: Option<&Plans>,
     compact: bool,
 ) -> Result<Tm, GaveUp> {
+    if NATIVE.get() {
+        match native::refute(st, &facts) {
+            Ok(p) => return Ok(p),
+            Err(native::Stop::No) => return split(st, facts, GaveUp::NotImplied, splits, fresh, store, compact),
+            Err(native::Stop::Limit) => {}
+        }
+    }
     match Case::prepare(st, &facts, store) {
         Ok(case) => case.proof(st, fresh, compact),
         Err(stopped) => split(st, facts, stopped, splits, fresh, store, compact),
@@ -1902,6 +1966,7 @@ fn lam(st: &mut Store, domain: Tm, x: &str, body: Tm) -> Result<Tm, GaveUp> {
 
 /// A successful numeric search. Choose a proof encoding only after
 /// enforcing the same limits, and keep the plan on a path miss.
+fn rows_len<T>(r: &Vec<T>) -> usize { r.len() }
 struct Case {
     atoms: Atoms,
     inputs: Vec<Input>,
@@ -1911,6 +1976,7 @@ struct Case {
 
 impl Case {
     fn prepare(st: &mut Store, facts: &[Fact], store: Option<&Plans>) -> Result<Self, GaveUp> {
+        let _p = phase!("lin:form");
         let mut atoms = Atoms::default();
         let mut inputs = vec![];
         for fact in facts {
@@ -1947,7 +2013,8 @@ impl Case {
             rows.push(plan.input(l, r));
         }
         let rows = rows.into_iter().map(|r| plan.tighten(r)).collect();
-        let last = refute(&mut plan, n, rows, store).map_err(|e| match e {
+        count!("n:rows", rows_len(&rows)); count!("n:atoms", n);
+        let last = { let _q = phase!("lin:eliminate"); refute(&mut plan, n, rows, store) }.map_err(|e| match e {
             GaveUp::NotImplied | GaveUp::Inexact if !atoms.nonlinear.is_empty() => {
                 GaveUp::NonLinear(atoms.nonlinear.clone())
             }
@@ -1962,11 +2029,14 @@ impl Case {
     }
 
     fn proof(&self, st: &mut Store, fresh: &mut usize, compact: bool) -> Result<Tm, GaveUp> {
+        let _p = phase!("lin:write");
         let Some(weights) = self.plan.weights(&self.last).filter(|_| compact) else {
+            count!("n:canonical", 1);
             return certificate(st, fresh, &self.atoms, |st, p| {
                 p.canonical_proof(st, &self.inputs, &self.plan, &self.last)
             });
         };
+        count!("n:used", weights.len());
         // Only the facts that count, over the atoms that they name: the
         // kernel computes a coefficient for each atom of the certificate.
         let (mut atoms, mut inputs, mut terms) = (Atoms::default(), vec![], vec![]);
@@ -2071,15 +2141,40 @@ pub(super) fn prove_id(
     goal: Tm,
     plans: Option<&Plans>,
 ) -> Result<Tm, GaveUp> {
+    let _p = phase!("lin:other");
     let mut scope = Scope::new(k, l);
-    let goal = scope.normal(st, goal);
-    match scope.prove(st, goal, plans) {
+    let keep = trial("keepn");
+    if keep {
+        let mut read = READ.with(std::cell::RefCell::take);
+        if read.serial != st.serial() {
+            read = Read { serial: st.serial(), ..Read::default() };
+        }
+        let same = read.l.iter().zip(l).take_while(|(a, b)| a == b).count();
+        // what was read in a larger scope may name what is no longer there
+        while let Some(&(at, own, t)) = read.log.last()
+            && at > same
+        {
+            if own {
+                read.own.remove(&t);
+            } else {
+                read.normal.remove(&t);
+            }
+            read.log.pop();
+        }
+        (scope.normal, scope.atoms, scope.own, scope.log) = (read.normal, read.atoms, read.own, read.log);
+    }
+    let goal = { let _q = phase!("lin:read"); scope.normal(st, goal) };
+    let found = match scope.prove(st, goal, plans) {
         // The facts that name what the goal names come first, and most
         // proofs need no more. Every further fact has a cost, and could
         // pass a limit that they stay under.
         Err(_) if scope.follow(st) => scope.prove(st, goal, plans),
         found => found,
+    };
+    if keep {
+        READ.set(Read { serial: st.serial(), l: l.to_vec(), normal: scope.normal, atoms: scope.atoms, own: scope.own, log: scope.log });
     }
+    found
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -2099,8 +2194,9 @@ impl Scope<'_, '_> {
         let mut refused = None;
         for encoding in [Encoding::Direct, Encoding::Compact, Encoding::Canonical] {
             let plans = plans.filter(|_| encoding != Encoding::Canonical);
+            NATIVE.set(encoding == Encoding::Direct && trial("native"));
             let proof = self.build(st, goal, plans, encoding)?;
-            if refused != Some(proof) && self.k.has_type(st, self.l, &proof, &a) {
+            if refused != Some(proof) && { let _q = phase!("lin:check"); count!("n:lincheck", 1); self.k.has_type(st, self.l, &proof, &a) } {
                 return Ok(proof);
             }
             refused = Some(proof);
@@ -2160,14 +2256,25 @@ impl Scope<'_, '_> {
                 let start = vec![negated(st, x, y)];
                 let facts = self.facts_for(st, start)?;
                 let compact = encoding != Encoding::Canonical;
+                if NATIVE.get() {
+                    let body = match native::refute(st, &facts) {
+                        Ok(p) => Some(p),
+                        Err(native::Stop::No) => Some(split(st, facts.clone(), GaveUp::NotImplied, 0, fresh, plans, compact)?),
+                        Err(native::Stop::Limit) => None,
+                    };
+                    if let Some(body) = body {
+                        return not_above(st, x, y, body);
+                    }
+                }
                 let body = match Case::prepare(st, &facts, plans) {
                     Ok(case) => {
                         // First comes the negated goal. The zero bounds are
                         // appended in prepare. Neither may be a path premise.
                         let end = facts.iter().filter(|f| matches!(f, Fact::Le(..))).count();
                         if encoding == Encoding::Direct
-                            && let Some(path) = direct::path(st, &case.inputs[1..end], x, y)
+                            && let Some(path) = { let _q = phase!("lin:direct"); direct::path(st, &case.inputs[1..end], x, y) }
                         {
+                            count!("n:direct", 1);
                             return Ok(path);
                         }
                         case.proof(st, fresh, compact)?

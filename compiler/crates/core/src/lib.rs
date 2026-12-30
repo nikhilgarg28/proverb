@@ -8,4 +8,5 @@ pub mod generics;
 pub use proverb_intern as intern;
 pub use proverb_layered as layered;
 pub mod proof_kernel;
+pub mod study;
 pub mod runtime_model;

@@ -604,6 +604,9 @@ impl Kernel {
     /// Whether `name` is a constant the environment knows, at `levels`
     /// universe levels.
     fn check_constant(&self, name: &str, levels: usize) -> Result<()> {
+        if name == "Lin.native" {
+            return Ok(());
+        }
         if let Some(arity) = prelude::arity(name) {
             if arity != levels {
                 return Err(format!("wrong universe arity for {name}"));
@@ -1567,6 +1570,11 @@ impl Kernel {
             }
         }
         args.reverse();
+        if let Node::Constant(n, _) = self.node(head)
+            && n.as_str() == "Lin.native"
+        {
+            return self.native_refutation(context, &args, check);
+        }
         // the function's type, under the parameters of `args[put..i]`, whose
         // number is `list`
         let mut ft = self.type_of(context, head, check)?;
@@ -1598,6 +1606,146 @@ impl Kernel {
             list = self.values.push(list, a);
         }
         self.put_values(ft, &args[put..], list, 0)
+    }
+
+    fn is_native(&self, t: Id) -> bool {
+        matches!(self.node(self.head(t)), Node::Constant(n, _) if n.as_str() == "Lin.native")
+    }
+
+    /// Study only: `Lin.native code s1 t1 h1 s2 t2 h2 ..  :  False`, where
+    /// each `h : s <= t` on `Nat`, by the steps that `code` lists.
+    fn native_refutation(&mut self, context: &mut Context, args: &[Id], check: bool) -> Result<Id> {
+        let falsity = self.constant("False");
+        if !check {
+            return Ok(falsity);
+        }
+        let _p = crate::phase!("nat:kernel");
+        const BAD: &str = "a bad linear certificate";
+        let over = || String::from("a number past the limit");
+        let (Some(&code), facts) = (args.first(), args.get(1..).unwrap_or(&[])) else {
+            return Err(BAD.into());
+        };
+        let Node::Nat(code) = self.node(code) else { return Err(BAD.into()) };
+        if facts.len() % 3 != 0 {
+            return Err(BAD.into());
+        }
+        let le = self.constant("Nat.le");
+        let heads = ["Nat.succ", "Nat.add", "Nat.mul", "Nat.zero"].map(|n| self.constant(n));
+        let (mut atoms, mut met) = (vec![], vec![]);
+        let mut forms = vec![];
+        for fact in facts.chunks(3) {
+            let (s, t, h) = (fact[0], fact[1], fact[2]);
+            let at = self.infer(context, h)?;
+            let want = self.apps(le, &[s, t]);
+            if at != want {
+                crate::count!("n:nat_converted", 1);
+                self.infer(context, want)?;
+                if !self.equal(context, at, want)? {
+                    return Err(BAD.into());
+                }
+            }
+            let (mut e, mut r) = (vec![], 0i128);
+            self.linear_form(&heads, s, 1, &mut e, &mut r, &mut atoms, &mut met).ok_or_else(over)?;
+            self.linear_form(&heads, t, -1, &mut e, &mut r, &mut atoms, &mut met).ok_or_else(over)?;
+            forms.push((e, r.checked_neg().ok_or_else(over)?));
+        }
+        let n = atoms.len();
+        let mut rows: Vec<(Vec<i128>, i128)> = forms;
+        for (e, _) in &mut rows {
+            e.resize(n, 0);
+        }
+        let digits = code.value.to_string();
+        let mut numbers = digits.get(1..).ok_or(BAD)?.split_terminator('9').map(|d| i128::from_str_radix(d, 8));
+        let mut next = || numbers.next().transpose().map_err(|_| String::from(BAD));
+        while let Some(op) = next()? {
+            let mut arg = || next()?.ok_or_else(|| String::from(BAD));
+            let index = |i: i128, n: usize| usize::try_from(i).ok().filter(|i| *i < n).ok_or(BAD);
+            let row = match op {
+                0 => {
+                    let i = met[index(arg()?, met.len())?];
+                    let mut e = vec![0; n];
+                    e[i] = -1;
+                    (e, 0)
+                }
+                1 => {
+                    let (x, k, y, m) = (arg()?, arg()?, arg()?, arg()?);
+                    let (x, y) = (&rows[index(x, rows.len())?], &rows[index(y, rows.len())?]);
+                    let add = |a: i128, b: i128| a.checked_mul(k)?.checked_add(b.checked_mul(m)?);
+                    let e: Option<Vec<i128>> = x.0.iter().zip(&y.0).map(|(a, b)| add(*a, *b)).collect();
+                    (e.ok_or_else(over)?, add(x.1, y.1).ok_or_else(over)?)
+                }
+                2 => {
+                    let (x, g) = (arg()?, arg()?);
+                    let x = &rows[index(x, rows.len())?];
+                    if g <= 0 || x.0.iter().any(|v| v % g != 0) {
+                        return Err(BAD.into());
+                    }
+                    (x.0.iter().map(|v| v / g).collect(), x.1.div_euclid(g))
+                }
+                _ => return Err(BAD.into()),
+            };
+            rows.push(row);
+        }
+        let (e, r) = rows.last().ok_or(BAD)?;
+        if *r < 0 && e.iter().all(|v| *v >= 0) {
+            Ok(falsity)
+        } else {
+            Err(BAD.into())
+        }
+    }
+
+    /// Adds `k * t` to the form `e`, `r`. A term that is no sum, successor,
+    /// numeral or multiple by a numeral is an atom.
+    #[allow(clippy::too_many_arguments)]
+    fn linear_form(
+        &self,
+        heads: &[Id; 4],
+        t: Id,
+        k: i128,
+        e: &mut Vec<i128>,
+        r: &mut i128,
+        atoms: &mut Vec<Id>,
+        met: &mut Vec<usize>,
+    ) -> Option<()> {
+        let number = |k: &Kernel, t: Id| match k.store.view(t) {
+            View::Nat { .. } => match k.node(t) {
+                Node::Nat(n) => Some(i128::try_from(&*n.value).ok()),
+                _ => None,
+            },
+            _ => (t == heads[3]).then_some(Some(0)),
+        };
+        if let Some(v) = number(self, t) {
+            *r = r.checked_add(v?.checked_mul(k)?)?;
+            return Some(());
+        }
+        if let View::App { r#fn: f, arg: b } = self.store.view(t) {
+            if f == heads[0] {
+                *r = r.checked_add(k)?;
+                return self.linear_form(heads, b, k, e, r, atoms, met);
+            }
+            if let View::App { r#fn: g, arg: a } = self.store.view(f) {
+                if g == heads[1] {
+                    self.linear_form(heads, a, k, e, r, atoms, met)?;
+                    return self.linear_form(heads, b, k, e, r, atoms, met);
+                }
+                if g == heads[2] {
+                    let by = number(self, a).map(|v| (v, b)).or_else(|| number(self, b).map(|v| (v, a)));
+                    if let Some((v, of)) = by {
+                        return self.linear_form(heads, of, k.checked_mul(v?)?, e, r, atoms, met);
+                    }
+                }
+            }
+        }
+        let i = atoms.iter().position(|a| *a == t).unwrap_or_else(|| {
+            atoms.push(t);
+            atoms.len() - 1
+        });
+        met.push(i);
+        if e.len() <= i {
+            e.resize(i + 1, 0);
+        }
+        e[i] = e[i].checked_add(k)?;
+        Some(())
     }
 
     fn type_uncached(&mut self, context: &mut Context, e: Id, check: bool) -> Result<Id> {
@@ -1876,6 +2024,9 @@ impl Kernel {
             // on does. Their cases can hold a computation that only a
             // numeral bounds (`n / x` takes `n` steps for an unknown `x`),
             // so they come last.
+            // Study only: a part of a certificate has no type of its own, so
+            // two of them are compared as the proofs they are, below.
+            (Node::App(..), Node::App(..)) if self.is_native(a) || self.is_native(b) => {}
             (Node::App(f, x), Node::App(g, y)) => {
                 let (mut first, mut last) = ((*f, *g), (*x, *y));
                 if self.is_recursor(self.head(a)) {

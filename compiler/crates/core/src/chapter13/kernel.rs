@@ -5935,6 +5935,7 @@ impl<'p> Kernel<'p> {
         t: &Tm,
         a: &LogicalTy,
     ) -> Result<(), String> {
+        let _p = if crate::study::in_hole() { if crate::study::lin_check() { crate::phase!("lin:check") } else { crate::phase!("kernel:check") } } else { crate::phase!("final:check") };
         self.under(st, l, |scope, ids, env| {
             let term = interned(ids, env, scope, *t)?;
             let ty = interned_ty(ids, env, scope, a)?;
@@ -6020,6 +6021,8 @@ impl<'p> Kernel<'p> {
         if let Some(i) = candidates.iter().position(|u| *u == t) {
             return Some(i);
         }
+        let _p = if crate::study::in_hole() { crate::phase!("kernel:first_same") } else { crate::phase!("final:first_same") };
+        crate::count!("n:candidates", candidates.len());
         self.under(st, l, |scope, ids, env| {
             let t = interned(ids, env, scope, *t)?;
             // a candidate the kernel does not represent is left out, by index
@@ -6038,6 +6041,7 @@ impl<'p> Kernel<'p> {
         if t == u {
             return true;
         }
+        let _p = if crate::study::in_hole() { crate::phase!("kernel:same") } else { crate::phase!("final:same") };
         self.under(st, l, |scope, ids, env| {
             let t = interned(ids, env, scope, *t)?;
             let u = interned(ids, env, scope, *u)?;
@@ -6051,6 +6055,7 @@ impl<'p> Kernel<'p> {
     /// represent it or it is already in that form. A proof-search
     /// convenience: a proof of the result is checked against `t`.
     pub fn reduce_head(&self, st: &mut Store, l: &[(String, LogicalTy)], t: &Tm) -> Option<Tm> {
+        let _p = if crate::study::in_hole() { crate::phase!("kernel:reduce_head") } else { crate::phase!("final:reduce_head") };
         let (w, names) = self
             .under(st, l, |scope, ids, env| {
                 let lowered = interned(ids, env, scope, *t)?;
@@ -6067,6 +6072,7 @@ impl<'p> Kernel<'p> {
     /// not represent it. A proof-search convenience: it states a term the
     /// way the facts in scope state it.
     pub fn as_read(&self, st: &mut Store, l: &[(String, LogicalTy)], t: &Tm) -> Option<Tm> {
+        let _p = if crate::study::in_hole() { crate::phase!("kernel:as_read") } else { crate::phase!("final:as_read") };
         let (w, names) = self
             .under(st, l, |scope, ids, env| {
                 let lowered = interned(ids, env, scope, *t)?;

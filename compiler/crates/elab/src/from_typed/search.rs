@@ -297,15 +297,51 @@ fn check(
     // A goal that a fact states, and a closed one that computes, need no more
     // of the scope, which all that follows reads in full.
     if let Some(goal) = prop_of(a)
-        && let Some(p) = by_a_fact(st, l, goal).or_else(|| by_computation(k, st, l, goal))
+        && let Some(p) = { let _g = proverb_core::phase!("step:early"); by_a_fact(st, l, goal).or_else(|| by_computation(k, st, l, goal)) }
     {
         return Some(p);
     }
-    if let Some(aside) = SetAside::of(k, st, l, a) {
+    if let Some(goal) = prop_of(a)
+        && let Some(p) = linear_first(plans, k, st, l, goal)
+    {
+        return Some(p);
+    }
+    if let Some(aside) = { let _g = proverb_core::phase!("aside"); SetAside::of(k, st, l, a) } {
         let p = check_scope(plans, k, st, &aside.scope, &aside.goal, failure)?;
         return aside.restore(st, p);
     }
     check_scope(plans, k, st, l, a, failure)
+}
+
+thread_local! { static FAILED: std::cell::Cell<Option<(Tm, usize)>> = const { std::cell::Cell::new(None) }; }
+
+/// Study only: an arithmetic goal by `linear` before all other steps.
+fn linear_first(
+    plans: Option<&super::linear::Plans>,
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    goal: Tm,
+) -> Option<Tm> {
+    if !super::linear::trial("first") || FAILED.get() == Some((goal, l.len())) {
+        return None;
+    }
+    let arithmetic = match head_const(st, goal) {
+        Some("Nat.le" | "Int.le" | "Int.lt") => true,
+        Some("Eq") => eq_parts(st, goal).is_some_and(|[ty, ..]| is_const(st, ty, "Nat") || is_const(st, ty, "Int")),
+        _ => false,
+    };
+    if !arithmetic {
+        return None;
+    }
+    proverb_core::count!("n:first", 1);
+    if let Ok(p) = super::linear::prove_id(k, st, l, goal, plans) {
+        proverb_core::study::won("first");
+        return Some(p);
+    }
+    proverb_core::count!("n:first_failed", 1);
+    FAILED.set(Some((goal, l.len())));
+    None
 }
 
 /// [`check`] in a scope whose large proofs are set aside.
@@ -485,7 +521,11 @@ impl c::check::Search for ProofSearch {
             let proof = super::strategy::prove(self, kernel, st, &l, request, a);
             return proof.map_err(Some);
         }
-        let why = match solve_id(self.plans(), id, kernel, st, &l, a) {
+        proverb_core::study::hole_begins();
+        let head = prop_of(a).and_then(|g| head_const(st, g).map(str::to_owned)).unwrap_or_default();
+        let r = { let _h = proverb_core::phase!("hole"); solve_id(self.plans(), id, kernel, st, &l, a) };
+        proverb_core::study::hole_ends(&format!("ok={} head={head} scope={}", r.is_ok(), l.len()));
+        let why = match r {
             Ok(p) => return Ok(p),
             Err(why) => why,
         };
@@ -1126,7 +1166,68 @@ pub(super) fn facts(
     st: &mut Store,
     l: &[(String, c::LogicalTy)],
 ) -> Vec<(Tm, Tm)> {
+    if super::linear::trial("keepf") {
+        return KEPT.with(|kept| {
+            let kept = &mut *kept.borrow_mut();
+            let from = kept.enter(st, l);
+            if from < l.len() {
+                let new = facts_after(k, st, l, from);
+                kept.chunks.push((l.len(), new));
+            } else {
+                proverb_core::count!("n:facts_kept", 1);
+            }
+            kept.chunks.iter().rev().flat_map(|(_, c)| c.iter().copied()).collect()
+        });
+    }
     facts_after(k, st, l, 0)
+}
+
+thread_local! { static KEPT: std::cell::RefCell<Kept<(Tm, Tm)>> = std::cell::RefCell::default(); }
+
+/// Study only: what was read from each stretch of the last scope.
+pub(super) struct Kept<T> {
+    serial: u64,
+    l: Vec<(String, c::LogicalTy)>,
+    /// Up to which entry, and what was read from the entries before it.
+    pub(super) chunks: Vec<(usize, Vec<T>)>,
+}
+
+impl<T> Default for Kept<T> {
+    fn default() -> Self {
+        Kept { serial: 0, l: vec![], chunks: vec![] }
+    }
+}
+
+impl<T> Kept<T> {
+    /// Forgets what `l` does not share; the entry from which to read on.
+    pub(super) fn enter(&mut self, st: &Store, l: &[(String, c::LogicalTy)]) -> usize {
+        if self.serial != st.serial() {
+            *self = Kept { serial: st.serial(), ..Kept::default() };
+        }
+        let same = self.l.iter().zip(l).take_while(|(a, b)| a == b).count();
+        while self.chunks.last().is_some_and(|c| c.0 > same) {
+            self.chunks.pop();
+        }
+        proverb_core::count!("n:kept_entries", same);
+        proverb_core::count!("n:new_entries", l.len() - same);
+        self.l.truncate(same);
+        self.l.extend_from_slice(&l[same..]);
+        self.chunks.last().map_or(0, |c| c.0)
+    }
+
+    pub(super) fn first(&self) -> Option<&(String, c::LogicalTy)> {
+        self.l.first()
+    }
+}
+
+/// [`facts`] of the scope's entries from `from` on.
+pub(super) fn facts_from(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    from: usize,
+) -> Vec<(Tm, Tm)> {
+    facts_after(k, st, l, from)
 }
 
 thread_local! { static CHAR_TY: std::cell::Cell<Option<(u64, Tm)>> = const { std::cell::Cell::new(None) }; }
@@ -1150,6 +1251,7 @@ fn facts_after(
     l: &[(String, c::LogicalTy)],
     from: usize,
 ) -> Vec<(Tm, Tm)> {
+    let _p = proverb_core::phase!("facts");
     let defs = definitions(st, l);
     let mut out = vec![];
     for (h, b) in l[from..].iter().rev() {
@@ -1177,6 +1279,7 @@ fn facts_after(
             laws.facts_of(st, out[i], &mut out);
         }
     }
+    proverb_core::count!("n:facts", out.len());
     out
 }
 
@@ -1772,6 +1875,7 @@ fn solve_reporting(
     plans: Option<&super::linear::Plans>,
     failure: &mut Option<super::linear::GaveUp>,
 ) -> Option<Tm> {
+    let _p = proverb_core::phase!("report");
     let Some(stated) = prop_of(a) else {
         return derive_reporting(k, st, l, a, plans, failure);
     };
@@ -2614,6 +2718,7 @@ fn along(
         all: eqs,
         read: (0, 0),
     };
+    let _p = proverb_core::phase!("along");
     let read = read_along(k, st, l, goal, eqs, prefix, moved_to_arm)?;
     let p = solve_grown(k, st, l, &read.scope, read.goal)?;
     read.prove(st, p)
@@ -3161,6 +3266,9 @@ fn derive_reporting(
     let Some(goal) = prop_of(a) else {
         return fact(k, st, l, a);
     };
+    if let Some(p) = linear_first(plans, k, st, l, goal) {
+        return Some(p);
+    }
     // An `==` goal by one law step (`logic.hole.laws`).
     let laws = super::laws::Laws::of(st, l);
     if laws.concerns(st, goal) {
@@ -3214,40 +3322,40 @@ fn derive_reporting(
         return Some(p);
     }
     let known = &facts(k, st, l);
-    if let Some(t) = fact_from(k, st, l, goal, known)
-        .or_else(|| direct_match(k, st, l, goal, known))
-        .or_else(|| equation(k, st, l, goal))
-        .or_else(|| reflect(k, st, l, goal, known))
-        .or_else(|| bool_branch(k, st, l, goal))
-        .or_else(|| double_negation(k, st, l, goal))
+    if let Some(t) = None.or_else(|| { let _g = proverb_core::phase!("step:fact_from"); let r = fact_from(k, st, l, goal, known); if r.is_some() { proverb_core::study::won("fact_from"); } r })
+        .or_else(|| { let _g = proverb_core::phase!("step:direct_match"); let r = direct_match(k, st, l, goal, known); if r.is_some() { proverb_core::study::won("direct_match"); } r })
+        .or_else(|| { let _g = proverb_core::phase!("step:equation"); let r = equation(k, st, l, goal); if r.is_some() { proverb_core::study::won("equation"); } r })
+        .or_else(|| { let _g = proverb_core::phase!("step:reflect"); let r = reflect(k, st, l, goal, known); if r.is_some() { proverb_core::study::won("reflect"); } r })
+        .or_else(|| { let _g = proverb_core::phase!("step:bool_branch"); let r = bool_branch(k, st, l, goal); if r.is_some() { proverb_core::study::won("bool_branch"); } r })
+        .or_else(|| { let _g = proverb_core::phase!("step:double_negation"); let r = double_negation(k, st, l, goal); if r.is_some() { proverb_core::study::won("double_negation"); } r })
         // before `not_both`, which searches for a refutation of each side
         // in full, even when a fact in scope concludes the goal
-        .or_else(|| modus_ponens(k, st, l, goal, known))
-        .or_else(|| not_both(k, st, l, goal))
-        .or_else(|| rewrite(k, st, l, goal, known))
-        .or_else(|| nat_difference(k, st, l, goal))
-        .or_else(|| congruence(k, st, l, goal))
-        .or_else(|| same_constructor(k, st, l, goal))
-        .or_else(|| same_record(k, st, l, goal, known))
-        .or_else(|| cases_along(k, st, l, goal, known))
-        .or_else(|| refine(k, st, l, goal))
-        .or_else(|| contradiction(k, st, l, goal, known))
-        .or_else(|| absurd(k, st, l, goal, known))
-        .or_else(|| constructors_differ(k, st, l, goal, known))
-        .or_else(|| ex_falso(k, st, l, goal, known))
-        .or_else(|| complete(k, st, l, goal))
-        .or_else(|| intro(k, st, l, goal))
-        .or_else(|| if_split(k, st, l, goal))
+        .or_else(|| { let _g = proverb_core::phase!("step:modus_ponens"); let r = modus_ponens(k, st, l, goal, known); if r.is_some() { proverb_core::study::won("modus_ponens"); } r })
+        .or_else(|| { let _g = proverb_core::phase!("step:not_both"); let r = not_both(k, st, l, goal); if r.is_some() { proverb_core::study::won("not_both"); } r })
+        .or_else(|| { let _g = proverb_core::phase!("step:rewrite"); let r = rewrite(k, st, l, goal, known); if r.is_some() { proverb_core::study::won("rewrite"); } r })
+        .or_else(|| { let _g = proverb_core::phase!("step:nat_difference"); let r = nat_difference(k, st, l, goal); if r.is_some() { proverb_core::study::won("nat_difference"); } r })
+        .or_else(|| { let _g = proverb_core::phase!("step:congruence"); let r = congruence(k, st, l, goal); if r.is_some() { proverb_core::study::won("congruence"); } r })
+        .or_else(|| { let _g = proverb_core::phase!("step:same_constructor"); let r = same_constructor(k, st, l, goal); if r.is_some() { proverb_core::study::won("same_constructor"); } r })
+        .or_else(|| { let _g = proverb_core::phase!("step:same_record"); let r = same_record(k, st, l, goal, known); if r.is_some() { proverb_core::study::won("same_record"); } r })
+        .or_else(|| { let _g = proverb_core::phase!("step:cases_along"); let r = cases_along(k, st, l, goal, known); if r.is_some() { proverb_core::study::won("cases_along"); } r })
+        .or_else(|| { let _g = proverb_core::phase!("step:refine"); let r = refine(k, st, l, goal); if r.is_some() { proverb_core::study::won("refine"); } r })
+        .or_else(|| { let _g = proverb_core::phase!("step:contradiction"); let r = contradiction(k, st, l, goal, known); if r.is_some() { proverb_core::study::won("contradiction"); } r })
+        .or_else(|| { let _g = proverb_core::phase!("step:absurd"); let r = absurd(k, st, l, goal, known); if r.is_some() { proverb_core::study::won("absurd"); } r })
+        .or_else(|| { let _g = proverb_core::phase!("step:constructors_differ"); let r = constructors_differ(k, st, l, goal, known); if r.is_some() { proverb_core::study::won("constructors_differ"); } r })
+        .or_else(|| { let _g = proverb_core::phase!("step:ex_falso"); let r = ex_falso(k, st, l, goal, known); if r.is_some() { proverb_core::study::won("ex_falso"); } r })
+        .or_else(|| { let _g = proverb_core::phase!("step:complete"); let r = complete(k, st, l, goal); if r.is_some() { proverb_core::study::won("complete"); } r })
+        .or_else(|| { let _g = proverb_core::phase!("step:intro"); let r = intro(k, st, l, goal); if r.is_some() { proverb_core::study::won("intro"); } r })
+        .or_else(|| { let _g = proverb_core::phase!("step:if_split"); let r = if_split(k, st, l, goal); if r.is_some() { proverb_core::study::won("if_split"); } r })
     {
         return Some(t);
     }
-    if let Some(t) = open_matches(k, st, l, goal) {
+    if let Some(t) = { let _g = proverb_core::phase!("step:open_matches"); open_matches(k, st, l, goal) } {
         return Some(t);
     }
-    if let Some(t) = by_computation(k, st, l, goal) {
+    if let Some(t) = { let _g = proverb_core::phase!("step:by_computation"); by_computation(k, st, l, goal) } {
         return Some(t);
     }
-    by_form(k, st, l, goal, known, plans, failure).or_else(|| {
+    { let _g = proverb_core::phase!("step:by_form"); by_form(k, st, l, goal, known, plans, failure) }.or_else(|| {
         if testing(l) {
             return None;
         }
@@ -3268,7 +3376,7 @@ fn by_form(
 ) -> Option<Tm> {
     let required = |st: &mut Store, t: Tm| derive_reporting(k, st, l, &prop(t), plans, &mut None);
     let mut linear = |st: &mut Store| match super::linear::prove_id(k, st, l, goal, plans) {
-        Ok(p) => Some(p),
+        Ok(p) => { proverb_core::study::won("linear"); Some(p) }
         Err(why) => {
             *failure = Some(why);
             None
@@ -3293,7 +3401,7 @@ fn by_form(
             int_nonneg(k, st, l, e).or_else(|| linear(st))
         }
         ("Int.le" | "Int.lt", [_, _]) => linear(st),
-        ("Nat.le", &[x, y]) => order(k, st, l, x, y, ORDER_DEPTH, known).or_else(|| linear(st)),
+        ("Nat.le", &[x, y]) => { let _g = proverb_core::phase!("step:order"); let r = order(k, st, l, x, y, ORDER_DEPTH, known); if r.is_some() { proverb_core::study::won("order"); } r }.or_else(|| linear(st)),
         ("And", &[p, q]) => {
             let hp = required(st, p)?;
             let hq = required(st, q)?;
@@ -3346,6 +3454,7 @@ fn side_left(
     if testing(l) {
         return None;
     }
+    let _p = proverb_core::phase!("side_left");
     let mut names = l.iter().rev().map(|(x, _)| x);
     let newest = names.find(|x| goal.any_var(st, &|y| *x == y));
     let take = |st: &mut Store, l: &[(String, c::LogicalTy)], known: &Facts| {
