@@ -13960,6 +13960,21 @@ impl<'a> Body<'a> {
         if self.plain(ty) {
             return Ok(());
         }
+        // values.drop.union: consume an empty slot by value. The
+        // checker must see a proof for this snapshot at this exit,
+        // including when p holds the old value of an assignment.
+        if let Some(empty) = self.empty_slot_variant(ty) {
+            let proof = self.hole();
+            let h = self.fresh("h");
+            self.push(Frame::SelectVal {
+                o: c::Operand::Move { p },
+                v: empty,
+                proof,
+                h,
+                binds: vec![],
+            });
+            return Ok(());
+        }
         // one that is linear for a field ends by the ends of its fields
         let undropped = self.undropped(ty);
         if self.drop_impl(ty).is_some() && !undropped {
@@ -14413,25 +14428,7 @@ impl<'a> Body<'a> {
             c::Place::Loc { x: old.clone() },
             c::RVal::Replace { p, o },
         );
-        // A union has no runtime tag to branch on. Consume the replaced
-        // slot by value, requiring a proof about the OLD snapshot. No
-        // payload binding means no obligation for T, even for T: ?Discard.
-        if let Some(empty) = self.empty_slot_variant(&self.owned[&old]) {
-            self.seg.flow.whole.remove(&old);
-            let proof = self.hole();
-            let h = self.fresh("h");
-            self.push(Frame::SelectVal {
-                o: c::Operand::Move {
-                    p: c::Place::Loc { x: old },
-                },
-                v: empty,
-                proof,
-                h,
-                binds: vec![],
-            });
-        } else {
-            self.drop_local(&old)?;
-        }
+        self.drop_local(&old)?;
         self.unit_into(dest);
         Ok(())
     }
@@ -22681,13 +22678,8 @@ impl<'a> Body<'a> {
         let [(empty, none), (_, full)] = d.variants.as_slice() else {
             return None;
         };
-        (d.union
-            && !d.linear
-            && d.drop.is_none()
-            && none.is_empty()
-            && full.len() == 1
-            && !self.plain(ty))
-        .then(|| empty.clone())
+        (d.union && !d.linear && d.drop.is_none() && none.is_empty() && full.len() == 1)
+            .then(|| empty.clone())
     }
 
     /// The test of a union's variant (`ops.union`): a union has no tag to
