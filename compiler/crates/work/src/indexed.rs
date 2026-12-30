@@ -1,6 +1,5 @@
 //! Independent jobs with a known count and no discovery or publication
 //! dependencies. Use ordered dispatch for jobs that publish more work.
-use super::pool::Thread;
 use std::convert::Infallible;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -44,7 +43,12 @@ pub fn try_for_each_index<E: Send>(
             break;
         }
     };
-    super::pool::beside(n - 1, &|| (worker(), Thread::Stays).1, |_| worker());
+    std::thread::scope(|s| {
+        for _ in 1..n {
+            s.spawn(worker);
+        }
+        worker();
+    });
     failure
         .into_inner()
         .unwrap()
