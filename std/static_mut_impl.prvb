@@ -12,6 +12,14 @@ struct StaticMut<T> {
     held: Slot<bool>,
 }
 
+// What a shared static is, or each part of one: storage that is held for good.
+#[attr(Lang { item: "mem.static_shared" })]
+struct StaticPlace<T> {
+    // Which static this is, and which part of it.
+    key: Nat,
+    storage: Slot<T>,
+}
+
 struct StaticCell<T> {
     ptr: Ptr<T>,
     a: Loc,
@@ -73,6 +81,12 @@ impl<T> StaticMut<T> {
     {
         let StaticCell { ptr: _, a: _a, claim, at: _ } = cell;
         unmark(&self, claim)
+    }
+}
+
+impl<T> StaticPlace<T> {
+    logic fn loc(self: Snap<Self>) -> Loc {
+        place(self.key)
     }
 }
 
@@ -203,18 +217,18 @@ fn inline_block<a: Loc, const N: usize, const ALIGN: usize>(
 // The handle to a shared static (`static.shared`), whose storage is held for
 // good. The compiler calls it where the name of one is used.
 #[attr(Lang { item: "mem.static_handle" })]
-fn handle<T: ?Discard + Global>(place: &StaticMut<T::Storage>) -> T needs(&Globals) {
+fn handle<T: ?Discard + Global>(place: &StaticPlace<T::Storage>) -> T needs(&Globals) {
     let (_a, ptr, _there, _at) = address(&place);
     T::at(ptr)
 }
 
 // The address of storage that is held for good. It gives no right to it.
 #[attr(Lang { item: "mem.static_place" })]
-fn address<T>(place: &StaticMut<T>) -> (
+fn address<T>(place: &StaticPlace<T>) -> (
     a: Loc,
     ptr: Ptr<T>,
     there: There<a>,
-    at: @(ptr.loc() === a && a === StaticMut::loc(snap!(place))),
+    at: @(ptr.loc() === a && a === StaticPlace::loc(snap!(place))),
 );
 
 // Ends a handle that `handle` made. The compiler calls it where the use ends.

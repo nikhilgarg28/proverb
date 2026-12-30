@@ -201,7 +201,18 @@ inductive Datum where
   /-- Data written in the module `m`, as a constant of that module is: it
   builds the sealed structs of `m` (`core.check.sealed`). -/
   | within (m : String) (x : Datum)
+  /-- The place of a shared static or of a part of one (`static.shared`),
+  whose storage holds `x` at first. -/
+  | place (x : Datum)
   deriving Repr, Inhabited
+
+/-- Whether `d` has the place of a shared static, of which nothing else
+is a copy and which its handles change. -/
+partial def Datum.shared : Datum → Bool
+  | .const _ => false
+  | .fields xs | .variant _ xs | .array xs => xs.any (·.shared)
+  | .repeated x | .within _ x => x.shared
+  | .place _ => true
 
 /-- A place a join point or loop lists, `x -> v`: the variable `v` names
 the place's content in the join's body. The place is the local `place`, or

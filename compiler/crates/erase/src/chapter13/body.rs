@@ -1737,12 +1737,19 @@ impl<'p> Fx<'_, 'p> {
             op: op @ (c::MemOp::StaticMark | c::MemOp::StaticStorage | c::MemOp::StaticUnmark),
         } = i
         {
-            let ([place_ty, ..], [Arg::Shared(place)]) = (ins, args.as_slice()) else {
+            let ([place_ty, ..], args) = (ins, args.as_slice()) else {
+                return Err(unsupported("a step on a static mut without its place"));
+            };
+            // a place without bytes is not passed
+            if op == c::MemOp::StaticStorage && !self.rty(place_ty)?.is_runtime() {
+                return self.bare_block(ret, Value::EmptyPtr);
+            }
+            let [Arg::Shared(place)] = args else {
                 return Err(unsupported("a step on a static mut without its place"));
             };
             // The key has no run-time part, and a stored type may have none.
             let fields = self.cx.struct_fields(place_ty)?;
-            let [_, (_, storage), _] = fields.as_slice() else {
+            let [_, (_, storage), ..] = fields.as_slice() else {
                 return Err(unsupported("an invalid static mut"));
             };
             let stored = self.rty(storage)?.is_runtime();

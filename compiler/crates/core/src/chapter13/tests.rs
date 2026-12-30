@@ -1425,7 +1425,7 @@ fn abort_takes_one_lent_authority_and_returns_never() {
     };
     let never = serde_json::json!("never");
     let ok =
-        |s: &super::FnSig| super::check::intrinsic_ok(Intrinsic::Abort, s, &mut |_| false, None);
+        |s: &super::FnSig| super::check::intrinsic_ok(Intrinsic::Abort, s, &mut |_| false, &Default::default());
     assert!(ok(&sig("shr", never.clone())));
     assert!(!ok(&sig("val", never)));
     assert!(!ok(&sig(

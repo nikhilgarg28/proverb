@@ -1112,10 +1112,14 @@ use std::sync::{Atomic, Relaxed};
 static NEXT: Atomic<u32> = 5;
 #[derive(!Discard)]
 pub struct Own { pub n: u32 }
+#[derive(!Discard)]
+pub struct Counts { pub a: Atomic<u32>, pub b: Atomic<u32> }
+static COUNTS: [Counts; 2] = [Counts { a: 1, b: 2 }; 2];
 pub fn next() -> u32 needs(&Globals) { NEXT.fetch_add(1, Relaxed {}) }
+pub fn second() -> u32 needs(&Globals) { COUNTS[1].b.fetch_add(1, Relaxed {}) }
 #[test] fn two() -> Result<(), u32> needs(Globals) {
     let first = next();
-    Err(first.wrapping_mul(1000).wrapping_add(next()))
+    Err(first.wrapping_mul(1000).wrapping_add(next()).wrapping_add(second()))
 }
 ";
     const GLOBAL: &str = "impl Global for Own {
@@ -1206,6 +1210,12 @@ pub fn both<T: Copy>(o: Outer<T>) -> (Outer<T>, Outer<T>) { (o, o) }
         ("shared", "NEXT: Atomic<u64>", "NEXT: Atomic<u32>", true),
         ("shared", "static NEXT", "static mut NEXT", false),
         ("shared", "static mut NEXT", "static NEXT", true),
+        ("shared", "a: 1, b: 2", "a: 1, b: 30", true),
+        ("shared", "pub b: Atomic<u32> }", "pub b: Atomic<u64> }", false),
+        ("shared", "pub b: Atomic<u64> }", "pub b: u32 }", false),
+        ("shared", "pub b: u32 }", "pub b: Atomic<u32> }", true),
+        ("shared", "a: 1, b: 30", "a: 1, b: true", false),
+        ("shared", "a: 1, b: true", "a: 1, b: 2", true),
         ("copies", COPIED, NAME, false),
         ("copies", "a: Option<T>", "a: Ptr<T>", true),
         ("copies", "both<T: Copy>", "both<T>", true),

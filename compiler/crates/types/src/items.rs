@@ -882,16 +882,105 @@ pub struct Sigs {
 /// The trait of the types that a shared static may have.
 pub(crate) const GLOBAL: &str = "mem.global";
 pub(crate) const STATIC_MUT: &str = "mem.static_mut";
+/// The type of the place of a shared static, over its storage.
+pub(crate) const STATIC_SHARED: &str = "mem.static_shared";
 
-/// A static whose name is the handle to its storage (`static.shared`).
-#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
+/// A static whose name is the handle to its storage, or a part of one
+/// (`static.shared`).
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) struct SharedStatic {
-    /// `Global::Start`, the type of what is written after `=`
-    pub start: Ty,
-    /// `Global::Storage`
-    pub storage: Ty,
-    /// the place that has the storage
+    /// The type of its place: that of its storage, or for a struct, a tuple
+    /// or an array the tuple or the array of the places of its parts.
     pub place: Ty,
+    pub of: SharedParts,
+}
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub(crate) enum SharedParts {
+    /// The type `handle` implements `Global`.
+    One {
+        handle: Ty,
+        /// `Global::Start`, the type of what is written after `=`
+        start: Ty,
+        /// `Global::Storage`
+        storage: Ty,
+    },
+    /// The fields of the struct, or of a tuple, by name.
+    Fields(Option<ItemId>, Vec<(String, SharedStatic)>),
+    /// The elements, which are alike.
+    Elements(Box<SharedStatic>),
+}
+
+impl SharedStatic {
+    /// The types of its handles, each with the type of its start.
+    pub fn starts(&self, out: &mut Vec<(Ty, Ty)>) {
+        match &self.of {
+            SharedParts::One { handle, start, .. } => {
+                if !out.contains(&(*handle, *start)) {
+                    out.push((*handle, *start));
+                }
+            }
+            SharedParts::Fields(_, parts) => parts.iter().for_each(|(_, p)| p.starts(out)),
+            SharedParts::Elements(part) => part.starts(out),
+        }
+    }
+
+    /// Note that this was read, with the structs it goes through.
+    fn read(&self) {
+        match &self.of {
+            SharedParts::One { .. } => {}
+            SharedParts::Fields(id, parts) => {
+                if let Some(id) = id {
+                    crate::record::record(crate::record::Dep::Item(*id));
+                }
+                parts.iter().for_each(|(_, p)| p.read());
+            }
+            SharedParts::Elements(part) => part.read(),
+        }
+    }
+
+    /// The part of it that `n` reaches, where `path` is the use of its name:
+    /// `STATS.hits`, `SHARDS[i]`. It is the first on the way that is one
+    /// handle, or all that is written, and comes with the expression that
+    /// names it.
+    pub fn named<'n, 's>(&'s self, path: Node<'n>, text: &str) -> (Node<'n>, &'s SharedStatic) {
+        let (mut n, mut at) = (path, self);
+        while let Some(outer) = n.parent()
+            && crate::check::first_expr(outer).is_some_and(|e| e.index() == n.index())
+        {
+            at = match &at.of {
+                _ if outer.kind() == K::ParenExpr => at,
+                SharedParts::Fields(_, parts) if let Some(field) = field_name(outer, text) => {
+                    match parts.iter().find(|(name, _)| name == field) {
+                        Some((_, part)) => part,
+                        None => break,
+                    }
+                }
+                SharedParts::Elements(part) if one_element(outer) => part,
+                _ => break,
+            };
+            n = outer;
+        }
+        (n, at)
+    }
+}
+
+/// The field that `n` selects, if it selects one.
+pub(crate) fn field_name<'t>(n: Node<'_>, text: &'t str) -> Option<&'t str> {
+    if n.kind() != K::FieldExpr {
+        return None;
+    }
+    let name = n
+        .children()
+        .filter(|c| matches!(c.kind(), K::Ident | K::Int))
+        .last()?;
+    Some(&text[name.span().start as usize..name.span().end as usize])
+}
+
+/// Whether `n` is `a[i]` for one `i`, which is no range.
+fn one_element(n: Node<'_>) -> bool {
+    n.kind() == K::IndexExpr
+        && (crate::check::exprs(n).get(1)).is_some_and(|i| i.kind() != K::RangeExpr)
 }
 
 impl Sigs {
@@ -985,18 +1074,23 @@ impl Sigs {
     }
 
     /// What `id` is as a static whose type implements `Global`.
-    pub(crate) fn shared(&self, reader: &Reader<'_>, id: ItemId) -> Option<SharedStatic> {
+    pub(crate) fn shared(&self, reader: &Reader<'_>, id: ItemId) -> Option<&SharedStatic> {
         let global = reader.std().lang_item(GLOBAL)?;
         crate::record::record(crate::record::Dep::ImplsOfTrait(global));
-        self.shared.get(&id).copied()
+        let shared = self.shared.get(&id)?;
+        shared.read();
+        Some(shared)
     }
 
     /// The type that the constant or static `id` is declared with, which is
     /// its value's. The name of a `static mut` has another one, in `values`.
     pub(crate) fn declared(&self, reader: &Reader<'_>, id: ItemId) -> Option<Ty> {
         let ty = *self.values.get(&id)?;
-        if let Some(shared) = self.shared(reader, id) {
-            return Some(shared.start);
+        match self.shared(reader, id).map(|shared| &shared.of) {
+            Some(SharedParts::One { start, .. }) => return Some(*start),
+            // the type of each part of the value is found where it is read
+            Some(_) => return Some(ty),
+            None => {}
         }
         let item = reader.item(id);
         let mutable = item.kind == ItemKind::Static

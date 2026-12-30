@@ -405,6 +405,7 @@ fn datum(d: &Datum) -> String {
         Datum::Array { xs } => format!("[{}]", all(xs)),
         Datum::Repeated { x } => format!("[{}; _]", datum(x)),
         Datum::Within { m, x } => format!("{m}{{{}}}", datum(x)),
+        Datum::Place { x } => format!("place({})", datum(x)),
     }
 }
 

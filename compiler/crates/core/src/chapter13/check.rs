@@ -6505,15 +6505,13 @@ fn same_scalar(a: &Ty, b: &Ty) -> bool {
     }
 }
 
-/// The signature has the shape of the primitive operation
-/// (`Exec.intrinsicOk`, `core.check.prim`).
 /// The signature has the runtime shape of the memory operation
 /// (`Exec.memOpOk`, `mach.model`); its contract is its declaration's.
 fn mem_op_ok(
     op: super::MemOp,
     sig: &FnSig,
     phantom: &mut dyn FnMut(&Ty) -> bool,
-    static_mut: Option<&Ty>,
+    stored: &Stored,
 ) -> bool {
     use super::MemOp as M;
     let is_param = |t: &Ty, n: &str| matches!(t, Ty::Param { name } if name == n);
@@ -6617,20 +6615,20 @@ fn mem_op_ok(
                 && matches!(&sig.ret, FnResult::Owned { ty } if block(ty, phantom))
         }
         (M::StaticMark, [t], [(Mode::Shr, _)]) => {
-            static_mut.is_some_and(|s| is_param(s, t))
+            (stored.held.as_ref()).is_some_and(|s| is_param(s, t))
                 && matches!(&sig.ret, FnResult::Owned { ty: Ty::Tuple { elems, .. } }
                     // the answer is the one part with bytes
                     if elems.contains(&Ty::Bool)
                         && elems.iter().filter(|t| !phantom(t)).count() == 1)
         }
         (M::StaticStorage, [t], [(Mode::Shr, _), rest @ ..]) => {
-            static_mut.is_some_and(|s| is_param(s, t))
+            (stored.held.as_ref().or(stored.shared.as_ref())).is_some_and(|s| is_param(s, t))
                 && rest.iter().all(|(m, t)| *m == Mode::Val && phantom(t))
                 && matches!(&sig.ret, FnResult::Owned { ty: ty @ Ty::Tuple { elems, .. } }
                     if elems.iter().any(|e| ptr(e, t)) && block(ty, phantom))
         }
         (M::StaticUnmark, [t], [(Mode::Shr, _), (Mode::Val, claim)]) => {
-            static_mut.is_some_and(|s| is_param(s, t)) && unit && phantom(claim)
+            (stored.held.as_ref()).is_some_and(|s| is_param(s, t)) && unit && phantom(claim)
         }
         (M::Forget, [t], [(Mode::Val, x)]) => is_param(x, t) && unit,
         (M::FreshEmpty, [], []) => {
@@ -6720,18 +6718,28 @@ fn atomic_ok(op: super::AtomicOp, sig: &FnSig, phantom: &mut dyn FnMut(&Ty) -> b
     }
 }
 
-/// `phantom` says whether a type has no run-time part (`types.class.phantom`),
-/// and `static_mut` is `T` if the first parameter is a `StaticMut<T>`.
+/// What the first parameter's type stores in static memory.
+#[derive(Default)]
+pub struct Stored {
+    /// `T`, for a `StaticMut<T>` ([`Kernel::static_mut_of`]).
+    pub held: Option<Ty>,
+    /// `T`, for a `StaticPlace<T>` ([`Kernel::static_place_of`]).
+    pub shared: Option<Ty>,
+}
+
+/// The signature has the shape of the primitive operation
+/// (`Exec.intrinsicOk`, `core.check.prim`). `phantom` says whether a type has
+/// no run-time part (`types.class.phantom`).
 pub fn intrinsic_ok(
     i: super::Intrinsic,
     sig: &FnSig,
     phantom: &mut dyn FnMut(&Ty) -> bool,
-    static_mut: Option<&Ty>,
+    stored: &Stored,
 ) -> bool {
     use super::{ArithOp as A, BitsOp as B, BytesOp, Intrinsic as I, Len, OpMode};
     // A memory operation (`mach.model`) is checked for its runtime shape.
     if let I::Mem { op } = i {
-        return mem_op_ok(op, sig, phantom, static_mut);
+        return mem_op_ok(op, sig, phantom, stored);
     }
     if let I::Atomic { op } = i {
         return atomic_ok(op, sig, phantom);
@@ -9580,8 +9588,11 @@ fn primitive_ok(
         return Ok(false);
     }
     let under = k.scoped(sig.type_params.clone());
-    let static_mut = (sig.params.first()).and_then(|q| under.static_mut_of(st, &q.1.1));
-    if !intrinsic_ok(i, sig, &mut |t| under.phantom(st, t), static_mut.as_ref()) {
+    let stored = sig.params.first().map_or(Stored::default(), |q| Stored {
+        held: under.static_mut_of(st, &q.1.1),
+        shared: under.static_place_of(st, &q.1.1),
+    });
+    if !intrinsic_ok(i, sig, &mut |t| under.phantom(st, t), &stored) {
         return fail("the signature is not the primitive operation's");
     }
     if i.proved() {
@@ -9612,10 +9623,6 @@ fn static_ok(k: &Kernel<'_>, st: &mut Store, d: &super::StaticDecl) -> Chk<()> {
     );
     let mut ty = k.norm_ty(st, &d.ty);
     let place = ty.clone();
-    if d.held && !d.mutable {
-        let detail = "held storage of a static that never changes";
-        return Err(CoreError::new(Rule::CheckStaticMut, detail).in_decl(&d.name));
-    }
     if d.mutable {
         let fail = |detail| Err(CoreError::new(Rule::CheckStaticMut, detail).in_decl(&d.name));
         let Some(stored) = k.static_mut_of(st, &ty) else {
@@ -9631,7 +9638,11 @@ fn static_ok(k: &Kernel<'_>, st: &mut Store, d: &super::StaticDecl) -> Chk<()> {
     if !k.discard(st, 64, &ty) {
         return Err(refuse("its value would never be consumed"));
     }
-    k.datum(st, &ty, &d.init, None).map_err(refuse)?;
+    if d.mutable && d.init.shared() {
+        let detail = "the place of a shared static in another storage";
+        return Err(CoreError::new(Rule::CheckStaticMut, detail).in_decl(&d.name));
+    }
+    k.static_data(st, &d.name, &ty, &d.init).map_err(refuse)?;
     if !k.static_aligned(st, &place) {
         let most = proverb_target::STATIC_ALIGN;
         let detail = format!("its type is aligned to more than {most}");

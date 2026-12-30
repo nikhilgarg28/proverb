@@ -51,6 +51,13 @@ def maybeDecl : EnumDecl :=
 def turn (k : KTm) : Ty := .named "Turn" [] [k] []
 def held (k : KTm) : Ty := .named "Held" [] [k] []
 def given (t : Ty) (k : KTm) : Ty := .tuple [.ptr t, held k]
+def place (t : Ty) : Ty := .named "StaticPlace" [t] [] []
+
+/-- `struct StaticPlace<T> { key: Nat, storage: Slot<T> }` -/
+def placeDecl : StructDecl :=
+  { name := "StaticPlace", typeParams := [{ name := "T" }]
+    fields := [("key", .logical (.ty nat) .plain), ("storage", slot T)] }
+
 def maybe (t : Ty) (k : KTm) : Ty := .named "Maybe" [given t k] [] []
 
 def self : String × Mode × Ty := ("self", .shr, staticMut T)
@@ -63,9 +70,10 @@ def markSig : KernelLitmus.Sig := step .staticMark [] (.tuple [.bool, turn selfK
 def storageSig : KernelLitmus.Sig := step .staticStorage [("t", .val, turn selfKey)] (given T selfKey)
 def unmarkSig : KernelLitmus.Sig := step .staticUnmark [("h", .val, held selfKey)] unit
 
-/-- `fn place<T>(self: &StaticMut<T>) -> (Ptr<T>, Turn<self.key>)`: the
-address of storage that is held for good (`static.shared`). -/
-def placeSig : KernelLitmus.Sig := step .staticStorage [] (.tuple [.ptr T, turn selfKey])
+/-- `fn place<T>(self: &StaticPlace<T>) -> (Ptr<T>, Turn<self.key>)`: the
+address of a storage that nobody holds alone (`static.shared`). -/
+def placeSig : KernelLitmus.Sig :=
+  { step .staticStorage [] (.tuple [.ptr T, turn selfKey]) with params := [("self", .shr, place T)] }
 
 def acquireSig : KernelLitmus.Sig :=
   { typeParams := [{ name := "T" }], params := [self], ret := .owned (maybe T selfKey) }
@@ -143,11 +151,29 @@ def release (m x : String) (rest : S) (t : Ty := u8) : S :=
 
 def ret (n : Int) : S := .ret (int n 8 false) []
 
-/-- `let p{m} = x.place().0` -/
-def placeOf (m x : String) (rest : S) (t : Ty := u8) : S :=
-  let_ s!"at{m}" (.tuple [.ptr t, turn (key x)]) (at_ "place" t (.stat x) []) <|
+/-- The key of the `i`th place of the shared static `x`. -/
+def part (x : String) : Nat → KTm
+  | 0 => key x
+  | i => apps (c "Nat.add") [key x, .nat i]
+
+/-- `let p{m} = x.place().0`, where `k` is the key of `x` -/
+def placeOf (m : String) (x : Place KTm KTy) (k : KTm) (rest : S) (t : Ty := u8) : S :=
+  let_ s!"at{m}" (.tuple [.ptr t, turn k]) (at_ "place" t x []) <|
   .destruct (loc s!"at{m}") <|
   let_ s!"p{m}" (.ptr t) (.use (.copy (.field (loc s!"at{m}") "0"))) rest
+
+/-- `static NEXT: StaticPlace<u8> = 7`, as `static NEXT: Atomic<u8> = 7;`
+gives -/
+def next : StaticDecl := shared_ "NEXT" (place u8) (.place (byte 7))
+
+/-- two places, as a struct of two atomics gives -/
+def stats : StaticDecl :=
+  shared_ "STATS" (.tuple [place u8, place u8]) (.fields [.place (byte 10), .place (byte 20)])
+
+/-- three places, as `[Atomic<u8>; 3]` gives -/
+def shards : StaticDecl := shared_ "SHARDS" (.array (place u8) (.lit 3)) (.repeated (.place (byte 7)))
+
+def shard (i : Nat) : Place KTm KTy := .elem (.stat "SHARDS") (ixc i) (embed (numeralLe (i + 1) 3))
 
 def store (m : String) (n : Int) (rest : S) (t : Ty := u8) (w : Nat := 8) : S :=
   op s!"stored{m}" "store" t [p_ s!"p{m}", .val (int n w false)] rest
@@ -166,7 +192,7 @@ def same (x y : String) : S :=
 
 def case_ (name : String) (body : S) (expect : String := "ok") (ret : Ty := u8)
     (statics : List StaticDecl := [static_ "FIRST", static_ "SECOND", static_ "WIDE" u64 (.const (.int 9 64 false false))])
-    (structs := [staticMutDecl, turnDecl, heldDecl, limitsDecl, alignedDecl]) (mark := markSig) (storage := storageSig)
+    (structs := [staticMutDecl, placeDecl, turnDecl, heldDecl, limitsDecl, alignedDecl]) (mark := markSig) (storage := storageSig)
     (slots := slotDecl true) (known : Nat := 20) : TraitCase :=
   { name, structs, enums := [maybeDecl, slots], statics, body, expect, sig := { params := [], ret := .owned ret }
     bodies := [("pair_get", pairGetBody), ("acquire", acquireBody), ("known", give "x")]
@@ -211,34 +237,58 @@ def cases : List (TraitCase × Option Int) := [
   (case_ "a static mut whose place is not a StaticMut" (ret 0) "core.check.static-mut"
     (statics := [static_ "FIRST" u8 (ty := u8)]), none),
   (case_ "a static mut that can be copied" (ret 0) "core.check.static-mut"
-    (structs := [{ staticMutDecl with copy := true, plain := true }, turnDecl, heldDecl])
+    (structs := [{ staticMutDecl with copy := true, plain := true }, placeDecl, turnDecl, heldDecl])
     (slots := { slotDecl true with copy := true }), none),
   -- The fields of the place's type are what the steps read.
   (case_ "a step on another struct" (ret 0) "core.check.prim" (statics := [])
     (structs := [{ staticMutDecl with fields := [("key", .logical (.ty nat) .plain), ("storage", slot T), ("mark", .bool)] },
-      turnDecl, heldDecl]), none),
+      placeDecl, turnDecl, heldDecl]), none),
   (case_ "a mark that gives a run-time value more" (ret 0) "core.check.prim"
     (mark := { markSig with ret := .owned (.tuple [.bool, .bool]) }), none),
   (case_ "storage given as a pointer to another type" (ret 0) "core.check.prim"
     (storage := { storageSig with ret := .owned (given u8 selfKey) }), none),
   -- `static.shared`
-  (case_ "storage held for good is at one address"
-    (placeOf "a" "FIRST" <| store "a" 40 <| placeOf "b" "FIRST" <| load "x" "b" <| give "x")
-    (statics := [{ static_ "FIRST" with held := true }]), some 40),
-  (case_ "storage held for good is never given out"
-    (acquire "a" "FIRST" (ret 1) <| release "a" "FIRST" <| ret 2)
-    (statics := [{ static_ "FIRST" with held := true }]), some 1),
-  (case_ "held storage of a static that never changes" (ret 0) "core.check.static-mut"
-    (statics := [{ shared_ "LOW" u8 (byte 7) with held := true }]), none),
+  (case_ "a shared static is at one address"
+    (placeOf "a" (.stat "NEXT") (key "NEXT") <| store "a" 40 <| placeOf "b" (.stat "NEXT") (key "NEXT") <| load "x" "b" <| give "x")
+    (statics := [next]), some 40),
+  (case_ "a shared static starts with its initializer"
+    (placeOf "a" (.stat "NEXT") (key "NEXT") <| load "x" "a" <| give "x") (statics := [next]), some 7),
+  (case_ "a shared static's key is itself" (same "NEXT" "NEXT") (statics := [next]), none),
+  (case_ "a shared static is not known to be another" (same "NEXT" "LAST") "core.check.call"
+    (statics := [next, { next with name := "LAST" }]), none),
+  (case_ "a shared static that can be copied" (ret 0) "core.check.static"
+    (structs := [staticMutDecl, { placeDecl with copy := true, plain := true }, turnDecl, heldDecl])
+    (slots := { slotDecl true with copy := true }) (statics := [next]), none),
+  (case_ "a place in the storage of a static mut" (ret 0) "core.check.static-mut"
+    (statics := [static_ "FIRST" (place u8) (.place (byte 7))]), none),
+  (case_ "a place of another type" (ret 0) "core.check.static"
+    (statics := [shared_ "NEXT" u8 (.place (byte 7))]), none),
+  (case_ "a place that starts with another type" (ret 0) "core.check.static"
+    (statics := [shared_ "NEXT" (place u8) (.place (.const (.bool true)))]), none),
+  (case_ "a place without its mark" (ret 0) "core.check.static"
+    (statics := [shared_ "NEXT" (place u8) (byte 7)]), none),
+  (case_ "a shared static's storage read without its claim"
+    (let_ "x" u8 (.use (.copy (.field (.payload (.field (.stat "NEXT") "storage") "Full") "0"))) <| give "x")
+    "core.check.select" (statics := [next]), none),
+  -- a static with a place for each of its parts
+  (case_ "the parts of a shared static are apart"
+    (placeOf "a" (.field (.stat "STATS") "0") (part "STATS" 0) <| placeOf "b" (.field (.stat "STATS") "1") (part "STATS" 1) <|
+      store "a" 40 <| load "x" "b" <| give "x") (statics := [stats]), some 20),
+  (case_ "a part of a shared static is at one address"
+    (placeOf "a" (.field (.stat "STATS") "1") (part "STATS" 1) <| store "a" 40 <|
+      placeOf "b" (.field (.stat "STATS") "1") (part "STATS" 1) <| load "x" "b" <| give "x") (statics := [stats]), some 40),
+  (case_ "an element of a shared static"
+    (placeOf "a" (shard 0) (part "SHARDS" 0) <| placeOf "b" (shard 2) (part "SHARDS" 2) <| store "a" 40 <| store "b" 41 <|
+      placeOf "c" (shard 2) (part "SHARDS" 2) <| load "x" "c" <| give "x") (statics := [shards]), some 41),
+  (case_ "each element of a shared static starts with its initializer"
+    (placeOf "a" (shard 1) (part "SHARDS" 1) <| load "x" "a" <| give "x") (statics := [shards]), some 7),
   (case_ "a linear value forgotten"
-    (placeOf "a" "FIRST" <| let_ "l" linear (.struct linear [("at", .copy (loc "pa"))] []) <|
+    (placeOf "a" (.stat "NEXT") (key "NEXT") <| let_ "l" linear (.struct linear [("at", .copy (loc "pa"))] []) <|
       let_ "gone" unit (.call { callee := .fn "forget", types := [linear] } [.val (.move (loc "l"))] [] [] []) <| ret 20)
-    (structs := [staticMutDecl, turnDecl, heldDecl, linearDecl])
-    (statics := [{ static_ "FIRST" with held := true }]), some 20),
+    (structs := [staticMutDecl, placeDecl, turnDecl, heldDecl, linearDecl]) (statics := [next]), some 20),
   (case_ "a linear value not forgotten"
-    (placeOf "a" "FIRST" <| let_ "l" linear (.struct linear [("at", .copy (loc "pa"))] []) <| ret 20) "core.check.return"
-    (structs := [staticMutDecl, turnDecl, heldDecl, linearDecl])
-    (statics := [{ static_ "FIRST" with held := true }]), none),
+    (placeOf "a" (.stat "NEXT") (key "NEXT") <| let_ "l" linear (.struct linear [("at", .copy (loc "pa"))] []) <| ret 20) "core.check.return"
+    (structs := [staticMutDecl, placeDecl, turnDecl, heldDecl, linearDecl]) (statics := [next]), none),
   -- data with parts (`const.expr`)
   (case_ "a struct in a static is known" (known 20 (.field (.stat "LIMITS") "high"))
     (statics := [shared_ "LIMITS" limits tenToTwenty]), some 20),
@@ -270,17 +320,17 @@ def cases : List (TraitCase × Option Int) := [
   (case_ "an array with an element too few" (ret 0) "core.check.static"
     (statics := [shared_ "TABLE" (.array u8 (.lit 3)) (.array [byte 10, byte 20])]), none),
   (case_ "data of a sealed struct" (ret 0) "core.check.static"
-    (structs := [staticMutDecl, turnDecl, heldDecl, { limitsDecl with «sealed» := some "std" }])
+    (structs := [staticMutDecl, placeDecl, turnDecl, heldDecl, { limitsDecl with «sealed» := some "std" }])
     (statics := [shared_ "LIMITS" limits tenToTwenty]), none),
   (case_ "data of a sealed struct that another module writes" (ret 0) "core.check.static"
-    (structs := [staticMutDecl, turnDecl, heldDecl, { limitsDecl with «sealed» := some "std" }])
+    (structs := [staticMutDecl, placeDecl, turnDecl, heldDecl, { limitsDecl with «sealed» := some "std" }])
     (statics := [shared_ "LIMITS" limits (.within "stdlib" tenToTwenty)]), none),
   (case_ "data with a logical part" (ret 0) "core.check.static"
-    (structs := [staticMutDecl, turnDecl, heldDecl,
+    (structs := [staticMutDecl, placeDecl, turnDecl, heldDecl,
       { limitsDecl with fields := [("low", u8), ("high", .logical (.ty nat) .plain)] }])
     (statics := [shared_ "LIMITS" limits tenToTwenty]), none),
   (case_ "data of a linear struct" (ret 0) "core.check.static"
-    (structs := [staticMutDecl, turnDecl, heldDecl,
+    (structs := [staticMutDecl, placeDecl, turnDecl, heldDecl,
       { limitsDecl with linear := true, copy := false, plain := false }])
     (statics := [static_ "LIMITS" limits tenToTwenty]), none),
   -- `static.align`
