@@ -659,18 +659,21 @@ const parameters' types, its bounds and its associated types name. The argument 
 
 - a closed value of type `T`: a scalar, a text, a handle to static data, or a tuple, array, repeated value, struct,
   or enum or union variant of such values;
-- a const parameter in scope of type `T`.
+- a const parameter in scope of type `T`;
+- a constant of type `T` that names a generic parameter, at its arguments ([RFC 0213](../design/rfcs/0213-lengths-from-constants.md)).
 
 A handle in a value holds its content and names no static. That a value was built where the private fields of its structs may be
 set is checked by the type checker, not by the core.
 
 In [core.syntax.types](13-core.md), `n` in `[T; n]` is a const argument of type `usize`, and a struct, enum or union
 takes const arguments beside its types and logical indices. In [core.syntax.places](13-core.md), a const parameter is an operand,
-as a constant is. The term of a value is its snapshot, and the term of a parameter is a variable of type `Snap<T>`.
+as a constant is. The term of a value is its snapshot, the term of a parameter is a variable of type `Snap<T>`,
+and the term of a constant is its model at its arguments.
 
 r[core.check.const.arg]
 Two const arguments are the same when they are equal as values: an integer, `bool` or `char` by value, a float by its
-bits, a text by its bytes, a handle by its content, any other value part by part, and a parameter only as itself.
+bits, a text by its bytes, a handle by its content, any other value part by part, a parameter only as itself, and a constant as the same constant at the same arguments, whichever
+bound or implementation gives it.
 An array or slice whose elements are all the same is the same as the repeated value with the same element and the same count, and two of no
 elements are the same. Comparing them never writes a repeated value out. No proof makes two arguments the same.
 
@@ -686,4 +689,32 @@ that has the parameter, directly or through other declarations (`core.syntax.con
 ```
 enum Kind { Leaf, Node(Static<Tag<{ Kind::Leaf }>>) }
 struct Tag<const K: Kind> {}                          // reject: `Kind` needs `Tag`
+```
+
+r[core.check.const.value]
+A constant as a const argument is its value once its arguments name no type parameter and no const parameter. The
+kernel checks that the constant's model at these arguments is equal to the value by computation. The arithmetic that found the value is not trusted.
+A constant whose arguments name a hidden type has no value
+(`types.arg.const.hidden`), and an instance that needs one is refused.
+
+r[core.check.const.order]
+The core judges `const.eval.order` itself for a program that has a constant as a const argument. It starts from each declaration with
+its parameters unknown, and follows whatever a declaration names at the arguments given there: constants, statics,
+types with their sizes and lengths, functions, logic fns, laws and the members of implementations, each with its signature, its body and its proofs. An unknown
+constant leads to nothing. If a constant, a static or a declared type leads back to itself at the same arguments, the program is refused. A
+circle of logic fns and laws alone is judged by their own rules, as today. The limit of
+[gen.recursion](17-generic-declarations.md) holds, and a program that reaches it is refused.
+
+No program in which this fails is built, and nothing that it proves counts.
+
+```
+trait Int { const LEN: usize; type Unsigned: Int; }
+struct Buf<D: Int> { b: [u8; D::Unsigned::LEN] }
+struct Pad<C> { c: C }
+impl<C> Int for Pad<C> { const LEN: usize = if size_of<C>() == 0 { 1 } else { 0 }; type Unsigned = Pad<C>; }
+
+impl Int for J { const LEN: usize = 1; type Unsigned = Pad<u32>; }
+fn j() -> usize { size_of<Buf<J>>() }                 // accept: it leads to Pad<u32>::LEN and the size of u32
+impl Int for K { const LEN: usize = 1; type Unsigned = Pad<Buf<K>>; }
+fn k() -> usize { size_of<Buf<K>>() }                 // reject: Buf<K> leads to Pad<Buf<K>>::LEN, and that to the size of Buf<K>
 ```
