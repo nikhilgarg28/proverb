@@ -612,3 +612,29 @@ and 1,807,367,126 at `43aa345f`. The #914 control used 1,772,649,958.
 The last run was within 2% by instructions, but its median process CPU
 was 444.77 ms against 386.99 ms in 31 alternating pairs. The original
 5% budget applies.
+
+### 2026-12-30, bounded stores and judgment export
+
+The 232 elaborator tests passed at `13361c48`. At `114a8acb` a serial
+check with many distinct instantiations can use the same bounded stores
+as a worker once it has added 8,192 term slots. A pass tracking
+dependencies keeps its store. The regression checks proof terms from
+one and two workers and the refusal of a final call with a missing fact.
+
+The 167 Core tests, 51 conversion, 69 byte, 15 memory and six policy
+tests and 22 proof clients passed. The five timing workloads exported
+the same Core programs and proofs as `13361c48` after excluding the
+library identity. Lean accepted all 18,381 judgments from 1,019 source
+programs. In the separate standard-library comparison Lean rejected
+one judgment in `foundation::mem::run_advance`. The recorder had
+remembered the common parent of two stores after copying terms from
+the first child. It could mistake a term in the second child for one in
+the first if they used the same number. At `0a4a28ac` the recorder
+remembers the latest store it copied from. Its regression distinguishes
+the two different applications given the same local number.
+
+The [release samples](../spikes/representation-proofs/compile_time.md#expanded-build-2026-12-30)
+include the first 31 pairs and the repeat of 101 pairs. For varied
+lengths, process CPU rose 6.83% with one worker and 11.00% with two
+in the repeat. The other four warm cases and the 11-pair cold library
+comparison stayed within 5% for process CPU. The bound still applies.

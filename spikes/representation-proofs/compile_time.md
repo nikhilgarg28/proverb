@@ -343,3 +343,62 @@ for the folded driver on the same inputs confirm the erasure result.
 Cold std instruction counts of 51,597,594,754 and 51,695,896,082
 compare the control and **4c5a4e90** only. Both the release timing
 table and the warm instruction counts above use the final pilot.
+
+## Expanded build, 2026-12-30
+
+At `114a8acb`, the expanded implementation checks the actual proof
+arguments, derives the reader laws and uses bounded stores for large
+non-incremental checks. The pilot above measured a different program.
+The control here remains #914 at `5a13be68`. The new `reader` case
+derives `TryFromBytes` for a C-layout header with eight byte fields.
+
+Each row uses the ratio of column medians. CPU is process time in
+milliseconds. Core is the change in elapsed time in `chapter13-check`.
+The last digit in the run label gives the worker count. The repeat used
+101 alternating pairs per warm case and 11 pairs for cold std. Keep
+both runs because the machine was also compiling and testing other
+targets. Scheduling makes the elapsed times particularly noisy.
+
+```sh
+taskset -c 3 python3 "$bench" "$OLD" "$NEW" --samples 31 --std-samples 7 --cases varied fixed coerce ordinary reader std --timings
+taskset -c 2,3 python3 "$bench" "$OLD" "$NEW" --samples 31 --cases varied fixed coerce ordinary reader --timings --threads 2
+taskset -c 3 python3 "$bench" "$OLD" "$NEW" --samples 101 --cases varied fixed coerce ordinary reader --timings --threads 1
+taskset -c 2,3 python3 "$bench" "$OLD" "$NEW" --samples 101 --cases varied fixed coerce ordinary reader --timings --threads 2
+taskset -c 3 python3 "$bench" "$OLD" "$NEW" --samples 11 --cases std --threads 1
+```
+
+| Run | Case | Pairs | #914 CPU | #994 CPU | CPU change | Core change |
+|---|---|---:|---:|---:|---:|---:|
+| `bounded-1` | varied | 31 | 516.77 | 550.15 | +6.46% | +12.31% |
+| `bounded-1` | fixed | 31 | 403.71 | 374.94 | -7.13% | -21.05% |
+| `bounded-1` | coerce | 31 | 355.99 | 360.62 | +1.30% | -1.37% |
+| `bounded-1` | ordinary | 31 | 300.21 | 299.79 | -0.14% | -1.43% |
+| `bounded-1` | reader | 31 | 485.46 | 511.46 | +5.36% | -16.66% |
+| `bounded-1` | std | 7 | 19,062.24 | 19,001.99 | -0.32% | – |
+| `bounded-2` | varied | 31 | 487.03 | 533.20 | +9.48% | +19.22% |
+| `bounded-2` | fixed | 31 | 504.19 | 403.03 | -20.06% | -54.50% |
+| `bounded-2` | coerce | 31 | 399.33 | 368.46 | -7.73% | -36.21% |
+| `bounded-2` | ordinary | 31 | 316.50 | 297.06 | -6.14% | -23.01% |
+| `bounded-2` | reader | 31 | 411.98 | 413.67 | +0.41% | -16.58% |
+| `repeat-bounded-1` | varied | 101 | 371.34 | 396.72 | +6.83% | +14.08% |
+| `repeat-bounded-1` | fixed | 101 | 298.38 | 297.76 | -0.21% | -11.56% |
+| `repeat-bounded-1` | coerce | 101 | 275.87 | 288.57 | +4.61% | -3.06% |
+| `repeat-bounded-1` | ordinary | 101 | 228.22 | 236.96 | +3.83% | +5.75% |
+| `repeat-bounded-1` | reader | 101 | 354.25 | 359.03 | +1.35% | -23.39% |
+| `repeat-bounded-2` | varied | 101 | 472.27 | 524.22 | +11.00% | +23.67% |
+| `repeat-bounded-2` | fixed | 101 | 476.91 | 392.41 | -17.72% | -54.56% |
+| `repeat-bounded-2` | coerce | 101 | 405.53 | 384.01 | -5.31% | -32.54% |
+| `repeat-bounded-2` | ordinary | 101 | 270.87 | 279.12 | +3.05% | -6.80% |
+| `repeat-bounded-2` | reader | 101 | 386.07 | 400.13 | +3.64% | -21.17% |
+| `repeat-bounded-1` | std | 11 | 18,965.99 | 19,195.83 | +1.21% | – |
+
+The varied case still exceeds 5% in both runs and at both worker
+counts. In the repeat, 52 of 101 one-worker pairs and 80 of 101
+two-worker pairs exceeded 5% CPU. The one-worker ordinary case
+also exceeded 5% in the repeat's elapsed Core timer. For the reader,
+the first one-worker result was +5.36% CPU and the repeat was +1.35%.
+
+The single-worker instruction counts are closer. On varied lengths
+the control used 1,772,649,958 and this release 1,813,981,515
+(+2.33%). These are counts on the same generated input, separate
+from the repository's instruction check against the merge base.
