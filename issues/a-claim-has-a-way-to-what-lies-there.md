@@ -3,7 +3,7 @@
 - **Kind:** decision
 - **Status:** open
 - **Blocks:** `Mutex`, channels, and the build of RFC 0193
-- **Rules:** `types.owner`
+- **Rules:** `types.owner`, `types.owner.circle`
 
 ## Question
 

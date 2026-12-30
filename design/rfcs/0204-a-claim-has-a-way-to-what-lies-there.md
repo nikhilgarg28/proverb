@@ -1,6 +1,6 @@
 # RFC 0204: A claim has a way only to what lies there
 
-- **Status:** draft
+- **Status:** proposed
 - **Issue:** issues/a-claim-has-a-way-to-what-lies-there.md
 - **Supersedes:** none
 
@@ -68,9 +68,15 @@ the key, and then nothing lies at the word, so the claim has no way to the value
 alone. For memory that is `Exact` (`corp.send`), such as the Heap, the second and third follow from the first and from
 the laws of `Exact`, so `Box` and `Vec` get them by one lemma.
 
-"Nobody gets at the value" means that `y` allows no access to its bytes. A value of no size has none, so there the proof
-shows a memory that the books accept with `y` and that doesn't have the value. Then `y` can't tell what is there, and
+"Nobody gets at the value" means that `y` allows no access to its first byte, which every loan of the value needs. A
+value of no size has no bytes, so there the proof shows a memory that the books accept with `y` and that doesn't have the value. Then `y` can't tell what is there, and
 nothing can be borrowed with it.
+
+### Two sentences next to it
+
+`types.owner.circle` says that a store into a shared place needs no proof about who owns it. That was meant for types
+that can't lead back to themselves. The rule accepts some that can, such as a chain of locks, and the argument below
+needs `corp.owns` for them. So the sentence now says that no way at all may lead back.
 
 The rule's sentence on `Still` also gets repaired. It said that the value is the same in every memory. It now says from
 which memory the way counts, which is what was built.
@@ -96,8 +102,9 @@ types of the circle if it passes a claim that is shared and one that is open. Tw
   at again.
 
 Take the step that closes such a circle. Before it, some claim `c` with a way to the value is outside, and after it `c`
-is inside. If `c` leads to the value at that time, the step needs an access to the value to put `c` there. By the second
-demand no other claim allows one, and `c` itself is being moved, so it can't be lent for it.
+is inside. If `c` leads to the value at that time, some claim has to store `c` there. `corp.owns` asks that no other
+stake owns the place right after a store, and `c`, or the key that lies at its word, does. So only `c` itself could make
+the store, and it can't be lent for it while it is being moved.
 
 A lock has one more way to try it, since its key is a claim of its own. Take the key of `n.next`, and store `n` in the
 place that the key opens. Now the key has to go back to the word. By the third demand only the word's own claim allows
@@ -123,13 +130,14 @@ In a copy of std and foundation, checked by the compiler of PR 864 with the buil
 - Four threads that add to one `Arc<Mutex<u64>>` 800,000 times end with the right sum, on all three backends.
 
 This `Mutex` is an experiment. It can be made, taken apart, and have its value replaced or added to. The lock block,
-`Guard` and `try_lock` weren't tried. It rests on one more trusted function, which is a question of its own.
+`Guard` and `try_lock` weren't tried, and its value must have a size. It rests on one more trusted function, which is a question of its own.
 
 ## Rules
 
 | Rule | Examples |
 |---|---|
 | `types.owner` | `litmus-packages/threads/links-that-cannot-close.accept.json`, `litmus-packages/threads/node-owns-itself.reject.json` |
+| `types.owner.circle` | `litmus-packages/threads/links-that-cannot-close.accept.json`, `litmus-packages/threads/circle-through-once.reject.json` |
 
 No example changes its verdict. `links-that-cannot-close` has a chain of locks in it already, which RFC 0134 meant to
 accept.
@@ -139,7 +147,7 @@ accept.
 | Area | Effect |
 |---|---|
 | Types and interfaces | `Over`, `Sole` and `Still` keep their names, types and use. |
-| Contracts, logic and proofs | Proofs of `Over` and `Still` get one more fact to use, so earlier ones still pass. `Sole` asks for three proofs. The two new ones took about 250 lines for the lock and 50 for `Box`. |
+| Contracts, logic and proofs | Proofs of `Over` and `Still` get one more fact to use. The proof of `Over` has to cover copyable values too, as the rule says; the first build left them out. `Sole` asks for three proofs. The two new ones took about 250 lines for the lock and 50 for `Box`. |
 | Ownership and permissions | A lock's claim can be shown to lead to its `T` alone and to be its only owner. |
 | Erasure and runtime behavior | None. All of it is proofs. |
 | Modules, compilation and caching | None. |
@@ -172,4 +180,5 @@ statements say the same about one memory.
 the build of RFC 0193, which is not on main yet.
 
 One adversarial review found the hole with two handles, one like it through a claim that may only read, and the wrong
-sentence on `Still`. All three are repaired, and the proofs were done again.
+sentence on `Still`. A second look at the repairs found no way around them, and the sentence about stores. All of it is
+repaired, and the proofs were done again.

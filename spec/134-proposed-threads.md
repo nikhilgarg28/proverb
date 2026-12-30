@@ -421,8 +421,8 @@ A claim that leads to some type is taken to be
 - *shared*, so that several may own one value, unless its state implements `foundation::corp::Sole`.
   Its proof is about every memory that the books accept with this stake, a stake `y` of other claims
   and the rest, which holds the deposits. No value has a way from both. If this stake has a way to
-  a value, nobody gets at the value with `y`: it allows no access there (`corp.apart`), or the books
-  accept another memory with `y` that doesn't have the value there. And if this stake owns a
+  a value, nobody gets at the value with `y`: it allows no access to the value's first byte
+  (`corp.apart`), or the books accept another memory with `y` that doesn't have the value there. And if this stake owns a
   location where a deposit that owns something may lie, `y` allows no access to that location,
   whether a deposit lies there or not;
 - *open*, so that the value may change while it is lent with `&`, unless its Corp is `Exact`
@@ -462,8 +462,9 @@ enum Msg { Subscribe(Sender<Msg>) }                              // a sender own
 struct Child { parent: Weak<Mutex<Parent>> }                     // nor does a `Weak` own a parent
 ```
 
-So a value that must not be lost is never lost in a circle, and a store into a shared place needs
-no proof of it (`corp.owns`).
+So a value that must not be lost is never lost in a circle. A store into a place that others own
+needs no proof of it if no way at all leads from the stored type back to itself, not even one that
+this rule accepts (`corp.owns`).
 
 r[types.owner.hidden]
 A hidden type of a trait value may lead to no shared or open claim, unless its bounds include
@@ -604,7 +605,7 @@ parts of a location have no declaration, so asm code cannot use them.
 |---|---|
 | `mach.model` | "Memory is sequential: one thread, no atomics" goes; `mach.thread` and `mach.race` say what holds instead |
 | `corp.trait` | an implementation also proves `corp.apart`, and for the locations that atomic steps use states `brings` and proves what `mach.atomic.step` asks of its books |
-| `corp.owns` | a store into a place that others own is allowed where the stored type does not lead back (`types.owner.circle`) |
+| `corp.owns` | a store into a place that others own is allowed where no way leads from the stored type back to itself (`types.owner.circle`) |
 | `corp.claim` | a Holding and a Claim have the Corp's `Reach` as a part |
 | `perm.root`, `trust.import.roots.give` | the table gains `Spawn` and `Deadlock`; `duplicate` returns a root that it was not given |
 | `static.item` | for a type that implements `Global`, `e` is a constant of the type `Start` |
