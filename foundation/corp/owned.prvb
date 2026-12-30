@@ -1,0 +1,158 @@
+// What a claim to a state owns: of which types, whether alone, and whether it
+// can change while the claim is lent (`types.owner`).
+
+use foundation::corp::{Corp, State, View};
+use foundation::logical::Snap;
+use foundation::marker::{Copy, Logical};
+use foundation::option::Option;
+use foundation::perm::Charter;
+use foundation::typed::{Loc, Rec, Word, rec_of};
+
+// `r` is the record of a `T`.
+pub logic fn is_a<T: ?Discard + ?Send>(r: Rec) -> Prop {
+    !(forall |v: Snap<T>| forall |cp: bool| r !== rec_of<T>(v, cp))
+}
+
+pub logic fn is_of<T: ?Discard + ?Send>(
+    r: Rec,
+    x: Snap<T>,
+    cp: bool,
+    e: @(r === rec_of<T>(x, cp)),
+) -> @(is_a<T>(r)) {
+    let not: @(!(forall |v: Snap<T>| forall |c: bool| r !== rec_of<T>(v, c))) = {
+        |none: @(forall |v: Snap<T>| forall |c: bool| r !== rec_of<T>(v, c))| {
+            let no: @(r !== rec_of<T>(x, cp)) = none(x)(cp);
+            no(e)
+        }
+    };
+    not
+}
+
+pub logic fn is_record<T: ?Discard + ?Send>(
+    r: Rec,
+    x: Snap<T>,
+    cp: bool,
+    o: Option<Rec>,
+    at: @(o === Option::Some(r)),
+    is: @(o === Option::Some(rec_of<T>(x, cp))),
+) -> @(is_a<T>(r)) {
+    let e: @(r === rec_of<T>(x, cp)) = _;
+    is_of<T>(r, x, cp, e)
+}
+
+// A tuple of types, each with the records of its values.
+pub trait Types: ?Send {
+    logic fn have(r: Rec) -> Prop;
+}
+
+impl Types for () {
+    logic fn have(_r: Rec) -> Prop {
+        true === false
+    }
+}
+
+impl<A: ?Discard + ?Send> Types for (A,) {
+    logic fn have(r: Rec) -> Prop {
+        is_a<A>(r)
+    }
+}
+
+impl<A: ?Discard + ?Send, B: ?Discard + ?Send> Types for (A, B) {
+    logic fn have(r: Rec) -> Prop {
+        is_a<A>(r) || is_a<B>(r)
+    }
+}
+
+// What a claim to this state owns has one of the types in `Of`.
+pub trait Over<K: ?Send + Corp, I: ?Send + Logical + Copy>: ?Send + State<<K as Corp>::Stake, I>
+where Self::Of: Types,
+{
+    type Of: ?Discard + ?Send + Types;
+
+    logic fn over(
+        self: Snap<Self>,
+        i: I,
+        v: View,
+        rest: <K as Corp>::Stake,
+        l: Loc,
+        r: Rec,
+        h: @(K::books(v, <<K as Corp>::Stake as Charter>::join(Self::stake(self, i), rest))),
+        at: @((v.recs)(l) === Option::Some(r)),
+        linear: @(r.copyable === false),
+        plain: @(r.steps === false),
+        way: @(
+            !(
+                !K::owns(Self::stake(self, i), l)
+                    && (
+                        forall |b: Loc|
+                            forall |u: Word|
+                                forall |d: <K as Corp>::Stake|
+                                    K::owns(Self::stake(self, i), b)
+                                        ==> K::brings(b, u, d) ==> !K::owns(d, l)
+                    )
+            )
+        ),
+    ) -> @(<Self::Of as Types>::have(r));
+}
+
+// No other claim owns what a claim to this state owns.
+pub trait Sole<K: ?Send + Corp, I: ?Send + Logical + Copy>: ?Send + State<<K as Corp>::Stake, I> {
+    logic fn sole(
+        self: Snap<Self>,
+        i: I,
+        rest: <K as Corp>::Stake,
+        l: Loc,
+        both: @(
+            <<K as Corp>::Stake as Charter>::valid(
+                <<K as Corp>::Stake as Charter>::join(Self::stake(self, i), rest),
+            )
+        ),
+    ) -> @(
+        (
+            !K::owns(Self::stake(self, i), l)
+                && (
+                    forall |b: Loc|
+                        forall |u: Word|
+                            forall |d: <K as Corp>::Stake|
+                                K::owns(Self::stake(self, i), b)
+                                    ==> K::brings(b, u, d) ==> !K::owns(d, l)
+                )
+        )
+            || (
+                !K::owns(rest, l)
+                    && (
+                        forall |b: Loc|
+                            forall |u: Word|
+                                forall |d: <K as Corp>::Stake|
+                                    K::owns(rest, b) ==> K::brings(b, u, d) ==> !K::owns(d, l)
+                    )
+            )
+    );
+}
+
+// What a claim to this state owns stays as it is while the claim does.
+pub trait Still<K: ?Send + Corp, I: ?Send + Logical + Copy>: ?Send + State<<K as Corp>::Stake, I> {
+    logic fn still(
+        self: Snap<Self>,
+        i: I,
+        v: View,
+        w: View,
+        rest: <K as Corp>::Stake,
+        more: <K as Corp>::Stake,
+        l: Loc,
+        before: @(K::books(v, <<K as Corp>::Stake as Charter>::join(Self::stake(self, i), rest))),
+        after: @(K::books(w, <<K as Corp>::Stake as Charter>::join(Self::stake(self, i), more))),
+        way: @(
+            !(
+                !K::owns(Self::stake(self, i), l)
+                    && (
+                        forall |b: Loc|
+                            forall |u: Word|
+                                forall |d: <K as Corp>::Stake|
+                                    K::owns(Self::stake(self, i), b)
+                                        ==> K::brings(b, u, d) ==> !K::owns(d, l)
+                    )
+            )
+        ),
+    ) -> @((v.recs)(l) === (w.recs)(l));
+}

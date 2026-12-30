@@ -1,6 +1,7 @@
 // `Atomic`: the implementation of atomic.prvb.
 
 use std::alloc::{Allocator, Raw};
+use std::owning::away;
 use std::heap::{
     Bytes,
     Grant,
@@ -12,12 +13,14 @@ use std::heap::{
     cell_of,
     emptied,
     emptied_is,
+    heap_way,
     nothing_else,
     nothing_lies,
     nothing_owned,
     shared_begins,
     shared_cell,
     shared_ends,
+    shared_record,
     shared_steps,
 };
 use foundation::corp::{
@@ -25,7 +28,9 @@ use foundation::corp::{
     Claim,
     Corp,
     Holding,
+    Over,
     State,
+    Types,
     View,
     end_claim,
     exchanges,
@@ -64,7 +69,7 @@ use foundation::corp::atomic::{
 };
 use foundation::logical::{Nat, Snap, bit_and, bit_or, bit_xor, congr, subst, sym, trans};
 use foundation::mem::{FULL, Loc, is_pow2, layout_align, layout_align_is_pow2, layout_size};
-use foundation::typed::Word;
+use foundation::typed::{Rec, Word, atomic_rec};
 use foundation::perm::Charter;
 
 logic fn none() -> HeapStake {
@@ -237,6 +242,41 @@ impl<T: Typed> State<HeapStake, Loc> for Shared<T> {
 
     logic fn stake(self: Snap<Self>, a: Loc) -> HeapStake {
         shared_cell<T>(a)
+    }
+}
+
+// What lies in a shared cell is a place for atomic steps.
+logic fn not_plain<T: Typed>(
+    o: Option<Rec>,
+    r: Rec,
+    at: @(o === Option::Some(r)),
+    is: @(o === Option::Some(atomic_rec<T>())),
+) -> @(r.steps === true) {
+    let e: @(r === atomic_rec<T>()) = _;
+    let steps: @(atomic_rec<T>().steps === true) = _;
+    subst(sym(e), |q: Rec| q.steps === true, steps)
+}
+
+impl<T: Typed> Over<Heap, Loc> for Shared<T> {
+    type Of = ();
+
+    logic fn over(
+        self: Snap<Self>,
+        a: Loc,
+        v: View,
+        rest: HeapStake,
+        l: Loc,
+        r: Rec,
+        h: @(<Heap as Corp>::books(v, <HeapStake as Charter>::join(Self::stake(self, a), rest))),
+        at: @((v.recs)(l) === Option::Some(r)),
+        linear: @(r.copyable === false),
+        plain: @(r.steps === false),
+        way: @(!away<Heap>(Self::stake(self, a), l)),
+    ) -> @(<() as Types>::have(r)) {
+        let o = heap_way(Self::stake(self, a), l, way);
+        let is = shared_record<T>(a, v, rest, l, h, o);
+        let no = not_plain<T>((v.recs)(l), r, at, is);
+        unreachable(_)
     }
 }
 

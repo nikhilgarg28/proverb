@@ -11,6 +11,16 @@
 // kinds are one.
 
 use std::proof::Goal;
+use foundation::corp;
+use std::heap::{
+    Storage,
+    as_storage,
+    from_storage,
+    unvalued,
+    unvalued_bytes,
+    unvalued_empty,
+    unvalued_join,
+};
 
 // A piece of a page: out on loan, or kept.
 #[derive(Logical, Copy)]
@@ -384,6 +394,26 @@ logic fn none_out(l: List<Slot>, none: @(count(l) === 0)) -> @(kept(l) === all(l
             prove!(_) by |g: Goal| g.open(names!(kept_cons, all_cons)).check()
         },
     }
+}
+
+logic fn unvalued_kept(l: List<Slot>) -> @(unvalued(kept(l)) === kept(l)) {
+    match l {
+        List::Nil => unvalued_empty(),
+        List::Cons(s, rest) => {
+            let one: @(unvalued(kept_of(s)) === kept_of(s)) = match s {
+                Slot::Out(_x) => unvalued_empty(),
+                Slot::Kept(x) => unvalued_bytes(x),
+            };
+            unvalued_join(kept_of(s), kept(rest), one, unvalued_kept(rest))
+        },
+    }
+}
+
+// What an arena still has owns no value.
+logic fn unvalued_unused(rest: Span, l: List<Slot>) -> @(
+    unvalued(unused(rest, l)) === unused(rest, l)
+) {
+    unvalued_join(bytes_of(rest), kept(l), unvalued_bytes(rest), unvalued_kept(l))
 }
 
 // The claim an arena holds: to the unused rest of its page, and to the
@@ -1337,9 +1367,10 @@ struct Body {
         whole(g.rest, g.l)
             === both(bytes_of(says.root.page), taken(snap!(top), Parts::elems(snap!(left))))
     ),
-    free: Holding<
-        HeapStake,
+    free: corp::Claim<
         Heap,
+        HeapStake,
+        Storage,
         {
             unused(g.rest, g.l)
         },
@@ -2957,6 +2988,7 @@ impl Body {
             free,
             book,
         } = self;
+        let free = from_storage(free) # (unvalued_unused(g.rest, g.l));
         let was = agree_parts(g, out, base.loc(), end, least_align, used, live, ok);
         let fit = fits_parts(used, end, size, align, pad, room);
         let filled: @(used + g.rest.len === end) = _;
@@ -3022,7 +3054,7 @@ impl Body {
                 one,
             ),
             backed: lent_whole(g, pad, size, left, total, b, is, backed),
-            free,
+            free: as_storage(free) # (unvalued_unused(b.rest, b.l)),
             book,
         };
         (a, n, next, raw, _)
@@ -3056,6 +3088,7 @@ impl Body {
             free,
             book,
         } = self;
+        let free = from_storage(free) # (unvalued_unused(g.rest, g.l));
         let Raw { ptr: _ptr, at, bytes, ticket, paired } = raw;
         let was = agree_parts(g, out, base.loc(), end, least_align, used, live, ok);
         let reads: @(forall |j: Nat| (out.at)(j) === loan(g.l, j)) = _;
@@ -3112,7 +3145,7 @@ impl Body {
                 new,
             ),
             backed: returned_whole(g, i, b, is, backed),
-            free,
+            free: as_storage(free) # (unvalued_unused(b.rest, b.l)),
             book,
         }
     }
@@ -3191,6 +3224,7 @@ impl Body {
             free,
             book,
         } = self;
+        let free = from_storage(free) # (unvalued_unused(g.rest, g.l));
         let before: HeapStake = taken(snap!(top), Parts::elems(snap!(left)));
         let root: Span = says.root.page;
         let was: @(whole(g.rest, g.l) === both(bytes_of(root), before)) = _;
@@ -3230,7 +3264,7 @@ impl Body {
                 now: lends,
                 agree: ok,
                 backed,
-                free,
+                free: as_storage(free) # (unvalued_unused(g.rest, g.l)),
                 book,
             };
             return (false, next);
@@ -3311,7 +3345,7 @@ impl Body {
             now: lends,
             agree: sound,
             backed: turned_whole(g, x, b, is, was, more),
-            free,
+            free: as_storage(free) # (unvalued_unused(b.rest, b.l)),
             book,
         };
         (true, next)
@@ -3373,7 +3407,7 @@ impl Body {
             now: lends,
             agree: sound,
             backed: full,
-            free,
+            free: as_storage(free) # (unvalued_unused(b.rest, b.l)),
             book,
         }
     }
@@ -3416,6 +3450,7 @@ impl Body {
             free,
             book,
         } = self;
+        let free = from_storage(free) # (unvalued_unused(g.rest, g.l));
         let idle: @(live === 0) = _;
         let same = ended(g, out, base.loc(), end, align, used, live, ok, idle);
         let every = restate(free, whole(g.rest, g.l), same);
@@ -3477,7 +3512,7 @@ impl Body {
                 is,
             ),
             backed,
-            free,
+            free: as_storage(free) # (unvalued_unused(b.rest, b.l)),
             book,
         }
     }
@@ -3532,6 +3567,7 @@ impl Body {
             free,
             book: _book,
         } = bare;
+        let free = from_storage(free) # (unvalued_unused(g.rest, g.l));
         let named: @(B::id() === from) = mine;
         let idle: @(live === 0) = _;
         let same = ended(g, out, base.loc(), end, align, used, live, ok, idle);

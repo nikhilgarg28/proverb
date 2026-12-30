@@ -2,6 +2,7 @@ use foundation::bytes::{Addr, Block, fresh_bytes, ne_decide};
 use foundation::corp::{
     Access,
     Corp,
+    SendOnly,
     View,
     clash,
     drop_block,
@@ -11,6 +12,7 @@ use foundation::corp::{
     put_fresh,
     put_fresh_other,
     put_fresh_same,
+    sends,
 };
 use foundation::corp::atomic::Counter;
 use foundation::logical::{Nat, congr, funext, subst, sym, trans};
@@ -32,6 +34,7 @@ use std::sync::handles::{
     second,
 };
 use std::proof::Goal;
+use std::sync::sending::{all_send, drop_send, none_send, one_sends};
 
 // What a claim says of each block.
 #[derive(Logical, Copy)]
@@ -162,8 +165,30 @@ impl Charter for Parts {
     }
 }
 
-pub logic fn all_keep(v: View, x: Parts) -> Prop {
+pub logic fn each_keep(v: View, x: Parts) -> Prop {
     forall |i: Nat| Part::keeps((v.blocks)(i), inside(v.recs, i), (x.at)(i))
+}
+
+// The books: each block follows the rules, and all that is stored has `Send`.
+pub logic fn all_keep(v: View, x: Parts) -> Prop {
+    each_keep(v, x) && all_send(v.recs)
+}
+
+pub logic fn opened(v: View, x: Parts, h: @(all_keep(v, x))) -> @(each_keep(v, x)) {
+    let b: @(each_keep(v, x) && all_send(v.recs)) = h;
+    _
+}
+
+pub logic fn sending(v: View, x: Parts, h: @(all_keep(v, x))) -> @(all_send(v.recs)) {
+    let b: @(each_keep(v, x) && all_send(v.recs)) = h;
+    _
+}
+
+pub logic fn closed(v: View, x: Parts, h: @(each_keep(v, x)), s: @(all_send(v.recs))) -> @(
+    all_keep(v, x)
+) {
+    let b: @(each_keep(v, x) && all_send(v.recs)) = _;
+    b
 }
 
 pub logic fn all_empty() -> @(all_keep(nothing(), none())) {
@@ -201,11 +226,12 @@ pub logic fn all_empty() -> @(all_keep(nothing(), none())) {
                 m,
             )
         };
-    out
+    closed(nothing(), none(), out, none_send())
 }
 
 pub logic fn all_valid(v: View, x: Parts, h: @(all_keep(v, x))) -> @(sound(x)) {
-    let all: @(forall |i: Nat| Part::keeps((v.blocks)(i), inside(v.recs, i), (x.at)(i))) = h;
+    let all: @(forall |i: Nat| Part::keeps((v.blocks)(i), inside(v.recs, i), (x.at)(i))) =
+        opened(v, x, h);
     let out: @(forall |i: Nat| <Part as Charter>::valid((x.at)(i))) =
         |i: Nat| Part::keeps_valid((v.blocks)(i), inside(v.recs, i), (x.at)(i), all(i));
     out
@@ -291,7 +317,8 @@ pub logic fn all_born(
     h: @(all_keep(v, x)),
     f: @((v.blocks)(i) === Option::None),
 ) -> @(all_keep(put_fresh(v, i, n, al), merge(x, one(i, Part::born(n, al))))) {
-    let all: @(forall |j: Nat| Part::keeps((v.blocks)(j), inside(v.recs, j), (x.at)(j))) = h;
+    let all: @(forall |j: Nat| Part::keeps((v.blocks)(j), inside(v.recs, j), (x.at)(j))) =
+        opened(v, x, h);
     let recs = foundation::corp::put_fresh_recs(v, i, n, al);
     let out: @(
         forall |j: Nat|
@@ -358,7 +385,9 @@ pub logic fn all_born(
             };
             got
         };
-    out
+    let sr: @(all_send(put_fresh(v, i, n, al).recs)) =
+        subst(sym(recs), |q: Loc -> Option<Rec>| all_send(q), sending(v, x, h));
+    closed(put_fresh(v, i, n, al), merge(x, one(i, Part::born(n, al))), out, sr)
 }
 
 pub logic fn all_retire(
@@ -376,7 +405,8 @@ pub logic fn all_retire(
                 inside(v.recs, j),
                 (merge(x, one(i, Part::born(n, al))).at)(j),
             )
-    ) = h;
+    ) =
+        opened(v, merge(x, one(i, Part::born(n, al))), h);
     let out: @(
         forall |j: Nat|
             Part::keeps((drop_block(v, i).blocks)(j), inside(drop_block(v, i).recs, j), (x.at)(j))
@@ -442,7 +472,12 @@ pub logic fn all_retire(
             };
             got
         };
-    out
+    closed(
+        drop_block(v, i),
+        x,
+        out,
+        drop_send(v, i, sending(v, merge(x, one(i, Part::born(n, al))), h)),
+    )
 }
 
 pub logic fn all_live(
@@ -460,7 +495,8 @@ pub logic fn all_live(
                 inside(v.recs, j),
                 (merge(x, one(i, Part::born(n, al))).at)(j),
             )
-    ) = h;
+    ) =
+        opened(v, merge(x, one(i, Part::born(n, al))), h);
     let k: @(
         Part::keeps(
             (v.blocks)(i),
@@ -641,7 +677,8 @@ impl Corp for Counted {
         at: @((v.recs)(l) === Option::Some(r)),
         linear: @(r.copyable === false),
     ) -> @(Self::owns(x, l)) {
-        let all: @(forall |j: Nat| Part::keeps((v.blocks)(j), inside(v.recs, j), (x.at)(j))) = h;
+        let all: @(forall |j: Nat| Part::keeps((v.blocks)(j), inside(v.recs, j), (x.at)(j))) =
+            opened(v, x, h);
         let here = trans(inside_in(v.recs, l.addr().blk, l, _), at);
         Part::owns_stored(
             (v.blocks)(l.addr().blk),
@@ -667,7 +704,8 @@ impl Corp for Counted {
         h: @(Self::books(v, x)),
         k: @(Self::allows(x, b, a)),
     ) -> @(matches!((v.blocks)(b.blk), Option::Some(_))) {
-        let all: @(forall |j: Nat| Part::keeps((v.blocks)(j), inside(v.recs, j), (x.at)(j))) = h;
+        let all: @(forall |j: Nat| Part::keeps((v.blocks)(j), inside(v.recs, j), (x.at)(j))) =
+            opened(v, x, h);
         allowed_there((v.blocks)(b.blk), inside(v.recs, b.blk), (x.at)(b.blk), b, a, all(b.blk), k)
     }
 
@@ -689,7 +727,8 @@ impl Corp for Counted {
                     inside(v.recs, j),
                     <Part as Charter>::join((x.at)(j), (y.at)(j)),
                 )
-        ) = h;
+        ) =
+            opened(v, merge(x, y), h);
         allowed_apart(
             (v.blocks)(b.blk),
             inside(v.recs, b.blk),
@@ -717,5 +756,20 @@ impl Corp for Counted {
             |z: Part| part_allows(z, Addr { blk: i, off: off }, Access::Write),
             born_allows(n, al, Addr { blk: i, off: off }),
         )
+    }
+}
+
+// Every value beside a count has `Send` (`corp.send`).
+impl SendOnly for Counted {
+    logic fn crosses(
+        v: View,
+        x: Parts,
+        l: Loc,
+        r: Rec,
+        h: @(<Counted as Corp>::books(v, x)),
+        at: @((v.recs)(l) === Option::Some(r)),
+    ) -> @(sends(r)) {
+        let k: @(all_keep(v, x)) = h;
+        one_sends(v.recs, sending(v, x, k), l, r, at)
     }
 }

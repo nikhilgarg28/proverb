@@ -90,6 +90,9 @@ pub mod option;
 
 pub mod perm;
 
+// what claims own, for std's proofs
+mod owning;
+
 pub mod thread;
 
 pub mod proof;

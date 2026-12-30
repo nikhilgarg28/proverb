@@ -15,6 +15,7 @@ use foundation::corp::{
     may,
     may_of,
     reads,
+    sends,
     stores,
     takes,
 };
@@ -112,6 +113,8 @@ use std::sync::handles::{
     choose_yes,
     claims,
     claims_join,
+    owning,
+    owning_claims,
     end_first as over_first,
     end_second as over_second,
     first_of,
@@ -160,6 +163,9 @@ use std::sync::counted::{
     Counted,
     Parts,
     all_keep,
+    closed,
+    opened,
+    sending,
     beside,
     has,
     lies_at,
@@ -179,6 +185,8 @@ use std::sync::counted::{
     sound,
 };
 use std::proof::Goal;
+use foundation::corp::{sends_of, sends_place};
+use std::sync::sending::{all_send, removed_send, written_send};
 
 // ---- Claims on one block among all of them. ----
 
@@ -207,7 +215,8 @@ pub logic fn at_block(
 ) -> @(Part::keeps((v.blocks)(i), inside(v.recs, i), mix(p, (x.at)(i)))) {
     let all: @(
         forall |j: Nat| Part::keeps((v.blocks)(j), inside(v.recs, j), (merge(one(i, p), x).at)(j))
-    ) = h;
+    ) =
+        opened(v, merge(one(i, p), x), h);
     subst(mine(i, p, x), |s: Part| Part::keeps((v.blocks)(i), inside(v.recs, i), s), all(i))
 }
 
@@ -222,7 +231,8 @@ pub logic fn all_move(
 ) -> @(all_keep(v, merge(one(i, q), x))) {
     let all: @(
         forall |j: Nat| Part::keeps((v.blocks)(j), inside(v.recs, j), (merge(one(i, p), x).at)(j))
-    ) = h;
+    ) =
+        opened(v, merge(one(i, p), x), h);
     let out: @(
         forall |j: Nat| Part::keeps((v.blocks)(j), inside(v.recs, j), (merge(one(i, q), x).at)(j))
     ) =
@@ -263,7 +273,7 @@ pub logic fn all_move(
             };
             got
         };
-    out
+    closed(v, merge(one(i, q), x), out, sending(v, merge(one(i, p), x), h))
 }
 
 pub logic fn lifted(i: Nat, p: Part, q: Part, m: @(moves(p, q))) -> @(
@@ -368,16 +378,25 @@ pub logic fn free_of(b: Nat, p: Part, no: @(!claims(p))) -> @(bare<Counted>(one(
     bare_of<Counted>(one(b, p), |l: Loc| not_claimed(b, p, no, l))
 }
 
+// A part that claims nothing owns nothing.
+logic fn unclaimed_owns(p: Part, l: Loc, no: @(!claims(p))) -> @(!owning(p, l)) {
+    if o: classical!(owning(p, l)) {
+        unreachable(no(owning_claims(p, l, o)))
+    } else {
+        o
+    }
+}
+
 pub logic fn not_claimed(b: Nat, p: Part, no: @(!claims(p)), l: Loc) -> @(!has(one(b, p), l)) {
     if e: decide!(b === l.addr().blk) {
         let be: @(b === l.addr().blk) = _;
         let s: @((one(b, p).at)(l.addr().blk) === p) =
             subst(be, |k: Nat| (one(b, p).at)(k) === p, one_same(b, p));
-        subst(sym(s), |q: Part| !claims(q), no)
+        subst(sym(s), |q: Part| !owning(q, l), unclaimed_owns(p, l, no))
     } else {
         let s = one_other(b, p, l.addr().blk, _);
-        let nb: @(!claims(blank())) = Part::owns_empty(l);
-        subst(sym(s), |q: Part| !claims(q), nb)
+        let nb: @(!owning(blank(), l)) = Part::owns_empty(l);
+        subst(sym(s), |q: Part| !owning(q, l), nb)
     }
 }
 
@@ -3784,6 +3803,7 @@ pub logic fn put_books<T: ?Discard + ?Send>(
     to: @(one_put(x.recs, a, rc) === g),
     rm: @(fit_in<T>(x, a)),
     cl: @(free_at(x.recs, a, layout_size<T>())),
+    se: @(sends(rc)),
     k: @(all_keep(v, merge(one(a.addr().blk, p), rest))),
 ) -> @(
     room<T>((v.blocks)(a.addr().blk), a) && clear(v, a, layout_size<T>())
@@ -3793,7 +3813,8 @@ pub logic fn put_books<T: ?Discard + ?Send>(
     let all: @(
         forall |j: Nat|
             Part::keeps((v.blocks)(j), inside(v.recs, j), (merge(one(i, p), rest).at)(j))
-    ) = k;
+    ) =
+        opened(v, merge(one(i, p), rest), k);
     let here = at_block(v, i, p, rest, k);
     let tt: @(
         forall |b: Option<Block>|
@@ -3863,7 +3884,13 @@ pub logic fn put_books<T: ?Discard + ?Send>(
                 )
             }
         };
-    let last: @(all_keep(written(v, a, rc), merge(one(i, q), rest))) = out;
+    let last: @(all_keep(written(v, a, rc), merge(one(i, q), rest))) =
+        closed(
+            written(v, a, rc),
+            merge(one(i, q), rest),
+            out,
+            written_send(v, a, rc, sending(v, merge(one(i, p), rest), k), se),
+        );
     _
 }
 
@@ -3890,7 +3917,8 @@ pub logic fn out_books<T: ?Discard + ?Send>(
     let all: @(
         forall |j: Nat|
             Part::keeps((v.blocks)(j), inside(v.recs, j), (merge(one(i, p), rest).at)(j))
-    ) = k;
+    ) =
+        opened(v, merge(one(i, p), rest), k);
     let here = at_block(v, i, p, rest, k);
     let tt: @(
         forall |b: Option<Block>|
@@ -3961,13 +3989,19 @@ pub logic fn out_books<T: ?Discard + ?Send>(
                 )
             }
         };
-    let last: @(all_keep(removed(v, a), merge(one(i, q), rest))) = out;
+    let last: @(all_keep(removed(v, a), merge(one(i, q), rest))) =
+        closed(
+            removed(v, a),
+            merge(one(i, q), rest),
+            out,
+            removed_send(v, a, sending(v, merge(one(i, p), rest), k)),
+        );
     _
 }
 
 // ---- The four kinds of access, from a change to one block. ----
 
-pub logic fn put_plain<T: ?Discard + ?Send>(
+pub logic fn put_plain<T: ?Discard>(
     a: Loc,
     w: Snap<T>,
     cp: bool,
@@ -4005,6 +4039,7 @@ pub logic fn put_plain<T: ?Discard + ?Send>(
             to,
             rm,
             cl,
+            sends_of<T>(w, cp),
             k,
         ),
     )
@@ -4097,6 +4132,7 @@ pub logic fn begin_count(
                     to,
                     rm,
                     cl,
+                    sends_place<usize>(),
                     k,
                 );
             let l: @(
@@ -4939,8 +4975,9 @@ pub logic fn alone_bare(
                     |z: Part| <Part as Charter>::valid(z),
                     all(l.addr().blk),
                 );
-            let out: @(!has(rest, l)) = lone_bare(x, g0, v0, (rest.at)(l.addr().blk), here);
-            out
+            let out = lone_bare(x, g0, v0, (rest.at)(l.addr().blk), here);
+            let no: @(!has(rest, l)) = unclaimed_owns((rest.at)(l.addr().blk), l, out);
+            no
         },
     )
 }
@@ -5115,7 +5152,7 @@ logic fn on_valued(k: Plan, s: @(sane(k))) -> @(
     _
 }
 
-pub logic fn value_in<T: ?Discard + ?Send>(
+pub logic fn value_in<T: ?Discard>(
     k: Plan,
     w: Snap<T>,
     cp: bool,
@@ -5174,7 +5211,7 @@ pub logic fn value_in<T: ?Discard + ?Send>(
 }
 
 // Then the right to give the block back.
-pub logic fn mark_in<M: ?Discard + ?Send>(
+pub logic fn mark_in<M: ?Discard>(
     k: Plan,
     w: Snap<M>,
     cp: bool,
@@ -6039,7 +6076,7 @@ logic fn owner_some(x: Info) -> @(
     _
 }
 
-logic fn filled(x: Part, f: Part, c: @(claims(x))) -> @(mix(x, f) !== blank()) {
+pub logic fn filled(x: Part, f: Part, c: @(claims(x))) -> @(mix(x, f) !== blank()) {
     |e: @(mix(x, f) === blank())| {
         let j = claims_join(x, f);
         let y: @(claims(mix(x, f))) = _;
@@ -6049,7 +6086,7 @@ logic fn filled(x: Part, f: Part, c: @(claims(x))) -> @(mix(x, f) !== blank()) {
     }
 }
 
-logic fn owner_claims(x: Info) -> @(claims(owner(x))) {
+pub logic fn owner_claims(x: Info) -> @(claims(owner(x))) {
     let no: @(Many::Some(0, x) !== Many::None) = _;
     let q: @(
         !(
@@ -6061,7 +6098,7 @@ logic fn owner_claims(x: Info) -> @(claims(owner(x))) {
     q
 }
 
-logic fn weak_claims(x: Info) -> @(claims(weak(x))) {
+pub logic fn weak_claims(x: Info) -> @(claims(weak(x))) {
     let no: @(Many::Some(0, x) !== Many::None) = _;
     let q: @(
         !(

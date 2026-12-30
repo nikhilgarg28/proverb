@@ -1,0 +1,55 @@
+// Helpers for proofs of what a claim owns (`types.owner`).
+
+use foundation::corp::{Corp, Types, is_a, is_of};
+use foundation::logical::Snap;
+use foundation::typed::{Loc, Rec, Word, rec_of};
+
+// The stake `x` has no way to what is stored at `l`: it doesn't own it, and
+// neither does what may lie at a place that it owns.
+pub logic fn away<K: ?Send + Corp>(x: <K as Corp>::Stake, l: Loc) -> Prop {
+    !K::owns(x, l)
+        && (
+            forall |b: Loc|
+                forall |u: Word|
+                    forall |d: <K as Corp>::Stake|
+                        K::owns(x, b) ==> K::brings(b, u, d) ==> !K::owns(d, l)
+        )
+}
+
+// A stake has no way to a place if it doesn't own it and only bare stakes lie
+// where it does.
+pub logic fn away_of<K: ?Send + Corp>(
+    x: <K as Corp>::Stake,
+    l: Loc,
+    h: @(!K::owns(x, l)),
+    k: @(
+        forall |b: Loc|
+            forall |u: Word|
+                forall |d: <K as Corp>::Stake|
+                    K::owns(x, b) ==> K::brings(b, u, d) ==> !K::owns(d, l)
+    ),
+) -> @(away<K>(x, l)) {
+    let all: @(unfold!(away<K>(x, l))) = _;
+    all
+}
+
+pub logic fn one_of<A: ?Discard + ?Send, B: ?Discard + ?Send>(
+    r: Rec,
+    x: Snap<A>,
+    cp: bool,
+    y: Snap<B>,
+    cq: bool,
+    w: @(r === rec_of<A>(x, cp) || r === rec_of<B>(y, cq)),
+) -> @(<(A, B) as Types>::have(r)) {
+    let z: @(is_a<A>(r) || is_a<B>(r)) = match w {
+        Or::Left @ a => {
+            let u: @(is_a<A>(r)) = is_of<A>(r, x, cp, a);
+            Or::Left @ (u)
+        },
+        Or::Right @ b => {
+            let u: @(is_a<B>(r)) = is_of<B>(r, y, cq, b);
+            Or::Right @ (u)
+        },
+    };
+    z
+}
