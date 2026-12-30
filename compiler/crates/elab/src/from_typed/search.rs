@@ -324,12 +324,19 @@ fn check(
     // A caller-local introduction is an ordinary implication. Its
     // premise contains field equalities or replayed side conditions.
     // Check the application at the original goal, including on replay.
-    if let Some((name, fact)) = l.last()
+    if let Some((name, intro)) = l.last()
         && name == c::protection::INTRO
-        && let Some((premise, conclusion)) = implication(st, prop_of(fact)?)
+        && let Some((premise, conclusion)) = implication(st, prop_of(intro)?)
         && Some(conclusion) == prop_of(a)
     {
-        let proof = check(k, st, &l[..l.len() - 1], &prop(premise), failure)?;
+        // A supplied proof can have convertible but differently spelled
+        // dictionary arguments. Try it before requiring a stronger
+        // structural premise, without the proposed introduction in scope.
+        let caller = &l[..l.len() - 1];
+        if let Some(proof) = fact(k, st, caller, a) {
+            return Some(proof);
+        }
+        let proof = check(k, st, caller, &prop(premise), failure)?;
         let f = mk::var(st, name);
         return Some(mk::app(st, f, proof));
     }

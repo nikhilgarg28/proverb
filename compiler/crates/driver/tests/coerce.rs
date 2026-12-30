@@ -1849,3 +1849,55 @@ fn an_erased_child_proof_is_checked_again_on_core_import() {
     assert_eq!(bad.status.code(), Some(1), "{error}");
     assert!(error.contains("core.check.call"), "{error}");
 }
+
+#[test]
+fn supplied_images_of_whole_arrays_and_slices_precede_element_search() {
+    runs::runs(
+        r#"
+use foundation::mem::{reinterpret, reinterprets, view_as};
+#[repr(transparent)] struct Log { n: u32, history: Nat }
+
+fn array(x: [u32; 4], y: Snap<[Log; 4]>) -> [Log; 4]
+    needs(@(reinterprets<[u32; 4], [Log; 4]>(snap!(x), y)))
+{ reinterpret(x, y) }
+
+fn same(x: [u32; 4], y: Snap<[u32; 4]>) -> [u32; 4]
+    needs(@(reinterprets<[u32; 4], [u32; 4]>(snap!(x), y)))
+{ reinterpret(x, y) }
+
+fn slice(x: &[u32], y: Snap<[Log]>) -> &[Log]
+    needs(@(reinterprets<[u32], [Log]>(snap!(x), y)))
+{ &view_as<[u32], [Log]>(&x, y) }
+
+#[attr(Erase)]
+fn identity<A>(x: Snap<A>)
+    needs(@(reinterprets<A, A>(x, x)))
+    gives(@(reinterprets<A, A>(x, x)))
+{}
+
+fn main() -> u32 {
+    let x = [42u32, 1, 2, 3];
+    let y = snap!(x);
+    identity<[u32; 4]>(y);
+    let z = same(x, y);
+    z[0]
+}
+"#,
+    );
+}
+
+#[test]
+fn a_whole_array_fact_requires_the_same_target_snapshot() {
+    runs::refused(
+        r#"
+use foundation::mem::{reinterpret, reinterprets};
+
+fn wrong(x: [u32; 4], y: Snap<[u32; 4]>, z: Snap<[u32; 4]>) -> [u32; 4]
+    needs(@(reinterprets<[u32; 4], [u32; 4]>(snap!(x), y)))
+{ reinterpret(x, z) }
+fn main() {}
+"#,
+        "P0312",
+        "cannot prove the target image",
+    );
+}
