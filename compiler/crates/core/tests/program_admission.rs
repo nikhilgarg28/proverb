@@ -227,6 +227,7 @@ fn library_definitions_are_rebound_after_client_inductives() {
         r#type: Term::Sort { level: 1.into() }.into(),
         ctors: vec![],
         after: None,
+        group: vec![],
     });
     let p = client.clone().after(c::prelude());
     c::check::check_program_over(&mut st, &p, None, &library).unwrap();
@@ -1263,6 +1264,7 @@ fn client_types_precede_checked_definitions_and_recheck_generated_names() {
                 .into(),
             }],
             after: None,
+            group: vec![],
         });
         let clean = c::check::check_program(&mut st, &p);
         let cached = c::check::check_program_over(&mut st, &p, None, &library).map(|_| ());
@@ -1296,6 +1298,7 @@ fn a_checked_library_does_not_cover_the_primitives_of_its_client_obligations_or_
         r#type: Term::Sort { level: 1.into() }.into(),
         ctors: vec![],
         after: None,
+        group: vec![],
     });
     let mut other = client.clone();
     other.inductives.make_mut()[0].name = "Different".into();
@@ -1517,6 +1520,7 @@ fn an_edit_before_a_logical_type_admits_the_type_again() {
         };
         p.inductives.push(Inductive {
             level_params: 0,
+            group: vec![],
             after: Some("carrier".into()),
             name: "Holder".into(),
             params: 0,

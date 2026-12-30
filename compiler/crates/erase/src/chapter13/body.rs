@@ -3502,8 +3502,8 @@ impl Fx<'_, '_> {
     }
 }
 
-// The trusted, bodyless `start` and `wait` of `std::thread`
-// (`trusted.threads`). The system takes and gives one pointer, which is what
+// The trusted, bodyless functions of `std::task` (`trusted.waiting`), and
+// `start` and `wait` of `std::thread` (`trusted.threads`). The system takes and gives one pointer, which is what
 // the box of a job and that of a result are at run time.
 impl Fx<'_, '_> {
     fn thread_binding(
@@ -3576,6 +3576,23 @@ impl Fx<'_, '_> {
                 ));
                 let out = self.wrapped(out, given)?;
                 self.emit(Stmt::Return(read(out)));
+            }
+            "std::task::sleep" => {
+                let [at, old, ..] = params else {
+                    return Err(invalid());
+                };
+                self.emit(Stmt::Wait(read(at.local), read(old.local)));
+                self.emit(Stmt::Return(Operand::Unit));
+            }
+            "std::task::wake_first" | "std::task::wake_every" => {
+                let [at] = params else {
+                    return Err(invalid());
+                };
+                self.emit(Stmt::Wake {
+                    at: read(at.local),
+                    all: name == "std::task::wake_every",
+                });
+                self.emit(Stmt::Return(Operand::Unit));
             }
             _ => return Ok(None),
         }

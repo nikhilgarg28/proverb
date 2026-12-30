@@ -386,8 +386,32 @@ def main (args : List String) : IO UInt32 := do
   -- for functions checked on their own, without `Program.check`
   let snapped := P.withSnapshots
   let mut bad := 0
+  -- Three instantiations of B precede the edge that decides each case.
+  let b : TraitDecl := { name := "B", params := ["T"], interface := .lam (.sort 1) (strictTrait []).interface }
+  let bs : List Bound := ([.bool, .ptr .bool, .ptr (.ptr .bool)] : List Ty).map fun t =>
+    { trait := "B", args := [t] }
+  let x (last : Bound) : TraitDecl := { strictTrait (bs ++ [last]) with name := "X" }
+  let cycle : Program := { env, traits := [b, x "Y", { strictTrait (bs.concat "X") with name := "Y" }] }
+  unless (cycle.check matches .error { rule := "core.check.trait", .. }) do
+    IO.println "FAIL missed supertrait cycle X → Y → X"
+    bad := bad + 1
+  let valid : Program := { env, traits := [b, x "Z", { strictTrait [] with name := "Z" }] }
+  let recv : Ty := .param "T"
+  unless valid.closureAt recv "X" == ({ trait := "X" } :: bs.concat "Z") &&
+      valid.pathTo recv ["X"] (·.trait == "Z") == some (0, [3]) do
+    IO.println "FAIL missed supertrait Z after three bounds on B"
+    bad := bad + 1
+  -- The arguments of G grow in three ways, so its applications are exponentially many.
+  let g : TraitDecl := { b with name := "G", supers := ([.ptr (.param "T"), .ptr (.ptr (.param "T")), .slice (.param "T")] : List Ty).map fun t => { trait := "G", args := [t] } }
+  let fillers := (List.range 10).map fun i => { strictTrait [] with name := s!"L{i}" }
+  let bounded : StructDecl := { name := "S", typeParams := [{ name := "A", bounds := [{ trait := "G", args := [.bool] }] }], fields := [("x", .bool)] }
+  let growing : Program := { env, traits := fillers ++ [g], structs := [bounded] }
+  unless (growing.check matches .error { rule := "core.check.trait", .. }) do
+    IO.println "FAIL a cycle whose arguments grow in several ways"
+    bad := bad + 1
   unless integerWidths env do
     IO.println "FAIL Core integer width admission"
+    bad := bad + 1
   unless sharedSupertraits env do
     IO.println "FAIL inherited bounds through shared supertraits"
     bad := bad + 1

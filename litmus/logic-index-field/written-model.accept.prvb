@@ -1,0 +1,21 @@
+//~ question: Is a field of an element selected as a place first, so that it is the field's model and not a field of the element's written model?
+//~ spec: logic.capture, logic.index.list, types.logical.model.replace
+
+use std::marker::Logical;
+
+#[derive(Logical)]
+pub struct Shown { pub v: Nat }
+
+struct Meter { v: u32 }
+
+impl Model for Meter {
+    type M = Shown;
+    logic fn model(s: Snap<Self>) -> Shown { Shown { v: u32::model(s.v) + 1 } }
+}
+
+fn main() -> u32 {
+    let a: [Meter; 2] = [Meter { v: 1 }, Meter { v: 5 }];
+    let _field: @(a[0].v === 1 && a[1].v === 5) = _;
+    let _whole: @(model!(a[0]) === Shown { v: 2 }) = _;
+    0
+}

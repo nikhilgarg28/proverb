@@ -409,6 +409,9 @@ have:
             proverb_erase::SLOT_STACK_BYTES,
         ));
     }
+    if p.uses_waits() {
+        ir.push_str("declare i64 @syscall(i64, ...)\n");
+    }
     if p.uses_threads() {
         ir.push_str(THREADS);
         // A thread frees the slot stack that it used.
