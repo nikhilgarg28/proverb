@@ -1507,6 +1507,15 @@ pub logic fn readable<B: ?Discard + TryFromBytes>(bs: List<Snap<u8>>) -> Prop {
 pub logic fn reading<B: ?Discard + TryFromBytes>(bs: List<Snap<u8>>, valid: @(B::valid(bs))) -> @(
     readable<B>(bs)
 ) {
+    reading_at<B>(bs, |_f: @(layout_fits<B>())| valid)
+}
+
+// A validator's guarantee is conditional on a fitted target. Retain
+// that guard all the way to the proof of a unique reading.
+pub logic fn reading_at<B: ?Discard + TryFromBytes>(
+    bs: List<Snap<u8>>,
+    valid: @(layout_fits<B>() ==> B::valid(bs)),
+) -> @(readable<B>(bs)) {
     let proof: @(
         layout_fits<B>()
             ==> request<B>(|b: Snap<B>| B::represents(bs, b), |b: Snap<B>| B::reads(bs, b))
@@ -1518,7 +1527,7 @@ pub logic fn reading<B: ?Discard + TryFromBytes>(bs: List<Snap<u8>>, valid: @(B:
                 let _meaning = B::meaning(bs, b);
                 _
             },
-            B::complete(bs, valid, fits),
+            B::complete(bs, valid(fits), fits),
             fits,
         );
     prove!(_) by |g: Goal| g.open(names!(readable)).check()
@@ -8981,7 +8990,7 @@ pub logic fn zeros(n: Nat) -> List<Snap<u8>> {
 }
 
 // A view as a byte slice has the same bytes, in address order.
-logic fn read_octets(
+pub logic fn read_octets(
     b: List<Snap<u8>>,
     x: Snap<[u8]>,
     r: @(<[u8] as TryFromBytes>::reads(b, x)),
