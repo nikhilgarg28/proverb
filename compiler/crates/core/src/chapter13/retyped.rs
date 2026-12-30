@@ -4,7 +4,7 @@
 use super::check::BodyFills;
 use super::lookup::{Named, declared};
 use super::naming::{Naming, Row, Table, found_by};
-use super::{Impl, Program, exactly};
+use super::{FnSig, Impl, Program, exactly};
 use crate::intern::{FxMap, FxSet};
 use crate::layered::LayeredVec;
 use crate::proof_kernel::Definitions;
@@ -26,7 +26,8 @@ pub(super) struct Retyped<'a> {
     pub places: Vec<Row>,
     /// The rows that are new or say something else, where they stand now.
     pub fresh: Vec<Row>,
-    /// The names of those rows, and of the ones that are gone.
+    /// The names of those rows, of the ones that are gone, and of the types
+    /// whose `drop` differs.
     names: Vec<&'a str>,
     /// Those of them that are implementations, as they were and as they are.
     impls: Vec<&'a Impl>,
@@ -58,6 +59,7 @@ impl<'a> Retyped<'a> {
             erased_fns,
             bound,
             reserved,
+            open,
             scope_trait,
             scope_trait_mut,
             one_thread,
@@ -77,7 +79,7 @@ impl<'a> Retyped<'a> {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.places.is_empty()
+        self.places.is_empty() && self.names.is_empty()
     }
 
     /// Whether every one of them stands after the library's rows.
@@ -130,6 +132,31 @@ impl<'a> Retyped<'a> {
         }
         self.names.extend(before.into_keys());
         Some(())
+    }
+
+    /// Counts a type whose `drop` has another signature as one that differs:
+    /// what its `drop` asks for says how a value of it ends
+    /// (`values.drop.discard`). `signatures` has every position where the
+    /// functions differ.
+    pub fn follow_drops(&mut self, old: &'a Program, new: &'a Program, signatures: &[usize]) {
+        let drops = |p: &'a Program| {
+            let rows = signatures.iter().filter_map(|&i| p.fns.get(i));
+            rows.filter(|(_, sig)| sig.drop_def)
+                .map(|(name, sig)| (name.as_str(), sig))
+                .collect::<FxMap<&'a str, &'a FnSig>>()
+        };
+        let (before, now) = (drops(old), drops(new));
+        let other = |f: &Option<String>| {
+            let Some(f) = f.as_deref() else { return false };
+            exactly(|| before.get(f) != now.get(f))
+        };
+        if before.is_empty() && now.is_empty() {
+            return;
+        }
+        let structs = old.structs.iter().filter(|d| other(&d.drop));
+        self.names.extend(structs.map(|d| d.name.as_str()));
+        let enums = old.enums.iter().filter(|d| other(&d.drop));
+        self.names.extend(enums.map(|d| d.name.as_str()));
     }
 
     /// Of these, a name finds the first row that has it.

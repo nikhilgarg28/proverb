@@ -17,6 +17,16 @@ impl Fungible for () {
     }
 }
 
+// A borrowed entry `&mut Merged<A, B>` asks for `A` and for `B`, though not
+// for both at once, so one permission may serve both (`perm.merged`, RFC
+// 0049). The two sides may be one place. No value of this type is ever made.
+#[derive(!Discard, Fungible)]
+#[attr(Lang { item: "perm.merged" })]
+pub struct Merged<A: ?Discard + ?Send, B: ?Discard + ?Send> {
+    pub left: A,
+    pub right: B,
+}
+
 #[attr(Lang { item: "charter" })]
 pub trait Charter: ?Send + Logical {
     logic fn join(a: Self, b: Self) -> Self;

@@ -30,6 +30,13 @@ only the current rules; the history lives here.
 
 ## 2026-12-26
 
+### Which logic bodies proofs see (RFC 0063, accepted, being built)
+
+- `open logic fn` lets callers rely on the function's body: proof search reads a call as the body, and `unfold!` opens
+  it from anywhere (`logic.fn.open`, `logic.search.bodies`). In a trait, the trait decides it.
+- `Index::in_bounds` is open, so `v[i]` is proved from what the container says its bound is, and a write to one index
+  keeps the others in bounds (`ops.index.bound`).
+
 ### Asm code for RISC-V (RFC 0172, accepted)
 
 - Asm code can be written for 64-bit RISC-V, `asm riscv64 [a0 = x] { .. }`, with the names of the calling convention.

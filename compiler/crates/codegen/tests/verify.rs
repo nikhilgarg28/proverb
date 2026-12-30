@@ -85,6 +85,7 @@ fn validates_parameter_slots_before_reading_a_static_method_signature() {
                 local: LocalId(99),
                 mode: Mode::Value,
                 limits: None,
+                apart: true,
             });
             let ty = TypeId(p.types.len());
             p.types
@@ -317,6 +318,7 @@ fn diagnoses_call_signatures_and_parameter_storage() {
                 local: LocalId(0),
                 mode: Mode::Shared,
                 limits: None,
+                apart: true,
             }];
             p.functions[0].statements[0] = Stmt::Assign(
                 Place::local(LocalId(0)),
@@ -331,6 +333,7 @@ fn diagnoses_call_signatures_and_parameter_storage() {
                 local: LocalId(99),
                 mode: Mode::Value,
                 limits: None,
+                apart: true,
             }]
         },
         "unknown local",
@@ -342,6 +345,7 @@ fn diagnoses_call_signatures_and_parameter_storage() {
                     local: LocalId(0),
                     mode: Mode::Value,
                     limits: None,
+                    apart: true,
                 };
                 2
             ]
@@ -357,6 +361,7 @@ fn a_parameter_s_limits_fit_its_type() {
             local: LocalId(0),
             mode,
             limits: Some(Limits { least, most }),
+            apart: true,
         }];
         let options = Options::default();
         let error = Prepared::new(&p, &options).err();
@@ -385,6 +390,7 @@ fn shared_preparation_rechecks_runtime_foreign_representation() {
         local: LocalId(2),
         mode: Mode::Value,
         limits: None,
+        apart: true,
     }];
     assert!(
         Prepared::new(&p, &Options::default())
@@ -637,6 +643,7 @@ fn diagnoses_arrays_slices_and_indirect_call_shapes() {
         local: LocalId(0),
         mode: Mode::Mutable,
         limits: None,
+        apart: true,
     });
     p.types[8] = Type::FnPtr(vec![(Mode::Mutable, TypeId(0))], TypeId(0));
     p.functions[0].statements[0] = Stmt::Assign(
@@ -862,6 +869,7 @@ fn a_program_the_linker_did_not_patch_is_checked_whole() {
         mode: Mode::Value,
         local: LocalId(0),
         limits: None,
+        apart: true,
     });
     p.functions.push(callee);
     p.statics.push(Static {

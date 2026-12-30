@@ -2,7 +2,7 @@
 //
 use std::marker::Phantom;
 
-pub use foundation::perm::{Fungible, Charter, Asset, Share};
+pub use foundation::perm::{Fungible, Merged, Charter, Asset, Share};
 pub use std::heap::Heap;
 
 // The roots (`perm.root`): the authority to end the process, to use the

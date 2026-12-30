@@ -3,317 +3,317 @@ error[P0225]: this implementation of `Iterator` is missing `step`, `within`, `wi
    |
  6 | impl Step for Numbers {
    | ^^^^^^^^^^^^^^^^^^^^^^ define the missing members here
-  ::: std/iter/api.prvb:20:14
+  ::: std/iter/api.prvb:22:14
    |
-20 |     logic fn step(
+22 |     logic fn step(
    |              ---- `Iterator` requires the function `step`
-  ::: std/iter/api.prvb:26:14
-   |
-26 |     logic fn within(origin: ModelOf<Self>, now: ModelOf<Self>) -> Prop;
-   |              ------ `Iterator` requires the function `within`
   ::: std/iter/api.prvb:28:14
    |
-28 |     logic fn within_start(o: ModelOf<Self>) -> @(Self::within(o, o));
-   |              ------------ `Iterator` requires the function `within_start`
+28 |     logic fn within(origin: ModelOf<Self>, now: ModelOf<Self>) -> Prop;
+   |              ------ `Iterator` requires the function `within`
   ::: std/iter/api.prvb:30:14
    |
-30 |     logic fn within_step(
+30 |     logic fn within_start(o: ModelOf<Self>) -> @(Self::within(o, o));
+   |              ------------ `Iterator` requires the function `within_start`
+  ::: std/iter/api.prvb:32:14
+   |
+32 |     logic fn within_step(
    |              ----------- `Iterator` requires the function `within_step`
 help: provide a definition for `step`, `within`, `within_start`, `within_step` in this implementation
 
 warning[W0002]: the parameter `value` is never used
-  --> app/main.prvb:17:26
+  --> app/main.prvb:18:26
    |
-17 | fn require_item<I: Step>(value: <I as Step>::Item) {}
+18 | fn require_item<I: Step>(value: <I as Step>::Item) {}
    |                          ^^^^^ unused parameter
 help: begin its name with `_` if callers must still pass it, or remove it
    |
-17 | fn require_item<I: Step>(_value: <I as Step>::Item) {}
+18 | fn require_item<I: Step>(_value: <I as Step>::Item) {}
 
 warning[W0003]: `wrong` is never used
-  --> app/main.prvb:21:66
+  --> app/main.prvb:22:66
    |
-21 | fn wrong_generic<I: Step>(source: I) { for value in source { let wrong: bool = value; } }
+22 | fn wrong_generic<I: Step>(source: I) { for value in source { let wrong: bool = value; } }
    |                                                                  ^^^^^ unused name
 help: begin the name with `_`, or remove it
    |
-21 | fn wrong_generic<I: Step>(source: I) { for value in source { let _wrong: bool = value; } }
+22 | fn wrong_generic<I: Step>(source: I) { for value in source { let _wrong: bool = value; } }
 
 error[P0200]: expected `bool`, found `<I as Iterator>::Item`
-  --> app/main.prvb:21:80
+  --> app/main.prvb:22:80
    |
-21 | fn wrong_generic<I: Step>(source: I) { for value in source { let wrong: bool = value; } }
+22 | fn wrong_generic<I: Step>(source: I) { for value in source { let wrong: bool = value; } }
    |                                                                         ---- annotated as `bool`
    |                                                                                ^^^^^ this is `<I as Iterator>::Item`
 
 warning[W0003]: `wrong` is never used
-  --> app/main.prvb:22:88
+  --> app/main.prvb:23:88
    |
-22 | fn wrong_converted<C: IntoIterator>(source: C) { for value in source.into_iter() { let wrong: bool = value; } }
+23 | fn wrong_converted<C: IntoIterator>(source: C) { for value in source.into_iter() { let wrong: bool = value; } }
    |                                                                                        ^^^^^ unused name
 help: begin the name with `_`, or remove it
    |
-22 | fn wrong_converted<C: IntoIterator>(source: C) { for value in source.into_iter() { let _wrong: bool = value; } }
+23 | fn wrong_converted<C: IntoIterator>(source: C) { for value in source.into_iter() { let _wrong: bool = value; } }
 
 error[P0200]: expected `bool`, found `<<C as Consume>::IntoIter as Iterator>::Item`
-  --> app/main.prvb:22:102
+  --> app/main.prvb:23:102
    |
-22 | fn wrong_converted<C: IntoIterator>(source: C) { for value in source.into_iter() { let wrong: bool = value; } }
+23 | fn wrong_converted<C: IntoIterator>(source: C) { for value in source.into_iter() { let wrong: bool = value; } }
    |                                                                                               ---- annotated as `bool`
    |                                                                                                      ^^^^^ this is `<<C as Consume>::IntoIter as Iterator>::Item`
 
 warning[W0003]: `n` is never used
-  --> app/main.prvb:23:58
+  --> app/main.prvb:24:58
    |
-23 | fn concrete(source: Numbers) { for value in source { let n: u32 = value; } }
+24 | fn concrete(source: Numbers) { for value in source { let n: u32 = value; } }
    |                                                          ^ unused name
 help: begin the name with `_`, or remove it
    |
-23 | fn concrete(source: Numbers) { for value in source { let _n: u32 = value; } }
+24 | fn concrete(source: Numbers) { for value in source { let _n: u32 = value; } }
 
 warning[W0003]: `n` is never used
-  --> app/main.prvb:24:70
+  --> app/main.prvb:25:70
    |
-24 | fn converted(source: Values) { for value in source.into_iter() { let n: u32 = value; } }
+25 | fn converted(source: Values) { for value in source.into_iter() { let n: u32 = value; } }
    |                                                                      ^ unused name
 help: begin the name with `_`, or remove it
    |
-24 | fn converted(source: Values) { for value in source.into_iter() { let _n: u32 = value; } }
+25 | fn converted(source: Values) { for value in source.into_iter() { let _n: u32 = value; } }
 
 warning[W0003]: `wrong` is never used
-  --> app/main.prvb:25:75
+  --> app/main.prvb:26:75
    |
-25 | fn wrong_concrete(source: Values) { for value in source.into_iter() { let wrong: bool = value; } }
+26 | fn wrong_concrete(source: Values) { for value in source.into_iter() { let wrong: bool = value; } }
    |                                                                           ^^^^^ unused name
 help: begin the name with `_`, or remove it
    |
-25 | fn wrong_concrete(source: Values) { for value in source.into_iter() { let _wrong: bool = value; } }
+26 | fn wrong_concrete(source: Values) { for value in source.into_iter() { let _wrong: bool = value; } }
 
 error[P0200]: expected `bool`, found `u32`
-  --> app/main.prvb:25:89
+  --> app/main.prvb:26:89
    |
-25 | fn wrong_concrete(source: Values) { for value in source.into_iter() { let wrong: bool = value; } }
+26 | fn wrong_concrete(source: Values) { for value in source.into_iter() { let wrong: bool = value; } }
    |                                                                                  ---- annotated as `bool`
    |                                                                                         ^^^^^ this is `u32`
 
 error[P0225]: this implementation of `Iterator` is missing `step`, `within`, `within_start`, `within_step`
-  --> app/main.prvb:28:1
+  --> app/main.prvb:29:1
    |
-28 | impl Step for Both {
+29 | impl Step for Both {
    | ^^^^^^^^^^^^^^^^^^^ define the missing members here
-  ::: std/iter/api.prvb:20:14
+  ::: std/iter/api.prvb:22:14
    |
-20 |     logic fn step(
+22 |     logic fn step(
    |              ---- `Iterator` requires the function `step`
-  ::: std/iter/api.prvb:26:14
-   |
-26 |     logic fn within(origin: ModelOf<Self>, now: ModelOf<Self>) -> Prop;
-   |              ------ `Iterator` requires the function `within`
   ::: std/iter/api.prvb:28:14
    |
-28 |     logic fn within_start(o: ModelOf<Self>) -> @(Self::within(o, o));
-   |              ------------ `Iterator` requires the function `within_start`
+28 |     logic fn within(origin: ModelOf<Self>, now: ModelOf<Self>) -> Prop;
+   |              ------ `Iterator` requires the function `within`
   ::: std/iter/api.prvb:30:14
    |
-30 |     logic fn within_step(
+30 |     logic fn within_start(o: ModelOf<Self>) -> @(Self::within(o, o));
+   |              ------------ `Iterator` requires the function `within_start`
+  ::: std/iter/api.prvb:32:14
+   |
+32 |     logic fn within_step(
    |              ----------- `Iterator` requires the function `within_step`
 help: provide a definition for `step`, `within`, `within_start`, `within_step` in this implementation
 
 warning[W0003]: `b` is never used
-  --> app/main.prvb:37:58
+  --> app/main.prvb:39:58
    |
-37 | fn direct_wins(source: Both) { for value in source { let b: bool = value; } }
+39 | fn direct_wins(source: Both) { for value in source { let b: bool = value; } }
    |                                                          ^ unused name
 help: begin the name with `_`, or remove it
    |
-37 | fn direct_wins(source: Both) { for value in source { let _b: bool = value; } }
+39 | fn direct_wins(source: Both) { for value in source { let _b: bool = value; } }
 
 warning[W0003]: `wrong` is never used
-  --> app/main.prvb:38:61
+  --> app/main.prvb:40:61
    |
-38 | fn wrong_priority(source: Both) { for value in source { let wrong: u32 = value; } }
+40 | fn wrong_priority(source: Both) { for value in source { let wrong: u32 = value; } }
    |                                                             ^^^^^ unused name
 help: begin the name with `_`, or remove it
    |
-38 | fn wrong_priority(source: Both) { for value in source { let _wrong: u32 = value; } }
+40 | fn wrong_priority(source: Both) { for value in source { let _wrong: u32 = value; } }
 
 error[P0200]: expected `u32`, found `bool`
-  --> app/main.prvb:38:74
+  --> app/main.prvb:40:74
    |
-38 | fn wrong_priority(source: Both) { for value in source { let wrong: u32 = value; } }
+40 | fn wrong_priority(source: Both) { for value in source { let wrong: u32 = value; } }
    |                                                                    --- annotated as `u32`
    |                                                                          ^^^^^ this is `bool`
 
 warning[W0003]: `wrong` is never used
-  --> app/main.prvb:39:64
+  --> app/main.prvb:41:64
    |
-39 | fn block_head(source: Numbers) { for value in { source } { let wrong: bool = value; } }
+41 | fn block_head(source: Numbers) { for value in { source } { let wrong: bool = value; } }
    |                                                                ^^^^^ unused name
 help: begin the name with `_`, or remove it
    |
-39 | fn block_head(source: Numbers) { for value in { source } { let _wrong: bool = value; } }
+41 | fn block_head(source: Numbers) { for value in { source } { let _wrong: bool = value; } }
 
 error[P0200]: expected `bool`, found `u32`
-  --> app/main.prvb:39:78
+  --> app/main.prvb:41:78
    |
-39 | fn block_head(source: Numbers) { for value in { source } { let wrong: bool = value; } }
+41 | fn block_head(source: Numbers) { for value in { source } { let wrong: bool = value; } }
    |                                                                       ---- annotated as `bool`
    |                                                                              ^^^^^ this is `u32`
 
 warning[W0003]: `value` is never used
-  --> app/main.prvb:42:39
+  --> app/main.prvb:44:39
    |
-42 | fn missing(source: NoIteration) { for value in source {} }
+44 | fn missing(source: NoIteration) { for value in source {} }
    |                                       ^^^^^ unused name
 help: begin the name with `_`, or remove it
    |
-42 | fn missing(source: NoIteration) { for _value in source {} }
+44 | fn missing(source: NoIteration) { for _value in source {} }
 
 error[P0225]: cannot iterate over `NoIteration`
-  --> app/main.prvb:42:48
+  --> app/main.prvb:44:48
    |
-42 | fn missing(source: NoIteration) { for value in source {} }
+44 | fn missing(source: NoIteration) { for value in source {} }
    |                                                ^^^^^^ the loop head must implement `std::iter::Iterator`
 help: pass an iterator directly or call `.into_iter()` explicitly on a convertible value
 
 warning[W0003]: `value` is never used
-  --> app/main.prvb:44:44
+  --> app/main.prvb:46:44
    |
-44 | fn unrelated<I: Iterator>(source: I) { for value in source {} }
+46 | fn unrelated<I: Iterator>(source: I) { for value in source {} }
    |                                            ^^^^^ unused name
 help: begin the name with `_`, or remove it
    |
-44 | fn unrelated<I: Iterator>(source: I) { for _value in source {} }
+46 | fn unrelated<I: Iterator>(source: I) { for _value in source {} }
 
 error[P0225]: cannot iterate over `I`
-  --> app/main.prvb:44:53
+  --> app/main.prvb:46:53
    |
-44 | fn unrelated<I: Iterator>(source: I) { for value in source {} }
+46 | fn unrelated<I: Iterator>(source: I) { for value in source {} }
    |                                                     ^^^^^^ the loop head must implement `std::iter::Iterator`
 help: pass an iterator directly or call `.into_iter()` explicitly on a convertible value
 
 error[P0225]: this implementation of `Iterator` is missing `step`, `within`, `within_start`, `within_step`
-  --> app/main.prvb:50:1
+  --> app/main.prvb:52:1
    |
-50 | impl<T: Enabled> Step for Conditional<T> {
+52 | impl<T: Enabled> Step for Conditional<T> {
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ define the missing members here
-  ::: std/iter/api.prvb:20:14
+  ::: std/iter/api.prvb:22:14
    |
-20 |     logic fn step(
+22 |     logic fn step(
    |              ---- `Iterator` requires the function `step`
-  ::: std/iter/api.prvb:26:14
-   |
-26 |     logic fn within(origin: ModelOf<Self>, now: ModelOf<Self>) -> Prop;
-   |              ------ `Iterator` requires the function `within`
   ::: std/iter/api.prvb:28:14
    |
-28 |     logic fn within_start(o: ModelOf<Self>) -> @(Self::within(o, o));
-   |              ------------ `Iterator` requires the function `within_start`
+28 |     logic fn within(origin: ModelOf<Self>, now: ModelOf<Self>) -> Prop;
+   |              ------ `Iterator` requires the function `within`
   ::: std/iter/api.prvb:30:14
    |
-30 |     logic fn within_step(
+30 |     logic fn within_start(o: ModelOf<Self>) -> @(Self::within(o, o));
+   |              ------------ `Iterator` requires the function `within_start`
+  ::: std/iter/api.prvb:32:14
+   |
+32 |     logic fn within_step(
    |              ----------- `Iterator` requires the function `within_step`
 help: provide a definition for `step`, `within`, `within_start`, `within_step` in this implementation
 
 warning[W0003]: `item` is never used
-  --> app/main.prvb:55:69
+  --> app/main.prvb:58:69
    |
-55 | fn eligible(source: Conditional<Ready>) { for value in source { let item: Ready = value; } }
+58 | fn eligible(source: Conditional<Ready>) { for value in source { let item: Ready = value; } }
    |                                                                     ^^^^ unused name
 help: begin the name with `_`, or remove it
    |
-55 | fn eligible(source: Conditional<Ready>) { for value in source { let _item: Ready = value; } }
+58 | fn eligible(source: Conditional<Ready>) { for value in source { let _item: Ready = value; } }
 
 warning[W0003]: `value` is never used
-  --> app/main.prvb:56:50
+  --> app/main.prvb:59:50
    |
-56 | fn unmet(source: Conditional<NoIteration>) { for value in source {} }
+59 | fn unmet(source: Conditional<NoIteration>) { for value in source {} }
    |                                                  ^^^^^ unused name
 help: begin the name with `_`, or remove it
    |
-56 | fn unmet(source: Conditional<NoIteration>) { for _value in source {} }
+59 | fn unmet(source: Conditional<NoIteration>) { for _value in source {} }
 
 error[P0225]: cannot iterate over `Conditional<NoIteration>`
-  --> app/main.prvb:56:59
+  --> app/main.prvb:59:59
    |
-56 | fn unmet(source: Conditional<NoIteration>) { for value in source {} }
+59 | fn unmet(source: Conditional<NoIteration>) { for value in source {} }
    |                                                           ^^^^^^ the loop head must implement `std::iter::Iterator`
 help: pass an iterator directly or call `.into_iter()` explicitly on a convertible value
 
 warning[W0003]: `wrong` is never used
-  --> app/main.prvb:62:36
+  --> app/main.prvb:65:36
    |
-62 |     for source in { source } { let wrong: bool = source; }
+65 |     for source in { source } { let wrong: bool = source; }
    |                                    ^^^^^ unused name
 help: begin the name with `_`, or remove it
    |
-62 |     for source in { source } { let _wrong: bool = source; }
+65 |     for source in { source } { let _wrong: bool = source; }
 
 error[P0200]: expected `bool`, found `<I as Iterator>::Item`
-  --> app/main.prvb:62:50
+  --> app/main.prvb:65:50
    |
-62 |     for source in { source } { let wrong: bool = source; }
+65 |     for source in { source } { let wrong: bool = source; }
    |                                           ---- annotated as `bool`
    |                                                  ^^^^^^ this is `<I as Iterator>::Item`
 
 warning[W0003]: `x` is never used
-  --> app/main.prvb:64:35
+  --> app/main.prvb:67:35
    |
-64 | fn implicit(source: Values) { for x in source {} }
+67 | fn implicit(source: Values) { for x in source {} }
    |                                   ^ unused name
 help: begin the name with `_`, or remove it
    |
-64 | fn implicit(source: Values) { for _x in source {} }
+67 | fn implicit(source: Values) { for _x in source {} }
 
 error[P0225]: cannot iterate over `Values`
-  --> app/main.prvb:64:40
+  --> app/main.prvb:67:40
    |
-64 | fn implicit(source: Values) { for x in source {} }
+67 | fn implicit(source: Values) { for x in source {} }
    |                                        ^^^^^^ the loop head must implement `std::iter::Iterator`
 help: pass an iterator directly or call `.into_iter()` explicitly on a convertible value
 
 warning[W0003]: `x` is never used
-  --> app/main.prvb:65:35
+  --> app/main.prvb:68:35
    |
-65 | fn borrowed(source: Values) { for x in &source {} }
+68 | fn borrowed(source: Values) { for x in &source {} }
    |                                   ^ unused name
 help: begin the name with `_`, or remove it
    |
-65 | fn borrowed(source: Values) { for _x in &source {} }
+68 | fn borrowed(source: Values) { for _x in &source {} }
 
 error[P0225]: a borrowed loop head must be a mutable iterator place
-  --> app/main.prvb:65:40
+  --> app/main.prvb:68:40
    |
-65 | fn borrowed(source: Values) { for x in &source {} }
+68 | fn borrowed(source: Values) { for x in &source {} }
    |                                        ^^^^^^^ use an iterator value or `&mut` on an existing iterator
 help: to borrow a collection, open an explicit `using` block and iterate over the handle's iterator
 
 warning[W0003]: `x` is never used
-  --> app/main.prvb:66:43
+  --> app/main.prvb:69:43
    |
-66 | fn borrowed_mut(mut source: Values) { for x in &mut source {} }
+69 | fn borrowed_mut(mut source: Values) { for x in &mut source {} }
    |                                           ^ unused name
 help: begin the name with `_`, or remove it
    |
-66 | fn borrowed_mut(mut source: Values) { for _x in &mut source {} }
+69 | fn borrowed_mut(mut source: Values) { for _x in &mut source {} }
 
 error[P0225]: cannot iterate over `Values`
-  --> app/main.prvb:66:48
+  --> app/main.prvb:69:48
    |
-66 | fn borrowed_mut(mut source: Values) { for x in &mut source {} }
+69 | fn borrowed_mut(mut source: Values) { for x in &mut source {} }
    |                                                ^^^^^^^^^^^ the loop head must implement `std::iter::Iterator`
 help: pass an iterator directly or call `.into_iter()` explicitly on a convertible value
 
 error[P0225]: a borrowed loop head must be a mutable iterator place
-  --> app/main.prvb:67:49
+  --> app/main.prvb:70:49
    |
-67 | fn temporary() { let xs = 0u32..2u32; for _n in &mut xs.iter() {} }
+70 | fn temporary() { let xs = 0u32..2u32; for _n in &mut xs.iter() {} }
    |                                                 ^^^^^^^^^^^^^^ use an iterator value or `&mut` on an existing iterator
 help: to borrow a collection, open an explicit `using` block and iterate over the handle's iterator
 
 error[P0220]: the head of a `using` block must name a place
-  --> app/main.prvb:68:35
+  --> app/main.prvb:71:35
    |
-68 | fn temporary_loan(x: u32) { using x.wrapping_add(1u32).lend() as r { let _v = r.get(); } }
+71 | fn temporary_loan(x: u32) { using x.wrapping_add(1u32).lend() as r { let _v = r.get(); } }
    |                                   ^^^^^^^^^^^^^^^^^^^^ this expression does not name a place
 
