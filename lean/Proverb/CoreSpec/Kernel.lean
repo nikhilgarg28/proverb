@@ -4661,11 +4661,13 @@ def levelsOk (P : Program) (L : List (String × KTy)) (ps : List TyParam) (ts : 
           unless l.normalize == .zero || l.normalize == .succ .zero do return false
     return true
 
-partial def evidenceLevelsOk (P : Program) : Ev → Bool
+/-- The types that evidence puts in for an implementation's parameters have
+the levels these ask for, under `L`, the context of the use. -/
+partial def evidenceLevelsOk (P : Program) (L : List (String × KTy)) : Ev → Bool
   | .bound .. => true
   | .impl n ts _ es =>
-    ((P.implNamed n).all fun i => levelsOk P i.indices i.typeParams ts) &&
-      es.all (evidenceLevelsOk P)
+    ((P.implNamed n).all fun i => levelsOk P L i.typeParams ts) &&
+      es.all (evidenceLevelsOk P L)
 
 /-- Two terms under the telescope are equal for the kernel: `a` is given
 its inferred type, and `Eq.refl a` is checked at `a = b`. -/
@@ -5785,7 +5787,7 @@ the member's enclosing parameters, by the first pieces of the call's
 evidence (`core.check.trait`, `core.check.evidence`): `Self: I`, then what
 the member's default asks of them beyond the trait, which it records on its
 own parameters. A call dispatched to an override meets them too. -/
-def memberBounds (P : Program) (f : Target KTm KTy) : Bool := Option.getD (dflt := false) do
+def memberBounds (P : Program) (L : List (String × KTy)) (f : Target KTm KTy) : Bool := Option.getD (dflt := false) do
   let .member I (recv :: args) m idx := f.callee | return f.callee matches .fn _
   let t ← P.traits.find? (·.name == I)
   let msig ← t.members.lookup m
@@ -5801,7 +5803,7 @@ def memberBounds (P : Program) (f : Target KTm KTy) : Bool := Option.getD (dflt 
   let inst := substSig P types (lead ++ msig.typeParams) { typeParams := lead } indices
     (evidenceFor (lead ++ msig.typeParams) f.evidence)
   let reqs := (inst.typeParams.zip ts).flatMap fun (q, u) => q.bounds.map (u, ·)
-  return ts.length == lead.length && levelsOk P [] lead ts && es.all (evidenceLevelsOk P) && es.length == reqs.length &&
+  return ts.length == lead.length && levelsOk P L lead ts && es.all (evidenceLevelsOk P L) && es.length == reqs.length &&
     (lead.zip ts).all (fun (q, u) => hasClasses P q u) &&
     (reqs.zip es).all fun ((u, b), e) => provesBound P e u b
 
@@ -5853,9 +5855,9 @@ def decls (P : Program) : Decls KTm KTy where
     | .fn f, _ => (P.sigs.lookup f).map (·.called)
     | .member I ts m idx, es => (memberSig P I ts m idx (es.take 1)).map (·.called)
   levelsOk L ps ts := levelsOk P L ps ts = true
-  memberBounds f := memberBounds P f = true
+  memberBounds L f := memberBounds P L f = true
   implements T b := meets P T b = true
-  proves e T b := (evidenceLevelsOk P e && provesBound P e T b) = true
+  proves L e T b := (evidenceLevelsOk P L e && provesBound P e T b) = true
   copy T := isCopy P T = true
   plain T := isPlain P T = true
   anyType T := anyTypeOk P T = true
@@ -5931,11 +5933,11 @@ partial def typeLevelsOk (P : Program) (L : List (String × KTy)) : Ty → Bool
   | .named n ts _ es =>
     let params := ((P.structs.find? (·.name == n)).map (·.typeParams)) <|>
       ((P.enums.find? (·.name == n)).map (·.typeParams))
-    params.all (fun ps => levelsOk P L ps ts) && es.all (evidenceLevelsOk P) &&
+    params.all (fun ps => levelsOk P L ps ts) && es.all (evidenceLevelsOk P L) &&
       ts.all (typeLevelsOk P L)
   | .assoc n _ ts _ es =>
     (P.traits.find? (·.name == n)).all (fun t => levelsOk P L t.lead ts) &&
-      es.all (evidenceLevelsOk P) && ts.all (typeLevelsOk P L)
+      es.all (evidenceLevelsOk P L) && ts.all (typeLevelsOk P L)
   | .ptr t | .slice t | .array t _ => typeLevelsOk P L t
   | .tuple ts .. => ts.all (typeLevelsOk P L)
   | .fnPtr _ ts r | .externFn _ ts r => (r :: ts).all (typeLevelsOk P L)
@@ -5965,7 +5967,7 @@ def oracle (P : Program) : Oracle KTm KTy where
       | _ => []).all (typeLevelsOk P L)
   memberBounds := memberBounds P
   implements T b := meets P T b
-  proves e T b := evidenceLevelsOk P e && provesBound P e T b
+  proves L e T b := evidenceLevelsOk P L e && provesBound P e T b
   copy := isCopy P
   plain := isPlain P
   anyType := anyTypeOk P
@@ -6839,7 +6841,7 @@ where
 /-- Check constant arguments before admission and logical levels after
 admission. Both passes visit the same declarations and parameter scopes. -/
 def Program.argumentsOk (P : Program) (levels : Bool) : Chk Unit := do
-  let ok (decl : String) (scope : List TyParam) (tys : List Ty) (args : List Ty := [])
+  let ok (decl : String) (scope : List TyParam) (indices : List (String × KTy)) (tys : List Ty) (args : List Ty := [])
       (signature : Option (FnSig KTm KTy) := none) (inBody := false)
       (record? : Option StructDecl := none) : Chk Unit := do
     let bad (detail : String) : Chk Unit := throw { decl, rule := "core.check.const", detail }
@@ -6853,7 +6855,7 @@ def Program.argumentsOk (P : Program) (levels : Bool) : Chk Unit := do
     let under := { P with scope }
     let fits := match signature with
       | none => match record? with
-        | none => tys.all (typeLevelsOk under [])
+        | none => tys.all (typeLevelsOk under indices)
         | some d => Id.run do
           let mut L := d.indices
           for (x, t) in d.fields do
@@ -6866,35 +6868,36 @@ def Program.argumentsOk (P : Program) (levels : Bool) : Chk Unit := do
           let ctx := if i < sig.params.length then L.take (sig.generic.length + i)
                      else L ++ sig.gives.take sig.results
           typeLevelsOk under ctx t
-    unless fits && (bounds ++ if inBody then [] else args).all (typeLevelsOk under []) do
+    unless fits && (bounds ++ if inBody then [] else args).all (typeLevelsOk under indices) do
       throw { decl, rule := "core.level.check", detail := "an argument of a type has the wrong level" }
     for q in scope do
       for b in q.bounds do
         if let some t := P.traits.find? (·.name == b.trait) then
-          unless levelsOk under [] t.lead (.param q.name :: b.args) do
+          unless levelsOk under indices t.lead (.param q.name :: b.args) do
             throw { decl, rule := "core.level.check", detail := "a trait argument has the wrong level" }
           for (n, U) in b.bindings do
-            unless levelsOk under [] [{ name := n, anyLevel := t.markedAssocs.contains n }] [U] do
+            unless levelsOk under indices [{ name := n, anyLevel := t.markedAssocs.contains n }] [U] do
               throw { decl, rule := "core.level.check", detail := "a fixed associated type has the wrong level" }
-  for d in P.structs do ok d.name d.typeParams (d.fields.map (·.2)) (d.align.map .const).toList (record? := some d)
-  for d in P.enums do ok d.name d.typeParams (d.variants.flatMap (·.2))
-  for d in P.statics do ok d.name [] [d.ty]
+  for d in P.structs do ok d.name d.typeParams d.indices (d.fields.map (·.2)) (d.align.map .const).toList (record? := some d)
+  for d in P.enums do ok d.name d.typeParams [] (d.variants.flatMap (·.2))
+  for d in P.statics do ok d.name [] [] [d.ty]
   for t in P.traits do
-    ok t.name t.lead []
+    ok t.name t.lead t.indices []
     for (m, sig) in t.members do
-      ok s!"{t.name}::{m}" (t.lead ++ sig.typeParams) (sigTys sig) [] (some sig)
+      ok s!"{t.name}::{m}" (t.lead ++ sig.typeParams) (t.indices ++ sig.generic) (sigTys sig) []
+        (some { sig with generic := t.indices ++ sig.generic })
       -- a member table has one entry for a member, whatever its arguments
       if levels && sig.typeParams.any (·.anyLevel) then
         throw { decl := m, rule := "core.level", detail := "a member cannot introduce a level parameter" }
       if !levels && sig.typeParams.any (·.const) then
         throw { decl := s!"{t.name}::{m}", rule := "core.check.const", detail := "a trait's member with a const parameter" }
   for i in P.impls do
-    ok ((i.members.head?.map (·.2)).getD i.trait) i.typeParams (i.ty :: i.args ++ i.assocTys.map (·.2))
-  for (name, sig) in P.sigs do ok name sig.typeParams (sigTys sig) [] (some sig)
+    ok ((i.members.head?.map (·.2)).getD i.trait) i.typeParams i.indices (i.ty :: i.args ++ i.assocTys.map (·.2))
+  for (name, sig) in P.sigs do ok name sig.typeParams sig.generic (sigTys sig) [] (some sig)
   let bodies := P.bodies ++ P.erasedFns.filterMap fun (name, _, body) => body.map (name, ·)
   for (name, body) in bodies do
-    let scope := ((P.sigs.lookup name).map (·.typeParams)).getD []
-    ok name scope [] (stmtTys body) (inBody := true)
+    let sig := P.sigs.lookup name
+    ok name ((sig.map (·.typeParams)).getD []) ((sig.map (·.generic)).getD []) [] (stmtTys body) (inBody := true)
 
 /-- Whether `d` declares the kernel's own disjunction `Or`, its two
 constructors by position: each arm's name is the source's

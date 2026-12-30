@@ -604,15 +604,16 @@ structure Decls (Tm LT : Type) where
   levelsOk : List (String × LT) → List (TyParam Tm LT) → List (CTy Tm LT) → Prop
   /-- A trait member call's evidence proves its receiver's trait, and what
   the member's default asks beyond it (`core.check.trait`). -/
-  memberBounds : Target Tm LT → Prop
+  memberBounds : List (String × LT) → Target Tm LT → Prop
   /-- The signature of a function, a primitive operation or a trait member;
   a member's has Self and the trait's arguments replaced. -/
   sig : Callee Tm LT → List (Ev Tm LT) → Option (FnSig Tm LT)
   /-- The type implements the trait at the bound's arguments. -/
   implements : CTy Tm LT → Bound Tm LT → Prop
   /-- The evidence proves that the type meets the bound
-  (`core.check.evidence`). -/
-  proves : Ev Tm LT → CTy Tm LT → Bound Tm LT → Prop
+  (`core.check.evidence`). The types in it are read in the logical context
+  of the use (`core.level.check`). -/
+  proves : List (String × LT) → Ev Tm LT → CTy Tm LT → Bound Tm LT → Prop
   copy : CTy Tm LT → Prop
   /-- A place of the type is only ever borrowed (`core.ctx.unsized`): a slice,
   text, or an object that foreign code made (`foreign.object.foreign`). -/
@@ -1329,7 +1330,7 @@ def Callee.args : Callee Tm LT → List (CTy Tm LT)
 
 def Instantiates (L : List (String × LT)) (typeParams : List (TyParam Tm LT)) (generic : List (String × LT))
     (f : Target Tm LT) (σ : Inst Tm LT) : Prop :=
-  D.memberBounds f ∧
+  D.memberBounds L f ∧
   f.types.length = typeParams.length ∧
   -- a generic body may move a value of its type parameter (`core.check.merged`)
   (∀ T ∈ f.callee.args ++ f.types, ¬ D.lentOnly T) ∧
@@ -1345,7 +1346,7 @@ def Instantiates (L : List (String × LT)) (typeParams : List (TyParam Tm LT)) (
   -- a bound's indices may name the logical parameters, so it is read under
   -- the whole instantiation; each bound holds by its evidence
   (∀ e ∈ ((typeParams.zip f.types).flatMap fun e => e.1.bounds.map fun b => (e.2, b)).zip (f.ownEvidence typeParams),
-    D.proves e.2 e.1.1 (K.substBound σ e.1.2)) ∧
+    D.proves L e.2 e.1.1 (K.substBound σ e.1.2)) ∧
   -- a parameter bounded `Phantom` takes a Phantom type (`types.class.phantom`)
   (∀ e ∈ typeParams.zip f.types, e.1.phantom = true → D.phantom e.2) ∧
   -- and any parameter a type with the classes it asks for
