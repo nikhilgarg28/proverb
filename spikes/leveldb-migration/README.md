@@ -214,6 +214,23 @@ files.
 **One difference.** The log reader takes a record's type from a signed `char`, so its
 message for type 129 says "unknown record type 4294967169". The port says 129.
 
+## Chunk 5: the LRU cache
+
+`util/cache.cc`. The hash table, the two lists and the reference counts are in
+`util/cache.prvb`. C++ keeps the key, value and deleter of each entry, and holds
+each shard's `port::Mutex` around every call. Entries are slots of a vector and
+the lists link slot numbers, checked against the length on each use.
+
+LevelDB's tests pass. `compare/cache_trace.cc`, run against LevelDB with and
+without the change, does 1.5 million random inserts, lookups, releases, erases
+and capacity changes and prints the same trace (449,774 deletions, same order).
+With 20,000 keys and one thread it is slower: about 120 ns against 100 ns for a
+lookup and release, and 195 ns against 160 ns for an insert and release.
+
+Not proved: that the lists and counts are right. A wrong slot number stops the
+program instead of reading freed memory. Releasing a handle twice is still C++'s
+mistake to make.
+
 ## What stopped the rest
 
 - **Holding what C++ gave.** A C++ iterator, table or database keeps pointers to
