@@ -165,6 +165,10 @@ def bindSlot (site : String) (live : List String) (x : String) : Build Unit :=
 def headerNames (h : Header) : List String :=
   h.params.map Prod.fst ++ h.needs.zipIdx.map (fun (_,i) => "$h" ++ toString i)
 
+def indexedNames (p : String) (c : Call T L) : List String :=
+  let (left,right) := indexedVersions c.before p
+  left :: right :: c.posts
+
 def savedOperand (name : String) : Operand T L → Operand T L
   | .move _ => .move (.loc name)
   | _ => .copy (.loc name)
@@ -280,11 +284,13 @@ def lowerWith (K : Logic T L) (s : Search T L) (h : Header)
     Build.stage (lowerWith K s h edge (p ++ ".next") k (x::live) next) fun rest =>
     Build.act (coreAt p "core.check.assign") (.var x ty (.assign (.loc x) (.use op) rest))
   | .bindCall x ty c o next =>
+    let result := callResultName p x c.after
     Build.stage (bindSlot p live x) fun () =>
+    Build.stage (bindSlot p (x::live) result) fun () =>
     Build.stage (operand p o) fun op =>
     Build.stage (Build.act (coreAt p "core.check.call")
       (RVal.call {callee := .fn c.target} [.val op] [] [] [])) fun rhs =>
-    Build.stage (lowerWith K s h edge (p ++ ".next") k (x::live) next) fun rest =>
+    Build.stage (lowerWith K s h edge (p ++ ".next") k (result::x::live) next) fun rest =>
     Build.act (coreAt p "core.check.assign") (.var x ty (.assign (.loc x) rhs rest))
   | .unpack x body =>
     Build.stage (lowerWith K s h edge p k live body) fun rest =>
@@ -303,6 +309,7 @@ def lowerWith (K : Logic T L) (s : Search T L) (h : Header)
       (RVal.call {callee := .fn c.target} [.val op] [] [] [])) fun rhs =>
     Build.act (coreAt p "core.check.assign") (.var name ty (.assign (.loc name) rhs rest))
   | .elements c x i j n next =>
+    let after := live ++ indexedNames p c
     Build.stage (indexTerm K c.before (p ++ ".left") i) fun a =>
     Build.stage (indexTerm K c.before (p ++ ".right") j) fun b =>
     Build.stage (fill K s h c.before (p ++ ".left") (.bound a n)) fun first =>
@@ -311,8 +318,8 @@ def lowerWith (K : Logic T L) (s : Search T L) (h : Header)
     Build.stage (fill K s h c.before (p ++ ".apart") (.apart leftIndex rightIndex)) fun distinct =>
     Build.stage (elementArgs p x i j first second) fun args =>
     Build.stage (Build.act (coreAt p "core.check.apart") [distinct]) fun apart =>
-    Build.stage (lowerWith K s h edge (p ++ ".next") k live next) fun rest =>
-    Build.stage (call p c.target args c.posts apart rest (freshSlot (live ++ c.before.names) "$tmp"))
+    Build.stage (lowerWith K s h edge (p ++ ".next") k after next) fun rest =>
+    Build.stage (call p c.target args c.posts apart rest (freshSlot (after ++ c.before.names) "$tmp"))
       (Build.act (coreAt p "core.check.call.part"))
   | .tail c a b => do
     let l ← lowerWith K s h edge (p ++ ".yes") k live a

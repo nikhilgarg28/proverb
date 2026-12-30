@@ -145,6 +145,42 @@ example : LoweringStage.Valid logic swapping.header (planOf swapping)
   .elements rfl rfl rfl ⟨true,rfl,rfl⟩ ⟨true,rfl,rfl⟩ ⟨false,rfl,rfl⟩
     (by decide) (.direct rfl)
 
+private def renameUnitCall (name : String) : Body Term SortOf → Body Term SortOf
+  | .var _ ty (.assign _ rhs (.endE _ rest)) =>
+    .var name ty (.assign (.loc name) rhs (.endE name rest))
+  | body => body
+
+example : ¬ LoweringStage.Valid logic swapping.header (planOf swapping)
+    (renameUnitCall "$post.abody" (bodyOf swapping)) := by
+  intro valid
+  cases valid with
+  | elements _ _ _ _ _ _ fresh _ =>
+    exact fresh (by decide)
+
+example : ¬ LoweringStage.Valid logic swapping.header (planOf swapping)
+    (renameUnitCall "$leftbody" (bodyOf swapping)) := by
+  intro valid
+  cases valid with
+  | elements _ _ _ _ _ _ fresh _ =>
+    exact fresh (by decide)
+
+private def bindThenCall : Input :=
+  ⟨{functions := [("f",{params := [("arg",.val,.unit)]})]},
+   {params := [("arg",.val,.unit)]},
+   .bind "x" (.applied "f" "arg") (.call "f" "x" .implicitReturn)⟩
+
+private def renameNextCall (name : String) : Body Term SortOf → Body Term SortOf
+  | .var x ty (.assign dest rhs rest) => .var x ty (.assign dest rhs (renameUnitCall name rest))
+  | body => body
+
+example : ¬ LoweringStage.Valid logic bindThenCall.header (planOf bindThenCall)
+    (renameNextCall "$init.body" (bodyOf bindThenCall)) := by
+  intro valid
+  cases valid with
+  | bindCall _ _ _ continued =>
+    cases continued with
+    | call _ fresh _ => exact fresh (by decide)
+
 private def withDrop : Input :=
   ⟨{records := [("R",{fields := [], drop := true})]},
    {params := [("r",.val,.record "R")]}, .ret .unit⟩

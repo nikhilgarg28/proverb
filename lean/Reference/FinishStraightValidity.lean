@@ -361,7 +361,8 @@ inductive BodyValid (K : Logic T L) (h : Header) :
       BodyValid K h (p ++ ".next") live next rest →
       BodyValid K h p live (.call c o next) (unitCall c.target name [.val o] [] [] rest)
   | bindCall : Build.Yields (operand p o) o → x ∉ live →
-      BodyValid K h (p ++ ".next") (x::live) next rest →
+      callResultName p x c.after ∉ x::live →
+      BodyValid K h (p ++ ".next") (callResultName p x c.after::x::live) next rest →
       BodyValid K h p live (.bindCall x ty c o next)
         (.var x ty (.assign (.loc x) (.call {callee := .fn c.target} [.val o] [] [] []) rest))
   | result : Build.Yields (operand p o) o → name ∉ live →
@@ -375,7 +376,8 @@ inductive BodyValid (K : Logic T L) (h : Header) :
       HoleValid K c.before (p ++ ".left") (.bound a n) first →
       HoleValid K c.before (p ++ ".right") (.bound b n) second →
       HoleValid K c.before (p ++ ".apart") (.apart leftIndex rightIndex) distinct →
-      name ∉ live → BodyValid K h (p ++ ".next") live next rest →
+      name ∉ live ++ indexedNames p c →
+      BodyValid K h (p ++ ".next") (live ++ indexedNames p c) next rest →
       BodyValid K h p live (.elements c x i j n next)
         (unitCall c.target name [.mut (.elem (.loc x) (.copy (.loc i)) first),
           .mut (.elem (.loc x) (.copy (.loc j)) second)] c.posts [distinct] rest)
@@ -562,13 +564,15 @@ private theorem lowerNode_valid (K : Logic T L) (search : Search T L) (h : Heade
     simp only [lowerWith] at accepted
     obtain ⟨name,named,h⟩ := Build.stage_checked accepted
     cases name
+    obtain ⟨result,resultFresh,h⟩ := Build.stage_checked h
+    cases result
     obtain ⟨op,picked,h⟩ := Build.stage_checked h
     cases operand_same picked.1
     obtain ⟨rhs,rhsOk,h⟩ := Build.stage_checked h
     cases rhsOk.1
     obtain ⟨body,rest,done⟩ := Build.stage_checked h
     cases done.1
-    exact .bindCall picked.1 (acceptedBind named.1) (ih rest)
+    exact .bindCall picked.1 (acceptedBind named.1) (acceptedBind resultFresh.1) (ih rest)
   | @result c o ty cs =>
     have ran := accepted.1
     simp only [lowerWith] at ran

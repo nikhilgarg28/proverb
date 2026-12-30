@@ -549,8 +549,11 @@ def scalarCallType (w : World) (p f : String) (initializer : Bool) : Build (CTy 
     return ← .blocked step "call initializer outside scalar fragment"
   return sig.result.core
 
+def callResultName (p name : String) (s : Flow T L) : String :=
+  freshSlot (name::s.names) ("$init." ++ p)
+
 def callResultState (K : Logic T L) (p name : String) (ty : CTy T L) (s : Flow T L) : Flow T L :=
-  let result := freshSlot (name::s.names) ("$init." ++ p)
+  let result := callResultName p name s
   (s.addLogic [(result,K.snap ty)]).addLocal name {ty,content := .whole (K.var result)}
 
 def indexedCall (rules : SourceRules T L) (w : World) (s : Context T L)
