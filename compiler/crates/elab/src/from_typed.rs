@@ -4136,7 +4136,11 @@ fn elaborate_with_reads(
                     });
                 }
             }
-            Ok(Elaborated::Trait(trait_decl, inductive.map(Box::new), deciders))
+            Ok(Elaborated::Trait(
+                trait_decl,
+                inductive.map(Box::new),
+                deciders,
+            ))
         }
         t::DeclKind::Impl(i) => {
             let Some(tr) = &i.r#trait else {
