@@ -3033,7 +3033,7 @@ partial def functionPointer (n last : Nat) (s : FnSig) (ext : Bool) (e : Ty) : B
     report "P0200" last
     return .error
   if s.logic || s.owner.isSome || s.traitOwner.isSome || unsaidContract (← read).w s ||
-      (ext && (df.has s.node "Needs" || df.has s.node "Gives")) || s.retMode != .val || s.generics.any (·.kind != .type) then
+      (ext && df.has s.node "Gives") || s.retMode != .val || s.generics.any (·.kind != .type) then
     report "P0226" last
     return .error
   -- `gen.any.fn-address`

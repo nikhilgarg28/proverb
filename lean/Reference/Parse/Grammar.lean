@@ -1225,12 +1225,12 @@ partial def tyNoArrow : P Nat := do
       listHere "RParen" atTupleComponent tupleComponent
       pure "TupleType"
     | "Fn" | "Extern" =>
-      let foreign ← eat "Extern"
+      discard <| eat "Extern"
       expect "Fn"
       if ← at_ "LParen" then listHere "RParen" atTypeElement typeElement else expected
       if ← eat "Arrow" then resultTy
       -- after a result the contract is the outer signature's
-      if !foreign && !(← get).inResult then
+      if !(← get).inResult then
         let mut left := ["needs", "gives"]
         repeat
           let mut here := none

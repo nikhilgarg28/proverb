@@ -1955,13 +1955,6 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 let FnResult::Owned { ty: r } = &sig.ret else {
                     fail!(Rule::CheckFnAddress, "the function yields places")
                 };
-                // the pointer's type has no place for them, and C passes none
-                let mut inputs = sig.params.iter().map(|q| &q.1.1);
-                need!(
-                    !(sig.c_abi && inputs.any(|t| foreign_right(k.program, t))),
-                    Rule::CheckFnAddress,
-                    "the function needs a right"
-                );
                 let target = Target {
                     callee: super::Callee::Fn {
                         g: g.clone().into(),

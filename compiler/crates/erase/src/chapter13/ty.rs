@@ -993,11 +993,15 @@ impl<'p> Cx<'p> {
                 r
             }
             Ty::FnPtr { modes, params, ret } | Ty::ExternFn { modes, params, ret } => {
-                let params = modes
+                let mut params: Vec<(crate::Mode, RTy)> = modes
                     .iter()
                     .map(|m| super::link::mode(*m))
                     .zip(all(params)?)
                     .collect();
+                // C passes nothing for a right (`foreign.callback.pointer`)
+                if matches!(t, Ty::ExternFn { .. }) {
+                    params.retain(|(_, t)| t.is_runtime());
+                }
                 let ret = self.rty(ret)?;
                 match t {
                     Ty::ExternFn { .. } => RTyKind::ExternFn(params, ret),

@@ -152,6 +152,19 @@ impl<'a> Values<'a> {
             (Mode::Val, Kind::Adt(id, _)) if Some(id) == self.sigs.box_adt => return Ok(()),
             (Mode::Val, Kind::FnPtr(params, ret, true)) => {
                 for &p in interner.global_list(params) {
+                    // what the callback needs, which C doesn't see
+                    // (`foreign.callback.pointer`)
+                    if let Kind::Entry(t, false) = interner.global_kind(p) {
+                        let (mode, t) = match interner.global_kind(t) {
+                            Kind::Lent(t, true) => (Mode::Mut, t),
+                            Kind::Lent(t, false) => (Mode::Shr, t),
+                            _ => (Mode::Val, t),
+                        };
+                        if !self.phantom(t) {
+                            self.right(mode, t)?;
+                        }
+                        continue;
+                    }
                     let (mode, p) = match interner.global_kind(p) {
                         Kind::Lent(p, true) => (Mode::Mut, p),
                         Kind::Lent(p, false) => (Mode::Shr, p),
