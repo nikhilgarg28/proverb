@@ -67,6 +67,28 @@ pub fn provisional_body(resolved: &Resolved, sigs: &Sigs, id: FnId) -> Option<Bo
     check::check_fn(&cx, id).body
 }
 
+impl Snapshot {
+    /// The functions of some files, in the order of the source. None if this
+    /// has no row for one, which an implementation writes again.
+    fn functions(&self, resolved: &Resolved, files: &[FileId]) -> Option<Vec<FnId>> {
+        let world = &resolved.world;
+        let mut functions = Vec::new();
+        for &file in files {
+            let nodes = world.file(file).parsed.tree.all();
+            for node in nodes.filter(|n| n.kind() == Kind::FnItem) {
+                if let Some(&index) = self.positions.get(&(file, node.index())) {
+                    if let Job::Function(i) = self.jobs[index] {
+                        functions.push(FnId(i as u32));
+                    }
+                } else if world.completed_in_spec(file, node.index()) {
+                    return None;
+                }
+            }
+        }
+        Some(functions)
+    }
+}
+
 impl ResidentBodies {
     /// The declarations of the revision that this was last advanced to.
     fn declared(&self, resolved: &Resolved) -> Option<&Declarations> {
@@ -90,27 +112,17 @@ impl ResidentBodies {
     /// The functions of some files, in the order of the source.
     pub fn functions(&self, resolved: &Resolved, files: &[FileId]) -> Option<Vec<FnId>> {
         let saved = self.declared(resolved)?;
-        let mut functions = Vec::new();
-        let Some((_, base, _)) = self.tables(resolved) else {
-            let wanted: FastSet<_> = files.iter().copied().collect();
-            let all = saved.sigs.fns.locations();
-            let of_these = all.filter(|(_, (file, _))| wanted.contains(file));
-            let mut found: Vec<_> = of_these.map(|(id, (file, at))| (file.0, at, id)).collect();
-            found.sort_unstable_by_key(|&(file, at, _)| (file, at));
-            functions.extend(found.into_iter().map(|(.., id)| id));
+        if let Some((_, base, _)) = self.tables(resolved)
+            && let Some(functions) = base.functions(resolved, files)
+        {
             return Some(functions);
-        };
-        for &file in files {
-            let nodes = resolved.world.file(file).parsed.tree.all();
-            for node in nodes.filter(|n| n.kind() == Kind::FnItem) {
-                if let Some(&index) = base.positions.get(&(file, node.index()))
-                    && let Job::Function(i) = base.jobs[index]
-                {
-                    functions.push(FnId(i as u32));
-                }
-            }
         }
-        Some(functions)
+        let wanted: FastSet<_> = files.iter().copied().collect();
+        let all = saved.sigs.fns.locations();
+        let of_these = all.filter(|(_, (file, _))| wanted.contains(file));
+        let mut found: Vec<_> = of_these.map(|(id, (file, at))| (file.0, at, id)).collect();
+        found.sort_unstable_by_key(|&(file, at, _)| (file, at));
+        Some(found.into_iter().map(|(.., id)| id).collect())
     }
 
     /// The declarations that no check has seen yet as they are, or that read

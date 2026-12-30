@@ -55,56 +55,9 @@ pub(super) struct Trace {
     /// functions are expanded again, so that an item which comes back is the
     /// one that it was for every later stage.
     left: Vec<Option<splice::Left>>,
-    /// The names of functions whose callers are rewritten with them, or
-    /// whose bodies are copied.
-    names: Arc<HashSet<String>>,
-    /// What each import alias can stand for, by the names in its path.
-    aliases: Arc<HashMap<String, HashSet<String>>>,
 }
 
 impl Trace {
-    pub(super) fn name(&mut self, name: &str) {
-        if !self.names.contains(name) {
-            Arc::make_mut(&mut self.names).insert(name.to_owned());
-        }
-    }
-
-    /// Whether a name can be one of the functions that expansion treats
-    /// together with their callers. An alias can stand for another alias.
-    fn shares(&self, name: &str) -> bool {
-        fn shares(trace: &Trace, name: &str, depth: usize) -> bool {
-            trace.names.contains(name)
-                || (trace.aliases.get(name)).is_some_and(|names| {
-                    depth == 0 || names.iter().any(|name| shares(trace, name, depth - 1))
-                })
-        }
-        shares(self, name, 8)
-    }
-
-    /// Whether a declaration can be expanded together with others: it has a
-    /// callback type, or names something that is.
-    fn joins<'t>(&self, item: Node<'t>, text: impl Fn(Node<'t>) -> &'t str) -> bool {
-        let mut callbacks = item.callbacks();
-        let mut names = item.subtree().filter(|n| n.kind() == Kind::Ident);
-        callbacks.any(|n| n.kind() == Kind::ClosureType) || names.any(|n| self.shares(text(n)))
-    }
-
-    /// Record the import aliases of a file.
-    fn alias(&mut self, file: &FileInput) {
-        let (parsed, text) = (&file.parsed, &file.text);
-        let uses = parsed.tree.root().children();
-        let uses = uses.filter(|n| n.kind() == Kind::UseItem);
-        let renames = |n: &Node<'_>| n.kind() == Kind::UseTree && n.child(Kind::As).is_some();
-        for tree in uses.flat_map(Node::subtree).filter(renames) {
-            let names = tree.children().filter(|n| n.kind() == Kind::Ident);
-            let mut names = names.map(|n| n.text(text).to_owned()).collect::<Vec<_>>();
-            if let Some(alias) = names.pop() {
-                let aliases = Arc::make_mut(&mut self.aliases);
-                aliases.entry(alias).or_default().extend(names);
-            }
-        }
-    }
-
     /// The records of the package's files, in their order.
     pub(super) fn files(&mut self, files: usize) -> impl Iterator<Item = FileTrace<'_>> {
         if self.places.len() < files {
@@ -114,28 +67,15 @@ impl Trace {
         let files = self.places.iter_mut().zip(&mut self.left);
         files.map(|(places, left)| FileTrace { places, left })
     }
+}
 
-    /// Whether the function at `at` neither writes a callback nor names
-    /// anything that expansion treats together with its callers. Nothing in
-    /// its body is then read or changed by the expansion.
-    fn ignores(&self, parsed: &Parsed, text: &SourceText, at: u32) -> Option<bool> {
-        let (item, _) = parsed.tree.function_at(at)?;
-        self.ignores_item(item, text)
-    }
-
-    fn ignores_item(&self, item: Node<'_>, text: &SourceText) -> Option<bool> {
-        let span = item.span();
-        let source = text.slice(span.start as usize..span.end as usize)?;
-        if callbacks::crowds(source) {
-            return Some(false);
-        }
-        let name = |n: Node<'_>| {
-            let name = n.span().start - span.start..n.span().end - span.start;
-            &source[name.start as usize..name.end as usize]
-        };
-        let mut names = item.subtree().filter(|n| n.kind() == Kind::Ident);
-        Some(!splice::has_callbacks(item) && !names.any(|n| self.shares(name(n))))
-    }
+/// Whether the function at `at` writes no callback and nothing that looks
+/// like a generated name. Expansion then neither reads nor changes its body.
+fn ignores(parsed: &Parsed, text: &SourceText, at: u32) -> Option<bool> {
+    let (item, _) = parsed.tree.function_at(at)?;
+    let span = item.span();
+    let source = text.slice(span.start as usize..span.end as usize)?;
+    Some(!callbacks::crowds(source) && !splice::has_callbacks(item))
 }
 
 /// The record of one file.
@@ -249,7 +189,7 @@ impl Expansion {
                 old,
                 new,
                 to,
-                changes: splice::Changes::between(&self.trace, old, new, open.unwrap_or(&none))?,
+                changes: splice::Changes::between(old, new, open.unwrap_or(&none))?,
             };
             let wrappers = wrappers.get(slot).map_or(&[][..], |file| file);
             let places = self.trace.places.get(slot).and_then(Option::as_ref);
@@ -264,9 +204,6 @@ impl Expansion {
     }
 
     fn take(&mut self, step: Step, inputs: &Inputs, wrappers: &Arc<Vec<FileWrappers>>) {
-        for slot in step.declared {
-            self.trace.alias(&inputs.files[slot]);
-        }
         let to = Arc::make_mut(&mut self.to.files).as_mut_slice();
         for (slot, (old, new)) in self.from.files.iter().zip(&*inputs.files).enumerate() {
             if Arc::ptr_eq(old, new) {
@@ -313,8 +250,8 @@ impl Expansion {
         let at = u32::try_from(edit.start).ok()?;
         if !old.diags.is_empty()
             || !new.diags.is_empty()
-            || !self.trace.ignores(old, old_text, at)?
-            || !self.trace.ignores(new, new_text, at)?
+            || !ignores(old, old_text, at)?
+            || !ignores(new, new_text, at)?
         {
             return None;
         }
