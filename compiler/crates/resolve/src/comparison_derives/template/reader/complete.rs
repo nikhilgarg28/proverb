@@ -60,6 +60,18 @@ impl Declaration<'_> {
 }
 
 impl Reader<'_> {
+    /// The two directions use the same equality between the declared
+    /// field offset and its index times the common stride.
+    pub(super) fn stride_equality(&self, i: usize, f: &Field, name: &Tokens) -> Tokens {
+        let l = self.logical;
+        let proof = if i == 0 {
+            quote!([l]"::sym("[l]"::zero_mul("[f.width]"))")
+        } else {
+            quote!("prove!(_) by "[self.check])
+        };
+        quote!("let "[name]": @("[f.offset]" === "[f.read_offset]") = "[proof]";")
+    }
+
     /// Open one existential at a time. The value and its reading stay in
     /// the same branch, including for dependent proof fields.
     pub(super) fn complete_record(
@@ -69,6 +81,7 @@ impl Reader<'_> {
         make: &Tokens,
         values: &Tokens,
         bounds: impl Fn(usize, &Field) -> Tokens,
+        generic_repeat: bool,
     ) -> Tokens {
         let (l, m, g) = (self.logical, self.mem, self.goal);
         let reader = quote!("<"[receiver]" as "[m]"::TryFromBytes>");
@@ -79,24 +92,56 @@ impl Reader<'_> {
             Exists::Witness(_snapshot) @ _read"
         );
         for (i, f) in parts.iter().enumerate().rev() {
-            let bytes = if f.tail {
-                quote!("b")
-            } else {
-                quote!([m]"::part(b,"[f.offset]","[f.width]")")
-            };
             let x = guard::numbered("stored", i);
             let h = guard::numbered("read", i);
             // Existential payloads alone do not give a projection like
             // `_stored0.as_nat()` its source type during inference.
             let value = guard::numbered("value", i);
-            body = quote!([bounds(i,f)]
-                "match <"[f.ty]" as "[m]"::TryFromBytes>::complete("[bytes]",_,_) {
+            if f.tail {
+                // Name the tail's snapshot type before opening its
+                // existential. Projecting a generic slice through the
+                // match binder alone loses its element dictionary.
+                let ty = quote!([l]"::Snap<"[f.ty]">");
+                let field = quote!("<"[f.ty]" as "[m]"::TryFromBytes>");
+                let dest = quote!([l]"::Snap<Self>");
+                body = quote!(
+                    "let _make: @(forall |v:"[ty]"| "[field]"::reads(b,v) ==>
+                        (exists |y:"[dest]"| "[reader]"::reads(b,y))) =
+                        |"[value]":"[ty]"| |"[h]": @("[field]"::reads(b,"[value]"))| {
+                            let "[x]":"[ty]" = "[value]"; "[body]"
+                        };"
+                    [m]"::map_reading<"[ty]", "[dest]">(
+                        |v:"[ty]"| "[field]"::reads(b,v),
+                        |y:"[dest]"| "[reader]"::reads(b,y),
+                        "[field]"::complete(b,_,_), _make)"
+                );
+                continue;
+            }
+            let mut align = Tokens::default();
+            let mut valid = quote!("_");
+            if generic_repeat {
+                let offset = guard::numbered("offset", i);
+                valid = guard::numbered("actual", i);
+                align = quote!(
+                    [self.stride_equality(i, f, &offset)]
+                    "let "[valid]" = "[l]"::subst("[offset]", |j:"[l]"::Nat|
+                        <"[f.ty]" as "[m]"::TryFromBytes>::valid("[m]"::part(b,j,"[f.width]")), _);"
+                );
+            }
+            let bytes = quote!([m]"::part(b,"[f.read_offset]","[f.width]")");
+            body = quote!([bounds(i,f)][align]
+                "match <"[f.ty]" as "[m]"::TryFromBytes>::complete("[bytes]","[valid]",_) {
                     Exists::Witness("[value]") @ "[h]" => {
                         let "[x]": "[l]"::Snap<"[f.ty]"> = "[value]";
                         "[body]"
                     },
                 }"
             );
+        }
+        let mut array = Tokens::default();
+        if generic_repeat {
+            let n = Tokens::integer(parts.len() as u128);
+            array = quote!("let _array = "[m]"::array_size<"[parts[0].ty]","[n]">(_);");
         }
         let inputs = if tail {
             Tokens::default()
@@ -111,7 +156,7 @@ impl Reader<'_> {
                 let _open = prove!(" [reader]"::valid(b) ==> unfold!(" [reader]"::valid(b)))
                     by |g:"[g]"|g.open(names!(" [reader]"::valid)).check();
                 let _valid = _open(v);"
-                [inputs][body]
+                [inputs][array][body]
             "}"
         )
     }

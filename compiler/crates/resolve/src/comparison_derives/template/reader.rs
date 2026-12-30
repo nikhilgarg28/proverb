@@ -499,13 +499,8 @@ impl Declaration<'_> {
                 // external validity law uses the declared field offset.
                 let offset = Tokens::ident(format!("_offset{i}"));
                 let actual = Tokens::ident(format!("_actual{i}"));
-                let proof = if i == 0 {
-                    quote!([l]"::sym("[l]"::zero_mul("[f.width]"))")
-                } else {
-                    quote!("prove!(_) by "[cx.check])
-                };
                 valid_fields.splice(&quote!(
-                    "let "[offset]": @("[f.offset]" === "[f.read_offset]") = "[proof]";"
+                    [cx.stride_equality(i, f, &offset)]
                     "let "[actual]" = "[l]"::subst("[l]"::sym("[offset]"),"
                     "|j:Nat| <"[f.ty]" as "[read]">::valid("[m]"::part(b,j,"[f.width]")),"[known]");"
                 ));
@@ -593,7 +588,7 @@ impl Declaration<'_> {
                 logic fn valid(b:"[list]") -> Prop {"[body(&values)]"}
                 logic fn reads(b:"[list]", x: "[l]"::Snap<Self>) -> Prop {"[read_body]"}"
                 [one][sound]
-                [cx.complete_record(receiver, &parts, &self.witness_record(cx, &guarded), &values, bounds)]
+                [cx.complete_record(receiver, &parts, &self.witness_record(cx, &guarded), &values, bounds, generic_repeat)]
                 [cx.record_meaning(receiver, &parts, &reads, &fits, generic_repeat)]
                 "fn check(b: &[u8]) -> (ok: bool)
                     gives(@("[m]"::layout_fits<Self>() ==> (ok <==> <Self as "[read]">::valid("[bytes]"))))

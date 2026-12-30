@@ -1524,6 +1524,19 @@ pub logic fn readable<B: ?Discard + TryFromBytes>(bs: List<Snap<u8>>) -> Prop {
     layout_fits<B>() ==> request<B>(|b: Snap<B>| B::represents(bs, b), |b: Snap<B>| B::reads(bs, b))
 }
 
+// Transfer an existential reading through a proved field constructor.
+// X and Y are snapshot types. Neither needs a sized runtime counterpart.
+pub logic fn map_reading<X: Logical + Copy, Y: Logical + Copy>(
+    reads: X -> Prop,
+    post: Y -> Prop,
+    selected: @(exists |x: X| reads(x)),
+    make: @(forall |x: X| reads(x) ==> (exists |y: Y| post(y))),
+) -> @(exists |y: Y| post(y)) {
+    match selected {
+        Exists::Witness(x) @ h => make(x)(h),
+    }
+}
+
 pub logic fn reading<B: ?Discard + TryFromBytes>(bs: List<Snap<u8>>, valid: @(B::valid(bs))) -> @(
     readable<B>(bs)
 ) {
