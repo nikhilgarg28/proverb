@@ -573,9 +573,9 @@ impl Snapshot {
     /// block, before or after: those are items (`const.local`), which only a
     /// whole resolution gives numbers.
     fn changes_local_items(&self, given: &[Arc<Source>], changes: &[Change]) -> bool {
+        // not from the text, which an edit leaves in pieces
         let holds = |source: &Source, at: &u32| {
-            let node = source.parsed.tree.node(*at);
-            !crate::package::local_items(node, &source.text).is_empty()
+            crate::package::has_local_items(source.parsed.tree.node(*at))
         };
         (self.sources.iter().zip(given))
             .zip(changes)
