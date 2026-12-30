@@ -6404,10 +6404,7 @@ mod comparison_tests {
                 ("x".into(), prop(st, &ty)),
                 ("y".into(), prop(st, &ty)),
                 ("P".into(), prop(st, &pred)),
-                (
-                    format!("{}0.eq", super::super::common::PLACEHOLDER),
-                    prop(st, &eq),
-                ),
+                ("$rewrite0".into(), prop(st, &eq)),
                 ("given".into(), prop(st, &at(source))),
             ];
             let goal = id(st, &at(target));
@@ -6496,6 +6493,34 @@ mod comparison_tests {
     }
 
     #[test]
+    fn terms_compared_together_are_equal_as_they_are_one_by_one() {
+        let st = &mut c::new_store();
+        let k = c::kernel::Kernel::new(st, c::prelude());
+        let nat = prop(st, &konst("Nat"));
+        let alias = c::LogicalTy::Defined {
+            r#type: nat.clone().into(),
+            value: id(st, &var("x")),
+        };
+        let l = [
+            ("x".into(), nat.clone()),
+            ("alias".into(), alias),
+            ("y".into(), nat),
+        ];
+        // `z` is not in scope, and `True` has another type
+        let terms = ["x", "alias", "y", "z"].map(|v| id(st, &var(v)));
+        let mut us = terms.to_vec();
+        us.push(id(st, &konst("True")));
+        let mut found = vec![];
+        for t in terms {
+            let one_by_one: Vec<bool> = us.iter().map(|u| k.same(st, &l, &t, u)).collect();
+            assert_eq!(k.same_each(st, &l, t, &us), one_by_one);
+            found.push(one_by_one);
+        }
+        assert_eq!(found[0], [true, true, false, false, false]);
+        assert_eq!(found[3], [false, false, false, true, false]);
+    }
+
+    #[test]
     fn order_uses_conversion_and_only_the_visible_conjuncts() {
         let st = &mut c::new_store();
         let k = c::kernel::Kernel::new(st, c::prelude());
@@ -6536,10 +6561,7 @@ mod comparison_tests {
         let l = vec![("x".into(), nat.clone()), ("y".into(), nat)];
         let le = apps(konst("Nat.le"), [var("x"), var("y")]);
         let goal = prop(st, &le);
-        assert_eq!(
-            solve_hole(&k, st, &l, &goal),
-            Err(Some(GaveUp::NotImplied))
-        );
+        assert_eq!(solve_hole(&k, st, &l, &goal), Err(Some(GaveUp::NotImplied)));
         // A failed conjunct runs arithmetic, but does not explain
         // failure at the enclosing conjunction.
         let both = prop(st, &and_prop(le, konst("True")));
@@ -6920,6 +6942,31 @@ mod comparison_tests {
             let target = prop(st, &contract(both, var("y")));
             assert_eq!(stored_comparison(&k, st, &locals, &target), None);
         }
+    }
+
+    /// A search inside another asks for no more goals than that one has left,
+    /// and what it asks for counts for both.
+    #[test]
+    fn a_search_stops_after_the_goals_it_may_ask_for() {
+        let st = &mut c::new_store();
+        let k = c::kernel::Kernel::new(st, c::prelude());
+        let asks = |n: usize| (0..n).filter(|_| k.may_ask()).count();
+        assert_eq!(asks(9), 9, "no search, no limit");
+        k.asking_at_most(5, || {
+            assert_eq!(k.asking_at_most(2, || asks(4)), 2);
+            assert_eq!(k.keeping_found(|| asks(1)), 1);
+            assert_eq!(k.asking_at_most(7, || asks(9)), 2);
+            assert_eq!(asks(1), 0);
+        });
+        assert_eq!(k.keeping_found(|| asks(9)), 9);
+
+        // a goal that a fact states needs no search
+        let (p, q) = (tm!(st, ["P"]), tm!(st, ["Q"]));
+        let l = [("h".to_string(), super::prop(p))];
+        k.asking_at_most(0, || {
+            assert_eq!(solve_t(&k, st, &l, p), Some(mk::var(st, "h")));
+            assert_eq!(solve_t(&k, st, &l, q), None);
+        });
     }
 
     #[test]
