@@ -317,6 +317,7 @@ pub fn tuple_scope_impl(
                 maybe_local: true,
                 copy: false,
                 phantom: false,
+                maybe_foreign: false,
             })
             .collect(),
         indices: vec![],
@@ -383,6 +384,7 @@ pub fn discard_impl(p: &super::Program, name: &str, st: Option<&mut Store>) -> O
         maybe_local: true,
         copy: false,
         phantom: false,
+        maybe_foreign: false,
     };
     let assocs = t.assocs.iter().map(|a| (*a, Ty::tuple(vec![])));
     let members = (t.members.iter()).map(|(m, _)| (*m, DISCARD_DROP.into()));
@@ -456,6 +458,7 @@ pub fn lead_at(t: &super::TraitDecl, indices: Vec<Tm>) -> Vec<TyParam> {
         maybe_local: t.maybe_local,
         copy: false,
         phantom: false,
+        maybe_foreign: false,
     })
     .chain(t.params.iter().enumerate().map(|(j, p)| {
         if let Some(q) = t.param_decls.get(j) {
@@ -474,6 +477,7 @@ pub fn lead_at(t: &super::TraitDecl, indices: Vec<Tm>) -> Vec<TyParam> {
             maybe_local: t.maybe_local_params.contains(p),
             copy: false,
             phantom: false,
+            maybe_foreign: false,
         }
     }))
     .collect()
@@ -1198,7 +1202,7 @@ fn carries_evidence(t: &Ty) -> bool {
         | Ty::Any { body: t, .. } => carries_evidence(t),
         Ty::Tuple { elems, .. } => any(elems),
         Ty::Named { args, evidence, .. } => !evidence.is_empty() || any(args),
-        Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
+        Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret, .. } => {
             carries_evidence(ret) || any(params)
         }
         Ty::Logical { form, .. } => form.any(&mut carries_evidence),
@@ -1327,7 +1331,8 @@ impl Ty {
                 params: params.iter().map(|u| u.map_free(st, d, f)).collect(),
                 ret: one(st, ret, f),
             },
-            Ty::ExternFn { params, ret } => Ty::ExternFn {
+            Ty::ExternFn { modes, params, ret } => Ty::ExternFn {
+                modes: modes.clone(),
                 params: params.iter().map(|u| u.map_free(st, d, f)).collect(),
                 ret: one(st, ret, f),
             },
@@ -1450,7 +1455,8 @@ impl Ty {
                 params: all(st, params, f).into(),
                 ret: Box::new(ret.map_ev(st, f)),
             },
-            Ty::ExternFn { params, ret } => Ty::ExternFn {
+            Ty::ExternFn { modes, params, ret } => Ty::ExternFn {
+                modes: modes.clone(),
                 params: all(st, params, f).into(),
                 ret: Box::new(ret.map_ev(st, f)),
             },
@@ -1533,7 +1539,8 @@ impl Ty {
                 params: all(params).into(),
                 ret: one(ret),
             },
-            Ty::ExternFn { params, ret } => Ty::ExternFn {
+            Ty::ExternFn { modes, params, ret } => Ty::ExternFn {
+                modes: modes.clone(),
                 params: all(params).into(),
                 ret: one(ret),
             },
@@ -1637,7 +1644,8 @@ impl Ty {
                 params: all(st, params).into(),
                 ret: one(st, ret),
             },
-            Ty::ExternFn { params, ret } => Ty::ExternFn {
+            Ty::ExternFn { modes, params, ret } => Ty::ExternFn {
+                modes: modes.clone(),
                 params: all(st, params).into(),
                 ret: one(st, ret),
             },
@@ -3041,7 +3049,18 @@ pub fn match_ty(vars: &[&str], s: &mut Vec<(Name, Ty)>, p: &Ty, t: &Ty) -> Optio
             match_ty(vars, s, r, q)?;
             match_tys(vars, s, ps, ts)
         }
-        (Ty::ExternFn { params: ps, ret: r }, Ty::ExternFn { params: ts, ret: q }) => {
+        (
+            Ty::ExternFn {
+                modes: ms,
+                params: ps,
+                ret: r,
+            },
+            Ty::ExternFn {
+                modes: ns,
+                params: ts,
+                ret: q,
+            },
+        ) if ms == ns => {
             match_ty(vars, s, r, q)?;
             match_tys(vars, s, ps, ts)
         }
@@ -3073,7 +3092,7 @@ impl Ty {
             Ty::Named { args, evidence, .. } | Ty::Assoc { args, evidence, .. } => {
                 args.iter().all(Ty::is_closed) && evidence.0.iter().all(Ev::is_closed)
             }
-            Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
+            Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret, .. } => {
                 ret.is_closed() && params.iter().all(Ty::is_closed)
             }
             Ty::Logical { form, .. } => !form.any(&mut |t| !t.is_closed()),
@@ -3112,7 +3131,7 @@ pub fn const_params_of(t: &Ty, out: &mut Vec<Name>) {
         Ty::Tuple { elems: ts, .. } | Ty::Named { args: ts, .. } | Ty::Assoc { args: ts, .. } => {
             ts.iter().for_each(|t| const_params_of(t, out))
         }
-        Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
+        Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret, .. } => {
             const_params_of(ret, out);
             params.iter().for_each(|t| const_params_of(t, out))
         }
@@ -3129,7 +3148,7 @@ pub fn ty_params_of(t: &Ty, out: &mut Vec<Name>) {
         Ty::Tuple { elems: ts, .. } | Ty::Named { args: ts, .. } | Ty::Assoc { args: ts, .. } => {
             ts.iter().for_each(|t| ty_params_of(t, out))
         }
-        Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
+        Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret, .. } => {
             ty_params_of(ret, out);
             params.iter().for_each(|t| ty_params_of(t, out))
         }
@@ -3149,7 +3168,7 @@ pub fn ty_params_in(st: &Store, vars: &[Name], t: &Ty, out: &mut Vec<Name>) {
         Ty::Tuple { elems: ts, .. } | Ty::Named { args: ts, .. } | Ty::Assoc { args: ts, .. } => {
             ts.iter().for_each(|t| ty_params_in(st, vars, t, out))
         }
-        Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
+        Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret, .. } => {
             ty_params_in(st, vars, ret, out);
             params.iter().for_each(|t| ty_params_in(st, vars, t, out))
         }
@@ -3266,7 +3285,18 @@ pub fn unify_ty(vars: &[Name], s: &mut Vec<(Name, Ty)>, a: &Ty, b: &Ty) -> Optio
             unify_ty(vars, s, r, q)?;
             unify_tys(vars, s, ps, ts)
         }
-        (Ty::ExternFn { params: ps, ret: r }, Ty::ExternFn { params: ts, ret: q }) => {
+        (
+            Ty::ExternFn {
+                modes: ms,
+                params: ps,
+                ret: r,
+            },
+            Ty::ExternFn {
+                modes: ns,
+                params: ts,
+                ret: q,
+            },
+        ) if ms == ns => {
             unify_ty(vars, s, r, q)?;
             unify_tys(vars, s, ps, ts)
         }
@@ -3382,7 +3412,14 @@ pub fn index_pairs(p: &Ty, t: &Ty, out: &mut Vec<(Tm, Tm)>) {
                 params: ts, ret: q, ..
             },
         )
-        | (Ty::ExternFn { params: ps, ret: r }, Ty::ExternFn { params: ts, ret: q }) => {
+        | (
+            Ty::ExternFn {
+                params: ps, ret: r, ..
+            },
+            Ty::ExternFn {
+                params: ts, ret: q, ..
+            },
+        ) => {
             index_pairs(r, q, out);
             ps.iter().zip(ts).for_each(|(p, t)| index_pairs(p, t, out))
         }
@@ -4465,7 +4502,12 @@ impl<'p> Impls<'p, '_> {
                 params: all(cx, read, ps).into(),
                 ret: Box::new(self.annotate_ev(cx, read, params, evs, ret)),
             },
-            Ty::ExternFn { params: ps, ret } => Ty::ExternFn {
+            Ty::ExternFn {
+                modes,
+                params: ps,
+                ret,
+            } => Ty::ExternFn {
+                modes: modes.clone(),
                 params: all(cx, read, ps).into(),
                 ret: Box::new(self.annotate_ev(cx, read, params, evs, ret)),
             },
@@ -4628,7 +4670,7 @@ impl<'p> Impls<'p, '_> {
                         .collect()
                 };
                 if let Some(d) = declared(&self.program.structs, &name) {
-                    if d.linear {
+                    if d.linear || d.foreign {
                         return false;
                     }
                     if let Some(f) = &d.drop {
@@ -5037,7 +5079,8 @@ impl<'p> Impls<'p, '_> {
                 params: all(st, params).into(),
                 ret: Box::new(self.norm_in(st, ret, seen)),
             },
-            Ty::ExternFn { params, ret } => Ty::ExternFn {
+            Ty::ExternFn { modes, params, ret } => Ty::ExternFn {
+                modes: modes.clone(),
                 params: all(st, params).into(),
                 ret: Box::new(self.norm_in(st, ret, seen)),
             },
@@ -5436,6 +5479,7 @@ impl<'p> Kernel<'p> {
             maybe_local: false,
             copy: false,
             phantom: false,
+            maybe_foreign: false,
         }])
         .find_scope_context(st)
         .0
@@ -7539,7 +7583,9 @@ impl<'p> Kernel<'p> {
                 indices,
                 evidence,
             } => {
-                let d = declared(&self.program.structs, name)?;
+                // nothing builds a foreign object, takes it apart or
+                // reaches a part of it (`foreign.object.foreign`)
+                let d = declared(&self.program.structs, name).filter(|d| !d.foreign)?;
                 let (es, named) = (&evidence.0, FieldScope::Named);
                 self.fields_at(st, Walk::TOP, d, args, indices, es, named)
             }
@@ -9452,6 +9498,34 @@ impl<'p> Kernel<'p> {
     /// [`Impls::discard`].
     pub(super) fn discard(&self, st: &mut Store, fuel: u32, t: &Ty) -> bool {
         self.impls().discard(st, fuel, t)
+    }
+
+    /// The type parameter `name` may stand for a foreign object
+    /// (`foreign.object.foreign`).
+    fn maybe_foreign(&self, name: &str) -> bool {
+        self.scope.iter().any(|q| q.name == name && q.maybe_foreign)
+    }
+
+    /// `name` is an object that foreign code makes.
+    fn is_foreign(&self, name: &str) -> bool {
+        declared(&self.program.structs, name).is_some_and(|d| d.foreign)
+    }
+
+    /// A place of the type is only ever borrowed (`Kernel.isUnsized`): a
+    /// slice, text, an object that foreign code made, or a type parameter
+    /// that may stand for one.
+    pub fn is_unsized(&self, st: &mut Store, t: &Ty) -> bool {
+        t.unsized_()
+            || match t {
+                Ty::Param { name } => self.maybe_foreign(name),
+                Ty::Named { name, .. } => self.is_foreign(name),
+                Ty::Assoc { .. } => match self.norm_ty(st, t) {
+                    Ty::Named { name, .. } => self.is_foreign(&name),
+                    Ty::Param { name } => self.maybe_foreign(&name),
+                    _ => false,
+                },
+                _ => false,
+            }
     }
 
     /// The fields of a struct type, or the components of a tuple by position.

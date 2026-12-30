@@ -181,6 +181,8 @@ impl jitter::Revision for Demanded {
             match reference {
                 Reference::Function(i) => symbols.functions.give(i, || unit_symbol(p, i)),
                 Reference::Static(i) => symbols.data.give(i, || image_symbol(p, i)),
+                // code that gives out such an address is no unit of its own
+                Reference::ForeignFn(_) => return,
             };
         });
         drop(symbols);
@@ -207,6 +209,7 @@ impl jitter::Revision for Demanded {
                     let name = symbols.data.give(i, || image_symbol(p, i));
                     tables.push((at, name.to_owned()));
                 }
+                Reference::ForeignFn(_) => return Err(native::NO_FOREIGN_FN.into()),
             }
             Ok(())
         })
@@ -368,7 +371,7 @@ impl Resources {
             return Ok(None);
         }
         let entry = unit_symbol(p, function);
-        let bindings = Arc::new(Options::model_memory().with_imports(imports));
+        let bindings = Arc::new(Options::model_memory().with_imports(p, imports));
         let log = trace_objects().then(jitter::Timings::default);
         let mut last = lock(&self.last);
         let earlier = last.take().filter(|last| {

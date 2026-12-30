@@ -1,5 +1,5 @@
 
-        use "sensor.h" {
+        import c "sensor.h" {
             trusted "calibration protocol" fn read_sensor(n: u32) -> u32;
         }
         fn main() -> u32 { read_sensor(42) }

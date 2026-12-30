@@ -89,6 +89,7 @@ mod said;
 mod search;
 mod snaps;
 mod strategy;
+mod table;
 mod telescope;
 mod term;
 mod trees;
@@ -1029,6 +1030,7 @@ pub fn drop_sig() -> c::FnSig {
             maybe_local: true,
             copy: false,
             phantom: false,
+            maybe_foreign: false,
         }],
         generic: vec![],
         params: vec![(
@@ -3572,7 +3574,7 @@ fn elaborate_with_reads(
                 .enumerate()
                 .map(|(i, x)| (x, proverb_core::proof_kernel::Level::param(i as u32)))
                 .collect::<Vec<_>>();
-            let fields = s
+            let mut fields = s
                 .fields
                 .iter()
                 .map(|f| {
@@ -3606,6 +3608,14 @@ fn elaborate_with_reads(
                     Ok((f.name.clone(), c::Ty::logical(entry)))
                 })
                 .collect::<R<Vec<_>>>()?;
+            if s.foreign_object {
+                fields.push((
+                    c::FOREIGN_REST.to_string(),
+                    c::Ty::logical(c::LogicalTy::Ty {
+                        r#type: c::terms::mk::c(st, "Nat", &[]),
+                    }),
+                ));
+            }
             let model = (env.models.get(&name)).map(|m| c::tree::id(st, &m.whole(env)));
             let own = match env.own_models.get(&name) {
                 Some(OwnModel {
@@ -3636,11 +3646,12 @@ fn elaborate_with_reads(
                         Ok((x.name.clone(), c::LogicalTy::Ty { r#type }))
                     })
                     .collect::<R<_>>()?,
+                foreign: s.foreign_object,
                 proof_indices: (s.indices.iter())
                     .filter(|x| matches!(tys.d.ty(x.ty), t::Ty::Proof(_)))
                     .map(|x| x.name.clone())
                     .collect(),
-                plain: !s.linear && (!s.drops || s.derived_drop),
+                plain: !s.linear && (!s.drops || s.derived_drop) && !s.foreign_object,
                 linear: s.linear,
                 copy: s.copy,
                 fields,
@@ -3653,7 +3664,8 @@ fn elaborate_with_reads(
                 drop: s.drop.map(|f| d.path_of(f).to_string()),
                 derived_drop: s.derived_drop,
                 phantom: s.phantom,
-                sealed: s.sealed.clone(),
+                // no module builds one or opens it
+                sealed: s.sealed.clone().filter(|_| !s.foreign_object),
                 align: s.align.as_ref().map(logic::core_len),
                 order: d.lang.as_deref().and_then(atomic_order),
             };
@@ -3677,6 +3689,7 @@ fn elaborate_with_reads(
                 name,
                 type_params: tys.ty_params(st, d.node, &e.type_params)?,
                 variants,
+                tag: e.tag.map(|i| tys.int_ty(i)),
                 plain: !e.linear && (!e.drops || e.derived_drop),
                 linear: e.linear,
                 copy: e.copy,
@@ -8067,15 +8080,7 @@ impl Types<'_> {
         s: Option<&mut logic::Scope>,
     ) -> R<c::Ty> {
         Ok(match self.d.ty(id) {
-            t::Ty::Int(i) => {
-                let (width, signed) = self.int(*i);
-                let size = matches!(i, t::IntTy::Isize | t::IntTy::Usize);
-                c::Ty::Int {
-                    width,
-                    signed,
-                    size,
-                }
-            }
+            t::Ty::Int(i) => self.int_ty(*i),
             t::Ty::Bool => c::Ty::Bool,
             t::Ty::Char => c::Ty::Char,
             t::Ty::Float { width } => c::Ty::Float { width: *width },
@@ -8241,6 +8246,11 @@ impl Types<'_> {
                     ret: Box::new(ret),
                 }
             }
+            t::Ty::ExternFn { modes, params, ret } => c::Ty::ExternFn {
+                modes: modes.iter().map(|m| mode(*m)).collect(),
+                params: self.tys(st, node, params)?.into(),
+                ret: Box::new(self.ty(st, node, *ret)?),
+            },
             t::Ty::Closure(_) => return unsupported(node, "a closure"),
             t::Ty::Infer => return unsupported(node, "a type its arguments do not determine"),
             // A logical value in a run-time position (a field, a
@@ -8402,6 +8412,16 @@ impl Types<'_> {
         })
     }
 
+    fn int_ty(&self, i: t::IntTy) -> c::Ty {
+        let (width, signed) = self.int(i);
+        let size = matches!(i, t::IntTy::Isize | t::IntTy::Usize);
+        c::Ty::Int {
+            width,
+            signed,
+            size,
+        }
+    }
+
     fn int(&self, i: t::IntTy) -> (u32, bool) {
         use t::IntTy::*;
         match i {
@@ -8531,6 +8551,7 @@ impl Types<'_> {
                     maybe_local: p.maybe_local,
                     copy: p.copy,
                     phantom: false,
+                    maybe_foreign: p.maybe_foreign,
                 })
             })
             .collect()
@@ -8699,6 +8720,10 @@ impl Types<'_> {
                         | "ref_mut.freeze"
                         | "mem.range_slice"
                         | "mem.range_slice_mut"
+                        | "foreign.get"
+                        | "foreign.get_mut"
+                        | "c.str.from_bytes"
+                        | "c.str.first_bytes"
                 ) && f.attrs.trusted
                     && f.body.is_none() =>
             {
@@ -14186,7 +14211,6 @@ impl<'a> Body<'a> {
             l.conts.truncate(c);
             l.breaks.truncate(b);
         }
-        self.doomed.insert(j.to_string(), doomed);
         self.join_stale.insert(j.to_string(), stale.clone());
         // a path that proves none of them again has the proof from here,
         // whose saved values are in scope only up to the join point
@@ -14194,7 +14218,11 @@ impl<'a> Body<'a> {
         for h in stale.keys() {
             self.save_reads(*h)?;
         }
+        // An enclosing replay resets `fresh` and can reuse this name for
+        // a different join. Only this replay may apply these drops.
+        self.doomed.insert(j.to_string(), doomed);
         let r = paths(self);
+        self.doomed.remove(j);
         self.bases = bases;
         r
     }
@@ -21821,7 +21849,7 @@ impl<'a> Body<'a> {
                     args.iter().for_each(|e| indices(e, out));
                     out.extend(is.iter().copied());
                 }
-                c::Ty::FnPtr { params, ret, .. } | c::Ty::ExternFn { params, ret } => {
+                c::Ty::FnPtr { params, ret, .. } | c::Ty::ExternFn { params, ret, .. } => {
                     params.iter().for_each(|e| indices(e, out));
                     indices(ret, out);
                 }

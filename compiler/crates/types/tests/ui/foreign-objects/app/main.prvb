@@ -1,0 +1,33 @@
+import c "list.h" {
+    struct file;
+    struct list { len: Nat }
+    struct mixed { len: Nat, head: i32 }
+    struct claims { len: Nat, small: @(len < 3) }
+    struct maps { at: Nat -> Nat }
+
+    trusted "its length" fn list_len(v: &list) -> (n: usize) gives(@(n === v.len));
+    trusted "a new one" fn list_new() -> Ptr<list>;
+    trusted "by value" fn list_copy(v: &list) -> list;
+}
+
+struct Holder { l: list }
+
+trait Named { fn name(&self) -> u32; }
+impl Named for list { fn name(&self) -> u32 { 1 } }
+
+fn lent(a: &mut list, _p: Ptr<list>, _f: fn(&list) -> u32) -> &mut list { &mut a }
+fn ignored(a: &list) { let _ = a; }
+
+fn taken(_a: list) {}
+fn in_an_option(_a: &Option<list>) {}
+fn in_a_slice(_a: &[file]) {}
+fn in_a_function(_f: fn(list) -> u32) {}
+
+fn built() { let _l = list { len: 0 }; }
+fn moved(a: &mut list) { let _b = a; }
+fn assigned(a: &mut list, b: &mut list) { a = b; }
+fn exchanged(a: &mut list, b: &mut list) { swap(&mut a, &mut b); }
+fn swap<T>(_a: &mut T, _b: &mut T) {}
+fn wrapped(a: &mut file) { let _b = Some(a); }
+fn changed(a: &mut list) { a.len = 3; }
+fn opened(a: &list) { match a { list { .. } => {} } }

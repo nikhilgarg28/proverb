@@ -65,7 +65,7 @@ impl Kernel<'_> {
                 self.type_levels_in(st, t, l)
             }
             Ty::Tuple { elems, .. } => elems.iter().all(|a| self.type_levels_in(st, a, l)),
-            Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => params
+            Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret, .. } => params
                 .iter()
                 .chain([&**ret])
                 .all(|a| self.type_levels_in(st, a, l)),

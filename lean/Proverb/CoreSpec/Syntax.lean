@@ -74,9 +74,10 @@ inductive CTy (Tm LT : Type) where
   evidence of the declaration's bounds at those types, bound by bound
   (`core.check.evidence`, RFC 0089). -/
   | named (name : String) (args : List (CTy Tm LT)) (indices : List Tm) (evidence : List (Ev Tm LT))
-  /-- `fn(M T, ..) -> T`; the modes and the types are lists of one length. -/
+  /-- `fn(M T, ..) -> T`, and the same after `extern`; the modes and the types
+  are lists of one length. -/
   | fnPtr (modes : List Mode) (params : List (CTy Tm LT)) (ret : CTy Tm LT)
-  | externFn (params : List (CTy Tm LT)) (ret : CTy Tm LT)
+  | externFn (modes : List Mode) (params : List (CTy Tm LT)) (ret : CTy Tm LT)
   /-- `I::N<T, U..; u..; t..>`, with the receiver first (`core.ty.assoc`),
   and at a receiver that is not a type parameter or an associated type of
   one, the receiver's evidence for the trait, `<X as I>::N[e]`, by which
@@ -545,6 +546,9 @@ structure TyParam (Tm LT : Type) where
   /-- Bounded `Phantom` (`types.class.phantom`): its values have no runtime
   representation (`types.class.phantom`, `erase.phantom`). -/
   phantom : Bool := false
+  /-- May stand for a foreign object (`foreign.object.foreign`), so a value of
+  it is only ever behind a borrow or a pointer. -/
+  maybeForeign : Bool := false
 
 /-- A binder's marks as those of a type parameter. -/
 def BinderMarks.param {Tm LT : Type} (m : BinderMarks) : TyParam Tm LT :=

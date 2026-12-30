@@ -12,7 +12,7 @@ struct Mi {}
 const JE: AllocId = AllocId::of<Je>();
 const MI: AllocId = AllocId::of<Mi>();
 
-use "mimalloc.h" {
+import c "mimalloc.h" {
     trusted "mi_free: takes back a block that mimalloc gave"
     fn mi_free<a: Loc>(p: Ptr<c_void>, f: Fresh<a, 64, 16, MI>) needs(@(p.loc() === a));
 }

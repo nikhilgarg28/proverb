@@ -248,6 +248,13 @@ jobs:
           cargo xtask diff-frames --fuzz 4000
           cargo xtask diff-library
           cargo xtask diff-programs
+      - name: Shared fragment agreement on generated programs
+        working-directory: ${{ steps.validation.outputs.root }}
+        run: |
+          if [ -f lean/shared-agreement.py ]; then
+            cargo build --manifest-path compiler/Cargo.toml --locked -p proverb-driver -p xtask
+            python3 lean/shared-agreement.py --seed 1004 --cases 2000 --certificates 10
+          fi
       - name: Install LLVM 19 (the repository job runs LLVM 23)
         run: sudo apt-get update && sudo apt-get install -y libllvm19
       - name: Chapter 13 instances and erasure, and C (sanitized), Cranelift and LLVM execution, against the model
