@@ -696,10 +696,10 @@ logic fn claimed_both(a: Part, b: Part, h: @(both(a, b) !== Part::Bad)) -> @(
         Part::Nothing => prove!(_) by |g: Goal| g.search(names!(both, claimed)),
         Part::Whole(_n, _al, _f) => match b {
             Part::Nothing => prove!(_) by |g: Goal| g.search(names!(both, claimed)),
-            Part::Whole(_m, _am, _k) => prove!(_) by |g: Goal| g.search(names!(both, claimed)),
-            Part::Bad => prove!(_) by |g: Goal| g.search(names!(both, claimed)),
+            Part::Whole(_m, _am, _k) => unreachable(prove!(_) by |g: Goal| g.search(names!(both))),
+            Part::Bad => unreachable(prove!(_) by |g: Goal| g.search(names!(both))),
         },
-        Part::Bad => prove!(_) by |g: Goal| g.search(names!(both, claimed)),
+        Part::Bad => unreachable(prove!(_) by |g: Goal| g.search(names!(both))),
     }
 }
 

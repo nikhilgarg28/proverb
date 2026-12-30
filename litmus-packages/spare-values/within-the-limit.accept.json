@@ -1,0 +1,14 @@
+{
+  "question": "Is an enum that fits only without a tag laid out without one?",
+  "spec": [
+    "layout.enum",
+    "mach.value.size"
+  ],
+  "rfc": "0212",
+  "issue": "issues/spare-values.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use foundation::mem::layout_size;\n\nenum Vast { All([bool; 9223372036854775807]), None }\n\nlogic fn vast() -> @(layout_size<Vast>() === layout_size<[bool; 9223372036854775807]>()) { _ }\n\nfn main() -> u32 { 0 }\n"
+  }
+}
