@@ -14,5 +14,6 @@ pub mod bytes;
 pub mod container;
 pub mod fx;
 pub mod terms;
+pub mod trace;
 
 pub use bytes::Bytes;

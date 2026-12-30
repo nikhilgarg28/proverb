@@ -60,7 +60,7 @@ pub struct Sym(pub u32);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct List(pub u32);
 
-/// The node kinds. Kernel terms take the first eight; Core terms (the
+/// The node kinds. Kernel terms take the first ten; Core terms (the
 /// kernel's eight and their own) number theirs from 32, and the snapshot
 /// shapes Core terms name from 48.
 pub mod tag {
@@ -72,6 +72,10 @@ pub mod tag {
     pub const PI: u32 = 6;
     pub const LET_E: u32 = 7;
     pub const NAT: u32 = 8;
+    /// A variable in the scope of a judgement, without and with a value.
+    /// It is never written to a file.
+    pub const LOCAL: u32 = 9;
+    pub const LOCAL_LET: u32 = 10;
     // Core terms
     pub const VAR: u32 = 32;
     pub const FIELD: u32 = 33;
@@ -104,7 +108,7 @@ pub enum Sort {
 /// The sort of a node of `tag`, if `tag` is known.
 pub fn sort(tag: u32) -> Option<Sort> {
     match tag {
-        1..=8 | 32..=43 => Some(Sort::Term),
+        1..=10 | 32..=43 => Some(Sort::Term),
         48..=50 | 52 => Some(Sort::Shape),
         51 => Some(Sort::Part),
         _ => None,
@@ -113,7 +117,7 @@ pub fn sort(tag: u32) -> Option<Sort> {
 
 /// Whether nodes of `tag` are of the kernel's own terms.
 pub fn kernel_tag(tag: u32) -> bool {
-    (1..=8).contains(&tag)
+    (1..=10).contains(&tag)
 }
 
 /// What each operand of a node of a tag is.
@@ -154,6 +158,8 @@ fn ops(t: u32) -> Option<[Op; 3]> {
         tag::APP | tag::LAM | tag::PI => [T, T, Unused],
         tag::LET_E => [T, T, T],
         tag::NAT => [Sym, Unused, Unused],
+        tag::LOCAL => [Num, T, Unused],
+        tag::LOCAL_LET => [Num, T, T],
         tag::VAR | tag::UNREPRESENTED => [Sym, Unused, Unused],
         tag::FIELD => [T, Sym, Unused],
         tag::SET_FIELD => [T, Sym, T],
@@ -191,7 +197,8 @@ impl Node {
 }
 
 /// What a node's term holds, worked out once when the node is made: whether
-/// a Core variable, a hole or a capture occurs in it, and its loose bound
+/// a Core variable, a hole, a capture or a variable in a scope of the
+/// kernel occurs in it, and its loose bound
 /// range, one more than the greatest index of a bound variable that no
 /// binder inside the term binds (0 for a closed term). Walks that change
 /// only variables, holes, captures or loose bound variables skip a subterm
@@ -204,7 +211,8 @@ impl Info {
     const HOLE: u32 = 1 << 30;
     const NOW: u32 = 1 << 29;
     const OTHER_CORE: u32 = 1 << 28;
-    const RANGE: u32 = (1 << 28) - 1;
+    const LOCAL: u32 = 1 << 27;
+    const RANGE: u32 = (1 << 27) - 1;
 
     /// Whether a Core variable occurs.
     pub fn has_var(self) -> bool {
@@ -217,6 +225,10 @@ impl Info {
     /// Whether a capture (`now`) occurs.
     pub fn has_now(self) -> bool {
         self.0 & Info::NOW != 0
+    }
+    /// Whether a variable in a scope of the kernel occurs (`tag::LOCAL`).
+    pub fn has_local(self) -> bool {
+        self.0 & Info::LOCAL != 0
     }
     /// Whether a node of Core occurs (a tag the kernel does not have): a
     /// term with none is a kernel term as it stands.
@@ -234,7 +246,7 @@ impl Info {
     pub fn may_hold(self, part: Info) -> bool {
         part.0 & !Info::RANGE & !self.0 == 0
     }
-    /// The loose bound range, capped at 2^28 - 1.
+    /// The loose bound range, capped at 2^27 - 1.
     pub fn loose(self) -> u32 {
         self.0 & Info::RANGE
     }
@@ -272,6 +284,7 @@ impl Info {
             tag::VAR => Info(Info::VAR),
             tag::HOLE => Info(Info::HOLE),
             tag::NOW => Info(Info::NOW),
+            tag::LOCAL | tag::LOCAL_LET => Info(Info::LOCAL),
             tag::LAM | tag::PI => child(a).join(child(b).under()),
             tag::LET_E => child(a).join(child(b)).join(child(c).under()),
             // a record's field is under a binder for each field before it
@@ -315,6 +328,9 @@ pub enum View {
     Pi { domain: Id, body: Id },
     LetE { r#type: Id, value: Id, body: Id },
     Nat { value: Sym },
+    /// A variable in scope: its level, its type, and its value when a `let`
+    /// binds it (`tag::LOCAL`).
+    Local { level: u32, r#type: Id, value: Option<Id> },
 }
 
 impl View {
@@ -333,6 +349,16 @@ impl View {
                 body,
             } => n(tag::LET_E, [r#type.0, value.0, body.0]),
             View::Nat { value } => n(tag::NAT, [value.0, 0, 0]),
+            View::Local {
+                level,
+                r#type,
+                value: None,
+            } => n(tag::LOCAL, [level, r#type.0, 0]),
+            View::Local {
+                level,
+                r#type,
+                value: Some(value),
+            } => n(tag::LOCAL_LET, [level, r#type.0, value.0]),
         }
     }
 
@@ -363,6 +389,11 @@ impl View {
                 body: Id(c),
             },
             tag::NAT => View::Nat { value: Sym(a) },
+            tag::LOCAL | tag::LOCAL_LET => View::Local {
+                level: a,
+                r#type: Id(b),
+                value: (n.tag == tag::LOCAL_LET).then_some(Id(c)),
+            },
             _ => return None,
         })
     }
@@ -671,6 +702,9 @@ impl Frozen {
                     return Err("a node's operand is out of range".into());
                 }
             }
+            if matches!(n.tag, tag::LOCAL | tag::LOCAL_LET) {
+                return Err("a variable in scope is in the file".into());
+            }
             if n.tag == tag::NAT && !numeral(f.name(n.ops[0])) {
                 return Err("a numeral is not decimal digits".into());
             }
@@ -847,16 +881,16 @@ impl Base for Store {
         )
     }
     fn base_node(&self, i: u32) -> Node {
-        self.node(Id(i))
+        self.node_(Id(i))
     }
     fn base_info(&self, i: u32) -> Info {
-        self.info(Id(i))
+        self.info_(Id(i))
     }
     fn base_name(&self, i: u32) -> &str {
-        self.name(Sym(i))
+        self.name_(Sym(i))
     }
     fn base_list(&self, i: u32) -> Vec<u32> {
-        self.items(List(i))
+        self.items_(List(i))
     }
     fn base_find_node(&self, n: &Node) -> Option<u32> {
         self.base
@@ -937,6 +971,10 @@ impl Default for Store {
     }
 }
 
+impl Drop for Sealer {
+    fn drop(&mut self) {}
+}
+struct Sealer;
 impl Store {
     pub fn new() -> Store {
         Store::default()
@@ -967,8 +1005,13 @@ impl Store {
     }
 
     /// An empty store over the frozen store `base`.
+    #[track_caller]
     pub fn over(base: Arc<Frozen>) -> Store {
+        let serial = next_serial();
+        crate::trace::put(std::panic::Location::caller(), crate::trace::OVER, &[serial as u32, base.serial as u32, base.len(), 1]);
+        crate::trace::dump_frozen(base.serial, base.len(), |i| base.node(i), |i| base.infos[i as usize].0);
         Store {
+            serial,
             counts: base.counts(),
             base: Some(base),
             ..Store::default()
@@ -977,8 +1020,12 @@ impl Store {
 
     /// An empty store over `base`, sealed: what `base` holds keeps its
     /// ids, and what this store adds is numbered after them.
+    #[track_caller]
     pub fn over_sealed(base: Arc<Store>) -> Store {
+        let serial = next_serial();
+        crate::trace::put(std::panic::Location::caller(), crate::trace::OVER, &[serial as u32, base.serial as u32, base.len(), 0]);
         Store {
+            serial,
             counts: Base::counts(&*base),
             base: Some(base),
             ..Store::default()
@@ -1040,7 +1087,12 @@ impl Store {
         Sym(i)
     }
 
+    #[track_caller]
     pub fn name(&self, s: Sym) -> &str {
+        crate::trace::put(std::panic::Location::caller(), crate::trace::NAME, &[self.serial as u32, s.0]);
+        self.name_(s)
+    }
+    fn name_(&self, s: Sym) -> &str {
         let (_, base, _) = self.base_counts();
         match &self.base {
             Some(b) if s.0 < base => b.base_name(s.0),
@@ -1062,7 +1114,12 @@ impl Store {
         List(i)
     }
 
+    #[track_caller]
     pub fn items(&self, l: List) -> Vec<u32> {
+        crate::trace::put(std::panic::Location::caller(), crate::trace::ITEMS, &[self.serial as u32, l.0]);
+        self.items_(l)
+    }
+    fn items_(&self, l: List) -> Vec<u32> {
         let (_, _, base) = self.base_counts();
         match &self.base {
             Some(b) if l.0 < base => b.base_list(l.0),
@@ -1075,6 +1132,7 @@ impl Store {
     /// # Panics
     /// When a part of `v` is not in the store: ids are only ever made by
     /// the store they are used with.
+    #[track_caller]
     pub fn mk(&mut self, v: View) -> Id {
         self.mk_node(v.node())
     }
@@ -1116,19 +1174,27 @@ impl Store {
     ///
     /// # Panics
     /// When an operand is not of its kind or not in the store.
+    #[track_caller]
     pub fn mk_node(&mut self, n: Node) -> Id {
+        let mut depth = 255u32;
+        let id = self.mk_node_(n, &mut depth);
+        crate::trace::put(std::panic::Location::caller(), crate::trace::MAKE, &[self.serial as u32, n.tag, n.ops[0], n.ops[1], n.ops[2], id.0, depth]);
+        id
+    }
+    fn mk_node_(&mut self, n: Node, depth: &mut u32) -> Id {
         assert!(self.fits(&n, false), "a part of a term from another store");
         debug_assert!(self.fits(&n, true), "a part of a term of the wrong sort");
         let (base, _, _) = self.base_counts();
         if let Some(i) = self.base.as_ref().and_then(|b| b.base_find_node(&n)) {
+            *depth = 100;
             return Id(i);
         }
         let i = base + self.nodes.len() as u32;
         match self.index.entry(n) {
-            Entry::Occupied(at) => return Id(*at.get()),
+            Entry::Occupied(at) => { *depth = 0; return Id(*at.get()) }
             Entry::Vacant(at) => at.insert(i),
         };
-        let info = Info::of(&n, |c| self.info(Id(c)), |o| self.items(List(o)));
+        let info = Info::of(&n, |c| self.info_(Id(c)), |o| self.items_(List(o)));
         self.nodes.push(n);
         self.infos.push(info);
         Id(i)
@@ -1138,17 +1204,24 @@ impl Store {
     ///
     /// # Panics
     /// When `id` is a Core node: the kernel is only given its own terms.
+    #[track_caller]
     pub fn view(&self, id: Id) -> View {
-        self.kernel_view(id).expect("a kernel term")
+        match self.kernel_view(id) { Some(v) => v, None => panic!("a kernel term") }
     }
 
     /// The head of `id` if it is a node of a kernel term's tag.
+    #[track_caller]
     pub fn kernel_view(&self, id: Id) -> Option<View> {
         View::of(self.node(id))
     }
 
     /// What the term `id` holds.
+    #[track_caller]
     pub fn info(&self, id: Id) -> Info {
+        crate::trace::put(std::panic::Location::caller(), crate::trace::INFO, &[self.serial as u32, id.0]);
+        self.info_(id)
+    }
+    fn info_(&self, id: Id) -> Info {
         let (base, _, _) = self.base_counts();
         match &self.base {
             Some(b) if id.0 < base => b.base_info(id.0),
@@ -1157,7 +1230,12 @@ impl Store {
     }
 
     /// The node of `id`.
+    #[track_caller]
     pub fn node(&self, id: Id) -> Node {
+        crate::trace::put(std::panic::Location::caller(), crate::trace::NODE, &[self.serial as u32, id.0]);
+        self.node_(id)
+    }
+    fn node_(&self, id: Id) -> Node {
         let (base, _, _) = self.base_counts();
         match &self.base {
             Some(b) if id.0 < base => b.base_node(id.0),
@@ -1168,19 +1246,24 @@ impl Store {
     pub fn sort(&mut self, level: u32) -> Id {
         self.mk(View::Sort { level })
     }
+    #[track_caller]
     pub fn bound(&mut self, index: u32) -> Id {
         self.mk(View::Bound { index })
     }
+    #[track_caller]
     pub fn constant(&mut self, name: &str, levels: &[u32]) -> Id {
         let (name, levels) = (self.sym(name), self.list(levels));
         self.mk(View::Constant { name, levels })
     }
+    #[track_caller]
     pub fn app(&mut self, r#fn: Id, arg: Id) -> Id {
         self.mk(View::App { r#fn, arg })
     }
+    #[track_caller]
     pub fn lam(&mut self, domain: Id, body: Id) -> Id {
         self.mk(View::Lam { domain, body })
     }
+    #[track_caller]
     pub fn pi(&mut self, domain: Id, body: Id) -> Id {
         self.mk(View::Pi { domain, body })
     }
@@ -1192,6 +1275,7 @@ impl Store {
         })
     }
     /// The numeral `digits`, decimal digits as written.
+    #[track_caller]
     pub fn nat(&mut self, digits: &str) -> Id {
         assert!(numeral(digits), "a numeral as stored: {digits:?}");
         let value = self.sym(digits);

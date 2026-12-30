@@ -1617,15 +1617,15 @@ pub fn list_inductive() -> Inductive {
     Inductive {
         name: "List".into(),
         params: 1,
-        r#type: pi(s(1), s(1)),
+        r#type: pi(s(1), s(1)).into(),
         ctors: vec![
             Ctor {
                 name: "List.nil".into(),
-                r#type: pi(s(1), list(b(0))),
+                r#type: pi(s(1), list(b(0))).into(),
             },
             Ctor {
                 name: "List.cons".into(),
-                r#type: pi(s(1), pi(b(0), pi(list(b(1)), list(b(2))))),
+                r#type: pi(s(1), pi(b(0), pi(list(b(1)), list(b(2))))).into(),
             },
         ],
         after: None,
@@ -1642,15 +1642,15 @@ fn tree_inductive() -> Inductive {
     Inductive {
         name: "Tree".into(),
         params: 0,
-        r#type: s(1),
+        r#type: s(1).into(),
         ctors: vec![
             Ctor {
                 name: "Tree.leaf".into(),
-                r#type: c("Tree"),
+                r#type: c("Tree").into(),
             },
             Ctor {
                 name: "Tree.node".into(),
-                r#type: pi(pi(c("Nat"), c("Tree")), c("Tree")),
+                r#type: pi(pi(c("Nat"), c("Tree")), c("Tree")).into(),
             },
         ],
         after: None,
@@ -1676,11 +1676,11 @@ fn inductive_requests() -> Vec<(String, Request, bool)> {
     let duplicate = Inductive {
         name: "D".into(),
         params: 0,
-        r#type: s(1),
+        r#type: s(1).into(),
         ctors: ["Bool", "True"]
             .map(|domain| Ctor {
                 name: "D.mk".into(),
-                r#type: pi(c(domain), c("D")),
+                r#type: pi(c(domain), c("D")).into(),
             })
             .to_vec(),
         after: None,
@@ -1775,10 +1775,10 @@ fn inductive_requests() -> Vec<(String, Request, bool)> {
     let pair = Inductive {
         name: "Pair".into(),
         params: 0,
-        r#type: s(1),
+        r#type: s(1).into(),
         ctors: vec![Ctor {
             name: "Pair.mk".into(),
-            r#type: pi(c("Nat"), pi(c("Nat"), c("Pair"))),
+            r#type: pi(c("Nat"), pi(c("Nat"), c("Pair"))).into(),
         }],
         after: None,
     };
@@ -1863,15 +1863,15 @@ fn inductive_requests() -> Vec<(String, Request, bool)> {
     let bad = |name: &str, field: Term| Inductive {
         name: "Bad".into(),
         params: 0,
-        r#type: s(1),
+        r#type: s(1).into(),
         ctors: vec![
             Ctor {
                 name: "Bad.none".into(),
-                r#type: c("Bad"),
+                r#type: c("Bad").into(),
             },
             Ctor {
                 name: name.into(),
-                r#type: pi(field, c("Bad")),
+                r#type: pi(field, c("Bad")).into(),
             },
         ],
         after: None,
@@ -1897,15 +1897,15 @@ fn inductive_requests() -> Vec<(String, Request, bool)> {
     let rose = Inductive {
         name: "Rose".into(),
         params: 0,
-        r#type: s(1),
+        r#type: s(1).into(),
         ctors: vec![
             Ctor {
                 name: "Rose.leaf".into(),
-                r#type: c("Rose"),
+                r#type: c("Rose").into(),
             },
             Ctor {
                 name: "Rose.node".into(),
-                r#type: pi(l(c("Rose")), c("Rose")),
+                r#type: pi(l(c("Rose")), c("Rose")).into(),
             },
         ],
         after: None,
@@ -1996,20 +1996,20 @@ fn inductive_requests() -> Vec<(String, Request, bool)> {
     let pred = Inductive {
         name: "Pred".into(),
         params: 1,
-        r#type: pi(s(1), s(1)),
+        r#type: pi(s(1), s(1)).into(),
         ctors: vec![Ctor {
             name: "Pred.mk".into(),
-            r#type: pi(s(1), pi(pi(b(0), c("Nat")), a_(c("Pred"), b(1)))),
+            r#type: pi(s(1), pi(pi(b(0), c("Nat")), a_(c("Pred"), b(1)))).into(),
         }],
         after: None,
     };
     let worse = Inductive {
         name: "Worse".into(),
         params: 0,
-        r#type: s(1),
+        r#type: s(1).into(),
         ctors: vec![Ctor {
             name: "Worse.w".into(),
-            r#type: pi(a_(c("Pred"), c("Worse")), c("Worse")),
+            r#type: pi(a_(c("Pred"), c("Worse")), c("Worse")).into(),
         }],
         after: None,
     };
@@ -2051,11 +2051,11 @@ fn reachable() -> (Definition, Inductive) {
     let reachable = Inductive {
         name: "Reachable".into(),
         params: 0,
-        r#type: relation(),
+        r#type: relation().into(),
         ctors: vec![
             Ctor {
                 name: "Reachable.Same".into(),
-                r#type: ends(pi(eq(b(1), b(0)), at(b(2), b(1)))),
+                r#type: ends(pi(eq(b(1), b(0)), at(b(2), b(1)))).into(),
             },
             Ctor {
                 name: "Reachable.Via".into(),
@@ -2065,7 +2065,8 @@ fn reachable() -> (Definition, Inductive) {
                         apps(c("step"), [b(2), b(0)]),
                         pi(at(b(1), b(2)), at(b(4), b(3))),
                     ),
-                )),
+                ))
+                .into(),
             },
         ],
         after: Some("step".into()),
@@ -2135,10 +2136,10 @@ fn proposition_requests() -> Vec<(String, Request, bool)> {
     let known = Inductive {
         name: "Known".into(),
         params: 1,
-        r#type: pi(s(0), s(0)),
+        r#type: pi(s(0), s(0)).into(),
         ctors: vec![Ctor {
             name: "Known.Yes".into(),
-            r#type: pi(s(0), pi(b(0), a(c("Known"), b(1)))),
+            r#type: pi(s(0), pi(b(0), a(c("Known"), b(1)))).into(),
         }],
         after: None,
     };
@@ -2178,10 +2179,10 @@ fn proposition_requests() -> Vec<(String, Request, bool)> {
     let arm = |name: &str, r#type: Term, arm: Term| Inductive {
         name: name.into(),
         params: 1,
-        r#type,
+        r#type: r#type.into(),
         ctors: vec![Ctor {
             name: format!("{name}.Arm"),
-            r#type: arm,
+            r#type: arm.into(),
         }],
         after: None,
     };
@@ -2214,10 +2215,10 @@ fn proposition_requests() -> Vec<(String, Request, bool)> {
                 Inductive {
                     name: "Loop".into(),
                     params: 0,
-                    r#type: s(1),
+                    r#type: s(1).into(),
                     ctors: vec![Ctor {
                         name: "Loop.mk".into(),
-                        r#type: pi(a(c("Has"), c("Loop")), c("Loop")),
+                        r#type: pi(a(c("Has"), c("Loop")), c("Loop")).into(),
                     }],
                     after: None,
                 },
@@ -2233,10 +2234,10 @@ fn proposition_requests() -> Vec<(String, Request, bool)> {
             vec![Inductive {
                 name: "Vect".into(),
                 params: 0,
-                r#type: pi(c("Nat"), s(1)),
+                r#type: pi(c("Nat"), s(1)).into(),
                 ctors: vec![Ctor {
                     name: "Vect.nil".into(),
-                    r#type: a(c("Vect"), n(0)),
+                    r#type: a(c("Vect"), n(0)).into(),
                 }],
                 after: None,
             }],
@@ -2321,13 +2322,17 @@ pub fn arbitrary_propositions(count: usize) -> Vec<(String, Request)> {
                 let result = reference(&nats, 0, true, &mut below);
                 ctors.push(Ctor {
                     name: format!("P.c{j}"),
-                    r#type: fields.into_iter().rev().fold(result, |t, d| pi(d, t)),
+                    r#type: fields
+                        .into_iter()
+                        .rev()
+                        .fold(result, |t, d| pi(d, t))
+                        .into(),
                 });
             }
             let p = Inductive {
                 name: "P".into(),
                 params,
-                r#type: (0..arity).fold(s(0), |t, _| pi(c("Nat"), t)),
+                r#type: (0..arity).fold(s(0), |t, _| pi(c("Nat"), t)).into(),
                 ctors,
                 after: None,
             };

@@ -3200,25 +3200,25 @@ fn logical_types_are_inductive_types() {
             Inductive {
                 name: "app::Credits".into(),
                 params: 0,
-                r#type: s1(),
+                r#type: s1().into(),
                 ctors: vec![Ctor {
                     name: "app::Credits.mk".into(),
-                    r#type: pi(ty("Nat"), ty("app::Credits")),
+                    r#type: pi(ty("Nat"), ty("app::Credits")).into(),
                 }],
                 after: None,
             },
             Inductive {
                 name: "app::Opt".into(),
                 params: 1,
-                r#type: pi(s1(), s1()),
+                r#type: pi(s1(), s1()).into(),
                 ctors: vec![
                     Ctor {
                         name: "app::Opt.None".into(),
-                        r#type: pi(s1(), opt_at(0)),
+                        r#type: pi(s1(), opt_at(0)).into(),
                     },
                     Ctor {
                         name: "app::Opt.Some".into(),
-                        r#type: pi(s1(), pi(Term::Bound { index: 0 }, opt_at(1))),
+                        r#type: pi(s1(), pi(Term::Bound { index: 0 }, opt_at(1))).into(),
                     },
                 ],
                 after: None,

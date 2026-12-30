@@ -47,6 +47,7 @@ pub fn key(st: &Store, t: Tm) -> String {
     match st.tm_view(t) {
         View::Var { x } => format!("(var {})", n(x)),
         View::Bound { i } => format!("(bound {i})"),
+        View::Local { .. } => unreachable!("a program's terms name their variables"),
         View::Sort { u } => format!("(sort {u})"),
         View::Const { name, levels } => {
             let ls: String = st.items(levels).iter().map(|l| format!(" {l}")).collect();

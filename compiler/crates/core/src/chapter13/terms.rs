@@ -126,6 +126,13 @@ pub enum View {
         id: u32,
         x: Sym,
     },
+    /// A variable in the scope of the proof kernel (`tag::LOCAL`): only in
+    /// what is lowered for it, never in a term of a program.
+    Local {
+        level: u32,
+        ty: TmId,
+        value: Option<TmId>,
+    },
 }
 
 /// A shape's head. The variants and fields are those of [`Shape`].
@@ -144,16 +151,21 @@ fn node(tag: u32, ops: [u32; 3]) -> Node {
 /// Core terms and shapes in a [`Store`].
 pub trait Terms {
     /// The term whose head is `v`.
+    #[track_caller]
     fn tm(&mut self, v: View) -> TmId;
     /// The head of `t`.
+    #[track_caller]
     fn tm_view(&self, t: TmId) -> View;
     /// The shape whose head is `v`.
+    #[track_caller]
     fn shape(&mut self, v: ShapeView) -> ShapeId;
     /// The head of `s`.
+    #[track_caller]
     fn shape_view(&self, s: ShapeId) -> ShapeView;
     /// The list of `items`.
     fn tms(&mut self, items: &[TmId]) -> Tms;
     /// The terms of `l`.
+    #[track_caller]
     fn tms_items(&self, l: Tms) -> Vec<TmId>;
     /// The parts `items`, each a name and a shape.
     fn parts(&mut self, items: &[(Sym, ShapeId)]) -> Parts;
@@ -162,6 +174,7 @@ pub trait Terms {
 }
 
 impl Terms for Store {
+    #[track_caller]
     fn tm(&mut self, v: View) -> TmId {
         let n = match v {
             View::Var { x } => node(tag::VAR, [x.0, 0, 0]),
@@ -199,10 +212,21 @@ impl Terms for Store {
             View::Unrepresented { what } => node(tag::UNREPRESENTED, [what.0, 0, 0]),
             View::Hole { id } => node(tag::HOLE, [id, 0, 0]),
             View::Now { id, x } => node(tag::NOW, [id, x.0, 0]),
+            View::Local {
+                level,
+                ty,
+                value: None,
+            } => node(tag::LOCAL, [level, ty.0.0, 0]),
+            View::Local {
+                level,
+                ty,
+                value: Some(value),
+            } => node(tag::LOCAL_LET, [level, ty.0.0, value.0.0]),
         };
         TmId(self.mk_node(n))
     }
 
+    #[track_caller]
     fn tm_view(&self, t: TmId) -> View {
         let n = self.node(t.0);
         let [a, b, c] = n.ops;
@@ -234,6 +258,11 @@ impl Terms for Store {
                 body: id(c),
             },
             tag::NAT => View::Nat { n: Sym(a) },
+            tag::LOCAL | tag::LOCAL_LET => View::Local {
+                level: a,
+                ty: id(b),
+                value: (n.tag == tag::LOCAL_LET).then(|| id(c)),
+            },
             tag::FIELD => View::Field {
                 t: id(a),
                 f: Sym(b),
@@ -281,6 +310,7 @@ impl Terms for Store {
         }
     }
 
+    #[track_caller]
     fn shape(&mut self, v: ShapeView) -> ShapeId {
         let n = match v {
             ShapeView::Scalar { r#type } => node(tag::SHAPE_SCALAR, [r#type.0.0, 0, 0]),
@@ -291,6 +321,7 @@ impl Terms for Store {
         ShapeId(self.mk_node(n))
     }
 
+    #[track_caller]
     fn shape_view(&self, s: ShapeId) -> ShapeView {
         let n = self.node(s.0);
         let [a, b, _] = n.ops;
@@ -319,6 +350,7 @@ impl Terms for Store {
         }
     }
 
+    #[track_caller]
     fn tms_items(&self, l: Tms) -> Vec<TmId> {
         self.items(l.list)
             .into_iter()
@@ -645,6 +677,7 @@ pub fn unfold(s: &Store, t: TmId) -> Tm {
     match s.tm_view(t) {
         View::Var { x } => Tm::Var { x: name(x) },
         View::Bound { i } => Tm::Bound { i },
+        View::Local { .. } => unreachable!("a program's terms name their variables"),
         View::Sort { u } => Tm::Sort { u },
         View::Const { name: n, levels } => Tm::Const {
             name: name(n),

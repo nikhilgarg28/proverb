@@ -1753,7 +1753,7 @@ pub struct Program {
 #[serde(rename_all = "camelCase")]
 pub enum BoundDecl {
     Inductive { d: crate::proof_kernel::Inductive },
-    Trait { d: TraitDecl },
+    Trait { d: Box<TraitDecl> },
 }
 
 /// `static X: T = c` or `static mut X: T = c` (`core.syntax.programs`): its
