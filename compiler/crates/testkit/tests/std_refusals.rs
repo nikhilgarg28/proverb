@@ -106,6 +106,11 @@ fn a_corp_never_allows_accesses_that_clash() {
 }
 
 #[test]
+fn threads_are_joined_once_by_who_may_wait() {
+    each_is_refused("threads.prvb");
+}
+
+#[test]
 fn a_function_that_should_not_pass_fails_this_test() {
     let text = "\
 fn in_bounds(s: &[u32]) needs(@(0 < s.len())) {

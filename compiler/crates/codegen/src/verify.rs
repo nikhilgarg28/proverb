@@ -785,6 +785,22 @@ impl Verify<'_> {
                 self.pointer(o)?;
                 self.ty(Type::Bool)
             }
+            Value::StartThread(run, arg) => {
+                if !matches!(run, Operand::Read(_)) {
+                    return Err("a thread runs a function pointer that a place holds".into());
+                }
+                let Type::FnPtr(params, result) = &self.p.types[self.operand(run)?.0] else {
+                    return Err("a thread runs a function pointer".into());
+                };
+                let [(Mode::Value, param)] = params[..] else {
+                    return Err("a thread's function takes one value".into());
+                };
+                if !self.p.holds_one_pointer(param) || !self.p.holds_one_pointer(*result) {
+                    return Err("a thread's function takes and gives one pointer".into());
+                }
+                self.pointer(arg)
+            }
+            Value::JoinThread(thread) => self.pointer(thread),
             Value::Slot(size, align) | Value::TryAlloc(size, align) => {
                 self.expect(self.operand(size)?, self.word()?)?;
                 self.expect(self.operand(align)?, self.word()?)?;
