@@ -87,6 +87,16 @@ fn main() -> ExitCode {
             Some(out) => reference::shared_library(std::path::Path::new(out)),
             None => usage(),
         },
+        Some("shared-check") => match (args.get(1), args.get(2)) {
+            (Some(list), Some(out)) => reference::shared_check(
+                std::path::Path::new(list),
+                std::path::Path::new(out),
+                flag(&args, "--jobs")
+                    .and_then(|x| x.parse().ok())
+                    .unwrap_or(0),
+            ),
+            _ => usage(),
+        },
         Some("lean-compare") => match args.get(1) {
             Some(stage) if stage == "erase" => lean_erase::compare(
                 &root,
@@ -232,6 +242,7 @@ fn usage() -> bool {
          \x20 shared-input <output.json> [--only <text>] [--fixtures] [--directory <path>]\n\
          \x20 shared-lower <case-list.json> <output.json>\n\
          \x20 shared-library <output.json>\n\
+         \x20 shared-check <case-list.json> <output.json> [--jobs <n>]\n\
          \x20 lean-compare <stage> [--only <text>] [--verbose]\n\
          \x20                           a stage against its Lean reference (resolve, types, instances, ..);\n\
          \x20                           types: for both pointer widths, or --pointer-bits 32 or 64\n\

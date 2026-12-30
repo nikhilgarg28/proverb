@@ -870,9 +870,10 @@ pub fn shared_input(
     true
 }
 
-/// Export the exact checked prefix used by this compiler's Core output.
+/// Export the structural prefix and its separately checked proof declarations.
 pub fn shared_library(out: &Path) -> bool {
     let export = || -> Result<(), Box<dyn std::error::Error>> {
+        crate::proof_library::export_declarations(out)?;
         let library = proverb_sysroot::ensure(proverb_target::Target::LITTLE_64, &mut |warning| {
             eprintln!("{warning}");
         })?;
@@ -885,6 +886,32 @@ pub fn shared_library(out: &Path) -> bool {
     };
     if let Err(error) = export() {
         eprintln!("shared-library: {error}");
+        return false;
+    }
+    true
+}
+
+/// Check generated single-file programs through the compiler's Core checker.
+pub fn shared_check(list: &Path, out: &Path, jobs: usize) -> bool {
+    let run = || -> Result<(), Box<dyn std::error::Error>> {
+        let paths: Vec<String> = serde_json::from_slice(&fs::read(list)?)?;
+        let target = proverb_target::Target::LITTLE_64;
+        let library = proverb_sysroot::ensure(target, &mut |warning| eprintln!("{warning}"))?;
+        let rows = proverb_resolve::in_parallel(paths.len(), jobs, |i| {
+            let (verdict, detail) = match fs::read_to_string(&paths[i]) {
+                Err(error) => ("unavailable", vec![error.to_string()]),
+                Ok(source) => match proverb_testkit::checked::finished(&source, target, &library) {
+                    Ok(_) => ("accept", vec![]),
+                    Err(error) => ("reject", vec![error]),
+                },
+            };
+            serde_json::json!({ "verdict": verdict, "detail": detail })
+        });
+        fs::write(out, serde_json::to_vec(&rows)?)?;
+        Ok(())
+    };
+    if let Err(error) = run() {
+        eprintln!("shared-check: {error}");
         return false;
     }
     true

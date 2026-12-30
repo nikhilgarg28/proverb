@@ -376,11 +376,23 @@ inductive BodyValid (K : Logic T L) (h : Header) :
       HoleValid K c.before (p ++ ".left") (.bound a n) first →
       HoleValid K c.before (p ++ ".right") (.bound b n) second →
       HoleValid K c.before (p ++ ".apart") (.apart leftIndex rightIndex) distinct →
-      name ∉ live ++ indexedNames p c →
+      indexedTemporary p c live name →
       BodyValid K h (p ++ ".next") (live ++ indexedNames p c) next rest →
       BodyValid K h p live (.elements c x i j n next)
         (unitCall c.target name [.mut (.elem (.loc x) (.copy (.loc i)) first),
           .mut (.elem (.loc x) (.copy (.loc j)) second)] c.posts [distinct] rest)
+
+theorem indexedRename {K : Logic T L} {h : Header} {c : Call T L} {rest : Stmt T L}
+    (valid : BodyValid K h p live (.elements c x i j n next)
+    (unitCall c.target old [.mut (.elem (.loc x) (.copy (.loc i)) first),
+      .mut (.elem (.loc x) (.copy (.loc j)) second)] c.posts [distinct] rest))
+    (fresh : indexedTemporary p c live name) :
+    BodyValid K h p live (.elements c x i j n next)
+      (unitCall c.target name [.mut (.elem (.loc x) (.copy (.loc i)) first),
+        .mut (.elem (.loc x) (.copy (.loc j)) second)] c.posts [distinct] rest) := by
+  cases valid with
+  | elements a b pair one two apart _ k =>
+    exact .elements a b pair one two apart fresh k
 
 /-- The candidate chooses temporary names and proof terms. The plan fixes
 the statement shape. The registered lower rules select drop places and

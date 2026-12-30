@@ -14,7 +14,7 @@ from tempfile import TemporaryDirectory
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
-MODULES = ("RuleSite", "Finish", "FinishSource", "FinishLower", "FinishLogic", "FinishImport")
+MODULES = ("RuleSite", "Finish", "FinishSource", "FinishLower", "FinishLogic", "FinishImport", "FinishGenerated")
 COMPARISON = {"≤": "<", "<": "≤", "≥": ">", ">": "≥", "==": "!=", "!=": "==",
               "=": "≠", "≠": "=", "∈": "∉", "∉": "∈"}
 # Changes in helpers that directly supply a rule's premise.
@@ -135,6 +135,45 @@ def experiment(edit, sources, lean, base_env, work, trees, baseline, phase):
             return {"outcome": "invalid", "detail": str(exc)}
 
 
+def generated(work):
+    lean = command(["lake", "env", "which", "lean"]).strip()
+    env = {**os.environ, "LEAN_PATH": command(["lake", "env", "printenv", "LEAN_PATH"]).strip()}
+    sources = {m: (HERE / f"Reference/{m}.lean").read_text() for m in MODULES}
+    remarks = (
+        ("signed minimum", "Finish", "-(2 ^ (w-1)) ≤ v", "-(2 ^ (w-1)) < v", "core"),
+        ("signed maximum", "Finish", "v < 2 ^ (w-1)", "v ≤ 2 ^ (w-1)", "core"),
+        ("join", "FinishSource", "[valuesOpenJoin,valuesModesBare", "[valuesModesBare", "core"),
+        ("call fact", "FinishLower", "name ∉ live ++ indexedNames p c", "name ∉ live", "experiment"),
+        ("drop glue shadow", "Finish",
+         "if p.world.glueSigs.any (fun (name,_) => (p.world.functions.lookup name).isSome) then",
+         "if false then", "experiment"),
+        ("drop receiver", "Finish", "  dropHeader p.header\n", "", "experiment"),
+        ("by-value contract", "Finish",
+         "  if (w.functions.lookup f).any (fun sig => !sig.finalEquals.isEmpty) then\n"
+         '    .blocked (atType p "fn.contract.final") "by-value call gives outside fragment"\n'
+         "  else\n    typeCall w p f [(.val,arg)]",
+         "  typeCall w p f [(.val,arg)]", "experiment"),
+    )
+    baselines = {phase: by_name([json.loads((work / (phase + ".json")).read_text())])
+                 for phase in ("core", "experiment")}
+
+    def run(change):
+        label, module, old, new, phase = change
+        source = sources[module]
+        assert source.count(old) == 1, label
+        edit = Edit(label, module, source.index(old), old, new, label)
+        result = experiment(edit, sources, lean, env, work, [work / "trees.json"], baselines[phase], phase)
+        hits = result.pop("changed", [])
+        if hits:
+            first = hits[0]
+            result.update(first=1 + int(first["case"].split("_")[1].split(".")[0]),
+                          example=first, differences=len(hits))
+        return label, result
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        return dict(pool.map(run, remarks))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--xtask", type=Path, default=ROOT / "compiler/target/debug/xtask")
@@ -147,7 +186,7 @@ def main():
     args = parser.parse_args()
     if args.jobs < 1:
         parser.error("--jobs must be positive")
-    command(["lake", "build", "Reference.FinishImport"])
+    command(["lake", "build", "Reference.FinishGenerated"])
     lean = command(["lake", "env", "which", "lean"]).strip()
     env = {**os.environ, "LEAN_PATH": command(["lake", "env", "printenv", "LEAN_PATH"]).strip()}
     sources = {m: (HERE / f"Reference/{m}.lean").read_text() for m in MODULES}

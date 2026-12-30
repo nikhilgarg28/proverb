@@ -169,6 +169,9 @@ def indexedNames (p : String) (c : Call T L) : List String :=
   let (left,right) := indexedVersions c.before p
   left :: right :: c.posts
 
+abbrev indexedTemporary (p : String) (c : Call T L) (live : List String) (name : String) : Prop :=
+  name ∉ live ++ indexedNames p c
+
 def savedOperand (name : String) : Operand T L → Operand T L
   | .move _ => .move (.loc name)
   | _ => .copy (.loc name)

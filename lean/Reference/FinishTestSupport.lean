@@ -1,5 +1,6 @@
 import Reference.FinishCore
 import Reference.FinishFixtures
+import Reference.FinishImport
 namespace Reference.Shared.Sample
 
 set_option maxHeartbeats 1200000
@@ -39,6 +40,21 @@ elab "nextEvidence" : tactic => withMainContext do
 
 macro "deriveFile" : tactic => `(tactic| (
   repeat' first | nextEvidence | coreSteps))
+
+open Lean in
+elab "compilerFixture% " path:str index:num : term => do
+  let input ← Elab.Term.elabTerm (← `(include_str $path)) none
+  let .lit (.strVal text) := input | throwError "expected compiler trees"
+  let parsed := do
+    let j ← Json.parse text
+    let kinds ← j.getObjValAs? (Array String) "kinds"
+    let tokens ← j.getObjValAs? (Array Bool) "tokens"
+    let cases ← (← j.getObjVal? "cases").getArr?
+    let some chosen := cases[index.getNat]? | throw "missing case"
+    JsonInput.isolated kinds tokens chosen
+  match parsed with
+  | .ok inputs => return toExpr inputs
+  | .error why => throwError "{path.getString}, case {index.getNat}: {why}"
 
 structure Case where
   name : String

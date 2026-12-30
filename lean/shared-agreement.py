@@ -8,6 +8,8 @@ import json
 import os
 from pathlib import Path
 import random
+import re
+import runpy
 import subprocess
 from tempfile import TemporaryDirectory
 import time
@@ -24,10 +26,11 @@ DROP = """impl Drop for R {
 """
 SWAP = "use std::mem::swap;\n"
 NEEDS = "needs(@(i < 4), @(j < 4), @(i !== j))"
+NO_CORE_CONTROL = "fifth/loop_drop_local.prvb"
 COMPILER_BODIES = (
     ("review/twodrops.prvb", "f"),
     ("fifth/ret_field_drop.prvb", "run"),
-    ("fifth/loop_drop_local.prvb", "run"),
+    (NO_CORE_CONTROL, "run"),
     ("joins/nested_swap.prvb", "run"),
     ("joins/different.prvb", "run"),
     ("joins/both_lets.prvb", "run"),
@@ -35,6 +38,7 @@ COMPILER_BODIES = (
     ("fifth/ret_field_plain.prvb", "run"),
     ("baseline/core-semantics/typed-integer-boundaries.accept.prvb", "minimum"),
     ("fifth/let_call_moves.prvb", "run"),
+    ("fifth/let_call_loop.prvb", "run"),
 )
 
 
@@ -97,91 +101,259 @@ def inspect_bodies(args, work):
     lib, selected, report = (work / n for n in ("library.json", "bodies.json", "kernel.json"))
     command([args.xtask, "shared-library", lib])
     selected.write_text(json.dumps(candidates))
-    command(["lake", "env", "lean", "--run", "SharedCompilerBodiesMain.lean", lib, selected, report], LEAN)
+    command(["lake", "env", "lean", "--run", "SharedCompilerBodiesMain.lean", lib,
+             lib.with_suffix(".terms"), lib.with_suffix(".proof.json"), selected, report], LEAN)
     checks = {row["fixture"]: row for row in json.loads(report.read_text())}
     return [(checks | errors)[name] for name, _ in COMPILER_BODIES]
 
 
 @dataclass(frozen=True)
-class Case:
-    family: str
-    source: str
-    broken: bool
+class Statement:
+    text: str
+    arms: tuple = ()
+
+    def lines(self, depth):
+        pad = "    " * depth
+        if not self.arms:
+            return [pad + self.text]
+        lines = [pad + self.text + " {"]
+        for index, arm in enumerate(self.arms):
+            if index:
+                lines.append(pad + "} else {")
+            for statement in arm:
+                lines.extend(statement.lines(depth + 1))
+        return lines + [pad + "}"]
 
 
-def integer(rng):
-    width = rng.choice((8, 16, 32, 64))
-    signed = rng.choice((True, False))
-    lower, upper = (-(1 << (width - 1)), (1 << (width - 1)) - 1) if signed else (0, (1 << width) - 1)
-    low = rng.choice((True, False))
-    good, bad = (lower, lower - 1) if low else (upper, upper + 1)
-    suffix = f"{'i' if signed else 'u'}{width}"
+class Grow:
+    def __init__(self, rng):
+        self.rng = rng
+        self.scalar = rng.choice(("u32", "u8", "i8", "i16", "i32", "i64"))
+        self.result = rng.choice(("()", self.scalar, self.scalar, "bool"))
+        self.record = rng.random() < .75
+        self.drop = self.record and rng.random() < .55
+        self.echo = rng.random() < .8
+        self.sink = rng.random() < .7
+        self.array = self.scalar == "u32" or rng.random() < .45
+        self.distinct = rng.random() < .9
+        self.next_local = 0
+        self.remaining = rng.randint(4, 11)
 
-    def render(value):
-        return f"fn run() -> {suffix} {{ {value}{suffix} }}\n"
+    def literal(self, ty):
+        if ty == "bool":
+            return self.rng.choice(("true", "false"))
+        if ty == "()":
+            return "()"
+        width, signed = int(ty[1:]), ty.startswith("i")
+        first = -(1 << (width - 1)) if signed else 0
+        last = (1 << (width - signed)) - 1
+        return f"{self.rng.choice((first, last, self.rng.randrange(16)))}{ty}"
 
-    return render(good), render(bad)
+    def expr(self, ty, live):
+        options = [self.literal(ty)]
+        options += [x for x, sort in live.items() if sort == ty]
+        if ty == self.scalar:
+            options += [x + ".n" for x, sort in live.items() if sort == "R"]
+        return self.rng.choice(options)
+
+    def bad_expr(self, ty, live):
+        moved = [x for x, sort in live.items() if sort is None]
+        if moved and self.rng.random() < .5:
+            return self.rng.choice(moved)
+        if ty.startswith("i") and self.rng.random() < .55:
+            limit = 1 << (int(ty[1:]) - 1)
+            return f"{self.rng.choice((-limit - 1, limit))}{ty}"
+        return self.literal(self.scalar if ty == "bool" else "bool")
+
+    def binding(self, ty, expr, live):
+        name = f"v{self.next_local}"
+        self.next_local += 1
+        live[name] = ty
+        return Statement(f"let {name} = {expr};")
+
+    def branch(self, live, depth, in_loop):
+        ends = []
+        arms = []
+        for _ in range(1 + (self.rng.random() < .55)):
+            inner = dict(live)
+            arms.append(self.block(inner, depth + 1, in_loop, self.rng.randint(1, 4)))
+            ends.append(inner)
+        for name in live:
+            if any(end[name] is None for end in ends):
+                live[name] = None
+        condition = self.expr("bool", live)
+        # The fragment lowers condition names rather than boolean literals.
+        if condition in ("true", "false"):
+            condition = self.rng.choice(("c", "d"))
+        return Statement(f"if {condition}", tuple(arms))
+
+    def loop(self, live, depth, in_loop):
+        inner = self.block(dict(live), depth + 1, True, self.rng.randint(1, 4))
+        moved = set()
+
+        def leave():
+            arm = []
+            choices = [x for x, ty in live.items() if ty == "R"]
+            if not in_loop and choices and self.rng.random() < .37:
+                name = self.rng.choice(choices)
+                moved.add(name)
+                if self.sink and self.rng.random() < .65:
+                    arm.append(Statement(f"consume({name});"))
+                else:
+                    arm.append(self.binding("R", name, {}))
+            return arm + [Statement("break;")]
+
+        if depth < 2 and self.rng.random() < .7:
+            right = (
+                leave() if self.rng.random() < .45 else
+                [self.rng.choice((Statement("continue;"), Statement(f"return {self.expr(self.result, live)};")))]
+            )
+            ending = [Statement(f"if {self.rng.choice(('c', 'd'))}", (leave(), right))]
+        else:
+            ending = leave()
+        for name in moved:
+            live[name] = None
+        return Statement("loop", (inner + ending,))
+
+    def block(self, live, depth, in_loop, size):
+        statements = []
+        while self.remaining and len(statements) < size:
+            self.remaining -= 1
+            choice = ["bind", "bind"]
+            if self.echo and any(t == self.scalar for t in live.values()):
+                choice += ["call"]
+            owned = [x for x, ty in live.items() if ty == "R" and not in_loop]
+            if owned:
+                choice += ["move"] + (["consume"] if self.sink else [])
+            if self.array:
+                choice += ["swap"]
+            if depth < 3:
+                choice += ["if", "if"] + (["loop"] if self.remaining > 2 else [])
+            action = self.rng.choice(choice)
+            wrong = self.rng.random() < .095
+            if action == "bind":
+                ty = self.rng.choice((self.scalar, self.scalar, "bool"))
+                if wrong:
+                    statements.append(Statement(f"let v{self.next_local}: {ty} = {self.bad_expr(ty, live)};"))
+                    live[f"v{self.next_local}"] = ty
+                    self.next_local += 1
+                else:
+                    statements.append(self.binding(ty, self.expr(ty, live), live))
+            elif action == "call":
+                actual = "c" if wrong else self.rng.choice([x for x, t in live.items() if t == self.scalar])
+                statements.append(self.binding(self.scalar, f"echo({actual})", live))
+            elif action in ("move", "consume"):
+                name = self.rng.choice(owned)
+                operand = self.rng.choice([x for x, ty in live.items() if ty is None] or ["c"]) if wrong else name
+                live[name] = None
+                statements.append(Statement(f"consume({operand});") if action == "consume" else self.binding("R", operand, live))
+            elif action == "swap":
+                end = "i" if wrong else "j"
+                statements.append(Statement(f"swap(&mut xs[i], &mut xs[{end}]);"))
+            elif wrong and self.rng.random() < .25:
+                statements += [Statement(f"return {self.expr(self.result, live)};"), Statement(f"let v{self.next_local} = false;")]
+                break
+            else:
+                statements.append(self.branch(live, depth, in_loop) if action == "if" else self.loop(live, depth, in_loop))
+        return statements
+
+    def program(self):
+        live = {"c": "bool", "d": "bool", "a": self.scalar}
+        declarations = []
+        if self.record:
+            declarations.append(f"struct R {{ n: {self.scalar} }}")
+            if self.drop:
+                declarations.append(DROP)
+            live.update(r="R", s="R")
+        if self.echo:
+            declarations.append(f"fn echo(a: {self.scalar}) -> {self.scalar} {{ a }}")
+        if self.record and self.sink:
+            declarations.append("fn consume(r: R) {}")
+        params = [f"{x}: {t}" for x, t in live.items()]
+        needs = ""
+        if self.array:
+            declarations.append(SWAP)
+            params += ["xs: &mut [u32; 4]", "i: usize", "j: usize"]
+            needs = NEEDS if self.distinct else "needs(@(i < 4), @(j < 4))"
+        body = self.block(live, 0, False, self.rng.randint(2, 8))
+        if self.rng.random() < .25:
+            arms = tuple([Statement(self.expr(self.result, live))] for _ in range(2))
+            body.append(Statement(f"if {self.rng.choice(('c', 'd'))}", arms))
+        elif self.result != "()":
+            # Scalar calls in tail position are a separate lowering from binding a call.
+            value = self.expr(self.result, live)
+            if self.echo and self.result == self.scalar and value in live and self.rng.random() < .3:
+                value = f"echo({value})"
+            body.append(Statement(value))
+        if self.rng.random() < .25:
+            edit_block(self.rng, body)
+        head = f"fn run({', '.join(params)}) -> {self.result} {needs}"
+        declarations.extend(Statement(head, (body,)).lines(0))
+        return "\n".join(declarations) + "\n"
 
 
-def calls(rng):
-    callee = rng.choice(("apply", "invoke", "read_back"))
-    seed = rng.randrange(7)
-    pre = f"fn {callee}(a: u32) -> u32 {{ a }}\nfn keep(a: u32) {{}}\n"
-    end = rng.choice((f"let b = {callee}(a); b", f"{callee}(a)"))
-    valid = pre + f"fn run() -> u32 {{ let a = {seed}u32; keep(a); {end} }}\n"
-    return valid, valid.replace(f"{seed}u32", "true", 1)
+LOCAL = re.compile(r"\bv\d+\b")
 
 
-def fields(rng):
-    if rng.choice((True, False)):
-        good = ("struct Item { n: u32 }\nstruct R { item: Item }\n"
-                "fn run(r: R) -> Item { r.item }\n")
-        return good, good.replace("fn run", DROP + "fn run")
-    n = rng.randrange(20)
-    pre = "struct R { n: u32 }\n" + (DROP if rng.choice((True, False)) else "")
-    good = pre + f"fn run(r: R) -> u32 {{ let n = r.n; let marker = {n}u32; n }}\n"
-    return good, good.replace("r.n", "r.missing")
+def edit_block(rng, body):
+    blocks = [body]
+    for block in blocks:
+        blocks.extend(arm for stmt in block for arm in stmt.arms if isinstance(arm, list))
+    block = rng.choice([block for block in blocks if block])
+    index = rng.randrange(len(block))
+    op = rng.randrange(4)
+    if op == 0:
+        del block[index]
+    elif op == 1 and block[index].text.endswith(";"):
+        block.insert(index, block[index])
+    elif op == 2 and index + 1 < len(block) and all(s.text.endswith(";") or s.arms for s in block[index:index + 2]):
+        block[index], block[index + 1] = block[index + 1], block[index]
+    elif op == 3:
+        stmt = block[index]
+        head, sep, value = stmt.text.partition(" = ")
+        if not sep:
+            head, value = "", head
+        value = LOCAL.sub(rng.choice(("a", "c", "r")), value, count=1)
+        block[index] = Statement(head + sep + value, stmt.arms)
 
 
-def branches(rng):
-    name = rng.choice(("a", "item", "owned"))
-    pre = "struct R { n: u32 }\n" + DROP + "\nfn consume(r: R) {}\n"
-    arm = rng.choice(("if c { consume(r); }", "if c {} else { consume(r); }"))
-    good = pre + f"fn run(c: bool, r: R) {{ let {name} = r.n; {arm} }}\n"
-    return good, good[:good.rindex("}")] + " let after = r.n; }\n"
+def structural_text(source):
+    names = {}
+    source = LOCAL.sub(lambda m: names.setdefault(m[0], f"v{len(names)}"), source)
+    source = re.sub(r"(?<!\w)-?\d+(?:[ui](?:8|16|32|64|128|size))?\b", "#", source)
+    source = re.sub(r"\b[ui](?:8|16|32|64|128|size)\b", "integer", source)
+    return "".join(source.split())
 
 
-def loops(rng):
-    head = "fn run(c: bool) { loop { if c { break; } else { continue; } } }\n"
-    if rng.choice((True, False)):
-        head = head.replace("if c", "let one = true; if c")
-    return head, head.replace("break;", "break; let unreachable = true;")
-
-
-def indexes(rng):
-    call = "swap(&mut xs[i], &mut xs[j]);"
-    region = rng.choice((call, f"if c {{ {call} }}", f"loop {{ {call} break; }}"))
-    good = SWAP + f"fn run(c: bool, xs: &mut [u32; 4], i: usize, j: usize) {NEEDS} {{ {region} }}\n"
-    return good, good.replace("xs[j]", "xs[i]")
-
-
-def conditional_returns(rng):
-    a, b = (rng.randrange(16) for _ in range(2))
-    left = f"fn run(c: bool) -> u32 {{ if c {{ {a}u32 }} else"
-    return f"{left} {{ {b}u32 }} }}\n", f"{left} {{ false }} }}\n"
-
-
-FAMILIES = (integer, calls, fields, branches, loops, indexes, conditional_returns)
+UNCOVERED = {
+    ("types.primitive", "contract operand types"): "indexed contracts use correctly typed parameters",
+    ("types.primitive", "integer type choice"): "generated integers have explicit suffixes",
+    ("ops.int.neg", "signed negation"): "unsigned literals are nonnegative",
+    ("types.struct.literal", "literal fields"): "records enter as parameters, rather than aggregate literals",
+    ("values.element.move", "element can be copied"): "the generator borrows, but does not move array elements",
+    ("types.array", "array element type"): "array elements stay u32 through swap",
+    ("ops.statement.value", "statement result"): "scalar call results are used or bound",
+    ("ops.statement.result", "statement result"): "mutations rarely leave an isolated value in statement position",
+    ("types.class.copy", "Copy declaration"): "the generator declares no explicit Copy derives",
+    ("mod.names.collision", "distinct declarations"): "generated declaration names are fresh",
+    ("types.decl.finite", "finite inline records"): "record fields are scalars",
+    ("values.open.join", "join agreement"): "construction tracks moves and avoids reusing partially moved roots",
+    ("values.open.owned", "owned field access"): "record field reads copy scalar fields",
+    ("values.local", "initialized local"): "each generated let has an initializer",
+    ("ops.loop", "loop target"): "generated transfers reside within loops",
+}
 
 
 def generate(seed, count):
     rng = random.Random(seed)
-    cases = []
+    cases, seen = [], set()
     while len(cases) < count:
-        family = rng.choice(FAMILIES)
-        good, broken = family(rng)
-        cases += [Case(family.__name__, good, False), Case(family.__name__, broken, True)]
-    return cases[:count]
+        source = Grow(rng).program()
+        shape = structural_text(source)
+        if shape not in seen:
+            cases.append(source)
+            seen.add(shape)
+    return cases
 
 
 def export_inputs(args, directory, trees):
@@ -190,7 +362,7 @@ def export_inputs(args, directory, trees):
 
 def model_verdicts(trees, output, phase):
     command(["lake", "env", "lean", "--run", "FinishVerdictMain.lean", phase, trees, output], LEAN)
-    return {row["name"]: row for row in json.loads(output.read_text())["cases"]}
+    return json.loads(output.read_text())
 
 
 def category(source, core, actual):
@@ -203,47 +375,84 @@ def category(source, core, actual):
     return actual["verdict"] if actual["verdict"] == "unavailable" else core["verdict"]
 
 
-def evaluate(args, work, cases, pool):
+def recognize_split_breaks(trees, work, rows):
+    candidates = {
+        row["name"]: row for row in rows if row["result"] == "different"
+        and row["model"] == "accept" and row["compiler"]["driver"]["detail"] == ["P0305"]
+    }
+    if not candidates:
+        return
+    exported = json.loads(trees.read_text())
+    exported["cases"] = [case for case in exported["cases"] if case["name"] in candidates]
+    input_path = work / "break-input.json"
+    input_path.write_text(json.dumps(exported))
+    result = model_verdicts(input_path, work / "break-result.json", "break-plan")
+    for row in result["cases"]:
+        if row.get("split"):
+            candidates[row["name"]]["result"] = "known-difference"
+            candidates[row["name"]]["reason"] = "Drop value split across break exits"
+
+
+def evaluate(args, work, cases):
     directory = work / "cases"
     directory.mkdir(exist_ok=True)
     paths = []
     for i, case in enumerate(cases):
         path = directory / f"case_{i:05d}.prvb"
-        path.write_text(case.source)
+        path.write_text(case)
         paths.append(path)
     trees = work / "trees.json"
     export_inputs(args, directory, trees)
-    actual = pool.map(lambda path: compiler_verdict(args, path), paths)
-    source = model_verdicts(trees, work / "source.json", "source")
-    core = model_verdicts(trees, work / "core.json", "core")
+    paths_file, rust = work / "paths.json", work / "rust.json"
+    paths_file.write_text(json.dumps([str(path) for path in paths]))
+    command([args.xtask, "shared-check", paths_file, rust, "--jobs", str(args.jobs)])
+    actual = json.loads(rust.read_text())
+    source = {row["name"]: row for row in model_verdicts(trees, work / "source.json", "source")["cases"]}
+    outcome = model_verdicts(trees, work / "core.json", "core")
+    core = {row["name"]: row for row in outcome["cases"]}
     rows = []
     for path, case, seen in zip(paths, cases, actual, strict=True):
         front, verdict = source[path.name], core[path.name]
+        failed = [check for check in verdict.get("checks", []) if not check["passed"]]
+        isolated = [(failed[0]["rule"], failed[0]["part"])] if (
+            len(failed) == 1 and verdict["verdict"] == "reject" and verdict["detail"] == [failed[0]["rule"]]
+        ) else []
+        comparison = category(front, verdict, seen)
+        if comparison == "different":
+            # Keep the driver diagnostic on disagreements with the testkit path.
+            seen["driver"] = compiler_verdict(args, path)
         rows.append({
-            "name": path.name, "family": case.family, "broken": case.broken,
+            "name": path.name,
             "source": front["verdict"], "model": verdict["verdict"], "detail": verdict["detail"],
-            "compiler": seen, "result": category(front, verdict, seen),
+            "compiler": seen, "result": category(front, verdict, seen), "isolated": isolated,
         })
-    return directory, rows
+    recognize_split_breaks(trees, work, rows)
+    return directory, rows, outcome["checkParts"]
 
 
-def certify(directory, rows, work, seed, limit):
+def certify(rows, work, seed, limit, jobs):
     pool = [row["name"] for row in rows if row["model"] == "accept"]
     names = random.Random(seed).sample(pool, min(limit, len(pool)))
     if not names:
         return names
+    exported = json.loads((work / "trees.json").read_text())
+    by_name = {case["name"]: case for case in exported["cases"]}
+    exported["cases"] = [by_name[name] for name in names]
+    (work / "certified.json").write_text(json.dumps(exported))
     tests = [
         "import Reference.FinishTestSupport", "",
         "namespace Reference.Shared.Sample", "set_option maxHeartbeats 1200000",
         "set_option maxRecDepth 8000", "",
     ]
-    for index, name in enumerate(names):
-        filename = os.path.relpath(directory / name, work)
-        tests.append(f'witness generated_{index} from fixture% {json.dumps(filename)} expect none')
-    tests.append("end Reference.Shared.Sample")
-    file = work / "GeneratedAgreement.lean"
-    file.write_text("\n".join(tests) + "\n")
-    command(["lake", "env", "lean", file], LEAN)
+    def check(start):
+        witnesses = [f'witness generated_{index} from compilerFixture% "certified.json" {index} expect none'
+                     for index in range(start, min(start + 10, len(names)))]
+        file = work / f"GeneratedAgreement{start}.lean"
+        file.write_text("\n".join(tests + witnesses + ["end Reference.Shared.Sample"]) + "\n")
+        command(["lake", "env", "lean", file], LEAN)
+
+    with ThreadPoolExecutor(max_workers=min(jobs, 4)) as pool:
+        list(pool.map(check, range(0, len(names), 10)))
     return names
 
 
@@ -259,18 +468,18 @@ def format_source(args, source):
     return result.stdout
 
 
-def shrink(args, work, case, wanted, pool):
+def shrink(args, work, case, wanted):
     """Delete chunks of lines while the two verdicts still disagree in the same way."""
-    lines = case.source.splitlines(keepends=True)
+    lines = case.splitlines(keepends=True)
     chunks = 2
     while len(lines) >= 2:
         size = (len(lines) + chunks - 1) // chunks
         options = [lines[:i] + lines[i + size:] for i in range(0, len(lines), size)]
         options = [candidate for candidate in options if candidate]
-        candidates = [Case(case.family, "".join(candidate), case.broken) for candidate in options]
+        candidates = ["".join(candidate) for candidate in options]
         # A fresh directory ensures every exported path belongs to this round.
         with TemporaryDirectory(prefix="shrink-", dir=work) as round_dir:
-            _, observed = evaluate(args, Path(round_dir), candidates, pool)
+            _, observed, _ = evaluate(args, Path(round_dir), candidates)
         smaller = next((s for s, row in zip(options, observed, strict=True) if difference(row) == wanted), None)
         if smaller is not None:
             lines, chunks = smaller, max(2, chunks - 1)
@@ -291,12 +500,15 @@ def main():
     parser.add_argument("--certificates", type=int, default=50)
     parser.add_argument("--jobs", type=int, default=8)
     parser.add_argument("--no-shrink", action="store_true")
+    parser.add_argument("--mutations", action="store_true", help="replay the generated inputs against the known bugs")
     parser.add_argument("--out", type=Path)
     args = parser.parse_args()
     if args.cases < 1 or args.jobs < 1 or args.certificates < 0:
         parser.error("provide positive case and job counts and a nonnegative certificate count")
     args.xtask, args.proverb = args.xtask.resolve(), args.proverb.resolve()
-    targets = ["Proverb.CoreSpec.Export"] if args.bodies else ["Reference.FinishImport", "Reference.FinishTestSupport"]
+    targets = ["Proverb.CoreSpec.Export", "Proverb.ProofLibrary"] if args.bodies else [
+        "Reference.FinishGenerated", "Reference.FinishTestSupport",
+    ]
     command(["lake", "build", *targets], LEAN)
     with TemporaryDirectory(prefix="proverb-agreement-") as temp:
         work = Path(temp)
@@ -304,32 +516,74 @@ def main():
             rows = inspect_bodies(args, work)
             summary = {"bodies": rows}
             print(json.dumps(rows, indent=2))
-            failed = any(row["kernel"] != "accept" for row in rows)
+            failed = any(
+                "error[P0305]" not in row["detail"] if row["fixture"] == NO_CORE_CONTROL
+                else row["kernel"] != "accept"
+                for row in rows
+            )
         else:
             print(f"seed {args.seed}, {args.cases} generated programs", flush=True)
             cases = generate(args.seed, args.cases)
             start = time.monotonic()
-            with ThreadPoolExecutor(max_workers=args.jobs) as pool:
-                directory, rows = evaluate(args, work, cases, pool)
-                counts = dict(Counter(row["result"] for row in rows))
-                elapsed = round(time.monotonic() - start, 2)
-                print(f"{len(rows)} comparisons in {elapsed}s: {counts}", flush=True)
-                verified = certify(directory, rows, work, args.seed, args.certificates)
-                print(f"{len(verified)} Core certificates", flush=True)
-                examples = {}
-                for case, row in zip(cases, rows, strict=True):
-                    if row["result"] in ("different", "core-refusal"):
-                        examples.setdefault(difference(row), (case, row))
-                for signature, (case, row) in examples.items():
-                    formatted = Case(case.family, format_source(args, case.source), case.broken)
-                    source = formatted.source
-                    if not args.no_shrink:
-                        source = format_source(args, shrink(args, work, formatted, signature, pool))
-                    row["example"] = source
-                    print(f"\n{row['name']} ({row['result']})\n{source}", end="", flush=True)
-                summary = {"seed": args.seed, "seconds": elapsed, "counts": counts,
-                           "certificates": verified, "cases": rows}
-                failed = any(counts.get(k, 0) for k in ("different", "core-refusal", "unavailable"))
+            _, rows, checks = evaluate(args, work, cases)
+            counts = dict(Counter(row["result"] for row in rows))
+            elapsed = round(time.monotonic() - start, 2)
+            print(f"{len(rows)} comparisons in {elapsed}s: {counts}", flush=True)
+            shapes = len({structural_text(case) for case in cases})
+            accepted = sum(row["model"] == "accept" for row in rows)
+            isolated = Counter(tuple(check) for row in rows for check in row["isolated"])
+            check_counts = [{"rule": rule, "part": part, "isolated": isolated[(rule, part)]}
+                            for rule, part in checks]
+            print(f"{shapes} distinct structures, {accepted} model accepts", flush=True)
+            for check in check_counts:
+                if check["isolated"] < 5:
+                    check["reason"] = UNCOVERED.get((check["rule"], check["part"]), "no further isolated case generated")
+                    print(f'{check["rule"]} / {check["part"]}: {check["isolated"]} isolated failures ({check["reason"]})')
+            variants = model_verdicts(work / "trees.json", work / "experiment.json", "experiment")
+            alternates = Counter((kind, verdict)
+                                 for row in variants["cases"] if row["verdict"] == "experiment"
+                                 for kind, verdict in row["detail"][1])
+            alternate_counts = [{"name": kind, "verdict": verdict, "count": n}
+                                for (kind, verdict), n in sorted(alternates.items())]
+            for check in alternate_counts:
+                print(f'{check["name"]} alternate: {check["count"]} {check["verdict"]}', flush=True)
+            examples = {}
+            for case, row in zip(cases, rows, strict=True):
+                if row["result"] in ("different", "core-refusal", "known-difference"):
+                    examples.setdefault(difference(row), (case, row))
+            for signature, (case, row) in examples.items():
+                formatted = format_source(args, case)
+                source = formatted
+                if not args.no_shrink:
+                    source = format_source(args, shrink(args, work, formatted, signature))
+                row["example"] = source
+                print(f"\n{row['name']} ({row['result']})\n{source}", end="", flush=True)
+            summary = {"seed": args.seed, "seconds": elapsed, "counts": counts, "structures": shapes,
+                       "accepted": accepted, "checks": check_counts,
+                       "alternates": alternate_counts, "cases": rows}
+            first = next((n for n, row in enumerate(rows, 1) if row["result"] == "known-difference"), None)
+            if first is not None:
+                print(f"Drop split across break exits: found at program {first}", flush=True)
+            summary["first_known_difference"] = first
+            failed = any(counts.get(k, 0) for k in ("different", "core-refusal", "unavailable"))
+            failed |= any(verdict in ("core-refusal", "rewrite-error") for _, verdict in alternates)
+            if args.mutations:
+                mutations = runpy.run_path(str(LEAN / "shared-mutations.py"))["generated"](work)
+                summary["mutations"] = mutations
+                for label, result in mutations.items():
+                    print(f'{label}: {result["outcome"]} at {result.get("first", "-")}', flush=True)
+                failed |= any(result["outcome"] != "detected" for result in mutations.values())
+            cert_start = time.monotonic()
+            try:
+                verified = certify(rows, work, args.seed, args.certificates, args.jobs)
+            except subprocess.CalledProcessError as error:
+                summary["certificate_error"] = str(error)
+                failed = True
+            else:
+                cert_seconds = round(time.monotonic() - cert_start, 2)
+                print(f"{len(verified)} Core certificates in {cert_seconds}s", flush=True)
+                summary["certificates"] = verified
+                summary["certificate_seconds"] = cert_seconds
     if args.out:
         args.out.write_text(json.dumps(summary, indent=2) + "\n")
     return int(failed)

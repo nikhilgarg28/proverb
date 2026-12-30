@@ -1,4 +1,4 @@
-import Reference.FinishImport
+import Reference.FinishGenerated
 
 /-! Run shared-stage verdicts on compiler trees without importing the
 certificate tactics or their corpus modules. The Core verdict calls the
@@ -7,7 +7,7 @@ namespace Reference.Shared.VerdictTool
 open Lean
 
 inductive Phase where
-  | typing | typingValid | source | lower | core
+  | typing | typingValid | source | lower | core | experiment | breakPlan
 
 def phaseOf : String → Option Phase
   | "typing" => some .typing
@@ -15,6 +15,8 @@ def phaseOf : String → Option Phase
   | "source" => some .source
   | "lower" => some .lower
   | "core" => some .core
+  | "experiment" => some .experiment
+  | "break-plan" => some .breakPlan
   | _ => none
 
 structure Result where
@@ -36,7 +38,7 @@ def runPhase (phase : Phase) (p : Input) : Result :=
       let t ← typing p
       source logic (sourceRules logic) t : Build _).run allRules Work.done)
   | .lower => collect (program logic search p)
-  | .core =>
+  | .core | .experiment | .breakPlan =>
     let w := program logic search p
     collect w (checkedCore p w)
 
@@ -50,26 +52,23 @@ def verdictJson : Status → String × List String
   | some (.silent part) => ("silent",[part])
   | some (.conflict part a b) => ("conflict",[part,a,b])
 
-def isolated (kinds : Array String) (tokens : Array Bool) (j : Json) : Except String (List Input) := do
-  let #[pkg] ← (← j.getObjVal? "packages").getArr? | throw "multiple packages or no package"
-  let files ← (← pkg.getObjVal? "files").getArr?
-  unless files.size == 1 do throw "multiple source files or no source"
-  if (← files[0]!.getObjValAs? Nat "syntaxErrors") != 0 then throw "compiler syntax error"
-  let p ← Reference.packageOfJson kinds tokens pkg
-  let #[f] := p.files | throw "multiple source files or no source"
-  if f.block.isSome then throw "split module"
-  if f.elems.any (fun e => e.kind == "Error") then throw "compiler syntax error"
-  JsonInput.convert f
-
 def resultFor (phase : Phase) (kinds : Array String) (tokens : Array Bool) (j : Json) :
     Except String Json := do
   let name ← j.getObjValAs? String "name"
-  match isolated kinds tokens j with
+  match JsonInput.isolated kinds tokens j with
   | .error why =>
     let gap := why.startsWith "gap: "
     return Json.mkObj [("name",toJson name),("verdict",toJson (if gap then "gap" else "unsupported")),
       ("detail",toJson [if gap then (why.drop 5).toString else why])]
   | .ok inputs =>
+    if let .breakPlan := phase then
+      return Json.mkObj [("name",toJson name),("split",toJson (inputs.any Sample.hasSplitBreak))]
+    if let .experiment := phase then
+      let variants := inputs.flatMap Sample.admissionVariants |>.map fun (label, v) =>
+        (label,verdictJson (Sample.checkedStatus v))
+      let alternates := inputs.flatMap Sample.alternateChecks
+      return Json.mkObj [("name",toJson name),("verdict",toJson "experiment"),
+        ("detail",toJson (variants,alternates))]
     let results := inputs.map (runPhase phase)
     let statuses := results.filterMap (·.status)
     let errors := statuses.find? fun
@@ -110,7 +109,7 @@ end Reference.Shared.VerdictTool
 
 def main (args : List String) : IO UInt32 := do
   let [name,input,output] := args | do
-    IO.eprintln "usage: FinishVerdictMain typing|typing-valid|source|lower|core input.json output.json"
+    IO.eprintln "usage: FinishVerdictMain typing|typing-valid|source|lower|core|experiment input.json output.json"
     return 2
   let some phase := Reference.Shared.VerdictTool.phaseOf name | do
     IO.eprintln s!"unknown phase {name}"

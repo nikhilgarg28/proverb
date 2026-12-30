@@ -154,7 +154,7 @@ def main():
         if args.fixtures:
             export.append("--fixtures")
         subprocess.run(export, cwd=ROOT, check=True)
-        subprocess.run(["lake", "build", "Reference.FinishImport"], cwd=HERE, check=True)
+        subprocess.run(["lake", "build", "Reference.FinishGenerated"], cwd=HERE, check=True)
         subprocess.run(["lake", "env", "lean", "--run", "FinishVerdictMain.lean",
                         args.phase, trees, output], cwd=HERE, check=True)
         evaluated = json.loads(output.read_text())
