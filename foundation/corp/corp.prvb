@@ -1711,7 +1711,7 @@ pub struct Claim<K: ?Discard + ?Send, I: ?Send + Logical + Copy, G: ?Discard + ?
     >,
 }
 
-impl<K: ?Discard, I: Logical + Copy, G: ?Discard, i: I> Claim<K, I, G, i> {
+impl<K: ?Discard + ?Send, I: ?Send + Logical + Copy, G: ?Discard + ?Send, i: I> Claim<K, I, G, i> {
     // The state is smaller than the claim that holds it.
     pub logic fn smaller(c: Snap<Self>, f: Snap<G> -> Nat) -> @(
         f(c.state) < Self::measure_by(c, f)
