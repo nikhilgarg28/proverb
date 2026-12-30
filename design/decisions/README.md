@@ -398,6 +398,7 @@ when it is out of date.
 | [RFC 0204 is accepted: a claim has a way only to what lies there](rfc-0204-accepted.md) | 2026-12-30 06:52Z | `types.owner`, `types.owner.circle` | — |
 | [RFC 0205 is accepted: one trusted function names a value that is proven to exist](rfc-0205-accepted.md) | 2026-12-30 06:52Z | `logic.choice` | — |
 | [RFC 0210 is accepted: constants need no declaration in the core](rfc-0210-accepted.md) | 2026-12-30 16:18Z | `core.syntax.const.item`, `core.check.const.item`, `const.impl.projected`, `const.eval.order`, `core.check.trait.acyclic` | — |
+| [RFC 0211 is accepted: const parameters of any plain type in the core](rfc-0211-accepted.md) | 2026-12-30 18:08Z | `core.syntax.const.arg`, `core.check.const.arg`, `core.check.static-addr`, `core.dyn.static`, `types.param.const` | — |
 | [RFCs 0004-0007, 0009, 0010 accepted (spellings, numerics, organisation, generic declarations, i128, shared reference models)](rfcs-0004-0007-0009-0010-accepted.md) | before 2026-12-08 | ch02-07, 16, 17 | D2 |
 | [RFC 0008 (explicit unfolding) and RFC 0011 (local proof assumptions) proposed, never accepted; ch11/ch16/ch22 cite them](rfcs-0008-0011-proposed-not-accepted.md) | before 2026-12-08 | ch11, 16, 22 | D3 |
 | [RFCs 0028 (grammar), 0029 (patterns), 0035 (comparison chains), 0031 (recursive logical types), 0036 (proof slots), 0038 accepted](rfcs-0028-0029-0031-0035-0036-0038-accepted.md) | 2026-12-09 | ch30, 31, 33, 36, 37, 13 | D12 |
