@@ -1,6 +1,5 @@
 //~ question: Does a tuple with a component that is not `Send` meet `Drop` in generic code?
 //~ spec: values.drop.discard, values.drop.param
-//~ rfc: 0049
 
 use foundation::marker::OneThread;
 use std::marker::Drop;

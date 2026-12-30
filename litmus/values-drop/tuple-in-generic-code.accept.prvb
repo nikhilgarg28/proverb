@@ -1,6 +1,5 @@
 //~ question: Does generic code drop a tuple of vectors, and a `Vec` of such tuples, through the bound `T: Drop`?
 //~ spec: values.drop.discard, values.drop.call, mem.containers.drop
-//~ rfc: 0049
 
 use std::alloc::Malloc;
 use std::marker::Drop;
