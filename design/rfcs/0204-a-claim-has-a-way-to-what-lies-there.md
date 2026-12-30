@@ -130,7 +130,7 @@ In a copy of std and foundation, checked by the compiler of PR 864 with the buil
 - Four threads that add to one `Arc<Mutex<u64>>` 800,000 times end with the right sum, on all three backends.
 
 This `Mutex` is an experiment. It can be made, taken apart, and have its value replaced or added to. The lock block,
-`Guard` and `try_lock` weren't tried, and its value must have a size. It rests on one more trusted function, which is a question of its own.
+`Guard` and `try_lock` weren't tried, and its value must have a size. It rests on the trusted function of RFC 0205.
 
 ## Rules
 
