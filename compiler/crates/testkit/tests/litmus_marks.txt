@@ -699,7 +699,7 @@ machine/claim-stale-after-write.reject.prvb:103 P0312: reported
 machine/claim-swap-states.reject.prvb:21 P0313: wrong: reports P0100
 machine/claim-to-a-generic-function.reject.prvb:11 P0336: reported
 machine/claim-to-another-number.reject.prvb:64 P0312: reported
-machine/claim-to-another-type.reject.prvb:144 P0312: reported
+machine/claim-to-another-type.reject.prvb:142 P0312: reported
 machine/claim-with-question-mark.reject.prvb:11 P0336: reported
 machine/claim-without-invariant.reject.prvb:22 P0312: reported
 machine/claim-write-other-field.reject.prvb:103 P0312: reported

@@ -270,21 +270,23 @@ fn final_of_a_mutable_accessor_result_is_known_at_release() {
     }
 }
 
-/// M1-24. An equation alone cannot transport a proof: the proof says that
-/// it reads the definition (`unfold!`).
+/// M1-24. An equation with an opened body is a fact, which a hole uses
+/// (`logic.hole.equal`): without it, or with another body, the call stays
+/// closed. A proof can also open the definition itself (`unfold!`).
 #[test]
-fn an_equation_alone_does_not_open_a_definition() {
+fn an_opening_is_a_fact_a_hole_uses() {
     let source = frozen_source("7f242ccf78dfd63531f9");
+    expect_accepted(&source);
     let opened = source.replace("; _", "; prove!(unfold!(relation(n)))");
     assert_ne!(source, opened);
     expect_accepted(&opened);
     for (original, replacement) in [
-        ("", ""),
         ("let h = prove!(relation(n) === unfold!(relation(n))); ", ""),
         ("n === n", "n === 0"),
         ("@(relation(n))", "@(relation(0))"),
     ] {
         let changed = source.replace(original, replacement);
+        assert_ne!(source, changed);
         let report = litmus::report(&changed);
         let errors: Vec<_> = report.all().collect();
         assert_eq!(errors.len(), 1, "{changed}");
