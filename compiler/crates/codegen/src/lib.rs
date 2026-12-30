@@ -1,4 +1,5 @@
 //! Shared backend preparation. This is an invariant check, not a proof checker.
+pub mod c_call;
 mod entry;
 mod foreign;
 pub use foreign::{

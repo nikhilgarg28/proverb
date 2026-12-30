@@ -459,7 +459,7 @@ impl Lower<'_> {
             match pass {
                 Pass::Void => (),
                 Pass::Scalar(_) | Pass::Pointer => args.push(v.v.clone()),
-                Pass::Stack(_) => {
+                Pass::Stack(_) | Pass::Copy => {
                     // A field may be only four-byte aligned. The SysV byval
                     // pointer promises an eight-byte-aligned copy, not extra
                     // alignment on the source field.
@@ -473,7 +473,10 @@ impl Lower<'_> {
                 }
                 Pass::ForeignSlice => args.extend(self.foreign_parts(v)),
                 Pass::Words(words) => args.extend(self.words(v, words)),
-                Pass::Chunks(n) => args.extend(self.chunks(v, *n)),
+                Pass::Chunks { count, skipped } => {
+                    args.extend(vec!["undef".into(); *skipped]);
+                    args.extend(self.chunks(v, *count));
+                }
             }
         }
         let args = abi
@@ -508,7 +511,7 @@ impl Lower<'_> {
                 };
                 self.store_words(&ptr, words, &values);
                 ptr
-            } else if let Pass::Chunks(n) = abi.result {
+            } else if let Pass::Chunks { count: n, .. } = abi.result {
                 let ptr = self.stack(result);
                 for i in 0..n {
                     let chunk = if n == 1 {
@@ -558,7 +561,7 @@ impl Lower<'_> {
                 };
                 self.ins(format!("ret {all} {result}"));
             }
-            Pass::Chunks(n) => {
+            Pass::Chunks { count: n, .. } => {
                 let chunks = self.chunks(&v, n);
                 if n == 1 {
                     self.ins(format!("ret i64 {}", chunks[0]));
@@ -582,7 +585,7 @@ impl Lower<'_> {
                 let b = self.expr(format!("insertvalue {{ ptr, i64 }} {a}, i64 {len}, 1"));
                 self.ins(format!("ret {{ ptr, i64 }} {b}"));
             }
-            Pass::Stack(_) | Pass::Slice(_) => unreachable!(),
+            Pass::Stack(_) | Pass::Copy | Pass::Slice(_) => unreachable!(),
         }
     }
     fn value(&mut self, v: &Value, expected: TypeId) -> Val {
@@ -1401,7 +1404,7 @@ impl Lower<'_> {
                 continue;
             }
             match pass {
-                Pass::Scalar(_) | Pass::Pointer | Pass::Stack(_) => {
+                Pass::Scalar(_) | Pass::Pointer | Pass::Copy | Pass::Stack(_) => {
                     // what C sees of a value starts at the value's address
                     let ty = if self.abi.foreign {
                         self.p.c_value(ty).1
@@ -1424,7 +1427,8 @@ impl Lower<'_> {
                     self.store_words(&ptr, &words, &values);
                     next += words.len();
                 }
-                Pass::Chunks(n) => {
+                Pass::Chunks { count: n, skipped } => {
+                    next += skipped;
                     for i in 0..n {
                         let p = self.offset(&ptr, i as u32 * 8);
                         self.ins(format!("store i64 %a{}, ptr {p}, align 8", next + i));

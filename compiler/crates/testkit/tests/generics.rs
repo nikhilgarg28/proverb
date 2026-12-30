@@ -488,7 +488,7 @@ fn permissions_must_agree_only_on_paths_that_continue() {
         ("while b { <S as Sink>::take<k>(); continue; }", "P0224"),
         (
             "loop { if b { break; } <S as Sink>::take<k>(); break; }",
-            "P0224",
+            "P0311",
         ),
     ] {
         let variant = source.replace("if b { <S as Sink>::take<k>(); return; }", body);

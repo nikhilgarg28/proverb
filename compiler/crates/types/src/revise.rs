@@ -613,6 +613,7 @@ impl Sigs {
     fn remove(&mut self, d: &Declared) {
         let Some(id) = d.item else { return };
         self.adts.remove(&id);
+        self.foreign_adts.remove(&id);
         self.held_inline.remove(&id);
         self.reached.remove(&id);
         self.traits.remove(&id);
@@ -726,7 +727,7 @@ impl Sigs {
         }
         revised.gone_impls.sort_unstable_by_key(|(_, id)| id.0);
         for (id, adt) in adts {
-            self.adts.insert(id, adt);
+            self.insert_adt(id, adt);
         }
         for (id, mut tr) in traits {
             let functions = tr.constants.iter_mut().flat_map(ConstantFns::iter_mut);
