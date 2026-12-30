@@ -14241,6 +14241,13 @@ fn proof_hole_packages_reach_their_decided_verdicts() {
     assert_eq!(packages_reach_their_verdicts("proof-holes", &[]), 33);
 }
 
+/// RFC 0201's examples: terms that the facts make equal are the same to a
+/// hole, and where that stops.
+#[test]
+fn equal_term_packages_reach_their_decided_verdicts() {
+    assert_eq!(packages_reach_their_verdicts("equal-terms", &[]), 15);
+}
+
 /// RFC 0002's examples. The two over a `using` block wait for scopes of
 /// any type, which only the built-in lending has today.
 #[test]
