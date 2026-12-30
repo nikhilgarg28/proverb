@@ -12,6 +12,7 @@ use std::perm::{Heap, Merged};
 use std::mem::representation::{Encode, Decode};
 use foundation::mem::{layout_align, layout_size};
 
+#[attr(Lang { item: "box" })]
 pub struct Box<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> {
     ..,
 }

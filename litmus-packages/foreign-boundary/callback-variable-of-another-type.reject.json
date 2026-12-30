@@ -10,9 +10,6 @@
     "app/src/sort.h": "#include <stdbool.h>\n#include <stddef.h>\n#include <stdint.h>\nvoid sort_by(uint32_t *items, size_t n, void *ctx,\n             bool (*less)(void *, const uint32_t *, const uint32_t *));\n",
     "app/src/lib.prvb": "import c \"sort.h\" {\n    trusted \"calls less with ctx and two items of the array, and only during the call\"\n    fn sort_by<C>(items: &mut [u32], ctx: &mut C,\n                  less: extern fn(&mut C, &u32, &u32) -> bool);\n}\n\npub fn order<C>(items: &mut [u32], ctx: &mut C, less: extern fn(&mut C, &u32, &u32) -> bool) {\n    sort_by(&mut items, &mut ctx, less)\n}\n"
   },
-  "unparsed": {
-    "app/src/lib.prvb": "`import` of foreign code awaits the parser"
-  },
   "error": {
     "path": "app/src/lib.prvb",
     "contains": "pass the name of a function"

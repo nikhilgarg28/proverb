@@ -1,0 +1,777 @@
+import Reference.Shared
+import Reference.RuleSite
+
+namespace Reference.Shared
+open Proverb.CoreSpec
+
+inductive Problem where
+  | reject (id : String)
+  | rejectMany (ids : List String)
+  | invalidCandidate (site reason : String)
+  | modelError (reason : String)
+  | gap (why : String)
+  | silent (part : String)
+  | conflict (part left right : String)
+  deriving DecidableEq, Repr
+
+abbrev Names := List (String × Ty)
+
+def atomType (w : World) (env : Names) : Atom → Option Ty
+  | .integer .. | .annotated .. => none
+  | .unit => some .unit
+  | .negativeUnsigned _ bits => some (.int bits false)
+  | .applied f _ => (w.functions.lookup f).map Header.result
+  | .num _ n s => some (.int n s)
+  | .bool _ => some .bool
+  | .localVar x => env.lookup x
+  | .field x f => do
+    let .record t ← env.lookup x | none
+    (← w.records.lookup t).fields.lookup f
+  | .construct t _ => some (.record t)
+  | .element x _ => do
+    let .array t _ ← env.lookup x | none
+    return t
+
+def fits (v : Int) (w : Nat) (s : Bool) : Bool :=
+  if s then decide (0 < w ∧ -(2 ^ (w-1)) ≤ v ∧ v < 2 ^ (w-1))
+  else decide (0 ≤ v ∧ v < 2 ^ w)
+
+def scalar : Ty → Bool
+  | .int .. | .bool | .unit => true
+  | _ => false
+
+abbrev Status := Option Problem
+def status : Work.Outcome α → Status
+  | .accept _ => none
+  | .invalidCandidate n why => some (.invalidCandidate n.site why)
+  | .reject n => some (if n.otherRules.isEmpty then .reject n.rule else .rejectMany (n.rule::n.otherRules))
+  | .unspecified _ (.unmodelled why) | .unspecified _ (.disabled why) => some (.gap why)
+  | .unspecified _ (.modelError why) => some (.modelError why)
+  | .unspecified _ (.silent part) => some (.silent part)
+  | .unspecified _ (.conflict part left right) => some (.conflict part left right)
+
+-- One structural traversal supplies child continuations to node-local
+-- algebras. A continuation receives its own state, never the sibling's.
+inductive Layer (α : Type u) where
+  | done
+  | implicitReturn
+  | afterTerminal (terminal following : α)
+  | ret (a : Atom)
+  | bind (x : String) (a : Atom) (k : α)
+  | call (f x : String) (k : α)
+  | elements (f x i j : String) (k : α)
+  | branch (c : String) (l r k : α)
+  | loop (written : List String) (body next : α)
+  | transfer (way : Direction)
+  | tailIf (c : String) (l r : α)
+  | statement (a : Atom) (k : α)
+  | pending (x : String) (ty : Ty) (k : α)
+  | assign (x : String) (a : Atom) (k : α)
+  | valueIf (c : String) (a b : Atom) (discard : Bool) (k : α)
+
+-- Only element calls mutate existing bindings in the fragment.
+def Tree.written : Tree → List String
+  | .elements _ x _ _ k => x :: k.written
+  | .branch _ a b k => a.written ++ b.written ++ k.written
+  | .loop a b | .tailIf _ a b => a.written ++ b.written
+  | .assign x _ k => x :: k.written
+  | .bind _ _ k | .call _ _ k | .statement _ k | .pending _ _ k | .valueIf _ _ _ _ k => k.written
+  | .afterTerminal _ _ | .ret _ | .done | .implicitReturn | .transfer _ => []
+
+def Tree.fold (alg : String → Layer α → α) (p : String) : Tree → α
+  | .transfer d => alg p (.transfer d)
+  | .loop body k => alg p (.loop body.written (body.fold alg (p ++ ".body")) (k.fold alg (p ++ ".next")))
+  | .done => alg p .done
+  | .implicitReturn => alg p .implicitReturn
+  | .afterTerminal t k => alg p (.afterTerminal (t.fold alg (p ++ ".end")) (k.fold alg (p ++ ".next")))
+  | .ret a => alg p (.ret a)
+  | .bind x a k => alg p (.bind x a (k.fold alg (p ++ ".next")))
+  | .call f x k => alg p (.call f x (k.fold alg (p ++ ".next")))
+  | .elements f x i j k => alg p (.elements f x i j (k.fold alg (p ++ ".next")))
+  | .branch c l r k => alg p (.branch c (l.fold alg (p ++ ".yes")) (r.fold alg (p ++ ".no"))
+      (k.fold alg (p ++ ".next")))
+  | .tailIf c l r => alg p (.tailIf c (l.fold alg (p ++ ".yes")) (r.fold alg (p ++ ".no")))
+  | .statement a k => alg p (.statement a (k.fold alg (p ++ ".next")))
+  | .pending x t k => alg p (.pending x t (k.fold alg (p ++ ".next")))
+  | .assign x a k => alg p (.assign x a (k.fold alg (p ++ ".next")))
+  | .valueIf c a b d k => alg p (.valueIf c a b d (k.fold alg (p ++ ".next")))
+
+abbrev Bindings := List (String × String)
+
+def Atom.rename (name : String → String) : Atom → Atom
+  | .localVar x => .localVar (name x)
+  | .field x f => .field (name x) f
+  | .applied f x => .applied f (name x)
+  | .element x i => .element (name x) i
+  | .annotated a t => .annotated (a.rename name) t
+  | a => a
+
+-- Resolve the initializer before introducing the new binder.
+def resolve (p : String) (layer : Layer (Bindings → Tree)) (env : Bindings) : Tree :=
+  let name := fun x => (env.lookup x).getD x
+  let fresh := fun x => if (env.lookup x).isSome then "$local." ++ p else x
+  let use := Atom.rename name
+  match layer with
+  | .transfer d => .transfer d
+  | .loop _ b k => .loop (b env) (k env)
+  | .done => .done
+  | .implicitReturn => .implicitReturn
+  | .afterTerminal t k => .afterTerminal (t env) (k env)
+  | .ret a => .ret (use a)
+  | .bind x a k => .bind (fresh x) (use a) (k ((x,fresh x)::env))
+  | .pending x t k => .pending (fresh x) t (k ((x,fresh x)::env))
+  | .assign x a k => .assign (name x) (use a) (k env)
+  | .statement a k => .statement (use a) (k env)
+  | .call f x k => .call f (name x) (k env)
+  | .elements f x i j k => .elements f (name x) (name i) (name j) (k env)
+  | .branch c a b k => .branch (name c) (a env) (b env) (k env)
+  | .tailIf c a b => .tailIf (name c) (a env) (b env)
+  | .valueIf c a b d k => .valueIf (name c) (use a) (use b) d (k env)
+
+def atType (p rule : String) := Node.at .typing p rule
+
+namespace IntegerTyping
+
+def defaultInt : Ty := .int 32 true
+
+-- spec: types.primitive. This predicate checks a proposed type without
+-- describing how it was found. Other integer forms can extend it later.
+def validType (t : Ty) (fixed : List Ty) : Bool :=
+  match t with
+  | .int _ _ false =>
+    (fixed.isEmpty && t == defaultInt) || (!fixed.isEmpty && fixed.all (· == t))
+  | _ => false
+
+end IntegerTyping
+
+inductive TypeSite where
+  | statement (node : Layer Unit)
+  | atom (a : Atom)
+  | expect (actual expected : Option Ty)
+  | integerChoice (fixed : List Ty) (chosen : Ty)
+  | call (fn : String) (args : List (Mode × Option Ty))
+  | ignored (result : Ty) (conditional : Bool)
+  | array (base : String)
+  | record (name : String)
+  | declarations
+  | need (q : Need)
+
+structure TypeInput where
+  node : TypeSite
+  world : World
+  locals : Names := []
+  reachable : Bool := true
+
+-- spec: ops.reachable
+def opsReachable : Rule TypeInput Ty where
+  id := "ops.reachable"
+  checkParts := ["statement reachable"]
+  applies input := match input.node with
+    | .statement .done | .statement .implicitReturn | .statement (.afterTerminal ..) => false
+    | .statement _ => true
+    | _ => false
+  says input := {checks := [("statement reachable",input.reachable)]}
+
+-- spec: types.primitive
+def typesPrimitive : Rule TypeInput Ty where
+  id := "types.primitive"
+  checkParts := ["type agreement", "contract operand types", "integer type choice"]
+  applies input := match input.node with
+    | .atom .unit | .atom (.bool _) | .atom (.num ..) | .expect .. | .need _ | .integerChoice .. => true
+    | _ => false
+  says input := match input.node with
+    | .atom a => {answers := (atomType input.world input.locals a).toList.map ("expression type", ·)}
+    | .expect actual expected => {checks := [("type agreement",decide (actual = expected))]}
+    | .integerChoice fixed chosen =>
+      {checks := [("integer type choice",IntegerTyping.validType chosen fixed)],
+       answers := [("literal type",chosen)]}
+    | .need q =>
+      let word := fun x => decide (input.locals.lookup x = some Ty.word)
+      {checks := [("contract operand types", match q with
+        | .bound x _ => word x
+        | .apart x y | .lt x y => word x && word y)]}
+    | _ => {}
+
+-- spec: types.literal.range
+def typesLiteralRange : Rule TypeInput Ty where
+  id := "types.literal.range"
+  checkParts := ["literal fits"]
+  applies input := match input.node with | .atom (.num ..) => true | _ => false
+  says input := match input.node with
+    | .atom (.num n b s) => {checks := [("literal fits",fits n b s)]}
+    | _ => {}
+
+-- spec: ops.int.neg
+def opsIntNeg : Rule TypeInput Ty where
+  id := "ops.int.neg"
+  checkParts := ["signed negation"]
+  applies input := match input.node with | .atom (.negativeUnsigned ..) => true | _ => false
+  says _ := {checks := [("signed negation",false)]}
+
+-- spec: values.place
+def valuesPlace : Rule TypeInput Ty where
+  id := "values.place"
+  applies input := match input.node with | .atom (.localVar _) | .atom (.field ..) => true | _ => false
+  says input := match input.node with
+    | .atom a => {answers := (atomType input.world input.locals a).toList.map ("expression type", ·)}
+    | _ => {}
+
+-- spec: values.modes.call-site
+def valuesModesCallSite : Rule TypeInput Ty where
+  id := "values.modes.call-site"
+  checkParts := ["argument modes and types"]
+  applies input := match input.node with | .call .. => true | _ => false
+  says input := match input.node with
+    | .call f args => match input.world.functions.lookup f with
+      | none => {}
+      | some h =>
+        {checks := [("argument modes and types",decide (h.params.map (fun (_,m,t) => (m,some t)) = args))]
+         answers := [("call result type",h.result)]}
+    | _ => {}
+
+-- spec: types.struct.literal
+def typesStructLiteral : Rule TypeInput Ty where
+  id := "types.struct.literal"
+  checkParts := ["literal fields"]
+  applies input := match input.node with | .atom (.construct ..) => true | _ => false
+  says input := match input.node with
+    | .atom (.construct t fs) => match input.world.records.lookup t with
+      | none => {}
+      | some d =>
+        let names := fs.map Prod.fst
+        {checks := [("literal fields",d.fields.length == names.length &&
+          d.fields.all (names.contains ·.1) && names.eraseDups.length == names.length)]}
+    | _ => {}
+
+-- spec: values.element.move
+def valuesElementMove : Rule TypeInput Ty where
+  id := "values.element.move"
+  checkParts := ["element can be copied"]
+  applies input := match input.node with | .atom (.element ..) => true | _ => false
+  says input := match input.node with
+    | .atom a => {checks := [("element can be copied",(atomType input.world input.locals a).any input.world.copyTy)]}
+    | _ => {}
+
+-- spec: types.array
+def typesArray : Rule TypeInput Ty where
+  id := "types.array"
+  checkParts := ["array element type"]
+  applies input := match input.node with | .array _ => true | _ => false
+  says input := match input.node with
+    | .array x => match input.locals.lookup x with
+      | some (.array elem _) => {answers := [("array element type",elem)]}
+      | _ => {checks := [("array element type",false)]}
+    | _ => {}
+
+-- spec: ops.statement.value
+def opsStatementValue : Rule TypeInput Ty where
+  id := "ops.statement.value"
+  checkParts := ["statement result"]
+  applies input := match input.node with | .ignored _ false => true | _ => false
+  says input := match input.node with
+    | .ignored t _ => {checks := [("statement result",t == .unit)]}
+    | _ => {}
+
+-- spec: ops.statement.result
+def opsStatementResult : Rule TypeInput Ty where
+  id := "ops.statement.result"
+  checkParts := ["statement result"]
+  applies input := match input.node with | .ignored _ true => true | _ => false
+  says input := match input.node with
+    | .ignored t _ => {checks := [("statement result",t == .unit)]}
+    | _ => {}
+
+-- spec: types.class.copy
+def typesClassCopy : Rule TypeInput Ty where
+  id := "types.class.copy"
+  checkParts := ["Copy declaration"]
+  applies input := match input.node with | .record _ => true | _ => false
+  says input := match input.node with
+    | .record x => match input.world.records.lookup x with
+      | some d => {checks := [("Copy declaration",!d.copy || (!d.drop && d.fields.all (input.world.copyTy ·.2)))]}
+      | none => {}
+    | _ => {}
+
+def uniqueNames (names : List String) := names.eraseDups.length == names.length
+
+-- spec: mod.names.collision
+def modNamesCollision : Rule TypeInput Ty where
+  id := "mod.names.collision"
+  checkParts := ["distinct declarations"]
+  applies i := match i.node with | .declarations => true | _ => false
+  says i := {checks := [("distinct declarations",
+    uniqueNames (i.world.functions.map Prod.fst) &&
+    uniqueNames (i.world.records.map Prod.fst) &&
+    i.world.functions.all (fun (_,h) => uniqueNames (h.params.map Prod.fst)) &&
+    i.world.records.all (fun (_,r) => uniqueNames (r.fields.map Prod.fst)))]}
+
+def inlineRecords : Ty → List String
+  | .record x => [x]
+  | .array t _ => inlineRecords t
+  | _ => []
+
+def finiteRecord (w : World) : Nat → List String → String → Bool
+  | 0, _, _ => false
+  | n+1, path, x =>
+    !path.contains x && ((w.records.lookup x).map fun r =>
+      r.fields.all fun (_,t) => (inlineRecords t).all (finiteRecord w n (x::path))).getD true
+
+-- spec: types.decl.finite
+def typesDeclFinite : Rule TypeInput Ty where
+  id := "types.decl.finite"
+  checkParts := ["finite inline records"]
+  applies i := match i.node with | .declarations => true | _ => false
+  says i := {checks := [("finite inline records", i.world.records.all fun (x,_) =>
+    finiteRecord i.world (i.world.records.length + 1) [] x)]}
+
+def knownType (w : World) (t : Ty) : Bool :=
+  (inlineRecords t).all fun x => (w.records.lookup x).isSome
+
+def knownDeclarations (w : World) : Bool :=
+  w.records.all (fun (_,r) => r.fields.all fun (_,t) => knownType w t) &&
+  w.functions.all (fun (_,h) => knownType w h.result && h.params.all fun (_,_,t) => knownType w t)
+
+def typingRules : List (Rule TypeInput Ty) :=
+  [opsReachable, typesPrimitive, typesLiteralRange, opsIntNeg, valuesPlace, valuesModesCallSite,
+   typesStructLiteral, valuesElementMove, typesArray, opsStatementValue, opsStatementResult, typesClassCopy,
+   modNamesCollision, typesDeclFinite]
+
+def typeCheck (p : String) (input : TypeInput) (parts : List String)
+    (rules := typingRules) : Build Unit :=
+  RuleSite.check .typing p parts input rules
+
+def typeAnswer (p : String) (input : TypeInput) (part : String) (checks : List String := []) : Build Ty :=
+  Build.stage (RuleSite.run .typing p (part::checks) input typingRules) fun ans =>
+    match ans.lookup part with
+    | some t => pure t
+    | none => RuleSite.silent .typing p part
+
+def typeCall (w : World) (p f : String) (args : List (Mode × Option Ty)) : Build Ty :=
+  match w.functions.lookup f with
+  | none => .blocked (atType p "mod.names.lookup") "mod.names.lookup"
+  | some sig =>
+    Build.stage (typeAnswer p ⟨.call f args,w,[],true⟩ "call result type" ["argument modes and types"])
+      fun result =>
+        if sig.needs.isEmpty then pure result
+        else .blocked (atType p "fn.contract.discharge") "fn.contract.discharge"
+
+def typeValueCall (w : World) (p f : String) (arg : Option Ty) : Build Ty :=
+  if (w.functions.lookup f).any (fun sig => !sig.finalEquals.isEmpty) then
+    .blocked (atType p "fn.contract.final") "by-value call gives outside fragment"
+  else
+    typeCall w p f [(.val,arg)]
+
+def typeAtom (w : World) (env : Names) (p : String) (a : Atom) : Build Ty := do
+  let here : TypeInput := {node := .atom a, world := w, locals := env}
+  match a with
+  | .unit | .bool _ => typeAnswer p here "expression type"
+  | .negativeUnsigned .. =>
+    typeCheck p here ["signed negation"]
+    RuleSite.modelError .typing p "unsigned negation permitted"
+  | .integer .. | .annotated .. => RuleSite.modelError .typing p "unresolved expression type"
+  | .num .. => typeAnswer p here "expression type" ["literal fits"]
+  | .localVar _ | .field .. =>
+    if (atomType w env a).isNone then .blocked (atType p "mod.names.lookup") "mod.names.lookup"
+    else typeAnswer p here "expression type"
+  | .applied f x => typeValueCall w p f (env.lookup x)
+  | .construct t _ =>
+    if (w.records.lookup t).isNone then
+      return ← .blocked (atType p "types.struct.literal") "record resolution"
+    typeCheck p here ["literal fields"]
+    .blocked (atType p "core.check.pack") "aggregate packing"
+  | .element .. =>
+    typeCheck p here ["element can be copied"]
+    .blocked (atType p "core.check.element") "by-value element"
+
+abbrev Typing := Names → Build Unit
+
+def typeNode (implicit : List String) (w : World) (r : Ty) (p : String) (layer : Layer Typing) :
+    Typing := fun env => do
+  let site := fun n => ({node := n,world := w,locals := env} : TypeInput)
+  let check := fun a b => typeCheck p (site (.expect a b)) ["type agreement"]
+  let ignored := fun t cond => typeCheck p (site (.ignored t cond)) ["statement result"]
+  match layer with
+  | .transfer _ | .done => pure ()
+  | .loop _ b k => b env; k env
+  | .implicitReturn => if implicit.contains p then check (some .unit) (some r) else pure ()
+  | .afterTerminal t k => t env; k env
+  | .ret a => Build.stage (typeAtom w env p a) fun t => check (some t) (some r)
+  | .bind x a k => Build.stage (typeAtom w env p a) fun t => k ((x,t)::env)
+  | .call f x k =>
+    Build.stage (typeValueCall w p f (env.lookup x)) fun t =>
+    Build.stage (ignored t false) fun () =>
+    k env
+  | .elements f x i j k =>
+    check (env.lookup i) (some Ty.word)
+    check (env.lookup j) (some Ty.word)
+    let elem ← typeAnswer p (site (.array x)) "array element type"
+    -- A header with final equalities here represents the one installed
+    -- swap instance. Other instantiations need generic calls.
+    if (w.functions.lookup f).any (fun h => !h.finalEquals.isEmpty) && elem != .int 32 false then
+      return ← .blocked (atType p "values.modes.call-site") "swap element instantiation"
+    ignored (← typeCall w p f [(.mut,some elem),(.mut,some elem)]) false
+    k env
+  | .branch c l b k =>
+    check (env.lookup c) (some .bool)
+    l env; b env; k env
+  | .tailIf c l b =>
+    check (env.lookup c) (some .bool)
+    l env; b env
+  | .statement a k =>
+    ignored (← typeAtom w env p a) false
+    k env
+  | .pending .. => .blocked (atType p "values.local") "deferred initialization"
+  | .assign .. => .blocked (atType p "values.local") "reassignment"
+  | .valueIf c a b discardResult k =>
+    check (env.lookup c) (some .bool)
+    let left ← typeAtom w env (p ++ ".yes") a
+    check (some left) (some (← typeAtom w env (p ++ ".no") b))
+    if discardResult then
+      return ← .blocked (atType p "ops.statement.result") "discarded conditional result"
+    ignored left true
+    k env
+
+def Layer.syntax : Layer α → Layer Unit
+  | .done => .done
+  | .implicitReturn => .implicitReturn
+  | .afterTerminal .. => .afterTerminal () ()
+  | .ret a => .ret a
+  | .bind x a _ => .bind x a ()
+  | .call f x _ => .call f x ()
+  | .elements f x i j _ => .elements f x i j ()
+  | .branch c .. => .branch c () () ()
+  | .loop w .. => .loop w () ()
+  | .transfer d => .transfer d
+  | .tailIf c .. => .tailIf c () ()
+  | .statement a _ => .statement a ()
+  | .pending x t _ => .pending x t ()
+  | .assign x a _ => .assign x a ()
+  | .valueIf c a b d _ => .valueIf c a b d ()
+
+structure Reach where
+  finishes : Bool := true
+  breaksHere : Bool := false
+  check : Bool → Build Unit := fun _ => pure ()
+  implicit : List String := []
+
+-- Written control flow, independent of values and proof search. A block
+-- consumes its inner loop's breaks. The implicit unit return isn't a statement.
+def Reach.thenBlock (a b : Reach) : Reach :=
+  ⟨a.finishes && b.finishes, a.breaksHere || (a.finishes && b.breaksHere), fun canEnter => do
+    a.check canEnter
+    b.check (canEnter && a.finishes), a.implicit ++ if a.finishes then b.implicit else []⟩
+
+def reachNode (w : World) (p : String) (node : Layer Reach) : Reach :=
+  let check := fun r =>
+    RuleSite.check .typing p ["statement reachable"] {node := .statement node.syntax, world := w, reachable := r}
+      typingRules
+  let statement : Reach := {check}
+  match node with
+  | .done => {}
+  | .implicitReturn => {implicit := [p]}
+  | .afterTerminal a b => a.thenBlock b
+  | .ret _ => { statement with finishes := false }
+  | .transfer d => { statement with finishes := false, breaksHere := d == .leave }
+  | .loop _ body next =>
+    (⟨body.breaksHere,false,fun r => check r *> body.check r,body.implicit⟩ : Reach).thenBlock next
+  | .branch _ yes no next =>
+    (⟨yes.finishes || no.finishes, yes.breaksHere || no.breaksHere,
+      fun r => check r *> yes.check r *> no.check r,yes.implicit ++ no.implicit⟩ : Reach).thenBlock next
+  | .tailIf _ yes no =>
+    ⟨false, yes.breaksHere || no.breaksHere,fun r => check r *> yes.check r *> no.check r,yes.implicit ++ no.implicit⟩
+  | .bind _ _ k | .call _ _ k | .elements _ _ _ _ k | .statement _ k
+  | .pending _ _ k | .assign _ _ k | .valueIf _ _ _ _ k => statement.thenBlock k
+
+
+namespace IntegerTyping
+
+inductive Slot where
+  | known (ty : Ty)
+  | numeral (site : String)
+  | unknown
+  deriving DecidableEq
+
+structure Use where
+  left : Slot
+  right : Slot
+  annotation : Bool := false
+
+abbrev Env := List (String × Slot)
+
+def localSlot (env : Env) (x : String) := (env.lookup x).getD .unknown
+
+def knownLocals (env : Env) : Names :=
+  env.filterMap fun | (x, .known t) => some (x,t) | _ => none
+
+def slot (w : World) (env : Env) (p : String) : Atom → Slot
+  | .integer _ _ (some t) => .known t
+  | .integer _ _ none => .numeral p
+  | .localVar x => localSlot env x
+  | .annotated a _ => slot w env p a
+  | a => ((atomType w (knownLocals env) a).map Slot.known).getD .unknown
+
+def uses (w : World) (r : Ty) (p : String) (node : Layer (Env → List Use)) (env : Env) :
+    List Use :=
+  let op := slot w env p
+  let lookup := localSlot env
+  let need := fun x t => Use.mk (lookup x) (.known t) false
+  let passed := fun f x => match (w.functions.lookup f).map Header.params with
+    | some [(_, .val, t)] => [need x t]
+    | _ => []
+  let arg := fun a => match a with | .applied f x => passed f x | _ => []
+  match node with
+  | .ret a => ⟨op a,.known r,false⟩ :: arg a
+  | .bind x (.annotated a t) k =>
+    ⟨op a,.known t,true⟩ :: arg a ++ k ((x,op a)::env)
+  | .bind x a k => arg a ++ k ((x,op a)::env)
+  | .call f x k => passed f x ++ k env
+  | .elements _ _ i j k => need i Ty.word :: need j Ty.word :: k env
+  | .branch c a b k => need c .bool :: a env ++ b env ++ k env
+  | .tailIf c a b => need c .bool :: a env ++ b env
+  | .valueIf c a b _ k =>
+    [need c .bool,⟨slot w env (p ++ ".yes") a,slot w env (p ++ ".no") b,false⟩] ++
+      arg a ++ arg b ++ k env
+  | .loop _ a k | .afterTerminal a k => a env ++ k env
+  | .pending x t k => k ((x,.known t)::env)
+  | .assign x a k => ⟨op a,lookup x,false⟩ :: arg a ++ k env
+  | .statement a k => arg a ++ k env
+  | .done | .implicitReturn | .transfer _ => []
+
+-- A written type constrains just the numerals reachable through type
+-- equations. Two independent numerals of the same fixed type do not
+-- create a constraint between the places that use them.
+def connected (edges : List Use) (origin : String) : List String :=
+  (List.range edges.length).foldl (fun seen _ =>
+    edges.foldl (fun seen u => match u.left,u.right with
+      | .numeral a,.numeral b =>
+        if seen.contains a then if seen.contains b then seen else b::seen
+        else if seen.contains b then a::seen else seen
+      | _,_ => seen) seen) [origin]
+
+def fixedUses (edges : List Use) (p : String) : List Ty :=
+  let sites := connected edges p
+  (edges.filterMap fun u => match u.left,u.right with
+    | .numeral a,.known t | .known t,.numeral a => if sites.contains a then some t else none
+    | _,_ => none).eraseDups
+
+def chooseType (p : String) (fixed : List Ty) (candidate : Ty)
+    (rejectAs : RuleSite.RejectAs := .gap "integer inference") : Build Ty := do
+  let answers ← RuleSite.run .typing p ["literal type","integer type choice"]
+    {node := .integerChoice fixed candidate,world := {}} typingRules rejectAs
+  let some t := answers.lookup "literal type" | return ← RuleSite.silent .typing p "literal type"
+  return t
+
+def proposedType (fixed : List Ty) : Ty :=
+  match fixed.head? with
+  | some (.int w s false) => .int w s false
+  | _ => defaultInt
+
+def findType (p : String) (fixed : List Ty) : Build Ty :=
+  chooseType p fixed (proposedType fixed)
+
+def resolveSlot (edges : List Use) : Slot → Build (Option Ty)
+  | .known t => pure (some t)
+  | .numeral p => some <$> findType p (fixedUses edges p)
+  | .unknown => pure none
+
+def spellInteger (n : Nat) (neg : Bool) (t : Ty) : Option Atom := do
+  let .int bits signed false := t | none
+  return if neg && !signed then .negativeUnsigned n bits
+    else .num (if neg then -(Int.ofNat n) else Int.ofNat n) bits signed
+
+def resolveAtom (choose : String → List Ty → Build Ty) (edges : List Use) (p : String) :
+    Atom → Build Atom
+  | .integer n neg written => do
+    let t ← match written with
+      | some t => pure t
+      | none => choose p (fixedUses edges p)
+    let some a := spellInteger n neg t
+      | return ← .blocked (atType p "types.primitive") "target-sized integer literal"
+    return a
+  | .annotated a _ => resolveAtom choose edges p a
+  | a => pure a
+
+def retype (choose : String → List Ty → Build Ty) (edges : List Use) (p : String) :
+    Layer (Build Tree) → Build Tree
+  | .done => pure .done
+  | .implicitReturn => pure .implicitReturn
+  | .transfer d => pure (.transfer d)
+  | .ret a => .ret <$> resolveAtom choose edges p a
+  | .bind x a k => return .bind x (← resolveAtom choose edges p a) (← k)
+  | .statement a k => return .statement (← resolveAtom choose edges p a) (← k)
+  | .assign x a k => return .assign x (← resolveAtom choose edges p a) (← k)
+  | .pending x t k => .pending x t <$> k
+  | .call f x k => .call f x <$> k
+  | .elements f x i j k => .elements f x i j <$> k
+  | .loop _ b k => return .loop (← b) (← k)
+  | .branch c a b k => return .branch c (← a) (← b) (← k)
+  | .tailIf c a b => return .tailIf c (← a) (← b)
+  | .afterTerminal a b => return .afterTerminal (← a) (← b)
+  | .valueIf c a b d k =>
+    return .valueIf c (← resolveAtom choose edges (p ++ ".yes") a) (← resolveAtom choose edges (p ++ ".no") b) d (← k)
+
+def resolve (p : Input) (env : Names) : Build Tree := do
+  let edges := p.body.fold (uses p.world p.header.result) "body" (env.map fun (x,t) => (x,.known t))
+  for u in edges.filter (·.annotation) do
+    let some actual ← resolveSlot edges u.left
+      | return ← .blocked (atType "body" "types.primitive") "initializer type"
+    let some expected ← resolveSlot edges u.right
+      | return ← .blocked (atType "body" "types.primitive") "initializer annotation"
+    typeCheck "body" {node := .expect (some actual) (some expected), world := p.world} ["type agreement"]
+  p.body.fold (retype findType edges) "body"
+
+end IntegerTyping
+
+-- Array lengths in this target-sized fragment must fit its word type.
+def representableLengths : Ty → Bool
+  | .array elem n => decide (n < 2^64) && representableLengths elem
+  | _ => true
+
+def functionHeader (h : Header) : Build Unit :=
+  if h.finalEquals.isEmpty then pure ()
+  else .blocked (atType "declarations" "fn.contract.final") "function gives outside fragment"
+
+def dropHeader (h : Header) : Build Unit :=
+  if !h.dropDef then pure ()
+  else match h.params, h.result with
+    | [(_, .mut, .record _)], .unit => pure ()
+    | _, _ => .blocked (atType "declarations" "core.check.drop-def") "Drop receiver outside fragment"
+
+def typingDeclarations (p : Input) (rules := typingRules) : Build Unit := Build.stage (functionHeader p.header) fun () => do
+  dropHeader p.header
+  if p.header.dropDef then
+    match p.body with
+    | .implicitReturn | .ret .unit => pure ()
+    | _ => return ← .blocked (atType "body" "core.check.drop-def") "Drop method body outside fragment"
+  typeCheck "declarations" {node := .declarations,world := p.world} ["distinct declarations","finite inline records"] rules
+  if p.world.glueSigs.any (fun (name,_) => (p.world.functions.lookup name).isSome) then
+    return ← .blocked (atType "declarations" "mod.names.collision") "generated drop name already declared"
+  if !knownDeclarations p.world || !knownType p.world p.header.result ||
+      !(p.header.params.all fun (_,_,t) => knownType p.world t) then
+    return ← .blocked (atType "declarations" "mod.names.lookup") "mod.names.lookup"
+  let types := p.header.result :: p.header.params.map (·.2.2) ++
+    p.world.records.flatMap (fun (_,r) => r.fields.map Prod.snd) ++
+    p.world.functions.flatMap (fun (_,h) => h.result :: h.params.map (·.2.2))
+  unless types.all representableLengths do
+    return ← .blocked (atType "declarations" "types.array") "array length outside target"
+  let env := p.header.params.map fun (x,_,t) => (x,t)
+  for (x,_) in p.world.records do
+    typeCheck x ⟨.record x,p.world,env,true⟩ ["Copy declaration"] rules
+  for q in p.header.needs do
+    typeCheck "needs" ⟨.need q,p.world,env,true⟩ ["contract operand types"] rules
+
+def checkTypedBody (p : Input) (candidate : Tree) : Build Unit :=
+  let reach := candidate.fold (reachNode p.world) "body"
+  let env := p.header.params.map fun (x,_,t) => (x,t)
+  Build.stage (reach.check true) fun () =>
+    candidate.fold (typeNode reach.implicit p.world p.header.result) "body" env
+
+namespace TypingCandidate
+
+def name (bindings : Bindings) (x : String) : String :=
+  (bindings.lookup x).getD x
+
+def requireShape (site : String) (same : Bool) : Build Unit :=
+  if same then pure () else .invalidCandidate (atType site "") "candidate changed the syntax"
+
+def checkIntegerType (site : String) (fixed : List Ty) (candidate : Ty) : Build Ty :=
+  let policy := if IntegerTyping.validType (IntegerTyping.proposedType fixed) fixed then
+    RuleSite.RejectAs.invalidCandidate "inconsistent integer type"
+  else
+    .gap "integer inference"
+  IntegerTyping.chooseType site fixed candidate policy
+
+def atom (w : World) (edges : List IntegerTyping.Use) (env : Names)
+    (bindings : Bindings) (site : String) (candidate : Atom) : Atom → Build Unit
+  | .annotated value t => do
+    atom w edges env bindings site candidate value
+    let actual ← typeAtom w env site candidate
+    typeCheck site {node := .expect (some actual) (some t),world := w} ["type agreement"]
+  | .integer n neg written => do
+    let t ← match written,candidate with
+      | some t,_ => pure t
+      | none,.num _ width signed =>
+        checkIntegerType site (IntegerTyping.fixedUses edges site) (.int width signed)
+      | none,.negativeUnsigned _ width =>
+        checkIntegerType site (IntegerTyping.fixedUses edges site) (.int width false)
+      | _,_ => .invalidCandidate (atType site "") "expected an integer literal"
+    let some expected := IntegerTyping.spellInteger n neg t
+      | return ← .blocked (atType site "types.primitive") "target-sized integer literal"
+    requireShape site (expected == candidate)
+  | a => requireShape site (a.rename (name bindings) == candidate)
+
+def shape (w : World) (edges : List IntegerTyping.Use) (env : Names) (bindings : Bindings) (p : String) :
+    Tree → Tree → Build Unit
+  | .done,.done | .implicitReturn,.implicitReturn => pure ()
+  | .transfer a,.transfer b => requireShape p (a == b)
+  | .ret a,.ret b => atom w edges env bindings p b a
+  | .bind x a k,.bind y b rest => do
+    requireShape p (!(env.any (·.1 == y)))
+    atom w edges env bindings p b a
+    let t ← typeAtom w env p b
+    shape w edges ((y,t)::env) ((x,y)::bindings) (p ++ ".next") k rest
+  | .call f x k,.call g y rest => do
+    requireShape p (f == g && name bindings x == y)
+    shape w edges env bindings (p ++ ".next") k rest
+  | .elements f x i j k,.elements g y a b rest => do
+    requireShape p (f == g && name bindings x == y && name bindings i == a && name bindings j == b)
+    shape w edges env bindings (p ++ ".next") k rest
+  | .statement a k,.statement b rest => do
+    atom w edges env bindings p b a
+    shape w edges env bindings (p ++ ".next") k rest
+  | .loop a k,.loop b rest => do
+    shape w edges env bindings (p ++ ".body") a b
+    shape w edges env bindings (p ++ ".next") k rest
+  | .afterTerminal a k,.afterTerminal b rest => do
+    shape w edges env bindings (p ++ ".end") a b
+    shape w edges env bindings (p ++ ".next") k rest
+  | .tailIf c a b,.tailIf d x y => do
+    requireShape p (name bindings c == d)
+    shape w edges env bindings (p ++ ".yes") a x
+    shape w edges env bindings (p ++ ".no") b y
+  | .branch c a b k,.branch d x y rest => do
+    requireShape p (name bindings c == d)
+    shape w edges env bindings (p ++ ".yes") a x
+    shape w edges env bindings (p ++ ".no") b y
+    shape w edges env bindings (p ++ ".next") k rest
+  | .valueIf c a b discardResult k,.valueIf d x y ignored rest => do
+    requireShape p (name bindings c == d && discardResult == ignored)
+    atom w edges env bindings (p ++ ".yes") x a
+    atom w edges env bindings (p ++ ".no") y b
+    shape w edges env bindings (p ++ ".next") k rest
+  | .pending x t k,.pending y u rest => do
+    requireShape p (t == u && !(env.any (·.1 == y)))
+    shape w edges ((y,t)::env) ((x,y)::bindings) (p ++ ".next") k rest
+  | .assign x a k,.assign y b rest => do
+    requireShape p (name bindings x == y)
+    atom w edges env bindings p b a
+    shape w edges env bindings (p ++ ".next") k rest
+  | _,_ => requireShape p false
+
+def checkBody (p : Input) (candidate : Tree) : Build Unit :=
+  let env := p.header.params.map fun (x,_,t) => (x,t)
+  let slots := env.map fun (x,t) => (x,IntegerTyping.Slot.known t)
+  let uses := p.body.fold (IntegerTyping.uses p.world p.header.result) "body" slots
+  Build.stage (shape p.world uses env (env.map fun (x,_) => (x,x)) "body" p.body candidate)
+    (fun () => checkTypedBody p candidate)
+
+def check (p : Input) (candidate : Tree) (rules := typingRules) : Build Unit :=
+  Build.stage (typingDeclarations p rules) (fun _ => checkBody p candidate)
+
+/-- Propose the obvious choices for verdict tests. The proposal never runs
+the rules for type agreement, literal choice, or literal range. Those sites
+belong to the candidate check. -/
+def propose (p : Input) : Build Tree :=
+  let env := p.header.params.map fun (x,_,t) => (x,IntegerTyping.Slot.known t)
+  let uses := p.body.fold (IntegerTyping.uses p.world p.header.result) "body" env
+  p.body.fold (IntegerTyping.retype (fun _ fixed => pure (IntegerTyping.proposedType fixed))
+    uses) "body"
+
+end TypingCandidate
+
+def typing (p : Input) : Build Input :=
+  Build.stage (typingDeclarations p) fun _ =>
+    Build.stage (IntegerTyping.resolve p (p.header.params.map fun (x,_,t) => (x,t))) fun typed =>
+      Build.stage (TypingCandidate.checkBody p typed) fun _ => pure {p with body := typed}
+
+end Reference.Shared

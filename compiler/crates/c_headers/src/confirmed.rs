@@ -171,10 +171,10 @@ impl Confirmed {
             Ok::<_, String>((found, row))
         });
         let mut out = vec![];
-        for (probe, result) in rest.iter().zip(results) {
+        for result in results {
             let (found, row) = result?;
             self.0.extend(row);
-            out.extend(found.into_iter().map(|d| (probe.file, d)));
+            out.extend(found);
         }
         Ok(out)
     }
@@ -217,6 +217,7 @@ mod tests {
             span: Span::new(0, 0),
             text: "#include <stddef.h>\n#include \"outer.h\"\nint here(int);\n".into(),
             include: 2,
+            prelude: 0,
             claims: vec![],
         };
         let mut confirmed = Confirmed::default();

@@ -7,7 +7,7 @@ use std::mem::{INLINE, Ptr};
 
 const MINE: AllocId = (INLINE);
 
-use "pool.h" {
+import c "pool.h" {
     trusted "takes back a block"
     fn pool_put(p: Ptr<u8>, f: Fresh<{p.loc()}, 64, 16, MINE>); //~ error[P0290]: a stack block never goes back to C
 }
