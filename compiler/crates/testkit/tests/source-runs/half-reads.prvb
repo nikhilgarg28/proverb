@@ -4,30 +4,27 @@ use std::mem::representation::{Encode, TotalDecode};
 use std::heap::{convert_at, Bytes, Grant, Slot, init, take, halves, whole, single, range};
 use std::alloc::{Allocator, Raw};
 use std::perm::{Heap, Abort};
+use std::proof::Goal;
 use foundation::mem::{FULL, HALF, Loc, size_of, align_of, layout_align, layout_size, is_pow2, layout_align_is_pow2};
 
 logic fn power(x: Nat, y: Nat, e: @(x === y), h: @(is_pow2(y))) -> @(is_pow2(x)) {
-    rewrite x => y by e;
-    h
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 logic fn initialized(s: Snap<Slot<u32>>, t: Snap<Slot<u32>>, e: @(s === t),
     h: @(matches!(t, Slot::Init(_)))) -> @(matches!(s, Slot::Init(_)))
 {
-    rewrite s => t by e;
-    h
+    prove!(_) by |g: Goal| g.search(names!())
 }
 
 logic fn same_slot(s: Snap<Slot<u32>>, t: Snap<Slot<u32>>,
     e: @(List::Cons(s, List::Nil) === List::Cons(t, List::Nil))) -> @(s === t)
 {
-    let same: @(head_or(List::Cons(s, List::Nil), s) === head_or(List::Cons(t, List::Nil), s)) = {
-        rewrite List::Cons(s, List::Nil) => List::Cons(t, List::Nil) by e;
-        _
-    };
-    rewrite head_or(List::Cons(s, List::Nil), s) => s by head_cons(s, List::Nil, s);
-    rewrite head_or(List::Cons(t, List::Nil), s) => t by head_cons(t, List::Nil, s);
-    _
+    let same: @(head_or(List::Cons(s, List::Nil), s) === head_or(List::Cons(t, List::Nil), s)) =
+        prove!(_) by |g: Goal| g.substitute().check();
+    let first = head_cons(s, List::Nil, s);
+    let second = head_cons(t, List::Nil, s);
+    trans(sym(first), trans(same, second))
 }
 
 fn read<a: Loc>(ptr: Ptr<u32>, g: &Grant<u32, a, HALF>) -> u32
@@ -68,8 +65,7 @@ fn use_cell<a: Loc>(p: Ptr<u32>, g: Grant<u32, a, FULL>) -> (sum: u32, restored:
 logic fn present<T: ?Discard>(slot: Snap<Slot<T>>, x: Snap<T>, at: @(slot === Slot::Init(x)))
     -> @(matches!(slot, Slot::Init(_)))
 {
-    rewrite slot => Slot::Init(x) by at;
-    _
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 trait TestCell {

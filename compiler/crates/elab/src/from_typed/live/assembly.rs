@@ -4,7 +4,7 @@
 //! know already.
 use super::super::rows::{self, Declared, Rows};
 use super::super::said::{Withdrawn, model_name};
-use super::super::{FnOrigins, bound_name, computes, declarations_of, described};
+use super::super::{FnOrigins, bound_name, computes, declarations_of, described, sizes};
 use super::admission::{Admission, Logic};
 use super::names::{Names, Reach, Trees};
 use super::*;
@@ -14,7 +14,7 @@ use proverb_core::chapter13::snaps::{self, SnapDecl};
 use proverb_core::layered::LayeredVec;
 use proverb_types::Replacement;
 use proverb_types::identity::Identity;
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 
 /// Where a session keeps each row of a table, by name. Later stages know a
 /// row by its position, so one that stays keeps its place when others are
@@ -458,6 +458,12 @@ impl ElaborationCache {
             let Elaborated::Fn(f) = &entry.output else {
                 continue;
             };
+            // A function made for a pointer with proofs follows the
+            // signature of the one it calls, which an edit of rows would
+            // leave behind. Such a program is assembled whole each time.
+            if !f.pointers.is_empty() {
+                return;
+            }
             for name in f.prims.keys() {
                 match prims.get_mut(name) {
                     Some(calls) => *calls += 1,
@@ -773,6 +779,21 @@ impl Snapshot {
         if !old.chain(new).all(|d| followed(base, d)) {
             return None;
         }
+        // Only a whole assembly defines the measures that a program names.
+        let measured = |d: &t::TypedDecl| -> BTreeSet<String> {
+            let paths = d.sized.iter();
+            paths.map(|path| d.path_of(*path).to_owned()).collect()
+        };
+        let before = |key| self.items.get(key).map(|entry| measured(&entry.input));
+        if changed
+            .iter()
+            .any(|c| before(&c.key).unwrap_or_default() != measured(&c.tree))
+            || gone
+                .iter()
+                .any(|key| before(key).is_some_and(|names| !names.is_empty()))
+        {
+            return None;
+        }
         Some(Edits {
             gone,
             changed: changed.into_iter().map(|c| (c.key, c)).collect(),
@@ -942,7 +963,7 @@ impl Snapshot {
                 rows.fns.clear();
                 rows.unfilled.signature.clear();
             }
-            if !rows.unfilled.is_empty() || !rows.bound.is_empty() {
+            if !rows.unfilled.is_empty() || !rows.bound.is_empty() || !rows.pointers.is_empty() {
                 return None;
             }
             // A decider can call it, and may not come to use `classical!`:
@@ -1083,6 +1104,11 @@ impl Snapshot {
         let (library, program) = (&assembly.library, &mut assembly.program);
         let of = || Admission::of(library, program);
         let mut admission = assembly.admission.take().unwrap_or_else(of);
+        // Only a whole assembly defines a type's measure.
+        let measured = |ty: &String| admission.has(&sizes::by_name(ty));
+        if old.iter().any(measured) {
+            return None;
+        }
         let names =
             (now.definitions.iter().map(|d| &d.name)).chain(now.inductives.iter().map(|i| &i.name));
         let mut come = HashSet::new();

@@ -1,5 +1,4 @@
 //! Native execution harness for comparison with the Lean interpreter.
-pub mod archived;
 pub mod checked;
 pub mod litmus;
 mod native;
@@ -215,6 +214,11 @@ pub fn run_c_with_objects(
             "-Wno-type-limits",
             if optimized { "-O2" } else { "-O0" },
         ]);
+        if cfg!(target_os = "macos") {
+            // Clang says which flags have no use on the system, and which
+            // `static inline` helpers have none in the program.
+            compiler.args(["-Wno-unused-command-line-argument", "-Wno-unused-function"]);
+        }
         if sanitize {
             compiler.args([
                 "-fsanitize=address,undefined",
@@ -238,10 +242,15 @@ pub fn run_c_with_objects(
                 String::from_utf8_lossy(&built.stderr)
             ));
         }
+        // Apple's address sanitizer finds no leaks and refuses to be asked.
+        let leaks = u32::from(!cfg!(target_os = "macos"));
         let mut command = Command::new(&bin);
         command
             .current_dir(&dir)
-            .env("ASAN_OPTIONS", "detect_leaks=1:abort_on_error=1")
+            .env(
+                "ASAN_OPTIONS",
+                format!("detect_leaks={leaks}:abort_on_error=1"),
+            )
             .env("UBSAN_OPTIONS", "halt_on_error=1:print_stacktrace=1");
         let ran = run_bounded(&mut command, 10, &dir, "run")?;
         let stderr = String::from_utf8_lossy(&ran.stderr);

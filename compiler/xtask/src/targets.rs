@@ -36,13 +36,20 @@ pub fn write(root: &Path) -> bool {
 fn processors() -> Result<(String, BTreeSet<String>), String> {
     let mut out = String::new();
     let mut every: BTreeSet<String> = X86_FEATURES.iter().map(ToString::to_string).collect();
-    for name in ["x86-64", "x86-64-v2", "x86-64-v3", "x86-64-v4"] {
+    let (x86, arm) = ("x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu");
+    for (name, arch, triple) in [
+        ("x86-64", "x86_64", x86),
+        ("x86-64-v2", "x86_64", x86),
+        ("x86-64-v3", "x86_64", x86),
+        ("x86-64-v4", "x86_64", x86),
+        ("generic", "aarch64", arm),
+        ("apple-m1", "aarch64", "aarch64-apple-darwin"),
+    ] {
         let cpu = format!("target-cpu={name}");
-        let triple = "x86_64-unknown-linux-gnu";
         let facts = rustc(&["--print", "cfg", "--target", triple, "-C", &cpu])?;
         let features = values(&facts, "target_feature");
         every.extend(features.iter().map(ToString::to_string));
-        out.push_str(&format!("{name}\tx86_64\t{}\n", features.join(",")));
+        out.push_str(&format!("{name}\t{arch}\t{}\n", features.join(",")));
     }
     Ok((out, every))
 }

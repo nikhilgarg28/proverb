@@ -28,7 +28,7 @@ mod image;
 pub mod items;
 pub mod keys;
 mod live;
-pub use live::MadeCalls;
+pub use live::{CallTable, MadeCalls, Through};
 pub mod logical_access;
 mod members;
 mod objects;
@@ -149,6 +149,13 @@ pub struct ExportVersion {
     revision: u32,
 }
 
+impl ExportVersion {
+    /// Whether this is `parent` or a later revision of the same export.
+    fn edits(&self, parent: &Self) -> bool {
+        Arc::ptr_eq(&self.base, &parent.base) && parent.revision <= self.revision
+    }
+}
+
 /// An export that is new or another one than before.
 #[derive(Clone)]
 pub struct Replacement {
@@ -214,8 +221,7 @@ impl Checked {
 
     /// Whether this edits the revision `parent`.
     fn edits(&self, parent: &ExportVersion) -> bool {
-        let version = &self.export_revision.version;
-        Arc::ptr_eq(&version.base, &parent.base) && parent.revision <= version.revision
+        self.export_revision.version.edits(parent)
     }
 
     /// Whether this edits only bodies of the revision `parent`.
@@ -3225,17 +3231,21 @@ fn const_heads(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
             .filter(|c| items::is_type_node(c.kind()))
             .collect();
         let mut seen = Vec::new();
-        let arguments = imp.interface_args.as_deref().unwrap_or_default();
-        let heads = [
-            (written.last(), std::slice::from_ref(&imp.self_ty)),
-            (written.first(), arguments),
-        ];
-        for (at, types) in heads {
-            let Some(at) = at else { continue };
-            let mut consts = Vec::new();
-            for &ty in types {
-                const_arguments(&sigs.interner, sigs, ty, &mut consts);
+        let mut receiver = Vec::new();
+        const_arguments(&sigs.interner, sigs, imp.self_ty, &mut receiver);
+        let mut arguments = Vec::new();
+        for &ty in imp.interface_args.iter().flatten() {
+            const_arguments(&sigs.interner, sigs, ty, &mut arguments);
+        }
+        for &(kind, ty) in &imp.const_trait_arguments {
+            match kind {
+                GenericKind::Const => arguments.push(ty),
+                GenericKind::Type => const_arguments(&sigs.interner, sigs, ty, &mut arguments),
+                GenericKind::Logical => {}
             }
+        }
+        for (at, consts) in [(written.last(), receiver), (written.first(), arguments)] {
+            let Some(at) = at else { continue };
             // the first wrong one of each type is reported
             for a in consts {
                 let (message, label) = match sigs.interner.kind(a) {
@@ -3547,18 +3557,6 @@ fn associated_classes(
     out
 }
 
-/// The implicit declarations of a logical data type (types.logical.size).
-/// Reserve exactly the equations it has, so unrelated prefixes stay usable.
-fn size_member(adt: &AdtSig, name: &str) -> bool {
-    adt.logical
-        && (name == "size_by"
-            || (name == "size" && adt.generics.is_empty())
-            || name.strip_prefix("size_eq_").is_some_and(|variant| {
-                adt.variants.iter().any(|v| v.name == variant)
-                    || (adt.kind == AdtKind::Struct && variant == adt.name)
-            }))
-}
-
 /// Two own members of a type with one name: an error at the later
 /// (`mod.method.clash`). A type's own members are the methods and constants
 /// of its `impl` blocks in the module that declares it, traits' included.
@@ -3601,21 +3599,6 @@ fn own_clashes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
                 ("constant", c.name.as_str(), imp.file, span)
             });
             for member @ (what, name, file, span) in methods.chain(constants) {
-                if sigs.adts.get(adt).is_some_and(|a| size_member(a, name)) {
-                    out.push((
-                        file,
-                        Diagnostic::new(
-                            codes::METHOD_CLASH,
-                            format!(
-                                "`{}` already has a logical size declaration named `{name}`",
-                                world.item(*adt).name
-                            ),
-                            span,
-                            "this declaration is supplied by the compiler",
-                        ),
-                    ));
-                    continue;
-                }
                 match seen.iter().find(|(_, other, ..)| *other == name) {
                     Some(&(first, _, first_file, first_span)) => {
                         let second = if first == what {

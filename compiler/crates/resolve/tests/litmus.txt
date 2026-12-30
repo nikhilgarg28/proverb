@@ -1,6 +1,15 @@
 allocator/no-global-allocator.reject.prvb: std::alloc
 const-item/const-static-text.accept.prvb: Static
 core-semantics/charter-no-valid-value.reject.prvb: P0105 P0105 P0105 P0105 P0105 False P0105 P0105 join P0105 P0105 P0105 P0105 empty P0105 P0105 valid
+core-static/handle-in-a-static.accept.prvb: Static
+core-static/handle-in-memory.accept.prvb: Static
+core-static/handle-to-a-static-mut.reject.prvb: Static
+core-static/list-of-handles.accept.prvb: Static
+core-static/number-read-as-a-handle.reject.prvb: Static
+core-static/place-of-a-handle.accept.prvb: Static
+core-static/size-of-a-handle-to-a-parameter.reject.prvb: Static
+core-static/size-of-a-handle.accept.prvb: Static
+core-static/tree-through-a-slice.reject.prvb: Static
 fn-closure/closure-needs-kept.reject.prvb: Io
 gen-impl/concrete-equality-conditional-impls.reject.prvb: P0103 P0110
 gen-impl/model-head-foreign.reject.prvb: P0109
@@ -129,6 +138,7 @@ types-static/static-field.accept.prvb: Static
 types-static/static-of-pointer.reject.prvb: Static
 types-static/text-address-for-c.accept.prvb: Static
 types-static/unsized-type-argument.reject.prvb: Static
+types-static/value-in-logic.accept.prvb: Static
 values-alias/alias-per-iteration.accept.prvb: Cell
 values-match/guard-on-typed-contract-variant-2.reject.prvb: P0017
 values-match/guard-on-typed-contract-variant-3.reject.prvb: P0017
