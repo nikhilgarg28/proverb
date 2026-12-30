@@ -1,0 +1,29 @@
+use foundation::mem::{align_of, size_of};
+use std::num::NonZero;
+
+enum Color { Red, Green, Blue }
+enum Event { Key(char, u32), Click(u32), Quit }
+enum Never {}
+struct Padded { a: u8, b: u32, c: u8 }
+
+fn measure<T: ?Discard + ?Send>(alignment: bool) -> usize {
+    if alignment { align_of<T>() } else { size_of<T>() }
+}
+
+pub extern fn query_layout(n: u32) -> usize {
+    let alignment = n & 1 != 0;
+    match n >> 1 {
+        0 => measure<Option<bool>>(alignment),
+        1 => measure<Color>(alignment),
+        2 => measure<Option<u8>>(alignment),
+        3 => measure<Option<char>>(alignment),
+        4 => measure<Option<NonZero<u32>>>(alignment),
+        5 => measure<Option<NonZero<u64>>>(alignment),
+        6 => measure<Event>(alignment),
+        7 => measure<Result<u32, Never>>(alignment),
+        8 => measure<Padded>(alignment),
+        9 => measure<Option<Ptr<u8>>>(alignment),
+        10 => measure<Option<u32>>(alignment),
+        _ => 0,
+    }
+}
