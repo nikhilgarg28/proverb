@@ -1,1 +1,1 @@
-fn run(a: Zed) { }
+fn run(a: Zed) {}

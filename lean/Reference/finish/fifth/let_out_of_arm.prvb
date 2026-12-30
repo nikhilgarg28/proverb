@@ -1,1 +1,6 @@
-fn run(c: bool, a: u32) -> u32 { if c { let b = a; } b }
+fn run(c: bool, a: u32) -> u32 {
+    if c {
+        let b = a;
+    }
+    b
+}

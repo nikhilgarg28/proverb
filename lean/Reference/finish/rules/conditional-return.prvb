@@ -1,1 +1,6 @@
-fn f(c: bool) -> u32 { if c { return 1; } 2 }
+fn f(c: bool) -> u32 {
+    if c {
+        return 1;
+    }
+    2
+}

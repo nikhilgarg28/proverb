@@ -1,2 +1,5 @@
 fn need(i: usize, j: usize) needs(@(i < j)) {}
-fn run(i: usize, j: usize) needs(@(i < j)) { need(i, j); }
+
+fn run(i: usize, j: usize) needs(@(i < j)) {
+    need(i, j);
+}

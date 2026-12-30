@@ -1,2 +1,5 @@
 fn g(x: u32) {}
-fn f(a: u8) { g(a); }
+
+fn f(a: u8) {
+    g(a);
+}

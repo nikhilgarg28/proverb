@@ -55,6 +55,9 @@ theorem boolArms {c y yes no tag}
     (right : Checks K D h J (armState K S S .bool y tag "false" none []) no) :
     Checks K D h J S (.case (.copy (.loc c)) tag [("true",none,yes),("false",none,no)]) := by
   apply Checks.case hc tags rfl fresh
+  · intro a ha
+    simp at ha
+    rcases ha with rfl | rfl <;> simp
   · intro a ha; simp at ha; rcases ha with rfl | rfl <;> simp
   · intro a ha Us h
     simp at ha
@@ -70,17 +73,22 @@ macro "freshId" : tactic => `(tactic| (unfold State.fresh; decide))
 macro "eachMember" tac:tacticSeq : tactic => `(tactic| (
   repeat first | emptyMem | (apply everyCons; (solve | $tac))))
 
+macro "plainWrite" : tactic => `(tactic| (
+  apply unmergedWrite
+  · intros; rfl
+  · rfl))
+
 macro "opProof" : tactic => `(tactic| first
   | exact OperandOk.const ConstOk.unit
   | exact OperandOk.const ConstOk.bool
   | exact OperandOk.const (ConstOk.unsigned (by decide) (by decide))
   | exact OperandOk.const (ConstOk.signed (by decide) (by decide) (by decide))
-  | exact OperandOk.copy (PlaceOk.loc rfl) rfl rfl (by emptyMem)
-  | exact OperandOk.copy (PlaceOk.wholeField (PlaceOk.loc rfl) rfl rfl) rfl rfl (by emptyMem)
-  | exact OperandOk.move (PlaceOk.openField (PlaceOk.loc rfl) rfl) (fun h => nomatch h) rfl rfl
-      ⟨by emptyMem, rfl, trivial⟩ ⟨_, _, _, rfl, rfl, Replace.opened rfl Replace.here, rfl⟩
-  | exact OperandOk.move (PlaceOk.loc rfl) (fun h => nomatch h) rfl rfl
-      ⟨by emptyMem, rfl, trivial⟩ ⟨_, _, _, rfl, rfl, Replace.here, rfl⟩)
+  | exact OperandOk.copy (PlaceOk.loc rfl) rfl rfl (fragmentValue _ _ _) (by emptyMem)
+  | exact OperandOk.copy (PlaceOk.wholeField (PlaceOk.loc rfl) rfl rfl) rfl rfl (fragmentValue _ _ _) (by emptyMem)
+  | exact OperandOk.move (PlaceOk.openField (PlaceOk.loc rfl) rfl) (fun h => nomatch h) rfl (fragmentValue _ _ _)
+      rfl ⟨by emptyMem, rfl, trivial⟩ (by plainWrite; exact ⟨_, _, _, rfl, rfl, Replace.opened rfl Replace.here, rfl⟩)
+  | exact OperandOk.move (PlaceOk.loc rfl) (fun h => nomatch h) rfl (fragmentValue _ _ _)
+      rfl ⟨by emptyMem, rfl, trivial⟩ (by plainWrite; exact ⟨_, _, _, rfl, rfl, Replace.here, rfl⟩))
 
 omit [DecidableEq T] in
 theorem wholeClosed (y : T) : (Content.whole y : Content T L).hasAnyOpen = false := by simp [Content.hasAnyOpen]
@@ -101,7 +109,7 @@ macro "checkReturn" : tactic => `(tactic| (
   · opProof
   · rfl
   · repeat' first | exact ListedWhole.nil | (apply ListedWhole.cons; exact PlaceOk.loc rfl; exact True.intro)
-  · eachMember (first | exact fun _ => Discardable.moved | exact fun _ => Discardable.plain rfl
+  · eachMember (first | exact fun _ _ => Discardable.moved | exact fun _ _ => Discardable.plain rfl
                       | exact fun q => nomatch q)
   · eachMember (first | exact movedClosed | exact wholeClosed _ | exact fieldClosed _ _)
   · first | exact fun _ => ⟨_, _, _, _, rfl, rfl, Or.inl ⟨_, rfl⟩⟩ | exact fun q => nomatch q
@@ -118,7 +126,7 @@ theorem freshElement {S2 p rp ty x P t args ps σ σ2 ws used held l}
               ((σ.bind x t).bind (finalName x) (l.final (K.var name))) S2 σ2 ws used held) :
     ArgsOk K D S (.mut p::args) ((x,.mut,P)::ps) σ S2 σ2
       ((l.place,K.var ("$elem" ++ toString S.logic.length))::ws)
-      ((rp,.mut)::used) ((rp,.mut)::held) := .mut hp hw conv ok fresh more
+      (Proverb.CoreSpec.Use.plain (rp,.mut)::used) ((rp,.mut)::held) := .mut hp hw conv ok fresh more
 
 macro "oneElement" : tactic => `(tactic| (
   apply freshElement
@@ -148,7 +156,7 @@ macro "callProof" : tactic => `(tactic| (
   apply freshCall
   · apply Passes.intro
     · rfl
-    · exact ⟨True.intro, rfl, rfl, rfl, IndicesOk.nil, by emptyMem, by emptyMem, by emptyMem, by emptyMem⟩
+    · exact monomorphicCall _ trivial
     · exact ⟨by emptyMem, by emptyMem⟩
     · emptyMem
     · intro h; cases h
@@ -176,7 +184,7 @@ macro "callProof" : tactic => `(tactic| (
   · rfl
   · rfl
   · repeat' first | exact WritesAll.nil
-                  | (apply WritesAll.cons; exact ⟨_,_,_,rfl,rfl,Replace.part arrayThrough,rfl⟩)
+                  | (apply WritesAll.cons; plainWrite; exact ⟨_,_,_,rfl,rfl,Replace.part arrayThrough,rfl⟩)
   · exact GivesOk.nil
   · freshId
   · repeat' first | exact GivesOk.nil | (apply GivesOk.cons; freshId)))
@@ -191,13 +199,14 @@ theorem enterAt {ls xs ms} {after : Flow T L}
         | some t => K.hasType S.logic t (K.snap ty) ∧ vA.2 = K.defined (K.snap ty) t)
       ls (listedTypes K S ls))
     (written : WritesAll K D S (ls.map fun v => (v.resolved,K.var v.var)) after)
+    (logic : after.logic = S.logic)
     (ok : ∀ x ∈ xs, (Mergeable D S x ∨ x ∈ ms) ∧ x ∉ ls.map Listed.place)
     (eq : enterFlow K S ls xs = {after with locals := unlisted [] xs after, logic := S.logic ++ listedTypes K S ls})
     (holds : after.holds = S.holds)
     (base : after = {S with locals := after.locals, logic := after.logic}) :
     Enters K D S ls [] xs ms [] (enterFlow K S ls xs) := by
   refine ⟨listedTypes K S ls,[],after,by simpa using fresh,by simpa using names,
-    typed,written,ok,by emptyMem,.nil,?_⟩
+    typed,written,logic,ok,by emptyMem,.nil,?_⟩
   rw [eq]
   have keep : ∀ {α : Type} (l : List α), l.filter (fun _ => true) = l := by
     intro α l; exact List.filter_eq_self.mpr (fun _ _ => rfl)
@@ -215,7 +224,8 @@ macro "enterProof" : tactic => `(tactic| (
   · repeat' first | exact Forall₂.nil
                   | (apply Forall₂.cons; exact ⟨rfl,_,_,_,PlaceOk.loc rfl,rfl⟩)
   · repeat' first | exact WritesAll.nil
-                  | (apply WritesAll.cons; exact ⟨_,_,_,rfl,rfl,Replace.here,rfl⟩)
+                  | (apply WritesAll.cons; plainWrite; exact ⟨_,_,_,rfl,rfl,Replace.here,rfl⟩)
+  · rfl
   · eachMember (first
       | exact ⟨Or.inr (by decide), by decide⟩
       | exact ⟨Or.inl ⟨_,rfl,rfl,rfl,by emptyMem⟩, by decide⟩)
@@ -236,7 +246,7 @@ macro "coreSteps" : tactic => `(tactic| (
     | (apply checkCycleNoExit
        · arriveProof
        · enterProof
-       · refine ⟨[],[],_,by decide,by eachMember freshId,.nil,.nil,by emptyMem,by emptyMem,.nil,rfl⟩
+       · refine ⟨[],[],_,by decide,by eachMember freshId,.nil,.nil,rfl,by emptyMem,by emptyMem,.nil,rfl⟩
        rotate_left
        · rfl)
     | (apply checkCycle
@@ -255,18 +265,20 @@ macro "coreSteps" : tactic => `(tactic| (
        · exact PlaceOk.loc rfl
        · rfl
        · exact fun h => h
+       · exact fragmentValue _ _ _
        · exact ⟨by emptyMem,rfl,trivial⟩
-       · exact ⟨_,_,_,rfl,rfl,Replace.here,rfl⟩)
+       · plainWrite; exact ⟨_,_,_,rfl,rfl,Replace.here,rfl⟩)
     | (apply Checks.var
        · freshId
-       · rfl)
+       · rfl
+       · exact fragmentValue _ _ _)
     | (apply Checks.assign
        · exact PlaceOk.loc rfl
        · exact ⟨by emptyMem, rfl, trivial⟩
        · rfl
        · first | (apply RValOk.use; opProof) | callProof
        · rfl
-       · exact ⟨_,_,_,rfl,rfl,Replace.here,rfl⟩)
+       · plainWrite; exact ⟨_,_,_,rfl,rfl,Replace.here,rfl⟩)
     | (apply Checks.endE
        · rfl
        · rfl

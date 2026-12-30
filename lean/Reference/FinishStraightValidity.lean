@@ -265,7 +265,7 @@ theorem copyLocal (K : Logic T L) (w : World) (s : State T L) (x : String) (ty :
     (found : s.lookup x = some ⟨ty.core,mode,.whole value⟩)
     (copyable : w.copies (ty.core : CTy T L) = true) (noHolds : s.holds = []) :
     OperandOk K (declarations K w) s (.copy (.loc x)) ty.core value s :=
-  .copy (.loc found) copyable (runtimeShape ty).1 (by
+  .copy (.loc found) copyable (runtimeShape ty).1 (fragmentValue K w _) (by
     intro e mem
     simp [State.held,noHolds] at mem)
 
@@ -274,19 +274,17 @@ theorem moveLocal (K : Logic T L) (w : World) (s : State T L) (x : String) (ty :
     (found : s.lookup x = some ⟨ty.core,.owned,.whole value⟩)
     (noncopy : w.copies (ty.core : CTy T L) = false) (noHolds : s.holds = []) :
     OperandOk K (declarations K w) s (.move (.loc x)) ty.core value (take s x) := by
-  refine .move (.loc found) (by simp [declarations,noncopy]) (runtimeShape ty).1 (runtimeShape ty).2
+  refine .move (.loc found) (by simp [declarations,noncopy]) (runtimeShape ty).1 (fragmentValue K w _) (runtimeShape ty).2
     ⟨?_,?_⟩ ?_
   · intro e mem
     simp [State.held,noHolds] at mem
   · simp [State.exclusive,found,Content.sharedOpenOn]
   · change Writes K (declarations K w) s (path x) .moved (take s x)
-    unfold Writes
     have noPayload : s.payloadUnder (path x) = none := by
       apply List.find?_eq_none.mpr
       intro e _
       simp [path,RPlace.prefixOf,RPlace.push]
-    rw [noPayload]
-    exact ⟨x,_,.moved,rfl,found,.here,rfl⟩
+    exact unmergedWrite (by intros; rfl) noPayload ⟨x,_,.moved,rfl,found,.here,rfl⟩
 /-- A copying field read consults the declaration and carries the same
 snapshot to Core. Runtime fields in this fragment have no dependent types. -/
 theorem copiedFieldSelection (K : Logic T L) (laws : LogicLaws K) (w : World)
@@ -323,7 +321,8 @@ theorem copiedFieldSelection (K : Logic T L) (laws : LogicLaws K) (w : World)
     rfl
   have place := PlaceOk.wholeField (K := K) (D := declarations K w) (.loc root) coreFields fieldTy
   rw [laws.subst_represented] at place
-  exact .copy place copyable (runtimeShape ty).1 (by intro e mem; simp [State.held,noHolds] at mem)
+  exact .copy place copyable (runtimeShape ty).1 (fragmentValue K w _)
+    (by intro e mem; simp [State.held,noHolds] at mem)
 
 end CoreStage
 

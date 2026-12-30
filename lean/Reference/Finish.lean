@@ -639,6 +639,10 @@ def dropHeader (h : Header) : Build Unit :=
 
 def typingDeclarations (p : Input) (rules := typingRules) : Build Unit := Build.stage (functionHeader p.header) fun () => do
   dropHeader p.header
+  if p.header.dropDef then
+    match p.body with
+    | .implicitReturn | .ret .unit => pure ()
+    | _ => return ← .blocked (atType "body" "core.check.drop-def") "Drop method body outside fragment"
   typeCheck "declarations" {node := .declarations,world := p.world} ["distinct declarations","finite inline records"] rules
   if p.world.glueSigs.any (fun (name,_) => (p.world.functions.lookup name).isSome) then
     return ← .blocked (atType "declarations" "mod.names.collision") "generated drop name already declared"

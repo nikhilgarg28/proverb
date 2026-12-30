@@ -1,4 +1,14 @@
-struct Q { n: u32 }
+struct Q {
+    n: u32,
+}
+
 fn eat(q: Q) {}
-fn id(q: Q) -> Q { q }
-fn run(q: Q) { let p = id(q); eat(p); }
+
+fn id(q: Q) -> Q {
+    q
+}
+
+fn run(q: Q) {
+    let p = id(q);
+    eat(p);
+}

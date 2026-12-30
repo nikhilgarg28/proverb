@@ -1,5 +1,17 @@
-struct Q { n: u32 }
+struct Q {
+    n: u32,
+}
+
 fn eat(q: Q) {}
+
 fn run(c: bool, d: bool, q: Q) {
-loop { if c { eat(q); break; } else { break; } } let n = q.n;
+    loop {
+        if c {
+            eat(q);
+            break;
+        } else {
+            break;
+        }
+    }
+    let n = q.n;
 }

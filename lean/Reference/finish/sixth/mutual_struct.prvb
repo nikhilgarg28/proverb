@@ -1,3 +1,11 @@
-struct A { b: B }
-struct B { a: A }
-fn run(a: u32) -> u32 { a }
+struct A {
+    b: B,
+}
+
+struct B {
+    a: A,
+}
+
+fn run(a: u32) -> u32 {
+    a
+}

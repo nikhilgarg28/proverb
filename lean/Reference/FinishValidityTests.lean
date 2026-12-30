@@ -218,7 +218,7 @@ example : CoreStage.Valid logic withDrop.world withDrop.header (bodyOf withDrop)
   let ret : Stmt Term SortOf := .ret (.const .unit) []
   have lowered : LoweringStage.CleanupValid logic "body" ["r"] cs ret (bodyOf withDrop) :=
     .drop rfl (by decide) .done
-  apply (coreAtEntry logic withDrop.world withDrop.header _).mpr
+  apply (coreAtEntry logic withDrop.world withDrop.header _ rfl).mpr
   refine LoweringStage.cleanup_agrees logic fragmentLogicLaws withDrop.world lowered plan
     (relatedEntry logic withDrop.header) rfl rfl rfl ?_ ?_
   · intro name inBody _
@@ -248,7 +248,7 @@ example : ¬ CoreStage.Valid logic withDrop.world withDrop.header (.ret (.const 
   | ret _ _ _ _ operand _ _ discarded _ _ _ _ _ =>
     cases operand with
     | const valid =>
-      have bad := discarded _ (List.mem_cons_self ..) rfl
+      have bad := discarded _ (List.mem_cons_self ..) rfl rfl
       cases bad with
       | plain h =>
         have impossible : true = false := h

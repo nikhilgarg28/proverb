@@ -1,1 +1,3 @@
-fn f() -> u32 { return; }
+fn f() -> u32 {
+    return;
+}

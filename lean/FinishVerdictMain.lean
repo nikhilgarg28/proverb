@@ -66,7 +66,9 @@ def resultFor (phase : Phase) (kinds : Array String) (tokens : Array Bool) (j : 
   let name ← j.getObjValAs? String "name"
   match isolated kinds tokens j with
   | .error why =>
-    return Json.mkObj [("name",toJson name),("verdict",toJson "unsupported"),("detail",toJson [why])]
+    let gap := why.startsWith "gap: "
+    return Json.mkObj [("name",toJson name),("verdict",toJson (if gap then "gap" else "unsupported")),
+      ("detail",toJson [if gap then (why.drop 5).toString else why])]
   | .ok inputs =>
     let results := inputs.map (runPhase phase)
     let statuses := results.filterMap (·.status)

@@ -1,1 +1,4 @@
-fn run(a: u32) -> u32 { let a = true; a }
+fn run(a: u32) -> u32 {
+    let a = true;
+    a
+}

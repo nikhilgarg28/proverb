@@ -180,10 +180,13 @@ def Header.sig (K : Logic T L) (h : Header) : FnSig T L :=
 
 def initial (K : Logic T L) (h : Header) : Flow T L :=
   let s := h.sig K
-  { locals := s.params.map fun (x,m,t) =>
-      (x, {ty := t, access := match m with
-            | .val => .owned | .shr => .lent false | .mut => .lent true
-           content := .whole (K.var x)})
+  { locals := s.params.map fun q =>
+      (q.1, { ty := q.2.2
+              access := (match q.2.1 with
+                | .val => .owned
+                | .shr => .lent false
+                | .mut => .lent true)
+              content := .whole (K.var q.1) })
     logic := s.params.map (fun q => (q.1, K.snap q.2.2)) ++ s.needs.map (fun q => (q.name, q.ty)) }
 
 -- spec: types.class.copy values.drop
@@ -235,6 +238,9 @@ def declarations (K : Logic T L) (w : World) : Decls T L where
   copy t := w.copies t = true
   plain t := w.cleanup t = false
   droppable t := w.cleanup t = true
+  merged _ _ := none
+  sides _ := none
+  lentOnly _ := False
   dropImpl := w.hasDrop
   fields := w.fields
   dependedOn _ _ := False
@@ -247,5 +253,22 @@ def declarations (K : Logic T L) (w : World) : Decls T L where
   exitOf _ _ := none
   usize := 64
   complete _ := True
+
+theorem fragmentValue (K : Logic T L) (w : World) (ty : CTy T L) :
+    ¬ (declarations K w).lentOnly ty := id
+
+theorem unmergedWrite [DecidableEq T] {K : Logic T L} {D : Decls T L} {s after : State T L}
+    {p : RPlace T} {c : Content T L}
+    (plain : ∀ x l, p.root = .loc x → s.lookup x = some l → twins D l.ty [] p.path = some [])
+    (noPayload : s.payloadUnder p = none) (write : WritesHere K D s p c after) :
+    Writes K D s p c after := by
+  have here := write
+  obtain ⟨x,l,_,root,found,_⟩ := write
+  exact ⟨after,x,l,[],root,found,plain x l root found,by simpa [noPayload] using here,.nil⟩
+
+theorem monomorphicCall {K : Logic T L} {D : Decls T L} {facts : List (String × L)}
+    (name : String) (member : D.memberBounds {callee := .fn name}) :
+    Instantiates K D facts [] [] {callee := .fn name} {} :=
+  ⟨member,rfl,by simp [Callee.args],rfl,rfl,.nil,by simp,by simp,by simp,by simp⟩
 
 end Reference.Shared

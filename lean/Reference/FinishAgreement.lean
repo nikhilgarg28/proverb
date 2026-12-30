@@ -25,12 +25,13 @@ theorem relatedEntry (K : Logic T L) (h : Header) :
   simp only [initial,Header.sig,List.map_map,List.mem_map,Function.comp_apply]
   exact ⟨(name,mode,ty),param,rfl⟩
 
-theorem coreAtEntry [DecidableEq T] (K : Logic T L) (w : World) (h : Header) (body : Stmt T L) :
+theorem coreAtEntry [DecidableEq T] (K : Logic T L) (w : World) (h : Header) (body : Stmt T L)
+    (ordinary : h.dropDef = false) :
     CoreStage.Valid K w h body ↔ Checks K (declarations K w) (h.sig K) [] (initial K h) body := by
-  constructor
-  · intro valid
-    exact valid.2
-  · exact fun checked => ⟨(fun erased => nomatch erased),checked⟩
+  unfold CoreStage.Valid FnChecks
+  have params : (h.sig K).called.params = (h.sig K).params := by simp [FnSig.called,Header.sig,ordinary]
+  rw [params]
+  exact ⟨And.right,fun checked => ⟨(fun erased => nomatch erased),checked⟩⟩
 
 theorem Related.addLocal {source : Context T L} {core : State T L} (related : Related names source core) (fresh : core.fresh y)
     (x : String) (entry : Local T L) :
@@ -219,10 +220,10 @@ theorem Related.framedLocal [DecidableEq T] [DecidableEq L] (K : Logic T L) (w :
 
 private theorem operandUse [DecidableEq T] {K : Logic T L} {D : Decls T L}
     {op : Operand T L} (ok : OperandOk K D state op ty value post) :
-    ∃ uses, OperandUses K D state op uses ∧ ApartAll K state.logic uses [] := by
+    ∃ uses, OperandUses K D state op uses ∧ ApartAll K state.logic (uses.map Proverb.CoreSpec.Use.plain) [] := by
   cases ok with
-  | copy located _ _ _ => exact ⟨_,.copy located,.cons .nil .nil⟩
-  | move located _ _ _ _ _ => exact ⟨_,.move located,.cons .nil .nil⟩
+  | copy located _ _ _ _ => exact ⟨_,.copy located,.cons .nil .nil⟩
+  | move located _ _ _ _ _ _ => exact ⟨_,.move located,.cons .nil .nil⟩
   | const => exact ⟨[],.const,.nil⟩
   | param => exact ⟨[],.param,.nil⟩
   | fnAddr => exact ⟨[],.fnAddr,.nil⟩
@@ -244,7 +245,7 @@ theorem byValueCall [DecidableEq T] (K : Logic T L) (laws : LogicLaws K) (w : Wo
       (header.sig K) σ after [] [] := by
     apply Passes.intro
     · exact declared
-    · exact ⟨True.intro,rfl,rfl,rfl,IndicesOk.nil,by simp,by simp,by simp,by simp⟩
+    · exact monomorphicCall _ trivial
     · exact ⟨by simp,by simp⟩
     · intro _ member; cases member
     · intro h; cases h
@@ -443,7 +444,7 @@ theorem Related.bindStep [DecidableEq T] (K : Logic T L) (laws : LogicLaws K) (w
   have lookupAfter := lookupAdded entry freshAfter
   have sized : (ty.core : CTy T L).unsized = false := by cases ty <;> rfl
   have runtime : (ty.core : CTy T L).isLogical = false := by cases ty <;> rfl
-  refine .var freshBefore sized
+  refine .var freshBefore sized (fragmentValue K w _)
     (.assign (S2 := after.addLocal y {ty := ty.core,content := .whole value})
       (.loc lookupBefore) ⟨?_,?_⟩ runtime evaluated (laws.conv_refl _ ty) ?_ rest)
   · intro e mem
@@ -452,10 +453,9 @@ theorem Related.bindStep [DecidableEq T] (K : Logic T L) (laws : LogicLaws K) (w
     simp [State.exclusive,path,lookupBefore,entry,Content.sharedOpenOn]
   · change Writes K (declarations K w) moved (path y) (.whole value)
       (after.addLocal y {ty := ty.core,content := .whole value})
-    unfold Writes
     have noPayload : moved.payloadUnder (path y) = none := by
       simp [State.payloadUnder,moved,State.addLocal,noPayloads]
-    rw [noPayload]
+    refine unmergedWrite (by intros; rfl) noPayload ?_
     refine ⟨y,_,.whole value,rfl,lookupAfter,.here,?_⟩
     have unchanged : after.locals.map (fun e =>
         if e.1 = y then (e.1,{e.2 with content := .whole value}) else e) = after.locals := by
@@ -625,7 +625,7 @@ private theorem bareListed [DecidableEq T] {K : Logic T L} {D : Decls T L}
 parameter whole. The same facts justify returning from the related Core
 state. The represented function has no gives block. -/
 theorem Related.returnStep [DecidableEq T] (K : Logic T L) (laws : LogicLaws K) (w : World)
-    (h : Header) {source : Context T L} {core before : State T L} {op : Operand T L}
+    (h : Header) {joins : Joins T L} {source : Context T L} {core before : State T L} {op : Operand T L}
     (related : Related names source core) (noGives : h.finalEquals = [])
     (evaluated : OperandOk K (declarations K w) before op h.result.core value core)
     (whole : ∀ p ∈ mutParams (h.sig K),
@@ -658,7 +658,7 @@ theorem Related.returnStep [DecidableEq T] (K : Logic T L) (laws : LogicLaws K) 
   · intro _ member
     cases member
   · rw [locals]
-    exact discarded
+    exact fun e mem owned _ => discarded e mem owned
   · rw [locals]
     exact closed
   · simpa [DropSelf,lookup] using dropSelf
@@ -686,8 +686,7 @@ theorem Related.writeElement [DecidableEq T] (K : Logic T L) (w : World)
   have knownEmpty : core.known = [] := (congrArg State.known same).trans noKnown
   have payloadEmpty : core.payloads = [] := (congrArg State.payloads same).trans noPayloads
   refine ⟨?_,⟨⟨hidden,?_,?_⟩,?_⟩⟩
-  · unfold Writes
-    simp only [State.payloadUnder,payloadEmpty,List.find?_nil]
+  · refine unmergedWrite (by intros; rfl) (by simp [State.payloadUnder,payloadEmpty]) ?_
     refine ⟨x,_,.whole updated,rfl,coreLookup,Replace.part (.elem (t := old) rfl .nil),?_⟩
     simp [updated,State.forget,State.setContent,knownEmpty,payloadEmpty]
   · change (hideFacts hidden core).setContent x (.whole updated) = source.flow.setContent x (.whole updated)
@@ -749,18 +748,18 @@ theorem unpackSingleton [DecidableEq T] (K : Logic T L) (laws : LogicLaws K) (w 
     change (w.fields rootTy).orElse _ = _
     rw [fields]
     rfl
-  refine Checks.unpack (.loc found) coreFields (fun h => h) ⟨?_,?_⟩ ?_ following
+  refine Checks.unpack (.loc found) coreFields (fun h => h) (fragmentValue K w _) ⟨?_,?_⟩ ?_ following
   · intro e mem
     simp [State.held,noHolds] at mem
   · simp [State.exclusive,found,Content.sharedOpenOn]
   · simp only [List.map_cons,List.map_nil,laws.subst_represented]
     change Writes K (declarations K w) s (path x) content (s.setContent x content)
-    unfold Writes
-    simp only [State.payloadUnder,noPayloads,List.find?_nil]
+    refine unmergedWrite (by intros; rfl) (by simp [State.payloadUnder,noPayloads]) ?_
     exact ⟨x,_,content,rfl,found,.here,by simp [State.forget,State.setContent,noKnown,noPayloads]⟩
 
 theorem moveSingletonField [DecidableEq T] (K : Logic T L) (w : World)
     (s : State T L) (x f : String) (ty : Ty)
+    (ordinary : otherSide f = none)
     (found : s.lookup x = some ⟨rootTy,.owned,.opened [(f,ty.core,.whole value)] false⟩)
     (noncopy : w.copies (ty.core : CTy T L) = false)
     (noHolds : s.holds = []) (noKnown : s.known = []) (noPayloads : s.payloads = []) :
@@ -770,14 +769,14 @@ theorem moveSingletonField [DecidableEq T] (K : Logic T L) (w : World)
   have runtime : (ty.core : CTy T L).isLogical = false := by cases ty <;> rfl
   let rp : RPlace T := (path x).push (.field f)
   refine .move (PlaceOk.openField (.loc found) (by simp)) (by simp [declarations,noncopy])
-    size runtime ⟨?_,?_⟩ ?_
+    size (fragmentValue K w _) runtime ⟨?_,?_⟩ ?_
   · intro e mem
     simp [State.held,noHolds] at mem
   · change s.exclusive rp
     simp [rp,path,RPlace.push,State.exclusive,found,Content.sharedOpenOn]
   · change Writes K (declarations K w) s rp .moved _
-    unfold Writes
-    simp only [State.payloadUnder,noPayloads,List.find?_nil]
+    refine unmergedWrite (by intros; simp [rp,path,RPlace.push,twins,ordinary])
+      (by simp [State.payloadUnder,noPayloads]) ?_
     refine ⟨x,_,_,rfl,found,Replace.opened (U := ty.core) (c := .whole value) (by simp) Replace.here,?_⟩
     simp [State.setContent,State.forget,noKnown,noPayloads]
 
@@ -1149,6 +1148,7 @@ theorem dropPlace_selected [DecidableEq T] (K : Logic T L) (p x : String) (flow 
 or a return of a call result. Its continuation receives the source state
 after all exit actions and the corresponding Core state. -/
 theorem cleanup_agrees [DecidableEq T] (K : Logic T L) (laws : LogicLaws K) (w : World)
+    {h : FnSig T L} {joins : Joins T L}
     (lowered : CleanupValid K p live cs tail body)
     {source : Context T L} {core : State T L} (plan : ExitRun K w source.flow cs out)
     (related : Related names source core)
@@ -1237,7 +1237,7 @@ theorem indexedArguments [DecidableEq T] (K : Logic T L) (laws : LogicLaws K) (w
       [.mut (.elem (.loc x) (.copy (.loc i)) p),.mut (.elem (.loc x) (.copy (.loc j)) q)]
       [(a,.mut,element.core),(b,.mut,element.core)] {}
       (s.addLogic [(left,K.snap element.core),(right,K.snap element.core)]) σ
-      [(lp,K.var left),(rp,K.var right)] [(lp,.mut),(rp,.mut)] [(lp,.mut),(rp,.mut)] := by
+      [(lp,K.var left),(rp,K.var right)] [.plain (lp,.mut),.plain (rp,.mut)] [(lp,.mut),(rp,.mut)] := by
   obtain ⟨place,write,lent⟩ := indexedArg K w s x i element len array first noHolds boundLeft
   let mid := s.addLogic [(left,K.snap element.core)]
   obtain ⟨place',write',lent'⟩ := indexedArg K w mid x j element len array second noHolds boundRight
@@ -1253,12 +1253,12 @@ theorem indexedPasses [DecidableEq T] (K : Logic T L) (w : World)
     (declared : (declarations K w).sig (.fn f) [] = some (h.sig K))
     (noNeeds : h.needs = [])
     (arguments : ArgsOk K (declarations K w) s args (h.sig K).params {} after σ ws
-      [((path x).push (.elem i),.mut),((path x).push (.elem j),.mut)] held)
+      [.plain ((path x).push (.elem i),.mut),.plain ((path x).push (.elem j),.mut)] held)
     (distinct : i ≠ j) (separate : K.hasType s.logic proof (K.ne i j)) :
     Passes K (declarations K w) s {callee := .fn f} args [] [proof] (h.sig K) σ after ws held := by
   apply Passes.intro
   · exact declared
-  · exact ⟨True.intro,rfl,rfl,rfl,IndicesOk.nil,by simp,by simp,by simp,by simp⟩
+  · exact monomorphicCall _ trivial
   · exact ⟨by simp,by simp⟩
   · intro _ mem; simp [Header.sig,noNeeds] at mem
   · intro impossible; cases impossible
@@ -1576,7 +1576,7 @@ theorem literalBindingsAgreement [DecidableEq T] [DecidableEq L]
     CoreStage.Valid K w {params := [],result} body := by
   obtain ⟨_,_,typed⟩ := Build.stage_accept typing.2
   obtain ⟨_,_,checked⟩ := Build.stage_accept typed
-  apply (coreAtEntry K w _ body).mpr
+  apply (coreAtEntry K w _ body rfl).mpr
   exact literalBindingsBody K laws w result fragment checked source lowered
     (StraightState.atEntry K _ _) (by intro _ impossible; cases impossible)
     (by intro _ impossible; cases impossible)

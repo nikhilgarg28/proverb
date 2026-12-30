@@ -1,2 +1,7 @@
-struct f { n: u32 }
-fn f(a: u32) -> u32 { a }
+struct f {
+    n: u32,
+}
+
+fn f(a: u32) -> u32 {
+    a
+}

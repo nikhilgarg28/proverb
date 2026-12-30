@@ -1,7 +1,16 @@
 use std::mem::swap;
+
 fn run(c: bool, d: bool, xs: &mut [u32; N], i: usize, j: usize)
     needs(@(i < N), @(j < N), @(i !== j))
 {
-loop { if c { swap(&mut xs[i], &mut xs[j]); } if d { break; } }
+    loop {
+        if c {
+            swap(&mut xs[i], &mut xs[j]);
+        }
+        if d {
+            break;
+        }
+    }
 }
+
 const N: usize = 2 + 2;

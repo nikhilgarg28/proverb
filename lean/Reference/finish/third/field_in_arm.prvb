@@ -1,3 +1,13 @@
-struct Q { n: u32 }
-struct W { a: Q }
-fn run(c: bool, w: W) { if c { let x = w.a; } }
+struct Q {
+    n: u32,
+}
+
+struct W {
+    a: Q,
+}
+
+fn run(c: bool, w: W) {
+    if c {
+        let x = w.a;
+    }
+}

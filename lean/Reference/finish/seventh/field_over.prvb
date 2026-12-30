@@ -1,2 +1,7 @@
-struct S { b: u8 }
-fn f() -> S { S { b: 300 } }
+struct S {
+    b: u8,
+}
+
+fn f() -> S {
+    S { b: 300 }
+}

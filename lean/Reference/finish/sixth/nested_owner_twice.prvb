@@ -1,5 +1,24 @@
-struct A { n: u32 }
-impl Drop for A { fn drop(&mut self) {} }
-struct B { a: A }
+struct A {
+    n: u32,
+}
+
+impl Drop for A {
+    type Needs = ();
+
+    type NeedsMut = ();
+
+    type Gives = ();
+
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}
+}
+
+struct B {
+    a: A,
+}
+
 fn eat(a: A) {}
-fn run(b: B) { eat(b.a); eat(b.a); }
+
+fn run(b: B) {
+    eat(b.a);
+    eat(b.a);
+}

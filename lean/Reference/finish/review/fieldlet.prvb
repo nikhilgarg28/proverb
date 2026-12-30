@@ -1,3 +1,11 @@
-struct I { n: u32 }
-struct O { i: I }
-fn f(o: O) { let k = o.i; }
+struct I {
+    n: u32,
+}
+
+struct O {
+    i: I,
+}
+
+fn f(o: O) {
+    let k = o.i;
+}

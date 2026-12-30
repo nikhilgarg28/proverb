@@ -65,6 +65,8 @@ def lengthDecl (f : File) (n : Nat) : Except String (String × Nat) := do
 partial def ty (f : File) (cs : Lengths) (n : Nat) : Except String Ty := do
   match f.kind n with
   | "PathType" =>
+    let seg ← node f n 0
+    if (ident f seg).toOption == some "Merged" then throw "gap: Merged"
     let x ← simplePath f n
     return (primitive x).getD (.record x)
   | "TupleType" =>
@@ -311,13 +313,32 @@ def convert (f : File) : Except String (List Input) := do
       unless (← simplePath f trait) == "Drop" do throw "non-Drop implementation"
       let name ← simplePath f forTy
       unless (w.records.lookup name).isSome do throw "Drop before record declaration"
-      let #[method] := f.nodes body | throw "multiple Drop methods"
+      let members := f.nodes body
+      let associated := members.filter (f.kind · == "TypeItem")
+      let names ← associated.mapM (ident f)
+      unless names.size == 3 && ["Needs","NeedsMut","Gives"].all names.contains do
+        throw "Drop associated types outside fragment"
+      for item in associated do
+        let t ← node f item 0
+        unless f.kind t == "TupleType" && (f.nodes t).isEmpty do
+          throw "gap: non-unit Drop Needs, NeedsMut or Gives"
+      let #[method] := members.filter (f.kind · != "TypeItem") | throw "multiple Drop methods"
       unless (← ident f method) == "drop" && f.kind method == "FnItem" do throw "non-drop method"
-      unless (f.nodes method).all (fun x => ["Params","Block"].contains (f.kind x)) &&
+      unless (f.nodes method).all (fun x => ["Params","Needs","Gives","Block"].contains (f.kind x)) &&
           !f.has method "Extern" do throw "Drop method signature outside fragment"
       let params ← child f method "Params"
       let #[selfParam] := f.nodes params | throw "Drop method parameters"
       unless f.kind selfParam == "SelfParam" && f.has selfParam "Mut" do throw "Drop receiver"
+      let #[shared,mutable] := f.nodes (← child f method "Needs") | throw "Drop needs outside fragment"
+      let #[output] := f.nodes (← child f method "Gives") | throw "Drop gives outside fragment"
+      let shr ← node f shared 0
+      let mutRef ← node f mutable 0
+      unless f.kind shr == "RefType" && f.kind mutRef == "RefType" &&
+          !f.has shr "Mut" && f.has mutRef "Mut" &&
+          (← simplePath f (← node f shr 0)) == "Needs" &&
+          (← simplePath f (← node f mutRef 0)) == "NeedsMut" &&
+          (← simplePath f (← node f output 0)) == "Gives" do
+        throw "Drop contracts outside fragment"
       unless !(w.hasDrop (T := Unit) (L := Unit) (.named name [] [] [])) do
         throw "duplicate Drop implementation"
       let b ← block f cs .unit true (← child f method "Block")

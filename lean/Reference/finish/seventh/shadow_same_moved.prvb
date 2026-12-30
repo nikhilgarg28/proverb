@@ -1,3 +1,10 @@
-struct P { n: u32 }
+struct P {
+    n: u32,
+}
+
 fn eat(p: P) {}
-fn f(p: P) { let q = p; let p = p; }
+
+fn f(p: P) {
+    let q = p;
+    let p = p;
+}

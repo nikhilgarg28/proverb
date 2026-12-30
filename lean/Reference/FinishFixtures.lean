@@ -46,6 +46,7 @@ def nat (s : String) : Parser Nat := do
   return n
 
 def simpleTy (s : String) : Parser Ty := do
+  if s == "Merged" then throw "gap: Merged"
   if s == "bool" then return .bool
   if s == "usize" then return Ty.word
   if s.startsWith "i" || s.startsWith "u" then
@@ -216,7 +217,13 @@ def parse (cs : List (String × Nat)) : Parser (List Input) := do
       let name ← pop
       unless (w.records.lookup name).isSome do throw "missing record"
       w := {w with records := w.records.map fun (x,d) => (x,{d with drop := d.drop || x == name})}
-      for t in ["{","fn","drop","(","&","mut","self",")","{"] do want t
+      want "{"
+      for assoc in ["Needs","NeedsMut","Gives"] do
+        for t in ["type",assoc,"="] do want t
+        unless (← eat "(") && (← eat ")") do throw "gap: non-unit Drop Needs, NeedsMut or Gives"
+        want ";"
+      for t in ["fn","drop","(","&","mut","self",")","needs","(","&","Needs",",","&","mut",
+          "NeedsMut",")","gives","(","Gives",")","{"] do want t
       let b ← block .unit true
       want "}"
       fs := ("$method." ++ name,{params := [("self",.mut,.record name)],dropDef := true},b) :: fs

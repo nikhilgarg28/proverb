@@ -1,3 +1,13 @@
-struct Q { n: u32 }
-struct W { a: Q, b: Q }
-fn run(w: W) { let x = w.a; let y = w.b; }
+struct Q {
+    n: u32,
+}
+
+struct W {
+    a: Q,
+    b: Q,
+}
+
+fn run(w: W) {
+    let x = w.a;
+    let y = w.b;
+}

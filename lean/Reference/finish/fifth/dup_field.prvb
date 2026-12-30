@@ -1,2 +1,8 @@
-struct Q { n: u32, n: u32 }
-fn run(a: u32) -> u32 { a }
+struct Q {
+    n: u32,
+    n: u32,
+}
+
+fn run(a: u32) -> u32 {
+    a
+}

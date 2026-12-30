@@ -213,6 +213,7 @@ corp.adopt	outside the fragment
 corp.apart	outside the fragment
 corp.claim	outside the fragment
 corp.owns	outside the fragment
+corp.send	outside the fragment		No Corp or Send values.
 corp.trait	outside the fragment
 drop.waits	outside the fragment
 elab.accessor-extent	outside the fragment
@@ -500,6 +501,9 @@ logic.fn.kinds	outside the fragment
 logic.fn.lemma	outside the fragment
 logic.fn.model	outside the fragment
 logic.fn.opaque	outside the fragment
+logic.fn.open	outside the fragment		No logical function declarations or bodies.
+logic.fn.open.privacy	outside the fragment		No logical function bodies or cross-module visibility.
+logic.fn.recursive	outside the fragment		No recursion in logical functions.
 logic.fn.signature	outside the fragment
 logic.fn.step.calls	outside the fragment
 logic.fn.step.results	outside the fragment
@@ -564,6 +568,7 @@ logic.rewrite.by	outside the fragment
 logic.rewrite.compare	outside the fragment
 logic.rewrite.limits	outside the fragment
 logic.runtime-arith	outside the fragment
+logic.search.bodies	outside the fragment		Hole search does not unfold open logical functions.
 logic.strategy.crate	outside the fragment
 logic.strategy.equation	outside the fragment
 logic.strategy.erase	outside the fragment
@@ -750,6 +755,7 @@ ops.for.kept	outside the fragment
 ops.for.lend	outside the fragment
 ops.for.place	outside the fragment
 ops.index	applies, not modelled		Built-in array element inputs bypass accessor-trait selection. The dispatch rule is unmodelled.
+ops.index.bound	applies, not modelled		Built-in array bounds are separate. Index and IndexMut proof search and recovery across writes are unmodelled.
 ops.int.bit-methods	outside the fragment
 ops.int.bits	outside the fragment
 ops.int.bytes	outside the fragment

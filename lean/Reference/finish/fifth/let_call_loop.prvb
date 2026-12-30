@@ -1,2 +1,12 @@
-fn g(a: u32) -> u32 { a }
-fn run(c: bool, a: u32) -> u32 { loop { let b = g(a); if c { return b; } } }
+fn g(a: u32) -> u32 {
+    a
+}
+
+fn run(c: bool, a: u32) -> u32 {
+    loop {
+        let b = g(a);
+        if c {
+            return b;
+        }
+    }
+}
