@@ -9797,7 +9797,7 @@ impl Session {
             && let Some(pinned) = library.prefix(st, &base.program)
         {
             let known = library.places();
-            let naming = Naming::of(st, known, pinned, base.revision(), &old.solutions);
+            let naming = Naming::of(st, known, pinned, base.revision(), &old.solutions, 0);
             base.naming = Some(naming);
         }
     }
@@ -9853,7 +9853,7 @@ impl Session {
             Default::default()
         } else {
             let naming = naming.get_or_insert_with(|| {
-                Naming::of(st, known, pinned, base.revision(), &old.solutions)
+                Naming::of(st, known, pinned, base.revision(), &old.solutions, threads)
             });
             retyped.reached(naming, base.revision(), pinned)?
         };
@@ -10277,7 +10277,7 @@ impl Session {
         if let (Some(naming), Some(library)) = (&base.naming, library) {
             let pinned = library.prefix(st, p).expect("a checked library");
             let now = base.revision();
-            let whole = Naming::of(st, library.places(), pinned, now, &old.solutions);
+            let whole = Naming::of(st, library.places(), pinned, now, &old.solutions, 1);
             naming.assert_same(&whole);
         }
         let kept = &old.solutions;
@@ -10405,7 +10405,11 @@ fn check_named(
     let snaps = base.map_or(0, |lib| lib.snaps.len())..p.snaps.len();
     // Capture before declaration and body checks populate local caches.
     // Publish only if every remaining check succeeds.
-    let admission = (session.is_some() && !admission_reused).then(|| k.fork_logic());
+    let admission = (session.is_some() && !admission_reused).then(|| {
+        let mut logic = k.fork_logic();
+        logic.settle();
+        logic
+    });
     if let Some(out) = kept_logic {
         *out = Some(k.fork_logic());
     }
