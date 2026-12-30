@@ -173,9 +173,9 @@ A Lean model of it showed one more circle, through a supertrait. Nikhil agreed t
 
 ### 2026-12-30, const arguments in the core
 
-[RFC 0211](../design/rfcs/0211-const-values-in-the-core.md) lets the core hold const arguments of other types than `usize`. Open for
-Nikhil: whether to accept it.
+[RFC 0211](../design/rfcs/0211-const-values-in-the-core.md) lets the core hold const arguments of other types than `usize`. Nikhil accepted it (18:08 UTC,
+[decision](../design/decisions/rfc-0211-accepted.md)).
 
 `[u8; C::BLOCK]` was in its first draft. A size may need a constant that needs that size, and two reviews broke every
-rule that judges one declaration at a time. It gets an RFC of its own. Open for Nikhil: whether the core follows the
-arguments of a whole program itself, as `const.eval.order` does.
+rule that judges one declaration at a time. It gets RFC 0213. Nikhil chose that the core follows the arguments of a whole program
+itself, as `const.eval.order` does (17:51 UTC).

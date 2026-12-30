@@ -1,6 +1,6 @@
 # RFC 0211: values as const arguments in the core
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/constants.md
 - **Supersedes:** none
 
@@ -109,6 +109,6 @@ as built up from their parts too, as "structural equality".
 
 ## Unresolved questions
 
-None beyond whether to accept it. The build goes in this order: the Lean model, the kernel, erasure, and then the type checker and the elaborator. A user's own type,
+None. The build goes in this order: the Lean model, the kernel, erasure, and then the type checker and the elaborator. A user's own type,
 such as `Unit`, also needs std's trait `Structural` (`types.class.structural`), which is not built yet. Scalars and texts don't. The examples
 are written by hand and have not been run.
