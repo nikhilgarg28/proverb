@@ -312,6 +312,37 @@ pub logic fn bare_of<K: ?Send + Corp>(
     h
 }
 
+pub logic fn anchored_of<K: ?Send + Corp>(
+    h: @(
+        forall |l: Loc|
+            forall |w: Word|
+                forall |d: <K as Corp>::Stake|
+                    K::brings(l, w, d)
+                        ==> (
+                            bare<K>(d)
+                                || (
+                                    (
+                                        forall |v: View|
+                                            forall |rest: <K as Corp>::Stake|
+                                                K::books(
+                                                    v,
+                                                    <<K as Corp>::Stake as Charter>::join(d, rest),
+                                                )
+                                                    ==> K::owns(rest, l)
+                                    )
+                                        && (
+                                            forall |b: Loc|
+                                                forall |u: Word|
+                                                    forall |o: <K as Corp>::Stake|
+                                                        K::brings(b, u, o) ==> !K::owns(o, l)
+                                        )
+                                )
+                        )
+    ),
+) -> @(anchored<K>()) {
+    h
+}
+
 pub logic fn steps_at_of<K: ?Send + Corp, T: Typed>(
     x: <K as Corp>::Stake,
     a: Loc,
@@ -328,6 +359,41 @@ pub logic fn steps_at_of<K: ?Send + Corp, T: Typed>(
 ) -> @(steps_at<K, T>(x, a)) {
     let opened: @(unfold!(steps_at<K, T>(x, a))) = _;
     opened
+}
+
+// And back: the use that `steps_at` allows,
+pub logic fn steps_at_use<K: ?Send + Corp, T: Typed>(
+    x: <K as Corp>::Stake,
+    a: Loc,
+    h: @(steps_at<K, T>(x, a)),
+) -> @(may<K>(x, a, layout_size<T>(), Access::Atomic)) {
+    let all: @(unfold!(steps_at<K, T>(x, a))) = h;
+    _
+}
+
+// and what it says of one view and one rest.
+pub logic fn steps_at_seen<K: ?Send + Corp, T: Typed>(
+    x: <K as Corp>::Stake,
+    a: Loc,
+    h: @(steps_at<K, T>(x, a)),
+    v: View,
+    rest: <K as Corp>::Stake,
+    b: @(K::books(v, <<K as Corp>::Stake as Charter>::join(x, rest))),
+) -> @(
+    matches!((v.blocks)(a.addr().blk), Option::Some(_))
+        && (v.recs)(a) === Option::Some(atomic_rec<T>())
+) {
+    let all: @(unfold!(steps_at<K, T>(x, a))) = h;
+    let each: @(
+        forall |v: View|
+            forall |rest: <K as Corp>::Stake|
+                K::books(v, <<K as Corp>::Stake as Charter>::join(x, rest))
+                    ==> (
+                        matches!((v.blocks)(a.addr().blk), Option::Some(_))
+                            && (v.recs)(a) === Option::Some(atomic_rec<T>())
+                    )
+    ) = _;
+    each(v)(rest)(b)
 }
 
 // A step that gets nothing except what came from other threads.
@@ -1119,6 +1185,47 @@ pub logic fn begins_of<K: ?Send + Corp, T: Typed>(
     opened
 }
 
+// What `begins` says of one memory and one rest.
+pub logic fn begins_at<K: ?Send + Corp, T: Typed>(
+    x: <K as Corp>::Stake,
+    a: Loc,
+    w: Word,
+    d: <K as Corp>::Stake,
+    y: <K as Corp>::Stake,
+    h: @(begins<K, T>(x, a, w, d, y)),
+    m: Mem,
+    rest: <K as Corp>::Stake,
+    b: @(K::books(view(m, typeid<K>()), <<K as Corp>::Stake as Charter>::join(x, rest))),
+) -> @(
+    (m.tags)(a.addr().blk) === typeid<K>() && fits<T>(m, a) && clearable(m, a, layout_size<T>())
+        && K::books(
+            view(after_store(m, a, atomic_rec<T>()), typeid<K>()),
+            <<K as Corp>::Stake as Charter>::join(
+                <<K as Corp>::Stake as Charter>::join(y, d),
+                rest,
+            ),
+        )
+) {
+    let all: @(unfold!(begins<K, T>(x, a, w, d, y))) = h;
+    let each: @(
+        forall |m: Mem|
+            forall |rest: <K as Corp>::Stake|
+                K::books(view(m, typeid<K>()), <<K as Corp>::Stake as Charter>::join(x, rest))
+                    ==> (
+                        (m.tags)(a.addr().blk) === typeid<K>() && fits<T>(m, a)
+                            && clearable(m, a, layout_size<T>())
+                            && K::books(
+                                view(after_store(m, a, atomic_rec<T>()), typeid<K>()),
+                                <<K as Corp>::Stake as Charter>::join(
+                                    <<K as Corp>::Stake as Charter>::join(y, d),
+                                    rest,
+                                ),
+                            )
+                    )
+    ) = _;
+    each(m)(rest)(b)
+}
+
 // Reading the place plainly through `x`, as nobody else can use it any more,
 // ends that. The deposit comes back, and the place is empty.
 pub logic fn ends<K: ?Send + Corp, T: Typed + Atom>(
@@ -1187,6 +1294,83 @@ pub logic fn ends_of<K: ?Send + Corp, T: Typed + Atom>(
 ) -> @(ends<K, T>(x, a, y)) {
     let opened: @(unfold!(ends<K, T>(x, a, y))) = _;
     opened
+}
+
+// And back: the use that `begins` and `ends` allow,
+pub logic fn begins_use<K: ?Send + Corp, T: Typed>(
+    x: <K as Corp>::Stake,
+    a: Loc,
+    w: Word,
+    d: <K as Corp>::Stake,
+    y: <K as Corp>::Stake,
+    h: @(begins<K, T>(x, a, w, d, y)),
+) -> @(may<K>(x, a, layout_size<T>(), Access::Write)) {
+    let all: @(unfold!(begins<K, T>(x, a, w, d, y))) = h;
+    _
+}
+
+pub logic fn ends_use<K: ?Send + Corp, T: Typed + Atom>(
+    x: <K as Corp>::Stake,
+    a: Loc,
+    y: Word -> <K as Corp>::Stake -> <K as Corp>::Stake,
+    h: @(ends<K, T>(x, a, y)),
+) -> @(may<K>(x, a, layout_size<T>(), Access::Write)) {
+    let all: @(unfold!(ends<K, T>(x, a, y))) = h;
+    _
+}
+
+// and what `ends` says of one value, one memory and one rest.
+pub logic fn ends_at<K: ?Send + Corp, T: Typed + Atom>(
+    x: <K as Corp>::Stake,
+    a: Loc,
+    y: Word -> <K as Corp>::Stake -> <K as Corp>::Stake,
+    h: @(ends<K, T>(x, a, y)),
+    v: Snap<T>,
+    d: <K as Corp>::Stake,
+    m: Mem,
+    rest: <K as Corp>::Stake,
+    lies: @(K::brings(a, T::word(v), d)),
+    b: @(
+        K::books(
+            view(m, typeid<K>()),
+            <<K as Corp>::Stake as Charter>::join(<<K as Corp>::Stake as Charter>::join(x, d), rest),
+        )
+    ),
+) -> @(
+    (m.tags)(a.addr().blk) === typeid<K>() && fits<T>(m, a)
+        && (m.recs)(a) === Option::Some(atomic_rec<T>())
+        && K::books(
+            view(with_rec(m, a, Option::None), typeid<K>()),
+            <<K as Corp>::Stake as Charter>::join(y(T::word(v))(d), rest),
+        )
+) {
+    let all: @(unfold!(ends<K, T>(x, a, y))) = h;
+    let each: @(
+        forall |v: Snap<T>|
+            forall |d: <K as Corp>::Stake|
+                forall |m: Mem|
+                    forall |rest: <K as Corp>::Stake|
+                        K::brings(a, T::word(v), d)
+                            ==> K::books(
+                                view(m, typeid<K>()),
+                                <<K as Corp>::Stake as Charter>::join(
+                                    <<K as Corp>::Stake as Charter>::join(x, d),
+                                    rest,
+                                ),
+                            )
+                                ==> (
+                                    (m.tags)(a.addr().blk) === typeid<K>() && fits<T>(m, a)
+                                        && (m.recs)(a) === Option::Some(atomic_rec<T>())
+                                        && K::books(
+                                            view(with_rec(m, a, Option::None), typeid<K>()),
+                                            <<K as Corp>::Stake as Charter>::join(
+                                                y(T::word(v))(d),
+                                                rest,
+                                            ),
+                                        )
+                                )
+    ) = _;
+    each(v)(d)(m)(rest)(lies)(b)
 }
 
 #[attr(Lang { item: "mem.begin" })]

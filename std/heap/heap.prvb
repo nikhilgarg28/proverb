@@ -43,7 +43,7 @@ use foundation::mem::{
     layout_size,
     pow2_is_pow2,
 };
-use std::owning::{away, away_of};
+use std::owning::{away, away_of, parted, parted_of, way_of};
 use std::alloc::{AllocId, Allocator, Issuer, Malloc, Raw, SYS, is_pow2};
 use std::loans;
 use std::loans::{Lent, Loans};
@@ -547,6 +547,27 @@ pub logic fn cell_writes<T: ?Discard + ?Send>(a: Loc, old: Snap<T>, v: Snap<T>) 
     )
 );
 
+// A value goes out of a full cell, and into an empty one.
+pub logic fn cell_taken<T: ?Discard + ?Send>(a: Loc, v: Snap<T>) -> @(
+    corp::takes<Heap, T>(
+        cell_of<T>(a, filled<T>(v)),
+        a,
+        v,
+        copyable<T>(),
+        cell_of<T>(a, emptied<T>()),
+    )
+);
+
+pub logic fn cell_stored<T: ?Discard + ?Send>(a: Loc, v: Snap<T>) -> @(
+    corp::stores<Heap, T>(
+        cell_of<T>(a, emptied<T>()),
+        a,
+        v,
+        copyable<T>(),
+        cell_of<T>(a, filled<T>(v)),
+    )
+);
+
 // The claim to a full cell is never missing from the Heap's books: where they
 // hold with it, they do not hold without it. So no exchange gives nothing for
 // it, which would lose the value.
@@ -663,6 +684,56 @@ pub logic fn bytes_cut(
     total: @(l.len + r.len === x.len),
 ) -> @(bytes_of(x) === <HeapStake as Charter>::join(bytes_of(l), bytes_of(r)));
 
+// A new block is the right to give it back, and all of its bytes.
+pub logic fn block_right(i: Nat, n: Nat, al: Nat) -> HeapStake;
+
+// Whoever may give a block back knows how large it is.
+pub logic fn block_within(i: Nat, n: Nat, al: Nat, a: Loc, size: Nat, here: @(a.addr().blk === i), fits: @(a.addr().off + size <= n)) -> @(
+    corp::within<Heap>(block_right(i, n, al), a, size)
+);
+
+pub logic fn birth_is(
+    x: Span,
+    i: Nat,
+    start: @(x.at.addr() === Addr { blk: i, off: 0 }),
+    some: @(x.len > 0),
+) -> @(
+    <Heap as Corp>::born(Addr { blk: i, off: 0 }, x.len, x.align)
+        === <HeapStake as Charter>::join(block_right(i, x.len, x.align), bytes_of(x))
+);
+
+pub logic fn birth_clean(i: Nat, n: Nat, al: Nat) -> @(
+    corp::clean_on_return<Heap>(i, <Heap as Corp>::born(Addr { blk: i, off: 0 }, n, al))
+);
+
+// What is left of bytes that became a cell: with it the empty cell becomes
+// bytes again.
+pub logic fn under_cell<T: ?Discard + ?Send>(x: Span) -> HeapStake;
+
+pub logic fn cell_carved<T: ?Discard + ?Send>(
+    x: Span,
+    power: @(is_pow2(x.align)),
+    enough: @(layout_align<T>() <= first_align(x)),
+    size: @(x.len === layout_size<T>()),
+    some: @(x.len > 0),
+) -> @(
+    corp::exchanges<Heap>(
+        bytes_of(x),
+        <HeapStake as Charter>::join(cell_of<T>(x.at, emptied<T>()), under_cell<T>(x)),
+    )
+);
+
+pub logic fn cell_restored<T: ?Discard + ?Send>(
+    x: Span,
+    size: @(x.len === layout_size<T>()),
+    some: @(x.len > 0),
+) -> @(
+    corp::exchanges<Heap>(
+        <HeapStake as Charter>::join(cell_of<T>(x.at, emptied<T>()), under_cell<T>(x)),
+        bytes_of(x),
+    )
+);
+
 // The alignment of the first byte of `x`.
 pub logic fn first_align(x: Span) -> Nat;
 
@@ -679,6 +750,11 @@ pub logic fn first_align_least(
     m: @(typed::multiple(k, d)),
     at: @(x.at === page.at.byte(k) && x.align === page.align),
 ) -> @(d <= first_align(x));
+
+// The first byte of a block has the block's own alignment.
+pub logic fn first_align_start(x: Span, start: @(x.at.addr().off === 0)) -> @(
+    first_align(x) === x.align
+);
 
 // `n` uninitialized bytes at `a` in the Heap.
 #[derive(Phantom, !Discard)]
@@ -1089,6 +1165,41 @@ pub logic fn shared_record<T: Typed>(
     o: @(<Heap as Corp>::owns(shared_cell<T>(a), l)),
 ) -> @((v.recs)(l) === Option::Some(atomic_rec<T>()));
 
+// It is where the atomic is.
+pub logic fn shared_only<T: Typed>(
+    a: Loc,
+    l: Loc,
+    o: @(<Heap as Corp>::owns(shared_cell<T>(a), l)),
+) -> @(a === l);
+
+// Nobody else has it.
+pub logic fn shared_alone<T: Typed>(
+    a: Loc,
+    rest: HeapStake,
+    both: @(<HeapStake as Charter>::valid(<HeapStake as Charter>::join(shared_cell<T>(a), rest))),
+) -> @(!<Heap as Corp>::owns(rest, a));
+
+// If two together don't own what is at `l`, neither does.
+pub logic fn neither(
+    x: HeapStake,
+    y: HeapStake,
+    m: HeapStake,
+    l: Loc,
+    both: @(
+        <HeapStake as Charter>::valid(
+            <HeapStake as Charter>::join(x, <HeapStake as Charter>::join(y, m)),
+        )
+    ),
+    no: @(!<Heap as Corp>::owns(<HeapStake as Charter>::join(y, m), l)),
+) -> @(!<Heap as Corp>::owns(y, l) && !<Heap as Corp>::owns(m, l));
+
+pub logic fn heap_parted(
+    x: HeapStake,
+    rest: HeapStake,
+    l: Loc,
+    h: @(!<Heap as Corp>::owns(x, l)),
+) -> @(parted<Heap>(x, rest, l));
+
 // `x` without its rights to values.
 pub logic fn unvalued(x: HeapStake) -> HeapStake;
 
@@ -1102,6 +1213,18 @@ pub logic fn unvalued_join(
     h: @(unvalued(x) === x),
     k: @(unvalued(y) === y),
 ) -> @(unvalued(<HeapStake as Charter>::join(x, y)) === <HeapStake as Charter>::join(x, y));
+
+pub logic fn unvalued_block(i: Nat, n: Nat, al: Nat) -> @(
+    unvalued(block_right(i, n, al)) === block_right(i, n, al)
+);
+
+pub logic fn unvalued_under<T: ?Discard + ?Send>(x: Span) -> @(
+    unvalued(under_cell<T>(x)) === under_cell<T>(x)
+);
+
+pub logic fn unvalued_owns(x: HeapStake, l: Loc, h: @(unvalued(x) === x)) -> @(
+    !<Heap as Corp>::owns(x, l)
+);
 
 pub logic fn unvalued_bytes(x: Span) -> @(unvalued(bytes_of(x)) === bytes_of(x));
 
@@ -1128,9 +1251,8 @@ impl Over<Heap, HeapStake> for Storage {
         r: Rec,
         h: @(<Heap as Corp>::books(v, <HeapStake as Charter>::join(Self::stake(self, i), rest))),
         at: @((v.recs)(l) === Option::Some(r)),
-        linear: @(r.copyable === false),
         plain: @(r.steps === false),
-        way: @(!away<Heap>(Self::stake(self, i), l)),
+        way: @(!parted<Heap>(Self::stake(self, i), rest, l)),
     ) -> @(<() as Types>::have(r));
 }
 
@@ -1154,6 +1276,14 @@ pub logic fn cell_sole<T: ?Discard + ?Send>(
     rest: HeapStake,
     both: @(<HeapStake as Charter>::valid(<HeapStake as Charter>::join(cell_of<T>(a, s), rest))),
 ) -> @(!<Heap as Corp>::owns(cell_of<T>(a, s), l) || !<Heap as Corp>::owns(rest, l));
+
+// What a cell owns is at its place.
+pub logic fn cell_only<T: ?Discard + ?Send>(
+    a: Loc,
+    s: Snap<Slot<T>>,
+    l: Loc,
+    o: @(<Heap as Corp>::owns(cell_of<T>(a, s), l)),
+) -> @(a === l);
 
 // A filled cell owns one record, that of its value.
 pub logic fn cell_record<T: ?Discard + ?Send>(
@@ -1346,6 +1476,9 @@ pub logic fn shared_begins<T: Typed>(a: Loc, w: Word) -> @(
 );
 
 // takes atomic steps,
+// What a claim may do it may do with more beside it.
+pub logic fn may_more(x: HeapStake, frame: HeapStake, at: Loc, size: Nat, c: Access, ok: @(corp::may<Heap>(x, at, size, c))) -> @(corp::may<Heap>(<HeapStake as Charter>::join(x, frame), at, size, c));
+
 pub logic fn shared_steps<T: Typed>(a: Loc) -> @(atomic::steps_at<Heap, T>(shared_cell<T>(a), a));
 
 // and is an empty cell again when its last value is read.
@@ -1376,3 +1509,35 @@ pub logic fn nothing_else(
 pub logic fn all_overwritten(l: Loc) -> @(<Heap as Corp>::overwritten(l));
 
 pub logic fn nothing_owned() -> @(atomic::may_lie<Heap>(<HeapStake as Charter>::empty()));
+
+// Nobody gets at a value with a claim that doesn't own it (`corp.send`).
+pub logic fn heap_hidden(
+    v: View,
+    x: HeapStake,
+    y: HeapStake,
+    m: HeapStake,
+    l: Loc,
+    r: Rec,
+    h: @(
+        <Heap as Corp>::books(
+            v,
+            <HeapStake as Charter>::join(x, <HeapStake as Charter>::join(y, m)),
+        )
+    ),
+    not: @(!<Heap as Corp>::owns(y, l)),
+) -> @(corp::hidden<Heap>(y, l, r));
+
+// The second of three stakes, put last.
+pub logic fn heap_last(x: HeapStake, y: HeapStake, m: HeapStake) -> @(
+    <HeapStake as Charter>::join(x, <HeapStake as Charter>::join(y, m))
+        === <HeapStake as Charter>::join(<HeapStake as Charter>::join(x, m), y)
+);
+
+// Who has a whole cell may write it.
+pub logic fn cell_open<T: ?Discard + ?Send>(a: Loc, s: Snap<Slot<T>>) -> @(
+    corp::may<Heap>(cell_of<T>(a, s), a, layout_size<T>(), Access::Write)
+);
+
+pub logic fn shared_open<T: Typed>(a: Loc) -> @(
+    corp::may<Heap>(shared_cell<T>(a), a, layout_size<T>(), Access::Write)
+);

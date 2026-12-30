@@ -1,0 +1,292 @@
+// What ties the word of a lock to its value (RFC 0134, `std.sync.own`): the
+// mutex has the one half, and whoever has the right to the value the other.
+// So both know where the word is and what the right to the value may be.
+
+use foundation::bytes::ne_decide;
+use foundation::logical::{Nat, congr, funext, trans};
+use foundation::marker::{Copy, Logical};
+use foundation::typed::{Loc, eq_decide};
+use std::heap::HeapStake;
+use std::proof::Goal;
+
+// Nobody has it, one has it, or two have it, which can't be.
+#[derive(Logical, Copy)]
+pub enum Once<X: Logical + Copy> {
+    Free,
+    One(X),
+    Two,
+}
+
+pub logic fn meet<X: Logical + Copy>(a: Once<X>, b: Once<X>) -> Once<X> {
+    match a {
+        Once::Free => b,
+        Once::One(x) => match b {
+            Once::Free => Once::One(x),
+            Once::One(_y) => Once::Two,
+            Once::Two => Once::Two,
+        },
+        Once::Two => Once::Two,
+    }
+}
+
+pub logic fn fine<X: Logical + Copy>(a: Once<X>) -> Prop {
+    match a {
+        Once::Free => true === true,
+        Once::One(_x) => true === true,
+        Once::Two => true === false,
+    }
+}
+
+pub logic fn meet_comm<X: Logical + Copy>(a: Once<X>, b: Once<X>) -> @(meet(a, b) === meet(b, a)) {
+    match a {
+        Once::Free => match b {
+            Once::Free => _,
+            Once::One(_y) => _,
+            Once::Two => _,
+        },
+        Once::One(_x) => match b {
+            Once::Free => _,
+            Once::One(_y) => _,
+            Once::Two => _,
+        },
+        Once::Two => match b {
+            Once::Free => _,
+            Once::One(_y) => _,
+            Once::Two => _,
+        },
+    }
+}
+
+pub logic fn meet_assoc<X: Logical + Copy>(a: Once<X>, b: Once<X>, c: Once<X>) -> @(
+    meet(meet(a, b), c) === meet(a, meet(b, c))
+) {
+    match a {
+        Once::Free => _,
+        Once::One(_x) => match b {
+            Once::Free => _,
+            Once::One(_y) => match c {
+                Once::Free => _,
+                Once::One(_z) => _,
+                Once::Two => _,
+            },
+            Once::Two => _,
+        },
+        Once::Two => _,
+    }
+}
+
+pub logic fn meet_free<X: Logical + Copy>(a: Once<X>) -> @(meet(a, Once::Free) === a) {
+    match a {
+        Once::Free => _,
+        Once::One(_x) => _,
+        Once::Two => _,
+    }
+}
+
+pub logic fn meet_part<X: Logical + Copy>(a: Once<X>, b: Once<X>, h: @(fine(meet(a, b)))) -> @(
+    fine(a)
+) {
+    match a {
+        Once::Free => _,
+        Once::One(_x) => _,
+        Once::Two => {
+            let no: @(true === false) = h;
+            unreachable(_)
+        },
+    }
+}
+
+// Where the word of a lock is, and what the right to the value may be.
+#[derive(Logical, Copy)]
+pub struct Spot {
+    pub word: Loc,
+    pub holds: HeapStake -> Prop,
+}
+
+// What a claim has of one block's tie: the right to make it, the mutex's half,
+// and the half that goes with the value.
+#[derive(Logical, Copy)]
+pub struct Tie {
+    pub vacant: Once<Nat>,
+    pub first: Once<Spot>,
+    pub second: Once<Spot>,
+}
+
+pub logic fn no_tie() -> Tie {
+    Tie { vacant: Once::Free, first: Once::Free, second: Once::Free }
+}
+
+pub logic fn vacant() -> Tie {
+    Tie { vacant: Once::One(0), first: Once::Free, second: Once::Free }
+}
+
+pub logic fn first(s: Spot) -> Tie {
+    Tie { vacant: Once::Free, first: Once::One(s), second: Once::Free }
+}
+
+pub logic fn second(s: Spot) -> Tie {
+    Tie { vacant: Once::Free, first: Once::Free, second: Once::One(s) }
+}
+
+pub logic fn both(s: Spot) -> Tie {
+    Tie { vacant: Once::Free, first: Once::One(s), second: Once::One(s) }
+}
+
+pub logic fn join_ties(a: Tie, b: Tie) -> Tie {
+    Tie {
+        vacant: meet(a.vacant, b.vacant),
+        first: meet(a.first, b.first),
+        second: meet(a.second, b.second),
+    }
+}
+
+pub logic fn fine_tie(a: Tie) -> Prop {
+    fine(a.vacant) && fine(a.first) && fine(a.second)
+}
+
+pub logic fn tie_is(
+    a: Once<Nat>,
+    b: Once<Spot>,
+    c: Once<Spot>,
+    x: Once<Nat>,
+    y: Once<Spot>,
+    z: Once<Spot>,
+    e: @(a === x),
+    f: @(b === y),
+    g: @(c === z),
+) -> @(Tie { vacant: a, first: b, second: c } === Tie { vacant: x, first: y, second: z }) {
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+pub logic fn ties_comm(a: Tie, b: Tie) -> @(join_ties(a, b) === join_ties(b, a)) {
+    tie_is(
+        meet(a.vacant, b.vacant),
+        meet(a.first, b.first),
+        meet(a.second, b.second),
+        meet(b.vacant, a.vacant),
+        meet(b.first, a.first),
+        meet(b.second, a.second),
+        meet_comm(a.vacant, b.vacant),
+        meet_comm(a.first, b.first),
+        meet_comm(a.second, b.second),
+    )
+}
+
+pub logic fn ties_assoc(a: Tie, b: Tie, c: Tie) -> @(
+    join_ties(join_ties(a, b), c) === join_ties(a, join_ties(b, c))
+) {
+    tie_is(
+        meet(meet(a.vacant, b.vacant), c.vacant),
+        meet(meet(a.first, b.first), c.first),
+        meet(meet(a.second, b.second), c.second),
+        meet(a.vacant, meet(b.vacant, c.vacant)),
+        meet(a.first, meet(b.first, c.first)),
+        meet(a.second, meet(b.second, c.second)),
+        meet_assoc(a.vacant, b.vacant, c.vacant),
+        meet_assoc(a.first, b.first, c.first),
+        meet_assoc(a.second, b.second, c.second),
+    )
+}
+
+pub logic fn ties_unit(a: Tie) -> @(join_ties(a, no_tie()) === a) {
+    match a {
+        Tie { vacant: x, first: y, second: z } => {
+            tie_is(
+                meet(x, Once::Free),
+                meet(y, Once::Free),
+                meet(z, Once::Free),
+                x,
+                y,
+                z,
+                meet_free(x),
+                meet_free(y),
+                meet_free(z),
+            )
+        },
+    }
+}
+
+pub logic fn ties_part(a: Tie, b: Tie, h: @(fine_tie(join_ties(a, b)))) -> @(fine_tie(a)) {
+    let all: @(
+        fine(meet(a.vacant, b.vacant)) && fine(meet(a.first, b.first))
+            && fine(meet(a.second, b.second))
+    ) = h;
+    let x = meet_part(a.vacant, b.vacant, _);
+    let y = meet_part(a.first, b.first, _);
+    let z = meet_part(a.second, b.second, _);
+    let out: @(fine(a.vacant) && fine(a.first) && fine(a.second)) = _;
+    out
+}
+
+// ---- The ties of all blocks. ----
+
+pub logic fn join_all(f: Nat -> Tie, g: Nat -> Tie) -> Nat -> Tie {
+    |b: Nat| join_ties(f(b), g(b))
+}
+
+pub logic fn no_ties() -> Nat -> Tie {
+    |_b: Nat| no_tie()
+}
+
+pub logic fn all_comm(f: Nat -> Tie, g: Nat -> Tie) -> @(join_all(f, g) === join_all(g, f)) {
+    funext(join_all(f, g), join_all(g, f), |b: Nat| ties_comm(f(b), g(b)))
+}
+
+pub logic fn all_assoc(f: Nat -> Tie, g: Nat -> Tie, h: Nat -> Tie) -> @(
+    join_all(join_all(f, g), h) === join_all(f, join_all(g, h))
+) {
+    funext(
+        join_all(join_all(f, g), h),
+        join_all(f, join_all(g, h)),
+        |b: Nat| ties_assoc(f(b), g(b), h(b)),
+    )
+}
+
+pub logic fn all_unit(f: Nat -> Tie) -> @(join_all(f, no_ties()) === f) {
+    funext(join_all(f, no_ties()), f, |b: Nat| ties_unit(f(b)))
+}
+
+pub logic fn only(b: Nat, t: Tie, c: Nat) -> Tie {
+    if decide!(b === c) {
+        t
+    } else {
+        no_tie()
+    }
+}
+
+pub logic fn tie_of(b: Nat, t: Tie) -> Nat -> Tie {
+    |c: Nat| only(b, t, c)
+}
+
+logic fn only_here(b: Nat, t: Tie) -> @(only(b, t, b) === t) {
+    let d = eq_decide(b, b, _);
+    prove!(_) by |g: Goal| g.simplify(names!(only)).check()
+}
+
+logic fn only_there(b: Nat, t: Tie, c: Nat, e: @(b !== c)) -> @(only(b, t, c) === no_tie()) {
+    let d = ne_decide(b, c, e);
+    prove!(_) by |g: Goal| g.simplify(names!(only)).check()
+}
+
+pub logic fn tie_here(b: Nat, t: Tie) -> @(tie_of(b, t)(b) === t) {
+    only_here(b, t)
+}
+
+pub logic fn tie_there(b: Nat, t: Tie, c: Nat, e: @(b !== c)) -> @(tie_of(b, t)(c) === no_tie()) {
+    only_there(b, t, c, e)
+}
+
+pub logic fn beside(f: Nat -> Tie, b: Nat, t: Tie, c: Nat, e: @(b !== c)) -> @(
+    join_all(f, tie_of(b, t))(c) === f(c)
+) {
+    let n = tie_there(b, t, c, e);
+    let w: @(join_all(f, tie_of(b, t))(c) === join_ties(f(c), tie_of(b, t)(c))) = _;
+    trans(w, trans(congr(n, |q: Tie| join_ties(f(c), q)), ties_unit(f(c))))
+}
+
+pub logic fn within(f: Nat -> Tie, b: Nat, t: Tie) -> @(
+    join_all(f, tie_of(b, t))(b) === join_ties(f(b), t)
+) {
+    let w: @(join_all(f, tie_of(b, t))(b) === join_ties(f(b), tie_of(b, t)(b))) = _;
+    trans(w, congr(tie_here(b, t), |q: Tie| join_ties(f(b), q)))
+}

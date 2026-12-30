@@ -918,6 +918,11 @@ def glueCall (f : String) (q : IPlace) : FxM IStmt := do
   let u ← newLocal s!"$u{(← get).locals.size}" (.tuple [])
   pure (.assign ⟨u, []⟩ (.call f [.mutable q]))
 
+/-- A union type (`types.union`): an enum that stores no tag. -/
+def isUnion : Kernel.Ty → Bool
+  | .named n _ _ _ => P.enums.any fun d => d.name == n && d.union
+  | _ => false
+
 /-- The glue of each of the parts `ts` of the value at `p` that has
 cleanup, with the projection of each part's runtime position. -/
 def glueParts (p : IPlace) (ts : List Kernel.Ty) (proj : Nat → Proj) :
@@ -935,6 +940,9 @@ cleanup and no `Drop` implementation (`dropOwn` else; the compiler's
 `Fx::glue_body`): the glue of each field or element that has cleanup, in
 order; for an enum, that of the fields of the variant it holds. -/
 def glueBody (p : IPlace) (t : Kernel.Ty) : FxM IStmt := do
+  -- Nothing calls the glue of a union: a value of one that has cleanup ends
+  -- only where its variant is known (`ops.union`), as that variant's payload.
+  if isUnion P t then return .block []
   if let .array elem len := t then
     -- Each element's glue, first to last, in a loop over the index.
     let .lit n := len | throw (EraseError.of (unsupported "an unsubstituted const parameter"))
@@ -3174,6 +3182,8 @@ def glueDyn (x : Nat) (t : Kernel.Ty) : LM IStmt := do
     let u ← liftM (temp (.tuple []))
     let call := IStmt.assign ⟨u, []⟩ (.call g (out ++ lentArgs))
     return if pre.isEmpty then call else .block (pre.toList ++ [call])
+  -- as in `glueBody`
+  if isUnion P t then return .block []
   let ly ← liftM (layout P t)
   match t with
   | .tuple ts .. => return .block (← dropParts P x ts ly.fields)
@@ -3545,11 +3555,8 @@ def assignDyn (l : Nat) (t : Kernel.Ty) : RVal KTm KTy → LM Unit
     let some vi := vs.findIdx? (·.1 == v)
       | throwE (unsupported "a variant its enum does not declare")
     -- a union stores no tag (`types.union`)
-    let union := match t with
-      | .named n _ _ _ => P.enums.any fun d => d.name == n && d.union
-      | _ => false
     let ly ← liftM (layout P t)
-    unless union do writeTag l ly vi
+    unless isUnion P t do writeTag l ly vi
     -- the operands are the run-time components' (`core.syntax.rvalues`)
     for ((ft, j), o) in (vs[vi]!.2.zipIdx.filter fun e => !e.1.isLogical).zip fields do
       if let some off := ly.variants[vi]![j]! then writePart P l off ft o

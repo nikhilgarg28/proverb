@@ -1,0 +1,433 @@
+// The claims of a lock while its block is made and given back. Nothing here
+// runs: each function turns one claim into others.
+
+use foundation::bytes::Addr;
+use foundation::corp::{Corp, Holding, exchanges, exchanges_equal};
+use foundation::logical::{Nat, congr, subst, sym, trans};
+use foundation::mem::{is_pow2, layout_align, layout_size};
+use foundation::perm::Charter;
+use foundation::typed::Loc;
+use std::heap::{
+    HeapStake,
+    birth_is,
+    block_right,
+    bytes_of,
+    cell_carved,
+    cell_of,
+    cell_restored,
+    emptied,
+    under_cell,
+};
+use std::perm::Heap;
+use std::sync::housing::{
+    after_word,
+    cut_gap,
+    cut_word,
+    front,
+    gap_part,
+    part,
+    spare,
+    value_aligned,
+    value_at,
+    value_part,
+    whole,
+    word_aligned,
+    word_part,
+};
+use std::sync::latched::{Latch, Latched, latch};
+use std::sync::lifting::exchange_beside;
+use std::sync::tie::{Tie, all_unit, no_ties, tie_of, vacant};
+
+logic fn two_parts(x: HeapStake, y: HeapStake, f: Nat -> Tie) -> @(
+    latch(<HeapStake as Charter>::join(x, y), f) === <Latch as Charter>::join(latch(x, f), part(y))
+) {
+    congr(sym(all_unit(f)), |q: Nat -> Tie| latch(<HeapStake as Charter>::join(x, y), q))
+}
+
+#[attr(Erase)]
+pub fn split_off(
+    x: HeapStake,
+    y: HeapStake,
+    f: Nat -> Tie,
+    h: Holding<
+        Latch,
+        Latched,
+        {
+            latch(<HeapStake as Charter>::join(x, y), f)
+        },
+    >,
+) -> (
+    left: Holding<
+        Latch,
+        Latched,
+        {
+            latch(x, f)
+        },
+    >,
+    right: Holding<
+        Latch,
+        Latched,
+        {
+            part(y)
+        },
+    >,
+) {
+    Holding::split(latch(x, f), part(y), h) # (two_parts(x, y, f))
+}
+
+#[attr(Erase)]
+pub fn put_on(
+    x: HeapStake,
+    y: HeapStake,
+    f: Nat -> Tie,
+    left: Holding<
+        Latch,
+        Latched,
+        {
+            latch(x, f)
+        },
+    >,
+    right: Holding<
+        Latch,
+        Latched,
+        {
+            part(y)
+        },
+    >,
+) -> (
+    h: Holding<
+        Latch,
+        Latched,
+        {
+            latch(<HeapStake as Charter>::join(x, y), f)
+        },
+    >,
+) {
+    let (j, jt, h) = Holding::join(left, right);
+    let e1: @(j === <Latch as Charter>::join(latch(x, f), part(y))) = jt;
+    let e2 = sym(two_parts(x, y, f));
+    let e: @(j === latch(<HeapStake as Charter>::join(x, y), f)) = _;
+    Holding::exchange(
+        h,
+        latch(<HeapStake as Charter>::join(x, y), f),
+        exchanges_equal<Latched>(j, latch(<HeapStake as Charter>::join(x, y), f), e),
+    )
+}
+
+#[attr(Erase)]
+pub fn swap_for(
+    x: HeapStake,
+    y: HeapStake,
+    f: Nat -> Tie,
+    h: Holding<
+        Latch,
+        Latched,
+        {
+            latch(x, f)
+        },
+    >,
+    ok: @(exchanges<Heap>(x, y)),
+) -> (
+    k: Holding<
+        Latch,
+        Latched,
+        {
+            latch(y, f)
+        },
+    >,
+) {
+    Holding::exchange(h, latch(y, f), exchange_beside(x, y, f, ok))
+}
+
+#[attr(Erase)]
+pub fn read_as(
+    x: HeapStake,
+    y: HeapStake,
+    f: Nat -> Tie,
+    h: Holding<
+        Latch,
+        Latched,
+        {
+            latch(x, f)
+        },
+    >,
+    e: @(x === y),
+) -> (
+    k: Holding<
+        Latch,
+        Latched,
+        {
+            latch(y, f)
+        },
+    >,
+) {
+    Holding::exchange(
+        h,
+        latch(y, f),
+        exchanges_equal<Latched>(latch(x, f), latch(y, f), congr(e, |q: HeapStake| latch(q, f))),
+    )
+}
+
+// ---- A new block. ----
+
+pub logic fn bare_cell(a: Loc) -> HeapStake {
+    cell_of<u32>(a, emptied<u32>())
+}
+
+pub logic fn room<T: ?Discard>(a: Loc) -> HeapStake {
+    cell_of<T>(value_at<T>(a), emptied<T>())
+}
+
+pub logic fn loose(a: Loc) -> Nat -> Tie {
+    tie_of(a.addr().blk, vacant())
+}
+
+pub logic fn born(a: Loc, n: Nat, al: Nat) -> HeapStake {
+    <Heap as Corp>::born(Addr { blk: a.addr().blk, off: 0 }, n, al)
+}
+
+logic fn right_of(a: Loc, n: Nat, al: Nat) -> HeapStake {
+    block_right(a.addr().blk, n, al)
+}
+
+logic fn born_parts(
+    a: Loc,
+    n: Nat,
+    al: Nat,
+    start: @(a.addr().off === 0),
+    some: @(n > 0),
+) -> @(
+    born(a, n, al)
+        === <HeapStake as Charter>::join(
+            bytes_of(whole(a, n, al)),
+            block_right(a.addr().blk, n, al),
+        )
+) {
+    trans(
+        birth_is(whole(a, n, al), a.addr().blk, _, _),
+        <HeapStake as Charter>::comm(
+            block_right(a.addr().blk, n, al),
+            bytes_of(whole(a, n, al)),
+        ),
+    )
+}
+
+logic fn word_in(
+    a: Loc,
+    al: Nat,
+    start: @(a.addr().off === 0),
+    power: @(is_pow2(al)),
+    more: @(layout_align<u32>() <= al),
+) -> @(
+    exchanges<Heap>(
+        bytes_of(word_part(a, al)),
+        <HeapStake as Charter>::join(bare_cell(a), under_cell<u32>(word_part(a, al))),
+    )
+) {
+    let some: @(layout_size<u32>() === 4) = _;
+    let is: @(word_part(a, al).len === layout_size<u32>()) = _;
+    let much: @(word_part(a, al).len > 0) = _;
+    cell_carved<u32>(word_part(a, al), power, word_aligned(a, al, start, more), is, much)
+}
+
+logic fn word_out(a: Loc, al: Nat) -> @(
+    exchanges<Heap>(
+        <HeapStake as Charter>::join(bare_cell(a), under_cell<u32>(word_part(a, al))),
+        bytes_of(word_part(a, al)),
+    )
+) {
+    let some: @(layout_size<u32>() === 4) = _;
+    let is: @(word_part(a, al).len === layout_size<u32>()) = _;
+    let much: @(word_part(a, al).len > 0) = _;
+    cell_restored<u32>(word_part(a, al), is, much)
+}
+
+logic fn value_in<T: ?Discard>(
+    a: Loc,
+    n: Nat,
+    al: Nat,
+    start: @(a.addr().off === 0),
+    power: @(is_pow2(al)),
+    enough: @(layout_align<T>() <= al),
+    some: @(layout_size<T>() > 0),
+) -> @(
+    exchanges<Heap>(
+        bytes_of(value_part<T>(a, al)),
+        <HeapStake as Charter>::join(room<T>(a), under_cell<T>(value_part<T>(a, al))),
+    )
+) {
+    let fit = value_aligned<T>(a, n, al, start, power, enough);
+    let is: @(value_part<T>(a, al).len === layout_size<T>()) = _;
+    let much: @(value_part<T>(a, al).len > 0) = _;
+    cell_carved<T>(value_part<T>(a, al), power, fit, is, much)
+}
+
+logic fn value_out<T: ?Discard>(a: Loc, al: Nat, some: @(layout_size<T>() > 0)) -> @(
+    exchanges<Heap>(
+        <HeapStake as Charter>::join(room<T>(a), under_cell<T>(value_part<T>(a, al))),
+        bytes_of(value_part<T>(a, al)),
+    )
+) {
+    let is: @(value_part<T>(a, al).len === layout_size<T>()) = _;
+    let much: @(value_part<T>(a, al).len > 0) = _;
+    cell_restored<T>(value_part<T>(a, al), is, much)
+}
+
+#[attr(Erase)]
+pub fn divide<T: ?Discard, a: Loc, n: Nat, al: Nat>(
+    h: Holding<
+        Latch,
+        Latched,
+        {
+            latch(born(a, n, al), loose(a))
+        },
+    >,
+) -> (
+    word: Holding<
+        Latch,
+        Latched,
+        {
+            latch(bare_cell(a), loose(a))
+        },
+    >,
+    place: Holding<
+        Latch,
+        Latched,
+        {
+            part(room<T>(a))
+        },
+    >,
+    rest: Holding<
+        Latch,
+        Latched,
+        {
+            part(spare<T>(a, n, al))
+        },
+    >,
+)
+    needs(
+        start: @(a.addr().off === 0),
+        size: @(n === front<T>() + layout_size<T>()),
+        some: @(layout_size<T>() > 0),
+        power: @(is_pow2(al)),
+        enough: @(layout_align<T>() <= al),
+        more: @(layout_align<u32>() <= al),
+    )
+{
+    let f = loose(a);
+    let g = no_ties();
+    let all = bytes_of(whole(a, n, al));
+    let one = bytes_of(word_part(a, al));
+    let two = bytes_of(after_word<T>(a, al));
+    let three = bytes_of(gap_part<T>(a, al));
+    let four = bytes_of(value_part<T>(a, al));
+    let keep = right_of(a, n, al);
+    let u = under_cell<u32>(word_part(a, al));
+    let v = under_cell<T>(value_part<T>(a, al));
+    let e1 = born_parts(a, n, al, start, _);
+    let h = read_as(born(a, n, al), <HeapStake as Charter>::join(all, keep), f, h, e1);
+    let (h, right) = split_off(all, keep, f, h);
+    let h = read_as(all, <HeapStake as Charter>::join(one, two), f, h, cut_word<T>(a, n, al, size));
+    let (h, after) = split_off(one, two, f, h);
+    let c1 = word_in(a, al, start, power, more);
+    let h = swap_for(one, <HeapStake as Charter>::join(bare_cell(a), u), f, h, c1);
+    let (word, under) = split_off(bare_cell(a), u, f, h);
+    let after = read_as(two, <HeapStake as Charter>::join(three, four), g, after, cut_gap<T>(a, al));
+    let (gap, value) = split_off(three, four, g, after);
+    let c2 = value_in<T>(a, n, al, start, power, enough, some);
+    let value = swap_for(four, <HeapStake as Charter>::join(room<T>(a), v), g, value, c2);
+    let (place, low) = split_off(room<T>(a), v, g, value);
+    let rest = put_on(three, v, g, gap, low);
+    let rest = put_on(u, <HeapStake as Charter>::join(three, v), g, under, rest);
+    let rest =
+        put_on(
+            keep,
+            <HeapStake as Charter>::join(u, <HeapStake as Charter>::join(three, v)),
+            g,
+            right,
+            rest,
+        );
+    (word, place, rest)
+}
+
+// ---- And back. ----
+
+#[attr(Erase)]
+pub fn unite<T: ?Discard, a: Loc, n: Nat, al: Nat>(
+    word: Holding<
+        Latch,
+        Latched,
+        {
+            latch(bare_cell(a), loose(a))
+        },
+    >,
+    place: Holding<
+        Latch,
+        Latched,
+        {
+            part(room<T>(a))
+        },
+    >,
+    rest: Holding<
+        Latch,
+        Latched,
+        {
+            part(spare<T>(a, n, al))
+        },
+    >,
+) -> (
+    h: Holding<
+        Latch,
+        Latched,
+        {
+            latch(born(a, n, al), loose(a))
+        },
+    >,
+)
+    needs(
+        start: @(a.addr().off === 0),
+        size: @(n === front<T>() + layout_size<T>()),
+        some: @(layout_size<T>() > 0),
+    )
+{
+    let f = loose(a);
+    let g = no_ties();
+    let all = bytes_of(whole(a, n, al));
+    let one = bytes_of(word_part(a, al));
+    let two = bytes_of(after_word<T>(a, al));
+    let three = bytes_of(gap_part<T>(a, al));
+    let four = bytes_of(value_part<T>(a, al));
+    let keep = right_of(a, n, al);
+    let u = under_cell<u32>(word_part(a, al));
+    let v = under_cell<T>(value_part<T>(a, al));
+    let (right, rest) =
+        split_off(
+            keep,
+            <HeapStake as Charter>::join(u, <HeapStake as Charter>::join(three, v)),
+            g,
+            rest,
+        );
+    let (under, rest) = split_off(u, <HeapStake as Charter>::join(three, v), g, rest);
+    let (gap, low) = split_off(three, v, g, rest);
+    let c2 = value_out<T>(a, al, some);
+    let value = put_on(room<T>(a), v, g, place, low);
+    let value = swap_for(<HeapStake as Charter>::join(room<T>(a), v), four, g, value, c2);
+    let after = put_on(three, four, g, gap, value);
+    let after =
+        read_as(<HeapStake as Charter>::join(three, four), two, g, after, sym(cut_gap<T>(a, al)));
+    let c1 = word_out(a, al);
+    let h = put_on(bare_cell(a), u, f, word, under);
+    let h = swap_for(<HeapStake as Charter>::join(bare_cell(a), u), one, f, h, c1);
+    let h = put_on(one, two, f, h, after);
+    let h =
+        read_as(
+            <HeapStake as Charter>::join(one, two),
+            all,
+            f,
+            h,
+            sym(cut_word<T>(a, n, al, size)),
+        );
+    let h = put_on(all, keep, f, h, right);
+    let e1 = born_parts(a, n, al, start, _);
+    read_as(<HeapStake as Charter>::join(all, keep), born(a, n, al), f, h, sym(e1))
+}

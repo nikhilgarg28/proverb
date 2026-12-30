@@ -1,0 +1,64 @@
+// Powers of two and what they divide.
+
+use foundation::logical::{Nat, pow, pow2_grows, pow2_next, pow2_pos, pred, pred_pos, subst, sym, trans};
+use foundation::mem::{is_pow2, pow2_says};
+use foundation::typed::{multiple, multiple_of, multiple_through};
+
+#[decreases(x)]
+logic fn power_multiple(y: Nat, x: Nat, h: @(y <= x)) -> @(multiple(pow(2, x), pow(2, y))) {
+    if decide!(x === y) {
+        let e: @(pow(2, x) === 1 * pow(2, y)) = {
+            let a: @(pow(2, x) === pow(2, y)) = _;
+            let b: @(1 * pow(2, y) === pow(2, y)) = _;
+            trans(a, sym(b))
+        };
+        multiple_of(pow(2, x), pow(2, y), 1, e)
+    } else {
+        let dec: @(pred(x) + 1 === x) = pred_pos(x, _);
+        let last: @(pow(2, x) === 2 * pow(2, pred(x))) = pow2_next(x, pred(x), dec);
+        let ih = power_multiple(y, pred(x), _);
+        multiple_through(
+            pow(2, x),
+            pow(2, pred(x)),
+            pow(2, y),
+            multiple_of(pow(2, x), pow(2, pred(x)), 2, last),
+            ih,
+        )
+    }
+}
+
+logic fn power_order(y: Nat, x: Nat, h: @(pow(2, y) <= pow(2, x))) -> @(y <= x) {
+    if decide!(y <= x) {
+        _
+    } else {
+        let g: @(2 * pow(2, x) <= pow(2, y)) = pow2_grows(x, y, _);
+        let p: @(1 <= pow(2, x)) = pow2_pos(x);
+        unreachable(_)
+    }
+}
+
+// The larger of two powers of two is a multiple of the other.
+pub logic fn larger_power(b: Nat, a: Nat, pb: @(is_pow2(b)), pa: @(is_pow2(a)), h: @(a <= b)) -> @(
+    multiple(b, a)
+) {
+    if g: classical!(multiple(b, a)) {
+        g
+    } else {
+        let left: @(!(forall |k: Nat| b !== pow(2, k))) = pow2_says(b, pb);
+        let none: @(forall |k: Nat| b !== pow(2, k)) =
+            |k: Nat| |e: @(b === pow(2, k))| {
+                let right: @(!(forall |j: Nat| a !== pow(2, j))) = pow2_says(a, pa);
+                let no: @(forall |j: Nat| a !== pow(2, j)) =
+                    |j: Nat| |f: @(a === pow(2, j))| {
+                        let o: @(pow(2, j) <= pow(2, k)) = _;
+                        let m = power_multiple(j, k, power_order(j, k, o));
+                        let m1 = subst(sym(e), |z: Nat| multiple(z, pow(2, j)), m);
+                        let m2: @(multiple(b, a)) = subst(sym(f), |z: Nat| multiple(b, z), m1);
+                        unreachable(_)
+                    };
+                unreachable(_)
+            };
+        unreachable(_)
+    }
+}
+

@@ -685,7 +685,7 @@ impl Fx<'_, '_> {
     }
 
     /// A union type (`types.union`): an enum that stores no tag.
-    fn is_union(&self, t: &Ty) -> bool {
+    pub(super) fn is_union(&self, t: &Ty) -> bool {
         matches!(t, Ty::Named { name, .. }
             if declared(&self.cx.p.enums, name).is_some_and(|d| d.union))
     }
@@ -2455,6 +2455,11 @@ impl Fx<'_, '_> {
             let mut block = vec![];
             self.flush(start, &mut block);
             return Ok(self.emit(Stmt::Block(block)));
+        }
+        // Nothing calls the glue of a union: a value of one that has cleanup
+        // ends only where its variant is known (`ops.union`).
+        if self.is_union(t) {
+            return Ok(self.emit(Stmt::Block(vec![])));
         }
         let layout = self.layout(t)?;
         let parts = |fx: &mut Self, ts: &[Ty], offs: &[Option<Operand>]| -> Result<Vec<StmtId>> {

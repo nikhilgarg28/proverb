@@ -1617,6 +1617,18 @@ logic fn first_align_least(
     prove!(_) by |g: Goal| g.search(names!(first_align_is))
 }
 
+logic fn first_align_start(x: Span, start: @(x.at.addr().off === 0)) -> @(
+    first_align(x) === x.align
+) {
+    logical::trans(
+        first_align_is(x),
+        logical::trans(
+            logical::congr(start, |k: Nat| typed::common_align(x.align, k)),
+            typed::common_align_start(x.align),
+        ),
+    )
+}
+
 logic fn first_align_at(
     x: Span,
     a: Loc,
@@ -14366,6 +14378,214 @@ logic fn emptied_is<T: ?Discard + ?Send>() -> @(emptied<T>() === Slot::Uninit) {
     _
 }
 
+logic fn block_right(i: Nat, n: Nat, al: Nat) -> HeapStake {
+    token(i, n, al)
+}
+
+logic fn block_within(i: Nat, n: Nat, al: Nat, a: Loc, size: Nat, here: @(a.addr().blk === i), fits: @(a.addr().off + size <= n)) -> @(
+    corp::within<Heap>(block_right(i, n, al), a, size)
+) {
+    let x = token(i, n, al);
+    corp::within_of<Heap>(
+        x,
+        a,
+        size,
+        |v: View| |rest: HeapStake| |
+            h: @(<Heap as Corp>::books(v, <HeapStake as Charter>::join(x, rest))),
+        | {
+            let books: @(hbooks(v, hjoin(x, rest))) = {
+                h
+            };
+            let k: @(blk_ok((v.blocks)(i), (hjoin(x, rest).blk)(i))) =
+                books_blk(v, hjoin(x, rest), agrees_of(v, hjoin(x, rest), books), i);
+            let k1: @(blk_ok((v.blocks)(i), BlkPart::join(BlkPart::Tok(n, al), (rest.blk)(i)))) =
+                prove!(_) by |g: Goal| g.search(names!(hblk, token_same));
+            let one: @(blk_ok((v.blocks)(i), BlkPart::Tok(n, al))) =
+                BlkPart::ok_part((v.blocks)(i), BlkPart::Tok(n, al), (rest.blk)(i))(k1);
+            let f: @(
+                there((v.blocks)(i)) === true && room((v.blocks)(i)) === n
+                    && grain((v.blocks)(i)) === al
+            ) = one;
+            let g = logical::subst(
+                sym(here),
+                |j: Nat| there((v.blocks)(j)) === true && room((v.blocks)(j)) === n,
+                _,
+            );
+            corp::contains_of(
+                v,
+                a,
+                size,
+                contained((v.blocks)(a.addr().blk), a.addr().off, size)(_),
+            )
+        },
+    )
+}
+
+logic fn birth_is(
+    x: Span,
+    i: Nat,
+    start: @(x.at.addr() === Addr { blk: i, off: 0 }),
+    some: @(x.len > 0),
+) -> @(
+    <Heap as Corp>::born(Addr { blk: i, off: 0 }, x.len, x.align)
+        === <HeapStake as Charter>::join(block_right(i, x.len, x.align), bytes_of(x))
+) {
+    let b = bytes_some(x, some);
+    let c: @(bytes_of(x) === fill(Addr { blk: i, off: 0 }, x.len, x.align, Carve::Raw)) =
+        logical::trans(b, logical::congr(start, |q: Addr| fill(q, x.len, x.align, Carve::Raw)));
+    logical::congr(sym(c), |q: HeapStake| hjoin(token(i, x.len, x.align), q))
+}
+
+logic fn birth_clean(i: Nat, n: Nat, al: Nat) -> @(
+    corp::clean_on_return<Heap>(i, <Heap as Corp>::born(Addr { blk: i, off: 0 }, n, al))
+) {
+    logical::subst(
+        sym(Heap::born_at(i, n, al)),
+        |q: HeapStake| corp::clean_on_return<Heap>(i, q),
+        born_clean(i, n, al),
+    )
+}
+
+logic fn cell_taken<T: ?Discard + ?Send>(a: Loc, v: Snap<T>) -> @(
+    corp::takes<Heap, T>(
+        cell_of<T>(a, filled<T>(v)),
+        a,
+        v,
+        copyable<T>(),
+        cell_of<T>(a, emptied<T>()),
+    )
+) {
+    logical::subst(
+        cell_of_eq<T>(a, snap!(Slot::Uninit), emptied<T>(), sym(emptied_is<T>())),
+        |q: HeapStake| corp::takes<Heap, T>(cell_of<T>(a, filled<T>(v)), a, v, copyable<T>(), q),
+        take_cell_ok<T>(a, filled<T>(v), v, filled_is<T>(v)),
+    )
+}
+
+logic fn cell_stored<T: ?Discard + ?Send>(a: Loc, v: Snap<T>) -> @(
+    corp::stores<Heap, T>(
+        cell_of<T>(a, emptied<T>()),
+        a,
+        v,
+        copyable<T>(),
+        cell_of<T>(a, filled<T>(v)),
+    )
+) {
+    logical::subst(
+        cell_of_eq<T>(a, snap!(Slot::Uninit), emptied<T>(), sym(emptied_is<T>())),
+        |q: HeapStake| corp::stores<Heap, T>(q, a, v, copyable<T>(), cell_of<T>(a, filled<T>(v))),
+        store_cell_ok<T>(a, filled<T>(v), v, filled_is<T>(v)),
+    )
+}
+
+logic fn under_cell<T: ?Discard + ?Send>(x: Span) -> HeapStake {
+    fill(x.at.addr(), x.len, x.align, Carve::Cells(x.at, layout_size<T>(), 1))
+}
+
+logic fn run_of_one<T: ?Discard + ?Send>(a: Loc, s: Snap<Slot<T>>) -> @(
+    run_of<T>(a, List::Cons(s, List::Nil)) === cell_of<T>(a, s)
+) {
+    let one: @(run_of<T>(a, List::Cons(s, List::Nil)) === hjoin(cell_of<T>(a, s), hempty())) = _;
+    logical::trans(one, hunit(cell_of<T>(a, s)))
+}
+
+logic fn cell_carved<T: ?Discard + ?Send>(
+    x: Span,
+    power: @(is_pow2(x.align)),
+    enough: @(layout_align<T>() <= first_align(x)),
+    size: @(x.len === layout_size<T>()),
+    some: @(x.len > 0),
+) -> @(
+    corp::exchanges<Heap>(
+        bytes_of(x),
+        <HeapStake as Charter>::join(cell_of<T>(x.at, emptied<T>()), under_cell<T>(x)),
+    )
+) {
+    let slots = List::Cons(emptied<T>(), List::Nil);
+    let whole: @(layout_size<T>() * 1 === x.len) = _;
+    let one: @(len(slots) === 1) = _;
+    let free: @(every_is(slots, emptied<T>())) = _;
+    let e =
+        carve_exchange<T>(
+            x.at,
+            x.len,
+            x.align,
+            1,
+            slots,
+            power,
+            logical::subst(first_align_is(x), |q: Nat| layout_align<T>() <= q, enough),
+            whole,
+            one,
+            free,
+        );
+    let f =
+        logical::subst(
+            run_of_one<T>(x.at, emptied<T>()),
+            |q: HeapStake| corp::exchanges<Heap>(
+                fill(x.at.addr(), x.len, x.align, Carve::Raw),
+                <HeapStake as Charter>::join(q, under_cell<T>(x)),
+            ),
+            e,
+        );
+    logical::subst(
+        sym(bytes_some(x, some)),
+        |q: HeapStake| corp::exchanges<Heap>(
+            q,
+            <HeapStake as Charter>::join(cell_of<T>(x.at, emptied<T>()), under_cell<T>(x)),
+        ),
+        f,
+    )
+}
+
+logic fn cell_restored<T: ?Discard + ?Send>(
+    x: Span,
+    size: @(x.len === layout_size<T>()),
+    some: @(x.len > 0),
+) -> @(
+    corp::exchanges<Heap>(
+        <HeapStake as Charter>::join(cell_of<T>(x.at, emptied<T>()), under_cell<T>(x)),
+        bytes_of(x),
+    )
+) {
+    let slots = List::Cons(emptied<T>(), List::Nil);
+    let whole: @(layout_size<T>() * 1 === x.len) = _;
+    let one: @(len(slots) === 1) = _;
+    let free: @(every_is(slots, emptied<T>())) = _;
+    let j: @(
+        <HeapStake as Charter>::join(cell_of<T>(x.at, emptied<T>()), under_cell<T>(x))
+            === <HeapStake as Charter>::join(run_of<T>(x.at, slots), under_cell<T>(x))
+    ) =
+        logical::congr(
+            sym(run_of_one<T>(x.at, emptied<T>())),
+            |q: HeapStake| <HeapStake as Charter>::join(q, under_cell<T>(x)),
+        );
+    let e =
+        restore_exchange<T>(
+            <HeapStake as Charter>::join(cell_of<T>(x.at, emptied<T>()), under_cell<T>(x)),
+            x.at,
+            x.len,
+            x.align,
+            layout_size<T>(),
+            1,
+            1,
+            slots,
+            whole,
+            _,
+            _,
+            one,
+            free,
+            j,
+        );
+    logical::subst(
+        sym(bytes_some(x, some)),
+        |q: HeapStake| corp::exchanges<Heap>(
+            <HeapStake as Charter>::join(cell_of<T>(x.at, emptied<T>()), under_cell<T>(x)),
+            q,
+        ),
+        e,
+    )
+}
+
 logic fn emptied_cell<T: ?Discard + ?Send>(a: Loc) -> @(
     cell_of<T>(a, emptied<T>()) === whole_cell<T>(a, Option::None)
 ) {
@@ -15960,6 +16180,22 @@ logic fn cell_sole<T: ?Discard + ?Send>(
     }
 }
 
+logic fn cell_only<T: ?Discard + ?Send>(
+    a: Loc,
+    s: Snap<Slot<T>>,
+    l: Loc,
+    o: @(<Heap as Corp>::owns(cell_of<T>(a, s), l)),
+) -> @(a === l) {
+    let sides = CellSides::whole(layout_size<T>(), layout_align<T>(), rec_in<T>(s));
+    if d: decide!(same(a, l) === true) {
+        typed::same_eq(a, l, d)
+    } else {
+        let no: @(!<Heap as Corp>::owns(cell_of<T>(a, s), l)) =
+            Heap::owns_none(one_cell(a, sides), l, one_cell_off(a, sides, l, _));
+        unreachable(no(o))
+    }
+}
+
 logic fn brings_owns_none(
     b: Loc,
     u: Word,
@@ -17342,12 +17578,12 @@ impl<T: ?Discard + ?Send> Over<Heap, (Loc, Frac)> for Cell<T> {
         r: Rec,
         h: @(<Heap as Corp>::books(v, <HeapStake as Charter>::join(Self::stake(self, i), rest))),
         at: @((v.recs)(l) === Option::Some(r)),
-        linear: @(r.copyable === false),
         plain: @(r.steps === false),
-        way: @(!away<Heap>(Self::stake(self, i), l)),
+        way: @(!parted<Heap>(Self::stake(self, i), rest, l)),
     ) -> @(<(T,) as Types>::have(r)) {
+        let own_way = way_of<Heap>(Self::stake(self, i), rest, l, way);
         let o: @(<Heap as Corp>::owns(portion<T>(i.0, self.slot, i.1, self.side), l)) =
-            heap_way(Self::stake(self, i), l, way);
+            heap_way(Self::stake(self, i), l, own_way);
         let is = portion_record<T>(i.0, self.slot, i.1, self.side, v, rest, l, h, o);
         slot_has<T>(self.slot, (v.recs)(l), r, at, is)
     }
@@ -17365,12 +17601,12 @@ impl<T: ?Discard + ?Send> Over<Heap, (Loc, Nat, Frac)> for Run<T> {
         r: Rec,
         h: @(<Heap as Corp>::books(v, <HeapStake as Charter>::join(Self::stake(self, i), rest))),
         at: @((v.recs)(l) === Option::Some(r)),
-        linear: @(r.copyable === false),
         plain: @(r.steps === false),
-        way: @(!away<Heap>(Self::stake(self, i), l)),
+        way: @(!parted<Heap>(Self::stake(self, i), rest, l)),
     ) -> @(<(T,) as Types>::have(r)) {
+        let own_way = way_of<Heap>(Self::stake(self, i), rest, l, way);
         let o: @(<Heap as Corp>::owns(run_part<T>(i.0, self.slots, self.sides, i.2), l)) =
-            heap_way(Self::stake(self, i), l, way);
+            heap_way(Self::stake(self, i), l, own_way);
         let is = part_is_marked<T>(i.0, self.slots, self.sides, i.2);
         marked_has<T>(
             i.0,
@@ -17400,12 +17636,12 @@ impl Over<Heap, (Loc, Nat, Nat)> for Unused {
         r: Rec,
         h: @(<Heap as Corp>::books(v, <HeapStake as Charter>::join(Self::stake(self, i), rest))),
         at: @((v.recs)(l) === Option::Some(r)),
-        linear: @(r.copyable === false),
         plain: @(r.steps === false),
-        way: @(!away<Heap>(Self::stake(self, i), l)),
+        way: @(!parted<Heap>(Self::stake(self, i), rest, l)),
     ) -> @(<() as Types>::have(r)) {
+        let own_way = way_of<Heap>(Self::stake(self, i), rest, l, way);
         let o: @(<Heap as Corp>::owns(fill(i.0.addr(), i.1, i.2, Carve::Raw), l)) =
-            heap_way(Self::stake(self, i), l, way);
+            heap_way(Self::stake(self, i), l, own_way);
         let no = Heap::owns_none(fill(i.0.addr(), i.1, i.2, Carve::Raw), l, _);
         unreachable(no(o))
     }
@@ -17595,11 +17831,11 @@ impl Over<Heap, HeapStake> for Storage {
         r: Rec,
         h: @(<Heap as Corp>::books(v, <HeapStake as Charter>::join(Self::stake(self, i), rest))),
         at: @((v.recs)(l) === Option::Some(r)),
-        linear: @(r.copyable === false),
         plain: @(r.steps === false),
-        way: @(!away<Heap>(Self::stake(self, i), l)),
+        way: @(!parted<Heap>(Self::stake(self, i), rest, l)),
     ) -> @(<() as Types>::have(r)) {
-        let o: @(<Heap as Corp>::owns(unvalued(i), l)) = heap_way(Self::stake(self, i), l, way);
+        let own_way = way_of<Heap>(Self::stake(self, i), rest, l, way);
+        let o: @(<Heap as Corp>::owns(unvalued(i), l)) = heap_way(Self::stake(self, i), l, own_way);
         let no = Heap::owns_none(unvalued(i), l, _);
         unreachable(no(o))
     }
@@ -17637,4 +17873,171 @@ fn from_storage<x: HeapStake>(c: corp::Claim<Heap, HeapStake, Storage, x>) -> (
 {
     let is = storage_is(c.state, x, _);
     corp::holding<HeapStake, Heap, HeapStake, Storage, x, x>(c)
+}
+
+logic fn may_more(x: HeapStake, frame: HeapStake, at: Loc, size: Nat, c: Access, ok: @(corp::may<Heap>(x, at, size, c))) -> @(corp::may<Heap>(<HeapStake as Charter>::join(x, frame), at, size, c)) {
+    may_beside(x, frame, at, size, c, ok)
+}
+
+logic fn shared_only<T: Typed>(
+    a: Loc,
+    l: Loc,
+    o: @(<Heap as Corp>::owns(shared_cell<T>(a), l)),
+) -> @(a === l) {
+    let sides =
+        CellSides::whole(layout_size<T>(), layout_align<T>(), Option::Some(atomic_rec<T>()));
+    if d: decide!(same(a, l) === true) {
+        typed::same_eq(a, l, d)
+    } else {
+        let no: @(!<Heap as Corp>::owns(shared_cell<T>(a), l)) =
+            Heap::owns_none(one_cell(a, sides), l, one_cell_off(a, sides, l, _));
+        unreachable(no(o))
+    }
+}
+
+logic fn unvalued_block(i: Nat, n: Nat, al: Nat) -> @(
+    unvalued(block_right(i, n, al)) === block_right(i, n, al)
+) {
+    unvalued_token(i, n, al)
+}
+
+logic fn unvalued_under<T: ?Discard + ?Send>(x: Span) -> @(
+    unvalued(under_cell<T>(x)) === under_cell<T>(x)
+) {
+    _
+}
+
+logic fn unvalued_owns(x: HeapStake, l: Loc, h: @(unvalued(x) === x)) -> @(
+    !<Heap as Corp>::owns(x, l)
+) {
+    let none: @((unvalued(x).cell)(l) === CellSides::nothing()) = _;
+    Heap::owns_none(x, l, logical::subst(h, |q: HeapStake| (q.cell)(l) === CellSides::nothing(), none))
+}
+
+logic fn shared_alone<T: Typed>(
+    a: Loc,
+    rest: HeapStake,
+    both: @(<HeapStake as Charter>::valid(<HeapStake as Charter>::join(shared_cell<T>(a), rest))),
+) -> @(!<Heap as Corp>::owns(rest, a)) {
+    let sides =
+        CellSides::whole(layout_size<T>(), layout_align<T>(), Option::Some(atomic_rec<T>()));
+    Heap::owns_none(
+        rest,
+        a,
+        CellSides::whole_free(
+            layout_size<T>(),
+            layout_align<T>(),
+            Option::Some(atomic_rec<T>()),
+            (rest.cell)(a),
+            Heap::beside(a, sides, rest, both),
+        ),
+    )
+}
+
+logic fn neither(
+    x: HeapStake,
+    y: HeapStake,
+    m: HeapStake,
+    l: Loc,
+    both: @(
+        <HeapStake as Charter>::valid(
+            <HeapStake as Charter>::join(x, <HeapStake as Charter>::join(y, m)),
+        )
+    ),
+    no: @(!<Heap as Corp>::owns(<HeapStake as Charter>::join(y, m), l)),
+) -> @(!<Heap as Corp>::owns(y, l) && !<Heap as Corp>::owns(m, l)) {
+    let turn =
+        logical::subst(
+            <HeapStake as Charter>::comm(x, <HeapStake as Charter>::join(y, m)),
+            |q: HeapStake| <HeapStake as Charter>::valid(q),
+            both,
+        );
+    let ok = <HeapStake as Charter>::valid_part(<HeapStake as Charter>::join(y, m), x, turn);
+    let split = <Heap as Corp>::owns_join(y, m, l, ok);
+    let back: @(
+        (<Heap as Corp>::owns(y, l) || <Heap as Corp>::owns(m, l))
+            ==> <Heap as Corp>::owns(<HeapStake as Charter>::join(y, m), l)
+    ) = _;
+    let one: @(!<Heap as Corp>::owns(y, l)) =
+        |o: @(<Heap as Corp>::owns(y, l))| no(back(Or::Left @ (o)));
+    let two: @(!<Heap as Corp>::owns(m, l)) =
+        |o: @(<Heap as Corp>::owns(m, l))| no(back(Or::Right @ (o)));
+    _
+}
+
+logic fn heap_parted(
+    x: HeapStake,
+    rest: HeapStake,
+    l: Loc,
+    h: @(!<Heap as Corp>::owns(x, l)),
+) -> @(parted<Heap>(x, rest, l)) {
+    parted_of<Heap>(
+        x,
+        rest,
+        l,
+        h,
+        |b: Loc| |u: Word| |d: HeapStake| |_m: HeapStake| |_o| |q: @(<Heap as Corp>::brings(b, u, d))| |
+            _e,
+        | brings_owns_none(b, u, d, l, q),
+    )
+}
+
+// Nobody gets at a value with a claim that doesn't own it (`corp.send`).
+logic fn heap_hidden(
+    v: View,
+    x: HeapStake,
+    y: HeapStake,
+    m: HeapStake,
+    l: Loc,
+    r: Rec,
+    h: @(
+        <Heap as Corp>::books(
+            v,
+            <HeapStake as Charter>::join(x, <HeapStake as Charter>::join(y, m)),
+        )
+    ),
+    not: @(!<Heap as Corp>::owns(y, l)),
+) -> @(corp::hidden<Heap>(y, l, r)) {
+    let e = heap_last(x, y, m);
+    let c = <HeapStake as Charter>::comm(<HeapStake as Charter>::join(x, m), y);
+    let k =
+        logical::subst(
+            logical::trans<HeapStake>(e, c),
+            |q: HeapStake| <Heap as Corp>::books(v, q),
+            h,
+        );
+    match may_be_gone(v, y, <HeapStake as Charter>::join(x, m), l, k, not) {
+        Exists::Witness(o) @ g => {
+            let gone: @((removed(v, l).recs)(l) === Option::None) =
+                gone_at(v, l);
+            corp::hidden_unknown<Heap>(y, l, r, removed(v, l), o, g, _)
+        },
+    }
+}
+
+// The second of three stakes, put last.
+logic fn heap_last(x: HeapStake, y: HeapStake, m: HeapStake) -> @(
+    <HeapStake as Charter>::join(x, <HeapStake as Charter>::join(y, m))
+        === <HeapStake as Charter>::join(<HeapStake as Charter>::join(x, m), y)
+) {
+    logical::trans<HeapStake>(
+        logical::congr(
+            <HeapStake as Charter>::comm(y, m),
+            |q: HeapStake| <HeapStake as Charter>::join(x, q),
+        ),
+        logical::sym(<HeapStake as Charter>::assoc(x, m, y)),
+    )
+}
+
+// Who has a whole cell may write it.
+logic fn cell_open<T: ?Discard + ?Send>(a: Loc, s: Snap<Slot<T>>) -> @(
+    corp::may<Heap>(cell_of<T>(a, s), a, layout_size<T>(), Access::Write)
+) {
+    whole_may(a, layout_size<T>(), layout_align<T>(), rec_in<T>(s))
+}
+
+logic fn shared_open<T: Typed>(a: Loc) -> @(
+    corp::may<Heap>(shared_cell<T>(a), a, layout_size<T>(), Access::Write)
+) {
+    whole_may(a, layout_size<T>(), layout_align<T>(), Option::Some(atomic_rec<T>()))
 }

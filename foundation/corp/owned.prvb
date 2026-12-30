@@ -1,12 +1,13 @@
 // What a claim to a state owns: of which types, whether alone, and whether it
 // can change while the claim is lent (`types.owner`).
 
-use foundation::corp::{Corp, State, View};
-use foundation::logical::Snap;
+use foundation::corp::{Access, Corp, State, View, clash, may, may_here};
+use foundation::bytes::Addr;
+use foundation::logical::{Nat, Snap};
 use foundation::marker::{Copy, Logical};
 use foundation::option::Option;
 use foundation::perm::Charter;
-use foundation::typed::{Loc, Rec, Word, rec_of};
+use foundation::typed::{Loc, Rec, Word, covers, rec_of};
 
 // `r` is the record of a `T`.
 pub logic fn is_a<T: ?Discard + ?Send>(r: Rec) -> Prop {
@@ -79,7 +80,6 @@ where Self::Of: Types,
         r: Rec,
         h: @(K::books(v, <<K as Corp>::Stake as Charter>::join(Self::stake(self, i), rest))),
         at: @((v.recs)(l) === Option::Some(r)),
-        linear: @(r.copyable === false),
         plain: @(r.steps === false),
         way: @(
             !(
@@ -88,25 +88,108 @@ where Self::Of: Types,
                         forall |b: Loc|
                             forall |u: Word|
                                 forall |d: <K as Corp>::Stake|
-                                    K::owns(Self::stake(self, i), b)
-                                        ==> K::brings(b, u, d) ==> !K::owns(d, l)
+                                    forall |m: <K as Corp>::Stake|
+                                        K::owns(Self::stake(self, i), b)
+                                            ==> K::brings(b, u, d)
+                                                ==> (rest === <<K as Corp>::Stake as Charter>::join(d, m))
+                                                    ==> !K::owns(d, l)
                     )
             )
         ),
     ) -> @(<Self::Of as Types>::have(r));
 }
 
-// No other claim owns what a claim to this state owns.
+// Nothing gets at the record `r` at `l` with a claim to `y`: it allows no
+// access there, or it doesn't tell what is there.
+pub logic fn hidden<K: ?Send + Corp>(y: <K as Corp>::Stake, l: Loc, r: Rec) -> Prop {
+    (r.width !== 0 && (forall |a: Access| !K::allows(y, l.addr(), a)))
+        || !(
+            forall |w: View|
+                forall |o: <K as Corp>::Stake|
+                    K::books(w, <<K as Corp>::Stake as Charter>::join(y, o))
+                        ==> (w.recs)(l) === Option::Some(r)
+        )
+}
+
+pub logic fn hidden_shut<K: ?Send + Corp>(
+    y: <K as Corp>::Stake,
+    l: Loc,
+    r: Rec,
+    some: @(r.width !== 0),
+    none: @(forall |a: Access| !K::allows(y, l.addr(), a)),
+) -> @(hidden<K>(y, l, r)) {
+    let h: @(unfold!(hidden<K>(y, l, r))) = Or::Left @ (_);
+    h
+}
+
+pub logic fn hidden_unknown<K: ?Send + Corp>(
+    y: <K as Corp>::Stake,
+    l: Loc,
+    r: Rec,
+    w: View,
+    o: <K as Corp>::Stake,
+    h: @(K::books(w, <<K as Corp>::Stake as Charter>::join(y, o))),
+    other: @((w.recs)(l) !== Option::Some(r)),
+) -> @(hidden<K>(y, l, r)) {
+    let no: @(
+        !(
+            forall |w: View|
+                forall |o: <K as Corp>::Stake|
+                    K::books(w, <<K as Corp>::Stake as Charter>::join(y, o))
+                        ==> (w.recs)(l) === Option::Some(r)
+        )
+    ) =
+        |all: @(
+            forall |w: View|
+                forall |o: <K as Corp>::Stake|
+                    K::books(w, <<K as Corp>::Stake as Charter>::join(y, o))
+                        ==> (w.recs)(l) === Option::Some(r)
+        )| other(all(w)(o)(h));
+    let h: @(unfold!(hidden<K>(y, l, r))) = Or::Right @ (no);
+    h
+}
+
+// Who may write some bytes shuts out everybody else.
+pub logic fn shuts<K: ?Send + Corp>(
+    v: View,
+    x: <K as Corp>::Stake,
+    y: <K as Corp>::Stake,
+    l: Loc,
+    size: Nat,
+    b: Addr,
+    c: Access,
+    ok: @(may<K>(x, l, size, Access::Write)),
+    h: @(K::books(v, <<K as Corp>::Stake as Charter>::join(x, y))),
+    some: @(size !== 0),
+    at: @(covers(l.addr(), size, b) === true),
+) -> @(!K::allows(y, b, c)) {
+    let mine = may_here<K>(x, l, size, Access::Write, ok, v, y, b, h, some, at);
+    |theirs: @(K::allows(y, b, c))| {
+        let apart = K::allows_apart(v, x, y, b, Access::Write, c, h, mine, theirs);
+        let yes: @(clash(Access::Write, c) === true) = _;
+        let no: @(true === false) = _;
+        unreachable(_)
+    }
+}
+
+// No other claim owns what a claim to this state owns. `y` is the stake of
+// the other one and `m` that of all the rest.
 #[attr(Lang { item: "corp.sole" })]
 pub trait Sole<K: ?Send + Corp, I: ?Send + Logical + Copy>: ?Send + State<<K as Corp>::Stake, I> {
     logic fn sole(
         self: Snap<Self>,
         i: I,
-        rest: <K as Corp>::Stake,
+        v: View,
+        y: <K as Corp>::Stake,
+        m: <K as Corp>::Stake,
         l: Loc,
         both: @(
-            <<K as Corp>::Stake as Charter>::valid(
-                <<K as Corp>::Stake as Charter>::join(Self::stake(self, i), rest),
+            K::books(
+                v,
+                <<K as Corp>::Stake as Charter>::join(
+                    Self::stake(self, i),
+                    <<K as Corp>::Stake as Charter>::join(y, m),
+                ),
             )
         ),
     ) -> @(
@@ -116,20 +199,100 @@ pub trait Sole<K: ?Send + Corp, I: ?Send + Logical + Copy>: ?Send + State<<K as 
                     forall |b: Loc|
                         forall |u: Word|
                             forall |d: <K as Corp>::Stake|
-                                K::owns(Self::stake(self, i), b)
-                                    ==> K::brings(b, u, d) ==> !K::owns(d, l)
+                                forall |n: <K as Corp>::Stake|
+                                    K::owns(Self::stake(self, i), b)
+                                        ==> K::brings(b, u, d)
+                                            ==> (m === <<K as Corp>::Stake as Charter>::join(d, n))
+                                                ==> !K::owns(d, l)
                 )
         )
             || (
-                !K::owns(rest, l)
+                !K::owns(y, l)
                     && (
                         forall |b: Loc|
                             forall |u: Word|
                                 forall |d: <K as Corp>::Stake|
-                                    K::owns(rest, b) ==> K::brings(b, u, d) ==> !K::owns(d, l)
+                                    forall |n: <K as Corp>::Stake|
+                                        K::owns(y, b)
+                                            ==> K::brings(b, u, d)
+                                                ==> (m === <<K as Corp>::Stake as Charter>::join(d, n))
+                                                    ==> !K::owns(d, l)
                     )
             )
     );
+
+    // While this claim has a way to a value, nobody gets at it with another.
+    logic fn covered(
+        self: Snap<Self>,
+        i: I,
+        v: View,
+        y: <K as Corp>::Stake,
+        m: <K as Corp>::Stake,
+        l: Loc,
+        r: Rec,
+        is: @(Self::holds(self, i)),
+        both: @(
+            K::books(
+                v,
+                <<K as Corp>::Stake as Charter>::join(
+                    Self::stake(self, i),
+                    <<K as Corp>::Stake as Charter>::join(y, m),
+                ),
+            )
+        ),
+        at: @((v.recs)(l) === Option::Some(r)),
+        plain: @(r.steps === false),
+        way: @(
+            !(
+                !K::owns(Self::stake(self, i), l)
+                    && (
+                        forall |b: Loc|
+                            forall |u: Word|
+                                forall |d: <K as Corp>::Stake|
+                                    forall |n: <K as Corp>::Stake|
+                                        K::owns(Self::stake(self, i), b)
+                                            ==> K::brings(b, u, d)
+                                                ==> (m === <<K as Corp>::Stake as Charter>::join(d, n))
+                                                    ==> !K::owns(d, l)
+                    )
+            )
+        ),
+    ) -> @(
+        (r.width !== 0 && (forall |a: Access| !K::allows(y, l.addr(), a)))
+            || !(
+                forall |w: View|
+                    forall |o: <K as Corp>::Stake|
+                        K::books(w, <<K as Corp>::Stake as Charter>::join(y, o))
+                            ==> (w.recs)(l) === Option::Some(r)
+            )
+    );
+
+    // Where a value's owner may lie at a place of this claim, no other claim
+    // allows an access to the place, whether one lies there now or not.
+    logic fn guarded(
+        self: Snap<Self>,
+        i: I,
+        v: View,
+        y: <K as Corp>::Stake,
+        m: <K as Corp>::Stake,
+        b: Loc,
+        u: Word,
+        d: <K as Corp>::Stake,
+        l: Loc,
+        c: Access,
+        both: @(
+            K::books(
+                v,
+                <<K as Corp>::Stake as Charter>::join(
+                    Self::stake(self, i),
+                    <<K as Corp>::Stake as Charter>::join(y, m),
+                ),
+            )
+        ),
+        own: @(K::owns(Self::stake(self, i), b)),
+        lies: @(K::brings(b, u, d)),
+        some: @(K::owns(d, l)),
+    ) -> @(!K::allows(y, b.addr(), c));
 }
 
 // What a claim to this state owns stays as it is while the claim does.
@@ -152,8 +315,11 @@ pub trait Still<K: ?Send + Corp, I: ?Send + Logical + Copy>: ?Send + State<<K as
                         forall |b: Loc|
                             forall |u: Word|
                                 forall |d: <K as Corp>::Stake|
-                                    K::owns(Self::stake(self, i), b)
-                                        ==> K::brings(b, u, d) ==> !K::owns(d, l)
+                                    forall |m: <K as Corp>::Stake|
+                                        K::owns(Self::stake(self, i), b)
+                                            ==> K::brings(b, u, d)
+                                                ==> (rest === <<K as Corp>::Stake as Charter>::join(d, m))
+                                                    ==> !K::owns(d, l)
                     )
             )
         ),

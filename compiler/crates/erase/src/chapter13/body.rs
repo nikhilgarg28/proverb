@@ -985,6 +985,12 @@ impl<'p> Fx<'_, 'p> {
             let declared = self.cx.type_params_of(name);
             return self.own_drop(p, f, declared, args, &evidence.0);
         }
+        // Nothing calls the glue of a union: a value of one that has cleanup
+        // ends only where its variant is known (`ops.union`), as that
+        // variant's payload.
+        if self.is_union(t) {
+            return Ok(self.emit(Stmt::Block(vec![])));
+        }
         if let Ty::Array { elem, len } = t {
             // Each element's glue, first to last, in a loop over the index.
             let n = super::ty::number(len)?;
