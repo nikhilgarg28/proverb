@@ -1108,26 +1108,21 @@ impl LogicalAdt {
         }
     }
 
-    /// Case analysis `by` this into `Sort u`; none for a type of a higher
-    /// universe where it is a definition. The type is named `path`, which is
-    /// not `name` for a model of a higher universe, and is at the levels `us`.
+    /// Case analysis `by` this into `Sort u`. The type is named `path`, which
+    /// is not `name` for a model of a higher universe, and is at the levels
+    /// `us`.
     fn eliminator(
         &self,
         by: Eliminator,
         path: &str,
         mut us: Vec<Level>,
         u: Level,
-    ) -> Option<c::TmTree> {
-        let into = match (by, &u) {
-            (Eliminator::Recursor, _) => 0,
-            (_, Level::Num(n)) if by.goes_into(*n) => *n,
-            _ => return None,
-        };
-        let (name, _) = by.constant(path, &[], into);
-        if by == Eliminator::Recursor {
+    ) -> c::TmTree {
+        let name = by.name(path, u == 0.into());
+        if by.has_level(&name) {
             us.push(u);
         }
-        Some(c::tree::at_levels(&name, us))
+        c::tree::at_levels(&name, us)
     }
 }
 

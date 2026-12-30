@@ -151,7 +151,7 @@ fn t_raw(t: &TTm) -> String {
             "cases {} : {}{} {{{}}}",
             t_atom(t),
             t_atom(r),
-            if *u == 1 {
+            if *u == 1.into() {
                 String::new()
             } else {
                 format!(" in Sort {u}")

@@ -121,7 +121,7 @@ pub enum TmTree {
         t: Arc<TmTree>,
         r: Arc<TmTree>,
         #[serde(default = "terms::sort_one", skip_serializing_if = "terms::omit_one")]
-        u: u32,
+        u: crate::proof_kernel::Level,
         arms: Vec<TmTree>,
     },
     /// `model t : r`, the model of `t`, a snapshot of a struct or enum

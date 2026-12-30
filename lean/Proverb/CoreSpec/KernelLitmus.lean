@@ -1701,6 +1701,15 @@ def selfFactCases : List TraitCase :=
   let same (T : Ty) (name : String) (structs : List StructDecl := []) (enums : List EnumDecl := []) : TraitCase :=
     case T [(U8, .field x "v", .field x "v")] "core.check.join" name structs enums
   let nat := c "Nat"
+  -- `match leaf { Leaf(_) => a, Fork(..) => b } === is`, at the level `u`
+  let pick (u : ProofKernel.Univ) (is expect name : String) : TraitCase :=
+    let T := v "T"
+    let read : KTm := .cases bush (leaf 7) (.lam (.shapeTy bush) T) u (.ofList [.lam U8 (v "a"), .lam H (.lam H (v "b"))])
+    { case .bool [] expect name with
+      body := .ret (.const (.bool true)) [.term (apps (.const "Eq.refl" [.param 0]) [T, read])]
+      sig := { typeParams := [{ name := "T", anyLevel := true }]
+               params := [("a", .shr, .param "T"), ("b", .shr, .param "T")], ret := .owned .bool
+               gives := [("p", .ty (apps (.const "Eq" [.param 0]) [T, read, v is]))] } }
   [case (one "Chain") [(U8, .field (link (byte 3) last) "v", byte 3), (.shapeTy maybeChain, .field (link (byte 3) last) "next", last),
        (.shapeTy maybeChain, .field (link (byte 3) (.field x "next")) "next", .field x "next")]
      "ok" "the fields of a value of a list",
@@ -1735,7 +1744,12 @@ def selfFactCases : List TraitCase :=
         fields := [("v", u8), ("next", maybe (held (one "BadProof"))),
           ("h", .logical (.ty (eq (.shapeTy (shapeOf "Maybe" [.shapeTy (heldOf (.shapeTy (shapeOf "BadProof")))])) (v "next") (v "next"))) .plain)] }],
    same (one "BadFn") "a fact about a struct with a function that takes it"
-     [{ name := "BadFn", fields := [("v", u8), ("f", .logical (.ty (.pi (.shapeTy (shapeOf "BadFn")) nat)) .plain)] }]]
+     [{ name := "BadFn", fields := [("v", u8), ("f", .logical (.ty (.pi (.shapeTy (shapeOf "BadFn")) nat)) .plain)] }],
+   -- a match into a type parameter that takes types of any level
+   pick (.param 0) "a" "ok" "a match on a tree that gives a type of any level",
+   pick (.param 0) "b" "core.check.join" "a match on a tree that gives a type of any level is not another value of it",
+   pick 1 "a" "core.check.join" "a match on a tree at a lower level than the type it gives",
+   pick 0 "a" "core.check.join" "a match on a tree into a proposition that gives a type of any level"]
 
 /-- Facts about values of types that contain each other (`types.group`),
 whose snapshot types are declared together.

@@ -976,6 +976,13 @@ fn a_measured_logic_fn_matches_on_its_measured_value() {
     assert_source_returns_42(include_str!("source-runs/match-on-measured-value.prvb"));
 }
 
+/// The core has case analysis of every type into every level, not only into
+/// the levels of propositions and ordinary types.
+#[test]
+fn a_logic_match_gives_a_type_of_any_level() {
+    assert_source_returns_42(include_str!("source-runs/match-into-any-level.prvb"));
+}
+
 #[test]
 fn select_the_first_matching_borrowed_payload() {
     for text in [
