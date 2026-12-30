@@ -1,6 +1,5 @@
 //~ question: May code use one part of a shared static without `&Globals`?
 //~ spec: static.shared.globals
-//~ rfc: 0134
 
 use std::sync::{Atomic, Relaxed};
 

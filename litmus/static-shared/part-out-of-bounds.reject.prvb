@@ -1,6 +1,5 @@
 //~ question: May code use an element of a shared static without a proof that there is one?
 //~ spec: static.shared
-//~ rfc: 0134
 
 use std::perm::Globals;
 use std::sync::{Atomic, Relaxed};

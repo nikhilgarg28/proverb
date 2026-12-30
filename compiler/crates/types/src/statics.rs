@@ -108,13 +108,18 @@ impl Finder<'_, '_> {
                     return None;
                 }
                 let args: Vec<Ty> = (0..types.len(args)).map(|i| types.at(args, i)).collect();
-                let fields = (adt.fields.iter()).map(|f| (f.name.clone(), types.subst(f.ty, &args)));
+                let fields =
+                    (adt.fields.iter()).map(|f| (f.name.clone(), types.subst(f.ty, &args)));
                 let (names, parts) = fields.unzip();
                 (names, parts, Some(id))
             }
             Kind::Tuple(l) => {
                 let parts: Vec<Ty> = (0..types.len(l)).map(|i| types.at(l, i)).collect();
-                ((0..parts.len()).map(|i| i.to_string()).collect(), parts, None)
+                (
+                    (0..parts.len()).map(|i| i.to_string()).collect(),
+                    parts,
+                    None,
+                )
             }
             Kind::Array(elem, len) => {
                 let part = self.find(types, elem)?;
@@ -145,7 +150,8 @@ impl Finder<'_, '_> {
             let (args, none) = (types.mk_list(&[ty]), types.mk_list(&[]));
             let asked = types.mk(Kind::Associated(self.global, token, args, none));
             let named =
-                crate::queries::normalize(self.reader, self.sigs, types, &self.scope, asked).ok()?;
+                crate::queries::normalize(self.reader, self.sigs, types, &self.scope, asked)
+                    .ok()?;
             (!matches!(
                 types.kind(named),
                 Kind::Associated(..) | Kind::Error | Kind::Unknown

@@ -18,9 +18,7 @@
 
 use crate::check::{Body, CallImpl, exprs};
 use crate::constants::ConstValue;
-use crate::items::{
-    Decidable, FnId, FnSig, GenericKind, Mode, SharedParts, SharedStatic, Sigs,
-};
+use crate::items::{Decidable, FnId, FnSig, GenericKind, Mode, SharedParts, SharedStatic, Sigs};
 use crate::ty::{Kind, Std, Ty, View};
 use proverb_intern::Name;
 use proverb_resolve::{Def, FileId, ItemId, ItemKind, Resolved};

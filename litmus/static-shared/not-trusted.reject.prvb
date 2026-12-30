@@ -1,6 +1,5 @@
 //~ question: May code outside std implement `Global` without vouching for it?
 //~ spec: static.shared
-//~ rfc: 0134
 
 use std::marker::{Global, Stored};
 

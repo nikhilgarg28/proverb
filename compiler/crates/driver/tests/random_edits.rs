@@ -1211,7 +1211,12 @@ pub fn both<T: Copy>(o: Outer<T>) -> (Outer<T>, Outer<T>) { (o, o) }
         ("shared", "static NEXT", "static mut NEXT", false),
         ("shared", "static mut NEXT", "static NEXT", true),
         ("shared", "a: 1, b: 2", "a: 1, b: 30", true),
-        ("shared", "pub b: Atomic<u32> }", "pub b: Atomic<u64> }", false),
+        (
+            "shared",
+            "pub b: Atomic<u32> }",
+            "pub b: Atomic<u64> }",
+            false,
+        ),
         ("shared", "pub b: Atomic<u64> }", "pub b: u32 }", false),
         ("shared", "pub b: u32 }", "pub b: Atomic<u32> }", true),
         ("shared", "a: 1, b: 30", "a: 1, b: true", false),

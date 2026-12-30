@@ -19,6 +19,8 @@ struct LinTok { _seal: () }
 
 struct StaticMut<T> { key: Nat, storage: Slot<T>, mark: Slot<bool> }
 
+struct StaticPlace<T> { key: Nat, storage: Slot<T> }
+
 #[plain]
 struct Turn<; k: Nat> {  }
 
@@ -127,6 +129,12 @@ fn storage<T>(self: &StaticMut<T>, t: Turn<; self.key>) -> (result: val (Ptr<T>,
 
 #[intrinsic(static_unmark)]
 fn unmark<T>(self: &StaticMut<T>, h: Held<; self.key>) -> (result: val ());
+
+#[intrinsic(static_storage)]
+fn place<T>(self: &StaticPlace<T>) -> (result: val (Ptr<T>, Turn<; self.key>));
+
+#[intrinsic(forget)]
+fn forget<T: ?Discard>(x: T) -> (result: val ());
 
 fn acquire<T>(self: &StaticMut<T>) -> (result: val Maybe<(Ptr<T>, Held<; self.key>)>) {
     var m: (bool, Turn<; self.key>);

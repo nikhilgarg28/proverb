@@ -38116,50 +38116,51 @@ std/slice/sort.prvb:
   2257:36 _x: Snap<T>
   2259:22 _y: Snap<T>
 std/static_mut_impl.prvb:
-  47:18 self: Snap<StaticMut<T>>
-  51:17 self: StaticMut<T>, held by `&`
-  51:27 r: Option<StaticCell<T>>
-  56:34 cell: Snap<StaticCell<T>>
-  62:14 _was: bool
-  62:20 free: bool
-  62:26 turn: Turn<_, _was>
-  62:32 same: @(..)
-  64:18 a: Loc
-  64:21 ptr: Ptr<T>
-  64:26 claim: Claim<T, a>
-  64:33 at: @(..)
-  71:17 self: StaticMut<T>, held by `&`
-  71:23 cell: StaticCell<T>
-  74:37 _a: Loc
-  74:41 claim: Claim<T, _a>
-  80:18 self: Snap<StaticCell<T>>
-  84:20 self: Snap<StaticCell<T>>
-  88:13 self: StaticCell<T>, held by `&`
-  88:23 e: T
-  89:13 out: T, held by `&`
-  93:21 self: StaticCell<T>, held by `&mut`
-  93:31 e: T
-  100:13 out: T, held by `&mut`
-  106:17 cell: StaticCell<MemBlock<N, ALIGN>>
-  106:45 a: Loc
-  106:53 q: Ptr<u8>
-  114:26 ptr: Ptr<MemBlock<N, ALIGN>>
-  114:31 a: Loc
-  114:34 claim: Claim<MemBlock<N, ALIGN>, a>
-  114:45 here: @(..)
-  115:14 q: Ptr<u8>
-  115:17 block: Fresh<a, N, ALIGN, INLINE>
-  119:25 q: Ptr<u8>
-  119:41 cell: StaticCell<MemBlock<N, ALIGN>>
-  121:13 block: Fresh<a, N, ALIGN, INLINE>
-  122:13 at: @(..)
-  128:14 ptr: Ptr<MemBlock<N, ALIGN>>
-  128:19 claim: Claim<MemBlock<N, ALIGN>, a>
-  206:33 place: StaticMut<<T as Global>::Storage>, held by `&`
-  207:10 _a: Loc
-  207:14 ptr: Ptr<<T as Global>::Storage>
-  207:19 _there: There<_a>
-  207:27 _at: @(..)
+  55:18 self: Snap<StaticMut<T>>
+  59:17 self: StaticMut<T>, held by `&`
+  59:27 r: Option<StaticCell<T>>
+  64:34 cell: Snap<StaticCell<T>>
+  70:14 _was: bool
+  70:20 free: bool
+  70:26 turn: Turn<_, _was>
+  70:32 same: @(..)
+  72:18 a: Loc
+  72:21 ptr: Ptr<T>
+  72:26 claim: Claim<T, a>
+  72:33 at: @(..)
+  79:17 self: StaticMut<T>, held by `&`
+  79:23 cell: StaticCell<T>
+  82:37 _a: Loc
+  82:41 claim: Claim<T, _a>
+  88:18 self: Snap<StaticPlace<T>>
+  94:18 self: Snap<StaticCell<T>>
+  98:20 self: Snap<StaticCell<T>>
+  102:13 self: StaticCell<T>, held by `&`
+  102:23 e: T
+  103:13 out: T, held by `&`
+  107:21 self: StaticCell<T>, held by `&mut`
+  107:31 e: T
+  114:13 out: T, held by `&mut`
+  120:17 cell: StaticCell<MemBlock<N, ALIGN>>
+  120:45 a: Loc
+  120:53 q: Ptr<u8>
+  128:26 ptr: Ptr<MemBlock<N, ALIGN>>
+  128:31 a: Loc
+  128:34 claim: Claim<MemBlock<N, ALIGN>, a>
+  128:45 here: @(..)
+  129:14 q: Ptr<u8>
+  129:17 block: Fresh<a, N, ALIGN, INLINE>
+  133:25 q: Ptr<u8>
+  133:41 cell: StaticCell<MemBlock<N, ALIGN>>
+  135:13 block: Fresh<a, N, ALIGN, INLINE>
+  136:13 at: @(..)
+  142:14 ptr: Ptr<MemBlock<N, ALIGN>>
+  142:19 claim: Claim<MemBlock<N, ALIGN>, a>
+  220:33 place: StaticPlace<<T as Global>::Storage>, held by `&`
+  221:10 _a: Loc
+  221:14 ptr: Ptr<<T as Global>::Storage>
+  221:19 _there: There<_a>
+  221:27 _at: @(..)
 std/vec_impl.prvb:
   41:25 h: @(..)
   46:36 same: @(..)

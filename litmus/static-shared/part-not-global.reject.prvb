@@ -1,10 +1,10 @@
 //~ question: May a static hold a handle beside a field whose type does not implement `Global`?
 //~ spec: static.shared
-//~ rfc: 0134
 
 use std::sync::Atomic;
 
 #[derive(!Discard)]
 struct Named { hits: Atomic<u64>, id: u64 }
 
-static STATS: Named = Named { hits: 0, id: 7 }; //~ error[P0227]: this static would hold values, not handles
+static STATS: Named = //~ error[P0227]: this static would hold values, not handles
+    Named { hits: 0, id: 7 }; //~ error[P0200]: so a handle can't be written as its start
