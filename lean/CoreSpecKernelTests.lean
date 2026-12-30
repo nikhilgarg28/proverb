@@ -772,6 +772,19 @@ def main (args : List String) : IO UInt32 := do
   unless evidenceLevelsOk used [("k", .ty nat)] naming && !evidenceLevelsOk used [] naming do
     IO.println "FAIL evidence that names a logical parameter of its use"
     bad := bad + 1
+  -- What holds a function pointer has no snapshot type either, and its other
+  -- parts keep their levels.
+  let callback : Ty := .fnPtr [.val] [.bool] .bool
+  let large : Ty := .logical (.ty (.sort 1)) .plain
+  for (name, T, want) in [("a function pointer", callback, true),
+      ("a tuple with one", .tuple [callback, .bool], true),
+      ("an array of them", .array callback (.lit 2), true),
+      ("a tuple with one in a part", .tuple [.tuple [], .tuple [callback, natTy]], true),
+      ("one beside a large type", .tuple [callback, large], false),
+      ("a tuple with a large type", .tuple [.bool, large], false)] do
+    unless levelsOk P [] [{ name := "T" }] [T] == want do
+      IO.println s!"FAIL the level of {name}"
+      bad := bad + 1
   let pairTy : Ty := .named "Pair" [] [] []
   let P := { P with
     enums := [{ name := "Opt", variants := [("None", []), ("Some", [natTy])] }]

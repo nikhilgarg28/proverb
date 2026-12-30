@@ -564,3 +564,39 @@ fn types_that_name_a_logical_parameter_are_type_arguments() {
         }",
     );
 }
+
+/// A function pointer has no snapshot type, nor does what holds one. Each may
+/// stand for a type parameter all the same.
+#[test]
+fn types_that_hold_a_function_pointer_are_type_arguments() {
+    for held in [
+        "(fn(u32) -> u32, u32)",
+        "((), (S, u32))",
+        "[fn(u32) -> u32; 2]",
+        "(fn(u32) -> u32, n: Nat)",
+        "Option<(fn(u32) -> u32, u32)>",
+        "G<(fn(u32) -> u32, u32)>",
+        "Vec<fn(u32) -> u32, Malloc>",
+        "Vec<(fn(u32) -> u32, u32), Malloc>",
+    ] {
+        accepted(&format!(
+            "use std::alloc::Malloc;
+            use std::vec::Vec;
+            fn id<T: ?Discard>(t: T) -> T {{ t }}
+            struct S {{ f: fn(u32) -> u32 }}
+            struct G<T> {{ t: T }}
+            fn take(p: {held}) -> {held} {{ id(p) }}"
+        ));
+    }
+}
+
+/// A record in such a type keeps its level.
+#[test]
+fn a_record_beside_a_function_pointer_is_not_ordinary() {
+    let report = litmus::report(
+        "use foundation::typed::Rec;
+        fn id<T>(t: T) -> T { t }
+        fn take(p: (fn(u32) -> u32, r: Rec)) -> (fn(u32) -> u32, r: Rec) { id(p) }",
+    );
+    assert!(report.all().next().is_some());
+}
