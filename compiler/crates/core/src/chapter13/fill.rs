@@ -110,7 +110,7 @@ impl Place {
 impl Operand {
     fn map(&mut self, m: &mut dyn Map) {
         match self {
-            Operand::Copy { p } | Operand::Move { p } => p.map(m),
+            Operand::Copy { p } | Operand::Move { p } | Operand::StaticAddr { p } => p.map(m),
             Operand::Const { .. } | Operand::Param { .. } => {}
             Operand::FnAddr {
                 g: _,
@@ -290,8 +290,11 @@ impl Stmt {
                     p.map(m);
                     rest
                 }
-                Stmt::Enter { f, rest, .. } => {
+                Stmt::Enter {
+                    f, args: a, rest, ..
+                } => {
                     f.map(m);
+                    args(a, m);
                     rest
                 }
                 Stmt::OpenAny { p, ty, body, .. } => {

@@ -73,6 +73,8 @@ pub enum Rule {
     CheckEnterPinned,
     #[serde(rename = "core.check.fn-address")]
     CheckFnAddress,
+    #[serde(rename = "core.check.static-addr")]
+    CheckStaticAddr,
     #[serde(rename = "core.check.hold")]
     CheckHold,
     #[serde(rename = "core.check.instance")]
@@ -203,6 +205,7 @@ impl Rule {
             Rule::CheckInstance => "core.check.instance",
             Rule::CheckEnterPinned => "core.check.enter.pinned",
             Rule::CheckFnAddress => "core.check.fn-address",
+            Rule::CheckStaticAddr => "core.check.static-addr",
             Rule::CheckHold => "core.check.hold",
             Rule::CheckHoldExit => "core.check.hold.exit",
             Rule::CheckJoin => "core.check.join",
@@ -284,6 +287,8 @@ pub enum Cause {
     UnavailableCopy,
     UnavailableMove,
     MoveFromShared,
+    /// An argument is lent by `&` while its place is held by `&mut`.
+    LentExclusively,
     PartlyMoved,
     InconsistentMove,
     IncompleteReturn,
@@ -304,6 +309,9 @@ pub enum Cause {
     ReturnGuarantee,
     PermissionType,
     RecordIndices,
+    /// Function pointer types that differ only in the proofs that a call
+    /// takes and gives.
+    PointerProofs,
     /// An erased function that can reach a cycle, possibly indirectly.
     ErasedCycle(String),
     FieldIndex(Box<FieldIndex>),

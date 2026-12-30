@@ -62,6 +62,7 @@ impl Rest {
             one_thread: _,
             claims: _,
             adts: _,
+            foreign_adts: _,
             fns: _,
             traits: _,
             fn_of_item: _,

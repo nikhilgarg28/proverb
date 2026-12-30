@@ -1,8 +1,11 @@
 //! What a stage reads from each file of a program. A session keeps it for
 //! each file that is the same in the next revision.
-use proverb_resolve::{File, World};
+use proverb_resolve::{BodyRevision, File, Resolved};
+use std::collections::VecDeque;
 
 pub(crate) struct PerFile<T> {
+    /// The revision of the program that the rows are of, if it has one.
+    of: Option<BodyRevision>,
     rows: Vec<Row<T>>,
     /// Whether a value is another one since the last update that succeeded.
     changed: bool,
@@ -18,6 +21,7 @@ struct Row<T> {
 impl<T> Default for PerFile<T> {
     fn default() -> Self {
         Self {
+            of: None,
             rows: vec![],
             changed: true,
         }
@@ -30,9 +34,10 @@ impl<T: PartialEq> PerFile<T> {
     /// another one than after the last update.
     pub fn update<E>(
         &mut self,
-        world: &World,
+        resolved: &Resolved,
         mut read: impl FnMut(usize, &File) -> Result<T, E>,
     ) -> Result<bool, E> {
+        let world = &resolved.world;
         let path = |file: &File| &world.module(file.module).path;
         let same = |row: &Row<T>, file: &File| {
             row.tree.shares_nodes(&file.parsed.tree)
@@ -42,12 +47,25 @@ impl<T: PartialEq> PerFile<T> {
         let moved = self.rows.len() != world.files.len();
         self.changed |= moved;
         // Files keep their order. One that is new or gone moves the others.
-        let mut old: std::collections::VecDeque<_> = if moved {
+        let mut old: VecDeque<_> = if moved {
             std::mem::take(&mut self.rows).into()
         } else {
-            Default::default()
+            VecDeque::new()
         };
-        for (i, file) in world.files.iter().enumerate() {
+        let now = resolved.body_revision();
+        let last = self.of.take();
+        let known = now.zip(last.as_ref()).filter(|_| !moved);
+        let files: Vec<usize> = match known.and_then(|(now, last)| now.files_since(last)) {
+            Some(files) => files.iter().map(|file| file.0 as usize).collect(),
+            None => (0..world.files.len()).collect(),
+        };
+        if cfg!(debug_assertions) {
+            for (i, (row, file)) in self.rows.iter().zip(&world.files).enumerate() {
+                assert!(same(row, file) || files.contains(&i), "{}", file.path);
+            }
+        }
+        for i in files {
+            let file = &world.files[i];
             let kept = old.iter().position(|row| same(row, file));
             if let Some(row) = kept.and_then(|at| old.remove(at)) {
                 self.rows.push(row);
@@ -70,6 +88,7 @@ impl<T: PartialEq> PerFile<T> {
                 None => self.rows.push(row),
             }
         }
+        self.of = now.cloned();
         Ok(std::mem::replace(&mut self.changed, false))
     }
 
