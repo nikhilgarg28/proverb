@@ -1,0 +1,17 @@
+//~ question: Is a tuple of arena vectors dropped through a generic function rejected where the caller lists no `&mut` arena?
+//~ spec: values.drop.call, values.drop.discard
+//~ rfc: 0049
+
+use std::alloc::{Arena, ArenaKey, Malloc};
+use std::marker::Drop;
+use std::perm::{Abort, Heap};
+
+fn finish<T: ?Discard + ?Send + Drop<Gives = ()>>(_x: T) needs(&T::Needs, &mut T::NeedsMut) {}
+
+fn drop_it<k: ArenaKey>(p: (Vec<u8, Arena<k, Malloc>>, Vec<u8, Arena<k, Malloc>>)) {
+    finish(p); //~ error[P0224]: no local of type `Arena<k, Malloc>` is in scope
+}
+
+fn main() -> u32 needs(Heap, Abort) {
+    0
+}
