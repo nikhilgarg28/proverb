@@ -1722,6 +1722,11 @@ impl Scope<'_, '_> {
             let h = mk::var(st, NEGATED);
             let start = comparisons(st, h, domain);
             let body = self.absurd(st, start, fresh)?;
+            // Sharing an atom with an inconsistent pair puts both facts
+            // in reach. Their contradiction alone cannot deny the equality.
+            if !body.any_var(st, &|x| x == NEGATED) {
+                return Err(GaveUp::NotImplied);
+            }
             return lam(st, domain, NEGATED, body);
         }
         let Some((head, args)) = spine(st, goal) else {
