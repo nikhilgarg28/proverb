@@ -148,10 +148,20 @@ fn corpus(root: &Path) -> Vec<Case> {
             });
         }
     }
-    // the examples of these topics are packages of one file
-    for topic in ["deref", "projected-bounds"] {
+    // The examples of these topics are packages of one file. Left out are
+    // those about constants that wait for a later step of RFC 0138, and one
+    // whose error the compiler finds after the stage compared here.
+    let pending = root.join("compiler/crates/driver/tests/constants_pending.txt");
+    let pending = fs::read_to_string(pending).unwrap_or_default();
+    for topic in ["constants", "deref", "projected-bounds"] {
         let topic = root.join("litmus-packages").join(topic);
         for path in repo::files(&topic, "json") {
+            let file = path.file_name().unwrap_or_default().to_string_lossy();
+            if topic.ends_with("constants")
+                && (pending.lines().any(|l| l == file) || file.starts_with("cycle-size-of-itself."))
+            {
+                continue;
+            }
             let case: serde_json::Value =
                 serde_json::from_str(&fs::read_to_string(&path).unwrap_or_default())
                     .unwrap_or_default();

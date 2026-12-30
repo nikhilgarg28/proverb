@@ -1,7 +1,6 @@
 aligned-borrow.reject.json
 argument-same.accept.json
 argument-type.reject.json
-bound-names-no-constant.accept.json
 box.reject.json
 compile-written.reject.json
 contract-fails.reject.json

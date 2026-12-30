@@ -2805,8 +2805,12 @@ partial def typeErrors (w : World) (fi : Nat) (n : Nat) (scope : Option TyScope 
   let mut out := (notTypes w fi n).map ("P0209", ·)
   let count (scope : Option TyScope) (n : Nat) :=
     countError w fi n scope ++ (measured w fi n).flatMap (typeErrors w fi · scope)
-  let rec walk (scope : Option TyScope) (n : Nat) : Array (String × Nat) := Id.run do
+  -- `counts` are the const arguments around `n`: `count` checks them
+  let rec walk (scope : Option TyScope) (n : Nat) (counts : Array Nat := #[]) :
+      Array (String × Nat) := Id.run do
+    if counts.contains n then return #[]
     let mut acc := #[]
+    let mut counts := counts
     if f.kind n == "PathType" then
       let (segs, gargs) := segments f n
       if let some last := segs.back? then
@@ -2832,7 +2836,9 @@ partial def typeErrors (w : World) (fi : Nat) (n : Nat) (scope : Option TyScope 
             let required := (a.generics.filter (·.default.isNone)).size
             if given > a.generics.size || given < required then acc := acc.push ("P0201", n)
             for (g, node) in a.generics.zip (argNodes f gargs) do
-              if g.kind == .const then acc := acc ++ count scope node
+              if g.kind == .const then
+                acc := acc ++ count scope node
+                counts := counts.push node
           if let (some arguments, some count) := (f.child n "ValueArgs", logicalStructIndices w (.item key)) then
             if (f.nodes arguments).size != count then acc := acc.push ("P0201", n)
     if f.kind n == "ArrayType" then
@@ -2876,7 +2882,7 @@ partial def typeErrors (w : World) (fi : Nat) (n : Nat) (scope : Option TyScope 
       return acc
     for c in f.nodes n do
       if f.kind c == "GenericArgs" || isType (f.kind c) || f.kind c == "PathSeg" then
-        acc := acc ++ walk scope c
+        acc := acc ++ walk scope c counts
     return acc
   out := out ++ walk scope n
   return out
@@ -3576,6 +3582,10 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
           if logical then
             w := { w with fns := w.fns.push (constantFn f fi c.node c.generics c.ty) }
           let logicFn := if logical then some (w.fns.size - 1) else none
+          -- one of a generic implementation is read in proofs through a
+          -- logic fn, too (`const.impl`)
+          if !logical && !gens.isEmpty then
+            w := { w with fns := w.fns.push { constantFn f fi c.node c.generics c.ty with isOpen := true } }
           w := { w with inherentConsts := w.inherentConsts.push { c with after, logicFn } }
       | "ForeignBlock" =>
         let some l := f.child n "ItemList" | continue

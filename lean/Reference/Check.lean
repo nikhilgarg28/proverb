@@ -2536,7 +2536,7 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
     let _ ← expr length (some (.int "usize"))
     -- what is not a `usize` was reported with the expression
     for (code,pos) in countError (← read).w (← read).fi length (some (← scope)) do
-      if code == "P0207" && f.kind length != "Lit" then report code pos
+      if code == "P0294" || (code == "P0207" && f.kind length != "Lit") then report code pos
     let t := Ty.array elem (constArg (← read).w (← scope) length)
     expect n t exp
     return t
@@ -3552,6 +3552,9 @@ partial def pathValue (n : Nat) (mexp : Option Ty := none) : B Ty := do
     let some qualifier := (pathToks f n).pop.back? | return .unknown
     -- `Self` is the type of the implementation the code is in
     let named ← nameOf qualifier
+    -- the width of the target's pointers, in logical code (`ops.by.prop`)
+    if (← get).logic && f.text last == "BITS" then
+      if named matches .builtin _ "usize" | .builtin _ "isize" then return .nat
     let sc ← scope
     let own := if named == .selfType then sc.selfTy else none
     let head : Option RDef := match own with
@@ -5090,7 +5093,8 @@ partial def lentPlace (g : Nat) (m : Mode) (exp : Option Ty) : B Ty := do
   let (written, inner) :=
     if f.kind g == "RefExpr" then
       (if f.has g "Mut" then Mode.mut else .shr, (f.nodes g)[0]!)
-    else if m == .shr && exp == some .str && f.kind g == "Lit" && (f.child g "Str").isSome then
+    else if m == .shr && f.kind g == "Lit" && (f.child g "Str").isSome then
+      -- a string literal is passed by `&` with no `&` (`text.lit.bare`)
       (.shr, g)
     else (.val, g)
   if written != m then report "P0202" g
