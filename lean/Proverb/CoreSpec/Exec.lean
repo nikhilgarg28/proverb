@@ -36,6 +36,7 @@ partial def CTy.stripEv : CTy Tm LT → CTy Tm LT
   | .ptr t => .ptr t.stripEv
   | .static t => .static t.stripEv
   | .array t n => .array t.stripEv n
+  | .value t a => .value t.stripEv a
   | .slice t => .slice t.stripEv
   | .tuple ts ps => .tuple (ts.map CTy.stripEv) ps
   | .named n ts is _ => .named n (ts.map CTy.stripEv) is []
@@ -859,6 +860,11 @@ def operand (S : State Tm LT) : Operand Tm LT → M Tm LT (CTy Tm LT × Tm × St
     need (O.hasType S.logic (K.constParam n) (K.snap T))
       (err "core.check.const" s!"{n} is not a const parameter in scope")
     pure (T, K.constParam n, S)
+  | .value T a => do
+    need (!T.unsized) (err "core.ctx.unsized" "an unsized value is not an operand")
+    need (O.hasType S.logic (K.valueArg T a) (K.snap T))
+      (err "core.check.const.arg" "the argument is not a value of the type of a const parameter in scope")
+    pure (T, K.valueArg T a, S)
   | .fnAddr g types idx es => do
     let some sig := D.sig (.fn g) es | throw (err "core.check.fn-address" s!"no function {g}")
     need (!sig.erased) (err "fn.erase.signature" "an erased function has no address")

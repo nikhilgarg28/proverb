@@ -5,7 +5,8 @@ import Proverb.CoreSpec.Syntax
 `typeid<T>()` gives each type without logical indices a key: a tree of
 atoms under binary applications, the library's `TypeId`. A type's key is its
 constructor's atom applied to its parts' keys in order (`spine`), a const
-argument's the atom of its number under an atom of its own; a path is the
+argument's the atom of its number under an atom of its own, or its type's
+key and its value's (`dataKey`); a path is the
 atom `0` applied to its UTF-8 bytes. A type parameter's key is whatever
 `param` gives (the kernel reads it from the parameter's `Typed`
 dictionary). A type with a logical index, a dependent tuple, a function
@@ -41,6 +42,35 @@ def spine (head : Nat) (parts : List α) : α := parts.foldl A.app (A.atom head)
 /-- A path's key: its UTF-8 bytes under the atom `0`. -/
 def path (name : String) : α := spine A 0 (name.toUTF8.data.toList.map fun b => A.atom b.toNat)
 
+/-- A constant's key, its kind first. -/
+def constKey : Const → α
+  | .int v w s z => spine A 0 [A.atom v.toNat, A.atom (-v).toNat, A.atom w, A.atom (if s then 1 else 0), A.atom (if z then 1 else 0)]
+  | .bool b => spine A 1 [A.atom (if b then 1 else 0)]
+  | .char n => spine A 2 [A.atom n]
+  | .unit => spine A 3 []
+  | .str s => spine A 4 [path A s]
+
+mutual
+/-- The key of a value in a type (`core.check.const.arg`), its shape first.
+An argument names no static and no module, so neither has one. -/
+def dataKey : Datum → Option α
+  | .const c => some (spine A 0 [constKey A c])
+  | .fields xs => (dataKeys xs).map fun ks => spine A 1 ks
+  | .variant v xs => (dataKeys xs).map fun ks => spine A 2 (path A v :: ks)
+  | .array xs => (dataKeys xs).map fun ks => spine A 3 ks
+  | .repeated x => (dataKey x).map fun k => spine A 4 [k]
+  | .handle x => (dataKey x).map fun k => spine A 5 [k]
+  | .slice n x => (dataKey x).map fun k => spine A 6 [A.atom n, k]
+  | .address _ | .within .. => none
+
+/-- The keys of a list of values, all or none. -/
+def dataKeys : List Datum → Option (List α)
+  | [] => some []
+  | x :: xs => match dataKey x, dataKeys xs with
+    | some k, some ks => some (k :: ks)
+    | _, _ => none
+end
+
 section
 variable {Tm LT : Type} (param : String → Option α)
 
@@ -59,6 +89,9 @@ def enc : CTy Tm LT → Option α
   | .array t (.lit n) => (enc t).map fun k => spine A 9 [k, A.atom n]
   | .slice t => (enc t).map fun k => spine A 10 [k]
   | .const (.lit n) => some (spine A 12 [A.atom n])
+  | .value t (.data d) => match enc t, dataKey A d with
+    | some k, some d => some (spine A 14 [k, d])
+    | _, _ => none
   | .static t => (enc t).map fun k => spine A 13 [k]
   | .tuple ts [] => (encs ts).map fun ks => spine A 11 ks
   | _ => none
@@ -139,6 +172,136 @@ theorem path_inj (L : A.Lawful) {n n' : String} : path A n = path A n' → n = n
     exact Array.ext' hm
   exact String.toByteArray_inj.mp hb
 
+/-! ## Values -/
+
+theorem flag_inj {a b : Bool} (h : (if a then 1 else 0) = (if b then 1 else 0 : Nat)) : a = b := by
+  cases a <;> cases b <;> first | rfl | exact absurd h (by decide)
+
+theorem constKey_inj (L : A.Lawful) : ∀ (a b : Const), constKey A a = constKey A b → a = b
+  | .int v w s z, .int v' w' s' z', h => by
+    have := (spine_inj L h).2
+    simp only [List.cons.injEq, and_true] at this
+    obtain ⟨hp, hn, hw, hs, hz⟩ := this
+    have hp' := L.atom_inj hp
+    have hn' := L.atom_inj hn
+    rw [show v = v' by omega, L.atom_inj hw, flag_inj (L.atom_inj hs), flag_inj (L.atom_inj hz)]
+  | .bool _, .bool _, h => by
+    have := (spine_inj L h).2
+    simp only [List.cons.injEq, and_true] at this
+    rw [flag_inj (L.atom_inj this)]
+  | .char _, .char _, h => by
+    have := (spine_inj L h).2
+    simp only [List.cons.injEq, and_true] at this
+    rw [L.atom_inj this]
+  | .unit, .unit, _ => rfl
+  | .str _, .str _, h => by
+    have := (spine_inj L h).2
+    simp only [List.cons.injEq, and_true] at this
+    rw [path_inj L this]
+  | .int .., .bool _, h | .int .., .char _, h | .int .., .unit, h | .int .., .str _, h
+  | .bool _, .int .., h | .bool _, .char _, h | .bool _, .unit, h | .bool _, .str _, h
+  | .char _, .int .., h | .char _, .bool _, h | .char _, .unit, h | .char _, .str _, h
+  | .unit, .int .., h | .unit, .bool _, h | .unit, .char _, h | .unit, .str _, h
+  | .str _, .int .., h | .str _, .bool _, h | .str _, .char _, h | .str _, .unit, h =>
+    absurd (spine_inj L h).1 (by decide)
+
+theorem dataKeys_cons {x : Datum} {xs : List Datum} {ks : List α} :
+    dataKeys A (x :: xs) = some ks ↔
+      ∃ k ks', dataKey A x = some k ∧ dataKeys A xs = some ks' ∧ ks = k :: ks' := by
+  simp only [dataKeys]
+  cases dataKey A x <;> cases dataKeys A xs <;> simp [eq_comm]
+
+mutual
+/-- Values with one key are one value. -/
+theorem dataKey_inj (L : A.Lawful) :
+    ∀ (a b : Datum) (k : α), dataKey A a = some k → dataKey A b = some k → a = b
+  | .const c, b, k, ha, hb => by
+    simp only [dataKey, Option.some.injEq] at ha; subst ha
+    cases b <;> simp only [dataKey, Option.some.injEq, Option.map_eq_some_iff, reduceCtorEq] at hb
+    case const c' =>
+      have := (spine_inj L hb).2
+      simp only [List.cons.injEq, and_true] at this
+      rw [constKey_inj L _ _ this]
+    all_goals obtain ⟨_, _, hb⟩ := hb; exact absurd (spine_inj L hb).1 (by decide)
+  | .fields xs, b, k, ha, hb => by
+    simp only [dataKey, Option.map_eq_some_iff] at ha; obtain ⟨ks, hx, rfl⟩ := ha
+    cases b <;> simp only [dataKey, Option.some.injEq, Option.map_eq_some_iff, reduceCtorEq] at hb
+    case fields ys =>
+      obtain ⟨ks', hy, e⟩ := hb
+      rw [dataKeys_inj L xs ys ks hx ((spine_inj L e).2 ▸ hy)]
+    case const => exact absurd (spine_inj L hb).1 (by decide)
+    all_goals obtain ⟨_, _, hb⟩ := hb; exact absurd (spine_inj L hb).1 (by decide)
+  | .variant v xs, b, k, ha, hb => by
+    simp only [dataKey, Option.map_eq_some_iff] at ha; obtain ⟨ks, hx, rfl⟩ := ha
+    cases b <;> simp only [dataKey, Option.some.injEq, Option.map_eq_some_iff, reduceCtorEq] at hb
+    case variant w ys =>
+      obtain ⟨ks', hy, e⟩ := hb
+      have := (spine_inj L e).2
+      simp only [List.cons.injEq] at this
+      obtain ⟨hv, hk⟩ := this
+      rw [path_inj L hv, dataKeys_inj L xs ys ks hx (hk ▸ hy)]
+    case const => exact absurd (spine_inj L hb).1 (by decide)
+    all_goals obtain ⟨_, _, hb⟩ := hb; exact absurd (spine_inj L hb).1 (by decide)
+  | .array xs, b, k, ha, hb => by
+    simp only [dataKey, Option.map_eq_some_iff] at ha; obtain ⟨ks, hx, rfl⟩ := ha
+    cases b <;> simp only [dataKey, Option.some.injEq, Option.map_eq_some_iff, reduceCtorEq] at hb
+    case array ys =>
+      obtain ⟨ks', hy, e⟩ := hb
+      rw [dataKeys_inj L xs ys ks hx ((spine_inj L e).2 ▸ hy)]
+    case const => exact absurd (spine_inj L hb).1 (by decide)
+    all_goals obtain ⟨_, _, hb⟩ := hb; exact absurd (spine_inj L hb).1 (by decide)
+  | .repeated x, b, k, ha, hb => by
+    simp only [dataKey, Option.map_eq_some_iff] at ha; obtain ⟨k1, hx, rfl⟩ := ha
+    cases b <;> simp only [dataKey, Option.some.injEq, Option.map_eq_some_iff, reduceCtorEq] at hb
+    case repeated y =>
+      obtain ⟨k2, hy, e⟩ := hb
+      have := (spine_inj L e).2
+      simp only [List.cons.injEq, and_true] at this
+      rw [dataKey_inj L x y k1 hx (this ▸ hy)]
+    case const => exact absurd (spine_inj L hb).1 (by decide)
+    all_goals obtain ⟨_, _, hb⟩ := hb; exact absurd (spine_inj L hb).1 (by decide)
+  | .handle x, b, k, ha, hb => by
+    simp only [dataKey, Option.map_eq_some_iff] at ha; obtain ⟨k1, hx, rfl⟩ := ha
+    cases b <;> simp only [dataKey, Option.some.injEq, Option.map_eq_some_iff, reduceCtorEq] at hb
+    case handle y =>
+      obtain ⟨k2, hy, e⟩ := hb
+      have := (spine_inj L e).2
+      simp only [List.cons.injEq, and_true] at this
+      rw [dataKey_inj L x y k1 hx (this ▸ hy)]
+    case const => exact absurd (spine_inj L hb).1 (by decide)
+    all_goals obtain ⟨_, _, hb⟩ := hb; exact absurd (spine_inj L hb).1 (by decide)
+  | .slice n x, b, k, ha, hb => by
+    simp only [dataKey, Option.map_eq_some_iff] at ha; obtain ⟨k1, hx, rfl⟩ := ha
+    cases b <;> simp only [dataKey, Option.some.injEq, Option.map_eq_some_iff, reduceCtorEq] at hb
+    case slice m y =>
+      obtain ⟨k2, hy, e⟩ := hb
+      have := (spine_inj L e).2
+      simp only [List.cons.injEq, and_true] at this
+      obtain ⟨hn, hk⟩ := this
+      rw [L.atom_inj hn, dataKey_inj L x y k1 hx (hk ▸ hy)]
+    case const => exact absurd (spine_inj L hb).1 (by decide)
+    all_goals obtain ⟨_, _, hb⟩ := hb; exact absurd (spine_inj L hb).1 (by decide)
+  | .address _, _, _, ha, _ | .within .., _, _, ha, _ => by simp [dataKey] at ha
+
+theorem dataKeys_inj (L : A.Lawful) : ∀ (as bs : List Datum) (ks : List α),
+    dataKeys A as = some ks → dataKeys A bs = some ks → as = bs
+  | [], [], _, _, _ => rfl
+  | [], _ :: _, ks, ha, hb => by
+    simp only [dataKeys, Option.some.injEq] at ha; subst ha
+    obtain ⟨_, _, _, _, h⟩ := dataKeys_cons.mp hb
+    cases h
+  | _ :: _, [], ks, ha, hb => by
+    simp only [dataKeys, Option.some.injEq] at hb; subst hb
+    obtain ⟨_, _, _, _, h⟩ := dataKeys_cons.mp ha
+    cases h
+  | a :: as, b :: bs, ks, ha, hb => by
+    obtain ⟨k1, ks1, e1, e2, rfl⟩ := dataKeys_cons.mp ha
+    obtain ⟨k2, ks2, f1, f2, h⟩ := dataKeys_cons.mp hb
+    simp only [List.cons.injEq] at h
+    obtain ⟨hk, hks⟩ := h
+    rw [dataKey_inj L a b k1 e1 (hk ▸ f1), dataKeys_inj L as bs ks1 e2 (hks ▸ f2)]
+end
+
 /-! ## Injectivity at ground types -/
 
 section
@@ -159,7 +322,7 @@ theorem encs_cons {p : String → Option α} {a : CTy Tm LT} {as : List (CTy Tm 
 def tag : CTy Tm LT → Nat
   | .named .. => 1 | .int .. => 2 | .bool => 3 | .char => 4 | .float _ => 5
   | .str => 6 | .never => 7 | .ptr _ => 8 | .array .. => 9 | .slice _ => 10
-  | .tuple .. => 11 | .const _ => 12 | .static _ => 13 | _ => 0
+  | .tuple .. => 11 | .const _ => 12 | .static _ => 13 | .value .. => 14 | _ => 0
 
 /-- A ground key is a spine under its type's head. -/
 theorem enc_tag {b : CTy Tm LT} {k : α} (h : genc A b = some k) :
@@ -172,7 +335,11 @@ theorem enc_tag {b : CTy Tm LT} {k : α} (h : genc A b = some k) :
     simp only [genc, enc, Option.some.injEq] at h; subst h; exact ⟨_, rfl⟩
   | .ptr _, h | .static _, h | .slice _, h | .array _ (.lit _), h =>
     simp only [genc, enc, Option.map_eq_some_iff] at h; obtain ⟨_, _, rfl⟩ := h; exact ⟨_, rfl⟩
-  | .array _ (.param _), h | .const (.param _), h => simp [genc, enc] at h
+  | .array _ (.param _), h | .const (.param _), h | .value _ (.param _), h => simp [genc, enc] at h
+  | .value t (.data d), h =>
+    simp only [genc, enc] at h
+    split at h <;> simp only [Option.some.injEq, reduceCtorEq] at h
+    subst h; exact ⟨_, rfl⟩
   | .tuple ts [], h =>
     simp only [genc, enc, Option.map_eq_some_iff] at h; obtain ⟨_, _, rfl⟩ := h; exact ⟨_, rfl⟩
   | .tuple ts (_ :: _), h => simp [genc, enc] at h
@@ -192,6 +359,7 @@ def bare : CTy Tm LT → CTy Tm LT
   | .static t => .static (bare t)
   | .slice t => .slice (bare t)
   | .array t n => .array (bare t) n
+  | .value t a => .value (bare t) a
   | .tuple ts ps => .tuple (bares ts) ps
   | t => t
 
@@ -220,7 +388,7 @@ theorem enc_inj (L : A.Lawful) :
     | .int .., _, ht | .bool, _, ht | .char, _, ht | .float _, _, ht | .str, _, ht
     | .never, _, ht | .ptr _, _, ht | .array .., _, ht | .slice _, _, ht | .tuple .., _, ht
     | .fnPtr .., _, ht | .externFn .., _, ht | .assoc .., _, ht | .param _, _, ht
-    | .logical .., _, ht | .any .., _, ht | .const _, _, ht | .static _, _, ht => simp [tag] at ht
+    | .logical .., _, ht | .any .., _, ht | .value .., _, ht | .const _, _, ht | .static _, _, ht => simp [tag] at ht
   | .named _ _ (_ :: _) _, _, _, ha, _ => by simp [genc, enc] at ha
   | .ptr t, b, k, ha, hb => by
     simp only [genc, enc, Option.map_eq_some_iff] at ha
@@ -237,7 +405,7 @@ theorem enc_inj (L : A.Lawful) :
     | .named .., _, ht | .int .., _, ht | .bool, _, ht | .char, _, ht | .float _, _, ht
     | .str, _, ht | .never, _, ht | .array .., _, ht | .slice _, _, ht | .tuple .., _, ht
     | .fnPtr .., _, ht | .externFn .., _, ht | .assoc .., _, ht | .param _, _, ht
-    | .logical .., _, ht | .any .., _, ht | .const _, _, ht | .static _, _, ht => simp [tag] at ht
+    | .logical .., _, ht | .any .., _, ht | .value .., _, ht | .const _, _, ht | .static _, _, ht => simp [tag] at ht
   | .slice t, b, k, ha, hb => by
     simp only [genc, enc, Option.map_eq_some_iff] at ha
     obtain ⟨k1, h1, rfl⟩ := ha
@@ -253,7 +421,7 @@ theorem enc_inj (L : A.Lawful) :
     | .named .., _, ht | .int .., _, ht | .bool, _, ht | .char, _, ht | .float _, _, ht
     | .str, _, ht | .never, _, ht | .array .., _, ht | .ptr _, _, ht | .tuple .., _, ht
     | .fnPtr .., _, ht | .externFn .., _, ht | .assoc .., _, ht | .param _, _, ht
-    | .logical .., _, ht | .any .., _, ht | .const _, _, ht | .static _, _, ht => simp [tag] at ht
+    | .logical .., _, ht | .any .., _, ht | .value .., _, ht | .const _, _, ht | .static _, _, ht => simp [tag] at ht
   | .static t, b, k, ha, hb => by
     simp only [genc, enc, Option.map_eq_some_iff] at ha
     obtain ⟨k1, h1, rfl⟩ := ha
@@ -269,7 +437,7 @@ theorem enc_inj (L : A.Lawful) :
     | .named .., _, ht | .int .., _, ht | .bool, _, ht | .char, _, ht | .float _, _, ht
     | .str, _, ht | .never, _, ht | .array .., _, ht | .slice _, _, ht | .ptr _, _, ht | .tuple .., _, ht
     | .fnPtr .., _, ht | .externFn .., _, ht | .assoc .., _, ht | .param _, _, ht
-    | .logical .., _, ht | .any .., _, ht | .const _, _, ht => simp [tag] at ht
+    | .logical .., _, ht | .any .., _, ht | .value .., _, ht | .const _, _, ht => simp [tag] at ht
   | .array t (.lit n), b, k, ha, hb => by
     simp only [genc, enc, Option.map_eq_some_iff] at ha
     obtain ⟨k1, h1, rfl⟩ := ha
@@ -287,8 +455,26 @@ theorem enc_inj (L : A.Lawful) :
     | .named .., _, ht | .int .., _, ht | .bool, _, ht | .char, _, ht | .float _, _, ht
     | .str, _, ht | .never, _, ht | .slice _, _, ht | .ptr _, _, ht | .tuple .., _, ht
     | .fnPtr .., _, ht | .externFn .., _, ht | .assoc .., _, ht | .param _, _, ht
-    | .logical .., _, ht | .any .., _, ht | .const _, _, ht | .static _, _, ht => simp [tag] at ht
-  | .array _ (.param _), _, _, ha, _ | .const (.param _), _, _, ha, _ => by simp [genc, enc] at ha
+    | .logical .., _, ht | .any .., _, ht | .value .., _, ht | .const _, _, ht | .static _, _, ht => simp [tag] at ht
+  | .array _ (.param _), _, _, ha, _ | .const (.param _), _, _, ha, _
+  | .value _ (.param _), _, _, ha, _ => by simp [genc, enc] at ha
+  | .value t (.data d), b, k, ha, hb => by
+    have ht := enc_head L (hd := 14) (b := b) (ps := (enc_tag ha).choose) ((enc_tag ha).choose_spec ▸ hb)
+    cases b <;> simp [tag] at ht
+    rename_i t' a'
+    cases a' with
+    | param _ => simp [genc, enc] at hb
+    | data d' =>
+      simp only [genc, enc] at ha hb
+      split at ha <;> simp only [Option.some.injEq, reduceCtorEq] at ha
+      split at hb <;> simp only [Option.some.injEq, reduceCtorEq] at hb
+      rename_i k1 d1 h1 e1 _ _ k2 d2 h2 e2
+      have := (spine_inj L (ha.trans hb.symm)).2
+      simp only [List.cons.injEq, and_true] at this
+      obtain ⟨hk, hd⟩ := this
+      subst hk; subst hd
+      simp only [bare]
+      rw [enc_inj L t t' _ h1 h2, dataKey_inj L d d' _ e1 e2]
   | .const (.lit n), b, k, ha, hb => by
     simp only [genc, enc, Option.some.injEq] at ha
     subst ha
@@ -314,7 +500,7 @@ theorem enc_inj (L : A.Lawful) :
     | .named .., _, ht | .int .., _, ht | .bool, _, ht | .char, _, ht | .float _, _, ht
     | .str, _, ht | .never, _, ht | .slice _, _, ht | .ptr _, _, ht | .array .., _, ht
     | .fnPtr .., _, ht | .externFn .., _, ht | .assoc .., _, ht | .param _, _, ht
-    | .logical .., _, ht | .any .., _, ht | .const _, _, ht | .static _, _, ht => simp [tag] at ht
+    | .logical .., _, ht | .any .., _, ht | .value .., _, ht | .const _, _, ht | .static _, _, ht => simp [tag] at ht
   | .tuple _ (_ :: _), _, _, ha, _ => by simp [genc, enc] at ha
   | .int w s z, b, k, ha, hb => by
     simp only [genc, enc, Option.some.injEq] at ha
@@ -396,7 +582,12 @@ theorem enc_ground (p : String → Option α) :
   | .int .., _, h | .float _, _, h | .bool, _, h | .char, _, h | .str, _, h | .never, _, h
   | .const (.lit _), _, h => by
     simpa [genc, enc] using h
-  | .named _ _ (_ :: _) _, _, h | .array _ (.param _), _, h | .const (.param _), _, h
+  | .value t (.data _), k, h => by
+    simp only [genc, enc] at h ⊢
+    split at h <;> simp only [Option.some.injEq, reduceCtorEq] at h
+    rename_i h1 h2
+    rw [enc_ground p t _ h1, h2]; simp [h]
+  | .named _ _ (_ :: _) _, _, h | .array _ (.param _), _, h | .const (.param _), _, h | .value _ (.param _), _, h
   | .tuple _ (_ :: _), _, h
   | .fnPtr .., _, h | .externFn .., _, h | .assoc .., _, h | .param _, _, h | .logical .., _, h
   | .any .., _, h => by simp [genc, enc] at h

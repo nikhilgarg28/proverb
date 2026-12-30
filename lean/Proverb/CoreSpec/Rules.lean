@@ -47,6 +47,7 @@ inductive OperandUses : State Tm LT → Operand Tm LT → List (RPlace Tm × Mod
   | move {S p rp T c} : PlaceOk K D S p rp T c → OperandUses S (.move p) [(rp, .val)]
   | const {S c} : OperandUses S (.const c) []
   | param {S n} : OperandUses S (.param n) []
+  | value {S T a} : OperandUses S (.value T a) []
   | fnAddr {S g Ts is es} : OperandUses S (.fnAddr g Ts is es) []
   | staticAddr {S p} : OperandUses S (.staticAddr p) []
 
@@ -704,7 +705,7 @@ def Place.noStatic : Place Tm LT → Bool
 /-- The operand names no static and takes no function's address. -/
 def Operand.noStatic : Operand Tm LT → Bool
   | .copy p | .move p => p.noStatic
-  | .const _ | .param _ => true
+  | .const _ | .param _ | .value .. => true
   | .fnAddr .. | .staticAddr _ => false
 end
 

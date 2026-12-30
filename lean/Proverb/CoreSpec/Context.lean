@@ -104,6 +104,19 @@ def Len.mentions (a : String) : Len → Bool
   | .param n => a == n
   | .lit _ => false
 
+/-- An argument of the type `T` with const parameters replaced
+(`core.check.const.arg`). -/
+def ValueArg.subst (types : List (String × CTy Tm LT)) (T : CTy Tm LT) : ValueArg → CTy Tm LT
+  | .param n => match types.lookup n with
+    | some (.value U a) => .value U a
+    | _ => .value T (.param n)
+  | a => .value T a
+
+/-- The const parameter `a` is the argument. -/
+def ValueArg.mentions (a : String) : ValueArg → Bool
+  | .param n => a == n
+  | .data _ => false
+
 mutual
 /-- A runtime type with type and const parameters replaced, and with `tm`
 and `lt` applied to the terms and logical types in it. -/
@@ -121,6 +134,7 @@ def CTy.subst (types : List (String × CTy Tm LT)) (tm : Tm → Tm) (lt : LT →
   | .assoc i n ts is es => .assoc i n (substAll types tm lt ev ts) (is.map tm) (es.map ev)
   | .param a => (types.lookup a).getD (.param a)
   | .const c => .const (c.subst types)
+  | .value T a => a.subst types T
   | .logical A f => .logical (lt A) (substForm types tm lt ev f)
   | .any bs ls b => .any (substBinders types tm lt ev bs) (ls.map lt) (subst types tm lt ev b)
   | t => t
@@ -364,6 +378,7 @@ def CTy.mentions (a : String) (tm : Tm → Bool) (lt : LT → Bool) : CTy Tm LT 
   | .ptr t | .static t | .slice t => mentions a tm lt t
   | .array t n => n.mentions a || mentions a tm lt t
   | .const c => c.mentions a
+  | .value _ v => v.mentions a
   | .tuple ts .. => mentionsAll a tm lt ts
   | .named _ ts is _ | .assoc _ _ ts is _ => mentionsAll a tm lt ts || is.any tm
   | .fnPtr _ ps r | .externFn _ ps r => mentionsAll a tm lt ps || mentions a tm lt r
@@ -513,6 +528,10 @@ structure Logic (Tm LT : Type) where
   /-- The content of the operand that names a const parameter: a `usize`
   whose model is the parameter's variable (`core.check.const`). -/
   constParam : String → Tm
+  /-- The content of the operand that is an argument for a const parameter of
+  the type given: its snapshot, or the parameter's variable
+  (`core.syntax.const.arg`). -/
+  valueArg : CTy Tm LT → ValueArg → Tm := fun _ _ => const .unit
   /-- `@(t === V(..))`, for a value of the type given: for an enum or
   union, that `t`'s variant is `V` (`core.check.select`). -/
   isVariant : CTy Tm LT → Tm → String → LT
@@ -1423,6 +1442,10 @@ inductive OperandOk : State Tm LT → Operand Tm LT → CTy Tm LT → Tm → Sta
   in scope. -/
   | param {S n} : K.hasType S.logic (K.constParam n) (K.snap (.int D.usize false true)) →
       OperandOk S (.param n) (.int D.usize false true) (K.constParam n) S
+  /-- `core.syntax.const.arg`: a value of the parameter's type, which the
+  kernel types where the parameter is in scope. -/
+  | value {S T a} : T.unsized = false → K.hasType S.logic (K.valueArg T a) (K.snap T) →
+      OperandOk S (.value T a) T (K.valueArg T a) S
   /-- `core.check.static-addr`: the place is in a static that is not a
   `static mut`, so it is never written and never freed. -/
   | staticAddr {S p x rp T t} :

@@ -38,6 +38,60 @@ inductive Len where
   | param (name : String)
   deriving Repr, DecidableEq, Inhabited
 
+/-- A constant operand (`core.syntax.places`, `core.check.literal`). An
+integer constant carries its mathematical value and its resolved type. -/
+inductive Const where
+  | int (value : Int) (width : Nat) (signed : Bool) (size : Bool)
+  | bool (value : Bool)
+  | char (scalar : Nat)
+  /-- `()`, the value of the empty tuple: what a function with no runtime
+  result returns. -/
+  | unit
+  /-- A string literal, as UTF-8 text: of the unsized type `str`, so only
+  the initializer of a static, never an operand (`core.check.static`). -/
+  | str (value : String)
+  deriving Repr, DecidableEq, Inhabited
+
+/-- What a static starts with, and a value that a type has as an argument
+(`core.syntax.const.arg`): a constant expression, evaluated (`const.expr`). It holds data only, and its type gives the types of its
+parts. -/
+inductive Datum where
+  | const (c : Const)
+  /-- A tuple's components or a struct's fields, in the type's order. -/
+  | fields (xs : List Datum)
+  /-- A variant of an enum or a union, with its payload. -/
+  | variant (v : String) (xs : List Datum)
+  | array (xs : List Datum)
+  /-- An array of one value at every index. -/
+  | repeated (x : Datum)
+  /-- The address of the static `x`, declared before the static this is in. At
+  the type `static [T]`, of an array as a slice of all its elements. -/
+  | address (x : String)
+  /-- Data written in the module `m`, as a constant of that module is: it
+  builds the sealed structs of `m` (`core.check.sealed`). -/
+  | within (m : String) (x : Datum)
+  /-- In an argument of a type, a handle: the address of some static that
+  holds `x`. -/
+  | handle (x : Datum)
+  /-- In an argument of a type, a handle to a slice: the address of some
+  static that holds `x`, an array of `n` elements, as a slice of them. -/
+  | slice (n : Nat) (x : Datum)
+  deriving Repr, BEq, Inhabited
+
+/-- The statics whose addresses the data holds. -/
+partial def Datum.addresses : Datum → List String
+  | .const _ => []
+  | .fields xs | .variant _ xs | .array xs => xs.flatMap addresses
+  | .repeated x | .within _ x | .handle x | .slice _ x => x.addresses
+  | .address x => [x]
+
+/-- An argument for a const parameter of another type than `usize`
+(`core.syntax.const.arg`): a value, or a const parameter by its name. -/
+inductive ValueArg where
+  | data (d : Datum)
+  | param (name : String)
+  deriving Repr, BEq, Inhabited
+
 /-- What a type binder of a trait value type is marked: `?Discard`
 (`types.param.discard`) and `?Send` (`types.class.send`). -/
 structure BinderMarks where
@@ -92,6 +146,10 @@ inductive CTy (Tm LT : Type) where
   (`core.syntax.const`). It is the type of nothing: it stands only where the
   declaration has a const parameter. -/
   | const (arg : Len)
+  /-- An argument for a const parameter of the type `type`, which is not
+  `usize` (`core.syntax.const.arg`). It stands where `const` does. The type
+  names no parameter. -/
+  | value (type : CTy Tm LT) (arg : ValueArg)
   | logical (ty : LT) (form : Form Tm LT)
   /-- `Any<|I.., ..; A1, ..| T>`, a trait value type (`core.any.type`). One
   type binder per entry of `binders`: its bound set, each bound a trait and
@@ -175,47 +233,6 @@ def anyBinderOut (x : String) : Option String :=
       | _, _ => some x
     | _ => some x
 
-/-- A constant operand (`core.syntax.places`, `core.check.literal`). An
-integer constant carries its mathematical value and its resolved type. -/
-inductive Const where
-  | int (value : Int) (width : Nat) (signed : Bool) (size : Bool)
-  | bool (value : Bool)
-  | char (scalar : Nat)
-  /-- `()`, the value of the empty tuple: what a function with no runtime
-  result returns. -/
-  | unit
-  /-- A string literal, as UTF-8 text: of the unsized type `str`, so only
-  the initializer of a static, never an operand (`core.check.static`). -/
-  | str (value : String)
-  deriving Repr, DecidableEq, Inhabited
-
-/-- What a static starts with: a constant expression, evaluated
-(`const.expr`). It holds data only, and its type gives the types of its
-parts. -/
-inductive Datum where
-  | const (c : Const)
-  /-- A tuple's components or a struct's fields, in the type's order. -/
-  | fields (xs : List Datum)
-  /-- A variant of an enum or a union, with its payload. -/
-  | variant (v : String) (xs : List Datum)
-  | array (xs : List Datum)
-  /-- An array of one value at every index. -/
-  | repeated (x : Datum)
-  /-- The address of the static `x`, declared before the static this is in. At
-  the type `static [T]`, of an array as a slice of all its elements. -/
-  | address (x : String)
-  /-- Data written in the module `m`, as a constant of that module is: it
-  builds the sealed structs of `m` (`core.check.sealed`). -/
-  | within (m : String) (x : Datum)
-  deriving Repr, Inhabited
-
-/-- The statics whose addresses the data holds. -/
-partial def Datum.addresses : Datum → List String
-  | .const _ => []
-  | .fields xs | .variant _ xs | .array xs => xs.flatMap addresses
-  | .repeated x | .within _ x => x.addresses
-  | .address x => [x]
-
 /-- A place a join point or loop lists, `x -> v`: the variable `v` names
 the place's content in the join's body. The place is the local `place`, or
 with `fields` the field below it they lead to, `x.f -> v`: the rest of the
@@ -254,6 +271,9 @@ inductive Operand (Tm LT : Type) where
   | const (c : Const)
   /-- The value of a const parameter, a `usize` (`core.syntax.const`). -/
   | param (n : String)
+  /-- The value of an argument for a const parameter of another type than
+  `usize` (`core.syntax.const.arg`). -/
+  | value (type : CTy Tm LT) (arg : ValueArg)
   | fnAddr (g : String) (types : List (CTy Tm LT)) (indices : List Tm) (evidence : List (Ev Tm LT) := [])
   /-- `&static p`, the address of a place in a static that is not
   `static mut` (`core.check.static-addr`). -/
@@ -552,6 +572,9 @@ structure TyParam (Tm LT : Type) where
   /-- `const name: usize`, whose argument is a number. It has no bounds and
   none of the marks below. -/
   const : Bool := false
+  /-- The type of a const parameter that is not a `usize`
+  (`core.syntax.const.arg`). -/
+  type : Option (CTy Tm LT) := none
   bounds : List (Bound Tm LT) := []
   /-- Marked `?Discard` (`types.param.discard`): no `drop` exists for it. -/
   maybeLinear : Bool := false
@@ -575,17 +598,24 @@ def BinderMarks.param {Tm LT : Type} (m : BinderMarks) : TyParam Tm LT :=
 /-- The parameter as an argument: what its declaration is applied to at its
 own parameters. -/
 def TyParam.arg {Tm LT : Type} (q : TyParam Tm LT) : CTy Tm LT :=
-  if q.const then .const (.param q.name) else .param q.name
+  match q.type with
+  | some T => .value T (.param q.name)
+  | none => if q.const then .const (.param q.name) else .param q.name
 
 /-- The argument is a const one. -/
 def CTy.isConst {Tm LT : Type} : CTy Tm LT → Bool
-  | .const _ => true
+  | .const _ | .value .. => true
+  | _ => false
+
+/-- The argument is for a const parameter of another type than `usize`. -/
+def CTy.isValue {Tm LT : Type} : CTy Tm LT → Bool
+  | .value .. => true
   | _ => false
 
 /-- Each argument is of its parameter's kind: a const one for a const
 parameter, a type for any other (`core.check.const`). -/
 def kindsMatch {Tm LT : Type} (ps : List (TyParam Tm LT)) (args : List (CTy Tm LT)) : Bool :=
-  (ps.zip args).all fun e => e.1.const == e.2.isConst
+  (ps.zip args).all fun e => e.1.const == e.2.isConst && e.1.type.isSome == e.2.isValue
 
 /-- `R ::= val T | & T | &mut T | (B T, ..)` (`core.syntax.functions`): an
 owned result, or the places an accessor yields, each with its mode. `& T` is
