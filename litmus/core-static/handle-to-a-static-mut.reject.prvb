@@ -1,0 +1,6 @@
+//~ question: May a static hold the address of a static that is written while the program runs?
+//~ spec: core.syntax.decls, types.static.form
+//~ rfc: 0161
+
+static mut COUNT: u32 = 0;
+static HANDLE: Static<u32> = COUNT; //~ error[P0200]: a `static mut` has no handle

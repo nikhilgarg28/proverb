@@ -133,6 +133,10 @@ fn chapter13_rejects_negative_inputs() {
                 String::from_utf8_lossy(&new.stderr)
             ));
         }
+        // `int64_t`, which an `i64` is in C, is `long long` on macOS.
+        if name == "trust-import/fixed-width-for-c-name.reject.prvb" && cfg!(target_os = "macos") {
+            return None;
+        }
         // In process a program keeps its file and visibility boundaries,
         // which a single-file package would collapse, and its package name `example`;
         // litmus_marks records where each mark stands.

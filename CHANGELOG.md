@@ -5,6 +5,12 @@ only the current rules; the history lives here.
 
 ## 2026-12-30
 
+### `Static<T>` in the core, and the order of `x += e` (RFC 0161, accepted)
+
+- Every assignment runs its right side first, `x += e` too (`ops.assign.order`).
+- The core forms a handle with `&static p` and reads it with `static_get` (`core.check.static-addr`), and a static
+  may hold the address of another. No static may lead back to itself.
+
 ### Drop outer locals on try exits (RFC 0206, accepted)
 
 - A reaching `try` exit drops a retained outer local when another exit
@@ -46,6 +52,15 @@ only the current rules; the history lives here.
 - On x86-64, a fence for the compiler alone keeps a `Relaxed` read before later stores (`trusted.atomics`).
 
 ## 2026-12-26
+
+### `measure`, for recursion on lists and trees (RFC 0154, accepted, not on main yet)
+
+- The number that the compiler gives each value of a struct or enum, so that a recursive logic fn can say
+  why it ends, is `T::measure(x)` and `T::measure_by(x, ..)`, not `size` and `size_by`
+  (`types.logical.size`, `types.snapshot.size`).
+- A type's own member of that name wins. It was the error P0219.
+- `measure_by` asks for a function only for a type parameter whose values the type holds, and an array
+  counts as the list of its elements.
 
 ### Which logic bodies proofs see (RFC 0063, accepted, being built)
 

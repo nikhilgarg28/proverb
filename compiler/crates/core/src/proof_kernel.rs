@@ -61,7 +61,7 @@ pub enum FailedBinding {
 }
 
 mod fork;
-use fork::{ForkMap, ForkTable};
+use fork::{ForkMap, ForkTable, Share};
 mod definitions;
 pub use definitions::Definitions;
 
@@ -3112,15 +3112,24 @@ impl CheckedLogicEnv {
     /// Put the tables where all forks made from now on read them, but for the
     /// few entries that were added since the last time.
     pub fn share(&mut self) {
+        self.share_tables(Share::Many);
+    }
+
+    /// The same for all entries: a session forks this for each edit.
+    pub(crate) fn settle(&mut self) {
+        self.share_tables(Share::All);
+    }
+
+    fn share_tables(&mut self, which: Share) {
         let k = &mut self.kernel;
-        k.names.share();
-        k.numerals.share();
-        k.needs.share();
-        k.definitions.share();
-        k.inductives.share();
-        k.inductive_types.share();
-        k.ctor_of.share();
-        k.primitive_types.share();
+        k.names.share(which);
+        k.numerals.share(which);
+        k.needs.share(which);
+        k.definitions.share(which);
+        k.inductives.share(which);
+        k.inductive_types.share(which);
+        k.ctor_of.share(which);
+        k.primitive_types.share(which);
     }
 
     fn copy_admitted(&self, kernel: &mut Kernel, d: &Definition) {
@@ -3648,6 +3657,26 @@ impl CheckedLogicEnv {
             term,
             ty: self.kernel.output(ty),
         })
+    }
+    /// The level parameters that the inductive type `name` has, which its
+    /// constructors and its recursor take too.
+    pub fn level_params_of(&self, name: &str) -> u32 {
+        self.kernel.inductive_params(name) as u32
+    }
+    /// The type of the recursor `rec` into `Sort u`, over the level
+    /// parameters of the type it is of.
+    pub fn recursor_type(&mut self, rec: &str, u: u32) -> Result<Term> {
+        self.own();
+        let own = match self.kernel.recursor_of(rec) {
+            Some((t, _)) => self.level_params_of(t),
+            None => return Err(format!("`{rec}` is no recursor")),
+        };
+        let levels = (0..own).map(Level::param).chain([u.into()]).collect();
+        let name = rec.to_string();
+        let input = self.kernel.input(&Term::Constant { name, levels })?;
+        self.kernel.check_scope(input, own)?;
+        let ty = self.kernel.infer(input)?;
+        Ok(self.kernel.output(ty))
     }
     /// Compute a checked value for source comparison, preserving all named
     /// declarations, including compact sealed projection aliases. Beta, let and

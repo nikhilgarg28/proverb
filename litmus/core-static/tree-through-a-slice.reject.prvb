@@ -1,0 +1,12 @@
+//~ question: Is a fact rejected about a type that leads to a slice of itself through a handle?
+//~ spec: types.snapshot.recursive.held
+//~ rfc: 0161
+
+#[derive(Copy, Literal)]
+struct Tree { value: u32, kids: Static<[Tree]> }
+
+fn value(t: Tree) -> (v: u32) gives(@(v === t.value)) { //~ error[P0291]: a slice doesn't hold the types in it
+    t.value
+}
+
+fn main() {}

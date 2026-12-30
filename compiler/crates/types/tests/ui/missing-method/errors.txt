@@ -1,0 +1,24 @@
+error[P0203]: `[u8]` has no method `nope`
+ --> app/main.prvb:5:31
+  |
+5 | fn of_a_slice(xs: &[u8]) { xs.nope(); }
+  |                               ^^^^ no such method
+
+error[P0203]: `[u8; 4]` has no method `nope`
+ --> app/main.prvb:6:34
+  |
+6 | fn of_an_array(xs: [u8; 4]) { xs.nope(); }
+  |                                  ^^^^ no such method
+
+error[P0203]: `str` has no method `nope`
+ --> app/main.prvb:7:27
+  |
+7 | fn of_a_text(s: &str) { s.nope(); }
+  |                           ^^^^ no such method
+
+error[P0203]: `[u8]` has no method `nope`
+ --> app/main.prvb:8:38
+  |
+8 | fn of_a_vec(v: &Vec<u8, Malloc>) { v.nope(); }
+  |                                      ^^^^ no such method
+

@@ -75,6 +75,10 @@ impl BridgedFile {
         })
     }
 
+    fn names(&self) -> impl Iterator<Item = &str> {
+        self.wrappers.iter().map(|wrapper| wrapper.name())
+    }
+
     /// Follow an edit inside one function. A tree records none that adds or
     /// removes a declaration or an attribute.
     fn advance(&mut self, from: &Arc<FileInput>) -> bool {
@@ -209,7 +213,10 @@ fn follow(
                     return Ok(None);
                 }
                 let file = BridgedFile::read(name, row, tests)?;
-                renamed |= !file.wrappers.is_empty();
+                let same = kept
+                    .as_ref()
+                    .is_some_and(|old| old.names().eq(file.names()));
+                renamed |= !same && !file.wrappers.is_empty();
                 files.extend(kept.filter(|_| !clean));
                 file
             }

@@ -29,7 +29,7 @@ pub(super) fn any_component(t: &Ty, test: &impl Fn(&Ty) -> bool) -> bool {
     let visit = |u: &Ty| any_component(u, test);
     test(t)
         || match t {
-            Ty::Ptr { target } => visit(target),
+            Ty::Ptr { target } | Ty::Static { target } => visit(target),
             Ty::Array { elem, .. } | Ty::Slice { elem } => visit(elem),
             Ty::Tuple { elems, .. } => elems.iter().any(visit),
             Ty::Named { args, .. } | Ty::Assoc { args, .. } => args.iter().any(visit),
@@ -68,7 +68,10 @@ pub(super) fn names(t: &Ty, each: Visit<'_>) {
             }
         }
         Ty::Tuple { elems, .. } => elems.iter().for_each(|t| names(t, each)),
-        Ty::Ptr { target: t } | Ty::Array { elem: t, .. } | Ty::Slice { elem: t } => {
+        Ty::Ptr { target: t }
+        | Ty::Static { target: t }
+        | Ty::Array { elem: t, .. }
+        | Ty::Slice { elem: t } => {
             names(t, each);
         }
         Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret, .. } => {
@@ -125,6 +128,9 @@ pub enum RTyKind {
     Char,
     Float(u32),
     Ptr(RTy),
+    /// The address of a value in the program's data, with the length where
+    /// the value is a slice or text.
+    Static(RTy),
     Array(RTy, u64),
     Slice(RTy),
     Str,
@@ -204,6 +210,10 @@ impl RTy {
         RTyKind::Ptr(target).into()
     }
 
+    pub(crate) fn r#static(target: RTy) -> RTy {
+        RTyKind::Static(target).into()
+    }
+
     pub(crate) fn array(element: RTy, len: u64) -> RTy {
         RTyKind::Array(element, len).into()
     }
@@ -246,6 +256,7 @@ impl RTy {
             }
             RTyKind::Tuple(ts) => ts.iter().for_each(|t| t.names(each)),
             RTyKind::Ptr(t)
+            | RTyKind::Static(t)
             | RTyKind::Array(t, _)
             | RTyKind::Slice(t)
             | RTyKind::CResult(t)
@@ -273,6 +284,7 @@ impl RTy {
         match &**self {
             RTyKind::Erased => true,
             RTyKind::Ptr(t)
+            | RTyKind::Static(t)
             | RTyKind::Array(t, _)
             | RTyKind::Slice(t)
             | RTyKind::Package(t, _)
@@ -402,6 +414,7 @@ impl fmt::Display for RTy {
             RTyKind::Char => f.write_str("char"),
             RTyKind::Float(w) => write!(f, "f{w}"),
             RTyKind::Ptr(t) => write!(f, "Ptr<{t}>"),
+            RTyKind::Static(t) => write!(f, "Static<{t}>"),
             RTyKind::Array(t, n) => write!(f, "[{t}; {n}]"),
             RTyKind::Slice(t) => write!(f, "[{t}]"),
             RTyKind::Str => f.write_str("str"),
@@ -487,7 +500,9 @@ impl<'p> Cx<'p> {
         let all = |ts: &[Ty]| ts.iter().all(|t| self.concrete(t));
         match t {
             Ty::Int { .. } | Ty::Bool | Ty::Char | Ty::Float { .. } | Ty::Str | Ty::Never => true,
-            Ty::Ptr { target: t } | Ty::Slice { elem: t } => self.concrete(t),
+            Ty::Ptr { target: t } | Ty::Static { target: t } | Ty::Slice { elem: t } => {
+                self.concrete(t)
+            }
             Ty::Array { elem, len } => len.param().is_none() && self.concrete(elem),
             Ty::Tuple { elems, .. } => all(elems),
             Ty::Named {
@@ -550,6 +565,15 @@ impl<'p> Cx<'p> {
         params: &[c::TyParam],
         scope: &[c::TyParam],
     ) -> Ty {
+        // A bare parameter has no evidence to annotate or substitute.
+        // Normalize its replacement in the caller's scope, as below.
+        if let Ty::Param { name } = t {
+            let replaced = c::kernel::lookup(s, name.as_str()).unwrap_or(t);
+            debug_assert!(c::exactly(
+                || *replaced == self.subst_ty_ev(t, s, evs, params)
+            ));
+            return self.norm(replaced, scope, &[]);
+        }
         if self.concrete(t) {
             debug_assert!(c::exactly(|| {
                 *t == self.norm(&self.subst_ty_ev(t, s, evs, params), scope, &[])
@@ -781,6 +805,9 @@ impl<'p> Cx<'p> {
             Ty::Ptr { target } => Ty::Ptr {
                 target: Box::new(self.norm_seeing(target, scope, seen, merged)),
             },
+            Ty::Static { target } => Ty::Static {
+                target: Box::new(self.norm(target, scope, seen)),
+            },
             Ty::Array { elem, len } => Ty::Array {
                 elem: Box::new(self.norm_seeing(elem, scope, seen, merged)),
                 len: len.clone(),
@@ -832,16 +859,19 @@ impl<'p> Cx<'p> {
                 evidence,
             } => {
                 let ts = all(args);
-                let kept = Ty::Assoc {
+                // A projection resolved by implementation evidence never
+                // needs a copy of the normalized arguments.
+                let kept = || Ty::Assoc {
                     r#trait: *r#trait,
                     name: *name,
-                    args: ts.clone().into(),
+                    args: ts.as_slice().into(),
                     indices: indices.clone(),
                     evidence: evidence.clone(),
                 };
                 match ts.split_first() {
-                    None => kept,
+                    None => kept(),
                     Some((recv @ Ty::Param { name: a }, rest)) => {
+                        let kept = kept();
                         // a binding that leads back to a projection being
                         // replaced leaves it as written, so normalizing ends
                         if seen.contains(&kept) {
@@ -876,12 +906,12 @@ impl<'p> Cx<'p> {
                     Some(_) if matches!(evidence.0.first(), Some(c::Ev::Impl { .. })) => {
                         match self.ev_assoc(&evidence.0[0], name) {
                             Some(u) => self.norm_seeing(&u, scope, seen, merged),
-                            None => kept,
+                            None => kept(),
                         }
                     }
                     // a bound's, or one without evidence, stays as it is:
                     // no implementation is looked for
-                    Some(_) => kept,
+                    Some(_) => kept(),
                 }
             }
             _ => t.clone(),
@@ -959,6 +989,7 @@ impl<'p> Cx<'p> {
                     RTy::unit()
                 })
             }
+            Ty::Static { target } => RTyKind::Static(self.rty(target)?),
             Ty::Array { elem, len } => RTyKind::Array(self.rty(elem)?, number(len)?),
             Ty::Const { arg } => RTyKind::Const(number(arg)?),
             Ty::Slice { elem } => RTyKind::Slice(self.rty(elem)?),
@@ -1054,6 +1085,7 @@ impl<'p> Cx<'p> {
         };
         match t {
             Ty::Ptr { target: u }
+            | Ty::Static { target: u }
             | Ty::Array { elem: u, .. }
             | Ty::Slice { elem: u }
             | Ty::Any { body: u, .. } => at(std::slice::from_ref(u), &[]),
@@ -1093,9 +1125,10 @@ impl<'p> Cx<'p> {
         let t = self.close(t, &vec![]);
         let mut any = |ts: &[Ty]| ts.iter().any(|u| self.finds_misaligned(u, seen));
         match &t {
-            Ty::Ptr { target: u } | Ty::Array { elem: u, .. } | Ty::Slice { elem: u } => {
-                any(std::slice::from_ref(u))
-            }
+            Ty::Ptr { target: u }
+            | Ty::Static { target: u }
+            | Ty::Array { elem: u, .. }
+            | Ty::Slice { elem: u } => any(std::slice::from_ref(u)),
             Ty::Any { body, .. } => any(std::slice::from_ref(body)),
             Ty::Tuple { elems, .. } => any(elems),
             Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret, .. } => {

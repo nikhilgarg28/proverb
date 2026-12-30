@@ -39,14 +39,13 @@ impl<'a> Values<'a> {
         };
         // Analyze requested extern layouts and their dependencies once before
         // parallel body checking. Ordinary types need no eager error allocation.
-        // Sort to make the first reported cycle obstruction deterministic.
-        let mut ids: Vec<_> = sigs
-            .adts
-            .iter()
-            .filter_map(|(id, d)| d.foreign.then_some(*id))
-            .collect();
-        ids.sort_by_key(|id| id.0);
-        for id in ids {
+        // In a set order, to make the first reported cycle deterministic.
+        debug_assert!(
+            sigs.adts.iter().filter(|(_, d)| d.foreign).count() == sigs.foreign_adts.len()
+                && (sigs.foreign_adts.iter()).all(|id| sigs.adts[id].foreign),
+            "the extern types are listed"
+        );
+        for &id in &sigs.foreign_adts {
             let _ = this.adt(id);
         }
         this
@@ -893,8 +892,8 @@ pub(crate) fn trusted_roots(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Di
 /// its signature must lend something with `&mut` (`foreign.borrow.result`).
 pub(crate) fn exclusive_results(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
     let mut errors = vec![];
-    for (_, f) in sigs.fns.beside_image() {
-        if sigs.done(f.file) || f.ret_mode != Mode::Mut && !f.ret_places.contains(&Mode::Mut) {
+    for f in sigs.pending_functions() {
+        if f.ret_mode != Mode::Mut && !f.ret_places.contains(&Mode::Mut) {
             continue;
         }
         let decl = reader.node(f.file, f.node);
@@ -931,9 +930,9 @@ pub(crate) fn exclusive_results(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId
 /// permissions and logical types name has nothing in C.
 pub(crate) fn imported_parameters(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
     let mut errors = vec![];
-    for (_, f) in sigs.fns.beside_image() {
+    for f in sigs.pending_functions() {
         let of_types = |g: &&crate::items::Generic| g.kind != GenericKind::Logical;
-        if f.logic || sigs.done(f.file) || !f.generics.iter().any(|g| of_types(&g)) {
+        if f.logic || !f.generics.iter().any(|g| of_types(&g)) {
             continue;
         }
         if !crate::objects::imported(reader.node(f.file, f.node)) {

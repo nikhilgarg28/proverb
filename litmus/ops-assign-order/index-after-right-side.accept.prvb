@@ -1,0 +1,13 @@
+//~ question: Is the index of an assigned element read after the right side has written it?
+//~ spec: ops.assign.order, elab.element
+//~ rfc: 0161
+
+fn main() -> u32 {
+    let mut i = 0usize;
+    let mut a = [1u32, 2];
+    a[i] = { i = 1; 9 };
+    a[i] += { i = 0; 5 };
+    prove!(a[0] === 6 && a[1] === 9);
+    a[0]
+}
+//~ run: main() => 6

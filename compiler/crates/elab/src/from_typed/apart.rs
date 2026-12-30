@@ -520,17 +520,25 @@ impl Body<'_> {
     }
 
     /// The places of the argument `e`, written as `(&a, &b)` or
-    /// `Merged(&a, &b)`, with a proof about them at its level where one is
-    /// written (`values.place.tuple.proofs`).
-    pub(super) fn group_written(&mut self, e: &t::Expr, group: &mut PlaceGroup) -> R<()> {
+    /// `Merged(&a, &b)`, evaluated from left to right, with a proof about
+    /// them at its level where one is written (`values.place.tuple.proofs`).
+    /// Something evaluated `later` may write what they read
+    /// ([`Self::place_before`]).
+    pub(super) fn group_written(
+        &mut self,
+        e: &t::Expr,
+        later: bool,
+        group: &mut PlaceGroup,
+    ) -> R<()> {
         let t::ExprKind::PlaceTuple { parts, merged, .. } = &e.kind else {
-            group.ps.push(self.place(e)?);
+            group.ps.push(self.place_before(e, later)?);
             group.shape.push(c::Join::Place);
             return Ok(());
         };
         let mut proofs = vec![];
         let mut arity = 0;
-        for p in parts {
+        let last = parts.iter().rposition(may_write);
+        for (i, p) in parts.iter().enumerate() {
             if t::is_evidence(&self.tys.d.tys, p.ty) {
                 proofs.push(self.logic_id(p)?);
                 continue;
@@ -549,7 +557,7 @@ impl Body<'_> {
                 arity += 1;
                 continue;
             }
-            self.group_written(p, group)?;
+            self.group_written(p, later || last.is_some_and(|last| i < last), group)?;
             arity += 1;
         }
         group.shape.push(match *merged {

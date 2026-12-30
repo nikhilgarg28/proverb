@@ -20,7 +20,7 @@
 use super::props::{Recursion, Smaller};
 use super::telescope::Telescope;
 use super::used_params::{Known, Used};
-use super::{R, Types, bug, unsupported};
+use super::{R, Types, bug, sizes, unsupported};
 use proverb_core::chapter13 as c;
 use proverb_core::chapter13::kernel::{self as k, ExactAs};
 use proverb_core::chapter13::layout;
@@ -3150,6 +3150,130 @@ impl Types<'_> {
         })
     }
 
+    /// What the compiler declares about the size of the values of the type
+    /// `of` (`types.logical.size`, `types.snapshot.size`): the size, or an
+    /// equation with what it says.
+    fn size(
+        &self,
+        node: t::NodeId,
+        member: t::SizeMember,
+        of: t::TyId,
+        args: Option<&[t::Expr]>,
+        s: &mut Scope,
+    ) -> R<(c::TmTree, Option<c::TmTree>)> {
+        // A function of a run-time argument takes its snapshots, which the
+        // fields of a logical type don't store as such.
+        if let t::Ty::Adt { args, .. } = self.d.ty(of)
+            && self.env.logical(self.d, of)
+            && args.iter().any(|&a| {
+                let open = matches!(self.d.ty(a), t::Ty::Param(_) | t::Ty::Tuple(_));
+                !open && !self.env.logical(self.d, a)
+            })
+        {
+            return unsupported(node, "the measure of a logical type at a run-time type");
+        }
+        let ty = self.snapshot_type(node, of)?;
+        let (name, params) = match &ty {
+            c::TmTree::ShapeTy { s } if let c::ShapeTree::Named { name, args } = &**s => {
+                (c::snaps::type_name(name), args.clone())
+            }
+            ty => match super::trees::spine(ty) {
+                Some((name, _, args)) => (name.to_string(), args.into_iter().cloned().collect()),
+                None => return unsupported(node, "the size of a value of this type"),
+            },
+        };
+        let Some(stored) = self.env.size_functions(&name) else {
+            return unsupported(node, "the size of a value of this type");
+        };
+        let count = stored.iter().filter(|s| **s).count();
+        let levels = self.env.size_levels(&name, &params);
+        let by = t_::apps(
+            t_::at_levels(&sizes::by_name(&name), levels.clone()),
+            params.clone(),
+        );
+        let Some(args) = args else {
+            return match (member, count) {
+                (t::SizeMember::Equation(_), _) => {
+                    unsupported(node, "an equation of a size that is not called")
+                }
+                (_, 0) => Ok((by, None)),
+                // the functions come before the value there, and after it here
+                (_, n) => {
+                    let n = n as u32;
+                    let functions = (0..n).rev().map(|i| c::TmTree::Bound { i });
+                    let value = c::TmTree::Bound { i: n };
+                    let body = t_::apps(super::holes::shift(&by, n + 1), functions.chain([value]));
+                    let to_nat = |t: &c::TmTree| t_::pi(t.clone(), t_::c("Nat", &[]));
+                    let types = params.iter().zip(&stored).filter(|(_, s)| **s);
+                    let body = (types.enumerate().collect::<Vec<_>>().into_iter().rev()).fold(
+                        body,
+                        |body, (i, (t, _))| {
+                            t_::lam(super::holes::shift(&to_nat(t), i as u32 + 1), body)
+                        },
+                    );
+                    Ok((t_::lam(ty, body), None))
+                }
+            };
+        };
+        let args = (args.iter().map(|a| self.term(a, s))).collect::<R<Vec<_>>>()?;
+        let Some(first) = args.len().checked_sub(count) else {
+            return unsupported(node, "a size with other functions");
+        };
+        // `|b| f(b)` is `f`, as the equations write it
+        let functions: Vec<_> = (args[first..].iter().cloned())
+            .map(|f| match f {
+                c::TmTree::Lam { domain, body } => {
+                    sizes::applied(Arc::unwrap_or_clone(domain), Arc::unwrap_or_clone(body))
+                }
+                f => f,
+            })
+            .collect();
+        let mut values = args;
+        values.truncate(first);
+        let t::SizeMember::Equation(ctor) = member else {
+            return Ok((t_::apps(by, functions.into_iter().chain(values)), None));
+        };
+        let made = |values: &[c::TmTree]| -> R<c::TmTree> {
+            Ok(match &ty {
+                c::TmTree::ShapeTy { s } => {
+                    let variants = self.env.variants_of(s.as_ref()).unwrap_or_default();
+                    let Some((v, _)) = variants.into_iter().nth(ctor as usize) else {
+                        return unsupported(node, "a size of this variant");
+                    };
+                    c::TmTree::Variant {
+                        s: s.clone(),
+                        v,
+                        values: values.to_vec(),
+                    }
+                }
+                _ => {
+                    let Some(c) = self.env.size_constructor(&name, ctor as usize) else {
+                        return unsupported(node, "a size of this variant");
+                    };
+                    let all = params.iter().chain(values).cloned();
+                    t_::apps(t_::at_levels(&c, levels.clone()), all)
+                }
+            })
+        };
+        let fields = match &ty {
+            c::TmTree::ShapeTy { s } => self.env.fields_of(s.as_ref()),
+            _ => None,
+        };
+        let names: Vec<String> = fields.iter().flatten().map(|(f, _)| f.clone()).collect();
+        let of = match (fields, &values[..]) {
+            (Some(_), [x]) => sizes::Of::Struct(x.clone(), &names),
+            _ => sizes::Of::Made {
+                ctor: ctor as usize,
+                made: made(&values)?,
+                fields: values,
+            },
+        };
+        match self.env.size_equation(&name, &params, &functions, of) {
+            Some((proof, says)) => Ok((proof, Some(says))),
+            None => unsupported(node, "the size of a value of this type"),
+        }
+    }
+
     /// The function the callee `callee`, a logical member of a trait,
     /// names (`core.check.trait`), as a function of the member's
     /// arguments.
@@ -3566,7 +3690,14 @@ impl Types<'_> {
                 self.model_made(node, ty)?;
                 self.model_type(node, ty).or_else(|_| {
                     self.snapshot_type(node, ty).or_else(|_| {
-                        unsupported(node, "a logical member at a type without a model")
+                        // a type that has no value in proofs has a stand-in
+                        // (`Kernel.modelImage`)
+                        match super::no_snapshot::has_no_value(self.env, self.d, ty) {
+                            true => Ok(t_::c("Nat", &[])),
+                            false => {
+                                unsupported(node, "a logical member at a type without a model")
+                            }
+                        }
                     })
                 })
             }
@@ -5464,6 +5595,9 @@ impl Types<'_> {
                     .collect();
                 Ok(t_::apps(self.logical_constant(path, &args), args))
             }
+            K::Size { member, of, args } => {
+                Ok(self.size(e.node, *member, *of, args.as_deref(), s)?.0)
+            }
             K::Call {
                 callee,
                 args,
@@ -5985,6 +6119,10 @@ impl Types<'_> {
                     c::TmTree::Bound { i: k - j + d }
                 }
             }));
+        }
+        if let t::ExprKind::Size { member, of, args } = &e.kind {
+            let (_, says) = self.size(e.node, *member, *of, args.as_deref(), s)?;
+            return says.map_or_else(|| unsupported(e.node, "a proof of this form"), Ok);
         }
         if let Some(prop) = self.inferred_type(e, s) {
             return Ok(prop);
@@ -6744,10 +6882,10 @@ impl Types<'_> {
     /// fields, those of each variant of an enum.
     fn field_types(&self, name: &str) -> Vec<Vec<&c::Ty>> {
         let (structs, enums) = &self.env.adts;
-        if let Some(d) = structs.iter().find(|d| d.name == name) {
+        if let Some(d) = declared(structs, name) {
             return vec![d.fields.iter().map(|f| &f.1).collect()];
         }
-        let d = enums.iter().find(|d| d.name == name);
+        let d = declared(enums, name);
         let variants = d.into_iter().flat_map(|d| &d.variants);
         variants.map(|v| v.1.iter().collect()).collect()
     }
@@ -6760,10 +6898,7 @@ impl Types<'_> {
         shapes: Vec<c::ShapeTree>,
         given: &[ArgTerms],
     ) -> Option<ParamsAt> {
-        let (structs, enums) = &self.env.adts;
-        let params = (structs.iter().find(|d| d.name == name))
-            .map(|d| &d.type_params)
-            .or_else(|| Some(&enums.iter().find(|d| d.name == name)?.type_params))?;
+        let (params, _) = self.env.core_params(name)?;
         let terms = self.parameter_terms(params, &shapes, given);
         let names = params.iter().map(|q| q.name.to_string());
         Some(ParamsAt {
@@ -7040,7 +7175,7 @@ impl Types<'_> {
         let terms: Vec<(String, c::TmTree)> = (scope.iter())
             .map(|(x, _)| (x.clone(), t_::var(x)))
             .collect();
-        let (is_struct, variants) = if let Some(d) = structs.iter().find(|d| d.name == name) {
+        let (is_struct, variants) = if let Some(d) = declared(structs, name) {
             let mut fields = vec![];
             for (j, (f, u)) in d.fields.iter().enumerate() {
                 let shape = self.core_shape(node, name, u, &[], &terms)?;
@@ -7063,7 +7198,7 @@ impl Types<'_> {
             let fields = c::ShapeTree::Record { name, fields };
             (true, vec![("mk".to_string(), fields)])
         } else {
-            let d = enums.iter().find(|d| d.name == name);
+            let d = declared(enums, name);
             let mut variants = vec![];
             for (v, us) in d.into_iter().flat_map(|d| &d.variants) {
                 let parts = us
@@ -8381,8 +8516,6 @@ impl Types<'_> {
                 t: Arc::new(self.snapshot(base, s)?),
                 f: field.clone(),
             }),
-            // a borrowed place's content is its referent's
-            K::Deref { base, via: None } => self.snapshot(base, s),
             // an element of a run-time array or slice, as a condition reads
             // it: its index is run-time code there, or what logic makes of it
             K::Index {
@@ -8434,10 +8567,13 @@ impl Types<'_> {
         // a parameter's type is reported at the parameter
         let at = self.d_fn_local(body.node, *x).map_or(body.node, |l| l.node);
         let domain = self.logical_type(at, *ty)?;
+        // `|b| Box::measure_by(b, f)` is that function of `b`, as the equations of
+        // sizes write it
+        let sizes = matches!(body.kind, t::ExprKind::Size { .. });
         let body = s.under(Some(*x), |s| self.lambda(rest, body, s))?;
-        Ok(c::TmTree::Lam {
-            domain: Arc::new(domain),
-            body: Arc::new(body),
+        Ok(match sizes {
+            true => sizes::applied(domain, body),
+            false => t_::lam(domain, body),
         })
     }
 
@@ -12390,6 +12526,7 @@ impl super::Env {
         vars: &[(String, proverb_core::proof_kernel::Level)],
     ) {
         use c::TmTree as T;
+        use proverb_core::proof_kernel::Level;
         let path = name
             .strip_suffix(".rec")
             .or_else(|| {
@@ -12420,6 +12557,23 @@ impl super::Env {
             && let (Some(carrier), Some(level)) = (args.last(), levels.last_mut())
         {
             *level = self.level_under(carrier, vars);
+        }
+        let at_slot = |slot: usize, i: Option<usize>, levels: &[Level]| {
+            let Some(a) = i.and_then(|i| args.iter().rev().nth(i)) else {
+                return Level::Num(1);
+            };
+            // A closed telescope inside an unfolding already
+            // carries its instantiation. Its de Bruijn variables
+            // are outside the named environment used here.
+            match (&**a, levels.get(slot)) {
+                (T::Bound { .. }, Some(level)) => level.clone(),
+                _ => self.level_under(a, vars),
+            }
+        };
+        if let Some(slots) = self.size_constant_slots(name) {
+            let new = slots.into_iter().enumerate();
+            *levels = new.map(|(j, i)| at_slot(j, i, levels)).collect();
+            return;
         }
         let slots = if matches!(
             name,
@@ -12456,19 +12610,9 @@ impl super::Env {
             };
             *levels = slots
                 .into_iter()
-                .filter_map(|i| args.iter().rev().nth(i))
+                .filter(|i| *i < args.len())
                 .enumerate()
-                .map(|(slot, a)| {
-                    // A closed telescope inside an unfolding already
-                    // carries its instantiation. Its de Bruijn variables
-                    // are outside the named environment used here.
-                    if matches!(&**a, T::Bound { .. })
-                        && let Some(level) = levels.get(slot)
-                    {
-                        return level.clone();
-                    }
-                    self.level_under(a, vars)
-                })
+                .map(|(slot, i)| at_slot(slot, Some(i), levels))
                 .chain(motive)
                 .collect();
         }
@@ -13238,9 +13382,7 @@ fn logical_place(e: &t::Expr, s: &Scope) -> bool {
 fn local_place(e: &t::Expr) -> bool {
     match &e.kind {
         t::ExprKind::Local(_) => true,
-        t::ExprKind::Field { base, .. } | t::ExprKind::Deref { base, via: None } => {
-            local_place(base)
-        }
+        t::ExprKind::Field { base, .. } => local_place(base),
         t::ExprKind::Use { place, .. } => local_place(place),
         _ => false,
     }
@@ -13258,7 +13400,6 @@ fn entry_field(e: &t::Expr, s: &Scope) -> Option<c::TmTree> {
             f: field.clone(),
         }),
         t::ExprKind::Use { place, .. } => entry_field(place, s),
-        t::ExprKind::Deref { base, via: None } => entry_field(base, s),
         _ => None,
     }
 }

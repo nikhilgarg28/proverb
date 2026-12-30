@@ -227,6 +227,7 @@ private theorem operandUse [DecidableEq T] {K : Logic T L} {D : Decls T L}
   | const => exact ⟨[],.const,.nil⟩
   | param => exact ⟨[],.param,.nil⟩
   | fnAddr => exact ⟨[],.fnAddr,.nil⟩
+  | staticAddr => exact ⟨[],.staticAddr,.nil⟩
 
 /-- A one-argument by-value call with no logical arguments or results
 adds only the fresh name for its runtime result. -/
