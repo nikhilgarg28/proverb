@@ -54,12 +54,15 @@ pub fn normal(d: &impl Types, st: &mut Store, f: &Form, seen: &[Ty]) -> Form {
                     }),
                 }
             }
+            // the snapshot of a static's address is that of its value
+            Ty::Static { target } => normal(d, st, &Form::Snap { ty: target }, seen),
             t => Form::Snap { ty: ty(t) },
         },
         Form::Model { ty: t } => match d.normal(st, t, seen) {
             Ty::Logical { form, .. } => form,
             Ty::Int { .. } | Ty::Char | Ty::Bool => Form::Plain,
             t @ Ty::Ptr { .. } => Form::Itself { ty: ty(t) },
+            Ty::Static { target } => normal(d, st, &Form::Model { ty: target }, seen),
             Ty::Tuple { elems, proofs } if apart(st, &elems, &proofs) => {
                 each(st, &elems, |ty| Form::Model { ty })
             }

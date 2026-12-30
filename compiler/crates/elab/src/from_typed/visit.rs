@@ -161,7 +161,7 @@ pub(super) trait Visit<'a> {
                 self.expr(call);
                 self.call(by);
             }
-            K::Field { base, .. } | K::Len { base } => self.expr(base),
+            K::Field { base, .. } | K::Len { base } | K::Deref(base) => self.expr(base),
             K::Index {
                 base,
                 index,
@@ -171,10 +171,6 @@ pub(super) trait Visit<'a> {
                 self.exprs([&**base, &**index]);
                 via.iter().for_each(|c| self.call(c));
                 self.proof(proof);
-            }
-            K::Deref { base, via } => {
-                self.expr(base);
-                via.iter().for_each(|c| self.call(c));
             }
             K::Use { place, .. } | K::Borrow { place, .. } => self.expr(place),
             K::Tuple(es) | K::Array(es) => self.exprs(es),

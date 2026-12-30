@@ -5,6 +5,21 @@ only the current rules; the history lives here.
 
 ## 2026-12-30
 
+### Constants need no declaration in the core (RFC 0210, accepted)
+
+- A constant with parameters is a logic fn and a function in the core, and so is a constant of a trait
+  (`core.syntax.const.item`, `core.check.const.item`). RFC 0138 had a declaration for them.
+- In generic code, an initializer may no longer name a constant by a path with an associated type of a type
+  parameter in it, such as `C::Unsigned::BITS` (`const.impl.projected`). A constant could be defined by itself that way.
+- An implementation may not need itself to meet a supertrait that has a run-time constant, as it may not for a supertrait with
+  a law (`core.check.trait.acyclic`). A small Lean model proves that every constant then has a value.
+
+### `Static<T>` in the core, and the order of `x += e` (RFC 0161, accepted)
+
+- Every assignment runs its right side first, `x += e` too (`ops.assign.order`).
+- The core forms a handle with `&static p` and reads it with `static_get` (`core.check.static-addr`), and a static
+  may hold the address of another. No static may lead back to itself.
+
 ### Drop outer locals on try exits (RFC 0206, accepted)
 
 - A reaching `try` exit drops a retained outer local when another exit

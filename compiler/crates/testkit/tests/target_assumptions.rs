@@ -242,7 +242,7 @@ fn i686_windows_aligns_scalars_to_their_size() {
 
 #[test]
 fn native_backend_rejects_a_different_target() {
-    if !cfg!(all(target_arch = "x86_64", target_os = "linux")) {
+    if proverb_codegen::c_call::Convention::host().is_none() {
         return;
     }
     let ir = compile("fn main() -> u32 { 0u32 }", target(32));

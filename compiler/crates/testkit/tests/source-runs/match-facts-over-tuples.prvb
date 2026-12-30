@@ -1,0 +1,61 @@
+//~ exit 42
+// A fact by `match` is read at the variant that an arm fixes, where the
+// variant holds a tuple: its parts are the fields of that tuple.
+use std::logical::{List, snapshots};
+use std::ops::unreachable;
+
+prop Full(xs: List<Snap<u32>>, key: Nat) { Here => { true } }
+
+fn insert(slots: &mut [u32], key: u32) -> (r: Result<u32, (u32, u32)>)
+    gives(@(match r {
+        Ok(_) => true,
+        Err((k, _)) => k === key && Full(snapshots(snap!(slots)), key),
+    }))
+{
+    let _full: @Full(snapshots(snap!(slots)), key) = Full::Here @ _;
+    Err((key, key))
+}
+
+fn with_room(slots: &mut [u32], key: u32, room: @(!Full(snapshots(snap!(slots)), key))) -> u32 {
+    match insert(&mut slots, key) {
+        Ok(_) => 1,
+        Err(_) => { unreachable(room(_)) }
+    }
+}
+
+fn named(slots: &mut [u32], key: u32) -> u32 {
+    let xs = snapshots(snap!(slots));
+    match insert(&mut slots, key) {
+        Ok(_) => 1,
+        Err(pair) => {
+            let (k, _) = pair;
+            let _full: @Full(xs, key) = _;
+            let _same: @(k === key) = _;
+            k
+        }
+    }
+}
+
+fn nested(key: u32) -> (r: Result<u32, (u32, (u32, bool))>)
+    gives(@(match r {
+        Ok(_) => false,
+        Err((k, (n, b))) => k === key && n <= key && b === true,
+    }))
+{
+    Err((key, (key, true)))
+}
+
+fn of_nested(key: u32) -> u32 {
+    match nested(key) {
+        Ok(_) => { unreachable(_) }
+        Err((k, (n, b))) => {
+            let _parts: @(n <= k && b === true) = _;
+            k
+        }
+    }
+}
+
+fn main() -> u32 {
+    let mut slots: [u32; 1] = [0];
+    if named(&mut slots[..], 7) == 7 && of_nested(9) == 9 { 42 } else { 0 }
+}

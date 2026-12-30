@@ -30,7 +30,7 @@ fn operand_ok(o: &Operand) -> bool {
     match o {
         Operand::Copy { p } | Operand::Move { p } => place_ok(p),
         Operand::Const { .. } | Operand::Param { .. } => true,
-        Operand::FnAddr { .. } => false,
+        Operand::FnAddr { .. } | Operand::StaticAddr { .. } => false,
     }
 }
 
