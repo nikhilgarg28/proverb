@@ -1,10 +1,10 @@
 # 212. Proposed: spare values, small tags and the order of fields (RFC 0212)
 
-**Every rule in this chapter is proposed by
-[RFC 0212](../design/rfcs/0212-spare-values.md) and none is built.** It
+**Every rule in this chapter is from
+[RFC 0212](../design/rfcs/0212-spare-values.md), which the owner accepted on 2026-12-30. None is built.** It
 builds on `mach.value.size` in [chapter 82](82-proposed-machine-model.md),
-which it revises. The question for the owner is on
-[spare-values](../issues/spare-values.md).
+which it revises. The plan for the build is
+[spare-values-build](../issues/spare-values-build.md).
 
 The chapter says how large a type without a `repr` is. A program and its
 proofs see sizes and alignments (`mach.value.size`). They see no offset, no

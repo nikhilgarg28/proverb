@@ -6,7 +6,7 @@
 
 ## Goal
 
-[RFC 0212](../design/rfcs/0212-spare-values.md), once the owner accepts it. Read
+[RFC 0212](../design/rfcs/0212-spare-values.md), accepted 2026-12-30. Read
 [chapter 212](../spec/212-proposed-spare-values.md) first: it has the exact rule.
 [The spike](../spikes/spare-values/README.md) has it in 230 lines of Python, compared with rustc.
 
