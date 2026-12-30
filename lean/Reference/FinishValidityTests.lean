@@ -228,7 +228,7 @@ example : CoreStage.Valid logic withDrop.world withDrop.header (bodyOf withDrop)
     change "$tmp" ∉ start.names
     decide
   · intro s related
-    exact related.returnStep logic fragmentLogicLaws withDrop.world withDrop.header rfl (.const .unit)
+    exact related.returnStep logic fragmentLogicLaws withDrop.world withDrop.header rfl (.const rfl .unit)
       (by intro _ impossible; cases impossible)
       (by
         intro e mem _
@@ -276,7 +276,7 @@ example : ¬ SourceStage.ValidWith logic (contraryLiteral :: sourceRules logic)
 
 example : CoreStage.Valid logic {} {params := [], result := .int 8 true}
     (.ret (.const (.int (-128) 8 true false)) []) :=
-  CoreStage.integerReturn logic fragmentLogicLaws {} (-128) 8 true rfl
+  CoreStage.integerReturn logic fragmentLogicLaws {} (-128) 8 true rfl rfl
 
 private def unsignedLiteral : Input :=
   ⟨{}, {params := [], result := .int 8 false}, .ret (.integer 255 false none)⟩
@@ -286,7 +286,7 @@ private def typedLiteral : Input :=
 
 example : CoreStage.Valid logic unsignedLiteral.world unsignedLiteral.header (bodyOf unsignedLiteral) := by
   apply literalAgreement logic fragmentLogicLaws {} unsignedLiteral.body
-    (.int : PrimitiveLiteral (.num 255 8 false) (.int 8 false) (.int 255 8 false false))
+    (.int rfl : PrimitiveLiteral (.num 255 8 false) (.int 8 false) (.int 255 8 false false))
   · exact TypingStage.typing_valid (typed := typedLiteral) rfl
   · exact SourceStage.source_valid (indexed := false) logic (sourceRules logic) typedLiteral (.ret trivial) rfl
   · exact LoweringStage.lower_valid logic search typedLiteral.header
@@ -300,7 +300,7 @@ private def literalChain : Input :=
 
 example : CoreStage.Valid logic literalChain.world literalChain.header (bodyOf literalChain) := by
   apply literalBindingsAgreement (typedTree := literalChain.body) logic fragmentLogicLaws
-    literalChain.world literalChain.body (.bind .bool (.call rfl (.bind .int .retLocal)))
+    literalChain.world literalChain.body (.bind .bool (.call rfl (.bind (.int rfl) .retLocal)))
   · exact ⟨rfl,rfl⟩
   · exact SourceStage.source_valid (indexed := false) logic (sourceRules logic) literalChain
       (.bind trivial (.call (.bind trivial (.ret trivial)))) rfl

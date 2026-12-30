@@ -1293,10 +1293,14 @@ private theorem number_fits (accepted : Build.Yields (typeAtom w env p (.num n w
   exact RuleSite.accepted_check (RuleSite.accepted_valid found) (rule := typesLiteralRange) (part := "literal fits")
     (by simp [typingRules]) rfl rfl (by simp [typesLiteralRange])
 
+/-- The literals that become Core constants. The source names only the
+widths that Core has (`core.syntax.types`), so an integer states that its
+width is one of them. -/
 inductive PrimitiveLiteral : Atom → Ty → Const → Prop
   | unit : PrimitiveLiteral .unit .unit .unit
   | bool : PrimitiveLiteral (.bool v) .bool (.bool v)
-  | int : PrimitiveLiteral (.num n width signed) (.int width signed false) (.int n width signed false)
+  | int : intWidthOk 64 width false = true →
+      PrimitiveLiteral (.num n width signed) (.int width signed false) (.int n width signed false)
 
 private theorem PrimitiveLiteral.correct {T L : Type}
     (literal : PrimitiveLiteral atom primitive constant)
@@ -1306,6 +1310,12 @@ private theorem PrimitiveLiteral.correct {T L : Type}
   | unit => exact .unit
   | bool => exact .bool
   | int => exact CoreStage.literalRange _ _ _ (number_fits typing)
+
+private theorem PrimitiveLiteral.width (literal : PrimitiveLiteral atom primitive constant) :
+    constant.widthOk 64 = true := by
+  cases literal with
+  | unit | bool => rfl
+  | int known => exact known
 
 theorem PrimitiveLiteral.selected [DecidableEq T] [DecidableEq L] (K : Logic T L)
     (literal : PrimitiveLiteral atom primitive constant)
@@ -1465,16 +1475,16 @@ private theorem literalBindingsBody [DecidableEq T] [DecidableEq L]
       cases shape
       cases lowered with
       | direct =>
-        exact quietReturn K laws w state.related quiet state.noHolds (.const ok)
+        exact quietReturn K laws w state.related quiet state.noHolds (.const literal.width ok)
       | ret cleanup =>
         cases cleanup
-        exact quietReturn K laws w state.related quiet state.noHolds (.const ok)
+        exact quietReturn K laws w state.related quiet state.noHolds (.const literal.width ok)
       | saved operand fresh cleanup =>
         cases cleanup
         have tmpFresh := state.available _ (by simp [straightDeclarations]) fresh
         exact quietSavedReturn K laws w state.related result _ tmpFresh quiet
           (by cases literal <;> rfl) (by cases literal <;> rfl)
-          state.noHolds state.noKnown state.noPayloads (.const ok)
+          state.noHolds state.noKnown state.noPayloads (.const literal.width ok)
   | @retLocal x =>
     have typedArg := typedLocal (typedReturnStep typed)
     obtain ⟨entry,located,ty⟩ := state.typesAgree x result typedArg
@@ -1521,7 +1531,7 @@ private theorem literalBindingsBody [DecidableEq T] [DecidableEq L]
       | bind _ fresh rest =>
         have localFresh := state.available _ (by simp [straightDeclarations]) fresh
         have step := state.related.bindStep K laws w "" _ _ (K.const _)
-          localFresh localFresh state.noHolds state.noKnown state.noPayloads (.use (.const ok))
+          localFresh localFresh state.noHolds state.noKnown state.noPayloads (.use (.const literal.width ok))
         apply step.2
         exact ih tailTyped continues rest
           ((state.addLocal localFresh _ rfl).restrict (by intro _ mem; simp [straightDeclarations,mem]))
