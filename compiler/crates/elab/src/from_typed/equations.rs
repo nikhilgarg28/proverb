@@ -1,6 +1,7 @@
 //! The steps of a hole that prove an equation from equations in scope
 //! (`logic.hole.fact`, `logic.hole.goal`), taken after every other step:
 //!
+//! * [`reversed`]: `a === b` from a fact `b === a`;
 //! * [`through`]: `a === c` from facts `a === b` and `b === c`, each read
 //!   either way, in one step that never uses its own result;
 //! * [`arguments`]: `f(a, ..) === f(b, ..)` from the equation of each
@@ -8,13 +9,28 @@
 //!
 //! [`through_not`] reads a fact `!b === v` as `b === !v`.
 
-use super::search::{Facts, derive_t, has_type, prop, same};
+use super::search::{Facts, derive_t, has_type, known_fact, prop, same};
 use super::term::{
     Along, At, Tm, args_of, bool_const, bool_eq, bool_value, eq_parts, equation, is_const, tm,
 };
 use proverb_core::chapter13 as c;
 use proverb_core::chapter13::terms::{Terms, View, mk, shift};
 use proverb_store::terms::Store;
+
+/// `a = b` from a fact `b = a`, one that an implication in scope
+/// concludes included.
+pub(super) fn reversed(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    goal: Tm,
+    known: &Facts,
+) -> Option<Tm> {
+    let (at, a, b) = equation(st, goal)?;
+    let back = at.eq(st, b, a);
+    let h = known_fact(k, st, l, back, known)?;
+    Some(at.along(b, a, h).back(st).h)
+}
 
 /// `a = c` from two facts `a = b` and `b = c`, each as written or turned
 /// around. Only facts in scope are paired, so the step does not chain.

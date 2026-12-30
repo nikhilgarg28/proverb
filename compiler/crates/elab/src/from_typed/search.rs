@@ -1061,6 +1061,20 @@ fn fact_from(
 /// removing a premise starts a new search with its own facts.
 pub(super) type Facts = [(Tm, Tm)];
 
+/// The proof of `t` that a fact in scope is, a part of one, the arm of a
+/// `match` fact that the others decide, or what an implication concludes.
+pub(super) fn known_fact(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    t: Tm,
+    known: &Facts,
+) -> Option<Tm> {
+    fact_from(k, st, l, t, known)
+        .or_else(|| direct_match(k, st, l, t, known))
+        .or_else(|| modus_ponens(k, st, l, t, known))
+}
+
 /// A branch records IsBool. A function postcondition such as `gives(@c)`
 /// can instead supply its kernel equation. Both carry the same evidence.
 pub(super) fn decided(st: &Store, t: Tm) -> Option<(Tm, bool)> {
@@ -3180,6 +3194,7 @@ fn by_form(
             .or_else(|| singleton(k, st, l, goal))
             .or_else(|| opening(k, st, l, goal))
             .or_else(|| linear(st))
+            .or_else(|| steps::reversed(k, st, l, goal, known))
             .or_else(|| steps::through(k, st, l, goal, known))
             .or_else(|| steps::arguments(k, st, l, goal)),
         ("False", []) => linear(st),
