@@ -2219,6 +2219,30 @@ fn a_mapped_tree_counts_binders_and_shares_the_rest() {
     assert_eq!(*a, var("z"));
 }
 
+#[test]
+fn implementation_overlap_keeps_the_two_binder_scopes_disjoint() {
+    use serde_json::{Value, json};
+
+    let mut store = super::new_store();
+    let mut head = |binder: &str, receiver: Value, argument: Value| -> super::Impl {
+        from_json(
+            &mut store,
+            json!({
+                "trait": "Relation",
+                "witness": var_json("w"),
+                "typeParams": [{"name": binder, "bounds": []}],
+                "ty": receiver,
+                "args": [argument],
+            }),
+        )
+    };
+    let left = head("T'", json!({"param": {"name": "T'"}}), json!("bool"));
+    let right = head("T", json!("char"), json!({"param": {"name": "T"}}));
+
+    assert!(super::kernel::impls_overlap(&left, &right));
+    assert!(super::kernel::impls_overlap(&right, &left));
+}
+
 /// The program emitted by TypeLevelTests.lean. The argument disappears
 /// completely on substitution, so checking only the signature misses it.
 #[test]

@@ -36,6 +36,14 @@ import Proverb.CoreSpec.Print
 import Proverb.CoreSpec.TermStore
 open Proverb.CoreSpec Proverb.CoreSpec.Kernel Proverb.CoreSpec.Kernel.KernelLitmus
 
+-- spec: core.check.trait
+private def overlapHead (binder : String) (receiver argument : Ty) : Impl :=
+  {trait := "Relation", witness := .var "w", typeParams := [{name := binder}], ty := receiver, args := [argument]}
+
+-- Both declarations admit Relation<char, bool>, regardless of their order.
+#guard (overlapHead "T'" (.param "T'") .bool).overlaps (overlapHead "T" .char (.param "T"))
+#guard (overlapHead "T" .char (.param "T")).overlaps (overlapHead "T'" (.param "T'") .bool)
+
 private def u32Snaps : TypeDecls :=
   { snaps := [{ name := "Row", isStruct := true, variants := [("mk", .ofList [("value", .scalar (intTy 32 false))])] },
       { name := "Slot", isStruct := false

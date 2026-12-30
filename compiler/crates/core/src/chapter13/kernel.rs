@@ -3336,23 +3336,29 @@ pub fn impls_overlap(i: &super::Impl, j: &super::Impl) -> bool {
     if i.r#trait != j.r#trait {
         return false;
     }
-    let ren: Vec<(Name, Ty)> = j
-        .type_params
-        .iter()
-        .map(|q| {
-            let apart = TyParam {
-                name: format!("{}'", q.name).into(),
-                ..q.clone()
-            };
-            (q.name, apart.arg())
-        })
-        .collect();
-    let vars: Vec<Name> = i
-        .type_params
-        .iter()
-        .map(|q| q.name)
-        .chain(j.type_params.iter().map(|q| format!("{}'", q.name).into()))
-        .collect();
+    // The PR's rule: a suffix of primes longer than any binder of `i`,
+    // so that no renamed binder of `j` can meet one of `i`'s.
+    let suffix = if i.type_params.iter().any(|q| q.name.ends_with('\'')) {
+        let longest = i
+            .type_params
+            .iter()
+            .map(|q| q.name.chars().count())
+            .max()
+            .unwrap_or(0);
+        Cow::Owned("'".repeat(longest + 1))
+    } else {
+        Cow::Borrowed("'")
+    };
+    let mut vars: Vec<Name> = i.type_params.iter().map(|q| q.name).collect();
+    let mut ren: Vec<(Name, Ty)> = Vec::with_capacity(j.type_params.len());
+    for q in &j.type_params {
+        let apart = TyParam {
+            name: format!("{}{suffix}", q.name).into(),
+            ..q.clone()
+        };
+        vars.push(apart.name);
+        ren.push((q.name, apart.arg()));
+    }
     let head = |m: &super::Impl| -> Vec<Ty> {
         std::iter::once(m.ty.clone())
             .chain(m.args.iter().cloned())
