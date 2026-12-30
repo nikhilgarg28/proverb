@@ -10593,7 +10593,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         Method::Member(fid) => {
                             self.call_member_of(n, last, fid, &args, receiver, None)
                         }
-                        Method::Unknown => self.unchecked_args(&args),
+                        Method::Unknown | Method::Size(_) => self.unchecked_args(&args),
                         Method::Missing => {
                             self.unchecked_args(&args);
                             self.error_ty()
