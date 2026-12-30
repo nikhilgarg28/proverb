@@ -8,7 +8,7 @@ import tempfile
 
 LEAN = Path(__file__).resolve().parents[2] / "lean"
 CORE = LEAN / "Proverb/CoreSpec"
-MODULES = ("Protection", "ImagePieces", "ProtectedMove", "RecordTranslation", "RepresentationImage",
+MODULES = ("Protection", "ImagePieces", "PieceCoerce", "ProtectedMove", "RecordTranslation", "RepresentationImage",
            "SharedProjection", "RecordProjection", "WriteProjection", "ReleaseGuard",
            "MoveForwarder", "Consuming", "LoanCount", "FieldLens", "OwnerPartition", "ByteCertificate")
 PREFIX = "Proverb.CoreSpec.Kernel.Protection."
@@ -36,7 +36,7 @@ def audit(tmp):
     if len(names) != len(set(names)) or not names:
         raise SystemExit("Expected distinct public theorem names")
     path = tmp / "Axioms.lean"
-    path.write_text("import Proverb.CoreSpec.ImagePieces\nimport Proverb.CoreSpec.ByteCertificate\nimport Proverb.CoreSpec.OwnerPartition\nimport Proverb.CoreSpec.FieldLens\nimport Proverb.CoreSpec.LoanCount\nimport Proverb.CoreSpec.Consuming\nimport Proverb.CoreSpec.MoveForwarder\n"
+    path.write_text("import Proverb.CoreSpec.PieceCoerce\nimport Proverb.CoreSpec.ByteCertificate\nimport Proverb.CoreSpec.OwnerPartition\nimport Proverb.CoreSpec.FieldLens\nimport Proverb.CoreSpec.LoanCount\nimport Proverb.CoreSpec.Consuming\nimport Proverb.CoreSpec.MoveForwarder\n"
                     "import Proverb.CoreSpec.ReleaseGuard\nimport Proverb.CoreSpec.RecordTranslation\n"
                     + "".join(f"#print axioms {n}\n" for n in names))
     result = check(path)
@@ -69,6 +69,10 @@ def mutants(tmp):
         print(f"Rejected mutation in projectFields replacing {old} with {new}", flush=True)
 
     cases = [
+        ("ImagePieces", "(child.asField :: ys) (xs ++ zs)", "(child.asField :: ys) zs", "unsolved goals"),
+        ("ImagePieces", "∀ ha, ∃ hb, PieceProof", "∀ ha hb, PieceProof", "is not an inductive datatype"),
+        ("PieceCoerce", "build (key x) = x", "build (key x) = build (key x)", "type mismatch"),
+        ("PieceCoerce", "key (build k) = k", "key (build k) = key (build k)", "type mismatch"),
         ("ImagePieces", "width : a.width = b.width", "width : a.width = a.width", "Application type mismatch"),
         ("ImagePieces", "parts : a.parts = b.parts", "parts : a.parts = a.parts", "type mismatch"),
         ("ImagePieces", "[q]⟩", "[]⟩", "type mismatch"),
@@ -84,8 +88,9 @@ def mutants(tmp):
          "case ptr"),
         ("RecordTranslation", "⟨t, S.Vs.ghost (src i t).val,", "⟨t, S.Vs.ghost (src (i+1) t).val,",
          "rfl"),
-        ("RecordTranslation", " ∧ p.marks = []", " ∧ True",
-         "p.marks = []"),
+        ("RecordTranslation", " ∧ p.duplicable", " ∧ True", "p.duplicable"),
+        ("RecordTranslation", "p.marks = [.seal (.ptr t)]", "True", "unsolved goals"),
+        ("ImagePieces", "a.reads bs i ↔ x.admits", "a.reads bs 0 ↔ x.admits", "could not unify"),
         ("RecordProjection", "treatment f.ty ≠ .pure", "treatment f.ty = .data",
          "case cons.some.intact"),
         ("WriteProjection", "List.replicate (extent - off) .uninit",
@@ -131,7 +136,7 @@ if __name__ == "__main__":
     parser.add_argument("--mutants", action="store_true")
     args = parser.parse_args()
     os.environ.pop("LEAN_PATH", None)
-    subprocess.run(["lake", "build", "Proverb.CoreSpec.ReleaseGuard", "Proverb.CoreSpec.ImagePieces",
+    subprocess.run(["lake", "build", "Proverb.CoreSpec.ReleaseGuard", "Proverb.CoreSpec.PieceCoerce",
                     "Proverb.CoreSpec.RecordTranslation", "Proverb.CoreSpec.Consuming",
                     "Proverb.CoreSpec.MoveForwarder", "Proverb.CoreSpec.FieldLens",
                     "Proverb.CoreSpec.OwnerPartition", "Proverb.CoreSpec.ByteCertificate"], cwd=LEAN, check=True)

@@ -170,7 +170,7 @@ The absolute clock times depend on the host.
 
 ## Production checks after the experiment
 
-The fixed-input study above stays pinned. Ten modules on this branch
+The fixed-input study above stays pinned. The modules on this branch
 test the proposed compiler boundary against current Core and the machine.
 
 * [Protection](../../lean/Proverb/CoreSpec/Protection.lean) proves the
@@ -192,9 +192,31 @@ test the proposed compiler boundary against current Core and the machine.
   selected positions. `certified_fields` derives the stake total and
   ordered duties for every plan that `record` returns. A skipped leaf
   must pass the ordinary Copy and Plain checks. An intact leaf carries
-  a typed seal even in the absence of a stake. The machine's copyable
-  test for the assembled record rejects any attached mark. This does
-  not grant access to pinned, atomic or foreign storage.
+  a typed seal even in the absence of a stake. A raw pointer may keep
+  its own seal during a copy when its underlying value is copyable.
+  An additional mark forbids copying it. This is a conditional result.
+  Raw and pure fields are constructed without extra duties. It does
+  not establish the translation for a new kind of marked type.
+* [ImagePieces](../../lean/Proverb/CoreSpec/ImagePieces.lean) proves
+  identity, field concatenation, pointwise repetition, insertion and
+  removal of a neutral witness, and forgetting data into a gap. The
+  proofs retain the starting offset and never normalize an uninitialized
+  byte to zero. A uniform proof transports fit forward. A local decoder
+  law is required to embed a whole-value proof under a prefix. A decoder
+  theorem at offset zero alone does not permit that step.
+* [PieceCoerce](../../lean/Proverb/CoreSpec/PieceCoerce.lean) derives
+  `Coerces`, `Takes` and `Returns` from two total presentations of the
+  same canonical part. It derives the directional image law separately,
+  using both presentations' storage proofs. `Whole.history` rules out
+  using the first projection of a pair with an arbitrary `Nat` as its
+  structural key. The compiler still has to justify each presentation.
+  In particular the original flat classifier seals a named wrapper as
+  one slot. `Expand.keeps` and `PieceProof.nested` justify opening a
+  visible child when the parent records its actual type, value and
+  every duty of that child. They retain the original holdings in any
+  frame. A separate nominal duty or hidden constructor blocks the step.
+  Producing this description from every compiled type and checking
+  the correspondence to generated code remain separate obligations.
 * [RepresentationImage](../../lean/Proverb/CoreSpec/RepresentationImage.lean)
   checks layout bounds recursively and requires decoding on every source
   image. Its consuming request uses a unique result predicate. The
@@ -311,11 +333,14 @@ proverb check spikes/representation-proofs/Witness.prvb --offline --threads 1
 proverb check spikes/representation-proofs/Headers.prvb --offline --threads 1
 ```
 
-The production check audits each public theorem and tries 23 changes
-in temporary files. Two changes ignore the field offset and allow forgetting
+The production check audits each public theorem and tries 33 changes
+in temporary files. The local-rule controls break round trips, the
+intermediate fit guard, field widths, occurrence equality, rebasing,
+the data/padding distinction and the treatment of pointer duties.
+Two further changes ignore the field offset and allow forgetting
 protected fields. Others drop the capacity equality, discard a replacement,
 change a length ratio, reject a legal erased argument, drop the mandatory
-seal, shift a ghost to the next field, permit copying a marked record,
+seal, shift a ghost to the next field, permit copying a loan,
 omit opaque objects from field correspondence, remove the incoming
 holding, make the first write win, bind the wrong final value, allow a
 component list to stand in for a whole record, weaken the source writer

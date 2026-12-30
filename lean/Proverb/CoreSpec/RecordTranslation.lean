@@ -38,6 +38,12 @@ variable {S : Setting} {P : Program}
 
 def ComponentGhost.stake (c : ComponentGhost S) := S.gst c.part
 
+/-- A raw pointer can be copied with its identity, including provenance.
+A seal describing that identity alone never licenses copying an attached
+claim, a scoped loan or a nominal owner. -/
+def ComponentGhost.duplicable (p : ComponentGhost S) : Prop :=
+  p.marks = [] ∨ ∃ t, p.ty = .ptr t ∧ p.marks = [.seal (.ptr t)]
+
 /-- A product extension of the actual machine codec. Preserve the
 codec's rejection and its handling of padding. A byte fill alone never
 supplies the new ghost. -/
@@ -52,7 +58,7 @@ def fieldCodec (S : Setting) : Values where
   encode v := S.Vs.encode v.1
   ghost v := (S.Vs.ghost v.1, v.2)
   decode t bs g := (S.Vs.decode t bs g.1).map (·,g.2)
-  copyable g := S.Vs.copyable g.1 ∧ ∀ p ∈ g.2, S.Vs.copyable p.part ∧ p.marks = []
+  copyable g := S.Vs.copyable g.1 ∧ ∀ p ∈ g.2, S.Vs.copyable p.part ∧ p.duplicable
   plain _ := none
   plain_copyable := by intros; contradiction
   align_pos := S.Vs.align_pos
@@ -71,9 +77,22 @@ def fieldCodec (S : Setting) : Values where
 /-- The ordinary machine load cannot duplicate an attached duty even
 when its stakeholder contributes the unit of the charter. -/
 theorem marked_not_copyable {g : S.Vs.G} {parts : List (ComponentGhost S)}
-    {p : ComponentGhost S} (member : p ∈ parts) (duty : p.marks ≠ []) :
+    {p : ComponentGhost S} (member : p ∈ parts) (duty : ¬ p.duplicable) :
     ¬ (fieldCodec S).copyable (g,parts) :=
   fun copy => duty (copy.2 p member).2
+
+theorem pointer_copy {g b : S.Vs.G} (plain : S.Vs.copyable g)
+    (payload : S.Vs.copyable b) (t : Ty) :
+    (fieldCodec S).copyable (g, [⟨.ptr t,b,[.seal (.ptr t)]⟩]) := by
+  refine ⟨plain, ?_⟩
+  intro p hp
+  obtain rfl := List.mem_singleton.mp hp
+  exact ⟨payload, Or.inr ⟨t,rfl,rfl⟩⟩
+
+theorem pointer_with_duty {g b : S.Vs.G} (t : Ty) (m : Mark) (more : List Mark) :
+    ¬ (fieldCodec S).copyable (g, [⟨.ptr t,b,.seal (.ptr t) :: m :: more⟩]) := by
+  apply marked_not_copyable (List.mem_singleton_self _)
+  simp [ComponentGhost.duplicable]
 
 abbrev Books (S : Setting) := (c : Nat) → Corp (fieldCodec S) S.F c
 

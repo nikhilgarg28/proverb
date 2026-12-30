@@ -1,0 +1,103 @@
+import Proverb.Coerce
+import Proverb.CoreSpec.ImagePieces
+
+/-!
+Coercion requires more than directional image proofs. A visible record
+presents a single canonical product of its field parts. This module
+constructs the old Coerce.Ty and derives its laws from two independently
+given presentations of that product. Empty arrays still use Coerce.arr.
+-/
+namespace Proverb.CoreSpec.Kernel.Protection
+open Proverb.Machine
+
+/-- A record has a construction for every combination of field parts.
+The round trips forbid throwing away an arbitrary history. -/
+structure Whole (A K : Type) where
+  key : A → K
+  build : K → A
+  value : ∀ x, build (key x) = x
+  complete : ∀ k, key (build k) = k
+
+variable {A B K U V : Type} {S : Setting} {D : Type}
+
+def Whole.identity (A : Type) : Whole A A :=
+  ⟨id, id, fun _ => rfl, fun _ => rfl⟩
+
+def Whole.fields (a : Whole A K) (b : Whole B U) : Whole (A × B) (K × U) where
+  key x := (a.key x.1, b.key x.2)
+  build k := (a.build k.1, b.build k.2)
+  value x := by simp [a.value, b.value]
+  complete k := by simp [a.complete, b.complete]
+
+theorem Whole.injective (a : Whole A K) (x y : A) (eq : a.key x = a.key y) : x = y :=
+  (a.value x).symm.trans ((congrArg a.build eq).trans (a.value y))
+
+theorem Whole.history (v : V) (a : Whole (V × Nat) V) (erase : ∀ x, a.key x = x.1) : False := by
+  have same := a.injective (v,0) (v,1) (by rw [erase, erase])
+  have : (0 : Nat) = 1 := congrArg Prod.snd same
+  contradiction
+
+/-- Equality of the canonical parts only implies image preservation
+after both projections have been certified against the same storage
+interpretation. An arbitrary bijection cannot establish this premise. -/
+structure Presents (a : Whole A K) (storage : A → Piece S D) (part : K → Piece S D) : Prop where
+  forward : ∀ x, PieceProof (storage x) (part (a.key x))
+  backward : ∀ x, PieceProof (part (a.key x)) (storage x)
+
+variable {a : Whole A K} {b : Whole B K} {left : A → Piece S D}
+  {right : B → Piece S D} {part : K → Piece S D}
+
+theorem Presents.identity (storage : A → Piece S D) :
+    Presents (Whole.identity A) storage storage :=
+  ⟨fun _ => .identity _, fun _ => .identity _⟩
+
+theorem Presents.fields {c : Whole B U} {other : U → Piece S D}
+    (x : Presents a left part) (y : Presents c right other) :
+    Presents (a.fields c) (fun v => (left v.1).join (right v.2))
+      (fun k => (part k.1).join (other k.2)) :=
+  ⟨fun v => (x.forward v.1).fields (y.forward v.2),
+   fun v => (x.backward v.1).fields (y.backward v.2)⟩
+
+variable {basis : Coerce.Basis} {tag : basis.B}
+
+def Whole.recordTy (a : Whole A (basis.Val tag)) : Coerce.Ty basis where
+  Val := A
+  part := .base tag
+  parts x := [⟨.base tag, a.key x⟩]
+  tags := by simp
+  inj x y h := a.injective x y (eq_of_heq (Sigma.mk.inj (List.cons.inj h).1).2)
+  count := 1
+  pos := Nat.one_pos
+  len _ := rfl
+  size := basis.size tag
+  align := basis.align tag
+  size_eq := by simp [Coerce.Part.size]
+  align_eq := rfl
+
+variable (l : Whole A (basis.Val tag)) (r : Whole B (basis.Val tag))
+
+theorem Whole.same (x : A) (y : B) :
+    Coerce.Same l.recordTy.toShape r.recordTy.toShape x y ↔ l.key x = r.key y := by
+  constructor
+  · intro h
+    exact eq_of_heq (Sigma.mk.inj (List.cons.inj h).1).2
+  · intro h
+    simp [Coerce.Same, Whole.recordTy, h]
+
+theorem Whole.laws :
+    Coerce.Coerces l.recordTy r.recordTy ∧
+    (∀ x, Coerce.Takes l.recordTy.toShape r.recordTy.toShape x) ∧
+    Coerce.Returns l.recordTy.toShape r.recordTy.toShape := by
+  exact ⟨⟨rfl,rfl⟩,
+    fun x => ⟨r.build (l.key x), (l.same r _ _).mpr (r.complete _).symm⟩,
+    fun y => ⟨l.build (r.key y), (l.same r _ _).mpr (l.complete _)⟩⟩
+
+theorem Presents.same {storage : basis.Val tag → Piece S D}
+    (src : Presents l left storage) (dst : Presents r right storage)
+    {x : A} {y : B} (h : Coerce.Same l.recordTy.toShape r.recordTy.toShape x y) :
+    PieceProof (left x) (right y) := by
+  apply (src.forward x).trans
+  rw [(l.same r x y).mp h]
+  exact dst.backward y
+
+end Proverb.CoreSpec.Kernel.Protection

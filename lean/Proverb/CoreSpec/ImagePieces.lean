@@ -49,6 +49,29 @@ theorem PieceProof.trans (ab : PieceProof a b) (bc : PieceProof b c) : PieceProo
   ⟨ab.width.trans bc.width, fun bs i h => bc.reads bs i (ab.reads bs i h),
     ab.parts.trans bc.parts⟩
 
+/-- A generic certificate transports fit forward. Guarding a proof by
+both endpoints separately would allow a non-fitting intermediate to
+make both sides of a composition vacuous. The fit propositions stand
+for the recursive layout checks at this instantiation. -/
+def Uniform {A B : Prop} (src : A → Piece S D) (dst : B → Piece S D) : Prop :=
+  ∀ ha, ∃ hb, PieceProof (src ha) (dst hb)
+
+theorem Uniform.identity {A : Prop} (src : A → Piece S D) : Uniform src src :=
+  fun ha => ⟨ha, .identity _⟩
+
+theorem Uniform.trans {A B C : Prop} {src : A → Piece S D} {mid : B → Piece S D}
+    {dst : C → Piece S D} (ab : Uniform src mid) (bc : Uniform mid dst) : Uniform src dst := by
+  intro ha
+  obtain ⟨hb, first⟩ := ab ha
+  obtain ⟨hc, second⟩ := bc hb
+  exact ⟨hc, first.trans second⟩
+
+theorem Uniform.no_empty_middle {src : True → Piece S D} {mid : False → Piece S D} :
+    ¬ Uniform src mid := by
+  intro h
+  obtain ⟨impossible,_⟩ := h trivial
+  exact impossible
+
 /-- Pair contiguous fields, including any intervening gaps as explicit
 pieces. Equal widths in the prefix establish equal offsets in the tail. -/
 theorem PieceProof.fields (ab : PieceProof a b) (cd : PieceProof c d) :
@@ -114,6 +137,24 @@ structure Describes (x : Endpoint P S D lower caller) (a : Piece S D) : Prop whe
   reads : ∀ bs, x.admits bs ↔ bs.length = a.width ∧ a.reads bs 0
   parts : issued x.repr.read x.plan = a.parts
 
+/-- Whole-value decoder laws by themselves say nothing about how a
+piece behaves at a nonzero offset. A field description additionally
+relates every window of the enclosing storage to that same decoder. -/
+def LocalDescription (x : Endpoint P S D lower caller) (a : Piece S D) : Prop :=
+  ∀ bs i, a.reads bs i ↔ x.admits ((bs.drop i).take a.width)
+
+/-- A supplied child proof can move under any record prefix, including
+one whose width is still symbolic. This does not assume adjacent bytes
+are initialized. -/
+theorem PieceProof.embed (h : Transport x y) (src : Describes x a) (dst : Describes y b)
+    (left : LocalDescription x a) (right : LocalDescription y b) : PieceProof a b := by
+  have width := src.width.symm.trans (h.extent.trans dst.width)
+  refine ⟨width, ?_, src.parts.symm.trans (h.parts.trans dst.parts)⟩
+  intro bs i ok
+  apply (right bs i).mpr
+  rw [← width]
+  exact h.accepts _ ((left bs i).mp ok)
+
 theorem PieceProof.transport (ab : PieceProof a b)
     (src : Describes x a) (dst : Describes y b) (typed : S.Vs.hasTy x.val (lower x.ty)) :
     Transport x y := by
@@ -122,5 +163,61 @@ theorem PieceProof.transport (ab : PieceProof a b)
   intro bs ok
   obtain ⟨len, h⟩ := (src.reads bs).mp ok
   exact (dst.reads bs).mpr ⟨len.trans ab.width, ab.reads bs 0 h⟩
+
+
+/-- The parent may describe a visible field by the child's own endpoint.
+This constructor includes every actual duty of the child. A field with a
+separate nominal seal, a destructor or a different value cannot match it. -/
+def Endpoint.asField (x : Endpoint P S D lower caller) : Occurrence S D :=
+  ⟨x.ty, x.val, (allFields x.repr.read 0 x.repr.fields).flatMap Occurrence.duties⟩
+
+/-- A fold of local, caller-authorized openings. Even a child with no
+issued parts has to justify its actual holdings and duties. -/
+inductive Expand (P : Program) (lower : Ty → S.Vs.Ty) (caller : Option String) :
+    List (Occurrence S D) → List (Occurrence S D) → Prop where
+  | intact (xs) : Expand P lower caller xs xs
+  | field (child : Endpoint P S D lower caller) {xs ys zs} :
+      Expand P lower caller (issued child.repr.read child.plan) xs →
+      Expand P lower caller ys zs →
+      Expand P lower caller (child.asField :: ys) (xs ++ zs)
+  | keep (q : Occurrence S D) {xs ys} : Expand P lower caller xs ys →
+      Expand P lower caller (q :: xs) (q :: ys)
+
+theorem Expand.keeps {xs ys : List (Occurrence S D)} (h : Expand P lower caller xs ys) :
+    big xs Occurrence.stakes = big ys Occurrence.stakes ∧
+    xs.flatMap Occurrence.duties = ys.flatMap Occurrence.duties := by
+  induction h with
+  | intact => exact ⟨rfl,rfl⟩
+  | keep q _ tail =>
+    simp only [List.flatMap_cons, big_cons, tail.1, tail.2, and_self]
+  | field child _ _ piece tail =>
+    obtain ⟨stake, duties⟩ := child.repr.keeps child.checked
+    have head : child.asField.stakes = big (issued child.repr.read child.plan) Occurrence.stakes :=
+      stake
+    have marks : child.asField.duties =
+        (issued child.repr.read child.plan).flatMap Occurrence.duties := duties
+    simp only [List.flatMap_cons, List.flatMap_append, big_cons, big_append,
+      head, marks, piece.1, piece.2, tail.1, tail.2, and_self]
+
+/-- Conservation for nested constructors, including one-sided opening of
+a transparent newtype. Exact matching of the expanded leaves is required
+in addition to successful decoding. -/
+theorem PieceProof.nested {xs ys : List (Occurrence S D)} (h : PieceProof a b)
+    (src : Expand P lower caller (issued x.repr.read x.plan) xs)
+    (dst : Expand P lower caller (issued y.repr.read y.plan) ys)
+    (left : xs = a.parts) (right : ys = b.parts)
+    (mem : Mem S.Vs) (frame : Holding S.F)
+    (inv : Inv S ⟨mem, join (S.gst (S.Vs.ghost x.val)) frame⟩) :
+    Inv S ⟨mem, join (S.gst (S.Vs.ghost y.val)) frame⟩ ∧
+    x.asField.duties = y.asField.duties := by
+  have same := left.trans (h.parts.trans right.symm)
+  obtain ⟨sa, da⟩ := x.repr.keeps x.checked
+  obtain ⟨sb, db⟩ := y.repr.keeps y.checked
+  have stake := sa.trans (src.keeps.1.trans ((congrArg (fun l => big l Occurrence.stakes) same).trans
+    (dst.keeps.1.symm.trans sb.symm)))
+  rw [← stake]
+  refine ⟨inv, ?_⟩
+  exact da.trans (src.keeps.2.trans ((congrArg (fun l => l.flatMap Occurrence.duties) same).trans
+    (dst.keeps.2.symm.trans db.symm)))
 
 end Proverb.CoreSpec.Kernel.Protection
