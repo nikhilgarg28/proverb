@@ -1,0 +1,235 @@
+//! `db/version_edit.cc`: the decoder of a manifest record. It comes from a
+//! file, so nothing in it can be trusted.
+use std::perm::{Abort, Heap};
+
+use crate::util::coding::{coding_get_prefixed, coding_get_varint32, coding_get_varint64};
+
+import c "version_edit_c.h" {
+    /// A `leveldb::VersionEdit`, whose fields hold C++ containers.
+    pub struct edit_fields;
+
+    trusted "sets the comparator name"
+    fn edit_set_comparator(e: &mut edit_fields, name: &[u8]) needs(&Heap, &Abort);
+
+    trusted "sets the log number"
+    fn edit_set_log_number(e: &mut edit_fields, n: u64);
+
+    trusted "sets the previous log number"
+    fn edit_set_prev_log_number(e: &mut edit_fields, n: u64);
+
+    trusted "sets the next file number"
+    fn edit_set_next_file(e: &mut edit_fields, n: u64);
+
+    trusted "sets the last sequence number"
+    fn edit_set_last_sequence(e: &mut edit_fields, n: u64);
+
+    trusted "appends a copy of the key"
+    fn edit_add_compact_pointer(e: &mut edit_fields, level: u32, key: &[u8])
+        needs(&Heap, &Abort);
+
+    trusted "adds to the set of deleted files"
+    fn edit_remove_file(e: &mut edit_fields, level: u32, number: u64) needs(&Heap, &Abort);
+
+    trusted "appends a file with copies of the two keys"
+    fn edit_add_file(
+        e: &mut edit_fields,
+        level: u32,
+        number: u64,
+        file_size: u64,
+        smallest: &[u8],
+        largest: &[u8],
+    ) needs(&Heap, &Abort);
+}
+
+/// How decoding ended: `DONE`, or what was wrong.
+const DONE: u8 = 0;
+
+const BAD_COMPARATOR: u8 = 1;
+
+const BAD_LOG_NUMBER: u8 = 2;
+
+const BAD_PREV_LOG_NUMBER: u8 = 3;
+
+const BAD_NEXT_FILE: u8 = 4;
+
+const BAD_LAST_SEQUENCE: u8 = 5;
+
+const BAD_COMPACT_POINTER: u8 = 6;
+
+const BAD_DELETED_FILE: u8 = 7;
+
+const BAD_NEW_FILE: u8 = 8;
+
+const UNKNOWN_TAG: u8 = 9;
+
+const BAD_TAG: u8 = 10;
+
+/// `config::kNumLevels`.
+const LEVELS: u32 = 7;
+
+/// A number read at `end`, which is where the next field starts.
+#[derive(Copy, Discard)]
+struct Number {
+    ok: bool,
+    value: u64,
+    end: usize,
+}
+
+/// A string read at `start..end`.
+#[derive(Copy, Discard)]
+struct Span {
+    ok: bool,
+    start: usize,
+    end: usize,
+}
+
+fn number(s: &[u8], at: usize) -> (r: Number) needs(@(at <= s.len())) gives(@(r.end <= s.len())) {
+    let rest = &s[at..];
+    let n = coding_get_varint64(&rest);
+    if n.len == 0 {
+        return Number { ok: false, value: 0, end: at };
+    }
+    Number { ok: true, value: n.value, end: at + n.len }
+}
+
+/// A level: a number below `LEVELS`, in at most five bytes.
+fn level(s: &[u8], at: usize) -> (r: Number) needs(@(at <= s.len())) gives(@(r.end <= s.len())) {
+    let rest = &s[at..];
+    let n = coding_get_varint32(&rest);
+    if n.len == 0 {
+        return Number { ok: false, value: 0, end: at };
+    }
+    if n.value >= LEVELS {
+        return Number { ok: false, value: 0, end: at };
+    }
+    Number { ok: true, value: n.value as u64, end: at + n.len }
+}
+
+fn string(s: &[u8], at: usize) -> (r: Span)
+    needs(@(at <= s.len()))
+    gives(@(r.start <= r.end), @(r.end <= s.len()))
+{
+    let rest = &s[at..];
+    let p = coding_get_prefixed(&rest);
+    if !p.ok {
+        return Span { ok: false, start: at, end: at };
+    }
+    Span { ok: true, start: at + p.start, end: at + p.start + p.len as usize }
+}
+
+/// An internal key, which can't be empty.
+fn key(s: &[u8], at: usize) -> (r: Span)
+    needs(@(at <= s.len()))
+    gives(@(r.start <= r.end), @(r.end <= s.len()))
+{
+    let k = string(&s, at);
+    if k.start == k.end {
+        return Span { ok: false, start: k.start, end: k.end };
+    }
+    k
+}
+
+/// Puts what `s` records into `e`.
+pub extern fn version_edit_decode(s: &[u8], e: &mut edit_fields) -> u8 needs(&Heap, &Abort) {
+    let mut at = 0usize;
+    while at < s.len() {
+        let rest = &s[at..];
+        let t = coding_get_varint32(&rest);
+        if t.len == 0 {
+            return BAD_TAG;
+        }
+        let tag = t.value;
+        let from = at + t.len;
+        if tag == 1 {
+            let name = string(&s, from);
+            if !name.ok {
+                return BAD_COMPARATOR;
+            }
+            edit_set_comparator(&mut e, &s[name.start..name.end]);
+            at = name.end;
+        } else if tag == 2 {
+            let n = number(&s, from);
+            if !n.ok {
+                return BAD_LOG_NUMBER;
+            }
+            edit_set_log_number(&mut e, n.value);
+            at = n.end;
+        } else if tag == 9 {
+            let n = number(&s, from);
+            if !n.ok {
+                return BAD_PREV_LOG_NUMBER;
+            }
+            edit_set_prev_log_number(&mut e, n.value);
+            at = n.end;
+        } else if tag == 3 {
+            let n = number(&s, from);
+            if !n.ok {
+                return BAD_NEXT_FILE;
+            }
+            edit_set_next_file(&mut e, n.value);
+            at = n.end;
+        } else if tag == 4 {
+            let n = number(&s, from);
+            if !n.ok {
+                return BAD_LAST_SEQUENCE;
+            }
+            edit_set_last_sequence(&mut e, n.value);
+            at = n.end;
+        } else if tag == 5 {
+            let l = level(&s, from);
+            if !l.ok {
+                return BAD_COMPACT_POINTER;
+            }
+            let k = key(&s, l.end);
+            if !k.ok {
+                return BAD_COMPACT_POINTER;
+            }
+            edit_add_compact_pointer(&mut e, u32::truncate(l.value), &s[k.start..k.end]);
+            at = k.end;
+        } else if tag == 6 {
+            let l = level(&s, from);
+            if !l.ok {
+                return BAD_DELETED_FILE;
+            }
+            let n = number(&s, l.end);
+            if !n.ok {
+                return BAD_DELETED_FILE;
+            }
+            edit_remove_file(&mut e, u32::truncate(l.value), n.value);
+            at = n.end;
+        } else if tag == 7 {
+            let l = level(&s, from);
+            if !l.ok {
+                return BAD_NEW_FILE;
+            }
+            let n = number(&s, l.end);
+            if !n.ok {
+                return BAD_NEW_FILE;
+            }
+            let size = number(&s, n.end);
+            if !size.ok {
+                return BAD_NEW_FILE;
+            }
+            let smallest = key(&s, size.end);
+            if !smallest.ok {
+                return BAD_NEW_FILE;
+            }
+            let largest = key(&s, smallest.end);
+            if !largest.ok {
+                return BAD_NEW_FILE;
+            }
+            edit_add_file(
+                &mut e,
+                u32::truncate(l.value),
+                n.value,
+                size.value,
+                &s[smallest.start..smallest.end],
+                &s[largest.start..largest.end],
+            );
+            at = largest.end;
+        } else {
+            return UNKNOWN_TAG;
+        }
+    }
+    DONE
+}

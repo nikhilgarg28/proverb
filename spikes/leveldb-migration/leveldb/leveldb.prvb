@@ -9,6 +9,8 @@ pub mod db {
 
     pub mod log_writer;
 
+    pub mod version_edit;
+
     pub mod write_batch;
 }
 
