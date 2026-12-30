@@ -1,7 +1,8 @@
 # Implement a trait for a type that has no value in proofs
 
 - **Kind:** design
-- **Status:** open
+- **Status:** closed
+- **Closed by:** PR #1037
 - **Blocks:** traits for structs with a function field
 - **Rules:** `core.check.trait`, `types.snapshot.recursive`
 
@@ -45,3 +46,8 @@ case works since the build of RFC 0108's third step, which has a test for it.
 trait that says which types a `static` may have. So the case of a function
 field has a use, and it isn't urgent: nothing is built before RFC 0134 is
 accepted. The other two shapes have no known use there.
+
+### 2026-12-30, built
+
+The owner chose option (a) on 2026-12-29. It is built with `Nat` itself as the
+stand-in, in place of a new named type, so nothing new is declared.
