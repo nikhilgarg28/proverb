@@ -157,9 +157,6 @@ impl Expansion {
         let resolved = next.resolve(&mut rounds);
         let outcome = next.finish(rounds, resolved);
         if outcome.is_complete(&next) {
-            for file in &*next.from.files {
-                next.trace.alias(file);
-            }
             next.verify(options, prefix, &next.from, &next.from_wrappers)?;
         }
         Ok((next, outcome))
@@ -300,7 +297,7 @@ impl Expansion {
             if !places.iter().any(inside) && (hit.is_empty() || !made()) {
                 continue;
             }
-            if self.trace.joins(item, |name| source.text(name)) {
+            if splice::offers(item) {
                 return None;
             }
             owners.push(item.span().start);
