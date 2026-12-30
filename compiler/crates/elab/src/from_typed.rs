@@ -1660,6 +1660,17 @@ impl Env {
         // runtime functions without proof parameters leave no work here
         // after their header has been recorded.
         let mut aggregates = Vec::new();
+        // The `Drop` trait's path, wherever its declaration stands: a `drop`
+        // of an implementation for a type with no declaration of its own
+        // (a tuple) is a drop function too.
+        let drop_traits: std::collections::BTreeSet<&str> = decls
+            .iter()
+            .filter_map(|d| {
+                let d = d.borrow();
+                (d.lang.as_deref() == Some("drop") && matches!(d.kind, t::DeclKind::Trait(_)))
+                    .then(|| d.path_of(d.path))
+            })
+            .collect();
         let snapshots = env.model_snapshots(decls);
         let mut implementations = Vec::new();
         let mut traits = Vec::new();
@@ -1804,6 +1815,11 @@ impl Env {
                 t::DeclKind::Impl(i) => {
                     if let Some(tr) = &i.r#trait {
                         implementations.push((d, i, tr));
+                        if drop_traits.contains(d.path_of(tr.r#trait)) {
+                            for (_, f) in &i.members {
+                                env.drop_fns.insert(d.path_of(*f).to_string());
+                            }
+                        }
                     }
                     let path = path.to_string();
                     let members: BTreeMap<String, String> = i
