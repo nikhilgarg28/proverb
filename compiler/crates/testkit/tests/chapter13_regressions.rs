@@ -410,8 +410,8 @@ fn explicit_receivers_and_trait_qualifiers_keep_their_requirements() {
         ),
         (
             "161db635ea40e9f6cda4",
-            "P0300",
-            "Deref target",
+            "P0200",
+            "of a type that leads to one",
             "Handle",
             "Bag",
         ),

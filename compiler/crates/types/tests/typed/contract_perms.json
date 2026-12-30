@@ -62,12 +62,12 @@
 {
   "path": 0,
   "paths": [
-    "contract_perms::impl#de6eec9bab197cc6ec40aa919f0ef13b35c1710373a266adc92b07cc0f15c29f",
+    "contract_perms::impl#56890c3e942e8adcbdcb75c6aa450aea03fbe0bc53c1c35ec4e028be355ae7f0",
     "contract_perms::Assurance",
     "contract_perms::Asserted",
     "std::perm::Abort",
     "foundation::perm::Fungible",
-    "std::perm::impl#53e8c67be793b85900c6547d68d79b1a4acbe9c4fb8e250259c8d7cdb52ab094"
+    "std::perm::impl#5970a65f4bd7c48b3ed32194c3e46b2d927b1518f6c216eb7b22b58fb04f7a43"
   ],
   "file": 80,
   "module": "contract_perms",
@@ -239,7 +239,7 @@
     "std::perm::Abort",
     "contract_perms::guarded",
     "contract_perms::Asserted",
-    "contract_perms::impl#de6eec9bab197cc6ec40aa919f0ef13b35c1710373a266adc92b07cc0f15c29f"
+    "contract_perms::impl#56890c3e942e8adcbdcb75c6aa450aea03fbe0bc53c1c35ec4e028be355ae7f0"
   ],
   "file": 80,
   "module": "contract_perms",

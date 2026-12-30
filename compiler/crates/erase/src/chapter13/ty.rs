@@ -550,6 +550,15 @@ impl<'p> Cx<'p> {
         params: &[c::TyParam],
         scope: &[c::TyParam],
     ) -> Ty {
+        // A bare parameter has no evidence to annotate or substitute.
+        // Normalize its replacement in the caller's scope, as below.
+        if let Ty::Param { name } = t {
+            let replaced = c::kernel::lookup(s, name.as_str()).unwrap_or(t);
+            debug_assert!(c::exactly(
+                || *replaced == self.subst_ty_ev(t, s, evs, params)
+            ));
+            return self.norm(replaced, scope, &[]);
+        }
         if self.concrete(t) {
             debug_assert!(c::exactly(|| {
                 *t == self.norm(&self.subst_ty_ev(t, s, evs, params), scope, &[])
@@ -832,16 +841,19 @@ impl<'p> Cx<'p> {
                 evidence,
             } => {
                 let ts = all(args);
-                let kept = Ty::Assoc {
+                // A projection resolved by implementation evidence never
+                // needs a copy of the normalized arguments.
+                let kept = || Ty::Assoc {
                     r#trait: *r#trait,
                     name: *name,
-                    args: ts.clone().into(),
+                    args: ts.as_slice().into(),
                     indices: indices.clone(),
                     evidence: evidence.clone(),
                 };
                 match ts.split_first() {
-                    None => kept,
+                    None => kept(),
                     Some((recv @ Ty::Param { name: a }, rest)) => {
+                        let kept = kept();
                         // a binding that leads back to a projection being
                         // replaced leaves it as written, so normalizing ends
                         if seen.contains(&kept) {
@@ -876,12 +888,12 @@ impl<'p> Cx<'p> {
                     Some(_) if matches!(evidence.0.first(), Some(c::Ev::Impl { .. })) => {
                         match self.ev_assoc(&evidence.0[0], name) {
                             Some(u) => self.norm_seeing(&u, scope, seen, merged),
-                            None => kept,
+                            None => kept(),
                         }
                     }
                     // a bound's, or one without evidence, stays as it is:
                     // no implementation is looked for
-                    Some(_) => kept,
+                    Some(_) => kept(),
                 }
             }
             _ => t.clone(),

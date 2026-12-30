@@ -3,13 +3,14 @@
 
 use super::check::BodyFills;
 use super::lookup::{Named, declared};
-use super::naming::{Naming, Row, Table, found_by};
+use super::naming::{Naming, Numbers, Part, Row, Table, found_by};
 use super::{FnSig, Impl, Program, exactly};
 use crate::intern::{FxMap, FxSet};
 use crate::layered::LayeredVec;
 use crate::proof_kernel::Definitions;
 use proverb_store::terms::Store;
 use std::cell::Cell;
+use std::sync::Arc;
 
 /// A program with the kernel definitions that it was checked with, which
 /// can be more than its own.
@@ -249,9 +250,10 @@ impl Naming {
         pinned: &Program,
         now: Revision<'_>,
         proofs: &FxMap<String, BodyFills>,
+        threads: usize,
     ) -> Self {
-        let mut naming = Self::default();
         let p = now.program;
+        let mut rows = vec![];
         for (table, len, from) in [
             (
                 Table::Inductive,
@@ -273,11 +275,25 @@ impl Naming {
             (Table::Erased, p.erased_fns.len(), pinned.erased_fns.len()),
             (Table::Body, p.bodies.len(), pinned.bodies.len()),
         ] {
-            for i in from..len {
-                naming.update(st, library, (table, i), now, proofs);
-            }
+            rows.extend((from..len).map(|i| (table, i)));
         }
-        naming
+        // Every question asks each part, so there are few of them.
+        let size = rows.len().div_ceil(64).max(1024);
+        let count = rows.len().div_ceil(size).max(1);
+        // Each part puts trees into a store of its own over this one.
+        let shared = Arc::new(std::mem::take(st));
+        let parts = proverb_work::map_items(count, threads, |i| {
+            let mut own = Store::over_sealed(shared.clone());
+            let mut part = Part::default();
+            for &at in rows.iter().skip(i * size).take(size) {
+                if let Some(found) = part.numbers.of(&mut own, library, at, now, proofs) {
+                    part.set(at, found);
+                }
+            }
+            part
+        });
+        *st = Arc::into_inner(shared).expect("no part keeps the store");
+        Self(parts)
     }
 
     /// Note what stands at a position now.
@@ -289,35 +305,49 @@ impl Naming {
         now: Revision<'_>,
         proofs: &FxMap<String, BodyFills>,
     ) {
+        let part = self.part(at);
+        match part.numbers.of(st, library, at, now, proofs) {
+            Some(names) => part.set(at, names),
+            None => part.remove(at),
+        }
+    }
+}
+
+impl Numbers {
+    /// The names in the row at a position, if there is one.
+    fn of(
+        &mut self,
+        st: &mut Store,
+        library: u32,
+        at: Row,
+        now: Revision<'_>,
+        proofs: &FxMap<String, BodyFills>,
+    ) -> Option<Box<[u32]>> {
         let p = now.program;
         let (table, i) = at;
-        macro_rules! set {
+        macro_rules! read {
             ($rows:expr) => {
-                match $rows.get(i) {
-                    Some(row) => self.set(st, library, at, row, std::iter::empty()),
-                    None => self.remove(at),
-                }
+                $rows
+                    .get(i)
+                    .map(|row| self.read(st, library, row, std::iter::empty()))
             };
         }
         match table {
-            Table::Inductive => set!(p.inductives),
-            Table::Definition => set!(now.definitions.0),
-            Table::Struct => set!(p.structs),
-            Table::Enum => set!(p.enums),
-            Table::Snap => set!(p.snaps),
-            Table::Trait => set!(p.traits),
-            Table::Impl => set!(p.impls),
-            Table::Fn => set!(p.fns),
-            Table::Static => set!(p.statics),
-            Table::Erased => set!(p.erased_fns),
-            Table::Body => match p.bodies.get(i) {
-                Some(row) => {
-                    let found = proofs.get(row.name()).into_iter();
-                    let found = found.flat_map(BodyFills::terms);
-                    self.set(st, library, at, &*row.read(), found)
-                }
-                None => self.remove(at),
-            },
+            Table::Inductive => read!(p.inductives),
+            Table::Definition => read!(now.definitions.0),
+            Table::Struct => read!(p.structs),
+            Table::Enum => read!(p.enums),
+            Table::Snap => read!(p.snaps),
+            Table::Trait => read!(p.traits),
+            Table::Impl => read!(p.impls),
+            Table::Fn => read!(p.fns),
+            Table::Static => read!(p.statics),
+            Table::Erased => read!(p.erased_fns),
+            Table::Body => p.bodies.get(i).map(|row| {
+                let found = proofs.get(row.name()).into_iter();
+                let found = found.flat_map(BodyFills::terms);
+                self.read(st, library, &*row.read(), found)
+            }),
         }
     }
 }

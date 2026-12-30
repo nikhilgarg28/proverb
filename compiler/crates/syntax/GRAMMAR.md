@@ -42,6 +42,7 @@ either; `list(x)` is zero or more `x` separated by `,` with an optional
   each run of text (escapes, `{{` and `}}` included), each hole as `{`,
   the tokens of its place, the format from its `:` to before its `}` as
   one token, and `}`, then the closing `"`. It too ends on its line.
+- `.*` is one token, and `.**` is an error: a space goes after `.*`.
 - `<`, `>`, `&` and `|` are always tokens of one character. Two that touch
   are read as one operator (`<<`, `>=`, `&&`, `||`, `<==>`) where an
   operator can stand.
@@ -192,11 +193,11 @@ From loosest to tightest. Operators on one line hold equally.
 | `+` `-` | to the left |
 | `*` `/` `%` | to the left |
 | `as` type | to the left |
-| prefix `-` `!` `*` `&` `&mut` `take` | |
-| postfix: call, index, `.name`, `.name(..)`, `?`, `#(..)`, `@ proof` | |
+| prefix `-` `!` `&` `&mut` `take` | |
+| postfix: call, index, `.name`, `.name(..)`, `.*`, `?`, `#(..)`, `@ proof` | |
 
 ```
-prefix      = (`-` | `!` | `*` | `&` `mut`? | `take`) prefix
+prefix      = (`-` | `!` | `&` `mut`? | `take`) prefix
             | `..` expr? | `..=` expr
             | (`move` | captures)? `|` list(alternative (`:` type)?) `|` (`->` type)?
               (needs block | expr)               -- a closure; needs only outside a condition or subject
@@ -207,6 +208,7 @@ postfix     = atom ( `(` list(expr) `)`
                    | `[` expr `]`
                    | `.` name generic-args? (`(` list(expr) `)`)?
                    | `.` number
+                   | `.*`                            -- the value that it leads to
                    | `?`
                    | entries                         -- permissions and proofs passed
                    | `@` ( name | `_` | `(` list(expr) `)` )   -- the proof it is built from
@@ -576,7 +578,8 @@ fn reasoning() {
 
 ```proverb
 fn update() {
-    x = *p as u32;
+    x = p.* as u32;
+    p.*.at[1] = r.*[0] * r.*.*;
     x += 1 by proof;
     x -= 2;
     x *= 3;
