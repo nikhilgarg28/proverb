@@ -27,7 +27,7 @@ impl Code {
     /// Also returns where this process has it. Only the parts that are written
     /// to take memory.
     pub fn new(size: u64) -> Result<(Self, NonNull<u8>)> {
-        let fd = memfd(size)?;
+        let fd = memfd("jitter-text", size)?;
         // SAFETY: A new mapping, which overlaps nothing.
         let start = unsafe { map_alias(&fd, size.try_into()?)? };
         Ok((Self(fd), start))
@@ -72,15 +72,16 @@ pub(crate) unsafe fn map_lent(code: &OwnedFd, at: u64, size: u64) -> Result<()> 
     unsafe { map_fixed(code, at, size, ProtFlags::READ | ProtFlags::EXEC) }
 }
 
-fn memfd(size: u64) -> Result<OwnedFd> {
-    let fd = memfd_create("jitter", MemfdFlags::CLOEXEC)?;
+/// A list of what a process has mapped shows the name.
+fn memfd(name: &str, size: u64) -> Result<OwnedFd> {
+    let fd = memfd_create(name, MemfdFlags::CLOEXEC)?;
     ftruncate(&fd, size)?;
     Ok(fd)
 }
 
 /// Memory that this process writes to and others read.
 pub(crate) fn data(size: usize) -> Result<(OwnedFd, NonNull<u8>)> {
-    let fd = memfd(size as u64)?;
+    let fd = memfd("jitter-slots", size as u64)?;
     let access = ProtFlags::READ | ProtFlags::WRITE;
     // SAFETY: A new mapping at an address of the kernel's choice.
     let start = unsafe { mmap(null_mut(), size, access, MapFlags::SHARED, &fd, 0)? };
@@ -89,7 +90,7 @@ pub(crate) fn data(size: usize) -> Result<(OwnedFd, NonNull<u8>)> {
 
 /// The same with these bytes, which nothing changes any more.
 pub(crate) fn data_of(bytes: &[u8]) -> Result<OwnedFd> {
-    let mut file = File::from(memfd_create("jitter", MemfdFlags::CLOEXEC)?);
+    let mut file = File::from(memfd_create("jitter-slots", MemfdFlags::CLOEXEC)?);
     file.write_all(bytes)?;
     Ok(file.into())
 }
