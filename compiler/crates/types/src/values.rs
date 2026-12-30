@@ -5,10 +5,10 @@
 use crate::arithmetic;
 use crate::codes;
 use crate::constants::{self, ConstCx, ConstValue};
-use crate::count::{NoCount, sole};
+use crate::count::{NoCount, computed, is_const, sole};
 use crate::items::{Generic, GenericKind, last_segment};
 use crate::ty::{Form, IntTy, Kind, List, Std, Store, Ty, View};
-use proverb_resolve::{Def, FileId};
+use proverb_resolve::{Def, FileId, LocalKind};
 use proverb_syntax::{Diagnostic, Kind as K, Node};
 use proverb_typed as t;
 
@@ -46,10 +46,13 @@ pub(crate) fn read<S: Store>(
     if n.kind().is_type_node() && !matches!(n.kind(), K::PathType) {
         return Err(not_a_value(cx, file, n));
     }
-    let (value, found) =
-        constants::const_argument(cx, store.view(), (file, n), of).map_err(|e| cx.why(file, n, e))?;
-    let mismatch = |found: String| {
-        let want = crate::show_in(cx.reader, &*store, &[], of);
+    if let Some((name, at)) = names_parameter(cx, file, n) {
+        return Err(computed(name, at));
+    }
+    let (value, found) = constants::const_argument(cx, store.view(), (file, n), of)
+        .map_err(|e| cx.why(file, n, e))?;
+    let mismatch = |store: &S, found: String| {
+        let want = crate::show_in(cx.reader, store, &[], of);
         wrong(Diagnostic::new(
             codes::MISMATCH,
             format!("expected `{want}`, found {found}"),
@@ -58,9 +61,8 @@ pub(crate) fn read<S: Store>(
         ))
     };
     if let Some(found) = found {
-        return Err(mismatch(found));
+        return Err(mismatch(store, found));
     }
-    let what = describe(&value);
     match hold(cx, store, &value, of) {
         Ok(ty) => Ok(ty),
         Err(Misfit::Range(value, int)) => {
@@ -72,34 +74,60 @@ pub(crate) fn read<S: Store>(
             let d = arithmetic::no_value(&written, n.span(), int, cx.target, why);
             Err(wrong(d))
         }
-        Err(Misfit::Kind) => Err(match what {
-            Some(what) => {
-                let want = crate::show_in(cx.reader, &*store, &[], of);
-                wrong(Diagnostic::new(
-                    codes::MISMATCH,
-                    format!("expected `{want}`, found {what}"),
-                    n.span(),
-                    format!("this is {what}"),
-                ))
-            }
-            None => NoCount::Open,
-        }),
+        Err(Misfit::Kind(found, part)) if part == of => Err(mismatch(store, found)),
+        Err(Misfit::Kind(found, part)) => {
+            let part = crate::show_in(cx.reader, &*store, &[], part);
+            Err(wrong(Diagnostic::new(
+                codes::MISMATCH,
+                format!("expected `{part}`, found {found}"),
+                n.span(),
+                format!("this holds {found} where a `{part}` is needed"),
+            )))
+        }
         Err(Misfit::Open) => Err(NoCount::Open),
     }
 }
 
-/// What a value is, as an error says it.
-fn describe(value: &ConstValue) -> Option<&'static str> {
-    Some(match value {
-        ConstValue::Int(_) => "an integer",
-        ConstValue::Char(_) => "a `char`",
-        ConstValue::Bool(_) => "a `bool`",
-        ConstValue::Tuple(_) => "a tuple",
-        ConstValue::Array(_) | ConstValue::Repeat(..) => "an array",
-        ConstValue::Text(_) => "a `str`",
-        ConstValue::Placed(..) | ConstValue::Static(..) => "a `Static`",
-        ConstValue::Struct(_) | ConstValue::Variant(..) => return None,
-    })
+/// A const parameter that the argument `n` computes with, and where.
+fn names_parameter<'a>(
+    cx: ConstCx<'a, '_>,
+    file: FileId,
+    n: Node<'a>,
+) -> Option<(&'a str, Node<'a>)> {
+    if matches!(n.kind(), K::PathExpr | K::PathType)
+        && let Some(last) = last_segment(n)
+        && let Some(Def::Local(l)) = cx.reader.def(file, last.index())
+        && l.kind == LocalKind::Generic
+        && is_const(cx.reader, file, l.decl)
+    {
+        return Some((last.text(cx.reader.text(file)), n));
+    }
+    n.children().find_map(|c| names_parameter(cx, file, c))
+}
+
+/// What `value` is, where no value of the type `of` is written.
+fn misfit(value: &ConstValue, of: Ty) -> Misfit {
+    let count = |n: usize, one: &str| match n {
+        1 => format!("1 {one}"),
+        n => format!("{n} {one}s"),
+    };
+    Misfit::Kind(
+        match value {
+            ConstValue::Int(_) => "an integer".into(),
+            ConstValue::Char(_) => "a `char`".into(),
+            ConstValue::Bool(_) => "a `bool`".into(),
+            ConstValue::Tuple(parts) => format!("a tuple of {}", count(parts.len(), "value")),
+            ConstValue::Array(parts) => format!("an array of {}", count(parts.len(), "element")),
+            ConstValue::Repeat(_, Some(n)) => {
+                format!("an array of {}", count(*n as usize, "element"))
+            }
+            ConstValue::Repeat(_, None) => "an array".into(),
+            ConstValue::Text(_) => "a `str`".into(),
+            ConstValue::Placed(..) | ConstValue::Static(..) => "a `Static`".into(),
+            ConstValue::Struct(_) | ConstValue::Variant(..) => return Misfit::Open,
+        },
+        of,
+    )
 }
 
 fn not_a_value(cx: ConstCx<'_, '_>, file: FileId, n: Node<'_>) -> NoCount {
@@ -119,8 +147,8 @@ fn not_a_value(cx: ConstCx<'_, '_>, file: FileId, n: Node<'_>) -> NoCount {
 enum Misfit {
     /// a number out of the range of its integer type
     Range(i128, IntTy),
-    /// it is one of another kind of type
-    Kind,
+    /// it is one of another type than this
+    Kind(String, Ty),
     /// This compiler does not hold values of the type yet.
     Open,
 }
@@ -163,7 +191,7 @@ fn hold<S: Store>(
         }
         (ConstValue::Array(values), Kind::Array(elem, count)) => {
             if store.kind(count).number() != Some(values.len() as u64) {
-                return Err(Misfit::Kind);
+                return Err(misfit(value, of));
             }
             let mut parts = Vec::with_capacity(values.len());
             for value in values {
@@ -171,9 +199,13 @@ fn hold<S: Store>(
             }
             array(store, &parts)
         }
-        (ConstValue::Repeat(value, _), Kind::Array(elem, count)) => {
-            let part = hold(cx, store, value, elem)?;
-            match store.kind(count).number() {
+        (ConstValue::Repeat(part, written), Kind::Array(elem, count)) => {
+            let count = store.kind(count).number();
+            if written.zip(count).is_some_and(|(a, b)| a != b) {
+                return Err(misfit(value, of));
+            }
+            let part = hold(cx, store, part, elem)?;
+            match count {
                 Some(0) => array(store, &[]),
                 Some(_) => array(store, &[part]),
                 None => return Err(Misfit::Open),
@@ -198,7 +230,7 @@ fn hold<S: Store>(
             (Form::Handle, store.mk_list(&[content]))
         }
         (_, Kind::Adt(..) | Kind::Unknown | Kind::Error) => return Err(Misfit::Open),
-        _ => return Err(Misfit::Kind),
+        _ => return Err(misfit(value, of)),
     };
     Ok(store.mk(Kind::Value(of, form, parts)))
 }
@@ -216,14 +248,20 @@ fn array<S: Store>(store: &mut S, parts: &[Ty]) -> (Form, List) {
 
 /// The bits of a scalar with these parts.
 pub(crate) fn bits(types: View<'_>, parts: List) -> u128 {
-    let half = |i| types.kind(types.list(parts)[i]).number().map_or(0, u128::from);
+    let half = |i| {
+        types
+            .kind(types.list(parts)[i])
+            .number()
+            .map_or(0, u128::from)
+    };
     half(0) | half(1) << 64
 }
 
 /// The text of these bytes.
 pub(crate) fn text(types: View<'_>, parts: List) -> String {
     let byte = |i| types.kind(types.list(parts)[i]).number().unwrap_or(0) as u8;
-    String::from_utf8_lossy(&(0..types.list(parts).len()).map(byte).collect::<Vec<_>>()).into_owned()
+    String::from_utf8_lossy(&(0..types.list(parts).len()).map(byte).collect::<Vec<_>>())
+        .into_owned()
 }
 
 /// The value as the typed tree has it.
@@ -272,12 +310,11 @@ pub(crate) fn show(types: View<'_>, of: Ty, form: Form, parts: List) -> String {
     match (form, types.kind(of)) {
         (Form::Scalar, Kind::Bool) => (bits(types, parts) != 0).to_string(),
         (Form::Scalar, Kind::Char) => {
-            let c = char::from_u32(bits(types, parts) as u32).unwrap_or(char::REPLACEMENT_CHARACTER);
+            let c =
+                char::from_u32(bits(types, parts) as u32).unwrap_or(char::REPLACEMENT_CHARACTER);
             format!("{c:?}")
         }
-        (Form::Scalar, Kind::Int(int)) if int.signed() => {
-            (bits(types, parts) as i128).to_string()
-        }
+        (Form::Scalar, Kind::Int(int)) if int.signed() => (bits(types, parts) as i128).to_string(),
         (Form::Scalar, _) => bits(types, parts).to_string(),
         (Form::Text, _) => format!("{:?}", text(types, parts)),
         (Form::Handle, _) => part(0),

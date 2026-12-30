@@ -2213,7 +2213,8 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             if own == of || self.interner.kind(own) == Kind::Unknown {
                 return self.mk(Kind::Param(i as u32));
             }
-            let [want, found] = [of, own].map(|t| crate::show_in(self.reader, &*self.interner, &[], t));
+            let [want, found] =
+                [of, own].map(|t| crate::show_in(self.reader, &*self.interner, &[], t));
             return self.error(Diagnostic::new(
                 codes::MISMATCH,
                 format!("expected `{want}`, found `{found}`"),
@@ -6242,7 +6243,8 @@ fn implementation(
                     .collect()
             });
             let declared = generics_of(reader, *id);
-            let mut args = lower.generic_arguments(last_args(path), &declared, reader.item(*id).file);
+            let mut args =
+                lower.generic_arguments(last_args(path), &declared, reader.item(*id).file);
             if let Some(written) = last_args(path) {
                 let written = written
                     .children()

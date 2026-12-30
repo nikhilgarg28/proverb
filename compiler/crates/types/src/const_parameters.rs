@@ -24,7 +24,9 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic
     for i in sigs.pending_ids() {
         // the parameters of an implementation are reported at its head
         let f = &sigs.fns[i];
-        let outer = f.owner.map_or(0, |id| sigs.impls[id.0 as usize].generics.len());
+        let outer = f
+            .owner
+            .map_or(0, |id| sigs.impls[id.0 as usize].generics.len());
         let own = f.generics.get(outer..).unwrap_or_default();
         declared.push((Row::Function(i), f.file, own));
     }

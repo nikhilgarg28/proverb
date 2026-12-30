@@ -7014,7 +7014,9 @@ impl Types<'_> {
         for q in types.iter().filter(|q| q.r#const) {
             let image = q.ty.as_ref().map(|ty| self.value_image(ty));
             match image {
-                Some(ty) => out.extend(named(ty.map(|ty| (q.name.to_string(), ty)).into_iter().collect())),
+                Some(ty) => out.extend(named(
+                    ty.map(|ty| (q.name.to_string(), ty)).into_iter().collect(),
+                )),
                 None => out.extend(named(const_var_binders(w, &q.name).to_vec())),
             }
         }

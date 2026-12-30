@@ -5,7 +5,7 @@
 use crate::arithmetic::{self, Stop};
 use crate::codes;
 use crate::constants::{self, ConstCx, NoValue, Query, Spot};
-use crate::items::{Generic, last_segment, std_name};
+use crate::items::{Generic, Reader, last_segment, std_name};
 use crate::ty::{IntTy, Kind};
 use proverb_resolve::names::Standing;
 use proverb_resolve::{Def, FileId, ItemKind, LocalKind};
@@ -175,14 +175,8 @@ impl Evaluator<'_, '_> {
         let id = match def {
             Some(Def::Item(id)) => id,
             Some(Def::Local(l)) if l.kind == LocalKind::Generic => {
-                // a parameter's node comes before its name
-                let is_const = (0..l.decl)
-                    .rev()
-                    .map(|i| self.cx.reader.node(self.file, i).kind())
-                    .find(|k| matches!(k, K::ConstParam | K::GenericParam))
-                    == Some(K::ConstParam);
-                return Err(if is_const {
-                    self.computed(n)
+                return Err(if is_const(self.cx.reader, self.file, l.decl) {
+                    computed(n.text(self.cx.reader.text(self.file)), n)
                 } else {
                     self.not_a_value(n, "is a type parameter")
                 });
@@ -306,26 +300,32 @@ impl Evaluator<'_, '_> {
             .help("write a number, a constant or the name of a const parameter"),
         )
     }
+}
 
-    /// `N + 1`: no type computes with a const parameter
-    /// (`types.arg.const`).
-    fn computed(&self, n: Node<'_>) -> NoCount {
-        let name = n.text(self.cx.reader.text(self.file));
-        wrong(
-            Diagnostic::new(
-                codes::COMPUTED_CONST_ARGUMENT,
-                format!("cannot compute with the const parameter `{name}` in a type"),
-                n.span(),
-                format!("`{name}` has no value here"),
-            )
-            .note(format!(
-                "a const argument is `{name}` alone or an expression without const parameters, so that whether two types are equal never depends on arithmetic"
-            ))
-            .help(format!(
-                "declare another const parameter for the result, as in `const M: usize`, and state how it depends on `{name}` in `needs`"
-            )),
+/// Whether the generic parameter whose name is the node `decl` is a const one.
+pub(crate) fn is_const(reader: &Reader<'_>, file: FileId, decl: u32) -> bool {
+    // a parameter's node comes before its name
+    let mut kinds = (0..decl).rev().map(|i| reader.node(file, i).kind());
+    kinds.find(|k| matches!(k, K::ConstParam | K::GenericParam)) == Some(K::ConstParam)
+}
+
+/// `N + 1`: no type computes with the const parameter `name`, written at `n`
+/// (`types.arg.const`).
+pub(crate) fn computed(name: &str, n: Node<'_>) -> NoCount {
+    wrong(
+        Diagnostic::new(
+            codes::COMPUTED_CONST_ARGUMENT,
+            format!("cannot compute with the const parameter `{name}` in a type"),
+            n.span(),
+            format!("`{name}` has no value here"),
         )
-    }
+        .note(format!(
+            "a const argument is `{name}` alone or an expression without const parameters, so that whether two types are equal never depends on arithmetic"
+        ))
+        .help(format!(
+            "declare another const parameter for the result, as in `const M: usize`, and state how it depends on `{name}` in `needs`"
+        )),
+    )
 }
 
 fn wrong(d: Diagnostic) -> NoCount {

@@ -143,7 +143,8 @@ impl Types<'_> {
     /// The snapshot type of the values of a const parameter of the type `ty`
     /// of Core, which names no parameter.
     pub(super) fn value_image(&self, ty: &c::Ty) -> R<c::TmTree> {
-        self.core_shape(self.d.node, "", ty, &[], &[]).map(shape_type)
+        self.core_shape(self.d.node, "", ty, &[], &[])
+            .map(shape_type)
     }
 
     /// Whether `ty` is the type of a const parameter that is a number.

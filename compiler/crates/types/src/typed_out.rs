@@ -502,8 +502,13 @@ pub fn emit_impl(
     let path = e.path(impl_path(resolved, sigs, id));
     // its logical parameters: locals, which its types name
     let indices = e.logical_indices(decl, &imp.generics, &imp.generic_tys)?;
-    let (mut type_params, mut wheres) =
-        e.type_params(decl, (&imp.generics, &imp.generic_tys), &imp.bounds, Some(imp.self_ty), true)?;
+    let (mut type_params, mut wheres) = e.type_params(
+        decl,
+        (&imp.generics, &imp.generic_tys),
+        &imp.bounds,
+        Some(imp.self_ty),
+        true,
+    )?;
     let projections = crate::items::impl_projected(sigs, imp);
     let aliases = e.hide_projections(decl, &projections, &[], &mut type_params, &mut wheres)?;
     // a derived trait's one implementation: its functions are called
@@ -2013,8 +2018,13 @@ impl<'a> Emit<'a> {
             let local = self.declare(tree.node(g.decl), &g.name, ty, false);
             generic.push((local, None));
         }
-        let (mut type_params, mut wheres) =
-            self.type_params(decl, (&f.generics, &f.generic_tys), &f.bounds, f.self_ty, true)?;
+        let (mut type_params, mut wheres) = self.type_params(
+            decl,
+            (&f.generics, &f.generic_tys),
+            &f.bounds,
+            f.self_ty,
+            true,
+        )?;
         // the implementation's come first, after its own parameters: each
         // of its functions takes the parameters it has
         let of_impl = f.owner.map_or(0, |id| {
@@ -2063,7 +2073,7 @@ impl<'a> Emit<'a> {
                     logical: false,
                     maybe_foreign: false,
                     r#const: false,
-                of: None,
+                    of: None,
                 });
             }
         }
@@ -8692,7 +8702,8 @@ pub fn emit_prop(
     if sig.generics.iter().any(|g| g.kind != GenericKind::Type) {
         return unsupported(decl, "a proposition with a logical parameter in `<..>`");
     }
-    let (type_params, wheres) = e.type_params(decl, (&sig.generics, &[]), &sig.bounds, None, true)?;
+    let (type_params, wheres) =
+        e.type_params(decl, (&sig.generics, &[]), &sig.bounds, None, true)?;
     if !wheres.is_empty() {
         return unsupported(
             decl,
@@ -8853,7 +8864,13 @@ pub fn emit_adt(
     }
     // each parameter with the bounds whose receiver it is (`Asset<C:
     // Charter>`); a bound on another type has no place in a type's tree
-    let (mut type_params, wheres) = e.type_params(decl, (&adt.generics, &adt.generic_tys), &adt.bounds, None, true)?;
+    let (mut type_params, wheres) = e.type_params(
+        decl,
+        (&adt.generics, &adt.generic_tys),
+        &adt.bounds,
+        None,
+        true,
+    )?;
     if Some(adt.item) == sigs.foreign_adt {
         type_params.iter_mut().for_each(|p| p.maybe_foreign = true);
     }

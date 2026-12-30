@@ -144,12 +144,7 @@ type Heads<'a, 'r> = (
     proverb_target::Target,
 );
 
-type Scope<'g> = (
-    FileId,
-    &'g [Generic],
-    Option<Ty>,
-    Option<TraitApplication>,
-);
+type Scope<'g> = (FileId, &'g [Generic], Option<Ty>, Option<TraitApplication>);
 
 /// The default `node` of `parameter`, and what is wrong with it.
 fn read<S: Store>(
@@ -178,7 +173,10 @@ pub(crate) fn const_type(
     (file, p): (FileId, &Generic),
 ) -> Ty {
     let heads = (reader, &*sigs.short_heads, &sigs.aliases, sigs.target);
-    in_scope(heads, types, (file, &[], None, None), |lower| lower.const_type(file, p)).0
+    in_scope(heads, types, (file, &[], None, None), |lower| {
+        lower.const_type(file, p)
+    })
+    .0
 }
 
 /// What `f` reads in the scope of a declaration, and what is wrong with it.

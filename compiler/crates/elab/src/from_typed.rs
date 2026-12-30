@@ -1825,8 +1825,10 @@ impl Env {
                     aggregates.push(d);
                     let consts = Types::new(&env, d).const_types(&s.type_params);
                     if s.logical {
-                        env.logical_adts
-                            .insert(path.to_string(), LogicalAdt::of(path, &s.type_params, consts));
+                        env.logical_adts.insert(
+                            path.to_string(),
+                            LogicalAdt::of(path, &s.type_params, consts),
+                        );
                     } else {
                         inputs.structs.insert(path, &s.type_params);
                         // a struct's indices key its type, outside its
@@ -1849,8 +1851,10 @@ impl Env {
                     if e.logical {
                         // A type bound to Core's own is Core's inductive.
                         let name = env.bound.get(path).map_or(path, String::as_str);
-                        env.logical_adts
-                            .insert(path.to_string(), LogicalAdt::of(name, &e.type_params, consts));
+                        env.logical_adts.insert(
+                            path.to_string(),
+                            LogicalAdt::of(name, &e.type_params, consts),
+                        );
                     } else {
                         env.models.insert(
                             path.to_string(),
@@ -8734,7 +8738,8 @@ impl Types<'_> {
             t::Ty::Arrow { param, ret } => parts(st, &[*param, *ret])?,
             t::Ty::Adt { args, .. } => {
                 let types = args.iter().copied();
-                let types = types.filter(|u| !matches!(self.d.ty(*u), t::Ty::Const(_) | t::Ty::Value { .. }));
+                let types = types
+                    .filter(|u| !matches!(self.d.ty(*u), t::Ty::Const(_) | t::Ty::Value { .. }));
                 match types.collect::<Vec<_>>() {
                     types if types.is_empty() => c::Form::Plain,
                     types => parts(st, &types)?,
