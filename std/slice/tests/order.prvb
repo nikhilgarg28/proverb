@@ -29,9 +29,11 @@ struct Tens {}
 impl Mapper<u32> for Tens {
     type Needs = ();
 
+    type NeedsMut = ();
+
     type Output = u32;
 
-    fn apply(&mut self, x: u32) -> u32 needs(&()) {
+    fn apply(&mut self, x: u32) -> u32 needs(&(), &mut ()) {
         x / 10
     }
 }

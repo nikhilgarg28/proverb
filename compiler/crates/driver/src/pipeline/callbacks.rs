@@ -20,6 +20,13 @@ mod parameters;
 
 type Edit = (u32, Tokens, Tokens);
 
+/// The signature of a function. Its spans can be those of an earlier
+/// revision, and nothing here reads them.
+fn signature(sigs: &Sigs, id: FnId) -> &FnSig {
+    let row = sigs.fns.original(id.0 as usize);
+    row.expect("a function of this revision")
+}
+
 /// The binding or field that holds what the token `n` captures, in items
 /// called `prefix`. A captured receiver and the generated method's receiver
 /// are distinct.
@@ -283,15 +290,28 @@ impl Indices<'_> {
 
 mod local;
 
+/// A type parameter or logical parameter of the function around a closure.
+struct Binder {
+    name: String,
+    /// the name, as an argument
+    argument: Tokens,
+    declaration: Tokens,
+    /// a type or a value of the logic
+    logical: bool,
+}
+
 // Reproduce the enclosing type parameters on the anonymous record and
 // its impl. The record expression carries an explicit type even when
 // the parameter occurs only in the body or signature.
 #[derive(Default)]
 struct Binders<'a> {
     params: &'a [Generic],
+    each: Vec<Binder>,
     declarations: Tokens,
     arguments: Tokens,
     formals: Tokens,
+    /// the names alone, as arguments
+    names: Tokens,
 }
 impl<'a> Binders<'a> {
     fn of(owner: &'a FnSig, r: &Resolved, sigs: &Sigs) -> Self {
@@ -312,8 +332,7 @@ impl<'a> Binders<'a> {
             return Self::default();
         }
         let src = &file.input(owner.file);
-        let mut formals = Tokens::default();
-        let mut arguments = Tokens::default();
+        let mut each = vec![];
         let params = lists.iter().flat_map(|l| l.children());
         for p in params.filter(|n| n.kind() == K::GenericParam) {
             if p.child(K::Eq).is_some() {
@@ -322,17 +341,56 @@ impl<'a> Binders<'a> {
             let Some(name) = p.child(K::Ident) else {
                 return Self::default();
             };
-            let ident = Tokens::capture(name, src);
-            let bound = Tokens::capture(p, src);
-            formals.splice(&quote!([bound] ","));
-            arguments.splice(&quote!([ident] ","));
+            let name_text = name.text(src);
+            let known = owner.generics.iter().find(|g| g.name == name_text);
+            each.push(Binder {
+                name: name_text.to_string(),
+                logical: known.is_some_and(|g| g.logical || g.kind == GenericKind::Logical),
+                argument: Tokens::capture(name, src),
+                declaration: Tokens::capture(p, src),
+            });
+        }
+        Self::with(&owner.generics, each)
+    }
+
+    fn with(params: &'a [Generic], each: Vec<Binder>) -> Self {
+        let mut formals = Tokens::default();
+        let mut names = Tokens::default();
+        for p in &each {
+            formals.splice(&quote!([p.declaration] ","));
+            names.splice(&quote!([p.argument] ","));
         }
         Self {
-            params: &owner.generics,
+            params,
+            each,
             declarations: quote!("<" [formals] ">"),
-            arguments: quote!("<" [arguments] ">"),
+            arguments: quote!("<" [names] ">"),
             formals,
+            names,
         }
+    }
+
+    /// The arguments of a closure's type (`mach.type`): the run-time types,
+    /// and of the types and values of the logic those that `code` or a bound
+    /// of another argument mentions.
+    fn mentioned(self, code: &[&Tokens]) -> Self {
+        let mut kept: Vec<bool> = (self.each.iter())
+            .map(|p| !p.logical || code.iter().any(|t| t.mentions(&p.name)))
+            .collect();
+        loop {
+            let more = (0..kept.len()).find(|&i| {
+                let mut bounds = self.each.iter().zip(&kept).filter(|(_, kept)| **kept);
+                !kept[i] && bounds.any(|(p, _)| p.declaration.mentions(&self.each[i].name))
+            });
+            let Some(i) = more else { break };
+            kept[i] = true;
+        }
+        if kept.iter().all(|kept| !kept) {
+            return Self::default();
+        }
+        let each = self.each.into_iter().zip(kept);
+        let each = each.filter_map(|(q, kept)| kept.then_some(q)).collect();
+        Self::with(self.params, each)
     }
 }
 
@@ -446,7 +504,7 @@ fn callback(
         global: &sigs.interner,
         local: &enclosing.local,
     };
-    let callee = &sigs.fns[call.function.0 as usize];
+    let callee = signature(sigs, call.function);
     let param = callee.params.get(position)?;
     if callee.logic
         || callee.erase
@@ -467,7 +525,7 @@ fn callback(
     let [method] = sigs.traits.get(&bound.interface)?.methods.as_slice() else {
         return None;
     };
-    let method = &sigs.fns[method.0 as usize];
+    let method = signature(sigs, *method);
     if method.logic
         || method.erase
         || method.written_receiver.is_some()
@@ -704,7 +762,11 @@ fn callback(
         let value = Tokens::capture(token, src);
         let field = capture_name(token, src, &prefix);
         let t = indices.spell(&view, local.ty, scope.params, site, token, Place::Field)?;
-        let field_copy = proverb_types::is_copy(view, sigs, scope.params, local.ty) == Some(true);
+        let declared = proverb_types::Scope {
+            generics: scope.params,
+            ..proverb_types::Scope::of(owner)
+        };
+        let field_copy = proverb_types::is_copy(view, sigs, declared, local.ty);
         copy &= field_copy;
         fields.splice(&quote!([field] ":" [t] ","));
         init.splice(&quote!([field] ":" [value] ","));
@@ -760,11 +822,11 @@ fn callback(
         });
         contract.splice(&rewritten);
     }
-    // A single associated permission can be fixed by the accepting
-    // bound, or inferred from the shared requirements of the body.
+    // An associated permission can be fixed by the accepting bound, or
+    // inferred from what the body borrows in the same mode.
     // Never grant a permission here. Ordinary checking must still prove
     // the implementation and every call against the generated contract.
-    let mut requirement = None;
+    let mut requirements: Vec<(u32, Mode)> = Vec::new();
     for slot in &method.needs {
         let Some(entry) = slot.permission.and_then(|i| method.contract_tys.get(i)) else {
             continue;
@@ -777,14 +839,28 @@ fn callback(
         {
             continue;
         }
-        if requirement
-            .replace(member)
-            .is_some_and(|prev| prev != member)
-        {
-            return None;
+        match requirements.iter().find(|(m, _)| *m == member) {
+            Some((_, mode)) if *mode != entry.mode => return None,
+            Some(_) => {}
+            None if requirements.iter().any(|(_, mode)| *mode == entry.mode) => return None,
+            None => requirements.push((member, entry.mode)),
         }
     }
-    if let Some(member) = requirement {
+    let both = requirements.len() > 1;
+    // What the body borrows with `&mut` in one place isn't asked for with
+    // `&` as well, since both borrows would be held at once.
+    let mut exclusive = std::collections::HashSet::new();
+    if both {
+        for nested in (expr.index()..expr.end_index()).filter_map(|i| enclosing.calls.get(&i)) {
+            let target = &sigs.fns[nested.function.0 as usize];
+            for index in target.needs.iter().filter_map(|n| n.permission) {
+                if target.contract_tys.get(index)?.mode == Mode::Mut {
+                    exclusive.insert(*nested.contract.get(index)?);
+                }
+            }
+        }
+    }
+    for &(member, mode) in &requirements {
         let name = Tokens::capture(def.parsed.tree.node(member), def_src);
         let fixed = callee.equalities.iter().find(|eq| {
             let Kind::Associated(owner, m, args, _) = view.kind(eq.projection) else {
@@ -813,12 +889,15 @@ fn callback(
                     abort = true;
                 }
                 if let Some(nested) = enclosing.calls.get(&i) {
-                    let target = &sigs.fns[nested.function.0 as usize];
+                    let target = signature(sigs, nested.function);
                     for n in &target.needs {
                         let Some(index) = n.permission else {
                             continue;
                         };
                         let ty = *nested.contract.get(index)?;
+                        if both && exclusive.contains(&ty) != (mode == Mode::Mut) {
+                            continue;
+                        }
                         match view.kind(ty) {
                             Kind::Tuple(l) if view.list(l).is_empty() => continue,
                             Kind::Adt(id, _) if Some(id) == world.lang_item("root.abort") => {
@@ -847,7 +926,7 @@ fn callback(
                 }
                 i += 1;
             }
-            if abort {
+            if abort && !(both && mode == Mode::Mut) {
                 needs.push(path(world.lang_item("root.abort")?)?);
             }
             if needs.len() == 1 {
@@ -871,14 +950,23 @@ fn callback(
     if indices.named.values().any(|i| !i.fixed) {
         return None;
     }
-    let mut scope = scope;
+    let mut code = vec![
+        &fields,
+        &bindings,
+        &body,
+        &arguments,
+        &result,
+        &contract,
+        &associated,
+        &generics,
+    ];
+    let borrowed = loans.shared.0.iter().chain(&loans.exclusive.0);
+    code.extend(borrowed.map(|loan| &loan.ty));
+    let mut scope = scope.mentioned(&code);
     let held = indices.named.values().any(|i| i.held);
     if held {
         let mut args = Tokens::default();
-        for param in scope.params {
-            let name = Tokens::capture(tree.node(param.decl), src);
-            args.splice(&quote!([name] ","));
-        }
+        args.splice(&scope.names);
         for index in indices.named.values().filter(|i| i.held) {
             let ty = path(index.of)?;
             scope.formals.splice(&quote!([index.name] ":" [ty] ","));
@@ -943,7 +1031,7 @@ fn callback(
     let decl = quote!([derive] "struct" [record] [scope.declarations] "{" [fields] "} impl" [implementation] [interface] [generics] "for" [record] [scope.arguments]
         "{" [associated] "fn" [apply] "(" [receiver] [arguments] ") ->" [result] [contract] "{" [code] "} }" [inherent]);
     let mut value = quote!([record] "{" [init] "}");
-    if !scope.params.is_empty() && !held {
+    if !scope.names.is_empty() && !held {
         value = quote!("{let callback:" [record] [scope.arguments] "=" [value] ";callback}");
     }
     if borrows {
@@ -1083,53 +1171,27 @@ pub(super) fn generated(text: &str) -> impl Iterator<Item = &str> {
 /// leaves the names that belong to every other one as they were.
 pub(super) struct Names<'a> {
     resolved: &'a Resolved,
-    /// What tells each function of a file with callbacks from the others of
-    /// its name: what it is a member of, and its place among equals.
-    owners: HashMap<(FileId, u32), String>,
-    /// The words of the package that a new name could repeat, sorted: those
-    /// that a program or an earlier round wrote.
-    taken: Vec<String>,
+    sigs: &'a Sigs,
+    /// The functions of the files with callbacks, by file and node.
+    functions: Vec<(FileId, u32, &'a FnSig)>,
+    /// The words of the package that a new name could repeat, by how they
+    /// begin: those that a program or an earlier round wrote.
+    taken: HashMap<&'a str, Vec<&'a str>>,
 }
 
 impl<'a> Names<'a> {
-    pub(super) fn new(resolved: &'a Resolved, scope: Scope<'_>, sigs: &Sigs) -> Self {
+    pub(super) fn new(resolved: &'a Resolved, scope: Scope<'_>, sigs: &'a Sigs) -> Self {
         let file = |id: FileId| resolved.world.file(id);
-        let mut functions = (scope.functions.iter())
-            .map(|id| &sigs.fns[id.0 as usize])
-            .filter(|f| file(f.file).parsed.tree.has_callbacks())
-            .map(|f| (f.file.0, f.node, f))
+        let files = scope.files.iter().copied();
+        let files: HashSet<_> = files
+            .filter(|&id| file(id).parsed.tree.has_callbacks())
+            .collect();
+        let functions = scope.functions.iter().map(|id| signature(sigs, *id));
+        let mut functions = functions
+            .filter(|f| files.contains(&f.file))
+            .map(|f| (f.file, f.node, f))
             .collect::<Vec<_>>();
         functions.sort_unstable_by_key(|&(file, node, _)| (file, node));
-        let mut heads: HashMap<(FileId, u32), String> = HashMap::new();
-        let mut seen: HashMap<(u32, String, &str), u32> = HashMap::new();
-        let owners = (functions.into_iter())
-            .map(|(id, node, f)| {
-                let owner = match (f.owner, f.trait_owner) {
-                    (Some(id), _) => {
-                        let owner = &sigs.impls[id.0 as usize];
-                        Some((owner.file, owner.node))
-                    }
-                    (None, Some(id)) => {
-                        let owner = resolved.world.item(id);
-                        Some((owner.file, owner.node))
-                    }
-                    (None, None) => None,
-                };
-                let head = owner.map(|(id, node)| {
-                    let head = heads.entry((id, node)).or_insert_with(|| {
-                        let file = file(id);
-                        let node = file.parsed.tree.node(node);
-                        let head = proverb_syntax::identity::head(node, &file.text);
-                        blake3::hash(head.as_bytes()).to_hex()[..8].to_owned()
-                    });
-                    head.clone()
-                });
-                let head = head.unwrap_or_default();
-                let next = seen.entry((id, head.clone(), &f.name)).or_default();
-                *next += 1;
-                ((f.file, node), format!("{head}_{}", *next - 1))
-            })
-            .collect();
         let words = proverb_resolve::in_parallel(scope.files.len(), scope.threads, |i| {
             let id = scope.files[i];
             let text = file(id).text.as_str();
@@ -1138,14 +1200,17 @@ impl<'a> Names<'a> {
             let starts = [0].into_iter().chain(left.iter().map(|s| s.end as usize));
             let ends = left.iter().map(|s| s.start as usize).chain([text.len()]);
             let parts = starts.zip(ends).map(|(start, end)| &text[start..end]);
-            let words: HashSet<_> = parts.flat_map(Invented::words).collect();
-            words.into_iter().map(str::to_owned).collect::<Vec<_>>()
+            let words = parts.flat_map(Invented::words).filter(|w| is_generated(w));
+            words.collect::<Vec<_>>()
         });
-        let mut taken = words.concat();
-        taken.sort_unstable();
+        let mut taken: HashMap<_, Vec<_>> = HashMap::new();
+        for word in words.into_iter().flatten() {
+            taken.entry(beginning(word)).or_default().push(word);
+        }
         Self {
             resolved,
-            owners,
+            sigs,
+            functions,
             taken,
         }
     }
@@ -1161,8 +1226,7 @@ impl<'a> Names<'a> {
     /// package have the same, and none begins with that of another: a name
     /// has its length before it.
     fn site(&self, f: &FnSig, at: u32) -> String {
-        let owner = self.owners.get(&(f.file, f.node));
-        let owner = owner.map_or("_0", String::as_str);
+        let owner = self.owner(f);
         let tree = &self.resolved.world.file(f.file).parsed.tree;
         let kind = tree.node(at).kind();
         let before = tree.node(f.node).subtree();
@@ -1171,15 +1235,46 @@ impl<'a> Names<'a> {
         let (file, kind, len) = (f.file.0, kind as u16, f.name.len());
         format!("{file}_{owner}_{kind}_{nth}_{len}{}", f.name)
     }
+
+    /// What tells a function from the others of its name in the file: what
+    /// it is a member of, and its place among equals.
+    fn owner(&self, f: &FnSig) -> String {
+        let head = |f: &FnSig| {
+            let (id, node) = match (f.owner, f.trait_owner) {
+                (Some(id), _) => {
+                    let owner = &self.sigs.impls[id.0 as usize];
+                    (owner.file, owner.node)
+                }
+                (None, Some(id)) => {
+                    let owner = self.resolved.world.item(id);
+                    (owner.file, owner.node)
+                }
+                (None, None) => return String::new(),
+            };
+            let file = self.resolved.world.file(id);
+            let head = proverb_syntax::identity::head(file.parsed.tree.node(node), &file.text);
+            blake3::hash(head.as_bytes()).to_hex()[..8].to_owned()
+        };
+        let own = head(f);
+        let start = self.functions.partition_point(|&(file, ..)| file < f.file);
+        let before = self.functions[start..].iter();
+        let before = before.take_while(|&&(file, node, _)| (file, node) < (f.file, f.node));
+        let equal = before.filter(|(.., g)| g.name == f.name && head(g) == own);
+        format!("{own}_{}", equal.count())
+    }
 }
 
-/// `name`, or one like it that none of the sorted words begins with.
-fn unused(words: &[String], mut name: String) -> String {
-    let taken = |name: &str| {
-        let next = words.partition_point(|w| w.as_str() < name);
-        words.get(next).is_some_and(|w| w.starts_with(name))
-    };
-    while taken(&name) {
+/// How a generated name begins, up to the number of its file.
+fn beginning(name: &str) -> &str {
+    name.split_once('_')
+        .map_or(name, |(beginning, _)| beginning)
+}
+
+/// `name`, or one like it that none of the words begins with.
+fn unused(words: &HashMap<&str, Vec<&str>>, mut name: String) -> String {
+    // A word that begins with the name also has what comes before its `_`.
+    let words = words.get(beginning(&name)).map_or(&[][..], Vec::as_slice);
+    while words.iter().any(|word| word.starts_with(&name)) {
         name.push('_');
     }
     name
@@ -1188,7 +1283,7 @@ fn unused(words: &[String], mut name: String) -> String {
 /// Each checked body with its signature.
 fn bodies(checked: &Selected) -> impl Iterator<Item = (FnId, &FnSig, &Body)> {
     let bodies = checked.bodies();
-    bodies.map(|(id, body)| (id, &checked.sigs.fns[id.0 as usize], body))
+    bodies.map(|(id, body)| (id, signature(&checked.sigs, id), body))
 }
 
 /// The functions of the files from `first` on.
@@ -1199,20 +1294,20 @@ pub(super) fn functions(sigs: &Sigs, first: usize) -> Vec<FnId> {
 }
 
 /// The functions whose checked bodies `validate` and `lower` read: those
-/// that write a callback or its type, those that take a callback, and those
-/// that name a function declaring one. Every other body waits for the
-/// ordinary check of the expanded package.
+/// that write a callback or its type, those that name a function declaring
+/// one, and those that take a callback, which `validate` reads once. Every
+/// other body waits for the ordinary check of the expanded package.
 pub(super) fn readers(resolved: &Resolved, scope: Scope<'_>, sigs: &Sigs) -> Vec<FnId> {
     let mut functions: HashMap<FileId, Vec<(usize, FnId)>> = HashMap::new();
     for (at, &id) in scope.functions.iter().enumerate() {
-        let f = &sigs.fns[id.0 as usize];
+        let f = signature(sigs, id);
         if !f.logic && !f.erase {
             functions.entry(f.file).or_default().push((at, id));
         }
     }
     let functions = |file: FileId| {
         let functions = functions.get(&file).into_iter().flatten();
-        functions.map(|&(at, id)| (at, id, &sigs.fns[id.0 as usize]))
+        functions.map(|&(at, id)| (at, id, signature(sigs, id)))
     };
     let tree = |file: FileId| &resolved.world.file(file).parsed.tree;
     let file = |i: usize| scope.files[i];
@@ -1312,21 +1407,29 @@ pub(super) fn lower(
         busy.insert(id);
         edits[slot].extend(found);
     }
-    // One without a body, in a trait or a specification, changes as well.
+    // Functions that take a closure and don't have their interface yet. One
+    // without a body, in a trait or a specification, changes as well.
+    let mut pending = HashSet::new();
     for &id in scope.functions {
-        let f = &checked.sigs.fns[id.0 as usize];
-        if f.logic || f.erase || busy.contains(&id) || !parameters::declares(resolved, f) {
+        let f = signature(&checked.sigs, id);
+        if f.logic || f.erase || !parameters::declares(resolved, f) {
+            continue;
+        }
+        if busy.contains(&id) {
+            pending.insert(id);
             continue;
         }
         if let Some(edit) = parameters::lower(round, f) {
             edits[slot(f.file)].push(edit);
+            pending.insert(id);
         }
         busy.insert(id);
-        trace.name(&f.name);
     }
     let last = each(&|id, f, body| {
         let mut edits: Vec<Edit> = Vec::new();
-        if busy.contains(&id) {
+        // The closures of a function wait until all that it calls are ready.
+        // Their names then do not depend on what was expanded before.
+        if busy.contains(&id) || body.calls.values().any(|c| pending.contains(&c.function)) {
             return edits;
         }
         let file = resolved.world.file(f.file);
@@ -1428,15 +1531,23 @@ mod tests {
 
     #[test]
     fn generated_names_avoid_the_words_of_the_package() {
-        let words = ["ProverbFn1", "ProverbFn2Call", "ProverbFn2_", "XProverbFn3"];
-        let words = words.map(str::to_owned);
+        let words = [
+            "ProverbFn1_a",
+            "ProverbFn2_aCall",
+            "ProverbFn2_a_",
+            "ProverbFn3",
+        ];
+        let mut taken: HashMap<_, Vec<_>> = HashMap::new();
+        for word in words {
+            taken.entry(beginning(word)).or_default().push(word);
+        }
         for (name, expected) in [
-            ("ProverbFn0", "ProverbFn0"),
-            ("ProverbFn1", "ProverbFn1_"),
-            ("ProverbFn2", "ProverbFn2__"),
-            ("ProverbFn3", "ProverbFn3"),
+            ("ProverbFn0_a", "ProverbFn0_a"),
+            ("ProverbFn1_a", "ProverbFn1_a_"),
+            ("ProverbFn2_a", "ProverbFn2_a__"),
+            ("ProverbFn3_a", "ProverbFn3_a"),
         ] {
-            assert_eq!(unused(&words, name.into()), expected);
+            assert_eq!(unused(&taken, name.into()), expected);
         }
     }
 }

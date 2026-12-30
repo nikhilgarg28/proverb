@@ -71,3 +71,19 @@ the Lean reference reaching the same verdicts.
 ### 2026-12-26, project thread "Build machine model, Box and Vec"
 Found while trying `Box` and `Vec` over any Corp. That work is paused, so
 nothing waits for this.
+
+### 2026-12-26, project thread "Make generic code work with Heap"
+The owner asked for an RFC and a plan for the first way.
+[RFC 0159](../design/rfcs/0159-type-levels.md) proposes it, and its choices are in
+[type-levels](type-levels.md).
+
+The owner accepted it the same day. [type-levels-build](type-levels-build.md) has the
+plan and the hand-off notes.
+
+### RFC 0159 implementation
+
+The driver accepts `function-at-heap`, `lemma-at-heap`, `subtrait-of-corp`
+and `trait-at-record` in [the package suite](../litmus-packages/type-levels).
+These examples now run in the driver regression test. The Lean checks cover
+the Core rules and the exported std proofs. They do not run the source
+packages directly.

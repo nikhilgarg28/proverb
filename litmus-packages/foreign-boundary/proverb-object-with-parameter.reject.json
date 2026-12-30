@@ -1,0 +1,16 @@
+{
+  "question": "Is an object of a type with parameters rejected in an exported signature?",
+  "spec": [
+    "foreign.object"
+  ],
+  "rfc": "0115",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "pub struct Pair<T> { a: T, b: T }\n\npub extern fn first(p: &Pair<u32>) -> u32 { p.a }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`Pair<u32>` has no name in C"
+  }
+}

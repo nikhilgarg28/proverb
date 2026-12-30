@@ -1,0 +1,18 @@
+//~ question: Do two empty options have one record if they are for pointers to different pairs that no value has?
+//~ spec: mach.type
+//~ rfc: 0166
+
+use foundation::typed::rec_of;
+
+enum Void {}
+
+// no value of either pair exists, and the options are of one size
+logic fn same() -> @(
+    rec_of<Option<Ptr<(Void, u32)>>>(Option::None, true) === rec_of<Option<Ptr<(Void, u64)>>>(Option::None, true)
+) {
+    _ //~ error[P0312]: no fact in scope proves what this needs
+}
+
+fn main() -> u32 { 0 }
+
+//~ if-run: an empty `Vec` could be read as one of pairs of another size, and would free its memory with the wrong size

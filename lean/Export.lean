@@ -35,6 +35,7 @@ import Proverb.CoreSpec.Shares
 import Proverb.CoreSpec.Pointers
 import Proverb.CoreSpec.Integers
 import Proverb.CoreSpec.Lists
+import Proverb.CoreSpec.Exact
 import Proverb.CoreSpec.KernelLitmus
 import Proverb.CoreSpec.PrimRunLitmus
 import Proverb.CoreSpec.Fuzz
@@ -42,6 +43,7 @@ import Proverb.CoreSpec.GenericRunLitmus
 import Proverb.CoreSpec.MemRunLitmus
 import Proverb.CoreSpec.MemBlockLitmus
 import Proverb.CoreSpec.StaticMutLitmus
+import Proverb.CoreSpec.AtomicLitmus
 import Proverb.CoreSpec.ConstParamLitmus
 import Proverb.CoreSpec.TraitValueLitmus
 import Proverb.CoreSpec.Instances
@@ -65,7 +67,7 @@ end Export
 
 /-- The prelude every exported program is checked against. -/
 def Export.base (env : Lean.Environment) : CoreSpec.Kernel.Program :=
-  CoreSpec.Kernel.Lists.withLists (CoreSpec.Kernel.Integers.withIntegers (CoreSpec.Kernel.Pointers.withPointers (CoreSpec.Kernel.Shares.withWitnesses (CoreSpec.Kernel.Shares.withCharters (CoreSpec.Kernel.Shares.withTypeIds {env})))))
+  CoreSpec.Kernel.Exact.withExactTypes (CoreSpec.Kernel.Lists.withLists (CoreSpec.Kernel.Integers.withIntegers (CoreSpec.Kernel.Pointers.withPointers (CoreSpec.Kernel.Shares.withWitnesses (CoreSpec.Kernel.Shares.withCharters (CoreSpec.Kernel.Shares.withTypeIds {env}))))))
 
 def main (args : List String) : IO UInt32 := do
   match args with
@@ -123,6 +125,7 @@ def main (args : List String) : IO UInt32 := do
         ++ CoreSpec.Kernel.ConstParamLitmus.programs base
         ++ CoreSpec.Kernel.MemBlockLitmus.programs base
         ++ CoreSpec.Kernel.StaticMutLitmus.programs base
+        ++ CoreSpec.Kernel.AtomicLitmus.programs base
         ++ CoreSpec.Kernel.TraitValueLitmus.programs base
         ++ CoreSpec.Kernel.InstanceLitmus.programs base
       let programs := programs.map fun (name, P) =>
@@ -134,7 +137,7 @@ def main (args : List String) : IO UInt32 := do
       let tasks := chosen.map fun (name, fixture) => (name, Task.spawn fun _ => do
         let f ← fixture ()
         let kind := if !f.accept then "reject"
-          else if CoreSpec.Kernel.InstanceLitmus.onlyChecked.contains name then "check"
+          else if (CoreSpec.Kernel.InstanceLitmus.onlyChecked ++ CoreSpec.Kernel.KernelLitmus.onlyChecked).contains name then "check"
           else "accept"
         pure (kind, (Lean.toJson f).compress, CoreSpec.Print.program f.program))
       for (name, task) in tasks do

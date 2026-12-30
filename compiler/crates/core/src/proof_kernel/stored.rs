@@ -7,7 +7,7 @@
 //! right as the fields of [`Term`] are written, a constant's name before
 //! its levels, and a call's function before its arguments.
 
-use super::Term;
+use super::{Level, Term};
 use proverb_store::terms::{Id, Ids, PAYLOADS, Store, View, is_numeral};
 
 /// The id of `t` in `s`, putting in what `s` lacks. A numeral that is not
@@ -15,12 +15,20 @@ use proverb_store::terms::{Id, Ids, PAYLOADS, Store, View, is_numeral};
 /// an index that is too large for an id.
 pub fn intern(s: &mut Store, t: &Term) -> Result<Id, String> {
     Ok(match t {
-        Term::Sort { level: n } | Term::Bound { index: n } if *n >= PAYLOADS => {
+        Term::Bound { index: n } if *n >= PAYLOADS => {
             return Err("a universe level or a binder index is too large".into());
         }
-        Term::Sort { level } => s.sort(*level),
+        Term::Sort { level } => {
+            let u = level.intern(s)?;
+            s.sort(u)
+        }
         Term::Bound { index } => s.bound(*index),
-        Term::Constant { name, levels } => s.constant(name, levels),
+        Term::Constant { name, levels } => {
+            let n = s.sym(name);
+            let us = Level::intern_list(s, levels)?;
+            let l = s.list(&us);
+            s.constant_at(n, l)
+        }
         Term::App { .. } => {
             // the call is one node, with all its arguments
             let (mut f, mut given) = (t, vec![]);
@@ -61,11 +69,13 @@ pub fn intern(s: &mut Store, t: &Term) -> Result<Id, String> {
 pub fn unfold(s: &Store, id: Id) -> Option<Term> {
     let bx = |i| unfold(s, i).map(Box::new);
     Some(match s.kernel_view(id)? {
-        View::Sort { level } => Term::Sort { level },
+        View::Sort { level } => Term::Sort {
+            level: Level::read(s, level),
+        },
         View::Bound { index } => Term::Bound { index },
         View::Constant { name, levels } => Term::Constant {
             name: s.name(name).to_owned(),
-            levels: s.items(levels).to_vec(),
+            levels: Level::read_list(s, levels),
         },
         View::App { r#fn, args } => {
             (s.args(args).into_iter()).try_fold(unfold(s, r#fn)?, |f, a| {
