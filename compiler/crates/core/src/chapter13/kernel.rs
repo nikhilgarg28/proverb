@@ -6024,6 +6024,22 @@ impl<'p> Kernel<'p> {
         self.type_terms(st, Walk::TOP, types, &[], Wanted::TypeVars, &[])
     }
 
+    /// Compare the value column of `type_var_terms` at one ordinary
+    /// parameter without constructing names, copying the type or looking
+    /// up all four exact terms independently. No associated bindings or
+    /// byte extent arguments occur in this telescope.
+    pub(super) fn matches_type_vars(&self, st: &mut Store, t: &Ty, args: &[Tm]) -> bool {
+        let [snap, model, project, layout, rest @ ..] = args else {
+            return false;
+        };
+        !matches!(t, Ty::Const { .. })
+            && self.exact_terms(st, t) == rest
+            && self.image(st, t) == *snap
+            && self.model_image(st, t) == *model
+            && self.model_fn(st, t) == *project
+            && self.layout(st, t) == *layout
+    }
+
     /// Type arguments as terms for every logical variable of the type
     /// parameters `params`, under this kernel's scope
     /// (`Kernel.typeModelTerms` at `image`).

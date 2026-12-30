@@ -5670,6 +5670,8 @@ def partsNeed (P : Program) (σ : Inst KTm KTy) (goal condition : KTy) :
   let some (_, B) := args[12]?.bind find | return (goal, none)
   unless MatchParts.relation P name A B (args.drop 16) == tail do return (goal, none)
   let .ty q := condition | return (goal, none)
+  -- Discharge an empty list of side conditions with True.intro here.
+  if q == c "True" then return (goal, some goal)
   return (goal, some (.ty (.pi q (p.lift 1 0))))
 
 /-- Transitivity of two supplied image proofs (Transport.trans). The

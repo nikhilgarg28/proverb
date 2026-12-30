@@ -278,8 +278,7 @@ fn canonical_pair<'a>(
             .map(|(_, t)| t)
     };
     let (a, b) = (find(args[4])?, find(args[12])?);
-    let dict = k.type_var_terms(st, &[("A".into(), a.clone()), ("B".into(), b.clone())]);
-    if !dict.iter().map(|(_, v)| *v).eq(args[..16].iter().copied()) {
+    if !k.matches_type_vars(st, a, &args[..8]) || !k.matches_type_vars(st, b, &args[8..16]) {
         return None;
     }
     Some((a, b))
@@ -324,6 +323,12 @@ pub(super) fn parts_need(
     let LogicalTy::Ty { r#type: q } = condition else {
         return (goal, None);
     };
+    // A route with no side conditions proves the exact goal. Avoid
+    // weakening a large closed dictionary and immediately applying the
+    // resulting implication to the constructor of True.
+    if q == mk::c(st, "True", &[]) {
+        return (goal.clone(), Some(goal));
+    }
     let conclusion = shift(st, p, 1);
     (
         goal,
@@ -655,8 +660,11 @@ mod tests {
         let original = fact(&mut st, "vault", &args).expect("visible payload");
         args[17] = mk::var(&mut st, "z");
         assert_ne!(fact(&mut st, "vault", &args), Some(original));
-        args[0] = mk::c(&mut st, "Bool", &[]);
-        assert_eq!(fact(&mut st, "vault", &args), None);
+        for i in 0..16 {
+            let mut forged = args.clone();
+            forged[i] = mk::var(&mut st, "wrong");
+            assert_eq!(fact(&mut st, "vault", &forged), None, "argument {i}");
+        }
     }
 
     #[test]
