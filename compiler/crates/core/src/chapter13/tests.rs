@@ -16,7 +16,10 @@ fn to_json<T: serde::Serialize>(st: &mut Store, t: &T) -> serde_json::Value {
 
 /// Independently pin the number of programs exported by the Lean model
 /// so that deleting a fixture cannot make the comparisons pass.
-const CORPUS_SIZE: usize = 1635;
+const CORPUS_SIZE: usize = 1637;
+=======
+const CORPUS_SIZE: usize = 1571;
+>>>>>>> 9416d296ef
 
 fn corpus() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../litmus-chapter13")
