@@ -21,6 +21,7 @@ pub(super) enum Head {
     Const(u64),
     Slice,
     Ptr,
+    Static,
     /// The parts are the parameters, then the result.
     Fn(Sym),
     /// The parts are the arguments of the binders' bounds, then the body.
@@ -309,6 +310,11 @@ impl Types {
             }
             Head::Ptr => {
                 out.push_str("Ptr<");
+                list(parts, out);
+                out.push('>');
+            }
+            Head::Static => {
+                out.push_str("Static<");
                 list(parts, out);
                 out.push('>');
             }

@@ -283,7 +283,7 @@ fn edit(p: &mut c::Program, random: &mut Random) {
             &mut rows[i]
         })
     }
-    match random.below(12) {
+    match random.below(13) {
         0..=3 => {
             let Some(d) = any(&mut p.structs, random) else {
                 return;
@@ -342,6 +342,19 @@ fn edit(p: &mut c::Program, random: &mut Random) {
         }
         9 if !p.structs.is_empty() => drop(p.structs.swap_remove(random.below(p.structs.len()))),
         10 if !p.traits.is_empty() => drop(p.traits.swap_remove(random.below(p.traits.len()))),
+        11 if !p.statics.is_empty() => {
+            let i = random.below(p.statics.len());
+            match &mut p.statics[i].init {
+                c::Datum::Const { c } => match c {
+                    c::Const::Bool { value } => *value = !*value,
+                    c::Const::Str { value } if random.chance(50) => value.push('x'),
+                    c::Const::Str { value } => drop(value.pop()),
+                    _ => {}
+                },
+                c::Datum::Array { xs } => drop(xs.pop()),
+                _ => {}
+            }
+        }
         _ => {
             let Some(d) = any(&mut p.inductives, random) else {
                 return;

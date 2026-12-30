@@ -152,7 +152,7 @@ theorem fragmentLogicLaws : LogicLaws logic := by
 -- The executable oracle for this concrete logic and these declarations.
 -- This check is separate from the kernel-checked corpus certificates.
 def oracle (w : World) : Oracle Term SortOf where
-  memberBounds _ := true
+  memberBounds _ _ := true
   writtenLevelsOk _ _ := true
   levelsOk _ _ _ := true
   proofType _ := fun | .snap => false | _ => true
@@ -161,7 +161,7 @@ def oracle (w : World) : Oracle Term SortOf where
   convTy _ _ a b := a == b
   same _ a b := decide (a = b)
   implements _ _ := false
-  proves _ _ _ := false
+  proves _ _ _ _ := false
   copy := w.copies
   plain t := !w.cleanup t
   droppable := w.cleanup

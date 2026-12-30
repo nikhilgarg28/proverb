@@ -160,6 +160,9 @@ struct Watched {
     parsed: BTreeMap<PathBuf, (SourceText, Parsed)>,
     answers: u64,
     asked: usize,
+    /// The files in the order of their new texts, for a source that keeps
+    /// track of them.
+    written: Option<Vec<PathBuf>>,
 }
 
 impl Watched {
@@ -169,6 +172,9 @@ impl Watched {
             Some((old, parsed)) => old.reread(&parsed.tree, text.into()),
             None => text.into(),
         };
+        if let Some(written) = &mut self.written {
+            written.push(path.clone());
+        }
         let known = self.texts.insert(path, text).is_some();
         self.answers += u64::from(!known);
     }
@@ -202,16 +208,31 @@ impl Sources for Watched {
     fn answers(&mut self) -> Option<u64> {
         Some(self.answers)
     }
+    fn texts(&mut self) -> Option<u64> {
+        self.written.as_ref().map(|files| files.len() as u64)
+    }
+    fn changed(&mut self, since: u64) -> Option<Vec<PathBuf>> {
+        Some(self.written.as_ref()?[since as usize..].to_vec())
+    }
 }
 
 /// Write one file after the other in a crate and load it each time: what it
 /// holds, how many modules that replaces, and whether it asks for paths.
 fn assert_edits(name: &str, edits: &[(&str, &str, usize, bool)]) {
+    assert_edits_from(name, edits, Watched::default());
+    let written = Some(Vec::new());
+    let sources = Watched {
+        written,
+        ..Watched::default()
+    };
+    assert_edits_from(name, edits, sources);
+}
+
+fn assert_edits_from(name: &str, edits: &[(&str, &str, usize, bool)], mut sources: Watched) {
     let dir = std::env::temp_dir().join(format!("proverb-{name}-{}", std::process::id()));
     fs::create_dir_all(dir.join("shapes")).unwrap();
     let dir = dir.canonicalize().unwrap();
     let (cfg, root) = (Configuration::default(), Path::new("lib.prvb"));
-    let mut sources = Watched::default();
     let mut session = CrateSession::default();
     let mut last: Option<Rows> = None;
     for &(file, text, replaced, asks) in edits {

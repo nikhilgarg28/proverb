@@ -602,7 +602,7 @@ private theorem lowerNode_valid (K : Logic T L) (search : Search T L) (h : Heade
         change Work.Outcome.accept (.ret (.const v) []) = Work.Outcome.accept tail at ret
         cases ret
         exact .ret (cleanup_valid K p _ clean)
-      | param | fnAddr => cases picked
+      | param | fnAddr | staticAddr => cases picked
       | move place | copy place =>
         simp only [List.isEmpty_cons, Bool.false_eq_true, ↓reduceIte] at ran
         obtain ⟨saved,selection,ran⟩ := Build.stage_accept ran

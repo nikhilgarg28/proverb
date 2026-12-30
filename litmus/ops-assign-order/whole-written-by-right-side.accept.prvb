@@ -1,0 +1,13 @@
+//~ question: May the right side of `s.v += e` write all of `s`?
+//~ spec: ops.assign.order
+//~ rfc: 0161
+
+struct Budget { left: u32 }
+
+fn main() -> u32 {
+    let mut b = Budget { left: 40 };
+    b.left += { b = Budget { left: 100 }; 2 };
+    prove!(b.left === 102);
+    b.left
+}
+//~ run: main() => 102
