@@ -217,13 +217,6 @@ lends unused capacity as here, and `set_len` is its unsafe `commit`.
 
 ## Unresolved questions
 
-[The decision](../../issues/accept-partial-values.md) is whether to accept this
-text. The recommendation is yes.
-
 Whether `Filling` should also come in a form that borrows a `&mut [Slot<T>]`, so
 that one helper serves arrays, fields and spare capacity, is a question about the
 library that a later pull request can settle. It blocks nothing.
-
-[The plan of the build](https://github.com/nikhilgarg28/proverb/pull/1102) has nine
-steps. The last one measures array code without initialization against the same C
-code, and reads the assembly. Its first three steps need none of these rules.
