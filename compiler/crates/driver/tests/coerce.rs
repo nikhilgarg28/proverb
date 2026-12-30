@@ -1943,3 +1943,29 @@ fn main() -> u32 { send(Local { n: 42 }).bits }
         .replace("Wire { bits }", "Wire { bits, h: 0 }");
     runs::refused(&lost, "P0312", "cannot prove the condition");
 }
+
+#[test]
+fn a_builder_equation_projects_the_requested_field_path() {
+    let src = r#"
+use foundation::mem::coerce_with;
+#[repr(C)] struct Point { x: u32, y: u32 }
+#[repr(C)] struct Local { point: Point }
+#[repr(C)] struct Wire { location: Point }
+fn change(x: Local) -> (y: Wire)
+    gives(@(snap!(y).location.x === snap!(x).point.x))
+{
+    coerce_with<Local, Wire>(
+        x,
+        |a: Snap<Local>| Wire { location: a.point },
+        |b: Snap<Wire>| Local { point: b.location },
+    )
+}
+fn main() -> u32 {
+    let y = change(Local { point: Point { x: 42, y: 7 } });
+    y.location.x
+}
+"#;
+    runs::runs(src);
+    let wrong = src.replace("=== snap!(x).point.x", "=== snap!(x).point.y");
+    runs::refused(&wrong, "P0312", "cannot prove the function's guarantee");
+}

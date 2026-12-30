@@ -4286,6 +4286,13 @@ fn rewrite_within(
             };
             return Some(prove(st, p));
         }
+        // A builder can still be a lambda applied to the input. Expose
+        // its constructor before projecting the selected field.
+        let v = if matches!(st.tm_view(ty), View::ShapeTy { .. }) {
+            beta_head(st, v)
+        } else {
+            v
+        };
         let (Some(body), Some(at)) = (abstract_term(st, goal, t, 1), rewrite_term(st, goal, t, v))
         else {
             continue;
@@ -4587,7 +4594,19 @@ fn only_projected(k: &c::kernel::Kernel<'_>, st: &Store, t: Tm, goal: Tm) -> boo
             return true;
         }
         match st.tm_view(u) {
-            View::Field { t: base, .. } if base == t => true,
+            // A path reads each intermediate field, too. Stop at the
+            // first non-field so an enclosing computation cannot hide a
+            // second use of the whole record. The motive is type checked
+            // before transport, including through dependent fields.
+            View::Field { t: mut base, .. } if u != t => {
+                while base != t {
+                    let View::Field { t: parent, .. } = st.tm_view(base) else {
+                        return !occurs(st, t, base);
+                    };
+                    base = parent;
+                }
+                true
+            }
             View::App { f, args } if u != t => {
                 let args = st.args_items(args);
                 // a field that is a function may be applied at once
