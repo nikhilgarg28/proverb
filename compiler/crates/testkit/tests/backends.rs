@@ -625,6 +625,25 @@ pub fn main() -> u32 { kernel(7) }",
     assert!(!text.contains("abort"), "{text}");
 }
 
+/// One function reports every failed check, so a check costs the function that
+/// holds it one call and does not stop it from being inlined.
+#[test]
+fn llvm_reports_every_check_through_one_function() {
+    let text = llvm_kernel(
+        "use std::ops::{abort};
+use std::perm::Abort;
+pub fn kernel(n: u32) -> u32 needs(Abort) {
+    if n == 1 { abort() }
+    if n == 2 { abort() }
+    n
+}
+pub fn main() -> u32 needs(Abort) { kernel(7) }",
+        false,
+    );
+    assert_eq!(text.matches("call i32 @fputs(").count(), 1, "{text}");
+    assert!(text.matches("call void @pv_abort(ptr").count() >= 2, "{text}");
+}
+
 /// A conversion that Core proved exact says so to LLVM; one that drops bits
 /// does not.
 #[test]
