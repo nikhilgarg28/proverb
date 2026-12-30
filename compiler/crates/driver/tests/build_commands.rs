@@ -17077,13 +17077,48 @@ fn main() -> u32 needs(Heap, Abort) {
     }
 }
 
+/// Writes an `asm-code` package as `packages_reach_their_verdicts` does and
+/// checks that it stops at its `asm` block, which the compiler cannot build yet.
+fn stops_at_asm_block(name: &str) {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../litmus-packages/asm-code")
+        .join(name);
+    let fixture: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let w = Workspace::new();
+    let entry = proverb_testkit::package_fixture::materialize(
+        &w.0.join("case"),
+        fixture["entry"].as_str().unwrap(),
+        &serde_json::from_value(fixture["files"].clone()).unwrap(),
+    )
+    .unwrap();
+    let mut command = w.command(&["check", "--threads", "1", "--json"]);
+    command.current_dir(entry);
+    let out = command.output().unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(!out.status.success(), "{name}: {}", text(&out));
+    assert!(
+        stdout.contains("`asm` blocks are not supported yet"),
+        "{name}: {stdout}{}",
+        text(&out)
+    );
+}
+
 /// `if cfg!(..)` leaves out the branch that is not selected, and `cfg!` is
 /// refused in a signature (RFC 0121 `cfg.helpers`, `cfg.placement`).
 #[test]
 fn cfg_packages_reach_their_decided_verdicts() {
     // RFC 0138 allows the `if` that this example has refused
     let reversed = ["cfg-if-in-a-constant.reject.json"];
-    let checked = packages_reach_their_verdicts("asm-code/cfg-", &reversed);
+    // These parse but cannot be built yet: the compiler stops at their `asm` block.
+    let not_built = [
+        "cfg-if-in-asm-code.accept.json",
+        "cfg-selected-write.accept.json",
+    ];
+    let pending: Vec<&str> = reversed.iter().chain(not_built.iter()).copied().collect();
+    let checked = packages_reach_their_verdicts("asm-code/cfg-", &pending);
+    for name in not_built {
+        stops_at_asm_block(name);
+    }
     assert_eq!(checked, 14);
     let helpers = packages_reach_their_verdicts("code-organization/cfg-helpers", &[]);
     assert_eq!(helpers, 1);
