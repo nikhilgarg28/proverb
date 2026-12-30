@@ -2392,7 +2392,12 @@ impl<Q, A> Answers<Q, A> {
         rows.iter().find(|(q, _)| same(q)).map(|(_, a)| a)
     }
     fn put(&mut self, hash: u64, question: Q, answer: A) {
-        self.0.entry(hash).or_default().push((question, answer));
+        // Most hashes have just one answer. A question can own a
+        // complete type, so avoid reserving extra slots for collisions.
+        self.0
+            .entry(hash)
+            .or_insert_with(|| Vec::with_capacity(1))
+            .push((question, answer));
     }
 }
 
@@ -7887,6 +7892,11 @@ impl<'p> Kernel<'p> {
     /// its parameters first takes the evidence of the bound it projects
     /// from, which then becomes the evidence the instantiation gives.
     pub fn subst_ty(&self, st: &mut Store, s: &Inst, t: &Ty) -> Ty {
+        // A type parameter has neither indices nor evidence. Its
+        // replacement belongs to the caller and must stay untouched.
+        if matches!(t, Ty::Param { .. }) {
+            return t.subst_types(&s.types);
+        }
         let terms = self.terms_of(st, s);
         let impls = self.impls();
         let u = impls

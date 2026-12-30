@@ -2105,6 +2105,21 @@ impl Kernel {
     /// over them in one.
     fn type_of_lam(&mut self, e: Id, check: bool) -> Result<Id> {
         let from = self.level(e);
+        // A constant function with a closed body needs no fresh
+        // variable, opening or closing. Keep nested lambdas on the
+        // iterative path so that the stack use does not grow.
+        if from == 0
+            && let Node::Lam(domain, body) = self.node(e)
+            && self.binders(domain) == 0
+            && self.binders(body) == 0
+            && !matches!(self.node(body), Node::Lam(..))
+        {
+            if check {
+                self.sort_of(domain)?;
+            }
+            let ty = self.type_of(body, check)?;
+            return Ok(self.intern(Node::Pi(domain, ty)));
+        }
         let (mut domains, mut variables, mut body) = (vec![], vec![], e);
         while let Node::Lam(domain, inner) = self.node(body) {
             let ty = self.instantiate(domain, &variables)?;
@@ -4637,6 +4652,21 @@ mod context_tests {
             value: value.into(),
         }
     }
+    #[test]
+    fn a_constant_lambda_checks_its_unused_domain_and_its_body() {
+        let mut k = Kernel::default();
+        let nat = k.constant("Nat");
+        let five = k.input(&n("5")).unwrap();
+        let good = k.intern(Node::Lam(nat, five));
+        let expected = k.intern(Node::Pi(nat, nat));
+        assert_eq!(k.infer(good).unwrap(), expected);
+        let bad_domain = k.intern(Node::Lam(five, five));
+        assert!(k.infer(bad_domain).is_err());
+        let bad_call = k.app(good, nat);
+        let bad_body = k.intern(Node::Lam(nat, bad_call));
+        assert!(k.infer(bad_body).is_err());
+    }
+
     #[test]
     fn a_closed_suffix_can_introduce_fresh_dependencies() {
         let mut k = Kernel::default();
