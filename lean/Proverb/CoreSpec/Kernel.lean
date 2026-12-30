@@ -4778,6 +4778,12 @@ partial def levelsOk (P : Program) (L : List (String × KTy)) (ps : List TyParam
           unless l.normalize == .zero || l.normalize == .succ .zero do return false
     return true
 
+/-- The logical variables that an implementation writes the associated type
+`N` in: its own indices, then those that the type takes. -/
+def Program.assocScope (P : Program) (t : TraitDecl) (i : Impl) (N : String) : List (String × KTy) :=
+  i.indices ++ ((i.assocBinders.lookup N).getD []).zip
+    ((P.assocIndexTys t N i.ty i.args i.selfEv).map fun A => .ty (modelImage P A))
+
 /-- The types that evidence puts in for an implementation's parameters have
 the levels these ask for, under `L`, the context of the use. -/
 partial def evidenceLevelsOk (P : Program) (L : List (String × KTy)) : Ev → Bool
@@ -6572,7 +6578,7 @@ def Program.implsOk (P : Program) : Chk Unit := do
       unless levelsOk headScope i.indices t.lead head do
         throw (err "core.level.check" "the implementation has an argument of the wrong level")
       for (n, U) in i.assocTys do
-        unless levelsOk headScope i.indices [{ name := n, anyLevel := t.markedAssocs.contains n }] [U] do
+        unless levelsOk headScope (headScope.assocScope t i n) [{ name := n, anyLevel := t.markedAssocs.contains n }] [U] do
           throw (err "core.level.check" "the associated type has the wrong level")
       unless i.typeParams.all fun q =>
           (head.flatMap (if q.const then constParamsOf else tyParamsIn vars)).contains q.name ||
@@ -7067,7 +7073,11 @@ def Program.argumentsOk (P : Program) (levels : Bool) : Chk Unit := do
       if !levels && sig.typeParams.any (·.const) then
         throw { decl := s!"{t.name}::{m}", rule := "core.check.const", detail := "a trait's member with a const parameter" }
   for i in P.impls do
-    ok ((i.members.head?.map (·.2)).getD i.trait) i.typeParams i.indices (i.ty :: i.args ++ i.assocTys.map (·.2))
+    let owner := (i.members.head?.map (·.2)).getD i.trait
+    ok owner i.typeParams i.indices (i.ty :: i.args)
+    if let some t := P.traits.find? (·.name == i.trait) then
+      for (N, U) in i.assocTys do
+        ok owner i.typeParams (Program.assocScope { P with scope := i.typeParams } t i N) [U]
   for (name, sig) in P.sigs do ok name sig.typeParams sig.generic (sigTys sig) [] (some sig)
   let bodies := P.bodies ++ P.erasedFns.filterMap fun (name, _, body) => body.map (name, ·)
   for (name, body) in bodies do

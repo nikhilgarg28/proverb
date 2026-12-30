@@ -5969,12 +5969,22 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, i: &super::Impl) -> Chk<()> {
         };
         {
             let under=k.scoped(i.type_params.clone());
-            k.declaration_levels(st,&i.name,&i.type_params,&i.indices,std::iter::once(&i.ty).chain(&i.args).chain(i.assoc_tys.iter().map(|(_,t)|t)))?;
+            k.declaration_levels(st,&i.name,&i.type_params,&i.indices,std::iter::once(&i.ty).chain(&i.args))?;
             let lead=super::kernel::lead(st,t);
             let head:Vec<_>=std::iter::once(i.ty.clone()).chain(i.args.iter().cloned()).collect();
             need!(under.levels_ok(st,&i.indices,&lead,&head), Rule::LevelCheck,"the implementation has an argument of the wrong level");
             for (n,u) in &i.assoc_tys {
-                need!(under.type_level_ok(st,&i.indices,u,t.marked_assocs.contains(n)),Rule::LevelCheck,"the associated type has the wrong level");
+                // The type is written under the associated type's own logical
+                // parameters too.
+                let own=super::kernel::self_ev(st,i);
+                let binders=lookup(&i.assoc_binders,n.as_str()).cloned().unwrap_or_default();
+                let types=under.impls().assoc_index_tys(st,t,n,&i.ty,&i.args,Some(&own));
+                let mut l=i.indices.clone();
+                for (b,a) in binders.into_iter().zip(&types) {
+                    l.push((b,LogicalTy::Ty { r#type: under.model_image(st,a) }));
+                }
+                k.declaration_levels(st,&i.name,&i.type_params,&l,[u])?;
+                need!(under.type_level_ok(st,&l,u,t.marked_assocs.contains(n)),Rule::LevelCheck,"the associated type has the wrong level");
             }
         }
         let vars: Vec<Name> = i
