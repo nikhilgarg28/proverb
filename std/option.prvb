@@ -10,7 +10,7 @@ use std::ops::{Branch, Try};
 // `?` never turns an absent value into an error (`ops.try.standard`).
 pub struct NoneResidual {}
 
-impl<T: ?Discard> Try for Option<T> {
+impl<T: ?Discard + ?Send> Try for Option<T> {
     type Output = T;
 
     type Residual = NoneResidual;

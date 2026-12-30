@@ -36,7 +36,7 @@ def keywords : List (String × String) :=
   [("as", "As"), ("break", "Break"), ("const", "Const"), ("continue", "Continue"),
    ("else", "Else"), ("enum", "Enum"), ("exists", "Exists"), ("export", "Export"),
    ("extern", "Extern"), ("false", "False"), ("fn", "Fn"), ("for", "For"),
-   ("forall", "Forall"), ("if", "If"), ("impl", "Impl"), ("import", "OldImport"),
+   ("forall", "Forall"), ("if", "If"), ("impl", "Impl"), ("import", "Import"),
    ("use", "Use"), ("in", "In"), ("interface", "OldInterface"), ("trait", "Trait"),
    ("let", "Let"), ("logic", "Logic"), ("loop", "Loop"), ("match", "Match"),
    ("move", "Move"), ("mut", "Mut"), ("prop", "Prop"), ("prove", "Prove"),

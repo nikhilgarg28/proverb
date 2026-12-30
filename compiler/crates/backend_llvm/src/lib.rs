@@ -92,6 +92,55 @@ fn reachable<'p>(prepared: &Prepared<'p>, entry: Option<usize>) -> Result<Prepar
     let roots = exports.chain(entry).collect::<Vec<_>>();
     Prepared::for_roots(prepared.interface(), prepared.options(), &roots).map_err(|e| e.to_string())
 }
+/// System threads. A thread's function takes and gives one pointer, in a
+/// register each. What stands for the thread is its `pthread_t`, which is
+/// never null.
+const THREADS: &str = r#"declare i32 @pthread_create(ptr, ptr, ptr, ptr)
+declare i32 @pthread_join(ptr, ptr)
+define internal ptr @pv_thread_enter(ptr %job) {
+  %run = load ptr, ptr %job, align 8
+  %at = getelementptr i8, ptr %job, i64 8
+  %arg = load ptr, ptr %at, align 8
+  call void @free(ptr %job)
+  %result = call swiftcc ptr %run(ptr %arg)
+  call void @pv_thread_ends()
+  ret ptr %result
+}
+define internal ptr @pv_thread_start(ptr %run, ptr %arg) {
+  %thread = alloca ptr, align 8
+  %job = call ptr @malloc(i64 16)
+  %none = icmp eq ptr %job, null
+  br i1 %none, label %fail, label %start
+start:
+  store ptr %run, ptr %job, align 8
+  %at = getelementptr i8, ptr %job, i64 8
+  store ptr %arg, ptr %at, align 8
+  %error = call i32 @pthread_create(ptr %thread, ptr null, ptr @pv_thread_enter, ptr %job)
+  %started = icmp eq i32 %error, 0
+  br i1 %started, label %done, label %refused
+done:
+  %handle = load ptr, ptr %thread, align 8
+  ret ptr %handle
+refused:
+  call void @free(ptr %job)
+  br label %fail
+fail:
+  ret ptr null
+}
+define internal ptr @pv_thread_join(ptr %thread) {
+  %result = alloca ptr, align 8
+  %error = call i32 @pthread_join(ptr %thread, ptr %result)
+  %joined = icmp eq i32 %error, 0
+  br i1 %joined, label %done, label %fail
+done:
+  %given = load ptr, ptr %result, align 8
+  ret ptr %given
+fail:
+  call void @abort()
+  unreachable
+}
+"#;
+
 fn emit_impl(
     prepared: &Prepared<'_>,
     native: &NativeOptions,
@@ -195,7 +244,7 @@ declare { i32, i1 } @llvm.umul.with.overflow.i32(i32, i32)\n",
         }
         let l = &layouts[s.ty.0];
         let mut bytes = vec![0u8; l.size as usize];
-        // Function addresses (a member table) split the bytes into a
+        // Addresses (a member table) split the bytes into a
         // packed struct of byte runs and pointers.
         let mut addresses = vec![];
         let visit = |at: u32, part: StaticPart<'_>| {
@@ -219,7 +268,11 @@ declare { i32, i1 } @llvm.umul.with.overflow.i32(i32, i32)\n",
                 Operand::AlignOf(t) => u128::from(layouts[t.0].align),
                 Operand::IsPointer(t) => u128::from(p.is_pointer(*t)),
                 Operand::Function(f) => {
-                    addresses.push((at, *f));
+                    addresses.push((at, format!("@pv_f{f}")));
+                    return Ok(());
+                }
+                Operand::Address(s) => {
+                    addresses.push((at, format!("@pv_s{s}")));
                     return Ok(());
                 }
                 _ => return Err("unsupported LLVM static initializer".into()),
@@ -239,11 +292,11 @@ declare { i32, i1 } @llvm.umul.with.overflow.i32(i32, i32)\n",
         };
         let mut fields: Vec<(String, String)> = vec![];
         let mut at = 0;
-        for (off, f) in addresses {
+        for (off, address) in addresses {
             if off > at {
                 fields.push(run(&bytes[at..off]));
             }
-            fields.push(("ptr".into(), format!("@pv_f{f}")));
+            fields.push(("ptr".into(), address));
             at = off + 8;
         }
         if at < bytes.len() || fields.is_empty() {
@@ -272,10 +325,44 @@ declare { i32, i1 } @llvm.umul.with.overflow.i32(i32, i32)\n",
     if p.uses_slot_stack() {
         // The slot stack (W5 of issues/witness-table-dictionaries.md).
         ir.push_str(&format!(
-            "@pv_slot_base = internal global [{} x i8] zeroinitializer, align {}\n@pv_slot_top = internal global i64 0, align 8\n",
+            "@pv_slot_base = internal thread_local global ptr null, align 8
+@pv_slot_top = internal thread_local global i64 0, align 8
+define internal i64 @pv_slot_mark() {{
+  %base = load ptr, ptr @pv_slot_base, align 8
+  %none = icmp eq ptr %base, null
+  br i1 %none, label %make, label %have
+make:
+  %made = call ptr @malloc(i64 {})
+  %failed = icmp eq ptr %made, null
+  br i1 %failed, label %fail, label %keep
+fail:
+  call void @abort()
+  unreachable
+keep:
+  store ptr %made, ptr @pv_slot_base, align 8
+  br label %have
+have:
+  %top = load i64, ptr @pv_slot_top, align 8
+  ret i64 %top
+}}
+",
             proverb_erase::SLOT_STACK_BYTES,
-            proverb_erase::SLOT_ALIGN
         ));
+    }
+    if p.uses_threads() {
+        ir.push_str(THREADS);
+        // A thread frees the slot stack that it used.
+        ir.push_str(match p.uses_slot_stack() {
+            true => {
+                "define internal void @pv_thread_ends() {
+  %base = load ptr, ptr @pv_slot_base, align 8
+  call void @free(ptr %base)
+  ret void
+}
+"
+            }
+            false => "define internal void @pv_thread_ends() { ret void }\n",
+        });
     }
     for (id, message) in MESSAGES.iter().enumerate() {
         ir.push_str(&format!(
@@ -349,6 +436,7 @@ const MESSAGES: &[&str] = &[
     "proverb: integer shift overflow\n",
     "proverb: negative shift count\n",
     "proverb: slot stack overflow\n",
+    "proverb: a slice from foreign code has more bytes than any object can\n",
 ];
 
 #[cfg(test)]
@@ -381,7 +469,8 @@ mod tests {
                 function("export", Linkage::Export("export".into()), zero()),
                 function("entry", Linkage::Internal, Value::Call(3, vec![])),
                 function("callee", Linkage::Internal, zero()),
-            ],
+            ]
+            .into(),
             ..Program::default()
         };
         let options = Options::default();

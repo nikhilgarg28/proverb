@@ -46,9 +46,68 @@ are applied to the supplied declarations. The expected verdict and error
 play no role in admission. For example, changing a rejection fixture's
 `accept` field cannot make it pass.
 
+## The daemon
+
+Everything that compiles does so in a daemon, because what makes the next
+build fast lives in memory. The first command in a workspace starts it, and
+there is no other way to compile, so continuous integration uses the same one.
+A command sends its arguments, folder, environment and standard streams, and
+ends with the exit code that the daemon answers. `proverb run` hands only the
+building over: the command itself goes on as the program, with its terminal.
+
+The outermost folder with a `Proverb.toml` has the daemon, so all members of a
+workspace share it. It works for one command at a time; another one waits and
+says so. Ctrl-C ends the tests of a command at once, and what it compiles by
+then is still finished and kept for the next one. If the daemon crashes, the
+command starts another and tries once more.
+
+`check`, `build`, `run` and `test` go on from each other. For each target that
+they checked, the daemon keeps what every stage made of it, and the next command
+does again only what an edit reaches. A target is one root file with one
+selection of features, flags and platform; commands with others keep their own,
+and take over the functions that are the same. Eight targets stay beside those
+of the last command. A release build uses none of this: it does everything
+again, except for the standard library, which is compiled with the compiler.
+
+`run` compiles only the functions that the program reaches, and `test` those
+that the chosen tests reach. All other code is still parsed, resolved and
+checked, with its proofs. What is left are the few things that the compiler can
+check but not lower yet. `test` finds them too: it prints its results, then
+lowers the rest of each target without compiling it, and fails if that finds an
+error. `run` leaves them to `test`, `check` and `build`.
+
+On Linux the daemon also checks ahead. When a `.prvb` file or a `Proverb.toml`
+is saved beside the sources of the last `check`, `build`, `run` or `test`, it
+does what that command did up to the point where others would see it: it runs
+no test or program, prints nothing and writes no artifact. The next command
+then finds that done, and says what is wrong with the program. The daemon waits
+until nothing was saved for 20 ms, so a command that follows a save at once goes
+first. One that comes later waits for what has begun, which it would need too.
+Saves do not keep an idle daemon. `PROVERB_DAEMON_WATCH=0` turns this off.
+
+```sh
+proverb daemon status        # its process, age, memory and current command
+proverb daemon stop          # also ends the command that it works for
+```
+
+A daemon belongs to one compiler and one set of `PROVERB_*` variables. A
+command from another compiler, or with other settings, replaces it. It leaves
+after three hours without a command. `PROVERB_DAEMON_IDLE` sets another number
+of seconds. With 0 it leaves after each command, as tests and measurements
+want it, and the command ends when its results are on disk.
+
+On Linux it also leaves after a command that left it with more than half of
+the machine's memory, or of what its container may use.
+`PROVERB_DAEMON_MEMORY` sets another limit in MB. The next command starts a
+new daemon, which holds only what the program has then.
+
+The socket of a daemon, and a log with its last words, are in
+`/tmp/proverb-<user id>`.
+
 ## Artifacts and profiles
 
-`build` defaults to `--emit exe`. Other artifacts (`obj`, `c`, `header`,
+`build` defaults to `--emit exe`. An executable has only the functions that
+`main` reaches, and the C exports. Other artifacts (`obj`, `c`, `header`,
 `clif`, `llvm-ir`) are libraries and do not include a host launcher. Library artifacts
 need no `main`. Object files are PIC; use the system linker to make shared
 libraries. Headers use the same extern admission/publication policy for all
@@ -59,6 +118,8 @@ Ordinary function layouts and calling conventions remain internal details.
 `--profile release` defaults to LLVM on Linux x86-64 and C elsewhere. Explicit `--backend c|cranelift|llvm` overrides
 that choice. C uses `-O0`/`-O2`; Cranelift uses no optimization/speed
 optimization. LLVM uses O0/O3. All preserve overflow checks, assertions and explicit aborts.
+Both profiles check every proof where it is used. `release` then checks each
+function again with the proofs found for it written in.
 `--emit c` implies C, `--emit clif` implies Cranelift, and `--emit llvm-ir`
 implies LLVM; conflicting explicit
 backends are errors. Native objects have no source debug or unwind information.
@@ -217,8 +278,23 @@ forwarding edges with the requesting target and manifest table. Use
 `--test` to compare the production and test graphs, or `--json` for structured
 output.
 
-`proverb test` checks production targets independently, then checks unit and
-integration targets with cfg(test), including when listing or filtering tests.
+`proverb test` checks unit and integration targets with cfg(test) and runs
+the selected tests. After their results it checks the production targets,
+including when listing or filtering tests. A mistake there fails the
+command. If a target with tests has an error, the command stops at it. A
+diagnostic that several targets have is printed once.
+
+The check of a library with its tests is also that of the library without
+them where the tests only add to it. `pipeline/additions.rs` decides this
+from the names of both selections: every declaration of the library is also
+in the test build, none of them names something that is only there, itself or
+through what the compiler generated for it, and the tests implement only
+traits or types of their own. The command then prints the warnings that only
+the library has, about imports that only tests use. In all other cases, and
+for a binary, for a library with other dependencies in its tests and with
+`--verify-incremental`, the library gets a check of its own. `library-check`
+in the timings counts one reused or one recomputed, and `compared-files` the
+files that were looked at. A session keeps what each file says of this.
 The runner builds one executable per target and invokes selected tests in
 fresh children. A passing test needs a successful outcome and exit. The
 runner finishes the selected tests in a failing target. Use `--no-fail-fast` to
@@ -242,10 +318,10 @@ Git and lock protocols, and host tasks remain implementation work. Unsupported
 manifest behavior is diagnosed. Build progress is reviewed in PR #72.
 
 Manifest commands keep local artifacts in `target/proverb-cache` at the
-workspace or standalone package root. Test invocations reuse successful
-parses, typed bodies and test registration when their inputs agree.
-Production and test contexts select separate declaration sets. A fresh
-test process checks both sets before consulting the runner cache. A live
+workspace or standalone package root. Each process parses the files of the
+package, all of them at the same time. Test invocations reuse typed
+bodies and test registration when their inputs agree.
+Production and test contexts select separate declaration sets. A live
 session can also reuse elaboration and proof results across requests.
 
 On Linux x86-64, development tests compile the target with Cranelift and link
@@ -261,8 +337,8 @@ manifest source and the existing logical `unfold!(...)` form.
 ## Chapter 13 test execution
 
 `proverb test` elaborates the generated report wrappers in their
-own modules. The compiler checks production and test feature unions before
-applying filters. It checks each report's two fields and retains the verified
+own modules. The compiler checks a test target as a whole before it applies
+filters, and production targets after the results. It checks each report's two fields and retains the verified
 runtime interface for root selection. A selected static brings its stored
 function addresses into the executable closure.
 
@@ -280,109 +356,94 @@ those permissions and is checked as an ordinary caller. Calling the test
 from source still requires the declared permissions. Invalid roots fail
 even for an ignored or filtered test.
 
-From `compiler/`, build the driver with one of these optional features.
+### Results on disk
 
-```sh
-cargo build --release -p proverb-driver --features kv
-cargo build --release -p proverb-driver --features jitter
-```
+The daemon has the results of earlier commands in memory. For the daemon
+that comes after it, it also writes them to a
+[Gravel database](../../../jitter/store/README.md#gravel) in
+`target/proverb-cache` of the workspace or standalone package: typed bodies
+and signatures, checked components, proof plans and compiled functions.
+A command that does not use the cache neither reads nor writes any of them.
 
-The first enables the [shared KV store](../../../jitter/store/src/lib.rs)
-without LLVM. The second also includes the [Jitter runtime](../../../jitter/README.md)
-on Linux x86-64 with LLVM 19. Set `PROVERB_KV_DIR` to a trusted, private
-directory on a local filesystem to persist intermediate and native artifacts.
-Keep LMDB locking enabled. Never replace, truncate or edit its files while
-the environment is open. A missing setting keeps compiler file caches and
-uses in-memory storage for Jitter. A failed cache open emits a warning.
+- They are written while no command waits: after each command has its
+  answer, and when the daemon ends. A daemon that starts waits for the
+  one before it to finish that.
+- Every key names the compiler, the target and all that the result was
+  made from. Nothing is accepted because of what the database says. A
+  typed body is checked by Core again, and the kernel checks a proof that
+  was rebuilt with a stored plan.
+- The database has a size budget, `PROVERB_CACHE_BUDGET`. Over it, results
+  go in groups that were written together, the group that was read or
+  written longest ago first. What a daemon has in memory it does not read,
+  so that does not count as use.
+- If the folder is deleted or a file in it is damaged, the daemon begins a
+  new database. Without one it still works, and says so once.
 
 For typed bodies and module signatures, a source revision can have several
-recorded dependency lists. The type checker consults those lists
-for current answers. Each payload address includes the ordered queries
-and their answers. Equal answers to different queries, including empty
-implementation sets, cannot substitute for each other. Old payloads keyed
-only by answers miss automatically. No directory cleanup is needed.
+recorded dependency lists. The type checker consults those lists for
+current answers. Each key includes the ordered queries and their answers.
+Equal answers to different queries, including empty implementation sets,
+cannot substitute for each other.
 
-Package checks with the shared store can reuse cancellation plans for
-`by linear` and the automatic linear arithmetic fallback at a proof hole.
-The fallback includes required conjuncts, instantiated let bodies and
-the selected arm of a reducible match. Earlier rules such as transitivity
-still run first in automatic search.
-Speculative subgoals and diagnostic retries skip the store. The key
-includes the compiler and target context
-and the normalized signed rows. Each saved step identifies two rows,
-a pivot and a result. A hit rebuilds the derivation from the current
-premises. Fresh and replayed derivations share the weighted certificate
-builder and its canonical encoding for integer cuts. The kernel checks
-the resulting proof. If it declines the compact form, the canonical
-retry runs without hints. The v2 key separates these derivations from
-the earlier proof builder's row numbering.
-An unusable plan falls back to search. Single-file scripts skip this cache
-to avoid computing a compiler identity just for proof search.
-`--timings` reports these lookups under `linear-plan`.
 `--verify-incremental` compares the filled program or rejection against
-a serial check that does fresh search.
+a serial check.
 
-From a Proverb package, run these commands with the resulting driver on PATH.
+### C headers
 
-```sh
-export PROVERB_KV_DIR="$HOME/.cache/proverb/local"
-proverb test --verify-incremental --timings
-proverb test --jitter --timings
-proverb test --jitter --release --timings
-```
+Each `import c "x.h"` block is checked against its header by the C compiler. The
+daemon keeps what the host's compiler accepted, with the size and times of
+every file that it read, and runs it again when one of them is another file,
+or when a file is there now that it would have read instead. A toolchain
+from a lock file and `--verify-incremental` always run it.
 
-`--jitter` selects Chapter 13 and Cranelift. Release keeps its specialization
-policy and requests optimized code. An existing matching executable normally
-takes precedence. For an AOT and Jitter comparison, use
-`--jitter --verify-incremental` to bypass that executable and exercise
-demand on eligible tests. Object and packed IR hits remain available.
-The driver checks the selected closure before it creates an image. Direct calls, unit, boolean, character, signed and unsigned
-integers through 128 bits, and struct and enum values are supported
-for a subset of operations. Internal callbacks can also take or return
-these values. Jitter can read and borrow immutable statics, including
-method tables with size, alignment and function entries. Each nonempty
-static has one address across readers in a process. The driver validates
-the selected initializers up front. The `jitter-data` row counts previously
-validated and freshly checked nonempty initializers. A verified selection
-with unchanged static inputs can reuse byte offsets and gate names.
-Each image gets its own deferred loaders and addresses.
-A plain initializer retains the verified
-program and shared layouts. Its first reader triggers the AOT byte writer.
-The first import of a table with function pointers binds its lazy call
-gates. Tables with alignment above 4096 bytes bind gates at image setup
-to accommodate the ORC segment alignment limit. The image provides the
-three [memory helpers](../../../jitter/README.md#embedding) used for bulk
-operations. The isolated image also supplies the slot stack and abort
-handler. A target with an external runtime binding or an unsupported
-instruction uses AOT. So does
-`--no-run`. A failure after launch never causes an AOT retry.
+### Tests in memory
 
-Look for `jitter-object` and `jitter-ir` in the timing report.
-`jitter-fallback` indicates selection of AOT before execution. A native
-hit skips the IR lookup. Checking and batch erasure still precede launch.
+On Linux x86-64 a development build runs tests without an executable, with
+[Jitter](../../../jitter/README.md). `--aot` writes one instead. With
+`--release`, `--jit` requests optimized code.
+
+The driver checks the selected closure before it creates an image. Direct
+calls, unit, boolean, character, signed and unsigned integers through 128
+bits, the bits of floating-point numbers, and struct and enum values are
+supported for a subset of operations. So are allocating and freeing: a test
+has the C library's allocator to itself and can map as much as an executable.
+Internal callbacks can also take or return these values. Jitter can read
+and borrow immutable statics, including method tables with size, alignment
+and function entries. Each nonempty static has one address across readers
+in a process. The driver validates the selected initializers up front. The
+`jitter-data` row counts previously validated and freshly checked nonempty
+initializers. A verified selection with unchanged static inputs can reuse
+byte offsets and gate names. Each image gets its own deferred loaders and
+addresses. An initializer retains the verified program and shared layouts.
+Its first reader triggers the AOT byte writer. Function pointers in a table
+are the addresses of gates, so placing it compiles nothing. The image
+provides the [memory and division helpers](../../../jitter/README.md#embedding),
+the slot stack and the abort handler. A target with a function that C can
+call or an unsupported instruction uses AOT. So does `--no-run`. A
+failure after launch never causes an AOT retry.
+
+In the timing report, `jitter-link` counts the functions that an earlier
+image already linked and those linked for this one, and `jitter-object`
+the objects that were stored and compiled for that.
+`jitter-fallback` indicates selection of AOT before execution.
+Checking and batch erasure still precede launch.
 The compiler supplies a pinned revision. Import checks use its declaration
 index. Only first demand constructs the local signature, type and import
-tables and fingerprints them with the instructions, without packing them. Jitter owns publication of the
-[packed IR](../codegen/README.md#packed-ir) in the shared store. Codegen
-decodes one record on an IR hit or after a cold compile. A native hit
-skips both packing and decoding. The `jitter-unit` counters distinguish
-eligible functions from the subset requested, and show the bytes packed
-and decoded. `jitter-directory` counts reuse of the selected symbol
+tables of a [unit](../codegen/README.md#units) and fingerprints them with
+the instructions. The `jitter-unit` counters distinguish
+eligible functions from the subset requested. `jitter-directory` counts reuse of the selected symbol
 index. `jitter-qualification` counts individual bodies whose eligibility
 survived verification. The driver creates request handles only for
 symbols resolved in this image. The `jitter-plan` row separates reused and newly localized
 functions on this request. The `digest_only` field of `jitter-unit` counts
 the subset resolved using a retained fingerprint without binding a plan
-to the request. This includes packed hits validated against a retained
-header and digest after a native miss. If the record is missing or fails
-validation, the compiler binds the plan to pack the current statements.
+to the request.
 Reusing the exact verified revision preserves
 the local signatures, relocations and fingerprints for previously requested
 functions. After a verified local patch, unchanged functions can reuse
 those recipes if all imported signatures and exports still match. A
 full relink discards the table, even if some native objects still hit.
 These counters exclude the earlier whole-target checks.
-The driver makes no persistent acceptance decisions from this store.
 
 Use `proverb test --json` for line-delimited compiler diagnostics and
 harness events in one stream. The harness option `-- --format json`
@@ -392,7 +453,7 @@ a build event and no guest is launched.
 ### Repeated test requests
 
 Run `proverb test --session --timings` to keep a Chapter 13 compiler in
-memory. Add `--jitter` for lazy execution. The package, filters, target and
+memory. The package, filters, target and
 profile come from the command line. Send one line containing `run` on
 standard input after saving an edit. Wait for a JSON line with
 `"event":"revision-complete"` before editing again. Its one-based revision
@@ -400,43 +461,173 @@ number counts requests in this process. The `success` field covers all
 targets and tests. A failed check or test leaves the process ready for the
 next request. Closing standard input exits with the last request's status.
 
-A name filter such as `proverb test --session --timings parse` gives
-matching tests and their generated report bridges priority during typing, elaboration, Core
-checking and erasure. When a root finishes typing or replays a validated
-body, the driver also requests its direct client callees by current
-declaration identity before local elaboration starts. These requests can promote pending jobs in the same
-pass and carry into later passes. Calls to the library are excluded.
-Only the original roots trigger requests, so an early completion cannot
-turn a single pull into a transitive walk. The call sites are scheduling
-hints and play no role in cache validation.
+For an in-memory change to one module in a manifest package, send a line
+like this after revision 1.
 
-The `priority-dispatch` timing entry counts jobs dispatched
-with this priority across the four passes. Its `erasure` field counts
-the subset in erasure, including instances discovered while lowering.
-The `identity_index_built` flag records whether Core or erasure needed
-the shared mapping from body names to declaration identities. Each request
-builds it at most once, on the first lookup. A reused proof or an
-unchanged linked image needs no dispatch. The filter
-cannot remove a checking obligation or change which diagnostic appears first.
+```text
+run {"base":1,"path":"src/lib.prvb","start":19,"end":20,"text":"123"}
+```
 
-With priority requests enabled, elaboration and Core checking index
-pending work by declaration identity. Looking up a retained declaration
-then misses without visiting the pending queue. Building this temporary
-index costs linear time and space on a cold pass. Core records positions
-while removing checked bodies. Each bucket lists pending jobs in source
-order. Dispatch checks the full identity before selecting a job, including
-when several jobs share one declaration. Erasure discovers more
-instances as it publishes results. For up to four distinct interests
-the dispatcher keeps forward cursors over a shared queue of keys. The
-general index links jobs with the same identity in discovery order.
-When appending to the index, the dispatcher discards a consumed prefix
-once it covers at least half the old slots. Pending positions stay
-absolute, including jobs pulled ahead of their siblings. Ordinary
-passes without requests allocate neither index.
+The half-open byte range refers to the preceding request's clean raw
+parse. Paths resolve from the driver's working directory. All targets
+use the replacement and the source file stays untouched. Further range
+requests can edit that same module again. Each request overrides just one
+path. Other paths and a plain `run` read from disk. Scripts with embedded
+manifests are disk inputs. A stale base, an unavailable parse, a reversed
+range or a boundary inside a UTF-8 character is a protocol error (exit 2).
+After a syntax error, resume with a plain request.
 
-Each request reads the manifests and sources again. Separate sessions
-check production and test feature unions before filtering. The driver
-keeps the term store, raw elaborated declarations, checked solutions,
+With Gravel enabled, an eligible complete run also returns a `snapshot`
+ID after its targets publish the same checked source revision. In a
+new process using the same package, compiler, configuration and store,
+the first request can edit that saved revision. Substitute the returned
+64-digit hex ID and use byte positions from the saved source.
+
+```text
+run {"base":0,"snapshot":"<ID>","path":"src/lib.prvb","start":19,"end":20,"text":"123"}
+```
+
+This request pins **all** module contents, including files that have since
+changed on disk. Manifests and the paths of selected modules must still
+resolve. An obsolete ID, missing required page or unsupported edit fails the request. Use a
+plain `run` to compile the current disk state. The ID names the last complete
+base, so further fresh processes can propose independent edits against it.
+
+A name filter such as `proverb test --session --timings parse` selects what
+runs. It cannot remove a checking obligation or change which diagnostic
+appears first, and it does not order the work: a test runs only after its
+whole target has been accepted, so checking its functions first would gain
+nothing.
+
+The session shares raw module parses across targets by path and exact
+text, before configuration or wrapper generation. A single edit inside
+a top-level function or an impl method may reparse it alone and shift the
+remaining syntax. Other edits use the file parser. For an integer
+expression edit that keeps all tokens, spans and nesting in place,
+the parser shares the immutable element array. A target may then reuse
+the physical root's selected syntax under the same configuration and
+package identity. In a live session, an eligible body splice can also
+update both the selected root with its external module declarations
+and the root handed to resolution without those declarations. The
+loader still discovers external files and checks canonical paths and
+package boundaries. A moved module binding invalidates resolution.
+Dependency and test bridge metadata require unchanged sibling inputs
+and no generated test wrappers in siblings. Inline modules and spec
+blocks keep the ordinary path. With `--verify-incremental` the driver compares clean
+raw syntax with a fresh parse, including comments and offsets.
+
+For eligible runtime body edits, each producer
+identifies its exact output and reports changes against one parent.
+An unchanged declaration environment alone cannot identify a predecessor
+after an error. Typed export and elaboration patch shared pages only
+when the parent matches and all required summaries remain valid. Core
+derives its own changed rows from the program, compares admission inputs
+and checks replacement bodies before advancing. Any failed guard falls
+back to the ordinary path. No parent chain is needed to find edits.
+
+For an in-memory range replacement, `SourceText` shares the bytes before
+and after the edited function. It stores a contiguous copy of that
+function and records the original byte range against a weak reference to
+the previous physical revision. Module loading, resolution and resident
+typed exports share this storage. A test target appends its generated
+suffix separately. Both suffixes must agree to reuse the physical change.
+The parser still requires a clean function with the same opening and
+closing delimiters. Without an exact parent the compiler compares bytes
+or reparses. Disk input still reads the physical file.
+
+Node reads borrow a slice within a piece. The selected source key streams
+spans that cross pieces, including enclosing impls. A consumer requesting
+a contiguous string can materialize one on demand. The piece index grows
+with distinct edited functions. A piece can retain the original allocation
+until its last range disappears.
+
+A clean live syntax tree shares its original packed array and function
+directory. A validated replacement stores elements relative to the start
+of the function. The directory maps a source byte to a function by binary
+search. A sorted table holds the current slice for each edited function
+and the cumulative node and byte displacements after it. A read translates
+the start and end independently, so an enclosing impl can span multiple
+edits. Replacing the same function again replaces its slice. Updating
+the table still costs work proportional to the number of distinct edited
+functions since the last full parse. Serialization and formatting can
+materialize a packed view. A width change inside a function excluded by
+configuration can also require copying the selected layout.
+
+For a structural edit the parser records a weak reference to the prior
+layout and the bounds of one replaced block. A new attribute, configuration
+expression or nested declaration in the block requires fresh selection.
+Selection and test report generation can carry a splice forward when the
+same function is still present. Report generation also checks for source
+names that could collide with its generated names. The loader can keep
+the raw layout of a leaf module even when it rediscovers its parents.
+
+After selection and report generation, cacheable live targets can give
+each top-level function, struct, enum and impl header a range of 4,096
+node addresses. Each direct impl member and the closing brace have
+independent ranges. An edit to a method moves packed indices but leaves
+sibling addresses stable. Use `subtree()` to visit allocated nodes across
+ranges. Each function is contiguous. Other top-level items, oversized
+regions and files exceeding the address budget keep dense numbering.
+Generated comparison declarations can append a dense suffix. Expansion
+prevents live resolution reuse. Stable declaration identities still come
+from the identity index.
+
+The resolver re-enters the enclosing impl scope, including generics and
+associated names, and replaces just the changed method's uses. The typer
+retains data and impl header jobs alongside body jobs. Elaboration maps
+export positions to runtime slots by identity and validates body names
+before allowing replacements. A header consumes no runtime slot.
+A resolver item and a function signature retain their original declaration
+start. The current tree supplies the new start on lookup. A concurrent
+cache owns translated rows for the current revision, including variant,
+parameter, return and needs spans. Serializers and whole-table signature
+readers see a current snapshot. Data signature spans and filled defaults
+still move eagerly within the affected file. The signature table must be
+private and clean.
+
+A clean declaration validation result is reusable across direct body
+replacements in the same header environment. The driver rechecks changed
+blocks for elision. Foreign blocks and client initializers disable this
+shortcut because the former can require every call site and the latter
+carry separate checking obligations.
+
+The header dependency graph stays shared. Absolute shard keys and the
+portable export namespace are invalidated. The direct parent must match,
+each edited function must still pass checking, and its interface must
+remain compatible. The ordinary resolver rebinds one changed function.
+A change to imports or assumptions needs file-level resolution. Typing
+updates that function’s calls along with its tree. A changed call summary
+in a target with pending trait imports requires the ordinary reduction.
+The display-only local spans for `--types` stay out of the live execution
+snapshot. Incompatible layouts and shared snapshots use ordinary replay
+or fresh checking. After fresh
+resolution, exports can still be validated individually. In both cases
+`relocated_exports` counts retained exports across the displacement.
+The `resident-signature-positions` timing covers advancing the private
+session table. The `position-work` record reports the translated headers
+and bulk signature reads observed before elaboration, then the translated
+names, retained function regions and packed copies observed at frontend
+completion. For a range edit, `source_splice` reports the replacement
+allocation in bytes, the number of pieces and whether a contiguous view
+was materialized. These measurements exclude runtime preparation.
+
+Core maps retained proofs to unchanged body slots only after checking
+the directory and the environment. It replaces or drops the edited
+body’s solutions after a successful check. A rejected revision leaves
+the previous proofs available for a repair. Replaying retained proofs
+can still visit all bodies that need substitutions.
+Diagnostics resolve identifier nodes in the current tree. Header probes
+continue to use current directories.
+
+The `resident-bodies` and `elaboration-ready` timing records count
+`visited` jobs. `admission-work` counts `body_jobs`. Their `sparse`
+flag indicates a page update, which can also require a validation scan.
+`module-revisions` reports file hits and successful single-function
+reparses. `parse-files` also counts full file parses among misses.
+
+Each request reads the manifests and checks the requested source snapshot. Separate sessions
+check test targets before filtering, and production targets after the
+results. The driver keeps the term store, raw elaborated declarations, checked solutions,
 lowered instances and verified interface per target. Dropping a target
 releases its session. At 64 store layers the driver replaces the target's
 term store to bound the cost of searching past revisions. This restarts
@@ -450,15 +641,144 @@ environment therefore does not consume a layer per edit. Distinct terms
 can still accumulate in the active layer. The depth limit does not bound
 resident bytes.
 
-Each session forks a new test image per request from a blank Jitter
-worker. The worker initializes LLVM once and never receives revision
-data or guest objects. The `jitter-factory` timing counts reuse of that
-process. Each image has its own compiler service, data and promoted code.
-A one-shot invocation starts its image directly.
+On session startup the driver can hash the running executable and
+prepare the embedded frontend prefix alongside loading the checked library. Bundled source files parse concurrently
+before ordered module discovery. Core and elaboration decode in separate
+overlays over one validated frozen term store. Every decoded
+term ID is still checked. The first timing report
+records the combined wall time as
+`session-startup`, outside the request clock.
 
-Jitter shares a bounded in-memory
-artifact cache across requests by default. Set `PROVERB_KV_DIR` to
-retain artifacts across processes as well.
+### Checked declarations on restart
+
+A library check or test runner using Gravel can omit unrequested
+monomorphic free functions before resolution. The unit is one closed
+library, including external module files. Each consumer, production or
+test configuration, compiler, target and package has its own directory.
+The compiler publishes the directory only after a complete warning-free
+source check and successful downstream validation. Use a trusted local
+cache as for other build artifacts.
+
+The directory records module paths in loader order, declaration boundaries,
+the end of each eligible function header, roots and a sorted lookup table
+of name fingerprints. After resolution the driver translates direct function
+and module uses into declaration slots. Indirect uses retain a conservative
+set of matching candidates. Production and test graphs can differ because
+the production configuration excludes test bodies. Their common source ID
+covers ordered paths and bytes. Each target binds the ID to its own page
+hashes and configuration. Empty edge lists take no extra reads. On restart
+unchanged declarations follow their saved edges directly. Only the edited
+declaration probes the name table, once per distinct identifier fingerprint.
+A packed array of bucket boundaries narrows each probe to a contiguous
+range of about 128 names on average. Hash collisions retain all candidates.
+A slot has meaning only in that revision. A fresh
+request verifies selected module discovery and order and reuses the parser's
+single-body edit check. No header can change. An ordinary runtime caller
+sees the same declared interface and need not be restored solely because
+it called the edited function. The driver always visits the edited item,
+including an uncalled private function. It follows references from each
+active declaration's signature and current body. New uses activate every
+matching function, including homonyms and fingerprint collisions. The
+ordinary resolver still decides what each occurrence denotes and checks visibility.
+
+The roots include test declarations, other attributed functions, generics,
+types and inherent implementations. Pinned edits locate a module by
+path hash and exact path comparison. Ordered indexes locate declarations
+and parent module bindings. The driver reconstructs ancestor paths and
+referenced modules in loader order, leaving unrelated module records
+unopened. The `checked-components` timing reports `available_modules`,
+loaded `modules` and decoded `module_records`. Ordinary disk requests
+still check all files and module declarations. Public functions
+can be omitted only because these consumers produce no public library
+artifact. Logic, trait implementations, nested functions, imports, derives,
+conditional compilation and foreign declarations use the complete path.
+A complete build, Core export, type dump, trust report or independent
+verification requires all source inputs.
+
+Each 8 KiB page is immutable and content addressed. The root stores up
+to 128 hashes. Larger records group hashes into immutable 4 KiB blocks
+recursively. Opening the root allocates no per-page state for unopened
+branches. Each lookup verifies the length and digest of the branches
+it loads. A checksum binds the ordered root hashes and source revision
+ID to the configuration key.
+
+The v7 layout places variable-length dependency edges after the name
+index and source text. Changing the number of test edges leaves those
+tables at the same offsets. Older archives require a new complete run.
+A restart or an explicit edit restores a part of the test target. The
+library has no archive of its own if its tests only add to it. What a restart
+can restore has no attribute but `#[test]`, so the restored part shows whether
+that is still so. If it is not, the library is checked from its source, which
+an explicit edit of a saved revision refuses.
+
+Readers verify requested page contents. Missing data on an ordinary run
+causes a cache miss. A plain disk run reads the current source bytes,
+compares aligned ranges against the recorded page hashes and fetches
+partial pages and changed declarations as needed. It never infers
+equality from timestamps. The base remains fixed until another complete
+successful check. Changes to two bodies against that base require the
+full path.
+
+An explicit saved revision supplies the source for all module files.
+The driver reads the page directory, searches the packed tables and
+parses only requested slices. The compiler uses local coordinates in
+a compact view of these slices. Diagnostics translate labels and edits
+back to the original positions and can request additional source pages.
+If those pages disappear, the diagnostic identifies the selected view.
+The next in-process request can return to full live state. Projected
+syntax never seeds the complete module parse cache.
+
+### Typed revision pages
+
+A new daemon can restore a **typed revision snapshot** from the database.
+Each page covers up to 128 jobs in the current target configuration.
+Its key hashes the ordered file and declaration identities. The value
+holds portable body bytes, source digests and the dependency keys and
+answers recorded by typing. Each row must match the current identities,
+content and dependency answers before decoding against current declarations.
+A shared offset table lets each worker restore only its requested row.
+The declaration directory points into a page-local table of distinct
+body payloads. Equal bytes may occur under different identities and
+read sets. Only a worker that validates its own directory entry may
+request the body. The first such worker materializes the portable bytes.
+When at most half as many distinct payloads as jobs are present, the
+page also shares a lazily decoded template. Remapping always uses the
+consumer's current type arena, name bindings and syntax positions.
+The driver still reads a complete page from the store.
+Missing pages batch history reads. Stale rows use point lookups.
+The ordinary per-body cache handles misses, including partial publication
+and edits. No page stores proof judgments or process-local term indices.
+Resolution, typed export, elaboration, Core checking and erasure still run.
+
+The `resident-bodies` counters report `restart_pages` examined,
+`restart_matches` passing input checks before decode and `restart_writes`
+queued. `restart_recipes` counts distinct payload slots on disk pages
+and `restart_loaded` counts slots requested by at least one consumer.
+`retained_bytes` counts logical body bytes before sharing. The snapshot is a base
+for subsequent edits. Only a missing page
+or one with fewer than half its eligible inputs matching is repacked.
+Pages above 1 MiB are skipped. A warm target bypasses the page directory.
+
+The first load of a production target can seed its portable body directory
+from the corresponding test target. Both use the same item
+namespace in the database. Each lookup checks the archive, declaration, content and
+current dependency answers, then decodes in the test namespace. The
+sibling supplies no numbered exports, source positions, signature tables
+or proof decisions. Once initialized, each target advances independently.
+
+A session keeps the last Jitter image, with everything that was linked for
+it. A request for the same immutable published program, the same selection and
+identical test bridges uses it again while its worker is alive. Each test
+still has a process of its own. A changed publication releases the old image
+before patching the program so a retained reference cannot force a full
+program copy. An execution failure never triggers a retry.
+
+`jitter-runner` counts reuse of the whole image and `jitter-factory` reuse
+of its worker. `jitter-plan` and `jitter-object` count work for this request
+only. For a changed program, the image starts with new slots in the memory
+of the same worker. A function whose fingerprint is as before needs no
+object, because its body is still there. New data has a new address, so its
+readers are linked again, from stored objects.
 
 For a differential check use `test --session --verify-incremental`.
 For each target that reaches live elaboration, a serial check starts
@@ -487,6 +807,26 @@ These counts include functions behind an untaken branch.
 
 With `--timings`, the completion event includes the ordered stage records.
 `module-signatures` counts files reused from either memory or storage.
+A live manifest target can retain one resolved environment and its
+numbered declaration tables. `resolved-environment` reports a hit only
+with the same library prefix, package graph and module inputs. The driver
+still reads and selects the current source. The resolver compares tree
+shape, positions, comments, ordinals and text. Literal replacements in
+functions and methods can retain bindings. A structural splice requires
+the parent and resolver checks above. Header changes require fresh
+resolution. Local
+functions, expansions, resolver diagnostics or a still-borrowed snapshot
+also disable this path.
+
+`declarations_reused` in `resident-bodies` indicates reuse of identities,
+signatures and their revision tables. This requires the same live resolution
+epoch, type prefix and target. Each body still needs matching source and
+valid reads. The function number selects a candidate only. Portable
+entries can move by identity and reads of body contents still require
+current revision checks. A failed body check blocks execution even for
+functions the selected test never calls. `--verify-incremental` resolves
+the current inputs independently for comparison and rebuilds declarations.
+
 The `signature_hits` field of `resident-bodies` counts the subset that
 skipped decoding. A live target saves the portable signature fields on
 fresh collection or on a storage hit, before checking class arguments.
@@ -552,8 +892,8 @@ bodies), `erased-instance` (including library instances), `linked-instance`
 (functions relocated into the current image), `verified-type-table`
 (reuse of the runtime type index and layout cycle checks), `verified-foreign`
 (reuse of the C interface and export checks) and `verified-interface`
-(one per target). A first test build can report reused erased instances
-from its production sibling. Only frozen library functions at
+(one per target). A first build of several test targets can report reused
+erased instances from one before. Only frozen library functions at
 store-independent arguments can cross this boundary. Both targets check
 their own program and link their own image.
 
@@ -563,9 +903,7 @@ environment and a compatible term store. The `elaboration-ready` job
 count is the subset of those hits prepared on type workers and accepted
 after validating the environment. The separate `fresh` count measures
 changed runtime bodies elaborated on type workers and accepted by the
-ordered reducer. They count as elaboration misses. Live targets stream
-exports even without launch requests. Only launch requests activate
-priority scheduling.
+ordered reducer. They count as elaboration misses.
 
 Core indexes callable signatures once per check. It rejects duplicate
 names across ordinary and erased functions
@@ -574,12 +912,6 @@ signature reads use declaration positions within the current namespace.
 Every other source must still match in full for body reuse. Provisional
 lookup during elaboration precedes namespace validation and keeps its
 first-match behavior.
-
-For test targets, `runtime-bridge-index` reports reuse of the slots of
-generated report functions. A local patch must preserve all linked names
-and the ordered test mapping. An unrelated rename could introduce a second
-match. Even on a slot hit, publication checks the report shape in the new
-image. A full relink repeats lookup and uniqueness checking.
 
 When preparing a test executable, both AOT and Jitter use the verified
 image's export index. The `runtime-closure` row counts whether preparation
@@ -663,3 +995,17 @@ The command uses the usual test harness and accepts `--release`.
 Package selection, custom configuration, features and live sessions
 are unavailable for this target. Build and check retain `--std DIR`
 for selecting a replacement library.
+### Library roots in a saved test revision
+
+Version 8 of the checked component index binds one closure flag to the
+checksummed directory of each target. Only a complete live link followed
+by successful interface verification can publish positive evidence.
+The test session consumes it only after validating the corresponding
+body projection. Compiler image, target, package configuration, consumer,
+release policy and backend participate in the key. Sibling targets may
+share immutable source pages but never inherit the other's flag.
+
+When erasure validates the library prefix and extension again, it can
+omit disconnected library roots. Otherwise it collects every root.
+Complete outputs and incremental verification continue to use the full
+path. A projected request cannot publish a new base from a partial graph.

@@ -434,11 +434,7 @@ impl<'a> Emit<'a> {
     /// type with them, each in the term table.
     pub(super) fn with_indices(&mut self, syntax: Node<'a>, id: t::TyId) -> R<t::TyId> {
         let uses = &self.resolved.files[self.file.0 as usize].uses;
-        let names = |tok: u32| {
-            uses.binary_search_by_key(&tok, |u| u.at)
-                .ok()
-                .map(|i| uses[i].def)
-        };
+        let names = |tok: u32| uses.def(tok);
         let Some(blocks) = crate::check::index_terms(syntax, &names) else {
             return Ok(id);
         };
@@ -1868,8 +1864,9 @@ impl<'a> Emit<'a> {
                 continue;
             }
             // a struct written in logic is built there, as a logical
-            // value: its fields are terms (a closure among them)
-            let built = m == Mode::Val && a.kind() == K::StructExpr;
+            // value: its fields are terms (a closure among them). What a
+            // borrow holds at its end is no place of this call either
+            let built = m == Mode::Val && matches!(a.kind(), K::StructExpr | K::FinalExpr);
             args.push(if logical || built {
                 // a logical value has no place: `&v` passed to a borrowed
                 // parameter is `v` itself, as a borrowed parameter of a

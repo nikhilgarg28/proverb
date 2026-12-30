@@ -1,0 +1,11 @@
+//~ question: Is an `Option` of an associated type `Copy` where nothing says that the type is?
+//~ spec: types.class.copy.param
+//~ rfc: 0162
+
+trait Source { type Item; }
+
+fn twice<S: Source>(m: Option<S::Item>) -> (Option<S::Item>, Option<S::Item>) {
+    (m, m) //~ error[P0310]: `S::Item` is not declared `Copy`
+}
+
+fn main() {}

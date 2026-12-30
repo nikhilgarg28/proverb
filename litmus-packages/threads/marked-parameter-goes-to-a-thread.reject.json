@@ -1,0 +1,17 @@
+{
+  "question": "Can generic code that takes every type send its values to a thread?",
+  "spec": [
+    "types.class.send"
+  ],
+  "rfc": "0134",
+  "issue": "issues/threads-and-shared-memory.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::marker::Closed;\nuse std::thread::{spawn, Thread};\n\nfn away<T: ?Send + Closed>(x: T) -> Thread<T> needs(&Spawn, &Abort) { spawn([x] || x).or_abort() }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "Send"
+  }
+}

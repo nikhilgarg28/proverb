@@ -13,9 +13,10 @@ use foundation::mem::Loc;
 use std::ffi::c_void;
 use std::mem::Ptr;
 
-const LIBC: AllocId = AllocId::named(1);
+struct Libc {}
+const LIBC: AllocId = AllocId::of<Libc>();
 
-use "stdlib.h" {
+import c "stdlib.h" {
     trusted "aligned_alloc(3): size fresh bytes, or null"
     fn aligned_alloc(align: usize, size: usize)
         -> Option<(a: Loc, n: Nat, p: Ptr<c_void>, f: Fresh<a, n, 16, LIBC>, at: @(p.loc() === a && n === size))>
@@ -50,19 +51,20 @@ use foundation::mem::Loc;
 use std::ffi::c_void;
 use std::mem::Ptr;
 
-const LIBC: AllocId = AllocId::named(100);
+struct Libc {}
+const LIBC: AllocId = AllocId::of<Libc>();
 
-use "stdlib.h" {
+import c "stdlib.h" {
     trusted "calloc(3), which this program assumes does not fail"
-    fn calloc(count: usize, size: usize) -> (a: Loc, p: Ptr<c_void>, f: Fresh<a, 8, 16, {AllocId::named(100)}>);
+    fn calloc(count: usize, size: usize) -> (a: Loc, p: Ptr<c_void>, f: Fresh<a, 8, 16, {AllocId::of<Libc>()}>);
     trusted "malloc(3)"
-    fn malloc(size: usize) -> Option<(a: Loc, p: Ptr<c_void>, f: Fresh<a, 8, 16, {AllocId::named(100)}>)>;
+    fn malloc(size: usize) -> Option<(a: Loc, p: Ptr<c_void>, f: Fresh<a, 8, 16, {AllocId::of<Libc>()}>)>;
     trusted "free(3)"
     fn free<a: Loc>(p: Ptr<c_void>, f: Fresh<a, 8, 16, LIBC>);
 }
 
 #[derive(!Discard)]
-struct Block<a: Loc> { p: Ptr<c_void>, f: Fresh<a, 8, 16, {AllocId::named(100)}> }
+struct Block<a: Loc> { p: Ptr<c_void>, f: Fresh<a, 8, 16, {AllocId::of<Libc>()}> }
 
 fn at_once() -> u32 { let (_a, p, f) = calloc(1, 8); free(p, f); 2 }
 fn kept_whole() -> u32 { let r = calloc(1, 8); let (_a, p, f) = r; free(p, f); 3 }
@@ -101,7 +103,7 @@ use std::mem::Ptr;
 
 enum Slot { At(Ptr<c_void>), Empty }
 
-use "stdlib.h" {
+import c "stdlib.h" {
     trusted "realloc(3): of null, malloc(3)"
     fn realloc(p: Option<Ptr<c_void>>, size: usize) -> Option<Ptr<c_void>>;
     trusted "calloc(3)"
@@ -146,7 +148,7 @@ fn generic_code_reads_and_writes_nullable_pointers() {
 use std::mem::Ptr;
 use std::ffi::c_void;
 
-use "stdlib.h" {
+import c "stdlib.h" {
     trusted "calloc(3)"
     fn calloc(count: usize, size: usize) -> Option<Ptr<c_void>>;
     trusted "free(3): of null, nothing"
@@ -239,8 +241,8 @@ fn a_prototype_is_compared_by_its_run_time_parts() {
         format!(
             "use foundation::corp::{{AllocId, Fresh}};\nuse foundation::mem::Loc;\n\
              use std::ffi::{{c_char, c_ulong, c_void}};\nuse std::mem::Ptr;\n\
-             const POOL: AllocId = AllocId::named(2);\n\
-             use \"pool.h\" {{\n    trusted \"a block\"\n    fn pool_get(n: c_ulong) -> {result};\n}}\n\
+             struct Pool {{}} const POOL: AllocId = AllocId::of<Pool>();\n\
+             import c \"pool.h\" {{\n    trusted \"a block\"\n    fn pool_get(n: c_ulong) -> {result};\n}}\n\
              fn main() -> u32 {{ 42 }}\n"
         )
     };
@@ -258,7 +260,7 @@ fn a_prototype_is_compared_by_its_run_time_parts() {
             Some("P0909"),
         ),
         (format!("(a: Loc, {void}, n: u32)"), Some("P0300")),
-        (format!("Option<Option<(a: Loc, {void})>>"), Some("P0300")),
+        (format!("Option<Option<(a: Loc, {void})>>"), Some("P0221")),
     ] {
         w.write("main.prvb", source(&result));
         let out = w.run(&["check", "main.prvb"]);

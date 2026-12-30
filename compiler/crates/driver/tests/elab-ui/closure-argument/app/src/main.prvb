@@ -1,0 +1,15 @@
+fn apply(f: |u32| -> u32, n: u32) -> u32 { f(n) }
+
+fn add(a: u32, b: u32) -> u32 { a.wrapping_add(b) }
+
+fn main() -> i32 {
+    let a: u32 = apply([] |x| {
+        let wrong: u32 = true;
+        x
+    }, 1u32);
+    let b: u32 = apply([a] |x| x == a, "one"); let c: u32 = 'c';
+    // a closure inside another is expanded in a later round
+    let _d = apply([a, b] |x| apply([a, x] |y| add(a, y == x), x).wrapping_add(b), c);
+    let _e: bool = 5u32;
+    0i32
+}
