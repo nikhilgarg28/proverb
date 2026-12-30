@@ -114,8 +114,9 @@ libraries. Headers use the same extern admission/publication policy for all
 backends. Only approved pub extern definitions have public foreign names.
 Ordinary function layouts and calling conventions remain internal details.
 
-`--profile dev` defaults to Cranelift on Linux x86-64 and C elsewhere.
-`--profile release` defaults to LLVM on Linux x86-64 and C elsewhere. Explicit `--backend c|cranelift|llvm` overrides
+On Linux (x86-64 and 64-bit ARM) and macOS (Apple silicon), `--profile dev`
+defaults to Cranelift and `--profile release` to LLVM. Elsewhere both default
+to C. Explicit `--backend c|cranelift|llvm` overrides
 that choice. C uses `-O0`/`-O2`; Cranelift uses no optimization/speed
 optimization. LLVM uses O0/O3. All preserve overflow checks, assertions and explicit aborts.
 Both profiles check every proof where it is used. `release` then checks each
@@ -124,7 +125,8 @@ function again with the proofs found for it written in.
 implies LLVM; conflicting explicit
 backends are errors. Native objects have no source debug or unwind information.
 
-An LLVM build runs on every x86-64 processor unless `--target-cpu` names a
+An LLVM build runs on every processor that the system runs on (`x86-64`, on ARM
+`generic` for Linux and `apple-m1` for macOS) unless `--target-cpu` names a
 newer set: `x86-64-v2`, `x86-64-v3`, `x86-64-v4`, or `native` for the features
 of the build machine. Cranelift always uses the features of the build machine.
 The flag is an error where LLVM generates no code.
@@ -144,7 +146,7 @@ shell command. C builds invoke compilation and linking separately. Cranelift and
 emit objects in process and uses CC only for final linking. C text, headers,
 Cranelift/LLVM IR and native object emission need no external compiler.
 LLVM emission requires `libLLVM-23.so` or `libLLVM-19.so` (`libllvm19` on
-Debian/Ubuntu), or an absolute path supplied with `PROVERB_LLVM_LIBRARY`. It is loaded only when
+Debian/Ubuntu), on macOS `llvm@23` or `llvm@19` from Homebrew, or an absolute path supplied with `PROVERB_LLVM_LIBRARY`. It is loaded only when
 that backend is selected; no silent fallback changes the requested backend. `check`
 uses neither compiler nor linker. This prototype supplies only the five
 model memory primitives, not arbitrary trusted FFI imports or test bindings.
@@ -324,7 +326,7 @@ bodies and test registration when their inputs agree.
 Production and test contexts select separate declaration sets. A live
 session can also reuse elaboration and proof results across requests.
 
-On Linux x86-64, development tests compile the target with Cranelift and link
+Where Cranelift is the default, development tests compile the target with it and link
 a small C launcher. A changed body can reuse other functions' native code.
 A filter change can reuse the same native object. The linker and fresh test
 children still run. Use `proverb test --timings` to see phase times and reuse
