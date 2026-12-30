@@ -155,6 +155,13 @@ def tailAtom (f : File) (b : Nat) : Option Atom := do
 
 -- The CST distinguishes a written semicolon, an expression in tail
 -- position and a control-flow statement with its own braces.
+private partial def assignmentPlace (f : File) (n : Nat) :
+    Except String (String × List String) := do
+  if f.kind n == "FieldExpr" then
+    let (root, path) ← assignmentPlace f (← node f n 0)
+    return (root, path ++ [← ident f n])
+  return (← simplePath f n, [])
+
 partial def block (f : File) (cs : Lengths) (r : Ty) (outer : Bool) (n : Nat) : Except String Tree :=
   statements f cs r outer (f.nodes n).toList
 where
@@ -202,8 +209,8 @@ where
           return .branch c yes (no.getD .done) (← next ())
         | "AssignExpr" =>
           unless f.has e "Eq" && f.has st "Semi" do throw "assignment outside statement fragment"
-          let x ← simplePath f (← node f e 0)
-          return .assign x (← atom f (← node f e 1)) (← next ())
+          let (x,fields) ← assignmentPlace f (← node f e 0)
+          return .assign x (← atom f (← node f e 1)) (← next ()) fields
         | "ReturnExpr" | "BreakExpr" | "ContinueExpr" =>
           let transfer ← if f.kind e == "ReturnExpr" then do
             let value ← (f.nodes e)[0]?.mapM (atom f)

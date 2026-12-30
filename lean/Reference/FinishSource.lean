@@ -160,6 +160,7 @@ inductive SourceSite (T L : Type) where
   | literal (a : Atom)
   | bind (name : String)
   | assignLocal (name : String)
+  | assignField (name field : String)
   | transfer (way : Direction)
   | loop (writes : List String)
   | joinLocals (writes unavailable : List String)
@@ -356,6 +357,22 @@ def valuesLocal : Rule (SourceInput T L) (SourceAnswer T L) where
       {checks := [("assignment permitted", b.mutable || b.assigned == .onNoPath)]}
     | _ => {}
 
+-- spec: values.open.assign
+def valuesOpenAssign : Rule (SourceInput T L) (SourceAnswer T L) where
+  id := "values.open.assign"
+  checkParts := ["moved field destination"]
+  applies i := match i.node with
+    | .assignField .. => true
+    | _ => false
+  says i := match i.node with
+    | .assignField x f =>
+      let empty := match i.old.flow.lookup x with
+        | some ⟨_,.owned,.opened fs _⟩ =>
+          match fs.lookup f with | some (_, .moved) => true | _ => false
+        | _ => false
+      {checks := [("moved field destination",empty)]}
+    | _ => {}
+
 omit [DecidableEq T] in
 theorem movedReadClauses (w : World) (s : Context T L) (x : String) (bare : Bool)
     (removed : moved s.flow x = true) :
@@ -490,7 +507,7 @@ def valuesDropSource : Rule (SourceInput T L) (SourceAnswer T L) where
 
 def sourceRules (K : Logic T L) : SourceRules T L :=
   [valuesOpenJoin,valuesModesBare,valuesMoved,valuesOpenOwned,valuesOpenMove,valuesOpenUse,valuesOpenClose,
-   typesStruct,valuesLocal,opsLoop,elabJoin,elabDecides,logicFactsFlow K,elabDropOrder,valuesDropSource,
+   typesStruct,valuesLocal,valuesOpenAssign,opsLoop,elabJoin,elabDecides,logicFactsFlow K,elabDropOrder,valuesDropSource,
    logicVersion K,fnContractFinal K]
 
 -- Interpret state edits. The site supplies their names, destinations, and
@@ -616,6 +633,8 @@ inductive Plan (T L : Type) where
   | bind (x : String) (ty : CTy T L) (o : Operand T L) (next : Plan T L)
   | declare (x : String) (ty : CTy T L) (next : Plan T L)
   | store (x : String) (ty : CTy T L) (o : Operand T L) (overwrite : Bool) (next : Plan T L)
+  | initializeField (x field : String) (o : Operand T L) (next : Plan T L)
+  | packRoot (x : String) (next : Plan T L)
   | bindCall (x : String) (ty : CTy T L) (c : Call T L) (o : Operand T L) (next : Plan T L)
   | call (c : Call T L) (o : Operand T L) (next : Plan T L)
   | result (c : Call T L) (o : Operand T L) (ty : CTy T L) (exits : List (Cleanup T L))
@@ -845,7 +864,34 @@ def sourceNode (K : Logic T L) (rules : SourceRules T L) (w : World) (h : Header
     let next := {s with flow := t}
     let (rest,u) ← k (next.setBinding x ⟨m,.onNoPath⟩)
     return (.declare x ty.core rest,u)
-  | .assign x a k => do
+  | .assign x a k [f] => do
+    let key := src p "values.open.assign"
+    let v ← select K rules w s p a
+    let some ⟨ty,.owned,content⟩ := v.after.lookup x
+      | return ← .blocked key "assignment through a borrow"
+    let (fields,obligation) ← match content with
+      | .opened fields obligation => pure (fields,obligation)
+      | .moved => if s.uninitialized x then .blocked key "field assignment on uninitialized local"
+                  else .blocked key "field assignment under moved-out root"
+      | _ => .blocked key "field overwrite"
+    match fields.lookup f with
+    | some (_, .whole _) => return ← .blocked key "field overwrite"
+    | _ => pure ()
+    RuleSite.check .source p ["assignment permitted"] ⟨.assignLocal x,w,s⟩ rules
+    RuleSite.check .source p ["moved field destination"]
+      ⟨.assignField x f,w,{s with flow := v.after}⟩ rules
+    let flow := writeOpenField v.after x f fields obligation (.whole v.value)
+    let whole := fields.mapM fun (name,_,field) =>
+      if name == f then some (name,v.value)
+      else match field with | .whole t => some (name,t) | _ => none
+    let flow := match whole with
+      | none => flow
+      | some fields => (flow.setContent x (.whole (K.struct ty fields))).forget (path x)
+    let next := {s with flow, writes := x::s.writes}
+    let (rest,u) ← k next
+    let rest := if whole.isSome then .packRoot x rest else rest
+    return (v.wrap (.initializeField x f v.op rest),u)
+  | .assign x a k [] => do
     RuleSite.check .source p ["assignment permitted"] ⟨.assignLocal x,w,s⟩ rules
     let v ← select K rules w s p a
     let some ⟨ty,.owned,old⟩ := v.after.lookup x
@@ -858,6 +904,7 @@ def sourceNode (K : Logic T L) (rules : SourceRules T L) (w : World) (h : Header
     let next := {s with flow,writes := x::s.writes,joined := s.joined.filter (· != x)}
     let (rest,u) ← k (next.setBinding x {s.binding x with assigned := .onEveryPath})
     return (v.wrap (.store x ty v.op overwrite rest),u)
+  | .assign .. => .blocked (src p "values.open.assign") "nested field assignment"
   | .call f x k =>
     Build.stage (select K rules w s p (.localVar x)) fun a =>
     let c := {target := f,before := s.flow,after := a.after : Call T L}

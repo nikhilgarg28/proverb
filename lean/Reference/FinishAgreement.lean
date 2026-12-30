@@ -1711,7 +1711,7 @@ theorem ownedJoinClaims (K : Logic T L) (s : Context T L) (w : World) (site : Jo
   simp [RuleSite.claims, sourceRules, allRules, id, ownedJoinApplies s w site edges supported,
     valuesModesBare, valuesMoved, valuesOpenOwned, valuesOpenMove, valuesOpenUse, valuesOpenClose,
     typesStruct, valuesLocal, opsLoop, elabJoin, elabDecides, logicFactsFlow, elabDropOrder,
-    valuesDropSource, logicVersion, fnContractFinal]
+    valuesDropSource, valuesOpenAssign, logicVersion, fnContractFinal]
 -- For every supported input, the join site's complete set of claims either
 -- rejects under the join rule or supplies a single unavailable-local answer.
 theorem ownedJoinOutcome [DecidableEq L] (K : Logic T L) (s : Context T L) (w : World)

@@ -66,7 +66,7 @@ inductive Layer (α : Type u) where
   | tailIf (c : String) (l r : α)
   | statement (a : Atom) (k : α)
   | pending (x : String) (ty : Option Ty) (mutable : Bool) (k : α)
-  | assign (x : String) (a : Atom) (k : α)
+  | assign (x : String) (a : Atom) (k : α) (fields : List String := [])
   | valueIf (c : String) (a b : Atom) (discard : Bool) (k : α)
 
 -- Only element calls mutate existing bindings in the fragment.
@@ -74,7 +74,7 @@ def Tree.written : Tree → List String
   | .elements _ x _ _ k => x :: k.written
   | .branch _ a b k => a.written ++ b.written ++ k.written
   | .loop a b | .tailIf _ a b => a.written ++ b.written
-  | .assign x _ k => x :: k.written
+  | .assign x _ k _ => x :: k.written
   | .bind _ _ k _ | .call _ _ k | .statement _ k | .pending _ _ _ k | .valueIf _ _ _ _ k => k.written
   | .afterTerminal _ _ | .ret _ | .done | .implicitReturn | .transfer _ => []
 
@@ -93,7 +93,7 @@ def Tree.fold (alg : String → Layer α → α) (p : String) : Tree → α
   | .tailIf c l r => alg p (.tailIf c (l.fold alg (p ++ ".yes")) (r.fold alg (p ++ ".no")))
   | .statement a k => alg p (.statement a (k.fold alg (p ++ ".next")))
   | .pending x t m k => alg p (.pending x t m (k.fold alg (p ++ ".next")))
-  | .assign x a k => alg p (.assign x a (k.fold alg (p ++ ".next")))
+  | .assign x a k fields => alg p (.assign x a (k.fold alg (p ++ ".next")) fields)
   | .valueIf c a b d k => alg p (.valueIf c a b d (k.fold alg (p ++ ".next")))
 
 abbrev Bindings := List (String × String)
@@ -121,7 +121,7 @@ def resolve (p : String) (layer : Layer (Bindings → Tree)) (env : Bindings) : 
   | .ret a => .ret (use a)
   | .bind x a k m => .bind (fresh x) (use a) (k ((x,fresh x)::env)) m
   | .pending x t m k => .pending (fresh x) t m (k ((x,fresh x)::env))
-  | .assign x a k => .assign (name x) (use a) (k env)
+  | .assign x a k fields => .assign (name x) (use a) (k env) fields
   | .statement a k => .statement (use a) (k env)
   | .call f x k => .call f (name x) (k env)
   | .elements f x i j k => .elements f (name x) (name i) (name j) (k env)
@@ -427,9 +427,13 @@ def typeNode (implicit : List String) (w : World) (r : Ty) (p : String) (layer :
     k env
   | .pending x (some t) _ k => k ((x,t)::env)
   | .pending _ none _ _ => .blocked (atType p "values.local") "deferred local type inference"
-  | .assign x a k =>
+  | .assign x a k fs =>
     let t ← typeAtom w env p a
-    check (some t) (env.lookup x)
+    let place ← match fs with
+      | [] => pure (env.lookup x)
+      | [f] => some <$> typeAtom w env p (.field x f)
+      | _ => .blocked (atType p "values.place") "nested field assignment"
+    check (some t) place
     k env
   | .valueIf c a b discardResult k =>
     check (env.lookup c) (some .bool)
@@ -454,7 +458,7 @@ def Layer.syntax : Layer α → Layer Unit
   | .tailIf c .. => .tailIf c () ()
   | .statement a _ => .statement a ()
   | .pending x t m _ => .pending x t m ()
-  | .assign x a _ => .assign x a ()
+  | .assign x a _ fields => .assign x a () fields
   | .valueIf c a b d _ => .valueIf c a b d ()
 
 structure Reach where
@@ -489,7 +493,7 @@ def reachNode (w : World) (p : String) (node : Layer Reach) : Reach :=
   | .tailIf _ yes no =>
     ⟨false, yes.breaksHere || no.breaksHere,fun r => check r *> yes.check r *> no.check r,yes.implicit ++ no.implicit⟩
   | .bind _ _ k _ | .call _ _ k | .elements _ _ _ _ k | .statement _ k
-  | .pending _ _ _ k | .assign _ _ k | .valueIf _ _ _ _ k => statement.thenBlock k
+  | .pending _ _ _ k | .assign _ _ k _ | .valueIf _ _ _ _ k => statement.thenBlock k
 
 
 namespace IntegerTyping
@@ -548,7 +552,11 @@ def uses (w : World) (r : Ty) (p : String) (node : Layer (Env → List Use)) (en
       arg a ++ arg b ++ k env
   | .loop _ a k | .afterTerminal a k => a env ++ k env
   | .pending x t _ k => k ((x,t.map Slot.known |>.getD (.deferred p))::env)
-  | .assign x a k => ⟨op a,lookup x,false⟩ :: arg a ++ k env
+  | .assign x a k fs =>
+    let dest := match fs with
+      | [f] => slot w env (p ++ ".field") (.field x f)
+      | _ => lookup x
+    ⟨op a,dest,false⟩ :: arg a ++ k env
   | .statement a k => arg a ++ k env
   | .done | .implicitReturn | .transfer _ => []
 
@@ -629,7 +637,7 @@ def retype (choose : String → List Ty → Build Ty) (edges : List Use) (p : St
   | .ret a => .ret <$> resolveAtom choose edges p a
   | .bind x a k m => return .bind x (← resolveAtom choose edges p a) (← k) m
   | .statement a k => return .statement (← resolveAtom choose edges p a) (← k)
-  | .assign x a k => return .assign x (← resolveAtom choose edges p a) (← k)
+  | .assign x a k fs => return .assign x (← resolveAtom choose edges p a) (← k) fs
   | .pending x t m k => .pending x (t <|> deferredType edges p) m <$> k
   | .call f x k => .call f x <$> k
   | .elements f x i j k => .elements f x i j <$> k
@@ -781,8 +789,8 @@ def shape (w : World) (edges : List IntegerTyping.Use) (env : Names) (bindings :
     requireShape p ((t <|> IntegerTyping.deferredType edges p) == u && m == n && !(env.any (·.1 == y)))
     let some ty := u | return ← .blocked (atType p "values.local") "deferred local type inference"
     shape w edges ((y,ty)::env) ((x,y)::bindings) (p ++ ".next") k rest
-  | .assign x a k,.assign y b rest => do
-    requireShape p (name bindings x == y)
+  | .assign x a k fs,.assign y b rest gs => do
+    requireShape p (name bindings x == y && fs == gs)
     atom w edges env bindings p b a
     shape w edges env bindings (p ++ ".next") k rest
   | _,_ => requireShape p false

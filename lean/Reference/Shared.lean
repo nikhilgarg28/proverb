@@ -88,7 +88,7 @@ inductive Tree where
   | tailIf (cond : String) (yes no : Tree)
   | statement (a : Atom) (next : Tree)
   | pending (x : String) (ty : Option Ty) (mutable : Bool) (next : Tree)
-  | assign (x : String) (a : Atom) (next : Tree)
+  | assign (x : String) (a : Atom) (next : Tree) (fields : List String := [])
   | valueIf (c : String) (a b : Atom) (ignored : Bool) (next : Tree)
   deriving Repr
 

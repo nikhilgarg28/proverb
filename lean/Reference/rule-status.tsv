@@ -143,7 +143,7 @@ core.check.literal	partly	Proverb.CoreSpec.OperandOk.const	Certified in the emit
 core.check.loop	partly	Proverb.CoreSpec.Checks.loop	Certified for covered loops and transfers. The source back-edge filter remains scoped.
 core.check.merged	outside the fragment
 core.check.move	partly	Proverb.CoreSpec.OperandOk.move	Certified in the emitted Core fragment.
-core.check.pack	outside the fragment
+core.check.pack	partly	Reference.Shared.lowerWith	Closes restored monomorphic record fields without index proofs.
 core.check.place-tuple.proofs	outside the fragment
 core.check.prim	outside the fragment
 core.check.put	outside the fragment
@@ -1203,7 +1203,7 @@ values.modes.syntax	partly	Reference.Shared.JsonInput.parameter	Reads value and 
 values.modes.where	partly	Reference.Shared.valuesModesCallSite	Checks value and mutable argument modes against parameters. Borrowed results and captures are deferred.
 values.moved	partly	Reference.Shared.valuesMoved	Approved wording in PR #951. Checks whole locals outside split joins.
 values.open	partly	Reference.Shared.Selected.wrap	Emits the opening for moving the sole ordinary field. General partially open places are deferred.
-values.open.assign	outside the fragment
+values.open.assign	partly	Reference.Shared.valuesOpenAssign	Reinitializes moved fields of open records. Assignment under empty or moved roots and field overwrite are named gaps.
 values.open.borrowed	partly	Reference.Shared.Sample.checkedCore	The executable Core check requires borrowed parameters to be returned whole. Broader mutable borrow exits are deferred.
 values.open.close	partly	Reference.Shared.valuesOpenClose	Whole use requires every field initialized. Packing restored shapes is a separate case.
 values.open.dependent	outside the fragment

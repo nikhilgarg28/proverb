@@ -165,6 +165,11 @@ partial def block (result : Ty) (outer : Bool) : Parser Tree := do
     unless x == y do throw "two bases"
     want ")"; want ";"
     return .elements f x i j (← block result outer)
+  | x :: "." :: f :: "=" :: _ =>
+    want x; want "."; want f; want "="
+    let value ← atom result
+    want ";"
+    return .assign x value (← block result outer) [f]
   | x :: "=" :: _ =>
     want x; want "="
     let v ← atom result

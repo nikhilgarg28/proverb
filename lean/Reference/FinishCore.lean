@@ -519,7 +519,7 @@ elab "coreBodyProof" : tactic => withMainContext do
       match head with
       | some ``Stmt.ret | some ``Stmt.jump | some ``Stmt.break | some ``Stmt.continue =>
         closedOperands body false
-      | some ``Stmt.assign | some ``Stmt.var | some ``Stmt.endE | some ``Stmt.unpack | some ``Stmt.case =>
+      | some ``Stmt.assign | some ``Stmt.var | some ``Stmt.endE | some ``Stmt.unpack | some ``Stmt.case | some ``Stmt.pack =>
         closedOperands body true
       | _ => pure body
   let args := ((((args.set! i state).set! (i-1) joins).set! (i-2) signature).set! (i+1) body)
@@ -570,13 +570,33 @@ elab "coreBodyProof" : tactic => withMainContext do
         · freshId
         · rfl
         · exact fragmentValue _ _ _))
-    | some ``Stmt.assign => `(tactic| (
+    | some ``Stmt.assign =>
+      let place := body.getAppArgs[body.getAppNumArgs - 3]!
+      if place.isAppOf ``Place.field then
+        `(tactic| (
+          apply Checks.assign
+          · exact PlaceOk.openField (PlaceOk.loc rfl) rfl
+          · exact ⟨by emptyMem, rfl, trivial⟩
+          · rfl
+          · rhsProof
+          · rfl
+          · plainWrite; exact ⟨_,_,_,rfl,rfl,Replace.opened rfl Replace.here,rfl⟩))
+      else `(tactic| (
         apply Checks.assign
         · exact PlaceOk.loc rfl
         · exact ⟨by emptyMem, rfl, trivial⟩
         · rfl
         · rhsProof
         · rfl
+        · plainWrite; exact ⟨_,_,_,rfl,rfl,Replace.here,rfl⟩))
+    | some ``Stmt.pack => `(tactic| (
+        apply Checks.pack
+        · exact PlaceOk.loc rfl
+        · rfl
+        · rfl
+        · repeat' first | exact Forall₂.nil | (apply Forall₂.cons; · rfl)
+        · eachMember (intro ty found; cases found; rfl)
+        · exact ⟨by emptyMem, rfl, trivial⟩
         · plainWrite; exact ⟨_,_,_,rfl,rfl,Replace.here,rfl⟩))
     | some ``Stmt.endE => `(tactic| (endProof))
     | head => throwError "no Core statement proof for {head}"

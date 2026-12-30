@@ -316,6 +316,13 @@ def lowerWith (K : Logic T L) (s : Search T L) (h : Header)
       Build.act (coreAt p "core.check.assign") (.var tmp ty (.assign (.loc tmp) rhs (.endE tmp rest)))
     else
       Build.act (coreAt p "core.check.assign") (.assign (.loc x) (.use op) rest)
+  | .initializeField x field o next => do
+    let op ← operand p o
+    let rest ← lowerWith K s h edge (p ++ ".next") k live next
+    Build.act (coreAt p "core.check.assign") (.assign (.field (.loc x) field) (.use op) rest)
+  | .packRoot x next => do
+    let rest ← lowerWith K s h edge (p ++ ".next") k live next
+    Build.act (coreAt p "core.check.pack") (.pack (.loc x) [] rest)
   | .bindCall x ty c o next =>
     let result := callResultName p x c.after
     Build.stage (bindSlot p live x) fun () =>
