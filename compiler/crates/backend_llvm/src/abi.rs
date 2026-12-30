@@ -83,7 +83,7 @@ pub(crate) fn together(words: &[Word]) -> String {
     }
 }
 impl Abi {
-    pub fn new(
+    fn new(
         p: &Program,
         layouts: &[Layout],
         params: &[(Mode, TypeId)],
@@ -195,6 +195,19 @@ impl Abi {
             ret_ext,
         }
     }
+    /// The ABI of a call through a pointer of the type `fn(params) -> result`,
+    /// which doesn't say whether two of the places may be one
+    /// (`Param::apart`).
+    pub fn pointer(
+        p: &Program,
+        layouts: &[Layout],
+        params: &[(Mode, TypeId)],
+        result: TypeId,
+    ) -> Self {
+        let mut abi = Self::new(p, layouts, params, result, false);
+        abi.arg_ext.iter_mut().for_each(overlapping);
+        abi
+    }
     /// A function of the C ABI passes a parameter or result as the value C
     /// sees for it (`Program::c_value`).
     pub fn function(p: &Program, layouts: &[Layout], id: usize, foreign: bool) -> Self {
@@ -215,6 +228,9 @@ impl Abi {
         );
         if !foreign {
             for (a, ext) in f.params.iter().zip(&mut abi.arg_ext) {
+                if !a.apart {
+                    overlapping(ext);
+                }
                 if let Some(limits) = a.limits
                     && let Some(bits) = p.types[f.locals[a.local.0].ty.0].unsigned_bits()
                 {
@@ -266,6 +282,12 @@ impl Abi {
             }
         }
         ps
+    }
+}
+/// Takes back the promise that no other argument overlaps the place.
+fn overlapping(ext: &mut String) {
+    if let Some(rest) = ext.strip_prefix("noalias") {
+        *ext = rest.trim_start().into();
     }
 }
 /// One more than the most elements a slice can have, as LLVM's ranges end. No

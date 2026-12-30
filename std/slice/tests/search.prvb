@@ -93,9 +93,11 @@ struct Tens {}
 impl Mapper<u32> for Tens {
     type Needs = ();
 
+    type NeedsMut = ();
+
     type Output = u32;
 
-    fn apply(&mut self, x: u32) -> u32 needs(&()) {
+    fn apply(&mut self, x: u32) -> u32 needs(&(), &mut ()) {
         x / 10
     }
 }
@@ -107,7 +109,9 @@ struct Pivot {
 impl Predicate<u32> for Pivot {
     type Needs = ();
 
-    fn test(&mut self, x: &u32) -> bool needs(&()) {
+    type NeedsMut = ();
+
+    fn test(&mut self, x: &u32) -> bool needs(&(), &mut ()) {
         x < self.value
     }
 }
@@ -115,9 +119,11 @@ impl Predicate<u32> for Pivot {
 impl Mapper<u32> for Pivot {
     type Needs = ();
 
+    type NeedsMut = ();
+
     type Output = Ordering;
 
-    fn apply(&mut self, x: u32) -> Ordering needs(&()) {
+    fn apply(&mut self, x: u32) -> Ordering needs(&(), &mut ()) {
         x.cmp(&self.value)
     }
 }

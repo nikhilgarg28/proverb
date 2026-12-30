@@ -67,13 +67,13 @@ impl Allocator for Malloc {
             h: @(n === size && raw.ticket.issuer() === Self::id() && raw.bytes.align() >= align),
         ),
     >
-        needs(&Heap, @(size > 0 && is_pow2(align)))
+        needs(&Heap, &Self::Needs, &mut Self::NeedsMut, @(size > 0 && is_pow2(align)))
     {
         system_alloc(size, align)
     }
 
     fn free<a: Loc, n: Nat>(&mut self, raw: Raw<a, n>)
-        needs(@(n > 0 && raw.ticket.issuer() === Self::id()))
+        needs(&Self::Needs, &mut Self::NeedsMut, @(n > 0 && raw.ticket.issuer() === Self::id()))
     {
         system_free(raw)
     }
@@ -104,14 +104,14 @@ impl Allocator for NoPages {
             h: @(n === _size && raw.ticket.issuer() === Self::id() && raw.bytes.align() >= _align),
         ),
     >
-        needs(&Heap, @(_size > 0 && is_pow2(_align)))
+        needs(&Heap, &Self::Needs, &mut Self::NeedsMut, @(_size > 0 && is_pow2(_align)))
     {
         None
     }
 
     // Nothing names `Nobody` as its issuer, so there is nothing to free.
     fn free<a: Loc, n: Nat>(&mut self, raw: Raw<a, n>)
-        needs(@(n > 0 && raw.ticket.issuer() === Self::id()))
+        needs(&Self::Needs, &mut Self::NeedsMut, @(n > 0 && raw.ticket.issuer() === Self::id()))
     {
         let issued = Receipt::issued(snap!(raw.ticket));
         let nobody: @(raw.ticket.issuer() === Issuer::Nobody) = logical::trans(_, NoPages::is());

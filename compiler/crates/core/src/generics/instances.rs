@@ -274,6 +274,10 @@ struct Kept {
     places: Vec<u32>,
     by_head: FxMap<(Sym, Head), Vec<u32>>,
     scope_trait: Option<Sym>,
+    drop_trait: Option<Sym>,
+    /// The implementation of it that a type which is `Discard` has, once one
+    /// is asked for.
+    drop_of_discard: Option<u32>,
 
     scopes: Vec<Arc<[Unknown]>>,
     scope_ids: FxMap<Arc<[Unknown]>, Scope>,
@@ -457,6 +461,7 @@ impl<'p> Follow<'p> {
     fn empty(p: &'p Program, library: Library, depth: u32, many: u32) -> Self {
         let mut types = Types::default();
         let scope_trait = p.scope_trait.as_deref().map(|t| types.sym(t));
+        let drop_trait = c::kernel::drop_trait(p).map(|t| types.sym(&t.name));
         let none: Arc<[Unknown]> = Arc::new([]);
         let mut kept = Kept {
             structs: p.structs.clone(),
@@ -481,6 +486,8 @@ impl<'p> Follow<'p> {
             places: (0..p.impls.len() as u32).collect(),
             by_head: FxMap::default(),
             scope_trait,
+            drop_trait,
+            drop_of_discard: None,
             scopes: vec![none.clone()],
             scope_ids: [(none, EMPTY)].into_iter().collect(),
             chosen: FxMap::default(),
@@ -893,6 +900,13 @@ impl<'p> Follow<'p> {
         })
     }
 
+    /// The signature of a function that the program declares.
+    fn signature_of(&mut self, name: &str) -> Option<&'p c::FnSig> {
+        let s = self.kept.types.sym(name);
+        let (sig, _) = self.kept.index.get(&s)?.at()?;
+        Some(&self.p.fns[sig as usize].1)
+    }
+
     fn add_function(
         &mut self,
         name: Sym,
@@ -1190,6 +1204,20 @@ impl<'p> Follow<'p> {
                 found = self.applies(c, args, scope).map(|env| (c, env));
             }
         }
+        // a checked program asks for the `drop` of a type without one only
+        // where the type is `Discard`
+        if found.is_none() && Some(i) == self.kept.drop_trait {
+            let c = self.kept.drop_of_discard.unwrap_or_else(|| {
+                let imp = Arc::new(self.drop_of_discard(i));
+                self.kept.implementations.push(Some(imp));
+                // built in, so it has no row in the program
+                self.kept.places.push(u32::MAX);
+                self.kept.implementations.len() as u32 - 1
+            });
+            self.kept.drop_of_discard = Some(c);
+            self.kept.by_head.entry((i, head)).or_default().push(c);
+            found = self.applies(c, args, scope).map(|env| (c, env));
+        }
         self.kept.chosen.insert(key, found);
         found
     }
@@ -1422,6 +1450,11 @@ impl<'p> Follow<'p> {
             f.kept.types.list(&all)
         };
         if let Some((imp, env)) = self.implementation(i, args, scope) {
+            if Some(imp) == self.kept.drop_of_discard {
+                // the primitive `drop`, which ends the value
+                let recv = self.kept.types.parts(args)[0];
+                return self.ends(recv, scope, 0);
+            }
             let imp = self.implementation_at(imp);
             let (g, types) = match imp.members.iter().find(|m| m.0 == name) {
                 Some(&(_, g)) => (g, all(self, env)),
@@ -1540,7 +1573,10 @@ impl<'p> Follow<'p> {
                 let Some(d) = self.declared_type(name) else {
                     return;
                 };
-                if let Some(f) = d.drop {
+                if let Some(f) = d.drop
+                    && !d.derived_drop
+                    && self.drops_freely(&d, n.parts, scope, FUEL)
+                {
                     self.ask(f, n.parts, scope);
                 }
                 for &field in &d.fields {
@@ -1743,6 +1779,35 @@ impl<'p> Follow<'p> {
         self.class(t, scope, fuel, Class::Discard)
     }
 
+    /// The type's own `drop` borrows no permission and gives none at `args`
+    /// (`values.drop.discard`), as the model's `isDiscardByDrop`; a bound that
+    /// only the `drop` has was checked with the type.
+    fn drops_freely(&mut self, d: &Declared, args: List, scope: Scope, fuel: u32) -> bool {
+        let args = self.kept.types.parts(args).clone();
+        d.drop_asks.iter().all(|&t| {
+            let t = self.close(t, &args, scope);
+            self.partless(t, scope, fuel)
+        })
+    }
+
+    /// A normalized type of permissions with none in it, as the model's
+    /// `isPartless`: a type that is `Discard` asks for none, known or not.
+    fn partless(&mut self, t: Id, scope: Scope, fuel: u32) -> bool {
+        let n = self.kept.types.node(t);
+        let parts = self.kept.types.parts(n.parts).clone();
+        match n.head {
+            Head::Tuple => parts.iter().all(|&t| self.partless(t, scope, fuel)),
+            Head::Named(s) => {
+                self.declared_type(s).is_some_and(|d| d.merged)
+                    && parts.iter().all(|&t| self.partless(t, scope, fuel))
+            }
+            Head::Assoc(i, _) => {
+                Some(i) == self.kept.drop_trait && self.discard(parts[0], scope, fuel)
+            }
+            _ => false,
+        }
+    }
+
     /// `types.class.copy`, as the model's `isCopyF`.
     fn copy(&mut self, t: Id, scope: Scope, fuel: u32) -> bool {
         self.class(t, scope, fuel, Class::Copy)
@@ -1800,7 +1865,9 @@ impl<'p> Follow<'p> {
                 let (holds, fields) = match class {
                     Class::Discard if d.linear => return false,
                     Class::Discard if d.union => (d.plain, Class::Plain),
-                    Class::Discard if d.drop.is_some() => return true,
+                    Class::Discard if d.drop.is_some() => {
+                        return self.drops_freely(&d, n.parts, scope, fuel);
+                    }
                     Class::Discard => (true, Class::Discard),
                     Class::Copy => (d.copy, Class::Copy),
                     Class::Plain => (d.plain, Class::Plain),

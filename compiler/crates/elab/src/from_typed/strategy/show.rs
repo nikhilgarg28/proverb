@@ -4,6 +4,7 @@
 
 use num_bigint::BigUint;
 use proverb_core::chapter13 as c;
+use proverb_core::chapter13::kernel::is_model_fn_name;
 use proverb_core::chapter13::snaps::{field_names, owner};
 use proverb_core::chapter13::terms::{ShapeId, ShapeView, Terms, Tms, View, instantiate, mk};
 use proverb_store::terms::Sym;
@@ -57,7 +58,7 @@ pub(super) fn local_name(names: &[(String, String)], x: &str) -> Option<String> 
         return Some(format!("x{n}"));
     }
     // elaboration and the checker name values of their own
-    if x.starts_with(['$', '%']) {
+    if x.starts_with(['$', '%']) || x.contains("::") {
         return None;
     }
     x.split(['.', '#']).next().map(str::to_string)
@@ -86,6 +87,12 @@ impl<'s, 'a, 'p> Show<'s, 'a, 'p> {
     pub fn fact(&mut self, t: Tm) -> Option<String> {
         let text = self.goal(t);
         (self.named || !self.cut).then_some(text)
+    }
+
+    /// `t`, if all of it is written.
+    pub fn whole(&mut self, t: Tm) -> Option<String> {
+        let text = self.goal(t);
+        (!self.cut).then_some(text)
     }
 
     fn term(&mut self, t: Tm) -> String {
@@ -307,13 +314,23 @@ impl<'s, 'a, 'p> Show<'s, 'a, 'p> {
                 _ => {}
             }
         }
+        // the model of a value of a type parameter is written as the value
+        if let Form::Call(f, a) = self.logic.form(t)
+            && mk::as_var(self.logic.st, f).is_some_and(is_model_fn_name)
+        {
+            return self.written(a);
+        }
         let (mut args, mut f) = (vec![], t);
         while let Form::Call(g, a) = self.logic.form(f) {
+            // what a bound or a type parameter stands for is not written
+            // in a call
+            let of_type = mk::as_var(self.logic.st, a).is_some_and(|x| x.contains("::"));
             // which proof it is does not matter
-            args.push(match self.logic.ends_in_proof(f) {
-                true => "_".into(),
-                false => self.term(a),
-            });
+            if self.logic.ends_in_proof(f) {
+                args.push("_".into());
+            } else if !of_type {
+                args.push(self.term(a));
+            }
             f = g;
         }
         args.reverse();

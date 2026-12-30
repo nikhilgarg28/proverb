@@ -3,7 +3,10 @@
 
 struct Seal { n: u32 }
 impl Drop for Seal {
-    fn drop(&mut self) { }
+    type Needs = ();
+    type NeedsMut = ();
+    type Gives = ();
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { }
 }
 struct Name { len: u32 }
 struct Doc { name: Name, seal: Seal, pages: u32 }
