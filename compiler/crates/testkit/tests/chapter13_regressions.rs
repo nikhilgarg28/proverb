@@ -665,6 +665,35 @@ fn decision_4_litmus_migrations_check_with_a_logical_bound() {
     }
 }
 
+/// A field of an array's element is a place in a proposition
+/// (`logic.capture`, `logic.index.list`): each decided example checks, or
+/// is refused for want of a proof and nothing else.
+#[test]
+fn propositions_name_fields_of_elements() {
+    let dir =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../litmus/logic-index-field");
+    let (mut accepted, mut rejected) = (0, 0);
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        let report = litmus::report(&std::fs::read_to_string(&path).unwrap());
+        let errors: Vec<_> = report.all().collect();
+        let shown = || errors.iter().map(|e| &*e.rendered).collect::<String>();
+        if path.to_string_lossy().ends_with(".accept.prvb") {
+            accepted += 1;
+            assert!(errors.is_empty(), "{}: {}", path.display(), shown());
+        } else {
+            rejected += 1;
+            assert!(
+                matches!(&errors[..], [e] if e.code == "P0312"),
+                "{}: {}",
+                path.display(),
+                shown()
+            );
+        }
+    }
+    assert_eq!((accepted, rejected), (5, 5));
+}
+
 /// Exercise proof-only inference independently of std::logical::exact.
 #[test]
 fn nested_proofs_determine_type_and_value_parameters() {

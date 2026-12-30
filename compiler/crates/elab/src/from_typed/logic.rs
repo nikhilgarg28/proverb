@@ -3227,8 +3227,18 @@ impl Types<'_> {
     /// that does not, as a call, is read from a `let` at the type of `base`,
     /// whose binder says it.
     fn shape_field(&self, base: &t::Expr, field: &str, s: &mut Scope) -> R<c::TmTree> {
+        let value = self.term(base, s)?;
+        Self::field_of_shape(value, field, || self.logical_type(base.node, base.ty))
+    }
+
+    /// [`Self::shape_field`] of `value`, whose type is `ty`.
+    fn field_of_shape(
+        value: c::TmTree,
+        field: &str,
+        ty: impl FnOnce() -> R<c::TmTree>,
+    ) -> R<c::TmTree> {
         use c::TmTree as T;
-        let value = Arc::new(self.term(base, s)?);
+        let value = Arc::new(value);
         let read = |value| T::Field {
             t: value,
             f: field.to_string(),
@@ -3244,7 +3254,7 @@ impl Types<'_> {
             // what the place holds is written here later
             | T::Now { .. } => read(value),
             _ => T::LetE {
-                ty: Arc::new(self.logical_type(base.node, base.ty)?),
+                ty: Arc::new(ty()?),
                 value,
                 body: Arc::new(read(Arc::new(T::Bound { i: 0 }))),
             },
@@ -6662,10 +6672,9 @@ impl Types<'_> {
             // a tuple's model is the positional record of its components'
             // models (`Kernel::model_of_ty`)
             if matches!(self.d.ty(base.ty), t::Ty::Tuple(ts) if !ts.is_empty()) {
-                return Ok(c::TmTree::Field {
-                    t: Arc::new(self.model(base, s)?),
-                    f: field.clone(),
-                });
+                let value = self.model(base, s)?;
+                let ty = || self.model_type(base.node, base.ty);
+                return Self::field_of_shape(value, field, ty);
             }
             let (path, adt, args) = self.adt_at(base.node, base.ty)?;
             let [(_, fields)] = &adt.ctors[..] else {
@@ -6685,8 +6694,47 @@ impl Types<'_> {
                 b,
             ));
         }
+        // an element of a model is its list's (`logic.index.list`)
+        if let t::ExprKind::Index {
+            base,
+            index,
+            proof: None,
+            ..
+        } = &place.kind
+            && self.rooted_in_binder(base, s)
+        {
+            return self.model_element(place, base, index, s);
+        }
         let at = self.snapshot(e, s)?;
         self.model_of(e.node, e.ty, at)
+    }
+
+    /// `std`'s `get` of the list that `base`, an array or slice bound in
+    /// logic, is there (`logic.index.list`).
+    fn model_element(
+        &self,
+        e: &t::Expr,
+        base: &t::Expr,
+        index: &t::Expr,
+        s: &mut Scope,
+    ) -> R<c::TmTree> {
+        let Some(path) = self.env.list_get.as_deref() else {
+            return unsupported(e.node, "an index in logical code without std's `List`");
+        };
+        let args = vec![
+            self.model_type(e.node, e.ty)?,
+            self.model(base, s)?,
+            self.term(index, s)?,
+        ];
+        let ty = self.env.logic_types.get(path).map(|ty| {
+            Self::signature_at(
+                ty.at(s.width_predecessor.is_some()),
+                &[self.scoped_level(&args[0])],
+            )
+        });
+        let get = self.logical_constant(path, &args);
+        let proofs = self.needs_at(e, path, ty.as_ref(), &args, &[t::Entry::Hole], s)?;
+        Ok(t_::apps(get, args.into_iter().chain(proofs)))
     }
 
     /// The snapshot type of a run-time type (`types.logical.snapshot`), as
@@ -7815,7 +7863,7 @@ impl Types<'_> {
         }
     }
 
-    /// `e` is a field path from a run-time local, whose value logic reads
+    /// `e` is a path of fields and elements from a run-time local, whose value logic reads
     /// through its snapshot. A field of a logical struct the place holds is
     /// not: it is projected from that logical value.
     fn runtime_place(&self, e: &t::Expr, s: &Scope) -> bool {
@@ -7827,6 +7875,9 @@ impl Types<'_> {
             t::ExprKind::Field { base, .. } => {
                 !declared_logical(base.ty) && self.runtime_place(base, s)
             }
+            t::ExprKind::Index {
+                base, proof: None, ..
+            } => self.runtime_place(base, s),
             t::ExprKind::Local(x) => {
                 s.local_at(*x).is_none()
                     && !s.logical.contains(x)
@@ -7844,7 +7895,10 @@ impl Types<'_> {
     fn rooted_in_binder(&self, e: &t::Expr, s: &Scope) -> bool {
         match &e.kind {
             t::ExprKind::Use { place, .. } => self.rooted_in_binder(place, s),
-            t::ExprKind::Field { base, .. } => self.rooted_in_binder(base, s),
+            t::ExprKind::Field { base, .. }
+            | t::ExprKind::Index {
+                base, proof: None, ..
+            } => self.rooted_in_binder(base, s),
             t::ExprKind::Local(x) => s.binders.contains(&Some(*x)) && !s.is_component(*x),
             _ => false,
         }

@@ -595,6 +595,11 @@ logic-hole/quantified-not-instantiated.reject.prvb:4 P0300: reported
 logic-hole/snapshot-cases.reject.prvb:11 P0312: reported
 logic-hole/strict-order-facts.reject.prvb:4 P0312: reported
 logic-hole-length/index-past-length.reject.prvb:7 P0312: reported
+logic-index-field/index-past-length.reject.prvb:6 P0312: reported
+logic-index-field/matches-element-field.reject.prvb:14 P0312: reported
+logic-index-field/nested-field.reject.prvb:10 P0312: reported
+logic-index-field/variable-index.reject.prvb:11 P0312: reported
+logic-index-field/written-model.reject.prvb:18 P0312: reported
 logic-kept/backedge-template.reject.prvb:28 P0312: reported
 logic-kept/generic-kept-loops-stale-variant-2.reject.prvb:25 P0312: reported
 logic-kept/generic-kept-loops-stale-variant-3.reject.prvb:28 P0200: reported
