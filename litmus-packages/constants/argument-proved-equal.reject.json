@@ -1,0 +1,16 @@
+{
+  "question": "Is a parameter rejected as the same as a value that a proof says it has?",
+  "spec": [
+    "types.arg.const.same"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "fn b<const N: usize>(x: [u8; N]) -> [u8; 4] needs(@(N == 4)) { x }\nfn main() {}\n"
+  },
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "expected `[u8; 4]`"
+  }
+}

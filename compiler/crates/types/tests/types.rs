@@ -26,6 +26,30 @@ fn bless() -> bool {
 }
 
 #[test]
+fn identity_integer_casts_have_no_proof_slot() {
+    let program = "
+        fn a(x: usize) -> usize { x as usize by _ }
+        fn b(x: isize) -> isize { x as isize by _ }
+        fn c(x: u32) -> u32 { x as u32 by _ }
+        fn d(x: i32) -> i32 { x as i32 by _ }
+        fn e(x: usize) -> usize { x as usize }
+        fn f(x: isize) -> isize { x as isize }
+        fn g(x: usize) -> isize { x as isize by _ }
+        fn h(x: isize) -> usize { x as usize by _ }
+        fn i(x: usize) -> u8 { x as u8 by _ }
+    ";
+    let resolved = resolve(PackageSource::from_example(program));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let checked = check(&resolved, 1);
+    let errors = checked.render(&resolved);
+    assert_eq!(checked.errors(), 4, "{errors}");
+    assert_eq!(errors.matches("error[P0323]").count(), 4, "{errors}");
+    for line in program.lines().skip(1).take(4) {
+        assert!(errors.contains(line.trim()), "{errors}");
+    }
+}
+
+#[test]
 fn unused_local_function_bodies_are_still_checked() {
     let resolved = resolve(PackageSource::from_example(
         "fn main() -> u32 { let x = { 0 }; fn unused() -> u32 { false } x }",
@@ -57,6 +81,7 @@ fn recorded(path: &Path, produced: &str, wrong: &mut Vec<String>) {
 fn packages_check_as_recorded() {
     let mut wrong = Vec::new();
     let mut seen = Vec::new();
+    let mut library = None;
     for case in sorted(&here().join("tests/ui")) {
         let sources: Vec<PackageSource> = sorted(&case)
             .into_iter()
@@ -70,14 +95,33 @@ fn packages_check_as_recorded() {
         assert!(!sources.is_empty(), "{} has no package", case.display());
         let resolved = resolve(sources);
         let checked = check_with_locals(&resolved, 0);
-        for f in &checked.files {
+        for f in checked.files.iter() {
             seen.extend(f.diags.iter().map(|d| d.code));
         }
         let errors = format!("{}{}", resolved.render(), checked.render(&resolved));
         recorded(&case.join("errors.txt"), &errors, &mut wrong);
         let types = case.join("types.txt");
         if types.exists() {
-            recorded(&types, &checked.dump(&resolved), &mut wrong);
+            // Every UI package includes the same library locals. Compare
+            // them for every case but keep only one copy on disk.
+            let dump = checked.dump(&resolved);
+            let start = dump
+                .split_inclusive('\n')
+                .take_while(|line| {
+                    line.starts_with(' ')
+                        || line.starts_with("foundation/")
+                        || line.starts_with("std/")
+                })
+                .map(str::len)
+                .sum();
+            let (shared, local) = dump.split_at(start);
+            if let Some(first) = &library {
+                assert_eq!(first, shared, "different library in {}", case.display());
+            } else {
+                recorded(&here().join("tests/library-types.txt"), shared, &mut wrong);
+                library = Some(shared.to_owned());
+            }
+            recorded(&types, local, &mut wrong);
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
@@ -89,7 +133,11 @@ fn packages_check_as_recorded() {
         codes::SPEC_FIELDS,
         codes::SPEC_INCOMPLETE,
     ];
-    for code in codes::ALL.iter().filter(|c| !organized.contains(c)) {
+    // Found after the types are checked
+    // (`foreign_call_errors_survive_releasing_the_type_maps`).
+    let later = [codes::UNTRUSTED_FOREIGN];
+    let other = |c: &&_| !organized.contains(c) && !later.contains(c);
+    for code in codes::ALL.iter().filter(other) {
         assert!(seen.contains(code), "no case in tests/ui produces {code}");
     }
 }
@@ -146,10 +194,17 @@ fn everything_at(sources: &[PackageSource], threads: usize) -> Vec<u8> {
     // Check the merged index against resolution itself. Comparing
     // serial and parallel runs alone misses a consistent numbering bug.
     let mut functions = 0;
-    for (i, item) in resolved.world.items.iter().enumerate() {
-        if item.kind == proverb_resolve::ItemKind::Fn {
+    for (id, item) in resolved.world.items.iter() {
+        // A constant that is logical or has parts is a function too.
+        let constant = item.kind == proverb_resolve::ItemKind::Const
+            && checked
+                .sigs
+                .fns
+                .iter()
+                .any(|f| f.params.is_empty() && (f.file, f.node) == (item.file, item.node));
+        if item.kind == proverb_resolve::ItemKind::Fn || constant {
             functions += 1;
-            let id = checked.sigs.fn_of_item[&proverb_resolve::ItemId(i as u32)];
+            let id = checked.sigs.fn_of_item[&id];
             let f = &checked.sigs.fns[id.0 as usize];
             assert_eq!((f.file, f.node), (item.file, item.node), "{}", item.name);
         }
@@ -191,7 +246,7 @@ fn everything_at(sources: &[PackageSource], threads: usize) -> Vec<u8> {
         out += &format!("typed {file}: {tree:?}\n");
     }
     let mut bytes = out.into_bytes();
-    bytes.extend(postcard::to_allocvec(&checked.sigs).unwrap());
+    bytes.extend(postcard::to_allocvec(checked.sigs.as_ref()).unwrap());
     for body in checked.bodies.iter().flatten() {
         bytes.extend(postcard::to_allocvec(&body.local).unwrap());
     }
@@ -201,7 +256,8 @@ fn everything_at(sources: &[PackageSource], threads: usize) -> Vec<u8> {
 /// What is found does not depend on how many threads look: resolution and
 /// type checking give byte-identical output at one thread and at many, for
 /// every test package and every litmus program, and for the standard
-/// library alone, the one case that checks its bodies.
+/// library alone, the one case that checks its bodies. Each case resolves
+/// the library again, so the litmus programs share a few.
 #[test]
 fn threads_do_not_change_what_is_found() {
     let mut cases: Vec<(String, Vec<PackageSource>)> = sorted(&here().join("tests/ui"))
@@ -215,13 +271,7 @@ fn threads_do_not_change_what_is_found() {
             (case.display().to_string(), sources)
         })
         .collect();
-    for path in litmus() {
-        let text = fs::read_to_string(&path).unwrap();
-        cases.push((
-            path.display().to_string(),
-            PackageSource::from_example(&text),
-        ));
-    }
+    cases.extend(fixture::together(&litmus()));
     cases.push(("the standard library".to_string(), Vec::new()));
     // the cases are independent: several at a time
     proverb_resolve::in_parallel(cases.len(), 0, |i| {
@@ -317,7 +367,7 @@ fn damaged_programs_are_checked() {
     for case in sorted(&here().join("tests/ui")) {
         for dir in sorted(&case).into_iter().filter(|p| p.is_dir()) {
             let source = fixture::read(&dir).unwrap();
-            texts.extend(source.files.into_iter().map(|(_, t)| t));
+            texts.extend(source.files.into_iter().map(|(_, t)| t.to_string()));
         }
     }
     let mut damaged = Vec::new();
@@ -350,7 +400,7 @@ fn packages_of(texts: &[String]) -> Vec<PackageSource> {
             name: format!("p{i}"),
             standard: false,
             shown_under: String::new(),
-            files: vec![("f.prvb".to_string(), text.clone())],
+            files: vec![("f.prvb".to_string(), text.clone().into())],
         })
         .collect()
 }
@@ -393,7 +443,7 @@ fn extern_diagnostics_preserve_the_reason_and_location_in_json() {
         (
             "extern fn f(x: u32) -> u32 needs(@(true)) { x }",
             "P0221",
-            "nonempty needs block",
+            "foreign code cannot give a proof",
         ),
         (
             "pub extern fn f(x: u32) -> u32 needs(..) { x }",
@@ -408,7 +458,7 @@ fn extern_diagnostics_preserve_the_reason_and_location_in_json() {
         (
             "#[derive(Copy)] extern enum Choice { A, B }",
             "P0222",
-            "not supported yet",
+            "names the type of its tag",
         ),
     ] {
         let resolved = resolve(PackageSource::from_example(text));
@@ -629,17 +679,22 @@ fn generic_call_requirements_are_checked_with_and_without_body_retention() {
 }
 
 /// What type checking finds, written out: errors, every type found, and
-/// the signatures.
+/// the signatures. The numbers of the types do not depend on the order in
+/// which they were made.
 fn found(resolved: &proverb_resolve::Resolved, checked: &proverb_types::Checked) -> Vec<u8> {
     let mut out = checked.render(resolved);
     out += &checked.dump(resolved);
+    let (sigs, mut numbered) = checked.sigs.renumbered();
     for body in checked.bodies.iter().flatten() {
-        let mut exprs: Vec<_> = body.exprs.iter().collect();
+        let mut exprs: Vec<_> = body.exprs.iter().map(|(e, t)| (*e, *t)).collect();
         exprs.sort();
+        let (nodes, types): (Vec<_>, Vec<_>) = exprs.into_iter().unzip();
+        let types = numbered(&body.local, &types);
+        let exprs: Vec<_> = nodes.into_iter().zip(types).collect();
         out += &format!("{exprs:?}\n");
     }
     let mut bytes = out.into_bytes();
-    bytes.extend(postcard::to_allocvec(&checked.sigs).unwrap());
+    bytes.extend(postcard::to_allocvec(&sigs).unwrap());
     bytes
 }
 
@@ -806,114 +861,8 @@ fn private_items_keep_distinct_paths_across_file_and_worker_order() {
 }
 
 #[test]
-fn a_typed_caller_can_pull_an_outstanding_body_by_identity() {
-    use proverb_types::identity::Identities;
-    use proverb_work::{Priority, Requests};
-    use std::sync::Mutex;
-
-    let (std, types) = prefix();
-    let mut source = "fn first() -> u32 { last() }\n".to_owned();
-    for i in 0..100 {
-        source.push_str(&format!("fn unrelated{i}() -> u32 {{ 0u32 }}\n"));
-    }
-    source.push_str("fn last() -> u32 { 42u32 }");
-    let sources = PackageSource::from_example(&source);
-    let parsed = parse_all(&sources, 1);
-    let resolved = proverb_resolve::resolve_beside(std, sources, parsed, 1);
-    let target = proverb_target::Target::host();
-    let batch = proverb_types::check_beside_prefix(types, &resolved, 1, true, target);
-    let expected = proverb_types::typed_out::emit_all(&resolved, &batch);
-    let ids = Identities::new(&resolved.world);
-    let key = |tree: &proverb_typed::TypedDecl| {
-        ids.of(proverb_resolve::FileId(tree.file), tree.node.0)
-            .unwrap()
-    };
-    let last = key(expected.last().unwrap().1.as_ref().unwrap());
-    for workers in [1, 4] {
-        let requests = Requests::default();
-        let ticket = Mutex::new(None);
-        let observed = Mutex::new(Vec::new());
-        let ready = |slot: proverb_types::ExportSlot, tree: &proverb_typed::TypedDecl| {
-            assert_eq!(key(tree), slot.key);
-            let path = tree.path_of(tree.path);
-            observed.lock().unwrap().push(path.to_owned());
-            if path == "example::first" {
-                let callees = slot.callees().collect::<Vec<_>>();
-                assert_eq!(callees, [last]);
-                *ticket.lock().unwrap() = Some(requests.request(callees[0], Priority::Blocking));
-            }
-        };
-        let stream = proverb_types::ExportRequests {
-            indexed: None,
-            priorities: Some(&requests),
-            ready: &ready,
-        };
-        let (checked, _) = stream.check(types, &resolved, workers, target, None);
-        let names = observed.into_inner().unwrap();
-        assert_eq!(names.len(), 102);
-        if workers == 1 {
-            assert_eq!(names[0], "example::first");
-            assert_eq!(names[1], "example::last");
-        }
-        assert_eq!(
-            proverb_types::typed_out::into_trees(&resolved, checked),
-            expected
-        );
-    }
-}
-
-#[test]
-fn direct_call_hints_follow_replay_and_retargeting() {
-    use proverb_types::{ExportRequests, identity::Identities};
-    use std::sync::Mutex;
-
-    let (std, types) = prefix();
-    let mut cache = Memory(Default::default(), Some(Default::default()));
-    for (name, resident_hits) in [("left", 0), ("left", 3), ("next", 2), ("left", 2)] {
-        let sources = PackageSource::from_example(&format!(
-            "fn left() -> u32 {{ 1u32 }}
-             fn next() -> u32 {{ 2u32 }}
-             fn root() -> u32 {{ {name}(); {name}() }}"
-        ));
-        let parsed = parse_all(&sources, 1);
-        let resolved = proverb_resolve::resolve_beside(std, sources, parsed, 1);
-        let ids = Identities::new(&resolved.world);
-        let target = Mutex::new(None);
-        let hints = Mutex::new(Vec::new());
-        let stream = ExportRequests {
-            indexed: None,
-            priorities: None,
-            ready: &|slot, tree| {
-                let path = tree.path_of(tree.path);
-                if path == format!("example::{name}") {
-                    *target.lock().unwrap() =
-                        ids.of(proverb_resolve::FileId(tree.file), tree.node.0);
-                } else if path == "example::root" {
-                    hints.lock().unwrap().extend(slot.callees());
-                }
-            },
-        };
-        let (checked, reuse) = stream.check(
-            types,
-            &resolved,
-            4,
-            proverb_target::Target::host(),
-            Some((&cache, false)),
-        );
-        assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
-        assert_eq!(
-            hints.into_inner().unwrap(),
-            [target.into_inner().unwrap().unwrap(); 2]
-        );
-        cache.1 = reuse.resident;
-        assert_eq!(cache.1.as_ref().unwrap().hits, resident_hits);
-    }
-}
-
-#[test]
-fn every_client_declaration_can_be_requested_before_function_typing_finishes() {
-    use proverb_types::{ExportRequests, typed_out};
-    use proverb_work::{Priority, Requests};
+fn every_client_declaration_is_handed_over_once() {
+    use proverb_types::typed_out;
     use std::sync::Mutex;
 
     let (std, types) = prefix();
@@ -949,35 +898,23 @@ fn every_client_declaration_can_be_requested_before_function_typing_finishes() {
     let keys: Vec<_> = typed.iter().map(|t| identity(t)).collect();
     let memory = Memory::default();
     let cached = Some((&memory as &dyn SourceCache, true));
-    let cases = [(1, 4, None), (4, 4, cached)]
-        .into_iter()
-        .chain((0..keys.len()).map(|i| (1, i, cached)));
-    for (workers, requested, cache) in cases {
-        let requests = Requests::default();
+    for (workers, cache) in [(1, None), (4, cached), (1, cached)] {
         let observed = Mutex::new(Vec::new());
-        let _ticket = requests.request(keys[requested], Priority::Blocking);
-        let stream = ExportRequests {
-            priorities: Some(&requests),
-            indexed: None,
-            ready: &|slot, tree| {
-                assert_eq!(slot.key, identity(tree));
-                assert!(slot.index < slot.capacity);
-                let i = keys.iter().position(|k| *k == slot.key).unwrap();
-                assert_eq!(slot.index, i);
-                assert_eq!(typed[i], tree);
-                observed.lock().unwrap().push(i);
-            },
+        let ready = |slot: proverb_types::ExportSlot, tree: &proverb_typed::TypedDecl| {
+            assert_eq!(slot.key, identity(tree));
+            assert!(slot.index < slot.capacity);
+            let i = keys.iter().position(|k| *k == slot.key).unwrap();
+            assert_eq!(slot.index, i);
+            assert_eq!(typed[i], tree);
+            observed.lock().unwrap().push(i);
         };
-        let (checked, _) = stream.check(types, &resolved, workers, target, cache);
-        assert_eq!(requests.dispatched(), 1, "job {requested}");
+        let (checked, _) =
+            proverb_types::check_and_stream(types, &resolved, workers, target, cache, &ready);
         let mut ids = observed.into_inner().unwrap();
-        if workers == 1 {
-            assert_eq!(ids.first(), Some(&requested));
-        }
         ids.sort_unstable();
         assert_eq!(ids, (0..typed.len()).collect::<Vec<_>>());
         assert_eq!(checked.exported_functions(), 4);
-        assert!(checked.structs.is_empty() && checked.associated.is_empty());
+        assert!(checked.written_types.is_empty() && checked.associated.is_empty());
         assert_eq!(checked.render(&resolved), batch.render(&resolved));
         assert_eq!(typed_out::emit_all(&resolved, &checked), expected);
         assert_eq!(typed_out::into_trees(&resolved, checked), expected);
@@ -1018,19 +955,12 @@ fn receiving_a_tree_does_not_admit_a_target_with_a_bad_body() {
     let target = proverb_target::Target::host();
     let (reference, _) = proverb_types::check_for_export(types, &resolved, 1, target, None);
     assert!(reference.errors() > 0);
-    let requests = proverb_work::Requests::default();
     let names = std::sync::Mutex::new(Vec::new());
-    let stream = proverb_types::ExportRequests {
-        indexed: None,
-        priorities: Some(&requests),
-        ready: &|_, tree| {
-            names
-                .lock()
-                .unwrap()
-                .push(tree.path_of(tree.path).to_owned())
-        },
+    let ready = |_: proverb_types::ExportSlot, tree: &proverb_typed::TypedDecl| {
+        let path = tree.path_of(tree.path).to_owned();
+        names.lock().unwrap().push(path);
     };
-    let (checked, _) = stream.check(types, &resolved, 4, target, None);
+    let (checked, _) = proverb_types::check_and_stream(types, &resolved, 4, target, None, &ready);
     assert_eq!(names.into_inner().unwrap(), ["example::good"]);
     assert_eq!(checked.exported_functions(), 0);
     assert_eq!(checked.errors(), reference.errors());
@@ -1042,7 +972,7 @@ fn foreign_call_errors_survive_releasing_the_type_maps() {
     use proverb_types::typed_out::declaration_errors;
     let (std, types) = prefix();
     let sources = PackageSource::from_example(
-        r#"use "cache.h" { fn reset_cache(); fn unused(); }
+        r#"import c "cache.h" { fn reset_cache(); fn unused(); }
         fn reset_twice() { reset_cache(); reset_cache(); }
         fn main() {}"#,
     );
@@ -1090,7 +1020,7 @@ fn written_contract_arguments_take_precedence_over_defaults() {
         use std::logical::Snap; use std::perm::Fungible;
         struct Tag<T> {}
         impl<T> Fungible for Tag<T> {
-            logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) { _ }
+            fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ }
         }
         fn use_tag<T = u32>() needs(v: &Tag<T>) {}
         fn get<T = u32>() -> T needs(v: &Tag<T>) { loop {} }
@@ -1304,7 +1234,7 @@ fn decoded_file_signatures_follow_numbering_and_external_aliases() {
             standard: false,
             shown_under: String::new(),
             files: vec![
-                ("a.prvb".into(), first),
+                ("a.prvb".into(), first.into()),
                 (
                     "b.prvb".into(),
                     "struct R {} fn keep(x: R) -> R { x } fn width(x: Word) -> Word { x }".into(),
@@ -1318,8 +1248,9 @@ fn decoded_file_signatures_follow_numbering_and_external_aliases() {
             .world
             .items
             .iter()
-            .rposition(|item| item.name == "R")
-            .unwrap();
+            .rfind(|(_, item)| item.name == "R")
+            .unwrap()
+            .0;
         if let Some((old, was_extra)) = prior.replace((id, extra)) {
             assert_eq!(id != old, extra != was_extra);
         }
@@ -1336,7 +1267,8 @@ fn decoded_file_signatures_follow_numbering_and_external_aliases() {
         assert_eq!(
             cache.1.as_ref().unwrap().signature_hits,
             hits,
-            "extra={extra} id={id}"
+            "extra={extra} id={}",
+            id.0
         );
     }
 }
@@ -1444,6 +1376,12 @@ fn trusted_returns_require_the_same_root_by_value() {
         (grant.replace("Abort", "Globals"), Some("Globals")),
         (grant.replace("Abort", "Heap"), Some("Heap")),
         (
+            grant
+                .replace("Abort", "Heap")
+                .replace("fn grant", "fn start"),
+            Some("Heap"),
+        ),
+        (
             format!(
                 "use std::perm::Abort as Stop; {}",
                 grant.replace("Abort", "Stop")
@@ -1514,18 +1452,142 @@ fn trusted_returns_require_the_same_root_by_value() {
 }
 
 #[test]
+fn trusted_declarations_leave_other_modules_permissions_alone() {
+    let source = |items: &str, sig: &str| {
+        format!(
+            "use foundation::corp::{{AllocId, Claim, Corp, Fresh, Holding}}; \
+             use foundation::mem::Loc; use foundation::perm::{{Asset, Charter, Share}}; \
+             use std::heap::Grant; use std::mem::Ptr; \
+             struct Pool {{}} const POOL: AllocId = AllocId::of<Pool>(); {items} \
+             import c \"pool.h\" {{ trusted \"the pool's own books\" fn pool{sig}; }}"
+        )
+    };
+    let slot = "pub struct Slot<a: Loc> { pub g: Grant<u32, a, 1> }";
+    let block = "#[derive(!Discard)] struct Block<a: Loc, k: AllocId> { f: Fresh<a, 64, 8, k> }";
+    let live = "#[derive(Phantom, !Discard)] pub struct Live { _seal: () }";
+    let gives = |name: &str| format!("cannot give `{name}`");
+    let changes = |name: &str| format!("cannot change `{name}`");
+    let open = |name: &str| format!("`{name}` can be any allocator");
+    let cases = [
+        // given, at any depth and in either place a result is written
+        (
+            "",
+            "() -> (a: Loc, g: Grant<u32, a, 1>)",
+            Some(gives("Grant")),
+        ),
+        (
+            "",
+            "<a: Loc>() gives(Grant<u32, a, 1>)",
+            Some(gives("Grant")),
+        ),
+        (
+            slot,
+            "() -> Option<(a: Loc, s: Slot<a>)>",
+            Some(gives("Grant")),
+        ),
+        (slot, "<a: Loc>() -> [Slot<a>; 2]", Some(gives("Grant"))),
+        (
+            "",
+            "<S: Charter, K: Corp<Stake = S>, x: S>() -> Holding<S, K, x>",
+            Some(gives("Holding")),
+        ),
+        (
+            "",
+            "<K: ?Discard, I: Logical + Copy, G: ?Discard, i: I>() -> Claim<K, I, G, i>",
+            Some(gives("Claim")),
+        ),
+        // changed
+        (
+            "",
+            "<a: Loc>(g: &mut Grant<u32, a, 1>)",
+            Some(changes("Grant")),
+        ),
+        (
+            "",
+            "<a: Loc>() needs(&mut Grant<u32, a, 1>)",
+            Some(changes("Grant")),
+        ),
+        (
+            "",
+            "<a: Loc>(f: &mut Fresh<a, 64, 8, POOL>)",
+            Some(changes("Fresh")),
+        ),
+        // taken, by a declaration that does not say whose it was
+        (
+            "",
+            "<a: Loc, from: AllocId>(f: Fresh<a, 64, 8, from>)",
+            Some(open("from")),
+        ),
+        (
+            block,
+            "<a: Loc, from: AllocId>(f: Option<Block<a, from>>)",
+            Some(open("from")),
+        ),
+        (
+            "",
+            "<a: Loc>() needs(Fresh<a, 64, 8, {AllocId::of<Pool>()}>)",
+            Some("is not a named constant".to_string()),
+        ),
+        // new memory, from any allocator
+        ("", "() -> Option<(a: Loc, f: Fresh<a, 64, 8, POOL>)>", None),
+        (
+            "",
+            "() -> (a: Loc, f: Fresh<a, 64, 8, {AllocId::of<Pool>()}>)",
+            None,
+        ),
+        // back to the one it names
+        ("", "<a: Loc>(f: Fresh<a, 64, 8, POOL>)", None),
+        (block, "<a: Loc>(f: Option<Block<a, POOL>>)", None),
+        // lent, or taken and not given back
+        (
+            "",
+            "<a: Loc, from: AllocId>(f: &Fresh<a, 64, 8, from>)",
+            None,
+        ),
+        ("", "<a: Loc>(g: &Grant<u32, a, 1>)", None),
+        ("", "<a: Loc>(g: Grant<u32, a, 1>)", None),
+        // a claim at an asset, and the module's own permission
+        (
+            "",
+            "<C: Charter, l: Asset<C>, x: C>() -> Share<C, l, x>",
+            None,
+        ),
+        (live, "(f: &mut Live) -> (g: Live)", None),
+        // a pointer to a permission, or its value in logic, holds none
+        (
+            "struct Slots<a: Loc> { p: Ptr<Grant<u32, a, 1>>, n: Snap<Grant<u32, a, 1>> }",
+            "<a: Loc>() -> Slots<a>",
+            None,
+        ),
+    ];
+    for (items, sig, error) in cases {
+        let text = source(items, sig);
+        let (resolved, checked) = after_prefix(PackageSource::from_example(&text));
+        assert_eq!(resolved.errors(), 0, "{sig}: {}", resolved.render());
+        let report = checked.render(&resolved);
+        let Some(what) = error else {
+            assert_eq!(checked.errors(), 0, "{sig}: {report}");
+            continue;
+        };
+        // a contract entry that is not `Fungible` has an error of its own
+        assert_eq!(report.matches("error[P0290]").count(), 1, "{sig}: {report}");
+        assert!(report.contains(&what), "{sig}: {report}");
+    }
+}
+
+#[test]
 fn associated_permissions_require_the_interfaces_fungible_bound() {
     let source = r#"trait Pred<T> { type Needs; fn test(&self, x: &T) -> bool needs(&Needs); }"#;
     let std = "use std::perm::Fungible;";
     for (prefix, ty, contract, valid) in [
         ("", "Needs", "needs(&Needs)", false),
-        ("", "Needs", "gives(Needs)", false),
+        ("", "Kept", "gives(Kept)", false),
         ("", "Needs", "", true),
         (std, "Needs: Fungible", "needs(&Needs)", true),
         (
             "use std::perm::Fungible as F;",
-            "Needs: F",
-            "gives(Needs)",
+            "Kept: F",
+            "gives(Kept)",
             true,
         ),
         (
@@ -1555,7 +1617,7 @@ fn associated_permissions_require_the_interfaces_fungible_bound() {
         assert_eq!(checked.errors(), usize::from(!valid), "{text}: {report}");
         if !valid {
             assert!(
-                report.contains("Needs is not bounded by Fungible") && report.contains("P0225"),
+                report.contains("is not bounded by Fungible") && report.contains("P0225"),
                 "{text}: {report}"
             );
         }
@@ -1950,6 +2012,8 @@ fn a_stored_body_follows_an_edit_above_it() {
                 made.x
             }
             fn a_field(pair: &Pair) { same(&pair.x, &pair.x); }
+            const FULL: Nat = 10;
+            fn a_constant(of: &Of<FULL>) { same(&of, &of); }
             fn a_scope<S: Scope<Inside = u32>>(s: &S) -> u32 { using s as v { v } }"
             .to_string(),
     )];
@@ -2025,12 +2089,11 @@ fn associated_permission_bounds_follow_a_renamed_fungible_trait() {
         trait Pred { type Needs: Shareable; fn test(&self) -> bool needs(&Needs); }
     "#;
     let mut packages = proverb_resolve::with_std(PackageSource::from_example(source));
-    let std = packages
-        .iter_mut()
-        .find(|p| p.standard && p.name == "std")
-        .unwrap();
-    for (_, text) in &mut std.files {
-        *text = text.replace("Fungible", "Shareable");
+    // `Fungible` is declared in `foundation` and re-exported by `std`
+    for library in packages.iter_mut().filter(|p| p.standard) {
+        for (_, text) in &mut library.files {
+            *text = text.replace("Fungible", "Shareable").into();
+        }
     }
     let resolved = resolve(packages);
     assert_eq!(resolved.errors(), 0, "{}", resolved.render());
@@ -2203,6 +2266,54 @@ fn replay_keeps_logical_definitions_separate_from_erased_functions() {
 }
 
 #[test]
+fn a_logical_type_parameter_in_a_fungible_impl_preserves_other_trait_queries() {
+    let (resolved, checked) = after_prefix(PackageSource::from_example(
+        "use std::iter::Iterator;
+         use std::marker::Logical;
+         use std::perm::Fungible;
+         struct Tag<T: Logical> { mark: u8 }
+         struct Held { tag: Tag<Nat> }
+         impl Fungible for Held {
+             fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { loop {} }
+         }
+         fn check_item<I: Iterator>(source: I) {
+             for value in source { let _wrong: bool = value; }
+         }",
+    ));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let errors = checked.render(&resolved);
+    assert_eq!(checked.errors(), 1, "{errors}");
+    assert!(
+        errors.contains("P0200") && errors.contains("Iterator>::Item"),
+        "{errors}"
+    );
+}
+
+#[test]
+fn a_field_of_a_logical_type_parameter_preserves_other_trait_queries() {
+    let (resolved, checked) = after_prefix(PackageSource::from_example(
+        "use std::perm::{Asset, Charter, Fungible, Share};
+         #[derive(Phantom, !Discard)]
+         struct Right<R: ?Discard + Charter, key: Asset<R>> {
+             stake: R,
+             empty: @(stake === R::empty()),
+             share: Share<R, key, stake>,
+         }
+         impl<R: ?Discard + Charter, key: Asset<R>> Fungible for Right<R, key> {
+             fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { loop {} }
+         }
+         fn total() { for i in 0usize..8usize { let _wrong: bool = i; } }",
+    ));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let errors = checked.render(&resolved);
+    assert_eq!(checked.errors(), 1, "{errors}");
+    assert!(
+        errors.contains("P0200") && errors.contains("usize"),
+        "{errors}"
+    );
+}
+
+#[test]
 fn dependent_indices_in_a_fungible_impl_preserve_other_trait_queries() {
     let (resolved, checked) = after_prefix(PackageSource::from_example(
         "use std::perm::{Asset, Charter, Share};
@@ -2220,6 +2331,228 @@ fn dependent_indices_in_a_fungible_impl_preserve_other_trait_queries() {
         errors.contains("P0200") && errors.contains("Iterator>::Item"),
         "{errors}"
     );
+}
+
+#[test]
+fn extending_one_primitive_shares_other_receivers_and_isolates_siblings() {
+    use proverb_types::{IntTy, Kind};
+    use std::sync::Arc;
+
+    let (_, first) = after_prefix(PackageSource::from_example("fn main() -> u32 { 0 }"));
+    let (resolved, extended) = after_prefix(PackageSource::from_example(
+        "trait Read { fn read_local(self) -> u32; }
+         impl Read for u32 { fn read_local(self) -> u32 { self } }
+         fn main() -> u32 { 42u32.read_local() }",
+    ));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    assert_eq!(extended.errors(), 0, "{}", extended.render(&resolved));
+    let (_, sibling) = after_prefix(PackageSource::from_example("fn main() -> u32 { 1 }"));
+    let u32_key = Kind::Int(IntTy::U32);
+    let u64_key = Kind::Int(IntTy::U64);
+    let before = &first.sigs.primitive_methods;
+    let after = &extended.sigs.primitive_methods;
+    assert!(Arc::ptr_eq(&before[&u64_key], &after[&u64_key]));
+    assert!(Arc::ptr_eq(
+        &before[&u32_key],
+        &sibling.sigs.primitive_methods[&u32_key]
+    ));
+    assert!(!before[&u32_key].contains_key("read_local"));
+    assert_eq!(after[&u32_key]["read_local"].len(), 1);
+    for (name, candidates) in before[&u32_key].iter() {
+        assert_eq!(&after[&u32_key][name], candidates);
+    }
+}
+
+#[test]
+fn sibling_identity_indices_match_clean_numbering_and_reverse_lookups() {
+    use proverb_resolve::{FileId, ItemId};
+    use proverb_types::identity::Identities;
+    let (std, _) = prefix();
+    let count = std.resolved().world.items.len();
+    assert!(count > 0);
+    let mut previous = None;
+    for name in ["left", "right"] {
+        let (resolved, checked) = after_prefix(PackageSource::from_example(&format!(
+            "fn {name}() -> u32 {{ 1u32 }}"
+        )));
+        let world = &resolved.world;
+        let ids = &checked.sigs.identities;
+        let clean = Identities::new(world, 1);
+        assert_eq!(ids.item_counts(), (count, world.items.len() - count));
+        for i in 0..world.files.len() {
+            let file = FileId(i as u32);
+            let root = clean.file(file);
+            assert_eq!(ids.file(file), root);
+            assert_eq!(ids.file_of(&root), clean.file_of(&root));
+        }
+        for (id, item) in world.items.iter() {
+            assert_eq!(ids.item_identity(id), clean.item_identity(id));
+            let Some(key) = clean.item_identity(id) else {
+                continue;
+            };
+            assert_eq!(ids.of(item.file, item.node), Some(key));
+            assert_eq!(ids.locate(&key), clean.locate(&key));
+            assert_eq!(ids.item_of(&key), clean.item_of(&key));
+            assert_eq!(
+                ids.module_mark(item.file, item.node),
+                clean.module_mark(item.file, item.node)
+            );
+        }
+        if let Some(old) = previous {
+            assert_eq!(ids.locate(&old), None);
+        }
+        previous = Some(ids.item_identity(ItemId(count as u32)).unwrap());
+    }
+}
+
+#[test]
+fn layout_queries_in_proofs_use_the_logical_language_items() {
+    let (resolved, checked) = after_prefix(PackageSource::from_example(
+        "use std::mem::{size_of as bytes, align_of};
+         logic fn size() -> Nat { bytes<u32>() }
+         logic fn alignment() -> Nat { align_of<u32>() }
+         fn runtime() -> usize { bytes<u32>() }",
+    ));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+
+    let (resolved, checked) = after_prefix(PackageSource::from_example(
+        "fn size_of<T>() -> usize { 0 } logic fn forged() -> Nat { size_of<u32>() }",
+    ));
+    assert!(checked.render(&resolved).contains("P0230"));
+}
+
+#[test]
+fn snapshot_dot_requires_a_logical_snapshot_receiver() {
+    let (resolved, checked) = after_prefix(PackageSource::from_example(
+        "struct Flag { on: bool }
+         impl Flag {
+             logic fn same(self: Snap<Self>, other: Snap<Self>) -> Prop { self.on == other.on }
+         }
+         logic fn compare(a: Snap<Flag>, b: Snap<Flag>) -> Prop { a.same(b) }",
+    ));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+    let (resolved, checked) = after_prefix(PackageSource::from_example(
+        "struct Flag { on: bool }
+         impl Flag { fn consume(self) -> bool { self.on } }
+         logic fn forged(a: Snap<Flag>) -> bool { a.consume() }",
+    ));
+    assert!(checked.render(&resolved).contains("P0203"));
+}
+
+#[test]
+fn integer_snapshot_projections_require_matching_signedness() {
+    let source = r#"
+        logic fn word(x: Snap<u32>) -> Nat { x.as_nat() }
+        logic fn offset(x: Snap<isize>) -> Int { x.as_int() }
+        fn main() {}
+    "#;
+    for (text, accepted) in [
+        (source.to_owned(), true),
+        (source.replace("as_nat", "as_int"), false),
+        (source.replace("as_int", "as_nat"), false),
+        (source.replace("Snap<u32>", "Snap<bool>"), false),
+    ] {
+        let resolved = resolve(PackageSource::from_example(&text));
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        let checked = check(&resolved, 1);
+        let diagnostics = checked.render(&resolved);
+        if accepted {
+            assert_eq!(checked.errors(), 0, "{diagnostics}");
+        } else {
+            assert!(diagnostics.contains("P0203"), "{diagnostics}");
+        }
+    }
+}
+
+#[test]
+fn mutable_access_requires_the_whole_grant() {
+    let source = r#"
+use foundation::mem::{Loc, FULL, HALF};
+use std::heap::{Grant, Slot};
+fn edit<a: Loc>(p: Ptr<u32>, g: &mut Grant<u32, a, FULL>)
+    needs(@(p.loc() === a), @(matches!(g.slot(), Slot::Init(_))))
+{
+    let mut e = g.get_mut(p);
+    e = 42u32;
+}
+fn main() {}
+"#;
+    for fraction in ["FULL", "HALF"] {
+        let text = source.replace("a, FULL>", &format!("a, {fraction}>"));
+        let r = resolve(PackageSource::from_example(&text));
+        assert_eq!(r.errors(), 0, "{}", r.render());
+        for checked in [check(&r, 1), check_with_locals(&r, 1)] {
+            let msg = checked.render(&r);
+            if fraction == "FULL" {
+                assert_eq!(checked.errors(), 0, "{msg}");
+            } else {
+                assert_eq!(checked.errors(), 1, "{msg}");
+                assert!(
+                    msg.contains("P0200") && msg.contains("found `Grant<u32, a, HALF>`"),
+                    "{msg}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn shorthand_self_must_match_the_impl_index() {
+    let source = r#"
+use foundation::mem::{Frac, FULL, HALF};
+struct Rights<f: Frac> {}
+impl Rights<FULL> {
+    fn use_whole(self) {}
+}
+fn attempt(r: Rights<HALF>) { r.use_whole(); }
+fn main() {}
+"#;
+    for fraction in ["FULL", "HALF"] {
+        let text = source.replace("Rights<HALF>", &format!("Rights<{fraction}>"));
+        let r = resolve(PackageSource::from_example(&text));
+        assert_eq!(r.errors(), 0, "{}", r.render());
+        let checked = check_with_locals(&r, 1);
+        let msg = checked.render(&r);
+        if fraction == "FULL" {
+            assert_eq!(checked.errors(), 0, "{msg}");
+        } else {
+            assert_eq!(checked.errors(), 1, "{msg}");
+            assert!(
+                msg.contains("P0200") && msg.contains("Rights<FULL>"),
+                "{msg}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_half_cannot_be_retagged_or_used_for_an_indexed_write() {
+    for code in [
+        r#"fn retag<a: Loc>(p: Ptr<u32>, g: Grant<u32, a, HALF>, old: Snap<u32>)
+             -> (q: Ptr<f32>, new: Snap<f32>, out: Grant<f32, a, FULL>)
+           { convert_at<u32, u32, f32>(a, g, p, old) }"#,
+        r#"fn write<a: Loc>(p: Ptr<u32>, g: &mut Grants<u32, a, 1, HALF>)
+           { g.get_mut(p, 0) = 42u32; }"#,
+    ] {
+        let source = format!(
+            "use foundation::mem::{{Loc, FULL, HALF}}; use std::heap::{{convert_at, Grant, Grants}}; {code} fn main() {{}}"
+        );
+        for fraction in ["FULL", "HALF"] {
+            let text = source.replace(", HALF>", &format!(", {fraction}>"));
+            let r = resolve(PackageSource::from_example(&text));
+            assert_eq!(r.errors(), 0, "{}", r.render());
+            let checked = check_with_locals(&r, 1);
+            let msg = checked.render(&r);
+            if fraction == "FULL" {
+                assert_eq!(checked.errors(), 0, "{msg}");
+            } else {
+                assert_eq!(checked.errors(), 1, "{msg}");
+                assert!(msg.contains("P0200") && msg.contains("HALF>"), "{msg}");
+            }
+        }
+    }
 }
 
 #[test]
@@ -2296,6 +2629,36 @@ logic fn observe<T: ?Discard>(v: INPUT) -> Prop {
     }
 }
 
+/// `mod.spec.items`: a trusted declaration in a spec of `std` is complete
+/// without a body, so the implementation does not write it.
+#[test]
+fn a_trusted_declaration_in_a_spec_of_std_is_written_once() {
+    let mut packages = with_std(PackageSource::from_example("fn main() {}"));
+    let files = packages
+        .iter_mut()
+        .filter(|p| p.standard && p.name == "std")
+        .flat_map(|p| &mut p.files);
+    let mut declaration = String::new();
+    for (path, text) in files {
+        if path.ends_with("lifetime/api.prvb") {
+            let text: &str = text;
+            let start = text
+                .find("trusted \"End consumes the capability before the place")
+                .unwrap();
+            let end = start + text[start..].find(';').unwrap();
+            declaration = text[start..=end].to_string();
+        } else if path.ends_with("lifetime/body.prvb") {
+            assert!(!declaration.is_empty() && !text.contains("trusted "));
+            *text = format!("{}{declaration}", **text).into();
+        }
+    }
+    let rendered = resolve(packages).render();
+    assert!(
+        rendered.contains("`end_shared` is complete in the spec"),
+        "{rendered}"
+    );
+}
+
 /// `mod.std.trusted.checked`: privacy keeps other modules from building a
 /// reference, and this keeps the rest of `std::lifetime` from it.
 #[test]
@@ -2365,10 +2728,10 @@ fn only_the_three_projections_build_or_change_a_reference() {
         let (_, text) = std
             .files
             .iter_mut()
-            .find(|(path, _)| path.ends_with("lifetime.prvb"))
+            .find(|(path, _)| path.ends_with("lifetime/api.prvb"))
             .unwrap();
         assert_eq!(text.matches(marked).count(), 1);
-        *text = text.replace(marked, mark) + &added;
+        *text = (text.replace(marked, mark) + &added).into();
         let resolved = resolve(packages);
         assert_eq!(resolved.errors(), 0, "{added}: {}", resolved.render());
         let checked = check(&resolved, 1);

@@ -1,0 +1,16 @@
+{
+  "question": "Do two implementations overlap that differ only in the name of a const parameter?",
+  "spec": [
+    "gen.impl.coherence"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "trait Name { fn name(&self) -> u32; }\nimpl<const N: usize> Name for [u8; N] { fn name(&self) -> u32 { 1 } }\nimpl<const M: usize> Name for [u8; M] { fn name(&self) -> u32 { 2 } }\nfn main() {}\n"
+  },
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "overlap"
+  }
+}

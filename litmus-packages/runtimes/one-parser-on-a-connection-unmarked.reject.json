@@ -1,0 +1,17 @@
+{
+  "question": "Does a generic parser hide that it waits when it reads from a connection?",
+  "spec": [
+    "std.io.read"
+  ],
+  "rfc": "0151",
+  "issue": "issues/runtimes-io-and-simulation.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::io::{IoError, Read};\nuse std::net::TcpStream;\n\nfn first<R: ?Send + Read>(r: &mut R) -> Result<u8, IoError> needs(&R::Needs, &mut R::NeedsMut) {\n    let mut buf = [0u8; 1];\n    let n = r.read(&mut buf[..])?;\n    if n == 1 { Ok(buf[0]) } else { Err(IoError::UnexpectedEnd) }\n}\n\nfn from_the_network(conn: &mut TcpStream) -> Result<u8, IoError> { first(&mut conn) }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "Suspend"
+  }
+}

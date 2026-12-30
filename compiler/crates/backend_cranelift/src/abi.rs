@@ -19,7 +19,7 @@ pub(crate) fn scalar(p: &Program, t: TypeId) -> Option<ir::Type> {
         Type::Float(64) => Some(types::I64),
         Type::Float(_) => unreachable!("verified float width"),
         Type::Bool => Some(types::I8),
-        Type::Pointer(_) | Type::FnPtr(..) => Some(types::I64),
+        Type::Pointer(_) | Type::FnPtr(..) | Type::ForeignFn => Some(types::I64),
         Type::Unit | Type::Struct(_) | Type::Enum(_) | Type::Array(..) | Type::Slice(_) => None,
     }
 }
@@ -30,6 +30,10 @@ pub(crate) enum Pass {
     Pointer,
     /// SysV INTEGER eightbytes. All currently modelled runtime fields are integer class.
     Chunks(usize),
+    /// A borrowed slice in C: the address of its elements, then its length as
+    /// a `size_t`. Two arguments (`foreign.borrow`), or a struct as the result
+    /// (`foreign.borrow.result`).
+    ForeignSlice,
     Stack(u32),
     Void,
 }
@@ -97,20 +101,25 @@ impl Abi {
     /// aggregates and aggregates which cannot fit wholly in available GPRs go
     /// on the stack; rolling back register assignment preserves later scalars.
     /// Zero-sized values have no ABI payload, including explicit trusted bindings.
+    /// A parameter or result is passed as the value C sees for it
+    /// (`Program::c_value`).
     pub fn c(p: &Program, f: &Function, layouts: &[Layout]) -> Result<Self> {
         let mut sig = Signature::new(CallConv::SystemV);
         let aggregate = |t: TypeId| scalar(p, t).is_none();
-        let result = if p.zero_sized(f.result) {
+        let (_, ret) = p.c_value(f.result);
+        let result = if p.zero_sized(ret) {
             Pass::Void
-        } else if aggregate(f.result) {
-            let size = layouts[f.result.0].size;
+        } else if matches!(p.types[ret.0], Type::Slice(_)) {
+            Pass::ForeignSlice
+        } else if aggregate(ret) {
+            let size = layouts[ret.0].size;
             if size > 16 {
                 Pass::Pointer
             } else {
                 Pass::Chunks(size.div_ceil(8) as usize)
             }
         } else {
-            Pass::Scalar(scalar(p, f.result).unwrap())
+            Pass::Scalar(scalar(p, ret).unwrap())
         };
         let sret = matches!(result, Pass::Pointer);
         let mut gprs = usize::from(sret);
@@ -125,14 +134,24 @@ impl Abi {
                 Pass::Chunks(n) => sig
                     .returns
                     .extend((0..n).map(|_| AbiParam::new(types::I64))),
+                Pass::ForeignSlice => sig.returns.extend([AbiParam::new(types::I64); 2]),
                 _ => (),
             }
         }
         let mut args = Vec::new();
-        for a in &f.params {
+        for a in f.c_params() {
             let t = f.locals[a.local.0].ty;
-            let pass = if p.zero_sized(t) {
+            let t = match a.mode {
+                Mode::Value => p.c_value(t).1,
+                _ => t,
+            };
+            // a borrow is an address even if the type has no bytes
+            // (`foreign.borrow`, `foreign.callback`)
+            let lent = a.mode != Mode::Value;
+            let pass = if p.zero_sized(t) && !lent {
                 Pass::Void
+            } else if a.mode != Mode::Value && matches!(p.types[t.0], Type::Slice(_)) {
+                Pass::ForeignSlice
             } else if a.mode != Mode::Value {
                 Pass::Scalar(types::I64)
             } else if aggregate(t) {
@@ -147,19 +166,28 @@ impl Abi {
                 Pass::Scalar(scalar(p, t).unwrap())
             };
             match pass {
-                Pass::Scalar(t) => {
-                    let param = AbiParam::new(t);
-                    let signed = matches!(
-                        p.types[f.locals[a.local.0].ty.0],
-                        Type::Integer { signed: true, .. }
-                    ) && a.mode == Mode::Value;
-                    sig.params
-                        .push(if signed { param.sext() } else { param.uext() });
+                Pass::Scalar(c) => {
+                    let param = AbiParam::new(c);
+                    let signed = matches!(p.types[t.0], Type::Integer { signed: true, .. })
+                        && a.mode == Mode::Value;
+                    // A full register has nothing to extend, and a symbol
+                    // the runtime calls too has one signature.
+                    sig.params.push(if c.bits() >= 64 {
+                        param
+                    } else if signed {
+                        param.sext()
+                    } else {
+                        param.uext()
+                    });
                     gprs = (gprs + 1).min(6);
                 }
                 Pass::Chunks(n) => {
                     sig.params.extend((0..n).map(|_| AbiParam::new(types::I64)));
                     gprs += n;
+                }
+                Pass::ForeignSlice => {
+                    sig.params.extend([AbiParam::new(types::I64); 2]);
+                    gprs = (gprs + 2).min(6);
                 }
                 Pass::Stack(size) => sig.params.push(AbiParam::special(
                     types::I64,

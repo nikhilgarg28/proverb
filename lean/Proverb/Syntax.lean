@@ -545,8 +545,8 @@ inductive Ty where
   | str
   /-- `fn(M T, ..) -> T` -/
   | fnPtr (params : List (Mode × Ty)) (ret : Ty)
-  /-- `extern fn(T, ..) -> T` -/
-  | externFn (params : List Ty) (ret : Ty)
+  /-- `extern fn(M T, ..) -> T` -/
+  | externFn (params : List (Mode × Ty)) (ret : Ty)
   deriving Repr, BEq, Inhabited
 
 namespace Ty
@@ -561,7 +561,7 @@ partial def substIdx (m : List (String × Term)) : Ty → Ty
   | array t n => array (substIdx m t) n
   | slice t => slice (substIdx m t)
   | fnPtr ps r => fnPtr (ps.map fun (mode,t) => (mode,substIdx m t)) (substIdx m r)
-  | externFn ps r => externFn (ps.map (substIdx m)) (substIdx m r)
+  | externFn ps r => externFn (ps.map fun (mode,t) => (mode,substIdx m t)) (substIdx m r)
   | t => t
 def isPerm : Ty → Bool
   | perm _ _ => true
@@ -579,6 +579,8 @@ structure TypeParameter where
   name : String
   copy : Bool := false
   discard : Bool := true
+  /-- not marked `?Send` (`types.class.send`) -/
+  send : Bool := true
   deriving Repr, BEq, Inhabited
 
 structure TraitApplication where
@@ -1021,7 +1023,24 @@ structure GenericFnDecl where
   logical : Bool := false
   deriving Inhabited
 
+/-- What a permission is over (`types.owner`): nothing for a type that is no
+permission. -/
+inductive Over where
+  | nothing
+  /-- its type arguments, as it implements `Over` or holds no claim -/
+  | arguments
+  | everyType
+  deriving Repr, BEq, Inhabited
+
 structure GenericStructDecl where
+  /-- `std::marker::OneThread` (`types.class.send`) -/
+  oneThread : Bool := false
+  over : Over := .nothing
+  /-- which of `Sole`, `Still` and `Bare` a permission implements
+  (`types.owner`) -/
+  sole : Bool := false
+  still : Bool := false
+  bare : Bool := false
   parameters : List TypeParameter := []
   indices : List String := []
   bounds : List TraitApplication := []
@@ -1053,11 +1072,15 @@ structure AssociatedDecl where
   indices : List String := []
   copy : Bool := false
   discard : Bool := true
+  /-- not marked `?Send` (`types.class.send`) -/
+  send : Bool := true
   bounds : List TraitApplication := []
   deriving Repr, BEq, Inhabited
 
 structure TraitDecl where
   name : String
+  /-- `Self` is not marked `?Send` (`types.class.send`) -/
+  send : Bool := true
   /-- This declaration supplies the checked laws used by charter primitives. -/
   charter : Bool := false
   charterAsset : Option String := none
@@ -1072,6 +1095,9 @@ structure TraitDecl where
   bounds : List TraitApplication := []
   associated : List AssociatedDecl := []
   members : List GenericFnDecl := []
+  /-- `Typed` (`logic.typeid`): met by a type's structure, not by
+  implementations. -/
+  typed : Bool := false
   deriving Inhabited
 
 structure AssociatedDefinition where
@@ -1101,7 +1127,18 @@ structure StaticDecl where
   isMut : Bool := false
   deriving Repr, Inhabited
 
+/-- What every instance of a declaration reaches: `OneThread`, some of its
+parameters by position, and associated types of what it is given. -/
+structure Reached where
+  oneThread : Bool := false
+  parameters : List Nat := []
+  projections : List Ty := []
+  deriving Repr, BEq, Inhabited
+
 structure Program where
+  /-- What each generic struct reaches (`Generics.withReached`). Without it
+  `Send` is not asked of any type: nothing here has to stay on one thread. -/
+  reached : Option (List (String × Reached)) := none
   pointerBits : Option Nat := none
   /-- Independently checked pure logical definitions; never runtime entries. -/
   logicalDefinitions : List ProofKernel.Definition := []

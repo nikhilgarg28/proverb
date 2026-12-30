@@ -1,0 +1,15 @@
+{
+  "question": "May generic code use a constant of its type parameter, with a limit that the trait states?",
+  "spec": [
+    "const.trait"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "struct Aes {}\ntrait Cipher {\n    const BLOCK: usize;\n    const ROUNDS: u32 = 10;\n    logic fn block_ok() -> @(Self::BLOCK > 0 && Self::BLOCK <= 4096);\n}\nimpl Cipher for Aes {\n    const BLOCK: usize = 16;\n    logic fn block_ok() -> @(Self::BLOCK > 0 && Self::BLOCK <= 4096) { _ }\n}\n\nfn two<C: Cipher>() -> (r: usize) gives(@(r === C::BLOCK * 2)) {\n    let h = C::block_ok();\n    C::BLOCK * 2\n}\nfn main() -> u32 { if two<Aes>() == 32 { 0 } else { 1 } }\n"
+  },
+  "unparsed": {
+    "app/src/main.prvb": "a trait constant without a value awaits its grammar"
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "question": "May a constant name one that is declared below it?",
+  "spec": [
+    "const.eval.order"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "const A: usize = B + 1;\nconst B: usize = 4;\nstruct S { b: [u8; A] }\nconst C: usize = size_of<S>();\nfn five() -> (r: usize) gives(@(r === 5)) { C }\nfn main() {}\n"
+  }
+}

@@ -1,0 +1,17 @@
+//~ question: Does a condition that is known `false` leave the goal in the `else` branch alone?
+//~ spec: logic.decide.facts
+
+use std::proof::Goal;
+
+logic fn pred(n: Nat, h: @(n > 0)) -> Nat { n }
+logic fn pred_is(n: Nat, h: @(n > 0)) -> @(pred(n, h) === n) {
+    prove!(_) by |g: Goal| g.open(names!(pred)).check()
+}
+
+logic fn down(n: Nat) -> Nat { if h: decide!(n > 0) { pred(n, h) } else { 1 } }
+
+logic fn wrong(n: Nat, h: @(decide!(n > 0) === false)) -> @(down(n) === n) {
+    prove!(_) by |g: Goal| g.open(names!(down)).check() //~ error[P0312]: the strategy found no proof
+}
+
+fn main() {}

@@ -28,6 +28,7 @@
 //! place is defined as that value (`x -> v := t`), so what is known of
 //! the value before the join holds of the place after it.
 
+use super::term::field;
 use proverb_core::chapter13 as c;
 use proverb_core::chapter13::terms::{Terms, View, mk};
 use proverb_store::terms::Store;
@@ -268,7 +269,7 @@ pub(super) fn common(
     let reading = Reading::of(st, join, first);
     let known = edge_facts(st, first, &reading);
     let mut facts = common_facts(k, st, join, &known);
-    for f in value_facts(st, join, &defined) {
+    for f in value_facts(k, st, join, &defined) {
         // a fact whose statement names what is not in scope after the
         // join (a type parameter's shape, say) is not kept
         if !f.0.any_var(st, &|y| !(join.visible)(y)) && !facts.iter().any(|e| e.0 == f.0) {
@@ -292,32 +293,6 @@ fn before<'a>(e: &'a c::check::CommonEdge<'_>) -> BTreeSet<&'a str> {
         .collect()
 }
 
-/// Field `f` of the value `t`, read through the updates and record values
-/// that write it.
-fn project(st: &mut Store, t: c::Tm, f: &str) -> c::Tm {
-    match st.tm_view(t) {
-        View::SetField { t: u, f: g, v } => {
-            if st.name(g) == f {
-                v
-            } else {
-                project(st, u, f)
-            }
-        }
-        View::Record { s, values } => {
-            let fields = match st.shape_view(s) {
-                c::terms::ShapeView::Record { fields, .. } => st.parts_items(fields),
-                _ => vec![],
-            };
-            let values = st.tms_items(values);
-            match fields.iter().position(|(g, _)| st.name(*g) == f) {
-                Some(i) if i < values.len() => values[i],
-                _ => mk::field(st, t, f),
-            }
-        }
-        _ => mk::field(st, t, f),
-    }
-}
-
 /// `b = a` at `A`, from `h : a = b`: `Eq.rec` along `h` of `Eq.refl a`.
 fn symm(st: &mut Store, at: c::Tm, a: c::Tm, b: c::Tm, h: c::Tm) -> c::Tm {
     let z1 = mk::bound(st, 1);
@@ -333,18 +308,7 @@ fn symm(st: &mut Store, at: c::Tm, a: c::Tm, b: c::Tm, h: c::Tm) -> c::Tm {
 
 /// `A`, `a` and `b` of `t`, the proposition `a = b` at `A`.
 fn equation(st: &Store, t: c::Tm) -> Option<(c::Tm, c::Tm, c::Tm)> {
-    let mut args = vec![];
-    let mut h = t;
-    while let View::App { f, a } = st.tm_view(h) {
-        args.push(a);
-        h = f;
-    }
-    match st.tm_view(h) {
-        View::Const { name, .. } if st.name(name) == "Eq" && args.len() == 3 => {
-            Some((args[2], args[1], args[0]))
-        }
-        _ => None,
-    }
+    mk::args_of(st, t, "Eq").map(|[at, a, b]| (at, a, b))
 }
 
 /// What every arrival's value of a listed place shows, beyond a value
@@ -356,6 +320,7 @@ fn equation(st: &Store, t: c::Tm) -> Option<(c::Tm, c::Tm, c::Tm)> {
 /// around. Both read as the join's name on the left, its value on the
 /// right, as the search uses them (`join_values`).
 fn value_facts(
+    k: &c::kernel::Kernel<'_>,
     st: &mut Store,
     join: &c::check::CommonJoin<'_>,
     defined: &[(String, c::Tm)],
@@ -380,14 +345,13 @@ fn value_facts(
         let var = mk::var(st, v);
         // fields every arrival leaves one value
         if let c::LogicalTy::Snap { s } = ty
-            && let c::terms::ShapeView::Record { fields, .. } = st.shape_view(*s)
+            && let Some(fields) = k.types().fields_of(st, *s)
         {
-            for (f, fs) in st.parts_items(fields) {
-                let f = st.name(f).to_owned();
+            for (f, fs) in fields {
                 let mut shared: Option<c::Tm> = None;
                 let mut ok = true;
                 for (e, t) in join.edges.iter().zip(&values) {
-                    let a = project(st, *t, &f);
+                    let a = field(k.snaps(), st, *t, f);
                     let names = before(e);
                     if a.any_var(st, &|y| !names.contains(y)) || shared.is_some_and(|b| b != a) {
                         ok = false;
@@ -397,7 +361,7 @@ fn value_facts(
                 }
                 if let (true, Some(a)) = (ok, shared) {
                     let at = mk::shape_ty(st, fs);
-                    let lhs = mk::field(st, var, &f);
+                    let lhs = st.tm(View::Field { t: var, f });
                     let p = c::kernel::eq(st, at, lhs, a);
                     let q = c::kernel::refl(st, at, a);
                     out.push((p, vec![q; join.edges.len()]));

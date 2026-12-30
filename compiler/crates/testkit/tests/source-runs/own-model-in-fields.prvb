@@ -1,0 +1,79 @@
+//~ exit 42
+// A list of a type that holds one with its own model, in an enum, behind a
+// type parameter, next to a proof and in a struct of a struct, keeps its
+// facts (`types.logical.model.structural`, `types.logical.model.replace`).
+use foundation::logical;
+use foundation::logical::Nat;
+use std::logical::Model;
+use std::perm::{Abort, Heap};
+
+#[derive(Logical, Copy)]
+pub struct Left {
+    a: Nat,
+}
+
+struct P {
+    a: Nat,
+    x: u32,
+    is: @(x === a),
+}
+
+impl Model for P {
+    type M = Left;
+
+    logic fn model(s: Snap<Self>) -> Left {
+        Left { a: s.a }
+    }
+}
+
+enum E {
+    None,
+    One(P),
+    Two(u32, P),
+}
+
+struct G<T> {
+    t: T,
+    n: u32,
+}
+
+struct S {
+    z: u32,
+    same: @(z === z),
+    o: Option<P>,
+    e: E,
+    g: G<P>,
+}
+
+struct D {
+    s: S,
+    k: u32,
+}
+
+fn main() -> u32 needs(Heap, Abort) {
+    let mut list: Vec<D, Malloc> = Vec::new();
+    let s = S {
+        z: 40,
+        same: _,
+        o: Option::Some(P { a: 1, x: 1, is: _ }),
+        e: E::Two(1, P { a: 2, x: 2, is: _ }),
+        g: G { t: P { a: 3, x: 3, is: _ }, n: 1 },
+    };
+    list.push(D { s: s, k: 2 }).or_abort();
+    let mut last = 0u32;
+    loop {
+        if list.len() == 0 {
+            let empty = logical::len_zero(Vec::elems(snap!(list)), _);
+            list.deinit();
+            return last;
+        }
+        match list.pop() {
+            Some(d) => {
+                if d.s.z < 100 && d.k < 100 {
+                    last = d.s.z + d.k;
+                }
+            }
+            None => {},
+        }
+    }
+}

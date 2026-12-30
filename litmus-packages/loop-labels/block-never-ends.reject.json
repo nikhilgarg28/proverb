@@ -1,0 +1,21 @@
+{
+  "question": "Is code after such a block an error?",
+  "spec": [
+    "ops.block.label",
+    "ops.reachable"
+  ],
+  "rfc": "0097",
+  "issue": "issues/loop-labels.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f(c: bool) -> u32 {\n    'a: loop {\n        '_b: {\n            if c { break 'a; }\n            return 1;\n        }\n        return 2;\n    }\n    0\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "this statement is never reached"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0097 labels are not parsed yet; this is paper source."
+  }
+}

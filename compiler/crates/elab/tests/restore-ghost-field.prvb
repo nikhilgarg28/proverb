@@ -1,0 +1,15 @@
+struct Packet { bits: u32, history: Nat -> Prop }
+struct Live { bits: u32, history: Nat -> Prop, valid: @(bits !== 0) }
+fn restore(input: Packet) -> (out: Live)
+    needs(valid: @(input.bits !== 0))
+    gives(@(out.bits === input.bits), @(out.history === input.history))
+{
+    let Packet { bits, history } = input;
+    Live { bits, history, valid }
+}
+fn main() -> u32 {
+    let history: Nat -> Prop = |n: Nat| n === 42;
+    let input = Packet { bits: 42u32, history };
+    let out = restore(input);
+    out.bits
+}

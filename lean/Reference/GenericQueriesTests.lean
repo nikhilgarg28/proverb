@@ -50,7 +50,7 @@ def run : IO Unit := do
   let iw := prepare (build #[input])
   let ctx := {scope with generics := iw.adts[sample]!.generics}
   let query := fun i j => Queries.checkRequirements iw ctx #[]
-    [(.adt container [.adt sample [.param i, .param j]], false, false)] #[]
+    [(.adt container [.adt sample [.param i, .param j]], {})] #[]
   assertThat "nominal argument preserves the logical index" ((query 0 1).toOption == some none)
   assertThat "a type parameter is not an index" (!(query 1 1).isOk)
   assertThat "a logical index is not a type" ((query 0 0).toOption.any Option.isSome)
@@ -155,9 +155,9 @@ def run : IO Unit := do
   assertThat "an abstract declared requirement is usable"
     ((Queries.checkRequirements w scope #[requirement] [] #[requirement]).toOption == some none)
   assertThat "Copy cannot be inferred from an opaque type parameter"
-    ((Queries.checkRequirements w scope #[] [(.param 0,true,true)] #[]).toOption == some (some (.copy 0)))
+    ((Queries.checkRequirements w scope #[] [(.param 0,{copy := true,discard := true})] #[]).toOption == some (some (.copy 0)))
   assertThat "default Discard remains available for an ordinary parameter"
-    ((Queries.checkRequirements w scope #[] [(.param 0,false,true)] #[]).toOption == some none)
+    ((Queries.checkRequirements w scope #[] [(.param 0,{discard := true})] #[]).toOption == some none)
   -- `values.drop.discharges`: a type that implements `Drop` is `Discard`
   -- though its field is linear, and is not without the implementation
   let share := node "StructItem" [tok "Struct" "struct",tok "Ident" "Share",
@@ -171,7 +171,7 @@ def run : IO Unit := do
     let ds := f.src.nodes 0
     let w := prepare (build #[f])
     let w := {w with lang := w.lang.insert "drop" (keyOf f ds[0]!)}
-    return Queries.checkRequirements w plainScope #[] [(.adt (keyOf f ds[2]!) [],false,true)] #[]
+    return Queries.checkRequirements w plainScope #[] [(.adt (keyOf f ds[2]!) [],{discard := true})] #[]
   assertThat "a linear field makes a type without Drop linear"
     ((discards []).toOption == some (some (.discard 0)))
   assertThat "a type that implements Drop is Discard whatever its fields are"
@@ -191,13 +191,34 @@ def run : IO Unit := do
   let p := (f.src.nodes ((f.src.child ds[3]! "Generics").getD 0))[0]!
   let f := named f "T" (.loc ((f.src.child p "Ident").getD 0) "generic")
   let w := prepare (build #[f])
-  let discard (t : Ty) := Queries.checkRequirements w plainScope #[] [(t,false,true)] #[]
+  let discard (t : Ty) := Queries.checkRequirements w plainScope #[] [(t,{discard := true})] #[]
   assertThat "a proof field leaves its struct Discard"
     ((discard (.adt (keyOf f ds[0]!) [])).toOption == some none)
   assertThat "a type meeting its where clause is a type"
     ((discard (.adt (keyOf f ds[3]!) [.int "u32"])).toOption == some none)
   assertThat "a type not meeting its where clause is refused"
     ((discard (.adt (keyOf f ds[3]!) [.bool])).toOption != some none)
+  -- `T: Logical` is asked where the type is written: it adds nothing to the
+  -- data's other classes, and hides no requirement written next to it
+  let marked (bounds : List Tree) (arg : Ty) := Id.run do
+    let data := node "StructItem" [tok "Struct" "struct",tok "Ident" "Marked",
+      node "Generics" [node "GenericParam" [tok "Ident" "T",node "Bounds" (bounds.map fun b => node "Bound" [b])]],
+      node "FieldList" [node "Field" [tok "Ident" "mark",ty "u8"]]]
+    let f := named (sourceFile [data,tag,tagImpl]) "Logical" (.builtin "marker" "Logical")
+    let ds := f.src.nodes 0
+    let w := prepare (build #[f])
+    return Queries.checkRequirements w plainScope #[] [(.adt (keyOf f ds[0]!) [arg],{discard := true})] #[]
+  assertThat "a logical type parameter leaves its struct Discard"
+    ((marked [ty "Logical"] .nat).toOption == some none)
+  assertThat "a trait next to Logical is still required"
+    ((marked [ty "Logical",ty "Tag"] .nat).toOption != some none)
+  -- `Ambient` is checked on the declaration, as `Phantom` is
+  let ambient := node "StructItem" [tok "Struct" "struct",tok "Ident" "Empty",
+    node "Bounds" [node "Bound" [ty "Ambient"]],node "FieldList" []]
+  let f := named (sourceFile [ambient]) "Ambient" (.builtin "marker" "Ambient")
+  let w := prepare (build #[f])
+  assertThat "an ambient struct is Discard"
+    ((Queries.checkRequirements w plainScope #[] [(.adt (keyOf f (f.src.nodes 0)[0]!) [],{discard := true})] #[]).toOption == some none)
   IO.println "Source generic query adapter regressions passed"
 
 #eval run

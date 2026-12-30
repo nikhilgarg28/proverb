@@ -1,0 +1,10 @@
+//~ question: Does a primitive type's own method take precedence over a trait's?
+//~ spec: mod.method.clash
+
+trait Wrap { fn wrapping_add(self, other: u32) -> u32; }
+impl Wrap for u32 { fn wrapping_add(self, other: u32) -> u32 { 0 } }
+
+fn main() -> u32 {
+    let n = 40u32;
+    n.wrapping_add(2)
+}

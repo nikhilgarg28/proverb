@@ -1,0 +1,16 @@
+{
+  "question": "May a default use an operator that a law of the trait makes safe?",
+  "spec": [
+    "const.trait",
+    "const.expr"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "use std::logical::{pow2};\n\ntrait Cipher {\n    const BLOCK: usize;\n    const PAIR: usize = Self::BLOCK * 2 by Self::fits();\n    logic fn fits() -> @(Self::BLOCK * 2 < pow2(usize::BITS));\n}\nstruct Aes {}\nimpl Cipher for Aes {\n    const BLOCK: usize = 16;\n    logic fn fits() -> @(Self::BLOCK * 2 < pow2(usize::BITS)) { _ }\n}\nfn main() -> u32 { if Aes::PAIR == 32 { 0 } else { 1 } }\n"
+  },
+  "unparsed": {
+    "app/src/main.prvb": "a trait constant without a value awaits its grammar"
+  }
+}

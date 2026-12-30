@@ -6,7 +6,7 @@ use std::boxed::Box;
 use std::logical::Snap;
 
 #[derive(!Discard)]
-enum Expr { Lit(u32), Let(Box<Statement>) }
+enum Expr { Lit(u32), Let(Box<Statement, Malloc>) }
 
 #[derive(!Discard)]
 struct Statement {

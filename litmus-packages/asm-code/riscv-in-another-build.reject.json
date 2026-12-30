@@ -1,0 +1,17 @@
+{
+  "question": "On x86-64, is an `asm` block for riscv64 that no `cfg` leaves out an error?",
+  "spec": [
+    "asm.arch"
+  ],
+  "rfc": "0172",
+  "issue": "issues/asm-riscv.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn five() -> u64 {\n    asm riscv64 [a0 = 5] { a0.get() }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "this code is for riscv64, and this build is for x86_64"
+  }
+}

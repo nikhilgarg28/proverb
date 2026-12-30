@@ -1,0 +1,73 @@
+//~ exit 21
+// Each way to say which variant a union has lets a `match` select it
+// (`ops.union`): `matches!`, an equation, and either in a conjunction. A
+// `Copy` union is read in place, and the match tells its whole value.
+
+#[derive(Copy)]
+union Reg { Unset, Set(u64) }
+
+impl Reg {
+    fn get(self) -> (v: u64)
+        needs(@(matches!(self, Reg::Set(_))))
+        gives(@(self === Reg::Set(v)))
+    {
+        match self { Reg::Set(v) => v, Reg::Unset => unreachable(_) }
+    }
+}
+
+fn put(r: &mut Reg, v: u64) gives(@(final!(r) === Reg::Set(v))) {
+    r = Reg::Set(v);
+}
+
+fn increment(r: &mut Reg) needs(@(r === Reg::Set(4))) {
+    match r { Reg::Set(v) => { v = 5; }, Reg::Unset => unreachable(_) }
+}
+
+fn read_twice(r: Reg) -> u64 needs(@(r === Reg::Set(4))) {
+    let a = match r { Reg::Set(v) => v, Reg::Unset => unreachable(_) };
+    let b = match r { Reg::Set(v) => v, Reg::Unset => unreachable(_) };
+    prove!(a === b);
+    a / 2 + b / 2
+}
+
+enum Kind { Small, Sized(u32) }
+
+union Item { Named(Kind, u32), Number(u32), Nothing }
+
+fn number(i: Item) -> u32 needs(@(matches!(i, Item::Number(_)) && 1 < 2)) {
+    match i {
+        Item::Named(_, _) => unreachable(_),
+        Item::Number(n) => n,
+        Item::Nothing => unreachable(_),
+    }
+}
+
+fn named(i: Item) -> u32
+    needs(@(matches!(i, Item::Named(Kind::Sized(3), n) if n < 5)))
+{
+    match i {
+        Item::Named(_, n) => n,
+        Item::Number(_) => unreachable(_),
+        Item::Nothing => unreachable(_),
+    }
+}
+
+union Slot<T> { Empty, Full(T) }
+
+fn full<T>(s: Slot<T>, v: T) -> T needs(@(s === Slot::Full(v))) {
+    match s { Slot::Full(x) => x, Slot::Empty => unreachable(_) }
+}
+
+fn main() -> u32 {
+    let mut r = Reg::Unset;
+    put(&mut r, 7);
+    let v = r.get();
+    prove!(v === 7);
+    let mut g = Reg::Set(4);
+    increment(&mut g);
+    let same = read_twice(Reg::Set(4));
+    let eight = number(Item::Number(8));
+    let two = named(Item::Named(Kind::Sized(3), 2));
+    let nine = full(Slot::Full(9u32), 9);
+    if v == 7 && same == 4 && eight == 8 && two == 2 && nine == 9 { 21 } else { 1 }
+}

@@ -30,7 +30,7 @@ The same `let` works between logic fns. Writing
 `logic fn below<T: ?Discard + Model>(..) where ModelOf<T>: TotalOrder`
 instead stops with P0300.
 
-`std/slice/slice.prvb` and `std/slice/sort.prvb` therefore pass the order as
+`std/slice/body.prvb` and `std/slice/sort.prvb` therefore pass the order as
 a closure, written out in full at each use.
 
 ## Required behavior

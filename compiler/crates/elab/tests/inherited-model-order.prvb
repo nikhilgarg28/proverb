@@ -6,6 +6,7 @@ struct Entry<T: ?Discard> {
 }
 
 use std::logical::{TotalOrder, ModelOf};
+use std::proof::Goal;
 
 trait Compared: Eq where ModelOf<Self>: TotalOrder {}
 
@@ -17,23 +18,22 @@ impl<T: ?Discard + Compared> TotalOrder for ModelOf<Entry<T>> {
     }
 
     logic fn le_refl(a: Self) -> @(<Self as TotalOrder>::le(a, a)) {
-        rewrite <Self as TotalOrder>::le(a, a) => unfold!(<Self as TotalOrder>::le(a, a));
-        <ModelOf<T> as TotalOrder>::le_refl(a.value)
+        prove!(unfold!(<Self as TotalOrder>::le(a, a)))
+            by <ModelOf<T> as TotalOrder>::le_refl(a.value)
     }
 
     logic fn le_decidable(a: Self, b: Self) -> @(
         <Self as TotalOrder>::le(a, b) || !<Self as TotalOrder>::le(a, b)
     ) {
-        rewrite <Self as TotalOrder>::le(a, b) => unfold!(<Self as TotalOrder>::le(a, b));
-        <ModelOf<T> as TotalOrder>::le_decidable(a.value, b.value)
+        let parts = <ModelOf<T> as TotalOrder>::le_decidable(a.value, b.value);
+        prove!(_) by |g: Goal| g.simplify(names!(<Self as TotalOrder>::le)).check()
     }
 
     logic fn le_total(a: Self, b: Self) -> @(
         <Self as TotalOrder>::le(a, b) || <Self as TotalOrder>::le(b, a)
     ) {
-        rewrite <Self as TotalOrder>::le(a, b) => unfold!(<Self as TotalOrder>::le(a, b));
-        rewrite <Self as TotalOrder>::le(b, a) => unfold!(<Self as TotalOrder>::le(b, a));
-        <ModelOf<T> as TotalOrder>::le_total(a.value, b.value)
+        let parts = <ModelOf<T> as TotalOrder>::le_total(a.value, b.value);
+        prove!(_) by |g: Goal| g.simplify(names!(<Self as TotalOrder>::le)).check()
     }
 
     logic fn le_antisym(
@@ -42,17 +42,16 @@ impl<T: ?Discard + Compared> TotalOrder for ModelOf<Entry<T>> {
         ab: @(<Self as TotalOrder>::le(a, b)),
         ba: @(<Self as TotalOrder>::le(b, a)),
     ) -> @(a == b) {
-        rewrite <Self as TotalOrder>::le(a, b) => unfold!(<Self as TotalOrder>::le(a, b));
-        rewrite <Self as TotalOrder>::le(b, a) => unfold!(<Self as TotalOrder>::le(b, a));
+        let ab: @(unfold!(<Self as TotalOrder>::le(a, b))) = ab;
+        let ba: @(unfold!(<Self as TotalOrder>::le(b, a))) = ba;
         <ModelOf<T> as TotalOrder>::le_antisym(a.value, b.value, ab, ba)
     }
 
     logic fn le_of_equiv(a: Self, b: Self, eq: @(a == b)) -> @(
         <Self as TotalOrder>::le(a, b) && <Self as TotalOrder>::le(b, a)
     ) {
-        rewrite <Self as TotalOrder>::le(a, b) => unfold!(<Self as TotalOrder>::le(a, b));
-        rewrite <Self as TotalOrder>::le(b, a) => unfold!(<Self as TotalOrder>::le(b, a));
-        <ModelOf<T> as TotalOrder>::le_of_equiv(a.value, b.value, eq)
+        let parts = <ModelOf<T> as TotalOrder>::le_of_equiv(a.value, b.value, eq);
+        prove!(_) by |g: Goal| g.simplify(names!(<Self as TotalOrder>::le)).check()
     }
 
     logic fn le_trans(
@@ -62,10 +61,10 @@ impl<T: ?Discard + Compared> TotalOrder for ModelOf<Entry<T>> {
         ab: @(<Self as TotalOrder>::le(a, b)),
         bc: @(<Self as TotalOrder>::le(b, c)),
     ) -> @(<Self as TotalOrder>::le(a, c)) {
-        rewrite <Self as TotalOrder>::le(a, b) => unfold!(<Self as TotalOrder>::le(a, b));
-        rewrite <Self as TotalOrder>::le(b, c) => unfold!(<Self as TotalOrder>::le(b, c));
-        rewrite <Self as TotalOrder>::le(a, c) => unfold!(<Self as TotalOrder>::le(a, c));
-        <ModelOf<T> as TotalOrder>::le_trans(a.value, b.value, c.value, ab, bc)
+        let ab: @(unfold!(<Self as TotalOrder>::le(a, b))) = ab;
+        let bc: @(unfold!(<Self as TotalOrder>::le(b, c))) = bc;
+        prove!(unfold!(<Self as TotalOrder>::le(a, c)))
+            by <ModelOf<T> as TotalOrder>::le_trans(a.value, b.value, c.value, ab, bc)
     }
 }
 

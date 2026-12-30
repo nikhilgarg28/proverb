@@ -1,0 +1,35 @@
+// `let` on a proof: any value may follow one that names only proofs
+// (`logic.prop.match.let`), and only a proof one that binds a witness.
+prop Within(n: Nat, low: Nat, high: Nat) { Is => { low <= n && n < high } }
+prop Above(n: Nat) { Is(k: Nat) => { n === k + 1 } }
+
+fn read(xs: &[u32], i: usize, h: @Within(i, 0, xs.len())) -> u32 {
+    let Within::Is @ (_, below) = h;
+    xs[i]
+}
+
+fn last(xs: &[u32], i: usize, h: @Within(i, 0, xs.len())) {
+    let Within::Is @ all = h;
+}
+
+logic fn room(n: Nat, top: Nat, h: @Within(n, 0, top)) -> Int {
+    let Within::Is @ (_, below) = h;
+    top - n
+}
+
+// the value would depend on which proof is given
+logic fn before(n: Nat, h: @Above(n)) -> Nat {
+    let Above::Is(k) @ _ = h;
+    k
+}
+
+fn ready(n: u32, h: @Above(n)) -> bool {
+    let Above::Is(_) @ next = h;
+    true
+}
+
+// a proof may follow
+logic fn positive(n: Nat, h: @Above(n)) -> @(0 < n) {
+    let Above::Is(k) @ next = h;
+    _
+}

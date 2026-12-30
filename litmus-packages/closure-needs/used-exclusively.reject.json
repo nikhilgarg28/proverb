@@ -1,0 +1,17 @@
+{
+  "question": "Can the body use exclusively what the closure needs shared?",
+  "spec": [
+    "fn.closure.needs"
+  ],
+  "rfc": "0133",
+  "issue": "issues/stored-closures-and-permissions.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "fn exclusive() -> u32 needs(&mut Abort) { 1 }\n\nfn total() -> u32 needs(&mut Abort) {\n    (0u32..4).map(|x| needs(&Abort) { exclusive() }).sum()\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "Abort"
+  }
+}

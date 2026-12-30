@@ -167,6 +167,8 @@ structure DeclaredImpl where
 /-- One module that has a `spec mod`, as the two blocks write it. -/
 structure Module where
   name : String
+  /-- a module of the standard library -/
+  std : Bool := false
   /-- active `spec mod` blocks of this name in the parent -/
   specs : Nat := 1
   /-- active `impl mod` blocks of this name in the parent -/
@@ -194,6 +196,17 @@ structure Violation where
 
 instance : ToJson Violation where
   toJson v := Json.arr #[Json.str v.rule, Json.str v.at_]
+
+/-- In std, a function of the spec that is marked `trusted` is complete
+without a body (`mod.spec.items`, `mod.std.trusted`). -/
+def Module.trustedComplete (m : Module) : Module :=
+  let trusted (sig : Option Sig) := m.std && (sig.bind (·.trusted)).isSome
+  { m with
+    items := m.items.map fun i =>
+      if i.block == .spec && trusted i.sig then { i with complete := true } else i
+    declaredImpls := m.declaredImpls.map fun d =>
+      { d with members := d.members.map fun s =>
+          if trusted s.sig then { s with isOpen := false } else s } }
 
 /-! ## Restating (`mod.spec.restate`) -/
 
@@ -249,6 +262,7 @@ def restates (defs : List Definition) (spec impl : Sig) : Bool :=
 /-! ## The rules -/
 
 def violations (m : Module) : List Violation := Id.run do
+  let m := m.trustedComplete
   let mut out : List Violation := []
   let v := fun (rule at_ : String) => Violation.mk rule at_
   -- mod.spec: one spec, at most one implementation, none without a spec
@@ -344,6 +358,7 @@ def violations (m : Module) : List Violation := Id.run do
 /-- A module whose spec has an open item and which has no implementation is
 incomplete: checking succeeds and reports it (`mod.spec.complete`). -/
 def incomplete (m : Module) : Bool :=
+  let m := m.trustedComplete
   m.impls == 0 && m.specs > 0 &&
     (m.items.any (fun i => i.block == .spec && !i.complete) ||
       m.declaredImpls.any (·.members.any (·.isOpen)))
@@ -457,6 +472,19 @@ private def shapes (restated : Option (List Member)) (types : List String := [])
 #guard violations (shapes (some [⟨"area", false, some { area with results := [⟨"r", "", .decl "u64"⟩] }⟩])) ==
   [⟨"mod.spec.restate", "area"⟩]
 #guard incomplete { (shapes none) with impls := 0 }
+
+/-! In std, a trusted declaration of the spec needs no body and is not
+written again. Elsewhere it is open. -/
+private def assumed (std : Bool) : Module :=
+  { name := "assumed", std,
+    items := [{ name := "next", kind := .function, block := .spec, complete := false,
+                sig := some { next with trusted := some "believe me" } }] }
+#guard violations (assumed true) == []
+#guard violations (assumed false) == [⟨"mod.spec.complete", "next"⟩]
+#guard violations { assumed true with
+  items := (assumed true).items ++ (assumed true).items.map ({ · with block := .impl }) } ==
+  [⟨"mod.spec.final", "next"⟩]
+#guard !incomplete { assumed true with impls := 0 }
 
 /-! ## The differential test's query -/
 

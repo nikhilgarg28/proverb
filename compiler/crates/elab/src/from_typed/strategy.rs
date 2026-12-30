@@ -30,16 +30,16 @@ use proverb_core::chapter13::error::{Unfound, Why};
 use proverb_core::chapter13::terms::{Terms, View, instantiate, mk};
 use proverb_core::chapter13::tree::{app as applied, apps as applied_to, nat};
 use proverb_core::proof_kernel::Term;
-use proverb_store::terms::Store;
+use proverb_store::terms::{PAYLOADS, Store};
 
 use c::TmTree as Tree;
 
-use super::search::{self, ProofSearch, by_compute, has_type, prop, prop_of};
+use super::search::{self, FactSearch, by_compute, has_type, prop, prop_of};
 use super::term::{
-    Along, Tm, args_of, bind_var, bool_const, bool_eq, bool_value, eq_parts, head_const, is_const,
-    konst, occurs, pi, spine, tm,
+    Along, At, Tm, args_of, bind_var, bool_const, bool_eq, bool_value, head_const, is_const, konst,
+    occurs, pi, spine, tm,
 };
-use super::{holes, linear, trees};
+use super::{holes, index_bound, linear, open_bodies, trees};
 use opening::{Constructors, Defined};
 use run::{List, Machine, R, Stop, Thunk, Value};
 use term::{Binder, Context, Form, Logic, apps, arguments, closed, conditional, replaced, within};
@@ -86,9 +86,10 @@ pub(super) fn declared(item: &str, path: &str, domains: &[Tree], result: &Tree) 
         return None;
     }
     let value = match trees::spine(result)? {
-        ("std::option::Option.model", _, of) => {
-            applied_to(c::tree::c(NONE, &[]), of.into_iter().cloned())
-        }
+        ("foundation::option::Option.model", levels, of) => applied_to(
+            c::tree::at_levels(NONE, levels.to_vec()),
+            of.into_iter().cloned(),
+        ),
         ("Bool", _, _) => c::tree::c("Bool.false", &[]),
         _ => {
             let own = domains.iter().rev().position(|d| d == result)?;
@@ -109,6 +110,8 @@ pub(super) struct Opens {
     /// It calls itself on a part of an argument, so a call opens only where
     /// that argument is a known constructor.
     pub recursive: bool,
+    /// The decider written from its body, and how a call of that opens.
+    pub decider: Option<(String, Box<Opens>)>,
 }
 
 /// What `path` gives a strategy, in a request: a lemma its statement, and a
@@ -121,13 +124,17 @@ pub(super) fn name(path: &str, opens: Option<Opens>) -> Tree {
     let equation = opens.equation.as_deref().unwrap_or("Eq.refl");
     let arity = nat(opens.arity as u128);
     let recursive = nat(u128::from(opens.recursive));
-    applied_to(named(path), [named(equation), arity, recursive])
+    let decider = opens.decider.map(|(d, opens)| name(&d, Some(*opens)));
+    let parts = [named(equation), arity, recursive];
+    applied_to(named(path), parts.into_iter().chain(decider))
 }
 
 /// In a request, `std::proof::compute` and `std::proof::linear` by
 /// themselves: they take the goal as it is.
 pub(super) const COMPUTE: &str = "$compute";
 pub(super) const LINEAR: &str = "$linear";
+/// In a request, what `v[i]` asks for its bound (`ops.index.bound`).
+pub(super) const INDEX: &str = "$index";
 
 /// The hole `id` for a proof that `strategy` finds, in a declaration of the
 /// crate `within`. `locals` are those of its place whose names here are not
@@ -204,10 +211,10 @@ enum PartKind {
     Rest(String, Tm),
 }
 
-/// `proof : left = right`, at the type `ty`.
+/// `proof : left = right`.
 #[derive(Clone, Copy)]
 struct Equation {
-    ty: Tm,
+    at: At,
     left: Tm,
     right: Tm,
     proof: Tm,
@@ -215,12 +222,11 @@ struct Equation {
 
 impl Equation {
     fn along(&self) -> Along {
-        Along::new(self.ty, self.left, self.right, self.proof)
+        self.at.along(self.left, self.right, self.proof)
     }
 
     fn states(&self, st: &mut Store) -> Tm {
-        let (ty, left, right) = (self.ty, self.left, self.right);
-        tm!(st, ["Eq" @[1] ty left right])
+        self.at.eq(st, self.left, self.right)
     }
 }
 
@@ -232,13 +238,31 @@ struct Fact {
 
 /// What a name of `names!` gives.
 enum Gives {
-    Definition {
-        path: Tm,
-        arity: usize,
-        /// None where the compiler could not prove the equation.
-        opens: Option<Opening>,
-    },
+    /// A definition, and the decider written from its body where it has one:
+    /// `decide!(f(xs))` opens where `f(xs)` does (`logic.decide.known`).
+    Definition(Defines, Option<Defines>),
     Lemma(Rule),
+}
+
+impl Gives {
+    /// The definitions whose calls it opens.
+    fn defines(&self) -> impl Iterator<Item = Defines> {
+        let (own, decider) = match self {
+            Gives::Definition(own, decider) => (Some(*own), *decider),
+            Gives::Lemma(_) => (None, None),
+        };
+        own.into_iter().chain(decider)
+    }
+}
+
+/// A definition of a name.
+#[derive(Clone, Copy)]
+struct Defines {
+    path: Tm,
+    arity: usize,
+    /// The equation name before the call supplies its universe arguments.
+    proof: Tm,
+    opens: Option<Opening>,
 }
 
 #[derive(Clone, Copy)]
@@ -264,8 +288,49 @@ struct Rule {
     says: Tm,
     binders: Vec<Binder>,
     /// Its type and sides, where it states an equation in whose left side
-    /// every parameter that is no proof occurs.
-    states: Option<(Tm, Tm, Tm)>,
+    /// every parameter that is no proof occurs, but for those `any` gives.
+    states: Option<(At, Tm, Tm)>,
+    /// What is passed for a type parameter that only the lemma's proof uses:
+    /// the lemma is about every type, and says the same of each.
+    any: Vec<(Tm, Tm)>,
+}
+
+impl Rule {
+    // A named lemma is cached at ordinary levels. A call on the left
+    // of an equation or the conclusion of a lemma can suggest another
+    // instance. The kernel supplies its statement
+    // and the strategy still matches all arguments and premises.
+    fn polymorphic_head<'a>(&self, st: &'a Store) -> Option<(&'a str, &'a str, Vec<u32>)> {
+        let (name, levels, _) = spine(st, self.lemma)?;
+        if levels.is_empty() {
+            return None;
+        }
+        let call = match self.states {
+            Some((_, left, _)) => left,
+            None => {
+                let mut conclusion = self.says;
+                while let Some((_, body)) = pi(st, conclusion) {
+                    conclusion = body;
+                }
+                conclusion
+            }
+        };
+        let (head, us, _) = spine(st, call)?;
+        (levels == us).then_some((name, head, us))
+    }
+}
+
+/// A value of the type `ty` for one of the variables of a type parameter
+/// that nothing reads: the type `Nat` for its snapshot type and its model,
+/// and then its model function from the one to the other.
+fn any_type(st: &mut Store, ty: Tm) -> Option<Tm> {
+    let nat = konst(st, "Nat");
+    if ty == mk::sort(st, 1) {
+        return Some(nat);
+    }
+    let (from, to) = pi(st, ty)?;
+    let itself = mk::bound(st, 0);
+    (from == nat && to == nat).then(|| mk::lam(st, nat, itself))
 }
 
 enum Later {
@@ -278,10 +343,10 @@ struct Host<'a, 'p> {
     logic: Logic<'a, 'p>,
     /// The hole it fills.
     hole: u32,
-    search: &'a ProofSearch,
+    search: &'a FactSearch,
     /// The crate being checked.
     within: String,
-    /// `std::proof::`, the module of the types.
+    /// `foundation::proof::`, the module of the types.
     module: String,
     /// The program's names for locals.
     names: Vec<(String, String)>,
@@ -302,10 +367,42 @@ struct Host<'a, 'p> {
     tried: Option<(&'static str, GoalId)>,
 }
 
-/// The proof of `want` that the strategy of `hole` finds, a hole applied to
-/// its [`request`].
+/// The goal `a` in the words of the program, if all of it can be written so.
+pub(super) fn wanted(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    a: &c::LogicalTy,
+) -> Option<String> {
+    let goal = prop_of(a)?;
+    let l = Rc::new(l.to_vec());
+    let mut logic = Logic::new(k, st, l.clone());
+    let goal = logic.read(&l, goal);
+    show::Show::new(&mut logic, Context::clone(&l), &[]).whole(goal)
+}
+
+/// The proof of `want` that `hole`, a hole applied to its [`request`], asks
+/// for: of a strategy, or of an index for its bound.
 pub(super) fn prove(
-    search: &ProofSearch,
+    search: &FactSearch,
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    hole: Tm,
+    want: &c::LogicalTy,
+) -> Result<Tm, Option<Why>> {
+    let (id, args) = mk::spine(st, hole);
+    if let (View::Hole { id }, [asks, ..]) = (st.tm_view(id), args.as_slice())
+        && is_const(st, *asks, INDEX)
+        && let Some(want) = prop_of(want)
+    {
+        return index_bound::prove(search, id, k, st, l, want);
+    }
+    by_strategy(search, k, st, l, hole, want).map_err(Some)
+}
+
+fn by_strategy(
+    search: &FactSearch,
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,
     l: &[(String, c::LogicalTy)],
@@ -324,14 +421,21 @@ pub(super) fn prove(
     };
     let mut strategy = *strategy;
     let direct = match mk::as_const(st, strategy) {
-        Some(LINEAR) => match linear::prove_id(k, st, l, want, search.plans()) {
-            Ok(proof) => return Ok(proof),
-            Err(why) => Some(("linear", Some(why.reason()))),
-        },
-        // an answer about the program's own definitions is a guess of
-        // `by_compute`, for the kernel to judge
+        Some(LINEAR) => {
+            let opened = open_bodies::opened(k, st, l, &prop(want));
+            let (l, want) = match &opened {
+                Some((l, a)) => (&l[..], prop_of(a).unwrap_or(want)),
+                None => (l, want),
+            };
+            match linear::prove(k, st, l, want) {
+                Ok(proof) => return Ok(proof),
+                Err(why) => Some(("linear", Some(why.reason()))),
+            }
+        }
+        // computation does not look at the scope, and proves nothing in one
+        // with a `let` that is wrong: the error is of that `let`
         Some(COMPUTE) => {
-            match by_compute(st, want).filter(|p| has_type(k, st, l, *p, &prop(want))) {
+            match by_compute(k, st, want).filter(|p| has_type(k, st, l, *p, &prop(want))) {
                 Some(proof) => return Ok(proof),
                 None => Some(("compute", None)),
             }
@@ -381,7 +485,7 @@ pub(super) fn prove(
         fresh: l.len(),
         tried: None,
     };
-    let due = host.due(l, want);
+    let due = host.due(l.clone(), want);
     if let Some((step, reason)) = direct {
         host.tried = Some((step, due));
         let (want, mut e) = host.left(due);
@@ -391,6 +495,8 @@ pub(super) fn prove(
     }
     match host.found(due, strategy) {
         Ok(proof) => {
+            // the steps write out each struct and model that they read
+            let proof = host.logic.named(&l, proof);
             debug_assert!(
                 host.proves(due, proof),
                 "a step made a proof of something else: {:?}",
@@ -455,7 +561,7 @@ impl Host<'_, '_> {
     /// `t` in the context `l`, as the kernel writes it: a variable counts
     /// those of `l` after it, and one of the type parameters all of `l`.
     fn lowered(&mut self, l: &[(String, c::LogicalTy)], t: Tm) -> R<Term> {
-        let l = [self.logic.outer.as_slice(), l].concat();
+        let l = [&*self.logic.outer, l].concat();
         let lowered = self.logic.k.lowered_in(self.logic.st, &l, t);
         lowered.map_err(|_| Stop::Broken("a strategy of this form"))
     }
@@ -464,7 +570,7 @@ impl Host<'_, '_> {
     /// (`logic.strategy.crate`). A name with no crate is the logic's own.
     fn runs(&self, name: &str) -> bool {
         let of = crate_of(name);
-        of == name || of == self.within || of == "std"
+        of == name || of == self.within || matches!(of, "std" | "foundation")
     }
 
     // ---- what the diagnostic says ----
@@ -717,7 +823,15 @@ impl Host<'_, '_> {
     fn check(&mut self, l: &Context, want: Tm) -> Option<Tm> {
         let want = self.logic.named(l, want);
         let (k, st) = (self.logic.k, &mut *self.logic.st);
-        self.search.check(k, st, l, &prop(want))
+        self.search.check(k, st, l, &prop(want)).or_else(|| {
+            // Substitution can make a transparent predicate an implication
+            // whose conclusion is one of its premises.
+            let body = search::unfold_predicate(k, st, l, want)?;
+            if !matches!(st.tm_view(body), View::Pi { .. }) {
+                return None;
+            }
+            self.search.check(k, st, l, &prop(body))
+        })
     }
 
     /// The value of the condition `t`, and the proof of `t = value`.
@@ -751,25 +865,9 @@ impl Host<'_, '_> {
         let broken = || Stop::Broken("a name that gives nothing");
         let given = *self.given.get(name).ok_or_else(broken)?;
         let (path, args) = mk::spine(self.logic.st, given);
-        let gives = if let &[proof, arity, recursive] = args.as_slice() {
-            let number = |t| match self.logic.st.tm_view(t) {
-                View::Nat { n } => self.logic.st.name(n).parse().ok(),
-                _ => None,
-            };
-            let numbers = number(arity).zip(number(recursive));
-            let (arity, recursive): (usize, usize) = numbers.ok_or_else(broken)?;
-            let opens = if is_const(self.logic.st, proof, "Eq.refl") {
-                let name = mk::as_const(self.logic.st, path).map(str::to_string);
-                let value = self.value_of(&name.ok_or_else(broken)?);
-                let value = value.ok_or_else(broken)?;
-                let recursive = recursive != 0;
-                Some(Opening::Body { value, recursive })
-            } else {
-                // a fn with a measure may be without its equation
-                let states = self.logic.declared(proof);
-                states.and_then(|states| self.states(path, arity, proof, states))
-            };
-            Gives::Definition { path, arity, opens }
+        let gives = if let [_, _, _, decider @ ..] = args.as_slice() {
+            let decider = decider.first().map(|d| self.defines(*d));
+            Gives::Definition(self.defines(given)?, decider.transpose()?)
         } else {
             let states = self.logic.declared(path).ok_or_else(broken)?;
             Gives::Lemma(self.rule(path, states))
@@ -777,6 +875,38 @@ impl Host<'_, '_> {
         let gives = Rc::new(gives);
         self.gives[name] = Some(gives.clone());
         Ok(gives)
+    }
+
+    /// The definition that a request names with how it opens.
+    fn defines(&mut self, given: Tm) -> R<Defines> {
+        let broken = || Stop::Broken("a definition that does not open");
+        let (path, args) = mk::spine(self.logic.st, given);
+        let [proof, arity, recursive, ..] = args[..] else {
+            return Err(broken());
+        };
+        let number = |t| match self.logic.st.tm_view(t) {
+            View::Nat { n } => self.logic.st.digits(n).parse().ok(),
+            _ => None,
+        };
+        let numbers = number(arity).zip(number(recursive));
+        let (arity, recursive): (usize, usize) = numbers.ok_or_else(broken)?;
+        let opens = if is_const(self.logic.st, proof, "Eq.refl") {
+            let name = mk::as_const(self.logic.st, path).map(str::to_string);
+            let value = self.value_of(&name.ok_or_else(broken)?);
+            let value = value.ok_or_else(broken)?;
+            let recursive = recursive != 0;
+            Some(Opening::Body { value, recursive })
+        } else {
+            // a fn with a measure may be without its equation
+            let states = self.logic.declared(proof);
+            states.and_then(|states| self.states(path, arity, proof, states))
+        };
+        Ok(Defines {
+            path,
+            arity,
+            opens,
+            proof,
+        })
     }
 
     /// The value of the definition `name`.
@@ -804,7 +934,7 @@ impl Host<'_, '_> {
         while let Some((_, inner)) = pi(self.logic.st, equation) {
             equation = inner;
         }
-        let [_, _, right] = eq_parts(self.logic.st, equation)?;
+        let (_, _, right) = super::term::equation(self.logic.st, equation)?;
         let name = super::fuel::body_name(mk::as_const(self.logic.st, path)?);
         let mut body = None;
         if head_const(self.logic.st, right) == Some(&name) {
@@ -833,17 +963,33 @@ impl Host<'_, '_> {
             says: self.logic.settle(states),
             proof: lemma,
         };
-        let states = equation(self.logic.st, states)
-            .map(|e| (e.ty, e.left, e.right))
-            .filter(|(_, left, _)| {
-                let mut values = binders.iter().filter(|b| !b.premise);
-                values.all(|b| occurs(self.logic.st, b.var, *left))
-            });
+        let states = equation(self.logic.st, states).map(|e| (e.at, e.left, e.right));
+        let mut any = vec![];
+        let states = states.filter(|(_, left, right)| {
+            let st = &mut *self.logic.st;
+            let premises = binders.iter().filter(|b| b.premise).map(|b| b.ty);
+            let read: Vec<Tm> = premises.chain([*left, *right]).collect();
+            for b in binders.iter().filter(|b| !b.premise) {
+                if occurs(st, b.var, *left) {
+                    continue;
+                }
+                if read.iter().any(|t| occurs(st, b.var, *t)) {
+                    return false;
+                }
+                let ty = replaced(st, b.ty, &any);
+                match any_type(st, ty) {
+                    Some(value) => any.push((b.var, value)),
+                    None => return false,
+                }
+            }
+            true
+        });
         Rule {
             lemma,
             says,
             binders,
             states,
+            any,
         }
     }
 
@@ -855,37 +1001,64 @@ impl Host<'_, '_> {
         name: usize,
         t: Tm,
     ) -> R<Option<Equation>> {
-        match &*self.gives(name)? {
-            Gives::Definition { path, arity, opens } => {
-                let l = self.goals[goal.0].l.clone();
-                Ok(opens.and_then(|opens| self.opened(&l, *path, *arity, opens, t)))
+        let gives = self.gives(name)?;
+        if let Gives::Lemma(rule) = &*gives {
+            if let Some((name, head, us)) = rule.polymorphic_head(self.logic.st)
+                && let Some((target, vs, _)) = spine(self.logic.st, t)
+                && head == target
+                && us != vs
+                && us.len() == vs.len()
+            {
+                let name = name.to_owned();
+                let lemma = mk::c(self.logic.st, &name, &vs);
+                if let Some(says) = self.logic.declared(lemma) {
+                    let actual = self.rule(lemma, says);
+                    return self.applied(m, goal, &actual, t);
+                }
             }
-            Gives::Lemma(rule) => self.applied(m, goal, rule, t),
+            return self.applied(m, goal, rule, t);
         }
+        let l = self.goals[goal.0].l.clone();
+        Ok(gives.defines().find_map(|of| self.opened(&l, of, t)))
     }
 
-    /// One layer of the call `t` of the definition `path`.
-    fn opened(
-        &mut self,
-        l: &Context,
-        path: Tm,
-        arity: usize,
-        opens: Opening,
-        t: Tm,
-    ) -> Option<Equation> {
+    /// One layer of `t`, where it is a call of the definition `of`.
+    fn opened(&mut self, l: &Context, of: Defines, t: Tm) -> Option<Equation> {
+        let Defines {
+            path,
+            arity,
+            opens,
+            proof,
+        } = of;
         let (f, args) = mk::spine(self.logic.st, t);
-        if f != path || args.len() != arity || !closed(self.logic.st, t) || !self.logic.covers(l, t)
+        if !same_definition(self.logic.st, f, path)
+            || args.len() != arity
+            || !closed(self.logic.st, t)
+            || !self.logic.covers(l, t)
         {
             return None;
         }
-        let (ty, _) = self.logic.type_of(l, t)?;
-        let (right, proof) = match opens {
+        let at = self.logic.at(l, t)?;
+        // A generic equation has no type until the call supplies its levels.
+        let opens = opens.or_else(|| {
+            let (_, levels, _) = spine(self.logic.st, f)?;
+            if levels.is_empty() {
+                return None;
+            }
+            let name = mk::as_const(self.logic.st, proof)?.to_owned();
+            let proof = mk::c(self.logic.st, &name, &levels);
+            let states = self.logic.declared(proof)?;
+            self.states(f, arity, proof, states)
+        });
+        let (right, proof) = match opens? {
             Opening::Body { value, recursive } => {
-                let layer = self.logic.layer(path, value, &args);
+                let (_, us, _) = spine(self.logic.st, f)?;
+                let value = c::instantiate_levels(self.logic.st, value, &us)?;
+                let layer = self.logic.layer(f, value, &args);
                 if recursive && !layer.taken {
                     return None;
                 }
-                (layer.body, tm!(self.logic.st, ["Eq.refl" @[1] ty t]))
+                (layer.body, at.refl(self.logic.st, t))
             }
             Opening::Fn(def) => {
                 let recursion = opening::recursion(self.logic.st);
@@ -893,7 +1066,7 @@ impl Host<'_, '_> {
                 if !layer.taken {
                     return None;
                 }
-                opening::recursive_equation(self.logic.st, def, path, &args, ty, layer.body)?
+                opening::recursive_equation(self.logic.st, def, f, &args, at, layer.body)?
             }
             Opening::Call {
                 proof,
@@ -905,19 +1078,19 @@ impl Host<'_, '_> {
                     let (_, body) = pi(self.logic.st, states)?;
                     states = instantiate(self.logic.st, body, *a);
                 }
-                let [_, _, right] = eq_parts(self.logic.st, states)?;
+                let (_, _, right) = super::term::equation(self.logic.st, states)?;
                 let layer = match body {
                     Some((name, value)) => {
                         let args = arguments(self.logic.st, right);
                         self.logic.layer(name, value, &args)
                     }
-                    None => self.logic.layer(path, right, &[]),
+                    None => self.logic.layer(f, right, &[]),
                 };
                 (layer.body, apps(self.logic.st, proof, &args))
             }
         };
         Some(Equation {
-            ty,
+            at,
             left: t,
             right: self.logic.settle(right),
             proof,
@@ -933,7 +1106,7 @@ impl Host<'_, '_> {
         rule: &Rule,
         t: Tm,
     ) -> R<Option<Equation>> {
-        let Some((ty, left, right)) = rule.states else {
+        let Some((at, left, right)) = rule.states else {
             return Ok(None);
         };
         let mut values = vec![];
@@ -954,7 +1127,8 @@ impl Host<'_, '_> {
                 let needs = self.logic.settle(needs);
                 self.check(&l, needs)
             } else {
-                values.iter().find(|(x, _)| *x == b.var).map(|(_, v)| *v)
+                let mut values = values.iter().chain(&rule.any);
+                values.find(|(x, _)| *x == b.var).map(|(_, v)| *v)
             };
             let Some(value) = value else {
                 return Ok(None);
@@ -963,8 +1137,9 @@ impl Host<'_, '_> {
         }
         let right = replaced(self.logic.st, right, &set);
         let args: Vec<Tm> = set.iter().map(|(_, v)| *v).collect();
+        let ty = replaced(self.logic.st, at.ty, &set);
         Ok(Some(Equation {
-            ty: replaced(self.logic.st, ty, &set),
+            at: At { ty, ..at },
             left: t,
             right: self.logic.settle(right),
             proof: apps(self.logic.st, rule.lemma, &args),
@@ -995,9 +1170,11 @@ impl Host<'_, '_> {
             }
             for (n, gives) in &gives {
                 let may = match &**gives {
-                    Gives::Definition { path, arity, .. } => {
+                    Gives::Definition(..) => {
                         let (f, args) = mk::spine(logic.st, t);
-                        f == *path && args.len() == *arity
+                        (gives.defines()).any(|of| {
+                            same_definition(logic.st, f, of.path) && args.len() == of.arity
+                        })
                     }
                     Gives::Lemma(rule) => rule.states.is_some_and(|(_, left, _)| {
                         logic.matches(left, t, &rule.binders, false, &mut vec![])
@@ -1051,8 +1228,21 @@ impl Host<'_, '_> {
     fn open(&mut self, m: &mut Machine, mut goal: GoalId, names: &[usize]) -> R<GoalId> {
         for name in names {
             let want = self.goals[goal.0].want;
-            if let Some((e, r)) = self.first(m, goal, &[*name], None, want)? {
-                goal = self.rewritten(goal, e, r);
+            let Some((e, r)) = self.first(m, goal, &[*name], None, want)? else {
+                continue;
+            };
+            goal = self.rewritten(goal, e, r);
+            // the fn's decider at the arguments, or the fn at the decider's
+            let (f, args) = mk::spine(self.logic.st, e.left);
+            for of in self.gives(*name)?.defines() {
+                if same_definition(self.logic.st, f, of.path) {
+                    continue;
+                }
+                let l = self.goals[goal.0].l.clone();
+                let call = apps(self.logic.st, of.path, &args);
+                if let Some(e) = self.opened(&l, of, call) {
+                    goal = self.swap(goal, e);
+                }
             }
         }
         Ok(goal)
@@ -1256,11 +1446,11 @@ impl Host<'_, '_> {
                 .and_then(|i| self.goals.iter().find_map(|g| g.l.get(i)))
                 .map(|(x, _)| Form::Local(self.logic.st.sym(x))),
             "Bound" => index(0)?
-                .and_then(|i| u32::try_from(i).ok())
+                .and_then(|i| u32::try_from(i).ok().filter(|i| *i < PAYLOADS))
                 .map(Form::Bound),
             "Number" => {
                 let n = m.read_number(fields[0])?.to_string();
-                Some(Form::Number(self.logic.st.sym(&n)))
+                Some(Form::Number(self.logic.st.numeral(&n)))
             }
             "Name" => {
                 let id = self.id(m, fields[0])?;
@@ -1312,7 +1502,7 @@ impl Host<'_, '_> {
             }
             Form::Bound(i) => ("Bound", number(m, i as usize)),
             Form::Number(n) => {
-                let n = self.logic.st.name(n).parse().unwrap_or_default();
+                let n = self.logic.st.digits(n).parse().unwrap_or_default();
                 let n = m.number(n);
                 ("Number", vec![m.done(n)])
             }
@@ -1359,9 +1549,9 @@ fn equation(st: &mut Store, fact: Fact) -> Option<Equation> {
         return Some(condition(st, t, value, fact.proof));
     }
     // a rewrite is at a type of the program, or at `Prop`
-    let [ty, left, right] = eq_parts(st, fact.says)?;
+    let (at, left, right) = super::term::equation(st, fact.says)?;
     Some(Equation {
-        ty,
+        at,
         left,
         right,
         proof: fact.proof,
@@ -1371,7 +1561,7 @@ fn equation(st: &mut Store, fact: Fact) -> Option<Equation> {
 /// `c = value`, by `proof`.
 fn condition(st: &mut Store, c: Tm, value: bool, proof: Tm) -> Equation {
     Equation {
-        ty: konst(st, "Bool"),
+        at: At::data(konst(st, "Bool")),
         left: c,
         right: bool_const(st, value),
         proof,
@@ -1386,8 +1576,8 @@ fn moved(st: &mut Store, fact: Fact, e: &Equation, r: term::Rewrite) -> Fact {
     }
 }
 
-const SOME: &str = "std::option::Option.model.Some";
-const NONE: &str = "std::option::Option.model.None";
+const SOME: &str = "foundation::option::Option.model.Some";
+const NONE: &str = "foundation::option::Option.model.None";
 
 fn option(m: &mut Machine, v: Option<Value>) -> Value {
     match v {
@@ -1620,16 +1810,14 @@ impl Host<'_, '_> {
         let want = self.goals[goal.0].want;
         let (step, proof) = match step {
             "check" => ("check", self.check(&l, want)),
-            // an answer about the program's own definitions is a guess of
-            // `by_compute`, for the kernel to judge
             "compute" => {
-                let proof = by_compute(self.logic.st, want);
+                let proof = by_compute(self.logic.k, self.logic.st, want);
                 let proof = proof.filter(|p| self.logic.has_type(&l, *p, want));
                 ("compute", proof)
             }
             "linear" => {
                 let (k, st) = (self.logic.k, &mut *self.logic.st);
-                let proof = linear::prove_id(k, st, &l, want, self.search.plans());
+                let proof = linear::prove(k, st, &l, want);
                 ("linear", proof.ok())
             }
             _ => {
@@ -1651,4 +1839,11 @@ impl Host<'_, '_> {
         self.proofs.push(found);
         Ok(self.made(m, "Proof.mk", vec![], self.proofs.len() - 1))
     }
+}
+
+/// A strategy names a declaration. Each call supplies its own levels.
+fn same_definition(st: &proverb_store::terms::Store, a: Tm, b: Tm) -> bool {
+    a == b
+        || matches!((st.tm_view(a),st.tm_view(b)),
+        (View::Const {name:x,..},View::Const {name:y,..}) if x==y)
 }

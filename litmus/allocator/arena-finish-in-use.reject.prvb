@@ -1,0 +1,17 @@
+//~ question: Is ending an arena rejected while a box may still be in it?
+//~ spec: mem.alloc.arena
+//~ rfc: 0090
+
+use std::alloc::{Arena, ArenaKey};
+use std::boxed::Box;
+
+fn end<k: ArenaKey>(arena: Arena<k, Malloc>, held: Box<u32, Arena<k, Malloc>>) -> (pages: Malloc, held: Box<u32, Arena<k, Malloc>>)
+    needs(own: @(k.room === 0))
+{
+    let pages = arena.finish(); //~ error[P0312]: cannot prove
+    (pages, held)
+}
+
+fn main() -> u32 { 0 }
+
+//~ if-run: the box would point into a page its owner has taken back

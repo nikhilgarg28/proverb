@@ -9,14 +9,14 @@ use std::proof::Goal;
 #[derive(!Discard)]
 enum Expr {
     Lit(u32),
-    Add(Box<Expr>, Box<Expr>),
-    Block(Box<Statement>, Box<Expr>),
+    Add(Box<Expr, Malloc>, Box<Expr, Malloc>),
+    Block(Box<Statement, Malloc>, Box<Expr, Malloc>),
 }
 
 #[derive(!Discard)]
 enum Statement {
     Skip,
-    Let(Box<Expr>),
+    Let(Box<Expr, Malloc>),
 }
 
 #[decreases(Expr::size(e))]
@@ -50,13 +50,13 @@ logic fn literals_in(s: Snap<Statement>) -> Nat {
     }
 }
 
-logic fn literals_of_add(a: Snap<Box<Expr>>, b: Snap<Box<Expr>>)
+logic fn literals_of_add(a: Snap<Box<Expr, Malloc>>, b: Snap<Box<Expr, Malloc>>)
     -> @(literals(Expr::Add(a, b)) === literals(Box::value(a)) + literals(Box::value(b)))
 {
     prove!(_) by |g: Goal| g.open(names!(literals)).check()
 }
 
-fn add(a: Box<Expr>, b: Box<Expr>) -> (r: Expr)
+fn add(a: Box<Expr, Malloc>, b: Box<Expr, Malloc>) -> (r: Expr)
     gives(
         @(
             literals(snap!(r))

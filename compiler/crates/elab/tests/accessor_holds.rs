@@ -28,7 +28,6 @@ fn stop(main: &str) -> Option<String> {
         &mut proverb_core::chapter13::new_store(),
         &resolved,
         &checked,
-        64,
     ) {
         Ok(_) => None,
         Err(s) => Some(s.why),

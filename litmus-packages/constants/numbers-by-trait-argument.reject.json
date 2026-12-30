@@ -1,0 +1,19 @@
+{
+  "question": "Is a program rejected if ever larger numbers come from a const argument of a trait?",
+  "spec": [
+    "gen.recursion"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "trait Succ<const N: usize> { const NEXT: usize; }\nstruct Unit {}\nimpl<const N: usize> Succ<N> for Unit { const NEXT: usize = if N < 1000000 { N + 1 } else { 0 }; }\nfn up<const N: usize>(more: bool) -> u32 { if more { up<{ <Unit as Succ<N>>::NEXT }>(more) } else { 0 } }\nfn main() -> u32 { up<0>(false) }\n"
+  },
+  "unparsed": {
+    "app/src/main.prvb": "a trait constant without a value awaits its grammar"
+  },
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "more than 128 deep"
+  }
+}

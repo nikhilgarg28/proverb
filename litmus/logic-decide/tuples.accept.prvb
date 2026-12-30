@@ -1,0 +1,11 @@
+//~ question: Does evaluation decide the equality of tuples?
+//~ spec: logic.decide.known, gen.std.decidable-eq
+
+logic fn same() -> @(decide!((1, (true, 2)) === (1, (true, 2))) === true) {
+    prove!(decide!((1, (true, 2)) === (1, (true, 2))) === true) by compute
+}
+logic fn other() -> @(decide!((1, 2) === (1, 3)) === false) {
+    prove!(decide!((1, 2) === (1, 3)) === false) by compute
+}
+
+fn main() {}

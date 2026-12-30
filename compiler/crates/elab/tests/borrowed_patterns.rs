@@ -15,7 +15,7 @@ fn check(text: &str) -> Result<(), c::check::Rule> {
         .map(|(_, tree)| tree.unwrap())
         .collect();
     let mut st = c::new_store();
-    let env = Env::of(&mut st, 64, &decls);
+    let env = Env::empty(64).with(&mut st, &decls);
     let program = elaborate_program(&mut st, &env, &decls)
         .unwrap()
         .after(c::prelude());

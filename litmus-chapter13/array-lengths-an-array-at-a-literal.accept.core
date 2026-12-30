@@ -2,9 +2,11 @@
 struct Pair { a: bool, b: bool }
 
 #[plain]
-struct Tag<; a> { b: bool }
+struct Tag<; a: Nat> { b: bool }
 
 struct Same { a: bool, b: bool, c: bool, same: Eq.{1} Bool a b }
+
+struct Merged<A: ?Discard, B: ?Discard> { %left: A, %right: B }
 
 #[plain]
 struct Abort { _seal: () }
@@ -39,7 +41,23 @@ fn check(x: bool; h: Eq.{1} Bool x Bool.true) -> (result: val bool);
 
 fn order(t: &mut (bool, bool)) -> (result: val bool; pf: Eq.{1} Bool final t.0 t.1);
 
+fn order_inner(t: &mut (bool, (bool, bool))) -> (result: val bool; pf: Eq.{1} Bool final t.1.0 t.0);
+
+fn order_same(t: &mut (bool, bool, Eq.{1} Bool #1 #0)) -> (result: val bool);
+
 fn first_of(t: &(bool, bool)) -> (result: val bool; pf: Eq.{1} Bool result t.0);
+
+fn either(m: &mut Merged<bool, bool>) -> (result: val bool; pf: Eq.{1} Bool final m.%left m.%right);
+
+fn either_and(m: &mut Merged<bool, bool>, n: &mut bool) -> (result: val bool);
+
+fn either_pairs(m: &mut (Merged<bool, bool>, Merged<bool, bool>)) -> (result: val bool);
+
+fn both_of(m: &Merged<bool, bool>) -> (result: val bool; pf: Eq.{1} Bool result m.%right);
+
+fn flip(b: &mut bool) -> (result: val bool; pf: Eq.{1} Bool final b b);
+
+fn any_of<T: ?Discard>(t: &T) -> (result: val bool);
 
 fn takes_true<; p: True>() -> (result: val bool);
 
@@ -55,12 +73,12 @@ fn pair_get(x: &Pair) -> (result: val bool) {
     return (copy x.a)
 }
 
-fn relay<; N: Nat>(x: [bool; N]) -> (result: val [bool; N]) {
+fn relay<const N: usize>(x: [bool; N]) -> (result: val [bool; N]) {
     return (copy x)
 }
 
-fn main<; N: Nat, M: Nat>(o: [bool; 2]) -> (result: val [bool; 2]) {
+fn main<const N: usize, const M: usize>(o: [bool; 2]) -> (result: val [bool; 2]) {
     var r: [bool; 2];
-    r := relay<; 2>(copy o);
+    r := relay<2>(copy o);
     return (copy r)
 }

@@ -1,0 +1,12 @@
+{
+  "question": "May an initializer ask about the configuration?",
+  "spec": [
+    "const.expr"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "const CHECKED: bool = cfg!(debug_assertions);\nconst SLOTS: usize = if cfg!(debug_assertions) { 4 } else { 8 };\nfn main() -> u32 { if SLOTS >= 4 { 0 } else { 1 } }\n"
+  }
+}

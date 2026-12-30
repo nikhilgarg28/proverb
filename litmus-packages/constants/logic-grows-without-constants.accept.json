@@ -1,0 +1,12 @@
+{
+  "question": "May a logic fn call itself at ever larger types if no constant is involved?",
+  "spec": [
+    "const.eval.order"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "struct Pair<T> { a: T, b: T }\n#[derive(Logical)]\nenum Steps { End, More(Steps) }\nlogic fn leaves<T>(n: Steps) -> Nat { match n { Steps::End => 1, Steps::More(m) => leaves<Pair<T>>(m) } }\nfn main() -> u32 { 0 }\n"
+  }
+}

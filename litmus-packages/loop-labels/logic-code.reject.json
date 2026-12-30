@@ -1,0 +1,20 @@
+{
+  "question": "Is a label in a logic fn an error?",
+  "spec": [
+    "ops.loop.label"
+  ],
+  "rfc": "0097",
+  "issue": "issues/loop-labels.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "logic fn f(n: Nat) -> Nat {\n    'a: { n }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "a label in logic, where nothing jumps"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0097 labels are not parsed yet; this is paper source."
+  }
+}

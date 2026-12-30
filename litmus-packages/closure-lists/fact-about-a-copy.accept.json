@@ -1,0 +1,16 @@
+{
+  "question": "Does a fact about a copied value outlive a change to the original?",
+  "spec": [
+    "fn.capture.fact"
+  ],
+  "rfc": "0123",
+  "issue": "issues/closures-list-what-they-use.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "fn next() -> u32 {\n    let mut n = 1u32;\n    let f = [n, @(n < 9)] |x: u32| n + 1;\n    n = 4294967295;\n    f(0)\n}\n\n// next() => 2\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0123: a type as a capture entry is not parsed yet; this is paper source."
+  }
+}

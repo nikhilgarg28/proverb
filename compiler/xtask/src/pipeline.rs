@@ -69,7 +69,7 @@ fn elaborate_source(
     {
         return Err(("typed trees", format!("{}: {}", d.code, d.message)));
     }
-    chapter13_program(st, &resolved, &checked, 64)
+    chapter13_program(st, &resolved, &checked)
         .map(|(p, _)| p)
         .map_err(|s| {
             if s.stage != "typed trees" {
@@ -137,9 +137,10 @@ fn erase_source(
         erase_with(&checked, proverb_target::Target::LITTLE_64, policy, 1)
             .map_err(|e| (stage(policy), e.to_string()))?;
     }
-    for b in &mut p.bodies {
-        if let Some(f) = checked.program().bodies.iter().find(|f| f.0 == b.0) {
-            b.1 = f.1.clone();
+    for i in 0..p.bodies.len() {
+        let bodies = &checked.program().bodies;
+        if let Some(filled) = bodies.names().position(|f| f == p.bodies.name(i)) {
+            p.bodies.set(i, bodies.shared(filled));
         }
     }
     Ok(p)
@@ -173,9 +174,10 @@ fn fixture(name: String, mut p: c::Program, entry: &str) -> c::Fixture {
             f.0 = "main".into();
         }
     }
-    for b in &mut p.bodies {
-        if b.0 == entry {
-            b.0 = "main".into();
+    for i in 0..p.bodies.len() {
+        if p.bodies.name(i) == entry {
+            let main = c::SharedBody::new("main".into(), &p.bodies.read(i));
+            p.bodies.set(i, main);
         }
     }
     c::Fixture {

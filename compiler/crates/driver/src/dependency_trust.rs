@@ -3,34 +3,35 @@
 use crate::manifest::Resolution;
 use crate::package_graph::Reachable;
 use crate::pipeline::{Failure, Result};
-use proverb_resolve::organization::OrganizedCrate;
+use proverb_resolve::organization::FileInput;
 use proverb_syntax::Kind;
 use std::collections::VecDeque;
 use std::path::PathBuf;
 
+#[derive(Clone)]
 pub struct Declaration {
-    function: String,
+    /// `function` or `struct`
+    kind: &'static str,
+    name: String,
     file: PathBuf,
 }
 
 impl Declaration {
-    pub fn first(input: &OrganizedCrate) -> Option<Self> {
-        input
-            .parsed
-            .iter()
-            .zip(&input.source.files)
-            .zip(&input.modules)
-            .find_map(|((parsed, (_, text)), module)| {
-                parsed.tree.all().find_map(|node| {
-                    if node.kind() != Kind::FnItem || node.child(Kind::TrustedNote).is_none() {
-                        return None;
-                    }
-                    Some(Self {
-                        function: node.child(Kind::Ident)?.text(text).into(),
-                        file: module.physical_path.clone(),
-                    })
-                })
+    /// The first one in a file.
+    pub fn of(file: &FileInput) -> Option<Self> {
+        file.parsed.tree.all().find_map(|node| {
+            let kind = match node.kind() {
+                Kind::FnItem => "function",
+                Kind::StructItem => "struct",
+                _ => return None,
+            };
+            node.child(Kind::TrustedNote)?;
+            Some(Self {
+                kind,
+                name: node.child(Kind::Ident)?.text(&file.text).into(),
+                file: file.module.physical_path.clone(),
             })
+        })
     }
 }
 
@@ -131,9 +132,10 @@ pub fn check(
             let mut error = Failure::new(
                 905,
                 format!(
-                    "dependency `{owner}` {reason}\n  = trust path: {} (trusted function `{}` in {})",
+                    "dependency `{owner}` {reason}\n  = trust path: {} (trusted {} `{}` in {})",
                     path.join(" -> "),
-                    declaration.function,
+                    declaration.kind,
+                    declaration.name,
                     declaration.file.display()
                 ),
                 fix,

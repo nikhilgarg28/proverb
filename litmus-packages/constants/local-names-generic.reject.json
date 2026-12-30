@@ -1,0 +1,16 @@
+{
+  "question": "Is a local constant that names a generic parameter of the function rejected?",
+  "spec": [
+    "const.local"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "fn wide<T>() -> usize {\n    const S: usize = size_of<T>();\n    S\n}\nfn main() {}\n"
+  },
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "a constant in a function cannot use its generic parameter `T`"
+  }
+}

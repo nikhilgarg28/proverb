@@ -1,0 +1,12 @@
+{
+  "question": "May a manifest name a library that the package brings?",
+  "spec": [
+    "pkg.native.link"
+  ],
+  "rfc": "0115",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[native.sqlite3]\nlink = \"sqlite3\"\nkind = \"static\"\nsearch = [\"vendor/sqlite/lib\"]\nheaders = [\"vendor/sqlite/include\"]\n",
+    "app/src/lib.prvb": "pub fn one() -> u32 { 1 }\n"
+  }
+}

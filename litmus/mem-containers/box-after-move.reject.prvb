@@ -1,0 +1,14 @@
+//~ question: Is reading a `Box` whose value was moved out rejected?
+//~ spec: mem.containers
+//~ rfc: 0090
+
+use std::boxed::Box;
+use std::perm::{Abort, Heap};
+
+fn main() -> u32 needs(Heap, Abort) {
+    let b: Box<u32, Malloc> = Box::new(5u32).or_abort();
+    let x = b.into_inner();
+    b.get() + x //~ error[P0310]: this value is no longer available
+}
+
+//~ if-run: the read is of memory already given back

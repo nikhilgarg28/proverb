@@ -1,0 +1,17 @@
+{
+  "question": "Does a function that waits for the first of two things say that it waits?",
+  "spec": [
+    "select.first"
+  ],
+  "rfc": "0150",
+  "issue": "issues/waiting-and-fibers.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::sync::{Receiver, Stop};\nuse std::task::{First, Turns};\n\nfn next(a: &mut Receiver<u32>, b: &mut Receiver<u32>) -> Result<First<Option<u32>, Option<u32>>, Stop> {\n    Turns::new().select((&mut a, &mut b))\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "Suspend"
+  }
+}

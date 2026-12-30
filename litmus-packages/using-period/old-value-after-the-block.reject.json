@@ -1,0 +1,17 @@
+{
+  "question": "Is the value that a place had before it was lent with `&mut` known after the block?",
+  "spec": [
+    "core.check.enter.key"
+  ],
+  "rfc": "0145",
+  "issue": "issues/lifetimes-and-using.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "fn total(a: u32) {\n    let mut sum = 2u32;\n    using (a.lend(), sum.lend_mut()) as (x, mut y) {\n        y.deref_mut() = 7;\n    }\n    prove!(sum === 2u32);\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "sum"
+  }
+}

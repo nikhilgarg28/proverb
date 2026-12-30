@@ -2,9 +2,11 @@
 struct Pair { a: bool, b: bool }
 
 #[plain]
-struct Tag<; a> { b: bool }
+struct Tag<; a: Nat> { b: bool }
 
 struct Same { a: bool, b: bool, c: bool, same: Eq.{1} Bool a b }
+
+struct Merged<A: ?Discard, B: ?Discard> { %left: A, %right: B }
 
 #[plain]
 struct Abort { _seal: () }
@@ -29,7 +31,7 @@ impl Flag for Pair {
     get = pair_get;
 }
 
-impl<T: Flag> Flag for [T; N] {
+impl<T: Flag, const N: usize> Flag for [T; N] {
     witness := Bool.true;
     type Out = [T; N];
     get = array_get;
@@ -39,7 +41,23 @@ fn check(x: bool; h: Eq.{1} Bool x Bool.true) -> (result: val bool);
 
 fn order(t: &mut (bool, bool)) -> (result: val bool; pf: Eq.{1} Bool final t.0 t.1);
 
+fn order_inner(t: &mut (bool, (bool, bool))) -> (result: val bool; pf: Eq.{1} Bool final t.1.0 t.0);
+
+fn order_same(t: &mut (bool, bool, Eq.{1} Bool #1 #0)) -> (result: val bool);
+
 fn first_of(t: &(bool, bool)) -> (result: val bool; pf: Eq.{1} Bool result t.0);
+
+fn either(m: &mut Merged<bool, bool>) -> (result: val bool; pf: Eq.{1} Bool final m.%left m.%right);
+
+fn either_and(m: &mut Merged<bool, bool>, n: &mut bool) -> (result: val bool);
+
+fn either_pairs(m: &mut (Merged<bool, bool>, Merged<bool, bool>)) -> (result: val bool);
+
+fn both_of(m: &Merged<bool, bool>) -> (result: val bool; pf: Eq.{1} Bool result m.%right);
+
+fn flip(b: &mut bool) -> (result: val bool; pf: Eq.{1} Bool final b b);
+
+fn any_of<T: ?Discard>(t: &T) -> (result: val bool);
 
 fn takes_true<; p: True>() -> (result: val bool);
 
@@ -55,11 +73,11 @@ fn pair_get(x: &Pair) -> (result: val bool) {
     return (copy x.a)
 }
 
-fn array_get<T: Flag; N: PSigma.{1, 0} Nat u64.fits>(x: &[T; N]) -> (result: val bool) {
+fn array_get<T: Flag, const N: usize>(x: &[T; N]) -> (result: val bool) {
     return (true)
 }
 
-fn main<; M: PSigma.{1, 0} Nat u64.fits>(p: [Pair; M]) -> (result: val bool) {
+fn main<const M: usize>(p: [Pair; M]) -> (result: val bool) {
     var r: bool;
     r := Flag<[Pair; M]>::get(&p);
     return (copy r)

@@ -1,13 +1,17 @@
-use super::{Decl, Job, Kind, Shared};
+use super::{Decl, Helper, Job, Kind, Shared};
 use crate::abi::{self, Abi, Pass};
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{self, InstBuilder, MemFlagsData, StackSlotData, StackSlotKind, types};
-use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Switch};
+use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Switch, Variable};
+use proverb_codegen::native_layout::most_elements;
 use proverb_codegen::{Binding, Result};
 use proverb_erase::*;
 use std::collections::{HashMap, HashSet};
 
 const MAX_INLINE_BYTES: u32 = 16;
+
+/// The alignment of a frame, and so of any stack slot in it.
+const FRAME_ALIGN: u32 = 16;
 
 /// Read every chunk before returning the first write, including for
 /// overlapping places. Cranelift's small-copy helpers can import libc
@@ -42,6 +46,8 @@ struct Lower<'a, 'b> {
     refs: HashMap<cranelift_module::FuncId, ir::FuncRef>,
     loops: HashMap<usize, (ir::Block, ir::Block)>,
     breaks: HashSet<usize>,
+    /// The address of the thread's `[base, top]`, from the function's start.
+    scratch: Option<Variable>,
 }
 impl Lower<'_, '_> {
     fn scalar(&self, t: TypeId) -> Option<ir::Type> {
@@ -50,17 +56,34 @@ impl Lower<'_, '_> {
     fn type_id(&self, t: Type) -> TypeId {
         self.shared.type_ids[&t]
     }
+    /// The address of a value with no bytes.
+    fn no_bytes(&mut self) -> ir::Value {
+        let at = proverb_codegen::native_layout::no_bytes_address(self.shared.p);
+        self.b.ins().iconst(types::I64, at.cast_signed())
+    }
     fn stack(&mut self, t: TypeId) -> Result<ir::Value> {
-        if self.shared.layouts[t.0].size == 0 {
-            return Ok(self.b.ins().iconst(types::I64, 0));
+        let layout = &self.shared.layouts[t.0];
+        if layout.size == 0 {
+            return Ok(self.no_bytes());
         }
-        let size = crate::layout::align(self.shared.layouts[t.0].size, 8)?;
+        // A slot is aligned to no more than the frame. A value aligned to
+        // more is placed inside a larger slot, by its address.
+        let align = layout.align.max(8);
+        let slack = align.saturating_sub(FRAME_ALIGN);
+        let size = crate::layout::align(layout.size, 8)?
+            .checked_add(slack)
+            .ok_or("native layout overflow")?;
         let slot = self.b.create_sized_stack_slot(StackSlotData::new(
             StackSlotKind::ExplicitSlot,
             size,
-            3,
+            align.min(FRAME_ALIGN).ilog2() as u8,
         ));
-        Ok(self.b.ins().stack_addr(types::I64, slot, 0))
+        let at = self.b.ins().stack_addr(types::I64, slot, 0);
+        if slack == 0 {
+            return Ok(at);
+        }
+        let up = self.b.ins().iadd_imm_s(at, i64::from(slack));
+        Ok(self.b.ins().band_imm_s(up, -i64::from(align)))
     }
     fn offset(&mut self, base: ir::Value, offset: u32) -> ir::Value {
         if offset == 0 {
@@ -133,6 +156,28 @@ impl Lower<'_, '_> {
             self.copy(ptr, value.value, self.shared.layouts[value.ty.0].size);
         }
     }
+    /// The type of the tag that the enum of type `ty` stores.
+    fn tag(&self, ty: TypeId) -> types::Type {
+        let Type::Enum(e) = self.shared.p.types[ty.0] else {
+            unreachable!("verified enum")
+        };
+        types::Type::int(self.shared.p.tag_bits(e) as u16).expect("verified tag")
+    }
+    /// The variant of the enum of type `ty` at `ptr`, as wide as its tag, or
+    /// an `i32` if it has none.
+    fn variant(&mut self, ptr: ir::Value, ty: TypeId) -> ir::Value {
+        let flags = MemFlagsData::new();
+        let Some(null) = self.shared.layouts[ty.0].null else {
+            let tag = self.tag(ty);
+            return self.b.ins().load(tag, flags, ptr, 0);
+        };
+        let pointer = self.b.ins().load(types::I64, flags, ptr, 0);
+        let is_null = self.b.ins().icmp_imm_u(IntCC::Equal, pointer, 0);
+        let (null, full) = (null as i64, 1 - null as i64);
+        let null = self.b.ins().iconst(types::I32, null);
+        let full = self.b.ins().iconst(types::I32, full);
+        self.b.ins().select(is_null, null, full)
+    }
     /// The address of a place and its type.
     fn place(&mut self, place: &Place) -> (ir::Value, TypeId) {
         let (mut base, mut ty) = match place.root {
@@ -155,6 +200,8 @@ impl Lower<'_, '_> {
                         self.shared.p.project(ty, proj).unwrap(),
                     )
                 }
+                // the first field of the struct that the enum is in C
+                Proj::Tag => (base, self.shared.p.project(ty, proj).unwrap()),
                 Proj::Payload { variant, field } => {
                     let offset = self.shared.layouts[ty.0].variants[variant][field];
                     (
@@ -167,23 +214,25 @@ impl Lower<'_, '_> {
         (base, ty)
     }
     /// The addresses of the slot stack's base and top.
-    fn slot_stack(&mut self) -> (ir::Value, ir::Value) {
-        let (base, top) = self
-            .shared
-            .slot_stack
-            .expect("verified program uses the slot stack");
-        // A separately linked JIT unit reaches the image's globals through
-        // the GOT. They can be arbitrarily far from this function.
-        let colocated = self.shared.imports.is_some();
-        (
-            self.data_address(base, colocated),
-            self.data_address(top, colocated),
-        )
+    /// Where this thread keeps its slots, as the address of its `[base, top]`.
+    fn slot_stack(&mut self) -> ir::Value {
+        if let Some(state) = self.scratch {
+            return self.b.use_var(state);
+        }
+        let bytes = proverb_erase::SLOT_STACK_BYTES.cast_signed();
+        let bytes = self.b.ins().iconst(types::I64, bytes);
+        self.helper(Helper::Scratch, &[bytes])
+    }
+    fn helper(&mut self, helper: Helper, args: &[ir::Value]) -> ir::Value {
+        let shared = self.shared;
+        let helpers = shared.helpers.as_ref();
+        let decl = helpers.expect("declared for this program").get(helper);
+        self.raw_call(decl, args)[0]
     }
     fn static_address(&mut self, id: usize) -> ir::Value {
-        match self.shared.statics[id] {
-            Some((id, colocated)) => self.data_address(id, colocated),
-            None => self.b.ins().iconst(types::I64, 0),
+        match self.shared.statics.get(id) {
+            Some(&(id, colocated)) => self.data_address(id, colocated),
+            None => self.no_bytes(),
         }
     }
     fn index(&mut self, ix: Index) -> ir::Value {
@@ -208,7 +257,7 @@ impl Lower<'_, '_> {
     fn element(&mut self, base: ir::Value, ty: TypeId, ix: Index) -> (ir::Value, TypeId) {
         let (base, t) = match self.shared.p.types[ty.0] {
             Type::Array(t, _) => (base, t),
-            Type::Slice(t) => (
+            Type::Slice(t) | Type::Pointer(t) => (
                 self.b.ins().load(types::I64, MemFlagsData::new(), base, 0),
                 t,
             ),
@@ -216,7 +265,7 @@ impl Lower<'_, '_> {
         };
         let stride = self.shared.layouts[t.0].size;
         if stride == 0 {
-            return (self.b.ins().iconst(types::I64, 0), t);
+            return (self.no_bytes(), t);
         }
         let ix = self.index(ix);
         let stride = self.b.ins().iconst(types::I64, i64::from(stride));
@@ -616,12 +665,20 @@ impl Lower<'_, '_> {
             Operand::Function(id) => {
                 let f = &self.shared.p.functions[id];
                 let ty = self.type_id(f.pointer_type());
-                let r = self.reference(self.shared.functions[id].as_ref().unwrap());
+                let r = self.reference(self.shared.functions.get(id).unwrap());
                 Value {
                     ty,
                     value: self.b.ins().func_addr(types::I64, r),
                 }
             }
+            Operand::ForeignFn(id) => {
+                let r = self.reference(&self.shared.foreign[&id]);
+                Value {
+                    ty: self.type_id(Type::ForeignFn),
+                    value: self.b.ins().func_addr(types::I64, r),
+                }
+            }
+            Operand::Address(_) => unreachable!("only the value of a static has it"),
             Operand::Read(ref p) => {
                 let (ptr, ty) = self.place(p);
                 self.load(ptr, ty)
@@ -637,6 +694,13 @@ impl Lower<'_, '_> {
             Operand::Bool(b) => Value {
                 ty: self.type_id(Type::Bool),
                 value: self.b.ins().iconst(types::I8, i64::from(b)),
+            },
+            Operand::IsPointer(t) => Value {
+                ty: self.type_id(Type::Bool),
+                value: self
+                    .b
+                    .ins()
+                    .iconst(types::I8, i64::from(self.shared.p.is_pointer(t))),
             },
             Operand::Unit => Value {
                 ty: self.type_id(Type::Unit),
@@ -708,14 +772,14 @@ impl Lower<'_, '_> {
         self.b.ins().symbol_value(types::I64, global)
     }
     fn abort(&mut self, message: usize) {
-        if let Some(imports) = self.shared.imports {
+        if let Some(fputs) = &self.shared.fputs {
             let addr = self.data_address(self.shared.messages[message].0, true);
             let stderr = self.data_address(self.shared.stderr.unwrap(), false);
             let stream = self
                 .b
                 .ins()
                 .load(types::I64, MemFlagsData::new(), stderr, 0);
-            self.raw_call(&imports.fputs, &[addr, stream]);
+            self.raw_call(fputs, &[addr, stream]);
             self.raw_call(&self.shared.abort, &[]);
         } else {
             let payload = self.b.ins().iconst(types::I64, message as i64);
@@ -772,8 +836,31 @@ impl Lower<'_, '_> {
             .collect())
     }
     fn call(&mut self, decl: &Decl, result: TypeId, values: &[Value]) -> Result<Value> {
+        self.call_with(&decl.abi, result, values, |l, args| l.raw_call(decl, args))
+    }
+    /// The function at an address.
+    fn call_address(
+        &mut self,
+        address: ir::Value,
+        abi: Abi,
+        result: TypeId,
+        values: &[Value],
+    ) -> Result<Value> {
+        let sig = self.b.func.import_signature(abi.sig.clone());
+        self.call_with(&abi, result, values, |l, args| {
+            let call = l.b.ins().call_indirect(sig, address, args);
+            l.b.inst_results(call).to_vec()
+        })
+    }
+    fn call_with(
+        &mut self,
+        abi: &Abi,
+        result: TypeId,
+        values: &[Value],
+        call: impl FnOnce(&mut Self, &[ir::Value]) -> Vec<ir::Value>,
+    ) -> Result<Value> {
         let mut args = Vec::new();
-        let out = if decl.abi.sret {
+        let out = if abi.sret {
             Some(self.stack(result)?)
         } else {
             None
@@ -781,16 +868,17 @@ impl Lower<'_, '_> {
         if let Some(ptr) = out {
             args.push(ptr);
         }
-        for (value, pass) in values.iter().zip(&decl.abi.args) {
+        for (value, pass) in values.iter().zip(&abi.args) {
             match pass {
                 Pass::Scalar(_) | Pass::Pointer => args.push(value.value),
                 Pass::Chunks(n) => args.extend(self.chunks(*value, *n)?),
+                Pass::ForeignSlice => args.extend(self.foreign_parts(*value)),
                 Pass::Stack(_) => args.push(self.padded(*value)?),
                 Pass::Void => (),
             }
         }
-        let returned = self.raw_call(decl, &args);
-        let value = match decl.abi.result {
+        let returned = call(self, &args);
+        let value = match abi.result {
             Pass::Pointer => self.load(out.unwrap(), result),
             Pass::Scalar(_) => Value {
                 ty: result,
@@ -809,9 +897,39 @@ impl Lower<'_, '_> {
                 }
                 self.load(ptr, result)
             }
+            Pass::ForeignSlice => {
+                let ptr = self.stack(result)?;
+                self.foreign_slice(ptr, result, returned[0], returned[1]);
+                self.load(ptr, result)
+            }
             Pass::Stack(_) => unreachable!(),
         };
         Ok(value)
+    }
+    /// The address and the length by which C knows a slice.
+    fn foreign_parts(&mut self, slice: Value) -> [ir::Value; 2] {
+        let (flags, ptr) = (MemFlagsData::new(), slice.value);
+        let elements = self.b.ins().load(types::I64, flags, ptr, 0);
+        let elements = self.not_null(slice.ty, elements);
+        [elements, self.b.ins().load(types::I64, flags, ptr, 8)]
+    }
+    /// The elements of a slice that is empty where they are null: neither side
+    /// of a foreign call sees null (`foreign.borrow.empty`).
+    fn not_null(&mut self, slice: TypeId, elements: ir::Value) -> ir::Value {
+        let Type::Slice(element) = self.shared.p.types[slice.0] else {
+            unreachable!()
+        };
+        let align = i64::from(self.shared.layouts[element.0].align);
+        let aligned = self.b.ins().iconst(types::I64, align);
+        self.b.ins().select(elements, elements, aligned)
+    }
+    /// What C sees of a value (`Program::c_value`), which starts at the
+    /// value's address.
+    fn as_c(&mut self, value: Value) -> Value {
+        match self.shared.p.c_value(value.ty) {
+            (path, seen) if !path.is_empty() => self.load(value.value, seen),
+            _ => value,
+        }
     }
     fn return_(&mut self, value: Value) -> Result<()> {
         let returned = match self.abi.result {
@@ -822,10 +940,24 @@ impl Lower<'_, '_> {
             }
             Pass::Chunks(n) => self.chunks(value, n)?,
             Pass::Void => vec![],
+            Pass::ForeignSlice => self.foreign_parts(value).to_vec(),
             Pass::Stack(_) => unreachable!(),
         };
         self.b.ins().return_(&returned);
         Ok(())
+    }
+    /// The slice that C passes as an address and a length. C may pass null for
+    /// an empty one (`foreign.borrow.empty`), and no Proverb pointer is null.
+    /// One with more bytes than an object can have stops here.
+    fn foreign_slice(&mut self, slice: ir::Value, ty: TypeId, elements: ir::Value, len: ir::Value) {
+        if let Some(most) = most_elements(self.shared.p, self.shared.layouts, ty) {
+            let most = self.b.ins().iconst(types::I64, most);
+            let fits = self.b.ins().icmp(IntCC::UnsignedLessThanOrEqual, len, most);
+            self.require(fits, 15);
+        }
+        let elements = self.not_null(ty, elements);
+        self.b.ins().store(MemFlagsData::new(), elements, slice, 0);
+        self.b.ins().store(MemFlagsData::new(), len, slice, 8);
     }
     fn arguments(&mut self) -> Vec<Value> {
         self.f
@@ -901,7 +1033,6 @@ impl Lower<'_, '_> {
                 let a = self.index(*lo);
                 let b = self.index(*hi);
                 let len = self.b.ins().isub(b, a);
-                let len = self.b.ins().ireduce(types::I32, len);
                 let ptr = self.stack(expected)?;
                 self.b.ins().store(MemFlagsData::new(), base, ptr, 0);
                 self.b.ins().store(MemFlagsData::new(), len, ptr, 8);
@@ -910,17 +1041,12 @@ impl Lower<'_, '_> {
                     value: ptr,
                 }
             }
-            proverb_erase::Value::Len(p, bits) => {
+            proverb_erase::Value::Len(p, _) => {
                 let (ptr, ty) = self.place(p);
                 let value = match self.shared.p.types[ty.0] {
-                    Type::Array(_, n) => self.b.ins().iconst(types::I32, n as i64),
-                    Type::Slice(_) => self.b.ins().load(types::I32, MemFlagsData::new(), ptr, 8),
+                    Type::Array(_, n) => self.b.ins().iconst(types::I64, n as i64),
+                    Type::Slice(_) => self.b.ins().load(types::I64, MemFlagsData::new(), ptr, 8),
                     _ => unreachable!(),
-                };
-                let value = if *bits == 64 {
-                    self.b.ins().uextend(types::I64, value)
-                } else {
-                    value
                 };
                 Value {
                     ty: expected,
@@ -1128,7 +1254,7 @@ impl Lower<'_, '_> {
                     })
                     .collect::<Vec<_>>();
                 self.call(
-                    self.shared.functions[*id].as_ref().unwrap(),
+                    self.shared.functions.get(*id).unwrap(),
                     self.shared.p.functions[*id].result,
                     &values,
                 )?
@@ -1148,9 +1274,11 @@ impl Lower<'_, '_> {
                 let ty = self.type_id(Type::Enum(*e));
                 let ptr = self.stack(ty)?;
                 self.zero(ptr, self.shared.layouts[ty.0].size);
-                // a union stores no tag (`types.union`)
-                if !self.shared.p.enums[*e].untagged {
-                    let tag = self.b.ins().iconst(types::I32, *variant as i64);
+                // a union stores no tag (`types.union`), and the zeroed
+                // pointer of a nullable enum is already null
+                if !self.shared.p.enums[*e].untagged && self.shared.layouts[ty.0].null.is_none() {
+                    let bits = self.tag(ty);
+                    let tag = self.b.ins().iconst(bits, *variant as i64);
                     self.b.ins().store(MemFlagsData::new(), tag, ptr, 0);
                 }
                 for (i, field) in fields.iter().enumerate() {
@@ -1181,18 +1309,17 @@ impl Lower<'_, '_> {
             proverb_erase::Value::Slot(size, align) => {
                 let size = self.operand(size).value;
                 let align = self.operand(align).value;
-                let (base, top) = self.slot_stack();
-                let mark = self.b.ins().load(types::I64, MemFlagsData::new(), top, 0);
-                let bump = self.b.ins().iadd(mark, align);
+                let state = self.slot_stack();
+                let base = (self.b.ins()).load(types::I64, MemFlagsData::new(), state, 0);
+                let mark = (self.b.ins()).load(types::I64, MemFlagsData::new(), state, 8);
+                // Aligned by its address, whatever the base is aligned to.
+                let bump = self.b.ins().iadd(base, mark);
+                let bump = self.b.ins().iadd(bump, align);
                 let bump = self.b.ins().iadd_imm_s(bump, -1);
                 let mask = self.b.ins().ineg(align);
-                let at = self.b.ins().band(bump, mask);
+                let place = self.b.ins().band(bump, mask);
+                let at = self.b.ins().isub(place, base);
                 let bytes = proverb_erase::SLOT_STACK_BYTES as i64;
-                let big = self.b.ins().icmp_imm_u(
-                    IntCC::UnsignedGreaterThan,
-                    align,
-                    proverb_erase::SLOT_ALIGN as i64,
-                );
                 let past = self
                     .b
                     .ins()
@@ -1200,23 +1327,79 @@ impl Lower<'_, '_> {
                 let limit = self.b.ins().iconst(types::I64, bytes);
                 let room = self.b.ins().isub(limit, at);
                 let over = self.b.ins().icmp(IntCC::UnsignedGreaterThan, size, room);
-                let bad = self.b.ins().bor(big, past);
-                let bad = self.b.ins().bor(bad, over);
+                let bad = self.b.ins().bor(past, over);
                 let ok = self.b.ins().bxor_imm_u(bad, 1);
                 self.require(ok, 14);
                 let end = self.b.ins().iadd(at, size);
-                self.b.ins().store(MemFlagsData::new(), end, top, 0);
+                self.b.ins().store(MemFlagsData::new(), end, state, 8);
                 Value {
                     ty: expected,
-                    value: self.b.ins().iadd(base, at),
+                    value: place,
                 }
             }
+            proverb_erase::Value::IsNull(o) => {
+                let p = self.operand(o).value;
+                Value {
+                    ty: expected,
+                    value: self.b.ins().icmp_imm_s(IntCC::Equal, p, 0),
+                }
+            }
+            proverb_erase::Value::TryAlloc(size, align) => {
+                let aligned_alloc = self.shared.aligned_alloc.as_ref();
+                let aligned_alloc = aligned_alloc.expect("declared for an allocation");
+                let size = self.operand(size).value;
+                let align = self.operand(align).value;
+                let word = self.b.ins().iconst(types::I64, 8);
+                let align = self.b.ins().umax(align, word);
+                let mask = self.b.ins().iadd_imm_s(align, -1);
+                let sum = self.b.ins().iadd(size, mask);
+                let keep = self.b.ins().bnot(mask);
+                let n = self.b.ins().band(sum, keep);
+                // Rounding a positive byte count past usize::MAX gives zero.
+                let fits = self.b.ins().icmp_imm_s(IntCC::SignedGreaterThan, n, 0);
+                let alloc = self.b.create_block();
+                let done = self.b.create_block();
+                let ptr = self.b.append_block_param(done, types::I64);
+                let null = self.b.ins().iconst(types::I64, 0);
+                self.b.ins().brif(fits, alloc, &[], done, &[null.into()]);
+                self.b.switch_to_block(alloc);
+                let p = self.raw_call(aligned_alloc, &[align, n])[0];
+                self.b.ins().jump(done, &[p.into()]);
+                self.b.switch_to_block(done);
+                Value {
+                    ty: expected,
+                    value: ptr,
+                }
+            }
+            proverb_erase::Value::StartThread(run, arg) => {
+                let run = self.operand(run).value;
+                let arg = self.operand(arg).value;
+                Value {
+                    ty: expected,
+                    value: self.helper(Helper::Start, &[run, arg]),
+                }
+            }
+            proverb_erase::Value::JoinThread(thread) => {
+                let thread = self.operand(thread).value;
+                Value {
+                    ty: expected,
+                    value: self.helper(Helper::Join, &[thread]),
+                }
+            }
+            proverb_erase::Value::EmptyPtr => Value {
+                ty: expected,
+                value: self.no_bytes(),
+            },
+            proverb_erase::Value::NullPtr => Value {
+                ty: expected,
+                value: self.b.ins().iconst(types::I64, 0),
+            },
             proverb_erase::Value::SlotMark => {
-                let (_, top) = self.slot_stack();
+                let state = self.slot_stack();
                 Value {
                     // the host's `usize`: this backend builds for the host
                     ty: self.type_id(self.shared.p.usize_type()),
-                    value: self.b.ins().load(types::I64, MemFlagsData::new(), top, 0),
+                    value: (self.b.ins()).load(types::I64, MemFlagsData::new(), state, 8),
                 }
             }
             proverb_erase::Value::Offset(base, bytes) => {
@@ -1229,19 +1412,31 @@ impl Lower<'_, '_> {
             }
         })
     }
+    /// Store the value that an atomic step found.
+    fn store_old(&mut self, old: &Option<Place>, ty: TypeId, value: ir::Value) {
+        if let Some(old) = old {
+            let (to, _) = self.place(old);
+            self.store(to, Value { ty, value });
+        }
+    }
     /// Return whether control can reach the following statement.
     fn stmt(&mut self, id: StmtId) -> Result<bool> {
         match &self.f.statements[id.0] {
+            Stmt::Free(o) => {
+                let free = self.shared.free.as_ref().expect("declared for a release");
+                let p = self.operand(o).value;
+                self.raw_call(free, &[p]);
+            }
             Stmt::SlotRelease(mark) => {
                 let mark = self.operand(mark).value;
-                let (_, top) = self.slot_stack();
-                self.b.ins().store(MemFlagsData::new(), mark, top, 0);
+                let state = self.slot_stack();
+                self.b.ins().store(MemFlagsData::new(), mark, state, 8);
             }
             Stmt::CopyBytes(dst, src, n) => {
                 let dst = self.operand(dst).value;
                 let src = self.operand(src).value;
                 let n = self.operand(n).value;
-                // A zero-sized generic value can have a null address.
+                // A zero-sized generic value has an address of no object.
                 // libc memcpy requires valid pointers even for length zero.
                 let copy = self.b.create_block();
                 let done = self.b.create_block();
@@ -1263,6 +1458,75 @@ impl Lower<'_, '_> {
                 self.b.call_memmove(self.shared.target, dst, src, n);
                 self.b.ins().jump(done, &[]);
                 self.b.switch_to_block(done);
+            }
+            // Cranelift's atomic steps are all sequentially consistent, which
+            // is every order's step or a stronger one.
+            Stmt::Fence(_) => {
+                self.b.ins().fence();
+            }
+            Stmt::Atomic {
+                op, old, at, value, ..
+            } => {
+                let value = value.as_ref().map(|v| self.operand(v).value);
+                let (ptr, ty) = self.place(at);
+                let flags = MemFlagsData::new();
+                let Some(value) = value else {
+                    let t = self.scalar(ty).ok_or("an atomic step on a wide value")?;
+                    let found = self.b.ins().atomic_load(t, flags, ptr);
+                    self.store_old(old, ty, found);
+                    return Ok(true);
+                };
+                let signed = matches!(
+                    self.shared.p.types[ty.0],
+                    Type::Integer { signed: true, .. }
+                );
+                use ir::AtomicRmwOp as R;
+                let rmw = match op {
+                    AtomicOp::Store => {
+                        self.b.ins().atomic_store(flags, value, ptr);
+                        return Ok(true);
+                    }
+                    AtomicOp::Swap => R::Xchg,
+                    AtomicOp::Add => R::Add,
+                    AtomicOp::Sub => R::Sub,
+                    AtomicOp::And => R::And,
+                    AtomicOp::Or => R::Or,
+                    AtomicOp::Xor => R::Xor,
+                    AtomicOp::Min if signed => R::Smin,
+                    AtomicOp::Min => R::Umin,
+                    AtomicOp::Max if signed => R::Smax,
+                    AtomicOp::Max => R::Umax,
+                    AtomicOp::Load | AtomicOp::CompareExchange | AtomicOp::Fence => {
+                        return Err("an atomic step with a value it doesn't take".into());
+                    }
+                };
+                let t = self.scalar(ty).ok_or("an atomic step on a wide value")?;
+                let found = self.b.ins().atomic_rmw(t, flags, rmw, ptr, value);
+                self.store_old(old, ty, found);
+            }
+            Stmt::CompareExchange {
+                done,
+                old,
+                at,
+                expected,
+                new,
+                ..
+            } => {
+                let expected = self.operand(expected).value;
+                let new = self.operand(new).value;
+                let (ptr, ty) = self.place(at);
+                let flags = MemFlagsData::new();
+                let found = self.b.ins().atomic_cas(flags, ptr, expected, new);
+                let same = self.b.ins().icmp(IntCC::Equal, found, expected);
+                let (to, bool) = self.place(done);
+                self.store(
+                    to,
+                    Value {
+                        ty: bool,
+                        value: same,
+                    },
+                );
+                self.store_old(&Some(old.clone()), ty, found);
             }
             Stmt::SetBytes(dst, b, n) => {
                 let dst = self.operand(dst).value;
@@ -1325,7 +1589,7 @@ impl Lower<'_, '_> {
                     }
                     _ => unreachable!(),
                 };
-                let tag = self.b.ins().load(types::I32, MemFlagsData::new(), saved, 0);
+                let tag = self.variant(saved, ty);
                 let join = self.b.create_block();
                 let invalid = self.b.create_block();
                 let blocks = arms
@@ -1353,7 +1617,7 @@ impl Lower<'_, '_> {
                             Value {
                                 ty: field,
                                 value: if self.shared.layouts[t.0].size == 0 {
-                                    self.b.ins().iconst(types::I64, 0)
+                                    self.no_bytes()
                                 } else {
                                     ptr
                                 },
@@ -1424,13 +1688,44 @@ impl Lower<'_, '_> {
         }
         Ok(true)
     }
+    /// What C gives for these parameters, as a value of the result's type. C
+    /// takes and gives the part of a value that it sees.
+    fn foreign_call(
+        &mut self,
+        args: &[Value],
+        call: impl FnOnce(&mut Self, TypeId, &[Value]) -> Result<Value>,
+    ) -> Result<Value> {
+        let p = self.shared.p;
+        let args = args
+            .iter()
+            .zip(self.f.c_params())
+            .map(|(&arg, param)| match param.mode {
+                Mode::Value => self.as_c(arg),
+                _ => arg,
+            })
+            .collect::<Vec<_>>();
+        let (path, seen) = p.c_value(self.f.result);
+        let value = call(self, seen, &args)?;
+        if path.is_empty() {
+            return Ok(value);
+        }
+        let ptr = self.stack(self.f.result)?;
+        self.store(ptr, value);
+        Ok(self.load(ptr, self.f.result))
+    }
     fn trusted(&mut self, id: usize) -> Result<()> {
         let args = self.arguments();
+        if self.f.through().is_some() {
+            let abi = Abi::c(self.shared.p, self.f, self.shared.layouts)?;
+            let value = self.foreign_call(&args[1..], |l, result, values| {
+                l.call_address(args[0].value, abi, result, values)
+            })?;
+            return self.return_(value);
+        }
         let value = match &self.shared.bindings[&self.f.name] {
             Binding::AllocU32 => {
                 let size = self.b.ins().iconst(types::I64, 4);
-                let ptr =
-                    self.raw_call(&self.shared.imports.expect("AOT runtime").malloc, &[size])[0];
+                let ptr = self.raw_call(&self.shared.imports[&id], &[size])[0];
                 let present = self.b.ins().icmp_imm_s(IntCC::NotEqual, ptr, 0);
                 self.require(present, 5);
                 Value {
@@ -1456,10 +1751,7 @@ impl Lower<'_, '_> {
                 self.require(fits, 5);
                 let keep = self.b.ins().bnot(mask);
                 let size = self.b.ins().band(sum, keep);
-                let ptr = self.raw_call(
-                    &self.shared.imports.expect("AOT runtime").aligned_alloc,
-                    &[args[0].value, size],
-                )[0];
+                let ptr = self.raw_call(&self.shared.imports[&id], &[args[0].value, size])[0];
                 let present = self.b.ins().icmp_imm_s(IntCC::NotEqual, ptr, 0);
                 self.require(present, 5);
                 Value {
@@ -1468,17 +1760,14 @@ impl Lower<'_, '_> {
                 }
             }
             Binding::Free => {
-                self.raw_call(
-                    &self.shared.imports.expect("AOT runtime").free,
-                    &[args[0].value],
-                );
+                self.raw_call(&self.shared.imports[&id], &[args[0].value]);
                 self.operand(&Operand::Unit)
             }
-            Binding::External(_) => self.call(
-                &self.shared.imports.expect("AOT runtime").external[&id],
-                self.f.result,
-                &args,
-            )?,
+            Binding::External(_) => {
+                let shared = self.shared;
+                let decl = &shared.imports[&id];
+                self.foreign_call(&args, |l, result, values| l.call(decl, result, values))?
+            }
         };
         self.return_(value)
     }
@@ -1490,6 +1779,7 @@ pub(super) fn function(func: &mut ir::Function, shared: &Shared<'_>, job: &Job) 
         | Kind::Export(id)
         | Kind::Entry(id)
         | Kind::Report(id) => id,
+        Kind::Helper(helper) => return super::helpers::define(func, shared, helper),
     };
     let f = &shared.p.functions[id];
     let mut context = FunctionBuilderContext::new();
@@ -1518,6 +1808,7 @@ pub(super) fn function(func: &mut ir::Function, shared: &Shared<'_>, job: &Job) 
                 }
             })
             .collect(),
+        scratch: None,
     };
     if !matches!(job.kind, Kind::Entry(_) | Kind::Report(_)) {
         for l in &f.locals {
@@ -1532,6 +1823,11 @@ pub(super) fn function(func: &mut ir::Function, shared: &Shared<'_>, job: &Job) 
         }
         let ptr = lower.locals[a.local.0];
         let ty = f.locals[a.local.0].ty;
+        if matches!(pass, Pass::ForeignSlice) {
+            lower.foreign_slice(ptr, ty, params[next], params[next + 1]);
+            next += 2;
+            continue;
+        }
         if a.mode != Mode::Value {
             lower.locals[a.local.0] = params[next];
             next += 1;
@@ -1539,6 +1835,12 @@ pub(super) fn function(func: &mut ir::Function, shared: &Shared<'_>, job: &Job) 
         }
         match pass {
             Pass::Scalar(_) => {
+                // what C sees of a value starts at the value's address
+                let ty = if matches!(job.kind, Kind::Export(_)) {
+                    shared.p.c_value(ty).1
+                } else {
+                    ty
+                };
                 lower.store(
                     ptr,
                     Value {
@@ -1561,18 +1863,24 @@ pub(super) fn function(func: &mut ir::Function, shared: &Shared<'_>, job: &Job) 
                 }
                 next += n;
             }
-            Pass::Void => unreachable!(),
+            Pass::Void | Pass::ForeignSlice => unreachable!(),
         }
     }
     match job.kind {
         Kind::Core(_) => {
+            if f.uses_slot_stack() {
+                let state = lower.slot_stack();
+                let scratch = lower.b.declare_var(types::I64);
+                lower.b.def_var(scratch, state);
+                lower.scratch = Some(scratch);
+            }
             if lower.stmt(f.body.unwrap())? {
                 lower.abort(7);
             }
         }
         Kind::Trusted(id) => lower.trusted(id)?,
         Kind::Report(id) => {
-            let result = lower.call(shared.functions[id].as_ref().unwrap(), f.result, &[])?;
+            let result = lower.call(shared.functions.get(id).unwrap(), f.result, &[])?;
             let failed = lower
                 .b
                 .ins()
@@ -1588,7 +1896,7 @@ pub(super) fn function(func: &mut ir::Function, shared: &Shared<'_>, job: &Job) 
             lower.b.ins().return_(&[word]);
         }
         Kind::Entry(id) => {
-            let value = lower.call(shared.functions[id].as_ref().unwrap(), f.result, &[])?;
+            let value = lower.call(shared.functions.get(id).unwrap(), f.result, &[])?;
             let status = if shared.p.types[f.result.0] == Type::Unit {
                 lower.b.ins().iconst(types::I32, 0)
             } else {
@@ -1597,9 +1905,11 @@ pub(super) fn function(func: &mut ir::Function, shared: &Shared<'_>, job: &Job) 
             };
             lower.b.ins().return_(&[status]);
         }
+        Kind::Helper(_) => unreachable!("defined above"),
         Kind::Export(id) => {
             let args = lower.arguments();
-            let value = lower.call(shared.functions[id].as_ref().unwrap(), f.result, &args)?;
+            let value = lower.call(shared.functions.get(id).unwrap(), f.result, &args)?;
+            let value = lower.as_c(value);
             lower.return_(value)?;
         }
     }

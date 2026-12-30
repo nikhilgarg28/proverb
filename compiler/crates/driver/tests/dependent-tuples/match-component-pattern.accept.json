@@ -1,0 +1,11 @@
+{
+  "question": "May a `match` bind a dependent tuple's components with a tuple pattern, at run time and in a `gives`, where a later component's type names an earlier one?",
+  "spec": [
+    "types.tuple.dependent",
+    "logic.match.refine"
+  ],
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "struct R<n: Nat> { x: u8 }\n\nfn make() -> (r: Option<(n: Nat, raw: R<n>)>)\n    gives(@(match r { Some((n, _raw)) => n === 1, None => true }))\n{\n    let raw: R<1> = R { x: 3 };\n    Some((1, raw))\n}\n\nfn read(o: Option<(n: Nat, raw: R<n>)>) -> u8 {\n    match o {\n        Some((_n, raw)) => raw.x,\n        None => 0,\n    }\n}\n\nfn main() -> u8 {\n    read(make())\n}\n"
+  }
+}

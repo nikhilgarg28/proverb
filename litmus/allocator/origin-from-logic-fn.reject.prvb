@@ -1,0 +1,16 @@
+//~ question: May a C declaration name its block's origin by a constant that a logic function computes?
+//~ spec: env.fresh, mem.block
+//~ rfc: 0090
+
+use foundation::corp::{AllocId, Fresh};
+use std::mem::{INLINE, Ptr};
+
+logic fn hidden() -> AllocId { INLINE }
+const MINE: AllocId = hidden();
+
+import c "pool.h" {
+    trusted "takes back a block"
+    fn pool_put(p: Ptr<u8>, f: Fresh<{p.loc()}, 64, 16, MINE>); //~ error[P0290]: a stack block never goes back to C
+}
+
+fn main() {}

@@ -1,0 +1,17 @@
+{
+  "question": "Is a box rejected where the parameter takes the value itself?",
+  "spec": [
+    "ops.deref.explicit"
+  ],
+  "rfc": "0148",
+  "issue": "issues/deref.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "use std::boxed::Box;\nuse std::perm::{Abort, Heap};\n\nstruct Point { x: u32, y: u32 }\nfn width(p: &Point) -> (n: u32) gives(@(n === p.x)) { p.x }\nfn reset(p: &mut Point) gives(@(final!(p).x === 0)) { p.x = 0; }\n\nfn twice(n: u32) -> u32 { n }\nfn main() -> u32 needs(Heap, Abort) {\n    let b = Box::new(3u32);\n    let n = twice(b);\n    let k = b.into_inner();\n    if n == k { 0 } else { 1 }\n}\n"
+  },
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "write `b.*`"
+  }
+}

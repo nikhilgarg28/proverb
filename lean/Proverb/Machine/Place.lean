@@ -126,18 +126,13 @@ theorem replace_touches {m m2 : Mem S.Vs} {t : S.Vs.Ty} {a : Loc} {v old : S.Vs.
     the old value's go out. -/
 theorem replace_flow {m m2 : Mem S.Vs} {t : S.Vs.Ty} {a : Loc} {v old : S.Vs.V}
     (r : Replace m t a v old m2) (hm : m.wf) (d : Nat) :
-    ∃ z, join (recTotal S m d) (S.gst (S.Vs.ghost v) d) =
-      join (join (recTotal S m2 d) (S.gst (S.Vs.ghost old) d)) z := by
+    join (recTotal S m d) (S.gst (S.Vs.ghost v) d) =
+      join (recTotal S m2 d) (S.gst (S.Vs.ghost old) d) := by
   obtain ⟨m1, s1, s2⟩ := r
-  obtain ⟨z1, f1⟩ := step_flow (S := S) s1 hm d
-  obtain ⟨z2, f2⟩ := step_flow (S := S) s2 (s1.wf hm) d
+  have f1 := step_flow (S := S) s1 hm d
+  have f2 := step_flow (S := S) s2 (s1.wf hm) d
   simp only [moveIn, moveOut, Holding.empty_apply, unit] at f1 f2
-  refine ⟨join z1 z2, ?_⟩
-  rw [f1]
-  calc join (join (join (recTotal S m1 d) (S.gst (S.Vs.ghost old) d)) z1) (S.gst (S.Vs.ghost v) d)
-      = join (join (join (recTotal S m1 d) (S.gst (S.Vs.ghost v) d)) (S.gst (S.Vs.ghost old) d)) z1 := by
-        ac_rfl
-    _ = _ := by rw [f2]; ac_rfl
+  rw [f1, assoc, comm (S.gst (S.Vs.ghost old) d), ← assoc, f2]
 
 /-- A write allowed by `writes` keeps the global invariant. The program
     puts in the permission's stakes `X` and the new value, and gets back
@@ -158,7 +153,7 @@ theorem replace_step {w : World S} (hw : Inv S w) {c : Nat} {t : S.Vs.Ty} {a : L
   have wf2 : m2.wf := by
     obtain ⟨m1, s1, s2⟩ := r; exact s2.wf (s1.wf hm)
   refine ⟨wf2, fun d => ?_⟩
-  obtain ⟨z, fl⟩ := replace_flow (S := S) r hm d
+  have fl := replace_flow (S := S) r hm d
   simp only [Holding.join_apply]
   by_cases e : d = c
   · subst e
@@ -173,7 +168,7 @@ theorem replace_step {w : World S} (hw : Inv S w) {c : Nat} {t : S.Vs.Ty} {a : L
 
 /-- An implementation of `Place<T, a>` for a permission type `P`, at
     Corp `c`. `stakes` is the compiler's `stakes`, for every Corp. -/
-structure PlaceImpl (S : Setting) (c : Nat) (t : S.Vs.Ty) (a : Loc) (P : Type) where
+structure PlaceImpl (S : Setting) (c : Nat) (t : S.Vs.Ty) (a : Loc) (P : Type _) where
   stakes : P → Holding S.F
   ready : P → Prop
   /-- Defined when `ready`: the value the place holds. -/
@@ -183,7 +178,7 @@ structure PlaceImpl (S : Setting) (c : Nat) (t : S.Vs.Ty) (a : Loc) (P : Type) w
 /-- An implementation of `PlaceMut<T, a>`. `frame` is the compiler's
     `frame<C>`; `frame_keeps` is what it keeps: the Shares of every other
     Corp (so a write cannot change them). -/
-structure PlaceMutImpl (S : Setting) (c : Nat) (t : S.Vs.Ty) (a : Loc) (P : Type)
+structure PlaceMutImpl (S : Setting) (c : Nat) (t : S.Vs.Ty) (a : Loc) (P : Type _)
     extends PlaceImpl S c t a P where
   Fr : Type
   frame : P → Fr
@@ -197,7 +192,7 @@ structure PlaceMutImpl (S : Setting) (c : Nat) (t : S.Vs.Ty) (a : Loc) (P : Type
 
 /-- `via`: the place a ready permission yields holds `value`, in the real
     memory. -/
-theorem via_read {w : World S} (hw : Inv S w) {c : Nat} {t : S.Vs.Ty} {a : Loc} {P : Type}
+theorem via_read {w : World S} (hw : Inv S w) {c : Nat} {t : S.Vs.Ty} {a : Loc} {P : Type _}
     (I : PlaceImpl S c t a P) {s : P} {o : Holding S.F} (hr : I.ready s)
     (ho : w.own = join (I.stakes s) o) : observe w.mem t a = some (I.value s hr) := by
   have hc := hw.2 c
@@ -207,7 +202,7 @@ theorem via_read {w : World S} (hw : Inv S w) {c : Nat} {t : S.Vs.Ty} {a : Loc} 
 
 /-- Copying the value out of the place (`load`) does not fault, returns
     `value`, and changes nothing. -/
-theorem via_load {w : World S} (hw : Inv S w) {c : Nat} {t : S.Vs.Ty} {a : Loc} {P : Type}
+theorem via_load {w : World S} (hw : Inv S w) {c : Nat} {t : S.Vs.Ty} {a : Loc} {P : Type _}
     (I : PlaceImpl S c t a P) {s : P} {o : Holding S.F} (hr : I.ready s)
     (ho : w.own = join (I.stakes s) o) (hc : S.Vs.copyable (S.Vs.ghost (I.value s hr))) :
     Step w.mem (.load t a) (.val (I.value s hr)) w.mem ∧
@@ -222,7 +217,7 @@ theorem via_load {w : World S} (hw : Inv S w) {c : Nat} {t : S.Vs.Ty} {a : Loc} 
     permission `set s v` and the old value; and `set s v` is ready, holds
     `v`, and has the same frame, so it owns the same Shares of every other
     Corp. -/
-theorem via_write {w : World S} (hw : Inv S w) {c : Nat} {t : S.Vs.Ty} {a : Loc} {P : Type}
+theorem via_write {w : World S} (hw : Inv S w) {c : Nat} {t : S.Vs.Ty} {a : Loc} {P : Type _}
     (I : PlaceMutImpl S c t a P) {s : P} {v : S.Vs.V} {o : Holding S.F}
     (hr : I.ready s) (ht : S.Vs.hasTy v t)
     (ho : w.own = join (I.stakes s) (join (S.gst (S.Vs.ghost v)) o)) :
@@ -241,4 +236,65 @@ theorem via_write {w : World S} (hw : Inv S w) {c : Nat} {t : S.Vs.Ty} {a : Loc}
   obtain ⟨m1, s1, _⟩ := r
   exact take_val s1 rd
 
+-- A source write supplies a value of A. Only its image enters machine memory.
+-- Arbitrary readable and unready states are allowed. Both A and P stay small.
+structure TypedPlaceMut (S : Setting) (c : Nat) (t : S.Vs.Ty) (a : Loc) (A P : Type) where
+  read : PlaceImpl S c t a P
+  repr : A → S.Vs.V
+  typed : ∀ x, S.Vs.hasTy (repr x) t
+  set : P → A → P
+  ready : ∀ p x, read.ready (set p x)
+  result : ∀ p x, read.value (set p x) (ready p x) = repr x
+  frame : ∀ p x d, d ≠ c → read.stakes (set p x) d = read.stakes p d
+  write : ∀ p x, read.ready p →
+    writes S c t (read.stakes p c) a (repr x) (read.stakes (set p x) c)
+
+variable {c : Nat} {t : S.Vs.Ty} {a : Loc} {A P : Type}
+theorem via_write_typed {w : World S} (h : Inv S w) (I : TypedPlaceMut S c t a A P) (p : P) (x : A)
+    (hr : I.read.ready p) (o : Holding S.F)
+    (own : w.own = join (I.read.stakes p) (join (S.gst (S.Vs.ghost (I.repr x))) o)) :
+    (∃ m, Replace w.mem t a (I.repr x) (I.read.value p hr) m) ∧
+    ∀ old m, Replace w.mem t a (I.repr x) old m →
+      old = I.read.value p hr ∧
+      Inv S ⟨m, join (I.read.stakes (I.set p x)) (join (S.gst (S.Vs.ghost old)) o)⟩ ∧
+      observe m t a = some (I.repr x) := by
+  have rd := via_read h I.read hr own
+  obtain ⟨room,post⟩ := replace_step h (I.write p x hr) (I.frame p x) (I.typed x) own
+  refine ⟨replace_exists rd room (I.typed x),?_⟩
+  intro old m st
+  have k := post _ _ st
+  have back := via_read k I.read (I.ready p x) (o := join (S.gst (S.Vs.ghost old)) o) rfl
+  rw [I.result] at back
+  exact ⟨take_val st.choose_spec.1 rd,k,back⟩
+
+-- Any semantic implementation can be restricted to a small indexed
+-- representation closed under the selected writes. P need not be injective.
+def PlaceMutImpl.restrict {Q : Type _} (J : PlaceMutImpl S c t a Q)
+    (embed : P → Q) (repr : A → S.Vs.V) (ty : ∀ x, S.Vs.hasTy (repr x) t)
+    (set : P → A → P) (closed : ∀ p x, J.set (embed p) (repr x) = embed (set p x)) :
+    TypedPlaceMut S c t a A P where
+  read := {
+    stakes := fun p => J.stakes (embed p)
+    ready := fun p => J.ready (embed p)
+    value := fun p h => J.value (embed p) h
+    load_ok := fun p h => J.load_ok (embed p) h }
+  repr := repr
+  typed := ty
+  set := set
+  ready p x := by
+    change J.ready (embed (set p x))
+    rw [← closed]; exact J.set_ready _ _
+  result p x := by
+    change J.value (embed (set p x)) _ = _
+    have val : ∀ h, J.value (embed (set p x)) h = repr x := by
+      rw [← closed]; exact fun _ => J.set_value _ _
+    exact val _
+  frame p x d hd := by
+    change J.stakes (embed (set p x)) d = _
+    rw [← closed]
+    exact J.frame_keeps _ _ (J.set_frame _ _) d hd
+  write p x hr := by
+    change writes _ _ _ _ _ _ (J.stakes (embed (set p x)) c)
+    rw [← closed]
+    exact J.store_ok _ _ hr (ty x)
 end Proverb.Machine

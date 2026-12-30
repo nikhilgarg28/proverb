@@ -5,10 +5,10 @@
 use std::boxed::Box;
 
 #[derive(!Discard)]
-struct Dir<T> { tag: T, first: Option<Box<Entry<T>>> }
+struct Dir<T> { tag: T, first: Option<Box<Entry<T>, Malloc>> }
 
 #[derive(!Discard)]
-struct Entry<U> { tag: U, dir: Dir<U>, next: Option<Box<Entry<U>>> }
+struct Entry<U> { tag: U, dir: Dir<U>, next: Option<Box<Entry<U>, Malloc>> }
 
 fn empty<T>(tag: T) -> (d: Dir<T>) gives(@(d.first === None)) {
     Dir { tag, first: None }

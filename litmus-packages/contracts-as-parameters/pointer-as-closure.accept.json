@@ -1,0 +1,12 @@
+{
+  "question": "May a pointer without a contract be passed where a closure is expected?",
+  "spec": [
+    "fn.pointer.closure"
+  ],
+  "rfc": "0135",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn half(n: u32) -> u32 { n / 2 }\nfn ap(n: u32, k: |u32| -> u32) -> u32 { k(n) }\nfn f() -> u32 {\n    let t: fn(u32) -> u32 = half;\n    ap(1, t)\n}\n"
+  }
+}

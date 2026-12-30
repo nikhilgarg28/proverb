@@ -2,9 +2,11 @@
 struct Pair { a: bool, b: bool }
 
 #[plain]
-struct Tag<; a> { b: bool }
+struct Tag<; a: Nat> { b: bool }
 
 struct Same { a: bool, b: bool, c: bool, same: Eq.{1} Bool a b }
+
+struct Merged<A: ?Discard, B: ?Discard> { %left: A, %right: B }
 
 #[plain]
 struct Abort { _seal: () }
@@ -33,7 +35,23 @@ fn check(x: bool; h: Eq.{1} Bool x Bool.true) -> (result: val bool);
 
 fn order(t: &mut (bool, bool)) -> (result: val bool; pf: Eq.{1} Bool final t.0 t.1);
 
+fn order_inner(t: &mut (bool, (bool, bool))) -> (result: val bool; pf: Eq.{1} Bool final t.1.0 t.0);
+
+fn order_same(t: &mut (bool, bool, Eq.{1} Bool #1 #0)) -> (result: val bool);
+
 fn first_of(t: &(bool, bool)) -> (result: val bool; pf: Eq.{1} Bool result t.0);
+
+fn either(m: &mut Merged<bool, bool>) -> (result: val bool; pf: Eq.{1} Bool final m.%left m.%right);
+
+fn either_and(m: &mut Merged<bool, bool>, n: &mut bool) -> (result: val bool);
+
+fn either_pairs(m: &mut (Merged<bool, bool>, Merged<bool, bool>)) -> (result: val bool);
+
+fn both_of(m: &Merged<bool, bool>) -> (result: val bool; pf: Eq.{1} Bool result m.%right);
+
+fn flip(b: &mut bool) -> (result: val bool; pf: Eq.{1} Bool final b b);
+
+fn any_of<T: ?Discard>(t: &T) -> (result: val bool);
 
 fn takes_true<; p: True>() -> (result: val bool);
 
@@ -49,19 +67,13 @@ fn pair_get(x: &Pair) -> (result: val bool) {
     return (copy x.a)
 }
 
-fn main() -> (result: val u32; pf: Eq.{1} (PSigma.{1, 0} Nat u32.fits) result @6049775a) {
+fn main() -> (result: val u32; pf: Eq.{1} (PSigma.{1, 0} Nat u32.fits) result @295d6a76) {
     var a: [u32; 3];
     a := array<u32>[1u32, 2u32, 3u32];
     var o: u32;
-    o := replace(&mut a[1u64; @d09cd22a], 9u32);
-    return (copy o; @2136766a)
+    o := replace(&mut a[1u64; Nat.ble.sound 2 3 (Eq.refl.{1} Bool Bool.true)], 9u32);
+    return (copy o; @288002e3)
 }
 
-@dba93da2 := fun _: Nat.le 9 (Nat.add 9 #0) => Nat.le.step 9 (Nat.add 9 #1) #0
-@0f06667f := fun _: Nat => @dba93da2
-@9630a824 := Nat.rec.{0} (fun _: Nat => Nat.le 9 (Nat.add 9 #0)) (Nat.le.refl 9) @0f06667f 4294967286
-@6049775a := PSigma.mk.{1, 0} Nat u32.fits 9 @9630a824
-@60cf0b7e := fun _: Nat.le 2 (Nat.add 2 #0) => Nat.le.step 2 (Nat.add 2 #1) #0
-@4f22a492 := fun _: Nat => @60cf0b7e
-@d09cd22a := Nat.rec.{0} (fun _: Nat => Nat.le 2 (Nat.add 2 #0)) (Nat.le.refl 2) @4f22a492 1
-@2136766a := Eq.refl.{1} (PSigma.{1, 0} Nat u32.fits) @6049775a
+@295d6a76 := PSigma.mk.{1, 0} Nat u32.fits 9 (Nat.ble.sound 9 4294967295 (Eq.refl.{1} Bool Bool.true))
+@288002e3 := Eq.refl.{1} (PSigma.{1, 0} Nat u32.fits) @295d6a76

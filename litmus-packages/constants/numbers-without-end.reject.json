@@ -1,0 +1,19 @@
+{
+  "question": "Is a program rejected if constants give a function ever larger numbers?",
+  "spec": [
+    "gen.recursion"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "trait Next { const NEXT: usize; }\nstruct Step<const N: usize> {}\nimpl<const N: usize> Next for Step<N> { const NEXT: usize = if N < 1000000 { N + 1 } else { 0 }; }\nfn up<S: Next>(more: bool) -> u32 { if more { up<Step<S::NEXT>>(more) } else { 0 } }\nfn main() -> u32 { up<Step<0>>(false) }\n"
+  },
+  "unparsed": {
+    "app/src/main.prvb": "a trait constant without a value awaits its grammar"
+  },
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "more than 128 deep"
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "question": "May a function that returns `&str` give a text constant or a literal?",
+  "spec": [
+    "text.lit.bare"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "const NAME: Static<str> = \"north\";\nfn name() -> &str { NAME.get() }\nfn other(b: bool) -> &str { if b { \"east\" } else { \"west\" } }\nfn main() -> u32 { if name().len() == 5 { 0 } else { 1 } }\n"
+  }
+}

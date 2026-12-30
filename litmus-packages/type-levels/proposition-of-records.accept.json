@@ -1,0 +1,13 @@
+{
+  "question": "May `exists` range over records?",
+  "spec": [
+    "logic.level.param",
+    "core.kernel.level"
+  ],
+  "rfc": "0159",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use foundation::logical::Exists;\nuse foundation::typed::Rec;\n\nlogic fn some(r: Rec) -> @(exists |x: Rec| x === r) { Exists::Witness(r) @ _ }\n"
+  }
+}

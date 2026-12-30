@@ -1,0 +1,16 @@
+{
+  "question": "Is an initializer with a `match` rejected?",
+  "spec": [
+    "const.expr"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "const A: u32 = 3;\nconst TOP: u32 = match A { 3 => 1, _ => 0 };\nfn main() {}\n"
+  },
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "a constant cannot use `match`"
+  }
+}

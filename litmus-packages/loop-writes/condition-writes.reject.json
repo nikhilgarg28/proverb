@@ -1,0 +1,17 @@
+{
+  "question": "Does what the condition of a `while` writes count at the top of the body, in the first pass too?",
+  "spec": [
+    "elab.loop.writes"
+  ],
+  "rfc": "0132",
+  "issue": "issues/loop-forgets-writes-that-leave.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn small(m: u32) needs(@(m < 2)) { let _m = m; }\n\nfn next(m: &mut u32) -> bool { m = 9; true }\n\nfn f() {\n    let mut m = 0u32;\n    while next(&mut m) {\n        small(m);\n        return;\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "cannot prove the condition required by this call"
+  }
+}

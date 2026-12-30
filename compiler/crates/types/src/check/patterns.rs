@@ -5,19 +5,12 @@
 use super::usefulness::{self as u, Ctor, Int, Pat, Shape, Shapes, Usefulness, Witness};
 use super::{Fcx, and_list, is_pattern};
 use crate::codes;
-use crate::items::{AdtKind, Mode, Reader};
+use crate::constants::ConstValue;
+use crate::dropping::{Ending, ending};
+use crate::items::{AdtKind, Mode};
 use crate::ty::{IntTy, Kind, Store, Ty};
-use proverb_resolve::{Def, ItemId, ItemKind, LocalKind};
+use proverb_resolve::{Def, ItemId, LocalKind};
 use proverb_syntax::{Diagnostic, Kind as K, Node, Span};
-
-/// The values of a constant a pattern names, when its initializer is a
-/// literal or names another such constant.
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum ConstValue {
-    Int(i128),
-    Char(char),
-    Bool(bool),
-}
 
 /// What a pattern became: its reading, and whether it names a constant
 /// whose value is not known here. Such a pattern covers nothing, and is
@@ -129,7 +122,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             Kind::Any(_, body) => Shape::Single(vec![body]),
             Kind::Array(elem, len) => Shape::Slice {
                 elem,
-                len: len.and_then(crate::ArrayLen::literal).map(|n| n as usize),
+                len: self.kind(len).number().map(|n| n as usize),
             },
             Kind::Slice(elem) => Shape::Slice { elem, len: None },
             Kind::Adt(id, l) => {
@@ -173,10 +166,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
-    /// The value of a constant, when its initializer is a literal or names
-    /// another such constant.
+    /// The value of a constant, when it is known here.
     pub(crate) fn const_value(&self, id: ItemId) -> Option<ConstValue> {
-        const_value(&self.cx.reader, id)
+        crate::constants::const_value(&self.cx.reader, self.cx.sigs, id).ok()
     }
 
     /// A single value of type `ty` as a constructor.
@@ -201,24 +193,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
     fn literal_value(&self, p: Node<'_>) -> Option<ConstValue> {
         let negative = p.child(K::Minus).is_some();
         let tok = p.children().find(|c| c.kind() != K::Minus)?;
-        let text = tok.text(self.text);
-        match tok.kind() {
-            K::Int => {
-                let (v, _) = super::int_value(text)?;
-                let v = i128::try_from(v).ok()?;
-                Some(ConstValue::Int(if negative { -v } else { v }))
-            }
-            K::Char => proverb_syntax::lex::char_value(text).map(|c| {
-                if text.starts_with('b') {
-                    ConstValue::Int(c as i128)
-                } else {
-                    ConstValue::Char(c)
-                }
-            }),
-            K::True => Some(ConstValue::Bool(true)),
-            K::False => Some(ConstValue::Bool(false)),
-            _ => None,
-        }
+        crate::constants::scalar(tok, self.text, negative)
     }
 
     /// The value of a range end or a single name matched against: `None`
@@ -500,7 +475,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .collect();
         let len = parts.len();
         // a pattern of the wrong length for its array has been reported
-        if let Kind::Array(_, Some(crate::ArrayLen::Lit(n))) = self.kind(ty)
+        if let Kind::Array(_, n) = self.kind(ty)
+            && let Some(n) = self.kind(n).number()
             && (len as u64 > n || (rest.is_none() && len as u64 != n))
         {
             *opaque = true;
@@ -989,47 +965,18 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
-    /// Whether values of `ty` must be used exactly once
-    /// (`types.class.discard`): a type declared `!Discard`, or built of one.
+    /// Whether values of `ty` must be used exactly once: nothing lets one
+    /// go (`values.drop.discard`).
     pub(super) fn linear_ty(&mut self, ty: Ty) -> bool {
-        match self.kind(ty) {
-            Kind::Tuple(l) => {
-                let parts = self.tys.list(l).to_vec();
-                parts.into_iter().any(|t| self.linear_ty(t))
-            }
-            Kind::Array(e, _) | Kind::Slice(e) => self.linear_ty(e),
-            Kind::Adt(id, l) => {
-                let Some(adt) = self.cx.sigs.adts.get(&id) else {
-                    return false;
-                };
-                if adt.not_discard {
-                    return true;
-                }
-                let open: Vec<bool> = adt.generics.iter().map(|g| g.maybe_linear).collect();
-                let args = self.tys.list(l).to_vec();
-                args.into_iter()
-                    .zip(open)
-                    .any(|(t, open)| open && self.linear_ty(t))
-            }
-            _ => false,
-        }
+        let ty = self.final_type(ty);
+        ending(&mut self.tys, self.cx.sigs, &self.f.bounds, ty) == Some(Ending::Linear)
     }
 
     /// Whether values of `ty` are copied rather than moved.
     fn copy_ty(&mut self, ty: Ty) -> bool {
-        match self.kind(ty) {
-            Kind::Int(_) | Kind::Float(_) | Kind::Bool | Kind::Char | Kind::Never => true,
-            Kind::Std(crate::ty::Std::Ptr, _) | Kind::FnPtr(..) => true,
-            Kind::Tuple(l) => {
-                let parts = self.tys.list(l).to_vec();
-                parts.into_iter().all(|t| self.copy_ty(t))
-            }
-            Kind::Array(e, _) => self.copy_ty(e),
-            Kind::Adt(id, _) => self.cx.sigs.adts.get(&id).is_some_and(|a| a.copy),
-            Kind::Param(i) => self.f.generics.get(i as usize).is_some_and(|g| g.copy),
-            Kind::Associated(..) => self.f.projected_copy.contains(&ty),
-            _ => false,
-        }
+        let ty = self.zonk(ty);
+        let scope = crate::Scope::of(&self.f);
+        crate::is_copy(self.tys.view(), self.cx.sigs, scope, ty)
     }
 
     /// Whether a pattern binds a part that is not `Copy` by value, which
@@ -1131,7 +1078,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             K::SlicePat => {
                 let (elem, len) = match self.kind(ty) {
-                    Kind::Array(e, n) => (e, n.and_then(crate::ArrayLen::literal)),
+                    Kind::Array(e, n) => (e, self.kind(n).number()),
                     _ => return None,
                 };
                 for s in &subs {
@@ -1188,73 +1135,4 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
         None
     }
-}
-
-/// The value of a constant, when its initializer is a literal or names
-/// another such constant.
-pub(crate) fn const_value(reader: &Reader<'_>, id: ItemId) -> Option<ConstValue> {
-    if reader.resolved().world.item(id).kind != ItemKind::Const {
-        return None;
-    }
-    literal_initializer(reader, id)
-}
-
-/// The first item can also be an immutable static. Subsequent hops
-/// must be constants. A static read always refers to storage.
-pub(crate) fn literal_initializer(reader: &Reader<'_>, mut id: ItemId) -> Option<ConstValue> {
-    for depth in 0..64 {
-        let world = &reader.resolved().world;
-        let item = world.item(id);
-        if item.kind != ItemKind::Const
-            && !(depth == 0
-                && item.kind == ItemKind::Static
-                && reader.node(item.file, item.node).child(K::Mut).is_none())
-        {
-            return None;
-        }
-        let tree = reader.tree(item.file);
-        let text = reader.text(item.file);
-        let decl = tree.node(item.node);
-        let init = decl
-            .children()
-            .skip_while(|c| c.kind() != K::Eq)
-            .find(|c| !c.is_token())?;
-        let (negative, lit) = match init.kind() {
-            K::PrefixExpr if init.child(K::Minus).is_some() => {
-                (true, init.children().find(|c| c.kind() == K::Lit)?)
-            }
-            K::Lit => (false, init),
-            K::PathExpr => {
-                let seg = init.children().filter(|c| c.kind() == K::PathSeg).last()?;
-                let tok = seg.children().find(|c| c.kind() == K::Ident)?;
-                match reader.def(item.file, tok.index())? {
-                    Def::Item(next) => {
-                        id = next;
-                        continue;
-                    }
-                    _ => return None,
-                }
-            }
-            _ => return None,
-        };
-        let tok = lit.children().next()?;
-        return match tok.kind() {
-            K::Int => {
-                let (v, _) = crate::check::int_value(tok.text(text))?;
-                let v = i128::try_from(v).ok()?;
-                Some(ConstValue::Int(if negative { -v } else { v }))
-            }
-            K::Char if !negative => proverb_syntax::lex::char_value(tok.text(text)).map(|c| {
-                if tok.text(text).starts_with('b') {
-                    ConstValue::Int(c as i128)
-                } else {
-                    ConstValue::Char(c)
-                }
-            }),
-            K::True if !negative => Some(ConstValue::Bool(true)),
-            K::False if !negative => Some(ConstValue::Bool(false)),
-            _ => None,
-        };
-    }
-    None
 }

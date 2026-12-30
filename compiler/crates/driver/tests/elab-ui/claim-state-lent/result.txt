@@ -1,0 +1,8 @@
+exit: 1
+error[P0313]: another field depends on the field borrowed for exclusive access
+  --> app/main.prvb:26:5
+   |
+26 |     std::mem::swap(&mut c.state, &mut d.state);
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ here
+help: Borrow the whole value, or update the dependent fields together.
+

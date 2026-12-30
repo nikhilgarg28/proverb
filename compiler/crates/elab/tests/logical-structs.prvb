@@ -1,0 +1,109 @@
+// Structs of logical parts in proofs and in run-time code: a proof matches
+// on one, two are equal when their data is, whatever their proof fields
+// hold (`logic.hole.fact`), and run-time code builds one, reads its fields
+// and passes a field whose type has a computed index.
+use foundation::logical::{Nat, Snap};
+use foundation::marker::{Copy, Logical};
+use foundation::perm::{Asset, Charter, Share};
+
+#[derive(Logical, Copy)]
+struct Key {
+    a: Nat,
+    b: Nat,
+}
+
+logic fn same_key(s: Key, t: Key, a: @(s.a === t.a), b: @(s.b === t.b)) -> @(s === t) {
+    match s {
+        Key { .. } => match t {
+            Key { .. } => _,
+        },
+    }
+}
+
+struct Checked {
+    n: Nat,
+    m: u64,
+    k: Nat,
+    ok: @(k === n),
+}
+
+logic fn same_checked(
+    s: Snap<Checked>,
+    t: Snap<Checked>,
+    n: @(s.n === t.n),
+    m: @(s.m === t.m),
+    k: @(s.k === t.k),
+) -> @(s === t) {
+    match s {
+        Checked { .. } => match t {
+            Checked { .. } => _,
+        },
+    }
+}
+
+// The proof field is a fact in the arm.
+logic fn held(s: Snap<Checked>) -> @(s.k === s.n) {
+    match s {
+        Checked { ok, .. } => ok,
+    }
+}
+
+// A `Share`'s snapshot holds nothing, so it needs no equation.
+struct Shared<C: Charter, a: Asset<C>> {
+    n: u64,
+    x: C,
+    s: Share<C, a, x>,
+    ok: @(C::valid(x)),
+}
+
+logic fn same_shared<C: Charter>(
+    a: Asset<C>,
+    s: Snap<Shared<C, a>>,
+    t: Snap<Shared<C, a>>,
+    n: @(s.n === t.n),
+    x: @(s.x === t.x),
+) -> @(s === t) {
+    match s {
+        Shared { .. } => match t {
+            Shared { .. } => _,
+        },
+    }
+}
+
+struct Sized<n: Nat> {
+    x: u32,
+}
+
+struct Holder<k: Key> {
+    s: Sized<
+        {
+            k.a
+        },
+    >,
+}
+
+fn sized<n: Nat>(x: u32) -> Sized<n> {
+    Sized { x }
+}
+
+fn look<n: Nat>(s: &Sized<n>) -> u32 {
+    s.x
+}
+
+fn value<k: Key>(h: &Holder<k>) -> u32 needs(@(k.a === k.b)) {
+    let first: Nat = k.a;
+    let same: @(first === k.b) = _;
+    let swapped: Key = Key { a: k.b, b: k.a };
+    let _also: @(swapped.a === first) = _;
+    look(&h.s)
+}
+
+fn start<k: Key>(k_is: @(k.a === k.b)) -> u32 {
+    let h: Holder<k> = Holder { s: sized<{ k.a }>(42) };
+    value(&h)
+}
+
+fn main() -> u32 {
+    let k: Key = Key { a: 3, b: 3 };
+    start<k>(_)
+}

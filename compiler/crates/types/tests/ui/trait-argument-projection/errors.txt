@@ -1,0 +1,11 @@
+error[P0200]: `get_mut` returns `Pair<A>` here, and `A` in `PartMut`
+  --> app/main.prvb:37:46
+   |
+13 |     fn get_mut(self, whole: &mut T) -> &mut <Self as Part<T>>::Out;
+   |        ------- declared here
+...
+37 |     fn get_mut(self, whole: &mut Pair<A>) -> &mut Pair<A> { //~ P0200
+   |                                              ^^^^^^^^^^^^ differs from the trait's declaration
+   |
+   = a member of an implementation has the signature its trait declares, with `Self` and the trait's parameters in place
+

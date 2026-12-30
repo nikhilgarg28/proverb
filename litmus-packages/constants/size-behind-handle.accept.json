@@ -1,0 +1,12 @@
+{
+  "question": "May a struct be padded by a constant that asks for the size of a handle to it?",
+  "spec": [
+    "const.eval.order"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "#[derive(Literal)]\nstruct Node { next: Option<Static<Node>>, pad: [u8; PAD] }\nconst PAD: usize = 64 - size_of<Option<Static<Node>>>();\nfn main() -> u32 { if size_of<Node>() == 64 { 0 } else { 1 } }\n"
+  }
+}

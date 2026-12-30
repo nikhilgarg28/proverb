@@ -1,0 +1,12 @@
+{
+  "question": "Does Some as a type leave Option's variant Some as it is?",
+  "spec": [
+    "gen.some.hide",
+    "gen.some.type"
+  ],
+  "rfc": "0066",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\nstruct Num { n: u32 }\nimpl Show for Num { fn show(&self) -> u32 { self.n } }\n\nfn wrap() -> Option<u32> {\n    Some(3)\n}\n\nfn one() -> Some<|S: Show| -> S> {\n    Num { n: 1 }\n}\n\nfn read(o: Option<u32>) -> u32 {\n    match o {\n        Some(v) => v,\n        None => 0,\n    }\n}\n"
+  }
+}

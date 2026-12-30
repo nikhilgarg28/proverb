@@ -371,7 +371,7 @@ fn a_missing_header_is_reported_at_its_import() {
     assert_eq!(output.status.code(), Some(1), "{error}");
     assert!(
         error.contains("error[P0908]: cannot read the C header `sensor.h`")
-            && error.contains("main.prvb:2:13"),
+            && error.contains("main.prvb:2:18"),
         "{error}"
     );
 }
@@ -414,7 +414,7 @@ fn c_type_names_are_checked_as_c_spells_them() {
     let source = |n: &str| {
         format!(
             "use std::ffi::{{c_char, c_int, c_longlong, c_ulong, c_void}};\n\
-             use \"scale.h\" {{\n\
+             import c \"scale.h\" {{\n\
              trusted \"test header\" fn scale(n: {n}) -> {n};\n\
              trusted \"test header\" fn count(p: Option<Ptr<c_void>>, s: Ptr<c_char>, n: c_ulong) -> c_int;\n\
              }}\nfn main() -> u32 {{ 42 }}\n"
@@ -447,7 +447,7 @@ fn c_type_names_follow_the_target_triple() {
     let scratch = &Workspace::new().0;
     let char_u8 = "use std::ffi::c_char;\nfn a(c: c_char) -> u8 { c }\nfn main() -> u32 { 42 }\n";
     let long_i32 = "use std::ffi::c_long;\nfn b(l: c_long) -> i32 { l }\nfn main() -> u32 { 42 }\n";
-    let probe = "use std::ffi::c_long;\nuse \"h.h\" {\ntrusted \"test header\" fn f(n: c_long) -> c_long;\n}\nfn main() -> u32 { 42 }\n";
+    let probe = "use std::ffi::c_long;\nimport c \"h.h\" {\ntrusted \"test header\" fn f(n: c_long) -> c_long;\n}\nfn main() -> u32 { 42 }\n";
     std::fs::write(scratch.join("h.h"), "long f(long n);\n").unwrap();
     let check = |source: &str, triple: &str| {
         std::fs::write(scratch.join("main.prvb"), source).unwrap();
@@ -514,7 +514,7 @@ fn a_valid_header_without_a_definition_fails_to_link() {
 #[test]
 fn a_header_function_the_c_library_defines_runs() {
     let scratch = &Workspace::new().0;
-    let source = "use \"stdlib.h\" {\n    trusted \"C standard: abs of a value above INT_MIN\" fn abs(n: i32) -> i32;\n}\n\
+    let source = "import c \"stdlib.h\" {\n    trusted \"C standard: abs of a value above INT_MIN\" fn abs(n: i32) -> i32;\n}\n\
         fn main() -> u32 { if abs(0 - 42) == 42 { 42 } else { 1 } }\n";
     let failures = run_source("header-bound", source, 42, scratch);
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
@@ -611,6 +611,22 @@ fn mixed_results_return_only_the_data_at_runtime() {
             "dependent",
             include_str!("../../elab/tests/dependent-result.prvb"),
         ),
+        (
+            "unnamed-proof",
+            include_str!("../../elab/tests/unnamed-proof-result.prvb"),
+        ),
+        (
+            "final",
+            include_str!("../../elab/tests/final-in-result.prvb"),
+        ),
+        (
+            "entries-leave-blocks",
+            include_str!("../../elab/tests/entries-leave-blocks.prvb"),
+        ),
+        (
+            "pointer-contracts",
+            include_str!("../../elab/tests/pointer-contracts.prvb"),
+        ),
     ] {
         let failures = run_source(name, source, 42, scratch);
         assert!(failures.is_empty(), "{}", failures.join("\n\n"));
@@ -627,6 +643,43 @@ fn shared_deed_fields_leave_the_record_owned() {
     let scratch = &Workspace::new().0;
     let failures = run_source("borrowed-deed", &source, 42, scratch);
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
+/// `#` passes what an argument may be: a field, or the value of a call.
+#[test]
+fn written_entries_are_ordinary_arguments() {
+    let scratch = &Workspace::new().0;
+    let source = include_str!("../../elab/tests/written-entries.prvb");
+    let failures = run_source("written-entries", source, 42, scratch);
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+    for (body, code) in [
+        (
+            "fn twice(p: Pair) -> u32 { take(1) # (p.a) | take(1) # (p.a) }",
+            "P0310",
+        ),
+        (
+            "fn lent(mut p: Pair) -> u32 { over(&p.a) # (&mut p.a) }",
+            "P0307",
+        ),
+        ("fn kept(p: &Pair) -> u32 { take(1) # (p.a) }", "P0308"),
+        (
+            "fn held(mut a: Abort) -> u32 { let h = &mut a; over(&a) # (&mut h) }",
+            "P0307",
+        ),
+        (
+            "fn fixed_twice<n: Nat>(x: u32) -> u32 needs(h: @(x === n)) { at(x) # (_, _) }",
+            "P0300",
+        ),
+    ] {
+        let over = "fn over(_a: &Abort) -> u32 needs(&mut Abort) { 1 }";
+        let rejected = format!("{source}\n{over}\n{body}\n");
+        let failures = run_source("written-entries-rejected", &rejected, 42, scratch);
+        assert!(
+            !failures.is_empty() && failures.iter().all(|f| f.contains(code)),
+            "{body}: {}",
+            failures.join("\n\n")
+        );
+    }
 }
 
 /// The max programs prove each branch's result reflexive by calling the
@@ -695,6 +748,69 @@ fn generic_assertions_require_an_explicit_abort_grant() {
         );
         let failures = run_source(id, source, 42, scratch);
         assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+    }
+}
+
+/// Each call prints a star if it consumes a value, a tag for each drop,
+/// and a dot at the first statement after the outer join.
+#[test]
+fn nested_conditionals_drop_each_value_once_on_every_path() {
+    let workspace = Workspace::new();
+    workspace.write(
+        "main.prvb",
+        r#"import c "stdio.h" { trusted "C standard" fn putchar(c: i32) -> i32; }
+
+struct R { tag: i32 }
+impl Drop for R {
+    type Needs = ();
+    type NeedsMut = ();
+    type Gives = ();
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {
+        let _ = putchar(self.tag);
+    }
+}
+fn eat(_r: R) { let _ = putchar(42i32); }
+
+fn choose(i: u32, a: R, b: R, c: R, d: R) {
+    if i == 0 { eat(a); } else {
+        if i == 1 { eat(b); } else {
+            if i == 2 { eat(c); } else {
+                if i == 3 { eat(d); } else {}
+            }
+        }
+    }
+    let _ = putchar(46i32);
+}
+fn main() -> u32 {
+    let mut i = 0u32;
+    while i < 5 {
+        choose(i, R { tag: 65i32 }, R { tag: 66i32 }, R { tag: 67i32 }, R { tag: 68i32 });
+        i += 1;
+    }
+    0
+}
+"#,
+    );
+    for profile in ["dev", "release"] {
+        let out = workspace.run(&["run", "--backend", "c", "--profile", profile, "main.prvb"]);
+        assert!(
+            out.status.success(),
+            "{profile}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let mut calls = out.stdout.split(|&byte| byte == b'.');
+        for tag in b"ABCD" {
+            let call = calls.next().unwrap();
+            assert!(call.starts_with(&[b'*', *tag]), "{profile}: {call:?}");
+            let mut drops = call[1..].to_vec();
+            drops.sort_unstable();
+            assert_eq!(drops, b"ABCD", "{profile}");
+        }
+        let mut none_consumed = calls.next().unwrap().to_vec();
+        none_consumed.sort_unstable();
+        assert_eq!(none_consumed, b"ABCD", "{profile}");
+        assert_eq!(calls.next(), Some(&[][..]));
+        assert_eq!(calls.next(), None);
     }
 }
 

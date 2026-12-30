@@ -1,7 +1,7 @@
 //! The typed trees handed to elaboration (`proverb-typed`).
 
-use proverb_resolve::{PackageSource, resolve};
-use proverb_types::{check_beside_checked_std, check_with_locals, typed_out};
+use proverb_resolve::{PackageSource, parse_all, resolve, resolve_beside};
+use proverb_types::{check_beside_checked_std, check_beside_prefix, check_with_locals, typed_out};
 use std::fs;
 use std::path::PathBuf;
 
@@ -73,21 +73,34 @@ fn litmus_coverage_is_as_recorded() {
     }
     walk(&here().join("../../../litmus"), &mut programs);
     assert!(!programs.is_empty());
-    let mut reasons = std::collections::BTreeMap::<String, usize>::new();
-    for path in programs {
-        let text = fs::read_to_string(&path).unwrap();
-        let resolved = resolve(PackageSource::from_example(&text));
+    // `checking_beside_the_prefix_is_checking_with_the_library` holds this
+    // way of checking to the one that starts from the library's source.
+    let target = proverb_target::Target::host();
+    let std = proverb_resolve::StdPrefix::new(target, 0);
+    let types = proverb_types::TypesPrefix::new(&std, 0);
+    // the programs are independent: several at a time, read in order
+    let stops = proverb_resolve::in_parallel(programs.len(), 0, |i| {
+        let path = &programs[i];
+        let sources = PackageSource::from_example(&fs::read_to_string(path).unwrap());
+        let parsed = parse_all(&sources, 1);
+        let resolved = resolve_beside(&std, sources, parsed, 1);
         if resolved.errors() > 0 {
-            continue;
+            return Vec::new();
         }
-        let checked = check_beside_checked_std(&resolved, 1, true, proverb_target::Target::host());
+        let checked = check_beside_prefix(&types, &resolved, 1, true, target);
         if checked.errors() > 0 {
-            continue;
+            return Vec::new();
         }
         let declarations = typed_out::emit_all(&resolved, &checked);
         assert!(!declarations.is_empty(), "{}", path.display());
-        for (_, tree) in declarations {
-            let Err(why) = tree else { continue };
+        declarations
+            .into_iter()
+            .filter_map(|(_, tree)| tree.err())
+            .collect()
+    });
+    let mut reasons = std::collections::BTreeMap::<String, usize>::new();
+    for (path, stops) in programs.iter().zip(stops) {
+        for why in stops {
             // `TYPED_WHY=<reason>` prints where each declaration with that reason stops
             if std::env::var("TYPED_WHY").is_ok_and(|w| w == why.what) {
                 eprintln!("{}: node {}", path.display(), why.node);
@@ -119,7 +132,7 @@ fn std_coverage_is_as_recorded() {
     assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
     let mut trees = 0usize;
     let mut reasons = std::collections::BTreeMap::<String, Vec<String>>::new();
-    for (file, name, tree) in typed_out::emit_std_named(&resolved, &checked) {
+    for (file, name, tree) in typed_out::emit_std_named(&resolved, &checked, 1) {
         match tree {
             Ok(_) => trees += 1,
             Err(why) => {
@@ -274,4 +287,32 @@ fn a_mixed_return_keeps_each_proof_on_its_own_component() {
         }
         assert!(seen);
     }
+}
+
+#[test]
+fn logic_record_shorthand_preserves_the_proof_binder() {
+    let source = "use foundation::logical::Nat;
+        #[derive(Logical, Copy)]
+        struct Slot { index: Nat, live: @(index === 1) }
+        logic fn pack(index: Nat, live: @(index === 1)) -> Slot {
+            Slot { index, live }
+        }";
+    let resolved = resolve(PackageSource::from_example(source));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let checked = check_beside_checked_std(&resolved, 1, true, proverb_target::Target::host());
+    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+    let mut seen = false;
+    for (_, tree) in typed_out::emit_all(&resolved, &checked) {
+        let d = tree.unwrap();
+        if let proverb_typed::DeclKind::LogicFn(f) = &d.kind {
+            let proverb_typed::ExprKind::Struct { fields, .. } =
+                &f.body.as_ref().unwrap().tail.as_ref().unwrap().kind
+            else {
+                panic!("expected a logical record")
+            };
+            assert!(matches!(d.ty(fields[1].1.ty), proverb_typed::Ty::Proof(_)));
+            seen = true;
+        }
+    }
+    assert!(seen);
 }

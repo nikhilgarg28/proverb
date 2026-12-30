@@ -1,0 +1,14 @@
+{
+  "question": "On x86-64, may a proof in asm code speak of the form of a register?",
+  "spec": [
+    "asm.operand.form.contract",
+    "asm.operand.form"
+  ],
+  "rfc": "0169",
+  "issue": "issues/asm-operand-forms-core.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use foundation::arch::Operand;\nfn f(x: u64) -> u64 {\n    asm x86_64 [r9 = x] {\n        prove!(operand!(r9) === Operand::Register(9));\n        r9.get()\n    }\n}\n"
+  }
+}

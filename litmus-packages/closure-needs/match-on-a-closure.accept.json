@@ -1,0 +1,13 @@
+{
+  "question": "Is `needs(x)` a call where a match's own braces follow it?",
+  "spec": [
+    "syntax.closure.needs"
+  ],
+  "rfc": "0133",
+  "issue": "issues/stored-closures-and-permissions.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "fn needs(x: u32) -> u32 { x }\n\nfn total() -> u32 {\n    match || needs(3) { f => f() }\n}\n\n// total() => 3\n"
+  }
+}

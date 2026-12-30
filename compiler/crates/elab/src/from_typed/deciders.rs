@@ -19,6 +19,11 @@ use proverb_store::terms::Store;
 pub(super) struct Decider(Tm);
 
 impl Decider {
+    /// The call `d` of a decider.
+    pub fn call(st: &Store, d: Tm) -> Option<Decider> {
+        super::term::head_const(st, d).map(|_| Decider(d))
+    }
+
     /// The proposition it decides, from `h : d === true`.
     pub fn sound(self, st: &mut Store, h: Tm) -> Tm {
         self.lemma(st, "sound", h)
@@ -122,7 +127,7 @@ pub(super) fn of(st: &mut Store, goal: Tm) -> Option<Decider> {
             "Int.lt" => "Int.blt",
             _ => return None,
         };
-        (name, args.try_into().ok()?)
+        (name, args[..].try_into().ok()?)
     };
     let d = konst(st, name);
     Some(Decider(tm!(st, [d x y])))
@@ -130,11 +135,12 @@ pub(super) fn of(st: &mut Store, goal: Tm) -> Option<Decider> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::search::{has_type, solve};
+    use super::super::search::{check, has_type};
     use super::super::trees::prop;
     use super::*;
     use c::TmTree;
     use c::tree::{app, apps, bool_ty, bound, eq, id, var};
+    use std::sync::Arc;
 
     fn named(name: &str) -> TmTree {
         c::tree::c(name, &[])
@@ -146,15 +152,15 @@ mod tests {
 
     fn arrow(domain: TmTree, body: TmTree) -> TmTree {
         TmTree::Pi {
-            domain: Box::new(domain),
-            body: Box::new(body),
+            domain: Arc::new(domain),
+            body: Arc::new(body),
         }
     }
 
     fn lam(domain: TmTree, body: TmTree) -> TmTree {
         TmTree::Lam {
-            domain: Box::new(domain),
-            body: Box::new(body),
+            domain: Arc::new(domain),
+            body: Arc::new(body),
         }
     }
 
@@ -176,7 +182,7 @@ mod tests {
         let fun = |body: TmTree| lam(named("Nat"), lam(positive(0), body));
         let ble = apps(named("Nat.ble"), [bound(1), nine.clone()]);
         let by = |lemma: &str| apps(named(lemma), [bound(2), nine.clone(), bound(0)]);
-        let sort = TmTree::Sort { u: 0 };
+        let sort = TmTree::Sort { u: 0.into() };
         let not = |p: TmTree| arrow(p, named("False"));
         let definitions = [
             (
@@ -212,9 +218,10 @@ mod tests {
             program
                 .definitions
                 .push(proverb_core::proof_kernel::Definition {
+                    level_params: 0,
                     name: name.into(),
                     r#type: lower(&ty),
-                    value: lower(&value).into(),
+                    value: lower(&value),
                     opaque_body: false,
                 });
         }
@@ -270,7 +277,7 @@ mod tests {
                 ("h".to_string(), prop(st, &fact)),
             ];
             let ty = prop(st, &goal);
-            let proof = solve(&k, st, &l, &ty);
+            let proof = check(&k, st, &l, &ty, &mut None);
             assert_eq!(proof.is_some(), proved, "{fact:?} gives {goal:?}");
             if let Some(proof) = proof {
                 assert!(has_type(&k, st, &l, proof, &ty));

@@ -35,7 +35,10 @@ fn exact<'a>(
     arguments: &[Ty],
 ) -> Option<&'a ImplSig> {
     let impls = sigs.impls.unrecorded();
-    let mut matches = sigs.impls_of_trait.get(&id)?.iter().filter_map(|&i| {
+    let candidates = sigs.impls_of_trait.get(&id)?;
+    // a type of one body alone is no implementation's receiver
+    let kind = sigs.interner.shared_kind(receiver)?;
+    let mut matches = candidates.for_receiver(kind).filter_map(|i| {
         let imp = &impls[i.0 as usize];
         let same_head = || {
             let Some(owner) = own.map(|id| &impls[id.0 as usize]) else {
@@ -50,8 +53,8 @@ fn exact<'a>(
                 && imp.equalities.is_empty()
                 && imp.generics.iter().zip(&owner.generics).all(|(p, q)| {
                     matches!(p.kind, crate::items::GenericKind::Type | crate::items::GenericKind::Const) && q.kind == p.kind
-                        && p.maybe_linear == q.maybe_linear && p.copy == q.copy
-                        && p.logical == q.logical && !p.closed && (p.bound_nodes.is_empty() || (p.maybe_linear && p.bound_nodes.len() == 1))
+                        && p.maybe_linear == q.maybe_linear && p.maybe_local == q.maybe_local && p.copy == q.copy
+                        && p.logical == q.logical && !p.closed && p.bound_nodes.len() == usize::from(p.maybe_linear) + usize::from(p.maybe_local)
                 })
                 && owner.application().and_then(|a| sigs.traits.get(&a.interface))
                     .is_some_and(|tr| tr.bounds.iter().any(|b| {
@@ -286,6 +289,7 @@ fn walk(sigs: &Sigs, store: &mut impl Store, own: Option<ImplId>, t: Ty, depth: 
         }
         Kind::Array(e, n) => {
             let e = walk(sigs, store, own, e, depth + 1);
+            let n = walk(sigs, store, own, n, depth + 1);
             store.mk(Kind::Array(e, n))
         }
         Kind::Slice(e) => {
@@ -305,6 +309,10 @@ fn walk(sigs: &Sigs, store: &mut impl Store, own: Option<ImplId>, t: Ty, depth: 
         Kind::Lent(e, m) => {
             let e = walk(sigs, store, own, e, depth + 1);
             store.mk(Kind::Lent(e, m))
+        }
+        Kind::Entry(e, g) => {
+            let e = walk(sigs, store, own, e, depth + 1);
+            store.mk(Kind::Entry(e, g))
         }
         _ => t,
     }
@@ -328,12 +336,11 @@ fn declared_model(
     let mut candidates = sigs
         .impls_of_trait
         .get(&model)?
-        .iter()
-        .filter_map(|&i| sigs.impls.get(i.0 as usize))
+        .for_receiver(Kind::Adt(id, args))
+        .filter_map(|i| sigs.impls.get(i.0 as usize))
         .filter(|imp| matches!(store.kind(imp.self_ty), Kind::Adt(head, _) if head == id));
     let imp = candidates.next()?;
     if candidates.next().is_some()
-        || !imp.bounds.is_empty()
         || !imp.equalities.is_empty()
         || imp.interface_args.as_deref() != Some(&[])
         || !imp.interface_indices.is_empty()
@@ -341,6 +348,16 @@ fn declared_model(
         || imp.generics.len() != store.len(args)
     {
         return None;
+    }
+    // The type's own bounds, and what they require, hold of every type that
+    // is written.
+    if !imp.bounds.is_empty() {
+        let mut known = adt.bounds.clone();
+        crate::queries::close_bounds(sigs, store, &mut known, crate::queries::CLOSURE_LIMIT)
+            .ok()?;
+        if imp.bounds.iter().any(|b| !known.contains(b)) {
+            return None;
+        }
     }
     let Kind::Adt(_, head) = store.kind(imp.self_ty) else {
         return None;
@@ -352,10 +369,11 @@ fn declared_model(
         if store.kind(store.at(head, i)) != Kind::Param(i as u32)
             || formal.kind != actual.kind
             || formal.opaque_index != actual.opaque_index
-            || (formal.opaque_index.is_none() && formal.kind != crate::items::GenericKind::Type)
+            || (formal.opaque_index.is_none() && formal.kind == crate::items::GenericKind::Logical)
             || (formal.copy && !actual.copy)
             || (formal.logical && !actual.logical)
             || (!formal.maybe_linear && actual.maybe_linear)
+            || (!formal.maybe_local && actual.maybe_local)
         {
             return None;
         }
@@ -376,8 +394,8 @@ fn declared_model(
 
 /// The structural model of a type that no `Model` implementation replaces
 /// (`types.logical.model.structural`): `Nat` for an unsigned integer and a
-/// `char`, `Int` for a signed integer, the type itself for `bool` and a
-/// logical type, part by part for a tuple, and std's `List` of the
+/// `char`, `Int` for a signed integer, the type itself for `bool`, a raw
+/// pointer and a logical type, part by part for a tuple, and std's `List` of the
 /// elements' models for an array or a slice. `None` where it is not known
 /// here: a parameter, a projection, and a runtime struct or enum, whose
 /// model stays the projection `<S<A..> as Model>::M` over its runtime
@@ -423,6 +441,8 @@ fn structural_model(
             Some(t)
         }
         k if k.logical() => Some(t),
+        // a raw pointer is read as itself: its address and its location
+        Kind::Std(Std::Ptr, _) => Some(t),
         _ => None,
     }
 }
@@ -477,11 +497,10 @@ pub(crate) fn replaced_model(sigs: &Sigs, store: &impl Store, t: Ty) -> bool {
         return false;
     };
     // among `Model`'s implementations alone (RFC 0056)
-    sigs.impls_of_trait
-        .get(&model)
-        .map_or(&[][..], Vec::as_slice)
-        .iter()
-        .filter_map(|&i| sigs.impls.get(i.0 as usize))
+    let candidates = sigs.impls_of_trait.get(&model).into_iter();
+    candidates
+        .flat_map(|all| all.for_receiver(store.kind(t)))
+        .filter_map(|i| sigs.impls.get(i.0 as usize))
         .any(|imp| {
             imp.application().is_some_and(|a| {
                 a.interface == model && model_head(store.kind(a.receiver)) == Some(mine)

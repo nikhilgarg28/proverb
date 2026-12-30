@@ -18,10 +18,11 @@ impl Fcx<'_, '_> {
             | Kind::Never
             | Kind::Nat
             | Kind::LogicInt
+            | Kind::Numeral(_)
             | Kind::Prop => return true,
             Kind::Adt(_, l) | Kind::Tuple(l) | Kind::Std(_, l) | Kind::Associated(_, _, l, _) => l,
-            Kind::Array(t, _) | Kind::Slice(t) | Kind::Lent(t, _) => return self.ground(t),
-            Kind::Arrow(a, b) => return self.ground(a) && self.ground(b),
+            Kind::Slice(t) | Kind::Lent(t, _) | Kind::Entry(t, _) => return self.ground(t),
+            Kind::Array(a, b) | Kind::Arrow(a, b) => return self.ground(a) && self.ground(b),
             Kind::FnPtr(l, result, _) if self.ground(result) => l,
             _ => return false,
         };
@@ -66,7 +67,7 @@ impl Fcx<'_, '_> {
         let kind = self.tys.kind(ty);
         let list = match kind {
             Kind::Adt(_, l) | Kind::Tuple(l) | Kind::Std(_, l) | Kind::Associated(_, _, l, _) => l,
-            Kind::Array(t, _) | Kind::Slice(t) | Kind::Lent(t, _) => {
+            Kind::Array(t, _) | Kind::Slice(t) | Kind::Lent(t, _) | Kind::Entry(t, _) => {
                 return self.type_application(t, span, visited);
             }
             Kind::Arrow(a, b) => {
@@ -95,11 +96,16 @@ impl Fcx<'_, '_> {
         let Some(data) = self.cx.sigs.adts.get(&id) else {
             return;
         };
+        if !data.merged {
+            for i in 0..self.tys.len(list) {
+                self.sized(self.tys.at(list, i), span, "a type argument");
+            }
+        }
         if data.generics.len() == self.tys.len(list) {
             self.logical_arguments(data, list, span);
         }
         if data.generics.len() != self.tys.len(list)
-            || data.generics.iter().any(|p| p.kind != GenericKind::Type)
+            || data.generics.iter().any(|p| p.kind == GenericKind::Logical)
         {
             return;
         }
@@ -134,10 +140,15 @@ impl Fcx<'_, '_> {
         let (argument, requirement) = match failure {
             Failure::Copy(i) => (actual[i], "Copy".to_owned()),
             Failure::Discard(i) => (actual[i], "Discard".to_owned()),
+            Failure::Send(i) => (actual[i], "Send".to_owned()),
             Failure::Bound(i) => (
                 goals[i].receiver,
                 self.cx.reader.item(goals[i].interface).name.clone(),
             ),
+            Failure::Endless(i) => {
+                self.endless_requirement(&goals[i], span);
+                return;
+            }
             Failure::TypeArgument(i) => {
                 let shown = self.show(actual[i]);
                 self.report(Diagnostic::new(
@@ -149,9 +160,13 @@ impl Fcx<'_, '_> {
                 return;
             }
         };
+        let lacks = match failure {
+            Failure::Send(_) => self.why_local(argument),
+            _ => None,
+        };
         let shown = self.show(argument);
         let applied = self.show(ty);
-        self.report(Diagnostic::new(
+        let d = Diagnostic::new(
             codes::GENERIC_REQUIREMENT,
             format!(
                 "`{shown}` does not satisfy `{requirement}` required by `{}`",
@@ -159,7 +174,8 @@ impl Fcx<'_, '_> {
             ),
             span,
             format!("`{applied}` requires `{shown}: {requirement}`"),
-        ));
+        );
+        self.report(d.noted(lacks));
     }
 
     /// Each logical argument of a struct or enum type has the type its
@@ -181,6 +197,14 @@ impl Fcx<'_, '_> {
             };
             let expected = self.tys.subst(*declared, &actual);
             let found = match self.tys.kind(actual[i]) {
+                // a const parameter in a proof is its value's model
+                // (`types.param.const.value`)
+                Kind::Param(j) if self.f.generics.get(j as usize).is_some_and(|g| g.counts) => {
+                    if matches!(self.tys.kind(expected), Kind::Nat | Kind::Int(IntTy::Usize)) {
+                        continue;
+                    }
+                    self.mk(Kind::Nat)
+                }
                 Kind::Param(j) => match self.f.logical_tys.get(j as usize) {
                     Some(Some(t)) => *t,
                     _ => continue,

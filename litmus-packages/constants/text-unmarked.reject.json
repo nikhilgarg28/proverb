@@ -1,0 +1,16 @@
+{
+  "question": "Is a text constant rejected without a mark where a `&str` is expected?",
+  "spec": [
+    "text.lit.bare"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "const NAME: Static<str> = \"north\";\nfn greet(who: &str) {}\nfn main() { greet(NAME) }\n"
+  },
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "write `&NAME.*`"
+  }
+}

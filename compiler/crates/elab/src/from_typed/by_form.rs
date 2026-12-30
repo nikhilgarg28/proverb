@@ -111,14 +111,14 @@ impl Given<'_> {
             self.learn(st, left, no_a);
             self.learn(st, right, no_b);
         } else if let Some(p) = negation(st, p) {
-            if let Some(proof) = decisions::undenied(self.known.k, st, p, h) {
+            if let Some(proof) = decisions::undenied(st, p, h) {
                 self.learn(st, proof, p);
             }
         } else if let Some((a, b)) = pi(st, p) {
             let no_a = not(st, a);
             // `fun no: !a => h (fun x: a => ..)`
             let nor = tm!(st, [fun no_a [h [fun a ["False.elim" @[0] b [{1} {0}]]]]]);
-            if let Some(proof) = decisions::undenied(self.known.k, st, a, nor) {
+            if let Some(proof) = decisions::undenied(st, a, nor) {
                 self.learn(st, proof, a);
             }
             if let Some(b) = unshift(st, b, 1) {
@@ -263,7 +263,7 @@ impl Known<'_> {
         {
             let said = decision.said(st, value);
             let p = self.holds(st, said)?;
-            return decision.goal(st, value, p);
+            return Some(decision.goal(st, value, p));
         }
         // `a === b` from `b === a`
         let [ty, a, b] = eq_parts(st, t)?;
@@ -379,14 +379,12 @@ impl Known<'_> {
         ) {
             return t;
         }
-        let View::App { f, a: y } = st.tm_view(t) else {
-            return t;
-        };
-        let View::App { f: relation, a: x } = st.tm_view(f) else {
-            return t;
-        };
-        let (x, y) = (self.number(st, x), self.number(st, y));
-        mk::apps(st, relation, [x, y])
+        let (relation, mut args) = mk::spine(st, t);
+        if let [.., x, y] = &mut args[..] {
+            *x = self.number(st, *x);
+            *y = self.number(st, *y);
+        }
+        mk::apps(st, relation, args)
     }
 
     /// A side of a comparison, as [`Self::plain`] has it: the value of a

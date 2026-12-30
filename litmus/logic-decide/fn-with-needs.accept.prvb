@@ -1,0 +1,15 @@
+//~ question: Can a decidable fn need a fact, given by the left of `&&` or by the range?
+//~ spec: logic.decide.fn, logic.decide.range
+use std::logical::{List, len};
+
+#[decidable]
+logic fn small_at(l: List<Nat>, i: Nat) -> Prop needs(@(i < len(l))) { l[i] < 10 }
+
+logic fn first(l: List<Nat>) -> bool { decide!(0 < len(l) && small_at(l, 0)) }
+
+#[decidable]
+logic fn all_small(l: List<Nat>) -> Prop { forall |i: Nat| i < len(l) ==> small_at(l, i) }
+
+logic fn holds(l: List<Nat>, h: @(decide!(all_small(l)) === true)) -> @(all_small(l)) { _ }
+
+fn main() {}

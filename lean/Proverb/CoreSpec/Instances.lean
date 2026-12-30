@@ -1,12 +1,16 @@
 import Proverb.CoreSpec.Erase
 
 /-!
-# The instances a program needs (`gen.recursion`)
+# The instances a program needs (`gen.recursion`, `mem.block.uninit`)
 
 A program is rejected if it needs a generic function at a type that nests
 more than 128 deep. This is the rule as the chapter states it: every
 instance is followed, from every function at unknown types and from every
 default method for each implementation that inherits it.
+
+A program is also rejected if an instance hands out the bytes of a mem block
+that has none, or whose alignment no block has (`mem.block.uninit`). What
+hands them out proves that there are some, for blocks of every size.
 
 An unknown type is a type parameter no program can write (`unknown`,
 `hidden`), so that `normTy` reads its bounds as it reads those of any other
@@ -24,6 +28,9 @@ open Proverb.CoreSpec
 
 namespace Instances
 
+/-- The rules this check is of. -/
+def rules : List String := ["gen.recursion", "mem.block.uninit"]
+
 /-- How deep the type of an instance may nest. -/
 def nestingLimit : Nat := 128
 
@@ -36,7 +43,7 @@ an unknown type. -/
 partial def nesting : Ty → Nat
   | .ptr t | .array t _ | .slice t => 1 + nesting t
   | .tuple ts _ | .named _ ts _ _ => 1 + deepest ts
-  | .fnPtr _ ps r | .externFn ps r => 1 + deepest (r :: ps)
+  | .fnPtr _ ps r | .externFn _ ps r => 1 + deepest (r :: ps)
   | .any bs _ t => 1 + deepest (t :: bs.flatMap fun b => b.1.flatMap (·.2))
   | _ => 1
 where
@@ -68,17 +75,19 @@ comes out of a trait value. -/
 partial def key : Ty → String
   | .ptr t => s!"*({key t})"
   | .array t (.lit n) => s!"[{key t}; {n}]"
-  | .array t (.word n _) | .array t (.param n) => s!"[{key t}; {n}]"
+  | .array t (.param n) => s!"[{key t}; {n}]"
+  | .const (.lit n) => s!"{n}"
+  | .const (.param n) => n
   | .slice t => s!"[{key t}]"
   | .tuple ts _ => s!"({keys ts})"
   | .named n ts _ _ => s!"{n}<{keys ts}>"
   | .fnPtr ms ps r => s!"fn {ms.map (·.key)}({keys ps}) {key r}"
-  | .externFn ps r => s!"extern({keys ps}) {key r}"
+  | .externFn ms ps r => s!"extern {ms.map (·.key)}({keys ps}) {key r}"
   | t@(.assoc ..) => if isHidden t then "?any" else "?"
   | .param n => n
   | .any bs ls t =>
     let bound := fun (b : String × List Ty) => s!"{b.1}<{keys b.2}>"
-    let binders := bs.map fun b => s!"{b.2} {b.1.map bound}"
+    let binders := bs.map fun b => s!"{b.2.maybeLinear} {b.2.maybeLocal} {b.1.map bound}"
     s!"any<{binders} {ls.length}| {key t}>"
   | .int w s z => s!"int {w} {s} {z}"
   | .bool => "bool"
@@ -86,7 +95,7 @@ partial def key : Ty → String
   | .float w => s!"float {w}"
   | .str => "str"
   | .never => "!"
-  | .logical _ => "logical"
+  | .logical .. => "logical"
 where
   keys (ts : List Ty) : String := ", ".intercalate (ts.map key)
 
@@ -98,12 +107,13 @@ structure Instance where
   evidence : List Ev := []
   scope : List TyParam := []
 
-/-- The type parameters that `key` shows of a type. -/
+/-- The type and const parameters that `key` shows of a type. -/
 partial def shown : Ty → List String
-  | .param a => [a]
+  | .param a | .const (.param a) => [a]
+  | .array t (.param n) => n :: shown t
   | .ptr t | .array t _ | .slice t => shown t
   | .tuple ts _ | .named _ ts _ _ => ts.flatMap shown
-  | .fnPtr _ ps r | .externFn ps r => (ps ++ [r]).flatMap shown
+  | .fnPtr _ ps r | .externFn _ ps r => (ps ++ [r]).flatMap shown
   | .any bs _ t => (t :: bs.flatMap fun b => b.1.flatMap (·.2)).flatMap shown
   | _ => []
 
@@ -207,7 +217,7 @@ its bounds by those same bounds, and is added to the scope. -/
 def Env.leave (E : Env) (ps : List TyParam) (as : String → String) : Env :=
   let E := { E with
     params := E.params ++ ps
-    types := E.types ++ ps.map fun (p : TyParam) => (p.name, (.param (as p.name) : Ty))
+    types := E.types ++ ps.map fun (p : TyParam) => (p.name, { p with name := as p.name }.arg)
     evidence := E.evidence ++ ps.map fun (p : TyParam) => (p.name, ownBounds p (as p.name)) }
   let kept : List TyParam :=
     ps.map fun p => { p with name := as p.name, bounds := p.bounds.map (E.bound P) }
@@ -217,6 +227,9 @@ def Env.leave (E : Env) (ps : List TyParam) (as : String → String) : Env :=
 types whose member tables and records it passes. -/
 structure Found where
   instances : List Instance := []
+  /-- Each step that hands out the bytes of a mem block no program may
+  have, with what is wrong. -/
+  blocks : List (String × String) := []
   passed : List Ty := []
   /-- The types ended so far, and the tables passed, by their keys. -/
   seen : List String := []
@@ -229,20 +242,41 @@ def first (what : String) : M Bool := do
   modify fun s => { s with seen := what :: s.seen }
   return true
 
+/-- What is wrong with a mem block of `n` bytes aligned to `al`
+(`mem.block.uninit`), as far as they are known. -/
+def badBlock : List Ty → Option String
+  | [.const n, .const al] =>
+    if n == .lit 0 then some "a mem block that has no bytes"
+    else match al with
+      | .lit a => if isAlignment a then none else some "a mem block whose alignment is not a power of two of at most 2^28"
+      | .param _ => none
+  | _ => none
+
 /-- An instance of `g`, if a program runs it as a function: not an erased
-one, whose calls are removed, nor a primitive operation. -/
+one, whose calls are removed, nor a primitive operation. Of those, one that
+hands out the bytes of a mem block says what is wrong with the block. -/
 def ask (g : String) (types : List Ty) (evidence : List Ev) (scope : List TyParam) : M Unit := do
   let some sig := P.fnSig g | return
+  if let some (.mem op) := sig.intrinsic then
+    if let (true, some why) := (op.lendsBytes, badBlock types) then
+      modify fun s => { s with blocks := s.blocks ++ [(g, why)] }
   if sig.erased || sig.intrinsic.isSome then return
   modify fun s => { s with instances := s.instances ++ [{ fn := g, types, evidence, scope }] }
 
 /-- Ending a value of the closed type `t` runs the `drop` of every type that
-has one among all that the value can hold. -/
+has one of its own among all that the value can hold. -/
 partial def ends (scope : List TyParam) (t : Ty) : M Unit := do
   unless ← first s!"end {key t}" do return
   let inside := fun (ps : List TyParam) (ts : List Ty) (es : List Ev) (fields : List Ty) => do
     let E := Env.of ps ts es scope
     for f in fields do ends scope (E.ty P f)
+  -- a derived `drop` only ends the parts, and one that borrows or gives a
+  -- permission runs only where it is called (`values.drop.discard`)
+  let own := fun (ps : List TyParam) (ts : List Ty) (es : List Ev) (derived : Bool) (f : Option String) => do
+    let some f := f | return
+    let some sig := P.fnSig f | return
+    if !derived && isDiscardByDrop { P with scope } 64 ps ts es f then
+      ask P f ts (dropEvidence ps ts es sig) scope
   match t with
   | .tuple ts _ => for t in ts do ends scope t
   | .array t _ => ends scope t
@@ -251,10 +285,10 @@ partial def ends (scope : List TyParam) (t : Ty) : M Unit := do
     ends P'.scope t
   | .named n ts _ es =>
     if let some d := P.structs.find? (·.name == n) then
-      if let some f := d.drop then ask P f ts es scope
+      own d.typeParams ts es d.derivedDrop d.drop
       inside d.typeParams ts es (d.fields.map (·.2))
     else if let some d := P.enums.find? (·.name == n) then
-      if let some f := d.drop then ask P f ts es scope
+      own d.typeParams ts es d.derivedDrop d.drop
       inside d.typeParams ts es (d.variants.flatMap (·.2))
   | _ => return
 
@@ -271,7 +305,7 @@ partial def table (scope : List TyParam) (b : Bound) (t : Ty) (e : Ev) : M Unit 
     if sig.erased then continue
     let E := (Env.of d.lead (t :: b.args) [e] scope).leave P sig.typeParams (unknown s!"{b.trait}::{m}")
     let evs := e :: sig.typeParams.flatMap fun p => (E.evidence.lookup p.name).getD []
-    member E.scope b.trait (t :: b.args) m (sig.typeParams.map fun p => E.ty P (.param p.name)) evs
+    member E.scope b.trait (t :: b.args) m (sig.typeParams.map fun p => E.ty P p.arg) evs
   for a in d.assocs do
     ends P scope (normTy { P with scope } (.assoc b.trait a (t :: b.args) [] [e]))
 
@@ -295,7 +329,10 @@ partial def member (scope : List TyParam) (I : String) (args : List Ty) (m : Str
   match evs with
   | .impl .. :: _ =>
     if let .ok (g, types, evs) := Erase.memberFn { P with scope } I args m types evs then
-      ask P g types evs scope
+      -- the `drop` of a type that is `Discard` is the primitive one
+      if g == discardDropName then
+        for t in types do ends P scope t
+      else ask P g types evs scope
   | _ =>
     unless args.head?.any isHidden do return
     let some d := P.traits.find? (·.name == I) | return
@@ -362,14 +399,17 @@ partial def prove (P : Program) (t : Ty) (b : Bound) : Option Ev := do
       let tuple := match t with | .tuple ts _ => (P.tupleScopeImpl (tupleScopeImplName ts.length)).toList | _ => []
       (tuple ++ P.impls).findSome? fun i => do
         guard (i.trait == b.trait)
-        let σ ← matchTys (i.typeParams.map (·.name)) [] (arrayReceiver i (t :: args) :: i.args) (t :: args)
+        let σ ← matchTys (i.typeParams.map (·.name)) [] (i.ty :: i.args) (t :: args)
         let ι ← implIndices i (t :: args) (some b.indices)
         let types ← i.typeParams.mapM fun p => σ.lookup p.name
         let reqs ← i.typeParams.flatMapM fun p => p.bounds.mapM fun r => do
           prove P (← σ.lookup p.name) (r.subst σ)
         let idx ← i.indices.mapM fun (x, _) => ι.lookup x
         pure (Ev.impl i.name types idx reqs)
-  guard (b.bindings.all fun (n, u) => normTy P (.assoc b.trait n (t :: args) [] [e]) == normTy P u)
+  -- a binding to a logical type says nothing of what runs
+  guard (b.bindings.all fun (n, u) => match normTy P u with
+    | .logical .. => true
+    | u => normTy P (.assoc b.trait n (t :: args) [] [e]) == u)
   pure e
 
 /-- The default body `g` of the member `m` at the implementation `i`, which
@@ -418,7 +458,8 @@ def roots : List Instance :=
 /-! ## The check -/
 
 /-- `gen.recursion`: no instance the program needs is at a type that nests
-more than `limit` deep. Gives how many instances each function has. -/
+more than `limit` deep; and `mem.block.uninit`: none hands out the bytes of a
+mem block that has none. Gives how many instances each function has. -/
 def followAt (limit : Nat := nestingLimit) (many : Nat := instanceLimit) : Chk (Std.HashMap String Nat) := do
   let tooDeep := fun (t : Ty) => nesting t > limit
   let bad := fun (decl detail : String) =>
@@ -443,6 +484,8 @@ def followAt (limit : Nat := nestingLimit) (many : Nat := instanceLimit) : Chk (
           bad i.fn s!"{i.fn} needs {j.fn} at a type that nests more than {limit} deep"
       if found.passed.any tooDeep then
         bad i.fn s!"{i.fn} passes the members of a type that nests more than {limit} deep"
+      if let (g, why) :: _ := found.blocks then
+        throw { decl := i.fn, rule := "mem.block.uninit", detail := s!"{i.fn} calls {g} on {why}" }
       todo := found.instances ++ todo
   pure count
 

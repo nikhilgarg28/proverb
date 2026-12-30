@@ -1,0 +1,11 @@
+//~ question: Is there an allocator that stands for the whole program's?
+//~ spec: mem.alloc.malloc
+//~ rfc: 0139
+
+use std::alloc::Global; //~ error[P0103]: `std::alloc` has no `Global`: a type names the allocator it uses
+
+fn total(v: &Vec<u32, Global>) -> usize {
+    v.len()
+}
+
+fn main() {}

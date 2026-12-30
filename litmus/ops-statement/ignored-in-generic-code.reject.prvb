@@ -1,0 +1,11 @@
+//~ question: Is a result of type `T` ignored, though a caller may choose `()` for `T`?
+//~ spec: ops.statement.value
+//~ rfc: 0146
+
+fn same<T>(x: T) -> T { x }
+
+fn twice<T: Copy>(x: T) {
+    same(x); //~ error[P0289]: `T`
+}
+
+fn main() { twice(()); }

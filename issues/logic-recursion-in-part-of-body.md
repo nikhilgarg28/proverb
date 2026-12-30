@@ -40,3 +40,18 @@ programs the compiler cannot build yet.
 ### 2026-12-23, the correction of the wrong meaning
 
 Until this is done, moving the code around the `match` into its arms works.
+
+### 2026-12-24, derived laws of a recursive type
+
+`#[derive(Logical, PartialEquiv)]` on a recursive enum needs this too:
+
+```proverb
+#[derive(Logical, Copy, PartialEquiv)]
+enum L { Nil, Cons(Nat, L) }
+```
+
+The derived `equiv` is accepted since RFC 0113's build. The proofs of
+`symm` and `trans` call themselves in the arms of a `match` that comes after
+other steps, which is what is missing here. The error is P0312, "no fact in
+scope proves what this needs", at the derive. Until the proofs are found it
+should be P0300, since the program is not wrong.

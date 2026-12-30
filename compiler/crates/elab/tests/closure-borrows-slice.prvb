@@ -1,0 +1,37 @@
+// A closure that borrows a slice or text, which has no size of its own.
+fn both(f: |usize| -> bool) -> bool { f(0) && f(1) }
+
+fn below(xs: &[u32], limit: u32) -> bool {
+    both([&xs, &limit] |i| if i < xs.len() { xs[i] < limit } else { false })
+}
+
+fn set(xs: &mut [u32]) -> bool {
+    both([&mut xs] |i| { if i < xs.len() { xs[i] = 7; } true })
+}
+
+fn long<T>(xs: &[T]) -> bool { both([&xs] |i| i < xs.len()) }
+
+fn text(s: &str) -> bool { both([&s] |i| i < s.len()) }
+
+fn local(xs: &[u32]) -> usize { let f = [&xs] || xs.len(); f() }
+
+// The same places as arguments of generic functions written by hand.
+trait Count { fn count(&self) -> usize; }
+impl<T: ?Discard> Count for [T] { fn count(&self) -> usize { self.len() } }
+struct Pair<T> { both: [T; 2] }
+fn one<T: ?Discard>(x: &T) -> usize { 1 }
+fn count<T: Count + ?Discard>(x: &T) -> usize { if x.count() == 2 { one(&x) } else { 0 } }
+fn inside<T>(p: &Pair<T>) -> usize { count(&p.both[..]) }
+
+fn main() -> u32 {
+    let mut a = [1u32, 2, 30];
+    if below(&a[..], 2) { return 1; }
+    if !below(&a[..], 3) { return 2; }
+    if !set(&mut a[..]) || a[0] != 7 || a[1] != 7 || a[2] != 30 { return 3; }
+    if !long(&a[..]) || long(&a[..1]) { return 4; }
+    if !text("ab") || text("a") { return 5; }
+    if local(&a[..]) != 3 { return 6; }
+    let p = Pair { both: [1u32, 2] };
+    if inside(&p) != 1 { return 7; }
+    42
+}

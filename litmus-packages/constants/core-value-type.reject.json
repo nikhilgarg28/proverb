@@ -1,0 +1,16 @@
+{
+  "question": "Is a constant whose value has another type rejected?",
+  "spec": [
+    "core.check.const.item"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "const K: u32 = true;\nfn main() {}\n"
+  },
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "expected `u32`"
+  }
+}

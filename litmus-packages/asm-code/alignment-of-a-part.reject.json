@@ -1,7 +1,8 @@
 {
   "question": "Is the part of a buffer from its first `f32` on aligned as the buffer is?",
   "spec": [
-    "asm.mem.address"
+    "asm.mem.address",
+    "core.place.offset"
   ],
   "rfc": "0121",
   "issue": "issues/asm-code.md",

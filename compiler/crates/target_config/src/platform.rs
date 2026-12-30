@@ -2,7 +2,7 @@
 //! (`cfg.predicate`). They are rustc's own, from `targets.txt`, which
 //! `cargo xtask targets` makes.
 
-use crate::{CLong, CModel, Endian, PointerWidth, Target};
+use crate::{CLong, CModel, Endian, PointerWidth, ScalarAlign, Target};
 use std::sync::LazyLock;
 
 /// What each line of the table holds, in order: the triple, then the value
@@ -224,6 +224,36 @@ impl Platform {
                 char_signed: signed_char || !unsigned_char,
                 long: if wide_long { CLong::I64 } else { CLong::I32 },
             },
+            scalar_align: self.scalar_align(),
+        }
+    }
+
+    /// The alignment of the scalars that C does not always align to their
+    /// size. The System V ABI of 32-bit x86 aligns 64-bit scalars to 4 bytes
+    /// and Microsoft's to 8, which Cygwin and UEFI follow. Apple's 32-bit Arm
+    /// ABI of iOS and the C-SKY ABI have 4, and AIX has 4 for the float
+    /// alone. The s390x and AMD GPU ABIs align no integer to more than 8.
+    /// On m68k C aligns even an integer of 32 bits to 2, which
+    /// [`ScalarAlign`] does not state: the C backend's assertions stop there.
+    fn scalar_align(&self) -> ScalarAlign {
+        let arch = |arch| self.is("target_arch", arch);
+        let os = |os| self.is("target_os", os);
+        let natural = ScalarAlign::NATURAL;
+        let in_words = arch("x86") && !(os("windows") || os("cygwin") || os("uefi"))
+            || arch("arm") && os("ios")
+            || arch("csky");
+        if in_words {
+            ScalarAlign {
+                u64: 4,
+                f64: 4,
+                ..natural
+            }
+        } else if arch("s390x") || arch("amdgpu") {
+            ScalarAlign { u128: 8, ..natural }
+        } else if os("aix") {
+            ScalarAlign { f64: 4, ..natural }
+        } else {
+            natural
         }
     }
 }

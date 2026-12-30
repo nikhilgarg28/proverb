@@ -52,7 +52,7 @@ pub trait Index<I> {
 
     type Needs: ?Discard + Fungible;
 
-    logic fn in_bounds(v: ModelOf<Self>, i: ModelOf<I>) -> Prop;
+    open logic fn in_bounds(v: ModelOf<Self>, i: ModelOf<I>) -> Prop;
 
     logic fn index_value(
         v: ModelOf<Self>,
@@ -143,6 +143,22 @@ pub logic fn kept<T: Logical + Copy>(xs: List<T>, i: Nat, f: T -> T, j: Nat) -> 
         ==> forall |b: @(j < length(xs))|
             forall |a: @(j < length(modify(xs, i, f)))|
                 read_at(modify(xs, i, f), j, a) === read_at(xs, j, b)
+);
+
+pub logic fn modified_at<T: Logical + Copy>(
+    xs: List<T>,
+    i: Nat,
+    x: T,
+    j: Nat,
+    a: @(j < length(modify(xs, i, |_old: T| x))),
+    b: @(j < length(xs)),
+) -> @(
+    read_at(modify(xs, i, |_old: T| x), j, a)
+        === if decide!(j === i) {
+            x
+        } else {
+            read_at(xs, j, b)
+        }
 );
 
 pub logic fn project<T: Logical + Copy, M: Logical + Copy>(xs: List<T>, f: T -> M) -> List<M>;

@@ -1,0 +1,12 @@
+{
+  "question": "May a constant of a generic impl use a parameter of the impl?",
+  "spec": [
+    "const.impl"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "struct Ring<const N: usize> { buf: [u8; N] }\nimpl<const N: usize> Ring<N> {\n    pub const HALF: usize = N / 2;\n}\nfn half() -> (r: usize) gives(@(r === 32)) { Ring<64>::HALF }\nfn main() {}\n"
+  }
+}

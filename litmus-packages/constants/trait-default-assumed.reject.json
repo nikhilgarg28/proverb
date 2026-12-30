@@ -1,0 +1,19 @@
+{
+  "question": "Is generic code that assumes the default of a constant rejected?",
+  "spec": [
+    "const.trait"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "struct Aes {}\ntrait Cipher {\n    const BLOCK: usize;\n    const ROUNDS: u32 = 10;\n    logic fn block_ok() -> @(Self::BLOCK > 0 && Self::BLOCK <= 4096);\n}\nimpl Cipher for Aes {\n    const BLOCK: usize = 16;\n    logic fn block_ok() -> @(Self::BLOCK > 0 && Self::BLOCK <= 4096) { _ }\n}\n\nfn ten<C: Cipher>() -> (r: u32) gives(@(r === 10)) { C::ROUNDS }\nfn main() {}\n"
+  },
+  "unparsed": {
+    "app/src/main.prvb": "a trait constant without a value awaits its grammar"
+  },
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "cannot prove"
+  }
+}

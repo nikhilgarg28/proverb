@@ -1,0 +1,21 @@
+{
+  "question": "Must `continue 'rows` prove the outer loop's kept bindings again?",
+  "spec": [
+    "ops.loop.label.continue",
+    "logic.kept.loop"
+  ],
+  "rfc": "0097",
+  "issue": "issues/loop-labels.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f(c: bool) {\n    let mut i = 0u32;\n    let mut m = 0u32;\n    let mut le: @(m <= i && i <= 10) = _;\n    'rows: while i < 10 {\n        let mut j = 0u32;\n        while j < 5 {\n            if c { m = 50; continue 'rows; }\n            j = j + 1;\n        }\n        i = i + 1;\n        le = _;\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "no longer establishes the required fact"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0097 labels are not parsed yet; this is paper source."
+  }
+}

@@ -1,0 +1,58 @@
+//~ exit 42
+// A generic implementation calls a member that its own bound's supertrait
+// gives, also where a logical member makes the implementation's bounds name
+// their supertraits (`core.check.trait`).
+use std::logical::Nat;
+
+trait Base {
+    fn zero(&self) -> u32;
+}
+
+trait Named: Base {
+    logic fn id() -> Nat;
+
+    fn go(&self) -> u32;
+}
+
+struct One {}
+
+impl Base for One {
+    fn zero(&self) -> u32 {
+        20
+    }
+}
+
+impl Named for One {
+    logic fn id() -> Nat {
+        1
+    }
+
+    fn go(&self) -> u32 {
+        self.zero().wrapping_add(2)
+    }
+}
+
+struct Wrap<B> {
+    inner: B,
+}
+
+impl<B: Named> Base for Wrap<B> {
+    fn zero(&self) -> u32 {
+        self.inner.zero()
+    }
+}
+
+impl<B: Named> Named for Wrap<B> {
+    logic fn id() -> Nat {
+        B::id()
+    }
+
+    fn go(&self) -> u32 {
+        self.inner.go()
+    }
+}
+
+fn main() -> u32 {
+    let w = Wrap { inner: Wrap { inner: One {} } };
+    w.go().wrapping_add(w.zero())
+}

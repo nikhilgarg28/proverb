@@ -4,10 +4,14 @@
 
 use num_bigint::BigUint;
 use proverb_core::chapter13 as c;
+use proverb_core::chapter13::kernel::is_model_fn_name;
+use proverb_core::chapter13::snaps::{field_names, owner};
 use proverb_core::chapter13::terms::{ShapeId, ShapeView, Terms, Tms, View, instantiate, mk};
+use proverb_store::terms::Sym;
 
+use super::super::decisions;
 use super::super::search::prop;
-use super::super::term::{Tm, app, args_of, bool_value, is_const, spine};
+use super::super::term::{Tm, args_of, bool_value, is_const, spine};
 use super::term::{Context, Form, Logic, closed};
 
 /// How tightly the operators of a term bind, the loosest first.
@@ -54,7 +58,7 @@ pub(super) fn local_name(names: &[(String, String)], x: &str) -> Option<String> 
         return Some(format!("x{n}"));
     }
     // elaboration and the checker name values of their own
-    if x.starts_with(['$', '%']) {
+    if x.starts_with(['$', '%']) || x.contains("::") {
         return None;
     }
     x.split(['.', '#']).next().map(str::to_string)
@@ -83,6 +87,12 @@ impl<'s, 'a, 'p> Show<'s, 'a, 'p> {
     pub fn fact(&mut self, t: Tm) -> Option<String> {
         let text = self.goal(t);
         (self.named || !self.cut).then_some(text)
+    }
+
+    /// `t`, if all of it is written.
+    pub fn whole(&mut self, t: Tm) -> Option<String> {
+        let text = self.goal(t);
+        (!self.cut).then_some(text)
     }
 
     fn term(&mut self, t: Tm) -> String {
@@ -158,10 +168,14 @@ impl<'s, 'a, 'p> Show<'s, 'a, 'p> {
                 whole(self.local(&x))
             }
             Form::Bound(_) => whole("_".into()),
-            Form::Number(n) => whole(self.logic.st.name(n).to_string()),
+            Form::Number(n) => whole(self.logic.st.digits(n).into_owned()),
             Form::Name(t) => match (bool_value(self.logic.st, t), spine(self.logic.st, t)) {
                 (Some(value), _) => whole(value.to_string()),
-                (_, Some((name, _, _))) => whole(source_name(name)),
+                (_, Some((name, _, args))) => {
+                    let name = name.to_string();
+                    let part = self.snapshot(&name, &args);
+                    part.unwrap_or_else(|| whole(source_name(&name)))
+                }
                 _ => self.unwritten(),
             },
             // a condition that holds is what it decides
@@ -230,7 +244,12 @@ impl<'s, 'a, 'p> Show<'s, 'a, 'p> {
             ("Bool.not", &[a]) => self.not(a),
             ("Bool.and", &[a, b]) => self.chain(a, "&&", b, Tight::And),
             ("Bool.or", &[a, b]) => self.chain(a, "||", b, Tight::Or),
-            _ => return None,
+            // any other `decide!` is its proposition
+            _ => {
+                let Logic { k, st, .. } = &mut *self.logic;
+                let decision = decisions::to_prove(k, st, t, true)?;
+                self.written(decision.prop)
+            }
         })
     }
 
@@ -250,6 +269,13 @@ impl<'s, 'a, 'p> Show<'s, 'a, 'p> {
             if let (Some((op, tight)), &[a, b]) = (operator(name), args.as_slice()) {
                 return self.chain(a, op, b, tight);
             }
+            if owner(name).is_some() {
+                let name = name.to_string();
+                if let Some(said) = self.snapshot(&name, &args) {
+                    return said;
+                }
+                return self.unwritten();
+            }
             match (name, args.as_slice()) {
                 ("Nat.le" | "Int.le", &[a, b]) => return self.at_most(a, b),
                 ("Int.lt" | "Nat.lt", &[a, b]) => return self.compare(a, "<", b),
@@ -264,7 +290,7 @@ impl<'s, 'a, 'p> Show<'s, 'a, 'p> {
                 // `-3` is `Int.negSucc 2`
                 ("Int.negSucc", &[n]) => {
                     let literal = match self.logic.form(n) {
-                        Form::Number(n) => self.logic.st.name(n).parse::<BigUint>().ok(),
+                        Form::Number(n) => self.logic.st.digits(n).parse::<BigUint>().ok(),
                         _ => None,
                     };
                     let less = match literal {
@@ -288,13 +314,23 @@ impl<'s, 'a, 'p> Show<'s, 'a, 'p> {
                 _ => {}
             }
         }
+        // the model of a value of a type parameter is written as the value
+        if let Form::Call(f, a) = self.logic.form(t)
+            && mk::as_var(self.logic.st, f).is_some_and(is_model_fn_name)
+        {
+            return self.written(a);
+        }
         let (mut args, mut f) = (vec![], t);
         while let Form::Call(g, a) = self.logic.form(f) {
+            // what a bound or a type parameter stands for is not written
+            // in a call
+            let of_type = mk::as_var(self.logic.st, a).is_some_and(|x| x.contains("::"));
             // which proof it is does not matter
-            args.push(match self.logic.holds_proof(f) {
-                true => "_".into(),
-                false => self.term(a),
-            });
+            if self.logic.ends_in_proof(f) {
+                args.push("_".into());
+            } else if !of_type {
+                args.push(self.term(a));
+            }
             f = g;
         }
         args.reverse();
@@ -333,7 +369,7 @@ impl<'s, 'a, 'p> Show<'s, 'a, 'p> {
             let args: Vec<String> = args.iter().map(|a| self.term(*a)).collect();
             return (format!("({of})({})", args.join(", ")), Tight::Whole);
         }
-        if app(st, t).is_some()
+        if !args.is_empty()
             && let View::Const { name, .. } = st.tm_view(of)
             && st.name(name).ends_with(".rec")
             && let Some(of) = self.logic.constructors(name)
@@ -352,15 +388,23 @@ impl<'s, 'a, 'p> Show<'s, 'a, 'p> {
 
     /// A struct or a tuple that is written out.
     fn record(&mut self, s: ShapeId, values: Tms) -> (String, Tight) {
-        let ShapeView::Record { name, fields } = self.logic.st.shape_view(s) else {
+        let st = &*self.logic.st;
+        let name = match st.shape_view(s) {
+            ShapeView::Record { name, .. } | ShapeView::Named { name, .. } => name,
+            _ => return self.unwritten(),
+        };
+        let Some(fields) = field_names(self.logic.k.snaps(), st, s) else {
             return self.unwritten();
         };
-        let fields = self.logic.st.parts_items(fields);
-        let name = source_name(self.logic.st.name(name));
+        let (name, values) = (source_name(st.name(name)), st.tms_items(values));
+        self.fields(name, &fields, &values)
+    }
+
+    fn fields(&mut self, name: String, fields: &[Sym], values: &[Tm]) -> (String, Tight) {
         let is_tuple = name == "()";
         let mut parts = vec![];
-        for (value, (f, _)) in self.logic.st.tms_items(values).into_iter().zip(&fields) {
-            let value = self.term(value);
+        for (value, f) in values.iter().zip(fields) {
+            let value = self.term(*value);
             parts.push(match self.logic.st.name(*f) {
                 _ if is_tuple => value,
                 f if f == value => value,
@@ -374,6 +418,40 @@ impl<'s, 'a, 'p> Show<'s, 'a, 'p> {
             false => format!("{name} {{ {parts} }}"),
         };
         (text, Tight::Whole)
+    }
+
+    /// A value, a field or a `match` as the kernel has it for the snapshot
+    /// type of a struct, enum or union: its constant `name` at `args`.
+    fn snapshot(&mut self, name: &str, args: &[Tm]) -> Option<(String, Tight)> {
+        let d = self.logic.k.types().snap(owner(name)?)?;
+        let args = args.get(d.params.len()..)?;
+        if let Some(i) = d.read_by(self.logic.st, name) {
+            let &[of] = args else { return None };
+            let f = d.fields_at(self.logic.st, 0)[i];
+            let of = self.at(of, Tight::Whole);
+            return Some((format!("{of}.{}", self.logic.st.name(f)), Tight::Whole));
+        }
+        if d.cases_by(name) {
+            let of = self.term(*args.get(1 + d.variants.len())?);
+            self.cut = true;
+            return Some((format!("match {of} {{ .. }}"), Tight::Quantifier));
+        }
+        let at = (d.variants.iter()).position(|(v, _)| d.ctor(v) == name)?;
+        let fields = d.fields_at(self.logic.st, at);
+        if args.len() != fields.len() {
+            return None;
+        }
+        let of = source_name(&d.name);
+        if d.is_struct {
+            return Some(self.fields(of, &fields, args));
+        }
+        let of = format!("{of}::{}", d.variants[at].0);
+        let args: Vec<String> = args.iter().map(|a| self.term(*a)).collect();
+        let text = match args.is_empty() {
+            true => of,
+            false => format!("{of}({})", args.join(", ")),
+        };
+        Some((text, Tight::Whole))
     }
 }
 

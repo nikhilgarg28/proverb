@@ -1,5 +1,5 @@
 {
-  "question": "On x86-64, for the baseline CPU, may a value be moved into `xmm16`, which only AVX-512 has?",
+  "question": "On x86-64, may a value be moved into `xmm16`, which only AVX-512 has?",
   "spec": [
     "asm.arch.has",
     "asm.input"

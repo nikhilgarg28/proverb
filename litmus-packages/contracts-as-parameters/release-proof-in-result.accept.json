@@ -1,0 +1,14 @@
+{
+ "question": "Does a proof about `final!` in a mixed result hold when the access ends?",
+ "spec": [
+  "fn.contract.release",
+  "fn.accessor.final",
+  "core.check.release"
+ ],
+ "rfc": "0135",
+ "entry": "app",
+ "files": {
+  "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+  "app/src/lib.prvb": "struct Pair { x: u32, y: u32 }\nfn first(p: &mut Pair) -> (x: &mut u32, h: @(final!(p).x === final!(x))) { (p.x, |x| _) }\nfn f(p: &mut Pair) gives(@(final!(p).x === 1)) {\n    let (x, _h) = &mut first(&mut p);\n    x = 1;\n}\n"
+ }
+}

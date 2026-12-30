@@ -69,12 +69,53 @@ A character constant carries a decided proof of both conditions. Its model is th
 the snapshot's first part. `Lifetime`, `Asset` and `Addr` are logical types
 declared in `D` like any other.
 
+r[core.level]
+`D` marks each type parameter and each associated type that takes types of any
+level. The variables of the logic that a marked one brings
+([core.check.trait](13-core.md)), its snapshot type and its model type, are each
+of a sort `Type p` with a level parameter `p` of its own. Those of an unmarked
+one are of `Type 0`. A declaration's level parameters are those of its type
+parameters, and of the associated types that its bounds bring, in that order; an
+associated type that a bound fixes brings none. The logical types, interfaces,
+witnesses and definitions that Core makes from a declaration, and the context in
+which a body is checked, take them as parameters. A use of the declaration puts in
+the levels of the types it is used at. The mark of a type parameter of a trait's
+member, or of a hidden type of a trait value, is an error. No other mark is an error
+by itself. A wrong one on a declaration whose body is checked makes a check of
+[core.level.check](13-core.md) or of the kernel fail. On a trusted
+declaration it is part of what is trusted.
+
+r[core.level.check]
+Wherever Core puts types in for type parameters or associated types (a call, the
+address of a function, a type's arguments, evidence, an implementation's
+associated types, the types that a trait value hides), the snapshot type and the
+model type of each type put in for an unmarked one are of `Type 0` under the
+context of the use, and those put in for a marked one are of `Type l` for some
+level `l`. A proof type counts as one of `Type 0`.
+
+r[core.kernel.level]
+A definition, an inductive type and the constructors, projections and recursors
+of one take a fixed number of level parameters. A constant is used with that many
+levels. A level is a number, a level parameter of the declaration being checked,
+a level plus one, or the larger of two. The parameters of a declaration stand for
+`Type 0` and what is above it, never for `Prop`, and `Prop` is not put in for one.
+Two levels are equal when they have the same value for all values of the
+parameters; there is no other way from a type of one level to one of another. The
+type of a constant, and what it unfolds to, are its declaration's with the levels put
+in. A field of an inductive type, other than a proposition, has at most the type's
+level for all values of the parameters. The types of one declaration have one level.
+A declaration is admitted once, with its parameters open. The recursor of a type
+that is no proposition takes the level of its result as one parameter more. For that
+one, and for the levels of the kernel's built-in constants, `Prop` may be put in,
+as today. `funext` takes one level for the argument's type and one for the result's.
+
 r[core.syntax.terms]
 Logical terms `t`, propositions `P` and proof terms are those of the logic
 (chapter 5). The core does not define them; it uses one judgement from the
 kernel, `L |- t : A`, where `L` is a logical context. A term never has a
 permission type and never mentions a permission variable, except to read
-its snapshot.
+its snapshot. Definitions, inductive types, recursors and the polymorphic
+constants of the prelude may have level parameters (`core.kernel.level`).
 
 Two terms are the core's own, because they read the snapshot encoding.
 `cases t : R {a1, .., an}` eliminates `t`, a snapshot of an enum, into
@@ -143,10 +184,10 @@ s ::= var x: T; s                             declare a place, uninitialized
     | case M p of { V => s | .. }             branch on the tag of a place; payload is p@V in each arm
     | select p as V using t; s                fix the variant of a union place; t proves it
     | select o as V(x..) using t as h; s      move a union whose variant t proves; x.. take its payload
-    | join J[x -> v, ..](y: A, ..) = s in s   a join point
+    | join J[p -> v, ..](y: A, ..) = s in s   a join point
     | jump J(t..)
-    | loop L[x -> v, ..](y: A := t, ..)
-          exit [x -> w, ..](z: A, ..) { s }; s  a loop with logical parameters and an exit signature
+    | loop L[p -> v, ..](y: A := t, ..)
+          exit [p -> w, ..](z: A, ..) { s }; s  a loop with logical parameters and an exit signature
     | continue L(t..) | break L(t..)
     | return (o..; t..)                       return an owned result
     | return places (p..; t..)                 yield accessor components without moving them
@@ -835,10 +876,14 @@ that arm's body, with the payload's logical names and
 There is no `case` on a union: a union has no tag to branch on.
 
 r[core.check.join]
-A join point `join J[x1 -> v1, ..](y: A, ..) = s1 in s2` declares, for each
+A join point `join J[p1 -> v1, ..](y: A, ..) = s1 in s2` declares, for each
 place its predecessors may have written, a logical variable naming that
 place's content at the join, and then its logical parameters, whose types
-may mention those variables. `s1` is checked with every listed place whole
+may mention those variables. A listed place is a local `x` or a field below
+one, `x.f` or `x.f.g`. A field that the type of a sibling mentions is not
+listed, nor one below it, as neither is written on its own
+([core.check.call.part](#checking-statements)): the struct at that level is
+listed instead. `s1` is checked with every listed place whole
 at its variable and every other place as at the `join` statement. A
 `jump J(t..)` requires each listed place to be whole, binds its variable to
 the place's current content, and checks `t..` against the parameter types.
@@ -855,12 +900,21 @@ about which nothing is known; a loop's exit takes no such shape
 finds the locals that merge as unavailable, so the statement does not
 write it.
 
+Where fields of a local are listed and not the local itself, the local has
+the same type and access at each jump as at the `join` statement, and each
+of its fields that is not listed holds there what it held at the statement.
+A field with a listed field below it is compared in the same way, field by
+field. So in `s1` an unlisted field has its content from the statement, and
+the facts about it still hold.
+
 r[core.check.loop]
 A loop is a join point that its own body may jump to. On entry and at each
 `continue L(t..)`, the listed places are whole and the arguments are checked
 against the parameter types at the places' current contents. The body is
 checked with fresh variables for the listed places and with the parameters
 in `L`. Nothing else about a listed place is known at the top of the body.
+A field that is not listed holds at each `continue` what it held on entry,
+as at any join point.
 The loop's exit is a join point with its own signature. `break L(t..)`
 requires the exit's listed places to be whole, binds their variables to the
 current contents, and checks `t..` against the exit's parameter types. The
@@ -1171,10 +1225,12 @@ implementation's signatures, so the witness checked once serves every
 selection. The trait's indices are not
 among the interface's arguments: a logical member whose type mentions them
 takes them as its first arguments, so a witness serves every index of its
-uses. An implementation's index that only its receiver's or arguments'
-indices fix, not the trait's, is therefore not available to its logical
-members, since a model type carries no indices: a witness that mentions
-one is rejected. The kernel checks logical calls
+uses. A generic implementation's witness may also mention each of its indices
+that an index of its receiver or of the trait's type arguments fixes.
+Selecting the implementation at types instantiates the witness with their
+indices. An index that only the trait's indices fix is not known where the
+implementation is selected, and a witness that mentions one is rejected. The
+kernel checks logical calls
 against their declarations and checks their definitions under the ordinary
 totality rules; an implementation is not evidence for its own unproved law.
 The interface and its witnesses exist only in the core: a program never

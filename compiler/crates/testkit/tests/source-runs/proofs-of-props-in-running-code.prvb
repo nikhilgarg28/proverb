@@ -1,0 +1,38 @@
+//~ exit 7
+// A function that runs builds a proof of a declared proposition with its
+// constructor, and picks one with a `match` on another proof.
+prop Below(n: Nat, top: Nat) { Is => { n < top && n < 100 } }
+prop Kind(n: Nat) {
+    Low => { n < 10 }
+    High => { n >= 10 && n < 90 }
+}
+
+fn keep(x: u32) -> (r: u32) needs(h: @(x < 10)) gives(@Below(r, 10), @(r < 10)) {
+    let p: @Below(x, 10) = Below::Is @ (h, _);
+    x
+}
+fn small(x: u32, k: @Kind(x)) -> (r: u32) gives(@(r < 90)) {
+    let low: @(x < 90) = match k {
+        Kind::Low @ _l => _,
+        Kind::High @ (_from, to) => to,
+    };
+    x
+}
+// a proof variable gets a new one in a loop
+fn count(top: u32) -> (r: u32) needs(@(top < 10)) gives(@(r === top)) {
+    let mut n = 0u32;
+    let mut le: @(n <= top) = _;
+    let mut within: @Below(n, 100) = Below::Is @ _;
+    while n < top {
+        n += 1;
+        le = _;
+        within = Below::Is @ _;
+    }
+    n
+}
+fn main() -> u32 {
+    let a = keep(4);
+    let n = count(3);
+    let k: @Kind(n) = Kind::Low @ _;
+    a + small(n, k)
+}

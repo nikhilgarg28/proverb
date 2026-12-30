@@ -1,0 +1,7 @@
+// The proof uses the local `i`, and is wrong where `j === i`.
+fn declared(n: usize) {
+    let i = n;
+    let _split: @(forall |j: Nat| j <= i ==> j < i) = |j, _h| if decide!(j === i) { _ } else { _ };
+}
+
+fn main() -> i32 { 0i32 }

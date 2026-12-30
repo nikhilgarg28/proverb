@@ -1,0 +1,14 @@
+//~ question: May a file name `Malloc` in a type, and allocate with it, with no import and without holding it?
+//~ spec: mem.alloc.malloc
+//~ rfc: 0139
+
+use std::perm::{Abort, Heap};
+
+fn main() -> u32 needs(Heap, Abort) {
+    let mut v: Vec<u32, Malloc> = Vec::new();
+    v.push(7).or_abort();
+    let one = v.len();
+    v.clear();
+    v.deinit();
+    if one == 1 { 0 } else { 1 }
+}

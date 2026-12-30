@@ -1,0 +1,50 @@
+//~ exit 42
+// The result of a member called at a generic implementation names that
+// implementation's logical member at its own type arguments
+// (`types.tuple.dependent`, `core.check.trait`).
+use std::logical::Nat;
+
+trait Tagged {
+    logic fn tag() -> Nat;
+
+    // a number and what it is, in the implementation's own words
+    fn give(&mut self) -> Option<(n: Nat, x: u32, h: @(n === Self::tag()))>;
+}
+
+struct Leaf {}
+
+impl Tagged for Leaf {
+    logic fn tag() -> Nat {
+        7
+    }
+
+    fn give(&mut self) -> Option<(n: Nat, x: u32, h: @(n === Self::tag()))> {
+        let is: @(Self::tag() === 7) = prove!(Self::tag() === unfold!(Self::tag()));
+        Some((Self::tag(), 7, _))
+    }
+}
+
+struct Over<B> {
+    inner: B,
+}
+
+impl<B: Tagged> Tagged for Over<B> {
+    logic fn tag() -> Nat {
+        B::tag()
+    }
+
+    fn give(&mut self) -> Option<(n: Nat, x: u32, h: @(n === Self::tag()))> {
+        Some((Self::tag(), 1, _))
+    }
+}
+
+fn main() -> u32 {
+    let mut o = Over { inner: Leaf {} };
+    match o.give() {
+        Some((n, x, h)) => {
+            let again: @(n === <Over<Leaf> as Tagged>::tag()) = h;
+            x.wrapping_add(41)
+        },
+        None => 0,
+    }
+}

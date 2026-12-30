@@ -1,4 +1,7 @@
+pub use proverb_core::chapter13::{AtomicOp, Order};
 use serde::{Deserialize, Serialize};
+use std::ops::{Index as At, IndexMut as AtMut};
+use std::sync::Arc;
 
 /// A mathematical runtime integer, including values above i128::MAX.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Hash)]
@@ -54,12 +57,15 @@ impl std::fmt::Display for IntegerValue {
 
 /// Source visibility is resolved before core: private/module/package externs
 /// become C; only unrestricted pub extern becomes Export.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Hash)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Hash)]
 pub enum Linkage {
     #[default]
     Internal,
     C,
     Export(String),
+    /// A call with the C ABI through a pointer: the function has no body, and is
+    /// what the address in its first parameter is of, given the others.
+    Through,
 }
 impl Linkage {
     pub fn is_internal(&self) -> bool {
@@ -67,21 +73,23 @@ impl Linkage {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 pub struct TypeId(pub usize);
 
 /// The bytes of the slot stack (W5 of issues/witness-table-dictionaries.md).
-/// There is one per program until the language has threads; with threads
-/// and fibers it is one per thread or fiber.
+/// Each thread has its own.
 pub const SLOT_STACK_BYTES: u64 = 8 << 20;
 
-/// The alignment of the slot stack's base, and the largest alignment a slot
-/// may ask for.
+/// The alignment of the slot stack's base. A slot aligned to more is placed
+/// by its address.
 pub const SLOT_ALIGN: u64 = 16;
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 pub enum Type {
     U32,
-    Integer { bits: u32, signed: bool },
+    Integer {
+        bits: u32,
+        signed: bool,
+    },
     Bool,
     Char,
     Float(u32),
@@ -91,14 +99,17 @@ pub enum Type {
     Array(TypeId, u64),
     Slice(TypeId),
     FnPtr(Vec<(Mode, TypeId)>, TypeId),
+    /// The address of a function that foreign code calls (`fn.pointer.extern`).
+    /// It is only passed on, so nothing here depends on its signature.
+    ForeignFn,
     Enum(usize),
 }
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 pub struct Field {
     pub name: String,
     pub ty: TypeId,
 }
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 pub struct Struct {
     pub name: String,
     pub linkage: Linkage,
@@ -106,14 +117,27 @@ pub struct Struct {
     pub discard: bool,
     /// The backend must not qualify a layout by silently losing logical fields.
     pub has_erased_fields: bool,
+    /// An object that foreign code makes (`foreign.object.foreign`). Its one
+    /// field gives it an address like any other place. Nothing here reads or
+    /// writes that byte, and a backend promises nothing about it: foreign
+    /// code may change the object while it is borrowed.
+    #[serde(default)]
+    pub foreign: bool,
     pub fields: Vec<Field>,
+    /// The alignment in bytes that the struct is declared with, a power of
+    /// two (`layout.repr.align`). It counts where a value has bytes and its
+    /// fields would align it to less.
+    pub align: Option<u64>,
+    /// Its bytes change behind a `&`: the place of a `static mut`
+    /// (`static.mut.handle`), which is written through its address.
+    pub shared_writes: bool,
 }
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 pub struct Variant {
     pub name: String,
     pub fields: Vec<TypeId>,
 }
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 pub struct Enum {
     pub name: String,
     pub linkage: Linkage,
@@ -121,24 +145,32 @@ pub struct Enum {
     /// A union (`types.union`): no tag is stored, every payload starts at
     /// offset 0.
     pub untagged: bool,
+    /// The integer type of the tag of an `extern enum` (`layout.repr.tag`): a
+    /// value is a struct of C of the tag and a union of the payloads. The tag
+    /// of any other enum that stores one is a `u32`.
+    #[serde(default)]
+    pub tag: Option<TypeId>,
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 pub struct LocalId(pub usize);
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 pub struct Local {
     pub name: String,
     pub ty: TypeId,
 }
 /// How a parameter is passed. A borrowed place is exclusive for the whole
 /// call, as Core checked (`core.check.call`): no other argument overlaps it,
-/// unless both are `Shared`. A backend may rely on that.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+/// unless both are `Shared` or the parameter isn't [`Param::apart`]. A backend
+/// may rely on that in a function, but not in a call through a pointer, whose
+/// type doesn't say which places may overlap.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 pub enum Mode {
+    #[default]
     Value,
     Shared,
     Mutable,
 }
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 pub struct Param {
     pub local: LocalId,
     pub mode: Mode,
@@ -146,9 +178,12 @@ pub struct Param {
     /// than all of an unsigned integer's. Every caller proved it, so a
     /// backend may rely on it.
     pub limits: Option<Limits>,
+    /// Whether no other argument overlaps the borrowed place. Two parts of a
+    /// `Merged` may be one place (`core.check.merged`).
+    pub apart: bool,
 }
 /// The numbers from `least` to `most`, both included.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 pub struct Limits {
     pub least: u128,
     pub most: u128,
@@ -166,7 +201,7 @@ impl Limits {
         (self.least <= most && (self.least, most) != (0, max)).then_some(Self { most, ..self })
     }
 }
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 pub struct Function {
     pub name: String,
     pub linkage: Linkage,
@@ -177,6 +212,20 @@ pub struct Function {
     pub statements: Vec<Stmt>,
 }
 impl Function {
+    /// Whether it makes or frees slots of the slot stack.
+    pub fn uses_slot_stack(&self) -> bool {
+        (self.statements.iter()).any(|s| {
+            matches!(
+                s,
+                Stmt::Assign(_, Value::Slot(..) | Value::SlotMark) | Stmt::SlotRelease(_)
+            )
+        })
+    }
+    /// Whether it starts threads or waits for them.
+    pub fn uses_threads(&self) -> bool {
+        let threads = |v: &Value| matches!(v, Value::StartThread(..) | Value::JoinThread(_));
+        (self.statements.iter()).any(|s| matches!(s, Stmt::Assign(_, v) if threads(v)))
+    }
     /// The type of a function address in this program's type table.
     /// Parameter slots need not be consecutive or start at zero.
     pub fn pointer_type(&self) -> Type {
@@ -188,26 +237,247 @@ impl Function {
             self.result,
         )
     }
+    /// The address that a call through a pointer goes to.
+    pub fn through(&self) -> Option<&Param> {
+        match self.linkage {
+            Linkage::Through => self.params.first(),
+            _ => None,
+        }
+    }
+    /// The parameters of the C function that this one is or calls.
+    pub fn c_params(&self) -> &[Param] {
+        &self.params[usize::from(self.through().is_some())..]
+    }
 }
+/// What C calls a type in the header, where the type here does not say
+/// (`foreign.value`, `foreign.borrow`, `foreign.object`). For a slice it is
+/// what C calls an element.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum CType {
+    /// The type here says it.
+    #[default]
+    Plain,
+    /// A `usize` or `isize`, which is `size_t` or `ptrdiff_t`.
+    Size,
+    /// A pointer to a type of this name.
+    Pointer(Box<CType>),
+    /// A `str` or a `CStr`, whose bytes C calls `char`.
+    Text,
+    /// An `extern enum` without payloads, which is its tag and has this name.
+    Tag(String),
+    /// A type of this name that C never looks inside.
+    Object(String),
+    /// A struct of a tag and a union (`foreign.result`).
+    Result(Box<CResult>),
+    /// A pointer to a function, as C writes the type (`foreign.callback.type`).
+    Function(String),
+}
+impl CType {
+    /// The objects that it names, itself, behind pointers or in a union.
+    pub fn objects(&self) -> Vec<&str> {
+        match self {
+            CType::Object(name) => vec![name],
+            CType::Pointer(of) => of.objects(),
+            CType::Result(of) => of.members.iter().flat_map(|(_, m)| m.objects()).collect(),
+            CType::Plain | CType::Size | CType::Text | CType::Tag(_) | CType::Function(_) => vec![],
+        }
+    }
+}
+/// How the header declares the struct that C gets for an `Option` or a
+/// `Result`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct CResult {
+    pub name: String,
+    /// The members of the union, in the order of the variants that have one.
+    pub members: Vec<(String, CType)>,
+}
+/// A parameter of an exported function as its source declares it.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct ExportParam {
+    pub name: String,
+    pub of: CType,
+}
+/// The result of an exported function as its source declares it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct ExportResult {
+    /// A borrowed result is a pointer or a slice in the function itself.
+    pub mode: Mode,
+    pub of: CType,
+    /// The struct that holds a borrowed slice or text (`foreign.names`).
+    pub view: Option<String>,
+}
+/// A promise that C makes when it calls a defined `extern fn`
+/// (`foreign.caller`).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Promise {
+    /// The parameter that `says` is about, by position, a receiver first. A
+    /// promise about the whole call has none and is a sentence.
+    pub of: Option<usize>,
+    pub says: String,
+}
+/// How C declares an exported function.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct ExportSignature {
+    pub params: Vec<ExportParam>,
+    pub result: ExportResult,
+    /// What a caller promises, which the header says above the function.
+    pub promises: Vec<Promise>,
+}
+/// What the C header takes from the source of a program's exports. Nothing
+/// else depends on it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Header {
+    /// Exported functions, by their C names.
+    pub functions: std::collections::BTreeMap<String, ExportSignature>,
+    /// The fields of the structs that C sees, by the names of [`Struct`]s, and
+    /// the payloads of the enums, one variant after the other, by the names of
+    /// [`Enum`]s.
+    pub fields: std::collections::BTreeMap<String, Vec<CType>>,
+    /// The targets of published aliases, by their C names.
+    pub aliases: std::collections::BTreeMap<String, CType>,
+}
+/// The functions or statics of a program. Copies of the program share each
+/// of them until one copy writes it.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Rows<T>(Vec<Arc<T>>);
+
+impl<T> Default for Rows<T> {
+    fn default() -> Self {
+        Self(vec![])
+    }
+}
+
+impl<T> Rows<T> {
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub fn get(&self, slot: usize) -> Option<&T> {
+        self.0.get(slot).map(|row| &**row)
+    }
+
+    pub fn iter(&self) -> RowsIter<'_, T> {
+        self.0.iter().map(|row| row)
+    }
+
+    pub fn push(&mut self, row: impl Into<Arc<T>>) {
+        self.0.push(row.into());
+    }
+
+    pub fn clear(&mut self) {
+        self.0.clear();
+    }
+
+    pub fn pop(&mut self) -> Option<Arc<T>> {
+        self.0.pop()
+    }
+
+    pub fn insert(&mut self, slot: usize, row: impl Into<Arc<T>>) {
+        self.0.insert(slot, row.into());
+    }
+
+    /// Put a row in this slot and take out the one that was there.
+    pub fn replace(&mut self, slot: usize, row: impl Into<Arc<T>>) -> Arc<T> {
+        std::mem::replace(&mut self.0[slot], row.into())
+    }
+
+    /// Take these slots from `other`, which has as many rows or more.
+    pub fn update(&mut self, other: &Self, slots: &[usize]) {
+        for &i in slots {
+            match self.0.get_mut(i) {
+                Some(old) => old.clone_from(&other.0[i]),
+                None => self.0.push(other.0[i].clone()),
+            }
+        }
+    }
+}
+
+impl<T: Clone> Rows<T> {
+    pub fn get_mut(&mut self, slot: usize) -> Option<&mut T> {
+        self.0.get_mut(slot).map(Arc::make_mut)
+    }
+
+    /// Change every row, on several threads.
+    pub fn for_each_mut(&mut self, threads: usize, f: impl Fn(&mut T) + Sync)
+    where
+        T: Send + Sync,
+    {
+        proverb_work::for_each_mut(&mut self.0, threads, |row| f(Arc::make_mut(row)));
+    }
+
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut T> {
+        self.0.iter_mut().map(Arc::make_mut)
+    }
+}
+
+impl<T> At<usize> for Rows<T> {
+    type Output = T;
+    fn index(&self, slot: usize) -> &T {
+        &self.0[slot]
+    }
+}
+
+impl<T: Clone> AtMut<usize> for Rows<T> {
+    fn index_mut(&mut self, slot: usize) -> &mut T {
+        Arc::make_mut(&mut self.0[slot])
+    }
+}
+
+impl<T, R: Into<Arc<T>>> FromIterator<R> for Rows<T> {
+    fn from_iter<I: IntoIterator<Item = R>>(rows: I) -> Self {
+        Self(rows.into_iter().map(Into::into).collect())
+    }
+}
+
+impl<T> From<Vec<T>> for Rows<T> {
+    fn from(rows: Vec<T>) -> Self {
+        rows.into_iter().collect()
+    }
+}
+
+type RowsIter<'a, T> = std::iter::Map<std::slice::Iter<'a, Arc<T>>, fn(&Arc<T>) -> &T>;
+
+impl<'a, T> IntoIterator for &'a Rows<T> {
+    type Item = &'a T;
+    type IntoIter = RowsIter<'a, T>;
+    fn into_iter(self) -> RowsIter<'a, T> {
+        self.iter()
+    }
+}
+
+impl<T: Serialize> Serialize for Rows<T> {
+    fn serialize<S: serde::Serializer>(&self, out: S) -> Result<S::Ok, S::Error> {
+        out.collect_seq(self.iter())
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize)]
 pub struct Program {
     /// The target the program is for; a program with none is for a 64-bit
     /// one.
     pub target: Option<proverb_target::Target>,
-    pub statics: Vec<Static>,
+    pub statics: Rows<Static>,
     pub type_exports: Vec<(String, Option<TypeId>)>,
+    #[serde(default)]
+    pub header: Header,
     pub types: Vec<Type>,
     pub structs: Vec<Struct>,
     pub enums: Vec<Enum>,
-    pub functions: Vec<Function>,
+    pub functions: Rows<Function>,
     /// Only generated functions need a key beyond their qualified name.
     /// Localizing a unit remaps these indices along with its imports.
-    #[serde(default)]
     pub generated_symbols: std::collections::BTreeMap<usize, [u8; 32]>,
     /// Generated storage is identified by its receiver and complete
     /// bound. The printed name alone can omit logical indices.
-    #[serde(default)]
     pub generated_data: std::collections::BTreeMap<usize, [u8; 32]>,
+    /// The C function that an instance of a generic import calls, by the name
+    /// of its declaration (`foreign.callback`): C has one for all of them.
+    #[serde(default)]
+    pub imported_instances: std::collections::BTreeMap<usize, String>,
 }
 
 pub(crate) fn source_symbol(name: &str) -> [u8; 32] {
@@ -235,9 +505,23 @@ impl Program {
             .unwrap_or_else(|| source_data_symbol(&self.statics[id].name))
     }
 
+    /// Whether the program writes the static `s` while it runs.
+    pub fn writes_static(&self, s: &Static) -> bool {
+        self.shared_writes(s.ty)
+    }
+
+    /// Whether the bytes of a `t` change behind a `&`.
+    pub fn shared_writes(&self, t: TypeId) -> bool {
+        matches!(self.types[t.0], Type::Struct(i) if self.structs[i].shared_writes)
+    }
+
     /// The width in bits of the target's pointers and of `usize`.
     pub fn pointer_bits(&self) -> u32 {
         self.target.map_or(64, |t| t.pointer_width.bits())
+    }
+    /// How the target aligns scalars.
+    pub fn scalar_align(&self) -> proverb_target::ScalarAlign {
+        self.target.map(|t| t.scalar_align).unwrap_or_default()
     }
     /// The IR type of `usize`: `u32` on a 32-bit target, as every `u32` is.
     pub fn usize_type(&self) -> Type {
@@ -265,17 +549,17 @@ impl Type {
 }
 /// A place is a root followed by projections, applied left to right:
 /// `x.f[i]` is `Local(x)` then `Field(f)`, then `Element(i)`.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 pub struct Place {
     pub root: Root,
     pub path: Vec<Proj>,
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 pub enum Root {
     Local(LocalId),
     Static(usize),
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 pub enum Proj {
     /// The pointee of a pointer.
     Deref,
@@ -287,6 +571,9 @@ pub enum Proj {
         variant: usize,
         field: usize,
     },
+    /// The tag of an `extern enum`, as an integer. Only what C sees of a value
+    /// goes through it (`Program::c_value`).
+    Tag,
 }
 impl Place {
     pub fn local(l: LocalId) -> Self {
@@ -333,15 +620,20 @@ impl Place {
         ))
     }
 }
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 pub enum Operand {
     Function(usize),
+    /// The address by which foreign code calls the function, a
+    /// [`Type::ForeignFn`]. Its linkage is not internal.
+    ForeignFn(usize),
+    /// The address of a static, as a byte pointer. Only the value of another
+    /// static has it. A function borrows the static instead.
+    Address(usize),
     Read(Place),
     U32(u32),
     Integer {
         bits: u32,
         signed: bool,
-        #[serde(with = "integer")]
         value: IntegerValue,
     },
     Bool(bool),
@@ -352,14 +644,17 @@ pub enum Operand {
     SizeOf(TypeId),
     /// The alignment in bytes of a concrete type, as a `usize`.
     AlignOf(TypeId),
+    /// Whether a value of a concrete type is one pointer and nothing else
+    /// ([`Program::is_pointer`]), as a `bool`.
+    IsPointer(TypeId),
 }
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 pub enum Arg {
     Value(Operand),
     Shared(Place),
     Mutable(Place),
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 pub enum Op {
     Add,
     Sub,
@@ -386,7 +681,7 @@ impl Op {
 /// How an integer operation meets a result its type cannot hold
 /// (`issues/ir-primitive-modes.md`). Comparisons and bitwise operations
 /// cannot overflow and carry `Checked`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 pub enum Overflow {
     /// Abort when the mathematical result does not fit, or does not exist.
     Checked,
@@ -403,13 +698,13 @@ pub enum Overflow {
 /// A count of the bits of an unsigned integer, as a `u32`
 /// (`ops.int.bit-methods`): its one bits, or the zero bits above its highest
 /// or below its lowest one bit (the width, for zero).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 pub enum CountOp {
     Ones,
     LeadingZeros,
     TrailingZeros,
 }
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 pub enum Value {
     Use(Operand),
     /// A count of the bits of an unsigned integer operand, a `u32`.
@@ -435,7 +730,7 @@ pub enum Value {
     /// offset it computes from witnesses.
     Offset(Operand, Operand),
     /// A slot of the slot stack of a size and an alignment (both `usize`,
-    /// the alignment at most [`SLOT_ALIGN`]), as a pointer of the
+    /// the alignment a power of two), as a pointer of the
     /// destination's type: storage for a value whose size a shared generic
     /// body knows only from a witness. Aborts when the stack is full.
     Slot(Operand, Operand),
@@ -444,19 +739,39 @@ pub enum Value {
     SlotMark,
     Array(Vec<Operand>),
     ArrayRepeat(Operand),
+    /// The elements between two positions of an array or a slice, or of the
+    /// cells from a held pointer on, as a slice.
     Range(Place, Index, Index),
     Len(Place, u32),
     CallPtr(Operand, Vec<Arg>),
+    /// Runtime representation of a synthetic zero-byte region. All identity
+    /// is logical. No byte may be accessed through this pointer.
+    EmptyPtr,
+    /// System allocation of a positive byte count at power-of-two alignment
+    /// (both usize). Rounding overflow and allocation failure return null.
+    TryAlloc(Operand, Operand),
+    /// Start a system thread that calls the function, a `fn(P) -> R`, once
+    /// with the pointer. `P` and `R` are structs that hold one pointer and
+    /// nothing else ([`Program::holds_one_pointer`]). Gives a pointer that
+    /// stands for the thread, or null if the system started none.
+    StartThread(Operand, Operand),
+    /// Wait until this thread has ended. Gives the pointer in its `R`.
+    JoinThread(Operand),
+    /// Test the raw result before constructing the success variant.
+    IsNull(Operand),
+    /// The null pointer, which no source `Ptr` is (`types.ptr`): a variant
+    /// of an enum stored as a pointer ([`Program::nullable`]).
+    NullPtr,
 }
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 pub struct Arm {
     pub variant: usize,
     pub binds: Vec<LocalId>,
     pub body: StmtId,
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 pub struct StmtId(pub usize);
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 pub enum Stmt {
     Block(Vec<StmtId>),
     Assign(Place, Value),
@@ -497,12 +812,39 @@ pub enum Stmt {
     /// Free every slot made since the mark (a `u64` from
     /// [`Value::SlotMark`]) was taken.
     SlotRelease(Operand),
+    /// Return a whole allocation to System, at its original address.
+    Free(Operand),
+    /// An atomic step at a place of an integer, a `bool` or a pointer
+    /// (`mach.atomic`). `old` receives the value found there; `value` is what
+    /// the step stores or combines with it.
+    Atomic {
+        op: AtomicOp,
+        order: Order,
+        old: Option<Place>,
+        at: Place,
+        value: Option<Operand>,
+    },
+    /// Write `new` if the place holds `expected`. `done` receives whether it
+    /// did, and `old` the value found. `failed` is the order when it did not.
+    CompareExchange {
+        order: Order,
+        failed: Order,
+        done: Place,
+        old: Place,
+        at: Place,
+        expected: Operand,
+        new: Operand,
+    },
+    /// A fence of an order other than `relaxed`.
+    Fence(Order),
 }
 
 /// An index interpreted in the surrounding program or instance. Statement
 /// and local IDs, projections and variant ordinals are function-local.
 pub enum GlobalRef<I, T> {
     Function(I),
+    /// A function by the address that foreign code calls.
+    ForeignFn(I),
     Static(I),
     Struct(I),
     Enum(I),
@@ -533,8 +875,12 @@ macro_rules! globals {
             ) -> Result<(), E> {
                 match o {
                     Operand::Function(id) => visit(GlobalRef::Function(id)),
+                    Operand::ForeignFn(id) => visit(GlobalRef::ForeignFn(id)),
+                    Operand::Address(id) => visit(GlobalRef::Static(id)),
                     Operand::Read(p) => place(p, visit),
-                    Operand::SizeOf(t) | Operand::AlignOf(t) => visit(GlobalRef::Type(t)),
+                    Operand::SizeOf(t) | Operand::AlignOf(t) | Operand::IsPointer(t) => {
+                        visit(GlobalRef::Type(t))
+                    }
                     Operand::U32(_) | Operand::Integer { .. } | Operand::Bool(_)
                     | Operand::Char(_) | Operand::Unit => Ok(()),
                 }
@@ -557,12 +903,13 @@ macro_rules! globals {
                     match v {
                         Value::Use(o) | Value::CharConversion(o) | Value::FloatBitConversion(o)
                         | Value::Not(o) | Value::Count(_, o) | Value::Neg(_, o)
-                        | Value::ArrayRepeat(o) => operand(o, &mut visit)?,
+                        | Value::IsNull(o) | Value::JoinThread(o) | Value::ArrayRepeat(o) => operand(o, &mut visit)?,
                         Value::Convert(_, o, t) | Value::PointerCast(o, t) => {
                             operand(o, &mut visit)?;
                             visit(GlobalRef::Type(t))?;
                         }
-                        Value::Prim(_, _, a, b) | Value::Offset(a, b) | Value::Slot(a, b) => {
+                        Value::Prim(_, _, a, b) | Value::Offset(a, b) | Value::Slot(a, b) | Value::TryAlloc(a, b)
+                        | Value::StartThread(a, b) => {
                             operand(a, &mut visit)?;
                             operand(b, &mut visit)?;
                         }
@@ -588,21 +935,30 @@ macro_rules! globals {
                         Value::Address(p) | Value::Range(p, ..) | Value::Len(p, ..) => {
                             place(p, &mut visit)?;
                         }
-                        Value::SlotMark | Value::Load(_) => {}
+                        Value::EmptyPtr | Value::NullPtr | Value::SlotMark | Value::Load(_) => {}
                     }
                 }
                 Stmt::CasePlace(p, _) | Stmt::CaseMove(p, _) | Stmt::CaseShared(p, _) => {
                     place(p, &mut visit)?;
                 }
                 Stmt::If(o, ..) | Stmt::Case(o, _) | Stmt::Return(o)
-                | Stmt::Assert(o) | Stmt::SlotRelease(o) | Stmt::Store(_, o) => {
+                | Stmt::Assert(o) | Stmt::Free(o) | Stmt::SlotRelease(o) | Stmt::Store(_, o) => {
                     operand(o, &mut visit)?;
                 }
                 Stmt::CopyBytes(a, b, n) | Stmt::MoveBytes(a, b, n) | Stmt::SetBytes(a, b, n) => {
                     for o in [a, b, n] { operand(o, &mut visit)?; }
                 }
+                Stmt::Atomic { old, at, value, .. } => {
+                    if let Some(old) = old { place(old, &mut visit)?; }
+                    place(at, &mut visit)?;
+                    if let Some(value) = value { operand(value, &mut visit)?; }
+                }
+                Stmt::CompareExchange { done, old, at, expected, new, .. } => {
+                    for p in [done, old, at] { place(p, &mut visit)?; }
+                    for o in [expected, new] { operand(o, &mut visit)?; }
+                }
                 Stmt::Block(_) | Stmt::Loop(..) | Stmt::Break(_) | Stmt::Continue(_)
-                | Stmt::Unreachable | Stmt::Abort | Stmt::End(_) => {}
+                | Stmt::Unreachable | Stmt::Abort | Stmt::End(_) | Stmt::Fence(_) => {}
             }
             Ok(())
         }
@@ -634,8 +990,14 @@ impl Stmt {
                 | Value::CharConversion(o)
                 | Value::FloatBitConversion(o)
                 | Value::PointerCast(o, _)
+                | Value::IsNull(o)
+                | Value::JoinThread(o)
                 | Value::ArrayRepeat(o) => visit(o),
-                Value::Prim(_, _, a, b) | Value::Offset(a, b) | Value::Slot(a, b) => {
+                Value::Prim(_, _, a, b)
+                | Value::Offset(a, b)
+                | Value::Slot(a, b)
+                | Value::TryAlloc(a, b)
+                | Value::StartThread(a, b) => {
                     visit(a);
                     visit(b);
                 }
@@ -651,6 +1013,8 @@ impl Stmt {
                 | Value::Load(_)
                 | Value::Range(..)
                 | Value::Len(..)
+                | Value::EmptyPtr
+                | Value::NullPtr
                 | Value::SlotMark => {}
             },
             Stmt::If(o, ..)
@@ -663,7 +1027,12 @@ impl Stmt {
                 visit(b);
                 visit(n);
             }
-            Stmt::SlotRelease(o) => visit(o),
+            Stmt::Free(o) | Stmt::SlotRelease(o) => visit(o),
+            Stmt::Atomic { value, .. } => value.iter().for_each(visit),
+            Stmt::CompareExchange { expected, new, .. } => {
+                visit(expected);
+                visit(new);
+            }
             Stmt::Block(_)
             | Stmt::CasePlace(..)
             | Stmt::CaseMove(..)
@@ -673,7 +1042,8 @@ impl Stmt {
             | Stmt::Continue(_)
             | Stmt::Unreachable
             | Stmt::Abort
-            | Stmt::End(_) => {}
+            | Stmt::End(_)
+            | Stmt::Fence(_) => {}
         }
     }
 
@@ -685,16 +1055,31 @@ impl Stmt {
 }
 
 impl Program {
-    /// Whether a function makes or frees slots of the slot stack.
-    pub fn uses_slot_stack(&self) -> bool {
+    /// Whether a place of the type is an object that foreign code makes.
+    pub fn is_foreign_object(&self, t: TypeId) -> bool {
+        matches!(self.types[t.0], Type::Struct(s) if self.structs[s].foreign)
+    }
+
+    /// Whether a function has an atomic step or a fence.
+    pub fn uses_atomics(&self) -> bool {
         self.functions.iter().any(|f| {
             f.statements.iter().any(|s| {
                 matches!(
                     s,
-                    Stmt::Assign(_, Value::Slot(..) | Value::SlotMark) | Stmt::SlotRelease(_)
+                    Stmt::Atomic { .. } | Stmt::CompareExchange { .. } | Stmt::Fence(_)
                 )
             })
         })
+    }
+
+    /// Whether a function starts threads or waits for them.
+    pub fn uses_threads(&self) -> bool {
+        self.functions.iter().any(Function::uses_threads)
+    }
+
+    /// Whether a function makes or frees slots of the slot stack.
+    pub fn uses_slot_stack(&self) -> bool {
+        self.functions.iter().any(Function::uses_slot_stack)
     }
 }
 
@@ -719,6 +1104,7 @@ impl Program {
                 .fields
                 .get(field)
                 .copied(),
+            (Type::Enum(e), Proj::Tag) => self.enums[*e].tag,
             _ => None,
         }
     }
@@ -727,6 +1113,19 @@ impl Program {
         p.path.iter().fold(self.root_ty(f, p.root), |t, &proj| {
             self.project(t, proj).expect("verified place")
         })
+    }
+    /// Whether a value of this type is a struct that holds one pointer and
+    /// nothing else, in structs of its own or not.
+    pub fn holds_one_pointer(&self, ty: TypeId) -> bool {
+        let Type::Struct(s) = self.types[ty.0] else {
+            return false;
+        };
+        let mut held = (self.structs[s].fields.iter()).filter(|f| !self.zero_sized(f.ty));
+        // A struct can't hold itself without a pointer in between.
+        let (Some(only), None) = (held.next(), held.next()) else {
+            return false;
+        };
+        matches!(self.types[only.ty.0], Type::Pointer(_)) || self.holds_one_pointer(only.ty)
     }
     /// Payload size is zero recursively; ownership and effects remain in core.
     pub fn zero_sized(&self, ty: TypeId) -> bool {
@@ -767,63 +1166,149 @@ impl Program {
         let mut path = vec![];
         let mut t = ty;
         while let Type::Struct(s) = self.types[t.0] {
-            let mut live = self.structs[s]
-                .fields
-                .iter()
-                .enumerate()
-                .filter(|(_, f)| !self.zero_sized(f.ty));
-            let (i, f) = live.next()?;
-            if live.next().is_some() || path.len() > self.structs.len() {
+            let (i, field) = self.sole_field(self.structs[s].fields.iter().map(|f| f.ty))?;
+            if path.len() > self.structs.len() {
                 return None;
             }
             path.push(Proj::Field(i));
-            t = f.ty;
+            t = field;
         }
         Some((path, t))
     }
+    /// The width in bits of the tag of an enum that stores one.
+    pub fn tag_bits(&self, e: usize) -> u32 {
+        match self.enums[e].tag.map(|t| &self.types[t.0]) {
+            Some(Type::Integer { bits, .. }) => *bits,
+            _ => 32,
+        }
+    }
+    /// Whether some variant of the enum has a payload with bytes.
+    pub fn has_payload(&self, e: usize) -> bool {
+        let mut fields = self.enums[e].variants.iter().flat_map(|v| &v.fields);
+        fields.any(|t| !self.zero_sized(*t))
+    }
+    /// The one field that is not zero-sized, with its position.
+    fn sole_field(&self, fields: impl Iterator<Item = TypeId>) -> Option<(usize, TypeId)> {
+        let mut live = fields.enumerate().filter(|&(_, t)| !self.zero_sized(t));
+        let sole = live.next()?;
+        live.next().is_none().then_some(sole)
+    }
+    /// Whether a value of the type is one pointer and nothing else: a
+    /// pointer or the address of a foreign function, alone or in structs whose other fields have no bytes.
+    pub fn is_pointer(&self, ty: TypeId) -> bool {
+        self.sole_pointer(ty).is_some()
+    }
+    /// The pointer that a value of the type is, with the path to it. It is
+    /// none in a struct declared with more than a pointer's alignment, which
+    /// has bytes besides the pointer's.
+    fn sole_pointer(&self, ty: TypeId) -> Option<(Vec<Proj>, TypeId)> {
+        let (path, pointer) = self.sole_payload(ty)?;
+        let word = u64::from(self.pointer_bits() / 8);
+        let mut t = ty;
+        for part in &path {
+            if let (Type::Struct(s), Proj::Field(i)) = (&self.types[t.0], part) {
+                let s = &self.structs[*s];
+                if s.align.is_some_and(|n| n > word) {
+                    return None;
+                }
+                t = s.fields[*i].ty;
+            }
+        }
+        matches!(self.types[pointer.0], Type::Pointer(_) | Type::ForeignFn)
+            .then_some((path, pointer))
+    }
+    /// How an enum of two variants is stored when one has no runtime
+    /// payload and the other's runtime payload is one pointer: as that
+    /// pointer, which is null for the variant without one. A pointer is
+    /// never null (`types.ptr`), so no tag is needed, and `Option<Ptr<T>>`
+    /// is a nullable C pointer (`trust.layout`).
+    pub fn nullable(&self, e: usize) -> Option<Nullable> {
+        let Enum {
+            variants,
+            untagged: false,
+            tag: None,
+            ..
+        } = &self.enums[e]
+        else {
+            return None;
+        };
+        let [a, b] = variants.as_slice() else {
+            return None;
+        };
+        let holds_nothing = |v: &Variant| v.fields.iter().all(|&t| self.zero_sized(t));
+        let (null, variant) = match (holds_nothing(a), holds_nothing(b)) {
+            (true, false) => (0, 1),
+            (false, true) => (1, 0),
+            _ => return None,
+        };
+        let (field, held) = self.sole_field(variants[variant].fields.iter().copied())?;
+        let (rest, pointer) = self.sole_pointer(held)?;
+        let mut path = vec![Proj::Payload { variant, field }];
+        path.extend(rest);
+        Some(Nullable {
+            null,
+            path,
+            pointer,
+        })
+    }
+    /// The value C sees for a parameter or result of type `ty` of an
+    /// imported function, and the path to it (`trust.import.types`): a
+    /// tuple with one part that has a runtime form is that part, and an
+    /// enum stored as a nullable pointer is that pointer. An `extern enum`
+    /// without payloads is its tag. A struct that an import block declares is
+    /// itself a C type.
+    pub fn c_value(&self, ty: TypeId) -> (Vec<Proj>, TypeId) {
+        if let Type::Enum(e) = self.types[ty.0]
+            && let Some(n) = self.nullable(e)
+        {
+            return (n.path, n.pointer);
+        }
+        if let Type::Enum(e) = self.types[ty.0]
+            && let Some(tag) = self.enums[e].tag
+        {
+            return match self.has_payload(e) {
+                true => (vec![], ty),
+                false => (vec![Proj::Tag], tag),
+            };
+        }
+        if let Type::Struct(s) = self.types[ty.0]
+            && self.structs[s].linkage.is_internal()
+            && let Some((i, field)) = self.sole_field(self.structs[s].fields.iter().map(|f| f.ty))
+        {
+            let (rest, t) = self.c_value(field);
+            let mut path = vec![Proj::Field(i)];
+            path.extend(rest);
+            return (path, t);
+        }
+        (vec![], ty)
+    }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+/// An enum stored as a pointer (`Program::nullable`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Nullable {
+    /// The variant stored as the null pointer.
+    pub null: usize,
+    /// From the enum to the pointer, which starts at offset 0.
+    pub path: Vec<Proj>,
+    pub pointer: TypeId,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 pub enum Index {
     Local(LocalId),
     Deref(LocalId),
     Literal(u64),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 pub struct Static {
     pub name: String,
     pub ty: TypeId,
+    /// The scalars it starts with, in order: a struct's are its fields', an
+    /// array's its elements' and an enum's or a union's its payload's. Bytes
+    /// that none of them names are unwritten.
     pub init: Vec<Operand>,
-}
-
-// The core JSON form is untagged. A compact binary reader needs to know
-// whether to decode a signed or unsigned varint before reading its bits.
-mod integer {
-    use super::*;
-    use serde::{Deserializer, Serializer};
-
-    #[derive(Serialize, Deserialize)]
-    enum Binary {
-        Signed(i128),
-        Unsigned(u128),
-    }
-
-    pub(super) fn serialize<S: Serializer>(value: &IntegerValue, s: S) -> Result<S::Ok, S::Error> {
-        if s.is_human_readable() {
-            return value.serialize(s);
-        }
-        match *value {
-            IntegerValue::Signed(i) => Binary::Signed(i),
-            IntegerValue::Unsigned(i) => Binary::Unsigned(i),
-        }
-        .serialize(s)
-    }
-
-    pub(super) fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<IntegerValue, D::Error> {
-        Ok(match Binary::deserialize(d)? {
-            Binary::Signed(i) => IntegerValue::Signed(i),
-            Binary::Unsigned(i) => IntegerValue::Unsigned(i),
-        })
-    }
+    /// The variant of each enum and union in it, in the same order.
+    pub variants: Vec<usize>,
 }

@@ -1,0 +1,41 @@
+use std::boxed::{Box, convert_box};
+use std::mem::{layout_size, layout_align, size_of, align_of};
+use std::perm::{Heap, Abort};
+
+impl Live {
+    fn boxed(input: Box<Packet, Malloc>) -> Box<Live, Malloc>
+        needs(valid: @(Box::value(snap!(input)).bits.as_nat() !== 0),
+              @(layout_size<Packet>() === layout_size<Live>()),
+              @(layout_align<Packet>() === layout_align<Live>()))
+    {
+        let src = Box::value(snap!(input));
+        let legal = Live::legal(src, valid);
+        convert_box<Packet, Packet, Live, Malloc>(input) # (legal, _, _)
+    }
+}
+
+// Runtime checks supply the two layout proofs in the success branch.
+// No layout law for these user-defined types has been assumed.
+fn main() -> u32 needs(Heap, Abort) {
+    let n = size_of<Packet>();
+    let m = size_of<Live>();
+    let a = align_of<Packet>();
+    let b = align_of<Live>();
+    if n == m {
+        if a == b {
+            let sizes: @(n === m) = _;
+            let aligns: @(a === b) = _;
+            let sz: @(layout_size<Packet>() === layout_size<Live>()) = _;
+            let al: @(layout_align<Packet>() === layout_align<Live>()) = _;
+            let history: Nat -> Prop = |i: Nat| i === 42;
+            let packet = Packet { bits: 42u32, history };
+            let put = snap!(packet);
+            let boxed: Box<Packet, Malloc> = Box::new(packet).or_abort();
+            let _kept: @(Box::value(snap!(boxed)) === put) = _;
+            let valid: @(Box::value(snap!(boxed)).bits.as_nat() !== 0) = _;
+            let live = Live::boxed(boxed) # (valid, sz, al);
+            let Packet { bits, history: _history } = live.into_inner().encode();
+            bits
+        } else { 1 }
+    } else { 2 }
+}

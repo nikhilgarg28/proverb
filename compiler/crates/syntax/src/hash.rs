@@ -1,6 +1,6 @@
 //! The hash of the compiler's own tables, shared by its stages.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// A hash for the compiler's own tables: a multiply and a rotate a word,
 /// as rustc's `FxHasher`. Like rustc's, it also hashes the names a program
@@ -36,8 +36,10 @@ impl std::hash::Hasher for FastHasher {
     fn write_usize(&mut self, n: usize) {
         self.add(n as u64);
     }
+    /// The high bits, which depend on every bit hashed, go where a table
+    /// looks first: a multiply carries nothing down to the low ones.
     fn finish(&self) -> u64 {
-        self.0
+        self.0.rotate_left(26)
     }
 }
 
@@ -49,3 +51,4 @@ impl FastHasher {
 }
 
 pub type FastMap<K, V> = HashMap<K, V, std::hash::BuildHasherDefault<FastHasher>>;
+pub type FastSet<T> = HashSet<T, std::hash::BuildHasherDefault<FastHasher>>;

@@ -1,0 +1,20 @@
+{
+  "question": "Is a constant rejected that takes its proof through a subtrait implemented for the same type?",
+  "spec": [
+    "const.eval.order",
+    "core.check.const.item"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "trait Claim { const HOLDS: @(0 == 1); }\ntrait Sub: Claim {}\nstruct Unit {}\nimpl Sub for Unit {}\nlogic fn take<T: Sub>() -> @(0 == 1) { T::HOLDS }\nimpl Claim for Unit { const HOLDS: @(0 == 1) = take<Unit>(); }\nfn main() {}\n"
+  },
+  "unparsed": {
+    "app/src/main.prvb": "a trait constant without a value awaits its grammar"
+  },
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "depends on itself"
+  }
+}

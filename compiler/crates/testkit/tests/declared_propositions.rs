@@ -1,18 +1,28 @@
-//! The examples of RFC 0070, each a one-file package under
-//! `litmus-packages/inductive-propositions/`, through the core and erasure.
+//! The examples of RFC 0070 and RFC 0131, each a one-file package under
+//! `litmus-packages/`, through the core and erasure.
 use proverb_testkit::litmus;
 use std::path::PathBuf;
 
 #[test]
 fn the_rfc_examples_check_as_it_says() {
+    examples_check_as_they_say("inductive-propositions", 35);
+}
+
+#[test]
+fn a_let_that_takes_a_proof_apart_checks_as_its_examples_say() {
+    examples_check_as_they_say("let-takes-a-proof", 4);
+}
+
+fn examples_check_as_they_say(topic: &str, at_least: usize) {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../litmus-packages/inductive-propositions");
+        .join("../../../litmus-packages")
+        .join(topic);
     let mut paths: Vec<_> = std::fs::read_dir(dir)
         .unwrap()
         .map(|e| e.unwrap().path())
         .collect();
     paths.sort();
-    assert!(paths.len() >= 35, "missing examples");
+    assert!(paths.len() >= at_least, "missing examples");
     let wrong = proverb_resolve::in_parallel(paths.len(), 0, |i| {
         let name = paths[i].file_name().unwrap().to_str().unwrap();
         let text = std::fs::read_to_string(&paths[i]).unwrap();

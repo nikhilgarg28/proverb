@@ -1,0 +1,11 @@
+{
+  "question": "May a logic fn take a proof apart with `let` and produce a value?",
+  "spec": [
+    "logic.prop.match.let"
+  ],
+  "rfc": "0131",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "prop Below(n: Nat, top: Nat) { Is => { n < top } }\n\nlogic fn room(n: Nat, top: Nat, h: @Below(n, top)) -> Int {\n    let Below::Is @ less = h;\n    top - n\n}\n\nfn main() {}\n"
+  }
+}

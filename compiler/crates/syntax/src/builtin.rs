@@ -83,6 +83,11 @@ const FORMS: &[Form] = &[
         arguments: exprs(0, usize::MAX, "paths to logic fns"),
     },
     Form {
+        name: "classical",
+        kind: ClassicalExpr,
+        arguments: exprs(1, 1, "the proposition to split on"),
+    },
+    Form {
         name: "cfg",
         kind: CfgExpr,
         arguments: Arguments::Predicate,

@@ -1,0 +1,23 @@
+//~ question: Does the right side of `&&` and `==>` know its left side in a proposition of a run-time body?
+//~ spec: logic.facts.flow, logic.hole
+
+use std::logical::{List, len};
+
+logic fn sub(a: Nat, b: Nat) -> Nat needs(@(b <= a)) { a - b }
+
+fn implication(a: u32, b: u32) {
+    let _h: @(b <= a && sub(a, b) === 1 ==> b <= a) = _;
+    prove!(b <= a ==> sub(a, b) === sub(a, b));
+}
+
+fn quantifier(l: List<Nat>) {
+    let _h: @(forall |i: Nat| i < len(l) ==> l[i] === l[i]) = _;
+}
+
+// a proposition of the contract, written again in the body
+fn contract(a: u32, b: u32) needs(h: @(b <= a && sub(a, b) === 1)) {
+    let _k: @(b <= a && sub(a, b) === 1) = h;
+    let _part: @(b <= a ==> sub(a, b) === 1) = _;
+}
+
+fn main() {}

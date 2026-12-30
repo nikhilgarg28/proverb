@@ -1,0 +1,15 @@
+{
+  "question": "May a generic method of a trait value read a text constant of its type parameter?",
+  "spec": [
+    "types.arg.const.hidden"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "use std::boxed::Box;\n\ntrait Named { const NAME: Static<str>; }\ntrait Out { fn field<T: Named>(&self, t: &T) -> usize; }\nstruct Json {}\nstruct Point {}\nimpl Named for Point { const NAME: Static<str> = \"point\"; }\nimpl Out for Json { fn field<T: Named>(&self, t: &T) -> usize { T::NAME.len() } }\ntype AnyOut = Any<|O: Out| -> Box<O, Malloc>>;\nfn write(d: &AnyOut) -> usize { let AnyOut(o) = d; o.field(&Point {}) }\nfn main() -> u32 { if write(&AnyOut(Box::new(Json {}))) == 5 { 0 } else { 1 } }\n"
+  },
+  "unparsed": {
+    "app/src/main.prvb": "a trait constant without a value awaits its grammar"
+  }
+}

@@ -1,0 +1,14 @@
+//~ question: Is a call rejected if its type parameter appears in none of its arguments and its result is not stated?
+//~ spec: gen.infer.known
+//~ rfc: 0139
+
+struct Tagged<T> { n: u32 }
+
+fn tagged<T>(n: u32) -> Tagged<T> {
+    Tagged { n: n }
+}
+
+fn main() -> u32 {
+    let t = tagged(7); //~ error[P0334]: nothing says what `T` is
+    t.n
+}

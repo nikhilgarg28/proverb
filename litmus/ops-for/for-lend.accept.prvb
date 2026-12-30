@@ -1,7 +1,7 @@
 //~ question: Is this accepted: for lend?
 //~ spec: ops.for.lend
 
-fn sum(xs: &Vec<u32>) -> u32 {
+fn sum(xs: &Vec<u32, Malloc>) -> u32 {
     let mut t = 0;
     using xs.lend() as r { for x in r.iter() { t += *x; } }
     t

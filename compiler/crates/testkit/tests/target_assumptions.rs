@@ -8,6 +8,8 @@ fn target(bits: u32) -> Target {
     )
 }
 
+#[path = "common/clang.rs"]
+mod clang;
 #[path = "common/source.rs"]
 mod source;
 
@@ -118,14 +120,16 @@ fn emitted_c_retains_assumptions_and_rejects_retargeting() {
         child.wait().unwrap().success()
     };
     assert!(check(&c));
-    let mut wrong = ir.clone();
-    wrong.target.as_mut().unwrap().pointer_width = if t.pointer_width == PointerWidth::W64 {
-        PointerWidth::W32
+    // std's own functions use pointer-sized integers, so a program of the
+    // other width is compiled for it: changing only its target is invalid IR.
+    let other = target(if t.pointer_width == PointerWidth::W64 {
+        32
     } else {
-        PointerWidth::W64
-    };
+        64
+    });
+    let wrong = compile("fn main() -> u32 { 0u32 }", other);
     assert!(!check(&proverb_backend_c::emit(&wrong, &options).unwrap()));
-    wrong.target.as_mut().unwrap().pointer_width = t.pointer_width;
+    let mut wrong = ir.clone();
     wrong.target.as_mut().unwrap().endian = if t.endian == Endian::Little {
         Endian::Big
     } else {
@@ -134,13 +138,114 @@ fn emitted_c_retains_assumptions_and_rejects_retargeting() {
     assert!(!check(&proverb_backend_c::emit(&wrong, &options).unwrap()));
 }
 
+/// Sizes and alignments that differ between targets, each proved from the
+/// layout the checker computes: `proved` holds a call of `sized` for each.
+fn layout_source(proved: &[(&str, u32, u32)]) -> String {
+    let calls: String = proved
+        .iter()
+        .map(|(ty, size, align)| format!("    if !sized<{ty}>({size}, {align}) {{ return 1; }}\n"))
+        .collect();
+    format!(
+        "use foundation::mem::{{align_of, layout_align, layout_size, size_of}};
+struct After<T> {{ a: u8, b: T }}
+fn sized<T>(size: usize, align: usize) -> bool
+    needs(@(size === layout_size<T>() && align === layout_align<T>()))
+{{
+    size_of<T>() == size && align_of<T>() == align
+}}
+fn main() -> u32 {{
+{calls}    0
+}}
+"
+    )
+}
+
+/// What the C compiler of `triple` says of the program's C.
+fn cross_compile(triple: &str, c: &str) -> Result<(), String> {
+    clang::compile(triple, &["-fsyntax-only"], c).map(|_| ())
+}
+
+/// The checker, the backends and the target's C compiler give every type one
+/// layout: the proofs hold, and so do the assertions the C carries on the
+/// size and alignment of each type of the program and of the library.
+fn one_layout(triple: &str, proved: &[(&str, u32, u32)], wrong: (&str, u32, u32)) {
+    let target = Target::from_triple(triple).unwrap();
+    let ir = compile(&layout_source(proved), target);
+    let emit = |ir: &proverb_erase::Program| {
+        proverb_backend_c::emit(ir, &proverb_backend_c::Options::model_memory()).unwrap()
+    };
+    if let Err(e) = cross_compile(triple, &emit(&ir)) {
+        panic!("{triple}: {e}");
+    }
+    let refused =
+        proverb_testkit::checked::with_program(&layout_source(&[wrong]), target, |_, _| ());
+    assert!(refused.is_err(), "{triple}: a proof of {wrong:?}");
+    // laid out as another target of its pointer width would, the program
+    // does not compile
+    let mut other = ir;
+    let align = &mut other.target.as_mut().unwrap().scalar_align;
+    align.u128 = if align.u128 == 16 { 8 } else { 16 };
+    let error = cross_compile(triple, &emit(&other)).unwrap_err();
+    assert!(error.contains("Proverb layout rule mismatch"), "{error}");
+}
+
+#[test]
+fn i686_aligns_scalars_of_64_bits_to_4_bytes() {
+    one_layout(
+        "i686-unknown-linux-gnu",
+        &[
+            ("u64", 8, 4),
+            ("After<i64>", 12, 4),
+            ("After<f64>", 12, 4),
+            ("After<u128>", 32, 16),
+            ("After<usize>", 8, 4),
+            ("Option<u64>", 12, 4),
+            ("[After<u64>; 3]", 36, 4),
+            ("(u8, (u16, f64))", 16, 4),
+        ],
+        ("After<u64>", 16, 8),
+    );
+}
+
+#[test]
+fn s390x_aligns_scalars_of_128_bits_to_8_bytes() {
+    one_layout(
+        "s390x-unknown-linux-gnu",
+        &[
+            ("u128", 16, 8),
+            ("After<i128>", 24, 8),
+            ("After<u64>", 16, 8),
+            ("After<f64>", 16, 8),
+            ("After<usize>", 16, 8),
+            ("Option<u128>", 24, 8),
+            ("[After<u128>; 3]", 72, 8),
+        ],
+        ("After<u128>", 32, 16),
+    );
+}
+
+/// The other rule for 32-bit x86, and that of every other 32-bit target.
+#[test]
+fn i686_windows_aligns_scalars_to_their_size() {
+    one_layout(
+        "i686-pc-windows-msvc",
+        &[
+            ("u64", 8, 8),
+            ("After<u64>", 16, 8),
+            ("After<f64>", 16, 8),
+            ("After<u128>", 32, 16),
+            ("Option<u64>", 16, 8),
+        ],
+        ("After<u64>", 12, 4),
+    );
+}
+
 #[test]
 fn native_backend_rejects_a_different_target() {
     if !cfg!(all(target_arch = "x86_64", target_os = "linux")) {
         return;
     }
-    let mut ir = compile("fn main() -> u32 { 0u32 }", Target::host());
-    ir.target.as_mut().unwrap().pointer_width = PointerWidth::W32;
+    let ir = compile("fn main() -> u32 { 0u32 }", target(32));
     let result = proverb_backend_cranelift::emit(
         &ir,
         &proverb_backend_c::Options::model_memory(),

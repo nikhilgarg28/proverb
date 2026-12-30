@@ -1,0 +1,12 @@
+{
+  "question": "May a function declare a static for itself?",
+  "spec": [
+    "const.local"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "fn square(i: usize) -> u32 needs(@(i < 4)) {\n    static SQUARES: [u32; 4] = [0, 1, 4, 9];\n    SQUARES[i]\n}\nfn main() -> u32 { square(3) }\n"
+  }
+}

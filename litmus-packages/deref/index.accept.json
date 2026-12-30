@@ -1,0 +1,13 @@
+{
+  "question": "Does an index follow one type to an array, to read it, write it and take a part?",
+  "spec": [
+    "ops.deref.index"
+  ],
+  "rfc": "0148",
+  "issue": "issues/deref.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "use std::boxed::Box;\nuse std::perm::{Abort, Heap};\n\nstruct Point { x: u32, y: u32 }\nfn width(p: &Point) -> (n: u32) gives(@(n === p.x)) { p.x }\nfn reset(p: &mut Point) gives(@(final!(p).x === 0)) { p.x = 0; }\n\nfn count(xs: &[u32]) -> usize { xs.len() }\nfn main() -> u32 needs(Heap, Abort) {\n    let mut b = Box::new([1u32, 2, 3]);\n    b[1] = 7;\n    let n = b[1];\n    let part = count(&b[1..3]);\n    let [_x, y, _z] = b.into_inner();\n    if n == 7 && part == 2 && y == 7 { 0 } else { 1 }\n}\n"
+  }
+}

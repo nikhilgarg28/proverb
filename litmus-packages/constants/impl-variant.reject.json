@@ -1,0 +1,16 @@
+{
+  "question": "Is a constant of an enum rejected that has the name of a variant?",
+  "spec": [
+    "const.impl"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "enum Level { Low, High }\nimpl Level { const Low: u32 = 1; }\nfn main() {}\n"
+  },
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "already has a variant `Low`"
+  }
+}

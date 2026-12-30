@@ -1,0 +1,20 @@
+{
+  "question": "Can a function use a permission exclusively while the closure it is passed borrows it?",
+  "spec": [
+    "fn.capture.by-type"
+  ],
+  "rfc": "0123",
+  "issue": "issues/closures-list-what-they-use.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::lifetime::{Alive, Lifetime, Ref};\n\nfn change<k: Lifetime>(r: Ref<k, u32>, f: |u32| -> bool) -> bool needs(&mut Alive<k>) { f(1) }\n\nfn bad<k: Lifetime>(r: Ref<k, u32>) -> bool needs(&mut Alive<k>) {\n    change(r, [r, &Alive<k>] |x| x < r.get())\n}\n// the closure reads through `r` while `change` holds the only permission to\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0123: a type as a capture entry is not parsed yet; this is paper source."
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "conflicting borrows"
+  }
+}

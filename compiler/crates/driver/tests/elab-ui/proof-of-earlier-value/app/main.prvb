@@ -1,0 +1,23 @@
+// A proof made before a place is written stays a proof about the earlier
+// value, also under another name or applied to arguments.
+fn named(x: &mut u32) needs(was: @(x === 3)) {
+    let old = x;
+    x = 0;
+    let kept = was;
+    let again = kept;
+    let _p: @(old === 3) = again;
+}
+
+fn applied(x: &mut u32) needs(@(0 < x), below: @(forall |j: Nat| j < x ==> j < 9)) {
+    let first = below;
+    x = 0;
+    let zero = first(0, _);
+    let _p: @(0 < 9) = zero;
+}
+
+fn elements(out: &mut [usize]) needs(@(1 < out.len()), all: @(forall |j: Nat| j < out.len() ==> out[j] === 7)) {
+    out[0] = 1;
+    let _first = all(0, _);
+}
+
+fn main() -> i32 { 0i32 }

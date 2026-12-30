@@ -1,0 +1,19 @@
+{
+  "question": "Is a constant of a type parameter rejected as a pattern?",
+  "spec": [
+    "ops.pat.const"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "trait Cipher { const BLOCK: usize; }\nfn is_block<C: Cipher>(n: usize) -> bool { match n { C::BLOCK => true, _ => false } }\nfn main() {}\n"
+  },
+  "unparsed": {
+    "app/src/main.prvb": "a trait constant without a value awaits its grammar"
+  },
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "its value is not known"
+  }
+}

@@ -1,0 +1,12 @@
+//~ question: Is an assignment of a kept proof refused where only a fact about the first value of a place allows a call under a left side?
+//~ spec: logic.kept, logic.facts.flow, logic.hole
+
+logic fn sub(a: Nat, b: Nat) -> Nat needs(@(b <= a)) { a - b }
+
+fn in_a_loop(a: u32, b: u32) needs(@(b < a)) {
+    let mut i: u32 = b;
+    let mut same: @(0 <= i ==> sub(a, i) === sub(a, i)) = _;
+    while i < 10 { i = i + 1; same = _; } //~ error[P0312]: no fact in scope proves what this needs
+}
+
+fn main() {}

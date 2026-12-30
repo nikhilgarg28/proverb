@@ -1,0 +1,20 @@
+{
+  "question": "Is an implementation that leaves out a constant without a default rejected?",
+  "spec": [
+    "const.trait",
+    "gen.trait"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "struct Aes {}\ntrait Cipher { const BLOCK: usize; }\nimpl Cipher for Aes {}\nfn main() {}\n"
+  },
+  "unparsed": {
+    "app/src/main.prvb": "a trait constant without a value awaits its grammar"
+  },
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "`BLOCK` is missing"
+  }
+}

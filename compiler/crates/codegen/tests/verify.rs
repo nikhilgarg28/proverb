@@ -1,5 +1,6 @@
 use proverb_codegen::{Options, Prepared, verify};
 use proverb_erase::*;
+use proverb_target::{Endian, PointerWidth, Target};
 
 fn program() -> Program {
     Program {
@@ -17,6 +18,9 @@ fn program() -> Program {
             copy: true,
             discard: true,
             has_erased_fields: false,
+            foreign: false,
+            align: None,
+            shared_writes: false,
             fields: vec![Field {
                 name: "n".into(),
                 ty: TypeId(0),
@@ -30,6 +34,7 @@ fn program() -> Program {
                 fields: vec![TypeId(0)],
             }],
             untagged: false,
+            tag: None,
         }],
         functions: vec![Function {
             name: "main".into(),
@@ -56,7 +61,8 @@ fn program() -> Program {
             ],
             body: Some(StmtId(1)),
             statements: vec![Stmt::Return(Operand::U32(42)), Stmt::Block(vec![StmtId(0)])],
-        }],
+        }]
+        .into(),
         ..Program::default()
     }
 }
@@ -81,6 +87,7 @@ fn validates_parameter_slots_before_reading_a_static_method_signature() {
                 local: LocalId(99),
                 mode: Mode::Value,
                 limits: None,
+                apart: true,
             });
             let ty = TypeId(p.types.len());
             p.types
@@ -89,6 +96,7 @@ fn validates_parameter_slots_before_reading_a_static_method_signature() {
                 name: "method".into(),
                 ty,
                 init: vec![Operand::Function(0)],
+                variants: vec![],
             });
         },
         "parameter has unknown local",
@@ -112,6 +120,12 @@ fn diagnoses_type_tables_and_layout_cycles() {
     );
     rejected(|p| p.functions[0].result = TypeId(99), "unknown type");
     rejected(|p| p.functions[0].locals[0].ty = TypeId(99), "unknown type");
+    for of in [Operand::SizeOf, Operand::AlignOf, Operand::IsPointer] {
+        rejected(
+            |p| p.functions[0].statements[0] = Stmt::Return(of(TypeId(99))),
+            "unknown type",
+        );
+    }
     rejected(
         |p| p.type_exports.push(("Alias".into(), Some(TypeId(99)))),
         "unknown type",
@@ -145,6 +159,17 @@ fn diagnoses_statement_graph_and_loop_scope() {
 }
 #[test]
 fn diagnoses_runtime_types_places_and_pointer_operations() {
+    statement(Stmt::Free(Operand::U32(0)), "needs a pointer");
+    statement(
+        Stmt::Assign(Place::local(LocalId(0)), Value::IsNull(Operand::U32(0))),
+        "needs a pointer",
+    );
+    for pointer in [Value::EmptyPtr, Value::NullPtr] {
+        statement(
+            Stmt::Assign(Place::local(LocalId(0)), pointer),
+            "an empty or null pointer requires an object pointer destination",
+        );
+    }
     statement(
         Stmt::Assign(
             Place::local(LocalId(1)),
@@ -295,6 +320,7 @@ fn diagnoses_call_signatures_and_parameter_storage() {
                 local: LocalId(0),
                 mode: Mode::Shared,
                 limits: None,
+                apart: true,
             }];
             p.functions[0].statements[0] = Stmt::Assign(
                 Place::local(LocalId(0)),
@@ -309,6 +335,7 @@ fn diagnoses_call_signatures_and_parameter_storage() {
                 local: LocalId(99),
                 mode: Mode::Value,
                 limits: None,
+                apart: true,
             }]
         },
         "unknown local",
@@ -320,6 +347,7 @@ fn diagnoses_call_signatures_and_parameter_storage() {
                     local: LocalId(0),
                     mode: Mode::Value,
                     limits: None,
+                    apart: true,
                 };
                 2
             ]
@@ -335,6 +363,7 @@ fn a_parameter_s_limits_fit_its_type() {
             local: LocalId(0),
             mode,
             limits: Some(Limits { least, most }),
+            apart: true,
         }];
         let options = Options::default();
         let error = Prepared::new(&p, &options).err();
@@ -363,6 +392,7 @@ fn shared_preparation_rechecks_runtime_foreign_representation() {
         local: LocalId(2),
         mode: Mode::Value,
         limits: None,
+        apart: true,
     }];
     assert!(
         Prepared::new(&p, &Options::default())
@@ -405,6 +435,7 @@ fn revised_program() -> Program {
         name: "values".into(),
         ty: TypeId(6),
         init: vec![Operand::U32(1), Operand::U32(2)],
+        variants: vec![],
     });
     p
 }
@@ -450,9 +481,15 @@ fn diagnoses_revised_runtime_representation_and_constants() {
         |p| p.types[6] = Type::Array(TypeId(99), 2),
         "element must precede",
     );
+    // A `usize` counts 2^32 elements on a 64-bit target only.
+    let long = |p: &mut Program| p.types[6] = Type::Array(TypeId(0), 1 << 32);
+    revised_rejection(long, "initializer length");
     revised_rejection(
-        |p| p.types[6] = Type::Array(TypeId(0), u64::from(u32::MAX) + 1),
-        "array length",
+        |p| {
+            p.target = Some(Target::new(PointerWidth::W32, Endian::Little));
+            long(p);
+        },
+        "array length exceeds usize",
     );
     revised_rejection(
         |p| p.types[8] = Type::FnPtr(vec![], TypeId(99)),
@@ -558,6 +595,17 @@ fn diagnoses_arrays_slices_and_indirect_call_shapes() {
         ),
         (
             Stmt::Assign(
+                Place::local(LocalId(5)),
+                Value::Range(
+                    Place::local(LocalId(0)),
+                    Index::Literal(0),
+                    Index::Literal(1),
+                ),
+            ),
+            "requires an array, a slice or a pointer",
+        ),
+        (
+            Stmt::Assign(
                 Place::local(LocalId(0)),
                 Value::Len(Place::local(LocalId(0)), 32),
             ),
@@ -597,6 +645,7 @@ fn diagnoses_arrays_slices_and_indirect_call_shapes() {
         local: LocalId(0),
         mode: Mode::Mutable,
         limits: None,
+        apart: true,
     });
     p.types[8] = Type::FnPtr(vec![(Mode::Mutable, TypeId(0))], TypeId(0));
     p.functions[0].statements[0] = Stmt::Assign(
@@ -813,7 +862,7 @@ fn a_new_image_with_equal_table_lengths_rechecks_types_before_bodies() {
 }
 
 #[test]
-fn published_bodies_depend_on_their_code_and_the_types_of_imports() {
+fn a_program_the_linker_did_not_patch_is_checked_whole() {
     use proverb_codegen::VerifiedProgram;
     let mut p = program();
     let mut callee = p.functions[0].clone();
@@ -822,12 +871,14 @@ fn published_bodies_depend_on_their_code_and_the_types_of_imports() {
         mode: Mode::Value,
         local: LocalId(0),
         limits: None,
+        apart: true,
     });
     p.functions.push(callee);
     p.statics.push(Static {
         name: "input".into(),
         ty: TypeId(0),
         init: vec![Operand::U32(11)],
+        variants: vec![],
     });
     p.functions[0].statements[0] = Stmt::Assign(
         Place::local(LocalId(0)),
@@ -847,7 +898,7 @@ fn published_bodies_depend_on_their_code_and_the_types_of_imports() {
     reject(removed);
     let mut edited = p.clone();
     edited.functions[1].statements[0] = Stmt::Return(Operand::U32(17));
-    assert_eq!(publish(edited.clone()).unwrap().1, 1);
+    assert_eq!(publish(edited.clone()).unwrap().1, 0);
     edited.functions[1].statements[0] = Stmt::Return(Operand::Bool(true));
     reject(edited);
 
@@ -858,60 +909,11 @@ fn published_bodies_depend_on_their_code_and_the_types_of_imports() {
     changed.functions[1].params[0].local = LocalId(100);
     reject(changed);
     p.statics[0].init[0] = Operand::U32(12);
-    assert_eq!(publish(p.clone()).unwrap().1, 2);
+    assert_eq!(publish(p.clone()).unwrap().1, 0);
     p.statics[0].init[0] = Operand::Bool(false);
     reject(p.clone());
     p.statics[0].ty = TypeId(1);
     reject(p);
-}
-
-#[test]
-fn relink_retains_only_bodies_with_stable_imports() {
-    use proverb_codegen::VerifiedProgram;
-    let mut p = program();
-    let mut target = p.functions[0].clone();
-    target.name = "target".into();
-    p.functions.push(target);
-    let mut address = p.functions[0].clone();
-    address.name = "address".into();
-    address.result = TypeId(p.types.len());
-    p.types.push(p.functions[1].pointer_type());
-    address.statements[0] = Stmt::Return(Operand::Function(1));
-    p.functions.push(address);
-    p.statics.push(Static {
-        name: "data".into(),
-        ty: TypeId(0),
-        init: vec![Operand::U32(1)],
-    });
-    let old = VerifiedProgram::new(p.clone(), 1).unwrap();
-    let publish = |p: Program| VerifiedProgram::publish(p.into(), Some(&old), 2);
-    let reject = |p: Program| {
-        let expected = VerifiedProgram::new(p.clone(), 1).err().unwrap();
-        assert_eq!(publish(p).err().unwrap(), expected);
-    };
-    let mut extended = p.clone();
-    extended.types.push(Type::Char);
-    let mut extra = p.functions[0].clone();
-    extra.name = "extra".into();
-    extended.functions.push(extra);
-    assert_eq!(publish(extended.clone()).unwrap().1, 3);
-    extended.functions[3].statements[0] = Stmt::Return(Operand::Bool(false));
-    reject(extended);
-
-    let mut changed = p.clone();
-    changed.statics[0].ty = TypeId(1);
-    changed.statics[0].init = vec![Operand::Bool(true)];
-    assert_eq!(publish(changed.clone()).unwrap().1, 3);
-    changed.functions[1].params.push(Param {
-        mode: Mode::Value,
-        local: LocalId(0),
-        limits: None,
-    });
-    reject(changed.clone());
-    changed.functions.pop();
-    assert_eq!(publish(changed).unwrap().1, 1);
-    p.functions.pop();
-    assert_eq!(publish(p).unwrap().1, 2);
 }
 
 #[test]

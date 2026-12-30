@@ -1,0 +1,8 @@
+//~ question: Does a `&&` fact of many parts prove anything besides them?
+//~ spec: logic.hole.fact
+
+logic fn absent(a: Prop, b: Prop, c: Prop, d: Prop, e: Prop, f: Prop, h: @(a && b && c && d && e)) -> @(f) {
+    _ //~ error[P0312]: no fact in scope proves
+}
+
+fn main() {}

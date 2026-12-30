@@ -40,7 +40,7 @@ Annotations are line comments that start with `//~`.
 //~ question: Is an index that may be out of bounds rejected?
 //~ spec: ops.split
 
-fn first(v: &Vec<u32>) -> u32 {
+fn first(v: &Vec<u32, Malloc>) -> u32 {
     v[0] //~ error[P0312]: cannot prove this index is in bounds
 }
 //~ if-run: reads past the end of `v`
@@ -50,7 +50,7 @@ fn first(v: &Vec<u32>) -> u32 {
 //~ question: Does `v[0] += 1` change the first element and nothing else?
 //~ spec: fn.accessor.yield
 
-fn bump(v: &mut Vec<u32>) needs(@(v.len() > 0)) { v[0] += 1; }
+fn bump(v: &mut Vec<u32, Malloc>) needs(@(v.len() > 0)) { v[0] += 1; }
 
 //~ run: bump([10]) => [11]
 ```

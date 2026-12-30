@@ -14,6 +14,7 @@ use std::num::{
     above,
     outside,
 };
+use std::proof::Goal;
 use std::logical::{
     TotalOrder,
     pow,
@@ -54,7 +55,7 @@ use std::ops::{
     BitOrAssign,
     BitXorAssign,
 };
-use std::cmp::{PartialEq, Eq, PartialOrd, Ord, Ordering};
+use std::cmp::{PartialOrd, Ord, Ordering};
 
 impl i128 {
     pub const MIN: i128 = -170141183460469231731687303715884105728i128;
@@ -670,18 +671,10 @@ impl Truncate<isize> for i128 {
     fn truncate(x: isize) -> (r: i128) gives(@(r === x));
 }
 
-// The comparison traits for `i128` (`gen.std`), so that code generic in
-// `T: PartialEq` or `T: Ord` runs at `T = i128`. Each body is the primitive
-// comparison (`ops.trait.compare`): `a == b` or `a < b` on two `i128`s never
-// calls these.
-impl PartialEq for i128 {
-    fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {
-        self == other
-    }
-}
-
-impl Eq for i128 {}
-
+// The orders for `i128` (`gen.std`), so that code generic in `T: Ord` runs
+// at `T = i128` (its equality impls are in `foundation::cmp`). Each body is
+// the primitive comparison (`ops.trait.compare`): `a < b` on two `i128`s
+// never calls these.
 impl PartialOrd for i128 {
     fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
         if self < other {
@@ -738,7 +731,7 @@ impl Add<i128> for i128 {
         0 - pow(2, 127) <= a + b && a + b < pow(2, 127)
     }
 
-    fn add<A: Assurance>(self, rhs: i128) -> (r: i128)
+    fn add<A: ?Send + Assurance>(self, rhs: i128) -> (r: i128)
         needs(&A::Token, bound: @(A::bound(Self::add_ok(self, rhs))))
         gives(@(Self::add_ok(self, rhs)), @(widen(r) === self + rhs))
     {
@@ -751,7 +744,7 @@ impl AddAssign<i128> for i128 {
         0 - pow(2, 127) <= a + b && a + b < pow(2, 127)
     }
 
-    fn add_assign<A: Assurance>(&mut self, rhs: i128)
+    fn add_assign<A: ?Send + Assurance>(&mut self, rhs: i128)
         needs(&A::Token, bound: @(A::bound(Self::add_assign_ok(self, rhs))))
         gives(@(Self::add_assign_ok(self, rhs)), @(widen(final!(self)) === self + rhs))
     {
@@ -771,7 +764,7 @@ impl Sub<i128> for i128 {
         0 - pow(2, 127) <= a - b && a - b < pow(2, 127)
     }
 
-    fn sub<A: Assurance>(self, rhs: i128) -> (r: i128)
+    fn sub<A: ?Send + Assurance>(self, rhs: i128) -> (r: i128)
         needs(&A::Token, bound: @(A::bound(Self::sub_ok(self, rhs))))
         gives(@(Self::sub_ok(self, rhs)), @(widen(r) === self - rhs))
     {
@@ -784,7 +777,7 @@ impl SubAssign<i128> for i128 {
         0 - pow(2, 127) <= a - b && a - b < pow(2, 127)
     }
 
-    fn sub_assign<A: Assurance>(&mut self, rhs: i128)
+    fn sub_assign<A: ?Send + Assurance>(&mut self, rhs: i128)
         needs(&A::Token, bound: @(A::bound(Self::sub_assign_ok(self, rhs))))
         gives(@(Self::sub_assign_ok(self, rhs)), @(widen(final!(self)) === self - rhs))
     {
@@ -804,7 +797,7 @@ impl Mul<i128> for i128 {
         0 - pow(2, 127) <= a * b && a * b < pow(2, 127)
     }
 
-    fn mul<A: Assurance>(self, rhs: i128) -> (r: i128)
+    fn mul<A: ?Send + Assurance>(self, rhs: i128) -> (r: i128)
         needs(&A::Token, bound: @(A::bound(Self::mul_ok(self, rhs))))
         gives(@(Self::mul_ok(self, rhs)), @(widen(r) === self * rhs))
     {
@@ -817,7 +810,7 @@ impl MulAssign<i128> for i128 {
         0 - pow(2, 127) <= a * b && a * b < pow(2, 127)
     }
 
-    fn mul_assign<A: Assurance>(&mut self, rhs: i128)
+    fn mul_assign<A: ?Send + Assurance>(&mut self, rhs: i128)
         needs(&A::Token, bound: @(A::bound(Self::mul_assign_ok(self, rhs))))
         gives(@(Self::mul_assign_ok(self, rhs)), @(widen(final!(self)) === self * rhs))
     {
@@ -837,7 +830,7 @@ impl Div<i128> for i128 {
         b != 0 && !(a == 0 - pow(2, 127) && b == 0 - 1)
     }
 
-    fn div<A: Assurance>(self, rhs: i128) -> (r: i128)
+    fn div<A: ?Send + Assurance>(self, rhs: i128) -> (r: i128)
         needs(&A::Token, bound: @(A::bound(Self::div_ok(self, rhs))))
         gives(@(Self::div_ok(self, rhs)), @(widen(r) === self / rhs))
     {
@@ -850,7 +843,7 @@ impl DivAssign<i128> for i128 {
         b != 0 && !(a == 0 - pow(2, 127) && b == 0 - 1)
     }
 
-    fn div_assign<A: Assurance>(&mut self, rhs: i128)
+    fn div_assign<A: ?Send + Assurance>(&mut self, rhs: i128)
         needs(&A::Token, bound: @(A::bound(Self::div_assign_ok(self, rhs))))
         gives(@(Self::div_assign_ok(self, rhs)), @(widen(final!(self)) === self / rhs))
     {
@@ -870,7 +863,7 @@ impl Rem<i128> for i128 {
         b != 0 && !(a == 0 - pow(2, 127) && b == 0 - 1)
     }
 
-    fn rem<A: Assurance>(self, rhs: i128) -> (r: i128)
+    fn rem<A: ?Send + Assurance>(self, rhs: i128) -> (r: i128)
         needs(&A::Token, bound: @(A::bound(Self::rem_ok(self, rhs))))
         gives(@(Self::rem_ok(self, rhs)), @(widen(r) === self % rhs))
     {
@@ -883,7 +876,7 @@ impl RemAssign<i128> for i128 {
         b != 0 && !(a == 0 - pow(2, 127) && b == 0 - 1)
     }
 
-    fn rem_assign<A: Assurance>(&mut self, rhs: i128)
+    fn rem_assign<A: ?Send + Assurance>(&mut self, rhs: i128)
         needs(&A::Token, bound: @(A::bound(Self::rem_assign_ok(self, rhs))))
         gives(@(Self::rem_assign_ok(self, rhs)), @(widen(final!(self)) === self % rhs))
     {
@@ -903,7 +896,7 @@ impl Shl<u32> for i128 {
         0 - pow(2, 127) <= a * pow2(b) && a * pow2(b) < pow(2, 127)
     }
 
-    fn shl<A: Assurance>(self, rhs: u32) -> (r: i128)
+    fn shl<A: ?Send + Assurance>(self, rhs: u32) -> (r: i128)
         needs(&A::Token, bound: @(A::bound(Self::shl_ok(self, rhs))))
         gives(@(Self::shl_ok(self, rhs)), @(widen(r) === self << rhs))
     {
@@ -916,7 +909,7 @@ impl ShlAssign<u32> for i128 {
         0 - pow(2, 127) <= a * pow2(b) && a * pow2(b) < pow(2, 127)
     }
 
-    fn shl_assign<A: Assurance>(&mut self, rhs: u32)
+    fn shl_assign<A: ?Send + Assurance>(&mut self, rhs: u32)
         needs(&A::Token, bound: @(A::bound(Self::shl_assign_ok(self, rhs))))
         gives(@(Self::shl_assign_ok(self, rhs)), @(widen(final!(self)) === self << rhs))
     {
@@ -935,7 +928,7 @@ impl Shr<u32> for i128 {
         true
     }
 
-    fn shr<A: Assurance>(self, rhs: u32) -> (r: i128)
+    fn shr<A: ?Send + Assurance>(self, rhs: u32) -> (r: i128)
         needs(&A::Token, bound: @(A::bound(Self::shr_ok(self, rhs))))
         gives(@(Self::shr_ok(self, rhs)), @(widen(r) === self >> rhs))
     {
@@ -948,7 +941,7 @@ impl ShrAssign<u32> for i128 {
         true
     }
 
-    fn shr_assign<A: Assurance>(&mut self, rhs: u32)
+    fn shr_assign<A: ?Send + Assurance>(&mut self, rhs: u32)
         needs(&A::Token, bound: @(A::bound(Self::shr_assign_ok(self, rhs))))
         gives(@(Self::shr_assign_ok(self, rhs)), @(widen(final!(self)) === self >> rhs))
     {
@@ -963,7 +956,7 @@ impl BitAnd<i128> for i128 {
         true
     }
 
-    fn bitand<A: Assurance>(self, rhs: i128) -> (r: i128)
+    fn bitand<A: ?Send + Assurance>(self, rhs: i128) -> (r: i128)
         needs(&A::Token, bound: @(A::bound(Self::bitand_ok(self, rhs))))
         gives(@(Self::bitand_ok(self, rhs)), @(widen(r) === self & rhs))
     {
@@ -976,7 +969,7 @@ impl BitAndAssign<i128> for i128 {
         true
     }
 
-    fn bitand_assign<A: Assurance>(&mut self, rhs: i128)
+    fn bitand_assign<A: ?Send + Assurance>(&mut self, rhs: i128)
         needs(&A::Token, bound: @(A::bound(Self::bitand_assign_ok(self, rhs))))
         gives(@(Self::bitand_assign_ok(self, rhs)), @(widen(final!(self)) === self & rhs))
     {
@@ -991,7 +984,7 @@ impl BitOr<i128> for i128 {
         true
     }
 
-    fn bitor<A: Assurance>(self, rhs: i128) -> (r: i128)
+    fn bitor<A: ?Send + Assurance>(self, rhs: i128) -> (r: i128)
         needs(&A::Token, bound: @(A::bound(Self::bitor_ok(self, rhs))))
         gives(@(Self::bitor_ok(self, rhs)), @(widen(r) === self | rhs))
     {
@@ -1004,7 +997,7 @@ impl BitOrAssign<i128> for i128 {
         true
     }
 
-    fn bitor_assign<A: Assurance>(&mut self, rhs: i128)
+    fn bitor_assign<A: ?Send + Assurance>(&mut self, rhs: i128)
         needs(&A::Token, bound: @(A::bound(Self::bitor_assign_ok(self, rhs))))
         gives(@(Self::bitor_assign_ok(self, rhs)), @(widen(final!(self)) === self | rhs))
     {
@@ -1019,7 +1012,7 @@ impl BitXor<i128> for i128 {
         true
     }
 
-    fn bitxor<A: Assurance>(self, rhs: i128) -> (r: i128)
+    fn bitxor<A: ?Send + Assurance>(self, rhs: i128) -> (r: i128)
         needs(&A::Token, bound: @(A::bound(Self::bitxor_ok(self, rhs))))
         gives(@(Self::bitxor_ok(self, rhs)), @(widen(r) === self ^ rhs))
     {
@@ -1032,7 +1025,7 @@ impl BitXorAssign<i128> for i128 {
         true
     }
 
-    fn bitxor_assign<A: Assurance>(&mut self, rhs: i128)
+    fn bitxor_assign<A: ?Send + Assurance>(&mut self, rhs: i128)
         needs(&A::Token, bound: @(A::bound(Self::bitxor_assign_ok(self, rhs))))
         gives(@(Self::bitxor_assign_ok(self, rhs)), @(widen(final!(self)) === self ^ rhs))
     {
@@ -1047,7 +1040,7 @@ impl Neg for i128 {
         a != 0 - pow(2, 127)
     }
 
-    fn neg<A: Assurance>(self) -> (r: i128)
+    fn neg<A: ?Send + Assurance>(self) -> (r: i128)
         needs(&A::Token, bound: @(A::bound(Self::neg_ok(self))))
         gives(@(Self::neg_ok(self)), @(widen(r) === -self))
     {
@@ -1066,7 +1059,7 @@ impl Not for i128 {
         !a
     }
 
-    fn not<A: Assurance>(self) -> (r: i128)
+    fn not<A: ?Send + Assurance>(self) -> (r: i128)
         needs(&A::Token, bound: @(A::bound(Self::not_ok(self))))
         gives(@(Self::not_ok(self)), @(r === Self::not_value(self)))
     {
@@ -1893,18 +1886,10 @@ impl Truncate<isize> for i16 {
     fn truncate(x: isize) -> (r: i16) gives(@(r === ((x + 32768) % 65536 + 65536) % 65536 - 32768));
 }
 
-// The comparison traits for `i16` (`gen.std`), so that code generic in
-// `T: PartialEq` or `T: Ord` runs at `T = i16`. Each body is the primitive
-// comparison (`ops.trait.compare`): `a == b` or `a < b` on two `i16`s never
-// calls these.
-impl PartialEq for i16 {
-    fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {
-        self == other
-    }
-}
-
-impl Eq for i16 {}
-
+// The orders for `i16` (`gen.std`), so that code generic in `T: Ord` runs
+// at `T = i16` (its equality impls are in `foundation::cmp`). Each body is
+// the primitive comparison (`ops.trait.compare`): `a < b` on two `i16`s
+// never calls these.
 impl PartialOrd for i16 {
     fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
         if self < other {
@@ -1961,7 +1946,7 @@ impl Add<i16> for i16 {
         0 - pow(2, 15) <= a + b && a + b < pow(2, 15)
     }
 
-    fn add<A: Assurance>(self, rhs: i16) -> (r: i16)
+    fn add<A: ?Send + Assurance>(self, rhs: i16) -> (r: i16)
         needs(&A::Token, bound: @(A::bound(Self::add_ok(self, rhs))))
         gives(@(Self::add_ok(self, rhs)), @(widen(r) === self + rhs))
     {
@@ -1974,7 +1959,7 @@ impl AddAssign<i16> for i16 {
         0 - pow(2, 15) <= a + b && a + b < pow(2, 15)
     }
 
-    fn add_assign<A: Assurance>(&mut self, rhs: i16)
+    fn add_assign<A: ?Send + Assurance>(&mut self, rhs: i16)
         needs(&A::Token, bound: @(A::bound(Self::add_assign_ok(self, rhs))))
         gives(@(Self::add_assign_ok(self, rhs)), @(widen(final!(self)) === self + rhs))
     {
@@ -1993,7 +1978,7 @@ impl Sub<i16> for i16 {
         0 - pow(2, 15) <= a - b && a - b < pow(2, 15)
     }
 
-    fn sub<A: Assurance>(self, rhs: i16) -> (r: i16)
+    fn sub<A: ?Send + Assurance>(self, rhs: i16) -> (r: i16)
         needs(&A::Token, bound: @(A::bound(Self::sub_ok(self, rhs))))
         gives(@(Self::sub_ok(self, rhs)), @(widen(r) === self - rhs))
     {
@@ -2006,7 +1991,7 @@ impl SubAssign<i16> for i16 {
         0 - pow(2, 15) <= a - b && a - b < pow(2, 15)
     }
 
-    fn sub_assign<A: Assurance>(&mut self, rhs: i16)
+    fn sub_assign<A: ?Send + Assurance>(&mut self, rhs: i16)
         needs(&A::Token, bound: @(A::bound(Self::sub_assign_ok(self, rhs))))
         gives(@(Self::sub_assign_ok(self, rhs)), @(widen(final!(self)) === self - rhs))
     {
@@ -2025,7 +2010,7 @@ impl Mul<i16> for i16 {
         0 - pow(2, 15) <= a * b && a * b < pow(2, 15)
     }
 
-    fn mul<A: Assurance>(self, rhs: i16) -> (r: i16)
+    fn mul<A: ?Send + Assurance>(self, rhs: i16) -> (r: i16)
         needs(&A::Token, bound: @(A::bound(Self::mul_ok(self, rhs))))
         gives(@(Self::mul_ok(self, rhs)), @(widen(r) === self * rhs))
     {
@@ -2038,7 +2023,7 @@ impl MulAssign<i16> for i16 {
         0 - pow(2, 15) <= a * b && a * b < pow(2, 15)
     }
 
-    fn mul_assign<A: Assurance>(&mut self, rhs: i16)
+    fn mul_assign<A: ?Send + Assurance>(&mut self, rhs: i16)
         needs(&A::Token, bound: @(A::bound(Self::mul_assign_ok(self, rhs))))
         gives(@(Self::mul_assign_ok(self, rhs)), @(widen(final!(self)) === self * rhs))
     {
@@ -2057,7 +2042,7 @@ impl Div<i16> for i16 {
         b != 0 && !(a == 0 - pow(2, 15) && b == 0 - 1)
     }
 
-    fn div<A: Assurance>(self, rhs: i16) -> (r: i16)
+    fn div<A: ?Send + Assurance>(self, rhs: i16) -> (r: i16)
         needs(&A::Token, bound: @(A::bound(Self::div_ok(self, rhs))))
         gives(@(Self::div_ok(self, rhs)), @(widen(r) === self / rhs))
     {
@@ -2070,7 +2055,7 @@ impl DivAssign<i16> for i16 {
         b != 0 && !(a == 0 - pow(2, 15) && b == 0 - 1)
     }
 
-    fn div_assign<A: Assurance>(&mut self, rhs: i16)
+    fn div_assign<A: ?Send + Assurance>(&mut self, rhs: i16)
         needs(&A::Token, bound: @(A::bound(Self::div_assign_ok(self, rhs))))
         gives(@(Self::div_assign_ok(self, rhs)), @(widen(final!(self)) === self / rhs))
     {
@@ -2089,7 +2074,7 @@ impl Rem<i16> for i16 {
         b != 0 && !(a == 0 - pow(2, 15) && b == 0 - 1)
     }
 
-    fn rem<A: Assurance>(self, rhs: i16) -> (r: i16)
+    fn rem<A: ?Send + Assurance>(self, rhs: i16) -> (r: i16)
         needs(&A::Token, bound: @(A::bound(Self::rem_ok(self, rhs))))
         gives(@(Self::rem_ok(self, rhs)), @(widen(r) === self % rhs))
     {
@@ -2102,7 +2087,7 @@ impl RemAssign<i16> for i16 {
         b != 0 && !(a == 0 - pow(2, 15) && b == 0 - 1)
     }
 
-    fn rem_assign<A: Assurance>(&mut self, rhs: i16)
+    fn rem_assign<A: ?Send + Assurance>(&mut self, rhs: i16)
         needs(&A::Token, bound: @(A::bound(Self::rem_assign_ok(self, rhs))))
         gives(@(Self::rem_assign_ok(self, rhs)), @(widen(final!(self)) === self % rhs))
     {
@@ -2121,7 +2106,7 @@ impl Shl<u32> for i16 {
         0 - pow(2, 15) <= a * pow2(b) && a * pow2(b) < pow(2, 15)
     }
 
-    fn shl<A: Assurance>(self, rhs: u32) -> (r: i16)
+    fn shl<A: ?Send + Assurance>(self, rhs: u32) -> (r: i16)
         needs(&A::Token, bound: @(A::bound(Self::shl_ok(self, rhs))))
         gives(@(Self::shl_ok(self, rhs)), @(widen(r) === self << rhs))
     {
@@ -2134,7 +2119,7 @@ impl ShlAssign<u32> for i16 {
         0 - pow(2, 15) <= a * pow2(b) && a * pow2(b) < pow(2, 15)
     }
 
-    fn shl_assign<A: Assurance>(&mut self, rhs: u32)
+    fn shl_assign<A: ?Send + Assurance>(&mut self, rhs: u32)
         needs(&A::Token, bound: @(A::bound(Self::shl_assign_ok(self, rhs))))
         gives(@(Self::shl_assign_ok(self, rhs)), @(widen(final!(self)) === self << rhs))
     {
@@ -2153,7 +2138,7 @@ impl Shr<u32> for i16 {
         true
     }
 
-    fn shr<A: Assurance>(self, rhs: u32) -> (r: i16)
+    fn shr<A: ?Send + Assurance>(self, rhs: u32) -> (r: i16)
         needs(&A::Token, bound: @(A::bound(Self::shr_ok(self, rhs))))
         gives(@(Self::shr_ok(self, rhs)), @(widen(r) === self >> rhs))
     {
@@ -2166,7 +2151,7 @@ impl ShrAssign<u32> for i16 {
         true
     }
 
-    fn shr_assign<A: Assurance>(&mut self, rhs: u32)
+    fn shr_assign<A: ?Send + Assurance>(&mut self, rhs: u32)
         needs(&A::Token, bound: @(A::bound(Self::shr_assign_ok(self, rhs))))
         gives(@(Self::shr_assign_ok(self, rhs)), @(widen(final!(self)) === self >> rhs))
     {
@@ -2181,7 +2166,7 @@ impl BitAnd<i16> for i16 {
         true
     }
 
-    fn bitand<A: Assurance>(self, rhs: i16) -> (r: i16)
+    fn bitand<A: ?Send + Assurance>(self, rhs: i16) -> (r: i16)
         needs(&A::Token, bound: @(A::bound(Self::bitand_ok(self, rhs))))
         gives(@(Self::bitand_ok(self, rhs)), @(widen(r) === self & rhs))
     {
@@ -2194,7 +2179,7 @@ impl BitAndAssign<i16> for i16 {
         true
     }
 
-    fn bitand_assign<A: Assurance>(&mut self, rhs: i16)
+    fn bitand_assign<A: ?Send + Assurance>(&mut self, rhs: i16)
         needs(&A::Token, bound: @(A::bound(Self::bitand_assign_ok(self, rhs))))
         gives(@(Self::bitand_assign_ok(self, rhs)), @(widen(final!(self)) === self & rhs))
     {
@@ -2209,7 +2194,7 @@ impl BitOr<i16> for i16 {
         true
     }
 
-    fn bitor<A: Assurance>(self, rhs: i16) -> (r: i16)
+    fn bitor<A: ?Send + Assurance>(self, rhs: i16) -> (r: i16)
         needs(&A::Token, bound: @(A::bound(Self::bitor_ok(self, rhs))))
         gives(@(Self::bitor_ok(self, rhs)), @(widen(r) === self | rhs))
     {
@@ -2222,7 +2207,7 @@ impl BitOrAssign<i16> for i16 {
         true
     }
 
-    fn bitor_assign<A: Assurance>(&mut self, rhs: i16)
+    fn bitor_assign<A: ?Send + Assurance>(&mut self, rhs: i16)
         needs(&A::Token, bound: @(A::bound(Self::bitor_assign_ok(self, rhs))))
         gives(@(Self::bitor_assign_ok(self, rhs)), @(widen(final!(self)) === self | rhs))
     {
@@ -2237,7 +2222,7 @@ impl BitXor<i16> for i16 {
         true
     }
 
-    fn bitxor<A: Assurance>(self, rhs: i16) -> (r: i16)
+    fn bitxor<A: ?Send + Assurance>(self, rhs: i16) -> (r: i16)
         needs(&A::Token, bound: @(A::bound(Self::bitxor_ok(self, rhs))))
         gives(@(Self::bitxor_ok(self, rhs)), @(widen(r) === self ^ rhs))
     {
@@ -2250,7 +2235,7 @@ impl BitXorAssign<i16> for i16 {
         true
     }
 
-    fn bitxor_assign<A: Assurance>(&mut self, rhs: i16)
+    fn bitxor_assign<A: ?Send + Assurance>(&mut self, rhs: i16)
         needs(&A::Token, bound: @(A::bound(Self::bitxor_assign_ok(self, rhs))))
         gives(@(Self::bitxor_assign_ok(self, rhs)), @(widen(final!(self)) === self ^ rhs))
     {
@@ -2265,7 +2250,7 @@ impl Neg for i16 {
         a != 0 - pow(2, 15)
     }
 
-    fn neg<A: Assurance>(self) -> (r: i16)
+    fn neg<A: ?Send + Assurance>(self) -> (r: i16)
         needs(&A::Token, bound: @(A::bound(Self::neg_ok(self))))
         gives(@(Self::neg_ok(self)), @(widen(r) === -self))
     {
@@ -2284,7 +2269,7 @@ impl Not for i16 {
         !a
     }
 
-    fn not<A: Assurance>(self) -> (r: i16)
+    fn not<A: ?Send + Assurance>(self) -> (r: i16)
         needs(&A::Token, bound: @(A::bound(Self::not_ok(self))))
         gives(@(Self::not_ok(self)), @(r === Self::not_value(self)))
     {
@@ -3123,18 +3108,10 @@ impl Truncate<isize> for i32 {
         gives(@(r === ((x + 2147483648) % 4294967296 + 4294967296) % 4294967296 - 2147483648));
 }
 
-// The comparison traits for `i32` (`gen.std`), so that code generic in
-// `T: PartialEq` or `T: Ord` runs at `T = i32`. Each body is the primitive
-// comparison (`ops.trait.compare`): `a == b` or `a < b` on two `i32`s never
-// calls these.
-impl PartialEq for i32 {
-    fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {
-        self == other
-    }
-}
-
-impl Eq for i32 {}
-
+// The orders for `i32` (`gen.std`), so that code generic in `T: Ord` runs
+// at `T = i32` (its equality impls are in `foundation::cmp`). Each body is
+// the primitive comparison (`ops.trait.compare`): `a < b` on two `i32`s
+// never calls these.
 impl PartialOrd for i32 {
     fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
         if self < other {
@@ -3191,7 +3168,7 @@ impl Add<i32> for i32 {
         0 - pow(2, 31) <= a + b && a + b < pow(2, 31)
     }
 
-    fn add<A: Assurance>(self, rhs: i32) -> (r: i32)
+    fn add<A: ?Send + Assurance>(self, rhs: i32) -> (r: i32)
         needs(&A::Token, bound: @(A::bound(Self::add_ok(self, rhs))))
         gives(@(Self::add_ok(self, rhs)), @(widen(r) === self + rhs))
     {
@@ -3204,7 +3181,7 @@ impl AddAssign<i32> for i32 {
         0 - pow(2, 31) <= a + b && a + b < pow(2, 31)
     }
 
-    fn add_assign<A: Assurance>(&mut self, rhs: i32)
+    fn add_assign<A: ?Send + Assurance>(&mut self, rhs: i32)
         needs(&A::Token, bound: @(A::bound(Self::add_assign_ok(self, rhs))))
         gives(@(Self::add_assign_ok(self, rhs)), @(widen(final!(self)) === self + rhs))
     {
@@ -3223,7 +3200,7 @@ impl Sub<i32> for i32 {
         0 - pow(2, 31) <= a - b && a - b < pow(2, 31)
     }
 
-    fn sub<A: Assurance>(self, rhs: i32) -> (r: i32)
+    fn sub<A: ?Send + Assurance>(self, rhs: i32) -> (r: i32)
         needs(&A::Token, bound: @(A::bound(Self::sub_ok(self, rhs))))
         gives(@(Self::sub_ok(self, rhs)), @(widen(r) === self - rhs))
     {
@@ -3236,7 +3213,7 @@ impl SubAssign<i32> for i32 {
         0 - pow(2, 31) <= a - b && a - b < pow(2, 31)
     }
 
-    fn sub_assign<A: Assurance>(&mut self, rhs: i32)
+    fn sub_assign<A: ?Send + Assurance>(&mut self, rhs: i32)
         needs(&A::Token, bound: @(A::bound(Self::sub_assign_ok(self, rhs))))
         gives(@(Self::sub_assign_ok(self, rhs)), @(widen(final!(self)) === self - rhs))
     {
@@ -3255,7 +3232,7 @@ impl Mul<i32> for i32 {
         0 - pow(2, 31) <= a * b && a * b < pow(2, 31)
     }
 
-    fn mul<A: Assurance>(self, rhs: i32) -> (r: i32)
+    fn mul<A: ?Send + Assurance>(self, rhs: i32) -> (r: i32)
         needs(&A::Token, bound: @(A::bound(Self::mul_ok(self, rhs))))
         gives(@(Self::mul_ok(self, rhs)), @(widen(r) === self * rhs))
     {
@@ -3268,7 +3245,7 @@ impl MulAssign<i32> for i32 {
         0 - pow(2, 31) <= a * b && a * b < pow(2, 31)
     }
 
-    fn mul_assign<A: Assurance>(&mut self, rhs: i32)
+    fn mul_assign<A: ?Send + Assurance>(&mut self, rhs: i32)
         needs(&A::Token, bound: @(A::bound(Self::mul_assign_ok(self, rhs))))
         gives(@(Self::mul_assign_ok(self, rhs)), @(widen(final!(self)) === self * rhs))
     {
@@ -3287,7 +3264,7 @@ impl Div<i32> for i32 {
         b != 0 && !(a == 0 - pow(2, 31) && b == 0 - 1)
     }
 
-    fn div<A: Assurance>(self, rhs: i32) -> (r: i32)
+    fn div<A: ?Send + Assurance>(self, rhs: i32) -> (r: i32)
         needs(&A::Token, bound: @(A::bound(Self::div_ok(self, rhs))))
         gives(@(Self::div_ok(self, rhs)), @(widen(r) === self / rhs))
     {
@@ -3300,7 +3277,7 @@ impl DivAssign<i32> for i32 {
         b != 0 && !(a == 0 - pow(2, 31) && b == 0 - 1)
     }
 
-    fn div_assign<A: Assurance>(&mut self, rhs: i32)
+    fn div_assign<A: ?Send + Assurance>(&mut self, rhs: i32)
         needs(&A::Token, bound: @(A::bound(Self::div_assign_ok(self, rhs))))
         gives(@(Self::div_assign_ok(self, rhs)), @(widen(final!(self)) === self / rhs))
     {
@@ -3319,7 +3296,7 @@ impl Rem<i32> for i32 {
         b != 0 && !(a == 0 - pow(2, 31) && b == 0 - 1)
     }
 
-    fn rem<A: Assurance>(self, rhs: i32) -> (r: i32)
+    fn rem<A: ?Send + Assurance>(self, rhs: i32) -> (r: i32)
         needs(&A::Token, bound: @(A::bound(Self::rem_ok(self, rhs))))
         gives(@(Self::rem_ok(self, rhs)), @(widen(r) === self % rhs))
     {
@@ -3332,7 +3309,7 @@ impl RemAssign<i32> for i32 {
         b != 0 && !(a == 0 - pow(2, 31) && b == 0 - 1)
     }
 
-    fn rem_assign<A: Assurance>(&mut self, rhs: i32)
+    fn rem_assign<A: ?Send + Assurance>(&mut self, rhs: i32)
         needs(&A::Token, bound: @(A::bound(Self::rem_assign_ok(self, rhs))))
         gives(@(Self::rem_assign_ok(self, rhs)), @(widen(final!(self)) === self % rhs))
     {
@@ -3351,7 +3328,7 @@ impl Shl<u32> for i32 {
         0 - pow(2, 31) <= a * pow2(b) && a * pow2(b) < pow(2, 31)
     }
 
-    fn shl<A: Assurance>(self, rhs: u32) -> (r: i32)
+    fn shl<A: ?Send + Assurance>(self, rhs: u32) -> (r: i32)
         needs(&A::Token, bound: @(A::bound(Self::shl_ok(self, rhs))))
         gives(@(Self::shl_ok(self, rhs)), @(widen(r) === self << rhs))
     {
@@ -3364,7 +3341,7 @@ impl ShlAssign<u32> for i32 {
         0 - pow(2, 31) <= a * pow2(b) && a * pow2(b) < pow(2, 31)
     }
 
-    fn shl_assign<A: Assurance>(&mut self, rhs: u32)
+    fn shl_assign<A: ?Send + Assurance>(&mut self, rhs: u32)
         needs(&A::Token, bound: @(A::bound(Self::shl_assign_ok(self, rhs))))
         gives(@(Self::shl_assign_ok(self, rhs)), @(widen(final!(self)) === self << rhs))
     {
@@ -3383,7 +3360,7 @@ impl Shr<u32> for i32 {
         true
     }
 
-    fn shr<A: Assurance>(self, rhs: u32) -> (r: i32)
+    fn shr<A: ?Send + Assurance>(self, rhs: u32) -> (r: i32)
         needs(&A::Token, bound: @(A::bound(Self::shr_ok(self, rhs))))
         gives(@(Self::shr_ok(self, rhs)), @(widen(r) === self >> rhs))
     {
@@ -3396,7 +3373,7 @@ impl ShrAssign<u32> for i32 {
         true
     }
 
-    fn shr_assign<A: Assurance>(&mut self, rhs: u32)
+    fn shr_assign<A: ?Send + Assurance>(&mut self, rhs: u32)
         needs(&A::Token, bound: @(A::bound(Self::shr_assign_ok(self, rhs))))
         gives(@(Self::shr_assign_ok(self, rhs)), @(widen(final!(self)) === self >> rhs))
     {
@@ -3411,7 +3388,7 @@ impl BitAnd<i32> for i32 {
         true
     }
 
-    fn bitand<A: Assurance>(self, rhs: i32) -> (r: i32)
+    fn bitand<A: ?Send + Assurance>(self, rhs: i32) -> (r: i32)
         needs(&A::Token, bound: @(A::bound(Self::bitand_ok(self, rhs))))
         gives(@(Self::bitand_ok(self, rhs)), @(widen(r) === self & rhs))
     {
@@ -3424,7 +3401,7 @@ impl BitAndAssign<i32> for i32 {
         true
     }
 
-    fn bitand_assign<A: Assurance>(&mut self, rhs: i32)
+    fn bitand_assign<A: ?Send + Assurance>(&mut self, rhs: i32)
         needs(&A::Token, bound: @(A::bound(Self::bitand_assign_ok(self, rhs))))
         gives(@(Self::bitand_assign_ok(self, rhs)), @(widen(final!(self)) === self & rhs))
     {
@@ -3439,7 +3416,7 @@ impl BitOr<i32> for i32 {
         true
     }
 
-    fn bitor<A: Assurance>(self, rhs: i32) -> (r: i32)
+    fn bitor<A: ?Send + Assurance>(self, rhs: i32) -> (r: i32)
         needs(&A::Token, bound: @(A::bound(Self::bitor_ok(self, rhs))))
         gives(@(Self::bitor_ok(self, rhs)), @(widen(r) === self | rhs))
     {
@@ -3452,7 +3429,7 @@ impl BitOrAssign<i32> for i32 {
         true
     }
 
-    fn bitor_assign<A: Assurance>(&mut self, rhs: i32)
+    fn bitor_assign<A: ?Send + Assurance>(&mut self, rhs: i32)
         needs(&A::Token, bound: @(A::bound(Self::bitor_assign_ok(self, rhs))))
         gives(@(Self::bitor_assign_ok(self, rhs)), @(widen(final!(self)) === self | rhs))
     {
@@ -3467,7 +3444,7 @@ impl BitXor<i32> for i32 {
         true
     }
 
-    fn bitxor<A: Assurance>(self, rhs: i32) -> (r: i32)
+    fn bitxor<A: ?Send + Assurance>(self, rhs: i32) -> (r: i32)
         needs(&A::Token, bound: @(A::bound(Self::bitxor_ok(self, rhs))))
         gives(@(Self::bitxor_ok(self, rhs)), @(widen(r) === self ^ rhs))
     {
@@ -3480,7 +3457,7 @@ impl BitXorAssign<i32> for i32 {
         true
     }
 
-    fn bitxor_assign<A: Assurance>(&mut self, rhs: i32)
+    fn bitxor_assign<A: ?Send + Assurance>(&mut self, rhs: i32)
         needs(&A::Token, bound: @(A::bound(Self::bitxor_assign_ok(self, rhs))))
         gives(@(Self::bitxor_assign_ok(self, rhs)), @(widen(final!(self)) === self ^ rhs))
     {
@@ -3495,7 +3472,7 @@ impl Neg for i32 {
         a != 0 - pow(2, 31)
     }
 
-    fn neg<A: Assurance>(self) -> (r: i32)
+    fn neg<A: ?Send + Assurance>(self) -> (r: i32)
         needs(&A::Token, bound: @(A::bound(Self::neg_ok(self))))
         gives(@(Self::neg_ok(self)), @(widen(r) === -self))
     {
@@ -3514,7 +3491,7 @@ impl Not for i32 {
         !a
     }
 
-    fn not<A: Assurance>(self) -> (r: i32)
+    fn not<A: ?Send + Assurance>(self) -> (r: i32)
         needs(&A::Token, bound: @(A::bound(Self::not_ok(self))))
         gives(@(Self::not_ok(self)), @(r === Self::not_value(self)))
     {
@@ -4371,18 +4348,10 @@ impl Truncate<isize> for i64 {
     fn truncate(x: isize) -> (r: i64) gives(@(r === x));
 }
 
-// The comparison traits for `i64` (`gen.std`), so that code generic in
-// `T: PartialEq` or `T: Ord` runs at `T = i64`. Each body is the primitive
-// comparison (`ops.trait.compare`): `a == b` or `a < b` on two `i64`s never
-// calls these.
-impl PartialEq for i64 {
-    fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {
-        self == other
-    }
-}
-
-impl Eq for i64 {}
-
+// The orders for `i64` (`gen.std`), so that code generic in `T: Ord` runs
+// at `T = i64` (its equality impls are in `foundation::cmp`). Each body is
+// the primitive comparison (`ops.trait.compare`): `a < b` on two `i64`s
+// never calls these.
 impl PartialOrd for i64 {
     fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
         if self < other {
@@ -4439,7 +4408,7 @@ impl Add<i64> for i64 {
         0 - pow(2, 63) <= a + b && a + b < pow(2, 63)
     }
 
-    fn add<A: Assurance>(self, rhs: i64) -> (r: i64)
+    fn add<A: ?Send + Assurance>(self, rhs: i64) -> (r: i64)
         needs(&A::Token, bound: @(A::bound(Self::add_ok(self, rhs))))
         gives(@(Self::add_ok(self, rhs)), @(widen(r) === self + rhs))
     {
@@ -4452,7 +4421,7 @@ impl AddAssign<i64> for i64 {
         0 - pow(2, 63) <= a + b && a + b < pow(2, 63)
     }
 
-    fn add_assign<A: Assurance>(&mut self, rhs: i64)
+    fn add_assign<A: ?Send + Assurance>(&mut self, rhs: i64)
         needs(&A::Token, bound: @(A::bound(Self::add_assign_ok(self, rhs))))
         gives(@(Self::add_assign_ok(self, rhs)), @(widen(final!(self)) === self + rhs))
     {
@@ -4471,7 +4440,7 @@ impl Sub<i64> for i64 {
         0 - pow(2, 63) <= a - b && a - b < pow(2, 63)
     }
 
-    fn sub<A: Assurance>(self, rhs: i64) -> (r: i64)
+    fn sub<A: ?Send + Assurance>(self, rhs: i64) -> (r: i64)
         needs(&A::Token, bound: @(A::bound(Self::sub_ok(self, rhs))))
         gives(@(Self::sub_ok(self, rhs)), @(widen(r) === self - rhs))
     {
@@ -4484,7 +4453,7 @@ impl SubAssign<i64> for i64 {
         0 - pow(2, 63) <= a - b && a - b < pow(2, 63)
     }
 
-    fn sub_assign<A: Assurance>(&mut self, rhs: i64)
+    fn sub_assign<A: ?Send + Assurance>(&mut self, rhs: i64)
         needs(&A::Token, bound: @(A::bound(Self::sub_assign_ok(self, rhs))))
         gives(@(Self::sub_assign_ok(self, rhs)), @(widen(final!(self)) === self - rhs))
     {
@@ -4503,7 +4472,7 @@ impl Mul<i64> for i64 {
         0 - pow(2, 63) <= a * b && a * b < pow(2, 63)
     }
 
-    fn mul<A: Assurance>(self, rhs: i64) -> (r: i64)
+    fn mul<A: ?Send + Assurance>(self, rhs: i64) -> (r: i64)
         needs(&A::Token, bound: @(A::bound(Self::mul_ok(self, rhs))))
         gives(@(Self::mul_ok(self, rhs)), @(widen(r) === self * rhs))
     {
@@ -4516,7 +4485,7 @@ impl MulAssign<i64> for i64 {
         0 - pow(2, 63) <= a * b && a * b < pow(2, 63)
     }
 
-    fn mul_assign<A: Assurance>(&mut self, rhs: i64)
+    fn mul_assign<A: ?Send + Assurance>(&mut self, rhs: i64)
         needs(&A::Token, bound: @(A::bound(Self::mul_assign_ok(self, rhs))))
         gives(@(Self::mul_assign_ok(self, rhs)), @(widen(final!(self)) === self * rhs))
     {
@@ -4535,7 +4504,7 @@ impl Div<i64> for i64 {
         b != 0 && !(a == 0 - pow(2, 63) && b == 0 - 1)
     }
 
-    fn div<A: Assurance>(self, rhs: i64) -> (r: i64)
+    fn div<A: ?Send + Assurance>(self, rhs: i64) -> (r: i64)
         needs(&A::Token, bound: @(A::bound(Self::div_ok(self, rhs))))
         gives(@(Self::div_ok(self, rhs)), @(widen(r) === self / rhs))
     {
@@ -4548,7 +4517,7 @@ impl DivAssign<i64> for i64 {
         b != 0 && !(a == 0 - pow(2, 63) && b == 0 - 1)
     }
 
-    fn div_assign<A: Assurance>(&mut self, rhs: i64)
+    fn div_assign<A: ?Send + Assurance>(&mut self, rhs: i64)
         needs(&A::Token, bound: @(A::bound(Self::div_assign_ok(self, rhs))))
         gives(@(Self::div_assign_ok(self, rhs)), @(widen(final!(self)) === self / rhs))
     {
@@ -4567,7 +4536,7 @@ impl Rem<i64> for i64 {
         b != 0 && !(a == 0 - pow(2, 63) && b == 0 - 1)
     }
 
-    fn rem<A: Assurance>(self, rhs: i64) -> (r: i64)
+    fn rem<A: ?Send + Assurance>(self, rhs: i64) -> (r: i64)
         needs(&A::Token, bound: @(A::bound(Self::rem_ok(self, rhs))))
         gives(@(Self::rem_ok(self, rhs)), @(widen(r) === self % rhs))
     {
@@ -4580,7 +4549,7 @@ impl RemAssign<i64> for i64 {
         b != 0 && !(a == 0 - pow(2, 63) && b == 0 - 1)
     }
 
-    fn rem_assign<A: Assurance>(&mut self, rhs: i64)
+    fn rem_assign<A: ?Send + Assurance>(&mut self, rhs: i64)
         needs(&A::Token, bound: @(A::bound(Self::rem_assign_ok(self, rhs))))
         gives(@(Self::rem_assign_ok(self, rhs)), @(widen(final!(self)) === self % rhs))
     {
@@ -4599,7 +4568,7 @@ impl Shl<u32> for i64 {
         0 - pow(2, 63) <= a * pow2(b) && a * pow2(b) < pow(2, 63)
     }
 
-    fn shl<A: Assurance>(self, rhs: u32) -> (r: i64)
+    fn shl<A: ?Send + Assurance>(self, rhs: u32) -> (r: i64)
         needs(&A::Token, bound: @(A::bound(Self::shl_ok(self, rhs))))
         gives(@(Self::shl_ok(self, rhs)), @(widen(r) === self << rhs))
     {
@@ -4612,7 +4581,7 @@ impl ShlAssign<u32> for i64 {
         0 - pow(2, 63) <= a * pow2(b) && a * pow2(b) < pow(2, 63)
     }
 
-    fn shl_assign<A: Assurance>(&mut self, rhs: u32)
+    fn shl_assign<A: ?Send + Assurance>(&mut self, rhs: u32)
         needs(&A::Token, bound: @(A::bound(Self::shl_assign_ok(self, rhs))))
         gives(@(Self::shl_assign_ok(self, rhs)), @(widen(final!(self)) === self << rhs))
     {
@@ -4631,7 +4600,7 @@ impl Shr<u32> for i64 {
         true
     }
 
-    fn shr<A: Assurance>(self, rhs: u32) -> (r: i64)
+    fn shr<A: ?Send + Assurance>(self, rhs: u32) -> (r: i64)
         needs(&A::Token, bound: @(A::bound(Self::shr_ok(self, rhs))))
         gives(@(Self::shr_ok(self, rhs)), @(widen(r) === self >> rhs))
     {
@@ -4644,7 +4613,7 @@ impl ShrAssign<u32> for i64 {
         true
     }
 
-    fn shr_assign<A: Assurance>(&mut self, rhs: u32)
+    fn shr_assign<A: ?Send + Assurance>(&mut self, rhs: u32)
         needs(&A::Token, bound: @(A::bound(Self::shr_assign_ok(self, rhs))))
         gives(@(Self::shr_assign_ok(self, rhs)), @(widen(final!(self)) === self >> rhs))
     {
@@ -4659,7 +4628,7 @@ impl BitAnd<i64> for i64 {
         true
     }
 
-    fn bitand<A: Assurance>(self, rhs: i64) -> (r: i64)
+    fn bitand<A: ?Send + Assurance>(self, rhs: i64) -> (r: i64)
         needs(&A::Token, bound: @(A::bound(Self::bitand_ok(self, rhs))))
         gives(@(Self::bitand_ok(self, rhs)), @(widen(r) === self & rhs))
     {
@@ -4672,7 +4641,7 @@ impl BitAndAssign<i64> for i64 {
         true
     }
 
-    fn bitand_assign<A: Assurance>(&mut self, rhs: i64)
+    fn bitand_assign<A: ?Send + Assurance>(&mut self, rhs: i64)
         needs(&A::Token, bound: @(A::bound(Self::bitand_assign_ok(self, rhs))))
         gives(@(Self::bitand_assign_ok(self, rhs)), @(widen(final!(self)) === self & rhs))
     {
@@ -4687,7 +4656,7 @@ impl BitOr<i64> for i64 {
         true
     }
 
-    fn bitor<A: Assurance>(self, rhs: i64) -> (r: i64)
+    fn bitor<A: ?Send + Assurance>(self, rhs: i64) -> (r: i64)
         needs(&A::Token, bound: @(A::bound(Self::bitor_ok(self, rhs))))
         gives(@(Self::bitor_ok(self, rhs)), @(widen(r) === self | rhs))
     {
@@ -4700,7 +4669,7 @@ impl BitOrAssign<i64> for i64 {
         true
     }
 
-    fn bitor_assign<A: Assurance>(&mut self, rhs: i64)
+    fn bitor_assign<A: ?Send + Assurance>(&mut self, rhs: i64)
         needs(&A::Token, bound: @(A::bound(Self::bitor_assign_ok(self, rhs))))
         gives(@(Self::bitor_assign_ok(self, rhs)), @(widen(final!(self)) === self | rhs))
     {
@@ -4715,7 +4684,7 @@ impl BitXor<i64> for i64 {
         true
     }
 
-    fn bitxor<A: Assurance>(self, rhs: i64) -> (r: i64)
+    fn bitxor<A: ?Send + Assurance>(self, rhs: i64) -> (r: i64)
         needs(&A::Token, bound: @(A::bound(Self::bitxor_ok(self, rhs))))
         gives(@(Self::bitxor_ok(self, rhs)), @(widen(r) === self ^ rhs))
     {
@@ -4728,7 +4697,7 @@ impl BitXorAssign<i64> for i64 {
         true
     }
 
-    fn bitxor_assign<A: Assurance>(&mut self, rhs: i64)
+    fn bitxor_assign<A: ?Send + Assurance>(&mut self, rhs: i64)
         needs(&A::Token, bound: @(A::bound(Self::bitxor_assign_ok(self, rhs))))
         gives(@(Self::bitxor_assign_ok(self, rhs)), @(widen(final!(self)) === self ^ rhs))
     {
@@ -4743,7 +4712,7 @@ impl Neg for i64 {
         a != 0 - pow(2, 63)
     }
 
-    fn neg<A: Assurance>(self) -> (r: i64)
+    fn neg<A: ?Send + Assurance>(self) -> (r: i64)
         needs(&A::Token, bound: @(A::bound(Self::neg_ok(self))))
         gives(@(Self::neg_ok(self)), @(widen(r) === -self))
     {
@@ -4762,7 +4731,7 @@ impl Not for i64 {
         !a
     }
 
-    fn not<A: Assurance>(self) -> (r: i64)
+    fn not<A: ?Send + Assurance>(self) -> (r: i64)
         needs(&A::Token, bound: @(A::bound(Self::not_ok(self))))
         gives(@(Self::not_ok(self)), @(r === Self::not_value(self)))
     {
@@ -5558,18 +5527,10 @@ impl Truncate<isize> for i8 {
     fn truncate(x: isize) -> (r: i8) gives(@(r === ((x + 128) % 256 + 256) % 256 - 128));
 }
 
-// The comparison traits for `i8` (`gen.std`), so that code generic in
-// `T: PartialEq` or `T: Ord` runs at `T = i8`. Each body is the primitive
-// comparison (`ops.trait.compare`): `a == b` or `a < b` on two `i8`s never
-// calls these.
-impl PartialEq for i8 {
-    fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {
-        self == other
-    }
-}
-
-impl Eq for i8 {}
-
+// The orders for `i8` (`gen.std`), so that code generic in `T: Ord` runs
+// at `T = i8` (its equality impls are in `foundation::cmp`). Each body is
+// the primitive comparison (`ops.trait.compare`): `a < b` on two `i8`s
+// never calls these.
 impl PartialOrd for i8 {
     fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
         if self < other {
@@ -5626,7 +5587,7 @@ impl Add<i8> for i8 {
         0 - pow(2, 7) <= a + b && a + b < pow(2, 7)
     }
 
-    fn add<A: Assurance>(self, rhs: i8) -> (r: i8)
+    fn add<A: ?Send + Assurance>(self, rhs: i8) -> (r: i8)
         needs(&A::Token, bound: @(A::bound(Self::add_ok(self, rhs))))
         gives(@(Self::add_ok(self, rhs)), @(widen(r) === self + rhs))
     {
@@ -5639,7 +5600,7 @@ impl AddAssign<i8> for i8 {
         0 - pow(2, 7) <= a + b && a + b < pow(2, 7)
     }
 
-    fn add_assign<A: Assurance>(&mut self, rhs: i8)
+    fn add_assign<A: ?Send + Assurance>(&mut self, rhs: i8)
         needs(&A::Token, bound: @(A::bound(Self::add_assign_ok(self, rhs))))
         gives(@(Self::add_assign_ok(self, rhs)), @(widen(final!(self)) === self + rhs))
     {
@@ -5658,7 +5619,7 @@ impl Sub<i8> for i8 {
         0 - pow(2, 7) <= a - b && a - b < pow(2, 7)
     }
 
-    fn sub<A: Assurance>(self, rhs: i8) -> (r: i8)
+    fn sub<A: ?Send + Assurance>(self, rhs: i8) -> (r: i8)
         needs(&A::Token, bound: @(A::bound(Self::sub_ok(self, rhs))))
         gives(@(Self::sub_ok(self, rhs)), @(widen(r) === self - rhs))
     {
@@ -5671,7 +5632,7 @@ impl SubAssign<i8> for i8 {
         0 - pow(2, 7) <= a - b && a - b < pow(2, 7)
     }
 
-    fn sub_assign<A: Assurance>(&mut self, rhs: i8)
+    fn sub_assign<A: ?Send + Assurance>(&mut self, rhs: i8)
         needs(&A::Token, bound: @(A::bound(Self::sub_assign_ok(self, rhs))))
         gives(@(Self::sub_assign_ok(self, rhs)), @(widen(final!(self)) === self - rhs))
     {
@@ -5690,7 +5651,7 @@ impl Mul<i8> for i8 {
         0 - pow(2, 7) <= a * b && a * b < pow(2, 7)
     }
 
-    fn mul<A: Assurance>(self, rhs: i8) -> (r: i8)
+    fn mul<A: ?Send + Assurance>(self, rhs: i8) -> (r: i8)
         needs(&A::Token, bound: @(A::bound(Self::mul_ok(self, rhs))))
         gives(@(Self::mul_ok(self, rhs)), @(widen(r) === self * rhs))
     {
@@ -5703,7 +5664,7 @@ impl MulAssign<i8> for i8 {
         0 - pow(2, 7) <= a * b && a * b < pow(2, 7)
     }
 
-    fn mul_assign<A: Assurance>(&mut self, rhs: i8)
+    fn mul_assign<A: ?Send + Assurance>(&mut self, rhs: i8)
         needs(&A::Token, bound: @(A::bound(Self::mul_assign_ok(self, rhs))))
         gives(@(Self::mul_assign_ok(self, rhs)), @(widen(final!(self)) === self * rhs))
     {
@@ -5722,7 +5683,7 @@ impl Div<i8> for i8 {
         b != 0 && !(a == 0 - pow(2, 7) && b == 0 - 1)
     }
 
-    fn div<A: Assurance>(self, rhs: i8) -> (r: i8)
+    fn div<A: ?Send + Assurance>(self, rhs: i8) -> (r: i8)
         needs(&A::Token, bound: @(A::bound(Self::div_ok(self, rhs))))
         gives(@(Self::div_ok(self, rhs)), @(widen(r) === self / rhs))
     {
@@ -5735,7 +5696,7 @@ impl DivAssign<i8> for i8 {
         b != 0 && !(a == 0 - pow(2, 7) && b == 0 - 1)
     }
 
-    fn div_assign<A: Assurance>(&mut self, rhs: i8)
+    fn div_assign<A: ?Send + Assurance>(&mut self, rhs: i8)
         needs(&A::Token, bound: @(A::bound(Self::div_assign_ok(self, rhs))))
         gives(@(Self::div_assign_ok(self, rhs)), @(widen(final!(self)) === self / rhs))
     {
@@ -5754,7 +5715,7 @@ impl Rem<i8> for i8 {
         b != 0 && !(a == 0 - pow(2, 7) && b == 0 - 1)
     }
 
-    fn rem<A: Assurance>(self, rhs: i8) -> (r: i8)
+    fn rem<A: ?Send + Assurance>(self, rhs: i8) -> (r: i8)
         needs(&A::Token, bound: @(A::bound(Self::rem_ok(self, rhs))))
         gives(@(Self::rem_ok(self, rhs)), @(widen(r) === self % rhs))
     {
@@ -5767,7 +5728,7 @@ impl RemAssign<i8> for i8 {
         b != 0 && !(a == 0 - pow(2, 7) && b == 0 - 1)
     }
 
-    fn rem_assign<A: Assurance>(&mut self, rhs: i8)
+    fn rem_assign<A: ?Send + Assurance>(&mut self, rhs: i8)
         needs(&A::Token, bound: @(A::bound(Self::rem_assign_ok(self, rhs))))
         gives(@(Self::rem_assign_ok(self, rhs)), @(widen(final!(self)) === self % rhs))
     {
@@ -5786,7 +5747,7 @@ impl Shl<u32> for i8 {
         0 - pow(2, 7) <= a * pow2(b) && a * pow2(b) < pow(2, 7)
     }
 
-    fn shl<A: Assurance>(self, rhs: u32) -> (r: i8)
+    fn shl<A: ?Send + Assurance>(self, rhs: u32) -> (r: i8)
         needs(&A::Token, bound: @(A::bound(Self::shl_ok(self, rhs))))
         gives(@(Self::shl_ok(self, rhs)), @(widen(r) === self << rhs))
     {
@@ -5799,7 +5760,7 @@ impl ShlAssign<u32> for i8 {
         0 - pow(2, 7) <= a * pow2(b) && a * pow2(b) < pow(2, 7)
     }
 
-    fn shl_assign<A: Assurance>(&mut self, rhs: u32)
+    fn shl_assign<A: ?Send + Assurance>(&mut self, rhs: u32)
         needs(&A::Token, bound: @(A::bound(Self::shl_assign_ok(self, rhs))))
         gives(@(Self::shl_assign_ok(self, rhs)), @(widen(final!(self)) === self << rhs))
     {
@@ -5818,7 +5779,7 @@ impl Shr<u32> for i8 {
         true
     }
 
-    fn shr<A: Assurance>(self, rhs: u32) -> (r: i8)
+    fn shr<A: ?Send + Assurance>(self, rhs: u32) -> (r: i8)
         needs(&A::Token, bound: @(A::bound(Self::shr_ok(self, rhs))))
         gives(@(Self::shr_ok(self, rhs)), @(widen(r) === self >> rhs))
     {
@@ -5831,7 +5792,7 @@ impl ShrAssign<u32> for i8 {
         true
     }
 
-    fn shr_assign<A: Assurance>(&mut self, rhs: u32)
+    fn shr_assign<A: ?Send + Assurance>(&mut self, rhs: u32)
         needs(&A::Token, bound: @(A::bound(Self::shr_assign_ok(self, rhs))))
         gives(@(Self::shr_assign_ok(self, rhs)), @(widen(final!(self)) === self >> rhs))
     {
@@ -5846,7 +5807,7 @@ impl BitAnd<i8> for i8 {
         true
     }
 
-    fn bitand<A: Assurance>(self, rhs: i8) -> (r: i8)
+    fn bitand<A: ?Send + Assurance>(self, rhs: i8) -> (r: i8)
         needs(&A::Token, bound: @(A::bound(Self::bitand_ok(self, rhs))))
         gives(@(Self::bitand_ok(self, rhs)), @(widen(r) === self & rhs))
     {
@@ -5859,7 +5820,7 @@ impl BitAndAssign<i8> for i8 {
         true
     }
 
-    fn bitand_assign<A: Assurance>(&mut self, rhs: i8)
+    fn bitand_assign<A: ?Send + Assurance>(&mut self, rhs: i8)
         needs(&A::Token, bound: @(A::bound(Self::bitand_assign_ok(self, rhs))))
         gives(@(Self::bitand_assign_ok(self, rhs)), @(widen(final!(self)) === self & rhs))
     {
@@ -5874,7 +5835,7 @@ impl BitOr<i8> for i8 {
         true
     }
 
-    fn bitor<A: Assurance>(self, rhs: i8) -> (r: i8)
+    fn bitor<A: ?Send + Assurance>(self, rhs: i8) -> (r: i8)
         needs(&A::Token, bound: @(A::bound(Self::bitor_ok(self, rhs))))
         gives(@(Self::bitor_ok(self, rhs)), @(widen(r) === self | rhs))
     {
@@ -5887,7 +5848,7 @@ impl BitOrAssign<i8> for i8 {
         true
     }
 
-    fn bitor_assign<A: Assurance>(&mut self, rhs: i8)
+    fn bitor_assign<A: ?Send + Assurance>(&mut self, rhs: i8)
         needs(&A::Token, bound: @(A::bound(Self::bitor_assign_ok(self, rhs))))
         gives(@(Self::bitor_assign_ok(self, rhs)), @(widen(final!(self)) === self | rhs))
     {
@@ -5902,7 +5863,7 @@ impl BitXor<i8> for i8 {
         true
     }
 
-    fn bitxor<A: Assurance>(self, rhs: i8) -> (r: i8)
+    fn bitxor<A: ?Send + Assurance>(self, rhs: i8) -> (r: i8)
         needs(&A::Token, bound: @(A::bound(Self::bitxor_ok(self, rhs))))
         gives(@(Self::bitxor_ok(self, rhs)), @(widen(r) === self ^ rhs))
     {
@@ -5915,7 +5876,7 @@ impl BitXorAssign<i8> for i8 {
         true
     }
 
-    fn bitxor_assign<A: Assurance>(&mut self, rhs: i8)
+    fn bitxor_assign<A: ?Send + Assurance>(&mut self, rhs: i8)
         needs(&A::Token, bound: @(A::bound(Self::bitxor_assign_ok(self, rhs))))
         gives(@(Self::bitxor_assign_ok(self, rhs)), @(widen(final!(self)) === self ^ rhs))
     {
@@ -5930,7 +5891,7 @@ impl Neg for i8 {
         a != 0 - pow(2, 7)
     }
 
-    fn neg<A: Assurance>(self) -> (r: i8)
+    fn neg<A: ?Send + Assurance>(self) -> (r: i8)
         needs(&A::Token, bound: @(A::bound(Self::neg_ok(self))))
         gives(@(Self::neg_ok(self)), @(widen(r) === -self))
     {
@@ -5949,7 +5910,7 @@ impl Not for i8 {
         !a
     }
 
-    fn not<A: Assurance>(self) -> (r: i8)
+    fn not<A: ?Send + Assurance>(self) -> (r: i8)
         needs(&A::Token, bound: @(A::bound(Self::not_ok(self))))
         gives(@(Self::not_ok(self)), @(r === Self::not_value(self)))
     {
@@ -6806,18 +6767,10 @@ impl Truncate<isize> for isize {
     fn truncate(x: isize) -> (r: isize) gives(@(r === x));
 }
 
-// The comparison traits for `isize` (`gen.std`), so that code generic in
-// `T: PartialEq` or `T: Ord` runs at `T = isize`. Each body is the primitive
-// comparison (`ops.trait.compare`): `a == b` or `a < b` on two `isize`s never
-// calls these.
-impl PartialEq for isize {
-    fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {
-        self == other
-    }
-}
-
-impl Eq for isize {}
-
+// The orders for `isize` (`gen.std`), so that code generic in `T: Ord` runs
+// at `T = isize` (its equality impls are in `foundation::cmp`). Each body is
+// the primitive comparison (`ops.trait.compare`): `a < b` on two `isize`s
+// never calls these.
 impl PartialOrd for isize {
     fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
         if self < other {
@@ -6874,7 +6827,7 @@ impl Add<isize> for isize {
         0 - pow(2, 63) <= a + b && a + b < pow(2, 63)
     }
 
-    fn add<A: Assurance>(self, rhs: isize) -> (r: isize)
+    fn add<A: ?Send + Assurance>(self, rhs: isize) -> (r: isize)
         needs(&A::Token, bound: @(A::bound(Self::add_ok(self, rhs))))
         gives(@(Self::add_ok(self, rhs)), @(widen(r) === self + rhs))
     {
@@ -6887,7 +6840,7 @@ impl AddAssign<isize> for isize {
         0 - pow(2, 63) <= a + b && a + b < pow(2, 63)
     }
 
-    fn add_assign<A: Assurance>(&mut self, rhs: isize)
+    fn add_assign<A: ?Send + Assurance>(&mut self, rhs: isize)
         needs(&A::Token, bound: @(A::bound(Self::add_assign_ok(self, rhs))))
         gives(@(Self::add_assign_ok(self, rhs)), @(widen(final!(self)) === self + rhs))
     {
@@ -6907,7 +6860,7 @@ impl Sub<isize> for isize {
         0 - pow(2, 63) <= a - b && a - b < pow(2, 63)
     }
 
-    fn sub<A: Assurance>(self, rhs: isize) -> (r: isize)
+    fn sub<A: ?Send + Assurance>(self, rhs: isize) -> (r: isize)
         needs(&A::Token, bound: @(A::bound(Self::sub_ok(self, rhs))))
         gives(@(Self::sub_ok(self, rhs)), @(widen(r) === self - rhs))
     {
@@ -6920,7 +6873,7 @@ impl SubAssign<isize> for isize {
         0 - pow(2, 63) <= a - b && a - b < pow(2, 63)
     }
 
-    fn sub_assign<A: Assurance>(&mut self, rhs: isize)
+    fn sub_assign<A: ?Send + Assurance>(&mut self, rhs: isize)
         needs(&A::Token, bound: @(A::bound(Self::sub_assign_ok(self, rhs))))
         gives(@(Self::sub_assign_ok(self, rhs)), @(widen(final!(self)) === self - rhs))
     {
@@ -6940,7 +6893,7 @@ impl Mul<isize> for isize {
         0 - pow(2, 63) <= a * b && a * b < pow(2, 63)
     }
 
-    fn mul<A: Assurance>(self, rhs: isize) -> (r: isize)
+    fn mul<A: ?Send + Assurance>(self, rhs: isize) -> (r: isize)
         needs(&A::Token, bound: @(A::bound(Self::mul_ok(self, rhs))))
         gives(@(Self::mul_ok(self, rhs)), @(widen(r) === self * rhs))
     {
@@ -6953,7 +6906,7 @@ impl MulAssign<isize> for isize {
         0 - pow(2, 63) <= a * b && a * b < pow(2, 63)
     }
 
-    fn mul_assign<A: Assurance>(&mut self, rhs: isize)
+    fn mul_assign<A: ?Send + Assurance>(&mut self, rhs: isize)
         needs(&A::Token, bound: @(A::bound(Self::mul_assign_ok(self, rhs))))
         gives(@(Self::mul_assign_ok(self, rhs)), @(widen(final!(self)) === self * rhs))
     {
@@ -6973,7 +6926,7 @@ impl Div<isize> for isize {
         b != 0 && !(a == 0 - pow(2, 63) && b == 0 - 1)
     }
 
-    fn div<A: Assurance>(self, rhs: isize) -> (r: isize)
+    fn div<A: ?Send + Assurance>(self, rhs: isize) -> (r: isize)
         needs(&A::Token, bound: @(A::bound(Self::div_ok(self, rhs))))
         gives(@(Self::div_ok(self, rhs)), @(widen(r) === self / rhs))
     {
@@ -6986,7 +6939,7 @@ impl DivAssign<isize> for isize {
         b != 0 && !(a == 0 - pow(2, 63) && b == 0 - 1)
     }
 
-    fn div_assign<A: Assurance>(&mut self, rhs: isize)
+    fn div_assign<A: ?Send + Assurance>(&mut self, rhs: isize)
         needs(&A::Token, bound: @(A::bound(Self::div_assign_ok(self, rhs))))
         gives(@(Self::div_assign_ok(self, rhs)), @(widen(final!(self)) === self / rhs))
     {
@@ -7006,7 +6959,7 @@ impl Rem<isize> for isize {
         b != 0 && !(a == 0 - pow(2, 63) && b == 0 - 1)
     }
 
-    fn rem<A: Assurance>(self, rhs: isize) -> (r: isize)
+    fn rem<A: ?Send + Assurance>(self, rhs: isize) -> (r: isize)
         needs(&A::Token, bound: @(A::bound(Self::rem_ok(self, rhs))))
         gives(@(Self::rem_ok(self, rhs)), @(widen(r) === self % rhs))
     {
@@ -7019,7 +6972,7 @@ impl RemAssign<isize> for isize {
         b != 0 && !(a == 0 - pow(2, 63) && b == 0 - 1)
     }
 
-    fn rem_assign<A: Assurance>(&mut self, rhs: isize)
+    fn rem_assign<A: ?Send + Assurance>(&mut self, rhs: isize)
         needs(&A::Token, bound: @(A::bound(Self::rem_assign_ok(self, rhs))))
         gives(@(Self::rem_assign_ok(self, rhs)), @(widen(final!(self)) === self % rhs))
     {
@@ -7039,7 +6992,7 @@ impl Shl<u32> for isize {
         0 - pow(2, 63) <= a * pow2(b) && a * pow2(b) < pow(2, 63)
     }
 
-    fn shl<A: Assurance>(self, rhs: u32) -> (r: isize)
+    fn shl<A: ?Send + Assurance>(self, rhs: u32) -> (r: isize)
         needs(&A::Token, bound: @(A::bound(Self::shl_ok(self, rhs))))
         gives(@(Self::shl_ok(self, rhs)), @(widen(r) === self << rhs))
     {
@@ -7052,7 +7005,7 @@ impl ShlAssign<u32> for isize {
         0 - pow(2, 63) <= a * pow2(b) && a * pow2(b) < pow(2, 63)
     }
 
-    fn shl_assign<A: Assurance>(&mut self, rhs: u32)
+    fn shl_assign<A: ?Send + Assurance>(&mut self, rhs: u32)
         needs(&A::Token, bound: @(A::bound(Self::shl_assign_ok(self, rhs))))
         gives(@(Self::shl_assign_ok(self, rhs)), @(widen(final!(self)) === self << rhs))
     {
@@ -7072,7 +7025,7 @@ impl Shr<u32> for isize {
         true
     }
 
-    fn shr<A: Assurance>(self, rhs: u32) -> (r: isize)
+    fn shr<A: ?Send + Assurance>(self, rhs: u32) -> (r: isize)
         needs(&A::Token, bound: @(A::bound(Self::shr_ok(self, rhs))))
         gives(@(Self::shr_ok(self, rhs)), @(widen(r) === self >> rhs))
     {
@@ -7085,7 +7038,7 @@ impl ShrAssign<u32> for isize {
         true
     }
 
-    fn shr_assign<A: Assurance>(&mut self, rhs: u32)
+    fn shr_assign<A: ?Send + Assurance>(&mut self, rhs: u32)
         needs(&A::Token, bound: @(A::bound(Self::shr_assign_ok(self, rhs))))
         gives(@(Self::shr_assign_ok(self, rhs)), @(widen(final!(self)) === self >> rhs))
     {
@@ -7100,7 +7053,7 @@ impl BitAnd<isize> for isize {
         true
     }
 
-    fn bitand<A: Assurance>(self, rhs: isize) -> (r: isize)
+    fn bitand<A: ?Send + Assurance>(self, rhs: isize) -> (r: isize)
         needs(&A::Token, bound: @(A::bound(Self::bitand_ok(self, rhs))))
         gives(@(Self::bitand_ok(self, rhs)), @(widen(r) === self & rhs))
     {
@@ -7113,7 +7066,7 @@ impl BitAndAssign<isize> for isize {
         true
     }
 
-    fn bitand_assign<A: Assurance>(&mut self, rhs: isize)
+    fn bitand_assign<A: ?Send + Assurance>(&mut self, rhs: isize)
         needs(&A::Token, bound: @(A::bound(Self::bitand_assign_ok(self, rhs))))
         gives(@(Self::bitand_assign_ok(self, rhs)), @(widen(final!(self)) === self & rhs))
     {
@@ -7128,7 +7081,7 @@ impl BitOr<isize> for isize {
         true
     }
 
-    fn bitor<A: Assurance>(self, rhs: isize) -> (r: isize)
+    fn bitor<A: ?Send + Assurance>(self, rhs: isize) -> (r: isize)
         needs(&A::Token, bound: @(A::bound(Self::bitor_ok(self, rhs))))
         gives(@(Self::bitor_ok(self, rhs)), @(widen(r) === self | rhs))
     {
@@ -7141,7 +7094,7 @@ impl BitOrAssign<isize> for isize {
         true
     }
 
-    fn bitor_assign<A: Assurance>(&mut self, rhs: isize)
+    fn bitor_assign<A: ?Send + Assurance>(&mut self, rhs: isize)
         needs(&A::Token, bound: @(A::bound(Self::bitor_assign_ok(self, rhs))))
         gives(@(Self::bitor_assign_ok(self, rhs)), @(widen(final!(self)) === self | rhs))
     {
@@ -7156,7 +7109,7 @@ impl BitXor<isize> for isize {
         true
     }
 
-    fn bitxor<A: Assurance>(self, rhs: isize) -> (r: isize)
+    fn bitxor<A: ?Send + Assurance>(self, rhs: isize) -> (r: isize)
         needs(&A::Token, bound: @(A::bound(Self::bitxor_ok(self, rhs))))
         gives(@(Self::bitxor_ok(self, rhs)), @(widen(r) === self ^ rhs))
     {
@@ -7169,7 +7122,7 @@ impl BitXorAssign<isize> for isize {
         true
     }
 
-    fn bitxor_assign<A: Assurance>(&mut self, rhs: isize)
+    fn bitxor_assign<A: ?Send + Assurance>(&mut self, rhs: isize)
         needs(&A::Token, bound: @(A::bound(Self::bitxor_assign_ok(self, rhs))))
         gives(@(Self::bitxor_assign_ok(self, rhs)), @(widen(final!(self)) === self ^ rhs))
     {
@@ -7184,7 +7137,7 @@ impl Neg for isize {
         a != 0 - pow(2, 63)
     }
 
-    fn neg<A: Assurance>(self) -> (r: isize)
+    fn neg<A: ?Send + Assurance>(self) -> (r: isize)
         needs(&A::Token, bound: @(A::bound(Self::neg_ok(self))))
         gives(@(Self::neg_ok(self)), @(widen(r) === -self))
     {
@@ -7203,7 +7156,7 @@ impl Not for isize {
         !a
     }
 
-    fn not<A: Assurance>(self) -> (r: isize)
+    fn not<A: ?Send + Assurance>(self) -> (r: isize)
         needs(&A::Token, bound: @(A::bound(Self::not_ok(self))))
         gives(@(Self::not_ok(self)), @(r === Self::not_value(self)))
     {
@@ -7540,7 +7493,27 @@ impl u128 {
             ),
         )
     {
-        ..
+        let (_wrapped, overflow) = self.overflowing_mul(b);
+        if overflow {
+            None
+        } else {
+            // Use the ordinary product only after proving it fits. Its
+            // contract is exact, while the wrapped result is modulo 2^W.
+            let fits = Self::product_fits(self * b, overflow, _, _);
+            Some(self * b)
+        }
+    }
+
+    logic fn product_fits(n: Nat, flag: bool, e: @(flag <==> n >= pow(2, 128)), no: @(!flag)) -> @(
+        n < pow(2, 128)
+    ) {
+        let big: @(n >= pow(2, 128) ==> flag) = _;
+        let small: @(!(n >= pow(2, 128))) =
+            |h: @(n >= pow(2, 128))| {
+                let impossible = big(h);
+                _
+            };
+        _
     }
 
     #[attr(Lang { item: "intrinsic.mul.overflowing.u128" })]
@@ -7970,18 +7943,10 @@ impl Truncate<isize> for u128 {
         );
 }
 
-// The comparison traits for `u128` (`gen.std`), so that code generic in
-// `T: PartialEq` or `T: Ord` runs at `T = u128`. Each body is the primitive
-// comparison (`ops.trait.compare`): `a == b` or `a < b` on two `u128`s never
-// calls these.
-impl PartialEq for u128 {
-    fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {
-        self == other
-    }
-}
-
-impl Eq for u128 {}
-
+// The orders for `u128` (`gen.std`), so that code generic in `T: Ord` runs
+// at `T = u128` (its equality impls are in `foundation::cmp`). Each body is
+// the primitive comparison (`ops.trait.compare`): `a < b` on two `u128`s
+// never calls these.
 impl PartialOrd for u128 {
     fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
         if self < other {
@@ -8038,7 +8003,7 @@ impl Add<u128> for u128 {
         a + b < pow(2, 128)
     }
 
-    fn add<A: Assurance>(self, rhs: u128) -> (r: u128)
+    fn add<A: ?Send + Assurance>(self, rhs: u128) -> (r: u128)
         needs(&A::Token, bound: @(A::bound(Self::add_ok(self, rhs))))
         gives(@(Self::add_ok(self, rhs)), @(widen(r) === self + rhs))
     {
@@ -8051,7 +8016,7 @@ impl AddAssign<u128> for u128 {
         a + b < pow(2, 128)
     }
 
-    fn add_assign<A: Assurance>(&mut self, rhs: u128)
+    fn add_assign<A: ?Send + Assurance>(&mut self, rhs: u128)
         needs(&A::Token, bound: @(A::bound(Self::add_assign_ok(self, rhs))))
         gives(@(Self::add_assign_ok(self, rhs)), @(widen(final!(self)) === self + rhs))
     {
@@ -8071,7 +8036,7 @@ impl Sub<u128> for u128 {
         b <= a
     }
 
-    fn sub<A: Assurance>(self, rhs: u128) -> (r: u128)
+    fn sub<A: ?Send + Assurance>(self, rhs: u128) -> (r: u128)
         needs(&A::Token, bound: @(A::bound(Self::sub_ok(self, rhs))))
         gives(@(Self::sub_ok(self, rhs)), @(widen(r) === self - rhs))
     {
@@ -8084,7 +8049,7 @@ impl SubAssign<u128> for u128 {
         b <= a
     }
 
-    fn sub_assign<A: Assurance>(&mut self, rhs: u128)
+    fn sub_assign<A: ?Send + Assurance>(&mut self, rhs: u128)
         needs(&A::Token, bound: @(A::bound(Self::sub_assign_ok(self, rhs))))
         gives(@(Self::sub_assign_ok(self, rhs)), @(widen(final!(self)) === self - rhs))
     {
@@ -8104,7 +8069,7 @@ impl Mul<u128> for u128 {
         a * b < pow(2, 128)
     }
 
-    fn mul<A: Assurance>(self, rhs: u128) -> (r: u128)
+    fn mul<A: ?Send + Assurance>(self, rhs: u128) -> (r: u128)
         needs(&A::Token, bound: @(A::bound(Self::mul_ok(self, rhs))))
         gives(@(Self::mul_ok(self, rhs)), @(widen(r) === self * rhs))
     {
@@ -8117,7 +8082,7 @@ impl MulAssign<u128> for u128 {
         a * b < pow(2, 128)
     }
 
-    fn mul_assign<A: Assurance>(&mut self, rhs: u128)
+    fn mul_assign<A: ?Send + Assurance>(&mut self, rhs: u128)
         needs(&A::Token, bound: @(A::bound(Self::mul_assign_ok(self, rhs))))
         gives(@(Self::mul_assign_ok(self, rhs)), @(widen(final!(self)) === self * rhs))
     {
@@ -8137,7 +8102,7 @@ impl Div<u128> for u128 {
         b != 0
     }
 
-    fn div<A: Assurance>(self, rhs: u128) -> (r: u128)
+    fn div<A: ?Send + Assurance>(self, rhs: u128) -> (r: u128)
         needs(&A::Token, bound: @(A::bound(Self::div_ok(self, rhs))))
         gives(@(Self::div_ok(self, rhs)), @(widen(r) === self / rhs))
     {
@@ -8150,7 +8115,7 @@ impl DivAssign<u128> for u128 {
         b != 0
     }
 
-    fn div_assign<A: Assurance>(&mut self, rhs: u128)
+    fn div_assign<A: ?Send + Assurance>(&mut self, rhs: u128)
         needs(&A::Token, bound: @(A::bound(Self::div_assign_ok(self, rhs))))
         gives(@(Self::div_assign_ok(self, rhs)), @(widen(final!(self)) === self / rhs))
     {
@@ -8170,7 +8135,7 @@ impl Rem<u128> for u128 {
         b != 0
     }
 
-    fn rem<A: Assurance>(self, rhs: u128) -> (r: u128)
+    fn rem<A: ?Send + Assurance>(self, rhs: u128) -> (r: u128)
         needs(&A::Token, bound: @(A::bound(Self::rem_ok(self, rhs))))
         gives(@(Self::rem_ok(self, rhs)), @(widen(r) === self % rhs))
     {
@@ -8183,7 +8148,7 @@ impl RemAssign<u128> for u128 {
         b != 0
     }
 
-    fn rem_assign<A: Assurance>(&mut self, rhs: u128)
+    fn rem_assign<A: ?Send + Assurance>(&mut self, rhs: u128)
         needs(&A::Token, bound: @(A::bound(Self::rem_assign_ok(self, rhs))))
         gives(@(Self::rem_assign_ok(self, rhs)), @(widen(final!(self)) === self % rhs))
     {
@@ -8203,7 +8168,7 @@ impl Shl<u32> for u128 {
         a * pow2(b) < pow(2, 128)
     }
 
-    fn shl<A: Assurance>(self, rhs: u32) -> (r: u128)
+    fn shl<A: ?Send + Assurance>(self, rhs: u32) -> (r: u128)
         needs(&A::Token, bound: @(A::bound(Self::shl_ok(self, rhs))))
         gives(@(Self::shl_ok(self, rhs)), @(widen(r) === self << rhs))
     {
@@ -8216,7 +8181,7 @@ impl ShlAssign<u32> for u128 {
         a * pow2(b) < pow(2, 128)
     }
 
-    fn shl_assign<A: Assurance>(&mut self, rhs: u32)
+    fn shl_assign<A: ?Send + Assurance>(&mut self, rhs: u32)
         needs(&A::Token, bound: @(A::bound(Self::shl_assign_ok(self, rhs))))
         gives(@(Self::shl_assign_ok(self, rhs)), @(widen(final!(self)) === self << rhs))
     {
@@ -8235,7 +8200,7 @@ impl Shr<u32> for u128 {
         true
     }
 
-    fn shr<A: Assurance>(self, rhs: u32) -> (r: u128)
+    fn shr<A: ?Send + Assurance>(self, rhs: u32) -> (r: u128)
         needs(&A::Token, bound: @(A::bound(Self::shr_ok(self, rhs))))
         gives(@(Self::shr_ok(self, rhs)), @(widen(r) === self >> rhs))
     {
@@ -8248,7 +8213,7 @@ impl ShrAssign<u32> for u128 {
         true
     }
 
-    fn shr_assign<A: Assurance>(&mut self, rhs: u32)
+    fn shr_assign<A: ?Send + Assurance>(&mut self, rhs: u32)
         needs(&A::Token, bound: @(A::bound(Self::shr_assign_ok(self, rhs))))
         gives(@(Self::shr_assign_ok(self, rhs)), @(widen(final!(self)) === self >> rhs))
     {
@@ -8263,7 +8228,7 @@ impl BitAnd<u128> for u128 {
         true
     }
 
-    fn bitand<A: Assurance>(self, rhs: u128) -> (r: u128)
+    fn bitand<A: ?Send + Assurance>(self, rhs: u128) -> (r: u128)
         needs(&A::Token, bound: @(A::bound(Self::bitand_ok(self, rhs))))
         gives(@(Self::bitand_ok(self, rhs)), @(widen(r) === self & rhs))
     {
@@ -8276,7 +8241,7 @@ impl BitAndAssign<u128> for u128 {
         true
     }
 
-    fn bitand_assign<A: Assurance>(&mut self, rhs: u128)
+    fn bitand_assign<A: ?Send + Assurance>(&mut self, rhs: u128)
         needs(&A::Token, bound: @(A::bound(Self::bitand_assign_ok(self, rhs))))
         gives(@(Self::bitand_assign_ok(self, rhs)), @(widen(final!(self)) === self & rhs))
     {
@@ -8291,7 +8256,7 @@ impl BitOr<u128> for u128 {
         true
     }
 
-    fn bitor<A: Assurance>(self, rhs: u128) -> (r: u128)
+    fn bitor<A: ?Send + Assurance>(self, rhs: u128) -> (r: u128)
         needs(&A::Token, bound: @(A::bound(Self::bitor_ok(self, rhs))))
         gives(@(Self::bitor_ok(self, rhs)), @(widen(r) === self | rhs))
     {
@@ -8304,7 +8269,7 @@ impl BitOrAssign<u128> for u128 {
         true
     }
 
-    fn bitor_assign<A: Assurance>(&mut self, rhs: u128)
+    fn bitor_assign<A: ?Send + Assurance>(&mut self, rhs: u128)
         needs(&A::Token, bound: @(A::bound(Self::bitor_assign_ok(self, rhs))))
         gives(@(Self::bitor_assign_ok(self, rhs)), @(widen(final!(self)) === self | rhs))
     {
@@ -8319,7 +8284,7 @@ impl BitXor<u128> for u128 {
         true
     }
 
-    fn bitxor<A: Assurance>(self, rhs: u128) -> (r: u128)
+    fn bitxor<A: ?Send + Assurance>(self, rhs: u128) -> (r: u128)
         needs(&A::Token, bound: @(A::bound(Self::bitxor_ok(self, rhs))))
         gives(@(Self::bitxor_ok(self, rhs)), @(widen(r) === self ^ rhs))
     {
@@ -8332,7 +8297,7 @@ impl BitXorAssign<u128> for u128 {
         true
     }
 
-    fn bitxor_assign<A: Assurance>(&mut self, rhs: u128)
+    fn bitxor_assign<A: ?Send + Assurance>(&mut self, rhs: u128)
         needs(&A::Token, bound: @(A::bound(Self::bitxor_assign_ok(self, rhs))))
         gives(@(Self::bitxor_assign_ok(self, rhs)), @(widen(final!(self)) === self ^ rhs))
     {
@@ -8352,7 +8317,7 @@ impl Not for u128 {
         a ^ 340282366920938463463374607431768211455
     }
 
-    fn not<A: Assurance>(self) -> (r: u128)
+    fn not<A: ?Send + Assurance>(self) -> (r: u128)
         needs(&A::Token, bound: @(A::bound(Self::not_ok(self))))
         gives(@(Self::not_ok(self)), @(r === Self::not_value(self)))
     {
@@ -8712,7 +8677,27 @@ impl u16 {
             ),
         )
     {
-        ..
+        let (_wrapped, overflow) = self.overflowing_mul(b);
+        if overflow {
+            None
+        } else {
+            // Use the ordinary product only after proving it fits. Its
+            // contract is exact, while the wrapped result is modulo 2^W.
+            let fits = Self::product_fits(self * b, overflow, _, _);
+            Some(self * b)
+        }
+    }
+
+    logic fn product_fits(n: Nat, flag: bool, e: @(flag <==> n >= pow(2, 16)), no: @(!flag)) -> @(
+        n < pow(2, 16)
+    ) {
+        let big: @(n >= pow(2, 16) ==> flag) = _;
+        let small: @(!(n >= pow(2, 16))) =
+            |h: @(n >= pow(2, 16))| {
+                let impossible = big(h);
+                _
+            };
+        _
     }
 
     #[attr(Lang { item: "intrinsic.mul.overflowing.u16" })]
@@ -9092,18 +9077,10 @@ impl Truncate<isize> for u16 {
     fn truncate(x: isize) -> (r: u16) gives(@(r === integer_bits(18446744073709551616, x) % 65536));
 }
 
-// The comparison traits for `u16` (`gen.std`), so that code generic in
-// `T: PartialEq` or `T: Ord` runs at `T = u16`. Each body is the primitive
-// comparison (`ops.trait.compare`): `a == b` or `a < b` on two `u16`s never
-// calls these.
-impl PartialEq for u16 {
-    fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {
-        self == other
-    }
-}
-
-impl Eq for u16 {}
-
+// The orders for `u16` (`gen.std`), so that code generic in `T: Ord` runs
+// at `T = u16` (its equality impls are in `foundation::cmp`). Each body is
+// the primitive comparison (`ops.trait.compare`): `a < b` on two `u16`s
+// never calls these.
 impl PartialOrd for u16 {
     fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
         if self < other {
@@ -9160,7 +9137,7 @@ impl Add<u16> for u16 {
         a + b < pow(2, 16)
     }
 
-    fn add<A: Assurance>(self, rhs: u16) -> (r: u16)
+    fn add<A: ?Send + Assurance>(self, rhs: u16) -> (r: u16)
         needs(&A::Token, bound: @(A::bound(Self::add_ok(self, rhs))))
         gives(@(Self::add_ok(self, rhs)), @(widen(r) === self + rhs))
     {
@@ -9173,7 +9150,7 @@ impl AddAssign<u16> for u16 {
         a + b < pow(2, 16)
     }
 
-    fn add_assign<A: Assurance>(&mut self, rhs: u16)
+    fn add_assign<A: ?Send + Assurance>(&mut self, rhs: u16)
         needs(&A::Token, bound: @(A::bound(Self::add_assign_ok(self, rhs))))
         gives(@(Self::add_assign_ok(self, rhs)), @(widen(final!(self)) === self + rhs))
     {
@@ -9192,7 +9169,7 @@ impl Sub<u16> for u16 {
         b <= a
     }
 
-    fn sub<A: Assurance>(self, rhs: u16) -> (r: u16)
+    fn sub<A: ?Send + Assurance>(self, rhs: u16) -> (r: u16)
         needs(&A::Token, bound: @(A::bound(Self::sub_ok(self, rhs))))
         gives(@(Self::sub_ok(self, rhs)), @(widen(r) === self - rhs))
     {
@@ -9205,7 +9182,7 @@ impl SubAssign<u16> for u16 {
         b <= a
     }
 
-    fn sub_assign<A: Assurance>(&mut self, rhs: u16)
+    fn sub_assign<A: ?Send + Assurance>(&mut self, rhs: u16)
         needs(&A::Token, bound: @(A::bound(Self::sub_assign_ok(self, rhs))))
         gives(@(Self::sub_assign_ok(self, rhs)), @(widen(final!(self)) === self - rhs))
     {
@@ -9224,7 +9201,7 @@ impl Mul<u16> for u16 {
         a * b < pow(2, 16)
     }
 
-    fn mul<A: Assurance>(self, rhs: u16) -> (r: u16)
+    fn mul<A: ?Send + Assurance>(self, rhs: u16) -> (r: u16)
         needs(&A::Token, bound: @(A::bound(Self::mul_ok(self, rhs))))
         gives(@(Self::mul_ok(self, rhs)), @(widen(r) === self * rhs))
     {
@@ -9237,7 +9214,7 @@ impl MulAssign<u16> for u16 {
         a * b < pow(2, 16)
     }
 
-    fn mul_assign<A: Assurance>(&mut self, rhs: u16)
+    fn mul_assign<A: ?Send + Assurance>(&mut self, rhs: u16)
         needs(&A::Token, bound: @(A::bound(Self::mul_assign_ok(self, rhs))))
         gives(@(Self::mul_assign_ok(self, rhs)), @(widen(final!(self)) === self * rhs))
     {
@@ -9256,7 +9233,7 @@ impl Div<u16> for u16 {
         b != 0
     }
 
-    fn div<A: Assurance>(self, rhs: u16) -> (r: u16)
+    fn div<A: ?Send + Assurance>(self, rhs: u16) -> (r: u16)
         needs(&A::Token, bound: @(A::bound(Self::div_ok(self, rhs))))
         gives(@(Self::div_ok(self, rhs)), @(widen(r) === self / rhs))
     {
@@ -9269,7 +9246,7 @@ impl DivAssign<u16> for u16 {
         b != 0
     }
 
-    fn div_assign<A: Assurance>(&mut self, rhs: u16)
+    fn div_assign<A: ?Send + Assurance>(&mut self, rhs: u16)
         needs(&A::Token, bound: @(A::bound(Self::div_assign_ok(self, rhs))))
         gives(@(Self::div_assign_ok(self, rhs)), @(widen(final!(self)) === self / rhs))
     {
@@ -9288,7 +9265,7 @@ impl Rem<u16> for u16 {
         b != 0
     }
 
-    fn rem<A: Assurance>(self, rhs: u16) -> (r: u16)
+    fn rem<A: ?Send + Assurance>(self, rhs: u16) -> (r: u16)
         needs(&A::Token, bound: @(A::bound(Self::rem_ok(self, rhs))))
         gives(@(Self::rem_ok(self, rhs)), @(widen(r) === self % rhs))
     {
@@ -9301,7 +9278,7 @@ impl RemAssign<u16> for u16 {
         b != 0
     }
 
-    fn rem_assign<A: Assurance>(&mut self, rhs: u16)
+    fn rem_assign<A: ?Send + Assurance>(&mut self, rhs: u16)
         needs(&A::Token, bound: @(A::bound(Self::rem_assign_ok(self, rhs))))
         gives(@(Self::rem_assign_ok(self, rhs)), @(widen(final!(self)) === self % rhs))
     {
@@ -9320,7 +9297,7 @@ impl Shl<u32> for u16 {
         a * pow2(b) < pow(2, 16)
     }
 
-    fn shl<A: Assurance>(self, rhs: u32) -> (r: u16)
+    fn shl<A: ?Send + Assurance>(self, rhs: u32) -> (r: u16)
         needs(&A::Token, bound: @(A::bound(Self::shl_ok(self, rhs))))
         gives(@(Self::shl_ok(self, rhs)), @(widen(r) === self << rhs))
     {
@@ -9333,7 +9310,7 @@ impl ShlAssign<u32> for u16 {
         a * pow2(b) < pow(2, 16)
     }
 
-    fn shl_assign<A: Assurance>(&mut self, rhs: u32)
+    fn shl_assign<A: ?Send + Assurance>(&mut self, rhs: u32)
         needs(&A::Token, bound: @(A::bound(Self::shl_assign_ok(self, rhs))))
         gives(@(Self::shl_assign_ok(self, rhs)), @(widen(final!(self)) === self << rhs))
     {
@@ -9352,7 +9329,7 @@ impl Shr<u32> for u16 {
         true
     }
 
-    fn shr<A: Assurance>(self, rhs: u32) -> (r: u16)
+    fn shr<A: ?Send + Assurance>(self, rhs: u32) -> (r: u16)
         needs(&A::Token, bound: @(A::bound(Self::shr_ok(self, rhs))))
         gives(@(Self::shr_ok(self, rhs)), @(widen(r) === self >> rhs))
     {
@@ -9365,7 +9342,7 @@ impl ShrAssign<u32> for u16 {
         true
     }
 
-    fn shr_assign<A: Assurance>(&mut self, rhs: u32)
+    fn shr_assign<A: ?Send + Assurance>(&mut self, rhs: u32)
         needs(&A::Token, bound: @(A::bound(Self::shr_assign_ok(self, rhs))))
         gives(@(Self::shr_assign_ok(self, rhs)), @(widen(final!(self)) === self >> rhs))
     {
@@ -9380,7 +9357,7 @@ impl BitAnd<u16> for u16 {
         true
     }
 
-    fn bitand<A: Assurance>(self, rhs: u16) -> (r: u16)
+    fn bitand<A: ?Send + Assurance>(self, rhs: u16) -> (r: u16)
         needs(&A::Token, bound: @(A::bound(Self::bitand_ok(self, rhs))))
         gives(@(Self::bitand_ok(self, rhs)), @(widen(r) === self & rhs))
     {
@@ -9393,7 +9370,7 @@ impl BitAndAssign<u16> for u16 {
         true
     }
 
-    fn bitand_assign<A: Assurance>(&mut self, rhs: u16)
+    fn bitand_assign<A: ?Send + Assurance>(&mut self, rhs: u16)
         needs(&A::Token, bound: @(A::bound(Self::bitand_assign_ok(self, rhs))))
         gives(@(Self::bitand_assign_ok(self, rhs)), @(widen(final!(self)) === self & rhs))
     {
@@ -9408,7 +9385,7 @@ impl BitOr<u16> for u16 {
         true
     }
 
-    fn bitor<A: Assurance>(self, rhs: u16) -> (r: u16)
+    fn bitor<A: ?Send + Assurance>(self, rhs: u16) -> (r: u16)
         needs(&A::Token, bound: @(A::bound(Self::bitor_ok(self, rhs))))
         gives(@(Self::bitor_ok(self, rhs)), @(widen(r) === self | rhs))
     {
@@ -9421,7 +9398,7 @@ impl BitOrAssign<u16> for u16 {
         true
     }
 
-    fn bitor_assign<A: Assurance>(&mut self, rhs: u16)
+    fn bitor_assign<A: ?Send + Assurance>(&mut self, rhs: u16)
         needs(&A::Token, bound: @(A::bound(Self::bitor_assign_ok(self, rhs))))
         gives(@(Self::bitor_assign_ok(self, rhs)), @(widen(final!(self)) === self | rhs))
     {
@@ -9436,7 +9413,7 @@ impl BitXor<u16> for u16 {
         true
     }
 
-    fn bitxor<A: Assurance>(self, rhs: u16) -> (r: u16)
+    fn bitxor<A: ?Send + Assurance>(self, rhs: u16) -> (r: u16)
         needs(&A::Token, bound: @(A::bound(Self::bitxor_ok(self, rhs))))
         gives(@(Self::bitxor_ok(self, rhs)), @(widen(r) === self ^ rhs))
     {
@@ -9449,7 +9426,7 @@ impl BitXorAssign<u16> for u16 {
         true
     }
 
-    fn bitxor_assign<A: Assurance>(&mut self, rhs: u16)
+    fn bitxor_assign<A: ?Send + Assurance>(&mut self, rhs: u16)
         needs(&A::Token, bound: @(A::bound(Self::bitxor_assign_ok(self, rhs))))
         gives(@(Self::bitxor_assign_ok(self, rhs)), @(widen(final!(self)) === self ^ rhs))
     {
@@ -9469,7 +9446,7 @@ impl Not for u16 {
         a ^ 65535
     }
 
-    fn not<A: Assurance>(self) -> (r: u16)
+    fn not<A: ?Send + Assurance>(self) -> (r: u16)
         needs(&A::Token, bound: @(A::bound(Self::not_ok(self))))
         gives(@(Self::not_ok(self)), @(r === Self::not_value(self)))
     {
@@ -9756,7 +9733,27 @@ impl u32 {
             ),
         )
     {
-        ..
+        let (_wrapped, overflow) = self.overflowing_mul(b);
+        if overflow {
+            None
+        } else {
+            // Use the ordinary product only after proving it fits. Its
+            // contract is exact, while the wrapped result is modulo 2^W.
+            let fits = Self::product_fits(self * b, overflow, _, _);
+            Some(self * b)
+        }
+    }
+
+    logic fn product_fits(n: Nat, flag: bool, e: @(flag <==> n >= pow(2, 32)), no: @(!flag)) -> @(
+        n < pow(2, 32)
+    ) {
+        let big: @(n >= pow(2, 32) ==> flag) = _;
+        let small: @(!(n >= pow(2, 32))) =
+            |h: @(n >= pow(2, 32))| {
+                let impossible = big(h);
+                _
+            };
+        _
     }
 
     #[attr(Lang { item: "intrinsic.mul.overflowing.u32" })]
@@ -10138,18 +10135,10 @@ impl Truncate<isize> for u32 {
         gives(@(r === integer_bits(18446744073709551616, x) % 4294967296));
 }
 
-// The comparison traits for `u32` (`gen.std`), so that code generic in
-// `T: PartialEq` or `T: Ord` runs at `T = u32`. Each body is the primitive
-// comparison (`ops.trait.compare`): `a == b` or `a < b` on two `u32`s never
-// calls these.
-impl PartialEq for u32 {
-    fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {
-        self == other
-    }
-}
-
-impl Eq for u32 {}
-
+// The orders for `u32` (`gen.std`), so that code generic in `T: Ord` runs
+// at `T = u32` (its equality impls are in `foundation::cmp`). Each body is
+// the primitive comparison (`ops.trait.compare`): `a < b` on two `u32`s
+// never calls these.
 impl PartialOrd for u32 {
     fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
         if self < other {
@@ -10206,7 +10195,7 @@ impl Add<u32> for u32 {
         a + b < pow(2, 32)
     }
 
-    fn add<A: Assurance>(self, rhs: u32) -> (r: u32)
+    fn add<A: ?Send + Assurance>(self, rhs: u32) -> (r: u32)
         needs(&A::Token, bound: @(A::bound(Self::add_ok(self, rhs))))
         gives(@(Self::add_ok(self, rhs)), @(widen(r) === self + rhs))
     {
@@ -10219,7 +10208,7 @@ impl AddAssign<u32> for u32 {
         a + b < pow(2, 32)
     }
 
-    fn add_assign<A: Assurance>(&mut self, rhs: u32)
+    fn add_assign<A: ?Send + Assurance>(&mut self, rhs: u32)
         needs(&A::Token, bound: @(A::bound(Self::add_assign_ok(self, rhs))))
         gives(@(Self::add_assign_ok(self, rhs)), @(widen(final!(self)) === self + rhs))
     {
@@ -10238,7 +10227,7 @@ impl Sub<u32> for u32 {
         b <= a
     }
 
-    fn sub<A: Assurance>(self, rhs: u32) -> (r: u32)
+    fn sub<A: ?Send + Assurance>(self, rhs: u32) -> (r: u32)
         needs(&A::Token, bound: @(A::bound(Self::sub_ok(self, rhs))))
         gives(@(Self::sub_ok(self, rhs)), @(widen(r) === self - rhs))
     {
@@ -10251,7 +10240,7 @@ impl SubAssign<u32> for u32 {
         b <= a
     }
 
-    fn sub_assign<A: Assurance>(&mut self, rhs: u32)
+    fn sub_assign<A: ?Send + Assurance>(&mut self, rhs: u32)
         needs(&A::Token, bound: @(A::bound(Self::sub_assign_ok(self, rhs))))
         gives(@(Self::sub_assign_ok(self, rhs)), @(widen(final!(self)) === self - rhs))
     {
@@ -10270,7 +10259,7 @@ impl Mul<u32> for u32 {
         a * b < pow(2, 32)
     }
 
-    fn mul<A: Assurance>(self, rhs: u32) -> (r: u32)
+    fn mul<A: ?Send + Assurance>(self, rhs: u32) -> (r: u32)
         needs(&A::Token, bound: @(A::bound(Self::mul_ok(self, rhs))))
         gives(@(Self::mul_ok(self, rhs)), @(widen(r) === self * rhs))
     {
@@ -10283,7 +10272,7 @@ impl MulAssign<u32> for u32 {
         a * b < pow(2, 32)
     }
 
-    fn mul_assign<A: Assurance>(&mut self, rhs: u32)
+    fn mul_assign<A: ?Send + Assurance>(&mut self, rhs: u32)
         needs(&A::Token, bound: @(A::bound(Self::mul_assign_ok(self, rhs))))
         gives(@(Self::mul_assign_ok(self, rhs)), @(widen(final!(self)) === self * rhs))
     {
@@ -10302,7 +10291,7 @@ impl Div<u32> for u32 {
         b != 0
     }
 
-    fn div<A: Assurance>(self, rhs: u32) -> (r: u32)
+    fn div<A: ?Send + Assurance>(self, rhs: u32) -> (r: u32)
         needs(&A::Token, bound: @(A::bound(Self::div_ok(self, rhs))))
         gives(@(Self::div_ok(self, rhs)), @(widen(r) === self / rhs))
     {
@@ -10315,7 +10304,7 @@ impl DivAssign<u32> for u32 {
         b != 0
     }
 
-    fn div_assign<A: Assurance>(&mut self, rhs: u32)
+    fn div_assign<A: ?Send + Assurance>(&mut self, rhs: u32)
         needs(&A::Token, bound: @(A::bound(Self::div_assign_ok(self, rhs))))
         gives(@(Self::div_assign_ok(self, rhs)), @(widen(final!(self)) === self / rhs))
     {
@@ -10334,7 +10323,7 @@ impl Rem<u32> for u32 {
         b != 0
     }
 
-    fn rem<A: Assurance>(self, rhs: u32) -> (r: u32)
+    fn rem<A: ?Send + Assurance>(self, rhs: u32) -> (r: u32)
         needs(&A::Token, bound: @(A::bound(Self::rem_ok(self, rhs))))
         gives(@(Self::rem_ok(self, rhs)), @(widen(r) === self % rhs))
     {
@@ -10347,7 +10336,7 @@ impl RemAssign<u32> for u32 {
         b != 0
     }
 
-    fn rem_assign<A: Assurance>(&mut self, rhs: u32)
+    fn rem_assign<A: ?Send + Assurance>(&mut self, rhs: u32)
         needs(&A::Token, bound: @(A::bound(Self::rem_assign_ok(self, rhs))))
         gives(@(Self::rem_assign_ok(self, rhs)), @(widen(final!(self)) === self % rhs))
     {
@@ -10366,7 +10355,7 @@ impl Shl<u32> for u32 {
         a * pow2(b) < pow(2, 32)
     }
 
-    fn shl<A: Assurance>(self, rhs: u32) -> (r: u32)
+    fn shl<A: ?Send + Assurance>(self, rhs: u32) -> (r: u32)
         needs(&A::Token, bound: @(A::bound(Self::shl_ok(self, rhs))))
         gives(@(Self::shl_ok(self, rhs)), @(widen(r) === self << rhs))
     {
@@ -10379,7 +10368,7 @@ impl ShlAssign<u32> for u32 {
         a * pow2(b) < pow(2, 32)
     }
 
-    fn shl_assign<A: Assurance>(&mut self, rhs: u32)
+    fn shl_assign<A: ?Send + Assurance>(&mut self, rhs: u32)
         needs(&A::Token, bound: @(A::bound(Self::shl_assign_ok(self, rhs))))
         gives(@(Self::shl_assign_ok(self, rhs)), @(widen(final!(self)) === self << rhs))
     {
@@ -10398,7 +10387,7 @@ impl Shr<u32> for u32 {
         true
     }
 
-    fn shr<A: Assurance>(self, rhs: u32) -> (r: u32)
+    fn shr<A: ?Send + Assurance>(self, rhs: u32) -> (r: u32)
         needs(&A::Token, bound: @(A::bound(Self::shr_ok(self, rhs))))
         gives(@(Self::shr_ok(self, rhs)), @(widen(r) === self >> rhs))
     {
@@ -10411,7 +10400,7 @@ impl ShrAssign<u32> for u32 {
         true
     }
 
-    fn shr_assign<A: Assurance>(&mut self, rhs: u32)
+    fn shr_assign<A: ?Send + Assurance>(&mut self, rhs: u32)
         needs(&A::Token, bound: @(A::bound(Self::shr_assign_ok(self, rhs))))
         gives(@(Self::shr_assign_ok(self, rhs)), @(widen(final!(self)) === self >> rhs))
     {
@@ -10426,7 +10415,7 @@ impl BitAnd<u32> for u32 {
         true
     }
 
-    fn bitand<A: Assurance>(self, rhs: u32) -> (r: u32)
+    fn bitand<A: ?Send + Assurance>(self, rhs: u32) -> (r: u32)
         needs(&A::Token, bound: @(A::bound(Self::bitand_ok(self, rhs))))
         gives(@(Self::bitand_ok(self, rhs)), @(widen(r) === self & rhs))
     {
@@ -10439,7 +10428,7 @@ impl BitAndAssign<u32> for u32 {
         true
     }
 
-    fn bitand_assign<A: Assurance>(&mut self, rhs: u32)
+    fn bitand_assign<A: ?Send + Assurance>(&mut self, rhs: u32)
         needs(&A::Token, bound: @(A::bound(Self::bitand_assign_ok(self, rhs))))
         gives(@(Self::bitand_assign_ok(self, rhs)), @(widen(final!(self)) === self & rhs))
     {
@@ -10454,7 +10443,7 @@ impl BitOr<u32> for u32 {
         true
     }
 
-    fn bitor<A: Assurance>(self, rhs: u32) -> (r: u32)
+    fn bitor<A: ?Send + Assurance>(self, rhs: u32) -> (r: u32)
         needs(&A::Token, bound: @(A::bound(Self::bitor_ok(self, rhs))))
         gives(@(Self::bitor_ok(self, rhs)), @(widen(r) === self | rhs))
     {
@@ -10467,7 +10456,7 @@ impl BitOrAssign<u32> for u32 {
         true
     }
 
-    fn bitor_assign<A: Assurance>(&mut self, rhs: u32)
+    fn bitor_assign<A: ?Send + Assurance>(&mut self, rhs: u32)
         needs(&A::Token, bound: @(A::bound(Self::bitor_assign_ok(self, rhs))))
         gives(@(Self::bitor_assign_ok(self, rhs)), @(widen(final!(self)) === self | rhs))
     {
@@ -10482,7 +10471,7 @@ impl BitXor<u32> for u32 {
         true
     }
 
-    fn bitxor<A: Assurance>(self, rhs: u32) -> (r: u32)
+    fn bitxor<A: ?Send + Assurance>(self, rhs: u32) -> (r: u32)
         needs(&A::Token, bound: @(A::bound(Self::bitxor_ok(self, rhs))))
         gives(@(Self::bitxor_ok(self, rhs)), @(widen(r) === self ^ rhs))
     {
@@ -10495,7 +10484,7 @@ impl BitXorAssign<u32> for u32 {
         true
     }
 
-    fn bitxor_assign<A: Assurance>(&mut self, rhs: u32)
+    fn bitxor_assign<A: ?Send + Assurance>(&mut self, rhs: u32)
         needs(&A::Token, bound: @(A::bound(Self::bitxor_assign_ok(self, rhs))))
         gives(@(Self::bitxor_assign_ok(self, rhs)), @(widen(final!(self)) === self ^ rhs))
     {
@@ -10515,7 +10504,7 @@ impl Not for u32 {
         a ^ 4294967295
     }
 
-    fn not<A: Assurance>(self) -> (r: u32)
+    fn not<A: ?Send + Assurance>(self) -> (r: u32)
         needs(&A::Token, bound: @(A::bound(Self::not_ok(self))))
         gives(@(Self::not_ok(self)), @(r === Self::not_value(self)))
     {
@@ -10802,7 +10791,27 @@ impl u64 {
             ),
         )
     {
-        ..
+        let (_wrapped, overflow) = self.overflowing_mul(b);
+        if overflow {
+            None
+        } else {
+            // Use the ordinary product only after proving it fits. Its
+            // contract is exact, while the wrapped result is modulo 2^W.
+            let fits = Self::product_fits(self * b, overflow, _, _);
+            Some(self * b)
+        }
+    }
+
+    logic fn product_fits(n: Nat, flag: bool, e: @(flag <==> n >= pow(2, 64)), no: @(!flag)) -> @(
+        n < pow(2, 64)
+    ) {
+        let big: @(n >= pow(2, 64) ==> flag) = _;
+        let small: @(!(n >= pow(2, 64))) =
+            |h: @(n >= pow(2, 64))| {
+                let impossible = big(h);
+                _
+            };
+        _
     }
 
     #[attr(Lang { item: "intrinsic.mul.overflowing.u64" })]
@@ -11193,18 +11202,10 @@ impl Truncate<isize> for u64 {
         gives(@(r === integer_bits(18446744073709551616, x) % 18446744073709551616));
 }
 
-// The comparison traits for `u64` (`gen.std`), so that code generic in
-// `T: PartialEq` or `T: Ord` runs at `T = u64`. Each body is the primitive
-// comparison (`ops.trait.compare`): `a == b` or `a < b` on two `u64`s never
-// calls these.
-impl PartialEq for u64 {
-    fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {
-        self == other
-    }
-}
-
-impl Eq for u64 {}
-
+// The orders for `u64` (`gen.std`), so that code generic in `T: Ord` runs
+// at `T = u64` (its equality impls are in `foundation::cmp`). Each body is
+// the primitive comparison (`ops.trait.compare`): `a < b` on two `u64`s
+// never calls these.
 impl PartialOrd for u64 {
     fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
         if self < other {
@@ -11261,7 +11262,7 @@ impl Add<u64> for u64 {
         a + b < pow(2, 64)
     }
 
-    fn add<A: Assurance>(self, rhs: u64) -> (r: u64)
+    fn add<A: ?Send + Assurance>(self, rhs: u64) -> (r: u64)
         needs(&A::Token, bound: @(A::bound(Self::add_ok(self, rhs))))
         gives(@(Self::add_ok(self, rhs)), @(widen(r) === self + rhs))
     {
@@ -11274,7 +11275,7 @@ impl AddAssign<u64> for u64 {
         a + b < pow(2, 64)
     }
 
-    fn add_assign<A: Assurance>(&mut self, rhs: u64)
+    fn add_assign<A: ?Send + Assurance>(&mut self, rhs: u64)
         needs(&A::Token, bound: @(A::bound(Self::add_assign_ok(self, rhs))))
         gives(@(Self::add_assign_ok(self, rhs)), @(widen(final!(self)) === self + rhs))
     {
@@ -11293,7 +11294,7 @@ impl Sub<u64> for u64 {
         b <= a
     }
 
-    fn sub<A: Assurance>(self, rhs: u64) -> (r: u64)
+    fn sub<A: ?Send + Assurance>(self, rhs: u64) -> (r: u64)
         needs(&A::Token, bound: @(A::bound(Self::sub_ok(self, rhs))))
         gives(@(Self::sub_ok(self, rhs)), @(widen(r) === self - rhs))
     {
@@ -11306,7 +11307,7 @@ impl SubAssign<u64> for u64 {
         b <= a
     }
 
-    fn sub_assign<A: Assurance>(&mut self, rhs: u64)
+    fn sub_assign<A: ?Send + Assurance>(&mut self, rhs: u64)
         needs(&A::Token, bound: @(A::bound(Self::sub_assign_ok(self, rhs))))
         gives(@(Self::sub_assign_ok(self, rhs)), @(widen(final!(self)) === self - rhs))
     {
@@ -11325,7 +11326,7 @@ impl Mul<u64> for u64 {
         a * b < pow(2, 64)
     }
 
-    fn mul<A: Assurance>(self, rhs: u64) -> (r: u64)
+    fn mul<A: ?Send + Assurance>(self, rhs: u64) -> (r: u64)
         needs(&A::Token, bound: @(A::bound(Self::mul_ok(self, rhs))))
         gives(@(Self::mul_ok(self, rhs)), @(widen(r) === self * rhs))
     {
@@ -11338,7 +11339,7 @@ impl MulAssign<u64> for u64 {
         a * b < pow(2, 64)
     }
 
-    fn mul_assign<A: Assurance>(&mut self, rhs: u64)
+    fn mul_assign<A: ?Send + Assurance>(&mut self, rhs: u64)
         needs(&A::Token, bound: @(A::bound(Self::mul_assign_ok(self, rhs))))
         gives(@(Self::mul_assign_ok(self, rhs)), @(widen(final!(self)) === self * rhs))
     {
@@ -11357,7 +11358,7 @@ impl Div<u64> for u64 {
         b != 0
     }
 
-    fn div<A: Assurance>(self, rhs: u64) -> (r: u64)
+    fn div<A: ?Send + Assurance>(self, rhs: u64) -> (r: u64)
         needs(&A::Token, bound: @(A::bound(Self::div_ok(self, rhs))))
         gives(@(Self::div_ok(self, rhs)), @(widen(r) === self / rhs))
     {
@@ -11370,7 +11371,7 @@ impl DivAssign<u64> for u64 {
         b != 0
     }
 
-    fn div_assign<A: Assurance>(&mut self, rhs: u64)
+    fn div_assign<A: ?Send + Assurance>(&mut self, rhs: u64)
         needs(&A::Token, bound: @(A::bound(Self::div_assign_ok(self, rhs))))
         gives(@(Self::div_assign_ok(self, rhs)), @(widen(final!(self)) === self / rhs))
     {
@@ -11389,7 +11390,7 @@ impl Rem<u64> for u64 {
         b != 0
     }
 
-    fn rem<A: Assurance>(self, rhs: u64) -> (r: u64)
+    fn rem<A: ?Send + Assurance>(self, rhs: u64) -> (r: u64)
         needs(&A::Token, bound: @(A::bound(Self::rem_ok(self, rhs))))
         gives(@(Self::rem_ok(self, rhs)), @(widen(r) === self % rhs))
     {
@@ -11402,7 +11403,7 @@ impl RemAssign<u64> for u64 {
         b != 0
     }
 
-    fn rem_assign<A: Assurance>(&mut self, rhs: u64)
+    fn rem_assign<A: ?Send + Assurance>(&mut self, rhs: u64)
         needs(&A::Token, bound: @(A::bound(Self::rem_assign_ok(self, rhs))))
         gives(@(Self::rem_assign_ok(self, rhs)), @(widen(final!(self)) === self % rhs))
     {
@@ -11421,7 +11422,7 @@ impl Shl<u32> for u64 {
         a * pow2(b) < pow(2, 64)
     }
 
-    fn shl<A: Assurance>(self, rhs: u32) -> (r: u64)
+    fn shl<A: ?Send + Assurance>(self, rhs: u32) -> (r: u64)
         needs(&A::Token, bound: @(A::bound(Self::shl_ok(self, rhs))))
         gives(@(Self::shl_ok(self, rhs)), @(widen(r) === self << rhs))
     {
@@ -11434,7 +11435,7 @@ impl ShlAssign<u32> for u64 {
         a * pow2(b) < pow(2, 64)
     }
 
-    fn shl_assign<A: Assurance>(&mut self, rhs: u32)
+    fn shl_assign<A: ?Send + Assurance>(&mut self, rhs: u32)
         needs(&A::Token, bound: @(A::bound(Self::shl_assign_ok(self, rhs))))
         gives(@(Self::shl_assign_ok(self, rhs)), @(widen(final!(self)) === self << rhs))
     {
@@ -11453,7 +11454,7 @@ impl Shr<u32> for u64 {
         true
     }
 
-    fn shr<A: Assurance>(self, rhs: u32) -> (r: u64)
+    fn shr<A: ?Send + Assurance>(self, rhs: u32) -> (r: u64)
         needs(&A::Token, bound: @(A::bound(Self::shr_ok(self, rhs))))
         gives(@(Self::shr_ok(self, rhs)), @(widen(r) === self >> rhs))
     {
@@ -11466,7 +11467,7 @@ impl ShrAssign<u32> for u64 {
         true
     }
 
-    fn shr_assign<A: Assurance>(&mut self, rhs: u32)
+    fn shr_assign<A: ?Send + Assurance>(&mut self, rhs: u32)
         needs(&A::Token, bound: @(A::bound(Self::shr_assign_ok(self, rhs))))
         gives(@(Self::shr_assign_ok(self, rhs)), @(widen(final!(self)) === self >> rhs))
     {
@@ -11481,7 +11482,7 @@ impl BitAnd<u64> for u64 {
         true
     }
 
-    fn bitand<A: Assurance>(self, rhs: u64) -> (r: u64)
+    fn bitand<A: ?Send + Assurance>(self, rhs: u64) -> (r: u64)
         needs(&A::Token, bound: @(A::bound(Self::bitand_ok(self, rhs))))
         gives(@(Self::bitand_ok(self, rhs)), @(widen(r) === self & rhs))
     {
@@ -11494,7 +11495,7 @@ impl BitAndAssign<u64> for u64 {
         true
     }
 
-    fn bitand_assign<A: Assurance>(&mut self, rhs: u64)
+    fn bitand_assign<A: ?Send + Assurance>(&mut self, rhs: u64)
         needs(&A::Token, bound: @(A::bound(Self::bitand_assign_ok(self, rhs))))
         gives(@(Self::bitand_assign_ok(self, rhs)), @(widen(final!(self)) === self & rhs))
     {
@@ -11509,7 +11510,7 @@ impl BitOr<u64> for u64 {
         true
     }
 
-    fn bitor<A: Assurance>(self, rhs: u64) -> (r: u64)
+    fn bitor<A: ?Send + Assurance>(self, rhs: u64) -> (r: u64)
         needs(&A::Token, bound: @(A::bound(Self::bitor_ok(self, rhs))))
         gives(@(Self::bitor_ok(self, rhs)), @(widen(r) === self | rhs))
     {
@@ -11522,7 +11523,7 @@ impl BitOrAssign<u64> for u64 {
         true
     }
 
-    fn bitor_assign<A: Assurance>(&mut self, rhs: u64)
+    fn bitor_assign<A: ?Send + Assurance>(&mut self, rhs: u64)
         needs(&A::Token, bound: @(A::bound(Self::bitor_assign_ok(self, rhs))))
         gives(@(Self::bitor_assign_ok(self, rhs)), @(widen(final!(self)) === self | rhs))
     {
@@ -11537,7 +11538,7 @@ impl BitXor<u64> for u64 {
         true
     }
 
-    fn bitxor<A: Assurance>(self, rhs: u64) -> (r: u64)
+    fn bitxor<A: ?Send + Assurance>(self, rhs: u64) -> (r: u64)
         needs(&A::Token, bound: @(A::bound(Self::bitxor_ok(self, rhs))))
         gives(@(Self::bitxor_ok(self, rhs)), @(widen(r) === self ^ rhs))
     {
@@ -11550,7 +11551,7 @@ impl BitXorAssign<u64> for u64 {
         true
     }
 
-    fn bitxor_assign<A: Assurance>(&mut self, rhs: u64)
+    fn bitxor_assign<A: ?Send + Assurance>(&mut self, rhs: u64)
         needs(&A::Token, bound: @(A::bound(Self::bitxor_assign_ok(self, rhs))))
         gives(@(Self::bitxor_assign_ok(self, rhs)), @(widen(final!(self)) === self ^ rhs))
     {
@@ -11570,7 +11571,7 @@ impl Not for u64 {
         a ^ 18446744073709551615
     }
 
-    fn not<A: Assurance>(self) -> (r: u64)
+    fn not<A: ?Send + Assurance>(self) -> (r: u64)
         needs(&A::Token, bound: @(A::bound(Self::not_ok(self))))
         gives(@(Self::not_ok(self)), @(r === Self::not_value(self)))
     {
@@ -11911,7 +11912,27 @@ impl u8 {
             ),
         )
     {
-        ..
+        let (_wrapped, overflow) = self.overflowing_mul(b);
+        if overflow {
+            None
+        } else {
+            // Use the ordinary product only after proving it fits. Its
+            // contract is exact, while the wrapped result is modulo 2^W.
+            let fits = Self::product_fits(self * b, overflow, _, _);
+            Some(self * b)
+        }
+    }
+
+    logic fn product_fits(n: Nat, flag: bool, e: @(flag <==> n >= pow(2, 8)), no: @(!flag)) -> @(
+        n < pow(2, 8)
+    ) {
+        let big: @(n >= pow(2, 8) ==> flag) = _;
+        let small: @(!(n >= pow(2, 8))) =
+            |h: @(n >= pow(2, 8))| {
+                let impossible = big(h);
+                _
+            };
+        _
     }
 
     #[attr(Lang { item: "intrinsic.mul.overflowing.u8" })]
@@ -12278,18 +12299,10 @@ impl Truncate<isize> for u8 {
     fn truncate(x: isize) -> (r: u8) gives(@(r === integer_bits(18446744073709551616, x) % 256));
 }
 
-// The comparison traits for `u8` (`gen.std`), so that code generic in
-// `T: PartialEq` or `T: Ord` runs at `T = u8`. Each body is the primitive
-// comparison (`ops.trait.compare`): `a == b` or `a < b` on two `u8`s never
-// calls these.
-impl PartialEq for u8 {
-    fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {
-        self == other
-    }
-}
-
-impl Eq for u8 {}
-
+// The orders for `u8` (`gen.std`), so that code generic in `T: Ord` runs
+// at `T = u8` (its equality impls are in `foundation::cmp`). Each body is
+// the primitive comparison (`ops.trait.compare`): `a < b` on two `u8`s
+// never calls these.
 impl PartialOrd for u8 {
     fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
         if self < other {
@@ -12346,7 +12359,7 @@ impl Add<u8> for u8 {
         a + b < pow(2, 8)
     }
 
-    fn add<A: Assurance>(self, rhs: u8) -> (r: u8)
+    fn add<A: ?Send + Assurance>(self, rhs: u8) -> (r: u8)
         needs(&A::Token, bound: @(A::bound(Self::add_ok(self, rhs))))
         gives(@(Self::add_ok(self, rhs)), @(widen(r) === self + rhs))
     {
@@ -12359,7 +12372,7 @@ impl AddAssign<u8> for u8 {
         a + b < pow(2, 8)
     }
 
-    fn add_assign<A: Assurance>(&mut self, rhs: u8)
+    fn add_assign<A: ?Send + Assurance>(&mut self, rhs: u8)
         needs(&A::Token, bound: @(A::bound(Self::add_assign_ok(self, rhs))))
         gives(@(Self::add_assign_ok(self, rhs)), @(widen(final!(self)) === self + rhs))
     {
@@ -12378,7 +12391,7 @@ impl Sub<u8> for u8 {
         b <= a
     }
 
-    fn sub<A: Assurance>(self, rhs: u8) -> (r: u8)
+    fn sub<A: ?Send + Assurance>(self, rhs: u8) -> (r: u8)
         needs(&A::Token, bound: @(A::bound(Self::sub_ok(self, rhs))))
         gives(@(Self::sub_ok(self, rhs)), @(widen(r) === self - rhs))
     {
@@ -12391,7 +12404,7 @@ impl SubAssign<u8> for u8 {
         b <= a
     }
 
-    fn sub_assign<A: Assurance>(&mut self, rhs: u8)
+    fn sub_assign<A: ?Send + Assurance>(&mut self, rhs: u8)
         needs(&A::Token, bound: @(A::bound(Self::sub_assign_ok(self, rhs))))
         gives(@(Self::sub_assign_ok(self, rhs)), @(widen(final!(self)) === self - rhs))
     {
@@ -12410,7 +12423,7 @@ impl Mul<u8> for u8 {
         a * b < pow(2, 8)
     }
 
-    fn mul<A: Assurance>(self, rhs: u8) -> (r: u8)
+    fn mul<A: ?Send + Assurance>(self, rhs: u8) -> (r: u8)
         needs(&A::Token, bound: @(A::bound(Self::mul_ok(self, rhs))))
         gives(@(Self::mul_ok(self, rhs)), @(widen(r) === self * rhs))
     {
@@ -12423,7 +12436,7 @@ impl MulAssign<u8> for u8 {
         a * b < pow(2, 8)
     }
 
-    fn mul_assign<A: Assurance>(&mut self, rhs: u8)
+    fn mul_assign<A: ?Send + Assurance>(&mut self, rhs: u8)
         needs(&A::Token, bound: @(A::bound(Self::mul_assign_ok(self, rhs))))
         gives(@(Self::mul_assign_ok(self, rhs)), @(widen(final!(self)) === self * rhs))
     {
@@ -12442,7 +12455,7 @@ impl Div<u8> for u8 {
         b != 0
     }
 
-    fn div<A: Assurance>(self, rhs: u8) -> (r: u8)
+    fn div<A: ?Send + Assurance>(self, rhs: u8) -> (r: u8)
         needs(&A::Token, bound: @(A::bound(Self::div_ok(self, rhs))))
         gives(@(Self::div_ok(self, rhs)), @(widen(r) === self / rhs))
     {
@@ -12455,7 +12468,7 @@ impl DivAssign<u8> for u8 {
         b != 0
     }
 
-    fn div_assign<A: Assurance>(&mut self, rhs: u8)
+    fn div_assign<A: ?Send + Assurance>(&mut self, rhs: u8)
         needs(&A::Token, bound: @(A::bound(Self::div_assign_ok(self, rhs))))
         gives(@(Self::div_assign_ok(self, rhs)), @(widen(final!(self)) === self / rhs))
     {
@@ -12474,7 +12487,7 @@ impl Rem<u8> for u8 {
         b != 0
     }
 
-    fn rem<A: Assurance>(self, rhs: u8) -> (r: u8)
+    fn rem<A: ?Send + Assurance>(self, rhs: u8) -> (r: u8)
         needs(&A::Token, bound: @(A::bound(Self::rem_ok(self, rhs))))
         gives(@(Self::rem_ok(self, rhs)), @(widen(r) === self % rhs))
     {
@@ -12487,7 +12500,7 @@ impl RemAssign<u8> for u8 {
         b != 0
     }
 
-    fn rem_assign<A: Assurance>(&mut self, rhs: u8)
+    fn rem_assign<A: ?Send + Assurance>(&mut self, rhs: u8)
         needs(&A::Token, bound: @(A::bound(Self::rem_assign_ok(self, rhs))))
         gives(@(Self::rem_assign_ok(self, rhs)), @(widen(final!(self)) === self % rhs))
     {
@@ -12506,7 +12519,7 @@ impl Shl<u32> for u8 {
         a * pow2(b) < pow(2, 8)
     }
 
-    fn shl<A: Assurance>(self, rhs: u32) -> (r: u8)
+    fn shl<A: ?Send + Assurance>(self, rhs: u32) -> (r: u8)
         needs(&A::Token, bound: @(A::bound(Self::shl_ok(self, rhs))))
         gives(@(Self::shl_ok(self, rhs)), @(widen(r) === self << rhs))
     {
@@ -12519,7 +12532,7 @@ impl ShlAssign<u32> for u8 {
         a * pow2(b) < pow(2, 8)
     }
 
-    fn shl_assign<A: Assurance>(&mut self, rhs: u32)
+    fn shl_assign<A: ?Send + Assurance>(&mut self, rhs: u32)
         needs(&A::Token, bound: @(A::bound(Self::shl_assign_ok(self, rhs))))
         gives(@(Self::shl_assign_ok(self, rhs)), @(widen(final!(self)) === self << rhs))
     {
@@ -12538,7 +12551,7 @@ impl Shr<u32> for u8 {
         true
     }
 
-    fn shr<A: Assurance>(self, rhs: u32) -> (r: u8)
+    fn shr<A: ?Send + Assurance>(self, rhs: u32) -> (r: u8)
         needs(&A::Token, bound: @(A::bound(Self::shr_ok(self, rhs))))
         gives(@(Self::shr_ok(self, rhs)), @(widen(r) === self >> rhs))
     {
@@ -12551,7 +12564,7 @@ impl ShrAssign<u32> for u8 {
         true
     }
 
-    fn shr_assign<A: Assurance>(&mut self, rhs: u32)
+    fn shr_assign<A: ?Send + Assurance>(&mut self, rhs: u32)
         needs(&A::Token, bound: @(A::bound(Self::shr_assign_ok(self, rhs))))
         gives(@(Self::shr_assign_ok(self, rhs)), @(widen(final!(self)) === self >> rhs))
     {
@@ -12566,7 +12579,7 @@ impl BitAnd<u8> for u8 {
         true
     }
 
-    fn bitand<A: Assurance>(self, rhs: u8) -> (r: u8)
+    fn bitand<A: ?Send + Assurance>(self, rhs: u8) -> (r: u8)
         needs(&A::Token, bound: @(A::bound(Self::bitand_ok(self, rhs))))
         gives(@(Self::bitand_ok(self, rhs)), @(widen(r) === self & rhs))
     {
@@ -12579,7 +12592,7 @@ impl BitAndAssign<u8> for u8 {
         true
     }
 
-    fn bitand_assign<A: Assurance>(&mut self, rhs: u8)
+    fn bitand_assign<A: ?Send + Assurance>(&mut self, rhs: u8)
         needs(&A::Token, bound: @(A::bound(Self::bitand_assign_ok(self, rhs))))
         gives(@(Self::bitand_assign_ok(self, rhs)), @(widen(final!(self)) === self & rhs))
     {
@@ -12594,7 +12607,7 @@ impl BitOr<u8> for u8 {
         true
     }
 
-    fn bitor<A: Assurance>(self, rhs: u8) -> (r: u8)
+    fn bitor<A: ?Send + Assurance>(self, rhs: u8) -> (r: u8)
         needs(&A::Token, bound: @(A::bound(Self::bitor_ok(self, rhs))))
         gives(@(Self::bitor_ok(self, rhs)), @(widen(r) === self | rhs))
     {
@@ -12607,7 +12620,7 @@ impl BitOrAssign<u8> for u8 {
         true
     }
 
-    fn bitor_assign<A: Assurance>(&mut self, rhs: u8)
+    fn bitor_assign<A: ?Send + Assurance>(&mut self, rhs: u8)
         needs(&A::Token, bound: @(A::bound(Self::bitor_assign_ok(self, rhs))))
         gives(@(Self::bitor_assign_ok(self, rhs)), @(widen(final!(self)) === self | rhs))
     {
@@ -12622,7 +12635,7 @@ impl BitXor<u8> for u8 {
         true
     }
 
-    fn bitxor<A: Assurance>(self, rhs: u8) -> (r: u8)
+    fn bitxor<A: ?Send + Assurance>(self, rhs: u8) -> (r: u8)
         needs(&A::Token, bound: @(A::bound(Self::bitxor_ok(self, rhs))))
         gives(@(Self::bitxor_ok(self, rhs)), @(widen(r) === self ^ rhs))
     {
@@ -12635,7 +12648,7 @@ impl BitXorAssign<u8> for u8 {
         true
     }
 
-    fn bitxor_assign<A: Assurance>(&mut self, rhs: u8)
+    fn bitxor_assign<A: ?Send + Assurance>(&mut self, rhs: u8)
         needs(&A::Token, bound: @(A::bound(Self::bitxor_assign_ok(self, rhs))))
         gives(@(Self::bitxor_assign_ok(self, rhs)), @(widen(final!(self)) === self ^ rhs))
     {
@@ -12655,7 +12668,7 @@ impl Not for u8 {
         a ^ 255
     }
 
-    fn not<A: Assurance>(self) -> (r: u8)
+    fn not<A: ?Send + Assurance>(self) -> (r: u8)
         needs(&A::Token, bound: @(A::bound(Self::not_ok(self))))
         gives(@(Self::not_ok(self)), @(r === Self::not_value(self)))
     {
@@ -12942,7 +12955,27 @@ impl usize {
             ),
         )
     {
-        ..
+        let (_wrapped, overflow) = self.overflowing_mul(b);
+        if overflow {
+            None
+        } else {
+            // Use the ordinary product only after proving it fits. Its
+            // contract is exact, while the wrapped result is modulo 2^W.
+            let fits = Self::product_fits(self * b, overflow, _, _);
+            Some(self * b)
+        }
+    }
+
+    logic fn product_fits(n: Nat, flag: bool, e: @(flag <==> n >= pow(2, 64)), no: @(!flag)) -> @(
+        n < pow(2, 64)
+    ) {
+        let big: @(n >= pow(2, 64) ==> flag) = _;
+        let small: @(!(n >= pow(2, 64))) =
+            |h: @(n >= pow(2, 64))| {
+                let impossible = big(h);
+                _
+            };
+        _
     }
 
     #[attr(Lang { item: "intrinsic.mul.overflowing.usize" })]
@@ -13333,18 +13366,10 @@ impl Truncate<isize> for usize {
         gives(@(r === integer_bits(18446744073709551616, x) % 18446744073709551616));
 }
 
-// The comparison traits for `usize` (`gen.std`), so that code generic in
-// `T: PartialEq` or `T: Ord` runs at `T = usize`. Each body is the primitive
-// comparison (`ops.trait.compare`): `a == b` or `a < b` on two `usize`s never
-// calls these.
-impl PartialEq for usize {
-    fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {
-        self == other
-    }
-}
-
-impl Eq for usize {}
-
+// The orders for `usize` (`gen.std`), so that code generic in `T: Ord` runs
+// at `T = usize` (its equality impls are in `foundation::cmp`). Each body is
+// the primitive comparison (`ops.trait.compare`): `a < b` on two `usize`s
+// never calls these.
 impl PartialOrd for usize {
     fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
         if self < other {
@@ -13401,7 +13426,7 @@ impl Add<usize> for usize {
         a + b < pow(2, 64)
     }
 
-    fn add<A: Assurance>(self, rhs: usize) -> (r: usize)
+    fn add<A: ?Send + Assurance>(self, rhs: usize) -> (r: usize)
         needs(&A::Token, bound: @(A::bound(Self::add_ok(self, rhs))))
         gives(@(Self::add_ok(self, rhs)), @(widen(r) === self + rhs))
     {
@@ -13414,7 +13439,7 @@ impl AddAssign<usize> for usize {
         a + b < pow(2, 64)
     }
 
-    fn add_assign<A: Assurance>(&mut self, rhs: usize)
+    fn add_assign<A: ?Send + Assurance>(&mut self, rhs: usize)
         needs(&A::Token, bound: @(A::bound(Self::add_assign_ok(self, rhs))))
         gives(@(Self::add_assign_ok(self, rhs)), @(widen(final!(self)) === self + rhs))
     {
@@ -13434,7 +13459,7 @@ impl Sub<usize> for usize {
         b <= a
     }
 
-    fn sub<A: Assurance>(self, rhs: usize) -> (r: usize)
+    fn sub<A: ?Send + Assurance>(self, rhs: usize) -> (r: usize)
         needs(&A::Token, bound: @(A::bound(Self::sub_ok(self, rhs))))
         gives(@(Self::sub_ok(self, rhs)), @(widen(r) === self - rhs))
     {
@@ -13447,7 +13472,7 @@ impl SubAssign<usize> for usize {
         b <= a
     }
 
-    fn sub_assign<A: Assurance>(&mut self, rhs: usize)
+    fn sub_assign<A: ?Send + Assurance>(&mut self, rhs: usize)
         needs(&A::Token, bound: @(A::bound(Self::sub_assign_ok(self, rhs))))
         gives(@(Self::sub_assign_ok(self, rhs)), @(widen(final!(self)) === self - rhs))
     {
@@ -13467,7 +13492,7 @@ impl Mul<usize> for usize {
         a * b < pow(2, 64)
     }
 
-    fn mul<A: Assurance>(self, rhs: usize) -> (r: usize)
+    fn mul<A: ?Send + Assurance>(self, rhs: usize) -> (r: usize)
         needs(&A::Token, bound: @(A::bound(Self::mul_ok(self, rhs))))
         gives(@(Self::mul_ok(self, rhs)), @(widen(r) === self * rhs))
     {
@@ -13480,7 +13505,7 @@ impl MulAssign<usize> for usize {
         a * b < pow(2, 64)
     }
 
-    fn mul_assign<A: Assurance>(&mut self, rhs: usize)
+    fn mul_assign<A: ?Send + Assurance>(&mut self, rhs: usize)
         needs(&A::Token, bound: @(A::bound(Self::mul_assign_ok(self, rhs))))
         gives(@(Self::mul_assign_ok(self, rhs)), @(widen(final!(self)) === self * rhs))
     {
@@ -13500,7 +13525,7 @@ impl Div<usize> for usize {
         b != 0
     }
 
-    fn div<A: Assurance>(self, rhs: usize) -> (r: usize)
+    fn div<A: ?Send + Assurance>(self, rhs: usize) -> (r: usize)
         needs(&A::Token, bound: @(A::bound(Self::div_ok(self, rhs))))
         gives(@(Self::div_ok(self, rhs)), @(widen(r) === self / rhs))
     {
@@ -13513,7 +13538,7 @@ impl DivAssign<usize> for usize {
         b != 0
     }
 
-    fn div_assign<A: Assurance>(&mut self, rhs: usize)
+    fn div_assign<A: ?Send + Assurance>(&mut self, rhs: usize)
         needs(&A::Token, bound: @(A::bound(Self::div_assign_ok(self, rhs))))
         gives(@(Self::div_assign_ok(self, rhs)), @(widen(final!(self)) === self / rhs))
     {
@@ -13533,7 +13558,7 @@ impl Rem<usize> for usize {
         b != 0
     }
 
-    fn rem<A: Assurance>(self, rhs: usize) -> (r: usize)
+    fn rem<A: ?Send + Assurance>(self, rhs: usize) -> (r: usize)
         needs(&A::Token, bound: @(A::bound(Self::rem_ok(self, rhs))))
         gives(@(Self::rem_ok(self, rhs)), @(widen(r) === self % rhs))
     {
@@ -13546,7 +13571,7 @@ impl RemAssign<usize> for usize {
         b != 0
     }
 
-    fn rem_assign<A: Assurance>(&mut self, rhs: usize)
+    fn rem_assign<A: ?Send + Assurance>(&mut self, rhs: usize)
         needs(&A::Token, bound: @(A::bound(Self::rem_assign_ok(self, rhs))))
         gives(@(Self::rem_assign_ok(self, rhs)), @(widen(final!(self)) === self % rhs))
     {
@@ -13566,7 +13591,7 @@ impl Shl<u32> for usize {
         a * pow2(b) < pow(2, 64)
     }
 
-    fn shl<A: Assurance>(self, rhs: u32) -> (r: usize)
+    fn shl<A: ?Send + Assurance>(self, rhs: u32) -> (r: usize)
         needs(&A::Token, bound: @(A::bound(Self::shl_ok(self, rhs))))
         gives(@(Self::shl_ok(self, rhs)), @(widen(r) === self << rhs))
     {
@@ -13579,7 +13604,7 @@ impl ShlAssign<u32> for usize {
         a * pow2(b) < pow(2, 64)
     }
 
-    fn shl_assign<A: Assurance>(&mut self, rhs: u32)
+    fn shl_assign<A: ?Send + Assurance>(&mut self, rhs: u32)
         needs(&A::Token, bound: @(A::bound(Self::shl_assign_ok(self, rhs))))
         gives(@(Self::shl_assign_ok(self, rhs)), @(widen(final!(self)) === self << rhs))
     {
@@ -13599,7 +13624,7 @@ impl Shr<u32> for usize {
         true
     }
 
-    fn shr<A: Assurance>(self, rhs: u32) -> (r: usize)
+    fn shr<A: ?Send + Assurance>(self, rhs: u32) -> (r: usize)
         needs(&A::Token, bound: @(A::bound(Self::shr_ok(self, rhs))))
         gives(@(Self::shr_ok(self, rhs)), @(widen(r) === self >> rhs))
     {
@@ -13612,7 +13637,7 @@ impl ShrAssign<u32> for usize {
         true
     }
 
-    fn shr_assign<A: Assurance>(&mut self, rhs: u32)
+    fn shr_assign<A: ?Send + Assurance>(&mut self, rhs: u32)
         needs(&A::Token, bound: @(A::bound(Self::shr_assign_ok(self, rhs))))
         gives(@(Self::shr_assign_ok(self, rhs)), @(widen(final!(self)) === self >> rhs))
     {
@@ -13627,7 +13652,7 @@ impl BitAnd<usize> for usize {
         true
     }
 
-    fn bitand<A: Assurance>(self, rhs: usize) -> (r: usize)
+    fn bitand<A: ?Send + Assurance>(self, rhs: usize) -> (r: usize)
         needs(&A::Token, bound: @(A::bound(Self::bitand_ok(self, rhs))))
         gives(@(Self::bitand_ok(self, rhs)), @(widen(r) === self & rhs))
     {
@@ -13640,7 +13665,7 @@ impl BitAndAssign<usize> for usize {
         true
     }
 
-    fn bitand_assign<A: Assurance>(&mut self, rhs: usize)
+    fn bitand_assign<A: ?Send + Assurance>(&mut self, rhs: usize)
         needs(&A::Token, bound: @(A::bound(Self::bitand_assign_ok(self, rhs))))
         gives(@(Self::bitand_assign_ok(self, rhs)), @(widen(final!(self)) === self & rhs))
     {
@@ -13655,7 +13680,7 @@ impl BitOr<usize> for usize {
         true
     }
 
-    fn bitor<A: Assurance>(self, rhs: usize) -> (r: usize)
+    fn bitor<A: ?Send + Assurance>(self, rhs: usize) -> (r: usize)
         needs(&A::Token, bound: @(A::bound(Self::bitor_ok(self, rhs))))
         gives(@(Self::bitor_ok(self, rhs)), @(widen(r) === self | rhs))
     {
@@ -13668,7 +13693,7 @@ impl BitOrAssign<usize> for usize {
         true
     }
 
-    fn bitor_assign<A: Assurance>(&mut self, rhs: usize)
+    fn bitor_assign<A: ?Send + Assurance>(&mut self, rhs: usize)
         needs(&A::Token, bound: @(A::bound(Self::bitor_assign_ok(self, rhs))))
         gives(@(Self::bitor_assign_ok(self, rhs)), @(widen(final!(self)) === self | rhs))
     {
@@ -13683,7 +13708,7 @@ impl BitXor<usize> for usize {
         true
     }
 
-    fn bitxor<A: Assurance>(self, rhs: usize) -> (r: usize)
+    fn bitxor<A: ?Send + Assurance>(self, rhs: usize) -> (r: usize)
         needs(&A::Token, bound: @(A::bound(Self::bitxor_ok(self, rhs))))
         gives(@(Self::bitxor_ok(self, rhs)), @(widen(r) === self ^ rhs))
     {
@@ -13696,7 +13721,7 @@ impl BitXorAssign<usize> for usize {
         true
     }
 
-    fn bitxor_assign<A: Assurance>(&mut self, rhs: usize)
+    fn bitxor_assign<A: ?Send + Assurance>(&mut self, rhs: usize)
         needs(&A::Token, bound: @(A::bound(Self::bitxor_assign_ok(self, rhs))))
         gives(@(Self::bitxor_assign_ok(self, rhs)), @(widen(final!(self)) === self ^ rhs))
     {
@@ -13716,7 +13741,7 @@ impl Not for usize {
         a ^ 18446744073709551615
     }
 
-    fn not<A: Assurance>(self) -> (r: usize)
+    fn not<A: ?Send + Assurance>(self) -> (r: usize)
         needs(&A::Token, bound: @(A::bound(Self::not_ok(self))))
         gives(@(Self::not_ok(self)), @(r === Self::not_value(self)))
     {
@@ -13934,8 +13959,7 @@ impl TotalOrder for bool {
     logic fn le_decidable(a: bool, b: bool) -> @(
         <bool as TotalOrder>::le(a, b) || !<bool as TotalOrder>::le(a, b)
     ) {
-        rewrite <bool as TotalOrder>::le(a, b) => unfold!(<bool as TotalOrder>::le(a, b));
-        if a {
+        let read: @((a === false || b === true) || !(a === false || b === true)) = if a {
             if b {
                 _
             } else {
@@ -13943,31 +13967,29 @@ impl TotalOrder for bool {
             }
         } else {
             _
-        }
+        };
+        prove!(_) by |g: Goal| g.open(names!(<bool as TotalOrder>::le)).check()
     }
 
     logic fn le_refl(a: bool) -> @(<bool as TotalOrder>::le(a, a)) {
-        rewrite <bool as TotalOrder>::le(a, a) => unfold!(<bool as TotalOrder>::le(a, a));
         if a {
-            _
+            prove!(_) by |g: Goal| g.search(names!(<bool as TotalOrder>::le))
         } else {
-            _
+            prove!(_) by |g: Goal| g.search(names!(<bool as TotalOrder>::le))
         }
     }
 
     logic fn le_total(a: bool, b: bool) -> @(
         <bool as TotalOrder>::le(a, b) || <bool as TotalOrder>::le(b, a)
     ) {
-        rewrite <bool as TotalOrder>::le(a, b) => unfold!(<bool as TotalOrder>::le(a, b));
-        rewrite <bool as TotalOrder>::le(b, a) => unfold!(<bool as TotalOrder>::le(b, a));
         if a {
             if b {
-                _
+                prove!(_) by |g: Goal| g.search(names!(<bool as TotalOrder>::le))
             } else {
-                _
+                prove!(_) by |g: Goal| g.search(names!(<bool as TotalOrder>::le))
             }
         } else {
-            _
+            prove!(_) by |g: Goal| g.search(names!(<bool as TotalOrder>::le))
         }
     }
 
@@ -13978,14 +14000,7 @@ impl TotalOrder for bool {
         ab: @(<bool as TotalOrder>::le(a, b)),
         bc: @(<bool as TotalOrder>::le(b, c)),
     ) -> @(<bool as TotalOrder>::le(a, c)) {
-        rewrite <bool as TotalOrder>::le(a, b) => unfold!(<bool as TotalOrder>::le(a, b));
-        rewrite <bool as TotalOrder>::le(b, c) => unfold!(<bool as TotalOrder>::le(b, c));
-        rewrite <bool as TotalOrder>::le(a, c) => unfold!(<bool as TotalOrder>::le(a, c));
-        if b {
-            _
-        } else {
-            _
-        }
+        prove!(_) by |g: Goal| g.search(names!(<bool as TotalOrder>::le))
     }
 
     logic fn le_antisym(
@@ -13994,39 +14009,23 @@ impl TotalOrder for bool {
         ab: @(<bool as TotalOrder>::le(a, b)),
         ba: @(<bool as TotalOrder>::le(b, a)),
     ) -> @(a == b) {
-        rewrite <bool as TotalOrder>::le(a, b) => unfold!(<bool as TotalOrder>::le(a, b));
-        rewrite <bool as TotalOrder>::le(b, a) => unfold!(<bool as TotalOrder>::le(b, a));
-        if a {
-            if b {
-                _
-            } else {
-                _
-            }
-        } else {
-            if b {
-                _
-            } else {
-                _
-            }
-        }
+        prove!(_) by |g: Goal| g.search(names!(<bool as TotalOrder>::le))
     }
 
     logic fn le_of_equiv(a: bool, b: bool, eq: @(a == b)) -> @(
         <bool as TotalOrder>::le(a, b) && <bool as TotalOrder>::le(b, a)
     ) {
-        rewrite <bool as TotalOrder>::le(a, b) => unfold!(<bool as TotalOrder>::le(a, b));
-        rewrite <bool as TotalOrder>::le(b, a) => unfold!(<bool as TotalOrder>::le(b, a));
         if a {
             if b {
-                _
+                prove!(_) by |g: Goal| g.search(names!(<bool as TotalOrder>::le))
             } else {
-                _
+                prove!(_) by |g: Goal| g.search(names!(<bool as TotalOrder>::le))
             }
         } else {
             if b {
-                _
+                prove!(_) by |g: Goal| g.search(names!(<bool as TotalOrder>::le))
             } else {
-                _
+                prove!(_) by |g: Goal| g.search(names!(<bool as TotalOrder>::le))
             }
         }
     }
@@ -14069,8 +14068,7 @@ impl bool {
     logic fn order_le(a: bool, b: bool) -> @(
         <bool as TotalOrder>::le(a, b) <==> (a === false || b === true)
     ) {
-        rewrite <bool as TotalOrder>::le(a, b) => unfold!(<bool as TotalOrder>::le(a, b));
-        _
+        prove!(_) by |g: Goal| g.search(names!(<bool as TotalOrder>::le))
     }
 }
 

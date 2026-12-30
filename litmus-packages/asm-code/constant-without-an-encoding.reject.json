@@ -1,0 +1,18 @@
+{
+  "question": "On x86-64, may `mul` take a constant, for which it has no encoding?",
+  "spec": [
+    "core.asm.form",
+    "asm.operand.form"
+  ],
+  "rfc": "0169",
+  "issue": "issues/asm-operand-forms-core.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use foundation::arch::x86_64::mul;\nfn five(x: u64) -> u64 {\n    asm x86_64 [rax = x] {\n        mul(5);\n        rax.get()\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`mul` needs `no_constant(operand!(b))`"
+  }
+}

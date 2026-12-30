@@ -1,0 +1,8 @@
+exit: 1
+error[P0200]: the term does not have the expected logical type
+ --> app/main.prvb:3:9
+  |
+3 |     let _p = prove!(forall |j: Nat| j < out.len() ==> out[j] === 8) by all;
+  |         ^^ here
+help: Check the proposition and its arguments. A callee's signature cannot open a logical body for the caller.
+

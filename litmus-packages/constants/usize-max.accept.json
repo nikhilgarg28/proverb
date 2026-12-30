@@ -1,0 +1,13 @@
+{
+  "question": "May a contract name the largest `usize`?",
+  "spec": [
+    "const.target",
+    "const.use"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "fn add(a: usize, b: usize) -> (r: usize)\n    needs(@(a + b <= usize::MAX)) gives(@(r === a + b)) { a + b }\nfn main() -> u32 { if add(3, 4) == 7 { 0 } else { 1 } }\n"
+  }
+}

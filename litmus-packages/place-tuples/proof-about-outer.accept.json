@@ -1,0 +1,13 @@
+{
+  "question": "Can a proof in a nested tuple of places be about a place outside it?",
+  "spec": [
+    "core.check.place-tuple.proofs"
+  ],
+  "rfc": "0136",
+  "issue": "issues/facts-about-borrowed-captures.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "fn at(p: &(xs: [u32], (i: usize, @(i < xs.len()), n: u32))) -> bool { true }\n\nfn found(xs: &[u32], i: usize, n: &u32) -> bool needs(h: @(i < xs.len())) {\n    at((&xs, (&i, h, &n)))\n}\n"
+  }
+}

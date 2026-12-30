@@ -1,0 +1,19 @@
+{
+  "question": "Is a constant rejected that needs itself because a bound says which type an associated type is?",
+  "spec": [
+    "const.eval.order"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "trait Tr { const N: u32; }\ntrait Fam { type Next; }\nstruct W<F> { f: F }\nstruct Unit {}\nimpl Fam for Unit { type Next = W<Unit>; }\nimpl<F: Fam<Next = W<F>>> Tr for W<F> { const N: u32 = <F::Next as Tr>::N; }\nfn main() {}\n"
+  },
+  "unparsed": {
+    "app/src/main.prvb": "a trait constant without a value awaits its grammar"
+  },
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "needs its own value"
+  }
+}

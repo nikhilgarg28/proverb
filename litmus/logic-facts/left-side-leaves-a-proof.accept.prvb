@@ -1,0 +1,18 @@
+//~ question: Can only the left side of `&&` or `||` need a proof?
+//~ spec: logic.facts.flow, logic.hole
+
+use std::logical::{List, len};
+
+logic fn zero_below(l: List<Nat>, i: Nat) -> Prop needs(@(i < len(l))) {
+    l[i] === 0 && i < 5
+}
+
+logic fn zero_or_below(l: List<Nat>, i: Nat) -> Prop needs(@(i < len(l))) {
+    l[i] === 0 || i < 5
+}
+
+logic fn decided(l: List<Nat>, i: Nat) -> bool needs(@(i < len(l))) {
+    decide!(l[i] === 0 && i < 5)
+}
+
+fn main() {}

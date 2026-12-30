@@ -1,0 +1,17 @@
+//~ question: Is Fungible rejected for a type that two values with different contents can have at once?
+//~ spec: perm.fungible.held
+//~ rfc: 0090
+
+use std::perm::Fungible;
+
+struct Count { n: u32 }
+
+impl Fungible for Count {
+    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) {
+        _ //~ error[P0312]: cannot prove the function's guarantee at this return
+    }
+}
+
+fn main() -> u32 { 0 }
+
+//~ if-run: a function that needs one count could be given another

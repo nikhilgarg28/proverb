@@ -5,18 +5,18 @@
 // the inner vector's Block through all three.
 
 fn nested() {
-    let mut outer: Vec<Vec<u32>> = Vec::new();
+    let mut outer: Vec<Vec<u32, Malloc>, Malloc> = Vec::new();
 
-    let mut inner: Vec<u32> = Vec::new();
-    inner.push(1);
-    inner.push(2);
-    // `inner` is a whole local place. It is the home of Held<Vec<u32>>:
+    let mut inner: Vec<u32, Malloc> = Vec::new();
+    inner.push(1).or_abort();
+    inner.push(2).or_abort();
+    // `inner` is a whole local place. It is the home of Held<Vec<u32, Malloc>>:
     // the Block for its buffer and the Range over its two cells.
 
-    outer.push(inner);
+    outer.push(inner).or_abort();
     // `inner` is moved-out. Its holdings are now in the cell outer.buf[0],
     // put there by `init` inside push. `outer` holds a Block for its own
-    // buffer and a Range<Vec<u32>> over one cell. That Range is the right to
+    // buffer and a Range<Vec<u32, Malloc>> over one cell. That Range is the right to
     // reach the cell; it does not contain the inner Block.
 
     let n = outer[0].len();
@@ -26,7 +26,7 @@ fn nested() {
 
     {
         let row = &mut outer[0];
-        row.push(3);
+        row.push(3).or_abort();
         // `row` is the cell. The inner vector's Block and Range are borrowed
         // from the cell for this block; push may replace them when it grows
         // the buffer, and the new ones are in the cell when the block ends.
@@ -38,10 +38,10 @@ fn nested() {
     // uninitialized and holds nothing.
     prove!(back.len() == 3);
 
-    outer.push(back);
+    outer.push(back).or_abort();
     // Back in a cell.
 }
-// `outer` goes out of scope. Vec<T> implements Drop:
+// `outer` goes out of scope. Vec<T, Malloc> implements Drop:
 //   - drop is checked as taking the vector by value (core.check.drop-def);
 //   - clear() pops each element: `take` moves the inner vector out of its
 //     cell into a local, which is then dropped, and its own drop frees its

@@ -41,6 +41,7 @@ Two rules shape the design:
 | `design/rfcs/` | Numbered proposals, decisions and their rule/example traceability |
 | `litmus/` | Small programs that must be accepted or rejected, one question each |
 | `litmus-packages/` | Declarative multi-package design cases; not yet an executable test suite |
+| [packages/](packages/README.md) | Packages kept and tested with the compiler, such as `mimalloc` and `jemalloc` |
 | `issues/` | Open decisions, design work, tasks and soundness questions |
 | `diagnostics/` | One page per error code |
 | `lean/` | The Lean model of the core |
@@ -70,7 +71,10 @@ all three code generators, external C compilation and linking. See
 ## Building a program
 
 From `compiler/`, build the CLI with `cargo build -p proverb-driver`; the
-binary is `target/debug/proverb`. For the currently supported source fragment:
+binary is `target/debug/proverb`. `cargo xtask tuned-build` makes a release
+binary that takes about 10% less time to compile a program than an ordinary
+one, `target/tuned/release/proverb`. Building it takes two to three times as
+long. For the currently supported source fragment:
 
 ```sh
 proverb check path/to/package

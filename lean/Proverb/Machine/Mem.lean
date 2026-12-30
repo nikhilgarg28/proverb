@@ -27,10 +27,10 @@ structure Loc where
 /-- The program's values: their types, their runtime bytes and their
     logical parts (`mach.value`). Layout is opaque: only these laws are
     known. -/
-structure Values where
-  Ty : Type
-  V : Type
-  G : Type
+structure Values.{u} where
+  Ty : Type u
+  V : Type u
+  G : Type u
   [tyEq : DecidableEq Ty]
   size : Ty → Nat
   align : Ty → Nat
@@ -268,9 +268,10 @@ inductive Step : Mem Vs → Op Vs → Reply Vs → Mem Vs → Prop
       Step m (.birth tag n al) (.born m.next) (m.grow (Block.fresh tag n al))
   /-- The environment may refuse (the allocator returns null). -/
   | birthFails m tag n al : Step m (.birth tag n al) .failed m
-  /-- Retiring a dead block, or another Corp's, faults. -/
+  /-- Retiring a dead block, or another Corp's, faults. So does retiring one
+      that still holds a record that may not be lost, as for `store`. -/
   | retire m tag i b :
-      m.live i = some b → b.tag = tag →
+      m.live i = some b → b.tag = tag → (∀ r ∈ b.recs, Vs.copyable r.g) →
       Step m (.retire tag i) .unit (m.set i { b with live := false, recs := [] })
 
 def Faults (m : Mem Vs) (op : Op Vs) : Prop := ¬ ∃ r m', Step m op r m'
@@ -490,7 +491,7 @@ theorem Step.lowers {m m' : Mem Vs} {op : Op Vs} {r : Reply Vs} (s : Step m op r
     rw [Mem.raw_grow]
     exact .birth _ _ _ h
   | birthFails => exact ⟨.failed, .birthFails _ _ _, trivial⟩
-  | retire tag i b hl _ =>
+  | retire tag i b hl _ _ =>
     refine ⟨.unit, ?_, trivial⟩
     rw [Mem.raw_set]
     exact .retire _ _ _ (Mem.raw_live hl)

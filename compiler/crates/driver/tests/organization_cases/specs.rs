@@ -151,6 +151,7 @@ fn variations() -> Vec<Variation> {
             "restatedTypes": types,
         }]})
     };
+    let both = |a: Value, b: Value| json!({"declaredImpls": [a["declaredImpls"][0], b["declaredImpls"][0]]});
     let trait_impl = |t: &str, trait_origin: &str, head_origin: &str| {
         json!({"traitImpl": {"trait": t, "traitOrigin": trait_origin,
             "headOrigin": head_origin, "declared": false}})
@@ -361,6 +362,45 @@ fn variations() -> Vec<Variation> {
             ),
         ),
         variation(
+            "two declared impls of one type that differ in their bounds",
+            "pub struct Box7<T> { pub v: T } impl<T> Box7<T> { pub fn size(&self) -> u32; } \
+             impl<T: Copy> Box7<T> { pub fn get(&self) -> T; }",
+            "impl<T> Box7<T> { fn size(&self) -> u32 { 1 } } \
+             impl<T: Copy> Box7<T> { fn get(&self) -> T { self.v } }",
+            both(
+                declared(
+                    "impl<T> Box7<T>",
+                    false,
+                    &[("size", true)],
+                    Some(&["size"]),
+                    &[],
+                ),
+                declared(
+                    "impl<T: Copy> Box7<T>",
+                    false,
+                    &[("get", true)],
+                    Some(&["get"]),
+                    &[],
+                ),
+            ),
+        ),
+        variation(
+            "one of two declared impls that differ in their bounds not restated",
+            "pub struct Box8<T> { pub v: T } impl<T> Box8<T> { pub fn size(&self) -> u32; } \
+             impl<T: Copy> Box8<T> { pub fn get(&self) -> T; }",
+            "impl<T> Box8<T> { fn size(&self) -> u32 { 1 } }",
+            both(
+                declared(
+                    "impl<T> Box8<T>",
+                    false,
+                    &[("size", true)],
+                    Some(&["size"]),
+                    &[],
+                ),
+                declared("impl<T: Copy> Box8<T>", false, &[("get", true)], None, &[]),
+            ),
+        ),
+        variation(
             "restated with the body an unfold! opens written out",
             "pub logic fn tiny(n: Nat) -> Prop { n < 50 } \
              pub fn step(x: u32) -> (r: u32) needs(@(unfold!(tiny(x)))) gives(@(r === x + 1));",
@@ -480,7 +520,7 @@ fn variations() -> Vec<Variation> {
 fn empty_module() -> Value {
     json!({
         "name": "m", "specs": 1, "impls": 1, "implVisibility": false, "sameFile": false,
-        "plainChildInSpec": false, "items": [], "nestedMissing": [], "refs": [],
+        "std": false, "plainChildInSpec": false, "items": [], "nestedMissing": [], "refs": [],
         "unfolds": [], "added": [], "definitions": [], "declaredImpls": [],
     })
 }

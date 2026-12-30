@@ -1,0 +1,22 @@
+{
+ "question": "Can a result with a place in it be kept whole in a variable?",
+ "spec": [
+  "fn.accessor.one",
+  "fn.contract.modes",
+  "fn.result.logical",
+  "fn.accessor",
+  "fn.accessor.mixed",
+  "core.check.accessor",
+  "core.check.call"
+ ],
+ "rfc": "0135",
+ "entry": "app",
+ "files": {
+  "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+  "app/src/lib.prvb": "struct Pair { x: u32, y: u32 }\nfn first(p: &Pair) -> (x: &u32, n: u32) { (p.x, 1) }\nstruct Box2 { r: (u32, u32) }\nfn f(p: &Pair) -> Box2 {\n    let r = first(&p);\n    Box2 { r }\n}\n"
+ },
+ "error": {
+  "path": "app/src/lib.prvb",
+  "contains": "holds a place"
+ }
+}

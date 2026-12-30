@@ -1,0 +1,16 @@
+{
+  "question": "Is `&str` rejected as the type of a constant?",
+  "spec": [
+    "const.item"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "const NAME: &str = \"north\";\nfn main() {}\n"
+  },
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "write `Static<str>`"
+  }
+}

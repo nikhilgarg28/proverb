@@ -1,0 +1,5 @@
+prop Small(n: Nat) { Is => { n < 10 } }
+fn build(x: u32) {
+    let _p: @Small(x) = Small::Is @ _;
+}
+fn main() -> i32 { 0i32 }

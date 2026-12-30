@@ -1,0 +1,13 @@
+//~ question: Does `linear` add up a sum that is longer than its limit?
+//~ spec: logic.hole.linear.facts, logic.hole.linear.fail
+//~ rfc: 0147
+
+logic fn long(y: Nat) -> @({
+    let a = y + y; let b = a + a; let c = b + b;
+    let d = c + c; let e = d + d; let f = e + e;
+    let g = f + f; let h = g + g; let i = h + h;
+    let j = i + i; let k = j + j; let l = k + k;
+    l === 4096 * y
+}) { _ } //~ error[P0312]: no fact in scope proves
+
+fn main() {}

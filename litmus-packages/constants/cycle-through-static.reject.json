@@ -1,0 +1,16 @@
+{
+  "question": "Is a constant rejected that is a handle to a static that holds the constant?",
+  "spec": [
+    "const.eval.order"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "#[derive(Literal)]\nstruct Node { v: u32, next: Option<Static<Node>> }\nconst A: Static<Node> = S;\nstatic S: Node = Node { v: 1, next: Some(A) };\nfn main() {}\n"
+  },
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "needs its own value"
+  }
+}

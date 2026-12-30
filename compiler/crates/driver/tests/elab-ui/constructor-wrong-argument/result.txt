@@ -1,0 +1,7 @@
+exit: 1
+error[P0200]: expected `Nat`, found `bool`
+ --> app/main.prvb:1:46
+  |
+1 | logic fn flag(r: bool) -> Option<Nat> { Some(r) }
+  |                                              ^ this is `bool`
+

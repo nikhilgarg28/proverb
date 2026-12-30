@@ -1,7 +1,7 @@
 //~ question: Is this rejected: alias root read in proof?
 //~ spec: values.alias.exclusive
 
-fn f(v: &mut Vec<u32>) needs(@(v.len() > 0)) {
+fn f(v: &mut Vec<u32, Malloc>) needs(@(v.len() > 0)) {
     let e = &mut v[0];
     e = 7;
     prove!(v[0] == 7); //~ error[P0307]: v is not readable while e lasts, even in a proposition

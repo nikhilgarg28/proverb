@@ -1,0 +1,23 @@
+//~ question: Is the second acquire refused while the first permission is still held?
+//~ spec: static.mut.handle
+//~ rfc: 0128
+
+use std::ops::abort;
+use std::perm::{Abort, Globals};
+
+static mut COUNT: u32 = 0;
+
+fn main() -> u32 needs(Globals, Abort) {
+    let Some(cell) = COUNT.acquire() else { abort() };
+    let second = match COUNT.acquire() {
+        None => 42,
+        Some(other) => {
+            COUNT.release(other);
+            1
+        },
+    };
+    COUNT.release(cell);
+    second
+}
+
+//~ run: main() => 42

@@ -49,6 +49,12 @@ pub enum Rule {
     CheckClear,
     #[serde(rename = "core.check.bind")]
     CheckBind,
+    #[serde(rename = "core.level")]
+    Level,
+    #[serde(rename = "core.level.check")]
+    LevelCheck,
+    #[serde(rename = "core.check.const")]
+    CheckConst,
     #[serde(rename = "core.check.construct")]
     CheckConstruct,
     #[serde(rename = "core.check.copy")]
@@ -69,6 +75,8 @@ pub enum Rule {
     CheckFnAddress,
     #[serde(rename = "core.check.hold")]
     CheckHold,
+    #[serde(rename = "core.check.instance")]
+    CheckInstance,
     #[serde(rename = "core.check.hold.exit")]
     CheckHoldExit,
     #[serde(rename = "core.check.join")]
@@ -89,6 +97,8 @@ pub enum Rule {
     CheckPrim,
     #[serde(rename = "core.check.bound")]
     CheckBound,
+    #[serde(rename = "core.check.merged")]
+    CheckMerged,
     #[serde(rename = "core.check.place-tuple")]
     CheckPlaceTuple,
     #[serde(rename = "core.check.put")]
@@ -103,6 +113,10 @@ pub enum Rule {
     CheckForeign,
     #[serde(rename = "core.check.static")]
     CheckStatic,
+    #[serde(rename = "core.check.static-mut")]
+    CheckStaticMut,
+    #[serde(rename = "static.align")]
+    StaticAlign,
     #[serde(rename = "core.check.take")]
     CheckTake,
     #[serde(rename = "core.check.trait")]
@@ -131,6 +145,8 @@ pub enum Rule {
     SyntaxStatements,
     #[serde(rename = "core.syntax.terms")]
     SyntaxTerms,
+    #[serde(rename = "core.type.exact")]
+    TypeExact,
     #[serde(rename = "elab.hole")]
     ElabHole,
     #[serde(rename = "fn.erase")]
@@ -143,8 +159,12 @@ pub enum Rule {
     FnEraseSignature,
     #[serde(rename = "gen.recursion")]
     GenRecursion,
+    #[serde(rename = "mem.block.uninit")]
+    MemBlockUninit,
     #[serde(rename = "logic.transport")]
     LogicTransport,
+    #[serde(rename = "foreign.object.foreign")]
+    ForeignObject,
     #[serde(rename = "perm.struct")]
     PermStruct,
     #[serde(rename = "types.class.phantom")]
@@ -170,6 +190,9 @@ impl Rule {
             Rule::CheckCase => "core.check.case",
             Rule::CheckClear => "core.check.clear",
             Rule::CheckBind => "core.check.bind",
+            Rule::Level => "core.level",
+            Rule::LevelCheck => "core.level.check",
+            Rule::CheckConst => "core.check.const",
             Rule::CheckConstruct => "core.check.construct",
             Rule::CheckCopy => "core.check.copy",
             Rule::CheckDestruct => "core.check.destruct",
@@ -177,6 +200,7 @@ impl Rule {
             Rule::CheckElement => "core.check.element",
             Rule::CheckEnd => "core.check.end",
             Rule::CheckEnter => "core.check.enter",
+            Rule::CheckInstance => "core.check.instance",
             Rule::CheckEnterPinned => "core.check.enter.pinned",
             Rule::CheckFnAddress => "core.check.fn-address",
             Rule::CheckHold => "core.check.hold",
@@ -190,6 +214,7 @@ impl Rule {
             Rule::CheckPack => "core.check.pack",
             Rule::CheckPrim => "core.check.prim",
             Rule::CheckBound => "core.check.bound",
+            Rule::CheckMerged => "core.check.merged",
             Rule::CheckPlaceTuple => "core.check.place-tuple",
             Rule::CheckPut => "core.check.put",
             Rule::CheckRelease => "core.check.release",
@@ -197,6 +222,8 @@ impl Rule {
             Rule::CheckSelect => "core.check.select",
             Rule::CheckForeign => "core.check.foreign",
             Rule::CheckStatic => "core.check.static",
+            Rule::CheckStaticMut => "core.check.static-mut",
+            Rule::StaticAlign => "static.align",
             Rule::CheckTake => "core.check.take",
             Rule::CheckTrait => "core.check.trait",
             Rule::CheckEvidence => "core.check.evidence",
@@ -212,6 +239,7 @@ impl Rule {
             Rule::SyntaxPlaces => "core.syntax.places",
             Rule::SyntaxStatements => "core.syntax.statements",
             Rule::SyntaxTerms => "core.syntax.terms",
+            Rule::TypeExact => "core.type.exact",
             Rule::ElabHole => "elab.hole",
             Rule::AnyClose => "core.any.close",
             Rule::AnyConstruct => "core.any.construct",
@@ -224,7 +252,9 @@ impl Rule {
             Rule::FnEraseBody => "fn.erase.body",
             Rule::FnEraseSignature => "fn.erase.signature",
             Rule::GenRecursion => "gen.recursion",
+            Rule::MemBlockUninit => "mem.block.uninit",
             Rule::LogicTransport => "logic.transport",
+            Rule::ForeignObject => "foreign.object.foreign",
             Rule::PermStruct => "perm.struct",
             Rule::TypesClassPhantom => "types.class.phantom",
             Rule::TypesTupleDependent => "types.tuple.dependent",
@@ -261,6 +291,10 @@ pub enum Cause {
     NoDrop,
     LocalRoot,
     DependentField,
+    /// A field lent for exclusive access that a sibling's type mentions.
+    DependentPart,
+    /// A struct opened outside the module that may see all its fields.
+    SealedOpen,
     OverlappingResults,
     HeldResult,
     BindingType,

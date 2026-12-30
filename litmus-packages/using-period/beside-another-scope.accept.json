@@ -1,0 +1,14 @@
+{
+  "question": "Does a scope with a key of its own keep it beside two lent places?",
+  "spec": [
+    "ops.using.period.key",
+    "ops.using.period"
+  ],
+  "rfc": "0145",
+  "issue": "issues/lifetimes-and-using.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::lifetime::{Alive, Lifetime, Ref, RefMut, Scope};\nuse std::logical::ModelOf;\n\nstruct Counter { n: u32 }\n\nimpl Scope for Counter {\n    type Key = Nat;\n    type Inside<c: Nat> = u32;\n    type Held<c: Nat> = ();\n    logic fn entered<c: Nat>(s: ModelOf<Self>, x: ModelOf<u32>) -> Prop { x === s.n }\n    fn enter(&self) -> (c: Nat, x: u32) gives((), @(x === self.n)) { (0, self.n) }\n    fn exit<c: Nat>(&self) needs(()) {}\n}\n\nfn add<k: Lifetime>(from: Ref<k, u32>, to: &mut RefMut<k, u32>) needs(&Alive<k>) {\n    let n = &mut to.deref_mut();\n    n = n.wrapping_add(from.get());\n}\n\nfn total(a: u32, b: u32) -> u32 {\n    let counter = Counter { n: 2 };\n    let mut sum = b;\n    let mut two = 0u32;\n    using<(k, c)> (a.lend(), &counter, sum.lend_mut()) as (x, m, mut y) {\n        add<k>(x, &mut y);\n        two = m;\n    }\n    sum.wrapping_add(two)\n}\n\n// total(30, 10) => 42\n"
+  }
+}

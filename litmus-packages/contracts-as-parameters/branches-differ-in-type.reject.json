@@ -1,0 +1,16 @@
+{
+  "question": "Can a `let` name proofs of different propositions as one proof?",
+  "spec": [
+    "fn.contract.tail.branches"
+  ],
+  "rfc": "0135",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn same(n: u32) -> (r: u32) gives(@(r === n)) { n }\nfn f(c: bool) {\n    let _r # _h = if c { same(3) } else { same(4) };\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "the branches do not give the same"
+  }
+}

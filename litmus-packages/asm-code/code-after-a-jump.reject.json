@@ -2,7 +2,8 @@
   "question": "On x86-64, may a statement follow a jump that always jumps, without a label?",
   "spec": [
     "ops.reachable",
-    "asm.jump"
+    "asm.jump",
+    "core.asm.exact"
   ],
   "rfc": "0121",
   "issue": "issues/asm-code.md",

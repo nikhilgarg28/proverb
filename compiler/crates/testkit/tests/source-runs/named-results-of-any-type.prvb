@@ -15,7 +15,7 @@ struct Sized<n: Nat> { v: u32 }
 struct Token<n: Nat> { _s: () }
 
 impl<n: Nat> Fungible for Token<n> {
-    logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) { _ }
+    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ }
 }
 
 fn literal(v: u32) -> (n: Nat, t: Sized<n>) { (3, Sized { v: v }) }

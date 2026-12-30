@@ -1,0 +1,19 @@
+//~ question: Does a fact about one type parameter's key hold for another's, when both have the same key type?
+//~ spec: gen.trait.super, gen.trait.laws
+
+use std::logical::ModelOf;
+
+trait Store { type Key; }
+
+trait Owned: Store {
+    logic fn owns(k: ModelOf<<Self as Store>::Key>) -> Prop;
+}
+
+fn moved<S: Owned + Store<Key = u32>, T: Owned + Store<Key = u32>>(k: u32)
+    needs(h: @(S::owns(k)))
+    gives(@(T::owns(k)))
+{
+} //~ error[P0312]: cannot prove the function's guarantee at this return
+
+fn main() {}
+//~ if-run: a key that one store owns would count as owned by every other store

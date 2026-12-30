@@ -1,0 +1,15 @@
+{
+  "question": "Does a constant of the type itself come before one of a trait?",
+  "spec": [
+    "const.trait"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "struct Page {}\ntrait Sized2 { const SIZE: usize; }\nimpl Page { const SIZE: usize = 4096; }\nimpl Sized2 for Page { const SIZE: usize = 8; }\nfn own() -> (r: usize) gives(@(r === 4096)) { Page::SIZE }\nfn of_trait() -> (r: usize) gives(@(r === 8)) { <Page as Sized2>::SIZE }\nfn main() {}\n"
+  },
+  "unparsed": {
+    "app/src/main.prvb": "a trait constant without a value awaits its grammar"
+  }
+}

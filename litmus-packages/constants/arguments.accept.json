@@ -1,0 +1,12 @@
+{
+  "question": "Are a parameter alone, a literal, a constant, a constant of a type and braces accepted as const arguments?",
+  "spec": [
+    "types.arg.const"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "struct Page {}\nimpl Page { const SIZE: usize = 8; }\nconst LIMIT: usize = 8;\nstruct Ring<const N: usize> { buf: [u8; N] }\nfn id<const N: usize>(a: [u8; N]) -> [u8; N] { a }\nfn uses<const N: usize>(a: [u8; N], b: [u8; LIMIT * 2], c: Ring<4>, d: Ring<LIMIT>, e: Ring<Page::SIZE>) {\n    let p = id<N>(a);\n    let q = id<{ LIMIT * 2 }>(b);\n}\nfn main() {}\n"
+  }
+}

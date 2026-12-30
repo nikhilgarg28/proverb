@@ -1,0 +1,40 @@
+//~ question: Can variables that lie apart be passed where one place of tuple type is taken?
+//~ spec: values.place.tuple, values.modes.call-site
+
+struct Point {
+    x: u32,
+    y: u32,
+}
+
+fn swap(p: &mut (u32, u32)) gives(@(final!(p) === (p.1, p.0))) {
+    let first = p.0;
+    p.0 = p.1;
+    p.1 = first;
+}
+
+fn first<A: Copy, B>(p: &(A, B)) -> A {
+    p.0
+}
+
+#[test]
+fn variables() {
+    let mut a = 1u32;
+    let mut b = 2u32;
+    swap((&mut a, &mut b));
+    prove(a === 2u32);
+    prove(b === 1u32);
+}
+
+#[test]
+fn a_field_and_an_element() {
+    let mut p = Point { x: 1u32, y: 2u32 };
+    let mut xs = [3u32, 4u32];
+    swap((&mut p.x, &mut xs[1]));
+    prove(p.x === 4u32);
+}
+
+fn main() -> u32 {
+    let a = 5u32;
+    let b = true;
+    first((&a, &b))
+}

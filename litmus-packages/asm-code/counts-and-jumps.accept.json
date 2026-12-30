@@ -2,7 +2,10 @@
   "question": "On x86-64, may one instruction change a register and jump on what it then holds?",
   "spec": [
     "asm.jump",
-    "asm.label.facts"
+    "asm.label.facts",
+    "core.asm.syntax",
+    "core.asm.code",
+    "core.asm.exact"
   ],
   "rfc": "0121",
   "issue": "issues/asm-code.md",

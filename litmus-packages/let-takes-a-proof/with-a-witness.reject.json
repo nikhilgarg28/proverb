@@ -1,0 +1,16 @@
+{
+  "question": "Is a `let` that binds a witness rejected where the code after it produces a value?",
+  "spec": [
+    "logic.prop.match.let",
+    "logic.prop.match.proof"
+  ],
+  "rfc": "0131",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "prop Even(n: Nat) { Twice(half: Nat) => { n === half + half } }\n\nfn halve(n: u32, h: @Even(n)) -> u32 {\n    let Even::Twice(half) @ here = h;\n    n / 2\n}\n\nfn main() {}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "a match on a proof must produce a proof"
+  }
+}
