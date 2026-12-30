@@ -556,7 +556,6 @@ logic-hole/denied-negation.reject.prvb:7 P0312: reported
 logic-hole/denied-premise.reject.prvb:6 P0312: reported
 logic-hole/equal-snapshots-converse-integer.reject.prvb:8 P0312: reported
 logic-hole/equal-snapshots-converse.reject.prvb:23 P0312: reported
-logic-hole/equal-snapshots-no-rewrite.reject.prvb:14 P0312: reported
 logic-hole/explicit-prove-typed-variant-6.reject.prvb:6 P0312: reported
 logic-hole/hole-does-not-instantiate.reject.prvb:9 P0312: reported
 logic-hole/hole-no-value-or-proposition-variant-2.reject.prvb:4 P0200: not yet: `_` where no proof is expected
@@ -1339,9 +1338,7 @@ unfold-term/computation-opened-definitions-variant-2.reject.prvb:15 P0312: repor
 unfold-term/computation-opened-definitions-variant-3.reject.prvb:12 P0312: reported
 unfold-term/computation-opened-definitions-variant-4.reject.prvb:17 P0312: reported
 unfold-term/default-bodies-opaque.reject.prvb:4 P0312: reported
-unfold-term/equations-not-implicit-variant-2.reject.prvb:4 P0312: reported
 unfold-term/equations-not-implicit-variant-3.reject.prvb:4 P0312: reported
-unfold-term/equations-not-implicit.reject.prvb:4 P0312: reported
 unfold-term/local-function-value-not-openable.reject.prvb:6 P0319: not yet: this name as a value
 unfold-term/measure-call-on-the-right.reject.prvb:10 P0312: reported
 unfold-term/no-equation-without-unfold.reject.prvb:7 P0312: reported

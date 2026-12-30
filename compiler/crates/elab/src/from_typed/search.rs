@@ -8,6 +8,11 @@
 //! is in [`decisions`] and the steps from one equation to another in
 //! [`equations`](super::equations).
 //!
+//! A fact that states the goal and arithmetic come first, then the
+//! [`table`](super::table) of what the scope says, to which equal terms are
+//! the same (`logic.hole.equal`). It proves nearly every goal. What follows is
+//! for those that it misses.
+//!
 //! Three procedures, in order, then the forms below, reflexivity, the
 //! order on `Nat` (`order`) and `And` by its parts:
 //!
@@ -398,6 +403,11 @@ fn check(
         return Some(p);
     }
     if let Some(goal) = prop_of(a)
+        && let Some(p) = super::table::prove(k, st, l, goal)
+    {
+        return Some(p);
+    }
+    if let Some(goal) = prop_of(a)
         && let Some(known) = Measured::of(k, st, l, goal)
     {
         let p = check_aside(k, st, &known.scope, &prop(known.goal), failure)?;
@@ -407,7 +417,7 @@ fn check(
 }
 
 /// Whether `goal` compares two numbers.
-fn compares(st: &Store, goal: Tm) -> bool {
+pub(super) fn compares(st: &Store, goal: Tm) -> bool {
     match head_const(st, goal) {
         Some("Nat.le" | "Int.le" | "Int.lt") => true,
         Some("Eq") => eq_parts(st, goal)
@@ -1667,7 +1677,7 @@ fn refl_at(
 /// proof is reflexivity at the type's one value, which the kernel converts
 /// to each side by record and unit eta; it never converts two variables of
 /// the type to each other directly, as Lean's kernel does not.
-fn singleton(
+pub(super) fn singleton(
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,
     l: &[(String, c::LogicalTy)],
@@ -2430,7 +2440,11 @@ fn variant(st: &Store, t: Tm) -> Option<(c::Shape, Sym, Vec<Tm>)> {
 
 /// The variants of an enum shape, each its name and the types of its
 /// fields.
-fn variants(k: &c::kernel::Kernel<'_>, st: &mut Store, s: c::Shape) -> Option<Vec<(Sym, Vec<Tm>)>> {
+pub(super) fn variants(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    s: c::Shape,
+) -> Option<Vec<(Sym, Vec<Tm>)>> {
     let named = k.types().variants_of(st, s)?;
     Some(
         named
@@ -2452,7 +2466,7 @@ fn variants(k: &c::kernel::Kernel<'_>, st: &mut Store, s: c::Shape) -> Option<Ve
 
 /// `fun xs => body`, one parameter for each of `domains`, the first
 /// outermost.
-fn lams(st: &mut Store, domains: &[Tm], body: Tm) -> Tm {
+pub(super) fn lams(st: &mut Store, domains: &[Tm], body: Tm) -> Tm {
     domains
         .iter()
         .rev()
@@ -4364,7 +4378,7 @@ fn only_projected(k: &c::kernel::Kernel<'_>, st: &Store, t: Tm, goal: Tm) -> boo
 
 /// Distinguish a pattern from an arbitrary constant application. In
 /// particular, knowing x = f(y) never opens f or installs a rewrite.
-fn case_pattern(k: &c::kernel::Kernel<'_>, st: &Store, v: Tm) -> bool {
+pub(super) fn case_pattern(k: &c::kernel::Kernel<'_>, st: &Store, v: Tm) -> bool {
     if matches!(
         st.tm_view(v),
         View::Record { .. } | View::Variant { .. } | View::Nat { .. }
@@ -5182,17 +5196,35 @@ fn not_both(
 
 /// A value whose head reduction (no unfolding) is a constructor of an
 /// inductive type of the program, at its parameters and fields.
-struct CtorValue<'p> {
-    ind: &'p proverb_core::proof_kernel::Inductive,
-    ctor: usize,
-    params: Vec<Tm>,
-    fields: Vec<Tm>,
+pub(super) struct CtorValue<'p> {
+    pub(super) ind: &'p proverb_core::proof_kernel::Inductive,
+    pub(super) ctor: usize,
+    pub(super) params: Vec<Tm>,
+    pub(super) fields: Vec<Tm>,
     /// the fields as written, where the value was written as this
     /// constructor applied: what an equation of a field states
-    written: Option<Vec<Tm>>,
+    pub(super) written: Option<Vec<Tm>>,
 }
 
 impl<'p> CtorValue<'p> {
+    /// `t`, where it is written as a constructor applied.
+    pub(super) fn written(k: &c::kernel::Kernel<'p>, st: &Store, t: Tm) -> Option<Self> {
+        let (name, _, args) = spine(st, t)?;
+        let (ind, ctor) = k.constructor(name)?;
+        let params = ind.params as usize;
+        if args.len() < params {
+            return None;
+        }
+        let (params, fields) = args.split_at(params);
+        Some(CtorValue {
+            ind,
+            ctor,
+            params: params.to_vec(),
+            fields: fields.to_vec(),
+            written: Some(fields.to_vec()),
+        })
+    }
+
     fn of(
         k: &c::kernel::Kernel<'p>,
         st: &mut Store,
@@ -5224,7 +5256,7 @@ impl<'p> CtorValue<'p> {
     /// The constructor `j`'s field types at the parameters, each under the
     /// fields before it, and how many fields are recursive; `None` for a
     /// recursive field under arguments.
-    fn telescope(&self, st: &mut Store, j: usize) -> Option<(Vec<Tm>, usize)> {
+    pub(super) fn telescope(&self, st: &mut Store, j: usize) -> Option<(Vec<Tm>, usize)> {
         let declared = c::tree::embed(&self.ind.ctors[j].r#type);
         let mut t = c::tree::id(st, &declared);
         // Count recursive fields on the declaration. Substituting first
@@ -5260,7 +5292,7 @@ impl<'p> CtorValue<'p> {
     /// its constructor, `at(j, fields)` for constructor `j`'s fields (bound
     /// variables, the last field innermost) and `True` for the others
     /// when `only` names one.
-    fn by_cases(
+    pub(super) fn by_cases(
         &self,
         st: &mut Store,
         at: impl Fn(&mut Store, usize, usize) -> Tm,
@@ -6097,7 +6129,7 @@ fn add_new(all: &mut Vec<Tm>, more: &[Tm]) -> bool {
 }
 
 /// The shape of `t`, a variable or a field of one.
-fn place_shape(
+pub(super) fn place_shape(
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,
     l: &[(String, c::LogicalTy)],
