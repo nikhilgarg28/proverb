@@ -1,5 +1,5 @@
-assign_drops_old.accept.prvb	gap	assignment with Drop
-assign_from_moved.reject.prvb	gap	assignment with Drop
+assign_drops_old.accept.prvb	accept
+assign_from_moved.reject.prvb	reject	values.moved
 assign_immutable.reject.prvb	reject	values.local
 enum_assign_in_arms.accept.prvb	accept
 enum_assign_missing.reject.prvb	reject	values.local
@@ -22,7 +22,7 @@ enum_swap_order.accept.prvb	accept
 enum_tag_then_whole.accept.prvb	accept
 enum_two_arms_drop.accept.prvb	accept
 enum_use_after.reject.prvb	reject	values.open.join
-enum_wrong_arity.reject.prvb	gap	variant or payload pattern outside fragment
+enum_wrong_arity.reject.prvb	reject	ops.pat.forms
 init_twice.reject.prvb	reject	values.local
 let_struct.accept.prvb	accept
 let_struct_rest_use.accept.prvb	accept
@@ -32,9 +32,9 @@ match_in_if_use.reject.prvb	reject	values.open.join
 match_nested.accept.prvb	accept
 struct_build.accept.prvb	accept
 struct_build_missing.reject.prvb	reject	types.struct.literal
-struct_nested_partial.accept.prvb	unsupported	unsupported path segment
-struct_nested_refill.accept.prvb	unsupported	unsupported path segment
-struct_nested_whole.reject.prvb	unsupported	unsupported path segment
+struct_nested_partial.accept.prvb	accept
+struct_nested_refill.accept.prvb	accept
+struct_nested_whole.reject.prvb	reject	values.open.close
 tuple_field_twice.reject.prvb	reject	values.open.use
 tuple_fields.accept.prvb	accept
 uninit_read.reject.prvb	reject	values.local

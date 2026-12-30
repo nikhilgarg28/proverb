@@ -37,8 +37,7 @@ witness letWholeAfterField from fixture% "finish/owned/let_whole_after_field.prv
 witness letRootHasDrop from fixture% "finish/owned/let_root_has_drop.prvb"
     expect (some (.reject "values.open.owned"))
 
--- These programs are retained as source inputs. Until their forms are in the
--- fragment, importing them returns a named gap.
+-- The small fixture parser still excludes multi-argument calls and Abort.
 #guard match Fixture.read (include_str "finish/owned/let_temporary.prvb") with
   | .error _ => true
   | .ok _ => false
@@ -92,13 +91,22 @@ witness variantPayload from fixture% "finish/construction/variant_payload.accept
 #guard verdict (fixture% "finish/construction/record_enum.accept.prvb") == none
 #guard verdict (fixture% "finish/construction/record_enum_move.accept.prvb") == none
 
+#guard verdict (fixture% "finish/eighth/enum_wrong_arity.reject.prvb") == some (.reject "ops.pat.forms")
+#guard verdict (fixture% "finish/eighth/struct_nested_whole.reject.prvb") == some (.reject "values.open.close")
+witness refillNested from fixture% "finish/eighth/struct_nested_refill.accept.prvb"
+    expect none
+witness replaceGuard from fixture% "finish/eighth/assign_drops_old.accept.prvb"
+    expect none
+witness temporaryLet from fixture% "finish/places/let_temporary.accept.prvb"
+    expect none
+
 def ownedCases : List Case :=
   [deferredAssigned,deferredPaths,deferredLoopReassign,partialSame,partialDrop,partialPlain,
    fieldReinitialize,fieldUnderEmptyRoot,fieldUnderMovedRoot,
    letRecordRest,letRecordKeepsDrop,letTupleWildcard,letWholeWildcard,
    letWholeAfterField,letRootHasDrop,
    enumCopy,enumDrop,enumTagOnly,enumPlain,enumPlainReuse,enumUnreachable,enumPayloadEscape,enumIncomplete,
-   matchRecordRest,matchTupleWildcard,matchWholeAfterField,loopAfterSplit,flagsLiteral,unitVariant,variantPayload]
+   matchRecordRest,matchTupleWildcard,matchWholeAfterField,loopAfterSplit,refillNested,replaceGuard,temporaryLet,flagsLiteral,unitVariant,variantPayload]
 
 #guard ownedCases.all fun c => verdict c.inputs == c.status
 

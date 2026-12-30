@@ -260,7 +260,7 @@ theorem selectedLocal (K : Logic T L) (w : World) (s : Context T L) (p x : Strin
       v = ⟨ty.core,.move (.loc x),y,take s.flow x,none⟩) := by
   cases canCopy : w.copies (ty.core : CTy T L) with
   | true =>
-    simp only [Build.Yields, select, localHere, canCopy, Bool.not_true, Bool.false_and,
+    simp only [Build.Yields, select, selectLocal, localHere, canCopy, Bool.not_true, Bool.false_and,
       Bool.false_eq_true, ↓reduceIte] at accepted
     change ((RuleSite.run .source p _ _ _).run allRules _).result = _ at accepted
     obtain ⟨_,site,got⟩ := RuleSite.accepted_site accepted
@@ -269,14 +269,14 @@ theorem selectedLocal (K : Logic T L) (w : World) (s : Context T L) (p x : Strin
     exact .inl ⟨rfl,got.symm⟩
   | false =>
     by_cases owner : m = .owned
-    · simp only [Build.Yields,select,localHere,canCopy,Bool.not_false,owner,bne_self_eq_false] at accepted
+    · simp only [Build.Yields,select,selectLocal,localHere,canCopy,Bool.not_false,owner,bne_self_eq_false] at accepted
       change ((RuleSite.run .source p _ _ _).run allRules _).result = _ at accepted
       obtain ⟨_,site,got⟩ := RuleSite.accepted_site accepted
       have ⟨content,mode⟩ := bareAnswers K w s x localHere canCopy site
       simp [content,mode,applySource,Pure.pure,Build.done,Work.result,Work.replay] at got
       exact .inr ⟨rfl,owner,got.symm⟩
     · have notOwner : (m != .owned) = true := bne_iff_ne.mpr owner
-      simp [Build.Yields,select,localHere,canCopy,notOwner,Build.blocked,Work.result,Work.replay] at accepted
+      simp [Build.Yields,select,selectLocal,localHere,canCopy,notOwner,Build.blocked,Work.result,Work.replay] at accepted
 
 omit [DecidableEq L] in
 theorem copyLocal (K : Logic T L) (w : World) (s : State T L) (x : String) (ty : Ty)
@@ -369,10 +369,10 @@ inductive CleanupValid (K : Logic T L) (p : String) :
       name ∉ live → CleanupValid K p live cs rest tail →
       CleanupValid K p live (.drop ⟨.loc x,[]⟩ c::cs) rest
         (unitCall c.target name [.val (.move (.loc chosen))] [] [] tail)
-  | dropField : Build.Yields (dropFieldPlace K p x f c.before) (chosen,field) →
+  | dropField : Build.Yields (dropFieldPlace K p x (f::fs) c.before) (chosen,field) →
       name ∉ live → CleanupValid K p live cs rest tail →
-      CleanupValid K p live (.drop ⟨.loc x,[.field f]⟩ c::cs) rest
-        (unitCall c.target name [.val (.move (.field (.loc chosen) field))] [] [] tail)
+      CleanupValid K p live (.drop ⟨.loc x,f::fs⟩ c::cs) rest
+        (unitCall c.target name [.val (.move (projected chosen field))] [] [] tail)
   | endLocal : CleanupValid K p (live.filter (· != x)) cs rest tail →
       CleanupValid K p live (.endLocal x::cs) rest (.endE x tail)
 
@@ -467,22 +467,16 @@ private theorem cleanup_valid (K : Logic T L) (p : String) (cs : List (Cleanup T
       | loc x =>
         cases fields with
         | cons projection fields =>
-          cases fields with
-          | cons => cases projection <;> cases accepted
-          | nil =>
-            cases projection with
-            | field f =>
-              simp only [closeAt] at accepted
-              obtain ⟨tail,cleaned,h⟩ := Build.stage_accept accepted
-              obtain ⟨⟨place,fld⟩,picked,h⟩ := Build.stage_accept h
-              obtain ⟨op,oper,h⟩ := Build.stage_accept h
-              cases operand_same oper
-              let name := freshSlot (live ++ selected.before.names) "$tmp"
-              change Work.Outcome.accept (unitCall selected.target name
-                [.val (.move (.field (.loc place) fld))] [] [] tail) = Work.Outcome.accept out at h
-              cases h
-              exact .dropField picked (fun mem => freshSlot_fresh _ _ (List.mem_append_left _ mem)) (ih cleaned)
-            | _ => cases accepted
+          simp only [closeAt] at accepted
+          obtain ⟨tail,cleaned,h⟩ := Build.stage_accept accepted
+          obtain ⟨⟨place,fld⟩,picked,h⟩ := Build.stage_accept h
+          obtain ⟨op,oper,h⟩ := Build.stage_accept h
+          cases operand_same oper
+          let name := freshSlot (live ++ selected.before.names) "$tmp"
+          change Work.Outcome.accept (unitCall selected.target name
+            [.val (.move (projected place fld))] [] [] tail) = Work.Outcome.accept out at h
+          cases h
+          exact .dropField picked (fun mem => freshSlot_fresh _ _ (List.mem_append_left _ mem)) (ih cleaned)
         | nil =>
           simp only [closeAt] at accepted
           obtain ⟨tail,cleaned,h⟩ := Build.stage_accept accepted
@@ -588,8 +582,8 @@ theorem terminal_body [DecidableEq L] {K : Logic T L}
   | bind picked _ _ ih =>
     cases scope with
     | bind _ rest => exact terminalWrap _ (ih rest)
-    | bindCall =>
-      simp [Atom.rename,select,Build.Yields,Build.blocked,Work.result,Work.replay] at picked
+    | bindCall rest =>
+      exact terminalWrap _ (ih rest)
   | call _ _ ih => cases scope with | call rest => exact ih rest
   | bindCall _ _ _ _ ih =>
     cases scope with

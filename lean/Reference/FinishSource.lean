@@ -186,7 +186,7 @@ inductive SourceAnswer (T L : Type) where
   | roots (names : List String)
   | literal (ty : Ty) (value : Const)
   | dropTarget (callee : Option String)
-  | dropFields (targets : List (String × String))
+  | dropFields (targets : List (List String × String))
   deriving DecidableEq
 
 def arrivalContents (edges : At (Flow T L)) (x : String) : Option (List (Content T L)) :=
@@ -510,16 +510,42 @@ def fnContractFinal (K : Logic T L) : Rule (SourceInput T L) (SourceAnswer T L) 
       {answers := entries.toList}
     | _ => {}
 
+def fieldPath (x : String) (fs : List String) : RPlace T := ⟨.loc x,fs.map RProj.field⟩
+
+def projected (x : String) (fs : List String) : Place T L :=
+  fs.foldl Place.field (.loc x)
+
+def changePart (c : Content T L) (path : List String) (new : Content T L) : Content T L :=
+  match path,c with
+  | [],_ => new
+  | f::fs,.opened fields obligation =>
+    .opened (fields.map fun (name,ty,old) =>
+      (name,ty,if f == name then changePart old fs new else old)) obligation
+  | _,_ => c
+termination_by structural path
+
+mutual
+def partDrops (w : World) (ty : CTy T L) (c : Content T L) : List (List String × String) :=
+  match c with
+  | .opened fields _ => dropsIn w fields
+  | .whole _ => match ty with
+    | .named t [] [] [] => if w.cleanup ty then [([],glue t)] else []
+    | _ => []
+  | _ => []
+termination_by structural c
+def dropsIn (w : World) : List (String × CTy T L × Content T L) → List (List String × String)
+  | [] => []
+  | (f,t,c)::rest => (partDrops w t c).map (fun (path,target) => (f::path,target)) ++ dropsIn w rest
+termination_by structural fs => fs
+end
+
 def dropAction (w : World) (s : Flow T L) (x : String) : SourceAnswer T L :=
   match s.lookup x with
   | some {ty := .named t [] [] [], access := .owned, content := .whole _, ..} =>
     .dropTarget (if w.cleanup (T := T) (L := L) (.named t [] [] []) then some (glue t) else none)
   | some ⟨ty,.owned,.opened fs _⟩ =>
     if w.cleanup ty then
-      .dropFields (fs.filterMap fun
-        | (f, .named t [] [] [], .whole _) =>
-          if w.cleanup (T := T) (L := L) (.named t [] [] []) then some (f,glue t) else none
-        | _ => none)
+      .dropFields (dropsIn w fs)
     else .dropTarget none
   | _ => .dropTarget none
 
@@ -571,8 +597,8 @@ def clean (rules : SourceRules T L) (w : World) (s : Flow T L) (p : String) :
         let front : Arrival T L := fields.foldl (fun a (f,target) =>
           match a.after.lookup x with
           | some ⟨_,_,.opened fs obligation⟩ =>
-            let next := writeOpenField a.after x f fs obligation .moved
-            let action := Cleanup.drop ((path x).push (.field f)) {target,before := a.after,after := next}
+            let next := (a.after.setContent x (changePart (.opened fs obligation) f .moved)).forget (fieldPath x f)
+            let action := Cleanup.drop (fieldPath x f) {target,before := a.after,after := next}
             {a with after := next, cleanup := a.cleanup ++ [action]}
           | _ => a) ⟨s,[],s⟩
         Build.stage (clean rules w front.after p xs) fun rest =>
@@ -656,6 +682,11 @@ def reconcile (K : Logic T L) (rules : SourceRules T L) (w : World) (h : Header)
 -- Evaluate children before packing. A saved operand is consumed exactly
 -- once, even when its field occurs out of declaration order.
 inductive Construction (T L : Type) where
+  | openPart (place : Place T L)
+  | closePart (place : Place T L)
+  | putPart (place : Place T L) (ty : CTy T L) (value : Operand T L)
+      (old : Option (String × Option String))
+  | invoke (x : String) (ty : CTy T L) (fn : String) (arg : Operand T L)
   | unpack (root : String)
   | save (x : String) (ty : CTy T L) (value : Operand T L)
   | record (x : String) (ty : CTy T L) (order : List String) (slots : List (String × Operand T L))
@@ -667,9 +698,7 @@ inductive Plan (T L : Type) where
   | ret (o : Operand T L) (exits : List (Cleanup T L))
   | bind (x : String) (ty : CTy T L) (o : Operand T L) (next : Plan T L)
   | declare (x : String) (ty : CTy T L) (next : Plan T L)
-  | store (x : String) (ty : CTy T L) (o : Operand T L) (overwrite : Bool) (next : Plan T L)
-  | initializeField (x field : String) (o : Operand T L) (next : Plan T L)
-  | packRoot (x : String) (next : Plan T L)
+  | store (x : String) (ty : CTy T L) (o : Operand T L) (overwrite : Bool) (dropFn : Option String) (next : Plan T L)
   | bindCall (x : String) (ty : CTy T L) (c : Call T L) (o : Operand T L) (next : Plan T L)
   | call (c : Call T L) (o : Operand T L) (next : Plan T L)
   | result (c : Call T L) (o : Operand T L) (ty : CTy T L) (exits : List (Cleanup T L))
@@ -733,15 +762,27 @@ def whole (rules : SourceRules T L) (w : World) (s : Context T L) (p x : String)
     Build.blocked n "packing an open place"
   | _ => .blocked n "unavailable projection"
 
-mutual
-def select (K : Logic T L) (rules : SourceRules T L) (w : World) (s : Context T L) (p : String)
-    (a : Atom) : Build (Selected T L) := do
-  match a with
-  | .unit | .num .. | .bool _ =>
-    let .literal ty v ← RuleSite.one .source p "Core literal" ⟨.literal a,w,s⟩ rules
-      | return ← RuleSite.modelError .source p "Core literal"
-    return ⟨ty.core,.const v,K.const v,s.flow,none⟩
-  | .localVar x =>
+def callResultName (p name : String) (s : Flow T L) : String :=
+  freshSlot (name::s.names) ("$init." ++ p)
+
+def callResultState (K : Logic T L) (p name : String) (ty : CTy T L) (s : Flow T L) : Flow T L :=
+  let result := callResultName p name s
+  (s.addLogic [(result,K.snap ty)]).addLocal name {ty,content := .whole (K.var result)}
+
+private def resultOperand (K : Logic T L) (w : World) (p f : String) (arg : Selected T L) :
+    Build (Selected T L) := do
+  let some sig := w.functions.lookup f | return ← .blocked (src p "elab.decides") "callee"
+  unless sig.needs.isEmpty && sig.finalEquals.isEmpty do
+    return ← .blocked (src p "fn.contract.explicit") "nested call with contract"
+  let ty : CTy T L := sig.result.core
+  let x := "$call." ++ p
+  let y := "$input." ++ p
+  let result := callResultName p x arg.after
+  let steps := arg.save y ++ [.invoke x ty f (savedChild w arg.ty y)]
+  return ⟨ty,savedChild w ty x,K.var result,arg.after.addLogic [(result,K.snap ty)],some (.inr steps)⟩
+
+def selectLocal (K : Logic T L) (rules : SourceRules T L) (w : World) (s : Context T L)
+    (p x : String) : Build (Selected T L) := do
     match s.flow.lookup x with
     | some ⟨ty,m,.whole y⟩ =>
       if !w.copies ty && m != .owned then
@@ -760,6 +801,89 @@ def select (K : Logic T L) (rules : SourceRules T L) (w : World) (s : Context T 
       discard (whole rules w s p x)
       Build.blocked (src p "values.open.close") "packing an open place"
     | _ => .blocked (src p "values.modes.bare") "unavailable projection"
+
+-- Focus each field rule on its immediate owner. Rebuild the ancestors
+-- only for a move or store, so a read never opens an enclosing place.
+structure Focus (T L : Type) where
+  ty : CTy T L
+  old : Content T L
+  root : Content T L
+  copied : Bool := false
+  before : List (Construction T L) := []
+  after : List (Construction T L) := []
+
+def focused (s : Context T L) (owner : Local T L) : Context T L :=
+  {s with flow := s.flow.addLocal "$owner" owner}
+
+def focus (K : Logic T L) (rules : SourceRules T L) (w : World) (s : Context T L)
+    (p : String) (dest : Option T) (place : Place T L) (owner : Local T L)
+    (fields : List String) : Build (Focus T L) := do
+  let f::tail := fields | return ← RuleSite.modelError .source p "empty field path"
+  let some (parts,obligation) := openFields K w owner
+    | return ← .blocked (src p "values.open.move") "unavailable field owner"
+  let some (ty,c) := parts.lookup f | return ← RuleSite.modelError .source p "typed field path"
+  let here := focused s owner
+  let input := {node := .field "$owner" f,world := w,old := here : SourceInput T L}
+  let child ← match tail with
+    | [] => do
+      if dest.isNone then
+        match c with
+        | .moved => RuleSite.check .source p ["initialized field"] input rules
+        | .opened .. => discard (whole rules w (focused s ⟨ty,owner.access,c⟩) p "$owner")
+        | _ => pure ()
+        let answers ← RuleSite.run .source p ["field mode","owned field access","local content"] input rules
+        match answers.lookup "field mode", answers.lookup "local content" with
+        | some .copy, some .preserve => pure ({ty,old := c,root := c,copied := true} : Focus T L)
+        | some .move, some (.openAfterMove _ _) => pure {ty,old := c,root := .moved}
+        | _,_ => RuleSite.modelError .source p "nested field mode"
+      else
+        if let .moved := c then
+          RuleSite.check .source p ["moved field destination"] ⟨.assignField "$owner" f,w,here⟩ rules
+        else if isPartial c then
+          discard (whole rules w (focused s ⟨ty,owner.access,c⟩) p "$owner")
+        pure ({ty,old := c,root := dest.elim .moved Content.whole} : Focus T L)
+    | _::_ => do
+      if let .moved := c then RuleSite.check .source p ["initialized field"] input rules
+      focus K rules w s p dest (.field place f) ⟨ty,owner.access,c⟩ tail
+  if child.copied then return child
+  if owner.access != .owned then return ← .blocked (src p "values.open.move") "borrowed field"
+  if dest.isNone && !tail.isEmpty then RuleSite.check .source p ["owned field access"] input rules
+  let before := match owner.content with
+    | .whole _ => Construction.openPart place :: child.before
+    | _ => child.before
+  let updated := parts.map fun (name,t,old) => (name,t,if name == f then child.root else old)
+  if dest.isSome then
+    let values := updated.mapM fun (name,_,part) =>
+      match part with | .whole v => some (name,v) | _ => none
+    if let some vs := values then
+      return {child with before,root := .whole (K.struct owner.ty vs),after := child.after ++ [.closePart place]}
+  return {child with before,root := .opened updated obligation}
+termination_by structural fields
+
+private def dropOnReplace (w : World) (ty : CTy T L) : Option String :=
+  match ty with
+  | .named t [] [] [] => if w.cleanup ty then some (glue t) else none
+  | _ => none
+
+mutual
+def select (K : Logic T L) (rules : SourceRules T L) (w : World) (s : Context T L) (p : String)
+    (a : Atom) : Build (Selected T L) := do
+  match a with
+  | .unit | .num .. | .bool _ =>
+    let .literal ty v ← RuleSite.one .source p "Core literal" ⟨.literal a,w,s⟩ rules
+      | return ← RuleSite.modelError .source p "Core literal"
+    return ⟨ty.core,.const v,K.const v,s.flow,none⟩
+  | .localVar x => selectLocal K rules w s p x
+  | .applied f x => resultOperand K w p f (← selectLocal K rules w s (p ++ ".input") x)
+  | .callValue f arg => resultOperand K w p f (← select K rules w s (p ++ ".input") arg)
+  | .nested x fs =>
+    let some owner := s.flow.lookup x | return ← RuleSite.modelError .source p "typed root"
+    if let .moved := owner.content then discard (whole rules w s p x)
+    let a ← focus K rules w s p none (.loc x) owner fs
+    let .whole z := a.old | return ← RuleSite.modelError .source p "unavailable field permitted"
+    if a.copied then return ⟨a.ty,.copy (projected x fs),z,s.flow,none⟩
+    let flow := (s.flow.setContent x a.root).forget (fieldPath x fs)
+    return ⟨a.ty,.move (projected x fs),z,flow,some (.inr a.before)⟩
   | .field x f =>
     let some owner := s.flow.lookup x | return ← .blocked (src p "types.struct") "field owner"
     let some (fs,_) := openFields K w owner
@@ -772,7 +896,9 @@ def select (K : Logic T L) (rules : SourceRules T L) (w : World) (s : Context T 
       | .moved =>
         RuleSite.check .source p ["initialized field"] ⟨.field x f,w,s⟩ rules
         RuleSite.modelError .source p "moved field permitted"
-      | _ => .blocked (src p "values.open.close") "closing an opened field"
+      | _ => do
+        discard (whole rules w (focused s ⟨u,owner.access,c⟩) p "$owner")
+        RuleSite.modelError .source p "partial field permitted"
     let ans ← RuleSite.run .source p ["field mode","owned field access","local content"] ⟨.field x f,w,s⟩ rules
     let some effect := ans.lookup "local content" | return ← RuleSite.modelError .source p "local content"
     let post := applySource K w s.flow effect
@@ -856,18 +982,11 @@ def joinEdges (K : Logic T L) (rules : SourceRules T L) (w : World) (h : Header)
 def scalarCallType (w : World) (p f : String) (initializer : Bool) : Build (CTy T L) := do
   let step := src p "elab.decides"
   let some sig := w.functions.lookup f | return ← .blocked step "callee"
-  if !scalar sig.result then
-    return ← .blocked step (if initializer then "call initializer outside scalar fragment" else "non-scalar result")
+  if !initializer && !scalar sig.result then
+    return ← .blocked step "non-scalar result"
   if initializer && (!sig.needs.isEmpty || !sig.finalEquals.isEmpty) then
     return ← .blocked step "call initializer outside scalar fragment"
   return sig.result.core
-
-def callResultName (p name : String) (s : Flow T L) : String :=
-  freshSlot (name::s.names) ("$init." ++ p)
-
-def callResultState (K : Logic T L) (p name : String) (ty : CTy T L) (s : Flow T L) : Flow T L :=
-  let result := callResultName p name s
-  (s.addLogic [(result,K.snap ty)]).addLocal name {ty,content := .whole (K.var result)}
 
 def indexedCall (K : Logic T L) (rules : SourceRules T L) (w : World) (s : Context T L)
     (p f x i j : String) : Build (Call T L × Nat) := do
@@ -882,6 +1001,14 @@ def indexedCall (K : Logic T L) (rules : SourceRules T L) (w : World) (s : Conte
   let post := applySource K w (applySource K w s.flow content) (.facts facts)
   let names := (facts.drop 2).map Prod.fst
   return ({target := f,posts := names,before := s.flow,after := post},n)
+
+-- Synthetic pattern roots cannot be spelled by a source identifier.
+private def finishTemporary (rules : SourceRules T L) (w : World) (p root : String)
+    (k : Source T L) : Source T L := fun s => do
+  if !root.startsWith "$temporary." then return ← k s
+  let edge ← clean rules w s.flow p [root]
+  let (rest,out) ← k {s with flow := edge.after.removeLocal root}
+  return (.matchPlace .done (edge.cleanup ++ [.endLocal root]) rest,out)
 
 private def bindLetFields (K : Logic T L) (rules : SourceRules T L) (w : World)
     (root p : String) (k : Source T L) (s : Context T L) :
@@ -1004,7 +1131,7 @@ def sourceNode (K : Logic T L) (rules : SourceRules T L) (w : World) (h : Header
       return ← .blocked (src p "ops.pat.let-place") "let pattern on borrowed place"
     let .preserve ← RuleSite.one .source p "ignored parts" ⟨.letPlace root pat,w,s⟩ rules
       | return ← RuleSite.modelError .source p "ignored parts"
-    bindLetFields K rules w root p k s pat.bindings
+    bindLetFields K rules w root p (finishTemporary rules w p root k) s pat.bindings
   | .bind x (.applied f arg) k m =>
     Build.stage (scalarCallType w p f true) fun ty =>
     Build.stage (select K rules w s p (.localVar arg)) fun v =>
@@ -1031,33 +1158,22 @@ def sourceNode (K : Logic T L) (rules : SourceRules T L) (w : World) (h : Header
     let next := {s with flow := t}
     let (rest,u) ← k (next.setBinding x ⟨m,.onNoPath⟩)
     return (.declare x ty.core rest,u)
-  | .assign x a k [f] => do
+  | .assign x a k fs@(_::_) => do
     let key := src p "values.open.assign"
     let v ← select K rules w s p a
-    let some ⟨ty,.owned,content⟩ := v.after.lookup x
-      | return ← .blocked key "assignment through a borrow"
-    let (fields,obligation) ← match content with
-      | .opened fields obligation => pure (fields,obligation)
-      | .moved => if s.uninitialized x then .blocked key "field assignment on uninitialized local"
-                  else .blocked key "field assignment under moved-out root"
-      | _ => .blocked key "field overwrite"
-    match fields.lookup f with
-    | some (_, .whole _) => return ← .blocked key "field overwrite"
-    | _ => pure ()
+    let some owner := v.after.lookup x | return ← RuleSite.modelError .source p "typed destination"
+    if let .moved := owner.content then
+      return ← .blocked key (if s.uninitialized x then "field assignment on uninitialized local"
+                              else "field assignment under moved-out root")
     RuleSite.check .source p ["assignment permitted"] ⟨.assignLocal x,w,s⟩ rules
-    RuleSite.check .source p ["moved field destination"]
-      ⟨.assignField x f,w,{s with flow := v.after}⟩ rules
-    let flow := writeOpenField v.after x f fields obligation (.whole v.value)
-    let whole := fields.mapM fun (name,_,field) =>
-      if name == f then some (name,v.value)
-      else match field with | .whole t => some (name,t) | _ => none
-    let flow := match whole with
-      | none => flow
-      | some fields => (flow.setContent x (.whole (K.struct ty fields))).forget (path x)
-    let next := {s with flow, writes := x::s.writes}
-    let (rest,u) ← k next
-    let rest := if whole.isSome then .packRoot x rest else rest
-    return (v.wrap (.initializeField x f v.op rest),u)
+    let a ← focus K rules w {s with flow := v.after} p (some v.value) (.loc x) owner fs
+    let flow := (v.after.setContent x a.root).forget (fieldPath x fs)
+    let (rest,u) ← k {s with flow, writes := x::s.writes}
+    let old := match a.old with
+      | .whole _ => some ("$old." ++ p,dropOnReplace w a.ty)
+      | _ => none
+    let store := Construction.putPart (projected x fs) a.ty v.op old
+    return (v.wrap (.prepare (a.before ++ [store] ++ a.after) rest),u)
   | .assign x a k [] => do
     RuleSite.check .source p ["assignment permitted"] ⟨.assignLocal x,w,s⟩ rules
     let v ← select K rules w s p a
@@ -1065,13 +1181,13 @@ def sourceNode (K : Logic T L) (rules : SourceRules T L) (w : World) (h : Header
       | return ← .blocked step "assignment through a borrow"
     let overwrite ← match old with
       | .moved => pure false
-      | .whole _ => if w.cleanup ty then .blocked step "assignment with Drop" else pure true
+      | .whole _ => pure true
       | _ => .blocked step "assembly of an open value"
     let flow := (v.after.setContent x (.whole v.value)).forget (path x)
     let next := {s with flow,writes := x::s.writes,joined := s.joined.filter (· != x)}
     let (rest,u) ← k (next.setBinding x {s.binding x with assigned := .onEveryPath})
-    return (v.wrap (.store x ty v.op overwrite rest),u)
-  | .assign .. => .blocked (src p "values.open.assign") "nested field assignment"
+    let dropFn := if overwrite then dropOnReplace w ty else none
+    return (v.wrap (.store x ty v.op overwrite dropFn rest),u)
   | .call f x k =>
     Build.stage (select K rules w s p (.localVar x)) fun a =>
     let c := {target := f,before := s.flow,after := a.after : Call T L}
@@ -1105,9 +1221,9 @@ def sourceNode (K : Logic T L) (rules : SourceRules T L) (w : World) (h : Header
     let ended ← leaveArm rules w (p ++ ".arm") s.flow out.flow
     let continued := {out with flow := ended.after, bindings := s.bindings.map fun (x,b) =>
       (x,(out.bindings.lookup x).getD b)}
-    let (next,final) ← k continued
+    let (next,final) ← finishTemporary rules w p root k continued
     return (.matchPlace plan ended.cleanup next,final)
-  | .matchEnum root arms k => sourceEnum K rules w h p root s arms k
+  | .matchEnum root arms k => sourceEnum K rules w h p root s arms (finishTemporary rules w p root k)
   | .tailIf c yes no =>
     discard (whole rules w s p c)
     let (l,_) ← yes {s with flow := ← branchFlow K rules w s p c "true"}

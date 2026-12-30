@@ -804,9 +804,9 @@ ops.no-reinterpret	outside the fragment
 ops.no-test	outside the fragment
 ops.pat.bind	outside the fragment
 ops.pat.const	outside the fragment
-ops.pat.forms	outside the fragment
-ops.pat.let-place	partly	Reference.Shared.opsPatLetPlace	Owned, one-level record and tuple patterns and whole wildcards. Temporary initializers and linear fields are gaps.
-ops.pat.linear	outside the fragment
+ops.pat.forms	partly	Reference.Shared.opsPatForms	Entry counts for tuple and enum patterns without rest.
+ops.pat.let-place	partly	Reference.Shared.opsPatLetPlace	Owned, one-level record and tuple patterns and whole wildcards. Temporary initializers clean up ignored parts.
+ops.pat.linear	partly	Reference.Shared.opsPatLinear	Ignored linear parts in owned patterns. General linear obligations remain outside the fragment.
 ops.pat.modes	outside the fragment
 ops.pat.or	outside the fragment
 ops.pat.range	outside the fragment
@@ -1117,7 +1117,7 @@ types.class.phantom	outside the fragment
 types.class.send	outside the fragment
 types.class.structural	outside the fragment
 types.decl.finite	partly	Reference.Shared.typesDeclFinite	Checks inline containment of named records and arrays.
-types.enum	outside the fragment
+types.enum	partly	Reference.Shared.typesEnum	Declared payload count for variant construction.
 types.float.literal	outside the fragment
 types.float.model	outside the fragment
 types.float.opaque	outside the fragment
@@ -1170,7 +1170,7 @@ types.static.form	outside the fragment
 types.static.read	outside the fragment
 types.struct	partly	Reference.Shared.typesStruct	Access to copyable named fields. Full struct and field construction is deferred.
 types.struct.dependent	outside the fragment
-types.struct.literal	partly	Reference.Shared.typesStructLiteral	Field completeness and uniqueness. Aggregate packing is deferred.
+types.struct.literal	partly	Reference.Shared.typesStructLiteral	Field completeness and uniqueness. Children evaluate in written order before packing.
 types.target.proofs	partly	Reference.Shared.counter	Enforces the 64-bit unsigned range for candidate index counterexamples. Target-width proofs are absent.
 types.tuple	outside the fragment
 types.tuple.dependent	outside the fragment
@@ -1208,7 +1208,7 @@ values.local	partly	Reference.Shared.valuesLocal	Owned local declarations, initi
 values.local.scope	partly	Reference.Shared.resolve	Initializers resolve before the new binder. Shadowed locals keep distinct binding identities.
 values.match.assign	outside the fragment
 values.match.modes	outside the fragment
-values.match.move	partly	Reference.Shared.valuesMatchMove	Unguarded enum variants and one-arm irrefutable struct and tuple matches. Nested patterns, guards and temporaries are gaps.
+values.match.move	partly	Reference.Shared.valuesMatchMove	Unguarded enum variants and one-arm irrefutable struct and tuple matches. Temporary scrutinees live through the selected arm. Nested patterns and guards are gaps.
 values.match.place	outside the fragment
 values.modes	partly	Reference.Shared.initial	Models value and mutable-borrow access in the initial state. Other modes and positions are deferred.
 values.modes.bare	partly	Reference.Shared.valuesModesBare	Copy and move of bare locals. Moved-local rejection is tracked in issues/moved-local-use-rule.md.
@@ -1219,7 +1219,7 @@ values.modes.syntax	partly	Reference.Shared.JsonInput.parameter	Reads value and 
 values.modes.where	partly	Reference.Shared.valuesModesCallSite	Checks value and mutable argument modes against parameters. Borrowed results and captures are deferred.
 values.moved	partly	Reference.Shared.valuesMoved	Approved wording in PR #951. Checks whole locals outside split joins.
 values.open	partly	Reference.Shared.Selected.wrap	Emits the opening for moving the sole ordinary field. General partially open places are deferred.
-values.open.assign	partly	Reference.Shared.valuesOpenAssign	Reinitializes moved fields of open records. Assignment under empty or moved roots and field overwrite are named gaps.
+values.open.assign	partly	Reference.Shared.valuesOpenAssign	Reinitializes moved fields of open records. Nested refills pack initialized ancestors. Empty and moved roots remain gaps.
 values.open.borrowed	partly	Reference.Shared.Sample.checkedCore	The executable Core check requires borrowed parameters to be returned whole. Broader mutable borrow exits are deferred.
 values.open.close	partly	Reference.Shared.valuesOpenClose	Whole use requires every field initialized. Packing restored shapes is a separate case.
 values.open.dependent	outside the fragment

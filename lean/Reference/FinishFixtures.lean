@@ -92,13 +92,17 @@ partial def atom (hint : Ty) (child := false) : Parser Atom := do
     let tag ← pop
     let args ← if ← eat "(" then commaList ")" (atom hint true) else pure []
     return .variant x tag args
-  if ← eat "." then return .field x (← pop)
+  if ← eat "." then
+    let f ← pop
+    let mut fields := [f]
+    while ← eat "." do fields := fields ++ [← pop]
+    return if fields.length == 1 then .field x f else .nested x fields
   if ← eat "[" then
     let n ← nat (← pop)
     want "]"
     return .element x n
   if ← eat "(" then
-    let arg ← atom hint
+    let arg ← atom hint child
     want ")"
     return match arg with
       | .localVar name => .applied x name
@@ -212,9 +216,15 @@ partial def block (result : Ty) (outer : Bool) : Parser Tree := do
       want "}"; want ";"
       return .valueIf c a b true (← block result outer)
     if let some pat := pat then
-      let root ← pop
-      unless ← eat ";" do throw "pattern on temporary initializer"
-      return .letPlace pat root (← block result outer)
+      let temp := "$temporary." ++ toString (← get).length
+      let init ← atom t
+      want ";"
+      let rest ← block result outer
+      match init with
+      | .localVar root => return .letPlace pat root rest
+      | .field .. | .nested .. => throw "pattern on field place"
+      | _ =>
+        return .bind temp init (.letPlace pat temp rest)
     let a ← atom t
     want ";"
     return .bind x a (← block result outer) mutable
@@ -227,11 +237,20 @@ partial def block (result : Ty) (outer : Bool) : Parser Tree := do
     unless x == y do throw "two bases"
     want ")"; want ";"
     return .elements f x i j (← block result outer)
-  | x :: "." :: f :: "=" :: _ =>
-    want x; want "."; want f; want "="
+  | x :: "." :: _ => do
+    let saved ← get
+    want x
+    let mut path := []
+    while ← eat "." do path := path ++ [← pop]
+    if !(← eat "=") then
+      set saved
+      let a ← atom result
+      if ← eat ";" then return .statement a (← block result outer)
+      want "}"
+      return .ret a
     let value ← atom result
     want ";"
-    return .assign x value (← block result outer) [f]
+    return .assign x value (← block result outer) path
   | x :: "=" :: _ =>
     want x; want "="
     let v ← atom result
