@@ -1789,7 +1789,7 @@ partial def value (c : ConstCx) (n : Nat) (want : Want) : Eval ConstValue := do
   let f := c.src
   let parts ← c.parts n want
   match f.kind n, parts with
-  | "Lit", _ => c.literal n false
+  | "Lit", _ => c.literal n (f.has n "Minus")
   | "PathExpr", _ | "PathType", _ | "Ident", _ => c.nameValue n
   | "ParenExpr", [(e, want)] | "Block", [(e, want)] => c.value e want
   | "TupleExpr", _ => return .tuple (← c.all parts)
@@ -2122,7 +2122,8 @@ partial def spell (c : ConstCx) (want : Want) (v : ConstValue) : Eval String := 
       return s!"&{n} " ++ (← array elem (List.replicate (min n 1) v))
     | _, v => return "&" ++ (← c.spell target v)
   | .data .., _ | .other, _ | .pointer, _ | .function, _ | .empty, _ => throw .unsupported
-  | .named name, _ => throw (if name == "str" || name.startsWith "f" then .unsupported else .stops "P0200")
+  | .named "str", .text _ => throw .unsupported
+  | .named name, _ => throw (if name.startsWith "f" then .unsupported else .stops "P0200")
   | _, _ => throw (.stops "P0200")
 
 /-- Whether an implementation of the type has a function of this name. -/
