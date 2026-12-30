@@ -49,6 +49,8 @@ pub enum Data {
     Tuple,
     /// the logical arrow `A -> B`
     Arrow,
+    /// the value that a const argument is: its type, then its parts
+    Value(crate::ty::Form),
 }
 
 /// What a type in a function pointer type's list is there.

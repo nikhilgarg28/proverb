@@ -114,6 +114,9 @@ pub const NOT_CONSTANT: Code = Code(330);
 /// RFC 0138 `const.eval.order`: a constant or a static that needs its own
 /// value
 pub const CONSTANT_CIRCLE: Code = Code(337);
+/// RFC 0211 `types.param.const`: a const parameter of a type whose values
+/// can't tell two types apart
+pub const CONST_PARAMETER_TYPE: Code = Code(338);
 /// RFC 0138 `const.eval`: a value that takes too many bytes, in a program
 /// that is not built
 pub const NOT_BUILT: Code = Code(901);
@@ -269,4 +272,5 @@ pub const ALL: &[Code] = &[
     OPEN_DIFFERS,
     OPEN_MISPLACED,
     CONSTANT_CIRCLE,
+    CONST_PARAMETER_TYPE,
 ];

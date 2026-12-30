@@ -2761,6 +2761,8 @@ impl<'p> Fx<'_, 'p> {
             c::Operand::Const {
                 c: Const::Bool { .. },
             } => Ty::Bool,
+            // `if ON { .. }` on a const parameter
+            c::Operand::Value(o) if *o.parts().0 == c::Ty::Bool => Ty::Bool,
             _ => return Err(unsupported("a case on a constant")),
         };
         let scrutinee = self

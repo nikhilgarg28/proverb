@@ -19,6 +19,7 @@ impl Fcx<'_, '_> {
             | Kind::Nat
             | Kind::LogicInt
             | Kind::Numeral(_)
+            | Kind::Value(..)
             | Kind::Prop => return true,
             Kind::Adt(_, l) | Kind::Tuple(l) | Kind::Std(_, l) | Kind::Associated(_, _, l, _) => l,
             Kind::Slice(t) | Kind::Lent(t, _) | Kind::Entry(t, _) => return self.ground(t),
@@ -232,7 +233,7 @@ impl Fcx<'_, '_> {
             if g.kind != GenericKind::Logical {
                 continue;
             }
-            let Some(Some(declared)) = data.logical_tys.get(i) else {
+            let Some(Some(declared)) = data.generic_tys.get(i) else {
                 continue;
             };
             let expected = self.tys.subst(*declared, &actual);
@@ -245,7 +246,7 @@ impl Fcx<'_, '_> {
                     }
                     self.mk(Kind::Nat)
                 }
-                Kind::Param(j) => match self.f.logical_tys.get(j as usize) {
+                Kind::Param(j) => match self.f.generic_tys.get(j as usize) {
                     Some(Some(t)) => *t,
                     _ => continue,
                 },

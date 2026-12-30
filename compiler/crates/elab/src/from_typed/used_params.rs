@@ -414,7 +414,8 @@ impl<'a, K: Known> Walk<'a, K> {
             | t::Ty::Nat
             | t::Ty::IntLogic
             | t::Ty::Prop
-            | t::Ty::Const(_) => {}
+            | t::Ty::Const(_)
+            | t::Ty::Value { .. } => {}
             t::Ty::Tuple(parts) | t::Ty::Dependent { parts, .. } => {
                 parts.iter().for_each(|u| self.of_type(*u, how));
             }

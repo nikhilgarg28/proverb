@@ -1701,6 +1701,7 @@ dependencies = [
  "proverb-sysroot",
  "proverb-target",
  "proverb-testkit",
+ "proverb-typed",
  "proverb-types",
  "serde",
  "serde_json",

@@ -4,16 +4,15 @@
 //! const default against its parameter's type. A trait's default that
 //! mentions `Self` is checked where it is taken, where `Self` is known.
 
-use crate::check::int_value;
 use crate::codes;
 use crate::items::{
     Generic, GenericKind, Lower, Reader, Sigs, TraitApplication, last_segment, self_generic,
 };
 use crate::queries::{RequirementFailure, default_requirements};
 use crate::revise::Row;
-use crate::ty::{IntTy, Kind, Store, Ty, Types};
+use crate::ty::{Kind, Store, Ty, Types};
 use proverb_resolve::{Def, FileId};
-use proverb_syntax::{Diagnostic, Kind as K, Node};
+use proverb_syntax::{Diagnostic, Kind as K};
 
 /// One declaration's parameters, as its signature records them.
 struct Declaration<'s> {
@@ -108,16 +107,15 @@ pub(crate) fn lower(reader: &Reader<'_>, sigs: &mut Sigs) {
     for d in declarations(reader, sigs, self_param) {
         for g in &d.generics[d.own..] {
             if let Some(node) = g.default
-                && (g.kind == GenericKind::Type || g.counts)
+                && g.kind != GenericKind::Logical
             {
                 work.push((
                     d.file,
                     d.generics.clone(),
                     d.self_ty,
                     d.trait_context.clone(),
-                    g.decl,
+                    g.clone(),
                     node,
-                    g.kind,
                 ));
             }
         }
@@ -130,41 +128,92 @@ pub(crate) fn lower(reader: &Reader<'_>, sigs: &mut Sigs) {
         defaults,
         ..
     } = sigs;
-    for (file, generics, self_ty, trait_context, decl, node, kind) in work {
-        let mut scratch = Vec::new();
-        let mut lower = Lower {
-            heads: short_heads,
-            reader,
-            target: *target,
-            interner: &mut *interner,
-            file,
-            generics: &generics,
-            scoped_indices: None,
-            value_params: Vec::new(),
-            body_locals: false,
-            field_params: Vec::new(),
-            components: Vec::new(),
-            own_indices: Vec::new(),
-            keep_own_indices: false,
-            self_ty,
-            diags: &mut scratch,
-            aliases,
-            expanding: Vec::new(),
-            binders: Vec::new(),
-            extra_bounds: &[],
-            trait_context,
-            short_queries: vec![],
-            filled: None,
-            equalities: Vec::new(),
-        };
-        let node = reader.node(file, node);
-        let ty = if kind == GenericKind::Const {
-            lower.const_argument(node)
-        } else {
-            lower.ty(node)
-        };
-        defaults.insert((file, decl), ty);
+    for (file, generics, self_ty, trait_context, parameter, node) in work {
+        let heads = (reader, &**short_heads, &*aliases, *target);
+        let scope = (file, generics.as_slice(), self_ty, trait_context);
+        // `check` reports what is wrong with it
+        let (ty, _) = read(heads, interner, scope, &parameter, node);
+        defaults.insert((file, parameter.decl), ty);
     }
+}
+
+type Heads<'a, 'r> = (
+    &'a Reader<'r>,
+    &'a crate::associated::HeadIndex,
+    &'a crate::record::ItemTable<(FileId, u32)>,
+    proverb_target::Target,
+);
+
+type Scope<'g> = (FileId, &'g [Generic], Option<Ty>, Option<TraitApplication>);
+
+/// The default `node` of `parameter`, and what is wrong with it.
+fn read<S: Store>(
+    heads: Heads<'_, '_>,
+    interner: &mut S,
+    scope: Scope<'_>,
+    parameter: &Generic,
+    node: u32,
+) -> (Ty, Vec<(FileId, Diagnostic)>) {
+    let (reader, file) = (heads.0, scope.0);
+    in_scope(heads, interner, scope, |lower| {
+        let node = reader.node(file, node);
+        match parameter.kind {
+            GenericKind::Const => lower.argument_of(parameter, file, node),
+            _ => lower.ty(node),
+        }
+    })
+}
+
+/// The type that the const parameter `p` of `file` is declared with; what is
+/// wrong with it is reported where its declaration is read.
+pub(crate) fn const_type(
+    reader: &Reader<'_>,
+    sigs: &Sigs,
+    types: &mut Types<'_>,
+    (file, p): (FileId, &Generic),
+) -> Ty {
+    let heads = (reader, &*sigs.short_heads, &sigs.aliases, sigs.target);
+    in_scope(heads, types, (file, &[], None, None), |lower| {
+        lower.const_type(file, p)
+    })
+    .0
+}
+
+/// What `f` reads in the scope of a declaration, and what is wrong with it.
+fn in_scope<'r, S: Store>(
+    (reader, heads, aliases, target): Heads<'_, 'r>,
+    interner: &mut S,
+    (file, generics, self_ty, trait_context): Scope<'_>,
+    f: impl FnOnce(&mut Lower<'_, 'r, S>) -> Ty,
+) -> (Ty, Vec<(FileId, Diagnostic)>) {
+    let mut diags = Vec::new();
+    let mut lower = Lower {
+        heads,
+        reader,
+        target,
+        interner,
+        file,
+        generics,
+        scoped_indices: None,
+        value_params: Vec::new(),
+        body_locals: false,
+        field_params: Vec::new(),
+        components: Vec::new(),
+        own_indices: Vec::new(),
+        keep_own_indices: false,
+        self_ty,
+        diags: &mut diags,
+        aliases,
+        expanding: Vec::new(),
+        binders: Vec::new(),
+        extra_bounds: &[],
+        trait_context,
+        short_queries: vec![],
+        filled: None,
+        equalities: Vec::new(),
+    };
+    let ty = f(&mut lower);
+    (ty, diags)
 }
 
 pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
@@ -204,8 +253,10 @@ fn default_error(
             }
         }
         GenericKind::Const => {
-            let declared = tree.node(p.decl);
-            const_default_error(reader, sigs, d.file, declared, default, written)
+            let heads = (reader, &*sigs.short_heads, &sigs.aliases, sigs.target);
+            let scope = (d.file, &d.generics[..index], None, None);
+            let (_, diags) = read(heads, types, scope, p, default.index());
+            diags.into_iter().next().map(|(_, d)| d)
         }
         GenericKind::Logical => None,
         GenericKind::Type => {
@@ -327,50 +378,4 @@ fn bound_text(
         (reader.def(file, last.index()) == Some(Def::Item(interface)))
             .then(|| path.text(reader.text(file)).to_string())
     })
-}
-
-/// A const default is a value of its parameter's type.
-fn const_default_error(
-    reader: &Reader<'_>,
-    sigs: &Sigs,
-    file: FileId,
-    name: Node<'_>,
-    default: Node<'_>,
-    written: &str,
-) -> Option<Diagnostic> {
-    // `const N: T = default`: the type follows the name
-    let declared = {
-        let tree = reader.tree(file);
-        // the parameter node is the name's parent; find the type after `:`
-        let param = tree.all().find(|n| {
-            n.kind() == K::ConstParam && n.child(K::Ident).map(|i| i.index()) == Some(name.index())
-        })?;
-        param.child(K::PathType)?
-    };
-    let ty = IntTy::from_name(last_segment(declared)?.text(reader.text(file)))?;
-    let (negative, literal) = match default.kind() {
-        K::Lit => (false, default),
-        K::PrefixExpr if default.child(K::Minus).is_some() => {
-            (true, default.children().find(|c| c.kind() == K::Lit)?)
-        }
-        _ => return None,
-    };
-    let (value, _) = int_value(literal.child(K::Int)?.text(reader.text(file)))?;
-    if ty.fits_literal(value, negative, sigs.target) {
-        return None;
-    }
-    Some(
-        Diagnostic::new(
-            codes::LITERAL_RANGE,
-            format!("`{written}` is not a value of `{}`", ty.name()),
-            default.span(),
-            format!("out of the range of `{}`", ty.name()),
-        )
-        .note(format!(
-            "the values of `{}` are {} to {}",
-            ty.name(),
-            ty.min(sigs.target),
-            ty.max(sigs.target)
-        )),
-    )
 }

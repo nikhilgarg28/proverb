@@ -144,7 +144,9 @@ impl Types<'_> {
         for ((a, bounds), &u) in names.iter().zip(bounds).zip(types) {
             let terms = self.arg_terms(node, u, Used::All)?;
             match self.d.ty(u) {
-                t::Ty::Const(_) => out.extend(super::logic::const_vars(a).into_iter().zip(terms)),
+                t::Ty::Const(_) | t::Ty::Value { .. } => {
+                    out.extend(super::logic::const_vars(a).into_iter().zip(terms));
+                }
                 _ => out.extend(super::logic::type_vars(a).into_iter().zip(terms)),
             }
             for (pos, tr) in bounds.iter().enumerate() {

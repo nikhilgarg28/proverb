@@ -288,7 +288,7 @@ impl Env {
             Declared::Snapshot(_) => (snaps::owner(name))
                 .and_then(|owner| self.core_params(owner))
                 .is_some_and(|(types, _)| types.iter().any(|p| !p.r#const && p.name == *x)),
-            Declared::Logical(d) => !d.numbers.contains(x),
+            Declared::Logical(d) => !d.consts.contains_key(x),
         };
         let question = (name.to_string(), i);
         if asked.held.contains(&question) {

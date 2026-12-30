@@ -252,7 +252,7 @@ fn in_type(
             };
             let same = |(u, q): (&t::TyId, &t::TyParam)| match d.ty(*u) {
                 t::Ty::Param(a) => *a == q.name,
-                t::Ty::Const(_) => q.r#const,
+                t::Ty::Const(_) | t::Ty::Value { .. } => q.r#const,
                 _ => false,
             };
             let uniform = args.len() == own.len() && args.iter().zip(own).all(same);

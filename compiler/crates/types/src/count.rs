@@ -5,7 +5,7 @@
 use crate::arithmetic::{self, Stop};
 use crate::codes;
 use crate::constants::{self, ConstCx, NoValue, Query, Spot};
-use crate::items::{Generic, GenericKind, last_segment, std_name};
+use crate::items::{Generic, Reader, last_segment, std_name};
 use crate::ty::{IntTy, Kind};
 use proverb_resolve::names::Standing;
 use proverb_resolve::{Def, FileId, ItemKind, LocalKind};
@@ -59,13 +59,7 @@ pub(crate) fn read(
     n: Node<'_>,
 ) -> Result<Count, NoCount> {
     let only = sole(n);
-    if matches!(only.kind(), K::PathType | K::PathExpr)
-        && let Some(Def::Local(l)) =
-            last_segment(only).and_then(|last| cx.reader.def(file, last.index()))
-        && let Some(i) = scope
-            .iter()
-            .position(|g| g.decl == l.decl && g.kind == GenericKind::Const)
-    {
+    if let Some(i) = crate::values::parameter(cx, scope, file, n) {
         return if scope[i].counts {
             Ok(Count::Param(i as u32))
         } else {
@@ -73,6 +67,42 @@ pub(crate) fn read(
         };
     }
     (Evaluator { cx, file }.value(only)).map(Count::Number)
+}
+
+impl ConstCx<'_, '_> {
+    /// Why the const argument `n` of the file `own` has no value.
+    pub(crate) fn why(self, own: FileId, n: Node<'_>, why: NoValue) -> NoCount {
+        let within = |file: FileId, at: Span| {
+            file == own && n.span().start <= at.start && at.end <= n.span().end
+        };
+        match why {
+            NoValue::Stops(file, d) | NoValue::NotConstant(file, d)
+                if within(file, d.primary.span) =>
+            {
+                NoCount::Wrong(d)
+            }
+            // a circle without a constant, at the type in it that is
+            // declared first
+            NoValue::Circle(path) if path.iter().all(|s| matches!(s, Spot::Size(_))) => {
+                match constants::circle(self.reader, &path) {
+                    Some((file, d)) if self.declares(own, file, d.primary.span, n) => {
+                        NoCount::Wrong(Box::new(d))
+                    }
+                    _ => NoCount::Open,
+                }
+            }
+            // what is wrong with a constant is reported at its declaration
+            _ => NoCount::Open,
+        }
+    }
+
+    /// Whether `n` is written in the declaration of the type whose name is
+    /// at `name` in `file`.
+    fn declares(self, own: FileId, file: FileId, name: Span, n: Node<'_>) -> bool {
+        file == own
+            && std::iter::successors(n.parent(), |n| n.parent())
+                .any(|decl| decl.child(K::Ident).is_some_and(|n| n.span() == name))
+    }
 }
 
 struct Evaluator<'a, 'r> {
@@ -145,14 +175,8 @@ impl Evaluator<'_, '_> {
         let id = match def {
             Some(Def::Item(id)) => id,
             Some(Def::Local(l)) if l.kind == LocalKind::Generic => {
-                // a parameter's node comes before its name
-                let is_const = (0..l.decl)
-                    .rev()
-                    .map(|i| self.cx.reader.node(self.file, i).kind())
-                    .find(|k| matches!(k, K::ConstParam | K::GenericParam))
-                    == Some(K::ConstParam);
-                return Err(if is_const {
-                    self.computed(n)
+                return Err(if is_const(self.cx.reader, self.file, l.decl) {
+                    computed(n.text(self.cx.reader.text(self.file)), n)
                 } else {
                     self.not_a_value(n, "is a type parameter")
                 });
@@ -208,38 +232,8 @@ impl Evaluator<'_, '_> {
         }
     }
 
-    /// Why `n` stands for no number.
     fn why(&self, n: Node<'_>, why: NoValue) -> NoCount {
-        let within = |file: FileId, at: Span| {
-            file == self.file && n.span().start <= at.start && at.end <= n.span().end
-        };
-        match why {
-            NoValue::Stops(file, d) | NoValue::NotConstant(file, d)
-                if within(file, d.primary.span) =>
-            {
-                NoCount::Wrong(d)
-            }
-            // a circle without a constant, at the type in it that is
-            // declared first
-            NoValue::Circle(path) if path.iter().all(|s| matches!(s, Spot::Size(_))) => {
-                match constants::circle(self.cx.reader, &path) {
-                    Some((file, d)) if self.declares(file, d.primary.span, n) => {
-                        NoCount::Wrong(Box::new(d))
-                    }
-                    _ => NoCount::Open,
-                }
-            }
-            // what is wrong with a constant is reported at its declaration
-            _ => NoCount::Open,
-        }
-    }
-
-    /// Whether `n` is written in the declaration of the type whose name is
-    /// at `name` in `file`.
-    fn declares(&self, file: FileId, name: Span, n: Node<'_>) -> bool {
-        file == self.file
-            && std::iter::successors(n.parent(), |n| n.parent())
-                .any(|decl| decl.child(K::Ident).is_some_and(|n| n.span() == name))
+        self.cx.why(self.file, n, why)
     }
 
     /// An integer operator on two constant expressions. The result is what
@@ -306,26 +300,32 @@ impl Evaluator<'_, '_> {
             .help("write a number, a constant or the name of a const parameter"),
         )
     }
+}
 
-    /// `N + 1`: no type computes with a const parameter
-    /// (`types.arg.const`).
-    fn computed(&self, n: Node<'_>) -> NoCount {
-        let name = n.text(self.cx.reader.text(self.file));
-        wrong(
-            Diagnostic::new(
-                codes::COMPUTED_CONST_ARGUMENT,
-                format!("cannot compute with the const parameter `{name}` in a type"),
-                n.span(),
-                format!("`{name}` has no value here"),
-            )
-            .note(format!(
-                "a const argument is `{name}` alone or an expression without const parameters, so that whether two types are equal never depends on arithmetic"
-            ))
-            .help(format!(
-                "declare another const parameter for the result, as in `const M: usize`, and state how it depends on `{name}` in `needs`"
-            )),
+/// Whether the generic parameter whose name is the node `decl` is a const one.
+pub(crate) fn is_const(reader: &Reader<'_>, file: FileId, decl: u32) -> bool {
+    // a parameter's node comes before its name
+    let mut kinds = (0..decl).rev().map(|i| reader.node(file, i).kind());
+    kinds.find(|k| matches!(k, K::ConstParam | K::GenericParam)) == Some(K::ConstParam)
+}
+
+/// `N + 1`: no type computes with the const parameter `name`, written at `n`
+/// (`types.arg.const`).
+pub(crate) fn computed(name: &str, n: Node<'_>) -> NoCount {
+    wrong(
+        Diagnostic::new(
+            codes::COMPUTED_CONST_ARGUMENT,
+            format!("cannot compute with the const parameter `{name}` in a type"),
+            n.span(),
+            format!("`{name}` has no value here"),
         )
-    }
+        .note(format!(
+            "a const argument is `{name}` alone or an expression without const parameters, so that whether two types are equal never depends on arithmetic"
+        ))
+        .help(format!(
+            "declare another const parameter for the result, as in `const M: usize`, and state how it depends on `{name}` in `needs`"
+        )),
+    )
 }
 
 fn wrong(d: Diagnostic) -> NoCount {

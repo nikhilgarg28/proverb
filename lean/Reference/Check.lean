@@ -638,6 +638,7 @@ partial def unify (a b : Ty) : B Bool := do
     return ok
   | .array x n, .array y m => return (← unify x y) && (← unify n m)
   | .number n, .number m => return n == m
+  | .value a, .value b => return a == b
   | .slice x, .slice y => unify x y
   | .adt k xs, .adt l ys =>
     if k != l || xs.length != ys.length then return false
@@ -1055,7 +1056,7 @@ def callDefaults (n : Nat) (s : FnSig) (vs : Array Ty) (start : Nat) : B (Array 
     let g := s.generics[i]!
     if g.kind == .logical then continue
     if s.params.any (fun p => occurs i p.ty) || s.writtenReceiver.any (occurs i) then continue
-    let read := if g.kind == .const then constArg cx.w sc else (readTy cx.w sc ·)
+    let read := if g.isConst then constArg cx.w g sc else (readTy cx.w sc ·)
     let default := g.default.map fun d => (read d).subst vs
     if g.inContract then
       if let some d := default then
@@ -1085,9 +1086,10 @@ def genericArguments (n : Nat) (s : FnSig) (written : Option Nat) : B (Array Ty)
   if given.size > own || (given.size < own && missingDefault) then report "P0201" written
   for i in [:min given.size own] do
     let g := given[i]!
-    if s.generics[offset+i]!.kind == .const then
-      for (code,pos) in countErrors cx.w cx.fi g (some (← scope)) do report code pos
-      vs := vs.set! (offset+i) (constArg cx.w (← scope) g)
+    let parameter := s.generics[offset+i]!
+    if parameter.isConst then
+      for (code,pos) in argumentErrors cx.w parameter cx.fi g (some (← scope)) do report code pos
+      vs := vs.set! (offset+i) (constArg cx.w parameter (← scope) g)
     else if s.generics[offset+i]!.kind == .type then
       if !isType (f.kind g) then
         report "P0209" g
@@ -1994,8 +1996,8 @@ def traitArguments (w : World) (sc : TyScope) (key : String) (qualifier : Nat)
   let mut arguments := #[]
   for (argument,parameter) in given.zip parameters do
     if parameter.kind != .type then
-      if parameter.kind == .const then
-        for (code,pos) in countErrors w sc.file argument (some sc) do report code pos
+      if parameter.isConst then
+        for (code,pos) in argumentErrors w parameter sc.file argument (some sc) do report code pos
       arguments := arguments.push (readTraitArgument w sc (some parameter) argument)
     else if !isType (f.kind argument) then
       report "P0209" argument
@@ -2609,7 +2611,7 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
     -- what is not a `usize` was reported with the expression
     for (code,pos) in countError (← read).w (← read).fi length (some (← scope)) do
       if code == "P0294" || (code == "P0207" && f.kind length != "Lit") then report code pos
-    let t := Ty.array elem (constArg (← read).w (← scope) length)
+    let t := Ty.array elem (lengthArg (← read).w (← scope) length)
     expect n t exp
     return t
   | "IfExpr" => ifExpr n exp res
@@ -3563,8 +3565,8 @@ partial def pathValue (n : Nat) (mexp : Option Ty := none) : B Ty := do
           if let some bound := g.boundNodes[0]? then
             if let some path := f.child bound "PathType" then
               return readTy w (← scope) path
-        if let some path := (f.constParam d).bind (f.child · "PathType") then
-          return readTy w (← scope) path
+        if let some written := (f.constParam d).bind fun p => (f.nodes p).find? (isType <| f.kind ·) then
+          return readTy w (← scope) written
       return .unknown
   | .item key =>
     -- a logical constant: a call of it (`const.logical`)
@@ -4852,7 +4854,7 @@ partial def hasComparison (t : Ty) (names : List String) : B Bool := do
   | t@(.param _) | t@(.assoc ..) => abstractComparison t names
   | .unknown | .error | .var _ | .never => return true
   -- logical values are compared in the logic, not at run time
-  | .indexConst _ | .number _ | .nat | .logicInt | .prop | .proof | .arrow .. | .snap _ => return false
+  | .indexConst _ | .number _ | .value _ | .nat | .logicInt | .prop | .proof | .arrow .. | .snap _ => return false
   -- a trait value implements no comparison (`gen.any.no-impl`)
   | .any .. | .hidden .. | .hiddenValue _ | .trait .. | .equal .. | .bound .. => return false
   -- function pointers are not compared (`fn.pointer.limits`)
@@ -5995,8 +5997,8 @@ partial def writtenData (written : Nat) (key : String) : B (Option Ty) := do
   let required := (a.generics.filter (·.default.isNone)).size
   if given.size > a.generics.size || given.size < required then report "P0201" written
   for (g, node) in a.generics.zip given do
-    if g.kind == .const then
-      for (code, pos) in countErrors w (← read).fi node (some (← scope)) do report code pos
+    if g.isConst then
+      for (code, pos) in argumentErrors w g (← read).fi node (some (← scope)) do report code pos
     else if g.kind == .type then
       for (code, pos) in typeErrors w (← read).fi node (some (← scope)) do report code pos
   return some (readTy.adtTy w (← scope) key (some written) [])
@@ -8146,6 +8148,28 @@ def runtimeParameters (w : World) (s : FnSig) : Array Nat := Id.run do
     | none => pure ()
   return out
 
+/-- Whether a type is one that a const argument can have (`types.param.const`):
+plain data of a fixed size, unless it lies behind a handle. A struct or an enum
+is not looked into here. -/
+partial def fitsArgument (w : World) (want : Want) (sized : Bool := true) : Bool :=
+  match ConstCx.shape w want with
+  | .int _ | .data .. | .other => true
+  | .named name => name == "bool" || name == "char" || (name == "str" && !sized)
+  | .tuple ts => ts.all (fitsArgument w ·)
+  | .array elem _ => fitsArgument w elem
+  | .slice elem => !sized && fitsArgument w elem
+  | .static target => fitsArgument w target false
+  | .pointer | .function | .empty => false
+
+/-- The types of const parameters that none can have, of those in `gens`
+(`types.param.const`). -/
+def parameterTypeErrors (w : World) (gens : Array Generic) : Array (Nat × Nat) :=
+  gens.filterMap fun g => do
+    guard (g.kind == .value)
+    let (fi, of) ← g.of
+    guard (namesGeneric w.files[fi]! of || !fitsArgument w (.written fi of [] none))
+    return (fi, of)
+
 /-- The errors of a declaration's defaults (`gen.param.default.check`): a
 type default against its parameter's class and bounds, the other
 parameters abstract under theirs; a const default against its type. The
@@ -8160,21 +8184,9 @@ def defaultErrors (w : World) (sc : TyScope) (own : Nat) (bounds : Array TraitAp
     let g := sc.generics[i]!
     let some d := g.default | continue
     match g.kind with
-    | .const =>
+    | .const | .value =>
       let earlier := {sc with generics := sc.generics.extract 0 i}
-      for (code, pos) in countErrors w sc.file d (some earlier) do out := out.push (code, pos)
-    | .other =>
-      let some param := f.constParam g.decl | continue
-      let some written := f.child param "PathType" | continue
-      let some name := (segments f written).1.back? | continue
-      let ty := f.text name
-      if !intNames.contains ty then continue
-      let (negative, lit) := if f.kind d == "PrefixExpr" && f.has d "Minus" then
-          (true, (f.nodes d).find? (f.kind · == "Lit")) else (false, if f.kind d == "Lit" then some d else none)
-      let some lit := lit | continue
-      let some tok := f.child lit "Int" | continue
-      let some magnitude := intValue (f.text tok) | continue
-      if !literalFits ty magnitude negative w.pointerBits then out := out.push ("P0207", d)
+      for (code, pos) in argumentErrors w g sc.file d (some earlier) do out := out.push (code, pos)
     | .logical => pure ()
     | .type =>
       let ty := readTy w sc d
@@ -8237,7 +8249,7 @@ partial def measure (gs : Array Generic) : Ty → Measure
   | .tuple ts | .adt _ ts | .assoc _ _ ts => ts.foldl (fun m t => m.add (measure gs t)) {size := 1}
   | .array e _ | .slice e | .ptr e | .static e | .snap e => ({size := 1} : Measure).add (measure gs e)
   | .arrow a b => (({size := 1} : Measure).add (measure gs a)).add (measure gs b)
-  | .number _ => {}
+  | .number _ | .value _ => {}
   | _ => {size := 1}
 
 def measureAll (gs : Array Generic) (ts : List Ty) : Measure :=
@@ -8766,6 +8778,7 @@ partial def pattern (w : World) : Ty → PatternM Pattern
   | .tuple ts => return .node "tuple" (← ts.mapM (pattern w))
   | .array e n => return .node "array" [← pattern w e, ← pattern w n]
   | .number n => return .node s!"number:{n}" []
+  | .value key => return .node s!"value:{key}" []
   | .slice e => return .node "slice" [← pattern w e]
   | .ptr e => return .node "Ptr" [← pattern w e]
   | .static e => return .node "Static" [← pattern w e]
@@ -9347,6 +9360,13 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
       if isType (f.kind t) then
         let errs := (typeErrors w a.file t (some sc)).map fun (c, tok) => (c, f.line tok)
         out := out.modify a.file fun r => { r with errors := r.errors ++ errs }
+  -- the types of const parameters (`types.param.const`)
+  let heads := w.adts.toList.map (fun (_, a) => (a.file, a.node)) ++
+    w.kinds.toList.filterMap (fun (key, kind) => if kind == "TraitItem" then w.locate key else none) ++
+    w.implBlocks.toList.map (fun i => (i.file, i.node)) ++ w.fns.toList.map (fun s => (s.file, s.node))
+  for (fi, decl) in heads do
+    for (fi, of) in parameterTypeErrors w (genericsOf w fi decl) do
+      out := out.modify fi fun r => {r with errors := r.errors.push ("P0338", w.files[fi]!.src.line of)}
   -- the defaults of generic parameters (`gen.param.default.check`)
   for (_, a) in w.adts.toList do
     let sc : TyScope := {file := a.file, generics := a.generics, selfTy := none}

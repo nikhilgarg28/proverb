@@ -517,6 +517,23 @@ fn answer_of(r: &Resolved, alone: bool) -> Answer {
     out
 }
 
+/// A const argument in the written form both sides use.
+fn value_text(value: &proverb_typed::Data) -> String {
+    use proverb_typed::Data;
+    let all = |parts: &[Data]| parts.iter().map(value_text).collect::<Vec<_>>().join(", ");
+    match value {
+        Data::Int(n) => n.clone(),
+        Data::Bool(b) => b.to_string(),
+        Data::Char(c) => format!("char {c}"),
+        Data::Str(text) => format!("{text:?}"),
+        Data::Tuple(parts) => format!("({})", all(parts)),
+        Data::Array(parts) => format!("[{}]", all(parts)),
+        Data::Repeated(part) => format!("[{}; _]", value_text(part)),
+        Data::Handle(to) => format!("&{}", value_text(to)),
+        Data::Slice { len, data } => format!("&{len} {}", value_text(data)),
+    }
+}
+
 /// A type in the written form both sides use.
 fn ty_text(v: View<'_>, w: &World, t: Ty) -> String {
     let list = |l| -> Vec<String> { v.list(l).iter().map(|t| ty_text(v, w, *t)).collect() };
@@ -599,6 +616,10 @@ fn ty_text(v: View<'_>, w: &World, t: Ty) -> String {
             format!("{word} {}", ty_text(v, w, t))
         }
         Kind::Numeral(n) => n.to_string(),
+        Kind::Value(of, form, parts) => {
+            let value = value_text(&proverb_types::const_data(v, of, form, parts));
+            format!("{} {value}", ty_text(v, w, of))
+        }
         Kind::ValueParam(i) => format!("param{i}"),
         Kind::FieldParam(i) => format!("field{i}"),
         Kind::Component(d, i) => format!("component{d}.{i}"),

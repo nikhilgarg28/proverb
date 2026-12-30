@@ -192,6 +192,14 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                 List::new(),
             ),
             Kind::Param(i) => model::Ty::Param(parameter(trait_scope, i)),
+            Kind::Value(ty, form, l) => {
+                let parts = (0..self.store.read_len(l)).map(|i| self.store.read_at(l, i));
+                let parts = std::iter::once(ty).chain(parts);
+                let parts = parts
+                    .map(|t| self.encode(t, trait_scope))
+                    .collect::<Result<_>>()?;
+                model::Ty::Apply(model::Data::Value(form), parts, List::new())
+            }
             Kind::Tuple(l) => {
                 let parts = (0..self.store.read_len(l))
                     .map(|i| self.encode(self.store.read_at(l, i), trait_scope))
@@ -964,6 +972,10 @@ fn decode(store: &mut impl Store, sigs: &Sigs, t: &model::Ty, trait_scope: bool)
             match (data, &ts[..]) {
                 (model::Data::Arrow, &[a, b]) => Kind::Arrow(a, b),
                 (model::Data::Arrow, _) => return Err("wrong source arrow arity".into()),
+                (model::Data::Value(form), [ty, parts @ ..]) => {
+                    Kind::Value(*ty, *form, store.mk_list(parts))
+                }
+                (model::Data::Value(_), []) => return Err("a source value without a type".into()),
                 (model::Data::Item(id), _) => Kind::Adt(*id, store.mk_list(&ts)),
                 (model::Data::Tuple, _) => Kind::Tuple(store.mk_list(&ts)),
             }

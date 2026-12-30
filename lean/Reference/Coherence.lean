@@ -53,6 +53,7 @@ partial def headPattern (w : World) : Ty → Option Pattern
   | .tuple ts => do return .node "tuple" (← ts.mapM (headPattern w))
   | .array t n => do return .node "array" [← headPattern w t, ← headPattern w n]
   | .number n => some (.node s!"number:{n}" [])
+  | .value key => some (.node s!"value:{key}" [])
   | .slice t => do return .node "slice" [← headPattern w t]
   | .ptr t => do return .node "Ptr" [← headPattern w t]
   | .static t => do return .node "Static" [← headPattern w t]
@@ -139,7 +140,7 @@ def implementationHeads (w : World) : Array ImplHead × Array (Nat × Nat) := Id
           let mut parts := [← headPattern w (readTy w sc tys[1]!)]
           for (g,a) in parameters.toList.zip args.toList do
             if g.kind == .logical then continue
-            if g.kind matches .const | .other then return ← none
+            if g.kind matches .const | .value then return ← none
             parts := parts ++ [← headPattern w (readTy w sc a)]
           return parts
       match found with
@@ -170,7 +171,7 @@ partial def constArguments (w : World) : Ty → List Ty
   | .adt k ts =>
     let gs := ((w.adts[k]?).map (·.generics)).getD #[]
     ts.zipIdx.flatMap fun (t, i) =>
-      if gs[i]?.any (·.kind == .const) then [t] else constArguments w t
+      if gs[i]?.any (·.isConst) then [t] else constArguments w t
   | .tuple ts | .assoc _ _ ts | .hidden ts _ | .trait _ ts => ts.flatMap (constArguments w)
   | .array t n => constArguments w t ++ [n]
   | .slice t | .ptr t | .static t | .snap t | .lent t _ | .entry t _ | .hiddenValue t | .equal _ t => constArguments w t
@@ -210,12 +211,12 @@ def constHeadErrors (w : World) : Array (Nat × Nat) := Id.run do
         let counts := slots.flatMap fun (kind, site) =>
           match kind with
           | .type => constArguments w (readTy w sc site)
-          | .const => [constArg w sc site]
-          | .logical | .other => []
+          | .const | .value => [constArg w { (default : Generic) with kind } sc site]
+          | .logical => []
         for a in counts do
           match a with
           -- the first wrong one of each type is reported
-          | .number _ =>
+          | .number _ | .value _ =>
             out := out.push (fi, head)
             break
           | .param _ =>

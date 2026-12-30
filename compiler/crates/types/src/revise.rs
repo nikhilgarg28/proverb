@@ -255,7 +255,7 @@ impl ImplSig {
             const_trait_arguments: Box::default(),
             interface_indices: Vec::new(),
             generics: Vec::new(),
-            logical_tys: Vec::new(),
+            generic_tys: Vec::new(),
             bounds: Vec::new(),
             equalities: Vec::new(),
             methods: Vec::new(),

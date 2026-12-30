@@ -45,6 +45,7 @@ mod by_form;
 mod common;
 mod computes;
 mod conditions;
+mod const_args;
 mod deciders;
 mod deciding;
 mod decision;
@@ -854,8 +855,10 @@ pub(crate) fn is_reserved(name: &str) -> bool {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct LogicGeneric {
     pub name: String,
-    /// `const name: usize`
+    /// `const name: usize`, or of another type
     pub r#const: bool,
+    /// a const parameter of another type than `usize`
+    pub value: bool,
     /// Each bound's trait with the associated types that bound fixes.
     pub bounds: Vec<(String, Vec<String>)>,
 }
@@ -1057,9 +1060,9 @@ pub struct LogicalAdt {
     /// (`logic.model`).
     pub name: String,
     pub params: Vec<String>,
-    /// Those of `params` that are const parameters, each a `Nat`; any other
-    /// is a type.
-    pub numbers: BTreeSet<String>,
+    /// Those of `params` that are const parameters, each with its type; any
+    /// other is a type.
+    pub consts: BTreeMap<String, c::TmTree>,
     /// The positions of the type arguments whose snapshot types the model
     /// of a runtime struct or enum takes, each before the argument's model
     /// type. Empty for a logical one.
@@ -1414,12 +1417,6 @@ fn runtime_type_params(params: &[t::TyParam]) -> Vec<String> {
         .collect()
 }
 
-/// The names of the const parameters among `params`.
-fn numbers(params: &[t::TyParam]) -> BTreeSet<String> {
-    let consts = params.iter().filter(|q| q.r#const);
-    consts.map(|q| q.name.clone()).collect()
-}
-
 fn logic_generics(d: &t::TypedDecl, params: &[t::TyParam]) -> Vec<LogicGeneric> {
     params
         .iter()
@@ -1436,6 +1433,7 @@ fn logic_generics(d: &t::TypedDecl, params: &[t::TyParam]) -> Vec<LogicGeneric> 
             LogicGeneric {
                 name: q.name.clone(),
                 r#const: q.r#const,
+                value: q.of.is_some(),
                 bounds: bounds.collect(),
             }
         })
@@ -1947,9 +1945,12 @@ impl Env {
                         env.one_thread = Some(path.to_string());
                     }
                     aggregates.push(d);
+                    let consts = Types::new(&env, d).const_types(&s.type_params);
                     if s.logical {
-                        env.logical_adts
-                            .insert(path.to_string(), LogicalAdt::of(path, &s.type_params));
+                        env.logical_adts.insert(
+                            path.to_string(),
+                            LogicalAdt::of(path, &s.type_params, consts),
+                        );
                     } else {
                         inputs.structs.insert(path, &s.type_params);
                         // a struct's indices key its type, outside its
@@ -1961,17 +1962,21 @@ impl Env {
                                 &format!("{path}.model"),
                                 &s.type_params,
                                 &snapshots[path],
+                                consts,
                             ),
                         );
                     }
                 }
                 t::DeclKind::Enum(e) => {
                     aggregates.push(d);
+                    let consts = Types::new(&env, d).const_types(&e.type_params);
                     if e.logical {
                         // A type bound to Core's own is Core's inductive.
                         let name = env.bound.get(path).map_or(path, String::as_str);
-                        env.logical_adts
-                            .insert(path.to_string(), LogicalAdt::of(name, &e.type_params));
+                        env.logical_adts.insert(
+                            path.to_string(),
+                            LogicalAdt::of(name, &e.type_params, consts),
+                        );
                     } else {
                         env.models.insert(
                             path.to_string(),
@@ -1979,6 +1984,7 @@ impl Env {
                                 &format!("{path}.model"),
                                 &e.type_params,
                                 &snapshots[path],
+                                consts,
                             ),
                         );
                     }
@@ -8503,7 +8509,12 @@ impl Types<'_> {
                 .zip(*params)
                 .zip(&model.type_params)
                 .all(|((&arg, p), q)| {
-                    let (t::Ty::Param(n) | t::Ty::Const(t::LenKey::Param(n))) = self.d.ty(arg)
+                    let (t::Ty::Param(n)
+                    | t::Ty::Const(t::LenKey::Param(n))
+                    | t::Ty::Value {
+                        arg: t::ValueKey::Param(n),
+                        ..
+                    }) = self.d.ty(arg)
                     else {
                         return false;
                     };
@@ -8868,6 +8879,7 @@ impl Types<'_> {
             t::Ty::Const(n) => c::Ty::Const {
                 arg: logic::core_len(n),
             },
+            t::Ty::Value { ty, arg } => self.value_ty(node, *ty, arg)?,
             t::Ty::Slice(e) => c::Ty::Slice {
                 elem: Box::new(self.ty_in(st, node, *e, s)?),
             },
@@ -9080,7 +9092,8 @@ impl Types<'_> {
             t::Ty::Arrow { param, ret } => parts(st, &[*param, *ret])?,
             t::Ty::Adt { args, .. } => {
                 let types = args.iter().copied();
-                let types = types.filter(|u| !matches!(self.d.ty(*u), t::Ty::Const(_)));
+                let types = types
+                    .filter(|u| !matches!(self.d.ty(*u), t::Ty::Const(_) | t::Ty::Value { .. }));
                 match types.collect::<Vec<_>>() {
                     types if types.is_empty() => c::Form::Plain,
                     types => parts(st, &types)?,
@@ -9312,8 +9325,12 @@ impl Types<'_> {
                     .filter(|b| self.path(b.r#trait) != MODEL)
                     .map(|b| self.bound_on(st, node, b, &p.name, false))
                     .collect::<R<Vec<_>>>()?;
+                let ty = match p.of {
+                    Some(of) => Some(Box::new(self.ty(st, node, of)?)),
+                    None => None,
+                };
                 Ok(c::TyParam {
-                    ty: None,
+                    ty,
                     any_level: p.bounds.iter().all(|b| {
                         let path = self.d.path_of(b.r#trait);
                         path == MODEL
@@ -18118,7 +18135,14 @@ impl<'a> Body<'a> {
             K::Lit(lit) => Ok(c::Operand::Const {
                 c: self.lit(e, lit)?,
             }),
-            K::ConstParam(n) => Ok(c::Operand::Param { n: n.clone() }),
+            K::ConstParam(n) if self.tys.is_number(e.ty) => Ok(c::Operand::Param { n: n.clone() }),
+            K::ConstParam(n) => {
+                let arg = c::ValueArg::Param {
+                    name: n.clone().into(),
+                };
+                let ty = self.ty(e)?;
+                Ok(c::Operand::Value(c::ValueOperand::new(ty, arg.into())))
+            }
             // A read of never coerces by elimination, including a
             // function's tail operand. Core checks the place and empty
             // arm list. As for a diverging call, no one reads the unit.
@@ -20823,6 +20847,11 @@ impl<'a> Body<'a> {
                 for (x, v) in logic::const_vars(a).into_iter().zip(terms) {
                     values.push((x, self.id(&v)));
                 }
+                continue;
+            }
+            if let c::Ty::Value { r#type, arg } = t {
+                let term = const_args::value_term(r#type, arg);
+                values.push((a.to_string(), self.id(&term)));
                 continue;
             }
             let c::Ty::Param { name: q } = t else {

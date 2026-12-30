@@ -342,6 +342,37 @@ pub(crate) fn item_value(reader: &Reader<'_>, sigs: &Sigs, id: ItemId) -> R<Cons
     Eval::new(ConstCx::of_body(reader, sigs)).item(id)
 }
 
+/// The value of the static `id`.
+pub(crate) fn item(cx: ConstCx<'_, '_>, id: ItemId) -> R<ConstValue> {
+    Eval::new(cx).item(id)
+}
+
+/// The value of the const argument `e` of `file` for a parameter of the type
+/// `of`, or what it is where its own type is another one.
+pub(crate) fn const_argument<'r>(
+    cx: ConstCx<'_, 'r>,
+    types: View<'_>,
+    (file, e): (FileId, Node<'r>),
+    of: Ty,
+) -> R<(ConstValue, Option<String>)> {
+    let mut eval = Eval {
+        types: Some(types),
+        ..Eval::new(cx)
+    };
+    let want = Want::Type(of);
+    let own = eval.shape(&eval.ty(file, e));
+    let other = match (&own, &eval.shape(&want)) {
+        (Shape::Int(a), Shape::Int(b)) => a != b,
+        (Shape::Named(a), Shape::Named(b)) => a != b,
+        (Shape::Int(_), Shape::Named(_) | Shape::Static(_))
+        | (Shape::Named(_), Shape::Int(_) | Shape::Static(_))
+        | (Shape::Static(_), Shape::Int(_) | Shape::Named(_)) => true,
+        _ => false,
+    };
+    let found = other.then(|| own.describe(cx.reader)).flatten();
+    Ok((eval.expr(file, e, &want)?, found))
+}
+
 /// The value of the constant or static at `spot`, where it is declared: it
 /// takes no more than [`BYTES`] (`const.eval`).
 pub(crate) fn declared_value(reader: &Reader<'_>, sigs: &Sigs, spot: Spot) -> R<ConstValue> {
@@ -916,6 +947,9 @@ impl<'e, 'r> Eval<'e, 'r> {
         let list = |l| types.list(l).iter().map(|&t| Want::Type(t));
         match types.kind(ty) {
             Kind::Int(i) => Shape::Int(i),
+            Kind::Bool => Shape::Named("bool"),
+            Kind::Char => Shape::Named("char"),
+            Kind::Str => Shape::Named("str"),
             Kind::Slice(elem) => Shape::Slice(Want::Type(elem)),
             Kind::Array(elem, n) => Shape::Array(
                 Want::Type(elem),
@@ -1824,7 +1858,12 @@ impl<'e, 'r> Eval<'e, 'r> {
         let text = self.reader.text(file);
         let value = match lit.child(K::Str) {
             Some(tok) if !negative => written_text(tok.text(text)),
-            _ => (lit.children().next()).and_then(|tok| scalar(tok, text, negative)),
+            _ => {
+                // an argument's literal has its sign in it, `Shift<-3>`
+                let negative = negative != lit.child(K::Minus).is_some();
+                (lit.children().find(|c| c.kind() != K::Minus))
+                    .and_then(|tok| scalar(tok, text, negative))
+            }
         };
         value.ok_or(NoValue::Unsupported)
     }

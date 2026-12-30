@@ -285,6 +285,7 @@ fn emit_function(
     let decl = decl.constant_named().unwrap_or(decl);
     let extra = Extra::default();
     let mut e = Emit::new(resolved, sigs, body, &f.generics, f.file);
+    e.generic_tys = &f.generic_tys;
     e.extra = Some(&extra);
     e.owner = f.owner;
     e.equalities = &f.equalities;
@@ -349,6 +350,7 @@ pub fn emit_trait(resolved: &Resolved, sigs: &Sigs, id: ItemId) -> R<t::TypedDec
         in_contract: false,
         closed: false,
         counts: false,
+        of: None,
     }];
     scope.extend(tr.generics.iter().cloned());
     if tr.generics.iter().any(|g| g.kind == GenericKind::Const) {
@@ -367,7 +369,7 @@ pub fn emit_trait(resolved: &Resolved, sigs: &Sigs, id: ItemId) -> R<t::TypedDec
             _ => own.push(b.clone()),
         }
     }
-    let (mut type_params, wheres) = e.type_params(decl, &scope, &own, None, false)?;
+    let (mut type_params, wheres) = e.type_params(decl, (&scope, &[]), &own, None, false)?;
     type_params.remove(0);
     let mut assoc_decls = Vec::new();
     for a in &tr.associated {
@@ -492,15 +494,21 @@ pub fn emit_impl(
     };
     let extra = Extra::default();
     let mut e = Emit::new(resolved, sigs, &empty, &imp.generics, imp.file);
+    e.generic_tys = &imp.generic_tys;
     e.extra = Some(&extra);
     e.owner = Some(id);
     e.equalities = &imp.equalities;
     e.assumed = &imp.bounds;
     let path = e.path(impl_path(resolved, sigs, id));
     // its logical parameters: locals, which its types name
-    let indices = e.logical_indices(decl, &imp.generics, &imp.logical_tys)?;
-    let (mut type_params, mut wheres) =
-        e.type_params(decl, &imp.generics, &imp.bounds, Some(imp.self_ty), true)?;
+    let indices = e.logical_indices(decl, &imp.generics, &imp.generic_tys)?;
+    let (mut type_params, mut wheres) = e.type_params(
+        decl,
+        (&imp.generics, &imp.generic_tys),
+        &imp.bounds,
+        Some(imp.self_ty),
+        true,
+    )?;
     let projections = crate::items::impl_projected(sigs, imp);
     let aliases = e.hide_projections(decl, &projections, &[], &mut type_params, &mut wheres)?;
     // a derived trait's one implementation: its functions are called
@@ -710,6 +718,8 @@ struct Emit<'a> {
     body: &'a Body,
     /// the generic parameters in scope
     generics: &'a [crate::items::Generic],
+    /// the types of those that are values, `const B: bool`
+    generic_tys: &'a [Option<Ty>],
     /// the declarations of the function's parameters, for the
     /// `ValueParam` indices of its signature (`types.param.index`)
     value_params: Vec<u32>,
@@ -907,6 +917,7 @@ impl<'a> Emit<'a> {
             sigs,
             body,
             generics,
+            generic_tys: &[],
             value_params: Vec::new(),
             field_params: Vec::new(),
             components: Vec::new(),
@@ -1442,7 +1453,7 @@ impl<'a> Emit<'a> {
     /// earlier arguments `full`.
     fn index_ty(&mut self, at: Node<'_>, item: ItemId, i: usize, full: &[t::TyId]) -> R<t::TyId> {
         let adt = self.sigs.adts.get(&item);
-        let lty = adt.and_then(|a| a.logical_tys.get(i).copied().flatten());
+        let lty = adt.and_then(|a| a.generic_tys.get(i).copied().flatten());
         // an opaque index (`a: Loc`) has its type by its declaration
         let opaque = adt
             .and_then(|a| a.generics.get(i))
@@ -1522,6 +1533,10 @@ impl<'a> Emit<'a> {
             Kind::LogicInt => t::Ty::IntLogic,
             Kind::Prop => t::Ty::Prop,
             Kind::Numeral(n) => t::Ty::Const(t::LenKey::Lit(n)),
+            Kind::Value(of, form, parts) => t::Ty::Value {
+                ty: self.ty_in(at, of, args)?,
+                arg: t::ValueKey::Data(crate::values::data(self.view, of, form, parts)),
+            },
             Kind::Constant(_) | Kind::ValueParam(_) | Kind::FieldParam(_) | Kind::LocalTerm(_) => {
                 return unsupported(at, "a logical value where a type is expected");
             }
@@ -1644,7 +1659,16 @@ impl<'a> Emit<'a> {
                 let name = param_name(self.generics, i as usize);
                 match g.kind {
                     GenericKind::Type => t::Ty::Param(name),
-                    GenericKind::Const => t::Ty::Const(t::LenKey::Param(name)),
+                    GenericKind::Const if g.counts => t::Ty::Const(t::LenKey::Param(name)),
+                    GenericKind::Const => {
+                        let Some(of) = self.generic_tys.get(i as usize).copied().flatten() else {
+                            return unsupported(at, "a const parameter out of place");
+                        };
+                        t::Ty::Value {
+                            ty: self.ty(at, of)?,
+                            arg: t::ValueKey::Param(name),
+                        }
+                    }
                     GenericKind::Logical => {
                         return unsupported(at, "a type that depends on a logical parameter");
                     }
@@ -1974,7 +1998,7 @@ impl<'a> Emit<'a> {
             return unsupported(decl, "a trait's function with a const parameter");
         }
         let free = self.free_generics(f);
-        for (i, (g, lt)) in f.generics.iter().zip(&f.logical_tys).enumerate() {
+        for (i, (g, lt)) in f.generics.iter().zip(&f.generic_tys).enumerate() {
             if free.contains(&i) {
                 continue;
             }
@@ -1994,8 +2018,13 @@ impl<'a> Emit<'a> {
             let local = self.declare(tree.node(g.decl), &g.name, ty, false);
             generic.push((local, None));
         }
-        let (mut type_params, mut wheres) =
-            self.type_params(decl, &f.generics, &f.bounds, f.self_ty, true)?;
+        let (mut type_params, mut wheres) = self.type_params(
+            decl,
+            (&f.generics, &f.generic_tys),
+            &f.bounds,
+            f.self_ty,
+            true,
+        )?;
         // the implementation's come first, after its own parameters: each
         // of its functions takes the parameters it has
         let of_impl = f.owner.map_or(0, |id| {
@@ -2044,6 +2073,7 @@ impl<'a> Emit<'a> {
                     logical: false,
                     maybe_foreign: false,
                     r#const: false,
+                    of: None,
                 });
             }
         }
@@ -2848,23 +2878,23 @@ impl<'a> Emit<'a> {
 
     /// The logical parameters among `generics`, in order, each declared a
     /// local at its type: an opaque one (`k: Lifetime`) at its index type,
-    /// another (`prior: Asset<C>`) at its type in `logical_tys`, where
+    /// another (`prior: Asset<C>`) at its type in `generic_tys`, where
     /// they are given.
     fn logical_indices(
         &mut self,
         decl: Node<'_>,
         generics: &[crate::items::Generic],
-        logical_tys: &[Option<crate::ty::Ty>],
+        generic_tys: &[Option<crate::ty::Ty>],
     ) -> R<Vec<t::LogicalParam>> {
         let mut out = Vec::new();
         for (i, g) in generics.iter().enumerate() {
             if g.kind != GenericKind::Logical {
                 continue;
             }
-            let (ty, opaque) = match (g.opaque_index, logical_tys.get(i).copied().flatten()) {
+            let (ty, opaque) = match (g.opaque_index, generic_tys.get(i).copied().flatten()) {
                 (Some(item), _) => (self.opaque_ty(decl, item)?, true),
                 (None, Some(ty)) => (self.ty(decl, ty)?, false),
-                (None, None) if logical_tys.is_empty() => continue,
+                (None, None) if generic_tys.is_empty() => continue,
                 (None, None) => {
                     return unsupported(decl, "a declaration with a logical index parameter");
                 }
@@ -2970,6 +3000,7 @@ impl<'a> Emit<'a> {
                 logical: false,
                 maybe_foreign: false,
                 r#const: false,
+                of: None,
             });
             aliases.push((id, param));
         }
@@ -2982,7 +3013,7 @@ impl<'a> Emit<'a> {
     fn type_params(
         &mut self,
         decl: Node<'_>,
-        generics: &[crate::items::Generic],
+        (generics, generic_tys): (&[crate::items::Generic], &[Option<Ty>]),
         bounds: &[crate::items::TraitApplication],
         self_ty: Option<crate::ty::Ty>,
         logical_ok: bool,
@@ -3003,9 +3034,13 @@ impl<'a> Emit<'a> {
             if g.kind == GenericKind::Logical {
                 return unsupported(decl, "a declaration with a logical parameter");
             }
-            if g.kind == GenericKind::Const && !g.counts {
-                return unsupported(decl, "a const parameter of another type than `usize`");
-            }
+            let of = match generic_tys.get(i).copied().flatten() {
+                Some(of) if g.kind == GenericKind::Const => Some(self.ty(decl, of)?),
+                None if g.kind == GenericKind::Const && !g.counts => {
+                    return unsupported(decl, "a const parameter of another type than `usize`");
+                }
+                _ => None,
+            };
             let default = match self.sigs.default_of(self.file, g) {
                 Some(ty) => Some(self.ty(decl, ty)?),
                 None => None,
@@ -3021,6 +3056,7 @@ impl<'a> Emit<'a> {
                 maybe_foreign: self_ty
                     .is_some_and(|t| crate::objects::may_stand_for(self.sigs, t, i as u32)),
                 r#const: g.kind == GenericKind::Const,
+                of,
             });
         }
         for b in bounds {
@@ -3322,7 +3358,7 @@ impl<'a> Emit<'a> {
                 }));
                 continue;
             }
-            let Some(Some(lt)) = sig.logical_tys.get(i) else {
+            let Some(Some(lt)) = sig.generic_tys.get(i) else {
                 return unsupported(n, "a call of a function with a logical index parameter");
             };
             let ty = self.ty_with(n, *lt, &all)?;
@@ -3688,6 +3724,13 @@ impl<'a> Emit<'a> {
                     None => Ok(None),
                 };
             }
+            // elaboration keeps the value of a const parameter in a temporary
+            K::PathExpr
+                if let Some(Def::Local(l)) = self.def_of_path(n)
+                    && self.const_name(l.decl).is_some() =>
+            {
+                return self.expr(n).map(Some);
+            }
             K::PathExpr if self.names_constant(n) => {
                 let value = self.expr(n)?;
                 // a number is no table, and a constant with parts that this
@@ -3713,10 +3756,13 @@ impl<'a> Emit<'a> {
         Ok(Some(self.node_expr(n, ty, kind)))
     }
 
-    /// Whether `n` is a constant, or a field of one.
+    /// Whether `n` is a constant or a const parameter, or a field of one.
     fn part_of_constant(&self, n: Node<'_>) -> bool {
         match n.kind() {
-            K::PathExpr => self.names_constant(n),
+            K::PathExpr => {
+                self.names_constant(n)
+                    || matches!(self.def_of_path(n), Some(Def::Local(l)) if self.const_name(l.decl).is_some())
+            }
             K::FieldExpr | K::ParenExpr => {
                 self.base(n).is_some_and(|base| self.part_of_constant(base))
             }
@@ -8692,7 +8738,8 @@ pub fn emit_prop(
     if sig.generics.iter().any(|g| g.kind != GenericKind::Type) {
         return unsupported(decl, "a proposition with a logical parameter in `<..>`");
     }
-    let (type_params, wheres) = e.type_params(decl, &sig.generics, &sig.bounds, None, true)?;
+    let (type_params, wheres) =
+        e.type_params(decl, (&sig.generics, &[]), &sig.bounds, None, true)?;
     if !wheres.is_empty() {
         return unsupported(
             decl,
@@ -8832,13 +8879,14 @@ pub fn emit_adt(
         &adt.generics,
         adt.file,
     );
+    e.generic_tys = &adt.generic_tys;
     e.extra = Some(&extra);
     e.assumed = &adt.bounds;
     let path = e.path(item_path(resolved, sigs, item));
     // its logical parameters, opaque keys (`types.logical.opaque`) and
     // others (`types.param.index`): locals first, which the field types
     // may name
-    let mut indices = e.logical_indices(decl, &adt.generics, &adt.logical_tys)?;
+    let mut indices = e.logical_indices(decl, &adt.generics, &adt.generic_tys)?;
     for index in &adt.indices {
         let token = file.parsed.tree.node(index.decl);
         let ty = e.ty(token, index.ty)?;
@@ -8852,7 +8900,13 @@ pub fn emit_adt(
     }
     // each parameter with the bounds whose receiver it is (`Asset<C:
     // Charter>`); a bound on another type has no place in a type's tree
-    let (mut type_params, wheres) = e.type_params(decl, &adt.generics, &adt.bounds, None, true)?;
+    let (mut type_params, wheres) = e.type_params(
+        decl,
+        (&adt.generics, &adt.generic_tys),
+        &adt.bounds,
+        None,
+        true,
+    )?;
     if Some(adt.item) == sigs.foreign_adt {
         type_params.iter_mut().for_each(|p| p.maybe_foreign = true);
     }
