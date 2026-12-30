@@ -52,6 +52,7 @@ predate numbered RFCs without changing their status.
 | [30-proposed-surface-grammar](30-proposed-surface-grammar.md) | The surface grammar, words to declarations (RFC 0028, accepted, partly built) |
 | [31-proposed-patterns-and-matching](31-proposed-patterns-and-matching.md) | Patterns, exhaustiveness, facts per arm, `if let`, `let .. else`, `while let`, named branches (RFC 0029, accepted, not built) |
 | [57-proposed-trait-value-syntax](57-proposed-trait-value-syntax.md) | How trait values are written: the binder form as a type argument, names in the `Any` pattern (RFC 0057, accepted, not built) |
+| [63-proposed-search-visible-bodies](63-proposed-search-visible-bodies.md) | `open logic fn`, which logic bodies proof search sees, and what proves `v[i]` in bounds (RFC 0063, accepted, being built) |
 | [70-proposed-inductive-propositions](70-proposed-inductive-propositions.md) | Declared propositions: arms and their parts, recursion on a proof, `Or`, the core's declaration (RFC 0070, accepted, being built) |
 | [80-proposed-permissions-as-structs](80-proposed-permissions-as-structs.md) | Permissions as ordinary structs: sealing, transport by equality, `Phantom`, erased functions, `Remains<T>` (RFC 0080, accepted, not built) |
 | [81-proposed-dependent-tuples](81-proposed-dependent-tuples.md) | Tuple types whose components mention earlier ones: values that carry their own proof (RFC 0081, accepted, not built) |
