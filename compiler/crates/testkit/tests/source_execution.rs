@@ -1771,3 +1771,8 @@ fn a_loop_s_exit_knows_only_its_condition() {
         assert_eq!(error.code, "P0312", "{source}: {}", error.rendered);
     }
 }
+
+#[test]
+fn a_trait_uses_the_bound_of_its_own_parameter() {
+    assert_source_returns_42(include_str!("source-runs/trait-parameter-bounds.prvb"));
+}

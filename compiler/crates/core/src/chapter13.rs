@@ -2236,6 +2236,13 @@ pub struct TraitDecl {
     /// supertrait's members through them (`core.check.trait`).
     #[serde(default, skip_serializing_if = "terms::omit_empty")]
     pub super_dicts: Vec<Bound>,
+    /// The bounds of its parameters whose dictionaries its interface takes,
+    /// each with its parameter, between its associated types and
+    /// `super_dicts`: a logical member's type may name a member of a
+    /// bound's trait at the parameter through them (`core.check.trait`).
+    /// Like `super_dicts`, each comes after those that its own type names.
+    #[serde(default, skip_serializing_if = "terms::omit_empty")]
+    pub param_dicts: Vec<(Name, Bound)>,
     /// Its runtime members, the receiver written as the type parameter
     /// `Self` (`core.syntax.decls`).
     #[serde(default)]

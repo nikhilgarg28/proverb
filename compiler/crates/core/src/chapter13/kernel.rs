@@ -192,6 +192,52 @@ pub fn super_dicts_at(t: &super::TraitDecl, recv: &Ty, args: &[Ty]) -> Vec<Bound
     t.super_dicts.iter().map(|b| b.subst(&sigma)).collect()
 }
 
+/// The bounds of `t`'s parameters whose dictionaries its interface takes, at
+/// the receiver `recv` and the trait's arguments `args`, each with the
+/// argument it is a bound of (`TraitDecl.paramDictsAt`).
+fn param_dicts_at(t: &super::TraitDecl, recv: &Ty, args: &[Ty]) -> Vec<(Ty, Bound)> {
+    if t.param_dicts.is_empty() {
+        return vec![];
+    }
+    let mut sigma = vec![(Name::new("Self"), recv.clone())];
+    sigma.extend(t.params.iter().cloned().zip(args.iter().cloned()));
+    t.param_dicts
+        .iter()
+        .map(|(p, b)| {
+            let at = sigma.iter().find(|(n, _)| n == p);
+            (at.map_or(Ty::Never, |(_, u)| u.clone()), b.subst(&sigma))
+        })
+        .collect()
+}
+
+/// The places of the dictionaries `dicts`, each given as its name and the
+/// names of those its type names, in an order that puts each after the
+/// others that its type names, otherwise as they are (`Kernel.dictOrder`): a
+/// bound's argument may be a parameter declared after the bounded one, as
+/// each trait's own are after `Self`.
+fn dict_order(dicts: &[(&str, Vec<&str>)]) -> Vec<usize> {
+    fn visit(dicts: &[(&str, Vec<&str>)], at: usize, fuel: usize, out: &mut Vec<usize>) {
+        if out.contains(&at) {
+            return;
+        }
+        if fuel > 0 {
+            for n in &dicts[at].1 {
+                if let Some(c) = dicts.iter().position(|(x, _)| x == n) {
+                    visit(dicts, c, fuel - 1, out);
+                }
+            }
+        }
+        if !out.contains(&at) {
+            out.push(at);
+        }
+    }
+    let mut out = vec![];
+    for at in 0..dicts.len() {
+        visit(dicts, at, dicts.len(), &mut out);
+    }
+    out
+}
+
 /// A substitution of type parameters and of index variables.
 type ParamSubst = (Vec<(Name, Ty)>, Vec<(String, Tm)>);
 
@@ -3788,7 +3834,7 @@ impl<'p> Impls<'p, '_> {
     }
 
     /// Direct bounds first, then inherited applications (`Kernel.boundSlots`).
-    fn bound_slots(&self, st: &mut Store, q: &TyParam) -> Vec<(Name, Bound)> {
+    pub(super) fn bound_slots(&self, st: &mut Store, q: &TyParam) -> Vec<(Name, Bound)> {
         let me = Ty::Param { name: q.name };
         let inherited = q.bounds.iter().flat_map(|b| self.closure_at(st, &me, b));
         let mut out: Vec<(Name, Bound)> = vec![];
@@ -6003,6 +6049,24 @@ impl<'p> Kernel<'p> {
         self.ev_dict(st, Walk::TOP, &e)
     }
 
+    /// The dictionary of the bound `s` of the parameter `p` of the trait `t`
+    /// that an implementation `i` gives: its argument evidence's, followed
+    /// along the way to `s` (`core.check.evidence`).
+    pub fn param_dict(
+        &self,
+        st: &mut Store,
+        t: &super::TraitDecl,
+        i: &super::Impl,
+        p: &str,
+        s: &Bound,
+    ) -> Option<Tm> {
+        let q = t.param_decls.iter().find(|q| q.name == p)?;
+        let given = evidence_for(&t.param_decls, &i.argument_evidence);
+        let (_, es) = given.iter().find(|(n, _)| n == p)?;
+        let e = self.impls().slot_ev(st, q, es, s)?;
+        self.ev_dict(st, Walk::TOP, &e)
+    }
+
     /// The dictionary evidence gives (`Kernel.evDict`,
     /// `core.check.evidence`): a bound's one dictionary variable for its
     /// trait at the end of the path, whatever the path; a type's key,
@@ -7819,23 +7883,52 @@ impl<'p> Kernel<'p> {
                         .collect();
                     // a supertrait's dictionary is the slot of that
                     // application among the parameter's bounds
-                    let supers: Vec<_> = super_dicts_at(t, &me, &b.args)
+                    let supers = super_dicts_at(t, &me, &b.args);
+                    let supers = supers.iter().map(|s| {
+                        let slot = slots
+                            .iter()
+                            .find(|(_, o)| o.r#trait == s.r#trait && o.args == s.args)
+                            .map_or(s.r#trait, |(k, _)| *k);
+                        Some(dict_name(&a.name, &slot))
+                    });
+                    // an argument's dictionary is the slot of its own
+                    // bound; a bound carries no evidence for an argument
+                    // that is no parameter
+                    let taken: Vec<Option<String>> = param_dicts_at(t, &me, &b.args)
                         .iter()
-                        .map(|s| {
-                            let slot = slots
-                                .iter()
-                                .find(|(_, o)| o.r#trait == s.r#trait && o.args == s.args)
-                                .map_or(s.r#trait, |(k, _)| *k);
-                            mk::var(st, &dict_name(&a.name, &slot))
+                        .map(|(u, s)| match u {
+                            Ty::Param { name } => {
+                                let key = self.bound_key(st, name, &s.r#trait, &s.args);
+                                Some(dict_name(name, &key))
+                            }
+                            _ => None,
                         })
+                        .chain(supers)
                         .collect();
                     let model = mk::var(st, &model_name(&a.name));
                     let models: Vec<_> = std::iter::once(model).chain(args).chain(assocs).collect();
-                    dicts.push((dict_name(&a.name, &key), t, models, supers));
+                    dicts.push((dict_name(&a.name, &key), t, models, taken));
                 }
             }
         }
-        for (name, t, models, supers) in dicts {
+        // only a parameter's dictionary can come too late: the slots of one
+        // parameter are in order
+        let order: Vec<usize> = if dicts.iter().all(|(_, t, ..)| t.param_dicts.is_empty()) {
+            (0..dicts.len()).collect()
+        } else {
+            let named: Vec<(&str, Vec<&str>)> = dicts
+                .iter()
+                .map(|(x, _, _, taken)| {
+                    (
+                        x.as_str(),
+                        taken.iter().flatten().map(String::as_str).collect(),
+                    )
+                })
+                .collect();
+            dict_order(&named)
+        };
+        for at in order {
+            let (name, t, models, taken) = &dicts[at];
             let interface = if !t.marked_params.is_empty() || !t.marked_assocs.is_empty() {
                 // All type variables precede dictionaries. Infer the levels
                 // under that prefix rather than asking for this same scope.
@@ -7846,13 +7939,20 @@ impl<'p> Kernel<'p> {
                     level_params: 2 * vars.len() as u32,
                 });
                 prefix
-                    .interface_at(st, t, &models, &[])
+                    .interface_at(st, t, models, &[])
                     .unwrap_or_else(|| mk::unrepresented(st, "invalid interface levels"))
             } else {
                 t.interface
             };
-            let ty = apps(st, interface, models.into_iter().chain(supers));
-            out.push((name, LogicalTy::Ty { r#type: ty }));
+            let taken: Vec<Tm> = taken
+                .iter()
+                .map(|x| match x {
+                    Some(x) => mk::var(st, x),
+                    None => mk::unrepresented(st, "the evidence for a bound's argument"),
+                })
+                .collect();
+            let ty = apps(st, interface, models.iter().copied().chain(taken));
+            out.push((name.clone(), LogicalTy::Ty { r#type: ty }));
         }
         (out, 2 * vars.len() as u32)
     }

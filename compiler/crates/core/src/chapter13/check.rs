@@ -5898,6 +5898,21 @@ fn trait_bounds_ok(k: &Kernel<'_>, st: &mut Store, t: &super::TraitDecl) -> Chk<
                 )
             }
         }
+        // and of its parameters' bounds
+        for (p, s) in &t.param_dicts {
+            let bounds: Vec<_> = (t.param_decls.iter().filter(|q| q.name == *p))
+                .flat_map(|q| k.impls().bound_slots(st, q))
+                .collect();
+            need!(
+                bounds
+                    .iter()
+                    .any(|(_, b)| b.r#trait == s.r#trait && b.args == s.args),
+                Rule::CheckTrait,
+                "{}'s interface takes a dictionary of {} for {p}, which is not its bound",
+                t.name,
+                s.r#trait
+            );
+        }
         Ok(())
     })(st)
     .map_err(|e| e.or_decl(&t.name))
@@ -6036,7 +6051,9 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, i: &super::Impl) -> Chk<()> {
             // associated type of a trait above it is the one this evidence
             // leads to
             let lead = super::kernel::lead(st, t);
-            let evs = [(Name::new("Self"), vec![super::kernel::self_ev(st, i)])];
+            // the arguments meet the parameters' bounds by theirs
+            let mut evs = vec![(Name::new("Self"), vec![super::kernel::self_ev(st, i)])];
+            evs.extend(super::kernel::evidence_for(&t.param_decls, &i.argument_evidence));
             let at = |st: &mut Store, u: &Ty| {
                 under.impls().subst_ty_ev(st, &sigma, &terms, &evs, &lead, u)
             };
@@ -6167,6 +6184,19 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, i: &super::Impl) -> Chk<()> {
                 .collect();
             let args:Vec<_> = i.args.iter().map(|u| under.model_image(st, u)).collect();
             let mut dicts = vec![];
+            // that of a parameter's bound is the one the argument's evidence
+            // gives
+            for (p, s) in &t.param_dicts {
+                let Some(w) = under.param_dict(st, t, i, p, s) else {
+                    fail!(
+                        Rule::CheckEvidence,
+                        "the implementation of {} has no evidence for the bound {} of {p}",
+                        i.r#trait,
+                        s.r#trait
+                    )
+                };
+                dicts.push(w);
+            }
             // each supertrait dictionary the interface takes is the one its
             // evidence gives, followed from the trait's own supertraits
             for s in super::kernel::super_dicts_at(t, &i.ty, &i.args) {
