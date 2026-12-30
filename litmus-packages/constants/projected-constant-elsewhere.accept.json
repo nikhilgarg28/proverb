@@ -1,0 +1,16 @@
+{
+  "question": "May a function body, a contract and an implementation with known types use a constant of an associated type of a type parameter?",
+  "spec": [
+    "const.impl.projected",
+    "core.check.trait.acyclic"
+  ],
+  "rfc": "0210",
+  "entry": "app",
+  "unparsed": {
+    "app/src/main.prvb": "a trait constant without a value awaits its grammar"
+  },
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "trait Int { const BITS: u32; type Unsigned: Int; }\nstruct Bits32 {}\nstruct Signed32 {}\nimpl Int for Bits32 { const BITS: u32 = 32; type Unsigned = Bits32; }\nimpl Int for Signed32 { const BITS: u32 = <Self::Unsigned as Int>::BITS; type Unsigned = Bits32; }\nfn width<C: Int>() -> (r: u32) gives(@(r === <C::Unsigned as Int>::BITS)) { <C::Unsigned as Int>::BITS }\nfn main() -> u32 { if width<Signed32>() == 32 { 0 } else { 1 } }\n"
+  }
+}
