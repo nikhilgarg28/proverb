@@ -307,7 +307,7 @@ fn same_runtime_header(
     }
     macro_rules! compare {
         ($($field:ident),+ ; $($param:ident),+ $(,)?) => {{
-            let t::TypedDecl { kind, paths, tys, terms, type_impls, strategies, $($field),+ } = a;
+            let t::TypedDecl { kind, paths, tys, terms, type_impls, strategies, drops: _, undropped: _, $($field),+ } = a;
             let (t::DeclKind::Fn(f), t::DeclKind::Fn(g)) = (kind, &b.kind) else {
                 return false;
             };
@@ -501,17 +501,33 @@ impl Snapshot {
     }
 }
 
+/// How many functions may be elaborated before the logic of their program is
+/// admitted. Each keeps its terms in a store of its own until then.
+const AHEAD: usize = 1 << 16;
+
+/// Publishes what [`deliver`] left to its body, once: another call finds
+/// nothing left.
+pub(super) type Rest<'a, S> = &'a mut dyn FnMut(&mut Store, &mut S) -> R<()>;
+
 /// Schedule only missing inputs. The same ordered reducer sees fresh and
 /// retained declarations in source order, including the first error.
-pub(super) fn deliver(
+///
+/// Nothing logical depends on a function, so in a program without a last
+/// revision `sink` first gets all other declarations. Then `body` runs while
+/// workers elaborate the functions, which it gets from its `Rest`, in source
+/// order too. An error of any declaration goes before one of the body.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn deliver<S, T>(
     st: &mut Store,
+    sink: &mut S,
     env: &Env,
     decls: &[impl Tree],
     threads: usize,
     ids: Option<&Identities>,
     replay: Option<Replay<'_>>,
-    mut publish: impl FnMut(usize, Elaborated) -> R<()>,
-) -> R<()> {
+    mut publish: impl FnMut(&mut S, usize, Elaborated) -> R<()>,
+    body: impl FnOnce(&mut Store, &mut S, Rest<'_, S>) -> R<T>,
+) -> R<T> {
     let resolve = |i: usize| {
         let d = decls[i].borrow();
         ids.and_then(|ids| ids.of(proverb_resolve::FileId(d.file), d.node.0))
@@ -574,28 +590,31 @@ pub(super) fn deliver(
             ready.push(hit);
         }
     }
-    let count = if previous.is_some() {
-        missing.len()
-    } else {
-        decls.len()
-    };
-    let index = |j: usize| if previous.is_some() { missing[j] } else { j };
+    let retained = previous.is_some();
+    let mut late = Vec::new();
+    if !retained {
+        let function = |&i: &usize| matches!(decls[i].borrow().kind, t::DeclKind::Fn(_));
+        (late, missing) = (0..decls.len()).partition(function);
+    }
+    let count = missing.len() + late.len();
+    let mut body = Some(body);
     let mut next = FxMap::default();
     if cache.is_some() {
         next.reserve(decls.len());
     }
     let mut headers = slots.as_mut().map(|s| std::mem::take(&mut s.signatures));
     let headed = headers.is_some() || known.is_some();
+    let staged = slots.as_ref();
     let mut header = |i: usize| match (&mut headers, &mut known) {
         (Some(headers), _) => std::mem::take(&mut headers[i]),
         (None, Some(headers)) => headers.remove(&resolve(i)).unwrap_or_default(),
         (None, None) => Header::default(),
     };
-    let mut cursor = 0;
     let tracking = cache.is_some();
-    let mut advance = |st: &mut Store, mut fresh: Option<Lowering>, end: usize| -> R<()> {
-        while cursor < end {
-            let (own, mut item, dependencies) = if let Some(job) = fresh.take() {
+    // Publish the declaration at `cursor`, elaborated as `fresh` or retained.
+    let mut settle =
+        |st: &mut Store, sink: &mut S, cursor: usize, fresh: Option<Lowering>| -> R<()> {
+            let (own, mut item, dependencies) = if let Some(job) = fresh {
                 job
             } else {
                 match ready[cursor]
@@ -605,6 +624,7 @@ pub(super) fn deliver(
                     Ready::Lowered(product) => product.1,
                     Ready::Retained(mut entry, output) => {
                         publish(
+                            sink,
                             cursor,
                             output.map_or_else(|| entry.output.clone(), |item| item.1),
                         )
@@ -619,8 +639,7 @@ pub(super) fn deliver(
                         entry.position = cursor;
                         entry.header = header(cursor);
                         next.insert(resolve(cursor), entry);
-                        cursor += 1;
-                        continue;
+                        return Ok(());
                     }
                 }
             };
@@ -640,12 +659,13 @@ pub(super) fn deliver(
                     }),
                 );
             }
-            publish(cursor, item).map_err(|e| e.in_file(decls[cursor].borrow().file))?;
-            cursor += 1;
+            publish(sink, cursor, item).map_err(|e| e.in_file(decls[cursor].borrow().file))
+        };
+    if retained {
+        for i in 0..missing.first().copied().unwrap_or(decls.len()) {
+            settle(st, sink, i, None)?;
         }
-        Ok(())
-    };
-    advance(st, None, if count == 0 { decls.len() } else { index(0) })?;
+    }
     // Deferred jobs need the same immutable terms as early jobs, and so does
     // an edit of this revision, also when every declaration was known.
     // Retained products already published into st are not inputs.
@@ -654,27 +674,61 @@ pub(super) fn deliver(
         *st = Store::over_sealed(base.clone());
         terms = Some(base);
     }
+    let mut made = None;
     if let Some(shared) = terms.clone().filter(|_| count != 0) {
-        proverb_work::ordered(
-            count,
+        let lower = |i: usize| {
+            let bindings = match staged.map(|s| &s.slots[i]) {
+                Some(Prepared::Fresh(cell)) => cell.lock().unwrap().take(),
+                _ => None,
+            };
+            lower(&shared, env, decls[i].borrow(), bindings, tracking)
+        };
+        let mut at = 0;
+        let first = proverb_work::ordered(
+            missing.len(),
             threads,
-            |j| {
-                let bindings = match slots.as_ref().map(|s| &s.slots[index(j)]) {
-                    Some(Prepared::Fresh(cell)) => cell.lock().unwrap().take(),
-                    _ => None,
-                };
-                lower(&shared, env, decls[index(j)].borrow(), bindings, tracking)
-            },
+            |j| lower(missing[j]),
             |j, result| {
-                let end = if j + 1 < count {
-                    index(j + 1)
-                } else {
-                    decls.len()
-                };
-                advance(st, Some(result?), end)
+                at = missing[j];
+                settle(st, sink, at, Some(result?))?;
+                if retained {
+                    for i in at + 1..missing.get(j + 1).copied().unwrap_or(decls.len()) {
+                        settle(st, sink, i, None)?;
+                    }
+                }
+                Ok(())
             },
-        )?;
+        );
+        if let Err(error) = first {
+            // a function before it can have an error too
+            let before = late.partition_point(|&i| i < at);
+            proverb_work::ordered(
+                before,
+                threads,
+                |j| lower(late[j]),
+                |j, result| settle(st, sink, late[j], Some(result?)),
+            )?;
+            return Err(error);
+        }
+        made = Some(proverb_work::beside(
+            late.len(),
+            threads,
+            AHEAD,
+            |j| lower(late[j]),
+            |results| {
+                let mut results = Some(results);
+                let mut rest = |st: &mut Store, sink: &mut S| {
+                    for (j, result) in results.take().into_iter().flatten() {
+                        settle(st, sink, late[j], Some(result?))?;
+                    }
+                    Ok(())
+                };
+                let made = (body.take().unwrap())(st, sink, &mut rest);
+                rest(st, sink).map(|()| made)
+            },
+        )?);
     }
+    let made = made.unwrap_or_else(|| (body.take().unwrap())(st, sink, &mut |_, _| Ok(())));
     if let Some(cache) = cache {
         cache.streamed = streamed;
         cache.early = early;
@@ -700,7 +754,7 @@ pub(super) fn deliver(
             items: next,
         });
     }
-    Ok(())
+    made
 }
 
 #[cfg(test)]
@@ -730,12 +784,14 @@ mod tests {
         for (tree, hits) in [(&first, 0), (&first, 1), (&independent, 1)] {
             deliver(
                 &mut st,
+                &mut (),
                 &env,
                 std::slice::from_ref(tree),
                 1,
                 None,
                 Some((&mut cache).into()),
-                |_, _| Ok(()),
+                |_, _, _| Ok(()),
+                |st, sink, rest| rest(st, sink),
             )
             .unwrap();
             assert_eq!(cache.counts(), (hits, 1 - hits));
@@ -750,6 +806,64 @@ mod tests {
             assert!(Arc::ptr_eq(tree, &item.input));
         }
         assert_eq!(Arc::strong_count(&first), 1);
+    }
+
+    #[test]
+    fn the_first_error_in_source_order_is_reported() {
+        let target = proverb_target::Target::host();
+        let std = StdPrefix::new(target, 1);
+        let prefix = TypesPrefix::new(&std, 1);
+        let source = "fn a() -> u32 { 1u32 }\nstruct S { n: u32 }\n\
+            fn b() -> u32 { 2u32 }\nstruct T { n: u32 }";
+        let sources = PackageSource::from_example(source);
+        let parsed = parse_all(&sources, 1);
+        let resolved = resolve_beside(&std, sources, parsed, 1);
+        let (checked, _) = check_for_export(&prefix, &resolved, 1, target, None);
+        let trees = proverb_types::typed_out::into_trees(&resolved, checked);
+        let decls: Vec<_> = trees.into_iter().map(|(_, d)| d.unwrap()).collect();
+        assert_eq!(decls.len(), 4);
+        let functions: Vec<bool> = decls
+            .iter()
+            .map(|d| matches!(d.kind, t::DeclKind::Fn(_)))
+            .collect();
+        let failed = |what: &'static str| super::super::unsupported::<()>(t::NodeId(0), what);
+        // which declarations fail, and whether the body does
+        for (bad, threads) in (0..32).flat_map(|bad| [(bad, 1), (bad, 3)]) {
+            let mut st = c::new_store();
+            let env = Env::of(&mut st, 64, &decls);
+            let mut seen = vec![];
+            let got = deliver(
+                &mut st,
+                &mut seen,
+                &env,
+                &decls,
+                threads,
+                None,
+                None,
+                |seen: &mut Vec<usize>, i, _| {
+                    seen.push(i);
+                    match bad >> i & 1 {
+                        0 => Ok(()),
+                        _ => failed(["0", "1", "2", "3"][i]),
+                    }
+                },
+                |st, seen, rest| {
+                    // what is not a function is here already
+                    assert!(seen.iter().all(|&i| !functions[i]));
+                    if bad >> 4 == 1 {
+                        return failed("body");
+                    }
+                    rest(st, seen)
+                },
+            );
+            let first = (0..4).find(|i| bad >> i & 1 == 1).map(|i| i.to_string());
+            let first = first.or((bad >> 4 == 1).then(|| "body".into()));
+            assert_eq!(got.err().map(|e| e.construct.to_string()), first);
+            if bad == 0 {
+                seen.sort();
+                assert_eq!(seen, [0, 1, 2, 3]);
+            }
+        }
     }
 
     #[test]

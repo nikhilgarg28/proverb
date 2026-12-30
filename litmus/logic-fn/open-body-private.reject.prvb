@@ -1,0 +1,6 @@
+//~ question: May the body of a public open logic fn read a private field?
+//~ spec: logic.fn.open.privacy
+//~ rfc: 0063
+
+pub struct Range { low: u32 }
+pub open logic fn starts(r: Snap<Range>) -> Prop { r.low === 0 } //~ error[P0257]: the open body of `starts` names the private field `low`

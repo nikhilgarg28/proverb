@@ -141,6 +141,13 @@ pub struct AdtSig {
     /// May be constructed for an omitted contract entry.
     #[serde(default)]
     pub ambient: bool,
+    /// `#[derive(Drop)]`: its implementation of `Drop` is worked out from its
+    /// fields (`values.drop.derive`)
+    #[serde(default)]
+    pub derives_drop: bool,
+    /// `foundation::perm::Merged` (`perm.merged`).
+    #[serde(default)]
+    pub merged: bool,
     /// declared `#[derive(Literal)]`: a constant may be of it
     /// (`types.class.literal`)
     #[serde(default)]
@@ -362,6 +369,9 @@ pub struct FnSig {
     /// compiled program (`fn.erase`, RFC 0080).
     #[serde(default)]
     pub erase: bool,
+    /// `open logic fn` (`logic.fn.open`): proof search sees its body.
+    #[serde(default)]
+    pub open: bool,
     pub owner: Option<ImplId>,
     pub self_ty: Option<Ty>,
     pub trait_owner: Option<ItemId>,
@@ -843,6 +853,72 @@ pub struct Sigs {
 const STATIC_MUT: &str = "mem.static_mut";
 
 impl Sigs {
+    /// Whether a type of this kind is a `Merged` (`perm.merged`).
+    pub(crate) fn merged(&self, kind: Kind) -> bool {
+        matches!(kind, Kind::Adt(id, _) if self.adts.get(&id).is_some_and(|adt| adt.merged))
+    }
+
+    /// These signatures with their types numbered in the order the
+    /// declarations name them, and what numbers the types of a body, made
+    /// here or in the body's own arena, after those. How types are numbered depends on when each was made,
+    /// which differs between a program collected with the library and one
+    /// collected after it, so tests that compare the two renumber both.
+    #[doc(hidden)]
+    pub fn renumbered(&self) -> (Sigs, impl FnMut(&Interner, &[Ty]) -> Vec<Ty>) {
+        let mut out = self.clone();
+        let from = self.interner.clone();
+        let in_order = |ids: &mut dyn Iterator<Item = &ItemId>| {
+            let mut ids: Vec<ItemId> = ids.copied().collect();
+            ids.sort_by_key(|id| id.0);
+            ids
+        };
+        let mut into = Interner::default();
+        let mut memo = FastMap::default();
+        let mut mv = |t: Ty| into.import(&from, t, &mut memo);
+        for id in in_order(&mut self.adts.keys()) {
+            if let Some(adt) = out.adts.get_mut(&id) {
+                adt.map_types(&mut mv);
+            }
+        }
+        for i in 0..self.fns.len() {
+            if let Some(f) = out.fns.get_mut(i) {
+                f.map_types(&mut mv);
+            }
+        }
+        for i in 0..self.impls.len() {
+            if let Some(imp) = out.impls.get_mut(i) {
+                imp.map_types(&mut mv);
+            }
+        }
+        for id in in_order(&mut self.traits.keys()) {
+            if let Some(tr) = out.traits.get_mut(&id) {
+                tr.map_types(&mut mv);
+            }
+        }
+        for id in in_order(&mut self.values.keys()) {
+            if let Some(t) = out.values.get_mut(&id) {
+                *t = mv(*t);
+            }
+        }
+        for id in in_order(&mut self.props.keys()) {
+            if let Some(prop) = out.props.get_mut(&id) {
+                prop.map_types(&mut mv);
+            }
+        }
+        for &(t, file, node) in &from.written {
+            let t = into.import(&from, t, &mut memo);
+            Store::written(&mut into, t, file, node);
+        }
+        out.interner = into.clone();
+        let of_body = move |local: &Interner, types: &[Ty]| {
+            let (global, mut memo) = (&from, FastMap::default());
+            let from = crate::ty::View { global, local };
+            let mut mv = |t: &Ty| crate::ty::import_type(&mut into, from, *t, &mut memo);
+            types.iter().map(&mut mv).collect()
+        };
+        (out, of_body)
+    }
+
     /// The default of a type parameter that a declaration of `file` lists.
     /// Only one that is written is a read of that declaration.
     pub(crate) fn default_of(&self, file: FileId, parameter: &Generic) -> Option<Ty> {
@@ -2157,8 +2233,12 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             .is_some()
         {
             self.missing_arguments(id, &parameters, written, given, list);
+            for (argument, parameter) in args.iter_mut().zip(&parameters).skip(given) {
+                if parameter.default.is_none() {
+                    *argument = self.interner.mk(Kind::Error);
+                }
+            }
         }
-        args.resize_with(wanted, || self.interner.mk(Kind::Unknown));
         let l = self.interner.mk_list(&args);
         let full = self.mk(Kind::Adt(id, l));
         self.note_filled(reference, &parameters, &args, given, full);
@@ -3787,6 +3867,8 @@ pub(crate) struct DeclaredClass {
     pub phantom: bool,
     /// May be constructed for an omitted contract entry.
     pub ambient: bool,
+    /// `#[derive(Drop)]` (`values.drop.derive`)
+    pub derives_drop: bool,
     /// `#[derive(Literal)]` (`types.class.literal`)
     pub literal: bool,
     pub span: Option<Span>,
@@ -3815,11 +3897,12 @@ pub(crate) fn declared_class(reader: &Reader<'_>, id: ItemId) -> DeclaredClass {
         let Some(path) = bound.child(K::PathType) else {
             continue;
         };
-        match last_segment(path)
-            .and_then(|n| reader.def(file, n.index()))
-            .and_then(|d| std_name(Some(d)))
-            .map(|(name, _, _)| name)
-        {
+        let def = last_segment(path).and_then(|n| reader.def(file, n.index()));
+        if let Some(Def::Item(id)) = def {
+            class.derives_drop |= !bang && reader.is_lang(id, "drop");
+            continue;
+        }
+        match def.and_then(|d| std_name(Some(d))).map(|(name, _, _)| name) {
             Some("Copy") => class.copy = true,
             Some("Discard") if bang => class.not_discard = true,
             Some("Logical") => class.logical = true,
@@ -4307,13 +4390,14 @@ fn finish(mut sigs: Sigs, resolved: &Resolved) -> Sigs {
         let target = lower.ty(target);
         sigs.foreign_aliases.insert(id, target);
     }
+    sigs.drop_trait = resolved.world.lang_item("drop");
+    crate::dropping::derive(&mut sigs, resolved);
     inherit_bounds(&mut sigs, resolved);
     sigs.model_trait = resolved.world.lang_item("model");
     sigs.typed_trait = resolved.world.lang_item("typed");
     sigs.one_thread = resolved.world.lang_item("one_thread");
     runtime_parameters_in_logic(&mut sigs);
     sigs.list_adt = resolved.world.lang_item("list");
-    sigs.drop_trait = resolved.world.lang_item("drop");
     sigs.unreachable = resolved.world.lang_item("unreachable");
     sigs
 }
@@ -4814,6 +4898,7 @@ fn data(
         logical,
         phantom,
         ambient,
+        derives_drop,
         literal,
         span: class_span,
     } = declared_class(reader, id);
@@ -4988,6 +5073,8 @@ fn data(
             logical,
             phantom,
             ambient,
+            derives_drop,
+            merged: reader.is_lang(id, "perm.merged"),
             literal,
             class_span: class_span.unwrap_or(item.name_span),
             logical_tys,
@@ -5554,6 +5641,7 @@ impl ImplSig {
         }
         map_bounds(&mut self.bounds, &mut self.equalities, mv);
         self.associated.iter_mut().for_each(|a| a.map_types(mv));
+        self.inherited.iter_mut().for_each(|(_, t)| *t = mv(*t));
     }
 }
 
@@ -6020,6 +6108,7 @@ fn constant_fn(
             .map(|t| t.span()),
         logic,
         erase: false,
+        open: false,
         owner: owner.map(|(id, _)| id),
         self_ty: imp.map(|i| i.self_ty),
         trait_owner: None,
@@ -6461,6 +6550,7 @@ fn function(
         ret_span,
         logic,
         erase: proverb_resolve::erase_attr(n, text),
+        open: n.child(K::OpenMark).is_some(),
         owner,
         self_ty,
         trait_owner: None,

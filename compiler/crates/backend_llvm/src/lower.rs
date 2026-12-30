@@ -638,7 +638,7 @@ impl Lower<'_> {
                     unreachable!()
                 };
                 let t = *t;
-                let abi = Abi::new(self.p, self.layouts, ps, t, false);
+                let abi = Abi::pointer(self.p, self.layouts, ps, t);
                 let args = self.args(args);
                 self.call(&p.v, &abi, t, &args)
             }

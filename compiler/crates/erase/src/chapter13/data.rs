@@ -74,6 +74,13 @@ fn common(cx: &Cx<'_>, r#trait: &str, member: &str, e: &c::Ev) -> Option<Common>
     if params.len() != lead.len() + own.len() || !cx.shares_any(g, &sig) {
         return None;
     }
+    // One body can't borrow a `Merged` whose parts lie apart.
+    let borrows_merged = |q: &(String, (c::Mode, Ty))| {
+        q.1.0 != c::Mode::Val && cx.may_overlap(&q.1.1, &vec![], &vec![], params)
+    };
+    if sig.params.iter().any(borrows_merged) {
+        return None;
+    }
     let tables = |p: &c::TyParam| -> Vec<_> {
         let of = bound_refs(cx, p).into_iter();
         of.map(|b| (b.r#trait, b.args)).collect()

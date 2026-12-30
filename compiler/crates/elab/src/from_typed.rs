@@ -19,6 +19,7 @@
 //! [`Unsupported`]; nothing is guessed.
 
 use proverb_core::chapter13::List;
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use proverb_core::chapter13::lookup::{Named, declared, name_key};
@@ -34,6 +35,7 @@ use proverb_core::chapter13::error::{Unfound, Why};
 use proverb_store::terms::Store;
 use proverb_typed as t;
 
+mod apart;
 mod arrays;
 mod binding;
 mod by_form;
@@ -51,6 +53,7 @@ mod equations;
 
 mod fuel;
 mod holes;
+mod index_bound;
 mod laws;
 
 /// Whether the hole `id` stands for a written proof met along the rewrites
@@ -71,8 +74,10 @@ mod found;
 mod logic;
 mod model_params;
 mod no_snapshot;
+mod open_bodies;
 mod opening;
 mod order;
+mod powers;
 mod projection;
 mod props;
 mod quotient;
@@ -92,6 +97,7 @@ mod used_params;
 mod visit;
 mod writes;
 
+use apart::{Parts as HeldParts, PlaceGroup};
 use found::{Found, Matched};
 use ranges::Values;
 use rows::Rows;
@@ -122,6 +128,9 @@ pub struct Member {
 pub struct StructFields {
     #[serde(default)]
     ambient: bool,
+    /// `Merged` (`perm.merged`).
+    #[serde(default)]
+    merged: bool,
     /// Its index parameters not typed by an opaque index type, which
     /// only a written annotation can supply.
     #[serde(default)]
@@ -204,7 +213,7 @@ pub struct Env {
     /// The structs and enums as Core declares them, for deciding which
     /// values need a drop (`core.ctx.drop`).
     pub adts: (LayeredVec<c::StructDecl>, LayeredVec<c::EnumDecl>),
-    /// The `drop` function of each `Drop` implementation, by path
+    /// The `drop` of the trait `Drop` and of each implementation, by path
     /// (`core.check.drop-def`).
     pub drop_fns: LayeredSet<String>,
     /// Proof-only aggregates containing a typed snapshot record, transitively.
@@ -1446,9 +1455,11 @@ impl Env {
             let d = d.borrow();
             // A derived structural relation is the model's field-wise
             // definition (gen.derive.model.relations). A handwritten
-            // implementation with the same name remains opaque.
+            // implementation with the same name remains opaque. The body of
+            // an `open` one is for every proof to see (logic.fn.open).
             if let t::DeclKind::LogicFn(f) = &d.kind
                 && !f.attrs.structural_comparison
+                && !f.attrs.open
             {
                 self.source_logic
                     .insert(d.path_of(d.path).to_string(), false);
@@ -1835,6 +1846,10 @@ impl Env {
                         Some("fungible") => env.fungible = Some(path.to_string()),
                         Some("scope") => env.scope_trait = Some(path.to_string()),
                         Some("scope_mut") => env.scope_trait_mut = Some(path.to_string()),
+                        Some("drop") => {
+                            let own = tr.members.iter().map(|(_, m)| d.path_of(*m).to_string());
+                            env.drop_fns.extend(own);
+                        }
                         _ => {}
                     }
                     traits.push((d, tr));
@@ -2042,6 +2057,7 @@ impl Env {
                         path,
                         StructFields {
                             ambient: s.ambient,
+                            merged: s.merged,
                             value_indices: s.indices.iter().filter(|i| !i.opaque).count(),
                             indices: s.indices.len(),
                             sealed: s.sealed.clone(),
@@ -2266,9 +2282,31 @@ impl Env {
             .map(|&(d, i, _)| (d, i))
             .collect();
         let mut incomplete = vec![];
+        // The terms known by now, whether some are new, whether they are all,
+        // and whether they are, and none was made in want of another's.
+        let assoc_terms = |env: &Env, d: &t::TypedDecl, i: &t::ImplDecl| {
+            let known = env.assoc_terms.get(d.path_of(d.path));
+            let mut terms = known.cloned().unwrap_or_default();
+            let known = terms.len();
+            let waits = std::cell::Cell::new(false);
+            let tys = Types {
+                waits: Some(&waits),
+                ..Types::new(env, d)
+            };
+            for (n, u) in &i.assoc_tys {
+                if terms.iter().all(|(m, _)| m != n)
+                    && let Ok(t) = tys.type_arg_terms(d.node, *u)
+                {
+                    terms.push((n.clone(), t));
+                }
+            }
+            let (new, whole) = (terms.len() > known, terms.len() == i.assoc_tys.len());
+            (terms, new, whole, whole && !waits.get())
+        };
         let mut collect_witnesses = |env: &mut Env| {
             loop {
                 let mut found = vec![];
+                let before = incomplete.len();
                 pending.retain(|&(d, i, tr)| {
                     let Some(iface) = env.interfaces.get(d.path_of(tr.r#trait)) else {
                         // another trait's logic may name its associated types
@@ -2302,22 +2340,20 @@ impl Env {
                 let mut added = !found.is_empty() || !supers.is_empty();
                 env.witnesses.extend(found);
                 env.super_witnesses.extend(supers);
+                // Most wait for no other, so workers make them all first.
+                let first: &[(&t::TypedDecl, &t::ImplDecl)] = &incomplete[before..];
+                let made = |j: usize| assoc_terms(env, first[j].0, first[j].1);
+                let made = proverb_work::map_items(first.len(), threads, made);
+                let old = std::iter::repeat_with(|| None).take(before);
+                let mut made = old.chain(made.into_iter().map(Some));
                 incomplete.retain(|&(d, i)| {
-                    let path = d.path_of(d.path);
-                    let mut terms = env.assoc_terms.get(path).cloned().unwrap_or_default();
-                    let known = terms.len();
-                    let tys = Types::new(env, d);
-                    for (n, u) in &i.assoc_tys {
-                        if terms.iter().all(|(m, _)| m != n)
-                            && let Ok(t) = tys.type_arg_terms(d.node, *u)
-                        {
-                            terms.push((n.clone(), t));
-                        }
-                    }
-                    let whole = terms.len() == i.assoc_tys.len();
-                    if terms.len() > known {
+                    let made = made.next().expect("one for each");
+                    let alone = made.filter(|&(_, _, _, alone)| alone);
+                    let made = alone.unwrap_or_else(|| assoc_terms(env, d, i));
+                    let (terms, new, whole, _) = made;
+                    if new {
                         added = true;
-                        env.assoc_terms.insert(path.to_string(), terms);
+                        env.assoc_terms.insert(d.path_of(d.path).to_string(), terms);
                     }
                     !whole
                 });
@@ -2898,8 +2934,14 @@ pub enum SourceMessage {
     Unfound(Box<Unfound>),
     ArithmeticBound(Box<str>),
     /// No local of this type, written as the source would, is in scope
-    /// for a call's entry (`fn.contract.find`).
-    MissingEntry(Box<str>),
+    /// for a call's entry (`fn.contract.find`), which borrows it so.
+    MissingEntry(t::Mode, Box<str>),
+    /// The local of this type that would serve a call's entry already serves
+    /// another one (`fn.contract.find.choice`).
+    TakenEntry(Box<str>),
+    /// What a call takes from a `Merged`, a permission of this type among it,
+    /// is in no one of its sides (`perm.merged`).
+    SidesApart(Box<str>),
     /// A binding lent by `&mut` to an entry that is not declared `mut`
     /// (M1-137).
     NotMut(Box<str>),
@@ -2963,7 +3005,11 @@ impl SourceMessage {
             Self::NoHeldAtExit(_) => {
                 "the `using` block is left here without the permission its scope takes back".into()
             }
-            Self::MissingEntry(ty) => {
+            Self::TakenEntry(ty) => format!("this call needs two permissions of type `{ty}`"),
+            Self::SidesApart(ty) => format!(
+                "this call needs `{ty}` with other permissions, and no one side of the `Merged` has them all"
+            ),
+            Self::MissingEntry(_, ty) => {
                 format!("no local of type `{ty}` is in scope for this call")
             }
         }
@@ -3325,9 +3371,11 @@ struct Open<'a> {
     deciders: Vec<PendingDecider>,
     /// Declared propositions, whose conditions may.
     propositions: Vec<props::PendingProp>,
-    /// Contracts that do.
-    sigs: Vec<PendingSig>,
 }
+
+/// Gives the program its functions, and says which of their contracts leave
+/// proofs to the search.
+type Functions<'a> = &'a mut dyn FnMut(&mut Store, &mut c::Program) -> R<Vec<PendingSig>>;
 
 /// Local slot in the program being assembled. Proofs are filled before
 /// primitive signatures are prepended. The slot never enters a cache.
@@ -3645,6 +3693,7 @@ fn elaborate_with_reads(
                 }) => Some(c::OwnModel {
                     ty: c::tree::id(st, ty),
                     r#fn: r#fn.clone(),
+                    bounds: tys.bound_vars(r#fn),
                     form: form.clone(),
                 }),
                 Some(_) => return unsupported(d.node, "the model type of this struct"),
@@ -3652,6 +3701,7 @@ fn elaborate_with_reads(
             };
             let s = c::StructDecl {
                 c_abi: s.c_abi,
+                merged: s.merged,
                 model,
                 own,
                 name,
@@ -3667,7 +3717,7 @@ fn elaborate_with_reads(
                     .filter(|x| matches!(tys.d.ty(x.ty), t::Ty::Proof(_)))
                     .map(|x| x.name.clone())
                     .collect(),
-                plain: !s.linear && !s.drops,
+                plain: !s.linear && (!s.drops || s.derived_drop),
                 linear: s.linear,
                 copy: s.copy,
                 fields,
@@ -3678,6 +3728,7 @@ fn elaborate_with_reads(
                     .map(|f| f.name.clone())
                     .collect(),
                 drop: s.drop.map(|f| d.path_of(f).to_string()),
+                derived_drop: s.derived_drop,
                 phantom: s.phantom,
                 sealed: s.sealed.clone(),
                 align: s.align.as_ref().map(logic::core_len),
@@ -3704,10 +3755,11 @@ fn elaborate_with_reads(
                 name,
                 type_params: tys.ty_params(st, d.node, &e.type_params)?,
                 variants,
-                plain: !e.linear && !e.drops,
+                plain: !e.linear && (!e.drops || e.derived_drop),
                 linear: e.linear,
                 copy: e.copy,
                 drop: e.drop.map(|f| d.path_of(f).to_string()),
+                derived_drop: e.derived_drop,
                 union: e.union,
                 phantom: e.phantom,
             }))
@@ -3815,6 +3867,12 @@ fn elaborate_with_reads(
                             .filter(|n| super_assoc(n).is_some())
                             .map(c::Name::from),
                     )
+                    .collect(),
+                lent_assocs: iface
+                    .map_or(&tr.assocs, |i| &i.assocs)
+                    .iter()
+                    .filter(|n| t::lent_assoc(super_assoc(n).map_or(n, |(_, n)| n)))
+                    .map(c::Name::from)
                     .collect(),
                 maybe_local: tr.maybe_local,
                 maybe_local_assocs: (tr.assoc_decls.iter())
@@ -5306,89 +5364,195 @@ fn semantic_interface(
     Ok(Some((out, ind)))
 }
 
-pub(crate) fn elaborate_program_over<'b>(
+/// Whether `d` is an `open` logic fn with its body (`logic.fn.open`).
+fn is_open(d: &t::TypedDecl) -> bool {
+    matches!(&d.kind, t::DeclKind::LogicFn(f) if f.attrs.open && f.body.is_some())
+}
+
+pub(crate) fn elaborate_program_over<'b, 'd>(
     st: &mut Store,
     env: &Env,
-    decls: &[impl Tree],
+    decls: &'d [impl Tree],
     base: impl Into<c::kernel::Base<'b>>,
     threads: usize,
     ids: Option<&proverb_types::identity::Identities>,
     cache: Option<Replay<'_>>,
 ) -> R<(c::Program, Vec<FnOrigins>, Option<CheckedLogicEnv>)> {
     let library = base.into();
-    let base = library.program;
-    let mut p = c::Program {
-        pointer_width: Some(env.pointer_width),
-        scalar_align: env.scalar_align,
-        scope_trait: env.scope_trait.clone(),
-        scope_trait_mut: env.scope_trait_mut.clone(),
-        one_thread: env.one_thread.clone(),
-        ..Default::default()
-    };
-    let mut origins = Vec::new();
-    let mut prims = BTreeMap::new();
-    // A trait member's declaration gives its trait the member's signature.
-    let mut members: BTreeMap<String, rows::Declared> = BTreeMap::new();
-    let mut trait_sources = Vec::new();
-    let mut candidates = vec![];
-    let mut pending: Vec<Pending> = vec![];
-    let mut deciders: Vec<PendingDecider> = vec![];
     let mut computes = computes::Computes::new(env);
-    let mut propositions: Vec<props::PendingProp> = vec![];
-    let mut sigs: Vec<PendingSig> = vec![];
-    // Where each ready definition was declared, for errors found when
-    // they are admitted together.
-    let mut sites: BTreeMap<String, (u32, t::NodeId)> = BTreeMap::new();
-    // the logical members that restate their traits' contracts
-    let mut restated = vec![];
-    live::deliver(st, env, decls, threads, ids, cache, |i, elaborated| {
-        let d = decls[i].borrow();
+    let publish = |parts: &mut Parts<'d>, i: usize, elaborated| {
+        let d: &t::TypedDecl = decls[i].borrow();
         let identity = ids.and_then(|ids| ids.of(proverb_resolve::FileId(d.file), d.node.0));
         let defines = matches!(elaborated, Elaborated::Definitions(..));
         let rows = Rows::of(env, d, identity, elaborated)?;
-        if let Some(member) = rows.member {
-            members.insert(d.path_of(d.path).to_string(), member);
-        }
-        if defines {
-            let names = rows.definitions.iter().map(|def| def.name.clone());
-            sites.extend(names.map(|name| (name, (d.file, d.node))));
-        }
-        p.fns.extend(rows.fns);
-        if !rows.unfilled.signature.is_empty() {
-            // A restatement adapter occupies the preceding slot.
-            sigs.push(PendingSig {
-                slot: p.fns.len() - 1,
-                file: d.file,
-                holes: rows.unfilled.signature,
-            });
-        }
-        (rows.bodies.into_iter()).for_each(|body| p.bodies.push_shared(body));
-        p.statics.extend(rows.statics);
-        p.structs.extend(rows.structs);
-        p.enums.extend(rows.enums);
-        if let Some(row) = rows.r#trait {
-            trait_sources.push(d);
-            p.traits.push(row);
-        }
         if rows.r#impl.is_some()
             && let Some(same) = written_equality(env, d)
             && let Some(way) = computes.classical(&same.value)
         {
             return Err(does_not_compute((d.file, d.node), "same", &way));
         }
-        p.impls.extend(rows.r#impl.map(|(_, row)| row));
-        p.definitions.extend(rows.definitions);
-        restated.extend(rows.restated.map(|adapter| ((d.file, d.node), adapter)));
-        p.inductives.extend(rows.inductives);
-        p.bound.extend(rows.bound);
-        candidates.extend(rows.candidates.into_iter().map(|tr| (d, tr)));
-        origins.extend(rows.origins);
-        prims.extend(rows.prims);
-        pending.extend(rows.unfilled.definitions);
-        deciders.extend(rows.unfilled.decider);
-        propositions.extend(rows.unfilled.proposition);
+        parts.add(i, d, rows, defines);
         Ok(())
-    })?;
+    };
+    let mut parts = Parts::default();
+    let body = |st: &mut Store, parts: &mut Parts<'d>, rest: live::Rest<'_, Parts<'d>>| {
+        assemble(st, env, decls, library, threads, parts, rest)
+    };
+    live::deliver(
+        st, &mut parts, env, decls, threads, ids, cache, publish, body,
+    )
+}
+
+/// What the declarations of a program give its tables, in source order.
+#[derive(Default)]
+struct Parts<'d> {
+    fns: Vec<(String, c::FnSig)>,
+    bodies: Vec<c::SharedBody>,
+    /// with the place of the declaration that each comes from
+    statics: Vec<(usize, c::StaticDecl)>,
+    structs: Vec<c::StructDecl>,
+    enums: Vec<c::EnumDecl>,
+    traits: Vec<c::TraitDecl>,
+    trait_sources: Vec<&'d t::TypedDecl>,
+    /// A trait member's declaration gives its trait the member's signature.
+    members: BTreeMap<String, rows::Declared>,
+    impls: Vec<c::Impl>,
+    definitions: Vec<Definition>,
+    /// Where each ready definition was declared, for errors found when
+    /// they are admitted together.
+    sites: BTreeMap<String, (u32, t::NodeId)>,
+    /// the logical members that restate their traits' contracts
+    restated: Vec<((u32, t::NodeId), rows::Restated)>,
+    inductives: Vec<proverb_core::proof_kernel::Inductive>,
+    bound: Vec<(String, c::BoundDecl)>,
+    candidates: Vec<(&'d t::TypedDecl, c::TraitDecl)>,
+    /// with the place of the declaration that each comes from
+    origins: Vec<(usize, FnOrigins)>,
+    prims: BTreeMap<String, Arc<c::FnSig>>,
+    pending: Vec<Pending>,
+    deciders: Vec<PendingDecider>,
+    propositions: Vec<props::PendingProp>,
+    sigs: Vec<PendingSig>,
+}
+
+impl<'d> Parts<'d> {
+    fn add(&mut self, i: usize, d: &'d t::TypedDecl, rows: Rows, defines: bool) {
+        if let Some(member) = rows.member {
+            self.members.insert(d.path_of(d.path).to_string(), member);
+        }
+        if defines {
+            let names = rows.definitions.iter().map(|def| def.name.clone());
+            self.sites
+                .extend(names.map(|name| (name, (d.file, d.node))));
+        }
+        self.fns.extend(rows.fns);
+        if !rows.unfilled.signature.is_empty() {
+            // A restatement adapter occupies the preceding slot.
+            self.sigs.push(PendingSig {
+                slot: self.fns.len() - 1,
+                file: d.file,
+                holes: rows.unfilled.signature,
+            });
+        }
+        self.bodies.extend(rows.bodies);
+        self.statics
+            .extend(rows.statics.into_iter().map(|s| (i, s)));
+        self.structs.extend(rows.structs);
+        self.enums.extend(rows.enums);
+        if let Some(row) = rows.r#trait {
+            self.trait_sources.push(d);
+            self.traits.push(row);
+        }
+        self.impls.extend(rows.r#impl.map(|(_, row)| row));
+        self.definitions.extend(rows.definitions);
+        self.restated
+            .extend(rows.restated.map(|adapter| ((d.file, d.node), adapter)));
+        self.inductives.extend(rows.inductives);
+        self.bound.extend(rows.bound);
+        self.candidates
+            .extend(rows.candidates.into_iter().map(|tr| (d, tr)));
+        self.origins
+            .extend(rows.origins.into_iter().map(|o| (i, o)));
+        self.prims.extend(rows.prims);
+        self.pending.extend(rows.unfilled.definitions);
+        self.deciders.extend(rows.unfilled.decider);
+        self.propositions.extend(rows.unfilled.proposition);
+    }
+
+    /// Give `p` the functions, and get the contracts that leave proofs to
+    /// the search.
+    fn functions(&mut self, p: &mut c::Program) -> Vec<PendingSig> {
+        let before = p.fns.len();
+        p.fns.extend(mem::take(&mut self.fns));
+        (self.bodies.drain(..)).for_each(|body| p.bodies.push_shared(body));
+        let mut sigs = mem::take(&mut self.sigs);
+        sigs.iter_mut().for_each(|sig| sig.slot += before);
+        sigs
+    }
+}
+
+/// The program of these declarations, its logic admitted. `parts` has what
+/// is logical; the functions may come only with `rest`, so that workers can
+/// elaborate them meanwhile.
+fn assemble<'d>(
+    st: &mut Store,
+    env: &Env,
+    decls: &[impl Tree],
+    library: c::kernel::Base<'_>,
+    threads: usize,
+    parts: &mut Parts<'d>,
+    rest: live::Rest<'_, Parts<'d>>,
+) -> R<(c::Program, Vec<FnOrigins>, Option<CheckedLogicEnv>)> {
+    let base = library.program;
+    let mut p = c::Program {
+        pointer_width: Some(env.pointer_width),
+        scalar_align: env.scalar_align,
+        scope_trait: env.scope_trait.clone(),
+        scope_trait_mut: env.scope_trait_mut.clone(),
+        open: (decls.iter().map(|d| d.borrow()))
+            .filter(|d| is_open(d))
+            .map(|d| d.path_of(d.path).to_string())
+            .collect(),
+        one_thread: env.one_thread.clone(),
+        ..Default::default()
+    };
+    let mut sigs = parts.functions(&mut p);
+    let Parts {
+        statics,
+        structs,
+        enums,
+        traits,
+        trait_sources,
+        mut members,
+        impls,
+        definitions,
+        mut sites,
+        restated,
+        inductives,
+        bound,
+        candidates,
+        mut origins,
+        mut prims,
+        pending,
+        deciders,
+        propositions,
+        ..
+    } = mem::take(parts);
+    p.statics.extend(statics.iter().map(|(_, s)| s.clone()));
+    p.structs.extend(structs);
+    p.enums.extend(enums);
+    p.traits.extend(traits);
+    p.impls.extend(impls);
+    p.definitions.extend(definitions);
+    p.inductives.extend(inductives);
+    p.bound.extend(bound);
+    // The functions, and which contracts leave proofs to the search.
+    let mut functions = |st: &mut Store, p: &mut c::Program| -> R<Vec<PendingSig>> {
+        rest(st, parts)?;
+        let mut sigs = mem::take(&mut sigs);
+        sigs.extend(parts.functions(p));
+        Ok(sigs)
+    };
     let mut restated_sites = vec![];
     for (at, adapter) in restated {
         restated_sites.push((adapter.name.clone(), at));
@@ -5429,30 +5593,54 @@ pub(crate) fn elaborate_program_over<'b>(
         uses,
         deciders,
         propositions,
-        sigs,
     };
     logical_cycles(st, env, &p, &open, &sites)?;
     // A cycle is told through the definitions that the program writes.
     sites.extend(restated_sites);
     let late = late_inductives(&p, &open, base);
     let mut logic = None;
+    let mut sigs = None;
     if !p.snaps.is_empty()
         || !open.pending.is_empty()
         || !open.deciders.is_empty()
-        || !open.sigs.is_empty()
         || !open.propositions.is_empty()
+        || !sigs.insert(functions(st, &mut p)?).is_empty()
     {
+        let mut functions = |st: &mut Store, p: &mut c::Program| match sigs.take() {
+            Some(sigs) => Ok(sigs),
+            None => functions(st, p),
+        };
         let sources = Sources {
             sites: &sites,
             origins: &origins,
         };
         logic = Some(fill_definitions(
-            st, &mut p, open, library, env, &sources, &late, threads,
+            st,
+            &mut p,
+            open,
+            library,
+            env,
+            &sources,
+            &late,
+            threads,
+            &mut functions,
         )?);
     }
     // Filling admits them in such an order already.
     if logic.is_none() {
         in_admission_order(&mut p, base);
+    }
+    // What the functions gave takes its place among the rest.
+    let late = mem::take(parts);
+    members.extend(late.members);
+    prims.extend(late.prims);
+    origins.extend(late.origins);
+    origins.sort_by_key(|(i, _)| *i);
+    if !late.statics.is_empty() {
+        let mut statics = statics;
+        statics.extend(late.statics);
+        statics.sort_by_key(|(i, _)| *i);
+        *p.statics.make_mut() = statics.into_iter().map(|(_, s)| s).collect();
     }
     // Each published trait has one source, in the same order. Language
     // items bound to the prelude never enter this list. Member signatures
@@ -5472,6 +5660,7 @@ pub(crate) fn elaborate_program_over<'b>(
     fns.extend(prims.map(|(name, sig)| (name, Arc::unwrap_or_clone(sig))));
     fns.append(p.fns.make_mut());
     p.fns = fns.into();
+    let origins = origins.into_iter().map(|(_, o)| o).collect();
     Ok((p, origins, logic))
 }
 
@@ -5767,6 +5956,7 @@ fn declarations_of(p: &c::Program) -> c::Program {
         statics: p.statics.clone(),
         bound: p.bound.clone(),
         reserved: p.reserved.clone(),
+        open: p.open.clone(),
         scope_trait: p.scope_trait.clone(),
         scope_trait_mut: p.scope_trait_mut.clone(),
         one_thread: p.one_thread.clone(),
@@ -5787,6 +5977,7 @@ fn fill_definitions(
     sources: &Sources,
     late: &BTreeSet<String>,
     threads: usize,
+    functions: Functions<'_>,
 ) -> R<CheckedLogicEnv> {
     let Open {
         ready,
@@ -5794,7 +5985,6 @@ fn fill_definitions(
         uses,
         deciders,
         propositions,
-        sigs,
     } = open;
     // Admission reads the data and logic declarations. Keep client
     // executable bodies and signatures out of the temporary program.
@@ -6027,6 +6217,7 @@ fn fill_definitions(
         }
     }
     // Then the contracts, with every definition admitted.
+    let sigs = functions(st, p)?;
     let logic = k.logic();
     let mut k = k.finish();
     let fns = &p.fns;
@@ -6586,12 +6777,14 @@ pub fn pow2_lemma(pow: &str) -> String {
 struct Sources<'a> {
     /// The file and the declaration of each definition that has no holes.
     sites: &'a BTreeMap<String, (u32, t::NodeId)>,
-    origins: &'a [FnOrigins],
+    /// of the logic fns, each with its place
+    origins: &'a [(usize, FnOrigins)],
 }
 
 impl Sources<'_> {
     fn origin(&self, name: &str) -> Option<&FnOrigins> {
-        self.origins.iter().find(|o| o.name == name)
+        let mut origins = self.origins.iter().map(|(_, o)| o);
+        origins.find(|o| o.name == name)
     }
 
     fn failed_annotation(
@@ -7677,6 +7870,9 @@ struct Types<'a> {
     locals: Option<&'a [t::LocalDecl]>,
     /// The terms of the type arguments seen so far, where many are asked for.
     arguments: Option<&'a logic::ArgumentTerms>,
+    /// Set where the terms of an associated type were asked for and are not
+    /// known yet ([`Env::assoc_terms`]).
+    waits: Option<&'a std::cell::Cell<bool>>,
 }
 
 impl<'a> Types<'a> {
@@ -7687,6 +7883,7 @@ impl<'a> Types<'a> {
             reads: None,
             locals: None,
             arguments: None,
+            waits: None,
         }
     }
 
@@ -10066,7 +10263,24 @@ impl Types<'_> {
         }
     }
 
-    fn missing_entry(&self, node: t::NodeId, ty: t::TyId) -> Unsupported {
+    fn taken_entry(&self, node: t::NodeId, ty: t::TyId) -> Unsupported {
+        Unsupported {
+            node,
+            construct: "an entry that finds its permission taken".into(),
+            internal: false,
+            file: None,
+            diagnostic: Some(SourceError {
+                file: self.d.file,
+                code: crate::codes::PERMISSION_NOT_IN_SCOPE.0,
+                message: SourceMessage::TakenEntry(self.written(ty).into()),
+                help: "Only entries that borrow it with `&` can share one permission. \
+                       Pass another one with `# (..)`, or add it to this function's `needs`."
+                    .into(),
+            }),
+        }
+    }
+
+    fn missing_entry(&self, node: t::NodeId, ty: t::TyId, mode: t::Mode) -> Unsupported {
         Unsupported {
             node,
             construct: "a missing entry".into(),
@@ -10075,24 +10289,83 @@ impl Types<'_> {
             diagnostic: Some(SourceError {
                 file: self.d.file,
                 code: crate::codes::PERMISSION_NOT_IN_SCOPE.0,
-                message: SourceMessage::MissingEntry(self.written(ty).into()),
+                message: SourceMessage::MissingEntry(mode, self.written(ty).into()),
                 help: "Pass the value with `# (..)`, or add it to this function's `needs`.".into(),
             }),
         }
     }
 
+    /// What the `drop` of a value of type `of` gave is let go, though it must
+    /// be consumed (`values.drop.call`).
+    fn lost_give(&self, node: t::NodeId, of: t::TyId, gives: t::TyId, which: &str) -> Unsupported {
+        let (of, gives) = (self.written(of), self.written(gives));
+        Unsupported {
+            node,
+            construct: "an unconsumed linear value".into(),
+            internal: false,
+            file: None,
+            diagnostic: Some(SourceError {
+                file: self.d.file,
+                code: crate::codes::UNCONSUMED_LINEAR.0,
+                message: SourceMessage::Text(
+                    format!("the `drop` of `{of}` runs here and gives `{gives}`, {which}").into(),
+                ),
+                help: format!(
+                    "List `{gives}` in this function's `gives`, or pass it on to a call that takes it."
+                ),
+            }),
+        }
+    }
+
+    /// The error of a value of type `ty` that ends where what its `drop`
+    /// borrows is missing (`values.drop.call`), from that of the call.
+    fn unmet_drop(&self, mut e: Unsupported, ty: t::TyId) -> Unsupported {
+        if let Some(found) = &mut e.diagnostic
+            && let SourceMessage::MissingEntry(mode, needed) = &found.message
+        {
+            let borrow = if *mode == t::Mode::Mut { "&mut " } else { "&" };
+            let text = format!(
+                "a value of type `{}` is dropped here and its `drop` needs `{borrow}{needed}`",
+                self.written(ty)
+            );
+            found.message = SourceMessage::Text(text.into());
+            found.help =
+                "Add it to this function's `needs`, or move the value to where it is held.".into();
+        }
+        e
+    }
+
+    /// A logical argument of a type, for a message: a local by its name, a
+    /// number as it is.
+    fn written_index(&self, term: t::TermId) -> String {
+        match (&self.d.term(term).kind, &self.d.kind) {
+            (t::ExprKind::Lit(t::Lit::Int(n)), _) => n.clone(),
+            (t::ExprKind::Local(l), t::DeclKind::Fn(f) | t::DeclKind::LogicFn(f)) => {
+                f.locals[l.0 as usize].name.clone()
+            }
+            _ => "_".into(),
+        }
+    }
+
     /// `ty` as the source writes it, for a message: a declared type by
-    /// its own name, with its type arguments.
+    /// its own name, with its arguments.
     fn written(&self, ty: t::TyId) -> String {
         let list = |tys: &[t::TyId]| tys.iter().map(|&t| self.written(t)).collect::<Vec<_>>();
         match self.d.ty(ty) {
-            t::Ty::Adt { path, args, .. } => {
+            t::Ty::Adt {
+                path,
+                args,
+                indices,
+                ..
+            } => {
                 let path = self.d.path_of(*path);
                 let name = path.rsplit("::").next().unwrap_or(path);
-                if args.is_empty() {
+                let mut of: Vec<String> = indices.iter().map(|&i| self.written_index(i)).collect();
+                of.extend(list(args));
+                if of.is_empty() {
                     name.to_owned()
                 } else {
-                    format!("{name}<{}>", list(args).join(", "))
+                    format!("{name}<{}>", of.join(", "))
                 }
             }
             t::Ty::Tuple(parts) => format!("({})", list(parts).join(", ")),
@@ -10520,8 +10793,13 @@ struct Body<'a> {
     passed_to: BTreeMap<t::LocalId, t::LocalId>,
     /// The node of the source form being elaborated.
     at: t::NodeId,
-    locals: &'a [t::LocalDecl],
+    /// The body's locals, and after them one for each value that a `drop`
+    /// gave (`values.drop.call`), which no source names.
+    locals: Cow<'a, [t::LocalDecl]>,
     names: Vec<String>,
+    /// What each value that a `drop` gave is, by its place: the type of the
+    /// value dropped, and that of the one given.
+    given_by_drop: BTreeMap<String, (t::TyId, t::TyId)>,
     fresh: u32,
     seg: Seg,
     loops: Vec<LoopCx>,
@@ -10649,12 +10927,12 @@ struct Body<'a> {
     /// The locals each held accessor call took as `needs` entries, and in
     /// which mode: a later call's lookup leaves them as the hold left
     /// them until it is released (`fn.contract.find.choice`).
-    hold_entries: BTreeMap<String, Vec<(t::LocalId, t::Mode)>>,
+    hold_entries: BTreeMap<String, Vec<(Held, t::Mode)>>,
     /// The locals each hold keeps for itself, a part or the whole: logic
     /// cannot read them until it is released.
     exclusive: BTreeMap<String, Vec<String>>,
     /// The locals the latest `value_args` took, for a hold to keep.
-    lent: Vec<(t::LocalId, t::Mode)>,
+    lent: Vec<(Held, t::Mode)>,
     /// The accessor calls an alias names, each with the depth of the block
     /// it is bound in: held to the end of that block and released before
     /// each earlier exit from it (`elab.accessor-extent`), innermost last.
@@ -10829,12 +11107,37 @@ fn is_field_path(p: &c::Place) -> bool {
     }
 }
 
+/// A permission in scope that an entry may take: a local, or the part at
+/// `path` of a tuple that an entry of this function borrows
+/// (`perm.tuple.parts`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Held {
+    local: t::LocalId,
+    path: Vec<u32>,
+}
+
+impl Held {
+    /// Whether the two have a place in common.
+    fn overlaps(&self, other: &Held) -> bool {
+        self.local == other.local && self.path.iter().zip(&other.path).all(|(i, j)| i == j)
+    }
+}
+
+impl From<t::LocalId> for Held {
+    fn from(local: t::LocalId) -> Self {
+        Held {
+            local,
+            path: vec![],
+        }
+    }
+}
+
 /// What a call's lookup for an entry leaves alone (`fn.contract.find.choice`),
 /// each with how it is used. A shared use may share it.
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct Reserved {
-    /// The locals passed for other entries.
-    entries: Vec<(t::LocalId, t::Mode)>,
+    /// The permissions passed for other entries.
+    entries: Vec<(Held, t::Mode)>,
     /// The roots of the places lent by a borrow or an ordinary argument.
     places: Vec<(String, t::Mode)>,
     /// Whether the call writes the local it passes, so that nothing is
@@ -10842,12 +11145,33 @@ struct Reserved {
     written: bool,
 }
 
+/// A value entry of `gives` at the end of a function
+/// (`values.drop.before-gives`).
+enum GivenValue {
+    /// Moved out of its place before the drops.
+    Written(c::Operand),
+    /// Found before the drops, which may still borrow it.
+    Kept(t::LocalId),
+    /// Looked for after the drops, among what they gave too.
+    Later,
+}
+
+impl GivenValue {
+    /// The local that no drop at the end of the function ends.
+    fn kept(&self, fx: &Body) -> Option<String> {
+        match self {
+            GivenValue::Kept(x) => Some(fx.local(*x)),
+            _ => None,
+        }
+    }
+}
+
 /// The roots of the places a call's argument lends.
 fn lent_roots(a: &c::Arg) -> Vec<String> {
     let ps = match a {
         c::Arg::Val { .. } => &[],
         c::Arg::Shr { p } | c::Arg::Mut { p } => std::slice::from_ref(p),
-        c::Arg::Shrs { ps } | c::Arg::Muts { ps } | c::Arg::Group { ps, .. } => &ps[..],
+        c::Arg::Shrs { ps } | c::Arg::Muts { ps, .. } | c::Arg::Group { ps, .. } => &ps[..],
     };
     ps.iter().filter_map(root).map(str::to_string).collect()
 }
@@ -11399,7 +11723,8 @@ impl<'a> Body<'a> {
                 .flat_map(|p| p.from.iter().map(|&x| (x, p.local)))
                 .collect(),
             at,
-            locals: &f.locals,
+            locals: Cow::Borrowed(&f.locals),
+            given_by_drop: BTreeMap::new(),
             names,
             fresh: 0,
             seg: Seg::new(flow),
@@ -11485,6 +11810,11 @@ impl<'a> Body<'a> {
             if { let name = self.tys.d.path_of(*path);
                  self.linear_struct_named(name)
                      || declared(&self.tys.env.adts.1, name).is_some_and(|e| e.linear) })
+    }
+
+    fn enum_adt(&self, ty: &t::TyId) -> bool {
+        matches!(self.tys.d.ty(*ty), t::Ty::Adt { path, .. }
+            if declared(&self.tys.env.adts.1, self.tys.d.path_of(*path)).is_some())
     }
 
     fn linear_struct_named(&self, name: &str) -> bool {
@@ -11681,23 +12011,46 @@ impl<'a> Body<'a> {
                 (self.seg.flow.whole.contains(x) || self.seg.flow.open.contains_key(x))
                     && self.owned.get(x).is_some_and(|t| !self.plain(t))
             });
+        // or before what `#` passes is evaluated
+        let written = self.giving.as_deref().unwrap_or_default();
+        let emits = passed(written).iter().any(|e| e.may_emit());
         let o = match (o, ty.clone()) {
-            (o, Some(ty)) if drops => self.read_out(o, ty),
+            (o, Some(ty)) if drops || emits => self.read_out(o, ty),
             (o, _) => o,
         };
         // the accessor calls aliases name are released first: what they
         // hold is free again for `gives` (`fn.contract.find.choice`)
-        self.release_aliases(0)?;
-        // the values `gives` returns beside it, read before the drops
-        // (`fn.contract.entries`)
-        let o = self.with_value_gives(o, ty)?;
+        let returned = self.returned_types()?;
+        self.release_holds(|_, _| true, &returned)?;
+        // the values `gives` returns beside it: the ones written out are
+        // read before the drops, which may still borrow the ones found
+        // (`values.drop.before-gives`)
+        let slots = self.value_gives(drops)?;
         // the proofs written are read before the drops
         let given = match self.giving.take() {
             Some(entries) => Some(self.return_entries(entries)?),
             None if output.is_some() => Some(self.return_entries(vec![])?),
             None => None,
         };
-        self.drop_all()?;
+        let kept: Vec<String> = slots.iter().filter_map(|(_, g)| g.kept(self)).collect();
+        let dropped = match self.drop_but(&kept) {
+            Ok(dropped) => dropped,
+            // an entry of `gives` that nothing met is why a value is left
+            Err(e) => {
+                for (ty, given) in slots {
+                    if matches!(given, GivenValue::Later) {
+                        self.given_value(t::Entry::Perm {
+                            ty,
+                            mode: t::Mode::Val,
+                            explicit: None,
+                        })?;
+                    }
+                }
+                return Err(e);
+            }
+        };
+        let o = self.with_value_gives(o, ty, slots)?;
+        self.let_go(dropped)?;
         let mut gives = mem::take(&mut self.result_terms);
         gives.extend(match given {
             Some(gives) => gives,
@@ -11775,7 +12128,7 @@ impl<'a> Body<'a> {
                 self.fresh_bounds(p)
             })
             .collect();
-        self.release_holds(|_, h| !through.contains(h))?;
+        self.release_holds(|_, h| !through.contains(h), &[])?;
         Ok(ps)
     }
 
@@ -11829,7 +12182,11 @@ impl<'a> Body<'a> {
         args.extend(entries);
         self.alias_temps
             .extend(self.seg.flow.scope[start..].iter().cloned());
-        largs.extend(self.entries(e.node, needs, false)?);
+        let entries = self.entries(e.node, needs, false)?;
+        largs.extend(match self.tys.env.indexes(self.tys.d, callee) {
+            true => self.index_bounds(e.node, entries),
+            false => entries,
+        });
         let gives = self.tys.gives_count(&self.tys.path(callee.item));
         let binds: Vec<String> = (0..gives.immediate).map(|_| self.fresh("given")).collect();
         let x = self.fresh(&HELD[1..]);
@@ -11958,9 +12315,14 @@ impl<'a> Body<'a> {
                 "an assignment through an accessor's place, of a type with something to drop",
             );
         }
+        // The new value first, as in every assignment (`elab.overwrite`):
+        // `v[i] = v[j]` reads `v` before the accessor borrows it.
+        let o = self.operand_before(value, true)?;
+        if self.ended() {
+            return Ok(());
+        }
         let depth = self.holds.len();
         let p = self.place(place)?;
-        let o = self.operand(value)?;
         if self.ended() {
             return Ok(());
         }
@@ -12027,8 +12389,8 @@ impl<'a> Body<'a> {
 
     /// A name for what the kept binding `h` is given next.
     fn fresh_kept(&mut self, h: t::LocalId) -> String {
-        let locals = self.locals;
-        self.fresh(&locals[h.0 as usize].name)
+        let name = self.locals[h.0 as usize].name.clone();
+        self.fresh(&name)
     }
 
     /// End the path with `s`, which holds the chains `children`.
@@ -12450,7 +12812,7 @@ impl<'a> Body<'a> {
         // A place written while its local is whole is never one a sibling's
         // type mentions: Core refuses that write.
         let path = match self.seg.flow.whole.contains(&x) || self.apart(&x, p) {
-            true => writes::fields(p),
+            true => writes::apart(writes::fields(p)),
             false => vec![],
         };
         let time = self.write_time();
@@ -12802,6 +13164,17 @@ impl<'a> Body<'a> {
         let Some(ty) = self.owned.get(x).cloned() else {
             return Ok(());
         };
+        if let Some(&(of, gives)) = self.given_by_drop.get(x) {
+            let which = match ty {
+                _ if self.linear(&ty) => Some("which is linear"),
+                // no bound says what an associated type is
+                c::Ty::Assoc { .. } => Some("which may be linear"),
+                _ => None,
+            };
+            if let Some(which) = which {
+                return Err(self.tys.lost_give(self.at, of, gives, which));
+            }
+        }
         let p = c::Place::Loc { x: x.to_string() };
         if self.drop_self.as_deref() == Some(x) {
             return self.drop_fields(p, &ty);
@@ -12810,16 +13183,18 @@ impl<'a> Body<'a> {
     }
 
     /// The end of a drop's whole `self` (`core.check.drop-def`): the drops
-    /// of its fields, in declaration order, after opening it, and nothing
-    /// when every field is plain.
+    /// of its fields, in declaration order, after opening it, or of the
+    /// payload of an enum, and nothing when every one is plain.
     fn drop_fields(&mut self, p: c::Place, ty: &c::Ty) -> R<()> {
-        if let c::Ty::Named { name, .. } = ty
+        if let c::Ty::Named { name, args, .. } = ty
             && declared(&self.tys.env.adts.1, name).is_some()
         {
-            // Core ends a drop's `self` only whole or open, never moved
-            // apart by a `case`, so an enum's payloads cannot be dropped
-            // here.
-            return unsupported(self.at, "a `Drop` implementation for an enum");
+            // a `case` moves the payload out, and with it all of `self`
+            return if self.plain(ty) {
+                Ok(())
+            } else {
+                self.consume_enum(p, name, args)
+            };
         }
         let fields = self.fields_of(ty)?;
         if fields.iter().all(|(_, u)| self.plain(u)) {
@@ -12829,9 +13204,21 @@ impl<'a> Body<'a> {
         self.drop_open(p, ty, &Opened::new())
     }
 
+    /// Whether the type is a struct or enum declared linear.
+    fn linear(&self, ty: &c::Ty) -> bool {
+        let c::Ty::Named { name, .. } = ty else {
+            return false;
+        };
+        let enums = &self.tys.env.adts.1;
+        self.linear_struct_named(name) || enums.iter().any(|e| e.name == *name && e.linear)
+    }
+
     /// `drop<T>(move p)` (`core.ctx.drop`): the drop of a type parameter's
     /// class, or of a type's `Drop` implementation.
     fn drop_call(&mut self, p: c::Place, ty: &c::Ty) -> R<()> {
+        if let Some(drop) = self.drop_of(ty)? {
+            return self.drop_with(p, &drop, ty);
+        }
         let u = self.temp(c::Ty::unit());
         let call = c::RVal::Call {
             f: c::Target {
@@ -12855,6 +13242,133 @@ impl<'a> Body<'a> {
         self.end(&u)
     }
 
+    /// The drop of the whole value in `p` where its type is not `Discard`: a
+    /// call of its `drop`, which takes the value and finds what it borrows in
+    /// scope here (`values.drop.call`).
+    fn drop_with(&mut self, p: c::Place, drop: &t::DropOf, ty: &c::Ty) -> R<()> {
+        let node = self.at;
+        let by = self
+            .tys
+            .evidence(self.st, node, &drop.by, std::slice::from_ref(ty), &[])?;
+        let member = c::Name::new("drop");
+        let f = match by {
+            c::Ev::Impl {
+                name,
+                types,
+                indices,
+                reqs,
+            } => {
+                let members = self.tys.env.impl_members.get(&name);
+                let Some(g) = members.and_then(|ms| ms.get(member.as_str())).cloned() else {
+                    return bug(node, "an implementation of `Drop` without a `drop`");
+                };
+                c::Target {
+                    callee: c::Callee::Fn { g: g.into() },
+                    types,
+                    indices,
+                    evidence: reqs,
+                }
+            }
+            by => {
+                let r#trait = match &drop.by {
+                    t::ImplRef::Bound(r, _) => self.tys.path(r.r#trait),
+                    _ => return bug(node, "a `drop` given by no bound"),
+                };
+                c::Target {
+                    callee: c::Callee::Member {
+                        r#trait,
+                        args: vec![ty.clone()].into(),
+                        m: member,
+                        indices: vec![].into(),
+                    },
+                    types: vec![].into(),
+                    indices: vec![].into(),
+                    evidence: vec![by].into(),
+                }
+            }
+        };
+        let needs =
+            [(drop.needs, t::Mode::Shr), (drop.needs_mut, t::Mode::Mut)].map(|(ty, mode)| {
+                t::Entry::Perm {
+                    ty,
+                    mode,
+                    explicit: None,
+                }
+            });
+        let lent = mem::take(&mut self.lent);
+        let found = self.value_args(node, &mut vec![], &needs);
+        self.lent = lent;
+        let mut args = vec![c::Arg::Val {
+            o: c::Operand::Move { p },
+        }];
+        args.extend(found.map_err(|e| self.tys.unmet_drop(e, drop.ty))?);
+        let gives = match self.tys.unit_entry(drop.gives) {
+            true => c::Ty::unit(),
+            false => self.entry_type(node, drop.gives)?,
+        };
+        let u = self.temp(c::Ty::tuple(vec![c::Ty::unit(), gives.clone()]));
+        let at = c::Place::Loc { x: u.clone() };
+        self.write(
+            at.clone(),
+            c::RVal::Call {
+                f,
+                args,
+                largs: vec![],
+                binds: vec![],
+                apart: vec![],
+            },
+        );
+        if !self.tys.unit_entry(drop.gives) {
+            let part = c::Place::Field {
+                p: Box::new(at),
+                f: "1".into(),
+            };
+            let o = self.take_part(node, part, &gives)?;
+            let x = match self.emptied_place(&gives) {
+                Some(place) => place,
+                None => self.given_local(drop, gives),
+            };
+            self.write(c::Place::Loc { x }, c::RVal::Use { o });
+        }
+        self.end(&u)
+    }
+
+    /// A local for what `drop` gave, of type `ty`. It is in scope from here
+    /// on, as what a call written here gives would be
+    /// (`values.drop.order`).
+    fn given_local(&mut self, drop: &t::DropOf, ty: c::Ty) -> String {
+        let x = self.fresh("given");
+        // a loop's body is read more than once, each time from its locals
+        self.locals.to_mut().truncate(self.names.len());
+        self.locals.to_mut().push(t::LocalDecl {
+            name: "_".into(),
+            ty: drop.gives,
+            mutable: true,
+            node: self.at,
+        });
+        self.names.push(x.clone());
+        self.given_by_drop.insert(x.clone(), (drop.ty, drop.gives));
+        self.declare(x.clone(), ty);
+        x
+    }
+
+    /// The `drop` that a value of type `ty` ends by where it asks for
+    /// something or gives something (`TypedDecl.drops`).
+    fn drop_of(&mut self, ty: &c::Ty) -> R<Option<t::DropOf>> {
+        let drops = &self.tys.d.drops;
+        if drops.is_empty() {
+            return Ok(None);
+        }
+        let ty = self.normal_type(ty);
+        for drop in drops {
+            // one indexed by a name that is not in scope here is another type
+            if self.entry_type(self.at, drop.ty).is_ok_and(|t| t == ty) {
+                return Ok(Some(drop.clone()));
+            }
+        }
+        Ok(None)
+    }
+
     /// The `Drop` implementation's function of a struct or enum type.
     fn drop_impl(&self, ty: &c::Ty) -> Option<&str> {
         let c::Ty::Named { name, .. } = ty else {
@@ -12866,13 +13380,79 @@ impl<'a> Body<'a> {
         s.or(e)?.as_deref()
     }
 
-    /// Drop every owned local in scope, latest first, before a return.
-    fn drop_all(&mut self) -> R<()> {
-        let xs: Vec<String> = self.seg.flow.scope.clone();
-        for x in xs.iter().rev() {
+    /// Whether the type has a `drop` that does not hold of it here, so that
+    /// it is linear (`TypedDecl.undropped`).
+    fn undropped(&mut self, ty: &c::Ty) -> bool {
+        if self.tys.d.undropped.is_empty() || self.drop_impl(ty).is_none() {
+            return false;
+        }
+        let ty = self.normal_type(ty);
+        let types = &self.tys.d.undropped;
+        (types.iter()).any(|&u| self.entry_type(self.at, u).is_ok_and(|t| t == ty))
+    }
+
+    /// Whether the type has a `drop` of its own that holds of it: that takes
+    /// the whole value (`values.open.owned`).
+    fn own_drop(&mut self, ty: &c::Ty) -> bool {
+        self.drop_impl(ty).is_some() && !self.derives_drop(ty) && !self.undropped(ty)
+    }
+
+    /// Whether the `Drop` of the type was derived: it does what dropping the
+    /// parts would, so that a value may be taken apart
+    /// (`values.drop.derive`).
+    fn derives_drop(&self, ty: &c::Ty) -> bool {
+        let c::Ty::Named { name, .. } = ty else {
+            return false;
+        };
+        let env = self.tys.env;
+        declared(&env.adts.0, name).is_some_and(|d| d.derived_drop)
+            || declared(&env.adts.1, name).is_some_and(|d| d.derived_drop)
+    }
+
+    /// Drop every owned local in scope before a return but for the ones in
+    /// `kept`, and return what the drops gave.
+    fn drop_but(&mut self, kept: &[String]) -> R<Vec<String>> {
+        let first = self.ends_from(0);
+        for x in first.iter().filter(|x| !kept.contains(x)) {
             self.drop_local(x)?;
         }
+        let mut given = self.ends_from(0);
+        given.retain(|x| !first.contains(x));
+        Ok(given)
+    }
+
+    /// Drop every owned local in scope before a return.
+    fn drop_all(&mut self) -> R<()> {
+        let given = self.drop_but(&[])?;
+        self.let_go(given)
+    }
+
+    /// Drop `xs`, and what their drops give.
+    fn let_go(&mut self, mut xs: Vec<String>) -> R<()> {
+        while !xs.is_empty() {
+            let before: BTreeSet<String> = self.seg.flow.scope.iter().cloned().collect();
+            for x in &xs {
+                self.drop_local(x)?;
+            }
+            xs = self.ends_from(0);
+            xs.retain(|x| !before.contains(x));
+        }
         Ok(())
+    }
+
+    /// The locals declared after the first `depth` in the order they end
+    /// (`values.drop.order`): latest first, but for the permissions, which
+    /// a `drop` may borrow until the others are gone.
+    fn ends_from(&self, depth: usize) -> Vec<String> {
+        let phantom = |ty| self.tys.env.classes(&self.scope, |c| c.phantom(ty));
+        let (last, mut order): (Vec<String>, Vec<String>) = (self.seg.flow.scope[depth..].iter())
+            .rev()
+            .cloned()
+            .partition(|x| {
+                (self.owned.get(x)).is_none_or(|ty| self.drop_impl(ty).is_none() && phantom(ty))
+            });
+        order.extend(last);
+        order
     }
 
     /// The drop of the whole value in `p` (`elab.table`): nothing for a
@@ -12882,22 +13462,15 @@ impl<'a> Body<'a> {
         if self.plain(ty) {
             return Ok(());
         }
-        if self.drop_impl(ty).is_some() {
+        // one that is linear for a field ends by the ends of its fields
+        let undropped = self.undropped(ty);
+        if self.drop_impl(ty).is_some() && !undropped {
             return self.drop_call(p, ty);
         }
         // A whole explicitly linear struct or enum needs a source consumption.
         // Automatically unpacking its fields cannot discharge the outer
         // obligation, even if all the fields are plain.
-        if let c::Ty::Named { name, .. } = ty
-            && (self.linear_struct_named(name)
-                || self
-                    .tys
-                    .env
-                    .adts
-                    .1
-                    .iter()
-                    .any(|e| e.name == *name && e.linear))
-        {
+        if self.linear(ty) || undropped && !self.derives_drop(ty) {
             return Err(Unsupported {
                 node: self.at,
                 construct: "an unconsumed linear value".into(),
@@ -13004,13 +13577,52 @@ impl<'a> Body<'a> {
         }
     }
 
+    /// Whether nothing moves out of the value in `p`: its type has a `drop`
+    /// of its own, which takes the whole value (`values.open.owned`). Only
+    /// that `drop` takes its `self` apart.
+    fn kept_whole(&mut self, p: &c::Place, ty: &c::Ty) -> bool {
+        !self.is_drop_self(p) && self.own_drop(ty)
+    }
+
+    /// Whether a value around the place `p` is [`Self::kept_whole`].
+    fn in_kept_whole(&mut self, p: &c::Place) -> bool {
+        let mut inner = p;
+        while let c::Place::Field { p, .. }
+        | c::Place::Elem { p, .. }
+        | c::Place::Payload { p, .. } = inner
+        {
+            inner = p;
+            if (self.place_core_ty(inner)).is_some_and(|ty| self.kept_whole(inner, &ty)) {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn payload_moved(&self, node: t::NodeId) -> Unsupported {
+        Unsupported {
+            node,
+            construct: "a payload moved out of an enum with a `Drop`".into(),
+            diagnostic: Some(SourceError {
+                file: self.tys.d.file,
+                code: crate::codes::USED_OPEN.0,
+                message: SourceMessage::Plain(
+                    "the payload of a value whose type implements `Drop` is moved out here",
+                ),
+                help: "Its `drop` takes the whole value. Borrow the payload instead.".into(),
+            }),
+            internal: false,
+            file: None,
+        }
+    }
+
     /// Close the open place `p`, which ends here, if its type implements
     /// `Drop` (`values.open.owned`): its `drop` takes the whole value, and
     /// dropping the fields one by one would leave it out. A pattern that
     /// moved nothing out leaves the value whole; a missing field is an
     /// error. Whether `p` was closed.
     fn close_to_end(&mut self, p: &c::Place, ty: &c::Ty, open: &Opened) -> R<bool> {
-        if self.drop_impl(ty).is_none() {
+        if !self.own_drop(ty) {
             return Ok(false);
         }
         if all_there(open) {
@@ -13331,6 +13943,24 @@ impl<'a> Body<'a> {
                         help: "Every function that names the static reads it. Take it by `&`, or copy what is `Copy`.".into(),
                     }),
                 }),
+                c::Place::Payload { .. } if self.in_kept_whole(p) => {
+                    Err(self.payload_moved(node))
+                }
+                // read in place until the arm commits
+                c::Place::Payload { .. } => Err(Unsupported {
+                    node,
+                    file: None,
+                    construct: "a payload moved out by a guard".into(),
+                    internal: false,
+                    diagnostic: Some(SourceError {
+                        file: self.tys.d.file,
+                        code: crate::codes::MOVED_FROM_SHARED.0,
+                        message: SourceMessage::Plain(
+                            "a guard moves a value out of the matched place, which it holds by `&`",
+                        ),
+                        help: "A later arm may still match the whole value. Borrow it in the guard, or move it in the arm's body.".into(),
+                    }),
+                }),
                 _ => unsupported(node, "moving out of this place"),
             };
         };
@@ -13642,20 +14272,47 @@ impl<'a> Body<'a> {
         self.join(j, &base.scope, &arrivals, rest)
     }
 
-    /// End every local declared after the first `depth`, latest first.
+    /// End every local declared after the first `depth`, and what their
+    /// drops give.
     fn end_to(&mut self, depth: usize) -> R<()> {
-        let xs: Vec<String> = self.seg.flow.scope[depth..].to_vec();
-        for x in xs.iter().rev() {
-            self.end(x)?;
+        while self.seg.flow.scope.len() > depth {
+            self.end_block(depth)?;
         }
         Ok(())
+    }
+
+    /// End every local declared after the first `depth`. What their drops
+    /// give belongs to the enclosing scope (`values.drop.order`).
+    fn end_block(&mut self, depth: usize) -> R<()> {
+        self.end_block_but(depth, &[])
+    }
+
+    /// [`Self::end_block`], but for the locals in `kept`.
+    fn end_block_but(&mut self, depth: usize, kept: &[String]) -> R<()> {
+        for x in self.ends_from(depth) {
+            if !kept.contains(&x) {
+                self.end(&x)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The locals declared after the first `depth` that hold what a drop
+    /// gave.
+    fn given_after(&self, depth: usize) -> Vec<String> {
+        (self.seg.flow.scope.iter().skip(depth))
+            .filter(|&x| self.given_by_drop.contains_key(x))
+            .cloned()
+            .collect()
     }
 
     /// End the temporaries declared after the first `depth`.
     fn end_temps(&mut self, depth: usize) -> R<()> {
         let xs: Vec<String> = self.seg.flow.scope[depth..]
             .iter()
-            .filter(|x| is_temp(x) && !self.alias_temps.contains(*x))
+            .filter(|&x| {
+                is_temp(x) && !self.alias_temps.contains(x) && !self.given_by_drop.contains_key(x)
+            })
             .cloned()
             .collect();
         for x in xs.iter().rev() {
@@ -13955,7 +14612,22 @@ impl<'a> Body<'a> {
         result?;
         exited?;
         if !self.ended() {
-            self.end_to(depth)?;
+            // What the drops at the end gave goes on after the block, unless
+            // its type names a key of the block (`values.drop.order`).
+            let mut keys = vec![];
+            for head in heads {
+                head.keys(&mut keys);
+            }
+            let mut given = self.given_after(depth);
+            given.retain(|x| {
+                let (_, gives) = self.given_by_drop[x];
+                !has_index(
+                    self.tys.d,
+                    gives,
+                    &|k| matches!(k, t::ExprKind::Local(l) if keys.contains(l)),
+                )
+            });
+            self.end_block_but(depth, &given)?;
         }
         Ok(())
     }
@@ -14471,10 +15143,25 @@ impl<'a> Body<'a> {
     }
 
     /// Call the `exit` of the scope entered through the hold `x`, which
-    /// takes the permission the block holds (`ops.using.deed`).
-    fn exit_scope(&mut self, x: &str, exit: ScopeExit) -> R<()> {
-        let from = self.held_at_exit(&exit)?;
-        let held = self.take_part(self.at, c::Place::Loc { x: from }, &exit.held)?;
+    /// takes the permission the block holds (`ops.using.deed`). The drops of
+    /// the block's locals come first and find that permission; where its
+    /// place is empty, a local's permission is taken before them
+    /// (`values.drop.order`).
+    fn exit_scope(&mut self, x: &str, exit: ScopeExit, returned: &[c::Ty]) -> R<()> {
+        let from = match self.held_at_exit(&exit) {
+            Some(from) if from != exit.place => Some(self.take_held(from, &exit)?),
+            _ => None,
+        };
+        let dropped = self.drop_inside(&exit.place, returned);
+        if from.is_none() && self.held_at_exit(&exit).is_none() {
+            return Err(self.no_held(&exit.place));
+        }
+        dropped?;
+        let held = match (from, self.held_at_exit(&exit)) {
+            (Some(held), _) => held,
+            (None, Some(from)) => self.take_held(from, &exit)?,
+            (None, None) => return Err(self.no_held(&exit.place)),
+        };
         let result = self.temp(c::Ty::unit());
         self.write(
             c::Place::Loc { x: result },
@@ -14500,26 +15187,57 @@ impl<'a> Body<'a> {
         Ok(())
     }
 
+    fn take_held(&mut self, from: String, exit: &ScopeExit) -> R<c::Operand> {
+        self.take_part(self.at, c::Place::Loc { x: from }, &exit.held)
+    }
+
+    /// Drop the locals declared after `place` whose drop does something, but
+    /// for those of one of the types `returned`.
+    fn drop_inside(&mut self, place: &str, returned: &[c::Ty]) -> R<()> {
+        let Some(at) = self.seg.flow.scope.iter().position(|y| y == place) else {
+            return Ok(());
+        };
+        for y in self.ends_from(at + 1) {
+            let Some(ty) = self.owned.get(&y).cloned() else {
+                continue;
+            };
+            if !self.plain(&ty)
+                && !self.exits.values().any(|e| e.place == y)
+                && !returned.iter().any(|r| self.holds_type(&y, r))
+            {
+                self.drop_local(&y)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The types of the values that the function's `gives` returns.
+    fn returned_types(&mut self) -> R<Vec<c::Ty>> {
+        let given: Vec<t::TyId> = (self.gives.iter().map(|g| g.ty))
+            .filter(|&ty| self.tys.value_entry(ty))
+            .collect();
+        given
+            .into_iter()
+            .map(|ty| self.body_ty(self.at, ty))
+            .collect()
+    }
+
     /// The local whose permission an exit takes: the block's own place, or
     /// where a call used up what was there, the latest local of the block
     /// that holds one of its type. Never one from outside the block, and
-    /// never the place of another scope.
-    fn held_at_exit(&mut self, exit: &ScopeExit) -> R<String> {
+    /// never the place of another scope. `None` where there is none.
+    fn held_at_exit(&mut self, exit: &ScopeExit) -> Option<String> {
         if self.seg.flow.whole.contains(&exit.place) {
-            return Ok(exit.place.clone());
+            return Some(exit.place.clone());
         }
         let scope = &self.seg.flow.scope;
         let inside = scope.iter().position(|y| *y == exit.place);
         let locals: Vec<String> = inside.map_or(vec![], |i| scope[i + 1..].to_vec());
-        for y in locals.into_iter().rev() {
-            if self.seg.flow.whole.contains(&y)
-                && !self.exits.values().any(|e| e.place == y)
-                && self.holds_type(&y, &exit.held)
-            {
-                return Ok(y);
-            }
-        }
-        Err(self.no_held(&exit.place))
+        locals.into_iter().rev().find(|y| {
+            self.seg.flow.whole.contains(y)
+                && !self.exits.values().any(|e| e.place == *y)
+                && self.holds_type(y, &exit.held)
+        })
     }
 
     /// Whether the owned local `x` is of the type `ty`.
@@ -14574,12 +15292,14 @@ impl<'a> Body<'a> {
     }
 
     fn release_aliases(&mut self, level: usize) -> R<()> {
-        self.release_holds(|l, _| l >= level)
+        self.release_holds(|l, _| l >= level, &[])
     }
 
     /// Release, innermost first, the holds aliases name that `ends` picks
-    /// by their block depth and name.
-    fn release_holds(&mut self, ends: impl Fn(usize, &str) -> bool) -> R<()> {
+    /// by their block depth and name. What is still in a scope's block is
+    /// dropped before the scope is exited, but for a value of one of the
+    /// types `returned`, which the function may give.
+    fn release_holds(&mut self, ends: impl Fn(usize, &str) -> bool, returned: &[c::Ty]) -> R<()> {
         if self.ended() {
             return Ok(());
         }
@@ -14591,7 +15311,7 @@ impl<'a> Body<'a> {
             .collect();
         for x in xs.into_iter().rev() {
             if let Some(exit) = self.exits.get(&x).cloned() {
-                self.exit_scope(&x, exit)?;
+                self.exit_scope(&x, exit, returned)?;
             }
             self.seg.flow.whole.remove(&x);
             self.seg.flow.open.remove(&x);
@@ -14941,10 +15661,13 @@ impl<'a> Body<'a> {
         if self.level > 0 {
             self.scoped_facts.extend(tail);
         }
+        let declared = self.seg.flow.scope.len();
         self.leave_scope(level)?;
         self.alias_holds.retain(|(l, _)| *l < level);
         if !self.ended() {
-            self.end_to(depth)?;
+            // what the drops at an exit just gave goes on, as in `end_block`
+            let given = self.given_after(declared);
+            self.end_block_but(depth, &given)?;
         }
         Ok(())
     }
@@ -17423,6 +18146,22 @@ impl<'a> Body<'a> {
         Ok(term)
     }
 
+    /// The entries of a call of `Index::index` or `IndexMut::index_mut`, a
+    /// bound left to find as `v[i]` asks for it.
+    fn index_bounds(&mut self, node: t::NodeId, entries: Vec<c::LArg>) -> Vec<c::LArg> {
+        use c::terms::{Terms, View};
+        let mut bound = |t: c::Tm| {
+            let View::Hole { id } = self.st.tm_view(t) else {
+                return t;
+            };
+            self.bounds.insert(id, node);
+            let asks = c::tree::c(strategy::INDEX, &[]);
+            c::tree::id(self.st, &strategy::request(id, asks, "", [], vec![]))
+        };
+        let entry = |c::LArg::Term { t }| c::LArg::Term { t: bound(t) };
+        entries.into_iter().map(entry).collect()
+    }
+
     /// Evaluate explicit evidence only after the operands it refers to.
     /// The checker supplies the goal at the use site for a pending proof.
     fn proof_slot(&mut self, proof: Option<&t::PrimProof>) -> R<c::Tm> {
@@ -17774,12 +18513,11 @@ impl<'a> Body<'a> {
         // (`fn.contract.find.choice`)
         let mut out = vec![None; needs.len()];
         // what accessor calls still held took counts as taken
-        let mut used = Reserved {
-            entries: self.hold_entries.values().flatten().copied().collect(),
+        let used = Reserved {
+            entries: self.hold_entries.values().flatten().cloned().collect(),
             places: self.lent_places(args),
             written: false,
         };
-        let held = used.entries.len();
         let mut given = args.split_off(args.len() - passed(needs).len()).into_iter();
         for (slot, q) in needs.iter().enumerate() {
             if let t::Entry::Passed(_) = q {
@@ -17798,7 +18536,6 @@ impl<'a> Body<'a> {
                 ty,
                 mode: m,
                 explicit: Some(x),
-                projection,
             } = q
             else {
                 continue;
@@ -17807,18 +18544,14 @@ impl<'a> Body<'a> {
             if *m == t::Mode::Mut && !l.mutable && l.name != "_" && self.param_mode(*x).is_none() {
                 return Err(self.tys.not_mut_entry(node, &l.name));
             }
-            let root = projection
-                .as_deref()
-                .and_then(|p| p.first())
-                .map_or(*ty, |p| p.0);
-            written[slot] = self.eligible_entries(node, root, *m, &alone)?.contains(x);
+            written[slot] = (self.eligible_entries(node, *ty, *m, &alone)?).contains(&(*x).into());
         }
+        let mut lookup = self.lookup(node, needs, used)?;
         for (slot, q) in ordered_entries(needs) {
             let t::Entry::Perm {
                 ty,
                 mode: m,
                 explicit,
-                ..
             } = q
             else {
                 continue;
@@ -17826,221 +18559,47 @@ impl<'a> Body<'a> {
             if !self.tys.value_entry(*ty) {
                 continue;
             }
-            // With none free, a borrow takes one that is held: the checker
-            // says what holds it. What an accessor's call took is no value
-            // to move, so there a move has none in scope.
-            let found = match self.find_value(node, q, written[slot], &used)? {
-                None => {
-                    let from = if *m == t::Mode::Val { 0 } else { held };
-                    let any = Reserved {
-                        entries: used.entries[from..].to_vec(),
-                        ..Reserved::default()
-                    };
-                    self.find_value(node, q, written[slot], &any)?
+            let (ty, m) = (*ty, *m);
+            // a written argument is passed under the ordinary call rules: a
+            // borrowed parameter only as its borrow allows
+            let parts = match explicit {
+                Some(x) if written[slot] => {
+                    lookup.used.entries.push(((*x).into(), m));
+                    HeldParts::whole((*x).into())
                 }
-                found => found,
+                Some(_) => return Err(self.tys.missing_entry(node, ty, m)),
+                None => self.entry_parts(node, ty, m, slot, &mut lookup)?,
             };
-            let local = match found {
-                Some((root, Some(p))) => {
-                    used.entries.push((root, t::Mode::Shr));
-                    out[slot] = Some(c::Arg::Shr { p });
-                    continue;
-                }
-                Some((local, None)) => Some(local),
-                None => None,
-            };
-            // Prefer a whole place. Only an omitted shared entry may
-            // borrow separate components, including the same place twice.
-            if local.is_none()
-                && explicit.is_none()
-                && *m == t::Mode::Shr
-                && let t::Ty::Tuple(parts) = self.tys.d.ty(*ty)
-                && !parts.is_empty()
-            {
-                enum Step {
-                    Find(t::TyId),
-                    Join(usize),
-                }
-                let mut ps = Vec::with_capacity(parts.len());
-                let mut shape = vec![];
-                let mut pending = vec![Step::Join(parts.len())];
-                pending.extend(parts.iter().rev().copied().map(Step::Find));
-                while let Some(step) = pending.pop() {
-                    let part = match step {
-                        Step::Join(arity) => {
-                            shape.push(arity);
-                            continue;
-                        }
-                        Step::Find(ty) => ty,
-                    };
-                    // A group can itself be available as a single shared
-                    // place. Only decompose when lookup of that place fails.
-                    if let Some(x) = self.find_entry(node, part, t::Mode::Shr, &used)? {
-                        used.entries.push((x, t::Mode::Shr));
-                        ps.push(self.entry_place(x));
-                    } else if let Some((root, p)) = self.shared_component(part, &used) {
-                        used.entries.push((root, t::Mode::Shr));
-                        ps.push(p);
-                    } else if self.tys.unit_entry(part) {
-                        ps.push(self.unit_place());
-                    } else if let t::Ty::Tuple(children) = self.tys.d.ty(part) {
-                        pending.push(Step::Join(children.len()));
-                        pending.extend(children.iter().rev().copied().map(Step::Find));
-                        continue;
-                    } else {
-                        return Err(self.tys.missing_entry(node, *ty));
-                    }
-                    shape.push(0);
-                }
-                out[slot] = Some(if shape.len() == ps.len() + 1 {
-                    c::Arg::Shrs { ps }
-                } else {
-                    c::Arg::Group {
-                        ps,
-                        shape,
-                        proofs: vec![],
-                    }
-                });
-                continue;
-            }
-            // an omitted unit entry: `()` by value, or a fresh unit
-            // temporary of its own for a borrow (`fn.contract.unit`)
-            if local.is_none() && self.tys.unit_entry(*ty) {
-                let unit = c::Operand::Const { c: c::Const::Unit };
-                out[slot] = Some(match m {
-                    t::Mode::Val => c::Arg::Val { o: unit },
-                    t::Mode::Shr | t::Mode::Mut => {
-                        let p = self.unit_place();
-                        if *m == t::Mode::Shr {
-                            c::Arg::Shr { p }
-                        } else {
-                            c::Arg::Mut { p }
-                        }
-                    }
-                });
-                continue;
-            }
-            let Some(local) = local else {
-                // Only omitted arguments may use the ambient fallback.
-                // Lower to a normal temporary so the kernel still checks
-                // construction, ownership and each loan at the call.
-                if explicit.is_none()
-                    && let t::Ty::Adt { path, .. } = self.tys.d.ty(*ty)
-                    && self
-                        .tys
-                        .env
-                        .structs
-                        .get(self.tys.d.path_of(*path))
-                        .is_some_and(|s| s.ambient)
-                {
-                    let ty = self.tys.ty(self.st, node, *ty)?;
-                    let p = c::Place::Loc {
-                        x: self.temp(ty.clone()),
-                    };
-                    let copy = self.copy(&ty);
-                    self.write(
-                        p.clone(),
-                        c::RVal::Struct {
-                            ty,
-                            fields: vec![],
-                            logical: vec![],
-                        },
-                    );
-                    out[slot] = Some(match m {
-                        t::Mode::Shr => c::Arg::Shr { p },
-                        t::Mode::Mut => c::Arg::Mut { p },
-                        t::Mode::Val if copy => c::Arg::Val {
-                            o: c::Operand::Copy { p },
-                        },
-                        t::Mode::Val => c::Arg::Val {
-                            o: c::Operand::Move { p },
-                        },
-                    });
-                    continue;
-                }
-                return Err(self.tys.missing_entry(node, *ty));
-            };
-            used.entries.push((local, *m));
-            let p = self.entry_place(local);
-            let copied = *m == t::Mode::Val && {
-                let cty = self.tys.ty(self.st, node, *ty)?;
-                self.copy(&cty)
-            };
-            out[slot] = Some(match m {
-                // a Copy entry is copied, as any argument of its type
-                t::Mode::Val if copied => c::Arg::Val {
-                    o: c::Operand::Copy { p },
-                },
-                t::Mode::Val => {
-                    self.moved(node, &p)?;
-                    c::Arg::Val {
-                        o: c::Operand::Move { p },
-                    }
-                }
-                t::Mode::Shr => c::Arg::Shr { p },
-                t::Mode::Mut => {
-                    self.wrote(&p);
-                    c::Arg::Mut { p }
-                }
-            });
+            out[slot] = Some(self.pass_parts(node, ty, m, parts)?);
         }
-        self.lent = used.entries.split_off(held);
+        self.lent = lookup.used.entries.split_off(lookup.held);
         Ok(out.into_iter().flatten().collect())
     }
 
-    /// The local that serves the entry `q`, and the place in it to lend
-    /// where that is only a part. `written` says whether the local passed
-    /// with `#`, if any, is of the entry's type.
-    fn find_value(
-        &mut self,
-        node: t::NodeId,
-        q: &t::Entry,
-        written: bool,
-        used: &Reserved,
-    ) -> R<Option<(t::LocalId, Option<c::Place>)>> {
-        let t::Entry::Perm {
-            ty,
-            mode: m,
-            explicit,
-            projection,
-        } = q
-        else {
-            return Ok(None);
+    /// Whether a call makes a permission of the type `ty` that it has none of
+    /// (`fn.contract.ambient`).
+    fn ambient(&self, ty: t::TyId) -> bool {
+        matches!(self.tys.d.ty(ty), t::Ty::Adt { path, .. }
+            if (self.tys.env.structs.get(self.tys.d.path_of(*path))).is_some_and(|s| s.ambient))
+    }
+
+    /// A permission of an ambient type, made for a call that has none in
+    /// scope. It is an ordinary temporary, so the kernel still checks its
+    /// construction, ownership and each loan at the call.
+    fn ambient_place(&mut self, node: t::NodeId, ty: t::TyId) -> R<c::Place> {
+        let ty = self.tys.ty(self.st, node, ty)?;
+        let p = c::Place::Loc {
+            x: self.temp(ty.clone()),
         };
-        // Prefer a whole group when available. An explicit argument
-        // must supply that group. Never replace it by unrelated leaves.
-        for (i, &(group, _)) in projection.iter().flat_map(|path| path.iter().enumerate()) {
-            let root = match explicit {
-                Some(x) if written => *x,
-                Some(_) => return Err(self.tys.missing_entry(node, group)),
-                None => match self.find_entry(node, group, t::Mode::Shr, used)? {
-                    Some(x) => x,
-                    None => continue,
-                },
-            };
-            let mut p = self.entry_place(root);
-            for &(_, index) in projection.iter().flat_map(|path| &path[i..]) {
-                p = c::Place::Field {
-                    p: Box::new(p),
-                    f: index.to_string(),
-                };
-            }
-            return Ok(Some((root, Some(p))));
-        }
-        if let Some(x) = explicit {
-            // a written argument is passed under the ordinary call
-            // rules: a borrowed parameter only as its borrow allows
-            return Ok(written.then_some((*x, None)));
-        }
-        if let Some(x) = self.find_entry(node, *ty, *m, used)? {
-            return Ok(Some((x, None)));
-        }
-        // A shared permission group lends its components for this
-        // call. Only declared needs participate, never arbitrary fields.
-        Ok((*m == t::Mode::Shr)
-            .then(|| self.shared_component(*ty, used))
-            .flatten()
-            .map(|(root, p)| (root, Some(p))))
+        self.write(
+            p.clone(),
+            c::RVal::Struct {
+                ty,
+                fields: vec![],
+                logical: vec![],
+            },
+        );
+        Ok(p)
     }
 
     /// The places lent now, by a borrow in force or by the arguments
@@ -18068,39 +18627,6 @@ impl<'a> Body<'a> {
         lent
     }
 
-    fn shared_component(&self, wanted: t::TyId, used: &Reserved) -> Option<(t::LocalId, c::Place)> {
-        let (t::DeclKind::Fn(f) | t::DeclKind::LogicFn(f)) = &self.tys.d.kind else {
-            return None;
-        };
-        for root in self.usable_entries(t::Mode::Shr, used) {
-            if !f
-                .needs
-                .iter()
-                .any(|n| n.local == root && n.mode == t::Mode::Shr)
-            {
-                continue;
-            }
-            let mut pending = vec![(self.f_local_ty(root), self.entry_place(root))];
-            while let Some((ty, p)) = pending.pop() {
-                if self.tys.same_ty(ty, wanted) {
-                    return Some((root, p));
-                }
-                if let t::Ty::Tuple(parts) = self.tys.d.ty(ty) {
-                    for (i, &part) in parts.iter().enumerate().rev() {
-                        pending.push((
-                            part,
-                            c::Place::Field {
-                                p: Box::new(p.clone()),
-                                f: i.to_string(),
-                            },
-                        ));
-                    }
-                }
-            }
-        }
-        None
-    }
-
     fn entry_place(&self, local: t::LocalId) -> c::Place {
         self.aliases
             .get(&local)
@@ -18123,24 +18649,19 @@ impl<'a> Body<'a> {
         p
     }
 
-    /// The local in scope, not moved out, of exactly the type `ty`, that
+    /// The permission in scope, not moved out, of exactly the type `ty`, that
     /// the call's other entries leave usable in `mode` (a shared use may
-    /// share a local with another, any other use takes it whole): the
-    /// unnamed one that came last, else the named one that came last
-    /// (`fn.contract.find.choice`).
+    /// share a local with another, any other use takes it whole)
+    /// ([`Self::choose_entry`]).
     fn find_entry(
         &mut self,
         node: t::NodeId,
         ty: t::TyId,
         mode: t::Mode,
         used: &Reserved,
-    ) -> R<Option<t::LocalId>> {
+    ) -> R<Option<Held>> {
         let eligible = self.eligible_entries(node, ty, mode, used)?;
-        Ok(eligible
-            .iter()
-            .find(|l| self.locals[l.0 as usize].name == "_")
-            .or(eligible.first())
-            .copied())
+        Ok(self.choose_entry(eligible))
     }
 
     fn entry_type(&mut self, node: t::NodeId, ty: t::TyId) -> R<c::Ty> {
@@ -18156,7 +18677,7 @@ impl<'a> Body<'a> {
         c::kernel::Impls::new(&c::Program::default(), &self.scope).norm_ty(self.st, ty)
     }
 
-    /// The locals [`Self::find_entry`] may take, latest first. The type is
+    /// The permissions [`Self::find_entry`] may take, latest first. The type is
     /// exact once the body's logical `let`s stand for their values, as
     /// they do in every Core type of the body (`let e: Piece = ..` names
     /// its value).
@@ -18166,17 +18687,18 @@ impl<'a> Body<'a> {
         ty: t::TyId,
         mode: t::Mode,
         used: &Reserved,
-    ) -> R<Vec<t::LocalId>> {
+    ) -> R<Vec<Held>> {
         let candidates: Vec<_> = self.usable_entries(mode, used).collect();
         let mut out = Vec::new();
         let mut wanted = None;
-        for local in candidates {
-            let lty = self.locals[local.0 as usize].ty;
+        for (held, lty) in candidates {
+            let local = held.local;
+            let whole = held.path.is_empty();
             // the type this local was declared at has what its written type
             // does not: an index the typer keeps no term for (`from` of the
             // block `PAGE.acquire()` gave), and the logical results of the
             // call that gave it
-            let named = self.given_with_results.contains(&local);
+            let named = whole && self.given_with_results.contains(&local);
             let declared = named || self.tys.has_open_index(lty);
             // an index that is a term (`{1 << 20}`) can be written twice
             let term = |k: &t::ExprKind| {
@@ -18199,43 +18721,39 @@ impl<'a> Body<'a> {
                             wanted = Some(self.entry_type(node, ty)?);
                         }
                         let own = match self.owned.get(&self.names[local.0 as usize]) {
-                            Some(ty) if declared => Some(self.normal_type(&ty.clone())),
+                            Some(ty) if declared && whole => Some(self.normal_type(&ty.clone())),
                             _ if named => None,
                             _ => self.entry_type(node, lty).ok(),
                         };
                         own == wanted
                     };
             if same {
-                out.push(local);
+                out.push(held);
             }
         }
         Ok(out)
     }
 
-    /// The locals an entry of `mode` may take, whatever their types, latest
-    /// first.
+    /// The permissions an entry of `mode` may take, each with its type,
+    /// latest first.
     fn usable_entries<'s>(
         &'s self,
         mode: t::Mode,
         used: &'s Reserved,
-    ) -> impl Iterator<Item = t::LocalId> + 's {
-        self.locals
-            .iter()
+    ) -> impl Iterator<Item = (Held, t::TyId)> + 's {
+        // what a loop's body was given is out of reach once its names are
+        let known = self.names.len().min(self.locals.len());
+        (self.locals[..known].iter().zip(&self.names))
             .enumerate()
             .rev()
-            .filter_map(move |(i, l)| {
+            .filter_map(move |(i, (l, x))| {
                 let local = t::LocalId(i as u32);
-                let x = &self.names[i];
                 let shared = |m: t::Mode| mode == t::Mode::Shr && m == t::Mode::Shr;
                 let at = self.aliases.get(&local).map_or(Some(x.as_str()), root);
                 let free = used
-                    .entries
+                    .places
                     .iter()
-                    .all(|(other, m)| *other != local || shared(*m))
-                    && used
-                        .places
-                        .iter()
-                        .all(|(lent, m)| Some(lent.as_str()) != at || shared(*m));
+                    .all(|(lent, m)| Some(lent.as_str()) != at || shared(*m));
                 // an exclusive loan only of a binding that allows one, under
                 // the ordinary call rules (`fn.contract.find.choice`)
                 // An unnamed entry is lent as a temporary is (M1-137).
@@ -18263,7 +18781,14 @@ impl<'a> Body<'a> {
                     }
                     None => self.seg.flow.scope.contains(x) && self.seg.flow.whole.contains(x),
                 };
-                (free && lendable && owned && present).then_some(local)
+                (free && lendable && owned && present).then_some((local, l.ty))
+            })
+            .flat_map(move |(local, ty)| {
+                std::iter::once((local.into(), ty)).chain(self.parts_held(local, mode))
+            })
+            .filter(move |(held, _)| {
+                let shared = |m: t::Mode| mode == t::Mode::Shr && m == t::Mode::Shr;
+                (used.entries.iter()).all(|(other, m)| !other.overlaps(held) || shared(*m))
             })
     }
 
@@ -18666,11 +19191,11 @@ impl<'a> Body<'a> {
         Ok(c::Operand::Move { p })
     }
 
-    /// The result `o` of type `ty`, and after it each value entry of
-    /// `gives`, as the one tuple the function returns: the value written
-    /// in the `#` list at its place, or else the latest local in scope of
-    /// its type (`fn.contract.entries`). `o` itself where there is none.
-    fn with_value_gives(&mut self, o: c::Operand, ty: Option<c::Ty>) -> R<c::Operand> {
+    /// The value entries of `gives`, each with what it is known to be before
+    /// the drops at the end of the function, where there are some
+    /// (`values.drop.before-gives`). What is written in the `#` list has been
+    /// moved out by then.
+    fn value_gives(&mut self, drops: bool) -> R<Vec<(t::TyId, GivenValue)>> {
         let slots: Vec<(usize, t::TyId)> = self
             .gives
             .iter()
@@ -18678,34 +19203,81 @@ impl<'a> Body<'a> {
             .filter(|(_, g)| self.tys.value_entry(g.ty))
             .map(|(i, g)| (i, g.ty))
             .collect();
+        let written = self.giving.clone().unwrap_or_default();
+        let mut out: Vec<(t::TyId, GivenValue)> = vec![];
+        let mut used = Reserved::default();
+        for (i, ty) in slots {
+            let given = match written.get(i) {
+                Some(e @ (t::Entry::Perm { .. } | t::Entry::Passed(_))) => {
+                    if let t::Entry::Perm {
+                        explicit: Some(x), ..
+                    } = e
+                    {
+                        used.entries.push(((*x).into(), t::Mode::Val));
+                    }
+                    GivenValue::Written(self.given_value(e.clone())?)
+                }
+                _ => GivenValue::Later,
+            };
+            out.push((ty, given));
+        }
+        for (ty, given) in &mut out {
+            match given {
+                GivenValue::Written(o) if drops => {
+                    let core = self.body_ty(self.at, *ty)?;
+                    let core = self.at_given_results(core);
+                    *o = self.read_out(o.clone(), core);
+                }
+                GivenValue::Later => {
+                    if let Some(held) = self.find_entry(self.at, *ty, t::Mode::Val, &used)? {
+                        *given = GivenValue::Kept(held.local);
+                        used.entries.push((held, t::Mode::Val));
+                    }
+                }
+                GivenValue::Written(_) | GivenValue::Kept(_) => {}
+            }
+        }
+        Ok(out)
+    }
+
+    /// What the entry of `gives` moves out.
+    fn given_value(&mut self, entry: t::Entry) -> R<c::Operand> {
+        let mut args = self.args(&passed(std::slice::from_ref(&entry)))?;
+        let args = self.value_args(self.at, &mut args, &[entry])?;
+        match args.as_slice() {
+            [c::Arg::Val { o }] => Ok(o.clone()),
+            _ => unsupported(self.at, "a value in `gives` by reference"),
+        }
+    }
+
+    /// The result `o` of type `ty`, and after it each value entry of
+    /// `gives`, as the one tuple the function returns: the value written
+    /// in the `#` list at its place, or else the latest local in scope of
+    /// its type (`fn.contract.entries`). `o` itself where there is none.
+    fn with_value_gives(
+        &mut self,
+        o: c::Operand,
+        ty: Option<c::Ty>,
+        slots: Vec<(t::TyId, GivenValue)>,
+    ) -> R<c::Operand> {
         if slots.is_empty() {
             return Ok(o);
         }
-        let written = self.giving.clone().unwrap_or_default();
-        // the value is read before what `#` passes is evaluated
-        let o = if passed(&written).iter().any(|e| e.may_emit()) {
-            self.read_out(o, ty.clone().unwrap_or(c::Ty::unit()))
-        } else {
-            o
-        };
         let mut elems = vec![o];
         let mut tys = vec![ty.unwrap_or(c::Ty::unit())];
-        for (i, give) in slots {
-            let entry = match written.get(i) {
-                Some(e @ (t::Entry::Perm { .. } | t::Entry::Passed(_))) => e.clone(),
-                _ => t::Entry::Perm {
+        for (give, given) in slots {
+            let explicit = match given {
+                GivenValue::Written(_) | GivenValue::Later => None,
+                GivenValue::Kept(x) => Some(x),
+            };
+            elems.push(match given {
+                GivenValue::Written(o) => o,
+                _ => self.given_value(t::Entry::Perm {
                     ty: give,
                     mode: t::Mode::Val,
-                    projection: None,
-                    explicit: None,
-                },
-            };
-            let mut args = self.args(&passed(std::slice::from_ref(&entry)))?;
-            let args = self.value_args(self.at, &mut args, &[entry])?;
-            let [c::Arg::Val { o }] = args.as_slice() else {
-                return unsupported(self.at, "a value in `gives` by reference");
-            };
-            elems.push(o.clone());
+                    explicit,
+                })?,
+            });
             // it may name the function's logical results, as the value's
             // type does (`types.tuple.dependent`)
             let ty = self.body_ty(self.at, give)?;
@@ -18737,7 +19309,6 @@ impl<'a> Body<'a> {
             {
                 *entry = t::Entry::Perm {
                     ty: give.ty,
-                    projection: None,
                     explicit: None,
                     mode: t::Mode::Val,
                 };
@@ -19029,21 +19600,15 @@ impl<'a> Body<'a> {
                         t::Mode::Val => return unsupported(e.node, "a borrow by value"),
                     }
                 }
-                t::ExprKind::PlaceTuple { mode, places } => {
-                    let ps = places
-                        .iter()
-                        .map(|p| self.place(p))
-                        .collect::<R<Vec<_>>>()?;
-                    match mode {
-                        t::Mode::Shr => c::Arg::Shrs { ps },
-                        t::Mode::Mut => {
-                            for p in &ps {
-                                self.wrote(p);
-                            }
-                            c::Arg::Muts { ps }
+                t::ExprKind::PlaceTuple { mode, .. } => {
+                    let mut group = PlaceGroup::default();
+                    self.group_written(e, &mut group)?;
+                    if *mode == t::Mode::Mut {
+                        for p in &group.ps {
+                            self.wrote(p);
                         }
-                        t::Mode::Val => return unsupported(e.node, "a borrow by value"),
                     }
+                    group.arg(*mode)
                 }
                 _ => c::Arg::Val {
                     o: self.operand_before(e, i < last && !direct)?,
@@ -19078,7 +19643,7 @@ impl<'a> Body<'a> {
             let overlaps = |q| separation(p, q) != Separation::Disjoint;
             if !args.iter().any(|a| match a {
                 c::Arg::Mut { p } => overlaps(p),
-                c::Arg::Muts { ps } => ps.iter().any(overlaps),
+                c::Arg::Muts { ps, .. } => ps.iter().any(overlaps),
                 c::Arg::Shr { p } => moved && overlaps(p),
                 c::Arg::Shrs { ps } | c::Arg::Group { ps, .. } => moved && ps.iter().any(overlaps),
                 c::Arg::Val { .. } => false,
@@ -19250,6 +19815,21 @@ impl<'a> Body<'a> {
                     c::kernel::dict_name(a, r#trait),
                     c::kernel::dict_name(q, r#trait),
                 ));
+            }
+            // and so do its associated types
+            let of_assoc = std::cell::RefCell::new(std::collections::BTreeSet::new());
+            let prefix = format!("{a}::");
+            ret.any_name(self.st, &|x| {
+                if let Some(rest) = x.strip_prefix(&prefix) {
+                    of_assoc.borrow_mut().insert(rest.to_string());
+                }
+                false
+            });
+            for rest in of_assoc.into_inner() {
+                let x = format!("{prefix}{rest}");
+                if renamed.iter().all(|(known, _)| *known != x) {
+                    renamed.push((x, format!("{q}::{rest}")));
+                }
             }
             for (x, y) in renamed {
                 let v = self.id(&c::TmTree::Var { x: y });
@@ -19896,6 +20476,7 @@ impl<'a> Body<'a> {
             && matches!(&place, c::Place::Loc { x } if self.owned.contains_key(x))
             && let ty @ c::Ty::Named { .. } = self.ty(scrutinee)?
             && !self.copy(&ty)
+            && !self.kept_whole(&place, &ty)
             && let c::Ty::Named { name, args, .. } = ty
             && declared(&self.tys.env.adts.1, &name).is_some()
         {
@@ -20073,6 +20654,14 @@ impl<'a> Body<'a> {
             K::Local(x)
                 if self.linear_adt(&scrutinee.ty)
                     && self.owned.contains_key(&self.names[x.0 as usize]) =>
+            {
+                (self.place(scrutinee)?, true)
+            }
+            // The `self` of an enum's own `drop` gives its payload up
+            // (`values.drop.fields`).
+            K::Local(x)
+                if self.drop_self.as_ref() == Some(&self.names[x.0 as usize])
+                    && self.enum_adt(&scrutinee.ty) =>
             {
                 (self.place(scrutinee)?, true)
             }
@@ -21067,7 +21656,7 @@ impl<'a> Body<'a> {
                     Some(c::Operand::Copy {
                         p: col.place.clone(),
                     })
-                } else if col.by_value && !is_bool {
+                } else if col.by_value && !is_bool && !self.kept_whole(&col.place, &ty) {
                     Some(c::Operand::Move {
                         p: col.place.clone(),
                     })
@@ -21403,6 +21992,9 @@ impl<'a> Body<'a> {
                 self.aliases.insert(*x, place.clone());
                 continue;
             } else {
+                if self.in_kept_whole(place) {
+                    return Err(self.payload_moved(node));
+                }
                 return unsupported(node, "moving a value out of a matched place");
             };
             // A later field's type names an earlier field this row binds:
@@ -22400,7 +22992,7 @@ fn apart_pairs(args: &[c::Arg]) -> usize {
             c::Arg::Group { ps, .. } | c::Arg::Shrs { ps } => {
                 uses.extend(ps.iter().map(|p| (p, false)))
             }
-            c::Arg::Muts { ps } => uses.extend(ps.iter().map(|p| (p, true))),
+            c::Arg::Muts { ps, .. } => uses.extend(ps.iter().map(|p| (p, true))),
         }
     }
     let mut n = 0;
