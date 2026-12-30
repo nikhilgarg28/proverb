@@ -135,8 +135,9 @@ caller, including a theorem whose private implementation is hidden.
 | Padding | Forget initialized data into a gap of the same width. Never forget a protected part or read data from a hole. |
 
 Proofs compose through the **same** intermediate snapshot, with a fitting
-intermediate layout. A generic identity stands for the law at every fitting
-instantiation. It implies neither that the type fits nor that it has no
+intermediate layout. A generic proof has to establish target fit from
+source fit, so the first step supplies that intermediate guard. A generic
+identity stands for the law at every fitting instantiation. It implies neither that the type fits nor that it has no
 obligations. The checker can establish equal offsets symbolically for the
 same sequence of field layouts and the same alignment directive.
 

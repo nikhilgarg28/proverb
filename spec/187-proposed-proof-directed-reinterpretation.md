@@ -21,8 +21,10 @@ For sized operands require `layout_fits` on both types, including every
 part and inactive payload. For unsized operands require fitting parts
 and a representable live extent at the actual metadata. Realization,
 decomposition, transport and uniqueness all carry these guards. A built
-runtime operation supplies them from layout checking. A standalone generic
-snapshot proof must establish them. The empty list assigned to an oversize
+runtime operation supplies them from layout checking. A generic proof may
+be uniform over fitting instantiations. Such a proof transports source fit to
+target fit, including recursively at a composition boundary. Knowing the
+relation alone does not establish that its source fits. The empty list assigned to an oversize
 value by `bytes.value` supplies no image. Within these bounds every
 well-formed source has at least its encoded image. A data byte requires
 the exact byte, a pointer fragment the exact provenance and fragment index.
@@ -250,8 +252,9 @@ proof or synthesize a value based on existence alone.
 
 A fixed-layout record eligible for the following rule has one structural
 part. Its key consists of ordered field layouts and structural parts,
-including offsets, total size and alignment. Its value is the ordered tuple of field
-snapshots. Eligibility and the key are independent of who asks. Start
+including offsets, total size and alignment. Its value is the ordered tuple
+of the fields’ structural values. Eligibility and the key are independent
+of who asks. Start
 with ordinary non-foreign `repr(C)` records with no outer protection
 barrier or dependent fields. Leave records with proofs, dependent indices
 or a separate access protocol nominal. Field names and gap bytes are
@@ -262,12 +265,15 @@ Just before the fallback to a known fact in step 6 of `coerce.match`, the
 library may establish a structural proof for two eligible records with
 equal keys and the same protected occurrences. The introduction requires
 authority to construct and decompose both types. Each field requires either
-identity at its exact type or a reversible correspondence that is total
-on both sides, such as a visible transparent wrapper with only unit
-companions. Keep the exact type of an opaque field. No erased history
-may be lost or invented by this rule. This establishes `coerces`, `takes` for every source,
-and `returns` for every replacement. The library proves `same_parts` by
-pointwise equality of the ordered snapshots and projects those equalities
+identity at its exact type or the canonical structural correspondence
+through a visible transparent wrapper with only unit companions.
+Both directions must be total. An arbitrary bijection does not qualify.
+Keep the exact type of an opaque field. No erased history may be lost or
+invented by this rule. This establishes `coerces`, `takes` for every
+source, and `returns` for every replacement. The library proves `same_parts` pointwise
+at the corresponding field types. For identical typed leaves this gives
+snapshot equality. For `a.id: u32` and `b.id: Id` with visible payload
+`value: u32`, it gives `a.id === b.id.value`. Project these equalities only
 at an authorized call. The element rule lifts this proof to slices.
 An exported `coerces` fact still authorizes both directions through step
 6 without granting access to private projections. The record rule grants
