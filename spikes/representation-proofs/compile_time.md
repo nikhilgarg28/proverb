@@ -632,3 +632,22 @@ A replacement should compare proof construction and proof checking
 separately on both workloads. Even if the construction can be shared,
 the evidence must still refer to each actual type, visible constructor
 and payload.
+
+### Local pilot instruction counts
+
+I repeated the five Core, elaboration and standard library Callgrind
+cases using the same generated files, `bench-one` invocations and
+per-unit division as in the earlier instruction comparison.
+
+| Case | Merge base `6537054e` | Pilot `521d656f` | Change |
+|---|---:|---:|---:|
+| small | 232,700,964 | 149,015,025 | −35.96% |
+| long | 772,799,270 | 685,094,628 | −11.35% |
+| elab | 1,105,737,667 | 1,113,090,517 | +0.66% |
+| fill | 177,955,724 | 93,963,983 | −47.20% |
+| std/line | 537,480 | 540,446 | +0.55% |
+
+These five counts stay within budget. This was a partial run.
+It did not repeat the source, package or types cases. The prior
+resolution and type-checking failures against the merge base remain
+open in addition to the release-driver regression against #914.

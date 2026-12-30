@@ -791,3 +791,19 @@ show why varying the type matters. Repeating one transparent pair took
 compiler took 12.55% more. The additional one-worker profile still took
 5.82% more CPU, with a 34.97% increase in elapsed Core checking time.
 Keep the 5% limit. Do not expand the migration on these results.
+
+With the release driver at `521d656f` and tests through `fe03b9b0`,
+the 59 coercion, 69 byte, 15 memory and six policy tests passed. The
+driver suites were built with `rustc --test` against the release binary.
+The 169 `proverb-core` library tests passed under Cargo. Clippy with
+warnings denied for the workspace and all targets, Rust formatting
+and Proverb formatting of the changed sources passed.
+
+The Lean comparison of the library accepted 5,027 definitions, 353
+inductive types and 12,573 judgements, with 13 declarations unfinished.
+It rejected the two deliberately wrong definitions. The program
+comparison accepted the 1,019 examples that checked with 18,381
+judgements. It excluded 1,788 that did not check. The independent
+rejection tests above covered the affected topics. Instance comparison
+agreed on 894 Core and 260 source programs. Erasure agreed on 854
+programs under all three policies.
