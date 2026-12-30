@@ -3349,7 +3349,7 @@ partial def pathValue (n : Nat) (mexp : Option Ty := none) : B Ty := do
     | some a =>
       match a.variants[v]? with
       | some (_, []) =>
-        let (args, model) ← adtArguments key a.generics mexp
+        let (args, model) ← builtArguments n key a.generics mexp
         match model, mexp with
         | some _, some e => return e
         | _, _ => return .adt key args.toList
@@ -5024,7 +5024,7 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
       if let some a := (w.adts[key]?).filter (·.tuple) then
         -- `Name(e, ..)`: a tuple struct built by position (`types.struct.tuple.literal`)
         let mexp ← modelExpected exp
-        let (vs, model) ← adtArguments key a.generics mexp
+        let (vs, model) ← builtArguments callee key a.generics mexp
         let given := ((f.child n "Args").map f.nodes).getD #[]
         if given.size != a.fields.size then report "P0205" ((f.child n "Args").getD n)
         for (g, i) in given.zipIdx do
@@ -5049,10 +5049,7 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
     | .variant key v =>
       if let some a := w.adts[key]? then
         let mexp ← modelExpected exp
-        let (fresh, model) ← adtArguments key a.generics mexp
-        let vs ← match model with
-          | none => pure ((← functionArguments key exp).getD fresh)
-          | some _ => pure fresh
+        let (vs, model) ← builtArguments callee key a.generics mexp (functions := exp)
         let payload := (a.variants[v]?.map (·.2)).getD []
         -- a variant of a structural model holds its parts' models
         let parts ← payload.mapM fun u => do
@@ -5416,6 +5413,11 @@ partial def qualifierType (path : Nat) (key : String) : B (Option Ty) := do
   let segs := (f.nodes path).filter (f.kind · == "PathSeg")
   if segs.size < 2 then return none
   let some written := f.child segs[segs.size - 2]! "GenericArgs" | return none
+  writtenData written key
+
+/-- The type of the declaration `key` at the arguments `written`. -/
+partial def writtenData (written : Nat) (key : String) : B (Option Ty) := do
+  let f ← file
   let w := (← read).w
   let some a := w.adts[key]? | return none
   let given := argNodes f (some written)
@@ -5427,6 +5429,38 @@ partial def qualifierType (path : Nat) (key : String) : B (Option Ty) := do
     else if g.kind == .type then
       for (code, pos) in typeErrors w (← read).fi node (some (← scope)) do report code pos
   return some (readTy.adtTy w (← scope) key (some written) [])
+
+/-- The type arguments that a path to a struct or to a variant names: after
+the type, as in `Option<u8>::Some`, or at the end, as in `Some<u8>`. `Self`
+has those of the type that it stands for. -/
+partial def namedArguments (path : Nat) (key : String) : B (Option (Array Ty)) := do
+  let f ← file
+  let segs := (f.nodes path).filter (f.kind · == "PathSeg")
+  let named ← match segs.back?.bind (f.child · "GenericArgs") with
+    | some written => writtenData written key
+    | none => qualifierType path key
+  let isSelf := (pathToks f path).any (f.kind · == "SelfUpper")
+  let named ← if named.isNone && isSelf then pure (← scope).selfTy else pure named
+  let some (.adt of args) := named | return none
+  return if of == key then some args.toArray else none
+
+/-- `adtArguments` of what a path builds, where the path may name the
+arguments itself. If it names none, the type `functions` that is expected
+gives them where one is a function pointer (`functionArguments`). -/
+partial def builtArguments (path : Nat) (key : String) (gens : Array Generic)
+    (exp : Option Ty) (functions : Option Ty := none) : B (Array Ty × Option View) := do
+  let (args, model) ← adtArguments key gens exp
+  let some named ← namedArguments path key
+    | if model.isNone then return ((← functionArguments key functions).getD args, none)
+      return (args, model)
+  -- one that isn't known here is what it is used as
+  if model.isNone then
+    return ((named.zip args).map fun (t, arg) => if t == .unknown then arg else t, none)
+  let mut same := true
+  for (t, arg) in named.zip args do
+    if same then same ← unify t arg
+  if !same then report "P0200" path
+  return (args, model)
 
 /-- A type path fixes the implementation receiver without supplying a value
 receiver; any `self` parameter remains an explicit first call argument. -/
@@ -5737,7 +5771,7 @@ partial def structLit (n : Nat) (exp : Option Ty) : B Ty := do
     fields (fun _ => some .unknown)
     return .error
   let mexp ← modelExpected exp
-  let (vs, model) ← adtArguments key a.generics mexp
+  let (vs, model) ← builtArguments path key a.generics mexp
   let mut seen : Std.HashMap String Unit := {}
   for fi in f.nodes n do
     if f.kind fi != "FieldInit" then continue
