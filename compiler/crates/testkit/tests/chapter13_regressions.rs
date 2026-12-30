@@ -106,13 +106,17 @@ fn a_component_proved_by_another_fact_is_a_mismatch() {
     for program in [
         format!("fn f({given}) {{ let h: @(x === z) = p; }}"),
         format!("fn f({given}) {{ let (low, h): (low: u64, @(low === z)) = (x, p); }}"),
-        format!("fn f({given}) -> (low: u64, @(low === z)) {{ (x, p) }}"),
         format!(
             "struct S {{ low: u64, z: u64, h: @(low === z) }}
              fn f({given}) {{ let s = S {{ low: x, z, h: p }}; }}"
         ),
     ] {
         expect_source_error(&format!("{program} fn main() {{}}"), "P0200");
+    }
+    // the function's own result is given at its return, as `gives` is
+    for list in ["(low: u64, @(low === z))", "(low: u64, h: @(low === z))"] {
+        let program = format!("fn f({given}) -> {list} {{ (x, p) }} fn main() {{}}");
+        expect_source_error(&program, "P0312");
     }
 }
 
@@ -818,11 +822,10 @@ fn permission_step_results_bind_the_evidence_for_the_returned_value() {
     }
 }
 
-/// `a === c` through one middle value (`logic.hole.fact`), each equation
-/// read either way. The step does not chain: through two, only `linear`
-/// proves it, and only for numbers.
+/// `a === c` through the values between them (`logic.hole.equal`), each
+/// equation read either way.
 #[test]
-fn equality_goes_through_one_middle_value() {
+fn equality_goes_through_the_values_between() {
     let abstract_type = |source: &str| {
         source
             .replace("fn chain", "fn chain<A: Logical + Copy>")
@@ -835,36 +838,33 @@ fn equality_goes_through_one_middle_value() {
         let two = format!(
             "logic fn chain(a: Nat, b: Nat, c: Nat, d: Nat, ab: @(a === b), bc: @({second}), cd: @(c === d)) -> @(a === d) {{ _ }}"
         );
-        for source in [&one, &abstract_type(&one), &two] {
-            if let Some(error) = litmus::report(source).all().next() {
-                panic!("{}", error.rendered);
-            }
+        for source in [&one, &two] {
+            expect_accepted(source);
+            expect_accepted(&abstract_type(source));
+            let broken = source.replace("ab: @(a === b), ", "");
+            expect_source_error(&broken, "P0312");
+            expect_source_error(&abstract_type(&broken), "P0312");
         }
-        let report = litmus::report(&abstract_type(&two));
-        let error = report.all().next().expect("a chain of three equations");
-        assert_eq!(error.code, "P0312", "{}", error.rendered);
     }
 }
 
-/// `x === opaque(y)` does not make `opaque(y)` a known value of `x`, to be
-/// put in its place: each goal would then need one middle value and not two.
+/// A call that stays closed is a term like any other in a chain of equations
+/// (`logic.hole.equal`), and says nothing of its argument.
 #[test]
-fn an_opaque_application_is_not_a_match_pattern() {
+fn a_chain_of_equations_goes_through_a_closed_call() {
     for (facts, goal) in [
         (["a === opaque(b)", "opaque(b) === c", "c === d"], "a === d"),
         (["b === opaque(a)", "c === b", "d === c"], "d === opaque(a)"),
     ] {
         let [first, second, third] = facts;
-        let source = format!(
-            "logic fn opaque<A: Logical + Copy>(x: A) -> A {{ x }}
-             logic fn chain<A: Logical + Copy>(a: A, b: A, c: A, d: A, h: @({first}), i: @({second}), j: @({third})) -> @({goal}) {{ _ }}"
-        );
-        let report = litmus::report(&source);
-        let error = report
-            .all()
-            .next()
-            .unwrap_or_else(|| panic!("accepted {source}"));
-        assert_eq!(error.code, "P0312", "{}", error.rendered);
+        let source = |goal: &str| {
+            format!(
+                "logic fn opaque<A: Logical + Copy>(x: A) -> A {{ x }}
+                 logic fn chain<A: Logical + Copy>(a: A, b: A, c: A, d: A, h: @({first}), i: @({second}), j: @({third})) -> @({goal}) {{ _ }}"
+            )
+        };
+        expect_accepted(&source(goal));
+        expect_source_error(&source("a === b"), "P0312");
     }
 }
 
@@ -1856,22 +1856,25 @@ fn a_linear_match_moves_only_at_the_winning_arm() {
     );
 }
 
-/// Owner decision 6 finds only facts that are the same on every arrival,
-/// and `&&`/`||` reach a loop's exit by separate paths that share none, so
-/// a compound `while` condition exports nothing; the owner chose to
-/// migrate these programs to a written `gives` with explicit exits
-/// (M1-502). The frozen originals keep their legacy-only difference.
+/// After `while a || b` the code knows `!(a || b)`, one fact about the whole
+/// condition (`logic.facts.loop-exit`, RFC 0155). Two of the frozen programs
+/// prove just that. The others claim what follows from it, such as
+/// `a === false || b === false` after `while a && b`, which nothing searches
+/// for, so they are written with a `gives` and explicit exits.
 #[test]
 fn compound_loop_conditions_migrate_to_written_exits() {
     for id in [
         "530d4047aed87cc709cc",
-        "f07260c59448f46c5f49",
         "8e7c2137325fbf95c3b8",
-        "c732149d9e749d46d09c",
         "8d3fcfea84bcccd2ab18",
         "2beed351135dd251c495",
     ] {
         expect_source_error(&frozen_source(id), "P0312");
+    }
+    for id in ["f07260c59448f46c5f49", "c732149d9e749d46d09c"] {
+        if let Some(error) = litmus::report(&frozen_source(id)).all().next() {
+            panic!("{id}: {}", error.rendered);
+        }
     }
     let migrated = [
         // 530d40, and `both` in 2beed3

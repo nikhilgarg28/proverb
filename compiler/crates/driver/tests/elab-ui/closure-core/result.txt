@@ -1,0 +1,18 @@
+exit: 1
+warning[W0003]: `k` is never used
+  --> src/main.prvb:14:21
+   |
+14 |     let _a = apply([k] |x| {
+   |                     ^ unused name
+help: begin the name with `_`, or remove it
+
+1 warning
+error[P0312]: no fact in scope proves what this needs
+  --> src/main.prvb:14:28
+   |
+14 |     let _a = apply([k] |x| {
+   |                            ^ here
+   |
+   = the facts in scope do not imply it; state the step with `by` or as a named fact
+help: Establish the fact before this point with `needs` or an `assert`, or pass its proof.
+

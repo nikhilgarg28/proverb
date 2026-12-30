@@ -1,0 +1,75 @@
+// A value that threads read and write without a lock (`std.sync.own`): the
+// spec. The bodies are in atomic_impl.prvb.
+//
+// An `Atomic<T>` is a handle to a `T` in a place of its own on the heap,
+// so a `&Atomic<T>` is enough to change it. Each method is one atomic step
+// with the order that the caller names; an order that such a step can't have
+// is a compile error. What a step finds is up to all threads, so the methods
+// say nothing about it.
+
+use foundation::corp::atomic::{Atom, Counter, LoadOrder, StepOrder, StoreOrder};
+use foundation::marker::Typed;
+use std::alloc::Malloc;
+use std::perm::Heap;
+
+// Linear until `Drop` may take `needs` (RFC 0049).
+#[derive(!Discard)]
+pub struct Atomic<T: Atom + Copy + Typed> {
+    ..,
+}
+
+impl<T: Atom + Copy + Typed> Atomic<T> {
+    // `v` in a place of its own, or `v` back if there is no memory.
+    pub fn new(v: T) -> (r: Result<Atomic<T>, T>) needs(&Heap, m: &mut Malloc);
+
+    // The last value. Whoever has the handle is the only one left.
+    pub fn into_inner(self) -> T needs(&Heap, m: &mut Malloc);
+
+    pub fn load<O: LoadOrder>(&self, order: O) -> T;
+
+    pub fn store<O: StoreOrder>(&self, v: T, order: O);
+
+    // Writes `v` and gives the value that was there.
+    pub fn swap<O: StepOrder>(&self, v: T, order: O) -> T;
+
+    // Writes `v` if `expected` is there, and otherwise gives what is there.
+    // The step then is only a load, with the order `failed`.
+    pub fn compare_exchange<O: StepOrder, F: LoadOrder>(
+        &self,
+        expected: T,
+        v: T,
+        order: O,
+        failed: F,
+    ) -> (r: Result<T, T>)
+        gives(
+            @(
+                match snap!(r) {
+                    Result::Ok(x) => x === snap!(expected),
+                    Result::Err(x) => T::word(x) !== T::word(snap!(expected)),
+                }
+            ),
+        );
+}
+
+impl<T: Atom + Counter + Copy + Typed> Atomic<T> {
+    // Adds `n`, wrapping around at the end of the type, and gives the number that was there.
+    pub fn fetch_add<O: StepOrder>(&self, n: T, order: O) -> T;
+
+    // Subtracts `n`, wrapping around at the end of the type, and gives the number that was there.
+    pub fn fetch_sub<O: StepOrder>(&self, n: T, order: O) -> T;
+
+    // Keeps the bits that `n` has too and gives the number that was there.
+    pub fn fetch_and<O: StepOrder>(&self, n: T, order: O) -> T;
+
+    // Sets the bits of `n` and gives the number that was there.
+    pub fn fetch_or<O: StepOrder>(&self, n: T, order: O) -> T;
+
+    // Flips the bits of `n` and gives the number that was there.
+    pub fn fetch_xor<O: StepOrder>(&self, n: T, order: O) -> T;
+
+    // Leaves the smaller of the two and gives the number that was there.
+    pub fn fetch_min<O: StepOrder>(&self, n: T, order: O) -> T;
+
+    // Leaves the larger of the two and gives the number that was there.
+    pub fn fetch_max<O: StepOrder>(&self, n: T, order: O) -> T;
+}

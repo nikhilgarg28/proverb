@@ -48,7 +48,7 @@ error[P0290]: a trusted declaration that takes a `Fresh` must name the allocator
    |
 43 |     fn pool_put<a: Loc, from: AllocId>(p: Ptr<u8>, f: Fresh<a, 64, 8, from>)
    |                                                       ^^^^^^^^^^^^^^^^^^^^^ `from` can be any allocator
-help: declare the allocator, `const POOL: AllocId = AllocId::named(1);`, and write `POOL` as the last argument of `Fresh`
+help: name the allocator by a type of this crate, `const POOL: AllocId = AllocId::of<Pool>();`, and write `POOL` as the last argument of `Fresh`
 
 error[P0290]: a trusted declaration cannot take the bytes of a `MemBlock`
   --> rejected/main.prvb:46:40
@@ -72,20 +72,20 @@ error[P0290]: a trusted declaration that takes a `Fresh` must name the allocator
   --> rejected/main.prvb:52:41
    |
 52 |     fn pool_call<a: Loc>(p: Ptr<u8>, f: Fresh<a, 64, 8, CALLED>)
-   |                                         ^^^^^^^^^^^^^^^^^^^^^^^ `CALLED` is not defined by `AllocId::named`
-help: declare the allocator, `const POOL: AllocId = AllocId::named(1);`, and write `POOL` as the last argument of `Fresh`
+   |                                         ^^^^^^^^^^^^^^^^^^^^^^^ `CALLED` is not defined by `AllocId::of`
+help: name the allocator by a type of this crate, `const POOL: AllocId = AllocId::of<Pool>();`, and write `POOL` as the last argument of `Fresh`
 
 error[P0290]: a trusted declaration that takes a `Fresh` must name the allocator it goes back to
   --> rejected/main.prvb:55:42
    |
 55 |     fn pool_named<a: Loc>(p: Ptr<u8>, f: Fresh<a, 64, 8, NAMED>)
-   |                                          ^^^^^^^^^^^^^^^^^^^^^^ `NAMED` is not defined by `AllocId::named`
-help: declare the allocator, `const POOL: AllocId = AllocId::named(1);`, and write `POOL` as the last argument of `Fresh`
+   |                                          ^^^^^^^^^^^^^^^^^^^^^^ `NAMED` is not defined by `AllocId::of`
+help: name the allocator by a type of this crate, `const POOL: AllocId = AllocId::of<Pool>();`, and write `POOL` as the last argument of `Fresh`
 
 error[P0290]: a trusted declaration that takes a `Fresh` must name the allocator it goes back to
   --> rejected/main.prvb:58:40
    |
 58 |     fn pool_own<a: Loc>(p: Ptr<u8>, f: Fresh<a, 64, 8, OWN>)
-   |                                        ^^^^^^^^^^^^^^^^^^^^ `OWN` is not defined by `AllocId::named`
-help: declare the allocator, `const POOL: AllocId = AllocId::named(1);`, and write `POOL` as the last argument of `Fresh`
+   |                                        ^^^^^^^^^^^^^^^^^^^^ `OWN` is not defined by `AllocId::of`
+help: name the allocator by a type of this crate, `const POOL: AllocId = AllocId::of<Pool>();`, and write `POOL` as the last argument of `Fresh`
 

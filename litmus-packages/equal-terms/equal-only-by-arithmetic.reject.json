@@ -1,0 +1,16 @@
+{
+  "question": "Does an equation that only `linear` finds make two calls the same inside a comparison?",
+  "spec": [
+    "logic.hole.equal"
+  ],
+  "rfc": "0201",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "logic fn f(n: Nat) -> Nat { n + 1 }\n\nlogic fn numbers(x: Nat, y: Nat, h: @(x <= y), k: @(y <= x)) -> @(f(x) <= f(y)) { _ }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "no fact in scope proves what this needs"
+  }
+}

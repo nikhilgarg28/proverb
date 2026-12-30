@@ -11,6 +11,7 @@ use crate::proof_kernel::Term;
 use crate::shared::SharedTerm;
 use proverb_store::terms::Store;
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 /// The tree in the store.
 pub fn id(st: &mut Store, t: &Tm) -> TmId {
@@ -29,22 +30,30 @@ pub fn bound(i: u32) -> Tm {
 
 pub fn lam(domain: Tm, body: Tm) -> Tm {
     Tm::Lam {
-        domain: Box::new(domain),
-        body: Box::new(body),
+        domain: Arc::new(domain),
+        body: Arc::new(body),
+    }
+}
+
+/// A constant at the caller's level expressions.
+pub fn at_levels(name: &str, levels: impl Into<Vec<crate::proof_kernel::Level>>) -> Tm {
+    Tm::Const {
+        name: name.to_owned(),
+        levels: levels.into(),
     }
 }
 
 pub fn c(name: &str, levels: &[u32]) -> Tm {
     Tm::Const {
         name: name.to_string(),
-        levels: levels.to_vec(),
+        levels: levels.iter().copied().map(Into::into).collect(),
     }
 }
 
 pub fn app(f: Tm, a: Tm) -> Tm {
     Tm::App {
-        f: Box::new(f),
-        a: Box::new(a),
+        f: Arc::new(f),
+        a: Arc::new(a),
     }
 }
 
@@ -63,26 +72,29 @@ pub fn bool_ty() -> Tm {
 /// A closed kernel term as a term of the logic.
 pub fn embed(t: &Term) -> Tm {
     match t {
-        Term::Sort { level } => Tm::Sort { u: *level },
+        Term::Sort { level } => Tm::Sort { u: level.clone() },
         Term::Bound { index } => Tm::Bound { i: *index },
-        Term::Constant { name, levels } => c(name, levels),
+        Term::Constant { name, levels } => Tm::Const {
+            name: name.clone(),
+            levels: levels.clone(),
+        },
         Term::App { r#fn, arg } => app(embed(r#fn), embed(arg)),
         Term::Lam { domain, body } => Tm::Lam {
-            domain: Box::new(embed(domain)),
-            body: Box::new(embed(body)),
+            domain: Arc::new(embed(domain)),
+            body: Arc::new(embed(body)),
         },
         Term::Pi { domain, body } => Tm::Pi {
-            domain: Box::new(embed(domain)),
-            body: Box::new(embed(body)),
+            domain: Arc::new(embed(domain)),
+            body: Arc::new(embed(body)),
         },
         Term::LetE {
             r#type,
             value,
             body,
         } => Tm::LetE {
-            ty: Box::new(embed(r#type)),
-            value: Box::new(embed(value)),
-            body: Box::new(embed(body)),
+            ty: Arc::new(embed(r#type)),
+            value: Arc::new(embed(value)),
+            body: Arc::new(embed(body)),
         },
         Term::Nat { value } => Tm::Nat { n: value.clone() },
     }
@@ -277,8 +289,8 @@ pub fn nat_op(op: &str, a: Tm, b: Tm) -> Tm {
 /// `!p`, which is `p -> False`.
 pub fn not_prop(p: Tm) -> Tm {
     Tm::Pi {
-        domain: Box::new(p),
-        body: Box::new(c("False", &[])),
+        domain: Arc::new(p),
+        body: Arc::new(c("False", &[])),
     }
 }
 
@@ -327,8 +339,8 @@ pub(super) fn signed_between(min: Tm, r: Tm, limit: Tm) -> Tm {
 
 pub fn pi(domain: Tm, body: Tm) -> Tm {
     Tm::Pi {
-        domain: Box::new(domain),
-        body: Box::new(body),
+        domain: Arc::new(domain),
+        body: Arc::new(body),
     }
 }
 
@@ -351,12 +363,12 @@ pub fn positional(name: &str, shapes: Vec<super::ShapeTree>) -> super::ShapeTree
 
 /// `List E`.
 pub fn list_ty(e: Tm) -> Tm {
-    app(c("List", &[]), e)
+    app(c("List", &[1]), e)
 }
 
 /// `len E xs`.
 pub fn list_len(e: Tm, xs: Tm) -> Tm {
-    apps(c("List.length", &[]), [e, xs])
+    apps(c("List.length", &[1]), [e, xs])
 }
 
 /// What an array's snapshot proves of its list: `fun l => len E l = n`.
@@ -372,6 +384,32 @@ pub fn array_ty(e: Tm, n: Tm) -> Tm {
     apps(
         c("PSigma", &[1, 0]),
         [list_ty(e.clone()), array_range(e, n)],
+    )
+}
+
+/// The snapshot of the array of the elements `xs`, of snapshot type `E`
+/// (`Kernel.array`).
+pub fn array_of(e: Tm, xs: Vec<Tm>) -> Tm {
+    let n = nat(xs.len() as u128);
+    let nil = app(c("List.Nil", &[1]), e.clone());
+    let list = xs.into_iter().rev().fold(nil, |rest, x| {
+        apps(c("List.Cons", &[1]), [e.clone(), x, rest])
+    });
+    let length = apps(c("Eq.refl", &[1]), [c("Nat", &[]), n.clone()]);
+    array_mk(e, n, list, length)
+}
+
+/// The snapshot of `[x; n]` (`Kernel.repeated`).
+pub fn array_repeated(e: Tm, n: Tm, x: Tm) -> Tm {
+    let of = |f| apps(c(f, &[1]), [e.clone(), n.clone(), x.clone()]);
+    let (list, length) = (of("List.replicate"), of("List.length_replicate"));
+    array_mk(e, n, list, length)
+}
+
+fn array_mk(e: Tm, n: Tm, list: Tm, length: Tm) -> Tm {
+    apps(
+        c("PSigma.mk", &[1, 0]),
+        [list_ty(e.clone()), array_range(e, n), list, length],
     )
 }
 
@@ -455,10 +493,10 @@ pub fn slice_list(width: u32, e: Tm, x: Tm) -> Tm {
 pub fn list_map(e: Tm, m: Tm, f: Tm, xs: Tm) -> Tm {
     let (le, lm) = (list_ty(e.clone()), list_ty(m.clone()));
     let motive = lam(le.clone(), lm.clone());
-    let nil = app(c("List.Nil", &[]), m.clone());
-    let step = apps(c("List.Cons", &[]), [m, app(f, bound(2)), bound(0)]);
+    let nil = app(c("List.Nil", &[1]), m.clone());
+    let step = apps(c("List.Cons", &[1]), [m, app(f, bound(2)), bound(0)]);
     let step = lam(e.clone(), lam(le, lam(lm, step)));
-    apps(c("List.rec", &[1]), [e, motive, nil, step, xs])
+    apps(c("List.rec", &[1, 1]), [e, motive, nil, step, xs])
 }
 
 // The walks of a tree, as the store's walks are of an id ([`super::terms`]).
@@ -466,137 +504,188 @@ pub fn list_map(e: Tm, m: Tm, f: Tm, xs: Tm) -> Tm {
 use super::ShapeTree as Shape;
 use super::kernel::lookup;
 
+/// What [`Tm::map`] does with a subterm.
+pub enum Part {
+    /// It becomes this term, or stays as it is.
+    Is(Option<Tm>),
+    /// Its own parts are mapped.
+    Within,
+}
+
+/// The terms `ts`, each that many binders in, mapped by `f`: none where it
+/// changes none of them.
+fn parts<const N: usize>(
+    ts: [(&Arc<Tm>, u32); N],
+    f: &mut dyn FnMut(&Tm, u32) -> Part,
+) -> Option<[Arc<Tm>; N]> {
+    let new = ts.map(|(t, d)| t.mapped(d, f).map(Arc::new));
+    if new.iter().all(Option::is_none) {
+        return None;
+    }
+    let mut old = ts.iter();
+    Some(new.map(|t| {
+        let (old, _) = old.next().expect("as many terms as before");
+        t.unwrap_or_else(|| Arc::clone(old))
+    }))
+}
+
+/// The common two-child case. Reuse both arcs on an unchanged path
+/// without building arrays of intermediate terms for every application.
+#[inline]
+fn pair(
+    [(a, da), (b, db)]: [(&Arc<Tm>, u32); 2],
+    f: &mut dyn FnMut(&Tm, u32) -> Part,
+) -> Option<[Arc<Tm>; 2]> {
+    match (a.mapped(da, f), b.mapped(db, f)) {
+        (None, None) => None,
+        (x, y) => Some([
+            x.map_or_else(|| a.clone(), Arc::new),
+            y.map_or_else(|| b.clone(), Arc::new),
+        ]),
+    }
+}
+
+/// What [`Tm::subst`] does with `t`.
+fn replaced(t: &Tm, s: &[(String, Tm)]) -> Part {
+    match t {
+        Tm::Var { x } => Part::Is(lookup(s, x.as_str()).cloned()),
+        _ => Part::Within,
+    }
+}
+
+/// What [`Tm::bind_names`] does with `t`, `d` binders in.
+fn named(t: &Tm, names: &[(String, u32)], d: u32) -> Part {
+    match t {
+        Tm::Var { x } => {
+            let at = names.iter().find(|(y, _)| y == x);
+            Part::Is(at.map(|(_, k)| bound(k + d)))
+        }
+        _ => Part::Within,
+    }
+}
+
+/// [`parts`] of a list.
+fn mapped_all(ts: &[Tm], d: u32, f: &mut dyn FnMut(&Tm, u32) -> Part) -> Option<Vec<Tm>> {
+    let mut new: Option<Vec<Tm>> = None;
+    for (i, t) in ts.iter().enumerate() {
+        match (t.mapped(d, f), &mut new) {
+            (Some(t), Some(new)) => new.push(t),
+            (Some(t), None) => {
+                let mut start = Vec::with_capacity(ts.len());
+                start.extend_from_slice(&ts[..i]);
+                start.push(t);
+                new = Some(start);
+            }
+            (None, Some(new)) => new.push(t.clone()),
+            (None, None) => {}
+        }
+    }
+    new
+}
+
 impl Tm {
+    /// `self`, `d` binders in, with each subterm for which `f` gives another
+    /// replaced by that one. `f` takes a subterm and the number of binders
+    /// around it, those of a record shape's earlier fields included. What
+    /// `f` leaves is shared with `self`, not copied.
+    pub fn map(&self, d: u32, f: &mut dyn FnMut(&Tm, u32) -> Part) -> Tm {
+        self.mapped(d, f).unwrap_or_else(|| self.clone())
+    }
+
+    /// [`Self::map`], where it changes anything.
+    fn mapped(&self, d: u32, f: &mut dyn FnMut(&Tm, u32) -> Part) -> Option<Tm> {
+        if let Part::Is(t) = f(self, d) {
+            return t;
+        }
+        match self {
+            Tm::App { f: g, a } => {
+                let [g, a] = pair([(g, d), (a, d)], f)?;
+                Some(Tm::App { f: g, a })
+            }
+            Tm::Lam { domain, body } => {
+                let [domain, body] = pair([(domain, d), (body, d + 1)], f)?;
+                Some(Tm::Lam { domain, body })
+            }
+            Tm::Pi { domain, body } => {
+                let [domain, body] = pair([(domain, d), (body, d + 1)], f)?;
+                Some(Tm::Pi { domain, body })
+            }
+            Tm::LetE { ty, value, body } => {
+                let [ty, value, body] = parts([(ty, d), (value, d), (body, d + 1)], f)?;
+                Some(Tm::LetE { ty, value, body })
+            }
+            Tm::Field { t, f: field } => {
+                let [t] = parts([(t, d)], f)?;
+                let f = field.clone();
+                Some(Tm::Field { t, f })
+            }
+            Tm::SetField { t, f: field, v } => {
+                let [t, v] = pair([(t, d), (v, d)], f)?;
+                let f = field.clone();
+                Some(Tm::SetField { t, f, v })
+            }
+            Tm::Record { s, values } => {
+                let (shape, new) = (s.mapped(d, f), mapped_all(values, d, f));
+                (shape.is_some() || new.is_some()).then(|| Tm::Record {
+                    s: shape.map_or_else(|| s.clone(), Arc::new),
+                    values: new.unwrap_or_else(|| values.clone()),
+                })
+            }
+            Tm::Variant { s, v, values } => {
+                let (shape, new) = (s.mapped(d, f), mapped_all(values, d, f));
+                (shape.is_some() || new.is_some()).then(|| Tm::Variant {
+                    s: shape.map_or_else(|| s.clone(), Arc::new),
+                    v: v.clone(),
+                    values: new.unwrap_or_else(|| values.clone()),
+                })
+            }
+            Tm::IsBool { t, value } => {
+                let [t] = parts([(t, d)], f)?;
+                Some(Tm::IsBool { t, value: *value })
+            }
+            Tm::ShapeTy { s } => Some(Tm::ShapeTy {
+                s: Arc::new(s.mapped(d, f)?),
+            }),
+            Tm::Cases { s, t, r, u, arms } => {
+                let shape = s.mapped(d, f);
+                let scrutinee = pair([(t, d), (r, d)], f);
+                let new = mapped_all(arms, d, f);
+                if shape.is_none() && scrutinee.is_none() && new.is_none() {
+                    return None;
+                }
+                let [t, r] = scrutinee.unwrap_or_else(|| [t.clone(), r.clone()]);
+                Some(Tm::Cases {
+                    s: shape.map_or_else(|| s.clone(), Arc::new),
+                    t,
+                    r,
+                    u: *u,
+                    arms: new.unwrap_or_else(|| arms.clone()),
+                })
+            }
+            Tm::Model { t, r } => {
+                let [t, r] = pair([(t, d), (r, d)], f)?;
+                Some(Tm::Model { t, r })
+            }
+            Tm::Var { .. }
+            | Tm::Bound { .. }
+            | Tm::Sort { .. }
+            | Tm::Const { .. }
+            | Tm::Nat { .. }
+            | Tm::Unrepresented { .. }
+            | Tm::Hole { .. }
+            | Tm::Now { .. } => None,
+        }
+    }
+
     /// Replace variables by terms; binders are indices, so nothing is captured.
     pub fn subst(&self, s: &[(String, Tm)]) -> Tm {
-        let b = |t: &Tm| Box::new(t.subst(s));
-        match self {
-            Tm::Var { x } => lookup(s, x.as_str())
-                .cloned()
-                .unwrap_or_else(|| self.clone()),
-            Tm::App { f, a } => Tm::App { f: b(f), a: b(a) },
-            Tm::Lam { domain, body } => Tm::Lam {
-                domain: b(domain),
-                body: b(body),
-            },
-            Tm::Pi { domain, body } => Tm::Pi {
-                domain: b(domain),
-                body: b(body),
-            },
-            Tm::LetE { ty, value, body } => Tm::LetE {
-                ty: b(ty),
-                value: b(value),
-                body: b(body),
-            },
-            Tm::Field { t, f } => Tm::Field {
-                t: b(t),
-                f: f.clone(),
-            },
-            Tm::SetField { t, f, v } => Tm::SetField {
-                t: b(t),
-                f: f.clone(),
-                v: b(v),
-            },
-            Tm::Record { s: shape, values } => Tm::Record {
-                s: shape.subst(s),
-                values: values.iter().map(|v| v.subst(s)).collect(),
-            },
-            Tm::Variant {
-                s: shape,
-                v,
-                values,
-            } => Tm::Variant {
-                s: shape.subst(s),
-                v: v.clone(),
-                values: values.iter().map(|v| v.subst(s)).collect(),
-            },
-            Tm::IsBool { t, value } => Tm::IsBool {
-                t: b(t),
-                value: *value,
-            },
-            Tm::ShapeTy { s: shape } => Tm::ShapeTy { s: shape.subst(s) },
-            Tm::Cases {
-                s: shape,
-                t,
-                r,
-                u,
-                arms,
-            } => Tm::Cases {
-                s: shape.subst(s),
-                t: b(t),
-                r: b(r),
-                u: *u,
-                arms: arms.iter().map(|a| a.subst(s)).collect(),
-            },
-            Tm::Model { t, r } => Tm::Model { t: b(t), r: b(r) },
-            _ => self.clone(),
-        }
+        self.map(0, &mut |t, _| replaced(t, s))
     }
 
     /// `self`, `d` binders in, with each variable `names` lists replaced by
     /// the bound variable that many binders out (`terms::bind_names`).
     pub fn bind_names(&self, names: &[(String, u32)], d: u32) -> Tm {
-        let b = |t: &Tm, d: u32| Box::new(t.bind_names(names, d));
-        match self {
-            Tm::Var { x } => match names.iter().find(|(y, _)| y == x) {
-                Some((_, k)) => bound(k + d),
-                None => self.clone(),
-            },
-            Tm::App { f, a } => Tm::App {
-                f: b(f, d),
-                a: b(a, d),
-            },
-            Tm::Lam { domain, body } => Tm::Lam {
-                domain: b(domain, d),
-                body: b(body, d + 1),
-            },
-            Tm::Pi { domain, body } => Tm::Pi {
-                domain: b(domain, d),
-                body: b(body, d + 1),
-            },
-            Tm::LetE { ty, value, body } => Tm::LetE {
-                ty: b(ty, d),
-                value: b(value, d),
-                body: b(body, d + 1),
-            },
-            Tm::Field { t, f } => Tm::Field {
-                t: b(t, d),
-                f: f.clone(),
-            },
-            Tm::SetField { t, f, v } => Tm::SetField {
-                t: b(t, d),
-                f: f.clone(),
-                v: b(v, d),
-            },
-            Tm::Record { s, values } => Tm::Record {
-                s: s.bind_names(names, d),
-                values: values.iter().map(|v| v.bind_names(names, d)).collect(),
-            },
-            Tm::Variant { s, v, values } => Tm::Variant {
-                s: s.bind_names(names, d),
-                v: v.clone(),
-                values: values.iter().map(|x| x.bind_names(names, d)).collect(),
-            },
-            Tm::IsBool { t, value } => Tm::IsBool {
-                t: b(t, d),
-                value: *value,
-            },
-            Tm::ShapeTy { s } => Tm::ShapeTy {
-                s: s.bind_names(names, d),
-            },
-            Tm::Cases { s, t, r, u, arms } => Tm::Cases {
-                u: *u,
-                s: s.bind_names(names, d),
-                t: b(t, d),
-                r: b(r, d),
-                arms: arms.iter().map(|a| a.bind_names(names, d)).collect(),
-            },
-            Tm::Model { t, r } => Tm::Model {
-                t: b(t, d),
-                r: b(r, d),
-            },
-            _ => self.clone(),
-        }
+        self.map(d, &mut |t, d| named(t, names, d))
     }
 
     pub fn any_var(&self, p: &dyn Fn(&str) -> bool) -> bool {
@@ -690,8 +779,8 @@ impl Tm {
         fn at(t: &Tm, id: u32, ids: &[(u32, u32)]) -> Tm {
             match t {
                 Tm::App { f, a } => Tm::App {
-                    f: Box::new(at(f, id, ids)),
-                    a: Box::new(a.renumber(ids)),
+                    f: Arc::new(at(f, id, ids)),
+                    a: Arc::new(a.renumber(ids)),
                 },
                 Tm::Now { x, .. } => Tm::Now { id, x: x.clone() },
                 _ => Tm::Hole { id },
@@ -706,57 +795,11 @@ impl Tm {
     /// What `f` gives for each hole, with its request, and each current
     /// value, by id. `None` leaves it, and looks through its request.
     fn put(&self, f: &dyn Fn(&Tm, u32) -> Option<Tm>) -> Tm {
-        let b = |t: &Tm| Box::new(t.put(f));
-        match self {
-            Tm::Hole { id } | Tm::Now { id, .. } => f(self, *id).unwrap_or_else(|| self.clone()),
-            Tm::App { .. } if let Some(t) = self.hole().and_then(|id| f(self, id)) => t,
-            Tm::App { f: g, a } => Tm::App { f: b(g), a: b(a) },
-            Tm::Lam { domain, body } => Tm::Lam {
-                domain: b(domain),
-                body: b(body),
-            },
-            Tm::Pi { domain, body } => Tm::Pi {
-                domain: b(domain),
-                body: b(body),
-            },
-            Tm::LetE { ty, value, body } => Tm::LetE {
-                ty: b(ty),
-                value: b(value),
-                body: b(body),
-            },
-            Tm::Field { t, f: field } => Tm::Field {
-                t: b(t),
-                f: field.clone(),
-            },
-            Tm::SetField { t, f: field, v } => Tm::SetField {
-                t: b(t),
-                f: field.clone(),
-                v: b(v),
-            },
-            Tm::Record { s, values } => Tm::Record {
-                s: s.put(f),
-                values: values.iter().map(|v| v.put(f)).collect(),
-            },
-            Tm::Variant { s, v, values } => Tm::Variant {
-                s: s.put(f),
-                v: v.clone(),
-                values: values.iter().map(|v| v.put(f)).collect(),
-            },
-            Tm::IsBool { t, value } => Tm::IsBool {
-                t: b(t),
-                value: *value,
-            },
-            Tm::ShapeTy { s } => Tm::ShapeTy { s: s.put(f) },
-            Tm::Cases { s, t, r, u, arms } => Tm::Cases {
-                s: s.put(f),
-                t: b(t),
-                r: b(r),
-                u: *u,
-                arms: arms.iter().map(|a| a.put(f)).collect(),
-            },
-            Tm::Model { t, r } => Tm::Model { t: b(t), r: b(r) },
-            _ => self.clone(),
-        }
+        self.map(0, &mut |t, _| match t {
+            Tm::Hole { id } | Tm::Now { id, .. } => Part::Is(f(t, *id)),
+            Tm::App { .. } if let Some(u) = t.hole().and_then(|id| f(t, id)) => Part::Is(Some(u)),
+            _ => Part::Within,
+        })
     }
 
     /// The holes (`None`) and current values (`Some(x)`) of the term, by
@@ -827,25 +870,36 @@ impl Shape {
         }
     }
 
-    fn put(&self, f: &dyn Fn(&Tm, u32) -> Option<Tm>) -> Shape {
+    /// [`Tm::mapped`] of the types and propositions the shape is made of. A
+    /// record's field is under a binder for each field before it.
+    fn mapped(&self, d: u32, f: &mut dyn FnMut(&Tm, u32) -> Part) -> Option<Shape> {
         match self {
-            Shape::Scalar { r#type } => Shape::Scalar {
-                r#type: Box::new(r#type.put(f)),
-            },
-            Shape::Proof { prop } => Shape::Proof {
-                prop: Box::new(prop.put(f)),
-            },
-            Shape::Record { name, fields } => Shape::Record {
+            Shape::Scalar { r#type } => {
+                let [r#type] = parts([(r#type, d)], f)?;
+                Some(Shape::Scalar { r#type })
+            }
+            Shape::Proof { prop } => {
+                let [prop] = parts([(prop, d)], f)?;
+                Some(Shape::Proof { prop })
+            }
+            Shape::Record { name, fields } => {
+                let new: Vec<_> = (d..)
+                    .zip(fields)
+                    .map(|(d, (_, s))| s.mapped(d, f))
+                    .collect();
+                new.iter().any(Option::is_some).then(|| Shape::Record {
+                    name: name.clone(),
+                    fields: fields
+                        .iter()
+                        .zip(new)
+                        .map(|((x, s), new)| (x.clone(), new.unwrap_or_else(|| s.clone())))
+                        .collect(),
+                })
+            }
+            Shape::Named { name, args } => Some(Shape::Named {
                 name: name.clone(),
-                fields: fields
-                    .iter()
-                    .map(|(name, x)| (name.clone(), x.put(f)))
-                    .collect(),
-            },
-            Shape::Named { name, args } => Shape::Named {
-                name: name.clone(),
-                args: args.iter().map(|a| a.put(f)).collect(),
-            },
+                args: mapped_all(args, d, f)?,
+            }),
         }
     }
 
@@ -859,51 +913,16 @@ impl Shape {
 }
 
 impl Shape {
+    /// [`Tm::subst`] in a shape.
     pub fn subst(&self, s: &[(String, Tm)]) -> Shape {
-        match self {
-            Shape::Scalar { r#type } => Shape::Scalar {
-                r#type: Box::new(r#type.subst(s)),
-            },
-            Shape::Proof { prop } => Shape::Proof {
-                prop: Box::new(prop.subst(s)),
-            },
-            Shape::Record { name, fields } => Shape::Record {
-                name: name.clone(),
-                fields: fields
-                    .iter()
-                    .map(|(f, x)| (f.clone(), x.subst(s)))
-                    .collect(),
-            },
-            Shape::Named { name, args } => Shape::Named {
-                name: name.clone(),
-                args: args.iter().map(|a| a.subst(s)).collect(),
-            },
-        }
+        self.mapped(0, &mut |t, _| replaced(t, s))
+            .unwrap_or_else(|| self.clone())
     }
 
-    /// [`Tm::bind_names`] in a shape: a record's field is under a binder
-    /// for each field before it.
+    /// [`Tm::bind_names`] in a shape.
     pub fn bind_names(&self, names: &[(String, u32)], d: u32) -> Shape {
-        match self {
-            Shape::Scalar { r#type } => Shape::Scalar {
-                r#type: Box::new(r#type.bind_names(names, d)),
-            },
-            Shape::Proof { prop } => Shape::Proof {
-                prop: Box::new(prop.bind_names(names, d)),
-            },
-            Shape::Record { name, fields } => Shape::Record {
-                name: name.clone(),
-                fields: fields
-                    .iter()
-                    .enumerate()
-                    .map(|(j, (f, x))| (f.clone(), x.bind_names(names, d + j as u32)))
-                    .collect(),
-            },
-            Shape::Named { name, args } => Shape::Named {
-                name: name.clone(),
-                args: args.iter().map(|a| a.bind_names(names, d)).collect(),
-            },
-        }
+        self.mapped(d, &mut |t, d| named(t, names, d))
+            .unwrap_or_else(|| self.clone())
     }
 
     pub fn any_var(&self, p: &dyn Fn(&str) -> bool) -> bool {

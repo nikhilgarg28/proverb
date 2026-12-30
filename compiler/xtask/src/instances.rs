@@ -1,12 +1,12 @@
 //! `lean-compare instances`: the instances that the compiler finds a program
-//! to need (`gen.recursion`, `core/src/generics/instances.rs`) against those
+//! to need (`gen.recursion`, `mem.block.uninit`, `core/src/generics/instances.rs`) against those
 //! that the model finds (`CoreSpec.Instances`), function by function, and
 //! the error of a program that needs one at a type that nests too deep. The
 //! programs are those of `litmus-chapter13`, and source programs after all
 //! of std.
 use crate::chapter13_corpus::from_json;
 use proverb_core::chapter13::{self as c, Fixture, Program, terms};
-use proverb_core::generics::instances::{Instances, Library, TooDeep};
+use proverb_core::generics::instances::{Instances, Library, RULES, Rejected};
 use proverb_store::terms::Store;
 use serde_json::Value as J;
 use std::collections::BTreeMap;
@@ -207,10 +207,7 @@ fn directory(root: &Path, dir: &Path) -> Result<(usize, Vec<String>), String> {
         let text = read(&path)?;
         let f: Fixture = terms::with_store(&mut st, || from_json(&text))
             .map_err(|e| format!("{}: {e}", path.display()))?;
-        if f.error
-            .as_ref()
-            .is_some_and(|e| e.rule.id() != "gen.recursion")
-        {
+        if f.error.as_ref().is_some_and(|e| !RULES.contains(&e.rule)) {
             continue;
         }
         n += 1;
@@ -218,8 +215,8 @@ fn directory(root: &Path, dir: &Path) -> Result<(usize, Vec<String>), String> {
         let row = row.ok_or_else(|| format!("no answer of the model for {}", f.name))?;
         let program = f.program.after(&prelude);
         let mut instances = Instances::default();
-        let found = instances.check(&program, Library::Follow).too_deep;
-        if let Some(e) = found.map(TooDeep::error) {
+        let found = instances.check(&program, Library::Follow).rejected;
+        if let Some(e) = found.map(Rejected::error) {
             let here = format!("{}: {}", e.decl, e.detail);
             if row["error"] != here {
                 differ.push(format!(

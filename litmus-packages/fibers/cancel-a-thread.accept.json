@@ -1,0 +1,17 @@
+{
+  "question": "Can a thread that waits for a message be told to stop?",
+  "spec": [
+    "cancel.request",
+    "cancel.thread"
+  ],
+  "rfc": "0150",
+  "issue": "issues/waiting-and-fibers.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::sync::{Receiver, Stop};\nuse std::thread::spawn;\n\nfn start_and_stop(mut inbox: Receiver<u32>) -> Result<u32, Stop> needs(&mut Suspend, &Spawn, &Abort) {\n    let mut worker = spawn([mut inbox] || needs(&mut Suspend) { inbox.recv() }).or_abort();\n    worker.cancel();\n    worker.join()\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0150: the example uses syntax that is not parsed yet; this is paper source."
+  }
+}

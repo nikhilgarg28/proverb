@@ -1,0 +1,10 @@
+//~ question: Does the limit on a static's alignment also hold for one that is not `mut`?
+//~ spec: static.align
+//~ rfc: 0128
+
+#[repr(align(8192))]
+#[derive(Literal)]
+struct Page { first: u8 }
+
+static PAGE: Page = Page { first: 0 }; //~ error[P0901]: a static is aligned to at most 4096
+//~ if-run: the compiled code may rely on an alignment that the loader did not give

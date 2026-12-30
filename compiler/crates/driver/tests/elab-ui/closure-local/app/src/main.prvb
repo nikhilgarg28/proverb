@@ -1,0 +1,18 @@
+fn main() -> i32 {
+    let k = 7u32;
+    let mut total = 0u32;
+    let add = [k] |x: u32| x.wrapping_add(k);
+    let _a = add(1u32, 2u32);
+    let _b = add(true);
+    let _c = add.missing();
+    let _d: bool = add;
+    let mut count = [&mut total] |x| {
+        total = total.wrapping_add(x);
+        let unused = total;
+    };
+    count(1u32);
+    count();
+    count('c');
+    let _e: bool = 5u32;
+    0i32
+}

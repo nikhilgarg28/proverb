@@ -48,7 +48,6 @@ geo/solid/volume.prvb:
   8:36 b = parameter at 7:24
   9:17 Budget = struct geo::solid::Budget
   9:24 v = result at 7:48
-  9:30 v = result at 7:48
   11:16 geo = module geo
   11:21 Shape = enum geo::Shape
   11:28 Oblong = variant geo::Shape::Oblong

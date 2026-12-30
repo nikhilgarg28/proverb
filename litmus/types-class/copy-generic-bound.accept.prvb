@@ -1,0 +1,9 @@
+//~ question: Does `Option<u32>` meet the bound `T: Copy`?
+//~ spec: types.class.copy.param
+//~ rfc: 0162
+
+fn twice<T: Copy>(x: T) -> (T, T) { (x, x) }
+
+fn numbers(m: Option<u32>) -> (Option<u32>, Option<u32>) { twice(m) }
+
+fn main() {}

@@ -1,0 +1,5 @@
+//~ question: Can a free logic fn without a body be open?
+//~ spec: logic.fn.open
+//~ rfc: 0063
+
+open logic fn unknown(n: Nat) -> Nat; //~ error[P0283]: `unknown` cannot be `open`

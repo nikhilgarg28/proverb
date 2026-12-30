@@ -39,6 +39,27 @@ fn erase_for(source: &str, target: Target) -> Program {
     .unwrap()
 }
 
+/// Two types with one runtime type whose values end differently: each has
+/// its own drop glue, which runs its own implementation.
+#[test]
+fn a_type_with_no_runtime_value_chooses_what_a_drop_runs() {
+    let ir = erase(
+        "#[derive(Phantom)] struct North { seal: () }
+#[derive(Phantom)] struct South { seal: () }
+trait Say { fn say() -> u32; }
+impl Say for North { fn say() -> u32 { 1 } }
+impl Say for South { fn say() -> u32 { 2 } }
+struct Held<T: Say> { t: T, n: u32 }
+impl<T: Say> Drop for Held<T> { type Needs = (); type NeedsMut = (); type Gives = (); fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { let _ = T::say(); } }
+fn north(h: Held<North>) {}
+fn south(h: Held<South>) {}
+",
+    );
+    let glue = |f: &&proverb_erase::Function| f.name.starts_with("$drop<");
+    let names: Vec<_> = ir.functions.iter().filter(glue).map(|f| &f.name).collect();
+    assert!(matches!(names[..], [a, b] if a != b), "{names:?}");
+}
+
 /// The IR with its first function body pointing at no statement.
 fn malformed(mut ir: Program) -> (Program, String) {
     let function = ir.functions.iter_mut().find(|f| f.body.is_some()).unwrap();
@@ -125,7 +146,7 @@ fn llvm_text(source: &str, roots: &[&str], optimize: bool) -> String {
     let mut ir = checked::with_program(source, target, |checked, main| {
         let module = main.strip_suffix("main").unwrap();
         let roots: Vec<String> = roots.iter().map(|f| format!("{module}{f}")).collect();
-        let roots: Vec<&str> = roots.iter().map(String::as_str).collect();
+        let roots = checked.roots(roots.iter().map(String::as_str)).unwrap();
         Erasure::new(&checked, target, Specialization::AlwaysSpecialize)
             .unwrap()
             .collect_roots(&roots, 1)
@@ -198,6 +219,37 @@ pub fn main() -> u32 {{ kernel(7) }}"
     let rejected = checked::with_program(&source("set(p, &q, &mut q)"), Target::host(), |_, _| ());
     let error = format!("{:?}", rejected.unwrap_err());
     assert!(error.contains("two places overlap"), "{error}");
+}
+
+/// Both sides of a `Merged` may be one place (`perm.merged`), so LLVM is told
+/// nothing about where they lie. The other places are still exclusive.
+#[test]
+fn llvm_may_not_assume_that_the_sides_of_a_merged_differ() {
+    let source = "use std::perm::Merged;
+struct Ten { a: u32, rest: [u32; 9] }
+fn set(m: &mut Merged<Ten, (Ten, u32)>, to: &mut Ten) -> u32 {
+    m.left.a = to.a;
+    m.right.0.a
+}
+pub fn kernel(n: u32) -> u32 {
+    let mut p = Ten { a: n, rest: [5; 9] };
+    let mut q = Ten { a: 1, rest: [6; 9] };
+    let mut k = 3u32;
+    set(Merged(&mut p, (&mut p, &mut k)), &mut q)
+}
+pub fn main() -> u32 { kernel(7) }";
+    let text = llvm_kernel(source, false);
+    let set = text
+        .lines()
+        .find(|l| l.starts_with("define internal swiftcc i32") && l.contains("writable"))
+        .unwrap_or_else(|| panic!("{text}"));
+    let params: Vec<&str> = set.split("ptr").skip(1).collect();
+    assert_eq!(params.len(), 4, "{set}");
+    for side in &params[..3] {
+        assert!(!side.contains("noalias"), "{set}");
+        assert!(side.contains("writable dereferenceable"), "{set}");
+    }
+    assert!(params[3].contains("noalias"), "{set}");
 }
 
 /// A value of up to four words travels as its words, and a larger one by

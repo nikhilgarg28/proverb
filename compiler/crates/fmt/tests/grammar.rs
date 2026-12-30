@@ -84,10 +84,11 @@ fn grammar_examples_cover_clean_syntax() {
             Unknown,
             Eof,
             Export,
-            OldImport,
             OldInterface,
             OldRewrite,
-            Error
+            Error,
+            // made by configuration, never by the parser
+            LeftOut,
         ],
         "add a formatted example for each uncovered kind to syntax/GRAMMAR.md"
     );
