@@ -1,0 +1,19 @@
+//~ question: May the right side move out the field or the local that the left side fills again?
+//~ spec: ops.assign.order, values.open.assign
+//~ rfc: 0161
+
+struct Token { n: u32 }
+struct Pair { a: Token, b: u32 }
+
+fn next(t: Token) -> (r: Token) needs(@(t.n < 100)) gives(@(r.n === t.n + 1)) {
+    Token { n: t.n + 1 }
+}
+
+fn main() -> u32 {
+    let mut p = Pair { a: Token { n: 40 }, b: 1 };
+    p.a = next(p.a);
+    let mut t = p.a;
+    t = next(t);
+    t.n
+}
+//~ run: main() => 42
