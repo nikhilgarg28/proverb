@@ -1,0 +1,53 @@
+// A trait's supertrait and laws may use the bound of the trait's own type
+// parameter, and generic code gets its evidence from the implementation.
+use foundation::logical::sym;
+
+trait Has { type S; }
+trait Up<S> { fn take(&self, s: S) -> S; }
+trait Sub<K: Has>: Up<<K as Has>::S> {}
+
+struct A {}
+struct B {}
+impl Has for A { type S = u32; }
+impl Up<u32> for B { fn take(&self, s: u32) -> u32 { s } }
+impl Sub<A> for B {}
+
+struct Same<K> { k: K }
+impl<S> Up<S> for Same<S> { fn take(&self, s: S) -> S { s } }
+
+fn at_any<K: Has, T: Sub<K>>(t: &T, s: <K as Has>::S) -> <K as Has>::S { t.take(s) }
+fn other<Q: Has, T: Sub<Q>>(t: &T, s: <Q as Has>::S) -> <Q as Has>::S { t.take(s) }
+
+trait Law { type S; logic fn at(n: Nat) -> Nat; }
+
+trait Uses<K: Law> {
+    logic fn over(n: Nat, h: @(<K as Law>::at(n) === n)) -> @(n === <K as Law>::at(n));
+    fn number(&self) -> u32;
+}
+
+impl Law for A {
+    type S = u32;
+    logic fn at(n: Nat) -> Nat { n }
+}
+
+struct Around<K> { k: K }
+
+impl<K: Law> Uses<K> for Around<K> {
+    logic fn over(n: Nat, h: @(<K as Law>::at(n) === n)) -> @(n === <K as Law>::at(n)) { sym(h) }
+    fn number(&self) -> u32 { 20 }
+}
+
+fn run<T: Uses<K>, K: Law>(t: &T, _k: &K) -> u32 { t.number() }
+
+fn pass<K: Law>(g: &Around<K>, k: &K) -> u32 { run<Around<K>, K>(&g, &k) }
+
+fn main() -> u32 {
+    let b = B {};
+    let y = at_any<A, B>(&b, 1);
+    let z = other<A, B>(&b, y);
+    let g = Around { k: A {} };
+    let a = A {};
+    let p = run<Around<A>, A>(&g, &a);
+    let q = pass<A>(&g, &a);
+    if p == 20 && q == 20 && z == 1 { 42 } else { 0 }
+}

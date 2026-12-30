@@ -45,7 +45,7 @@ pub struct PropInfo {
     /// Its type parameters' variables.
     pub generics: Vec<String>,
     /// Generic positions with a level binder in the emitted family.
-    level_slots: Vec<usize>,
+    pub(super) level_slots: Vec<usize>,
     /// Its parameters' types, each over the type parameters' variables and
     /// the parameters before it.
     pub params: Vec<c::TmTree>,
