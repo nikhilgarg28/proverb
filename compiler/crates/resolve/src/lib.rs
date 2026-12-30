@@ -502,7 +502,14 @@ fn embedded_foundation() -> &'static organization::OrganizedCrate {
     CRATE.get_or_init(|| {
         let files: Vec<_> = proverb_std::FOUNDATION_FILES
             .iter()
-            .map(|(path, text)| (path.to_string(), text.to_string()))
+            // LOCAL TRIAL ONLY, never to be committed.
+            .map(|(path, text)| {
+                let text = std::env::var("PROVERB_TRIAL_FOUNDATION")
+                    .ok()
+                    .and_then(|d| std::fs::read_to_string(std::path::Path::new(&d).join(path)).ok())
+                    .unwrap_or_else(|| text.to_string());
+                (path.to_string(), text)
+            })
             .collect();
         let parsed = parse_embedded(&files);
         organization::read_embedded_standard(
