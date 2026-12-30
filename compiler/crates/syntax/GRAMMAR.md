@@ -118,7 +118,7 @@ type1       = path-type | `!`
             | `[` type `]` | `[` type `;` expr `]`
             | `(` list((name `:`)? type) `)`            -- later parts may name earlier ones
             | `const` path-type                         -- a C pointer to constant data
-            | `extern`? `fn` `(` list(type) `)` (`->` type)?
+            | `extern`? `fn` `(` list(type) `)` (`->` type)?   -- then `needs`, `gives`, unless after a result
             | `|` list((name `:`)? type) `|` (`->` type)?   -- of a closure
             | `<` type `as` type `>` (`::` name generic-args?)*
 path-type   = segment (`::` segment)* (`(` list(expr) `)`)?   -- with logical indices
@@ -365,6 +365,8 @@ import c "math.h" {
     extern fn abs(x: i32) -> i32;
 
     extern fn strlen(s: const Ptr<u8>) -> usize;
+
+    fn each(items: &[u32], f: extern fn(&u32) needs(&Abort)) needs(&Abort);
 }
 
 import c "list.h" {
