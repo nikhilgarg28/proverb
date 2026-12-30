@@ -322,9 +322,12 @@ private def integerWidths (env : Lean.Environment) : Bool := Id.run do
                check w z 0 good == "core.check.literal" &&
                check target true 0 (.ptr bad) == "core.syntax.types" do return false
       unless check 8 false 256 (.int 8 signed false) == "core.check.literal" do return false
+      -- A static needs the same base as the rest of the program: the level
+      -- check of its type refuses it on a bare environment.
+      let base := Exact.withExactTypes (Lists.withLists (Integers.withIntegers (Pointers.withPointers (Shares.withWitnesses (Shares.withCharters (Shares.withTypeIds { env }))))))
+      let p0 : Program := { base with pointerWidth? := some target }
       let p : Program :=
-        { env, pointerWidth? := some target,
-          statics := [{ name := "K", ty := good, init := .const (.int 0 (96 - target) signed true) }] }
+        { p0 with statics := [{ name := "K", ty := good, init := .const (.int 0 (96 - target) signed true) }] }
       let .error e := p.check | return false
       unless e.rule == "core.check.static" && e.detail == "invalid integer width for this target" do
         return false
