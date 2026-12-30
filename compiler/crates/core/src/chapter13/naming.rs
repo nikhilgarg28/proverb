@@ -82,7 +82,7 @@ impl Numbers {
     /// first `library` places of the store hold no name of the program's own.
     pub fn read<'t>(
         &mut self,
-        st: &Store,
+        st: &mut Store,
         library: u32,
         row: &impl Serialize,
         proofs: impl Iterator<Item = &'t Tm>,
@@ -93,9 +93,8 @@ impl Numbers {
             ids: proofs.map(|t| t.0).collect(),
             id: false,
         };
-        // An id is written as its number, which needs no store.
-        let write = || row.serialize(&mut written);
-        with_ids(&mut Store::default(), write).expect("rows can be written");
+        // A tree is put into the store to be written as an id.
+        with_ids(st, || row.serialize(&mut written)).expect("rows can be written");
         let ids = written.ids;
         let mut seen = FxSet::default();
         for id in ids {

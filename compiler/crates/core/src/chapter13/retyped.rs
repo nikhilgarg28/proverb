@@ -10,6 +10,7 @@ use crate::layered::LayeredVec;
 use crate::proof_kernel::Definitions;
 use proverb_store::terms::Store;
 use std::cell::Cell;
+use std::sync::Arc;
 
 /// A program with the kernel definitions that it was checked with, which
 /// can be more than its own.
@@ -244,7 +245,7 @@ impl<'a> Retyped<'a> {
 impl Naming {
     /// The names in every row that is not the library's.
     pub fn of(
-        st: &Store,
+        st: &mut Store,
         library: u32,
         pinned: &Program,
         now: Revision<'_>,
@@ -279,21 +280,26 @@ impl Naming {
         // Every question asks each part, so there are few of them.
         let size = rows.len().div_ceil(64).max(1024);
         let count = rows.len().div_ceil(size).max(1);
-        Self(proverb_work::map_items(count, threads, |i| {
+        // Each part puts trees into a store of its own over this one.
+        let shared = Arc::new(std::mem::take(st));
+        let parts = proverb_work::map_items(count, threads, |i| {
+            let mut own = Store::over_sealed(shared.clone());
             let mut part = Part::default();
             for &at in rows.iter().skip(i * size).take(size) {
-                if let Some(found) = part.numbers.of(st, library, at, now, proofs) {
+                if let Some(found) = part.numbers.of(&mut own, library, at, now, proofs) {
                     part.set(at, found);
                 }
             }
             part
-        }))
+        });
+        *st = Arc::into_inner(shared).expect("no part keeps the store");
+        Self(parts)
     }
 
     /// Note what stands at a position now.
     pub fn update(
         &mut self,
-        st: &Store,
+        st: &mut Store,
         library: u32,
         at: Row,
         now: Revision<'_>,
@@ -311,7 +317,7 @@ impl Numbers {
     /// The names in the row at a position, if there is one.
     fn of(
         &mut self,
-        st: &Store,
+        st: &mut Store,
         library: u32,
         at: Row,
         now: Revision<'_>,
