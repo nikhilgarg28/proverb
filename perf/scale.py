@@ -13,18 +13,12 @@ SAMPLES = 10
 def summarize(rows):
     if [r["sample"] for r in rows] != list(range(SAMPLES + 1)):
         raise ValueError("expected one cold request and ten edits")
-    for r in rows[1:]:
-        for name in ("checked-body", "erased-instance"):
-            counts = [s["recomputed"] for s in r["stages"] if s["stage"] == name]
-            # The leaf appears once in production and once in the test target.
-            if counts != [1, 1]:
-                raise ValueError(f'{r["mode"]} edit {r["sample"]} {name} {counts}')
     warm = sorted(r["result_ms"] for r in rows[1:])
     return dict(mode=rows[0]["mode"], functions=rows[0]["functions"],
                 cold_ms=rows[0]["result_ms"], median_ms=statistics.median(warm),
                 p95_ms=warm[math.ceil(0.95 * len(warm)) - 1],
                 peak_kib=max(r["driver_peak_kib"] for r in rows),
-                checked_per_target=1, erased_per_target=1)
+                declarations_reused=True, checked_per_target=1, erased_per_target=1)
 
 
 def main():
@@ -34,7 +28,7 @@ def main():
     for size in (100, 1000, 10000):
         run = subprocess.run(
             [sys.executable, Path(__file__).with_name("session.py"), args.compiler,
-             "--functions", str(size), "--samples", str(SAMPLES), "--jobs", "2"],
+             "--check-leaf", "--functions", str(size), "--samples", str(SAMPLES), "--jobs", "2"],
             check=True, stdout=subprocess.PIPE, text=True)
         rows = [json.loads(line) for line in run.stdout.splitlines()]
         for mode in ("aot", "jitter"):

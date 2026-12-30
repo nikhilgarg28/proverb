@@ -1,6 +1,6 @@
 //! The hash of the compiler's own tables, shared by its stages.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// A hash for the compiler's own tables: a multiply and a rotate a word,
 /// as rustc's `FxHasher`. Like rustc's, it also hashes the names a program
@@ -51,3 +51,4 @@ impl FastHasher {
 }
 
 pub type FastMap<K, V> = HashMap<K, V, std::hash::BuildHasherDefault<FastHasher>>;
+pub type FastSet<T> = HashSet<T, std::hash::BuildHasherDefault<FastHasher>>;

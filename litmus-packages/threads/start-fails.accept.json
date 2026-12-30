@@ -1,0 +1,14 @@
+{
+  "question": "If no thread can be started, does the caller have the job back?",
+  "spec": [
+    "thread.current",
+    "thread.start"
+  ],
+  "rfc": "0134",
+  "issue": "issues/threads-and-shared-memory.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::thread::{spawn, Current, Job, Thread, ThreadId};\n\n#[derive(!Discard)]\npub struct Ticket { id: u32 }\nfn redeem(t: Ticket) -> u32 { let Ticket { id } = t; id }\n\nfn start<t: ThreadId>(ticket: Ticket) -> Result<Thread<u32>, u32> needs(&Spawn, &Current<t>, &mut Suspend) {\n    match spawn([ticket] || redeem(ticket)) {\n        Ok(handle) => Ok(handle),\n        Err(job) => Err(job.run<t>()),          // no thread to be had: run it here\n    }\n}\n"
+  }
+}

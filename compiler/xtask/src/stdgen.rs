@@ -160,7 +160,7 @@ fn tuples(root: &Path) -> Result<String, String> {
                 .replace("{types}", &fields(n, |i| format!("A{i}")))
                 .replace(
                     "{eq_bounds}",
-                    &fields(n, |i| format!("A{i}: ?Discard + PartialEq")),
+                    &fields(n, |i| format!("A{i}: ?Discard + ?Send + PartialEq")),
                 )
                 .replace("{bounds}", &bounds)
                 .replace("{tuple}", &format!("({})", components("A", n)))
@@ -275,9 +275,12 @@ fn instantiate_comparison(template: &str, n: usize) -> String {
         .replace("{types}", &fields(n, |i| format!("A{i}")))
         .replace(
             "{eq_bounds}",
-            &fields(n, |i| format!("A{i}: ?Discard + PartialEq")),
+            &fields(n, |i| format!("A{i}: ?Discard + ?Send + PartialEq")),
         )
-        .replace("{bounds}", &fields(n, |i| format!("A{i}: ?Discard + Ord")))
+        .replace(
+            "{bounds}",
+            &fields(n, |i| format!("A{i}: ?Discard + ?Send + Ord")),
+        )
         .replace(
             "{params}",
             &fields(n, |i| format!("a{i}: &A{i}, b{i}: &A{i}")),
@@ -316,12 +319,12 @@ fn tuple_impls(n: usize) -> (String, String, String) {
         _ => format!("({})", items.join(", ")),
     };
     let ty = tuple(&names("A"));
-    // `impl<A0: ?Discard + B, ..> Trait for (A0, ..) {`, the parameters one
+    // `impl<A0: ?Discard + ?Send + B, ..> Trait for (A0, ..) {`, the parameters one
     // to a line once they would not fit on one
     let head = |bound: &str, interface: &str| {
         let params: Vec<_> = names("A")
             .iter()
-            .map(|a| format!("{a}: ?Discard + {bound}"))
+            .map(|a| format!("{a}: ?Discard + ?Send + {bound}"))
             .collect();
         match n {
             0 => format!("impl {interface} for {ty} {{"),
@@ -706,7 +709,7 @@ const QUOTES_STD: &[&str] = &[
 
 /// Each public declaration that a chapter quotes and that neither `std` nor
 /// `foundation` has in the same words, with its chapter. White space, line
-/// comments and the comma after a last item do not count.
+/// comments, the comma after a last item and `?Send` do not count.
 pub fn quotes_differ(root: &Path) -> Vec<(&'static str, String)> {
     let library: String = ["std", "foundation"]
         .iter()
@@ -731,7 +734,9 @@ pub fn quotes_differ(root: &Path) -> Vec<(&'static str, String)> {
     out
 }
 
-/// The text without line comments, white space and trailing commas.
+/// The text without line comments, white space, trailing commas and the
+/// marks `?Send`, which every type parameter of std has unless its values go
+/// to another thread (`types.class.send`).
 fn plain(text: &str) -> String {
     text.lines()
         .filter(|line| !line.trim_start().starts_with("//"))
@@ -739,6 +744,9 @@ fn plain(text: &str) -> String {
         .collect::<String>()
         .replace(",)", ")")
         .replace(",>", ">")
+        .replace("+?Send", "")
+        .replace(":?Send+", ":")
+        .replace(":?Send", "")
         .replace(",]", "]")
 }
 

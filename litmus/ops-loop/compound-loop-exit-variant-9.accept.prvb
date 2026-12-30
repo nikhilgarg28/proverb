@@ -1,0 +1,5 @@
+//~ question: Does the code after a loop whose only exit is its false condition know that `a || b` is false?
+//~ rfc: 0155
+//~ spec: ops.loop.gives, logic.facts.loop-exit
+
+logic fn same(a:bool,b:bool)->Prop { a === b } fn f(a:bool,b:bool,c:bool,n:u32)->bool { let mut a=a; let mut b=b; let mut c=c; let h=prove!(same(a,a) === unfold!(same(a,a))); { while a || b { a=false; b=false; } } prove(a === false && b === false); a }

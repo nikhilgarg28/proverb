@@ -1,0 +1,13 @@
+{
+  "question": "Can code that makes records of any stored type be generic?",
+  "spec": [
+    "logic.level.param",
+    "logic.level.arg"
+  ],
+  "rfc": "0159",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use foundation::logical::Snap;\nuse foundation::typed::{Rec, rec_of};\n\nlogic fn wrap<T>(v: Snap<T>) -> Rec { rec_of<T>(v, true) }\n\nlogic fn number(n: Snap<u32>) -> Rec { wrap<u32>(n) }\n"
+  }
+}

@@ -46,7 +46,7 @@ pub type Twice = Any<|S: Show, S: Show| -> Box<S, Malloc>>;
 pub type Escaped = Box<S, Malloc>;
 pub type Logical = Any<|k: Nat, S: Show| -> Box<k, Malloc>>;
 
-pub fn bounded(f: |u32 + Send| -> u32) -> u32 {
+pub fn bounded(f: |u32 + Sync| -> u32) -> u32 {
     0
 }
 

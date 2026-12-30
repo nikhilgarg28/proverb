@@ -1,0 +1,17 @@
+{
+  "question": "Can a function start a thread, work on, and then take the thread's result?",
+  "spec": [
+    "mach.thread",
+    "perm.root.spawn",
+    "thread.join",
+    "thread.start",
+    "types.class.send"
+  ],
+  "rfc": "0134",
+  "issue": "issues/threads-and-shared-memory.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::thread::spawn;\n\nfn square(x: u32) -> u32 { x.wrapping_mul(x) }\n\nfn both(a: u32, b: u32) -> (u32, u32) needs(&Spawn, &mut Suspend, &Abort) {\n    let left = spawn([a] || square(a)).or_abort();\n    let right = square(b);\n    (left.join(), right)\n}\n"
+  }
+}

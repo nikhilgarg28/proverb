@@ -61,6 +61,9 @@ structure PS where
   being read: after a rewrite's right side (`logic.rewrite.by`), and after a
   proof that `by` gave (`ops.by.where`) -/
   outerBy : Bool := false
+  /-- whether a type is read that ends the result of a function or of a
+  function pointer type, whose contract a `needs` or `gives` after it is -/
+  inResult : Bool := false
   /-- elements read in the innermost list that counts them -/
   count : Nat := 0
   /-- whether the innermost list of positional patterns has had its `..` -/
@@ -172,14 +175,16 @@ def atClosureNeeds : P Bool := do
   | none => return false
 
 /-- Inside brackets of their own, `{` after a path is a struct literal, `as`
-a cast and `by` a proof slot again. What was in force before. -/
-def enterBrackets : P (Bool × Bool × Bool) := do
+a cast, `by` a proof slot, and a contract after a function pointer type its
+own again. What was in force before. -/
+def enterBrackets : P (Bool × Bool × Bool × Bool) := do
   let s ← get
-  set { s with noStruct := false, noCast := false, outerBy := false }
-  return (s.noStruct, s.noCast, s.outerBy)
+  set { s with noStruct := false, noCast := false, outerBy := false, inResult := false }
+  return (s.noStruct, s.noCast, s.outerBy, s.inResult)
 
-def leaveBrackets (b : Bool × Bool × Bool) : P Unit :=
-  modify fun s => { s with noStruct := b.1, noCast := b.2.1, outerBy := b.2.2 }
+def leaveBrackets (b : Bool × Bool × Bool × Bool) : P Unit :=
+  modify fun s =>
+    { s with noStruct := b.1, noCast := b.2.1, outerBy := b.2.2.1, inResult := b.2.2.2 }
 
 def outerBy : P Bool := return (← get).outerBy
 
@@ -268,6 +273,11 @@ def wordFromRust : P (Option String) := do
   let w ← textOf 0
   return if w == "mod" || w == "unsafe" then some w else none
 
+/-- `open logic`: `open` is a word only before `logic`
+(`syntax.lex.contextual`, `logic.fn.open`). -/
+def atOpenLogic : P Bool := do
+  return (← atWord 0 "open") && (← nth 1) == "Logic"
+
 /-- `spec mod name`: `spec` is a word only here (`syntax.lex.contextual`). -/
 def atSpecMod : P Bool := do
   return (← atWord 0 "spec") && (← atWord 1 "mod") && (← nth 2) == "Ident"
@@ -278,17 +288,19 @@ def atImplMod : P Bool := do
 
 def atItemStart : P Bool := do
   return (← atAny itemStart)
-    || (← atAny ["Type", "Const", "Extern", "OldInterface", "OldImport"])
+    || (← atAny ["Type", "Const", "Extern", "OldInterface", "Import"])
     || (← atAttribute)
     || ((← atWord 0 "derive") && (← nth 1) == "Impl")
     || ((← atWord 0 "perm") && (← nth 1) == "Ident")
+    || (← atOpenLogic)
     || (← atSpecMod)
     || (← wordFromRust).isSome
 
 def atItemInBlock : P Bool := do
   return (← atAny ["Fn", "Trusted", "Struct", "Enum", "Union", "Trait", "Impl", "Use",
-      "Static", "Const", "Pub", "OldInterface", "OldImport"])
+      "Static", "Const", "Pub", "OldInterface", "Import"])
     || ((← at_ "Logic") && (← nth 1) == "Fn")
+    || ((← atOpenLogic) && (← nth 2) == "Fn")
 
 /-- Whether attributes stand here, and a declaration after them. -/
 partial def attributePrecedesItem : P Bool := do
@@ -310,7 +322,7 @@ partial def attributePrecedesItem : P Bool := do
   | some off =>
     let k ← nth off
     return off != 0 && (itemStart.contains k
-      || ["Type", "Const", "Extern", "OldInterface", "OldImport"].contains k)
+      || ["Type", "Const", "Extern", "OldInterface", "Import"].contains k)
 
 def anchored : P Bool := do
   return ((← at_ "ColonColon") && (← nth 1) == "Ident")
@@ -570,10 +582,18 @@ partial def item : P Unit := do
     bump
   let kind ← match ← nth 0 with
     | "Use" =>
-      if vis && (← nth 1) == "Str" then expected
-      useItem
-    | "OldImport" | "OldInterface" => fail OLD_SPELLING (← tok 0).start
-    | "Trusted" | "Logic" | "Extern" | "Fn" => function
+      if (← nth 1) == "Str" then fail OLD_SPELLING (← tok 0).start else useItem
+    | "Import" =>
+      if (← nth 1) == "Ident" && ["Str", "LBrace"].contains (← nth 2) then
+        if vis then expected
+        bump
+        foreignBlock
+      else fail OLD_SPELLING (← tok 0).start
+    | "OldInterface" => fail OLD_SPELLING (← tok 0).start
+    | "Trusted" =>
+      if (← nth 1) == "Struct" || (← nth 2) == "Struct" then trustedNote; structure_
+      else function
+    | "Logic" | "Extern" | "Fn" => function
     | "Struct" => structure_
     | "Enum" | "Union" => enumeration
     | "Trait" => interface
@@ -590,6 +610,7 @@ partial def item : P Unit := do
     | "Ident" =>
       if (← atWord 0 "derive") && (← nth 1) == "Impl" then bump; implementation
       else if (← atWord 0 "perm") && (← nth 1) == "Ident" then proposition
+      else if ← atOpenLogic then function
       else if ← atWord 0 "mod" then
         bump
         moduleRest
@@ -694,12 +715,15 @@ partial def deriveArgs : P Unit := do
   expect "RParen"
   discard <| close m "DeriveArgs"
 
+/-- `import c "x.h" { .. }`, from its language on (`mod.import`). -/
+partial def foreignBlock : P String := do
+  expect "Ident"
+  expect "Str"
+  if ← at_ "LBrace" then discard itemList else expected
+  return "ForeignBlock"
+
 partial def useItem : P String := do
   bump
-  if ← at_ "Str" then
-    bump
-    if ← at_ "LBrace" then discard itemList else expected
-    return "ForeignBlock"
   useTree 0 false
   expectAfter "Semi"
   return "UseItem"
@@ -744,12 +768,19 @@ partial def itemList : P String := do
   discard <| close m "ItemList"
   return "ItemList"
 
+/-- `trusted "reason"`, before a function or a struct of an `import`. -/
+partial def trustedNote : P Unit := do
+  let m ← openN
+  bump
+  expect "Str"
+  discard <| close m "TrustedNote"
+
 partial def function : P String := do
-  if ← at_ "Trusted" then
+  if ← at_ "Trusted" then trustedNote
+  if ← atOpenLogic then
     let m ← openN
     bump
-    expect "Str"
-    discard <| close m "TrustedNote"
+    discard <| close m "OpenMark"
   if !(← eat "Logic") then discard <| eat "Extern"
   expect "Fn"
   expect "Ident"
@@ -785,8 +816,15 @@ partial def ret : P Unit := do
         bump
       ty
       discard <| close m "Param"
-  else ty
+  else resultTy
   discard <| close m "Ret"
+
+/-- The type that a function's or a function pointer type's result is. -/
+partial def resultTy : P Unit := do
+  let before := (← get).inResult
+  modify fun s => { s with inResult := true }
+  ty
+  modify fun s => { s with inResult := before }
 
 /-- `needs(..)` or `gives(..)`. -/
 partial def contract : P Unit := do
@@ -805,7 +843,7 @@ partial def contract : P Unit := do
     if (← at_ "Mut") && (← nth 1) == "Ident" && (← nth 2) == "Colon" then bump
     if (← at_ "Ident") && (← nth 1) == "Colon" then bumpN 2
     ty
-    if ← eat "If" then expr
+    if ← at_ "If" then fail OLD_SPELLING (← tok 0).start
     discard <| close m "ContractItem"
   discard <| close m kind
 
@@ -1177,7 +1215,9 @@ partial def tyNoArrow : P Nat := do
     | "LBracket" =>
       let o ← tok 0
       bump
+      let outer ← enterBrackets
       ty
+      leaveBrackets outer
       let kind ← if ← eat "Semi" then exprInBrackets; pure "ArrayType" else pure "SliceType"
       if !(← eat "RBracket") then unclosed o
       pure kind
@@ -1185,10 +1225,20 @@ partial def tyNoArrow : P Nat := do
       listHere "RParen" atTupleComponent tupleComponent
       pure "TupleType"
     | "Fn" | "Extern" =>
-      discard <| eat "Extern"
+      let foreign ← eat "Extern"
       expect "Fn"
       if ← at_ "LParen" then listHere "RParen" atTypeElement typeElement else expected
-      if ← eat "Arrow" then ty
+      if ← eat "Arrow" then resultTy
+      -- after a result the contract is the outer signature's
+      if !foreign && !(← get).inResult then
+        let mut left := ["needs", "gives"]
+        repeat
+          let mut here := none
+          for word in left do
+            if (← nth 1) == "LParen" && (← atWord 0 word) then here := some word
+          let some word := here | break
+          left := left.erase word
+          contract
       pure "FnType"
     | "Pipe" =>
       -- an entry takes no attribute (`syntax.any.type`)

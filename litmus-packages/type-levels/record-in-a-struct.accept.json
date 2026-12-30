@@ -1,0 +1,13 @@
+{
+  "question": "May a struct with a record in it be put in an `Option` and taken apart?",
+  "spec": [
+    "logic.level",
+    "logic.level.param"
+  ],
+  "rfc": "0159",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use foundation::typed::Rec;\n\nstruct Note { count: u32, seen: Rec }\n\nfn keep(n: Note) -> Option<Note> { Some(n) }\n\nfn count(n: Option<Note>) -> u32 {\n    match n {\n        Some(note) => note.count,\n        None => 0,\n    }\n}\n"
+  }
+}

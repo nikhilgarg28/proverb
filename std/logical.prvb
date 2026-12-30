@@ -238,7 +238,7 @@ logic fn total_step<T: Logical + Copy>(xs: List<T>, f: T -> Nat, i: Nat) -> @(
 
 // Total order up to logical equivalence (gen.std.logical).
 #[attr(Lang { item: "logic.total_order" })]
-pub trait TotalOrder: Equiv {
+pub trait TotalOrder: ?Send + Equiv {
     logic fn le(a: Self, b: Self) -> Prop;
 
     logic fn le_decidable(a: Self, b: Self) -> @(Self::le(a, b) || !Self::le(a, b));

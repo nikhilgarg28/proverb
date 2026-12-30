@@ -11,9 +11,12 @@
 //! the same term; when no arm is taken nothing is folded.
 
 use proverb_core::chapter13 as c;
-use proverb_core::chapter13::tree::apps;
+use proverb_core::chapter13::tree::{apps, at_levels};
+use proverb_core::proof_kernel::Level;
+use std::sync::Arc;
 
 use super::holes::{instantiate, unshift};
+use super::trees::{applied, beta_head};
 use super::{Env, LogicalAdt};
 
 /// How many head reductions an opening takes at most.
@@ -28,7 +31,7 @@ pub(super) fn one_layer(
     value: &c::TmTree,
     spine: Vec<c::TmTree>,
 ) -> c::TmTree {
-    let mut t = apps(value.clone(), spine);
+    let mut t = applied(value, spine);
     let mut taken = false;
     for _ in 0..STEPS {
         t = beta_head(t);
@@ -51,27 +54,10 @@ pub(super) fn one_layer(
     fold(&t, f, body, arity)
 }
 
-/// `(fun x => b) a ..` with its head redexes reduced.
-fn beta_head(mut t: c::TmTree) -> c::TmTree {
-    // the arguments not taken yet, the first on top
-    let mut args = vec![];
-    loop {
-        t = match t {
-            c::TmTree::App { f, a } => {
-                args.push(*a);
-                *f
-            }
-            c::TmTree::Lam { domain, body } => match args.pop() {
-                Some(a) => instantiate(&body, &a),
-                None => return c::TmTree::Lam { domain, body },
-            },
-            head => return apps(head, args.into_iter().rev()),
-        };
-    }
-}
-
 /// `t` and its arguments, when `t` is a constant applied to them.
-pub(super) fn spine(t: &c::TmTree) -> Option<(&str, &[u32], Vec<&c::TmTree>)> {
+pub(super) fn spine(
+    t: &c::TmTree,
+) -> Option<(&str, &[proverb_core::proof_kernel::Level], Vec<&c::TmTree>)> {
     let mut args = vec![];
     let mut f = t;
     while let c::TmTree::App { f: g, a } = f {
@@ -155,7 +141,7 @@ fn fold(t: &c::TmTree, f: &c::TmTree, body: &c::TmTree, arity: u32) -> c::TmTree
         // `found[i]` is binder `i` counted from the innermost.
         return apps(f.clone(), xs.into_iter().rev());
     }
-    let go = |u: &c::TmTree| Box::new(fold(u, f, body, arity));
+    let go = |u: &c::TmTree| Arc::new(fold(u, f, body, arity));
     match t {
         c::TmTree::App { f: g, a } => c::TmTree::App { f: go(g), a: go(a) },
         c::TmTree::Lam { domain, body: b } => c::TmTree::Lam {
@@ -250,18 +236,18 @@ pub(super) fn recursion() -> c::TmTree {
 ///
 /// `arm` calls [`recursion`] for g. The result is arm[f] and the proof.
 pub(super) fn recursive_equation(
-    def: &super::LogicDef,
+    (ty, value, whole): (&c::TmTree, &c::TmTree, Level),
     equation: c::TmTree,
     f: &c::TmTree,
     args: Vec<c::TmTree>,
-    (result, level): (c::TmTree, u32),
+    (result, level): (c::TmTree, Level),
     arm: &c::TmTree,
 ) -> Option<(c::TmTree, c::TmTree)> {
     use super::holes::shift;
     use c::TmTree::Bound;
-    use c::tree::{app, c, lam, pi};
+    use c::tree::{app, lam, pi};
     let equal = apps(
-        c("Eq", &[level]),
+        at_levels("Eq", [level.clone()]),
         [result.clone(), apps(recursion(), args.clone()), arm.clone()],
     );
     let at_g = super::trees::abstract_term(&shift(&equal, 2), &recursion(), 1)?;
@@ -269,29 +255,29 @@ pub(super) fn recursive_equation(
     let goal = equal.subst(&at_f);
     let identity = lam(goal.clone(), Bound { i: 0 });
     let motive = lam(
-        (*def.ty).clone(),
+        ty.clone(),
         lam(
             apps(
-                c("Eq", &[def.level]),
-                [(*def.ty).clone(), f.clone(), Bound { i: 0 }],
+                at_levels("Eq", [whole.clone()]),
+                [ty.clone(), f.clone(), Bound { i: 0 }],
             ),
             pi(at_g, shift(&goal, 3)),
         ),
     );
     let back = apps(
-        c("Eq.rec", &[0, def.level]),
+        at_levels("Eq.rec", [0.into(), whole]),
         [
-            (*def.ty).clone(),
+            ty.clone(),
             f.clone(),
             motive,
             identity,
-            (*def.value).clone(),
+            value.clone(),
             equation,
         ],
     );
     let refl = apps(
-        c("Eq.refl", &[level]),
-        [result, apps((*def.value).clone(), args)],
+        at_levels("Eq.refl", [level]),
+        [result, apps(value.clone(), args)],
     );
     Some((arm.subst(&at_f), app(back, refl)))
 }
@@ -306,7 +292,7 @@ pub(super) struct Opening {
     /// The type of both, where it is known.
     pub ty: Option<c::TmTree>,
     /// The sort of that type, which its equations are stated at.
-    pub level: u32,
+    pub level: Level,
     pub proof: c::TmTree,
 }
 
@@ -348,7 +334,7 @@ impl Opening {
             call: at(&self.call),
             body: at(&self.body),
             ty: self.ty.as_ref().map(at),
-            level: self.level,
+            level: self.level.clone(),
             proof: at(&self.proof),
         }
     }
@@ -395,12 +381,12 @@ impl Opening {
             return None;
         }
         let call = instantiate(&hole, &self.call);
-        let prop = Sort { u: 0 };
+        let prop = Sort { u: 0.into() };
         let motive = lam(
             ty.clone(),
             lam(
                 apps(
-                    c("Eq", &[self.level]),
+                    at_levels("Eq", [self.level.clone()]),
                     [shift(ty, 1), shift(&self.call, 1), Bound { i: 0 }],
                 ),
                 eq(prop.clone(), shift(&call, 2), at(2)?),
@@ -408,7 +394,7 @@ impl Opening {
         );
         let refl = apps(c("Eq.refl", &[1]), [prop.clone(), call.clone()]);
         let proof = apps(
-            c("Eq.rec", &[0, self.level]),
+            at_levels("Eq.rec", [0.into(), self.level.clone()]),
             [
                 ty.clone(),
                 self.call.clone(),
@@ -422,7 +408,7 @@ impl Opening {
             call,
             body: goal.clone(),
             ty: Some(prop),
-            level: 1,
+            level: 1.into(),
             proof,
         })
     }
@@ -453,25 +439,25 @@ impl Opening {
         } else {
             (
                 Pi {
-                    domain: Box::new(Bound { i: 1 }),
-                    body: Box::new(shift(&self.call, 3)),
+                    domain: Arc::new(Bound { i: 1 }),
+                    body: Arc::new(shift(&self.call, 3)),
                 },
                 Lam {
-                    domain: Box::new(self.call.clone()),
-                    body: Box::new(Bound { i: 0 }),
+                    domain: Arc::new(self.call.clone()),
+                    body: Arc::new(Bound { i: 0 }),
                 },
             )
         };
-        let universe = Sort { u: 0 };
+        let universe = Sort { u: 0.into() };
         let motive = Lam {
-            domain: Box::new(universe.clone()),
-            body: Box::new(Lam {
-                domain: Box::new(c::tree::eq(
+            domain: Arc::new(universe.clone()),
+            body: Arc::new(Lam {
+                domain: Arc::new(c::tree::eq(
                     universe.clone(),
                     shift(&self.call, 1),
                     Bound { i: 0 },
                 )),
-                body: Box::new(body),
+                body: Arc::new(body),
             }),
         };
         let rec = apps(

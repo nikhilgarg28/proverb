@@ -2,13 +2,17 @@
 
 use crate::build::{Scratch, backend_error, cranelift_objects};
 use crate::build_options::{Backend, Mode, Options};
+use crate::exit::ExitCode;
 use crate::manifest::Resolution;
 use crate::package_graph::PackageGraph;
-use crate::pipeline::{self, Chapter13, Failure, Metadata, PackageInput, Result};
+use crate::pipeline::additions;
+use crate::pipeline::{self, Failure, Metadata, PackageInput, Result};
 use crate::timings::Timings;
+use proverb_core::chapter13::check::FunctionPositions;
 use proverb_core::generics::instances::Instances;
-use proverb_erase::chapter13::LibraryInstances;
+use proverb_erase::chapter13::{Checked13, Erasure, LibraryInstances};
 use proverb_resolve::Resolved;
+use proverb_resolve::organization::FileInput;
 use proverb_syntax::{Kind, Node, Span, parse_module};
 use proverb_types::Checked;
 use std::io::Read;
@@ -18,27 +22,30 @@ use std::io::Read;
 pub(crate) const ROOTS_HELP: &str =
     "List each required root once by value in `needs`. Construct other resources in the test.";
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode, Stdio};
+use std::process::{Command, Stdio};
+use std::sync::Arc;
 #[path = "testing_artifacts.rs"]
 mod artifacts;
 #[path = "testing_projection.rs"]
 mod projection;
 #[path = "testing_session.rs"]
-mod session;
-use projection::verify_projection;
+mod requests;
+use crate::session::{Key, Session};
+pub(crate) use projection::verify_projection;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 use std::{fmt::Write, fs, thread};
 
-#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Test {
     pub name: String,
     bridge: String,
     #[serde(default)]
-    path: String,
+    pub(crate) path: String,
     ignored: bool,
 }
 
+#[derive(Clone, PartialEq, Eq)]
 pub struct ReportWrapper {
     declaration: u32,
     test_name: String,
@@ -54,14 +61,51 @@ impl ReportWrapper {
         self.report_start = translate(self.report_start);
         self.span = Span::new(translate(self.span.start), translate(self.span.end));
     }
+
+    pub(crate) fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// The node of the test, and a position in its generated caller.
+    pub(crate) fn sites(&self) -> (u32, u32) {
+        (self.declaration, self.report_start)
+    }
+
+    /// The same bridge where the test is another node and the generated
+    /// caller stands `by` bytes further on.
+    pub(crate) fn placed(&self, declaration: u32, by: i64) -> Self {
+        let moved = |at: u32| (i64::from(at) + by) as u32;
+        Self {
+            declaration,
+            report_start: moved(self.report_start),
+            span: Span::new(moved(self.span.start), moved(self.span.end)),
+            ..self.clone()
+        }
+    }
+
+    pub(super) fn project(
+        &mut self,
+        edit: proverb_syntax::tree::TokenEdit,
+        body: Option<proverb_syntax::tree::BodyEdit>,
+    ) {
+        if let Some(body) = body {
+            self.declaration = body.index(self.declaration);
+        }
+        let relative = self.report_start - self.span.start;
+        self.span = edit.span(self.span);
+        self.report_start = self.span.start + relative;
+    }
 }
+
+/// The bridges of one file. Its tree says where they are.
+pub type FileWrappers = Arc<Vec<ReportWrapper>>;
 
 /// Checked test bridges belong to the selected crate, which can be std
 /// itself when the only client is the process harness.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct ReportWrappers {
-    standard: bool,
-    pub files: Vec<Vec<ReportWrapper>>,
+    pub standard: bool,
+    pub files: Arc<Vec<FileWrappers>>,
 }
 
 impl ReportWrappers {
@@ -72,118 +116,124 @@ impl ReportWrappers {
             world.root_package()
         }
     }
-}
 
-/// The wrappers of the world's file `file`: none unless it is a file of
-/// the package being compiled, whose files follow the standard library's.
-fn wrappers_of<'a>(
-    wrappers: &'a ReportWrappers,
-    world: &proverb_resolve::World,
-    file: usize,
-) -> &'a [ReportWrapper] {
-    let root = wrappers.package(world);
-    let in_root = |f: &proverb_resolve::File| world.module(f.module).package == root;
-    let Some(first) = world.files.iter().position(in_root) else {
-        return &[];
-    };
-    match world.files.get(file) {
-        Some(f) if in_root(f) => wrappers.files.get(file - first).map_or(&[], Vec::as_slice),
-        _ => &[],
+    /// The wrappers of the world's file `file`: none unless it is a file of
+    /// the package being compiled, whose files follow the standard library's.
+    fn by_file<'a>(
+        &'a self,
+        world: &proverb_resolve::World,
+    ) -> impl Fn(usize) -> Option<&'a [ReportWrapper]> {
+        let root = self.package(world);
+        let own = |f: &proverb_resolve::File| world.module(f.module).package == root;
+        let first = world.files.iter().position(own);
+        let last = world.files.iter().rposition(own);
+        move |file| {
+            let place = file.checked_sub(first?)?;
+            (Some(file) <= last).then(|| self.files.get(place).map_or(&[][..], |file| file))
+        }
     }
 }
+
+pub(crate) const BRIDGE_PREFIX: &str = "proverb_test_bridge_";
 
 // Check calls to private tests in their own modules through the normal source
 // and core passes. No source identifier can refer to a generated wrapper.
 pub fn add_report_wrappers(
-    input: &mut proverb_resolve::organization::OrganizedCrate,
-) -> Result<ReportWrappers> {
-    let prefix = "proverb_test_bridge_";
+    package: &str,
+    files: &mut [Arc<FileInput>],
+) -> Result<Vec<FileWrappers>> {
     let mut used = std::collections::HashSet::new();
-    for ((_, text), parsed) in input.source.files.iter().zip(&input.parsed) {
-        for token in parsed.tree.all().filter(|node| node.kind() == Kind::Ident) {
-            let name = token.text(text);
-            if name.starts_with(prefix) {
+    for file in &*files {
+        let tokens = file.parsed.tree.all();
+        for token in tokens.filter(|node| node.kind() == Kind::Ident) {
+            let name = token.text(&file.text);
+            if name.starts_with(BRIDGE_PREFIX) {
                 used.insert(name.to_owned());
             }
         }
     }
+    let files = files.iter_mut().map(|file| {
+        let file = Arc::make_mut(file);
+        let module = (package, &file.module.logical_path[..]);
+        add_file_wrappers(module, &mut file.text, &mut file.parsed, &mut used).map(Arc::new)
+    });
+    files.collect()
+}
+
+/// Add the wrappers of the tests in one file after its source. The file is
+/// that of this module in this package, and none of their names is `used`.
+pub(crate) fn add_file_wrappers(
+    (package, module): (&str, &[String]),
+    text: &mut proverb_syntax::SourceText,
+    parsed: &mut proverb_syntax::Parsed,
+    used: &mut std::collections::HashSet<String>,
+) -> Result<Vec<ReportWrapper>> {
     let mut wrappers = Vec::new();
-    for (file, ((_, text), parsed)) in input
-        .source
-        .files
-        .iter_mut()
-        .zip(&mut input.parsed)
-        .enumerate()
-    {
-        let mut module_wrappers = Vec::new();
-        let mut suffix = String::new();
-        for item in parsed.tree.root().children() {
-            if item.kind() != Kind::FnItem
-                || !has_attr(item, text, "test")
-                || item.child(Kind::Block).is_none()
-                || item.child(Kind::Extern).is_some()
-                || item.child(Kind::Gives).is_some()
-            {
-                continue;
-            }
-            let Some(name) = item.child(Kind::Ident) else {
-                continue;
-            };
-            let test_name = name.text(text);
-            // Inserting a test elsewhere must not rename existing bridges.
-            let mut hash = blake3::Hasher::new();
-            crate::cache::encode(
-                &mut hash,
-                &(
-                    &input.source.name,
-                    &input.modules[file].logical_path,
-                    test_name,
-                ),
-            );
-            let mut name = format!("{prefix}{}", hash.finalize().to_hex());
-            while !used.insert(name.clone()) {
-                name.push('_');
-            }
-            // Every bridge is an ordinary source caller. Only the checked
-            // report interface gets an external name in report_exports.
-            let needs = item.child(Kind::Needs).map_or("", |n| n.text(text));
-            let start = text.len() + suffix.len();
-            write!(
-                suffix,
-                "\npub fn {name}() -> ::std::test::NumericReport {needs} {{ ::std::test::__encode_report("
-            ).unwrap();
-            let report_start = (text.len() + suffix.len()) as u32;
-            writeln!(
-                suffix,
-                "::std::test::Termination::report(self::{test_name}())) }}"
-            )
-            .unwrap();
-            let end = text.len() + suffix.len();
-            module_wrappers.push(ReportWrapper {
-                declaration: item.index(),
-                report_start,
-                test_name: test_name.into(),
-                name,
-                span: Span::new(start as u32, end as u32),
+    let mut suffix = String::new();
+    for item in parsed.tree.root().children() {
+        if item.kind() != Kind::FnItem
+            || !has_attr(item, text, "test")
+            || item.child(Kind::Block).is_none()
+            || item.child(Kind::Extern).is_some()
+            || item.child(Kind::Gives).is_some()
+        {
+            continue;
+        }
+        let Some(name) = item.child(Kind::Ident) else {
+            continue;
+        };
+        let test_name = name.text(text);
+        // Inserting a test elsewhere must not rename existing bridges.
+        let mut hash = blake3::Hasher::new();
+        crate::cache::encode(&mut hash, &(package, module, test_name));
+        let mut name = format!("{BRIDGE_PREFIX}{}", hash.finalize().to_hex());
+        while !used.insert(name.clone()) {
+            name.push('_');
+        }
+        // Every bridge is an ordinary source caller. Only the checked
+        // report interface gets an external name in report_exports.
+        let needs = item.child(Kind::Needs).map_or("", |n| n.text(text));
+        // A test may name the thread it runs on, `t` of `&Current<t>`, and
+        // its bridge passes that on.
+        let (generics, thread) = item
+            .child(Kind::Generics)
+            .map_or_else(Default::default, |n| {
+                let names = n.children().filter_map(|p| p.child(Kind::Ident));
+                let names: Vec<_> = names.map(|name| name.text(text)).collect();
+                (n.text(text), format!("<{}>", names.join(", ")))
             });
-        }
-        if !suffix.is_empty() && parsed.diags.is_empty() {
-            let generated = parse_module(&suffix);
-            if let Some(diagnostic) = generated.diags.first() {
-                return Err(backend_error(format!(
-                    "compiler bug: invalid generated test report wrapper: {}",
-                    diagnostic.message
-                )));
-            }
-            parsed.tree.append_items(&generated.tree, text.len() as u32);
-            text.push_str(&suffix);
-        }
-        wrappers.push(module_wrappers);
+        let start = text.len() + suffix.len();
+        write!(
+            suffix,
+            "\npub fn {name}{generics}() -> ::std::test::NumericReport {needs} {{ ::std::test::__encode_report("
+        ).unwrap();
+        let report_start = (text.len() + suffix.len()) as u32;
+        writeln!(
+            suffix,
+            "::std::test::Termination::report(self::{test_name}{thread}())) }}"
+        )
+        .unwrap();
+        let end = text.len() + suffix.len();
+        wrappers.push(ReportWrapper {
+            declaration: item.index(),
+            report_start,
+            test_name: test_name.into(),
+            name,
+            span: Span::new(start as u32, end as u32),
+        });
     }
-    Ok(ReportWrappers {
-        standard: input.source.standard,
-        files: wrappers,
-    })
+    if !suffix.is_empty() && parsed.diags.is_empty() {
+        let generated = parse_module(&suffix);
+        if let Some(diagnostic) = generated.diags.first() {
+            return Err(backend_error(format!(
+                "compiler bug: invalid generated test report wrapper: {}",
+                diagnostic.message
+            )));
+        }
+        parsed.tree.append_items(&generated.tree, text.len() as u32);
+        text.append_generated(&suffix);
+    }
+    Ok(wrappers)
 }
 
 pub fn wrapper_failure(
@@ -193,7 +243,7 @@ pub fn wrapper_failure(
     diagnostic: &proverb_syntax::Diagnostic,
 ) -> Option<Failure> {
     let start = diagnostic.primary.span.start;
-    let wrapper = wrappers_of(wrappers, &resolved.world, file)
+    let wrapper = wrappers.by_file(&resolved.world)(file)?
         .iter()
         .find(|wrapper| (wrapper.span.start..wrapper.span.end).contains(&start))?;
     let file = &resolved.world.files[file];
@@ -224,7 +274,7 @@ pub fn wrapper_failure(
 }
 
 /// `#[test(ignore)]` or `#[test(ignore = "reason")]` (`test.selection`).
-fn ignored_test(item: Node<'_>, text: &str) -> bool {
+fn ignored_test(item: Node<'_>, text: &proverb_syntax::SourceText) -> bool {
     item.children()
         .filter(|child| child.kind() == Kind::Attr)
         .filter(|attr| {
@@ -238,7 +288,7 @@ fn ignored_test(item: Node<'_>, text: &str) -> bool {
         })
 }
 
-fn has_attr(item: Node<'_>, text: &str, name: &str) -> bool {
+pub(crate) fn has_attr(item: Node<'_>, text: &proverb_syntax::SourceText, name: &str) -> bool {
     item.children().any(|child| {
         child.kind() == Kind::Attr
             && child
@@ -247,117 +297,199 @@ fn has_attr(item: Node<'_>, text: &str, name: &str) -> bool {
     })
 }
 
-/// Registration reads the selected headers. Wrapper checking separately
-/// establishes the nominal return conversion on every changed program.
-pub fn discovery_key(resolved: &Resolved, wrappers: &ReportWrappers) -> [u8; 32] {
-    use crate::cache::encode;
-    let mut key = blake3::Hasher::new();
-    let world = &resolved.world;
-    for (i, file) in world.files.iter().enumerate() {
-        if world.module(file.module).package != wrappers.package(world) {
-            continue;
-        }
-        for item in file
-            .parsed
-            .tree
-            .root()
-            .children()
-            .filter(|item| has_attr(*item, &file.text, "test"))
-        {
-            let bridge = wrappers_of(wrappers, world, i)
-                .iter()
-                .find(|wrapper| wrapper.declaration == item.index());
-            encode(
-                &mut key,
-                &(
-                    &world.module(file.module).path,
-                    item.kind().name(),
-                    item.child(Kind::Block).is_some(),
-                    bridge.map(|w| &w.name),
-                ),
-            );
-            for child in item.children().filter(|child| child.kind() != Kind::Block) {
-                encode(&mut key, &(child.kind().name(), child.text(&file.text)));
-            }
-        }
-    }
-    *key.finalize().as_bytes()
+/// The declarations with the attribute `test`, in order.
+fn marked<'a>(file: &'a proverb_resolve::File) -> impl Iterator<Item = Node<'a>> {
+    let tree = &file.parsed.tree;
+    let mark = |n: &Node<'_>| {
+        n.kind() == Kind::Attr
+            && (n.child(Kind::Ident)).is_some_and(|n| n.text(&file.text) == "test")
+    };
+    let mut last = None;
+    // The attributes of a declaration are among its first parts, so its
+    // node is a few steps back.
+    let owners = tree.all().filter(mark).filter_map(Node::parent);
+    owners.filter(move |n| last.replace(n.index()) != Some(n.index()))
 }
 
-pub fn discover(
+/// The tests of a program, in the order of their names, and what requests
+/// find out about all of them. A session keeps the same list as long as it has
+/// the same tests, so that a request need not go over it.
+#[derive(Default)]
+pub(crate) struct TestList {
+    tests: Vec<Test>,
+    matching: std::sync::Mutex<Option<(Selection, Arc<[usize]>)>>,
+    roots: std::sync::Mutex<Option<Roots>>,
+}
+
+/// The functions that a runner of some of the tests can reach the program by.
+struct Roots {
+    exports: std::sync::Arc<[usize]>,
+    tests: Vec<usize>,
+    functions: std::sync::Arc<[usize]>,
+}
+
+impl std::ops::Deref for TestList {
+    type Target = [Test];
+    fn deref(&self) -> &[Test] {
+        &self.tests
+    }
+}
+
+impl TestList {
+    /// Whether these are the same tests. A session that verifies its work
+    /// finds them again in every revision.
+    pub(crate) fn same(self: &std::sync::Arc<Self>, other: &std::sync::Arc<Self>) -> bool {
+        std::sync::Arc::ptr_eq(self, other) || self.tests == other.tests
+    }
+
+    /// The positions of the tests that a selection has.
+    fn matching(&self, selection: &Selection) -> Arc<[usize]> {
+        let mut last = self.matching.lock().unwrap();
+        if let Some((_, matching)) = last.as_ref().filter(|(known, _)| known == selection) {
+            return matching.clone();
+        }
+        let tests = self.iter().enumerate();
+        let matching = tests.filter_map(|(i, test)| selection.matches(test).then_some(i));
+        let matching: Arc<[usize]> = matching.collect();
+        *last = Some((selection.clone(), matching.clone()));
+        matching
+    }
+
+    /// The positions of the tests that a command runs, or only builds.
+    pub(crate) fn wanted(&self, flags: &HarnessOptions) -> Arc<[usize]> {
+        if flags.list {
+            return Arc::default();
+        }
+        let matching = self.matching(&flags.selection);
+        let skipped = |i: &usize| flags.skip_ignored(&self[*i]);
+        if !matching.iter().any(skipped) {
+            return matching;
+        }
+        let wanted = matching.iter().copied().filter(|i| !skipped(i));
+        wanted.collect()
+    }
+
+    /// Every function that `program` exports, but the report bridges of the
+    /// tests that are not in `selected`.
+    fn roots(
+        &self,
+        program: &proverb_codegen::VerifiedProgram,
+        selected: &[usize],
+    ) -> std::sync::Arc<[usize]> {
+        let exports = program.exported_slots();
+        let mut last = self.roots.lock().unwrap();
+        // A patched program keeps this allocation only while it exports the
+        // same functions, and it is given new names only for other tests.
+        if let Some(last) = last.as_ref()
+            && std::sync::Arc::ptr_eq(&last.exports, exports)
+            && last.tests == selected
+        {
+            return last.functions.clone();
+        }
+        type Names<'a> = std::collections::BTreeSet<&'a str>;
+        let wanted: Names<'_> = (selected.iter()).map(|&i| &*self[i].bridge).collect();
+        let bridges: Names<'_> = self.iter().map(|test| &*test.bridge).collect();
+        let functions = program.exported_functions();
+        let functions = functions
+            .filter(|(_, symbol)| !bridges.contains(symbol) || wanted.contains(symbol))
+            .map(|(id, _)| id);
+        let functions: std::sync::Arc<[usize]> = functions.collect();
+        *last = Some(Roots {
+            exports: exports.clone(),
+            tests: selected.to_vec(),
+            functions: functions.clone(),
+        });
+        functions
+    }
+}
+
+/// The tests of a program, of all its files or of those that are other ones
+/// than in the last revision.
+pub(crate) fn discover(
     resolved: &Resolved,
     checked: &Checked,
     wrappers: &ReportWrappers,
-) -> Result<Vec<Test>> {
+    session: &mut Tests,
+) -> Result<bool> {
     let world = &resolved.world;
-    let mut tests = Vec::new();
-    for (file_id, file) in world
-        .files
-        .iter()
-        .enumerate()
-        .filter(|(_, f)| world.module(f.module).package == wrappers.package(world))
-    {
-        let wrappers = wrappers_of(wrappers, world, file_id);
-        for node in file
-            .parsed
-            .tree
-            .all()
-            .filter(|n| has_attr(*n, &file.text, "test"))
-        {
-            let fail = |detail| {
-                let mut error = Failure::new(
-                    904,
-                    detail,
-                    "Use a module-level ordinary function with no parameters, generic parameters or caller obligations.",
-                );
-                error.file = Some(file.path.clone().into());
-                error
-            };
-            let item = world
-                .module(file.module)
-                .names
-                .values()
-                .flatten()
-                .find(|id| {
-                    let item = world.item(**id);
-                    item.node == node.index() && std::ptr::eq(world.file(item.file), file)
-                });
-            let Some(id) = item else {
-                return Err(fail("a test must be a module-level function"));
-            };
-            let Some(id) = checked.sigs.fn_of_item.get(id) else {
-                return Err(fail("a test must be a module-level function"));
-            };
-            let signature = &checked.sigs.fns[id.0 as usize];
-            let report = wrappers.iter().find(|w| w.declaration == node.index());
-            if signature.logic
-                || node.child(Kind::Extern).is_some()
-                || !signature.params.is_empty()
-                || !signature.generics.is_empty()
-                || node.child(Kind::Block).is_none()
-                || (node.child(Kind::Needs).is_some() && report.is_none())
-                || node.child(Kind::Gives).is_some()
-            {
-                return Err(fail(
-                    "#[test] requires an ordinary function without arguments, generics or contracts",
-                ));
-            }
-            let report =
-                report.ok_or_else(|| fail("test does not have a checked report conversion"))?;
-            let name = test_name(&world.module(file.module).path, &signature.name);
-            tests.push(Test {
-                name,
-                bridge: report.name.clone(),
-                path: format!(
-                    "{}::{}",
-                    world.module(file.module).path.join("::"),
-                    report.name
-                ),
-                ignored: ignored_test(node, &file.text),
-            });
-        }
+    let wrappers = wrappers.by_file(world);
+    let changed = session.files.update(world, |id, file| match wrappers(id) {
+        Some(wrappers) => discover_in(resolved, checked, wrappers, id, file),
+        None => Ok(vec![]),
+    })?;
+    if changed {
+        let mut all: Vec<_> = session.files.values().flatten().cloned().collect();
+        all.sort_by(|a, b| a.name.cmp(&b.name));
+        session.all = std::sync::Arc::new(TestList {
+            tests: all,
+            ..TestList::default()
+        });
     }
-    tests.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(changed)
+}
+
+/// The tests that a session knows, of each file and in the order of the
+/// names.
+#[derive(Default)]
+pub(crate) struct Tests {
+    files: pipeline::PerFile<Vec<Test>>,
+    pub all: std::sync::Arc<TestList>,
+}
+
+fn discover_in(
+    resolved: &Resolved,
+    checked: &Checked,
+    wrappers: &[ReportWrapper],
+    file_id: usize,
+    file: &proverb_resolve::File,
+) -> Result<Vec<Test>> {
+    let module = resolved.world.module(file.module);
+    let mut tests = Vec::new();
+    for node in marked(file) {
+        let fail = |detail| {
+            let mut error = Failure::new(
+                904,
+                detail,
+                "Use a module-level ordinary function with no parameters, generic parameters or caller obligations.",
+            );
+            error.file = Some(file.path.clone().into());
+            error
+        };
+        let name = node.child(Kind::Ident).map(|n| n.text(&file.text));
+        let ids = name.and_then(|name| module.names.get(name));
+        let item = ids.into_iter().flatten().find(|&&id| {
+            let item = resolved.world.item(id);
+            item.node == node.index() && item.file.0 as usize == file_id
+        });
+        let Some(id) = item.and_then(|id| checked.sigs.fn_of_item.get(id)) else {
+            return Err(fail("a test must be a module-level function"));
+        };
+        let signature = &checked.sigs.fns[id.0 as usize];
+        // The session addresses the declarations of its files.
+        let own = |w: &&ReportWrapper| file.parsed.tree.address(w.declaration) == node.index();
+        let report = wrappers.iter().find(own);
+        if signature.logic
+            || node.child(Kind::Extern).is_some()
+            || !signature.params.is_empty()
+            || !(signature.generics.is_empty()
+                || pipeline::takes_thread(resolved, checked, signature))
+            || node.child(Kind::Block).is_none()
+            || (node.child(Kind::Needs).is_some() && report.is_none())
+            || node.child(Kind::Gives).is_some()
+        {
+            return Err(fail(
+                "#[test] requires an ordinary function without arguments, generics or contracts",
+            ));
+        }
+        let report =
+            report.ok_or_else(|| fail("test does not have a checked report conversion"))?;
+        tests.push(Test {
+            name: test_name(&module.path, &signature.name),
+            bridge: report.name.clone(),
+            path: format!("{}::{}", module.path.join("::"), report.name),
+            ignored: ignored_test(node, &file.text),
+        });
+    }
     Ok(tests)
 }
 
@@ -370,20 +502,22 @@ fn test_name(module: &[String], name: &str) -> String {
     }
 }
 
-#[derive(Default)]
-pub(crate) struct HarnessOptions {
-    session: bool,
-    #[cfg(feature = "jitter")]
-    jitter: bool,
-    #[cfg(feature = "jitter")]
-    resources: crate::jit::Resources,
+/// Which tests to run, by their names and marks.
+#[derive(Clone, Default, PartialEq)]
+pub(crate) struct Selection {
     filters: Vec<String>,
     skips: Vec<String>,
     exact: bool,
+    ignored: bool,
+}
+
+#[derive(Default)]
+pub(crate) struct HarnessOptions {
+    session: bool,
+    selection: Selection,
     list: bool,
     no_run: bool,
     no_fail_fast: bool,
-    ignored: bool,
     include_ignored: bool,
     require_match: bool,
     jobs: Option<usize>,
@@ -393,13 +527,9 @@ pub(crate) struct HarnessOptions {
     show_output: bool,
 }
 
-impl HarnessOptions {
+impl Selection {
     fn matches(&self, test: &Test) -> bool {
         (!self.ignored || test.ignored) && self.matches_name(&test.name)
-    }
-
-    fn skip_ignored(&self, test: &Test) -> bool {
-        test.ignored && !self.ignored && !self.include_ignored && !self.no_run
     }
 
     fn matches_name(&self, name: &str) -> bool {
@@ -413,44 +543,11 @@ impl HarnessOptions {
         (self.filters.is_empty() || self.filters.iter().any(matches_name))
             && !self.skips.iter().any(matches_name)
     }
+}
 
-    /// A filter can request bodies before discovery validates the test
-    /// registrations. It cannot remove any declarations from admission.
-    pub(crate) fn launch_roots(
-        &self,
-        wrappers: &ReportWrappers,
-        world: &proverb_resolve::World,
-    ) -> Vec<(proverb_resolve::FileId, u32)> {
-        if self.filters.is_empty() || wrappers.files.is_empty() || self.no_run {
-            return vec![];
-        }
-        let mut roots = Vec::new();
-        let files = world
-            .files
-            .iter()
-            .enumerate()
-            .filter(|(_, f)| world.module(f.module).package == wrappers.package(world));
-        for ((i, file), wrappers) in files.zip(&wrappers.files) {
-            let module = world.module(file.module);
-            let file_id = proverb_resolve::FileId(i as u32);
-            for wrapper in wrappers {
-                let name = test_name(&module.path, &wrapper.test_name);
-                if !self.matches_name(&name) {
-                    continue;
-                }
-                roots.push((file_id, wrapper.declaration));
-                // Execution enters through the generated report function.
-                // Give it its own ticket under its actual declaration key.
-                if let Some(bridge) = module.names.get(&wrapper.name).and_then(|ids| {
-                    ids.iter()
-                        .map(|id| world.item(*id))
-                        .find(|item| item.file == file_id)
-                }) {
-                    roots.push((file_id, bridge.node));
-                }
-            }
-        }
-        roots
+impl HarnessOptions {
+    fn skip_ignored(&self, test: &Test) -> bool {
+        test.ignored && !self.selection.ignored && !self.include_ignored && !self.no_run
     }
 
     fn summary(&self, target: &Options, passed: usize, failed: usize, ignored: usize) {
@@ -497,6 +594,10 @@ const HELP: &str = "usage: proverb test [CARGO OPTIONS] [FILTER ...] [-- HARNESS
   --json                        emit compiler diagnostics and test events as JSON
   --session                     repeat Chapter 13 tests on each run line from stdin (JSON events)
   --release                     use the release profile
+  --cache | --no-cache          go on from earlier commands, or do everything again
+                                (default: --cache, and --no-cache with --release)
+  --jit | --aot                 compile the tests into memory, or write an executable
+                                (default: --jit on Linux x86-64, and --aot with --release)
 \
   --no-run | --no-fail-fast
 \
@@ -505,6 +606,9 @@ After --: [FILTER ...] --exact --skip FILTER --list --ignored --include-ignored
   --show-output --nocapture --format pretty|json --require-match
 \
   --test-threads N --timeout D
+
+After the results it checks the library without its tests, and the code that no
+chosen test reaches, as `check` does.
 ";
 
 fn arguments(args: &[String]) -> std::result::Result<(Options, HarnessOptions), String> {
@@ -529,22 +633,17 @@ fn arguments(args: &[String]) -> std::result::Result<(Options, HarnessOptions), 
             "--" => break,
             "--std" => standard = true,
             "--no-run" => flags.no_run = true,
-            "--session" => {
-                flags.session = true;
-                #[cfg(feature = "jitter")]
-                flags.resources.factory.get_or_insert_default();
-            }
+            "--session" => flags.session = true,
             "--release" => build.extend(["--profile".into(), "release".into()]),
             "--no-fail-fast" => flags.no_fail_fast = true,
             "--test" => {
                 integration = Some(args.next().ok_or("--test needs a target name")?.clone())
             }
-            #[cfg(feature = "jitter")]
-            "--jitter" => {
-                flags.jitter = true;
-                build.extend(["--backend".into(), "cranelift".into()]);
-            }
             "--verify-incremental"
+            | "--cache"
+            | "--no-cache"
+            | "--jit"
+            | "--aot"
             | "--json"
             | "--lib"
             | "--no-default-features"
@@ -566,14 +665,15 @@ fn arguments(args: &[String]) -> std::result::Result<(Options, HarnessOptions), 
                         .clone(),
                 );
             }
-            name if !name.starts_with('-') => flags.filters.push(name.into()),
+            name if !name.starts_with('-') => flags.selection.filters.push(name.into()),
             _ => return Err(format!("unsupported test option {arg:?}")),
         }
     }
     while let Some(arg) = args.next() {
         match arg.as_str() {
-            "--exact" => flags.exact = true,
+            "--exact" => flags.selection.exact = true,
             "--skip" => flags
+                .selection
                 .skips
                 .push(args.next().ok_or("--skip needs a filter")?.clone()),
             "--show-output" => flags.show_output = true,
@@ -584,7 +684,7 @@ fn arguments(args: &[String]) -> std::result::Result<(Options, HarnessOptions), 
                 _ => return Err("--format needs pretty or json".into()),
             },
             "--list" => flags.list = true,
-            "--ignored" => flags.ignored = true,
+            "--ignored" => flags.selection.ignored = true,
             "--include-ignored" => flags.include_ignored = true,
             "--require-match" => flags.require_match = true,
             "--test-threads" | "--test-jobs" => {
@@ -607,16 +707,23 @@ fn arguments(args: &[String]) -> std::result::Result<(Options, HarnessOptions), 
                 }
                 flags.timeout = Some(Duration::from_secs(seconds));
             }
-            name if !name.starts_with('-') => flags.filters.push(name.into()),
+            name if !name.starts_with('-') => flags.selection.filters.push(name.into()),
             _ => return Err(format!("unknown test harness option {arg:?}")),
         }
     }
-    let mut options = Options::parse(Mode::Check, &build)?;
+    if flags.session {
+        // Any other word on the cache comes later, and is wrong here.
+        build.insert(0, "--cache".into());
+    }
+    let mut options = Options::parse(Mode::Test, &build)?;
+    if flags.session && !options.cache {
+        return Err("--session goes on from its earlier requests; leave out --no-cache".into());
+    }
     if flags.session || options.json {
         flags.json = true;
         options.json = true;
     }
-    if flags.ignored && flags.include_ignored {
+    if flags.selection.ignored && flags.include_ignored {
         return Err("use only one of --ignored and --include-ignored".into());
     }
     if flags.nocapture && (flags.json || flags.show_output) {
@@ -653,27 +760,29 @@ fn arguments(args: &[String]) -> std::result::Result<(Options, HarnessOptions), 
     Ok((options, flags))
 }
 
-pub fn command(args: &[String]) -> ExitCode {
+pub fn command(args: &[String], main_ns: Option<u64>, session: &mut Session) -> ExitCode {
     if args.iter().any(|a| a == "--help" || a == "-h") {
         print!("{HELP}");
-        #[cfg(feature = "jitter")]
-        println!(
-            "  --jitter                      use Chapter 13 and lazy Cranelift for supported tests"
-        );
         return ExitCode::SUCCESS;
     }
-    let (options, flags) = match arguments(args) {
+    let (mut options, flags) = match arguments(args) {
         Ok(parsed) => parsed,
         Err(e) => {
             eprintln!("error: {e}\n{HELP}");
             return ExitCode::from(2);
         }
     };
+    if session.ahead {
+        if options.afresh() || flags.session {
+            return ExitCode::SUCCESS;
+        }
+        options.ahead = true;
+    }
     if flags.session {
-        return session::serve(&options, &flags);
+        return requests::serve(&options, &flags, main_ns, session);
     }
     let mut timings = Timings::new();
-    let result = run(&options, &flags, &mut timings, None);
+    let result = session.serve(&options, |live| run(&options, &flags, &mut timings, live));
     finish(&options, &timings, result)
 }
 
@@ -693,26 +802,187 @@ fn finish(options: &Options, timings: &Timings, result: Result<bool>) -> ExitCod
     }
 }
 
+/// Loads the targets of one command.
+struct Loader<'a> {
+    resolution: &'a Resolution,
+    flags: &'a HarnessOptions,
+    inputs: Vec<PathBuf>,
+    /// Shared only across adjacent loads. A live target keeps its own
+    /// successful graph inputs even if a sibling has different generics.
+    instances: Option<Instances>,
+    /// The packages that the targets with tests are built from, each the
+    /// root of the unit at its place.
+    tested: Option<PackageGraph>,
+}
+
+impl Loader<'_> {
+    fn load(
+        &mut self,
+        (graph, root): (&PackageGraph, usize),
+        options: &Options,
+        timings: &mut Timings,
+        live: Option<&mut Session>,
+    ) -> Result<Target> {
+        let package = PackageInput {
+            resolution: self.resolution,
+            graph,
+            root,
+        };
+        let key = Key::new(options, &package);
+        let loaded = pipeline::load_in(
+            options,
+            timings,
+            &mut self.inputs,
+            Some(package),
+            live.map(|session| (Some(self.flags), &mut session.target(&key).frontend)),
+            self.instances.as_mut(),
+            pipeline::Consumer::TestRunner,
+        )?;
+        Ok(Target::new(loaded, Some(key), options.clone()))
+    }
+
+    /// Load the targets with their tests, each to run in its directory.
+    fn tests(
+        &mut self,
+        targets: Vec<(Options, PathBuf)>,
+        timings: &mut Timings,
+        mut live: Option<&mut Session>,
+    ) -> Result<Vec<Pending>> {
+        if targets.is_empty() {
+            return Ok(vec![]);
+        }
+        let (configs, directories): (Vec<_>, Vec<_>) = targets.into_iter().unzip();
+        let graph = PackageGraph::load(&configs, self.resolution)?;
+        timings.mark("test-graph");
+        let mut pending = vec![];
+        for (root, (config, directory)) in configs.iter().zip(directories).enumerate() {
+            let live = live.as_deref_mut();
+            let target = self.load((&graph, root), config, timings, live)?;
+            timings.mark("test-load");
+            pending.push(Pending { target, directory });
+        }
+        self.tested = Some(graph);
+        Ok(pending)
+    }
+
+    /// Whether the check of a library with its tests was also that of the
+    /// library without them, the unit `root` of `graph`: the tests only add
+    /// to it. A dump, an audit and a build that keeps nothing check both.
+    fn is_checked(
+        &mut self,
+        (graph, root): (&PackageGraph, usize),
+        options: &Options,
+        tests: &[Pending],
+        timings: &mut Timings,
+        live: Option<&mut Session>,
+    ) -> Result<bool> {
+        let (Some(session), Some(tested)) = (live, &self.tested) else {
+            return Ok(false);
+        };
+        let unit = &graph.units[root];
+        if !unit.library
+            || options.verify_incremental
+            || options.types
+            || options.trust_report.is_some()
+        {
+            return Ok(false);
+        }
+        let same = |at: &usize| {
+            let other = &tested.units[*at];
+            other.library && (&other.manifest, &other.root) == (&unit.manifest, &unit.root)
+        };
+        let Some(at) = (0..tests.len()).find(same) else {
+            return Ok(false);
+        };
+        let Some(build) = &tests[at].target.loaded.metadata.additions else {
+            return Ok(false);
+        };
+        if !additions::same_packages(&tested.reachable(at), &graph.reachable(root)) {
+            return Ok(false);
+        }
+        let package = PackageInput {
+            resolution: self.resolution,
+            graph,
+            root,
+        };
+        let key = Key::new(options, &package);
+        let state = &mut session.target(&key).frontend;
+        let inputs = &mut self.inputs;
+        // Both builds of a library that a restart can restore a part of
+        // select the same files, and only tests set them apart.
+        let restored = tests[at].target.loaded.metadata.restored_declarations;
+        let files = (restored.is_none())
+            .then(|| pipeline::selected_files(options, package, state, timings, inputs));
+        let files = files.transpose()?;
+        let kept = &mut state.additions;
+        let compare = || build.only_adds_to(files.as_ref(), kept, options.threads);
+        let found = timings.measure("test-additions", compare);
+        timings.reuse("compared-files", kept.compared.0, kept.compared.1);
+        let Some(unused) = found else {
+            return Ok(false);
+        };
+        build.report(&unused, options)?;
+        Ok(true)
+    }
+
+    /// Load and check the targets as others use them, without their tests,
+    /// but for those that `tests` have covered.
+    fn production(
+        &mut self,
+        configs: &[Options],
+        tests: &[Pending],
+        timings: &mut Timings,
+        mut live: Option<&mut Session>,
+    ) -> Result<Vec<Target>> {
+        if configs.is_empty() {
+            return Ok(vec![]);
+        }
+        let graph = PackageGraph::load(configs, self.resolution)?;
+        timings.mark("production-graph");
+        let mut checked = vec![];
+        for (root, config) in configs.iter().enumerate() {
+            let package = (&graph, root);
+            let known = self.is_checked(package, config, tests, timings, live.as_deref_mut())?;
+            timings.reuse("library-check", usize::from(known), usize::from(!known));
+            if known {
+                continue;
+            }
+            let mut target = self.load(package, config, timings, live.as_deref_mut())?;
+            timings.mark("production-load");
+            let live = live.as_deref_mut();
+            check(&mut target, config, timings, live, None, self.flags)?;
+            timings.mark("production-check");
+            checked.push(target);
+        }
+        Ok(checked)
+    }
+}
+
 fn run(
     options: &Options,
     flags: &HarnessOptions,
     timings: &mut Timings,
-    mut live: Option<&mut session::Session<'_>>,
+    live: Option<&mut Session>,
 ) -> Result<bool> {
-    let mut inputs = Vec::new();
+    pipeline::once(|| run_targets(options, flags, timings, live))
+}
+
+fn run_targets(
+    options: &Options,
+    flags: &HarnessOptions,
+    timings: &mut Timings,
+    mut live: Option<&mut Session>,
+) -> Result<bool> {
     if let Some(directory) = &options.standard {
-        let loaded = pipeline::load(options, timings, &mut inputs, None)?;
-        return run_loaded(
-            vec![(
-                loaded,
-                options.clone(),
-                directory.parent().unwrap().to_owned(),
-            )],
-            flags,
-            timings,
-            None,
-            None,
-        );
+        let complete = pipeline::Consumer::Complete;
+        let loaded = pipeline::load(options, timings, &mut Vec::new(), None, complete)?;
+        let pending = Pending {
+            target: Target::new(loaded, None, options.clone()),
+            directory: directory.parent().unwrap().to_owned(),
+        };
+        return run_loaded(vec![pending], flags, timings, None, None, |_, _, _| {
+            Ok(vec![])
+        });
     }
     let resolution = Resolution::load(options)?.ok_or_else(|| {
         Failure::new(
@@ -724,12 +994,10 @@ fn run(
     let packages = resolution.select_packages(options)?;
     let mut production = Vec::new();
     let mut targets = Vec::new();
-    let mut directories = Vec::new();
     for config in &packages {
         let (directory, normal, tests) = crate::manifest::test_targets(config)?;
         production.extend(normal);
-        directories.extend(std::iter::repeat_n(directory, tests.len()));
-        targets.extend(tests);
+        targets.extend(tests.into_iter().map(|test| (test, directory.clone())));
     }
     if production.is_empty() && targets.is_empty() {
         return Err(Failure::new(
@@ -738,91 +1006,109 @@ fn run(
             "Check the package and target selectors.",
         ));
     }
-    // Production and test targets have separate feature unions. Validate both
-    // before filtering or launching any target.
-    if let Some(session) = live.as_deref_mut() {
-        session.retain(production.iter().chain(&targets));
+    let pinned = (live.as_deref()).is_some_and(|session| session.modules.pinned());
+    if pinned && (production.len() != 1 || targets.len() != 1) {
+        return Err(Failure::new(
+            903,
+            "saved edits require one production and test target",
+            "Select one library.",
+        ));
     }
-    // Share only across adjacent loads. A live target keeps the instances
-    // of its own last revision instead.
-    let multiple = production.len() + targets.len() > 1;
-    let mut instances = multiple.then(Instances::default);
-    let library = (live.is_none() && multiple).then(std::cell::OnceCell::new);
-    if !production.is_empty() {
-        let graph = PackageGraph::load(&production, &resolution)?;
-        for (root, config) in production.iter().enumerate() {
-            let package = PackageInput {
-                resolution: &resolution,
-                graph: &graph,
-                root,
-            };
-            let mut loaded = load(
-                config,
-                timings,
-                &mut inputs,
-                package,
-                live.as_deref_mut(),
-                instances.as_mut(),
-            )?;
-            check(
-                &mut loaded.core,
-                &loaded.metadata,
-                config,
-                timings,
-                live.as_deref_mut(),
-                library.as_ref(),
-                flags,
-            )?;
-        }
-    }
-    let mut pending = Vec::new();
-    if !targets.is_empty() {
-        let graph = PackageGraph::load(&targets, &resolution)?;
-        for (root, (config, directory)) in targets.into_iter().zip(directories).enumerate() {
-            let package = PackageInput {
-                resolution: &resolution,
-                graph: &graph,
-                root,
-            };
-            let loaded = load(
-                &config,
-                timings,
-                &mut inputs,
-                package,
-                live.as_deref_mut(),
-                instances.as_mut(),
-            )?;
-            pending.push((loaded, config, directory));
-        }
-    }
-    drop(instances);
-    run_loaded(pending, flags, timings, live, library)
+    timings.mark("manifest");
+    let mut loader = Loader {
+        resolution: &resolution,
+        flags,
+        inputs: Vec::new(),
+        instances: (production.len() + targets.len() > 1).then(Default::default),
+        tested: None,
+    };
+    let pending = loader.tests(targets, timings, live.as_deref_mut())?;
+    let library = (live.is_none() && pending.len() > 1).then(std::cell::OnceCell::new);
+    // Production and test targets have separate feature unions, so each is
+    // checked for itself. What is wrong with the library is mostly wrong with
+    // its tests too, so these come first, and their results do not wait.
+    run_loaded(
+        pending,
+        flags,
+        timings,
+        live,
+        library,
+        |tests, timings, live| loader.production(&production, tests, timings, live),
+    )
 }
 
+/// A target that is loaded.
+struct Target {
+    loaded: pipeline::Loaded,
+    /// `None` outside a package.
+    key: Option<Key>,
+    options: Options,
+    /// where its functions are, once it is checked
+    functions: Option<FunctionPositions>,
+}
+
+impl Target {
+    fn new(loaded: pipeline::Loaded, key: Option<Key>, options: Options) -> Self {
+        Self {
+            loaded,
+            key,
+            options,
+            functions: None,
+        }
+    }
+}
+
+/// A target with tests to run.
+struct Pending {
+    target: Target,
+    /// where its tests run
+    directory: PathBuf,
+}
+
+/// Check these targets and run their tests. Then check the targets of
+/// `production`, and translate the code of all that no test reaches: a test
+/// run says what is wrong wherever it is, but not before its results.
 fn run_loaded(
-    mut pending: Vec<(pipeline::Loaded, Options, PathBuf)>,
+    mut pending: Vec<Pending>,
     flags: &HarnessOptions,
     timings: &mut Timings,
-    mut live: Option<&mut session::Session<'_>>,
+    mut live: Option<&mut Session>,
     library: Option<std::cell::OnceCell<LibraryInstances>>,
+    production: impl FnOnce(&[Pending], &mut Timings, Option<&mut Session>) -> Result<Vec<Target>>,
 ) -> Result<bool> {
-    let mut plans = Vec::with_capacity(pending.len());
-    for (loaded, config, directory) in &mut pending {
-        let checked = check(
-            &mut loaded.core,
-            &loaded.metadata,
-            config,
-            timings,
-            live.as_deref_mut(),
-            library.as_ref(),
-            flags,
-        )?;
-        plans.push((&loaded.metadata, &*config, &*directory, checked));
+    let mut programs = Vec::with_capacity(pending.len());
+    for Pending { target, .. } in &mut pending {
+        let options = target.options.clone();
+        let live = live.as_deref_mut();
+        let library = library.as_ref();
+        programs.push(check(target, &options, timings, live, library, flags)?);
+        timings.mark("test-check");
     }
     drop(library);
-    let count = plans
+    let passed = run_checked(&pending, programs, flags, timings, live.as_deref())?;
+    let checked = production(&pending, timings, live.as_deref_mut())?;
+    if !flags.list {
+        let tested = pending.iter().map(|pending| &pending.target);
+        let alone = checked.is_empty();
+        for target in checked.iter().chain(tested) {
+            check_rest(target, alone, timings, live.as_deref_mut())?;
+        }
+        timings.mark("rest");
+    }
+    Ok(passed)
+}
+
+fn run_checked(
+    pending: &[Pending],
+    programs: Vec<proverb_codegen::VerifiedProgram>,
+    flags: &HarnessOptions,
+    timings: &mut Timings,
+    #[cfg_attr(not(jit), expect(unused_variables))] live: Option<&Session>,
+) -> Result<bool> {
+    let count = pending
         .iter()
-        .map(|(loaded, _, _, _)| loaded.tests.iter().filter(|t| flags.matches(t)).count())
+        .map(|pending| &pending.target.loaded.metadata.tests)
+        .map(|tests| tests.matching(&flags.selection).len())
         .sum::<usize>();
     if count == 0 {
         if flags.require_match {
@@ -845,16 +1131,18 @@ fn run_loaded(
         }
     }
     let mut results = true;
-    for (loaded, config, directory, checked) in plans {
-        let selected: Vec<_> = loaded
-            .tests
-            .iter()
-            .enumerate()
-            .filter_map(|(i, test)| flags.matches(test).then_some(i))
-            .collect();
+    #[cfg(jit)]
+    let (jitter, keep) = match live {
+        Some(session) => (session.jitter.clone(), true),
+        None => (Arc::default(), false),
+    };
+    for (pending, checked) in pending.iter().zip(&programs) {
+        let target = &pending.target;
+        let (loaded, config) = (&target.loaded.metadata, &target.options);
+        let selected = &loaded.tests.matching(&flags.selection)[..];
         if flags.list {
-            for test in &selected {
-                let test = &loaded.tests[*test];
+            for &test in selected {
+                let test = &loaded.tests[test];
                 if flags.json {
                     flags.event(
                         "discovered",
@@ -871,7 +1159,7 @@ fn run_loaded(
         }
         let mut tests = Vec::with_capacity(selected.len());
         let mut ignored = 0;
-        for id in selected {
+        for &id in selected {
             let test = &loaded.tests[id];
             if flags.skip_ignored(test) {
                 ignored += 1;
@@ -897,13 +1185,13 @@ fn run_loaded(
             continue;
         }
         results &= run_target(
-            loaded,
-            &checked,
+            pending,
+            checked,
             (&tests, ignored),
-            directory,
-            config,
             flags,
             timings,
+            #[cfg(jit)]
+            (&jitter, keep),
         )?;
         if !results && !flags.no_fail_fast {
             break;
@@ -912,17 +1200,111 @@ fn run_loaded(
     Ok(results)
 }
 
+/// The functions of an elaborated program that the launcher enters it by.
+pub(crate) struct Bridges {
+    tests: std::sync::Arc<TestList>,
+    fns: proverb_core::chapter13::Signatures,
+    /// By test.
+    at: Vec<usize>,
+    slots: std::collections::BTreeSet<usize>,
+    /// Those that the last command wanted.
+    roots: Option<(Arc<[usize]>, proverb_erase::chapter13::Roots)>,
+}
+
+impl Bridges {
+    /// Find them, and refuse one whose signature the launcher cannot call.
+    pub(crate) fn new(
+        tests: &std::sync::Arc<TestList>,
+        fns: &proverb_core::chapter13::Signatures,
+        at: impl Fn(&str) -> Option<usize>,
+    ) -> Result<Self> {
+        let all: Vec<_> = tests.iter().collect();
+        let slots = bridge_slots(&all, at, fns.names().map(String::as_str))?;
+        for (test, &i) in tests.iter().zip(&slots) {
+            proverb_codegen::validate_entry_roots(&fns[i].1, &format!("test `{}`", test.name))
+                .map_err(|message| Failure::new(904, message, ROOTS_HELP))?;
+        }
+        Ok(Self {
+            tests: tests.clone(),
+            fns: fns.clone(),
+            slots: slots.iter().copied().collect(),
+            at: slots,
+            roots: None,
+        })
+    }
+
+    /// Where the runner of these tests enters the program.
+    pub(crate) fn roots(
+        &mut self,
+        wanted: &Arc<[usize]>,
+        checked: &Checked13<'_>,
+    ) -> std::result::Result<proverb_erase::chapter13::Roots, proverb_erase::Error> {
+        if let Some((_, roots)) = self.roots.as_ref().filter(|(last, _)| last == wanted) {
+            return Ok(roots.clone());
+        }
+        let names = wanted.iter().map(|&i| self.fns[self.at[i]].0.as_str());
+        let roots = checked.roots(names)?;
+        self.roots = Some((wanted.clone(), roots.clone()));
+        Ok(roots)
+    }
+
+    /// Whether they are the ones of another revision too. A test gets a host
+    /// entry, or loses it, only when its bridge has another signature.
+    pub(crate) fn follow(
+        &mut self,
+        tests: &std::sync::Arc<TestList>,
+        fns: &proverb_core::chapter13::Signatures,
+    ) -> bool {
+        let same = self.tests.same(tests)
+            && !(fns.changed_positions(&self.fns).iter()).any(|i| self.slots.contains(i));
+        if same {
+            self.fns = fns.clone();
+        }
+        same
+    }
+
+    /// Filling in proofs must leave their signatures alone.
+    pub(crate) fn unchanged(&self, filled: &proverb_core::chapter13::Program) -> Result<()> {
+        let changed = filled.fns.changed_positions(&self.fns);
+        if changed.iter().any(|i| self.slots.contains(i)) {
+            return Err(backend_error(
+                "test bridge signature changed during proof filling".into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// The function the launcher calls for each test: its host entry, or its
+/// report bridge where that takes no roots. A session says where it keeps the
+/// functions that it knows (`at`). Without that, look through all their names.
+pub(crate) fn bridge_slots<'a>(
+    tests: &[&Test],
+    at: impl Fn(&str) -> Option<usize>,
+    names: impl Iterator<Item = &'a str>,
+) -> Result<Vec<usize>> {
+    let mut entry = String::new();
+    let mut slot = |t: &&Test| {
+        entry.clone_from(&t.path);
+        entry.push_str(proverb_elab::entry::TEST_ENTRY);
+        at(&entry).or_else(|| at(&t.path))
+    };
+    let known: Option<_> = tests.iter().map(&mut slot).collect();
+    known.map_or_else(|| bridge_indices(tests, names), Ok)
+}
+
 // Resolve exactly once per stage in test order. The index stays proportional
 // to the test count, even with a large library and a single test.
-fn bridge_indices<'a>(tests: &[Test], names: impl Iterator<Item = &'a str>) -> Result<Vec<usize>> {
+fn bridge_indices<'a>(tests: &[&Test], names: impl Iterator<Item = &'a str>) -> Result<Vec<usize>> {
     if tests.is_empty() {
         return Ok(Vec::new());
     }
     let mut wanted: std::collections::HashMap<_, _> =
-        tests.iter().map(|t| (t.path.as_str(), None)).collect();
+        tests.iter().map(|t| (t.path.as_str(), [None; 2])).collect();
     for (i, name) in names.enumerate() {
-        if let Some(index) = wanted.get_mut(name)
-            && index.replace(i).is_some()
+        let entry = name.strip_suffix(proverb_elab::entry::TEST_ENTRY);
+        if let Some(slots) = wanted.get_mut(entry.unwrap_or(name))
+            && slots[usize::from(entry.is_some())].replace(i).is_some()
         {
             return Err(backend_error(format!(
                 "duplicate checked test bridge {name}"
@@ -932,9 +1314,9 @@ fn bridge_indices<'a>(tests: &[Test], names: impl Iterator<Item = &'a str>) -> R
     tests
         .iter()
         .map(|t| {
-            wanted
-                .remove(t.path.as_str())
-                .flatten()
+            let [bridge, entry] = wanted.remove(t.path.as_str()).unwrap_or_default();
+            entry
+                .or(bridge)
                 .ok_or_else(|| backend_error(format!("missing checked test bridge for {}", t.name)))
         })
         .collect()
@@ -942,14 +1324,17 @@ fn bridge_indices<'a>(tests: &[Test], names: impl Iterator<Item = &'a str>) -> R
 
 // The source wrapper has passed the same checks as the test. Publish only
 // that exact definition, after checking the two words our launcher reads.
-fn report_exports(ir: &proverb_erase::Program, tests: &[Test]) -> Result<proverb_codegen::Exports> {
+fn report_exports(
+    ir: &proverb_erase::Program,
+    tests: &[&Test],
+) -> Result<proverb_codegen::Exports> {
     let indices = bridge_indices(tests, ir.functions.iter().map(|f| f.name.as_str()))?;
     report_exports_at(ir, tests, &indices)
 }
 
-fn report_exports_at(
+pub(crate) fn report_exports_at(
     ir: &proverb_erase::Program,
-    tests: &[Test],
+    tests: &[&Test],
     indices: &[usize],
 ) -> Result<proverb_codegen::Exports> {
     use proverb_erase::Type;
@@ -976,115 +1361,66 @@ fn report_exports_at(
         {
             return Err(invalid());
         }
-        exports.structs.push((record, "NumericReport".into()));
-        exports.functions.push((i, test.bridge.clone()));
+        exports.structs.insert(record, "NumericReport".into());
+        exports.functions.insert(i, test.bridge.clone());
     }
     Ok(exports)
 }
 
-fn publish_reports(ir: &mut proverb_erase::Program, tests: &[Test]) -> Result<()> {
+pub(crate) fn publish_reports(ir: &mut proverb_erase::Program, tests: &[&Test]) -> Result<()> {
     report_exports(ir, tests)?.apply(ir).map_err(backend_error)
 }
 
-fn load(
-    options: &Options,
-    timings: &mut Timings,
-    inputs: &mut Vec<PathBuf>,
-    package: PackageInput<'_>,
-    live: Option<&mut session::Session<'_>>,
-    batch: Option<&mut Instances>,
-) -> Result<pipeline::Loaded> {
-    pipeline::load_in(
-        options,
-        timings,
-        inputs,
-        Some(package),
-        live.map(|session| (session.flags, &mut session.target(options).frontend)),
-        batch,
-    )
+/// A test whose report bridge takes roots is run as `main` is (RFC 0080
+/// D7): the launcher calls an entry that has std's `start` grant the roots
+/// to the bridge. A test may take roots only once each, by value
+/// (`fn.entry.roots`).
+pub(crate) fn host_entry(
+    functions: &proverb_elab::entry::Functions<'_>,
+    test: &Test,
+    grants: &proverb_elab::entry::Grants<'_>,
+) -> Result<Option<proverb_elab::entry::Entry>> {
+    use proverb_elab::entry::{TEST_ENTRY, host_entry};
+    let entry = host_entry(functions, &test.path, grants, true).map_err(|roots| {
+        let message = roots.message(&format!("test `{}`", test.name));
+        Failure::new(904, message, ROOTS_HELP)
+    })?;
+    Ok(entry.map(|(sig, body)| (format!("{}{TEST_ENTRY}", test.path), sig, body)))
 }
 
-/// A test whose report bridge takes roots is run as `main` is (RFC 0080
-/// D7): the bridge keeps its name for the launcher, and becomes a host
-/// entry that has std's `start` grant the roots to the test's own body,
-/// renamed beside it. A test may take roots only once each, by value
-/// (`fn.entry.roots`).
-fn host_test_entries(input: &mut Chapter13, tests: &[Test]) -> Result<()> {
-    let Some(start) = input.source.start.clone() else {
-        return Ok(());
-    };
-    let program = &mut input.program;
-    for test in tests {
-        let Some(i) = program.fns.iter().position(|(n, _)| *n == test.path) else {
-            continue;
-        };
-        if program.fns[i].1.params.is_empty() {
-            continue;
-        }
-        let inner = format!("{}$roots", test.path);
-        let host = proverb_elab::entry::host_entry_returning(program, &test.path, &inner, &start)
-            .map_err(|roots| {
-            Failure::new(
-                904,
-                roots.message(&format!("test `{}`", test.name)),
-                ROOTS_HELP,
-            )
-        })?;
-        // a parameter that is no root: validation reports the test below
-        let Some((sig, body)) = host else {
-            continue;
-        };
-        program.fns[i].0 = inner.clone();
-        if let Some(b) = program.bodies.iter_mut().find(|(n, _)| *n == test.path) {
-            b.0 = inner.clone();
-        }
-        for o in &mut input.source.origins {
-            if o.name == test.path {
-                o.name = inner.clone();
-            }
-        }
-        program.fns.push((test.path.clone(), sig));
-        program.bodies.push((test.path.clone(), body));
-    }
-    Ok(())
+/// Whether a function with this path can be a test's report bridge.
+pub(crate) fn is_bridge(path: &str) -> bool {
+    let name = path.rsplit("::").next().unwrap_or(path);
+    name.starts_with(BRIDGE_PREFIX)
 }
 
 fn check(
-    input: &mut Chapter13,
-    loaded: &Metadata,
+    target: &mut Target,
     options: &Options,
     timings: &mut Timings,
-    live: Option<&mut session::Session<'_>>,
+    live: Option<&mut Session>,
     batch: Option<&std::cell::OnceCell<LibraryInstances>>,
     flags: &HarnessOptions,
 ) -> Result<proverb_codegen::VerifiedProgram> {
+    let pipeline::Loaded {
+        core: input,
+        metadata: loaded,
+        ..
+    } = &mut target.loaded;
     // Diagnose invalid declarations before the generated call can
     // fail (e.g. trying to forward the same root twice). The bridge
     // is still checked normally before we publish any entry.
-    host_test_entries(input, &loaded.tests)?;
-    let fns = &input.program.fns;
-    let indices = bridge_indices(&loaded.tests, fns.iter().map(|(name, _)| name.as_str()))?;
-    for (test, i) in loaded.tests.iter().zip(&indices) {
-        proverb_codegen::validate_entry_roots(&fns[*i].1, &format!("test `{}`", test.name))
-            .map_err(|message| Failure::new(904, message, ROOTS_HELP))?;
+    if let Some((session, key)) = live.zip(target.key.as_ref()) {
+        let state = session.target(key);
+        let headers = Some(&*state.headers);
+        crate::build::check_headers(&input.source, loaded, options, timings, None, headers)?;
+        let wanted = crate::session::Wanted::Tests(flags);
+        let (verified, functions) = state.check(input, loaded, options, timings, wanted)?;
+        target.functions = Some(functions);
+        return Ok(verified);
     }
-    let bridges: Vec<_> = indices.into_iter().map(|i| (i, fns[i].clone())).collect();
-    let validate = |program: &proverb_core::chapter13::Program| {
-        for (i, signature) in bridges {
-            if program.fns.get(i) != Some(&signature) {
-                return Err(backend_error(
-                    "test bridge signature changed during proof filling".into(),
-                ));
-            }
-        }
-        Ok(())
-    };
-    crate::build::check_headers(&input.source, loaded, options, timings, None)?;
-    if let Some(session) = live {
-        return session
-            .target(options)
-            .check(input, loaded, options, timings, flags, validate);
-    }
+    crate::build::check_headers(&input.source, loaded, options, timings, None, None)?;
+    let mut bridges = Bridges::new(&loaded.tests, &input.program.fns, |_| None)?;
     let checked = crate::build::check_chapter13(
         &input.source,
         loaded,
@@ -1093,16 +1429,23 @@ fn check(
         &mut input.store,
         &mut input.program,
     )?;
-    validate(checked.program())?;
-    let policy = options.specialization();
+    bridges.unchanged(checked.program())?;
+    let policy = options.erasure();
     let library = batch.and_then(|slot| {
         let kernel = input.source.library_kernel.as_ref()?;
         Some(slot.get_or_init(|| LibraryInstances::new(kernel.clone(), options.target, policy)))
     });
+    let wanted = loaded.tests.wanted(flags);
+    let tests: Vec<_> = wanted.iter().map(|&i| &loaded.tests[i]).collect();
+    let fail = |e| crate::build::unsupported(e, &input.source, loaded, options.json);
+    let roots = bridges.roots(&wanted, &checked).map_err(fail)?;
     let fresh =
-        |threads| proverb_erase::chapter13::erase_with(&checked, options.target, policy, threads);
-    let erased = timings.measure("test-erase", || match library {
-        Some(cache) => cache.collect(&checked, options.target, policy, options.threads),
+        |threads| Erasure::new(&checked, options.target, policy)?.collect_roots(&roots, threads);
+    let erased = timings.measure("erase", || match library {
+        Some(cache) => {
+            let threads = options.threads;
+            cache.collect(&checked, Some(&roots), options.target, policy, threads)
+        }
         None => fresh(options.threads).map(|ir| (ir, 0)),
     });
     if options.verify_incremental && library.is_some() {
@@ -1111,28 +1454,73 @@ fn check(
             return Err(Failure::mismatch("runtime program"));
         }
     }
-    let (mut ir, hits) = erased.map_err(|e| backend_error(e.to_string()))?;
+    let (mut ir, hits) = erased.map_err(fail)?;
     timings.reuse("erased-instance", hits, ir.functions.len() - hits);
-    publish_reports(&mut ir, &loaded.tests)?;
+    publish_reports(&mut ir, &tests)?;
     if options.verify_incremental {
-        verify_projection(&checked, &ir, &loaded.tests, flags, options, timings)?;
+        verify_projection(&checked, &ir, &tests, &roots, options, timings)?;
     }
+    target.functions = Some(checked.functions().clone());
     timings
-        .measure("test-verify-interface", || {
+        .measure("verify-interface", || {
             proverb_codegen::VerifiedProgram::new(ir, options.threads)
         })
         .map_err(backend_error)
 }
 
+/// Translate what the tests that were asked for do not reach. Only after
+/// that can future requests reuse what is known of a target. `alone` says
+/// that no other target of the request was checked than those with tests.
+fn check_rest(
+    target: &Target,
+    alone: bool,
+    timings: &mut Timings,
+    live: Option<&mut Session>,
+) -> Result<()> {
+    let functions = target.functions.clone().expect("a target that is checked");
+    let (input, loaded) = (&target.loaded.core, &target.loaded.metadata);
+    let options = &target.options;
+    let publish = || {
+        let cache = loaded.cache.as_ref();
+        cache.and_then(|cache| cache.publish_components())
+    };
+    if let Some((session, key)) = live.zip(target.key.as_ref()) {
+        let state = session.target(key);
+        state.check_rest(input, loaded, options, functions, timings)?;
+        let id = publish();
+        state
+            .frontend
+            .modules
+            .published(id, options.test_build && !alone);
+        return Ok(());
+    }
+    let checked = Checked13::again(&input.store, &input.program, functions);
+    let rest = timings.measure("erase-rest", || {
+        Erasure::new(&checked, options.target, options.erasure())?
+            .beside(input.source.library_kernel.as_deref())
+            .collect(options.threads)
+    });
+    let rest =
+        rest.map_err(|e| crate::build::unsupported(e, &input.source, loaded, options.json))?;
+    proverb_codegen::VerifiedProgram::new(rest, options.threads).map_err(backend_error)?;
+    publish();
+    Ok(())
+}
+
 fn run_target(
-    loaded: &Metadata,
+    pending: &Pending,
     checked: &proverb_codegen::VerifiedProgram,
     (tests, ignored): (&[usize], usize),
-    directory: &Path,
-    options: &Options,
     flags: &HarnessOptions,
     timings: &mut Timings,
+    #[cfg(jit)] (jitter, keep): (&crate::jit::Resources, bool),
 ) -> Result<bool> {
+    let target = &pending.target;
+    let (loaded, options) = (&target.loaded.metadata, &target.options);
+    if options.ahead && (!options.jit || flags.no_run) {
+        return Ok(true);
+    }
+    let directory = &*pending.directory;
     let target = match &options.manifest {
         Some(manifest) => crate::manifest::target_root(manifest)?,
         None => directory.join("target"),
@@ -1145,7 +1533,24 @@ fn run_target(
         }
     }
     let _cleanup = Cleanup(&scratch.path);
-    let runner = build(loaded, checked, tests, options, flags, &scratch, timings)?;
+    timings.mark("selection");
+    let runner = build(
+        loaded,
+        checked,
+        tests,
+        options,
+        &scratch,
+        timings,
+        #[cfg(jit)]
+        (options.jit && !flags.no_run).then_some(jitter),
+    )?;
+    #[cfg(jit)]
+    if options.ahead {
+        if let Runner::Jitter(image) = runner {
+            image.finish(keep.then_some(jitter), timings);
+        }
+        return Ok(true);
+    }
     if flags.no_run {
         if flags.json {
             flags.event(
@@ -1163,9 +1568,10 @@ fn run_target(
         .jobs
         .unwrap_or_else(|| thread::available_parallelism().map_or(1, usize::from));
     let timeout = flags.timeout.unwrap_or(Duration::from_secs(60));
-    #[cfg(feature = "jitter")]
+    #[cfg(jit)]
     let test_names = &loaded.tests;
     let next = AtomicUsize::new(0);
+    timings.mark("runner-ready");
     let (mut results, children) = timings.measure("test-children", || {
         thread::scope(|scope| {
             let mut workers = vec![];
@@ -1175,15 +1581,15 @@ fn run_target(
                     let mut timings = ChildTimings::default();
                     loop {
                         let i = next.fetch_add(1, Ordering::Relaxed);
-                        if i >= tests.len() {
+                        if i >= tests.len() || crate::abandoned() {
                             break;
                         }
                         let id = tests[i];
                         let start = Instant::now();
                         let outcome = match &runner {
-                            #[cfg(feature = "jitter")]
+                            #[cfg(jit)]
                             Runner::Jitter(image) => {
-                                let result = match image.run(&test_names[id].bridge) {
+                                let result = match image.run(&test_names[id].bridge, timeout) {
                                     Ok(code) => Ok(code.map(TestFailure::Code)),
                                     Err(e) if e.is::<jitter::isolate::TestTimeout>() => {
                                         Ok(Some(TestFailure::Process("timeout".into())))
@@ -1227,6 +1633,7 @@ fn run_target(
             (results, timings)
         })
     });
+    timings.mark("children");
     timings.work("test-startup-work", children.startup.as_secs_f64() * 1000.0);
     timings.work(
         "test-execution-work",
@@ -1234,14 +1641,16 @@ fn run_target(
     );
     let captured = match runner {
         Runner::Aot(_) => !flags.nocapture,
-        #[cfg(feature = "jitter")]
+        #[cfg(jit)]
         Runner::Jitter(image) => {
-            image
-                .finish(timings)
-                .map_err(|e| backend_error(format!("finishing Jitter image: {e:#}")))?;
+            image.finish(keep.then_some(jitter), timings);
             false // isolated diagnostics arrive with the outcome
         }
     };
+    timings.mark("runner-finish");
+    if crate::abandoned() {
+        return Ok(false);
+    }
     results.sort_by_key(|(i, _, _)| *i);
     let mut failures = 0;
     for (i, outcome, duration) in results {
@@ -1256,7 +1665,7 @@ fn run_target(
         }
         let captures = if !captured && !flags.nocapture {
             match &outcome {
-                #[cfg(feature = "jitter")]
+                #[cfg(jit)]
                 Ok(Some(TestFailure::Abort(_, message))) => Some((
                     Capture::default(),
                     Capture {
@@ -1292,6 +1701,7 @@ fn run_target(
                     "stderr": captures.as_ref().map(|(_, err)| err),
                 }),
             );
+            timings.mark("report");
         } else {
             match outcome {
                 Ok(None) => println!("test {name} ... ok"),
@@ -1316,7 +1726,7 @@ fn run_target(
 
 enum Runner {
     Aot((PathBuf, Vec<usize>)),
-    #[cfg(feature = "jitter")]
+    #[cfg(jit)]
     Jitter(crate::jit::Runner),
 }
 
@@ -1325,11 +1735,15 @@ fn build(
     checked: &proverb_codegen::VerifiedProgram,
     tests: &[usize],
     options: &Options,
-    _flags: &HarnessOptions,
     scratch: &Scratch,
     timings: &mut Timings,
+    #[cfg(jit)] jitter: Option<&crate::jit::Resources>,
 ) -> Result<Runner> {
-    let artifacts = artifacts::TestArtifacts::new(loaded.cache.as_ref(), options.release);
+    let artifacts = artifacts::TestArtifacts::new(
+        loaded.cache.as_ref(),
+        options.release,
+        &loaded.link_arguments,
+    );
     let native = proverb_backend_cranelift::NativeOptions {
         optimize: options.release,
         retain_ir: false,
@@ -1347,60 +1761,47 @@ fn build(
         }
         Some(*hash.finalize().as_bytes())
     });
-    #[cfg(feature = "jitter")]
-    let use_jitter = _flags.jitter && !_flags.no_run && options.backend == Backend::Cranelift;
-    #[cfg(not(feature = "jitter"))]
+    #[cfg(jit)]
+    let jitter = jitter.filter(|_| options.backend == Backend::Cranelift);
+    #[cfg(jit)]
+    let use_jitter = jitter.is_some();
+    #[cfg(not(jit))]
     let use_jitter = false;
-    // A previously linked suite normally wins. In differential mode it
-    // would silently turn a Jitter comparison into two AOT executions.
-    if !(use_jitter && options.verify_incremental)
+    // What an earlier command linked is not what `--jit` asks for.
+    if !use_jitter
         && let Some(cached) = artifacts.reuse_runner(source_key, tests, scratch, timings)?
     {
+        timings.mark("aot-reuse");
         return Ok(Runner::Aot(cached));
     }
+    timings.stages.push(serde_json::json!({
+        "stage":"runner-lookup", "ms":0.0, "toolchain_probed":artifacts.probed_toolchain(),
+    }));
+    timings.mark("runner-lookup");
     let interface = checked.interface();
-    let bindings = crate::build::bindings(loaded, options);
-    let wanted: std::collections::BTreeSet<_> = tests
-        .iter()
-        .map(|&i| loaded.tests[i].bridge.as_str())
-        .collect();
-    let bridges: std::collections::BTreeSet<_> = loaded
-        .tests
-        .iter()
-        .map(|test| test.bridge.as_str())
-        .collect();
-    let roots: Vec<_> = checked
-        .exported_functions()
-        .filter_map(|(id, symbol)| {
-            (!bridges.contains(symbol) || wanted.contains(symbol)).then_some(id)
-        })
-        .collect();
+    let bindings = crate::build::bindings(interface.program(), loaded, options);
+    let roots = loaded.tests.roots(checked, tests);
     let prepared = timings
         .measure("test-native-prepare", || {
             proverb_codegen::Prepared::for_roots(interface, &bindings, &roots)
         })
         .map_err(|error| crate::build::preparation_error(error, loaded, options))?;
+    timings.mark("runtime-closure");
     let reused = prepared.reused_selection();
     timings.reuse("runtime-closure", usize::from(reused), usize::from(!reused));
-    #[cfg(feature = "jitter")]
-    if use_jitter {
-        let jobs = _flags
-            .jobs
-            .unwrap_or_else(|| thread::available_parallelism().map_or(1, usize::from));
-        let timeout = _flags.timeout.unwrap_or(Duration::from_secs(60));
-        if let Some(image) = timings
-            .measure("jitter-prepare", || {
-                crate::jit::Runner::prepare(
-                    &_flags.resources,
-                    checked,
-                    &prepared,
-                    &wanted,
-                    &native,
-                    jobs,
-                    timeout,
-                )
-            })
-            .map_err(|e| backend_error(format!("preparing Jitter image: {e:#}")))?
+    #[cfg(jit)]
+    if let Some(resources) = jitter {
+        let wanted: std::collections::BTreeSet<_> = tests
+            .iter()
+            .map(|&i| loaded.tests[i].bridge.as_str())
+            .collect();
+        let started = std::time::Instant::now();
+        let resources = (resources, loaded.cache.as_ref().and_then(|c| c.database()));
+        let result =
+            crate::jit::Runner::prepare(resources, checked, &prepared, &wanted, &native, timings);
+        timings.add("jitter-prepare", started.elapsed().as_secs_f64() * 1000.);
+        if let Some(image) =
+            result.map_err(|e| backend_error(format!("preparing Jitter image: {e:#}")))?
         {
             return Ok(Runner::Jitter(image));
         }
@@ -1457,7 +1858,9 @@ fn build(
         source.push_str("};\n");
         objects.push(artifacts.compile("test-table", &source, scratch, timings)?);
     }
+    timings.mark("aot-objects");
     let executable = artifacts.link(&objects, source_key, tests, scratch, timings)?;
+    timings.mark("aot-link");
     Ok(Runner::Aot((executable, tests.to_vec())))
 }
 
@@ -1501,13 +1904,13 @@ int main(int argc, char **argv) {
 
 #[derive(Debug)]
 enum TestFailure {
-    #[cfg(feature = "jitter")]
+    #[cfg(jit)]
     Abort(jitter::isolate::TestAbort, &'static str),
     Code(u32),
     Process(String),
 }
 
-#[cfg(feature = "jitter")]
+#[cfg(jit)]
 fn guest_abort(abort: jitter::isolate::TestAbort, nocapture: bool) -> Result<Option<TestFailure>> {
     let message = proverb_backend_cranelift::abort_message(abort.0)
         .ok_or_else(|| backend_error(format!("unknown Jitter abort message {}", abort.0)))?;
@@ -1520,7 +1923,7 @@ fn guest_abort(abort: jitter::isolate::TestAbort, nocapture: bool) -> Result<Opt
 impl TestFailure {
     fn message(&self) -> String {
         match self {
-            #[cfg(feature = "jitter")]
+            #[cfg(jit)]
             Self::Abort(reason, _) => reason.to_string(),
             Self::Code(code) => format!("error code {code}"),
             Self::Process(reason) => reason.clone(),
@@ -1578,6 +1981,43 @@ fn capture(path: &Path) -> Result<Capture> {
 struct ChildTimings {
     startup: Duration,
     execution: Duration,
+}
+
+// A pidfd becomes readable on exit without taking ownership of the
+// status. Always go back through Child::try_wait, including after a
+// signal or timeout, so one path decides the result and reaps the child.
+#[cfg(target_os = "linux")]
+fn exit_notification(child: &std::process::Child, remaining: Duration) -> bool {
+    use rustix::event::{PollFd, PollFlags, poll};
+    use rustix::process::{Pid, PidfdFlags, pidfd_open};
+
+    let Ok(timeout) = remaining.try_into() else {
+        return false;
+    };
+    let Ok(fd) = pidfd_open(Pid::from_child(child), PidfdFlags::empty()) else {
+        return false;
+    };
+    let mut fds = [PollFd::new(&fd, PollFlags::IN)];
+    match poll(&mut fds, Some(&timeout)) {
+        Ok(0) | Err(rustix::io::Errno::INTR) => true,
+        Ok(_) => fds[0].revents().contains(PollFlags::IN),
+        Err(_) => false,
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn child_notification_leaves_status_for_the_runner() {
+    let mut child = Command::new("cat").stdin(Stdio::piped()).spawn().unwrap();
+    let supported = exit_notification(&child, Duration::ZERO);
+    assert!(child.try_wait().unwrap().is_none());
+    drop(child.stdin.take());
+    if supported {
+        assert!(exit_notification(&child, Duration::from_secs(5)));
+        assert!(child.try_wait().unwrap().unwrap().success());
+    } else {
+        assert!(child.wait().unwrap().success());
+    }
 }
 
 fn child(
@@ -1638,13 +2078,19 @@ fn child(
                 ));
             }
         }
-        if start.elapsed() >= timeout {
+        let remaining = timeout.saturating_sub(start.elapsed());
+        if remaining.is_zero() {
             let _ = child.kill();
             let _ = child.wait();
             timings.execution += since_spawn;
             return Ok(Some(TestFailure::Process("timeout".into())));
         }
-        thread::sleep(Duration::from_millis(5));
+        #[cfg(target_os = "linux")]
+        if exit_notification(&child, remaining) {
+            continue;
+        }
+        // Older kernels and hosts where pidfds are unavailable.
+        thread::sleep(remaining.min(Duration::from_millis(5)));
     };
     timings.execution += execution.elapsed();
     if !status.success() {
