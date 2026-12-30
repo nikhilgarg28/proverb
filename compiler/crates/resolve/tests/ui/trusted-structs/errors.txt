@@ -1,0 +1,18 @@
+error[P0115]: a trusted declaration needs a nonempty reason
+ --> app/main.prvb:5:5
+  |
+5 |     trusted " \t"
+  |     ^^^^^^^^^^^^^ trusted declaration
+
+error[P0115]: `trusted` stands only before a struct that an `import` declares
+ --> app/main.prvb:9:1
+  |
+9 | trusted "a table keeps nothing outside itself"
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ trusted declaration
+
+error[P0115]: `trusted` stands only before a struct that an `import` declares
+  --> app/main.prvb:21:5
+   |
+21 |     trusted "not foreign"
+   |     ^^^^^^^^^^^^^^^^^^^^^ trusted declaration
+

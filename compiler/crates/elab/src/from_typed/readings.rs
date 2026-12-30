@@ -8,6 +8,7 @@ use super::laws;
 use super::linear;
 use super::powers::Powers;
 use super::search::{Facts, Known, Moved, defined_value, facts_of_entry, prop_of, with_laws};
+use super::table::Table;
 use super::term::Tm;
 use proverb_core::chapter13 as c;
 use proverb_core::chapter13::kernel::Relations;
@@ -25,6 +26,7 @@ struct Memory {
     lineage: Vec<Layer>,
     readings: Readings,
     walked: Walked,
+    table: Table,
 }
 
 /// `f` with what the search keeps.
@@ -57,6 +59,19 @@ pub(super) fn walked<R>(
     let mut walked = keeping(k, st, |kept, _| std::mem::take(&mut kept.walked));
     let out = f(st, &mut walked);
     keeping(k, st, |kept, _| kept.walked = walked);
+    out
+}
+
+/// `f` with the table of what the scope says ([`super::table`]). What `f`
+/// calls finds an empty one.
+pub(super) fn tabled<R>(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    f: impl FnOnce(&mut Store, &mut Table) -> R,
+) -> R {
+    let mut table = keeping(k, st, |kept, _| std::mem::take(&mut kept.table));
+    let out = f(st, &mut table);
+    keeping(k, st, |kept, _| kept.table = table);
     out
 }
 

@@ -12,6 +12,6 @@
     "app/src/lib.prvb": "use std::boxed::Box;\nuse std::thread::{Current, ThreadId};\n\nimport c \"loop.h\" {\n    pub struct main_loop;\n    trusted \"runs what is posted, one after the other, until there is no more\"\n    fn loop_run(l: &main_loop);\n    trusted \"keeps ctx and done for loop_run; a lock guards the queue\"\n    fn loop_post<t: ThreadId, C>(l: &main_loop<t>, ctx: Box<C, Malloc>, done: extern fn(Box<C, Malloc>) needs(&Current<t>));\n}\n\npub struct Found { rows: u32 }\nextern fn show<t: ThreadId>(f: Box<Found, Malloc>) needs(&Current<t>) { f.into_inner(); }\n\npub fn report<t: ThreadId>(l: &main_loop<t>, f: Box<Found, Malloc>) { loop_post(&l, f, show) }\npub fn run<t: ThreadId>(l: &main_loop<t>) needs(&Current<t>) { loop_run(&l) }\n"
   },
   "unparsed": {
-    "app/src/lib.prvb": "`import` of foreign code awaits the parser"
+    "app/src/lib.prvb": "`needs` in the type of an `extern fn` pointer awaits the parser"
   }
 }

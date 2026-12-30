@@ -62,7 +62,7 @@ pub fn check_selected(
 
 /// Recover a single body that was not asked for.
 pub fn provisional_body(resolved: &Resolved, sigs: &Sigs, id: FnId) -> Option<Body> {
-    let foreign = foreign::Values::new(sigs);
+    let foreign = foreign::Values::new(Names::new(resolved), sigs);
     let cx = body_context(Names::new(resolved), sigs, &foreign, true);
     check::check_fn(&cx, id).body
 }
@@ -131,7 +131,7 @@ impl ResidentBodies {
     pub fn reached(&self, resolved: &Resolved) -> Option<Vec<(FileId, u32)>> {
         let (saved, base, unchecked) = self.tables(resolved)?;
         let sigs = &saved.sigs;
-        let foreign = foreign::Values::new(sigs);
+        let foreign = foreign::Values::new(Names::new(resolved), sigs);
         let identities = &saved.revisions.identities;
         let current = keys::Current::new(
             resolved,
@@ -168,7 +168,7 @@ impl ResidentBodies {
     /// last advanced to. That revision is still to be checked as a whole.
     pub fn select(&self, resolved: &Resolved, threads: usize, wanted: &[FnId]) -> Option<Selected> {
         let saved = self.declared(resolved)?;
-        let foreign = foreign::Values::new(&saved.sigs);
+        let foreign = foreign::Values::new(Names::new(resolved), &saved.sigs);
         let cx = body_context(Names::new(resolved), &saved.sigs, &foreign, true);
         let found = proverb_resolve::in_parallel(wanted.len(), threads, |i| {
             check::check_fn(&cx, wanted[i]).body

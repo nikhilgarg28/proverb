@@ -59,11 +59,11 @@ fn quote(s: &str) -> String {
     out
 }
 
-fn levels(name: &str, ls: &[u32]) -> String {
+fn levels(name: &str, ls: &[crate::proof_kernel::Level]) -> String {
     if ls.is_empty() {
         name.to_string()
     } else {
-        format!("{name}.{{{}}}", commas(ls.iter().map(u32::to_string)))
+        format!("{name}.{{{}}}", commas(ls.iter().map(ToString::to_string)))
     }
 }
 
@@ -221,7 +221,7 @@ pub fn logical_ty(st: &Store, a: &LogicalTy) -> String {
 fn embed(t: &Term) -> TTm {
     let b = |t: &Term| Arc::new(embed(t));
     match t {
-        Term::Sort { level } => TTm::Sort { u: *level },
+        Term::Sort { level } => TTm::Sort { u: level.clone() },
         Term::Bound { index } => TTm::Bound { i: *index },
         Term::Constant { name, levels } => TTm::Const {
             name: name.clone(),
@@ -321,8 +321,13 @@ pub fn ty(st: &Store, t: &Ty) -> String {
                 )
             )
         }
-        Ty::FnPtr { modes, params, ret } => format!(
-            "fn({}) -> {}",
+        Ty::FnPtr { modes, params, ret } | Ty::ExternFn { modes, params, ret } => format!(
+            "{}fn({}) -> {}",
+            if matches!(t, Ty::ExternFn { .. }) {
+                "extern "
+            } else {
+                ""
+            },
             commas(
                 modes
                     .iter()
@@ -331,13 +336,6 @@ pub fn ty(st: &Store, t: &Ty) -> String {
             ),
             ty(st, ret)
         ),
-        Ty::ExternFn { params, ret } => {
-            format!(
-                "extern fn({}) -> {}",
-                commas(params.iter().map(|x| ty(st, x))),
-                ty(st, ret)
-            )
-        }
         // binders are printed by their position names (`core.any.type`)
         Ty::Any {
             binders,
@@ -989,6 +987,9 @@ fn ty_param(st: &Store, p: &TyParam) -> String {
     if p.copy {
         bounds.push("Copy");
     }
+    if p.maybe_foreign {
+        bounds.push("?Foreign");
+    }
     let named: Vec<String> = p.bounds.iter().map(|x| bound(st, x)).collect();
     bounds.extend(named.iter().map(String::as_str));
     if bounds.is_empty() {
@@ -1219,10 +1220,13 @@ fn enum_decl(st: &Store, e: &EnumDecl) -> String {
         }
     });
     format!(
-        "{}{}{}{}enum {}{} {{ {} }}\n",
+        "{}{}{}{}{}enum {}{} {{ {} }}\n",
         if e.plain { "#[plain]\n" } else { "" },
         if e.linear { "#[linear]\n" } else { "" },
         if e.copy { "#[copy]\n" } else { "" },
+        e.tag
+            .as_ref()
+            .map_or(String::new(), |t| format!("#[repr(C, {})]\n", ty(st, t))),
         drop_attr(&e.drop),
         e.name,
         generics(
@@ -1234,18 +1238,12 @@ fn enum_decl(st: &Store, e: &EnumDecl) -> String {
 }
 
 fn trait_decl(st: &Store, t: &TraitDecl) -> String {
-    let params = (t.params.iter())
-        .map(|p| {
-            let marks = [
-                (&t.maybe_linear_params, "?Discard"),
-                (&t.maybe_local_params, "?Send"),
-            ];
-            let marks = marks.iter().filter(|(marked, _)| marked.contains(p));
-            match marks.map(|(_, mark)| *mark).collect::<Vec<_>>() {
-                marks if marks.is_empty() => p.to_string(),
-                marks => format!("{p}: {}", marks.join(" + ")),
-            }
-        })
+    // As in the model, print the declared parameters after Self. Only
+    // Self's bound needs the indices.
+    let params = kernel::lead_at(t, vec![])
+        .iter()
+        .skip(1)
+        .map(|p| ty_param(st, p))
         .collect();
     let mut bounds: Vec<String> = t.supers.iter().map(|x| bound(st, x)).collect();
     if t.maybe_local {

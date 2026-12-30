@@ -748,7 +748,7 @@ fn an_accessor_reserves_its_permission_only_until_release() {
 fn an_explicit_asset_cannot_be_inferred_from_a_different_deed() {
     let source = include_str!("../../elab/tests/charter-laws.prvb").replace(
         "fn main() -> u32 { 42 }",
-        include_str!("../../elab/tests/deed-charter-member.prvb"),
+        include_str!("../../elab/tests/deed-charter-trait.prvb"),
     );
     let two = source.replace(
         "let proof =",
@@ -756,12 +756,7 @@ fn an_explicit_asset_cannot_be_inferred_from_a_different_deed() {
     );
     assert_ne!(two, source);
     for (right, wrong) in [("key", "unrelated"), ("{key}", "{unrelated}")] {
-        let call = |key: &str| {
-            two.replace(
-                "::observe<Piece, key, e>",
-                &format!("::observe<Piece, {key}, e>"),
-            )
-        };
+        let call = |key: &str| two.replace("::observe<key, e>", &format!("::observe<{key}, e>"));
         accepted(&call(right));
         let program = call(wrong);
         let report = proverb_testkit::litmus::report(&program);
@@ -784,20 +779,20 @@ fn an_explicit_asset_cannot_be_inferred_from_a_different_deed() {
 
 #[test]
 fn permission_cycles_through_a_trait_member_report_the_source_helper() {
-    let composed = include_str!("../../elab/tests/deed-charter-member.prvb").replace(
-        "<bool as CertifyDeed>::observe<Piece, key, e>(&share)",
-        "certify<bool, Piece, key, e>(&share)",
+    let composed = include_str!("../../elab/tests/deed-charter-trait.prvb").replace(
+        "<By<Piece> as CertifyDeed<Piece>>::observe<key, e>(&share)",
+        "certify<Piece, By<Piece>, key, e>(&share)",
     ) + include_str!("../../elab/tests/deed-charter-relay.prvb");
     let source = include_str!("../../elab/tests/charter-laws.prvb")
         .replace("fn main() -> u32 { 42 }", &composed);
     assert_ne!(
         composed,
-        include_str!("../../elab/tests/deed-charter-member.prvb")
+        include_str!("../../elab/tests/deed-charter-trait.prvb")
     );
     accepted(&source);
     let cycle = source.replace(
         "Share::validate(&share)",
-        "certify<bool, R, key, stake>(&share)",
+        "certify<R, By<R>, key, stake>(&share)",
     );
     assert_ne!(cycle, source);
     let report = proverb_testkit::litmus::report(&cycle);

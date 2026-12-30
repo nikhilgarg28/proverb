@@ -1,0 +1,13 @@
+{
+  "question": "Is a fact about one term a fact about a term that is equal to it?",
+  "spec": [
+    "logic.hole.equal",
+    "logic.eq.replace"
+  ],
+  "rfc": "0201",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "logic fn p(n: Nat) -> Prop { n === n }\n\nlogic fn carry(x: Nat, y: Nat, h: @(p(x)), e: @(x === y)) -> @(p(y)) { _ }\nlogic fn denied(x: Nat, y: Nat, h: @(p(x)), n: @(!p(y))) -> @(x !== y) { _ }\n"
+  }
+}

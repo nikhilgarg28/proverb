@@ -3,6 +3,7 @@ use crate::abi::{self, Abi, Pass};
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{self, InstBuilder, MemFlagsData, StackSlotData, StackSlotKind, types};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Switch, Variable};
+use proverb_codegen::native_layout::most_elements;
 use proverb_codegen::{Binding, Result};
 use proverb_erase::*;
 use std::collections::{HashMap, HashSet};
@@ -155,11 +156,20 @@ impl Lower<'_, '_> {
             self.copy(ptr, value.value, self.shared.layouts[value.ty.0].size);
         }
     }
-    /// The variant of the enum of type `ty` at `ptr`, as an `i32`.
+    /// The type of the tag that the enum of type `ty` stores.
+    fn tag(&self, ty: TypeId) -> types::Type {
+        let Type::Enum(e) = self.shared.p.types[ty.0] else {
+            unreachable!("verified enum")
+        };
+        types::Type::int(self.shared.p.tag_bits(e) as u16).expect("verified tag")
+    }
+    /// The variant of the enum of type `ty` at `ptr`, as wide as its tag, or
+    /// an `i32` if it has none.
     fn variant(&mut self, ptr: ir::Value, ty: TypeId) -> ir::Value {
         let flags = MemFlagsData::new();
         let Some(null) = self.shared.layouts[ty.0].null else {
-            return self.b.ins().load(types::I32, flags, ptr, 0);
+            let tag = self.tag(ty);
+            return self.b.ins().load(tag, flags, ptr, 0);
         };
         let pointer = self.b.ins().load(types::I64, flags, ptr, 0);
         let is_null = self.b.ins().icmp_imm_u(IntCC::Equal, pointer, 0);
@@ -190,6 +200,8 @@ impl Lower<'_, '_> {
                         self.shared.p.project(ty, proj).unwrap(),
                     )
                 }
+                // the first field of the struct that the enum is in C
+                Proj::Tag => (base, self.shared.p.project(ty, proj).unwrap()),
                 Proj::Payload { variant, field } => {
                     let offset = self.shared.layouts[ty.0].variants[variant][field];
                     (
@@ -659,6 +671,13 @@ impl Lower<'_, '_> {
                     value: self.b.ins().func_addr(types::I64, r),
                 }
             }
+            Operand::ForeignFn(id) => {
+                let r = self.reference(&self.shared.foreign[&id]);
+                Value {
+                    ty: self.type_id(Type::ForeignFn),
+                    value: self.b.ins().func_addr(types::I64, r),
+                }
+            }
             Operand::Address(_) => unreachable!("only the value of a static has it"),
             Operand::Read(ref p) => {
                 let (ptr, ty) = self.place(p);
@@ -817,8 +836,31 @@ impl Lower<'_, '_> {
             .collect())
     }
     fn call(&mut self, decl: &Decl, result: TypeId, values: &[Value]) -> Result<Value> {
+        self.call_with(&decl.abi, result, values, |l, args| l.raw_call(decl, args))
+    }
+    /// The function at an address.
+    fn call_address(
+        &mut self,
+        address: ir::Value,
+        abi: Abi,
+        result: TypeId,
+        values: &[Value],
+    ) -> Result<Value> {
+        let sig = self.b.func.import_signature(abi.sig.clone());
+        self.call_with(&abi, result, values, |l, args| {
+            let call = l.b.ins().call_indirect(sig, address, args);
+            l.b.inst_results(call).to_vec()
+        })
+    }
+    fn call_with(
+        &mut self,
+        abi: &Abi,
+        result: TypeId,
+        values: &[Value],
+        call: impl FnOnce(&mut Self, &[ir::Value]) -> Vec<ir::Value>,
+    ) -> Result<Value> {
         let mut args = Vec::new();
-        let out = if decl.abi.sret {
+        let out = if abi.sret {
             Some(self.stack(result)?)
         } else {
             None
@@ -826,16 +868,17 @@ impl Lower<'_, '_> {
         if let Some(ptr) = out {
             args.push(ptr);
         }
-        for (value, pass) in values.iter().zip(&decl.abi.args) {
+        for (value, pass) in values.iter().zip(&abi.args) {
             match pass {
                 Pass::Scalar(_) | Pass::Pointer => args.push(value.value),
                 Pass::Chunks(n) => args.extend(self.chunks(*value, *n)?),
+                Pass::ForeignSlice => args.extend(self.foreign_parts(*value)),
                 Pass::Stack(_) => args.push(self.padded(*value)?),
                 Pass::Void => (),
             }
         }
-        let returned = self.raw_call(decl, &args);
-        let value = match decl.abi.result {
+        let returned = call(self, &args);
+        let value = match abi.result {
             Pass::Pointer => self.load(out.unwrap(), result),
             Pass::Scalar(_) => Value {
                 ty: result,
@@ -854,9 +897,39 @@ impl Lower<'_, '_> {
                 }
                 self.load(ptr, result)
             }
+            Pass::ForeignSlice => {
+                let ptr = self.stack(result)?;
+                self.foreign_slice(ptr, result, returned[0], returned[1]);
+                self.load(ptr, result)
+            }
             Pass::Stack(_) => unreachable!(),
         };
         Ok(value)
+    }
+    /// The address and the length by which C knows a slice.
+    fn foreign_parts(&mut self, slice: Value) -> [ir::Value; 2] {
+        let (flags, ptr) = (MemFlagsData::new(), slice.value);
+        let elements = self.b.ins().load(types::I64, flags, ptr, 0);
+        let elements = self.not_null(slice.ty, elements);
+        [elements, self.b.ins().load(types::I64, flags, ptr, 8)]
+    }
+    /// The elements of a slice that is empty where they are null: neither side
+    /// of a foreign call sees null (`foreign.borrow.empty`).
+    fn not_null(&mut self, slice: TypeId, elements: ir::Value) -> ir::Value {
+        let Type::Slice(element) = self.shared.p.types[slice.0] else {
+            unreachable!()
+        };
+        let align = i64::from(self.shared.layouts[element.0].align);
+        let aligned = self.b.ins().iconst(types::I64, align);
+        self.b.ins().select(elements, elements, aligned)
+    }
+    /// What C sees of a value (`Program::c_value`), which starts at the
+    /// value's address.
+    fn as_c(&mut self, value: Value) -> Value {
+        match self.shared.p.c_value(value.ty) {
+            (path, seen) if !path.is_empty() => self.load(value.value, seen),
+            _ => value,
+        }
     }
     fn return_(&mut self, value: Value) -> Result<()> {
         let returned = match self.abi.result {
@@ -867,10 +940,24 @@ impl Lower<'_, '_> {
             }
             Pass::Chunks(n) => self.chunks(value, n)?,
             Pass::Void => vec![],
+            Pass::ForeignSlice => self.foreign_parts(value).to_vec(),
             Pass::Stack(_) => unreachable!(),
         };
         self.b.ins().return_(&returned);
         Ok(())
+    }
+    /// The slice that C passes as an address and a length. C may pass null for
+    /// an empty one (`foreign.borrow.empty`), and no Proverb pointer is null.
+    /// One with more bytes than an object can have stops here.
+    fn foreign_slice(&mut self, slice: ir::Value, ty: TypeId, elements: ir::Value, len: ir::Value) {
+        if let Some(most) = most_elements(self.shared.p, self.shared.layouts, ty) {
+            let most = self.b.ins().iconst(types::I64, most);
+            let fits = self.b.ins().icmp(IntCC::UnsignedLessThanOrEqual, len, most);
+            self.require(fits, 15);
+        }
+        let elements = self.not_null(ty, elements);
+        self.b.ins().store(MemFlagsData::new(), elements, slice, 0);
+        self.b.ins().store(MemFlagsData::new(), len, slice, 8);
     }
     fn arguments(&mut self) -> Vec<Value> {
         self.f
@@ -1190,7 +1277,8 @@ impl Lower<'_, '_> {
                 // a union stores no tag (`types.union`), and the zeroed
                 // pointer of a nullable enum is already null
                 if !self.shared.p.enums[*e].untagged && self.shared.layouts[ty.0].null.is_none() {
-                    let tag = self.b.ins().iconst(types::I32, *variant as i64);
+                    let bits = self.tag(ty);
+                    let tag = self.b.ins().iconst(bits, *variant as i64);
                     self.b.ins().store(MemFlagsData::new(), tag, ptr, 0);
                 }
                 for (i, field) in fields.iter().enumerate() {
@@ -1600,8 +1688,40 @@ impl Lower<'_, '_> {
         }
         Ok(true)
     }
+    /// What C gives for these parameters, as a value of the result's type. C
+    /// takes and gives the part of a value that it sees.
+    fn foreign_call(
+        &mut self,
+        args: &[Value],
+        call: impl FnOnce(&mut Self, TypeId, &[Value]) -> Result<Value>,
+    ) -> Result<Value> {
+        let p = self.shared.p;
+        let args = args
+            .iter()
+            .zip(self.f.c_params())
+            .map(|(&arg, param)| match param.mode {
+                Mode::Value => self.as_c(arg),
+                _ => arg,
+            })
+            .collect::<Vec<_>>();
+        let (path, seen) = p.c_value(self.f.result);
+        let value = call(self, seen, &args)?;
+        if path.is_empty() {
+            return Ok(value);
+        }
+        let ptr = self.stack(self.f.result)?;
+        self.store(ptr, value);
+        Ok(self.load(ptr, self.f.result))
+    }
     fn trusted(&mut self, id: usize) -> Result<()> {
         let args = self.arguments();
+        if self.f.through().is_some() {
+            let abi = Abi::c(self.shared.p, self.f, self.shared.layouts)?;
+            let value = self.foreign_call(&args[1..], |l, result, values| {
+                l.call_address(args[0].value, abi, result, values)
+            })?;
+            return self.return_(value);
+        }
         let value = match &self.shared.bindings[&self.f.name] {
             Binding::AllocU32 => {
                 let size = self.b.ins().iconst(types::I64, 4);
@@ -1644,28 +1764,9 @@ impl Lower<'_, '_> {
                 self.operand(&Operand::Unit)
             }
             Binding::External(_) => {
-                let p = self.shared.p;
-                // What C sees of a value starts at the value's address.
-                let args = args
-                    .iter()
-                    .zip(&self.f.params)
-                    .map(|(&arg, param)| match p.c_value(arg.ty) {
-                        (path, seen) if param.mode == Mode::Value && !path.is_empty() => {
-                            self.load(arg.value, seen)
-                        }
-                        _ => arg,
-                    })
-                    .collect::<Vec<_>>();
-                let decl = &self.shared.imports[&id];
-                let (path, seen) = p.c_value(self.f.result);
-                let value = self.call(decl, seen, &args)?;
-                if path.is_empty() {
-                    value
-                } else {
-                    let ptr = self.stack(self.f.result)?;
-                    self.store(ptr, value);
-                    self.load(ptr, self.f.result)
-                }
+                let shared = self.shared;
+                let decl = &shared.imports[&id];
+                self.foreign_call(&args, |l, result, values| l.call(decl, result, values))?
             }
         };
         self.return_(value)
@@ -1722,6 +1823,11 @@ pub(super) fn function(func: &mut ir::Function, shared: &Shared<'_>, job: &Job) 
         }
         let ptr = lower.locals[a.local.0];
         let ty = f.locals[a.local.0].ty;
+        if matches!(pass, Pass::ForeignSlice) {
+            lower.foreign_slice(ptr, ty, params[next], params[next + 1]);
+            next += 2;
+            continue;
+        }
         if a.mode != Mode::Value {
             lower.locals[a.local.0] = params[next];
             next += 1;
@@ -1729,6 +1835,12 @@ pub(super) fn function(func: &mut ir::Function, shared: &Shared<'_>, job: &Job) 
         }
         match pass {
             Pass::Scalar(_) => {
+                // what C sees of a value starts at the value's address
+                let ty = if matches!(job.kind, Kind::Export(_)) {
+                    shared.p.c_value(ty).1
+                } else {
+                    ty
+                };
                 lower.store(
                     ptr,
                     Value {
@@ -1751,7 +1863,7 @@ pub(super) fn function(func: &mut ir::Function, shared: &Shared<'_>, job: &Job) 
                 }
                 next += n;
             }
-            Pass::Void => unreachable!(),
+            Pass::Void | Pass::ForeignSlice => unreachable!(),
         }
     }
     match job.kind {
@@ -1797,6 +1909,7 @@ pub(super) fn function(func: &mut ir::Function, shared: &Shared<'_>, job: &Job) 
         Kind::Export(id) => {
             let args = lower.arguments();
             let value = lower.call(shared.functions.get(id).unwrap(), f.result, &args)?;
+            let value = lower.as_c(value);
             lower.return_(value)?;
         }
     }

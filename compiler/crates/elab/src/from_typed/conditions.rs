@@ -502,7 +502,7 @@ impl Types<'_> {
             } if place(scrutinee) => {
                 let ty = self.model_type(scrutinee.node, scrutinee.ty).ok()?;
                 let value = self.model(scrutinee, s).ok()?;
-                let prop = TmTree::Sort { u: 0 };
+                let prop = TmTree::Sort { u: 0.into() };
                 let guard = &mut |s: &mut logic::Scope| match guard {
                     None => Ok(tr::c("True", &[])),
                     Some(g) => match self.states(g, s) {

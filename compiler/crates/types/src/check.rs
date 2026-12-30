@@ -856,6 +856,8 @@ struct Fcx<'c, 'r> {
     /// `Body::unwritten`
     unwritten: Vec<u32>,
     calls: Vec<(u32, FnId, Vec<Ty>)>,
+    /// Those of `calls` that take the address of an `extern fn`.
+    extern_addresses: Vec<u32>,
     /// What each parameter of a call stands for in its signature's types,
     /// by the call's node, where the call's `needs` entries mention one
     /// (`types.param.index`, `fn.contract.entries`)
@@ -938,10 +940,10 @@ struct Fcx<'c, 'r> {
     /// (RFC 0044 T6): its arguments are found there, and its parts read
     /// at their models.
     model_expected: Option<Ty>,
-    /// The type a call about to be checked is expected to have, where its
-    /// arguments name a dependent tuple's components
-    /// (`types.tuple.dependent`): a variant written there takes them.
-    dependent_expected: Option<Ty>,
+    /// The type a call about to be checked is expected to have, where the
+    /// payload of a variant written there is checked against it
+    /// ([`Self::expects_payload`]).
+    payload_expected: Option<Ty>,
     /// the trait value type a call is expected to give, for bare `Any(e)`
     any_expected: Option<Ty>,
     /// each trait value built here (`gen.any.construct`): the call, its
@@ -1278,6 +1280,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             scopes: Vec::new(),
             unwritten: Vec::new(),
             calls: Vec::new(),
+            extern_addresses: Vec::new(),
             call_values: FastMap::default(),
             contract_call: None,
             named_value: None,
@@ -1318,7 +1321,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             decided: Vec::new(),
             by_operands: false,
             model_expected: None,
-            dependent_expected: None,
+            payload_expected: None,
             any_expected: None,
             constructions: Vec::new(),
             opened: Vec::new(),
@@ -1497,6 +1500,27 @@ pub(crate) fn check_impl_header(cx: &Cx<'_>, id: ImplId) -> FnResult {
     let mut found = Vec::new();
     for ty in decl.children().filter(|c| is_type_node(c.kind())) {
         proposition_at(ty, &names, &mut found);
+    }
+    if !imp.interface_indices.is_empty()
+        && let Some(app) = imp.application()
+    {
+        let mut store = crate::ty::Types::with_local(&cx.sigs.interner, Default::default());
+        let evidence = crate::founded::argument_evidence(cx.sigs, &mut store, id);
+        for (arg, proofs) in app.arguments.iter().zip(evidence) {
+            if let Some((tr, _)) = proofs.iter().find(|(_, proof)| proof.is_none()) {
+                let name = &cx.reader.item(*tr).name;
+                let scope = impl_scope(cx, id, String::new(), imp.node, decl.span(), imp.self_ty);
+                let mut fcx = Fcx::new(cx, &scope);
+                let shown = fcx.show(*arg);
+                fcx.report(Diagnostic::new(
+                    codes::GENERIC_REQUIREMENT,
+                    format!("`{shown}` does not satisfy `{name}` at the given arguments"),
+                    decl.span(),
+                    "the trait requires this bound",
+                ));
+                return fcx.finish();
+            }
+        }
     }
     if found.is_empty() {
         return FnResult::default();
@@ -4737,8 +4761,16 @@ impl<'c, 'r> Fcx<'c, 'r> {
             if self.undetermined_types(span, callee, arguments, incomplete) {
                 continue;
             }
-            self.closed_arguments(span, callee, arguments);
+            let address = self.extern_addresses.contains(node);
+            self.closed_arguments(span, callee, arguments, address);
             self.arguments_sized(span, callee, arguments);
+            if !callee.logic
+                && !(0u32..)
+                    .zip(&*arguments)
+                    .all(|(i, t)| self.require_size_at(callee, i, *t, span))
+            {
+                continue;
+            }
             for &projection in &callee.projected_copy {
                 let ty = self.tys.subst(projection, arguments);
                 let ty = self.resolved_type(ty);
@@ -5021,6 +5053,19 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 calls.push((node, proof, arguments));
                 call_impls.push(Some(impls));
                 call_contracts.push(Vec::new());
+            }
+        }
+        if self.cx.foreign.objects() && !self.f.logic {
+            let mut owned: Vec<_> = self
+                .locals
+                .values()
+                .filter(|l| l.mode == Mode::Val && l.origin == Origin::Let)
+                .map(|l| (l.span, l.ty))
+                .collect();
+            owned.sort_by_key(|(span, _)| span.start);
+            for (span, ty) in owned {
+                let ty = self.final_type(ty);
+                self.require_size(ty, span);
             }
         }
         let callees = calls.iter().map(|(node, f, _)| (*node, *f)).collect();
@@ -7481,6 +7526,20 @@ impl<'c, 'r> Fcx<'c, 'r> {
         loop {
             let selected = self.reference_fields.iter().find(|(n, _)| *n == e.index());
             if let Some((_, id)) = selected.copied() {
+                let adt = &self.cx.sigs.adts[&id];
+                if adt.foreign_object {
+                    let field = e.child(K::Ident).map_or("", |f| f.text(self.text));
+                    self.report(
+                        crate::objects::only_foreign(
+                            format!("only foreign code changes `{field}`"),
+                            place.span(),
+                            "a logical field",
+                            &adt.name,
+                        )
+                        .help("call a foreign function that changes the object"),
+                    );
+                    return true;
+                }
                 return self.require_projection(id, place.span(), Some(doing));
             }
             match first_expr(e) {
@@ -7504,6 +7563,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// `id` is a reference here.
     fn require_projection(&mut self, id: ItemId, at: Span, changed: Option<&str>) -> bool {
         let reader = self.cx.reader;
+        if self.cx.sigs.adts[&id].foreign_object {
+            return false;
+        }
         if !self.is_reference(id) {
             return false;
         }
@@ -7539,6 +7601,30 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .help("select the part with a `Part`, `PartMut` or `Split`, and call one of them"),
         );
         true
+    }
+
+    /// `foreign.object.foreign`: a value stands here, so its size is known.
+    /// Reports and returns false for a foreign object.
+    fn require_size(&mut self, t: Ty, at: Span) -> bool {
+        if !self.cx.foreign.objects() || self.logic {
+            return true;
+        }
+        let t = self.resolved_type(t);
+        let Some(id) = crate::objects::held(self.cx.sigs, &self.tys, t, false) else {
+            return true;
+        };
+        let name = &self.cx.sigs.adts[&id].name;
+        self.report(crate::objects::unsized_value(name, at));
+        false
+    }
+
+    /// [`Self::require_size`] of `t`, the type argument for the parameter
+    /// `param` of `callee`: that of a `Foreign` may be a foreign object.
+    fn require_size_at(&mut self, callee: &FnSig, param: u32, t: Ty, at: Span) -> bool {
+        let own = callee
+            .self_ty
+            .is_some_and(|s| crate::objects::may_stand_for(self.cx.sigs, s, param));
+        own || self.require_size(t, at)
     }
 
     /// `values.local`: a place that is assigned or borrowed by `&mut` is
@@ -7713,9 +7799,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
     fn check_inner(&mut self, n: Node<'r>, exp: Option<&Exp<'r>>) -> Ty {
         let result = std::mem::take(&mut self.result);
         if n.kind() == K::CallExpr {
-            self.dependent_expected = exp
+            self.payload_expected = exp
                 .map(|e| self.shallow(e.ty))
-                .filter(|t| Self::mentions(&self.tys, *t, Named::Component));
+                .filter(|t| self.expects_payload(*t));
             self.any_expected = exp
                 .map(|e| self.shallow(e.ty))
                 .filter(|t| matches!(self.kind(*t), Kind::Any(..)));
@@ -9803,7 +9889,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
 
     fn call(&mut self, n: Node<'r>) -> Ty {
         let expected = self.model_expected.take();
-        let dependent_expected = self.dependent_expected.take();
+        let payload_expected = self.payload_expected.take();
         let any_expected = self.any_expected.take();
         let Some(callee) = n.children().find(|c| is_expr(c.kind())) else {
             return self.unknown();
@@ -9888,9 +9974,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 let (mut targs, model) = self.adt_arguments(id, expected);
                 // a dependent tuple argument of the type expected: the
                 // payload is checked against it, so a tuple written there
-                // is checked as that dependent tuple (`types.tuple.dependent`)
+                // is checked as that dependent tuple (`types.tuple.dependent`),
+                // and the name of a function gives its address (`fn.pointer.from`)
                 if model.is_none()
-                    && let Some(t) = dependent_expected
+                    && let Some(t) = payload_expected
                     && let Kind::Adt(of, l) = self.kind(t)
                     && of == id
                 {
@@ -10699,8 +10786,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             return f;
         }
-        if let Kind::FnPtr(params, ret, ext) = self.kind(self.shallow(t)) {
-            return self.call_pointer(n, at, args, (params, ret, ext));
+        if let Kind::FnPtr(params, ret, _) = self.kind(self.shallow(t)) {
+            return self.call_pointer(n, at, args, (params, ret));
         }
         if matches!(
             self.tys.kind(t),
@@ -11696,6 +11783,16 @@ impl<'c, 'r> Fcx<'c, 'r> {
             return Vec::new();
         }
         adt.fields.iter().map(|f| value(f, self)).collect()
+    }
+
+    /// Whether the payload of a variant of type `t` is checked against `t`: a
+    /// tuple written there may be a dependent tuple, and the name of a function
+    /// may give its address.
+    fn expects_payload(&self, t: Ty) -> bool {
+        Self::mentions(&self.tys, t, Named::Component)
+            || matches!(self.kind(t), Kind::Adt(_, l)
+                if (self.tys.list(l).iter())
+                    .any(|&t| matches!(self.kind(self.shallow(t)), Kind::FnPtr(..))))
     }
 
     /// Whether `t` writes a named value of the kind `named` as a logical
@@ -13097,7 +13194,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         }
                         // the fields are private to the file that declares
                         // them, so no other file has a selection to keep
-                        if adt.file == self.file && self.is_reference(id) {
+                        if adt.foreign_object || adt.file == self.file && self.is_reference(id) {
                             self.reference_fields.push((n.index(), id));
                         }
                         // `mod.spec.closed`: a field the spec does not list
@@ -14180,6 +14277,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             return self.not_assigned(l, r);
         }
         self.require_mutable(l, "assigned");
+        self.require_size(lt, l.span());
         if op == "=" {
             let exp = Exp {
                 ty: lt,
@@ -14315,6 +14413,23 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     }
                 ),
             ));
+            for i in &inits {
+                self.field_init(*i, None);
+            }
+            return self.error_ty();
+        }
+        if adt.foreign_object {
+            let name = adt.name.clone();
+            let a = crate::objects::article(&name);
+            self.report(
+                crate::objects::only_foreign(
+                    format!("only foreign code makes {a} `{name}`"),
+                    n.span(),
+                    "built here",
+                    &name,
+                )
+                .help("call a foreign function that gives one"),
+            );
             for i in &inits {
                 self.field_init(*i, None);
             }
@@ -14807,9 +14922,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
 
     /// Each argument for a parameter bounded `Closed` mentions no open
     /// name (`gen.any.closed`).
-    fn closed_arguments(&mut self, span: Span, callee: &FnSig, arguments: &[Ty]) {
+    ///
+    /// So is each type argument of an `extern fn` whose address is taken: it is
+    /// compiled for each choice (`foreign.callback.generic`).
+    fn closed_arguments(&mut self, span: Span, callee: &FnSig, arguments: &[Ty], address: bool) {
         for (g, &a) in callee.generics.iter().zip(arguments) {
-            if !g.closed {
+            if !g.closed && !address {
                 continue;
             }
             let mut open = Vec::new();
@@ -14826,7 +14944,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
             let d = Diagnostic::new(
                 codes::GENERIC_REQUIREMENT,
                 format!(
-                    "`{shown}` is not `Closed`, and `{}` requires it",
+                    "`{shown}` is not `Closed`, and {}`{}` requires it",
+                    if g.closed { "" } else { "the address of " },
                     callee.name
                 ),
                 span,
@@ -14835,7 +14954,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .note(format!(
                 "`{shown}` mentions `{param}`, which names something of this context"
             ));
-            let d = if g.decl == u32::MAX {
+            let d = if g.decl == u32::MAX || !g.closed {
                 d
             } else {
                 let at = self.cx.reader.node(callee.file, g.decl).span();
@@ -16006,7 +16125,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             return self.unknown();
         };
         let decl = self.cx.reader.node(f.file, f.node);
-        let foreign = decl.child(K::Extern).is_some();
+        let foreign = decl.child(K::Extern).is_some() || crate::objects::imported(decl);
         if foreign != ext {
             let d = if ext {
                 Diagnostic::new(
@@ -16097,6 +16216,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             return t;
         }
         self.expect(n, t, Some(exp));
+        if ext {
+            self.extern_addresses.push(n.index());
+        }
         // the use's generic arguments and what meets their bounds, for
         // the stages after this one, as for a call
         self.calls.push((n.index(), fid, targs));
@@ -16110,7 +16232,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         n: Node<'r>,
         callee: Node<'r>,
         args: &[Node<'r>],
-        (list, ret, ext): (List, Ty, bool),
+        (list, ret): (List, Ty),
     ) -> Ty {
         if self.logic {
             self.report(
@@ -16124,26 +16246,6 @@ impl<'c, 'r> Fcx<'c, 'r> {
             );
             self.unchecked_args(args);
             return self.error_ty();
-        }
-        // `trust.abi.call`
-        if ext
-            && self
-                .cx
-                .reader
-                .node(self.f.file, self.f.node)
-                .child(K::TrustedNote)
-                .is_none()
-        {
-            self.report(
-                Diagnostic::new(
-                    codes::UNTRUSTED_FOREIGN,
-                    "a C function is called through an `extern fn` pointer outside a trusted function",
-                    callee.span(),
-                    "called here",
-                )
-                .note("Proverb cannot check what C code does; a trusted function says why the call keeps its contract")
-                .help("call it inside a function declared `trusted \"..\"`"),
-            );
         }
         self.pointer_calls.push((n.index(), list));
         let params = self.pointer_contract(list).params;
@@ -16575,6 +16677,23 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             return;
         };
+        if adt.foreign_object {
+            let name = adt.name.clone();
+            self.report(
+                crate::objects::only_foreign(
+                    format!("no pattern takes `{name}` apart"),
+                    p.span(),
+                    "taken apart here",
+                    &name,
+                )
+                .help("read a field in a contract with `.`"),
+            );
+            for f in fields {
+                let u = self.error_ty();
+                self.field_pattern(f, u, mode);
+            }
+            return;
+        }
         if mode == Mode::Mut {
             self.require_projection(adt.item, p.span(), Some("borrowed by `&mut`"));
         }

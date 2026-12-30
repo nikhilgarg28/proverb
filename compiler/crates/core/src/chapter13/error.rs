@@ -49,6 +49,10 @@ pub enum Rule {
     CheckClear,
     #[serde(rename = "core.check.bind")]
     CheckBind,
+    #[serde(rename = "core.level")]
+    Level,
+    #[serde(rename = "core.level.check")]
+    LevelCheck,
     #[serde(rename = "core.check.const")]
     CheckConst,
     #[serde(rename = "core.check.construct")]
@@ -159,6 +163,8 @@ pub enum Rule {
     MemBlockUninit,
     #[serde(rename = "logic.transport")]
     LogicTransport,
+    #[serde(rename = "foreign.object.foreign")]
+    ForeignObject,
     #[serde(rename = "perm.struct")]
     PermStruct,
     #[serde(rename = "types.class.phantom")]
@@ -184,6 +190,8 @@ impl Rule {
             Rule::CheckCase => "core.check.case",
             Rule::CheckClear => "core.check.clear",
             Rule::CheckBind => "core.check.bind",
+            Rule::Level => "core.level",
+            Rule::LevelCheck => "core.level.check",
             Rule::CheckConst => "core.check.const",
             Rule::CheckConstruct => "core.check.construct",
             Rule::CheckCopy => "core.check.copy",
@@ -246,6 +254,7 @@ impl Rule {
             Rule::GenRecursion => "gen.recursion",
             Rule::MemBlockUninit => "mem.block.uninit",
             Rule::LogicTransport => "logic.transport",
+            Rule::ForeignObject => "foreign.object.foreign",
             Rule::PermStruct => "perm.struct",
             Rule::TypesClassPhantom => "types.class.phantom",
             Rule::TypesTupleDependent => "types.tuple.dependent",

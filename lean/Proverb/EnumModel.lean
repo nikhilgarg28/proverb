@@ -102,16 +102,31 @@ partial def fieldsOf : Term → List Term
   | .pi d b => d :: fieldsOf (instantiate unitValue b)
   | _ => []
 
+private def levelAt (us : List ProofKernel.Univ) : ProofKernel.Univ → ProofKernel.Univ
+  | .param i => us[i]?.getD (.param i)
+  | .num n => .num n
+  | .succ u => .succ (levelAt us u)
+  | .max u v => .max (levelAt us u) (levelAt us v)
+
+private def atLevels (us : List ProofKernel.Univ) : Term → Term
+  | .sort u => .sort (levelAt us u)
+  | .constant n vs => .constant n (vs.map (levelAt us))
+  | .app f a => .app (atLevels us f) (atLevels us a)
+  | .pi t b => .pi (atLevels us t) (atLevels us b)
+  | .lam t b => .lam (atLevels us t) (atLevels us b)
+  | .letE t v b => .letE (atLevels us t) (atLevels us v) (atLevels us b)
+  | t => t
+
 /-- The constructors of the inductive type that `r` names, each with its
 field types at `r`'s arguments, and those arguments. -/
 def ctorsAt (inds : List ProofKernel.Inductive) (r : Term) :
     Except String (List (String × List Term) × List Term) := do
-  let (.constant name _, args) := spine r | throw "a model whose type is not an inductive type"
+  let (.constant name us, args) := spine r | throw "a model whose type is not an inductive type"
   let some ind := inds.find? (·.name == name)
     | throw s!"a model at {name}, which is not an inductive type"
   unless args.length == ind.params do throw s!"a model at {name} with the wrong number of arguments"
   let ctors ← ind.ctors.mapM fun k => do
-    let mut ty := k.type
+    let mut ty := atLevels us k.type
     for a in args do
       let .pi _ body := ty | throw s!"the constructor {k.name} has too few parameters"
       ty := instantiate a body

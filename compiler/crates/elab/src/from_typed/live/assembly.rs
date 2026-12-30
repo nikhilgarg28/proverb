@@ -808,7 +808,7 @@ impl Snapshot {
             if let Some(entry) = self.items.get(key) {
                 let rows = entry.rows(&self.env, *key);
                 rows.unfilled.is_empty().then_some(())?;
-                (rows.bound.is_empty() && !rows.shared).then_some(())?;
+                (rows.bound.is_empty()).then_some(())?;
                 changes.leave(rows);
             }
         }
@@ -890,7 +890,6 @@ impl Snapshot {
             };
             let mut rows = entry.rows(&self.env, *key);
             if !rows.bound.is_empty()
-                || rows.shared
                 || !rows.unfilled.definitions.is_empty()
                 || rows.unfilled.decider.is_some()
                 || rows.unfilled.proposition.is_some()
@@ -943,7 +942,7 @@ impl Snapshot {
                 rows.fns.clear();
                 rows.unfilled.signature.clear();
             }
-            if !rows.unfilled.is_empty() || !rows.bound.is_empty() || rows.shared {
+            if !rows.unfilled.is_empty() || !rows.bound.is_empty() {
                 return None;
             }
             // A decider can call it, and may not come to use `classical!`:
@@ -1041,9 +1040,16 @@ impl Snapshot {
             d.recursive = snaps::mentions_itself(&made.inductive);
             declare(&mut linked, &d);
             let now = &made.inductive;
-            let kept = declared(&program.inductives, &now.name).is_some_and(|old| {
-                (old.params, &old.r#type, &old.ctors) == (now.params, &now.r#type, &now.ctors)
-            });
+            let old = declared(&program.inductives, &now.name);
+            // Field getters use the result sort of nested snapshots. The
+            // linked declarations still have the previous sorts, so rebuild
+            // together if a snapshot changed its level binders or type.
+            if old
+                .is_some_and(|old| old.level_params != now.level_params || old.r#type != now.r#type)
+            {
+                return None;
+            }
+            let kept = old.is_some_and(|old| old.params == now.params && old.ctors == now.ctors);
             if kept && declared(&program.snaps, &d.name) == Some(&d) {
                 same.insert(d.name);
                 continue;
