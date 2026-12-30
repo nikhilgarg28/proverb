@@ -12,10 +12,19 @@ theorem everyCons {α : Type} {P : α → Prop} {x : α} {xs}
 
 -- Keep source choices as explicit arguments during search. Checks.join
 -- erases them, so the tactic cannot supply a more convenient join.
+def JoinSummary.shaped (j : JoinSummary T L) : List (String × Content T L) :=
+  j.entry.locals.filterMap fun (x,l) => if isPartial l.content then some (x,l.content) else none
+
 theorem checkSplit {site arms k} {j : JoinSummary T L}
-    (entry : Enters K D S j.listed [] j.unavailable j.moved [] (enterFlow K S j.listed j.unavailable))
-    (body : Checks K D h J (enterFlow K S j.listed j.unavailable) k)
-    (rest : Checks K D h (("$join" ++ site,{listed := j.listed, params := [], base := S, unavailable := j.unavailable, moved := j.moved})::J) S arms) :
+    (entry : Enters K D S j.listed [] j.unavailable j.moved j.shaped j.entry)
+    (body : Checks K D h J j.entry k)
+    (rest : Checks K D h (("$join" ++ site,
+      { listed := j.listed
+        params := []
+        base := S
+        unavailable := j.unavailable
+        moved := j.moved
+        shaped := j.shaped })::J) S arms) :
     Checks K D h J S (split site j arms k) := .join entry body rest
 
 -- spec: core.check.loop
@@ -69,7 +78,7 @@ theorem boolArms {c y yes no tag}
   · exact right
 
 macro "emptyMem" : tactic => `(tactic| exact fun _ h => False.elim (List.not_mem_nil h))
-macro "freshId" : tactic => `(tactic| (unfold State.fresh; decide))
+macro "freshId" : tactic => `(tactic| (unfold State.fresh; first | decide | decide +kernel))
 macro "eachMember" tac:tacticSeq : tactic => `(tactic| (
   repeat first | emptyMem | (apply everyCons; (solve | $tac))))
 
@@ -113,7 +122,7 @@ macro "checkReturn" : tactic => `(tactic| (
       | exact fun _ _ => Discardable.moved
       | exact fun _ _ => Discardable.plain rfl
       | (intro owned drops; solve | cases owned | cases drops))
-  · eachMember (first | exact movedClosed | exact wholeClosed _ | exact fieldClosed _ _)
+  · eachMember (first | exact movedClosed | exact wholeClosed _ | exact fieldClosed _ _ | decide +kernel)
   · intro drops
     first
     | exact ⟨_, _, _, _, rfl, rfl, Or.inl rfl⟩
@@ -225,7 +234,7 @@ theorem enterAt {ls xs ms} {after : Flow T L}
 
 macro "enterProof" : tactic => `(tactic| (
   apply enterAt
-  · decide
+  · first | decide | decide +kernel
   · eachMember freshId
   · repeat' first | exact Forall₂.nil
                   | (apply Forall₂.cons; exact ⟨rfl,_,_,_,PlaceOk.loc rfl,rfl⟩)
@@ -237,12 +246,70 @@ macro "enterProof" : tactic => `(tactic| (
       | exact ⟨Or.inl ⟨_,rfl,rfl,rfl,by emptyMem⟩, by decide⟩)
   all_goals rfl))
 
+private def shapedTypes (K : Logic T L) (shaped : List (String × Content T L)) :
+    List (String × L) :=
+  shaped.flatMap fun (x,c) =>
+    (c.wholePaths .bool []).map fun (fields,ty) => (x ++ "." ++ ".".intercalate fields,K.snap ty)
+
+private theorem enterOwnedAt {ls xs ms shaped} {after entry : Flow T L}
+    (fresh : (ls.map Listed.var ++ (shapedTypes K shaped).map Prod.fst).Nodup)
+    (names : ∀ v ∈ ls.map Listed.var ++ (shapedTypes K shaped).map Prod.fst, S.fresh v)
+    (typed : Forall₂ (fun (xv : Listed T) (vA : String × L) =>
+      vA.1 = xv.var ∧ ∃ rp ty c, PlaceOk K D S xv.at rp ty c ∧
+        match xv.value with
+        | none => vA.2 = K.snap ty
+        | some t => K.hasType S.logic t (K.snap ty) ∧ vA.2 = K.defined (K.snap ty) t)
+      ls (listedTypes K S ls))
+    (written : WritesAll K D S (ls.map fun v => (v.resolved,K.var v.var)) after)
+    (logic : after.logic = S.logic)
+    (ok : ∀ x ∈ xs, (Mergeable D S x ∨ x ∈ ms) ∧ x ∉ ls.map Listed.place)
+    (partly : ∀ e ∈ shaped, e.2.partlyMoved = true ∧ e.1 ∉ ls.map Listed.place ∧
+      e.1 ∉ xs ∧ (S.lookup e.1).isSome)
+    (leaves : Forall₂ (fun (tT : T × CTy T L) (vA : String × L) =>
+      tT.1 = K.var vA.1 ∧ vA.2 = K.snap tT.2)
+      (shaped.flatMap fun e => e.2.wholeLeaves .bool) (shapedTypes K shaped))
+    (entered : entry =
+      {locals := after.locals.map (fun e =>
+        match shaped.lookup e.1 with
+        | some c => (e.1, {e.2 with content := c})
+        | none => if e.1 ∈ xs then (e.1, {e.2 with content := .moved}) else e)
+       holds := S.holds
+       logic := S.logic ++ listedTypes K S ls ++ shapedTypes K shaped ++ []
+       known := after.known.filter fun e =>
+        match e.1.root with | .loc x => x ∉ shaped.map Prod.fst | .stat _ => true
+       payloads := after.payloads.filter fun e =>
+        match e.1.root with | .loc x => x ∉ shaped.map Prod.fst | .stat _ => true
+       opened := S.opened
+       openParams := S.openParams
+       closedVars := S.closedVars
+       module := S.module}) :
+    Enters K D S ls [] xs ms shaped entry := by
+  exact ⟨_,_,after,by simpa using fresh,by simpa using names,
+    typed,written,logic,ok,partly,leaves,entered⟩
+
+macro "enterOwnedProof" : tactic => `(tactic| (
+  apply enterOwnedAt
+  · decide +kernel
+  · eachMember freshId
+  · repeat' first | exact Forall₂.nil
+                  | (apply Forall₂.cons; exact ⟨rfl,_,_,_,PlaceOk.loc rfl,rfl⟩)
+  · repeat' first | exact WritesAll.nil
+                  | (apply WritesAll.cons; plainWrite; exact ⟨_,_,_,rfl,rfl,Replace.here,rfl⟩)
+  · rfl
+  · eachMember (first
+      | exact ⟨Or.inr (by decide +kernel), by decide +kernel⟩
+      | exact ⟨Or.inl ⟨_,rfl,rfl,rfl,by emptyMem⟩, by decide +kernel⟩)
+  · eachMember (decide +kernel)
+  · repeat' first | exact Forall₂.nil | (apply Forall₂.cons (And.intro rfl rfl))
+  · rfl))
+
 macro "arriveProof" : tactic => `(tactic| (
   apply Exists.intro
   apply And.intro
   · repeat' first | exact ListedWhole.nil | (apply ListedWhole.cons; exact PlaceOk.loc rfl; exact True.intro)
-  refine ⟨JumpArgsOk.nil, ?_, rfl, ?_, by emptyMem, rfl⟩
+  refine ⟨JumpArgsOk.nil, ?_, rfl, ?_, ?_, rfl⟩
   · eachMember (exact ⟨_,_,rfl,rfl,rfl,rfl,AgreeBut.listed (by decide)⟩)
+  · eachMember (exact ⟨_,rfl,rfl⟩)
   · eachMember (exact ⟨_,rfl,rfl⟩)))
 
 macro "coreSteps" : tactic => `(tactic| (
@@ -261,7 +328,7 @@ macro "coreSteps" : tactic => `(tactic| (
        · enterProof)
     | (apply Checks.break rfl; arriveProof)
     | (apply Checks.continue rfl; arriveProof)
-    | (apply checkSplit; · enterProof)
+    | (apply checkSplit; · first | enterProof | enterOwnedProof)
     | (apply boolArms
        · opProof
        · rfl
@@ -282,7 +349,17 @@ macro "coreSteps" : tactic => `(tactic| (
        · exact PlaceOk.loc rfl
        · exact ⟨by emptyMem, rfl, trivial⟩
        · rfl
-       · first | (apply RValOk.use; opProof) | callProof
+       · first
+         | (apply RValOk.use; opProof)
+         | (apply RValOk.replace
+            · opProof
+            · exact PlaceOk.loc rfl
+            · rfl
+            · rfl
+            · exact ⟨by emptyMem, rfl, trivial⟩
+            · rfl
+            · plainWrite; exact ⟨_,_,_,rfl,rfl,Replace.here,rfl⟩)
+         | callProof
        · rfl
        · plainWrite; exact ⟨_,_,_,rfl,rfl,Replace.here,rfl⟩)
     | (apply Checks.endE

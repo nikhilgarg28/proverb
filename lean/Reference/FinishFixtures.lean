@@ -13,6 +13,7 @@ deriving instance Lean.ToExpr for Atom
 deriving instance Lean.ToExpr for Direction
 deriving instance Lean.ToExpr for Tree
 deriving instance Lean.ToExpr for Record
+deriving instance Lean.ToExpr for EnumDecl
 deriving instance Lean.ToExpr for Header
 deriving instance Lean.ToExpr for World
 deriving instance Lean.ToExpr for Input
@@ -72,7 +73,7 @@ def number (s : String) (neg : Bool) (hint : Ty) : Parser Atom := do
   if neg && !signed then return .negativeUnsigned n w
   return .num (if neg then -(Int.ofNat n) else n) w signed
 
-def atom (hint : Ty) : Parser Atom := do
+partial def atom (hint : Ty) : Parser Atom := do
   let neg ← eat "-"
   let x ← pop
   if neg || x.toList.head?.any Char.isDigit then return ← number x neg hint
@@ -83,9 +84,11 @@ def atom (hint : Ty) : Parser Atom := do
     want "]"
     return .element x n
   if ← eat "(" then
-    let arg ← pop
+    let arg ← atom hint
     want ")"
-    return .applied x arg
+    return match arg with
+      | .localVar name => .applied x name
+      | value => .callValue x value
   if ← eat "{" then
     let fields ← commaList "}" do
       let f ← pop
@@ -136,9 +139,11 @@ partial def block (result : Ty) (outer : Bool) : Parser Tree := do
     let no ← if ← eat "else" then do want "{"; block result false else pure Tree.done
     return .branch x yes no (← block result outer)
   if ← eat "let" then
+    let mutable ← eat "mut"
     let x ← pop
-    let t ← if ← eat ":" then simpleTy (← pop) else pure result
-    if ← eat ";" then return .pending x t (← block result outer)
+    let annotation ← if ← eat ":" then some <$> simpleTy (← pop) else pure none
+    if ← eat ";" then return .pending x annotation mutable (← block result outer)
+    let t := annotation.getD result
     want "="
     if x == "_" && (← eat "if") then
       let c ← pop
@@ -150,7 +155,7 @@ partial def block (result : Ty) (outer : Bool) : Parser Tree := do
       return .valueIf c a b true (← block result outer)
     let a ← atom t
     want ";"
-    return .bind x a (← block result outer)
+    return .bind x a (← block result outer) mutable
   match ← get with
   | f :: "(" :: "&" :: _ =>
     want f; want "("

@@ -148,7 +148,7 @@ core.check.place-tuple.proofs	outside the fragment
 core.check.prim	outside the fragment
 core.check.put	outside the fragment
 core.check.release	outside the fragment
-core.check.replace	outside the fragment
+core.check.replace	partly	Reference.Shared.lowerWith	Replacing an initialized owned plain local.
 core.check.reserved	outside the fragment
 core.check.return	partly	Proverb.CoreSpec.Checks.ret	Certified for unit and supported result values.
 core.check.select	outside the fragment
@@ -1169,7 +1169,7 @@ values.alias.not-value	outside the fragment
 values.alias.result	outside the fragment
 values.alias.tuple	outside the fragment
 values.alias.whole	outside the fragment
-values.drop	partly	Reference.Shared.valuesDropSource, Reference.Shared.valuesDrop	Whole owned record drops planned at scope exit and on splitting edges. General permissions and drop glue are deferred.
+values.drop	partly	Reference.Shared.valuesDropSource, Reference.Shared.valuesDrop	Whole owned drops and drops of initialized fields at the end of an open record.
 values.drop.before-gives	outside the fragment
 values.drop.call	partly	Reference.Shared.closeAt	Emits a drop-glue call for a whole record. Drop contracts and other exit kinds are deferred.
 values.drop.contract	outside the fragment
@@ -1187,7 +1187,7 @@ values.exclusive	partly	Reference.Shared.valuesExclusiveElements	Checks simultan
 values.exclusive.elements	partly	Reference.Shared.valuesExclusiveElements	Two mutable elements of a fixed array. Identical-index rejection is tracked in issues/identical-element-proof.md. Core uses a proof-bearing element read where the source postconditions use an unrepresented kernel projection. Agreement is deferred to milestone 5.
 values.exclusive.extent	partly	Reference.Shared.lower	The two element loans exist for one call and write back on return. Other borrow extents are deferred.
 values.exclusive.fields	outside the fragment
-values.local	partly	Reference.Shared.valuesLocal	Initialized immutable locals and scalar call initializers. Deferred initialization and mutable locals are deferred.
+values.local	partly	Reference.Shared.valuesLocal	Owned local declarations, initialization, and assignment histories at branches and loops.
 values.local.scope	partly	Reference.Shared.resolve	Initializers resolve before the new binder. Shadowed locals keep distinct binding identities.
 values.match.assign	outside the fragment
 values.match.modes	outside the fragment
@@ -1204,14 +1204,14 @@ values.moved	partly	Reference.Shared.valuesMoved	Approved wording in PR #951. Ch
 values.open	partly	Reference.Shared.Selected.wrap	Emits the opening for moving the sole ordinary field. General partially open places are deferred.
 values.open.assign	outside the fragment
 values.open.borrowed	partly	Reference.Shared.Sample.checkedCore	The executable Core check requires borrowed parameters to be returned whole. Broader mutable borrow exits are deferred.
-values.open.close	applies, not modelled		A whole use after a partial move needs the closing check. General closing and partial values are absent.
+values.open.close	partly	Reference.Shared.valuesOpenClose	Whole use requires every field initialized. Packing restored shapes is a separate case.
 values.open.dependent	outside the fragment
 values.open.enum	outside the fragment
-values.open.join	partly	Reference.Shared.valuesOpenJoin	Whole/moved arrivals and use after a split. Partial shapes and holds are deferred.
-values.open.move	partly	Reference.Shared.valuesOpenMove	Moving the sole field of a record. Multi-field partial moves are deferred.
+values.open.join	partly	Reference.Shared.valuesOpenJoin	Whole and moved arrivals, identical partial shapes at branch joins, and differing shapes of unborrowed plain locals.
+values.open.move	partly	Reference.Shared.valuesOpenMove	Moves of an owned record field preserve the remaining fields.
 values.open.owned	partly	Reference.Shared.valuesOpenOwned	Owned field moves forbidden for records with Drop. Accessor cases are deferred.
 values.open.sound	applies, not modelled		The fragment can emit unpack. No shared-state invariant yet proves that open places cannot be observed.
-values.open.use	applies, not modelled		A second use after a field move can reach an open place. Using the other initialized fields is absent.
+values.open.use	partly	Reference.Shared.valuesOpenUse	Opened records retain usable initialized fields. Moved fields cannot be read.
 values.place	partly	Reference.Shared.valuesPlace	Local variables, fields and their types. General place construction is deferred.
 values.place.fresh	outside the fragment
 values.place.fresh.known	outside the fragment

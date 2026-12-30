@@ -19,6 +19,7 @@ inductive LowerSite (T : Type) where
   | pair (left right : String)
   | index (name : String)
   | drop (name : String)
+  | dropField (name field : String)
   | candidate (term : T) (fromFact : Bool)
   | refute (goal : Goal T) (header : Header)
 
@@ -26,6 +27,7 @@ inductive LowerAnswer (T : Type) where
   | indices (left right : T)
   | term (value : T)
   | place (name : String)
+  | field (name field : String)
   deriving DecidableEq
 
 structure LowerInput (T L : Type) where
@@ -118,10 +120,15 @@ def elabElement (K : Logic T L) : Rule (LowerInput T L) (LowerAnswer T) where
 -- spec: values.drop
 def valuesDrop : Rule (LowerInput T L) (LowerAnswer T) where
   id := "values.drop"
-  applies i := match i.node with | .drop _ => true | _ => false
+  applies i := match i.node with | .drop _ | .dropField .. => true | _ => false
   says i := match i.node with
     | .drop x => match i.old.lookup x with
       | some ⟨_,.owned,.whole _⟩ => {answers := [("drop place",.place x)]}
+      | _ => {}
+    | .dropField x f => match i.old.lookup x with
+      | some ⟨_,.owned,.opened fs _⟩ => match fs.lookup f with
+        | some (_, .whole _) => {answers := [("drop place",.field x f)]}
+        | _ => {}
       | _ => {}
     | _ => {}
 
@@ -191,6 +198,11 @@ def dropPlace (K : Logic T L) (p x : String) (before : Flow T L) : Build String 
     | return ← RuleSite.modelError .lower p "drop place"
   return name
 
+def dropFieldPlace (K : Logic T L) (p x f : String) (before : Flow T L) : Build (String × String) := do
+  let .field name field ← RuleSite.one .lower p "drop place" ⟨.dropField x f,before⟩ (lowerRules K)
+    | return ← RuleSite.modelError .lower p "drop field"
+  return (name,field)
+
 def closeAt (K : Logic T L) (p : String) (k : Body T L) (live : List String) :
     List (Cleanup T L) → Build (Body T L)
   | [] => pure k
@@ -198,6 +210,11 @@ def closeAt (K : Logic T L) (p : String) (k : Body T L) (live : List String) :
     Build.stage (closeAt K p k live cs) fun body =>
     Build.stage (dropPlace K p x chosen.before) fun name =>
     Build.stage (operand p (.move (.loc name))) fun op =>
+    call p chosen.target [.val op] [] [] body (freshSlot (live ++ chosen.before.names) "$tmp")
+  | .drop ⟨.loc x,[.field f]⟩ chosen :: cs =>
+    Build.stage (closeAt K p k live cs) fun body =>
+    Build.stage (dropFieldPlace K p x f chosen.before) fun (name,field) =>
+    Build.stage (operand p (.move (.field (.loc name) field))) fun op =>
     call p chosen.target [.val op] [] [] body (freshSlot (live ++ chosen.before.names) "$tmp")
   | .endLocal x :: cs =>
     Build.stage (closeAt K p k (live.filter (· != x)) cs) fun body =>
@@ -286,6 +303,19 @@ def lowerWith (K : Logic T L) (s : Search T L) (h : Header)
     Build.stage (operand p o) fun op =>
     Build.stage (lowerWith K s h edge (p ++ ".next") k (x::live) next) fun rest =>
     Build.act (coreAt p "core.check.assign") (.var x ty (.assign (.loc x) (.use op) rest))
+  | .declare x ty next => do
+    bindSlot p live x
+    let rest ← lowerWith K s h edge (p ++ ".next") k (x::live) next
+    Build.act (coreAt p "core.check.assign") (.var x ty rest)
+  | .store x ty o overwrite next => do
+    let op ← operand p o
+    let rest ← lowerWith K s h edge (p ++ ".next") k live next
+    if overwrite then
+      let tmp := freshSlot live ("$assign." ++ p)
+      let rhs ← Build.act (coreAt p "core.check.replace") (RVal.replace (.loc x) op)
+      Build.act (coreAt p "core.check.assign") (.var tmp ty (.assign (.loc tmp) rhs (.endE tmp rest)))
+    else
+      Build.act (coreAt p "core.check.assign") (.assign (.loc x) (.use op) rest)
   | .bindCall x ty c o next =>
     let result := callResultName p x c.after
     Build.stage (bindSlot p live x) fun () =>

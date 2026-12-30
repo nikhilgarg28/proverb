@@ -3,6 +3,7 @@ import Reference.FinishThirdReview
 import Reference.FinishFourthReview
 import Reference.FinishFifthReview
 import Reference.FinishValidityTests
+import Reference.FinishOwnedTests
 
 namespace Reference.Shared.Sample
 set_option maxHeartbeats 1200000
@@ -42,7 +43,7 @@ def ids (cases : List Case) := (traces cases).flatten.eraseDups
 
 -- Every rule seen in the suite has a decided body to which Case.traceKnockout
 -- applies. No separate syntax inventory is consulted by the pipeline.
-#guard corpus.length == 169
+#guard corpus.length == 168
 #guard (ids corpus).all (fun id => id ∈ ids decided)
 
 def documentedRules : List String :=
@@ -95,7 +96,9 @@ def exercise (p : Input) (tags : List String) : Bool :=
         | "types.class.copy" => part == "Copy declaration"
         | "values.open.owned" => part == "owned field access"
         | "types.struct" | "values.open.move" => part == "field mode"
-        | "values.local" => part == "initialized local"
+        | "values.local" => ["initialized local","assignment permitted","place availability"].contains part
+        | "values.open.use" => part == "initialized field"
+        | "values.open.close" => part == "whole place"
         | "ops.loop" => part == "loop target" || part == "loop writes"
         | "elab.join" => part == "listed roots"
         | "elab.decides" => part == "Core literal"

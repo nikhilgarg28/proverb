@@ -554,28 +554,47 @@ theorem endOrder_accepted [DecidableEq T] [DecidableEq L] (K : Logic T L) (w : W
   change Work.Outcome.accept (((s.locals.drop retained).map Prod.fst).reverse) = .accept names at picked
   exact (Work.Outcome.accept.inj picked).symm
 
+private theorem dropAnswer_accepted [DecidableEq T] [DecidableEq L] (K : Logic T L) (w : World)
+    (s : Flow T L) (x : String)
+    (accepted : Build.Yields (RuleSite.one .source p "drop action"
+      ⟨.cleanupRoot x,w,{flow := s}⟩ (sourceRules K)) answer) :
+    dropAction w s x = answer := by
+  obtain ⟨answers,checked,selected⟩ := RuleSite.one_selected accepted
+  have chosen := RuleSite.accepted_answer checked (rule := valuesDropSource)
+    (part := "drop action") (value := dropAction w s x)
+    (by simp [sourceRules]) rfl rfl (by exact .head _)
+  exact Option.some.inj (chosen.symm.trans selected)
+
 theorem dropAction_accepted [DecidableEq T] [DecidableEq L] (K : Logic T L) (w : World) (s : Flow T L) (x : String)
     (accepted : Build.Yields (RuleSite.one .source p "drop action"
       ⟨.cleanupRoot x,w,{flow := s}⟩ (sourceRules K)) (.dropTarget (some target))) :
     ∃ record value, s.lookup x = some ⟨(Ty.record record).core,.owned,.whole value⟩ ∧
       w.cleanup ((Ty.record record).core : CTy T L) = true ∧ target = glue record := by
-  obtain ⟨answers,checked,selected⟩ := RuleSite.one_selected accepted
-  let result : SourceAnswer T L := .dropTarget (match s.lookup x with
-    | some ⟨.named record [] [] [],.owned,.whole _⟩ =>
-      if w.cleanup (CTy.named record [] [] [] : CTy T L) then some (glue record) else none
-    | _ => none)
-  have chosen := RuleSite.accepted_answer checked (rule := valuesDropSource)
-    (part := "drop action") (value := result)
-    (by simp [sourceRules]) rfl rfl (by exact .head _)
-  rw [selected] at chosen
-  unfold result at chosen
-  injection chosen with action
+  have action := dropAnswer_accepted K w s x accepted
+  unfold dropAction at action
   generalize found : s.lookup x = entry at action
   split at action
   · next _ record value =>
     split at action
     · next needsDrop =>
-      exact ⟨record,value,rfl,needsDrop,Option.some.inj (SourceAnswer.dropTarget.inj action)⟩
+      exact ⟨record,value,rfl,needsDrop,Option.some.inj (SourceAnswer.dropTarget.inj action.symm)⟩
+    · cases action
+  · split at action <;> cases action
+  · cases action
+
+private theorem dropFields_accepted [DecidableEq T] [DecidableEq L] (K : Logic T L) (w : World)
+    (s : Flow T L) (x : String)
+    (accepted : Build.Yields (RuleSite.one .source p "drop action"
+      ⟨.cleanupRoot x,w,{flow := s}⟩ (sourceRules K)) (.dropFields fields)) :
+    ∃ ty fs obligation, s.lookup x = some ⟨ty,.owned,.opened fs obligation⟩ ∧ w.cleanup ty = true := by
+  have action := dropAnswer_accepted K w s x accepted
+  unfold dropAction at action
+  generalize found : s.lookup x = entry at action
+  split at action
+  · split at action <;> cases action
+  · next _ ty fs obligation =>
+    split at action
+    · exact ⟨ty,fs,obligation,rfl,‹_›⟩
     · cases action
   · cases action
 
@@ -1098,8 +1117,22 @@ def DropGlueOk (K : Logic T L) (w : World) : Prop :=
       (declarations K w).sig (.fn (glue name)) [] =
         some (({params := [("$owned",.val,.record name)]} : Header).sig K)
 
+def ClosedExitRoots (w : World) (flow : Flow T L) : Prop :=
+  ∀ x ty access fields obligation,
+    (x,Local.mk ty access (.opened fields obligation)) ∈ flow.locals → w.cleanup ty = false
+
+private theorem closedExitTake [DecidableEq T] {flow : Flow T L}
+    (closed : ClosedExitRoots w flow) (x : String) :
+    ClosedExitRoots w (take flow x) := by
+  intro y ty access fields obligation mem
+  simp only [take, State.forget, State.setContent] at mem
+  obtain ⟨entry, present, eq⟩ := List.mem_map.mp mem
+  split at eq
+  · cases eq
+  · exact closed y ty access fields obligation (eq ▸ present)
+
 theorem clean_exit [DecidableEq T] [DecidableEq L] (K : Logic T L) (w : World) (p : String)
-    (glueOk : DropGlueOk K w) (xs : List String)
+    (glueOk : DropGlueOk K w) (xs : List String) (closed : ClosedExitRoots w flow)
     (accepted : Build.Yields (clean (sourceRules K) w flow p xs) edge) :
     ExitRun K w flow edge.cleanup edge.after := by
   induction xs generalizing flow edge with
@@ -1113,23 +1146,32 @@ theorem clean_exit [DecidableEq T] [DecidableEq L] (K : Logic T L) (w : World) (
     cases answer <;> try cases rest
     case dropTarget target =>
       cases target with
-      | none => exact ih rest
+      | none => exact ih closed rest
       | some target =>
         obtain ⟨record,value,found,drops,rfl⟩ := dropAction_accepted K w flow x choice
         obtain ⟨continued,tailAccepted,shape⟩ := Build.stage_accept rest
         change Work.Outcome.accept _ = Work.Outcome.accept edge at shape
         cases shape
-        exact .drop x record found (glueOk record drops).1 (glueOk record drops).2 (ih tailAccepted)
+        exact .drop x record found (glueOk record drops).1 (glueOk record drops).2
+          (ih (closedExitTake closed x) tailAccepted)
+    case dropFields =>
+      obtain ⟨ty,fs,obligation,found,drops⟩ := dropFields_accepted K w flow x choice
+      obtain ⟨_,_,locals,_⟩ := List.lookup_eq_some_iff.mp found
+      have present : (x,Local.mk ty .owned (.opened fs obligation)) ∈ flow.locals := by
+        rw [locals]
+        simp
+      rw [closed x ty .owned fs obligation present] at drops
+      cases drops
 
 theorem exits_run [DecidableEq T] [DecidableEq L] (K : Logic T L) (w : World)
-    (glueOk : DropGlueOk K w)
+    (glueOk : DropGlueOk K w) (closed : ClosedExitRoots w flow)
     (accepted : Build.Yields (exits (sourceRules K) w p flow) cs) :
     ∃ out, ExitRun K w flow cs out := by
   obtain ⟨xs,_,rest⟩ := Build.stage_accept accepted
   obtain ⟨edge,ran,chosen⟩ := Build.stage_accept rest
   change Work.Outcome.accept edge.cleanup = Work.Outcome.accept cs at chosen
   cases chosen
-  exact ⟨edge.after,clean_exit K w p glueOk xs ran⟩
+  exact ⟨edge.after,clean_exit K w p glueOk xs closed ran⟩
 
 theorem dropPlace_selected [DecidableEq T] (K : Logic T L) (p x : String) (flow : Flow T L)
     (found : flow.lookup x = some ⟨ty,.owned,.whole value⟩)
@@ -1162,6 +1204,8 @@ theorem cleanup_agrees [DecidableEq T] (K : Logic T L) (laws : LogicLaws K) (w :
     cases plan
     exact continues core related
   | endLocal =>
+    cases plan
+  | dropField =>
     cases plan
   | @drop x chosen _ tmp _ _ rest c picked unused closed ih =>
     cases plan with
@@ -1387,6 +1431,15 @@ private theorem plainClean [DecidableEq T] [DecidableEq L] (K : Logic T L) (w : 
         have isPlain := (quiet _ present).1
         rw [needDrop] at isPlain
         cases isPlain
+    case dropFields =>
+      obtain ⟨ty,fs,obligation,here,needDrop⟩ := dropFields_accepted K w flow x checked
+      obtain ⟨_,_,locals,_⟩ := List.lookup_eq_some_iff.mp here
+      have present : (x,{ty,content := .opened fs obligation}) ∈ flow.locals := by
+        rw [locals]
+        simp
+      have isPlain := (quiet _ present).1
+      rw [needDrop] at isPlain
+      cases isPlain
 
 private theorem plainExit [DecidableEq T] [DecidableEq L] (K : Logic T L) (w : World)
     (quiet : PlainClosed w flow) (accepted : Build.Yields (exits (sourceRules K) w p flow) cs) : cs = [] := by
