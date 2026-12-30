@@ -2037,6 +2037,8 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         let mut error = CoreError::new(rule, detail());
         if apart_from_indices(actual, expected) {
             error = error.because(Cause::RecordIndices);
+        } else if apart_from_proofs(actual, expected) {
+            error = error.because(Cause::PointerProofs);
         }
         Err(error)
     }
@@ -2084,6 +2086,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     need!(
                         self.can_read(&s, &rp),
                         Rule::CheckHold,
+                        Cause::LentExclusively,
                         "the place passed for {x} is held by &mut"
                     );
                     let w = k.subst_ty(self.st, &inst, p);
@@ -2398,6 +2401,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 need!(
                     self.can_read(s, &rp),
                     Rule::CheckHold,
+                    Cause::LentExclusively,
                     "a part passed for {x} is held by &mut"
                 );
             }
@@ -5610,6 +5614,32 @@ fn apart_from_indices(a: &Ty, b: &Ty) -> bool {
     }
 }
 
+/// Two function pointer types that differ, if at all, in the propositions
+/// that their parameters and results prove.
+fn apart_from_proofs(a: &Ty, b: &Ty) -> bool {
+    fn all(xs: &[Ty], ys: &[Ty]) -> bool {
+        xs.len() == ys.len() && xs.iter().zip(ys).all(|(x, y)| same(x, y))
+    }
+    fn same(x: &Ty, y: &Ty) -> bool {
+        match (x, y) {
+            (Ty::Logical { .. }, Ty::Logical { .. }) => true,
+            (Ty::Tuple { elems, .. }, Ty::Tuple { elems: ys, .. }) => all(elems, ys),
+            _ => x == y,
+        }
+    }
+    match (a, b) {
+        (
+            Ty::FnPtr { modes, params, ret },
+            Ty::FnPtr {
+                modes: ms,
+                params: ps,
+                ret: r,
+            },
+        ) => modes == ms && all(params, ps) && same(ret, r),
+        _ => false,
+    }
+}
+
 /// The state a function body is checked from (`FnChecks`).
 fn entry_logic(k: &Kernel<'_>, st: &mut Store, sig: &FnSig) -> Vec<(String, LogicalTy)> {
     let mut logic = sig.generic.clone();
@@ -8559,6 +8589,23 @@ fn function_bodies<'a>(p: &'a Program, base: Option<&Program>) -> Chk<BodyIndex<
         Rule::SyntaxDecls,
         "unsupported scalar alignment"
     );
+    // One entry for each named data type in D (core.ctx). Struct,
+    // enum and union lookups use the same name. Include the checked
+    // prefix so an extension cannot change what a library name means.
+    let mut data = crate::intern::FxSet::default();
+    data.reserve(p.structs.len() + p.enums.len());
+    for name in p
+        .structs
+        .iter()
+        .map(|d| &d.name)
+        .chain(p.enums.iter().map(|d| &d.name))
+    {
+        if !data.insert(name) {
+            return Err(
+                CoreError::new(Rule::SyntaxDecls, "duplicate type declaration").in_decl(name),
+            );
+        }
+    }
     let functions = Functions::new(p);
     if let Some(name) = &functions.duplicate {
         return Err(
@@ -9818,7 +9865,7 @@ impl Session {
             && let Some(pinned) = library.prefix(st, &base.program)
         {
             let known = library.places();
-            let naming = Naming::of(st, known, pinned, base.revision(), &old.solutions);
+            let naming = Naming::of(st, known, pinned, base.revision(), &old.solutions, 0);
             base.naming = Some(naming);
         }
     }
@@ -9874,7 +9921,7 @@ impl Session {
             Default::default()
         } else {
             let naming = naming.get_or_insert_with(|| {
-                Naming::of(st, known, pinned, base.revision(), &old.solutions)
+                Naming::of(st, known, pinned, base.revision(), &old.solutions, threads)
             });
             retyped.reached(naming, base.revision(), pinned)?
         };
@@ -10298,7 +10345,7 @@ impl Session {
         if let (Some(naming), Some(library)) = (&base.naming, library) {
             let pinned = library.prefix(st, p).expect("a checked library");
             let now = base.revision();
-            let whole = Naming::of(st, library.places(), pinned, now, &old.solutions);
+            let whole = Naming::of(st, library.places(), pinned, now, &old.solutions, 1);
             naming.assert_same(&whole);
         }
         let kept = &old.solutions;
@@ -10437,7 +10484,11 @@ fn check_named(
     let snaps = base.map_or(0, |lib| lib.snaps.len())..p.snaps.len();
     // Capture before declaration and body checks populate local caches.
     // Publish only if every remaining check succeeds.
-    let admission = (session.is_some() && !admission_reused).then(|| k.fork_logic());
+    let admission = (session.is_some() && !admission_reused).then(|| {
+        let mut logic = k.fork_logic();
+        logic.settle();
+        logic
+    });
     if let Some(out) = kept_logic {
         *out = Some(k.fork_logic());
     }

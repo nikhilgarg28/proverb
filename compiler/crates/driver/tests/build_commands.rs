@@ -92,7 +92,7 @@ fn pinned_toolchains_use_the_owning_workspace_and_check_the_running_compiler() {
 }
 
 fn backends() -> Vec<&'static str> {
-    if cfg!(all(target_arch = "x86_64", target_os = "linux")) {
+    if proverb_codegen::c_call::Convention::host().is_some() {
         vec!["c", "cranelift", "llvm"]
     } else {
         vec!["c"]
@@ -1214,7 +1214,7 @@ fn selected_target_reaches_source_checks_and_emitted_artifacts() {
     assert!(text(&retarget).contains("already carries target assumptions"));
 }
 
-#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 fn release_defaults_to_llvm_and_ir_emission_needs_no_c_toolchain() {
     let w = Workspace::new();
@@ -1274,7 +1274,7 @@ fn release_defaults_to_llvm_and_ir_emission_needs_no_c_toolchain() {
     );
 }
 
-#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 fn missing_llvm_is_diagnosed_without_replacing_the_previous_artifact() {
     let w = Workspace::new();
@@ -1305,7 +1305,7 @@ fn missing_llvm_is_diagnosed_without_replacing_the_previous_artifact() {
         d["message"]
             .as_str()
             .unwrap()
-            .contains("install libLLVM 23 or 19, or set PROVERB_LLVM_LIBRARY")
+            .contains(", or set PROVERB_LLVM_LIBRARY to its shared library")
     );
     assert_eq!(fs::read_to_string(w.0.join("app")).unwrap(), "previous");
     // Other backends do not load LLVM at compiler startup.
@@ -1386,6 +1386,10 @@ fn main() -> u32 { wide() }",
     let out = check(arm, "x86-64-v3");
     let message = "`x86-64-v3` is a processor for x86_64, not for `aarch64-unknown-linux-gnu`";
     assert!(text(&out).contains(message), "{}", text(&out));
+    for (cpu, accepted) in [("generic", true), ("apple-m1", true), ("x86-64", false)] {
+        let out = check(arm, cpu);
+        assert_eq!(out.status.success(), accepted, "{cpu}: {}", text(&out));
+    }
     if cfg!(all(target_arch = "x86_64", target_os = "linux")) {
         let build = ["build", "main.prvb", "--profile=release"];
         success(w.run(&build));
@@ -1410,8 +1414,7 @@ fn target_cpu_is_refused_where_llvm_generates_no_code() {
     }
     let out = w.run(&["build", "main.prvb", "--backend=llvm", "--target-cpu=bogus"]);
     assert!(!out.status.success());
-    let message =
-        "unknown target CPU \"bogus\"; use one of x86-64, x86-64-v2, x86-64-v3, x86-64-v4, native";
+    let message = "unknown target CPU \"bogus\"; use one of x86-64, x86-64-v2, x86-64-v3, x86-64-v4, generic, apple-m1, native";
     assert!(text(&out).contains(message), "{}", text(&out));
 }
 
@@ -4696,13 +4699,13 @@ fn dependency_trust_checks_each_edge_before_reusing_a_build() {
             "{report}"
         );
         let reason = report["message"].as_str().unwrap();
-        for detail in [message, "app -> sensors -> board_hal", "clock"] {
+        for detail in [message, "app -> sensors -> board_hal", "rand"] {
             assert!(reason.contains(detail), "{reason}");
         }
     };
     let clean = "pub fn sample() -> u32 { 42u32 }";
     let trusted = r#"
-import c "time.h" { trusted "matches the documented clock interface" fn clock() -> i64; }
+import c "stdlib.h" { trusted "matches the documented rand interface" fn rand() -> i32; }
 pub fn sample() -> u32 { 42u32 }
 "#;
     app("");
@@ -4758,7 +4761,7 @@ fn trust_approvals_follow_active_optional_edges_and_cannot_come_from_workspace_d
         r#"
 #[cfg(feature = "foreign")]
 mod runtime {
-    import c "time.h" { trusted "matches the documented clock interface" fn clock() -> i64; }
+    import c "stdlib.h" { trusted "matches the documented rand interface" fn rand() -> i32; }
 }
 pub fn run() {}
 "#,
@@ -4992,7 +4995,7 @@ fn dependency_trust_is_enforced_for_run_and_for_test_only_edges() {
     w.write(
         "hal/src/lib.prvb",
         r#"
-import c "time.h" { trusted "matches the documented clock interface" fn clock() -> i64; }
+import c "stdlib.h" { trusted "matches the documented rand interface" fn rand() -> i32; }
 pub fn value() -> u32 { 42u32 }
 "#,
     );
@@ -5035,8 +5038,8 @@ pub fn value() -> u32 { 42u32 }
     w.write(
         "hal/src/lib.prvb",
         r#"
-import c "time.h" { trusted "matches the documented clock interface" fn clock() -> i64; }
-pub fn value() -> u32 { let _ticks = clock(); 42u32 }
+import c "stdlib.h" { trusted "matches the documented rand interface" fn rand() -> i32; }
+pub fn value() -> u32 { let _number = rand(); 42u32 }
 "#,
     );
     success(w.run(&["check", "app", "--bin", "app"]));
@@ -5045,8 +5048,8 @@ pub fn value() -> u32 { let _ticks = clock(); 42u32 }
     w.write(
         "hal/src/lib.prvb",
         r#"
-import c "time.h" { trusted "matches the documented clock interface" fn clock() -> u32; }
-pub fn value() -> u32 { if clock() == 0u32 { 0u32 } else { 42u32 } }
+import c "stdlib.h" { trusted "matches the documented rand interface" fn rand() -> u32; }
+pub fn value() -> u32 { if rand() == 0u32 { 0u32 } else { 42u32 } }
 "#,
     );
     let contradicted = w.run(&["build", "app", "--bin", "app"]);
@@ -13772,6 +13775,19 @@ fn proof_slot_packages_reach_their_decided_verdicts() {
 #[test]
 fn proof_strategy_packages_reach_their_verdicts() {
     assert_eq!(packages_reach_their_verdicts("proof-strategies", &[]), 70);
+}
+
+/// The examples of `x.*` (RFC 0148), each checked the same way. An unsized
+/// type argument is not refused yet anywhere (`gen.unsized`).
+#[test]
+fn deref_packages_reach_their_verdicts() {
+    let pending = [
+        // an element of a constant, read in place (RFC 0138, step 3)
+        "constant.accept.json",
+        // which type parameters stand for an unsized type (P0263)
+        "target-size.reject.json",
+    ];
+    assert_eq!(packages_reach_their_verdicts("deref", &pending), 41);
 }
 
 /// The examples of what a loop forgets (RFC 0132), each checked the same

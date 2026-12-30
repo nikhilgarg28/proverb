@@ -1,7 +1,7 @@
 //! What a session remembers of the file system. A request asks it again
 //! only about what can have changed: the time stamp of each file that it
 //! read, and of each directory that it looked for a file in.
-use std::collections::{HashMap, HashSet};
+use proverb_syntax::hash::{FastMap, FastSet};
 use std::ffi::{OsStr, OsString};
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -9,7 +9,7 @@ use std::{fs, io};
 
 /// How coarse a file system's clock may be. Something that changed less
 /// than this before it was read can change again and keep its time stamp.
-const SETTLED: Duration = Duration::from_secs(2);
+pub(super) const SETTLED: Duration = Duration::from_secs(2);
 
 /// What identifies one state of a file or a directory.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -74,22 +74,22 @@ impl Seen {
 pub(super) struct Paths {
     exists: Answers<bool>,
     canonical: Answers<PathBuf>,
-    directories: HashMap<PathBuf, Directory>,
+    directories: FastMap<PathBuf, Directory>,
     /// Another number whenever an answer became another one.
     revision: u64,
     checked: bool,
 }
 
 struct Answers<T> {
-    watched: HashMap<PathBuf, T>,
-    others: HashMap<PathBuf, T>,
+    watched: FastMap<PathBuf, T>,
+    others: FastMap<PathBuf, T>,
 }
 
 impl<T> Default for Answers<T> {
     fn default() -> Self {
         Self {
-            watched: HashMap::new(),
-            others: HashMap::new(),
+            watched: FastMap::default(),
+            others: FastMap::default(),
         }
     }
 }
@@ -137,9 +137,9 @@ impl<T: Clone + PartialEq> Answers<T> {
 /// A directory when it was read.
 struct Directory {
     seen: Seen,
-    entries: HashMap<OsString, Entry>,
+    entries: FastMap<OsString, Entry>,
     /// the names that were looked for in it
-    asked: HashSet<OsString>,
+    asked: FastSet<OsString>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -172,7 +172,7 @@ impl Directory {
         Ok(Self {
             seen,
             entries: entries.collect::<io::Result<_>>()?,
-            asked: HashSet::new(),
+            asked: FastSet::default(),
         })
     }
 

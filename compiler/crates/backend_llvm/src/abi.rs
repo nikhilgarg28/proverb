@@ -1,3 +1,4 @@
+use proverb_codegen::c_call::{self, Convention, Passing};
 use proverb_codegen::native_layout::{self, Layout, WordKind, words};
 use proverb_erase::*;
 
@@ -37,7 +38,15 @@ pub(crate) enum Pass {
     ForeignSlice,
     /// A small value between Proverb functions.
     Words(Vec<Word>),
-    Chunks(usize),
+    /// A small struct in C, as words of 8 bytes behind registers that stay
+    /// unused (`c_call::Pass::Words`).
+    Chunks {
+        count: usize,
+        skipped: usize,
+    },
+    /// In C, the address of a copy that the callee may write to.
+    Copy,
+    /// In C, a copy on the stack.
     Stack(u32),
 }
 #[derive(Clone)]
@@ -87,83 +96,30 @@ pub(crate) fn together(words: &[Word]) -> String {
     }
 }
 impl Abi {
-    /// `foreign`: C calls it or is called, so a borrow is an address even where
-    /// the type has no bytes (`foreign.borrow`, `foreign.callback`).
-    pub fn new(
-        p: &Program,
-        layouts: &[Layout],
-        params: &[(Mode, TypeId)],
-        result: TypeId,
-        foreign: bool,
-    ) -> Self {
-        let extension = |t: TypeId| {
-            if foreign {
-                match p.types[t.0] {
-                    Type::Bool
-                    | Type::Integer {
-                        bits: 8 | 16,
-                        signed: false,
-                    } => "zeroext ",
-                    Type::Integer {
-                        bits: 8 | 16,
-                        signed: true,
-                    } => "signext ",
-                    _ => "",
-                }
-            } else {
-                ""
-            }
-        };
-        let ret_ext = extension(result);
+    /// How functions of the program call each other.
+    pub fn new(p: &Program, layouts: &[Layout], params: &[(Mode, TypeId)], result: TypeId) -> Self {
         let size = layouts[result.0].size;
         let alignment = layouts[result.0].align;
         let result = if size == 0 {
             Pass::Void
         } else if let Some(s) = scalar(p, result) {
             Pass::Scalar(s)
-        } else if foreign && matches!(p.types[result.0], Type::Slice(_)) {
-            Pass::ForeignSlice
-        } else if foreign && size <= 16 {
-            Pass::Chunks(size.div_ceil(8) as usize)
-        } else if foreign {
-            Pass::Pointer
         } else {
             small(p, layouts, result)
         };
         let borrowed_slice =
             |mode, t: TypeId| mode != Mode::Value && matches!(p.types[t.0], Type::Slice(_));
-        let mut gprs = usize::from(matches!(result, Pass::Pointer));
         let args: Vec<Pass> = params
             .iter()
             .map(|&(mode, t)| {
-                if p.zero_sized(t) && !(foreign && mode != Mode::Value) {
-                    return Pass::Void;
-                }
-                if borrowed_slice(mode, t) {
-                    if !foreign {
-                        return Pass::Slice(length_end(p, layouts, t));
-                    }
-                    gprs = (gprs + 2).min(6);
-                    return Pass::ForeignSlice;
-                }
-                if mode != Mode::Value || scalar(p, t).is_some() {
-                    gprs = (gprs + 1).min(6);
-                    return Pass::Scalar(if mode != Mode::Value {
-                        "ptr".into()
-                    } else {
-                        scalar(p, t).unwrap()
-                    });
-                }
-                if !foreign {
-                    return small(p, layouts, t);
-                }
-                let size = layouts[t.0].size;
-                let n = size.div_ceil(8) as usize;
-                if size <= 16 && gprs + n <= 6 {
-                    gprs += n;
-                    Pass::Chunks(n)
+                if p.zero_sized(t) {
+                    Pass::Void
+                } else if borrowed_slice(mode, t) {
+                    Pass::Slice(length_end(p, layouts, t))
+                } else if mode != Mode::Value {
+                    Pass::Scalar("ptr".into())
                 } else {
-                    Pass::Stack(size)
+                    scalar(p, t).map_or_else(|| small(p, layouts, t), Pass::Scalar)
                 }
             })
             .collect();
@@ -178,8 +134,8 @@ impl Abi {
         let arg_ext = params
             .iter()
             .map(|&(mode, t)| match mode {
-                Mode::Value => extension(t).to_string(),
-                _ if foreign || p.is_foreign_object(t) => String::new(),
+                Mode::Value => String::new(),
+                _ if p.is_foreign_object(t) => String::new(),
                 // The place of a `static mut` is written behind its `&`, and
                 // anyone can name it (`static.mut.handle`).
                 Mode::Shared if p.shared_writes(t) => {
@@ -199,11 +155,68 @@ impl Abi {
         Self {
             args,
             result,
-            foreign,
+            foreign: false,
             size,
             align: alignment,
             arg_ext,
-            ret_ext,
+            ret_ext: "",
+        }
+    }
+    /// How C calls the function, or the function calls C, on this machine
+    /// ([`Passing`]). A parameter or result is passed as the value C sees for
+    /// it (`Program::c_value`).
+    fn c(p: &Program, layouts: &[Layout], f: &Function) -> Self {
+        let convention = Convention::host().expect("a platform that this backend knows");
+        let passing = Passing::new(convention, p, layouts, f);
+        let pass = |pass, mode, t| match pass {
+            c_call::Pass::Void => Pass::Void,
+            c_call::Pass::Scalar if mode == Mode::Value => {
+                Pass::Scalar(scalar(p, t).expect("a scalar"))
+            }
+            c_call::Pass::Scalar => Pass::Scalar("ptr".into()),
+            c_call::Pass::Slice => Pass::ForeignSlice,
+            c_call::Pass::Words { count, skipped } => Pass::Chunks { count, skipped },
+            c_call::Pass::Stack(size) => Pass::Stack(size),
+            c_call::Pass::Address => Pass::Copy,
+        };
+        // What the giver of a small number fills the rest of its register with.
+        let extension = |t: TypeId| match p.types[t.0] {
+            Type::Bool
+            | Type::Integer {
+                bits: 8 | 16,
+                signed: false,
+            } => "zeroext ",
+            Type::Integer {
+                bits: 8 | 16,
+                signed: true,
+            } => "signext ",
+            _ => "",
+        };
+        let (args, arg_ext) = (f.c_params().iter().zip(passing.args))
+            .map(|(a, how)| {
+                let t = c_call::seen(p, a.mode, f.locals[a.local.0].ty);
+                let ext = match a.mode {
+                    Mode::Value if convention.extends_arguments() => extension(t),
+                    _ => "",
+                };
+                (pass(how, a.mode, t), ext.to_string())
+            })
+            .unzip();
+        let result = p.c_value(f.result).1;
+        Self {
+            args,
+            result: match pass(passing.result, Mode::Value, result) {
+                Pass::Copy => Pass::Pointer,
+                other => other,
+            },
+            foreign: true,
+            size: layouts[result.0].size,
+            align: layouts[result.0].align,
+            arg_ext,
+            ret_ext: match convention.extends_results() {
+                true => extension(result),
+                false => "",
+            },
         }
     }
     /// The ABI of a call through a pointer of the type `fn(params) -> result`,
@@ -215,39 +228,27 @@ impl Abi {
         params: &[(Mode, TypeId)],
         result: TypeId,
     ) -> Self {
-        let mut abi = Self::new(p, layouts, params, result, false);
+        let mut abi = Self::new(p, layouts, params, result);
         abi.arg_ext.iter_mut().for_each(overlapping);
         abi
     }
-    /// A function of the C ABI passes a parameter or result as the value C
-    /// sees for it (`Program::c_value`).
     pub fn function(p: &Program, layouts: &[Layout], id: usize, foreign: bool) -> Self {
         let f = &p.functions[id];
-        let passed = |mode: Mode, t: TypeId| match mode {
-            Mode::Value if foreign => p.c_value(t).1,
-            _ => t,
-        };
-        let params = if foreign { f.c_params() } else { &f.params };
-        let mut abi = Self::new(
-            p,
-            layouts,
-            &params
-                .iter()
-                .map(|a| (a.mode, passed(a.mode, f.locals[a.local.0].ty)))
-                .collect::<Vec<_>>(),
-            passed(Mode::Value, f.result),
-            foreign,
-        );
-        if !foreign {
-            for (a, ext) in f.params.iter().zip(&mut abi.arg_ext) {
-                if !a.apart {
-                    overlapping(ext);
-                }
-                if let Some(limits) = a.limits
-                    && let Some(bits) = p.types[f.locals[a.local.0].ty.0].unsigned_bits()
-                {
-                    *ext = range(bits, limits);
-                }
+        if foreign {
+            return Self::c(p, layouts, f);
+        }
+        let params = (f.params.iter())
+            .map(|a| (a.mode, f.locals[a.local.0].ty))
+            .collect::<Vec<_>>();
+        let mut abi = Self::new(p, layouts, &params, f.result);
+        for (a, ext) in f.params.iter().zip(&mut abi.arg_ext) {
+            if !a.apart {
+                overlapping(ext);
+            }
+            if let Some(limits) = a.limits
+                && let Some(bits) = p.types[f.locals[a.local.0].ty.0].unsigned_bits()
+            {
+                *ext = range(bits, limits);
             }
         }
         abi
@@ -260,8 +261,8 @@ impl Abi {
     pub fn ret(&self) -> String {
         match &self.result {
             Pass::Scalar(s) => format!("{}{s}", self.ret_ext),
-            Pass::Chunks(1) => "i64".into(),
-            Pass::Chunks(2) => "{ i64, i64 }".into(),
+            Pass::Chunks { count: 1, .. } => "i64".into(),
+            Pass::Chunks { count: 2, .. } => "{ i64, i64 }".into(),
             Pass::ForeignSlice => "{ ptr, i64 }".into(),
             Pass::Words(words) => together(words),
             Pass::Void | Pass::Pointer => "void".into(),
@@ -281,7 +282,7 @@ impl Abi {
             match a {
                 Pass::Void => (),
                 Pass::Scalar(s) => ps.push(format!("{s} {ext}").trim().into()),
-                Pass::Pointer => ps.push("ptr".into()),
+                Pass::Pointer | Pass::Copy => ps.push("ptr".into()),
                 Pass::Slice(end) => {
                     ps.push(format!("ptr {ext}"));
                     ps.push(match end {
@@ -291,7 +292,9 @@ impl Abi {
                 }
                 Pass::ForeignSlice => ps.extend(["ptr".into(), "i64".into()]),
                 Pass::Words(words) => ps.extend(words.iter().map(|w| w.ty.clone())),
-                Pass::Chunks(n) => ps.extend((0..*n).map(|_| "i64".into())),
+                Pass::Chunks { count, skipped } => {
+                    ps.extend((0..skipped + count).map(|_| "i64".into()))
+                }
                 Pass::Stack(n) => ps.push(format!("ptr byval([{n} x i8]) align 8")),
             }
         }

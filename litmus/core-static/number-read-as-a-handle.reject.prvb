@@ -1,0 +1,17 @@
+//~ question: Is the record of a number in memory the record of a handle to that number?
+//~ spec: core.syntax.types, types.static, mach.type
+//~ rfc: 0161
+
+use foundation::logical::Snap;
+use foundation::typed::rec_of;
+
+// to proofs a handle is the value that it leads to
+logic fn same(v: Snap<u64>, h: Snap<Static<u64>>, e: @(v === h)) -> @(
+    rec_of<u64>(v, false) === rec_of<Static<u64>>(h, false)
+) {
+    _ //~ error[P0312]: no fact in scope proves what this needs
+}
+
+fn main() -> u32 { 0 }
+
+//~ if-run: a program could take the number 20 out of memory as a handle, and read address 20

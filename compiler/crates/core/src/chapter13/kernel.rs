@@ -3336,23 +3336,29 @@ pub fn impls_overlap(i: &super::Impl, j: &super::Impl) -> bool {
     if i.r#trait != j.r#trait {
         return false;
     }
-    let ren: Vec<(Name, Ty)> = j
-        .type_params
-        .iter()
-        .map(|q| {
-            let apart = TyParam {
-                name: format!("{}'", q.name).into(),
-                ..q.clone()
-            };
-            (q.name, apart.arg())
-        })
-        .collect();
-    let vars: Vec<Name> = i
-        .type_params
-        .iter()
-        .map(|q| q.name)
-        .chain(j.type_params.iter().map(|q| format!("{}'", q.name).into()))
-        .collect();
+    // The PR's rule: a suffix of primes longer than any binder of `i`,
+    // so that no renamed binder of `j` can meet one of `i`'s.
+    let suffix = if i.type_params.iter().any(|q| q.name.ends_with('\'')) {
+        let longest = i
+            .type_params
+            .iter()
+            .map(|q| q.name.chars().count())
+            .max()
+            .unwrap_or(0);
+        Cow::Owned("'".repeat(longest + 1))
+    } else {
+        Cow::Borrowed("'")
+    };
+    let mut vars: Vec<Name> = i.type_params.iter().map(|q| q.name).collect();
+    let mut ren: Vec<(Name, Ty)> = Vec::with_capacity(j.type_params.len());
+    for q in &j.type_params {
+        let apart = TyParam {
+            name: format!("{}{suffix}", q.name).into(),
+            ..q.clone()
+        };
+        vars.push(apart.name);
+        ren.push((q.name, apart.arg()));
+    }
     let head = |m: &super::Impl| -> Vec<Ty> {
         std::iter::once(m.ty.clone())
             .chain(m.args.iter().cloned())
@@ -4226,7 +4232,7 @@ impl<'p> Impls<'p, '_> {
     /// of supertraits from it to the first such bound, breadth first, each
     /// supertrait at its arguments: a trait applied at two argument lists
     /// is two bounds. No implementation is consulted. As in
-    /// `Kernel.Program.closureAt`, a cycle of supertraits stops at the fuel
+    /// `Kernel.Program.closureAt`, the depth limit counts edges on a path
     /// (`Kernel.Program.pathTo`, `core.check.evidence`).
     pub fn path_to<C: Supertraits>(
         &self,
@@ -4238,12 +4244,11 @@ impl<'p> Impls<'p, '_> {
         bs.iter().enumerate().find_map(|(k, b)| {
             let mut todo = std::collections::VecDeque::from([(b.clone(), vec![])]);
             let mut seen: Vec<Bound> = vec![];
-            for _ in 0..self.program.traits.len() + 1 {
-                let (b, via) = todo.pop_front()?;
+            while let Some((b, via)) = todo.pop_front() {
                 if found(cx, &b) {
                     return Some((k, via));
                 }
-                if seen.contains(&b) {
+                if via.len() >= self.program.traits.len() || seen.contains(&b) {
                     continue;
                 }
                 if let Some(tr) = declared(&self.program.traits, &b.r#trait) {
@@ -7133,7 +7138,9 @@ impl<'p> Kernel<'p> {
                     }
                     let r = match m {
                         Some(m) => m,
-                        None => self.image_within(st, next, &elems[i]),
+                        // a component with neither leaves the tuple with no
+                        // model
+                        None => self.shape_within(st, next, &elems[i])?.as_type(st),
                     };
                     if super::terms::bound_below(st, r, i as u32, 0) {
                         return None;
@@ -7180,7 +7187,10 @@ impl<'p> Kernel<'p> {
     fn model_image_within(&self, st: &mut Store, at: &Within<'_>, t: &Ty) -> Tm {
         match self.model_within(st, at, t) {
             Some(m) => m,
-            None => self.image_within(st, at, t),
+            None => match self.shape_within(st, at, t) {
+                Some(s) => s.as_type(st),
+                None => c(st, "Nat", &[]),
+            },
         }
     }
 
@@ -7746,25 +7756,32 @@ impl<'p> Kernel<'p> {
         {
             return true;
         }
-        // A function pointer or an opaque runtime declaration may
-        // have no logical representation. It has no universe argument
-        // to supply. Never discard a supplied image that fails to type.
-        let shape = self.shape_of_ty(st, t);
-        let model = self.model_of_ty(st, t);
-        if shape.is_none() && model.is_none() {
-            return match t {
+        // A function pointer, and what holds one, has no snapshot type, so
+        // no term is given for it. The same goes for a model that would name
+        // one. A tuple, an array and a slice then answer for their parts. The
+        // arguments of a declared type are checked where it is written.
+        // Never discard a supplied image that fails to type.
+        let snap = self.shape_of_ty(st, t).map(|s| s.as_type(st));
+        let model = (self.model_of_ty(st, t))
+            .filter(|m| snap.is_some() || !super::terms::any_unrepresented(st, *m));
+        let parts = snap.is_some()
+            || match t {
                 Ty::FnPtr { .. } | Ty::ExternFn { .. } => true,
                 Ty::Named { name, .. } => {
                     declared(&self.program.structs, name).is_some()
                         || declared(&self.program.enums, name).is_some()
                 }
+                Ty::Tuple { elems, .. } => {
+                    elems.iter().all(|t| self.type_level_ok(st, l, t, marked))
+                }
+                Ty::Array { elem, .. } | Ty::Slice { elem } => {
+                    self.type_level_ok(st, l, elem, marked)
+                }
                 _ => false,
             };
-        }
-        let snap = self.image(st, t);
-        std::iter::once(snap)
-            .chain(model)
-            .all(|a| self.sort_of(st, l, &a).is_some_and(|u| marked || u <= 1))
+        parts
+            && (snap.into_iter().chain(model))
+                .all(|a| self.sort_of(st, l, &a).is_some_and(|u| marked || u <= 1))
     }
 
     // An interface abstracts the model variables, in receiver, argument

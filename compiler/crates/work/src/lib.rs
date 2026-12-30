@@ -5,11 +5,15 @@ mod indexed;
 pub use indexed::{for_each_mut, map_items, try_for_each_index};
 use std::any::Any;
 use std::collections::VecDeque;
-use std::sync::{Condvar, Mutex, MutexGuard};
+use std::sync::{Condvar, Mutex, MutexGuard, OnceLock};
 
+/// The threads that a pass asked to use `threads` has, where 0 is one for
+/// each core.
 pub fn workers(threads: usize) -> usize {
+    /// Asking reads several files of the system on Linux, and each pass asks.
+    static CORES: OnceLock<usize> = OnceLock::new();
     match threads {
-        0 => std::thread::available_parallelism().map_or(1, |n| n.get()),
+        0 => *CORES.get_or_init(|| std::thread::available_parallelism().map_or(1, usize::from)),
         n => n,
     }
 }

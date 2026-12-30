@@ -889,6 +889,16 @@ mod tests {
         );
         assert_eq!(about(&f.check()), 0, "{:?}", f.check().errors);
 
+        // what the error says to do counts too
+        f.put(
+            at,
+            &case(
+                "fn f(b: Box<u32>) -> u32 { *b }",
+                r#"{"path":"app/main.prvb","contains":"write `b.*`","stage":"syntax"}"#,
+            ),
+        );
+        assert_eq!(about(&f.check()), 0, "{:?}", f.check().errors);
+
         f.put(
             at,
             &case(
