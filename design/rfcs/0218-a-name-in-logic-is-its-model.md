@@ -1,6 +1,6 @@
 # RFC 0218: a name in logic is its model
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/capture-in-logic.md
 - **Supersedes:** none
 
@@ -44,7 +44,7 @@ A value that is already logical, such as a parameter `s: Snap<T>` of a logic fn,
 
 **Method calls** (`logic.method.lookup`). Only logic fns are candidates. First the methods of the written type that take what is written, then the methods of the model.
 A runtime method of the same name no longer hides the model's method. A value that is already a snapshot keeps finding `T`'s snapshot methods. Where the type has
-a snapshot method `m` and the model has an `m` too, `x.m()` is rejected and the writer says which is meant. A generic call `snap!(x).m()` finds the trait's method, which today is refused (P0203).
+a snapshot method `m` and the model has an `m` too, what is written decides: `x.m()` is the model's and `snap!(x).m()` the snapshot's. A generic call `snap!(x).m()` finds the trait's method, which today is refused (P0203).
 
 A method declared on a type with a declared model, with bare `self`, stays a method of that type: `impl Vec { logic fn total(self) }` is found by `v.total()`, and `self` is a `List`
 inside it. The `List` does not gain the method.
@@ -54,6 +54,11 @@ inside it. The `List` does not gain the method.
 **Migration.** The change and the edits land together: std, foundation and the examples are fixed in the build, and there is no period in which both forms are accepted.
 A trial that logged each silent switch found about 600 places in std, most of them receivers: `self.slot()` becomes `snap!(self).slot()`, `g.slots()` becomes `snap!(g).slots()`,
 and `s.bytes()` becomes `snap!(s).bytes()`. In a sample of 240 litmus programs 3 had one. That count is low: checking stops at a program's first error.
+**Calls that change meaning.** Today `x.m()` calls the type's method `m` even where that method takes a snapshot. Where the model has an `m` too, the same text
+now calls the model's, with no error. No call in std, foundation or the examples does this: a search by method name found none where a type's snapshot
+method and its model's method share a name. `List::len` is new and no snapshot method is named `len`. The build checks this again with the compiler and names
+each such call in its pull request. A program outside the repository that has one changes meaning; the owner chose this on 2026-12-30.
+
 Decided examples that rely on the switch, such as `litmus/perm-struct/logic-typed-receiver.accept.prvb`, change with the owner's `expectation-change` label.
 
 ## Rules
@@ -70,7 +75,7 @@ The proposed text is in [chapter 218](../../spec/218-proposed-capture.md).
 | Area | Effect |
 |---|---|
 | Types and interfaces | Signatures are unchanged. Only what a call site accepts changes. |
-| Contracts, logic and proofs | What could be said before can still be said, written out. A call that would now find another method is rejected, not redirected. Proof search is unchanged. |
+| Contracts, logic and proofs | What could be said before can still be said, written out. One kind of call now finds another method (see Migration). Proof search is unchanged. |
 | Ownership and permissions | None. Capture never yields a permission (`logic.capture.perm`). |
 | Erasure and runtime behavior | None. |
 | Modules, compilation and caching | Method lookup in logic reads the model type's implementations too. |
@@ -91,7 +96,7 @@ Verus reads a runtime value in specifications through an explicit view, `v@`. Cr
 
 ## Unresolved questions
 
-The choices are in [the issue](../../issues/capture-in-logic.md), with a recommendation for each. They block acceptance, not the rest of the text.
+None. The owner's choices are in [the issue](../../issues/capture-in-logic.md).
 
 **Build order**, once accepted: the Lean model of type checking; lookup in the compiler (the model's methods, and `snap!(x).m()` on a type parameter); `List::len`;
 the edits to std, foundation and examples; then the rejection, with its message and fix. Each step is checked by the Lean comparison and the suites. None has run.

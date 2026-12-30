@@ -5,6 +5,13 @@ only the current rules; the history lives here.
 
 ## 2026-12-30
 
+### A name in logic is its model (RFC 0218, accepted)
+
+- In logical code a name is the model of its value in every position, and only `snap!` asks for the snapshot (`logic.capture.written`). The type that a
+  parameter or a receiver expects no longer switches it (`logic.fn.signature`).
+- A method call finds the model's logic methods too, so `v.len()` works on a `Vec` (`logic.method.lookup`).
+- Where a type's snapshot method and its model's method share a name, `x.m()` now calls the model's.
+
 ### A constant of a type parameter as a length (RFC 0213, accepted)
 
 - A const argument in the core may be a constant that names a generic parameter, such as `C::BLOCK` in `[u8; C::BLOCK]`

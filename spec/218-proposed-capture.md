@@ -1,7 +1,8 @@
-# 218. Proposed: a name in logic is its model
+# 218. Proposed: a name in logic is its model (RFC 0218)
 
-[RFC 0218](../design/rfcs/0218-a-name-in-logic-is-its-model.md) proposes this
-chapter. Nothing here binds until it is accepted.
+**Every rule in this chapter is from
+[RFC 0218](../design/rfcs/0218-a-name-in-logic-is-its-model.md), which the owner
+accepted on 2026-12-30. It is not built on main yet.**
 
 ## Capture
 
@@ -52,12 +53,11 @@ as `snap!(..)` of a `T` is. This rule doesn't change what any other logical
 value finds: `self` in a method with bare `self` keeps the methods of
 `Self`.
 
-`x.m()` is rejected when `m` of the type of `x` takes a snapshot and only
-the model has a method `m` that takes `x`. The message asks for
-`snap!(x).m()`, or for the model's method by its path, as `List::m(x)`, so
-a call never changes to another method without a word. When neither place
-has a candidate and the type has an `m` that takes the other form, the
-message says which form to write.
+So where both the type of `x` and its model have a method `m`, what is
+written decides: `x.m()` calls the model's `m` if the type's `m` takes only a
+snapshot, and `snap!(x).m()` calls the snapshot one. When neither place has a
+candidate and the type has an `m` that takes the other form, the message says
+which form to write.
 
 ## Changes to accepted rules
 
