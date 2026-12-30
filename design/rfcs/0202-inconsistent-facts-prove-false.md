@@ -91,8 +91,10 @@ Add to `logic.hole.fact`:
 > Facts that contradict each other prove the goal `False` and no other
 > goal. A fact of type proposition `False` in scope has the same effect.
 > This is decided by the facts in scope where the hole stands, before the
-> hole takes a case or introduces a premise. A contradiction that needs
-> the assumption of such a case or premise closes that case. The rule
+> hole takes a case or introduces a premise. If a proof strategy opens
+> named functions, the facts are read with those functions opened.
+> A contradiction that needs the assumption of a case or premise
+> introduced by search closes that case. The rule
 > applies to explicit and implicit holes.
 
 Replace the constructor sentence of `logic.hole.fact`:
@@ -125,18 +127,6 @@ Add to `elab.hole`:
 
 > A hole introduced by elaboration uses the same rules for inconsistent
 > facts as a written hole (`logic.hole.fact`).
-
-## Rules
-
-| Rule | Examples |
-|---|---|
-| `logic.hole.fact` | `litmus-packages/inconsistent-facts/source-scope.reject.json`, `litmus-packages/inconsistent-facts/false-fact.reject.json`, `litmus-packages/inconsistent-facts/explicit-unreachable.accept.json`, `litmus-packages/inconsistent-facts/opened-by-hole.accept.json` |
-| `elab.hole` | `litmus-packages/inconsistent-facts/implicit-separation.reject.json`, `litmus-packages/inconsistent-facts/avoided-separation.accept.json` |
-| `logic.hole.ruled-out` | `litmus-packages/inconsistent-facts/opened-by-hole.accept.json`, `litmus-packages/inconsistent-facts/unrelated-disjunction.reject.json` |
-
-The rules for opening internal cases and recognizing equal terms are
-retained. `litmus-packages/inconsistent-facts/opened-by-hole.accept.json`
-exercises the retained case and implication rules.
 
 ### Standard library cost
 
@@ -276,6 +266,18 @@ premise, the case opened by the hole, and a directly known fact in an
 inconsistent scope. It rejected the unrelated disjunction and the
 implicit separation hole. The monitored change is paused for review of
 the migration size. No existing decided example is edited here.
+
+## Rules
+
+| Rule | Examples |
+|---|---|
+| `logic.hole.fact` | `litmus-packages/inconsistent-facts/source-scope.reject.json`, `litmus-packages/inconsistent-facts/false-fact.reject.json`, `litmus-packages/inconsistent-facts/explicit-unreachable.accept.json`, `litmus-packages/inconsistent-facts/opened-by-hole.accept.json`, `litmus-packages/inconsistent-facts/denied-premise.accept.json`, `litmus-packages/inconsistent-facts/constructor-premise.accept.json`, `litmus-packages/inconsistent-facts/disjunction-premise.accept.json`, `litmus-packages/inconsistent-facts/bound-hypotheses.accept.json` |
+| `elab.hole` | `litmus-packages/inconsistent-facts/implicit-separation.reject.json`, `litmus-packages/inconsistent-facts/avoided-separation.accept.json` |
+| `logic.hole.ruled-out` | `litmus-packages/inconsistent-facts/opened-by-hole.accept.json`, `litmus-packages/inconsistent-facts/unrelated-disjunction.reject.json` |
+
+The rules for opening internal cases and recognizing equal terms are
+retained. `litmus-packages/inconsistent-facts/opened-by-hole.accept.json`
+exercises the retained case and implication rules.
 
 ## Interactions
 
