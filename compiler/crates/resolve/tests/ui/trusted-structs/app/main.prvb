@@ -1,0 +1,23 @@
+import c "list.h" {
+    pub trusted "a list keeps nothing outside itself"
+    struct list;
+
+    trusted " \t"
+    struct blank;
+}
+
+trusted "a table keeps nothing outside itself"
+struct Table {
+    rows: u32,
+}
+
+fn local() {
+    import c "key.h" {
+        trusted "a key is one block of memory"
+        struct key {
+            bits: i32,
+        }
+    }
+    trusted "not foreign"
+    struct Row(u32);
+}

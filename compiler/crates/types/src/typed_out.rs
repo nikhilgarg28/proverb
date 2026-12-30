@@ -189,7 +189,14 @@ pub fn fn_path(resolved: &Resolved, sigs: &Sigs, id: FnId) -> String {
                 proverb_resolve::lang_attr(file.parsed.tree.node(f.node), &file.text)
             && matches!(
                 item.as_str(),
-                "ref.deref" | "ref_mut.deref" | "ref_mut.deref_mut" | "ref_mut.freeze"
+                "ref.deref"
+                    | "ref_mut.deref"
+                    | "ref_mut.deref_mut"
+                    | "ref_mut.freeze"
+                    | "foreign.get"
+                    | "foreign.get_mut"
+                    | "c.str.from_bytes"
+                    | "c.str.first_bytes"
             )
         {
             return format!("${item}");
@@ -350,7 +357,7 @@ pub fn emit_trait(resolved: &Resolved, sigs: &Sigs, id: ItemId) -> R<t::TypedDec
             _ => own.push(b.clone()),
         }
     }
-    let (mut type_params, wheres) = e.type_params(decl, &scope, &own, false)?;
+    let (mut type_params, wheres) = e.type_params(decl, &scope, &own, None, false)?;
     type_params.remove(0);
     let mut assoc_decls = Vec::new();
     for a in &tr.associated {
@@ -481,7 +488,8 @@ pub fn emit_impl(
     let path = e.path(impl_path(resolved, sigs, id));
     // its logical parameters: locals, which its types name
     let indices = e.logical_indices(decl, &imp.generics, &imp.logical_tys)?;
-    let (mut type_params, mut wheres) = e.type_params(decl, &imp.generics, &imp.bounds, true)?;
+    let (mut type_params, mut wheres) =
+        e.type_params(decl, &imp.generics, &imp.bounds, Some(imp.self_ty), true)?;
     let projections = crate::items::impl_projected(sigs, imp);
     let aliases = e.hide_projections(decl, &projections, &[], &mut type_params, &mut wheres)?;
     // a derived trait's one implementation: its functions are called
@@ -1514,10 +1522,7 @@ impl<'a> Emit<'a> {
             Kind::Entry(..) => {
                 return unsupported(at, "an entry outside a function pointer");
             }
-            Kind::FnPtr(_, _, true) => {
-                return unsupported(at, "an `extern fn` pointer type");
-            }
-            Kind::FnPtr(l, r, false) => self.pointer_ty(at, l, r, args)?,
+            Kind::FnPtr(l, r, ext) => self.pointer_ty(at, (l, r, ext), args)?,
             Kind::Tuple(l) => {
                 // its parts' `Component(0, _)` name its own components,
                 // which have no declarations here
@@ -1958,7 +1963,8 @@ impl<'a> Emit<'a> {
             let local = self.declare(tree.node(g.decl), &g.name, ty, false);
             generic.push((local, None));
         }
-        let (mut type_params, mut wheres) = self.type_params(decl, &f.generics, &f.bounds, true)?;
+        let (mut type_params, mut wheres) =
+            self.type_params(decl, &f.generics, &f.bounds, f.self_ty, true)?;
         // the implementation's come first, after its own parameters: each
         // of its functions takes the parameters it has
         let of_impl = f.owner.map_or(0, |id| {
@@ -2005,6 +2011,7 @@ impl<'a> Emit<'a> {
                     maybe_local: true,
                     copy: false,
                     logical: false,
+                    maybe_foreign: false,
                     r#const: false,
                 });
             }
@@ -2220,7 +2227,7 @@ impl<'a> Emit<'a> {
                 // marked `#[attr(Erase)]`
                 erased: false,
                 erase: f.erase,
-                c_abi: decl.child(K::Extern).is_some(),
+                c_abi: decl.child(K::Extern).is_some() || crate::objects::imported(decl),
                 constant: f.logic && decl.kind() == K::ConstItem,
                 open: f.open,
             },
@@ -2687,6 +2694,7 @@ impl<'a> Emit<'a> {
                 maybe_local: declared.is_some_and(|a| !a.send),
                 copy: copy.contains(&projection),
                 logical: false,
+                maybe_foreign: false,
                 r#const: false,
             });
             aliases.push((id, param));
@@ -2695,12 +2703,14 @@ impl<'a> Emit<'a> {
     }
 
     /// The type parameters in scope, each with the bounds whose receiver
-    /// it is, in declaration order.
+    /// it is, in declaration order. `self_ty` is the type that the
+    /// declaration is an implementation for, or a part of one.
     fn type_params(
         &mut self,
         decl: Node<'_>,
         generics: &[crate::items::Generic],
         bounds: &[crate::items::TraitApplication],
+        self_ty: Option<crate::ty::Ty>,
         logical_ok: bool,
     ) -> R<(Vec<t::TyParam>, Vec<t::WhereBound>)> {
         let mut type_params = Vec::new();
@@ -2734,6 +2744,8 @@ impl<'a> Emit<'a> {
                 maybe_local: g.maybe_local,
                 copy: g.copy,
                 logical: g.logical,
+                maybe_foreign: self_ty
+                    .is_some_and(|t| crate::objects::may_stand_for(self.sigs, t, i as u32)),
                 r#const: g.kind == GenericKind::Const,
             });
         }
@@ -7544,10 +7556,7 @@ impl<'a> Emit<'a> {
             });
         }
         // through a function pointer (`fn.pointer.call`)
-        if let Some((f, params, ext)) = self.pointer_callee(n) {
-            if ext {
-                return unsupported(n, "a call through an `extern fn` pointer");
-            }
+        if let Some((f, params)) = self.pointer_callee(n) {
             return self.call_pointer(n, f, params);
         }
         let (sig, callee) = self.callee(n)?;
@@ -8055,7 +8064,7 @@ pub fn emit_prop(
     if sig.generics.iter().any(|g| g.kind != GenericKind::Type) {
         return unsupported(decl, "a proposition with a logical parameter in `<..>`");
     }
-    let (type_params, wheres) = e.type_params(decl, &sig.generics, &sig.bounds, true)?;
+    let (type_params, wheres) = e.type_params(decl, &sig.generics, &sig.bounds, None, true)?;
     if !wheres.is_empty() {
         return unsupported(
             decl,
@@ -8215,7 +8224,10 @@ pub fn emit_adt(
     }
     // each parameter with the bounds whose receiver it is (`Asset<C:
     // Charter>`); a bound on another type has no place in a type's tree
-    let (type_params, wheres) = e.type_params(decl, &adt.generics, &adt.bounds, true)?;
+    let (mut type_params, wheres) = e.type_params(decl, &adt.generics, &adt.bounds, None, true)?;
+    if Some(adt.item) == sigs.foreign_adt {
+        type_params.iter_mut().for_each(|p| p.maybe_foreign = true);
+    }
     if !wheres.is_empty() {
         return unsupported(decl, "a type whose `where` bounds are on other types");
     }
@@ -8289,6 +8301,7 @@ pub fn emit_adt(
                 ambient: adt.ambient,
                 align,
                 c_abi: decl.child(K::Extern).is_some(),
+                foreign_object: adt.foreign_object,
                 merged,
                 type_params,
                 indices,
@@ -8325,6 +8338,7 @@ pub fn emit_adt(
             t::DeclKind::Enum(t::EnumDecl {
                 type_params,
                 variants,
+                tag: adt.tag.map(int_ty),
                 logical: adt.logical,
                 copy: adt.copy,
                 linear: adt.not_discard,

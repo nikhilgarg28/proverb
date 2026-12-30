@@ -290,9 +290,6 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                         };
                     }
                     let mode = match self.store.read_kind(p) {
-                        Kind::Lent(..) if ext => {
-                            return Err("source query contains a lent extern parameter".into());
-                        }
                         Kind::Lent(lent, mutable) => {
                             p = lent;
                             if mutable {
@@ -307,7 +304,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                 }
                 let ret = Arc::new(self.encode(r, trait_scope)?);
                 if ext {
-                    model::Ty::ExternFn(params.into_iter().map(|(_, p)| p).collect(), ret)
+                    model::Ty::ExternFn(params.into(), ret)
                 } else {
                     model::Ty::FnPtr(params.into(), ret)
                 }
@@ -789,15 +786,6 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             .adts
             .get(&id)
             .ok_or("unavailable data declaration")?;
-        // a proof or a logical value field (`captured: ModelOf<T>`) holds
-        // nothing at run time and is copied and dropped freely: it adds no
-        // class requirement; a permission field is not represented
-        let holds_nothing = |f: &crate::items::FieldSig| {
-            f.logical && (f.proof || self.sigs.logical_value(self.store.read_kind(f.ty)))
-        };
-        if a.fields.iter().any(|f| f.logical && !holds_nothing(f)) {
-            return Err("unrepresented data class dependencies".into());
-        }
         let node = self.reader.node(a.file, self.reader.item(id).node);
         if node.child(K::Params).is_some() {
             return Err("unrepresented data requirements".into());
@@ -850,7 +838,14 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         let parameters = parameters(&a.generics, false)?;
         let bounds = self.bounds(&a.bounds, false)?;
         let mut fields = vec![];
-        for f in a.fields.iter().filter(|f| !f.logical) {
+        // A proof or a logical value (`captured: ModelOf<T>`) is copied and
+        // dropped freely: it adds no class requirement. Any other logical
+        // field has the classes of its type, as the parameter in
+        // `e: R` with `R: Charter` does.
+        let adds_nothing = |f: &crate::items::FieldSig| {
+            f.logical && (f.proof || self.sigs.logical_value(self.store.read_kind(f.ty)))
+        };
+        for f in a.fields.iter().filter(|f| !adds_nothing(f)) {
             fields.push(self.field(a.file, f.ty)?);
         }
         for v in &a.variants {
@@ -1056,7 +1051,7 @@ fn decode(store: &mut impl Store, sigs: &Sigs, t: &model::Ty, trait_scope: bool)
             decode(store, sigs, n, trait_scope)?,
         ),
         model::Ty::Slice(t) => Kind::Slice(decode(store, sigs, t, trait_scope)?),
-        model::Ty::FnPtr(ps, r) => {
+        model::Ty::FnPtr(ps, r) | model::Ty::ExternFn(ps, r) => {
             let mut params = Vec::with_capacity(ps.len());
             for (slot, p) in ps {
                 let p = decode(store, sigs, p, trait_scope)?;
@@ -1076,15 +1071,8 @@ fn decode(store: &mut impl Store, sigs: &Sigs, t: &model::Ty, trait_scope: bool)
                 });
             }
             let l = store.mk_list(&params);
-            Kind::FnPtr(l, decode(store, sigs, r, trait_scope)?, false)
-        }
-        model::Ty::ExternFn(ps, r) => {
-            let params = ps
-                .iter()
-                .map(|p| decode(store, sigs, p, trait_scope))
-                .collect::<Result<Vec<_>>>()?;
-            let l = store.mk_list(&params);
-            Kind::FnPtr(l, decode(store, sigs, r, trait_scope)?, true)
+            let ext = matches!(t, model::Ty::ExternFn(..));
+            Kind::FnPtr(l, decode(store, sigs, r, trait_scope)?, ext)
         }
         model::Ty::Ptr(t) => {
             let t = decode(store, sigs, t, trait_scope)?;

@@ -9,8 +9,5 @@
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
     "app/src/device.h": "#include <stdint.h>\nuint8_t *device_open(void);\nvoid device_close(uint8_t *at);\n",
     "app/src/lib.prvb": "use std::perm::Fungible;\n\n#[derive(Phantom, !Discard)]\npub struct Open { _seal: () }\n\nimpl Fungible for Open {\n    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ }\n}\n\nimport c \"device.h\" {\n    trusted \"opens the device, or returns null\"\n    fn device_open() -> Option<(at: Ptr<u8>, right: Open)>;\n    trusted \"ends what device_open began\"\n    fn device_close(at: Ptr<u8>) needs(right: Open);\n}\n\npub fn probe() -> bool {\n    match device_open() {\n        Some((at, right)) => { device_close(at); true }\n        None => false,\n    }\n}\n"
-  },
-  "unparsed": {
-    "app/src/lib.prvb": "`import` of foreign code awaits the parser"
   }
 }

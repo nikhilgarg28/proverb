@@ -33,7 +33,7 @@ pub(super) fn any_component(t: &Ty, test: &impl Fn(&Ty) -> bool) -> bool {
             Ty::Array { elem, .. } | Ty::Slice { elem } => visit(elem),
             Ty::Tuple { elems, .. } => elems.iter().any(visit),
             Ty::Named { args, .. } | Ty::Assoc { args, .. } => args.iter().any(visit),
-            Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
+            Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret, .. } => {
                 params.iter().any(visit) || visit(ret)
             }
             _ => false,
@@ -71,7 +71,7 @@ pub(super) fn names(t: &Ty, each: Visit<'_>) {
         Ty::Ptr { target: t } | Ty::Array { elem: t, .. } | Ty::Slice { elem: t } => {
             names(t, each);
         }
-        Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
+        Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret, .. } => {
             params.iter().for_each(|t| names(t, each));
             names(ret, each);
         }
@@ -135,6 +135,8 @@ pub enum RTyKind {
         args: Vec<RTy>,
     },
     FnPtr(Vec<(crate::Mode, RTy)>, RTy),
+    /// The address of a function that foreign code calls.
+    ExternFn(Vec<(crate::Mode, RTy)>, RTy),
     /// `!`: no value exists, so any representation serves; it is `()`.
     Never,
     /// A const argument, which only a struct or an enum holds.
@@ -151,6 +153,11 @@ pub enum RTyKind {
     Record(usize),
     /// Concrete payload and the ordered member tables per hidden type.
     Package(RTy, Vec<Vec<Name>>),
+    /// What foreign code gets for a result of an enum such as `Option`
+    /// (`foreign.result`): a tag of one byte, then the payloads.
+    CResult(RTy),
+    /// The union of the payloads that such a result has.
+    CPayload(RTy),
 }
 
 impl From<RTyKind> for RTy {
@@ -238,8 +245,12 @@ impl RTy {
                 groups.iter().flatten().for_each(|name| each(name));
             }
             RTyKind::Tuple(ts) => ts.iter().for_each(|t| t.names(each)),
-            RTyKind::Ptr(t) | RTyKind::Array(t, _) | RTyKind::Slice(t) => t.names(each),
-            RTyKind::FnPtr(ps, r) => {
+            RTyKind::Ptr(t)
+            | RTyKind::Array(t, _)
+            | RTyKind::Slice(t)
+            | RTyKind::CResult(t)
+            | RTyKind::CPayload(t) => t.names(each),
+            RTyKind::FnPtr(ps, r) | RTyKind::ExternFn(ps, r) => {
                 ps.iter().for_each(|p| p.1.names(each));
                 r.names(each);
             }
@@ -261,11 +272,16 @@ impl RTy {
     pub(crate) fn hides(&self) -> bool {
         match &**self {
             RTyKind::Erased => true,
-            RTyKind::Ptr(t) | RTyKind::Array(t, _) | RTyKind::Slice(t) | RTyKind::Package(t, _) => {
-                t.hides()
-            }
+            RTyKind::Ptr(t)
+            | RTyKind::Array(t, _)
+            | RTyKind::Slice(t)
+            | RTyKind::Package(t, _)
+            | RTyKind::CResult(t)
+            | RTyKind::CPayload(t) => t.hides(),
             RTyKind::Tuple(ts) | RTyKind::Named { args: ts, .. } => ts.iter().any(RTy::hides),
-            RTyKind::FnPtr(ps, r) => ps.iter().any(|(_, t)| t.hides()) || r.hides(),
+            RTyKind::FnPtr(ps, r) | RTyKind::ExternFn(ps, r) => {
+                ps.iter().any(|(_, t)| t.hides()) || r.hides()
+            }
             _ => false,
         }
     }
@@ -406,8 +422,11 @@ impl fmt::Display for RTy {
                 }
                 Ok(())
             }
-            RTyKind::FnPtr(ps, r) => {
-                f.write_str("fn(")?;
+            RTyKind::FnPtr(ps, r) | RTyKind::ExternFn(ps, r) => {
+                f.write_str(match &**self {
+                    RTyKind::ExternFn(..) => "extern fn(",
+                    _ => "fn(",
+                })?;
                 for (i, (m, t)) in ps.iter().enumerate() {
                     if i > 0 {
                         f.write_str(", ")?;
@@ -426,6 +445,8 @@ impl fmt::Display for RTy {
             RTyKind::Erased => f.write_str("_"),
             RTyKind::Table(t) => write!(f, "table {t}"),
             RTyKind::Record(n) => write!(f, "record {n}"),
+            RTyKind::CResult(t) => write!(f, "result {t}"),
+            RTyKind::CPayload(t) => write!(f, "payload {t}"),
             RTyKind::Package(payload, groups) => {
                 let bounds = groups
                     .iter()
@@ -479,7 +500,7 @@ impl<'p> Cx<'p> {
                     && evidence.0.iter().all(|e| self.concrete_evidence(e))
                     && !declared(&self.p.structs, name).is_some_and(|d| d.merged)
             }
-            Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
+            Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret, .. } => {
                 all(params) && self.concrete(ret)
             }
             Ty::Const { arg } => arg.param().is_none(),
@@ -798,7 +819,8 @@ impl<'p> Cx<'p> {
                 params: all(params).into(),
                 ret: Box::new(self.norm_seeing(ret, scope, seen, merged)),
             },
-            Ty::ExternFn { params, ret } => Ty::ExternFn {
+            Ty::ExternFn { modes, params, ret } => Ty::ExternFn {
+                modes: modes.clone(),
                 params: all(params).into(),
                 ret: Box::new(self.norm_seeing(ret, scope, seen, merged)),
             },
@@ -970,15 +992,18 @@ impl<'p> Cx<'p> {
                 }
                 r
             }
-            Ty::FnPtr { modes, params, ret } => RTyKind::FnPtr(
-                modes
+            Ty::FnPtr { modes, params, ret } | Ty::ExternFn { modes, params, ret } => {
+                let params = modes
                     .iter()
                     .map(|m| super::link::mode(*m))
                     .zip(all(params)?)
-                    .collect(),
-                self.rty(ret)?,
-            ),
-            Ty::ExternFn { .. } => return Err(unsupported("a C function pointer")),
+                    .collect();
+                let ret = self.rty(ret)?;
+                match t {
+                    Ty::ExternFn { .. } => RTyKind::ExternFn(params, ret),
+                    _ => RTyKind::FnPtr(params, ret),
+                }
+            }
             Ty::Assoc { .. } => {
                 return Err(unsupported("an associated type with no implementation"));
             }
@@ -1073,7 +1098,7 @@ impl<'p> Cx<'p> {
             }
             Ty::Any { body, .. } => any(std::slice::from_ref(body)),
             Ty::Tuple { elems, .. } => any(elems),
-            Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
+            Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret, .. } => {
                 any(std::slice::from_ref(ret)) || any(params)
             }
             Ty::Named { args, .. } => {

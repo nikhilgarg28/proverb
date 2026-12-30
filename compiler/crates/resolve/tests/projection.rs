@@ -204,21 +204,41 @@ impl Sources for Watched {
     }
 }
 
-#[test]
-fn an_edit_replaces_only_the_modules_of_its_file() {
-    let name = format!("proverb-watched-{}", std::process::id());
-    let dir = std::env::temp_dir().join(name);
+/// Write one file after the other in a crate and load it each time: what it
+/// holds, how many modules that replaces, and whether it asks for paths.
+fn assert_edits(name: &str, edits: &[(&str, &str, usize, bool)]) {
+    let dir = std::env::temp_dir().join(format!("proverb-{name}-{}", std::process::id()));
     fs::create_dir_all(dir.join("shapes")).unwrap();
     let dir = dir.canonicalize().unwrap();
     let (cfg, root) = (Configuration::default(), Path::new("lib.prvb"));
     let mut sources = Watched::default();
     let mut session = CrateSession::default();
+    let mut last: Option<Rows> = None;
+    for &(file, text, replaced, asks) in edits {
+        fs::write(dir.join(file), text).unwrap();
+        sources.write(dir.join(file), text);
+        if !dir.join(root).exists() {
+            continue;
+        }
+        sources.asked = 0;
+        let loaded = session.load(&dir, root, &cfg, &mut sources, 1).unwrap();
+        let fresh = read_crate(&dir, root, "root", &cfg).unwrap();
+        assert_same(&loaded, fresh);
+        assert_eq!(sources.asked > 0, asks, "{file}: {text}");
+        let same = |row| (last.iter().flat_map(|last| &**last)).any(|old| Arc::ptr_eq(old, row));
+        let new = loaded.iter().filter(|row| !same(row)).count();
+        assert_eq!(new, replaced, "{file}: {text}");
+        last = Some(loaded);
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn an_edit_replaces_only_the_modules_of_its_file() {
     let lib = "mod plain; pub mod shapes; fn main() -> u32 { 1u32 }";
     let shapes =
         "mod round; mod inner { pub fn f() {} mod deep { fn g() {} } } fn h() -> u32 { 2u32 }";
-    let mut last: Option<Rows> = None;
-    // Each edit, how many modules it replaces, and whether it asks for paths.
-    for (file, text, replaced, asks) in [
+    let edits = [
         ("plain.prvb", "fn one() -> u32 { 1u32 }", 1, true),
         (
             "shapes/round.prvb",
@@ -259,22 +279,43 @@ fn an_edit_replaces_only_the_modules_of_its_file() {
             true,
         ),
         ("shapes.prvb", shapes, 3, true),
-    ] {
-        fs::write(dir.join(file), text).unwrap();
-        sources.write(dir.join(file), text);
-        if !dir.join(root).exists() {
-            continue;
-        }
-        sources.asked = 0;
-        let loaded = session.load(&dir, root, &cfg, &mut sources, 1).unwrap();
-        assert_eq!(sources.asked > 0, asks, "{file}: {text}");
-        let same = |row| (last.iter().flat_map(|last| &**last)).any(|old| Arc::ptr_eq(old, row));
-        let new = loaded.iter().filter(|row| !same(row)).count();
-        assert_eq!(new, replaced, "{file}: {text}");
-        assert_same(&loaded, read_crate(&dir, root, "root", &cfg).unwrap());
-        last = Some(loaded);
-    }
-    fs::remove_dir_all(dir).unwrap();
+    ];
+    assert_edits("watched", &edits);
+}
+
+#[test]
+fn an_edit_beside_a_spec_replaces_only_the_modules_of_its_file() {
+    // Two of its blocks are not loaded: one has no spec, one comes second.
+    let lib = "mod plain; spec mod s; impl mod s { fn f() {} mod deep { fn g() {} } } \
+               impl mod t { fn t() {} } impl mod s { fn again() {} } fn main() -> u32 { 1u32 }";
+    // The block that names the file of its spec is not loaded.
+    let twice = "mod plain; spec mod s; #[path = \"s.prvb\"] impl mod s; fn main() -> u32 { 1u32 }";
+    let edits = [
+        ("plain.prvb", "fn one() -> u32 { 1u32 }", 1, true),
+        ("s.prvb", "fn f();", 1, true),
+        ("lib.prvb", lib, 7, true),
+        ("s.prvb", "// f\nfn f();", 1, false),
+        ("lib.prvb", &lib.replace("1u32", "17u32"), 5, false),
+        ("lib.prvb", &format!("// {lib}\n{lib}"), 7, false),
+        ("lib.prvb", lib, 7, false),
+        // an error, another edit, and the end of the error
+        ("s.prvb", "fn f(;", 1, false),
+        ("plain.prvb", "fn one() -> u32 { 2u32 }", 2, false),
+        ("s.prvb", "fn f();", 1, false),
+        // other blocks
+        (
+            "lib.prvb",
+            &lib.replace("impl mod t", "spec mod t"),
+            5,
+            true,
+        ),
+        ("lib.prvb", &lib.replace("spec mod s; ", ""), 4, true),
+        ("lib.prvb", twice, 3, true),
+        ("lib.prvb", &twice.replace("1u32", "17u32"), 2, false),
+        ("lib.prvb", &format!("// {twice}\n{twice}"), 4, false),
+        ("s.prvb", "// f\nfn f();", 1, false),
+    ];
+    assert_edits("watched-spec", &edits);
 }
 
 #[test]

@@ -542,9 +542,11 @@ inductive RValOk : State Tm LT → RVal Tm LT → CTy Tm LT → Tm → State Tm 
       RValOk S (.call f [arg, .val o] [] binds us) (K.substTy σ1 R) (K.var r)
         (S4.close (closedBinds fs.closed binds fs.gives))
   /-- `core.check.call-pointer`: nothing is passed in a `needs` block and
-  nothing is given; no two arguments overlap unless both are `&`. -/
-  | callPtr {S S1 S2 S3 o args ms Ts R c σ ws used held r} :
-      OperandOk K D S o (.fnPtr ms Ts R) c S1 → ms.length = Ts.length →
+  nothing is given; no two arguments overlap unless both are `&`. A pointer to
+  a function of the C ABI is called as any other. -/
+  | callPtr {S S1 S2 S3 o args T ms Ts R c σ ws used held r} :
+      (T = .fnPtr ms Ts R ∨ T = .externFn ms Ts R) →
+      OperandOk K D S o T c S1 → ms.length = Ts.length →
       ArgsOk K D S1 args (pointerParams ms Ts) {} S2 σ ws used held →
       ApartAll K S1.logic used [] → WritesAll K D S2 ws S3 → S3.fresh r →
       RValOk S (.callPtr o args) R (K.var r) (S3.addLogic [(r, K.snap R)])
@@ -594,7 +596,7 @@ inductive RValOk : State Tm LT → RVal Tm LT → CTy Tm LT → Tm → State Tm 
   the old content is the value, and nothing is dropped. -/
   | replace {S S1 S2 p rp o T U t t0} :
       OperandOk K D S o U t S1 → PlaceOk K D S1 p rp T (.whole t0) →
-      T.unsized = false → T.isLogical = false → S1.canWrite K rp →
+      D.unsized T = false → T.isLogical = false → S1.canWrite K rp →
       K.convTy S1.logic [] U T → Writes K D S1 rp (.whole t) S2 →
       RValOk S (.replace p o) T t0 S2
   /-- `core.any.construct`, `core.any.witness`: the operand has the body's
@@ -968,7 +970,7 @@ statements"); `R` is the current function's signature. -/
 inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
   /-- `var x: T; s`; never of an unsized type (`core.ctx.unsized`). -/
   | var {J S x T s} :
-      S.fresh x → T.unsized = false → ¬ D.lentOnly T →
+      S.fresh x → D.unsized T = false → ¬ D.lentOnly T →
       Checks J (S.addLocal x { ty := T, content := .moved }) s →
       Checks J S (.var x T s)
   /-- `core.check.assign`: the place is moved-out, and assignment never
@@ -1302,12 +1304,30 @@ def FnChecks (body : Stmt Tm LT) : Prop :=
       closedVars := sig.closed
       module := sig.module } body
 
-/-- `core.check.foreign`: the conservative entry rules for a defined C-ABI
-function. Its types are complete, every parameter is by value, it has no
-logical parameters and no `needs`. -/
+/-- What a borrow that crosses may cover, in either direction
+(`foreign.borrow`, `foreign.borrow.result`): a plain value, an object, a slice
+of plain values, or with `&` a text. -/
+def ForeignLoanOk (exclusive : Bool) (T : CTy Tm LT) : Prop :=
+  D.complete T ∨ D.object T ∨ (∃ E, T = .slice E ∧ D.complete E) ∨
+    (exclusive = false ∧ T = .str)
+
+/-- What foreign code may pass for one parameter: a plain value, the right to
+one of its own objects or a box (`foreign.own.cross`), a borrow, or a right that the
+signature lists: lent with `&`, or a new one for the call (`foreign.roots`). -/
+def ForeignParamOk : Mode → CTy Tm LT → Prop
+  | .val, T => D.complete T ∨ D.owner T ∨ D.lendable T
+  | .mut, T => ForeignLoanOk D true T
+  | .shr, T => ForeignLoanOk D false T ∨ D.lendable T
+
+/-- `core.check.foreign`: the entry rules for a defined C-ABI function. It has
+no logical or const parameters and no `needs`: foreign code proves nothing. It
+may have type parameters, which its caller cannot see (`foreign.callback.generic`). The function
+has each right at most once, lent or its own. -/
 def ForeignEntryOk : Prop :=
-  sig.typeParams = [] ∧ sig.generic = [] ∧ sig.needs = [] ∧
-  (∀ q ∈ sig.params, q.2.1 = .val ∧ D.complete q.2.2) ∧
-  (∃ R, sig.ret = .owned R ∧ (R = .tuple [] ∨ D.complete R))
+  (∀ q ∈ sig.typeParams, q.const = false) ∧ sig.generic = [] ∧ sig.needs = [] ∧
+  (∀ q ∈ sig.params, ForeignParamOk D q.2.1 q.2.2) ∧
+  sig.params.Pairwise (fun p q => D.lendable p.2.2 → p.2.2 ≠ q.2.2) ∧
+  ((∃ R, sig.ret = .owned R ∧ (R = .tuple [] ∨ D.complete R ∨ D.owner R ∨ D.tagged R)) ∨
+    ∃ exclusive T, sig.ret = .places [(exclusive, T)] ∧ ForeignLoanOk D exclusive T)
 
 end Proverb.CoreSpec

@@ -100,7 +100,7 @@ fn has_parameter(t: &Ty) -> bool {
         Ty::Apply(_, types, _) => types.iter().any(has_parameter),
         Ty::Ptr(t) | Ty::Array(t, _) | Ty::Slice(t) => has_parameter(t),
         Ty::FnPtr(types, r) => has_parameter(r) || types.iter().any(|(_, t)| has_parameter(t)),
-        Ty::ExternFn(types, r) => has_parameter(r) || types.iter().any(has_parameter),
+        Ty::ExternFn(types, r) => has_parameter(r) || types.iter().any(|(_, t)| has_parameter(t)),
         Ty::Atom(_) => false,
     }
 }
@@ -215,12 +215,8 @@ impl<'p> Environment<'p> {
                     args.iter().for_each(|t| projections(t, out));
                 }
                 Ty::Apply(_, args, _) => args.iter().for_each(|t| projections(t, out)),
-                Ty::ExternFn(args, result) => {
-                    args.iter().for_each(|t| projections(t, out));
-                    projections(result, out);
-                }
                 Ty::Ptr(t) | Ty::Array(t, _) | Ty::Slice(t) => projections(t, out),
-                Ty::FnPtr(args, result) => {
+                Ty::FnPtr(args, result) | Ty::ExternFn(args, result) => {
                     args.iter().for_each(|(_, t)| projections(t, out));
                     projections(result, out);
                 }
@@ -945,14 +941,8 @@ impl<'p> Environment<'p> {
                 self.well_formed(u)?;
                 self.well_formed(n)?;
             }
-            Ty::FnPtr(ps, r) => {
+            Ty::FnPtr(ps, r) | Ty::ExternFn(ps, r) => {
                 for (_, t) in ps {
-                    self.well_formed(t)?;
-                }
-                self.well_formed(r)?;
-            }
-            Ty::ExternFn(ps, r) => {
-                for t in ps {
                     self.well_formed(t)?;
                 }
                 self.well_formed(r)?;
@@ -994,8 +984,9 @@ fn fits(t: &Ty, left: &mut usize) -> bool {
         Ty::Apply(_, ts, _) => ts.iter().all(|t| fits(t, left)),
         Ty::Assoc(_, s, ts, ..) => fits(s, left) && ts.iter().all(|t| fits(t, left)),
         Ty::Ptr(t) | Ty::Array(t, _) | Ty::Slice(t) => fits(t, left),
-        Ty::FnPtr(ps, r) => ps.iter().all(|(_, t)| fits(t, left)) && fits(r, left),
-        Ty::ExternFn(ps, r) => ps.iter().all(|t| fits(t, left)) && fits(r, left),
+        Ty::FnPtr(ps, r) | Ty::ExternFn(ps, r) => {
+            ps.iter().all(|(_, t)| fits(t, left)) && fits(r, left)
+        }
         Ty::Param(_) | Ty::Atom(_) => true,
     }
 }

@@ -474,7 +474,7 @@ impl Fx<'_, '_> {
                 let (table, at) = self.assoc_entry(p, r#trait, &args[1..], name)?;
                 Some(self.entry_read(Place::local(table).deref().field(at + 3), RTy::bool()))
             }
-            Ty::Ptr { .. } => Some(Operand::Bool(true)),
+            Ty::Ptr { .. } | Ty::ExternFn { .. } => Some(Operand::Bool(true)),
             Ty::Tuple { elems, .. } => self.sole_pointer(elems, |fx| fx.size(t))?,
             Ty::Named { name, .. } if declared(&self.cx.p.structs, name).is_some() => {
                 let word = u64::from(self.cx.target.pointer_width.bits() / 8);
@@ -3630,6 +3630,10 @@ fn requirement(cx: &Cx<'_>, name: &str) -> Option<Requirement> {
             .iter()
             .any(|(_, t)| cx.descriptor(t).unwrap_or(true))
     {
+        return Some(Requirement::concrete());
+    }
+    // Foreign code gives no type records (`foreign.callback.generic`).
+    if sig.c_abi {
         return Some(Requirement::concrete());
     }
     // Closed witnesses must have static tables in all profiles, and a

@@ -52,6 +52,18 @@ pub(super) fn equations(
     powers.with(k, st, l, l.len(), Some(goal)).out
 }
 
+/// `pow(2, n) === pow2(n)` for `t`, a call `pow(2, n)` of the library's `pow`.
+pub(super) fn power(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[Entry],
+    t: Tm,
+) -> Option<Along> {
+    let (pow, n) = power_of_two(st, t)?;
+    let pow = pow.to_owned();
+    equation(k, st, l, t, n, &pow)
+}
+
 impl Powers {
     /// These, which are of the first `at` entries of `l`, with what the
     /// others and `goal` say.

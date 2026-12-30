@@ -757,18 +757,19 @@ def chosenProgram (P : Program) : Program :=
   program P u32 <| set "a" (ask north) <| set "b" (ask south) <| set "c" (wrap north 3) <| set "d" (wrap south 4) <|
     set "e" (sum "a" "b") <| set "f" (sum "c" "d") <| set "g" (sum "e" "f") <| .ret (.copy (loc "g")) []
 
-/-- Functions called through their addresses. One takes a tuple whose parts
-lie apart at a call, and a generic function calls a pointer whose type names
-its type parameter:
+/-- Functions called through their addresses, of the C ABI or of Proverb's. One
+takes a tuple whose parts lie apart at a call, and a generic function calls a
+pointer whose type names its type parameter:
 
     fn keep(ctx: &mut (u32, u32), n: &u32) -> u32 { ctx.1 = *n; ctx.0 }
     fn same(ctx: &mut T, n: &u32) -> u32 { *n }      // `T` is u64, then ()
     fn through<T>(ctx: &mut T, n: &u32, f: fn(&mut T, &u32) -> u32) -> u32 { f(ctx, n) }
--/
-def pointerCallProgram (base : Program) : Program :=
+
+In the C form each is an `extern fn`, and the tuple is taken by one address. -/
+def pointerCallProgram (base : Program) (cAbi : Bool) : Program :=
   let pair : Ty := .tuple [u32, u32]
   let params (t : Ty) : List (String × Mode × Ty) := [("ctx", .mut, t), ("n", .shr, u32)]
-  let f (t : Ty) : Ty := .fnPtr [.mut, .shr] [t, u32] u32
+  let f (t : Ty) : Ty := if cAbi then .externFn [.mut, .shr] [t, u32] u32 else .fnPtr [.mut, .shr] [t, u32] u32
   let address (g : String) (t : Ty) (rest : S) : S :=
     .var g (f t) <| .assign (loc g) (.use (.fnAddr g [] [])) rest
   let into (x : String) (v : RVal KTm KTy) (rest : S) : S := .var x u32 <| .assign (loc x) v rest
@@ -791,7 +792,7 @@ def pointerCallProgram (base : Program) : Program :=
     sum "s1" "a" "b" <| sum "s2" "s1" "c" <| sum "s3" "s2" "d" <| sum "s4" "s3" "e" <|
     into "left" (.use (.copy (.field (loc "whole") "1"))) <|
     sum "s5" "s4" "left" <| sum "s6" "s5" "y" <| .ret (.copy (loc "s6")) []
-  let c (t : Ty) : Sg := { params := params t, ret := .owned u32 }
+  let c (t : Ty) : Sg := { params := params t, ret := .owned u32, cAbi }
   { P with
     fns := [("keep", c pair), ("same", c u64), ("same_unit", c (.tuple [])),
       ("through", { typeParams := [{ name := "T" }], params := params T ++ [("f", .val, f T)], ret := .owned u32 })]
@@ -921,7 +922,8 @@ def dropContractProgram (P : Program) : Program :=
 def programs (base : Program) : List (String × Program) :=
   (cases.map fun (name, R, body) => (s!"generic runs, {name}", program base R body))
     ++ [("generic runs, a function called at two lengths of an array inside an enum", lengthsProgram base),
-      ("generic runs, calls through the addresses of functions", pointerCallProgram base),
+      ("generic runs, calls through the addresses of functions of the C ABI", pointerCallProgram base true),
+      ("generic runs, calls through the addresses of functions", pointerCallProgram base false),
       ("generic runs, a scope entered through a bound", scopeProgram base),
       ("generic runs, a tuple of scopes entered through a bound", scopeProgram base true),
       ("generic runs, types with no value at run time choose what runs", chosenProgram base),

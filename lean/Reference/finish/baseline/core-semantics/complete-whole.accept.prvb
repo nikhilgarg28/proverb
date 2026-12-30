@@ -1,0 +1,6 @@
+// Source: litmus/core-semantics/complete-whole.accept.prvb
+//~ question: Does complete field initialization produce a whole value?
+//~ spec: core.ctx.initialized, core.check.construct, core.check.pack
+struct Pair { x: u32, y: u32 }
+fn f() -> Pair { Pair { x: 1u32, y: 2u32 } }
+//~ run: f().y => 2
