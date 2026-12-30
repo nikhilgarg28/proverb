@@ -5616,6 +5616,13 @@ end MatchParts
 
 namespace Protection
 
+/-- Expose the result of a literal getter before projecting fields.
+Substitute once, lifting the snapshot under every intervening binder. -/
+def getterResult : KTm → KTm
+  | .app (.lam _ body) arg =>
+      body.mapFree (fun j d => if j == 0 then arg.lift d 0 else .bound (j - 1 + d)) 0
+  | t => t
+
 /-- An intact fixed array and a scalar each contribute a typed
 leaf. Keep every occurrence selected by the record classifier.
 A unit field has no children. -/
@@ -5625,6 +5632,7 @@ def exposed (K : Logic KTm KTy) (P : Program) (m : Option String) (T : Ty)
   let slots ← record P m T
   guard (slots.all fun s => fixedData s.2)
   let fs ← fieldsOf P T
+  let v := getterResult v
   return fs.filterMap fun (n,t) =>
     if fixedData t then some (t,K.part v (.field n)) else none
 

@@ -109,6 +109,20 @@ pub(super) fn fixed_data(mut ty: &Ty) -> bool {
     treatment(ty) == Treatment::Data
 }
 
+// The kernel projects a field only from a known record shape. Before
+// projecting the result of a caller's literal getter, substitute its
+// argument once, preserving the surrounding quantifiers.
+fn getter_result(st: &mut Store, value: Tm) -> Tm {
+    use super::terms::{Terms, View, instantiate};
+    if let View::App { f, args } = st.tm_view(value)
+        && let View::Lam { body, .. } = st.tm_view(f)
+        && let &[arg] = st.args_items(args).as_slice()
+    {
+        return instantiate(st, body, arg);
+    }
+    value
+}
+
 fn exposed(
     k: &Kernel<'_>,
     st: &mut Store,
@@ -129,6 +143,7 @@ fn exposed(
         return Err("this move cannot preserve a protected part");
     }
     let fields = k.fields_of_named(st, t).ok_or("the fields are unknown")?;
+    let v = getter_result(st, v);
     let mut out = vec![];
     for (name, ty) in fields {
         if fixed_data(&ty) {
@@ -439,6 +454,20 @@ mod tests {
             indices: vec![],
             evidence: Default::default(),
         }
+    }
+
+    #[test]
+    fn opening_a_getter_does_not_capture_the_callers_bound_snapshot() {
+        let mut st = Store::new();
+        let t = mk::c(&mut st, "Nat", &[]);
+        let outer = mk::bound(&mut st, 1);
+        let inner = mk::lam(&mut st, t, outer);
+        let getter = mk::lam(&mut st, t, inner);
+        let applied = mk::app(&mut st, getter, outer);
+        let shifted = mk::bound(&mut st, 2);
+        let expected = mk::lam(&mut st, t, shifted);
+        assert_eq!(getter_result(&mut st, applied), expected);
+        assert_eq!(getter_result(&mut st, getter), getter);
     }
 
     #[test]
