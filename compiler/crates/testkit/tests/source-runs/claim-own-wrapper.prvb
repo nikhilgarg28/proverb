@@ -15,7 +15,7 @@ use foundation::corp::{
     Claim,
     State,
 };
-use foundation::logical::{trans, Snap};
+use foundation::logical::{sym, trans, Snap};
 use foundation::marker::Phantom;
 use foundation::mem::{
     align_of,
@@ -30,6 +30,7 @@ use foundation::mem::{
 use foundation::typed::copyable;
 use std::alloc::{Allocator, Raw};
 use std::perm::Abort;
+use std::proof::Goal;
 use std::heap::{
     Bytes,
     cell_of,
@@ -66,42 +67,33 @@ impl<T: ?Discard> State<HeapStake, Loc> for Value<T> {
 }
 
 logic fn holding_is<T: ?Discard>(now: Snap<T>) -> @(holding<T>(now).now === now) {
-    rewrite holding<T>(now) => unfold!(holding<T>(now));
-    _
+    prove!(_) by |g: Goal| g.open(names!(holding)).check()
 }
 
 impl<T: ?Discard> Value<T> {
     logic fn valid(self: Snap<Self>, a: Loc) -> @(Self::holds(self, a)) {
-        rewrite Self::holds(self, a) => unfold!(Self::holds(self, a));
-        _
+        prove!(_) by |g: Goal| g.open(names!(Self::holds)).check()
     }
 
     logic fn stake_is(self: Snap<Self>, a: Loc, now: Snap<T>, at: @(self.now === now)) -> @(
         Self::stake(self, a) === cell_of<T>(a, filled<T>(now))
     ) {
-        rewrite Self::stake(self, a) => unfold!(Self::stake(self, a));
-        rewrite self.now => now by at;
-        _
+        prove!(_) by |g: Goal| g.open(names!(Self::stake)).substitute().check()
     }
 
     logic fn is_stake(self: Snap<Self>, a: Loc, now: Snap<T>, at: @(self.now === now)) -> @(
         cell_of<T>(a, filled<T>(now)) === Self::stake(self, a)
     ) {
-        rewrite Self::stake(self, a)
-            => cell_of<T>(a, filled<T>(now))
-            by Self::stake_is(self, a, now, at);
-        _
+        sym(Self::stake_is(self, a, now, at))
     }
 
     logic fn reads(self: Snap<Self>, a: Loc, now: Snap<T>, at: @(self.now === now)) -> @(
         may_read<T, HeapStake, Heap, Loc, Value<T>>(self, a, a, now)
     ) {
-        let ok: @(reads<Heap, T>(Self::stake(self, a), a, now, copyable<T>())) = {
-            rewrite Self::stake(self, a)
-                => cell_of<T>(a, filled<T>(now))
-                by Self::stake_is(self, a, now, at);
-            cell_reads<T>(a, now)
-        };
+        let stake = Self::stake_is(self, a, now, at);
+        let cell = cell_reads<T>(a, now);
+        let ok: @(reads<Heap, T>(Self::stake(self, a), a, now, copyable<T>())) =
+            prove!(_) by |g: Goal| g.substitute().check();
         may_read_of<T, HeapStake, Heap, Loc, Value<T>>(self, a, a, now, ok)
     }
 
@@ -116,13 +108,10 @@ impl<T: ?Discard> Value<T> {
     ) -> @(
         writes<Heap, T>(Self::stake(self, a), a, old, v, copyable<T>(), Self::stake(next, a))
     ) {
-        rewrite Self::stake(self, a)
-            => cell_of<T>(a, filled<T>(old))
-            by Self::stake_is(self, a, old, at);
-        rewrite Self::stake(next, a)
-            => cell_of<T>(a, filled<T>(v))
-            by Self::stake_is(next, a, v, to);
-        cell_writes<T>(a, old, v)
+        let before = Self::stake_is(self, a, old, at);
+        let after = Self::stake_is(next, a, v, to);
+        let cell = cell_writes<T>(a, old, v);
+        prove!(_) by |g: Goal| g.substitute().check()
     }
 
     logic fn writes(self: Snap<Self>, a: Loc, old: Snap<T>, at: @(self.now === old)) -> @(
@@ -151,8 +140,7 @@ logic fn at_state<T: ?Discard>(
     now: Snap<T>,
     at: @(t.now === now),
 ) -> @(s.now === now) {
-    rewrite s => t by same;
-    at
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 // A cell and a count of the writes made to it.
@@ -216,8 +204,7 @@ impl<T: ?Discard, a: Loc> Counted<T, a> {
         let ok: @(may_read<T, HeapStake, Heap, Loc, Value<T>>(self.cell.state, a, p.loc(), now)) = {
             let there: @(may_read<T, HeapStake, Heap, Loc, Value<T>>(self.cell.state, a, a, now)) =
                 Value::reads(self.cell.state, a, now, at);
-            rewrite p.loc() => a;
-            _
+            prove!(_) by |g: Goal| g.substitute().check()
         };
         let out = &borrow<T, HeapStake, Heap, Loc, Value<T>, a>(p, &self.cell, now) # (ok);
         out
@@ -250,8 +237,7 @@ impl<T: ?Discard, a: Loc> Counted<T, a> {
                 )
             ) =
                 Value::writes(self.cell.state, a, old, at);
-            rewrite p.loc() => a;
-            _
+            prove!(_) by |g: Goal| g.substitute().check()
         };
         let out = &mut borrow_mut<T, HeapStake, Heap, Loc, Value<T>, a>(
             p,
@@ -268,15 +254,13 @@ impl<T: ?Discard, a: Loc> Counted<T, a> {
 logic fn now_filled<T: ?Discard>(s: Snap<Slot<T>>, v: Snap<T>, at: @(s === Slot::Init(v))) -> @(
     s === filled<T>(v)
 ) {
-    rewrite filled<T>(v) => Slot::Init(v) by filled_is<T>(v);
-    at
+    trans(at, sym(filled_is<T>(v)))
 }
 
 logic fn was_filled<T: ?Discard>(s: Snap<Slot<T>>, v: Snap<T>, at: @(s === filled<T>(v))) -> @(
     s === Slot::Init(v)
 ) {
-    rewrite s => filled<T>(v) by at;
-    filled_is<T>(v)
+    trans(at, filled_is<T>(v))
 }
 
 // Writes through a loan of the claim, beside a field of the wrapper's own.
@@ -307,8 +291,7 @@ fn pointed<a: Loc>(p: Ptr<u32>, at: @(p.loc() === a), g: Grant<u32, a, FULL>) ->
 }
 
 logic fn power(x: Nat, y: Nat, e: @(x === y), h: @(is_pow2(y))) -> @(is_pow2(x)) {
-    rewrite x => y by e;
-    h
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 fn within(a: Loc, n: Nat, block: Raw<a, n>, system: &mut Malloc) -> u32

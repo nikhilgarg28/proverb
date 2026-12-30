@@ -14425,6 +14425,13 @@ fn proof_hole_packages_reach_their_decided_verdicts() {
     assert_eq!(packages_reach_their_verdicts("proof-holes", &[]), 33);
 }
 
+/// RFC 0120's examples: what replaces the statement `rewrite`, and what is
+/// said where one is still written.
+#[test]
+fn packages_without_rewrite_reach_their_decided_verdicts() {
+    assert_eq!(packages_reach_their_verdicts("without-rewrite", &[]), 17);
+}
+
 /// RFC 0201's examples: terms that the facts make equal are the same to a
 /// hole, and where that stops.
 #[test]
