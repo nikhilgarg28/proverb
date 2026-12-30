@@ -905,6 +905,16 @@ pub(super) fn bound_functions(env: &mut super::Env, decls: &[impl Borrow<t::Type
             };
             uses.header();
             marked.retain(|x| !uses.ordinary.contains(x));
+            // A proposition may be stated at a type that nothing stores,
+            // such as `Rec`. Its model has the snapshot type's level.
+            if matches!(d.kind, D::Prop(_))
+                && let Some(runtime) = env.runtime_params.get(path)
+            {
+                let models: Vec<_> = (runtime.iter().filter(|x| marked.contains(*x)))
+                    .map(|x| c::kernel::model_name(x))
+                    .collect();
+                marked.extend(models);
+            }
             for q in type_params {
                 for (j, b) in q.bounds.iter().enumerate() {
                     let tr = d.path_of(b.r#trait);

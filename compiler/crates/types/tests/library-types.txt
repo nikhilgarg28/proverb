@@ -120,7 +120,7 @@ foundation/cmp/mod.prvb:
   i: Nat
   j: @(..)
   k: @(..)
-  _i: _
+  _i: Nat
   _b: _
   u: @(..)
   t: @(..)
@@ -698,7 +698,7 @@ foundation/corp/corp.prvb:
   j: Nat
   b: @(..)
   w: @(..)
-  j: _
+  j: Nat
   b: _
   w: _
   g: @(..)
@@ -19223,7 +19223,7 @@ std/ascii/body.prvb:
   k: Nat
   a: @(..)
   b: @(..)
-  _k: _
+  _k: Nat
   _h: _
   _a: _
   _b: _
@@ -19231,7 +19231,7 @@ std/ascii/body.prvb:
   k: Nat
   a: @(..)
   b: @(..)
-  _k: _
+  _k: Nat
   _h: _
   _a: _
   _b: _
@@ -19254,7 +19254,7 @@ std/ascii/body.prvb:
   j: Nat
   b: @(..)
   a: @(..)
-  j: _
+  j: Nat
   b: _
   a: _
   b: Nat
@@ -19461,7 +19461,7 @@ std/ascii/body.prvb:
   le: @(..)
   seen: @(..)
   j: Nat
-  _j: _
+  _j: Nat
   _h: _
   _b: _
   b: u8
@@ -19480,7 +19480,7 @@ std/ascii/body.prvb:
   _b: _
   _all: @(..)
   j: Nat
-  j: _
+  j: Nat
   b: _
   self: [u8], held by `&`
   other: [u8], held by `&`
@@ -19492,7 +19492,7 @@ std/ascii/body.prvb:
   le: @(..)
   seen: @(..)
   j: Nat
-  _j: _
+  _j: Nat
   _h: _
   _b: _
   _c: _
@@ -19517,7 +19517,7 @@ std/ascii/body.prvb:
   _c: _
   _all: @(..)
   j: Nat
-  j: _
+  j: Nat
   other: _
   c: _
   self: [u8], held by `&mut`
@@ -30601,7 +30601,7 @@ std/lifetime/body.prvb:
   same: @(..)
   all: @(..)
   a: @(..)
-  a: _
+  a: @(..)
   x: Snap<T>
   got: @(..)
   p: Prop
@@ -32388,7 +32388,7 @@ std/slice/body.prvb:
   v: @(..)
   _q: X
   _q: X
-  _v: _
+  _v: @(..)
   at_j: @(..)
   v: @(..)
   _q: X
@@ -32434,7 +32434,7 @@ std/slice/body.prvb:
   b: @(..)
   base: @(..)
   h: @(..)
-  _h: _
+  _h: @(..)
   law: @(..)
   h: @(..)
   l: List<T>
@@ -32533,7 +32533,7 @@ std/slice/body.prvb:
   le: @(..)
   missed: @(..)
   j: Nat
-  _j: _
+  _j: Nat
   _h: _
   _b: _
   same: bool
@@ -32563,7 +32563,7 @@ std/slice/body.prvb:
   end: @(..)
   none: @(..)
   j: Nat
-  j: _
+  j: Nat
   h: _
   s: [T], held by `&`
   p: [T], held by `&`
@@ -32575,7 +32575,7 @@ std/slice/body.prvb:
   right: @(..)
   same: @(..)
   j: Nat
-  _j: _
+  _j: Nat
   _h: _
   _a: _
   _b: _
@@ -32746,7 +32746,7 @@ std/slice/body.prvb:
   filled: @(..)
   j: Nat
   b: @(..)
-  _j: _
+  _j: Nat
   _h: _
   _b: _
   old: List<Snap<T>>
@@ -32761,11 +32761,11 @@ std/slice/body.prvb:
   cells: @(..)
   j: Nat
   b: @(..)
-  j: _
+  j: Nat
   b: _
   _models: @(..)
   j: Nat
-  j: _
+  j: Nat
   b: _
   v: Snap<T>
   xs: List<T>
@@ -32817,7 +32817,7 @@ std/slice/body.prvb:
   j: Nat
   a: @(..)
   b: @(..)
-  _j: _
+  _j: Nat
   _h: _
   _b: _
   _c: _
@@ -32838,12 +32838,12 @@ std/slice/body.prvb:
   j: Nat
   b: @(..)
   a: @(..)
-  j: _
+  j: Nat
   b: _
   a: _
   _models: @(..)
   j: Nat
-  j: _
+  j: Nat
   a: _
   v: Snap<T>
   self: [T], held by `&mut`
@@ -32855,7 +32855,7 @@ std/slice/body.prvb:
   bound: @(..)
   filled: @(..)
   j: Nat
-  _j: _
+  _j: Nat
   _h: _
   _b: _
   _c: _
@@ -32875,7 +32875,7 @@ std/slice/body.prvb:
   v: Snap<T>
   _all: @(..)
   j: Nat
-  j: _
+  j: Nat
   b: _
   self: [T], held by `&mut`
   f: F
@@ -33305,7 +33305,7 @@ std/slice/body.prvb:
   j: Nat
   u: @(..)
   v: @(..)
-  _k: _
+  _k: Nat
   _j: _
   _o: _
   _e: _
@@ -33316,17 +33316,17 @@ std/slice/body.prvb:
   j: Nat
   u: @(..)
   v: @(..)
-  _k: _
+  _k: Nat
   _j: _
   _o: _
   _e: _
   _u: _
   _v: _
-  _k: _
+  _k: Nat
   _o: _
   _u: _
   _v: _
-  _k: _
+  _k: Nat
   _o: _
   _u: _
   _v: _
@@ -33400,16 +33400,16 @@ std/slice/body.prvb:
   a_rest: @(..)
   b_done: @(..)
   _b_rest: @(..)
-  k: _
+  k: Nat
   j: _
   e: _
   u: _
   v: _
-  k: _
+  k: Nat
   _o: _
   u: _
   v: _
-  k: _
+  k: Nat
   j: _
   e: _
   u: _
@@ -33933,7 +33933,7 @@ std/slice/body.prvb:
   b: @(..)
   k: Nat
   b: @(..)
-  k: _
+  k: Nat
   b: _
   self: [T], held by `&mut`
   b: [T], held by `&mut`
@@ -33954,7 +33954,7 @@ std/slice/body.prvb:
   k: Nat
   u: @(..)
   v: @(..)
-  _k: _
+  _k: Nat
   _h: _
   _u: _
   _v: _
@@ -33962,7 +33962,7 @@ std/slice/body.prvb:
   k: Nat
   u: @(..)
   v: @(..)
-  _k: _
+  _k: Nat
   _h: _
   _u: _
   _v: _
@@ -33971,7 +33971,7 @@ std/slice/body.prvb:
   k: Nat
   u: @(..)
   v: @(..)
-  _k: _
+  _k: Nat
   _h: _
   _u: _
   _v: _
@@ -33979,7 +33979,7 @@ std/slice/body.prvb:
   k: Nat
   u: @(..)
   v: @(..)
-  _k: _
+  _k: Nat
   _h: _
   _u: _
   _v: _
@@ -34027,14 +34027,14 @@ std/slice/body.prvb:
   k: Nat
   u: @(..)
   v: @(..)
-  k: _
+  k: Nat
   u: _
   v: _
   b_cells: @(..)
   k: Nat
   u: @(..)
   v: @(..)
-  k: _
+  k: Nat
   u: _
   v: _
   v: Snap<T>
@@ -34211,7 +34211,7 @@ std/slice/body.prvb:
   j: Nat
   a: @(..)
   b: @(..)
-  i: _
+  i: Nat
   j: _
   g: _
   a: _
@@ -34247,7 +34247,7 @@ std/slice/body.prvb:
   j: Nat
   a: @(..)
   b: @(..)
-  i: _
+  i: Nat
   j: _
   g: _
   a: _
@@ -34454,7 +34454,7 @@ std/slice/body.prvb:
   k: Nat
   u: @(..)
   v: @(..)
-  _k: _
+  _k: Nat
   _g: _
   _u: _
   _v: _
@@ -34463,7 +34463,7 @@ std/slice/body.prvb:
   j: Nat
   u: @(..)
   v: @(..)
-  _k: _
+  _k: Nat
   _t: _
   _l: _
   _h: _
@@ -34505,7 +34505,7 @@ std/slice/body.prvb:
   k: Nat
   u: @(..)
   v: @(..)
-  _k: _
+  _k: Nat
   _g: _
   _u: _
   _v: _
@@ -34514,7 +34514,7 @@ std/slice/body.prvb:
   j: Nat
   u: @(..)
   v: @(..)
-  _k: _
+  _k: Nat
   _t: _
   _l: _
   _h: _
@@ -34577,7 +34577,7 @@ std/slice/body.prvb:
   k: Nat
   a: @(..)
   b: @(..)
-  k: _
+  k: Nat
   g: _
   _a: _
   b: _
@@ -34586,7 +34586,7 @@ std/slice/body.prvb:
   j: Nat
   a: @(..)
   b: @(..)
-  k: _
+  k: Nat
   j: _
   _l: _
   _h: _
@@ -34749,7 +34749,7 @@ std/slice/body.prvb:
   _all: @(..)
   j: Nat
   k: Nat
-  j: _
+  j: Nat
   b: _
   p: Prop
   a: Nat
@@ -34795,7 +34795,7 @@ std/slice/body.prvb:
   _yes: @(..)
   right: @(..)
   k: Nat
-  k: usize
+  k: Nat
   _ge: _
   _b: _
   bad: @(..)
@@ -34804,7 +34804,7 @@ std/slice/body.prvb:
   _b: _
   _above: @(..)
   k: Nat
-  k: _
+  k: Nat
   _ge: _
   b: _
   x: T, held by `&`
@@ -34829,7 +34829,7 @@ std/slice/body.prvb:
   k: Nat
   _hi: @(..)
   k: Nat
-  k: _
+  k: Nat
   _h: _
   b: _
   p: usize
@@ -34839,12 +34839,12 @@ std/slice/body.prvb:
   equal: bool
   _lo: @(..)
   k: Nat
-  k: _
+  k: Nat
   _h: _
   b: _
   _hi: @(..)
   k: Nat
-  k: _
+  k: Nat
   _h: _
   b: _
   miss: @(..)
@@ -34997,7 +34997,7 @@ std/slice/body.prvb:
   known: @(..)
   base: @(..)
   f: @(..)
-  _f: _
+  _f: @(..)
   at_k: @(..)
   f: @(..)
   t: Nat
@@ -35183,7 +35183,7 @@ std/slice/body.prvb:
   l: Nat
   bl: @(..)
   q: Prop
-  r: _
+  r: Nat
   br: _
   l: _
   lt: _
@@ -35973,7 +35973,7 @@ std/slice/sort.prvb:
   k: Nat
   v: @(..)
   q: X
-  k: _
+  k: Nat
   _u: _
   v: _
   di: _

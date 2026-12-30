@@ -10010,7 +10010,19 @@ impl Types<'_> {
                 out.extend(const_var_binders(self.env.pointer_width, &q.name));
             } else if is_runtime(q) {
                 let vars = type_var_binders(self.env.pointer_width, &q.name);
+                let at = out.len();
                 out.extend(self.used_of(path, &q.name).taken(vars));
+                // An implementation is only for types that memory can
+                // store, which are ordinary. A proposition is for any.
+                if matches!(self.d.kind, t::DeclKind::Prop(_)) {
+                    for (j, &slot) in slots.iter().enumerate() {
+                        if slot >= at
+                            && let Some((_, c::TmTree::Sort { u })) = out.get_mut(slot)
+                        {
+                            *u = proverb_core::proof_kernel::Level::param(j as u32);
+                        }
+                    }
+                }
             } else {
                 let u = slots.iter().position(|&j| j == i).map_or(1.into(), |j| {
                     proverb_core::proof_kernel::Level::param(j as u32)
