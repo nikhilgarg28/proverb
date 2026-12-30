@@ -776,10 +776,14 @@ def main (args : List String) : IO UInt32 := do
   -- parts keep their levels.
   let callback : Ty := .fnPtr [.val] [.bool] .bool
   let large : Ty := .logical (.ty (.sort 1)) .plain
-  for (T, want) in [(callback, true), (.tuple [callback, .bool], true), (.array callback (.lit 2), true),
-      (.tuple [.tuple [], .tuple [callback, natTy]], true), (.tuple [callback, large], false), (.tuple [.bool, large], false)] do
+  for (name, T, want) in [("a function pointer", callback, true),
+      ("a tuple with one", .tuple [callback, .bool], true),
+      ("an array of them", .array callback (.lit 2), true),
+      ("a tuple with one in a part", .tuple [.tuple [], .tuple [callback, natTy]], true),
+      ("one beside a large type", .tuple [callback, large], false),
+      ("a tuple with a large type", .tuple [.bool, large], false)] do
     unless levelsOk P [] [{ name := "T" }] [T] == want do
-      IO.println s!"FAIL the level of {reprStr T}"
+      IO.println s!"FAIL the level of {name}"
       bad := bad + 1
   let pairTy : Ty := .named "Pair" [] [] []
   let P := { P with
