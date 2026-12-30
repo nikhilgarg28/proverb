@@ -139,7 +139,9 @@ impl<K: Eq + Hash + Clone, V: Clone> ForkMap<K, V> {
         if self.shared.is_empty() {
             self.shared = Arc::new(std::mem::take(&mut self.own));
         } else {
-            Arc::make_mut(&mut self.shared).extend(self.own.drain());
+            // Not `drain`: a fork copies as much as the map has room for.
+            let own = std::mem::take(&mut self.own);
+            Arc::make_mut(&mut self.shared).extend(own);
         }
     }
 }
@@ -223,7 +225,7 @@ impl<T: Clone> ForkTable<T> {
             self.shared = Arc::new(std::mem::take(&mut self.own));
         } else {
             let shared = Arc::make_mut(&mut self.shared);
-            for (i, row) in self.changed.drain() {
+            for (i, row) in std::mem::take(&mut self.changed) {
                 shared[i] = row;
             }
             shared.append(&mut self.own);
