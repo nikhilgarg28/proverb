@@ -169,3 +169,4 @@ A fresh review of the first draft found that the plan to carry a const parameter
 a constant could follow an implementation that is built from itself. So an initializer in generic code may no longer name
 `C::Unsigned::FLAG`, which RFC 0138 allowed. Nikhil accepted the RFC with that
 change (16:18 UTC, [decision](../design/decisions/rfc-0210-accepted.md)).
+A Lean model of it showed one more circle, through a supertrait. Nikhil agreed to refuse that too (16:34 UTC).
