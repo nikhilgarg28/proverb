@@ -43,7 +43,8 @@ expected and a plain name is written, the program is rejected with a fix that ad
 A value that is already logical, such as a parameter `s: Snap<T>` of a logic fn, is itself, as today.
 
 **Method calls** (`logic.method.lookup`). Only logic fns are candidates. First the methods of the written type that take what is written, then the methods of the model.
-A runtime method of the same name no longer hides the model's method. A generic call `snap!(x).m()` finds the trait's method, which today is refused (P0203).
+A runtime method of the same name no longer hides the model's method. A value that is already a snapshot keeps finding `T`'s snapshot methods. Where the type has
+a snapshot method `m` and the model has an `m` too, `x.m()` is rejected and the writer says which is meant. A generic call `snap!(x).m()` finds the trait's method, which today is refused (P0203).
 
 A method declared on a type with a declared model, with bare `self`, stays a method of that type: `impl Vec { logic fn total(self) }` is found by `v.total()`, and `self` is a `List`
 inside it. The `List` does not gain the method.
@@ -61,15 +62,15 @@ The proposed text is in [chapter 218](../../spec/218-proposed-capture.md).
 
 | Rule | Examples |
 |---|---|
-| `logic.capture.written` | `litmus/logic-capture/explicit-snapshot.accept.prvb`, `litmus/logic-capture/receiver-not-switched.reject.prvb`, `litmus/logic-capture/argument-not-switched.reject.prvb`, `litmus/logic-capture/field-not-switched.reject.prvb` |
-| `logic.method.lookup` | `litmus/logic-capture/model-method.accept.prvb`, `litmus/logic-capture/generic-method.accept.prvb`, `litmus/logic-capture/model-method-hidden.reject.prvb`, `litmus/logic-capture/receiver-not-switched.reject.prvb` |
+| `logic.capture.written` | `litmus/logic-capture/explicit-snapshot.accept.prvb`, `litmus/logic-capture/receiver-not-switched.reject.prvb`, `litmus/logic-capture/argument-not-switched.reject.prvb`, `litmus/logic-capture/field-not-switched.reject.prvb`, `litmus/logic-capture/comparison-not-switched.reject.prvb` |
+| `logic.method.lookup` | `litmus/logic-capture/model-method.accept.prvb`, `litmus/logic-capture/generic-method.accept.prvb`, `litmus/logic-capture/model-method-hidden.reject.prvb`, `litmus/logic-capture/receiver-not-switched.reject.prvb`, `litmus/logic-capture/snapshot-value-methods.accept.prvb` |
 
 ## Interactions
 
 | Area | Effect |
 |---|---|
 | Types and interfaces | Signatures are unchanged. Only what a call site accepts changes. |
-| Contracts, logic and proofs | The propositions that are accepted are the same ones, written out. Proof search is unchanged. |
+| Contracts, logic and proofs | What could be said before can still be said, written out. A call that would now find another method is rejected, not redirected. Proof search is unchanged. |
 | Ownership and permissions | None. Capture never yields a permission (`logic.capture.perm`). |
 | Erasure and runtime behavior | None. |
 | Modules, compilation and caching | Method lookup in logic reads the model type's implementations too. |
