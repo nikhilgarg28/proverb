@@ -665,6 +665,35 @@ fn decision_4_litmus_migrations_check_with_a_logical_bound() {
     }
 }
 
+/// A field of an array's element is a place in a proposition
+/// (`logic.capture`, `logic.index.list`): each decided example checks, or
+/// is refused for want of a proof and nothing else.
+#[test]
+fn propositions_name_fields_of_elements() {
+    let dir =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../litmus/logic-index-field");
+    let (mut accepted, mut rejected) = (0, 0);
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        let report = litmus::report(&std::fs::read_to_string(&path).unwrap());
+        let errors: Vec<_> = report.all().collect();
+        let shown = || errors.iter().map(|e| &*e.rendered).collect::<String>();
+        if path.to_string_lossy().ends_with(".accept.prvb") {
+            accepted += 1;
+            assert!(errors.is_empty(), "{}: {}", path.display(), shown());
+        } else {
+            rejected += 1;
+            assert!(
+                matches!(&errors[..], [e] if e.code == "P0312"),
+                "{}: {}",
+                path.display(),
+                shown()
+            );
+        }
+    }
+    assert_eq!((accepted, rejected), (5, 5));
+}
+
 /// Exercise proof-only inference independently of std::logical::exact.
 #[test]
 fn nested_proofs_determine_type_and_value_parameters() {
@@ -3378,15 +3407,14 @@ fn a_name_inside_a_type_argument_orders_the_definitions() {
     }
 }
 
-/// A self-reference in a tuple is allowed (`types.logical.recursive.nested`)
-/// and not built yet: a match on one says so, and is not a program that
-/// Core rejects.
+/// A self-reference in a tuple is allowed (`types.logical.recursive.nested`),
+/// and a match gives its parts.
 #[test]
-fn a_match_on_a_type_recursive_in_a_tuple_is_unsupported() {
-    expect_source_error(
+fn a_match_on_a_type_recursive_in_a_tuple_takes_its_parts() {
+    expect_accepted(
         "#[derive(Logical)] enum T { N, C((Nat, T)) } \
-         logic fn g(t: T) -> Nat { match t { T::N => 0, T::C(_) => 1 } }",
-        "P0300",
+         logic fn g(t: T) -> Nat { match t { T::N => 0, T::C(p) => p.0 } } \
+         logic fn first() -> @(g(T::C((3, T::N))) === 3) { prove!(g(T::C((3, T::N))) === unfold!(g(T::C((3, T::N))))) }",
     );
 }
 

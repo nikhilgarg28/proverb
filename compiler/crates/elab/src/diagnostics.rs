@@ -49,11 +49,27 @@ impl Failure {
     }
 }
 
+/// Where an error at `at` is shown: a declaration's attributes are not a part
+/// of what is wrong with it.
+fn place(at: Node<'_>) -> Span {
+    let span = at.span();
+    let mut parts = at.children().skip_while(|n| n.kind() == Kind::Attr);
+    match (at.child(Kind::Attr), parts.next()) {
+        (Some(_), Some(first)) => Span::new(first.span().start, span.end),
+        _ => span,
+    }
+}
+
 fn source_error(error: &SourceError, at: Node<'_>, tree: &Tree) -> Diagnostic {
     if let SourceMessage::Unfound(e) = &error.message {
         return unfound(e, at);
     }
-    let mut span = at.span();
+    // a decider that a declaration asks for is asked for by its attribute
+    let asks = (error.code == crate::codes::NO_DECIDER.0).then(|| proverb_syntax::decidable(at));
+    let mut span = match asks.flatten() {
+        Some(attribute) => attribute.span(),
+        None => place(at),
+    };
     let mut used = None;
     if let SourceMessage::NoHeldAtExit(by) = error.message {
         used = by;

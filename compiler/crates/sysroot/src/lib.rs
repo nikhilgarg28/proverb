@@ -836,6 +836,7 @@ mod tests {
             };
             for (name, after) in [("First", None), ("Second", Some("first"))] {
                 p.inductives.push(Inductive {
+                    group: vec![],
                     level_params: 0,
                     name: name.into(),
                     params: 0,
