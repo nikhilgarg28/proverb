@@ -4,7 +4,7 @@ pub struct Open { _seal: () }
 
 pub struct Seen { pub count: u32 }
 
-use "files.h" {
+import c "files.h" {
     trusted "files_open: opens a file"
     fn files_open() -> Open;
 }

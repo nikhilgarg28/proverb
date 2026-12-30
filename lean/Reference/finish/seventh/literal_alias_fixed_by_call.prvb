@@ -1,0 +1,8 @@
+fn g(a: u32) {}
+
+fn f() -> u8 {
+    let x = 300;
+    let y = x;
+    g(y);
+    1
+}

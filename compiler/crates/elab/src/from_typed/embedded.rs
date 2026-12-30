@@ -22,6 +22,7 @@
 //! In the searched scope the field of a written value is that field's value,
 //! and a model is as the scope writes it first.
 
+use super::readings::{Entry, Scoped, walked};
 use super::search::{modeled, same, written_fields};
 use super::term::{Tm, head_const, lets};
 use proverb_core::chapter13 as c;
@@ -35,7 +36,7 @@ const LARGE: usize = 64;
 /// A scope and a goal in which each large proof is a variable and each value
 /// is written one way.
 pub(super) struct SetAside {
-    pub(super) scope: Vec<(String, c::LogicalTy)>,
+    pub(super) scope: Vec<Entry>,
     pub(super) goal: c::LogicalTy,
     /// Each variable with its proposition and its proof, where the
     /// proposition may name the variables before it.
@@ -48,12 +49,11 @@ impl SetAside {
     pub(super) fn of(
         k: &c::kernel::Kernel<'_>,
         st: &mut Store,
-        l: &[(String, c::LogicalTy)],
+        l: &[Entry],
         a: &c::LogicalTy,
     ) -> Option<SetAside> {
-        let walk = Walk::over(k, st, l, a);
-        if !walk.fields {
-            return walk.set_aside(st, a);
+        if let Ok(aside) = walked(k, st, |st, kept| Walk::new(k, l, kept).set_aside(st, a)) {
+            return aside;
         }
         let memo = &mut FxMap::default();
         let read = &mut |st: &mut Store, t: Tm| written_fields(k.snaps(), st, t, memo);
@@ -62,7 +62,8 @@ impl SetAside {
             .map(|(x, b)| (x.clone(), entry(st, b, read)))
             .collect();
         let a = entry(st, a, read);
-        let aside = Walk::over(k, st, &l, &a).set_aside(st, &a);
+        let kept = &mut Walked::default();
+        let aside = Walk::new(k, &l, kept).set_aside(st, &a).ok().flatten();
         Some(aside.unwrap_or(SetAside {
             scope: l,
             goal: a,
@@ -76,8 +77,17 @@ impl SetAside {
     }
 }
 
+/// Whether `f` accepts one of the terms of `a`.
+pub(super) fn parts_of(a: &c::LogicalTy, f: &mut dyn FnMut(Tm) -> bool) -> bool {
+    match a {
+        c::LogicalTy::Ty { r#type } => f(*r#type),
+        c::LogicalTy::Defined { r#type, value } => f(*value) || parts_of(r#type, f),
+        c::LogicalTy::Snap { .. } | c::LogicalTy::None => false,
+    }
+}
+
 /// `a` with each of its terms `t` replaced by `f(t)`.
-fn entry(
+pub(super) fn entry(
     st: &mut Store,
     a: &c::LogicalTy,
     f: &mut dyn FnMut(&mut Store, Tm) -> Tm,
@@ -94,156 +104,208 @@ fn entry(
     }
 }
 
+/// What a walk of a scope found, kept for the next scope: two in a row share
+/// most of their entries, and what is found at one depends on it and on those
+/// before it.
+#[derive(Default)]
+pub(super) struct Walked {
+    entries: Vec<Entry>,
+    /// Before each entry, how much there was of `scope`, `proofs` and
+    /// `models`.
+    before: Vec<[usize; 3]>,
+    /// The searched scope.
+    scope: Vec<Entry>,
+    proofs: Vec<(String, Tm, Tm)>,
+    /// Each model that the scope has, after the value that it is of, in the
+    /// order in which they are written there.
+    models: Vec<(Tm, Tm)>,
+    /// The nodes of a term as a tree.
+    sizes: Scoped<Id, usize>,
+    /// A model that is not as the scope writes it first, with that one.
+    first: Scoped<Tm, Tm>,
+    /// A term as it stands in the searched scope.
+    read: Scoped<Tm, Tm>,
+}
+
+impl Walked {
+    /// Forgets what was found after the first `len` entries.
+    fn leave(&mut self, len: usize) {
+        if let Some(&[scope, proofs, models]) = self.before.get(len) {
+            self.scope.truncate(scope);
+            self.proofs.truncate(proofs);
+            self.models.truncate(models);
+        }
+        self.before.truncate(len);
+        self.entries.truncate(len);
+        self.sizes.leave(len);
+        self.first.leave(len);
+        self.read.leave(len);
+    }
+}
+
+/// A term reads a field of a value that is written out.
+struct ReadsField;
+
 struct Walk<'a, 'k> {
     k: &'a c::kernel::Kernel<'k>,
-    l: &'a [(String, c::LogicalTy)],
-    /// How many entries of `l` come before the one that is read: its proofs
-    /// are typed under those, as they were for every hole before.
-    before: usize,
-    /// The nodes of a term as a tree.
-    sizes: FxMap<Id, usize>,
-    /// Whether a term reads a field of a value that is written out.
-    fields: bool,
-    /// Each value whose model the scope or the goal has, with the ways it is
-    /// written there, in order.
-    models: FxMap<Tm, Vec<Tm>>,
-    /// A model that is not as the scope writes it first, with that one.
-    first: FxMap<Tm, Tm>,
-    /// A term as it stands in the searched scope.
-    read: FxMap<Tm, Tm>,
-    proofs: Vec<(String, Tm, Tm)>,
+    l: &'a [Entry],
+    kept: &'a mut Walked,
+    /// The nodes of terms that the walk made, which are not in the scope.
+    made: FxMap<Id, usize>,
 }
 
 impl<'a, 'k> Walk<'a, 'k> {
-    /// A walk of the scope `l` and the goal `a`, with their terms measured.
-    fn over(
-        k: &'a c::kernel::Kernel<'k>,
-        st: &Store,
-        l: &'a [(String, c::LogicalTy)],
-        a: &c::LogicalTy,
-    ) -> Self {
-        let mut walk = Walk {
-            k,
-            l,
-            before: 0,
-            sizes: FxMap::default(),
-            fields: false,
-            models: FxMap::default(),
-            first: FxMap::default(),
-            read: FxMap::default(),
-            proofs: vec![],
-        };
-        for a in l.iter().map(|(_, b)| b).chain([a]) {
-            walk.measure(st, a);
-        }
-        walk
+    fn new(k: &'a c::kernel::Kernel<'k>, l: &'a [Entry], kept: &'a mut Walked) -> Self {
+        let made = FxMap::default();
+        Walk { k, l, kept, made }
     }
 
-    /// The scope and the goal `a` that were measured, with their large proofs
-    /// set aside and their models written one way; `None` where that changes
-    /// nothing.
-    fn set_aside(mut self, st: &mut Store, a: &c::LogicalTy) -> Option<SetAside> {
-        self.compare_models(st);
-        let mut scope = Vec::with_capacity(self.l.len());
-        for (i, (x, b)) in self.l.iter().enumerate() {
-            self.before = i;
-            let b = self.searched(st, b, &mut scope);
-            scope.push((x.clone(), b));
-        }
-        self.before = self.l.len();
-        let goal = self.searched(st, a, &mut scope);
-        (!self.proofs.is_empty() || !self.first.is_empty()).then_some(SetAside {
-            scope,
-            goal,
-            proofs: self.proofs,
-        })
-    }
-
-    /// `a` as it stands in the searched `scope`, after the variables of the
-    /// proofs that it is the first to have.
-    fn searched(
-        &mut self,
+    /// The scope and the goal `a` with their large proofs set aside and their
+    /// models written one way; `None` where that changes nothing.
+    fn set_aside(
+        mut self,
         st: &mut Store,
         a: &c::LogicalTy,
-        scope: &mut Vec<(String, c::LogicalTy)>,
-    ) -> c::LogicalTy {
-        let before = self.proofs.len();
-        let a = entry(st, a, &mut |st, t| self.term(st, t));
-        for (x, prop, _) in &self.proofs[before..] {
-            let s = st.shape(ShapeView::Proof { prop: *prop });
-            scope.push((x.clone(), c::LogicalTy::Snap { s }));
+    ) -> Result<Option<SetAside>, ReadsField> {
+        let shared = self.kept.entries.iter().zip(self.l);
+        let shared = shared.take_while(|(a, b)| a == b).count();
+        self.kept.leave(shared);
+        for (x, b) in &self.l[shared..] {
+            let searched = self.searched(st, b)?;
+            self.kept.scope.push((x.clone(), searched));
+            self.kept.entries.push((x.clone(), b.clone()));
         }
-        a
+        let goal = self.searched(st, a)?;
+        let kept = &*self.kept;
+        let aside = (!kept.proofs.is_empty() || !kept.first.is_empty()).then(|| SetAside {
+            scope: kept.scope.clone(),
+            goal,
+            proofs: kept.proofs.clone(),
+        });
+        self.kept.leave(self.l.len());
+        Ok(aside)
     }
 
-    fn measure(&mut self, st: &Store, a: &c::LogicalTy) {
+    /// `a`, the next entry or the goal, as it stands in the searched scope,
+    /// after the variables of the proofs that it is the first to have.
+    fn searched(&mut self, st: &mut Store, a: &c::LogicalTy) -> Result<c::LogicalTy, ReadsField> {
+        let kept = &mut *self.kept;
+        let before = [kept.scope.len(), kept.proofs.len(), kept.models.len()];
+        kept.before.push(before);
+        let [_, proofs, models] = before;
+        if self.measure(st, a) {
+            self.kept.leave(self.kept.entries.len());
+            return Err(ReadsField);
+        }
+        self.compare_models(st, models);
+        let a = entry(st, a, &mut |st, t| self.term(st, t));
+        for (x, prop, _) in &self.kept.proofs[proofs..] {
+            let s = st.shape(ShapeView::Proof { prop: *prop });
+            let of = c::LogicalTy::Snap { s };
+            self.kept.scope.push((x.clone(), of));
+        }
+        Ok(a)
+    }
+
+    /// How long the scope is with the entry that is read: what is found there
+    /// goes with it.
+    fn len(&self) -> usize {
+        self.kept.before.len()
+    }
+
+    /// Measures the terms of `a`, and says whether one reads a field of a
+    /// written value.
+    fn measure(&mut self, st: &Store, a: &c::LogicalTy) -> bool {
+        let mut fields = false;
         match a {
             c::LogicalTy::Ty { r#type } => {
-                self.size(st, r#type.0);
+                self.size(st, r#type.0, &mut fields);
             }
             c::LogicalTy::Defined { r#type, value } => {
-                self.measure(st, r#type);
-                self.size(st, value.0);
+                fields = self.measure(st, r#type);
+                self.size(st, value.0, &mut fields);
             }
             c::LogicalTy::Snap { .. } | c::LogicalTy::None => {}
         }
+        fields
     }
 
-    /// Finds the models that are written in more than one way. Of all the
-    /// terms with cases on one value, only those with a type of one name are
-    /// compared: a test for a variant is a `Bool`, and no model of the enum.
-    fn compare_models(&mut self, st: &mut Store) {
-        for ways in std::mem::take(&mut self.models).into_values() {
-            for (i, &t) in ways.iter().enumerate().skip(1) {
-                let first = ways[..i].iter().copied().find(|&u| {
-                    !self.first.contains_key(&u)
-                        && model_type(st, u) == model_type(st, t)
-                        && same(self.k, st, self.l, u, t)
-                });
-                if let Some(first) = first {
-                    self.first.insert(t, first);
-                }
+    /// Finds the models from the `from`th on that are written in another way
+    /// before. Of all the terms with cases on one value, only those with a
+    /// type of one name are compared: a test for a variant is a `Bool`, and
+    /// no model of the enum.
+    fn compare_models(&mut self, st: &mut Store, from: usize) {
+        for i in from..self.kept.models.len() {
+            let (value, t) = self.kept.models[i];
+            let first = self.kept.models[..i].iter().find(|&&(of, u)| {
+                of == value
+                    && self.kept.first.get(u).is_none()
+                    && model_type(st, u) == model_type(st, t)
+                    && same(self.k, st, self.l, u, t)
+            });
+            if let Some(&(_, first)) = first {
+                let len = self.len();
+                self.kept.first.insert(len, t, first);
             }
         }
     }
 
-    /// The nodes of `id`. The first time, its models are noted, and whether
-    /// it reads a field of a written value.
-    fn size(&mut self, st: &Store, id: Id) -> usize {
-        if let Some(n) = self.sizes.get(&id) {
-            return *n;
+    /// The nodes of `id`. The first time, its models are noted, and in
+    /// `fields` whether it reads a field of a written value.
+    fn size(&mut self, st: &Store, id: Id, fields: &mut bool) -> usize {
+        if let Some(n) = self.kept.sizes.get(id) {
+            return n;
         }
         let tag = |id| st.form(id).map(|(tag, _)| tag);
         if matches!(tag(id), Some(tag::MODEL | tag::CASES))
             && st.info(id).closed()
             && let Some(value) = modeled(st, TmId(id))
         {
-            self.models.entry(value).or_default().push(TmId(id));
+            self.kept.models.push((value, TmId(id)));
         }
         if tag(id) == Some(tag::FIELD)
             && let View::Field { t, .. } = st.tm_view(TmId(id))
         {
-            self.fields |= matches!(tag(t.0), Some(tag::RECORD | tag::SET_FIELD));
+            *fields |= matches!(tag(t.0), Some(tag::RECORD | tag::SET_FIELD));
         }
         let mut n = 1usize;
-        st.children(id, &mut |x| n = n.saturating_add(self.size(st, x)));
-        self.sizes.insert(id, n);
+        st.children(id, &mut |x| n = n.saturating_add(self.size(st, x, fields)));
+        self.kept.sizes.insert(self.len(), id, n);
         n
+    }
+
+    /// Whether `t` has more nodes than may stay.
+    fn large(&mut self, st: &Store, t: Tm) -> bool {
+        fn nodes(st: &Store, id: Id, made: &mut FxMap<Id, usize>) -> usize {
+            if let Some(n) = made.get(&id) {
+                return *n;
+            }
+            let mut n = 1usize;
+            st.children(id, &mut |x| n = n.saturating_add(nodes(st, x, made)));
+            made.insert(id, n);
+            n
+        }
+        let measured = self.kept.sizes.get(t.0);
+        measured.unwrap_or_else(|| nodes(st, t.0, &mut self.made)) > LARGE
+    }
+
+    fn keep(&mut self, t: Tm, read: Tm) -> Tm {
+        self.kept.read.insert(self.len(), t, read);
+        read
     }
 
     /// `t` with its large proofs set aside and its models as they are
     /// written first.
     fn term(&mut self, st: &mut Store, t: Tm) -> Tm {
-        if self.size(st, t.0) <= LARGE && self.first.is_empty() {
+        if !self.large(st, t) && self.kept.first.is_empty() {
             return t;
         }
-        if let Some(u) = self.read.get(&t) {
-            return *u;
+        if let Some(u) = self.kept.read.get(t) {
+            return u;
         }
-        if let Some(&first) = self.first.get(&t) {
+        if let Some(first) = self.kept.first.get(t) {
             let out = self.term(st, first);
-            self.read.insert(t, out);
-            return out;
+            return self.keep(t, out);
         }
         let out = match st.tm_view(t) {
             View::App { f, args } => {
@@ -259,8 +321,7 @@ impl<'a, 'k> Walk<'a, 'k> {
                 terms::map_children(st, t, part).unwrap_or_else(|never| match never {})
             }
         };
-        self.read.insert(t, out);
-        out
+        self.keep(t, out)
     }
 
     /// The argument `t` of an application: its variable, where it is a large
@@ -269,11 +330,11 @@ impl<'a, 'k> Walk<'a, 'k> {
     /// too: it is large only where `x` is, and the search knows an `if` or a
     /// match in logic by that argument.
     fn argument(&mut self, st: &mut Store, t: Tm) -> Tm {
-        if self.size(st, t.0) <= LARGE {
+        if !self.large(st, t) {
             return self.term(st, t);
         }
-        if let Some(u) = self.read.get(&t) {
-            return *u;
+        if let Some(u) = self.kept.read.get(t) {
+            return u;
         }
         if head_const(st, t) == Some("Eq.refl") {
             return self.term(st, t);
@@ -282,22 +343,24 @@ impl<'a, 'k> Walk<'a, 'k> {
         if !info.has_var() || !info.closed() || info.has_hole() || info.has_now() {
             return self.term(st, t);
         }
-        let Some((prop, 0)) = self.k.type_of(st, &self.l[..self.before], &t) else {
+        let Some((prop, 0)) = self
+            .k
+            .known_type_of(st, &self.l[..self.kept.entries.len()], &t)
+        else {
             return self.term(st, t);
         };
         let prop = self.term(st, prop);
-        let known = self.proofs.iter().find(|(_, a, _)| *a == prop);
+        let known = self.kept.proofs.iter().find(|(_, a, _)| *a == prop);
         let x = match known {
             Some((x, ..)) => x.clone(),
             None => {
-                let x = format!("$embedded{}", self.proofs.len());
-                self.proofs.push((x.clone(), prop, t));
+                let x = format!("$embedded{}", self.kept.proofs.len());
+                self.kept.proofs.push((x.clone(), prop, t));
                 x
             }
         };
         let u = terms::mk::var(st, &x);
-        self.read.insert(t, u);
-        u
+        self.keep(t, u)
     }
 }
 
@@ -392,6 +455,49 @@ mod tests {
         let condition = tm!(st, [[fun eq large] embedded]);
         let equation = refl(st, condition);
         assert_eq!(aside.goal, prop(on(st, large, equation)));
+    }
+
+    /// Scopes that differ in some entries, asked one after another and each of
+    /// a new kernel: what one had set aside is not in the next.
+    #[test]
+    fn a_scope_is_walked_as_if_it_were_the_first() {
+        let st = &mut c::new_store();
+        let kept = c::kernel::Kernel::new(st, c::prelude());
+        let nat = prop(mk::c(st, "Nat", &[]));
+        let [x, y] = ["x", "y"].map(|x| mk::var(st, x));
+        let mut large = |t: Tm| {
+            let h = proof(st, t, 20);
+            prop(on(st, t, h))
+        };
+        let [of_x, of_y] = [large(x), large(y)];
+        let small = prop(same(st, x));
+        let scope = |facts: &[(&str, &c::LogicalTy)]| -> Vec<Entry> {
+            let values = [("x", &nat), ("y", &nat)];
+            let entries = values.iter().chain(facts);
+            entries
+                .map(|(x, a)| (x.to_string(), (*a).clone()))
+                .collect()
+        };
+        let asked = [
+            (scope(&[("h", &of_x)]), &of_y),
+            (scope(&[("h", &of_x), ("i", &of_y)]), &small),
+            (scope(&[("h", &of_y), ("i", &of_x)]), &small),
+            (scope(&[("h", &of_y)]), &of_y),
+            (scope(&[("h", &small)]), &small),
+            (scope(&[]), &of_x),
+        ];
+        for (l, goal) in asked {
+            let new = c::kernel::Kernel::new(st, c::prelude());
+            let [again, first] = [&kept, &new].map(|k| {
+                let aside = SetAside::of(k, st, &l, goal);
+                aside.map(|s| (s.scope, s.goal, s.proofs))
+            });
+            assert_eq!(again, first);
+            assert_eq!(
+                first.is_some(),
+                l.iter().any(|(_, a)| *a != small && *a != nat) || *goal != small
+            );
+        }
     }
 
     #[test]

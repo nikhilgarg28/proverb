@@ -9,6 +9,6 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
-    "app/main.prvb": "use std::alloc::{Arena, ArenaKey, Malloc};\n\npub fn back(m: Malloc) -> u32 gives(Malloc) { 1 }\npub fn end<k: ArenaKey>(a: Arena<k, Malloc>, v: Vec<u8, Arena<k, Malloc>>) gives(Arena<k, Malloc>) {}\n"
+    "app/main.prvb": "use std::alloc::{Arena, ArenaKey, Malloc};\n\npub fn back(_m: Malloc) -> u32 gives(Malloc) { 1 }\npub fn end<k: ArenaKey>(mut a: Arena<k, Malloc>, v: Vec<u8, Arena<k, Malloc>>) gives(Arena<k, Malloc>) {}\n"
   }
 }

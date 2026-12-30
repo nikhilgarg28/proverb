@@ -101,7 +101,7 @@ impl Env {
             let family = found.iter().filter(same);
             if !(family.clone()).any(|(.., o)| o.is_some_and(|o| o.args == b.args)) {
                 let slot = k::slot_trait(&b.r#trait, family.count());
-                found.push((slot, b.r#trait.clone(), Some(b)));
+                found.push((slot, b.r#trait.to_string(), Some(b)));
             }
         }
         for b in &q.bounds {
@@ -140,6 +140,33 @@ impl Env {
                 let (slot, tr, b) = &found[at];
                 Some((slot.clone(), self.core_interface(tr)?, *b))
             })
+            .collect()
+    }
+
+    /// Mirror Core's level_vars: direct parameters first, then unfixed
+    /// associated types in dictionary order, each with two independent sorts.
+    pub(super) fn runtime_level_names(&self, ps: &[c::TyParam]) -> Vec<String> {
+        let mut names: Vec<_> = ps
+            .iter()
+            .filter(|p| p.any_level)
+            .map(|p| p.name.to_string())
+            .collect();
+        for p in ps {
+            for (key, iface, bound) in self.slots(p) {
+                let slots = self.adt_slots(&iface.name);
+                let start = iface.params.len() - iface.assocs.len() - iface.supers.len();
+                for (j, n) in iface.assocs.iter().enumerate() {
+                    if slots.contains(&(start + j))
+                        && !bound.is_some_and(|b| b.bindings.iter().any(|(x, _)| x == n))
+                    {
+                        names.push(k::assoc_name(&p.name, &key, n));
+                    }
+                }
+            }
+        }
+        names
+            .into_iter()
+            .flat_map(|n| [n.clone(), k::model_name(&n)])
             .collect()
     }
 
@@ -228,12 +255,28 @@ impl Env {
                 self.snap_shapes.remove(name);
                 return false;
             }
+            let levels = self
+                .core_params(name)
+                .map(|(ps, _)| self.runtime_level_names(ps))
+                .unwrap_or_default();
             let decl = SnapDecl {
                 name: name.to_string(),
-                // read by name until the program is whole, which has their
-                // types ([`declarations`])
+                // Lowering a closed helper already needs the level arguments
+                // of a named snapshot. Core fills the remaining types later.
                 params: (found.params.iter())
-                    .map(|x| (x.clone(), c::LogicalTy::None))
+                    .map(|x| {
+                        let ty = levels
+                            .iter()
+                            .position(|n| n == x)
+                            .map(|i| {
+                                let u = proverb_core::proof_kernel::Level::param(i as u32);
+                                c::LogicalTy::Ty {
+                                    r#type: c::tree::id(st, &c::TmTree::Sort { u }),
+                                }
+                            })
+                            .unwrap_or(c::LogicalTy::None);
+                        (x.clone(), ty)
+                    })
                     .collect(),
                 is_struct: found.is_struct,
                 variants,

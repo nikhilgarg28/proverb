@@ -10,7 +10,7 @@ pub struct Uses(Storage);
 
 #[derive(Clone)]
 enum Storage {
-    Live(Vec<Use>),
+    Live(Arc<Vec<Use>>),
     Image(Arc<Table>),
 }
 
@@ -57,12 +57,22 @@ impl Uses {
     // writable, detach it before changing the revision.
     pub(crate) fn edit(&mut self) -> &mut Vec<Use> {
         if matches!(self.0, Storage::Image(_)) {
-            self.0 = Storage::Live(self.to_vec());
+            self.0 = Storage::Live(Arc::new(self.to_vec()));
         }
         let Storage::Live(rows) = &mut self.0 else {
             unreachable!()
         };
-        rows
+        Arc::make_mut(rows)
+    }
+
+    /// Whether both are one revision of a file's names. A copy that is kept
+    /// makes the next edit write to another one.
+    pub fn same_revision(&self, other: &Self) -> bool {
+        match (&self.0, &other.0) {
+            (Storage::Live(a), Storage::Live(b)) => Arc::ptr_eq(a, b),
+            (Storage::Image(a), Storage::Image(b)) => Arc::ptr_eq(a, b),
+            _ => false,
+        }
     }
 }
 
@@ -73,7 +83,7 @@ impl Default for Uses {
 }
 impl From<Vec<Use>> for Uses {
     fn from(rows: Vec<Use>) -> Self {
-        Self(Storage::Live(rows))
+        Self(Storage::Live(Arc::new(rows)))
     }
 }
 

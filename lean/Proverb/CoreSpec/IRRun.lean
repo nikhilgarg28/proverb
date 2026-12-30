@@ -289,14 +289,13 @@ def operand (P : IProgram) (fr : Frame) : IOperand → M (Image × IType)
     if l.off % ly.align != 0 then stuck "a misaligned read"
     pure (← readImage l ly.size, t)
   | .function g => pure (scalar (.fn g []) (ptrBytes P), .ptr .unit)
-  | .static x => do
-    let (l, t) ← placeOf P fr ⟨.static x, []⟩
-    pure (scalar (.ptr l.block l.off) (ptrBytes P), .ptr t)
+  | .foreignFn g => pure (scalar (.fn g []) (ptrBytes P), .foreignFn)
   | .u32 n => pure (scalar (.int n) 4, .u32)
   | .integer w s v => pure (scalar (.int v) (w / 8), .int w s)
   | .bool b => pure (scalar (.bool b) 1, .bool)
   | .char c => pure (scalar (.char c) 4, .char)
   | .unit => pure (#[], .unit)
+  | .address _ => stuck "the address of a static outside the value of one"
   | .sizeOf t => do pure (scalar (.int (← size P t)) (ptrBytes P), usize P)
   | .alignOf t => do pure (scalar (.int (← lay P t).align) (ptrBytes P), usize P)
   | .isPointer t => pure (scalar (.bool (isPointer P t)) 1, .bool)
@@ -345,20 +344,21 @@ def null : M Loc := do
 def enumImage (P : IProgram) (n : String) (v : Nat) (parts : List Image) : M Image := do
   let ly ← lay P (.enum n)
   let some offs := ly.variants[v]? | stuck "no such variant"
-  -- The tag is a `u32` at offset 0 (`CoreSpec.Layout`): a shared generic
-  -- body reads and writes it as one. A union stores none, nor does an
-  -- enum stored as a pointer.
+  -- The tag is at offset 0 (`CoreSpec.Layout`), and a `u32` unless the enum
+  -- names its type: a shared generic body reads and writes it as one. A union
+  -- stores none, nor does an enum stored as a pointer.
   if P.untagged.contains n then return assemble ly.size (parts.zip offs)
   if let some none_ := ly.null then
     if v == none_ then
       let p ← null
       return scalar (.ptr p.block p.off) ly.size
     return assemble ly.size (parts.zip offs)
-  pure (assemble ly.size ((scalar (.int v) 4, 0) :: parts.zip offs))
+  let tag ← size P ((P.tags.lookup n).getD .u32)
+  pure (assemble ly.size ((scalar (.int v) tag, 0) :: parts.zip offs))
 
 def isNull (p : Loc) : M Bool := return (← get).nullBlock == some p.block && p.off == 0
 
-/-- The variant that a value of the enum `t` holds: its tag, a `u32` at
+/-- The variant that a value of the enum `t` holds: its tag at
 offset 0 (`CoreSpec.Layout`), or whether it is the null pointer. -/
 def variantOf (P : IProgram) (t : IType) (img : Image) : M Nat := do
   match (← lay P t).null with
@@ -366,7 +366,10 @@ def variantOf (P : IProgram) (t : IType) (img : Image) : M Nat := do
     let .ptr b off ← scalarAs (.ptr .unit) (img.extract 0 (ptrBytes P)) | stuck "a case on a value with no pointer"
     pure (if ← isNull ⟨b, off⟩ then none_ else 1 - none_)
   | none =>
-    let .int tag ← scalarAs .u32 (img.extract 0 4) | stuck "a case on a value with no tag"
+    let ty := match t with
+      | .enum n => (P.tags.lookup n).getD .u32
+      | _ => .u32
+    let .int tag ← scalarAs ty (img.extract 0 (← size P ty)) | stuck "a case on a value with no tag"
     pure tag.toNat
 
 /-- Only the requested extent is accessible, even if C rounds up. The
@@ -409,6 +412,10 @@ mutual
 partial def callFn (P : IProgram) (g : String) (args : List (IArg × Frame)) : M Image := do
   tick
   let f ← lookupFn P g
+  if f.through then
+    let (.value o, caller) :: args := args | stuck "a call through no pointer"
+    let .fn g _ ← cell P caller o | stuck "a call through a value that is not a function address"
+    return ← callFn P g args
   if f.body.isNone && f.cAbi then
     if let some img ← environment P g (← args.mapM fun (a, caller) => match a with
         | .value o => cell P caller o
@@ -627,11 +634,48 @@ partial def exec (P : IProgram) (fr : Frame) : IStmt → M Flow
     let n ← asNat (← cell P fr n)
     writeImage d (Array.replicate n (Byte.start (.int b) 1))
     pure .normal
+  -- One thread runs, so a step is what it does alone, whatever its order.
+  | .fence _ => pure .normal
+  | .atomic op _ old at_ v => do
+    let (l, t) ← placeOf P fr at_
+    let ly ← lay P t
+    let n := ly.size
+    if l.off % ly.align != 0 then stuck "a misaligned atomic step"
+    let v ← v.mapM (operand P fr)
+    -- a `store` alone needs no value there
+    if op == .store then
+      let some (new, _) := v | stuck "an atomic store without its value"
+      writeImage l new
+      return .normal
+    let was ← readImage l n
+    let some dst := old | stuck "an atomic step whose value goes nowhere"
+    writeImage (← placeOf P fr dst).1 was
+    match op, v with
+    | .load, none => pure ()
+    | .swap, some (new, _) => writeImage l new
+    | _, some (b, _) => do
+      let some new := Run.atomicResult op (intType t) (← scalarAs t was) (← scalarAs t b)
+        | stuck "an atomic step on values of this type"
+      writeImage l (scalar new n)
+    | _, none => stuck "an atomic step without its value"
+    pure .normal
+  | .compareExchange _ _ done old at_ expected new => do
+    let (l, t) ← placeOf P fr at_
+    let was ← readImage l (← size P t)
+    let same := Run.sameCell (← scalarAs t was) (← cell P fr expected)
+    let new := (← operand P fr new).1
+    if same then writeImage l new
+    writeImage (← placeOf P fr old).1 was
+    writeImage (← placeOf P fr done).1 (scalar (.bool same) 1)
+    pure .normal
 
 end
 
 /-- The bytes a static of type `t` starts with. -/
 partial def initImage (P : IProgram) (t : IType) : IInit → M Image
+  | .value (.address x) => do
+    let some l := (← get).statics.lookup x | stuck s!"no static {x}"
+    return scalar (.ptr l.block l.off) (ptrBytes P)
   | .value o => do
     let fr : Frame := { locals := #[], types := #[] }
     return (← operand P fr o).1
@@ -657,12 +701,15 @@ partial def initImage (P : IProgram) (t : IType) : IInit → M Image
     if ts.length != xs.length then stuck "a static with other than its variant's payload"
     enumImage P n v (← (xs.zip ts).mapM fun (x, u) => initImage P u x)
 
-/-- Store every static before the run starts. -/
-def allocStatics (P : IProgram) : M Unit :=
-  P.statics.forM fun (name, t, init) => do
+/-- Store every static before the run starts. One may hold the address of
+another, or its own, so all have their place first. -/
+def allocStatics (P : IProgram) : M Unit := do
+  P.statics.forM fun (name, t, _) => do
     let l ← alloc (← size P t)
-    writeImage l (← initImage P t init)
     modify fun h => { h with statics := h.statics ++ [(name, l)] }
+  P.statics.forM fun (name, t, init) => do
+    let some l := (← get).statics.lookup name | stuck s!"no static {name}"
+    writeImage l (← initImage P t init)
 
 /-- The scalars of a value of type `t`, in order: what `core-run` prints. -/
 partial def cells (P : IProgram) (t : IType) (img : Image) : M (List Cell) := do

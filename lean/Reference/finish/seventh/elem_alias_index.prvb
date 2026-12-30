@@ -1,0 +1,6 @@
+use std::mem::swap;
+
+fn f(xs: &mut [u32; 4], i: usize, j: usize) needs(@(i !== j), @(i < 4), @(j < 4)) {
+    let k = i;
+    swap(&mut xs[k], &mut xs[j]);
+}

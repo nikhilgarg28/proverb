@@ -19,6 +19,9 @@ mod cmp_int;
 #[path = "corp/corp.prvb"]
 pub mod corp;
 
+// Atomic steps. They are inside `corp`, since they give and take its claims.
+pub use foundation::corp::atomic;
+
 pub mod logical;
 
 #[path = "marker/drop.prvb"]

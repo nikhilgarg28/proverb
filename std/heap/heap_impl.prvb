@@ -1,17 +1,4 @@
-// Semantic stakes can contain typed records, so these equations live
-// above the ordinary generic equality lemmas' payload universe.
-
 use std::proof::Goal;
-
-logic fn stake_trans<x: HeapStake, y: HeapStake, z: HeapStake>(e: @(x === y), f: @(y === z)) -> @(
-    x === z
-) {
-    prove!(_) by |g: Goal| g.substitute().check()
-}
-
-logic fn stake_sym<x: HeapStake, y: HeapStake>(e: @(x === y)) -> @(y === x) {
-    _
-}
 
 logic fn cell_sym<x: CellSides, y: CellSides>(e: @(x === y)) -> @(y === x) {
     _
@@ -20,12 +7,12 @@ logic fn cell_sym<x: CellSides, y: CellSides>(e: @(x === y)) -> @(y === x) {
 // What a cell's claim says: its slot, and which side of a split cell it
 // is. FULL always owns both sides. The index is the location and fraction.
 #[derive(Phantom)]
-struct Cell<T: ?Discard> {
+struct Cell<T: ?Discard + ?Send> {
     slot: Snap<Slot<T>>,
     side: Side,
 }
 
-impl<T: ?Discard> State<HeapStake, (Loc, Frac)> for Cell<T> {
+impl<T: ?Discard + ?Send> State<HeapStake, (Loc, Frac)> for Cell<T> {
     logic fn holds(self: Snap<Self>, i: (Loc, Frac)) -> Prop {
         i === i
     }
@@ -35,7 +22,7 @@ impl<T: ?Discard> State<HeapStake, (Loc, Frac)> for Cell<T> {
     }
 }
 
-struct Grant<T: ?Discard, a: Loc, f: Frac> {
+struct Grant<T: ?Discard + ?Send, a: Loc, f: Frac> {
     claim: corp::Claim<
         Heap,
         (Loc, Frac),
@@ -49,7 +36,7 @@ struct Grant<T: ?Discard, a: Loc, f: Frac> {
 // A cell taken apart: its holding, at the stake its claim stood for. The
 // operations that change what the books say of the cell work on this.
 #[derive(Phantom, !Discard)]
-struct OpenCell<T: ?Discard, a: Loc, f: Frac> {
+struct OpenCell<T: ?Discard + ?Send, a: Loc, f: Frac> {
     slot: Snap<Slot<T>>,
     side: Side,
     claim: Holding<
@@ -62,7 +49,7 @@ struct OpenCell<T: ?Discard, a: Loc, f: Frac> {
 }
 
 // What the Heap's books record of a cell of `T` holding `s`.
-logic fn rec_in<T: ?Discard>(s: Snap<Slot<T>>) -> Option<Rec> {
+logic fn rec_in<T: ?Discard + ?Send>(s: Snap<Slot<T>>) -> Option<Rec> {
     match s {
         Slot::Uninit => Option::None,
         Slot::Init(v) => Option::Some(rec_of(v, copyable<T>())),
@@ -70,37 +57,40 @@ logic fn rec_in<T: ?Discard>(s: Snap<Slot<T>>) -> Option<Rec> {
 }
 
 // A slot that holds `v`, and an empty one, as logical values.
-logic fn filled<T: ?Discard>(v: Snap<T>) -> Snap<Slot<T>> {
+logic fn filled<T: ?Discard + ?Send>(v: Snap<T>) -> Snap<Slot<T>> {
     Slot::Init(v)
 }
 
-logic fn emptied<T: ?Discard>() -> Snap<Slot<T>> {
+logic fn emptied<T: ?Discard + ?Send>() -> Snap<Slot<T>> {
     Slot::Uninit
 }
 
 // The stake of the whole cell of `T` at `a` holding `s`.
-logic fn cell_of<T: ?Discard>(a: Loc, s: Snap<Slot<T>>) -> HeapStake {
+logic fn cell_of<T: ?Discard + ?Send>(a: Loc, s: Snap<Slot<T>>) -> HeapStake {
     one_cell(a, CellSides::whole(layout_size<T>(), layout_align<T>(), rec_in<T>(s)))
 }
 
 // Equal slots give equal cell stakes.
-logic fn cell_of_eq<T: ?Discard>(a: Loc, s: Snap<Slot<T>>, t: Snap<Slot<T>>, e: @(s === t)) -> @(
-    cell_of<T>(a, s) === cell_of<T>(a, t)
-) {
+logic fn cell_of_eq<T: ?Discard + ?Send>(
+    a: Loc,
+    s: Snap<Slot<T>>,
+    t: Snap<Slot<T>>,
+    e: @(s === t),
+) -> @(cell_of<T>(a, s) === cell_of<T>(a, t)) {
     prove!(_) by search
 }
 
-impl<T: ?Discard> Cell<T> {
+impl<T: ?Discard + ?Send> Cell<T> {
     logic fn refl(self: Snap<Self>, i: (Loc, Frac)) -> @(Self::holds(self, i)) {
         _
     }
 }
 
-logic fn cell_state<T: ?Discard>(slot: Snap<Slot<T>>, side: Side) -> Snap<Cell<T>> {
+logic fn cell_state<T: ?Discard + ?Send>(slot: Snap<Slot<T>>, side: Side) -> Snap<Cell<T>> {
     Cell { slot: slot, side: side }
 }
 
-logic fn slot_of_state<T: ?Discard>(
+logic fn slot_of_state<T: ?Discard + ?Send>(
     c: Snap<Cell<T>>,
     slot: Snap<Slot<T>>,
     side: Side,
@@ -111,7 +101,7 @@ logic fn slot_of_state<T: ?Discard>(
     _
 }
 
-logic fn holding_value<T: ?Discard>(
+logic fn holding_value<T: ?Discard + ?Send>(
     c: Snap<Cell<T>>,
     slot: Snap<Slot<T>>,
     side: Side,
@@ -122,7 +112,7 @@ logic fn holding_value<T: ?Discard>(
     logical::trans(slot_of_state<T>(c, slot, side, e), full)
 }
 
-logic fn filled_at<T: ?Discard>(c: Snap<Cell<T>>, v: Snap<T>) -> @(
+logic fn filled_at<T: ?Discard + ?Send>(c: Snap<Cell<T>>, v: Snap<T>) -> @(
     cell_filled<T>(c, v).slot === Slot::Init(v)
 ) {
     let same: @(cell_filled<T>(c, v) === cell_state<T>(filled<T>(v), c.side)) = prove!(
@@ -131,13 +121,13 @@ logic fn filled_at<T: ?Discard>(c: Snap<Cell<T>>, v: Snap<T>) -> @(
     holding_value<T>(cell_filled<T>(c, v), filled<T>(v), c.side, v, same, filled_is<T>(v))
 }
 
-logic fn filled_state<T: ?Discard>(c: Snap<Cell<T>>) -> @(
+logic fn filled_state<T: ?Discard + ?Send>(c: Snap<Cell<T>>) -> @(
     forall |v: Snap<T>| cell_filled<T>(c, v).slot === Slot::Init(v)
 ) {
     |v: Snap<T>| filled_at<T>(c, v)
 }
 
-logic fn full_part<T: ?Discard>(
+logic fn full_part<T: ?Discard + ?Send>(
     a: Loc,
     x: Snap<Slot<T>>,
     y: Snap<Slot<T>>,
@@ -158,11 +148,11 @@ logic fn joined_as(
     prove!(_) by search
 }
 
-logic fn cell_filled<T: ?Discard>(c: Snap<Cell<T>>, v: Snap<T>) -> Snap<Cell<T>> {
+logic fn cell_filled<T: ?Discard + ?Send>(c: Snap<Cell<T>>, v: Snap<T>) -> Snap<Cell<T>> {
     cell_state<T>(filled<T>(v), c.side)
 }
 
-impl<T: ?Discard, a: Loc, f: Frac> Grant<T, a, f> {
+impl<T: ?Discard + ?Send, a: Loc, f: Frac> Grant<T, a, f> {
     logic fn slot(self: Snap<Self>) -> Snap<Slot<T>> {
         self.claim.state.slot
     }
@@ -192,7 +182,7 @@ impl<T: ?Discard, a: Loc, f: Frac> Grant<T, a, f> {
     }
 }
 
-impl<T: ?Discard, a: Loc, f: Frac> OpenCell<T, a, f> {
+impl<T: ?Discard + ?Send, a: Loc, f: Frac> OpenCell<T, a, f> {
     fn close(self) -> (g: Grant<T, a, f>) gives(@(g.slot() === self.slot)) {
         let OpenCell { slot, side, claim: h } = self;
         let state = cell_state<T>(slot, side);
@@ -222,7 +212,7 @@ impl<T: ?Discard, a: Loc, f: Frac> OpenCell<T, a, f> {
 
 // State the access laws at the index of the sealed Holding. Taking a
 // cell gives enough evidence to observe it without moving its contents.
-logic fn take_cell_ok<T: ?Discard>(
+logic fn take_cell_ok<T: ?Discard + ?Send>(
     a: Loc,
     slot: Snap<Slot<T>>,
     old: Snap<T>,
@@ -250,7 +240,7 @@ logic fn take_cell_ok<T: ?Discard>(
     prove!(_) by |g: Goal| g.substitute().check()
 }
 
-logic fn store_cell_ok<T: ?Discard>(
+logic fn store_cell_ok<T: ?Discard + ?Send>(
     a: Loc,
     slot: Snap<Slot<T>>,
     v: Snap<T>,
@@ -281,7 +271,7 @@ logic fn store_cell_ok<T: ?Discard>(
 // Empty cells have no payload type in the books. A whole cell can
 // therefore change its typed record at the same size and alignment.
 // This is a statement about the books, with no permission to cast bytes.
-logic fn replace_cell_ok<T: ?Discard, U: ?Discard>(
+logic fn replace_cell_ok<T: ?Discard + ?Send, U: ?Discard + ?Send>(
     a: Loc,
     slot: Snap<Slot<T>>,
     old: Snap<T>,
@@ -332,18 +322,19 @@ logic fn replace_cell_ok<T: ?Discard, U: ?Discard>(
         copyable<U>(),
         cell_of<T>(a, Slot::Uninit),
         cell_of<U>(a, filled<U>(v)),
+        cell_may<U>(a, layout_size<T>(), layout_align<T>(), rec_in<T>(slot), _),
         take_cell_ok<T>(a, slot, old, at),
         install,
     )
 }
 
-logic fn cell_reads<T: ?Discard>(a: Loc, v: Snap<T>) -> @(
+logic fn cell_reads<T: ?Discard + ?Send>(a: Loc, v: Snap<T>) -> @(
     corp::reads<Heap, T>(cell_of<T>(a, filled<T>(v)), a, v, copyable<T>())
 ) {
     portion_reads<T>(a, filled<T>(v), FULL, Side { first: true }, v, filled_is<T>(v))
 }
 
-logic fn cell_writes<T: ?Discard>(a: Loc, old: Snap<T>, v: Snap<T>) -> @(
+logic fn cell_writes<T: ?Discard + ?Send>(a: Loc, old: Snap<T>, v: Snap<T>) -> @(
     corp::writes<Heap, T>(
         cell_of<T>(a, filled<T>(old)),
         a,
@@ -365,7 +356,7 @@ logic fn cell_writes<T: ?Discard>(a: Loc, old: Snap<T>, v: Snap<T>) -> @(
 }
 
 // A cell that holds `old` stays a cell, whatever is written.
-logic fn slot_writes<T: ?Discard>(
+logic fn slot_writes<T: ?Discard + ?Send>(
     c: Snap<Cell<T>>,
     a: Loc,
     old: Snap<T>,
@@ -398,7 +389,7 @@ logic fn slot_writes<T: ?Discard>(
     )
 }
 
-logic fn slot_reads<T: ?Discard>(
+logic fn slot_reads<T: ?Discard + ?Send>(
     c: Snap<Cell<T>>,
     a: Loc,
     f: Frac,
@@ -408,7 +399,7 @@ logic fn slot_reads<T: ?Discard>(
     portion_reads<T>(a, c.slot, f, c.side, v, at)
 }
 
-impl<T: ?Discard, a: Loc, f: Frac> Grant<T, a, f> {
+impl<T: ?Discard + ?Send, a: Loc, f: Frac> Grant<T, a, f> {
     logic fn slot_is(self: Snap<Self>) -> @(self.slot() === self.claim.state.slot) {
         _
     }
@@ -462,7 +453,7 @@ impl<T: ?Discard, a: Loc, f: Frac> Grant<T, a, f> {
     }
 }
 
-impl<T: ?Discard, a: Loc> Grant<T, a, FULL> {
+impl<T: ?Discard + ?Send, a: Loc> Grant<T, a, FULL> {
     fn get_mut(&mut self, p: Ptr<T>) -> (e: &mut T)
         needs(@(p.loc() === a), @(matches!(self.slot(), Slot::Init(_))))
         gives(
@@ -570,7 +561,7 @@ impl<T: ?Discard, a: Loc> Grant<T, a, FULL> {
 
     // An empty cell has no record. If its layout is unchanged we can
     // reuse its exact claim without dismantling the run it belongs to.
-    fn retype_empty<U: ?Discard>(self: Grant<T, a, FULL>) -> (out: Grant<U, a, FULL>)
+    fn retype_empty<U: ?Discard + ?Send>(self: Grant<T, a, FULL>) -> (out: Grant<U, a, FULL>)
         needs(
             @(self.slot() === Slot::Uninit),
             @(layout_size<T>() === layout_size<U>()),
@@ -619,12 +610,15 @@ impl<T: ?Discard, a: Loc> Grant<T, a, FULL> {
     }
 }
 
-fn convert_at<R: ?Discard, T: ?Discard + Encode<R>, U: ?Discard + Decode<R>>(
-    a: Loc,
-    g: Grant<T, a, FULL>,
-    p: Ptr<T>,
-    old: Snap<T>,
-) -> (q: Ptr<U>, new: Snap<U>, out: Grant<U, a, FULL>)
+fn convert_at<
+    R: ?Discard + ?Send,
+    T: ?Discard + ?Send + Encode<R>,
+    U: ?Discard + ?Send + Decode<R>,
+>(a: Loc, g: Grant<T, a, FULL>, p: Ptr<T>, old: Snap<T>) -> (
+    q: Ptr<U>,
+    new: Snap<U>,
+    out: Grant<U, a, FULL>,
+)
     needs(
         @(p.loc() === a),
         at: @(g.slot() === Slot::Init(old)),
@@ -661,10 +655,11 @@ fn convert_at<R: ?Discard, T: ?Discard + Encode<R>, U: ?Discard + Decode<R>>(
 
 // Restore the destination proof using the snapshot that the caller
 // supplied, once take has identified it with the value in the cell.
-fn convert_known<R: ?Discard, T: ?Discard + Encode<R>, U: ?Discard + Decode<R>>(
-    input: T,
-    old: Snap<T>,
-) -> (y: U)
+fn convert_known<
+    R: ?Discard + ?Send,
+    T: ?Discard + ?Send + Encode<R>,
+    U: ?Discard + ?Send + Decode<R>,
+>(input: T, old: Snap<T>) -> (y: U)
     needs(exact: @(snap!(input) === old), valid: @(U::accepts(T::encoded(old))))
     gives(@(U::encoded(snap!(y)) === T::encoded(old)))
 {
@@ -682,7 +677,9 @@ fn convert_known<R: ?Discard, T: ?Discard + Encode<R>, U: ?Discard + Decode<R>>(
 
 // A store into the empty cell: the Heap lets it fill the cell
 // (`Heap::cell_stores`).
-fn init<T: ?Discard, a: Loc>(p: Ptr<T>, g: Grant<T, a, FULL>, x: T) -> (h: Grant<T, a, FULL>)
+fn init<T: ?Discard + ?Send, a: Loc>(p: Ptr<T>, g: Grant<T, a, FULL>, x: T) -> (
+    h: Grant<T, a, FULL>,
+)
     needs(@(p.loc() === a), @(g.slot() === Slot::Uninit))
     gives(@(h.slot() === Slot::Init(snap!(x))))
 {
@@ -749,7 +746,10 @@ fn init<T: ?Discard, a: Loc>(p: Ptr<T>, g: Grant<T, a, FULL>, x: T) -> (h: Grant
 
 // A take from the full cell: the Heap lets it empty the cell, giving the
 // value it holds (`Heap::cell_takes`).
-fn take<T: ?Discard, a: Loc>(p: Ptr<T>, g: Grant<T, a, FULL>) -> (x: T, h: Grant<T, a, FULL>)
+fn take<T: ?Discard + ?Send, a: Loc>(p: Ptr<T>, g: Grant<T, a, FULL>) -> (
+    x: T,
+    h: Grant<T, a, FULL>,
+)
     needs(@(p.loc() === a), @(matches!(g.slot(), Slot::Init(_))))
     gives(@(g.slot() === Slot::Init(snap!(x))), @(h.slot() === Slot::Uninit))
 {
@@ -817,10 +817,10 @@ fn take<T: ?Discard, a: Loc>(p: Ptr<T>, g: Grant<T, a, FULL>) -> (x: T, h: Grant
     (x, out.close())
 }
 
-fn recarve<T: ?Discard, U: ?Discard, a: Loc, n: Nat>(g: Grant<T, a, FULL>, rest: Spent<a, n>) -> (
-    out: Grant<U, a, FULL>,
-    next: Spent<a, n>,
-)
+fn recarve<T: ?Discard + ?Send, U: ?Discard + ?Send, a: Loc, n: Nat>(
+    g: Grant<T, a, FULL>,
+    rest: Spent<a, n>,
+) -> (out: Grant<U, a, FULL>, next: Spent<a, n>)
     needs(
         @(g.slot() === Slot::Uninit),
         @(rest.size() === layout_size<T>() && rest.count() === 1),
@@ -848,7 +848,9 @@ fn recarve<T: ?Discard, U: ?Discard, a: Loc, n: Nat>(g: Grant<T, a, FULL>, rest:
 }
 
 // The value a full cell holds.
-logic fn contents<T: ?Discard>(s: Snap<Slot<T>>, h: @(matches!(s, Slot::Init(_)))) -> Snap<T> {
+logic fn contents<T: ?Discard + ?Send>(s: Snap<Slot<T>>, h: @(matches!(s, Slot::Init(_)))) -> Snap<
+    T,
+> {
     match s {
         Slot::Init(v) => v,
         Slot::Uninit => unreachable(_),
@@ -856,9 +858,10 @@ logic fn contents<T: ?Discard>(s: Snap<Slot<T>>, h: @(matches!(s, Slot::Init(_))
 }
 
 // A full cell holds its contents.
-logic fn init_contents<T: ?Discard>(s: Snap<Slot<T>>, h: @(matches!(s, Slot::Init(_)))) -> @(
-    s === Slot::Init(contents<T>(s, h))
-) {
+logic fn init_contents<T: ?Discard + ?Send>(
+    s: Snap<Slot<T>>,
+    h: @(matches!(s, Slot::Init(_))),
+) -> @(s === Slot::Init(contents<T>(s, h))) {
     match s {
         Slot::Init(v) => {
             let e: @(s === Slot::Init(v)) = _;
@@ -1176,7 +1179,8 @@ fn end_empty<a: Loc, n: Nat, al: Nat, from: AllocId>(
     none: @(n === 0),
 ) {
     let made = born_clean(a.addr().blk, n, al);
-    let f = release(born, whole) # (stake_sym(Heap::born_at(a.addr().blk, n, al)), made);
+    let f = release(born, whole)
+        # (logical::sym<HeapStake>(Heap::born_at(a.addr().blk, n, al)), made);
     corp::forget_empty(f)
 }
 
@@ -1208,7 +1212,7 @@ impl<a: Loc, n: Nat> Receipt<a, n> {
             hborn(root.addr().blk, 0, al),
             fresh,
         )
-            # (stake_sym(Heap::born_at(root.addr().blk, 0, al)));
+            # (logical::sym<HeapStake>(Heap::born_at(root.addr().blk, 0, al)));
         let w: Terms = loan_terms(root, al, k, i);
         let is = loan_is(w, root, al, k, i, _);
         let lent: @(w.issuer === Issuer::Ledger(k)) = _;
@@ -1219,7 +1223,7 @@ impl<a: Loc, n: Nat> Receipt<a, n> {
                 exchanges_equal<Heap>(
                     hborn(root.addr().blk, 0, al),
                     record(w),
-                    stake_sym(loan_record(w, root, al, k, lent, _, _, _)),
+                    logical::sym<HeapStake>(loan_record(w, root, al, k, lent, _, _, _)),
                 ),
             );
         let birth = born_as(born, w.root, w.width, w.al, w.from, _, _);
@@ -1505,8 +1509,8 @@ logic fn bytes_cut(
         let whole: @(bytes_of(r) === bytes_of(x)) = bytes_same(r, x, same, _, _);
         let known2: @(bytes_of(x) === <HeapStake as Charter>::join(bytes_of(l), bytes_of(x))) = {
             let found =
-                stake_sym(
-                    stake_trans(
+                logical::sym<HeapStake>(
+                    logical::trans<HeapStake>(
                         <HeapStake as Charter>::comm(<HeapStake as Charter>::empty(), bytes_of(x)),
                         <HeapStake as Charter>::unit(bytes_of(x)),
                     ),
@@ -1530,7 +1534,7 @@ logic fn bytes_cut(
                             (<HeapStake as Charter>::empty()),
                         )
                 ) =
-                    stake_sym(<HeapStake as Charter>::unit(bytes_of(x)));
+                    logical::sym<HeapStake>(<HeapStake as Charter>::unit(bytes_of(x)));
                 prove!(_) by search
             };
             prove!(_) by |g: Goal| g.search(names!(bytes_none))
@@ -1685,6 +1689,15 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
     ) -> @(d <= Self::align_at(s, k)) {
         let own = Self::parts(s);
         typed::common_align_further(s.al, a.addr().off, k, d, s.power, power, _, m)
+    }
+
+    logic fn block_align_least(s: Snap<Self>) -> @(
+        is_pow2(Self::block_align(s)) && Self::align(s) <= Self::block_align(s)
+    ) {
+        let own = Self::parts(s);
+        let power: @(is_pow2(s.al)) = s.power;
+        let within = typed::common_align_ok(s.al, a.addr().off, power);
+        _
     }
 
     fn split_at(self, k: Nat) -> (b: Loc, m: Nat, l: Bytes<a, k>, r: Bytes<b, m>)
@@ -1895,7 +1908,7 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
             exchanges_equal<Heap>(
                 fill(a.addr(), n, al, Carve::Raw),
                 bytes_of(x),
-                stake_sym(bytes_at(x, a, n, al, at, len, same, some)),
+                logical::sym<HeapStake>(bytes_at(x, a, n, al, at, len, same, some)),
             ),
         )
     }
@@ -1948,7 +1961,7 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
     }
 
     // One cell is a run of one.
-    fn into_grant<T: ?Discard>(self) -> (g: Grant<T, a, FULL>, rest: Spent<a, n>)
+    fn into_grant<T: ?Discard + ?Send>(self) -> (g: Grant<T, a, FULL>, rest: Spent<a, n>)
         needs(@(layout_size<T>() === n && layout_align<T>() <= self.align()))
         gives(
             @(g.slot() === Slot::Uninit),
@@ -1967,7 +1980,7 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
         (g, rest)
     }
 
-    fn from_grant<T: ?Discard>(g: Grant<T, a, FULL>, rest: Spent<a, n>) -> (b: Bytes<a, n>)
+    fn from_grant<T: ?Discard + ?Send>(g: Grant<T, a, FULL>, rest: Spent<a, n>) -> (b: Bytes<a, n>)
         needs(
             @(g.slot() === Slot::Uninit),
             @(rest.size() === layout_size<T>() && rest.count() === 1),
@@ -1985,7 +1998,7 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
 
     // The claim to raw bytes exchanged for the claims to a run of empty
     // cells and to the bytes under them (`carve_exchange`).
-    fn into_grants<T: ?Discard>(self, total: Nat) -> (
+    fn into_grants<T: ?Discard + ?Send>(self, total: Nat) -> (
         g: Grants<T, a, total, FULL>,
         rest: Spent<a, n>,
     )
@@ -2047,9 +2060,10 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
     }
 
     // The bytes back from their cells, all empty (`restore_exchange`).
-    fn from_grants<T: ?Discard, total: Nat>(g: Grants<T, a, total, FULL>, rest: Spent<a, n>) -> (
-        b: Bytes<a, n>,
-    )
+    fn from_grants<T: ?Discard + ?Send, total: Nat>(
+        g: Grants<T, a, total, FULL>,
+        rest: Spent<a, n>,
+    ) -> (b: Bytes<a, n>)
         needs(
             @(rest.size() === layout_size<T>() && rest.count() === total),
             @(every_is(g.slots(), snap!(Slot::Uninit))),
@@ -2156,7 +2170,10 @@ logic fn fill_cut(
         )
 ) {
     let count: @(n === k + m) = _;
-    let found = stake_sym(fill_split(a.addr(), b.addr(), k, m, al, Carve::Raw, at, left, right));
+    let found =
+        logical::sym<HeapStake>(
+            fill_split(a.addr(), b.addr(), k, m, al, Carve::Raw, at, left, right),
+        );
     prove!(_) by |g: Goal| g.search(names!(HeapStake::join_is, fill))
 }
 
@@ -2210,7 +2227,7 @@ logic fn join_exchange(
 ) -> @(exchanges<Heap>(j, fill(a.addr(), n + m, al, Carve::Raw))) {
     let x = fill(a.addr(), n, al, Carve::Raw);
     let y = fill(b.addr(), m, other, Carve::Raw);
-    let is: @(j === hjoin(x, y)) = stake_trans(joined, HeapStake::join_is(x, y));
+    let is: @(j === hjoin(x, y)) = logical::trans<HeapStake>(joined, HeapStake::join_is(x, y));
     let here: @(b.addr().blk === a.addr().blk) = {
         _
     };
@@ -2238,8 +2255,8 @@ logic fn join_exchange(
                         === hjoin(x, fill(b.addr(), m, other, Carve::Raw))
                 ) = prove!(_) by |g: Goal| g.substitute().check();
                 let split: @(fill(a.addr(), n + m, al, Carve::Raw) === hjoin(x, y)) =
-                    stake_trans(
-                        stake_sym(
+                    logical::trans<HeapStake>(
+                        logical::sym<HeapStake>(
                             fill_split(a.addr(), b.addr(), n, m, al, Carve::Raw, at, left, right),
                         ),
                         one,
@@ -2281,7 +2298,7 @@ impl<a: Loc, n: Nat> Spent<a, n> {
 }
 
 // A run of one empty cell has empty slots only.
-logic fn sole_empty<T: ?Discard>(
+logic fn sole_empty<T: ?Discard + ?Send>(
     s: Snap<Slot<T>>,
     l: List<Snap<Slot<T>>>,
     one: @(l === List::Cons(s, List::Nil)),
@@ -2291,7 +2308,7 @@ logic fn sole_empty<T: ?Discard>(
 }
 
 // The one slot of a run of one empty cell is empty.
-logic fn sole_slot<T: ?Discard>(
+logic fn sole_slot<T: ?Discard + ?Send>(
     s: Snap<Slot<T>>,
     l: List<Snap<Slot<T>>>,
     one: @(List::Cons(s, List::Nil) === l),
@@ -2305,12 +2322,12 @@ logic fn sole_slot<T: ?Discard>(
 // What a run's claim says: the slot of each cell, and which side of a
 // split cell each is. The index is the location, length and fraction.
 #[derive(Phantom)]
-struct Run<T: ?Discard> {
+struct Run<T: ?Discard + ?Send> {
     slots: List<Snap<Slot<T>>>,
     sides: List<Side>,
 }
 
-impl<T: ?Discard> State<HeapStake, (Loc, Nat, Frac)> for Run<T> {
+impl<T: ?Discard + ?Send> State<HeapStake, (Loc, Nat, Frac)> for Run<T> {
     logic fn holds(self: Snap<Self>, i: (Loc, Nat, Frac)) -> Prop {
         len(self.slots) === i.1 && len(self.sides) === i.1
     }
@@ -2320,7 +2337,7 @@ impl<T: ?Discard> State<HeapStake, (Loc, Nat, Frac)> for Run<T> {
     }
 }
 
-struct Grants<T: ?Discard, a: Loc, n: Nat, f: Frac> {
+struct Grants<T: ?Discard + ?Send, a: Loc, n: Nat, f: Frac> {
     claim: corp::Claim<
         Heap,
         (Loc, Nat, Frac),
@@ -2331,7 +2348,7 @@ struct Grants<T: ?Discard, a: Loc, n: Nat, f: Frac> {
     >,
 }
 
-impl<T: ?Discard> Run<T> {
+impl<T: ?Discard + ?Send> Run<T> {
     logic fn sized(
         self: Snap<Self>,
         a: Loc,
@@ -2355,11 +2372,13 @@ impl<T: ?Discard> Run<T> {
     }
 }
 
-logic fn run_state<T: ?Discard>(slots: List<Snap<Slot<T>>>, sides: List<Side>) -> Snap<Run<T>> {
+logic fn run_state<T: ?Discard + ?Send>(slots: List<Snap<Slot<T>>>, sides: List<Side>) -> Snap<
+    Run<T>,
+> {
     Run { slots: slots, sides: sides }
 }
 
-logic fn slots_of_state<T: ?Discard>(
+logic fn slots_of_state<T: ?Discard + ?Send>(
     c: Snap<Run<T>>,
     slots: List<Snap<Slot<T>>>,
     sides: List<Side>,
@@ -2370,7 +2389,7 @@ logic fn slots_of_state<T: ?Discard>(
     _
 }
 
-logic fn sides_of_state<T: ?Discard>(
+logic fn sides_of_state<T: ?Discard + ?Send>(
     c: Snap<Run<T>>,
     slots: List<Snap<Slot<T>>>,
     sides: List<Side>,
@@ -2381,7 +2400,7 @@ logic fn sides_of_state<T: ?Discard>(
     _
 }
 
-impl<T: ?Discard, a: Loc, n: Nat, f: Frac> Grants<T, a, n, f> {
+impl<T: ?Discard + ?Send, a: Loc, n: Nat, f: Frac> Grants<T, a, n, f> {
     logic fn slots(self: Snap<Self>) -> List<Snap<Slot<T>>> {
         self.claim.state.slots
     }
@@ -2497,7 +2516,7 @@ impl<T: ?Discard, a: Loc, n: Nat, f: Frac> Grants<T, a, n, f> {
     }
 }
 
-logic fn run_stake_is<T: ?Discard>(
+logic fn run_stake_is<T: ?Discard + ?Send>(
     c: Snap<Run<T>>,
     a: Loc,
     n: Nat,
@@ -2513,7 +2532,7 @@ logic fn run_stake_is<T: ?Discard>(
     prove!(_) by |g: Goal| g.substitute().check()
 }
 
-logic fn run_state_sized<T: ?Discard>(
+logic fn run_state_sized<T: ?Discard + ?Send>(
     a: Loc,
     n: Nat,
     f: Frac,
@@ -2529,7 +2548,7 @@ logic fn run_state_sized<T: ?Discard>(
     run_holds<T>(run_state<T>(slots, sides), a, n, f, slots, sides, xs, ys, count, marks)
 }
 
-logic fn run_holds<T: ?Discard>(
+logic fn run_holds<T: ?Discard + ?Send>(
     c: Snap<Run<T>>,
     a: Loc,
     n: Nat,
@@ -2548,7 +2567,7 @@ logic fn run_holds<T: ?Discard>(
 
 // The stake of the run of cells of `T` from `a` holding `s`, one after
 // another.
-logic fn run_of<T: ?Discard>(a: Loc, s: List<Snap<Slot<T>>>) -> HeapStake {
+logic fn run_of<T: ?Discard + ?Send>(a: Loc, s: List<Snap<Slot<T>>>) -> HeapStake {
     match s {
         List::Nil => hempty(),
         List::Cons(x, rest) => hjoin(cell_of<T>(a, x), run_of<T>(a.elem<T>(1), rest)),
@@ -2557,7 +2576,7 @@ logic fn run_of<T: ?Discard>(a: Loc, s: List<Snap<Slot<T>>>) -> HeapStake {
 
 // A range owns only cells. The block token stays with Spent even for
 // an empty range and when several cell identities share one byte offset.
-logic fn run_blocks<T: ?Discard>(a: Loc, slots: List<Snap<Slot<T>>>, i: Nat) -> @(
+logic fn run_blocks<T: ?Discard + ?Send>(a: Loc, slots: List<Snap<Slot<T>>>, i: Nat) -> @(
     (run_of<T>(a, slots).blk)(i) === BlkPart::Nothing
 ) {
     match slots {
@@ -2575,7 +2594,7 @@ logic fn run_blocks<T: ?Discard>(a: Loc, slots: List<Snap<Slot<T>>>, i: Nat) -> 
 }
 
 // A range claims cells only: the bytes under them stay with Spent.
-logic fn run_bytes<T: ?Discard>(a: Loc, slots: List<Snap<Slot<T>>>, b: Addr) -> @(
+logic fn run_bytes<T: ?Discard + ?Send>(a: Loc, slots: List<Snap<Slot<T>>>, b: Addr) -> @(
     (run_of<T>(a, slots).byte)(b) === BytePart::Nothing
 ) {
     match slots {
@@ -2594,7 +2613,7 @@ logic fn run_bytes<T: ?Discard>(a: Loc, slots: List<Snap<Slot<T>>>, b: Addr) -> 
 
 // A location excluded from every element of the run is unclaimed.
 // The hypothesis is about locations including cell identity, not addresses.
-logic fn run_outside<T: ?Discard>(
+logic fn run_outside<T: ?Discard + ?Send>(
     a: Loc,
     slots: List<Snap<Slot<T>>>,
     l: Loc,
@@ -2630,7 +2649,12 @@ logic fn run_outside<T: ?Discard>(
 }
 
 // Each index in a uniform run has exactly its own whole cell.
-logic fn run_inside<T: ?Discard>(a: Loc, slots: List<Snap<Slot<T>>>, k: Nat, y: Snap<Slot<T>>) -> @(
+logic fn run_inside<T: ?Discard + ?Send>(
+    a: Loc,
+    slots: List<Snap<Slot<T>>>,
+    k: Nat,
+    y: Snap<Slot<T>>,
+) -> @(
     every_is(slots, y)
         ==> k < len(slots)
             ==> (run_of<T>(a, slots).cell)(a.elem<T>(k))
@@ -2703,7 +2727,11 @@ logic fn run_inside<T: ?Discard>(a: Loc, slots: List<Snap<Slot<T>>>, k: Nat, y: 
                         sym(Loc::elem_zero<T>(a)),
                     );
                 let at_a: @((run_of<T>(a, List::Cons(x, xs)).cell)(a) === p) =
-                    logical::subst(stake_sym(opened), |q: HeapStake| (q.cell)(a) === p, found);
+                    logical::subst(
+                        logical::sym<HeapStake>(opened),
+                        |q: HeapStake| (q.cell)(a) === p,
+                        found,
+                    );
                 logical::subst(here, |q: Loc| (run_of<T>(a, List::Cons(x, xs)).cell)(q) === p, at_a)
             } else {
                 let pos: @(1 <= k) = _;
@@ -2724,7 +2752,7 @@ logic fn run_inside<T: ?Discard>(a: Loc, slots: List<Snap<Slot<T>>>, k: Nat, y: 
                 ) =
                     CellSides::oc_off(a, p, tail, a.elem<T>(k), off);
                 logical::subst(
-                    stake_sym(opened),
+                    logical::sym<HeapStake>(opened),
                     |q: HeapStake| (q.cell)(a.elem<T>(k)) === p,
                     logical::trans(there, inner),
                 )
@@ -2734,7 +2762,7 @@ logic fn run_inside<T: ?Discard>(a: Loc, slots: List<Snap<Slot<T>>>, k: Nat, y: 
 }
 
 // Off the run, even at a location inside its bytes, nothing is claimed.
-logic fn run_miss<T: ?Discard>(
+logic fn run_miss<T: ?Discard + ?Send>(
     a: Loc,
     slots: List<Snap<Slot<T>>>,
     l: Loc,
@@ -2759,7 +2787,7 @@ logic fn run_miss<T: ?Discard>(
 }
 
 // On the run, an empty cell is claimed whole and holds nothing.
-logic fn run_hit<T: ?Discard>(
+logic fn run_hit<T: ?Discard + ?Send>(
     a: Loc,
     slots: List<Snap<Slot<T>>>,
     l: Loc,
@@ -2793,7 +2821,7 @@ logic fn run_hit<T: ?Discard>(
     prove!(_) by |g: Goal| g.substitute().check()
 }
 
-logic fn run_at<T: ?Discard>(
+logic fn run_at<T: ?Discard + ?Send>(
     a: Loc,
     slots: List<Snap<Slot<T>>>,
     m: Loc,
@@ -2811,7 +2839,7 @@ logic fn run_at<T: ?Discard>(
 }
 
 // A run of empty cells is just what a carve of `cnt` cells of `T` makes.
-logic fn run_empties<T: ?Discard>(
+logic fn run_empties<T: ?Discard + ?Send>(
     a: Loc,
     slots: List<Snap<Slot<T>>>,
     empty: @(every_is(slots, emptied<T>())),
@@ -2848,7 +2876,7 @@ logic fn run_empties<T: ?Discard>(
 }
 
 // The stake of a run follows its slots.
-logic fn run_eq<T: ?Discard>(
+logic fn run_eq<T: ?Discard + ?Send>(
     a: Loc,
     s: List<Snap<Slot<T>>>,
     t: List<Snap<Slot<T>>>,
@@ -2859,16 +2887,18 @@ logic fn run_eq<T: ?Discard>(
 
 // The empty stake is a unit on the left too.
 logic fn hunit_left(x: HeapStake) -> @(hjoin(hempty(), x) === x) {
-    stake_trans(hcomm(hempty(), x), hunit(x))
+    logical::trans<HeapStake>(hcomm(hempty(), x), hunit(x))
 }
 
 // The stake of two runs one after the other is the join of their stakes.
-logic fn run_append<T: ?Discard>(a: Loc, l: List<Snap<Slot<T>>>, r: List<Snap<Slot<T>>>) -> @(
-    run_of<T>(a, append(l, r)) === hjoin(run_of<T>(a, l), run_of<T>(a.elem<T>(len(l)), r))
-) {
+logic fn run_append<T: ?Discard + ?Send>(
+    a: Loc,
+    l: List<Snap<Slot<T>>>,
+    r: List<Snap<Slot<T>>>,
+) -> @(run_of<T>(a, append(l, r)) === hjoin(run_of<T>(a, l), run_of<T>(a.elem<T>(len(l)), r))) {
     match l {
         List::Nil => {
-            let found = stake_sym(hunit_left(run_of<T>(a, r)));
+            let found = logical::sym<HeapStake>(hunit_left(run_of<T>(a, r)));
             prove!(_)
                 by |g: Goal| g.open(names!(append_nil, len_nil, Loc::elem_zero, run_of)).check()
         }
@@ -2900,7 +2930,7 @@ logic fn run_append<T: ?Discard>(a: Loc, l: List<Snap<Slot<T>>>, r: List<Snap<Sl
 
 // A focus always puts the same frame beside the selected cell. Neither
 // the left nor the right range depends on that cell's value.
-logic fn focus_frame<T: ?Discard>(
+logic fn focus_frame<T: ?Discard + ?Send>(
     a: Loc,
     left: List<Snap<Slot<T>>>,
     right: List<Snap<Slot<T>>>,
@@ -2911,14 +2941,14 @@ logic fn focus_frame<T: ?Discard>(
 logic fn focus_join(l: HeapStake, x: HeapStake, r: HeapStake) -> @(
     hjoin(l, hjoin(x, r)) === <HeapStake as Charter>::join(x, hjoin(l, r))
 ) {
-    let known4 = stake_sym(hassoc(l, x, r));
+    let known4 = logical::sym<HeapStake>(hassoc(l, x, r));
     let known5 = hcomm(l, x);
     let known6 = HeapStake::join_is(x, hjoin(l, r));
     let found = hassoc(x, l, r);
     prove!(_) by |g: Goal| g.search(names!(hassoc, hcomm, HeapStake::join_is, hjoin))
 }
 
-logic fn run_focus<T: ?Discard>(
+logic fn run_focus<T: ?Discard + ?Send>(
     a: Loc,
     left: List<Snap<Slot<T>>>,
     x: Snap<Slot<T>>,
@@ -2940,7 +2970,7 @@ logic fn run_focus<T: ?Discard>(
     prove!(_) by |g: Goal| g.substitute().check()
 }
 
-logic fn focus_store<T: ?Discard>(
+logic fn focus_store<T: ?Discard + ?Send>(
     a: Loc,
     left: List<Snap<Slot<T>>>,
     old: Snap<T>,
@@ -2998,6 +3028,21 @@ logic fn focus_store<T: ?Discard>(
                 copyable<T>(),
                 clear,
                 frame,
+                may_beside(
+                    x,
+                    frame,
+                    b,
+                    layout_size<T>(),
+                    Access::Write,
+                    corp::takes_allow<Heap, T>(
+                        x,
+                        b,
+                        old,
+                        copyable<T>(),
+                        clear,
+                        take_cell_ok<T>(b, filled<T>(old), old, filled_is<T>(old)),
+                    ),
+                ),
                 take_cell_ok<T>(b, filled<T>(old), old, filled_is<T>(old)),
             ),
             corp::stores_frame<Heap, T>(
@@ -3007,6 +3052,21 @@ logic fn focus_store<T: ?Discard>(
                 copyable<T>(),
                 y,
                 frame,
+                may_beside(
+                    clear,
+                    frame,
+                    b,
+                    layout_size<T>(),
+                    Access::Write,
+                    corp::stores_allow<Heap, T>(
+                        clear,
+                        b,
+                        v,
+                        copyable<T>(),
+                        y,
+                        store_cell_ok<T>(b, filled<T>(v), v, filled_is<T>(v)),
+                    ),
+                ),
                 store_cell_ok<T>(b, filled<T>(v), v, filled_is<T>(v)),
             ),
         )
@@ -3014,7 +3074,7 @@ logic fn focus_store<T: ?Discard>(
     prove!(_) by |g: Goal| g.substitute().check()
 }
 
-logic fn indexed_shape<A: Logical + Copy>(
+logic fn indexed_shape<A: ?Send + Logical + Copy>(
     xs: List<A>,
     i: Nat,
     x: A,
@@ -3025,7 +3085,7 @@ logic fn indexed_shape<A: Logical + Copy>(
     prove!(_) by search
 }
 
-logic fn set_parts<A: Logical + Copy>(
+logic fn set_parts<A: ?Send + Logical + Copy>(
     xs: List<A>,
     i: Nat,
     x: A,
@@ -3039,7 +3099,7 @@ logic fn set_parts<A: Logical + Copy>(
     prove!(_) by search
 }
 
-logic fn run_writes<T: ?Discard>(
+logic fn run_writes<T: ?Discard + ?Send>(
     a: Loc,
     slots: List<Snap<Slot<T>>>,
     i: Nat,
@@ -3069,7 +3129,7 @@ logic fn run_writes<T: ?Discard>(
 }
 
 // A whole run is one marked by any list of sides of its length.
-logic fn run_reads<T: ?Discard>(
+logic fn run_reads<T: ?Discard + ?Send>(
     a: Loc,
     slots: List<Snap<Slot<T>>>,
     i: Nat,
@@ -3084,7 +3144,7 @@ logic fn run_reads<T: ?Discard>(
     part_reads<T>(a, slots, sides, FULL, i, v, bound, at, right)
 }
 
-logic fn run_within<T: ?Discard>(
+logic fn run_within<T: ?Discard + ?Send>(
     a: Loc,
     slots: List<Snap<Slot<T>>>,
     i: Nat,
@@ -3098,7 +3158,7 @@ logic fn run_within<T: ?Discard>(
 }
 
 // Elements at equal positions are one location.
-logic fn elem_eq<T: ?Discard>(a: Loc, i: Nat, j: Nat, e: @(i === j)) -> @(
+logic fn elem_eq<T: ?Discard + ?Send>(a: Loc, i: Nat, j: Nat, e: @(i === j)) -> @(
     a.elem<T>(i) === a.elem<T>(j)
 ) {
     _
@@ -3118,7 +3178,7 @@ logic fn suffix_count(
     _
 }
 
-fn split_at<T: ?Discard, a: Loc, n: Nat, f: Frac>(g: Grants<T, a, n, f>, k: Nat) -> (
+fn split_at<T: ?Discard + ?Send, a: Loc, n: Nat, f: Frac>(g: Grants<T, a, n, f>, k: Nat) -> (
     b: Loc,
     m: Nat,
     l: Grants<T, a, k, f>,
@@ -3167,7 +3227,7 @@ fn split_at<T: ?Discard, a: Loc, n: Nat, f: Frac>(g: Grants<T, a, n, f>, k: Nat)
     (b, m, l, r)
 }
 
-logic fn adjacent_parts<T: ?Discard>(
+logic fn adjacent_parts<T: ?Discard + ?Send>(
     a: Loc,
     b: Loc,
     ls: List<Snap<Slot<T>>>,
@@ -3181,11 +3241,11 @@ logic fn adjacent_parts<T: ?Discard>(
     hjoin(run_part<T>(a, ls, lm, f), run_part<T>(b, rs, rm, f))
         === run_part<T>(a, append(ls, rs), append(lm, rm), f)
 ) {
-    let found = stake_sym(marked_append<T>(a, ls, lm, rs, rm, f, count));
+    let found = logical::sym<HeapStake>(marked_append<T>(a, ls, lm, rs, rm, f, count));
     prove!(_) by search
 }
 
-fn join<T: ?Discard, a: Loc, n: Nat, b: Loc, m: Nat, f: Frac>(
+fn join<T: ?Discard + ?Send, a: Loc, n: Nat, b: Loc, m: Nat, f: Frac>(
     l: Grants<T, a, n, f>,
     r: Grants<T, b, m, f>,
 ) -> (k: Nat, g: Grants<T, a, k, f>)
@@ -3213,8 +3273,8 @@ fn join<T: ?Discard, a: Loc, n: Nat, b: Loc, m: Nat, f: Frac>(
     let step: @(a.elem<T>(len(ls)) === a.elem<T>(n)) = elem_eq<T>(a, len(ls), n, lc);
     let at: @(b === a.elem<T>(len(ls))) = logical::trans(bn, sym(step));
     let adjacent = adjacent_parts<T>(a, b, ls, lm, rs, rm, f, at, _);
-    let combined: @(j === hjoin(x, y)) = stake_trans(jt, HeapStake::join_is(x, y));
-    let whole: @(j === z) = stake_trans(combined, adjacent);
+    let combined: @(j === hjoin(x, y)) = logical::trans<HeapStake>(jt, HeapStake::join_is(x, y));
+    let whole: @(j === z) = logical::trans<HeapStake>(combined, adjacent);
     let g = Holding::exchange(both, z, exchanges_equal<Heap>(j, z, whole));
     let k: Nat = n + m;
     let la: @(len(append(ls, rs)) === len(ls) + len(rs)) = len_append(ls, rs);
@@ -3225,7 +3285,7 @@ fn join<T: ?Discard, a: Loc, n: Nat, b: Loc, m: Nat, f: Frac>(
     (k, run)
 }
 
-fn single<T: ?Discard, a: Loc, f: Frac>(g: Grants<T, a, 1, f>) -> (c: Grant<T, a, f>)
+fn single<T: ?Discard + ?Send, a: Loc, f: Frac>(g: Grants<T, a, 1, f>) -> (c: Grant<T, a, f>)
     gives(@(List::Cons(c.slot(), List::Nil) === g.slots()))
 {
     let g0 = snap!(g);
@@ -3253,7 +3313,7 @@ fn single<T: ?Discard, a: Loc, f: Frac>(g: Grants<T, a, 1, f>) -> (c: Grant<T, a
             marks,
         );
     let whole: @(run_part<T>(a, slots, sides, f) === xpart) =
-        stake_trans(same, marked_one<T>(a, x, side, f));
+        logical::trans<HeapStake>(same, marked_one<T>(a, x, side, f));
     let cell =
         Holding::exchange(
             claim,
@@ -3268,7 +3328,7 @@ fn single<T: ?Discard, a: Loc, f: Frac>(g: Grants<T, a, 1, f>) -> (c: Grant<T, a
     c
 }
 
-fn range<T: ?Discard, a: Loc, f: Frac>(c: Grant<T, a, f>) -> (g: Grants<T, a, 1, f>)
+fn range<T: ?Discard + ?Send, a: Loc, f: Frac>(c: Grant<T, a, f>) -> (g: Grants<T, a, 1, f>)
     gives(@(g.slots() === List::Cons(c.slot(), List::Nil)))
 {
     let c0 = snap!(c);
@@ -3280,7 +3340,8 @@ fn range<T: ?Discard, a: Loc, f: Frac>(c: Grant<T, a, f>) -> (g: Grants<T, a, 1,
     let count: @(len(List::Cons(slot, List::Nil)) === 1) = len_one(slot);
     let side_count = len_one(side);
     let z = run_part<T>(a, List::Cons(slot, List::Nil), List::Cons(side, List::Nil), f);
-    let whole: @(portion<T>(a, slot, f, side) === z) = stake_sym(marked_one<T>(a, slot, side, f));
+    let whole: @(portion<T>(a, slot, f, side) === z) =
+        logical::sym<HeapStake>(marked_one<T>(a, slot, side, f));
     let run =
         Holding::exchange(claim, z, exchanges_equal<Heap>(portion<T>(a, slot, f, side), z, whole));
     let g: Grants<T, a, 1, f> = Grants::of_run(
@@ -3434,7 +3495,7 @@ fn direct_receipt<a: Loc, n: Nat, al: Nat, from: AllocId>(
             exchanges_equal<Heap>(
                 token(a.addr().blk, n, al),
                 record(w),
-                stake_sym(record_direct(w, a, n, al, from, own, _, _, _)),
+                logical::sym<HeapStake>(record_direct(w, a, n, al, from, own, _, _, _)),
             ),
         );
     let birth = born_as(born, w.root, w.width, w.al, w.from, _, _);
@@ -3463,13 +3524,13 @@ fn take_in<a: Loc, n: Nat, al: Nat, from: AllocId>(f: Fresh<a, n, al, from>) -> 
     )
 {
     let (born, whole, start) = adopt<HeapStake, Heap>(a, n, al, from, hborn(a.addr().blk, n, al), f)
-        # (stake_sym(Heap::born_at(a.addr().blk, n, al)));
+        # (logical::sym<HeapStake>(Heap::born_at(a.addr().blk, n, al)));
     let (mine, claim) = Holding::split(
         token(a.addr().blk, n, al),
         fill(a.addr(), n, al, Carve::Raw),
         whole,
     )
-        # (stake_sym(born_is(a, n, al, start)));
+        # (logical::sym<HeapStake>(born_is(a, n, al, start)));
     let b: Bytes<a, n> = Bytes {
         al: al,
         power,
@@ -3547,9 +3608,10 @@ fn give_back<a: Loc, n: Nat, by: AllocId>(b: Bytes<a, n>, ticket: Receipt<a, n>)
         );
     let (j, jt, whole) = Holding::join(mine, bytes);
     let begins: @(a.addr().off === 0) = begins_as(w.root, a, root_is, start);
-    let is: @(j === hborn(a.addr().blk, n, al)) = stake_trans(jt, born_is(a, n, al, begins));
+    let is: @(j === hborn(a.addr().blk, n, al)) =
+        logical::trans<HeapStake>(jt, born_is(a, n, al, begins));
     let born_as: @(j === <Heap as Corp>::born(Addr { blk: a.addr().blk, off: 0 }, n, al)) =
-        stake_trans(is, stake_sym(Heap::born_at(a.addr().blk, n, al)));
+        logical::trans<HeapStake>(is, logical::sym<HeapStake>(Heap::born_at(a.addr().blk, n, al)));
     let made = born_clean(a.addr().blk, n, al);
     let clean: @(corp::clean_on_return<Heap>(a.addr().blk, j)) = prove!(_)
         by |g: Goal| g.substitute().check();
@@ -3678,7 +3740,7 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
             >(cover);
         let x: HeapStake = fill(a.addr(), n, al, Carve::Raw);
         let (own, none) = Holding::split(x, <HeapStake as Charter>::empty(), claim)
-            # (stake_sym(<HeapStake as Charter>::unit(x)));
+            # (logical::sym<HeapStake>(<HeapStake as Charter>::unit(x)));
         let b: Bytes<a, n> = Bytes {
             al: al,
             power: power,
@@ -3726,7 +3788,7 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
             >(cover);
         let x: HeapStake = fill(a.addr(), n, al, Carve::Raw);
         let (j, joined, whole) = Holding::join(claim, none);
-        let same: @(j === x) = stake_trans(joined, <HeapStake as Charter>::unit(x));
+        let same: @(j === x) = logical::trans<HeapStake>(joined, <HeapStake as Charter>::unit(x));
         let own = Holding::exchange(whole, x, exchanges_equal<Heap>(j, x, same));
         let b: Bytes<a, n> = Bytes {
             al: al,
@@ -3782,14 +3844,14 @@ logic fn one_is_pow2() -> @(is_pow2(1)) {
 }
 
 // Every cell holds a value.
-logic fn all_init<T: ?Discard>(l: List<Snap<Slot<T>>>) -> Prop {
+logic fn all_init<T: ?Discard + ?Send>(l: List<Snap<Slot<T>>>) -> Prop {
     match l {
         List::Nil => true,
         List::Cons(s, more) => matches!(s, Slot::Init(_)) && all_init(more),
     }
 }
 
-logic fn init_cons<T: ?Discard>(
+logic fn init_cons<T: ?Discard + ?Send>(
     s: Snap<Slot<T>>,
     rest: List<Snap<Slot<T>>>,
     h: @(all_init(List::Cons(s, rest))),
@@ -3800,7 +3862,7 @@ logic fn init_cons<T: ?Discard>(
 
 // A join returns its own length index. Transport it back to the
 // caller's index by proof, retaining the exact same linear claim.
-fn recount<T: ?Discard, a: Loc, k: Nat, f: Frac>(g: Grants<T, a, k, f>, n: Nat) -> (
+fn recount<T: ?Discard + ?Send, a: Loc, k: Nat, f: Frac>(g: Grants<T, a, k, f>, n: Nat) -> (
     out: Grants<T, a, n, f>,
 )
     needs(@(k === n))
@@ -3819,21 +3881,23 @@ fn recount<T: ?Discard, a: Loc, k: Nat, f: Frac>(g: Grants<T, a, k, f>, n: Nat) 
 
 // At the initial cut, taking nothing and skipping nothing are both
 // independent of the list's representation and of its element type.
-logic fn take_start<A: Logical + Copy>(xs: List<A>) -> @(logical::take(xs, 0) === List::Nil) {
+logic fn take_start<A: ?Send + Logical + Copy>(xs: List<A>) -> @(
+    logical::take(xs, 0) === List::Nil
+) {
     match xs {
         List::Nil => logical::take_nil<A>(0),
         List::Cons(x, rest) => logical::take_cons_zero(x, rest, 0, _),
     }
 }
 
-logic fn empty_prefix<T: ?Discard>(
+logic fn empty_prefix<T: ?Discard + ?Send>(
     xs: List<Snap<Slot<T>>>,
     free: @(every_is(xs, snap!(Slot::Uninit))),
 ) -> @(all_init(logical::take(xs, 0)) && every_is(skip(xs, 0), snap!(Slot::Uninit))) {
     prove!(_) by |g: Goal| g.open(names!(take_start, skip_start, all_init)).check()
 }
 
-logic fn move_start<T: ?Discard>(
+logic fn move_start<T: ?Discard + ?Send>(
     xs: List<Snap<Slot<T>>>,
     ys: List<Snap<Slot<T>>>,
     i: Nat,
@@ -3853,7 +3917,7 @@ logic fn move_start<T: ?Discard>(
 
 // Reassemble the head and remainder from the two contracts of split_at
 // followed by the contract of single. No inspection of erased data.
-logic fn head_split<A: Logical + Copy>(
+logic fn head_split<A: ?Send + Logical + Copy>(
     xs: List<A>,
     first: List<A>,
     x: A,
@@ -3870,7 +3934,7 @@ logic fn head_split<A: Logical + Copy>(
     _
 }
 
-logic fn live_head<T: ?Discard>(
+logic fn live_head<T: ?Discard + ?Send>(
     xs: List<Snap<Slot<T>>>,
     x: Snap<Slot<T>>,
     rest: List<Snap<Slot<T>>>,
@@ -3880,7 +3944,7 @@ logic fn live_head<T: ?Discard>(
     prove!(_) by |g: Goal| g.substitute().check()
 }
 
-logic fn free_head<A: Logical + Copy>(
+logic fn free_head<A: ?Send + Logical + Copy>(
     xs: List<A>,
     x: A,
     rest: List<A>,
@@ -3893,7 +3957,7 @@ logic fn free_head<A: Logical + Copy>(
 
 // The two cuts used to put an initialized prefix back over fresh spare
 // capacity. The suffix remains uninitialized at every capacity.
-logic fn cut_append<X: Logical + Copy>(xs: List<X>, ys: List<X>) -> @(
+logic fn cut_append<X: ?Send + Logical + Copy>(xs: List<X>, ys: List<X>) -> @(
     logical::take(append(xs, ys), len(xs)) === xs && skip(append(xs, ys), len(xs)) === ys
 ) {
     match xs {
@@ -3926,7 +3990,7 @@ logic fn cut_append<X: Logical + Copy>(xs: List<X>, ys: List<X>) -> @(
 
 // A bounded replacement keeps the length and reads back the incoming
 // value. The two cuts witness the unchanged prefix and suffix.
-logic fn suffix_of_parts<X: Logical + Copy>(
+logic fn suffix_of_parts<X: ?Send + Logical + Copy>(
     xs: List<X>,
     i: Nat,
     left: List<X>,
@@ -3939,9 +4003,12 @@ logic fn suffix_of_parts<X: Logical + Copy>(
     prove!(_) by search
 }
 
-logic fn replaced_len<X: Logical + Copy>(xs: List<X>, i: Nat, v: X, bound: @(i < len(xs))) -> @(
-    len(set(xs, i, v)) === len(xs)
-) {
+logic fn replaced_len<X: ?Send + Logical + Copy>(
+    xs: List<X>,
+    i: Nat,
+    v: X,
+    bound: @(i < len(xs)),
+) -> @(len(set(xs, i, v)) === len(xs)) {
     let left = logical::take(xs, i);
     let right = skip(xs, i + 1);
     let shape = logical::indexed_parts(xs, i, bound);
@@ -3951,7 +4018,7 @@ logic fn replaced_len<X: Logical + Copy>(xs: List<X>, i: Nat, v: X, bound: @(i <
     prove!(_) by |g: Goal| g.substitute().simplify(names!(len_append, len_cons)).check()
 }
 
-logic fn replaced_value<X: Logical + Copy>(
+logic fn replaced_value<X: ?Send + Logical + Copy>(
     xs: List<X>,
     i: Nat,
     v: X,
@@ -3967,7 +4034,7 @@ logic fn replaced_value<X: Logical + Copy>(
     logical::get_from_suffix(ys, i, v, right, after, suffix)
 }
 
-logic fn free_append<X: Logical + Copy>(
+logic fn free_append<X: ?Send + Logical + Copy>(
     xs: List<X>,
     ys: List<X>,
     v: X,
@@ -3987,7 +4054,7 @@ logic fn free_append<X: Logical + Copy>(
     }
 }
 
-logic fn free_parts<X: Logical + Copy>(
+logic fn free_parts<X: ?Send + Logical + Copy>(
     xs: List<X>,
     ys: List<X>,
     v: X,
@@ -4014,7 +4081,7 @@ logic fn free_parts<X: Logical + Copy>(
     }
 }
 
-logic fn free_split<X: Logical + Copy>(
+logic fn free_split<X: ?Send + Logical + Copy>(
     all: List<X>,
     front: List<X>,
     back: List<X>,
@@ -4029,7 +4096,7 @@ logic fn free_split<X: Logical + Copy>(
     free_parts(front, back, v, joined)
 }
 
-logic fn advance_empty<A: Logical + Copy>(
+logic fn advance_empty<A: ?Send + Logical + Copy>(
     xs: List<A>,
     x: A,
     ys: List<A>,
@@ -4059,7 +4126,7 @@ logic fn advance_empty<A: Logical + Copy>(
     }
 }
 
-logic fn at_cut<A: Logical + Copy>(
+logic fn at_cut<A: ?Send + Logical + Copy>(
     l: List<A>,
     xs: List<A>,
     k: Nat,
@@ -4070,7 +4137,7 @@ logic fn at_cut<A: Logical + Copy>(
     prove!(_) by search
 }
 
-logic fn live_at_cut<T: ?Discard>(
+logic fn live_at_cut<T: ?Discard + ?Send>(
     l: List<Snap<Slot<T>>>,
     xs: List<Snap<Slot<T>>>,
     k: Nat,
@@ -4082,7 +4149,7 @@ logic fn live_at_cut<T: ?Discard>(
     prove!(_) by |g: Goal| g.search(names!(at_cut))
 }
 
-logic fn free_at_cut<A: Logical + Copy>(
+logic fn free_at_cut<A: ?Send + Logical + Copy>(
     l: List<A>,
     xs: List<A>,
     k: Nat,
@@ -4097,7 +4164,7 @@ logic fn free_at_cut<A: Logical + Copy>(
 
 // Pointer arithmetic and the logical split must select the same cell,
 // including for a zero-sized T where the byte offset alone is ambiguous.
-logic fn at_cell<T: ?Discard>(
+logic fn at_cell<T: ?Discard + ?Send>(
     p: Loc,
     q: Loc,
     a: Loc,
@@ -4114,7 +4181,12 @@ logic fn at_cell<T: ?Discard>(
 
 // Reading the transferred prefix followed by the remaining live values
 // recovers the same sequence after the cut advances by one.
-logic fn advance_values<A: Logical + Copy>(xs: List<A>, x: A, ys: List<A>, zs: List<A>) -> @(
+logic fn advance_values<A: ?Send + Logical + Copy>(
+    xs: List<A>,
+    x: A,
+    ys: List<A>,
+    zs: List<A>,
+) -> @(
     append(logical::take(append(xs, List::Cons(x, ys)), len(xs) + 1), zs)
         === append(xs, List::Cons(x, zs))
 ) {
@@ -4163,7 +4235,7 @@ logic fn rejoined_count(
     _
 }
 
-logic fn singleton_as<A: Logical + Copy>(
+logic fn singleton_as<A: ?Send + Logical + Copy>(
     one: List<A>,
     y: A,
     x: A,
@@ -4173,7 +4245,7 @@ logic fn singleton_as<A: Logical + Copy>(
     prove!(_) by search
 }
 
-logic fn joined_one<A: Logical + Copy>(
+logic fn joined_one<A: ?Send + Logical + Copy>(
     l: List<A>,
     x: A,
     r: List<A>,
@@ -4189,7 +4261,7 @@ logic fn joined_one<A: Logical + Copy>(
     prove!(_) by |g: Goal| g.substitute().check()
 }
 
-logic fn move_prefix<A: Logical + Copy>(
+logic fn move_prefix<A: ?Send + Logical + Copy>(
     xs: List<A>,
     l: List<A>,
     i: Nat,
@@ -4202,7 +4274,7 @@ logic fn move_prefix<A: Logical + Copy>(
     prove!(_) by search
 }
 
-logic fn move_order<A: Logical + Copy>(
+logic fn move_order<A: ?Send + Logical + Copy>(
     xs: List<A>,
     ys: List<A>,
     i: Nat,
@@ -4227,7 +4299,7 @@ logic fn step_at(i: Nat, k: Nat, n: Nat, step: @(i === k + 1), length: @(n === k
     _
 }
 
-logic fn move_next<T: ?Discard>(
+logic fn move_next<T: ?Discard + ?Send>(
     xs: List<Snap<Slot<T>>>,
     ys: List<Snap<Slot<T>>>,
     i: Nat,
@@ -4273,21 +4345,21 @@ logic fn move_next<T: ?Discard>(
 
 // The final cut has no remaining suffix. Take and skip name the
 // complete range and the empty list respectively, even when n is zero.
-logic fn skip_end<A: Logical + Copy>(xs: List<A>, n: Nat, h: @(len(xs) === n)) -> @(
+logic fn skip_end<A: ?Send + Logical + Copy>(xs: List<A>, n: Nat, h: @(len(xs) === n)) -> @(
     skip(xs, n) === List::Nil
 ) {
     let size: @(len(skip(xs, n)) + n === len(xs)) = len_skip(xs, n, _);
     logical::len_zero(skip(xs, n), _)
 }
 
-logic fn append_end<A: Logical + Copy>(xs: List<A>) -> @(append(xs, List::Nil) === xs) {
+logic fn append_end<A: ?Send + Logical + Copy>(xs: List<A>) -> @(append(xs, List::Nil) === xs) {
     match xs {
         List::Nil => prove!(_) by |g: Goal| g.open(names!(append_cons)).check(),
         List::Cons(_x, _rest) => prove!(_) by |g: Goal| g.open(names!(append_cons)).check(),
     }
 }
 
-logic fn take_end<A: Logical + Copy>(xs: List<A>, n: Nat, h: @(len(xs) === n)) -> @(
+logic fn take_end<A: ?Send + Logical + Copy>(xs: List<A>, n: Nat, h: @(len(xs) === n)) -> @(
     logical::take(xs, n) === xs
 ) {
     let joined: @(append(logical::take(xs, n), skip(xs, n)) === xs) = take_skip(xs, n);
@@ -4299,7 +4371,7 @@ logic fn take_end<A: Logical + Copy>(xs: List<A>, n: Nat, h: @(len(xs) === n)) -
     logical::trans(sym(whole), joined)
 }
 
-logic fn move_end<A: Logical + Copy>(
+logic fn move_end<A: ?Send + Logical + Copy>(
     xs: List<A>,
     ys: List<A>,
     i: Nat,
@@ -4328,7 +4400,7 @@ logic fn cut_eq(i: Nat) -> @(cut_index(i) === i) {
     _
 }
 
-fn move_cells<T: ?Discard, a: Loc, b: Loc, n: Nat>(
+fn move_cells<T: ?Discard + ?Send, a: Loc, b: Loc, n: Nat>(
     src: Ptr<T>,
     dst: Ptr<T>,
     count: usize,
@@ -4607,7 +4679,7 @@ fn move_cells<T: ?Discard, a: Loc, b: Loc, n: Nat>(
 }
 
 // A cut one past the last live element, shared by push and pop.
-logic fn cut_last<X: Logical + Copy>(xs: List<X>, x: X, rest: List<X>) -> @(
+logic fn cut_last<X: ?Send + Logical + Copy>(xs: List<X>, x: X, rest: List<X>) -> @(
     logical::take(append(xs, List::Cons(x, rest)), len(xs) + 1)
         === append(xs, List::Cons(x, List::Nil))
 ) {
@@ -4618,7 +4690,7 @@ logic fn cut_last<X: Logical + Copy>(xs: List<X>, x: X, rest: List<X>) -> @(
     logical::trans(sym(end), moved)
 }
 
-logic fn push_live<T: ?Discard>(
+logic fn push_live<T: ?Discard + ?Send>(
     xs: List<Snap<Slot<T>>>,
     x: Snap<Slot<T>>,
     live: @(all_init(xs)),
@@ -4640,7 +4712,7 @@ logic fn push_live<T: ?Discard>(
     }
 }
 
-logic fn pop_live<T: ?Discard>(
+logic fn pop_live<T: ?Discard + ?Send>(
     xs: List<Snap<Slot<T>>>,
     x: Snap<Slot<T>>,
     live: @(all_init(append(xs, List::Cons(x, List::Nil)))),
@@ -4667,7 +4739,7 @@ logic fn pop_live<T: ?Discard>(
     }
 }
 
-logic fn cuts_before<X: Logical + Copy>(
+logic fn cuts_before<X: ?Send + Logical + Copy>(
     xs: List<X>,
     x: X,
     tail: List<X>,
@@ -4680,7 +4752,7 @@ logic fn cuts_before<X: Logical + Copy>(
     prove!(_) by search
 }
 
-logic fn cuts_after<X: Logical + Copy>(
+logic fn cuts_after<X: ?Send + Logical + Copy>(
     xs: List<X>,
     x: X,
     tail: List<X>,
@@ -4696,7 +4768,7 @@ logic fn cuts_after<X: Logical + Copy>(
     prove!(_) by search
 }
 
-logic fn cuts_of<X: Logical + Copy>(
+logic fn cuts_of<X: ?Send + Logical + Copy>(
     xs: List<X>,
     x: X,
     tail: List<X>,
@@ -4711,7 +4783,7 @@ logic fn cuts_of<X: Logical + Copy>(
 
 // Expose the single linear grant at a cut. Keep all three pieces indexed
 // by the original addresses so putting them back needs no pointer cast.
-fn open_cell<T: ?Discard, a: Loc, n: Nat>(g: Grants<T, a, n, FULL>, k: Nat) -> (
+fn open_cell<T: ?Discard + ?Send, a: Loc, n: Nat>(g: Grants<T, a, n, FULL>, k: Nat) -> (
     b: Loc,
     d: Loc,
     m: Nat,
@@ -4750,7 +4822,7 @@ fn open_cell<T: ?Discard, a: Loc, n: Nat>(g: Grants<T, a, n, FULL>, k: Nat) -> (
     (b, d, m, left, one, right)
 }
 
-fn close_cell<T: ?Discard, a: Loc, k: Nat, b: Loc, d: Loc, m: Nat>(
+fn close_cell<T: ?Discard + ?Send, a: Loc, k: Nat, b: Loc, d: Loc, m: Nat>(
     left: Grants<T, a, k, FULL>,
     one: Grant<T, b, FULL>,
     right: Grants<T, d, m, FULL>,
@@ -4800,17 +4872,19 @@ fn close_cell<T: ?Discard, a: Loc, k: Nat, b: Loc, d: Loc, m: Nat>(
     out
 }
 
-logic fn filled_is<T: ?Discard>(v: Snap<T>) -> @(filled<T>(v) === Slot::Init(v)) {
+logic fn filled_is<T: ?Discard + ?Send>(v: Snap<T>) -> @(filled<T>(v) === Slot::Init(v)) {
     prove!(_) by |g: Goal| g.substitute().check()
 }
 
-logic fn is_filled<T: ?Discard>(s: Snap<Slot<T>>, v: Snap<T>, h: @(s === Slot::Init(v))) -> @(
-    matches!(s, Slot::Init(_))
-) {
+logic fn is_filled<T: ?Discard + ?Send>(
+    s: Snap<Slot<T>>,
+    v: Snap<T>,
+    h: @(s === Slot::Init(v)),
+) -> @(matches!(s, Slot::Init(_))) {
     _
 }
 
-logic fn prefix_snoc<T: ?Discard>(
+logic fn prefix_snoc<T: ?Discard + ?Send>(
     xs: List<Snap<Slot<T>>>,
     l: List<Snap<Slot<T>>>,
     s: Snap<Slot<T>>,
@@ -4823,7 +4897,7 @@ logic fn prefix_snoc<T: ?Discard>(
     prove!(_) by |g: Goal| g.substitute().check()
 }
 
-logic fn free_again<X: Logical + Copy>(
+logic fn free_again<X: ?Send + Logical + Copy>(
     xs: List<X>,
     x: X,
     tail: List<X>,
@@ -4836,7 +4910,7 @@ logic fn free_again<X: Logical + Copy>(
 }
 
 // Initialize the first spare slot and return the original range index.
-fn init_next<T: ?Discard, a: Loc, n: Nat>(
+fn init_next<T: ?Discard + ?Send, a: Loc, n: Nat>(
     p: Ptr<T>,
     g: Grants<T, a, n, FULL>,
     i: usize,
@@ -4938,7 +5012,7 @@ fn init_next<T: ?Discard, a: Loc, n: Nat>(
 }
 
 // The inverse of init_next. The index identifies the last live slot.
-fn take_last<T: ?Discard, a: Loc, n: Nat>(
+fn take_last<T: ?Discard + ?Send, a: Loc, n: Nat>(
     p: Ptr<T>,
     g: Grants<T, a, n, FULL>,
     i: usize,
@@ -5031,7 +5105,7 @@ fn take_last<T: ?Discard, a: Loc, n: Nat>(
     (x, out)
 }
 
-logic fn moved_prefix<T: ?Discard>(
+logic fn moved_prefix<T: ?Discard + ?Send>(
     source: List<Snap<Slot<T>>>,
     result: List<Snap<Slot<T>>>,
     k: Nat,
@@ -5055,7 +5129,7 @@ logic fn moved_prefix<T: ?Discard>(
     prove!(_) by search
 }
 
-logic fn join_empty<X: Logical + Copy>(
+logic fn join_empty<X: ?Send + Logical + Copy>(
     xs: List<X>,
     ys: List<X>,
     all: List<X>,
@@ -5068,7 +5142,7 @@ logic fn join_empty<X: Logical + Copy>(
     prove!(_) by search
 }
 
-logic fn free_as<X: Logical + Copy>(
+logic fn free_as<X: ?Send + Logical + Copy>(
     xs: List<X>,
     ys: List<X>,
     v: X,
@@ -5078,7 +5152,7 @@ logic fn free_as<X: Logical + Copy>(
     prove!(_) by search
 }
 
-logic fn live_as_prefix<T: ?Discard>(
+logic fn live_as_prefix<T: ?Discard + ?Send>(
     xs: List<Snap<Slot<T>>>,
     ys: List<Snap<Slot<T>>>,
     same: @(xs === ys),
@@ -5088,7 +5162,7 @@ logic fn live_as_prefix<T: ?Discard>(
 }
 
 // Move only the initialized prefix, preserving both allocation counts.
-fn relocate<T: ?Discard, a: Loc, b: Loc, n: Nat, m: Nat>(
+fn relocate<T: ?Discard + ?Send, a: Loc, b: Loc, n: Nat, m: Nat>(
     src: Ptr<T>,
     dst: Ptr<T>,
     count: usize,
@@ -5176,14 +5250,14 @@ fn relocate<T: ?Discard, a: Loc, b: Loc, n: Nat, m: Nat>(
 }
 
 // A total slot observation. A missing suffix can never be ready.
-logic fn slot_at<T: ?Discard>(xs: List<Snap<Slot<T>>>, i: Nat) -> Snap<Slot<T>> {
+logic fn slot_at<T: ?Discard + ?Send>(xs: List<Snap<Slot<T>>>, i: Nat) -> Snap<Slot<T>> {
     match skip(xs, i) {
         List::Nil => emptied<T>(),
         List::Cons(x, _) => x,
     }
 }
 
-logic fn slot_get<T: ?Discard>(xs: List<Snap<Slot<T>>>, i: Nat, bound: @(i < len(xs))) -> @(
+logic fn slot_get<T: ?Discard + ?Send>(xs: List<Snap<Slot<T>>>, i: Nat, bound: @(i < len(xs))) -> @(
     slot_at<T>(xs, i) === get(xs, i) # (bound)
 ) {
     let x = get(xs, i) # (bound);
@@ -5207,14 +5281,14 @@ logic fn transfer_index(i: Nat, x: Nat, y: Nat, bound: @(i < x), same: @(x === y
     prove!(_) by search
 }
 
-logic fn slot_or<T: ?Discard>(s: Snap<Slot<T>>, fallback: Snap<T>) -> Snap<T> {
+logic fn slot_or<T: ?Discard + ?Send>(s: Snap<Slot<T>>, fallback: Snap<T>) -> Snap<T> {
     match s {
         Slot::Uninit => fallback,
         Slot::Init(x) => x,
     }
 }
 
-logic fn slot_or_of<T: ?Discard>(
+logic fn slot_or_of<T: ?Discard + ?Send>(
     s: Snap<Slot<T>>,
     x: Snap<T>,
     v: Snap<T>,
@@ -5223,7 +5297,7 @@ logic fn slot_or_of<T: ?Discard>(
     prove!(_) by |g: Goal| g.substitute().check()
 }
 
-logic fn read_init<T: ?Discard>(
+logic fn read_init<T: ?Discard + ?Send>(
     s: Snap<Slot<T>>,
     v: Snap<T>,
     t: @(matches!(s, Slot::Init(_))),
@@ -5235,11 +5309,11 @@ logic fn read_init<T: ?Discard>(
 }
 
 // The state of a run after `v` is written to its cell `i`.
-logic fn run_filled<T: ?Discard>(c: Snap<Run<T>>, i: Nat, v: Snap<T>) -> Snap<Run<T>> {
+logic fn run_filled<T: ?Discard + ?Send>(c: Snap<Run<T>>, i: Nat, v: Snap<T>) -> Snap<Run<T>> {
     run_state<T>(set(c.slots, i, filled<T>(v)), c.sides)
 }
 
-logic fn run_filled_at<T: ?Discard>(c: Snap<Run<T>>, i: Nat, v: Snap<T>) -> @(
+logic fn run_filled_at<T: ?Discard + ?Send>(c: Snap<Run<T>>, i: Nat, v: Snap<T>) -> @(
     run_filled<T>(c, i, v).slots === set(c.slots, i, Slot::Init(v))
 ) {
     let same: @(
@@ -5248,13 +5322,13 @@ logic fn run_filled_at<T: ?Discard>(c: Snap<Run<T>>, i: Nat, v: Snap<T>) -> @(
     _
 }
 
-logic fn run_filled_slots<T: ?Discard>(c: Snap<Run<T>>, i: Nat) -> @(
+logic fn run_filled_slots<T: ?Discard + ?Send>(c: Snap<Run<T>>, i: Nat) -> @(
     forall |v: Snap<T>| run_filled<T>(c, i, v).slots === set(c.slots, i, Slot::Init(v))
 ) {
     |v: Snap<T>| run_filled_at<T>(c, i, v)
 }
 
-logic fn run_filled_good<T: ?Discard>(
+logic fn run_filled_good<T: ?Discard + ?Send>(
     c: Snap<Run<T>>,
     a: Loc,
     n: Nat,
@@ -5272,7 +5346,7 @@ logic fn run_filled_good<T: ?Discard>(
     prove!(_) by |g: Goal| g.substitute().check()
 }
 
-logic fn may_write_run<T: ?Discard>(
+logic fn may_write_run<T: ?Discard + ?Send>(
     c: Snap<Run<T>>,
     a: Loc,
     n: Nat,
@@ -5301,7 +5375,7 @@ logic fn may_write_run<T: ?Discard>(
     )
 }
 
-logic fn may_read_run<T: ?Discard>(
+logic fn may_read_run<T: ?Discard + ?Send>(
     c: Snap<Run<T>>,
     a: Loc,
     n: Nat,
@@ -5317,7 +5391,7 @@ logic fn may_read_run<T: ?Discard>(
     part_reads<T>(a, c.slots, c.sides, f, i, v, bound, at, right)
 }
 
-logic fn part_reads<T: ?Discard>(
+logic fn part_reads<T: ?Discard + ?Send>(
     a: Loc,
     slots: List<Snap<Slot<T>>>,
     sides: List<Side>,
@@ -5347,12 +5421,26 @@ logic fn part_reads<T: ?Discard>(
             v,
             copyable<T>(),
             frame,
+            may_beside(
+                x,
+                frame,
+                b,
+                layout_size<T>(),
+                Access::Read,
+                corp::reads_allow<Heap, T>(
+                    x,
+                    b,
+                    v,
+                    copyable<T>(),
+                    portion_reads<T>(b, filled<T>(v), f, side, v, filled_is<T>(v)),
+                ),
+            ),
             portion_reads<T>(b, filled<T>(v), f, side, v, filled_is<T>(v)),
         );
     prove!(_) by |g: Goal| g.substitute().check()
 }
 
-impl<T: ?Discard, a: Loc, n: Nat, f: Frac> Grants<T, a, n, f> {
+impl<T: ?Discard + ?Send, a: Loc, n: Nat, f: Frac> Grants<T, a, n, f> {
     fn get(&self, p: Ptr<T>, i: usize) -> (e: &T)
         needs(
             @(p.loc() === a && i < len(self.slots())),
@@ -5414,7 +5502,7 @@ impl<T: ?Discard, a: Loc, n: Nat, f: Frac> Grants<T, a, n, f> {
     }
 }
 
-impl<T: ?Discard, a: Loc, n: Nat> Grants<T, a, n, FULL> {
+impl<T: ?Discard + ?Send, a: Loc, n: Nat> Grants<T, a, n, FULL> {
     fn get_mut(&mut self, p: Ptr<T>, i: usize) -> (e: &mut T)
         needs(
             @(p.loc() === a && i < len(self.slots())),
@@ -5624,7 +5712,7 @@ impl Ptr<u8> {
     }
 }
 
-impl<T: ?Discard> Ptr<T> {
+impl<T: ?Discard + ?Send> Ptr<T> {
     fn add<a: Loc, n: Nat, f: Frac>(self, g: &Grants<T, a, n, f>, i: usize) -> (q: Ptr<T>)
         needs(here: @(self.loc() === a), b: @(i < n))
         gives(@(q.loc() === a.elem<T>(i)))
@@ -6650,7 +6738,7 @@ logic fn flip_entry(a: Option<Rec>, b: Option<Rec>, e: @(a === b)) -> @(b === a)
     _
 }
 
-logic fn flip<T: Logical + Copy>(a: T, b: T, e: @(a === b)) -> @(b === a) {
+logic fn flip<T: ?Send + Logical + Copy>(a: T, b: T, e: @(a === b)) -> @(b === a) {
     _
 }
 
@@ -9783,7 +9871,7 @@ logic fn carved_rest(
     let whole: @(carved(a, n, al, sz, cnt, r, rest) === hjoin(r, hjoin(under, rest))) =
         carved_is(a, n, al, sz, cnt, r, rest);
     let turned: @(carved(a, n, al, sz, cnt, r, rest) === hjoin(hjoin(under, rest), r)) =
-        stake_trans(whole, hcomm(r, hjoin(under, rest)));
+        logical::trans<HeapStake>(whole, hcomm(r, hjoin(under, rest)));
     let books: @(agrees(v, hjoin(hjoin(under, rest), r))) =
         logical::subst(turned, |q: HeapStake| agrees(v, q), h);
     agrees_drop(v, hjoin(under, rest), r, books)
@@ -11297,6 +11385,55 @@ logic fn held_some(p: CellSides, h: @(cell_held(p) === true)) -> @(cell_some(p) 
 }
 
 impl Corp for Heap {
+    logic fn allows(x: HeapStake, b: Addr, a: Access) -> Prop {
+        heap_allows(x, b, a)
+    }
+
+    logic fn allows_inside(
+        v: View,
+        x: HeapStake,
+        b: Addr,
+        a: Access,
+        h: @(Self::books(v, x)),
+        k: @(Self::allows(x, b, a)),
+    ) -> @(matches!((v.blocks)(b.blk), Option::Some(_))) {
+        there_some((v.blocks)(b.blk), allowed_inside(v, x, b, a, agrees_of(v, x, h), k))
+    }
+
+    logic fn allows_apart(
+        v: View,
+        x: HeapStake,
+        y: HeapStake,
+        b: Addr,
+        a: Access,
+        c: Access,
+        h: @(Self::books(v, <Self::Stake as Charter>::join(x, y))),
+        k: @(Self::allows(x, b, a)),
+        l: @(Self::allows(y, b, c)),
+    ) -> @(clash(a, c) === false) {
+        let joined = HeapStake::join_is(x, y);
+        let own: @(hbooks(v, hjoin(x, y))) = logical::subst(joined, |q: HeapStake| hbooks(v, q), h);
+        allowed_apart(v, x, y, b, a, c, agrees_of(v, hjoin(x, y), own), k, l)
+    }
+
+    logic fn allows_born(i: Nat, n: Nat, al: Nat, off: Nat, h: @(off < n)) -> @(
+        Self::allows(
+            Self::born(Addr { blk: i, off: 0 }, n, al),
+            Addr { blk: i, off: off },
+            Access::Write,
+        )
+    ) {
+        born_changes(i, n, al, off, h)
+    }
+
+    logic fn brings(_l: Loc, _w: Word, d: HeapStake) -> Prop {
+        d === <HeapStake as Charter>::empty()
+    }
+
+    logic fn overwritten(_l: Loc) -> Prop {
+        true === true
+    }
+
     logic fn books(v: View, x: HeapStake) -> Prop {
         hbooks(v, x)
     }
@@ -12148,7 +12285,7 @@ logic fn fits_none(
 }
 
 // Expose the same guard to the typed machine and its extent to Ptr::add.
-logic fn typed_fit<T: ?Discard>(
+logic fn typed_fit<T: ?Discard + ?Send>(
     m: Mem,
     a: Loc,
     sz: Nat,
@@ -12250,13 +12387,13 @@ logic fn empty_misses(
     typed::misses_of(m, a, sz, miss)
 }
 
-logic fn full_rec<T: ?Discard>(v: Snap<T>) -> @(
+logic fn full_rec<T: ?Discard + ?Send>(v: Snap<T>) -> @(
     rec_in<T>(filled<T>(v)) === Option::Some(rec_of(v, copyable<T>()))
 ) {
     prove!(_) by |g: Goal| g.substitute().check()
 }
 
-logic fn full_cell<T: ?Discard>(a: Loc, v: Snap<T>) -> @(
+logic fn full_cell<T: ?Discard + ?Send>(a: Loc, v: Snap<T>) -> @(
     cell_of<T>(a, filled<T>(v))
         === one_cell(
             a,
@@ -12281,7 +12418,7 @@ logic fn full_books(
     prove!(_) by |g: Goal| g.search(names!(Heap::books_is, HeapStake::join_is))
 }
 
-logic fn cell_never_lost<T: ?Discard>(
+logic fn cell_never_lost<T: ?Discard + ?Send>(
     a: Loc,
     v: Snap<T>,
     m: View,
@@ -12315,7 +12452,7 @@ impl Heap {
 
     // After a store into an empty cell, the books hold with the cell's
     // stake holding the stored value.
-    logic fn cell_store_post<T: ?Discard>(
+    logic fn cell_store_post<T: ?Discard + ?Send>(
         m: Mem,
         a: Loc,
         sz: Nat,
@@ -12382,7 +12519,7 @@ impl Heap {
     // One step of a store into an empty cell: in a memory whose books hold
     // with the empty cell's stake, the store is the Heap's, does not fault,
     // and leaves books that hold with the full cell's stake.
-    logic fn cell_store_step<T: ?Discard>(
+    logic fn cell_store_step<T: ?Discard + ?Send>(
         a: Loc,
         sz: Nat,
         al: Nat,
@@ -12535,7 +12672,7 @@ impl Heap {
     }
 
     // The Heap lets a store into an empty cell fill it.
-    logic fn cell_stores<T: ?Discard>(
+    logic fn cell_stores<T: ?Discard + ?Send>(
         a: Loc,
         sz: Nat,
         al: Nat,
@@ -12558,6 +12695,7 @@ impl Heap {
             v,
             cp,
             one_cell(a, CellSides::whole(sz, al, Option::Some(rec_of(v, cp)))),
+            cell_may<T>(a, sz, al, Option::None, width),
             Heap::cell_keeps(a, sz, al, Option::Some(rec_of(v, cp)), cp),
             |m: Mem| |rest: HeapStake| |
                 h: @(
@@ -12576,7 +12714,7 @@ impl Heap {
 
 impl Heap {
     // One step of a take from a full cell.
-    logic fn cell_take_step<T: ?Discard>(
+    logic fn cell_take_step<T: ?Discard + ?Send>(
         a: Loc,
         sz: Nat,
         al: Nat,
@@ -12697,7 +12835,7 @@ impl Heap {
     }
 
     // The Heap lets a take empty a full cell, giving its value.
-    logic fn cell_takes<T: ?Discard>(
+    logic fn cell_takes<T: ?Discard + ?Send>(
         a: Loc,
         sz: Nat,
         al: Nat,
@@ -12720,6 +12858,7 @@ impl Heap {
             v,
             cp,
             one_cell(a, CellSides::whole(sz, al, Option::None)),
+            cell_may<T>(a, sz, al, Option::Some(rec_of(v, cp)), width),
             |m: Mem| |rest: HeapStake| |
                 h: @(
                     <Heap as Corp>::books(
@@ -12740,7 +12879,7 @@ impl Heap {
 // ---------------------------------------------------------------------
 
 // Bytes aligned for `T` are at an offset and in a block aligned for `T`.
-logic fn cells_fit<T: ?Discard>(
+logic fn cells_fit<T: ?Discard + ?Send>(
     al: Nat,
     off: Nat,
     power: @(is_pow2(al)),
@@ -12767,7 +12906,7 @@ logic fn carved_is(a: Loc, n: Nat, al: Nat, sz: Nat, cnt: Nat, r: HeapStake, res
     prove!(carved(a, n, al, sz, cnt, r, rest) === unfold!(carved(a, n, al, sz, cnt, r, rest)))
 }
 
-logic fn carve_exchange<T: ?Discard>(
+logic fn carve_exchange<T: ?Discard + ?Send>(
     a: Loc,
     n: Nat,
     al: Nat,
@@ -12827,9 +12966,9 @@ logic fn carve_exchange<T: ?Discard>(
                     carved(a, n, al, layout_size<T>(), len(slots), r, rest)
                         === hjoin(hjoin(r, under), rest)
                 ) =
-                    stake_trans(
+                    logical::trans<HeapStake>(
                         carved_is(a, n, al, layout_size<T>(), len(slots), r, rest),
-                        stake_sym(hassoc(r, under, rest)),
+                        logical::sym<HeapStake>(hassoc(r, under, rest)),
                     );
                 logical::subst(same, |q: HeapStake| hbooks(v, q), cut)
             },
@@ -12848,7 +12987,7 @@ logic fn carve_exchange<T: ?Discard>(
 }
 
 // Any run of empty slots of the original length will do.
-logic fn restore_exchange<T: ?Discard>(
+logic fn restore_exchange<T: ?Discard + ?Send>(
     j: HeapStake,
     a: Loc,
     n: Nat,
@@ -12889,9 +13028,11 @@ logic fn restore_exchange<T: ?Discard>(
                     hjoin(hjoin(r, under), rest)
                         === carved(a, n, al, layout_size<T>(), len(slots), r, rest)
                 ) =
-                    stake_trans(
+                    logical::trans<HeapStake>(
                         hassoc(r, under, rest),
-                        stake_sym(carved_is(a, n, al, layout_size<T>(), len(slots), r, rest)),
+                        logical::sym<HeapStake>(
+                            carved_is(a, n, al, layout_size<T>(), len(slots), r, rest),
+                        ),
                     );
                 let cut = logical::subst(same, |q: HeapStake| hbooks(v, q), h);
                 hrestore(
@@ -12923,14 +13064,14 @@ logic fn restore_exchange<T: ?Discard>(
             first,
         );
     logical::subst(
-        stake_sym(whole),
+        logical::sym<HeapStake>(whole),
         |q: HeapStake| exchanges<Heap>(q, fill(a.addr(), n, al, Carve::Raw)),
         done,
     )
 }
 
 // Reaching an uninitialized slot is legal as well. No reads are implied.
-logic fn run_extent<T: ?Discard>(
+logic fn run_extent<T: ?Discard + ?Send>(
     a: Loc,
     slots: List<Snap<Slot<T>>>,
     sides: List<Side>,
@@ -13051,7 +13192,7 @@ fn system_free<a: Loc, n: Nat>(raw: Raw<a, n>)
     return_system(ptr, f) # (_, _, base)
 }
 
-logic fn cons_init<T: ?Discard>(
+logic fn cons_init<T: ?Discard + ?Send>(
     s: Snap<Slot<T>>,
     ok: @(matches!(s, Slot::Init(_))),
     rest: List<Snap<Slot<T>>>,
@@ -13110,7 +13251,7 @@ logic fn one_cell_join(
 
 // Read from the observation justified by this side, even if the frame
 // contains the other side. The read does not change any records.
-logic fn observed_read<T: ?Discard>(
+logic fn observed_read<T: ?Discard + ?Send>(
     a: Loc,
     sz: Nat,
     al: Nat,
@@ -13119,6 +13260,7 @@ logic fn observed_read<T: ?Discard>(
     v: Snap<T>,
     cp: bool,
     p: CellSides,
+    plain: @(sides_are(p, sz, false) === true),
     see: @(
         forall |w: View|
             cell_ok((w.blocks)(a.addr().blk), (w.recs)(a), a.addr().off, p)
@@ -13132,6 +13274,7 @@ logic fn observed_read<T: ?Discard>(
         a,
         v,
         cp,
+        side_may<T>(a, p, sz, width, plain),
         |m: Mem| |rest: HeapStake| |
             h: @(
                 <Heap as Corp>::books(
@@ -13194,7 +13337,7 @@ logic fn part(sz: Nat, al: Nat, r: Option<Rec>, f: Frac, side: Side) -> CellSide
     }
 }
 
-logic fn portion<T: ?Discard>(a: Loc, s: Snap<Slot<T>>, f: Frac, side: Side) -> HeapStake {
+logic fn portion<T: ?Discard + ?Send>(a: Loc, s: Snap<Slot<T>>, f: Frac, side: Side) -> HeapStake {
     one_cell(a, part(layout_size<T>(), layout_align<T>(), rec_in<T>(s), f, side))
 }
 
@@ -13337,7 +13480,7 @@ impl CellPart {
     }
 }
 
-logic fn portion_reads<T: ?Discard>(
+logic fn portion_reads<T: ?Discard + ?Send>(
     a: Loc,
     s: Snap<Slot<T>>,
     f: Frac,
@@ -13362,6 +13505,14 @@ logic fn portion_reads<T: ?Discard>(
             old,
             copyable<T>(),
             p,
+            part_plain(
+                sz,
+                al,
+                rec_of(old, copyable<T>()),
+                f,
+                side,
+                typed::record_plain<T>(old, copyable<T>()),
+            ),
             |w: View| |
                 h: @(cell_ok((w.blocks)(a.addr().blk), (w.recs)(a), a.addr().off, p)),
             | part_sees((w.blocks)(a.addr().blk), (w.recs)(a), a.addr().off, sz, al, r, f, side, h),
@@ -13369,7 +13520,10 @@ logic fn portion_reads<T: ?Discard>(
     prove!(_) by |g: Goal| g.substitute().check()
 }
 
-fn halves<T: ?Discard, a: Loc>(g: Grant<T, a, FULL>) -> (l: Grant<T, a, HALF>, r: Grant<T, a, HALF>)
+fn halves<T: ?Discard + ?Send, a: Loc>(g: Grant<T, a, FULL>) -> (
+    l: Grant<T, a, HALF>,
+    r: Grant<T, a, HALF>,
+)
     gives(@(l.slot() === g.slot()), @(r.slot() === g.slot()))
 {
     let before = Grant::slot(snap!(g));
@@ -13405,7 +13559,7 @@ fn halves<T: ?Discard, a: Loc>(g: Grant<T, a, FULL>) -> (l: Grant<T, a, HALF>, r
     (gl, gr)
 }
 
-logic fn joining_halves<T: ?Discard>(
+logic fn joining_halves<T: ?Discard + ?Send>(
     j: HeapStake,
     a: Loc,
     l: Snap<Slot<T>>,
@@ -13418,10 +13572,16 @@ logic fn joining_halves<T: ?Discard>(
     ),
 ) -> @(exchanges<Heap>(j, cell_of<T>(a, l))) {
     let found = reassemble<T>(a, l, r, x, y, same);
-    prove!(_) by search
+    logical::subst<HeapStake>(
+        logical::sym<HeapStake>(joined),
+        |q: HeapStake| exchanges<Heap>(q, cell_of<T>(a, l)),
+        found,
+    )
 }
 
-fn whole<T: ?Discard, a: Loc>(l: Grant<T, a, HALF>, r: Grant<T, a, HALF>) -> (g: Grant<T, a, FULL>)
+fn whole<T: ?Discard + ?Send, a: Loc>(l: Grant<T, a, HALF>, r: Grant<T, a, HALF>) -> (
+    g: Grant<T, a, FULL>,
+)
     needs(same: @(l.slot() === r.slot()))
     gives(@(g.slot() === l.slot()))
 {
@@ -13487,7 +13647,7 @@ logic fn permitted_join(
     )
 }
 
-logic fn reassemble<T: ?Discard>(
+logic fn reassemble<T: ?Discard + ?Send>(
     a: Loc,
     s: Snap<Slot<T>>,
     other: Snap<Slot<T>>,
@@ -13650,7 +13810,7 @@ impl CellSides {
 
 // A run carries one side per cell. Adjacent half runs may come from
 // opposite halves. Their slots and side lists split at the same index.
-logic fn marked<T: ?Discard>(
+logic fn marked<T: ?Discard + ?Send>(
     a: Loc,
     xs: List<Snap<Slot<T>>>,
     sides: List<Side>,
@@ -13666,7 +13826,7 @@ logic fn marked<T: ?Discard>(
 }
 
 // Whole runs keep the original canonical stake for writes and release.
-logic fn run_part<T: ?Discard>(
+logic fn run_part<T: ?Discard + ?Send>(
     a: Loc,
     xs: List<Snap<Slot<T>>>,
     sides: List<Side>,
@@ -13679,13 +13839,13 @@ logic fn run_part<T: ?Discard>(
     }
 }
 
-logic fn run_part_nil<T: ?Discard>(a: Loc, sides: List<Side>, f: Frac) -> @(
+logic fn run_part_nil<T: ?Discard + ?Send>(a: Loc, sides: List<Side>, f: Frac) -> @(
     run_part<T>(a, List::Nil, sides, f) === hempty()
 ) {
     prove!(_) by |g: Goal| g.search(names!(run_part, run_of, marked))
 }
 
-logic fn run_part_cons<T: ?Discard>(
+logic fn run_part_cons<T: ?Discard + ?Send>(
     a: Loc,
     s: Snap<Slot<T>>,
     xs: List<Snap<Slot<T>>>,
@@ -13718,7 +13878,7 @@ logic fn one_plus(n: Nat) -> @(1 + n === n + 1) {
     _
 }
 
-logic fn marked_step<T: ?Discard>(
+logic fn marked_step<T: ?Discard + ?Send>(
     a: Loc,
     x: Snap<Slot<T>>,
     tail: List<Snap<Slot<T>>>,
@@ -13757,7 +13917,7 @@ logic fn marked_step<T: ?Discard>(
     prove!(_) by |g: Goal| g.substitute().substitute().substitute().check()
 }
 
-logic fn marked_append<T: ?Discard>(
+logic fn marked_append<T: ?Discard + ?Send>(
     a: Loc,
     l: List<Snap<Slot<T>>>,
     m: List<Side>,
@@ -13805,7 +13965,7 @@ logic fn marked_append<T: ?Discard>(
     }
 }
 
-logic fn marked_eq<T: ?Discard>(
+logic fn marked_eq<T: ?Discard + ?Send>(
     a: Loc,
     f: Frac,
     xs: List<Snap<Slot<T>>>,
@@ -13818,7 +13978,7 @@ logic fn marked_eq<T: ?Discard>(
     prove!(_) by search
 }
 
-logic fn marked_split<T: ?Discard>(
+logic fn marked_split<T: ?Discard + ?Send>(
     a: Loc,
     xs: List<Snap<Slot<T>>>,
     sides: List<Side>,
@@ -13851,7 +14011,7 @@ logic fn marked_split<T: ?Discard>(
         run_part<T>(a, append(left, right), append(marks, tail), f)
             === hjoin(run_part<T>(a, left, marks, f), run_part<T>(a.elem<T>(k), right, tail, f))
     ) = prove!(_) by |g: Goal| g.substitute().check();
-    stake_trans(
+    logical::trans<HeapStake>(
         marked_eq<T>(
             a,
             f,
@@ -13866,7 +14026,7 @@ logic fn marked_split<T: ?Discard>(
     )
 }
 
-logic fn marked_one<T: ?Discard>(a: Loc, x: Snap<Slot<T>>, side: Side, f: Frac) -> @(
+logic fn marked_one<T: ?Discard + ?Send>(a: Loc, x: Snap<Slot<T>>, side: Side, f: Frac) -> @(
     run_part<T>(a, List::Cons(x, List::Nil), List::Cons(side, List::Nil), f)
         === portion<T>(a, x, f, side)
 ) {
@@ -13876,7 +14036,7 @@ logic fn marked_one<T: ?Discard>(a: Loc, x: Snap<Slot<T>>, side: Side, f: Frac) 
     prove!(_) by |g: Goal| g.search(names!(run_part_cons, run_part_nil))
 }
 
-logic fn marked_frame<T: ?Discard>(
+logic fn marked_frame<T: ?Discard + ?Send>(
     a: Loc,
     xs: List<Snap<Slot<T>>>,
     sides: List<Side>,
@@ -13889,7 +14049,7 @@ logic fn marked_frame<T: ?Discard>(
     )
 }
 
-logic fn marked_focus<T: ?Discard>(
+logic fn marked_focus<T: ?Discard + ?Send>(
     a: Loc,
     xs: List<Snap<Slot<T>>>,
     sides: List<Side>,
@@ -13972,11 +14132,11 @@ logic fn marked_focus<T: ?Discard>(
         );
     let split: @(run_part<T>(a, xs, sides, f) === hjoin(start, hjoin(hit, end))) =
         logical::subst(rest, |q: HeapStake| run_part<T>(a, xs, sides, f) === hjoin(start, q), cut2);
-    let found = stake_trans(split, focus_join(start, hit, end));
+    let found = logical::trans<HeapStake>(split, focus_join(start, hit, end));
     prove!(_) by |g: Goal| g.open(names!(marked_frame)).check()
 }
 
-logic fn portion_extent<T: ?Discard>(a: Loc, s: Snap<Slot<T>>, f: Frac, side: Side) -> @(
+logic fn portion_extent<T: ?Discard + ?Send>(a: Loc, s: Snap<Slot<T>>, f: Frac, side: Side) -> @(
     corp::within<Heap>(portion<T>(a, s, f, side), a, layout_size<T>())
 ) {
     let sz = layout_size<T>();
@@ -14022,5 +14182,1743 @@ logic fn portion_extent<T: ?Discard>(a: Loc, s: Snap<Slot<T>>, f: Frac, side: Si
                 ),
             )
         },
+    )
+}
+
+// ---------------------------------------------------------------------
+// Filling and emptying a whole cell, seen by the Heap
+// ---------------------------------------------------------------------
+
+logic fn room_in<T: ?Discard + ?Send>(
+    v: View,
+    a: Loc,
+    f: @(fits_in((v.blocks)(a.addr().blk), a.addr().off, layout_size<T>(), layout_align<T>())),
+) -> @(seen::room<T>((v.blocks)(a.addr().blk), a)) {
+    fits_says((v.blocks)(a.addr().blk), a.addr().off, layout_size<T>(), layout_align<T>())(f)
+}
+
+logic fn untouched(
+    a: Loc,
+    w: Nat,
+    l: Loc,
+    o: Option<Rec>,
+    h: @(forall |z: Rec| o === Option::Some(z) ==> store_hits(a, w, l, z.width) === false),
+) -> @(keep_record(a, w, l, o) === o) {
+    match o {
+        Option::None => keep_record_none(a, w, l),
+        Option::Some(r) => keep_record_missed(a, w, l, r, h(r)(_)),
+    }
+}
+
+// A cell of a `T`, and what it holds.
+logic fn whole_cell<T: ?Discard + ?Send>(a: Loc, r: Option<Rec>) -> HeapStake {
+    one_cell(a, CellSides::whole(layout_size<T>(), layout_align<T>(), r))
+}
+
+logic fn cell_in<T: ?Discard + ?Send>(
+    a: Loc,
+    r: Rec,
+    width: @(r.width === layout_size<T>()),
+    v: View,
+    rest: HeapStake,
+    h: @(hbooks(v, hjoin(whole_cell<T>(a, Option::None), rest))),
+) -> @(
+    seen::room<T>((v.blocks)(a.addr().blk), a) && clear(v, a, layout_size<T>())
+        && hbooks(written(v, a, r), hjoin(whole_cell<T>(a, Option::Some(r)), rest))
+) {
+    let says = agrees_of(v, hjoin(whole_cell<T>(a, Option::None), rest), h);
+    let f = cell_facts(v, a, layout_size<T>(), layout_align<T>(), Option::None, rest, says);
+    let miss: @(
+        forall |b: Loc|
+            forall |z: Rec|
+                (v.recs)(b) === Option::Some(z)
+                    ==> store_hits(a, layout_size<T>(), b, z.width) === false
+    ) =
+        |b: Loc| |z: Rec| |e: @((v.recs)(b) === Option::Some(z))| empty_misses_in(
+            v,
+            a,
+            layout_size<T>(),
+            layout_align<T>(),
+            rest,
+            says,
+            b,
+            z,
+            e,
+        );
+    let one = room_in<T>(v, a, _);
+    let two =
+        clear_of(
+            v,
+            a,
+            layout_size<T>(),
+            |b: Loc| |z: Rec| |
+                e: @(
+                    (v.recs)(b) === Option::Some(z)
+                        && store_hits(a, layout_size<T>(), b, z.width) === true
+                ),
+            | {
+                let n = miss(b)(z)(_);
+                let no: @(true === false) = _;
+                unreachable(_)
+            },
+        );
+    let er: @(forall |l: Loc| same(a, l) === false ==> (written(v, a, r).recs)(l) === (v.recs)(l)) =
+        |l: Loc| |d: @(same(a, l) === false)| {
+            let x = written_at(v, a, r, l);
+            let m: @(
+                forall |z: Rec|
+                    (v.recs)(l) === Option::Some(z) ==> store_hits(a, r.width, l, z.width) === false
+            ) =
+                |z: Rec| |e: @((v.recs)(l) === Option::Some(z))| logical::subst(
+                    logical::sym(width),
+                    |n: Nat| store_hits(a, n, l, z.width) === false,
+                    miss(l)(z)(e),
+                );
+            let y = untouched(a, r.width, l, (v.recs)(l), m);
+            prove!(_) by |g: Goal| g.simplify(names!(written_at, untouched)).check()
+        };
+    let ea: @((written(v, a, r).recs)(a) === Option::Some(r)) = {
+        let x = written_at(v, a, r, a);
+        let s = same_refl(a);
+        prove!(_) by |g: Goal| g.simplify(names!(written_at, same_refl)).check()
+    };
+    let three =
+        swap_books(
+            v,
+            written(v, a, r),
+            a,
+            layout_size<T>(),
+            layout_align<T>(),
+            Option::None,
+            Option::Some(r),
+            rest,
+            h,
+            seen::written_blocks(v, a, r),
+            er,
+            ea,
+            |z: Rec| |e: @(Option::Some(r) === Option::Some(z))| logical::trans(
+                some_width(r, z, e),
+                width,
+            ),
+        );
+    _
+}
+
+logic fn cell_out<T: ?Discard + ?Send>(
+    a: Loc,
+    r: Rec,
+    v: View,
+    rest: HeapStake,
+    h: @(hbooks(v, hjoin(whole_cell<T>(a, Option::Some(r)), rest))),
+) -> @(
+    seen::room<T>((v.blocks)(a.addr().blk), a) && (v.recs)(a) === Option::Some(r)
+        && hbooks(removed(v, a), hjoin(whole_cell<T>(a, Option::None), rest))
+) {
+    let says = agrees_of(v, hjoin(whole_cell<T>(a, Option::Some(r)), rest), h);
+    let f = cell_facts(v, a, layout_size<T>(), layout_align<T>(), Option::Some(r), rest, says);
+    let one = room_in<T>(v, a, _);
+    let two: @((v.recs)(a) === Option::Some(r)) = _;
+    let er: @(forall |l: Loc| same(a, l) === false ==> (removed(v, a).recs)(l) === (v.recs)(l)) =
+        |l: Loc| |d: @(same(a, l) === false)| prove!(_)
+            by |g: Goal| g.simplify(names!(removed_at)).check();
+    let ea: @((removed(v, a).recs)(a) === Option::None) = prove!(_)
+        by |g: Goal| g.simplify(names!(removed_at, same_refl)).check();
+    let three =
+        swap_books(
+            v,
+            removed(v, a),
+            a,
+            layout_size<T>(),
+            layout_align<T>(),
+            Option::Some(r),
+            Option::None,
+            rest,
+            h,
+            seen::removed_blocks(v, a),
+            er,
+            ea,
+            |z: Rec| |e: @(Option::None === Option::Some(z))| {
+                let no = no_width(z, e);
+                unreachable(_)
+            },
+        );
+    _
+}
+
+// ---------------------------------------------------------------------
+// Cells for atomic steps
+// ---------------------------------------------------------------------
+
+logic fn shared_cell<T: Typed>(a: Loc) -> HeapStake {
+    whole_cell<T>(a, Option::Some(atomic_rec<T>()))
+}
+
+logic fn emptied_is<T: ?Discard + ?Send>() -> @(emptied<T>() === Slot::Uninit) {
+    _
+}
+
+logic fn emptied_cell<T: ?Discard + ?Send>(a: Loc) -> @(
+    cell_of<T>(a, emptied<T>()) === whole_cell<T>(a, Option::None)
+) {
+    _
+}
+
+logic fn nothing_lies(l: Loc, w: Word) -> @(
+    <Heap as Corp>::brings(l, w, <HeapStake as Charter>::empty())
+) {
+    _
+}
+
+logic fn nothing_else(l: Loc, w: Word, d: HeapStake, h: @(<Heap as Corp>::brings(l, w, d))) -> @(
+    d === <HeapStake as Charter>::empty()
+) {
+    h
+}
+
+logic fn all_overwritten(l: Loc) -> @(<Heap as Corp>::overwritten(l)) {
+    _
+}
+
+logic fn nothing_owned() -> @(atomic::may_lie<Heap>(<HeapStake as Charter>::empty())) {
+    atomic::bare_may<Heap>(
+        <HeapStake as Charter>::empty(),
+        atomic::bare_of<Heap>(<HeapStake as Charter>::empty(), |l: Loc| Heap::owns_empty(l)),
+    )
+}
+
+logic fn beside_nothing(x: HeapStake) -> @(
+    <HeapStake as Charter>::join(x, <HeapStake as Charter>::empty()) === x
+) {
+    <HeapStake as Charter>::unit(x)
+}
+
+logic fn shared_steps<T: Typed>(a: Loc) -> @(atomic::steps_at<Heap, T>(shared_cell<T>(a), a)) {
+    atomic::steps_at_of<Heap, T>(
+        shared_cell<T>(a),
+        a,
+        shared_may<T>(a),
+        |v: View| |rest: HeapStake| |
+            h: @(<Heap as Corp>::books(v, <HeapStake as Charter>::join(shared_cell<T>(a), rest))),
+        | {
+            let e = cell_out<T>(a, atomic_rec<T>(), v, rest, h);
+            let r: @(seen::room<T>((v.blocks)(a.addr().blk), a)) = _;
+            let s = room_some<T>((v.blocks)(a.addr().blk), a, r);
+            _
+        },
+    )
+}
+
+logic fn room_some<T: ?Discard + ?Send>(b: Option<Block>, a: Loc, h: @(seen::room<T>(b, a))) -> @(
+    matches!(b, Option::Some(_))
+) {
+    match b {
+        Option::Some(_k) => _,
+        Option::None => {
+            let no: @(true === false) = h;
+            unreachable(_)
+        },
+    }
+}
+
+logic fn shared_begins<T: Typed>(a: Loc, w: Word) -> @(
+    atomic::begins<Heap, T>(
+        cell_of<T>(a, emptied<T>()),
+        a,
+        w,
+        <HeapStake as Charter>::empty(),
+        shared_cell<T>(a),
+    )
+) {
+    let from: @(cell_of<T>(a, emptied<T>()) === whole_cell<T>(a, Option::None)) =
+        emptied_cell<T>(a);
+    let to: @(
+        <HeapStake as Charter>::join(shared_cell<T>(a), <HeapStake as Charter>::empty())
+            === shared_cell<T>(a)
+    ) =
+        beside_nothing(shared_cell<T>(a));
+    begins_by<Heap, T>(
+        cell_of<T>(a, emptied<T>()),
+        a,
+        w,
+        <HeapStake as Charter>::empty(),
+        shared_cell<T>(a),
+        cell_may<T>(a, layout_size<T>(), layout_align<T>(), Option::None, _),
+        nothing_lies(a, w),
+        nothing_owned(),
+        |v: View| |rest: HeapStake| |
+            h: @(
+                <Heap as Corp>::books(
+                    v,
+                    <HeapStake as Charter>::join(cell_of<T>(a, emptied<T>()), rest),
+                )
+            ),
+        | {
+            let h1: @(hbooks(v, hjoin(whole_cell<T>(a, Option::None), rest))) =
+                logical::subst(from, |x: HeapStake| hbooks(v, hjoin(x, rest)), h);
+            let f = cell_in<T>(a, atomic_rec<T>(), _, v, rest, h1);
+            let k: @(
+                <Heap as Corp>::books(
+                    written(v, a, atomic_rec<T>()),
+                    <HeapStake as Charter>::join(
+                        <HeapStake as Charter>::join(
+                            shared_cell<T>(a),
+                            <HeapStake as Charter>::empty(),
+                        ),
+                        rest,
+                    ),
+                )
+            ) =
+                logical::subst(
+                    logical::sym<HeapStake>(to),
+                    |x: HeapStake| <Heap as Corp>::books(
+                        written(v, a, atomic_rec<T>()),
+                        <HeapStake as Charter>::join(x, rest),
+                    ),
+                    _,
+                );
+            _
+        },
+    )
+}
+
+logic fn shared_ends<T: Typed + atomic::Atom>(a: Loc) -> @(
+    atomic::ends<Heap, T>(
+        shared_cell<T>(a),
+        a,
+        |_w: Word| |_d: HeapStake| cell_of<T>(a, emptied<T>()),
+    )
+) {
+    let to: @(cell_of<T>(a, emptied<T>()) === whole_cell<T>(a, Option::None)) = emptied_cell<T>(a);
+    ends_by<Heap, T>(
+        shared_cell<T>(a),
+        a,
+        |_w: Word| |_d: HeapStake| cell_of<T>(a, emptied<T>()),
+        cell_may<T>(a, layout_size<T>(), layout_align<T>(), Option::Some(atomic_rec<T>()), _),
+        |w: Word| |d: HeapStake| |v: View| |rest: HeapStake| |
+            b: @(<Heap as Corp>::brings(a, w, d)),
+        | |
+            h: @(
+                <Heap as Corp>::books(
+                    v,
+                    <HeapStake as Charter>::join(
+                        <HeapStake as Charter>::join(shared_cell<T>(a), d),
+                        rest,
+                    ),
+                )
+            ),
+        | {
+            let e0: @(d === <HeapStake as Charter>::empty()) = nothing_else(a, w, d, b);
+            let h1 =
+                logical::subst(
+                    e0,
+                    |x: HeapStake| <Heap as Corp>::books(
+                        v,
+                        <HeapStake as Charter>::join(
+                            <HeapStake as Charter>::join(shared_cell<T>(a), x),
+                            rest,
+                        ),
+                    ),
+                    h,
+                );
+            let h2: @(hbooks(v, hjoin(shared_cell<T>(a), rest))) =
+                logical::subst(
+                    beside_nothing(shared_cell<T>(a)),
+                    |x: HeapStake| <Heap as Corp>::books(v, <HeapStake as Charter>::join(x, rest)),
+                    h1,
+                );
+            let e = cell_out<T>(a, atomic_rec<T>(), v, rest, h2);
+            let k: @(
+                <Heap as Corp>::books(
+                    removed(v, a),
+                    <HeapStake as Charter>::join(cell_of<T>(a, emptied<T>()), rest),
+                )
+            ) =
+                logical::subst(
+                    logical::sym<HeapStake>(to),
+                    |x: HeapStake| <Heap as Corp>::books(
+                        removed(v, a),
+                        <HeapStake as Charter>::join(x, rest),
+                    ),
+                    _,
+                );
+            _
+        },
+    )
+}
+
+// ---------------------------------------------------------------------
+// Which accesses a stake allows
+// ---------------------------------------------------------------------
+
+// The byte itself, under no cell.
+logic fn is_raw(p: BytePart) -> bool {
+    match p {
+        BytePart::Nothing => false,
+        BytePart::Held(_, _, c) => match c {
+            Carve::Raw => true,
+            Carve::Cells(_, _, _) => false,
+        },
+        BytePart::Bad => false,
+    }
+}
+
+impl BytePart {
+    // Two raw bytes don't join.
+    logic fn raw_twice(
+        b: Option<Block>,
+        off: Nat,
+        p: BytePart,
+        q: BytePart,
+        hp: @(is_raw(p) === true),
+        hq: @(is_raw(q) === true),
+        h: @(byte_ok(b, off, Self::join(p, q))),
+    ) -> @(true === false) {
+        match p {
+            BytePart::Nothing => prove!(_) by |g: Goal| g.search(names!(is_raw)),
+            BytePart::Bad => prove!(_) by |g: Goal| g.search(names!(is_raw)),
+            BytePart::Held(_al, _r, _c) => match q {
+                BytePart::Nothing => prove!(_) by |g: Goal| g.search(names!(is_raw)),
+                BytePart::Bad => prove!(_) by |g: Goal| g.search(names!(is_raw)),
+                BytePart::Held(_am, _s, _d) => BytePart::ok_bad(b, off, true === false)(h),
+            },
+        }
+    }
+
+    // A raw byte is raw with what may lie beside it.
+    logic fn raw_more(
+        b: Option<Block>,
+        off: Nat,
+        p: BytePart,
+        q: BytePart,
+        hp: @(is_raw(p) === true),
+        h: @(byte_ok(b, off, Self::join(p, q))),
+    ) -> @(is_raw(Self::join(p, q)) === true) {
+        match q {
+            BytePart::Nothing => {
+                let same = Self::none_right(p);
+                prove!(_) by |g: Goal| g.substitute().check()
+            }
+            BytePart::Bad => match p {
+                BytePart::Nothing => BytePart::ok_bad(b, off, is_raw(Self::join(p, q)) === true)(h),
+                BytePart::Bad => BytePart::ok_bad(b, off, is_raw(Self::join(p, q)) === true)(h),
+                BytePart::Held(_, _, _) => BytePart::ok_bad(
+                    b,
+                    off,
+                    is_raw(Self::join(p, q)) === true,
+                )(h),
+            },
+            BytePart::Held(_, _, _) => match p {
+                BytePart::Nothing => unreachable(prove!(_) by |g: Goal| g.search(names!(is_raw))),
+                BytePart::Bad => BytePart::ok_bad(b, off, is_raw(Self::join(p, q)) === true)(h),
+                BytePart::Held(_, _, _) => BytePart::ok_bad(
+                    b,
+                    off,
+                    is_raw(Self::join(p, q)) === true,
+                )(h),
+            },
+        }
+    }
+
+    // No cell lies on a raw byte.
+    logic fn raw_bare(p: BytePart, q: BytePart, l: Loc, w: Nat, hp: @(is_raw(p) === true)) -> @(
+        allows(Self::join(p, q), l, w) === false
+    ) {
+        match p {
+            BytePart::Nothing => unreachable(prove!(_) by |g: Goal| g.search(names!(is_raw))),
+            BytePart::Bad => unreachable(prove!(_) by |g: Goal| g.search(names!(is_raw))),
+            BytePart::Held(_al, _r, c) => match c {
+                Carve::Raw => match q {
+                    BytePart::Nothing => _,
+                    BytePart::Bad => _,
+                    BytePart::Held(_, _, _) => _,
+                },
+                Carve::Cells(_, _, _) => unreachable(
+                    prove!(_) by |g: Goal| g.search(names!(is_raw)),
+                ),
+            },
+        }
+    }
+}
+
+impl CellPart {
+    // Two claims to one side of a cell don't join.
+    logic fn twice(
+        b: Option<Block>,
+        r: Option<Rec>,
+        off: Nat,
+        p: CellPart,
+        q: CellPart,
+        w: Nat,
+        u: Nat,
+        hp: @(part_has(p, w) === true),
+        hq: @(part_has(q, u) === true),
+        h: @(piece_ok(b, r, off, Self::join(p, q))),
+    ) -> @(true === false) {
+        match p {
+            CellPart::Nothing => prove!(_) by |g: Goal| g.search(names!(part_has)),
+            CellPart::Bad => CellPart::ok_bad(b, r, off, true === false)(h),
+            CellPart::Whole(_, _, _) => match q {
+                CellPart::Nothing => prove!(_) by |g: Goal| g.search(names!(part_has)),
+                CellPart::Bad => CellPart::ok_bad(b, r, off, true === false)(h),
+                CellPart::Whole(_, _, _) => CellPart::ok_bad(b, r, off, true === false)(h),
+            },
+        }
+    }
+}
+
+// Is `b` one of the `w` bytes at `l`? No bytes reach nothing.
+logic fn reaches(l: Loc, w: Nat, b: Addr) -> Prop {
+    w !== 0 && typed::covers(l.addr(), w, b) === true
+}
+
+// Both sides of a cell of `w` bytes.
+logic fn both_have(p: CellSides, w: Nat) -> Prop {
+    part_has(p.left, w) === true && part_has(p.right, w) === true
+}
+
+logic fn whole_has(p: CellSides, w: Nat, h: @(both_have(p, w))) -> @(sides_have(p, w) === true) {
+    let k: @(part_has(p.left, w) === true && part_has(p.right, w) === true) = h;
+    prove!(_) by |g: Goal| g.search(names!(sides_have, either))
+}
+
+// One side of a cell lets its holder read the cell's bytes, both sides write.
+logic fn reads_cell(x: HeapStake, b: Addr, l: Loc, w: Nat) -> Prop {
+    sides_have((x.cell)(l), w) === true && reaches(l, w, b)
+}
+
+logic fn writes_cell(x: HeapStake, b: Addr, l: Loc, w: Nat) -> Prop {
+    both_have((x.cell)(l), w) && reaches(l, w, b)
+}
+
+logic fn may_look(x: HeapStake, b: Addr) -> Prop {
+    is_raw((x.byte)(b)) === true || (exists |l: Loc| exists |w: Nat| reads_cell(x, b, l, w))
+}
+
+logic fn may_change(x: HeapStake, b: Addr) -> Prop {
+    is_raw((x.byte)(b)) === true || (exists |l: Loc| exists |w: Nat| writes_cell(x, b, l, w))
+}
+
+// Two places that both reach `b` hit each other.
+logic fn both_reach(
+    l: Loc,
+    w: Nat,
+    m: Loc,
+    u: Nat,
+    b: Addr,
+    hl: @(reaches(l, w, b)),
+    hm: @(reaches(m, u, b)),
+    miss: @(typed::store_hits(l, w, m, u) === false),
+) -> @(true === false) {
+    let a: @(w !== 0 && typed::covers(l.addr(), w, b) === true) = hl;
+    let c: @(u !== 0 && typed::covers(m.addr(), u, b) === true) = hm;
+    let hit = typed::covered_hits(l, w, m, u, b, _, _, _);
+    _
+}
+
+logic fn sides_twice(
+    b: Option<Block>,
+    r: Option<Rec>,
+    off: Nat,
+    p: CellSides,
+    q: CellSides,
+    w: Nat,
+    u: Nat,
+    hp: @(both_have(p, w)),
+    hq: @(sides_have(q, u) === true),
+    h: @(cell_ok(b, r, off, CellSides::join(p, q))),
+) -> @(true === false) {
+    let sides: @(part_has(p.left, w) === true && part_has(p.right, w) === true) = hp;
+    let both: @(
+        piece_ok(b, r, off, CellPart::join(p.left, q.left))
+            && piece_ok(b, r, off, CellPart::join(p.right, q.right))
+    ) = h;
+    if z: part_has(q.left, u) {
+        CellPart::twice(b, r, off, p.left, q.left, w, u, _, _, _)
+    } else {
+        let right: @(part_has(q.right, u) === true) = prove!(_)
+            by |g: Goal| g.search(names!(sides_have, either));
+        CellPart::twice(b, r, off, p.right, q.right, w, u, _, right, _)
+    }
+}
+
+logic fn used_left(
+    v: View,
+    x: HeapStake,
+    y: HeapStake,
+    l: Loc,
+    w: Nat,
+    h: @(sides_have((x.cell)(l), w) === true),
+) -> @(used((v.recs)(l), (hjoin(x, y).cell)(l), w) === true) {
+    let one: @(used((v.recs)(l), (x.cell)(l), w) === true) = prove!(_)
+        by |g: Goal| g.search(names!(used, either));
+    used_part((v.recs)(l), (x.cell)(l), (y.cell)(l), w)(one)
+}
+
+logic fn used_right(
+    v: View,
+    x: HeapStake,
+    y: HeapStake,
+    l: Loc,
+    w: Nat,
+    h: @(sides_have((y.cell)(l), w) === true),
+) -> @(used((v.recs)(l), (hjoin(x, y).cell)(l), w) === true) {
+    let swap = hcomm(y, x);
+    let one = used_left(v, y, x, l, w, h);
+    logical::subst(swap, |z: HeapStake| used((v.recs)(l), (z.cell)(l), w) === true, one)
+}
+
+// Two cells that are not one.
+logic fn cells_apart(
+    v: View,
+    x: HeapStake,
+    y: HeapStake,
+    b: Addr,
+    l: Loc,
+    w: Nat,
+    m: Loc,
+    u: Nat,
+    h: @(agrees(v, hjoin(x, y))),
+    hx: @(sides_have((x.cell)(l), w) === true),
+    hy: @(sides_have((y.cell)(m), u) === true),
+    at: @(reaches(l, w, b)),
+    to: @(reaches(m, u, b)),
+    two: @(typed::same(l, m) === false),
+) -> @(true === false) {
+    let u2 = used_left(v, x, y, l, w, hx);
+    let u3 = used_right(v, x, y, m, u, hy);
+    let all: @(unfold!(apart(v, hjoin(x, y).cell))) = books_apart(v, hjoin(x, y), h);
+    both_reach(l, w, m, u, b, at, to, all(l)(w)(m)(u)(u2)(u3)(two))
+}
+
+// Two cells, one of them held whole.
+logic fn cell_and_cell(
+    v: View,
+    x: HeapStake,
+    y: HeapStake,
+    b: Addr,
+    l: Loc,
+    w: Nat,
+    m: Loc,
+    u: Nat,
+    h: @(agrees(v, hjoin(x, y))),
+    hx: @(writes_cell(x, b, l, w)),
+    hy: @(reads_cell(y, b, m, u)),
+) -> @(true === false) {
+    let k: @(both_have((x.cell)(l), w) && reaches(l, w, b)) = hx;
+    let n: @(sides_have((y.cell)(m), u) === true && reaches(m, u, b)) = hy;
+    if one: typed::same(l, m) {
+        let e = typed::same_eq(l, m, _);
+        let here: @(sides_have((y.cell)(l), u) === true) = prove!(_)
+            by |g: Goal| g.substitute().check();
+        sides_twice(
+            (v.blocks)(l.addr().blk),
+            (v.recs)(l),
+            l.addr().off,
+            (x.cell)(l),
+            (y.cell)(l),
+            w,
+            u,
+            _,
+            here,
+            books_cell(v, hjoin(x, y), h, l),
+        )
+    } else {
+        let u1 = whole_has((x.cell)(l), w, _);
+        cells_apart(v, x, y, b, l, w, m, u, h, u1, _, _, _, _)
+    }
+}
+
+// A raw byte of one stake and a cell of another.
+logic fn raw_and_cell(
+    v: View,
+    x: HeapStake,
+    y: HeapStake,
+    b: Addr,
+    l: Loc,
+    w: Nat,
+    h: @(agrees(v, hjoin(x, y))),
+    hx: @(is_raw((x.byte)(b)) === true),
+    hy: @(reads_cell(y, b, l, w)),
+) -> @(true === false) {
+    let k: @(sides_have((y.cell)(l), w) === true && reaches(l, w, b)) = hy;
+    let c: @(w !== 0 && typed::covers(l.addr(), w, b) === true) = _;
+    let u3 = used_right(v, x, y, l, w, _);
+    let all: @(unfold!(placed(v, hjoin(x, y).cell, hjoin(x, y).byte))) =
+        books_placed(v, hjoin(x, y), h);
+    let yes: @(allows((hjoin(x, y).byte)(b), l, w) === true) = all(l)(w)(b)(u3)(_);
+    let no = BytePart::raw_bare((x.byte)(b), (y.byte)(b), l, w, hx);
+    prove!(_) by |g: Goal| g.search(names!(hbyte))
+}
+
+logic fn may_both(x: HeapStake, b: Addr, h: @(may_change(x, b))) -> @(may_look(x, b)) {
+    let k: @(unfold!(may_change(x, b))) = h;
+    match k {
+        Or::Left @ raw => {
+            let found: @(unfold!(may_look(x, b))) = Or::Left @ raw;
+            found
+        }
+        Or::Right @ some => match some {
+            Exists::Witness(l) @ more => match more {
+                Exists::Witness(w) @ at => {
+                    let c: @(both_have((x.cell)(l), w) && reaches(l, w, b)) = at;
+                    let side = whole_has((x.cell)(l), w, _);
+                    let one: @(reads_cell(x, b, l, w)) = _;
+                    let in_w: @(exists |w: Nat| reads_cell(x, b, l, w)) = Exists::Witness(w) @ one;
+                    let in_l: @(
+                        exists |l: Loc| exists |w: Nat| reads_cell(x, b, l, w)
+                    ) = Exists::Witness(l) @ in_w;
+                    let found: @(unfold!(may_look(x, b))) = Or::Right @ in_l;
+                    found
+                },
+            },
+        },
+    }
+}
+
+// Who may write a byte is the only one who may read it.
+logic fn change_alone(
+    v: View,
+    x: HeapStake,
+    y: HeapStake,
+    b: Addr,
+    h: @(agrees(v, hjoin(x, y))),
+    hx: @(may_change(x, b)),
+    hy: @(may_look(y, b)),
+) -> @(true === false) {
+    let kx: @(unfold!(may_change(x, b))) = hx;
+    let ky: @(unfold!(may_look(y, b))) = hy;
+    match kx {
+        Or::Left @ raw => match ky {
+            Or::Left @ other => BytePart::raw_twice(
+                (v.blocks)(b.blk),
+                b.off,
+                (x.byte)(b),
+                (y.byte)(b),
+                raw,
+                other,
+                books_byte(v, hjoin(x, y), h, b),
+            ),
+            Or::Right @ some => match some {
+                Exists::Witness(l) @ more => match more {
+                    Exists::Witness(w) @ at => raw_and_cell(v, x, y, b, l, w, h, raw, at),
+                },
+            },
+        },
+        Or::Right @ some => match some {
+            Exists::Witness(l) @ more => match more {
+                Exists::Witness(w) @ at => match ky {
+                    Or::Left @ other => {
+                        let swap = hcomm(x, y);
+                        let turned: @(agrees(v, hjoin(y, x))) =
+                            logical::subst(swap, |z: HeapStake| agrees(v, z), h);
+                        let c: @(both_have((x.cell)(l), w) && reaches(l, w, b)) = at;
+                        let side = whole_has((x.cell)(l), w, _);
+                        let one: @(reads_cell(x, b, l, w)) = _;
+                        raw_and_cell(v, y, x, b, l, w, turned, other, one)
+                    }
+                    Or::Right @ third => match third {
+                        Exists::Witness(m) @ rest => match rest {
+                            Exists::Witness(u) @ there => cell_and_cell(
+                                v,
+                                x,
+                                y,
+                                b,
+                                l,
+                                w,
+                                m,
+                                u,
+                                h,
+                                at,
+                                there,
+                            ),
+                        },
+                    },
+                },
+            },
+        },
+    }
+}
+
+// Only bytes of live blocks of the Heap's own may be reached.
+logic fn look_inside(v: View, x: HeapStake, b: Addr, h: @(agrees(v, x)), k: @(may_look(x, b))) -> @(
+    there((v.blocks)(b.blk)) === true
+) {
+    let open: @(unfold!(may_look(x, b))) = k;
+    match open {
+        Or::Left @ raw => raw_live(
+            (v.blocks)(b.blk),
+            b.off,
+            (x.byte)(b),
+            raw,
+            books_byte(v, x, h, b),
+        ),
+        Or::Right @ some => match some {
+            Exists::Witness(l) @ more => match more {
+                Exists::Witness(w) @ at => {
+                    let c: @(sides_have((x.cell)(l), w) === true && reaches(l, w, b)) = at;
+                    let d: @(w !== 0 && typed::covers(l.addr(), w, b) === true) = _;
+                    let same_blk = typed::covers_is(l.addr(), w, b, _);
+                    let use_: @(used((v.recs)(l), (x.cell)(l), w) === true) = prove!(_)
+                        by |g: Goal| g.search(names!(used, either));
+                    let all: @(unfold!(inside(v, x.cell))) = books_inside(v, x, h);
+                    let live = all(l)(w)(use_);
+                    prove!(_) by |g: Goal| g.search(names!(holds_byte))
+                },
+            },
+        },
+    }
+}
+
+logic fn raw_live(
+    b: Option<Block>,
+    off: Nat,
+    p: BytePart,
+    raw: @(is_raw(p) === true),
+    h: @(byte_ok(b, off, p)),
+) -> @(there(b) === true) {
+    match p {
+        BytePart::Nothing => unreachable(prove!(_) by |g: Goal| g.search(names!(is_raw))),
+        BytePart::Bad => unreachable(prove!(_) by |g: Goal| g.search(names!(is_raw))),
+        BytePart::Held(_, _, _) => prove!(_) by |g: Goal| g.search(names!(byte_ok, holds_byte)),
+    }
+}
+
+// The stake of a birth may write every byte of its block.
+logic fn born_changes(i: Nat, n: Nat, al: Nat, off: Nat, h: @(off < n)) -> @(
+    may_change(hborn(i, n, al), Addr { blk: i, off: off })
+) {
+    let whole = typed::span_some(n, _);
+    let at = typed::covers_of(Addr { blk: i, off: 0 }, n, Addr { blk: i, off: off }, _, _, _);
+    let held = hborn_byte(i, n, al, Addr { blk: i, off: off });
+    let raw: @(is_raw((hborn(i, n, al).byte)(Addr { blk: i, off: off })) === true) = prove!(_)
+        by |g: Goal| g.search(names!(is_raw, fill));
+    let found: @(unfold!(may_change(hborn(i, n, al), Addr { blk: i, off: off }))) = Or::Left @ raw;
+    found
+}
+
+// With more beside it, a stake still allows what it did.
+logic fn look_more(
+    v: View,
+    x: HeapStake,
+    y: HeapStake,
+    b: Addr,
+    h: @(agrees(v, hjoin(x, y))),
+    k: @(may_look(x, b)),
+) -> @(may_look(hjoin(x, y), b)) {
+    let open: @(unfold!(may_look(x, b))) = k;
+    match open {
+        Or::Left @ raw => {
+            let ok = books_byte(v, hjoin(x, y), h, b);
+            let kept =
+                BytePart::raw_more((v.blocks)(b.blk), b.off, (x.byte)(b), (y.byte)(b), raw, ok);
+            let there_: @(is_raw((hjoin(x, y).byte)(b)) === true) = kept;
+            let found: @(unfold!(may_look(hjoin(x, y), b))) = Or::Left @ there_;
+            found
+        }
+        Or::Right @ some => match some {
+            Exists::Witness(l) @ more => match more {
+                Exists::Witness(w) @ at => {
+                    let c: @(sides_have((x.cell)(l), w) === true && reaches(l, w, b)) = at;
+                    let side: @(sides_have((hjoin(x, y).cell)(l), w) === true) =
+                        CellSides::have_part((x.cell)(l), (y.cell)(l), w)(_);
+                    let one: @(reads_cell(hjoin(x, y), b, l, w)) = _;
+                    let in_w: @(exists |w: Nat| reads_cell(hjoin(x, y), b, l, w)) = Exists::Witness(
+                        w,
+                    ) @ one;
+                    let in_l: @(
+                        exists |l: Loc| exists |w: Nat| reads_cell(hjoin(x, y), b, l, w)
+                    ) = Exists::Witness(l) @ in_w;
+                    let found: @(unfold!(may_look(hjoin(x, y), b))) = Or::Right @ in_l;
+                    found
+                },
+            },
+        },
+    }
+}
+
+logic fn both_more(p: CellSides, q: CellSides, w: Nat, h: @(both_have(p, w))) -> @(
+    both_have(CellSides::join(p, q), w)
+) {
+    let k: @(part_has(p.left, w) === true && part_has(p.right, w) === true) = h;
+    let l = CellPart::has_part(p.left, q.left, w)(_);
+    let r = CellPart::has_part(p.right, q.right, w)(_);
+    _
+}
+
+logic fn change_more(
+    v: View,
+    x: HeapStake,
+    y: HeapStake,
+    b: Addr,
+    h: @(agrees(v, hjoin(x, y))),
+    k: @(may_change(x, b)),
+) -> @(may_change(hjoin(x, y), b)) {
+    let open: @(unfold!(may_change(x, b))) = k;
+    match open {
+        Or::Left @ raw => {
+            let ok = books_byte(v, hjoin(x, y), h, b);
+            let kept =
+                BytePart::raw_more((v.blocks)(b.blk), b.off, (x.byte)(b), (y.byte)(b), raw, ok);
+            let there_: @(is_raw((hjoin(x, y).byte)(b)) === true) = kept;
+            let found: @(unfold!(may_change(hjoin(x, y), b))) = Or::Left @ there_;
+            found
+        }
+        Or::Right @ some => match some {
+            Exists::Witness(l) @ more => match more {
+                Exists::Witness(w) @ at => {
+                    let c: @(both_have((x.cell)(l), w) && reaches(l, w, b)) = at;
+                    let side: @(both_have((hjoin(x, y).cell)(l), w)) =
+                        both_more((x.cell)(l), (y.cell)(l), w, _);
+                    let one: @(writes_cell(hjoin(x, y), b, l, w)) = _;
+                    let in_w: @(
+                        exists |w: Nat| writes_cell(hjoin(x, y), b, l, w)
+                    ) = Exists::Witness(w) @ one;
+                    let in_l: @(
+                        exists |l: Loc| exists |w: Nat| writes_cell(hjoin(x, y), b, l, w)
+                    ) = Exists::Witness(l) @ in_w;
+                    let found: @(unfold!(may_change(hjoin(x, y), b))) = Or::Right @ in_l;
+                    found
+                },
+            },
+        },
+    }
+}
+
+// One side of a cell lets its holder read the cell plainly, or make atomic
+// steps on it, as the record there says. Never both, since the other side may
+// be with somebody else.
+logic fn part_is(p: CellPart, w: Nat, steps: bool) -> bool {
+    match p {
+        CellPart::Nothing => false,
+        CellPart::Whole(sz, _, s) => match s {
+            Option::None => false,
+            Option::Some(r) => if decide!(sz === w) {
+                decide!(r.steps === steps)
+            } else {
+                false
+            },
+        },
+        CellPart::Bad => false,
+    }
+}
+
+logic fn sides_are(p: CellSides, w: Nat, steps: bool) -> bool {
+    either(part_is(p.left, w, steps), part_is(p.right, w, steps))
+}
+
+logic fn part_is_has(p: CellPart, w: Nat, steps: bool) -> @(
+    part_is(p, w, steps) === true ==> part_has(p, w) === true
+) {
+    match p {
+        CellPart::Nothing => |h| h,
+        CellPart::Bad => |_h| _,
+        CellPart::Whole(sz, _, s) => match s {
+            Option::None => |_h| absurd(
+                part_has(p, w) === true,
+                prove!(_) by |g: Goal| g.search(names!(part_is)),
+            ),
+            Option::Some(_) => if decide!(sz === w) {
+                |_h| _
+            } else {
+                |_h| absurd(
+                    part_has(p, w) === true,
+                    prove!(_) by |g: Goal| g.search(names!(part_is)),
+                )
+            },
+        },
+    }
+}
+
+logic fn sides_are_have(p: CellSides, w: Nat, steps: bool) -> @(
+    sides_are(p, w, steps) === true ==> sides_have(p, w) === true
+) {
+    either_map(
+        part_is(p.left, w, steps),
+        part_is(p.right, w, steps),
+        part_has(p.left, w),
+        part_has(p.right, w),
+        part_is_has(p.left, w, steps),
+        part_is_has(p.right, w, steps),
+    )
+}
+
+logic fn steps_of(s: Option<Rec>) -> bool {
+    match s {
+        Option::None => false,
+        Option::Some(r) => r.steps,
+    }
+}
+
+logic fn is_steps(
+    sz: Nat,
+    al: Nat,
+    s: Option<Rec>,
+    w: Nat,
+    steps: bool,
+    h: @(part_is(CellPart::Whole(sz, al, s), w, steps) === true),
+) -> @(steps_of(s) === steps) {
+    match s {
+        Option::None => absurd(
+            steps_of(Option::None) === steps,
+            prove!(_) by |g: Goal| g.search(names!(part_is)),
+        ),
+        Option::Some(_) => prove!(_) by |g: Goal| g.search(names!(part_is, steps_of)),
+    }
+}
+
+// The two sides of a cell name one record, so they can't be for both.
+logic fn parts_differ(
+    b: Option<Block>,
+    r: Option<Rec>,
+    off: Nat,
+    p: CellPart,
+    q: CellPart,
+    w: Nat,
+    u: Nat,
+    hp: @(part_is(p, w, false) === true),
+    hq: @(part_is(q, u, true) === true),
+    one: @(piece_ok(b, r, off, p)),
+    two: @(piece_ok(b, r, off, q)),
+) -> @(true === false) {
+    match p {
+        CellPart::Nothing => prove!(_) by |g: Goal| g.search(names!(part_is)),
+        CellPart::Bad => prove!(_) by |g: Goal| g.search(names!(part_is)),
+        CellPart::Whole(_sz, _al, s) => match q {
+            CellPart::Nothing => prove!(_) by |g: Goal| g.search(names!(part_is)),
+            CellPart::Bad => prove!(_) by |g: Goal| g.search(names!(part_is)),
+            CellPart::Whole(_sy, _am, t) => {
+                let first: @(steps_of(s) === false) = is_steps(_sz, _al, s, w, false, hp);
+                let second: @(steps_of(t) === true) = is_steps(_sy, _am, t, u, true, hq);
+                let e1: @(r === s) = prove!(_) by |g: Goal| g.search(names!(piece_ok));
+                let e2: @(r === t) = prove!(_) by |g: Goal| g.search(names!(piece_ok));
+                let st: @(s === t) = logical::trans(logical::sym(e1), e2);
+                let both: @(steps_of(t) === false) =
+                    logical::subst(st, |z: Option<Rec>| steps_of(z) === false, first);
+                let no: @(false === true) = logical::trans(logical::sym(both), second);
+                unreachable(_)
+            },
+        },
+    }
+}
+
+// One stake reads a cell plainly and another makes steps there.
+logic fn sides_differ(
+    b: Option<Block>,
+    r: Option<Rec>,
+    off: Nat,
+    p: CellSides,
+    q: CellSides,
+    w: Nat,
+    u: Nat,
+    hp: @(sides_are(p, w, false) === true),
+    hq: @(sides_are(q, u, true) === true),
+    one: @(cell_ok(b, r, off, p)),
+    two: @(cell_ok(b, r, off, q)),
+) -> @(true === false) {
+    let k1: @(piece_ok(b, r, off, p.left) && piece_ok(b, r, off, p.right)) = one;
+    let k2: @(piece_ok(b, r, off, q.left) && piece_ok(b, r, off, q.right)) = two;
+    if part_is(p.left, w, false) {
+        if part_is(q.left, u, true) {
+            parts_differ(b, r, off, p.left, q.left, w, u, _, _, _, _)
+        } else {
+            let other: @(part_is(q.right, u, true) === true) = prove!(_)
+                by |g: Goal| g.search(names!(sides_are, either));
+            parts_differ(b, r, off, p.left, q.right, w, u, _, other, _, _)
+        }
+    } else {
+        let mine: @(part_is(p.right, w, false) === true) = prove!(_)
+            by |g: Goal| g.search(names!(sides_are, either));
+        if part_is(q.left, u, true) {
+            parts_differ(b, r, off, p.right, q.left, w, u, mine, _, _, _)
+        } else {
+            let other: @(part_is(q.right, u, true) === true) = prove!(_)
+                by |g: Goal| g.search(names!(sides_are, either));
+            parts_differ(b, r, off, p.right, q.right, w, u, mine, other, _, _)
+        }
+    }
+}
+
+logic fn uses_cell(x: HeapStake, b: Addr, l: Loc, w: Nat, steps: bool) -> Prop {
+    sides_are((x.cell)(l), w, steps) === true && reaches(l, w, b)
+}
+
+// Some cell with `b` in it is one that `x` may read plainly, or step on.
+logic fn may_use(x: HeapStake, b: Addr, steps: bool) -> Prop {
+    exists |l: Loc| exists |w: Nat| uses_cell(x, b, l, w, steps)
+}
+
+logic fn use_looks(x: HeapStake, b: Addr, steps: bool, h: @(may_use(x, b, steps))) -> @(
+    may_look(x, b)
+) {
+    let some: @(exists |l: Loc| exists |w: Nat| uses_cell(x, b, l, w, steps)) = h;
+    match some {
+        Exists::Witness(l) @ more => match more {
+            Exists::Witness(w) @ at => {
+                let c: @(sides_are((x.cell)(l), w, steps) === true && reaches(l, w, b)) = at;
+                let side = sides_are_have((x.cell)(l), w, steps)(_);
+                let one: @(reads_cell(x, b, l, w)) = _;
+                let in_w: @(exists |w: Nat| reads_cell(x, b, l, w)) = Exists::Witness(w) @ one;
+                let in_l: @(
+                    exists |l: Loc| exists |w: Nat| reads_cell(x, b, l, w)
+                ) = Exists::Witness(l) @ in_w;
+                let found: @(unfold!(may_look(x, b))) = Or::Right @ in_l;
+                found
+            },
+        },
+    }
+}
+
+// Nobody reads a cell plainly where somebody else makes steps.
+logic fn use_apart(
+    v: View,
+    x: HeapStake,
+    y: HeapStake,
+    b: Addr,
+    h: @(agrees(v, hjoin(x, y))),
+    hx: @(may_use(x, b, false)),
+    hy: @(may_use(y, b, true)),
+) -> @(true === false) {
+    let kx: @(exists |l: Loc| exists |w: Nat| uses_cell(x, b, l, w, false)) = hx;
+    let ky: @(exists |l: Loc| exists |w: Nat| uses_cell(y, b, l, w, true)) = hy;
+    match kx {
+        Exists::Witness(l) @ xl => match xl {
+            Exists::Witness(w) @ xw => match ky {
+                Exists::Witness(m) @ ym => match ym {
+                    Exists::Witness(u) @ yu => cells_differ(v, x, y, b, l, w, m, u, h, xw, yu),
+                },
+            },
+        },
+    }
+}
+
+logic fn cells_differ(
+    v: View,
+    x: HeapStake,
+    y: HeapStake,
+    b: Addr,
+    l: Loc,
+    w: Nat,
+    m: Loc,
+    u: Nat,
+    h: @(agrees(v, hjoin(x, y))),
+    hx: @(uses_cell(x, b, l, w, false)),
+    hy: @(uses_cell(y, b, m, u, true)),
+) -> @(true === false) {
+    let c: @(sides_are((x.cell)(l), w, false) === true && reaches(l, w, b)) = hx;
+    let d: @(sides_are((y.cell)(m), u, true) === true && reaches(m, u, b)) = hy;
+    if typed::same(l, m) {
+        let e = typed::same_eq(l, m, _);
+        let here: @(sides_are((y.cell)(l), u, true) === true) =
+            logical::subst(logical::sym(e), |q: Loc| sides_are((y.cell)(q), u, true) === true, _);
+        let turned: @(agrees(v, hjoin(y, x))) =
+            logical::subst(hcomm(x, y), |z: HeapStake| agrees(v, z), h);
+        sides_differ(
+            (v.blocks)(l.addr().blk),
+            (v.recs)(l),
+            l.addr().off,
+            (x.cell)(l),
+            (y.cell)(l),
+            w,
+            u,
+            _,
+            here,
+            books_cell(v, x, agrees_drop(v, x, y, h), l),
+            books_cell(v, y, agrees_drop(v, y, x, turned), l),
+        )
+    } else {
+        let hl = sides_are_have((x.cell)(l), w, false)(_);
+        let hm = sides_are_have((y.cell)(m), u, true)(_);
+        cells_apart(v, x, y, b, l, w, m, u, h, hl, hm, _, _, _)
+    }
+}
+
+// What the Heap answers for `Corp::allows`. A cell allows plain reads or
+// atomic steps, as its record says, even to whoever has both sides: several
+// threads may be lent such a claim.
+logic fn heap_allows(x: HeapStake, b: Addr, a: Access) -> Prop {
+    match a {
+        Access::Read => is_raw((x.byte)(b)) === true || may_use(x, b, false),
+        Access::Write => may_change(x, b),
+        Access::Atomic => may_use(x, b, true),
+    }
+}
+
+logic fn there_some(b: Option<Block>, h: @(there(b) === true)) -> @(matches!(b, Option::Some(_))) {
+    match b {
+        Option::None => prove!(_) by |g: Goal| g.search(names!(there)),
+        Option::Some(_) => _,
+    }
+}
+
+logic fn raw_looks(x: HeapStake, b: Addr, h: @(is_raw((x.byte)(b)) === true)) -> @(may_look(x, b)) {
+    let found: @(unfold!(may_look(x, b))) = Or::Left @ h;
+    found
+}
+
+logic fn read_looks(
+    x: HeapStake,
+    b: Addr,
+    h: @(is_raw((x.byte)(b)) === true || may_use(x, b, false)),
+) -> @(may_look(x, b)) {
+    match h {
+        Or::Left @ k => raw_looks(x, b, k),
+        Or::Right @ k => use_looks(x, b, false, k),
+    }
+}
+
+logic fn allowed_looks(x: HeapStake, b: Addr, a: Access, k: @(heap_allows(x, b, a))) -> @(
+    may_look(x, b)
+) {
+    match a {
+        Access::Read => read_looks(x, b, k),
+        Access::Write => may_both(x, b, k),
+        Access::Atomic => use_looks(x, b, true, k),
+    }
+}
+
+logic fn allowed_inside(
+    v: View,
+    x: HeapStake,
+    b: Addr,
+    a: Access,
+    h: @(agrees(v, x)),
+    k: @(heap_allows(x, b, a)),
+) -> @(there((v.blocks)(b.blk)) === true) {
+    look_inside(v, x, b, h, allowed_looks(x, b, a, k))
+}
+
+logic fn turn(v: View, x: HeapStake, y: HeapStake, h: @(agrees(v, hjoin(x, y)))) -> @(
+    agrees(v, hjoin(y, x))
+) {
+    logical::subst(hcomm(x, y), |z: HeapStake| agrees(v, z), h)
+}
+
+// A plain read and an atomic step.
+logic fn read_and_step(
+    v: View,
+    x: HeapStake,
+    y: HeapStake,
+    b: Addr,
+    h: @(agrees(v, hjoin(x, y))),
+    k: @(is_raw((x.byte)(b)) === true || may_use(x, b, false)),
+    l: @(may_use(y, b, true)),
+) -> @(true === false) {
+    match k {
+        Or::Left @ raw => {
+            let w: @(unfold!(may_change(x, b))) = Or::Left @ raw;
+            change_alone(v, x, y, b, h, w, use_looks(y, b, true, l))
+        }
+        Or::Right @ r => use_apart(v, x, y, b, h, r, l),
+    }
+}
+
+logic fn allowed_apart(
+    v: View,
+    x: HeapStake,
+    y: HeapStake,
+    b: Addr,
+    a: Access,
+    c: Access,
+    h: @(agrees(v, hjoin(x, y))),
+    k: @(heap_allows(x, b, a)),
+    l: @(heap_allows(y, b, c)),
+) -> @(clash(a, c) === false) {
+    match a {
+        Access::Write => absurd(
+            clash(a, c) === false,
+            change_alone(v, x, y, b, h, k, allowed_looks(y, b, c, l)),
+        ),
+        Access::Read => match c {
+            Access::Read => _,
+            Access::Write => absurd(
+                clash(a, c) === false,
+                change_alone(v, y, x, b, turn(v, x, y, h), l, allowed_looks(x, b, a, k)),
+            ),
+            Access::Atomic => absurd(clash(a, c) === false, read_and_step(v, x, y, b, h, k, l)),
+        },
+        Access::Atomic => match c {
+            Access::Atomic => _,
+            Access::Write => absurd(
+                clash(a, c) === false,
+                change_alone(v, y, x, b, turn(v, x, y, h), l, allowed_looks(x, b, a, k)),
+            ),
+            Access::Read => absurd(
+                clash(a, c) === false,
+                read_and_step(v, y, x, b, turn(v, x, y, h), l, k),
+            ),
+        },
+    }
+}
+
+// A side of a cell is as it was with more beside it.
+logic fn part_is_more(
+    b: Option<Block>,
+    r: Option<Rec>,
+    off: Nat,
+    p: CellPart,
+    q: CellPart,
+    w: Nat,
+    steps: bool,
+    h: @(part_is(p, w, steps) === true),
+    ok: @(piece_ok(b, r, off, CellPart::join(p, q))),
+) -> @(part_is(CellPart::join(p, q), w, steps) === true) {
+    match p {
+        CellPart::Nothing => absurd(
+            part_is(CellPart::join(p, q), w, steps) === true,
+            prove!(_) by |g: Goal| g.search(names!(part_is)),
+        ),
+        CellPart::Bad => absurd(
+            part_is(CellPart::join(p, q), w, steps) === true,
+            prove!(_) by |g: Goal| g.search(names!(part_is)),
+        ),
+        CellPart::Whole(_, _, _) => match q {
+            CellPart::Nothing => h,
+            CellPart::Whole(_, _, _) => CellPart::ok_bad(
+                b,
+                r,
+                off,
+                part_is(CellPart::join(p, q), w, steps) === true,
+            )(ok),
+            CellPart::Bad => CellPart::ok_bad(
+                b,
+                r,
+                off,
+                part_is(CellPart::join(p, q), w, steps) === true,
+            )(ok),
+        },
+    }
+}
+
+logic fn sides_are_more(
+    b: Option<Block>,
+    r: Option<Rec>,
+    off: Nat,
+    p: CellSides,
+    q: CellSides,
+    w: Nat,
+    steps: bool,
+    h: @(sides_are(p, w, steps) === true),
+    ok: @(cell_ok(b, r, off, CellSides::join(p, q))),
+) -> @(sides_are(CellSides::join(p, q), w, steps) === true) {
+    let both: @(
+        piece_ok(b, r, off, CellPart::join(p.left, q.left))
+            && piece_ok(b, r, off, CellPart::join(p.right, q.right))
+    ) = ok;
+    either_map(
+        part_is(p.left, w, steps),
+        part_is(p.right, w, steps),
+        part_is(CellPart::join(p.left, q.left), w, steps),
+        part_is(CellPart::join(p.right, q.right), w, steps),
+        |k| part_is_more(b, r, off, p.left, q.left, w, steps, k, _),
+        |k| part_is_more(b, r, off, p.right, q.right, w, steps, k, _),
+    )(h)
+}
+
+logic fn use_more(
+    v: View,
+    x: HeapStake,
+    y: HeapStake,
+    b: Addr,
+    steps: bool,
+    h: @(agrees(v, hjoin(x, y))),
+    k: @(may_use(x, b, steps)),
+) -> @(may_use(hjoin(x, y), b, steps)) {
+    let some: @(exists |l: Loc| exists |w: Nat| uses_cell(x, b, l, w, steps)) = k;
+    match some {
+        Exists::Witness(l) @ more => match more {
+            Exists::Witness(w) @ at => {
+                let c: @(sides_are((x.cell)(l), w, steps) === true && reaches(l, w, b)) = at;
+                let side: @(sides_are((hjoin(x, y).cell)(l), w, steps) === true) =
+                    sides_are_more(
+                        (v.blocks)(l.addr().blk),
+                        (v.recs)(l),
+                        l.addr().off,
+                        (x.cell)(l),
+                        (y.cell)(l),
+                        w,
+                        steps,
+                        _,
+                        books_cell(v, hjoin(x, y), h, l),
+                    );
+                let one: @(uses_cell(hjoin(x, y), b, l, w, steps)) = _;
+                let in_w: @(
+                    exists |w: Nat| uses_cell(hjoin(x, y), b, l, w, steps)
+                ) = Exists::Witness(w) @ one;
+                let in_l: @(
+                    exists |l: Loc| exists |w: Nat| uses_cell(hjoin(x, y), b, l, w, steps)
+                ) = Exists::Witness(l) @ in_w;
+                in_l
+            },
+        },
+    }
+}
+
+logic fn read_more(
+    v: View,
+    x: HeapStake,
+    y: HeapStake,
+    b: Addr,
+    h: @(agrees(v, hjoin(x, y))),
+    k: @(is_raw((x.byte)(b)) === true || may_use(x, b, false)),
+) -> @(is_raw((hjoin(x, y).byte)(b)) === true || may_use(hjoin(x, y), b, false)) {
+    match k {
+        Or::Left @ raw => {
+            let ok = books_byte(v, hjoin(x, y), h, b);
+            let kept: @(is_raw((hjoin(x, y).byte)(b)) === true) =
+                BytePart::raw_more((v.blocks)(b.blk), b.off, (x.byte)(b), (y.byte)(b), raw, ok);
+            let found: @(
+                is_raw((hjoin(x, y).byte)(b)) === true || may_use(hjoin(x, y), b, false)
+            ) = Or::Left @ kept;
+            found
+        }
+        Or::Right @ r => {
+            let kept = use_more(v, x, y, b, false, h, r);
+            let found: @(
+                is_raw((hjoin(x, y).byte)(b)) === true || may_use(hjoin(x, y), b, false)
+            ) = Or::Right @ kept;
+            found
+        },
+    }
+}
+
+logic fn allows_more(
+    v: View,
+    x: HeapStake,
+    y: HeapStake,
+    b: Addr,
+    a: Access,
+    h: @(agrees(v, hjoin(x, y))),
+    k: @(heap_allows(x, b, a)),
+) -> @(heap_allows(hjoin(x, y), b, a)) {
+    match a {
+        Access::Read => read_more(v, x, y, b, h, k),
+        Access::Write => change_more(v, x, y, b, h, k),
+        Access::Atomic => use_more(v, x, y, b, true, h, k),
+    }
+}
+
+// What a claim may do it may do with more beside it.
+logic fn may_beside(
+    x: HeapStake,
+    frame: HeapStake,
+    at: Loc,
+    size: Nat,
+    c: Access,
+    ok: @(corp::may<Heap>(x, at, size, c)),
+) -> @(corp::may<Heap>(<HeapStake as Charter>::join(x, frame), at, size, c)) {
+    corp::may_of<Heap>(
+        <HeapStake as Charter>::join(x, frame),
+        at,
+        size,
+        c,
+        |v: View| |rest: HeapStake| |b: Addr| |
+            h: @(
+                <Heap as Corp>::books(
+                    v,
+                    <HeapStake as Charter>::join(<HeapStake as Charter>::join(x, frame), rest),
+                )
+            ),
+        | |some: @(size !== 0)| |in_: @(typed::covers(at.addr(), size, b) === true)| {
+            let h1: @(
+                <Heap as Corp>::books(
+                    v,
+                    <HeapStake as Charter>::join(x, <HeapStake as Charter>::join(frame, rest)),
+                )
+            ) =
+                logical::subst(
+                    <HeapStake as Charter>::assoc(x, frame, rest),
+                    |q: HeapStake| <Heap as Corp>::books(v, q),
+                    h,
+                );
+            let mine: @(heap_allows(x, b, c)) =
+                corp::may_here<Heap>(
+                    x,
+                    at,
+                    size,
+                    c,
+                    ok,
+                    v,
+                    <HeapStake as Charter>::join(frame, rest),
+                    b,
+                    h1,
+                    some,
+                    in_,
+                );
+            let own: @(hbooks(v, hjoin(hjoin(x, frame), rest))) = h;
+            let two =
+                agrees_drop(
+                    v,
+                    hjoin(x, frame),
+                    rest,
+                    agrees_of(v, hjoin(hjoin(x, frame), rest), own),
+                );
+            let found: @(heap_allows(hjoin(x, frame), b, c)) =
+                allows_more(v, x, frame, b, c, two, mine);
+            found
+        },
+    )
+}
+
+logic fn has_whole(sz: Nat, al: Nat, r: Option<Rec>) -> @(
+    part_has(CellPart::Whole(sz, al, r), sz) === true
+) {
+    let z = typed::eq_decide(sz, sz, _);
+    prove!(_) by |g: Goal| g.simplify(names!(part_has)).check()
+}
+
+logic fn whole_both(sz: Nat, al: Nat, r: Option<Rec>) -> @(
+    both_have(CellSides::whole(sz, al, r), sz)
+) {
+    let one = has_whole(sz, al, r);
+    let two: @(
+        part_has(CellPart::Whole(sz, al, r), sz) === true
+            && part_has(CellPart::Whole(sz, al, r), sz) === true
+    ) = _;
+    two
+}
+
+logic fn reaches_of(
+    l: Loc,
+    w: Nat,
+    b: Addr,
+    some: @(w !== 0),
+    at: @(typed::covers(l.addr(), w, b) === true),
+) -> @(reaches(l, w, b)) {
+    let two: @(w !== 0 && typed::covers(l.addr(), w, b) === true) = _;
+    two
+}
+
+// Both sides of a cell allow every write to it.
+logic fn whole_may(a: Loc, sz: Nat, al: Nat, r: Option<Rec>) -> @(
+    corp::may<Heap>(one_cell(a, CellSides::whole(sz, al, r)), a, sz, Access::Write)
+) {
+    let x = one_cell(a, CellSides::whole(sz, al, r));
+    corp::may_of<Heap>(
+        x,
+        a,
+        sz,
+        Access::Write,
+        |_v: View| |_rest: HeapStake| |b: Addr| |_h| |some: @(sz !== 0)| |
+            in_: @(typed::covers(a.addr(), sz, b) === true),
+        | {
+            let here = one_cell_at(a, CellSides::whole(sz, al, r));
+            let full = whole_both(sz, al, r);
+            let two: @(both_have((x.cell)(a), sz)) =
+                logical::subst(logical::sym(here), |q: CellSides| both_have(q, sz), full);
+            let near = reaches_of(a, sz, b, some, in_);
+            let one: @(writes_cell(x, b, a, sz)) = _;
+            let in_w: @(exists |w: Nat| writes_cell(x, b, a, w)) = Exists::Witness(sz) @ one;
+            let in_l: @(exists |l: Loc| exists |w: Nat| writes_cell(x, b, l, w)) = Exists::Witness(
+                a,
+            ) @ in_w;
+            let found: @(unfold!(may_change(x, b))) = Or::Right @ in_l;
+            let given: @(heap_allows(x, b, Access::Write)) = found;
+            given
+        },
+    )
+}
+
+logic fn cell_used(
+    a: Loc,
+    p: CellSides,
+    sz: Nat,
+    steps: bool,
+    b: Addr,
+    is: @(sides_are(p, sz, steps) === true),
+    some: @(sz !== 0),
+    in_: @(typed::covers(a.addr(), sz, b) === true),
+) -> @(may_use(one_cell(a, p), b, steps)) {
+    let x = one_cell(a, p);
+    let here = one_cell_at(a, p);
+    let two: @(sides_are((x.cell)(a), sz, steps) === true) =
+        logical::subst(logical::sym(here), |q: CellSides| sides_are(q, sz, steps) === true, is);
+    let near = reaches_of(a, sz, b, some, in_);
+    let one: @(uses_cell(x, b, a, sz, steps)) = _;
+    let in_w: @(exists |w: Nat| uses_cell(x, b, a, w, steps)) = Exists::Witness(sz) @ one;
+    let in_l: @(exists |l: Loc| exists |w: Nat| uses_cell(x, b, l, w, steps)) = Exists::Witness(
+        a,
+    ) @ in_w;
+    in_l
+}
+
+// A side of a cell with a value allows reads of it, and one with a place for
+// atomic steps allows those.
+logic fn side_reads(a: Loc, p: CellSides, sz: Nat, is: @(sides_are(p, sz, false) === true)) -> @(
+    corp::may<Heap>(one_cell(a, p), a, sz, Access::Read)
+) {
+    corp::may_of<Heap>(
+        one_cell(a, p),
+        a,
+        sz,
+        Access::Read,
+        |_v: View| |_rest: HeapStake| |b: Addr| |_h| |some: @(sz !== 0)| |
+            in_: @(typed::covers(a.addr(), sz, b) === true),
+        | {
+            let used_ = cell_used(a, p, sz, false, b, is, some, in_);
+            let found: @(
+                is_raw((one_cell(a, p).byte)(b)) === true || may_use(one_cell(a, p), b, false)
+            ) = Or::Right @ used_;
+            let given: @(heap_allows(one_cell(a, p), b, Access::Read)) = found;
+            given
+        },
+    )
+}
+
+logic fn side_steps(a: Loc, p: CellSides, sz: Nat, is: @(sides_are(p, sz, true) === true)) -> @(
+    corp::may<Heap>(one_cell(a, p), a, sz, Access::Atomic)
+) {
+    corp::may_of<Heap>(
+        one_cell(a, p),
+        a,
+        sz,
+        Access::Atomic,
+        |_v: View| |_rest: HeapStake| |b: Addr| |_h| |some: @(sz !== 0)| |
+            in_: @(typed::covers(a.addr(), sz, b) === true),
+        | {
+            let given: @(heap_allows(one_cell(a, p), b, Access::Atomic)) =
+                cell_used(a, p, sz, true, b, is, some, in_);
+            given
+        },
+    )
+}
+
+// The same for cells of a `T`.
+logic fn cell_may<T: ?Discard + ?Send>(
+    a: Loc,
+    sz: Nat,
+    al: Nat,
+    r: Option<Rec>,
+    width: @(sz === layout_size<T>()),
+) -> @(
+    corp::may<Heap>(one_cell(a, CellSides::whole(sz, al, r)), a, layout_size<T>(), Access::Write)
+) {
+    logical::subst(
+        width,
+        |n: Nat| corp::may<Heap>(one_cell(a, CellSides::whole(sz, al, r)), a, n, Access::Write),
+        whole_may(a, sz, al, r),
+    )
+}
+
+logic fn side_may<T: ?Discard + ?Send>(
+    a: Loc,
+    p: CellSides,
+    sz: Nat,
+    width: @(sz === layout_size<T>()),
+    is: @(sides_are(p, sz, false) === true),
+) -> @(corp::may<Heap>(one_cell(a, p), a, layout_size<T>(), Access::Read)) {
+    logical::subst(
+        width,
+        |n: Nat| corp::may<Heap>(one_cell(a, p), a, n, Access::Read),
+        side_reads(a, p, sz, is),
+    )
+}
+
+logic fn whole_is(sz: Nat, al: Nat, r: Rec, steps: bool, h: @(r.steps === steps)) -> @(
+    sides_are(CellSides::whole(sz, al, Option::Some(r)), sz, steps) === true
+) {
+    let one = is_part(sz, al, r, steps, h);
+    left_is(
+        CellPart::Whole(sz, al, Option::Some(r)),
+        CellPart::Whole(sz, al, Option::Some(r)),
+        sz,
+        steps,
+        one,
+    )
+}
+
+logic fn left_is(
+    p: CellPart,
+    q: CellPart,
+    w: Nat,
+    steps: bool,
+    h: @(part_is(p, w, steps) === true),
+) -> @(sides_are(CellSides { left: p, right: q }, w, steps) === true) {
+    let e: @(either(part_is(p, w, steps), part_is(q, w, steps)) === true) =
+        logical::subst(
+            logical::sym(h),
+            |z: bool| either(z, part_is(q, w, steps)) === true,
+            either_first(part_is(q, w, steps)),
+        );
+    e
+}
+
+logic fn right_is(
+    p: CellPart,
+    q: CellPart,
+    w: Nat,
+    steps: bool,
+    h: @(part_is(q, w, steps) === true),
+) -> @(sides_are(CellSides { left: p, right: q }, w, steps) === true) {
+    let e: @(either(part_is(p, w, steps), part_is(q, w, steps)) === true) =
+        logical::subst(
+            logical::sym(h),
+            |z: bool| either(part_is(p, w, steps), z) === true,
+            either_last(part_is(p, w, steps)),
+        );
+    e
+}
+
+logic fn both_same(a: bool, b: bool, h: @(a === b)) -> @(decide!(a === b) === true) {
+    if d: decide!(a === b) {
+        _
+    } else {
+        unreachable(_)
+    }
+}
+
+logic fn is_part(sz: Nat, al: Nat, r: Rec, steps: bool, h: @(r.steps === steps)) -> @(
+    part_is(CellPart::Whole(sz, al, Option::Some(r)), sz, steps) === true
+) {
+    let d = both_same(r.steps, steps, h);
+    let z = typed::eq_decide(sz, sz, _);
+    prove!(_) by |g: Goal| g.simplify(names!(part_is)).check()
+}
+
+logic fn part_plain(sz: Nat, al: Nat, r: Rec, f: Frac, side: Side, h: @(r.steps === false)) -> @(
+    sides_are(part(sz, al, Option::Some(r), f, side), sz, false) === true
+) {
+    let one = is_part(sz, al, r, false, h);
+    let all = whole_is(sz, al, r, false, h);
+    if is_full(f) {
+        prove!(_) by |g: Goal| g.search(names!(part))
+    } else {
+        if side.first {
+            let two =
+                left_is(
+                    CellPart::Whole(sz, al, Option::Some(r)),
+                    CellPart::Nothing,
+                    sz,
+                    false,
+                    one,
+                );
+            prove!(_) by |g: Goal| g.simplify(names!(part)).check()
+        } else {
+            let two =
+                right_is(
+                    CellPart::Nothing,
+                    CellPart::Whole(sz, al, Option::Some(r)),
+                    sz,
+                    false,
+                    one,
+                );
+            prove!(_) by |g: Goal| g.simplify(names!(part)).check()
+        }
+    }
+}
+
+logic fn shared_may<T: Typed>(a: Loc) -> @(
+    corp::may<Heap>(shared_cell<T>(a), a, layout_size<T>(), Access::Atomic)
+) {
+    side_steps(
+        a,
+        CellSides::whole(layout_size<T>(), layout_align<T>(), Option::Some(atomic_rec<T>())),
+        layout_size<T>(),
+        whole_is(
+            layout_size<T>(),
+            layout_align<T>(),
+            atomic_rec<T>(),
+            true,
+            typed::record_steps<T>(),
+        ),
     )
 }

@@ -78,7 +78,7 @@ private def prove (env : Lean.Environment) (p : Program) (domains : List ProofKe
 
 private def equality (env : Lean.Environment) (p : Program)
     (domains : List ProofKernel.Term) (ty a b : ProofKernel.Term)
-    (evidence : Option ProofKernel.Term := none) (level := 1) : Except String Unit :=
+    (evidence : Option ProofKernel.Term := none) (level : ProofKernel.Univ := 1) : Except String Unit :=
   let eq := [ty,a,b].foldl ProofKernel.Term.app (.constant "Eq" [level])
   let refl := [ty,a].foldl ProofKernel.Term.app (.constant "Eq.refl" [level])
   prove env p domains (evidence.getD refl) eq
@@ -397,7 +397,7 @@ private def packPermission (env : Lean.Environment) (p : Program) (scope : Gener
   return updateRecord s name {record with
     permission := some identity,linear := record.linear || !application.declaration.discard}
 
-private def resultSort (term : ProofKernel.Term) (binders : Nat) : Except String Nat :=
+private def resultSort (term : ProofKernel.Term) (binders : Nat) : Except String ProofKernel.Univ :=
   match binders,term with
   | 0,.sort level => pure level
   | n+1,.pi _ body => resultSort body n

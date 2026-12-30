@@ -18,7 +18,6 @@
 
 use super::visit::Visit;
 use super::{BTreeMap, BTreeSet, t};
-use proverb_core::chapter13::kernel::ExactAs;
 
 /// How much is used of a type parameter, each more than the one before.
 #[derive(
@@ -35,12 +34,12 @@ pub enum Used {
 }
 
 impl Used {
-    /// The exact types that it takes.
-    pub(super) fn exact(self) -> &'static [ExactAs] {
+    /// How many of the exact types (`ExactAs::ALL`) it takes.
+    pub(super) fn exact(self) -> usize {
         match self {
-            Used::All => &ExactAs::ALL,
-            Used::Exact => &[ExactAs::Itself],
-            _ => &[],
+            Used::All => 4,
+            Used::Exact => 1,
+            _ => 0,
         }
     }
 
@@ -84,11 +83,17 @@ impl Exact {
         self >= Exact::Used
     }
 
-    /// Whether the exact type that `x` says is named, whatever the argument is.
-    pub(super) fn names(self, x: ExactAs) -> bool {
-        match x {
-            ExactAs::Itself => self.always(),
-            _ => self == Exact::Logic,
+    /// Of the exact types that `at` works out, one for each of
+    /// `ExactAs::ALL`, those that are named whatever the argument is.
+    pub(super) fn named<T>(self, at: impl FnOnce() -> [Option<T>; 4]) -> [Option<T>; 4] {
+        let none = || [const { None }; 4];
+        match self {
+            Exact::Unused | Exact::Bounds => none(),
+            Exact::Used => {
+                let [itself, ..] = at();
+                [itself, None, None, None]
+            }
+            Exact::Logic => at(),
         }
     }
 }
@@ -285,7 +290,9 @@ fn mentions(d: &t::TypedDecl, ty: t::TyId, a: &str) -> bool {
         t::Ty::Tuple(parts) | t::Ty::Dependent { parts, .. } => any(parts),
         t::Ty::Adt { args, .. } | t::Ty::Assoc { args, .. } => any(args),
         t::Ty::Arrow { param, ret } => any(&[*param, *ret]),
-        t::Ty::FnPtr { params, ret, .. } => any(params) || any(&[*ret]),
+        t::Ty::FnPtr { params, ret, .. } | t::Ty::ExternFn { params, ret, .. } => {
+            any(params) || any(&[*ret])
+        }
         _ => false,
     }
 }
@@ -438,7 +445,7 @@ impl<'a, K: Known> Walk<'a, K> {
             t::Ty::Proof(p) => self.expr(self.d.term(*p)),
             // found from the call's arguments, which are read
             t::Ty::Infer => {}
-            t::Ty::FnPtr { .. } | t::Ty::Closure(_) => self.every(),
+            t::Ty::FnPtr { .. } | t::Ty::ExternFn { .. } | t::Ty::Closure(_) => self.every(),
         }
     }
 }
