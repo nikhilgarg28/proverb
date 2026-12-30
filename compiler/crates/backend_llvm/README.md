@@ -115,8 +115,9 @@ entry and the named exports reach. Development lowers every function.
 Text lowering runs in parallel per function with deterministic assembly order.
 A single LLVM module permits optimization across private functions. Each
 emission owns a separate context and target machine; only API pointers and
-once-only target registration are shared. LLVM verifies the input module,
-each optimization pass and the resulting module before object generation.
+once-only target registration are shared. LLVM verifies the input module and
+the resulting module before object generation, and each optimization pass
+only in compilers built with debug assertions.
 `Output` reports lowering, LLVM setup/verification, optimization and machine
 code/object emission separately. `--emit llvm-ir` retains the verified module
 after the selected optimization pipeline; like `--emit clif`, this still runs

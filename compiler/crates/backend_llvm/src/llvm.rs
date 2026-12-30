@@ -233,7 +233,10 @@ pub(crate) fn compile(ir: &str, optimize: bool, retain: bool, cpu: TargetCpu) ->
             let verify_ms = started.elapsed().as_secs_f64() * 1000.0;
             let started = Instant::now();
             let options = (a.LLVMCreatePassBuilderOptions)();
-            (a.LLVMPassBuilderOptionsSetVerifyEach)(options, 1);
+            (a.LLVMPassBuilderOptionsSetVerifyEach)(
+                options,
+                if cfg!(debug_assertions) { 1 } else { 0 },
+            );
             let pipeline = if optimize {
                 c"default<O3>"
             } else {
