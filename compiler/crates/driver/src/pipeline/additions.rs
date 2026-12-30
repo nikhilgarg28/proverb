@@ -19,7 +19,7 @@ use proverb_resolve::organization::{FileInput, Rows};
 use proverb_resolve::{BodyRevision, Def, FileId, ItemId, ItemKind, ModuleId, Resolved, Uses};
 use proverb_syntax::hash::{FastMap, FastSet};
 use proverb_syntax::{Diagnostic, Kind, Node, Tree};
-use proverb_types::MadeCalls;
+use proverb_types::{CallTable, MadeCalls, Through};
 use std::sync::Arc;
 
 /// The warnings about imports that only the tests use, each with its file.
@@ -95,12 +95,17 @@ impl TestBuild {
         let changed = kept.follow(self, first, &others(&self.source, without)?, threads);
         let now = self.resolved.body_revision();
         if let (Some(answer), Some(now), Some(changed)) = (&mut kept.answer, now, changed)
-            && answer.holds(self, now, &changed)
+            && answer.holds(self, now, &changed, &kept.files)
         {
             answer.of = now.clone();
+            answer.calls.table = self.calls.table().clone();
             return answer.unused.clone();
         }
-        let mut calls = Calls::default();
+        let mut calls = Calls {
+            table: self.calls.table().clone(),
+            traits: FastSet::default(),
+            made: FastMap::default(),
+        };
         let unused = self.unused_without(first, kept, &mut calls, threads);
         kept.answer = now.cloned().map(|of| Answer {
             of,
@@ -145,13 +150,16 @@ impl TestBuild {
             .map(|i| FileId(i as u32))
             .collect();
         let unused = (self.resolved).imports_unused_without(&ids, is_left_out, |traits| {
-            *calls = Calls {
-                traits: traits.clone(),
-                made: self.calls.through(&self.resolved, traits, threads),
-            };
-            let counted = calls.made.iter();
-            let counted = counted.filter(|((file, node), _)| !is_left_out(*file, *node));
-            counted.flat_map(|(_, called)| called).copied().collect()
+            calls.traits = traits.clone();
+            let made = self.calls.through(&self.resolved, traits, threads);
+            let made = made.into_iter().map(|one| {
+                let origin = build.declaration((one.file, one.node));
+                (one.number, (one, origin.map(|(_, origin)| origin)))
+            });
+            calls.made = made.collect();
+            let counted = calls.made.values().map(|(one, _)| one);
+            let counted = counted.filter(|one| !is_left_out(one.file, one.node));
+            counted.flat_map(|one| &one.called).copied().collect()
         });
         Some(
             unused
@@ -242,45 +250,71 @@ struct Answer {
 }
 
 /// The calls that decide whether the import of a trait is used.
-#[derive(Default)]
 struct Calls {
+    /// What all functions call.
+    table: CallTable,
     /// The traits, each with the module of its import.
     traits: FastSet<(ModuleId, ItemId)>,
-    /// Those of them that a function calls, by its place.
-    made: FastMap<Place, Vec<(ModuleId, ItemId)>>,
+    /// The functions that call one of them, by number, each with the origin
+    /// of its declaration.
+    made: FastMap<usize, (Through, Option<Origin>)>,
 }
 
 impl Answer {
     /// Whether it is still right for `now`, where all files say the same as
-    /// before and only `changed` had to be asked again. If a declaration is
-    /// another one, or a warning can have moved, this does not try to tell.
-    fn holds(&self, build: &TestBuild, now: &BodyRevision, changed: &[FileId]) -> bool {
+    /// before and only `changed` had to be asked again. If more than this can
+    /// follow has changed, or a warning can have moved, this does not try to
+    /// tell.
+    fn holds(
+        &self,
+        build: &TestBuild,
+        now: &BodyRevision,
+        changed: &[FileId],
+        files: &[KeptFile],
+    ) -> bool {
         if self.of.same(now) {
             return changed.is_empty();
         }
-        let Some(edits) = now.changes_since(&self.of) else {
+        // Calls find their trait through the header of an implementation.
+        let is_header = |&(file, node): &Place| {
+            let kind = build.resolved.world.file(file).parsed.tree.node(node);
+            matches!(kind.kind(), Kind::ImplItem | Kind::TraitItem)
+        };
+        let followed = now.changes_since(&self.of).is_some()
+            || (now.declarations_since(&self.of))
+                .is_some_and(|of| !of.changed.iter().any(is_header));
+        let Some(unused) = self.unused.as_ref().filter(|_| followed) else {
+            return followed;
+        };
+        let warned = |(at, _): &(usize, Diagnostic)| changed.contains(&FileId(*at as u32));
+        !unused.iter().any(warned)
+            && build.imported_traits().eq(self.traits.iter().copied())
+            && (self.calls.traits.is_empty() || self.calls.hold(build, changed, files))
+    }
+}
+
+impl Calls {
+    /// Whether functions of the same origins call the same traits as before.
+    fn hold(&self, build: &TestBuild, changed: &[FileId], files: &[KeptFile]) -> bool {
+        let Some(edited) = build.calls.changed_since(&self.table) else {
             return false;
         };
-        let Some(unused) = &self.unused else {
-            return true;
+        let same = |number: &usize| {
+            let now = (build.calls).through_one(&build.resolved, &self.traits, *number);
+            let before = self.made.get(number).map(|(one, _)| &one.called);
+            now.as_ref().map(|one| &one.called) == before
         };
-        let resolved = &build.resolved;
-        let same_calls = |&(file, node): &Place| {
-            let function = resolved.world.file(file).parsed.tree.node(node);
-            let nodes = node..function.end_index();
-            // The functions in it have calls of their own.
-            let mut inside = resolved.files[file.0 as usize].local_functions.iter();
-            let before = self.calls.made.get(&(file, node));
-            !inside.any(|at| *at != node && nodes.contains(at))
-                && (build.calls)
-                    .through_one(resolved, &self.calls.traits, (file, node))
-                    .is_some_and(|calls| calls == before.map_or(&[][..], |calls| calls))
+        // One of the compiler's own can be of either build.
+        let stays = |(one, origin): &(Through, Option<Origin>)| {
+            let says = files.iter().find(|kept| kept.of.file == one.file);
+            let says = says.and_then(|kept| kept.says.as_deref());
+            let now = says.and_then(|says| says.declaration(one.node));
+            matches!(now, Some((_, now)) if Some(now) == *origin && now != Origin::Generated)
         };
-        !unused
-            .iter()
-            .any(|(at, _)| changed.contains(&FileId(*at as u32)))
-            && build.imported_traits().eq(self.traits.iter().copied())
-            && (self.calls.traits.is_empty() || edits.iter().all(same_calls))
+        edited.iter().all(same)
+            && (self.made.values())
+                .filter(|(one, _)| changed.contains(&one.file))
+                .all(stays)
     }
 }
 
