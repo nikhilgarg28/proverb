@@ -3,7 +3,7 @@
 - **Kind:** design
 - **Status:** open
 - **Blocks:** automatic unfolding of declared proposition arms
-- **Rules:** `logic.prop.decl`, `logic.prop.build`, `logic.prop.match.proof`, `logic.rewrite`, `logic.unfold.application`
+- **Rules:** `logic.prop.decl`, `logic.prop.build`, `logic.prop.match.proof`, `logic.eq.replace`, `logic.unfold.application`
 
 ## The reusable library shape
 

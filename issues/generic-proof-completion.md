@@ -3,7 +3,7 @@
 - **Kind:** task
 - **Status:** open
 - **Blocks:** general proof-capable generic source beyond the initial checked fragment
-- **Rules:** `core.check.generic-logic`, `gen.assoc`, `gen.trait.contract`, `gen.trait.default`, `logic.rewrite`, `logic.unfold.scope`, `logic.unfold.dependencies`, `logic.fn.total`, `elab.generic.identity`, `elab.dictionary`, `elab.specialize`, `perm.index-eq`
+- **Rules:** `core.check.generic-logic`, `gen.assoc`, `gen.trait.contract`, `gen.trait.default`, `logic.eq.replace`, `logic.unfold.scope`, `logic.unfold.dependencies`, `logic.fn.total`, `elab.generic.identity`, `elab.dictionary`, `elab.specialize`, `perm.index-eq`
 
 ## Goal
 

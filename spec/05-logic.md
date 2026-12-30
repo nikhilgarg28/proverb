@@ -136,7 +136,7 @@ declared proposition is [logic.fn.total.prop](70-proposed-inductive-propositions
 r[logic.fn.opaque]
 A source logic fn is opaque at calls, including in its declaring module.
 An authorized `unfold!(call)` under chapter 22 produces an ordinary equality
-proof; using that proof follows the existing explicit equality and rewrite rules.
+proof; using that proof follows `logic.eq.replace`.
 Obtaining it does not change definitional comparison. An ordinary
 free function permits opening in its declaring module and descendants;
 implementation members additionally require the matching receiver context. Signatures and declared lemmas remain usable
@@ -294,8 +294,7 @@ different values.
 
 r[logic.eq]
 `a === b` is sameness of logical values. It cannot be overloaded, and it is
-the only relation that permits substitution: `rewrite` takes `===` or
-`<==>` and nothing else.
+the only relation that permits substitution (`logic.eq.replace`).
 
 r[logic.eq.equiv]
 `a == b` in logical code is the type's own equivalence, the relation of
@@ -319,8 +318,8 @@ logic fn subst<A, x: A, y: A>(e: @(x === y), p: A -> Prop, h: @(p(x))) -> @(p(y)
 
 A hole does not perform general equality rewriting. The exceptions are
 reading a match at a known constructor ([logic.hole.fact](#propositions-and-proofs))
-and treating equal atoms as equal in `linear`. Rewriting is asked for with `rewrite`
-([logic.rewrite](#propositions-and-proofs)).
+and treating equal atoms as equal in `linear`. Replacing equals anywhere else is asked for
+([logic.eq.replace](#propositions-and-proofs)).
 
 r[logic.match.refine]
 In a `match` or `if` on a logical variable that is not a proof, each arm is
@@ -370,54 +369,50 @@ A procedure is anything that, given what is to be proved and the facts in
 scope, returns a proof term or fails. The kernel checks the term, so no
 procedure is trusted. The procedures are `compute` and `linear`.
 
-r[logic.rewrite]
-`rewrite t => u;` makes the checker compare propositions and types after
-replacing `t` by `u`, from the statement to the end of the enclosing block.
-It needs a proof of `t === u`, or of `t <==> u` when both are propositions.
-The proof follows `by` (`logic.rewrite.by`); without `by` it is a hole.
+r[logic.eq.replace]
+Where `a === b` is known, `b` is put for `a` by asking for it, at the proof or the
+value that needs it:
 
+- **In what is to be proved**, by a step of a strategy (`logic.strategy.steps`):
+  `g.substitute()` along the facts that are equations, `g.swap(e)` along one equation,
+  and `g.open(names!(f))` along the definition `f`, or along the lemma `f` when its
+  result is an equation.
+- **In a fact**, by a step that adds what comes out as another fact: `g.learn(names!(f))`
+  along definitions and lemmas, and `g.have(f.with(e))` along one equation.
+  `g.substitute()` leaves the facts as they are. `g.search(names!(..))` does both.
+- **In the type of a value**, by `t by h` (`logic.transport`).
+- **In a proof written out**, by a lemma such as `trans` or `subst` (`logic.eq.use`).
+
+What a hole does with an equation by itself is in `logic.hole.equal` (RFC 0201), and what a call does when it infers an argument is in
+`logic.call.infer.agree`. No statement replaces equals from its place to the end of its
+block. What several proofs need is proved once and kept as a fact.
+
+Only `===` is replaced along. A fact `p <==> q` is used by its two halves, `p ==> q`
+and `q ==> p`.
+
+```proverb
+logic fn double(n: Nat) -> Nat { n + n }
+logic fn within(i: Nat) -> Prop { i < 4 }
+
+logic fn is_even(n: Nat) -> @(double(n) % 2 === 0) {
+    prove!(_) by |g: Goal| g.open(names!(double)).check()
+}
+
+logic fn moved(p: Nat -> Prop, a: Nat, b: Nat, e: @(a === b), h: @(p(b))) -> @(p(a)) {
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+logic fn carried(p: Nat -> Prop, a: Nat, b: Nat, e: @(a === b), h: @(p(a))) -> @(p(b)) {
+    subst(e, p, h)                                 // or `_` (`logic.hole.equal`)
+}
+
+fn smaller(xs: [u32; 4], ys: [u32; 4], i: usize) -> u32 needs(@(within(i))) {
+    let ok: @(i < 4) = prove!(_) by |g: Goal| g.learn(names!(within)).check();
+    if xs[i] < ys[i] { xs[i] } else { ys[i] }      // `ok` proves all four bounds
+}
+
+fn renamed<n: Nat, m: Nat>(t: Turn<n>, h: @(n === m)) -> Turn<m> { t by h }
 ```
-self.free.push(idx);
-rewrite model!(self.free) => free0.push(idx);                        // a known fact
-rewrite free0.push(idx).len() => n + 1 by Seq::push_len(free0, idx);
-rewrite vals1.has(i) => vals0.has(i) && i !== idx by Map::remove_has(vals0, idx, i);
-```
-
-r[logic.rewrite.by]
-A rewrite's proof follows `by`, after its right side: `rewrite t => u by p;`.
-`p` is a proof of the form `ops.by` allows: a postfix expression whose
-value is a proof, `_`, `compute` or `linear`; `by _` means the same as no
-`by`. `prove!(P)`, `prove(P)` and `unfold!(t)` are postfix proofs, as
-calls are. A `by` after `u`, outside any bracket, is the rewrite's: never
-the proof of `u`'s outermost operation, and never taken by a construct
-that ends `u` with an open expression (a `prove!`'s proof slot, the body
-of a quantifier or a closure, the end of a range). An operation in `t` or
-`u` that takes its own proof is in parentheses with its `by`. After `p` comes `;`. `using` after the right
-side of a rewrite is an error, P0017, whose fix-it writes `by`.
-
-```
-rewrite free0.push(idx).len() => n + 1 by Seq::push_len(free0, idx);
-rewrite c => a + b by h;                    // h proves c === a + b
-rewrite p => forall |i: Nat| q(i) by h;     // h proves p <==> forall ..
-rewrite a + b => b + a by linear;           // one named procedure
-rewrite t => u by (prove!(t === u) by h);   // the inner `by` is prove!'s
-rewrite t => u using h;                     // error P0017: write `by h`
-```
-
-r[logic.rewrite.compare]
-A rewrite changes no fact. It changes how two propositions, or two types,
-are compared while it is active: each side is evaluated, then every
-occurrence of `t` is replaced by `u` for each active rewrite in the order
-written, then the result is evaluated again. `t` and `u` are evaluated the
-same way first, so `rewrite f(0 + 1) => ..` and a rewrite naming a logical
-`let` match the evaluated sides. This applies to the types of
-facts in scope and of facts that arrive later, to what is to be proved,
-and to the indices of permission types.
-
-r[logic.rewrite.limits]
-`t` and `u` are terms, not patterns: a rewrite is one instance, applied
-where written. `t` may not occur in `u`. The checker looks for no other
-equality to apply. A narrower extent is written by opening a block.
 
 ## Holes
 

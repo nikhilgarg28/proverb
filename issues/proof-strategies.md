@@ -4,7 +4,7 @@
 - **Status:** closed
 - **Closed by:** the owner, 2026-12-23, accepting RFC 0101 (PR #502)
 - **Blocks:** RFC 0101; a library of proof strategies in std; shorter proofs about code, such as the proved compiler stages of pull request 438
-- **Rules:** `logic.prove.strategy`, `logic.prove.due`, `logic.strategy.goal`, `logic.strategy.term`, `logic.strategy.names`, `logic.strategy.equation`, `logic.strategy.steps`, `logic.strategy.search`, `logic.strategy.run`, `logic.strategy.crate`, `logic.strategy.erase`, `logic.prove`, `logic.rewrite.by`, `logic.hole`, `logic.hole.narrow`, `logic.unfold.scope`, `logic.unfold.open`, `logic.unfold.dependencies`, `ops.by`, `ops.by.operands`, `ops.by.prop`, `ops.match.exhaustive`, `mod.check`, `mod.prelude`, `mod.std.trusted`, `core.syntax.functions`, `logic.prove.procedure`
+- **Rules:** `logic.prove.strategy`, `logic.prove.due`, `logic.strategy.goal`, `logic.strategy.term`, `logic.strategy.names`, `logic.strategy.equation`, `logic.strategy.steps`, `logic.strategy.search`, `logic.strategy.run`, `logic.strategy.crate`, `logic.strategy.erase`, `logic.prove`, `logic.eq.replace`, `logic.hole`, `logic.hole.narrow`, `logic.unfold.scope`, `logic.unfold.open`, `logic.unfold.dependencies`, `ops.by`, `ops.by.operands`, `ops.by.prop`, `ops.match.exhaustive`, `mod.check`, `mod.prelude`, `mod.std.trusted`, `core.syntax.functions`, `logic.prove.procedure`
 
 ## Question
 

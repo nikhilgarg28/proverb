@@ -23,9 +23,7 @@ struct Lt { n: Nat }
 impl PartialEquiv for Lt {
     logic fn equiv(a: Lt, b: Lt) -> Prop { a.n < b.n }
     logic fn symm(a: Lt, b: Lt, h: @(a == b)) -> @(b == a) {
-        rewrite (a == b) => unfold!(Self::equiv(a, b));
-        rewrite (b == a) => unfold!(Self::equiv(b, a));
-        _   // reject: P0312, the law is false
+        prove!(_) by |g: Goal| g.search(names!(Self::equiv))   // reject: P0312, the law is false
     }
     ..
 }
@@ -41,7 +39,7 @@ from their builtin declaration.
 ```
 impl Equiv for Rec {}                                              // reject: missing `refl`
 impl Equiv for Rec {                                               // accept
-    logic fn refl(a: Rec) -> @(a == a) { rewrite (a == a) => unfold!(Self::equiv(a, a)); _ }
+    logic fn refl(a: Rec) -> @(a == a) { prove!(_) by |g: Goal| g.open(names!(Self::equiv)).check() }
 }
 ```
 
@@ -63,7 +61,7 @@ impl PartialEquiv for Rec { logic fn equiv(a: Rec, b: Rec) -> Prop { a.key === b
 impl Equiv for Rec { .. }
 impl ExactEquiv for Rec {
     logic fn exact(a: Rec, b: Rec, h: @(a == b)) -> @(a === b) {
-        rewrite (a == b) => unfold!(Self::equiv(a, b));
+        let known: @(a.key === b.key) = prove!(_) by |g: Goal| g.learn(names!(Self::equiv)).check();
         _   // reject: a.note is not compared
     }
 }
@@ -86,8 +84,7 @@ struct Outer { r: Rec, n: Nat }      // reject: Rec is not ExactEquiv
 
 r[gen.std.exact-equiv.helper]
 std's `logic fn exact<T: ExactEquiv, a: T, b: T>(h: @(a == b)) -> @(a === b)`
-names the conversion, for `rewrite .. by` and for arguments.
-`rewrite` itself still needs `===` or `<==>` (`logic.rewrite`).
+names the conversion, for a fact that a strategy replaces along and for arguments.
 
 r[logic.hole.laws]
 The known-fact step of `logic.hole` gains six rules: three read known

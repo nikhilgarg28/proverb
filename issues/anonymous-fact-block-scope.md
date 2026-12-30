@@ -4,7 +4,7 @@
 - **Status:** closed
 - **Closed by:** the owner’s choice to end facts at the block and export proofs explicitly, recorded below
 - **Blocks:** complete lexical proof-context handling in P2 of generic-proof-completion
-- **Rules:** `logic.prove`, `logic.capture`, `logic.version`, `logic.rewrite`, `fn.contract.explicit`, `elab.join`
+- **Rules:** `logic.prove`, `logic.capture`, `logic.version`, `logic.eq.replace`, `fn.contract.explicit`, `elab.join`
 
 ## Question
 

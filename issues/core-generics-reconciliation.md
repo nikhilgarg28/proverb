@@ -3,7 +3,7 @@
 - **Kind:** task
 - **Status:** open
 - **Blocks:** runnable proof-capable generic source through development dictionaries and release specialization
-- **Rules:** `core.syntax.decls`, `core.check.trait`, `gen.compile`, `elab.dict`, `gen.assoc`, `gen.impl.coherence`, `mod.std.trusted`, `fn.pointer.from`, `logic.rewrite`, `perm.index-eq`
+- **Rules:** `core.syntax.decls`, `core.check.trait`, `gen.compile`, `elab.dict`, `gen.assoc`, `gen.impl.coherence`, `mod.std.trusted`, `fn.pointer.from`, `logic.eq.replace`, `perm.index-eq`
 
 ## Goal
 

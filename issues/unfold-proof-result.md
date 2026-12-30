@@ -4,7 +4,7 @@
 - **Status:** closed
 - **Closed by:** owner decision in the 2026-12-03 conversation: proof-producing expression, update RFC and implementation
 - **Blocks:** final source form and scope semantics of RFC 0008 explicit unfolding
-- **Rules:** `logic.unfold.application`, `logic.unfold.scope`, `logic.unfold.privacy`, `logic.unfold.checked`, `logic.eq.use`, `logic.rewrite`
+- **Rules:** `logic.unfold.application`, `logic.unfold.scope`, `logic.unfold.privacy`, `logic.unfold.checked`, `logic.eq.use`, `logic.eq.replace`
 
 ## Question
 

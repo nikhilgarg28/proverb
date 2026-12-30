@@ -40,7 +40,7 @@ trait-argument patterns of distinct implementations must have no common
 instance when logical indices are disregarded. Different bounds and
 associated outputs do not distinguish overlapping heads. Application of
 the unique structural candidate then checks all its bounds and index
-constraints under the existing equality and explicit-rewrite rules; a
+constraints under the existing equality rules; a
 failed constraint does not select an alternative implementation. Members,
 including logical members and laws, have the trait's exact signatures
 under substitution and consistent parameter renaming. Defaults are
@@ -56,8 +56,7 @@ ordinary and logical trait arguments, associated member declaration and
 that member's own logical arguments. Write it in core as
 `I::N<T, U..; u..; t..>`. A matching implementation determines its type
 by substitution. Under an abstract bound it remains abstract unless a
-known type equality determines it. Equality obeys the existing logical
-rewrite rules; erasing an index or sharing a layout does not establish
+known type equality determines it. Equality is that of `logic.eq`; erasing an index or sharing a layout does not establish
 it. Distinct applications need not have distinct outputs, but one output
 cannot be used to infer which application was intended.
 

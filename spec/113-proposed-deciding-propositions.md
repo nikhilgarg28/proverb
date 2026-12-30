@@ -89,8 +89,7 @@ like any other. `decide!(f(args))` opens where `f(args)` does, and is then
 
 ```proverb
 logic fn known() -> @(cost(Color::Red) === 1) {
-    rewrite cost(Color::Red) => unfold!(cost(Color::Red));
-    _                                                        // accept: Red === Red is known
+    prove!(_) by |g: Goal| g.open(names!(cost)).check()       // accept: Red === Red is known
 }
 ```
 

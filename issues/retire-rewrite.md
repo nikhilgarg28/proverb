@@ -4,7 +4,7 @@
 - **Status:** closed
 - **Closed by:** the owner, 2026-12-24, accepting RFC 0120 (PR #604)
 - **Blocks:** [RFC 0120](../design/rfcs/0120-remove-rewrite.md), which removes `rewrite` from the language
-- **Rules:** `logic.rewrite`, `logic.rewrite.compare`, `logic.unfold.open`, `logic.eq.replace`, `syntax.lex.rewrite`
+- **Rules:** `logic.eq.replace`, `logic.unfold.open`, `syntax.lex.rewrite`
 
 ## Question
 

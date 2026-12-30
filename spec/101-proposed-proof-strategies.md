@@ -20,9 +20,8 @@ program is rejected, at `s`. No strategy is trusted.
 
 `s` is an ordinary logical value: a logic fn of that type, or a closure whose
 parameter is written `g: Goal`. This holds wherever a proof follows `by`: after
-`prove!`, after an operation (`ops.by`) and after a rewrite
-(`logic.rewrite.by`). In the last two a closure is in parentheses, since a
-postfix expression stands there.
+`prove!` and after an operation (`ops.by`). After an operation a closure is in
+parentheses, since a postfix expression stands there.
 
 `check`, `compute`, `linear` and `search` are strategies of `std::proof` that the
 compiler runs (`logic.strategy.steps`), and the prelude has their names.
@@ -52,7 +51,7 @@ let k = a + b by (|g: Goal| fits(g, names!(bound)));
 r[logic.prove.due]
 `prove!(_) by e` means `prove!(P) by e`, where `@(P)` is the expected type at
 the expression, as for `assume!(_)` (`trust.assume.local`). `P` is what a hole
-at that place would have to prove, after each active `rewrite`. `e` is a proof or a
+at that place would have to prove. `e` is a proof or a
 strategy. Where the expected type is not that of a proof, or there is none, as in a
 statement or a `let` with no type, the error is that no proof is due here.
 `prove!(_)` without `by`, and `prove!(_) by _`, ask for nothing more than `_` and
@@ -63,8 +62,7 @@ are errors that say to write `_`.
 r[logic.strategy.goal]
 A `Goal` describes a proposition to prove and the facts for it. The goal a
 strategy is given has the facts that a hole at the same place has
-(`logic.hole.fact`), each as it is written and not its parts. An active `rewrite`
-changes the proposition and not the facts.
+(`logic.hole.fact`), each as it is written and not its parts. 
 
 `g.want()` is the proposition and `g.facts()` the list of facts, the newest first;
 `f.says()` is what a fact `f` states. `Goal`, `Fact`, `Equation`, `Proof`, `Name`
@@ -255,7 +253,7 @@ strategy `check` and no other", and "There is no procedure for sequences" become
 
 `ops.by`: the first form of `p` has a value that is "a proof or a strategy", and
 the third, "`compute` or `linear`, to name one procedure", goes, since the first
-covers it. `logic.rewrite.by` changes in the same way. "No search runs for that
+covers it.  "No search runs for that
 obligation" is said of a proof only; a strategy is run
 (`logic.prove.strategy`).
 

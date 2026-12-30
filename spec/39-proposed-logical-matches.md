@@ -61,7 +61,7 @@ constructor the proof is a proof of the arm it selects:
 - From sameness to shape: where `m === Some(x)` is known, a hole whose
   goal is `matches!(m, Some(_))` is closed: the goal at `Some(x)`
   evaluates to `true` (`logic.hole`, revised below). Written out, the
-  proof is `rewrite m => Some(x) by h;` followed by the hole.
+  proof is `prove!(_) by |g: Goal| g.substitute().check()`.
 
 The parts themselves are not taken out of a proof: as with any
 proposition (`logic.prop.match.proof`), a value is had by matching the
@@ -177,7 +177,7 @@ variable or a place's model and whose `v` has no variable or is a
 constructor applied to terms". So a known `m === Some(x)` closes
 `matches!(m, Some(_))`, and `n === 3` closes `n < 5`. Nothing else is
 rewritten: `logic.eq.use` and `logic.hole.narrow` hold for every other
-equality, and an explicit `rewrite` remains the way to ask for more.
+equality, and more is asked for (`logic.eq.replace`).
 
 `logic.match.refine`, revised: its last sentence reads "A scrutinee that
 is not a variable is not replaced anywhere; the arm is given the fact

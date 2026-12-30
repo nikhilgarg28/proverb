@@ -90,7 +90,6 @@ rejection example waits for it.
 | `fn.accessor` |
 | `fn.accessor.final` |
 | `fn.contract.final` |
-| `logic.rewrite` |
 | `ops.float.bits` |
 | `mem.trusted` |
 | `mem.containers` |

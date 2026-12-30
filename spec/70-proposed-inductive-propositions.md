@@ -138,7 +138,7 @@ parameters is P0312.
 logic fn trans(a: State, b: State, c: State,
                ab: @Reachable(a, b), bc: @Reachable(b, c)) -> @Reachable(a, c) {
     match ab {
-        Reachable::Same @ eq => { rewrite a => b by eq; bc }
+        Reachable::Same @ eq => { prove!(_) by |g: Goal| g.substitute().check() }
         Reachable::Via(m) @ (step, rest) =>
             Reachable::Via(m) @ (step, trans(m, b, c, rest, bc)),   // structural: rest is a smaller name
     }

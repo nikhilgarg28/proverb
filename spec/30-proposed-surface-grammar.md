@@ -45,19 +45,33 @@ and are never names:
 
 ```
 as break const continue else enum exists extern false fn for forall if
-impl in let logic loop match move mut prop prove pub return rewrite self
+impl in let logic loop match move mut prop prove pub return self
 Self static struct trait true trusted try type union unfold use using
 where while
 ```
 
-`export`, `import` and
-`interface` are reserved: they are not names, and a
-program that writes one is told the word Proverb uses instead.
+`export`, `import`,
+`interface` and `rewrite` are reserved: they are not names, and a program that
+writes one is told what Proverb uses instead.
+
+r[syntax.lex.rewrite]
+`rewrite` is a reserved word, as `import` is: it is not a name, and no statement
+starts with it. `rewrite t => u;`, with or without `by p`, is error P0017, at the
+word. The error says that the statement is gone and names a step that does its work:
+`g.open(names!(f))` where `u` or `p` has an `unfold!` of a call of `f`, and
+`g.substitute()` otherwise. Its help adds that `g.learn` and `g.search` reach the facts.
+
+```proverb
+logic fn is_even(n: Nat) -> @(double(n) % 2 === 0) {
+    rewrite double(n) => unfold!(double(n));       // error P0017
+    _
+}
+```
 
 r[syntax.lex.contextual]
 `needs`, `gives`, `by`, `take`, `derive`, `perm`, `mod`, `crate` and
 `super` are names except in the one position where each has a meaning:
-`needs` and `gives` before `(` after a signature, `by` after `prove` and after a rewrite's right side,
+`needs` and `gives` before `(` after a signature, `by` after `prove`,
 `take` at the start of an operand, `derive` before `impl`, `perm` and
 `mod` where a declaration starts, and `crate` and `super` at the start of
 a path or in a visibility. Elsewhere each is an ordinary name.
@@ -313,7 +327,6 @@ A block and its statements are:
 block       = `{` statement* expr? `}`
 statement   = `;` | local-item
             | attr* `let` pattern receive? (`:` type)? (`=` expr)? `;`
-            | `rewrite` expr `=>` expr (`by` proof)? `;`    -- logic.rewrite.by
             | attr* expr `;`
             | attr* block-like
 block-like  = if | match | while | loop | for | using | try | block
@@ -322,9 +335,6 @@ receive     = `#` ( name | `_` | `(` list(name | `_`) `)`
 local-item  = attr* vis? ( use | function | struct | enum | union
                          | trait | impl | const | static )
 ```
-
-`proof` is what `ops.by` allows after `by`: a postfix expression, `_`,
-`compute` or `linear` (RFC 0086).
 
 A `using` has a body (`ops.using`, RFC 0030); `using x = e;` and a
 `using` without a body are errors.

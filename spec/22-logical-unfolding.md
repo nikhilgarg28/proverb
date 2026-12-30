@@ -114,9 +114,7 @@ after each `unfold!(e)` written in them is replaced by `e`, in any number
 of positions. A goal `a === b` whose sides are equal up to written
 unfolding is proved by a hole (U1); in the chapter 13 core the proof is
 reflexivity, which the kernel checks by unfolding the definition. Written as a goal
-(`prove!(f(args) === unfold!(f(args)))`, a signature, or a `rewrite f(args)
-=> unfold!(f(args));` whose proof is a hole; `logic.rewrite.limits` applies
-to `u` after expansion) it gives an ordinary proof
+(`prove!(f(args) === unfold!(f(args)))`, or a signature) it gives an ordinary proof
 value: it may be bound, passed, returned, reversed with `sym` or composed
 through the existing equality lemmas, and leaves a block under the ordinary
 scope and signature rules without body-access authority. Obtaining or

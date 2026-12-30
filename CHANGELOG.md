@@ -5,6 +5,12 @@ only the current rules; the history lives here.
 
 ## 2026-12-30
 
+### The rules of `rewrite`'s removal join the chapters (RFC 0120, built)
+
+- `logic.eq.replace` is in chapter 5 and `syntax.lex.rewrite` in chapter 30. Chapter 120 is gone.
+- `logic.rewrite`, `logic.rewrite.by`, `logic.rewrite.compare` and `logic.rewrite.limits` are removed. Before,
+  `rewrite t => u;` replaced `t` by `u` from the statement to the end of its block.
+
 ### Const parameters of any plain type in the core (RFC 0211, accepted)
 
 - A const argument in the core is a finished value of the parameter's type, such as `true`, `'x'` or a text, or a const parameter

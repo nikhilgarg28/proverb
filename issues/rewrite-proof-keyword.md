@@ -4,7 +4,7 @@
 - **Status:** closed
 - **Closed by:** the owner, 2026-12-19, accepting RFC 0086
 - **Blocks:** RFC 0086; the parser, formatter and Lean reference parser changes for `rewrite .. by p;`, and the migration of existing rewrites
-- **Rules:** `logic.rewrite`, `syntax.stmt`, `syntax.lex.contextual`
+- **Rules:** `logic.eq.replace`, `syntax.stmt`, `syntax.lex.contextual`
 
 ## Scope
 

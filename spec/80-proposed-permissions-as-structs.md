@@ -22,7 +22,7 @@ records the gap.
 
 r[logic.transport]
 `o by h`, where `o` has a type whose logical arguments include `a` and `h`
-proves `a == b`, is `o` at the type with `b` in place of `a`. Several
+proves `a === b`, is `o` at the type with `b` in place of `a`. Several
 equalities may be given, `o by (h1, h2)`, each replacing one argument. It
 applies to any type, not only to permissions. It moves `o`, costs nothing
 at run time, and is the only way a value changes its type's logical

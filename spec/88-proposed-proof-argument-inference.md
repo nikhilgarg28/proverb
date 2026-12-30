@@ -45,7 +45,7 @@ scope at the call. A field's stated proposition is read with the
 receiver's place put in for `self`. A found term is not used where the
 parameter is also a type's index, unless `types.param.index` allows it
 there (a variable, a named constant or a literal). No definition is
-unfolded, no `rewrite` in force applies, and nothing is searched. A
+unfolded, and nothing is searched. A
 mismatch finds nothing and is not an error by itself: the instantiated
 call is then checked as today. Proof arguments are matched from left to
 right.
@@ -54,8 +54,8 @@ right.
 logic fn pos(n: Int) -> Prop { 0 < n }
 logic fn widen<a: Int>(h: @(0 < a)) -> @(0 <= a) { _ }
 logic fn g(x: Int, p: @(pos(x))) -> @(0 <= x) {
-    rewrite pos(x) => unfold!(pos(x));
-    widen(p)      // reject: `a` is not determined; `widen<x>(p)` checks
+    widen(p)      // reject: `a` is not determined; write
+    // widen(prove!(0 < x) by |g: Goal| g.learn(names!(pos)).check())
 }
 logic fn keep<a: Int>(h: @(pos(a))) -> @(pos(a)) { h }
 logic fn k(x: Int, p: @(pos(x))) -> @(pos(x)) { keep(p) }   // `pos(a)` against `pos(x)`: a = x
