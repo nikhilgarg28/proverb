@@ -1,0 +1,13 @@
+{
+  "question": "May one value be spare, and any that the proof field rules out?",
+  "spec": [
+    "layout.spare.declare"
+  ],
+  "rfc": "0212",
+  "issue": "issues/spare-values.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use foundation::mem::layout_size;\n\n#[spare(n = 1)]\nstruct Even { n: u32, h: @(n % 2 === 0) }\n\nlogic fn maybe() -> @(layout_size<Option<Even>>() === 4) { _ }\n\nfn main() -> u32 { 0 }\n"
+  }
+}

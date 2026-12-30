@@ -1,0 +1,85 @@
+//~ exit 42
+// Two threads take turns: each sleeps until the other has changed the word.
+use std::alloc::Malloc;
+use std::sync::{Acquire, Arc, Atomic, Release};
+use std::task::{wait_until_woken, wake_all, wake_one};
+use std::thread::{Current, Job, ThreadId, spawn};
+
+// Waits until the word holds `wanted`.
+fn until(turn: &Atomic<u32>, wanted: u32) needs(&mut Suspend, &Deadlock) {
+    let mut seen = turn.load(Acquire {});
+    while seen != wanted {
+        wait_until_woken(&turn, seen);
+        seen = turn.load(Acquire {});
+    }
+}
+
+#[derive(!Discard)]
+struct Pong {
+    turn: Arc<Atomic<u32>>,
+    rounds: u32,
+    deadlock: Deadlock,
+}
+
+impl Job for Pong {
+    type Output = Arc<Atomic<u32>>;
+
+    fn run<t: ThreadId>(self) -> Arc<Atomic<u32>> needs(&Current<t>, &mut Suspend) {
+        let Pong { turn, rounds, deadlock } = self;
+        let mut i = 0u32;
+        while i < rounds {
+            let odd = i.wrapping_add(i).wrapping_add(1);
+            until(&turn.get(), odd) # (_, &deadlock);
+            turn.get().store(odd.wrapping_add(1), Release {});
+            wake_one(&turn.get());
+            i = i.wrapping_add(1);
+        }
+        turn
+    }
+}
+
+fn end(turn: Arc<Atomic<u32>>) -> u32 needs(&Heap, m: &mut Malloc) {
+    match turn.into_inner() {
+        Some(n) => n.into_inner(),
+        None => 0,
+    }
+}
+
+fn main() -> u32 needs(Abort, Heap, Spawn, mut deadlock: Deadlock, &mut Suspend) {
+    let mut _m = Malloc {};
+    match Atomic::new(0u32) {
+        Err(_n) => 1,
+        Ok(n) => match Arc::new(n) {
+            Err(n) => {
+                let _ = n.into_inner();
+                2
+            }
+            Ok(turn) => match spawn(
+                Pong { turn: turn.clone(), rounds: 20000, deadlock: deadlock.duplicate() },
+            ) {
+                Err(job) => {
+                    let Pong { turn: other, rounds: _, deadlock: _ } = job;
+                    let _ = end(other);
+                    let _ = end(turn);
+                    3
+                }
+                Ok(thread) => {
+                    let mut i = 0u32;
+                    while i < 20000 {
+                        let even = i.wrapping_add(i);
+                        until(&turn.get(), even);
+                        turn.get().store(even.wrapping_add(1), Release {});
+                        wake_all(&turn.get());
+                        i = i.wrapping_add(1);
+                    }
+                    let _ = end(thread.join());
+                    if end(turn) == 40000 {
+                        42
+                    } else {
+                        4
+                    }
+                },
+            },
+        },
+    }
+}

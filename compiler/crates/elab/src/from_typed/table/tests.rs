@@ -102,11 +102,9 @@ fn constructors_are_equal_at_equal_fields_only() {
         is(f(var("x")), f(var("y"))),
         true,
     );
-    check(
-        &[is(var("x"), nat(1)), is(var("x"), nat(2))],
-        var("a"),
-        true,
-    );
+    let inconsistent = [is(var("x"), nat(1)), is(var("x"), nat(2))];
+    check(&inconsistent, konst("False", &[]), true);
+    check(&inconsistent, var("a"), false);
 }
 
 #[test]
@@ -242,6 +240,10 @@ fn a_scope_that_cannot_be_proves_false_only() {
     let facts = [var("a"), not_prop(var("a"))];
     check(&facts, konst("False", &[]), true);
     check(&facts, var("b"), false);
+    check(&facts, var("a"), true);
+    check(&[konst("False", &[])], var("b"), false);
+    check(&[d_is(true), d_is(false)], var("b"), false);
+    check(&[d_is(true), d_is(false)], konst("False", &[]), true);
     // a goal that supposes it holds of nothing
     check(&facts[1..], pi(var("a"), var("b")), true);
 }

@@ -2,8 +2,8 @@
 
 - **Aliases:** —
 - **Date (UTC):** 2026-12-30
-- **Rules or area:** `logic.index.list.known` (RFC 0214, draft), `trusted.kernel.list`
+- **Rules or area:** `logic.index.list.known` (RFC 0214), `trusted.kernel.list`
 - **Source:** project thread on `Partible` and partial values, 12-30
 - **Serves:** P3
 - **Recorded in:** RFC 0214
-- **Audit:** new; the owner chose it over lemmas that proof search applies. The text of the RFC is not accepted yet
+- **Audit:** new; the owner chose it over lemmas that proof search applies. The RFC itself was accepted later that day

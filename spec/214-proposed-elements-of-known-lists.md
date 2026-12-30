@@ -1,8 +1,8 @@
 # 214. Proposed: elements of known lists (RFC 0214)
 
 **The rule in this chapter is from
-[RFC 0214](../design/rfcs/0214-elements-of-known-lists.md), a draft that the
-owner has not accepted.** It changes no other rule: which proofs are accepted
+[RFC 0214](../design/rfcs/0214-elements-of-known-lists.md), which the owner has
+accepted.** It changes no other rule: which proofs are accepted
 stays the same.
 
 r[logic.index.list.known]

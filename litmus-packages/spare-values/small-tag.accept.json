@@ -1,0 +1,13 @@
+{
+  "question": "Is a tag one byte, with each variant placed right after it?",
+  "spec": [
+    "layout.enum"
+  ],
+  "rfc": "0212",
+  "issue": "issues/spare-values.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use foundation::mem::{layout_align, layout_size};\n\nenum Color { Red, Green, Blue }\nenum Bytes { Seven([u8; 7]), Word(u32) }\n\nlogic fn color() -> @(layout_size<Color>() === 1) { _ }\nlogic fn byte() -> @(layout_size<Option<u8>>() === 2) { _ }\nlogic fn bytes() -> @(layout_size<Bytes>() === 8) { _ }\nlogic fn align() -> @(layout_align<Color>() === 1) { _ }\n\nfn main() -> u32 { 0 }\n"
+  }
+}

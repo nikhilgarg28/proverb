@@ -189,13 +189,8 @@ pub(super) struct Table {
     numbers: Vec<(Tm, Tm)>,
     /// A proof of `False`.
     absurd: Option<Tm>,
-    /// Whether the scope of the goal holds a proposition and its negation. A
-    /// goal there is told so, and not proved (`logic.unreachable.logic`).
-    unreachable: bool,
     /// How many entries the scope of the goal has, before what the goal adds.
     outside: usize,
-    /// Whether `absurd` is that some proposition holds and does not.
-    denied: bool,
     later: Vec<Later>,
     params: FxMap<Tm, Option<Rc<Params>>>,
     /// Terms without the redexes in them.
@@ -215,7 +210,6 @@ pub(super) fn prove(
 ) -> Option<Tm> {
     super::readings::tabled(k, st, |st, table| {
         table.enter(k, st, l);
-        table.unreachable = table.denied;
         table.outside = l.len();
         let mark = table.undo.len();
         let cx = Cx { k, l };
@@ -474,7 +468,7 @@ impl Table {
                 Undo::Number => {
                     self.numbers.pop();
                 }
-                Undo::Absurd => (self.absurd, self.denied) = (None, false),
+                Undo::Absurd => self.absurd = None,
             }
         }
     }
@@ -562,7 +556,6 @@ impl Table {
         let node = self.of(class);
         if let (Some(_), Some(no)) = (node.holds, node.fails) {
             let yes = self.holds(st, no.node).expect("a class that holds");
-            self.denied |= self.absurd.is_none();
             self.contradict(tm!(st, [(no.proof) yes]));
         }
         self.again.extend(self.members(class).collect::<Vec<_>>());
