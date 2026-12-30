@@ -302,3 +302,25 @@ reachable. `structural_restore` uses `ReturnsAt` to obtain a unique reverse
 witness at that count, with its exact protected occurrences, encoding and
 holdings. On a single release, `released_snapshot` tracks the reassembled
 snapshot through the actual checker into the final contract.
+
+### 2026-12-30, fixed counts and the exclusive structural method
+
+`valid_array_reads` takes an element law and the layout guard for the
+entire array. The proof constructs a list of the declared count, then
+pairs it with its length equation using the same checked constructor as
+an array literal. The projection lemma returns exactly the chosen element.
+`valid_unit_reads` supplies the element law at zero stride. The combined
+source-to-Core run checked and replayed an arbitrary number of booleans
+and a fixed count of seventeen units. No element count is recovered by
+dividing a byte size by zero.
+
+The public `coerce_mut` now calls a private structural loan with a result
+predicate. Foundation proves both selectors. On entry, `parts_certificate`
+gives a unique target. At each reachable replacement, `restore_parts`
+uses that theorem in reverse. `reverse_request` proves uniqueness with
+the predicate in the original order. The machine keeps the `coerces` and
+`returns` guards for this loan, including the fixed part count and the
+existing checks for closing an open value. This does not yet expose
+arbitrary getter and setter certificates. The combined Foundation build
+and a client with two successive exclusive loans passed checking and
+replay. Execution on the backends is a separate test.
