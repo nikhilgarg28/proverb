@@ -34,14 +34,6 @@ Found beside it:
    warning W0003, "never used".
 9. The release code of `spawn` still tests the tag of an `Option` that a proof
    has already excluded.
-10. **A claim can hide a type without `Send`.** `types.owner` says that a
-    `Holding` and a `Claim` are over every type until a proof says otherwise,
-    and so lack `Send`. The compiler takes them to be over their type
-    arguments. `Holding<HeapStake, Heap, { cell_of<T>(a, s) }>` names `T` only
-    in a logical argument, so it passes for any `T`. Everything in std names
-    its `T`. Of std's own types only `Current<t>` lacks `Send` so far, and no
-    rule rests yet on it staying where it is. This must be closed before
-    `Rc`, `LocalMutex` or `ThreadLocal`. RFC 0193 will say how.
 
 ## Log
 
