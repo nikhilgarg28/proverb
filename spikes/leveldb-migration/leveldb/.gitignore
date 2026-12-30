@@ -1,1 +1,2 @@
-/target
+# What `proverb build` writes beside the manifest.
+/target/
