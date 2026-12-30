@@ -962,6 +962,7 @@ mod tests {
             Some(vec![b'a', b'\n', 0xff])
         );
         assert_eq!(byte_string_value(r#""a""#), None);
+        assert_eq!(byte_string_value(r#"b"\u{100}""#), None);
     }
 
     #[test]
