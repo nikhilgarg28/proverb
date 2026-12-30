@@ -120,9 +120,9 @@ impl Constraints {
     /// Bring the graph up to date with an edit that changed these functions'
     /// bodies, and the signatures of the functions that `declared` names, as
     /// they were or are. Those that lead to a type, a trait or an
-    /// implementation that differs count as changed too. A transition affects the instance itself and dynamic
-    /// callers, but closed calls still use the same concrete interface in
-    /// both profiles.
+    /// implementation that differs count as changed too. The names given
+    /// back are those of the functions for which the answer changed: their
+    /// instances and every call of them are compiled another way now.
     pub(crate) fn update<'a>(
         &mut self,
         cx: &Cx<'_>,

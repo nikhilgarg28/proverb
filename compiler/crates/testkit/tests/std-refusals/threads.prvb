@@ -1,0 +1,36 @@
+// What `std::thread` refuses.
+use std::thread::{Current, Job, Thread, ThreadId, spawn};
+
+struct One {}
+
+impl Job for One {
+    type Output = u32;
+
+    fn run<t: ThreadId>(self) -> u32 needs(&Current<t>, &mut Suspend) {
+        1
+    }
+}
+
+fn forgets_to_join() needs(&Spawn) {
+    match spawn(One {}) { //~ error[P0311]
+        Ok(handle) => {}
+        Err(_) => {}
+    }
+}
+
+fn starts_without_the_right() -> Result<Thread<u32>, One> {
+    spawn(One {}) //~ error[P0224]
+}
+
+fn waits_without_the_right(thread: Thread<u32>) -> u32 {
+    thread.join() //~ error[P0224]
+}
+
+fn joins_twice(thread: Thread<u32>) -> u32 needs(&mut Suspend) {
+    let x = thread.join();
+    x.wrapping_add(thread.join()) //~ error[P0310]
+}
+
+fn duplicates_a_lent_right() -> Heap needs(heap: &Heap) {
+    heap.duplicate() //~ error[P0210]
+}

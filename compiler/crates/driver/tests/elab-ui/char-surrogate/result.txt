@@ -4,5 +4,7 @@ error[P0312]: cannot prove the condition required by this call
   |
 1 | fn invalid() -> char { char::from(0xD800u32) }
   |                        ^^^^^^^^^^^^^^^^^^^^^ here
+  |
+  = nothing in scope proves `55296 <= 1114111 && (55296 <= 55295 || 57344 <= 55296)`
 help: Establish the fact before this point with `needs` or an `assert`, or pass its proof.
 

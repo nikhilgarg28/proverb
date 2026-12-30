@@ -4,8 +4,8 @@
 
 use super::fill::Map;
 use super::{
-    Bound, BoundDecl, EnumDecl, Ev, FnResult, FnSig, Impl, LogicalTy, NeedsParam, Program, Shape,
-    StaticDecl, Stmt, StructDecl, Tm, TraitDecl, Ty, TyParam,
+    Bound, BoundDecl, EnumDecl, Ev, FnResult, FnSig, Impl, List, LogicalTy, NeedsParam, Program,
+    Shape, StaticDecl, Stmt, StructDecl, Tm, TraitDecl, Ty, TyParam,
 };
 use crate::proof_kernel::Inductive;
 use crate::shared::SharedTerm;
@@ -74,8 +74,8 @@ fn types(ts: &mut [Ty], m: &mut dyn Ids) {
     ts.iter_mut().for_each(|t| t.ids(m));
 }
 
-fn named<'a, T: 'a>(
-    xs: impl IntoIterator<Item = &'a mut (String, T)>,
+fn named<'a, N: 'a, T: 'a>(
+    xs: impl IntoIterator<Item = &'a mut (N, T)>,
     m: &mut dyn Ids,
     f: fn(&mut T, &mut dyn Ids),
 ) {
@@ -128,7 +128,7 @@ impl Ty {
                 terms(indices, m);
                 evidence(&mut es.0, m);
             }
-            Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
+            Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret, .. } => {
                 types(params, m);
                 ret.ids(m);
             }
@@ -142,7 +142,7 @@ impl Ty {
                 body,
             } => {
                 for (bounds, _) in binders {
-                    named(bounds, m, |args, m| types(args, m));
+                    named(bounds, m, |args: &mut List<Ty>, m| types(args, m));
                 }
                 logicals.iter_mut().for_each(|a| a.ids(m));
                 body.ids(m);
@@ -228,6 +228,8 @@ impl StructDecl {
         let StructDecl {
             c_abi: _,
             name: _,
+            merged: _,
+            derived_drop: _,
             type_params,
             indices,
             fields,
@@ -242,6 +244,8 @@ impl StructDecl {
             phantom: _,
             sealed: _,
             align: _,
+            foreign: _,
+            order: _,
         } = self;
         ty_params(type_params, m);
         logical(indices, m);
@@ -269,6 +273,7 @@ impl EnumDecl {
         let EnumDecl {
             linear: _,
             name: _,
+            derived_drop: _,
             type_params,
             variants,
             plain: _,
@@ -277,6 +282,8 @@ impl EnumDecl {
             model,
             union: _,
             phantom: _,
+            // an integer type, which has no ids
+            tag: _,
         } = self;
         ty_params(type_params, m);
         named(variants, m, |ts, m| types(ts, m));
@@ -289,13 +296,21 @@ impl EnumDecl {
 impl TraitDecl {
     pub fn ids(&mut self, m: &mut dyn Ids) {
         let TraitDecl {
+            param_decls,
+            marked_params: _,
+            marked_assocs: _,
             name: _,
             interface,
             params: _,
             indices,
             assocs: _,
             maybe_linear_assocs: _,
+            maybe_local: _,
+            maybe_local_assocs: _,
+            maybe_linear_params: _,
+            maybe_local_params: _,
             copy_assocs: _,
+            lent_assocs: _,
             assoc_bounds,
             supers,
             super_dicts,
@@ -303,6 +318,7 @@ impl TraitDecl {
             defaults: _,
             assoc_params,
         } = self;
+        ty_params(param_decls, m);
         *interface = m.tm(*interface);
         logical(indices, m);
         named(assoc_bounds, m, Bound::ids);
@@ -328,6 +344,7 @@ impl Impl {
             assoc_binders: _,
             members: _,
             supers,
+            argument_evidence,
             assoc_evidence,
             member_evidence,
         } = self;
@@ -339,6 +356,7 @@ impl Impl {
         terms(trait_indices, m);
         named(assoc_tys, m, Ty::ids);
         evidence(supers, m);
+        evidence(argument_evidence, m);
         named(assoc_evidence, m, |es, m| evidence(es, m));
         named(member_evidence, m, |es, m| named(es, m, Ev::ids));
     }
@@ -366,7 +384,7 @@ impl Program {
                 b.ids(m);
             }
         });
-        named(self.bodies.iter_mut(), m, Stmt::ids);
+        self.bodies.ids(m);
         self.statics.iter_mut().for_each(|d| d.ids(m));
         named(&mut self.bound, m, BoundDecl::ids);
     }

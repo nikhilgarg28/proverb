@@ -35,10 +35,18 @@ pub fn lam(domain: Tm, body: Tm) -> Tm {
     }
 }
 
+/// A constant at the caller's level expressions.
+pub fn at_levels(name: &str, levels: impl Into<Vec<crate::proof_kernel::Level>>) -> Tm {
+    Tm::Const {
+        name: name.to_owned(),
+        levels: levels.into(),
+    }
+}
+
 pub fn c(name: &str, levels: &[u32]) -> Tm {
     Tm::Const {
         name: name.to_string(),
-        levels: levels.to_vec(),
+        levels: levels.iter().copied().map(Into::into).collect(),
     }
 }
 
@@ -64,9 +72,12 @@ pub fn bool_ty() -> Tm {
 /// A closed kernel term as a term of the logic.
 pub fn embed(t: &Term) -> Tm {
     match t {
-        Term::Sort { level } => Tm::Sort { u: *level },
+        Term::Sort { level } => Tm::Sort { u: level.clone() },
         Term::Bound { index } => Tm::Bound { i: *index },
-        Term::Constant { name, levels } => c(name, levels),
+        Term::Constant { name, levels } => Tm::Const {
+            name: name.clone(),
+            levels: levels.clone(),
+        },
         Term::App { r#fn, arg } => app(embed(r#fn), embed(arg)),
         Term::Lam { domain, body } => Tm::Lam {
             domain: Arc::new(embed(domain)),
@@ -352,12 +363,12 @@ pub fn positional(name: &str, shapes: Vec<super::ShapeTree>) -> super::ShapeTree
 
 /// `List E`.
 pub fn list_ty(e: Tm) -> Tm {
-    app(c("List", &[]), e)
+    app(c("List", &[1]), e)
 }
 
 /// `len E xs`.
 pub fn list_len(e: Tm, xs: Tm) -> Tm {
-    apps(c("List.length", &[]), [e, xs])
+    apps(c("List.length", &[1]), [e, xs])
 }
 
 /// What an array's snapshot proves of its list: `fun l => len E l = n`.
@@ -380,9 +391,9 @@ pub fn array_ty(e: Tm, n: Tm) -> Tm {
 /// (`Kernel.array`).
 pub fn array_of(e: Tm, xs: Vec<Tm>) -> Tm {
     let n = nat(xs.len() as u128);
-    let nil = app(c("List.Nil", &[]), e.clone());
+    let nil = app(c("List.Nil", &[1]), e.clone());
     let list = xs.into_iter().rev().fold(nil, |rest, x| {
-        apps(c("List.Cons", &[]), [e.clone(), x, rest])
+        apps(c("List.Cons", &[1]), [e.clone(), x, rest])
     });
     let length = apps(c("Eq.refl", &[1]), [c("Nat", &[]), n.clone()]);
     array_mk(e, n, list, length)
@@ -390,7 +401,7 @@ pub fn array_of(e: Tm, xs: Vec<Tm>) -> Tm {
 
 /// The snapshot of `[x; n]` (`Kernel.repeated`).
 pub fn array_repeated(e: Tm, n: Tm, x: Tm) -> Tm {
-    let of = |f| apps(c(f, &[]), [e.clone(), n.clone(), x.clone()]);
+    let of = |f| apps(c(f, &[1]), [e.clone(), n.clone(), x.clone()]);
     let (list, length) = (of("List.replicate"), of("List.length_replicate"));
     array_mk(e, n, list, length)
 }
@@ -482,10 +493,10 @@ pub fn slice_list(width: u32, e: Tm, x: Tm) -> Tm {
 pub fn list_map(e: Tm, m: Tm, f: Tm, xs: Tm) -> Tm {
     let (le, lm) = (list_ty(e.clone()), list_ty(m.clone()));
     let motive = lam(le.clone(), lm.clone());
-    let nil = app(c("List.Nil", &[]), m.clone());
-    let step = apps(c("List.Cons", &[]), [m, app(f, bound(2)), bound(0)]);
+    let nil = app(c("List.Nil", &[1]), m.clone());
+    let step = apps(c("List.Cons", &[1]), [m, app(f, bound(2)), bound(0)]);
     let step = lam(e.clone(), lam(le, lam(lm, step)));
-    apps(c("List.rec", &[1]), [e, motive, nil, step, xs])
+    apps(c("List.rec", &[1, 1]), [e, motive, nil, step, xs])
 }
 
 // The walks of a tree, as the store's walks are of an id ([`super::terms`]).
@@ -516,6 +527,22 @@ fn parts<const N: usize>(
         let (old, _) = old.next().expect("as many terms as before");
         t.unwrap_or_else(|| Arc::clone(old))
     }))
+}
+
+/// The common two-child case. Reuse both arcs on an unchanged path
+/// without building arrays of intermediate terms for every application.
+#[inline]
+fn pair(
+    [(a, da), (b, db)]: [(&Arc<Tm>, u32); 2],
+    f: &mut dyn FnMut(&Tm, u32) -> Part,
+) -> Option<[Arc<Tm>; 2]> {
+    match (a.mapped(da, f), b.mapped(db, f)) {
+        (None, None) => None,
+        (x, y) => Some([
+            x.map_or_else(|| a.clone(), Arc::new),
+            y.map_or_else(|| b.clone(), Arc::new),
+        ]),
+    }
 }
 
 /// What [`Tm::subst`] does with `t`.
@@ -572,15 +599,15 @@ impl Tm {
         }
         match self {
             Tm::App { f: g, a } => {
-                let [g, a] = parts([(g, d), (a, d)], f)?;
+                let [g, a] = pair([(g, d), (a, d)], f)?;
                 Some(Tm::App { f: g, a })
             }
             Tm::Lam { domain, body } => {
-                let [domain, body] = parts([(domain, d), (body, d + 1)], f)?;
+                let [domain, body] = pair([(domain, d), (body, d + 1)], f)?;
                 Some(Tm::Lam { domain, body })
             }
             Tm::Pi { domain, body } => {
-                let [domain, body] = parts([(domain, d), (body, d + 1)], f)?;
+                let [domain, body] = pair([(domain, d), (body, d + 1)], f)?;
                 Some(Tm::Pi { domain, body })
             }
             Tm::LetE { ty, value, body } => {
@@ -593,7 +620,7 @@ impl Tm {
                 Some(Tm::Field { t, f })
             }
             Tm::SetField { t, f: field, v } => {
-                let [t, v] = parts([(t, d), (v, d)], f)?;
+                let [t, v] = pair([(t, d), (v, d)], f)?;
                 let f = field.clone();
                 Some(Tm::SetField { t, f, v })
             }
@@ -621,7 +648,7 @@ impl Tm {
             }),
             Tm::Cases { s, t, r, u, arms } => {
                 let shape = s.mapped(d, f);
-                let scrutinee = parts([(t, d), (r, d)], f);
+                let scrutinee = pair([(t, d), (r, d)], f);
                 let new = mapped_all(arms, d, f);
                 if shape.is_none() && scrutinee.is_none() && new.is_none() {
                     return None;
@@ -636,7 +663,7 @@ impl Tm {
                 })
             }
             Tm::Model { t, r } => {
-                let [t, r] = parts([(t, d), (r, d)], f)?;
+                let [t, r] = pair([(t, d), (r, d)], f)?;
                 Some(Tm::Model { t, r })
             }
             Tm::Var { .. }

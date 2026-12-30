@@ -1,0 +1,13 @@
+//~ question: Are two matches on one value known to give the same number?
+//~ spec: logic.hole.fact
+
+#[derive(Copy)]
+union Reg { Unset, Set(u64) }
+
+fn read_twice(r: Reg) -> u64 needs(@(r === Reg::Set(4))) {
+    let a = match r { Reg::Set(v) => v, Reg::Unset => unreachable(_) };
+    match r {
+        Reg::Set(v) => { prove!(v === a); v }
+        Reg::Unset => unreachable(_),
+    }
+}

@@ -1,0 +1,28 @@
+use std::mem::swap;
+
+struct Reader {
+    n: u32,
+}
+
+impl Drop for Reader {
+    type Needs = ();
+
+    type NeedsMut = ();
+
+    type Gives = ();
+
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}
+}
+
+fn consume(r: Reader) {}
+
+fn finish(c: bool, r: Reader, xs: &mut [u32; N], i: usize, j: usize)
+    needs(@(i < N), @(j < N), @(i !== j))
+{
+    if c {
+        consume(r);
+    }
+    let q = r;
+}
+
+const N: usize = 2 + 2;
