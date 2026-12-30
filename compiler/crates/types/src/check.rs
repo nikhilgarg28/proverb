@@ -21,6 +21,7 @@ mod pointers;
 pub(crate) mod props;
 pub(crate) mod strategy;
 mod type_applications;
+mod unsized_types;
 mod unused;
 pub(crate) mod usefulness;
 use crate::items::{
@@ -1085,7 +1086,6 @@ pub(crate) fn is_place_tuple(argument: Node<'_>) -> bool {
     }
 }
 
-/// The first expression directly inside a node.
 /// The names a pattern binds, by their tokens.
 pub(super) fn binders(p: Node<'_>, out: &mut Vec<u32>) {
     if p.kind() == K::IdentPat
@@ -1162,6 +1162,7 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
         fcx.where_requirements(clause, &f.bounds);
     }
     fcx.signature_arguments();
+    fcx.signature_sized();
     fcx.result_modes(decl);
     if !fcx.diags.is_empty() || (written.is_none() && !has_propositions(decl, &names)) {
         return FnResult {
@@ -1579,7 +1580,7 @@ pub(crate) fn check_initializer(cx: &Cx<'_>, id: ItemId) -> Vec<(FileId, Diagnos
     {
         fcx.check(init, Some(&Exp { ty, why: None }));
     }
-    if item.kind == ItemKind::Static && crate::linear(cx.sigs, ty) == Some(true) {
+    if item.kind == ItemKind::Static && crate::not_discard(cx.sigs, ty) == Some(true) {
         fcx.report(Diagnostic::new(
             codes::STATIC_LINEAR,
             "a static must implement Discard",
@@ -1621,6 +1622,7 @@ pub(crate) fn check_associated_constant(
 pub(crate) fn check_written_types(cx: &Cx<'_>, id: ItemId) -> FnResult {
     match cx.reader.item(id).kind {
         ItemKind::Struct => check_struct(cx, id),
+        ItemKind::Enum => check_enum(cx, id),
         ItemKind::Static => check_static_type(cx, id),
         ItemKind::Prop => props::check_prop(cx, id),
         _ => FnResult::default(),
@@ -1655,6 +1657,31 @@ fn check_static_type(cx: &Cx<'_>, id: ItemId) -> FnResult {
     result.logical = result.body.take();
     result.locals.clear();
     result
+}
+
+/// The values that an enum's variants hold.
+fn check_enum(cx: &Cx<'_>, item: ItemId) -> FnResult {
+    let adt = &cx.sigs.adts[&item];
+    let Some(&first) = adt.variants.iter().find_map(|v| v.payload.first()) else {
+        return FnResult::default();
+    };
+    let scope = FnSig {
+        name_span: adt.class_span,
+        generics: adt.generics.clone(),
+        bounds: adt.bounds.clone(),
+        logic: true,
+        ..item_scope(cx.reader.item(item), first)
+    };
+    let mut fcx = Fcx::new(cx, &scope);
+    for variant in &adt.variants {
+        for &ty in &variant.payload {
+            fcx.sized(ty, variant.span, "what a variant holds");
+        }
+    }
+    FnResult {
+        diags: fcx.diags,
+        ..FnResult::default()
+    }
 }
 
 /// The logical code of a struct's field types, `small: @(n < 100)`:
@@ -1697,6 +1724,7 @@ fn check_struct(cx: &Cx<'_>, item: ItemId) -> FnResult {
     let mut visited = Vec::new();
     for field in &adt.fields {
         fcx.type_application(field.ty, field.span, &mut visited);
+        fcx.sized(field.ty, field.span, "the type of a field");
     }
     if found.is_empty() {
         return FnResult {
@@ -4675,6 +4703,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
         // a variable's own type says more than a later call that needs it
         self.undetermined_locals();
+        self.locals_sized();
         self.ignored_values();
         for (node, fid, arguments) in &mut calls {
             let callee = &self.cx.sigs.fns[fid.0 as usize];
@@ -4709,6 +4738,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 continue;
             }
             self.closed_arguments(span, callee, arguments);
+            self.arguments_sized(span, callee, arguments);
             for &projection in &callee.projected_copy {
                 let ty = self.tys.subst(projection, arguments);
                 let ty = self.resolved_type(ty);
@@ -5219,6 +5249,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         receiver: self.final_type(goal.receiver),
                         arguments: goal.arguments.iter().map(|t| self.final_type(*t)).collect(),
                     };
+                    if Some(goal.interface) == sigs.drop_trait {
+                        out.push(CallImpl::Builtin {
+                            goal,
+                            nested: vec![],
+                        });
+                        continue;
+                    }
                     let Kind::Tuple(parts) = self.kind(goal.receiver) else {
                         return None;
                     };
@@ -10187,11 +10224,24 @@ impl<'c, 'r> Fcx<'c, 'r> {
         )
     }
 
-    /// Whether a call names `enter` or `exit` of a scope trait, reported:
-    /// only `using` calls them (`ops.using.only`). The trait is resolved,
+    /// Whether a call names a function that only the compiler calls, which is
+    /// reported: `enter` or `exit` of a scope trait (`ops.using.only`), or the
+    /// `drop` of `Drop` (`values.drop.contract`). The trait is resolved,
     /// aliases included, before its member is looked up.
-    fn direct_scope_call(&mut self, interface: ItemId, name: Node<'r>) -> bool {
+    fn names_implicit_call(&mut self, interface: ItemId, name: Node<'r>) -> bool {
         let member = name.text(self.text);
+        if member == "drop" && Some(interface) == self.cx.sigs.drop_trait {
+            self.report(
+                Diagnostic::new(
+                    codes::SCOPE_CALLED,
+                    "`drop` is not called by name",
+                    name.span(),
+                    "the value would be dropped again where it goes out of scope",
+                )
+                .help("write `std::mem::drop(x)` to let the value go before its scope ends"),
+            );
+            return true;
+        }
         if !matches!(member, "enter" | "exit")
             || !["scope", "scope_mut"]
                 .iter()
@@ -10221,7 +10271,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         interface: ItemId,
         args: &[Node<'r>],
     ) -> Ty {
-        if self.direct_scope_call(interface, name) {
+        if self.names_implicit_call(interface, name) {
             return self.error_ty();
         }
         let tr = &self.cx.sigs.traits[&interface];
@@ -10324,7 +10374,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             ));
             return None;
         };
-        if self.direct_scope_call(interface, name) {
+        if self.names_implicit_call(interface, name) {
             return None;
         }
         let Some(tr) = self.cx.sigs.traits.get(&interface) else {
@@ -10894,7 +10944,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
         if self
             .trait_of(fid)
-            .is_some_and(|interface| self.direct_scope_call(interface, at))
+            .is_some_and(|interface| self.names_implicit_call(interface, at))
         {
             return self.unchecked_args(args);
         }
@@ -11778,33 +11828,73 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }),
         };
         let parameter = (pname, mode, span, file);
-        if mode == Mode::Val || !is_place_tuple(a) {
-            return self.lent_place(a, fname, parameter, Some(&exp));
+        self.lent_group(a, fname, parameter, Some(exp))
+    }
+
+    /// The argument `a`: a value or a place, or the places
+    /// `(&mut p, &mut q)` where one place of a tuple type is taken, or
+    /// `Merged(&mut p, &mut q)` where one of a `Merged` is (`perm.merged`).
+    /// Each part is lent as the parameter takes the whole
+    /// (`values.place.tuple`).
+    fn lent_group(
+        &mut self,
+        a: Node<'r>,
+        fname: &str,
+        parameter: (&'r str, Mode, Span, FileId),
+        exp: Option<Exp<'r>>,
+    ) -> Ty {
+        let merged = self.merged_call(a);
+        if parameter.1 == Mode::Val || merged.is_none() && !is_place_tuple(a) {
+            return self.lent_place(a, fname, parameter, exp.as_ref());
         }
-        // `(&mut p, &mut q)` where one place of tuple type is taken: each
-        // part a place, lent as the parameter takes the whole
-        // (`values.place.tuple`)
-        let parts = exprs(a);
-        let expected = match self.kind(self.shallow(ty)) {
-            Kind::Tuple(l) if self.tys.list(l).len() == parts.len() => self.tys.list(l).to_vec(),
+        let parts = match merged {
+            Some(_) => Self::args_of(a),
+            None => exprs(a),
+        };
+        let expected = match exp.as_ref().map(|e| self.kind(self.shallow(e.ty))) {
+            Some(Kind::Tuple(l)) if merged.is_none() => self.tys.list(l).to_vec(),
+            Some(Kind::Adt(id, l)) if merged == Some(id) => self.tys.list(l).to_vec(),
             _ => vec![],
         };
-        let mut tys = Vec::with_capacity(parts.len());
-        for (i, part) in parts.into_iter().enumerate() {
-            let exp = expected.get(i).map(|&ty| Exp {
-                ty,
-                why: exp.why.clone(),
-            });
-            tys.push(self.lent_place(part, fname, parameter, exp.as_ref()));
-        }
+        let known = expected.len() == parts.len();
+        let tys: Vec<Ty> = parts
+            .into_iter()
+            .enumerate()
+            .map(|(i, part)| {
+                let exp = known.then(|| Exp {
+                    ty: expected[i],
+                    why: exp.as_ref().and_then(|e| e.why.clone()),
+                });
+                self.lent_group(part, fname, parameter, exp)
+            })
+            .collect();
         let l = self.tys.mk_list(&tys);
-        let t = self.mk(Kind::Tuple(l));
-        self.expect(a, t, Some(&exp));
+        let t = self.mk(match merged {
+            Some(id) => Kind::Adt(id, l),
+            None => Kind::Tuple(l),
+        });
+        self.expect(a, t, exp.as_ref());
         if self.cx.locals {
             let t = self.resolved_type(t);
             self.exprs.push((a.index(), t));
         }
         t
+    }
+
+    /// `Merged` where `a` is `Merged(p, q)`.
+    fn merged_call(&self, a: Node<'r>) -> Option<ItemId> {
+        if a.kind() != K::CallExpr || Self::args_of(a).len() != 2 {
+            return None;
+        }
+        let path = first_expr(a).filter(|p| p.kind() == K::PathExpr)?;
+        let Some(Def::Item(id)) = self
+            .cx
+            .reader
+            .def(self.file, segments(path).last()?.index())
+        else {
+            return None;
+        };
+        (self.cx.sigs.adts.get(&id)?.merged).then_some(id)
     }
 
     /// The argument `a`, or one part of it, for a parameter passed in `mode`:
@@ -15180,11 +15270,41 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// nothing of it (`ops.pat.modes`, `ops.pat.linear`).
     fn held_mode(&self, scrut: Option<Node<'r>>, mode: Mode) -> Mode {
         match scrut {
-            Some(s) if mode == Mode::Val && self.is_place(s) => {
-                self.root(s).map_or(Mode::Val, |(_, l)| l.mode)
-            }
+            Some(s) if mode == Mode::Val && self.is_place(s) => match self.root(s) {
+                Some((decl, l)) if self.dropped_enum(decl, l.ty) && self.whole_local(s) => {
+                    Mode::Val
+                }
+                root => root.map_or(Mode::Val, |(_, l)| l.mode),
+            },
             _ => mode,
         }
+    }
+
+    /// Whether the local declared at `decl`, of type `ty`, is the `self` of
+    /// an enum's own `drop`, whose payload that `drop` may take
+    /// (`values.drop.fields`).
+    fn dropped_enum(&self, decl: u32, ty: Ty) -> bool {
+        let Kind::Adt(id, _) = self.kind(ty) else {
+            return false;
+        };
+        let sigs = self.cx.sigs;
+        let own = |imp: &crate::items::ImplSig| {
+            (self.f.owner).is_some_and(|o| std::ptr::eq(imp, &sigs.impls[o.0 as usize]))
+        };
+        self.f.receiver.is_some_and(|(_, own)| own == decl)
+            && sigs.drop_impl(id).is_some_and(own)
+            && sigs.adts.get(&id).is_some_and(|a| a.kind == AdtKind::Enum)
+    }
+
+    /// Whether a place is a local by itself, not a part of one.
+    fn whole_local(&self, e: Node<'r>) -> bool {
+        let mut inner = e;
+        while inner.kind() == K::ParenExpr
+            && let Some(of) = first_expr(inner)
+        {
+            inner = of;
+        }
+        inner.kind() == K::PathExpr
     }
 
     fn match_expr(&mut self, n: Node<'r>, exp: Option<&Exp<'r>>, at_result: bool) -> Ty {

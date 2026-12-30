@@ -6,5 +6,6 @@ error[P0312]: cannot prove the function's guarantee at this return
   |                                                                      ^ here
   |
   = the function promises `gives(@(related<T>(x,r)))`
+  = nothing in scope proves `related(x, x)`
 help: Prove the guarantee before returning or supply its proof at the return.
 
