@@ -10163,6 +10163,7 @@ fn check_local(
     plan: BodySchedule<'_>,
     mut dependencies: Option<&mut Dependencies>,
 ) -> Chk<Answers> {
+    const JOBS_PER_STORE: usize = 64;
     let tracking = dependencies.is_some();
     let mut record = |name: &str, reads: BodyReads| {
         if !reads.is_empty()
@@ -10190,10 +10191,12 @@ fn check_local(
         // A small serial pass can fill directly in the caller's store.
         // When distinct instantiations keep growing that store, check
         // the remaining jobs on the same worker in bounded batches.
-        // Only their solutions should outlive those batches. A session
-        // recording dependencies keeps its existing lineage throughout.
+        // Only their solutions should outlive those batches. Keep a
+        // short tail here: setting up a worker for less than a batch
+        // loses the caller's caches without amortizing the new store.
+        // Dependency recording keeps its existing lineage throughout.
         let start = st.counts().places;
-        for job in pending.by_ref() {
+        while let Some(job) = pending.next() {
             if job.checked {
                 continue;
             }
@@ -10205,7 +10208,7 @@ fn check_local(
             if !fills.is_empty() {
                 out.push((job.slot, fills));
             }
-            if !tracking && st.counts().places - start >= 8192 {
+            if !tracking && pending.len() >= JOBS_PER_STORE && st.counts().places - start >= 8192 {
                 break;
             }
         }
@@ -10264,7 +10267,7 @@ fn check_local(
                 // same closed dictionaries. Each job still rescopes
                 // the kernel and checks its own terms. Tracking needs
                 // the exact reads of each body, so keep it isolated.
-                let batch = if tracking { 1 } else { 64 };
+                let batch = if tracking { 1 } else { JOBS_PER_STORE };
                 let mut local = Store::over_sealed(shared.clone());
                 let start = local.counts().places;
                 let mut jobs_in_store = 0;
