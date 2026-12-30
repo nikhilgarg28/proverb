@@ -2529,6 +2529,13 @@ after a 1. -/
 def modesNumber (ms : List Mode) : Nat :=
   ms.foldl (fun n m => 3 * n + (match m with | .val => 0 | .shr => 1 | .mut => 2)) 1
 
+/-- Arrays and tuples inherit an ownership class from every component.
+Their finite syntax can be traversed independently of declaration expansion. -/
+def structuralClass (leaf : Ty → Bool) : Ty → Bool
+  | .array t _ => structuralClass leaf t
+  | .tuple ts _ => ts.all (structuralClass leaf)
+  | t => leaf t
+
 mutual
 /-- Instantiate an associated type's declared bounds at a particular receiver. -/
 partial def assocRequirements (P : Program) (t : TraitDecl) (N : String) (recv : Ty)
@@ -2746,13 +2753,6 @@ partial def Program.boundAlong (P : Program) (recv : Ty) (k : Nat) (via : List N
     let types := ("Self", recv) :: t.params.zip c.args
     let S := S.substAt types (paramRenaming types)
     pure { S with indices := S.indices.map (KTm.subst ι) }) b
-
-/-- Arrays and tuples inherit an ownership class from every component.
-Their finite syntax can be traversed independently of declaration expansion. -/
-partial def structuralClass (leaf : Ty → Bool) : Ty → Bool
-  | .array t _ => structuralClass leaf t
-  | .tuple ts _ => ts.all (structuralClass leaf)
-  | t => leaf t
 
 /-- A value of the type may be discarded with no action (`core.ctx`'s
 *plain*): a primitive, a pointer, a function pointer, a proof or a logical
