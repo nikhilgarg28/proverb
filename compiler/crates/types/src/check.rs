@@ -10436,7 +10436,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
             "begin" | "end" => &["period"],
             _ => return false,
         };
-        if !items.iter().any(|item| self.cx.reader.is_lang(interface, item)) {
+        if !items
+            .iter()
+            .any(|item| self.cx.reader.is_lang(interface, item))
+        {
             return false;
         }
         let (message, label) = match member {

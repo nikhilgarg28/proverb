@@ -840,6 +840,26 @@ pub struct LogicGeneric {
     pub bounds: Vec<(String, Vec<String>)>,
 }
 
+/// The logical parameters of `n`, an associated type of `iface`, where a
+/// `where` bound of its trait hides it.
+fn where_index<'e>(env: &'e Env, iface: &Interface, n: &str) -> Option<&'e [(String, IndexOver)]> {
+    iface.wheres.iter().enumerate().find_map(|(k, w)| {
+        let j = env.interfaces.get(&w.r#trait)?;
+        j.index_at
+            .iter()
+            .find(|(m, _)| where_assoc(k, m) == n)
+            .map(|(_, over)| over.as_slice())
+    })
+}
+
+/// What a logical parameter of an associated type is over.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+enum IndexOver {
+    Receiver,
+    /// The trait's parameter at this position after the receiver.
+    Argument(usize),
+}
+
 /// A trait's logical members as Core's interface (`TraitDecl.dictTy`): a
 /// logical structure `name` over the receiver `Self`, the trait's
 /// parameters and its associated types (named as Core names a bound's,
@@ -875,6 +895,12 @@ pub struct Interface {
     /// them (`gen.assoc`).
     #[serde(default)]
     families: BTreeMap<String, c::TmTree>,
+    /// What each logical parameter of an associated type is over, for those
+    /// that are over the trait's receiver or a parameter (`gen.assoc`). A
+    /// `where` bound on the trait hides the associated type, and Core is told
+    /// its parameters at the bound's types.
+    #[serde(default)]
+    index_at: BTreeMap<String, Vec<(String, IndexOver)>>,
     #[serde(skip)]
     projections: Projections,
 }
@@ -3878,19 +3904,34 @@ fn elaborate_with_reads(
                     .map(|a| (&a.name).into())
                     .collect(),
                 // an associated type's own logical parameters (`gen.assoc`)
-                assoc_params: tr
-                    .assoc_decls
-                    .iter()
-                    .filter(|a| !a.indices.is_empty())
-                    .map(|a| {
+                assoc_params: {
+                    let mut all = vec![];
+                    for a in tr.assoc_decls.iter().filter(|a| !a.indices.is_empty()) {
                         let params = a
                             .indices
                             .iter()
                             .map(|(x, ty)| Ok((x.clone(), tys.ty(st, d.node, *ty)?)))
                             .collect::<R<Vec<_>>>()?;
-                        Ok(((&a.name).into(), params))
-                    })
-                    .collect::<R<_>>()?,
+                        all.push(((&a.name).into(), params));
+                    }
+                    for (k, w) in tr.wheres.iter().enumerate() {
+                        let Some(j) = env.interfaces.get(d.path_of(w.bound.r#trait)) else {
+                            continue;
+                        };
+                        for (n, over) in &j.index_at {
+                            let mut params = vec![];
+                            for (x, over) in over {
+                                let ty = match over {
+                                    IndexOver::Receiver => w.ty,
+                                    IndexOver::Argument(i) => w.bound.args[*i],
+                                };
+                                params.push((x.clone(), tys.ty(st, d.node, ty)?));
+                            }
+                            all.push((where_assoc(k, n).into(), params));
+                        }
+                    }
+                    all
+                },
                 members: vec![],
                 defaults: vec![],
             };
@@ -4055,7 +4096,29 @@ fn elaborate_with_reads(
                         let of_super = super_assoc(n).and_then(|(s, m)| super_type(d, i, s, m));
                         let ty = match of_super {
                             Some(u) => tys.ty(st, d.node, u)?,
-                            None => logical_ty(st, &m, c::Form::Plain),
+                            // one that a `where` bound hides and that has
+                            // logical parameters is its value over them, as
+                            // any other is (`gen.assoc`)
+                            None => match where_index(env, iface, n) {
+                                Some(over) => {
+                                    let binders: Vec<String> =
+                                        over.iter().map(|(x, _)| format!("{n}::{x}")).collect();
+                                    let mut body = m.clone();
+                                    for x in &binders {
+                                        let c::TmTree::Lam { body: inner, .. } = &body else {
+                                            return unsupported(
+                                                d.node,
+                                                "an associated type with these parameters \
+                                                 behind a `where` bound",
+                                            );
+                                        };
+                                        body = holes::instantiate(inner, &c::tree::var(x));
+                                    }
+                                    assoc_binders.push((c::Name::new(n), binders));
+                                    logical_ty(st, &body, c::Form::Plain)
+                                }
+                                None => logical_ty(st, &m, c::Form::Plain),
+                            },
                         };
                         assoc_tys.push((c::Name::new(n), ty));
                     }
@@ -4473,6 +4536,21 @@ fn build_interface(
         wheres: vec![],
         supers: vec![],
         families,
+        index_at: tr
+            .assoc_decls
+            .iter()
+            .filter(|a| !a.indices.is_empty())
+            .filter_map(|a| {
+                let over = a.indices.iter().map(|(x, ty)| match d.ty(*ty) {
+                    t::Ty::Param(p) if p == "Self" => Some((x.clone(), IndexOver::Receiver)),
+                    t::Ty::Param(p) => (tr.type_params.iter())
+                        .position(|q| q.name == *p)
+                        .map(|i| (x.clone(), IndexOver::Argument(i))),
+                    _ => None,
+                });
+                Some((a.name.clone(), over.collect::<Option<Vec<_>>>()?))
+            })
+            .collect(),
         projections: Projections::default(),
     };
     let built = (|| -> Option<()> {
