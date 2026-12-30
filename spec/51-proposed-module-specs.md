@@ -169,7 +169,9 @@ with the same names and types, so that a listed field's type refers only
 to listed fields. The other fields are private to the module.
 The attributes of the declaration (derives and classes) are written in the
 spec and checked against the whole struct; writing them again in the
-implementation is an error.
+implementation is an error. *(RFC 0212, not built)* `#[spare(..)]` for a field
+that the spec doesn't list is written in the implementation
+(`layout.spare.declare`).
 
 Outside the module such a struct is a struct with private fields, and
 nothing more is hidden. Its model is the structural model with those

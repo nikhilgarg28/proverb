@@ -1,0 +1,17 @@
+{
+  "question": "Is a variant left out because its proof field is false?",
+  "spec": [
+    "layout.enum.absent"
+  ],
+  "rfc": "0212",
+  "issue": "issues/spare-values.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use foundation::mem::layout_size;\n\nstruct No { n: u8, no: @(n < n) }\nenum Odd { A(u8), B(No) }\n\nlogic fn odd() -> @(layout_size<Odd>() === 1) { _ }\n\nfn main() -> u32 { 0 }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "cannot prove"
+  }
+}
