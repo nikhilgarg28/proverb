@@ -65,6 +65,8 @@ impl<k: Lifetime, T: ?Discard + ?Send> Iterator for Refs<k, Ref<k, [T]>> {
 
     type Needs = Alive<k>;
 
+    type NeedsMut = ();
+
     logic fn step(b: ModelOf<Self>, item: ModelOf<Option<Ref<k, T>>>, a: ModelOf<Self>) -> Prop {
         b.source === a.source && b.pos <= a.pos
             && match item {
@@ -90,7 +92,7 @@ impl<k: Lifetime, T: ?Discard + ?Send> Iterator for Refs<k, Ref<k, [T]>> {
     ) -> @(unfold!(Self::within(o, a)));
 
     fn next(&mut self) -> (item: Option<Ref<k, T>>)
-        needs(&Alive<k>)
+        needs(&Alive<k>, &mut ())
         gives(@(unfold!(Self::step(self, item, final!(self)))));
 }
 
@@ -117,7 +119,9 @@ impl<k: Lifetime, T: ?Discard + ?Send> Generate for Refs<k, Ref<k, [T]>> {
 
     type Needs = Alive<k>;
 
-    fn generate(&mut self) -> Option<Ref<k, T>> needs(&Alive<k>);
+    type NeedsMut = ();
+
+    fn generate(&mut self) -> Option<Ref<k, T>> needs(&Alive<k>, &mut ());
 }
 
 // Splitting consumes the handle. Put only the suffix back, retaining the
@@ -176,7 +180,9 @@ impl<k: Lifetime, T: ?Discard + ?Send> Generate for RefsMut<k, RefMut<k, [T]>> {
 
     type Needs = Alive<k>;
 
-    fn generate(&mut self) -> Option<RefMut<k, T>> needs(&Alive<k>);
+    type NeedsMut = ();
+
+    fn generate(&mut self) -> Option<RefMut<k, T>> needs(&Alive<k>, &mut ());
 }
 
 impl<k: Lifetime, T: ?Discard + ?Send> Iter<
@@ -211,14 +217,16 @@ impl<k: Lifetime, A: ?Send, F: ?Send> Model for Scoped<k, A, F> {
     }
 }
 
-impl<k: Lifetime, A: ?Send, F: ?Send + Generate<Output = A, Needs = Alive<k>>> Iterator for Scoped<
-    k,
-    A,
-    F,
-> {
+impl<
+    k: Lifetime,
+    A: ?Send,
+    F: ?Send + Generate<Output = A, Needs = Alive<k>, NeedsMut = ()>,
+> Iterator for Scoped<k, A, F> {
     type Item = A;
 
     type Needs = Alive<k>;
+
+    type NeedsMut = ();
 
     logic fn step(b: ModelOf<Self>, item: ModelOf<Option<A>>, a: ModelOf<Self>) -> Prop {
         ((b.done === true) ==> (a.done === true)) && ((b.done === true) ==> (a === b))
@@ -244,11 +252,15 @@ impl<k: Lifetime, A: ?Send, F: ?Send + Generate<Output = A, Needs = Alive<k>>> I
     ) -> @(unfold!(Self::within(o, a)));
 
     fn next(&mut self) -> (item: Option<A>)
-        needs(&Alive<k>)
+        needs(&Alive<k>, &mut ())
         gives(@(unfold!(Self::step(self, item, final!(self)))));
 }
 
-impl<k: Lifetime, A: ?Send, F: ?Send + Generate<Output = A, Needs = Alive<k>>> Scoped<k, A, F> {
+impl<
+    k: Lifetime,
+    A: ?Send,
+    F: ?Send + Generate<Output = A, Needs = Alive<k>, NeedsMut = ()>,
+> Scoped<k, A, F> {
     pub logic fn explain_step(
         b: ModelOf<Self>,
         item: ModelOf<Option<A>>,
@@ -302,7 +314,9 @@ impl<k: Lifetime, T: ?Discard + ?Send> Generate for Views<k, Ref<k, [T]>> {
 
     type Needs = Alive<k>;
 
-    fn generate(&mut self) -> Option<Ref<k, [T]>> needs(&Alive<k>);
+    type NeedsMut = ();
+
+    fn generate(&mut self) -> Option<Ref<k, [T]>> needs(&Alive<k>, &mut ());
 }
 
 // Only the unyielded part is held by the exclusive cursor.
@@ -319,7 +333,9 @@ impl<k: Lifetime, T: ?Discard + ?Send> Generate for ViewsMut<k, RefMut<k, [T]>> 
 
     type Needs = Alive<k>;
 
-    fn generate(&mut self) -> Option<RefMut<k, [T]>> needs(&Alive<k>);
+    type NeedsMut = ();
+
+    fn generate(&mut self) -> Option<RefMut<k, [T]>> needs(&Alive<k>, &mut ());
 }
 
 pub struct Groups<k: Lifetime, R: ?Send, F: ?Send> {
@@ -332,33 +348,38 @@ pub struct Groups<k: Lifetime, R: ?Send, F: ?Send> {
 }
 
 impl<k: Lifetime, T: ?Send> Ref<k, [T]> {
-    pub fn split<F: ?Send + Predicate<T, Needs = ()>>(self, predicate: F) -> (
+    pub fn split<F: ?Send + Predicate<T, Needs = (), NeedsMut = ()>>(self, predicate: F) -> (
         it: Iter<Scoped<k, Ref<k, [T]>, Groups<k, Ref<k, [T]>, F>>, Ref<k, [T]>>,
     )
         gives(@(model!(it).source.done === false));
 
-    pub fn rsplit<F: ?Send + Predicate<T, Needs = ()>>(self, predicate: F) -> (
+    pub fn rsplit<F: ?Send + Predicate<T, Needs = (), NeedsMut = ()>>(self, predicate: F) -> (
         it: Iter<Scoped<k, Ref<k, [T]>, Groups<k, Ref<k, [T]>, F>>, Ref<k, [T]>>,
     )
         gives(@(model!(it).source.done === false));
 
-    pub fn split_inclusive<F: ?Send + Predicate<T, Needs = ()>>(self, predicate: F) -> (
-        it: Iter<Scoped<k, Ref<k, [T]>, Groups<k, Ref<k, [T]>, F>>, Ref<k, [T]>>,
-    )
+    pub fn split_inclusive<F: ?Send + Predicate<T, Needs = (), NeedsMut = ()>>(
+        self,
+        predicate: F,
+    ) -> (it: Iter<Scoped<k, Ref<k, [T]>, Groups<k, Ref<k, [T]>, F>>, Ref<k, [T]>>)
         gives(@(model!(it).source.done === false));
 
-    pub fn splitn<F: ?Send + Predicate<T, Needs = ()>>(self, count: usize, predicate: F) -> (
-        it: Iter<Scoped<k, Ref<k, [T]>, Groups<k, Ref<k, [T]>, F>>, Ref<k, [T]>>,
-    )
+    pub fn splitn<F: ?Send + Predicate<T, Needs = (), NeedsMut = ()>>(
+        self,
+        count: usize,
+        predicate: F,
+    ) -> (it: Iter<Scoped<k, Ref<k, [T]>, Groups<k, Ref<k, [T]>, F>>, Ref<k, [T]>>)
         gives(@(model!(it).source.done === false));
 
-    pub fn rsplitn<F: ?Send + Predicate<T, Needs = ()>>(self, count: usize, predicate: F) -> (
-        it: Iter<Scoped<k, Ref<k, [T]>, Groups<k, Ref<k, [T]>, F>>, Ref<k, [T]>>,
-    )
+    pub fn rsplitn<F: ?Send + Predicate<T, Needs = (), NeedsMut = ()>>(
+        self,
+        count: usize,
+        predicate: F,
+    ) -> (it: Iter<Scoped<k, Ref<k, [T]>, Groups<k, Ref<k, [T]>, F>>, Ref<k, [T]>>)
         gives(@(model!(it).source.done === false));
 }
 
-impl<k: Lifetime, T: ?Send, F: ?Send + Predicate<T, Needs = ()>> Generate for Groups<
+impl<k: Lifetime, T: ?Send, F: ?Send + Predicate<T, Needs = (), NeedsMut = ()>> Generate for Groups<
     k,
     Ref<k, [T]>,
     F,
@@ -367,37 +388,44 @@ impl<k: Lifetime, T: ?Send, F: ?Send + Predicate<T, Needs = ()>> Generate for Gr
 
     type Needs = Alive<k>;
 
-    fn generate(&mut self) -> Option<Ref<k, [T]>> needs(&Alive<k>);
+    type NeedsMut = ();
+
+    fn generate(&mut self) -> Option<Ref<k, [T]>> needs(&Alive<k>, &mut ());
 }
 
 impl<k: Lifetime, T: ?Send> RefMut<k, [T]> {
-    pub fn split_mut<F: ?Send + Predicate<T, Needs = ()>>(self, predicate: F) -> (
+    pub fn split_mut<F: ?Send + Predicate<T, Needs = (), NeedsMut = ()>>(self, predicate: F) -> (
         it: Iter<Scoped<k, RefMut<k, [T]>, Groups<k, RefMut<k, [T]>, F>>, RefMut<k, [T]>>,
     )
         gives(@(model!(it).source.done === false));
 
-    pub fn rsplit_mut<F: ?Send + Predicate<T, Needs = ()>>(self, predicate: F) -> (
+    pub fn rsplit_mut<F: ?Send + Predicate<T, Needs = (), NeedsMut = ()>>(self, predicate: F) -> (
         it: Iter<Scoped<k, RefMut<k, [T]>, Groups<k, RefMut<k, [T]>, F>>, RefMut<k, [T]>>,
     )
         gives(@(model!(it).source.done === false));
 
-    pub fn split_inclusive_mut<F: ?Send + Predicate<T, Needs = ()>>(self, predicate: F) -> (
-        it: Iter<Scoped<k, RefMut<k, [T]>, Groups<k, RefMut<k, [T]>, F>>, RefMut<k, [T]>>,
-    )
+    pub fn split_inclusive_mut<F: ?Send + Predicate<T, Needs = (), NeedsMut = ()>>(
+        self,
+        predicate: F,
+    ) -> (it: Iter<Scoped<k, RefMut<k, [T]>, Groups<k, RefMut<k, [T]>, F>>, RefMut<k, [T]>>)
         gives(@(model!(it).source.done === false));
 
-    pub fn splitn_mut<F: ?Send + Predicate<T, Needs = ()>>(self, count: usize, predicate: F) -> (
-        it: Iter<Scoped<k, RefMut<k, [T]>, Groups<k, RefMut<k, [T]>, F>>, RefMut<k, [T]>>,
-    )
+    pub fn splitn_mut<F: ?Send + Predicate<T, Needs = (), NeedsMut = ()>>(
+        self,
+        count: usize,
+        predicate: F,
+    ) -> (it: Iter<Scoped<k, RefMut<k, [T]>, Groups<k, RefMut<k, [T]>, F>>, RefMut<k, [T]>>)
         gives(@(model!(it).source.done === false));
 
-    pub fn rsplitn_mut<F: ?Send + Predicate<T, Needs = ()>>(self, count: usize, predicate: F) -> (
-        it: Iter<Scoped<k, RefMut<k, [T]>, Groups<k, RefMut<k, [T]>, F>>, RefMut<k, [T]>>,
-    )
+    pub fn rsplitn_mut<F: ?Send + Predicate<T, Needs = (), NeedsMut = ()>>(
+        self,
+        count: usize,
+        predicate: F,
+    ) -> (it: Iter<Scoped<k, RefMut<k, [T]>, Groups<k, RefMut<k, [T]>, F>>, RefMut<k, [T]>>)
         gives(@(model!(it).source.done === false));
 }
 
-impl<k: Lifetime, T: ?Send, F: ?Send + Predicate<T, Needs = ()>> Generate for Groups<
+impl<k: Lifetime, T: ?Send, F: ?Send + Predicate<T, Needs = (), NeedsMut = ()>> Generate for Groups<
     k,
     RefMut<k, [T]>,
     F,
@@ -406,7 +434,9 @@ impl<k: Lifetime, T: ?Send, F: ?Send + Predicate<T, Needs = ()>> Generate for Gr
 
     type Needs = Alive<k>;
 
-    fn generate(&mut self) -> Option<RefMut<k, [T]>> needs(&Alive<k>);
+    type NeedsMut = ();
+
+    fn generate(&mut self) -> Option<RefMut<k, [T]>> needs(&Alive<k>, &mut ());
 }
 
 // A slot permits moving the remaining handle out before partitioning it.
@@ -465,7 +495,9 @@ impl<k: Lifetime, T: ?Discard + ?Send, F: ?Send + Adjacent<T>> Generate for Runs
 
     type Needs = Alive<k>;
 
-    fn generate(&mut self) -> Option<Ref<k, [T]>> needs(&Alive<k>);
+    type NeedsMut = ();
+
+    fn generate(&mut self) -> Option<Ref<k, [T]>> needs(&Alive<k>, &mut ());
 }
 
 impl<k: Lifetime, T: ?Discard + ?Send, F: ?Send + Adjacent<T>> Generate for Runs<
@@ -477,7 +509,9 @@ impl<k: Lifetime, T: ?Discard + ?Send, F: ?Send + Adjacent<T>> Generate for Runs
 
     type Needs = Alive<k>;
 
-    fn generate(&mut self) -> Option<RefMut<k, [T]>> needs(&Alive<k>);
+    type NeedsMut = ();
+
+    fn generate(&mut self) -> Option<RefMut<k, [T]>> needs(&Alive<k>, &mut ());
 }
 
 // The shared cursor can read the original short end at any position.

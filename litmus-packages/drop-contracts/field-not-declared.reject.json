@@ -12,6 +12,6 @@
   },
   "error": {
     "path": "app/main.prvb",
-    "contains": "has a field that is not `Discard`"
+    "contains": "neither declares `!Discard` nor implements"
   }
 }

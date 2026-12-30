@@ -14,7 +14,7 @@ use std::perm::{Abort, Heap};
 use std::vec::Vec;
 
 // Lists of growing length, written into and read back.
-fn fill<A: ?Discard + Allocator>(count: u32) -> u32 needs(&Heap, &Abort, alloc: &mut A) {
+fn fill<A: ?Discard + Allocator>(count: u32) -> u32 needs(&Heap, &Abort, alloc: &mut A, &A::Needs, &mut A::NeedsMut) {
     let mut list: Vec<u32, A> = Vec::new();
     let mut i: u32 = 0;
     while i < count {

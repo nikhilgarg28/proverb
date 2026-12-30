@@ -1,0 +1,38 @@
+// `Merged` only says what an entry borrows, and an associated type `Needs` or
+// `NeedsMut` may be one: neither stands where a value would (`perm.merged`).
+use std::perm::{Fungible, Merged};
+
+#[derive(Phantom, Fungible)]
+pub struct Journal { _seal: () }
+
+#[derive(Phantom, Fungible)]
+pub struct Cache { _seal: () }
+
+pub trait Source {
+    type NeedsMut: ?Discard + Fungible;
+    fn next(&self) -> u32 needs(&mut Self::NeedsMut);
+}
+
+pub struct Wrapped { both: (Journal, Merged<Journal, Cache>) }
+
+pub enum Either { Neither, Both(Merged<Journal, Cache>) }
+
+pub struct Pair<A: ?Discard> { a: A }
+
+pub fn taken(m: Merged<Journal, Cache>) {}
+pub fn entry<S: Source>(s: &S) needs(S::NeedsMut) {}
+pub fn given(j: &mut Journal) -> Merged<Journal, Cache> { given(&mut j) }
+pub fn argument<S: Source>(s: &S, p: &Pair<S::NeedsMut>) {}
+
+fn generic<N: ?Discard>(n: &mut N) {}
+pub fn inferred(m: &mut Merged<Journal, Cache>) { generic(&mut m); }
+pub fn written<S: Source>(n: &mut S::NeedsMut) { generic<S::NeedsMut>(&mut n); }
+
+// a type that is known has values, whatever the member is called
+pub struct Known {}
+impl Source for Known {
+    type NeedsMut = Journal;
+    fn next(&self) -> u32 needs(&mut Journal) { 1 }
+}
+pub fn known(j: <Known as Source>::NeedsMut) -> Journal { j }
+pub fn borrowed<S: Source>(s: &S, n: &mut S::NeedsMut, m: &mut Merged<Journal, S::NeedsMut>) {}

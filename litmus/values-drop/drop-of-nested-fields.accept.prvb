@@ -3,20 +3,29 @@
 
 struct Seal { n: u32 }
 impl Drop for Seal {
-    fn drop(&mut self) { }
+    type Needs = ();
+    type NeedsMut = ();
+    type Gives = ();
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { }
 }
 struct Page { front: Seal, back: Seal, n: u32 }
 
 struct Left { page: Page, pair: (Seal, u32) }
 impl Drop for Left {
-    fn drop(&mut self) { }                                   // both fields are dropped after this
+    type Needs = ();
+    type NeedsMut = ();
+    type Gives = ();
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { }                                   // both fields are dropped after this
 }
 
 fn spend(s: Seal) -> u32 { s.n }
 
 struct Taken { page: Page, pair: (Seal, Page) }
 impl Drop for Taken {
-    fn drop(&mut self) {
+    type Needs = ();
+    type NeedsMut = ();
+    type Gives = ();
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {
         let _ = spend(self.page.front);                      // `self.page.back` is dropped after this
         let _ = spend(self.pair.1.back);
     }

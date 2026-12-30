@@ -4,7 +4,7 @@
 
 use std::iter::Iterator;
 
-fn nonempty<I: Iterator>(it: &mut I) -> bool needs(&I::Needs) {
+fn nonempty<I: Iterator>(it: &mut I) -> bool needs(&I::Needs, &mut I::NeedsMut) {
     let x = it.next();
     prove!(x !== None);                 //~ error[P0312]: cannot prove
     true

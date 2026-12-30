@@ -93,6 +93,8 @@ pub enum Rule {
     CheckPrim,
     #[serde(rename = "core.check.bound")]
     CheckBound,
+    #[serde(rename = "core.check.merged")]
+    CheckMerged,
     #[serde(rename = "core.check.place-tuple")]
     CheckPlaceTuple,
     #[serde(rename = "core.check.put")]
@@ -204,6 +206,7 @@ impl Rule {
             Rule::CheckPack => "core.check.pack",
             Rule::CheckPrim => "core.check.prim",
             Rule::CheckBound => "core.check.bound",
+            Rule::CheckMerged => "core.check.merged",
             Rule::CheckPlaceTuple => "core.check.place-tuple",
             Rule::CheckPut => "core.check.put",
             Rule::CheckRelease => "core.check.release",

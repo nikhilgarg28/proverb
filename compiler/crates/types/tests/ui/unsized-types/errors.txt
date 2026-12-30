@@ -1,0 +1,100 @@
+error[P0216]: `Wrapped` has a linear field `both`, and neither declares `!Discard` nor implements `Drop`
+  --> app/main.prvb:16:22
+   |
+16 | pub struct Wrapped { both: (Journal, Merged<Journal, Cache>) }
+   |                      ^^^^ `(Journal, Merged<Journal, Cache>)` must be used exactly once
+   |
+   = a value of a linear type cannot be dropped, so neither can one that holds it unless its `Drop` consumes it; linearity is not inferred from fields
+help: declare `Wrapped` linear too
+   |
+16 | #[derive(!Discard)]
+   | pub struct Wrapped { both: (Journal, Merged<Journal, Cache>) }
+help: or implement `Drop` for `Wrapped` and consume `both` there
+
+error[P0263]: `Merged<Journal, Cache>` is an unsized type, so it can't be the type of a field
+  --> app/main.prvb:16:22
+   |
+16 | pub struct Wrapped { both: (Journal, Merged<Journal, Cache>) }
+   |                      ^^^^ a `Merged` only says what is borrowed, and has no values
+help: borrow it with `&mut` or `&`, in a parameter or a `needs` entry
+
+error[P0216]: `Either` holds a linear value in its variant `Both`, and neither declares `!Discard` nor implements `Drop`
+  --> app/main.prvb:18:28
+   |
+18 | pub enum Either { Neither, Both(Merged<Journal, Cache>) }
+   |                            ^^^^ `Merged<Journal, Cache>` must be used exactly once
+   |
+   = a value of a linear type cannot be dropped, so neither can one that holds it unless its `Drop` consumes it; linearity is not inferred from fields
+help: declare `Either` linear too
+   |
+18 | #[derive(!Discard)]
+   | pub enum Either { Neither, Both(Merged<Journal, Cache>) }
+help: or implement `Drop` for `Either` and consume `Both` there
+
+error[P0263]: `Merged<Journal, Cache>` is an unsized type, so it can't be what a variant holds
+  --> app/main.prvb:18:28
+   |
+18 | pub enum Either { Neither, Both(Merged<Journal, Cache>) }
+   |                            ^^^^ a `Merged` only says what is borrowed, and has no values
+help: borrow it with `&mut` or `&`, in a parameter or a `needs` entry
+
+error[P0263]: `Merged<Journal, Cache>` is an unsized type, so it can't be taken by value
+  --> app/main.prvb:22:17
+   |
+22 | pub fn taken(m: Merged<Journal, Cache>) {}
+   |                 ^^^^^^^^^^^^^^^^^^^^^^ a `Merged` only says what is borrowed, and has no values
+help: borrow it with `&mut` or `&`, in a parameter or a `needs` entry
+
+error[P0263]: `<S as Source>::NeedsMut` may be an unsized type, so it can't be taken by value
+  --> app/main.prvb:23:38
+   |
+23 | pub fn entry<S: Source>(s: &S) needs(S::NeedsMut) {}
+   |                                      ^^^^^^^^^^^ an implementation may choose an unsized type for `<S as Source>::NeedsMut`
+help: borrow it with `&mut` or `&`, in a parameter or a `needs` entry
+
+error[P0263]: `Merged<Journal, Cache>` is an unsized type, so it can't be a result
+  --> app/main.prvb:24:34
+   |
+24 | pub fn given(j: &mut Journal) -> Merged<Journal, Cache> { given(&mut j) }
+   |                                  ^^^^^^^^^^^^^^^^^^^^^^ a `Merged` only says what is borrowed, and has no values
+help: borrow it with `&mut` or `&`, in a parameter or a `needs` entry
+
+error[P0263]: `<S as Source>::NeedsMut` may be an unsized type, so it can't be a type argument
+  --> app/main.prvb:25:38
+   |
+25 | pub fn argument<S: Source>(s: &S, p: &Pair<S::NeedsMut>) {}
+   |                                      ^^^^^^^^^^^^^^^^^^ an implementation may choose an unsized type for `<S as Source>::NeedsMut`
+help: borrow it with `&mut` or `&`, in a parameter or a `needs` entry
+
+error[P0263]: `Merged<Journal, Cache>` is an unsized type, so it can't be given for the type parameter `N`
+  --> app/main.prvb:28:51
+   |
+28 | pub fn inferred(m: &mut Merged<Journal, Cache>) { generic(&mut m); }
+   |                                                   ^^^^^^^^^^^^^^^ a `Merged` only says what is borrowed, and has no values
+help: borrow it with `&mut` or `&`, in a parameter or a `needs` entry
+
+error[P0263]: `<S as Source>::NeedsMut` may be an unsized type, so it can't be given for the type parameter `N`
+  --> app/main.prvb:29:50
+   |
+29 | pub fn written<S: Source>(n: &mut S::NeedsMut) { generic<S::NeedsMut>(&mut n); }
+   |                                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ an implementation may choose an unsized type for `<S as Source>::NeedsMut`
+help: borrow it with `&mut` or `&`, in a parameter or a `needs` entry
+
+warning[W0002]: the parameter `s` is never used
+  --> app/main.prvb:38:28
+   |
+38 | pub fn borrowed<S: Source>(s: &S, n: &mut S::NeedsMut, m: &mut Merged<Journal, S::NeedsMut>) {}
+   |                            ^ unused parameter
+help: begin its name with `_` if callers must still pass it, or remove it
+   |
+38 | pub fn borrowed<S: Source>(_s: &S, n: &mut S::NeedsMut, m: &mut Merged<Journal, S::NeedsMut>) {}
+
+warning[W0002]: the parameter `n` is never used
+  --> app/main.prvb:38:35
+   |
+38 | pub fn borrowed<S: Source>(s: &S, n: &mut S::NeedsMut, m: &mut Merged<Journal, S::NeedsMut>) {}
+   |                                   ^ unused parameter
+help: begin its name with `_` if callers must still pass it, or remove it
+   |
+38 | pub fn borrowed<S: Source>(s: &S, _n: &mut S::NeedsMut, m: &mut Merged<Journal, S::NeedsMut>) {}
+

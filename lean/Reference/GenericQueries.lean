@@ -406,16 +406,24 @@ private def readData (w : World) (key : String) : Build Unit := do
     | _ => false
   if a.kind == "UnionItem" || a.fields.any (fun fl => fl.logical && !holdsNothing fl) then
     throw "unrepresented data class dependencies"
-  -- a type that implements `Drop` is `Discard` whatever its fields are
-  -- (`values.drop.discharges`); its `Drop` holds at every instance, since it
-  -- is written at the type's own parameters and bounds
-  let drops := (w.lang.get? "drop").any fun drop => (w.implSites.getD drop #[]).any fun (fi,n) =>
+  -- a type whose own `drop` asks for nothing and gives nothing is `Discard`
+  -- whatever its fields are, and with any other it is not
+  -- (`values.drop.discard`); its `Drop` holds at every instance, since it is
+  -- written at the type's own parameters and bounds
+  let own := (w.lang.get? "drop").bind fun drop => (w.implSites.getD drop #[]).find? fun (fi,n) =>
     let f := w.files[fi]!.src
     let sc : TyScope := {file := fi,generics := genericsOf w fi n,selfTy := none}
     ((f.nodes n).filter (fun c => isType (f.kind c)))[1]?.any fun selfNode =>
       match readTy w sc selfNode with
       | .adt owner _ => owner == key
       | _ => false
+  let drops := own.any fun (fi,n) =>
+    let f := w.files[fi]!.src
+    let sc : TyScope := {file := fi,generics := genericsOf w fi n,selfTy := none}
+    let items := (((f.child n "ItemList").map f.nodes).getD #[]).filter (f.kind · == "TypeItem")
+    items.all fun a => ((f.nodes a).find? (fun c => isType (f.kind c))).any fun t =>
+      readTy w sc t matches .tuple []
+  let linear := linear || (own.isSome && !drops)
   let sc : TyScope := {file := a.file,generics := a.generics,selfTy := some (.adt key ((List.range a.generics.size).map Ty.param))}
   if (f.child a.node "Params").isSome then throw "unrepresented data requirements"
   -- `Literal` (`types.class.literal`), `Phantom` (`types.class.phantom`)

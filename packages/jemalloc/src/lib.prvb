@@ -131,6 +131,10 @@ fn give_back<a: Loc, n: Nat>(raw: Raw<a, n>)
 }
 
 impl Allocator for Jemalloc {
+    type Needs = ();
+
+    type NeedsMut = ();
+
     logic fn id() -> Issuer {
         Issuer::Direct(JE)
     }
@@ -143,13 +147,13 @@ impl Allocator for Jemalloc {
             h: @(n === size && raw.ticket.issuer() === Self::id() && raw.bytes.align() >= align),
         ),
     >
-        needs(&Heap, @(size > 0 && is_pow2(align)))
+        needs(&Heap, &Self::Needs, &mut Self::NeedsMut, @(size > 0 && is_pow2(align)))
     {
         reserve(size, align)
     }
 
     fn free<a: Loc, n: Nat>(&mut self, raw: Raw<a, n>)
-        needs(@(n > 0 && raw.ticket.issuer() === Self::id()))
+        needs(&Self::Needs, &mut Self::NeedsMut, @(n > 0 && raw.ticket.issuer() === Self::id()))
     {
         give_back(raw)
     }
