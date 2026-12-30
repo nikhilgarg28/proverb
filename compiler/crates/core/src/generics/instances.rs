@@ -1187,9 +1187,7 @@ impl<'p> Follow<'p> {
         // A `Discard` tuple meets `Drop` through the built-in implementation,
         // as the type checker supplies it (`values.drop.discard`), not
         // through the generated implementation for tuples.
-        if Some(i) == self.kept.drop_trait
-            && head == Head::Tuple
-            && self.discard(recv, scope, FUEL)
+        if Some(i) == self.kept.drop_trait && head == Head::Tuple && self.discard(recv, scope, FUEL)
         {
             let c = self.kept.drop_of_discard.unwrap_or_else(|| {
                 let imp = Arc::new(self.drop_of_discard(i));

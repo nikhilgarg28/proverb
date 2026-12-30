@@ -235,9 +235,11 @@ fn tuple_drops() -> String {
     );
     for n in 1..=TUPLE_ARITY {
         let comma = if n == 1 { "," } else { "" };
-        let merged = (0..n - 1).rev().fold(format!("A{}::NeedsMut", n - 1), |rest, i| {
-            format!("Merged<A{i}::NeedsMut, {rest}>")
-        });
+        let merged = (0..n - 1)
+            .rev()
+            .fold(format!("A{}::NeedsMut", n - 1), |rest, i| {
+                format!("Merged<A{i}::NeedsMut, {rest}>")
+            });
         out.push_str(&format!(
             "\nimpl<{}> Drop for ({}{comma}) {{\n\
              \x20   type Needs = ({}{comma});\n\
