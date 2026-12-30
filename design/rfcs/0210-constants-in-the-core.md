@@ -11,8 +11,8 @@ back. The compiler builds a constant from logic fns, functions and implementatio
 for constants in traits on a decision card on 2026-12-30.
 
 Two rules about the core are replaced, and one rule is added: an initializer in generic code may not name a constant of
-an associated type of a type parameter, see [below](#what-an-initializer-may-no-longer-name). RFC 0138 allowed that. Accepting this RFC
-authorizes the builds in pull requests 918 and 1068.
+an associated type of a type parameter, see [below](#what-an-initializer-may-no-longer-name). RFC 0138 allowed that, and one of its accepted examples becomes a rejected one, so
+this needs Nikhil's decision. Accepting this RFC authorizes the builds in pull requests 918 and 1068.
 
 ## Motivation
 
@@ -81,12 +81,16 @@ impl<C: Int> Int for Wide<C> { const FLAG: bool = !C::Unsigned::FLAG; type Unsig
 impl Int for X { const FLAG: bool = false; type Unsigned = Wide<X>; .. }          // Wide<X>::FLAG would be !Wide<X>::FLAG
 ```
 
-So an initializer in generic code may not name `C::Unsigned::FLAG`. The new rule is `const.impl.projected`. The error is at that name, in the package
-that writes it. Without such names, a model reads only constants that its own type arguments give. Those types are smaller, so
-every value is reached in finitely many steps.
+So an initializer in generic code may not name `C::Unsigned::FLAG`, nor any constant by a path with such a type in it, such as
+`Pad<C::Unsigned>::SIZE`. The new rule is `const.impl.projected`. The error is at that name, in the package that writes it.
+
+Then a model reads constants only of its own type parameters, or of types made from them. The build has to back this up: it starts with a small Lean
+model of implementations and proves there that every constant has a value. If that fails, the rule gets stricter in another RFC before anything
+relies on it. Until then it is an argument on paper.
 
 `C::FLAG`, a function body or a contract that names `C::Unsigned::FLAG`, and `<u32 as Int>::Unsigned::FLAG` all stay allowed. The compiler doesn't support
-`C::Unsigned::FLAG` in an initializer today, so no program that builds stops building.
+`C::Unsigned::FLAG` in an initializer today. It does build some initializers that the rule refuses, where a trait's argument is an associated type:
+`<T as Helper<T::Item>>::H`. None is in std or in the examples.
 
 ### What this leaves open
 
@@ -96,7 +100,10 @@ every value is reached in finitely many steps.
 - **A `Static<T>` handle to a constant of a type parameter**, `S::STEPS` as a `Static<[u32; 2]>`. A function that returns the value
   has no address to give. It is designed with text constants.
 
-Until then the compiler refuses these as not supported.
+- **`size_of<F::Out>()` in an initializer** builds today and is sound while a length in the core is a number. With `[u8; C::LEN]` it could lead back to
+  the constant itself, so the RFC for that has to say what happens to it.
+
+Until then the compiler refuses the first two as not supported.
 
 ## Rules
 
@@ -106,7 +113,7 @@ The proposed text is in [chapter 138](../../spec/138-proposed-constants.md).
 |---|---|
 | `core.syntax.const.item` | `litmus-packages/constants/core-order.accept.json` |
 | `core.check.const.item` | `litmus-packages/constants/own-wrapper.accept.json`, `litmus-packages/constants/core-value-type.reject.json`, `litmus-packages/constants/cycle-through-logic.reject.json` |
-| `const.eval.order` (one sentence says why) | `litmus-packages/constants/own-wrapper.accept.json`, `litmus-packages/constants/cycle-through-logic.reject.json` |
+| `const.eval.order` | `litmus-packages/constants/own-wrapper.accept.json`, `litmus-packages/constants/cycle-through-logic.reject.json` |
 | `const.impl.projected` | `litmus-packages/constants/projected-constant-elsewhere.accept.json`, `litmus-packages/constants/projected-constant.reject.json`, `litmus-packages/constants/projected-constant-default.reject.json`, `litmus-packages/constants/projected-constant-inlined.reject.json` |
 
 `projected-constant.reject` was the accepted example `bound-names-no-constant` of RFC 0138. Its examples `cycle-far-away`, `cycle-through-equal-type`,
@@ -149,5 +156,4 @@ None that blocks the build. One consequence to know: a constant's value stands i
 thousand numbers to be named. If that turns out to be slow, a use can call the constant's function, which changes no program.
 
 Pull requests 918 and 1068 have the pairs, defaults and generic implementations. Not built yet are the replacement of
-constants inside generic implementations (`FRAME` above is refused today) and `const.impl.projected`, which today is a "not supported" error.
-The argument that every value is reached is on paper only.
+constants inside generic implementations (`FRAME` above is refused today), `const.impl.projected`, and the Lean model for it.

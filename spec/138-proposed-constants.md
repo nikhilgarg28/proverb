@@ -72,11 +72,13 @@ impl W<u64> { const K: u32 = 2; }                     // reject: const.impl (`W`
 ```
 
 r[const.impl.projected]
-The initializer of a constant of an implementation, or a trait's default, names no
-constant of an associated type of a type parameter or, in a default, of `Self`,
-as in `C::Unsigned::BITS`. That also holds for what it reaches through other constants that it names. A type parameter that a bound sets equal to an associated type
-counts as one. Function bodies, contracts and types may name such constants,
-and so may an initializer where the implementation is known.
+In the initializer of a constant of an implementation, or of a trait's default, no constant is
+named by a path with an associated type of a type parameter in it or, in a default, of
+`Self`. It counts anywhere in the path: `C::Unsigned::BITS`, `Pad<C::Unsigned>::SIZE` and
+`<Pt as Helper<C::Unsigned>>::H` all have one. A type parameter that a bound sets equal to an
+associated type counts as one. The same holds for the constants of known implementations that the
+initializer names, with the arguments put in. Function bodies, contracts and
+types may name such constants, and so may an initializer where the implementation is known.
 
 ```
 impl<C: Int> Int for Wide<C> { const BITS: u32 = C::BITS; .. }                 // accept
@@ -256,7 +258,7 @@ parameters (`const.impl`, `const.trait`), taken together: what names the
 constant at arguments that name a parameter depends on them. An implementation is
 built from them, and then a requirement by a supertrait or a `where` clause counts
 whatever its trait is. Any other run-time constant is its value in a proof, and
-naming it depends on nothing, since its model names no implementation (`core.check.const.item`).
+naming it depends on nothing, since its model names no implementation apart from the proofs in it (`core.check.const.item`).
 
 ```
 const A: usize = B + 1;
@@ -641,6 +643,7 @@ of that constant's model in its place, with the arguments put in
 (`const.eval.order` makes this end). A constant of an abstract implementation is an opaque term of
 type `Snap<T>`. Models are admitted in one order with the logic fns.
 
-`core.check.trait.acyclic` ([chapter 99](99-proposed-projected-bounds.md)), revised in one point: The
-model of a run-time constant is not a logical member of its trait there. A model that names a constant
-through evidence that an associated type gives is an error in the core (`const.impl.projected`).
+`core.check.trait.acyclic` and `core.check.impl.founded.limit` ([chapter 99](99-proposed-projected-bounds.md))
+do not count the model of a run-time constant as a logical member. An implementation is still built from what the
+proofs in its models name. The core refuses a model whose path to a constant has an associated type in it,
+as `const.impl.projected` says.
