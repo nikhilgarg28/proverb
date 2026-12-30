@@ -32,7 +32,7 @@ These are its steps, and any other is asked for by name, as a strategy
 (`logic.prove.strategy`):
 
 1. Known facts and the form of the goal, in no order that matters:
-   `logic.hole.fact`, `logic.hole.goal`, `logic.hole.ruled-out`,
+   `logic.hole.fact`, `logic.hole.goal`, `logic.hole.equal`, `logic.hole.ruled-out`,
    `logic.hole.length` and `logic.hole.laws`; the first arm of a `match` that no
    fact excludes (`logic.match.rest`); a numeral against a bounded integer
    (`types.logical.snapshot.int`); and two terms that are equal up to written
@@ -62,22 +62,63 @@ The two goals of an `if` are its parts, so this proves nothing twice. A goal
 that only has an `if` inside a value, such as `max(a, b) >= a` opened, is not of
 this form, and a `match` on a value whose constructor is not known is left to the
 programmer. `f(a) === f(b)` may hold where `a === b` does not, so the last row is
-tried after everything else, `linear` included. It opens no definition. It is not
-tried where the type of an argument depends on one that differs, as that of a
-proof about it does: `low(i, a) === low(j, b)`, with `a` a proof about `i`, needs a
-`rewrite` or `g.substitute()`.
+tried after everything else, `linear` included. It opens no definition. An argument
+that is a proof is not compared, so `low(i, a) === low(j, b)` asks only for `i === j`
+where `a` is a proof about `i` and `b` one about `j`. The row is not tried where the
+type of another argument depends on one that differs.
 
 A **known value** is a fact `x === v` where `x` is a variable or a place's model,
 and `v` has no variable or is a constructor applied to terms, as RFC 0039 says. The
-goal and the facts are also read with `v` in place of `x`. No other equation
-rewrites a goal or a fact: `x === y` does not, and `rewrite` and the steps of
-`logic.strategy.steps` do.
+goal and the facts are also read with `v` in place of `x`. What any other equation
+does is said by `logic.hole.equal`.
 
 ```
 logic fn wider(n: Nat, h: @(n <= 5)) -> @(forall |i: Nat| i < n ==> i < 9) { _ }     // accept
 logic fn at(x: Nat, z: Nat, h: @(x === 3)) -> @(x * z <= 3 * z) { _ }                // accept
 logic fn same(x: Nat, y: Nat, z: Nat, h: @(x === y)) -> @(x * z === y * z) { _ }     // accept
-logic fn along(x: Nat, y: Nat, z: Nat, h: @(x === y)) -> @(x * z <= y * z) { _ }     // reject
+logic fn along(x: Nat, y: Nat, z: Nat, h: @(x === y)) -> @(x * z <= y * z) { _ }     // accept: logic.hole.equal
+```
+
+r[logic.hole.equal]
+**Proposed by [RFC 0201](../design/rfcs/0201-equal-terms-are-the-same-to-a-hole.md),
+not accepted yet.**
+Terms that the facts make equal are the same term to a hole. Two terms are the same
+when that follows from these, repeated until there is nothing new:
+
+- A fact `a === b` makes `a` and `b` the same. So do an equation that the other rules
+  read out of a fact and, for two propositions, a fact `p <==> q`.
+- Terms with the same head and the same parts are the same: calls of one logic fn or
+  function value, one operator, one field, one constructor, one `match` or `if`. A
+  part that is a proof is not compared. Where the type of a part that is a value
+  depends on another part, that other part must be the same term as written.
+- Two values made by one constructor that are the same have the same fields. Values
+  made by two constructors are never the same: where the facts make them so, they
+  contradict each other, and that proves any goal.
+- A term is the same as what evaluation makes of it once each of its parts is
+  replaced by a constructor, `bool` or number that it is the same as.
+
+A goal is proved by a fact that is the same as it, and `linear` counts the same
+terms as one unknown. A fact and one that denies it contradict each other also where
+they are only the same up to such terms, as `p(x)` and `!p(y)` do where `x === y`.
+
+Only the terms that occur in the goal, in a fact, or in what those evaluate to take
+part. Three things are not done with an equation:
+
+- No definition is opened by it, except where the equation itself has the opened
+  body in it, as `p(n) === unfold!(p(n))` does.
+- No `forall` fact is used at a value, and nothing inside one is replaced. A `forall`
+  goal is taken apart first (`logic.hole.goal`), so its body does take part.
+- An equation that only `linear` can prove makes no terms the same. One exception is
+  a goal that calls a predicate of which another call is a fact: it asks for the
+  equations of the arguments that differ, as the last row of `logic.hole.goal` does.
+
+```
+fn at(v: &[u32], i: usize, j: usize)
+    needs(@(i === j), @(i < v.len()), @(v[i] < 7)) { prove!(v[j] < 7); }                        // accept
+logic fn carry(p: Nat -> Prop, x: Nat, y: Nat, h: @(p(x)), e: @(x === y)) -> @(p(y)) { _ }       // accept
+logic fn inside(f: Nat -> Nat, y: Nat, z: Nat, e: @(y === z),
+                h: @(forall |x: Nat| f(x) <= y)) -> @(forall |x: Nat| f(x) <= z) { _ }           // reject
+logic fn numbers(f: Nat -> Nat, x: Nat, y: Nat, h: @(x <= y), k: @(y <= x)) -> @(f(x) <= f(y)) { _ } // reject
 ```
 
 r[logic.hole.ruled-out]
@@ -135,16 +176,16 @@ a side that `logic.hole.ruled-out` leaves". It gains: "A fact on `bool` is read 
 `decide!(p) === true` is also the fact `p`, and `decide!(p) === false` the fact `!p`.
 A `bool` that an operation on `bool`s gives, such as `a == b`, is read the same way.
 A fact `a === b` is also the fact `b === a`. A
-goal `a === c` holds when `a === b` and `b === c` are facts for some `b`; this takes
-one step and does not chain. A proposition and its negation, both facts, prove any
+goal `a === c` holds when `a === b` and `b === c` are facts for some `b`, through any
+number of such facts (`logic.hole.equal`). A proposition and its negation, both facts, prove any
 goal." "Each case is searched
 like the hole itself" is removed, and so are the examples `either` and `range`,
 which need two cases.
 
-`logic.eq.use`: after "A hole does not perform general equality rewriting", the
-exceptions gain "putting in a known value, proving `f(a) === f(b)` from `a === b`
-(`logic.hole.goal`), and proving `a === c` from two facts `a === b` and `b === c`
-(`logic.hole.fact`)".
+`logic.eq.use`: "A hole does not perform general equality rewriting", with its
+exceptions, becomes "A hole counts terms that the facts make equal as the same term
+(`logic.hole.equal`). It does not replace a term by another that no fact names, open
+a definition, or use an equation under a `forall` fact".
 
 `logic.hole.narrow`: after "A hole runs the strategy `check` and no other" it gains
 "The list of its steps is closed: a step is added only by a rule, and only if it
