@@ -449,7 +449,9 @@ fn a_saved_source_is_checked_before_the_next_command() {
             let mut now = eventually(|| Some(checks()).filter(|now| *now > before));
             while cfg!(target_os = "macos") {
                 thread::sleep(Duration::from_millis(100));
-                if now == std::mem::replace(&mut now, checks()) {
+                let last = std::mem::replace(&mut now, checks());
+                assert!(now <= before + 2, "{before} checks, then {now}");
+                if now == last {
                     return;
                 }
             }
