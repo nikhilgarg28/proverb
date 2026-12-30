@@ -1,5 +1,5 @@
-#[attr(Erase)] fn certify<S: CertifyDeed, R: ?Discard + Charter, key: Asset<R>, stake: R>(
+#[attr(Erase)] fn certify<R: ?Discard + Charter, S: CertifyDeed<R>, key: Asset<R>, stake: R>(
     share: &Share<R, key, stake>
 ) -> @(R::valid(stake)) {
-    <S as CertifyDeed>::observe<R, key, stake>(&share)
+    <S as CertifyDeed<R>>::observe<key, stake>(&share)
 }

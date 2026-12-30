@@ -130,7 +130,7 @@ impl ImageFactory {
         Ok(empty)
     }
 
-    fn acquire(&self) -> Result<(Arc<Worker>, WorkerUse)> {
+    pub(super) fn acquire(&self) -> Result<(Arc<Worker>, WorkerUse)> {
         const PATIENCE: Duration = Duration::from_secs(30);
         let waited = Instant::now();
         let mut work = WorkerUse::default();

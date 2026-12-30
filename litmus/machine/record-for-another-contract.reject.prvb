@@ -1,0 +1,27 @@
+//~ question: Is the record one record for two function pointers when one lists as a parameter what the other needs?
+//~ spec: mach.type
+//~ rfc: 0166
+
+use foundation::logical::Snap;
+use foundation::marker::Phantom;
+use foundation::typed::rec_of;
+use std::perm::Abort;
+
+type Listed = fn(u32, &Abort) -> u32;
+type Needing = fn(u32) -> u32 needs(&Abort);
+
+#[derive(Phantom, !Discard)]
+struct Right<F> { .. }
+
+impl Right<Listed> { logic fn redeems() -> Nat { 5 } }
+impl Right<Needing> { logic fn cancels() -> Nat { 7 } }
+
+logic fn same(v: Snap<Right<Listed>>, w: Snap<Right<Needing>>)
+-> @(rec_of<Right<Listed>>(v, false) === rec_of<Right<Needing>>(w, false))
+{
+    _ //~ error[P0312]: no fact in scope proves what this needs
+}
+
+fn main() -> u32 { 0 }
+
+//~ if-run: a right that can only cancel could be stored and taken out as one that redeems

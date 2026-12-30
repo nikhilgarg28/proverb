@@ -1,0 +1,45 @@
+//~ exit 42
+// Two threads take one `static mut` in turns, and no step is lost.
+use std::thread::{Current, Job, ThreadId, spawn};
+
+static mut COUNT: u32 = 0;
+
+fn add(times: u32) needs(&Globals) {
+    let mut left = times;
+    while left > 0 {
+        if let Some(mut cell) = COUNT.acquire() {
+            let next = cell.get().wrapping_add(1);
+            cell.get_mut() = next;
+            COUNT.release(cell);
+            left = left - 1;
+        }
+    }
+}
+
+struct Adds {
+    times: u32,
+    globals: Globals,
+}
+
+impl Job for Adds {
+    type Output = ();
+
+    fn run<t: ThreadId>(self) needs(&Current<t>, &mut Suspend) {
+        let Adds { times, globals } = self;
+        add(times) # (&globals)
+    }
+}
+
+fn main() -> u32 needs(mut globals: Globals, Spawn, &mut Suspend) {
+    match spawn(Adds { times: 100000, globals: globals.duplicate() }) {
+        Ok(thread) => {
+            add(100000);
+            thread.join();
+        }
+        Err(_) => return 1,
+    }
+    let Some(cell) = COUNT.acquire() else { return 2; };
+    let all = cell.get().wrapping_add(0);
+    COUNT.release(cell);
+    if all == 200000 { 42 } else { 3 }
+}

@@ -2,10 +2,10 @@
 //~ spec: corp.owns
 //~ rfc: 0118
 
-use foundation::corp::{Corp, view, writes, writes_of};
+use foundation::corp::{Access, Corp, may, view, writes, writes_of};
 use foundation::logical::Snap;
 use foundation::marker::typeid;
-use foundation::mem::Loc;
+use foundation::mem::{Loc, layout_size};
 use foundation::option::Option;
 use foundation::perm::Charter;
 use foundation::typed::{Mem, copyable, store, stored, take, with_rec};
@@ -18,6 +18,7 @@ logic fn from_books<K: Corp, T: ?Discard>(
     old: Snap<T>,
     v: Snap<T>,
     y: <K as Corp>::Stake,
+    room: @(may<K>(x, a, layout_size<T>(), Access::Write)),
     held: @(
         forall |m: Mem|
             forall |rest: <K as Corp>::Stake|
@@ -42,7 +43,7 @@ logic fn from_books<K: Corp, T: ?Discard>(
                     )
     ),
 ) -> @(writes<K, T>(x, a, old, v, copyable<T>(), y)) {
-    writes_of<K, T>(x, a, old, v, copyable<T>(), y, _, held) //~ error[P0312]: cannot prove
+    writes_of<K, T>(x, a, old, v, copyable<T>(), y, room, _, held) //~ error[P0312]: cannot prove
 }
 
 fn main() -> u32 {

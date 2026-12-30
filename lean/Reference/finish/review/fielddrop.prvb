@@ -1,0 +1,19 @@
+struct I {
+    n: u32,
+}
+
+impl Drop for I {
+    type Needs = ();
+
+    type NeedsMut = ();
+
+    type Gives = ();
+
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}
+}
+
+struct O {
+    i: I,
+}
+
+fn f(o: O) {}

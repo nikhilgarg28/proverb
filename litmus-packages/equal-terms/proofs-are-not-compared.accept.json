@@ -1,0 +1,13 @@
+{
+  "question": "Do calls at equal numbers with different proofs about them count as the same?",
+  "spec": [
+    "logic.hole.equal",
+    "logic.hole.goal"
+  ],
+  "rfc": "0201",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "logic fn low(i: Nat, _h: @(i < 9)) -> Nat { i }\n\nlogic fn same(i: Nat, j: Nat, a: @(i < 9), b: @(j < 9), e: @(i === j)) -> @(low(i, a) <= low(j, b)) { _ }\n"
+  }
+}
