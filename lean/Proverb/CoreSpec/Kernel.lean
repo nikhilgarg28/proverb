@@ -6581,16 +6581,20 @@ where
     | .const n => lenOk P scope n
     | T => constArgsOk P scope T
 
-/-- `constArgsOk` for every type the program writes. A const parameter has
-no bounds and no marks, and a trait's member takes none. -/
-def Program.constsOk (P : Program) : Chk Unit := do
+/-- Check constant arguments before admission and logical levels after
+admission. Both passes visit the same declarations and parameter scopes. -/
+def Program.argumentsOk (P : Program) (levels : Bool) : Chk Unit := do
   let ok (decl : String) (scope : List TyParam) (tys : List Ty) (args : List Ty := [])
       (signature : Option (FnSig KTm KTy) := none) (inBody := false)
       (record? : Option StructDecl := none) : Chk Unit := do
     let bad (detail : String) : Chk Unit := throw { decl, rule := "core.check.const", detail }
-    if scope.any fun q => q.const && (!q.bounds.isEmpty || q.maybeLinear || q.maybeLocal || q.copy || q.phantom || q.anyLevel) then
-      bad "a const parameter with a bound or a mark"
     let bounds := scope.flatMap fun q => q.bounds.flatMap fun b => b.args ++ b.bindings.map (·.2)
+    unless levels do
+      if scope.any fun q => q.const && (!q.bounds.isEmpty || q.maybeLinear || q.maybeLocal || q.copy || q.phantom || q.anyLevel) then
+        bad "a const parameter with a bound or a mark"
+      unless (bounds ++ tys).all (constArgsOk P scope) && constArgsOk.argsOk P scope args do
+        bad "a const argument that is not a number that fits usize or a const parameter in scope, or that stands for a type"
+      return
     let under := { P with scope }
     let fits := match signature with
       | none => match record? with
@@ -6617,8 +6621,6 @@ def Program.constsOk (P : Program) : Chk Unit := do
           for (n, U) in b.bindings do
             unless levelsOk under [] [{ name := n, anyLevel := t.markedAssocs.contains n }] [U] do
               throw { decl, rule := "core.level.check", detail := "a fixed associated type has the wrong level" }
-    unless (bounds ++ tys).all (constArgsOk P scope) && constArgsOk.argsOk P scope args do
-      bad "a const argument that is not a number that fits usize or a const parameter in scope, or that stands for a type"
   for d in P.structs do ok d.name d.typeParams (d.fields.map (·.2)) (d.align.map .const).toList (record? := some d)
   for d in P.enums do ok d.name d.typeParams (d.variants.flatMap (·.2))
   for d in P.statics do ok d.name [] [d.ty]
@@ -6627,9 +6629,9 @@ def Program.constsOk (P : Program) : Chk Unit := do
     for (m, sig) in t.members do
       ok s!"{t.name}::{m}" (t.lead ++ sig.typeParams) (sigTys sig) [] (some sig)
       -- a member table has one entry for a member, whatever its arguments
-      if sig.typeParams.any (·.anyLevel) then
+      if levels && sig.typeParams.any (·.anyLevel) then
         throw { decl := m, rule := "core.level", detail := "a member cannot introduce a level parameter" }
-      if sig.typeParams.any (·.const) then
+      if !levels && sig.typeParams.any (·.const) then
         throw { decl := s!"{t.name}::{m}", rule := "core.check.const", detail := "a trait's member with a const parameter" }
   for i in P.impls do
     ok ((i.members.head?.map (·.2)).getD i.trait) i.typeParams (i.ty :: i.args ++ i.assocTys.map (·.2))
@@ -6760,12 +6762,13 @@ def Program.check (P : Program) : Chk Unit := do
     for (m, sig) in t.members do
       once s!"{t.name}::{m}" (t.lead.map (·.name) ++ t.indices.map (·.1)) sig
   let P ← P.prepareTypes
+  P.argumentsOk (levels := false)
   -- Every logical declaration is admitted before anything uses it.
   if let .error (decl, detail) := ProofKernel.admitsAt P.env P.inductives P.definitions P.reserved then
     throw { decl, rule := "core.syntax.decls", detail }
   -- Checking the levels of type arguments infers their images in this
   -- environment. Report a failed admission before using it for inference.
-  P.constsOk
+  P.argumentsOk (levels := true)
   -- termination by form (RFC 0044) and finite types (RFC 0045)
   for d in P.statics do
     unless levelsOk P [] [{ name := d.name }] [d.ty] do
