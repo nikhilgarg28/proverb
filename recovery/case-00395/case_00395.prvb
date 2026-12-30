@@ -1,0 +1,32 @@
+struct R { n: i8 }
+impl Drop for R {
+    type Needs = (); type NeedsMut = (); type Gives = ();
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}
+}
+
+fn echo(a: i8) -> i8 { a }
+fn consume(r: R) {}
+use std::mem::swap;
+
+fn run(c: bool, d: bool, a: i8, r: R, s: R, xs: &mut [u32; 4], i: usize, j: usize) -> i8 needs(@(i < 4), @(j < 4), @(i !== j)) {
+    let v0 = a;
+    if c {
+        let v1 = r;
+        let v2 = a;
+        let v3 = v0;
+        let v4 = echo(v3);
+    }
+    let v5 = v0;
+    loop {
+        swap(&mut xs[i], &mut xs[j]);
+        break;
+    }
+    let v6 = s;
+    if c {
+    }
+    if d {
+        v6.n
+    } else {
+        a
+    }
+}

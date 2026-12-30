@@ -1,0 +1,110 @@
+evidence: (some And)
+evidence: (some Reference.Shared.Sample.AcceptedFile)
+evidence: (some Reference.Shared.Sample.AcceptedFile.match_1)
+evidence: none
+evidence: (some Reference.Shared.Sample.AcceptedFile.match_1)
+evidence: none
+evidence: (some Reference.Shared.Sample.AcceptedFile.match_1)
+evidence: none
+evidence: (some Reference.Shared.Sample.AcceptedFile.match_1)
+evidence: none
+evidence: (some Reference.Shared.Sample.File)
+evidence: (some Reference.Shared.Work.Ready)
+evidence: (some Proverb.CoreSpec.FnChecks)
+select: (some Proverb.CoreSpec.Stmt.ret)
+prepare: (some Proverb.CoreSpec.Stmt.ret)
+replace: (some Proverb.CoreSpec.Stmt.ret)
+prove: (some Proverb.CoreSpec.Stmt.ret)
+proved: (some Proverb.CoreSpec.Stmt.ret)
+evidence: none
+evidence: none
+evidence: (some Reference.Shared.Work.Ready)
+evidence: (some Proverb.CoreSpec.FnChecks)
+select: (some Proverb.CoreSpec.Stmt.ret)
+prepare: (some Proverb.CoreSpec.Stmt.ret)
+replace: (some Proverb.CoreSpec.Stmt.ret)
+prove: (some Proverb.CoreSpec.Stmt.ret)
+proved: (some Proverb.CoreSpec.Stmt.ret)
+evidence: none
+evidence: none
+evidence: (some Reference.Shared.Work.Ready)
+evidence: (some Proverb.CoreSpec.FnChecks)
+select: (some Reference.Shared.unitCall)
+prepare: (some Proverb.CoreSpec.Stmt.var)
+replace: (some Proverb.CoreSpec.Stmt.var)
+prove: (some Proverb.CoreSpec.Stmt.var)
+proved: (some Proverb.CoreSpec.Stmt.var)
+select: (some Proverb.CoreSpec.Stmt.assign)
+prepare: (some Proverb.CoreSpec.Stmt.assign)
+replace: (some Proverb.CoreSpec.Stmt.assign)
+prove: (some Proverb.CoreSpec.Stmt.assign)
+proved: (some Proverb.CoreSpec.Stmt.assign)
+select: (some Proverb.CoreSpec.Stmt.endE)
+prepare: (some Proverb.CoreSpec.Stmt.endE)
+replace: (some Proverb.CoreSpec.Stmt.endE)
+prove: (some Proverb.CoreSpec.Stmt.endE)
+proved: (some Proverb.CoreSpec.Stmt.endE)
+select: (some Proverb.CoreSpec.Stmt.ret)
+prepare: (some Proverb.CoreSpec.Stmt.ret)
+replace: (some Proverb.CoreSpec.Stmt.ret)
+prove: (some Proverb.CoreSpec.Stmt.ret)
+proved: (some Proverb.CoreSpec.Stmt.ret)
+evidence: none
+evidence: none
+evidence: (some Reference.Shared.Work.Ready)
+evidence: (some Proverb.CoreSpec.Logic.hasType)
+evidence: none
+evidence: (some Proverb.CoreSpec.Logic.hasType)
+evidence: none
+evidence: (some Proverb.CoreSpec.Logic.hasType)
+evidence: none
+evidence: (some Proverb.CoreSpec.FnChecks)
+select: (some Proverb.CoreSpec.Stmt.var)
+prepare: (some Proverb.CoreSpec.Stmt.var)
+replace: (some Proverb.CoreSpec.Stmt.var)
+prove: (some Proverb.CoreSpec.Stmt.var)
+proved: (some Proverb.CoreSpec.Stmt.var)
+select: (some Proverb.CoreSpec.Stmt.assign)
+prepare: (some Proverb.CoreSpec.Stmt.assign)
+replace: (some Proverb.CoreSpec.Stmt.assign)
+prove: (some Proverb.CoreSpec.Stmt.assign)
+proved: (some Proverb.CoreSpec.Stmt.assign)
+select: (some Reference.Shared.split)
+prepare: (some Reference.Shared.split)
+replace: (some Reference.Shared.split)
+prove: (some Reference.Shared.split)
+proved: (some Reference.Shared.split)
+select: (some Proverb.CoreSpec.Stmt.var)
+prepare: (some Proverb.CoreSpec.Stmt.var)
+replace: (some Proverb.CoreSpec.Stmt.var)
+prove: (some Proverb.CoreSpec.Stmt.var)
+proved: (some Proverb.CoreSpec.Stmt.var)
+select: (some Proverb.CoreSpec.Stmt.assign)
+prepare: (some Proverb.CoreSpec.Stmt.assign)
+replace: (some Proverb.CoreSpec.Stmt.assign)
+prove: (some Proverb.CoreSpec.Stmt.assign)
+proved: (some Proverb.CoreSpec.Stmt.assign)
+select: (some Reference.Shared.cycle)
+prepare: (some Reference.Shared.cycle)
+replace: (some Reference.Shared.cycle)
+prove: (some Reference.Shared.cycle)
+cycle apply
+cycle arrival
+arrive exists
+arrive conjunction
+arrive listed
+listed cons
+listed place
+listed definition
+arrive refine
+arrive agree
+agree begin
+agree premises
+agree left
+agree right
+agree type
+agree access
+agree membership
+arrive moved
+arrive shaped
+cycle enter

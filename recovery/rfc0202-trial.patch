@@ -1,0 +1,842 @@
+diff --git a/compiler/crates/core/src/chapter13/check.rs b/compiler/crates/core/src/chapter13/check.rs
+index 8fb20224d..698448a2b 100644
+--- a/compiler/crates/core/src/chapter13/check.rs
++++ b/compiler/crates/core/src/chapter13/check.rs
+@@ -10450,6 +10450,14 @@ fn check_named(
+         .map(|fills| (fills, directory))
+ }
+ 
++thread_local! {
++    static RFC0202_BODY: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
++}
++
++pub fn rfc0202_body() -> Option<String> {
++    RFC0202_BODY.with(|name| name.borrow().clone())
++}
++
+ // Only the outer scheduled check owns the signature log. A search may
+ // itself call check_fn_with on the same kernel or one of its scoped views.
+ fn check_job(
+@@ -10463,7 +10471,14 @@ fn check_job(
+     super::consts::Consts::of(k.program).body(&sig.type_params, body)?;
+     super::foreign::Foreign::of(k.program).body(k.functions(), name, &sig.type_params, body)?;
+     k.checking(name);
++    let audit = std::env::var_os("PROVERB_RFC0202_AUDIT").is_some();
++    if audit {
++        RFC0202_BODY.with(|current| *current.borrow_mut() = Some(name.to_owned()));
++    }
+     let result = check_recorded(k, st, sig, body, filling);
++    if audit {
++        RFC0202_BODY.with(|current| *current.borrow_mut() = None);
++    }
+     let (signatures, ran) = k.take_reads();
+     let mut result = result?;
+     result.reads.signatures = signatures;
+diff --git a/compiler/crates/elab/src/from_source.rs b/compiler/crates/elab/src/from_source.rs
+index 4ae4d11f2..2c75691a6 100644
+--- a/compiler/crates/elab/src/from_source.rs
++++ b/compiler/crates/elab/src/from_source.rs
+@@ -377,7 +377,7 @@ fn checked_library(
+         let source = f.source();
+         proverb_syntax::render_text(&source, &diagnostic)
+     };
+-    let (program, origins, logic) = elaborate_program_over(
++    let result = elaborate_program_over(
+         st,
+         &env,
+         &std,
+@@ -385,7 +385,17 @@ fn checked_library(
+         threads,
+         Some(&checked.sigs.identities),
+         None,
+-    )
++    );
++    for (file, node, name, id) in crate::from_typed::rfc0202_std_sites() {
++        if let Some(f) = resolved.world.files.get(file as usize) {
++            let span = f.parsed.tree.node(node.0).span();
++            let source = f.source();
++            let (line, col) = source.line_col(source.shown(span).start);
++            eprintln!("RFC0202_STD	{}	{}	{}	{}	{}",
++                std::path::Path::new(&f.path).display(), line, col, name, id);
++        }
++    }
++    let (program, origins, logic) = result
+     .map_err(|e| {
+         let stop = elaboration_stop(e);
+         let detail = crate::diagnostics::elaboration(&stop, resolved)
+@@ -395,8 +405,21 @@ fn checked_library(
+     })?;
+     let mut program = program.after(c::prelude());
+     let search = crate::from_typed::FactSearch;
+-    let logic = c::check::check_and_fill_library(st, &mut program, &search, threads, logic)
+-        .map_err(|e| {
++    let result = c::check::check_and_fill_library(st, &mut program, &search, threads, logic);
++    for (name, ids) in crate::from_typed::rfc0202_runtime_sites() {
++        if let Some(origin) = origins.iter().find(|origin| origin.name == name)
++            && let Some(f) = resolved.world.files.get(origin.file as usize)
++        {
++            let span = f.parsed.tree.node(origin.decl.0).span();
++            let source = f.source();
++            let (line, col) = source.line_col(source.shown(span).start);
++            eprintln!("RFC0202_RUNTIME\t{}\t{}\t{}\t{}\t{:?}",
++                std::path::Path::new(&f.path).display(), line, col, name, ids);
++        } else {
++            eprintln!("RFC0202_RUNTIME\t?\t0\t0\t{}\t{:?}", name, ids);
++        }
++    }
++    let logic = result.map_err(|e| {
+             let detail = crate::diagnostics::rejection(&e, &origins, |file| {
+                 let f = resolved.world.files.get(file as usize)?;
+                 Some((&f.parsed.tree, &f.text))
+diff --git a/compiler/crates/elab/src/from_typed.rs b/compiler/crates/elab/src/from_typed.rs
+index 5cf1fbfe4..8b2015fb3 100644
+--- a/compiler/crates/elab/src/from_typed.rs
++++ b/compiler/crates/elab/src/from_typed.rs
+@@ -5018,6 +5018,8 @@ fn assoc_families(
+     Ok(families)
+ }
+ 
++pub(crate) use search::rfc0202_runtime_sites;
++
+ /// Where the statements of one elaborated function come from: its file,
+ /// its declaration's node, and the source node of each statement. A static has
+ /// one too, without statements.
+@@ -6274,6 +6276,13 @@ struct Filled {
+     marked: Option<c::TmTree>,
+ }
+ 
++static RFC0202_STD_SITES: std::sync::Mutex<Vec<(u32, t::NodeId, String, u32)>> =
++    std::sync::Mutex::new(Vec::new());
++
++pub(crate) fn rfc0202_std_sites() -> Vec<(u32, t::NodeId, String, u32)> {
++    std::mem::take(&mut *RFC0202_STD_SITES.lock().unwrap())
++}
++
+ /// The value of the pending definition, with the proofs it leaves to the
+ /// search.
+ fn fill_value(
+@@ -6303,6 +6312,10 @@ fn fill_value(
+             holes::fill(k.view(), st, c::terms::TmId(value), &def.parameters)
+         }
+     };
++    for id in search::rfc0202_holes() {
++        let node = def.holes.iter().find(|h| h.id == id).map_or(node, |h| h.node);
++        RFC0202_STD_SITES.lock().unwrap().push((*file, node, name.clone(), id));
++    }
+     let value = filled.map_err(|e| {
+         if let holes::Unfilled::Unproved { l, .. } = &e
+             && let Some(failed) = holes::misstated(k.view(), st, env.type_decls(), l)
+diff --git a/compiler/crates/elab/src/from_typed/holes.rs b/compiler/crates/elab/src/from_typed/holes.rs
+index 9a11c435e..de3491594 100644
+--- a/compiler/crates/elab/src/from_typed/holes.rs
++++ b/compiler/crates/elab/src/from_typed/holes.rs
+@@ -817,13 +817,21 @@ impl<'a, 'p> Walk<'a, 'p> {
+         hole: c::Tm,
+         goal: c::Tm,
+     ) -> Result<c::Tm, Unfilled> {
+-        let proof = self
+-            .solve(st, id, hole, goal)
+-            .map_err(|why| Unfilled::Unproved {
+-                id,
+-                l: std::mem::take(&mut self.l),
+-                why,
+-            })?;
++        let mut solved = self.solve(st, id, hole, goal);
++        if solved.is_err() && search::rfc0202_audit() {
++            let kernel = self.k;
++            if let Ok(proof) = search::rfc0202_baseline(|| {
++                kernel.keeping_found(|| self.solve(st, id, hole, goal))
++            }) {
++                search::rfc0202_record(id);
++                solved = Ok(proof);
++            }
++        }
++        let proof = solved.map_err(|why| Unfilled::Unproved {
++            id,
++            l: std::mem::take(&mut self.l),
++            why,
++        })?;
+         let closed = term::under(st, proof, &self.names).ok_or(Unfilled::Form)?;
+         if let Some(answers) = &mut self.answers {
+             answers.push((id, closed));
+diff --git a/compiler/crates/elab/src/from_typed/search.rs b/compiler/crates/elab/src/from_typed/search.rs
+index 48324cdb7..8b8909afb 100644
+--- a/compiler/crates/elab/src/from_typed/search.rs
++++ b/compiler/crates/elab/src/from_typed/search.rs
+@@ -294,13 +294,15 @@ impl FactSearch {
+         l: &[(String, c::LogicalTy)],
+         a: &c::LogicalTy,
+     ) -> Result<Tm, Option<Why>> {
+-        if super::holes::is_written(id) {
+-            return written(id, k, st, l, a).ok_or(None);
+-        }
+-        if let View::App { .. } = st.tm_view(hole) {
+-            return super::strategy::prove(self, k, st, l, hole, a);
+-        }
+-        self.check(k, st, l, a).ok_or(None)
++        rfc0202_scope(l, || {
++            if super::holes::is_written(id) {
++                return written(id, k, st, l, a).ok_or(None);
++            }
++            if let View::App { .. } = st.tm_view(hole) {
++                return super::strategy::prove(self, k, st, l, hole, a);
++            }
++            self.check(k, st, l, a).ok_or(None)
++        })
+     }
+ 
+     /// The proof of `a` for the hole `id` with no request, or why there is
+@@ -713,10 +715,22 @@ impl c::check::Search for FactSearch {
+         };
+         let kernel = context.kernel;
+         let l = visible(l);
+-        if let Some(request) = context.request {
+-            return super::strategy::prove(self, kernel, st, &l, request, a);
++        let mut search = || rfc0202_scope(&l, || {
++            if let Some(request) = context.request {
++                super::strategy::prove(self, kernel, st, &l, request, a)
++            } else {
++                self.unasked(id, kernel, st, &l, a)
++            }
++        });
++        let strict = search();
++        if rfc0202_audit() && strict.is_err() {
++            let old = rfc0202_baseline(|| kernel.keeping_found(search));
++            if old.is_ok() {
++                record_runtime([id]);
++                return old;
++            }
+         }
+-        self.unasked(id, kernel, st, &l, a)
++        strict
+     }
+ 
+     fn complete(
+@@ -728,20 +742,33 @@ impl c::check::Search for FactSearch {
+         a: &c::LogicalTy,
+     ) -> Result<Vec<(u32, c::Tm)>, Option<Why>> {
+         let l = visible(l);
+-        // The outermost proof hole has no preceding substitutions and
+-        // no binders to cross. Keep the same use-site check as proofs().
+-        if let Some((id, ty, hole)) = super::holes::hole_at(st, *t)
+-            && matches!(st.tm_view(hole), View::App { .. })
+-            && !has_holes(st, ty)
+-        {
+-            let goal = prop(ty);
+-            let proof = super::strategy::prove(self, context.kernel, st, &l, hole, &goal)?;
+-            return match context.kernel.has_type(st, &l, &proof, &goal) {
+-                true => Ok(vec![(id, proof)]),
+-                false => Err(None),
+-            };
++        let mut search = || {
++            // The outermost proof hole has no preceding substitutions and
++            // no binders to cross. Keep the same use-site check as proofs().
++            if let Some((id, ty, hole)) = super::holes::hole_at(st, *t)
++                && matches!(st.tm_view(hole), View::App { .. })
++                && !has_holes(st, ty)
++            {
++                let goal = prop(ty);
++                let proof = rfc0202_scope(&l, || {
++                    super::strategy::prove(self, context.kernel, st, &l, hole, &goal)
++                })?;
++                return match context.kernel.has_type(st, &l, &proof, &goal) {
++                    true => Ok(vec![(id, proof)]),
++                    false => Err(None),
++                };
++            }
++            complete_holes(self, context.kernel, st, &l, *t, a)
++        };
++        let strict = search();
++        if rfc0202_audit() && strict.is_err() {
++            let old = rfc0202_baseline(|| context.kernel.keeping_found(search));
++            if let Ok(proofs) = &old {
++                record_runtime(proofs.iter().map(|(id, _)| *id));
++                return old;
++            }
+         }
+-        complete_holes(self, context.kernel, st, &l, *t, a)
++        strict
+     }
+ 
+     fn stated(
+@@ -3226,6 +3253,104 @@ fn by_form(
+     }
+ }
+ 
++// A throwaway RFC cost trial. Neither mode changes the compiled sysroot key.
++pub(super) fn rfc0202_trial() -> bool {
++    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++    *ENABLED.get_or_init(|| std::env::var_os("PROVERB_RFC0202_TRIAL").is_some())
++        && !RFC0202_BASELINE.with(|state| state.get())
++}
++
++thread_local! {
++    static RFC0202_BASELINE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
++    static RFC0202_HOLES: std::cell::RefCell<Vec<u32>> = const { std::cell::RefCell::new(Vec::new()) };
++}
++
++pub(super) fn rfc0202_audit() -> bool {
++    static AUDIT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++    rfc0202_trial() && *AUDIT.get_or_init(|| std::env::var_os("PROVERB_RFC0202_AUDIT").is_some())
++}
++
++pub(super) fn rfc0202_baseline<R>(f: impl FnOnce() -> R) -> R {
++    RFC0202_BASELINE.with(|state| {
++        let before = state.replace(true);
++        let result = f();
++        state.set(before);
++        result
++    })
++}
++
++static RFC0202_RUNTIME: std::sync::Mutex<Vec<(String, Vec<u32>)>> =
++    std::sync::Mutex::new(Vec::new());
++
++fn record_runtime(ids: impl IntoIterator<Item = u32>) {
++    if let Some(name) = c::check::rfc0202_body() {
++        RFC0202_RUNTIME.lock().unwrap().push((name, ids.into_iter().collect()));
++    }
++}
++
++pub(crate) fn rfc0202_runtime_sites() -> Vec<(String, Vec<u32>)> {
++    std::mem::take(&mut *RFC0202_RUNTIME.lock().unwrap())
++}
++
++pub(super) fn rfc0202_record(id: u32) {
++    RFC0202_HOLES.with(|holes| holes.borrow_mut().push(id));
++}
++
++pub(super) fn rfc0202_holes() -> Vec<u32> {
++    RFC0202_HOLES.with(|holes| std::mem::take(&mut *holes.borrow_mut()))
++}
++
++type TrialScope = (Vec<(String, c::LogicalTy)>, Option<bool>);
++
++thread_local! {
++    static RFC0202_SCOPE: std::cell::RefCell<Option<TrialScope>> =
++        const { std::cell::RefCell::new(None) };
++}
++
++pub(super) fn rfc0202_scope<R>(l: &[(String, c::LogicalTy)], run: impl FnOnce() -> R) -> R {
++    if !rfc0202_trial() {
++        return run();
++    }
++    RFC0202_SCOPE.with(|scope| {
++        let before = scope.replace(Some((l.to_vec(), None)));
++        let result = run();
++        scope.replace(before);
++        result
++    })
++}
++
++pub(super) fn rfc0202_entry_inconsistent(
++    k: &c::kernel::Kernel<'_>,
++    st: &mut Store,
++    fallback: &[(String, c::LogicalTy)],
++) -> bool {
++    if !rfc0202_trial() {
++        return false;
++    }
++    RFC0202_SCOPE.with(|scope| {
++        if let Some((_, Some(result))) = &*scope.borrow() {
++            return *result;
++        }
++        let entry = scope.borrow().as_ref().map(|(entry, _)| entry.clone());
++        let l = entry.as_deref().unwrap_or(fallback);
++        let result = rfc0202_baseline(|| k.keeping_found(|| {
++            let goal = konst(st, "False");
++            let known = facts(k, st, l);
++            ex_falso(k, st, l, goal, &known).is_some()
++                || decided_both_ways(k, st, l, true, &known).is_some()
++                || absurd(k, st, l, goal, &known).is_some()
++                || contradiction(k, st, l, goal, &known).is_some()
++                || constructors_differ(k, st, l, goal, &known).is_some()
++                || refine(k, st, l, goal).is_some()
++                || super::table::prove(k, st, l, goal).is_some()
++        }));
++        if let Some((_, cached)) = &mut *scope.borrow_mut() {
++            *cached = Some(result);
++        }
++        result
++    })
++}
++
+ /// Which facts with two sides [`side_left`] tries. The order changes the work
+ /// of a search and not what it finds.
+ #[derive(Clone, Copy)]
+@@ -3553,6 +3678,12 @@ fn intro(
+     let body = instantiate(st, body, var);
+     // a new fact, so the forward step is taken again
+     let proof = solve_with_new(k, st, l, &inner, body)?;
++    if is_const(st, body, "False")
++        && !proof.any_var(st, &|x| *x == h)
++        && rfc0202_entry_inconsistent(k, st, l)
++    {
++        return None;
++    }
+     let proof = bind_var(st, proof, &h)?;
+     Some(mk::lam(st, domain, proof))
+ }
+@@ -3830,6 +3961,9 @@ fn refine(
+     }
+     let falsity = konst(st, "False");
+     let p = proofs[first_same(k, st, l, falsity, &ats)?];
++    if goal != falsity && rfc0202_entry_inconsistent(k, st, l) {
++        return None;
++    }
+     Some(tm!(st, ["False.elim" @[0] goal p]))
+ }
+ 
+@@ -4227,6 +4361,9 @@ impl Ask {
+         }
+         let falsity = konst(st, "False");
+         let p = solve_with_new(k, st, l, &inner, falsity)?;
++        if goal != falsity && rfc0202_entry_inconsistent(k, st, l) {
++            return None;
++        }
+         Some(tm!(st, ["False.elim" @[0] goal p]))
+     }
+ }
+@@ -5564,6 +5701,9 @@ fn ex_falso(
+             .or_else(|| refuted(k, st, l, known))
+     };
+     let p = follows(k, st, l, |read| &mut read.falsity, any)?;
++    if rfc0202_entry_inconsistent(k, st, l) {
++        return None;
++    }
+     Some(tm!(st, ["False.elim" @[0] goal p]))
+ }
+ 
+@@ -5615,6 +5755,9 @@ fn absurd(
+     if is_const(st, goal, "False") {
+         return Some(falsity);
+     }
++    if rfc0202_entry_inconsistent(k, st, l) {
++        return None;
++    }
+     Some(tm!(st, ["False.elim" @[0] goal falsity]))
+ }
+ 
+diff --git a/compiler/crates/elab/src/from_typed/strategy/broad.rs b/compiler/crates/elab/src/from_typed/strategy/broad.rs
+index f21b39602..6ae59d7fa 100644
+--- a/compiler/crates/elab/src/from_typed/strategy/broad.rs
++++ b/compiler/crates/elab/src/from_typed/strategy/broad.rs
+@@ -151,6 +151,7 @@ struct Branch {
+     comparisons: usize,
+     /// Whether this is the proof of a premise.
+     nested: bool,
++    trial_assumption: bool,
+     /// Whether the round of guessed instances was made.
+     guessed: bool,
+     /// How many goals led here.
+@@ -193,6 +194,8 @@ struct Broad<'h, 'a, 'p> {
+     /// What each call compared by [`Self::congruences`] is.
+     sorts: FxMap<Tm, Sort>,
+     steps: usize,
++    trial_root: Option<Branch>,
++    trial_denied: Option<bool>,
+ }
+ 
+ impl Host<'_, '_> {
+@@ -231,6 +234,8 @@ impl Host<'_, '_> {
+             matched: FxMap::default(),
+             sorts: FxMap::default(),
+             steps: 0,
++            trial_root: None,
++            trial_denied: None,
+         };
+         let mut b = broad.branch(l, goal);
+         for (says, lemma) in lemmas {
+@@ -239,6 +244,9 @@ impl Host<'_, '_> {
+         for (name, value) in values {
+             broad.open_call(&mut b, name, value);
+         }
++        if super::super::search::rfc0202_trial() {
++            broad.trial_root = Some(b.clone());
++        }
+         let proof = broad.prove(b, want, DEPTH);
+         let steps = broad.steps as u64;
+         m.charge(steps * STEP)?;
+@@ -1392,10 +1400,17 @@ impl<'a, 'p> Broad<'_, 'a, 'p> {
+             let (x, var) = self.local();
+             b.l.push((x.clone(), prop(domain)));
+             if self.is_prop(&b, domain) {
++                b.trial_assumption = true;
+                 self.learn(&mut b, var, domain);
+             }
+             let body = instantiate(self.st(), body, var);
++            let entered = b.trial_assumption;
+             let p = self.prove(b, body, depth)?;
++            if is_const(self.st(), body, "False") && !p.any_var(self.st(), &|name| *name == x) {
++                if !self.trial_allows_elimination(entered, body) {
++                    return None;
++                }
++            }
+             let st = self.st();
+             let p = bind_var(st, p, &x)?;
+             let p = mk::lam(st, domain, p);
+@@ -1673,7 +1688,9 @@ impl<'a, 'p> Broad<'_, 'a, 'p> {
+             return Some(h);
+         }
+         let absurd = falsehood(self.st());
+-        if let Some(h) = self.arithmetic(b, absurd) {
++        if let Some(h) = self.arithmetic(b, absurd)
++            && (goal == absurd || self.trial_allows_elimination(b.trial_assumption, absurd))
++        {
+             return Some(ex_falso(self.st(), goal, h));
+         }
+         // an equation of a variable found on the way
+@@ -1712,12 +1729,35 @@ impl<'a, 'p> Broad<'_, 'a, 'p> {
+         self.split(b, goal, d, depth - 1)
+     }
+ 
++    fn trial_allows_elimination(&mut self, introduced: bool, falsity: Tm) -> bool {
++        if !super::super::search::rfc0202_trial() {
++            return true;
++        }
++        if !introduced {
++            self.trial_denied = Some(true);
++            return false;
++        }
++        if let Some(denied) = self.trial_denied {
++            return !denied;
++        }
++        let Some(root) = self.trial_root.clone() else {
++            return false;
++        };
++        let denied = super::super::search::rfc0202_baseline(|| {
++            self.prove(root, falsity, DEPTH).is_some()
++        });
++        self.trial_denied = Some(denied);
++        !denied
++    }
++
+     fn close(&mut self, b: &Branch, goal: Tm) -> Option<Tm> {
+         if let Some(h) = self.known(b, goal) {
+             return Some(h);
+         }
+         let absurd = falsehood(self.st());
+-        if let Some(h) = self.known(b, absurd) {
++        if let Some(h) = self.known(b, absurd)
++            && (goal == absurd || self.trial_allows_elimination(b.trial_assumption, absurd))
++        {
+             return Some(ex_falso(self.st(), goal, h));
+         }
+         if arithmetic(self.st(), goal) {
+@@ -1812,6 +1852,7 @@ impl<'a, 'p> Broad<'_, 'a, 'p> {
+     fn case(&mut self, b: &Branch, goal: Tm, p: Tm, depth: u32) -> Option<Tm> {
+         let (x, var) = self.local();
+         let mut inner = b.inner();
++        inner.trial_assumption = true;
+         inner.l.push((x.clone(), prop(p)));
+         self.learn(&mut inner, var, p);
+         let proof = self.prove(inner, goal, depth)?;
+diff --git a/compiler/crates/elab/src/from_typed/table.rs b/compiler/crates/elab/src/from_typed/table.rs
+index 114115b02..a611496f8 100644
+--- a/compiler/crates/elab/src/from_typed/table.rs
++++ b/compiler/crates/elab/src/from_typed/table.rs
+@@ -215,7 +215,11 @@ pub(super) fn prove(
+ ) -> Option<Tm> {
+     super::readings::tabled(k, st, |st, table| {
+         table.enter(k, st, l);
+-        table.unreachable = table.denied;
++        table.unreachable = if super::search::rfc0202_trial() {
++            false
++        } else {
++            table.denied
++        };
+         table.outside = l.len();
+         let mark = table.undo.len();
+         let cx = Cx { k, l };
+diff --git a/compiler/crates/elab/src/from_typed/table/goals.rs b/compiler/crates/elab/src/from_typed/table/goals.rs
+index 87813a02e..5f72c41f6 100644
+--- a/compiler/crates/elab/src/from_typed/table/goals.rs
++++ b/compiler/crates/elab/src/from_typed/table/goals.rs
+@@ -45,7 +45,7 @@ impl Table {
+     fn by_form(&mut self, cx: Cx, st: &mut Store, n: NodeId, depth: u32) -> Option<Tm> {
+         let goal = self.term(n);
+         self.settle(cx, st);
+-        if let Some(proof) = self.found(st, n) {
++        if let Some(proof) = self.found(cx, st, n) {
+             return Some(proof);
+         }
+         if depth > DEPTH {
+@@ -77,7 +77,7 @@ impl Table {
+         if let Some((_, a, b)) = equation(st, goal) {
+             let (a, b) = (self.node(cx, st, a), self.node(cx, st, b));
+             self.parts_equal(cx, st, a, b);
+-            if let Some(proof) = self.found(st, n) {
++            if let Some(proof) = self.found(cx, st, n) {
+                 return Some(proof);
+             }
+             let same = reflexivity(cx.k, st, cx.l, goal);
+@@ -85,7 +85,7 @@ impl Table {
+                 return Some(proof);
+             }
+             if self.open_until(cx, st, n, [a, b]) {
+-                return self.found(st, n);
++                return self.found(cx, st, n);
+             }
+         }
+         if let Some([p, q]) = args_of(st, goal, "Or") {
+@@ -116,7 +116,7 @@ impl Table {
+                 && let Some(proof) = self.arithmetic(cx, st, never, false)
+             {
+                 self.contradict(proof);
+-                return self.found(st, n);
++                return self.found(cx, st, n);
+             }
+         }
+         let body = body?;
+@@ -210,7 +210,9 @@ impl Table {
+         }
+         for side in sides {
+             let never = konst(st, "False");
+-            if let Some(proof) = self.under(cx, st, self.term(side), never, 1) {
++            if let Some(proof) = self.under(cx, st, self.term(side), never, 1)
++                && !super::super::search::rfc0202_entry_inconsistent(cx.k, st, cx.l)
++            {
+                 self.fail(st, side, proof);
+                 self.settle(cx, st);
+                 return true;
+@@ -369,12 +371,14 @@ impl Table {
+ 
+     /// The proof of the term of `n` that the table has, or one from facts
+     /// that contradict each other.
+-    pub(super) fn found(&mut self, st: &mut Store, n: NodeId) -> Option<Tm> {
++    pub(super) fn found(&mut self, cx: Cx, st: &mut Store, n: NodeId) -> Option<Tm> {
+         if let Some(proof) = self.holds(st, n) {
+             return Some(proof);
+         }
+         let (never, goal) = (self.absurd?, self.term(n));
+-        if self.unreachable && !is_const(st, goal, "False") {
++        if !is_const(st, goal, "False")
++            && (self.unreachable || super::super::search::rfc0202_entry_inconsistent(cx.k, st, cx.l))
++        {
+             return None;
+         }
+         Some(tm!(st, ["False.elim" @[0] goal never]))
+@@ -402,7 +406,13 @@ impl Table {
+         // while the table still has what the premise says
+         let proof = proof.and_then(|p| self.written(cx, st, p));
+         self.take_back(mark);
+-        let proof = bind_var(st, proof?, &name)?;
++        let proof = proof?;
++        if is_const(st, body, "False") && !proof.any_var(st, &|x| *x == name)
++            && super::super::search::rfc0202_entry_inconsistent(cx.k, st, &cx.l[..cx.l.len()-1])
++        {
++            return None;
++        }
++        let proof = bind_var(st, proof, &name)?;
+         Some(mk::lam(st, domain, proof))
+     }
+ 
+diff --git a/foundation/logical/mod.prvb b/foundation/logical/mod.prvb
+index 21451a8cd..c1b544443 100644
+--- a/foundation/logical/mod.prvb
++++ b/foundation/logical/mod.prvb
+@@ -830,10 +830,10 @@ logic fn list_trans<T: ?Send + PartialEquiv>(
+                 List::Nil => prove!(_) by |g: Goal| g.search(names!(list_equiv)),
+                 List::Cons(_, _) => prove!(_) by |g: Goal| g.search(names!(list_equiv)),
+             },
+-            List::Cons(_, _) => prove!(_) by |g: Goal| g.search(names!(list_equiv)),
++            List::Cons(_, _) => unreachable(prove!(_) by |g: Goal| g.search(names!(list_equiv))),
+         },
+         List::Cons(_x, _xs) => match b {
+-            List::Nil => prove!(_) by |g: Goal| g.search(names!(list_equiv)),
++            List::Nil => unreachable(prove!(_) by |g: Goal| g.search(names!(list_equiv))),
+             List::Cons(_y, _ys) => match c {
+                 List::Nil => prove!(_) by |g: Goal| g.search(names!(list_equiv)),
+                 List::Cons(_z, _zs) => prove!(_) by |g: Goal| g.search(names!(list_equiv)),
+@@ -887,10 +887,10 @@ logic fn list_exact<T: ?Send + ExactEquiv>(a: List<T>, b: List<T>, h: @(list_equ
+     match a {
+         List::Nil => match b {
+             List::Nil => _,
+-            List::Cons(_, _) => prove!(_) by |g: Goal| g.search(names!(list_equiv)),
++            List::Cons(_, _) => unreachable(prove!(_) by |g: Goal| g.search(names!(list_equiv))),
+         },
+         List::Cons(x, xs) => match b {
+-            List::Nil => prove!(_) by |g: Goal| g.search(names!(list_equiv)),
++            List::Nil => unreachable(prove!(_) by |g: Goal| g.search(names!(list_equiv))),
+             List::Cons(y, ys) => {
+                 let both: @(x == y && list_equiv(xs, ys)) = prove!(_)
+                     by |g: Goal| g.learn(names!(list_equiv)).check();
+@@ -2178,7 +2178,7 @@ pub logic fn take_index<X: ?Send + Logical + Copy>(xs: List<X>, i: Nat) -> @(
+             |_k, _h, _b| {
+                 let z: @(length(take_list(0, List::Cons(x, rest))) === 0) = _;
+                 let no: @(Impossible) = _;
+-                _
++                unreachable(_)
+             },
+             |j, k| index_cases(
+                 |m: Nat| forall |h: @(m < length(List::Cons(x, take_list(j, rest))))|
+@@ -2210,7 +2210,7 @@ pub logic fn drop_next<X: ?Send + Logical + Copy>(xs: List<X>, i: Nat) -> @(
+         List::Nil => |_h| {
+             let z: @(length(xs) === 0) = _;
+             let no: @(Impossible) = _;
+-            _
++            unreachable(_)
+         },
+         List::Cons(x, rest) => index_cases(
+             |j: Nat| forall |h: @(j < length(List::Cons(x, rest)))|
+@@ -2246,7 +2246,7 @@ pub logic fn drop_index<X: ?Send + Logical + Copy>(xs: List<X>, i: Nat) -> @(
+         List::Nil => |_k, _h, _b| {
+             let z: @(length(xs) === 0) = _;
+             let no: @(Impossible) = _;
+-            _
++            unreachable(_)
+         },
+         List::Cons(x, rest) => index_cases(
+             |j: Nat| forall |k: Nat|
+@@ -2300,7 +2300,7 @@ logic fn reconstruct<X: ?Send + Logical + Copy>(xs: List<X>, i: Nat) -> @(
+         List::Nil => |_h| {
+             let z: @(length(xs) === 0) = _;
+             let no: @(Impossible) = _;
+-            _
++            unreachable(_)
+         },
+         List::Cons(x, rest) => index_cases(
+             |j: Nat| forall |h: @(j < length(List::Cons(x, rest)))|
+diff --git a/foundation/marker/drop.prvb b/foundation/marker/drop.prvb
+index 67f3da225..6c0717767 100644
+--- a/foundation/marker/drop.prvb
++++ b/foundation/marker/drop.prvb
+@@ -88,10 +88,10 @@ pub logic fn id_eq_sound(a: TypeId, b: TypeId, h: @(id_eq(a, b) === true)) -> @(
+     match a {
+         TypeId::Atom(_m) => match b {
+             TypeId::Atom(_n) => prove!(_) by |g: Goal| g.search(names!(id_eq)),
+-            TypeId::App(_, _) => prove!(_) by |g: Goal| g.search(names!(id_eq)),
++            TypeId::App(_, _) => unreachable(prove!(_) by |g: Goal| g.search(names!(id_eq))),
+         },
+         TypeId::App(_f, _x) => match b {
+-            TypeId::Atom(_) => prove!(_) by |g: Goal| g.search(names!(id_eq)),
++            TypeId::Atom(_) => unreachable(prove!(_) by |g: Goal| g.search(names!(id_eq))),
+             TypeId::App(_g, _y) => prove!(_) by |g: Goal| g.search(names!(id_eq)),
+         },
+     }
+diff --git a/std/ascii/body.prvb b/std/ascii/body.prvb
+index 296bb8a07..8dba3cf7d 100644
+--- a/std/ascii/body.prvb
++++ b/std/ascii/body.prvb
+@@ -542,7 +542,7 @@ logic fn keeps_rest(
+         List::Nil => {
+             let z: @(length(rest) === 0) = _;
+             let no: @(Impossible) = _;
+-            _
++            unreachable(_)
+         },
+         List::Cons(c, more) => end_keeps(x, c, take_list(k, more), e),
+     }
+diff --git a/std/heap/heap_impl.prvb b/std/heap/heap_impl.prvb
+index 4f149988f..53269fe1a 100644
+--- a/std/heap/heap_impl.prvb
++++ b/std/heap/heap_impl.prvb
+@@ -6712,7 +6712,7 @@ logic fn rec_clash(
+     none: @(v === Option::None),
+     some: @(v === Option::Some(r)),
+ ) -> @(true === false) {
+-    prove!(_) by |g: Goal| g.search(names!(present))
++    unreachable(prove!(_) by |g: Goal| g.search(names!(present)))
+ }
+ 
+ logic fn no_width(r: Rec, e: @(Option::None === Option::Some(r))) -> @(true === false) {
+diff --git a/std/lifetime/body.prvb b/std/lifetime/body.prvb
+index c355a2a7b..0991cd44e 100644
+--- a/std/lifetime/body.prvb
++++ b/std/lifetime/body.prvb
+@@ -464,10 +464,10 @@ impl State {
+                         .check()
+             },
+             arm: State::Live => {
+-                prove!(_) by |g: Goal| g.search(names!(State::live_live, State::valid))
++                unreachable(prove!(_) by |g: Goal| g.search(names!(State::live_live, State::valid)))
+             },
+             arm: State::Ended => {
+-                prove!(_) by |g: Goal| g.search(names!(State::live_ended, State::valid))
++                unreachable(prove!(_) by |g: Goal| g.search(names!(State::live_ended, State::valid)))
+             },
+             arm: State::Conflict => {
+                 prove!(_) by |g: Goal| g.search(names!(State::conflict_right, State::valid))
+diff --git a/std/result.prvb b/std/result.prvb
+index 95a3f2b36..3d77f4bbc 100644
+--- a/std/result.prvb
++++ b/std/result.prvb
+@@ -128,12 +128,12 @@ impl<T: ?Discard + ?Send + PartialEq, E: ?Discard + ?Send + PartialEq> PartialEq
+                     },
+                 },
+                 Err(_) => {
+-                    prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv))
++                    unreachable(prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv)))
+                 },
+             },
+             Err(x) => match b {
+                 Ok(_) => {
+-                    prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv))
++                    unreachable(prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv)))
+                 },
+                 Err(y) => match c {
+                     Ok(_) => {
+@@ -197,12 +197,12 @@ where ModelOf<T>: ExactEquiv, ModelOf<E>: ExactEquiv
+                     _
+                 },
+                 Err(_) => {
+-                    prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv))
++                    unreachable(prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv)))
+                 },
+             },
+             Err(x) => match b {
+                 Ok(_) => {
+-                    prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv))
++                    unreachable(prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv)))
+                 },
+                 Err(y) => {
+                     let k: @(x == y) = prove!(_)
+diff --git a/std/slice/body.prvb b/std/slice/body.prvb
+index c967f6b39..3e8fe60eb 100644
+--- a/std/slice/body.prvb
++++ b/std/slice/body.prvb
+@@ -3383,7 +3383,7 @@ logic fn write_head<X: ?Send + Logical + Copy>(
+             let n: @(length(List::Cons(y, rest)) === length(rest) + 1) = _;
+             let lower: @(length(rest) + 1 <= 0) = _;
+             let no: @(False) = _;
+-            _
++            unreachable(_)
+         },
+         List::Cons(_x, tail) => |_h| {
+             let prior: @(
+@@ -3800,7 +3800,7 @@ logic fn rotation<T: ?Send + Logical + Copy, M: ?Send + Logical + Copy>(
+         let wrapped: @(i + left === j + n) = if decide!(i + left === j + n) {
+             _
+         } else {
+-            _
++            unreachable(_)
+         };
+         trans(all(i, ic, k, kc, _), trans(head(k, kb, _), first(k, ka, j, v, _, _, _)))
+     } else {
+@@ -3808,7 +3808,7 @@ logic fn rotation<T: ?Send + Logical + Copy, M: ?Send + Logical + Copy>(
+         let shifted: @(i + left === j) = if decide!(i + model!(left) === j) {
+             _
+         } else {
+-            _
++            unreachable(_)
+         };
+         trans(all(i, ic, k, kc, _), trans(last(k, kb, j, jb, _, _, _), tail(j, v, _)))
+     }
+@@ -5012,7 +5012,7 @@ logic fn no_earlier_pair(p: Prop, j: Nat, k: Nat, h: @(j < 1), l: @(k < j)) -> @
+     let z: @(j === 0) = _;
+     let e: @(k < 0) = _;
+     let no: @(False) = _;
+-    _
++    unreachable(_)
+ }
+ 
+ fn ordered<T: ?Discard + ?Send + Model + Ord>(x: &T, y: &T) -> (r: bool)
+@@ -5166,7 +5166,7 @@ impl<T: ?Discard + ?Send + Model + Ord> [T] {
+ 
+ logic fn exclude_interval(p: Prop, a: Nat, b: Nat, lt: @(a < b), ge: @(b <= a)) -> @(p) {
+     let _bad: @(False) = _;
+-    _
++    unreachable(_)
+ }
+ 
+ // Maintain the two proved partitions outside [lo, hi).
