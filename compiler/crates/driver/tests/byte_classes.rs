@@ -2003,10 +2003,13 @@ fn main() {}"#;
 }
 
 #[test]
-fn unsigned_word_readers_supply_the_missing_direction_of_validity() {
+fn numeric_word_readers_supply_the_missing_direction_of_validity() {
     let mut source =
         String::from("use foundation::logical::List;\nuse foundation::mem::TryFromBytes;\n");
-    for ty in ["u16", "u32", "u64", "u128"] {
+    for ty in [
+        "u16", "u32", "u64", "u128", "usize", "i8", "i16", "i32", "i64", "i128", "isize", "f32",
+        "f64",
+    ] {
         source.push_str(&format!(
             r#"
 logic fn read_{ty}(b: List<Snap<u8>>, h: @(<{ty} as TryFromBytes>::valid(b))) -> @(

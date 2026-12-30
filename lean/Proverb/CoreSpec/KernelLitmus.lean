@@ -4167,8 +4167,20 @@ def signedByteCase (label : String) (z : Int) (u : Nat) (expect : String) : Case
     (eq (c "Int") (apps (c "Int.ofBits") [.nat 128, .nat u]) x)
   ⟨s!"signed bytes, {label}", nowSig, factBody fact proof, expect⟩
 
+/-- Check the converse at the sign boundary and outside the code space. -/
+def bytesSignedCase (label : String) (r : Nat) (expect : String) : Case :=
+  let range := apps (c "Nat.ble.sound") [.nat (r+1), .nat 256, refl boolTy (c "Bool.true")]
+  let proof := apps (c "Int.bytes_signed") [.nat 128, .nat r, range]
+  let word := apps (c "Int.ofBits") [.nat 128, .nat r]
+  let fact := eq (c "Nat") (apps (c "Int.toBits") [.nat 256, word]) (.nat r)
+  ⟨s!"signed decode, {label}", nowSig, factBody fact proof, expect⟩
+
 /-- Arithmetic of the prelude on numerals, which the kernel computes. -/
 def arithCases : List Case := [
+  bytesSignedCase "below sign bit" 127 "ok",
+  bytesSignedCase "sign bit" 128 "ok",
+  bytesSignedCase "all bits" 255 "ok",
+  bytesSignedCase "out of range" 256 "core.syntax.terms",
   signedByteCase "minimum" (-128) 128 "ok",
   signedByteCase "minus one" (-1) 255 "ok",
   signedByteCase "zero" 0 0 "ok",

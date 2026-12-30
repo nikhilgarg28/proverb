@@ -970,6 +970,23 @@ theorem signed_bytes (h : Nat) (x : Int) (pos : Nat.le 1 h)
       exact False.elim (not_succ_le_self' h (le_trans _ _ _ (ble_false_lt _ _ b) below))
   | negSucc n => exact signed_negative h n pos low
 
+/-- A valid unsigned input survives signed decoding and re-encoding.
+Unlike decoding a signed value's own encoding, this constructs the
+value from arbitrary in-range input, including the sign bit alone. -/
+theorem bytes_signed (h r : Nat) (bound : Nat.le (Nat.succ r) (Nat.add h h)) :
+    toBits (Nat.add h h) (ofBits h r) = r := by
+  unfold ofBits
+  cases Nat.ble (Nat.succ r) h with
+  | true => rfl
+  | false =>
+    let top := Nat.pred (Nat.add h h)
+    let n := Nat.sub top r
+    have fit : Nat.le r top := pred_le_pred' _ _ bound
+    have sum : Nat.add n r = top := sub_add_cancel' _ _ fit
+    show Nat.sub top n = r
+    exact Eq.trans (congrArg' Nat Nat (fun a => Nat.sub a n) _ _ (Eq.symm sum))
+      (add_sub_cancel_left' n r)
+
 theorem land_fits (k : Nat) (a b : Int) (ha : Nat.le (mag a) (Nat.pred (pow2' k)))
     (hb : Nat.le (mag b) (Nat.pred (pow2' k))) : Nat.le (mag (intLand a b)) (Nat.pred (pow2' k)) := by
   have lt (n : Nat) (h : Nat.le n (Nat.pred (pow2' k))) := lt_of_le_pred' n _ (pow2_pos k) h
@@ -1252,7 +1269,7 @@ theorem bitLength_upper (w : Nat) : ∀ u, Nat.le (Nat.succ u) (pow2' w) →
       exact le_trans _ _ _ (le_of_eq' _ _ e2) k2
 
 #export_definitions exported [
-  "Int.signed_bytes", signed_bytes;
+  "Int.signed_bytes", signed_bytes; "Int.bytes_signed", bytes_signed;
   "Nat.pow2_pos", pow2_pos; "Nat.mod_lt", mod_lt; "Nat.div_mod_eq", div_mod_eq; "Int.ofBits_fits", ofBits_fits; "Nat.div_le", div_le; "Nat.mod_le", mod_le; "Int.fits_of_bounds", fits_of_bounds; "Int.wrap_fits", wrap_fits;
   "Nat.land_le_left", land_le_left; "Nat.land_le_right", land_le_right;
   "Nat.land_lt", land_lt; "Nat.lor_lt", lor_lt; "Nat.xor_lt", xor_lt;

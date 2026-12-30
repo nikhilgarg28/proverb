@@ -11468,7 +11468,7 @@ impl Types<'_> {
                     },
                 )
             }
-            // Array, slice and integer snapshots are checked dependent
+            // Array, slice and numeric snapshots are checked dependent
             // pairs. Use their declared result type, so the kernel
             // requires the exact length, bound or range at this value.
             (None, Some(item))
@@ -11480,6 +11480,9 @@ impl Types<'_> {
                         | "u32.of_nat"
                         | "u64.of_nat"
                         | "u128.of_nat"
+                        | "usize.of_nat"
+                        | "f32.of_bits"
+                        | "f64.of_bits"
                 ) =>
             {
                 let (Some(("PSigma", [1, 0], args)), [value, proof]) =
@@ -11494,6 +11497,26 @@ impl Types<'_> {
                         .chain([t_::bound(1), t_::bound(0)]),
                 );
                 t_::lam(value.clone(), t_::lam(proof.clone(), contents))
+            }
+            // A signed snapshot stores Int.ofBits, with the magnitude
+            // bound proved by Int.ofBits_fits. The inverse law used by
+            // the reader separately checks that the input code fits.
+            (None, Some(item))
+                if let Some(width) = signed_snapshot_width(item, self.env.pointer_width) =>
+            {
+                let (Some(("PSigma", [1, 0], args)), [code]) =
+                    (super::trees::spine(&ret), domains.as_slice())
+                else {
+                    return unsupported(node, "a signed snapshot without its code");
+                };
+                let half = t_::nat(1u128 << (width - 1));
+                let value = t_::apps(t_::c("Int.ofBits", &[]), [half.clone(), t_::bound(0)]);
+                let proof = t_::apps(t_::c("Int.ofBits_fits", &[]), [half, t_::bound(0)]);
+                let contents = t_::apps(
+                    t_::c("PSigma.mk", &[1, 0]),
+                    args.into_iter().cloned().chain([value, proof]),
+                );
+                t_::lam(code.clone(), contents)
             }
             (None, Some(item)) if item == "slice.snapshots" => {
                 // the element type's snapshot type, before its model
@@ -12465,6 +12488,18 @@ fn default_vars(
     out
 }
 
+fn signed_snapshot_width(item: &str, pointer_width: u32) -> Option<u32> {
+    Some(match item {
+        "i8.of_bits" => 8,
+        "i16.of_bits" => 16,
+        "i32.of_bits" => 32,
+        "i64.of_bits" => 64,
+        "i128.of_bits" => 128,
+        "isize.of_bits" => pointer_width,
+        _ => return None,
+    })
+}
+
 /// The prelude definition a logical language item is (`attr(Lang)`): the
 /// logic fns std declares with an elided body.
 pub(super) fn logic_lang_item(item: &str) -> Option<&'static str> {
@@ -12483,6 +12518,7 @@ pub(super) fn logic_lang_item(item: &str) -> Option<&'static str> {
         "int.to_bits" => "Int.toBits",
         "int.of_bits" => "Int.ofBits",
         "int.signed_bytes" => "Int.signed_bytes",
+        "int.bytes_signed" => "Int.bytes_signed",
         // of a type's layout (`mach.value`)
         "mem.base" => "Ptr.base",
         "layout.size" => "Layout.size",

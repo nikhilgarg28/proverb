@@ -6443,6 +6443,240 @@ pub logic fn valid_u128_reads(b: List<Snap<u8>>, valid: @(<u128 as TryFromBytes>
     Exists::Witness(v) @ read
 }
 
+#[attr(Lang { item: "f32.of_bits" })]
+logic fn snapshot_f32(n: Nat, _bound: @(n <= 4294967295)) -> Snap<f32> {
+    ..
+}
+
+pub logic fn valid_f32_reads(b: List<Snap<u8>>, valid: @(<f32 as TryFromBytes>::valid(b))) -> @(
+    exists |x: Snap<f32>| <f32 as TryFromBytes>::reads(b, x)
+) {
+    let size = prove!(<f32 as TryFromBytes>::valid(b) ==> len(b) === 4)
+        by |g: Goal| g.open(names!(<f32 as TryFromBytes>::valid, fits)).check();
+    let _decoded = unpack(b, 4, size(valid));
+    let _power = power4();
+    let v = snapshot_f32(pack(ordered(b)), _);
+    let read = prove!(<f32 as TryFromBytes>::reads(b, v))
+        by |g: Goal| g.open(names!(<f32 as TryFromBytes>::reads, <f32 as IntoBytes>::bytes))
+            .check();
+    Exists::Witness(v) @ read
+}
+
+#[attr(Lang { item: "f64.of_bits" })]
+logic fn snapshot_f64(n: Nat, _bound: @(n <= 18446744073709551615)) -> Snap<f64> {
+    ..
+}
+
+pub logic fn valid_f64_reads(b: List<Snap<u8>>, valid: @(<f64 as TryFromBytes>::valid(b))) -> @(
+    exists |x: Snap<f64>| <f64 as TryFromBytes>::reads(b, x)
+) {
+    let size = prove!(<f64 as TryFromBytes>::valid(b) ==> len(b) === 8)
+        by |g: Goal| g.open(names!(<f64 as TryFromBytes>::valid, fits)).check();
+    let _decoded = unpack(b, 8, size(valid));
+    let _power = power8();
+    let v = snapshot_f64(pack(ordered(b)), _);
+    let read = prove!(<f64 as TryFromBytes>::reads(b, v))
+        by |g: Goal| g.open(names!(<f64 as TryFromBytes>::reads, <f64 as IntoBytes>::bytes))
+            .check();
+    Exists::Witness(v) @ read
+}
+
+#[cfg(target_pointer_width = "32")]
+#[attr(Lang { item: "usize.of_nat" })]
+logic fn snapshot_usize(n: Nat, _bound: @(n <= 4294967295)) -> Snap<usize> {
+    ..
+}
+
+#[cfg(target_pointer_width = "32")]
+pub logic fn valid_usize_reads(b: List<Snap<u8>>, valid: @(<usize as TryFromBytes>::valid(b))) -> @(
+    exists |x: Snap<usize>| <usize as TryFromBytes>::reads(b, x)
+) {
+    let size = prove!(<usize as TryFromBytes>::valid(b) ==> len(b) === 4)
+        by |g: Goal| g.open(names!(<usize as TryFromBytes>::valid, fits)).check();
+    let _decoded = unpack(b, 4, size(valid));
+    let _power = power4();
+    let v = snapshot_usize(pack(ordered(b)), _);
+    let read = prove!(<usize as TryFromBytes>::reads(b, v))
+        by |g: Goal| g.open(names!(<usize as TryFromBytes>::reads, <usize as IntoBytes>::bytes))
+            .check();
+    Exists::Witness(v) @ read
+}
+
+#[cfg(target_pointer_width = "64")]
+#[attr(Lang { item: "usize.of_nat" })]
+logic fn snapshot_usize(n: Nat, _bound: @(n <= 18446744073709551615)) -> Snap<usize> {
+    ..
+}
+
+#[cfg(target_pointer_width = "64")]
+pub logic fn valid_usize_reads(b: List<Snap<u8>>, valid: @(<usize as TryFromBytes>::valid(b))) -> @(
+    exists |x: Snap<usize>| <usize as TryFromBytes>::reads(b, x)
+) {
+    let size = prove!(<usize as TryFromBytes>::valid(b) ==> len(b) === 8)
+        by |g: Goal| g.open(names!(<usize as TryFromBytes>::valid, fits)).check();
+    let _decoded = unpack(b, 8, size(valid));
+    let _power = power8();
+    let v = snapshot_usize(pack(ordered(b)), _);
+    let read = prove!(<usize as TryFromBytes>::reads(b, v))
+        by |g: Goal| g.open(names!(<usize as TryFromBytes>::reads, <usize as IntoBytes>::bytes))
+            .check();
+    Exists::Witness(v) @ read
+}
+
+// A signed word uses the very same digits. Split at the sign bit only
+// after establishing the full unsigned bound. The proof runs for all
+// inputs, including the most negative value.
+#[attr(Lang { item: "int.bytes_signed" })]
+logic fn bytes_signed(h: Nat, r: Nat, _bound: @(r < h + h)) -> @(
+    logical::integer_bits(h + h, signed_bits(h, r)) === r
+) {
+    ..
+}
+
+logic fn signed_encoding(
+    b: List<Snap<u8>>,
+    n: Nat,
+    h: Nat,
+    size: @(len(b) === n),
+    width: @(pow(256, n) === h + h),
+) -> @(digits(logical::integer_bits(pow(256, n), signed_bits(h, pack(ordered(b)))), n) === b) {
+    let _decoded = unpack(b, n, size);
+    let r = pack(ordered(b));
+    let bound: @(r < h + h) = _;
+    let same = logical::congr(width, |m: Nat| logical::integer_bits(m, signed_bits(h, r)));
+    let bits = logical::trans(same, bytes_signed(h, r, bound));
+    logical::trans(logical::congr(bits, |v: Nat| digits(v, n)), prove!(digits(r, n) === b))
+}
+
+logic fn power1() -> @(pow(256, 1) === 256) {
+    let _base = logical::pow_zero(256);
+    let _step = logical::pow_next(256, 0);
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+#[attr(Lang { item: "i8.of_bits" })]
+logic fn snapshot_i8(n: Nat) -> Snap<i8> {
+    ..
+}
+
+pub logic fn valid_i8_reads(b: List<Snap<u8>>, valid: @(<i8 as TryFromBytes>::valid(b))) -> @(
+    exists |x: Snap<i8>| <i8 as TryFromBytes>::reads(b, x)
+) {
+    let size = prove!(<i8 as TryFromBytes>::valid(b) ==> len(b) === 1)
+        by |g: Goal| g.open(names!(<i8 as TryFromBytes>::valid, fits)).check();
+    let _decoded = signed_encoding(b, 1, 128, size(valid), power1());
+    let v = snapshot_i8(pack(ordered(b)));
+    let read = prove!(<i8 as TryFromBytes>::reads(b, v))
+        by |g: Goal| g.open(names!(<i8 as TryFromBytes>::reads, <i8 as IntoBytes>::bytes)).check();
+    Exists::Witness(v) @ read
+}
+
+#[attr(Lang { item: "i16.of_bits" })]
+logic fn snapshot_i16(n: Nat) -> Snap<i16> {
+    ..
+}
+
+pub logic fn valid_i16_reads(b: List<Snap<u8>>, valid: @(<i16 as TryFromBytes>::valid(b))) -> @(
+    exists |x: Snap<i16>| <i16 as TryFromBytes>::reads(b, x)
+) {
+    let size = prove!(<i16 as TryFromBytes>::valid(b) ==> len(b) === 2)
+        by |g: Goal| g.open(names!(<i16 as TryFromBytes>::valid, fits)).check();
+    let _decoded = signed_encoding(b, 2, 32768, size(valid), power2());
+    let v = snapshot_i16(pack(ordered(b)));
+    let read = prove!(<i16 as TryFromBytes>::reads(b, v))
+        by |g: Goal| g.open(names!(<i16 as TryFromBytes>::reads, <i16 as IntoBytes>::bytes))
+            .check();
+    Exists::Witness(v) @ read
+}
+
+#[attr(Lang { item: "i32.of_bits" })]
+logic fn snapshot_i32(n: Nat) -> Snap<i32> {
+    ..
+}
+
+pub logic fn valid_i32_reads(b: List<Snap<u8>>, valid: @(<i32 as TryFromBytes>::valid(b))) -> @(
+    exists |x: Snap<i32>| <i32 as TryFromBytes>::reads(b, x)
+) {
+    let size = prove!(<i32 as TryFromBytes>::valid(b) ==> len(b) === 4)
+        by |g: Goal| g.open(names!(<i32 as TryFromBytes>::valid, fits)).check();
+    let _decoded = signed_encoding(b, 4, 2147483648, size(valid), power4());
+    let v = snapshot_i32(pack(ordered(b)));
+    let read = prove!(<i32 as TryFromBytes>::reads(b, v))
+        by |g: Goal| g.open(names!(<i32 as TryFromBytes>::reads, <i32 as IntoBytes>::bytes))
+            .check();
+    Exists::Witness(v) @ read
+}
+
+#[attr(Lang { item: "i64.of_bits" })]
+logic fn snapshot_i64(n: Nat) -> Snap<i64> {
+    ..
+}
+
+pub logic fn valid_i64_reads(b: List<Snap<u8>>, valid: @(<i64 as TryFromBytes>::valid(b))) -> @(
+    exists |x: Snap<i64>| <i64 as TryFromBytes>::reads(b, x)
+) {
+    let size = prove!(<i64 as TryFromBytes>::valid(b) ==> len(b) === 8)
+        by |g: Goal| g.open(names!(<i64 as TryFromBytes>::valid, fits)).check();
+    let _decoded = signed_encoding(b, 8, 9223372036854775808, size(valid), power8());
+    let v = snapshot_i64(pack(ordered(b)));
+    let read = prove!(<i64 as TryFromBytes>::reads(b, v))
+        by |g: Goal| g.open(names!(<i64 as TryFromBytes>::reads, <i64 as IntoBytes>::bytes))
+            .check();
+    Exists::Witness(v) @ read
+}
+
+#[attr(Lang { item: "i128.of_bits" })]
+logic fn snapshot_i128(n: Nat) -> Snap<i128> {
+    ..
+}
+
+pub logic fn valid_i128_reads(b: List<Snap<u8>>, valid: @(<i128 as TryFromBytes>::valid(b))) -> @(
+    exists |x: Snap<i128>| <i128 as TryFromBytes>::reads(b, x)
+) {
+    let size = prove!(<i128 as TryFromBytes>::valid(b) ==> len(b) === 16)
+        by |g: Goal| g.open(names!(<i128 as TryFromBytes>::valid, fits)).check();
+    let _decoded =
+        signed_encoding(b, 16, 170141183460469231731687303715884105728, size(valid), power16());
+    let v = snapshot_i128(pack(ordered(b)));
+    let read = prove!(<i128 as TryFromBytes>::reads(b, v))
+        by |g: Goal| g.open(names!(<i128 as TryFromBytes>::reads, <i128 as IntoBytes>::bytes))
+            .check();
+    Exists::Witness(v) @ read
+}
+
+#[attr(Lang { item: "isize.of_bits" })]
+logic fn snapshot_isize(n: Nat) -> Snap<isize> {
+    ..
+}
+
+#[cfg(target_pointer_width = "32")]
+pub logic fn valid_isize_reads(b: List<Snap<u8>>, valid: @(<isize as TryFromBytes>::valid(b))) -> @(
+    exists |x: Snap<isize>| <isize as TryFromBytes>::reads(b, x)
+) {
+    let size = prove!(<isize as TryFromBytes>::valid(b) ==> len(b) === 4)
+        by |g: Goal| g.open(names!(<isize as TryFromBytes>::valid, fits)).check();
+    let _decoded = signed_encoding(b, 4, 2147483648, size(valid), power4());
+    let v = snapshot_isize(pack(ordered(b)));
+    let read = prove!(<isize as TryFromBytes>::reads(b, v))
+        by |g: Goal| g.open(names!(<isize as TryFromBytes>::reads, <isize as IntoBytes>::bytes))
+            .check();
+    Exists::Witness(v) @ read
+}
+
+#[cfg(target_pointer_width = "64")]
+pub logic fn valid_isize_reads(b: List<Snap<u8>>, valid: @(<isize as TryFromBytes>::valid(b))) -> @(
+    exists |x: Snap<isize>| <isize as TryFromBytes>::reads(b, x)
+) {
+    let size = prove!(<isize as TryFromBytes>::valid(b) ==> len(b) === 8)
+        by |g: Goal| g.open(names!(<isize as TryFromBytes>::valid, fits)).check();
+    let _decoded = signed_encoding(b, 8, 9223372036854775808, size(valid), power8());
+    let v = snapshot_isize(pack(ordered(b)));
+    let read = prove!(<isize as TryFromBytes>::reads(b, v))
+        by |g: Goal| g.open(names!(<isize as TryFromBytes>::reads, <isize as IntoBytes>::bytes))
+            .check();
+    Exists::Witness(v) @ read
+}
+
 // Lift the element law to any representable slice. The element count
 // is an explicit bound. No proof supplies runtime length metadata.
 pub logic fn valid_slice_reads<T: TryFromBytes>(
