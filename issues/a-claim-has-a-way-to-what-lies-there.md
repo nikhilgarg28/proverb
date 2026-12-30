@@ -16,3 +16,5 @@ through a `Mutex` would always be refused. The RFC counts only what lies there i
 ## Log
 
 - 2026-12-30: found while writing `Mutex`.
+- 2026-12-30: one adversarial review. It found that a lock with a second handle could lose a value. `Sole` got two more
+  demands, and the proofs for the lock, `Box` and `Vec` pass with them.

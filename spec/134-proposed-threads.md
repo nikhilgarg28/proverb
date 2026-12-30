@@ -419,12 +419,16 @@ The proof leaves out places for atomic steps, whose number or pointer leads to n
 A claim that leads to some type is taken to be
 
 - *shared*, so that several may own one value, unless its state implements `foundation::corp::Sole`.
-  Its proof is about every memory that the books accept with this stake, the stake of another claim
-  and the rest, which holds the deposits: no value has a way from both claims;
+  Its proof is about every memory that the books accept with this stake, a stake `y` of other claims
+  and the rest, which holds the deposits. No value has a way from both. If this stake has a way to
+  a value, nobody gets at the value with `y`: it allows no access there (`corp.apart`), or the books
+  accept another memory with `y` that doesn't have the value there. And if this stake owns a
+  location where a deposit that owns something may lie, `y` allows no access to that location,
+  whether a deposit lies there or not;
 - *open*, so that the value may change while it is lent with `&`, unless its Corp is `Exact`
-  (`corp.send`) or its state implements `foundation::corp::Still`. The proof of that one is that the
-  value is the same in every memory that the books accept with the state's stake and in which the
-  stake has a way to it.
+  (`corp.send`) or its state implements `foundation::corp::Still`. The proof of that one is that if
+  the stake has a way to a value in one memory that the books accept with it, every memory that they
+  accept with it has the same value there.
 
 A permission that has a claim to memory as a part is no more than its parts here. Any other
 permission leads to each of its type arguments, neither shared nor open, since only trusted code
