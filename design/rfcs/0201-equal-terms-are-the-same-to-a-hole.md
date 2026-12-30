@@ -1,6 +1,6 @@
 # RFC 0201: Equal terms are the same to a hole
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/equal-terms-in-a-hole.md
 - **Supersedes:** none
 
@@ -16,8 +16,8 @@ covers four special cases that `_` has now. It adds no trust: the kernel checks 
 proof, as it does today.
 
 Nikhil chose this direction on 2026-12-30
-([record](../decisions/equal-terms-are-the-same-to-a-hole.md)). Accepting the RFC
-settles the rule's text and authorizes a build that turns it on. A trial of it exists,
+([record](../decisions/equal-terms-are-the-same-to-a-hole.md)), and accepted this text at
+02:58Z the same day, which authorizes a build that turns it on. A trial of it exists,
 off by default, on the branch `claude/fact-table`. Every example below has run on that
 trial with the outcome given here.
 

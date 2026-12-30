@@ -6,4 +6,4 @@
 - **Source:** project thread "Redesign the term store for speed", decision card, 12-30 02:04Z
 - **Serves:** P1
 - **Recorded in:** RFC 0201
-- **Audit:** new; Nikhil chose it over keeping the limits of RFC 0104. The rule's text goes to Nikhil with the RFC
+- **Audit:** new; Nikhil chose it over keeping the limits of RFC 0104. Nikhil accepted the RFC's text on a card at 02:58Z

@@ -80,8 +80,8 @@ logic fn along(x: Nat, y: Nat, z: Nat, h: @(x === y)) -> @(x * z <= y * z) { _ }
 ```
 
 r[logic.hole.equal]
-**Proposed by [RFC 0201](../design/rfcs/0201-equal-terms-are-the-same-to-a-hole.md),
-not accepted yet.**
+**From [RFC 0201](../design/rfcs/0201-equal-terms-are-the-same-to-a-hole.md), which Nikhil
+accepted on 2026-12-30. Not implemented yet.**
 Terms that the facts make equal are the same term to a hole. Two terms are the same
 when that follows from these, repeated until there is nothing new:
 

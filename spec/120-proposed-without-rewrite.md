@@ -20,8 +20,7 @@ value that needs it:
 - **In the type of a value**, by `t by h` (`logic.transport`).
 - **In a proof written out**, by a lemma such as `trans` or `subst` (`logic.eq.use`).
 
-What a hole does with an equation by itself is in `logic.hole.equal` (proposed by
-RFC 0201, not accepted yet), and what a call does when it infers an argument is in
+What a hole does with an equation by itself is in `logic.hole.equal` (RFC 0201), and what a call does when it infers an argument is in
 `logic.call.infer.agree`. No statement replaces equals from its place to the end of its
 block. What several proofs need is proved once and kept as a fact.
 
