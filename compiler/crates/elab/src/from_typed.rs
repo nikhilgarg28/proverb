@@ -3049,8 +3049,9 @@ pub enum Elaborated {
         Option<proverb_core::proof_kernel::Inductive>,
         Vec<proverb_core::proof_kernel::Definition>,
     ),
-    /// An implementation of a trait.
-    Impl(c::Impl),
+    /// An implementation of a trait, with the functions of the constants
+    /// that it takes from the trait (`const.trait`).
+    Impl(c::Impl, Vec<ElabFn>),
     /// A logical definition with its checked equation when requested, and
     /// what of it leaves proofs to the search: definitions once they are
     /// found, after the definitions they use.
@@ -3074,18 +3075,7 @@ impl Elaborated {
     /// definitions, inductives and pending definitions are trees.
     pub fn ids(&mut self, m: &mut dyn c::ids::Ids) {
         match self {
-            Elaborated::Fn(f) => {
-                f.sig.ids(m);
-                if let Some(pair) = &mut f.adapter {
-                    pair.sig.ids(m);
-                    pair.body.ids(m);
-                }
-                if let Some(b) = &mut f.body {
-                    b.ids(m);
-                }
-                (f.prims.values_mut()).for_each(|sig| Arc::make_mut(sig).ids(m));
-                f.placed.iter_mut().for_each(|s| s.ids(m));
-            }
+            Elaborated::Fn(f) => f.ids(m),
             Elaborated::Static(s, placed) => {
                 s.ids(m);
                 placed.iter_mut().for_each(|s| s.ids(m));
@@ -3093,7 +3083,10 @@ impl Elaborated {
             Elaborated::Struct(s) => s.ids(m),
             Elaborated::Enum(e) => e.ids(m),
             Elaborated::Trait(t, ..) => t.ids(m),
-            Elaborated::Impl(i) => i.ids(m),
+            Elaborated::Impl(i, constants) => {
+                i.ids(m);
+                constants.iter_mut().for_each(|f| f.ids(m));
+            }
             Elaborated::Bound(bs) => {
                 for (_, b) in bs {
                     match b {
@@ -3227,6 +3220,22 @@ impl PendingDecider {
         declared::of_body(env, &f, &def.ty, value, def.fuel.as_ref())
             .map_err(|e| error(e.node.unwrap_or(self.node), e.why.error(self.file)))?
             .ok_or_else(|| missing("the decider of a logic fn with this body"))
+    }
+}
+
+impl ElabFn {
+    /// As [`Elaborated::ids`].
+    fn ids(&mut self, m: &mut dyn c::ids::Ids) {
+        self.sig.ids(m);
+        if let Some(pair) = &mut self.adapter {
+            pair.sig.ids(m);
+            pair.body.ids(m);
+        }
+        if let Some(b) = &mut self.body {
+            b.ids(m);
+        }
+        (self.prims.values_mut()).for_each(|sig| Arc::make_mut(sig).ids(m));
+        self.placed.iter_mut().for_each(|s| s.ids(m));
     }
 }
 
@@ -4130,7 +4139,21 @@ fn elaborate_with_reads(
                     )?);
                 }
             }
-            Ok(Elaborated::Impl(c::Impl {
+            // the functions of the constants it takes from its trait, as
+            // functions of their own (`const.trait`)
+            let mut constants = vec![];
+            for (path, f) in &i.constants {
+                let own = t::TypedDecl {
+                    path: *path,
+                    kind: t::DeclKind::Fn(f.clone()),
+                    ..d.clone()
+                };
+                let Elaborated::Fn(f) = elaborate_with_reads(st, env, &own, reads, None)? else {
+                    unreachable!("a function elaborates to one");
+                };
+                constants.push(*f);
+            }
+            let implementation = c::Impl {
                 argument_evidence,
                 // evidence names it by its path (`core.check.evidence`)
                 name: name.clone(),
@@ -4178,7 +4201,8 @@ fn elaborate_with_reads(
                         }
                     })
                     .collect(),
-            }))
+            };
+            Ok(Elaborated::Impl(implementation, constants))
         }
         // An opaque proposition, `prop Dead(k: Lifetime);`
         // (`logic.prop.opaque`, RFC 0063): a definition of type

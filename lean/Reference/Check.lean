@@ -338,6 +338,12 @@ def modelTraitMember (w : World) (name : String) : Option Nat := do
   let key ← w.lang.get? "model"
   ((w.traitMembers[key]?).getD #[]).find? (fun i => w.fns[i]!.name == name)
 
+/-- Whether a trait declares a constant `name` (`const.trait`). -/
+def traitConstant (w : World) (name : String) : Bool :=
+  w.traitMembers.any fun _ members => members.any fun i =>
+    let s := w.fns[i]!
+    s.name == name && w.files[s.file]!.src.kind s.node == "ConstItem"
+
 /-- Whether a type parameter is bounded `?Discard`. -/
 def genericMaybeLinear (tf : TFile) (g : Generic) : Bool :=
   let f := tf.src
@@ -2482,6 +2488,12 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
     let t ← pathValue n (← modelExpected exp)
     expect n t exp
     return t
+  -- a trait's constant (`const.trait`)
+  | "QualifiedExpr" =>
+    match ← qualifiedMember n with
+    | none => return .error
+    | some m =>
+      if traitConstant (← read).w (f.text m.tok) then call n exp true else return .unknown
   | "TupleExpr" =>
     -- an accessor's result that is a tuple of places: each component is a
     -- place yielded in its own mode (`fn.accessor.one`)
@@ -3545,9 +3557,12 @@ partial def pathValue (n : Nat) (mexp : Option Ty := none) : B Ty := do
     let head : Option RDef := match own with
       | some (.adt key _) => some (RDef.item key)
       | _ => typeHead w named
-    let some base := head | return .unknown
+    let some base := head
+      | if traitConstant w (f.text last) then return ← call n mexp true
+        return .unknown
     let some c := w.inherentConsts.find? (fun c => c.base == base && c.name == f.text last)
-      | if ConstCx.hasFunction w base (f.text last) then return .unknown
+      | if traitConstant w (f.text last) then return ← call n mexp true
+        if ConstCx.hasFunction w base (f.text last) then return .unknown
         report "P0203" last
         return .error
     checkVisibility c.vis c.file last
@@ -5345,9 +5360,11 @@ partial def qualifiedMember (n : Nat) : B (Option QualifiedMember) := do
   let selected := if explicit || candidates.size != 1 then none else candidates[0]?
   return some {declared := members[0]!, tok, actual := #[receiver] ++ arguments, selected}
 
-partial def call (n : Nat) (exp : Option Ty) : B Ty := do
+/-- The call `n`. A trait's constant is a call with no arguments, whose
+callee is the whole expression (`const.trait`). -/
+partial def call (n : Nat) (exp : Option Ty) (constant : Bool := false) : B Ty := do
   let f ← file
-  let callee := (f.nodes n)[0]!
+  let callee := if constant then n else (f.nodes n)[0]!
   let w := (← read).w
   -- `P(e, ..)`: a declared proposition at its arguments
   if f.kind callee == "PathExpr" then
@@ -8666,12 +8683,14 @@ def missingMember (traitFile : SFile) (decl : Nat) (file : SFile) (items : Nat) 
   let value (f : SFile) (d : Nat) := (f.nodes d).any fun c => isType (f.kind c)
   for d in traitFile.nodes required do
     let k := traitFile.kind d
-    if k != "TypeItem" && k != "FnItem" then continue
+    if !["TypeItem", "FnItem", "ConstItem"].contains k then continue
     let some name := (traitFile.child d "Ident").map traitFile.text | continue
     let own := supplied.find? fun m =>
       file.kind m == k && (file.child m "Ident").map file.text == some name
     if k == "FnItem" then
       if own.isNone && !traitFile.has d "Block" then return true
+    else if k == "ConstItem" then
+      if own.isNone && !traitFile.has d "Eq" then return true
     else if !(own.map (value file)).getD (value traitFile d) then return true
   return false
 
@@ -8778,7 +8797,7 @@ def memberErrors (w : World) (tb : Founded.Tables) : Array (Nat × String × Nat
     if !derived && missingMember w.files[tfi]!.src tdecl f items then
       out := out.push (i.file, "P0225", i.node)
     for m in f.nodes items do
-      if f.kind m != "FnItem" then continue
+      if !["FnItem", "ConstItem"].contains (f.kind m) then continue
       let some own := w.fns.find? (fun s => s.file == i.file && s.node == m) | continue
       let some declared := declaredFns.find? (·.name == own.name) | continue
       let nameAt := (f.child m "Ident").getD m

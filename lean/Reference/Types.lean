@@ -3250,6 +3250,18 @@ def collectFn (w : World) (fi : Nat) (n : Nat) (outer : Array Generic) (owner : 
            bounds := (declarationBounds w sc n).toList.eraseDups.toArray,
            equalities := declarationEqualities w sc n }
 
+/-- The function that `m` declares in the trait or the implementation of a
+type `self`: a function's, or that of a constant of a trait, whose type is
+read in `sc` (`const.trait`). -/
+def memberFn (w : World) (fi m : Nat) (outer : Array Generic) (self : Ty)
+    (context : Option TraitApplication) (sc : TyScope) (constants : Bool) : Option FnSig := do
+  let f := w.files[fi]!.src
+  if f.kind m == "FnItem" then return collectFn w fi m outer (some self) context
+  guard (constants && f.kind m == "ConstItem")
+  let ty ← (f.nodes m).find? (isType <| f.kind ·)
+  return { constantFn f fi m outer (readTy w sc ty) with
+    owner := some self, traitContext := context, isOpen := true }
+
 def itemKinds : List String :=
   ["FnItem", "StructItem", "EnumItem", "UnionItem", "TraitItem", "TypeItem",
    "ConstItem", "StaticItem", "PropItem", "PermItem", "ImplItem"]
@@ -3447,9 +3459,8 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
                   key := boundKey,receiver
                   arguments := (argNodes f args).map (readTy w sc)}
             w := {w with associatedBounds := w.associatedBounds.insert (key,f.text tok) promised}
-          if f.kind m != "FnItem" then continue
-          let sig := collectFn w fi m outer (some (.param 0)) (some selfBound)
           let traitSc : TyScope := {file := fi, generics := outer, selfTy := some (.param 0), traitContext := some selfBound}
+          let some sig := memberFn w fi m outer (.param 0) (some selfBound) traitSc true | continue
           let sig := { sig with
             -- what the trait's bounds fix holds in its members too
             equalities := sig.equalities ++ traitDeclEqualities w traitSc n
@@ -3485,7 +3496,8 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
               let (tfi,tn) ← w.locate traitKey
               let traitFile := w.files[tfi]!.src
               let body ← traitFile.child tn "ItemList"
-              return ((traitFile.nodes body).filter (fun m => traitFile.kind m == "FnItem")).filterMap
+              return ((traitFile.nodes body).filter
+                  (fun m => ["FnItem", "ConstItem"].contains (traitFile.kind m))).filterMap
                 (fun m => (traitFile.child m "Ident").map traitFile.text)
             w := { w with ifaceReceivers := w.ifaceReceivers.insert k ((w.ifaceReceivers[k]?.getD #[]).push (selfTy,members)) }
             if let some last := (segments f i).1.back? then
@@ -3502,11 +3514,12 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
             constants := constants.push {
               base, name := f.text name, head := selfTy, ty := readTy w { sc with selfTy := some selfTy } ty,
               generics := gens, file := fi, node := m, vis := visibility f m, after := 0 }
-          if f.kind m != "FnItem" then continue
+          let some collected := memberFn w fi m gens selfTy traitContext
+            { sc with selfTy := some selfTy, traitContext } iface | continue
           let id := w.fns.size
           let unusedIndices := if iface || (f.child n "WhereClause").isSome then 0
             else unusedReceiverIndices tf selfNode m gens
-          let mut sig := { (collectFn w fi m gens (some selfTy) traitContext) with implementsTrait := iface, implementedTrait, unusedIndices }
+          let mut sig := { collected with implementsTrait := iface, implementedTrait, unusedIndices }
           -- the implementation's `where` clause holds in its members, as
           -- the bounds on its parameters do
           let implScope := {sc with selfTy := some selfTy, traitContext}

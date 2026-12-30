@@ -631,7 +631,7 @@ fn types_of(r: &Resolved, alone: bool, pointer_bits: u32) -> Answer {
         // the reference reads no run-time constant's initializer, nor the
         // function the compiler makes of one with parts
         let made_of_constant =
-            !f.logic && w.file(f.file).parsed.tree.node(f.node).kind().name() == "ConstItem";
+            !f.logic && (w.file(f.file).parsed.tree.node(f.node).constant_named()).is_some();
         if made_of_constant {
             continue;
         }

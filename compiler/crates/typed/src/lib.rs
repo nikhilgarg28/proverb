@@ -636,6 +636,11 @@ pub struct ImplDecl {
     /// The values of the associated types with indices.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub assoc_values: Vec<AssocValue>,
+    /// The functions of the constants that it takes from its trait
+    /// (`const.trait`), each at its path, which `members` names: a call of
+    /// the function of the trait's default.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub constants: Vec<(PathId, FnDecl)>,
 }
 
 /// What an expression is in the logic's eyes.

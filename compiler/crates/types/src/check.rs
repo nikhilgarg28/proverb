@@ -1172,6 +1172,7 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
         decl.children()
             .skip_while(|c| c.kind() != K::Eq)
             .find(|c| is_expr(c.kind()))
+            .filter(|_| !sigs.leaves_value_out(id))
     } else {
         block.filter(|b| !elided(*b))
     };
@@ -1185,7 +1186,7 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
     fcx.signature_arguments();
     fcx.signature_sized();
     fcx.result_modes(decl);
-    let promises = sigs.model_of_constant(id).is_some();
+    let promises = sigs.constant_of(id).is_some_and(|c| c.model != id);
     if !fcx.diags.is_empty() || (written.is_none() && !promises && !has_propositions(decl, &names))
     {
         return FnResult {
@@ -1250,7 +1251,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// The function that gives the value of a trait's constant promises that
     /// it is the one proofs read (`const.trait`): that use, at the name.
     fn promised_value(&mut self, value: FnId, decl: Node<'r>) {
-        let Some(model) = self.cx.sigs.model_of_constant(value) else {
+        let constant = self.cx.sigs.constant_of(value);
+        let Some(model) = constant.map(|c| c.model).filter(|m| *m != value) else {
             return;
         };
         let name = decl.child(K::Ident).expect("a constant with a name");
@@ -11306,11 +11308,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let sigs = self.cx.sigs;
         // code that runs takes a trait's constant from the function that
         // gives its value, and a proof from the other (`const.trait`)
-        let of_constant = match self.logic {
-            true => sigs.model_of_constant(fid),
-            false => sigs.value_of_constant(fid),
+        let fid = match sigs.constant_of(fid) {
+            Some(constant) if self.logic => constant.model,
+            Some(constant) => constant.value.unwrap_or(constant.model),
+            None => fid,
         };
-        let fid = of_constant.unwrap_or(fid);
         let f = &sigs.fns[fid.0 as usize];
         // Once the callee is known, no argument or inferred type can
         // make a runtime call legal here. Avoid misleading mode errors.

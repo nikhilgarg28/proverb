@@ -3501,7 +3501,11 @@ impl Types<'_> {
                         && iface.defaults.contains_key(&m.name)
                     {
                         let ty = self.call_result(self.d.path_of(callee.item), field);
-                        return Ok(((*field).clone(), ty));
+                        // a constant is its value, one from its trait too
+                        let value = (super::opening::spine(field)).and_then(|(name, _, at)| {
+                            self.constant_at(name, at.into_iter().cloned().collect())
+                        });
+                        return Ok((value.unwrap_or_else(|| (*field).clone()), ty));
                     }
                     return unsupported(node, "an implementation without this logical member");
                 };
@@ -8036,6 +8040,9 @@ impl Types<'_> {
         let t::ExprKind::Call { callee, needs, .. } = &call.kind else {
             return unsupported(call.node, "`unfold!` of something other than a call");
         };
+        if let Some(value) = self.default_at(call.node, callee, s)? {
+            return Ok(value);
+        }
         let path = self.d.path_of(callee.item);
         // A logical member at a known implementation unfolds the logic fn
         // that implements it.
@@ -9067,6 +9074,63 @@ impl Types<'_> {
         let mut ty = ty.clone();
         self.env.field_levels(&mut ty, &vars);
         self.env.level_under(&ty, &vars)
+    }
+
+    /// The value of a logical constant at the arguments `at`: none if this
+    /// is no constant, or if its value leaves proofs to find.
+    fn constant_at(&self, path: &str, at: Vec<c::TmTree>) -> Option<c::TmTree> {
+        let def = self.definition(path)?;
+        if !def.constant || !def.holes.is_empty() {
+            return None;
+        }
+        let slots = self.env.function_slots(path);
+        let levels = (slots.iter())
+            .filter_map(|&i| at.get(i))
+            .map(|a| self.scoped_level(a))
+            .collect::<Vec<_>>();
+        let value = Self::signature_at(&def.value, &levels);
+        Some(super::trees::beta_head(super::trees::applied(
+            &value, at,
+        )))
+    }
+
+    /// What a trait has for the constant that `callee` reads through a
+    /// bound (`const.trait`): the definition of its default there. None if
+    /// `callee` is something else.
+    fn default_at(
+        &self,
+        node: t::NodeId,
+        callee: &t::Callee,
+        s: &Scope,
+    ) -> R<Option<c::TmTree>> {
+        let Some(m) = self.env.members.get(self.d.path_of(callee.item)) else {
+            return Ok(None);
+        };
+        let (Some(t::ImplRef::Bound(by, ty)), Some(iface)) =
+            (callee.impls.first(), self.env.interfaces.get(&m.r#trait))
+        else {
+            return Ok(None);
+        };
+        let place = iface.members.iter().position(|(n, _)| *n == m.name);
+        let (Some(place), Some(default)) = (place, iface.defaults.get(&m.name)) else {
+            return Ok(None);
+        };
+        let (mut at, dict) = self.bound_witness(node, by, *ty, s.interface.as_deref())?;
+        let fields: Vec<_> = (0..place)
+            .map(|j| iface.projection(self.env, &at, j, dict.clone()))
+            .collect();
+        at.extend(fields);
+        for (of, k, _, _) in default_vars(self.env, iface) {
+            let ty = match of {
+                DefaultVar::Receiver => callee.types[0],
+                DefaultVar::Argument(j) => callee.types[1 + j],
+                DefaultVar::Assoc(_) => {
+                    return unsupported(node, "a default that names an associated type");
+                }
+            };
+            at.push(self.type_arg_terms(node, ty)?[k].clone());
+        }
+        Ok(self.constant_at(default, at))
     }
 
     fn logical_constant(&self, path: &str, args: &[c::TmTree]) -> c::TmTree {

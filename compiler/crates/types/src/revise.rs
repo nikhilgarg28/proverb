@@ -6,7 +6,7 @@
 
 use crate::associated::Root;
 use crate::items::{
-    AdtSig, FnId, FnSig, ImplId, ImplSig, PropSig, Reader, Sigs, TraitSig, collect_declaration,
+    AdtSig, ConstantFns, FnId, FnSig, ImplId, ImplSig, PropSig, Reader, Sigs, TraitSig, collect_declaration,
     inherit_bounds, inherit_values, joined, runtime_parameters_in_logic,
 };
 use crate::record::{Dep, Recording};
@@ -262,6 +262,7 @@ impl ImplSig {
             inherited: Vec::new(),
             derived: false,
             consts: Vec::new(),
+            constants: Vec::new(),
         }
     }
 
@@ -352,7 +353,17 @@ impl Sigs {
                 _ => &[],
             };
             let constants = constants.iter().filter_map(|c| c.function.as_ref());
-            for &id in members.iter().chain(constants) {
+            // a trait's default for a constant is no member of it
+            let functions = match d.kind {
+                K::ImplItem => {
+                    let id = rows.impls[&at];
+                    &self.impls.unrecorded()[id.0 as usize].constants[..]
+                }
+                K::TraitItem => &self.traits.unrecorded().get(&d.item?)?.constants,
+                _ => &[],
+            };
+            let functions: Vec<_> = functions.iter().flat_map(|c| c.iter()).collect();
+            for &id in members.iter().chain(constants).chain(&functions) {
                 let f = self.fns.original(id.0 as usize)?;
                 rows.fns.insert((f.file, f.node), id);
             }
@@ -694,7 +705,9 @@ impl Sigs {
         let number = |m: &mut FnId| m.0 = now[m.0 as usize] as u32;
         for (mut imp, &id) in impls.into_iter().zip(&impl_numbers) {
             let constants = imp.consts.iter_mut().filter_map(|c| c.function.as_mut());
-            imp.methods.iter_mut().chain(constants).for_each(number);
+            let functions = imp.constants.iter_mut().flat_map(ConstantFns::iter_mut);
+            let members = imp.methods.iter_mut().chain(constants).chain(functions);
+            members.for_each(number);
             let at = (imp.file, imp.node);
             if id.0 as usize >= first {
                 revised.added_impls.push((at, id));
@@ -716,7 +729,8 @@ impl Sigs {
             self.adts.insert(id, adt);
         }
         for (id, mut tr) in traits {
-            tr.methods.iter_mut().for_each(number);
+            let functions = tr.constants.iter_mut().flat_map(ConstantFns::iter_mut);
+            tr.methods.iter_mut().chain(functions).for_each(number);
             self.traits.insert(id, tr);
         }
         self.values.extend(values);

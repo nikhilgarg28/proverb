@@ -263,6 +263,21 @@ pub(crate) fn declared_value(reader: &Reader<'_>, sigs: &Sigs, spot: Spot) -> R<
     Err(NoValue::Stops(file, Box::new(d)))
 }
 
+/// Whether the initializer of `decl` is a constant expression, also where
+/// its value depends on parameters or is another constant's of a trait
+/// (`const.expr`). Then the constant's function works it out.
+pub(crate) fn is_expression<'r>(
+    reader: &Reader<'r>,
+    sigs: &Sigs,
+    file: FileId,
+    decl: Node<'r>,
+) -> R<()> {
+    let init = initializer(decl).ok_or(NoValue::Unsupported)?;
+    let eval = Eval::new(ConstCx::of_body(reader, sigs));
+    let want = eval.declared_ty(file, decl, None);
+    eval.is_constant(file, init, &want)
+}
+
 /// The value of an implementation's associated constant, `usize::MAX`.
 pub(crate) fn associated_value(cx: ConstCx<'_, '_>, constant: &Constant<'_>) -> R<ConstValue> {
     Eval::new(cx).associated(constant)
@@ -1152,6 +1167,8 @@ impl<'e, 'r> Eval<'e, 'r> {
             }
             K::DerefExpr => return refused("read what a `Static` leads to"),
             K::LetExpr => return refused("use `let`"),
+            // a trait's constant (`const.trait`)
+            K::QualifiedExpr => vec![],
             K::MatchExpr => return refused("use `match`"),
             K::WhileExpr | K::LoopExpr | K::ForExpr => return refused("use a loop"),
             K::TryExpr => return refused("use `?`"),
@@ -1177,8 +1194,9 @@ impl<'e, 'r> Eval<'e, 'r> {
                 }
                 _ => Err(NoValue::Unsupported),
             },
-            // the parameters of an implementation (`const.impl`)
-            Some(Def::Local(l)) if l.kind == LocalKind::Generic => Err(NoValue::Unsupported),
+            // the parameters of an implementation (`const.impl`), which have
+            // no value here
+            Some(Def::Local(l)) if l.kind == LocalKind::Generic => Ok(()),
             Some(Def::Local(l)) => {
                 let kind = match l.kind {
                     LocalKind::Param | LocalKind::SelfValue => "parameter",

@@ -1262,7 +1262,7 @@ impl Tree {
 }
 
 impl<'t> Node<'t> {
-    /// The declaration of a constant, given that or its name.
+    /// The declaration of a constant, given that, its name or its `const`.
     pub fn constant_named(self) -> Option<Self> {
         let at = |index| Node {
             tree: self.tree,
@@ -1271,11 +1271,11 @@ impl<'t> Node<'t> {
         };
         match self.kind() {
             Kind::ConstItem => Some(self),
-            Kind::Ident => (0..self.index)
+            kind @ (Kind::Ident | Kind::Const) => (0..self.index)
                 .rev()
                 .map(at)
                 .find(|n| !n.is_token() && n.kind() == Kind::ConstItem)
-                .filter(|n| n.child(Kind::Ident).map(|name| name.index) == Some(self.index)),
+                .filter(|n| n.child(kind).map(|token| token.index) == Some(self.index)),
             _ => None,
         }
     }
