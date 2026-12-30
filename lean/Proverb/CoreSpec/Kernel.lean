@@ -1872,9 +1872,13 @@ def Program.closureAt (P : Program) (T : Ty) (b : Bound) : List Bound :=
 def Bound.isAt (J : String) (args : List Ty) (b : Bound) : Bool :=
   b.trait == J && b.args == args
 
-/-- The traits a bound on `I` brings, by name. -/
+/-- The traits a bound on `I` brings, by name: a cycle can give its bounds
+larger arguments at every step, but names only finitely many traits. -/
 def Program.boundClosure (P : Program) (I : String) : List String :=
-  (P.closureAt (.param "Self") { trait := I }).map (·.trait)
+  let supers (b : Bound) : List Bound := match P.traits.find? (·.name == b.trait) with
+    | none => []
+    | some t => t.supers.map fun S => { trait := S.trait }
+  (walkBounds id (fun _ => false) supers (P.traits.length + 1) [{ trait := I }] [] []).1.map (·.trait)
 
 /-- The index positions of a pattern type against a type of the same
 structure, pairwise: each index of a struct, enum or union in `p` with the
@@ -6456,10 +6460,8 @@ def Program.implsOk (P : Program) : Chk Unit := do
       for S in t.supers do
         unless P.traits.any (·.name == S.trait) do
           throw (err "core.check.trait" s!"no trait {S.trait}, a supertrait of {t.name}")
-        if (P.boundClosure S.trait).contains t.name then
-          throw (err "core.check.trait" s!"{t.name} is its own supertrait")
       -- the dictionaries its interface takes are of its supertraits
-      let closure := (t.supers.flatMap fun S => P.closureAt (.param "Self") S).map (·.trait)
+      let closure := t.supers.flatMap fun S => P.boundClosure S.trait
       for S in t.superDicts do
         unless closure.contains S.trait do
           throw (err "core.check.trait" s!"{t.name}'s interface takes a dictionary of {S.trait}, which is not its supertrait")
@@ -7116,6 +7118,11 @@ def Program.check (P : Program) : Chk Unit := do
   for t in P.traits do
     for (m, sig) in t.members do
       once s!"{t.name}::{m}" (t.lead.map (·.name) ++ t.indices.map (·.1)) sig
+  -- Reject cycles by name before following bounds whose arguments may grow.
+  for t in P.traits do
+    for S in t.supers do
+      if (P.boundClosure S.trait).contains t.name then
+        throw { decl := t.name, rule := "core.check.trait", detail := s!"{t.name} is its own supertrait" }
   let P ← P.prepareTypes
   P.argumentsOk (levels := false)
   P.foreignOk
