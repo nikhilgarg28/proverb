@@ -15398,6 +15398,11 @@ impl<'a> Body<'a> {
         let mut ended: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for x in xs.into_iter().rev() {
             if let Some(exit) = self.exits.get(&x).cloned() {
+                // what the block declares is dropped while it still holds
+                // its permissions, so before a period ends (`values.drop`)
+                if !exit.periods.is_empty() {
+                    self.drop_inside(&exit.place, returned)?;
+                }
                 for period in exit.periods.iter() {
                     if !ended.contains_key(&period.place) {
                         let over = self.end_period(period)?;
