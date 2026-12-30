@@ -5875,6 +5875,7 @@ fn trait_bounds_ok(k: &Kernel<'_>, st: &mut Store, t: &super::TraitDecl) -> Chk<
                 t.name
             );
         }
+        let mut closure = Vec::new();
         for s in &t.supers {
             if declared(&p.traits, &s.r#trait).is_none() {
                 fail!(
@@ -5884,20 +5885,13 @@ fn trait_bounds_ok(k: &Kernel<'_>, st: &mut Store, t: &super::TraitDecl) -> Chk<
                     t.name
                 )
             }
-            if k.bound_closure(st, &s.r#trait).iter().any(|x| *x == t.name) {
+            let inherited = k.bound_closure(st, &s.r#trait);
+            if inherited.iter().any(|x| *x == t.name) {
                 fail!(Rule::CheckTrait, "{} is its own supertrait", t.name)
             }
+            closure.extend(inherited);
         }
         // the dictionaries its interface takes are of its supertraits
-        let me = Ty::Param {
-            name: "Self".into(),
-        };
-        let closure: Vec<Name> = t
-            .supers
-            .iter()
-            .flat_map(|s| k.impls().closure_at(st, &me, s))
-            .map(|b| b.r#trait)
-            .collect();
         for s in &t.super_dicts {
             if !closure.contains(&s.r#trait) {
                 fail!(

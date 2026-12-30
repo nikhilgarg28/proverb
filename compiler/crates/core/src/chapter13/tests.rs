@@ -2114,6 +2114,59 @@ fn field_indices_instantiate_the_model_function_of_the_argument() {
 }
 
 #[test]
+fn growing_supertrait_cycles_are_rejected_by_name() {
+    use super::{Bound, TraitDecl, Ty};
+
+    // Also enter a mutual cycle through a trait outside it. Checking its
+    // dictionary must terminate without blaming it for the cycle.
+    for edges in [
+        &[("Grow", "Grow")][..],
+        &[("Entry", "Grow"), ("Grow", "Other"), ("Other", "Grow")],
+    ] {
+        let mut st = super::new_store();
+        let mut p = Program::default();
+        for &(name, parent) in edges {
+            let mut decl: TraitDecl = from_json(
+                &mut st,
+                serde_json::json!({"name": name, "params": ["T"], "interface": var_json("iface")}),
+            );
+            let arg = Ty::Param { name: "T".into() };
+            let arg = if name == "Grow" {
+                Ty::Ptr {
+                    target: Box::new(arg),
+                }
+            } else {
+                arg
+            };
+            decl.supers.push(Bound {
+                args: vec![arg].into(),
+                ..Bound::new(parent)
+            });
+            if name == "Entry" {
+                decl.super_dicts.push(decl.supers[0].clone());
+            }
+            p.traits.push(decl);
+        }
+        let e = super::check::check_program(&mut st, &p).unwrap_err();
+        assert_eq!(e.rule, super::error::Rule::CheckTrait);
+        assert_eq!(e.decl, "Grow");
+        assert_eq!(e.detail, "Grow is its own supertrait");
+
+        // Queries during declaration checking can precede cycle rejection.
+        let impls = super::kernel::Impls::new(&p, &[]);
+        let names = impls.bound_closure(&mut st, edges[0].0);
+        assert!(
+            names
+                .iter()
+                .map(|n| n.as_str())
+                .eq(edges.iter().map(|e| e.0))
+        );
+        let bounds = impls.closure_at(&mut st, &Ty::Bool, &p.traits[0].supers[0]);
+        assert!(bounds.len() <= p.traits.len() + 1);
+    }
+}
+
+#[test]
 fn moving_a_trait_remaps_the_supertrait_dictionary() {
     use super::ids::Moved;
     use super::terms::mk;

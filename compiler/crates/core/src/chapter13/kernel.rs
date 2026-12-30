@@ -3725,12 +3725,15 @@ impl<'p> Impls<'p, '_> {
     /// (`Kernel.Program.closureAt`).
     pub fn closure_at(&self, st: &mut Store, t: &Ty, b: &Bound) -> Vec<Bound> {
         let mut seen: Vec<Bound> = vec![];
-        let mut todo = std::collections::VecDeque::from([b.clone()]);
-        while let Some(c) = todo.pop_front() {
+        let mut todo = std::collections::VecDeque::from([(b.clone(), 0)]);
+        while let Some((c, depth)) = todo.pop_front() {
             if seen.contains(&c) {
                 continue;
             }
-            if let Some(tr) = declared(&self.program.traits, &c.r#trait)
+            // Declaration checks can use bounds before cycles are ruled
+            // out. Only a cycle can take as many steps as there are traits.
+            if depth < self.program.traits.len()
+                && let Some(tr) = declared(&self.program.traits, &c.r#trait)
                 && !tr.supers.is_empty()
             {
                 let mut sigma = vec![(Name::new("Self"), t.clone())];
@@ -3747,7 +3750,7 @@ impl<'p> Impls<'p, '_> {
                 todo.extend(tr.supers.iter().map(|s| {
                     let mut s = s.subst_all(st, &sigma, &renaming);
                     s.indices = s.indices.iter().map(|x| x.subst(st, &iota)).collect();
-                    s
+                    (s, depth + 1)
                 }));
             }
             seen.push(c);
@@ -3812,16 +3815,23 @@ impl<'p> Impls<'p, '_> {
         seen
     }
 
-    /// The traits a bound on `i` brings, by name
-    /// (`Kernel.Program.boundClosure`).
-    pub fn bound_closure(&self, st: &mut Store, i: &str) -> Vec<Name> {
-        let me = Ty::Param {
-            name: "Self".into(),
-        };
-        self.closure_at(st, &me, &Bound::new(i))
-            .into_iter()
-            .map(|b| b.r#trait)
-            .collect()
+    /// The traits a bound on `i` brings, by name. While checking for
+    /// cycles we cannot follow instantiated bounds: a cycle can grow
+    /// their arguments at every step without ever repeating a bound.
+    pub fn bound_closure(&self, _st: &mut Store, i: &str) -> Vec<Name> {
+        let mut names = vec![Name::new(i)];
+        let mut next = 0;
+        while next < names.len() {
+            if let Some(tr) = declared(&self.program.traits, &names[next]) {
+                for s in &tr.supers {
+                    if !names.contains(&s.r#trait) {
+                        names.push(s.r#trait);
+                    }
+                }
+            }
+            next += 1;
+        }
+        names
     }
 
     /// Direct bounds first, then inherited applications (`Kernel.boundSlots`).
