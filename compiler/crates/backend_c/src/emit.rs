@@ -327,7 +327,12 @@ impl Emit<'_> {
             }
             Value::EmptyPtr => "PV_NO_BYTES".into(),
             Value::NullPtr => "NULL".into(),
-            Value::SlotMark => "pv_slot_top".into(),
+            Value::SlotMark => "pv_slot_mark()".into(),
+            Value::StartThread(run, arg) => {
+                let id = self.operand_ty(run).0;
+                format!("pv_start{id}({}, {})", self.operand(run), self.operand(arg))
+            }
+            Value::JoinThread(thread) => format!("pv_thread_join({})", self.operand(thread)),
             // Even adding zero to a null pointer is undefined in C. A
             // synthetic run can have many cells with byte stride zero.
             Value::Offset(base, bytes) => {

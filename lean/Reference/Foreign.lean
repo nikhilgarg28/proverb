@@ -148,7 +148,7 @@ private def lentRoot (w : World) (s : FnSig) (item : Nat) : Option Ty := do
   let t ← (f.nodes item).find? (fun t => isType (f.kind t))
   let (mode, ty) := modeTy w { file := s.file, generics := s.generics, selfTy := s.owner } t
   let .adt key [] := ty | none
-  if mode != .mut && ["root.abort", "root.heap", "root.globals"].any (isLang w (.item key))
+  if mode != .mut && ["root.abort", "root.heap", "root.globals", "root.spawn"].any (isLang w (.item key))
     then some ty else none
 
 /-- First obstruction in a defined extern signature, in declaration order.
@@ -517,9 +517,9 @@ def foreignPermissions (w : World) (sc : TyScope) (s : FnSig) : Array Nat := Id.
   if !f.has s.node "TrustedNote" || f.has s.node "Block" ||
     (w.lang.get? "start").any (w.fnOf[·]?.any fun i => w.fns[i]!.node == s.node && w.fns[i]!.file == s.file)
   then return #[]
-  let roots := ["root.abort", "root.heap", "root.globals"]
+  let roots := ["root.abort", "root.heap", "root.globals", "root.spawn"]
   let given := holdsSealed w s.file ("mem.fresh" :: "share" :: "foreign" :: "c.str" :: roots) []
-  let changed := holdsSealed w s.file ("share" :: roots) []
+  let changed := holdsSealed w s.file ("share" :: "suspend" :: roots) []
   let name := (f.child s.node "Ident").getD s.node
   let written := (f.child s.node "Ret").bind fun n =>
     (f.child n "NamedRet").orElse fun _ => (f.nodes n).find? (isType <| f.kind ·)

@@ -582,10 +582,6 @@ impl Snapshot {
         }
         let resolved = Arc::get_mut(&mut self.resolved)?;
         let first = resolved.world.files.len() - given.len();
-        let mut blocks = resolved.world.spec_blocks.keys();
-        if blocks.any(|id| id.0 as usize >= first) {
-            return None;
-        }
         let last = edit::Last {
             sources: &self.sources,
             items: &self.items,

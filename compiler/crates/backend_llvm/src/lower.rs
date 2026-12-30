@@ -601,7 +601,8 @@ impl Lower<'_> {
                 let align = self.operand(align).v;
                 let top = self.expr("load i64, ptr @pv_slot_top, align 8");
                 // Aligned by its address, whatever the base is aligned to.
-                let base = "ptrtoint (ptr @pv_slot_base to i64)";
+                let region = self.expr("load ptr, ptr @pv_slot_base, align 8");
+                let base = self.expr(format!("ptrtoint ptr {region} to i64"));
                 let top = self.expr(format!("add i64 {top}, {base}"));
                 let mask = self.expr(format!("sub i64 0, {align}"));
                 let bump = self.expr(format!("add i64 {top}, {align}"));
@@ -619,7 +620,7 @@ impl Lower<'_> {
                 self.ins(format!("store i64 {end}, ptr @pv_slot_top, align 8"));
                 Val {
                     ty: expected,
-                    v: self.expr(format!("getelementptr i8, ptr @pv_slot_base, i64 {at}")),
+                    v: self.expr(format!("getelementptr i8, ptr {region}, i64 {at}")),
                 }
             }
             Value::IsNull(o) => {
@@ -653,6 +654,20 @@ impl Lower<'_> {
                     v: self.expr(format!("phi ptr [{p}, %{alloc}], [null, %{fail}]")),
                 }
             }
+            Value::StartThread(run, arg) => {
+                let (run, arg) = (self.operand(run).v, self.operand(arg).v);
+                Val {
+                    ty: expected,
+                    v: self.expr(format!("call ptr @pv_thread_start(ptr {run}, ptr {arg})")),
+                }
+            }
+            Value::JoinThread(thread) => {
+                let thread = self.operand(thread).v;
+                Val {
+                    ty: expected,
+                    v: self.expr(format!("call ptr @pv_thread_join(ptr {thread})")),
+                }
+            }
             Value::EmptyPtr => Val {
                 ty: expected,
                 v: self.no_bytes(),
@@ -664,7 +679,7 @@ impl Lower<'_> {
             Value::SlotMark => Val {
                 // the host's `usize`: this backend builds for the host
                 ty: self.type_id(self.p.usize_type()),
-                v: self.expr("load i64, ptr @pv_slot_top, align 8"),
+                v: self.expr("call i64 @pv_slot_mark()"),
             },
             Value::Offset(base, bytes) => {
                 let base = self.operand(base).v;

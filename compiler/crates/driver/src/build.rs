@@ -383,7 +383,7 @@ fn checked_main(
         )
     })?;
     proverb_codegen::CheckedMain::new(checked, main).map_err(|e| {
-        let failure = Failure::new(902, e, "Use an ordinary main returning unit or u32. List only Abort, Heap or Globals in needs, each once and by value.");
+        let failure = Failure::new(902, e, "Use an ordinary main returning unit or u32. In needs, list only Abort, Heap, Globals or Spawn, by value, and `&mut Suspend`, each once.");
         loaded.report_chapter13(source, Some(main), None, failure, options.json)
     })
 }
@@ -1073,6 +1073,11 @@ pub(crate) fn cranelift_objects(
         }
         if part.defines_statics {
             encode(&mut key, &statics);
+            // It has the functions for these as well.
+            encode(
+                &mut key,
+                &(program.uses_slot_stack(), program.uses_threads()),
+            );
         }
         let path = (loaded.cache.as_ref()).map(|cache| cache.object(key.finalize()));
         let clock = std::time::Instant::now();

@@ -26,6 +26,7 @@ mod stdgen;
 mod syntax_fmt;
 mod targets;
 mod term_store;
+mod tuned;
 mod unfolding;
 
 use repo::{Example, Outcome};
@@ -158,6 +159,7 @@ fn main() -> ExitCode {
             &flag(&args, "--note").unwrap_or_default(),
             flag(&args, "--only").as_deref(),
         ),
+        Some("tuned-build") => tuned::build(&root),
         Some("bench-one") => bench::one(&args[1..]),
         Some("bench-gate") => bench::launch_gate(&root, &args[1..]),
         Some("bench-gate-run") => bench::gate(
@@ -213,7 +215,8 @@ fn usage() -> bool {
          \x20 bench-backends [--functions N] [--units N] [--threads N] [--runs N] [--record] [--note TEXT]\n\
          \x20                           erasure, preparation, C/Cranelift codegen, C compilation and linking\n\
          \x20 bench-gate [--base <ref>] [--limit <percent>]\n\
-         \x20                           instructions executed by the core checker, against a base"
+         \x20                           instructions executed by the core checker, against a base\n\
+         \x20 tuned-build               a release `proverb` built twice, the second time for what the first one spent its time on"
     );
     false
 }

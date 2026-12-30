@@ -1,4 +1,5 @@
 //! Structural admission for defined extern functions and explicitly extern types.
+use crate::births::sees_fields;
 use crate::codes;
 use crate::items::{AdtKind, AdtSig, FnSig, GenericKind, Mode, Reader, Sigs};
 use crate::ty::{FastMap, Kind, Std, Ty};
@@ -485,7 +486,7 @@ fn roots<'a>(
     sigs: &'a Sigs,
 ) -> impl Iterator<Item = (ItemId, &'a crate::AdtSig)> {
     let world = &reader.resolved().world;
-    ["root.abort", "root.heap", "root.globals"]
+    ["root.abort", "root.heap", "root.globals", "root.spawn"]
         .into_iter()
         .filter_map(|lang| world.lang_item(lang))
         .filter_map(|id| Some((id, sigs.adts.get(&id)?)))
@@ -820,7 +821,8 @@ fn names(reader: &Reader<'_>, values: &Values<'_>) -> Vec<(FileId, Diagnostic)> 
 }
 
 /// A trusted signature cannot supply a root on its own
-/// (`trust.import.roots.give`). Check the resolved declarations even when
+/// (`trust.import.roots.give`), outside the module that declares that
+/// root: `duplicate` gives a second one (`perm.root.duplicate`). Check the resolved declarations even when
 /// nobody calls them. A shared or exclusive borrow is not a transfer. The
 /// entry receives the sealed roots once from the standard library's
 /// `start` declaration (RFC 0080 D7, D19).
@@ -860,7 +862,8 @@ pub(crate) fn trusted_roots(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Di
                 .map(|q| (q.ty, reader.node(f.file, q.node).span())),
         );
         for &(root, adt) in &roots {
-            if adt.file == f.file || taken(root) {
+            // who sees a root's fields says that there may be a second one
+            if sees_fields(reader, adt, f.file) || taken(root) {
                 continue;
             }
             if let Some((_, span)) = outputs

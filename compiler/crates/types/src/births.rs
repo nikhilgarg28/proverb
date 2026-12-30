@@ -27,8 +27,10 @@ const C_STR: &str = "c.str";
 const INLINE: &str = "mem.inline_origin";
 /// The function that names an allocator.
 const OF: &str = "mem.alloc_id.of";
+/// The right to wait, which whatever waits takes by `&mut`.
+const SUSPEND: &str = "suspend";
 /// `trust.import.roots.give` says who may give and change these.
-const ROOTS: [&str; 3] = ["root.abort", "root.heap", "root.globals"];
+const ROOTS: [&str; 4] = ["root.abort", "root.heap", "root.globals", "root.spawn"];
 
 pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
     let world = &reader.resolved().world;
@@ -47,7 +49,7 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic
         found: FastMap::default(),
     };
     let mut given = sealed(&[FRESH, SHARE, FOREIGN, C_STR]);
-    let mut changed = sealed(&[SHARE]);
+    let mut changed = sealed(&[SHARE, SUSPEND]);
     let fresh = world.lang_item(FRESH).and_then(|id| {
         let inline = world.lang_item(INLINE);
         let block = Block {
@@ -229,7 +231,7 @@ fn taken(at: Span, open: &Open) -> Diagnostic {
 
 /// Whether the module `file` is in sees every field of `adt`, and so could
 /// build a value of it (`mod.vis`).
-fn sees_fields(reader: &Reader<'_>, adt: &AdtSig, file: FileId) -> bool {
+pub(crate) fn sees_fields(reader: &Reader<'_>, adt: &AdtSig, file: FileId) -> bool {
     let world = &reader.resolved().world;
     sealed_scope(reader.resolved(), adt).is_none_or(|scope| {
         world
