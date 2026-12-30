@@ -100,7 +100,7 @@ pub(super) struct Implementation {
 }
 
 /// A struct, enum or union.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct Declared {
     pub drop: Option<FnId>,
     /// `drop` is derived: it ends the fields in order.
@@ -108,7 +108,8 @@ pub(super) struct Declared {
     /// What `drop` borrows after the value, and what it returns, over the
     /// type's parameters.
     pub drop_asks: Vec<Id>,
-    /// The types of its fields, each once.
+    /// The types of its fields, each once, without those of which nothing is
+    /// asked: no value of them needs an end, and all can be copied.
     pub fields: Vec<Id>,
     pub linear: bool,
     pub copy: bool,
@@ -605,7 +606,12 @@ impl<'p> Follow<'p> {
         let names = Names::of(params);
         let mut field = |f: &mut Self, t: &Ty| {
             let t = f.ty(t, &names);
-            if !out.fields.contains(&t) {
+            let asked = match f.kept.types.node(t).head {
+                Head::Leaf(s) => matches!(f.kept.types.name(s), STR | NEVER),
+                Head::Ptr | Head::Fn(_) | Head::Const(_) => false,
+                _ => true,
+            };
+            if asked && !out.fields.contains(&t) {
                 out.fields.push(t);
             }
         };
