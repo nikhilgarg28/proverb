@@ -20,14 +20,24 @@ const DEREF_MUT: (&str, &str) = ("DerefMut", "deref_mut");
 
 /// What `x.*` is for an `x` of some type.
 enum Lead {
-    /// the place this member of the trait yields, the trait at these types
-    To(FnId, Vec<Ty>),
+    To(Leading),
     /// the type does not implement the trait
     None,
     /// which implementation it has depends on a type not known yet
     Undetermined,
     /// the type is not known to this stage, or an error is reported
     Unknown,
+}
+
+/// The place that a member of the trait yields.
+struct Leading {
+    member: FnId,
+    /// the trait at these types
+    application: Vec<Ty>,
+    /// the type of the value there, as the implementation states it. An
+    /// implementation is found by the head of the type alone, so it is known
+    /// before the arguments are.
+    target: Option<Ty>,
 }
 
 /// A step made in the body: the types it goes from and to.
@@ -94,11 +104,15 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 .into_iter()
                 .find(|(_, b)| b.interface == id);
             return bound.map_or(Lead::None, |(fid, b)| {
-                Lead::To(fid, [vec![b.receiver], b.arguments].concat())
+                Lead::To(Leading {
+                    member: fid,
+                    application: [vec![b.receiver], b.arguments].concat(),
+                    target: None,
+                })
             });
         };
         let sigs = self.cx.sigs;
-        let mut found = false;
+        let mut found = None;
         for imp in sigs.impls_of.get(&adt).into_iter().flatten() {
             let imp = &sigs.impls[imp.0 as usize];
             if !matches!(&imp.interface, Some((Def::Item(t), _)) if *t == id) {
@@ -106,7 +120,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             let mut arguments = vec![None; imp.generics.len()];
             if crate::founded::matches(&self.tys, imp.self_ty, ty, &mut arguments) {
-                found = true;
+                found = Some((imp, arguments));
             } else if crate::coherence::receiver_may_match(sigs, &self.tys, imp.self_ty, ty) {
                 return Lead::Undetermined;
             }
@@ -115,48 +129,49 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let method = methods
             .iter()
             .find(|f| sigs.fns[f.0 as usize].name == member);
-        match method {
-            Some(&fid) if found => Lead::To(fid, vec![ty]),
-            _ => Lead::None,
-        }
+        let (Some(&member), Some((imp, arguments))) = (method, found) else {
+            return Lead::None;
+        };
+        let arguments: Option<Vec<Ty>> = arguments.into_iter().collect();
+        let target = (imp.associated_value("Target").zip(arguments))
+            .map(|(value, arguments)| self.tys.subst(value, &arguments));
+        Lead::To(Leading {
+            member,
+            application: vec![ty],
+            target,
+        })
     }
 
     /// The type of the place that a member of `Deref` yields.
-    fn target(&mut self, member: FnId, application: &[Ty]) -> Ty {
-        let ret = self.cx.sigs.fns[member.0 as usize].ret;
-        let target = self.tys.subst(ret, application);
-        let target = self.resolved_type(target);
-        self.head_output(target).unwrap_or(target)
+    fn target(&mut self, to: &Leading) -> Ty {
+        let target = to.target.unwrap_or_else(|| {
+            let ret = self.cx.sigs.fns[to.member.0 as usize].ret;
+            self.tys.subst(ret, &to.application)
+        });
+        self.resolved_type(target)
     }
 
     /// What a type leads to, where that is known.
     fn led(&mut self, ty: Ty) -> Option<Ty> {
         match self.lead(ty, DEREF) {
-            Lead::To(member, application) => Some(self.target(member, &application)),
+            Lead::To(to) => Some(self.target(&to)),
             _ => None,
         }
     }
 
     /// Makes the step that `n` writes or leaves out, from `base` of the
     /// type `from`: the type of the place it yields.
-    fn step(
-        &mut self,
-        n: Node<'r>,
-        base: Node<'r>,
-        from: Ty,
-        member: FnId,
-        application: &[Ty],
-    ) -> Ty {
+    fn step(&mut self, n: Node<'r>, base: Node<'r>, from: Ty, leading: &Leading) -> Ty {
         let site = step_site(n);
         self.call_signature(
             site,
-            member,
+            leading.member,
             site,
             &[],
             Some((from, base)),
-            Some(application),
+            Some(&leading.application),
         );
-        let to = self.target(member, application);
+        let to = self.target(leading);
         self.steps.insert(n.index(), Step { from, to });
         if self.cx.locals && site.index() != n.index() {
             self.exprs.push((site.index(), to));
@@ -175,7 +190,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             return self.error_ty();
         }
         match self.lead(from, DEREF) {
-            Lead::To(member, application) => self.step(n, base, from, member, &application),
+            Lead::To(leading) => self.step(n, base, from, &leading),
             Lead::Undetermined => self.type_not_known(base),
             Lead::Unknown => {
                 if self.kind(from) == Kind::Error {
@@ -214,7 +229,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             return;
         }
         let target = match self.lead(written, DEREF) {
-            Lead::To(member, application) => Some(self.target(member, &application)),
+            Lead::To(to) => Some(self.target(&to)),
             Lead::Unknown => return,
             Lead::None | Lead::Undetermined => None,
         };
@@ -341,12 +356,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
             return Some(ty);
         }
         match self.lead(ty, DEREF) {
-            Lead::To(member, application) => {
-                let target = self.target(member, &application);
+            Lead::To(leading) => {
+                let target = self.target(&leading);
                 if self.names_field(ty, name) && !self.names_field(target, name) {
                     return Some(ty);
                 }
-                Some(self.step(n, base, ty, member, &application))
+                Some(self.step(n, base, ty, &leading))
             }
             Lead::Undetermined => {
                 self.type_not_known(base);
@@ -397,11 +412,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if matches!(lead, Lead::None | Lead::Unknown) || self.has_method(ty, name, true) {
             return Dot::Of(ty);
         }
-        let Lead::To(member, application) = lead else {
+        let Lead::To(leading) = lead else {
             self.type_not_known(recv);
             return Dot::Error;
         };
-        let target = self.target(member, &application);
+        let target = self.target(&leading);
         if let Some(written) = self.written_method(ty, target, name) {
             return Dot::Written(written);
         }
@@ -413,7 +428,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         {
             return Dot::Of(ty);
         }
-        let to = self.step(n, recv, ty, member, &application);
+        let to = self.step(n, recv, ty, &leading);
         if matches!(self.kind(to), Kind::Adt(..))
             && !self.has_method(to, name, true)
             && let Some(help) = self.second_step(n, name)
@@ -623,8 +638,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
             return Some(ty);
         }
         match self.lead(ty, DEREF) {
-            Lead::To(member, application) => {
-                let to = self.step(n, base, ty, member, &application);
+            Lead::To(leading) => {
+                let to = self.step(n, base, ty, &leading);
                 if !self.has_index(to, range)
                     && let Some(next) = self.led(to)
                     && self.has_index(next, range)
@@ -725,14 +740,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
             let from = self.steps[&n.index()].from;
             let site = step_site(n);
             match self.lead(from, DEREF_MUT) {
-                Lead::To(member, application) => {
+                Lead::To(leading) => {
                     let call = self
                         .calls
                         .iter_mut()
                         .rev()
                         .find(|(at, ..)| *at == site.index());
                     if let Some(call) = call {
-                        (call.1, call.2) = (member, application);
+                        (call.1, call.2) = (leading.member, leading.application);
                     }
                 }
                 Lead::None => {
