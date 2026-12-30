@@ -102,26 +102,27 @@ pub logic fn way_of<K: ?Send + Corp>(
     l: Loc,
     h: @(!parted<K>(x, rest, l)),
 ) -> @(!away<K>(x, l)) {
-    let no: @(!away<K>(x, l)) = |a: @(away<K>(x, l))| {
-        let all: @(unfold!(away<K>(x, l))) = a;
-        let far: @(
-            forall |b: Loc|
-                forall |u: Word|
-                    forall |d: <K as Corp>::Stake|
-                        K::owns(x, b) ==> K::brings(b, u, d) ==> !K::owns(d, l)
-        ) = _;
-        let some =
-            parted_of<K>(
-                x,
-                rest,
-                l,
-                _,
-                |b: Loc| |u: Word| |d: <K as Corp>::Stake| |_m: <K as Corp>::Stake| |
-                    o: @(K::owns(x, b)),
-                | |q: @(K::brings(b, u, d))| |_e| far(b)(u)(d)(o)(q),
-            );
-        h(some)
-    };
+    let no: @(!away<K>(x, l)) =
+        |a: @(away<K>(x, l))| {
+            let all: @(unfold!(away<K>(x, l))) = a;
+            let far: @(
+                forall |b: Loc|
+                    forall |u: Word|
+                        forall |d: <K as Corp>::Stake|
+                            K::owns(x, b) ==> K::brings(b, u, d) ==> !K::owns(d, l)
+            ) = _;
+            let some =
+                parted_of<K>(
+                    x,
+                    rest,
+                    l,
+                    _,
+                    |b: Loc| |u: Word| |d: <K as Corp>::Stake| |_m: <K as Corp>::Stake| |
+                        o: @(K::owns(x, b)),
+                    | |q: @(K::brings(b, u, d))| |_e| far(b)(u)(d)(o)(q),
+                );
+            h(some)
+        };
     no
 }
 

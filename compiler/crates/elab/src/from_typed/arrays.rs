@@ -40,7 +40,7 @@ fn list_of_array(st: &mut Store, t: Tm) -> Option<[Tm; 3]> {
 /// that is no array's, `n` is that list's length. `len` is the prelude's
 /// `List.length`, or a function the kernel computes to it at `M` and `xs`
 /// (std's `len`, an ordinary logic fn with the same recursion).
-fn array_length(
+pub(super) fn array_length(
     kern: &k::Kernel<'_>,
     st: &mut Store,
     l: &[(String, c::LogicalTy)],

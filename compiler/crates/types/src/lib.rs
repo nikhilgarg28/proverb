@@ -31,6 +31,7 @@ mod live;
 pub use live::MadeCalls;
 pub mod logical_access;
 mod members;
+mod objects;
 mod owners;
 mod projection;
 mod queries;
@@ -41,6 +42,7 @@ mod revise;
 mod select;
 mod send;
 mod specs;
+pub use foreign::{ResultStruct, ViewNames, c_text};
 pub use specs::closure_restatement;
 pub mod ty;
 pub mod typed_out;
@@ -399,7 +401,7 @@ impl TypesPrefix {
         let identities = sigs.identities.clone();
         let reader = Reader::new(resolved);
         derive(&reader, &mut sigs);
-        let foreign = foreign::Values::new(&sigs);
+        let foreign = foreign::Values::new(reader, &sigs);
         let reports = reports(&reader, &sigs, &foreign, threads);
         TypesPrefix {
             sources: replay::LibrarySources::new(resolved),
@@ -785,7 +787,7 @@ fn run(
     } = found;
     let incremental = cache.zip(table.as_deref());
     let reader = Reader::new(resolved);
-    let foreign = foreign::Values::new(&sigs);
+    let foreign = foreign::Values::new(reader, &sigs);
     let cx = body_context(reader, &sigs, &foreign, locals);
     let layouts = keys::layouts(&identities, &resolved.world, &foreign);
     // Only a retained signature table certifies identical numbering.
@@ -2198,7 +2200,7 @@ fn declaration_reports(
     threads: usize,
 ) -> Vec<(FileId, Diagnostic)> {
     type Pass = fn(&Reader<'_>, &Sigs) -> Vec<(FileId, Diagnostic)>;
-    const PASSES: [Pass; 15] = [
+    const PASSES: [Pass; 18] = [
         erased_signatures,
         growth::check,
         own_clashes,
@@ -2210,6 +2212,9 @@ fn declaration_reports(
         founded::requirements,
         defaults::check,
         foreign::trusted_roots,
+        foreign::exclusive_results,
+        foreign::imported_parameters,
+        objects::check,
         births::check,
         births::current,
         contract_permissions,

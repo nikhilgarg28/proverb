@@ -1,6 +1,17 @@
 // Powers of two and what they divide.
 
-use foundation::logical::{Nat, pow, pow2_grows, pow2_next, pow2_pos, pred, pred_pos, subst, sym, trans};
+use foundation::logical::{
+    Nat,
+    pow,
+    pow2_grows,
+    pow2_next,
+    pow2_pos,
+    pred,
+    pred_pos,
+    subst,
+    sym,
+    trans,
+};
 use foundation::mem::{is_pow2, pow2_says};
 use foundation::typed::{multiple, multiple_of, multiple_through};
 
@@ -61,4 +72,3 @@ pub logic fn larger_power(b: Nat, a: Nat, pb: @(is_pow2(b)), pa: @(is_pow2(a)), 
         unreachable(_)
     }
 }
-

@@ -11,7 +11,7 @@ use foundation::logical;
 use foundation::logical::{every_is, len_cons, len_nil, len_take, project_length, read_at, skip};
 use foundation::perm::Charter;
 use foundation::typed::{Rec, copyable};
-use std::owning::{parted, parted_owns, away, way_of};
+use std::owning::{parted, parted_owns, way_of};
 use foundation::mem::{FULL, Loc, is_pow2, layout_align_is_pow2};
 use std::alloc::Raw;
 use std::heap;
@@ -2202,9 +2202,7 @@ impl<T: ?Discard + ?Send> Sole<Heap, (Loc, Nat, Nat)> for Live<T> {
                 ),
             )
         ),
-    ) -> @(
-        parted<Heap>(Self::stake(self, i), m, l) || parted<Heap>(y, m, l)
-    ) {
+    ) -> @(parted<Heap>(Self::stake(self, i), m, l) || parted<Heap>(y, m, l)) {
         let ok =
             <Heap as corp::Corp>::books_valid(
                 v,
@@ -2235,7 +2233,10 @@ impl<T: ?Discard + ?Send> Sole<Heap, (Loc, Nat, Nat)> for Live<T> {
         both: @(
             <Heap as corp::Corp>::books(
                 v,
-                <HeapStake as Charter>::join(Self::stake(self, i), <HeapStake as Charter>::join(y, m)),
+                <HeapStake as Charter>::join(
+                    Self::stake(self, i),
+                    <HeapStake as Charter>::join(y, m),
+                ),
             )
         ),
         at: @((v.recs)(l) === Option::Some(r)),
@@ -2265,7 +2266,10 @@ impl<T: ?Discard + ?Send> Sole<Heap, (Loc, Nat, Nat)> for Live<T> {
         both: @(
             <Heap as corp::Corp>::books(
                 v,
-                <HeapStake as Charter>::join(Self::stake(self, i), <HeapStake as Charter>::join(y, m)),
+                <HeapStake as Charter>::join(
+                    Self::stake(self, i),
+                    <HeapStake as Charter>::join(y, m),
+                ),
             )
         ),
         own: @(<Heap as corp::Corp>::owns(Self::stake(self, i), b)),

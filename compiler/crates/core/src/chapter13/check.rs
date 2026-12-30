@@ -34,9 +34,9 @@ use super::names;
 use super::naming::{Naming, Row, Table};
 use super::retyped::{Retyped, Revision};
 use super::{
-    Arg, BodyRow, Callee, Const, FnResult, FnSig, Join, LArg, LEFT_SIDE, List, Listed, LogicalTy,
-    Mode, Name, Operand, Place, Program, RIGHT_SIDE, RVal, Stmt, Target, Tm, Ty, TyParam, exactly,
-    other_side,
+    Arg, BodyRow, Callee, Const, EnumDecl, FnResult, FnSig, Join, LArg, LEFT_SIDE, List, Listed,
+    LogicalTy, Mode, Name, Operand, Place, Program, RIGHT_SIDE, RVal, Stmt, Target, Tm, Ty,
+    TyParam, exactly, other_side,
 };
 use crate::proof_kernel::{AdmissionReuse, CheckedLogicEnv, LogicRows};
 
@@ -1473,7 +1473,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             self.k.levels_ok(self.st, l, type_params, &f.types)
                 && f.evidence
                     .iter()
-                    .all(|e| self.k.evidence_levels_ok(self.st, e)),
+                    .all(|e| self.k.evidence_levels_ok(self.st, l, e)),
             Rule::LevelCheck,
             "a type argument has the wrong level"
         );
@@ -1849,7 +1849,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 };
                 need!(k.copy(self.st, &t), Rule::CheckCopy, "the type is not Copy");
                 need!(
-                    !t.unsized_(),
+                    !k.is_unsized(self.st, &t),
                     Rule::CtxUnsized,
                     "an unsized place is not copied"
                 );
@@ -1872,7 +1872,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 };
                 need!(!k.copy(self.st, &t), Rule::CheckMove, "the type is Copy");
                 need!(
-                    !t.unsized_(),
+                    !k.is_unsized(self.st, &t),
                     Rule::CtxUnsized,
                     "an unsized place is not moved"
                 );
@@ -1955,6 +1955,13 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 let FnResult::Owned { ty: r } = &sig.ret else {
                     fail!(Rule::CheckFnAddress, "the function yields places")
                 };
+                // the pointer's type has no place for them, and C passes none
+                let mut inputs = sig.params.iter().map(|q| &q.1.1);
+                need!(
+                    !(sig.c_abi && inputs.any(|t| foreign_right(k.program, t))),
+                    Rule::CheckFnAddress,
+                    "the function needs a right"
+                );
                 let target = Target {
                     callee: super::Callee::Fn {
                         g: g.clone().into(),
@@ -1971,14 +1978,11 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     .map(|q| k.subst_ty(self.st, &inst, &q.1.1))
                     .collect();
                 let ret = Box::new(k.subst_ty(self.st, &inst, r));
+                let modes = sig.params.iter().map(|q| q.1.0).collect();
                 let t = if sig.c_abi {
-                    Ty::ExternFn { params, ret }
+                    Ty::ExternFn { modes, params, ret }
                 } else {
-                    Ty::FnPtr {
-                        modes: sig.params.iter().map(|q| q.1.0).collect(),
-                        params,
-                        ret,
-                    }
+                    Ty::FnPtr { modes, params, ret }
                 };
                 Ok((t, k.fn_addr(self.st, g), s))
             }
@@ -3377,7 +3381,8 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             }
             RVal::CallPtr { o, args } => {
                 let (t, _, s1) = self.operand(s, o)?;
-                let Ty::FnPtr { modes, params, ret } = t else {
+                let (Ty::FnPtr { modes, params, ret } | Ty::ExternFn { modes, params, ret }) = t
+                else {
                     fail!(
                         Rule::CheckCallPointer,
                         "the operand is not a function pointer"
@@ -3706,7 +3711,11 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         &c,
                     ));
                 };
-                need!(!t.unsized_(), Rule::CheckReplace, "the place is unsized");
+                need!(
+                    !k.is_unsized(self.st, &t),
+                    Rule::CheckReplace,
+                    "the place is unsized"
+                );
                 need!(
                     !t.is_logical(),
                     Rule::CheckReplace,
@@ -4367,7 +4376,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     "the name {x} is not fresh"
                 );
                 need!(
-                    !ty.unsized_(),
+                    !k.is_unsized(self.st, ty),
                     Rule::CtxUnsized,
                     "a local of an unsized type"
                 );
@@ -5739,7 +5748,7 @@ fn trait_defaults_ok(k: &Kernel<'_>, st: &mut Store, t: &super::TraitDecl) -> Ch
             t.name
         );
         let lead = super::kernel::lead(st, t);
-        k.declaration_levels(st, &t.name, &lead, [])?;
+        k.declaration_levels(st, &t.name, &lead, &t.indices, [])?;
         for (m, sig) in &t.members {
             need!(
                 !sig.type_params.iter().any(|p| p.any_level),
@@ -5751,6 +5760,7 @@ fn trait_defaults_ok(k: &Kernel<'_>, st: &mut Store, t: &super::TraitDecl) -> Ch
                 st,
                 m,
                 &[lead.as_slice(), sig.type_params.as_slice()].concat(),
+                &t.indices,
                 sig,
             )?;
         }
@@ -5937,7 +5947,7 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, i: &super::Impl) -> Chk<()> {
         };
         {
             let under=k.scoped(i.type_params.clone());
-            k.declaration_levels(st,&i.name,&i.type_params,std::iter::once(&i.ty).chain(&i.args).chain(i.assoc_tys.iter().map(|(_,t)|t)))?;
+            k.declaration_levels(st,&i.name,&i.type_params,&i.indices,std::iter::once(&i.ty).chain(&i.args).chain(i.assoc_tys.iter().map(|(_,t)|t)))?;
             let lead=super::kernel::lead(st,t);
             let head:Vec<_>=std::iter::once(i.ty.clone()).chain(i.args.iter().cloned()).collect();
             need!(under.levels_ok(st,&i.indices,&lead,&head), Rule::LevelCheck,"the implementation has an argument of the wrong level");
@@ -8174,6 +8184,25 @@ fn proof_indices_ok(k: &Kernel<'_>, st: &mut Store, d: &super::StructDecl) -> Ch
     Ok(())
 }
 
+/// `layout.repr.tag`: a declared tag is an integer of at most 64 bits that
+/// counts the variants of an enum without parameters.
+fn enum_tag_ok(d: &EnumDecl) -> Chk<()> {
+    let Some(tag) = &d.tag else { return Ok(()) };
+    let counts = match tag {
+        Ty::Int { width, signed, .. } => {
+            matches!(width, 8 | 16 | 32 | 64)
+                && u128::try_from(d.variants.len())
+                    .is_ok_and(|n| n <= 1 << (width - u32::from(*signed)))
+        }
+        _ => false,
+    };
+    if !counts || d.variants.is_empty() || !d.type_params.is_empty() || d.union || d.phantom {
+        let detail = "a declared tag is an integer that numbers the variants of an enum";
+        return Err(CoreError::new(Rule::CheckForeign, detail).in_decl(&d.name));
+    }
+    Ok(())
+}
+
 /// `types.class.phantom`: an enum declared `Phantom` has at most one variant
 /// (two need a tag at run time), whose payloads are Phantom under its own
 /// type parameters.
@@ -8998,17 +9027,18 @@ impl Snapshot {
     }
 }
 
-/// Validate the complete type, including fields that erasure removes.
-/// The memo also rejects a by-value cycle without revisiting a subtree.
+/// A plain value of the C ABI (`foreign.value`). Validate the complete type,
+/// including fields that erasure removes. A pointer is an address and no
+/// right, so foreign code may pass one to anything. The memo also rejects a by-value cycle without revisiting a subtree.
 pub(super) fn foreign_value(
     p: &Program,
     t: &Ty,
     known: &mut std::collections::HashMap<String, bool>,
 ) -> bool {
     match t {
-        Ty::Int { width, .. } => matches!(width, 8 | 16 | 32 | 64 | 128),
+        Ty::Int { width, .. } => matches!(width, 8 | 16 | 32 | 64),
         Ty::Float { width } => matches!(width, 32 | 64),
-        Ty::Bool => true,
+        Ty::Bool | Ty::Char | Ty::Ptr { .. } | Ty::ExternFn { .. } => true,
         Ty::Named {
             name,
             args,
@@ -9019,14 +9049,21 @@ pub(super) fn foreign_value(
                 return *ok;
             }
             known.insert(name.to_string(), false);
-            let ok = declared(&p.structs, name).is_some_and(|s| {
+            // an `extern enum` (`foreign.value.enum`)
+            let tagged = |e: &&EnumDecl| e.tag.is_some();
+            let ok = declared(&p.enums, name).filter(tagged).is_some_and(|e| {
+                e.copy
+                    && e.variants
+                        .iter()
+                        .all(|(_, ts)| ts.iter().all(|t| foreign_value(p, t, known)))
+            }) || declared(&p.structs, name).is_some_and(|s| {
                 s.c_abi
                     && s.type_params.is_empty()
                     && s.indices.is_empty()
                     && s.copy
                     && s.plain
                     && !s.linear
-                    && s.drop.is_none()
+                    && (s.drop.is_none() || s.derived_drop)
                     && !s.fields.is_empty()
                     && s.fields.iter().all(|(_, t)| foreign_value(p, t, known))
             });
@@ -9037,11 +9074,169 @@ pub(super) fn foreign_value(
     }
 }
 
+/// A right that foreign code may lend (`foreign.roots`): a `Phantom` struct
+/// sealed by its module, as the roots are. It has no parameters and its
+/// fields hold only `()`, so having one claims nothing that a proof could use.
+fn foreign_right(p: &Program, t: &Ty) -> bool {
+    let Ty::Named {
+        name,
+        args,
+        indices,
+        ..
+    } = t
+    else {
+        return false;
+    };
+    args.is_empty()
+        && indices.is_empty()
+        && declared(&p.structs, name).is_some_and(|s| {
+            s.phantom
+                && s.sealed.is_some()
+                && s.type_params.is_empty()
+                && s.indices.is_empty()
+                && s.fields
+                    .iter()
+                    .all(|(_, t)| matches!(t, Ty::Tuple { elems, .. } if elems.is_empty()))
+        })
+}
+
+/// An object of which foreign code gets the address and no more
+/// (`foreign.object`, `foreign.callback.type`): what a type parameter stands
+/// for, a tuple, an array, or a declared struct or enum that is not `Phantom`
+/// and has no logical parameters. The type checker asks more where the header
+/// names the type.
+fn foreign_object(p: &Program, t: &Ty) -> bool {
+    match t {
+        Ty::Param { .. } | Ty::Tuple { .. } | Ty::Array { .. } => true,
+        Ty::Named { name, indices, .. } => match declared(&p.structs, name) {
+            Some(s) => s.foreign || indices.is_empty() && !s.phantom,
+            None => {
+                indices.is_empty()
+                    && declared(&p.enums, name).is_some_and(|e| !e.union && !e.phantom)
+            }
+        },
+        _ => false,
+    }
+}
+
+/// What crosses by value as the one pointer it holds (`foreign.own.cross`): the
+/// right to an object that foreign code made, or to a plain value of C, and a
+/// box of an object of Proverb or of a plain value.
+fn foreign_owner(p: &Program, t: &Ty, known: &mut std::collections::HashMap<String, bool>) -> bool {
+    let Ty::Named {
+        name,
+        args,
+        indices,
+        ..
+    } = t
+    else {
+        return false;
+    };
+    let row = |name: &str| declared(&p.structs, name);
+    let ([object, rest @ ..], Some(owner)) = (&args[..], row(name)) else {
+        return false;
+    };
+    if !indices.is_empty() {
+        return false;
+    }
+    let phantom = |name: &str| row(name).is_some_and(|s| s.phantom);
+    if owner.owns_object(phantom) {
+        return foreign_value(p, object, known)
+            || foreign_object(p, object)
+                && !matches!(object, Ty::Named { name, .. }
+                    if row(name).is_some_and(|s| s.foreign));
+    }
+    let Ty::Named { name: target, .. } = object else {
+        return false;
+    };
+    rest.is_empty()
+        && owner.owns_foreign()
+        && (row(target).is_some_and(|s| s.foreign) || foreign_value(p, object, known))
+}
+
+/// What crosses by value as one pointer, which may be null for an enum such as
+/// `Option`: one variant holds nothing, and the other an address or an owner
+/// (`foreign.value`, `foreign.own.cross`).
+fn foreign_pointer(
+    k: &Kernel<'_>,
+    st: &mut Store,
+    t: &Ty,
+    known: &mut std::collections::HashMap<String, bool>,
+) -> bool {
+    if foreign_owner(k.program, t, known) {
+        return true;
+    }
+    let Ty::Named { name, indices, .. } = t else {
+        return false;
+    };
+    // one with a tag of its own stores it always (`layout.repr.tag`)
+    let nullable = |e: &EnumDecl| e.tag.is_none();
+    if !indices.is_empty() || !declared(&k.program.enums, name).is_some_and(nullable) {
+        return false;
+    }
+    match k.variants(st, t).as_deref() {
+        Some([(_, a), (_, b)]) => match (&a[..], &b[..]) {
+            ([], [held]) | ([held], []) => {
+                matches!(held, Ty::Ptr { .. } | Ty::ExternFn { .. })
+                    || foreign_owner(k.program, held, known)
+            }
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+/// What foreign code gets as a struct of a tag and a union (`foreign.result`):
+/// an enum such as `Option` or `Result`. Every type argument is `()`, a plain
+/// value, one pointer, or such an enum again.
+fn foreign_tagged(
+    k: &Kernel<'_>,
+    st: &mut Store,
+    t: &Ty,
+    known: &mut std::collections::HashMap<String, bool>,
+) -> bool {
+    let Ty::Named {
+        name,
+        args,
+        indices,
+        ..
+    } = t
+    else {
+        return false;
+    };
+    indices.is_empty()
+        && declared(&k.program.enums, name).is_some_and(EnumDecl::is_tagged)
+        && args.iter().all(|t| {
+            matches!(t, Ty::Tuple { elems, .. } if elems.is_empty())
+                || foreign_value(k.program, t, known)
+                || foreign_pointer(k, st, t, known)
+                || foreign_tagged(k, st, t, known)
+        })
+}
+
+/// What a borrow that crosses may cover, in either direction
+/// (`foreign.borrow`, `foreign.borrow.result`).
+fn foreign_loan(
+    p: &Program,
+    exclusive: bool,
+    t: &Ty,
+    known: &mut std::collections::HashMap<String, bool>,
+) -> bool {
+    match t {
+        Ty::Slice { elem } => foreign_value(p, elem, known),
+        Ty::Str => !exclusive,
+        _ => foreign_value(p, t, known) || foreign_object(p, t),
+    }
+}
+
+/// `core.check.foreign`: foreign code gives plain values and borrows. The
+/// function has each right at most once, lent with `&` or its own. It gets a plain value, or a
+/// borrow of one place.
 fn check_foreign(k: &Kernel<'_>, st: &mut Store, sig: &FnSig) -> Chk<()> {
     need!(
-        sig.type_params.is_empty() && sig.generic.is_empty(),
+        sig.generic.is_empty() && !sig.type_params.iter().any(|q| q.r#const),
         Rule::CheckForeign,
-        "defined extern functions cannot have generic parameters"
+        "defined extern functions cannot have logical or const parameters"
     );
     need!(
         sig.needs.is_empty(),
@@ -9049,29 +9244,71 @@ fn check_foreign(k: &Kernel<'_>, st: &mut Store, sig: &FnSig) -> Chk<()> {
         "defined extern functions cannot have a nonempty needs block"
     );
     let mut known = std::collections::HashMap::new();
-    need!(
-        sig.params
-            .iter()
-            .all(|(_, (m, t))| *m == Mode::Val && foreign_value(k.program, t, &mut known)),
-        Rule::CheckForeign,
-        "an extern parameter is not a conservative by-value type"
-    );
-    let FnResult::Owned { ty } = &sig.ret else {
-        fail!(Rule::CheckForeign, "an extern result cannot be a place")
+    let mut rights: Vec<&Ty> = vec![];
+    for (_, (m, t)) in &sig.params {
+        if *m != Mode::Mut && foreign_right(k.program, t) {
+            need!(
+                !rights.contains(&t),
+                Rule::CheckForeign,
+                "an extern function lists a right twice"
+            );
+            rights.push(t);
+            continue;
+        }
+        need!(
+            match m {
+                Mode::Val => {
+                    foreign_value(k.program, t, &mut known) || foreign_pointer(k, st, t, &mut known)
+                }
+                Mode::Shr => foreign_loan(k.program, false, t, &mut known),
+                Mode::Mut => foreign_loan(k.program, true, t, &mut known),
+            },
+            Rule::CheckForeign,
+            "an extern parameter has no form that crosses to C"
+        );
+    }
+    let (ty, borrowed) = match &sig.ret {
+        FnResult::Owned { ty } => {
+            need!(
+                matches!(ty,Ty::Tuple {elems, .. } if elems.is_empty())
+                    || foreign_value(k.program, ty, &mut known)
+                    || foreign_pointer(k, st, ty, &mut known)
+                    || foreign_tagged(k, st, ty, &mut known),
+                Rule::CheckForeign,
+                "an extern result is not a plain value"
+            );
+            (ty, false)
+        }
+        FnResult::Places { components } => {
+            let [(exclusive, ty)] = &components[..] else {
+                fail!(Rule::CheckForeign, "an extern function returns one place")
+            };
+            need!(
+                foreign_loan(k.program, *exclusive, ty, &mut known),
+                Rule::CheckForeign,
+                "an extern result borrows what has no form that crosses to C"
+            );
+            (ty, true)
+        }
     };
-    need!(
-        matches!(ty,Ty::Tuple {elems, .. } if elems.is_empty())
-            || foreign_value(k.program, ty, &mut known),
-        Rule::CheckForeign,
-        "an extern result is not a conservative value type"
-    );
     if !sig.gives.is_empty() {
         let mut logic: Vec<_> = sig
             .params
             .iter()
             .map(|(x, (_, t))| (x.clone(), k.snap(st, t)))
             .collect();
+        // what is lent with `&mut` has a value at the return, which `gives`
+        // may name
+        for (x, (m, t)) in &sig.params {
+            if *m == Mode::Mut {
+                logic.push((final_name(x), k.snap(st, t)));
+            }
+        }
         logic.push((sig.result.clone(), k.snap(st, ty)));
+        // the value of a borrowed result when its loan ends
+        if borrowed {
+            logic.push((final_name(&sig.result), k.snap(st, ty)));
+        }
         let prop = LogicalTy::Ty {
             r#type: super::terms::mk::sort(st, 0),
         };
@@ -9089,16 +9326,18 @@ fn check_foreign(k: &Kernel<'_>, st: &mut Store, sig: &FnSig) -> Chk<()> {
 
 /// A dependent type argument in a signature can refer to the preceding
 /// parameters. In particular its proof fields are checked in that scope.
+/// `indices` are the logical parameters of the trait that a member is in.
 fn signature_levels(
     k: &Kernel<'_>,
     st: &mut Store,
     name: &str,
     params: &[TyParam],
+    indices: &[(String, LogicalTy)],
     sig: &FnSig,
 ) -> Chk<()> {
-    k.declaration_levels(st, name, params, [])?;
+    let mut l = [indices, &sig.generic].concat();
+    k.declaration_levels(st, name, params, &l, [])?;
     let under = k.scoped(params.to_vec());
-    let mut l = sig.generic.clone();
     for (i, t) in sig.signature_types().enumerate() {
         if i == sig.params.len() {
             l.extend(sig.needs.iter().map(|q| (q.name.clone(), q.ty.clone())));
@@ -9175,7 +9414,7 @@ fn declaration_checks(
     super::founded::finite_ok(p)?;
     {
         for d in &p.structs {
-            k.declaration_levels(st, &d.name, &d.type_params, [])?;
+            k.declaration_levels(st, &d.name, &d.type_params, &d.indices, [])?;
             let under = k.scoped(d.type_params.clone());
             let mut l = d.indices.clone();
             for (x, t) in &d.fields {
@@ -9194,14 +9433,15 @@ fn declaration_checks(
                 st,
                 &d.name,
                 &d.type_params,
+                &[],
                 d.variants.iter().flat_map(|v| &v.1),
             )?;
         }
         for d in &p.statics {
-            k.declaration_levels(st, &d.name, &[], [&d.ty])?;
+            k.declaration_levels(st, &d.name, &[], &[], [&d.ty])?;
         }
         for (name, sig) in k.functions().admission_signatures() {
-            signature_levels(k, st, name, &sig.type_params, sig)?;
+            signature_levels(k, st, name, &sig.type_params, &[], sig)?;
         }
     }
     bound_ok(p)?;
@@ -9214,6 +9454,7 @@ fn declaration_checks(
     p.structs
         .iter()
         .try_for_each(|d| proof_indices_ok(k, st, d))?;
+    p.enums.iter().try_for_each(enum_tag_ok)?;
     p.enums.iter().try_for_each(|d| enum_phantom_ok(k, st, d))?;
     let mut proved = 0;
     for (index, row) in k.functions().admission() {
@@ -9311,6 +9552,7 @@ fn enum_ok(k: &Kernel<'_>, st: &mut Store, d: &super::EnumDecl) -> Chk<()> {
     enum_cleanup_ok(d)?;
     drop_ok(st, k.program(), k.functions(), dropped_enum(d))?;
     params_ok(&d.name, &d.type_params)?;
+    enum_tag_ok(d)?;
     enum_phantom_ok(k, st, d)
 }
 
@@ -9876,13 +10118,15 @@ impl Session {
             names::body(body.name(), &body.read()).ok()?;
         }
         let consts = super::consts::Consts::of(p);
+        let foreign = super::foreign::Foreign::of(p);
         let mut proved = 0;
         for &(i, body) in &functions {
             let (name, sig) = &p.fns[i];
             let row: Declared<'_> = (name, sig, body.is_some());
             names::function(name, sig).ok()?;
             consts.signature(name, sig).ok()?;
-            signature_levels(&k, st, name, &sig.type_params, sig).ok()?;
+            signature_levels(&k, st, name, &sig.type_params, &[], sig).ok()?;
+            foreign.signature(name, sig).ok()?;
             binds_once(&[], sig).ok()?;
             params_ok(name, &sig.type_params).ok()?;
             proved += usize::from(primitive_ok(&k, st, row, false).ok()?);
@@ -9907,6 +10151,7 @@ impl Session {
         let mut impls = vec![];
         for &(table, i) in &rows {
             consts.row(st, table, i).ok()?;
+            foreign.row(st, table, i).ok()?;
             match table {
                 Table::Struct => struct_ok(&k, st, &p.structs[i]).ok()?,
                 Table::Enum => enum_ok(&k, st, &p.enums[i]).ok()?,
@@ -9944,7 +10189,7 @@ impl Session {
             Err(e) => {
                 let functions = Functions::retained(p, directory);
                 let jobs = checks.keys().map(|&i| functions.ordinary_job(i));
-                return Some(Err(super::consts::first_error(p, jobs, e)));
+                return Some(Err(super::consts::first_error(p, &functions, jobs, e)));
             }
         };
         let fresh: crate::intern::FxMap<_, _> = fills
@@ -10107,7 +10352,7 @@ fn check_program_bodies(
         st, p, base, index, filling, library, threads, session, kept_logic,
     )
     .map_err(|error| match function_bodies(p, base) {
-        Ok(index) => super::consts::first_error(p, index.jobs, error),
+        Ok(index) => super::consts::first_error(p, &index.functions, index.jobs, error),
         Err(_) => error,
     })
 }
@@ -10151,6 +10396,7 @@ fn check_named(
                 naming: None,
             }
         });
+    super::foreign::check(st, p, base)?;
     // Match only after generating the trait-value declarations: a
     // body edit can change that set without changing a written signature.
     let old = session
@@ -10408,6 +10654,7 @@ fn check_job(
     filling: Option<Filling<'_>>,
 ) -> Chk<BodyResult> {
     super::consts::Consts::of(k.program).body(&sig.type_params, body)?;
+    super::foreign::Foreign::of(k.program).body(k.functions(), name, &sig.type_params, body)?;
     k.checking(name);
     let result = check_recorded(k, st, sig, body, filling);
     let (signatures, ran) = k.take_reads();
@@ -10587,7 +10834,7 @@ fn collect_indices(t: &Ty, out: &mut Vec<Tm>) {
             args.iter().for_each(|e| collect_indices(e, out));
             out.extend(indices.iter().copied());
         }
-        Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
+        Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret, .. } => {
             params.iter().for_each(|e| collect_indices(e, out));
             collect_indices(ret, out);
         }
@@ -10659,9 +10906,10 @@ fn put_indices(t: &Ty, vs: &mut dyn Iterator<Item = Tm>) -> Ty {
                 ret: Box::new(put_indices(ret, vs)),
             }
         }
-        Ty::ExternFn { params, ret } => {
+        Ty::ExternFn { modes, params, ret } => {
             let params = each(params, vs);
             Ty::ExternFn {
+                modes: modes.clone(),
                 params: params.into(),
                 ret: Box::new(put_indices(ret, vs)),
             }

@@ -1,3 +1,4 @@
+//~ exit 42
 // A trait's supertrait and laws may use the bound of the trait's own type
 // parameter, and generic code gets its evidence from the implementation.
 use foundation::logical::sym;

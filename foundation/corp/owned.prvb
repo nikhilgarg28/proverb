@@ -1,9 +1,8 @@
 // What a claim to a state owns: of which types, whether alone, and whether it
 // can change while the claim is lent (`types.owner`).
 
-use foundation::corp::{Access, Corp, State, View, clash, may, may_here};
-use foundation::bytes::Addr;
-use foundation::logical::{Nat, Snap};
+use foundation::corp::{Access, Corp, State, View};
+use foundation::logical::Snap;
 use foundation::marker::{Copy, Logical};
 use foundation::option::Option;
 use foundation::perm::Charter;
@@ -91,7 +90,13 @@ where Self::Of: Types,
                                     forall |m: <K as Corp>::Stake|
                                         K::owns(Self::stake(self, i), b)
                                             ==> K::brings(b, u, d)
-                                                ==> (rest === <<K as Corp>::Stake as Charter>::join(d, m))
+                                                ==> (
+                                                    rest
+                                                        === <<K as Corp>::Stake as Charter>::join(
+                                                            d,
+                                                            m,
+                                                        )
+                                                )
                                                     ==> !K::owns(d, l)
                     )
             )
@@ -139,37 +144,16 @@ pub logic fn hidden_unknown<K: ?Send + Corp>(
                         ==> (w.recs)(l) === Option::Some(r)
         )
     ) =
-        |all: @(
-            forall |w: View|
-                forall |o: <K as Corp>::Stake|
-                    K::books(w, <<K as Corp>::Stake as Charter>::join(y, o))
-                        ==> (w.recs)(l) === Option::Some(r)
-        )| other(all(w)(o)(h));
+        |
+            all: @(
+                forall |w: View|
+                    forall |o: <K as Corp>::Stake|
+                        K::books(w, <<K as Corp>::Stake as Charter>::join(y, o))
+                            ==> (w.recs)(l) === Option::Some(r)
+            ),
+        | other(all(w)(o)(h));
     let h: @(unfold!(hidden<K>(y, l, r))) = Or::Right @ (no);
     h
-}
-
-// Who may write some bytes shuts out everybody else.
-pub logic fn shuts<K: ?Send + Corp>(
-    v: View,
-    x: <K as Corp>::Stake,
-    y: <K as Corp>::Stake,
-    l: Loc,
-    size: Nat,
-    b: Addr,
-    c: Access,
-    ok: @(may<K>(x, l, size, Access::Write)),
-    h: @(K::books(v, <<K as Corp>::Stake as Charter>::join(x, y))),
-    some: @(size !== 0),
-    at: @(covers(l.addr(), size, b) === true),
-) -> @(!K::allows(y, b, c)) {
-    let mine = may_here<K>(x, l, size, Access::Write, ok, v, y, b, h, some, at);
-    |theirs: @(K::allows(y, b, c))| {
-        let apart = K::allows_apart(v, x, y, b, Access::Write, c, h, mine, theirs);
-        let yes: @(clash(Access::Write, c) === true) = _;
-        let no: @(true === false) = _;
-        unreachable(_)
-    }
 }
 
 // No other claim owns what a claim to this state owns. `y` is the stake of
@@ -215,7 +199,13 @@ pub trait Sole<K: ?Send + Corp, I: ?Send + Logical + Copy>: ?Send + State<<K as 
                                     forall |n: <K as Corp>::Stake|
                                         K::owns(y, b)
                                             ==> K::brings(b, u, d)
-                                                ==> (m === <<K as Corp>::Stake as Charter>::join(d, n))
+                                                ==> (
+                                                    m
+                                                        === <<K as Corp>::Stake as Charter>::join(
+                                                            d,
+                                                            n,
+                                                        )
+                                                )
                                                     ==> !K::owns(d, l)
                     )
             )
@@ -252,7 +242,13 @@ pub trait Sole<K: ?Send + Corp, I: ?Send + Logical + Copy>: ?Send + State<<K as 
                                     forall |n: <K as Corp>::Stake|
                                         K::owns(Self::stake(self, i), b)
                                             ==> K::brings(b, u, d)
-                                                ==> (m === <<K as Corp>::Stake as Charter>::join(d, n))
+                                                ==> (
+                                                    m
+                                                        === <<K as Corp>::Stake as Charter>::join(
+                                                            d,
+                                                            n,
+                                                        )
+                                                )
                                                     ==> !K::owns(d, l)
                     )
             )
@@ -318,7 +314,13 @@ pub trait Still<K: ?Send + Corp, I: ?Send + Logical + Copy>: ?Send + State<<K as
                                     forall |m: <K as Corp>::Stake|
                                         K::owns(Self::stake(self, i), b)
                                             ==> K::brings(b, u, d)
-                                                ==> (rest === <<K as Corp>::Stake as Charter>::join(d, m))
+                                                ==> (
+                                                    rest
+                                                        === <<K as Corp>::Stake as Charter>::join(
+                                                            d,
+                                                            m,
+                                                        )
+                                                )
                                                     ==> !K::owns(d, l)
                     )
             )

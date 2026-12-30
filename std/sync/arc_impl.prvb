@@ -51,20 +51,7 @@ use foundation::corp::atomic::{
     steps,
     steps_at,
 };
-use foundation::logical::{
-    pow2,
-    Nat,
-    congr,
-    pow,
-    pow2_grows,
-    pow2_pos,
-    pow2_next,
-    pred,
-    pred_pos,
-    subst,
-    sym,
-    trans,
-};
+use foundation::logical::{pow2, Nat, congr, subst, sym, trans};
 use foundation::mem::{
     Addr,
     Loc,
@@ -76,7 +63,6 @@ use foundation::mem::{
     layout_size,
     pow2_is_pow2,
     pow2_same,
-    pow2_says,
     size_of,
 };
 use foundation::typed::{
@@ -90,12 +76,11 @@ use foundation::typed::{
     block_factor,
     multiple,
     multiple_of,
-    multiple_through,
     rec_of,
 };
 use foundation::bytes::Block;
 use foundation::perm::Charter;
-use std::owning::{away, one_of, parted, way_of};
+use std::owning::{one_of, parted, way_of};
 use foundation::corp::{Over, Still, Types, is_of};
 use std::sync::blocks::{inside, inside_in, no_recs, no_recs_at};
 use std::proof::Goal;

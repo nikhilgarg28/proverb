@@ -354,8 +354,8 @@ private def Admitted.addDefinition (A : Admitted) (d : Definition) : Except Stri
 /-- Every declaration in order: the inductives that name no definition, then
 each definition followed by the inductives admitted after it. An error names
 the declaration it is at, `""` for an inductive. -/
-private def admitted (initial : Environment) (inductives : List Inductive)
-    (definitions : List Definition) (reserved : List String) :
+def Admitted.extend (before : Admitted) (inductives : List Inductive)
+    (definitions : List Definition) (reserved : List String) (preceding : List String := []) :
     Except (String × String) Admitted := do
   let add (A : Admitted) (after : Option String) : Except (String × String) Admitted := do
     let mut A := A
@@ -366,13 +366,20 @@ private def admitted (initial : Environment) (inductives : List Inductive)
     return A
   for i in inductives do
     if let some d := i.after then
-      unless definitions.any (·.name == d) do
+      unless preceding.contains d || definitions.any (·.name == d) do
         throw ("", s!"the logical types are not admitted: {i.name} follows no definition {d}")
-  let mut A ← add (← (Admitted.start initial).mapError fun e => ("", e)) none
+  let mut A ← add before none
+  for d in preceding do
+    A ← add A (some d)
   for d in definitions do
     A ← (A.addDefinition d).mapError fun e => (d.name, s!"`{d.name}` is not admitted: {e}")
     A ← add A (some d.name)
   return A
+
+private def admitted (initial : Environment) (inductives : List Inductive)
+    (definitions : List Definition) (reserved : List String) : Except (String × String) Admitted := do
+  let before ← (Admitted.start initial).mapError fun e => ("", e)
+  before.extend inductives definitions reserved
 
 /-- The program's inductive declarations and definitions are admitted, in
 order; an error comes with the declaration it is at, as the core reports it
@@ -421,28 +428,34 @@ private partial def represented (names : Names) : Expr → Except String Term
   | .mdata _ e => represented names e
   | _ => throw "inferred type has an unrepresented expression form"
 
+def Admitted.infer (A : Admitted) (term : Term) (scope : Nat := 0) : Except String Term := do
+  let value ← expression { A.names with scope } term
+  represented A.names (← kernelError (Kernel.check A.env {} value))
+
 /-- Native-kernel type inference for a checked closed term. This constructs a
 candidate type, never an unchecked declaration or a new proof assumption. -/
 def infer (initial : Environment) (definitions : List Definition) (term : Term)
     (inductives : List Inductive := []) (reserved : List String := []) (scope : Nat := 0) : Except String Term := do
   let A ← (admitted initial inductives definitions reserved).mapError (·.2)
-  let expression ← expression { A.names with scope } term
-  represented A.names (← kernelError (Kernel.check A.env {} expression))
+  A.infer term scope
+
+/-- Check in an environment whose declarations have already been checked. -/
+def Admitted.check (A : Admitted) (t T : Term) (scope : Nat := 0) : Except String Unit := do
+  let term ← expression { A.names with scope } t
+  let ty ← expression { A.names with scope } T
+  let tyType ← kernelError (Kernel.check A.env {} ty)
+  let tyType ← kernelError (Kernel.whnf A.env {} tyType)
+  unless tyType.isSort do throw "the claimed type is not a type"
+  let inferred ← kernelError (Kernel.check A.env {} term)
+  unless (← kernelError (Kernel.isDefEq A.env {} inferred ty)) do
+    throw "the inferred and claimed types differ"
 
 /-- No axioms, unchecked declarations, metavariables, or elaborator tactics are
 introduced by the comparison adapter. The environment is the same declaration
 sequence supplied to the Rust checker, plus the fixed logical prelude, whose
 `Prop.classical` rests on Lean's own axioms ([`withClassical`]). -/
 def check (initial : Environment) (r : Request) : Except String Unit := do
-  let { env, names } ← (admitted initial r.inductives r.definitions r.reserved).mapError (·.2)
-  let names := { names with scope := r.levelParams?.getD 0 }
-  let term ← expression names r.term
-  let ty ← expression names r.type
-  let tyType ← kernelError (Kernel.check env {} ty)
-  let tyType ← kernelError (Kernel.whnf env {} tyType)
-  unless tyType.isSort do throw "the claimed type is not a type"
-  let inferred ← kernelError (Kernel.check env {} term)
-  unless (← kernelError (Kernel.isDefEq env {} inferred ty)) do
-    throw "the inferred and claimed types differ"
+  let A ← (admitted initial r.inductives r.definitions r.reserved).mapError (·.2)
+  A.check r.term r.type (r.levelParams?.getD 0)
 
 end Proverb.ProofKernel

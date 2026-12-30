@@ -517,7 +517,7 @@ impl UnitCatalog {
             let mut slot_users = 0;
             for root in input.emitted_functions() {
                 slot_users += slots(root)?;
-                if !p.functions[root].linkage.is_internal() {
+                if !unit_callable(&p.functions[root]) {
                     symbols.external.push(root);
                 }
                 if symbols
@@ -822,6 +822,12 @@ fn eligible_data(
     Some(())
 }
 
+/// Whether units can call it among themselves: an internal function, or an
+/// imported one, whose unit passes the call on to C.
+fn unit_callable(f: &Function) -> bool {
+    f.linkage.is_internal() || (f.body.is_none() && f.linkage == Linkage::C)
+}
+
 fn eligible_body(
     root: usize,
     p: &Program,
@@ -837,6 +843,8 @@ fn eligible_body(
                 eligible_type(*t, p, layouts)?
             }
             Operand::Function(id) => p.functions[*id].linkage.is_internal().then_some(())?,
+            // C calls it by a symbol of the whole program
+            Operand::ForeignFn(_) => return None,
             Operand::Read(_) => {}
             _ => literal(o).then_some(())?,
         }
@@ -854,7 +862,7 @@ fn eligible_body(
                             operand(o)?;
                         } else if let Value::Call(id, _) = value
                             && *id != root
-                            && !p.functions[*id].linkage.is_internal()
+                            && !unit_callable(&p.functions[*id])
                         {
                             return None;
                         }
@@ -970,6 +978,7 @@ fn implicit(o: &Operand) -> Option<Implicit> {
             Some(Implicit::Integer(bits, signed))
         }
         Operand::Read(_)
+        | Operand::ForeignFn(_)
         | Operand::Integer { .. }
         | Operand::Address(_)
         | Operand::U32(_)
@@ -992,7 +1001,7 @@ impl UnitPlan {
         layouts: &mut Layouts,
     ) -> Option<Self> {
         let p = &verified.program;
-        p.functions[function].linkage.is_internal().then_some(())?;
+        unit_callable(&p.functions[function]).then_some(())?;
         let binding = binding.filter(|_| p.functions[function].body.is_none());
         let qualification = eligible_function(function, p, binding, &mut layouts.0)?;
         Self::localize(p, function, binding.cloned(), qualification)
@@ -1061,7 +1070,9 @@ impl UnitPlan {
             let mut changed = false;
             stmt.try_for_each_global(|reference| {
                 let (old, new) = match reference {
-                    GlobalRef::Function(&id) => (id, cx.import(id).ok_or(())?),
+                    GlobalRef::Function(&id) | GlobalRef::ForeignFn(&id) => {
+                        (id, cx.import(id).ok_or(())?)
+                    }
                     GlobalRef::Static(&id) => (id, cx.data(id).ok_or(())?),
                     GlobalRef::Struct(&id) | GlobalRef::Enum(&id) => {
                         let Stmt::Assign(dest, _) = stmt else {
@@ -1112,6 +1123,7 @@ impl UnitPlan {
                         debug_assert_eq!(at, i);
                         match reference {
                             GlobalRef::Function(id)
+                            | GlobalRef::ForeignFn(id)
                             | GlobalRef::Static(id)
                             | GlobalRef::Struct(id)
                             | GlobalRef::Enum(id) => *id = new,
@@ -1240,7 +1252,7 @@ impl Localize<'_> {
             return Some(index);
         }
         let f = &self.source.functions[id];
-        if !f.linkage.is_internal() {
+        if !unit_callable(f) {
             return None;
         }
         let mut sig = Function {
@@ -1303,6 +1315,7 @@ impl Localize<'_> {
             | Type::Float(_)
             | Type::Pointer(_)
             | Type::FnPtr(..)
+            | Type::ForeignFn
             | Type::Array(..)
             | Type::Slice(_) => self.intern_literal(original)?,
             Type::Struct(_) | Type::Enum(_) => self.output.types.len(),
@@ -1321,6 +1334,9 @@ impl Localize<'_> {
                 let at = self.output.enums.len();
                 self.output.types.push(Type::Enum(at));
                 self.output.enums.push(self.source.enums[*k].clone());
+                if let Some(tag) = self.source.enums[*k].tag {
+                    self.output.enums[at].tag = Some(self.ty(tag)?);
+                }
                 for (i, variant) in self.source.enums[*k].variants.iter().enumerate() {
                     for (j, &ty) in variant.fields.iter().enumerate() {
                         self.output.enums[at].variants[i].fields[j] = self.ty(ty)?;
@@ -2120,6 +2136,7 @@ mod tests {
                 copy: true,
                 discard: true,
                 has_erased_fields: false,
+                foreign: false,
                 align: None,
                 shared_writes: false,
                 fields: (0..entries)
@@ -2321,6 +2338,7 @@ mod tests {
                 copy: true,
                 discard: true,
                 has_erased_fields: false,
+                foreign: false,
                 align: None,
                 shared_writes: false,
                 fields,

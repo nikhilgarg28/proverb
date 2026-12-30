@@ -1,7 +1,7 @@
 // `Atomic`: the implementation of atomic.prvb.
 
 use std::alloc::{Allocator, Raw};
-use std::owning::{parted, away, way_of};
+use std::owning::{parted, way_of};
 use std::heap::{
     Bytes,
     Grant,

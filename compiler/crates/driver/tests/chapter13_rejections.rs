@@ -109,6 +109,19 @@ fn chapter13_rejects_negative_inputs() {
             let new = check(path, &["--json"]);
             return (!new.status.success()).then(|| format!("{name} should consume every arm"));
         }
+        // RFC 0115 lets foreign code lend a `&mut u32`, and ordinary code call
+        // an `extern fn` pointer. The examples change when the RFC is accepted.
+        if matches!(
+            name.as_str(),
+            "conservative-extern/borrow.reject.prvb"
+                | "trust-abi/extern-fn-call-untrusted.reject.prvb"
+        ) {
+            return litmus::erased(&text)
+                .all()
+                .next()
+                .is_some()
+                .then(|| format!("{name} should be accepted"));
+        }
         if marked(&name) {
             let new = check(path, &["--json"]);
             if new.status.code() == Some(1) {

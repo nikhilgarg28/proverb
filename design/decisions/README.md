@@ -142,6 +142,7 @@ when it is out of date.
 | [A hole knows that equal snapshots have equal models: from `snap!(a) === snap!(b)`, `a === b` is a fact](equal-snapshots-give-equal-models.md) | 2026-12-23 09:59Z | `logic.hole.fact` | — |
 | [`_` knows that equal structs have equal fields: from `x === y`, `x.f === y.f` is a fact for a field that the goal or a fact reads](equal-structs-have-equal-fields.md) | 2026-12-25 17:30Z | `logic.hole.fact` (RFC 0141) | — |
 | [One trait may be implemented for two structural models that are the same type on some target](equal-structural-models.md) | 2026-12-26 02:49Z | `core.check.impl.founded`, `gen.impl.coherence` | — |
+| [`_` treats terms that are known to be equal as the same term everywhere: from `x === y`, it also proves `x * z <= y * z`](equal-terms-are-the-same-to-a-hole.md) | 2026-12-30 02:04Z | `logic.hole.equal` (RFC 0201) | — |
 | [`==` faithful via `PartialEquiv`; custom `Model` impls honoured](equality-faithful-via-partial-equiv.md) | 2026-12-09 | ch07 | D23 |
 | [`sym`/`trans`/`congr`/`subst` are real std logic fns with kernel-checked bodies (M1-212)](equality-lemmas-real-std-fns.md) | 2026-12-16 07:04Z | std | D109 |
 | [The laws of `PartialEquiv` and `Equiv` are logic members whose bodies the kernel checks (Lean's split), not a check of the relation's form; std proves its own](equivalence-laws-as-members.md) | 2026-12-19 02:07Z | `gen.std.logical`, `gen.std.logical.laws` (RFC 0084, folded in from the equivalence-laws draft), `gen.std.logical.refl` (RFC 0084) | — |
@@ -387,6 +388,8 @@ when it is out of date.
 | [RFC 0175 is accepted: how a waiting fiber keeps its memory](rfc-0175-accepted.md) | 2026-12-27 07:27Z | `fiber.memory`, `fiber.cut`, `fiber.frame`, `fiber.trace`, `trusted.fibers` | — |
 | [RFC 0192 is accepted: the permissions of threads and fibers need no import](rfc-0192-accepted.md) | 2026-12-29 19:49Z | `mod.prelude` | — |
 | [RFC 0193 is accepted: a claim to memory goes to another thread only with a proof about its types](rfc-0193-accepted.md) | 2026-12-29 23:29Z | `corp.send`, `types.class.send`, `types.owner`, `types.owner.circle`, `types.owner.hidden`, `mach.atomic.step`, `corp.apart` | — |
+| [RFC 0204 is accepted: a claim has a way only to what lies there](rfc-0204-accepted.md) | 2026-12-30 06:52Z | `types.owner`, `types.owner.circle` | — |
+| [RFC 0205 is accepted: one trusted function names a value that is proven to exist](rfc-0205-accepted.md) | 2026-12-30 06:52Z | `logic.choice` | — |
 | [RFCs 0004-0007, 0009, 0010 accepted (spellings, numerics, organisation, generic declarations, i128, shared reference models)](rfcs-0004-0007-0009-0010-accepted.md) | before 2026-12-08 | ch02-07, 16, 17 | D2 |
 | [RFC 0008 (explicit unfolding) and RFC 0011 (local proof assumptions) proposed, never accepted; ch11/ch16/ch22 cite them](rfcs-0008-0011-proposed-not-accepted.md) | before 2026-12-08 | ch11, 16, 22 | D3 |
 | [RFCs 0028 (grammar), 0029 (patterns), 0035 (comparison chains), 0031 (recursive logical types), 0036 (proof slots), 0038 accepted](rfcs-0028-0029-0031-0035-0036-0038-accepted.md) | 2026-12-09 | ch30, 31, 33, 36, 37, 13 | D12 |

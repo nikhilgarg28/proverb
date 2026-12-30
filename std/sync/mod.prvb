@@ -37,18 +37,4 @@ mod owned;
 // Which records may be seen from every thread.
 mod sending;
 
-// The memory of a lock.
-mod latched;
-
-// Its halves.
-mod tie;
-mod lifting;
-mod locking;
-mod tying;
-mod housing;
 mod powers;
-mod moving;
-mod latching;
-mod making;
-mod guarding;
-pub mod mutex;

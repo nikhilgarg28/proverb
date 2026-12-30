@@ -10,7 +10,7 @@ use std::alloc::Raw;
 use foundation::corp::{self, Claim, State, View};
 use foundation::perm::Charter;
 use foundation::typed::{Rec, copyable};
-use std::owning::{parted, parted_owns, away, way_of};
+use std::owning::{parted, parted_owns, way_of};
 use foundation::corp::{Over, Sole, Types, is_record};
 use foundation::logical;
 use std::heap::{
@@ -21,7 +21,6 @@ use std::heap::{
     Slot,
     Spent,
     cell_of,
-    heap_away,
     heap_way,
     cell_reads,
     cell_writes,
@@ -68,9 +67,7 @@ impl<T: ?Discard + ?Send> Sole<Heap, Loc> for Full<T> {
                 ),
             )
         ),
-    ) -> @(
-        parted<Heap>(Self::stake(self, i), m, l) || parted<Heap>(y, m, l)
-    ) {
+    ) -> @(parted<Heap>(Self::stake(self, i), m, l) || parted<Heap>(y, m, l)) {
         let ok =
             <Heap as corp::Corp>::books_valid(
                 v,
@@ -80,7 +77,13 @@ impl<T: ?Discard + ?Send> Sole<Heap, Loc> for Full<T> {
                 ),
                 both,
             );
-        match std::heap::cell_sole<T>(i, filled<T>(self.value), l, <HeapStake as Charter>::join(y, m), ok) {
+        match std::heap::cell_sole<T>(
+            i,
+            filled<T>(self.value),
+            l,
+            <HeapStake as Charter>::join(y, m),
+            ok,
+        ) {
             Or::Left @ a => Or::Left @ (std::heap::heap_parted(Self::stake(self, i), m, l, a)),
             Or::Right @ b => {
                 let no = std::heap::neither(Self::stake(self, i), y, m, l, ok, b);
@@ -101,7 +104,10 @@ impl<T: ?Discard + ?Send> Sole<Heap, Loc> for Full<T> {
         both: @(
             <Heap as corp::Corp>::books(
                 v,
-                <HeapStake as Charter>::join(Self::stake(self, i), <HeapStake as Charter>::join(y, m)),
+                <HeapStake as Charter>::join(
+                    Self::stake(self, i),
+                    <HeapStake as Charter>::join(y, m),
+                ),
             )
         ),
         at: @((v.recs)(l) === Option::Some(r)),
@@ -131,7 +137,10 @@ impl<T: ?Discard + ?Send> Sole<Heap, Loc> for Full<T> {
         both: @(
             <Heap as corp::Corp>::books(
                 v,
-                <HeapStake as Charter>::join(Self::stake(self, i), <HeapStake as Charter>::join(y, m)),
+                <HeapStake as Charter>::join(
+                    Self::stake(self, i),
+                    <HeapStake as Charter>::join(y, m),
+                ),
             )
         ),
         own: @(<Heap as corp::Corp>::owns(Self::stake(self, i), b)),
