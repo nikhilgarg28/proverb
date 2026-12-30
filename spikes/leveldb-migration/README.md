@@ -231,6 +231,22 @@ Not proved: that the lists and counts are right. A wrong slot number stops the
 program instead of reading freed memory. Releasing a handle twice is still C++'s
 mistake to make.
 
+## Chunk 6: decoding manifest records
+
+`db/version_edit.cc`. `VersionEdit::DecodeFrom` reads a record of the manifest,
+which comes from disk. The decoder is now in `db/version_edit.prvb` and calls the
+public setters of `VersionEdit`. Every index into the record is proven in bounds.
+Encoding stays in C++.
+
+LevelDB's tests pass. `compare/edit_trace.cc` decodes a million random, damaged
+and truncated records with and without the change, and prints the same statuses
+and results.
+
+Version and compaction picking (`db/version_set.cc`) need no lock of their own,
+but they walk C++ vectors of files and compare keys through C++. Porting them
+before the file metadata moves to Proverb would add calls across the boundary
+and prove little.
+
 ## What stopped the rest
 
 - **Holding what C++ gave.** A C++ iterator, table or database keeps pointers to
