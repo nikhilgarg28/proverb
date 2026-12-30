@@ -16,7 +16,7 @@ use std::{
     io::{self, IoSlice, IoSliceMut, Read, Write},
     mem::MaybeUninit,
     os::{
-        fd::{AsFd, BorrowedFd, OwnedFd},
+        fd::{BorrowedFd, OwnedFd},
         unix::{
             ffi::{OsStrExt, OsStringExt},
             fs::MetadataExt,
@@ -25,6 +25,9 @@ use std::{
     },
     path::PathBuf,
 };
+
+#[cfg(jit)]
+use std::os::fd::AsFd;
 
 pub(super) type Environment = BTreeMap<OsString, OsString>;
 
@@ -256,6 +259,7 @@ pub(super) fn gone(e: &io::Error) -> bool {
 mod tests {
     use super::*;
     use std::fs::File;
+    use std::os::fd::AsFd;
 
     #[test]
     fn a_request_arrives_with_its_streams() {

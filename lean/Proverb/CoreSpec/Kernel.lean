@@ -242,6 +242,32 @@ def Fields.anyVar (p : String → Bool) : Fields → Bool
 end
 
 mutual
+/-- Part of the term stands for something that has no term. -/
+def KTm.anyUnrepresented : KTm → Bool
+  | .unrepresented _ => true
+  | .app f a => f.anyUnrepresented || a.anyUnrepresented
+  | .lam d b | .pi d b => d.anyUnrepresented || b.anyUnrepresented
+  | .letE A v b => A.anyUnrepresented || v.anyUnrepresented || b.anyUnrepresented
+  | .field t _ | .isBool t _ => t.anyUnrepresented
+  | .setField t _ v => t.anyUnrepresented || v.anyUnrepresented
+  | .record s vs | .variant s _ vs => s.anyUnrepresented || vs.anyUnrepresented
+  | .shapeTy s => s.anyUnrepresented
+  | .cases s t R _ arms => s.anyUnrepresented || t.anyUnrepresented || R.anyUnrepresented || arms.anyUnrepresented
+  | .model t R => t.anyUnrepresented || R.anyUnrepresented
+  | _ => false
+def KTms.anyUnrepresented : KTms → Bool
+  | .nil => false
+  | .cons t rest => t.anyUnrepresented || rest.anyUnrepresented
+def Shape.anyUnrepresented : Shape → Bool
+  | .scalar A | .proof A => A.anyUnrepresented
+  | .record _ fs => fs.anyUnrepresented
+  | .named _ as => as.anyUnrepresented
+def Fields.anyUnrepresented : Fields → Bool
+  | .nil => false
+  | .cons _ s rest => s.anyUnrepresented || rest.anyUnrepresented
+end
+
+mutual
 /-- The constants the term writes, each occurrence counted. -/
 def KTm.constCount : KTm → Nat
   | .const .. => 1
@@ -1806,28 +1832,41 @@ def paramRenaming (types : List (String × Ty)) : List (String × KTm) :=
          (layoutName a, .var (layoutName b))] ++ (exactNames a).zip ((exactNames b).map .var)
     | _ => []
 
-/-- The bounds a bound `b` on the receiver `T` brings: `b` and,
-transitively, each supertrait at its arguments, with `Self` the receiver
-and the trait's parameters `b`'s arguments. A cycle of supertraits stops at
-the fuel. -/
+/-- Breadth-first search with a bound on inheritance depth. All siblings at
+one depth are processed before moving to the next depth. Pending entries
+and visited bounds are stored in reverse order for constant-time insertion. -/
+-- spec: core.check.trait core.check.evidence core.check.trait.acyclic
+def walkBounds {α : Type} (key : α → Bound) (found : α → Bool) (parents : α → List α) :
+    Nat → List α → List α → List Bound → List Bound × Option α
+  | 0, _, _, seen => (seen.reverse, none)
+  | depth + 1, [], pending, seen =>
+    if pending.isEmpty then (seen.reverse, none)
+    else walkBounds key found parents depth pending.reverse [] seen
+  | depth + 1, b :: rest, pending, seen =>
+    if found b then (seen.reverse, some b)
+    else if seen.contains (key b) then walkBounds key found parents (depth + 1) rest pending seen
+    else walkBounds key found parents (depth + 1) rest ((parents b).reverseAux pending) (key b :: seen)
+termination_by depth current _ _ => (depth, current.length)
+
+/-- The immediate supertraits of an applied bound, at its receiver, type
+arguments and trait indices. -/
+-- spec: core.check.trait
+def Program.superBounds (P : Program) (T : Ty) (b : Bound) : List Bound :=
+  match P.traits.find? (·.name == b.trait) with
+  | some t =>
+    let ι := (t.indices.map (·.1)).zip b.indices
+    let types := ("Self", T) :: t.params.zip b.args
+    t.supers.map fun S =>
+      let S := S.substAt types (paramRenaming types)
+      { S with indices := S.indices.map (KTm.subst ι) }
+  | none => []
+
+/-- A bound and its inherited applications in breadth-first order. In an
+acyclic hierarchy no path visits more trait declarations than the program
+contains. Multiple applications of one trait may occur at the same depth. -/
+-- spec: core.check.trait core.check.trait.acyclic
 def Program.closureAt (P : Program) (T : Ty) (b : Bound) : List Bound :=
-  let rec go : Nat → List Bound → List Bound → List Bound
-    | 0, _, seen => seen
-    | _ + 1, [], seen => seen
-    | fuel + 1, b :: rest, seen =>
-      if seen.contains b then go fuel rest seen
-      else
-        let supers := match P.traits.find? (·.name == b.trait) with
-          | some t =>
-            -- the trait's indices are the bound's
-            let ι := (t.indices.map (·.1)).zip b.indices
-            t.supers.map fun S =>
-              let types := ("Self", T) :: t.params.zip b.args
-              let S := S.substAt types (paramRenaming types)
-              { S with indices := S.indices.map (KTm.subst ι) }
-          | none => []
-        go fuel (rest ++ supers) (seen ++ [b])
-  go (P.traits.length + 1) [b] []
+  (walkBounds id (fun _ => false) (P.superBounds T) (P.traits.length + 1) [b] [] []).1
 
 /-- The bound `J<args..>`, by its trait and arguments as written. -/
 def Bound.isAt (J : String) (args : List Ty) (b : Bound) : Bool :=
@@ -1947,6 +1986,14 @@ def boundKey (P : Program) (a I : String) (args : List Ty) : String :=
 def Shape.asType : Shape → KTm
   | .scalar A | .proof A => A
   | s => .shapeTy s
+
+/-- The model type of a type argument: its model, else its snapshot type,
+else a stand-in, for a type that proofs can't describe, such as a function.
+No proposition speaks about a value of it. -/
+def modelOrStandIn (model : Option KTm) (shape : Option Shape) : KTm :=
+  match model with
+  | some m => m
+  | none => (shape.map Shape.asType).getD (.const "Nat" [])
 
 /-- The declaration with each field's mention of a field before it made
 the bound variable of that field (`Shape`), before any argument is put in
@@ -2580,7 +2627,7 @@ partial def bindingTerms (P : Program) (σ : List (String × Ty)) (ι : List (St
     | .logical A f => A.anyVar p || f.mentions "" (·.anyVar p) (·.anyVar p)
     | _ => false
   let image (T : Ty) : KTm := imageWith P (shapeWithin P fuel) T
-  let model (T : Ty) : KTm := (modelWithin P fuel T).getD (image T)
+  let model (T : Ty) : KTm := modelOrStandIn (modelWithin P fuel T) (shapeWithin P fuel T)
   let ofType (v : String) (T : Ty) : List (String × (Unit → KTm)) :=
     (v, fun _ => image T) :: (modelName v, fun _ => model T) ::
       (modelFnName v, fun _ => modelFnWith P (shapeWithin P fuel) (modelWithin P fuel) [] fuel T) ::
@@ -2702,7 +2749,7 @@ partial def normForm (P : Program) (seen : List Ty) : Form KTm KTy → Form KTm 
         let types := (typeParams.map (·.name)).zip ts
         let evs := evidenceFor typeParams es
         let image (T : Ty) : KTm := imageWith P (shapeWithin P fuel) T
-        let model (T : Ty) : KTm := (modelWithin P fuel T).getD (image T)
+        let model (T : Ty) : KTm := modelOrStandIn (modelWithin P fuel T) (shapeWithin P fuel T)
         let read (T : Ty) : KTm := modelFnWith P (shapeWithin P fuel) (modelWithin P fuel) [] fuel T
         let σ := typeTerms P image model read types typeParams evs ++
           (types.filter (!·.2.isConst)).map fun (a, T) => (modelName a, model T)
@@ -2976,25 +3023,22 @@ partial def Program.followEv (P : Program) (e : Ev) (j : Nat) : Option Ev :=
 whose closure (`Program.closureAt`) has a bound `found` picks, and the
 positions of supertraits from it to the first such bound, breadth first,
 each supertrait at its arguments: a trait applied at two argument lists is
-two bounds (`core.check.evidence`). No implementation is consulted. As in
-`Program.closureAt`, a cycle of supertraits stops at the fuel. -/
+two bounds (`core.check.evidence`). No implementation is consulted. The depth bound follows the
+number of trait declarations, as in `Program.closureAt`. -/
 partial def Program.pathTo (P : Program) (recv : Ty) (bs : List Bound) (found : Bound → Bool) :
     Option (Nat × List Nat) :=
-  bs.zipIdx.findSome? fun (b, k) => (go (P.traits.length + 1) [(b, [])] []).map (k, ·)
+  bs.zipIdx.findSome? fun (b, k) =>
+    let result := walkBounds Prod.fst (fun step => found step.1) parents
+      (P.traits.length + 1) [(b, [])] [] []
+    result.2.map fun step => (k, step.2)
 where
-  go : Nat → List (Bound × List Nat) → List Bound → Option (List Nat)
-    | 0, _, _ => none
-    | _ + 1, [], _ => none
-    | fuel + 1, (b, via) :: todo, seen =>
-      if found b then some via
-      else if seen.contains b then go fuel todo seen
-      else
-        let next := match P.traits.find? (·.name == b.trait) with
-          | some t =>
-              let types := ("Self", recv) :: t.params.zip b.args
-              t.supers.zipIdx.map fun (S, j) => (S.substAt types (paramRenaming types), via ++ [j])
-          | none => []
-        go fuel (todo ++ next) (seen ++ [b])
+  parents : Bound × List Nat → List (Bound × List Nat)
+    | (b, via) =>
+      match P.traits.find? (·.name == b.trait) with
+      | some t =>
+        let types := ("Self", recv) :: t.params.zip b.args
+        t.supers.zipIdx.map fun (S, j) => (S.substAt types (paramRenaming types), via ++ [j])
+      | none => []
 
 /-- The evidence for the first bound `found` picks among those the type
 parameter `p` brings, from `es`, the evidence for its declared bounds:
@@ -3305,7 +3349,7 @@ where
   value (Γ : Around) (A t : KTm) : KTm := apps (c "ExactType.Value") [Γ.type, Γ.close A, Γ.close t]
   number (n : KTm) : KTm := value {} (c "Nat") n
   image (T : Ty) : KTm := imageWith P (shapeWithin P fuel) T
-  model (T : Ty) : KTm := (modelWithin P fuel T).getD (image T)
+  model (T : Ty) : KTm := modelOrStandIn (modelWithin P fuel T) (shapeWithin P fuel T)
   read (T : Ty) : KTm := modelFnWith P (shapeWithin P fuel) (modelWithin P fuel) [] fuel T
   go (Γ : Around) (T : Ty) : KTm :=
     let T := normTy P T
@@ -3748,7 +3792,8 @@ partial def modelWithin (P : Program) : Nat → Ty → Option KTm
       let U := Us.getD i .never
       let s := shapeWithin P fuel U
       if s.any (·.boundBelow i 0) then none
-      let r := m.getD (imageWith P (shapeWithin P fuel) U)
+      -- a component with neither leaves the tuple with no model
+      let r ← m <|> s.map Shape.asType
       if r.boundBelow i 0 then none
       pure (toString i, r.drop i 0)
     some (.shapeTy (.record "()" (.ofList (parts.mapIdx fun j (f, r) => (f, .scalar (r.lift j 0))))))
@@ -3772,9 +3817,9 @@ def image (P : Program) (T : Ty) : KTm := imageWith P (shapeOfTy P fuel) T
 
 /-- The model type of a type argument, as a term; a type whose
 declaration names no model, or that holds one, is seen by its snapshot
-type. -/
+type, and one that has neither by a stand-in. -/
 def modelImage (P : Program) (T : Ty) : KTm :=
-  (modelOfTy P fuel T).getD (image P T)
+  modelOrStandIn (modelOfTy P fuel T) (shapeOfTy P fuel T)
 
 def modelFnF (P : Program) := modelFnWith P (shapeOfTy P fuel) (modelOfTy P fuel) []
 
@@ -4634,8 +4679,9 @@ def inferUnder (P : Program) (types : List Entry) (t : KTerm) : Except String KT
 
 /-- Check both images even for unused arguments. A proof type (Sort 0)
 counts as ordinary. Lowering and inference must succeed at either mark. -/
-def levelsOk (P : Program) (L : List (String × KTy)) (ps : List TyParam) (ts : List Ty) : Bool :=
+partial def levelsOk (P : Program) (L : List (String × KTy)) (ps : List TyParam) (ts : List Ty) : Bool :=
   Id.run do
+    let written := L
     let L := scopeContext P ++ L
     let (names, types) := telescope P.types L
     for (q, T) in ps.zip ts do
@@ -4650,15 +4696,23 @@ def levelsOk (P : Program) (L : List (String × KTy)) (ps : List TyParam) (ts : 
         if let some tr := P.traits.find? (·.name == n) then
           if tr.assocs.contains a && !tr.markedAssocs.contains a &&
               implementsTy P receiver n args then continue
-      -- A runtime type with no snapshot or model has no logical
-      -- argument. Any image supplied must still lower and type-check.
-      if (shapeOfTy P fuel T).isNone && (modelOfTy P fuel T).isNone then
-        match T with
-        | .fnPtr .. | .externFn .. => continue
-        | .named n .. =>
-          if P.structs.any (·.name == n) || P.enums.any (·.name == n) then continue
-        | _ => return false
-      for A in [image P T, modelImage P T] do
+      -- A function pointer, and what holds one, has no snapshot type, so no
+      -- term is given for it. The same goes for a model that would name one.
+      -- A tuple, an array and a slice then answer for their parts. The
+      -- arguments of a declared type are checked where it is written.
+      -- Any image supplied must still lower and type-check.
+      let snap := (shapeOfTy P fuel T).map Shape.asType
+      let model := (modelOfTy P fuel T).filter fun M => snap.isSome || !M.anyUnrepresented
+      if snap.isNone then
+        let parts := fun (Ts : List Ty) => levelsOk P written (Ts.map fun _ => q) Ts
+        let fits := match T with
+          | .fnPtr .. | .externFn .. => true
+          | .named n .. => P.structs.any (·.name == n) || P.enums.any (·.name == n)
+          | .tuple Ts .. => parts Ts
+          | .array U _ | .slice U => parts [U]
+          | _ => false
+        unless fits do return false
+      for A in snap.toList ++ model.toList do
         let .ok a := lower P.types L names [] A | return false
         let .ok (.sort u) := inferUnder P types a | return false
         unless q.anyLevel do
@@ -6118,11 +6172,24 @@ partial def unifyTys (vars : List String) (σ : List (String × Ty)) :
   | _, _ => none
 end
 
+/-- A common suffix keeps distinct right-hand names distinct. When a
+left-hand name already ends in a prime, make the suffix longer than
+every left-hand name. -/
+-- spec: core.check.trait
+def overlapSuffix (left : List String) : String :=
+  if left.any (fun n => n.endsWith '\'') then
+    let longest := left.foldr (fun n bound => max n.length bound) 0
+    String.ofList (List.replicate (longest + 1) '\'')
+  else "'"
+
 /-- Two implementations of one trait could apply to one type: their heads,
 with the parameters of each renamed apart, unify. -/
 def Impl.overlaps (i j : Impl) : Bool :=
-  let ren := j.typeParams.map fun q => (q.name, { q with name := q.name ++ "'" }.arg)
-  let vars := i.typeParams.map (·.name) ++ j.typeParams.map (·.name ++ "'")
+  let left := i.typeParams.map (·.name)
+  let suffix := overlapSuffix left
+  let apart := fun (q : TyParam) => q.name ++ suffix
+  let ren := j.typeParams.map fun q => (q.name, { q with name := apart q }.arg)
+  let vars := left ++ j.typeParams.map apart
   let jHead := (j.ty :: j.args).map (·.subst ren id id)
   i.trait == j.trait && (unifyTys vars [] (i.ty :: i.args) jHead).isSome
 
@@ -7014,6 +7081,13 @@ def Program.check (P : Program) : Chk Unit := do
   unless P.scalarAlign.valid P.usize do
     throw { rule := "core.syntax.decls", detail := "unsupported scalar alignment" }
   -- A lookup must have one answer, independent of serialization order.
+  -- A named type selects one declaration in D (core.ctx), including
+  -- when the enum and union lookup functions are used separately.
+  let mut dataNames : Std.HashSet String := {}
+  for name in P.structs.map (·.name) ++ P.enums.map (·.name) do
+    if dataNames.contains name then
+      throw { decl := name, rule := "core.syntax.decls", detail := "duplicate type declaration" }
+    dataNames := dataNames.insert name
   let mut seen : Std.HashSet String := {}
   for (name, _) in P.sigs do
     if seen.contains name then

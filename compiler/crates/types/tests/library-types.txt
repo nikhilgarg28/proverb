@@ -18768,6 +18768,8 @@ std/vec.prvb:
   170:9 v: <Vec<T, A> as Model>::M
   171:9 i: <usize as Model>::M
   172:9 valid: @(..)
+  257:20 p: Snap<Vec<T, A>>
+  257:35 v: Snap<[T]>
 std/alloc_impl.prvb:
   7:38 p: Ptr<u8>
   7:54 raw: Raw<a, n>
@@ -38287,3 +38289,7 @@ std/vec_impl.prvb:
   4403:31 g: Goal
   4404:31 g: Goal
   4405:31 g: Goal
+  4411:15 self: Vec<T, A>, held by `&`
+  4411:25 r: [T]
+  4420:23 self: Vec<T, A>, held by `&mut`
+  4420:33 r: [T]

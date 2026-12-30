@@ -11,7 +11,7 @@ use foundation::logical::{List, Nat, Snap, append, get, len, length, project, se
 use foundation::mem::{layout_align, layout_size};
 use std::alloc::{Allocator, Issuer};
 use std::logical::{Model, ModelOf};
-use std::ops::{Assurance, Index, IndexMut};
+use std::ops::{Assurance, Deref, DerefMut, Index, IndexMut};
 use std::perm::{Heap, Merged};
 
 pub struct Vec<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> {
@@ -246,6 +246,30 @@ impl<T: ?Discard + ?Send + Drop<Gives = ()>, A: ?Discard + ?Send + Allocator> Dr
     type Gives = ();
 
     fn drop(&mut self) needs(&Self::Needs, &mut Self::NeedsMut) gives(Self::Gives);
+}
+
+// `v.*` is the elements as a slice.
+impl<T: ?Discard, A: ?Discard + Allocator> Deref for Vec<T, A> {
+    type Target = [T];
+
+    type Needs = ();
+
+    logic fn shows(p: Snap<Self>, v: Snap<[T]>) -> Prop {
+        snapshots<T>(v) === Vec::elems(p)
+    }
+
+    fn deref(&self) -> (r: &[T])
+        needs(&Self::Needs)
+        gives(@(unfold!(Self::shows(snap!(self), snap!(r)))));
+}
+
+impl<T: ?Discard, A: ?Discard + Allocator> DerefMut for Vec<T, A> {
+    fn deref_mut(&mut self) -> (r: &mut [T])
+        needs(&<Self as Deref>::Needs)
+        gives(
+            @(unfold!(<Self as Deref>::shows(snap!(self), snap!(r)))),
+            @(unfold!(<Self as Deref>::shows(snap!(final!(self)), snap!(final!(r))))),
+        );
 }
 
 // A vector whose type does not say which allocator its block is from. A

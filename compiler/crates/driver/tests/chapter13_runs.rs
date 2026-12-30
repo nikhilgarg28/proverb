@@ -427,7 +427,10 @@ fn c_type_names_are_checked_as_c_spells_them() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    // the near miss: `i64` is `int64_t`, which is `long` on the target
+    // the near miss: `i64` is `int64_t`, which is `long` but on macOS
+    if cfg!(target_os = "macos") {
+        return;
+    }
     std::fs::write(scratch.join("main.prvb"), source("i64")).unwrap();
     let output = proverb(scratch, &["check", "main.prvb"]);
     let error = String::from_utf8_lossy(&output.stderr);
@@ -471,7 +474,12 @@ fn c_type_names_follow_the_target_triple() {
         let (ok, error) = check(source, triple);
         assert_eq!(ok, accepted, "{triple}\n{source}\n{error}");
     }
-    let (ok, error) = check(probe, linux);
+    // GCC, unlike clang, builds for the host alone
+    let host = match cfg!(all(target_os = "linux", target_arch = "aarch64")) {
+        true => arm,
+        false => linux,
+    };
+    let (ok, error) = check(probe, host);
     assert!(ok, "{error}");
     // the host's C compiler is not a Windows one
     let (ok, error) = check(probe, windows);
@@ -626,6 +634,10 @@ fn mixed_results_return_only_the_data_at_runtime() {
         (
             "pointer-contracts",
             include_str!("../../elab/tests/pointer-contracts.prvb"),
+        ),
+        (
+            "pointer-proofs",
+            include_str!("../../elab/tests/pointer-proofs.prvb"),
         ),
     ] {
         let failures = run_source(name, source, 42, scratch);

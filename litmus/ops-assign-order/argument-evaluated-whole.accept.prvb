@@ -1,0 +1,18 @@
+//~ question: Is an argument of a call on the left evaluated completely before the next one?
+//~ spec: ops.assign.order, elab.accessor-extent
+//~ rfc: 0161
+
+struct Pair { a: u32, b: u32 }
+
+fn pick(n: &mut u32, take: bool) -> (r: &mut u32) {
+    if take { n } else { n }
+}
+
+fn main() -> u32 {
+    let mut a = [1u32, 2];
+    let mut i = 0usize;
+    // `i` is read for the place before the second argument writes it
+    pick(&mut a[i], { i = 1; true }) = 9;
+    a[0]
+}
+//~ run: main() => 9

@@ -1141,9 +1141,39 @@ def logicalConstant (w : World) (key : String) : Bool := Id.run do
   let f := w.files[fi]!.src
   return ((f.nodes n).find? (fun i => isType (f.kind i))).any (logicalTy w fi)
 
+/-- Trait applications, and those of the traits' supertraits at the same
+receiver and arguments. `read` reads a type in a scope. `none`: more than the
+compiler follows. -/
+private def withSupertraits (w : World) (read : TyScope → Nat → Ty)
+    (applications : List TraitApplication) : Option (List TraitApplication) := Id.run do
+  let mut all := applications.toArray
+  let mut next := 0
+  while next < all.size do
+    if all.size > 256 then return none
+    let app := all[next]!
+    next := next + 1
+    let some (fi, decl) := w.locate app.key | continue
+    let tf := w.files[fi]!
+    let f := tf.src
+    let own := genericsIn f decl
+    if own.size != app.arguments.size then continue
+    let self : Generic := {decl := f.elems.size, name := "Self", kind := .type}
+    let sc : TyScope := {file := fi, generics := #[self] ++ own, selfTy := some (.param 0)}
+    for b in ((f.child decl "Bounds").map f.nodes).getD #[] do
+      if f.kind b != "Bound" then continue
+      let some path := f.child b "PathType" | continue
+      let (names, args) := segments f path
+      let some (.item key) := names.back?.bind (tf.names[·]?) | continue
+      if w.kinds[key]? != some "TraitItem" then continue
+      let arguments := (argNodes f args).map fun a =>
+        (read sc a).subst (#[app.receiver] ++ app.arguments)
+      let inherited : TraitApplication := {key, receiver := app.receiver, arguments}
+      if !all.contains inherited then all := all.push inherited
+  return some all.toList
+
 /-- Candidate identity comes from the source scope, never from the desired output. -/
 private def shortAssociatedCandidates (w : World) (sc : TyScope) (n : Nat)
-    (read : Nat → Ty) : Option (List Ty) := Id.run do
+    (read : TyScope → Nat → Ty) : Option (List Ty) := Id.run do
   let tf := w.files[sc.file]!
   let f := tf.src
   let (segs,_) := segments f n
@@ -1158,6 +1188,7 @@ private def shortAssociatedCandidates (w : World) (sc : TyScope) (n : Nat)
     return none
   let name := f.text last
   let mut applications : List TraitApplication := []
+  let mut concrete := false
   if let some context := sc.traitContext then
     if segs.size == 1 || (segs.size == 2 && tf.names[segs[0]!]? == some .selfType) then
       applications := [context]
@@ -1185,12 +1216,12 @@ private def shortAssociatedCandidates (w : World) (sc : TyScope) (n : Nat)
           if w.kinds[key]? != some "TraitItem" then continue
           -- Defensive declaration-reading cycle detection; no fallback
           -- identity is manufactured from a recursive query.
-          let arguments := (argNodes f args).map (read)
+          let arguments := (argNodes f args).map (read sc)
           applications := applications ++ [{key,receiver := .param i,arguments}]
     -- Concrete lookup uses already collected implementation identities. It
     -- does not inspect associated outputs or the expected result. Collecting
     -- all heads before signatures makes this independent of declaration order.
-    let concrete : Option Ty := match tf.names[segs[0]!]? with
+    let named : Option Ty := match tf.names[segs[0]!]? with
       | some (.item key) => do
         let a ← w.adts[key]?
         if a.generics.isEmpty then some (.adt key []) else none
@@ -1202,7 +1233,8 @@ private def shortAssociatedCandidates (w : World) (sc : TyScope) (n : Nat)
         else if name == "f64" then some (.float 64) else none
       | some .selfType => if sc.traitContext.isNone then sc.selfTy else none
       | _ => none
-    if let some receiver := concrete then
+    if let some receiver := named then
+      concrete := true
       for candidate in w.instances do
         if candidate.application.receiver != receiver then continue
         let app := candidate.application
@@ -1222,6 +1254,9 @@ private def shortAssociatedCandidates (w : World) (sc : TyScope) (n : Nat)
             implementationFile.pkg != tf.pkg || implementationFile.src.dirs != tf.src.dirs ||
             (implementationFile.src.child candidate.node "WhereClause").isSome then return none
         applications := applications ++ [app]
+  if !concrete then
+    let some all := withSupertraits w read applications | return none
+    applications := all
   let mut candidates : List Ty := []
   for app in applications do
     let some (fi,decl) := w.locate app.key | continue
@@ -1360,7 +1395,12 @@ partial def readTy (w : World) (sc : TyScope) (n : Nat) (busy : List String := [
       let k := f.kind c
       if k == "Arrow" then afterArrow := true
       else if !isType k then pure ()
-      else if afterArrow then result := readTy w sc c busy
+      else if afterArrow then
+        -- `-> (r: u32)` is a `u32` with a name
+        let only := match (f.nodes c).toList with
+          | [p] => if f.kind p == "Param" then (f.nodes p).find? (isType <| f.kind ·) else none
+          | _ => none
+        result := readTy w sc (only.getD c) busy
       else if k == "RefType" then
         let inner := ((f.nodes c)[0]?).map (readTy w sc · busy) |>.getD .unknown
         params := params ++ [.lent inner (f.has c "Mut")]
@@ -1573,7 +1613,7 @@ where
       | .loc _ "associated" | .member =>
         let query := s!"short:{sc.file}:{n}"
         if busy.contains query then .unknown else
-          match shortAssociatedCandidates w sc n (readTy w sc · (query :: busy)) with
+          match shortAssociatedCandidates w sc n (readTy w · · (query :: busy)) with
           | some [t] => t
           | some _ => .error
           | none => .unknown
@@ -1684,7 +1724,7 @@ partial def typeErrors (w : World) (fi : Nat) (n : Nat) (scope : Option TyScope 
             | some (.loc _ "associated") | some .member => true
             | _ => false
           if associated then
-            if let some candidates := shortAssociatedCandidates w sc n (readTy w sc ·) then
+            if let some candidates := shortAssociatedCandidates w sc n (readTy w · ·) then
               if candidates == [.error] then
                 let pathSegs := (f.nodes n).filter (f.kind · == "PathSeg")
                 acc := acc.push ("P0201", ((pathSegs[1]?).bind (f.child · "GenericArgs")).getD last)
@@ -1759,7 +1799,7 @@ def unsupportedShortAssociated (w : World) (sc : TyScope) (root : Nat) : Bool :=
     let n := root + offset
     f.kind n == "PathType" && match (segments f n).1.back?.bind (fun tok => tf.names[tok]?) with
       | some (.loc _ "associated") | some .member =>
-        (shortAssociatedCandidates w sc n (readTy w sc ·)).isNone
+        (shortAssociatedCandidates w sc n (readTy w · ·)).isNone
       | _ => false
 
 partial def hasInvalidAssociated (w : World) : Ty → Bool

@@ -1,4 +1,5 @@
-//! Native object generation for the current core fragment on Linux x86-64.
+//! Native object generation for the current core fragment, for the machine that
+//! this runs on.
 mod abi;
 mod helpers;
 mod layout;
@@ -16,12 +17,14 @@ use cranelift_module::{
 };
 use cranelift_object::{ObjectBuilder, ObjectModule};
 use layout::Layout;
-use proverb_codegen::{Binding, Options, Prepared, Reference, Result};
+use proverb_codegen::{Binding, Options, Prepared, Reference, Result, c_call::Convention};
 use proverb_erase::{Linkage, Program, Stmt, Type, TypeId, map_items};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, btree_map::Entry};
 use std::sync::Arc;
 use std::time::Instant;
+
+const UNSUPPORTED: &str = "the Cranelift backend supports Linux on x86-64 and 64-bit ARM, and macOS on Apple silicon; use the C backend on this host";
 
 #[derive(Clone, Debug, Default)]
 pub struct NativeOptions {
@@ -419,6 +422,10 @@ fn native_isa(native: &NativeOptions) -> Result<Arc<dyn cranelift_codegen::isa::
     // third of Cranelift's time. The tests are built with debug assertions,
     // so they run it.
     let verifier = cfg!(debug_assertions).to_string();
+    let tls_model = match cfg!(target_os = "macos") {
+        true => "macho",
+        false => "elf_gd",
+    };
     for (name, value) in [
         ("opt_level", if native.optimize { "speed" } else { "none" }),
         ("is_pic", "true"),
@@ -430,7 +437,7 @@ fn native_isa(native: &NativeOptions) -> Result<Arc<dyn cranelift_codegen::isa::
         // a stack overflow always faults on the guard page.
         ("enable_probestack", "true"),
         // The storage of a thread, which `System::state` is.
-        ("tls_model", "elf_gd"),
+        ("tls_model", tls_model),
         ("probestack_strategy", "inline"),
     ] {
         flags.set(name, value).map_err(|e| e.to_string())?;
@@ -594,9 +601,7 @@ fn emit_input(
     part: Option<ObjectPart<'_>>,
     threads: usize,
 ) -> Result<Output> {
-    if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
-        return Err("the Cranelift prototype supports Linux x86-64 hosts only; use the C backend on this host".into());
-    }
+    let convention = Convention::host().ok_or(UNSUPPORTED)?;
     let started = Instant::now();
     let mut local_options = Options::default();
     let (p, options, prepared, lazy) = match input {
@@ -863,8 +868,13 @@ fn emit_input(
         imports.insert(id, decl);
     }
     let (stderr, messages) = if prepared.is_some() {
+        // The variable that C's `stderr` is.
+        let stderr = match convention {
+            Convention::X86_64 | Convention::Arm64 => "stderr",
+            Convention::AppleArm64 => "__stderrp",
+        };
         let stderr = module
-            .declare_data("stderr", NativeLinkage::Import, false, false)
+            .declare_data(stderr, NativeLinkage::Import, false, false)
             .map_err(|e| e.to_string())?;
         let mut messages = Vec::new();
         for message in MESSAGES {
