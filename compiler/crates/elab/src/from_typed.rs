@@ -2452,6 +2452,20 @@ impl Env {
         // Those that name none of each other are lowered side by side, each
         // with what the ones before them added.
         let mut logic = inputs.dependency_rounds();
+        // A round lowers its types before its definitions. A fn std declares
+        // without a body is the prelude definition it names, in a type too,
+        // so these come before the rounds.
+        for &(d, f) in logic.iter().flatten() {
+            if f.body.is_some() || f.attrs.lang.is_none() {
+                continue;
+            }
+            let path = d.path_of(d.path);
+            let (tys, names) = (Types::new(&env, d), local_names(f));
+            if let (Ok(ty), Ok(v)) = (tys.logic_fn_type(f, &names), tys.logic_fn(f, &names)) {
+                env.logic_types.insert(path.to_string(), ty);
+                env.logic_fns.insert(path.to_string(), v);
+            }
+        }
         while !logic.is_empty() || !propositions.is_empty() {
             let mut added = false;
             for &(d, p) in &propositions {
