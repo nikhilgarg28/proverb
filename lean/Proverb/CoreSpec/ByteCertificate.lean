@@ -36,6 +36,41 @@ theorem common_bytes {A B : Type} {u : Ty} (src : Writer S.Vs (lower x.ty) A)
   rw [src.exact bs a source]
   exact target
 
+/-- A replacement through a byte view must restore the owner, even
+when the selected target was only a subset of the owner's possible
+values. A total owner reader supplies existence. Its Writer law makes
+the restored image exact, so the replacement can be read back and
+both directions preserve every occurrence. This is a statement about
+the bytes of one cell. It grants no right to write or move the cell. -/
+theorem byte_replacement {A B : Type} {t : Ty}
+    (owner : Writer S.Vs (lower t) A) (view : Writer S.Vs (lower y.ty) B)
+    (any : owner.toReader.Any)
+    (size : S.Vs.size (lower t) = S.Vs.size (lower y.ty))
+    (b : B) (right : y.val = view.repr b)
+    (clear : issued y.repr.read y.plan = [])
+    (realize : ∀ a, ∃ x : Endpoint P S D lower caller, x.ty = t ∧
+      x.val = owner.repr a ∧ issued x.repr.read x.plan = []) :
+    ∃ a, owner.read (S.Vs.encode y.val) = some a ∧
+      (∀ c, owner.read (S.Vs.encode y.val) = some c → a = c) ∧
+      ∃ x : Endpoint P S D lower caller, x.ty = t ∧ x.val = owner.repr a ∧
+        S.Vs.encode x.val = S.Vs.encode y.val ∧
+        view.read (S.Vs.encode x.val) = some b ∧ Transport y x ∧ Transport x y := by
+  have width := (S.Vs.encode_len _ _ (view.typed b)).trans size.symm
+  obtain ⟨a,read⟩ := any _ width (view.data b)
+  obtain ⟨z,zt,za,empty⟩ := realize a
+  subst t
+  have same := owner.exact _ a read
+  refine ⟨a,by rw [right]; exact read,?_,z,rfl,za,?_,?_,?_,?_⟩
+  · intro c hc
+    rw [right] at hc
+    exact Option.some.inj (read.symm.trans hc)
+  · rw [right,za,same]
+  · rw [za,same,view.inverse]
+  · exact common_bytes view owner.toReader right za rfl size.symm clear empty
+      (view.inverse b) read
+  · exact common_bytes owner view.toReader za right rfl size empty clear
+      read (view.inverse b)
+
 /-- Replacing a validator by the constant true preserves reads-imply-valid
 but would make it possible to manufacture a witness for a rejected image. -/
 theorem incomplete_validator :

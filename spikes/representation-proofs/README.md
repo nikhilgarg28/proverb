@@ -278,9 +278,13 @@ test the proposed compiler boundary against current Core and the machine.
   recast uses a positive stride and an exclusive carve of both grids.
 * [ByteCertificate](../../lean/Proverb/CoreSpec/ByteCertificate.lean)
   relates a successful machine decoder to a witness and proves transport
-  from a common data image with empty protected sequences. It also
-  gives a counterexample to deriving completeness from a one-way
-  soundness proof for a validator.
+  from a common data image with empty protected sequences. A one-way
+  soundness proof for a validator is insufficient. For an exclusive
+  byte view, `byte_replacement` uses the owner's total reader to find
+  a unique restoration for each replacement. The owner's writer law
+  gives identical stored bytes, hence a read through the view recovers
+  that replacement. The theorem requires the complete representation
+  of each endpoint. It supplies no permission to write.
 * [MoveForwarder](../../lean/Proverb/CoreSpec/MoveForwarder.lean)
   checks the complete runtime shape of a library wrapper with two type
   parameters, a moved argument and one returned temporary. The call must

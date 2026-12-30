@@ -98,6 +98,10 @@ def mutants(tmp):
         ("Consuming", "src : Writer S.Vs (lower x.ty) A)\n    (dst : Reader S.Vs (lower u) B) {a",
          "src : Reader S.Vs (lower x.ty) A)\n    (dst : Reader S.Vs (lower u) B) {a",
          "Reader.exact"),
+        ("ByteCertificate",
+         "owner : Writer S.Vs (lower t) A) (view : Writer S.Vs (lower y.ty) B)\n    (any : owner.toReader.Any)",
+         "owner : Reader S.Vs (lower t) A) (view : Writer S.Vs (lower y.ty) B)\n    (any : owner.Any)",
+         "Reader.exact"),
         ("MoveForwarder", "tmp == rhs", "tmp == tmp", "did not evaluate to `true`"),
     ]
     for i, (module, old, new, expected) in enumerate(cases):
