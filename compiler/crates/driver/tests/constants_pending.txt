@@ -2,6 +2,7 @@ aligned-borrow.reject.json
 argument-same.accept.json
 argument-type.reject.json
 box.reject.json
+circle-through-supertrait.reject.json
 contract-fails.reject.json
 cycle-far-away.reject.json
 cycle-through-associated-type.reject.json
@@ -49,6 +50,10 @@ own-wrapper.accept.json
 parameter-float.reject.json
 parameter-places.accept.json
 parameter-types.accept.json
+projected-constant-default.reject.json
+projected-constant-elsewhere.accept.json
+projected-constant-inlined.reject.json
+projected-constant.reject.json
 proof-as-parameter.reject.json
 proof-false.reject.json
 proof.accept.json
