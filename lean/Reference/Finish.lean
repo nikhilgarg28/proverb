@@ -340,11 +340,11 @@ def typeCheck (p : String) (input : TypeInput) (parts : List String)
     (rules := typingRules) : Build Unit :=
   RuleSite.check .typing p parts input rules
 
-def typeAnswer (p : String) (input : TypeInput) (part : String) (checks : List String := []) : Build Ty := do
-  let ans ← RuleSite.run .typing p (part::checks) input typingRules
-  match ans.lookup part with
-  | some t => pure t
-  | none => RuleSite.silent .typing p part
+def typeAnswer (p : String) (input : TypeInput) (part : String) (checks : List String := []) : Build Ty :=
+  Build.stage (RuleSite.run .typing p (part::checks) input typingRules) fun ans =>
+    match ans.lookup part with
+    | some t => pure t
+    | none => RuleSite.silent .typing p part
 
 def typeCall (w : World) (p f : String) (args : List (Mode × Option Ty)) : Build Ty :=
   do

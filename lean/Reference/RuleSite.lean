@@ -90,9 +90,8 @@ def covered (part : String) (claims : List (String × Claims α)) : Bool :=
   claims.any fun (_,c) =>
     c.checks.any (·.1 == part) || c.answers.any (·.1 == part) || c.permits.contains part
 
-def resolve [DecidableEq α] (required : List String) (claims : List (String × Claims α)) :
-    Except Failure (List (String × α)) := do
-  let parts := sortBy id (claims.flatMap fun (_,c) => c.answers.map Prod.fst).eraseDups
+def checkConflicts [DecidableEq α] (parts : List String)
+    (claims : List (String × Claims α)) : Except Failure Unit := do
   for p in parts do
     let votes := sortBy Prod.fst (supplied p claims)
     if let .error (.conflict p a b) := mergePart p votes then
@@ -102,9 +101,91 @@ def resolve [DecidableEq α] (required : List String) (claims : List (String × 
       for (checking,other) in claims do
         if permitting != checking && other.checks.contains (part,false) then
           throw (.gap (.conflict part permitting checking))
-  if let ids@(_::_) := failed claims then throw (.reject ids)
-  if let some part := required.find? (!covered · claims) then throw (.gap (.silent part))
-  (mergeAnswers parts (supplied · claims)).mapError .gap
+
+private def answerKeys (claims : List (String × Claims α)) : List String :=
+  sortBy id (claims.flatMap fun (_,c) => c.answers.map Prod.fst).eraseDups
+
+def resolve [DecidableEq α] (required : List String) (claims : List (String × Claims α)) :
+    Except Failure (List (String × α)) :=
+  let parts := answerKeys claims
+  match checkConflicts parts claims with
+  | .error reason => .error reason
+  | .ok () =>
+    match failed claims with
+    | ids@(_::_) => .error (.reject ids)
+    | [] =>
+      match required.find? (!covered · claims) with
+      | some part => .error (.gap (.silent part))
+      | none => (mergeAnswers parts (supplied · claims)).mapError .gap
+
+private theorem mem_insertBy (key : α → String) (x v : α) (xs : List α) :
+    x ∈ insertBy key v xs ↔ x = v ∨ x ∈ xs := by
+  induction xs with
+  | nil => simp [insertBy]
+  | cons a rest ih =>
+    simp only [insertBy]
+    split
+    · simp
+    · simp [ih,or_left_comm]
+
+private theorem mem_sortBy (key : α → String) (x : α) (xs : List α) :
+    x ∈ sortBy key xs ↔ x ∈ xs := by
+  unfold sortBy
+  induction xs with
+  | nil => rfl
+  | cons a rest ih => simp [mem_insertBy,ih]
+
+private theorem no_failed_checks [DecidableEq α]
+    (accepted : resolve required (claims : List (String × Claims α)) = .ok candidate) :
+    failed claims = [] := by
+  cases rejected : failed claims with
+  | nil => rfl
+  | cons head rest =>
+    simp only [resolve,rejected] at accepted
+    split at accepted <;> cases accepted
+
+private theorem merged_answer_mem [DecidableEq α] (parts : List String)
+    (votes : String → List (String × α)) (used : p ∈ parts)
+    (vote : (tag,value) ∈ votes p) (merged : mergeAnswers parts votes = .ok answers) :
+    answers.lookup p = some value := by
+  induction parts generalizing answers with
+  | nil => cases used
+  | cons head rest ih =>
+    cases first : mergePart head (votes head) with
+    | error why =>
+      simp only [mergeAnswers,first] at merged
+      change Except.error why = .ok answers at merged
+      cases merged
+    | ok v =>
+      cases remainder : mergeAnswers rest votes with
+      | error why =>
+        simp only [mergeAnswers,first,remainder] at merged
+        change Except.error why = .ok answers at merged
+        cases merged
+      | ok tail =>
+        simp only [mergeAnswers,first,remainder] at merged
+        change Except.ok ((head,v)::tail) = .ok answers at merged
+        cases merged
+        by_cases same : p = head
+        · subst head
+          have consistent := (mergePart_ok (votes p)).mp first
+          exact (List.lookup_cons_self).trans (congrArg some (consistent.2 _ vote).symm)
+        · have different : (p == head) = false := beq_eq_false_iff_ne.mpr same
+          rw [List.lookup_cons,different]
+          exact ih ((List.mem_cons.mp used).resolve_left same) remainder
+
+private theorem accepted_merges [DecidableEq α] {found : List (String × Claims α)}
+    (accepted : resolve required found = .ok answers) :
+    mergeAnswers (answerKeys found) (supplied · found) = .ok answers := by
+  have passed := no_failed_checks accepted
+  simp only [resolve,passed] at accepted
+  split at accepted
+  · cases accepted
+  · split at accepted
+    · cases accepted
+    · cases h : mergeAnswers (answerKeys found) (supplied · found) with
+      | error why => simp [h,Except.mapError] at accepted
+      | ok a => simpa [h,Except.mapError] using accepted
 
 -- Success for each named part is invariant under any permutation of
 -- contributions, independently of how many parts the site requires.
@@ -146,6 +227,44 @@ theorem mergeAnswers_order [DecidableEq α] {left right : String → List (Strin
 
 def claims (enabled : Enabled) (input : ι) (rules : List (Rule ι α)) :=
   (rules.filter fun r => enabled r.id && r.applies input).map fun r => (r.id,r.says input)
+
+private theorem contributes {rules : List (Rule ι α)} {enabled : Enabled} {input}
+    (registered : rule ∈ rules) (on : enabled rule.id = true) (applies : rule.applies input = true) :
+    (rule.id,rule.says input) ∈ claims enabled input rules :=
+  List.mem_map.mpr ⟨rule,List.mem_filter.mpr ⟨registered,by simp [on,applies]⟩,rfl⟩
+
+/-- Every check contributed by an enabled and applicable rule holds if
+the site accepts. Additional rules may reject or conflict with this site. -/
+theorem accepted_check [DecidableEq α] {rules : List (Rule ι α)} {enabled : Enabled} {input required candidate}
+    (accepted : resolve required (claims enabled input rules) = .ok candidate)
+    (registered : rule ∈ rules) (on : enabled rule.id = true) (applies : rule.applies input = true)
+    (check : (part,passed) ∈ (rule.says input).checks) : passed = true := by
+  cases passed with
+  | true => rfl
+  | false =>
+    have active := contributes registered on applies
+    have fails : (rule.says input).checks.any (! ·.2) = true :=
+      List.any_eq_true.mpr ⟨(part,false),check,rfl⟩
+    have found : rule.id ∈ failed (claims enabled input rules) := by
+      unfold failed
+      rw [mem_sortBy,List.mem_eraseDups]
+      exact List.mem_filterMap.mpr ⟨_,active,by simp [fails]⟩
+    rw [no_failed_checks accepted] at found
+    cases found
+
+
+/-- A supplied answer survives a successful resolution at its named part. -/
+theorem accepted_answer [DecidableEq α] {rules : List (Rule ι α)} {enabled : Enabled} {input required candidate}
+    (accepted : resolve required (claims enabled input rules) = .ok candidate)
+    (registered : rule ∈ rules) (on : enabled rule.id = true) (applies : rule.applies input = true)
+    (answer : (part,value) ∈ (rule.says input).answers) :
+    candidate.lookup part = some value := by
+  have active := contributes registered on applies
+  apply merged_answer_mem (tag := rule.id) (merged := accepted_merges accepted)
+  · rw [answerKeys,mem_sortBy,List.mem_eraseDups]
+    exact List.mem_flatMap.mpr ⟨_,active,List.mem_map.mpr ⟨_,answer,rfl⟩⟩
+  · apply List.mem_flatMap.mpr
+    exact ⟨_,active,List.mem_filterMap.mpr ⟨_,answer,by simp⟩⟩
 
 def Valid [DecidableEq α] (rules : List (Rule ι α)) (required : List String)
     (input : ι) (candidate : List (String × α)) : Prop :=
@@ -210,17 +329,21 @@ theorem run_ready [DecidableEq α] {rules : List (Rule ι α)} {required input c
   rw [ok]
   exact readyAdvanceFold _ _ _
 
-theorem run_failed [DecidableEq α] {rules : List (Rule ι α)} {required input}
-    (failed : resolve required (claims allRules input rules) = .error reason)
-    (k : List (String × α) → Work β) :
-    ((run stage site required input rules rejectAs).run allRules k).result ≠ .accept out := by
-  change (emit stage site rejectAs (claims allRules input rules)
-    (resolve required (claims allRules input rules)) k).result ≠ _
-  rw [failed]
-  cases reason with
-  | gap why => simp [emit,Work.result,Work.replay]
-  | reject ids =>
-    cases ids <;> cases rejectAs <;> simp [emit,Work.result,Work.replay,allRules]
+theorem accepted_site [DecidableEq α] {rules : List (Rule ι α)} {required input}
+    (accepted : ((run stage site required input rules rejectAs).run allRules k).result = .accept out) :
+    ∃ answers, Valid rules required input answers ∧ (k answers).result = .accept out := by
+  cases resolved : resolve required (claims allRules input rules) with
+  | ok actual =>
+    rw [run_ok resolved] at accepted
+    exact ⟨actual,resolved,accepted⟩
+  | error why =>
+    change (emit stage site rejectAs (claims allRules input rules)
+      (resolve required (claims allRules input rules)) k).result = _ at accepted
+    rw [resolved] at accepted
+    cases why with
+    | gap _ => simp [emit,Work.result,Work.replay] at accepted
+    | reject ids => cases ids <;> cases rejectAs <;>
+        simp [emit,Work.result,Work.replay,allRules] at accepted
 
 theorem accepted_valid [DecidableEq α] {rules : List (Rule ι α)} {required input candidate}
     (accepted : ((run stage site required input rules).run allRules Work.done).result =

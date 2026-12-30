@@ -220,65 +220,72 @@ private theorem runtimeShape (t : Ty) :
   cases t <;> exact ⟨rfl,rfl⟩
 
 private theorem bareAnswers (K : Logic T L) (w : World) (s : Context T L) (x : String)
-    (localHere : s.flow.lookup x = some ⟨ty,m,.whole y⟩) (choice : w.copies ty = copies) :
-    RuleSite.Valid (sourceRules K) ["value mode","local content"] ⟨.place x true,w,s⟩
-      [("local content", if copies then .preserve else .moveRoot x),
-       ("value mode", if copies then .copy else .move)] := by
-  have order : RuleSite.sortBy id (["value mode", "local content"].eraseDups) =
-      ["local content", "value mode"] := by decide
-  cases copies <;>
-    simp [RuleSite.Valid,RuleSite.claims,sourceRules,valuesOpenJoin,valuesMoved,moved,valuesModesBare,
-      valuesOpenOwned,valuesOpenMove,typesStruct,valuesLocal,opsLoop,elabJoin,elabDecides,
-      logicFactsFlow,elabDropOrder,valuesDropSource,logicVersion,fnContractFinal,localHere,choice,allRules] <;>
-    simp [RuleSite.resolve,RuleSite.supplied,RuleSite.covered,RuleSite.failed] <;>
-    rw [order] <;>
-    simp [RuleSite.mergeAnswers,RuleSite.mergePart] <;>
-    rfl
+    (localHere : s.flow.lookup x = some ⟨ty,m,.whole y⟩) (choice : w.copies ty = copies)
+    (resolved : RuleSite.Valid (sourceRules K) ["value mode","local content"]
+      ⟨.place x true,w,s⟩ answers) :
+    answers.lookup "local content" = some (if copies then .preserve else .moveRoot x) ∧
+    answers.lookup "value mode" = some (if copies then .copy else .move) := by
+  have registered : (valuesModesBare : Rule (SourceInput T L) (SourceAnswer T L)) ∈ sourceRules K := by
+    simp [sourceRules]
+  have applies : valuesModesBare.applies ⟨.place x true,w,s⟩ = true := by
+    simp [valuesModesBare,localHere]
+  exact ⟨RuleSite.accepted_answer resolved registered rfl applies (by simp [valuesModesBare,localHere,choice]),
+    RuleSite.accepted_answer resolved registered rfl applies (by simp [valuesModesBare,localHere,choice])⟩
 
-theorem localSelection (K : Logic T L) (w : World) (s : Context T L) (p x : String) (ty : Ty)
+theorem selectedLocal (K : Logic T L) (w : World) (s : Context T L) (p x : String) (ty : Ty)
     (localHere : s.flow.lookup x = some ⟨ty.core,m,.whole y⟩)
-    (noHolds : s.flow.holds = [])
     (accepted : Build.Yields (select K (sourceRules K) w s p (.localVar x)) v) :
-    OperandOk K (declarations K w) s.flow v.op v.ty v.value v.after := by
+    (w.copies (ty.core : CTy T L) = true ∧
+      v = ⟨ty.core,.copy (.loc x),y,s.flow,none⟩) ∨
+    (w.copies (ty.core : CTy T L) = false ∧ m = .owned ∧
+      v = ⟨ty.core,.move (.loc x),y,take s.flow x,none⟩) := by
   cases canCopy : w.copies (ty.core : CTy T L) with
   | true =>
-    have site := bareAnswers K w s x localHere canCopy
     simp only [Build.Yields, select, localHere, canCopy, Bool.not_true, Bool.false_and,
       Bool.false_eq_true, ↓reduceIte] at accepted
     change ((RuleSite.run .source p _ _ _).run allRules _).result = _ at accepted
-    rw [RuleSite.run_ok site] at accepted
-    change Work.Outcome.accept (Selected.mk ty.core (.copy (.loc x)) y s.flow none) = _ at accepted
-    cases accepted
-    exact .copy (.loc localHere) canCopy (runtimeShape ty).1 (by
-      intro h mem
-      simp [State.held,noHolds] at mem)
+    obtain ⟨_,site,got⟩ := RuleSite.accepted_site accepted
+    have ⟨content,mode⟩ := bareAnswers K w s x localHere canCopy site
+    simp [content,mode,applySource,Pure.pure,Build.done,Work.result,Work.replay] at got
+    exact .inl ⟨rfl,got.symm⟩
   | false =>
     by_cases owner : m = .owned
-    · subst m
-      have site := bareAnswers K w s x localHere canCopy
-      simp only [Build.Yields, select, localHere, canCopy, Bool.not_false,
-        bne_self_eq_false] at accepted
+    · simp only [Build.Yields,select,localHere,canCopy,Bool.not_false,owner,bne_self_eq_false] at accepted
       change ((RuleSite.run .source p _ _ _).run allRules _).result = _ at accepted
-      rw [RuleSite.run_ok site] at accepted
-      change Work.Outcome.accept (Selected.mk ty.core (.move (.loc x)) y (take s.flow x) none) =
-        _ at accepted
-      cases accepted
-      refine .move (.loc localHere) (by simp [declarations,canCopy]) (runtimeShape ty).1 (runtimeShape ty).2
-        ⟨?_,?_⟩ ?_
-      · intro h mem
-        simp [State.held,noHolds] at mem
-      · simp [State.exclusive,localHere,Content.sharedOpenOn]
-      · change Writes K (declarations K w) s.flow (path x) .moved (take s.flow x)
-        unfold Writes
-        have noPayload : s.flow.payloadUnder (path x) = none := by
-          apply List.find?_eq_none.mpr
-          intro e _
-          simp [path,RPlace.prefixOf,RPlace.push]
-        rw [noPayload]
-        exact ⟨x,_,.moved,rfl,localHere,.here,rfl⟩
+      obtain ⟨_,site,got⟩ := RuleSite.accepted_site accepted
+      have ⟨content,mode⟩ := bareAnswers K w s x localHere canCopy site
+      simp [content,mode,applySource,Pure.pure,Build.done,Work.result,Work.replay] at got
+      exact .inr ⟨rfl,owner,got.symm⟩
     · have notOwner : (m != .owned) = true := bne_iff_ne.mpr owner
       simp [Build.Yields,select,localHere,canCopy,notOwner,Build.blocked,Work.result,Work.replay] at accepted
 
+omit [DecidableEq L] in
+theorem copyLocal (K : Logic T L) (w : World) (s : State T L) (x : String) (ty : Ty)
+    (found : s.lookup x = some ⟨ty.core,mode,.whole value⟩)
+    (copyable : w.copies (ty.core : CTy T L) = true) (noHolds : s.holds = []) :
+    OperandOk K (declarations K w) s (.copy (.loc x)) ty.core value s :=
+  .copy (.loc found) copyable (runtimeShape ty).1 (by
+    intro e mem
+    simp [State.held,noHolds] at mem)
+
+omit [DecidableEq L] in
+theorem moveLocal (K : Logic T L) (w : World) (s : State T L) (x : String) (ty : Ty)
+    (found : s.lookup x = some ⟨ty.core,.owned,.whole value⟩)
+    (noncopy : w.copies (ty.core : CTy T L) = false) (noHolds : s.holds = []) :
+    OperandOk K (declarations K w) s (.move (.loc x)) ty.core value (take s x) := by
+  refine .move (.loc found) (by simp [declarations,noncopy]) (runtimeShape ty).1 (runtimeShape ty).2
+    ⟨?_,?_⟩ ?_
+  · intro e mem
+    simp [State.held,noHolds] at mem
+  · simp [State.exclusive,found,Content.sharedOpenOn]
+  · change Writes K (declarations K w) s (path x) .moved (take s x)
+    unfold Writes
+    have noPayload : s.payloadUnder (path x) = none := by
+      apply List.find?_eq_none.mpr
+      intro e _
+      simp [path,RPlace.prefixOf,RPlace.push]
+    rw [noPayload]
+    exact ⟨x,_,.moved,rfl,found,.here,rfl⟩
 /-- A copying field read consults the declaration and carries the same
 snapshot to Core. Runtime fields in this fragment have no dependent types. -/
 theorem copiedFieldSelection (K : Logic T L) (laws : LogicLaws K) (w : World)
@@ -288,18 +295,6 @@ theorem copiedFieldSelection (K : Logic T L) (laws : LogicLaws K) (w : World)
     (copyable : w.copies (ty.core : CTy T L) = true) (noHolds : s.flow.holds = [])
     (accepted : Build.Yields (select K (sourceRules K) w s p (.field x f)) v) :
     OperandOk K (declarations K w) s.flow v.op v.ty v.value v.after := by
-  have consensus : RuleSite.Valid (sourceRules K) ["field mode","owned field access","local content"]
-      ⟨.field x f,w,s⟩ [("field mode",.copy),("local content",.preserve)] := by
-    simp [RuleSite.Valid,RuleSite.claims,sourceRules,valuesOpenJoin,valuesMoved,valuesModesBare,
-      valuesOpenOwned,valuesOpenMove,typesStruct,valuesLocal,opsLoop,elabJoin,elabDecides,
-      logicFactsFlow,elabDropOrder,valuesDropSource,logicVersion,fnContractFinal,root,fields,fieldTy,
-      copyable,allRules]
-    simp [RuleSite.resolve,RuleSite.supplied,RuleSite.covered,RuleSite.failed]
-    have order : RuleSite.sortBy id (["field mode", "local content"].eraseDups) =
-        ["field mode","local content"] := by decide
-    rw [order]
-    simp [RuleSite.mergeAnswers,RuleSite.mergePart]
-    rfl
   simp only [select] at accepted
   obtain ⟨⟨owner,access,snapshot⟩,found,accepted⟩ := Build.stage_accept accepted
   have same : Build.Yields (whole (sourceRules K) w s p x) (rootTy,m,value) := by
@@ -308,10 +303,19 @@ theorem copiedFieldSelection (K : Logic T L) (laws : LogicLaws K) (w : World)
   cases Work.Outcome.accept.inj (found.symm.trans same)
   simp only [fields,fieldTy] at accepted
   change ((RuleSite.run .source p _ _ _).run allRules _).result = _ at accepted
-  rw [RuleSite.run_ok consensus] at accepted
-  change Work.Outcome.accept (Selected.mk ty.core (.copy (.field (.loc x) f))
-    (K.part value (.field f)) s.flow none) = _ at accepted
-  cases accepted
+  obtain ⟨answers,site,got⟩ := RuleSite.accepted_site accepted
+  have registered : (typesStruct : Rule (SourceInput T L) (SourceAnswer T L)) ∈ sourceRules K := by
+    simp [sourceRules]
+  have applies : typesStruct.applies ⟨.field x f,w,s⟩ = true := by
+    simp [typesStruct,root,fields,fieldTy,copyable]
+  have mode : answers.lookup "field mode" = some .copy :=
+    RuleSite.accepted_answer site registered rfl applies (by simp [typesStruct])
+  have content : answers.lookup "local content" = some .preserve :=
+    RuleSite.accepted_answer site registered rfl applies (by simp [typesStruct])
+  have selected : Work.Outcome.accept (Selected.mk ty.core (.copy (.field (.loc x) f))
+      (K.part value (.field f)) s.flow none) = Work.Outcome.accept v := by
+    simpa [content,mode,applySource,Pure.pure,Build.done,Work.result,Work.replay] using got
+  cases selected
   have coreFields : (declarations K w).fieldsOf rootTy = some table := by
     change (w.fields rootTy).orElse _ = _
     rw [fields]

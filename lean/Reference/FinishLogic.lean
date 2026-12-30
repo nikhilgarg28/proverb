@@ -90,14 +90,53 @@ def logic : Logic Term SortOf where
   outside _ _ _ := .unavailable
   rangesApart _ _ _ _ := .unavailable
 
+private theorem lookup_visible (hidden : List String) (ctx : List (String × SortOf)) (x : String)
+    (found : (ctx.filter fun (name,_) => name ∉ hidden).lookup x = some ty) :
+    ctx.lookup x = some ty := by
+  have visible : x ∉ hidden := by
+    obtain ⟨before,after,shape,_⟩ := List.lookup_eq_some_iff.mp found
+    have member : (x,ty) ∈ ctx.filter (fun (name,_) => name ∉ hidden) := by
+      rw [shape]
+      simp
+    exact of_decide_eq_true (List.mem_filter.mp member).2
+  induction ctx with
+  | nil => exact found
+  | cons head rest ih =>
+    obtain ⟨name,kind⟩ := head
+    by_cases matchName : x = name
+    · subst name
+      simpa [visible] using found
+    · have differs : (x == name) = false := beq_eq_false_iff_ne.mpr matchName
+      by_cases excluded : name ∈ hidden
+      · simpa [List.lookup_cons,differs] using ih (by simpa [excluded] using found)
+      · simpa [List.lookup_cons,differs] using ih (by simpa [excluded,List.lookup_cons,differs] using found)
+
+private theorem infer_visible (hidden : List String) (ctx : List (String × SortOf)) (proof : Term)
+    (found : infer (ctx.filter fun (name,_) => name ∉ hidden) proof = some ty) :
+    infer ctx proof = some ty := by
+  induction proof generalizing ty with
+  | var x => exact lookup_visible hidden ctx x found
+  | symmetry prior ih =>
+    unfold infer at found ⊢
+    cases premise : infer (ctx.filter fun (name,_) => name ∉ hidden) prior with
+    | none =>
+      rw [premise] at found
+      cases found
+    | some kind =>
+      rw [premise] at found
+      rw [ih premise]
+      exact found
+  | _ => cases found
+
 theorem fragmentLogicLaws : LogicLaws logic := by
-  refine ⟨fun _ _ => rfl,?_⟩
-  intro σ ty
-  induction ty with
-  | array elem n ih =>
-    change CTy.array (logic.substTy σ elem.core) (.lit n) = .array elem.core (.lit n)
-    rw [ih]
-  | _ => rfl
+  refine ⟨fun _ _ => rfl,?_,?_⟩
+  · intro σ ty
+    induction ty with
+    | array elem n ih =>
+      change CTy.array (logic.substTy σ elem.core) (.lit n) = .array elem.core (.lit n)
+      rw [ih]
+    | _ => rfl
+  · exact fun hidden ctx proof _ => infer_visible hidden ctx proof
 
 -- The executable oracle for this concrete logic and these declarations.
 -- This check is separate from the kernel-checked corpus certificates.
