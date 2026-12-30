@@ -140,6 +140,7 @@ pub(super) trait Visit<'a> {
             | K::Final(_)
             | K::Abort => {}
             K::FnItem(callee) => self.call(callee),
+            K::Handle(e) | K::Constant(e) => self.expr(e),
             K::Call {
                 callee,
                 args,

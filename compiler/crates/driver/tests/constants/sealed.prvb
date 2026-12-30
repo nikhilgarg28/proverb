@@ -1,0 +1,37 @@
+//! A constant whose type has private fields, used in another module as a
+//! whole: proofs know its value there, and run-time code gets it from the
+//! constant's function (`const.use`).
+
+mod level {
+    #[derive(Copy, Literal)]
+    pub struct Level {
+        v: u32,
+        w: [u8; 3],
+    }
+
+    pub const LOW: Level = Level { v: 5 + 3 * 2, w: [7; 3] };
+
+    pub const PAIR: (Level, u8) = (LOW, 9);
+
+    pub fn value(l: &Level) -> (r: u32) gives(@(r === l.v)) {
+        l.v
+    }
+}
+
+fn low() -> (r: level::Level) gives(@(snap!(r) === snap!(level::LOW))) {
+    level::LOW
+}
+
+fn part() -> (r: level::Level) gives(@(r === level::LOW)) {
+    level::PAIR.0
+}
+
+fn pair() -> (r: (level::Level, u8)) gives(@(snap!(r) === snap!(level::PAIR))) {
+    level::PAIR
+}
+
+fn main() -> u32 {
+    let (first, second) = pair();
+    let (a, b) = (low(), part());
+    level::value(&a) + level::value(&b) + level::value(&first) + second as u32
+}

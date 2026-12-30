@@ -17,6 +17,7 @@ mod by;
 pub(crate) mod chain;
 mod decided;
 pub(crate) mod deref;
+mod handles;
 pub(crate) use decided::decider_site;
 mod patterns;
 mod pointers;
@@ -177,6 +178,8 @@ enum Reason<'r> {
     Plain,
     Returns,
     Annotated,
+    /// the type of a constant or a static
+    Declared,
     Param(&'r str),
     Field(&'r str),
     FirstBranch,
@@ -192,6 +195,7 @@ impl Reason<'_> {
             Reason::Plain => format!("`{want}` is expected because of this"),
             Reason::Returns => format!("the function returns `{want}`"),
             Reason::Annotated => format!("annotated as `{want}`"),
+            Reason::Declared => format!("declared as `{want}`"),
             // a function pointer's parameters have no names
             Reason::Param("") => format!("the parameter is `{want}`"),
             Reason::Param(name) => format!("the parameter `{name}` is `{want}`"),
@@ -486,6 +490,10 @@ pub struct Body {
     /// left to search (`types.logical`; issues/narrowing-conversions.md),
     /// sorted.
     pub to_nat: Vec<u32>,
+    /// The propositions that stand where a `bool` is expected in what proofs
+    /// read of a constant, whose initializer is run-time code: each is
+    /// decided (`const.trait`), sorted.
+    pub decides: Vec<u32>,
     /// The expressions of run-time code whose value stands where a number of
     /// the logic is expected, and is read as its model
     /// (`types.logical.model.structural`), sorted.
@@ -493,6 +501,10 @@ pub struct Body {
     /// The expressions of run-time code whose value is a `Nat`, or has one
     /// as its model, and stands where an `Int` is expected, sorted.
     pub to_int: Vec<u32>,
+    /// The constant expressions and names of statics that stand where a
+    /// `Static` is expected, and form a handle to their value
+    /// (`types.static.form`), sorted.
+    pub handles: Vec<u32>,
     /// The type arguments of each declared proposition applied in logical
     /// code, by the application's node.
     pub prop_types: FastMap<u32, Vec<Ty>>,
@@ -914,8 +926,14 @@ struct Fcx<'c, 'r> {
     /// where a `bool` stands for a proposition
     props: Vec<u32>,
     to_nat: Vec<u32>,
+    decides: Vec<u32>,
+    /// whether this is what proofs read of a constant whose initializer is
+    /// run-time code
+    run_time_text: bool,
     /// `Body::models`
     models: Vec<u32>,
+    /// `Body::handles`
+    handles: Vec<u32>,
     /// `Body::to_int`
     to_int: Vec<u32>,
     /// `Body::prop_types`
@@ -1141,6 +1159,7 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
     let sigs = cx.sigs;
     let f = &sigs.fns[id.0 as usize];
     let decl = cx.reader.node(f.file, f.node);
+    let decl = decl.constant_named().unwrap_or(decl);
     let block = decl.child(K::Block);
     // where the syntax is wrong, the tree may be the parser's guess; a
     // syntax error inside the declaration is in its own text
@@ -1167,6 +1186,7 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
         decl.children()
             .skip_while(|c| c.kind() != K::Eq)
             .find(|c| is_expr(c.kind()))
+            .filter(|_| !sigs.leaves_value_out(id))
     } else {
         block.filter(|b| !elided(*b))
     };
@@ -1180,7 +1200,9 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
     fcx.signature_arguments();
     fcx.signature_sized();
     fcx.result_modes(decl);
-    if !fcx.diags.is_empty() || (written.is_none() && !has_propositions(decl, &names)) {
+    let promises = sigs.constant_of(id).is_some_and(|c| c.model != id);
+    if !fcx.diags.is_empty() || (written.is_none() && !promises && !has_propositions(decl, &names))
+    {
         return FnResult {
             diags: fcx.diags,
             ..FnResult::default()
@@ -1189,6 +1211,7 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
     fcx.bind_value_params();
     fcx.params(decl);
     fcx.signature(decl);
+    fcx.promised_value(id, decl);
     fcx.signature_unfolds = fcx.unfolds.len();
     fcx.measure(decl);
     fcx.decidable(decl);
@@ -1202,13 +1225,19 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
     let why = f.ret_span.map(|span| Why {
         file: f.file,
         span,
-        reason: Reason::Returns,
+        reason: if decl.kind() == K::ConstItem {
+            Reason::Declared
+        } else {
+            Reason::Returns
+        },
     });
     if logic {
         fcx.definition_calls = Some(fcx.calls.len());
         let ret = fcx.f.ret;
         if decl.kind() == K::ConstItem {
-            // a logical constant's initializer, at its type (`const.logical`)
+            // a logical constant's initializer, at its type (`const.logical`),
+            // or what proofs read of another constant's
+            fcx.run_time_text = sigs.is_model_of_constant(f);
             fcx.logical(|s| {
                 let exp = Exp { ty: ret, why };
                 s.check(body, Some(&exp));
@@ -1235,6 +1264,19 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
 }
 
 impl<'c, 'r> Fcx<'c, 'r> {
+    /// The function that gives the value of a trait's constant promises that
+    /// it is the one proofs read (`const.trait`): that use, at the name.
+    fn promised_value(&mut self, value: FnId, decl: Node<'r>) {
+        let constant = self.cx.sigs.constant_of(value);
+        let Some(model) = constant.map(|c| c.model).filter(|m| *m != value) else {
+            return;
+        };
+        let name = decl.child(K::Ident).expect("a constant with a name");
+        let own = 0..self.f.generics.len() as u32;
+        let application: Vec<Ty> = own.map(|i| self.mk(Kind::Param(i))).collect();
+        self.logical(|s| s.call_signature(name, model, name, &[], None, Some(&application)));
+    }
+
     /// A checker of code in the scope of `f`: its generics, bounds, `Self`
     /// and owner.
     /// In the body, a parameter written as a logical type argument of
@@ -1315,8 +1357,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
             names_allowed: false,
             props: Vec::new(),
             to_nat: Vec::new(),
+            decides: Vec::new(),
+            run_time_text: false,
             models: Vec::new(),
             to_int: Vec::new(),
+            handles: Vec::new(),
             prop_types: Vec::new(),
             declaring: None,
             matched: None,
@@ -1611,13 +1656,17 @@ pub(crate) fn check_initializer(cx: &Cx<'_>, id: ItemId) -> Vec<(FileId, Diagnos
     };
     let item = cx.reader.item(id);
     let decl = cx.reader.node(item.file, item.node);
-    let scope = item_scope(item, ty);
+    let scope = FnSig {
+        self_ty: self_of_local(cx, item, decl),
+        ..item_scope(item, ty)
+    };
     let mut fcx = Fcx::new(cx, &scope);
     // a constant that is a function was checked as its body
     if (item.kind == ItemKind::Static || cx.sigs.fn_of_item.get(&id).is_none())
         && let Some(init) = crate::constants::initializer(decl)
     {
-        fcx.check(init, Some(&Exp { ty, why: None }));
+        let why = declared_type(item.file, decl);
+        fcx.check(init, Some(&Exp { ty, why }));
     }
     if item.kind == ItemKind::Static && crate::not_discard(cx.sigs, ty) == Some(true) {
         fcx.report(Diagnostic::new(
@@ -1631,6 +1680,30 @@ pub(crate) fn check_initializer(cx: &Cx<'_>, id: ItemId) -> Vec<(FileId, Diagnos
         fcx.literal_type(ty, item.kind.noun(), item.name_span);
     }
     fcx.finish().diags
+}
+
+/// What `Self` stands for in a constant or a static that a function of an
+/// implementation declares (`const.local`), if it is written there.
+fn self_of_local(cx: &Cx<'_>, item: &proverb_resolve::Item, decl: Node<'_>) -> Option<Ty> {
+    if !item.local || !decl.subtree().any(|n| n.kind() == K::SelfUpper) {
+        return None;
+    }
+    let at = (item.file, crate::associated::around(decl)?.index());
+    let mut impls = cx.sigs.impls.unrecorded().iter();
+    let i = impls.position(|imp| !imp.gone() && (imp.file, imp.node) == at)?;
+    Some(cx.sigs.impls[i].self_ty)
+}
+
+/// Where the constant or static `decl` says its type.
+fn declared_type(file: FileId, decl: Node<'_>) -> Option<Why<'static>> {
+    let ty = decl
+        .children()
+        .find(|c| crate::items::is_type_node(c.kind()))?;
+    Some(Why {
+        file,
+        span: ty.span(),
+        reason: Reason::Declared,
+    })
 }
 
 /// The initializer of constant `k` of the implementation `id`, checked in
@@ -1651,7 +1724,8 @@ pub(crate) fn check_associated_constant(
     if imp.consts[k].function.is_none()
         && let Some(init) = crate::constants::initializer(decl)
     {
-        fcx.check(init, Some(&Exp { ty: *ty, why: None }));
+        let why = declared_type(imp.file, decl);
+        fcx.check(init, Some(&Exp { ty: *ty, why }));
     }
     fcx.literal_type(*ty, "constant", span);
     fcx.finish().diags
@@ -2120,10 +2194,26 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
+    /// What logical code sees of a value of the type `t`: a handle is the
+    /// value it leads to, and its address is not seen (`types.static`).
+    fn value_in_logic(&self, mut t: Ty) -> Ty {
+        while self.logic
+            && let Kind::Std(Std::Static, l) = self.tys.kind(t)
+        {
+            t = self.shallow(self.tys.at(l, 0));
+        }
+        t
+    }
+
     /// `Snap<t>`, reduced where it is not a type of its own
     /// (`types.logical.snapshot`).
     fn snap(&mut self, t: Ty) -> Ty {
         let mut t = self.shallow(t);
+        // a handle's snapshot is that of the value it leads to
+        // (`types.static`)
+        while let Kind::Std(Std::Static, l) = self.tys.kind(t) {
+            t = self.shallow(self.tys.at(l, 0));
+        }
         // a pointer-sized integer's snapshot is the bounded integer of the
         // target's width
         if let Kind::Int(i @ (IntTy::Usize | IntTy::Isize)) = self.tys.kind(t) {
@@ -3028,8 +3118,17 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 .note(format!("`{got}` describes a proof and is none"))
                 .help("only `prove!(..) by` makes a proof of what a strategy finds");
         }
-        if let (Kind::Int(to), Kind::Int(from)) = (kw, kg) {
+        // a pattern has no conversion
+        if let (Kind::Int(to), Kind::Int(from)) = (kw, kg)
+            && !is_pattern(n.kind())
+        {
             d = self.int_help(d, n, from, to);
+        }
+        // `types.static.form`
+        if matches!(kw, Kind::Std(Std::Static, _)) && !matches!(kg, Kind::Std(Std::Static, _)) {
+            d = d.note(format!(
+                "a `{want}` stands for a value in the compiled program: write a constant expression or the name of a `static` here"
+            ));
         }
         if let Some(help) = self.suggest_steps(n, found, exp.ty) {
             d = d.help(help);
@@ -3105,7 +3204,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
         // a projection known here is its value, as `<u32 as Model>::M` is
         // `Nat` (`types.logical.model.replace`)
         let ety = exp.map(|e| self.resolved_type(e.ty));
+        let ety = ety.map(|t| self.value_in_logic(t));
         let found = self.resolved_type(found);
+        let found = self.value_in_logic(found);
         // in logical code a runtime value is its model: where an unknown
         // type is expected, as a generic parameter's, it is the model's
         // (`types.logical.model.structural`)
@@ -3130,6 +3231,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
             && self.cx.reader.std().lang_item("int.to_nat").is_some()
         {
             self.to_nat.push(n.index());
+            return;
+        }
+        if self.run_time_text
+            && ety.is_some_and(|ety| self.kind(ety) == Kind::Bool)
+            && self.kind(found) == Kind::Prop
+        {
+            self.decides.push(n.index());
             return;
         }
         let by_model = ety.is_some_and(|ety| self.by_model(found, ety));
@@ -5365,6 +5473,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     to_nat.dedup();
                     to_nat
                 },
+                decides: {
+                    let mut decides = self.decides;
+                    decides.sort_unstable();
+                    decides.dedup();
+                    decides
+                },
                 models: {
                     let mut models = self.models;
                     models.sort_unstable();
@@ -5376,6 +5490,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     to_int.sort_unstable();
                     to_int.dedup();
                     to_int
+                },
+                handles: {
+                    let mut handles = self.handles;
+                    handles.sort_unstable();
+                    handles.dedup();
+                    handles
                 },
                 prop_types,
                 unwritten: {
@@ -5979,18 +6099,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
         required: &[TraitApplication],
         failure: crate::queries::RequirementFailure,
     ) {
-        use crate::queries::RequirementFailure as F;
+        use crate::queries::{Class, RequirementFailure as F};
         let lacks = match failure {
-            F::Send(i) => self.why_local(arguments[i]),
+            F::Class(i, Class::Send) => self.why_local(arguments[i]),
             _ => None,
         };
         let (message, label, note, help, declaration) = match failure {
-            F::Copy(i) | F::Discard(i) | F::Send(i) => {
-                let class = match failure {
-                    F::Copy(_) => "Copy",
-                    F::Send(_) => "Send",
-                    _ => "Discard",
-                };
+            F::Class(i, class) => {
+                let class = class.name();
                 let ty = self.show(arguments[i]);
                 let p = &callee.generics[i];
                 let default = class == "Send" || class == "Discard" && p.bound_nodes.is_empty();
@@ -7957,9 +8073,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
         {
             self.mutable_place = Some(n.index());
         }
-        let t = self.check_inner(n, exp);
+        let t = match exp.and_then(|exp| self.handle(n, exp)) {
+            Some(handle) => handle,
+            None => self.check_inner(n, exp),
+        };
         self.mutable_place = outer_place;
-        let mut t = self.resolved_type(t);
+        let t = self.resolved_type(t);
+        let mut t = self.value_in_logic(t);
         // in logical code, `unreachable(p)` is a value of the type expected
         // where it stands (`logic.unreachable.logic`)
         if self.logic
@@ -8188,6 +8308,16 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     && let Kind::Array(elem, _) = self.kind(self.shallow(e.ty)) =>
             {
                 let t = self.array_literal(n, Some((elem, e)));
+                self.expect(n, t, Some(e));
+                t
+            }
+            // `[a; n]` in the same way
+            K::RepeatExpr
+                if let Some(e) = exp
+                    && let Kind::Array(ty, _) = self.kind(self.shallow(e.ty)) =>
+            {
+                let why = e.why.clone();
+                let t = self.repeated(n, Some(&Exp { ty, why }));
                 self.expect(n, t, Some(e));
                 t
             }
@@ -8632,19 +8762,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.mk(Kind::Tuple(l))
             }
             K::ArrayExpr => self.array_literal(n, None),
-            K::RepeatExpr => {
-                let parts = exprs(n);
-                let elem = match parts.first() {
-                    Some(e) => self.check(*e, None),
-                    None => self.unknown(),
-                };
-                let len = match parts.get(1) {
-                    Some(l) => self.repeat_count(*l),
-                    None => self.unknown(),
-                };
-                self.mk(Kind::Array(elem, len))
-            }
+            K::RepeatExpr => self.repeated(n, None),
             K::CallExpr => self.call(n),
+            K::QualifiedExpr => self.qualified_constant(n),
             K::MethodCall => self.method_call(n),
             K::FieldExpr => self.field(n),
             K::IndexExpr => self.index(n),
@@ -9476,7 +9596,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         self.cx.sigs.fns[fid.0 as usize].ret
                     }
                     ItemKind::Const | ItemKind::Static => {
+                        // in logical code it is its value, also outside the
+                        // module of a type with private fields (`const.use`)
                         if item.kind == ItemKind::Const
+                            && !self.logic
                             && let Some(&fid) = self.cx.sigs.fn_of_item.get(&id)
                         {
                             self.calls.push((n.index(), fid, Vec::new()));
@@ -9605,10 +9728,27 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// the type's arguments here.
     fn associated_constant(&mut self, path: Node<'r>, last: Node<'r>) -> Ty {
         let sigs = self.cx.sigs;
-        let Some((imp, k)) =
-            crate::items::path_const(&self.cx.reader, sigs, self.file, path, self.f.owner)
-        else {
-            return self.size_value(path, last);
+        let cx = crate::constants::ConstCx::of_body(&self.cx.reader, sigs);
+        let named = cx.member(self.file, path);
+        let Some((imp, k)) = named.and_then(|c| crate::items::declared_const(sigs, &c)) else {
+            if self.names_trait_constant(path, last) {
+                return self.member_call(path, path, &[]);
+            }
+            let size = self.size_value(path, last);
+            if self.kind(size) != Kind::Unknown {
+                return size;
+            }
+            let of = crate::associated::qualifier(&self.cx.reader, self.file, path);
+            let Some(of) = of.filter(|of| !sigs.has_function(*of, last.text(self.text))) else {
+                return self.unknown();
+            };
+            self.report(crate::constants::no_constant(
+                &self.cx.reader,
+                of,
+                self.file,
+                path,
+            ));
+            return self.error_ty();
         };
         let owner = &sigs.impls[imp.0 as usize];
         let constant = &owner.consts[k];
@@ -9647,6 +9787,41 @@ impl<'c, 'r> Fcx<'c, 'r> {
             Some(fid) => self.call_selected_on(path, fid, None, last, &[], None, written),
             None => constant.ty,
         }
+    }
+
+    /// Whether the path `Type::NAME`, which names no constant of the type's
+    /// own, names one of a trait that the type implements or a bound gives
+    /// it (`const.trait`).
+    fn names_trait_constant(&mut self, path: Node<'r>, last: Node<'r>) -> bool {
+        let name = last.text(self.text);
+        let sigs = self.cx.sigs;
+        if let Some(of) = crate::associated::qualifier(&self.cx.reader, self.file, path)
+            && let Some(found) = sigs.members_named(of, name)
+        {
+            return found.iter().any(|f| self.is_constant(*f));
+        }
+        let names = segments(path);
+        let [qualifier, _] = names.as_slice() else {
+            return false;
+        };
+        let receiver = match self.cx.reader.def(self.file, qualifier.index()) {
+            Some(Def::Local(local)) => (self.f.generics.iter())
+                .position(|g| g.decl == local.decl)
+                .map(|i| self.mk(Kind::Param(i as u32))),
+            Some(Def::SelfType) => self.f.self_ty,
+            _ => None,
+        };
+        let Some(receiver) = receiver else {
+            return false;
+        };
+        let found = self.bound_methods(receiver, name);
+        found.iter().any(|(f, _)| self.is_constant(*f))
+    }
+
+    /// Whether a function is what a constant is used as.
+    fn is_constant(&self, f: FnId) -> bool {
+        let f = &self.cx.sigs.fns[f.0 as usize];
+        self.cx.reader.node(f.file, f.node).kind() == K::ConstItem
     }
 
     /// `T::measure` where a value is needed: the function itself.
@@ -9743,8 +9918,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
 
     /// The const argument written at `n` (`types.arg.const`).
     fn const_argument(&mut self, n: Node<'r>) -> Ty {
-        let target = self.cx.sigs.target;
-        match crate::count::read(&self.cx.reader, target, &self.f.generics, self.file, n) {
+        let cx = crate::constants::ConstCx::of_body(&self.cx.reader, self.cx.sigs);
+        match crate::count::read(cx, &self.f.generics, self.file, n) {
             Ok(count) => self.mk(count.kind()),
             Err(NoCount::Wrong(d)) => {
                 self.report(*d);
@@ -9867,6 +10042,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         .index_argument_with_binding(name, expected, binding)
                 };
             } else if f.generics[offset + i].counts {
+                for ty in crate::constants::measured(&self.cx.reader, self.file, given) {
+                    self.lower(ty);
+                }
                 arguments[offset + i] = self.const_argument(given);
             } else if f.generics[offset + i].kind == GenericKind::Type {
                 arguments[offset + i] = if is_type_node(given.kind()) {
@@ -9964,8 +10142,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             // `fn.contract.determined.gives`: check this before unifying
             // the result with its context. An explicit list of the wrong
-            // length already has a diagnostic from generic_arguments.
+            // length already has a diagnostic from generic_arguments. The
+            // expected type may give a const argument
+            // (`types.arg.const.infer`).
             if p.in_contract
+                && !p.counts
                 && p.default.is_none()
                 && written.is_none()
                 && Self::fixes(&self.tys, f.ret, i as u32)
@@ -10304,279 +10485,309 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 let l = self.tys.mk_list(&targs);
                 self.mk(Kind::Adt(id, l))
             }
-            Some(Def::Member) => {
-                if let [.., qualifier, _] = names.as_slice()
-                    && let Some(Def::Item(interface)) =
-                        self.cx.reader.def(self.file, qualifier.index())
-                    && self.cx.sigs.traits.contains_key(&interface)
-                    && let Some(segment) = callee
-                        .children()
-                        .filter(|n| n.kind() == K::PathSeg)
-                        .nth(names.len() - 2)
-                {
-                    return self.short_trait_call(n, segment, last, interface, &args);
-                }
-
-                // `Type::f(..)`: an associated function of a type of the program
-                let base = names
-                    .iter()
-                    .rev()
-                    .skip(1)
-                    .find_map(|t| match self.cx.reader.def(self.file, t.index()) {
-                        Some(Def::Member) => None,
-                        d => Some(d),
-                    })
-                    .flatten();
-                let abstract_receiver = if names.len() == 2 {
-                    match base {
-                        Some(Def::Local(local)) => self
-                            .f
-                            .generics
-                            .iter()
-                            .position(|g| g.decl == local.decl)
-                            .map(|i| self.mk(Kind::Param(i as u32))),
-                        Some(Def::SelfType) => self.f.self_ty.filter(|t| {
-                            matches!(self.kind(*t), Kind::Param(_) | Kind::Associated(..))
-                        }),
-                        _ => None,
-                    }
-                } else {
-                    None
-                };
-                if let Some(receiver) = abstract_receiver {
-                    let shown = self.show(receiver);
-                    if let Some(segment) = callee.children().find(|n| n.kind() == K::PathSeg)
-                        && (segment.child(K::GenericArgs).is_some()
-                            || segment.child(K::ValueArgs).is_some())
-                    {
-                        self.report(Diagnostic::new(codes::WRONG_COUNT,
-                            format!("`{}` is an existing type and takes no arguments here", shown),
-                            segment.span(), "arguments on an abstract receiver")
-                            .help("remove the receiver arguments; member type arguments follow the member name"));
-                        self.unchecked_args(&args);
-                        return self.error_ty();
-                    }
-                    let candidates = self.bound_methods(receiver, &name);
-                    if let [(fid, bound)] = candidates.as_slice() {
-                        let f = &self.cx.sigs.fns[fid.0 as usize];
-                        if !self.visible(f.vis, f.visibility_file) {
-                            self.report(
-                                Diagnostic::new(
-                                    codes::MEMBER_NOT_VISIBLE,
-                                    format!("the trait declaring `{name}` is not visible here"),
-                                    last.span(),
-                                    "used outside its visibility",
-                                )
-                                .help("make the trait visible to this caller"),
-                            );
-                        }
-                        let application = std::iter::once(bound.receiver)
-                            .chain(bound.arguments.iter().copied())
-                            .collect::<Vec<_>>();
-                        return self.call_signature(n, *fid, last, &args, None, Some(&application));
-                    }
-                    let missing = candidates.is_empty();
-                    self.report(
-                        Diagnostic::new(
-                            if missing {
-                                codes::NO_MEMBER
-                            } else {
-                                codes::METHOD_CLASH
-                            },
-                            if missing {
-                                format!(
-                                    "no declared bound of `{}` supplies the member `{name}`",
-                                    shown
-                                )
-                            } else {
-                                format!("more than one declared bound supplies the member `{name}`")
-                            },
-                            last.span(),
-                            if missing {
-                                "member is unavailable"
-                            } else {
-                                "ambiguous member"
-                            },
-                        )
-                        .note("generic bodies use only their declared trait evidence")
-                        .help(if missing {
-                            "add the trait bound that declares this member"
-                        } else {
-                            "write a fully qualified call naming the intended trait application"
-                        }),
-                    );
-                    self.unchecked_args(&args);
-                    return self.error_ty();
-                }
-                if names.len() == 2
-                    && base == Some(Def::SelfType)
-                    && let Some(receiver) = self.f.self_ty
-                {
-                    if let Some(segment) = callee.children().find(|n| n.kind() == K::PathSeg)
-                        && (segment.child(K::GenericArgs).is_some()
-                            || segment.child(K::ValueArgs).is_some())
-                    {
-                        self.report(Diagnostic::new(codes::WRONG_COUNT,
-                            "`Self` is an existing type and takes no arguments here", segment.span(),
-                            "arguments on a receiver type")
-                            .help("remove the receiver arguments; member type arguments follow the member name"));
-                        self.unchecked_args(&args);
-                        return self.error_ty();
-                    }
-                    let selected = match self.kind(receiver) {
-                        Kind::Adt(id, _) => self.find_method(id, &name, last, true, Some(receiver)),
-                        Kind::Slice(_) | Kind::Array(..) => self
-                            .f
-                            .owner
-                            .and_then(|owner| {
-                                self.cx.sigs.impls[owner.0 as usize]
-                                    .methods
-                                    .iter()
-                                    .find(|id| self.cx.sigs.fns[id.0 as usize].name == name)
-                                    .map(|id| Method::Fn(*id, None))
-                            })
-                            .unwrap_or_else(|| {
-                                let kind = self.kind(receiver);
-                                if self
-                                    .cx
-                                    .sigs
-                                    .primitive_methods
-                                    .get(&kind.method_key())
-                                    .is_some_and(|ms| ms.contains_key(&name))
-                                {
-                                    let shown = self.show(receiver);
-                                    self.find_primitive_method(kind, &shown, &name, last, true)
-                                } else {
-                                    Method::Unknown
-                                }
-                            }),
-                        kind @ (Kind::Int(_)
-                        | Kind::Nat
-                        | Kind::LogicInt
-                        | Kind::Bool
-                        | Kind::Char
-                        | Kind::Float(_)
-                        | Kind::Tuple(_)) => {
-                            let shown = self.show(receiver);
-                            self.find_primitive_method(kind, &shown, &name, last, true)
-                        }
-                        _ => Method::Unknown,
-                    };
-                    return match selected {
-                        Method::Fn(fid, owner) => {
-                            self.call_selected_on(n, fid, owner, last, &args, None, Some(receiver))
-                        }
-                        Method::Member(fid) => {
-                            self.call_member_of(n, last, fid, &args, receiver, None)
-                        }
-                        Method::Size(member) => self.call_size(n, last, receiver, member, &args),
-                        Method::Unknown => self.unchecked_args(&args),
-                        Method::Missing => {
-                            self.unchecked_args(&args);
-                            self.error_ty()
-                        }
-                    };
-                }
-                if name == "from" && std_name(base).is_some_and(|(name, _, _)| name == "char") {
-                    let u32_ty = self.mk(Kind::Int(IntTy::U32));
-                    self.payload_args(n, &args, &[u32_ty], "`char::from`", None);
-                    if let [arg] = args.as_slice() {
-                        self.builtin_call(n, *arg, BuiltinOp::CharFrom);
-                    }
-                    return self.mk(Kind::Char);
-                }
-                if name == "from_bits"
-                    && let Some((name, _, _)) = std_name(base)
-                    && matches!(name, "f32" | "f64")
-                {
-                    let (int, width) = if name == "f32" {
-                        (IntTy::U32, 32)
-                    } else {
-                        (IntTy::U64, 64)
-                    };
-                    let bits_ty = self.mk(Kind::Int(int));
-                    self.payload_args(n, &args, &[bits_ty], "`from_bits`", None);
-                    if let [arg] = args.as_slice() {
-                        self.builtin_call(n, *arg, BuiltinOp::FloatFromBits);
-                    }
-                    return self.mk(Kind::Float(width));
-                }
-                // Resolve static trait calls on floats as well as integers.
-                // The built-in from_bits above still takes precedence.
-                if let Some((primitive, _, _)) = std_name(base)
-                    && let Some(kind) = match primitive {
-                        "f32" => Some(Kind::Float(32)),
-                        "f64" => Some(Kind::Float(64)),
-                        "Nat" => Some(Kind::Nat),
-                        "Int" => Some(Kind::LogicInt),
-                        _ => IntTy::from_name(primitive).map(Kind::Int),
-                    }
-                {
-                    let own = self
-                        .cx
-                        .sigs
-                        .primitive_methods
-                        .get(&kind)
-                        .is_some_and(|m| m.contains_key(name.as_str()));
-                    if matches!(kind, Kind::Int(_))
-                        && !own
-                        && let Some(fid) = self.model_member(&name)
-                    {
-                        let receiver = self.mk(kind);
-                        return self.call_trait_member(n, last, fid, &args, &[receiver]);
-                    }
-                    return match self.find_primitive_method(kind, primitive, &name, last, true) {
-                        Method::Fn(fid, owner) => {
-                            self.call_selected(n, fid, owner, last, &args, None)
-                        }
-                        Method::Member(fid) => {
-                            let receiver = self.mk(kind);
-                            self.call_member_of(n, last, fid, &args, receiver, None)
-                        }
-                        Method::Unknown | Method::Size(_) => self.unchecked_args(&args),
-                        Method::Missing => {
-                            self.unchecked_args(&args);
-                            self.error_ty()
-                        }
-                    };
-                }
-                // which item a path names is part of the body's content
-                if names.len() >= 2
-                    && let Some(Def::Item(id)) = base
-                    && self.cx.sigs.adts.contains_key(&id)
-                {
-                    let owner_type = self.qualifier_type(callee, id);
-                    match self.find_method(id, &name, last, true, owner_type) {
-                        Method::Fn(fid, owner) => {
-                            return self
-                                .call_selected_on(n, fid, owner, last, &args, None, owner_type);
-                        }
-                        Method::Member(fid) => {
-                            let receiver = self.owner_or_fresh(id, owner_type);
-                            return self.call_member_of(n, last, fid, &args, receiver, None);
-                        }
-                        Method::Size(member) => {
-                            let receiver = self.owner_or_fresh(id, owner_type);
-                            return self.call_size(n, last, receiver, member, &args);
-                        }
-                        Method::Missing => {
-                            self.unchecked_args(&args);
-                            return self.error_ty();
-                        }
-                        Method::Unknown => {
-                            // a member of `Model`, which every type meets
-                            // (`types.logical.model`)
-                            if let Some(fid) = self.model_member(&name) {
-                                let receiver = self.owner_or_fresh(id, owner_type);
-                                return self.call_trait_member(n, last, fid, &args, &[receiver]);
-                            }
-                        }
-                    }
-                }
-                self.unchecked_args(&args)
+            Some(Def::Member) if self.names_trait_constant(callee, last) => {
+                self.constant_called(last);
+                self.unchecked_args(&args);
+                self.error_ty()
             }
+            Some(Def::Member) => self.member_call(n, callee, &args),
             _ => self.call_value(n, callee, last, &args),
         }
+    }
+
+    /// `Type::f(..)`: a call of the associated function that the path `callee`
+    /// names, or the use of a constant of a trait, which takes no arguments.
+    fn member_call(&mut self, n: Node<'r>, callee: Node<'r>, args: &[Node<'r>]) -> Ty {
+        let names = segments(callee);
+        let Some(&last) = names.last() else {
+            return self.unchecked_args(args);
+        };
+        let name = last.text(self.text).to_string();
+        if let [.., qualifier, _] = names.as_slice()
+            && let Some(Def::Item(interface)) = self.cx.reader.def(self.file, qualifier.index())
+            && self.cx.sigs.traits.contains_key(&interface)
+            && let Some(segment) = callee
+                .children()
+                .filter(|n| n.kind() == K::PathSeg)
+                .nth(names.len() - 2)
+        {
+            return self.short_trait_call(n, segment, last, interface, args);
+        }
+
+        // `Type::f(..)`: an associated function of a type of the program
+        let base = names
+            .iter()
+            .rev()
+            .skip(1)
+            .find_map(|t| match self.cx.reader.def(self.file, t.index()) {
+                Some(Def::Member) => None,
+                d => Some(d),
+            })
+            .flatten();
+        let abstract_receiver = if names.len() == 2 {
+            match base {
+                Some(Def::Local(local)) => self
+                    .f
+                    .generics
+                    .iter()
+                    .position(|g| g.decl == local.decl)
+                    .map(|i| self.mk(Kind::Param(i as u32))),
+                Some(Def::SelfType) => self
+                    .f
+                    .self_ty
+                    .filter(|t| matches!(self.kind(*t), Kind::Param(_) | Kind::Associated(..))),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        if let Some(receiver) = abstract_receiver {
+            let shown = self.show(receiver);
+            if let Some(segment) = callee.children().find(|n| n.kind() == K::PathSeg)
+                && (segment.child(K::GenericArgs).is_some()
+                    || segment.child(K::ValueArgs).is_some())
+            {
+                self.report(Diagnostic::new(codes::WRONG_COUNT,
+                    format!("`{}` is an existing type and takes no arguments here", shown),
+                    segment.span(), "arguments on an abstract receiver")
+                    .help("remove the receiver arguments; member type arguments follow the member name"));
+                self.unchecked_args(args);
+                return self.error_ty();
+            }
+            let candidates = self.bound_methods(receiver, &name);
+            if let [(fid, bound)] = candidates.as_slice() {
+                let f = &self.cx.sigs.fns[fid.0 as usize];
+                if !self.visible(f.vis, f.visibility_file) {
+                    self.report(
+                        Diagnostic::new(
+                            codes::MEMBER_NOT_VISIBLE,
+                            format!("the trait declaring `{name}` is not visible here"),
+                            last.span(),
+                            "used outside its visibility",
+                        )
+                        .help("make the trait visible to this caller"),
+                    );
+                }
+                let application = std::iter::once(bound.receiver)
+                    .chain(bound.arguments.iter().copied())
+                    .collect::<Vec<_>>();
+                return self.call_signature(n, *fid, last, args, None, Some(&application));
+            }
+            let missing = candidates.is_empty();
+            self.report(
+                Diagnostic::new(
+                    if missing {
+                        codes::NO_MEMBER
+                    } else {
+                        codes::METHOD_CLASH
+                    },
+                    if missing {
+                        format!(
+                            "no declared bound of `{}` supplies the member `{name}`",
+                            shown
+                        )
+                    } else {
+                        format!("more than one declared bound supplies the member `{name}`")
+                    },
+                    last.span(),
+                    if missing {
+                        "member is unavailable"
+                    } else {
+                        "ambiguous member"
+                    },
+                )
+                .note("generic bodies use only their declared trait evidence")
+                .help(if missing {
+                    "add the trait bound that declares this member"
+                } else {
+                    "write a fully qualified call naming the intended trait application"
+                }),
+            );
+            self.unchecked_args(args);
+            return self.error_ty();
+        }
+        if names.len() == 2
+            && base == Some(Def::SelfType)
+            && let Some(receiver) = self.f.self_ty
+        {
+            if let Some(segment) = callee.children().find(|n| n.kind() == K::PathSeg)
+                && (segment.child(K::GenericArgs).is_some()
+                    || segment.child(K::ValueArgs).is_some())
+            {
+                self.report(Diagnostic::new(codes::WRONG_COUNT,
+                    "`Self` is an existing type and takes no arguments here", segment.span(),
+                    "arguments on a receiver type")
+                    .help("remove the receiver arguments; member type arguments follow the member name"));
+                self.unchecked_args(args);
+                return self.error_ty();
+            }
+            let selected = match self.kind(receiver) {
+                Kind::Adt(id, _) => self.find_method(id, &name, last, true, Some(receiver)),
+                Kind::Slice(_) | Kind::Array(..) => self
+                    .f
+                    .owner
+                    .and_then(|owner| {
+                        self.cx.sigs.impls[owner.0 as usize]
+                            .methods
+                            .iter()
+                            .find(|id| self.cx.sigs.fns[id.0 as usize].name == name)
+                            .map(|id| Method::Fn(*id, None))
+                    })
+                    .unwrap_or_else(|| {
+                        let kind = self.kind(receiver);
+                        if self
+                            .cx
+                            .sigs
+                            .primitive_methods
+                            .get(&kind.method_key())
+                            .is_some_and(|ms| ms.contains_key(&name))
+                        {
+                            let shown = self.show(receiver);
+                            self.find_primitive_method(kind, &shown, &name, last, true)
+                        } else {
+                            Method::Unknown
+                        }
+                    }),
+                kind @ (Kind::Int(_)
+                | Kind::Nat
+                | Kind::LogicInt
+                | Kind::Bool
+                | Kind::Char
+                | Kind::Float(_)
+                | Kind::Tuple(_)
+                | Kind::Std(..)) => {
+                    let shown = self.show(receiver);
+                    self.find_primitive_method(kind, &shown, &name, last, true)
+                }
+                _ => Method::Unknown,
+            };
+            return match selected {
+                Method::Fn(fid, owner) => {
+                    self.call_selected_on(n, fid, owner, last, args, None, Some(receiver))
+                }
+                Method::Member(fid) => self.call_member_of(n, last, fid, args, receiver, None),
+                Method::Size(member) => self.call_size(n, last, receiver, member, args),
+                Method::Unknown => self.unchecked_args(args),
+                Method::Missing => {
+                    self.unchecked_args(args);
+                    self.error_ty()
+                }
+            };
+        }
+        if name == "from" && std_name(base).is_some_and(|(name, _, _)| name == "char") {
+            let u32_ty = self.mk(Kind::Int(IntTy::U32));
+            self.payload_args(n, args, &[u32_ty], "`char::from`", None);
+            if let [arg] = args {
+                self.builtin_call(n, *arg, BuiltinOp::CharFrom);
+            }
+            return self.mk(Kind::Char);
+        }
+        if name == "from_bits"
+            && let Some((name, _, _)) = std_name(base)
+            && matches!(name, "f32" | "f64")
+        {
+            let (int, width) = if name == "f32" {
+                (IntTy::U32, 32)
+            } else {
+                (IntTy::U64, 64)
+            };
+            let bits_ty = self.mk(Kind::Int(int));
+            self.payload_args(n, args, &[bits_ty], "`from_bits`", None);
+            if let [arg] = args {
+                self.builtin_call(n, *arg, BuiltinOp::FloatFromBits);
+            }
+            return self.mk(Kind::Float(width));
+        }
+        // Resolve static trait calls on floats as well as integers.
+        // The built-in from_bits above still takes precedence.
+        if let Some((primitive, _, _)) = std_name(base)
+            && let Some(kind) = match primitive {
+                "f32" => Some(Kind::Float(32)),
+                "f64" => Some(Kind::Float(64)),
+                "Nat" => Some(Kind::Nat),
+                "Int" => Some(Kind::LogicInt),
+                _ => IntTy::from_name(primitive).map(Kind::Int),
+            }
+        {
+            let own = self
+                .cx
+                .sigs
+                .primitive_methods
+                .get(&kind)
+                .is_some_and(|m| m.contains_key(name.as_str()));
+            if matches!(kind, Kind::Int(_))
+                && !own
+                && let Some(fid) = self.model_member(&name)
+            {
+                let receiver = self.mk(kind);
+                return self.call_trait_member(n, last, fid, args, &[receiver]);
+            }
+            return match self.find_primitive_method(kind, primitive, &name, last, true) {
+                Method::Fn(fid, owner) => self.call_selected(n, fid, owner, last, args, None),
+                Method::Member(fid) => {
+                    let receiver = self.mk(kind);
+                    self.call_member_of(n, last, fid, args, receiver, None)
+                }
+                Method::Unknown | Method::Size(_) => self.unchecked_args(args),
+                Method::Missing => {
+                    self.unchecked_args(args);
+                    self.error_ty()
+                }
+            };
+        }
+        if let Some(kind) = std_name(base).and_then(|(name, _, _)| match name {
+            "Ptr" => Some(Std::Ptr),
+            "Static" => Some(Std::Static),
+            _ => None,
+        }) {
+            let receiver = self.builtin_qualifier(callee, kind);
+            let shown = self.show(receiver);
+            let kind = self.kind(receiver);
+            return match self.find_primitive_method(kind, &shown, &name, last, true) {
+                Method::Fn(fid, owner) => {
+                    self.call_selected_on(n, fid, owner, last, args, None, Some(receiver))
+                }
+                Method::Member(fid) => self.call_member_of(n, last, fid, args, receiver, None),
+                Method::Unknown | Method::Size(_) => self.unchecked_args(args),
+                Method::Missing => {
+                    self.unchecked_args(args);
+                    self.error_ty()
+                }
+            };
+        }
+        // which item a path names is part of the body's content
+        if names.len() >= 2
+            && let Some(Def::Item(id)) = base
+            && self.cx.sigs.adts.contains_key(&id)
+        {
+            let owner_type = self.qualifier_type(callee, id);
+            match self.find_method(id, &name, last, true, owner_type) {
+                Method::Fn(fid, owner) => {
+                    return self.call_selected_on(n, fid, owner, last, args, None, owner_type);
+                }
+                Method::Member(fid) => {
+                    let receiver = self.owner_or_fresh(id, owner_type);
+                    return self.call_member_of(n, last, fid, args, receiver, None);
+                }
+                Method::Size(member) => {
+                    let receiver = self.owner_or_fresh(id, owner_type);
+                    return self.call_size(n, last, receiver, member, args);
+                }
+                Method::Missing => {
+                    self.unchecked_args(args);
+                    return self.error_ty();
+                }
+                Method::Unknown => {
+                    // a member of `Model`, which every type meets
+                    // (`types.logical.model`)
+                    if let Some(fid) = self.model_member(&name) {
+                        let receiver = self.owner_or_fresh(id, owner_type);
+                        return self.call_trait_member(n, last, fid, args, &[receiver]);
+                    }
+                }
+            }
+        }
+        self.unchecked_args(args)
     }
 
     /// The type a path's qualifier names, at arguments still to be found where
@@ -10747,6 +10958,26 @@ impl<'c, 'r> Fcx<'c, 'r> {
         )
     }
 
+    /// The type `Static<str>` of a path `Static<str>::f`, `s` the built-in
+    /// type that it names. An argument that the path leaves out is inferred.
+    fn builtin_qualifier(&mut self, path: Node<'r>, s: Std) -> Ty {
+        let segments: Vec<_> = path.children().filter(|n| n.kind() == K::PathSeg).collect();
+        let written = segments
+            .len()
+            .checked_sub(2)
+            .and_then(|i| segments[i].child(K::GenericArgs));
+        let mut args = match written {
+            Some(_) => self.type_lowerer().generic_arguments(written, &[]),
+            None => Vec::new(),
+        };
+        args.truncate(s.params());
+        while args.len() < s.params() {
+            args.push(self.fresh(VarKind::Any));
+        }
+        let l = self.tys.mk_list(&args);
+        self.mk(Kind::Std(s, l))
+    }
+
     /// Whether a call names a function of a scope trait, of `Period`, or
     /// the `drop` of `Drop`, reported: only `using` calls them
     /// (`ops.using.only`, `ops.using.period.only`) and `Drop`'s `drop` is
@@ -10881,7 +11112,34 @@ impl<'c, 'r> Fcx<'c, 'r> {
             self.unchecked_args(args);
             return self.error_ty();
         };
+        if self.is_constant(m.declared) {
+            self.constant_called(m.name);
+            self.unchecked_args(args);
+            return self.error_ty();
+        }
         self.call_trait_member(n, m.name, m.declared, args, &m.actual)
+    }
+
+    /// `<T as Tr>::NAME`: the constant of a given trait (`const.trait`).
+    fn qualified_constant(&mut self, n: Node<'r>) -> Ty {
+        match self.qualified_member(n) {
+            Some(m) if self.is_constant(m.declared) => {
+                self.call_trait_member(n, m.name, m.declared, &[], &m.actual)
+            }
+            Some(_) => self.unknown(),
+            None => self.error_ty(),
+        }
+    }
+
+    /// A constant is used by its name, with no parentheses (P0202).
+    fn constant_called(&mut self, name: Node<'r>) {
+        let shown = name.text(self.text);
+        self.not_a_value(
+            name,
+            format!(
+                "`{shown}` is a constant, and is not called: it is used by its name, `{shown}`"
+            ),
+        );
     }
 
     /// The trait's member that `<T as Tr>::f` names, where something says
@@ -11452,6 +11710,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
         checked_rhs: Option<Ty>,
     ) -> Ty {
         let sigs = self.cx.sigs;
+        // code that runs takes a trait's constant from the function that
+        // gives its value, and a proof from the other (`const.trait`)
+        let fid = match sigs.constant_of(fid) {
+            Some(constant) if self.logic => constant.model,
+            Some(constant) => constant.value.unwrap_or(constant.model),
+            None => fid,
+        };
         let f = &sigs.fns[fid.0 as usize];
         // Once the callee is known, no argument or inferred type can
         // make a runtime call legal here. Avoid misleading mode errors.
@@ -12846,9 +13111,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 if let Some(member) = self.one_trait_member(many, name) {
                     return Method::Member(member);
                 }
+                let constants = many.iter().all(|(f, _)| self.is_constant(*f));
+                let what = if constants { "constants" } else { "methods" };
                 let mut d = Diagnostic::new(
                     codes::METHOD_CLASH,
-                    format!("`{}` has {} methods named `{name}`", a.name, many.len()),
+                    format!("`{}` has {} {what} named `{name}`", a.name, many.len()),
                     at.span(),
                     "which one is meant is not known",
                 );
@@ -12864,7 +13131,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     };
                     d = self.point(d, sig.file, sig.name_span, label);
                 }
-                d = d.help("write a fully qualified call naming the receiver type and the intended trait application");
+                d = d.help(if constants {
+                    format!("name the trait, as in `<{} as Trait>::{name}`", a.name)
+                } else {
+                    "write a fully qualified call naming the receiver type and the intended trait application".to_string()
+                });
                 self.report(d);
                 Method::Missing
             }
@@ -12888,7 +13159,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .and_then(|m| m.get(name));
         let receiver = Some(self.mk(kind));
         let mut candidates = methods.cloned().unwrap_or_default();
-        if let Kind::Tuple(_) | Kind::Std(..) = kind {
+        if let Kind::Tuple(_) | Kind::Std(..) | Kind::Array(..) | Kind::Slice(_) = kind {
             let receiver = self.mk(kind);
             let receiver = self.zonk(receiver);
             let sigs = self.cx.sigs;
@@ -14717,11 +14988,38 @@ impl<'c, 'r> Fcx<'c, 'r> {
         to
     }
 
+    /// Whether `l` is a constant, a const parameter or a part of one. Its
+    /// value has no place to write (`types.param.const.value`,
+    /// `const.compile`). What it leads to is a place, behind a copy of it
+    /// (`ops.deref`).
+    fn assigned_constant(&self, l: Node<'r>) -> bool {
+        if !self.steps_to(l).is_empty() {
+            return false;
+        }
+        let base = self.place_base(l);
+        if base.kind() != K::PathExpr {
+            return false;
+        }
+        match last_segment(base).and_then(|name| self.cx.reader.def(self.file, name.index())) {
+            Some(Def::Item(id)) => self.cx.reader.item(id).kind == ItemKind::Const,
+            Some(Def::Local(l)) => {
+                (self.f.generics.iter()).any(|g| g.decl == l.decl && g.kind == GenericKind::Const)
+            }
+            _ => false,
+        }
+    }
+
     /// `l = r` where `l` is not a place (`values.place`).
     fn not_assigned(&mut self, l: Node<'r>, r: Node<'r>) -> Ty {
+        let constant = self.assigned_constant(l);
+        let name = self.place_base(l).text(self.text);
         let mut d = Diagnostic::new(
             codes::NOT_A_PLACE,
-            "only a place can be assigned",
+            if constant {
+                format!("`{name}` is not a place, so it cannot be assigned")
+            } else {
+                "only a place can be assigned".to_string()
+            },
             l.span(),
             "not a place",
         );
@@ -14734,6 +15032,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 let at = f.ret_span.unwrap_or(f.name_span);
                 self.point(d, f.file, at, "returned by value".to_string())
             }
+            None if constant => d
+                .note(format!("`{name}` stands for one value, which never changes"))
+                .help("copy it to a `let mut` variable, and assign that"),
             None => d.note("a place is a local, a field of a place, an element of one, or what an accessor yields"),
         };
         self.report(d);
@@ -14750,7 +15051,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let (op, span) = self.operator(n);
         // what a method call on the left selects is known only then
         let lt = self.check_place(l, None, true);
-        if !self.is_place(l) {
+        if !self.is_place(l) || self.assigned_constant(l) {
             return self.not_assigned(l, r);
         }
         self.require_mutable(l, "assigned");
@@ -14859,11 +15160,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let def = self.cx.reader.def(self.file, last.index());
         let adt_id = match def {
             Some(Def::Item(id)) => self.cx.sigs.adts.get(&id).map(|_| id),
-            Some(Def::SelfType) => self.f.owner.and_then(|o| {
-                match self.tys.kind(self.cx.sigs.impls[o.0 as usize].self_ty) {
-                    Kind::Adt(id, _) => Some(id),
-                    _ => None,
-                }
+            Some(Def::SelfType) => self.f.self_ty.and_then(|ty| match self.tys.kind(ty) {
+                Kind::Adt(id, _) => Some(id),
+                _ => None,
             }),
             _ => None,
         };
@@ -15178,6 +15477,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     maybe_local: flags & HIDDEN_LOCAL != 0,
                     copy: flags & HIDDEN_COPY != 0,
                     logical: flags & HIDDEN_LOGICAL != 0,
+                    literal: false,
                     bound_nodes: Vec::new(),
                     default: None,
                     in_contract: false,
@@ -15463,10 +15763,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
         required: &[(usize, TraitApplication)],
         failure: crate::queries::RequirementFailure,
     ) {
-        use crate::queries::RequirementFailure as F;
+        use crate::queries::{Class, RequirementFailure as F};
         let shown = self.show(any);
         let lacks = match failure {
-            F::Send(i) => self.why_local(witnesses[i]),
+            F::Class(i, Class::Send) => self.why_local(witnesses[i]),
             _ => None,
         };
         let (message, i) = match failure {
@@ -15480,14 +15780,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 let ty = self.show(witnesses[*i]);
                 (format!("`{ty}` does not implement `{bound}`"), *i)
             }
-            F::Discard(i) => {
+            F::Class(i, Class::Discard) => {
                 let ty = self.show(witnesses[i]);
                 (
                     format!("`{ty}` is linear, and the hidden type is `Discard`"),
                     i,
                 )
             }
-            F::Send(i) => {
+            F::Class(i, Class::Send) => {
                 let ty = self.show(witnesses[i]);
                 (
                     format!(
@@ -15496,9 +15796,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     i,
                 )
             }
-            F::Copy(i) => {
-                let ty = self.show(witnesses[i]);
-                (format!("`{ty}` is not `Copy`, and the hidden type is"), i)
+            F::Class(i, class) => {
+                let (ty, class) = (self.show(witnesses[i]), class.name());
+                (
+                    format!("`{ty}` is not `{class}`, and the hidden type is"),
+                    i,
+                )
             }
             F::TypeArgument(i) => {
                 let ty = self.show(witnesses[i]);
@@ -15508,10 +15811,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let name = binder_name(0, i as u32);
         let ty = self.show(witnesses[i]);
         let help = match failure {
-            F::Discard(_) => format!(
+            F::Class(_, Class::Discard) => format!(
                 "hide a type that may be dropped, or write `?Discard` in the bound of `{name}`"
             ),
-            F::Send(_) => {
+            F::Class(_, Class::Send) => {
                 format!("hide a type with `Send`, or write `?Send` in the bound of `{name}`")
             }
             _ => "hide a type that satisfies the bound, or build a different trait value type"
@@ -15759,7 +16062,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             ty: self.bool(),
             why: self.why(kw, Reason::Said("the condition of `if` is a `bool`")),
         };
-        if self.logic {
+        if self.logic && !self.run_time_text {
             let found = self.check(cond, None);
             if matches!(self.kind(found), Kind::Prop) {
                 let written = cond.text(self.text);
@@ -16072,7 +16375,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     Some(Def::Item(id)) => {
                         if let Some(&t) = self.cx.sigs.values.get(&id) {
                             let exp = Exp { ty, why: None };
-                            self.expect(name, t, Some(&exp));
+                            self.expect(p, t, Some(&exp));
                         }
                     }
                     // a variant with no payload, named alone: `None`
@@ -16419,6 +16722,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 maybe_local: flags & HIDDEN_LOCAL != 0,
                 copy: flags & HIDDEN_COPY != 0,
                 logical: flags & HIDDEN_LOGICAL != 0,
+                literal: false,
                 bound_nodes: Vec::new(),
                 default: None,
                 in_contract: false,
@@ -16549,6 +16853,20 @@ impl<'c, 'r> Fcx<'c, 'r> {
             first.get_or_insert(e.span());
         }
         let len = self.mk(Kind::Numeral(elems.len() as u64));
+        self.mk(Kind::Array(elem, len))
+    }
+
+    /// `[a; n]`, with `a` where `elem` is expected.
+    fn repeated(&mut self, n: Node<'r>, elem: Option<&Exp<'r>>) -> Ty {
+        let parts = exprs(n);
+        let elem = match parts.first() {
+            Some(e) => self.check(*e, elem),
+            None => self.unknown(),
+        };
+        let len = match parts.get(1) {
+            Some(l) => self.repeat_count(*l),
+            None => self.unknown(),
+        };
         self.mk(Kind::Array(elem, len))
     }
 
@@ -16906,6 +17224,37 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
+    /// `Type::NAME`, a constant of a type or a trait (`ops.pat.const`).
+    fn member_constant_pattern(&mut self, p: Node<'r>, last: Node<'r>, ty: Ty) {
+        let before = self.diags.len();
+        let found = self.associated_constant(p, last);
+        let exp = Exp { ty, why: None };
+        self.expect(p, found, Some(&exp));
+        let names = segments(p);
+        let of = names.iter().rev().nth(1);
+        let depends = match of.and_then(|of| self.cx.reader.def(self.file, of.index())) {
+            Some(Def::Local(_)) => true,
+            Some(Def::SelfType) => (self.f.self_ty).is_none_or(|own| {
+                (0..self.f.generics.len() as u32)
+                    .any(|i| crate::defaults::mentions(&self.tys, own, i))
+            }),
+            _ => false,
+        };
+        if self.diags.len() > before || !depends {
+            return;
+        }
+        let shown = p.text(self.text);
+        self.report(
+            Diagnostic::new(
+                codes::NOT_A_VALUE,
+                format!("`{shown}` cannot be a pattern: its value is not known"),
+                p.span(),
+                "it depends on a generic parameter",
+            )
+            .help("compare the value with `==` instead, in an `if`"),
+        );
+    }
+
     fn variant_pattern(&mut self, p: Node<'r>, ty: Ty, mode: Mode) {
         let names: Vec<Node<'r>> = p
             .children()
@@ -17038,6 +17387,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     self.expect(p, t, Some(&exp));
                 }
                 return;
+            }
+            Some(Def::Member) if p.kind() == K::PathPat => {
+                return self.member_constant_pattern(p, last, ty);
             }
             _ => {
                 for s in subs {

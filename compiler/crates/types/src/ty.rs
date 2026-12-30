@@ -144,6 +144,9 @@ pub enum Std {
     /// `Ptr<T>`: non-null, `Copy`, grants nothing (`types.ptr`), declared
     /// by rule in `std::mem` (`mod.std.builtin`)
     Ptr,
+    /// `Static<T>`: the address of a value in the compiled program
+    /// (`types.static`), `Copy`, declared by rule in `std::mem`
+    Static,
     /// `Snap<T>`: a snapshot of a `T` value (`logic.capture`), logical,
     /// distinct from its model `ModelOf<T>`.
     Snap,
@@ -153,13 +156,14 @@ impl Std {
     pub fn name(self) -> &'static str {
         match self {
             Std::Ptr => "Ptr",
+            Std::Static => "Static",
             Std::Snap => "Snap",
         }
     }
 
     pub fn params(self) -> usize {
         match self {
-            Std::Ptr | Std::Snap => 1,
+            Std::Ptr | Std::Static | Std::Snap => 1,
         }
     }
 }
@@ -348,7 +352,7 @@ impl Kind {
 
     /// Whether every type this one is made of passes: `list` for a list of
     /// them, `one` for a single one.
-    fn parts_all(self, list: impl Fn(List) -> bool, one: impl Fn(Ty) -> bool) -> bool {
+    pub(crate) fn parts_all(self, list: impl Fn(List) -> bool, one: impl Fn(Ty) -> bool) -> bool {
         match self {
             Kind::Tuple(l)
             | Kind::Adt(_, l)
@@ -632,6 +636,10 @@ impl<'g> Types<'g> {
     /// Types over `global`, adding to the local types of a body.
     pub fn with_local(global: &'g Interner, local: Interner) -> Types<'g> {
         Types { global, local }
+    }
+
+    pub fn local(&self) -> &Interner {
+        &self.local
     }
 
     pub fn into_local(self) -> Interner {

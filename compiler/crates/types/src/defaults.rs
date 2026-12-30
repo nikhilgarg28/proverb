@@ -197,7 +197,8 @@ fn default_error(
     match p.kind {
         GenericKind::Const if p.counts => {
             let earlier = &d.generics[..index];
-            match crate::count::read(reader, sigs.target, earlier, d.file, default) {
+            let cx = crate::constants::ConstCx::of_body(reader, sigs);
+            match crate::count::read(cx, earlier, d.file, default) {
                 Err(crate::count::NoCount::Wrong(d)) => Some(*d),
                 _ => None,
             }
@@ -252,9 +253,7 @@ fn default_error(
             )
             .ok()??;
             let requirement = match failure {
-                RequirementFailure::Copy(_) => "Copy".to_string(),
-                RequirementFailure::Discard(_) => "Discard".to_string(),
-                RequirementFailure::Send(_) => "Send".to_string(),
+                RequirementFailure::Class(_, class) => class.name().to_string(),
                 RequirementFailure::Endless(i) => {
                     let name = &reader.resolved().world.item(goals[i].interface).name;
                     let written = format!("`{written}: {name}`");

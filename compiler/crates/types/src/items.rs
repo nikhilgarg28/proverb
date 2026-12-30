@@ -61,6 +61,9 @@ pub struct Generic {
     /// `T: Logical`: its snapshot is itself (`types.logical.snapshot`)
     #[serde(default)]
     pub logical: bool,
+    /// `T: Literal` (`types.class.literal`)
+    #[serde(default)]
+    pub literal: bool,
     pub bound_nodes: Vec<u32>,
     /// The default written after `=` (`gen.param.default`), a node of the
     /// declaring file.
@@ -316,6 +319,9 @@ pub struct TraitSig {
     #[serde(default)]
     pub equalities: Vec<Equality>,
     pub methods: Vec<FnId>,
+    /// the functions of each constant (`const.trait`)
+    #[serde(default)]
+    pub constants: Vec<ConstantFns>,
     pub associated: Vec<AssociatedSig>,
 }
 
@@ -531,6 +537,35 @@ pub fn contract_labels<'a>(
     Ok(slots)
 }
 
+/// The functions that a constant of a trait or an implementation is
+/// (`const.trait`, `const.impl`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ConstantFns {
+    /// the logic function that proofs read
+    pub model: FnId,
+    /// for a constant of a run-time type, the function that gives its
+    /// value, which promises that it is the one proofs read
+    pub value: Option<FnId>,
+    /// the same for the value that a trait has for its constant. It is no
+    /// member: an implementation without the constant has a function of its
+    /// value that calls this one.
+    pub default: Option<FnId>,
+}
+
+impl ConstantFns {
+    pub(crate) fn iter_mut(&mut self) -> impl Iterator<Item = &mut FnId> {
+        (std::iter::once(&mut self.model))
+            .chain(&mut self.value)
+            .chain(&mut self.default)
+    }
+
+    pub(crate) fn iter(self) -> impl Iterator<Item = FnId> {
+        (std::iter::once(self.model))
+            .chain(self.value)
+            .chain(self.default)
+    }
+}
+
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct ImplSig {
     pub file: FileId,
@@ -571,6 +606,10 @@ pub struct ImplSig {
     /// (`Type::NAME`).
     #[serde(default)]
     pub consts: Vec<ConstSig>,
+    /// the functions of each constant whose value a caller may not know:
+    /// those of a trait, and those that may use a parameter
+    #[serde(default)]
+    pub constants: Vec<ConstantFns>,
     /// `derive impl<T> Tr for T`: the one implementation of a derived
     /// trait, for every type (`gen.impl.no-blanket`)
     #[serde(default)]
@@ -602,6 +641,11 @@ impl TraitSig {
 }
 
 impl ImplSig {
+    /// Where it is declared.
+    pub(crate) fn place(&self) -> (FileId, u32) {
+        (self.file, self.node)
+    }
+
     pub(crate) fn associated_value(&self, name: &str) -> Option<Ty> {
         if let Some(own) = self.associated.iter().find(|a| a.name == name) {
             return own.value;
@@ -1002,7 +1046,7 @@ impl Sigs {
                 | Kind::Never => {}
                 Kind::Unknown | Kind::Error | Kind::Numeral(_) => {}
                 Kind::Param(_) | Kind::Associated(..) => out.push(t),
-                Kind::Tuple(l) | Kind::Std(crate::ty::Std::Ptr, l) => {
+                Kind::Tuple(l) | Kind::Std(crate::ty::Std::Ptr | crate::ty::Std::Static, l) => {
                     todo.extend((0..store.len(l)).map(|i| store.at(l, i)))
                 }
                 // the key says the length, which a const parameter's
@@ -1449,6 +1493,10 @@ pub(crate) fn pointer_width_path<'a>(
 
 /// The name token of each segment of a path.
 pub(crate) fn segments(path: Node<'_>) -> Vec<Node<'_>> {
+    if path.kind() == K::PathPat {
+        // its names are written without arguments, and lie in it directly
+        return path.children().filter(|c| is_segment(*c)).collect();
+    }
     path.children()
         .filter(|c| c.kind() == K::PathSeg)
         .filter_map(|seg| {
@@ -1458,9 +1506,16 @@ pub(crate) fn segments(path: Node<'_>) -> Vec<Node<'_>> {
         .collect()
 }
 
+fn is_segment(n: Node<'_>) -> bool {
+    matches!(n.kind(), K::Ident | K::SelfLower | K::SelfUpper)
+}
+
 /// The name of the last segment of a path, found without collecting the
 /// others.
 pub(crate) fn last_segment(path: Node<'_>) -> Option<Node<'_>> {
+    if path.kind() == K::PathPat {
+        return path.children().filter(|c| is_segment(*c)).last();
+    }
     path.children()
         .filter(|c| c.kind() == K::PathSeg)
         .last()?
@@ -2041,7 +2096,11 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
         self.generic_arguments(last_args(path), &[])
     }
 
-    fn generic_arguments(&mut self, written: Option<Node<'r>>, parameters: &[Generic]) -> Vec<Ty> {
+    pub(crate) fn generic_arguments(
+        &mut self,
+        written: Option<Node<'r>>,
+        parameters: &[Generic],
+    ) -> Vec<Ty> {
         match written {
             Some(args) => args
                 .children()
@@ -2411,7 +2470,16 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
     /// The argument written for a const parameter of type `usize`, or as
     /// an array's length (`types.arg.const`).
     pub(crate) fn const_argument(&mut self, arg: Node<'r>) -> Ty {
-        match crate::count::read(self.reader, self.target, self.generics, self.file, arg) {
+        for ty in crate::constants::measured(self.reader, self.file, arg) {
+            self.ty(ty);
+        }
+        let cx = crate::constants::ConstCx {
+            reader: self.reader,
+            target: self.target,
+            heads: self.heads,
+            signature: !self.body_locals,
+        };
+        match crate::count::read(cx, self.generics, self.file, arg) {
             Ok(count) => self.mk(count.kind()),
             Err(NoCount::Wrong(d)) => self.error(*d),
             Err(NoCount::Open) => self.unknown(),
@@ -3102,15 +3170,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                     self.mk(Kind::Adt(id, args))
                 }
                 crate::associated::Root::Primitive(i) => {
-                    let k = match BUILTIN[i as usize].0 {
-                        "bool" => Kind::Bool,
-                        "char" => Kind::Char,
-                        "str" => Kind::Str,
-                        "f32" => Kind::Float(32),
-                        "f64" => Kind::Float(64),
-                        name => IntTy::from_name(name).map_or(Kind::Unknown, Kind::Int),
-                    };
-                    self.mk(k)
+                    self.mk(crate::associated::primitive_kind(i))
                 }
             };
             if !self.body_locals {
@@ -3295,8 +3355,11 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 };
                 self.mk(k)
             }
-            Some(Def::Builtin(i)) if BUILTIN[i as usize].0 == "Ptr" => {
-                let s = Std::Ptr;
+            Some(Def::Builtin(i)) if matches!(BUILTIN[i as usize].0, "Ptr" | "Static") => {
+                let s = match BUILTIN[i as usize].0 {
+                    "Static" => Std::Static,
+                    _ => Std::Ptr,
+                };
                 let mut args = self.args(n);
                 args.resize_with(s.params(), || self.interner.mk(Kind::Unknown));
                 let l = self.interner.mk_list(&args);
@@ -3385,18 +3448,17 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             );
             return self.error(d);
         }
-        let mut args = self.args(at);
         let decl = self.reader.node(file, node);
-        let declared = read_generics(self.reader, file, decl, &[]);
-        if args.len() < declared.len() {
-            self.fill_defaults(id, &declared, &mut args, None);
+        let generics = read_generics(self.reader, file, decl, &[]);
+        let mut args = self.generic_arguments(last_args(at), &generics);
+        if args.len() < generics.len() {
+            self.fill_defaults(id, &generics, &mut args, None);
         }
         let Some(target) = decl.children().find(|c| {
             !c.is_token() && !matches!(c.kind(), K::Generics | K::Vis | K::Attr | K::Bounds)
         }) else {
             return self.unknown();
         };
-        let generics = read_generics(self.reader, file, decl, &[]);
         self.expanding.push(id);
         let mut inner = Lower {
             heads: self.heads,
@@ -3727,6 +3789,7 @@ pub(crate) fn read_generics(
             maybe_local: false,
             copy: false,
             logical: false,
+            literal: false,
             bound_nodes: p
                 .child(K::Bounds)
                 .into_iter()
@@ -3772,6 +3835,8 @@ pub(crate) fn read_generics(
                             generic.copy = true;
                         } else if std == "Logical" {
                             generic.logical = true;
+                        } else if std == "Literal" {
+                            generic.literal = true;
                         } else if std == "Closed" {
                             generic.closed = true;
                         }
@@ -3943,6 +4008,7 @@ pub(crate) fn self_generic(local: bool) -> Generic {
         maybe_local: local,
         copy: false,
         logical: false,
+        literal: false,
         bound_nodes: Vec::new(),
         default: None,
         in_contract: false,
@@ -4661,6 +4727,11 @@ fn explicit_supers(
 pub(crate) fn runtime_parameters_in_logic(sigs: &mut Sigs) {
     let mut found = Vec::new();
     for f in sigs.pending_functions().filter(|f| f.logic) {
+        // a constant is written once for proofs and for code that runs, so
+        // its type may be `Self` (`const.trait`): proofs read its snapshot
+        if sigs.is_model_of_constant(f) {
+            continue;
+        }
         let logical = |i: u32| -> bool {
             let Some(g) = f.generics.get(i as usize) else {
                 return true;
@@ -5246,6 +5317,7 @@ fn interface(
         maybe_local: local,
         copy: false,
         logical: trait_logical(reader, id, &mut Vec::new()),
+        literal: false,
         bound_nodes: vec![],
         default: None,
         in_contract: false,
@@ -5355,8 +5427,39 @@ fn interface(
     bounds.extend(lower.requirements(self_ty, &inherited));
     let equalities = std::mem::take(&mut lower.equalities);
     let associated = lower.associated(decl, Some(&app));
+    // its constants (`const.trait`), each a function with no parameters
+    let mut written = Vec::new();
+    for c in constants_in(decl) {
+        let Some(tnode) = c.children().find(|t| is_type_node(t.kind())) else {
+            continue;
+        };
+        written.push((
+            c,
+            lower.ty(tnode),
+            logical_type_node(reader, item.file, tnode),
+        ));
+    }
+    let outer_logical = logical_tys(&mut lower, item.file, &outer);
+    let mut constants = Vec::new();
+    for (c, ty, logical) in written {
+        let model = FnSig {
+            inherited_generics: outer.len(),
+            generics: outer.clone(),
+            logical_tys: outer_logical.clone(),
+            self_ty: Some(self_ty),
+            trait_owner: Some(id),
+            vis: item.vis,
+            bounds: vec![app.clone()],
+            ..constant_fn(reader, item.file, c, ty, true, None)
+        };
+        let default = c.child(K::Eq).is_some();
+        let functions = constant_functions(reader, sigs, model, logical, default);
+        methods.extend([functions.model].into_iter().chain(functions.value));
+        constants.push(functions);
+    }
     // what the trait's bounds fix holds in its members too
-    for &m in &methods {
+    let defaults = constants.iter().filter_map(|c| c.default);
+    for m in methods.iter().copied().chain(defaults) {
         sigs.fns[m.0 as usize]
             .equalities
             .extend(equalities.iter().copied());
@@ -5369,6 +5472,7 @@ fn interface(
         bounds,
         equalities,
         methods,
+        constants,
         associated,
     };
     // Reject an unrepresented prerequisite even on an unused trait.
@@ -5435,7 +5539,19 @@ fn value(
         filled: None,
         equalities: Vec::new(),
     };
+    // `Self` in a constant that a function of an implementation declares
+    // (`const.local`); a mistake in that type is reported where it stands
+    let owner = item
+        .local
+        .then(|| crate::associated::around(decl))
+        .flatten();
+    if let Some(of) = owner.and_then(crate::associated::implemented) {
+        let reported = lower.diags.len();
+        lower.self_ty = Some(lower.ty(of));
+        lower.diags.truncate(reported);
+    }
     let ty = lower.ty(tnode);
+    let self_ty = lower.self_ty;
     // the name of a `static mut` is its handle (`static.mut.handle`)
     let ty = match world.lang_item(STATIC_MUT) {
         Some(handle) if item.kind == ItemKind::Static && decl.child(K::Mut).is_some() => {
@@ -5454,7 +5570,10 @@ fn value(
     let logical = logical_type_node(reader, item.file, tnode);
     if item.kind == ItemKind::Const && (logical || in_parts(sigs.interner.kind(ty))) {
         let constant = constant_fn(reader, item.file, decl, ty, logical, None);
-        sigs.fns.push(constant);
+        sigs.fns.push(FnSig {
+            self_ty,
+            ..constant
+        });
     }
 }
 
@@ -5619,14 +5738,16 @@ pub(crate) fn joined(
                 for f in imp.consts.iter_mut().filter_map(|c| c.function.as_mut()) {
                     f.0 += fn_base;
                 }
-                for m in &mut imp.methods {
+                let constants = imp.constants.iter_mut().flat_map(ConstantFns::iter_mut);
+                for m in imp.methods.iter_mut().chain(constants) {
                     m.0 += fn_base;
                 }
                 i += 1;
             }
             while let Some((_, tr)) = traits.get_mut(t).filter(|(_, tr)| tr.file == file) {
                 tr.map_types(&mut mv);
-                for m in &mut tr.methods {
+                let constants = tr.constants.iter_mut().flat_map(ConstantFns::iter_mut);
+                for m in tr.methods.iter_mut().chain(constants) {
                     m.0 += fn_base;
                 }
                 t += 1;
@@ -5844,21 +5965,22 @@ impl Sigs {
             Kind::Std(s, _) => Kind::Std(s, List::ANY),
             head => head,
         };
-        let known = match head {
+        let known = matches!(
+            head,
             Kind::Int(_)
-            | Kind::Nat
-            | Kind::LogicInt
-            | Kind::Bool
-            | Kind::Char
-            | Kind::Float(_)
-            | Kind::Str
-            | Kind::Never
-            | Kind::Tuple(_)
-            | Kind::Std(..) => true,
-            Kind::Array(..) | Kind::Slice(_) => imp.interface.is_none(),
-            Kind::Adt(..) => true,
-            _ => false,
-        };
+                | Kind::Nat
+                | Kind::LogicInt
+                | Kind::Bool
+                | Kind::Char
+                | Kind::Float(_)
+                | Kind::Str
+                | Kind::Never
+                | Kind::Tuple(_)
+                | Kind::Std(..)
+                | Kind::Array(..)
+                | Kind::Slice(_)
+                | Kind::Adt(..)
+        );
         if !known {
             return None;
         }
@@ -6090,11 +6212,7 @@ fn implementation(
     let associated = lower.associated(n, None);
     let logical_tys = logical_tys(&mut lower, file, &generics);
     // its associated constants (`items.impl.const`)
-    let consts: Vec<ConstSig> = n
-        .child(K::ItemList)
-        .into_iter()
-        .flat_map(|list| list.children())
-        .filter(|c| c.kind() == K::ConstItem)
+    let consts: Vec<ConstSig> = constants_in(n)
         .filter_map(|c| {
             let name = c.child(K::Ident)?.text(text).to_string();
             let tnode = c.children().find(|t| is_type_node(t.kind()))?;
@@ -6155,6 +6273,7 @@ fn implementation(
         associated,
         inherited: Vec::new(),
         consts,
+        constants: Vec::new(),
         derived: n
             .children()
             .any(|c| c.kind() == K::Ident && c.text(text) == "derive"),
@@ -6189,12 +6308,79 @@ fn implementation(
             .children()
             .find(|c| is_type_node(c.kind()))
             .is_some_and(|t| logical_type_node(reader, file, t));
-        if logical || !imp.generics.is_empty() || in_parts(sigs.interner.kind(constant.ty)) {
-            let f = constant_fn(reader, file, decl, constant.ty, logical, Some((id, imp)));
-            let fid = FnId(sigs.fns.len() as u32);
-            sigs.fns.push(f);
-            sigs.impls[id.0 as usize].consts[k].function = Some(fid);
+        let of_trait = imp.interface.is_some();
+        if of_trait
+            || logical
+            || !imp.generics.is_empty()
+            || in_parts(sigs.interner.kind(constant.ty))
+        {
+            let mut f = constant_fn(reader, file, decl, constant.ty, logical, Some((id, imp)));
+            if let Some((Def::Item(iface), _)) = &imp.interface {
+                let declared = reader.item(*iface);
+                f.vis = declared.vis;
+                f.visibility_file = declared.file;
+            }
+            let generic = !imp.generics.is_empty();
+            let function = if of_trait || generic {
+                f.logic = true;
+                let functions = constant_functions(reader, sigs, f, logical, false);
+                let imp = &mut sigs.impls[id.0 as usize];
+                imp.constants.push(functions);
+                // one of a trait is members of it (`const.trait`)
+                if of_trait {
+                    let members = [functions.model].into_iter().chain(functions.value);
+                    imp.methods.extend(members);
+                }
+                functions.value.unwrap_or(functions.model)
+            } else {
+                sigs.fns.push(f);
+                FnId(sigs.fns.len() as u32 - 1)
+            };
+            sigs.impls[id.0 as usize].consts[k].function = Some(function);
         }
+    }
+}
+
+/// The constants that a trait or an implementation declares.
+fn constants_in(decl: Node<'_>) -> impl Iterator<Item = Node<'_>> {
+    (decl.child(K::ItemList).into_iter())
+        .flat_map(|list| list.children())
+        .filter(|c| c.kind() == K::ConstItem)
+}
+
+/// Collects the functions of a constant (`const.trait`), given the first:
+/// the logic function that proofs read, at the declaration. That of the
+/// value stands at the declaration's name, and that of a trait's `default`
+/// at the word `const`. No source identifier can spell their names.
+fn constant_functions(
+    reader: &Reader<'_>,
+    sigs: &mut Sigs,
+    mut model: FnSig,
+    logical: bool,
+    default: bool,
+) -> ConstantFns {
+    model.open = true;
+    let decl = reader.node(model.file, model.node);
+    let runs = |at: K, part: &str| {
+        let at = decl.child(at).filter(|_| !logical)?;
+        Some(FnSig {
+            name: format!("{}${part}", model.name),
+            node: at.index(),
+            logic: false,
+            open: false,
+            ..model.clone()
+        })
+    };
+    let value = runs(K::Ident, "value");
+    let default = runs(K::Const, "default").filter(|_| default);
+    let mut add = |f: FnSig| {
+        sigs.fns.push(f);
+        FnId(sigs.fns.len() as u32 - 1)
+    };
+    ConstantFns {
+        model: add(model),
+        value: value.map(&mut add),
+        default: default.map(&mut add),
     }
 }
 
@@ -6253,57 +6439,88 @@ fn constant_fn(
     }
 }
 
-/// What the type an implementation is written for is named by: the
-/// declaration, or the primitive type.
-fn impl_head(reader: &Reader<'_>, imp: &ImplSig) -> Option<Def> {
-    let head = reader
-        .node(imp.file, imp.node)
-        .children()
-        .find(|c| is_type_node(c.kind()))?;
-    let tok = head
-        .children()
-        .filter(|c| c.kind() == K::PathSeg)
-        .last()?
-        .children()
-        .find(|c| c.kind() == K::Ident)?;
-    reader.def(imp.file, tok.index())
+impl Sigs {
+    /// Whether a function of the type `of` has this name, of any
+    /// implementation.
+    pub(crate) fn has_function(&self, of: crate::associated::Root, name: &str) -> bool {
+        self.members_named(of, name).is_some() || self.derived_method(name).is_some()
+    }
+
+    /// The constants beside `f` in its trait or implementation.
+    fn constants_beside(&self, f: &FnSig) -> &[ConstantFns] {
+        match (f.owner, f.trait_owner) {
+            (Some(owner), _) => &self.impls[owner.0 as usize].constants,
+            (None, Some(owner)) => (self.traits.get(&owner)).map_or(&[], |t| &t.constants),
+            (None, None) => &[],
+        }
+    }
+
+    /// The functions of the constant that `f` is one of (`const.trait`).
+    pub(crate) fn constant_of(&self, f: FnId) -> Option<ConstantFns> {
+        let beside = self.constants_beside(&self.fns[f.0 as usize]);
+        (beside.iter().copied()).find(|c| c.iter().any(|of| of == f))
+    }
+
+    /// Whether this is what proofs read of a constant that has a value at
+    /// run time.
+    pub(crate) fn is_model_of_constant(&self, f: &FnSig) -> bool {
+        let mut beside = self.constants_beside(f).iter();
+        beside.any(|c| c.value.is_some() && self.fns[c.model.0 as usize].node == f.node)
+    }
+
+    /// Whether this is a trait's member for the value of a constant. Its
+    /// default is the body of another function.
+    pub(crate) fn leaves_value_out(&self, value: FnId) -> bool {
+        self.fns[value.0 as usize].owner.is_none()
+            && (self.constant_of(value)).is_some_and(|c| c.value == Some(value))
+    }
+
+    /// The members of this name that the implementations for the type `of`
+    /// give it, a trait's by its declaration.
+    pub(crate) fn members_named(
+        &self,
+        of: crate::associated::Root,
+        name: &str,
+    ) -> Option<Vec<FnId>> {
+        match of {
+            crate::associated::Root::Data(id) => {
+                let all = self.adt_methods.get(&id)?.get(name)?;
+                Some(all.iter().map(|(_, (f, _))| *f).collect())
+            }
+            crate::associated::Root::Primitive(i) => {
+                let kind = crate::associated::primitive_kind(i).method_key();
+                let all = self.primitive_methods.get(&kind)?.get(name)?;
+                Some(all.iter().map(|(f, _)| *f).collect())
+            }
+        }
+    }
 }
 
-/// The associated constant a value path `Type::NAME` in `file` names,
-/// `usize::MAX`, and the implementation with no trait that declares it. A
-/// type has one of the name, whatever its arguments (`mod.method.clash`).
-/// `Self` is the type of `owner`, the implementation the path stands in.
-pub(crate) fn path_const(
-    reader: &Reader<'_>,
+/// The implementation that declares an associated constant, and which of
+/// its constants it is.
+pub(crate) fn declared_const(
     sigs: &Sigs,
-    file: FileId,
-    path: Node<'_>,
-    owner: Option<ImplId>,
+    constant: &crate::associated::Constant<'_>,
 ) -> Option<(ImplId, usize)> {
-    let names: Vec<Node<'_>> = path
-        .children()
-        .filter(|c| c.kind() == K::PathSeg)
-        .filter_map(|seg| {
-            seg.children()
-                .find(|c| matches!(c.kind(), K::Ident | K::SelfUpper))
-        })
-        .collect();
-    let [.., qualifier, last] = names.as_slice() else {
-        return None;
+    let impls = sigs.impls.unrecorded();
+    let at = (constant.file, constant.owner.index());
+    let is = |id: &ImplId| {
+        let imp = &impls[id.0 as usize];
+        (imp.file, imp.node) == at
     };
-    let base = match reader.def(file, qualifier.index())? {
-        Def::SelfType => impl_head(reader, &sigs.impls[owner?.0 as usize])?,
-        base => base,
+    // which one it is was read with its declaration
+    let id = match constant.of {
+        crate::associated::Root::Data(of) => *sigs
+            .impls_of
+            .unrecorded()
+            .get(&of)?
+            .iter()
+            .find(|id| is(id))?,
+        crate::associated::Root::Primitive(_) => (0..impls.len() as u32).map(ImplId).find(is)?,
     };
-    let name = last.text(reader.text(file));
-    let declared = |(i, imp): (usize, &ImplSig)| {
-        if imp.interface.is_some() {
-            return None;
-        }
-        let k = imp.consts.iter().position(|c| c.name == name)?;
-        (impl_head(reader, imp) == Some(base)).then_some((ImplId(i as u32), k))
-    };
-    sigs.impls.iter().enumerate().find_map(declared)
+    let decl = constant.decl.index();
+    let k = (sigs.impls[id.0 as usize].consts.iter()).position(|c| c.node == decl)?;
+    Some((id, k))
 }
 
 /// Each generic's type where it is a logical parameter that is not an

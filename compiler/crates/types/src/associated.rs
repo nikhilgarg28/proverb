@@ -27,6 +27,18 @@ pub(crate) fn primitive(kind: Kind) -> Option<Root> {
     Some(Root::Primitive(at as u16))
 }
 
+/// The primitive type at `i` among the built-in names.
+pub(crate) fn primitive_kind(i: u16) -> Kind {
+    match proverb_resolve::names::BUILTIN[i as usize].0 {
+        "bool" => Kind::Bool,
+        "char" => Kind::Char,
+        "str" => Kind::Str,
+        "f32" => Kind::Float(32),
+        "f64" => Kind::Float(64),
+        name => crate::ty::IntTy::from_name(name).map_or(Kind::Unknown, Kind::Int),
+    }
+}
+
 /// Only expand transparent, parameter-free aliases here. The ordinary type
 /// reader reports malformed aliases; an unsupported head cannot choose a trait.
 pub(crate) fn root(reader: &Reader<'_>, mut def: Def) -> Option<Root> {
@@ -37,7 +49,7 @@ pub(crate) fn root(reader: &Reader<'_>, mut def: Def) -> Option<Root> {
                 return Some(Root::Primitive(i));
             }
             Def::Item(id) => {
-                let item = reader.resolved().world.item(id);
+                let item = reader.item(id);
                 if matches!(
                     item.kind,
                     ItemKind::Struct | ItemKind::Enum | ItemKind::Union
@@ -62,7 +74,7 @@ pub(crate) fn root(reader: &Reader<'_>, mut def: Def) -> Option<Root> {
         }
     }
 }
-fn plain_path(n: Node<'_>) -> bool {
+pub(crate) fn plain_path(n: Node<'_>) -> bool {
     n.kind() == K::PathType
         && n.child(K::ValueArgs).is_none()
         && !n.children().any(|s| {
@@ -127,10 +139,113 @@ impl Head {
         Some((root, head))
     }
 }
+
+/// The type that an implementation is of, as it is written: last, after a
+/// trait's name.
+pub fn implemented(imp: Node<'_>) -> Option<Node<'_>> {
+    imp.children().filter(|c| is_type_node(c.kind())).last()
+}
+
+/// The implementation that `n` stands in. The search goes down from the whole
+/// file, so that it passes over each declaration before `n` in one step.
+pub(crate) fn around(n: Node<'_>) -> Option<Node<'_>> {
+    let mut outer = n.file();
+    let mut found = None;
+    while outer.dense() < n.dense() {
+        if outer.kind() == K::ImplItem {
+            found = Some(outer);
+        }
+        let before = outer.children().take_while(|c| c.dense() <= n.dense());
+        outer = before.last()?;
+    }
+    found
+}
+
+/// The type that the path `Type::NAME` of `file` names a member of. `Self` is
+/// the type of the implementation that the path stands in.
+pub(crate) fn qualifier(reader: &Reader<'_>, file: FileId, path: Node<'_>) -> Option<Root> {
+    qualifier_within(reader, None, file, path)
+}
+
+/// [`qualifier`], where `Self` is the type of the implementation `within`, if
+/// that is given: what a trait declares is read for each one.
+pub(crate) fn qualifier_within(
+    reader: &Reader<'_>,
+    within: Option<(FileId, u32)>,
+    file: FileId,
+    path: Node<'_>,
+) -> Option<Root> {
+    let [.., named, _] = crate::items::segments(path)[..] else {
+        return None;
+    };
+    let def = match reader.def(file, named.index())? {
+        Def::SelfType => {
+            let (file, imp) = match within {
+                Some(at) => at,
+                None => (file, around(path)?.index()),
+            };
+            let of = implemented(reader.node(file, imp))?;
+            reader.def(file, last_segment(of)?.index())?
+        }
+        def => def,
+    };
+    root(reader, def)
+}
+
+/// The type whose constants the declaration `imp` has: an implementation
+/// without a trait (`items.impl.const`). Only std has one of a primitive
+/// type.
+fn constants_of(reader: &Reader<'_>, file: FileId, imp: Node<'_>) -> Option<Root> {
+    if imp.child(K::For).is_some()
+        || !imp
+            .child(K::ItemList)?
+            .children()
+            .any(|c| c.kind() == K::ConstItem)
+    {
+        return None;
+    }
+    let world = &reader.unrecorded().world;
+    let named = last_segment(implemented(imp)?)?;
+    root(reader, reader.def(file, named.index())?)
+        .filter(|r| matches!(r, Root::Data(_)) || world.in_std(world.file(file).module))
+}
+
+/// A constant that an implementation declares, or that it leaves to the
+/// default of its trait.
+pub(crate) struct Constant<'r> {
+    pub of: Root,
+    /// where the implementation is
+    pub within: FileId,
+    pub owner: Node<'r>,
+    /// where the constant is declared, in the implementation or the trait
+    pub file: FileId,
+    pub decl: Node<'r>,
+    /// the trait that declares it
+    pub interface: Option<ItemId>,
+}
+
+impl Constant<'_> {
+    /// Whether `path`, which names it, names no type argument, also not by
+    /// a parameter of an implementation: whether the type has it is then
+    /// clear from the name alone.
+    pub fn of_plain_type(&self, file: FileId, path: Node<'_>) -> bool {
+        let own = || {
+            around(path).is_some_and(|imp| (file, imp.index()) == (self.within, self.owner.index()))
+        };
+        let has = |kind| path.subtree().any(|n| n.kind() == kind);
+        self.owner.child(K::Generics).is_none()
+            && !has(K::GenericArgs)
+            && (!has(K::SelfUpper) || own() || implemented(self.owner).is_some_and(plain_path))
+    }
+}
+
 #[derive(serde::Serialize, serde::Deserialize, Default, Clone)]
 pub(crate) struct HeadIndex {
     roots: FastMap<Root, Vec<Head>>,
     unknown: Vec<Head>,
+    /// The implementations that declare constants of a type, by where they
+    /// are.
+    constants: FastMap<Root, Vec<(FileId, u32)>>,
     /// The receivers that some signature asked for ([`HeadIndex::asked`]).
     #[serde(skip)]
     asked: std::sync::Arc<std::sync::Mutex<FastSet<Root>>>,
@@ -157,6 +272,10 @@ impl HeadIndex {
         for (i, _) in reader.resolved().world.files.iter().enumerate().skip(from) {
             let file = FileId(i as u32);
             for declaration in reader.tree(file).all().filter(|n| n.kind() == K::ImplItem) {
+                if let Some(root) = constants_of(reader, file, declaration) {
+                    let at = (file, declaration.index());
+                    self.constants.entry(root).or_default().push(at);
+                }
                 match Head::of(reader, file, declaration) {
                     Some((Some(root), head)) => self.roots.entry(root).or_default().push(head),
                     Some((None, head)) => self.unknown.push(head),
@@ -182,6 +301,14 @@ impl HeadIndex {
         file: FileId,
         declaration: Node<'_>,
     ) -> Option<()> {
+        if let Some(root) = constants_of(reader, file, declaration) {
+            if self.asked(&root) {
+                return None;
+            }
+            let places = self.constants.entry(root).or_default();
+            let at = (file, declaration.index());
+            places.insert(places.partition_point(|other| *other < at), at);
+        }
         match Head::of(reader, file, declaration) {
             Some((None, _)) => return None,
             Some((Some(root), _)) if self.asked(&root) => return None,
@@ -203,6 +330,13 @@ impl HeadIndex {
             return None;
         }
         if let Some(root) = receiver
+            && let Some(places) = self.constants.get_mut(&root)
+            && let Some(i) = places.iter().position(|at| *at == (file, node))
+        {
+            places.remove(i);
+            return (!self.asked(&root)).then_some(());
+        }
+        if let Some(root) = receiver
             && let Some(heads) = self.roots.get_mut(&root)
             && let Some(i) = heads.iter().position(is)
         {
@@ -210,6 +344,91 @@ impl HeadIndex {
             return (!self.asked(&root)).then_some(());
         }
         Some(())
+    }
+    /// The constant of `of` that the path `Type::NAME` of `file` names, as in
+    /// `usize::MAX`, if an implementation without a trait declares it. A
+    /// type has one of the name, whatever its arguments (`mod.method.clash`).
+    /// `signature` says that a signature reads it ([`HeadIndex::ask`]).
+    pub fn constant<'r>(
+        &self,
+        reader: &Reader<'r>,
+        of: Root,
+        (file, path): (FileId, Node<'_>),
+        signature: bool,
+    ) -> Option<Constant<'r>> {
+        use crate::record::{Dep, record};
+        if signature {
+            self.ask(of);
+        }
+        let name = last_segment(path)?.text(reader.text(file));
+        let found = (self.constants.get(&of).into_iter().flatten()).find_map(|&(file, owner)| {
+            let owner = reader.node(file, owner);
+            let text = reader.text(file);
+            let decl = owner.child(K::ItemList)?.children().find(|c| {
+                c.kind() == K::ConstItem
+                    && c.child(K::Ident).is_some_and(|own| own.text(text) == name)
+            })?;
+            Some(Constant {
+                of,
+                within: file,
+                owner,
+                file,
+                decl,
+                interface: None,
+            })
+        });
+        // One that is found was read where it is declared, and another of
+        // its name is an error of its own. A signature says so all the
+        // same: one that a file's stored signatures hold was not asked for.
+        if found.is_none() || signature {
+            record(match of {
+                Root::Data(id) => Dep::ImplsOf(id),
+                Root::Primitive(_) => Dep::Std,
+            });
+        }
+        found
+    }
+    /// The constants `name` that traits, or `only` that one, give the type `of`
+    /// (`const.trait`), each None where the type or the trait has parameters.
+    pub fn trait_constants<'r>(
+        &self,
+        reader: &Reader<'r>,
+        of: Root,
+        name: &str,
+        only: Option<ItemId>,
+    ) -> Vec<Option<Constant<'r>>> {
+        use crate::record::{Dep, record};
+        self.ask(of);
+        record(match of {
+            Root::Data(id) => Dep::ImplsOf(id),
+            Root::Primitive(_) => Dep::Std,
+        });
+        let declared = |file: FileId, node: Node<'r>| {
+            node.child(K::ItemList)?.children().find(|c| {
+                c.kind() == K::ConstItem
+                    && (c.child(K::Ident)).is_some_and(|own| own.text(reader.text(file)) == name)
+            })
+        };
+        let heads = self.roots.get(&of).into_iter().flatten();
+        let heads = heads.filter(|head| only.is_none_or(|only| head.interface == only));
+        let found = heads.filter_map(|head| {
+            let tr = reader.item(head.interface);
+            let by_trait = declared(tr.file, reader.node(tr.file, tr.node))?;
+            let owner = reader.node(head.file, head.node);
+            let (file, decl) = match declared(head.file, owner) {
+                Some(own) => (head.file, own),
+                None => (tr.file, by_trait),
+            };
+            Some(head.represented.then_some(Constant {
+                of,
+                within: head.file,
+                owner,
+                file,
+                decl,
+                interface: Some(head.interface),
+            }))
+        });
+        found.collect()
     }
     /// None is an explicit representation gap, not permission to drop a
     /// potentially matching head and select another implementation instead.
