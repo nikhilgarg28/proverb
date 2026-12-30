@@ -840,6 +840,7 @@ ops.using.as	outside the fragment
 ops.using.deed	outside the fragment
 ops.using.exclusive	outside the fragment
 ops.using.head	outside the fragment
+ops.using.kept	outside the fragment
 ops.using.key	outside the fragment
 ops.using.needs	outside the fragment
 ops.using.only	outside the fragment
