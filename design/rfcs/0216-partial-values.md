@@ -108,8 +108,17 @@ things about layouts:
 - in the conversion of an array, a proof that two element types have equal size and
   alignment counts, where today they are computed and an unknown one is refused.
 
-RFC 0187 has to allow a `T` that is not `Send`, and its form for exclusive loans has
-to allow a reading that is only defined where the partial value is full.
+RFC 0187 has to give these, which are on the list of its pull request:
+
+- a `T` that is not `Send`;
+- an exclusive loan that needs no reading for every value, since a partial value has
+  one only where it is full: the value at the start and a proof that writing two
+  different values leaves two different owners are enough;
+- the conversion of a struct that owns something, as long as it has no `Drop` of its
+  own, since a partial struct can hold a slot of a `Box`;
+- a view of a slice that keeps the number of its elements. Today erasure works the
+  length out from the two element types, which would be wrong for `Slot<[u8; 3]>`.
+  Until then `finish` works on arrays and not on slices.
 
 `finish` itself is not trusted: it works for
 every `Partible` type, so trusting it would be trusting each implementation.
