@@ -29,6 +29,7 @@ fn inductive(st: &mut Store, name: &str, params: u32, ctors: &[(&str, Fields<'_>
         .collect();
     let whole = close(st, mk::pi, &scope, ty);
     Inductive {
+        level_params: 0,
         name: name.into(),
         params,
         r#type: shared(st, whole),
@@ -152,7 +153,7 @@ fn the_kernel_admits_the_size_of_nested_types_and_its_equations() {
     };
     let mut env = CheckedLogicEnv::with_inductives_in(&mut st, &types, vec![]).unwrap();
     for (name, _) in &params {
-        let made = definitions(&mut st, name, None, &stored, |st, u| {
+        let made = definitions(&mut st, name, None, &stored, 0, |st, u| {
             recursor_type(st, &mut env, &format!("{name}.rec"), u)
         });
         for d in made.unwrap() {

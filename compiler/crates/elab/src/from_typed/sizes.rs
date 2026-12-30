@@ -284,12 +284,13 @@ pub(super) fn definitions(
     name: &str,
     fields: Option<&[String]>,
     stored: Stored<'_>,
+    level_params: u32,
     mut recursor: impl FnMut(&mut Store, u32) -> Result<Tm, String>,
 ) -> Result<Vec<Definition>, String> {
     let own = stored(name).ok_or("a type without a size")?;
     let rec = recursor(st, 1)?;
     let block = Block::read(st, rec, own.len()).ok_or("a recursor of another form")?;
-    let made = Made::new(st, name, stored, own, block);
+    let made = Made::new(st, name, stored, own, block, level_params);
     let mut out: Vec<Definition> = (0..made.block.types.len())
         .filter(|&k| made.sized[k])
         .map(|k| made.size(st, k))
@@ -318,6 +319,8 @@ struct Made<'a> {
     scope: Vec<Tm>,
     /// Which types of the block have a size.
     sized: Vec<bool>,
+    /// The level parameters of the type's inductive.
+    level_params: u32,
 }
 
 /// What a definition by cases gives for one case, whose arguments are bound,
@@ -341,6 +344,7 @@ impl<'a> Made<'a> {
         stored: Stored<'a>,
         own: Vec<bool>,
         block: Block,
+        level_params: u32,
     ) -> Self {
         let (mut functions, mut count) = (vec![], 0);
         let mut scope = block.params.clone();
@@ -368,6 +372,7 @@ impl<'a> Made<'a> {
             block,
             scope,
             sized,
+            level_params,
         }
     }
 
@@ -489,7 +494,7 @@ impl<'a> Made<'a> {
         let to = nat(st);
         let r#type = self.over(st, mk::pi, &[x], to);
         let value = self.over(st, mk::lam, &[x], value);
-        definition(st, nested_name(self.name, k), r#type, value)
+        definition(st, self.level_params, nested_name(self.name, k), r#type, value)
     }
 
     fn same_name(&self, k: usize) -> String {
@@ -548,7 +553,7 @@ impl<'a> Made<'a> {
         let to = self.agrees(st, k, end, 1);
         let r#type = self.over(st, mk::pi, &[x], to);
         let value = self.over(st, mk::lam, &[x], value);
-        definition(st, self.same_name(k), r#type, value)
+        definition(st, self.level_params, self.same_name(k), r#type, value)
     }
 
     /// The size of the case's constructor with the sizes the recursor gives
@@ -607,7 +612,7 @@ impl<'a> Made<'a> {
             .collect();
         let r#type = self.over(st, mk::pi, &fields, to);
         let value = self.over(st, mk::lam, &fields, p);
-        definition(st, equation_name(&ctor), r#type, value)
+        definition(st, self.level_params, equation_name(&ctor), r#type, value)
     }
 
     /// `T.measure_eq` for a struct whose fields the definitions `get` read: the
@@ -666,7 +671,7 @@ impl<'a> Made<'a> {
         let to = claim(st, x, 1);
         let r#type = self.over(st, mk::pi, &[t], to);
         let value = self.over(st, mk::lam, &[t], value);
-        Ok(definition(st, equation_name(self.name), r#type, value))
+        Ok(definition(st, self.level_params, equation_name(self.name), r#type, value))
     }
 }
 
