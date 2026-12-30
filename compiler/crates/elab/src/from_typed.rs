@@ -20786,8 +20786,8 @@ impl<'a> Body<'a> {
         match ce {
             ChainEnd::If { els, depth, .. } => {
                 self.leave_scope(self.level)?;
-                self.drop_doomed(els)?;
                 self.end_to(*depth)?;
+                self.drop_doomed(els)?;
                 arrivals.push((els.clone(), self.seg.flow.clone()));
                 let jump = self.jump(els.clone());
                 self.end_with(jump, vec![]);
@@ -21111,9 +21111,11 @@ impl<'a> Body<'a> {
         if self.ended() {
             return Ok(());
         }
-        self.drop_doomed(end)?;
+        // The join can only require drops of locals that predate the
+        // pattern bindings, including those shared by alternative patterns.
         self.end_to(inner)?;
         self.end_to(outer)?;
+        self.drop_doomed(end)?;
         if self.return_result(end)? {
             return Ok(());
         }
