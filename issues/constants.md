@@ -173,6 +173,9 @@ A Lean model of it showed one more circle, through a supertrait. Nikhil agreed t
 
 ### 2026-12-30, const arguments in the core
 
-[RFC 0211](../design/rfcs/0211-const-arguments-in-the-core.md) is the part that RFC 0210 left out: a const argument in the core
-is a value, a parameter or the constant of a trait. A review broke the first draft's rule about
-sizes in associated types. `core.check.const.size` replaces it and refuses no program. Open for Nikhil: whether to accept it.
+[RFC 0211](../design/rfcs/0211-const-values-in-the-core.md) lets the core hold const arguments of other types than `usize`. Open for
+Nikhil: whether to accept it.
+
+`[u8; C::BLOCK]` was in its first draft. A size may need a constant that needs that size, and two reviews broke every
+rule that judges one declaration at a time. It gets an RFC of its own. Open for Nikhil: whether the core follows the
+arguments of a whole program itself, as `const.eval.order` does.

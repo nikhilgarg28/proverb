@@ -651,34 +651,16 @@ is not a logical member. The core refuses a model whose path to a constant has a
 as `const.impl.projected` says.
 
 r[core.syntax.const.arg]
-A const argument in the core, and the length of an array type, is one of:
+A const parameter in the core has a type, and the argument for it is one of:
 
-- a closed value of the parameter's type, which is a scalar, a text, a handle to static data, or a
-  tuple, array, struct or enum variant of such values (`usize` for a length);
-- a const parameter in scope, of the same type;
-- a constant of a trait, or of an implementation without one, at its arguments, as an associated
-  type is written ([core.ty.assoc](17-generic-declarations.md)).
+- a closed value of that type, which is a scalar, a text, a handle to static data, or a
+  tuple, array, struct or enum variant of such values;
+- a const parameter in scope of the same type.
 
-Its term is the snapshot of the value, a variable of type `Snap<T>`, or the constant's model (`core.syntax.const.item`).
+The length of an array type is a const argument of type `usize`. The term of a value is its snapshot, and the term of a parameter is
+a variable of type `Snap<T>`.
 
 r[core.check.const.arg]
-Two const arguments are the same when they are equal as written: values part by part, a handle by what it points to, and a constant by its declaration and
-arguments. The evidence that finds it makes no difference, and no proof makes two the same. Logical arguments compare as those of a type do.
-
-A program has a table of values. Each entry gives the value of one constant at arguments that name no type parameter,
-no const parameter and no hidden type. The core checks the entries in order: the constant's initializer at those arguments, with the entries
-before it and no others, equals the value's snapshot. A constant with an entry is replaced by its value wherever types are compared and in
-proofs. One without an entry stays unknown.
-An instance is built only when each const argument in it that is not erased is a value.
-
-r[core.check.const.size]
-A run-time constant whose initializer has `size_of<T>()` or `align_of<T>()`, where `T` names a type parameter, has no model with a body. Nor has
-one whose initializer names such a constant of a known implementation. It is an opaque term
-of type `Snap<T>`. Its function promises that term and has no body in the core. Only the entries in the table say
-which value the constant has, and the function of an instance returns that value.
-
-```
-impl<C> Pad<C> { const SIZE: usize = size_of<C>(); }
-fn g<C>() { prove!(Pad<C>::SIZE === size_of<C>()); }  // reject: core.check.const.size
-fn h() { prove!(Pad<u32>::SIZE === 4); }              // accept
-```
+Two const arguments are the same when they are equal as written: scalars by value, a text by its bytes, a handle by
+what it points to, any other value part by part, and a parameter only as itself. The proofs in a value are checked where the value
+stands and are not compared. No proof makes two arguments the same.

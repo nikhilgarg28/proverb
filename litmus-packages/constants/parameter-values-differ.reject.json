@@ -1,0 +1,18 @@
+{
+  "question": "Are types with two different values of a const parameter two types?",
+  "spec": [
+    "core.syntax.const.arg",
+    "core.check.const.arg",
+    "types.arg.const.same"
+  ],
+  "rfc": "0211",
+  "entry": "app",
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "expected `Length<"
+  },
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "#[derive(Copy, Literal, Structural)]\nenum Unit { Meter, Foot }\nstruct Length<const U: Unit> { n: u32 }\nstruct Flag<const ON: bool, const C: char> {}\nfn feet(a: Length<{ Unit::Meter }>) -> Length<{ Unit::Foot }> { a }\nfn main() {}\n"
+  }
+}
