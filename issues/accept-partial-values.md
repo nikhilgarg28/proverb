@@ -1,7 +1,8 @@
 # Accept the rules of partial values
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** RFC 0216, accepted 2026-12-30
 - **Blocks:** the `Partible` trait and derive, and turning a full array of slots into an array without a loop
 - **Rules:** `partial.slot`, `partial.slot.convert`, `partial.trait`, `partial.derive`, `partial.finish`, `partial.spare`
 
@@ -26,3 +27,8 @@ The owner called the design ready for implementation. This is its text as rules.
 
 Asked why the core needs a rule for this, and whether a trusted function would do,
 the text was changed: the fact about `Slot` is given by a trusted function of `std`.
+
+### 2026-12-30, project thread on `Partible` and partial values
+
+The owner accepted the RFC with the trusted function in place of a rule of the core
+("yes I do").

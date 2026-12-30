@@ -101,7 +101,7 @@ predate numbered RFCs without changing their status.
 | [143-proposed-allocator-origins](143-proposed-allocator-origins.md) | C allocators named by types, and allocation that always returns a `Result` (RFC 0143, accepted, not built) |
 | [148-proposed-deref](148-proposed-deref.md) | Following a type to its value: `Deref` and `x.*` (RFC 0148, accepted, being built) |
 | [212-proposed-spare-values](212-proposed-spare-values.md) | Enums without a tag, small tags and the order of fields, as Rust has them (RFC 0212, accepted, not built) |
-| [216-proposed-partial-values](216-proposed-partial-values.md) | Slots, partial structs and arrays, and turning a full one into the value (RFC 0216, proposed) |
+| [216-proposed-partial-values](216-proposed-partial-values.md) | Slots, partial structs and arrays, and turning a full one into the value (RFC 0216, accepted, not implemented) |
 
 ## Conventions
 

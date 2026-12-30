@@ -1,6 +1,6 @@
 # RFC 0216: Partial values
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/accept-partial-values.md
 - **Supersedes:** none
 
@@ -12,12 +12,12 @@ time. A partial value is an ordinary value with a `Slot` at each leaf.
 `#[derive(Partible)]` declares the partial form of a struct. `finish` turns a full
 one into the struct without running code.
 
-The owner called this design ready for implementation on 2026-12-30. What is still
-to be accepted is this text. The core gets no new rule for conversions. `std` gets one
-trusted fact about `Slot`, for the conversions of RFC 0187, which is a draft of its own
+The owner called this design ready for implementation on 2026-12-30, and accepted
+this text the same day, with a trusted function in place of a rule of the core. The
+core gets no new rule for conversions. `std` gets one trusted fact about `Slot`, for
+the conversions of RFC 0187, which is a draft of its own
 ([PR 994](https://github.com/nikhilgarg28/proverb/pull/994)) and brings chapter 111
-with it. Nothing here has been
-built, and the examples have only been parsed.
+with it. Nothing here has been built, and the examples have only been parsed.
 
 ## Motivation
 
@@ -98,11 +98,20 @@ trusted function in `std` that is erased and only gives proofs (`partial.slot.co
 
 > A `Slot<T>` that is `Init(x)` has the bytes and the obligations of `x`.
 
-The core needs no conversion rule for that. The function has the form of
-`witness` from RFC 0205. The compiler has to learn one thing: that a `Slot<T>` has the
-size and the alignment of `T` for a `T` that is not known yet
-(`partial.slot.layout`), which arrays of slots need. RFC 0187 has to allow a `T` that
-is not `Send`. `finish` itself is not trusted: it works for
+The core needs no conversion rule for that. The function is erased, like
+`never_wraps` of `std::sync`, and only gives proofs. The compiler has to learn three
+things about layouts:
+
+- a `Slot<T>` has the size and the alignment of `T`, also for a `T` that is not known
+  yet (`partial.slot.layout`);
+- a derived partial struct has the layout of its original (`partial.derive.layout`);
+- in the conversion of an array, a proof that two element types have equal size and
+  alignment counts, where today they are computed and an unknown one is refused.
+
+RFC 0187 has to allow a `T` that is not `Send`, and its form for exclusive loans has
+to allow a reading that is only defined where the partial value is full.
+
+`finish` itself is not trusted: it works for
 every `Partible` type, so trusting it would be trusting each implementation.
 
 From this fact and the steps for fields and elements follow the conversions for structs

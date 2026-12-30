@@ -5,6 +5,14 @@ only the current rules; the history lives here.
 
 ## 2026-12-30
 
+### Partial values (RFC 0216, accepted)
+
+- A `Slot<T>` is empty or holds a `T`, at the size of `T` (`partial.slot`). Making empty ones writes no byte.
+- `#[derive(Partible)]` declares the partial form of a struct (`partial.derive`), and `finish` turns a full one into the
+  struct without running code (`partial.finish`). Arrays, loans and boxes work the same way.
+- A vector lends its unused capacity as slots (`partial.spare`).
+- The trust model has a row for it, `trusted.slot-image`. The core has no new conversion rule.
+
 ### A constant of a type parameter as a length (RFC 0213, accepted)
 
 - A const argument in the core may be a constant that names a generic parameter, such as `C::BLOCK` in `[u8; C::BLOCK]`

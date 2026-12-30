@@ -1,11 +1,11 @@
 # 216. Proposed: partial values (RFC 0216)
 
 **The rules in this chapter are from
-[RFC 0216](../design/rfcs/0216-partial-values.md), which the owner has not
-accepted.** The conversions build on
+[RFC 0216](../design/rfcs/0216-partial-values.md), which the owner has
+accepted.** They are not built yet. The conversions build on
 [RFC 0187](../design/rfcs/README.md), which is a draft too, and wait for it.
 
-On acceptance these rules make an exception to rules that stand elsewhere:
+These rules make an exception to rules that stand elsewhere:
 
 | Rule | What changes |
 |---|---|
@@ -15,7 +15,7 @@ On acceptance these rules make an exception to rules that stand elsewhere:
 | The array form `[o; n]` of chapter 13 | With `Slot::Uninit` or `T::uninit()` for `o`, the element need not be `Copy`, and `T::uninit()` is called for each (`partial.slot.repeat`) |
 | `ops.union`, `values.drop.union` | A slot that is `Discard` can be let go and assigned over with its variant unknown (`partial.drop`) |
 | `values.drop.discard` | A derived partial struct, or an array of slots or of such structs, is let go as `partial.drop` says. For slots known to be `Uninit` that does what `forget_empty` does (`mem.inline.forget`) |
-| `mod.std.trusted`, `reprchange.authority` (RFC 0187) | `std::partial` has a trusted function that gives proofs of `reinterprets` (`partial.slot.convert`), with a row in `design/TRUST.md` on acceptance |
+| `mod.std.trusted`, `reprchange.authority` (RFC 0187) | `std::partial` has a trusted function that gives proofs of `reinterprets` (`partial.slot.convert`) (`trusted.slot-image`) |
 | `gen.derive` | `Partible` is derived by the compiler, as `Copy` is, and not from a shape |
 
 r[partial.slot]
@@ -45,7 +45,7 @@ hand can have a `nothing()` with bytes in it, which its `uninit` then writes.
 
 r[partial.slot.convert]
 `std::partial` has one trusted function (`mod.std.trusted`). It is erased, as
-`witness` of RFC 0205 is, so a call costs nothing:
+`never_wraps` of `std::sync` is, so a call costs nothing:
 
 ```proverb-loose
 #[attr(Erase)]
@@ -83,6 +83,8 @@ pub trait Partible: ?Discard {
     fn converts() -> (
         to: @(forall |v: Snap<Self>| reinterprets<Self, Self::Partial>(v, Self::opened(v))),
         from: @(forall |v: Snap<Self>| reinterprets<Self::Partial, Self>(Self::opened(v), v)),
+        size: @(layout_size<Self::Partial>() === layout_size<Self>()),
+        align: @(layout_align<Self::Partial>() === layout_align<Self>()),
     );
 }
 
@@ -90,7 +92,8 @@ pub type Partial<T: Partible> = <T as Partible>::Partial;
 ```
 
 An implementation may be written by hand. It is checked like any other, so it can
-promise only a conversion that it proves.
+promise only a conversion that it proves. Loans, boxes and arrays need the equal size
+and alignment.
 
 r[partial.trait.std]
 The integer types, the floats, `bool` and `char` are `Partible` with
