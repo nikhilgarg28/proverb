@@ -34,6 +34,16 @@ struct Lower<'a> {
     locals: Vec<String>,
     loops: HashMap<usize, (String, String)>,
 }
+/// The local a lent argument comes from: a `move` of a whole local, and
+/// nothing else. A field, an element, a payload, a static or a value behind
+/// a pointer is copied by the caller instead.
+fn lend_local(a: &Arg) -> Option<LocalId> {
+    match a {
+        Arg::Moved(p) => p.as_local(),
+        _ => None,
+    }
+}
+
 impl Lower<'_> {
     fn id(&mut self) -> String {
         let n = self.next;
@@ -447,7 +457,7 @@ impl Lower<'_> {
             .collect::<Vec<_>>();
         let abi = Abi::function(self.p, self.layouts, id, true);
         let (path, seen) = self.p.c_value(f.result);
-        let value = self.call(name, &abi, seen, &args);
+        let value = self.call(name, &abi, seen, &args, &[]);
         if path.is_empty() {
             return value;
         }
@@ -455,13 +465,38 @@ impl Lower<'_> {
         self.store(&ptr, &value);
         self.load(&ptr, f.result)
     }
-    fn call(&mut self, name: &str, abi: &Abi, result: TypeId, values: &[Val]) -> Val {
+    fn call(
+        &mut self,
+        name: &str,
+        abi: &Abi,
+        result: TypeId,
+        values: &[Val],
+        lends: &[Option<LocalId>],
+    ) -> Val {
         let out = matches!(abi.result, Pass::Pointer).then(|| self.stack(result));
         let mut args = out.iter().cloned().collect::<Vec<_>>();
-        for (v, pass) in values.iter().zip(&abi.args) {
+        let mut lent = vec![];
+        for (i, (v, pass)) in values.iter().zip(&abi.args).enumerate() {
             match pass {
                 Pass::Void => (),
-                Pass::Scalar(_) | Pass::Pointer => args.push(v.v.clone()),
+                Pass::Pointer => {
+                    // A lent argument keeps its bytes where they lie: the
+                    // callee owns the address and may write there. Anything
+                    // else is copied into a temporary first, so that the
+                    // callee's writes never reach the caller's place. The
+                    // same local is lent once per call.
+                    if let Some(l) = lends.get(i).copied().flatten()
+                        && !lent.contains(&l)
+                    {
+                        lent.push(l);
+                        args.push(v.v.clone());
+                    } else {
+                        let ptr = self.stack(v.ty);
+                        self.store(&ptr, v);
+                        args.push(ptr);
+                    }
+                }
+                Pass::Scalar(_) => args.push(v.v.clone()),
                 Pass::Stack(_) | Pass::Copy => {
                     // A field may be only four-byte aligned. The SysV byval
                     // pointer promises an eight-byte-aligned copy, not extra
@@ -711,12 +746,14 @@ impl Lower<'_> {
             }
             Value::Call(id, args) => {
                 let values = self.args(args);
+                let lends: Vec<_> = args.iter().map(lend_local).collect();
                 let abi = Abi::function(self.p, self.layouts, *id, false);
                 self.call(
                     &format!("@pv_f{id}"),
                     &abi,
                     self.p.functions[*id].result,
                     &values,
+                    &lends,
                 )
             }
             Value::CallPtr(o, args) => {
@@ -726,8 +763,9 @@ impl Lower<'_> {
                 };
                 let t = *t;
                 let abi = Abi::pointer(self.p, self.layouts, ps, t);
+                let lends: Vec<_> = args.iter().map(lend_local).collect();
                 let args = self.args(args);
-                self.call(&p.v, &abi, t, &args)
+                self.call(&p.v, &abi, t, &args, &lends)
             }
             Value::Prim(op, mode, a, b) => {
                 let a = self.operand(a);
@@ -1437,6 +1475,13 @@ impl Lower<'_> {
                 continue;
             }
             match pass {
+                Pass::Pointer if !self.abi.foreign => {
+                    // The caller lent the bytes at this address, or made a
+                    // copy for the callee: either way they are at `%a{next}`,
+                    // and the callee owns them there.
+                    self.locals[a.local.0] = format!("%a{next}");
+                    next += 1;
+                }
                 Pass::Scalar(_) | Pass::Pointer | Pass::Copy | Pass::Stack(_) => {
                     // what C sees of a value starts at the value's address
                     let ty = if self.abi.foreign {
@@ -1628,6 +1673,7 @@ pub(crate) fn function(
             &Abi::function(p, layouts, id, false),
             f.result,
             &args,
+            &[],
         );
         let v = l.as_c(v);
         l.return_(v);
