@@ -51,13 +51,17 @@ theorem Related.addLocal {source : Context T L} {core : State T L} (related : Re
     · simp [State.addLocal]
     · simp [State.addLocal,related.bindings pair previous]
 
-private theorem keep_names_take [DecidableEq T] (flow : Flow T L) (x : String) :
-    (take flow x).locals.map Prod.fst = flow.locals.map Prod.fst := by
-  simp only [take,State.setContent,State.forget,List.map_map]
+private theorem keep_names_set (flow : Flow T L) (x : String) (content : Content T L) :
+    (flow.setContent x content).locals.map Prod.fst = flow.locals.map Prod.fst := by
+  simp only [State.setContent,List.map_map]
   apply List.map_congr_left
-  intro a _
+  intro entry _
   simp only [Function.comp_apply]
   split <;> rfl
+
+private theorem keep_names_take [DecidableEq T] (flow : Flow T L) (x : String) :
+    (take flow x).locals.map Prod.fst = flow.locals.map Prod.fst :=
+  keep_names_set flow x .moved
 
 theorem Related.moveRoot [DecidableEq T] {source : Context T L} {core : State T L} (related : Related names source core) (x : String) :
     Related names {source with flow := take source.flow x} (take core x) := by
@@ -253,6 +257,336 @@ theorem Related.bindStep [DecidableEq T] (K : Logic T L) (laws : LogicLaws K) (w
         _ = after.locals := List.map_id _
     simp [moved,entry,State.setContent,State.addLocal,State.forget,unchanged,noKnown,noPayloads]
 
+theorem Related.removeLocal {source : Context T L} {core : State T L}
+    (related : Related names source core) (x : String) :
+    Related (names.filter fun pair => pair.2 != x)
+      {source with flow := source.flow.removeLocal x} (core.removeLocal x) := by
+  obtain ⟨hidden,same,visible⟩ := related.state
+  have remains : ∀ n ∈ (source.flow.removeLocal x).names, n ∈ source.flow.names := by
+    intro n mem
+    simp only [State.names,State.removeLocal,List.mem_append,or_assoc] at mem ⊢
+    rcases mem with localName | holdName | fact
+    · obtain ⟨e,filtered,name⟩ := List.mem_map.mp localName
+      exact .inl (List.mem_map.mpr ⟨e,(List.mem_filter.mp filtered).1,name⟩)
+    · exact .inr (.inl holdName)
+    · exact .inr (.inr fact)
+  refine ⟨⟨hidden,?_,?_⟩,?_⟩
+  · change (hideFacts hidden core).removeLocal x = source.flow.removeLocal x
+    rw [same]
+  · intro y mem
+    obtain ⟨fact,disjoint⟩ := visible y mem
+    exact ⟨fact,fun keep => disjoint (remains y keep)⟩
+  · intro pair mem
+    obtain ⟨bound,keep⟩ := List.mem_filter.mp mem
+    obtain ⟨e,localName,sameName⟩ := List.mem_map.mp (related.bindings pair bound)
+    apply List.mem_map.mpr
+    exact ⟨e,List.mem_filter.mpr ⟨localName,by simpa [sameName] using keep⟩,sameName⟩
+
+theorem Related.endStep [DecidableEq T] (K : Logic T L) (w : World) {source : Context T L}
+    {core : State T L} (related : Related names source core) (x : String)
+    (found : core.lookup x = some entry) (owns : entry.access = .owned)
+    (discard : Discardable (declarations K w) entry.ty entry.content)
+    (noHolds : core.holds = []) :
+    Related (names.filter fun pair => pair.2 != x)
+      {source with flow := source.flow.removeLocal x} (core.removeLocal x) ∧
+    ∀ sig joins tail, Checks K (declarations K w) sig joins (core.removeLocal x) tail →
+      Checks K (declarations K w) sig joins core (.endE x tail) := by
+  refine ⟨related.removeLocal x,fun _ _ _ rest => .endE found owns discard ?_ rest⟩
+  intro e mem
+  simp [State.held,noHolds] at mem
+
+/-- The typed tree's proposed expression type is the answer at the
+registered type site. -/
+theorem typeAnswer_accepted (accepted : Build.Yields (typeAnswer site input part checks) ty) :
+    ∃ answers, RuleSite.Valid typingRules (part::checks) input answers ∧
+      answers.lookup part = some ty := by
+  unfold typeAnswer at accepted
+  obtain ⟨answers,site,selected⟩ := Build.stage_accept accepted
+  refine ⟨answers,RuleSite.accepted_valid site,?_⟩
+  cases found : answers.lookup part with
+  | none => rw [found] at selected; cases selected
+  | some t =>
+    rw [found] at selected
+    change Work.Outcome.accept t = Work.Outcome.accept ty at selected
+    cases selected
+    rfl
+
+theorem expectedType_accepted (accepted :
+    Build.Yields (typeCheck p ⟨.expect actual expected,w,env,true⟩ ["type agreement"]) ()) :
+    actual = expected := by
+  change ((RuleSite.run .typing p _ _ _).run allRules _).result = _ at accepted
+  obtain ⟨_,site,_⟩ := RuleSite.accepted_site accepted
+  have agrees : decide (actual = expected) = true :=
+    RuleSite.accepted_check site (rule := typesPrimitive) (part := "type agreement")
+      (by simp [typingRules]) rfl rfl (by simp [typesPrimitive])
+  exact of_decide_eq_true agrees
+
+private theorem bareListed [DecidableEq T] {K : Logic T L} {D : Decls T L}
+    {state : State T L} {places : List (Listed T)}
+    (whole : ∀ p ∈ places, p.fields = [] ∧ p.value = none ∧
+      ∃ ty mode value, state.lookup p.place = some ⟨ty,mode,.whole value⟩)
+    (σ : Inst T L) :
+    ∃ post, ListedWhole K D state places σ post := by
+  induction places generalizing σ with
+  | nil => exact ⟨σ,.nil⟩
+  | cons p rest ih =>
+    obtain ⟨fields,defined,ty,mode,value,found⟩ := whole p List.mem_cons_self
+    have atPlace : PlaceOk K D state p.at (path p.place) ty (.whole value) := by
+      simpa [Listed.at,fields,path] using (PlaceOk.loc (K := K) (D := D) found)
+    have defines : Defines K state.logic p.value value := by simp [defined,Defines]
+    obtain ⟨post,suffix⟩ := ih (fun q mem => whole q (List.mem_cons_of_mem _ mem)) (σ.bind p.var value)
+    exact ⟨post,.cons atPlace defines suffix⟩
+
+/-- The source exit has discharged its owned locals and left each mutable
+parameter whole. The same facts justify returning from the related Core
+state. The represented function has no gives block. -/
+theorem Related.returnStep [DecidableEq T] (K : Logic T L) (laws : LogicLaws K) (w : World)
+    (h : Header) {source : Context T L} {core before : State T L} {op : Operand T L}
+    (related : Related names source core) (noGives : h.finalEquals = [])
+    (evaluated : OperandOk K (declarations K w) before op h.result.core value core)
+    (whole : ∀ p ∈ mutParams (h.sig K),
+      ∃ ty mode value, source.flow.lookup p.place = some ⟨ty,mode,.whole value⟩)
+    (discarded : ∀ e ∈ source.flow.locals, e.2.access = .owned →
+      Discardable (declarations K w) e.2.ty e.2.content)
+    (closed : ∀ e ∈ source.flow.locals, e.2.content.hasAnyOpen = false)
+    (dropSelf : DropSelf (declarations K w) (h.sig K) source.flow) (noHolds : source.flow.holds = []) :
+    Checks K (declarations K w) (h.sig K) joins before (.ret op []) := by
+  obtain ⟨hidden,same,_⟩ := related.state
+  have locals := congrArg State.locals same
+  change core.locals = source.flow.locals at locals
+  have holds : core.holds = [] := (congrArg State.holds same).trans noHolds
+  have lookup : ∀ x, core.lookup x = source.flow.lookup x := by
+    intro x
+    unfold State.lookup
+    rw [locals]
+  have params : ∀ p ∈ mutParams (h.sig K), p.fields = [] ∧ p.value = none ∧
+      ∃ ty mode value, core.lookup p.place = some ⟨ty,mode,.whole value⟩ := by
+    intro p member
+    obtain ⟨ty,mode,value,found⟩ := whole p member
+    have shape : p.fields = [] ∧ p.value = none := by
+      obtain ⟨q,_,yes⟩ := List.mem_filterMap.mp member
+      split at yes <;> cases yes
+      exact ⟨rfl,rfl⟩
+    exact ⟨shape.1,shape.2,ty,mode,value,(lookup p.place).trans found⟩
+  obtain ⟨σ,allWhole⟩ := bareListed (K := K) (D := declarations K w) params {}
+  refine Checks.ret rfl (Nat.zero_le _) (Nat.zero_le _) ?_
+    evaluated (laws.conv_refl _ h.result) allWhole ?_ ?_ ?_ holds ?_ ?_
+  · intro _ member
+    cases member
+  · rw [locals]
+    exact discarded
+  · rw [locals]
+    exact closed
+  · simpa [DropSelf,lookup] using dropSelf
+  · simp [Header.sig,noGives]
+    exact JumpArgsOk.nil
+  · intro _ member
+    cases member
+
+/-- An element write uses the same array and index in both states.
+Straight-line code has no variant or payload facts to invalidate. -/
+theorem Related.writeElement [DecidableEq T] (K : Logic T L) (w : World)
+    {source : Context T L} {core : State T L} (related : Related names source core)
+    (x : String) (index replacement : T) (element : CTy T L) (len : Nat)
+    (located : source.flow.lookup x = some ⟨.array element (.lit len),mode,.whole old⟩)
+    (noKnown : source.flow.known = []) (noPayloads : source.flow.payloads = []) :
+    let updated := withPath K (declarations K w) (.array element (.lit len)) old [.elem index] replacement
+    ∃ post, Writes K (declarations K w) core ((path x).push (.elem index)) (.whole replacement) post ∧
+      Related names {source with flow := source.flow.setContent x (.whole updated)} post := by
+  let updated := withPath K (declarations K w) (.array element (.lit len)) old [.elem index] replacement
+  let post := core.setContent x (.whole updated)
+  obtain ⟨hidden,same,visible⟩ := related.state
+  have coreLookup : core.lookup x = some ⟨.array element (.lit len),mode,.whole old⟩ :=
+    (congrArg (fun s : State T L => s.lookup x) same).trans located
+  have knownEmpty : core.known = [] := (congrArg State.known same).trans noKnown
+  have payloadEmpty : core.payloads = [] := (congrArg State.payloads same).trans noPayloads
+  refine ⟨post,?_,⟨⟨hidden,?_,?_⟩,?_⟩⟩
+  · unfold Writes
+    simp only [State.payloadUnder,payloadEmpty,List.find?_nil]
+    refine ⟨x,_,.whole updated,rfl,coreLookup,Replace.part (.elem (t := old) rfl .nil),?_⟩
+    simp [post,State.forget,State.setContent,knownEmpty,payloadEmpty]
+  · change (hideFacts hidden core).setContent x (.whole updated) = source.flow.setContent x (.whole updated)
+    rw [same]
+  · intro name member
+    obtain ⟨existed,notVisible⟩ := visible name member
+    have noNameChange : (source.flow.setContent x (.whole updated)).names = source.flow.names := by
+      unfold State.names
+      rw [keep_names_set]
+      rfl
+    refine ⟨existed,?_⟩
+    change name ∉ (source.flow.setContent x (.whole updated)).names
+    rw [noNameChange]
+    exact notVisible
+  · intro pair member
+    simpa only [keep_names_set] using related.bindings pair member
+
+theorem typedReturnStep (accepted :
+    Build.Yields (typeNode implicit w result site (.ret atom) env) ()) :
+    Build.Yields (typeAtom w env site atom) result := by
+  simp only [typeNode] at accepted
+  obtain ⟨_,evaluated,agrees⟩ := Build.stage_accept accepted
+  simpa only [Option.some.inj (expectedType_accepted agrees)] using evaluated
+
+theorem typedBindStep (accepted :
+    Build.Yields (typeNode implicit w result site (.bind x atom next) env) ()) :
+    ∃ ty, Build.Yields (typeAtom w env site atom) ty ∧ Build.Yields (next ((x,ty)::env)) () := by
+  simp only [typeNode] at accepted
+  exact Build.stage_accept accepted
+
+theorem header_accepted (accepted : TypingStage.Valid (⟨w,h,body⟩ : Input) typed) :
+    h.finalEquals = [] := by
+  obtain ⟨_,header,_⟩ := Build.stage_accept accepted.1
+  by_cases empty : h.finalEquals = []
+  · exact empty
+  · simp [functionHeader,List.isEmpty_iff,empty,Build.Yields,Build.blocked,Work.result,Work.replay] at header
+
+/-- A successful typing call exposes the signature, the checked argument
+types and modes, and the rule's chosen type for its result. -/
+theorem typeCall_accepted (accepted : Build.Yields (typeCall w site f args) ty) :
+    ∃ h, w.functions.lookup f = some h ∧ h.needs = [] ∧
+      args = h.params.map (fun (_,mode,t) => (mode,some t)) ∧ ty = h.result := by
+  cases found : w.functions.lookup f with
+  | none =>
+    simp [typeCall,found,Build.Yields,Build.blocked,Work.result,Work.replay] at accepted
+  | some h =>
+    simp only [typeCall,found] at accepted
+    obtain ⟨actual,checked,needs⟩ := Build.stage_accept accepted
+    have noNeeds : h.needs = [] := by
+      by_cases empty : h.needs = []
+      · exact empty
+      · simp [List.isEmpty_iff,empty,Build.Yields,Build.blocked,Work.result,Work.replay] at needs
+    simp only [noNeeds,List.isEmpty_nil,↓reduceIte] at needs
+    change Work.Outcome.accept actual = Work.Outcome.accept ty at needs
+    cases needs
+    obtain ⟨answers,resolved,chosen⟩ := typeAnswer_accepted checked
+    have registered : valuesModesCallSite ∈ typingRules := by simp [typingRules]
+    have applies : valuesModesCallSite.applies ⟨.call f args,w,[],true⟩ = true := rfl
+    have correctArgs := RuleSite.accepted_check resolved registered rfl applies
+      (part := "argument modes and types") (passed :=
+        decide (h.params.map (fun (_,mode,t) => (mode,some t)) = args))
+      (by simp [valuesModesCallSite,found])
+    have correctRet : answers.lookup "call result type" = some h.result :=
+      RuleSite.accepted_answer resolved registered rfl applies (by simp [valuesModesCallSite,found])
+    exact ⟨h,rfl,noNeeds,(of_decide_eq_true correctArgs).symm,
+      Option.some.inj (chosen.symm.trans correctRet)⟩
+
+/-- The standalone call and its continuation use the same incoming
+typing environment. The statement check requires a unit result. -/
+theorem typedCallStep (accepted :
+    Build.Yields (typeNode implicit w result site (.call f x next) env) ()) :
+    ∃ h argName argType, w.functions.lookup f = some h ∧
+      h.params = [(argName,.val,argType)] ∧ env.lookup x = some argType ∧
+      h.needs = [] ∧ h.result = .unit ∧ Build.Yields (next env) () := by
+  simp only [typeNode] at accepted
+  obtain ⟨ty,call,rest⟩ := Build.stage_accept accepted
+  obtain ⟨choose,ignored,rest⟩ := Build.stage_accept rest
+  cases choose
+  change ((RuleSite.run .typing site _ _ _).run allRules _).result = _ at ignored
+  obtain ⟨_,siteAccepted,_⟩ := RuleSite.accepted_site ignored
+  have unit : (ty == Ty.unit) = true :=
+    RuleSite.accepted_check siteAccepted (rule := opsStatementValue) (part := "statement result")
+      (by simp [typingRules]) rfl rfl (by simp [opsStatementValue])
+  obtain ⟨h,decl,noNeeds,args,resultType⟩ := typeCall_accepted call
+  have resultUnit : h.result = .unit := resultType ▸ of_decide_eq_true unit
+  cases params : h.params with
+  | nil =>
+    rw [params] at args
+    change [(Mode.val,env.lookup x)] = [] at args
+    cases args
+  | cons param tail =>
+    obtain ⟨argName,mode,argType⟩ := param
+    rw [params] at args
+    change [(Mode.val,env.lookup x)] = (mode,some argType) ::
+      tail.map (fun (_,m,t) => (m,some t)) at args
+    have ⟨head,restArgs⟩ := List.cons.inj args
+    have modeEq := congrArg Prod.fst head
+    have lookup := congrArg Prod.snd head
+    have empty := List.map_eq_nil_iff.mp restArgs.symm
+    cases modeEq
+    cases empty
+    exact ⟨h,argName,argType,decl,params,lookup,noNeeds,resultUnit,rest⟩
+
+private theorem removeAdded {s : State T L} {x : String} (fresh : s.fresh x) (entry : Local T L) :
+    (s.addLocal x entry).removeLocal x = s := by
+  have keep : s.locals.filter (fun e => e.1 ≠ x) = s.locals := by
+    apply List.filter_eq_self.mpr
+    intro e mem
+    apply decide_eq_true
+    intro equal
+    exact fresh (by simp [State.names,List.mem_map.mpr ⟨e,mem,equal⟩])
+  simp only [State.addLocal,State.removeLocal,List.filter_append,keep]
+  simp
+
+/-- A discarded unit call contributes only a hidden result fact at the
+next boundary. The temporary slot used by its lowering ends before the
+continuation runs. -/
+theorem Related.ignoredCallStep [DecidableEq T] (K : Logic T L) (laws : LogicLaws K) (w : World)
+    {source : Context T L} {before after : State T L} {op : Operand T L}
+    (related : Related names source after) (f param tmp ghost : String) (argument : Ty)
+    (declared : (declarations K w).sig (.fn f) [] =
+      some (({params := [(param,.val,argument)]} : Header).sig K))
+    (evaluated : OperandOk K (declarations K w)
+      (before.addLocal tmp {ty := .tuple [],content := .moved}) op argument.core value
+      (after.addLocal tmp {ty := .tuple [],content := .moved}))
+    (freshBefore : before.fresh tmp) (freshAfter : after.fresh tmp)
+    (freshGhost : after.fresh ghost) (distinct : tmp ≠ ghost)
+    (noHoldsBefore : before.holds = []) (noHoldsAfter : after.holds = [])
+    (noKnown : after.known = []) (noPayloads : after.payloads = []) :
+    let post := after.addLogic [(ghost,K.snap (.tuple []))]
+    Related names source post ∧
+    ∀ sig joins tail, Checks K (declarations K w) sig joins post tail →
+      Checks K (declarations K w) sig joins before (unitCall f tmp [.val op] [] [] tail) := by
+  let post := after.addLogic [(ghost,K.snap (.tuple []))]
+  have dist := Ne.symm distinct
+  have prepared : (after.addLocal tmp {ty := (.tuple [] : CTy T L),content := .moved}).fresh ghost := by
+    simpa [State.fresh,State.addLocal,State.names,dist,or_assoc] using freshGhost
+  have postFresh : post.fresh tmp := by
+    simpa [post,State.fresh,State.addLogic,State.names,distinct,or_assoc] using freshAfter
+  have postRelated := related.addHidden freshGhost (K.snap (.tuple []))
+  have call := byValueCall K laws w f param ghost argument .unit declared evaluated prepared
+  have transition := postRelated.bindStep K laws w tmp tmp .unit (K.var ghost) freshBefore postFresh
+    noHoldsBefore noKnown noPayloads call
+  refine ⟨postRelated,?_⟩
+  intro sig joins tail checked
+  apply transition.2
+  refine .endE (lookupAdded {ty := .tuple [],content := .whole (K.var ghost)} postFresh)
+    rfl (.plain rfl) ?_ ?_
+  · intro e mem
+    simp [State.held,State.addLocal,State.addLogic,noHoldsAfter] at mem
+  · rw [removeAdded postFresh]
+    exact checked
+
+/-- A bound proof certified by the lower candidate checks in the related
+Core context, including after it gains an earlier argument's fresh name. -/
+theorem Related.indexedPlace [DecidableEq T] (K : Logic T L) (laws : LogicLaws K)
+    (w : World) {source : Context T L} {core : State T L} (related : Related names source core)
+    (array : PlaceOk K (declarations K w) core base rp (.array element (.lit len)) (.whole value))
+    (index : OperandOk K (declarations K w) core op (.int 64 false true) word core)
+    (bound : LoweringStage.HoleValid K source.flow site (.bound (K.indexModel 64 word) len) proof) :
+    PlaceOk K (declarations K w) core (.elem base op proof) (rp.push (.elem (K.indexModel 64 word)))
+      element (.whole (K.elem (.array element (.lit len)) value (K.indexModel 64 word) proof)) := by
+  obtain ⟨_,_,typed⟩ := bound
+  exact .elem array rfl index (related.hasType K laws typed)
+
+theorem distinctIndices [DecidableEq T] (K : Logic T L) {state : Flow T L}
+    (indexed : (LowerInput.mk (.pair i j) state).indices K = some (left,right))
+    (accepted : Build.Yields (indexPair K state site i j) (a,b)) : a ≠ b := by
+  unfold indexPair RuleSite.one at accepted
+  change ((RuleSite.run .lower _ _ _ _).run allRules _).result = _ at accepted
+  obtain ⟨answers,checked,chosen⟩ := RuleSite.accepted_site accepted
+  have registered : valuesExclusiveElements K ∈ lowerRules K := by simp [lowerRules]
+  have applies : (valuesExclusiveElements K).applies ⟨.pair i j,state⟩ = true := by
+    simp [valuesExclusiveElements,indexed]
+  have distinct : decide (left ≠ right) = true :=
+    RuleSite.accepted_check checked registered rfl applies (part := "indices can separate")
+      (by simp [valuesExclusiveElements,indexed])
+  have selected : answers.lookup "separation obligation" = some (.indices left right) :=
+    RuleSite.accepted_answer checked registered rfl applies (by simp [valuesExclusiveElements,indexed])
+  have eq : (left,right) = (a,b) := by
+    simpa [selected,Pure.pure,Build.done,Work.result,Work.replay] using chosen
+  obtain ⟨rfl,rfl⟩ := Prod.mk.inj eq
+  exact of_decide_eq_true distinct
+
 private theorem number_fits (accepted : Build.Yields (typeAtom w env p (.num n width signed)) ty) :
     fits n width signed = true := by
   simp only [typeAtom,typeAnswer] at accepted
@@ -265,8 +599,7 @@ private theorem returnNumber_fits (accepted : TypingStage.Valid p (.ret (.num n 
   unfold TypingStage.Valid at accepted
   obtain ⟨_,_,typed⟩ := Build.stage_accept accepted.2
   obtain ⟨_,_,ret⟩ := Build.stage_accept typed
-  obtain ⟨_,literal,_⟩ := Build.stage_accept ret
-  exact number_fits literal
+  exact number_fits (typedReturnStep ret)
 
 private theorem savedLiteralReturn {T L : Type} [DecidableEq T] (K : Logic T L)
     (laws : LogicLaws K) (w : World) (primitive : Ty) (literal : Const) (x : String)

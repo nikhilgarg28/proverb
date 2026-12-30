@@ -347,13 +347,13 @@ def typeAnswer (p : String) (input : TypeInput) (part : String) (checks : List S
     | none => RuleSite.silent .typing p part
 
 def typeCall (w : World) (p f : String) (args : List (Mode × Option Ty)) : Build Ty :=
-  do
-    let some sig := w.functions.lookup f
-      | return ← .blocked (atType p "mod.names.lookup") "mod.names.lookup"
-    let result ← typeAnswer p ⟨.call f args,w,[],true⟩ "call result type" ["argument modes and types"]
-    if !sig.needs.isEmpty then
-      return ← .blocked (atType p "fn.contract.discharge") "fn.contract.discharge"
-    return result
+  match w.functions.lookup f with
+  | none => .blocked (atType p "mod.names.lookup") "mod.names.lookup"
+  | some sig =>
+    Build.stage (typeAnswer p ⟨.call f args,w,[],true⟩ "call result type" ["argument modes and types"])
+      fun result =>
+        if sig.needs.isEmpty then pure result
+        else .blocked (atType p "fn.contract.discharge") "fn.contract.discharge"
 
 def typeAtom (w : World) (env : Names) (p : String) (a : Atom) : Build Ty := do
   let here : TypeInput := {node := .atom a, world := w, locals := env}
@@ -390,9 +390,10 @@ def typeNode (implicit : List String) (w : World) (r : Ty) (p : String) (layer :
   | .implicitReturn => if implicit.contains p then check (some .unit) (some r) else pure ()
   | .afterTerminal t k => t env; k env
   | .ret a => Build.stage (typeAtom w env p a) fun t => check (some t) (some r)
-  | .bind x a k => k ((x,← typeAtom w env p a)::env)
+  | .bind x a k => Build.stage (typeAtom w env p a) fun t => k ((x,t)::env)
   | .call f x k =>
-    ignored (← typeCall w p f [(.val,env.lookup x)]) false
+    Build.stage (typeCall w p f [(.val,env.lookup x)]) fun t =>
+    Build.stage (ignored t false) fun () =>
     k env
   | .elements f x i j k =>
     check (env.lookup i) (some Ty.word)
@@ -620,7 +621,11 @@ def representableLengths : Ty → Bool
   | .array elem n => decide (n < 2^64) && representableLengths elem
   | _ => true
 
-def typingDeclarations (p : Input) (rules := typingRules) : Build Unit := do
+def functionHeader (h : Header) : Build Unit :=
+  if h.finalEquals.isEmpty then pure ()
+  else .blocked (atType "declarations" "fn.contract.final") "function gives outside fragment"
+
+def typingDeclarations (p : Input) (rules := typingRules) : Build Unit := Build.stage (functionHeader p.header) fun () => do
   typeCheck "declarations" {node := .declarations,world := p.world} ["distinct declarations","finite inline records"] rules
   if !knownDeclarations p.world || !knownType p.world p.header.result ||
       !(p.header.params.all fun (_,_,t) => knownType p.world t) then

@@ -55,6 +55,11 @@ example : candidateStatus inferred (.ret (.num 7 32 true)) =
 example : candidateStatus {inferred with header := {params := []}} (.ret (.num 7 32 true)) =
     some (.gap "integer inference") := rfl
 
+private def unsupportedGives : Input :=
+  ⟨{}, {params := [("x",.mut,.bool)],finalEquals := [("x","x")]}, .ret .unit⟩
+
+example : checkedStatus unsupportedGives = some (.gap "function gives outside fragment") := rfl
+
 private def pickedSeven : Selected Term SortOf :=
   ⟨.int 32 false false,.const (.int 7 32 false false),.value (.int 7 32 false false),
     initial logic localInput.header,none⟩
