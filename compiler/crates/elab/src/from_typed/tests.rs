@@ -3290,6 +3290,7 @@ fn logical_types_are_inductive_types() {
         p.inductives.to_vec()[c::prelude().inductives.len()..],
         vec![
             Inductive {
+                group: vec![],
                 level_params: 0,
                 name: "app::Credits".into(),
                 params: 0,
@@ -3301,6 +3302,7 @@ fn logical_types_are_inductive_types() {
                 after: None,
             },
             Inductive {
+                group: vec![],
                 level_params: 1,
                 name: "app::Opt".into(),
                 params: 1,
@@ -4399,6 +4401,7 @@ fn recursive_proposition_helpers_preserve_level_parameters() {
     let sort = c::TmTree::Sort { u: Level::param(0) };
     let holds = |i| app(at_levels("Holds", [Level::param(0)]), bound(i));
     let family = Inductive {
+        group: vec![],
         name: "Holds".into(),
         level_params: 1,
         params: 1,
@@ -4519,6 +4522,7 @@ fn a_holding_has_one_model_with_a_level_for_its_stake_but_none_for_its_issuer() 
         params: ["S", "K"].map(c::kernel::model_name).to_vec(),
         numbers: Default::default(),
         snapshots: Default::default(),
+        nested: false,
         ctors: vec![("mk".into(), vec![("_seal".into(), c::tree::unit_ty())])],
     };
     env.models.insert(path.into(), model.clone());

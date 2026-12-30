@@ -1,0 +1,12 @@
+{
+  "question": "Can a contradiction introduced by an implication premise close its hypothetical case?",
+  "spec": [
+    "logic.hole.fact"
+  ],
+  "rfc": "0202",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "logic fn a(p: Prop, q: Prop, np: @(!p)) -> @(p ==> q) { _ }\n"
+  }
+}

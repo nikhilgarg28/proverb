@@ -69,6 +69,51 @@ fn the_error_names_what_keeps_the_type_out() {
     }
 }
 
+/// The same of types that contain each other (`types.group.snapshot`): the
+/// type at fault may be another than the one whose field holds it.
+#[test]
+fn the_error_names_what_keeps_a_group_out() {
+    for (types, why) in [
+        (
+            "#[derive(!Discard)]\nstruct T { value: u32, first: Option<Box<Entry<u32>, Malloc>> }
+             #[derive(!Discard)]\nstruct Entry<A> { tag: A, of: [Option<Box<T, Malloc>>; 2] }",
+            "`T` has no value in proofs, because its field `first` names `Entry` at other arguments",
+        ),
+        (
+            "#[derive(!Discard)]\nstruct T { value: u32, all: [Option<Box<Entry, Malloc>>; 2] }
+             #[derive(!Discard)]\nstruct Entry { of: Option<Box<T, Malloc>> }",
+            "`T` has no value in proofs, because its field `all` holds `Entry` in an array",
+        ),
+        (
+            "#[derive(!Discard)]\nstruct T { value: u32, first: Option<Box<Entry, Malloc>> }
+             #[derive(!Discard)]\nstruct Entry { of: Option<Box<T, Malloc>>, run: fn(Option<T>) -> u32 }",
+            "`Entry` has no value in proofs, because its field `run` holds `T` in a function",
+        ),
+    ] {
+        let fact = "fn f(t: &T) -> (v: u32) gives(@(v === t.value)) { t.value }";
+        says(&format!("{types}\n{fact}"), why);
+    }
+}
+
+#[test]
+fn a_proof_field_about_the_other_types_of_a_group_is_refused() {
+    let dir = |field: &str| {
+        format!(
+            "#[derive(!Discard)]
+             struct Dir {{ n: u32, first: Option<Box<Entry, Malloc>>, same: {field} }}
+             #[derive(!Discard)]\nstruct Entry {{ of: Option<Box<Dir, Malloc>> }}"
+        )
+    };
+    says(
+        &dir("@(first === None)"),
+        "`same` is about parts that contain `Dir` itself",
+    );
+    says(
+        &dir("@(forall |e: Snap<Entry>| e === e)"),
+        "`same` is about `Entry`, which contains `Dir`",
+    );
+}
+
 /// A pointer to such a type, or a body that states nothing about its
 /// value, is no fact about it.
 #[test]

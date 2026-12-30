@@ -887,6 +887,13 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         catalog.require(self.reader, self.sigs, &self.needs)?;
         Ok(catalog)
     }
+    /// The same without a check of what implementations define: for a query
+    /// whose answer is an error of one of those.
+    fn finish_unchecked(&self) -> Result<&'a Catalog> {
+        let catalog = &self.sigs.solver;
+        catalog.require_unchecked(self.reader, self.sigs, &self.needs)?;
+        Ok(catalog)
+    }
 }
 /// The parameters that a type is written over, with what is assumed of them.
 #[derive(Clone, Copy)]
@@ -2038,17 +2045,22 @@ pub(crate) fn associated_value_classes(
         bounds: b.bounds(assumed, false)?,
     };
     let t = b.encode(ty, false)?;
-    // A definition that lacks a class makes every question that needs it
-    // unanswerable, this one too where the type leads back to it. It is
-    // still what this one is about.
-    let known = b.finish();
-    let mut env = Environment::new(&sigs.solver, &context);
-    let missing = missing_class(&mut env, &t, asked);
-    match (known, missing) {
-        (Ok(_), missing) => missing,
-        (_, Ok(Some(class @ (Class::Copy | Class::Discard)))) => Ok(Some(class)),
-        (Err(e), _) => Err(e),
-    }
+    let checked = b
+        .finish()
+        .and_then(|catalog| missing_class(&mut Environment::new(catalog, &context), &t, asked));
+    // The value may lead back to this implementation (`struct Node { next:
+    // Option<Box<<Tree as Syntax>::Child, A>> }` as its `Child`), which is
+    // valid only if the value has its classes.
+    checked.or_else(|_| {
+        let mut env = Environment::new(b.finish_unchecked()?, &context);
+        let missing = missing_class(&mut env, &t, asked)?;
+        // that it leads back at ever larger types is an error of its own
+        // (`gen.recursion`), and says nothing of its classes
+        if env.too_large() {
+            return Err("the value leads to ever larger types".into());
+        }
+        Ok(missing)
+    })
 }
 
 /// Whether `ty`, the default of a declaration's parameter `index`, meets

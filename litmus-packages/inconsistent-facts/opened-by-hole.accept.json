@@ -1,0 +1,13 @@
+{
+  "question": "Can proof search discard its own impossible disjunct and retain implication introduction?",
+  "spec": [
+    "logic.hole.fact",
+    "logic.hole.ruled-out"
+  ],
+  "rfc": "0202",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "logic fn surviving(p: Prop, q: Prop, either: @(p || q), np: @(!p)) -> @(q) {\n    _\n}\n\nlogic fn denied_premise(p: Prop, q: Prop, np: @(!p)) -> @(p ==> q) {\n    _\n}\n"
+  }
+}
