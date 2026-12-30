@@ -1,3 +1,5 @@
+//~ exit 42
+
 struct Entry {
     value: u32,
 }
