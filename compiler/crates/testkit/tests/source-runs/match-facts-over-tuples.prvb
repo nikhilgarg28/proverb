@@ -2,6 +2,7 @@
 // A fact by `match` is read at the variant that an arm fixes, where the
 // variant holds a tuple: its parts are the fields of that tuple.
 use std::logical::{List, snapshots};
+use std::ops::unreachable;
 
 prop Full(xs: List<Snap<u32>>, key: Nat) { Here => { true } }
 
@@ -18,7 +19,7 @@ fn insert(slots: &mut [u32], key: u32) -> (r: Result<u32, (u32, u32)>)
 fn with_room(slots: &mut [u32], key: u32, room: @(!Full(snapshots(snap!(slots)), key))) -> u32 {
     match insert(&mut slots, key) {
         Ok(_) => 1,
-        Err(_) => { std::ops::unreachable(room(_)) }
+        Err(_) => { unreachable(room(_)) }
     }
 }
 
@@ -46,7 +47,7 @@ fn nested(key: u32) -> (r: Result<u32, (u32, (u32, bool))>)
 
 fn of_nested(key: u32) -> u32 {
     match nested(key) {
-        Ok(_) => { std::ops::unreachable(_) }
+        Ok(_) => { unreachable(_) }
         Err((k, (n, b))) => {
             let _parts: @(n <= k && b === true) = _;
             k
