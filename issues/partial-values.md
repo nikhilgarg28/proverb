@@ -74,7 +74,7 @@ What the owner chose, and what follows from calling the design ready:
 
 - `Slot`'s two variants, `Grant`, and the rest of main's heap. The heap needs no
   new permission: `Grant<Partial<T>, ..>` describes a partly built object.
-- The trusted core. Step 6 adds two trusted lemmas to `std`, and no conversion rule. Do not port the special
+- The trusted core. Step 6 adds one trusted function to `std`, and no conversion rule. Do not port the special
   `finish` of PR 233, its `Fullness` relation or its heap code.
 - PR 994's own rules. If one of them stands in the way, stop and say so there.
 - The files that the work on proofs about arrays changes: `core/src/proof_kernel*`,
@@ -180,13 +180,12 @@ rejected with an error that names the field; and a helper that takes
 
 Waits for: PR 994, and the accepted RFC.
 
-The one step that adds something trusted: two lemmas in `std::partial`, as
-`partial.slot.convert` of RFC 0216 writes them, and the use of them in the library
-strategy for `reinterprets`. The core gets no conversion rule.
-The compiler does not accept a trusted `logic fn` yet: it has to assume what such a
-function promises, only in `std`. If PR 994 turns out not to allow
-a trusted lemma of `std` to give such a proof, stop and say so. First the statement
-and its proof in Lean, then the lemmas. A `Slot<T>` known to be `Init(x)` converts to `x`; `x` always
+The one step that adds something trusted: the erased function
+`slot_image` in `std::partial`, as `partial.slot.convert` of RFC 0216 writes it. The
+core gets no conversion rule. `witness` of RFC 0205 is the model for such a function,
+and is not built yet either. If PR 994 turns out not to take proofs from such a
+function, stop and say so. First the statement
+and its proof in Lean, then the function. A `Slot<T>` known to be `Init(x)` converts to `x`; `x` always
 converts to `Init(x)`. The compiler must also know that `Slot<T>` and `T` have the
 same size and alignment for a generic `T`, and that a derived partial struct has
 the field order of its original.
