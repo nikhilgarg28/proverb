@@ -12,8 +12,9 @@ On acceptance these rules make an exception to rules that stand elsewhere:
 | `layout.order` | The struct that `partial.derive` declares takes the order of the original (`partial.derive.layout`) |
 | `types.class.discard.fields`, `values.drop.fields` | That struct may have a field that is not `Discard` without saying so (`partial.drop`) |
 | `types.class.discard.param` | `Slot<T>` is `Discard` as `partial.slot.discard` says, not wherever `T` is. Other unions stay as they are |
+| The array form `[o; n]` of chapter 13 | With `Slot::Uninit` or `T::uninit()` for `o`, the element need not be `Copy`, and `T::uninit()` is called for each (`partial.slot.repeat`) |
 | `ops.union`, `values.drop.union` | A slot that is `Discard` can be let go and assigned over with its variant unknown (`partial.drop`) |
-| `values.drop.discard` | A derived partial struct, or an array of slots or of partial values, is let go as `partial.drop` says. For slots known to be `Uninit` that does what `forget_empty` does (`mem.inline.forget`) |
+| `values.drop.discard` | A derived partial struct, or an array of slots or of such structs, is let go as `partial.drop` says. For slots known to be `Uninit` that does what `forget_empty` does (`mem.inline.forget`) |
 | `gen.derive` | `Partible` is derived by the compiler, as `Copy` is, and not from a shape |
 
 r[partial.slot]
@@ -24,7 +25,8 @@ a `&mut` loan ends, `s` is `Init` of what it left. `s.take()` requires `Init(x)`
 gives `x` and leaves `Uninit`.
 
 r[partial.slot.discard]
-`Slot<T>` is `Discard` exactly where letting a `T` go does nothing. So a slot of a type
+`Slot<T>` is `Discard` exactly where `T` is `Discard` and letting a `T` go runs no
+destructor, of its own or of a part. So a slot of a type
 with a destructor can't be given to code that lets go of any `Discard` value.
 
 r[partial.slot.layout]
@@ -123,9 +125,10 @@ r[partial.drop]
 beside theirs. Wherever a value of that type is let go, at the end of a scope, by an
 assignment over it or by `let _ = p`, that is done field by
 field: a slot is let go where it is `Discard`, or known to be `Uninit`, or `Init` of a value
-that can be let go. An array of slots or of partial values, at any depth, is let go
-element by element in the same way, with one fact for all elements where they are
-not `Discard`.
+that can be let go. An array of slots or of such structs, or of arrays of them, is
+let go element by element in the same way, with one fact for all elements where they
+are not `Discard`. A `Partial` written by hand keeps the rules of its own type, as a
+field and as an element.
 
 r[partial.finish]
 `std::partial::finish<T>(p)` takes a `Partial<T>` with a proof of `T::full(p)` and
