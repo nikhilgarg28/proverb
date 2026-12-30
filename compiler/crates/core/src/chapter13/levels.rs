@@ -4,11 +4,18 @@ use super::check::Chk;
 use super::error::{CoreError, Rule};
 use super::kernel::{Kernel, lead};
 use super::lookup::declared;
-use super::{Ev, Ty, TyParam};
+use super::{Ev, LogicalTy, Ty, TyParam};
 use proverb_store::terms::Store;
 
 impl Kernel<'_> {
-    pub(super) fn evidence_levels_ok(&self, st: &mut Store, e: &Ev) -> bool {
+    /// The types that evidence puts in for an implementation's parameters
+    /// have the levels these ask for, under `l`, the context of the use.
+    pub(super) fn evidence_levels_ok(
+        &self,
+        st: &mut Store,
+        l: &[(String, LogicalTy)],
+        e: &Ev,
+    ) -> bool {
         let Ev::Impl {
             name, types, reqs, ..
         } = e
@@ -20,20 +27,11 @@ impl Kernel<'_> {
             // check diagnoses the missing implementation.
             return true;
         };
-        self.levels_ok(st, &i.indices, &i.type_params, types)
-            && reqs.iter().all(|r| self.evidence_levels_ok(st, r))
+        self.levels_ok(st, l, &i.type_params, types)
+            && reqs.iter().all(|r| self.evidence_levels_ok(st, l, r))
     }
 
-    pub(super) fn type_levels_ok(&self, st: &mut Store, t: &Ty) -> bool {
-        self.type_levels_in(st, t, &[])
-    }
-
-    pub(super) fn type_levels_in(
-        &self,
-        st: &mut Store,
-        t: &Ty,
-        l: &[(String, super::LogicalTy)],
-    ) -> bool {
+    pub(super) fn type_levels_in(&self, st: &mut Store, t: &Ty, l: &[(String, LogicalTy)]) -> bool {
         let p = self.program;
         match t {
             Ty::Named {
@@ -46,7 +44,7 @@ impl Kernel<'_> {
                     .map(|d| &d.type_params)
                     .or_else(|| declared(&p.enums, name).map(|d| &d.type_params));
                 params.is_none_or(|ps| self.levels_ok(st, l, ps, args))
-                    && evidence.0.iter().all(|e| self.evidence_levels_ok(st, e))
+                    && evidence.0.iter().all(|e| self.evidence_levels_ok(st, l, e))
                     && args.iter().all(|a| self.type_levels_in(st, a, l))
             }
             Ty::Assoc {
@@ -58,7 +56,7 @@ impl Kernel<'_> {
                 declared(&p.traits, r#trait).is_none_or(|t| {
                     let ps = lead(st, t);
                     self.levels_ok(st, l, &ps, args)
-                }) && evidence.0.iter().all(|e| self.evidence_levels_ok(st, e))
+                }) && evidence.0.iter().all(|e| self.evidence_levels_ok(st, l, e))
                     && args.iter().all(|a| self.type_levels_in(st, a, l))
             }
             Ty::Ptr { target: t } | Ty::Slice { elem: t } | Ty::Array { elem: t, .. } => {
@@ -80,11 +78,14 @@ impl Kernel<'_> {
         }
     }
 
+    /// The bounds of a declaration's type parameters `ps`, and the types
+    /// `ts`, read under its logical parameters `l`.
     pub(super) fn declaration_levels<'a>(
         &self,
         st: &mut Store,
         name: &str,
         ps: &'a [TyParam],
+        l: &[(String, LogicalTy)],
         ts: impl IntoIterator<Item = &'a Ty>,
     ) -> Chk<()> {
         let under = self.scoped(ps.to_vec());
@@ -93,7 +94,7 @@ impl Kernel<'_> {
             .iter()
             .flat_map(|p| &p.bounds)
             .flat_map(|b| b.args.iter().chain(b.bindings.iter().map(|(_, t)| t)));
-        if !bounds.chain(ts).all(|t| under.type_levels_ok(st, t)) {
+        if !bounds.chain(ts).all(|t| under.type_levels_in(st, t, l)) {
             return Err(bad("an argument of a type has the wrong level"));
         }
         for q in ps {
@@ -105,11 +106,11 @@ impl Kernel<'_> {
                 let args: Vec<_> = std::iter::once(q.arg())
                     .chain(b.args.iter().cloned())
                     .collect();
-                if !under.levels_ok(st, &[], &params, &args) {
+                if !under.levels_ok(st, l, &params, &args) {
                     return Err(bad("a trait argument has the wrong level"));
                 }
                 for (n, u) in &b.bindings {
-                    if !under.type_level_ok(st, &[], u, t.marked_assocs.contains(n)) {
+                    if !under.type_level_ok(st, l, u, t.marked_assocs.contains(n)) {
                         return Err(bad("a fixed associated type has the wrong level"));
                     }
                 }
