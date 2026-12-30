@@ -5823,6 +5823,83 @@ logic fn collect_reads<T>(
     }
 }
 
+// Pair the list with its exact length in the array snapshot type.
+// This uses the same PSigma constructor as an array literal.
+#[attr(Lang { item: "array.of_snapshots" })]
+logic fn array_of<T: ?Discard, const N: usize>(
+    xs: List<Snap<T>>,
+    size: @(length(xs) === N),
+) -> Snap<[T; N]> {
+    ..
+}
+
+logic fn array_of_at<T, const N: usize>(
+    xs: List<Snap<T>>,
+    size: @(length(xs) === N),
+    i: Nat,
+    h: @(i < N),
+    k: @(i < length(xs)),
+) -> @(array_at<T, N>(array_of<T, N>(xs, size), i, h) === read_at(xs, i, k)) {
+    prove!(_) by |g: Goal| g.open(names!(array_at)).check()
+}
+
+// The fixed count is independent of the byte extent, including when
+// T has size zero. The layout premise covers the element even at N=0.
+pub logic fn valid_array_reads<T: TryFromBytes, const N: usize>(
+    b: List<Snap<u8>>,
+    valid: @(<[T; N] as TryFromBytes>::valid(b)),
+    ready: @(layout_fits<[T; N]>()),
+    complete: @(forall |bs: List<Snap<u8>>| T::valid(bs) ==> (exists |x: Snap<T>| T::reads(bs, x))),
+) -> @(exists |s: Snap<[T; N]>| <[T; N] as TryFromBytes>::reads(b, s)) {
+    let _shape = array_size<T, N>(ready);
+    let expand = prove!(
+        <[T; N] as TryFromBytes>::valid(b) ==> unfold!(<[T; N] as TryFromBytes>::valid(b))
+    ) by |g: Goal| g.open(names!(<[T; N] as TryFromBytes>::valid)).check();
+    let _open = expand(valid);
+    let each: @(
+        forall |i: Nat| i < N ==> T::valid(part(b, i * layout_size<T>(), layout_size<T>()))
+    ) = _;
+    let _count = logical::repeat_spec<Nat>(N, 0);
+    collect_reads<T>(
+        logical::repeat<Nat>(N, 0),
+        |i: Nat| |x: Snap<T>| T::reads(part(b, i * layout_size<T>(), layout_size<T>()), x),
+        |i: Nat| |lt: @(i < len(logical::repeat<Nat>(N, 0)))|
+            complete(part(b, i * layout_size<T>(), layout_size<T>()))(each(i)(_)),
+        exists |s: Snap<[T; N]>| <[T; N] as TryFromBytes>::reads(b, s),
+        |xs: List<Snap<T>>| |size: @(length(xs) === len(logical::repeat<Nat>(N, 0)))| |all| {
+            let n: @(length(xs) === N) = _;
+            let view = array_of<T, N>(xs, n);
+            let _items: @(
+                layout_size<[T; N]>() === N * layout_size<T>() ==>
+                    forall |i: Nat| forall |h: @(i < N)|
+                        T::reads(part(b, i * layout_size<T>(), layout_size<T>()), array_at<T, N>(view, i, h))
+            ) = |_layout| |i: Nat| |h: @(i < N)| {
+                let lt: @(i < length(xs)) = _;
+                let eq = array_of_at<T, N>(xs, n, i, h, lt);
+                subst(
+                    logical::sym(eq),
+                    |v: Snap<T>| T::reads(part(b, i * layout_size<T>(), layout_size<T>()), v),
+                    all(i)(lt),
+                )
+            };
+            let read = prove!(<[T; N] as TryFromBytes>::reads(b, view))
+                by |g: Goal| g.open(names!(<[T; N] as TryFromBytes>::reads)).check();
+            Exists::Witness(view) @ read
+        },
+    )
+}
+
+pub logic fn valid_unit_reads(b: List<Snap<u8>>, valid: @(<() as TryFromBytes>::valid(b))) -> @(
+    exists |x: Snap<()>| <() as TryFromBytes>::reads(b, x)
+) {
+    let size = prove!(<() as TryFromBytes>::valid(b) ==> len(b) === 0)
+        by |g: Goal| g.open(names!(<() as TryFromBytes>::valid, fits)).check();
+    let _empty = len_zero<Snap<u8>>(b, size(valid));
+    let read = prove!(<() as TryFromBytes>::reads(b, snap!(())))
+        by |g: Goal| g.open(names!(<() as TryFromBytes>::reads, <() as IntoBytes>::bytes)).check();
+    Exists::Witness(snap!(())) @ read
+}
+
 // Lift the element law to any representable slice. The element count
 // is an explicit bound. No proof supplies runtime length metadata.
 pub logic fn valid_slice_reads<T: TryFromBytes>(

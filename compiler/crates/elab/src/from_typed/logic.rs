@@ -11468,6 +11468,24 @@ impl Types<'_> {
                     },
                 )
             }
+            // An array has the same dependent pair as a slice, with
+            // the exact length equation in place of the upper bound.
+            // Use the declared result family and check the caller's
+            // proof by ordinary application of the kernel constructor.
+            (None, Some(item)) if item == "array.of_snapshots" => {
+                let (Some(("PSigma", [1, 0], args)), [xs, length]) =
+                    (super::trees::spine(&ret), domains.as_slice())
+                else {
+                    return unsupported(node, "an array snapshot without a list and its length");
+                };
+                let contents = t_::apps(
+                    t_::c("PSigma.mk", &[1, 0]),
+                    args.into_iter()
+                        .cloned()
+                        .chain([t_::bound(1), t_::bound(0)]),
+                );
+                t_::lam(xs.clone(), t_::lam(length.clone(), contents))
+            }
             // A slice snapshot is its list paired with the usize bound.
             // Build the pair with the caller's proof, checked by the
             // kernel against exactly the range that snapshots projects.
