@@ -57,10 +57,10 @@ pub use items::{
 pub use queries::ScopeEntry;
 pub use queries::unsupported_supertrait;
 pub use select::{Selected, check_selected, provisional_body};
-pub use values::data as const_data;
 pub use ty::{
     HIDDEN_COPY, HIDDEN_LINEAR, HIDDEN_LOCAL, HIDDEN_LOGICAL, IntTy, Kind, List, Std, Ty, View,
 };
+pub use values::data as const_data;
 
 use crate::ty::{FastMap, Store};
 use items::Reader;

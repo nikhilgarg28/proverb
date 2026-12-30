@@ -4,14 +4,25 @@
 use foundation::logical::Snap;
 
 #[derive(Model)]
-struct Point { x: u8, y: bool }
+struct Point {
+    x: u8,
+    y: bool,
+}
 
-logic fn point(p: Snap<Point>) -> @(<Point as Model>::model(p) === Point::model(p)) { _ }
-logic fn number(n: Snap<u8>) -> @(<u8 as Model>::model(n) === u8::model(n)) { _ }
+logic fn point(p: Snap<Point>) -> @(<Point as Model>::model(p) === Point::model(p)) {
+    _
+}
+
+logic fn number(n: Snap<u8>) -> @(<u8 as Model>::model(n) === u8::model(n)) {
+    _
+}
+
 logic fn pair(p: Snap<(u8, bool)>) -> @(
     <(u8, bool) as Model>::model(p) === <(u8, bool) as Model>::model(p)
 ) {
     _
 }
 
-fn main() -> u32 { 42 }
+fn main() -> u32 {
+    42
+}
