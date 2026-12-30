@@ -177,7 +177,10 @@ pub fn probes(
     let items = importing(resolved, concerns);
     let mut probes = Vec::new();
     let mut errors = Vec::new();
-    let values = callback_values(resolved, sigs);
+    let values = match items.is_empty() {
+        true => CallbackValues::new(),
+        false => callback_values(resolved, sigs, &items),
+    };
     for (index, source) in world.files.iter().enumerate() {
         let file = FileId(index as u32);
         if world.beside_std(file) {
@@ -914,12 +917,22 @@ impl Writer<'_> {
 /// that are not the name of a function, `Some` of one or `None`.
 type CallbackValues = HashMap<(ItemId, usize), Vec<(usize, Span)>>;
 
-fn callback_values(resolved: &Resolved, sigs: &proverb_types::Sigs) -> CallbackValues {
+fn callback_values(
+    resolved: &Resolved,
+    sigs: &proverb_types::Sigs,
+    items: &HashMap<(u32, u32), ItemId>,
+) -> CallbackValues {
     let world = &resolved.world;
+    let beside_blocks: std::collections::HashSet<ItemId> = items.values().copied().collect();
     let mut out = CallbackValues::new();
     for (index, source) in world.files.iter().enumerate() {
         let file = FileId(index as u32);
         if world.beside_std(file) {
+            continue;
+        }
+        // Another file calls no imported function.
+        let of = |def: &Def| matches!(def, Def::Item(id) if beside_blocks.contains(id));
+        if !resolved.files[index].uses.iter().any(|u| of(&u.def)) {
             continue;
         }
         let uses: HashMap<u32, Def> = resolved.files[index]

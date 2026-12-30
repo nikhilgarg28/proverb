@@ -6,7 +6,7 @@
   "rfc": "0012",
   "entry": "app",
   "files": {
-    "app/main.prvb": "trait Same { fn same(&self, other: &Self) -> bool; }\n\nfn bad(d: &Any<|S: Same| -> Box<S>>) -> bool {\n    let Any::<A>(a) = d;\n    let Any::<B>(b) = d;\n    a.same(&*b)\n}\n"
+    "app/main.prvb": "trait Same { fn same(&self, other: &Self) -> bool; }\n\nfn bad(d: &Any<|S: Same| -> Box<S>>) -> bool {\n    let Any::<A>(a) = d;\n    let Any::<B>(b) = d;\n    a.same(&b.*)\n}\n"
   },
   "error": {
     "path": "app/main.prvb",

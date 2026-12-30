@@ -61,7 +61,7 @@ pub enum FailedBinding {
 }
 
 mod fork;
-use fork::{ForkMap, ForkTable};
+use fork::{ForkMap, ForkTable, Share};
 mod definitions;
 pub use definitions::Definitions;
 
@@ -3110,15 +3110,24 @@ impl CheckedLogicEnv {
     /// Put the tables where all forks made from now on read them, but for the
     /// few entries that were added since the last time.
     pub fn share(&mut self) {
+        self.share_tables(Share::Many);
+    }
+
+    /// The same for all entries: a session forks this for each edit.
+    pub(crate) fn settle(&mut self) {
+        self.share_tables(Share::All);
+    }
+
+    fn share_tables(&mut self, which: Share) {
         let k = &mut self.kernel;
-        k.names.share();
-        k.numerals.share();
-        k.needs.share();
-        k.definitions.share();
-        k.inductives.share();
-        k.inductive_types.share();
-        k.ctor_of.share();
-        k.primitive_types.share();
+        k.names.share(which);
+        k.numerals.share(which);
+        k.needs.share(which);
+        k.definitions.share(which);
+        k.inductives.share(which);
+        k.inductive_types.share(which);
+        k.ctor_of.share(which);
+        k.primitive_types.share(which);
     }
 
     fn copy_admitted(&self, kernel: &mut Kernel, d: &Definition) {

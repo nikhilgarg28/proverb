@@ -242,6 +242,32 @@ def Fields.anyVar (p : String → Bool) : Fields → Bool
 end
 
 mutual
+/-- Part of the term stands for something that has no term. -/
+def KTm.anyUnrepresented : KTm → Bool
+  | .unrepresented _ => true
+  | .app f a => f.anyUnrepresented || a.anyUnrepresented
+  | .lam d b | .pi d b => d.anyUnrepresented || b.anyUnrepresented
+  | .letE A v b => A.anyUnrepresented || v.anyUnrepresented || b.anyUnrepresented
+  | .field t _ | .isBool t _ => t.anyUnrepresented
+  | .setField t _ v => t.anyUnrepresented || v.anyUnrepresented
+  | .record s vs | .variant s _ vs => s.anyUnrepresented || vs.anyUnrepresented
+  | .shapeTy s => s.anyUnrepresented
+  | .cases s t R _ arms => s.anyUnrepresented || t.anyUnrepresented || R.anyUnrepresented || arms.anyUnrepresented
+  | .model t R => t.anyUnrepresented || R.anyUnrepresented
+  | _ => false
+def KTms.anyUnrepresented : KTms → Bool
+  | .nil => false
+  | .cons t rest => t.anyUnrepresented || rest.anyUnrepresented
+def Shape.anyUnrepresented : Shape → Bool
+  | .scalar A | .proof A => A.anyUnrepresented
+  | .record _ fs => fs.anyUnrepresented
+  | .named _ as => as.anyUnrepresented
+def Fields.anyUnrepresented : Fields → Bool
+  | .nil => false
+  | .cons _ s rest => s.anyUnrepresented || rest.anyUnrepresented
+end
+
+mutual
 /-- The constants the term writes, each occurrence counted. -/
 def KTm.constCount : KTm → Nat
   | .const .. => 1
@@ -1978,6 +2004,14 @@ def Shape.asType : Shape → KTm
   | .scalar A | .proof A => A
   | s => .shapeTy s
 
+/-- The model type of a type argument: its model, else its snapshot type,
+else a stand-in, for a type that proofs can't describe, such as a function.
+No proposition speaks about a value of it. -/
+def modelOrStandIn (model : Option KTm) (shape : Option Shape) : KTm :=
+  match model with
+  | some m => m
+  | none => (shape.map Shape.asType).getD (.const "Nat" [])
+
 /-- The declaration with each field's mention of a field before it made
 the bound variable of that field (`Shape`), before any argument is put in
 for a parameter: an argument's variable is never taken for a field. -/
@@ -2610,7 +2644,7 @@ partial def bindingTerms (P : Program) (σ : List (String × Ty)) (ι : List (St
     | .logical A f => A.anyVar p || f.mentions "" (·.anyVar p) (·.anyVar p)
     | _ => false
   let image (T : Ty) : KTm := imageWith P (shapeWithin P fuel) T
-  let model (T : Ty) : KTm := (modelWithin P fuel T).getD (image T)
+  let model (T : Ty) : KTm := modelOrStandIn (modelWithin P fuel T) (shapeWithin P fuel T)
   let ofType (v : String) (T : Ty) : List (String × (Unit → KTm)) :=
     (v, fun _ => image T) :: (modelName v, fun _ => model T) ::
       (modelFnName v, fun _ => modelFnWith P (shapeWithin P fuel) (modelWithin P fuel) [] fuel T) ::
@@ -2732,7 +2766,7 @@ partial def normForm (P : Program) (seen : List Ty) : Form KTm KTy → Form KTm 
         let types := (typeParams.map (·.name)).zip ts
         let evs := evidenceFor typeParams es
         let image (T : Ty) : KTm := imageWith P (shapeWithin P fuel) T
-        let model (T : Ty) : KTm := (modelWithin P fuel T).getD (image T)
+        let model (T : Ty) : KTm := modelOrStandIn (modelWithin P fuel T) (shapeWithin P fuel T)
         let read (T : Ty) : KTm := modelFnWith P (shapeWithin P fuel) (modelWithin P fuel) [] fuel T
         let σ := typeTerms P image model read types typeParams evs ++
           (types.filter (!·.2.isConst)).map fun (a, T) => (modelName a, model T)
@@ -3335,7 +3369,7 @@ where
   value (Γ : Around) (A t : KTm) : KTm := apps (c "ExactType.Value") [Γ.type, Γ.close A, Γ.close t]
   number (n : KTm) : KTm := value {} (c "Nat") n
   image (T : Ty) : KTm := imageWith P (shapeWithin P fuel) T
-  model (T : Ty) : KTm := (modelWithin P fuel T).getD (image T)
+  model (T : Ty) : KTm := modelOrStandIn (modelWithin P fuel T) (shapeWithin P fuel T)
   read (T : Ty) : KTm := modelFnWith P (shapeWithin P fuel) (modelWithin P fuel) [] fuel T
   go (Γ : Around) (T : Ty) : KTm :=
     let T := normTy P T
@@ -3778,7 +3812,8 @@ partial def modelWithin (P : Program) : Nat → Ty → Option KTm
       let U := Us.getD i .never
       let s := shapeWithin P fuel U
       if s.any (·.boundBelow i 0) then none
-      let r := m.getD (imageWith P (shapeWithin P fuel) U)
+      -- a component with neither leaves the tuple with no model
+      let r ← m <|> s.map Shape.asType
       if r.boundBelow i 0 then none
       pure (toString i, r.drop i 0)
     some (.shapeTy (.record "()" (.ofList (parts.mapIdx fun j (f, r) => (f, .scalar (r.lift j 0))))))
@@ -3802,9 +3837,9 @@ def image (P : Program) (T : Ty) : KTm := imageWith P (shapeOfTy P fuel) T
 
 /-- The model type of a type argument, as a term; a type whose
 declaration names no model, or that holds one, is seen by its snapshot
-type. -/
+type, and one that has neither by a stand-in. -/
 def modelImage (P : Program) (T : Ty) : KTm :=
-  (modelOfTy P fuel T).getD (image P T)
+  modelOrStandIn (modelOfTy P fuel T) (shapeOfTy P fuel T)
 
 def modelFnF (P : Program) := modelFnWith P (shapeOfTy P fuel) (modelOfTy P fuel) []
 
@@ -4706,8 +4741,9 @@ def inferUnder (P : Program) (types : List Entry) (t : KTerm) : Except String KT
 
 /-- Check both images even for unused arguments. A proof type (Sort 0)
 counts as ordinary. Lowering and inference must succeed at either mark. -/
-def levelsOk (P : Program) (L : List (String × KTy)) (ps : List TyParam) (ts : List Ty) : Bool :=
+partial def levelsOk (P : Program) (L : List (String × KTy)) (ps : List TyParam) (ts : List Ty) : Bool :=
   Id.run do
+    let written := L
     let L := scopeContext P ++ L
     let (names, types) := telescope P.types L
     for (q, T) in ps.zip ts do
@@ -4722,15 +4758,23 @@ def levelsOk (P : Program) (L : List (String × KTy)) (ps : List TyParam) (ts : 
         if let some tr := P.traits.find? (·.name == n) then
           if tr.assocs.contains a && !tr.markedAssocs.contains a &&
               implementsTy P receiver n args then continue
-      -- A runtime type with no snapshot or model has no logical
-      -- argument. Any image supplied must still lower and type-check.
-      if (shapeOfTy P fuel T).isNone && (modelOfTy P fuel T).isNone then
-        match T with
-        | .fnPtr .. | .externFn .. => continue
-        | .named n .. =>
-          if P.structs.any (·.name == n) || P.enums.any (·.name == n) then continue
-        | _ => return false
-      for A in [image P T, modelImage P T] do
+      -- A function pointer, and what holds one, has no snapshot type, so no
+      -- term is given for it. The same goes for a model that would name one.
+      -- A tuple, an array and a slice then answer for their parts. The
+      -- arguments of a declared type are checked where it is written.
+      -- Any image supplied must still lower and type-check.
+      let snap := (shapeOfTy P fuel T).map Shape.asType
+      let model := (modelOfTy P fuel T).filter fun M => snap.isSome || !M.anyUnrepresented
+      if snap.isNone then
+        let parts := fun (Ts : List Ty) => levelsOk P written (Ts.map fun _ => q) Ts
+        let fits := match T with
+          | .fnPtr .. | .externFn .. => true
+          | .named n .. => P.structs.any (·.name == n) || P.enums.any (·.name == n)
+          | .tuple Ts .. => parts Ts
+          | .array U _ | .slice U => parts [U]
+          | _ => false
+        unless fits do return false
+      for A in snap.toList ++ model.toList do
         let .ok a := lower P.types L names [] A | return false
         let .ok (.sort u) := inferUnder P types a | return false
         unless q.anyLevel do

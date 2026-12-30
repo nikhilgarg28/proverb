@@ -337,6 +337,11 @@ fn chapter13_failure(e: &proverb_core::chapter13::error::CoreError) -> Failure {
             "a mutable argument is missing a value when this function returns",
             "Replace the moved value on every path before returning to the caller.",
         ),
+        Some(Cause::LentExclusively) => Failure::new(
+            307,
+            "conflicting borrows: this reads a place that is lent exclusively",
+            "Read it into a local first, or end the exclusive borrow before this.",
+        ),
         Some(Cause::MoveFromShared) => Failure::new(
             crate::codes::MOVED_FROM_SHARED.0,
             "a value cannot be moved through a shared borrow",
@@ -443,6 +448,11 @@ fn chapter13_failure(e: &proverb_core::chapter13::error::CoreError) -> Failure {
             200,
             "the logical indices of this record do not match the required type",
             "Check the index arguments on the record, the binding and the function signature.",
+        ),
+        Some(Cause::PointerProofs) => Failure::new(
+            200,
+            "the pointer's type does not state the same proofs as the function's",
+            "Write the propositions in the `needs` and `gives` of the pointer type as the function has them.",
         ),
         Some(Cause::PermissionType) => Failure::new(
             200,

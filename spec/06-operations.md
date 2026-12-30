@@ -102,6 +102,32 @@ that every other valid index stays valid and observes the same value
 when the loan ends. A type that maps unequal indices to the same
 writable element cannot in general provide this guarantee.
 
+r[ops.assign.order]
+An assignment `p = e;` and a compound assignment such as `p += e;` evaluate
+`e` first. Then the indices in `p` and the arguments of calls in it are
+evaluated from left to right, each one completely, with the calls and steps
+inside it. After them the calls and the steps of `p` itself are made
+([ops.deref](148-proposed-deref.md)). A compound assignment reads `p` last,
+once, right before it writes it. So `e` may write what `p` names, and `p` then
+has the new value. Where the operator of a compound assignment is a trait's
+method, `p` is lent to the method at that point instead.
+
+Every use of a place in `p` comes after `e`, so it is an error where `e` has
+moved that place away and not filled it again. A plain assignment to a local or
+a field that `e` moved out fills it
+([values.open.assign](03-values-and-places.md)). Where `e` doesn't finish, as
+with `return` or `break`, nothing in `p` is evaluated and nothing is written.
+Both operands of a plain operator are still evaluated from left to right.
+
+```
+let mut x = 40u32;
+x += { x = 100; 2 };                // x is 102: the right side runs first, and then x is read
+let mut i = 0usize;
+let mut a = [1u32, 2];
+a[i] += { i = 1; 5 };               // a is [1, 7]: `i` is read after the right side has written it
+let y = x + { x = 0; 1 };           // y is 103: the left operand is read first
+```
+
 r[ops.deref]
 Dereference is prefix `*r`, for a type that implements `Deref`.
 

@@ -31,7 +31,7 @@ use std::collections::BTreeMap;
 use std::ops::Range;
 use std::rc::Rc;
 
-use c::terms::{Terms, TmIds, View, mk};
+use c::terms::{ShapeView, Terms, TmIds, View, mk};
 use num_bigint::BigInt;
 use num_traits::Zero;
 use proverb_core::chapter13 as c;
@@ -1145,16 +1145,49 @@ pub(super) fn projected(k: &c::kernel::Kernel<'_>, st: &mut Store, t: Tm) -> Opt
             }
             let mut case = args[params + 1 + j];
             for field in &fields[params..] {
-                let View::Lam { body, .. } = st.tm_view(case) else {
+                let View::Lam { domain, body } = st.tm_view(case) else {
                     return None;
                 };
-                case = c::terms::instantiate(st, body, *field);
+                let field = as_typed(st, domain, *field);
+                case = c::terms::instantiate(st, body, field);
             }
             case
         }
     };
     // what is read may be a function, and applied at once
     Some(mk::apps(st, read, args[by.of() + 1..].iter().copied()))
+}
+
+/// `value` as a value of the type `ty`. The kernel writes a tuple as nested
+/// pairs, and a term reads the fields only of a value whose type names them,
+/// so a tuple's pairs are written as its fields' values.
+fn as_typed(st: &mut Store, ty: Tm, value: Tm) -> Tm {
+    fn tuple(st: &mut Store, ty: Tm, value: Tm) -> Option<Tm> {
+        let View::ShapeTy { s } = st.tm_view(ty) else {
+            return None;
+        };
+        let ShapeView::Record { fields, .. } = st.shape_view(s) else {
+            return None;
+        };
+        let (mut values, mut pairs) = (vec![], value);
+        for (_, field) in st.parts_items(fields) {
+            let ("PSigma.mk", args) = spine(st, pairs)? else {
+                return None;
+            };
+            let [_, _, first, rest] = args[..] else {
+                return None;
+            };
+            let ty = mk::shape_ty(st, field);
+            // a type that names a field before it keeps its value's pairs
+            values.push(match term::has_loose(st, ty) {
+                true => first,
+                false => as_typed(st, ty, first),
+            });
+            pairs = rest;
+        }
+        Some(mk::record(st, s, &values))
+    }
+    tuple(st, ty, value).unwrap_or(value)
 }
 
 /// What the variable `x` is defined as, where its definition is a path:
