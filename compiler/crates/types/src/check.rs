@@ -10606,6 +10606,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.unchecked_args(args);
                 return self.error_ty();
             }
+            if let Some(fid) = self.built_in_model(receiver, &name) {
+                return self.call_trait_member(n, last, fid, args, &[receiver]);
+            }
             let selected = match self.kind(receiver) {
                 Kind::Adt(id, _) => self.find_method(id, &name, last, true, Some(receiver)),
                 Kind::Slice(_) | Kind::Array(..) => self
@@ -10694,17 +10697,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 _ => IntTy::from_name(primitive).map(Kind::Int),
             }
         {
-            let own = self
-                .cx
-                .sigs
-                .primitive_methods
-                .get(&kind)
-                .is_some_and(|m| m.contains_key(name.as_str()));
-            if matches!(kind, Kind::Int(_))
-                && !own
-                && let Some(fid) = self.model_member(&name)
-            {
-                let receiver = self.mk(kind);
+            let receiver = self.mk(kind);
+            if let Some(fid) = self.built_in_model(receiver, &name) {
                 return self.call_trait_member(n, last, fid, args, &[receiver]);
             }
             return match self.find_primitive_method(kind, primitive, &name, last, true) {
@@ -11180,6 +11174,18 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .iter()
             .find(|f| self.cx.sigs.fns[f.0 as usize].name == name.text(self.text))
             .copied();
+        // every type has a model (`types.logical.model`)
+        if Some(interface) == self.cx.sigs.model_trait
+            && self.known_exactly(receiver)
+            && let Some(declared) = self.built_in_model(receiver, name.text(self.text))
+        {
+            return Some(QualifiedMember {
+                name,
+                declared,
+                actual,
+                implementation: None,
+            });
+        }
         if explicit && let Some(declared) = member {
             return Some(QualifiedMember {
                 name,
@@ -11353,6 +11359,21 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .iter()
             .copied()
             .find(|f| sigs.fns[f.0 as usize].name == name)
+    }
+
+    /// The same for a type that keeps the model built into the language:
+    /// no implementation of `Model` replaces it, and no function of its
+    /// own has the name.
+    fn built_in_model(&self, receiver: Ty, name: &str) -> Option<FnId> {
+        let member = self.model_member(name)?;
+        let sigs = self.cx.sigs;
+        let kind = self.kind(receiver);
+        let own = match kind {
+            Kind::Adt(id, _) => sigs.has_function(crate::associated::Root::Data(id), name),
+            _ => (sigs.primitive_methods.get(&kind.method_key()))
+                .is_some_and(|methods| methods.contains_key(name)),
+        };
+        (!own && !crate::projection::replaced_model(sigs, &self.tys, receiver)).then_some(member)
     }
 
     /// The member of one trait that several same-named methods each
