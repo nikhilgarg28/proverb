@@ -19,6 +19,7 @@
 //! The search is untrusted: the proof is checked before it is proposed, and
 //! again where the hole stands.
 
+mod bounding;
 mod certificate;
 mod eliminate;
 
@@ -27,6 +28,7 @@ use super::readings::{Readings, Scoped, reading};
 use super::term::{self, Along, Tm, bind_var, bool_const, is_const, konst, tm};
 use eliminate::Number;
 use std::collections::BTreeMap;
+use std::ops::Range;
 use std::rc::Rc;
 
 use c::terms::{Terms, TmIds, View, mk};
@@ -750,6 +752,7 @@ impl<'a, 'k> Scope<'a, 'k> {
         let premises = self.premises(st);
         let mut reached = Reached::default();
         let mut taken: Vec<Fact> = vec![];
+        let given = start.len();
         for f in start {
             reached.note_fact(&mut self.read.linear.named, st, f);
             taken.push(f);
@@ -760,9 +763,8 @@ impl<'a, 'k> Scope<'a, 'k> {
                 reached.note(&premise.atoms);
             }
         }
-        // The limit counts facts in scope. What an atom brings by itself is
-        // bounded by the limit on atoms.
-        let mut considered = 0;
+        // Where the facts of each premise are among those taken.
+        let mut considered = vec![];
         let mut rest: Vec<usize> = (0..premises.len()).collect();
         let mut done = 0;
         let mut ints: Vec<Tm> = vec![];
@@ -773,12 +775,10 @@ impl<'a, 'k> Scope<'a, 'k> {
                 for i in rest {
                     let premise = &premises[i];
                     if reached.any(&premise.atoms) {
-                        if considered == FACTS {
-                            return Err(GaveUp::Cap("facts", FACTS));
-                        }
-                        considered += 1;
                         reached.note(&premise.atoms);
+                        let from = taken.len();
                         taken.extend(premise.states.iter());
+                        considered.push(from..taken.len());
                         changed = true;
                     } else {
                         left.push(i);
@@ -812,6 +812,18 @@ impl<'a, 'k> Scope<'a, 'k> {
             self.left[i] = true;
         }
         self.reached.note(&reached.order);
+        if considered.len() <= FACTS && reached.order.len() <= ATOMS {
+            return Ok(taken);
+        }
+        // The limit counts facts in scope that can help. What an atom brings
+        // by itself is bounded by the limit on atoms.
+        let useful = bounding::useful(st, &mut self.read.linear.named, &taken, given);
+        let helping = |of: &&Range<usize>| useful[of.start..of.end].contains(&true);
+        if considered.iter().filter(helping).count() > FACTS {
+            return Err(GaveUp::Cap("facts", FACTS));
+        }
+        let mut useful = useful.into_iter();
+        taken.retain(|_| useful.next() == Some(true));
         Ok(taken)
     }
 

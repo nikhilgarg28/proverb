@@ -15,7 +15,7 @@
 use std::rc::Rc;
 
 use proverb_core::chapter13 as c;
-use proverb_core::chapter13::snaps::eliminates;
+use proverb_core::chapter13::snaps::{Eliminator, eliminates};
 use proverb_core::chapter13::terms::{Terms, TmIds, View, any_var, instantiate, mk};
 use proverb_store::fx::FxMap;
 use proverb_store::terms::Store;
@@ -216,7 +216,39 @@ impl Host<'_, '_> {
                     values.extend(gives.defines().map(|of| (*n, of.path)));
                 }
                 Gives::Definition(..) => opens.push(*n),
-                Gives::Lemma(rule) => lemmas.push((rule.says, rule.lemma)),
+                Gives::Lemma(rule) => {
+                    let start = lemmas.len();
+                    let st = &*self.logic.st;
+                    if let Some((name, head, us)) = rule.polymorphic_head(st) {
+                        let mut instances = vec![];
+                        let mut seen = FxMap::default();
+                        for root in
+                            std::iter::once(want).chain(l.iter().filter_map(|(_, p)| prop_of(p)))
+                        {
+                            super::super::term::any_part(st, root, &mut seen, &mut |t| {
+                                if matches!(st.tm_view(t), View::Const { .. })
+                                    && let Some((target, vs, _)) = spine(st, t)
+                                    && target == head
+                                    && vs.len() == us.len()
+                                    && !instances.contains(&vs)
+                                {
+                                    instances.push(vs);
+                                }
+                                false
+                            });
+                        }
+                        let name = name.to_owned();
+                        for vs in instances {
+                            let lemma = mk::c(self.logic.st, &name, &vs);
+                            if let Some(says) = self.logic.declared(lemma) {
+                                lemmas.push((says, lemma));
+                            }
+                        }
+                    }
+                    if start == lemmas.len() {
+                        lemmas.push((rule.says, rule.lemma));
+                    }
+                }
             }
         }
         let mut broad = Broad {
@@ -794,7 +826,9 @@ impl<'a, 'p> Broad<'_, 'a, 'p> {
         let gives = self.host.gives(name).ok()?;
         let st = &mut *self.host.logic.st;
         let (f, args) = mk::spine(st, t);
-        let of = gives.defines().find(|of| of.path == f)?;
+        let of = gives
+            .defines()
+            .find(|of| super::same_definition(st, of.path, f))?;
         of.opens?;
         // a call that gives a function may be applied at once
         let call = apps(st, f, args.get(..of.arity)?);
@@ -834,7 +868,16 @@ impl<'a, 'p> Broad<'_, 'a, 'p> {
                 }
                 for (mut set, age) in sets {
                     // a call of another type may have given a guess
-                    if loose && !self.typed(b, &rule.binders, &set) {
+                    // Structural matching erases levels. When a lemma
+                    // binds types, verify their sorts before making a
+                    // fact, even for an otherwise exact match.
+                    if (loose
+                        || rule
+                            .binders
+                            .iter()
+                            .any(|x| matches!(self.st().tm_view(x.ty), View::Sort { .. })))
+                        && !self.typed(b, &rule.binders, &set)
+                    {
                         continue;
                     }
                     set.sort_unstable();
@@ -1491,10 +1534,12 @@ impl<'a, 'p> Broad<'_, 'a, 'p> {
         let (at, x, y) = data_equation(logic.st, p)?;
         let ty = at.ty;
         let (of, params) = mk::spine(logic.st, ty);
-        let View::Const { name, .. } = logic.st.tm_view(of) else {
+        let View::Const { name, levels } = logic.st.tm_view(of) else {
             return None;
         };
         let of = logic.constructors(name)?;
+        let name = logic.st.name(name).to_owned();
+        let by = Eliminator::for_cases(logic.k.types(), logic.k.inductive(&name)?);
         let [(ctor, _)] = of.each.as_slice() else {
             return None;
         };
@@ -1504,22 +1549,27 @@ impl<'a, 'p> Broad<'_, 'a, 'p> {
             (true, false) => false,
             _ => return None,
         };
-        let make = konst(logic.st, ctor);
+        let levels = logic.st.items(levels).to_vec();
+        let make = mk::c(logic.st, ctor, &levels);
         let make = apps(logic.st, make, &params);
         // the types of the fields, none a proof or named by another's type
         let mut fields = vec![];
+        let mut sorts = vec![];
         let mut rest = logic.type_of(&b.l, make)?.0;
         while let Some((domain, body)) = pi(logic.st, rest) {
             if !closed(logic.st, domain) || logic.is_prop(&b.l, domain) {
                 return None;
             }
+            sorts.push(logic.k.sort_of(logic.st, &b.l, &domain)?);
             fields.push(domain);
             rest = body;
         }
+        if !sorts.iter().all(|&u| by.goes_into(u)) {
+            return None;
+        }
         let st = &mut *logic.st;
-        let rec = format!("{}.rec", st.name(name));
         let read = |st: &mut Store, level: u32, motive: Tm, arm: Tm, t: Tm| {
-            let rec = mk::c(st, &rec, &[level]);
+            let rec = by.at(st, &name, &levels, level);
             let rec = apps(st, rec, &params);
             let arm = fields.iter().rfold(arm, |arm, ty| mk::lam(st, *ty, arm));
             tm!(st, [rec motive arm t])
@@ -1529,7 +1579,7 @@ impl<'a, 'p> Broad<'_, 'a, 'p> {
             fields.iter().zip(0..).fold(make, |made, (of, i)| {
                 let arm = mk::bound(st, count - 1 - i);
                 let motive = mk::lam(st, ty, *of);
-                let field = read(st, 1, motive, arm, t);
+                let field = read(st, sorts[i as usize], motive, arm, t);
                 mk::app(st, made, field)
             })
         };
@@ -2045,7 +2095,12 @@ fn is_call(st: &Store, t: Tm) -> bool {
     };
     match st.tm_view(of) {
         View::Const { name, .. } => match st.name(name) {
-            "PSigma.fst" => of_field(st, t),
+            // The slice's list identifies its snapshot even when the
+            // surrounding map is a recursor and gives no trigger itself.
+            "PSigma.fst" => {
+                of_field(st, t)
+                    || matches!(args_of::<3>(st, t, "PSigma.fst"), Some([ty, _, _]) if head_const(st, ty) == Some("List"))
+            }
             "List.get" => arity(st, t) == 4,
             name if eliminates(name).is_some() => of_field(st, t),
             _ => is_value(st, of),

@@ -1,0 +1,13 @@
+{
+  "question": "Does each call of a recursion that waits keep a frame of its own, however deep it goes?",
+  "spec": [
+    "fiber.frame.grow"
+  ],
+  "rfc": "0175",
+  "issue": "issues/memory-of-a-waiting-fiber.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::sync::{Receiver, Stop};\n\n#[decreases(n)]\nfn last_first(inbox: &mut Receiver<u32>, n: u32) -> Result<u32, Stop> needs(&mut Suspend) {\n    if n == 0 { return Ok(0); }\n    let mine = [inbox.recv()?, n];\n    let deeper = last_first(&mut inbox, n - 1)?;\n    Ok(deeper.wrapping_add(mine[0]).wrapping_add(mine[1]))\n}\n"
+  }
+}

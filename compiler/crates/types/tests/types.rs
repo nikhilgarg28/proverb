@@ -26,6 +26,30 @@ fn bless() -> bool {
 }
 
 #[test]
+fn identity_integer_casts_have_no_proof_slot() {
+    let program = "
+        fn a(x: usize) -> usize { x as usize by _ }
+        fn b(x: isize) -> isize { x as isize by _ }
+        fn c(x: u32) -> u32 { x as u32 by _ }
+        fn d(x: i32) -> i32 { x as i32 by _ }
+        fn e(x: usize) -> usize { x as usize }
+        fn f(x: isize) -> isize { x as isize }
+        fn g(x: usize) -> isize { x as isize by _ }
+        fn h(x: isize) -> usize { x as usize by _ }
+        fn i(x: usize) -> u8 { x as u8 by _ }
+    ";
+    let resolved = resolve(PackageSource::from_example(program));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let checked = check(&resolved, 1);
+    let errors = checked.render(&resolved);
+    assert_eq!(checked.errors(), 4, "{errors}");
+    assert_eq!(errors.matches("error[P0323]").count(), 4, "{errors}");
+    for line in program.lines().skip(1).take(4) {
+        assert!(errors.contains(line.trim()), "{errors}");
+    }
+}
+
+#[test]
 fn unused_local_function_bodies_are_still_checked() {
     let resolved = resolve(PackageSource::from_example(
         "fn main() -> u32 { let x = { 0 }; fn unused() -> u32 { false } x }",
@@ -109,7 +133,11 @@ fn packages_check_as_recorded() {
         codes::SPEC_FIELDS,
         codes::SPEC_INCOMPLETE,
     ];
-    for code in codes::ALL.iter().filter(|c| !organized.contains(c)) {
+    // Found after the types are checked
+    // (`foreign_call_errors_survive_releasing_the_type_maps`).
+    let later = [codes::UNTRUSTED_FOREIGN];
+    let other = |c: &&_| !organized.contains(c) && !later.contains(c);
+    for code in codes::ALL.iter().filter(other) {
         assert!(seen.contains(code), "no case in tests/ui produces {code}");
     }
 }
@@ -228,7 +256,8 @@ fn everything_at(sources: &[PackageSource], threads: usize) -> Vec<u8> {
 /// What is found does not depend on how many threads look: resolution and
 /// type checking give byte-identical output at one thread and at many, for
 /// every test package and every litmus program, and for the standard
-/// library alone, the one case that checks its bodies.
+/// library alone, the one case that checks its bodies. Each case resolves
+/// the library again, so the litmus programs share a few.
 #[test]
 fn threads_do_not_change_what_is_found() {
     let mut cases: Vec<(String, Vec<PackageSource>)> = sorted(&here().join("tests/ui"))
@@ -242,13 +271,7 @@ fn threads_do_not_change_what_is_found() {
             (case.display().to_string(), sources)
         })
         .collect();
-    for path in litmus() {
-        let text = fs::read_to_string(&path).unwrap();
-        cases.push((
-            path.display().to_string(),
-            PackageSource::from_example(&text),
-        ));
-    }
+    cases.extend(fixture::together(&litmus()));
     cases.push(("the standard library".to_string(), Vec::new()));
     // the cases are independent: several at a time
     proverb_resolve::in_parallel(cases.len(), 0, |i| {
@@ -420,7 +443,7 @@ fn extern_diagnostics_preserve_the_reason_and_location_in_json() {
         (
             "extern fn f(x: u32) -> u32 needs(@(true)) { x }",
             "P0221",
-            "nonempty needs block",
+            "foreign code cannot give a proof",
         ),
         (
             "pub extern fn f(x: u32) -> u32 needs(..) { x }",
@@ -435,7 +458,7 @@ fn extern_diagnostics_preserve_the_reason_and_location_in_json() {
         (
             "#[derive(Copy)] extern enum Choice { A, B }",
             "P0222",
-            "not supported yet",
+            "names the type of its tag",
         ),
     ] {
         let resolved = resolve(PackageSource::from_example(text));
@@ -656,17 +679,22 @@ fn generic_call_requirements_are_checked_with_and_without_body_retention() {
 }
 
 /// What type checking finds, written out: errors, every type found, and
-/// the signatures.
+/// the signatures. The numbers of the types do not depend on the order in
+/// which they were made.
 fn found(resolved: &proverb_resolve::Resolved, checked: &proverb_types::Checked) -> Vec<u8> {
     let mut out = checked.render(resolved);
     out += &checked.dump(resolved);
+    let (sigs, mut numbered) = checked.sigs.renumbered();
     for body in checked.bodies.iter().flatten() {
-        let mut exprs: Vec<_> = body.exprs.iter().collect();
+        let mut exprs: Vec<_> = body.exprs.iter().map(|(e, t)| (*e, *t)).collect();
         exprs.sort();
+        let (nodes, types): (Vec<_>, Vec<_>) = exprs.into_iter().unzip();
+        let types = numbered(&body.local, &types);
+        let exprs: Vec<_> = nodes.into_iter().zip(types).collect();
         out += &format!("{exprs:?}\n");
     }
     let mut bytes = out.into_bytes();
-    bytes.extend(postcard::to_allocvec(checked.sigs.as_ref()).unwrap());
+    bytes.extend(postcard::to_allocvec(&sigs).unwrap());
     bytes
 }
 
@@ -859,114 +887,8 @@ fn a_private_measure_of_another_module_is_not_in_the_way() {
 }
 
 #[test]
-fn a_typed_caller_can_pull_an_outstanding_body_by_identity() {
-    use proverb_types::identity::Identities;
-    use proverb_work::{Priority, Requests};
-    use std::sync::Mutex;
-
-    let (std, types) = prefix();
-    let mut source = "fn first() -> u32 { last() }\n".to_owned();
-    for i in 0..100 {
-        source.push_str(&format!("fn unrelated{i}() -> u32 {{ 0u32 }}\n"));
-    }
-    source.push_str("fn last() -> u32 { 42u32 }");
-    let sources = PackageSource::from_example(&source);
-    let parsed = parse_all(&sources, 1);
-    let resolved = proverb_resolve::resolve_beside(std, sources, parsed, 1);
-    let target = proverb_target::Target::host();
-    let batch = proverb_types::check_beside_prefix(types, &resolved, 1, true, target);
-    let expected = proverb_types::typed_out::emit_all(&resolved, &batch);
-    let ids = Identities::new(&resolved.world, 1);
-    let key = |tree: &proverb_typed::TypedDecl| {
-        ids.of(proverb_resolve::FileId(tree.file), tree.node.0)
-            .unwrap()
-    };
-    let last = key(expected.last().unwrap().1.as_ref().unwrap());
-    for workers in [1, 4] {
-        let requests = Requests::default();
-        let ticket = Mutex::new(None);
-        let observed = Mutex::new(Vec::new());
-        let ready = |slot: proverb_types::ExportSlot, tree: &proverb_typed::TypedDecl| {
-            assert_eq!(key(tree), slot.key);
-            let path = tree.path_of(tree.path);
-            observed.lock().unwrap().push(path.to_owned());
-            if path == "example::first" {
-                let callees = slot.callees().collect::<Vec<_>>();
-                assert_eq!(callees, [last]);
-                *ticket.lock().unwrap() = Some(requests.request(callees[0], Priority::Blocking));
-            }
-        };
-        let stream = proverb_types::ExportRequests {
-            indexed: None,
-            priorities: Some(&requests),
-            ready: &ready,
-        };
-        let (checked, _) = stream.check(types, &resolved, workers, target, None);
-        let names = observed.into_inner().unwrap();
-        assert_eq!(names.len(), 102);
-        if workers == 1 {
-            assert_eq!(names[0], "example::first");
-            assert_eq!(names[1], "example::last");
-        }
-        assert_eq!(
-            proverb_types::typed_out::into_trees(&resolved, checked),
-            expected
-        );
-    }
-}
-
-#[test]
-fn direct_call_hints_follow_replay_and_retargeting() {
-    use proverb_types::{ExportRequests, identity::Identities};
-    use std::sync::Mutex;
-
-    let (std, types) = prefix();
-    let mut cache = Memory(Default::default(), Some(Default::default()));
-    for (name, resident_hits) in [("left", 0), ("left", 3), ("next", 2), ("left", 2)] {
-        let sources = PackageSource::from_example(&format!(
-            "fn left() -> u32 {{ 1u32 }}
-             fn next() -> u32 {{ 2u32 }}
-             fn root() -> u32 {{ let _ = {name}(); {name}() }}"
-        ));
-        let parsed = parse_all(&sources, 1);
-        let resolved = proverb_resolve::resolve_beside(std, sources, parsed, 1);
-        let ids = Identities::new(&resolved.world, 1);
-        let target = Mutex::new(None);
-        let hints = Mutex::new(Vec::new());
-        let stream = ExportRequests {
-            indexed: None,
-            priorities: None,
-            ready: &|slot, tree| {
-                let path = tree.path_of(tree.path);
-                if path == format!("example::{name}") {
-                    *target.lock().unwrap() =
-                        ids.of(proverb_resolve::FileId(tree.file), tree.node.0);
-                } else if path == "example::root" {
-                    hints.lock().unwrap().extend(slot.callees());
-                }
-            },
-        };
-        let (checked, reuse) = stream.check(
-            types,
-            &resolved,
-            4,
-            proverb_target::Target::host(),
-            Some((&cache, false)),
-        );
-        assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
-        assert_eq!(
-            hints.into_inner().unwrap(),
-            [target.into_inner().unwrap().unwrap(); 2]
-        );
-        cache.1 = reuse.resident;
-        assert_eq!(cache.1.as_ref().unwrap().hits, resident_hits);
-    }
-}
-
-#[test]
-fn every_client_declaration_can_be_requested_before_function_typing_finishes() {
-    use proverb_types::{ExportRequests, typed_out};
-    use proverb_work::{Priority, Requests};
+fn every_client_declaration_is_handed_over_once() {
+    use proverb_types::typed_out;
     use std::sync::Mutex;
 
     let (std, types) = prefix();
@@ -1002,31 +924,19 @@ fn every_client_declaration_can_be_requested_before_function_typing_finishes() {
     let keys: Vec<_> = typed.iter().map(|t| identity(t)).collect();
     let memory = Memory::default();
     let cached = Some((&memory as &dyn SourceCache, true));
-    let cases = [(1, 4, None), (4, 4, cached)]
-        .into_iter()
-        .chain((0..keys.len()).map(|i| (1, i, cached)));
-    for (workers, requested, cache) in cases {
-        let requests = Requests::default();
+    for (workers, cache) in [(1, None), (4, cached), (1, cached)] {
         let observed = Mutex::new(Vec::new());
-        let _ticket = requests.request(keys[requested], Priority::Blocking);
-        let stream = ExportRequests {
-            priorities: Some(&requests),
-            indexed: None,
-            ready: &|slot, tree| {
-                assert_eq!(slot.key, identity(tree));
-                assert!(slot.index < slot.capacity);
-                let i = keys.iter().position(|k| *k == slot.key).unwrap();
-                assert_eq!(slot.index, i);
-                assert_eq!(typed[i], tree);
-                observed.lock().unwrap().push(i);
-            },
+        let ready = |slot: proverb_types::ExportSlot, tree: &proverb_typed::TypedDecl| {
+            assert_eq!(slot.key, identity(tree));
+            assert!(slot.index < slot.capacity);
+            let i = keys.iter().position(|k| *k == slot.key).unwrap();
+            assert_eq!(slot.index, i);
+            assert_eq!(typed[i], tree);
+            observed.lock().unwrap().push(i);
         };
-        let (checked, _) = stream.check(types, &resolved, workers, target, cache);
-        assert_eq!(requests.dispatched(), 1, "job {requested}");
+        let (checked, _) =
+            proverb_types::check_and_stream(types, &resolved, workers, target, cache, &ready);
         let mut ids = observed.into_inner().unwrap();
-        if workers == 1 {
-            assert_eq!(ids.first(), Some(&requested));
-        }
         ids.sort_unstable();
         assert_eq!(ids, (0..typed.len()).collect::<Vec<_>>());
         assert_eq!(checked.exported_functions(), 4);
@@ -1071,19 +981,12 @@ fn receiving_a_tree_does_not_admit_a_target_with_a_bad_body() {
     let target = proverb_target::Target::host();
     let (reference, _) = proverb_types::check_for_export(types, &resolved, 1, target, None);
     assert!(reference.errors() > 0);
-    let requests = proverb_work::Requests::default();
     let names = std::sync::Mutex::new(Vec::new());
-    let stream = proverb_types::ExportRequests {
-        indexed: None,
-        priorities: Some(&requests),
-        ready: &|_, tree| {
-            names
-                .lock()
-                .unwrap()
-                .push(tree.path_of(tree.path).to_owned())
-        },
+    let ready = |_: proverb_types::ExportSlot, tree: &proverb_typed::TypedDecl| {
+        let path = tree.path_of(tree.path).to_owned();
+        names.lock().unwrap().push(path);
     };
-    let (checked, _) = stream.check(types, &resolved, 4, target, None);
+    let (checked, _) = proverb_types::check_and_stream(types, &resolved, 4, target, None, &ready);
     assert_eq!(names.into_inner().unwrap(), ["example::good"]);
     assert_eq!(checked.exported_functions(), 0);
     assert_eq!(checked.errors(), reference.errors());
@@ -1095,7 +998,7 @@ fn foreign_call_errors_survive_releasing_the_type_maps() {
     use proverb_types::typed_out::declaration_errors;
     let (std, types) = prefix();
     let sources = PackageSource::from_example(
-        r#"use "cache.h" { fn reset_cache(); fn unused(); }
+        r#"import c "cache.h" { fn reset_cache(); fn unused(); }
         fn reset_twice() { reset_cache(); reset_cache(); }
         fn main() {}"#,
     );
@@ -1582,7 +1485,7 @@ fn trusted_declarations_leave_other_modules_permissions_alone() {
              use foundation::mem::Loc; use foundation::perm::{{Asset, Charter, Share}}; \
              use std::heap::Grant; use std::mem::Ptr; \
              struct Pool {{}} const POOL: AllocId = AllocId::of<Pool>(); {items} \
-             use \"pool.h\" {{ trusted \"the pool's own books\" fn pool{sig}; }}"
+             import c \"pool.h\" {{ trusted \"the pool's own books\" fn pool{sig}; }}"
         )
     };
     let slot = "pub struct Slot<a: Loc> { pub g: Grant<u32, a, 1> }";
@@ -1704,13 +1607,13 @@ fn associated_permissions_require_the_interfaces_fungible_bound() {
     let std = "use std::perm::Fungible;";
     for (prefix, ty, contract, valid) in [
         ("", "Needs", "needs(&Needs)", false),
-        ("", "Needs", "gives(Needs)", false),
+        ("", "Kept", "gives(Kept)", false),
         ("", "Needs", "", true),
         (std, "Needs: Fungible", "needs(&Needs)", true),
         (
             "use std::perm::Fungible as F;",
-            "Needs: F",
-            "gives(Needs)",
+            "Kept: F",
+            "gives(Kept)",
             true,
         ),
         (
@@ -1740,7 +1643,7 @@ fn associated_permissions_require_the_interfaces_fungible_bound() {
         assert_eq!(checked.errors(), usize::from(!valid), "{text}: {report}");
         if !valid {
             assert!(
-                report.contains("Needs is not bounded by Fungible") && report.contains("P0225"),
+                report.contains("is not bounded by Fungible") && report.contains("P0225"),
                 "{text}: {report}"
             );
         }
@@ -2408,6 +2311,30 @@ fn a_logical_type_parameter_in_a_fungible_impl_preserves_other_trait_queries() {
     assert_eq!(checked.errors(), 1, "{errors}");
     assert!(
         errors.contains("P0200") && errors.contains("Iterator>::Item"),
+        "{errors}"
+    );
+}
+
+#[test]
+fn a_field_of_a_logical_type_parameter_preserves_other_trait_queries() {
+    let (resolved, checked) = after_prefix(PackageSource::from_example(
+        "use std::perm::{Asset, Charter, Fungible, Share};
+         #[derive(Phantom, !Discard)]
+         struct Right<R: ?Discard + Charter, key: Asset<R>> {
+             stake: R,
+             empty: @(stake === R::empty()),
+             share: Share<R, key, stake>,
+         }
+         impl<R: ?Discard + Charter, key: Asset<R>> Fungible for Right<R, key> {
+             fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { loop {} }
+         }
+         fn total() { for i in 0usize..8usize { let _wrong: bool = i; } }",
+    ));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let errors = checked.render(&resolved);
+    assert_eq!(checked.errors(), 1, "{errors}");
+    assert!(
+        errors.contains("P0200") && errors.contains("usize"),
         "{errors}"
     );
 }

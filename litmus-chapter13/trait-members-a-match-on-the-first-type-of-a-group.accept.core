@@ -6,6 +6,8 @@ struct Tag<; a: Nat> { b: bool }
 
 struct Same { a: bool, b: bool, c: bool, same: Eq.{1} Bool a b }
 
+struct Merged<A: ?Discard, B: ?Discard> { %left: A, %right: B }
+
 #[plain]
 struct Abort { _seal: () }
 
@@ -41,7 +43,23 @@ fn check(x: bool; h: Eq.{1} Bool x Bool.true) -> (result: val bool);
 
 fn order(t: &mut (bool, bool)) -> (result: val bool; pf: Eq.{1} Bool final t.0 t.1);
 
+fn order_inner(t: &mut (bool, (bool, bool))) -> (result: val bool; pf: Eq.{1} Bool final t.1.0 t.0);
+
+fn order_same(t: &mut (bool, bool, Eq.{1} Bool #1 #0)) -> (result: val bool);
+
 fn first_of(t: &(bool, bool)) -> (result: val bool; pf: Eq.{1} Bool result t.0);
+
+fn either(m: &mut Merged<bool, bool>) -> (result: val bool; pf: Eq.{1} Bool final m.%left m.%right);
+
+fn either_and(m: &mut Merged<bool, bool>, n: &mut bool) -> (result: val bool);
+
+fn either_pairs(m: &mut (Merged<bool, bool>, Merged<bool, bool>)) -> (result: val bool);
+
+fn both_of(m: &Merged<bool, bool>) -> (result: val bool; pf: Eq.{1} Bool result m.%right);
+
+fn flip(b: &mut bool) -> (result: val bool; pf: Eq.{1} Bool final b b);
+
+fn any_of<T: ?Discard>(t: &T) -> (result: val bool);
 
 fn takes_true<; p: True>() -> (result: val bool);
 
@@ -57,21 +75,15 @@ fn pair_get(x: &Pair) -> (result: val bool) {
     return (copy x.a)
 }
 
-fn main(x: &Expr, e: &Held<Expr>, s: &Held<Statement>) -> (result: val bool; p0: @f7928851, p1: Eq.{1} (PSigma.{1, 0} Nat u8.fits) cases Expr::Block(s, e) : (fun _: Snap(Expr) => PSigma.{1, 0} Nat u8.fits) {fun _: PSigma.{1, 0} Nat u8.fits => #0, @087c304e} @46ea0af9, p2: Eq.{1} (PSigma.{1, 0} Nat u8.fits) cases x : (fun _: Snap(Expr) => PSigma.{1, 0} Nat u8.fits) {fun _: PSigma.{1, 0} Nat u8.fits => #0, @087c304e} cases x : (fun _: Snap(Expr) => PSigma.{1, 0} Nat u8.fits) {fun _: PSigma.{1, 0} Nat u8.fits => #0, @087c304e}) {
-    return (true; @9de5e51e, Eq.refl.{1} (PSigma.{1, 0} Nat u8.fits) cases Expr::Block(s, e) : (fun _: Snap(Expr) => PSigma.{1, 0} Nat u8.fits) {fun _: PSigma.{1, 0} Nat u8.fits => #0, @087c304e}, Eq.refl.{1} (PSigma.{1, 0} Nat u8.fits) cases x : (fun _: Snap(Expr) => PSigma.{1, 0} Nat u8.fits) {fun _: PSigma.{1, 0} Nat u8.fits => #0, @087c304e})
+fn main(x: &Expr, e: &Held<Expr>, s: &Held<Statement>) -> (result: val bool; p0: @e8794227, p1: Eq.{1} (PSigma.{1, 0} Nat u8.fits) cases Expr::Block(s, e) : (fun _: Snap(Expr) => PSigma.{1, 0} Nat u8.fits) {fun _: PSigma.{1, 0} Nat u8.fits => #0, @c989e542} @10967cc0, p2: Eq.{1} (PSigma.{1, 0} Nat u8.fits) cases x : (fun _: Snap(Expr) => PSigma.{1, 0} Nat u8.fits) {fun _: PSigma.{1, 0} Nat u8.fits => #0, @c989e542} cases x : (fun _: Snap(Expr) => PSigma.{1, 0} Nat u8.fits) {fun _: PSigma.{1, 0} Nat u8.fits => #0, @c989e542}) {
+    return (true; @ffe3ec01, Eq.refl.{1} (PSigma.{1, 0} Nat u8.fits) cases Expr::Block(s, e) : (fun _: Snap(Expr) => PSigma.{1, 0} Nat u8.fits) {fun _: PSigma.{1, 0} Nat u8.fits => #0, @c989e542}, Eq.refl.{1} (PSigma.{1, 0} Nat u8.fits) cases x : (fun _: Snap(Expr) => PSigma.{1, 0} Nat u8.fits) {fun _: PSigma.{1, 0} Nat u8.fits => #0, @c989e542})
 }
 
-@1fe0c60e := fun _: Nat.le 7 (Nat.add 7 #0) => Nat.le.step 7 (Nat.add 7 #1) #0
-@d9ddd127 := fun _: Nat => @1fe0c60e
-@8f0c6123 := Nat.rec.{0} (fun _: Nat => Nat.le 7 (Nat.add 7 #0)) (Nat.le.refl 7) @d9ddd127 248
-@8878c1f7 := PSigma.mk.{1, 0} Nat u8.fits 7 @8f0c6123
-@de3dc88a := Expr::Lit(@8878c1f7)
-@d15af1f2 := fun _: Nat.le 1 (Nat.add 1 #0) => Nat.le.step 1 (Nat.add 1 #1) #0
-@0bf6a13b := fun _: Nat => @d15af1f2
-@1e324f7e := Nat.rec.{0} (fun _: Nat => Nat.le 1 (Nat.add 1 #0)) (Nat.le.refl 1) @0bf6a13b 254
-@46ea0af9 := PSigma.mk.{1, 0} Nat u8.fits 1 @1e324f7e
-@80f129cc := fun _: Snap(Held<Snap(Expr)>) => @46ea0af9
-@087c304e := fun _: Snap(Held<Snap(Statement)>) => @80f129cc
-@e0fe0ec6 := cases @de3dc88a : (fun _: Snap(Expr) => PSigma.{1, 0} Nat u8.fits) {fun _: PSigma.{1, 0} Nat u8.fits => #0, @087c304e}
-@f7928851 := Eq.{1} (PSigma.{1, 0} Nat u8.fits) @e0fe0ec6 @8878c1f7
-@9de5e51e := Eq.refl.{1} (PSigma.{1, 0} Nat u8.fits) @e0fe0ec6
+@afdbebbc := PSigma.mk.{1, 0} Nat u8.fits 7 (Nat.ble.sound 7 255 (Eq.refl.{1} Bool Bool.true))
+@1b1ac25d := Expr::Lit(@afdbebbc)
+@10967cc0 := PSigma.mk.{1, 0} Nat u8.fits 1 (Nat.ble.sound 1 255 (Eq.refl.{1} Bool Bool.true))
+@412ea201 := fun _: Snap(Held<Snap(Expr)>) => @10967cc0
+@c989e542 := fun _: Snap(Held<Snap(Statement)>) => @412ea201
+@56c5ca02 := cases @1b1ac25d : (fun _: Snap(Expr) => PSigma.{1, 0} Nat u8.fits) {fun _: PSigma.{1, 0} Nat u8.fits => #0, @c989e542}
+@e8794227 := Eq.{1} (PSigma.{1, 0} Nat u8.fits) @56c5ca02 @afdbebbc
+@ffe3ec01 := Eq.refl.{1} (PSigma.{1, 0} Nat u8.fits) @56c5ca02

@@ -8,6 +8,6 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "[package]\nname=\"app\"\n",
-    "app/src/lib.prvb": "#[cfg_attr(true, cfg(false))]\nfn absent() { missing(); }\nfn value() -> bool { cfg!(all()) }\n"
+    "app/src/lib.prvb": "#[cfg_attr(true, cfg(false))]\nfn absent() { missing(); }\nfn value() -> bool { cfg!(all()) }\n\n// the branch that is not selected is left out before its names are looked up\nfn selected() -> u32 { if cfg!(false) { missing() } else { 0u32 } }\n"
   }
 }

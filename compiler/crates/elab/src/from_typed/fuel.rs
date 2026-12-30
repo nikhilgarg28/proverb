@@ -1210,8 +1210,16 @@ impl Cong<'_> {
         let motive = bind_lams(self.st, &[(z, major_ty)], motive);
         // The minors' types at motive', each a telescope of the arm's
         // fields (and recursive results) before `motive' (ctor ..)`.
+        // Only the motive changes. The scrutinee's type parameters keep
+        // the universes of the elimination we are splitting.
+        let View::Const { levels, .. } = self.st.tm_view(head) else {
+            return Ok(None);
+        };
+        let Some(levels) = by.own_levels(self.st.items(levels)) else {
+            return Ok(None);
+        };
+        let (name, levels) = by.constant(ind, levels, 0);
         let known = args[..params].iter().copied().chain([motive]);
-        let (name, levels) = by.constant(ind, 0);
         let mut elim = self.call(&name, &levels, known);
         let mut ety = self.infer_whnf(elim)?;
         self.splitting.push(rec);

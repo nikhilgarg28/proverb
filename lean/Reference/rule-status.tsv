@@ -1,0 +1,1224 @@
+rule	status	lean	note
+asm.arch	outside the fragment
+asm.arch.has	outside the fragment
+asm.block	outside the fragment
+asm.block.facts	outside the fragment
+asm.code	outside the fragment
+asm.exact	outside the fragment
+asm.input	outside the fragment
+asm.instr	outside the fragment
+asm.instr.atomic	outside the fragment
+asm.instr.needs	outside the fragment
+asm.instr.params	outside the fragment
+asm.instr.text	outside the fragment
+asm.jump	outside the fragment
+asm.label	outside the fragment
+asm.label.align	outside the fragment
+asm.label.facts	outside the fragment
+asm.label.table	outside the fragment
+asm.mem.address	outside the fragment
+asm.mem.address.number	outside the fragment
+asm.mem.right	outside the fragment
+asm.mem.wrap	outside the fragment
+asm.operand	outside the fragment
+asm.operand.form	outside the fragment
+asm.operand.form.contract	outside the fragment
+asm.operand.memory	outside the fragment
+asm.operand.order	outside the fragment
+asm.proof	outside the fragment
+asm.reg	outside the fragment
+asm.reg.facts	outside the fragment
+asm.reg.only	outside the fragment
+asm.reg.read	outside the fragment
+asm.stack	outside the fragment
+builtin.assert	outside the fragment
+builtin.syntax	outside the fragment
+cancel.abort	outside the fragment
+cancel.report	outside the fragment
+cancel.request	outside the fragment
+cancel.scopes	outside the fragment
+cancel.thread	outside the fragment
+cfg.feature-contexts	outside the fragment
+cfg.feature-defaults	outside the fragment
+cfg.feature-forwarding	outside the fragment
+cfg.feature-groups	outside the fragment
+cfg.features	outside the fragment
+cfg.helpers	outside the fragment
+cfg.identity	outside the fragment
+cfg.inputs	outside the fragment
+cfg.placement	outside the fragment
+cfg.predicate	outside the fragment
+cfg.selection	outside the fragment
+cfg.target-contexts	outside the fragment
+compile.c	outside the fragment
+compile.modules	outside the fragment
+compile.overflow	outside the fragment
+compile.proofs	outside the fragment
+const.compile	outside the fragment
+const.eval	partly	Reference.Shared.JsonInput.lengthDecl	Evaluates the small usize length expression and bounds it. Other constant evaluation is deferred.
+const.eval.order	outside the fragment
+const.eval.supplied	outside the fragment
+const.expr	partly	Reference.Shared.JsonInput.lengthDecl	Handles a decimal literal and a sum of two such literals. Other constant expressions are deferred.
+const.impl	outside the fragment
+const.item	partly	Reference.Shared.JsonInput.lengthDecl	Reads usize length declarations in a single file. Other constant types are deferred.
+const.local	outside the fragment
+const.logical.place	outside the fragment
+const.proof	outside the fragment
+const.target	outside the fragment
+const.trait	outside the fragment
+const.use	partly	Reference.Shared.JsonInput.lengthAtom	Constant names work as array lengths and needs bounds. Runtime constant operands are deferred.
+core.any.close	outside the fragment
+core.any.construct	outside the fragment
+core.any.dyn	outside the fragment
+core.any.exit	outside the fragment
+core.any.held	outside the fragment
+core.any.kernel	outside the fragment
+core.any.open	outside the fragment
+core.any.type	outside the fragment
+core.any.witness	outside the fragment
+core.asm.addr	outside the fragment
+core.asm.block	outside the fragment
+core.asm.code	outside the fragment
+core.asm.exact	outside the fragment
+core.asm.form	outside the fragment
+core.asm.form.home	outside the fragment
+core.asm.form.memory	outside the fragment
+core.asm.jump	outside the fragment
+core.asm.labels	outside the fragment
+core.asm.mem	outside the fragment
+core.asm.mem.at	outside the fragment
+core.asm.mem.code	outside the fragment
+core.asm.mem.exact	outside the fragment
+core.asm.mem.ptr	outside the fragment
+core.asm.mem.together	outside the fragment
+core.asm.part	outside the fragment
+core.asm.part.code	outside the fragment
+core.asm.ptr.code	outside the fragment
+core.asm.select	outside the fragment
+core.asm.syntax	outside the fragment
+core.check.abort	outside the fragment
+core.check.absurd	partly	Proverb.CoreSpec.Checks.absurd	Certified for breakless loop continuations with a False exit parameter.
+core.check.accessor	outside the fragment
+core.check.accessor-def	outside the fragment
+core.check.accessor.pass	outside the fragment
+core.check.alias	outside the fragment
+core.check.apart	partly	Proverb.CoreSpec.ApartFrom.proved	Certified for two mutable array elements.
+core.check.array-loan	outside the fragment
+core.check.assign	partly	Proverb.CoreSpec.Checks.assign	Certified for initialized bindings and the fragment's temporary variables.
+core.check.bound	outside the fragment
+core.check.call	partly	Proverb.CoreSpec.RValOk.call	Certified for the supported signatures and arguments.
+core.check.call-pointer	outside the fragment
+core.check.call.part	partly	Proverb.CoreSpec.LentOk.part	Certified for mutable array elements.
+core.check.case	partly	Proverb.CoreSpec.Checks.case	Certified for bool arms.
+core.check.closure	outside the fragment
+core.check.const.item	outside the fragment
+core.check.construct	outside the fragment
+core.check.copy	partly	Proverb.CoreSpec.OperandOk.copy	Certified in the emitted Core fragment.
+core.check.destruct	outside the fragment
+core.check.drop-def	outside the fragment		Only an empty Drop body is modelled. Core gives the body ownership of self, while Shared.initial still gives it a mutable loan.
+core.check.element	partly	Proverb.CoreSpec.PlaceOk.elem	Certified for fixed-array places.
+core.check.end	partly	Proverb.CoreSpec.Checks.endE	Certified at covered exits and for temporary variables.
+core.check.enter	outside the fragment
+core.check.enter.exclusive	outside the fragment
+core.check.enter.key	outside the fragment
+core.check.enter.pinned	outside the fragment
+core.check.enter.tuple	outside the fragment
+core.check.evidence	outside the fragment
+core.check.float	outside the fragment
+core.check.fn-address	outside the fragment
+core.check.foreign	outside the fragment
+core.check.generic	outside the fragment
+core.check.generic-logic	outside the fragment
+core.check.hold	outside the fragment
+core.check.hold.exit	outside the fragment
+core.check.impl	outside the fragment
+core.check.impl.founded	outside the fragment
+core.check.impl.founded.assoc	outside the fragment
+core.check.impl.founded.limit	outside the fragment
+core.check.instance	outside the fragment
+core.check.intrinsic	outside the fragment
+core.check.join	partly	Proverb.CoreSpec.Checks.join	Certified for supported lowered joins. Includes the constructor's premises, not just shape agreement.
+core.check.len	outside the fragment
+core.check.literal	partly	Proverb.CoreSpec.OperandOk.const	Certified in the emitted Core fragment.
+core.check.loop	partly	Proverb.CoreSpec.Checks.loop	Certified for covered loops and transfers. The source back-edge filter remains scoped.
+core.check.merged	outside the fragment
+core.check.move	partly	Proverb.CoreSpec.OperandOk.move	Certified in the emitted Core fragment.
+core.check.pack	outside the fragment
+core.check.place-tuple.proofs	outside the fragment
+core.check.prim	outside the fragment
+core.check.put	outside the fragment
+core.check.release	outside the fragment
+core.check.replace	outside the fragment
+core.check.reserved	outside the fragment
+core.check.return	partly	Proverb.CoreSpec.Checks.ret	Certified for unit and supported result values.
+core.check.select	outside the fragment
+core.check.snapshot.inductive	outside the fragment
+core.check.snapshot.ptr	outside the fragment
+core.check.static	outside the fragment
+core.check.static-mut	outside the fragment
+core.check.step	outside the fragment
+core.check.take	outside the fragment
+core.check.trait	outside the fragment
+core.check.trait.acyclic	outside the fragment
+core.check.unpack	partly	Proverb.CoreSpec.Checks.unpack	Certified for the covered one-field case.
+core.ctx	outside the fragment
+core.ctx.content	outside the fragment
+core.ctx.drop	outside the fragment
+core.ctx.initialized	outside the fragment
+core.ctx.own	outside the fragment
+core.ctx.own.cell	outside the fragment
+core.ctx.read	outside the fragment
+core.ctx.unsized	outside the fragment
+core.decl.inductive	outside the fragment
+core.decl.inductive.cases	outside the fragment
+core.decl.inductive.group	outside the fragment
+core.decl.prop	outside the fragment
+core.dyn.erasure	outside the fragment
+core.dyn.state	outside the fragment
+core.dyn.static	outside the fragment
+core.dyn.steps	outside the fragment
+core.dyn.stuck	outside the fragment
+core.entry.held	outside the fragment
+core.ghost	outside the fragment
+core.ghost.heap	outside the fragment
+core.ghost.homes	outside the fragment
+core.ghost.linear	outside the fragment
+core.kernel.level	outside the fragment
+core.level	outside the fragment
+core.level.check	outside the fragment
+core.place.home	outside the fragment
+core.place.offset	outside the fragment
+core.place.ptr	outside the fragment
+core.place.ptr.param	outside the fragment
+core.rval.addr	outside the fragment
+core.rval.ptr	outside the fragment
+core.shape	outside the fragment
+core.sound.kernel	outside the fragment
+core.sound.statement	outside the fragment
+core.sound.trusted	outside the fragment
+core.syntax.const.item	outside the fragment
+core.syntax.decls	outside the fragment
+core.syntax.float	outside the fragment
+core.syntax.functions	partly	Proverb.CoreSpec.FnChecks	Function body certificate for the fragment.
+core.syntax.none	outside the fragment
+core.syntax.places	outside the fragment
+core.syntax.statements	outside the fragment
+core.syntax.steps	outside the fragment
+core.syntax.terms	outside the fragment
+core.syntax.types	outside the fragment
+core.ty.assoc	outside the fragment
+core.type.exact	outside the fragment
+core.type.logical	outside the fragment
+corp.adopt	outside the fragment
+corp.apart	outside the fragment
+corp.claim	outside the fragment
+corp.owns	outside the fragment
+corp.send	outside the fragment		No Corp or Send values.
+corp.trait	outside the fragment
+drop.waits	outside the fragment
+elab.accessor-extent	outside the fragment
+elab.capture.environment	outside the fragment
+elab.capture.facts	outside the fragment
+elab.decides	partly	Reference.Shared.elabDecides	Literals and explicit Core construction in this fragment. Full elaboration is deferred.
+elab.deterministic	outside the fragment
+elab.dict	outside the fragment
+elab.dictionary	outside the fragment
+elab.drop-order	partly	Reference.Shared.elabDropOrder	Reverse declaration order for the locals leaving a scope.
+elab.element	partly	Reference.Shared.elabElement	Built-in fixed-array element index models and bound holes. Ranges and replacement are deferred.
+elab.evidence	outside the fragment
+elab.generic.identity	outside the fragment
+elab.hold	outside the fragment
+elab.hole	partly	Reference.Shared.elabHole	Represented counterexamples to index goals. General failed proof search is deferred.
+elab.index-eq	outside the fragment
+elab.join	partly	Reference.Shared.elabJoin	Listed local roots and inherited facts. Field-specific listings, keep and fact synthesis are deferred.
+elab.kept	outside the fragment
+elab.local	outside the fragment
+elab.loop.writes	partly	Reference.Shared.Tree.written	Lists writes for plain loops. It does not distinguish writes on the back edges from exit-only writes.
+elab.perm-search	outside the fragment
+elab.receiver.exit	outside the fragment
+elab.receiver.extent	outside the fragment
+elab.receiver.order	outside the fragment
+elab.specialize	outside the fragment
+elab.table	outside the fragment
+elab.target-width	outside the fragment
+elab.untrusted	outside the fragment
+env.birth	outside the fragment
+env.fresh	outside the fragment
+erase.phantom	outside the fragment
+fiber.cut	outside the fragment
+fiber.cut.entry	outside the fragment
+fiber.cut.which	outside the fragment
+fiber.frame	outside the fragment
+fiber.frame.check	outside the fragment
+fiber.frame.grow	outside the fragment
+fiber.frame.lent	outside the fragment
+fiber.frame.write	outside the fragment
+fiber.group	outside the fragment
+fiber.local	outside the fragment
+fiber.memory	outside the fragment
+fiber.pool	outside the fragment
+fiber.run	outside the fragment
+fiber.schedule	outside the fragment
+fiber.spawn	outside the fragment
+fiber.trace	outside the fragment
+fiber.yield	outside the fragment
+fn.accessor	outside the fragment
+fn.accessor.final	outside the fragment
+fn.accessor.mixed	outside the fragment
+fn.accessor.one	outside the fragment
+fn.accessor.origin	outside the fragment
+fn.accessor.restore	outside the fragment
+fn.accessor.yield	outside the fragment
+fn.capture.about	outside the fragment
+fn.capture.all	outside the fragment
+fn.capture.by-type	outside the fragment
+fn.capture.call	outside the fragment
+fn.capture.entry	outside the fragment
+fn.capture.fact	outside the fragment
+fn.capture.mode	outside the fragment
+fn.capture.names	outside the fragment
+fn.capture.storage	outside the fragment
+fn.closure	outside the fragment
+fn.closure.forward	outside the fragment
+fn.closure.generic	outside the fragment
+fn.closure.generics	outside the fragment
+fn.closure.move	outside the fragment
+fn.closure.move.capture	outside the fragment
+fn.closure.move.class	outside the fragment
+fn.closure.move.needs	outside the fragment
+fn.closure.move.trait	outside the fragment
+fn.closure.move.unnamed	outside the fragment
+fn.closure.needs	outside the fragment
+fn.closure.needs.about	outside the fragment
+fn.closure.needs.lent	outside the fragment
+fn.closure.needs.method	outside the fragment
+fn.closure.needs.type	outside the fragment
+fn.closure.no-consume	outside the fragment
+fn.closure.result	outside the fragment
+fn.closure.second-class	outside the fragment
+fn.closure.type	outside the fragment
+fn.contract	outside the fragment
+fn.contract.ambient	outside the fragment
+fn.contract.determined	outside the fragment
+fn.contract.determined.gives	outside the fragment
+fn.contract.discharge	applies, not modelled		Ordinary calls with proof requirements stop here. Array-index proof search is covered separately.
+fn.contract.entries	outside the fragment
+fn.contract.explicit	outside the fragment
+fn.contract.explicit.named	outside the fragment
+fn.contract.final	partly	Reference.Shared.fnContractFinal	Substitution of call-time and final snapshots in the two-element call facts. Indexed postcondition agreement awaits an interpretation of the source projection with the checked bound proof (milestone 5).
+fn.contract.find	outside the fragment
+fn.contract.find.choice	outside the fragment
+fn.contract.fungible	outside the fragment
+fn.contract.modes	outside the fragment
+fn.contract.only	outside the fragment
+fn.contract.optional	outside the fragment
+fn.contract.ordinary	outside the fragment
+fn.contract.release	outside the fragment
+fn.contract.return	outside the fragment
+fn.contract.scope	outside the fragment
+fn.contract.sugar	outside the fragment
+fn.contract.tail	outside the fragment
+fn.contract.tail.branches	outside the fragment
+fn.contract.unit	outside the fragment
+fn.decl	outside the fragment
+fn.entry.roots	outside the fragment
+fn.erase	outside the fragment
+fn.method	outside the fragment
+fn.method.receiver	outside the fragment
+fn.param.scope	outside the fragment
+fn.pointer	outside the fragment
+fn.pointer.call	outside the fragment
+fn.pointer.closure	outside the fragment
+fn.pointer.extern	outside the fragment
+fn.pointer.from	outside the fragment
+fn.pointer.limits	outside the fragment
+fn.result.logical	outside the fragment
+fn.result.named	outside the fragment
+foreign.borrow	outside the fragment
+foreign.borrow.empty	outside the fragment
+foreign.borrow.header	outside the fragment
+foreign.borrow.result	outside the fragment
+foreign.borrow.text	outside the fragment
+foreign.callback	outside the fragment
+foreign.callback.generic	outside the fragment
+foreign.callback.pointer	outside the fragment
+foreign.callback.type	outside the fragment
+foreign.caller	outside the fragment
+foreign.definition	outside the fragment
+foreign.frame	outside the fragment
+foreign.frame.kept	outside the fragment
+foreign.frame.shared	outside the fragment
+foreign.names	outside the fragment
+foreign.object	outside the fragment
+foreign.object.fields	outside the fragment
+foreign.object.foreign	outside the fragment
+foreign.own	outside the fragment
+foreign.own.cross	outside the fragment
+foreign.report	outside the fragment
+foreign.result	outside the fragment
+foreign.result.right	outside the fragment
+foreign.roots	outside the fragment
+foreign.roots.import	outside the fragment
+foreign.thread	outside the fragment
+foreign.thread.current	outside the fragment
+foreign.thread.object	outside the fragment
+foreign.thread.other	outside the fragment
+foreign.thread.send	outside the fragment
+foreign.value	outside the fragment
+foreign.value.enum	outside the fragment
+foreign.value.phantom	outside the fragment
+foreign.value.struct	outside the fragment
+gen.any.class	outside the fragment
+gen.any.closed	outside the fragment
+gen.any.compile	outside the fragment
+gen.any.construct	outside the fragment
+gen.any.destructure	outside the fragment
+gen.any.destructure.fresh	outside the fragment
+gen.any.fn-address	outside the fragment
+gen.any.held	outside the fragment
+gen.any.keys	outside the fragment
+gen.any.layout	outside the fragment
+gen.any.model	outside the fragment
+gen.any.no-impl	outside the fragment
+gen.any.scope	outside the fragment
+gen.any.type	outside the fragment
+gen.assoc	outside the fragment
+gen.assoc.copy	outside the fragment
+gen.assoc.discard	outside the fragment
+gen.compile	outside the fragment
+gen.compile.const	outside the fragment
+gen.const.once	outside the fragment
+gen.derive	outside the fragment
+gen.derive.args	outside the fragment
+gen.derive.checked	outside the fragment
+gen.derive.decidable-eq	outside the fragment
+gen.derive.exact-equiv	outside the fragment
+gen.derive.impl	outside the fragment
+gen.derive.model	outside the fragment
+gen.derive.model.relations	outside the fragment
+gen.derive.shape	outside the fragment
+gen.derive.shape.borrowed	outside the fragment
+gen.derive.shape.no-mut	outside the fragment
+gen.impl	outside the fragment
+gen.impl.coherence	outside the fragment
+gen.impl.conditional	outside the fragment
+gen.impl.const	outside the fragment
+gen.impl.no-blanket	outside the fragment
+gen.impl.no-specialization	outside the fragment
+gen.infer.known	outside the fragment
+gen.member.qualified	outside the fragment
+gen.no-dyn	outside the fragment
+gen.param.scope	outside the fragment
+gen.recursion	outside the fragment
+gen.scope.tuple	outside the fragment
+gen.some.compile	outside the fragment
+gen.some.compile-time	outside the fragment
+gen.some.core	outside the fragment
+gen.some.hide	outside the fragment
+gen.some.identity	outside the fragment
+gen.some.let	outside the fragment
+gen.some.opaque	outside the fragment
+gen.some.param	outside the fragment
+gen.some.position	outside the fragment
+gen.some.result	outside the fragment
+gen.some.type	outside the fragment
+gen.std	outside the fragment
+gen.std.bool	outside the fragment
+gen.std.decidable-eq	outside the fragment
+gen.std.equality	outside the fragment
+gen.std.exact-equiv	outside the fragment
+gen.std.exact-equiv.helper	outside the fragment
+gen.std.float	outside the fragment
+gen.std.iter	outside the fragment
+gen.std.iter.within	outside the fragment
+gen.std.logical	outside the fragment
+gen.std.logical.laws	outside the fragment
+gen.std.logical.refl	outside the fragment
+gen.std.map	outside the fragment
+gen.std.ordering	outside the fragment
+gen.std.pointer	outside the fragment
+gen.std.tuple-impl	outside the fragment
+gen.trait	outside the fragment
+gen.trait.assoc-bound	outside the fragment
+gen.trait.contract	outside the fragment
+gen.trait.contract.restate	outside the fragment
+gen.trait.default	outside the fragment
+gen.trait.default.contract	outside the fragment
+gen.trait.default.override	outside the fragment
+gen.trait.laws	outside the fragment
+gen.trait.logical	outside the fragment
+gen.trait.members	outside the fragment
+gen.trait.perm	outside the fragment
+gen.trait.perm.modes	outside the fragment
+gen.trait.super	outside the fragment
+heap.bytes	outside the fragment
+heap.grant	outside the fragment
+heap.grants	outside the fragment
+life.alive-explicit	outside the fragment
+life.block	outside the fragment
+life.final	outside the fragment
+life.final.loops	outside the fragment
+life.lend	outside the fragment
+life.lend.final	outside the fragment
+life.lend.several	outside the fragment
+life.one-lifetime	outside the fragment
+life.project	outside the fragment
+life.project.exclusive	outside the fragment
+life.rules	outside the fragment
+life.scope	outside the fragment
+life.shared-model	outside the fragment
+life.split	outside the fragment
+life.types	outside the fragment
+logic.call.infer	outside the fragment
+logic.call.infer.agree	outside the fragment
+logic.call.infer.proposition	outside the fragment
+logic.capture	partly	Reference.Shared.logicVersion	Uses snapshots of the current contents in the represented calls and bounds. Explicit forms and other capture sites are deferred.
+logic.capture.perm	outside the fragment
+logic.choice	outside the fragment
+logic.classical	outside the fragment
+logic.classify	partly	Reference.Shared.Sample.oracle	Separates the fragment's snapshot types and proposition types. General logical and permission classes are deferred.
+logic.decide	outside the fragment
+logic.decide.computes	outside the fragment
+logic.decide.decider	outside the fragment
+logic.decide.facts	outside the fragment
+logic.decide.fn	outside the fragment
+logic.decide.fn.proof	outside the fragment
+logic.decide.forms	outside the fragment
+logic.decide.itself	outside the fragment
+logic.decide.known	outside the fragment
+logic.decide.range	outside the fragment
+logic.eq	applies, not modelled		Swap contracts give equality of element contents. General logical equality, substitution and rewrite are deferred.
+logic.eq.equiv	outside the fragment
+logic.eq.replace	outside the fragment
+logic.eq.use	outside the fragment
+logic.facts.exits	partly	Reference.Shared.reconcile	Carries the represented entry needs through joins and ignores terminal arms. General fact intersection is absent.
+logic.facts.flow	partly	Reference.Shared.logicFactsFlow	Boolean arm facts.
+logic.facts.flow.named	outside the fragment
+logic.facts.loop-exit	outside the fragment
+logic.final.pending	applies, not modelled		Mutable element calls produce final observations. Restrictions on pending final values are unmodelled.
+logic.fn	outside the fragment
+logic.fn.kinds	outside the fragment
+logic.fn.lemma	outside the fragment
+logic.fn.model	outside the fragment
+logic.fn.opaque	outside the fragment
+logic.fn.open	outside the fragment		No logical function declarations or bodies.
+logic.fn.open.privacy	outside the fragment		No logical function bodies or cross-module visibility.
+logic.fn.recursive	outside the fragment		No recursion in logical functions.
+logic.fn.signature	outside the fragment
+logic.fn.step.calls	outside the fragment
+logic.fn.step.results	outside the fragment
+logic.fn.total	outside the fragment
+logic.fn.total.group	outside the fragment
+logic.fn.total.nested	outside the fragment
+logic.fn.total.prop	outside the fragment
+logic.forms	outside the fragment
+logic.hole	partly	Reference.Shared.logicHole	Kernel checking of supplied terms. The sample linear solver is absent.
+logic.hole.equal	applies, not modelled		Known equalities between terms can occur in scope. The sample search compares terms as they are written.
+logic.hole.fact	partly	Reference.Shared.logicHoleFact	Known index facts and symmetry supplied by the sample search. General fact inference is deferred.
+logic.hole.goal	outside the fragment
+logic.hole.laws	outside the fragment
+logic.hole.length	partly	Reference.Shared.Goal.prop	An array-index obligation uses the literal length from the array type. General proof search is deferred.
+logic.hole.linear	applies, not modelled		Represented bounds and inequality reach the named linear assumption, which the sample does not supply.
+logic.hole.linear.certificate	applies, not modelled		Array bounds can need a generated linear certificate. No generator or certificate rule is supplied.
+logic.hole.linear.facts	applies, not modelled		Facts from needs can be relevant to linear. The solver's relevance closure is unmodelled.
+logic.hole.linear.fail	applies, not modelled		Represented goals can stop at linear. The spec's diagnostic evidence is unmodelled.
+logic.hole.linear.goal	applies, not modelled		Represented comparisons can reach linear. Its negated-goal semantics are unmodelled.
+logic.hole.linear.method	applies, not modelled		Represented numeric goals can require linear. The integer refutation procedure is unmodelled.
+logic.hole.linear.never	applies, not modelled		Relevant hypotheses can reach the named linear assumption. Its operation restrictions are unmodelled.
+logic.hole.linear.split	applies, not modelled		The element separation fact is a disequality. The solver's splitting is unmodelled.
+logic.hole.narrow	partly	Reference.Shared.fill	Search considers a fact, compute, then linear. The sample solver has no compute or linear backend.
+logic.hole.principle	outside the fragment
+logic.hole.ruled-out	outside the fragment
+logic.hole.store	partly	Reference.Shared.fill	Offers a term and requires it to typecheck before lowering. Separate proof persistence is deferred.
+logic.if	outside the fragment
+logic.index.list	outside the fragment
+logic.kept	outside the fragment
+logic.kept.deed	outside the fragment
+logic.kept.loop	outside the fragment
+logic.level	outside the fragment
+logic.level.arg	outside the fragment
+logic.level.param	outside the fragment
+logic.match.refine	outside the fragment
+logic.match.rest	outside the fragment
+logic.matches	outside the fragment
+logic.matches.use	outside the fragment
+logic.ops.total	outside the fragment
+logic.prop	partly	Reference.Shared.Header.sig	Models needs propositions and proof parameters. First-class proof values are deferred.
+logic.prop.build	outside the fragment
+logic.prop.build.parts	outside the fragment
+logic.prop.decl	outside the fragment
+logic.prop.decl.mutual	outside the fragment
+logic.prop.decl.parts	outside the fragment
+logic.prop.decl.recursive	outside the fragment
+logic.prop.decl.uniform	outside the fragment
+logic.prop.exists	outside the fragment
+logic.prop.forall	outside the fragment
+logic.prop.forms	partly	Reference.Shared.Need.prop	Models strict comparison and disequality in needs. Other forms are deferred.
+logic.prop.match	outside the fragment
+logic.prop.match.let	outside the fragment
+logic.prop.match.parts	outside the fragment
+logic.prop.match.proof	outside the fragment
+logic.prop.or	outside the fragment
+logic.prop.witness	outside the fragment
+logic.prove	outside the fragment
+logic.prove.due	outside the fragment
+logic.prove.procedure	outside the fragment
+logic.prove.strategy	outside the fragment
+logic.rewrite	outside the fragment
+logic.rewrite.by	outside the fragment
+logic.rewrite.compare	outside the fragment
+logic.rewrite.limits	outside the fragment
+logic.runtime-arith	outside the fragment
+logic.search.bodies	outside the fragment		Hole search does not unfold open logical functions.
+logic.strategy.crate	outside the fragment
+logic.strategy.equation	outside the fragment
+logic.strategy.erase	outside the fragment
+logic.strategy.goal	outside the fragment
+logic.strategy.names	outside the fragment
+logic.strategy.run	outside the fragment
+logic.strategy.search	outside the fragment
+logic.strategy.steps	outside the fragment
+logic.strategy.term	outside the fragment
+logic.theory	applies, not modelled		Needs create proof obligations. The fast fragment's sample logic is not the language proof kernel.
+logic.transport	outside the fragment
+logic.unfold.application	outside the fragment
+logic.unfold.checked	outside the fragment
+logic.unfold.context	outside the fragment
+logic.unfold.defaults	outside the fragment
+logic.unfold.dependencies	outside the fragment
+logic.unfold.diagnostic	outside the fragment
+logic.unfold.generic	outside the fragment
+logic.unfold.helpers	outside the fragment
+logic.unfold.lookup	outside the fragment
+logic.unfold.open	outside the fragment
+logic.unfold.privacy	outside the fragment
+logic.unfold.scope	outside the fragment
+logic.unfold.signature	outside the fragment
+logic.unreachable	outside the fragment
+logic.unreachable.logic	outside the fragment
+logic.version	partly	Reference.Shared.logicVersion	Versions written by the two-element call.
+mach.assign	outside the fragment
+mach.atomic	outside the fragment
+mach.atomic.size	outside the fragment
+mach.atomic.step	outside the fragment
+mach.model	outside the fragment
+mach.race	outside the fragment
+mach.thread	outside the fragment
+mach.type	outside the fragment
+mach.type.arg	outside the fragment
+mach.type.records	outside the fragment
+mach.value	outside the fragment
+mach.value.size	outside the fragment
+mem.abandon	outside the fragment
+mem.addr	outside the fragment
+mem.alloc.arena	outside the fragment
+mem.alloc.block	outside the fragment
+mem.alloc.failure	outside the fragment
+mem.alloc.guarantees	outside the fragment
+mem.alloc.heap	outside the fragment
+mem.alloc.id	outside the fragment
+mem.alloc.ledger	outside the fragment
+mem.alloc.malloc	outside the fragment
+mem.alloc.needs	outside the fragment
+mem.alloc.origin	outside the fragment
+mem.alloc.sys	outside the fragment
+mem.alloc.trait	outside the fragment
+mem.block	outside the fragment
+mem.block.raw	outside the fragment
+mem.block.uninit	outside the fragment
+mem.cell.identity	outside the fragment
+mem.cell.operations	outside the fragment
+mem.cell.origin	outside the fragment
+mem.cell.owns	outside the fragment
+mem.class	outside the fragment
+mem.class.param	outside the fragment
+mem.containers	outside the fragment
+mem.containers.allocator	outside the fragment
+mem.containers.drop	outside the fragment
+mem.containers.release	outside the fragment
+mem.containers.sys	outside the fragment
+mem.deeds	outside the fragment
+mem.derived	outside the fragment
+mem.empty	outside the fragment
+mem.frac	outside the fragment
+mem.inline	outside the fragment
+mem.inline.forget	outside the fragment
+mem.layout	outside the fragment
+mem.lend	outside the fragment
+mem.lend.slice	outside the fragment
+mem.model	outside the fragment
+mem.no-local-ptr	outside the fragment
+mem.retype	outside the fragment
+mem.trusted	outside the fragment
+mem.vacate	outside the fragment
+mod.check	outside the fragment
+mod.coherence	outside the fragment
+mod.coherence.orphan	outside the fragment
+mod.cycles	outside the fragment
+mod.declaration.complete	outside the fragment
+mod.dependency.exposure	outside the fragment
+mod.dependency.identity	outside the fragment
+mod.dependency.import	outside the fragment
+mod.dependency.logical	outside the fragment
+mod.dependency.representation	outside the fragment
+mod.dependency.visibility	outside the fragment
+mod.impl.package	outside the fragment
+mod.import	outside the fragment
+mod.import.language	outside the fragment
+mod.method.clash	outside the fragment
+mod.method.outside	outside the fragment
+mod.method.own	outside the fragment
+mod.module	outside the fragment
+mod.names.binders	outside the fragment
+mod.names.block	outside the fragment
+mod.names.collision	partly	Reference.Shared.modNamesCollision	Checks declarations and parameters in the fixture module and duplicate record fields.
+mod.names.lookup	applies, not modelled		Unresolved identifiers and types produce this named gap. No package lookup in the fragment.
+mod.names.module	outside the fragment
+mod.names.namespace	outside the fragment
+mod.names.pattern	outside the fragment
+mod.names.struct	outside the fragment
+mod.no-declaration	outside the fragment
+mod.package	outside the fragment
+mod.package.name	outside the fragment
+mod.path	outside the fragment
+mod.prelude	outside the fragment
+mod.signature	outside the fragment
+mod.spec	outside the fragment
+mod.spec.closed	outside the fragment
+mod.spec.complete	outside the fragment
+mod.spec.fields	outside the fragment
+mod.spec.final	outside the fragment
+mod.spec.items	outside the fragment
+mod.spec.private	outside the fragment
+mod.spec.restate	outside the fragment
+mod.spec.syntax	outside the fragment
+mod.std	outside the fragment
+mod.std.builtin	outside the fragment
+mod.std.pending	outside the fragment
+mod.std.trusted	outside the fragment
+mod.std.trusted.checked	outside the fragment
+mod.use	outside the fragment
+mod.use.c	outside the fragment
+mod.use.clash	outside the fragment
+mod.use.file	outside the fragment
+mod.use.forms	outside the fragment
+mod.use.glob	outside the fragment
+mod.use.namespaces	outside the fragment
+mod.use.reserved	outside the fragment
+mod.vis	outside the fragment
+mod.vis.default	outside the fragment
+mod.vis.fields	outside the fragment
+mod.vis.local	outside the fragment
+mod.vis.method	outside the fragment
+mod.vis.signature	outside the fragment
+mod.vis.trait	outside the fragment
+ops.abort	outside the fragment
+ops.abort.authority	outside the fragment
+ops.as.value	outside the fragment
+ops.assert	outside the fragment
+ops.assurance	outside the fragment
+ops.block.gives	outside the fragment
+ops.block.label	outside the fragment
+ops.by	outside the fragment
+ops.by.inner	outside the fragment
+ops.by.operands	outside the fragment
+ops.by.ops	outside the fragment
+ops.by.place	outside the fragment
+ops.by.prop	outside the fragment
+ops.by.result	outside the fragment
+ops.by.search	outside the fragment
+ops.by.target	outside the fragment
+ops.by.where	outside the fragment
+ops.checked.elide	outside the fragment
+ops.checked.option	outside the fragment
+ops.compare.chain	outside the fragment
+ops.compare.chain.eval	outside the fragment
+ops.deref	outside the fragment
+ops.deref.dot	outside the fragment
+ops.deref.explicit	outside the fragment
+ops.deref.index	outside the fragment
+ops.deref.logic	outside the fragment
+ops.deref.std	outside the fragment
+ops.deref.trait	outside the fragment
+ops.float.bits	outside the fragment
+ops.float.convert	outside the fragment
+ops.float.env	outside the fragment
+ops.float.exact	outside the fragment
+ops.float.nan	outside the fragment
+ops.float.pattern	outside the fragment
+ops.float.prims	outside the fragment
+ops.float.routines	outside the fragment
+ops.for	outside the fragment
+ops.for.consume	outside the fragment
+ops.for.facts	outside the fragment
+ops.for.iter	outside the fragment
+ops.for.kept	outside the fragment
+ops.for.lend	outside the fragment
+ops.for.place	outside the fragment
+ops.index	applies, not modelled		Built-in array element inputs bypass accessor-trait selection. The dispatch rule is unmodelled.
+ops.index.bound	applies, not modelled		Built-in array bounds are separate. Index and IndexMut proof search and recovery across writes are unmodelled.
+ops.int.bit-methods	outside the fragment
+ops.int.bits	outside the fragment
+ops.int.bytes	outside the fragment
+ops.int.convert	outside the fragment
+ops.int.div	outside the fragment
+ops.int.neg	partly	Reference.Shared.opsIntNeg	Unsigned literal negation. General operators are deferred.
+ops.int.rotate	outside the fragment
+ops.int.shift-methods	outside the fragment
+ops.int.variants	outside the fragment
+ops.label.needs	outside the fragment
+ops.loop	partly	Reference.Shared.opsLoop	Unlabelled loop, break and continue. Labelled and while loops are deferred.
+ops.loop.gives	outside the fragment
+ops.loop.label	outside the fragment
+ops.loop.label.break	outside the fragment
+ops.loop.label.continue	outside the fragment
+ops.loop.label.distinct	outside the fragment
+ops.loop.label.unused	outside the fragment
+ops.loop.named	outside the fragment
+ops.match.exhaustive	outside the fragment
+ops.match.facts	outside the fragment
+ops.match.if-let	outside the fragment
+ops.match.let-else	outside the fragment
+ops.match.named	outside the fragment
+ops.match.named.let	outside the fragment
+ops.match.order	outside the fragment
+ops.match.unreachable	outside the fragment
+ops.match.while-let	outside the fragment
+ops.matches	outside the fragment
+ops.no-reinterpret	outside the fragment
+ops.no-test	outside the fragment
+ops.pat.bind	outside the fragment
+ops.pat.const	outside the fragment
+ops.pat.forms	outside the fragment
+ops.pat.let-place	applies, not modelled		The owned-place model is developed on PR #1035.
+ops.pat.linear	outside the fragment
+ops.pat.modes	outside the fragment
+ops.pat.or	outside the fragment
+ops.pat.range	outside the fragment
+ops.pat.refutable	outside the fragment
+ops.pat.slice	outside the fragment
+ops.precedence	outside the fragment
+ops.precedence.chain	outside the fragment
+ops.proved.flow	partly	Reference.Shared.fill	Proves simple index obligations from facts in scope. Numeric guards and general proof search are deferred.
+ops.range	outside the fragment
+ops.reachable	partly	Reference.Shared.opsReachable	Written return, if, break, continue and loop. The preceding terminal is absent from the diagnostic.
+ops.receiver.lend	outside the fragment
+ops.receiver.only	outside the fragment
+ops.result-facts	outside the fragment
+ops.split	partly	Reference.Shared.fill	Index obligations are proved before Core calls and no runtime check is emitted. Other operations are deferred.
+ops.statement.result	partly	Reference.Shared.opsStatementResult	Non-unit conditional statement results. Explicitly discarded results are deferred.
+ops.statement.value	partly	Reference.Shared.opsStatementValue	Unit checks for represented expression statements and calls.
+ops.try	outside the fragment
+ops.try.block	outside the fragment
+ops.try.cleanup	outside the fragment
+ops.try.control	outside the fragment
+ops.try.fact	outside the fragment
+ops.try.join	outside the fragment
+ops.try.laws	outside the fragment
+ops.try.linear	outside the fragment
+ops.try.residual	outside the fragment
+ops.try.standard	outside the fragment
+ops.try.target	outside the fragment
+ops.try.trait	outside the fragment
+ops.union	outside the fragment
+ops.using	outside the fragment
+ops.using.as	outside the fragment
+ops.using.deed	outside the fragment
+ops.using.exclusive	outside the fragment
+ops.using.head	outside the fragment
+ops.using.key	outside the fragment
+ops.using.needs	outside the fragment
+ops.using.only	outside the fragment
+ops.using.order	outside the fragment
+ops.using.period	outside the fragment
+ops.using.period.key	outside the fragment
+ops.using.period.one	outside the fragment
+ops.using.period.only	outside the fragment
+org.targets	outside the fragment
+overview.aborts	not a checking rule
+overview.goals	not a checking rule
+overview.no-ub	not a checking rule
+overview.non-goals	not a checking rule
+overview.partial	not a checking rule
+overview.rule.signatures	not a checking rule
+overview.rule.traits	not a checking rule
+overview.sorts	not a checking rule
+perm.asset	outside the fragment
+perm.charter	outside the fragment
+perm.charter.empty	outside the fragment
+perm.deed	outside the fragment
+perm.define	outside the fragment
+perm.fields	outside the fragment
+perm.find	outside the fragment
+perm.fungible	outside the fragment
+perm.fungible.builtin	outside the fragment
+perm.fungible.held	outside the fragment
+perm.fungible.same.kind	outside the fragment
+perm.index-eq	outside the fragment
+perm.invariant	outside the fragment
+perm.linear	outside the fragment
+perm.lookup.normalize	outside the fragment
+perm.merged	outside the fragment
+perm.record	outside the fragment
+perm.root	outside the fragment
+perm.root.deadlock	outside the fragment
+perm.root.duplicate	outside the fragment
+perm.root.spawn	outside the fragment
+perm.rules	outside the fragment
+perm.rules.validate-two	outside the fragment
+perm.rules.validate-two.borrowed	outside the fragment
+perm.state	outside the fragment
+perm.state.choose	outside the fragment
+perm.state.why	outside the fragment
+perm.struct	outside the fragment
+perm.suspend	outside the fragment
+perm.tuple	outside the fragment
+perm.tuple.mut	outside the fragment
+perm.tuple.parts	outside the fragment
+perm.value	outside the fragment
+pkg.build-task	outside the fragment
+pkg.build-task.inputs	outside the fragment
+pkg.build-task.outputs	outside the fragment
+pkg.cache	outside the fragment
+pkg.check	outside the fragment
+pkg.compatibility	outside the fragment
+pkg.crate.dependencies	outside the fragment
+pkg.crate.dependency-keys	outside the fragment
+pkg.crate.own-library	outside the fragment
+pkg.crate.own-library.alias	outside the fragment
+pkg.dependency.sources	outside the fragment
+pkg.dev-dependencies	outside the fragment
+pkg.dev-dependencies.alias	outside the fragment
+pkg.discovery	outside the fragment
+pkg.fetch	outside the fragment
+pkg.git	outside the fragment
+pkg.git.instances	outside the fragment
+pkg.git.releases	outside the fragment
+pkg.identity	outside the fragment
+pkg.identity.declaration	outside the fragment
+pkg.identity.nominal	outside the fragment
+pkg.import	outside the fragment
+pkg.lock	outside the fragment
+pkg.lock.locked	outside the fragment
+pkg.lock.offline	outside the fragment
+pkg.manifest	outside the fragment
+pkg.metadata	outside the fragment
+pkg.native.link	outside the fragment
+pkg.native.providers	outside the fragment
+pkg.optional-dependencies	outside the fragment
+pkg.override	outside the fragment
+pkg.path	outside the fragment
+pkg.resolve	outside the fragment
+pkg.resolve.platforms	outside the fragment
+pkg.resolve.scope	outside the fragment
+pkg.root	outside the fragment
+pkg.source	outside the fragment
+pkg.target	outside the fragment
+pkg.target-dependencies	outside the fragment
+pkg.target-dependencies.unique	outside the fragment
+pkg.target-predicate	outside the fragment
+pkg.version	outside the fragment
+pkg.workspace	outside the fragment
+pkg.workspace.inheritance	outside the fragment
+pkg.workspace.root	outside the fragment
+pkg.workspace.selection	outside the fragment
+ptr.borrow	outside the fragment
+ptr.offset	outside the fragment
+rt.driver	outside the fragment
+rt.io	outside the fragment
+rt.nested	outside the fragment
+rt.own.loop	outside the fragment
+rt.parts	outside the fragment
+rt.policy	outside the fragment
+select.first	outside the fragment
+select.source	outside the fragment
+select.turns	outside the fragment
+sim.check	outside the fragment
+sim.repeat	outside the fragment
+sim.world	outside the fragment
+static.align	outside the fragment
+static.class	outside the fragment
+static.item	outside the fragment
+static.lazy	outside the fragment
+static.mut	outside the fragment
+static.mut.acquire	outside the fragment
+static.mut.cell	outside the fragment
+static.mut.globals	outside the fragment
+static.mut.handle	outside the fragment
+static.mut.init	outside the fragment
+static.mut.model	outside the fragment
+static.mut.release	outside the fragment
+static.mut.shared	outside the fragment
+static.no-startup	outside the fragment
+static.read	outside the fragment
+static.shared	outside the fragment
+static.shared.class	outside the fragment
+static.shared.globals	outside the fragment
+static.thread	outside the fragment
+std.io.close	outside the fragment
+std.io.linux	outside the fragment
+std.io.many	outside the fragment
+std.io.modules	outside the fragment
+std.io.print	outside the fragment
+std.io.read	outside the fragment
+std.io.ready	outside the fragment
+std.io.receive	outside the fragment
+std.iter.adapter	outside the fragment
+std.iter.callback	outside the fragment
+std.iter.consume	outside the fragment
+std.iter.into	outside the fragment
+std.iter.needs	outside the fragment
+std.iter.sum	outside the fragment
+std.lock.block	outside the fragment
+std.lock.guard	outside the fragment
+std.lock.order	outside the fragment
+std.sync.own	outside the fragment
+suspend.foreign	outside the fragment
+suspend.primitive	outside the fragment
+suspend.where	outside the fragment
+syntax.any.pattern	outside the fragment
+syntax.any.type	outside the fragment
+syntax.asm	outside the fragment
+syntax.asm.label	outside the fragment
+syntax.attr	outside the fragment
+syntax.body-to-come	outside the fragment
+syntax.capture.entry	outside the fragment
+syntax.closure.direct	outside the fragment
+syntax.closure.needs	outside the fragment
+syntax.data	outside the fragment
+syntax.expr	outside the fragment
+syntax.expr.builtin	outside the fragment
+syntax.expr.generic-args	outside the fragment
+syntax.expr.head	outside the fragment
+syntax.expr.if	outside the fragment
+syntax.fn	outside the fragment
+syntax.generics	outside the fragment
+syntax.item	outside the fragment
+syntax.lex.contextual	outside the fragment
+syntax.lex.format	outside the fragment
+syntax.lex.label	outside the fragment
+syntax.lex.marks	outside the fragment
+syntax.lex.names	outside the fragment
+syntax.lex.numbers	outside the fragment
+syntax.lex.rewrite	outside the fragment
+syntax.lex.strings	outside the fragment
+syntax.lex.tokens	outside the fragment
+syntax.loop.label	outside the fragment
+syntax.pattern	outside the fragment
+syntax.rust	outside the fragment
+syntax.stmt	outside the fragment
+syntax.trait-impl	outside the fragment
+syntax.type	outside the fragment
+syntax.type.proof	outside the fragment
+syntax.type.tuple.dependent	outside the fragment
+test.cache	outside the fragment
+test.cleanup	outside the fragment
+test.declaration	outside the fragment
+test.inclusion	outside the fragment
+test.integration	outside the fragment
+test.isolation	outside the fragment
+test.permissions	outside the fragment
+test.report	outside the fragment
+test.result	outside the fragment
+test.selection	outside the fragment
+test.termination	outside the fragment
+text.boundary	outside the fragment
+text.bytes	outside the fragment
+text.char	outside the fragment
+text.compare	outside the fragment
+text.debug	outside the fragment
+text.debug.late	outside the fragment
+text.decode	outside the fragment
+text.fmt.debug-derive	outside the fragment
+text.fmt.holes	outside the fragment
+text.fmt.literal	outside the fragment
+text.fmt.spec	outside the fragment
+text.fmt.traits	outside the fragment
+text.lit.bare	outside the fragment
+text.lit.byte	outside the fragment
+text.lit.c	outside the fragment
+text.lit.char	outside the fragment
+text.lit.str	outside the fragment
+text.lit.trait	outside the fragment
+text.mut	outside the fragment
+text.search	outside the fragment
+text.slice	outside the fragment
+text.static	outside the fragment
+text.str	outside the fragment
+text.str.valid	outside the fragment
+thread.current	outside the fragment
+thread.join	outside the fragment
+thread.scoped	outside the fragment
+thread.start	outside the fragment
+trust.abi	outside the fragment
+trust.abi.call	outside the fragment
+trust.abi.callback	outside the fragment
+trust.abi.checks	outside the fragment
+trust.abi.definition	outside the fragment
+trust.abi.export	outside the fragment
+trust.abi.foreign	outside the fragment
+trust.abi.pointer	outside the fragment
+trust.abi.type	outside the fragment
+trust.abi.type.export	outside the fragment
+trust.abi.values	outside the fragment
+trust.assume.local	outside the fragment
+trust.assume.report	outside the fragment
+trust.base	outside the fragment
+trust.conditional	outside the fragment
+trust.import	outside the fragment
+trust.import.all-trusted	outside the fragment
+trust.import.check	outside the fragment
+trust.import.const	outside the fragment
+trust.import.contract	outside the fragment
+trust.import.name	outside the fragment
+trust.import.out	outside the fragment
+trust.import.roots	outside the fragment
+trust.import.roots.direct	outside the fragment
+trust.import.roots.give	outside the fragment
+trust.import.several	outside the fragment
+trust.import.state	outside the fragment
+trust.import.struct	outside the fragment
+trust.import.types	outside the fragment
+trust.layout	outside the fragment
+trust.no-assume	outside the fragment
+types.arg.const	outside the fragment
+types.arg.const.hidden	outside the fragment
+types.arg.const.infer	outside the fragment
+types.arg.const.same	outside the fragment
+types.array	partly	Reference.Shared.typesArray	Fixed arrays with resolved lengths. Const parameters and representation are deferred.
+types.borrow.still	outside the fragment
+types.class.copy	partly	Reference.Shared.typesClassCopy	Record fields and Drop incompatibility. Generic and permission clauses are deferred.
+types.class.copy.param	outside the fragment
+types.class.default	partly	Reference.Shared.World.copies	An ordinary record is moved by value unless it explicitly derives Copy.
+types.class.derive	partly	Reference.Shared.JsonInput.convert	Reads the compiler's derive(Copy) syntax. Other derives are outside the fragment.
+types.class.derive.compiler	partly	Reference.Shared.typesClassCopy	Checks Copy field requirements and rejects an own Drop. Other class checks are deferred.
+types.class.discard	partly	Reference.Shared.clean	The admitted records may be let go, emitting cleanup for records with Drop. Linear declarations are deferred.
+types.class.discard.fields	outside the fragment
+types.class.discard.param	outside the fragment
+types.class.literal	outside the fragment
+types.class.logical	outside the fragment
+types.class.perms	outside the fragment
+types.class.phantom	outside the fragment
+types.class.send	outside the fragment
+types.class.structural	outside the fragment
+types.decl.finite	partly	Reference.Shared.typesDeclFinite	Checks inline containment of named records and arrays.
+types.enum	outside the fragment
+types.float.literal	outside the fragment
+types.float.model	outside the fragment
+types.float.opaque	outside the fragment
+types.group	outside the fragment
+types.group.logical	outside the fragment
+types.group.params	outside the fragment
+types.group.size	outside the fragment
+types.group.snapshot	outside the fragment
+types.literal.range	partly	Reference.Shared.typesLiteralRange	Fixed-width integer literals.
+types.logical	outside the fragment
+types.logical.held	outside the fragment
+types.logical.model	partly	Reference.Shared.Sample.logic	Uses the stock part and index models. User Model implementations are outside the fragment.
+types.logical.model.replace	outside the fragment
+types.logical.model.structural	partly	Reference.Shared.Sample.logic	Uses field and element projections for records and arrays. General structural models are deferred.
+types.logical.model.visibility	outside the fragment
+types.logical.opaque	outside the fragment
+types.logical.recursive	outside the fragment
+types.logical.recursive.contents	outside the fragment
+types.logical.recursive.mutual	outside the fragment
+types.logical.recursive.nested	outside the fragment
+types.logical.recursive.uniform	outside the fragment
+types.logical.size	outside the fragment
+types.logical.snapshot	partly	Reference.Shared.Sample.logic	Uses snapshots of scalar, record and array content through the Core logic interface.
+types.logical.snapshot.closed	outside the fragment
+types.logical.snapshot.int	partly	Reference.Shared.Sample.logic	Represents bounded integer snapshots and the index model. Other integer logic functions are absent.
+types.logical.snapshot.perm	outside the fragment
+types.never	outside the fragment
+types.owner	outside the fragment
+types.owner.circle	outside the fragment
+types.owner.hidden	outside the fragment
+types.param.const	outside the fragment
+types.param.const.value	outside the fragment
+types.param.copy	outside the fragment
+types.param.discard	outside the fragment
+types.param.index	outside the fragment
+types.param.logical	outside the fragment
+types.param.perm	outside the fragment
+types.param.type	outside the fragment
+types.primitive	partly	Reference.Shared.typesPrimitive, Reference.Shared.IntegerTyping.validType	Models fixed-width integer inference from represented uses and defaults unconstrained numerals to i32. Target-sized literal values and general inference are deferred.
+types.ptr	outside the fragment
+types.remains	outside the fragment
+types.slice	outside the fragment
+types.slice.array-loan	outside the fragment
+types.snapshot.recursive	outside the fragment
+types.snapshot.recursive.held	outside the fragment
+types.snapshot.recursive.proof	outside the fragment
+types.snapshot.size	outside the fragment
+types.static	outside the fragment
+types.static.form	outside the fragment
+types.static.read	outside the fragment
+types.struct	partly	Reference.Shared.typesStruct	Access to copyable named fields. Full struct and field construction is deferred.
+types.struct.dependent	outside the fragment
+types.struct.literal	partly	Reference.Shared.typesStructLiteral	Field completeness and uniqueness. Aggregate packing is deferred.
+types.target.proofs	partly	Reference.Shared.counter	Enforces the 64-bit unsigned range for candidate index counterexamples. Target-width proofs are absent.
+types.tuple	outside the fragment
+types.tuple.dependent	outside the fragment
+types.union	outside the fragment
+types.zero-size	outside the fragment
+values.alias	outside the fragment
+values.alias.dependent	outside the fragment
+values.alias.exclusive	outside the fragment
+values.alias.extent	outside the fragment
+values.alias.fixed	outside the fragment
+values.alias.meaning	outside the fragment
+values.alias.not-value	outside the fragment
+values.alias.result	outside the fragment
+values.alias.tuple	outside the fragment
+values.alias.whole	outside the fragment
+values.drop	partly	Reference.Shared.valuesDropSource, Reference.Shared.valuesDrop	Whole owned record drops planned at scope exit and on splitting edges. General permissions and drop glue are deferred.
+values.drop.before-gives	outside the fragment
+values.drop.call	partly	Reference.Shared.closeAt	Emits a drop-glue call for a whole record. Drop contracts and other exit kinds are deferred.
+values.drop.contract	outside the fragment
+values.drop.derive	outside the fragment
+values.drop.discard	outside the fragment
+values.drop.discharges	outside the fragment
+values.drop.fields	outside the fragment
+values.drop.fields-out	applies, not modelled		Drop bodies are read, but the fragment does not model cleanup of live fields inside an opened receiver.
+values.drop.order	partly	Reference.Shared.endOrder	Orders function and arm cleanup newest first. Permission and gives ordering are deferred.
+values.drop.param	outside the fragment
+values.drop.trait	partly	Reference.Shared.JsonInput.convert	Recognizes the single drop method and mutable receiver. Trait resolution and other signature diagnostics are deferred.
+values.drop.union	outside the fragment
+values.element.move	partly	Reference.Shared.valuesElementMove	Built-in fixed arrays. By-value element copying is deferred.
+values.exclusive	partly	Reference.Shared.valuesExclusiveElements	Checks simultaneous mutable accesses to the same array. General conflicts between modes and places are deferred.
+values.exclusive.elements	partly	Reference.Shared.valuesExclusiveElements	Two mutable elements of a fixed array. Identical-index rejection is tracked in issues/identical-element-proof.md. Core uses a proof-bearing element read where the source postconditions use an unrepresented kernel projection. Agreement is deferred to milestone 5.
+values.exclusive.extent	partly	Reference.Shared.lower	The two element loans exist for one call and write back on return. Other borrow extents are deferred.
+values.exclusive.fields	outside the fragment
+values.local	partly	Reference.Shared.valuesLocal	Initialized immutable locals and scalar call initializers. Deferred initialization and mutable locals are deferred.
+values.local.scope	partly	Reference.Shared.resolve	Initializers resolve before the new binder. Shadowed locals keep distinct binding identities.
+values.match.assign	outside the fragment
+values.match.modes	outside the fragment
+values.match.move	outside the fragment
+values.match.place	outside the fragment
+values.modes	partly	Reference.Shared.initial	Models value and mutable-borrow access in the initial state. Other modes and positions are deferred.
+values.modes.bare	partly	Reference.Shared.valuesModesBare	Copy and move of bare locals. Moved-local rejection is tracked in issues/moved-local-use-rule.md.
+values.modes.call-site	partly	Reference.Shared.valuesModesCallSite	One value argument or two mutable elements. Generic and permission arguments are deferred.
+values.modes.meaning	partly	Reference.Shared.logicVersion	Threads updated contents back to the parent place after a mutable element call.
+values.modes.operators	outside the fragment
+values.modes.syntax	partly	Reference.Shared.JsonInput.parameter	Reads value and mutable-borrow parameters from the CST. Other positions are deferred.
+values.modes.where	partly	Reference.Shared.valuesModesCallSite	Checks value and mutable argument modes against parameters. Borrowed results and captures are deferred.
+values.moved	partly	Reference.Shared.valuesMoved	Approved wording in PR #951. Checks whole locals outside split joins.
+values.open	partly	Reference.Shared.Selected.wrap	Emits the opening for moving the sole ordinary field. General partially open places are deferred.
+values.open.assign	outside the fragment
+values.open.borrowed	partly	Reference.Shared.Sample.checkedCore	The executable Core check requires borrowed parameters to be returned whole. Broader mutable borrow exits are deferred.
+values.open.close	applies, not modelled		A whole use after a partial move needs the closing check. General closing and partial values are absent.
+values.open.dependent	outside the fragment
+values.open.enum	outside the fragment
+values.open.join	partly	Reference.Shared.valuesOpenJoin	Whole/moved arrivals and use after a split. Partial shapes and holds are deferred.
+values.open.move	partly	Reference.Shared.valuesOpenMove	Moving the sole field of a record. Multi-field partial moves are deferred.
+values.open.owned	partly	Reference.Shared.valuesOpenOwned	Owned field moves forbidden for records with Drop. Accessor cases are deferred.
+values.open.sound	applies, not modelled		The fragment can emit unpack. No shared-state invariant yet proves that open places cannot be observed.
+values.open.use	applies, not modelled		A second use after a field move can reach an open place. Using the other initialized fields is absent.
+values.place	partly	Reference.Shared.valuesPlace	Local variables, fields and their types. General place construction is deferred.
+values.place.fresh	outside the fragment
+values.place.fresh.known	outside the fragment
+values.place.fresh.rest	outside the fragment
+values.place.tuple	outside the fragment
+values.place.tuple.proofs	outside the fragment
+values.second-class	partly	Reference.Shared.JsonInput.ty	Reference syntax is confined to supported parameter and call positions. General second-class diagnostics are absent.
+values.second-class.consequence	outside the fragment

@@ -96,7 +96,7 @@ through a trait's logic members stays `core.check.generic-logic`'s.
 r[core.decl.inductive.group]
 An inductive declaration of
 [core.decl.inductive](33-proposed-recursive-logical-types.md) names one or more
-types `T1, .., Tn`, all in `Type` and with the same parameters, and their
+types `T1, .., Tn`, all at one level and with the same parameters, and their
 constructors. A group of logical types, or of snapshot types
 ([core.check.snapshot.inductive](108-proposed-recursive-types-in-proofs.md)), is
 one declaration, its members in the order of their full paths. The parameters of

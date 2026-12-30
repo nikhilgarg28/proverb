@@ -1,0 +1,11 @@
+struct Q {
+    n: u32,
+}
+
+struct Q {
+    m: u32,
+}
+
+fn run(a: u32) -> u32 {
+    a
+}

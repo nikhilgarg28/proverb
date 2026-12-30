@@ -49,6 +49,18 @@ impl<'c, 'r> Fcx<'c, 'r> {
             })
             .collect();
         found.sort_by_key(|(_, span, ..)| span.start);
+        // a name that a branch left out by configuration has may be used in
+        // another build (`cfg.helpers`)
+        let elsewhere = std::cell::OnceCell::new();
+        let elsewhere = |name: &str| {
+            let words = || {
+                decl.left_out_words(self.cx.reader.text(self.f.file))
+                    .collect()
+            };
+            let words: &std::collections::HashSet<&str> = elsewhere.get_or_init(words);
+            words.contains(name)
+        };
+        found.retain(|(.., name, _, _, used)| *used || !elsewhere(name));
         for (decl, span, name, origin, ty, used) in found {
             // a `needs` entry or a proof may be used by a proof that
             // search finds: elaboration says whether one is

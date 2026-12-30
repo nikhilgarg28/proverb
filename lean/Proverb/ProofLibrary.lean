@@ -32,6 +32,7 @@ structure Ctor where
 
 /-- As `ProofKernel.Inductive`. -/
 structure Inductive where
+  levelParams? : Option Nat := none
   name : String
   params : Nat
   type : Id
@@ -43,6 +44,7 @@ structure Inductive where
 /-- What the compiler's kernel accepted while it checked `at`: a closed term
 at a closed type. An equality is its proof by reflexivity. -/
 structure Judgement where
+  levelParams? : Option Nat := none
   «at» : String
   term : Id
   type : Id
@@ -50,6 +52,7 @@ structure Judgement where
 
 /-- As `ProofKernel.Definition`. -/
 structure Definition where
+  levelParams? : Option Nat := none
   name : String
   type : Id
   value : Id
@@ -73,8 +76,6 @@ structure Library extends Declarations where
   They show that this check can fail. -/
   wrong : List Definition
   judgements : Array Judgement
-  /-- The declarations with a judgement that may run out of time, and does. -/
-  unfinished : List String
   /-- Each is checked after the library alone. -/
   programs : Array Program
   deriving FromJson
@@ -99,12 +100,15 @@ partial def expression (s : Store) (names : Names) (id : Id) : Translate Expr :=
   if let some e := (← get).terms.find? id then return e
   unless s.has .term id do throw s!"the store has no term {id}"
   let other {α} : Translate α := throw s!"the term {id} is not a kernel term"
-  let constant (c : Option (String × List Nat)) : Translate Expr := do
+  let constant (c : Option (String × List Univ)) : Translate Expr := do
     let some (name, levels) := c | other
-    if let some e := (← get).same.find? name then return e
+    if levels.isEmpty then
+      if let some e := (← get).same.find? name then return e
     names.constant name levels
   let e ←
-    if kindOf id == tagSort then pure (.sort (level (payload id).toNat))
+    if kindOf id == tagSort then do
+      let some u := readLevel s (payload id).toNat | other
+      pure (.sort (← u.toLevel names.scope))
     else if kindOf id == tagBound then pure (.bvar (payload id).toNat)
     else if kindOf id == tagConstant then constant (nearConstant s id)
     else if kindOf id == tagNat then
@@ -177,25 +181,27 @@ def limit : USize := 2000000
 /-- `A.define`, limited, as a task. The heartbeats of a thread add up, so
 each check has its own thread. `inline` checks the terms with their `let`s
 inlined. -/
-def limited (A : Admitted) (name : String) (opaqueBody inline : Bool) (type value : Expr) :
+def limited (A : Admitted) (name : String) (opaqueBody inline : Bool) (type value : Expr) (arity : Nat := 0) :
     Task (Except String Admitted) :=
   Task.spawn (prio := .dedicated) fun _ =>
     let (type, value) := if inline then (inlineLets type, inlineLets value) else (type, value)
-    A.define name type value opaqueBody (.regular (height A.env value)) limit
+    A.define name type value opaqueBody (.regular (height A.env value)) limit arity
 
 /-- Adds a definition. Lean's kernel compares two numerals at once only where
 no variable stands for one, and counts down from them otherwise. So a proof
 that names `2 ^ 128` by a `let` can run out of time, and is then checked with
 its `let`s inlined, which is the same proof. -/
 def define (s : Store) (A : Admitted) (d : Definition) : Translate Admitted := do
-  let type ← expression s A.names d.type
-  let value ← expression s A.names d.value
-  let B ← match (limited A d.name d.opaqueBody false type value).get with
+  let arity := d.levelParams?.getD 0
+  let names := { A.names with scope := arity }
+  let type ← expression s names d.type
+  let value ← expression s names d.value
+  let B ← match (limited A d.name d.opaqueBody false type value arity).get with
     | .error e =>
       if e != outOfTime then throw e
-      (limited A d.name d.opaqueBody true type value).get
+      (limited A d.name d.opaqueBody true type value arity).get
     | .ok B => pure B
-  unless d.opaqueBody do
+  unless d.opaqueBody || arity != 0 do
     let e ← B.names.constant d.name []
     modify fun s => match s.bodies.find? (type, value) with
       | some first => { s with same := s.same.insert d.name first }
@@ -212,9 +218,9 @@ def judge (s : Store) (A : Admitted) (js : Array Judgement) : Translate (List St
   for start in [0 : js.size : together] do
     let here := js.extract start (start + together)
     let tasks ← here.mapM fun j => do
-      let type ← expression s A.names j.type
-      let term ← expression s A.names j.term
-      return (j.at, limited A "judgement" true true type term)
+      let type ← expression s { A.names with scope := j.levelParams?.getD 0 } j.type
+      let term ← expression s { A.names with scope := j.levelParams?.getD 0 } j.term
+      return (j.at, limited A "judgement" true true type term (j.levelParams?.getD 0))
     for (at_, task) in tasks do
       if let .error e := task.get then
         if e != outOfTime then throw s!"a judgement of `{at_}`: {e}"
@@ -223,11 +229,13 @@ def judge (s : Store) (A : Admitted) (js : Array Judgement) : Translate (List St
 
 def induct (s : Store) (reserved : List String) (A : Admitted) (types : List Inductive) :
     Translate Admitted := do
-  let inside := A.inside (types.map (·.name))
+  let some first := types.head? | return A
+  let arity := first.levelParams?.getD 0
+  let inside := A.inside (types.map (·.name)) arity
   let declared ← types.mapM fun i => return {
-    name := i.name, type := ← expression s A.names i.type
+    name := i.name, type := ← expression s { A.names with scope := arity } i.type
     ctors := ← i.ctors.mapM fun c => return (c.name, ← expression s inside c.type) : Declared }
-  A.induct reserved ((types.head?.map (·.params)).getD 0) declared
+  A.induct reserved first.params declared arity
 
 /-- Every declaration in order, as `ProofKernel.admitted` orders them: an
 inductive declaration comes after the definition it names, or before all of
@@ -248,14 +256,11 @@ def admit (s : Store) (before : Admitted) (l : Declarations) : Translate Admitte
     if let some d := d then
       A ← tryCatch (define s A d) (throw <| named d.name ·)
     let here := after.getD ((d.map (·.name)).getD "") #[]
-    for types in ← groups (·.name) (·.group) (·.params == ·.params) here.toList do
+    for types in ← groups (·.name) (·.group)
+        (fun a b => a.levelParams? == b.levelParams? && a.params == b.params) here.toList do
       let first := (types.head?.map (·.name)).getD ""
       A ← tryCatch (induct s l.reserved A types) (throw <| named first ·)
   return A
-
-/-- What of `a` is not in `b`, and what of `b` is not in `a`. -/
-def differ (a b : List String) : List String × List String :=
-  (a.filter (!b.contains ·), b.filter (!a.contains ·))
 
 /-- The library's declarations, then its judgements, then that each wrong
 declaration is refused, then each program after the library's
@@ -263,9 +268,7 @@ declarations. -/
 def check (initial : Environment) (s : Store) (l : Library) : Except String Unit := do
   let (A, seen) ← (admit s (← Admitted.start initial) l.toDeclarations).run {}
   let (slow, _) ← (judge s A l.judgements).run seen
-  let (new, done) := differ slow l.unfinished
-  unless new.isEmpty do throw s!"{outOfTime} on a judgement of each of {new}"
-  unless done.isEmpty do throw s!"listed as unfinished, but Lean finishes them: {done}"
+  unless slow.isEmpty do throw s!"{outOfTime} on a judgement of each of {slow}"
   for d in l.wrong do
     match (define s A d).run seen with
     | .ok _ => throw s!"`{d.name}` is wrong and was accepted"

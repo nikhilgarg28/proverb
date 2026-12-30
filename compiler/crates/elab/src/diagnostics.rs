@@ -486,6 +486,11 @@ fn chapter13_failure(e: &proverb_core::chapter13::error::CoreError) -> Failure {
                 ),
                 "Give its type a smaller alignment, or keep the value in a local or on the heap.",
             ),
+            Rule::TypeExact => Failure::new(
+                crate::codes::NAMES_RECORDS.0,
+                "a type here has an argument that holds typed records, which generic code can't take",
+                "Generic code may store what it is given, and memory can't record this type. Write a function that names the type, or take the value apart first.",
+            ),
             Rule::CheckHold | Rule::CheckApart => Failure::new(
                 307,
                 format!("conflicting borrows: {}", e.detail),

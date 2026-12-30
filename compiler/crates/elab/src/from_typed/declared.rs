@@ -217,7 +217,7 @@ pub(super) fn with_equation(
     // one over a type is in the universe above the types
     let (mut level, mut arity, mut ty): (_, _, &Term) = (1, 0, &d.r#type);
     while let Term::Pi { domain, body } = ty {
-        if **domain == (Term::Sort { level: 1 }) {
+        if **domain == (Term::Sort { level: 1.into() }) {
             level = 2;
         }
         (arity, ty) = (arity + 1, body);
@@ -493,7 +493,7 @@ pub(super) fn stated(
             lam(is_false, refute),
         ],
     );
-    let equation = apps(c("Eq.refl", &[1]), [Tm::Sort { u: 0 }, prop.clone()]);
+    let equation = apps(c("Eq.refl", &[1]), [Tm::Sort { u: 0.into() }, prop.clone()]);
     // the fns that `p` relates may call themselves, and this does not
     let opened = Opened {
         name: &deciding::decider_name(f),
@@ -532,8 +532,17 @@ pub(super) fn equality(
     Decider {
         name: equality_name(path),
         binders: vec![
-            (ty, Tm::Sort { u: 1 }),
-            (w, app(c(&interface.name, &[]), var(ty))),
+            (ty, Tm::Sort { u: 1.into() }),
+            (
+                w,
+                app(
+                    c(
+                        &interface.name,
+                        &vec![1; env.adt_slots(&interface.name).len()],
+                    ),
+                    var(ty),
+                ),
+            ),
             (a, var(ty)),
             (b, var(ty)),
         ],

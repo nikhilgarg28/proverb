@@ -30,6 +30,7 @@ fn inductive(st: &mut Store, name: &str, params: u32, ctors: &[(&str, Fields<'_>
     let whole = close(st, mk::pi, &scope, ty);
     Inductive {
         group: vec![],
+        level_params: 0,
         name: name.into(),
         params,
         r#type: shared(st, whole),
@@ -156,7 +157,7 @@ fn admit_sizes(
         let group: Vec<Member> = (group.into_iter())
             .map(|name| Member { name, fields: None })
             .collect();
-        let made = definitions(st, &group, &stored, |st, u| {
+        let made = definitions(st, &group, &stored, i.level_params, |st, u| {
             recursor_type(st, env, &format!("{}.rec", i.name), u)
         });
         for d in made.unwrap() {
@@ -310,7 +311,7 @@ fn the_kernel_admits_the_sizes_of_types_declared_together() {
     let mut is = |st: &mut Store, k: u32| {
         let k_term = n(st, k);
         let (claim, proof) = (equal(st, size, k_term), refl(st, k_term));
-        let d = definition(st, format!("size_is_{k}"), claim, proof);
+        let d = definition(st, 0, format!("size_is_{k}"), claim, proof);
         env.with_store(st, |env| env.admit(d))
     };
     assert!(is(st, 17).is_err());

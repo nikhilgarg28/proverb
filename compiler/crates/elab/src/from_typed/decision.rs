@@ -431,6 +431,8 @@ impl Constructors {
 /// `T.rec params motive minors value rest` whose motive ends in `Prop`, or in
 /// `Bool`: a `match`, or an `if`, of propositions or of what decides them.
 pub(super) struct Recursor {
+    /// The inductive's own levels precede the motive level.
+    levels: Vec<u32>,
     /// The type matched, by its name.
     name: String,
     by: Eliminator,
@@ -469,7 +471,7 @@ impl Recursor {
         into: Into,
         constructors: impl Fn(&str, Eliminator) -> Option<Constructors>,
     ) -> Option<Recursor> {
-        let (name, by, args) = elimination(st, t, 1)?;
+        let (name, by, levels, args) = elimination(st, t, 1)?;
         let Constructors { params, fields } = constructors(name, by)?;
         if args.len() < params + fields.len() + 2 {
             return None;
@@ -491,6 +493,7 @@ impl Recursor {
         let value = args.next()?;
         let rest: Vec<_> = args.collect();
         (rest.len() == taken.len()).then(|| Recursor {
+            levels,
             name: name.to_owned(),
             by,
             params,
@@ -541,7 +544,7 @@ impl Recursor {
     /// The recursor at `level` with its motive and minor premises, before the
     /// value.
     fn with(&self, st: &mut Store, level: u32, motive: Tm, minors: Vec<Tm>) -> Tm {
-        let rec = self.by.at(st, &self.name, level);
+        let rec = self.by.at(st, &self.name, &self.levels, level);
         let params = self.params.iter().copied();
         mk::apps(st, rec, params.chain([motive]).chain(minors))
     }

@@ -31,14 +31,18 @@ use proverb_store::terms::Store;
 /// each of which has a size function: none for a type that has no size.
 pub(super) type Stored<'a> = &'a dyn Fn(&str) -> Option<Vec<bool>>;
 
+/// How the names of a size and of an equation of one end.
+const BY: &str = ".measure_by";
+const EQUATION: &str = ".measure_eq";
+
 /// The kernel's name of the size of the type `t`.
 pub(super) fn by_name(t: &str) -> String {
-    format!("{t}.measure_by")
+    format!("{t}{BY}")
 }
 
 /// The kernel's name of the equation at the constructor `c`.
 pub(super) fn equation_name(c: &str) -> String {
-    format!("{c}.measure_eq")
+    format!("{c}{EQUATION}")
 }
 
 /// A constructor's case in a recursor, over the parameters and its fields.
@@ -183,10 +187,12 @@ impl Sizes<'_> {
                     return sum(st, &parts);
                 }
             }
-            View::Const { name, .. } => {
+            // the size of a type takes the type's levels
+            View::Const { name, levels } => {
                 let name = st.name(name).to_string();
+                let levels = st.items(levels).to_vec();
                 if let Some(functions) = self.functions_at(st, &name, &args, depth) {
-                    let by = mk::c(st, &by_name(&name), &[]);
+                    let by = mk::c(st, &by_name(&name), &levels);
                     let all = args.into_iter().chain(functions).chain([x]);
                     return mk::apps(st, by, all);
                 }
@@ -224,6 +230,14 @@ impl Sizes<'_> {
             return f;
         }
         mk::lam(st, t, body)
+    }
+}
+
+/// The levels of the constant `head`.
+fn levels_of(st: &Store, head: Tm) -> Vec<u32> {
+    match st.tm_view(head) {
+        View::Const { levels, .. } => st.items(levels).to_vec(),
+        _ => vec![],
     }
 }
 
@@ -283,11 +297,13 @@ pub(super) struct Member {
 /// The definitions of the sizes of `group`, the types declared together in
 /// their order or one alone, from the type of the first one's recursor at a
 /// universe, in the order they are admitted in. Those of the types they are
-/// nested in come first.
+/// nested in come first. All take the `level_params` level parameters of the
+/// types.
 pub(super) fn definitions(
     st: &mut Store,
     group: &[Member],
     stored: Stored<'_>,
+    level_params: u32,
     recursor: impl FnOnce(&mut Store, u32) -> Result<Tm, String>,
 ) -> Result<Vec<Definition>, String> {
     let own = (group.iter())
@@ -302,7 +318,7 @@ pub(super) fn definitions(
     classes.dedup();
     let mut out = vec![];
     for class in &classes {
-        let made = Made::new(st, group, stored, &own, class, &block);
+        let made = Made::new(st, group, stored, &own, class, &block, level_params);
         let types = 0..block.types.len();
         for k in types.clone().filter(|&k| made.needed[k]) {
             out.push(made.size(st, k));
@@ -338,6 +354,8 @@ struct Made<'a> {
     /// Which of those the sizes of these types are made of, themselves
     /// included.
     needed: Vec<bool>,
+    /// The types' level parameters, which each definition takes too.
+    levels: Vec<u32>,
 }
 
 /// What a definition by cases gives for one case, whose arguments are bound,
@@ -364,6 +382,7 @@ impl<'a> Made<'a> {
         own: &[Vec<bool>],
         class: &[bool],
         block: &'a Block,
+        level_params: u32,
     ) -> Self {
         let (mut functions, mut count) = (vec![], 0);
         let mut scope = block.params.clone();
@@ -400,6 +419,9 @@ impl<'a> Made<'a> {
                 }
             }
         }
+        let levels = (0..level_params)
+            .map(|i| st.level_param(i).expect("a declared level parameter"))
+            .collect();
         Made {
             group,
             sizes,
@@ -408,6 +430,7 @@ impl<'a> Made<'a> {
             shares,
             sized,
             needed,
+            levels,
         }
     }
 
@@ -423,6 +446,15 @@ impl<'a> Made<'a> {
             true => by_name(&self.group[k].name),
             false => format!("{}.size#{k}", self.first()),
         }
+    }
+
+    /// The type's constant or definition `name`, at its own levels.
+    fn constant(&self, st: &mut Store, name: &str) -> Tm {
+        mk::c(st, name, &self.levels)
+    }
+
+    fn define(&self, st: &Store, name: String, r#type: Tm, value: Tm) -> Definition {
+        definition(st, self.levels.len() as u32, name, r#type, value)
     }
 
     /// `case`, whose fields are under `at` binders in from the size functions
@@ -444,7 +476,7 @@ impl<'a> Made<'a> {
 
     /// The size the block's recursor gives `x`, of the type `k` of the block.
     fn by_block(&self, st: &mut Store, k: usize, x: Tm, depth: u32) -> Tm {
-        let by = mk::c(st, &self.size_name(k), &[]);
+        let by = self.constant(st, &self.size_name(k));
         let scope = self.sizes.scope(st, depth);
         mk::apps(st, by, scope.into_iter().chain([x]))
     }
@@ -521,7 +553,8 @@ impl<'a> Made<'a> {
             args.push(close(st, mk::lam, &fields, body));
         }
         args.push(mk::bound(st, 0));
-        let rec = mk::c(st, &rec, &[u]);
+        let levels: Vec<u32> = self.levels.iter().copied().chain([u]).collect();
+        let rec = mk::c(st, &rec, &levels);
         mk::apps(st, rec, args)
     }
 
@@ -543,7 +576,7 @@ impl<'a> Made<'a> {
         let to = nat(st);
         let r#type = self.over(st, mk::pi, &[x], to);
         let value = self.over(st, mk::lam, &[x], value);
-        definition(st, self.size_name(k), r#type, value)
+        self.define(st, self.size_name(k), r#type, value)
     }
 
     fn same_name(&self, k: usize) -> String {
@@ -589,7 +622,8 @@ impl<'a> Made<'a> {
             let made = shift(st, made, at.depth - 1 - at.fields.len() as u32);
             let (ctor, _) = mk::spine(st, made);
             let ctor = mk::as_const(st, ctor).expect("a constructor").to_string();
-            let equation = mk::c(st, &equation_name(&ctor), &[]);
+            let levels = levels_of(st, head);
+            let equation = mk::c(st, &equation_name(&ctor), &levels);
             let all = args.iter().copied().chain(functions.unwrap_or_default());
             let equation = mk::apps(st, equation, all.chain(at.fields.iter().copied()));
             let size = self.sizes.of(st, t, made, at.depth);
@@ -608,7 +642,7 @@ impl<'a> Made<'a> {
         let to = self.agrees(st, k, end, 1);
         let r#type = self.over(st, mk::pi, &[x], to);
         let value = self.over(st, mk::lam, &[x], value);
-        definition(st, self.same_name(k), r#type, value)
+        self.define(st, self.same_name(k), r#type, value)
     }
 
     /// The size of the case's constructor with the sizes the recursor gives
@@ -653,7 +687,7 @@ impl<'a> Made<'a> {
     fn equation(&self, st: &mut Store, case: &Case) -> Definition {
         let at = self.within(st, case, 0, 0);
         let (_, own, p) = self.rewritten(st, case, &at, &|st, r| {
-            let same = mk::c(st, &self.same_name(case.hypotheses[r]?), &[]);
+            let same = self.constant(st, &self.same_name(case.hypotheses[r]?));
             let scope = self.sizes.scope(st, at.depth);
             Some(mk::apps(st, same, scope.into_iter().chain([at.fields[r]])))
         });
@@ -667,7 +701,7 @@ impl<'a> Made<'a> {
             .collect();
         let r#type = self.over(st, mk::pi, &fields, to);
         let value = self.over(st, mk::lam, &fields, p);
-        definition(st, equation_name(&ctor), r#type, value)
+        self.define(st, equation_name(&ctor), r#type, value)
     }
 
     /// `T.measure_eq` for the type `k`, a struct whose fields the definitions
@@ -682,7 +716,7 @@ impl<'a> Made<'a> {
             let scope = self.sizes.scope(st, depth);
             let params = &scope[..self.sizes.params as usize];
             let read = |st: &mut Store, r: usize, by: u32| {
-                let get = mk::c(st, &get[r], &[]);
+                let get = self.constant(st, &get[r]);
                 let all: Vec<Tm> = params.iter().copied().chain([x]).collect();
                 let all: Vec<Tm> = all.into_iter().map(|t| shift(st, t, by)).collect();
                 mk::apps(st, get, all)
@@ -718,7 +752,7 @@ impl<'a> Made<'a> {
             let made = self.sizes.under(st, case.made, 0, at.fields.len() as u32);
             let (ctor, _) = mk::spine(st, made);
             let ctor = mk::as_const(st, ctor).expect("a constructor").to_string();
-            let equation = mk::c(st, &equation_name(&ctor), &[]);
+            let equation = self.constant(st, &equation_name(&ctor));
             let scope = self.sizes.scope(st, at.depth);
             mk::apps(st, equation, scope.into_iter().chain(at.fields.clone()))
         });
@@ -728,7 +762,7 @@ impl<'a> Made<'a> {
         let r#type = self.over(st, mk::pi, &[t], to);
         let value = self.over(st, mk::lam, &[t], value);
         let name = equation_name(&self.group[k].name);
-        Ok(definition(st, name, r#type, value))
+        Ok(self.define(st, name, r#type, value))
     }
 }
 

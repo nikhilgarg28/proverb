@@ -3,21 +3,23 @@
 mod linear;
 pub use linear::damaged as damaged_certificates;
 
-use super::{CheckedLogicEnv, Ctor, Definition, Inductive, Request, Term, prelude};
+use super::{CheckedLogicEnv, Ctor, Definition, Inductive, Level, Request, Term, prelude};
 fn c(n: &str) -> Term {
     cu(n, vec![])
 }
 fn cu(n: &str, levels: Vec<u32>) -> Term {
     Term::Constant {
         name: n.into(),
-        levels,
+        levels: levels.iter().copied().map(Into::into).collect(),
     }
 }
 fn b(index: u32) -> Term {
     Term::Bound { index }
 }
 fn s(level: u32) -> Term {
-    Term::Sort { level }
+    Term::Sort {
+        level: level.into(),
+    }
 }
 fn n(value: impl ToString) -> Term {
     Term::Nat {
@@ -55,6 +57,7 @@ fn r(term: Term, r#type: Term) -> Request {
     Request {
         inductives: vec![],
         definitions: vec![],
+        level_params: 0,
         reserved: vec![],
         term,
         r#type,
@@ -66,6 +69,119 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
     let id_ty = pi(s(0), pi(b(0), b(1)));
     let mut out: Vec<(String, Request, bool)> = vec![];
     let mut add = |name: &str, req: Request, accept: bool| out.push((name.into(), req, accept));
+    let p = Level::param(0);
+    let sort = |level| Term::Sort { level };
+    let constant = |name: &str, levels| Term::Constant {
+        name: name.into(),
+        levels,
+    };
+    for arity in [1, 2] {
+        let u = Level::param(1);
+        let mut request = r(sort(u.clone()), sort(Level::Succ { u: Box::new(u) }));
+        request.level_params = arity;
+        add(
+            &format!("open judgement with {arity} levels"),
+            request,
+            arity == 2,
+        );
+    }
+    let generic_id = Definition {
+        level_params: 1,
+        name: "genericId".into(),
+        r#type: pi(sort(p.clone()), pi(b(0), b(1))).into(),
+        value: lam(sort(p.clone()), lam(b(0), b(0))).into(),
+        opaque_body: false,
+    };
+    let mut opened = r(
+        apps(constant("genericId", vec![1.into()]), [c("Nat"), n(3)]),
+        c("Nat"),
+    );
+    opened.definitions = super::unfold::definition(
+        &generic_id,
+        Level::Succ {
+            u: Box::new(p.clone()),
+        },
+        p.clone(),
+        2,
+    )
+    .unwrap();
+    add("open a sealed polymorphic identity", opened.clone(), true);
+    opened.definitions[0].level_params = 0;
+    add("sealed identity with missing level binders", opened, false);
+    for (name, levels, ok) in [
+        ("small", vec![1.into()], true),
+        ("missing", vec![], false),
+        ("extra", vec![1.into(), 2.into()], false),
+        ("Prop", vec![0.into()], false),
+        ("undeclared", vec![p.clone()], false),
+        ("wrong size", vec![2.into()], false),
+    ] {
+        let mut req = r(
+            apps(constant("genericId", levels), [c("Nat"), n(3)]),
+            c("Nat"),
+        );
+        req.definitions.push(generic_id.clone());
+        add(&format!("polymorphic identity {name}"), req, ok);
+    }
+    for arity in [1, 2] {
+        let both = Level::Max {
+            a: Box::new(p.clone()),
+            b: Box::new(Level::param(1)),
+        };
+        let alias = Definition {
+            name: "aliasId".into(),
+            level_params: arity,
+            r#type: pi(sort(both.clone()), pi(b(0), b(1))).into(),
+            value: constant("genericId", vec![both]).into(),
+            opaque_body: false,
+        };
+        let mut req = r(apps(cu("aliasId", vec![1, 2]), [s(1), c("Nat")]), s(1));
+        req.definitions = vec![generic_id.clone(), alias];
+        add(
+            &format!("maximum under {arity} parameters"),
+            req,
+            arity == 2,
+        );
+    }
+    for i in 0..generated.min(32) + 1 {
+        let u = 1 + (i % 4) as u32;
+        let field = sort(p.clone());
+        let box_at = constant("Wrapper", vec![p.clone()]);
+        let wrapper = Inductive {
+            name: "Wrapper".into(),
+            level_params: 1,
+            params: 1,
+            after: None,
+            group: vec![],
+            r#type: pi(field.clone(), field.clone()).into(),
+            ctors: vec![Ctor {
+                name: "Wrapper.mk".into(),
+                r#type: pi(field, pi(b(0), a(box_at, b(1)))).into(),
+            }],
+        };
+        let ty = if u == 1 { c("Nat") } else { s(u - 1) };
+        let x = match u {
+            1 => n(i),
+            2 => c("Nat"),
+            _ => s(u - 2),
+        };
+        let made = apps(cu("Wrapper.mk", vec![u]), [ty.clone(), x]);
+        let wrapped = a(cu("Wrapper", vec![u]), ty.clone());
+        let read = apps(
+            cu("Wrapper.rec", vec![u, u]),
+            [
+                ty.clone(),
+                lam(wrapped, ty.clone()),
+                lam(ty.clone(), b(0)),
+                made,
+            ],
+        );
+        let mut req = r(read, ty);
+        req.inductives.push(wrapper);
+        add(&format!("level recursor {i}"), req.clone(), true);
+        req.inductives[0].r#type = pi(sort(p.clone()), s(1)).into();
+        add(&format!("oversized field {i}"), req, false);
+    }
     add("Int is a type", r(c("Int"), s(1)), true);
     add(
         "Int has no universe parameters",
@@ -350,6 +466,7 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
         Request {
             inductives: vec![],
             definitions: vec![Definition {
+                level_params: 0,
                 name: "id".into(),
                 r#type: id_ty.clone().into(),
                 value: id.into(),
@@ -368,6 +485,7 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
             Request {
                 inductives: vec![],
                 definitions: vec![Definition {
+                    level_params: 0,
                     name: "lie".into(),
                     r#type: c("False").into(),
                     value: value.into(),
@@ -388,6 +506,7 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
             Request {
                 inductives: vec![],
                 definitions: vec![Definition {
+                    level_params: 0,
                     name: "number".into(),
                     r#type: c("Nat").into(),
                     value: n(42).into(),
@@ -787,6 +906,7 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
         false,
     );
     let one = Definition {
+        level_params: 0,
         name: "one".into(),
         r#type: c("Nat").into(),
         value: n(1).into(),
@@ -806,6 +926,7 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
         Request {
             inductives: vec![],
             definitions: vec![Definition {
+                level_params: 0,
                 name: "Nat".into(),
                 r#type: s(1).into(),
                 value: c("Bool").into(),
@@ -821,12 +942,14 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
             inductives: vec![],
             definitions: vec![
                 Definition {
+                    level_params: 0,
                     name: "left".into(),
                     r#type: c("False").into(),
                     value: c("right").into(),
                     opaque_body: false,
                 },
                 Definition {
+                    level_params: 0,
                     name: "right".into(),
                     r#type: c("False").into(),
                     value: c("left").into(),
@@ -852,6 +975,7 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
         [c("Nat"), beta.clone(), c("bundle")],
     );
     let definition = Definition {
+        level_params: 0,
         name: "bundle".into(),
         r#type: pair_ty.clone().into(),
         value: pair.into(),
@@ -980,6 +1104,7 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
     let fields = vec![
         (
             Definition {
+                level_params: 0,
                 name: "source_identity".into(),
                 r#type: pi(c("Nat"), c("Nat")).into(),
                 value: lam(c("Nat"), b(0)).into(),
@@ -989,6 +1114,7 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
         ),
         (
             Definition {
+                level_params: 0,
                 name: "source_law".into(),
                 r#type: pi(c("Nat"), eq(c("Nat"), a(c("source_identity"), b(0)), b(0))).into(),
                 value: lam(c("Nat"), refl(c("Nat"), b(0))).into(),
@@ -1063,6 +1189,7 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
     ] {
         let mut partitioned = vec![(
             Definition {
+                level_params: 0,
                 name: "unrelated".into(),
                 r#type: c("True").into(),
                 value: c("True.intro").into(),
@@ -1084,6 +1211,7 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
     let mut value_dependency = fields.clone();
     value_dependency.push((
         Definition {
+            level_params: 0,
             name: "alias".into(),
             r#type: pi(c("Nat"), c("Nat")).into(),
             value: c("source_identity").into(),
@@ -1093,6 +1221,7 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
     ));
     value_dependency.push((
         Definition {
+            level_params: 0,
             name: "alias_law".into(),
             r#type: pi(c("Nat"), eq(c("Nat"), a(c("alias"), b(0)), b(0))).into(),
             value: lam(c("Nat"), refl(c("Nat"), b(0))).into(),
@@ -1131,6 +1260,7 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
         let component_fields = vec![
             (
                 Definition {
+                    level_params: 0,
                     name: "first_opaque".into(),
                     r#type: c("Nat").into(),
                     value: n(7).into(),
@@ -1140,6 +1270,7 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
             ),
             (
                 Definition {
+                    level_params: 0,
                     name: "middle_opaque".into(),
                     r#type: c("Nat").into(),
                     value: if cycle { c("first_opaque") } else { n(8) }.into(),
@@ -1149,6 +1280,7 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
             ),
             (
                 Definition {
+                    level_params: 0,
                     name: "last_dependent".into(),
                     r#type: eq(c("Nat"), c("first_opaque"), c("first_opaque")).into(),
                     value: Term::LetE {
@@ -1204,6 +1336,7 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
     let opaque_typed_fields = vec![
         (
             Definition {
+                level_params: 0,
                 name: "LocalType".into(),
                 r#type: s(1).into(),
                 value: c("Nat").into(),
@@ -1213,6 +1346,7 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
         ),
         (
             Definition {
+                level_params: 0,
                 name: "opaque_element".into(),
                 r#type: c("LocalType").into(),
                 value: n(42).into(),
@@ -1222,6 +1356,7 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
         ),
         (
             Definition {
+                level_params: 0,
                 name: "converted_element".into(),
                 r#type: c("Nat").into(),
                 value: c("opaque_element").into(),
@@ -1251,8 +1386,9 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
     let dependent_fields = vec![
         (
             Definition {
+                level_params: 0,
                 name: "Carrier".into(),
-                r#type: Term::Sort { level: 1 }.into(),
+                r#type: Term::Sort { level: 1.into() }.into(),
                 value: c("Nat").into(),
                 opaque_body: false,
             },
@@ -1260,6 +1396,7 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
         ),
         (
             Definition {
+                level_params: 0,
                 name: "element".into(),
                 r#type: c("Carrier").into(),
                 value: n(42).into(),
@@ -1269,6 +1406,7 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
         ),
         (
             Definition {
+                level_params: 0,
                 name: "witness".into(),
                 r#type: eq(c("Carrier"), c("element"), c("element")).into(),
                 value: refl(c("Carrier"), c("element")).into(),
@@ -1278,6 +1416,7 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
         ),
         (
             Definition {
+                level_params: 0,
                 name: "last_law".into(),
                 r#type: eq(c("Carrier"), c("element"), c("element")).into(),
                 value: c("witness").into(),
@@ -1572,6 +1711,7 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
     for i in 0..generated {
         let offset = (i % 17 + 1) as u64;
         let definition = Definition {
+            level_params: 0,
             name: "next".into(),
             r#type: pi(c("Nat"), c("Nat")).into(),
             value: lam(c("Nat"), apps(c("Nat.add"), [b(0), n(offset)])).into(),
@@ -1605,6 +1745,7 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
             Request {
                 inductives: vec![],
                 definitions,
+                level_params: 0,
                 reserved: vec![],
                 term,
                 r#type: ty,
@@ -1623,6 +1764,7 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
 pub fn list_inductive() -> Inductive {
     let list = |a: Term| a_(c("List"), a);
     Inductive {
+        level_params: 0,
         group: vec![],
         name: "List".into(),
         params: 1,
@@ -1649,6 +1791,7 @@ fn a_(f: Term, x: Term) -> Term {
 /// under a function.
 fn tree_inductive() -> Inductive {
     Inductive {
+        level_params: 0,
         group: vec![],
         name: "Tree".into(),
         params: 0,
@@ -1671,6 +1814,7 @@ fn with(inductives: Vec<Inductive>, term: Term, r#type: Term) -> Request {
     Request {
         inductives,
         definitions: vec![],
+        level_params: 0,
         reserved: vec![],
         term,
         r#type,
@@ -1684,6 +1828,7 @@ fn inductive_requests() -> Vec<(String, Request, bool)> {
     // The constructor type and the minor premise used by iota must
     // refer to the same declaration, even at equal field counts.
     let duplicate = Inductive {
+        level_params: 0,
         group: vec![],
         name: "D".into(),
         params: 0,
@@ -1784,6 +1929,7 @@ fn inductive_requests() -> Vec<(String, Request, bool)> {
     );
     // Pair := mk (a b : Nat): a structure; its recursor projects a field.
     let pair = Inductive {
+        level_params: 0,
         group: vec![],
         name: "Pair".into(),
         params: 0,
@@ -1873,6 +2019,7 @@ fn inductive_requests() -> Vec<(String, Request, bool)> {
         true,
     );
     let bad = |name: &str, field: Term| Inductive {
+        level_params: 0,
         group: vec![],
         name: "Bad".into(),
         params: 0,
@@ -1908,6 +2055,7 @@ fn inductive_requests() -> Vec<(String, Request, bool)> {
     // type `List Rose` of the block with List's constructors; recursors
     // Rose.rec and Rose.rec_1 take both motives and all four minors.
     let rose = Inductive {
+        level_params: 0,
         group: vec![],
         name: "Rose".into(),
         params: 0,
@@ -2008,6 +2156,7 @@ fn inductive_requests() -> Vec<(String, Request, bool)> {
     // Pred A := mk (A -> Nat); Worse := w (Pred Worse): the nested type
     // uses its parameter negatively
     let pred = Inductive {
+        level_params: 0,
         group: vec![],
         name: "Pred".into(),
         params: 1,
@@ -2019,6 +2168,7 @@ fn inductive_requests() -> Vec<(String, Request, bool)> {
         after: None,
     };
     let worse = Inductive {
+        level_params: 0,
         group: vec![],
         name: "Worse".into(),
         params: 0,
@@ -2049,11 +2199,23 @@ type Declared<'a> = (&'a str, &'a [(&'a str, Vec<Term>)]);
 /// field is under the `params` parameters, which are types, and the fields
 /// before it.
 fn group(params: u32, types: &[Declared<'_>]) -> Vec<Inductive> {
+    group_over(0, params, types)
+}
+
+/// [`group`] with one level parameter for each of `levels`, where the first is
+/// the universe of the parameters and of the types; without any, that is
+/// `Type`.
+fn group_over(levels: u32, params: u32, types: &[Declared<'_>]) -> Vec<Inductive> {
+    let us: Vec<Level> = (0..levels).map(Level::param).collect();
+    let sort = || Term::Sort {
+        level: us.first().cloned().unwrap_or(1.into()),
+    };
     let names: Vec<String> = types.iter().map(|(t, _)| t.to_string()).collect();
-    let under = |t: Term| (0..params).fold(t, |t, _| pi(s(1), t));
+    let under = |t: Term| (0..params).fold(t, |t, _| pi(sort(), t));
     let ctor = |t: &str, name: &str, fields: &[Term]| {
         let depth = params + fields.len() as u32;
-        let made = apps(c(t), (0..params).map(|p| b(depth - 1 - p)));
+        let own = at_levels(t, &us);
+        let made = apps(own, (0..params).map(|p| b(depth - 1 - p)));
         let made = fields
             .iter()
             .rev()
@@ -2064,14 +2226,23 @@ fn group(params: u32, types: &[Declared<'_>]) -> Vec<Inductive> {
         }
     };
     let declared = |(t, ctors): &(&str, &[(&str, Vec<Term>)])| Inductive {
+        level_params: levels,
         name: t.to_string(),
         params,
-        r#type: under(s(1)).into(),
+        r#type: under(sort()).into(),
         ctors: ctors.iter().map(|(n, fields)| ctor(t, n, fields)).collect(),
         after: None,
         group: names.clone(),
     };
     types.iter().map(declared).collect()
+}
+
+/// The constant `name` at `levels`.
+fn at_levels(name: &str, levels: &[Level]) -> Term {
+    Term::Constant {
+        name: name.into(),
+        levels: levels.to_vec(),
+    }
 }
 
 /// Types declared together (RFC 0127).
@@ -2252,6 +2423,71 @@ fn group_requests() -> Vec<(String, Request, bool)> {
     };
     add("a group passes its parameters on", ok(generic(b(0))), true);
     add("a group does not change them", ok(generic(c("Nat"))), false);
+    // Dir T | mk T (Entry T), Entry T | end | dir (Dir T), over the universe
+    // of `T`
+    let p = || Level::param(0);
+    let over = |levels: u32, at: Level| {
+        let dir = a_(at_levels("Dir", &[at]), b(0));
+        let entry = a_(at_levels("Entry", &[p()]), b(1));
+        let entries = [("end", vec![]), ("dir", vec![dir])];
+        group_over(
+            levels,
+            1,
+            &[("Dir", &[("mk", vec![b(0), entry])]), ("Entry", &entries)],
+        )
+    };
+    // how many directories there are in Dir.mk x (Entry.dir (Dir.mk x end))
+    let depth = |rec: &str, u: u32, ty: Term, x: Term| {
+        let at = |name: &str| a_(cu(name, vec![u]), ty.clone());
+        let dir = |e: Term| apps(at("Dir.mk"), [x.clone(), e]);
+        let of = dir(a_(at("Entry.dir"), dir(at("Entry.end"))));
+        let hypothesis = |t: Term| lam(t, lam(c("Nat"), one(b(0))));
+        apps(
+            cu(rec, vec![u, 1]),
+            [
+                ty.clone(),
+                lam(at("Dir"), c("Nat")),
+                lam(at("Entry"), c("Nat")),
+                lam(ty.clone(), hypothesis(at("Entry"))),
+                n(0),
+                lam(at("Dir"), lam(c("Nat"), b(0))),
+                of,
+            ],
+        )
+    };
+    for (rec, u, ty, x, value, accept) in [
+        ("Dir.rec", 1, c("Nat"), n(5), 2, true),
+        ("Dir.rec", 1, c("Nat"), n(5), 1, false),
+        ("Dir.rec", 2, s(1), c("Nat"), 2, true),
+        ("Dir.rec", 1, s(1), c("Nat"), 2, false),
+        ("Entry.rec", 2, s(1), c("Nat"), 2, false),
+    ] {
+        add(
+            &format!("a group over a universe, {rec} at {u} is {value} {accept}"),
+            with(
+                over(1, p()),
+                refl(c("Nat"), n(value)),
+                eq(c("Nat"), depth(rec, u, ty, x), n(value)),
+            ),
+            accept,
+        );
+    }
+    add(
+        "a group passes its universe on",
+        ok(over(1, 1.into())),
+        false,
+    );
+    let mut fewer = over(2, p());
+    fewer[1].level_params = 1;
+    add("a group has the same level parameters", ok(fewer), false);
+    let mut unused = over(1, p());
+    unused[0].level_params = 2;
+    unused[1].level_params = 2;
+    add(
+        "a group names its types at all its levels",
+        ok(unused),
+        false,
+    );
     // `R` holds one number. It is a structure, equal to its constructor at
     // its field, only when no type of its group is recursive.
     for (name, other, accept) in [("recursive", c("S"), false), ("plain", c("Bool"), true)] {
@@ -2304,6 +2540,13 @@ pub fn arbitrary_groups(count: usize) -> Vec<(String, Request)> {
     let mut out = vec![];
     for i in 0..count {
         let (types, params) = (1 + next(3), next(2) as u32);
+        // a third of them over the universe of their parameter
+        let levels = u32::from(params == 1 && next(3) == 0);
+        let us: Vec<Level> = (0..levels).map(Level::param).collect();
+        let c = |name: &str| match name {
+            "Nat" => c(name),
+            _ => at_levels(name, &us),
+        };
         let mut fields = |depth: u32| {
             let own = |t: usize| apps(c(names[t]), (0..params).map(|p| b(depth - 1 - p)));
             let l = |t: Term| a_(c("List"), t);
@@ -2342,17 +2585,25 @@ pub fn arbitrary_groups(count: usize) -> Vec<(String, Request)> {
             .into_iter()
             .zip(ctors.iter().map(|c| &c[..]))
             .collect();
-        let mut declared = vec![list_inductive()];
-        declared.extend(group(params, &types));
+        let list = [
+            ("nil", vec![]),
+            ("cons", vec![b(0), a_(at_levels("List", &us), b(1))]),
+        ];
+        let mut list = group_over(levels, 1, &[("List", &list)]);
+        list[0].group = vec![];
+        let mut declared = list;
+        declared.extend(group_over(levels, params, &types));
         let request = |term, ty| with(declared.clone(), term, ty);
         let mut asked = vec![("admission".to_string(), request(c("Nat"), s(1)))];
         if let Ok(mut env) = super::CheckedLogicEnv::with_inductives(&declared, vec![]) {
             let own = types.iter().map(|(t, _)| format!("{t}.rec"));
             for rec in own.chain((1..).map(|k| format!("A.rec_{k}"))) {
-                let Ok(ty) = env.infer_in_context([], &cu(&rec, vec![1])) else {
+                // at the universe of small types, and then into it
+                let rec_at = cu(&rec, vec![1; levels as usize + 1]);
+                let Ok(ty) = env.infer_in_context([], &rec_at) else {
                     break;
                 };
-                asked.push((rec.clone(), request(cu(&rec, vec![1]), ty)));
+                asked.push((rec.clone(), request(rec_at, ty)));
             }
         }
         out.extend(
@@ -2380,6 +2631,7 @@ fn reachable() -> (Definition, Inductive) {
     let eq = |a: Term, b: Term| apps(cu("Eq", vec![1]), [c("Nat"), a, b]);
     let at = |a: Term, b: Term| apps(c("Reachable"), [a, b]);
     let step = Definition {
+        level_params: 0,
         name: "step".into(),
         r#type: relation().into(),
         value: lam(c("Nat"), lam(c("Nat"), eq(b(0), a(c("Nat.succ"), b(1))))).into(),
@@ -2387,6 +2639,7 @@ fn reachable() -> (Definition, Inductive) {
     };
     let ends = |body: Term| pi(c("Nat"), pi(c("Nat"), body));
     let reachable = Inductive {
+        level_params: 0,
         group: vec![],
         name: "Reachable".into(),
         params: 0,
@@ -2438,6 +2691,7 @@ fn proposition_requests() -> Vec<(String, Request, bool)> {
         "a proposition uses only definitions before it",
         with_step(
             Inductive {
+                level_params: 0,
                 after: None,
                 ..reachable.clone()
             },
@@ -2450,6 +2704,7 @@ fn proposition_requests() -> Vec<(String, Request, bool)> {
         "a proposition follows a definition that is declared",
         with_step(
             Inductive {
+                level_params: 0,
                 after: Some("stride".into()),
                 ..reachable.clone()
             },
@@ -2462,6 +2717,7 @@ fn proposition_requests() -> Vec<(String, Request, bool)> {
         "a parameter does not change in a self-reference",
         with_step(
             Inductive {
+                level_params: 0,
                 params: 2,
                 ..reachable
             },
@@ -2473,6 +2729,7 @@ fn proposition_requests() -> Vec<(String, Request, bool)> {
     // Lean would let this one, whose one arm holds only a proof, be taken
     // apart into any type; here no proposition is.
     let known = Inductive {
+        level_params: 0,
         group: vec![],
         name: "Known".into(),
         params: 1,
@@ -2517,6 +2774,7 @@ fn proposition_requests() -> Vec<(String, Request, bool)> {
         false,
     );
     let arm = |name: &str, r#type: Term, arm: Term| Inductive {
+        level_params: 0,
         group: vec![],
         name: name.into(),
         params: 1,
@@ -2554,6 +2812,7 @@ fn proposition_requests() -> Vec<(String, Request, bool)> {
             vec![
                 arm("Has", pi(s(1), s(0)), pi(s(1), pi(b(0), a(c("Has"), b(1))))),
                 Inductive {
+                    level_params: 0,
                     group: vec![],
                     name: "Loop".into(),
                     params: 0,
@@ -2574,6 +2833,7 @@ fn proposition_requests() -> Vec<(String, Request, bool)> {
         "a logical type has no index",
         with(
             vec![Inductive {
+                level_params: 0,
                 group: vec![],
                 name: "Vect".into(),
                 params: 0,
@@ -2673,6 +2933,7 @@ pub fn arbitrary_propositions(count: usize) -> Vec<(String, Request)> {
                 });
             }
             let p = Inductive {
+                level_params: 0,
                 group: vec![],
                 name: "P".into(),
                 params,

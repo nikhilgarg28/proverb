@@ -12,7 +12,7 @@ def traitApplication (t : TraitDecl) : TraitApplication := {
   indices := t.indices.map Term.var }
 
 def traitParameters (t : TraitDecl) : List TypeParameter :=
-  {name := "Self",discard := false} :: t.parameters
+  {name := "Self",discard := false,send := t.send} :: t.parameters
 
 def traitScope (t : TraitDecl) : Scope := {
   parameters := traitParameters t
@@ -56,8 +56,8 @@ def exactSignature (p : Program) (parent : Scope) (expected actual : GenericFnDe
     throw "member implementation changes the trait member's execution mode"
   if expected.logical != actual.logical ||
       expected.parameters.length != actual.parameters.length ||
-      (expected.parameters.map fun x => (x.copy,x.discard)) !=
-        (actual.parameters.map fun x => (x.copy,x.discard)) ||
+      (expected.parameters.map fun x => (x.copy,x.discard,x.send)) !=
+        (actual.parameters.map fun x => (x.copy,x.discard,x.send)) ||
       e.params.length != a.params.length || e.needs.length != a.needs.length ||
       e.gives.length != a.gives.length || e.lparams.length != a.lparams.length ||
       e.lresults.length != a.lresults.length then
@@ -103,7 +103,7 @@ partial def checkTargetWidth : Ty → Except String Unit
   | .assoc _ self ts _ _ _ => checkTargetWidth self *> ts.forM checkTargetWidth
   | .ptr t | .array t _ | .slice t => checkTargetWidth t
   | .fnPtr ps r => (ps.map Prod.snd).forM checkTargetWidth *> checkTargetWidth r
-  | .externFn ps r => ps.forM checkTargetWidth *> checkTargetWidth r
+  | .externFn ps r => (ps.map Prod.snd).forM checkTargetWidth *> checkTargetWidth r
   | _ => pure ()
 
 /-- This pass validates all declarations, including unused implementations.
@@ -201,6 +201,7 @@ def checkDeclarations (p : Program) (definedClasses := true) : Except String Uni
         let c ← classes p (implScope d) [] value.value
         if a.copy && !c.copy then throw s!"{d.name}::{a.name}: Copy is required"
         if a.discard && !c.discard then throw s!"{d.name}::{a.name}: Discard is required"
+      if a.send then requireSend p (implScope d) s!"{d.name}::{a.name}" value.value
       let ownArgs := value.indices.map Term.var
       let projection := Ty.assoc t.name d.application.receiver d.application.types
         d.application.indices a.name ownArgs

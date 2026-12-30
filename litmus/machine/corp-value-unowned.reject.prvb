@@ -3,7 +3,7 @@
 //~ rfc: 0118
 
 use foundation::bytes::Addr;
-use foundation::corp::{Corp, View, drop_block, nothing, put_fresh};
+use foundation::corp::{Access, Corp, View, clash, drop_block, nothing, put_fresh};
 use foundation::logical::Nat;
 use foundation::mem::Loc;
 use foundation::option::Option;
@@ -26,6 +26,56 @@ impl Corp for Pool {
 
     logic fn born(a: Addr, n: Nat, al: Nat) -> HeapStake {
         <Heap as Corp>::born(a, n, al)
+    }
+
+    logic fn allows(x: HeapStake, b: Addr, a: Access) -> Prop {
+        <Heap as Corp>::allows(x, b, a)
+    }
+
+    logic fn allows_inside(
+        v: View,
+        x: HeapStake,
+        b: Addr,
+        a: Access,
+        h: @(Self::books(v, x)),
+        k: @(Self::allows(x, b, a)),
+    ) -> @(matches!((v.blocks)(b.blk), Option::Some(_))) {
+        let held = prove!(<Heap as Corp>::books(v, x))
+            by |g: Goal| g.learn(names!(Self::books)).check();
+        let use_ = prove!(<Heap as Corp>::allows(x, b, a))
+            by |g: Goal| g.learn(names!(Self::allows)).check();
+        <Heap as Corp>::allows_inside(v, x, b, a, held, use_)
+    }
+
+    logic fn allows_apart(
+        v: View,
+        x: HeapStake,
+        y: HeapStake,
+        b: Addr,
+        a: Access,
+        c: Access,
+        h: @(Self::books(v, <Self::Stake as Charter>::join(x, y))),
+        k: @(Self::allows(x, b, a)),
+        l: @(Self::allows(y, b, c)),
+    ) -> @(clash(a, c) === false) {
+        let held = prove!(<Heap as Corp>::books(v, <HeapStake as Charter>::join(x, y)))
+            by |g: Goal| g.learn(names!(Self::books)).check();
+        let one = prove!(<Heap as Corp>::allows(x, b, a))
+            by |g: Goal| g.learn(names!(Self::allows)).check();
+        let two = prove!(<Heap as Corp>::allows(y, b, c))
+            by |g: Goal| g.learn(names!(Self::allows)).check();
+        <Heap as Corp>::allows_apart(v, x, y, b, a, c, held, one, two)
+    }
+
+    logic fn allows_born(i: Nat, n: Nat, al: Nat, off: Nat, h: @(off < n)) -> @(
+        Self::allows(
+            Self::born(Addr { blk: i, off: 0 }, n, al),
+            Addr { blk: i, off: off },
+            Access::Write,
+        )
+    ) {
+        let all = <Heap as Corp>::allows_born(i, n, al, off, h);
+        prove!(_) by |g: Goal| g.simplify(names!(Self::allows, Self::born)).check()
     }
 
     logic fn owns(x: HeapStake, l: Loc) -> Prop {

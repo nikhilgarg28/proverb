@@ -146,17 +146,18 @@ partial def ty : CTy KTm KTy → String
   | .tuple ts .. => "(" ++ commas (ts.map ty) ++ ")"
   | .named n args is _ => n ++ generics (args.map ty) (is.map term)
   | .fnPtr ms ps r => "fn(" ++ commas ((ms.zip ps).map fun (m, p) => mode m ++ ty p) ++ ") -> " ++ ty r
-  | .externFn ps r => "extern fn(" ++ commas (ps.map ty) ++ ") -> " ++ ty r
+  | .externFn ms ps r =>
+    "extern fn(" ++ commas ((ms.zip ps).map fun (m, p) => mode m ++ ty p) ++ ") -> " ++ ty r
   | .assoc i n args is _ => i ++ "::" ++ n ++ generics (args.map ty) (is.map term)
   | .never => "!"
   | .param n => n
-  | .logical A => kty A
+  | .logical A _ => kty A
   -- `Any<|S: I.., a: A..| T>`, binders printed by their position names
   -- (`core.any.type`): `%any0.i` for a type binder, `%anyl0.j` for a logical
   -- one, counted from this trait value outward.
   | .any bs ls body =>
-      let tys := bs.mapIdx fun i (bounds, maybeLinear) =>
-        let bs' := (if maybeLinear then ["?Discard"] else [])
+      let tys := bs.mapIdx fun i (bounds, marks) =>
+        let bs' := (if marks.maybeLinear then ["?Discard"] else []) ++ (if marks.maybeLocal then ["?Send"] else [])
           ++ bounds.map fun (I, args) => if args.isEmpty then I else I ++ "<" ++ commas (args.map ty) ++ ">"
         anyBinder 0 i ++ (if bs'.isEmpty then "" else ": " ++ " + ".intercalate bs')
       let logicals := ls.mapIdx fun j A => anyLogical 0 j ++ ": " ++ kty A
@@ -210,7 +211,10 @@ def arg : Arg KTm KTy → String
   | .mut p => "&mut " ++ place p
   | .group ps shape proofs => "&" ++ ((groupPlaces shape proofs (ps.map place)).map grouped).getD "?"
   | .shrs ps => "&" ++ places ps
-  | .muts ps => "&mut " ++ places ps
+  | .muts ps [] => "&mut " ++ places ps
+  | .muts ps shape =>
+    "&mut " ++ (groupFold (fun j as => some <|
+      (if j = .merged then "merged" else "") ++ "(" ++ commas as ++ ")") shape (ps.map place)).getD "?"
 
 def larg : LArg KTm KTy → String
   | .term t => term t
@@ -328,7 +332,8 @@ def bound (b : Kernel.Bound) : String :=
 
 def tyParam (p : Kernel.TyParam) : String :=
   if p.const then "const " ++ p.name ++ ": usize" else
-  let bounds := (if p.maybeLinear then ["?Discard"] else []) ++ (if p.copy then ["Copy"] else [])
+  let bounds := (if p.maybeLinear then ["?Discard"] else []) ++ (if p.maybeLocal then ["?Send"] else [])
+    ++ (if p.copy then ["Copy"] else []) ++ (if p.maybeForeign then ["?Foreign"] else [])
     ++ p.bounds.map bound
   match bounds with
   | [] => p.name
@@ -371,6 +376,10 @@ def intrinsic : CoreSpec.Intrinsic → String
       | .staticMark => "static_mark" | .staticStorage => "static_storage" | .staticUnmark => "static_unmark"
       | .freshEmpty => "fresh_empty"
       | .sizeOf => "size_of" | .alignOf => "align_of"
+  | .atomic op => "atomic " ++ match op with
+      | .load => "load" | .store => "store" | .swap => "swap" | .compareExchange => "compare_exchange"
+      | .add => "add" | .sub => "sub" | .and => "and" | .or => "or" | .xor => "xor"
+      | .min => "min" | .max => "max" | .fence => "fence"
   | .bits op => match op with
       | .countOnes => "count_ones" | .countZeros => "count_zeros" | .leadingZeros => "leading_zeros"
       | .trailingZeros => "trailing_zeros" | .rotateLeft => "rotate_left" | .rotateRight => "rotate_right"
@@ -415,17 +424,20 @@ def structDecl (s : Kernel.StructDecl) : String :=
 
 def enumDecl (e : Kernel.EnumDecl) : String :=
   (if e.plain then "#[plain]\n" else "") ++ (if e.linear then "#[linear]\n" else "") ++ (if e.copy then "#[copy]\n" else "")
-    ++ dropAttr e.drop ++ "enum " ++ e.name ++ generics (e.typeParams.map tyParam) [] ++ " { "
+    ++ (e.tag.elim "" fun t => s!"#[repr(C, {ty t})]\n") ++ dropAttr e.drop ++ "enum " ++ e.name ++ generics (e.typeParams.map tyParam) [] ++ " { "
     ++ commas (e.variants.map fun (v, ts) => match ts with
       | [] => v
       | _ => v ++ "(" ++ commas (ts.map ty) ++ ")") ++ " }\n"
 
 def traitDecl (t : Kernel.TraitDecl) : String :=
-  "trait " ++ t.name ++ generics t.params []
-    ++ (if t.supers.isEmpty then "" else ": " ++ " + ".intercalate (t.supers.map bound)) ++ " {\n"
+  let supers := (if t.maybeLocal then ["?Send"] else []) ++ t.supers.map bound
+  let params := t.lead.tail.map tyParam
+  "trait " ++ t.name ++ generics params []
+    ++ (if supers.isEmpty then "" else ": " ++ " + ".intercalate supers) ++ " {\n"
     ++ indent 1 ++ "interface := " ++ term t.interface ++ ";\n"
     ++ String.join (t.assocs.map fun n =>
       let bs := (if t.maybeLinearAssocs.contains n then ["?Discard"] else []) ++
+        (if t.maybeLocalAssocs.contains n then ["?Send"] else []) ++
         (if t.copyAssocs.contains n then ["Copy"] else []) ++
         (t.assocBounds.filterMap fun (m, b) => if m == n then some (bound b) else none)
       indent 1 ++ "type " ++ n ++ (if bs.isEmpty then "" else ": " ++ " + ".intercalate bs) ++ ";\n")

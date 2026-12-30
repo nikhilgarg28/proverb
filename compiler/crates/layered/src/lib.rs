@@ -785,7 +785,16 @@ impl<T: Clone> std::ops::IndexMut<usize> for LayeredVec<T> {
 
 impl<T: Clone> Extend<T> for LayeredVec<T> {
     fn extend<I: IntoIterator<Item = T>>(&mut self, items: I) {
-        self.own.edit().dense().extend(items)
+        let mut items = items.into_iter().peekable();
+        if items.peek().is_none() {
+            return;
+        }
+        if self.own.is_indexed() || self.shared_clients() {
+            // an edit, which leaves the index and the pages of the others
+            items.for_each(|item| self.push(item));
+        } else {
+            self.own.edit().dense().extend(items)
+        }
     }
 }
 
@@ -1166,6 +1175,8 @@ mod tests {
 mod index;
 pub use index::Keyed;
 mod layer;
+mod list;
 use layer::Layer;
+pub use list::List;
 mod pages;
 pub use pages::Pages;

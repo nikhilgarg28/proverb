@@ -6,6 +6,8 @@ struct Tag<; a: Nat> { b: bool }
 
 struct Same { a: bool, b: bool, c: bool, same: Eq.{1} Bool a b }
 
+struct Merged<A: ?Discard, B: ?Discard> { %left: A, %right: B }
+
 #[plain]
 struct Abort { _seal: () }
 
@@ -33,7 +35,23 @@ fn check(x: bool; h: Eq.{1} Bool x Bool.true) -> (result: val bool);
 
 fn order(t: &mut (bool, bool)) -> (result: val bool; pf: Eq.{1} Bool final t.0 t.1);
 
+fn order_inner(t: &mut (bool, (bool, bool))) -> (result: val bool; pf: Eq.{1} Bool final t.1.0 t.0);
+
+fn order_same(t: &mut (bool, bool, Eq.{1} Bool #1 #0)) -> (result: val bool);
+
 fn first_of(t: &(bool, bool)) -> (result: val bool; pf: Eq.{1} Bool result t.0);
+
+fn either(m: &mut Merged<bool, bool>) -> (result: val bool; pf: Eq.{1} Bool final m.%left m.%right);
+
+fn either_and(m: &mut Merged<bool, bool>, n: &mut bool) -> (result: val bool);
+
+fn either_pairs(m: &mut (Merged<bool, bool>, Merged<bool, bool>)) -> (result: val bool);
+
+fn both_of(m: &Merged<bool, bool>) -> (result: val bool; pf: Eq.{1} Bool result m.%right);
+
+fn flip(b: &mut bool) -> (result: val bool; pf: Eq.{1} Bool final b b);
+
+fn any_of<T: ?Discard>(t: &T) -> (result: val bool);
 
 fn takes_true<; p: True>() -> (result: val bool);
 
@@ -49,22 +67,17 @@ fn pair_get(x: &Pair) -> (result: val bool) {
     return (copy x.a)
 }
 
-fn take(x: &mut [u32], s: &[u32]) -> (result: val (); h: Eq.{1} (List (PSigma.{1, 0} Nat u32.fits)) (PSigma.fst.{1, 0} (List (PSigma.{1, 0} Nat u32.fits)) @bfb142cf final x) (PSigma.fst.{1, 0} (List (PSigma.{1, 0} Nat u32.fits)) @bfb142cf s));
+fn take(x: &mut [u32], s: &[u32]) -> (result: val (); h: Eq.{1} (List.{1} (PSigma.{1, 0} Nat u32.fits)) (PSigma.fst.{1, 0} (List.{1} (PSigma.{1, 0} Nat u32.fits)) @d6b286bf final x) (PSigma.fst.{1, 0} (List.{1} (PSigma.{1, 0} Nat u32.fits)) @d6b286bf s));
 
-fn take2(p: &mut ([u32], [u32]), s: &[u32]) -> (result: val (); h: Eq.{1} (List (PSigma.{1, 0} Nat u32.fits)) (PSigma.fst.{1, 0} (List (PSigma.{1, 0} Nat u32.fits)) @bfb142cf final p.0) (PSigma.fst.{1, 0} (List (PSigma.{1, 0} Nat u32.fits)) @bfb142cf s));
+fn take2(p: &mut ([u32], [u32]), s: &[u32]) -> (result: val (); h: Eq.{1} (List.{1} (PSigma.{1, 0} Nat u32.fits)) (PSigma.fst.{1, 0} (List.{1} (PSigma.{1, 0} Nat u32.fits)) @d6b286bf final p.0) (PSigma.fst.{1, 0} (List.{1} (PSigma.{1, 0} Nat u32.fits)) @d6b286bf s));
 
-fn main(a: &[u32; 3], b: &mut [u32]) -> (result: val (); pf: Eq.{1} (List (PSigma.{1, 0} Nat u32.fits)) (PSigma.fst.{1, 0} (List (PSigma.{1, 0} Nat u32.fits)) @bfb142cf final b) (PSigma.fst.{1, 0} (List (PSigma.{1, 0} Nat u32.fits)) @96b3e0a3 a)) {
+fn main(a: &[u32; 3], b: &mut [u32]) -> (result: val (); pf: Eq.{1} (List.{1} (PSigma.{1, 0} Nat u32.fits)) (PSigma.fst.{1, 0} (List.{1} (PSigma.{1, 0} Nat u32.fits)) @d6b286bf final b) (PSigma.fst.{1, 0} (List.{1} (PSigma.{1, 0} Nat u32.fits)) @6dd177d4 a)) {
     var uh: ();
-    uh := take(&mut b, &a[0u64..3u64; @ace2dda6]) -> (h);
+    uh := take(&mut b, &a[0u64..3u64; @425615cc]) -> (h);
     return ((); h)
 }
 
-@bfb142cf := fun _: List (PSigma.{1, 0} Nat u32.fits) => u64.fits (List.length (PSigma.{1, 0} Nat u32.fits) #0)
-@96b3e0a3 := fun _: List (PSigma.{1, 0} Nat u32.fits) => Eq.{1} Nat (List.length (PSigma.{1, 0} Nat u32.fits) #0) 3
-@95f59df2 := fun _: Nat.le 0 (Nat.add 0 #0) => Nat.le.step 0 (Nat.add 0 #1) #0
-@0f6ad77d := fun _: Nat => @95f59df2
-@08c632ab := Nat.rec.{0} (fun _: Nat => Nat.le 0 (Nat.add 0 #0)) (Nat.le.refl 0) @0f6ad77d 3
-@5ff8a6ce := fun _: Nat.le 3 (Nat.add 3 #0) => Nat.le.step 3 (Nat.add 3 #1) #0
-@9b5c2301 := fun _: Nat => @5ff8a6ce
-@08abdf69 := Nat.rec.{0} (fun _: Nat => Nat.le 3 (Nat.add 3 #0)) (Nat.le.refl 3) @9b5c2301 0
-@ace2dda6 := And.intro (Nat.le 0 3) (Nat.le 3 3) @08c632ab @08abdf69
+@d6b286bf := fun _: List.{1} (PSigma.{1, 0} Nat u32.fits) => u64.fits (List.length.{1} (PSigma.{1, 0} Nat u32.fits) #0)
+@ca081bff := Eq.{1} Nat (List.length.{1} (PSigma.{1, 0} Nat u32.fits) #0) 3
+@6dd177d4 := fun _: List.{1} (PSigma.{1, 0} Nat u32.fits) => @ca081bff
+@425615cc := And.intro (Nat.le 0 3) (Nat.le 3 3) (Nat.ble.sound 0 3 (Eq.refl.{1} Bool Bool.true)) (Nat.ble.sound 3 3 (Eq.refl.{1} Bool Bool.true))

@@ -29,16 +29,20 @@ pub(super) trait Visit<'a> {
         }
     }
 
+    fn implementation(&mut self, _path: t::PathId, args: &[t::TyId]) {
+        self.tys(args);
+    }
     fn impls(&mut self, impls: &'a [t::ImplRef]) {
         for r in impls {
             match r {
                 t::ImplRef::Impl {
+                    path,
                     args,
                     indices,
                     impls,
                     ..
                 } => {
-                    self.tys(args);
+                    self.implementation(*path, args);
                     self.terms(indices);
                     self.impls(impls);
                 }
@@ -59,7 +63,12 @@ pub(super) trait Visit<'a> {
     }
 
     fn block(&mut self, b: &'a t::Block) {
-        for s in &b.stmts {
+        self.statements(&b.stmts);
+        self.exprs(b.tail.as_deref());
+    }
+
+    fn statements(&mut self, stmts: &'a [t::Stmt]) {
+        for s in stmts {
             match s {
                 t::Stmt::Let { pat, init, els, .. } => {
                     self.pat(pat);
@@ -73,7 +82,6 @@ pub(super) trait Visit<'a> {
                 }
             }
         }
-        self.exprs(b.tail.as_deref());
     }
 
     fn pat(&mut self, p: &'a t::Pat) {
@@ -116,7 +124,16 @@ pub(super) trait Visit<'a> {
         }
     }
 
+    fn at(&mut self, _node: t::NodeId) {}
+    fn runtime(&mut self, _e: &'a t::Expr) {
+        self.unread();
+    }
+    fn proposition(&mut self, _path: t::PathId, types: &[t::TyId]) {
+        self.tys(types);
+    }
+
     fn expr(&mut self, e: &'a t::Expr) {
+        self.at(e.node);
         self.ty(e.ty);
         match &e.kind {
             K::Lit(_)
@@ -226,8 +243,8 @@ pub(super) trait Visit<'a> {
                 self.expr(f);
                 self.exprs(args);
             }
-            K::PropApp { types, args, .. } => {
-                self.tys(types);
+            K::PropApp { prop, types, args } => {
+                self.proposition(*prop, types);
                 self.exprs(args);
             }
             K::PropBuild {
@@ -267,7 +284,7 @@ pub(super) trait Visit<'a> {
             | K::Break { .. }
             | K::Continue { .. }
             | K::Return(_)
-            | K::Giving { .. } => self.unread(),
+            | K::Giving { .. } => self.runtime(e),
         }
     }
 }

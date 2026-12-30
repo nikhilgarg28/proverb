@@ -62,11 +62,15 @@ pub(super) fn spine(st: &Store, t: Tm) -> Option<(&str, Vec<u32>, TmIds)> {
 }
 
 /// Case analysis into `Sort u` on a value of an inductive type: the type, how
-/// it is taken apart and the arguments.
-pub(super) fn elimination(st: &Store, t: Tm, u: u32) -> Option<(&str, Eliminator, TmIds)> {
+/// it is taken apart, the type's levels and the arguments.
+pub(super) fn elimination(
+    st: &Store,
+    t: Tm,
+    u: u32,
+) -> Option<(&str, Eliminator, Vec<u32>, TmIds)> {
     let (name, levels, args) = spine(st, t)?;
     let (ty, by) = eliminator(name, &levels, u)?;
-    Some((ty, by, args))
+    Some((ty, by, by.own_levels(&levels)?.to_vec(), args))
 }
 
 /// Which type the constant `name` at `levels` takes a value of apart into
@@ -77,11 +81,16 @@ pub(super) fn eliminator<'n>(
     u: u32,
 ) -> Option<(&'n str, Eliminator)> {
     let (ty, by) = Eliminator::read(name)?;
-    let into = match by.defined() {
-        true => name.ends_with(char::from_digit(u, 10)?),
-        false => levels == [u],
-    };
-    into.then_some((ty, by))
+    (into(name, by, levels) == Some(u)).then_some((ty, by))
+}
+
+/// The `u` of the `Sort u` that the constant `name` at `levels`, which is
+/// `by`, goes into.
+pub(super) fn into(name: &str, by: Eliminator, levels: &[u32]) -> Option<u32> {
+    match by.defined() {
+        true => name.chars().last()?.to_digit(10),
+        false => levels.last().copied(),
+    }
 }
 
 /// Whether `t` is case analysis on a value of an inductive type.
@@ -433,6 +442,28 @@ impl Sought {
             Some(place) => place < self.from || !st.info(id).may_hold(self.info),
         }
     }
+}
+
+/// Whether one of `sought` occurs in `t`, with what was seen of the parts of
+/// other terms in `seen`.
+pub(super) fn holds(st: &Store, t: Tm, sought: &[Sought], seen: &mut FxMap<Id, bool>) -> bool {
+    fn go(st: &Store, id: Id, sought: &[Sought], seen: &mut FxMap<Id, bool>) -> bool {
+        if sought.iter().all(|s| s.is_not_in(st, id)) {
+            return false;
+        }
+        if let Some(&found) = seen.get(&id) {
+            return found;
+        }
+        let mut found = sought.iter().any(|s| {
+            id == s.term.0 || c::terms::is_tm(st, id) && after(st, Tm::from(id), s.term).is_some()
+        });
+        if !found {
+            st.children(id, &mut |c| found = found || go(st, c, sought, seen));
+        }
+        seen.insert(id, found);
+        found
+    }
+    go(st, t.0, sought, seen)
 }
 
 /// `t` with each occurrence of `target`, a term with no loose binder,
@@ -838,7 +869,7 @@ mod tests {
             args: vec![var("shape")],
         };
         let t = c::TmTree::Cases {
-            s: shape,
+            s: Arc::new(shape),
             t: Arc::new(var("scrutinee")),
             r: Arc::new(lam(c::tree::c("Nat", &[]), c::tree::c("Nat", &[]))),
             u: 1,
@@ -922,10 +953,10 @@ mod tests {
                 args: vec![T::Bound { i: 0 }, after],
             };
             T::ShapeTy {
-                s: S::Record {
+                s: Arc::new(S::Record {
                     name: "Outer".into(),
                     fields: vec![("first".into(), proof(before)), ("next".into(), choice)],
-                },
+                }),
             }
         };
         // Both arguments see the outer first field.

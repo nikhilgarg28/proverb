@@ -47,7 +47,7 @@ impl TotalOrder for () {
     }
 }
 
-impl<A: ?Discard + TotalOrder> TotalOrder for (A,) {
+impl<A: ?Discard + ?Send + TotalOrder> TotalOrder for (A,) {
     logic fn le(a: Self, b: Self) -> Prop {
         A::le(a.0, b.0)
     }
@@ -97,7 +97,7 @@ impl<A: ?Discard + TotalOrder> TotalOrder for (A,) {
 // A pair compares its second components only when the first ones
 // compare in both directions. Keep the propositional case splits
 // separate from the component laws.
-impl<A: ?Discard + TotalOrder, B: ?Discard + TotalOrder> TotalOrder for (A, B) {
+impl<A: ?Discard + ?Send + TotalOrder, B: ?Discard + ?Send + TotalOrder> TotalOrder for (A, B) {
     logic fn le(a: Self, b: Self) -> Prop {
         A::le(a.0, b.0) && (A::le(b.0, a.0) ==> B::le(a.1, b.1))
     }

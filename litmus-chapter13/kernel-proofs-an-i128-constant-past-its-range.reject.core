@@ -6,6 +6,8 @@ struct Tag<; a: Nat> { b: bool }
 
 struct Same { a: bool, b: bool, c: bool, same: Eq.{1} Bool a b }
 
+struct Merged<A: ?Discard, B: ?Discard> { %left: A, %right: B }
+
 #[plain]
 struct Abort { _seal: () }
 
@@ -21,7 +23,23 @@ fn check(x: bool; h: Eq.{1} Bool x Bool.true) -> (result: val bool);
 
 fn order(t: &mut (bool, bool)) -> (result: val bool; pf: Eq.{1} Bool final t.0 t.1);
 
+fn order_inner(t: &mut (bool, (bool, bool))) -> (result: val bool; pf: Eq.{1} Bool final t.1.0 t.0);
+
+fn order_same(t: &mut (bool, bool, Eq.{1} Bool #1 #0)) -> (result: val bool);
+
 fn first_of(t: &(bool, bool)) -> (result: val bool; pf: Eq.{1} Bool result t.0);
+
+fn either(m: &mut Merged<bool, bool>) -> (result: val bool; pf: Eq.{1} Bool final m.%left m.%right);
+
+fn either_and(m: &mut Merged<bool, bool>, n: &mut bool) -> (result: val bool);
+
+fn either_pairs(m: &mut (Merged<bool, bool>, Merged<bool, bool>)) -> (result: val bool);
+
+fn both_of(m: &Merged<bool, bool>) -> (result: val bool; pf: Eq.{1} Bool result m.%right);
+
+fn flip(b: &mut bool) -> (result: val bool; pf: Eq.{1} Bool final b b);
+
+fn any_of<T: ?Discard>(t: &T) -> (result: val bool);
 
 fn takes_true<; p: True>() -> (result: val bool);
 
@@ -33,15 +51,10 @@ fn abort(_: &Abort) -> (result: val !);
 #[erased]
 fn pass(t: Tok) -> (result: val Tok);
 
-fn main() -> (result: val i128; pf: Eq.{1} (PSigma.{1, 0} Int i128.fits) result @91a16510) {
-    return (170141183460469231731687303715884105728i128; @1a8d2f3b)
+fn main() -> (result: val i128; pf: Eq.{1} (PSigma.{1, 0} Int i128.fits) result @171971c1) {
+    return (170141183460469231731687303715884105728i128; @a7fe3f39)
 }
 
-@c6ef5161 := Nat.le 170141183460469231731687303715884105728 (Nat.add 170141183460469231731687303715884105728 #0)
-@2a0b8e22 := fun _: Nat => @c6ef5161
-@4cf54625 := Nat.le.step 170141183460469231731687303715884105728 (Nat.add 170141183460469231731687303715884105728 #1) #0
-@f248b77e := fun _: @c6ef5161 => @4cf54625
-@195a89e0 := fun _: Nat => @f248b77e
-@8215b515 := Nat.rec.{0} @2a0b8e22 (Nat.le.refl 170141183460469231731687303715884105728) @195a89e0 0
-@91a16510 := PSigma.mk.{1, 0} Int i128.fits (Int.ofNat 170141183460469231731687303715884105728) @8215b515
-@1a8d2f3b := Eq.refl.{1} (PSigma.{1, 0} Int i128.fits) @91a16510
+@2e5fab8a := Nat.ble.sound 170141183460469231731687303715884105728 170141183460469231731687303715884105727 (Eq.refl.{1} Bool Bool.true)
+@171971c1 := PSigma.mk.{1, 0} Int i128.fits (Int.ofNat 170141183460469231731687303715884105728) @2e5fab8a
+@a7fe3f39 := Eq.refl.{1} (PSigma.{1, 0} Int i128.fits) @171971c1
