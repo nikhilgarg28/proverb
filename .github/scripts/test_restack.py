@@ -59,8 +59,18 @@ class Restack(unittest.TestCase):
         done = subprocess.run([SCRIPT, 'main', *olds, '--', *branches],
                               cwd=self.folder, capture_output=True, text=True)
         self.assertEqual(done.returncode, 0, done.stderr)
-        return [line.split()[:2] if line.startswith('conflict') else line.split()[0]
+        return [' '.join(line.split()[:2 if line.startswith('stays') else 1])
                 for line in done.stdout.splitlines()]
+
+    def join(self, branch, edit=None):
+        """Merge main into a branch, with a change made in the merge commit."""
+        self.git('switch', '-q', branch)
+        self.git('merge', '-q', '--no-commit', '--no-ff', 'main')
+        if edit:
+            Path(self.folder, edit).write_text('edit\n')
+            self.git('add', '.')
+        self.git('commit', '-q', '-m', f'join {branch}')
+        self.heads[branch] = self.git('rev-parse', 'HEAD')
 
     def own(self, base, branch):
         return self.git('log', '--reverse', '--format=%s', f'{base}..{branch}').split()
@@ -96,9 +106,47 @@ class Restack(unittest.TestCase):
         self.merge('a')
         self.git('switch', '-q', 'main')
         self.commit('something else')
-        self.assertEqual(self.restack('a', ['c', 'b']), [['conflict', 'b'], ['conflict', 'c']])
+        self.assertEqual(self.restack('a', ['c', 'b']), ['stays b', 'stays c'])
         for branch in 'bc':
             self.assertEqual(self.git('rev-parse', branch), self.heads[branch])
+
+    def test_a_branch_that_joined_main_brings_nothing_of_main_back(self):
+        self.git('switch', '-q', 'main')
+        self.commit('added', 'main')
+        self.join('b')
+        self.git('switch', '-q', 'main')
+        self.git('revert', '--no-edit', 'HEAD')
+        self.merge('a')
+        self.assertEqual(self.restack('a', ['b']), ['b'])
+        self.assertEqual(self.own('main', 'b'), ['b1', 'b2'])
+        self.assertEqual(self.git('ls-tree', '--name-only', 'b'), 'file')
+
+    def test_a_merge_of_more_than_two_stays(self):
+        self.git('switch', '-q', 'b')
+        for one in 'xy':
+            self.git('branch', one)
+            self.git('switch', '-q', one)
+            self.commit(one, one)
+            self.git('switch', '-q', 'b')
+        self.commit('b3')
+        self.git('merge', '-q', '-m', 'three', 'x', 'y')
+        self.git('switch', '-q', 'main')
+        self.merge('a')
+        self.assertEqual(self.restack('a', ['b']), ['stays b'])
+
+    def test_a_change_made_in_a_merge_commit_is_not_lost(self):
+        self.git('switch', '-q', 'main')
+        self.commit('added', 'main')
+        for edit in ('main', 'new'):  # what main brought, and a file of its own
+            with self.subTest(edit):
+                self.git('branch', '-q', '-f', 'joined', 'b')
+                self.join('joined', edit)
+                self.git('switch', '-q', '-c', f'top-{edit}')
+                self.heads['top'] = self.commit('top')
+        self.merge('a')
+        self.assertEqual(self.restack('a', ['top-main', 'joined', 'top-new', 'b']),
+                         ['b', 'stays joined', 'stays top-main', 'stays top-new'])
+        self.assertEqual(self.git('rev-parse', 'joined'), self.heads['joined'])
 
 
 if __name__ == '__main__':

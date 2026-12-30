@@ -45,6 +45,14 @@ jobs:
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          branches=$(gh api "repos/$REPO/pulls?state=open&base=main&per_page=100" \
+            --jq '.[] | select(.head.repo.full_name == env.REPO) | .head.ref')
+          if [ -z "$branches" ]; then
+            echo "No open pull requests."
+            exit 0
+          fi
+          # one may be new since the checkout
+          git fetch -q origin
           if [ -z "${OLD:-}" ]; then
             since=$(gh api "repos/$REPO/actions/workflows/restack.yml/runs?event=push&status=success" \
               --jq '.workflow_runs | max_by(.run_number).head_sha // empty')
@@ -64,24 +72,20 @@ jobs:
               OLD="${OLD:-} $(gh api "repos/$REPO/pulls/$pr" --jq .head.sha)"
             done
           fi
-          branches=$(gh api "repos/$REPO/pulls?state=open&base=main&per_page=100" \
-            --jq '.[] | select(.head.repo.full_name == env.REPO) | .head.ref')
-          if [ -z "$branches" ]; then
-            echo "No open pull requests."
-            exit 0
-          fi
           git checkout -q --detach origin/main
           for b in $branches; do git branch -f "$b" "origin/$b"; done
           out=$(.github/scripts/restack.sh origin/main $OLD -- $branches)
           echo "$out"
-          echo "$out" | while read -r b before after; do
-            [ -n "$b" ] || continue
-            if [ "$b" = conflict ]; then
-              branch=$before   # a conflict line is `conflict <branch>`
-              number=$(gh api "repos/$REPO/pulls?state=open&head=${REPO%%/*}:$branch" --jq '.[0].number')
-              gh api "repos/$REPO/issues/$number/comments" -f body="This pull request could not be moved onto main after the last merge: a commit of it conflicts. It needs a rebase by hand." >/dev/null
-              continue
-            fi
-            git push --quiet --force-with-lease="refs/heads/$b:$before" origin "$b"
-            gh workflow run ci.yml --ref "$b"
+          # All or none: with a branch moved but not those on top of it, the
+          # next run could not tell where these belong.
+          moved=$(awk '$1 != "stays" { print $1 }' <<< "$out")
+          leases=$(awk '$1 != "stays" { print "--force-with-lease=refs/heads/" $1 ":" $2 }' <<< "$out")
+          if [ -n "$moved" ]; then
+            git push --quiet --atomic $leases origin $moved
+            for b in $moved; do gh workflow run ci.yml --ref "$b"; done
+          fi
+          { grep '^stays ' <<< "$out" || true; } | while read -r _ b why; do
+            number=$(gh api "repos/$REPO/pulls?state=open&head=${REPO%%/*}:$b" --jq '.[0].number // empty')
+            [ -n "$number" ] || continue   # closed just now
+            gh api "repos/$REPO/issues/$number/comments" -f body="This pull request could not be moved onto main after the last merge: $why. It needs a rebase by hand." >/dev/null
           done

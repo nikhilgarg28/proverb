@@ -43,3 +43,8 @@ Several pull requests were merged within minutes. Each merge cancelled the
 run that waited for the one before it, so the branches stacked on #1060 were
 never moved. A run now takes all pull requests merged since the last run that
 succeeded, and moves each branch from the nearest merged one below it.
+
+It also no longer replays commits that a branch got by joining main, which
+could bring back what main had reverted. A branch with a change made in a
+merge commit is left alone and gets a comment, as a replay would lose the
+change. All branches are pushed together or not at all.

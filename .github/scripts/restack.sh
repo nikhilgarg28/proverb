@@ -3,10 +3,11 @@
 #
 #   restack.sh <new> <old>... -- <branch>...
 #
-# Each named branch that contains one of the commits <old> is rebased so
+# Each named branch that contains one of the commits <old> is rebuilt so
 # that the commits it has on top of the nearest <old> are on top of <new>. A
 # branch stacked on another of the named branches stays stacked on it: it is
-# moved onto the moved branch, not onto <new>.
+# moved onto the moved branch, not onto <new>. Commits that a branch got by
+# joining <new> are not replayed, and neither are its merge commits.
 #
 # After pull requests are merged into main, <old> are the heads their
 # branches had and <new> is main: the pull requests stacked on them then hold
@@ -14,9 +15,10 @@
 # commit, squash or rebase) and in whatever order.
 #
 # The branches are local branches. For each one moved, a line
-# `<branch> <old head> <new head>` is printed. On a conflict the rebase is
-# aborted, the branch is left as it was, a line `conflict <branch>` is
-# printed. Those stacked on it have the same commit, and conflict too.
+# `<branch> <old head> <new head>` is printed. Where a commit conflicts, or a
+# merge commit has a change of its own that would be lost, the branch is left
+# as it was, and a line `stays <branch> <why>` is printed. The branches
+# stacked on it have the same commit, and stay too.
 set -euo pipefail
 
 new=$(git rev-parse --verify "$1^{commit}")
@@ -54,11 +56,21 @@ while read -r _ b head; do
     fi
   done
   [ -n "$from" ] || continue
-  if git rebase --quiet --onto "$onto" "$from" "$b" >/dev/null 2>&1; then
+  own=("$head" "^$from" "^$onto")
+  # what a merge commit has that joining its parents again does not give
+  if [ -n "$(git log --merges --remerge-diff --format= "${own[@]}")" ]; then
+    echo "stays $b a merge commit of it has a change of its own, which would be lost"
+    continue
+  fi
+  git checkout --quiet --detach "$onto"
+  commits=$(git rev-list --reverse --topo-order --no-merges "${own[@]}")
+  if [ -z "$commits" ] ||
+    git cherry-pick --allow-empty --empty=drop $commits >/dev/null 2>&1; then
+    git branch --quiet --force "$b" HEAD
     moves+=("$head $(git rev-parse HEAD)")
     echo "$b $head $(git rev-parse HEAD)"
   else
-    git rebase --abort >/dev/null 2>&1 || true
-    echo "conflict $b"
+    git cherry-pick --abort
+    echo "stays $b a commit of it conflicts"
   fi
 done <<< "$branches"
