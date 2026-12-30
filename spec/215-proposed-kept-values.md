@@ -1,4 +1,4 @@
-# Values that a scope keeps
+# 215. Values that a scope keeps
 
 This chapter is the text of [RFC 0215](../design/rfcs/0215-what-a-scope-keeps.md). It adds to the scope traits of
 [chapter 145](145-proposed-block-lifetimes.md) and [chapter 150](150-proposed-waiting-and-fibers.md).
