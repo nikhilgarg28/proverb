@@ -5240,6 +5240,31 @@ logic fn utf8(xs: List<Snap<u8>>) -> Prop {
     remaining(xs, 0)
 }
 
+// Retain both proofs stored in a text snapshot. A successful validator
+// has checked the target's length bound as well as the UTF-8 recurrence.
+#[attr(Lang { item: "str.of_utf8" })]
+logic fn snapshot_str(
+    xs: List<Snap<u8>>,
+    _ready: @(length(xs) <= USIZE_MAX && remaining(xs, 0)),
+) -> Snap<str> {
+    ..
+}
+
+pub logic fn valid_str_reads(xs: List<Snap<u8>>, valid: @(<str as TryFromBytes>::valid(xs))) -> @(
+    exists |x: Snap<str>| <str as TryFromBytes>::reads(xs, x)
+) {
+    let facts = prove!(<str as TryFromBytes>::valid(xs)
+            ==> len(xs) <= USIZE_MAX && remaining(xs, 0))
+        by |g: Goal| g.open(names!(<str as TryFromBytes>::valid, utf8, fits)).check();
+    let _accepted = facts(valid);
+    let _count = length_is_len(xs);
+    let v = snapshot_str(xs, _);
+    let read = prove!(<str as TryFromBytes>::reads(xs, v))
+        by |g: Goal| g.open(names!(<str as TryFromBytes>::reads, <str as IntoBytes>::bytes))
+            .check();
+    Exists::Witness(v) @ read
+}
+
 // Both equations reduce in the kernel. In particular the step
 // checks that advance agrees with the snapshot's UTF-8 validator.
 #[attr(Lang { item: "bytes.text_cons" })]
@@ -7484,6 +7509,72 @@ logic fn digit_bound(xs: List<Snap<u8>>, i: Nat) -> @(digit(xs, i) < 256) {
     let _n = prove!(b.as_nat() < 256);
     let _d = prove!(digit(xs, i) === b.as_nat()) by |g: Goal| g.open(names!(digit)).check();
     _
+}
+
+// A character is a Unicode scalar and evidence that it is in range.
+// The validator checks only the three high digits. Recover the full
+// scalar from all four bytes and exclude surrogates before pairing.
+#[attr(Lang { item: "char.of_scalar" })]
+logic fn snapshot_char(
+    n: Nat,
+    _range: @(n <= 0x10FFFF && (n <= 0xD7FF || 0xE000 <= n)),
+) -> Snap<char> {
+    ..
+}
+
+logic fn digits_scalar(
+    n: Nat, a: Nat, b: Nat, c: Nat, d: Nat,
+    _number: @(n === a + 256 * b + 65536 * c + 16777216 * d),
+    _a: @(a < 256),
+    _b: @(b < 256),
+    code: @(scalar_code(d, c, b)),
+) -> @(n <= 0x10FFFF && (n <= 0xD7FF || 0xE000 <= n)) {
+    let valid = prove!(scalar_code(d, c, b) ==>
+        d === 0 && c <= 16 && (c === 0 ==> !(216 <= b && b < 224)))
+        by |g: Goal| g.open(names!(scalar_code)).check();
+    let _digits = valid(code);
+    let _top = prove!(n <= 0x10FFFF) by |g: Goal| g.linear();
+    if decide!(c === 0) {
+        let _mid = prove!(!(216 <= b && b < 224));
+        if decide!(b < 216) {
+            let _low = prove!(n <= 0xD7FF) by |g: Goal| g.linear();
+            _
+        } else {
+            let _high = prove!(224 <= b);
+            let _above = prove!(0xE000 <= n) by |g: Goal| g.linear();
+            _
+        }
+    } else {
+        let _above = prove!(0xE000 <= n) by |g: Goal| g.linear();
+        _
+    }
+}
+
+pub logic fn valid_char_reads(xs: List<Snap<u8>>, valid: @(<char as TryFromBytes>::valid(xs))) -> @(
+    exists |x: Snap<char>| <char as TryFromBytes>::reads(xs, x)
+) {
+    let intro = prove!(<char as TryFromBytes>::valid(xs) ==> len(xs) === 4
+            && scalar_code(digit(xs, CHAR_TOP), digit(xs, CHAR_HIGH), digit(xs, CHAR_MID)))
+        by |g: Goal| g.open(names!(<char as TryFromBytes>::valid, fits)).check();
+    let _facts = intro(valid);
+    let _decoded = unpack(xs, 4, _);
+    let _power = power4();
+    let n = pack(ordered(xs));
+    let _code = subst(prove!(digits(n, 4) === xs),
+        |bs: List<Snap<u8>>| n === code32(bs), decode32(n, _));
+    let number = prove!(
+        n === digit(xs, CHAR_LOW) + 256 * digit(xs, CHAR_MID) + 65536 * digit(xs, CHAR_HIGH)
+            + 16777216 * digit(xs, CHAR_TOP)
+    ) by |g: Goal| g.open(names!(code32)).check();
+    let range = digits_scalar(
+        n, digit(xs, CHAR_LOW), digit(xs, CHAR_MID), digit(xs, CHAR_HIGH), digit(xs, CHAR_TOP),
+        number, digit_bound(xs, CHAR_LOW), digit_bound(xs, CHAR_MID), _,
+    );
+    let v = snapshot_char(n, range);
+    let read = prove!(<char as TryFromBytes>::reads(xs, v))
+        by |g: Goal| g.open(names!(<char as TryFromBytes>::reads, <char as IntoBytes>::bytes))
+            .check();
+    Exists::Witness(v) @ read
 }
 
 logic fn scalar_digits(

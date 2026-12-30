@@ -11468,7 +11468,7 @@ impl Types<'_> {
                     },
                 )
             }
-            // Array, slice and numeric snapshots are checked dependent
+            // Array, slice, scalar and text snapshots are dependent
             // pairs. Use their declared result type, so the kernel
             // requires the exact length, bound or range at this value.
             (None, Some(item))
@@ -11481,6 +11481,8 @@ impl Types<'_> {
                         | "u64.of_nat"
                         | "u128.of_nat"
                         | "usize.of_nat"
+                        | "char.of_scalar"
+                        | "str.of_utf8"
                         | "f32.of_bits"
                         | "f64.of_bits"
                 ) =>

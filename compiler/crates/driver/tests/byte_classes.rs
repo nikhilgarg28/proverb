@@ -2003,12 +2003,12 @@ fn main() {}"#;
 }
 
 #[test]
-fn numeric_word_readers_supply_the_missing_direction_of_validity() {
+fn scalar_and_text_readers_supply_the_missing_direction_of_validity() {
     let mut source =
         String::from("use foundation::logical::List;\nuse foundation::mem::TryFromBytes;\n");
     for ty in [
         "u16", "u32", "u64", "u128", "usize", "i8", "i16", "i32", "i64", "i128", "isize", "f32",
-        "f64",
+        "f64", "char", "str",
     ] {
         source.push_str(&format!(
             r#"
