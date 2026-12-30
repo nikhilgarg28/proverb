@@ -1,0 +1,27 @@
+//~ exit 42
+// A large result assigned to a local that a `&mut` argument points at.
+// The callee builds a fresh result and then reads through the borrow,
+// so writing the result straight to the destination would read the
+// fresh value back. An argument lying in the destination, through a
+// borrow as through a place, keeps the temporary.
+pub struct Big { pub a: [u64; 64], pub n: u64 }
+
+fn fresh_through(p: &mut Big, k: u32) -> Big {
+    let mut c = Big { a: [0; 64], n: 0 };
+    c.n = p.n.wrapping_add(1);
+    let mut i = 0u32;
+    while i < k {
+        let mut d = fresh_through(&mut c, 0);
+        c = d;
+        let mut e = fresh_through(&mut c, 0);
+        c = e;
+        i = i + 1;
+    }
+    c
+}
+
+fn main() -> u32 {
+    let mut x = Big { a: [1; 64], n: 5 };
+    x = fresh_through(&mut x, 0);
+    if x.n == 6 && x.a[0] == 0 { 42 } else { 0 }
+}

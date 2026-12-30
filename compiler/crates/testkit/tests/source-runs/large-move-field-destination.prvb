@@ -1,0 +1,28 @@
+//~ exit 42
+// A large result assigned to a field that the call moves its argument
+// from. The callee builds a fresh result and then reads its
+// parameter, so writing the result straight to the field while the
+// parameter is lent at the field would read the fresh value back.
+// The result goes straight to its place only when that place is a
+// whole local: a field keeps a temporary.
+pub struct Big { pub a: [u64; 64], pub n: u64 }
+
+struct Holder { n: u64, big: Big }
+
+fn fresh(b: Big, k: u32) -> Big {
+    let mut c = Big { a: [0; 64], n: 0 };
+    c.n = b.n.wrapping_add(1);
+    let mut i = 0u32;
+    while i < k {
+        c = fresh(c, 0);
+        c = fresh(c, 0);
+        i = i + 1;
+    }
+    c
+}
+
+fn main() -> u32 {
+    let mut h = Holder { n: 7, big: Big { a: [1; 64], n: 5 } };
+    h.big = fresh(h.big, 0);
+    if h.big.n == 6 && h.big.a[0] == 0 && h.n == 7 { 42 } else { 0 }
+}

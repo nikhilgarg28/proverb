@@ -8,6 +8,53 @@ fn assert_source_returns_42(text: &str) {
 }
 
 #[test]
+fn a_large_move_lent_twice_keeps_the_callers_value() {
+    assert_source_returns_42(include_str!("source-runs/large-move-same-twice.prvb"));
+}
+
+#[test]
+fn a_large_result_assigned_to_its_own_argument_keeps_a_temporary() {
+    assert_source_returns_42(include_str!("source-runs/large-move-self-assign.prvb"));
+}
+
+#[test]
+fn a_large_result_assigned_to_its_own_argument_in_a_loop_keeps_a_temporary() {
+    assert_source_returns_42(include_str!("source-runs/large-move-in-loop.prvb"));
+}
+
+#[test]
+fn a_large_result_assigned_to_its_own_argument_on_one_path_keeps_a_temporary() {
+    assert_source_returns_42(include_str!("source-runs/large-move-one-path.prvb"));
+}
+
+#[test]
+fn a_large_field_moved_out_is_copied_before_the_call() {
+    assert_source_returns_42(include_str!("source-runs/large-move-field.prvb"));
+}
+
+#[test]
+fn a_large_element_moved_out_is_copied_before_the_call() {
+    assert_source_returns_42(include_str!("source-runs/large-move-element.prvb"));
+}
+
+#[test]
+fn a_large_enum_payload_is_copied_into_a_fresh_local_before_the_call() {
+    assert_source_returns_42(include_str!("source-runs/large-move-enum-payload.prvb"));
+}
+
+#[test]
+fn a_large_result_assigned_to_a_borrowed_argument_keeps_a_temporary() {
+    assert_source_returns_42(include_str!(
+        "source-runs/large-move-borrowed-destination.prvb"
+    ));
+}
+
+#[test]
+fn a_large_result_assigned_to_a_field_keeps_a_temporary() {
+    assert_source_returns_42(include_str!("source-runs/large-move-field-destination.prvb"));
+}
+
+#[test]
 fn a_type_with_no_runtime_value_chooses_an_implementation() {
     assert_source_returns_42(include_str!("source-runs/erased-type-arguments.prvb"));
 }
