@@ -1,0 +1,152 @@
+// Which records may be seen from every thread (RFC 0193).
+
+use foundation::corp::{
+    View,
+    sends,
+    drop_block,
+    drop_block_in,
+    drop_block_out,
+    nothing,
+    nothing_recs,
+};
+use foundation::corp::atomic::seen::{removed, removed_at, written, written_at};
+use foundation::logical::{Nat, Snap, congr, subst, sym, trans};
+use foundation::option::Option;
+use foundation::typed::{
+    Loc,
+    Rec,
+    atomic_rec,
+    keep_record,
+    keep_record_hit,
+    keep_record_missed,
+    keep_record_none,
+    rec_of,
+    same,
+    store_hits,
+};
+use std::proof::Goal;
+
+pub logic fn all_send(r: Loc -> Option<Rec>) -> Prop {
+    forall |l: Loc| forall |q: Rec| r(l) === Option::Some(q) ==> sends(q)
+}
+
+pub logic fn none_send() -> @(all_send(nothing().recs)) {
+    let out: @(
+        forall |l: Loc| forall |q: Rec| (nothing().recs)(l) === Option::Some(q) ==> sends(q)
+    ) =
+        |l: Loc| |q: Rec| |h: @((nothing().recs)(l) === Option::Some(q))| {
+            let n = nothing_recs(l);
+            let no: @(Option::None === Option::Some(q)) = trans(sym(n), h);
+            unreachable(_)
+        };
+    out
+}
+
+pub logic fn drop_send(v: View, i: Nat, a: @(all_send(v.recs))) -> @(
+    all_send(drop_block(v, i).recs)
+) {
+    let all: @(forall |l: Loc| forall |q: Rec| (v.recs)(l) === Option::Some(q) ==> sends(q)) = a;
+    let out: @(
+        forall |l: Loc| forall |q: Rec| (drop_block(v, i).recs)(l) === Option::Some(q) ==> sends(q)
+    ) =
+        |l: Loc| |q: Rec| |h: @((drop_block(v, i).recs)(l) === Option::Some(q))| {
+            if d: decide!(l.addr().blk === i) {
+                let n = drop_block_in(v, i, l, _);
+                let no: @(Option::None === Option::Some(q)) = trans(sym(n), h);
+                unreachable(_)
+            } else {
+                let n = drop_block_out(v, i, l, _);
+                all(l)(q)(trans(sym(n), h))
+            }
+        };
+    out
+}
+
+pub logic fn removed_send(v: View, a: Loc, s: @(all_send(v.recs))) -> @(
+    all_send(removed(v, a).recs)
+) {
+    let all: @(forall |l: Loc| forall |q: Rec| (v.recs)(l) === Option::Some(q) ==> sends(q)) = s;
+    let out: @(
+        forall |l: Loc| forall |q: Rec| (removed(v, a).recs)(l) === Option::Some(q) ==> sends(q)
+    ) =
+        |l: Loc| |q: Rec| |h: @((removed(v, a).recs)(l) === Option::Some(q))| {
+            if e: same(a, l) {
+                let n: @((removed(v, a).recs)(l) === Option::None) = prove!(_)
+                    by |g: Goal| g.simplify(names!(removed_at)).check();
+                let no: @(Option::None === Option::Some(q)) = trans(sym(n), h);
+                unreachable(_)
+            } else {
+                let n: @((removed(v, a).recs)(l) === (v.recs)(l)) = prove!(_)
+                    by |g: Goal| g.simplify(names!(removed_at)).check();
+                all(l)(q)(trans(sym(n), h))
+            }
+        };
+    out
+}
+
+logic fn kept_or_not(
+    a: Loc,
+    size: Nat,
+    b: Loc,
+    o: Option<Rec>,
+    q: Rec,
+    h: @(keep_record(a, size, b, o) === Option::Some(q)),
+) -> @(o === Option::Some(q)) {
+    match o {
+        Option::None => {
+            let n = keep_record_none(a, size, b);
+            let no: @(Option::None === Option::Some(q)) = trans(sym(n), h);
+            unreachable(_)
+        },
+        Option::Some(r) => if s: store_hits(a, size, b, r.width) {
+            let n = keep_record_hit(a, size, b, r, _);
+            let no: @(Option::None === Option::Some(q)) = trans(sym(n), h);
+            unreachable(_)
+        } else {
+            let n = keep_record_missed(a, size, b, r, _);
+            trans(sym(n), h)
+        },
+    }
+}
+
+pub logic fn written_send(v: View, a: Loc, r: Rec, s: @(all_send(v.recs)), f: @(sends(r))) -> @(
+    all_send(written(v, a, r).recs)
+) {
+    let all: @(forall |l: Loc| forall |q: Rec| (v.recs)(l) === Option::Some(q) ==> sends(q)) = s;
+    let out: @(
+        forall |l: Loc| forall |q: Rec| (written(v, a, r).recs)(l) === Option::Some(q) ==> sends(q)
+    ) =
+        |l: Loc| |q: Rec| |h: @((written(v, a, r).recs)(l) === Option::Some(q))| {
+            if e: same(a, l) {
+                let n: @((written(v, a, r).recs)(l) === Option::Some(r)) = prove!(_)
+                    by |g: Goal| g.simplify(names!(written_at)).check();
+                let is: @(Option::Some(r) === Option::Some(q)) = trans(sym(n), h);
+                let rq: @(r === q) = congr(is, |o: Option<Rec>| got(o, r));
+                subst(rq, |z: Rec| sends(z), f)
+            } else {
+                let n: @(
+                    (written(v, a, r).recs)(l) === keep_record(a, r.width, l, (v.recs)(l))
+                ) = prove!(_) by |g: Goal| g.simplify(names!(written_at)).check();
+                all(l)(q)(kept_or_not(a, r.width, l, (v.recs)(l), q, trans(sym(n), h)))
+            }
+        };
+    out
+}
+
+logic fn got(o: Option<Rec>, d: Rec) -> Rec {
+    match o {
+        Option::Some(r) => r,
+        Option::None => d,
+    }
+}
+
+pub logic fn one_sends(
+    r: Loc -> Option<Rec>,
+    h: @(all_send(r)),
+    l: Loc,
+    q: Rec,
+    at: @(r(l) === Option::Some(q)),
+) -> @(sends(q)) {
+    let all: @(unfold!(all_send(r))) = h;
+    all(l)(q)(at)
+}

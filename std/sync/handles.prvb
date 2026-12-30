@@ -1,12 +1,14 @@
 use foundation::bytes::{Addr, Block, fresh_bytes};
-use foundation::corp::{Access, clash};
+use foundation::corp::{Access, Born, clash};
 use foundation::logical::{False, Nat, congr, funext, refute, subst, sym, trans};
-use foundation::marker::{Copy, Logical};
+use foundation::marker::{Copy, Logical, Phantom};
 use foundation::option::Option;
 use foundation::perm::Charter;
 use foundation::mem::layout_size;
 use foundation::typed::{Loc, Rec, atomic_rec, cell_at, covers, same, same_eq};
+use std::alloc::SYS;
 use std::sync::blocks::no_recs;
+use std::sync::counted::Counted;
 use std::proof::Goal;
 
 // The claims to the block of an `Arc`: two counts and a value.
@@ -1262,6 +1264,507 @@ pub logic fn stored_claims(
     }
 }
 
+// A weak claim is to the block without its value.
+pub logic fn beyond(d: Many, l: Loc) -> Prop {
+    match d {
+        Many::None => true === false,
+        Many::Some(_, i) => same(i.value, l) === false,
+        Many::Clash => true === true,
+    }
+}
+
+// Does `x` hold a part of the claim to what is stored at `l`?
+pub logic fn owning(x: Part, l: Loc) -> Prop {
+    !(x.only === Lying::None && x.owners === Many::None && x.late === 0) || beyond(x.weaks, l)
+}
+
+pub logic fn owning_claims(x: Part, l: Loc, h: @(owning(x, l))) -> @(claims(x)) {
+    let op: @(
+        !(x.only === Lying::None && x.owners === Many::None && x.late === 0) || beyond(x.weaks, l)
+    ) = h;
+    let some: @(
+        !(
+            x.only === Lying::None && x.owners === Many::None && x.weaks === Many::None
+                && x.late === 0
+        )
+    ) = if e: classical!(x.weaks === Many::None) {
+        let no: @(!beyond(x.weaks, l)) = subst(sym(e), |q: Many| !beyond(q, l), beyond_none(l));
+        _
+    } else {
+        _
+    };
+    some
+}
+
+logic fn blank_owning(l: Loc) -> @(!owning(blank(), l)) {
+    let no: @(!beyond(Many::None, l)) = beyond_none(l);
+    let n: @(
+        !(
+            !(Lying::None === Lying::None && Many::None === Many::None && 0 === 0)
+                || beyond(Many::None, l)
+        )
+    ) = _;
+    n
+}
+
+logic fn either_false(a: bool, b: bool, e: @(a === b)) -> @(
+    a === false <==> (a === false || b === false)
+) {
+    let f: @(a === false ==> (a === false || b === false)) = |h: @(a === false)| Or::Left @ (h);
+    let g: @((a === false || b === false) ==> a === false) =
+        |o: @(a === false || b === false)| match o {
+            Or::Left @ h => h,
+            Or::Right @ h => trans(e, h),
+        };
+    _
+}
+
+logic fn beyond_none(l: Loc) -> @(!beyond(Many::None, l)) {
+    let n: @(!(true === false)) = _;
+    n
+}
+
+logic fn beyond_join(a: Many, b: Many, l: Loc, no: @(add(a, b) !== Many::Clash)) -> @(
+    beyond(add(a, b), l) <==> (beyond(a, l) || beyond(b, l))
+) {
+    match a {
+        Many::None => _,
+        Many::Some(n, i) => match b {
+            Many::None => _,
+            Many::Some(m, j) => if e: classical!(i === j) {
+                let is: @(
+                    add(Many::Some(n, i), Many::Some(m, j)) === Many::Some(n + m + 1, i)
+                ) = prove!(_) by |g: Goal| g.simplify(names!(add)).check();
+                let as_is: @(same(i.value, l) === same(j.value, l)) =
+                    congr(e, |q: Info| same(q.value, l));
+                let all = either_false(same(i.value, l), same(j.value, l), as_is);
+                let sum: @(
+                    beyond(Many::Some(n + m + 1, i), l)
+                        <==> (beyond(Many::Some(n, i), l) || beyond(Many::Some(m, j), l))
+                ) = all;
+                subst(
+                    sym(is),
+                    |q: Many| beyond(q, l)
+                        <==> (beyond(Many::Some(n, i), l) || beyond(Many::Some(m, j), l)),
+                    sum,
+                )
+            } else {
+                let is: @(add(Many::Some(n, i), Many::Some(m, j)) === Many::Clash) = prove!(_)
+                    by |g: Goal| g.simplify(names!(add)).check();
+                unreachable(_)
+            },
+            Many::Clash => unreachable(_),
+        },
+        Many::Clash => unreachable(_),
+    }
+}
+
+logic fn state_weaks(
+    b: Block,
+    r: Loc -> Option<Rec>,
+    x: Part,
+    i: Info,
+    p: Option<Nat>,
+    n: Nat,
+    m: Nat,
+    c: @(x.weaks === Many::Clash),
+) -> @(!state(b, r, x, i, p, n, m)) {
+    if s: classical!(state(b, r, x, i, p, n, m)) {
+        let all: @(
+            unfold!(says(b, r, x.only, x.owners, x.weaks, x.late, x.strong, x.weak, i, p, n, m))
+        ) = s;
+        let w: @(count(x.weaks, shell(i), m)) = _;
+        let no: @(true === false) = subst(c, |q: Many| count(q, shell(i), m), w);
+        unreachable(_)
+    } else {
+        s
+    }
+}
+
+logic fn mixed_none(b: Block, r: Loc -> Option<Rec>, x: Part, c: @(x.weaks === Many::Clash)) -> @(
+    no_state(b, r, x)
+) {
+    let all: @(
+        forall |i: Info|
+            forall |p: Option<Nat>| forall |n: Nat| forall |m: Nat| !state(b, r, x, i, p, n, m)
+    ) =
+        |i: Info| |p: Option<Nat>| |n: Nat| |m: Nat| state_weaks(b, r, x, i, p, n, m, c);
+    no_state_of(b, r, x, all)
+}
+
+logic fn some_agree(b: Block, r: Loc -> Option<Rec>, x: Part, h: @(!no_state(b, r, x))) -> @(
+    x.weaks !== Many::Clash
+) {
+    if c: classical!(x.weaks === Many::Clash) {
+        unreachable(h(mixed_none(b, r, x, c)))
+    } else {
+        c
+    }
+}
+
+logic fn blank_weaks(x: Part, e: @(x === blank())) -> @(x.weaks !== Many::Clash) {
+    let none: @(blank().weaks === Many::None) = _;
+    let same: @(x.weaks === Many::None) = trans(congr(e, |q: Part| q.weaks), none);
+    if c: classical!(x.weaks === Many::Clash) {
+        let no: @(Many::None === Many::Clash) = trans(sym(same), c);
+        unreachable(_)
+    } else {
+        c
+    }
+}
+
+// Weak claims that are out are all to the same block.
+logic fn weaks_agree(b: Option<Block>, r: Loc -> Option<Rec>, x: Part, h: @(keeps(b, r, x))) -> @(
+    x.weaks !== Many::Clash
+) {
+    match b {
+        Option::None => {
+            let w: @(x === blank() && r === no_recs()) = h;
+            blank_weaks(x, _)
+        },
+        Option::Some(b) => some_agree(b, r, x, h),
+    }
+}
+
+logic fn ok_weaks(x: Part, v: @(ok(x))) -> @(x.weaks !== Many::Clash) {
+    if c: classical!(x.weaks === Many::Clash) {
+        let all: @(
+            forall |b: Option<Block>|
+                forall |r: Loc -> Option<Rec>| forall |f: Part| !keeps(b, r, mix(x, f))
+        ) =
+            |b: Option<Block>| |r: Loc -> Option<Rec>| |f: Part| no_clash(b, r, x, f, c);
+        let some: @(
+            !(
+                forall |b: Option<Block>|
+                    forall |r: Loc -> Option<Rec>| forall |f: Part| !keeps(b, r, mix(x, f))
+            )
+        ) = v;
+        unreachable(some(all))
+    } else {
+        c
+    }
+}
+
+logic fn no_clash(
+    b: Option<Block>,
+    r: Loc -> Option<Rec>,
+    x: Part,
+    f: Part,
+    c: @(x.weaks === Many::Clash),
+) -> @(!keeps(b, r, mix(x, f))) {
+    if k: classical!(keeps(b, r, mix(x, f))) {
+        let w: @(add(x.weaks, f.weaks) !== Many::Clash) = weaks_agree(b, r, mix(x, f), k);
+        let y: @(add(x.weaks, f.weaks) === Many::Clash) =
+            subst(sym(c), |q: Many| add(q, f.weaks) === Many::Clash, _);
+        unreachable(_)
+    } else {
+        k
+    }
+}
+
+pub logic fn owning_join(x: Part, y: Part, l: Loc, v: @(ok(mix(x, y)))) -> @(
+    owning(mix(x, y), l) <==> (owning(x, l) || owning(y, l))
+) {
+    let a = lie_some(x.only, y.only);
+    let b = add_some(x.owners, y.owners);
+    let no: @(add(x.weaks, y.weaks) !== Many::Clash) = ok_weaks(mix(x, y), v);
+    let c = beyond_join(x.weaks, y.weaks, l, no);
+    let clear: @(
+        (
+            lie(x.only, y.only) === Lying::None && add(x.owners, y.owners) === Many::None
+                && x.late + y.late === 0
+        )
+            <==> (
+                (x.only === Lying::None && x.owners === Many::None && x.late === 0)
+                    && (y.only === Lying::None && y.owners === Many::None && y.late === 0)
+            )
+    ) = _;
+    either_part(
+        lie(x.only, y.only) === Lying::None && add(x.owners, y.owners) === Many::None
+            && x.late + y.late === 0,
+        x.only === Lying::None && x.owners === Many::None && x.late === 0,
+        y.only === Lying::None && y.owners === Many::None && y.late === 0,
+        beyond(add(x.weaks, y.weaks), l),
+        beyond(x.weaks, l),
+        beyond(y.weaks, l),
+        clear,
+        c,
+    )
+}
+
+// Something is left in a whole when it is left in one of its two parts.
+logic fn either_part(
+    a: Prop,
+    ax: Prop,
+    ay: Prop,
+    b: Prop,
+    bx: Prop,
+    by: Prop,
+    h: @(a <==> (ax && ay)),
+    g: @(b <==> (bx || by)),
+) -> @((!a || b) <==> ((!ax || bx) || (!ay || by))) {
+    let h1: @(a ==> (ax && ay)) = _;
+    let h2: @((ax && ay) ==> a) = _;
+    let g1: @(b ==> (bx || by)) = _;
+    let g2: @((bx || by) ==> b) = _;
+    let there: @((!a || b) ==> ((!ax || bx) || (!ay || by))) =
+        |o: @(!a || b)| to_part(a, ax, ay, b, bx, by, h2, g1, o);
+    let back: @(((!ax || bx) || (!ay || by)) ==> (!a || b)) =
+        |o: @((!ax || bx) || (!ay || by))| to_whole(a, ax, ay, b, bx, by, h1, g2, o);
+    _
+}
+
+logic fn to_part(
+    a: Prop,
+    ax: Prop,
+    ay: Prop,
+    b: Prop,
+    bx: Prop,
+    by: Prop,
+    h: @((ax && ay) ==> a),
+    g: @(b ==> (bx || by)),
+    o: @(!a || b),
+) -> @((!ax || bx) || (!ay || by)) {
+    match o {
+        Or::Left @ na => if p: classical!(ax) {
+            if q: classical!(ay) {
+                let both: @(ax && ay) = _;
+                let all: @(a) = h(both);
+                unreachable(na(all))
+            } else {
+                Or::Right @ (Or::Left @ (q))
+            }
+        } else {
+            Or::Left @ (Or::Left @ (p))
+        },
+        Or::Right @ hb => {
+            let one: @(bx || by) = g(hb);
+            match one {
+                Or::Left @ x => Or::Left @ (Or::Right @ (x)),
+                Or::Right @ y => Or::Right @ (Or::Right @ (y)),
+            }
+        },
+    }
+}
+
+logic fn to_whole(
+    a: Prop,
+    ax: Prop,
+    ay: Prop,
+    b: Prop,
+    bx: Prop,
+    by: Prop,
+    h: @(a ==> (ax && ay)),
+    g: @((bx || by) ==> b),
+    o: @((!ax || bx) || (!ay || by)),
+) -> @(!a || b) {
+    if p: classical!(a) {
+        let both: @(ax && ay) = h(p);
+        let px: @(ax) = _;
+        let py: @(ay) = _;
+        match o {
+            Or::Left @ u => match u {
+                Or::Left @ nx => unreachable(nx(px)),
+                Or::Right @ x => {
+                    let one: @(bx || by) = Or::Left @ (x);
+                    Or::Right @ (g(one))
+                },
+            },
+            Or::Right @ u => match u {
+                Or::Left @ ny => unreachable(ny(py)),
+                Or::Right @ y => {
+                    let one: @(bx || by) = Or::Right @ (y);
+                    Or::Right @ (g(one))
+                },
+            },
+        }
+    } else {
+        Or::Left @ (p)
+    }
+}
+
+logic fn left_out(p: Prop, q: Prop, h: @(!(!p || q))) -> @(p) {
+    if c: classical!(p) {
+        c
+    } else {
+        unreachable(h(Or::Left @ (c)))
+    }
+}
+
+logic fn right_out(p: Prop, q: Prop, h: @(!(p || q))) -> @(!q) {
+    if c: classical!(q) {
+        unreachable(h(Or::Right @ (c)))
+    } else {
+        c
+    }
+}
+
+// No state has a value where only a weak claim to the rest is out.
+logic fn state_owning(
+    b: Block,
+    r: Loc -> Option<Rec>,
+    x: Part,
+    l: Loc,
+    c: Rec,
+    at: @(r(l) === Option::Some(c)),
+    o: @(!owning(x, l)),
+    i: Info,
+    p: Option<Nat>,
+    n: Nat,
+    m: Nat,
+) -> @(!state(b, r, x, i, p, n, m)) {
+    if s: classical!(state(b, r, x, i, p, n, m)) {
+        let all: @(
+            unfold!(says(b, r, x.only, x.owners, x.weaks, x.late, x.strong, x.weak, i, p, n, m))
+        ) = s;
+        let op: @(
+            !(
+                !(x.only === Lying::None && x.owners === Many::None && x.late === 0)
+                    || beyond(x.weaks, l)
+            )
+        ) = o;
+        let nothing: @(x.only === Lying::None && x.owners === Many::None && x.late === 0) =
+            left_out(
+                x.only === Lying::None && x.owners === Many::None && x.late === 0,
+                beyond(x.weaks, l),
+                op,
+            );
+        let a: @(x.only === Lying::None) = _;
+        let e: @(x.owners === Many::None) = _;
+        let t: @(x.late === 0) = _;
+        let nb: @(!beyond(x.weaks, l)) =
+            right_out(
+                !(x.only === Lying::None && x.owners === Many::None && x.late === 0),
+                beyond(x.weaks, l),
+                op,
+            );
+        let u: @(phase(x.only, i, p)) = _;
+        let v: @(count(x.owners, i, n)) = _;
+        let w: @(count(x.weaks, shell(i), m)) = _;
+        let u1: @(p === Option::None) = subst(a, |q: Lying| phase(q, i, p), u);
+        let v1: @(n === 0) = subst(e, |q: Many| count(q, i, n), v);
+        let f: @(fits(p, n, m, x.late, i === shell(i), (i.recs)(i.value) === i.held)) = _;
+        let f1: @(
+            n + m + x.late >= 1 && (n === 0 ==> i === shell(i))
+                && (n >= 1 ==> (i.recs)(i.value) === i.held)
+        ) =
+            subst(
+                u1,
+                |q: Option<Nat>| fits(
+                    q,
+                    n,
+                    m,
+                    x.late,
+                    i === shell(i),
+                    (i.recs)(i.value) === i.held,
+                ),
+                f,
+            );
+        let clean: @(i === shell(i)) = _;
+        let st: @(b.live === true && b.size === i.size && b.align === i.align && r === i.recs) = _;
+        let ri: @(r === i.recs) = _;
+        let there: @((i.recs)(l) === Option::Some(c)) =
+            subst(ri, |q: Loc -> Option<Rec>| q(l) === Option::Some(c), at);
+        let only: @(same(i.value, l) === true) = only_weak(x.weaks, i, m, l, w, nb, _);
+        let gone: @((shell(i).recs)(l) === Option::None) = shell_none(i, l, only);
+        let gone2: @((i.recs)(l) === Option::None) =
+            subst(sym(clean), |q: Info| (q.recs)(l) === Option::None, gone);
+        let no = trans(sym(gone2), there);
+        unreachable(_)
+    } else {
+        s
+    }
+}
+
+logic fn shell_none(i: Info, l: Loc, h: @(same(i.value, l) === true)) -> @(
+    (shell(i).recs)(l) === Option::None
+) {
+    prove!(_) by |g: Goal| g.simplify(names!(shell)).check()
+}
+
+logic fn only_weak(
+    d: Many,
+    i: Info,
+    m: Nat,
+    l: Loc,
+    w: @(count(d, shell(i), m)),
+    nb: @(!beyond(d, l)),
+    some: @(m >= 1),
+) -> @(same(i.value, l) === true) {
+    match d {
+        Many::None => {
+            let z: @(m === 0) = w;
+            unreachable(_)
+        },
+        Many::Some(k, j) => {
+            let z: @(m === k + 1 && j === shell(i)) = w;
+            let e: @(j === shell(i)) = _;
+            let nn: @(!(same(j.value, l) === false)) = nb;
+            let y: @(same(j.value, l) === true) = _;
+            subst(e, |q: Info| same(q.value, l) === true, y)
+        },
+        Many::Clash => {
+            let z: @(true === false) = w;
+            unreachable(_)
+        },
+    }
+}
+
+logic fn lost_none(
+    b: Block,
+    r: Loc -> Option<Rec>,
+    x: Part,
+    l: Loc,
+    c: Rec,
+    at: @(r(l) === Option::Some(c)),
+    o: @(!owning(x, l)),
+) -> @(no_state(b, r, x)) {
+    let all: @(
+        forall |i: Info|
+            forall |p: Option<Nat>| forall |n: Nat| forall |m: Nat| !state(b, r, x, i, p, n, m)
+    ) =
+        |i: Info| |p: Option<Nat>| |n: Nat| |m: Nat| state_owning(b, r, x, l, c, at, o, i, p, n, m);
+    no_state_of(b, r, x, all)
+}
+
+logic fn some_owning(
+    b: Block,
+    r: Loc -> Option<Rec>,
+    x: Part,
+    l: Loc,
+    c: Rec,
+    h: @(!no_state(b, r, x)),
+    at: @(r(l) === Option::Some(c)),
+) -> @(owning(x, l)) {
+    if o: classical!(owning(x, l)) {
+        o
+    } else {
+        unreachable(h(lost_none(b, r, x, l, c, at, o)))
+    }
+}
+
+pub logic fn stored_owning(
+    b: Option<Block>,
+    r: Loc -> Option<Rec>,
+    x: Part,
+    l: Loc,
+    c: Rec,
+    h: @(keeps(b, r, x)),
+    at: @(r(l) === Option::Some(c)),
+) -> @(owning(x, l)) {
+    match b {
+        Option::None => {
+            let w: @(x === blank() && r === no_recs()) = h;
+            let e: @(r === no_recs()) = _;
+            let none: @(r(l) === Option::None) =
+                subst(sym(e), |q: Loc -> Option<Rec>| q(l) === Option::None, _);
+            let no = trans(sym(none), at);
+            unreachable(_)
+        },
+        Option::Some(b) => some_owning(b, r, x, l, c, h, at),
+    }
+}
+
 pub logic fn stands_new(
     n: Nat,
     al: Nat,
@@ -1586,32 +2089,23 @@ impl Part {
         )
     }
 
-    pub logic fn owns(x: Self, _l: Loc) -> Prop {
-        claims(x)
+    pub logic fn owns(x: Self, l: Loc) -> Prop {
+        owning(x, l)
     }
 
-    pub logic fn owns_empty(_l: Loc) -> @(!Self::owns(<Self as Charter>::empty(), _l)) {
-        let n: @(
-            !(
-                !(
-                    Lying::None === Lying::None && Many::None === Many::None
-                        && Many::None === Many::None
-                        && 0 === 0
-                )
-            )
-        ) = _;
-        n
+    pub logic fn owns_empty(l: Loc) -> @(!Self::owns(<Self as Charter>::empty(), l)) {
+        blank_owning(l)
     }
 
     pub logic fn owns_join(
         x: Self,
         y: Self,
         l: Loc,
-        _v: @(<Self as Charter>::valid(<Self as Charter>::join(x, y))),
+        v: @(<Self as Charter>::valid(<Self as Charter>::join(x, y))),
     ) -> @(
         Self::owns(<Self as Charter>::join(x, y), l) <==> (Self::owns(x, l) || Self::owns(y, l))
     ) {
-        claims_join(x, y)
+        owning_join(x, y, l, v)
     }
 
     pub logic fn owns_stored(
@@ -1624,7 +2118,7 @@ impl Part {
         at: @(r(l) === Option::Some(c)),
         _linear: @(c.copyable === false),
     ) -> @(Self::owns(x, l)) {
-        stored_claims(b, r, x, l, c, h, at)
+        stored_owning(b, r, x, l, c, h, at)
     }
 }
 
@@ -6198,6 +6692,65 @@ pub logic fn weak_place_state(
     _
 }
 
+// A weak claim knows what is in the block, but for the value.
+pub logic fn weak_rest(
+    j: Info,
+    l: Loc,
+    nb: @(same(j.value, l) === false),
+    b: Block,
+    r: Loc -> Option<Rec>,
+    f: Part,
+    i: Info,
+    p: Option<Nat>,
+    k: Nat,
+    m: Nat,
+    h: @(
+        state(
+            b,
+            r,
+            mix(part(Lying::None, Many::None, Many::Some(0, j), 0, Lying::None, Lying::None), f),
+            i,
+            p,
+            k,
+            m,
+        )
+    ),
+) -> @(r(l) === (j.recs)(l)) {
+    let all: @(
+        unfold!(
+            says(
+                b,
+                r,
+                f.only,
+                f.owners,
+                add(Many::Some(0, j), f.weaks),
+                0 + f.late,
+                f.strong,
+                f.weak,
+                i,
+                p,
+                k,
+                m,
+            )
+        )
+    ) = h;
+    let g = counted(0, j, f.weaks, shell(i), m, _);
+    let ji: @(j === shell(i)) = _;
+    let st: @(b.live === true && b.size === i.size && b.align === i.align && r === i.recs) = _;
+    let ri: @(r === i.recs) = _;
+    let ni: @(same(i.value, l) === false) = subst(ji, |z: Info| same(z.value, l) === false, nb);
+    let a1: @((shell(i).recs)(l) === (i.recs)(l)) = shell_else(i, l, ni);
+    let a2: @((j.recs)(l) === (i.recs)(l)) =
+        subst(sym(ji), |z: Info| (z.recs)(l) === (i.recs)(l), a1);
+    trans(congr(ri, |z: Loc -> Option<Rec>| z(l)), sym(a2))
+}
+
+logic fn shell_else(i: Info, l: Loc, h: @(same(i.value, l) === false)) -> @(
+    (shell(i).recs)(l) === (i.recs)(l)
+) {
+    prove!(_) by |g: Goal| g.simplify(names!(shell)).check()
+}
+
 pub logic fn in_shell(i: Info, l: Loc, c: Rec, a: @((shell(i).recs)(l) === Option::Some(c))) -> @(
     (i.recs)(l) === Option::Some(c)
 ) {
@@ -7535,4 +8088,14 @@ logic fn zero_writes(j: Info, b: Addr) -> @(may_write(Lying::Count(0, j), b)) {
     let w: @(0 === 1 ==> !at_counts(j.strong, b)) = |no: @(0 === 1)| unreachable(_);
     let given: @(may_write(Lying::Count(0, j), b)) = w;
     given
+}
+
+// The right to give the block back. It has no bytes. It lies in the block, so
+// that whoever is last finds it there.
+#[derive(Phantom, !Discard)]
+pub struct Birth {
+    pub a: Loc,
+    pub n: Nat,
+    pub al: Nat,
+    pub born: Born<Counted, a, n, al, SYS>,
 }
