@@ -202,7 +202,16 @@ impl Reply {
                 let names: Vec<u8> = names
                     .flat_map(|name| [name.as_bytes(), b"\0"].concat())
                     .collect();
-                to.write_all(&names)
+                to.write_all(&names)?;
+                // macOS can lose a descriptor that is closed here before it
+                // arrived. The command closes its end when it has them.
+                #[cfg(target_os = "macos")]
+                {
+                    to.shutdown(std::net::Shutdown::Write)?;
+                    to.set_read_timeout(Some(std::time::Duration::from_secs(1)))?;
+                    let _ = to.read(&mut [0]);
+                }
+                Ok(())
             }
         }
     }

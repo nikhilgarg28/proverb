@@ -1746,6 +1746,11 @@ structure Program where
   /-- The trait that is `std`'s language item `scope_mut`: a scope entered
   through an exclusive hold (`core.check.enter`), if the program has it. -/
   scopeTraitMut : Option String := none
+  /-- The traits that are `std`'s language items `during` and `during_mut`:
+  scopes entered for a key that already exists (`core.check.enter.key`), if
+  the program has them. -/
+  duringTrait? : Option String := none
+  duringTraitMut? : Option String := none
   /-- The struct that is `std`'s language item `one_thread`: a type that
   reaches it has no `Send` (`types.class.send`). -/
   oneThread : Option String := none
@@ -1828,28 +1833,41 @@ def paramRenaming (types : List (String × Ty)) : List (String × KTm) :=
          (layoutName a, .var (layoutName b))] ++ (exactNames a).zip ((exactNames b).map .var)
     | _ => []
 
-/-- The bounds a bound `b` on the receiver `T` brings: `b` and,
-transitively, each supertrait at its arguments, with `Self` the receiver
-and the trait's parameters `b`'s arguments. A cycle of supertraits stops at
-the fuel. -/
+/-- Breadth-first search with a bound on inheritance depth. All siblings at
+one depth are processed before moving to the next depth. Pending entries
+and visited bounds are stored in reverse order for constant-time insertion. -/
+-- spec: core.check.trait core.check.evidence core.check.trait.acyclic
+def walkBounds {α : Type} (key : α → Bound) (found : α → Bool) (parents : α → List α) :
+    Nat → List α → List α → List Bound → List Bound × Option α
+  | 0, _, _, seen => (seen.reverse, none)
+  | depth + 1, [], pending, seen =>
+    if pending.isEmpty then (seen.reverse, none)
+    else walkBounds key found parents depth pending.reverse [] seen
+  | depth + 1, b :: rest, pending, seen =>
+    if found b then (seen.reverse, some b)
+    else if seen.contains (key b) then walkBounds key found parents (depth + 1) rest pending seen
+    else walkBounds key found parents (depth + 1) rest ((parents b).reverseAux pending) (key b :: seen)
+termination_by depth current _ _ => (depth, current.length)
+
+/-- The immediate supertraits of an applied bound, at its receiver, type
+arguments and trait indices. -/
+-- spec: core.check.trait
+def Program.superBounds (P : Program) (T : Ty) (b : Bound) : List Bound :=
+  match P.traits.find? (·.name == b.trait) with
+  | some t =>
+    let ι := (t.indices.map (·.1)).zip b.indices
+    let types := ("Self", T) :: t.params.zip b.args
+    t.supers.map fun S =>
+      let S := S.substAt types (paramRenaming types)
+      { S with indices := S.indices.map (KTm.subst ι) }
+  | none => []
+
+/-- A bound and its inherited applications in breadth-first order. In an
+acyclic hierarchy no path visits more trait declarations than the program
+contains. Multiple applications of one trait may occur at the same depth. -/
+-- spec: core.check.trait core.check.trait.acyclic
 def Program.closureAt (P : Program) (T : Ty) (b : Bound) : List Bound :=
-  let rec go : Nat → List Bound → List Bound → List Bound
-    | 0, _, seen => seen
-    | _ + 1, [], seen => seen
-    | fuel + 1, b :: rest, seen =>
-      if seen.contains b then go fuel rest seen
-      else
-        let supers := match P.traits.find? (·.name == b.trait) with
-          | some t =>
-            -- the trait's indices are the bound's
-            let ι := (t.indices.map (·.1)).zip b.indices
-            t.supers.map fun S =>
-              let types := ("Self", T) :: t.params.zip b.args
-              let S := S.substAt types (paramRenaming types)
-              { S with indices := S.indices.map (KTm.subst ι) }
-          | none => []
-        go fuel (rest ++ supers) (seen ++ [b])
-  go (P.traits.length + 1) [b] []
+  (walkBounds id (fun _ => false) (P.superBounds T) (P.traits.length + 1) [b] [] []).1
 
 /-- The bound `J<args..>`, by its trait and arguments as written. -/
 def Bound.isAt (J : String) (args : List Ty) (b : Bound) : Bool :=
@@ -3013,25 +3031,22 @@ partial def Program.followEv (P : Program) (e : Ev) (j : Nat) : Option Ev :=
 whose closure (`Program.closureAt`) has a bound `found` picks, and the
 positions of supertraits from it to the first such bound, breadth first,
 each supertrait at its arguments: a trait applied at two argument lists is
-two bounds (`core.check.evidence`). No implementation is consulted. As in
-`Program.closureAt`, a cycle of supertraits stops at the fuel. -/
+two bounds (`core.check.evidence`). No implementation is consulted. The depth bound follows the
+number of trait declarations, as in `Program.closureAt`. -/
 partial def Program.pathTo (P : Program) (recv : Ty) (bs : List Bound) (found : Bound → Bool) :
     Option (Nat × List Nat) :=
-  bs.zipIdx.findSome? fun (b, k) => (go (P.traits.length + 1) [(b, [])] []).map (k, ·)
+  bs.zipIdx.findSome? fun (b, k) =>
+    let result := walkBounds Prod.fst (fun step => found step.1) parents
+      (P.traits.length + 1) [(b, [])] [] []
+    result.2.map fun step => (k, step.2)
 where
-  go : Nat → List (Bound × List Nat) → List Bound → Option (List Nat)
-    | 0, _, _ => none
-    | _ + 1, [], _ => none
-    | fuel + 1, (b, via) :: todo, seen =>
-      if found b then some via
-      else if seen.contains b then go fuel todo seen
-      else
-        let next := match P.traits.find? (·.name == b.trait) with
-          | some t =>
-              let types := ("Self", recv) :: t.params.zip b.args
-              t.supers.zipIdx.map fun (S, j) => (S.substAt types (paramRenaming types), via ++ [j])
-          | none => []
-        go fuel (todo ++ next) (seen ++ [b])
+  parents : Bound × List Nat → List (Bound × List Nat)
+    | (b, via) =>
+      match P.traits.find? (·.name == b.trait) with
+      | some t =>
+        let types := ("Self", recv) :: t.params.zip b.args
+        t.supers.zipIdx.map fun (S, j) => (S.substAt types (paramRenaming types), via ++ [j])
+      | none => []
 
 /-- The evidence for the first bound `found` picks among those the type
 parameter `p` brings, from `es`, the evidence for its declared bounds:
@@ -5816,10 +5831,10 @@ def TraitDecl.ownEv (t : TraitDecl) (m : String) (evs : List Ev) : List Ev :=
   let own := ((t.members.lookup m).map (·.typeParams)).getD []
   evs.drop (evs.length - (own.map (·.bounds.length)).sum)
 
-/-- The trait `I` is a scope trait: the language item `scope` or
-`scope_mut`. -/
+/-- The trait `I` is a scope trait: the language item `scope`, `scope_mut`,
+`during` or `during_mut`. -/
 def isScopeTrait (P : Program) (I : String) : Bool :=
-  P.scopeTrait == some I || P.scopeTraitMut == some I
+  [P.scopeTrait, P.scopeTraitMut, P.duringTrait?, P.duringTraitMut?].contains (some I)
 
 /-- The callee is the member `m` of a scope trait: a call of the trait's
 member, or of the function an implementation of it names for `m`
@@ -5828,20 +5843,21 @@ def scopeMember (P : Program) (m : String) : Callee KTm KTy → Bool
   | .member I _ m' _ => isScopeTrait P I && m' == m
   | .fn g => P.impls.any fun i => isScopeTrait P i.trait && i.members.lookup m == some g
 
-/-- For a target of `enter` of a scope trait and the key it gave, the `exit` of the
-same implementation at that key: the member at the same receiver, or the
-function the implementation names, at the same arguments and evidence, the
-key its last logical argument (`core.check.enter.pinned`). -/
-def scopeExitOf (P : Program) (f : Target KTm KTy) (key : KTm) : Option (Target KTm KTy) :=
+/-- For a target of `enter` of a scope trait and the logical results it gave, the
+`exit` of the same implementation: the member at the same receiver, or the
+function the implementation names, at the same arguments and evidence. The
+key is its last logical argument: one that `enter` gave (`Scope`), or was
+called at (`During`) (`core.check.enter.pinned`, `core.check.enter.key`). -/
+def scopeExitOf (P : Program) (f : Target KTm KTy) (keys : List KTm) : Option (Target KTm KTy) :=
   match f.callee with
   | .member I ts "enter" idx =>
     if isScopeTrait P I then
-      some { f with callee := .member I ts "exit" idx, indices := f.indices ++ [key] }
+      some { f with callee := .member I ts "exit" idx, indices := f.indices ++ keys }
     else none
   | .fn g => do
     let i ← P.impls.find? fun i => isScopeTrait P i.trait && i.members.lookup "enter" == some g
     let e ← i.members.lookup "exit"
-    some { f with callee := .fn e, indices := f.indices ++ [key] }
+    some { f with callee := .fn e, indices := f.indices ++ keys }
   | _ => none
 
 /-- A trait member call's receiver and trait arguments meet the bounds of
@@ -6200,11 +6216,24 @@ partial def unifyTys (vars : List String) (σ : List (String × Ty)) :
   | _, _ => none
 end
 
+/-- A common suffix keeps distinct right-hand names distinct. When a
+left-hand name already ends in a prime, make the suffix longer than
+every left-hand name. -/
+-- spec: core.check.trait
+def overlapSuffix (left : List String) : String :=
+  if left.any (fun n => n.endsWith '\'') then
+    let longest := left.foldr (fun n bound => max n.length bound) 0
+    String.ofList (List.replicate (longest + 1) '\'')
+  else "'"
+
 /-- Two implementations of one trait could apply to one type: their heads,
 with the parameters of each renamed apart, unify. -/
 def Impl.overlaps (i j : Impl) : Bool :=
-  let ren := j.typeParams.map fun q => (q.name, { q with name := q.name ++ "'" }.arg)
-  let vars := i.typeParams.map (·.name) ++ j.typeParams.map (·.name ++ "'")
+  let left := i.typeParams.map (·.name)
+  let suffix := overlapSuffix left
+  let apart := fun (q : TyParam) => q.name ++ suffix
+  let ren := j.typeParams.map fun q => (q.name, { q with name := apart q }.arg)
+  let vars := left ++ j.typeParams.map apart
   let jHead := (j.ty :: j.args).map (·.subst ren id id)
   i.trait == j.trait && (unifyTys vars [] (i.ty :: i.args) jHead).isSome
 
@@ -6705,7 +6734,7 @@ partial def stmtTysWith (argsOf : String → List Ty → List Ty) : Stmt KTm KTy
   | .select _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s | .clear _ s | .hold _ _ _ _ s
   | .release _ _ s => stmtTysWith argsOf s
   | .holdCall _ f args _ _ _ s => targetTys argsOf f ++ argsTys argsOf args ++ stmtTysWith argsOf s
-  | .enter _ f _ _ _ s => targetTys argsOf f ++ stmtTysWith argsOf s
+  | .enter _ f _ args _ s => targetTys argsOf f ++ argsTys argsOf args ++ stmtTysWith argsOf s
   | .ret o _ => operandTys argsOf o
   | .case _ _ arms => arms.flatMap fun a => stmtTysWith argsOf a.2.2
   | .casePlace _ _ _ arms => arms.flatMap fun a => stmtTysWith argsOf a.2
@@ -6724,7 +6753,7 @@ partial def stmtNames : Stmt KTm KTy → List String
   | .selectVal _ _ _ h xs s => h :: xs ++ stmtNames s
   | .release _ xs s => xs ++ stmtNames s
   | .holdCall x _ _ _ xs _ s => x :: xs ++ stmtNames s
-  | .enter v _ _ key xs s => v :: key :: xs ++ stmtNames s
+  | .enter v _ _ _ xs s => v :: xs ++ stmtNames s
   | .case _ h arms => h :: arms.flatMap fun a => a.2.1.getD [] ++ stmtNames a.2.2
   | .casePlace _ _ h arms => h :: arms.flatMap fun a => stmtNames a.2
   | .join _ xs ps b s => xs.map (·.var) ++ ps.map (·.1) ++ stmtNames b ++ stmtNames s
@@ -7096,6 +7125,13 @@ def Program.check (P : Program) : Chk Unit := do
   unless P.scalarAlign.valid P.usize do
     throw { rule := "core.syntax.decls", detail := "unsupported scalar alignment" }
   -- A lookup must have one answer, independent of serialization order.
+  -- A named type selects one declaration in D (core.ctx), including
+  -- when the enum and union lookup functions are used separately.
+  let mut dataNames : Std.HashSet String := {}
+  for name in P.structs.map (·.name) ++ P.enums.map (·.name) do
+    if dataNames.contains name then
+      throw { decl := name, rule := "core.syntax.decls", detail := "duplicate type declaration" }
+    dataNames := dataNames.insert name
   let mut seen : Std.HashSet String := {}
   for (name, _) in P.sigs do
     if seen.contains name then

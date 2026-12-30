@@ -3239,17 +3239,21 @@ fn const_heads(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
             .filter(|c| items::is_type_node(c.kind()))
             .collect();
         let mut seen = Vec::new();
-        let arguments = imp.interface_args.as_deref().unwrap_or_default();
-        let heads = [
-            (written.last(), std::slice::from_ref(&imp.self_ty)),
-            (written.first(), arguments),
-        ];
-        for (at, types) in heads {
-            let Some(at) = at else { continue };
-            let mut consts = Vec::new();
-            for &ty in types {
-                const_arguments(&sigs.interner, sigs, ty, &mut consts);
+        let mut receiver = Vec::new();
+        const_arguments(&sigs.interner, sigs, imp.self_ty, &mut receiver);
+        let mut arguments = Vec::new();
+        for &ty in imp.interface_args.iter().flatten() {
+            const_arguments(&sigs.interner, sigs, ty, &mut arguments);
+        }
+        for &(kind, ty) in &imp.const_trait_arguments {
+            match kind {
+                GenericKind::Const => arguments.push(ty),
+                GenericKind::Type => const_arguments(&sigs.interner, sigs, ty, &mut arguments),
+                GenericKind::Logical => {}
             }
+        }
+        for (at, consts) in [(written.last(), receiver), (written.first(), arguments)] {
+            let Some(at) = at else { continue };
             // the first wrong one of each type is reported
             for a in consts {
                 let (message, label) = match sigs.interner.kind(a) {

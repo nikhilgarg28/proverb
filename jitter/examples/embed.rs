@@ -17,7 +17,7 @@ fn main() -> Result<()> {
     let runtime = tokio::runtime::Runtime::new()?;
     let store = Arc::new(Memory::default());
     let client = Client::new(runtime.handle().clone(), store, Arc::new(demo::Native))?;
-    let factory = ImageFactory::new("/proc/self/exe", 512 << 20);
+    let factory = ImageFactory::new(std::env::current_exe()?, 512 << 20);
     let (image, _) = factory.prepare(&client, demo::program(demo::EXAMPLE)?, &[])?;
     for input in [20, 0] {
         let run = image.run("main", input, Duration::from_secs(1))?;

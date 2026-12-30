@@ -12,7 +12,7 @@ the job summary. When such a range also leaves `.github/` alone, its compiler,
 model and regression corpus are exactly the base's, which main has already
 checked, so CI skips the jobs that only run them (`skip_implementation`):
 the tests in `repository`, and `model`, `model-proofs`, `model-types`,
-`reproducible-linux-c` and `compile-time`. A range that changes CI itself still runs them. On a push to main the pre-push commit is the base; on a PR or restack
+`reproducible-linux-c`, `arm-linux` and `compile-time`. A range that changes CI itself still runs them. On a push to main the pre-push commit is the base; on a PR or restack
 run it is the merge base with the target branch. The
 original checkout retains every proposed fixture for repository, syntax and
 expectation checks. An implementation PR always tests its complete corpus.
@@ -35,6 +35,11 @@ has the model's own tests, `model-proofs` proof terms and execution, and
 `model-types` name resolution and type checking, once for each pointer width.
 They start from [`actions/model-setup`](../actions/model-setup/action.yml)
 and share one Lean and one Rust cache, which only main saves.
+
+`arm-linux` runs the tests of the backends, testkit, the driver and Jitter on
+64-bit ARM, where C calls, atomics and machine code differ from x86-64. The
+tests of the checker give the same answers on every host, so only `repository`
+runs them.
 
 ## Reproduce a Linux C executable
 

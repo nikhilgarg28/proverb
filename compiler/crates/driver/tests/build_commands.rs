@@ -92,7 +92,7 @@ fn pinned_toolchains_use_the_owning_workspace_and_check_the_running_compiler() {
 }
 
 fn backends() -> Vec<&'static str> {
-    if cfg!(all(target_arch = "x86_64", target_os = "linux")) {
+    if proverb_codegen::c_call::Convention::host().is_some() {
         vec!["c", "cranelift", "llvm"]
     } else {
         vec!["c"]
@@ -322,7 +322,7 @@ fn float_bit_conversions_preserve_nan_payloads_and_signed_zero() {
 }
 
 #[test]
-fn checked_lending_builds_report_the_three_admitted_assumptions() {
+fn checked_lending_builds_report_their_admitted_assumptions() {
     let w = Workspace::new();
     let source = "fn main() -> u32 { let n = 42u32; using n.lend() as r { r.get() } }";
     w.write("main.prvb", source);
@@ -343,7 +343,7 @@ fn checked_lending_builds_report_the_three_admitted_assumptions() {
             serde_json::from_slice(&fs::read(w.0.join("assumptions.json")).unwrap()).unwrap();
         let entries = report["assumptions"].as_array().unwrap();
         assert_eq!(report["scope"], "all-declarations");
-        for role in ["read", "begin_shared", "end_shared"] {
+        for role in ["read", "new", "end", "lend_shared"] {
             let name = format!("std::lifetime::{role}");
             let bindings: Vec<_> = entries.iter().filter(|f| f["name"] == name).collect();
             assert_eq!(bindings.len(), 1, "{name}");
@@ -1214,7 +1214,7 @@ fn selected_target_reaches_source_checks_and_emitted_artifacts() {
     assert!(text(&retarget).contains("already carries target assumptions"));
 }
 
-#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 fn release_defaults_to_llvm_and_ir_emission_needs_no_c_toolchain() {
     let w = Workspace::new();
@@ -1274,7 +1274,7 @@ fn release_defaults_to_llvm_and_ir_emission_needs_no_c_toolchain() {
     );
 }
 
-#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 fn missing_llvm_is_diagnosed_without_replacing_the_previous_artifact() {
     let w = Workspace::new();
@@ -1305,7 +1305,7 @@ fn missing_llvm_is_diagnosed_without_replacing_the_previous_artifact() {
         d["message"]
             .as_str()
             .unwrap()
-            .contains("install libLLVM 23 or 19, or set PROVERB_LLVM_LIBRARY")
+            .contains(", or set PROVERB_LLVM_LIBRARY to its shared library")
     );
     assert_eq!(fs::read_to_string(w.0.join("app")).unwrap(), "previous");
     // Other backends do not load LLVM at compiler startup.
@@ -1386,6 +1386,10 @@ fn main() -> u32 { wide() }",
     let out = check(arm, "x86-64-v3");
     let message = "`x86-64-v3` is a processor for x86_64, not for `aarch64-unknown-linux-gnu`";
     assert!(text(&out).contains(message), "{}", text(&out));
+    for (cpu, accepted) in [("generic", true), ("apple-m1", true), ("x86-64", false)] {
+        let out = check(arm, cpu);
+        assert_eq!(out.status.success(), accepted, "{cpu}: {}", text(&out));
+    }
     if cfg!(all(target_arch = "x86_64", target_os = "linux")) {
         let build = ["build", "main.prvb", "--profile=release"];
         success(w.run(&build));
@@ -1410,8 +1414,7 @@ fn target_cpu_is_refused_where_llvm_generates_no_code() {
     }
     let out = w.run(&["build", "main.prvb", "--backend=llvm", "--target-cpu=bogus"]);
     assert!(!out.status.success());
-    let message =
-        "unknown target CPU \"bogus\"; use one of x86-64, x86-64-v2, x86-64-v3, x86-64-v4, native";
+    let message = "unknown target CPU \"bogus\"; use one of x86-64, x86-64-v2, x86-64-v3, x86-64-v4, generic, apple-m1, native";
     assert!(text(&out).contains(message), "{}", text(&out));
 }
 
@@ -4696,13 +4699,13 @@ fn dependency_trust_checks_each_edge_before_reusing_a_build() {
             "{report}"
         );
         let reason = report["message"].as_str().unwrap();
-        for detail in [message, "app -> sensors -> board_hal", "clock"] {
+        for detail in [message, "app -> sensors -> board_hal", "rand"] {
             assert!(reason.contains(detail), "{reason}");
         }
     };
     let clean = "pub fn sample() -> u32 { 42u32 }";
     let trusted = r#"
-import c "time.h" { trusted "matches the documented clock interface" fn clock() -> i64; }
+import c "stdlib.h" { trusted "matches the documented rand interface" fn rand() -> i32; }
 pub fn sample() -> u32 { 42u32 }
 "#;
     app("");
@@ -4758,7 +4761,7 @@ fn trust_approvals_follow_active_optional_edges_and_cannot_come_from_workspace_d
         r#"
 #[cfg(feature = "foreign")]
 mod runtime {
-    import c "time.h" { trusted "matches the documented clock interface" fn clock() -> i64; }
+    import c "stdlib.h" { trusted "matches the documented rand interface" fn rand() -> i32; }
 }
 pub fn run() {}
 "#,
@@ -4992,7 +4995,7 @@ fn dependency_trust_is_enforced_for_run_and_for_test_only_edges() {
     w.write(
         "hal/src/lib.prvb",
         r#"
-import c "time.h" { trusted "matches the documented clock interface" fn clock() -> i64; }
+import c "stdlib.h" { trusted "matches the documented rand interface" fn rand() -> i32; }
 pub fn value() -> u32 { 42u32 }
 "#,
     );
@@ -5035,8 +5038,8 @@ pub fn value() -> u32 { 42u32 }
     w.write(
         "hal/src/lib.prvb",
         r#"
-import c "time.h" { trusted "matches the documented clock interface" fn clock() -> i64; }
-pub fn value() -> u32 { let _ticks = clock(); 42u32 }
+import c "stdlib.h" { trusted "matches the documented rand interface" fn rand() -> i32; }
+pub fn value() -> u32 { let _number = rand(); 42u32 }
 "#,
     );
     success(w.run(&["check", "app", "--bin", "app"]));
@@ -5045,8 +5048,8 @@ pub fn value() -> u32 { let _ticks = clock(); 42u32 }
     w.write(
         "hal/src/lib.prvb",
         r#"
-import c "time.h" { trusted "matches the documented clock interface" fn clock() -> u32; }
-pub fn value() -> u32 { if clock() == 0u32 { 0u32 } else { 42u32 } }
+import c "stdlib.h" { trusted "matches the documented rand interface" fn rand() -> u32; }
+pub fn value() -> u32 { if rand() == 0u32 { 0u32 } else { 42u32 } }
 "#,
     );
     let contradicted = w.run(&["build", "app", "--bin", "app"]);
@@ -13050,7 +13053,35 @@ fn a_generic_function_enters_any_scope_across_backends() {
     w.write(
         "src/main.prvb",
         r#"
-use std::lifetime::{Lend, LendMut, Scope, ScopeMut};
+use std::lifetime::{Scope, ScopeMut};
+use std::logical::ModelOf;
+struct Small { v: u32 }
+struct Wide { v: u64 }
+struct Count { now: u32 }
+impl Scope for Small {
+    type Key = Nat;
+    type Inside<k: Nat> = u32;
+    type Held<k: Nat> = ();
+    logic fn entered<k: Nat>(s: ModelOf<Self>, x: ModelOf<u32>) -> Prop { x === s.v }
+    fn enter(&self) -> (k: Nat, x: u32) gives((), @(x === self.v)) { (0, self.v) }
+    fn exit<k: Nat>(&self) needs(_h: ()) {}
+}
+impl Scope for Wide {
+    type Key = ();
+    type Inside<k: ()> = u64;
+    type Held<k: ()> = ();
+    logic fn entered<k: ()>(s: ModelOf<Self>, x: ModelOf<u64>) -> Prop { x === s.v }
+    fn enter(&self) -> (k: (), x: u64) gives((), @(x === self.v)) { ((), self.v) }
+    fn exit<k: ()>(&self) needs(_h: ()) {}
+}
+impl ScopeMut for Count {
+    type Key = ();
+    type Inside<k: ()> = u32;
+    type Held<k: ()> = ();
+    logic fn entered<k: ()>(s: ModelOf<Self>, x: ModelOf<u32>) -> Prop { x === s.now }
+    fn enter(&mut self) -> (k: (), x: u32) gives((), @(x === self.now)) { ((), self.now) }
+    fn exit<k: ()>(&mut self) needs(_h: ()) { self.now = self.now.wrapping_add(1u32); }
+}
 fn within<S: Scope>(s: &S, n: u32) -> u32 { using s as _x { n } }
 fn within_mut<S: ScopeMut>(s: &mut S, n: u32) -> u32 { using s as _x { n } }
 fn twice<S: Scope>(s: &S) -> u32 {
@@ -13059,12 +13090,13 @@ fn twice<S: Scope>(s: &S) -> u32 {
 fn pair<A: Scope, B: Scope>(p: &(A, B)) -> u32 { within(&p, 1u32) }
 fn nested<A: Scope>(p: &(A, (A, A))) -> u32 { within(&p, 1u32) }
 fn main() -> u32 {
-    let mut x = 5u32;
-    let y = 7u64;
-    let a = { let l = &x.lend(); within(&l, 10u32) };
-    let b = { let l = &y.lend(); twice(&l) };
-    let c = { let l = &mut x.lend_mut(); within_mut(&mut l, 25u32) };
-    a.wrapping_add(b).wrapping_add(c).wrapping_add(x)
+    let x = Small { v: 5u32 };
+    let y = Wide { v: 7u64 };
+    let mut n = Count { now: 4u32 };
+    let a = within(&x, 10u32);
+    let b = twice(&y);
+    let c = within_mut(&mut n, 25u32);
+    a.wrapping_add(b).wrapping_add(c).wrapping_add(n.now)
 }
 "#,
     );
@@ -13926,6 +13958,17 @@ fn derived_laws_are_proved_for_each_shape() {
     ] {
         assert!(errors.contains(part), "{part}: {errors}");
     }
+}
+
+/// RFC 0145.
+#[test]
+fn using_period_packages_reach_their_verdicts() {
+    let pending = [
+        // refused: an implementation writes out only its own trait's logic
+        // functions, not those of its key (`gen.trait.contract.restate`)
+        "a-period-of-its-own.accept.json",
+    ];
+    assert_eq!(packages_reach_their_verdicts("using-period", &pending), 12);
 }
 
 /// The examples of arrays lent whole (RFC 0106), each checked the same way.
