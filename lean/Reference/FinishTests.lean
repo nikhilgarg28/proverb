@@ -28,7 +28,7 @@ def laterReview := [
   fourth_ret_loop_value, fourth_loop_break_no_value, fourth_same_index_absurd, fourth_same_index,
   fourth_copy_then_use, fourth_move_twice]
 
-def corpus := baseline ++ review ++ joins ++ [unreachableLoop, afterReturn, conditionalReturn, noBreak]
+def corpus := baseline ++ review ++ joins ++ ownedCases ++ [unreachableLoop, afterReturn, conditionalReturn, noBreak]
   ++ laterReview ++ fifthReview
 
 def programsUsing (id : String) : List String :=
@@ -43,7 +43,7 @@ def ids (cases : List Case) := (traces cases).flatten.eraseDups
 
 -- Every rule seen in the suite has a decided body to which Case.traceKnockout
 -- applies. No separate syntax inventory is consulted by the pipeline.
-#guard corpus.length == 168
+#guard corpus.length == 174
 #guard (ids corpus).all (fun id => id ∈ ids decided)
 
 def documentedRules : List String :=

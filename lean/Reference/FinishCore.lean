@@ -1,3 +1,4 @@
+import Lean
 import Reference.FinishLower
 /-! Constructor search. The tactic produces ordinary proof terms for the
 relations, including the existing chapter 13 judgment. No fallback verdict. -/
@@ -16,6 +17,12 @@ def JoinSummary.shaped (j : JoinSummary T L) : List (String × Content T L) :=
   j.entry.locals.filterMap fun (x,l) => if isPartial l.content then some (x,l.content) else none
 
 theorem checkSplit {site arms k} {j : JoinSummary T L}
+    (entry : Enters K D S j.listed [] j.unavailable j.moved [] (enterFlow K S j.listed j.unavailable))
+    (body : Checks K D h J (enterFlow K S j.listed j.unavailable) k)
+    (rest : Checks K D h (("$join" ++ site,{listed := j.listed, params := [], base := S, unavailable := j.unavailable, moved := j.moved})::J) S arms) :
+    Checks K D h J S (split site j arms k) := .join entry body rest
+
+theorem checkSplitShaped {site arms k} {j : JoinSummary T L}
     (entry : Enters K D S j.listed [] j.unavailable j.moved j.shaped j.entry)
     (body : Checks K D h J j.entry k)
     (rest : Checks K D h (("$join" ++ site,
@@ -78,9 +85,47 @@ theorem boolArms {c y yes no tag}
   · exact right
 
 macro "emptyMem" : tactic => `(tactic| exact fun _ h => False.elim (List.not_mem_nil h))
-macro "freshId" : tactic => `(tactic| (unfold State.fresh; first | decide | decide +kernel))
-macro "eachMember" tac:tacticSeq : tactic => `(tactic| (
-  repeat first | emptyMem | (apply everyCons; (solve | $tac))))
+open Lean Meta Elab Tactic in
+elab "decideCore" : tactic => withMainContext do
+  let target ← instantiateMVars (← getMainTarget)
+  if target.hasExprMVar || target.hasFVar then
+    throwError "Core decision requires a closed goal"
+  evalTactic (← `(tactic| decide +kernel))
+
+macro "freshId" : tactic => `(tactic| (unfold State.fresh; decideCore))
+open Lean Meta Elab Tactic in
+private def memberList : TacticM Bool := withMainContext do
+  let g ← getMainGoal
+  let target ← instantiateMVars (← whnf (← g.getType))
+  let .forallE x ty (.forallE h member body hm) xm := target
+    | throwError "expected a list membership premise"
+  let args := member.getAppArgs
+  let i ← match member.getAppFn.constName? with
+    | some ``Membership.mem => pure (args.size - 2)
+    | some ``List.Mem => pure (args.size - 1)
+    | _ => throwError "expected a bounded quantifier over a list"
+  let list ← whnf args[i]!
+  let .ok list := Kernel.whnf (← getEnv) (← getLCtx) list
+    | throwError "cannot reduce the list in the premise"
+  let list ← whnf list
+  let member := mkAppN member.getAppFn (args.set! i list)
+  let target := .forallE x ty (.forallE h member body hm) xm
+  let g ← g.replaceTargetDefEq target
+  replaceMainGoal [g]
+  if list.isAppOf ``List.nil then return false
+  if list.isAppOf ``List.cons then return true
+  throwError "the membership premise did not reduce to a list"
+
+open Lean Elab Tactic in
+private partial def proveMembers (tactic : TSyntax ``Lean.Parser.Tactic.tacticSeq) : TacticM Unit := do
+  if ← memberList then
+    evalTactic (← `(tactic| (apply everyCons; · $tactic)))
+    proveMembers tactic
+  else
+    evalTactic (← `(tactic| emptyMem))
+
+open Lean Elab Tactic in
+elab "eachMember" tactic:tacticSeq : tactic => withoutRecover (proveMembers tactic)
 
 macro "plainWrite" : tactic => `(tactic| (
   apply unmergedWrite
@@ -121,8 +166,10 @@ macro "checkReturn" : tactic => `(tactic| (
   · eachMember (first
       | exact fun _ _ => Discardable.moved
       | exact fun _ _ => Discardable.plain rfl
-      | (intro owned drops; solve | cases owned | cases drops))
-  · eachMember (first | exact movedClosed | exact wholeClosed _ | exact fieldClosed _ _ | decide +kernel)
+      | exact fun _ _ => Discardable.opened rfl
+          (by eachMember (first | exact Discardable.moved | exact Discardable.plain rfl))
+      | (intro owned drops; first | (cases owned; done) | (cases drops; done)))
+  · eachMember (first | exact movedClosed | exact wholeClosed _ | exact fieldClosed _ _ | decideCore)
   · intro drops
     first
     | exact ⟨_, _, _, _, rfl, rfl, Or.inl rfl⟩
@@ -178,7 +225,11 @@ macro "callProof" : tactic => `(tactic| (
     · first
       | (apply ArgsOk.val
          · opProof
-         · first | exact OperandUses.move (PlaceOk.loc rfl) | exact OperandUses.copy (PlaceOk.loc rfl)
+         · first
+           | exact OperandUses.move (PlaceOk.loc rfl)
+           | exact OperandUses.move (PlaceOk.openField (PlaceOk.loc rfl) rfl)
+           | exact OperandUses.copy (PlaceOk.loc rfl)
+           | exact OperandUses.copy (PlaceOk.wholeField (PlaceOk.loc rfl) rfl rfl)
          · rfl
          · exact ArgsOk.nil)
       | (oneElement; oneElement; exact ArgsOk.nil)
@@ -234,7 +285,7 @@ theorem enterAt {ls xs ms} {after : Flow T L}
 
 macro "enterProof" : tactic => `(tactic| (
   apply enterAt
-  · first | decide | decide +kernel
+  · decide
   · eachMember freshId
   · repeat' first | exact Forall₂.nil
                   | (apply Forall₂.cons; exact ⟨rfl,_,_,_,PlaceOk.loc rfl,rfl⟩)
@@ -242,8 +293,8 @@ macro "enterProof" : tactic => `(tactic| (
                   | (apply WritesAll.cons; plainWrite; exact ⟨_,_,_,rfl,rfl,Replace.here,rfl⟩)
   · rfl
   · eachMember (first
-      | exact ⟨Or.inr (by decide), by decide⟩
-      | exact ⟨Or.inl ⟨_,rfl,rfl,rfl,by emptyMem⟩, by decide⟩)
+      | exact ⟨Or.inr (by decideCore), by decideCore⟩
+      | exact ⟨Or.inl ⟨_,rfl,rfl,rfl,by emptyMem⟩, by decideCore⟩)
   all_goals rfl))
 
 private def shapedTypes (K : Logic T L) (shaped : List (String × Content T L)) :
@@ -287,9 +338,33 @@ private theorem enterOwnedAt {ls xs ms shaped} {after entry : Flow T L}
   exact ⟨_,_,after,by simpa using fresh,by simpa using names,
     typed,written,logic,ok,partly,leaves,entered⟩
 
+open Lean Meta Elab Tactic in
+elab "coreReflexivity" : tactic => withMainContext do
+  let g ← getMainGoal
+  let goal ← instantiateMVars (← g.getType)
+  let some (_,left,right) := goal.eq? | throwError "expected an equality of Core data"
+  let left' ← withTransparency .all (reduce left)
+  let right' ← withTransparency .all (reduce right)
+  unless ← withTransparency .all (isDefEq left' right') do
+    throwError "the two Core data values differ: {left'} and {right'}"
+  g.assign (← mkEqRefl left)
+  replaceMainGoal []
+
+open Lean Meta Elab Tactic in
+elab "normalizePairs" : tactic => withMainContext do
+  let g ← getMainGoal
+  let goal ← instantiateMVars (← g.getType)
+  unless goal.isAppOf ``Forall₂ do throwError "expected a pair of related lists"
+  let args := goal.getAppArgs
+  let i := args.size - 2
+  let left ← withTransparency .all (reduce args[i]!)
+  let right ← withTransparency .all (reduce args[i + 1]!)
+  let g ← g.replaceTargetDefEq (mkAppN goal.getAppFn ((args.set! i left).set! (i+1) right))
+  replaceMainGoal [g]
+
 macro "enterOwnedProof" : tactic => `(tactic| (
   apply enterOwnedAt
-  · decide +kernel
+  · decideCore
   · eachMember freshId
   · repeat' first | exact Forall₂.nil
                   | (apply Forall₂.cons; exact ⟨rfl,_,_,_,PlaceOk.loc rfl,rfl⟩)
@@ -297,11 +372,12 @@ macro "enterOwnedProof" : tactic => `(tactic| (
                   | (apply WritesAll.cons; plainWrite; exact ⟨_,_,_,rfl,rfl,Replace.here,rfl⟩)
   · rfl
   · eachMember (first
-      | exact ⟨Or.inr (by decide +kernel), by decide +kernel⟩
-      | exact ⟨Or.inl ⟨_,rfl,rfl,rfl,by emptyMem⟩, by decide +kernel⟩)
-  · eachMember (decide +kernel)
-  · repeat' first | exact Forall₂.nil | (apply Forall₂.cons (And.intro rfl rfl))
-  · rfl))
+      | exact ⟨Or.inr (by decideCore), by decideCore⟩
+      | exact ⟨Or.inl ⟨_,rfl,rfl,rfl,by emptyMem⟩, by decideCore⟩)
+  · eachMember (decideCore)
+  · normalizePairs
+    repeat' first | exact Forall₂.nil | (apply Forall₂.cons; · exact ⟨rfl,rfl⟩)
+  · coreReflexivity))
 
 macro "arriveProof" : tactic => `(tactic| (
   apply Exists.intro
@@ -310,62 +386,211 @@ macro "arriveProof" : tactic => `(tactic| (
   refine ⟨JumpArgsOk.nil, ?_, rfl, ?_, ?_, rfl⟩
   · eachMember (exact ⟨_,_,rfl,rfl,rfl,rfl,AgreeBut.listed (by decide)⟩)
   · eachMember (exact ⟨_,rfl,rfl⟩)
-  · eachMember (exact ⟨_,rfl,rfl⟩)))
+  · eachMember (exact ⟨_,rfl,by coreReflexivity⟩)))
 
-macro "coreSteps" : tactic => `(tactic| (
-  refine ⟨(fun h => nomatch h), ?_⟩
-  repeat' first
-    | checkReturn
-    | (apply checkCycleNoExit
-       · arriveProof
-       · enterProof
-       · refine ⟨[],[],_,by decide,by eachMember freshId,.nil,.nil,rfl,by emptyMem,by emptyMem,.nil,rfl⟩
-       rotate_left
-       · rfl)
-    | (apply checkCycle
-       · arriveProof
-       · enterProof
-       · enterProof)
-    | (apply Checks.break rfl; arriveProof)
-    | (apply Checks.continue rfl; arriveProof)
-    | (apply checkSplit; · first | enterProof | enterOwnedProof)
-    | (apply boolArms
-       · opProof
-       · rfl
-       · freshId)
-    | (apply Checks.jump rfl; arriveProof)
-    | (apply Checks.unpack
-       · exact PlaceOk.loc rfl
-       · rfl
-       · exact fun h => h
-       · exact fragmentValue _ _ _
-       · exact ⟨by emptyMem,rfl,trivial⟩
-       · plainWrite; exact ⟨_,_,_,rfl,rfl,Replace.here,rfl⟩)
-    | (apply Checks.var
-       · freshId
-       · rfl
-       · exact fragmentValue _ _ _)
-    | (apply Checks.assign
-       · exact PlaceOk.loc rfl
-       · exact ⟨by emptyMem, rfl, trivial⟩
-       · rfl
-       · first
-         | (apply RValOk.use; opProof)
-         | (apply RValOk.replace
-            · opProof
-            · exact PlaceOk.loc rfl
-            · rfl
-            · rfl
-            · exact ⟨by emptyMem, rfl, trivial⟩
-            · rfl
-            · plainWrite; exact ⟨_,_,_,rfl,rfl,Replace.here,rfl⟩)
-         | callProof
-       · rfl
-       · plainWrite; exact ⟨_,_,_,rfl,rfl,Replace.here,rfl⟩)
-    | (apply Checks.endE
-       · rfl
-       · rfl
-       · first | exact Discardable.plain rfl | exact Discardable.moved
-       · emptyMem)))
+macro "endProof" : tactic => `(tactic| (
+  apply Checks.endE
+  · rfl
+  · rfl
+  · first
+    | exact Discardable.moved
+    | exact Discardable.plain rfl
+    | exact Discardable.opened rfl (by eachMember (first | exact Discardable.moved | exact Discardable.plain rfl))
+  · emptyMem))
+
+open Lean Meta Elab Tactic in
+elab "rhsProof" : tactic => withMainContext do
+  let goal ← instantiateMVars (← getMainTarget)
+  let args := goal.getAppArgs
+  let rhs ← whnf args[args.size - 4]!
+  let tactic ← match rhs.getAppFn.constName? with
+    | some ``RVal.use => `(tactic| (apply RValOk.use; opProof))
+    | some ``RVal.call => `(tactic| (callProof))
+    | some ``RVal.replace => `(tactic| (
+        apply RValOk.replace
+        · opProof
+        · exact PlaceOk.loc rfl
+        · rfl
+        · rfl
+        · exact ⟨by emptyMem, rfl, trivial⟩
+        · rfl
+        · plainWrite; exact ⟨_,_,_,rfl,rfl,Replace.here,rfl⟩))
+    | head => throwError "no right-hand-side proof for {head}"
+  withoutRecover (evalTactic tactic)
+
+-- These are the choices retained by the rule proofs. The other join
+-- fields record source arrivals and are absent from the Core statement.
+private def proofJoin (listed : List (Listed T)) (unavailable moved : List String)
+    (entry : Flow T L) : JoinSummary T L :=
+  {incoming := [], unavailable, moved, listed, facts := [], entry}
+
+open Lean Meta in
+private partial def joinList (value : Expr) : MetaM Expr := do
+  let .ok value := Kernel.whnf (← getEnv) (← getLCtx) value
+    | throwError "cannot reduce a join list"
+  if value.isAppOf ``List.nil then return value
+  unless value.isAppOf ``List.cons do
+    throwError "a join list did not reduce to a constructor"
+  let args := value.getAppArgs
+  let .ok item := Kernel.whnf (← getEnv) (← getLCtx) args[1]!
+    | throwError "cannot reduce a join entry"
+  let rest ← joinList args[2]!
+  return mkAppN value.getAppFn #[args[0]!, item, rest]
+
+open Lean Meta in
+private def joinForProof (summary state : Expr) (hasExit hasShape : Bool) : MetaM Expr := do
+  let field (name : Name) := do
+    let value ← instantiateMVars (← mkAppM name #[summary])
+    if name != ``JoinSummary.entry then return ← joinList value
+    let .ok value := Kernel.whnf (← getEnv) (← getLCtx) value
+      | throwError "cannot reduce the join entry state"
+    return value
+  let listed ← field ``JoinSummary.listed
+  let empty := mkApp (mkConst ``List.nil [.zero]) (mkConst ``String)
+  let unavailable ← if hasExit then field ``JoinSummary.unavailable else pure empty
+  let moved ← if hasExit then field ``JoinSummary.moved else pure empty
+  let entry ← if hasShape then field ``JoinSummary.entry else pure state
+  mkAppM ``proofJoin #[listed,unavailable,moved,entry]
+
+-- Reduce closed constructor data without normalizing proof arguments or
+-- unfolding the next statement. The kernel checks every resulting cast.
+open Lean Meta in
+private partial def normalizeCoreData (value : Expr) : MetaM Expr := do
+  let rec visit (e : Expr) : MonadCacheT Expr Expr MetaM Expr :=
+    checkCache e fun _ => Core.withIncRecDepth do
+      if e.isLit || (← isProof e) then return e
+      let .ok v := Kernel.whnf (← getEnv) (← getLCtx) e
+        | throwError "cannot reduce Core data"
+      let some name := v.getAppFn.constName? | return v
+      let some (.ctorInfo ctor) := (← getEnv).find? name | return v
+      let mut args := v.getAppArgs
+      for i in [ctor.numParams:args.size] do
+        args := args.set! i (← visit args[i]!)
+      return mkAppN v.getAppFn args
+  (visit value).run
+
+open Lean Meta in
+private def closedOperands (statement : Expr) (hasTail : Bool) : MetaM Expr := do
+  let mut args := statement.getAppArgs
+  -- The final argument of sequential statements is a continuation. Keep
+  -- it suspended until its rule is selected.
+  for i in [2:args.size - (if hasTail then 1 else 0)] do
+    args := args.set! i (← normalizeCoreData args[i]!)
+  return mkAppN statement.getAppFn args
+
+-- Select the constructor before solving premises. In particular, keep the
+-- join summary available until its ordinary or partial entry has been chosen.
+open Lean Meta Elab Tactic in
+elab "coreBodyProof" : tactic => withMainContext do
+  let g ← getMainGoal
+  let goal ← instantiateMVars (← g.getType)
+  unless goal.isAppOf ``Checks do throwError "expected a Core statement judgment"
+  let raw := goal.getAppArgs.back!
+  let preservesChoices := [``split, ``cycle, ``cycleNoExit]
+  let body ←
+    if raw.getAppFn.constName?.any preservesChoices.contains then
+      pure raw
+    else
+      let .ok stmt := Kernel.whnf (← getEnv) (← getLCtx) raw
+        | throwError "cannot reduce the Core statement"
+      if stmt.isAppOf ``Stmt.join || stmt.isAppOf ``Stmt.loop then
+        withCanUnfoldPred (fun _ i => pure (!preservesChoices.contains i.name)) (whnf raw)
+      else pure stmt
+  let args := goal.getAppArgs
+  let i := args.size - 2
+  let state ← normalizeCoreData args[i]!
+  let joins ← normalizeCoreData args[i - 1]!
+  let signature ← normalizeCoreData args[i - 2]!
+  let head := body.getAppFn.constName?
+  let bodyArgs := body.getAppArgs
+  let body ←
+    if head == some ``split then
+      let j := bodyArgs.size - 3
+      pure (mkAppN body.getAppFn (bodyArgs.set! j (← joinForProof bodyArgs[j]! state true true)))
+    else if head == some ``cycle then
+      let j := bodyArgs.size - 4
+      let top ← joinForProof bodyArgs[j]! state false false
+      let exit ← joinForProof bodyArgs[j+1]! state true false
+      pure (mkAppN body.getAppFn ((bodyArgs.set! j top).set! (j+1) exit))
+    else if head == some ``cycleNoExit then
+      let j := bodyArgs.size - 2
+      pure (mkAppN body.getAppFn (bodyArgs.set! j (← joinForProof bodyArgs[j]! state false false)))
+    else
+      match head with
+      | some ``Stmt.ret | some ``Stmt.jump | some ``Stmt.break | some ``Stmt.continue =>
+        closedOperands body false
+      | some ``Stmt.assign | some ``Stmt.var | some ``Stmt.endE | some ``Stmt.unpack | some ``Stmt.case =>
+        closedOperands body true
+      | _ => pure body
+  let args := ((((args.set! i state).set! (i-1) joins).set! (i-2) signature).set! (i+1) body)
+  let g ← g.replaceTargetDefEq (mkAppN goal.getAppFn args)
+  replaceMainGoal [g]
+  let tactic ← match body.getAppFn.constName? with
+    | some ``Stmt.ret => `(tactic| (checkReturn))
+    | some ``cycleNoExit => `(tactic| (
+        apply checkCycleNoExit
+        · arriveProof
+        · enterProof
+        · refine ⟨[],[],_,by decide,by eachMember freshId,.nil,.nil,rfl,by emptyMem,by emptyMem,.nil,rfl⟩
+        rotate_left
+        · rfl))
+    | some ``cycle => `(tactic| (
+        apply checkCycle
+        · arriveProof
+        · enterProof
+        · enterProof))
+    | some ``Stmt.break => `(tactic| (apply Checks.break rfl; arriveProof))
+    | some ``Stmt.continue => `(tactic| (apply Checks.continue rfl; arriveProof))
+    | some ``split =>
+      let summary := body.getAppArgs[body.getAppNumArgs - 3]!
+      let shaped ← mkAppM ``JoinSummary.shaped #[summary]
+      let .ok shaped := Kernel.whnf (← getEnv) (← getLCtx) shaped
+        | throwError "cannot reduce the join shape"
+      if shaped.isAppOf ``List.nil then
+        `(tactic| (apply checkSplit; · enterProof))
+      else if shaped.isAppOf ``List.cons then
+        `(tactic| (apply checkSplitShaped; · enterOwnedProof))
+      else throwError "the join shape did not reduce to a list"
+    | some ``Stmt.case => `(tactic| (
+        apply boolArms
+        · opProof
+        · rfl
+        · freshId))
+    | some ``Stmt.jump => `(tactic| (apply Checks.jump rfl; arriveProof))
+    | some ``Stmt.unpack => `(tactic| (
+        apply Checks.unpack
+        · exact PlaceOk.loc rfl
+        · rfl
+        · exact fun h => h
+        · exact fragmentValue _ _ _
+        · exact ⟨by emptyMem,rfl,trivial⟩
+        · plainWrite; exact ⟨_,_,_,rfl,rfl,Replace.here,rfl⟩))
+    | some ``Stmt.var => `(tactic| (
+        apply Checks.var
+        · freshId
+        · rfl
+        · exact fragmentValue _ _ _))
+    | some ``Stmt.assign => `(tactic| (
+        apply Checks.assign
+        · exact PlaceOk.loc rfl
+        · exact ⟨by emptyMem, rfl, trivial⟩
+        · rfl
+        · rhsProof
+        · rfl
+        · plainWrite; exact ⟨_,_,_,rfl,rfl,Replace.here,rfl⟩))
+    | some ``Stmt.endE => `(tactic| (endProof))
+    | head => throwError "no Core statement proof for {head}"
+  withoutRecover (evalTactic tactic)
+
+open Lean Elab Tactic in
+partial def proveBody : TacticM Unit := do
+  unless (← getGoals).isEmpty do
+    evalTactic (← `(tactic| coreBodyProof))
+    proveBody
+
+open Lean Elab Tactic in
+elab "coreSteps" : tactic => do
+  evalTactic (← `(tactic| refine ⟨(fun h => nomatch h), ?_⟩))
+  proveBody
 
 end Reference.Shared

@@ -4,16 +4,22 @@ namespace Reference.Shared.Sample
 set_option maxHeartbeats 1200000
 set_option maxRecDepth 8000
 
--- These assertions exercise the whole verdict path. They do not count
--- as Core certificates.
-def ownedVerdicts : List (List Input × Status) :=
-  [(fixture% "finish/baseline/values-local/assigned-later.accept.prvb",none),
-   (fixture% "finish/owned/deferred_paths.prvb",none),
-   (fixture% "finish/owned/deferred_loop_reassign.prvb",some (.reject "values.local")),
-   (fixture% "finish/owned/partial_same.prvb",none),
-   (fixture% "finish/owned/partial_drop.prvb",some (.reject "values.open.join")),
-   (fixture% "finish/owned/partial_plain.prvb",none)]
+witness deferredAssigned from fixture% "finish/baseline/values-local/assigned-later.accept.prvb"
+    expect none
+witness deferredPaths from fixture% "finish/owned/deferred_paths.prvb"
+    expect none
+witness deferredLoopReassign from fixture% "finish/owned/deferred_loop_reassign.prvb"
+    expect (some (.reject "values.local"))
+witness partialSame from fixture% "finish/owned/partial_same.prvb"
+    expect none
+witness partialDrop from fixture% "finish/owned/partial_drop.prvb"
+    expect (some (.reject "values.open.join"))
+witness partialPlain from fixture% "finish/owned/partial_plain.prvb"
+    expect none
 
-#guard ownedVerdicts.all fun (inputs,expected) => verdict inputs == expected
+def ownedCases : List Case :=
+  [deferredAssigned,deferredPaths,deferredLoopReassign,partialSame,partialDrop,partialPlain]
+
+#guard ownedCases.all fun c => verdict c.inputs == c.status
 
 end Reference.Shared.Sample
