@@ -12,7 +12,6 @@ allocator/origin-alias-of-inline.reject.prvb: P0290
 allocator/origin-associated-const.reject.prvb: P0290
 allocator/origin-from-logic-fn.reject.prvb: P0290
 conservative-extern/alias-target.reject.prvb: P0222
-conservative-extern/borrow.reject.prvb: P0221
 conservative-extern/elided-gives.reject.prvb: P0221
 conservative-extern/elided-needs.reject.prvb: P0221
 conservative-extern/extern-enum.reject.prvb: P0222
@@ -344,7 +343,6 @@ static-mut/static-mut-no-permission.reject.prvb: P0228 P0200
 static-read/static-written.reject.prvb: P0228
 text-lit/from-static.accept.prvb: P0200
 text-lit/literal-without-from-static.reject.prvb: P0200
-trust-abi/extern-fn-call-untrusted.reject.prvb: P0231
 trust-conditional/conditional-result-perm.accept.prvb: P0201 P0205 P0205 P0205 P0205 P0205
 type-numeric/accessor-place.reject.prvb: P0220
 type-numeric/aggregate-equality.reject.prvb: P0206

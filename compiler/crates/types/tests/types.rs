@@ -133,7 +133,11 @@ fn packages_check_as_recorded() {
         codes::SPEC_FIELDS,
         codes::SPEC_INCOMPLETE,
     ];
-    for code in codes::ALL.iter().filter(|c| !organized.contains(c)) {
+    // Found after the types are checked
+    // (`foreign_call_errors_survive_releasing_the_type_maps`).
+    let later = [codes::UNTRUSTED_FOREIGN];
+    let other = |c: &&_| !organized.contains(c) && !later.contains(c);
+    for code in codes::ALL.iter().filter(other) {
         assert!(seen.contains(code), "no case in tests/ui produces {code}");
     }
 }
@@ -439,7 +443,7 @@ fn extern_diagnostics_preserve_the_reason_and_location_in_json() {
         (
             "extern fn f(x: u32) -> u32 needs(@(true)) { x }",
             "P0221",
-            "nonempty needs block",
+            "foreign code cannot give a proof",
         ),
         (
             "pub extern fn f(x: u32) -> u32 needs(..) { x }",
@@ -454,7 +458,7 @@ fn extern_diagnostics_preserve_the_reason_and_location_in_json() {
         (
             "#[derive(Copy)] extern enum Choice { A, B }",
             "P0222",
-            "not supported yet",
+            "names the type of its tag",
         ),
     ] {
         let resolved = resolve(PackageSource::from_example(text));
@@ -968,7 +972,7 @@ fn foreign_call_errors_survive_releasing_the_type_maps() {
     use proverb_types::typed_out::declaration_errors;
     let (std, types) = prefix();
     let sources = PackageSource::from_example(
-        r#"use "cache.h" { fn reset_cache(); fn unused(); }
+        r#"import c "cache.h" { fn reset_cache(); fn unused(); }
         fn reset_twice() { reset_cache(); reset_cache(); }
         fn main() {}"#,
     );
@@ -1455,7 +1459,7 @@ fn trusted_declarations_leave_other_modules_permissions_alone() {
              use foundation::mem::Loc; use foundation::perm::{{Asset, Charter, Share}}; \
              use std::heap::Grant; use std::mem::Ptr; \
              struct Pool {{}} const POOL: AllocId = AllocId::of<Pool>(); {items} \
-             use \"pool.h\" {{ trusted \"the pool's own books\" fn pool{sig}; }}"
+             import c \"pool.h\" {{ trusted \"the pool's own books\" fn pool{sig}; }}"
         )
     };
     let slot = "pub struct Slot<a: Loc> { pub g: Grant<u32, a, 1> }";
@@ -2281,6 +2285,30 @@ fn a_logical_type_parameter_in_a_fungible_impl_preserves_other_trait_queries() {
     assert_eq!(checked.errors(), 1, "{errors}");
     assert!(
         errors.contains("P0200") && errors.contains("Iterator>::Item"),
+        "{errors}"
+    );
+}
+
+#[test]
+fn a_field_of_a_logical_type_parameter_preserves_other_trait_queries() {
+    let (resolved, checked) = after_prefix(PackageSource::from_example(
+        "use std::perm::{Asset, Charter, Fungible, Share};
+         #[derive(Phantom, !Discard)]
+         struct Right<R: ?Discard + Charter, key: Asset<R>> {
+             stake: R,
+             empty: @(stake === R::empty()),
+             share: Share<R, key, stake>,
+         }
+         impl<R: ?Discard + Charter, key: Asset<R>> Fungible for Right<R, key> {
+             fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { loop {} }
+         }
+         fn total() { for i in 0usize..8usize { let _wrong: bool = i; } }",
+    ));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let errors = checked.render(&resolved);
+    assert_eq!(checked.errors(), 1, "{errors}");
+    assert!(
+        errors.contains("P0200") && errors.contains("usize"),
         "{errors}"
     );
 }

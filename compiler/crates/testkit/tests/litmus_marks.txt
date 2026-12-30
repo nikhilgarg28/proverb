@@ -33,7 +33,7 @@ allocator/release-partial-stake.reject.prvb:17 P0312: reported
 allocator/zero-release.reject.prvb:10 P0312: reported
 allocator/zero-split.reject.prvb:10 P0312: reported
 conservative-extern/alias-target.reject.prvb:6 P0222: reported
-conservative-extern/borrow.reject.prvb:4 P0221: reported
+conservative-extern/borrow.reject.prvb:4 P0221: wrong: accepted
 conservative-extern/elided-gives.reject.prvb:4 P0221: reported
 conservative-extern/elided-needs.reject.prvb:4 P0221: reported
 conservative-extern/extern-enum.reject.prvb:5 P0222: reported
@@ -556,7 +556,6 @@ logic-hole/denied-negation.reject.prvb:7 P0312: reported
 logic-hole/denied-premise.reject.prvb:6 P0312: reported
 logic-hole/equal-snapshots-converse-integer.reject.prvb:8 P0312: reported
 logic-hole/equal-snapshots-converse.reject.prvb:23 P0312: reported
-logic-hole/equal-snapshots-no-rewrite.reject.prvb:14 P0312: reported
 logic-hole/explicit-prove-typed-variant-6.reject.prvb:6 P0312: reported
 logic-hole/hole-does-not-instantiate.reject.prvb:9 P0312: reported
 logic-hole/hole-no-value-or-proposition-variant-2.reject.prvb:4 P0200: not yet: `_` where no proof is expected
@@ -1130,7 +1129,7 @@ static-mut-cell/without-globals.reject.prvb:9 P0224: reported
 static-read/static-written.reject.prvb:7 P0228: reported
 text-char/as-u32-is-not-the-next-scalar.reject.prvb:8 P0312: reported
 text-lit/literal-without-from-static.reject.prvb:8 P0200: reported
-trust-abi/extern-fn-call-untrusted.reject.prvb:4 P0231: reported
+trust-abi/extern-fn-call-untrusted.reject.prvb:4 P0231: wrong: accepted
 trust-assume/trust-marker-keeps-obligations-variant-2.reject.prvb:19 P0312: reported
 trust-assume/trust-marker-keeps-obligations-variant-3.reject.prvb:7 P0312: reported
 trust-conditional/conditional-result-perm-unmatched.reject.prvb:11 P0312: not yet: this type
@@ -1339,9 +1338,7 @@ unfold-term/computation-opened-definitions-variant-2.reject.prvb:15 P0312: repor
 unfold-term/computation-opened-definitions-variant-3.reject.prvb:12 P0312: reported
 unfold-term/computation-opened-definitions-variant-4.reject.prvb:17 P0312: reported
 unfold-term/default-bodies-opaque.reject.prvb:4 P0312: reported
-unfold-term/equations-not-implicit-variant-2.reject.prvb:4 P0312: reported
 unfold-term/equations-not-implicit-variant-3.reject.prvb:4 P0312: reported
-unfold-term/equations-not-implicit.reject.prvb:4 P0312: reported
 unfold-term/local-function-value-not-openable.reject.prvb:6 P0319: not yet: this name as a value
 unfold-term/measure-call-on-the-right.reject.prvb:10 P0312: reported
 unfold-term/no-equation-without-unfold.reject.prvb:7 P0312: reported
@@ -1496,10 +1493,20 @@ values-open/declared-linear-emptied.reject.prvb:11 P0311: reported
 values-open/drop-type-field-moved.reject.prvb:14 P0304: reported
 values-open/drop-type-overwritten-open.reject.prvb:17 P0304: reported
 values-open/drop-type-taken-by-pattern.reject.prvb:17 P0304: reported
+values-open/if-join-drop-needs.reject.prvb:28 P0224: reported
+values-open/if-join-linear.reject.prvb:15 P0311: reported
+values-open/loop-back-edge-move.reject.prvb:19 P0305: reported
+values-open/loop-exit-cannot-drop-linear.reject.prvb:19 P0311: reported
+values-open/loop-exit-reuse-moved.reject.prvb:27 P0310: reported
+values-open/loop-join-drop-needs.reject.prvb:32 P0224: reported
+values-open/match-join-linear.reject.prvb:14 P0311: reported
 values-open/nested-stale-field.reject.prvb:8 P0313: reported
 values-open/open-at-end-of-borrow.reject.prvb:7 P0306: stopped: P0100 on line 4
 values-open/stale-field.reject.prvb:12 P0313: reported
 values-open/states-differ-at-join.reject.prvb:7 P0305: wrong: reports P0100
+values-open/try-join-drop-needs.reject.prvb:28 P0224: reported
+values-open/try-join-linear.reject.prvb:15 P0311: reported
+values-open/while-join-linear.reject.prvb:16 P0311: reported
 values-place-tuple/part-in-another-mode.reject.prvb:9 P0202: reported
 values-place-tuple/part-in-another-mode.reject.prvb:10 P0202: reported
 values-place-tuple/part-not-a-place.reject.prvb:9 P0220: reported

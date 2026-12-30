@@ -39,7 +39,7 @@ partial def CTy.stripEv : CTy Tm LT → CTy Tm LT
   | .tuple ts ps => .tuple (ts.map CTy.stripEv) ps
   | .named n ts is _ => .named n (ts.map CTy.stripEv) is []
   | .fnPtr ms ps r => .fnPtr ms (ps.map CTy.stripEv) r.stripEv
-  | .externFn ps r => .externFn (ps.map CTy.stripEv) r.stripEv
+  | .externFn ms ps r => .externFn ms (ps.map CTy.stripEv) r.stripEv
   | .assoc i n ts is _ => .assoc i n (ts.map CTy.stripEv) is []
   | .any bs ls b =>
     .any (bs.map fun (bnds, m) => (bnds.map fun (i, as) => (i, as.map CTy.stripEv), m)) ls b.stripEv
@@ -68,9 +68,12 @@ deriving instance BEq for Hold
 (`Logic.hasType`, `Logic.conv`, `Logic.convTy`, and the predicates of
 `Decls`). -/
 structure Oracle (Tm LT : Type) where
+  /-- Both images of each argument fit its parameter (core.level.check). -/
+  writtenLevelsOk : List (String × LT) → Stmt Tm LT → Bool
+  levelsOk : List (String × LT) → List (TyParam Tm LT) → List (CTy Tm LT) → Bool
   /-- `Decls.lentOnly`. -/
   lentOnly : CTy Tm LT → Bool := fun _ => false
-  memberBounds : Target Tm LT → Bool
+  memberBounds : List (String × LT) → Target Tm LT → Bool
   /-- Whether an instantiated logical component is a proof. -/
   proofType : List (String × LT) → LT → Bool
   hasType : List (String × LT) → Tm → LT → Bool
@@ -80,7 +83,7 @@ structure Oracle (Tm LT : Type) where
   same : List (String × LT) → Tm → Tm → Bool := fun _ _ _ => false
   implements : CTy Tm LT → Bound Tm LT → Bool
   /-- `Decls.proves`. -/
-  proves : Ev Tm LT → CTy Tm LT → Bound Tm LT → Bool
+  proves : List (String × LT) → Ev Tm LT → CTy Tm LT → Bound Tm LT → Bool
   copy : CTy Tm LT → Bool
   plain : CTy Tm LT → Bool
   /-- `Decls.anyType`. -/
@@ -95,11 +98,21 @@ structure Oracle (Tm LT : Type) where
   /-- `Decls.partsDiscard`. -/
   partsDiscard : CTy Tm LT → Bool := fun _ => true
   complete : CTy Tm LT → Bool
+  /-- `Decls.lendable`. -/
+  lendable : CTy Tm LT → Bool := fun _ => false
+  /-- `Decls.object`. -/
+  object : CTy Tm LT → Bool := fun _ => false
+  /-- `Decls.owner`. -/
+  owner : CTy Tm LT → Bool := fun _ => false
+  /-- `Decls.tagged`. -/
+  tagged : CTy Tm LT → Bool := fun _ => false
   erasable : CTy Tm LT → Bool
   /-- `Decls.sealedFrom`. -/
   sealedFrom : CTy Tm LT → Option String → Bool := fun _ _ => false
   /-- `Decls.phantom`. -/
   phantom : CTy Tm LT → Bool := fun _ => false
+  /-- `Decls.unsized`. -/
+  unsized : CTy Tm LT → Bool := CTy.unsized
   /-- `Decls.classes`. -/
   classes : TyParam Tm LT → CTy Tm LT → Bool := fun _ _ => true
   /-- `Decls.exact`. -/
@@ -625,7 +638,8 @@ def instantiate (L : List (String × LT)) (typeParams : List (TyParam Tm LT))
   need (f.types.length == typeParams.length) (err "core.check.call" "the number of type arguments differs")
   need (kindsMatch typeParams f.types)
     (err "core.check.const" "a const argument stands for a type, or a type for a const argument")
-  need (O.memberBounds f)
+  need (O.levelsOk L typeParams f.types) (err "core.level.check" "the type argument has the wrong level")
+  need (O.memberBounds L f)
     (err "core.check.evidence" "the evidence for a member call's receiver does not prove its trait")
   let own := f.ownEvidence typeParams
   need (own.length == (typeParams.map (·.bounds.length)).sum)
@@ -633,7 +647,7 @@ def instantiate (L : List (String × LT)) (typeParams : List (TyParam Tm LT))
   let types := (typeParams.map TyParam.name).zip f.types
   let σ ← indices K O L { types, params := typeParams, evidence := evidenceFor typeParams own } f.indices generic
   let reqs := (typeParams.zip f.types).flatMap fun e => e.1.bounds.map (e.2, ·)
-  need ((reqs.zip own).all fun e => O.proves e.2 e.1.1 (K.substBound σ e.1.2))
+  need ((reqs.zip own).all fun e => O.proves L e.2 e.1.1 (K.substBound σ e.1.2))
     (err "core.check.evidence" "the evidence for a type argument's bound does not prove it")
   need ((typeParams.zip f.types).all fun e => !e.1.phantom || O.phantom e.2)
     (err "types.class.phantom" "a type argument bounded Phantom has a runtime representation")
@@ -814,7 +828,7 @@ def operand (S : State Tm LT) : Operand Tm LT → M Tm LT (CTy Tm LT × Tm × St
     let (rp, T, c) ← place S p
     let .whole t := c | throw (err "core.check.copy" "the place is not whole")
     need (O.copy T) (err "core.check.copy" "the type is not Copy")
-    need (!T.unsized) (err "core.ctx.unsized" "an unsized place is not copied")
+    need (!O.unsized T) (err "core.ctx.unsized" "an unsized place is not copied")
     need (!O.lentOnly T) (err "core.check.merged" "a place that is only lent is not copied")
     need (canRead K S rp) (err "core.check.hold" "the place is held by &mut")
     pure (T, t, S)
@@ -822,7 +836,7 @@ def operand (S : State Tm LT) : Operand Tm LT → M Tm LT (CTy Tm LT × Tm × St
     let (rp, T, c) ← place S p
     let .whole t := c | throw (err "core.check.move" "the place is not whole")
     need (!O.copy T) (err "core.check.move" "the type is Copy")
-    need (!T.unsized) (err "core.ctx.unsized" "an unsized place is not moved")
+    need (!O.unsized T) (err "core.ctx.unsized" "an unsized place is not moved")
     need (!O.lentOnly T) (err "core.check.merged" "a place that is only lent is not moved")
     need (!T.isLogical) (err "core.check.put" "a place of permission type is not moved")
     need (canWrite K S rp) (err "core.check.hold" "the place is held, or is not the function's to move")
@@ -843,11 +857,14 @@ def operand (S : State Tm LT) : Operand Tm LT → M Tm LT (CTy Tm LT × Tm × St
     need (sig.needs.isEmpty && sig.gives.isEmpty)
       (err "core.check.fn-address" "the function has a needs or gives block")
     let .owned R := sig.ret | throw (err "core.check.fn-address" "the function yields places")
+    need (!(sig.cAbi && sig.params.any fun q => O.lendable q.2.2))
+      (err "core.check.fn-address" "the function needs a right")
     let σ ← instantiate K O S.logic sig.typeParams sig.generic ⟨.fn g, types, idx, es⟩
     closedArgs K S sig ⟨.fn g, types, idx, es⟩
     let T : CTy Tm LT :=
       if sig.cAbi then
-        .externFn (sig.params.map fun q => K.substTy σ q.2.2) (K.substTy σ R)
+        .externFn (sig.params.map fun q => q.2.1) (sig.params.map fun q => K.substTy σ q.2.2)
+          (K.substTy σ R)
       else
         .fnPtr (sig.params.map fun q => q.2.1) (sig.params.map fun q => K.substTy σ q.2.2)
           (K.substTy σ R)
@@ -1323,7 +1340,9 @@ def rval (S : State Tm LT) (dest : CTy Tm LT) : RVal Tm LT → M Tm LT (CTy Tm L
     pure (K.substTy σ R, v, S4.close (closedBinds fs.closed binds fs.gives))
   | .callPtr o as => do
     let (T, _, S1) ← operand K D O S o
-    let .fnPtr ms Ts R := T | throw (err "core.check.call-pointer" "the operand is not a function pointer")
+    let (ms, Ts, R) ← match T with
+      | .fnPtr ms Ts R | .externFn ms Ts R => pure (ms, Ts, R)
+      | _ => throw (err "core.check.call-pointer" "the operand is not a function pointer")
     need (ms.length == Ts.length) (err "core.check.call-pointer" "malformed function pointer type")
     let (S2, _, ws, used, _) ← args K D O S1 as (pointerParams ms Ts) {}
     apartAll K O S1 used []
@@ -1447,7 +1466,7 @@ def rval (S : State Tm LT) (dest : CTy Tm LT) : RVal Tm LT → M Tm LT (CTy Tm L
     let (U, t, S1) ← operand K D O S o
     let (rp, T, c) ← place K D O S1 p
     let .whole t0 := c | throw (err "core.check.replace" "the place is not whole")
-    need (!T.unsized) (err "core.check.replace" "the place is unsized")
+    need (!O.unsized T) (err "core.check.replace" "the place is unsized")
     need (!T.isLogical) (err "core.check.replace" "the place holds a permission or logical value")
     need (canWrite K S1 rp) (err "core.check.hold" "the place replaced is held, or is not exclusive")
     need (O.convTy S1.logic [] U T) (err "core.check.replace" "the value has another type")
@@ -1459,6 +1478,8 @@ def rval (S : State Tm LT) (dest : CTy Tm LT) : RVal Tm LT → M Tm LT (CTy Tm L
       "a binder names a trait twice or out of declaration order, or the body holds a hidden type inline")
     need (Cs.length == binders.length && ts.length == ls.length)
       (err "core.any.construct" "the witnesses differ in number from the binders")
+    need (O.levelsOk S.logic (Cs.map fun _ => { name := "" }) Cs)
+      (err "core.level.check" "a hidden type must be ordinary")
     let (U, _, S1) ← operand K D O S o
     need (O.convTy S.logic [] U (anyAt K Cs ts body))
       (err "core.any.construct" "the value is not of the body's type at the witnesses")
@@ -1467,7 +1488,7 @@ def rval (S : State Tm LT) (dest : CTy Tm LT) : RVal Tm LT → M Tm LT (CTy Tm L
     let bs := (binders.zip Cs).flatMap fun e => (boundsAt K Cs ts e.1.1).map (e.2, ·)
     need (evs.length == bs.length)
       (err "core.check.evidence" "a trait value gives the wrong number of pieces of evidence")
-    need ((bs.zip evs).all fun (cb, e) => O.proves e cb.1 cb.2)
+    need ((bs.zip evs).all fun (cb, e) => O.proves S.logic e cb.1 cb.2)
       (err "core.check.evidence" "the evidence for a witness's bound does not prove it")
     need ((binders.zip Cs).all fun e => O.classes e.1.2.param e.2)
       (err "core.any.construct" "a witness lacks a class its binder asks for")
@@ -1725,11 +1746,13 @@ def inChild (i : Nat) (m : M Tm LT Unit) : M Tm LT Unit := tryCatch m fun e => t
 /-- `Checks`. -/
 def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm LT → M Tm LT Unit
   | .var x T s => do
+    need (O.writtenLevelsOk S.logic (.var x T s)) (err "core.level.check" "an argument of a type has the wrong level")
     need (decide (x ∉ S.names)) (err "core.syntax.statements" s!"the name {x} is not fresh")
-    need (!T.unsized) (err "core.ctx.unsized" "a local of an unsized type")
+    need (!O.unsized T) (err "core.ctx.unsized" "a local of an unsized type")
     need (!O.lentOnly T) (err "core.check.merged" "a local of a type that is only lent")
     inRest <| checkStmt sig J (S.addLocal x { ty := T, content := .moved }) s
   | .assign p r s => do
+    need (O.writtenLevelsOk S.logic (.assign p r s)) (err "core.level.check" "an argument of a type has the wrong level")
     let (rp, T, c) ← place K D O S p
     let .moved := c | throw (err "core.check.assign" "the place is not moved-out")
     need (canWrite K S rp) (err "core.check.hold" "the place assigned is held, or is not exclusive")
@@ -1830,6 +1853,7 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
       let S1 ← writes K D O S rp (.whole (K.struct T ((cs.map Prod.fst).zip ts)))
       inRest <| checkStmt sig J S1 s
   | .openAny p T names lnames body => do
+    need (O.writtenLevelsOk S.logic (.openAny p T names lnames body)) (err "core.level.check" "an argument of a type has the wrong level")
     let (rp, T', c) ← place K D O S p
     let .whole t := c | throw (err "core.any.open" "the place is not whole")
     need (O.convTy S.logic [] T' T) (err "core.any.open" "the place is not of the type the open writes")
@@ -1980,6 +2004,7 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
     let some js := J.lookup (l ++ ".exit") | throw (err "core.check.loop" s!"no loop {l}")
     arrives K D O S (l ++ ".exit") js as
   | .ret o gs => do
+    need (O.writtenLevelsOk S.logic (.ret o gs)) (err "core.level.check" "an argument of a type has the wrong level")
     let .owned R := sig.ret | throw (err "core.check.return" "an accessor returns places")
     let (T, t, S1) ← operand K D O S o
     -- the logical results come first, and the result's type names them
@@ -2050,6 +2075,7 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
         locals := S.locals ++ [(x, { ty := T, access := .lent ex, content := .whole t })]
         holds := S.holds ++ [{ name := x, held := [(rp, modeOf ex)] }] } s
   | .holdCall x f as ls ys us s => do
+    need (O.writtenLevelsOk S.logic (.holdCall x f as ls ys us s)) (err "core.level.check" "an argument of a type has the wrong level")
     let (fs, σ, S2, ws, used) ← passes K D O S f as ls us
     need (!D.scopeEnter f.callee && !D.scopeExit f.callee) (err "core.check.enter" "a scope function is not called as an accessor")
     let .places cs := fs.ret | throw (err "core.check.accessor" "the function does not yield places")
@@ -2072,6 +2098,7 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
     let S1 ← releases K D O S x zs
     inRest <| checkStmt sig J S1 s
   | .enter v f x key facts s => do
+    need (O.writtenLevelsOk S.logic (.enter v f x key facts s)) (err "core.level.check" "an argument of a type has the wrong level")
     let some fs := D.sig f.callee f.evidence | throw (err "core.check.enter" "no such function")
     need (D.scopeEnter f.callee) (err "core.check.enter" "the function does not implement Scope::enter")
     need (fs.results == 1) (err "core.check.enter" "enter returns one logical key")

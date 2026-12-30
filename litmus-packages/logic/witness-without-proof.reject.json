@@ -1,0 +1,17 @@
+{
+  "question": "May a proof name a value that nothing says exists?",
+  "spec": [
+    "logic.choice"
+  ],
+  "rfc": "0205",
+  "issue": "issues/name-what-exists.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use foundation::logical::{Nat, witness};\n\n// Nothing says that `n` is even.\n#[attr(Erase)]\nfn half(n: Nat) -> (k: Nat, is: @(n === k + k)) {\n    witness(|k: Nat| n === k + k, _)\n}\n\nfn main() -> u32 { 0 }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "cannot prove"
+  }
+}

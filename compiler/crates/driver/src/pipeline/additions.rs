@@ -92,21 +92,40 @@ impl TestBuild {
 
     fn compare(&self, without: Option<&Rows>, kept: &mut Kept, threads: usize) -> Option<Unused> {
         let first = self.resolved.world.files.len() - self.files;
-        let same_files = kept.follow(self, first, &others(&self.source, without)?, threads);
-        let revision = self.resolved.body_revision();
-        if let (Some((of, answer)), Some(now)) = (&kept.answer, revision)
-            && same_files
-            && of.same(now)
+        let changed = kept.follow(self, first, &others(&self.source, without)?, threads);
+        let now = self.resolved.body_revision();
+        if let (Some(answer), Some(now), Some(changed)) = (&mut kept.answer, now, changed)
+            && answer.holds(self, now, &changed)
         {
-            return answer.clone();
+            answer.of = now.clone();
+            return answer.unused.clone();
         }
-        let answer = self.unused_without(first, kept, threads);
-        kept.answer = revision.cloned().map(|of| (of, answer.clone()));
-        answer
+        let mut calls = Calls::default();
+        let unused = self.unused_without(first, kept, &mut calls, threads);
+        kept.answer = now.cloned().map(|of| Answer {
+            of,
+            unused: unused.clone(),
+            traits: self.imported_traits().collect(),
+            calls,
+        });
+        unused
+    }
+
+    /// The traits that nothing names after a module-level import of them.
+    fn imported_traits(&self) -> impl Iterator<Item = (FileId, ItemId)> {
+        let imports = self.resolved.trait_imports.iter();
+        let imports = imports.filter(|import| import.within.is_none());
+        imports.map(|import| (import.file, import.trait_id))
     }
 
     /// The answer of [`Self::only_adds_to`], from what the files say.
-    fn unused_without(&self, first: usize, kept: &Kept, threads: usize) -> Option<Unused> {
+    fn unused_without(
+        &self,
+        first: usize,
+        kept: &Kept,
+        calls: &mut Calls,
+        threads: usize,
+    ) -> Option<Unused> {
         let files: Option<Vec<_>> = kept.files.iter().map(|file| file.says.as_deref()).collect();
         let build = Files {
             resolved: &self.resolved,
@@ -126,8 +145,13 @@ impl TestBuild {
             .map(|i| FileId(i as u32))
             .collect();
         let unused = (self.resolved).imports_unused_without(&ids, is_left_out, |traits| {
-            let counts = |file, node| !is_left_out(file, node);
-            (self.calls).through(&self.resolved, traits, counts, threads)
+            *calls = Calls {
+                traits: traits.clone(),
+                made: self.calls.through(&self.resolved, traits, threads),
+            };
+            let counted = calls.made.iter();
+            let counted = counted.filter(|((file, node), _)| !is_left_out(*file, *node));
+            counted.flat_map(|(_, called)| called).copied().collect()
         });
         Some(
             unused
@@ -186,10 +210,62 @@ fn others(tests: &Rows, without: Option<&Rows>) -> Option<Vec<Other>> {
 #[derive(Default)]
 pub(crate) struct Kept {
     files: Vec<KeptFile>,
-    /// What the comparison found, and the names that it was of.
-    answer: Option<(BodyRevision, Option<Unused>)>,
+    answer: Option<Answer>,
     /// How many of them were as before, and how many were looked at.
     pub(crate) compared: (usize, usize),
+}
+
+/// What the comparison found, and what it was made from apart from what the
+/// files say.
+struct Answer {
+    of: BodyRevision,
+    unused: Option<Unused>,
+    /// Those of `TestBuild::imported_traits`.
+    traits: Vec<(FileId, ItemId)>,
+    calls: Calls,
+}
+
+/// The calls that decide whether the import of a trait is used.
+#[derive(Default)]
+struct Calls {
+    /// The traits, each with the module of its import.
+    traits: FastSet<(ModuleId, ItemId)>,
+    /// Those of them that a function calls, by its place.
+    made: FastMap<Place, Vec<(ModuleId, ItemId)>>,
+}
+
+impl Answer {
+    /// Whether it is still right for `now`, where all files say the same as
+    /// before and only `changed` had to be asked again. If a declaration is
+    /// another one, or a warning can have moved, this does not try to tell.
+    fn holds(&self, build: &TestBuild, now: &BodyRevision, changed: &[FileId]) -> bool {
+        if self.of.same(now) {
+            return changed.is_empty();
+        }
+        let Some(edits) = now.changes_since(&self.of) else {
+            return false;
+        };
+        let Some(unused) = &self.unused else {
+            return true;
+        };
+        let resolved = &build.resolved;
+        let same_calls = |&(file, node): &Place| {
+            let function = resolved.world.file(file).parsed.tree.node(node);
+            let nodes = node..function.end_index();
+            // The functions in it have calls of their own.
+            let mut inside = resolved.files[file.0 as usize].local_functions.iter();
+            let before = self.calls.made.get(&(file, node));
+            !inside.any(|at| *at != node && nodes.contains(at))
+                && (build.calls)
+                    .through_one(resolved, &self.calls.traits, (file, node))
+                    .is_some_and(|calls| calls == before.map_or(&[][..], |calls| calls))
+        };
+        !unused
+            .iter()
+            .any(|(at, _)| changed.contains(&FileId(*at as u32)))
+            && build.imported_traits().eq(self.traits.iter().copied())
+            && (self.calls.traits.is_empty() || edits.iter().all(same_calls))
+    }
 }
 
 struct KeptFile {
@@ -232,14 +308,15 @@ impl Revision {
 }
 
 impl Kept {
-    /// Look again at the files that are not as before. Whether all are.
+    /// Look again at the files that are not as before, and return them. None
+    /// if one of them says something else now.
     fn follow(
         &mut self,
         build: &TestBuild,
         first: usize,
         others: &[Other],
         threads: usize,
-    ) -> bool {
+    ) -> Option<Vec<FileId>> {
         let revision = |(slot, other): (usize, &Other)| {
             let file = first + slot;
             Revision {
@@ -261,7 +338,7 @@ impl Kept {
                 _ => changed.push((slot, of)),
             }
         }
-        same &= changed.is_empty();
+        let files = changed.iter().map(|(_, of)| of.file).collect();
         self.compared = (others.len() - changed.len(), changed.len());
         let says = proverb_work::map_items(changed.len(), threads, |i| {
             FileSays::new(&changed[i].1, &build.resolved).map(Arc::new)
@@ -269,11 +346,17 @@ impl Kept {
         for ((slot, of), says) in changed.into_iter().zip(says) {
             let file = KeptFile { of, says };
             match self.files.get_mut(slot) {
-                Some(kept) => *kept = file,
+                Some(kept) => {
+                    same &= match (&kept.says, &file.says) {
+                        (Some(before), Some(now)) => before.means_same(now),
+                        (before, now) => before.is_none() && now.is_none(),
+                    };
+                    *kept = file;
+                }
                 None => self.files.push(file),
             }
         }
-        same
+        same.then_some(files)
     }
 }
 
@@ -289,6 +372,9 @@ struct FileSays {
     /// The heads of each implementation that is added.
     added: Vec<Vec<ItemId>>,
     generated: Vec<Generated>,
+    /// The module-level imports that each declaration uses, by the place of
+    /// the declaration in `declarations`.
+    imports: Vec<(Option<usize>, usize)>,
 }
 
 /// What declarations name, without the library.
@@ -356,7 +442,34 @@ impl FileSays {
             one.names = names.into();
         }
         says.generated = generated;
+        let used = resolved.files[of.file.0 as usize].used_imports().iter();
+        let used = used.map(|&(node, import)| (says.position(node), import));
+        says.imports = used.collect();
+        says.imports.sort_unstable();
+        says.imports.dedup();
         Some(says)
+    }
+
+    /// Whether both say the same of the same declarations, wherever those
+    /// stand.
+    fn means_same(&self, other: &Self) -> bool {
+        let origins = |says: &Self| -> Vec<_> {
+            let origins = says.declarations.iter().map(|&(_, origin)| origin);
+            origins.collect()
+        };
+        let generated = |a: &Generated, b: &Generated| {
+            self.position(a.node) == other.position(b.node)
+                && (&a.implements, &a.names) == (&b.implements, &b.names)
+        };
+        origins(self) == origins(other)
+            && self.generated.len() == other.generated.len()
+            && self
+                .generated
+                .iter()
+                .zip(&other.generated)
+                .all(|(a, b)| generated(a, b))
+            && (self.clashes, &self.names, &self.added, &self.imports)
+                == (other.clashes, &other.names, &other.added, &other.imports)
     }
 
     /// Find what this file alone shows to be of both builds, from the

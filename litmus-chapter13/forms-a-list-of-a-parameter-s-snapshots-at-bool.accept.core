@@ -1,4 +1,4 @@
-def shown_model: @c6818975 := @b51b47ba
+def shown_model: @ca7788d9 := @15973a02
 
 #[plain]
 struct Pair { a: bool, b: bool }
@@ -79,36 +79,36 @@ fn pair_get(x: &Pair) -> (result: val bool) {
     return (copy x.a)
 }
 
-fn f<T>(; h: Eq.{2} ExactType ((fun _: Sort 1 => ExactType.Apply (ExactType.Name 8) (ExactType.Apply (ExactType.Apply (ExactType.Name 15) (ExactType.Value (List T) (fun _: List T => PUnit.{1}) (fun _: List T => PUnit.unit.{1}))) (ExactType.Apply (ExactType.Name 4) (T::exact_snap #0)))) PUnit.{1}) ((fun _: Sort 1 => ExactType.Apply (ExactType.Name 8) (ExactType.Apply (ExactType.Apply (ExactType.Name 15) (ExactType.Value (List T) (fun _: List T => PUnit.{1}) (fun _: List T => PUnit.unit.{1}))) (ExactType.Apply (ExactType.Name 4) (T::exact_snap #0)))) PUnit.{1})) -> (result: val bool) {
+fn f<T>(; h: Eq.{2} ExactType ((fun _: Sort 1 => ExactType.Apply (ExactType.Name 8) (ExactType.Apply (ExactType.Apply (ExactType.Name 15) (ExactType.Value (List.{1} T) (fun _: List.{1} T => PUnit.{1}) (fun _: List.{1} T => PUnit.unit.{1}))) (ExactType.Apply (ExactType.Name 4) (T::exact_snap #0)))) PUnit.{1}) ((fun _: Sort 1 => ExactType.Apply (ExactType.Name 8) (ExactType.Apply (ExactType.Apply (ExactType.Name 15) (ExactType.Value (List.{1} T) (fun _: List.{1} T => PUnit.{1}) (fun _: List.{1} T => PUnit.unit.{1}))) (ExactType.Apply (ExactType.Name 4) (T::exact_snap #0)))) PUnit.{1})) -> (result: val bool) {
     return (true)
 }
 
 fn main() -> (result: val bool) {
     var r: bool;
-    r := f<bool>(; @1aebbddb);
+    r := f<bool>(; @686f8f3e);
     return (copy r)
 }
 
-@e15ce591 := (_: (_: Sort 1) -> ExactType) -> (_: Shown.snap #7) -> List #7
-@5345b50f := (_: (_: Sort 1) -> ExactType) -> @e15ce591
-@5b4234d5 := (_: (_: Sort 1) -> ExactType) -> @5345b50f
-@8aa8f678 := (_: (_: Sort 1) -> ExactType) -> @5b4234d5
-@be303893 := (_: Layout 9223372036854775807) -> @8aa8f678
-@8ad40d86 := (_: (_: #1) -> #1) -> @be303893
-@dec84622 := (_: Sort 1) -> @8ad40d86
-@c6818975 := (_: Sort 1) -> @dec84622
-@1f32970c := fun _: (_: Sort 1) -> ExactType => fun _: Shown.snap #7 => List.Nil #7
-@29531188 := fun _: (_: Sort 1) -> ExactType => @1f32970c
-@4b52fdc0 := fun _: (_: Sort 1) -> ExactType => @29531188
-@09dfd3a3 := fun _: (_: Sort 1) -> ExactType => @4b52fdc0
-@d49798ce := fun _: Layout 9223372036854775807 => @09dfd3a3
-@6f0f620a := fun _: (_: #1) -> #1 => @d49798ce
-@42231250 := fun _: Sort 1 => @6f0f620a
-@b51b47ba := fun _: Sort 1 => @42231250
-@cba81ce8 := ExactType.Value (List Bool) (fun _: List Bool => PUnit.{1}) (fun _: List Bool => PUnit.unit.{1})
-@180a50c2 := ExactType.Apply (ExactType.Name 15) @cba81ce8
-@c4546902 := ExactType.Apply @180a50c2 (ExactType.Apply (ExactType.Name 4) (ExactType.Name 0))
-@6695bd44 := ExactType.Apply (ExactType.Name 8) @c4546902
-@7cda4371 := fun _: Sort 1 => @6695bd44
-@720ebc30 := @7cda4371 PUnit.{1}
-@1aebbddb := Eq.refl.{2} ExactType @720ebc30
+@7cd32c72 := (_: (_: Sort 1) -> ExactType) -> (_: Shown.snap #7) -> List.{1} #7
+@c2e82314 := (_: (_: Sort 1) -> ExactType) -> @7cd32c72
+@e0fefe97 := (_: (_: Sort 1) -> ExactType) -> @c2e82314
+@6b4747a0 := (_: (_: Sort 1) -> ExactType) -> @e0fefe97
+@6a3e2c2f := (_: Layout 9223372036854775807) -> @6b4747a0
+@33f8a12d := (_: (_: #1) -> #1) -> @6a3e2c2f
+@54b4f423 := (_: Sort 1) -> @33f8a12d
+@ca7788d9 := (_: Sort 1) -> @54b4f423
+@d1be04f7 := fun _: (_: Sort 1) -> ExactType => fun _: Shown.snap #7 => List.Nil.{1} #7
+@73b51d32 := fun _: (_: Sort 1) -> ExactType => @d1be04f7
+@1d5b159c := fun _: (_: Sort 1) -> ExactType => @73b51d32
+@2bff8847 := fun _: (_: Sort 1) -> ExactType => @1d5b159c
+@c85bd4eb := fun _: Layout 9223372036854775807 => @2bff8847
+@df4d99c4 := fun _: (_: #1) -> #1 => @c85bd4eb
+@c0b23092 := fun _: Sort 1 => @df4d99c4
+@15973a02 := fun _: Sort 1 => @c0b23092
+@aebaa5cb := ExactType.Value (List.{1} Bool) (fun _: List.{1} Bool => PUnit.{1}) (fun _: List.{1} Bool => PUnit.unit.{1})
+@db96fd4f := ExactType.Apply (ExactType.Name 15) @aebaa5cb
+@79d61481 := ExactType.Apply @db96fd4f (ExactType.Apply (ExactType.Name 4) (ExactType.Name 0))
+@2a2844c5 := ExactType.Apply (ExactType.Name 8) @79d61481
+@5bc1d4ea := fun _: Sort 1 => @2a2844c5
+@4ff70cd1 := @5bc1d4ea PUnit.{1}
+@686f8f3e := Eq.refl.{2} ExactType @4ff70cd1
