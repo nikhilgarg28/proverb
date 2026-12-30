@@ -136,16 +136,11 @@ impl Inst {
     }
 
     /// The newest binding of a name shadows older ones.
-    pub fn bind(&self, x: &str, t: Tm) -> Inst {
-        let mut terms = Vec::with_capacity(self.terms.len() + 1);
-        terms.push((x.to_string(), t));
-        terms.extend(self.terms.iter().cloned());
-        Inst {
-            types: self.types.clone(),
-            terms,
-            params: self.params.clone(),
-            evidence: self.evidence.clone(),
-        }
+    /// Calls thread the instantiation through every parameter, need
+    /// and result. Retain the already checked type arguments and evidence.
+    pub fn bind(mut self, x: &str, t: Tm) -> Inst {
+        self.terms.insert(0, (x.to_owned(), t));
+        self
     }
 }
 
@@ -7797,13 +7792,36 @@ impl<'p> Kernel<'p> {
     }
 
     pub fn subst(&self, st: &mut Store, s: &Inst, a: &LogicalTy) -> LogicalTy {
-        let terms = self.terms_of(st, s);
-        a.subst(st, &terms)
+        match a {
+            LogicalTy::Ty { r#type } => LogicalTy::Ty {
+                r#type: self.subst_tm(st, s, r#type),
+            },
+            LogicalTy::Snap { s: shape } => LogicalTy::Snap {
+                s: ShapeId(self.subst_tm(st, s, &TmId(shape.0)).0),
+            },
+            LogicalTy::None => LogicalTy::None,
+            LogicalTy::Defined { .. } => {
+                let terms = self.terms_of(st, s);
+                a.subst(st, &terms)
+            }
+        }
     }
 
+    /// Build one simultaneous substitution in the store. In particular
+    /// a value substituted for a type argument cannot itself be rewritten
+    /// by a value argument of the same call. Preserve the lookup order of
+    /// `terms_of` without copying its strings into a temporary vector.
     pub fn subst_tm(&self, st: &mut Store, s: &Inst, t: &Tm) -> Tm {
-        let terms = self.terms_of(st, s);
-        t.subst(st, &terms)
+        if !st.info(t.0).has_var() {
+            return *t;
+        }
+        let types = self.terms_of_types(st, s);
+        let symbols: Vec<_> = types
+            .iter()
+            .chain(&s.terms)
+            .map(|(x, t)| (st.sym(x), *t))
+            .collect();
+        super::terms::subst(st, *t, &symbols)
     }
 
     /// A bound under an instantiation: its arguments and its logical
@@ -9379,6 +9397,38 @@ fn fields_bound(st: &mut Store, d: &StructDecl) -> StructDecl {
 mod image_tests {
     use super::*;
     use crate::chapter13::{Ev, Evidence};
+
+    #[test]
+    fn call_arguments_substitute_simultaneously_under_binders() {
+        let program = Program::default();
+        let st = &mut Store::new();
+        let k = Kernel::new(st, &program);
+        let x = mk::var(st, "x");
+        let y = mk::var(st, "y");
+        let old = mk::var(st, "old");
+        let inst = Inst {
+            types: vec![("T".into(), Ty::Bool)],
+            ..Inst::default()
+        }
+        .bind("x", old)
+        .bind("y", x)
+        .bind("x", y);
+        // The newest value wins, and the two values are exchanged
+        // before either substitution can rewrite the other.
+        assert_eq!(k.subst_tm(st, &inst, &x), y);
+        assert_eq!(k.subst_tm(st, &inst, &y), x);
+        let entries = k.terms_of(st, &inst);
+        let mut body = mk::bound(st, 0);
+        for (name, _) in entries.iter() {
+            let arg = mk::var(st, name);
+            body = mk::app(st, body, arg);
+        }
+        let ty = LogicalTy::Ty {
+            r#type: mk::pi(st, x, body),
+        };
+        assert_eq!(k.subst(st, &inst, &ty), ty.subst(st, &entries));
+    }
+
     #[test]
     fn only_the_unchanged_prelude_reuses_admission() {
         let base = crate::chapter13::prelude();

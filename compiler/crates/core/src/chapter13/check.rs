@@ -3789,7 +3789,9 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             ) => {
                 let ts = Self::accessor_values(&l)?;
                 let s1 = self.writes_all(s.drop_hold(x), writes)?;
-                let inst = inst.bind(&final_name(result), self.result_term(&l.ty, ts));
+                let inst = inst
+                    .clone()
+                    .bind(&final_name(result), self.result_term(&l.ty, ts));
                 Ok(self.gives(s1, inst, zs, finals)?.0)
             }
             _ => fail!(Rule::CheckRelease, "malformed hold"),
@@ -5189,7 +5191,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     .cloned()
                     .partition(|g| k.mentions_final(self.st, &g.1));
                 let (mut s3, inst2) =
-                    self.gives(s2b, inst.bind(&fs.result, result), binds, &plain)?;
+                    self.gives(s2b, inst.clone().bind(&fs.result, result), binds, &plain)?;
                 need!(
                     !binds.contains(x),
                     Rule::CheckAccessor,
