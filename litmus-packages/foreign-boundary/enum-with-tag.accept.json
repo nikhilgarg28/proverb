@@ -1,0 +1,12 @@
+{
+  "question": "May an extern enum with a tag type cross?",
+  "spec": [
+    "foreign.value.enum"
+  ],
+  "rfc": "0115",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "#[repr(u8)]\n#[derive(Copy)]\npub extern enum Kind { Deletion, Value }\n\n#[repr(C, u8)]\n#[derive(Copy)]\npub extern enum Shape { Dot, Circle(f64) }\n\npub extern fn is_value(k: Kind) -> bool { match k { Kind::Value => true, Kind::Deletion => false } }\npub extern fn radius(s: Shape) -> f64 { match s { Shape::Circle(r) => r, Shape::Dot => 0.0 } }\n"
+  }
+}
