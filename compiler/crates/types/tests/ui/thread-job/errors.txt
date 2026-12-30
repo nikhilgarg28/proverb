@@ -3,9 +3,9 @@ error[P0225]: `Holds` does not satisfy `Send` required by `Job`
    |
 14 | impl Job for Holds {
    | ^^^^^^^^^^^^^^^^^^^ a value of this type may have to stay on one thread
-  ::: std/thread.prvb:64:11
+  ::: std/thread.prvb:83:11
    |
-64 | pub trait Job {
+83 | pub trait Job {
    |           --- only types with `Send` implement it
    |
    = `Holds` has a `Local` in `local`, which has a `OneThread` in `stays`
@@ -16,9 +16,9 @@ error[P0225]: `Local` has to stay on one thread, and `Output` is not declared `?
    |
 25 |     type Output = Local;
    |                   ^^^^^ `Local` has to stay on one thread
-  ::: std/thread.prvb:65:5
+  ::: std/thread.prvb:84:5
    |
-65 |     type Output: ?Discard;
+84 |     type Output: ?Discard;
    |     ---------------------- declared here
    |
    = `Local` has a `OneThread` in `stays`

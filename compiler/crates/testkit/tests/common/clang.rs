@@ -7,6 +7,7 @@
 pub fn compile(triple: &str, flags: &[&str], c: &str) -> Result<String, String> {
     use std::io::Write;
     let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("sys")).unwrap();
     for (name, text) in [
         (
             "stdlib.h",
@@ -19,6 +20,11 @@ pub fn compile(triple: &str, flags: &[&str], c: &str) -> Result<String, String> 
         (
             "stdio.h",
             "typedef struct file FILE; extern FILE *stderr;\nint fprintf(FILE *, const char *, ...); int fputs(const char *, FILE *); int fputc(int, FILE *);\n",
+        ),
+        ("sys/syscall.h", "#define SYS_futex 240\n"),
+        (
+            "windows.h",
+            "typedef unsigned long DWORD; typedef int BOOL;\n#define INFINITE 0xffffffff\nBOOL WaitOnAddress(volatile void *, void *, size_t, DWORD);\nvoid WakeByAddressSingle(void *); void WakeByAddressAll(void *);\n",
         ),
     ] {
         std::fs::write(dir.path().join(name), text).unwrap();
