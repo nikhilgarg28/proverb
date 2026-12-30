@@ -41,9 +41,17 @@ def decided := corpus.filter fun c => match c.status with
 def traces (cases : List Case) := (cases.flatMap Case.inputs).map fun p => (task p).used
 def ids (cases : List Case) := (traces cases).flatten.eraseDups
 
+def declaredChecks : List (String × String) :=
+  let parts := fun {I A : Type} (rs : List (Rule I A)) =>
+    rs.flatMap fun r => r.checkParts.map (r.id, ·)
+  parts typingRules ++ parts (sourceRules logic) ++ parts (lowerRules logic)
+
+#guard (corpus.flatMap Case.inputs).all fun p =>
+  (task p).checked.all fun c => declaredChecks.contains (c.rule,c.part)
+
 -- Every rule seen in the suite has a decided body to which Case.traceKnockout
 -- applies. No separate syntax inventory is consulted by the pipeline.
-#guard corpus.length == 194
+#guard corpus.length == 195
 #guard (ids corpus).all (fun id => id ∈ ids decided)
 
 def documentedRules : List String :=

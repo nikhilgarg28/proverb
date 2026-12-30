@@ -58,6 +58,8 @@ witness enumPlainReuse from fixture% "finish/owned/enum_plain_reuse.prvb"
     expect (some (.reject "values.open.join"))
 witness enumUnreachable from fixture% "finish/owned/enum_duplicate.prvb"
     expect (some (.reject "ops.match.unreachable"))
+witness enumPayloadEscape from fixture% "finish/eighth/enum_payload_escape.reject.prvb"
+    expect (some (.gap "mod.names.lookup"))
 witness enumIncomplete from fixture% "finish/owned/enum_missing.prvb"
     expect (some (.reject "ops.match.exhaustive"))
 
@@ -78,7 +80,7 @@ def ownedCases : List Case :=
    fieldReinitialize,fieldUnderEmptyRoot,fieldUnderMovedRoot,
    letRecordRest,letRecordKeepsDrop,letTupleWildcard,letWholeWildcard,
    letWholeAfterField,letRootHasDrop,
-   enumCopy,enumDrop,enumTagOnly,enumPlain,enumPlainReuse,enumUnreachable,enumIncomplete,
+   enumCopy,enumDrop,enumTagOnly,enumPlain,enumPlainReuse,enumUnreachable,enumPayloadEscape,enumIncomplete,
    matchRecordRest,matchTupleWildcard,matchWholeAfterField,loopAfterSplit]
 
 #guard ownedCases.all fun c => verdict c.inputs == c.status

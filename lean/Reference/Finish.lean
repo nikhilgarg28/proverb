@@ -452,7 +452,8 @@ def typeCall (w : World) (p f : String) (args : List (Mode × Option Ty)) : Buil
         else .blocked (atType p "fn.contract.discharge") "fn.contract.discharge"
 
 def typeValueCall (w : World) (p f : String) (arg : Option Ty) : Build Ty :=
-  if (w.functions.lookup f).any (fun sig => !sig.finalEquals.isEmpty) then
+  if arg.isNone then .blocked (atType p "mod.names.lookup") "mod.names.lookup"
+  else if (w.functions.lookup f).any (fun sig => !sig.finalEquals.isEmpty) then
     .blocked (atType p "fn.contract.final") "by-value call gives outside fragment"
   else
     typeCall w p f [(.val,arg)]

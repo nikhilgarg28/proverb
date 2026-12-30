@@ -293,7 +293,7 @@ def opsPatLetPlace : Rule (SourceInput T L) (SourceAnswer T L) where
 -- spec: values.open.owned
 def valuesOpenOwned : Rule (SourceInput T L) (SourceAnswer T L) where
   id := "values.open.owned"
-  checkParts := ["owned field access"]
+  checkParts := ["owned field access","owned payload access"]
   applies i := match i.node with | .field .. | .enumArm .. => true | _ => false
   says i := match i.node with
     | .enumArm ty binds moves =>

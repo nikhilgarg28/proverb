@@ -873,6 +873,8 @@ theorem typeValueCall_accepted (accepted : Build.Yields (typeValueCall w site f 
   unfold typeValueCall at accepted
   split at accepted
   · cases accepted
+  split at accepted
+  · cases accepted
   · next noGives =>
     obtain ⟨h,found,needs,args,result⟩ := typeCall_accepted accepted
     have finals : h.finalEquals = [] := by simpa [found,List.isEmpty_iff] using noGives
