@@ -44,6 +44,7 @@ import Proverb.CoreSpec.MemRunLitmus
 import Proverb.CoreSpec.MemBlockLitmus
 import Proverb.CoreSpec.StaticMutLitmus
 import Proverb.CoreSpec.AtomicLitmus
+import Proverb.CoreSpec.StaticLitmus
 import Proverb.CoreSpec.ConstParamLitmus
 import Proverb.CoreSpec.TraitValueLitmus
 import Proverb.CoreSpec.Instances
@@ -126,6 +127,7 @@ def main (args : List String) : IO UInt32 := do
         ++ CoreSpec.Kernel.MemBlockLitmus.programs base
         ++ CoreSpec.Kernel.StaticMutLitmus.programs base
         ++ CoreSpec.Kernel.AtomicLitmus.programs base
+        ++ CoreSpec.Kernel.StaticLitmus.programs base
         ++ CoreSpec.Kernel.TraitValueLitmus.programs base
         ++ CoreSpec.Kernel.InstanceLitmus.programs base
       let programs := programs.map fun (name, P) =>

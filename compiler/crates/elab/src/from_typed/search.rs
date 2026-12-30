@@ -226,15 +226,11 @@ impl FactSearch {
     /// not find, which the program can split ([`split_needed`]).
     fn split_needed(
         &self,
-        id: u32,
         k: &c::kernel::Kernel<'_>,
         st: &mut Store,
         l: &[(String, c::LogicalTy)],
         a: &c::LogicalTy,
     ) -> Option<Tm> {
-        if super::holes::is_written(id) {
-            return None;
-        }
         let aside = SetAside::of(k, st, l, a);
         let (l, a) = aside.as_ref().map_or((l, a), |s| (&s.scope, &s.goal));
         k.asking_at_most(GOALS_FOR_ADVICE, || split_needed(k, st, l, prop_of(a)?))
@@ -245,13 +241,12 @@ impl FactSearch {
     /// `unreachable(_)` that this advises finds it.
     fn impossible(
         &self,
-        id: u32,
         k: &c::kernel::Kernel<'_>,
         st: &mut Store,
         l: &[(String, c::LogicalTy)],
         a: &c::LogicalTy,
     ) -> bool {
-        if super::holes::is_written(id) || prop_of(a).is_none_or(|a| is_const(st, a, "False")) {
+        if prop_of(a).is_none_or(|a| is_const(st, a, "False")) {
             return false;
         }
         let falsity = tm!(st, ["False"]);
@@ -266,72 +261,60 @@ impl FactSearch {
     /// linear.
     pub(super) fn why(
         &self,
-        id: u32,
         k: &c::kernel::Kernel<'_>,
         st: &mut Store,
         l: &[(String, c::LogicalTy)],
         a: &c::LogicalTy,
         names: &[(String, String)],
     ) -> Option<Why> {
-        if self.impossible(id, k, st, l, a) {
+        if self.impossible(k, st, l, a) {
             return Some(Why::Note(IMPOSSIBLE.into()));
         }
-        if let Some(fact) = self.split_needed(id, k, st, l, a) {
+        if let Some(fact) = self.split_needed(k, st, l, a) {
             return Some(Why::Note(split_advice(st, fact, names).into()));
         }
-        let why = stopped(id, k, st, l, a)?;
+        let why = stopped(k, st, l, a)?;
         why.by_its_size_or_form().then(|| note(&why))
     }
 
-    /// The proof of `a` for the hole `id`, which `hole` is with its
-    /// request.
+    /// The proof of `a` for `hole`, which is a hole with its request.
     pub(super) fn solution(
         &self,
-        id: u32,
         hole: Tm,
         k: &c::kernel::Kernel<'_>,
         st: &mut Store,
         l: &[(String, c::LogicalTy)],
         a: &c::LogicalTy,
     ) -> Result<Tm, Option<Why>> {
-        if super::holes::is_written(id) {
-            return written(id, k, st, l, a).ok_or(None);
-        }
         if let View::App { .. } = st.tm_view(hole) {
             return super::strategy::prove(self, k, st, l, hole, a);
         }
         self.check(k, st, l, a).ok_or(None)
     }
 
-    /// The proof of `a` for the hole `id` with no request, or why there is
-    /// none.
+    /// The proof of `a` for a hole with no request, or why there is none.
     pub(super) fn unasked(
         &self,
-        id: u32,
         kernel: &c::kernel::Kernel<'_>,
         st: &mut Store,
         l: &[(String, c::LogicalTy)],
         a: &c::LogicalTy,
     ) -> Result<Tm, Option<Why>> {
-        // a proof the program names is of the goal as it is
-        if !super::holes::is_written(id)
-            && let Some((l, a)) = &open_bodies::opened(kernel, st, l, a)
-        {
-            return self.unasked_as_is(id, kernel, st, l, a);
+        if let Some((l, a)) = &open_bodies::opened(kernel, st, l, a) {
+            return self.unasked_as_is(kernel, st, l, a);
         }
-        self.unasked_as_is(id, kernel, st, l, a)
+        self.unasked_as_is(kernel, st, l, a)
     }
 
     /// [`Self::unasked`] in a scope whose `open` fns are opened.
     fn unasked_as_is(
         &self,
-        id: u32,
         kernel: &c::kernel::Kernel<'_>,
         st: &mut Store,
         l: &[(String, c::LogicalTy)],
         a: &c::LogicalTy,
     ) -> Result<Tm, Option<Why>> {
-        let found = solve_id(id, kernel, st, l, a);
+        let found = solve_hole(kernel, st, l, a);
         // The kernel reads no goal about such a value, so a proof found
         // for one fails its check.
         if unrepresented(st, a) {
@@ -344,21 +327,19 @@ impl FactSearch {
             Ok(p) => return Ok(p),
             Err(why) => why,
         };
-        if !super::holes::is_written(id)
-            && let Some(p) = by_laws(kernel, st, l, a)
-        {
+        if let Some(p) = by_laws(kernel, st, l, a) {
             return Ok(p);
         }
         if prop_of(a).is_some_and(|a| kernel.mentions_unrepresented(st, l, a)) {
             return Err(Some(Why::Note(UNREPRESENTED.into())));
         }
-        if self.impossible(id, kernel, st, l, a) {
+        if self.impossible(kernel, st, l, a) {
             return Err(Some(Why::Note(IMPOSSIBLE.into())));
         }
-        if let Some(fact) = self.split_needed(id, kernel, st, l, a) {
+        if let Some(fact) = self.split_needed(kernel, st, l, a) {
             return Err(Some(Why::Note(split_advice(st, fact, &[]).into())));
         }
-        let why = why.or_else(|| stopped(id, kernel, st, l, a));
+        let why = why.or_else(|| stopped(kernel, st, l, a));
         Err(match why {
             Some(why) => Some(note(&why)),
             None => super::strategy::wanted(kernel, st, l, a)
@@ -542,35 +523,14 @@ fn check_scope(
 
 pub(super) const END_FACT: &str = "$end.";
 
-/// The marker fact `{WRITTEN_FACT}{n}.{x}` (a `True`, erased) names the
-/// written proof `x` that the hole `n` of [`super::holes::written_proof`] stands
-/// for.
-pub(super) const WRITTEN_FACT: &str = "$written.";
+/// The marker fact `{CONTINUED_FACT}{n}.{x}` (a `True`, erased) names the
+/// fact `x` of a `?`'s operand, for the hole `n` of
+/// [`super::holes::continued`].
+pub(super) const CONTINUED_FACT: &str = "$continued.";
 
-/// The written proof a marker names, met at `a` along the rewrites in
-/// force and nothing else: a proof that does not use it is no proof of
-/// what was written.
-fn written(
-    id: u32,
-    k: &c::kernel::Kernel<'_>,
-    st: &mut Store,
-    l: &[(String, c::LogicalTy)],
-    a: &c::LogicalTy,
-) -> Option<Tm> {
-    let x = written_name(id, l)?;
-    let only: Vec<(String, c::LogicalTy)> = l
-        .iter()
-        .filter(|(y, _)| *y == x || y.starts_with("$rewrite"))
-        .cloned()
-        .collect();
-    let p = solve_whole(k, st, &only, a, &mut None)?;
-    let x = mk::var(st, x);
-    occurs(st, x, p).then_some(p)
-}
-
-/// The proof the hole `id` stands for, by its marker fact.
-fn written_name(id: u32, l: &[(String, c::LogicalTy)]) -> Option<&str> {
-    let marker = format!("{WRITTEN_FACT}{}.", id % super::holes::LIMIT);
+/// The fact of the operand of the `?` whose proof is the hole `id`.
+fn operand_fact(id: u32, l: &[(String, c::LogicalTy)]) -> Option<&str> {
+    let marker = format!("{CONTINUED_FACT}{}.", id % super::holes::LIMIT);
     l.iter().find_map(|(y, _)| y.strip_prefix(&marker))
 }
 
@@ -638,20 +598,12 @@ fn unrepresented(st: &Store, a: &c::LogicalTy) -> bool {
     })
 }
 
-/// The proof of `a` for the hole `id`, which has no request, or why
-/// arithmetic did not find one.
-fn solve_id(
-    id: u32,
+fn solve_hole(
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,
     l: &[(String, c::LogicalTy)],
     a: &c::LogicalTy,
 ) -> Result<Tm, Option<super::linear::GaveUp>> {
-    // A written proof must never fall through to automatic search for
-    // another proof of the same proposition.
-    if super::holes::is_written(id) {
-        return written(id, k, st, l, a).ok_or(None);
-    }
     if let Some(p) = stored_comparison(k, st, l, a) {
         return Ok(p);
     }
@@ -663,19 +615,15 @@ fn note(why: &super::linear::GaveUp) -> Why {
     Why::Note(why.reason().into())
 }
 
-/// Why arithmetic does not prove the goal of the hole `id`, where the
-/// search did not say. Computation or a transformed goal may have failed
+/// Why arithmetic does not prove the goal of a hole, where the search did
+/// not say. Computation or a transformed goal may have failed
 /// without running it on the proposition that the program has.
 fn stopped(
-    id: u32,
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,
     l: &[(String, c::LogicalTy)],
     a: &c::LogicalTy,
 ) -> Option<super::linear::GaveUp> {
-    if super::holes::is_written(id) {
-        return None;
-    }
     let aside = SetAside::of(k, st, l, a);
     let (l, a) = aside.as_ref().map_or((l, a), |s| (&s.scope, &s.goal));
     let goal = prop_of(a)?;
@@ -708,15 +656,15 @@ impl c::check::Search for FactSearch {
         l: &[(String, c::LogicalTy)],
         a: &c::LogicalTy,
     ) -> Result<c::Tm, Option<Why>> {
-        let Some(id) = context.hole else {
+        if context.hole.is_none() {
             return Err(None);
-        };
+        }
         let kernel = context.kernel;
         let l = visible(l);
         if let Some(request) = context.request {
             return super::strategy::prove(self, kernel, st, &l, request, a);
         }
-        self.unasked(id, kernel, st, &l, a)
+        self.unasked(kernel, st, &l, a)
     }
 
     fn complete(
@@ -753,8 +701,8 @@ impl c::check::Search for FactSearch {
     ) -> Option<(c::Tm, Vec<(u32, c::Tm)>)> {
         let l = visible(l);
         match st.tm_view(*value) {
-            View::Hole { id } if super::holes::is_written(id) => {
-                let (prop, proof) = continued(context.kernel, st, &l, written_name(id, &l)?)?;
+            View::Hole { id } if super::holes::is_continued(id) => {
+                let (prop, proof) = continued(context.kernel, st, &l, operand_fact(id, &l)?)?;
                 Some((prop, vec![(id, proof)]))
             }
             _ if c::terms::hole(st, *value).is_some() => None,
@@ -974,12 +922,10 @@ fn proof(
     }
     let goal = prop(goal);
     // what the search proposes is checked before it is taken
-    let p = match search.solution(id, hole, k, st, l, &goal) {
+    let p = match search.solution(hole, k, st, l, &goal) {
         Ok(p) => p,
-        // a written proof and a strategy are not to be replaced
-        Err(why)
-            if super::holes::is_written(id) || matches!(st.tm_view(hole), View::App { .. }) =>
-        {
+        // a strategy is not to be replaced
+        Err(why) if matches!(st.tm_view(hole), View::App { .. }) => {
             return Err(why);
         }
         Err(why) => by_laws(k, st, l, &goal).ok_or(why)?,
@@ -6544,24 +6490,6 @@ mod comparison_tests {
     }
 
     #[test]
-    fn written_proof_must_use_the_named_fact() {
-        let st = &mut c::new_store();
-        let k = c::kernel::Kernel::new(st, c::prelude());
-        let goal = prop(st, &konst("True"));
-        let hole = super::super::holes::written_proof(7);
-        let mut l = vec![
-            ("given".into(), goal.clone()),
-            ("other".into(), goal.clone()),
-            (format!("{WRITTEN_FACT}7.given"), goal.clone()),
-        ];
-        // Automatic search would choose the newer fact instead.
-        let given = id(st, &var("given"));
-        assert_eq!(solve_id(hole, &k, st, &l, &goal), Ok(given));
-        l[0].1 = prop(st, &konst("Nat"));
-        assert_eq!(solve_id(hole, &k, st, &l, &goal), Err(None));
-    }
-
-    #[test]
     fn terms_compared_together_are_equal_as_they_are_one_by_one() {
         let st = &mut c::new_store();
         let k = c::kernel::Kernel::new(st, c::prelude());
@@ -6630,14 +6558,11 @@ mod comparison_tests {
         let l = vec![("x".into(), nat.clone()), ("y".into(), nat)];
         let le = apps(konst("Nat.le"), [var("x"), var("y")]);
         let goal = prop(st, &le);
-        assert_eq!(
-            solve_id(1, &k, st, &l, &goal),
-            Err(Some(GaveUp::NotImplied))
-        );
+        assert_eq!(solve_hole(&k, st, &l, &goal), Err(Some(GaveUp::NotImplied)));
         // A failed conjunct runs arithmetic, but does not explain
         // failure at the enclosing conjunction.
         let both = prop(st, &and_prop(le, konst("True")));
-        assert_eq!(solve_id(2, &k, st, &l, &both), Err(None));
+        assert_eq!(solve_hole(&k, st, &l, &both), Err(None));
     }
 
     #[test]
@@ -7014,18 +6939,6 @@ mod comparison_tests {
             let target = prop(st, &contract(both, var("y")));
             assert_eq!(stored_comparison(&k, st, &locals, &target), None);
         }
-
-        // A written argument is mandatory even when the stored comparison
-        // shortcut can prove exactly this goal from the other premises.
-        let mut marked = locals.to_vec();
-        marked.push(("unrelated".into(), prop(st, &konst("True"))));
-        marked.push((
-            format!("{WRITTEN_FACT}7.unrelated"),
-            prop(st, &konst("True")),
-        ));
-        assert_eq!(stored_comparison(&k, st, &marked, &target), Some(t));
-        let hole = super::super::holes::written_proof(7);
-        assert_eq!(solve_id(hole, &k, st, &marked, &target), Err(None));
     }
 
     /// A search inside another asks for no more goals than that one has left,

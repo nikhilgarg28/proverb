@@ -1,0 +1,71 @@
+//~ exit 42
+// The measure of a type at an argument of the upper level, where typed
+// memory's records are, and in code that is generic over the argument.
+use foundation::logical::{Nat};
+use foundation::marker::Logical;
+use foundation::typed::Rec;
+use std::boxed::Box;
+use std::logical::{List, Snap};
+use std::proof::Goal;
+
+#[derive(Logical, Copy)]
+enum Rose<T: Logical> {
+    Leaf(T),
+    Fork(List<Rose<T>>),
+}
+
+#[derive(Logical, Copy)]
+enum Two<A: Logical, B: Logical> {
+    Both(A, List<B>),
+}
+
+logic fn weigh<T: Logical + Copy>(r: Rose<T>, f: T -> Nat) -> Nat {
+    Rose::measure_by(r, f)
+}
+
+logic fn leaf<T: Logical + Copy>(x: T, f: T -> Nat) -> @(f(x) < weigh(Rose::Leaf(x), f)) {
+    let whole = Rose::measure_eq_Leaf(x, f);
+    prove!(_) by |g: Goal| g.open(names!(weigh)).linear()
+}
+
+logic fn rec_leaf(x: Rec, f: Rec -> Nat) -> @(f(x) < Rose::measure_by(Rose::Leaf(x), f)) {
+    let whole = Rose::measure_eq_Leaf(x, f);
+    _
+}
+
+logic fn fork(rs: List<Rose<Rec>>, f: Rec -> Nat) -> @(
+    List::measure_by(rs, |r| Rose::measure_by(r, f)) < Rose::measure_by(Rose::Fork(rs), f)
+) {
+    let whole = Rose::measure_eq_Fork(rs, f);
+    _
+}
+
+logic fn generic_at_records(x: Rec, f: Rec -> Nat) -> @(f(x) < weigh(Rose::Leaf(x), f)) {
+    leaf(x, f)
+}
+
+// only one of the arguments is of the upper level
+logic fn mixed(n: Nat, l: List<Rec>, f: Nat -> Nat, g: Rec -> Nat) -> @(
+    f(n) < Two::measure_by(Two::Both(n, l), f, g)
+) {
+    let whole = Two::measure_eq_Both(n, l, f, g);
+    _
+}
+
+// a run-time list of any type
+#[derive(!Discard)]
+struct Node<T: ?Discard> {
+    value: T,
+    next: Option<Box<Node<T>, Malloc>>,
+}
+
+logic fn value_smaller<T: ?Discard>(n: Snap<Node<T>>, f: Snap<T> -> Nat) -> @(
+    f(n.value) < Node::measure_by(n, f)
+) {
+    let whole = Node::measure_eq(n, f);
+    _
+}
+
+fn main() -> u32 {
+    42
+}

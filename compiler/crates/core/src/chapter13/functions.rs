@@ -88,12 +88,17 @@ pub(super) struct ScopeMember {
     pub exit: bool,
 }
 
-/// `r#trait` is the language item `scope` or `scope_mut`
-/// (`Kernel.isScopeTrait`).
+/// `r#trait` is a scope trait: the language item `scope`, `scope_mut`,
+/// `during` or `during_mut` (`Kernel.isScopeTrait`).
 pub(super) fn is_scope_trait(p: &Program, r#trait: &str) -> bool {
-    [&p.scope_trait, &p.scope_trait_mut]
-        .into_iter()
-        .any(|t| t.as_deref() == Some(r#trait))
+    [
+        &p.scope_trait,
+        &p.scope_trait_mut,
+        &p.during_trait,
+        &p.during_trait_mut,
+    ]
+    .into_iter()
+    .any(|t| t.as_deref() == Some(r#trait))
 }
 
 fn scope_members(p: &Program) -> FxMap<String, ScopeMember> {

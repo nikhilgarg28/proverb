@@ -73,6 +73,10 @@ pub struct TypedDecl {
     /// first-use order. Only the expression itself licenses proof transport.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub opened_bodies: Vec<PathId>,
+    /// The types whose sizes ([`ExprKind::Size`]) the tree names, in the
+    /// order of their first use.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sized: Vec<PathId>,
     /// For each instance in `tys` of a struct or enum whose type parameters
     /// have trait bounds, what meets each bound, in the order of the
     /// parameters and then of the bounds on each, where this declaration
@@ -770,6 +774,19 @@ pub enum ImplRef {
     },
 }
 
+/// What the compiler declares on a type about the size of its values.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SizeMember {
+    /// `T::measure(s)`, of a type with no type parameters.
+    Size,
+    /// `T::measure_by(s, f1, ..)`, given the size of each type argument.
+    By,
+    /// The equation at a variant, by its position, or at the fields of a
+    /// struct.
+    Equation(u32),
+}
+
 /// The `drop` that ends a value of type `ty`, and what its contract asks
 /// and gives there.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1201,7 +1218,12 @@ pub enum ExprKind {
     /// language item `scope`); a tuple of them is entered part by part,
     /// left to right, and exited right to left (`gen.scope.tuple`). `P`
     /// binds what is inside: the one head's, or the tuple of each head's.
+    /// Every place is held first. Then each of `periods` begins, and the
+    /// heads are entered; on each way out the periods end, and then the
+    /// heads are exited (`ops.using.period.one`).
     Using {
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        periods: Vec<UsingPeriod>,
         heads: Vec<UsingHead>,
         pat: Option<Pat>,
         body: Block,
@@ -1340,6 +1362,14 @@ pub enum ExprKind {
     Builtin {
         name: String,
         args: Vec<Expr>,
+    },
+    /// A size declaration of the type `of` (`types.logical.size`,
+    /// `types.snapshot.size`), at arguments or, where none are written, as a
+    /// function.
+    Size {
+        member: SizeMember,
+        of: TyId,
+        args: Option<Vec<Expr>>,
     },
     /// `prove!(P) by e`. The outer type requires P and the supplied
     /// expression retains its own type, even for another proof request.
@@ -1502,15 +1532,22 @@ pub enum Stmt {
         name: Option<LocalId>,
     },
     Expr(Expr),
-    /// `rewrite from => to by proof;` (`logic.rewrite`): `from` and `to`
-    /// are terms of one type, or two propositions; `proof` proves
-    /// `from === to`, or `from <==> to` for propositions, and `None` is a
-    /// hole. It holds from here to the end of the enclosing block.
-    Rewrite {
-        from: Box<Expr>,
-        to: Box<Expr>,
-        proof: Option<Box<Expr>>,
-    },
+}
+
+/// The time that scopes of one `using` head share: a key of a type that
+/// implements `std::lifetime::Period` (`ops.using.period`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UsingPeriod {
+    /// The first head entered during it.
+    pub node: NodeId,
+    /// The key's type, and what makes it a `Period`.
+    pub ty: TyId,
+    pub period: ImplRef,
+    /// What is held until it ends: `<P as Period>::Held<k>` at the key.
+    pub held: TyId,
+    /// The locals that are the key and what is held.
+    pub key: LocalId,
+    pub pin: LocalId,
 }
 
 /// One place a `using` block enters (`ExprKind::Using`).
@@ -1525,6 +1562,11 @@ pub struct UsingHead {
     /// by `&`, as `Scope` (`ops.using.exclusive`).
     #[serde(default)]
     pub exclusive: bool,
+    /// Which of the block's `periods` the scope is entered during, as
+    /// `std::lifetime::During` or `DuringMut`: `held`, `key` and `pin` are
+    /// that period's. None for a `Scope`, which has its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub period: Option<u32>,
     /// What entering the scope binds inside: `<S as Scope>::Inside<k>`
     /// at its key (`ops.using.head`).
     pub inside: TyId,
@@ -1766,6 +1808,7 @@ mod tests {
                     tail: None,
                 }),
             }),
+            sized: vec![],
         };
         let text = serde_json::to_string(&decl).unwrap();
         let back: TypedDecl = serde_json::from_str(&text).unwrap();

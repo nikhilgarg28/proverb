@@ -9,8 +9,9 @@
 use crate::codes;
 use crate::count::NoCount;
 use crate::exposure::{Use, implementor};
-use crate::queries::ScopeEntry;
+use crate::queries::{ScopeEntry, ScopeKind};
 use crate::{closure_inputs, takes_closure};
+use proverb_typed::SizeMember;
 
 mod by;
 pub(crate) mod chain;
@@ -284,6 +285,8 @@ enum Method {
     Unknown,
     /// none; the error is reported
     Missing,
+    /// one the compiler declares, about the size of the type's values
+    Size(SizeMember),
     /// several, each a member of an implementation of one trait at its
     /// own arguments: the call names the trait's member, the trait's
     /// arguments found from the call's (`mod.method.clash`)
@@ -442,6 +445,9 @@ pub enum BuiltinOp {
     FloatFromBits,
     FloatToBits,
     SnapshotValue,
+    /// A size declaration of a type, whose operand is the callee's path: the
+    /// type is that path's, and as a value the call is the path itself.
+    Size(SizeMember),
 }
 
 /// The types found in one body, for the stages after this one: of each
@@ -1031,11 +1037,11 @@ pub(crate) fn is_pattern(k: K) -> bool {
 }
 
 /// Whether a block statement is code that runs: an expression with
-/// something in it, a `let` or a `rewrite`, never a declaration.
+/// something in it, or a `let`, never a declaration.
 fn runs(s: Node<'_>) -> bool {
     match s.kind() {
         K::ExprStmt => s.children().any(|c| is_expr(c.kind())),
-        K::LetStmt | K::RewriteStmt => true,
+        K::LetStmt => true,
         _ => false,
     }
 }
@@ -6312,39 +6318,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 }
                 found
             }
-            K::RewriteStmt => self.rewrite_stmt(s),
             // a declaration inside a block: not this stage's
             _ => self.unit(),
         }
-    }
-
-    /// `rewrite t => u by p;` (`logic.rewrite`): `t` and `u` are terms
-    /// of one type, or two propositions, and `p` is a proof.
-    fn rewrite_stmt(&mut self, s: Node<'r>) -> Ty {
-        let parts = exprs(s);
-        self.logical(|s| {
-            if let Some(&from) = parts.first() {
-                // opening a call opens its decider too (`logic.decide.known`)
-                if from.kind() == K::CallExpr {
-                    s.deciding(from);
-                }
-                let t = s.check(from, None);
-                if let Some(&to) = parts.get(1) {
-                    let exp = Exp {
-                        ty: t,
-                        why: s.why(
-                            from.span(),
-                            Reason::Said("the two sides of a rewrite have one type"),
-                        ),
-                    };
-                    s.check(to, Some(&exp));
-                }
-            }
-            if let Some(&proof) = parts.get(2) {
-                s.evidence(proof);
-            }
-        });
-        self.unit()
     }
 
     /// A closure of the logic is a value of type `A -> B` or a proof, and
@@ -6488,27 +6464,35 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let mut keys = Vec::with_capacity(components.len());
         let mut insides = Vec::with_capacity(components.len());
         let mut names = Vec::with_capacity(components.len());
+        // the scopes that share a `Period` have one key, in the place of
+        // the first (`ops.using.period.key`)
+        let mut periods = Vec::new();
         for &c in &components {
-            let (key, inside) = self.scope_component(statement, c, components.len() > 1);
+            let id = if components.len() == 1 { statement } else { c }.index();
+            let before = periods.len();
+            let (key, inside, shares) = self.scope_component(id, c, &mut periods);
+            insides.push(inside);
+            if shares && periods.len() == before {
+                continue;
+            }
             // as an index, a key of a type that is not opaque is the
             // block's; `key` is then its type
             names.push(match self.kind(key) {
                 Kind::ScopedIndex(..) => key,
-                _ => {
-                    let id = if components.len() == 1 { statement } else { c };
-                    self.mk(Kind::ScopeKey(id.index()))
-                }
+                _ => self.mk(Kind::ScopeKey(id)),
             });
             keys.push(key);
-            insides.push(inside);
         }
-        let (key, inside) = if components.len() == 1 {
-            (keys[0], insides[0])
-        } else {
-            let keys = self.tys.mk_list(&keys);
-            let insides = self.tys.mk_list(&insides);
-            (self.mk(Kind::Tuple(keys)), self.mk(Kind::Tuple(insides)))
+        let shared = keys.len() < components.len();
+        let named = keys.len();
+        let mut one = |parts: Vec<Ty>| match *parts {
+            [part] => part,
+            _ => {
+                let parts = self.tys.mk_list(&parts);
+                self.tys.mk(Kind::Tuple(parts))
+            }
         };
+        let (key, inside) = (one(keys), one(insides));
         if let Some(block) = statement.child(K::Block).map(|b| b.span()) {
             for &c in &components {
                 let id = if components.len() == 1 { statement } else { c };
@@ -6520,27 +6504,50 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .child(K::UsingKey)
             .and_then(|k| k.children().find(|c| is_pattern(c.kind())))
         {
-            self.scope_key_names(pattern, &names);
-            let ty = self.key_type(key);
-            self.pattern(pattern, ty, Mode::Val);
+            let written = match pattern.kind() {
+                K::TuplePat => pattern.children().filter(|c| is_pattern(c.kind())).count(),
+                _ => named,
+            };
+            if shared && written > named {
+                self.report(
+                    Diagnostic::new(
+                        codes::MISMATCH,
+                        "the places that this `using` lends share one lifetime",
+                        pattern.span(),
+                        "a name for each place",
+                    )
+                    .help("write one name for all of them, as in `using<k>`"),
+                );
+                let ty = self.unknown();
+                self.pattern(pattern, ty, Mode::Val);
+            } else {
+                self.scope_key_names(pattern, &names);
+                let ty = self.key_type(key);
+                self.pattern(pattern, ty, Mode::Val);
+            }
         }
         if let Some(pattern) = statement.children().find(|c| is_pattern(c.kind())) {
             self.pattern(pattern, inside, Mode::Val);
         }
     }
 
-    /// One place of a `using` head: the scope's key type and what it binds
-    /// inside. The key of a block with one scope is named by the block's
-    /// statement, of a tuple of them by each component.
-    fn scope_component(&mut self, statement: Node<'r>, c: Node<'r>, tuple: bool) -> (Ty, Ty) {
-        // `&p` and `&mut p` enter the place `p` (`ops.using`); the scope
-        // is named by the component as written
-        let id = if tuple { c.index() } else { statement.index() };
+    /// One place of a `using` head: the scope's key type, what it binds
+    /// inside, and whether it is entered for a key that `periods` lists: the
+    /// `Period` types of the head, each with the node that names its key.
+    /// The scope itself is named by the node `id`, the block's statement
+    /// where it is the only one and otherwise the component.
+    fn scope_component(
+        &mut self,
+        id: u32,
+        c: Node<'r>,
+        periods: &mut Vec<(Ty, u32)>,
+    ) -> (Ty, Ty, bool) {
+        // `&p` and `&mut p` enter the place `p` (`ops.using`)
         let written = (c.kind() == K::RefExpr).then(|| c.child(K::Mut).is_some());
         let c = match c.kind() {
             K::RefExpr => {
                 let Some(place) = first_expr(c) else {
-                    return (self.error_ty(), self.error_ty());
+                    return (self.error_ty(), self.error_ty(), false);
                 };
                 place
             }
@@ -6571,32 +6578,28 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         value.span(),
                         "this expression does not name a place",
                     ));
-                    return (self.error_ty(), self.error_ty());
+                    return (self.error_ty(), self.error_ty(), false);
                 }
                 ty
             }
         };
         if matches!(self.kind(receiver), Kind::Unknown | Kind::Error) {
-            return (self.unknown(), self.unknown());
+            return (self.unknown(), self.unknown(), false);
         }
-        // `Scope` is entered by `&` and `ScopeMut` by `&mut`; of a type that
-        // is both, a written `&mut` picks the second (`ops.using.exclusive`)
+        // `Scope` and `During` are entered by `&`, `ScopeMut` and `DuringMut`
+        // by `&mut`; of a type that is both, a written `&mut` picks the
+        // second (`ops.using.exclusive`)
         let modes = if written == Some(true) {
             [true, false]
         } else {
             [false, true]
         };
         let mut found = Ok(None);
-        for exclusive in modes {
-            found = crate::queries::scope_entry(
-                &self.cx.reader,
-                self.cx.sigs,
-                &mut self.tys,
-                &self.f,
-                receiver,
-                id,
-                exclusive,
-            );
+        let kinds = modes
+            .into_iter()
+            .flat_map(|exclusive| [false, true].map(|during| ScopeKind { during, exclusive }));
+        for kind in kinds {
+            found = self.scope_entry(receiver, id, kind, periods);
             if !matches!(found, Ok(None)) {
                 break;
             }
@@ -6616,9 +6619,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         "implement `std::lifetime::Scope` for it, or `ScopeMut` if entering it needs the place exclusively",
                     ),
                 );
-                return (self.error_ty(), self.error_ty());
+                return (self.error_ty(), self.error_ty(), false);
             }
-            Err(_) => return (self.unknown(), self.unknown()),
+            Err(_) => return (self.unknown(), self.unknown(), false),
         };
         if entry.exclusive {
             if shared || written == Some(false) {
@@ -6642,19 +6645,93 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 if self.tys.list(l).is_empty()
                     && crate::items::opaque_type(&self.cx.reader, item) =>
             {
-                self.mk(Kind::ScopedIndex(id, item))
+                self.mk(Kind::ScopedIndex(entry.at, item))
             }
             _ => entry.key,
         };
-        let bound = (entry.key, entry.inside);
-        entry.evidence = self.scope_evidence(receiver, entry.exclusive);
+        let bound = (entry.key, entry.inside, entry.during);
         self.scopes.push((id, entry));
         bound
     }
 
-    /// What makes `receiver` a scope, or an exclusive one.
-    fn scope_evidence(&mut self, receiver: Ty, exclusive: bool) -> Option<CallImpl> {
-        let item = if exclusive { "scope_mut" } else { "scope" };
+    /// The entry of `receiver` as a scope of `kind`, with what makes it one. A tuple of scopes entered
+    /// during one `Period` is entered part by part (`ops.using.period.one`).
+    fn scope_entry(
+        &mut self,
+        receiver: Ty,
+        id: u32,
+        kind: ScopeKind,
+        periods: &mut Vec<(Ty, u32)>,
+    ) -> Result<Option<ScopeEntry>, String> {
+        let parts = match self.kind(receiver) {
+            Kind::Tuple(l) if kind.during && self.tys.list(l).len() > 1 => {
+                self.tys.list(l).to_vec()
+            }
+            _ => {
+                let entry = crate::queries::scope_entry(
+                    &self.cx.reader,
+                    self.cx.sigs,
+                    &mut self.tys,
+                    &self.f,
+                    receiver,
+                    kind,
+                    |key| match periods.iter().find(|(period, _)| *period == key) {
+                        Some(&(_, first)) if kind.during => first,
+                        _ => {
+                            if kind.during {
+                                periods.push((key, id));
+                            }
+                            id
+                        }
+                    },
+                )?;
+                return Ok(entry.map(|entry| ScopeEntry {
+                    evidence: self.scope_evidence(kind.item(), receiver),
+                    period: (kind.during)
+                        .then(|| self.scope_evidence("period", entry.key))
+                        .flatten(),
+                    ..entry
+                }));
+            }
+        };
+        let known = periods.len();
+        let mut entries = Vec::with_capacity(parts.len());
+        for part in parts {
+            let entry = self.scope_entry(part, id, kind, periods)?;
+            let same = |entry: &ScopeEntry| {
+                (entries.first()).is_none_or(|first: &ScopeEntry| first.key == entry.key)
+            };
+            match entry.filter(same) {
+                Some(entry) => entries.push(entry),
+                None => {
+                    periods.truncate(known);
+                    return Ok(None);
+                }
+            }
+        }
+        let insides: Vec<Ty> = entries.iter().map(|e| e.inside).collect();
+        let nested: Option<Vec<CallImpl>> = entries.iter_mut().map(|e| e.evidence.take()).collect();
+        let insides = self.tys.mk_list(&insides);
+        let interface = (self.cx.reader.resolved().world).lang_item(kind.item());
+        let evidence = interface
+            .zip(nested)
+            .map(|(interface, nested)| CallImpl::Builtin {
+                goal: TraitApplication {
+                    interface,
+                    receiver,
+                    arguments: Vec::new(),
+                },
+                nested,
+            });
+        Ok(entries.into_iter().next().map(|first| ScopeEntry {
+            inside: self.tys.mk(Kind::Tuple(insides)),
+            evidence,
+            ..first
+        }))
+    }
+
+    /// What makes `receiver` implement the language item `item`.
+    fn scope_evidence(&mut self, item: &str, receiver: Ty) -> Option<CallImpl> {
         let goal = TraitApplication {
             interface: self.cx.reader.std().lang_item(item)?,
             receiver,
@@ -9531,7 +9608,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let Some((imp, k)) =
             crate::items::path_const(&self.cx.reader, sigs, self.file, path, self.f.owner)
         else {
-            return self.unknown();
+            return self.size_value(path, last);
         };
         let owner = &sigs.impls[imp.0 as usize];
         let constant = &owner.consts[k];
@@ -9570,6 +9647,77 @@ impl<'c, 'r> Fcx<'c, 'r> {
             Some(fid) => self.call_selected_on(path, fid, None, last, &[], None, written),
             None => constant.ty,
         }
+    }
+
+    /// `T::measure` where a value is needed: the function itself.
+    fn size_value(&mut self, path: Node<'r>, last: Node<'r>) -> Ty {
+        let names = segments(path);
+        let [.., qualifier, _] = names.as_slice() else {
+            return self.unknown();
+        };
+        let (id, written) = match self.cx.reader.def(self.file, qualifier.index()) {
+            Some(Def::SelfType) => match self.f.self_ty.map(|t| (t, self.kind(t))) {
+                Some((t, Kind::Adt(id, _))) => (id, Some(t)),
+                _ => return self.unknown(),
+            },
+            Some(Def::Item(id)) if self.cx.sigs.adts.contains_key(&id) => {
+                (id, self.qualifier_type(path, id))
+            }
+            _ => return self.unknown(),
+        };
+        // what the program declares by that name comes first
+        let name = last.text(self.text);
+        let sigs = self.cx.sigs;
+        let declared = sigs.adt_methods.get(&id).and_then(|m| m.get(name));
+        if (declared.into_iter().flatten()).any(|&(_, (f, _))| self.reaches(f)) {
+            return self.unknown();
+        }
+        let adt = &sigs.adts[&id];
+        let Some(member) = self.size_member(id, name) else {
+            return self.unknown();
+        };
+        let t = self.owner_or_fresh(id, written);
+        let Some((params, ret)) = self.size_signature(t, member) else {
+            return self.unknown();
+        };
+        self.size_visible(last, adt, member);
+        self.exprs.push((qualifier.index(), t));
+        let op = BuiltinOp::Size(member);
+        self.builtins.insert(path.index(), (op, qualifier.index()));
+        (params.into_iter().rev()).fold(ret, |to, p| self.mk(Kind::Arrow(p, to)))
+    }
+
+    /// The declaration `name` that the compiler gives the type `id`
+    /// (`types.logical.size`, `types.snapshot.size`): exactly the equations
+    /// it has, so other names stay free. A run-time struct's equation is of a
+    /// value, and is `measure_eq`.
+    fn size_member(&self, id: ItemId, name: &str) -> Option<SizeMember> {
+        let adt = &self.cx.sigs.adts[&id];
+        let is_struct = adt.kind == AdtKind::Struct;
+        match name {
+            "measure_by" => Some(SizeMember::By),
+            "measure" => {
+                let mut params = 0..adt.generics.len() as u32;
+                let counts = params.any(|i| self.holds_param(id, i, &mut vec![]));
+                (!counts).then_some(SizeMember::Size)
+            }
+            "measure_eq" => (is_struct && !adt.logical).then_some(SizeMember::Equation(0)),
+            _ => {
+                let variant = name.strip_prefix("measure_eq_")?;
+                if is_struct {
+                    let own = adt.logical && variant == adt.name;
+                    return own.then_some(SizeMember::Equation(0));
+                }
+                let i = adt.variants.iter().position(|v| v.name == variant)?;
+                Some(SizeMember::Equation(i as u32))
+            }
+        }
+    }
+
+    /// Whether the function `f` may be named here.
+    fn reaches(&self, f: FnId) -> bool {
+        let f = &self.cx.sigs.fns[f.0 as usize];
+        self.visible(f.vis, f.visibility_file)
     }
 
     /// Whether the implementation `imp` may be the one of a type `actual`:
@@ -10321,6 +10469,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         Method::Member(fid) => {
                             self.call_member_of(n, last, fid, &args, receiver, None)
                         }
+                        Method::Size(member) => self.call_size(n, last, receiver, member, &args),
                         Method::Unknown => self.unchecked_args(&args),
                         Method::Missing => {
                             self.unchecked_args(&args);
@@ -10384,7 +10533,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                             let receiver = self.mk(kind);
                             self.call_member_of(n, last, fid, &args, receiver, None)
                         }
-                        Method::Unknown => self.unchecked_args(&args),
+                        Method::Unknown | Method::Size(_) => self.unchecked_args(&args),
                         Method::Missing => {
                             self.unchecked_args(&args);
                             self.error_ty()
@@ -10403,16 +10552,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
                                 .call_selected_on(n, fid, owner, last, &args, None, owner_type);
                         }
                         Method::Member(fid) => {
-                            let receiver = match owner_type {
-                                Some(t) => t,
-                                None => {
-                                    let n_args = self.cx.sigs.adts[&id].generics.len();
-                                    let fresh = self.fresh_args(n_args);
-                                    let l = self.tys.mk_list(&fresh);
-                                    self.mk(Kind::Adt(id, l))
-                                }
-                            };
+                            let receiver = self.owner_or_fresh(id, owner_type);
                             return self.call_member_of(n, last, fid, &args, receiver, None);
+                        }
+                        Method::Size(member) => {
+                            let receiver = self.owner_or_fresh(id, owner_type);
+                            return self.call_size(n, last, receiver, member, &args);
                         }
                         Method::Missing => {
                             self.unchecked_args(&args);
@@ -10422,15 +10567,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                             // a member of `Model`, which every type meets
                             // (`types.logical.model`)
                             if let Some(fid) = self.model_member(&name) {
-                                let receiver = match owner_type {
-                                    Some(t) => t,
-                                    None => {
-                                        let n_args = self.cx.sigs.adts[&id].generics.len();
-                                        let fresh = self.fresh_args(n_args);
-                                        let l = self.tys.mk_list(&fresh);
-                                        self.mk(Kind::Adt(id, l))
-                                    }
-                                };
+                                let receiver = self.owner_or_fresh(id, owner_type);
                                 return self.call_trait_member(n, last, fid, &args, &[receiver]);
                             }
                         }
@@ -10439,6 +10576,157 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.unchecked_args(&args)
             }
             _ => self.call_value(n, callee, last, &args),
+        }
+    }
+
+    /// The type a path's qualifier names, at arguments still to be found where
+    /// it writes none.
+    fn owner_or_fresh(&mut self, id: ItemId, written: Option<Ty>) -> Ty {
+        written.unwrap_or_else(|| {
+            let args = self.fresh_args(self.cx.sigs.adts[&id].generics.len());
+            let l = self.tys.mk_list(&args);
+            self.mk(Kind::Adt(id, l))
+        })
+    }
+
+    /// The parameters and the result of a size declaration of the type `t`
+    /// (`types.logical.size`, `types.snapshot.size`). A run-time type's are
+    /// of the snapshots of its values.
+    fn size_signature(&mut self, t: Ty, member: SizeMember) -> Option<(Vec<Ty>, Ty)> {
+        let Kind::Adt(id, args) = self.kind(t) else {
+            return None;
+        };
+        let adt = &self.cx.sigs.adts[&id];
+        let value = |s: &mut Self, t: Ty| match adt.logical {
+            true => t,
+            false => s.snap(t),
+        };
+        let args = self.tys.list(args).to_vec();
+        let mut params = match member {
+            SizeMember::Equation(i) if adt.kind != AdtKind::Struct => {
+                let payload = &adt.variants[i as usize].payload;
+                let at = |s: &mut Self, t: &Ty| {
+                    let t = s.tys.subst(*t, &args);
+                    value(s, t)
+                };
+                payload.iter().map(|t| at(self, t)).collect()
+            }
+            SizeMember::Equation(_) if adt.logical => {
+                let fields = adt.fields.iter().map(|f| self.tys.subst(f.ty, &args));
+                fields.collect()
+            }
+            _ => vec![value(self, t)],
+        };
+        let nat = self.mk(Kind::Nat);
+        for (i, &a) in args.iter().enumerate() {
+            if self.holds_param(id, i as u32, &mut vec![]) {
+                let a = value(self, a);
+                params.push(self.mk(Kind::Arrow(a, nat)));
+            }
+        }
+        let ret = match member {
+            SizeMember::Equation(_) => self.mk(Kind::Proof),
+            _ => nat,
+        };
+        Some((params, ret))
+    }
+
+    /// Whether a value of the struct, enum or union `id` holds a value of its
+    /// type parameter `i`, whose size its own size then counts. `asked` has
+    /// the questions this one comes from: a type holds nothing only because
+    /// it holds itself.
+    fn holds_param(&self, id: ItemId, i: u32, asked: &mut Vec<(ItemId, u32)>) -> bool {
+        let adt = &self.cx.sigs.adts[&id];
+        let generic = adt.generics.get(i as usize);
+        if generic.is_none_or(|g| g.kind != GenericKind::Type) || asked.contains(&(id, i)) {
+            return false;
+        }
+        asked.push((id, i));
+        let fields = adt.fields.iter().map(|f| f.ty);
+        let payloads = adt.variants.iter().flat_map(|v| v.payload.iter().copied());
+        let found = fields
+            .chain(payloads)
+            .any(|t| self.holds_value(t, i, asked));
+        asked.pop();
+        found
+    }
+
+    /// Whether a value of `t` holds one of the type parameter `i`.
+    fn holds_value(&self, t: Ty, i: u32, asked: &mut Vec<(ItemId, u32)>) -> bool {
+        let list = |ts| self.tys.list(ts).to_vec();
+        match self.kind(t) {
+            Kind::Param(j) => i == j,
+            Kind::Tuple(ts) | Kind::Std(Std::Snap, ts) => {
+                list(ts).into_iter().any(|t| self.holds_value(t, i, asked))
+            }
+            Kind::Array(t, _) | Kind::Slice(t) => self.holds_value(t, i, asked),
+            Kind::Adt(id, args) => (list(args).into_iter().enumerate()).any(|(j, a)| {
+                self.holds_value(a, i, asked) && self.holds_param(id, j as u32, asked)
+            }),
+            _ => false,
+        }
+    }
+
+    /// A call of a size declaration of the type `t`. Which type and which
+    /// declaration is kept for the stages after this one.
+    fn call_size(
+        &mut self,
+        n: Node<'r>,
+        name: Node<'r>,
+        t: Ty,
+        member: SizeMember,
+        args: &[Node<'r>],
+    ) -> Ty {
+        let Some((params, ret)) = self.size_signature(t, member) else {
+            return self.unchecked_args(args);
+        };
+        let Kind::Adt(id, _) = self.kind(t) else {
+            unreachable!("a type with a size signature")
+        };
+        let adt = &self.cx.sigs.adts[&id];
+        self.size_visible(name, adt, member);
+        let (file, span) = (adt.file, self.cx.reader.item(id).name_span);
+        let name = name.text(self.text);
+        if args.len() != params.len() {
+            let (due, given) = (params.len(), args.len());
+            let d = Diagnostic::new(
+                codes::WRONG_COUNT,
+                format!(
+                    "`{name}` takes {due} argument{}, and {given} {} given",
+                    if due == 1 { "" } else { "s" },
+                    if given == 1 { "is" } else { "are" }
+                ),
+                n.child(K::Args).map_or(n.span(), |a| a.span()),
+                format!("{given} given"),
+            )
+            .note(format!(
+                "the compiler declares `{name}` for `{}`, with a function to `Nat` for each type parameter whose values it holds",
+                adt.name
+            ));
+            let d = self.point(d, file, span, "the type is declared here".into());
+            self.report(d);
+        }
+        for (&a, &ty) in args.iter().zip(&params) {
+            self.check_parameter_argument(a, name, ("value", Mode::Val, ty, span, file));
+        }
+        self.unchecked_args(args.get(params.len()..).unwrap_or_default());
+        if let Some(path) = first_expr(n) {
+            self.exprs.push((path.index(), t));
+            let op = BuiltinOp::Size(member);
+            self.builtins.insert(n.index(), (op, path.index()));
+        }
+        ret
+    }
+
+    /// An equation is visible where the fields it names are.
+    fn size_visible(&mut self, at: Node<'r>, adt: &'r AdtSig, member: SizeMember) {
+        if matches!(member, SizeMember::Equation(_)) && adt.kind == AdtKind::Struct {
+            for i in 0..adt.fields.len() {
+                if !self.field_visible(adt, i) {
+                    self.field_not_visible(at, adt, i);
+                    return;
+                }
+            }
         }
     }
 
@@ -10459,9 +10747,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
         )
     }
 
-    /// Whether a call names a function that only the compiler calls, which is
-    /// reported: `enter` or `exit` of a scope trait (`ops.using.only`), or the
-    /// `drop` of `Drop` (`values.drop.contract`). The trait is resolved,
+    /// Whether a call names a function of a scope trait, of `Period`, or
+    /// the `drop` of `Drop`, reported: only `using` calls them
+    /// (`ops.using.only`, `ops.using.period.only`) and `Drop`'s `drop` is
+    /// never called by name (`values.drop.contract`). The trait is resolved,
     /// aliases included, before its member is looked up.
     fn names_implicit_call(&mut self, interface: ItemId, name: Node<'r>) -> bool {
         let member = name.text(self.text);
@@ -10477,21 +10766,29 @@ impl<'c, 'r> Fcx<'c, 'r> {
             );
             return true;
         }
-        if !matches!(member, "enter" | "exit")
-            || !["scope", "scope_mut"]
-                .iter()
-                .any(|item| self.cx.reader.is_lang(interface, item))
+        let items: &[&str] = match member {
+            "enter" | "exit" => &["scope", "scope_mut", "during", "during_mut"],
+            "begin" | "end" => &["period"],
+            _ => return false,
+        };
+        if !items
+            .iter()
+            .any(|item| self.cx.reader.is_lang(interface, item))
         {
             return false;
         }
-        self.report(
-            Diagnostic::new(
-                codes::SCOPE_CALLED,
+        let (message, label) = match member {
+            "enter" | "exit" => (
                 format!("{member} is called only by using"),
-                name.span(),
                 "a scope cannot be entered or exited directly",
-            )
-            .help(
+            ),
+            _ => (
+                format!("`{member}` is called only by `using`"),
+                "a lifetime lasts as long as its `using` block",
+            ),
+        };
+        self.report(
+            Diagnostic::new(codes::SCOPE_CALLED, message, name.span(), label).help(
                 "write `using place.lend() as r { ... }` to pair entry with cleanup on every exit",
             ),
         );
@@ -12389,19 +12686,20 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .methods_in_scope(&candidates, at, receiver)
             .unwrap_or_default();
         let a = &sigs.adts[&adt];
+        let size = match associated {
+            true => self.size_member(adt, name),
+            false => None,
+        };
+        if size.is_some() {
+            // a function that is private to its module is not in the way
+            found.retain(|(f, _)| self.reaches(*f));
+        }
         self.prefer_inherent(&mut found, associated);
         match found.as_slice() {
             [] if associated && self.model_member(name).is_some() => Method::Unknown,
-            // a logical type's size and its equations (`types.logical.size`),
-            // which this stage does not declare yet
-            [] if associated
-                && sigs
-                    .adts
-                    .get(&adt)
-                    .is_some_and(|a| crate::size_member(a, name)) =>
-            {
-                Method::Unknown
-            }
+            // the size of the type's values and its equations
+            // (`types.logical.size`, `types.snapshot.size`)
+            [] if let Some(member) = size => Method::Size(member),
             [] => {
                 // Recover the missing-import diagnostic even for an incomplete
                 // implementation whose public methods were unavailable to index.
@@ -12485,7 +12783,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     at.span(),
                     "not found",
                 );
-                d = if methods.is_empty() {
+                d = if associated && name == "measure" {
+                    d.help(format!(
+                        "use `{}::measure_by`, with a function to `Nat` for each type parameter whose values it holds",
+                        a.name
+                    ))
+                } else if methods.is_empty() {
                     d.note(format!(
                         "no matching `impl` block of `{}` declares an applicable function",
                         a.name
@@ -13069,7 +13372,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         return self.call_member_of(n, name_tok, fid, &args, rty, Some(recv));
                     }
                     Method::Member(fid) => (fid, None),
-                    Method::Unknown => return self.unchecked_args(&args),
+                    Method::Unknown | Method::Size(_) => {
+                        return self.unchecked_args(&args);
+                    }
                     Method::Missing => {
                         self.unchecked_args(&args);
                         return self.error_ty();
@@ -13114,7 +13419,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     Method::Member(fid) if self.cx.sigs.fns[fid.0 as usize].receiver.is_some() => {
                         self.call_member_of(n, name_tok, fid, &args, rty, Some(recv))
                     }
-                    Method::Unknown | Method::Member(_) => self.unchecked_args(&args),
+                    Method::Unknown | Method::Size(_) | Method::Member(_) => {
+                        self.unchecked_args(&args)
+                    }
                     Method::Missing => {
                         self.unchecked_args(&args);
                         self.error_ty()
@@ -13157,7 +13464,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     self.unchecked_args(&args);
                     self.error_ty()
                 }
-                Method::Unknown => self.unchecked_args(&args),
+                Method::Unknown | Method::Size(_) => self.unchecked_args(&args),
                 Method::Missing => {
                     self.unchecked_args(&args);
                     self.error_ty()
