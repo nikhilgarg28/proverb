@@ -91,7 +91,9 @@ impl<R: ?Discard> Thread<R> {
     pub fn join(self) -> R needs(&mut Suspend);
 }
 
-// A thread that runs, as the system sees it: at run time, its handle.
+// A thread that runs, as the system sees it: at run time, its handle. What
+// the thread gives in the end counts as owned by it (`types.owner`).
+#[attr(Lang { item: "handle" })]
 #[derive(!Discard)]
 struct Running<R: ?Discard> {
     ..,

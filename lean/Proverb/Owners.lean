@@ -99,6 +99,9 @@ private def ownWays (p : Program) (table : WayTable) (d : GenericStructDecl) : W
     merge all (ways p table s (names d) [] t)
   -- a claim is worked out where it is written
   if d.isClaim then []
+  -- what runs may own its own handle, by something that it shares
+  else if d.right == .handle then
+    merge fields ((List.range d.parameters.length).map fun i => (.parameter i,⟨true,true⟩))
   else if d.right == .arguments && !holdsClaim p d then
     merge fields ((List.range d.parameters.length).map fun i => (.parameter i,{}))
   else fields

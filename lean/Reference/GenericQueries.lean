@@ -465,6 +465,7 @@ private def readData (w : World) (key : String) : Build Unit := do
   let right : Proverb.Right :=
     if isLang "corp.claim" then .state
     else if isLang "corp.holding" || isLang "atomic.taken" then .stake
+    else if isLang "handle" then .handle
     else if hasClass w a.file a.node "Phantom" then .arguments else .nothing
   if right == .state || right == .stake then
     for item in ["over","sole","still","exact","send_only"] do
@@ -565,7 +566,7 @@ private partial def mayOwn (w : World) (seen : List String) (t : Ty) : List Stri
   | .array a _ | .slice a => mayOwn w seen a
   | .assoc key .. => (seen,w.lang.get? "model" != some key)
   | .adt key ts =>
-    if ["corp.claim","corp.holding","atomic.taken"].any (w.lang.get? · == some key) then (seen,true) else
+    if ["corp.claim","corp.holding","atomic.taken","handle"].any (w.lang.get? · == some key) then (seen,true) else
     let (seen,found) := all seen ts
     if found || seen.contains key then (seen,found) else
     match w.adts[key]? with

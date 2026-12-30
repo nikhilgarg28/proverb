@@ -200,4 +200,9 @@ private def any := data "Any" [claim (.param "K") (.param "S")] ["K","S"]
   data "Node" [of "Part" [shared (locked node)]]] == []
 #guard refused [permission "Right",data "Node" [of "Right" [shared (locked node)]]] == [.type "Node"]
 
+-- the handle of a thread that gives a `T`
+private def running : GenericStructDecl := {data "Running" [.ptr t] ["T"] with right := .handle}
+#guard refused [running,data "Node" [of "Option" [of "Running" [node]]]] == [.type "Node"]
+#guard refused [running,data "Node" [of "Running" [u32]]] == []
+
 end Proverb.ThreadClassLitmus

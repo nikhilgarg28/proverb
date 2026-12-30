@@ -1033,6 +1033,9 @@ inductive Right where
   | state
   /-- `Holding<S, K, x>` or `Taken<S, K, O, x>`, which don't say -/
   | stake
+  /-- the system's handle to something that runs, such as a started thread: to
+  what that gives in the end, each type argument -/
+  | handle
   deriving Repr, BEq, Inhabited
 
 /-- The traits by which a claim to memory says what it owns (`types.owner`,

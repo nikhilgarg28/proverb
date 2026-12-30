@@ -20,6 +20,10 @@ use std::collections::VecDeque;
 pub(crate) struct Claims {
     /// `Claim`, `Holding` and `Taken`
     items: [Option<ItemId>; 3],
+    /// The system's handle to something that runs, such as a started thread.
+    /// What that gives in the end may own the handle, by something that both
+    /// share.
+    handle: Option<ItemId>,
     owners: Option<Owners>,
 }
 
@@ -40,6 +44,7 @@ impl Claims {
         };
         Self {
             items: ["corp.claim", "corp.holding", "atomic.taken"].map(item),
+            handle: item("handle"),
             owners: owners(),
         }
     }
@@ -195,11 +200,14 @@ pub(crate) fn lead_all(reader: &Reader<'_>, sigs: &mut Sigs, answers: &mut Answe
             continue;
         }
         let mut parts = parts(sigs, id);
-        if a.phantom && !holds_claim(sigs, id, &mut vec![]) {
-            let own: Vec<u32> = (a.generics.iter().zip(0..))
-                .filter(|(g, _)| g.kind == GenericKind::Type)
-                .map(|(_, i)| i)
-                .collect();
+        let given = (a.generics.iter().zip(0..))
+            .filter(|(g, _)| g.kind == GenericKind::Type)
+            .map(|(_, i)| i);
+        if sigs.claims.handle == Some(id) {
+            let ways = given.map(|i| (End::Param(i), Passed::BOTH)).collect();
+            sigs.ways.insert(node, ways);
+        } else if a.phantom && !holds_claim(sigs, id, &mut vec![]) {
+            let own: Vec<u32> = given.collect();
             parts.extend(own.into_iter().map(|i| sigs.interner.mk(Kind::Param(i))));
         }
         rows.push((node, parts));
@@ -500,6 +508,18 @@ fn pending(sigs: &Sigs) -> Vec<Node> {
     own
 }
 
+/// Whether a report about `node` belongs to this check. The libraries are
+/// checked on their own. Where they lead to something wrong only since a
+/// program is there, the program's own declarations say so.
+fn at_fault(reader: &Reader<'_>, sigs: &Sigs, node: Node) -> bool {
+    let world = &reader.unrecorded().world;
+    let file = match node {
+        Node::Data(id) => world.item(id).file,
+        Node::Defined(i, _) => sigs.impls.unrecorded()[i.0 as usize].file,
+    };
+    world.client_package().is_none() || !world.is_library(reader.package(file))
+}
+
 /// What a message calls `node`.
 fn name(reader: &Reader<'_>, sigs: &Sigs, node: Node) -> String {
     let world = &reader.unrecorded().world;
@@ -560,7 +580,7 @@ pub(crate) fn unanswered(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagn
     };
     pending(sigs)
         .into_iter()
-        .filter(unknown)
+        .filter(|n| unknown(n) && at_fault(reader, sigs, *n))
         .map(report)
         .collect()
 }
@@ -577,7 +597,7 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic
     };
     let mut out = Vec::new();
     for (n, node) in own.iter().enumerate() {
-        if !circles[n] {
+        if !circles[n] || !at_fault(reader, sigs, *node) {
             continue;
         }
         let (file, at) = place(reader, sigs, *node);

@@ -10,6 +10,7 @@ use std::mem::Ptr;
 use std::heap::HeapStake;
 use std::perm::Heap;
 use std::proof::Goal;
+use std::thread::Thread;
 
 // A Corp of its own, with memory of its own. It keeps the same books as the
 // Heap, so the Heap's laws prove its laws.
@@ -489,6 +490,18 @@ struct Red {}
 
 impl Key for Red {
     type Link = Cell<Joint<Red>, 0>;
+}
+
+// Rejected: what the thread gives could have the thread's own handle in it.
+#[derive(!Discard)]
+struct Relay {
+    before: Option<Thread<Relay>>,
+}
+
+// Accepted: the thread gives something else.
+#[derive(!Discard)]
+struct Worker {
+    counts: Option<Thread<u32>>,
 }
 
 fn main() -> u32 {
