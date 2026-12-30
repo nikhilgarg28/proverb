@@ -292,7 +292,10 @@ fn float_abi_limitation_is_reported_at_the_declaration() {
 #[test]
 fn a_length_of_elements_with_mixed_models_is_one_atom() {
     let w = Workspace::new();
-    w.write("main.prvb", include_str!("element-model-of-mixed-fields.prvb"));
+    w.write(
+        "main.prvb",
+        include_str!("element-model-of-mixed-fields.prvb"),
+    );
     success(w.run(&["check", "main.prvb"]));
 }
 
