@@ -1258,6 +1258,25 @@ abbrev Ev := CoreSpec.Ev KTm KTy
 def modeNames (ms : List Mode) : String :=
   toString (ms.map fun | .val => "val" | .shr => "shr" | .mut => "mut")
 
+/-- A text that two values share only when they are one value
+(`core.check.const.arg`). -/
+partial def datumKey : Datum → String
+  | .const (.int v w s z) => s!"(int {v} {w} {s} {z})"
+  | .const (.bool b) => s!"{b}"
+  | .const (.char n) => s!"(char {n})"
+  | .const .unit => "unit"
+  | .const (.str s) => s!"(str {keyName s})"
+  | .fields xs => s!"(fields{keys xs})"
+  | .variant v xs => s!"(variant {keyName v}{keys xs})"
+  | .array xs => s!"(array{keys xs})"
+  | .repeated x => s!"(repeated {datumKey x})"
+  | .address x => s!"(address {keyName x})"
+  | .within m x => s!"(within {keyName m} {datumKey x})"
+  | .handle x => s!"(handle {datumKey x})"
+  | .slice n x => s!"(slice {n} {datumKey x})"
+where
+  keys (xs : List Datum) : String := String.join (xs.map fun x => " " ++ datumKey x)
+
 mutual
 /-- A text that two types share only when they are one type, up to the
 evidence in them, which their arguments fix. -/
@@ -1279,6 +1298,8 @@ partial def tyKey (T : Ty) : String :=
   | .slice T => s!"(slice {tyKey T})"
   | .array T n => s!"(array {tyKey T} {len n})"
   | .const n => s!"(const {len n})"
+  | .value T (.data d) => s!"(value {tyKey T} {datumKey d})"
+  | .value T (.param a) => s!"(value {tyKey T} (param {keyName a}))"
   | .param a => s!"(param {keyName a})"
   | .logical A .plain => s!"(logical {A.key})"
   | .logical A f => s!"(logical {A.key} {formKey f})"
@@ -1777,6 +1798,10 @@ structure Program where
   /-- The snapshot types of the structs, enums and unions that have one
   (`Program.withSnapshots`). -/
   snaps : List SnapDecl := []
+  /-- The values that the program's types have as arguments, each with its
+  type and defined once in the logic (`valueName`), but for scalars, which
+  are written out. -/
+  values : List (Ty × Datum) := []
   /-- A `Merged` is the tuple of its sides, as at run time
   (`core.check.merged`): set where bodies are lowered, never where they are
   checked. -/
@@ -1787,7 +1812,7 @@ mutual
 (first-order matching). A const parameter stands for a const argument as a
 type parameter stands for a type (`gen.impl.const`). -/
 partial def matchTy (vars : List String) (σ : List (String × Ty)) : Ty → Ty → Option (List (String × Ty))
-  | p@(.param a), T | p@(.const (.param a)), T@(.const _) =>
+  | p@(.param a), T | p@(.const (.param a)), T@(.const _) | p@(.value _ (.param a)), T@(.value ..) =>
     if vars.contains a then
       match σ.lookup a with
       | some U => if U == T then some σ else none
@@ -1963,7 +1988,7 @@ theorem typeIdOf_inj {d : String → KTm} {a b : Ty} {k : KTm}
 partial def typedBy (param : String → Bool) : Ty → Bool
   | .param a => param a
   | .named _ ts [] _ => ts.all (typedBy param)
-  | .int .. | .bool | .char | .float _ | .str | .never | .const (.lit _) => true
+  | .int .. | .bool | .char | .float _ | .str | .never | .const (.lit _) | .value _ (.data _) => true
   | .ptr t | .static t | .array t (.lit _) | .slice t => typedBy param t
   | .tuple ts [] => ts.all (typedBy param)
   | _ => false
@@ -2045,6 +2070,7 @@ logical type, or a const parameter. -/
 partial def anySkeletonAt (k : Nat) (T : Ty) : StateT (List Ty) Option String := do
   -- a const argument is no type to abstract
   if let .const (.lit n) := T then return toString n
+  if let .value _ (.data _) := T then return tyKey T
   if !T.isConst && !mentionsAnyBinder k 0 T then
     let holes ← get
     set (holes ++ [T])
@@ -2169,11 +2195,28 @@ def constVarTerms (P : Program) (a : String) : Len → List (String × KTm)
   | .lit n => [(a, .nat n), (fitsVar a, embed (numeralLe n P.usizeMax))]
   | .param b => [(a, .var b), (fitsVar a, .var (fitsVar b))]
 
+/-- The logic's constant for the value `d : T`, one for equal values. -/
+def valueName (T : Ty) (d : Datum) : String := s!"Value#{tyKey (.value T (.data d))}"
+
+/-- The snapshot of an argument for a const parameter of another type than
+`usize` (`core.syntax.const.arg`): a parameter's is a variable. -/
+def valueTerm (T : Ty) : ValueArg → KTm
+  | .param b => .var b
+  | .data (.const (.int v w s _)) => intConst v w s
+  | .data (.const (.bool b)) => c (if b then "Bool.true" else "Bool.false")
+  | .data (.const (.char n)) => charSnap (.nat n) (scalarProof n)
+  | .data d => c (valueName T d)
+
+/-- What the argument `T` puts for the variables of the const parameter `a`,
+or none where `T` is a type. -/
+def argTerms (P : Program) (a : String) : Ty → Option (List (String × KTm))
+  | .const n => some (constVarTerms P a n)
+  | .value T v => some [(a, valueTerm T v)]
+  | _ => none
+
 /-- The terms for the const parameters among those `σ` replaces. -/
 def constTerms (P : Program) (σ : List (String × Ty)) : List (String × KTm) :=
-  σ.flatMap fun
-    | (a, .const n) => constVarTerms P a n
-    | _ => []
+  σ.flatMap fun (a, T) => (argTerms P a T).getD []
 
 /-- What a slice's snapshot proves of its list: its length fits `usize`
 (`core.check.len`), so that `len(&p)` has a `usize` content. -/
@@ -3174,7 +3217,7 @@ partial def typeTermsWith (P : Program) (vars all : String → Ty → List (Stri
     (types : List (String × Ty)) (params : List TyParam)
     (evs : List (String × List Ev) := []) : List (String × KTm) :=
   types.flatMap fun (a, T) =>
-    if let .const n := T then constVarTerms P a n else
+    if let some ts := argTerms P a T then ts else
     let q? := params.find? (·.name == a)
     -- each bound the parameter brings, as its declaration states it, with
     -- its dictionary's slot (`boundSlots`)
@@ -3269,7 +3312,7 @@ partial def layoutTerm (P : Program) (T : Ty) : KTm :=
     | .param a =>
       if (anyBinderDepth? a).isSome then unknown else .var (layoutName a)
     | .assoc I N (.param a :: args) is _ => apps (.var (layoutName (assocName a (boundKey P a I args) N))) is
-    | .assoc .. | .const _ => unknown
+    | .assoc .. | .const _ | .value .. => unknown
     | .int w _ size => if w == 0 || size then word else scalar (w / 8) (P.scalarAlign.int w)
     | .float w => scalar (w / 8) (P.scalarAlign.float w)
     | .bool => scalar 1 1
@@ -3330,7 +3373,7 @@ snapshot type again where it has no model, as a pointer has none
 partial def modelAtArgs (P : Program) (shape : Ty → Option Shape) (model : Ty → Option KTm)
     (ps : List TyParam) (M : KTm) (Ts : List Ty) : Option KTm := do
   let σ ← (ps.zip Ts).flatMapM fun (a, T) => do
-    if let .const n := T then return constVarTerms P a.name n
+    if let some ts := argTerms P a.name T then return ts
     pure [(a.name, imageWith P shape T), (modelName a.name, ← (model T) <|> ((shape T).map Shape.asType))]
   let us ← (ps.filter (·.anyLevel)).flatMapM fun p =>
     [p.name, modelName p.name].mapM fun x => return P.typeLevel (← σ.lookup x)
@@ -3379,6 +3422,7 @@ where
     | .slice t => head .slice [go Γ t]
     | .array t n => head .array [go Γ t, number (lenTm n)]
     | .const n => number (lenTm n)
+    | .value U a => value {} (image U) (valueTerm U a)
     | .param a => if (anyBinderDepth? a).isSome then unknown else .app (.var (exactName a)) Γ.type
     -- which values an associated type of a parameter mentions is not known
     -- before the parameter is, so it is at no part of a tuple type
@@ -3663,7 +3707,7 @@ partial def modelFnWith (P : Program) (shape : Ty → Option Shape) (model : Ty 
     -- applied to the snapshot (`types.logical.model.replace`)
     | k + 1, some d@{ own := some o, .. } =>
       let args := (d.typeParams.zip ts).flatMap fun (_, U) =>
-        if let .const n := U then (constVarTerms P "" n).map (·.2) else
+        if let some ts := argTerms P "" U then ts.map (·.2) else
         [imageWith P shape U, modelWith P shape model U, modelFnWith P shape model inside k U, layoutTerm P U] ++
           (exactTerms P "" U).map (·.2 ())
       let brought := if o.bounds.isEmpty then [] else
@@ -3781,7 +3825,7 @@ partial def modelWithin (P : Program) : Nat → Ty → Option KTm
     if let some o := (P.structs.find? (·.name == n)).bind (·.own) then
       let d ← P.structs.find? (·.name == n)
       let σ ← (d.typeParams.zip ts).flatMapM fun (a, T) => do
-        if let .const n := T then return constVarTerms P a.name n
+        if let some ts := argTerms P a.name T then return ts
         let I := imageWith P (shapeWithin P fuel) T
         pure [(a.name, I), (modelName a.name, (modelWithin P fuel T).getD I)]
       return o.ty.subst σ
@@ -3943,7 +3987,9 @@ def scopeContext (P : Program) : List (String × KTy) :=
   let sortOf (x : String) : ProofKernel.Univ :=
     if vars.contains x then .param (vars.idxOf x) else 1
   let context (x : String) := typeVarContext P.maxSize x (sortOf x) (sortOf (modelName x))
-  let consts := (P.scope.filter (·.const)).flatMap (constVarContext P ·.name)
+  let consts := (P.scope.filter (·.const)).flatMap fun q => match q.type with
+    | some T => [(q.name, .ty (image P T))]
+    | none => constVarContext P q.name
   let scope := (P.scope.filter (!·.const)).map fun a => (a, boundSlots P a)
   let indexTys (a : TyParam) (t : TraitDecl) (b : Bound) (N : String) : List Ty :=
     P.assocIndexTys t N (.param a.name) b.args
@@ -4574,19 +4620,27 @@ private def Program.snapOwner (P : Program) (c : String) : Option SnapDecl :=
   match c.splitOn ".snap" with
   | n :: _ :: _ => P.snaps.find? (·.name == n)
   | _ => none
+/-- The definition of a value that types have as an argument, by its
+constant's name (`valueName`). -/
+abbrev ValueDefs := String → Option ProofKernel.Definition
+
 mutual
 /-- `s` with the declarations that `names` need, by `path`. -/
-private partial def want (P : Program) (path : List String) (names : List String) (s : Sequence) : Sequence :=
+private partial def want (P : Program) (value : ValueDefs) (path : List String) (names : List String) (s : Sequence) : Sequence :=
   names.eraseDups.foldl (init := s) fun s c =>
-    if let some d := P.snapOwner c then snap P path d s
+    if let some d := P.snapOwner c then snap P value path d s
+    else if let some d := value c then
+      if s.done.contains c || path.contains c then s else
+      let s := want P value (c :: path) (constantsOf d.type ++ constantsOf d.value) s
+      { s with definitions := s.definitions ++ [d], done := c :: s.done }
     else match P.inductives.find? (·.name == c) with
-      | some i => if i.after.all s.done.contains && !s.done.contains i.name then ind P path i s else s
+      | some i => if i.after.all s.done.contains && !s.done.contains i.name then ind P value path i s else s
       | none => s
-private partial def ind (P : Program) (path : List String) (i : ProofKernel.Inductive) (s : Sequence) : Sequence :=
+private partial def ind (P : Program) (value : ValueDefs) (path : List String) (i : ProofKernel.Inductive) (s : Sequence) : Sequence :=
   if path.contains i.name then s else
-  let s := want P (i.name :: path) (constantsOf i.type ++ i.ctors.flatMap (constantsOf ·.type)) s
+  let s := want P value (i.name :: path) (constantsOf i.type ++ i.ctors.flatMap (constantsOf ·.type)) s
   if s.done.contains i.name then s else s.push i
-private partial def snap (P : Program) (path : List String) (d : SnapDecl) (s : Sequence) : Sequence :=
+private partial def snap (P : Program) (value : ValueDefs) (path : List String) (d : SnapDecl) (s : Sequence) : Sequence :=
   if s.done.contains d.type || s.banned.contains d.name then s else
   -- types that contain each other
   if path.contains d.type then
@@ -4598,7 +4652,7 @@ private partial def snap (P : Program) (path : List String) (d : SnapDecl) (s : 
     let names := (constantsOf i.type ++ i.ctors.flatMap (constantsOf ·.type)).filter (!·.startsWith (d.type ++ "."))
     let recursive := names.contains d.type && i.ctors.any fun k =>
       (constantsOf k.type).count d.type > 1
-    let s := want P (d.type :: path) (names.filter (· != d.type)) s
+    let s := want P value (d.type :: path) (names.filter (· != d.type)) s
     if s.banned.contains d.name then s else
     let d := { d with recursive }
     -- again, now that the types it names are known to mention themselves
@@ -4623,9 +4677,11 @@ private partial def snap (P : Program) (path : List String) (d : SnapDecl) (s : 
 end
 
 /-- The program with a snapshot type for each struct, enum and union that has
-one. An inductive declaration goes after the definitions it names, and a
+one, and a definition for each of its `values`, whose terms `define` gives.
+An inductive declaration goes after the definitions it names, and a
 definition that names a snapshot type after that type. -/
-partial def Program.withSnapshots (P : Program) : Program := Id.run do
+partial def Program.withSnapshots (P : Program) (define : Program → Ty → Datum → Except String KTm) :
+    Program := Id.run do
   let mut banned : List String := []
   for _ in [:P.structs.length + P.enums.length + 1] do
     let P' := { P with snaps := P.snapDecls banned }
@@ -4636,15 +4692,20 @@ partial def Program.withSnapshots (P : Program) : Program := Id.run do
   return P
 where
   order (P : Program) : Sequence := Id.run do
+    let values : List ProofKernel.Definition := P.values.filterMap fun (T, d) => do
+      let lowered (t : KTm) := (lower P.types [] [] [] t).toOption
+      return { name := valueName T d, type := ← lowered (image P T), value := ← lowered (← (define P T d).toOption) }
+    let value : ValueDefs := fun x => values.find? (·.name == x)
     let after (name : Option String) (s : Sequence) : Sequence :=
       P.inductives.foldl (init := s) fun s i =>
-        if i.after == name && !s.done.contains i.name then ind P [] i s else s
+        if i.after == name && !s.done.contains i.name then ind P value [] i s else s
     let mut s := after none {}
     for d in P.definitions do
-      s := want P [] (constantsOf d.type ++ constantsOf d.value) s
+      s := want P value [] (constantsOf d.type ++ constantsOf d.value) s
       s := { s with definitions := s.definitions ++ [d], done := d.name :: s.done }
       s := after (some d.name) s
-    s := P.snaps.foldl (fun s d => snap P [] d s) s
+    s := P.snaps.foldl (fun s d => snap P value [] d s) s
+    s := want P value [] (values.map (·.name)) s
     -- a declaration after a definition that is not there stays so, and the
     -- kernel refuses it (`core.syntax.decls`)
     return { s with inductives := s.inductives ++ P.inductives.filter (!s.done.contains ·.name) }
@@ -4695,6 +4756,14 @@ def inferUnder (P : Program) (types : List Entry) (t : KTerm) : Except String KT
     inner := inner + 1
   pure type
 
+/-- An argument for a const parameter is one of its type
+(`core.check.const.arg`). -/
+def argTypeOk (q : TyParam) (T : Ty) : Bool :=
+  match q.type, T with
+  | none, .const _ => true
+  | some U, .value V _ => U == V
+  | _, _ => false
+
 /-- Check both images even for unused arguments. A proof type (Sort 0)
 counts as ordinary. Lowering and inference must succeed at either mark. -/
 partial def levelsOk (P : Program) (L : List (String × KTy)) (ps : List TyParam) (ts : List Ty) : Bool :=
@@ -4703,7 +4772,9 @@ partial def levelsOk (P : Program) (L : List (String × KTy)) (ps : List TyParam
     let L := scopeContext P ++ L
     let (names, types) := telescope P.types L
     for (q, T) in ps.zip ts do
-      if q.const then continue
+      if q.const then
+        unless argTypeOk q T do return false
+        continue
       if let .param n := T then
         let some a := P.scope.find? (·.name == n) | return false
         if a.const || (a.anyLevel && !q.anyLevel) then return false
@@ -5081,6 +5152,7 @@ def logic (P : Program) : Logic KTm KTy where
     | none => .unrepresented "the length of text"
   lenOf := lenTm
   constParam n := constArg P (.param n)
+  valueArg := valueTerm
   elem T t i h :=
     match seqParts P T with
     | some (E, R, _, n) =>
@@ -5900,17 +5972,30 @@ def staticsInOrder (P : Program) : List StaticDecl :=
 /-- The value of `d` at the closed type `T`, or why it is none
 (`core.check.static`). Data has no logical part, and builds a sealed struct
 only where it is written in that struct's module, `m`. The address of a
-static has the static's value, as `&static X` has. -/
-partial def datumValue (P : Program) (T : Ty) (d : Datum) (m : Option String := none) :
+static has the static's value, as `&static X` has. In an argument of a type,
+`arg`, a handle holds its content instead, and the type checker answers for
+where a sealed struct may be built (`core.syntax.const.arg`). -/
+partial def datumValue (P : Program) (T : Ty) (d : Datum) (m : Option String := none) (arg : Bool := false) :
     Except String KTm := do
   let T := normTy P T
   let K := logic P
   let each (Us : List Ty) (xs : List Datum) : Except String (List KTm) := do
     if Us.length != xs.length then throw "the initializer has another number of parts than its type"
     if Us.any (·.isLogical) then throw "the initializer's type has a logical part"
-    (Us.zip xs).mapM fun (U, x) => datumValue P U x m
+    (Us.zip xs).mapM fun (U, x) => datumValue P U x m arg
   match d with
+  | .handle x => do
+    unless arg do throw "the initializer holds an argument's handle"
+    let .static U := T | throw "the value has another type"
+    datumValue P U x m arg
+  | .slice n x => do
+    unless arg do throw "the initializer holds an argument's handle"
+    let .static (.slice A) := T | throw "the value has another type"
+    unless n ≤ P.usizeMax do throw "the value has too many elements"
+    let V : Ty := .array A (.lit n)
+    return K.range V (← datumValue P V x m arg) (.nat 0) (.nat n) (embed (numeralLe n P.usizeMax))
   | .address x => do
+    if arg then throw "an argument names no static"
     let .static U := T | throw "the initializer has another type"
     let some d := P.statics.find? fun d => d.name == x && !d.mutable
       | throw "the initializer is not the address of an immutable static"
@@ -5928,7 +6013,7 @@ partial def datumValue (P : Program) (T : Ty) (d : Datum) (m : Option String := 
     return K.const c
   | .fields xs => do
     let some fs := fieldsOf P T | throw "the initializer has another type"
-    if isSealedFrom P T m then throw "the initializer builds a sealed struct"
+    if !arg && isSealedFrom P T m then throw "the initializer builds a sealed struct"
     let ts ← each (fs.map (·.2)) xs
     return if T matches .tuple .. then K.tuple T ts else K.struct T ((fs.map (·.1)).zip ts)
   | .variant v xs => do
@@ -5943,8 +6028,10 @@ partial def datumValue (P : Program) (T : Ty) (d : Datum) (m : Option String := 
     return K.array U (← each (List.replicate n U) xs)
   | .repeated x => do
     let .array U n@(.lit _) := T | throw "the initializer has another type"
-    return K.repeated U (← datumValue P U x m) n
-  | .within m x => datumValue P T x (some m)
+    return K.repeated U (← datumValue P U x m arg) n
+  | .within m x => do
+    if arg then throw "an argument names no module"
+    datumValue P T x (some m)
 
 /-- The value of the immutable static `d`, which `check` has found to have
 one. -/
@@ -6014,6 +6101,7 @@ def targetTys (argsOf : String → List Ty → List Ty) (f : Target KTm KTy) : L
 /-- The types an operand writes: a function's type arguments. -/
 def operandTys (argsOf : String → List Ty → List Ty) : Operand KTm KTy → List Ty
   | .fnAddr name ts _ => argsOf name ts
+  | .value T a => [.value T a]
   | _ => []
 
 def argsTys (argsOf : String → List Ty → List Ty) (args : List (Arg KTm KTy)) : List Ty :=
@@ -6042,7 +6130,7 @@ partial def typeLevelsOk (P : Program) (L : List (String × KTy)) : Ty → Bool
   | .assoc n _ ts _ es =>
     (P.traits.find? (·.name == n)).all (fun t => levelsOk P L t.lead ts) &&
       es.all (evidenceLevelsOk P L) && ts.all (typeLevelsOk P L)
-  | .ptr t | .slice t | .array t _ => typeLevelsOk P L t
+  | .ptr t | .static t | .slice t | .array t _ => typeLevelsOk P L t
   | .tuple ts .. => ts.all (typeLevelsOk P L)
   | .fnPtr _ ts r | .externFn _ ts r => (r :: ts).all (typeLevelsOk P L)
   | .any bs _ body =>
@@ -6135,7 +6223,7 @@ def erasedAcyclic (P : Program) (fns : List (String × Stmt KTm KTy)) : Chk Unit
 /-- The const parameters a type mentions, as an argument or as the length
 of an array. -/
 partial def constParamsOf : Ty → List String
-  | .const (.param a) => [a]
+  | .const (.param a) | .value _ (.param a) => [a]
   | .array T n => constParamsOf (.const n) ++ constParamsOf T
   | .ptr T | .static T | .slice T => constParamsOf T
   | .tuple Ts .. | .named _ Ts _ _ | .assoc _ _ Ts _ _ => Ts.flatMap constParamsOf
@@ -6173,16 +6261,17 @@ mutual
 partial def unifyTy (vars : List String) (σ : List (String × Ty)) (a b : Ty) :
     Option (List (String × Ty)) :=
   let walk (T : Ty) : Ty := match T with
-    | .param x | .const (.param x) => if vars.contains x then (σ.lookup x).getD T else T
+    | .param x | .const (.param x) | .value _ (.param x) => if vars.contains x then (σ.lookup x).getD T else T
     | _ => T
   match walk a, walk b with
   -- a const argument is a number or a const parameter (`gen.impl.const`)
   | p@(.param x), T | T, p@(.param x) | p@(.const (.param x)), T@(.const _)
-  | T@(.const _), p@(.const (.param x)) =>
+  | T@(.const _), p@(.const (.param x)) | p@(.value _ (.param x)), T@(.value ..)
+  | T@(.value ..), p@(.value _ (.param x)) =>
     if !vars.contains x || (σ.lookup x).isSome then
       if T == p then some σ else
       match T with
-      | .param y | .const (.param y) =>
+      | .param y | .const (.param y) | .value _ (.param y) =>
         if vars.contains y && (σ.lookup y).isNone then some (σ ++ [(y, p)]) else none
       | _ => none
     else if T == p then some σ
@@ -6471,7 +6560,7 @@ def Program.implsOk (P : Program) : Chk Unit := do
         let some fs := P.sigs.lookup f
           | throw (err "core.check.trait" s!"no function {f}")
         let lead := t.lead
-        let key (q : TyParam) := (q.name, q.const, q.anyLevel, q.bounds, q.maybeLinear, q.maybeLocal, q.copy, q.phantom, q.maybeForeign)
+        let key (q : TyParam) := (q.name, q.const, q.type, q.anyLevel, q.bounds, q.maybeLinear, q.maybeLocal, q.copy, q.phantom, q.maybeForeign)
         let base (q : TyParam) (r : TyParam) :=
           key { r with bounds := q.bounds, maybeLinear := q.maybeLinear, maybeLocal := q.maybeLocal, copy := q.copy } == key q &&
           -- a default may ask more classes than the trait, as `where Self:
@@ -6633,7 +6722,7 @@ def Program.implsOk (P : Program) : Chk Unit := do
             | throw (err "core.check.trait" s!"no function {f}")
           -- The function takes the implementation's parameters first, as it
           -- declares them.
-          let key (q : TyParam) := (q.name, q.const, q.anyLevel, q.bounds, q.maybeLinear, q.maybeLocal, q.copy, q.maybeForeign)
+          let key (q : TyParam) := (q.name, q.const, q.type, q.anyLevel, q.bounds, q.maybeLinear, q.maybeLocal, q.copy, q.maybeForeign)
           unless (fs.typeParams.take vars.length).map key == i.typeParams.map key
               && fs.generic.take i.indices.length == i.indices do
             throw (err "core.check.trait" s!"{f} does not take the parameters of its implementation first")
@@ -6713,6 +6802,16 @@ partial def admissionNodes : Ty → List Ty
   | .fnPtr _ ps r | .externFn _ ps r => ps.flatMap admissionNodes ++ admissionNodes r
   | T@(.any bs _ body) =>
     T :: (bs.flatMap fun b => b.1.flatMap fun e => e.2.flatMap admissionNodes) ++ admissionNodes body
+  | _ => []
+
+/-- The values other than scalars that a type has as arguments. -/
+partial def valuesIn : Ty → List (Ty × Datum)
+  | .value _ (.data (.const _)) => []
+  | .value T (.data d) => [(T, d)]
+  | .ptr T | .static T | .slice T | .array T _ => valuesIn T
+  | .tuple Ts _ | .named _ Ts _ _ | .assoc _ _ Ts _ _ => Ts.flatMap valuesIn
+  | .fnPtr _ Ts R | .externFn _ Ts R => (R :: Ts).flatMap valuesIn
+  | .any bs _ body => (bs.flatMap fun b => b.1.flatMap fun e => e.2.flatMap valuesIn) ++ valuesIn body
   | _ => []
 
 /-- The structural part of `types.tuple.dependent`. Construction checks
@@ -6878,6 +6977,7 @@ def Program.foreignOk (P : Program) : Chk Unit := do
 writes (`core.any.kernel`), one per skeleton. A skeleton does not change under substitution, so the types a program writes
 give every constant its checking needs. -/
 def Program.prepareTypes (P : Program) : Chk Program := do
+  let boundTys (qs : List TyParam) := qs.flatMap fun q => q.bounds.flatMap fun b => b.args ++ b.bindings.map (·.2)
   let tys := P.sigs.flatMap (fun f => sigTys f.2)
     ++ P.structs.flatMap (fun d => d.fields.map (·.2))
     ++ P.enums.flatMap (fun d => d.variants.flatMap (·.2))
@@ -6900,7 +7000,16 @@ def Program.prepareTypes (P : Program) : Chk Program := do
   let keys := (P.statics.filter (·.mutable)).zipIdx.map fun (d, i) => staticKeyDefinition d.name i
   let keys := keys.filter fun k => !P.definitions.any fun d =>
     d.name == k.name && d.type == k.type && d.value == k.value && d.opaqueBody == k.opaqueBody
-  return { P with definitions := P.definitions ++ defs ++ keys }.withSnapshots.withReached
+  let written := tys
+    ++ boundTys (P.sigs.flatMap (·.2.typeParams) ++ P.structs.flatMap (·.typeParams) ++
+      P.enums.flatMap (·.typeParams) ++ P.traits.flatMap (·.lead) ++ P.impls.flatMap (·.typeParams))
+    ++ P.impls.flatMap (fun i => i.args ++ i.assocTys.map (·.2))
+  let values : List (String × Ty × Datum) := written.foldl (init := []) fun acc T =>
+    (valuesIn T).foldl (init := acc) fun acc (U, d) =>
+      let name := valueName U d
+      if acc.any (·.1 == name) || P.definitions.any (·.name == name) then acc else acc ++ [(name, U, d)]
+  let P := { P with definitions := P.definitions ++ defs ++ keys, values := values.map (fun (e : String × Ty × Datum) => (e.2 : Ty × Datum)) }
+  return (P.withSnapshots fun P T d => datumValue P T d (arg := true)).withReached
 
 /-- Whether a struct can be aligned to `n` (`layout.repr.align`). -/
 def isAlignment (n : Nat) : Bool := n == 2 ^ Nat.log2 n && n ≤ 2 ^ 28
@@ -6925,6 +7034,87 @@ def lenOk (P : Program) (scope : List TyParam) : Len → Bool
   | .lit n => n ≤ P.usizeMax
   | .param a => scope.any fun q => q.name == a && q.const
 
+/-- What a type names: the declarations, with the types of its arguments
+for const parameters. -/
+partial def namesIn : Ty → List String
+  | .named n Ts _ _ | .assoc n _ Ts _ _ => n :: Ts.flatMap namesIn
+  | .value T _ | .ptr T | .static T | .slice T | .array T _ => namesIn T
+  | .tuple Ts _ => Ts.flatMap namesIn
+  | .fnPtr _ Ts R | .externFn _ Ts R => (R :: Ts).flatMap namesIn
+  | .any bs _ body => (bs.flatMap fun b => b.1.flatMap fun e => e.1 :: e.2.flatMap namesIn) ++ namesIn body
+  | _ => []
+
+/-- What a declaration's parameters name: the types of the const ones, and
+the bounds of the others. -/
+def paramNames (qs : List TyParam) : List String := qs.flatMap fun q =>
+  (q.type.toList.flatMap namesIn) ++ q.bounds.flatMap fun b =>
+    b.trait :: (b.args ++ b.bindings.map (·.2)).flatMap namesIn
+
+/-- What the declaration `n` leads to in one step: what its fields, its
+parameters and its associated types name (`core.syntax.const.arg`). -/
+def Program.leadsTo (P : Program) (n : String) : List String :=
+  (P.structs.filter (·.name == n)).flatMap (fun d => paramNames d.typeParams ++ d.fields.flatMap (namesIn ·.2)) ++
+  (P.enums.filter (·.name == n)).flatMap (fun d =>
+    paramNames d.typeParams ++ d.variants.flatMap (·.2.flatMap namesIn)) ++
+  (P.traits.filter (·.name == n)).flatMap (fun t => paramNames t.lead ++ t.assocBounds.map (·.2.trait)) ++
+  (P.impls.filter (·.trait == n)).flatMap fun i => paramNames i.typeParams ++ i.assocTys.flatMap (namesIn ·.2)
+
+/-- Whether `from_` leads to the declaration `n` in any number of steps. -/
+partial def Program.reaches (P : Program) (n : String) (from_ : List String) : Bool :=
+  let rec go (seen : List String) : List String → Bool
+    | [] => false
+    | x :: xs => x == n || if seen.contains x then go seen xs else go (x :: seen) (P.leadsTo x ++ xs)
+  go [] from_
+
+/-- `T` may be the type of a const parameter (`core.syntax.const.arg`): it
+names no parameter, is plain, and has no proof, logical field, `Ptr` or
+function pointer, nor has what a handle in it leads to, which may be a text
+or a slice too. `seen` holds the types on the way, by their keys. -/
+partial def Program.valueTypeOk (P : Program) (seen : List String) (T : Ty) : Bool :=
+  let T := normTy P T
+  let key := tyKey T
+  if seen.contains key then true else
+  let go := P.valueTypeOk (key :: seen)
+  match T with
+  | .int .. | .bool | .char => true
+  | .static .str => true
+  | .static (.slice U) | .static U | .array U (.lit _) => go U
+  | .tuple Ts [] => Ts.all go
+  | .named n ts [] es =>
+    isPlain P T && ts.all (fun t => t.isConst || (tyParamsOf t).isEmpty) &&
+    match fieldsOf P T, P.enums.find? (·.name == n) with
+    | some fs, _ => fs.all (go ·.2)
+    | none, some e => ((e.variantsAt P (image P) (modelImage P) (modelFn P) ts es).getD
+        [("", [.never])]).all (·.2.all go)
+    | none, none => false
+  | _ => false
+
+/-- The value is written in the one form that equal values share
+(`core.check.const.arg`): an array of equal elements is a repeated value,
+and one of none is written out. -/
+partial def canonical : Datum → Bool
+  | .const _ => true
+  | .fields xs | .variant _ xs => xs.all canonical
+  | .array xs => xs.all canonical && (xs.isEmpty || xs.any (· != xs.head!))
+  | .repeated x | .handle x => canonical x
+  | .slice n x => canonical x && match x with
+    | .array xs => xs.length == n
+    | .repeated _ => n != 0
+    | _ => false
+  | .address _ | .within .. => false
+
+/-- `a` is an argument for a const parameter of the type `T`: the value of
+one, or a parameter in scope (`core.syntax.const.arg`). -/
+def valueArgOk (P : Program) (scope : List TyParam) (T : Ty) : ValueArg → Chk Unit
+  | .param a => need (scope.any fun q => q.name == a && q.type == some T)
+      (err "core.syntax.const.arg" "an argument names no const parameter in scope of its type")
+  | .data d => do
+    need (P.valueTypeOk [] T) (err "core.syntax.const.arg" "the type of an argument may not be a const parameter's")
+    need (canonical d) (err "core.check.const.arg" "an argument is not in the form that equal values share")
+    match datumValue P T d (arg := true) with
+    | .ok _ => pure ()
+    | .error why => throw (err "core.syntax.const.arg" why)
+
 private def misplacedArg : CoreError :=
   err "core.check.const" "a const argument that is not a number that fits usize or a const parameter in scope, or that stands for a type"
 
@@ -6933,7 +7123,7 @@ as const arguments (`core.check.const`), including nested types. -/
 partial def constArgsOk (P : Program) (scope : List TyParam) : Ty → Chk Unit
   | .int w _ z => need (intWidthOk P.usize w z) (err "core.syntax.types" "invalid integer width for this target")
   | .param a => need (!scope.any fun q => q.name == a && q.const) misplacedArg
-  | .const _ => throw misplacedArg
+  | .const _ | .value .. => throw misplacedArg
   | .array T n => do
     need (lenOk P scope n) misplacedArg
     constArgsOk P scope T
@@ -6941,7 +7131,8 @@ partial def constArgsOk (P : Program) (scope : List TyParam) : Ty → Chk Unit
   | .named n Ts _ _ => do
     let params := ((P.structs.find? (·.name == n)).map (·.typeParams)) <|>
       ((P.enums.find? (·.name == n)).map (·.typeParams))
-    need (params.all (kindsMatch · Ts)) misplacedArg
+    need (params.all fun qs => kindsMatch qs Ts && (qs.zip Ts).all fun (q, T) => !q.const || argTypeOk q T)
+      misplacedArg
     argsOk Ts
   | .tuple Ts .. | .assoc _ _ Ts _ _ => Ts.forM (constArgsOk P scope)
   | .fnPtr _ Ts R | .externFn _ Ts R => (Ts ++ [R]).forM (constArgsOk P scope)
@@ -6953,6 +7144,7 @@ partial def constArgsOk (P : Program) (scope : List TyParam) : Ty → Chk Unit
 where
   argsOk (Ts : List Ty) : Chk Unit := Ts.forM fun
     | .const n => need (lenOk P scope n) misplacedArg
+    | .value T a => valueArgOk P scope T a
     | T => constArgsOk P scope T
 
 /-- Check constant arguments before admission and logical levels after
@@ -6966,6 +7158,14 @@ def Program.argumentsOk (P : Program) (levels : Bool) : Chk Unit := do
     unless levels do
       if scope.any fun q => q.const && (!q.bounds.isEmpty || q.maybeLinear || q.maybeLocal || q.copy || q.phantom || q.anyLevel) then
         bad "a const parameter with a bound or a mark"
+      for q in scope do
+        if let some T := q.type then
+          unless q.const && P.valueTypeOk [] T do
+            throw { decl, rule := "core.syntax.const.arg", detail := s!"the type of the const parameter {q.name} may not be one's" }
+          (constArgsOk P [] T).mapError fun e => { e with decl }
+          -- a member's or an implementation's parameter leads nowhere back
+          if P.reaches decl (namesIn T) then
+            throw { decl, rule := "core.syntax.const.arg", detail := s!"the type of the const parameter {q.name} leads back to it" }
       ((bounds ++ tys).forM (constArgsOk P scope)).mapError fun e => { e with decl }
       (constArgsOk.argsOk P scope args).mapError fun e => { e with decl }
       return
@@ -7245,7 +7445,7 @@ def Program.check (P : Program) : Chk Unit := do
     if plain != derived then bad "a type is declared with cleanup of its own where its Drop implementation is not derived"
     let some sig := P.fns.lookup f | bad "its drop is not a function of the program"
     let self : Ty := .named name (ps.map (·.arg)) (indices.map (.var ·.1)) (boundsEv ps)
-    let binder := fun (q : TyParam) => (q.name, q.const, q.maybeLinear, q.maybeLocal, q.copy, q.maybeForeign)
+    let binder := fun (q : TyParam) => (q.name, q.const, q.type, q.maybeLinear, q.maybeLocal, q.copy, q.maybeForeign)
     let bounds := (sig.typeParams.zip ps).all fun (q, p) =>
       (q.anyLevel == p.anyLevel || (derived && p.anyLevel)) &&
       q.bounds.take p.bounds.length == p.bounds &&
@@ -7302,6 +7502,7 @@ def Program.check (P : Program) : Chk Unit := do
           (d.indices.map (.var ·.1)) (boundsEv d.typeParams))
         | fail "the struct has no snapshot type"
       let args := d.typeParams.flatMap fun a =>
+        if a.type.isSome then [KTm.var a.name] else
         if a.const then [KTm.var a.name, .var (fitsVar a.name)] else
         [KTm.var a.name, .var (modelName a.name), .var (modelFnName a.name), .var (layoutName a.name)] ++
           (exactNames a.name).map .var
