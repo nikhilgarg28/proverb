@@ -10,7 +10,7 @@
 //! Only the thread that takes over waits. If the run has others, new slots lead
 //! them to an entry that waits at each call.
 use super::{threads::SEVERAL, worker::find};
-use crate::space::{FUNCTIONS, IMAGE_SLOTS_SIZE, SLOTS, SLOTS_SIZE};
+use crate::space::{FUNCTIONS, IMAGE_SLOTS_SIZE, ImageSlots, SLOTS, SLOTS_SIZE};
 use crate::{arch, memory};
 use anyhow::{Result, ensure};
 use std::{
@@ -18,7 +18,7 @@ use std::{
     slice,
     sync::{
         OnceLock,
-        atomic::{AtomicU64, Ordering::*},
+        atomic::{AtomicU64, AtomicUsize, Ordering::*},
     },
 };
 
@@ -44,14 +44,15 @@ unsafe fn words(start: u64) -> &'static [AtomicU64] {
     unsafe { slice::from_raw_parts(start as *const AtomicU64, FUNCTIONS as usize) }
 }
 
-/// The slots of the image and, after them, how many are in use.
-static IMAGE: OnceLock<&[AtomicU64]> = OnceLock::new();
+static IMAGE: OnceLock<ImageSlots<'static>> = OnceLock::new();
+/// How much of the image's list this run has seen.
+static SEEN: AtomicUsize = AtomicUsize::new(0);
 
 /// Take part in an image.
 pub(super) fn start(slots: impl AsFd) -> Result<()> {
     let image = memory::view(slots, IMAGE_SLOTS_SIZE)?;
-    // SAFETY: It stays, and the compiler changes it only as atomics.
-    let image = unsafe { slice::from_raw_parts(image.cast().as_ptr(), IMAGE_SLOTS_SIZE / 8) };
+    // SAFETY: It is that large, and stays. The compiler made it for this.
+    let image = unsafe { ImageSlots::at(image.cast()) };
     ensure!(IMAGE.set(image).is_ok(), "one image in a process");
     take_over();
     Ok(())
@@ -60,39 +61,42 @@ pub(super) fn start(slots: impl AsFd) -> Result<()> {
 /// Give the functions that have a body in the image the same one here. No two
 /// threads do so at a time.
 pub(super) fn take_over() {
-    let image = *IMAGE.get().expect("the slots of an image");
+    let image = IMAGE.get().expect("the slots of an image");
     // SAFETY: The worker mapped them.
     let (own, bodies) = unsafe { (words(SLOTS), words(BODIES)) };
     let missing = arch::missing as *const () as u64;
     let settle = arch::settle as *const () as u64;
     // Every function that some new body calls has to have a slot that leads
-    // somewhere before a thread can get to that body. The compiler counts it
-    // before it writes the address of the body, so it is among those that are
-    // in use after the last address was read.
+    // somewhere before a thread can get to that body. The compiler lists it
+    // before it writes the address of the body, so it is on the list as long as
+    // that is after the last address was read. A thread alone gets to nothing
+    // until all of this is done.
+    let several = SEVERAL.load(Relaxed);
     let mut new = vec![];
-    let mut at = 0;
-    while at < image[FUNCTIONS as usize].load(Acquire) as usize {
+    let mut seen = SEEN.load(Relaxed);
+    while seen < image.listed.load(Acquire) as usize {
+        let at = image.list[seen].load(Relaxed) as usize;
         let old = own[at].load(Relaxed);
-        if old == 0 {
-            own[at].store(missing, Relaxed);
-        }
         if old == 0 || old == missing {
-            let body = image[at].load(Acquire);
-            if body != 0 && body != missing {
+            // It is on the list a moment before its slot leads somewhere.
+            let body = match image.slots[at].load(Acquire) {
+                0 => missing,
+                body => body,
+            };
+            if several && body != missing {
+                own[at].store(missing, Relaxed);
                 new.push((at, body));
+            } else {
+                own[at].store(body, Relaxed);
             }
         }
-        at += 1;
+        seen += 1;
     }
+    SEEN.store(seen, Relaxed);
     arch::synchronize();
-    let several = SEVERAL.load(Relaxed);
     for (at, body) in new {
-        if several {
-            bodies[at].store(body, Relaxed);
-            own[at].store(settle, Release);
-        } else {
-            own[at].store(body, Relaxed);
-        }
+        bodies[at].store(body, Relaxed);
+        own[at].store(settle, Release);
     }
 }
 

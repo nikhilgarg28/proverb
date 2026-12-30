@@ -1771,7 +1771,7 @@ fn run_target(
 enum Runner {
     Aot((PathBuf, Vec<usize>)),
     #[cfg(jit)]
-    Jitter(crate::jit::Runner),
+    Jitter(Box<crate::jit::Runner>),
 }
 
 fn build(
@@ -1847,7 +1847,7 @@ fn build(
         if let Some(image) =
             result.map_err(|e| backend_error(format!("preparing Jitter image: {e:#}")))?
         {
-            return Ok(Runner::Jitter(image));
+            return Ok(Runner::Jitter(image.into()));
         }
         timings.add("jitter-fallback", 0.);
     }

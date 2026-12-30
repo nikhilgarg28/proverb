@@ -53,7 +53,8 @@ runs call the function directly from then on.
 On ARM they do not. A core there can still have old bytes for the memory of new
 code, until its thread synchronizes. A run that was answered did so, but others
 did not. So each run has [slots of its own](src/isolate/own.rs) there. It copies
-those of the image when it starts, and what is new in them with each answer.
+those of the image when it starts, and with each answer those that are new on a
+list that the compiler keeps.
 Once a run has started a thread, new slots lead through an instruction that
 synchronizes at each call.
 
