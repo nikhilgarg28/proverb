@@ -164,20 +164,21 @@ def coherenceErrors (w : World) : Array (Nat × Nat) × Array (Nat × Nat) := Id
       errors := errors.push (h.file,h.node)
   return (errors,skipped)
 
-/-- The const arguments a type gives to structs and enums. -/
+/-- The written array lengths and nominal const arguments in a type. -/
 partial def constArguments (w : World) : Ty → List Ty
   | .adt k ts =>
     let gs := ((w.adts[k]?).map (·.generics)).getD #[]
     ts.zipIdx.flatMap fun (t, i) =>
       if gs[i]?.any (·.kind == .const) then [t] else constArguments w t
-  | .tuple ts | .assoc _ _ ts => ts.flatMap (constArguments w)
-  | .array t _ | .slice t | .ptr t => constArguments w t
+  | .tuple ts | .assoc _ _ ts | .hidden ts _ | .trait _ ts => ts.flatMap (constArguments w)
+  | .array t n => constArguments w t ++ [n]
+  | .slice t | .ptr t | .snap t | .lent t _ | .entry t _ | .hiddenValue t | .equal _ t => constArguments w t
   | .arrow a b => constArguments w a ++ constArguments w b
-  | .fnPtr ps r _ => (ps ++ [r]).flatMap (constArguments w)
+  | .fnPtr ps r _ | .any ps r => (ps ++ [r]).flatMap (constArguments w)
   | _ => []
 
-/-- `gen.impl.const`: in the head of an implementation each const argument
-of a struct or enum is a const parameter, written once (`P0295`), as (file,
+/-- `gen.impl.const`: in the head of an implementation each array length and each const
+argument of a struct or enum is a const parameter, written once (`P0295`), as (file,
 the type that holds a wrong one). -/
 def constHeadErrors (w : World) : Array (Nat × Nat) := Id.run do
   let mut out := #[]

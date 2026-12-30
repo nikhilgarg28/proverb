@@ -1,0 +1,16 @@
+{
+  "question": "May a hidden type mention a named logical result of its function?",
+  "spec": [
+    "gen.some.result",
+    "gen.some.identity"
+  ],
+  "rfc": "0066",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\nstruct Num { n: u32 }\nimpl Show for Num { fn show(&self) -> u32 { self.n } }\nimpl<k: Lifetime> Show for Ref<k, Num> { fn show(&self) -> u32 { 0 } }\n\nstruct Cell { n: Num }\n\nfn enter(c: &Cell) -> (k: Lifetime, r: Ref<k, Num>) gives(Alive(k)) {\n    c.n.enter()\n}\n\nfn view(c: &Cell) -> (k: Lifetime, v: Some<|S: Show| -> S>) gives(Alive(k)) {\n    enter(c)\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "the type `view` hides mentions its result `k`"
+  }
+}
