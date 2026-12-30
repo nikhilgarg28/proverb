@@ -14,6 +14,9 @@ use linker::Linker;
 pub use linker::Links;
 #[cfg(target_arch = "aarch64")]
 mod own;
+#[cfg_attr(target_os = "linux", path = "process/linux.rs")]
+#[cfg_attr(target_os = "macos", path = "process/macos.rs")]
+mod process;
 mod threads;
 mod whole;
 pub use whole::{Changes, Linked, Whole};
@@ -24,10 +27,10 @@ use crate::{Client, Origin, Snapshot, Timing, Timings};
 use anyhow::{Context, Result};
 #[cfg(target_arch = "aarch64")]
 pub(crate) use own::find_slot;
-use rustix::process::{Signal, pidfd_send_signal};
+use process::Running;
 use std::{
     io,
-    os::fd::{AsFd, OwnedFd},
+    os::fd::AsFd,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -36,16 +39,6 @@ use wire::{Event, Socket};
 pub(crate) use worker::find;
 #[doc(hidden)]
 pub use worker::worker_main;
-
-/// The process of a run, by a descriptor that never means another one.
-struct Running(OwnedFd);
-
-impl Drop for Running {
-    fn drop(&mut self) {
-        // It has nothing left to do, or is to stop.
-        let _ = pidfd_send_signal(&self.0, Signal::KILL);
-    }
-}
 
 pub struct Image {
     linker: Linker,
@@ -263,10 +256,20 @@ impl Image {
         let fds = [peer.as_fd(), self.slots.fd().as_fd(), errors.as_fd()];
         let sent = worker.send(&[address, arg], &fds);
         sent.context("the worker stopped")?;
+        // macOS can lose a connection that is closed here before it arrived. So
+        // the worker says that it did, or ends, which this end does not notice
+        // as long as the other one is open here too.
+        #[cfg(target_os = "macos")]
+        {
+            while !socket.wait(Instant::now() + Duration::from_millis(100))? {
+                anyhow::ensure!(self.is_live(), "the worker stopped");
+            }
+            socket.recv::<0, 0>()?;
+        }
         drop(peer);
         // A process that this one could not end must not go on.
-        let (_, [pid]) = socket.recv::<1, 1>().context("fork failed")?;
-        let _process = Running(pid);
+        let (_, [running]) = socket.recv::<1, 1>().context("fork failed")?;
+        let _process = Running::from(running);
         while socket.wait(deadline)? {
             let (event, []) = socket
                 .recv()

@@ -1,5 +1,5 @@
 //! Runs of whole images, in processes of the `jitter-worker` executable.
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use jitter::{
     Client, Function, Initializer, Origin, Program, Revision, Snapshot, Source, Timings, Zeroed,
     demo,
@@ -8,8 +8,8 @@ use jitter::{
 };
 use std::{
     collections::BTreeMap,
-    path::Path,
-    process::Command,
+    io::{BufRead, BufReader},
+    process::{Command, Stdio},
     sync::{
         Arc, LazyLock,
         atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed},
@@ -53,7 +53,14 @@ impl jitter::Codegen for C {
         let dir = tempfile::tempdir()?;
         let (source_path, object) = (dir.path().join("f.c"), dir.path().join("f.o"));
         std::fs::write(&source_path, function.source())?;
-        let status = Command::new("cc")
+        let mut compiler = Command::new("cc");
+        // Linux's object format, with Apple's calls. It has no way to say where
+        // Apple's check of large frames is.
+        #[cfg(target_os = "macos")]
+        compiler
+            .args(["-target", "arm64-apple-macosx14-elf"])
+            .args(["-fno-stack-check", "-fno-common"]);
+        let status = compiler
             .args(["-c", "-O1", "-fPIC", "-fno-stack-protector", "-o"])
             .args([&object, &source_path])
             .status()?;
@@ -261,22 +268,39 @@ fn a_later_compiler_takes_the_objects_of_an_earlier_one() -> Result<()> {
     Ok(())
 }
 
-/// How many processes a worker has forked that still run.
-fn children(parent: u32) -> Result<usize> {
-    let of_parent = |status: String| {
+/// The processes that a worker has forked and that still run.
+#[cfg(target_os = "macos")]
+fn children(parent: u32) -> Result<Vec<u32>> {
+    let found = Command::new("pgrep")
+        .args(["-P", &parent.to_string()])
+        .output()?;
+    let found = String::from_utf8(found.stdout)?;
+    Ok(found.lines().map(str::parse).collect::<Result<_, _>>()?)
+}
+
+/// The processes that a worker has forked and that still run.
+#[cfg(target_os = "linux")]
+fn children(parent: u32) -> Result<Vec<u32>> {
+    let of_parent = |process: std::fs::DirEntry| {
+        let status = std::fs::read_to_string(process.path().join("status")).ok()?;
         let mut lines = status.lines().filter_map(|l| l.strip_prefix("PPid:"));
-        lines.any(|id| id.trim() == parent.to_string())
+        let ours = lines.any(|id| id.trim() == parent.to_string());
+        ours.then(|| process.file_name().to_str()?.parse().ok())?
     };
     Ok(std::fs::read_dir("/proc")?
         .flatten()
-        .filter_map(|p| std::fs::read_to_string(p.path().join("status")).ok())
-        .filter(|status| of_parent(status.clone()))
-        .count())
+        .filter_map(of_parent)
+        .collect())
+}
+
+fn exists(process: u32) -> bool {
+    // SAFETY: Only asks whether there is such a process.
+    unsafe { libc::kill(process as i32, 0) == 0 }
 }
 
 fn wait_children(parent: u32, n: usize) -> Result<()> {
     let started = Instant::now();
-    while children(parent)? != n {
+    while children(parent)?.len() != n {
         ensure!(started.elapsed() < Duration::from_secs(4), "not {n} runs");
         thread::sleep(Duration::from_millis(5));
     }
@@ -741,13 +765,32 @@ fn an_early_worker_serves_the_first_image() -> Result<()> {
     Ok(())
 }
 
+/// What a process has open as this descriptor.
+fn open_file(pid: u32, fd: u32) -> Result<String> {
+    if cfg!(target_os = "linux") {
+        let to = std::fs::read_link(format!("/proc/{pid}/fd/{fd}"))?;
+        return Ok(to.display().to_string());
+    }
+    let (pid, fd) = (pid.to_string(), fd.to_string());
+    let found = Command::new("/usr/sbin/lsof")
+        .args(["-a", "-p", &pid, "-d", &fd, "-Fn"])
+        .output()?;
+    let found = String::from_utf8(found.stdout)?;
+    let name = found.lines().find_map(|line| line.strip_prefix('n'));
+    Ok(name.unwrap_or_default().to_string())
+}
+
 #[test]
 fn a_run_writes_its_errors_where_its_host_does_and_the_worker_keeps_no_stream() -> Result<()> {
-    use std::os::unix::fs::MetadataExt;
     // `fstat`, without the C library
     let source = "unsigned long jitter_body_inode(unsigned long fd) {
         unsigned long stat[18], result;
-    #ifdef __aarch64__
+    #ifdef __APPLE__
+        register unsigned long x0 __asm__(\"x0\") = fd, x16 __asm__(\"x16\") = 339;
+        register unsigned long *x1 __asm__(\"x1\") = stat;
+        __asm__ volatile(\"svc #0x80\" : \"+r\"(x0) : \"r\"(x1), \"r\"(x16) : \"memory\", \"cc\");
+        result = x0;
+    #elif defined(__aarch64__)
         register unsigned long x0 __asm__(\"x0\") = fd, x8 __asm__(\"x8\") = 80;
         register unsigned long *x1 __asm__(\"x1\") = stat;
         __asm__ volatile(\"svc #0\" : \"+r\"(x0) : \"r\"(x1), \"r\"(x8) : \"memory\");
@@ -760,11 +803,10 @@ fn a_run_writes_its_errors_where_its_host_does_and_the_worker_keeps_no_stream() 
     }";
     let program = Fixture::new(&[("inode", source)])?;
     let (image, _) = factory().prepare(&c_client()?, program, &[])?;
-    let host = std::fs::metadata("/proc/self/fd/2")?.ino();
+    let host = rustix::fs::fstat(std::io::stderr())?.st_ino;
     assert_eq!(image.run("inode", 2, BUDGET)?.value, host);
     for stream in 0..3 {
-        let to = std::fs::read_link(format!("/proc/{}/fd/{stream}", image.pid()))?;
-        assert_eq!(to, Path::new("/dev/null"));
+        assert_eq!(open_file(image.pid(), stream)?, "/dev/null");
     }
     Ok(())
 }
@@ -777,12 +819,8 @@ fn a_worker_that_died_is_replaced() -> Result<()> {
     let (image, _) = factory.prepare(&client, program.clone(), &[])?;
     assert_eq!(image.run("main", 1, BUDGET)?.value, 2);
     let pid = image.pid();
-    assert!(
-        Command::new("kill")
-            .args(["-9", &pid.to_string()])
-            .status()?
-            .success()
-    );
+    // SAFETY: Ends the worker, a process of this test.
+    assert_eq!(unsafe { libc::kill(pid as i32, libc::SIGKILL) }, 0);
     while image.is_live() {
         thread::sleep(Duration::from_millis(1));
     }
@@ -791,7 +829,67 @@ fn a_worker_that_died_is_replaced() -> Result<()> {
     assert!(!worker.reused && image.pid() != pid);
     assert_eq!(image.run("main", 1, BUDGET)?.value, 2);
     drop((image, factory));
-    assert!(!Path::new(&format!("/proc/{pid}")).exists());
+    assert!(!exists(pid));
+    Ok(())
+}
+
+const ENDLESS: &str = "unsigned long jitter_body_main(unsigned long x) { for (;;) {} }";
+
+#[test]
+fn a_run_ends_with_its_worker() -> Result<()> {
+    let program = Fixture::new(&[("main", ENDLESS)])?;
+    let (image, _) = factory().prepare(&c_client()?, program, &["main".into()])?;
+    thread::scope(|scope| {
+        let started = Instant::now();
+        let run = scope.spawn(|| image.run("main", 0, BUDGET));
+        wait_children(image.pid(), 1)?;
+        // SAFETY: Ends the worker, a process of this test.
+        assert_eq!(unsafe { libc::kill(image.pid() as i32, libc::SIGKILL) }, 0);
+        let e = run.join().unwrap().unwrap_err();
+        assert!(!e.is::<TestTimeout>(), "{e:#}");
+        ensure!(started.elapsed() < BUDGET / 2, "it went on");
+        Ok(())
+    })
+}
+
+/// This test starts itself as a compiler that runs something without an end.
+#[test]
+fn no_process_outlives_a_compiler_that_is_killed() -> Result<()> {
+    const COMPILER: &str = "JITTER_TEST_COMPILER";
+    const NAME: &str = "no_process_outlives_a_compiler_that_is_killed";
+    if std::env::var_os(COMPILER).is_some() {
+        let program = Fixture::new(&[("main", ENDLESS)])?;
+        let (image, _) = factory().prepare(&c_client()?, program, &["main".into()])?;
+        println!("\nworker {}", image.pid());
+        image.run("main", 0, BUDGET)?;
+    }
+    let mut compiler = Command::new(std::env::current_exe()?)
+        .args(["--exact", NAME, "--nocapture"])
+        .env(COMPILER, "")
+        .stdout(Stdio::piped())
+        .spawn()?;
+    let lines = BufReader::new(compiler.stdout.take().unwrap()).lines();
+    let worker = lines
+        .map_while(Result::ok)
+        .find_map(|line| line.strip_prefix("worker ")?.parse().ok());
+    let worker = worker.context("no worker")?;
+    wait_children(worker, 1)?;
+    let run = children(worker)?[0];
+    assert!(exists(worker) && exists(run));
+    compiler.kill()?;
+    compiler.wait()?;
+    let started = Instant::now();
+    while exists(worker) || exists(run) {
+        if started.elapsed() > BUDGET / 2 {
+            // SAFETY: Ends the two processes that should have ended.
+            unsafe {
+                libc::kill(worker as i32, libc::SIGKILL);
+                libc::kill(run as i32, libc::SIGKILL);
+            }
+            bail!("a process outlived the compiler");
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
     Ok(())
 }
 
@@ -800,7 +898,7 @@ struct BadResolver;
 impl Revision for BadResolver {
     fn resolve(&self, name: &str) -> Result<Option<Function>> {
         if name == "slow" {
-            thread::sleep(Duration::from_millis(30));
+            thread::sleep(Duration::from_millis(400));
             return Function::new(name, b"add 9".as_slice().into(), [0; 32]).map(Some);
         }
         Function::new("wrong", b"add 9".as_slice().into(), [0; 32]).map(Some)
@@ -816,7 +914,7 @@ fn a_program_that_answers_wrongly_or_late_is_contained() -> Result<()> {
     let (bad, _) = factory.prepare(&client, snapshot, &[])?;
     let e = bad.run("main", 1, BUDGET).unwrap_err();
     assert!(e.to_string().contains("wrong"), "{e:#}");
-    let short = Duration::from_millis(15);
+    let short = Duration::from_millis(200);
     let e = bad.run("slow", 1, short).unwrap_err();
     assert!(e.is::<TestTimeout>(), "{e:#}");
     // but what it waited for is there for the next
@@ -908,6 +1006,31 @@ fn a_whole_program_runs_without_its_compiler() -> Result<()> {
             assert_eq!(exit_code(whole, n), expected as i32);
         }
     }
+    Ok(())
+}
+
+#[test]
+fn a_whole_program_has_storage_of_no_bytes() -> Result<()> {
+    let main = "typedef unsigned long u;
+        extern const u *const jitter_data_table[2]; extern const u jitter_data_none[];
+        u jitter_body_main(u n) {
+            return (jitter_data_table[0] == jitter_data_none) + *jitter_data_table[1] + n;
+        }";
+    let mut program = Fixture::new(&[("main", main)])?;
+    let mut table = Initializer::new(8, vec![0; 16], vec![]);
+    table.data = vec![(0, "none".into()), (8, "some".into())];
+    for (name, storage) in [
+        ("none", Initializer::new(8, vec![], vec![])),
+        (
+            "some",
+            Initializer::new(8, vec![40, 0, 0, 0, 0, 0, 0, 0], vec![]),
+        ),
+        ("table", table),
+    ] {
+        program.initialized.insert(name.into(), storage.into());
+    }
+    let linked = Linked::new(&factory(), &c_client()?, program, "main", 1)?;
+    assert_eq!(exit_code(&linked.whole()?, 1), 42);
     Ok(())
 }
 
