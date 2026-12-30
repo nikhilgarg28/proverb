@@ -534,3 +534,40 @@ parameter count and constructor arity of the declared byte interface.
 The combined client with a generic tail, a text tail, a repeated field,
 an enum with a writer, empty payloads and the vector recast checked
 and replayed in the source-to-Core harness.
+
+### 2026-12-30, the compatibility premise
+
+At `98f1370e` a route no longer changes a `coerces` premise into
+its side conditions. It supplies a fact for this argument only, or
+an implication from the remaining conditions, using the same path
+as `takes` and `returns`. A caller may also supply the declared fact.
+For example, the previous release emitted `True.intro` for the call
+of a function requiring just `coerces<u32, Id>()`. It accepted that
+term on replay. The new regression checks that exported Core has a
+proof of the stated compatibility and that restoring `True.intro`
+fails at the call.
+
+There is an important restriction on this rule. The law of a
+structural route is a particular proposition. A definition named
+`coerces` must not get to choose what it means. The
+[Lean interface](../lean/Proverb/CoreSpec/PartsContract.lean)
+specifies the formulas over their binders, the opaque relations, the
+existential constructor and the two checked bridge theorems for list
+operations. The compiler checks the interface once per immutable
+program and worker. It records reads of the transparent definitions
+even when that check is shared. Changing the implementation of an
+opaque theorem does not change the statement used here.
+
+Run `lake env lean --run PartsContractMain.lean` in `lean/` to check
+both generated inputs, or append `--write` to regenerate. A change to
+the privileged formulas needs review of this interface and its
+justification. The strategy and the proofs that consume the facts can
+change independently. This is a compatibility boundary. It does not
+prove that every machine transition implements those laws.
+
+The interface matched the actual 32-bit and 64-bit stored libraries
+in the standalone experiment. Both rejected a width swap and changes
+to all eleven memory definitions. Thirteen focused Core tests passed.
+At `d8785f10` matching a supplied fact compares the complete application.
+Nine focused tests passed, including one that changes each hidden
+argument in turn. The integrated release checks remain outstanding.
