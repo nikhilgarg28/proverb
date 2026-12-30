@@ -5,6 +5,12 @@ only the current rules; the history lives here.
 
 ## 2026-12-30
 
+### Const parameters of any plain type in the core (RFC 0211, accepted)
+
+- A const argument in the core is a finished value of the parameter's type, such as `true`, `'x'` or a text, or a const parameter
+  (`core.syntax.const.arg`). Two are the same when they are equal part by part (`core.check.const.arg`).
+- The type of a const parameter may not lead back to the declaration that has the parameter (`types.param.const`).
+
 ### Constants need no declaration in the core (RFC 0210, accepted)
 
 - A constant with parameters is a logic fn and a function in the core, and so is a constant of a trait
