@@ -2,7 +2,8 @@ import Proverb.CoreSpec.Export
 import Proverb.ProofLibrary
 
 /-! The shipped standard library carries stand-ins for erased proofs.
-Replay the full proof export before checking bodies that use those declarations. -/
+Replay the full proof export before checking bodies that use those declarations.
+This trial runs the executable `checkFn`; its soundness against `CoreStage.Valid` is unproved. -/
 
 open Lean Proverb.CoreSpec.Kernel
 

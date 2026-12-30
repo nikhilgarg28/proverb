@@ -7,7 +7,7 @@ namespace Reference.Shared.VerdictTool
 open Lean
 
 inductive Phase where
-  | typing | typingValid | source | lower | core | experiment | breakPlan
+  | typing | typingValid | source | lower | core | experiment | breakPlan | contradictionPlan
 
 def phaseOf : String → Option Phase
   | "typing" => some .typing
@@ -17,6 +17,7 @@ def phaseOf : String → Option Phase
   | "core" => some .core
   | "experiment" => some .experiment
   | "break-plan" => some .breakPlan
+  | "contradiction-plan" => some .contradictionPlan
   | _ => none
 
 structure Result where
@@ -38,7 +39,7 @@ def runPhase (phase : Phase) (p : Input) : Result :=
       let t ← typing p
       source logic (sourceRules logic) t : Build _).run allRules Work.done)
   | .lower => collect (program logic search p)
-  | .core | .experiment | .breakPlan =>
+  | .core | .experiment | .breakPlan | .contradictionPlan =>
     let w := program logic search p
     collect w (checkedCore p w)
 
@@ -63,6 +64,13 @@ def resultFor (phase : Phase) (kinds : Array String) (tokens : Array Bool) (j : 
   | .ok inputs =>
     if let .breakPlan := phase then
       return Json.mkObj [("name",toJson name),("split",toJson (inputs.any Sample.hasSplitBreak))]
+    if let .contradictionPlan := phase then
+      let rejected := inputs.filterMap fun p =>
+        match (program Sample.logic Sample.search p).result with
+        | .reject node => some (Sample.contradictoryHole p node)
+        | _ => none
+      return Json.mkObj [("name",toJson name),
+        ("contradictory",toJson (!rejected.isEmpty && rejected.all id))]
     if let .experiment := phase then
       let variants := inputs.flatMap Sample.admissionVariants |>.map fun (label, v) =>
         (label,verdictJson (Sample.checkedStatus v))
@@ -109,7 +117,7 @@ end Reference.Shared.VerdictTool
 
 def main (args : List String) : IO UInt32 := do
   let [name,input,output] := args | do
-    IO.eprintln "usage: FinishVerdictMain typing|typing-valid|source|lower|core|experiment input.json output.json"
+    IO.eprintln "usage: FinishVerdictMain typing|typing-valid|source|lower|core|experiment|break-plan|contradiction-plan input.json output.json"
     return 2
   let some phase := Reference.Shared.VerdictTool.phaseOf name | do
     IO.eprintln s!"unknown phase {name}"

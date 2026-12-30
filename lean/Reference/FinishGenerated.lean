@@ -20,6 +20,19 @@ private def indexedSites (p : String) (live : List String) : Plan Term SortOf â†
   | .loop _ _ body next => indexedSites (p ++ ".body") live body ++ indexedSites (p ++ ".next") live next
   | _ => []
 
+/-- Identify a contradictory-arm difference at the rejected indexed proof
+hole itself, using the guard snapshots actually in scope there. -/
+def contradictoryHole (input : Input) (node : Node) : Bool := Id.run do
+  if node.stage != .lower || node.rule != "elab.hole" then return false
+  let .accept p := ((typing input).run allRules Work.done).result | return false
+  let .accept plan := ((source logic (sourceRules logic) p).run allRules Work.done).result | return false
+  return (indexedSites "body" (headerNames p.header) plan).any fun site =>
+    let facts := site.call.before.logic
+    ([".left", ".right", ".apart"].any fun suffix => node.site == site.path ++ suffix) &&
+      facts.any fun (_, fact) => match fact with
+        | .arm guard "true" => (lookup facts (.arm guard "false")).isSome
+        | _ => false
+
 private partial def renameIndexed (posts : List String) (name : String) :
     Body Term SortOf â†’ StateM Nat (Body Term SortOf)
   | .var x ty (.assign (.loc place) (.call f args ls written apart) (.endE ended rest)) => do

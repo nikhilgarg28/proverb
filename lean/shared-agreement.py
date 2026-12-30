@@ -393,6 +393,25 @@ def recognize_split_breaks(trees, work, rows):
             candidates[row["name"]]["reason"] = "Drop value split across break exits"
 
 
+def recognize_contradictory_holes(trees, work, rows):
+    candidates = {
+        row["name"]: row for row in rows if row["result"] == "different"
+        and row["model"] == "reject" and row["detail"] == ["elab.hole"]
+        and row["compiler"]["driver"]["verdict"] == "accept"
+    }
+    if not candidates:
+        return
+    exported = json.loads(trees.read_text())
+    exported["cases"] = [case for case in exported["cases"] if case["name"] in candidates]
+    input_path = work / "contradiction-input.json"
+    input_path.write_text(json.dumps(exported))
+    result = model_verdicts(input_path, work / "contradiction-result.json", "contradiction-plan")
+    for row in result["cases"]:
+        if row.get("contradictory"):
+            candidates[row["name"]]["result"] = "known-difference"
+            candidates[row["name"]]["reason"] = "Opposite facts for one guard at a rejected hole"
+
+
 def evaluate(args, work, cases):
     directory = work / "cases"
     directory.mkdir(exist_ok=True)
@@ -427,14 +446,19 @@ def evaluate(args, work, cases):
             "compiler": seen, "result": category(front, verdict, seen), "isolated": isolated,
         })
     recognize_split_breaks(trees, work, rows)
+    recognize_contradictory_holes(trees, work, rows)
     return directory, rows, outcome["checkParts"]
+
+
+def heartbeat_timeout(detail):
+    return detail.startswith("(deterministic) timeout at ") and "maximum number of heartbeats" in detail
 
 
 def certify(rows, work, seed, limit, jobs):
     pool = [row["name"] for row in rows if row["model"] == "accept"]
     names = random.Random(seed).sample(pool, min(limit, len(pool)))
     if not names:
-        return [], {}
+        return [], {}, {}
     exported = json.loads((work / "trees.json").read_text())
     by_name = {case["name"]: case for case in exported["cases"]}
     exported["cases"] = [by_name[name] for name in names]
@@ -461,22 +485,27 @@ def certify(rows, work, seed, limit, jobs):
                 continue
             index = (message.get("pos") or {}).get("line", 0) - len(tests) - 1
             detail = str(message.get("data", "Lean certificate failed"))
-            if 0 <= index < len(batch):
-                failures.setdefault(batch[index], detail)
-            else:
-                return dict.fromkeys(batch, detail)
+            if not 0 <= index < len(batch):
+                return {}, dict.fromkeys(batch, detail)
+            previous = failures.get(batch[index])
+            if previous is None or heartbeat_timeout(previous):
+                failures[batch[index]] = detail
         if result.returncode and not failures:
             detail = result.stderr.strip() or f"Lean exited with status {result.returncode}"
-            return dict.fromkeys(batch, detail)
-        return failures
+            return {}, dict.fromkeys(batch, detail)
+        timeouts = {name: detail for name, detail in failures.items() if heartbeat_timeout(detail)}
+        return timeouts, {name: detail for name, detail in failures.items() if name not in timeouts}
 
     with ThreadPoolExecutor(max_workers=min(jobs, 4)) as pool:
-        failures = {name: why for batch in pool.map(check, range(0, len(names), 10)) for name, why in batch.items()}
-    return [name for name in names if name not in failures], failures
+        timeouts, failures = {}, {}
+        for batch_timeouts, batch_failures in pool.map(check, range(0, len(names), 10)):
+            timeouts.update(batch_timeouts)
+            failures.update(batch_failures)
+    return [name for name in names if name not in failures and name not in timeouts], timeouts, failures
 
 
 def difference(row):
-    return row["result"], row["model"], tuple(row["detail"]), row["compiler"]["verdict"]
+    return row["result"], row["model"], tuple(row["detail"]), row["compiler"]["verdict"], row.get("reason")
 
 
 def format_source(args, source):
@@ -580,10 +609,14 @@ def main():
             summary = {"seed": args.seed, "seconds": elapsed, "counts": counts, "structures": shapes,
                        "accepted": accepted, "checks": check_counts,
                        "alternates": alternate_counts, "cases": rows}
-            first = next((n for n, row in enumerate(rows, 1) if row["result"] == "known-difference"), None)
-            if first is not None:
-                print(f"Drop split across break exits: found at program {first}", flush=True)
-            summary["first_known_difference"] = first
+            first = {}
+            for n, row in enumerate(rows, 1):
+                if row["result"] == "known-difference":
+                    first.setdefault(row["reason"], n)
+            for reason, n in first.items():
+                print(f"{reason}: found at program {n}", flush=True)
+            summary["first_known_difference"] = min(first.values(), default=None)
+            summary["first_known_difference_by_cause"] = first
             failed = any(counts.get(k, 0) for k in ("different", "core-refusal", "unavailable"))
             failed |= any(verdict in ("core-refusal", "rewrite-error") for _, verdict in alternates)
             if args.mutations:
@@ -594,16 +627,20 @@ def main():
                 failed |= any(result["outcome"] != "detected" for result in mutations.values())
             cert_start = time.monotonic()
             try:
-                verified, refusals = certify(rows, work, args.seed, args.certificates, args.jobs)
+                verified, timeouts, refusals = certify(rows, work, args.seed, args.certificates, args.jobs)
             except subprocess.CalledProcessError as error:
                 summary["certificate_error"] = str(error)
                 failed = True
             else:
                 cert_seconds = round(time.monotonic() - cert_start, 2)
-                print(f"{len(verified)} Core certificates in {cert_seconds}s", flush=True)
+                print(f"{len(verified)} Core certificates, {len(timeouts)} heartbeat timeouts, "
+                      f"{len(refusals)} failures in {cert_seconds}s", flush=True)
                 summary["certificates"] = verified
                 summary["certificate_seconds"] = cert_seconds
+                summary["certificate_timeouts"] = timeouts
                 summary["certificate_failures"] = refusals
+                for name, why in timeouts.items():
+                    print(f'{name}: heartbeat timeout: {why.splitlines()[0]}', flush=True)
                 for name, why in refusals.items():
                     print(f'{name}: {why.splitlines()[0]}', flush=True)
                 failed |= bool(refusals)
