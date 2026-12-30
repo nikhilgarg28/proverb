@@ -115,6 +115,9 @@ pub struct AdtSig {
     /// that only foreign code makes (`foreign.object.foreign`)
     #[serde(default)]
     pub foreign_object: bool,
+    /// A foreign object with no `trusted` claim, which stays on its thread
+    /// (`foreign.thread.object`).
+    pub tied: bool,
     pub item: ItemId,
     pub kind: AdtKind,
     /// declared `struct Name(T, ..);`, with fields `0`, `1`, ..
@@ -5175,6 +5178,7 @@ fn data(
         AdtSig {
             foreign: decl.child(K::Extern).is_some(),
             foreign_object,
+            tied: foreign_object && decl.child(K::TrustedNote).is_none(),
             item: id,
             kind,
             tuple: decl.child(K::TupleFieldList).is_some(),

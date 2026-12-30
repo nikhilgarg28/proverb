@@ -16643,8 +16643,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
             Some("is a logic function")
         } else if f.owner.is_some() || f.trait_owner.is_some() {
             Some("is a member, and only a function declared on its own gives an address here")
-        } else if ext && (decl.child(K::Needs).is_some() || decl.child(K::Gives).is_some()) {
-            Some("has a `needs` or a `gives`, and an `extern fn` pointer has none")
+        } else if ext && decl.child(K::Gives).is_some() {
+            Some("has a `gives`, and an `extern fn` pointer has none")
         } else if f.ret_mode != Mode::Val {
             Some("returns a place, not a value")
         } else if f.generics.iter().any(|g| g.kind != GenericKind::Type) {
