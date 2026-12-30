@@ -6,6 +6,8 @@ struct Tag<; a: Nat> { b: bool }
 
 struct Same { a: bool, b: bool, c: bool, same: Eq.{1} Bool a b }
 
+struct Merged<A: ?Discard, B: ?Discard> { %left: A, %right: B }
+
 #[plain]
 struct Abort { _seal: () }
 
@@ -62,7 +64,23 @@ fn check(x: bool; h: Eq.{1} Bool x Bool.true) -> (result: val bool);
 
 fn order(t: &mut (bool, bool)) -> (result: val bool; pf: Eq.{1} Bool final t.0 t.1);
 
+fn order_inner(t: &mut (bool, (bool, bool))) -> (result: val bool; pf: Eq.{1} Bool final t.1.0 t.0);
+
+fn order_same(t: &mut (bool, bool, Eq.{1} Bool #1 #0)) -> (result: val bool);
+
 fn first_of(t: &(bool, bool)) -> (result: val bool; pf: Eq.{1} Bool result t.0);
+
+fn either(m: &mut Merged<bool, bool>) -> (result: val bool; pf: Eq.{1} Bool final m.%left m.%right);
+
+fn either_and(m: &mut Merged<bool, bool>, n: &mut bool) -> (result: val bool);
+
+fn either_pairs(m: &mut (Merged<bool, bool>, Merged<bool, bool>)) -> (result: val bool);
+
+fn both_of(m: &Merged<bool, bool>) -> (result: val bool; pf: Eq.{1} Bool result m.%right);
+
+fn flip(b: &mut bool) -> (result: val bool; pf: Eq.{1} Bool final b b);
+
+fn any_of<T: ?Discard>(t: &T) -> (result: val bool);
 
 fn takes_true<; p: True>() -> (result: val bool);
 
@@ -111,34 +129,34 @@ fn model_is<T: Copy; k: T::model>(x: T; is: Eq.{1} T::model (T::model_of x) k) -
     return (20u8)
 }
 
-fn known(x: u8; is: Eq.{1} (PSigma.{1, 0} Nat u8.fits) x @0ee91c26) -> (result: val u8) {
+fn known(x: u8; is: Eq.{1} (PSigma.{1, 0} Nat u8.fits) x @fd2a629c) -> (result: val u8) {
     return (copy x)
 }
 
-fn byte_at(h: static u8; is: Eq.{1} (PSigma.{1, 0} Nat u8.fits) h @0ee91c26) -> (result: val u8) {
+fn byte_at(h: static u8; is: Eq.{1} (PSigma.{1, 0} Nat u8.fits) h @fd2a629c) -> (result: val u8) {
     var r: u8;
     hold p = get<u8>(copy h) -> (same);
     var x: u8;
     x := copy p;
-    r := known(copy x; Eq.rec.{0, 1} (PSigma.{1, 0} Nat u8.fits) %0 (fun _: PSigma.{1, 0} Nat u8.fits => fun _: Eq.{1} (PSigma.{1, 0} Nat u8.fits) %0 #0 => (_: @236e8814) -> Eq.{1} (PSigma.{1, 0} Nat u8.fits) %0 @0ee91c26) (fun _: Eq.{1} (PSigma.{1, 0} Nat u8.fits) %0 @0ee91c26 => #0) h same is);
+    r := known(copy x; Eq.rec.{0, 1} (PSigma.{1, 0} Nat u8.fits) %0 (fun _: PSigma.{1, 0} Nat u8.fits => fun _: Eq.{1} (PSigma.{1, 0} Nat u8.fits) %0 #0 => (_: @3acacf32) -> Eq.{1} (PSigma.{1, 0} Nat u8.fits) %0 @fd2a629c) (fun _: Eq.{1} (PSigma.{1, 0} Nat u8.fits) %0 @fd2a629c => #0) h same is);
     release p;
     return (copy r)
 }
 
-fn high_at(h: static Limits; is: Eq.{1} (PSigma.{1, 0} Nat u8.fits) h.high @0ee91c26) -> (result: val u8) {
+fn high_at(h: static Limits; is: Eq.{1} (PSigma.{1, 0} Nat u8.fits) h.high @fd2a629c) -> (result: val u8) {
     var r: u8;
     hold p = get<Limits>(copy h) -> (same);
     var x: u8;
     x := copy p.high;
-    r := known(copy x; Eq.rec.{0, 1} Snap(Limits) %0 (fun _: Snap(Limits) => fun _: Eq.{1} Snap(Limits) %0 #0 => (_: @235bdfc0) -> Eq.{1} (PSigma.{1, 0} Nat u8.fits) %0.high @0ee91c26) (fun _: Eq.{1} (PSigma.{1, 0} Nat u8.fits) %0.high @0ee91c26 => #0) h same is);
+    r := known(copy x; Eq.rec.{0, 1} Snap(Limits) %0 (fun _: Snap(Limits) => fun _: Eq.{1} Snap(Limits) %0 #0 => (_: @7c689dee) -> Eq.{1} (PSigma.{1, 0} Nat u8.fits) %0.high @fd2a629c) (fun _: Eq.{1} (PSigma.{1, 0} Nat u8.fits) %0.high @fd2a629c => #0) h same is);
     release p;
     return (copy r)
 }
 
-fn second_of(h: static [u8]; is: Nat.le 2 (List.length (PSigma.{1, 0} Nat u8.fits) (PSigma.fst.{1, 0} (List (PSigma.{1, 0} Nat u8.fits)) @cdb62999 h))) -> (result: val u8) {
+fn second_of(h: static [u8]; is: Nat.le 2 (List.length.{1} (PSigma.{1, 0} Nat u8.fits) (PSigma.fst.{1, 0} (List.{1} (PSigma.{1, 0} Nat u8.fits)) @3647149f h))) -> (result: val u8) {
     var x: u8;
     hold p = get<[u8]>(copy h) -> (same);
-    x := copy p[1u64; Eq.rec.{0, 1} @f1c25a55 %0 (fun _: @f1c25a55 => fun _: Eq.{1} @f1c25a55 %0 #0 => (_: @7964bdf3) -> Nat.le 2 (List.length (PSigma.{1, 0} Nat u8.fits) (PSigma.fst.{1, 0} (List (PSigma.{1, 0} Nat u8.fits)) @cdb62999 %0))) (fun _: Nat.le 2 (List.length (PSigma.{1, 0} Nat u8.fits) (PSigma.fst.{1, 0} (List (PSigma.{1, 0} Nat u8.fits)) @cdb62999 %0)) => #0) h same is];
+    x := copy p[1u64; Eq.rec.{0, 1} @a477e8b0 %0 (fun _: @a477e8b0 => fun _: Eq.{1} @a477e8b0 %0 #0 => (_: @5a71a4b2) -> Nat.le 2 (List.length.{1} (PSigma.{1, 0} Nat u8.fits) (PSigma.fst.{1, 0} (List.{1} (PSigma.{1, 0} Nat u8.fits)) @3647149f %0))) (fun _: Nat.le 2 (List.length.{1} (PSigma.{1, 0} Nat u8.fits) (PSigma.fst.{1, 0} (List.{1} (PSigma.{1, 0} Nat u8.fits)) @3647149f %0)) => #0) h same is];
     release p;
     return (copy x)
 }
@@ -149,14 +167,11 @@ fn main() -> (result: val u8) {
     return (0u8)
 }
 
-@9b1b4ca2 := fun _: Nat.le 20 (Nat.add 20 #0) => Nat.le.step 20 (Nat.add 20 #1) #0
-@c7663101 := fun _: Nat => @9b1b4ca2
-@d6314aca := Nat.rec.{0} (fun _: Nat => Nat.le 20 (Nat.add 20 #0)) (Nat.le.refl 20) @c7663101 235
-@0ee91c26 := PSigma.mk.{1, 0} Nat u8.fits 20 @d6314aca
-@236e8814 := Eq.{1} (PSigma.{1, 0} Nat u8.fits) #1 @0ee91c26
-@235bdfc0 := Eq.{1} (PSigma.{1, 0} Nat u8.fits) #1.high @0ee91c26
-@cdb62999 := fun _: List (PSigma.{1, 0} Nat u8.fits) => u64.fits (List.length (PSigma.{1, 0} Nat u8.fits) #0)
-@f1c25a55 := PSigma.{1, 0} (List (PSigma.{1, 0} Nat u8.fits)) @cdb62999
-@fbec06c2 := PSigma.fst.{1, 0} (List (PSigma.{1, 0} Nat u8.fits)) @cdb62999 #1
-@16aef4ab := List.length (PSigma.{1, 0} Nat u8.fits) @fbec06c2
-@7964bdf3 := Nat.le 2 @16aef4ab
+@fd2a629c := PSigma.mk.{1, 0} Nat u8.fits 20 (Nat.ble.sound 20 255 (Eq.refl.{1} Bool Bool.true))
+@3acacf32 := Eq.{1} (PSigma.{1, 0} Nat u8.fits) #1 @fd2a629c
+@7c689dee := Eq.{1} (PSigma.{1, 0} Nat u8.fits) #1.high @fd2a629c
+@3647149f := fun _: List.{1} (PSigma.{1, 0} Nat u8.fits) => u64.fits (List.length.{1} (PSigma.{1, 0} Nat u8.fits) #0)
+@a477e8b0 := PSigma.{1, 0} (List.{1} (PSigma.{1, 0} Nat u8.fits)) @3647149f
+@16e5cff5 := PSigma.fst.{1, 0} (List.{1} (PSigma.{1, 0} Nat u8.fits)) @3647149f #1
+@11cfd21c := List.length.{1} (PSigma.{1, 0} Nat u8.fits) @16e5cff5
+@5a71a4b2 := Nat.le 2 @11cfd21c
