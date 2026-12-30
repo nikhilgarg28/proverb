@@ -1037,7 +1037,10 @@ fn callbacks_of(
                 Mode::Shr => ("borrows", format!("&{}", shown(t))),
                 Mode::Mut => ("borrows", format!("&mut {}", shown(t))),
             };
-            let why = format!("`{}` may call `{}`, so it {verb} `{what}` too", f.name, p.name);
+            let why = format!(
+                "`{}` may call `{}`, so it {verb} `{what}` too",
+                f.name, p.name
+            );
             return Some((p.span, why, "list it in the `needs` of the declaration"));
         }
     }
@@ -1067,7 +1070,9 @@ fn callback_entries(sigs: &Sigs, t: Ty, seen: &mut Vec<ItemId>, out: &mut Vec<(M
         }
     };
     match interner.global_kind(t) {
-        Kind::Lent(t, _) | Kind::Slice(t) | Kind::Array(t, _) => callback_entries(sigs, t, seen, out),
+        Kind::Lent(t, _) | Kind::Slice(t) | Kind::Array(t, _) => {
+            callback_entries(sigs, t, seen, out)
+        }
         Kind::Tuple(l) | Kind::Std(Std::Ptr, l) => all(l, seen, out),
         Kind::Adt(id, args) => {
             all(args, seen, out);
@@ -1121,13 +1126,16 @@ fn names_outside_entries(sigs: &Sigs, t: Ty, i: u32) -> bool {
 /// Whether `t` is a C object, or holds or points to one.
 fn holds_object(sigs: &Sigs, t: Ty) -> bool {
     let interner = &sigs.interner;
-    let any = |l| interner.global_list(l).iter().any(|&t| holds_object(sigs, t));
+    let any = |l| {
+        interner
+            .global_list(l)
+            .iter()
+            .any(|&t| holds_object(sigs, t))
+    };
     match interner.global_kind(t) {
         Kind::Lent(t, _) | Kind::Slice(t) | Kind::Array(t, _) => holds_object(sigs, t),
         Kind::Tuple(l) | Kind::Std(Std::Ptr, l) => any(l),
-        Kind::Adt(id, args) => {
-            sigs.adts.get(&id).is_some_and(|d| d.foreign_object) || any(args)
-        }
+        Kind::Adt(id, args) => sigs.adts.get(&id).is_some_and(|d| d.foreign_object) || any(args),
         _ => false,
     }
 }
@@ -1135,8 +1143,10 @@ fn holds_object(sigs: &Sigs, t: Ty) -> bool {
 /// Whether the generic parameter `i` of `f` is a thread's id.
 fn is_thread_id(reader: &Reader<'_>, sigs: &Sigs, f: &FnSig, i: usize) -> bool {
     let world = &reader.resolved().world;
-    let lang = |t| matches!(sigs.interner.global_kind(t), Kind::Adt(id, _)
-        if world.is_lang(id, "thread_id"));
+    let lang = |t| {
+        matches!(sigs.interner.global_kind(t), Kind::Adt(id, _)
+        if world.is_lang(id, "thread_id"))
+    };
     (f.generics[i].opaque_index).is_some_and(|id| world.is_lang(id, "thread_id"))
         || f.logical_tys.get(i).copied().flatten().is_some_and(lang)
 }
@@ -1151,8 +1161,10 @@ fn leaves_its_thread(
     bound: bool,
 ) -> Option<Ty> {
     let interner = &sigs.interner;
-    let lang = |t, name: &str| matches!(interner.global_kind(t), Kind::Adt(id, _)
-        if reader.resolved().world.is_lang(id, name));
+    let lang = |t, name: &str| {
+        matches!(interner.global_kind(t), Kind::Adt(id, _)
+        if reader.resolved().world.is_lang(id, name))
+    };
     let next = |t, bound| leaves_its_thread(reader, sigs, f, t, bound);
     match interner.global_kind(t) {
         Kind::Lent(t, _) => next(t, bound),
@@ -1197,8 +1209,10 @@ fn leaves_its_thread(
 /// function that C knows, and in that of each `extern fn` type there, which
 /// counts as a function of its own.
 pub(crate) fn thread_bound(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
-    let lang = |t, name: &str| matches!(sigs.interner.global_kind(t), Kind::Adt(id, _)
-        if reader.resolved().world.is_lang(id, name));
+    let lang = |t, name: &str| {
+        matches!(sigs.interner.global_kind(t), Kind::Adt(id, _)
+        if reader.resolved().world.is_lang(id, name))
+    };
     let mut errors = vec![];
     for (_, f) in sigs.fns.beside_image() {
         if f.logic || sigs.done(f.file) {

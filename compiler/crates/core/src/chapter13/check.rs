@@ -9042,10 +9042,10 @@ pub(super) fn foreign_value(
 /// nothing that a proof could use.
 fn foreign_right(p: &Program, t: &Ty) -> bool {
     matches!(t, Ty::Named { name, args, .. }
-        if args.is_empty()
-            && declared(&p.structs, name).is_some_and(|s| {
-                s.sealed.is_some() && empty_right(p, s)
-            }))
+    if args.is_empty()
+        && declared(&p.structs, name).is_some_and(|s| {
+            s.sealed.is_some() && empty_right(p, s)
+        }))
 }
 
 fn empty_right(p: &Program, s: &super::StructDecl) -> bool {
@@ -9278,9 +9278,7 @@ fn check_foreign(k: &Kernel<'_>, st: &mut Store, sig: &FnSig) -> Chk<()> {
     };
     if !sig.gives.is_empty() {
         let mut logic = sig.generic.clone();
-        logic.extend(
-            (sig.params.iter()).map(|(x, (_, t))| (x.clone(), k.snap(st, t))),
-        );
+        logic.extend((sig.params.iter()).map(|(x, (_, t))| (x.clone(), k.snap(st, t))));
         // what is lent with `&mut` has a value at the return, which `gives`
         // may name
         for (x, (m, t)) in &sig.params {
