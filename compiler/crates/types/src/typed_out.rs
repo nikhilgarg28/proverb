@@ -7556,7 +7556,8 @@ impl<'a> Emit<'a> {
             Kind::Adt(id, args) if Some(id) == stored => self.view.list(args)[1],
             _ => return unsupported(at, "a static whose storage is not a `Stored`"),
         };
-        if !matches!(self.view.kind(state), Kind::Tuple(parts) if self.view.list(parts).is_empty()) {
+        if !matches!(self.view.kind(state), Kind::Tuple(parts) if self.view.list(parts).is_empty())
+        {
             return unsupported(at, "a static whose storage has a state");
         }
         let (ty, unit) = (self.ty(at, storage)?, self.ty(at, state)?);

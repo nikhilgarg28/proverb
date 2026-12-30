@@ -1109,11 +1109,11 @@ use std::marker::{Global, Stored};
 use std::mem::Ptr;
 use std::perm::Globals;
 use std::sync::{Atomic, Relaxed};
-static NEXT: Atomic<u64> = 5;
+static NEXT: Atomic<u32> = 5;
 #[derive(!Discard)]
 pub struct Own { pub n: u32 }
-pub fn next() -> u64 needs(&Globals) { NEXT.fetch_add(1, Relaxed {}) }
-#[test] fn two() -> Result<(), u64> needs(Globals) {
+pub fn next() -> u32 needs(&Globals) { NEXT.fetch_add(1, Relaxed {}) }
+#[test] fn two() -> Result<(), u32> needs(Globals) {
     let first = next();
     Err(first.wrapping_mul(1000).wrapping_add(next()))
 }
@@ -1202,9 +1202,8 @@ pub fn both<T: Copy>(o: Outer<T>) -> (Outer<T>, Outer<T>) { (o, o) }
         ("shared", "Start = bool", "Start = u32", true),
         ("shared", "OWN: Own = 7", "OWN: Own = true", false),
         ("shared", "static OWN: Own = true;\n", "", true),
-        ("shared", "NEXT: Atomic<u64>", "NEXT: Atomic<u32>", false),
-        ("shared", "fn next() -> u64", "fn next() -> u32", false),
-        ("shared", "Result<(), u64>", "Result<(), u32>", true),
+        ("shared", "NEXT: Atomic<u32>", "NEXT: Atomic<u64>", false),
+        ("shared", "NEXT: Atomic<u64>", "NEXT: Atomic<u32>", true),
         ("shared", "static NEXT", "static mut NEXT", false),
         ("shared", "static mut NEXT", "static NEXT", true),
         ("copies", COPIED, NAME, false),

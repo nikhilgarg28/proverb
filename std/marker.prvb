@@ -17,6 +17,7 @@ pub use foundation::marker::{Drop, OneThread};
 pub trait Global {
     // What is written after `=`.
     type Start;
+
     // Where it is kept: a `Stored<Self::Start, T>`.
     type Storage;
 

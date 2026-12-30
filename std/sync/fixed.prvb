@@ -27,9 +27,7 @@ pub(crate) struct Fixed<T: Typed, a: Loc> {
     pub(crate) rest: Spent<a, n>,
     pub(crate) ticket: Receipt<a, n>,
     pub(crate) carved: @(rest.size() === layout_size<T>() && rest.count() === 1),
-    pub(crate) from: @(
-        ticket.issuer() === Malloc::id() && ticket.align() === rest.block_align()
-    ),
+    pub(crate) from: @(ticket.issuer() === Malloc::id() && ticket.align() === rest.block_align()),
 }
 
 #[attr(Lang { item: "static.fixed" })]
