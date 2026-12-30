@@ -1122,6 +1122,43 @@ impl AbstractSnapshots {
         })
     }
 
+    // Matching can refine a binder to a constructor applied to fresh
+    // payloads. Infer that application before the enclosing call, just
+    // as for a variable. Only a closed type can solve a type parameter.
+    fn argument_type(
+        &self,
+        k: &c::kernel::Kernel<'_>,
+        st: &mut Store,
+        arg: &mut Tm,
+        bound: &[Option<Tm>],
+    ) -> Option<Tm> {
+        if !has_loose(st, *arg) {
+            return k.type_of(st, &self.scope, arg).map(|p| p.0);
+        }
+        if bound.is_empty() {
+            return None;
+        }
+        match st.tm_view(*arg) {
+            View::Bound { i } => bound.iter().rev().nth(i as usize).copied().flatten(),
+            View::App { f, args } if matches!(st.tm_view(f), View::Const { .. }) => {
+                let args = st.args_items(args);
+                if let Some(t) = self.application(k, st, f, &args, bound) {
+                    *arg = t;
+                }
+                let (mut ty, _) = k.type_of(st, &self.scope, &f)?;
+                let View::App { args, .. } = st.tm_view(*arg) else {
+                    return None;
+                };
+                for a in st.args_items(args) {
+                    let (_, body) = pi(st, ty)?;
+                    ty = instantiate(st, body, a);
+                }
+                (!has_loose(st, ty)).then_some(ty)
+            }
+            _ => None,
+        }
+    }
+
     /// Re-infer a call's type arguments from its public arguments. Match
     /// the formal domains by position. Replacing occurrences of the private
     /// type globally would also rewrite unrelated arguments of that type.
@@ -1131,14 +1168,14 @@ impl AbstractSnapshots {
         st: &mut Store,
         f: Tm,
         args: &[Tm],
-        bound: &[Tm],
-        depth: u32,
+        bound: &[Option<Tm>],
     ) -> Option<Tm> {
         let (mut signature, _) = k.type_of(st, &self.scope, &f)?;
         let rec = is_rec(st, f);
         let original = signature;
         let mut params = vec![];
         let mut positions = vec![];
+        let mut fixed = args.to_vec();
         for (i, &arg) in args.iter().enumerate() {
             let (domain, body) = pi(st, signature)?;
             let actual = if matches!(st.tm_view(domain), View::Sort { u: 1 }) {
@@ -1150,13 +1187,7 @@ impl AbstractSnapshots {
             } else {
                 if !params.is_empty()
                     && (!rec || i + 1 == args.len())
-                    && let Some(ty) = match st.tm_view(arg) {
-                        View::Bound { i } if i >= depth => {
-                            bound.iter().rev().nth((i - depth) as usize).copied()
-                        }
-                        _ if !has_loose(st, arg) => k.type_of(st, &self.scope, &arg).map(|p| p.0),
-                        _ => None,
-                    }
+                    && let Some(ty) = self.argument_type(k, st, &mut fixed[i], bound)
                 {
                     let ty = beta_head(st, ty);
                     let ty = self.snapshots.get(&arg).map_or(ty, |info| info.snapshot);
@@ -1193,33 +1224,35 @@ impl AbstractSnapshots {
                     }
                     first_order_match(st, domain, ty, &mut params);
                 }
-                arg
+                fixed[i]
             };
             signature = instantiate(st, body, actual);
         }
-        let mut fixed = args.to_vec();
         for (i, (_, ty)) in positions.into_iter().zip(params) {
             if let Some(ty) = ty {
                 fixed[i] = ty;
             }
         }
-        if rec && fixed != args {
+        if rec && (fixed != args || !bound.is_empty()) {
             // The recursor's last argument determines its parameters.
             // Re-instantiate the motive and branch domains from the
             // signature, leaving their result expressions untouched.
-            fn rebind(st: &mut Store, term: Tm, ty: Tm) -> Tm {
-                if let View::Lam { body, .. } = st.tm_view(term)
-                    && let Some((d, r)) = pi(st, ty)
-                {
-                    let body = rebind(st, body, r);
-                    return mk::lam(st, d, body);
-                }
-                term
-            }
             let mut ty = original;
-            for arg in &mut fixed {
-                let (domain, body) = pi(st, ty)?;
-                *arg = rebind(st, *arg, domain);
+            for (i, arg) in fixed.iter_mut().enumerate() {
+                let (mut expected, body) = pi(st, ty)?;
+                let mut domains = vec![];
+                let mut inner = *arg;
+                while let View::Lam { body, .. } = st.tm_view(inner)
+                    && let Some((d, r)) = pi(st, expected)
+                {
+                    domains.push(d);
+                    inner = body;
+                    expected = r;
+                }
+                if !domains.is_empty() || (!bound.is_empty() && i + 1 < args.len()) {
+                    inner = self.under_domains(k, st, inner, bound, &domains);
+                    *arg = lams(st, &domains, inner);
+                }
                 ty = instantiate(st, body, *arg);
             }
         }
@@ -1283,10 +1316,54 @@ impl AbstractSnapshots {
         }
     }
 
+    // A branch may itself eliminate any of the enclosing payloads.
+    // Keep their types by de Bruijn index, leaving gaps for intervening
+    // binders (e.g. an equation). Each descent visits a strict subterm.
+    fn under_domains(
+        &self,
+        k: &c::kernel::Kernel<'_>,
+        st: &mut Store,
+        body: Tm,
+        outer: &[Option<Tm>],
+        domains: &[Tm],
+    ) -> Tm {
+        let mut bound = outer.to_vec();
+        bound.extend(domains.iter().copied().map(Some));
+        let n = bound.len();
+        replace(st, body, &|_, _| false, &mut |st, x, depth| {
+            if !has_loose(st, x) {
+                return None;
+            }
+            bound.resize(n + depth as usize, None);
+            match st.tm_view(x) {
+                View::Cases { .. } => self.case(k, st, x, &bound),
+                View::App { f, args } if matches!(st.tm_view(f), View::Const { .. }) => {
+                    let args = st.args_items(args);
+                    if !is_rec(st, f)
+                        && !Self::type_arguments(st, &args)
+                        && !args
+                            .iter()
+                            .any(|&a| matches!(st.tm_view(a), View::Bound { .. }))
+                    {
+                        return None;
+                    }
+                    self.application(k, st, f, &args, &bound)
+                }
+                _ => None,
+            }
+        })
+    }
+
     // The scrutinee determines only the motive's input, the payload
     // binders and their constructor equations. Its result can be an
     // unrelated type identical to the private witness.
-    fn case(&self, k: &c::kernel::Kernel<'_>, st: &mut Store, case: Tm) -> Option<Tm> {
+    fn case(
+        &self,
+        k: &c::kernel::Kernel<'_>,
+        st: &mut Store,
+        case: Tm,
+        bound: &[Option<Tm>],
+    ) -> Option<Tm> {
         let View::Cases {
             s: old,
             t,
@@ -1300,7 +1377,10 @@ impl AbstractSnapshots {
         if self.models.contains_key(&case) {
             return Some(case);
         }
-        let ty = self.snapshot_type(t)?;
+        let ty = match st.tm_view(t) {
+            View::Bound { i } => bound.iter().rev().nth(i as usize).copied().flatten()?,
+            _ => self.snapshot_type(t)?,
+        };
         let View::ShapeTy { s } = st.tm_view(ty) else {
             return None;
         };
@@ -1337,17 +1417,10 @@ impl AbstractSnapshots {
                     {
                         Some(st.tm(View::Variant { s, v, values }))
                     }
-                    View::App { f, args }
-                        if matches!(st.tm_view(f), View::Const { .. })
-                            && Self::type_arguments(st, &st.args_items(args))
-                            && has_loose(st, x) =>
-                    {
-                        let args = st.args_items(args);
-                        self.application(k, st, f, &args, &domains, depth)
-                    }
                     _ => None,
                 },
             );
+            let body = self.under_domains(k, st, body, bound, &domains);
             *arm = lams(st, &domains, body);
         }
         Some(mk::cases(st, s, t, r, u, &arms))
@@ -1396,7 +1469,7 @@ impl AbstractSnapshots {
                     && (mapped != id || st.info(mapped).has_var())
                     && let View::App { f, args } = st.tm_view(Tm::from(mapped))
                     && matches!(st.tm_view(f), View::Const { .. })
-                    && let Some(call) = view.application(k, st, f, &st.args_items(args), &[], 0)
+                    && let Some(call) = view.application(k, st, f, &st.args_items(args), &[])
                 {
                     call.0
                 } else {
@@ -1407,7 +1480,9 @@ impl AbstractSnapshots {
             result
         }
         let t = Self::projected(k, st, t);
-        let t = replace(st, t, &|_, _| false, &mut |st, u, _| self.case(k, st, u));
+        let t = replace(st, t, &|_, _| false, &mut |st, u, _| {
+            self.case(k, st, u, &[])
+        });
         Tm::from(go(self, k, st, t.0, &mut FxMap::default()))
     }
 

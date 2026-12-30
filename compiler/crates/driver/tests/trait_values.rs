@@ -995,7 +995,59 @@ fn main() {}
         if hidden != "generic" {
             header.push_str(&format!("fn mk()->Some<|S:Copy|->S>{{{hidden}}}\nfn pair()->Some<|S:Copy|->(S,S)>{{({hidden},{hidden})}}\n"));
         }
+        // Generate nested eliminations separately from nested patterns.
+        // Each new match scrutinizes the preceding arm's bound variable.
         let mut valid = header.clone();
+        // Re-inspecting an outer binder after refinement can compile
+        // to a constructor application instead of a bare variable.
+        for (j, branches) in [
+            "Some(_) => match i {Some(_) => true,None => false}, None => false",
+            "Some(_) => true, None => match i {Some(_) => false, None => true}",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let m = format!("match o {{Some(i) => match i {{{branches}}},None => false}}");
+            valid.push_str(&format!(
+                "fn again{j}<T:Copy>(o:Option<Option<T>>)->(r:bool) gives(@(r==={m})) {{ {m} }}\n"
+            ));
+            valid.push_str(&caller(
+                110 + j,
+                &format!("let o=Some(Some(a));let r=again{j}(o);prove!(r==={m});"),
+            ));
+        }
+        let mut ty = String::from("T");
+        let mut value = String::from("a");
+        let mut claim = String::from("true");
+        for depth in 1..=4 {
+            ty = format!("Option<{ty}>");
+            value = format!("Some({value})");
+            claim = format!(
+                "match x{depth} {{ Some(x{}) => {claim}, None => false }}",
+                depth - 1
+            );
+            if depth == 1 {
+                continue;
+            }
+            let fun = format!(
+                "fn nested{depth}<T:Copy>(x{depth}:{ty})->(r:bool) gives(@(r==={claim})) {{ {claim} }}\n"
+            );
+            let call = format!("let x{depth}={value}; let r=nested{depth}(x{depth});");
+            valid.push_str(&fun);
+            valid.push_str(&caller(
+                100 + depth,
+                &format!("{call} prove!(r==={claim});"),
+            ));
+            let wrong = claim.replace("true", "false");
+            let invalid = caller(0, &format!("{call} prove!(r==={wrong});"));
+            w.write("main.prvb", format!("{header}{fun}{invalid}"));
+            let out = check_opaque(&w);
+            let err = String::from_utf8_lossy(&out.stderr);
+            assert!(
+                !out.status.success() && err.contains("P0312") && !err.contains("P09"),
+                "{hidden}, depth {depth}: {err}"
+            );
+        }
         let pair = if hidden == "generic" {
             "(a,c)"
         } else {
