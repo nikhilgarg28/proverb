@@ -146,9 +146,19 @@ pub fn implemented(imp: Node<'_>) -> Option<Node<'_>> {
     imp.children().filter(|c| is_type_node(c.kind())).last()
 }
 
-/// The implementation that `n` stands in.
+/// The implementation that `n` stands in. The search goes down from the whole
+/// file, so that it passes over each declaration before `n` in one step.
 pub(crate) fn around(n: Node<'_>) -> Option<Node<'_>> {
-    std::iter::successors(n.parent(), |n| n.parent()).find(|n| n.kind() == K::ImplItem)
+    let mut outer = n.file();
+    let mut found = None;
+    while outer.dense() < n.dense() {
+        if outer.kind() == K::ImplItem {
+            found = Some(outer);
+        }
+        let before = outer.children().take_while(|c| c.dense() <= n.dense());
+        outer = before.last()?;
+    }
+    found
 }
 
 /// The type that the path `Type::NAME` of `file` names a member of. `Self` is

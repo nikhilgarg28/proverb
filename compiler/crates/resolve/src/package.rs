@@ -1564,6 +1564,18 @@ fn collect(root: Node<'_>, text: &str, out: &mut Vec<(u32, ItemKind, bool)>) {
     }
 }
 
+fn written_in_blocks(declaration: Node<'_>) -> impl Iterator<Item = Node<'_>> {
+    let blocks = (declaration.subtree()).filter(|n| n.kind() == Kind::Block);
+    let items = blocks.flat_map(|block| block.children());
+    items.filter(|n| matches!(n.kind(), Kind::ConstItem | Kind::StaticItem))
+}
+
+/// Whether a block of a declaration declares a constant or a static
+/// (`const.local`).
+pub(crate) fn has_local_items(declaration: Node<'_>) -> bool {
+    written_in_blocks(declaration).next().is_some()
+}
+
 /// The constants and statics that the blocks of a declaration declare
 /// (`const.local`), in the order of the text.
 pub(crate) fn local_items(declaration: Node<'_>, text: &str) -> Vec<(u32, ItemKind)> {
@@ -1572,10 +1584,7 @@ pub(crate) fn local_items(declaration: Node<'_>, text: &str) -> Vec<(u32, ItemKi
     if !written.contains("const") && !written.contains("static") {
         return Vec::new();
     }
-    let blocks = (declaration.subtree()).filter(|n| n.kind() == Kind::Block);
-    let mut found: Vec<_> = blocks
-        .flat_map(|block| block.children())
-        .filter(|n| matches!(n.kind(), Kind::ConstItem | Kind::StaticItem))
+    let mut found: Vec<_> = written_in_blocks(declaration)
         .filter_map(|n| Some((n.index(), ItemKind::of(n.kind())?)))
         .collect();
     found.sort_unstable_by_key(|(node, _)| *node);
