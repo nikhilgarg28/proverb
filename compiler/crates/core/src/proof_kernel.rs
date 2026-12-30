@@ -452,6 +452,7 @@ impl Kernel {
         }
     }
 
+    #[track_caller]
     fn node(&self, id: Id) -> Node {
         match self.store.view(id) {
             View::Sort { level } => Node::Sort(level),
@@ -506,27 +507,36 @@ impl Kernel {
             value: self.numerals[i].clone().expect("just kept"),
         }))
     }
+    #[track_caller]
     fn mk_constant(&mut self, name: &str, levels: &[u32]) -> Id {
         let name = self.name(name);
         let levels = self.store.list(levels);
         self.intern(Node::Constant(name, levels))
     }
+    #[track_caller]
     fn levels(&self, l: List) -> Vec<u32> {
         self.store.items(l)
     }
+    #[track_caller]
     fn binders(&self, id: Id) -> u64 {
+        proverb_store::trace::put(std::panic::Location::caller(), proverb_store::trace::TABLE, &[id.0]);
         self.required_binders[id.0 as usize]
     }
+    #[track_caller]
     fn is_contextual(&self, id: Id) -> bool {
+        proverb_store::trace::put(std::panic::Location::caller(), proverb_store::trace::TABLE, &[id.0]);
         self.contextual[id.0 as usize].expect("a term the kernel has taken in")
     }
     /// Whether the kernel has taken `id` in: checked it and filled its
     /// tables.
+    #[track_caller]
     fn taken(&self, id: Id) -> bool {
+        proverb_store::trace::put(std::panic::Location::caller(), proverb_store::trace::TABLE, &[id.0]);
         self.contextual
             .get(id.0 as usize)
             .is_some_and(Option::is_some)
     }
+    #[track_caller]
     fn intern(&mut self, n: Node) -> Id {
         let view = match &n {
             Node::Sort(level) => View::Sort { level: *level },
@@ -935,6 +945,7 @@ impl Kernel {
     fn constant(&mut self, name: &str) -> Id {
         self.mk_constant(name, &[])
     }
+    #[track_caller]
     fn app(&mut self, f: Id, a: Id) -> Id {
         self.intern(Node::App(f, a))
     }

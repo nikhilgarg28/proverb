@@ -823,19 +823,19 @@ impl Base {
     fn node(&self, i: u32) -> Node {
         match self {
             Base::Frozen(f) => f.node(i),
-            Base::Sealed(s) => s.node(Id(i)),
+            Base::Sealed(s) => s.node_(Id(i)),
         }
     }
     fn info(&self, i: u32) -> Info {
         match self {
             Base::Frozen(f) => f.infos[i as usize],
-            Base::Sealed(s) => s.info(Id(i)),
+            Base::Sealed(s) => s.info_(Id(i)),
         }
     }
     fn name(&self, i: u32) -> &str {
         match self {
             Base::Frozen(f) => f.name(i),
-            Base::Sealed(s) => s.name(Sym(i)),
+            Base::Sealed(s) => s.name_(Sym(i)),
         }
     }
     fn list(&self, i: u32) -> Vec<u32> {
@@ -970,8 +970,13 @@ impl Store {
     }
 
     /// An empty store over the frozen store `base`.
+    #[track_caller]
     pub fn over(base: Arc<Frozen>) -> Store {
+        let serial = next_serial();
+        crate::trace::put(std::panic::Location::caller(), crate::trace::OVER, &[serial as u32, base.serial as u32, base.len(), 1]);
+        crate::trace::dump_frozen(base.serial, base.len(), |i| base.node(i), |i| base.infos[i as usize].0);
         Store {
+            serial,
             base_counts: base.counts(),
             frozen_nodes: base.len(),
             frozen: Some(base.clone()),
@@ -982,8 +987,12 @@ impl Store {
 
     /// An empty store over `base`, sealed: what `base` holds keeps its
     /// ids, and what this store adds is numbered after them.
+    #[track_caller]
     pub fn over_sealed(base: Arc<Store>) -> Store {
+        let serial = next_serial();
+        crate::trace::put(std::panic::Location::caller(), crate::trace::OVER, &[serial as u32, base.serial as u32, base.len(), 0]);
         Store {
+            serial,
             base_counts: base.counts(),
             frozen_nodes: base.frozen_nodes,
             frozen: base.frozen.clone(),
@@ -996,7 +1005,10 @@ impl Store {
     /// taken into it, so that a program edited all day long stands on a few
     /// layers and not on one for each edit. Every id keeps its meaning, and
     /// the lineage still names every layer.
+    #[track_caller]
     pub fn seal(mut self) -> Arc<Store> {
+        let at = std::panic::Location::caller();
+        let before = self.serial;
         while let Some(Base::Sealed(below)) = &self.base
             && below.size() < 4 * self.size()
         {
@@ -1014,6 +1026,7 @@ impl Store {
             self.serial = above.serial;
             self.append(above);
         }
+        crate::trace::put(at, crate::trace::SEAL, &[self.serial as u32, before as u32, self.base_counts.0, self.nodes.len() as u32]);
         Arc::new(self)
     }
 
@@ -1116,8 +1129,12 @@ impl Store {
     }
 
     /// The interned name `s`.
+    #[track_caller]
     pub fn sym(&mut self, s: &str) -> Sym {
-        if let Some(i) = self.find_name(s) {
+        let found = self.find_name(s);
+        let l = found.unwrap_or(self.base_counts.1 + self.names.len() as u32);
+        crate::trace::put(std::panic::Location::caller(), crate::trace::SYM, &[self.serial as u32, l, found.is_none() as u32]);
+        if let Some(i) = found {
             return Sym(i);
         }
         let i = self.base_counts.1 + self.names.len() as u32;
@@ -1126,7 +1143,12 @@ impl Store {
         Sym(i)
     }
 
+    #[track_caller]
     pub fn name(&self, s: Sym) -> &str {
+        crate::trace::put(std::panic::Location::caller(), crate::trace::NAME, &[self.serial as u32, s.0]);
+        self.name_(s)
+    }
+    fn name_(&self, s: Sym) -> &str {
         let (_, base, _) = self.base_counts;
         match &self.base {
             Some(b) if s.0 < base => b.name(s.0),
@@ -1135,8 +1157,14 @@ impl Store {
     }
 
     /// The interned list `items`.
+    #[track_caller]
     pub fn list(&mut self, items: &[u32]) -> List {
-        if let Some(i) = self.find_list(items) {
+        let found = self.find_list(items);
+        let l = found.unwrap_or(self.base_counts.2 + self.lists.len() as u32);
+        let mut w = vec![self.serial as u32, l, found.is_none() as u32, items.len() as u32];
+        w.extend(items);
+        crate::trace::put(std::panic::Location::caller(), crate::trace::LIST, &w);
+        if let Some(i) = found {
             return List(i);
         }
         let i = self.base_counts.2 + self.lists.len() as u32;
@@ -1145,7 +1173,12 @@ impl Store {
         List(i)
     }
 
+    #[track_caller]
     pub fn items(&self, l: List) -> Vec<u32> {
+        crate::trace::put(std::panic::Location::caller(), crate::trace::ITEMS, &[self.serial as u32, l.0]);
+        self.items_(l)
+    }
+    fn items_(&self, l: List) -> Vec<u32> {
         let (_, _, base) = self.base_counts;
         match &self.base {
             Some(b) if l.0 < base => b.list(l.0),
@@ -1158,6 +1191,7 @@ impl Store {
     /// # Panics
     /// When a part of `v` is not in the store: ids are only ever made by
     /// the store they are used with.
+    #[track_caller]
     pub fn mk(&mut self, v: View) -> Id {
         self.mk_node(v.node())
     }
@@ -1199,36 +1233,59 @@ impl Store {
     ///
     /// # Panics
     /// When an operand is not of its kind or not in the store.
+    #[track_caller]
     pub fn mk_node(&mut self, n: Node) -> Id {
+        let mut depth = 255u32;
+        let id = self.mk_node_(n, &mut depth);
+        crate::trace::put(std::panic::Location::caller(), crate::trace::MAKE, &[self.serial as u32, n.tag, n.ops[0], n.ops[1], n.ops[2], id.0, depth]);
+        id
+    }
+    fn mk_node_(&mut self, n: Node, depth: &mut u32) -> Id {
         assert!(self.fits(&n, false), "a part of a term from another store");
         debug_assert!(self.fits(&n, true), "a part of a term of the wrong sort");
         let (base, _, _) = self.base_counts;
         if let Some(i) = self.find_node(&n) {
+            *depth = self.depth_of(i);
             return Id(i);
         }
         let i = base + self.nodes.len() as u32;
-        let info = Info::of(&n, |c| self.info(Id(c)), |o| self.items(List(o)));
+        let info = Info::of(&n, |c| self.info_(Id(c)), |o| self.items_(List(o)));
         self.nodes.push(n);
         self.infos.push(info);
         self.index.insert(n, i);
         Id(i)
     }
 
+    fn depth_of(&self, i: u32) -> u32 {
+        if i >= self.base_counts.0 { return 0; }
+        match &self.base {
+            Some(Base::Sealed(b)) => 1 + b.depth_of(i),
+            Some(Base::Frozen(_)) => 100,
+            None => 0,
+        }
+    }
     /// The head of kernel term `id`.
     ///
     /// # Panics
     /// When `id` is a Core node: the kernel is only given its own terms.
+    #[track_caller]
     pub fn view(&self, id: Id) -> View {
-        self.kernel_view(id).expect("a kernel term")
+        match self.kernel_view(id) { Some(v) => v, None => panic!("a kernel term") }
     }
 
     /// The head of `id` if it is a node of a kernel term's tag.
+    #[track_caller]
     pub fn kernel_view(&self, id: Id) -> Option<View> {
         View::of(self.node(id))
     }
 
     /// What the term `id` holds.
+    #[track_caller]
     pub fn info(&self, id: Id) -> Info {
+        crate::trace::put(std::panic::Location::caller(), crate::trace::INFO, &[self.serial as u32, id.0]);
+        self.info_(id)
+    }
+    fn info_(&self, id: Id) -> Info {
         if id.0 < self.frozen_nodes
             && let Some(frozen) = &self.frozen
         {
@@ -1242,7 +1299,12 @@ impl Store {
     }
 
     /// The node of `id`.
+    #[track_caller]
     pub fn node(&self, id: Id) -> Node {
+        crate::trace::put(std::panic::Location::caller(), crate::trace::NODE, &[self.serial as u32, id.0]);
+        self.node_(id)
+    }
+    fn node_(&self, id: Id) -> Node {
         if id.0 < self.frozen_nodes
             && let Some(frozen) = &self.frozen
         {
@@ -1258,19 +1320,24 @@ impl Store {
     pub fn sort(&mut self, level: u32) -> Id {
         self.mk(View::Sort { level })
     }
+    #[track_caller]
     pub fn bound(&mut self, index: u32) -> Id {
         self.mk(View::Bound { index })
     }
+    #[track_caller]
     pub fn constant(&mut self, name: &str, levels: &[u32]) -> Id {
         let (name, levels) = (self.sym(name), self.list(levels));
         self.mk(View::Constant { name, levels })
     }
+    #[track_caller]
     pub fn app(&mut self, r#fn: Id, arg: Id) -> Id {
         self.mk(View::App { r#fn, arg })
     }
+    #[track_caller]
     pub fn lam(&mut self, domain: Id, body: Id) -> Id {
         self.mk(View::Lam { domain, body })
     }
+    #[track_caller]
     pub fn pi(&mut self, domain: Id, body: Id) -> Id {
         self.mk(View::Pi { domain, body })
     }
@@ -1282,6 +1349,7 @@ impl Store {
         })
     }
     /// The numeral `digits`, decimal digits as written.
+    #[track_caller]
     pub fn nat(&mut self, digits: &str) -> Id {
         assert!(numeral(digits), "a numeral as stored: {digits:?}");
         let value = self.sym(digits);
