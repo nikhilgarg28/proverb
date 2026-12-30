@@ -11,6 +11,9 @@ The runner uses local `qcargo run --release -p proverb-driver` for the compiler.
 use Cranelift by default. Proverb dev shares the generic body. Proverb release
 specializes it and changes the optimization setting and proof pass count.
 The two profiles provide separate baselines for comparison with later milestones.
+Cranelift IR confirmed that all three dev entries call the same two-argument
+body (type record and value address), and each release entry calls its own
+one-argument body.
 
 Each entry constructs an `Option` and calls the same generic `is_some` function.
 The existing C harness checks both variants and the timed checksum. Its loop
@@ -50,7 +53,11 @@ a 23.1 ms spread across five builds. Raw samples include the slow runs.
 ## Type layouts
 
 Each source probe ran once per profile on the same Mac and backend. Both
-profiles returned the same size/alignment in bytes. RFC columns are predictions
+profiles returned the same size/alignment in bytes. The source frontend on
+main rejects the name `Static` (P0100). For that row, the size and alignment
+intrinsics from the generated Chapter 13 composite-layout fixture were
+instantiated at `GOpt<Static<[u8]>>` in a scratch copy of Core. Cranelift object
+disassembly returned 24 and 8 in both profiles, one build per profile. RFC columns are predictions
 from the rule and its Python model. They include the declared `NonZero`
 spare value, which the build plan implements in milestone 3.
 
@@ -62,7 +69,7 @@ spare value, which the build plan implements in milestone 3.
 | `Option<char>` | 8/4 | 4/4 | 4/4 |
 | `Option<NonZero<u32>>` | 8/4 | 4/4 | 4/4 |
 | `Option<NonZero<u64>>` | 16/8 | 8/8 | 8/8 |
-| `Option<Static<[u8]>>` | 24/8 by core layout rule | 16/8 | 16/8 |
+| `Option<Static<[u8]>>` | 24/8 (Core probe) | 16/8 | 16/8 |
 | `Event` | 12/4 | 8/4 | 8/4 |
 | `Result<u32, Never>` | 8/4 | 4/4 | 4/4 |
 | `Padded` | 12/4 | 12/4 | 8/4 |
