@@ -42,6 +42,72 @@ structure Lens (src : Domain P S D lower caller A) (dst : Domain P S D lower cal
   align : S.Vs.align (lower src.ty) = S.Vs.align (lower dst.ty)
   encode : ∀ x, S.Vs.encode (src.point x).val = S.Vs.encode (dst.point (get x)).val
 
+/-- A codec writes uninitialized bytes only at holes. At every other
+position, including a pointer fragment, its output is forced by decoding.
+This is a law of each codec separately. -/
+def CanonicalImage (x : Endpoint P S D lower caller) : Prop :=
+  ∀ bs, x.admits bs → ∀ i : Nat, (S.Vs.encode x.val)[i]? = bs[i]? ∨
+    (S.Vs.encode x.val)[i]? = some AByte.uninit
+
+/-- Bidirectional acceptance gives the same stored image for two
+canonical codecs. One direction alone can forget initialized bytes. -/
+theorem canonical_eq {x y : Endpoint P S D lower caller}
+    (left : CanonicalImage x) (right : CanonicalImage y)
+    (forward : Transport x y) (reverse : Transport y x) :
+    S.Vs.encode x.val = S.Vs.encode y.val := by
+  apply List.ext_getElem?
+  intro i
+  rcases left _ reverse.read i with eq | hole
+  · exact eq
+  rcases right _ forward.read i with eq | other
+  · exact eq.symm
+  exact hole.trans other.symm
+
+/-- Keep the original owner fixed in the setter. Its range is the
+domain of this loan, including any logical history captured at entry. -/
+def editDomain (src : Domain P S D lower caller A) (read : A → B) (write : B → A) :
+    Domain P S D lower caller {x : A // write (read x) = x} where
+  ty := src.ty
+  point x := src.point x.val
+  fixed x := src.fixed x.val
+  exact _ _ h := Subtype.ext (src.exact _ _ h)
+
+/-- A caller can discharge the laws at just one owner. Replacing twice
+uses the original setter each time. No callback survives erasure. -/
+def wholeLens (read : A → B) (write : B → A)
+    (again : ∀ y, read (write y) = y)
+    (front : ∀ y, Transport (src.point (write y)) (dst.point y))
+    (back : ∀ y, Transport (dst.point y) (src.point (write y)))
+    (aligned : S.Vs.align (lower src.ty) = S.Vs.align (lower dst.ty))
+    (left : ∀ x, CanonicalImage (src.point x))
+    (right : ∀ y, CanonicalImage (dst.point y)) :
+    Lens (editDomain src read write) dst where
+  get x := read x.val
+  put _ y := ⟨write y, congrArg write (again y)⟩
+  getPut x := Subtype.ext x.property
+  putGet _ y := again y
+  putPut _ _ _ := rfl
+  view x := by
+    have h := front (read x.val)
+    rw [x.property] at h
+    exact h
+  back x := by
+    have h := back (read x.val)
+    rw [x.property] at h
+    exact h
+  align := aligned
+  encode x := by
+    have e := canonical_eq (left _) (right _) (front (read x.val)) (back (read x.val))
+    rw [x.property] at e
+    exact e
+
+theorem whole_entry (a : A) (read : A → B) (write : B → A)
+    (first : write (read a) = a) (again : ∀ y, read (write y) = y) :
+    ∃ y, a = write y ∧ ∀ z, a = write z → y = z := by
+  refine ⟨read a,first.symm,?_⟩
+  intro z h
+  exact (congrArg read h).trans (again z)
+
 /-- Canonical record storage. A store places each field at the next
 aligned offset and leaves the gap and final padding uninitialized.
 A read still has to tolerate every possible content of those holes. -/

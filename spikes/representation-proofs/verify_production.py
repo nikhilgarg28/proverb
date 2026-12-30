@@ -82,6 +82,8 @@ def mutants(tmp):
          "p.marks = []"),
         ("RecordProjection", "treatment f.ty ≠ .pure", "treatment f.ty = .data",
          "case cons.some.intact"),
+        ("WriteProjection", "right _ forward.read i", "right _ reverse.read i",
+         "Application type mismatch"),
         ("WriteProjection", "(join (S.gst (S.Vs.ghost v)) frame)", "frame",
          "S.gst (S.Vs.ghost (dst.point y).val)"),
         ("WriteProjection", "putPut : ∀ x y z, put (put x y) z = put x z",
