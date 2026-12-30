@@ -1,0 +1,13 @@
+{
+  "question": "Can an impossible arm bypass an implicit separation obligation by ending with unreachable?",
+  "spec": [
+    "elab.hole",
+    "logic.hole.fact"
+  ],
+  "rfc": "0202",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "fn run(d: bool, _xs: &mut [u32; 4], i: usize, j: usize)\n    needs(@(i < 4), @(j < 4))\n{\n    if d {\n        if d {} else {\n            unreachable(_)\n        }\n    }\n}\n"
+  }
+}

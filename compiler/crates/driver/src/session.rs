@@ -355,8 +355,19 @@ impl Target {
             unused: Default::default(),
         });
         live.session.start_from(input.logic.take());
+        // A session keeps functions in an order of its own.
+        let places = std::sync::OnceLock::new();
+        let written = |name: &str| {
+            let places = places.get_or_init(|| {
+                let places = source.origins.iter();
+                places
+                    .map(|o| (o.name.as_str(), (o.file, o.decl.0)))
+                    .collect::<std::collections::HashMap<_, _>>()
+            });
+            places.get(name).copied()
+        };
         let result = timings.measure("chapter13-check", || {
-            live.session.check_and_fill(st, program, threads)
+            (live.session).check_and_fill_written(st, program, threads, Some(&written))
         });
         loaded.settle_growth(timings, options.json)?;
         crate::build::compare_proofs(

@@ -7,7 +7,7 @@
 //! that matters to it.
 
 use proverb_core::chapter13 as c;
-use proverb_core::chapter13::snaps::{SnapDecl, field_names};
+use proverb_core::chapter13::snaps::{Eliminator, SnapDecl, eliminates, field_names};
 use proverb_core::chapter13::terms::{Terms, TmIds, View, mk};
 use proverb_core::layered::LayeredVec;
 use proverb_store::fx::FxMap;
@@ -59,6 +59,43 @@ pub(super) fn spine(st: &Store, t: Tm) -> Option<(&str, Vec<u32>, TmIds)> {
         View::Const { name, levels } => Some((st.name(name), st.items(levels).to_vec(), args)),
         _ => None,
     }
+}
+
+/// Case analysis into `Sort u` on a value of an inductive type: the type, how
+/// it is taken apart, the type's levels and the arguments.
+pub(super) fn elimination(
+    st: &Store,
+    t: Tm,
+    u: u32,
+) -> Option<(&str, Eliminator, Vec<u32>, TmIds)> {
+    let (name, levels, args) = spine(st, t)?;
+    let (ty, by) = eliminator(name, &levels, u)?;
+    Some((ty, by, by.own_levels(&levels)?.to_vec(), args))
+}
+
+/// Which type the constant `name` at `levels` takes a value of apart into
+/// `Sort u`, and how.
+pub(super) fn eliminator<'n>(
+    name: &'n str,
+    levels: &[u32],
+    u: u32,
+) -> Option<(&'n str, Eliminator)> {
+    let (ty, by) = Eliminator::read(name)?;
+    (into(name, by, levels) == Some(u)).then_some((ty, by))
+}
+
+/// The `u` of the `Sort u` that the constant `name` at `levels`, which is
+/// `by`, goes into.
+pub(super) fn into(name: &str, by: Eliminator, levels: &[u32]) -> Option<u32> {
+    match by.defined() {
+        true => name.chars().last()?.to_digit(10),
+        false => levels.last().copied(),
+    }
+}
+
+/// Whether `t` is case analysis on a value of an inductive type.
+pub(super) fn is_elimination(st: &Store, t: Tm) -> bool {
+    head_const(st, t).and_then(eliminates).is_some()
 }
 
 /// The name of the head constant of `t`.

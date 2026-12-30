@@ -912,7 +912,7 @@ impl<'a, 'k> Scope<'a, 'k> {
         let is_model = |a: &Tm| matches!(st.tm_view(*a), View::Model { .. });
         let (f, mut args) = mk::spine(st, t);
         let name = mk::as_const(st, f)?;
-        if !name.ends_with(".rec") || !args.iter().any(is_model) {
+        if c::snaps::eliminates(name).is_none() || !args.iter().any(is_model) {
             return None;
         }
         let of = Eliminator::named(self.k, st, name)?.of();
@@ -947,7 +947,7 @@ impl<'a, 'k> Scope<'a, 'k> {
             return Some(self.normal(st, value));
         }
         let (head, args) = spine(st, t)?;
-        let (number, field) = (head == "PSigma.fst", head.ends_with(".rec"));
+        let (number, field) = (head == "PSigma.fst", c::snaps::eliminates(head).is_some());
         if !number && !field {
             return None;
         }
@@ -1075,9 +1075,9 @@ pub(super) enum Eliminator<'p> {
     Part(usize),
     /// The field at a place of a struct's snapshot.
     Field(&'p c::snaps::SnapDecl, usize),
-    /// A match on a value of the type: its recursor, or for a snapshot type
-    /// that mentions itself (`cases`) a definition by that.
-    Match { of: &'p Inductive, cases: bool },
+    /// A match on a value of the type, whose cases may take what is known of
+    /// its parts.
+    Match { of: &'p Inductive, hypotheses: bool },
 }
 
 impl<'p> Eliminator<'p> {
@@ -1091,16 +1091,12 @@ impl<'p> Eliminator<'p> {
         {
             return Some(Self::Field(d, i));
         }
-        let cases = decl.filter(|d| d.cases_by(name)).map(|d| d.type_name());
-        let of = match &cases {
-            Some(name) => name,
-            None => name.strip_suffix(".rec")?,
-        };
+        let (of, by) = c::snaps::Eliminator::read(name)?;
         let of = k.inductive(of)?;
         // a type with indices is matched on after its value's
         (!indexed(of)).then_some(Self::Match {
             of,
-            cases: cases.is_some(),
+            hypotheses: by.hypotheses(),
         })
     }
 
@@ -1127,8 +1123,7 @@ fn indexed(ind: &Inductive) -> bool {
 /// `y`, and a recursor at a constructor of an inductive type of the program
 /// is that constructor's case at its fields (iota, which the kernel's
 /// conversion confirms). So is a field read from a struct's snapshot written
-/// out, and case analysis on a snapshot type that mentions itself, each by its
-/// definition.
+/// out, and case analysis that is a definition ([`c::snaps::Eliminator`]).
 /// `None` for a constructor with a field of the type itself, whose case
 /// also takes the recursor there.
 pub(super) fn projected(k: &c::kernel::Kernel<'_>, st: &mut Store, t: Tm) -> Option<Tm> {
@@ -1142,10 +1137,10 @@ pub(super) fn projected(k: &c::kernel::Kernel<'_>, st: &mut Store, t: Tm) -> Opt
         Eliminator::Field(d, i) => {
             (ctor == d.ctor("mk")).then(|| fields.get(d.params.len() + i).copied())??
         }
-        Eliminator::Match { of, cases } => {
+        Eliminator::Match { of, hypotheses } => {
             let j = of.ctors.iter().position(|c| c.name == ctor)?;
             let params = of.params as usize;
-            if fields.len() < params || !cases && recursive(of, j) {
+            if fields.len() < params || hypotheses && recursive(of, j) {
                 return None;
             }
             let mut case = args[params + 1 + j];

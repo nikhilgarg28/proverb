@@ -1,0 +1,16 @@
+{
+  "question": "Does moving a nested enum payload consume the enclosing tuple today?",
+  "spec": [
+    "values.match.move"
+  ],
+  "rfc": "0209",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "struct Guard {\n    n: u32,\n}\n\nimpl Drop for Guard {\n    type Needs = ();\n\n    type NeedsMut = ();\n\n    type Gives = ();\n\n    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}\n}\n\nstruct S {\n    a: Guard,\n    b: Guard,\n}\n\nfn consume(_r: Guard) {}\n\nfn whole(_p: S) {}\n\nenum One {\n    V(Guard, Guard),\n}\n\nfn f(p: (Guard, One)) {\n    match p {\n        (_, One::V(a, _)) => consume(a),\n    }\n    consume(p.0);\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "no longer available"
+  }
+}
