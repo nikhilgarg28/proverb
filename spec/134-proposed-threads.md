@@ -411,16 +411,20 @@ trait. A `Holding` and a `Taken` have no state and lead to every type.
 `Over` has an associated type `Of`, which is a tuple of types and no other type, and one proof: in
 every memory that the books accept with the state's stake, each value to which the stake *has a way*
 is of one of the types in `Of`. A stake has a way to a value that it owns (`corp.owns`), and to one
-that a deposit may own at a location that the stake owns (`mach.atomic.step`). The proof leaves out
-places for atomic steps, whose number or pointer leads to nothing.
+that is owned by a deposit which lies at a location that the stake owns (`mach.atomic.step`). A
+deposit `d` lies there if some `brings(l, v, d)` holds and `d` is a part of the other stakes that
+the books count beside this one. One that could lie there, but doesn't in this memory, gives no way.
+The proof leaves out places for atomic steps, whose number or pointer leads to nothing.
 
 A claim that leads to some type is taken to be
 
 - *shared*, so that several may own one value, unless its state implements `foundation::corp::Sole`.
-  Its proof is that no other stake that is valid together with this one has a way to the value;
+  Its proof is about every memory that the books accept with this stake, the stake of another claim
+  and the rest, which holds the deposits: no value has a way from both claims;
 - *open*, so that the value may change while it is lent with `&`, unless its Corp is `Exact`
   (`corp.send`) or its state implements `foundation::corp::Still`. The proof of that one is that the
-  value is the same in every memory that the books accept with the state's stake.
+  value is the same in every memory that the books accept with the state's stake and in which the
+  stake has a way to it.
 
 A permission that has a claim to memory as a part is no more than its parts here. Any other
 permission leads to each of its type arguments, neither shared nor open, since only trusted code
