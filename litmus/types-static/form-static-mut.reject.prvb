@@ -1,5 +1,5 @@
 //~ question: Does the name of a `static mut` form a handle?
-//~ spec: types.static.form
+//~ spec: types.static.form, core.check.static-addr, core.syntax.places
 //~ rfc: 0052
 
 static mut COUNT: u32 = 0;
