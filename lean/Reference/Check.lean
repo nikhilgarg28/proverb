@@ -7997,7 +7997,7 @@ def literalErrors (w : World) (a : Adt) : Array Nat := Id.run do
     (((f.child a.node list).map f.nodes).getD #[]).filter (f.kind · == part)
   let mut out := #[]
   for (fl, field) in (nodes "FieldList" "Field" ++ nodes "TupleFieldList" "TupleField").zip a.fields do
-    if field.logical || Queries.literalType w #[] field.ty == some false then out := out.push (f.line fl)
+    if field.logical && field.ty != .proof || Queries.literalType w #[] field.ty == some false then out := out.push (f.line fl)
   for (v, (_, payload)) in (nodes "VariantList" "Variant").zip a.variants do
     for t in payload do
       if Queries.literalType w #[] t == some false then out := out.push (f.line v)
