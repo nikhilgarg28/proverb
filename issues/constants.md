@@ -161,5 +161,9 @@ The owner accepted RFC 0138 and RFC 0148 together (23:31 UTC, [decision](../desi
 While constants in traits were built, the declaration that RFC 0138 adds to the core turned out not to
 be needed: a logic fn and a function say the same. Nikhil chose that on a card (15:46 UTC,
 [decision](../design/decisions/trait-constants-from-functions.md)).
-[RFC 0210](../design/rfcs/0210-constants-in-the-core.md) is the draft that records it. It also proposes to
-carry a const parameter of another type than `usize` as a hidden type.
+[RFC 0210](../design/rfcs/0210-constants-in-the-core.md) is the draft that records it.
+
+A fresh review of the first draft found that the plan to carry a const parameter of another type than
+`usize` as a hidden type can't express `Flag<C::WIDE>`. That part is out, and is designed together with
+`[u8; C::BLOCK]`. The review also found that a constant's model makes its trait one that carries laws. The draft
+says when it does.

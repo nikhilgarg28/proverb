@@ -606,11 +606,13 @@ fn one(t: &Tag<1>) {}                                 // accept: a function may 
 r[core.syntax.const.item]
 A constant is not a declaration of its own in the core
 ([RFC 0210](../design/rfcs/0210-constants-in-the-core.md)). One without
-parameters is its value, a constant term, and a function without parameters
-that gives it. One with parameters is an open logic fn that is its value,
-and a function that gives a value with that snapshot. A constant of a trait
-is such a pair of members, and an implementation gives both. Where it takes a
-default, its function calls the default's.
+parameters is a function without parameters that gives its value, and a use is
+that value: a scalar, a text, a tuple, an array, a repeated value, a struct, an
+enum or union variant, or a handle to static data. One with parameters is an open logic
+fn that is its value, its *model*, and a function that gives a value with that
+snapshot. A logical constant, or one that is a proof, is only a logic fn. A constant of
+a trait is such a pair of members, and an implementation gives both. Where it takes a default,
+its function calls the default's.
 
 ```
 open logic fn c.model<a..>() -> Snap<T> { t }
@@ -618,25 +620,15 @@ fn c<a..>() -> (r: T) gives(@(snap!(r) === c.model<a..>())) { t }
 ```
 
 r[core.check.const.item]
-The core checks these as it checks any logic fn, function and
-implementation, and the value of a constant without parameters where it is
-used, as it checks a literal. It takes nothing from the compiler's
-arithmetic. A constant of an abstract implementation is an opaque term of
-type `Snap<T>`. A constant with parameters is admitted in one order with the
-logic fns.
+The core checks these as it checks any logic fn, function and implementation,
+where the constant is declared. It takes nothing from the compiler's
+arithmetic: a value that stands at a use is checked there, as a literal is. A
+model names no constant of a known implementation, which has been replaced by
+its value or its model, so that it names only parameters and the constants of type
+parameters. A constant of an abstract implementation is an opaque term of
+type `Snap<T>`. Models are admitted in one order with the logic fns.
 
-r[core.syntax.const.param]
-A const parameter `const N: usize` is one of the core. A const parameter of
-another type `T` is a type parameter with a bound by which its argument
-stands for one value of type `T`. The argument for a value is an empty struct
-that the compiler declares, with the implementation that gives the value. Its
-name comes from `T` and the value, so that equal values have one struct and
-different values have different ones. No program can name the struct, the
-trait or their members, and no message shows them.
-
-```
-struct Flag<const ON: bool> {}
-fn on<const ON: bool>(f: &Flag<ON>) -> (r: bool) gives(@(r === ON)) { ON }      // accept
-fn off(f: &Flag<false>) {}
-fn bad(f: &Flag<true>) { off(&f) }                                              // reject: another value
-```
+`core.check.trait.acyclic` ([chapter 99](99-proposed-projected-bounds.md)), revised in one point: The
+model of a run-time constant of a trait is a logical member of the trait only if, in some
+implementation of it, a constant's model names a constant through an associated type of a type
+parameter, as `C::Unsigned::BITS` does.

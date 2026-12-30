@@ -1,0 +1,19 @@
+{
+  "question": "May an implementation be built from itself if a constant of its trait is read through an associated type?",
+  "spec": [
+    "core.check.trait.acyclic"
+  ],
+  "rfc": "0210",
+  "entry": "app",
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "itself"
+  },
+  "unparsed": {
+    "app/src/main.prvb": "a trait constant without a value awaits its grammar"
+  },
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "trait Int { const BITS: u32; type Unsigned: Int; }\nstruct Wide<C> { c: C }\nstruct X {}\nimpl<C: Int> Int for Wide<C> { const BITS: u32 = C::Unsigned::BITS / 2; type Unsigned = C; }\nimpl Int for X { const BITS: u32 = 0; type Unsigned = Wide<X>; }\nfn main() {}\n"
+  }
+}
