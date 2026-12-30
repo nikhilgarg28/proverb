@@ -1,0 +1,17 @@
+{
+  "question": "May the type of a const parameter need the struct with the parameter through a third type?",
+  "spec": [
+    "types.param.const",
+    "core.syntax.const.arg"
+  ],
+  "rfc": "0211",
+  "entry": "app",
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "cannot be the type of a const parameter"
+  },
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "use std::logical::{Equiv, PartialEquiv};\n#[derive(Copy, Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Literal, Structural)]\nenum Kind { Leaf, Node(Static<Mid>) }\n#[derive(Copy, Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Literal, Structural)]\nstruct Mid { tag: Tag<{ Kind::Leaf }> }\n#[derive(Copy, Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Literal, Structural)]\nstruct Tag<const K: Kind> {}\nfn main() {}\n"
+  }
+}

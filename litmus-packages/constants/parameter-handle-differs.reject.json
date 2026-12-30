@@ -1,0 +1,17 @@
+{
+  "question": "Are types with two different texts two types?",
+  "spec": [
+    "core.check.const.arg",
+    "types.arg.const.same"
+  ],
+  "rfc": "0211",
+  "entry": "app",
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "expected `Named<"
+  },
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "const A: Static<str> = \"north\";\nstruct Named<const NAME: Static<str>> {}\nconst C: Static<str> = \"south\";\nfn other(n: Named<A>) -> Named<C> { n }\nfn main() {}\n"
+  }
+}

@@ -76,10 +76,6 @@ pub(super) trait Visit<'a> {
                     els.iter().for_each(|b| self.block(b));
                 }
                 t::Stmt::Expr(e) => self.expr(e),
-                t::Stmt::Rewrite { from, to, proof } => {
-                    self.exprs([&**from, &**to]);
-                    self.exprs(proof.as_deref());
-                }
             }
         }
     }
