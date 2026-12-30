@@ -489,3 +489,48 @@ The four signed decoding programs increased the exported corpus from
 1,506 to 1,510. The earlier Rust tests still expected 1,506. Comparing
 the filenames against the control showed all four additions and no
 removals. The independent count was updated at `6be542ea`.
+
+### 2026-12-30, measuring the expanded compiler
+
+The corrected 1,510-program count passed all four comparisons with
+the exported model, including parallel checking. All 162 tests passed
+in the optimized Core test binary with debug assertions at `d1b84ec4`.
+The earlier unoptimized suite also hit its five-second let-chain
+limit under load. The identical binary passed that test in isolation
+in 2.86 seconds. No limit was changed.
+
+The intermediate compiler over `1d5c7807`, with the six-field reader
+fix, took 18.28% more median CPU than the RFC 0111 control on the
+1,000 different array lengths in 31 alternating pairs. Cachegrind
+counted 1,972,033,137 instructions against 1,772,649,958. The fixed
+array workload was 6.20% slower by CPU. Scalar moves were 2.71%
+slower, ordinary functions 5.28% faster and the derived reader 7.01%
+slower. These measurements predate the substitution, layout and
+result changes. They do not clear the 5% gate.
+
+At `2c9090c2` an argument's layout follows the same scope, store and
+evidence discipline as its exact type. Associated bindings keep their
+own normal form. One test requests the same array layout 100 times,
+then changes the count and then the store. The temporary introduction
+now extends the owned context in place and is removed before testing
+any alternative or checking the next argument.
+
+At `02db3034` element replay first tries to derive the empty list of
+obligations without constructing a value. A supplied relation, a
+guarded target or a slice count can force it to take the indexed path.
+Two controls require P0312 for an unproved target guard and for a
+generic caller with only the layout relation. A direct return with
+no proof arguments can omit the unused field equations for one final
+guarantee. The call still checks all its inputs, the declared guarantee
+and the freshness of its binder. The optimization requires identical
+concrete types and a direct move or copy of the local.
+
+At `e418a66e` the signed word reader compares the actual target-width
+codes by computation. In isolation the six distinct ordered pairs of
+the example proved the contradiction. Equating a tag with itself
+instead failed with P0312 at the disequality. The read-only derive
+still needs the integrated run. At `56466a2e` member lookup reads the
+parameter count and constructor arity of the declared byte interface.
+The combined client with a generic tail, a text tail, a repeated field,
+an enum with a writer, empty payloads and the vector recast checked
+and replayed in the source-to-Core harness.
