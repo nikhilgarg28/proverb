@@ -712,6 +712,7 @@ struct Emit<'a> {
     /// The language items among `paths` (`TypedDecl.langs`).
     langs: Vec<(t::PathId, String)>,
     opened_bodies: Vec<t::PathId>,
+    sized: Vec<t::PathId>,
     /// What finds the proof at each node, where it is not `check`
     /// (`TypedDecl.strategies`).
     strategies: BTreeMap<t::NodeId, t::Strategy>,
@@ -898,6 +899,7 @@ impl<'a> Emit<'a> {
             path_index: FastMap::default(),
             langs: Vec::new(),
             opened_bodies: Vec::new(),
+            sized: Vec::new(),
             bounded: Vec::new(),
             strategies: BTreeMap::new(),
             tys: Vec::new(),
@@ -955,6 +957,7 @@ impl<'a> Emit<'a> {
             lang,
             langs: self.langs,
             opened_bodies: self.opened_bodies,
+            sized: self.sized,
             strategies: self.strategies.into_iter().collect(),
             path,
             paths: self.paths,
@@ -3438,7 +3441,7 @@ impl<'a> Emit<'a> {
     fn unreachable_proof(&self, n: Node<'a>) -> Option<Node<'a>> {
         match n.kind() {
             k if proverb_syntax::identity::is_declaration(k) => return None,
-            K::ProveExpr | K::UnfoldExpr | K::RewriteStmt | K::SnapExpr | K::ModelExpr => {
+            K::ProveExpr | K::UnfoldExpr | K::SnapExpr | K::ModelExpr => {
                 return Some(n);
             }
             K::LetStmt if n.proof_annotation().is_some() => return Some(n),
@@ -3498,7 +3501,6 @@ impl<'a> Emit<'a> {
                         stmts.push(t::Stmt::Expr(self.value(inner)?));
                     }
                 }
-                K::RewriteStmt => stmts.push(self.rewrite_stmt(*s)?),
                 // a declaration in a block is a declaration of its own, with
                 // a tree of its own; it runs nothing here (`mod.names.block`)
                 K::FnItem
@@ -3545,34 +3547,6 @@ impl<'a> Emit<'a> {
             stmts,
             tail,
         })
-    }
-
-    /// `rewrite t => u by p;` (`logic.rewrite`): its parts are logical.
-    fn rewrite_stmt(&mut self, s: Node<'a>) -> R<t::Stmt> {
-        // the parts as type checking read them
-        let parts = crate::check::exprs(s);
-        let [from, to, ref proof @ ..] = parts[..] else {
-            return unsupported(s, "a rewrite with a side missing");
-        };
-        let was = std::mem::replace(&mut self.logic, true);
-        let out = (|| {
-            Ok(t::Stmt::Rewrite {
-                from: Box::new(self.term(from)?),
-                to: Box::new(self.term(to)?),
-                proof: match proof.first() {
-                    Some(&p) => Some(Box::new(match self.evidence(p)? {
-                        Evidence::Proof(term) => *term,
-                        Evidence::Strategy(strategy) => {
-                            self.found_by(p, strategy);
-                            self.open_proof(p)
-                        }
-                    })),
-                    None => None,
-                },
-            })
-        })();
-        self.logic = was;
-        out
     }
 
     fn let_stmt(&mut self, s: Node<'a>) -> R<t::Stmt> {
@@ -5274,6 +5248,17 @@ impl<'a> Emit<'a> {
                         crate::BuiltinOp::ArraySnapshots | crate::BuiltinOp::ArraySize,
                         _
                     ))
+                ) =>
+            {
+                let was = std::mem::replace(&mut self.logic, true);
+                let e = self.term(n);
+                self.logic = was;
+                return e;
+            }
+            K::CallExpr
+                if matches!(
+                    self.body.builtins.get(&n.index()),
+                    Some((crate::BuiltinOp::Size(_), _))
                 ) =>
             {
                 let was = std::mem::replace(&mut self.logic, true);

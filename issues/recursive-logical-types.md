@@ -60,3 +60,9 @@ Nikhil accepted RFC 0031 as proposed ("RFC 31 is good"), which takes the
 recommended option of every open question: R1 (a), R2 (a), R3 (a), R4 (a),
 R5 (a), R6 (a). The rules of chapter 33 are accepted and not yet
 implemented.
+
+### 2026-12-26
+
+The generated `size` and `size_by` are called `measure` and `measure_by`, and a
+member that the type declares with that name wins
+(design/decisions/measure-of-a-type-by-name.md).

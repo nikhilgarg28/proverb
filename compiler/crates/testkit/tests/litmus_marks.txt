@@ -677,7 +677,7 @@ logic-rewrite/equation-wrong-rewrite-variant-3.reject.prvb:4 P0200: wrong: repor
 logic-rewrite/equation-wrong-rewrite-variant-4.reject.prvb:5 P0200: reported
 logic-rewrite/equation-wrong-rewrite-variant-5.reject.prvb:5 P0200: reported
 logic-rewrite/equation-wrong-rewrite.reject.prvb:4 P0200: wrong: reports P0312
-logic-rewrite/rewrite-int-to-nat.reject.prvb:4 P0312: reported
+logic-rewrite/rewrite-int-to-nat.reject.prvb:8 P0312: reported
 logic-rewrite/snapshot-rewrite-dependent-fields-variant-2.reject.prvb:59 P0312: reported
 logic-unreachable/diverging-initializers-variant-2.reject.prvb:4 P0200: reported
 logic-unreachable/diverging-initializers-variant-3.reject.prvb:4 P0200: reported
@@ -708,7 +708,7 @@ machine/claim-stale-after-write.reject.prvb:103 P0312: reported
 machine/claim-swap-states.reject.prvb:21 P0313: wrong: reports P0100
 machine/claim-to-a-generic-function.reject.prvb:11 P0336: reported
 machine/claim-to-another-number.reject.prvb:64 P0312: reported
-machine/claim-to-another-type.reject.prvb:144 P0312: reported
+machine/claim-to-another-type.reject.prvb:142 P0312: reported
 machine/claim-with-question-mark.reject.prvb:11 P0336: reported
 machine/claim-without-invariant.reject.prvb:22 P0312: reported
 machine/claim-write-other-field.reject.prvb:103 P0312: reported
@@ -1249,6 +1249,7 @@ types-logical/generic-models-class-evidence-variant-2.reject.prvb:4 P0225: repor
 types-logical/generic-models-class-evidence.reject.prvb:4 P0225: reported
 types-logical/lifetime-indexed-record-model-variant-2.reject.prvb:22 P0200: reported
 types-logical/lifetime-indexed-record-model-variant-3.reject.prvb:12 P0312: reported
+types-logical/measure-needs-functions.reject.prvb:9 P0203: reported
 types-logical/model-family-bool-nat.reject.prvb:13 P0200: reported
 types-logical/model-forms-place-identity-variant-2.reject.prvb:4 P0202: reported
 types-logical/model-forms-place-identity-variant-3.reject.prvb:7 P0204: reported
@@ -1291,7 +1292,6 @@ types-logical/recursive-through-logic-fn.reject.prvb:9 P0239: stopped: P0111 on 
 types-logical/runtime-backing-returned-index.reject.prvb:4 P0100: reported
 types-logical/signed-models-variant-2.reject.prvb:4 P0312: reported
 types-logical/signed-models-variant-3.reject.prvb:4 P0200: reported
-types-logical/size-declared-by-source.reject.prvb:9 P0219: reported
 types-logical/snapshot-annotations.reject.prvb:5 P0225: reported
 types-logical/snapshot-grants-nothing.reject.prvb:11 P0200: not yet: a permission the compiler could not type
 types-logical/snapshot-not-runtime-result.reject.prvb:4 P0300: reported
@@ -1332,6 +1332,8 @@ types-param/runtime-type-not-logical-param.reject.prvb:5 P0225: reported
 types-primitive/unfixed-number-out-of-i32.reject.prvb:5 P0207: reported
 types-recursive/array-of-itself.reject.prvb:10 P0291: reported
 types-recursive/list-wrong-value.reject.prvb:11 P0312: reported
+types-recursive/measure-equation-of-private-fields.reject.prvb:9 P0204: reported
+types-recursive/measure-without-its-function.reject.prvb:12 P0203: reported
 types-recursive/proof-about-children.reject.prvb:12 P0291: reported
 types-recursive/proof-about-length.reject.prvb:14 P0291: reported
 types-recursive/recursion-without-measure.reject.prvb:14 P0312: not yet: a recursive call that is not structural

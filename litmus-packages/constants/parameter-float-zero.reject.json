@@ -1,0 +1,17 @@
+{
+  "question": "Are 0.0 and -0.0 two values as const arguments?",
+  "spec": [
+    "core.check.const.arg",
+    "types.arg.const.same"
+  ],
+  "rfc": "0211",
+  "entry": "app",
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "expected `S<"
+  },
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "use std::float::Total;\nstruct S<const X: Total<f64>> {}\nfn cast(s: S<{ Total(0.0) }>) -> S<{ Total(-0.0) }> { s }\nfn main() {}\n"
+  }
+}
