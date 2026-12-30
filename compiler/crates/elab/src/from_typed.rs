@@ -3541,11 +3541,7 @@ fn elaborate_with_reads(
             }
             Ok(Elaborated::Definitions(vec![definition], pending))
         }
-        t::DeclKind::Static {
-            ty,
-            mutable,
-            init,
-        } => Ok(Elaborated::Static(c::StaticDecl {
+        t::DeclKind::Static { ty, mutable, init } => Ok(Elaborated::Static(c::StaticDecl {
             name,
             ty: tys.ty(st, d.node, *ty)?,
             mutable: *mutable,

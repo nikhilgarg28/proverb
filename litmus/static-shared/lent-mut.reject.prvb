@@ -1,6 +1,5 @@
 //~ question: Can a shared global be lent with `&mut`?
 //~ spec: static.shared
-//~ rfc: 0134
 
 use std::perm::Globals;
 use std::sync::Atomic;

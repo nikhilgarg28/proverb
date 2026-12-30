@@ -1,6 +1,5 @@
 //~ question: Can a function use a shared global without saying so?
 //~ spec: static.shared.globals
-//~ rfc: 0134
 
 use std::sync::{Atomic, Relaxed};
 

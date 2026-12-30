@@ -1,6 +1,5 @@
 //~ question: Does a shared static start with a constant of the type `Start`?
 //~ spec: static.shared
-//~ rfc: 0134
 
 use std::sync::Atomic;
 

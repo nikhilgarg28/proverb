@@ -1,6 +1,5 @@
 //~ question: Can a shared global be ended by a method that takes it whole?
 //~ spec: static.shared
-//~ rfc: 0134
 
 use std::perm::Globals;
 use std::sync::Atomic;

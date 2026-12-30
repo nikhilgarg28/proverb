@@ -1,6 +1,5 @@
 //~ question: May an `impl` of `Global` keep its value in a form of its own?
 //~ spec: static.shared
-//~ rfc: 0134
 
 use std::marker::Global;
 

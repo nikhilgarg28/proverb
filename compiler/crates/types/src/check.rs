@@ -26,7 +26,8 @@ mod unused;
 pub(crate) mod usefulness;
 use crate::items::{
     AdtKind, AdtSig, Filled, FnId, FnSig, Generic, GenericKind, ImplId, Lower, Mode, Reader,
-    SharedParts, Sigs, TraitApplication, index_binding, is_type_node, last_args, last_segment, segments, std_name,
+    SharedParts, Sigs, TraitApplication, index_binding, is_type_node, last_args, last_segment,
+    segments, std_name,
 };
 use crate::ty::{
     FastMap, HIDDEN_COPY, HIDDEN_LINEAR, HIDDEN_LOCAL, HIDDEN_LOGICAL, IntTy, Interner, Kind, List,

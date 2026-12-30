@@ -5084,6 +5084,9 @@ impl Types<'_> {
 /// A `where` bound met in scope (`gen.trait.where`): the type parameter
 /// `a`, the trait `I` of its bound, the `where`'s index in `I` and the
 /// values of `I`'s interface's parameters at `a`.
+/// A field of a static's place: its shape, and the first variant of a union.
+type PlaceField = (c::ShapeTree, Option<String>);
+
 type WhereSource = (String, String, usize, Vec<c::TmTree>);
 
 /// The variable by which a field's type names an earlier field `f` of
@@ -8462,11 +8465,7 @@ impl Types<'_> {
 
     /// The shape of the type of a static's place and of each of its fields,
     /// with the first variant of one that is a union.
-    fn place_shape(
-        &self,
-        at: t::NodeId,
-        ty: t::TyId,
-    ) -> Option<(c::ShapeTree, Vec<(c::ShapeTree, Option<String>)>)> {
+    fn place_shape(&self, at: t::NodeId, ty: t::TyId) -> Option<(c::ShapeTree, Vec<PlaceField>)> {
         let s = self.snapshot_shape(at, ty).ok()?;
         let fields: Vec<_> = (self.env.fields_of(&s)?.into_iter())
             .map(|(_, field)| {

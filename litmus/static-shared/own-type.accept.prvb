@@ -1,6 +1,5 @@
 //~ question: May a type of a program be the type of a shared static?
 //~ spec: static.shared
-//~ rfc: 0134
 
 use std::marker::{Global, Stored};
 use std::perm::Globals;

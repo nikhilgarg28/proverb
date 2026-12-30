@@ -1,6 +1,5 @@
 //~ question: Does each part of a static struct, tuple or array have a handle of its own, reached by its name?
 //~ spec: static.shared
-//~ rfc: 0134
 
 use std::perm::Globals;
 use std::sync::{Atomic, Relaxed};

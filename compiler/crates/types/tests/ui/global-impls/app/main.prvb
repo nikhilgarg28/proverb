@@ -1,0 +1,47 @@
+// `static.shared`: an `impl` of `Global` keeps its value in a `Stored` of its
+// `Start`, and vouches for its `at` outside std.
+use std::marker::{Global, Stored};
+
+pub struct Bare {
+    pub n: u32,
+}
+
+impl Global for Bare {
+    type Start = u32;
+
+    type Storage = u32;
+
+    trusted "nothing is read"
+    fn at(place: Ptr<u32>) -> Bare {
+        Bare { n: 1 }
+    }
+}
+
+pub struct Other {
+    pub n: u32,
+}
+
+impl Global for Other {
+    type Start = u32;
+
+    type Storage = Stored<u8, ()>;
+
+    trusted "nothing is read"
+    fn at(place: Ptr<Stored<u8, ()>>) -> Other {
+        Other { n: 1 }
+    }
+}
+
+pub struct Silent {
+    pub n: u32,
+}
+
+impl Global for Silent {
+    type Start = u32;
+
+    type Storage = Stored<u32, ()>;
+
+    fn at(place: Ptr<Stored<u32, ()>>) -> Silent {
+        Silent { n: 1 }
+    }
+}

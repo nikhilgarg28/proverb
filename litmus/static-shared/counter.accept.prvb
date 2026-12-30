@@ -1,6 +1,5 @@
 //~ question: May any function count in one global, through its name, a reference or another function?
 //~ spec: static.shared
-//~ rfc: 0134
 
 use std::perm::Globals;
 use std::sync::{Atomic, Relaxed};

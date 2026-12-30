@@ -1,6 +1,5 @@
 //~ question: Can a program make a second handle to the storage of a shared type?
 //~ spec: static.shared
-//~ rfc: 0134
 
 use std::marker::{Global, Stored};
 use std::sync::Atomic;
