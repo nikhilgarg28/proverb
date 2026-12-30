@@ -324,3 +324,35 @@ existing checks for closing an open value. This does not yet expose
 arbitrary getter and setter certificates. The combined Foundation build
 and a client with two successive exclusive loans passed checking and
 replay. Execution on the backends is a separate test.
+
+### 2026-12-30, explicit structural proofs and the setter domain
+
+A supplied proof may have the type in the signature even when the
+structural comparison selects a different premise. Check that proof
+in the original caller scope. A proof that uses a local introduction
+still has to check against the goal for which that introduction was
+built. The driver case passes `coerces_back` directly and checks that
+changing just the result type rejects it. The array reader tests also
+refuse an absent layout guard and a zero-length witness for seventeen
+zero-sized elements.
+
+For a particular loan, fix the initial owner in the setter. Write
+`w(y) = put(original, y)`. The owner domain is the set of `x` such that
+`w(read(x)) = x`. The first law establishes membership for the actual
+owner. The second, `read(w(y)) = y` for every replacement, gives both
+closure and injectivity. Applying the same setter to the last replacement
+now yields the same answer after any number of intermediate edits.
+[The Lean construction](../lean/Proverb/CoreSpec/WriteProjection.lean)
+uses this domain for the existing lens and whole-value replacement
+theorem. No proof chooses a runtime address or a slice count.
+
+The replacement theorem needs equal store images. The definition of
+`CanonicalImage` states a condition on one codec at a time. For every
+accepted image each position of the encoding either agrees with that
+image or is uninitialized. Two-way acceptance then fixes both encodings
+point by point, including provenance. Dropping one direction fails the
+proof. This law still needs to be established for each admitted codec.
+The audit at `30209dc9` checked 78 public theorems and rejected 17
+mutations. The 22 representation packages and all 15 trusted-memory
+tests passed on the preceding driver. The structural run passed 41
+of 42 tests. Projecting a record returned by a quantified getter failed.
