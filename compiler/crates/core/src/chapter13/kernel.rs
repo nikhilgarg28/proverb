@@ -7753,10 +7753,23 @@ impl<'p> Kernel<'p> {
                 _ => false,
             };
         }
-        let snap = self.image(st, t);
-        std::iter::once(snap)
-            .chain(model)
-            .all(|a| self.sort_of(st, l, &a).is_some_and(|u| marked || u <= 1))
+        // Both images are checked in the same logical context. Use the
+        // shape already found above and lower the context only once.
+        let snap = match shape {
+            Some(s) => s.as_type(st),
+            None => self.image(st, t),
+        };
+        self.under(st, l, |scope, ids, env| {
+            for a in std::iter::once(snap).chain(model) {
+                let lowered = interned(ids, env, scope, a)?;
+                let level = env.sort_id_here(lowered)?;
+                if !marked && level > 1 {
+                    return Ok(false);
+                }
+            }
+            Ok(true)
+        })
+        .unwrap_or(false)
     }
 
     // An interface abstracts the model variables, in receiver, argument
