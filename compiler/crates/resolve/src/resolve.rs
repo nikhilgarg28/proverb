@@ -772,9 +772,9 @@ impl<'w> R<'w> {
                 Def::Planned(i) => ["Lifetime", "AllocId", "Addr", "Asset", "Bool"]
                     .contains(&PLANNED[i as usize].0),
                 Def::Local(l) => l.kind == LocalKind::Generic,
-                // `Self::Key` or `T::Key`: an associated type, never a
-                // trait, so a parameter it bounds is a value of it
-                Def::Member => true,
+                // `Self`, or `Self::Key` or `T::Key`, an associated type:
+                // never a trait, so a parameter it bounds is a value of it
+                Def::SelfType | Def::Member => true,
                 Def::Item(id) => {
                     let it = self.w.item(id);
                     if it.kind == ItemKind::Interface {
@@ -4104,6 +4104,24 @@ impl<'w> R<'w> {
                 // nowhere else (`types.tuple.dependent`)
                 let scope = self.locals.len();
                 self.params(n, LocalKind::Component);
+                self.leave(scope);
+            }
+            Kind::FnType => {
+                // only `gives` sees the names of the result (`fn.pointer`)
+                let mut arrow = false;
+                let (named, rest): (Vec<_>, Vec<_>) = n.children().partition(|c| {
+                    arrow |= c.kind() == Kind::Arrow;
+                    c.kind() == Kind::Gives
+                        || arrow && c.kind() == Kind::TupleType && c.child(Kind::Param).is_some()
+                });
+                rest.into_iter().for_each(|c| self.walk(c));
+                let scope = self.locals.len();
+                for c in named {
+                    match c.kind() {
+                        Kind::Gives => self.walk(c),
+                        _ => self.params(c, LocalKind::Component),
+                    }
+                }
                 self.leave(scope);
             }
             Kind::ProofType => {

@@ -265,9 +265,7 @@ fn parse_files(args: &[String]) -> ExitCode {
             *done[i].lock().unwrap() = Some(parse_file(file, tree, json));
         }
     };
-    let threads = std::thread::available_parallelism()
-        .map_or(1, |n| n.get())
-        .min(files.len());
+    let threads = proverb_work::workers(0).min(files.len());
     std::thread::scope(|scope| {
         for _ in 1..threads {
             scope.spawn(work);

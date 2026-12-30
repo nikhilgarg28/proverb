@@ -28,6 +28,38 @@ fn refused(st: &mut Store, p: &c::Program, reason: &str) {
 }
 
 #[test]
+fn data_declarations_share_a_single_type_namespace() {
+    let mut clean = cycle();
+    for group in ["fns", "bodies", "erasedFns"] {
+        clean[group] = json!([]);
+    }
+    let record = json!({"name":"Item","typeParams":[],"indices":[],"fields":[],"plain":true});
+    let choice = json!({"name":"Item","typeParams":[],"variants":[["Some",["bool"]]]});
+    let union = json!({"name":"Item","typeParams":[],"variants":[["Other",["char"]]],"union":true});
+    let declarations = [("structs", record), ("enums", choice), ("enums", union)];
+    for (left, a) in &declarations {
+        for (right, b) in &declarations {
+            let mut p = clean.clone();
+            p[*left].as_array_mut().unwrap().push(a.clone());
+            let mut distinct = b.clone();
+            distinct["name"] = json!("OtherModule::Item");
+            p[*right].as_array_mut().unwrap().push(distinct);
+            let mut st = c::new_store();
+            let program = read(&mut st, p.clone()).after(c::prelude());
+            c::check::check_program(&mut st, &program).unwrap();
+
+            *p[*right].as_array_mut().unwrap().last_mut().unwrap() = b.clone();
+            let mut st = c::new_store();
+            let program = read(&mut st, p).after(c::prelude());
+            let fail = c::check::check_program(&mut st, &program).unwrap_err();
+            assert_eq!(fail.rule.id(), "core.syntax.decls");
+            assert_eq!(fail.decl, "Item");
+            assert!(fail.detail.contains("duplicate type declaration"));
+        }
+    }
+}
+
+#[test]
 fn declaration_order_cannot_choose_the_signature_or_body() {
     let mut p = cycle();
     let mut other = p["fns"][0].clone();

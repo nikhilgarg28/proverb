@@ -41,7 +41,7 @@ fn main() -> u32 needs(Abort) {
     assert(saved == 9);
     before = 8;
     before |= reset(&mut before);
-    assert(before == 9);
+    assert(before == 1);
     assert(modulo_shift(63) == 2147483648);
     assert(ackermann(9) == 4093);
     assert(remainder(4294967295, 31) == 3);
@@ -205,16 +205,16 @@ fn checked_arithmetic_aborts_at_every_width() {
 }
 
 #[test]
-fn arithmetic_reads_the_left_operand_before_rhs_effects() {
+fn an_operator_runs_left_to_right_and_an_assignment_its_right_side_first() {
     for ty in ["u32", "i64", "usize"] {
         compare(
             &format!(
                 r#"
-fn reset(x: &mut {ty}) -> (r: {ty}) gives(@(r === 2)) {{ x = 100; 2 }}
+fn reset(x: &mut {ty}) -> (r: {ty}) gives(@(r === 2), @(final!(x) === 100)) {{ x = 100; 2 }}
 fn main() -> u32 needs(Abort) {{
   let mut x: {ty} = 40;
   assert(x + reset(&mut x) == 42);
-  x = 40; x += reset(&mut x); assert(x == 42);
+  x = 40; x += reset(&mut x); assert(x == 102);
   x = 1; assert(x < reset(&mut x));
   42
 }}

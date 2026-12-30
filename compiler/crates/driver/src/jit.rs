@@ -19,6 +19,7 @@ use proverb_codegen::{
 use proverb_erase::Linkage;
 use std::{
     collections::{BTreeMap, BTreeSet},
+    path::PathBuf,
     sync::{Arc, Mutex, OnceLock, atomic::Ordering},
     time::Duration,
 };
@@ -132,6 +133,29 @@ pub struct Resources {
     recipes: Mutex<BTreeMap<String, DataRecipe>>,
 }
 
+/// A path to the file that this process runs, even if another one takes its
+/// place.
+#[cfg(target_os = "linux")]
+fn executable() -> PathBuf {
+    "/proc/self/exe".into()
+}
+
+/// A path to the file that this process runs. It leads nowhere once another one
+/// took its place, so no worker is of another version.
+#[cfg(target_os = "macos")]
+fn executable() -> PathBuf {
+    use std::os::unix::fs::MetadataExt;
+    static FILE: OnceLock<PathBuf> = OnceLock::new();
+    let find = || {
+        let path = std::env::current_exe().unwrap_or_default();
+        match path.metadata() {
+            Ok(file) => format!("/.vol/{}/{}", file.dev(), file.ino()).into(),
+            Err(_) => path,
+        }
+    };
+    FILE.get_or_init(find).clone()
+}
+
 impl Default for Resources {
     fn default() -> Self {
         // A test can allocate what it could in an executable.
@@ -139,7 +163,7 @@ impl Default for Resources {
         Self {
             idle: Mutex::default(),
             last: Mutex::default(),
-            factory: ImageFactory::new("/proc/self/exe", MEMORY),
+            factory: ImageFactory::new(executable(), MEMORY),
             memory: Arc::default(),
             recipes: Mutex::default(),
         }
