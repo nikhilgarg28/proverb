@@ -227,7 +227,7 @@ function of `foundation::logical`:
 
 ```
 #[attr(Erase)]
-trusted fn witness<X: Logical + Copy>(p: X -> Prop, h: @(exists |x: X| p(x))) -> (x: X, is: @(p(x)))
+trusted fn witness<X: ?Send + Logical + Copy>(p: X -> Prop, h: @(exists |x: X| p(x))) -> (x: X, is: @(p(x)))
 ```
 
 The value is logical (`types.logical`), so what runs can't depend on it. Two calls may give

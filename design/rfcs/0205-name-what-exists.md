@@ -30,7 +30,7 @@ returns. So the program is stuck with a right that it can't use.
 ```proverb
 #[attr(Erase)]
 pub trusted "What is proven to exist can be named (`logic.choice`)"
-fn witness<X: Logical + Copy>(p: X -> Prop, h: @(exists |x: X| p(x))) -> (x: X, is: @(p(x)));
+fn witness<X: ?Send + Logical + Copy>(p: X -> Prop, h: @(exists |x: X| p(x))) -> (x: X, is: @(p(x)));
 ```
 
 ```proverb
@@ -44,7 +44,7 @@ fn half(n: Nat, even: @(exists |k: Nat| n === k + k)) -> (k: Nat, is: @(n === k 
 - The caller proves that a value exists. Without a proof the call is refused.
 - `x` is logical, so it is erased. No code that runs can use it, and `witness` itself costs nothing.
 - Nothing is known of `x` but `p(x)`. Two calls with the same arguments may give different values.
-- `X` is a logical type that can be copied, so no permission can be made this way.
+- `X` must be `Copy`. What gives an exclusive right to something never is, so no such right can be made this way.
 
 It is in `foundation::logical` and open to everybody, as the specification says of `choose`. A library's own lock needs
 it as much as std's. `choose` and `choose_spec` stay in the rule. They could be built on top of the same principle when
@@ -53,7 +53,8 @@ a logic function needs them.
 ### What was run
 
 `witness` in a copy of foundation, the three examples below, and a `Mutex` that uses it once, in the step that takes the
-lock. The three examples give the verdicts in the table. The generated code of the lock has nothing of `witness` in it.
+lock. The three examples give the verdicts in the table. A branch on such a value is refused as well, today
+with an error that only says that it isn't supported. The generated code of the lock has nothing of `witness` in it.
 
 ## Rules
 
@@ -72,7 +73,7 @@ lock. The three examples give the verdicts in the table. The generated code of t
 | Modules, compilation and caching | None. |
 | C interoperability | None. |
 | Diagnostics | The existing errors for a missing proof and for a logical value in running code. |
-| Trust model and Lean model | One new row, `trusted.witness`. Lean has the same statement as `Classical.choose` and `Classical.choose_spec`. |
+| Trust model and Lean model | One new row, `trusted.witness`. It follows from Lean's `Classical.choose` and `Classical.choose_spec`, which promise more: a function, with equal results for equal arguments. |
 
 ## Alternatives
 
@@ -93,3 +94,5 @@ Lean, Coq and Isabelle have the principle as an axiom (`Classical.choice`, `Clas
 
 [The issue](../../issues/name-what-exists.md) records the owner's choice of this function over the alternative without new
 trust. It asks for the acceptance of this text.
+
+One adversarial review found no way to misuse the function, and five small mistakes in the text, which are repaired.
