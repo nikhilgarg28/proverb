@@ -12320,12 +12320,6 @@ impl<'a> Body<'a> {
         dest: Dest,
     ) -> R<()> {
         let ty = self.ty(place)?;
-        if !self.plain(&ty) {
-            return unsupported(
-                e.node,
-                "an assignment through an accessor's place, of a type with something to drop",
-            );
-        }
         // The new value first, as in every assignment (`elab.overwrite`):
         // `v[i] = v[j]` reads `v` before the accessor borrows it.
         let o = self.operand_before(value, true)?;
