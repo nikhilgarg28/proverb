@@ -79,12 +79,12 @@
 {
   "path": 0,
   "paths": [
-    "call_projections::impl#771b5ef4eef8bed7bfda1ca2032ae7a47cc87dcf1599ba01b3064e7bed6b1d37",
+    "call_projections::impl#4e5118faed43b6c4e2e47c3bbb6b6da09a991e612e12f5af1b555ef28855a474",
     "call_projections::Step",
     "call_projections::Counter",
-    "call_projections::impl#771b5ef4eef8bed7bfda1ca2032ae7a47cc87dcf1599ba01b3064e7bed6b1d37::step",
+    "call_projections::impl#4e5118faed43b6c4e2e47c3bbb6b6da09a991e612e12f5af1b555ef28855a474::step",
     "foundation::perm::Fungible",
-    "foundation::perm::impl#3829bf71f00c33dc211e081930a897f6287101f87c977e9b7d87e777c3a1dede"
+    "foundation::perm::impl#285a8ae27b77793343af1a7e9ecd58c5318def7ba5a54b8f1df506470c00b5b9"
   ],
   "file": 79,
   "module": "call_projections",
@@ -231,7 +231,7 @@
 {
   "path": 0,
   "paths": [
-    "call_projections::impl#771b5ef4eef8bed7bfda1ca2032ae7a47cc87dcf1599ba01b3064e7bed6b1d37::step",
+    "call_projections::impl#4e5118faed43b6c4e2e47c3bbb6b6da09a991e612e12f5af1b555ef28855a474::step",
     "call_projections::Counter"
   ],
   "file": 79,
@@ -319,7 +319,7 @@
     "call_projections::twice",
     "call_projections::Counter",
     "call_projections::Step::step",
-    "call_projections::impl#771b5ef4eef8bed7bfda1ca2032ae7a47cc87dcf1599ba01b3064e7bed6b1d37"
+    "call_projections::impl#4e5118faed43b6c4e2e47c3bbb6b6da09a991e612e12f5af1b555ef28855a474"
   ],
   "file": 79,
   "module": "call_projections",
