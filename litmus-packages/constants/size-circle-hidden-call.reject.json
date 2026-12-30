@@ -1,0 +1,17 @@
+{
+  "question": "Is a circle between a size and a constant rejected if only a generic method of a trait value can reach it?",
+  "spec": [
+    "core.check.const.order",
+    "const.eval.order"
+  ],
+  "rfc": "0213",
+  "entry": "app",
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "needs its own value"
+  },
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "use std::boxed::Box;\ntrait Tr2 { type Z; }\ntrait Tr { type Un: Tr2; }\nstruct W<D> { d: D }\nimpl<D: Tr> W<D> { const H: usize = if size_of<<D::Un as Tr2>::Z>() == 0 { 1 } else { 0 }; }\nstruct Buf<D: Tr> { b: [u8; W<D>::H] }\nstruct E<D> { d: D }\nimpl<D: Tr> Tr2 for E<D> { type Z = Buf<D>; }\nstruct Unit {}\nimpl Tr for Unit { type Un = E<Unit>; }\ntrait Out { fn read<T: Tr>(&self) -> usize; }\nstruct Log {}\nimpl Out for Log { fn read<T: Tr>(&self) -> usize { size_of<<T::Un as Tr2>::Z>() } }\ntype AnyOut = Any<|O: Out| -> Box<O, Malloc>>;\nfn ask(d: &AnyOut) -> usize { let AnyOut(o) = d; o.read<Unit>() }\nfn main() {}\n"
+  }
+}

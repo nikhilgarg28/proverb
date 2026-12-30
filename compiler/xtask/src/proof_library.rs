@@ -163,6 +163,7 @@ impl Output {
         }
         Ok(json!({
             "levelParams":i.level_params,"name": i.name, "params": i.params, "type": ty, "ctors": ctors, "after": i.after,
+            "group": i.group,
         }))
     }
 

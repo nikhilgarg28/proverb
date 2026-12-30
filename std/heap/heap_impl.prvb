@@ -6709,7 +6709,7 @@ logic fn rec_clash(
     none: @(v === Option::None),
     some: @(v === Option::Some(r)),
 ) -> @(true === false) {
-    prove!(_) by |g: Goal| g.search(names!(present))
+    unreachable(prove!(_) by |g: Goal| g.search(names!(present)))
 }
 
 logic fn no_width(r: Rec, e: @(Option::None === Option::Some(r))) -> @(true === false) {

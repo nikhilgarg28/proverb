@@ -473,10 +473,12 @@ impl State {
                         .check()
             },
             arm: State::Live => {
-                prove!(_) by |g: Goal| g.search(names!(State::live_live, State::valid))
+                unreachable(prove!(_) by |g: Goal| g.search(names!(State::live_live, State::valid)))
             },
             arm: State::Ended => {
-                prove!(_) by |g: Goal| g.search(names!(State::live_ended, State::valid))
+                unreachable(
+                    prove!(_) by |g: Goal| g.search(names!(State::live_ended, State::valid)),
+                )
             },
             arm: State::Conflict => {
                 prove!(_) by |g: Goal| g.search(names!(State::conflict_right, State::valid))
