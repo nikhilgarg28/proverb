@@ -14,12 +14,15 @@ The compiler drops structs, enums, tuples held by a local, `Vec` and `Box` as
   P0300, "dropping a value of this type". It was so before the RFC. It takes a
   loop over the elements in erasure and a rule in Core for the permissions that
   each round borrows.
-- **A tuple in generic code.** `let p: (Entry, u32)` is dropped part by part,
-  but no implementation of `Drop` for a tuple stands behind the bound
-  `T: Drop`. So `Vec<(Vec<u8, Malloc>, u32), Malloc>` is linear, and
-  `std::mem::drop` refuses the pair. An implementation for each arity in
-  foundation would meet the evidence that Core supplies for a `Discard` tuple,
-  whose three types are `()`, so Core has to say which of the two holds.
+- **A tuple whose component reads what another changes.** `values.drop.discard`
+  gives such a tuple the `drop` that `values.drop.derive` gives a struct with
+  those fields, which drops from `Needs` every part of a side of `NeedsMut`.
+  The implementations above are generic, so they keep both, and a call through
+  `T: Drop` on, say, `(Reads, Writes)` asks for the permission twice and is
+  refused with P0224, while the struct is accepted. A generic
+  `#[derive(Drop)]` struct at the same types is refused the same way. The fix
+  is to work out the two lists at each tuple type, not once for an arity.
+  Nothing is accepted that should not be.
 - **A closure** that holds such a value waits for `needs` on closures.
 - **A trait value** waits for trait values themselves.
 - **Types that contain each other** wait for RFC 0127: the witness of one
@@ -41,3 +44,9 @@ A struct with the same fields and `#[derive(Drop)]` works in place of a tuple.
 
 Found by running the examples of the RFC: 100 of 112 give the verdict and the
 text they state.
+
+### 2026-12-30, tuples in generic code
+
+Built: `foundation/marker/tuple.prvb`, written by `cargo xtask std`, holds
+`Drop` for tuples of 1 to 12 components, so a `Vec` of such tuples drops and
+`std::mem::drop` takes one. A tuple of more stays linear in generic code.

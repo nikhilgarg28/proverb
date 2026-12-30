@@ -183,7 +183,7 @@ impl Table {
             let (truth, never) = (konst(st, "True"), konst(st, "False"));
             let at = |_: &mut Store, j, _| if j == x.ctor { truth } else { never };
             let term = self.term(left);
-            if let Some(body) = x.by_cases(st, at, None)
+            if let Some(body) = x.by_cases(cx.k, st, at, None)
                 && let Some(at) = self.type_of(cx, st, term)
             {
                 let is = self.name(st, Later::Equal(left, right));
@@ -194,7 +194,7 @@ impl Table {
             }
             return;
         }
-        let Some((types, _)) = x.telescope(st, x.ctor) else {
+        let Some((types, _)) = x.telescope(st, x.ctor, false) else {
             return;
         };
         let first = self.of(left).parts.len() - types.len();

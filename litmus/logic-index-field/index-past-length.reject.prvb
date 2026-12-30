@@ -1,0 +1,6 @@
+//~ question: Does naming a field of an element owe that the index is within the length?
+//~ spec: logic.index.list
+
+struct Point { x: u32, y: u32 }
+
+fn f(a: [Point; 2], i: usize) -> u32 needs(@(a[i].x === 1)) { 0 } //~ error[P0312]: no fact in scope proves what this needs

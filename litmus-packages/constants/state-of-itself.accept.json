@@ -1,0 +1,16 @@
+{
+  "question": "May an implementation give a type that is sized by its own constant?",
+  "spec": [
+    "core.check.const.order",
+    "const.eval.order"
+  ],
+  "rfc": "0213",
+  "entry": "app",
+  "unparsed": {
+    "app/src/main.prvb": "a trait constant without a value awaits its grammar"
+  },
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "trait Cipher { const BLOCK: usize; type State; }\nstruct State<C: Cipher> { b: [u8; C::BLOCK] }\nstruct Aes {}\nimpl Cipher for Aes { const BLOCK: usize = 16; type State = State<Aes>; }\nfn main() -> u32 { 0 }\n"
+  }
+}

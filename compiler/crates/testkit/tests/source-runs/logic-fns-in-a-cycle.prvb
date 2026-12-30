@@ -1,0 +1,133 @@
+//~ exit 42
+use std::proof::Goal;
+
+#[decreases(n)]
+logic fn even(n: Nat) -> bool {
+    if decide!(n === 0) {
+        true
+    } else {
+        odd(n - 1)
+    }
+}
+
+#[decreases(n)]
+logic fn odd(n: Nat) -> bool {
+    if decide!(n === 0) {
+        false
+    } else {
+        even(n - 1)
+    }
+}
+
+// It is in no cycle and never calls itself.
+#[decreases(n)]
+logic fn odd_below(n: Nat) -> bool {
+    if decide!(n === 0) {
+        false
+    } else {
+        odd(n - 1)
+    }
+}
+
+#[decreases(n)]
+logic fn same(n: Nat) -> Nat {
+    n
+}
+
+// Three, whose measures leave room for calls at the same argument.
+#[decreases(3 * n)]
+logic fn a(n: Nat) -> Nat {
+    if decide!(n === 0) {
+        1
+    } else {
+        b(n - 1)
+    }
+}
+
+#[decreases(3 * n + 2)]
+logic fn b(n: Nat) -> Nat {
+    c(n)
+}
+
+#[decreases(3 * n + 1)]
+logic fn c(n: Nat) -> Nat {
+    a(n)
+}
+
+// Lemmas that use each other.
+#[decreases(3 * n)]
+logic fn a_is_1(n: Nat) -> @(a(n) === 1) {
+    if decide!(n === 0) {
+        prove!(_) by |g: Goal| g.open(names!(a)).check()
+    } else {
+        let next = b_is_1(n - 1);
+        prove!(_) by |g: Goal| g.open(names!(a)).check()
+    }
+}
+
+#[decreases(3 * n + 2)]
+logic fn b_is_1(n: Nat) -> @(b(n) === 1) {
+    let same = c_is_1(n);
+    prove!(_) by |g: Goal| g.open(names!(b)).check()
+}
+
+#[decreases(3 * n + 1)]
+logic fn c_is_1(n: Nat) -> @(c(n) === 1) {
+    let same = a_is_1(n);
+    prove!(_) by |g: Goal| g.open(names!(c)).check()
+}
+
+struct Steps {}
+
+impl Steps {
+    #[decreases(n)]
+    logic fn first(n: Nat) -> Nat {
+        if decide!(n === 0) {
+            1
+        } else {
+            Steps::second(n - 1)
+        }
+    }
+
+    #[decreases(n)]
+    logic fn second(n: Nat) -> Nat {
+        if decide!(n === 0) {
+            0
+        } else {
+            Steps::first(n - 1) + Steps::second(n - 1)
+        }
+    }
+}
+
+logic fn even_4() -> @(even(4) === true) {
+    prove!(even(4) === true) by compute
+}
+
+logic fn below_4() -> @(odd_below(4) === true) {
+    prove!(odd_below(4) === true) by compute
+}
+
+logic fn same_4() -> @(same(4) === 4) {
+    prove!(same(4) === 4) by compute
+}
+
+logic fn a_5() -> @(a(5) === 1) {
+    prove!(a(5) === 1) by compute
+}
+
+logic fn second_3() -> @(Steps::second(3) === 2) {
+    prove!(Steps::second(3) === 2) by compute
+}
+
+logic fn opened(n: Nat) -> @(b(n) === c(n)) {
+    prove!(_) by |g: Goal| g.open(names!(b)).check()
+}
+
+fn less(n: u32) -> u32 needs(@(b(n) === 1)) {
+    n.wrapping_sub(1)
+}
+
+fn main() -> u32 {
+    let h = b_is_1(43);
+    less(43)
+}
