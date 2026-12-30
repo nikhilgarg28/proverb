@@ -5351,6 +5351,28 @@ fn interface(
     bounds.extend(lower.requirements(self_ty, &inherited));
     let equalities = std::mem::take(&mut lower.equalities);
     let associated = lower.associated(decl, Some(&app));
+    // its constants (`const.trait`), each a function with no parameters
+    let mut constants = Vec::new();
+    for c in constants_in(decl) {
+        let Some(tnode) = c.children().find(|t| is_type_node(t.kind())) else {
+            continue;
+        };
+        constants.push((c, lower.ty(tnode), logical_type_node(reader, item.file, tnode)));
+    }
+    let outer_logical = logical_tys(&mut lower, item.file, &outer);
+    for (c, ty, logical) in constants {
+        methods.push(FnId(sigs.fns.len() as u32));
+        sigs.fns.push(FnSig {
+            inherited_generics: outer.len(),
+            generics: outer.clone(),
+            logical_tys: outer_logical.clone(),
+            self_ty: Some(self_ty),
+            trait_owner: Some(id),
+            vis: item.vis,
+            bounds: vec![app.clone()],
+            ..constant_fn(reader, item.file, c, ty, logical, None)
+        });
+    }
     // what the trait's bounds fix holds in its members too
     for &m in &methods {
         sigs.fns[m.0 as usize]
@@ -6090,11 +6112,7 @@ fn implementation(
     let associated = lower.associated(n, None);
     let logical_tys = logical_tys(&mut lower, file, &generics);
     // its associated constants (`items.impl.const`)
-    let consts: Vec<ConstSig> = n
-        .child(K::ItemList)
-        .into_iter()
-        .flat_map(|list| list.children())
-        .filter(|c| c.kind() == K::ConstItem)
+    let consts: Vec<ConstSig> = constants_in(n)
         .filter_map(|c| {
             let name = c.child(K::Ident)?.text(text).to_string();
             let tnode = c.children().find(|t| is_type_node(t.kind()))?;
@@ -6188,13 +6206,35 @@ fn implementation(
             .children()
             .find(|c| is_type_node(c.kind()))
             .is_some_and(|t| logical_type_node(reader, file, t));
-        if logical || !imp.generics.is_empty() || in_parts(sigs.interner.kind(constant.ty)) {
-            let f = constant_fn(reader, file, decl, constant.ty, logical, Some((id, imp)));
+        let of_trait = imp.interface.is_some();
+        if of_trait
+            || logical
+            || !imp.generics.is_empty()
+            || in_parts(sigs.interner.kind(constant.ty))
+        {
+            let mut f = constant_fn(reader, file, decl, constant.ty, logical, Some((id, imp)));
+            if let Some((Def::Item(iface), _)) = &imp.interface {
+                let declared = reader.item(*iface);
+                f.vis = declared.vis;
+                f.visibility_file = declared.file;
+            }
             let fid = FnId(sigs.fns.len() as u32);
             sigs.fns.push(f);
-            sigs.impls[id.0 as usize].consts[k].function = Some(fid);
+            let imp = &mut sigs.impls[id.0 as usize];
+            imp.consts[k].function = Some(fid);
+            // a member of its trait, as its functions are (`const.trait`)
+            if of_trait {
+                imp.methods.push(fid);
+            }
         }
     }
+}
+
+/// The constants that a trait or an implementation declares.
+fn constants_in(decl: Node<'_>) -> impl Iterator<Item = Node<'_>> {
+    (decl.child(K::ItemList).into_iter())
+        .flat_map(|list| list.children())
+        .filter(|c| c.kind() == K::ConstItem)
 }
 
 /// Whether a constant of this type has a value with parts.
@@ -6256,19 +6296,27 @@ impl Sigs {
     /// Whether a function of the type `of` has this name, of any
     /// implementation.
     pub(crate) fn has_function(&self, of: crate::associated::Root, name: &str) -> bool {
-        let own = match of {
-            crate::associated::Root::Data(id) => self
-                .adt_methods
-                .get(&id)
-                .is_some_and(|all| all.contains_key(name)),
+        self.members_named(of, name).is_some() || self.derived_method(name).is_some()
+    }
+
+    /// The members of this name that the implementations for the type `of`
+    /// give it, a trait's by its declaration.
+    pub(crate) fn members_named(
+        &self,
+        of: crate::associated::Root,
+        name: &str,
+    ) -> Option<Vec<FnId>> {
+        match of {
+            crate::associated::Root::Data(id) => {
+                let all = self.adt_methods.get(&id)?.get(name)?;
+                Some(all.iter().map(|(_, (f, _))| *f).collect())
+            }
             crate::associated::Root::Primitive(i) => {
                 let kind = crate::associated::primitive_kind(i).method_key();
-                self.primitive_methods
-                    .get(&kind)
-                    .is_some_and(|all| all.contains_key(name))
+                let all = self.primitive_methods.get(&kind)?.get(name)?;
+                Some(all.iter().map(|(f, _)| *f).collect())
             }
-        };
-        own || self.derived_method(name).is_some()
+        }
     }
 }
 

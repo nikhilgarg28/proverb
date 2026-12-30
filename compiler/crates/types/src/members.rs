@@ -67,6 +67,23 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic
     out
 }
 
+/// Whether a trait's member has a default: a function its body, a constant
+/// its value.
+fn has_default(member: Node<'_>) -> bool {
+    match member.kind() {
+        K::ConstItem => crate::constants::initializer(member).is_some(),
+        _ => member.child(K::Block).is_some(),
+    }
+}
+
+/// What a member of a trait or an implementation is called.
+fn member_noun(reader: &Reader<'_>, member: &FnSig) -> &'static str {
+    match reader.node(member.file, member.node).kind() {
+        K::ConstItem => "constant",
+        _ => "function",
+    }
+}
+
 /// Presence depends only on the declarations, even for an unused
 /// implementation or a head whose arguments we cannot yet substitute.
 /// Report the missing members together at the implementation header.
@@ -100,9 +117,9 @@ fn required(
                 .methods
                 .iter()
                 .any(|id| sigs.fns[id.0 as usize].name == m.name)
-            && reader.node(m.file, m.node).child(K::Block).is_none()
+            && !has_default(reader.node(m.file, m.node))
         {
-            missing.push(("function", &m.name, m.file, m.name_span));
+            missing.push((member_noun(reader, m), &m.name, m.file, m.name_span));
         }
     }
     // In an example `..` explicitly stands for unlisted declarations.

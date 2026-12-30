@@ -174,6 +174,12 @@ impl P<'_> {
 
     /// One declaration, with the current token one that starts one.
     pub(crate) fn item(&mut self) {
+        self.item_in(false);
+    }
+
+    /// A declaration, which stands directly in a trait if `in_trait`: a
+    /// constant there may leave out its value (`const.trait`).
+    fn item_in(&mut self, in_trait: bool) {
         let m = self.open();
         let mut derives = 0;
         while self.at(Hash) && self.nth(1) == LBracket {
@@ -324,7 +330,7 @@ impl P<'_> {
             }
             Impl => self.implementation(),
             Type => self.type_item(),
-            Const | Static => self.constant(),
+            Const | Static => self.constant(in_trait),
             Prop => self.proposition(),
             Ident if self.at_word(0, "derive") && self.nth(1) == Impl => {
                 self.bump();
@@ -660,6 +666,11 @@ impl P<'_> {
 
     /// `{ declarations }`, with the current token the `{`.
     fn item_list(&mut self) -> Kind {
+        self.items_in(false)
+    }
+
+    /// `{ declarations }`, of a trait if `in_trait`.
+    fn items_in(&mut self, in_trait: bool) -> Kind {
         let m = self.open();
         let open = self.tok(0);
         self.bump();
@@ -672,7 +683,7 @@ impl P<'_> {
                 break;
             }
             if self.at_item_start() {
-                self.item();
+                self.item_in(in_trait);
             } else if self.at(DotDot) {
                 // `..` stands for declarations that do not matter here
                 let e = self.open();
@@ -1228,7 +1239,7 @@ impl P<'_> {
     fn interface(&mut self) -> Kind {
         let _ = self.header("the name of the trait", false);
         if self.at(LBrace) {
-            self.item_list();
+            self.items_in(true);
         } else {
             self.expected("`{` and the trait's functions");
         }
@@ -1272,7 +1283,8 @@ impl P<'_> {
         TypeItem
     }
 
-    fn constant(&mut self) -> Kind {
+    /// `const NAME: T = value;`, or in a trait also `const NAME: T;`.
+    fn constant(&mut self, in_trait: bool) -> Kind {
         let kind = if self.at(Const) {
             ConstItem
         } else {
@@ -1286,7 +1298,8 @@ impl P<'_> {
         if self.expect(Colon, "`:` and the type") {
             self.ty();
         }
-        if self.expect(Eq, "`=` and the value") {
+        let declared_only = in_trait && kind == ConstItem && self.at(Semi);
+        if !declared_only && self.expect(Eq, "`=` and the value") {
             self.expr();
         }
         self.expect_after(Semi, "after a constant");

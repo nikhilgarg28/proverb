@@ -566,7 +566,9 @@ partial def moduleVisibility : P Unit := do
     expect "RParen"
   discard <| close v "Vis"
 
-partial def item : P Unit := do
+/-- `inTrait`: it stands directly in a trait, where a constant may leave out its
+value. -/
+partial def item (inTrait : Bool := false) : P Unit := do
   let m ← openN
   let mut derives := 0
   while ← atAttribute do
@@ -605,7 +607,7 @@ partial def item : P Unit := do
         pure "ImplModItem"
       else implementation
     | "Type" => typeItem
-    | "Const" | "Static" => constant
+    | "Const" | "Static" => constant inTrait
     | "Prop" => proposition
     | "Ident" =>
       if (← atWord 0 "derive") && (← nth 1) == "Impl" then bump; implementation
@@ -751,14 +753,14 @@ partial def useTree (depth : Nat) (hasParent : Bool) : P Unit := do
   discard <| close m "UseTree"
 
 /-- `{ declarations }`. -/
-partial def itemList : P String := do
+partial def itemList (inTrait : Bool := false) : P String := do
   let m ← openN
   let o ← tok 0
   bump
   repeat
     if ← eat "RBrace" then break
     if ← at_ "Eof" then unclosed o
-    if ← atItemStart then item
+    if ← atItemStart then item inTrait
     else if ← at_ "DotDot" then
       let e ← openN
       bump
@@ -1006,7 +1008,7 @@ partial def enumeration : P String := do
 
 partial def interface : P String := do
   discard <| header false
-  if ← at_ "LBrace" then discard itemList else expected
+  if ← at_ "LBrace" then discard (itemList (inTrait := true)) else expected
   return "TraitItem"
 
 partial def implementation : P String := do
@@ -1027,15 +1029,16 @@ partial def typeItem : P String := do
   expectAfter "Semi"
   return "TypeItem"
 
-partial def constant : P String := do
+partial def constant (inTrait : Bool) : P String := do
   let kind := if ← at_ "Const" then "ConstItem" else "StaticItem"
   bump
   if kind == "StaticItem" then discard <| eat "Mut"
   expect "Ident"
   expect "Colon"
   ty
-  expect "Eq"
-  expr
+  unless inTrait && kind == "ConstItem" && (← at_ "Semi") do
+    expect "Eq"
+    expr
   expectAfter "Semi"
   return kind
 
