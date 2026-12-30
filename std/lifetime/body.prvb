@@ -476,7 +476,9 @@ impl State {
                 unreachable(prove!(_) by |g: Goal| g.search(names!(State::live_live, State::valid)))
             },
             arm: State::Ended => {
-                unreachable(prove!(_) by |g: Goal| g.search(names!(State::live_ended, State::valid)))
+                unreachable(
+                    prove!(_) by |g: Goal| g.search(names!(State::live_ended, State::valid)),
+                )
             },
             arm: State::Conflict => {
                 prove!(_) by |g: Goal| g.search(names!(State::conflict_right, State::valid))

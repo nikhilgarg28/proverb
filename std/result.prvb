@@ -128,12 +128,16 @@ impl<T: ?Discard + ?Send + PartialEq, E: ?Discard + ?Send + PartialEq> PartialEq
                     },
                 },
                 Err(_) => {
-                    unreachable(prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv)))
+                    unreachable(
+                        prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv)),
+                    )
                 },
             },
             Err(x) => match b {
                 Ok(_) => {
-                    unreachable(prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv)))
+                    unreachable(
+                        prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv)),
+                    )
                 },
                 Err(y) => match c {
                     Ok(_) => {
@@ -197,12 +201,16 @@ where ModelOf<T>: ExactEquiv, ModelOf<E>: ExactEquiv
                     _
                 },
                 Err(_) => {
-                    unreachable(prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv)))
+                    unreachable(
+                        prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv)),
+                    )
                 },
             },
             Err(x) => match b {
                 Ok(_) => {
-                    unreachable(prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv)))
+                    unreachable(
+                        prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv)),
+                    )
                 },
                 Err(y) => {
                     let k: @(x == y) = prove!(_)
