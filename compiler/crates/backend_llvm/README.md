@@ -8,7 +8,8 @@ is installed, else `libLLVM-19.so` (`libllvm19` on Debian/Ubuntu). On macOS it
 looks for Homebrew's `llvm@23`, `llvm` and `llvm@19`.
 `PROVERB_LLVM_LIBRARY` can select an absolute path instead. A Rust toolchain
 ships LLVM 23 in its sysroot, as `lib/libLLVM.so.23.*` on Linux and
-`lib/libLLVM.dylib` on macOS.
+`lib/libLLVM.dylib` on macOS. What cargo runs on macOS, such as this
+repository's tests, finds that one by itself if Homebrew has none.
 Other backends and `check` do not load LLVM. The version is checked before
 initializing the target. Rust builds need neither LLVM development headers
 nor `llvm-config`; the small C API boundary is isolated in `src/llvm.rs`.
