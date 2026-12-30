@@ -182,6 +182,6 @@ itself, as `const.eval.order` does (17:51 UTC).
 
 ### 2026-12-30, a constant of a type parameter as a length
 
-[RFC 0213](../design/rfcs/0213-lengths-from-constants.md) lets the core hold `[u8; C::BLOCK]`. Open for Nikhil: whether
-to accept it. A review found a circle that `const.eval.order` misses, through an associated type of a type that a trait value
+[RFC 0213](../design/rfcs/0213-lengths-from-constants.md) lets the core hold `[u8; C::BLOCK]`. Nikhil accepted it (19:47 UTC,
+[decision](../design/decisions/rfc-0213-accepted.md)). A review found a circle that `const.eval.order` misses, through an associated type of a type that a trait value
 hides. The RFC revises that rule.

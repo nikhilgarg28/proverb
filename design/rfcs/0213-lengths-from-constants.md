@@ -1,6 +1,6 @@
 # RFC 0213: a constant of a type parameter as a length
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/constants.md
 - **Supersedes:** none
 
@@ -112,4 +112,4 @@ out. Rust has no proofs, so a circle there is a compile error and never a false 
 
 ## Unresolved questions
 
-None beyond whether to accept it.
+None.
