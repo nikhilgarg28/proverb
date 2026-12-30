@@ -35,33 +35,34 @@ pub(super) type Row = (Table, usize);
 /// that a local variable has too only makes more rows look related.
 #[derive(Default)]
 pub(super) struct Naming {
-    numbers: FxMap<Box<str>, u32>,
+    pub numbers: Numbers,
     /// the rows that hold each name
     rows: Vec<FxSet<Row>>,
     /// the names in each row
     names: FxMap<Row, Box<[u32]>>,
 }
 
-/// The names in one row. A constant of a block, like a constructor or a
+/// Numbers for names. A constant of a block, like a constructor or a
 /// recursor, also counts as its type, and a model's as the modeled type:
 /// each is named `T.x`.
-struct Names<'m> {
-    numbers: &'m mut FxMap<Box<str>, u32>,
-    found: FxSet<u32>,
-}
+#[derive(Default)]
+pub(super) struct Numbers(FxMap<Box<str>, u32>);
 
-impl Names<'_> {
-    fn add(&mut self, name: &str) {
+impl Numbers {
+    fn number(&mut self, name: &str) -> u32 {
+        let next = self.0.len() as u32;
+        match self.0.get(name) {
+            Some(&number) => number,
+            None => *self.0.entry(name.into()).or_insert(next),
+        }
+    }
+
+    fn add(&mut self, name: &str, found: &mut FxSet<u32>) {
         let mut end = name.len();
         loop {
             let part = &name[..end];
-            let next = self.numbers.len() as u32;
-            let number = match self.numbers.get(part) {
-                Some(&number) => number,
-                None => *self.numbers.entry(part.into()).or_insert(next),
-            };
             // the shorter ones went in with it
-            if !self.found.insert(number) {
+            if !found.insert(self.number(part)) {
                 return;
             }
             match part.rfind('.') {
@@ -70,44 +71,65 @@ impl Names<'_> {
             }
         }
     }
-}
 
-impl Naming {
-    /// Note what the row `at` holds now, with the `proofs` found for it.
-    /// The nodes at the first `library` places of the store hold no name of
-    /// the program's own.
-    pub fn set<'t>(
+    /// The names in a row, with the `proofs` found for it. The nodes at the
+    /// first `library` places of the store hold no name of the program's own.
+    pub fn read<'t>(
         &mut self,
-        st: &mut Store,
+        st: &Store,
         library: u32,
-        at: Row,
         row: &impl Serialize,
         proofs: impl Iterator<Item = &'t Tm>,
-    ) {
-        self.remove(at);
-        let mut names = Names {
-            numbers: &mut self.numbers,
-            found: FxSet::default(),
-        };
+    ) -> Box<[u32]> {
+        let mut found = FxSet::default();
         let mut written = Written {
-            text: &mut |text| names.add(text),
+            text: &mut |text| self.add(text, &mut found),
             ids: proofs.map(|t| t.0).collect(),
             id: false,
         };
-        with_ids(st, || row.serialize(&mut written)).expect("rows can be written");
+        // An id is written as its number, which needs no store.
+        let write = || row.serialize(&mut written);
+        with_ids(&mut Store::default(), write).expect("rows can be written");
         let ids = written.ids;
         let mut seen = FxSet::default();
         for id in ids {
             let own = |id: Id| id.place().is_none_or(|place| place >= library);
             let mut enter = |id: Id| own(id) && seen.insert(id);
-            st.names_in(id, &mut enter, &mut |name| names.add(name));
+            st.names_in(id, &mut enter, &mut |name| self.add(name, &mut found));
         }
-        let found: Box<[u32]> = names.found.into_iter().collect();
-        self.rows.resize_with(self.numbers.len(), FxSet::default);
+        found.into_iter().collect()
+    }
+}
+
+/// The names in some rows, by numbers of their own.
+pub(super) struct Part {
+    pub numbers: Numbers,
+    pub rows: Vec<(Row, Box<[u32]>)>,
+}
+
+impl Naming {
+    /// Note the names that the row `at` holds now.
+    pub fn set(&mut self, at: Row, found: Box<[u32]>) {
+        self.remove(at);
+        self.rows.resize_with(self.numbers.0.len(), FxSet::default);
         for &name in &found {
             self.rows[name as usize].insert(at);
         }
         self.names.insert(at, found);
+    }
+
+    /// Note rows that were not there before.
+    pub fn take(&mut self, part: Part) {
+        let mut numbers = vec![0; part.numbers.0.len()];
+        for (name, number) in &part.numbers.0 {
+            numbers[*number as usize] = self.numbers.number(name);
+        }
+        for (at, mut found) in part.rows {
+            for name in &mut found {
+                *name = numbers[*name as usize];
+            }
+            self.set(at, found);
+        }
     }
 
     pub fn remove(&mut self, at: Row) {
@@ -118,7 +140,7 @@ impl Naming {
 
     /// The rows that hold a name.
     pub fn holding(&self, name: &str) -> impl Iterator<Item = Row> {
-        let number = self.numbers.get(name);
+        let number = self.numbers.0.get(name);
         let rows = number.map(|&number| &self.rows[number as usize]);
         rows.into_iter().flatten().copied()
     }
@@ -152,8 +174,8 @@ impl Naming {
     #[cfg(debug_assertions)]
     pub fn assert_same(&self, other: &Self) {
         let texts = |m: &Self| {
-            let mut texts = vec![""; m.numbers.len()];
-            for (text, &number) in &m.numbers {
+            let mut texts = vec![""; m.numbers.0.len()];
+            for (text, &number) in &m.numbers.0 {
                 texts[number as usize] = text;
             }
             let rows = m.names.iter().map(|(&row, names)| {

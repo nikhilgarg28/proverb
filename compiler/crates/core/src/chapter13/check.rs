@@ -9397,7 +9397,7 @@ impl Session {
             && let Some(pinned) = library.prefix(st, &base.program)
         {
             let known = library.places();
-            let naming = Naming::of(st, known, pinned, base.revision(), &old.solutions);
+            let naming = Naming::of(st, known, pinned, base.revision(), &old.solutions, 0);
             base.naming = Some(naming);
         }
     }
@@ -9453,7 +9453,7 @@ impl Session {
             Default::default()
         } else {
             let naming = naming.get_or_insert_with(|| {
-                Naming::of(st, known, pinned, base.revision(), &old.solutions)
+                Naming::of(st, known, pinned, base.revision(), &old.solutions, threads)
             });
             retyped.reached(naming, base.revision(), pinned)?
         };
@@ -9873,7 +9873,7 @@ impl Session {
         if let (Some(naming), Some(library)) = (&base.naming, library) {
             let pinned = library.prefix(st, p).expect("a checked library");
             let now = base.revision();
-            let whole = Naming::of(st, library.places(), pinned, now, &old.solutions);
+            let whole = Naming::of(st, library.places(), pinned, now, &old.solutions, 1);
             naming.assert_same(&whole);
         }
         let kept = &old.solutions;
