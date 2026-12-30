@@ -3,7 +3,7 @@
 // nothing else does. Its storage and its mark are unions whose variant no
 // proof knows, so a write behind `&` contradicts no fact about them.
 use std::heap::Slot;
-use std::marker::Phantom;
+use std::marker::{Global, Phantom};
 
 struct StaticMut<T> {
     // Which static this is.
@@ -30,6 +30,12 @@ struct Claim<T, a: Loc> {
 // the mark was free.
 #[derive(Phantom)]
 struct Turn<key: Nat, free: Snap<bool>> {
+    _seal: (),
+}
+
+// That storage which is held for good lies at `a`. It is no right to it.
+#[derive(Phantom)]
+struct There<a: Loc> {
     _seal: (),
 }
 
@@ -193,3 +199,24 @@ fn inline_block<a: Loc, const N: usize, const ALIGN: usize>(
         @(layout_align<MemBlock<N, ALIGN>>() === ALIGN),
     )
     gives(@(ptr.loc() === a));
+
+// The handle to a shared static (`static.shared`), whose storage is held for
+// good. The compiler calls it where the name of one is used.
+#[attr(Lang { item: "mem.static_handle" })]
+fn handle<T: ?Discard + Global>(place: &StaticMut<T::Storage>) -> T needs(&Globals) {
+    let (_a, ptr, _there, _at) = address(&place);
+    T::at(ptr)
+}
+
+// The address of storage that is held for good. It gives no right to it.
+#[attr(Lang { item: "mem.static_place" })]
+fn address<T>(place: &StaticMut<T>) -> (
+    a: Loc,
+    ptr: Ptr<T>,
+    there: There<a>,
+    at: @(ptr.loc() === a && a === StaticMut::loc(snap!(place))),
+);
+
+// Ends a handle that `handle` made. The compiler calls it where the use ends.
+#[attr(Lang { item: "mem.forget" })]
+fn forget<T: ?Discard>(handle: T);

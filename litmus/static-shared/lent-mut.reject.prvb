@@ -1,0 +1,11 @@
+//~ question: Can a shared global be lent with `&mut`?
+//~ spec: static.shared
+//~ rfc: 0134
+
+use std::perm::Globals;
+use std::sync::Atomic;
+
+static NEXT: Atomic<u64> = 0;
+
+fn other(n: &mut Atomic<u64>) {}
+fn swap() needs(&Globals) { other(&mut NEXT) } //~ error[P0228]: a static is only lent with `&`

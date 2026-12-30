@@ -838,6 +838,9 @@ pub struct Sigs {
     pub(crate) coherence_parameters: FastMap<ItemId, Vec<GenericKind>>,
     /// constants and statics
     pub values: crate::record::ItemTable<Ty>,
+    /// The statics whose type implements `Global` (`static.shared`).
+    #[serde(skip)]
+    pub(crate) shared: crate::record::ItemTable<SharedStatic>,
     /// declared propositions (`logic.prop.decl`) and opaque permissions,
     /// `perm Alive(k: Lifetime);`
     #[serde(default)]
@@ -876,7 +879,20 @@ pub struct Sigs {
 }
 
 /// The type of a `static mut`'s name, `StaticMut` (`static.mut.handle`).
-const STATIC_MUT: &str = "mem.static_mut";
+/// The trait of the types that a shared static may have.
+pub(crate) const GLOBAL: &str = "mem.global";
+pub(crate) const STATIC_MUT: &str = "mem.static_mut";
+
+/// A static whose name is the handle to its storage (`static.shared`).
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
+pub(crate) struct SharedStatic {
+    /// `Global::Start`, the type of what is written after `=`
+    pub start: Ty,
+    /// `Global::Storage`
+    pub storage: Ty,
+    /// the place that has the storage
+    pub place: Ty,
+}
 
 impl Sigs {
     /// Whether a type of this kind is a `Merged` (`perm.merged`).
@@ -968,10 +984,20 @@ impl Sigs {
             .map(|(name, &id)| (name.as_str(), id))
     }
 
+    /// What `id` is as a static whose type implements `Global`.
+    pub(crate) fn shared(&self, reader: &Reader<'_>, id: ItemId) -> Option<SharedStatic> {
+        let global = reader.std().lang_item(GLOBAL)?;
+        crate::record::record(crate::record::Dep::ImplsOfTrait(global));
+        self.shared.get(&id).copied()
+    }
+
     /// The type that the constant or static `id` is declared with, which is
     /// its value's. The name of a `static mut` has another one, in `values`.
     pub(crate) fn declared(&self, reader: &Reader<'_>, id: ItemId) -> Option<Ty> {
         let ty = *self.values.get(&id)?;
+        if let Some(shared) = self.shared(reader, id) {
+            return Some(shared.start);
+        }
         let item = reader.item(id);
         let mutable = item.kind == ItemKind::Static
             && reader.node(item.file, item.node).child(K::Mut).is_some();

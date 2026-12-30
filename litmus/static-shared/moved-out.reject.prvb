@@ -1,0 +1,13 @@
+//~ question: Can a shared global be ended by a method that takes it whole?
+//~ spec: static.shared
+//~ rfc: 0134
+
+use std::perm::Globals;
+use std::sync::Atomic;
+
+static NEXT: Atomic<u64> = 0;
+
+fn last() -> u64 needs(&Globals, &Heap) {
+    let mut m = Malloc {};
+    NEXT.into_inner() # (_, &mut m) //~ error[P0308]: a static is only lent
+}

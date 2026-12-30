@@ -41,6 +41,7 @@ pub mod replay;
 mod revise;
 mod select;
 mod send;
+mod statics;
 mod specs;
 pub use foreign::{ResultStruct, ViewNames, c_text};
 pub use specs::closure_restatement;
@@ -2103,6 +2104,7 @@ fn derive(reader: &Reader<'_>, sigs: &mut Sigs) {
     sigs.diags.extend(finite);
     sigs.diags.extend(recursive::check(sigs));
     implied_equalities(sigs);
+    statics::find(reader, sigs);
     defaults::lower(reader, sigs);
     specs::check(reader, sigs);
 }
@@ -2200,7 +2202,7 @@ fn declaration_reports(
     threads: usize,
 ) -> Vec<(FileId, Diagnostic)> {
     type Pass = fn(&Reader<'_>, &Sigs) -> Vec<(FileId, Diagnostic)>;
-    const PASSES: [Pass; 18] = [
+    const PASSES: [Pass; 19] = [
         erased_signatures,
         growth::check,
         own_clashes,
@@ -2219,6 +2221,7 @@ fn declaration_reports(
         births::current,
         contract_permissions,
         send::check,
+        statics::check,
     ];
     // One pass asks the trait solver about every implementation.
     let impls = sigs.pending_impls();

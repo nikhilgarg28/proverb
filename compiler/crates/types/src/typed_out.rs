@@ -4964,6 +4964,12 @@ impl<'a> Emit<'a> {
                 }
                 _ => match self.variant_def(n) {
                     Some(Def::Item(id))
+                        if self.resolved.world.item(id).kind == ItemKind::Static
+                            && self.sigs.shared.get(&id).is_some() =>
+                    {
+                        self.shared_static(n, id)?
+                    }
+                    Some(Def::Item(id))
                         if self.resolved.world.item(id).kind == ItemKind::Static =>
                     {
                         t::ExprKind::Static(self.path(item_path(self.resolved, self.sigs, id)))
@@ -7513,6 +7519,52 @@ impl<'a> Emit<'a> {
         Ok(self.convert_to_nat(n, value))
     }
 
+    /// The use `n` of the shared static `id` (`static.shared`): the call
+    /// that makes its handle from its place, and the one that ends it.
+    fn shared_static(&mut self, n: Node<'a>, id: ItemId) -> R<t::ExprKind> {
+        let place = self.ty(n, self.sigs.shared[&id].place)?;
+        let path = self.path(item_path(self.resolved, self.sigs, id));
+        let place = self.node_expr(n, place, t::ExprKind::Static(path));
+        let (sig, callee) = self.callee(n)?;
+        let needs = self.call_needs(n, sig, &callee.types)?;
+        let ty = place.ty;
+        let lent = t::ExprKind::Borrow {
+            mode: t::Mode::Shr,
+            place: Box::new(place),
+        };
+        let args = vec![self.node_expr(n, ty, lent)];
+        let call = t::ExprKind::Call {
+            callee,
+            args,
+            needs,
+        };
+        let ty = self.expr_ty(n)?;
+        let last = crate::items::segments(n).last().copied().unwrap_or(n);
+        let (_, end) = self.any_callee(last)?;
+        Ok(t::ExprKind::Handle {
+            call: Box::new(self.node_expr(n, ty, call)),
+            end,
+        })
+    }
+
+    /// What the storage of a shared static holds at first
+    /// (`static.shared.globals`): the written value, and a state of zero
+    /// bytes.
+    fn stored(&mut self, at: Node<'_>, storage: Ty, start: t::Expr) -> R<t::Expr> {
+        let stored = self.resolved.world.lang_item("mem.stored");
+        let state = match self.view.kind(storage) {
+            Kind::Adt(id, args) if Some(id) == stored => self.view.list(args)[1],
+            _ => return unsupported(at, "a static whose storage is not a `Stored`"),
+        };
+        if !matches!(self.view.kind(state), Kind::Tuple(parts) if self.view.list(parts).is_empty()) {
+            return unsupported(at, "a static whose storage has a state");
+        }
+        let (ty, unit) = (self.ty(at, storage)?, self.ty(at, state)?);
+        let state = self.node_expr(at, unit, t::ExprKind::Tuple(vec![]));
+        let fields = vec![("start".into(), start), ("state".into(), state)];
+        Ok(self.node_expr(at, ty, t::ExprKind::Struct { fields, base: None }))
+    }
+
     fn call(&mut self, n: Node<'a>) -> R<t::ExprKind> {
         if let Some(f) = n.children().find(|c| !c.is_token())
             && f.kind() == K::PathExpr
@@ -8511,7 +8563,9 @@ fn emit_static(
         Some(written) => e.written_ty(written, declared)?,
         None => e.ty(decl, declared)?,
     };
+    let shared = sigs.shared.get(&id).copied();
     let ty = match e.view.kind(named) {
+        _ if let Some(shared) = shared => e.ty(decl, shared.place)?,
         // the type of the name of a `static mut` (`static.mut.handle`)
         Kind::Adt(handle, _) if named != declared => {
             let path = e.path(item_path(resolved, sigs, handle));
@@ -8529,13 +8583,17 @@ fn emit_static(
     let mut init = e.constant_expr(at, &value, declared, None)?;
     // the type as it is written, which may hold logical arguments
     init.ty = value_ty;
+    if let Some(shared) = shared {
+        init = e.stored(decl, shared.storage, init)?;
+    }
     Ok(e.finish(
         path,
         item.file,
         item.node,
         t::DeclKind::Static {
             ty,
-            mutable: decl.child(K::Mut).is_some(),
+            mutable: decl.child(K::Mut).is_some() || shared.is_some(),
+            held: shared.is_some(),
             init,
         },
     ))

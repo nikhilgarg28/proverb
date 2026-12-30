@@ -1624,7 +1624,9 @@ impl Env {
                 _ => {}
             }
             match &d.kind {
-                t::DeclKind::Static { ty, mutable, init } => {
+                t::DeclKind::Static {
+                    ty, mutable, init, ..
+                } => {
                     statics.push((path, d, *ty, *mutable, init))
                 }
                 t::DeclKind::Fn(f) => {
@@ -3542,11 +3544,16 @@ fn elaborate_with_reads(
             }
             Ok(Elaborated::Definitions(vec![definition], pending))
         }
-        t::DeclKind::Static { ty, mutable, init } => Ok(Elaborated::Static(c::StaticDecl {
+        t::DeclKind::Static {
+            ty,
+            mutable,
+            held,
+            init,
+        } => Ok(Elaborated::Static(c::StaticDecl {
             name,
             ty: tys.ty(st, d.node, *ty)?,
             mutable: *mutable,
-            held: false,
+            held: *held,
             init: tys.datum(st, init)?,
         })),
         // a logical type bound to a prelude inductive by language item
@@ -8951,6 +8958,9 @@ impl Types<'_> {
             // std's `abort(&Abort) -> !` ends the run (RFC 0080 D7)
             Some(item) if item == ABORT && f.body.is_none() => Some(c::Intrinsic::Abort),
             Some(item) if item == UNREACHABLE => None,
+            // an ordinary function that the use of a shared static calls
+            // (`static.shared`)
+            Some(item) if item == "mem.static_handle" && f.body.is_some() => None,
             // an ordinary Core function, whose mark type checking read
             Some(item)
                 if t::PROJECTIONS.contains(&item.as_str())
@@ -8972,6 +8982,7 @@ impl Types<'_> {
                         | "mem.range_slice_mut"
                         | "foreign.get"
                         | "foreign.get_mut"
+                        | "static.fixed"
                         | "c.str.from_bytes"
                         | "c.str.first_bytes"
                 ) && f.attrs.trusted
@@ -9402,6 +9413,7 @@ fn mem_intrinsic(item: &str) -> Option<c::MemOp> {
         "mem.static_mark" => c::MemOp::StaticMark,
         "mem.static_storage" => c::MemOp::StaticStorage,
         "mem.static_unmark" => c::MemOp::StaticUnmark,
+        "mem.static_place" => c::MemOp::StaticStorage,
         "mem.forget" => c::MemOp::Forget,
         "mem.via" | "mem.static_read" => c::MemOp::Via,
         "mem.via_mut" | "mem.static_write" => c::MemOp::ViaMut,
@@ -10865,6 +10877,9 @@ struct Body<'a> {
     /// the end of the block, as the alias does, not to the end of the
     /// statement.
     alias_temps: BTreeSet<String>,
+    /// The handles to shared statics, and the function that ends each
+    /// (`static.shared`).
+    handles: BTreeMap<String, t::Callee>,
     /// The types of the temporaries that hold operands: the type of a call's
     /// result may name one's value ([`Self::captured_now`]).
     operand_temps: BTreeMap<String, t::TyId>,
@@ -11747,6 +11762,7 @@ impl<'a> Body<'a> {
             guarantees: BTreeSet::new(),
             aliases: BTreeMap::new(),
             alias_temps: BTreeSet::new(),
+            handles: BTreeMap::new(),
             operand_temps: BTreeMap::new(),
             elements: vec![],
             covering: vec![],
@@ -13175,6 +13191,9 @@ impl<'a> Body<'a> {
             }
         }
         let p = c::Place::Loc { x: x.to_string() };
+        if let Some(end) = self.handles.get(x).cloned() {
+            return self.end_handle(p, &end);
+        }
         if self.drop_self.as_deref() == Some(x) {
             return self.drop_fields(p, &ty);
         }
@@ -13210,6 +13229,28 @@ impl<'a> Body<'a> {
         };
         let enums = &self.tys.env.adts.1;
         self.linear_struct_named(name) || enums.iter().any(|e| e.name == *name && e.linear)
+    }
+
+    /// `end(move p)`: the end of the handle that a use of a shared static
+    /// made (`static.shared`). The storage stays as it is.
+    fn end_handle(&mut self, p: c::Place, end: &t::Callee) -> R<()> {
+        let f = self.target(self.at, end)?;
+        let u = self.temp(c::Ty::unit());
+        let call = c::RVal::Call {
+            f,
+            args: vec![c::Arg::Val {
+                o: c::Operand::Move { p },
+            }],
+            largs: vec![],
+            binds: vec![],
+            apart: vec![],
+        };
+        self.push(Frame::Assign {
+            value: self.at,
+            p: c::Place::Loc { x: u.clone() },
+            r: call,
+        });
+        self.end(&u)
     }
 
     /// `drop<T>(move p)` (`core.ctx.drop`): the drop of a type parameter's
@@ -13918,6 +13959,21 @@ impl<'a> Body<'a> {
         Ok(())
     }
 
+    fn moved_from_static(&self, node: t::NodeId) -> Unsupported {
+        Unsupported {
+            node,
+            file: None,
+            construct: "moving out of a static".into(),
+            internal: false,
+            diagnostic: Some(SourceError {
+                file: self.tys.d.file,
+                code: crate::codes::MOVED_FROM_SHARED.0,
+                message: SourceMessage::Plain("a value cannot be moved out of a static"),
+                help: "Every function that names the static reads it. Take it by `&`, or copy what is `Copy`.".into(),
+            }),
+        }
+    }
+
     /// Record a move out of `p` (`values.open.move`). A move of a field
     /// opens the owned local it is in, and each enclosing field, with
     /// `unpack` where it is whole. Anything else the move breaks, Core
@@ -13930,18 +13986,7 @@ impl<'a> Body<'a> {
                 whole = p;
             }
             return match whole {
-                c::Place::Stat { .. } => Err(Unsupported {
-                    node,
-                    file: None,
-                    construct: "moving out of a static".into(),
-                    internal: false,
-                    diagnostic: Some(SourceError {
-                        file: self.tys.d.file,
-                        code: crate::codes::MOVED_FROM_SHARED.0,
-                        message: SourceMessage::Plain("a value cannot be moved out of a static"),
-                        help: "Every function that names the static reads it. Take it by `&`, or copy what is `Copy`.".into(),
-                    }),
-                }),
+                c::Place::Stat { .. } => Err(self.moved_from_static(node)),
                 c::Place::Payload { .. } if self.in_kept_whole(p) => {
                     Err(self.payload_moved(node))
                 }
@@ -13963,6 +14008,10 @@ impl<'a> Body<'a> {
                 _ => unsupported(node, "moving out of this place"),
             };
         };
+        // the handle to a shared static is only lent (`static.shared`)
+        if self.handles.contains_key(&x) {
+            return Err(self.moved_from_static(node));
+        }
         let Some((last, inner)) = fs.split_last() else {
             self.seg.flow.whole.remove(&x);
             self.seg.flow.open.remove(&x);
@@ -17235,7 +17284,19 @@ impl<'a> Body<'a> {
             K::Use { mode, place } if self.holds_accessor(place) => self.read_held(e, *mode, place),
             K::FreshField { mode, value, path } => self.fresh_field(e, *mode, value, path),
             K::Use { mode, place } if !later => {
-                let p = self.place(place)?;
+                let mut p = self.place(place)?;
+                // the handle to a shared static can end before the operand
+                // is read, as a body's result is
+                if *mode == t::UseMode::Copy
+                    && root(&p).is_some_and(|x| self.handles.contains_key(x))
+                {
+                    let ty = self.ty(e)?;
+                    let x = self.temp(ty);
+                    let copied = c::Place::Loc { x };
+                    let o = c::Operand::Copy { p };
+                    self.write(copied.clone(), c::RVal::Use { o });
+                    p = copied;
+                }
                 Ok(match mode {
                     t::UseMode::Copy => c::Operand::Copy { p },
                     t::UseMode::Move => {
@@ -17793,6 +17854,14 @@ impl<'a> Body<'a> {
                     hi: Box::new(hi),
                     proof,
                 })
+            }
+            // its end is `end`, also where its type can't be dropped
+            K::Handle { call, end } => {
+                let p = self.place(call)?;
+                if let c::Place::Loc { x } = &p {
+                    self.handles.insert(x.clone(), end.clone());
+                }
+                Ok(p)
             }
             _ => {
                 let ty = self.ty(e)?;
@@ -20195,7 +20264,11 @@ impl<'a> Body<'a> {
                     self.split_value_gives(e, call, &values)?
                 }
             }
-            K::Local(_) | K::Field { .. } | K::Deref { .. } | K::Static(_) => {
+            K::Local(_)
+            | K::Field { .. }
+            | K::Deref { .. }
+            | K::Static(_)
+            | K::Handle { .. } => {
                 return unsupported(e.node, "a place read without a move or a copy");
             }
             K::Closure(_) => return unsupported(e.node, "a closure"),
@@ -20654,6 +20727,7 @@ impl<'a> Body<'a> {
             | K::Field { .. }
             | K::Deref { .. }
             | K::Static(_)
+            | K::Handle { .. }
             | K::Lit(t::Lit::Str(_)) => (self.place(scrutinee)?, false),
             // A slice borrow is a place. Hold evaluates both endpoints
             // when it creates the slice, before either local can change.
@@ -21139,6 +21213,11 @@ impl<'a> Body<'a> {
     }
 
     fn hold_path(&mut self, local: t::LocalId, place: c::Place, exclusive: bool) -> String {
+        // the handle to a shared static lives as long as its name
+        // (`static.shared`)
+        if let Some(handle) = root(&place).filter(|&x| self.handles.contains_key(x)) {
+            self.alias_temps.insert(handle.to_string());
+        }
         let (x, place) = self.hold_view(place, exclusive);
         self.aliases.insert(local, place);
         x

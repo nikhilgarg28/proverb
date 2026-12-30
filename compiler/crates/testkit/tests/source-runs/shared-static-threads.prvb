@@ -1,0 +1,42 @@
+//~ exit 42
+// Two threads count in one global, which nobody allocates
+// (`static.shared`).
+use std::perm::Globals;
+use std::sync::{Atomic, Relaxed};
+use std::thread::{Current, Job, ThreadId, spawn};
+
+static COUNT: Atomic<u64> = 0;
+
+struct Adds {
+    globals: Globals,
+    times: u64,
+}
+
+fn add(times: u64) needs(&Globals) {
+    let mut i = 0u64;
+    while i < times {
+        let _ = COUNT.fetch_add(1, Relaxed {});
+        i = i.wrapping_add(1);
+    }
+}
+
+impl Job for Adds {
+    type Output = ();
+
+    fn run<t: ThreadId>(self) needs(&Current<t>, &mut Suspend) {
+        let Adds { globals, times } = self;
+        add(times) # (&globals)
+    }
+}
+
+fn main() -> u32 needs(Abort, Heap, Spawn, mut globals: Globals, &mut Suspend) {
+    let own = globals.duplicate();
+    match spawn(Adds { globals: own, times: 100000 }) {
+        Err(_job) => 1,
+        Ok(other) => {
+            add(100000) # (&globals);
+            other.join();
+            if COUNT.load(Relaxed {}) == 200000 { 42 } else { 2 }
+        }
+    }
+}

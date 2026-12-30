@@ -1554,7 +1554,12 @@ pub(crate) fn named_fields<'t>(decl: Node<'t>) -> Vec<(Node<'t>, Node<'t>)> {
 
 /// Type-check expressions outside a function under the same rules as a
 /// parameterless body. The scope itself never enters the signature table.
-fn item_scope(item: &proverb_resolve::Item, ret: Ty) -> FnSig {
+/// The functions of std that make and end the handle to a shared static
+/// (`static.shared`).
+pub(crate) const STATIC_HANDLE: &str = "mem.static_handle";
+pub(crate) const STATIC_END: &str = "mem.forget";
+
+pub(crate) fn item_scope(item: &proverb_resolve::Item, ret: Ty) -> FnSig {
     FnSig {
         inherited_generics: 0,
         name: item.name.clone(),
@@ -1604,7 +1609,10 @@ pub(crate) fn check_initializer(cx: &Cx<'_>, id: ItemId) -> Vec<(FileId, Diagnos
     {
         fcx.check(init, Some(&Exp { ty, why: None }));
     }
-    if item.kind == ItemKind::Static && crate::not_discard(cx.sigs, ty) == Some(true) {
+    if cx.sigs.shared(&cx.reader, id).is_some() {
+        // what is written is the start of the storage, which is written out
+        // whole, whatever its fields may be (`static.shared`)
+    } else if item.kind == ItemKind::Static && crate::not_discard(cx.sigs, ty) == Some(true) {
         fcx.report(Diagnostic::new(
             codes::STATIC_LINEAR,
             "a static must implement Discard",
@@ -7469,6 +7477,19 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
+    /// The name `n` of a shared static of type `ty` (`static.shared`): the
+    /// call that makes its handle, at `n`, and the one that ends it, at the
+    /// last word `end` of the name.
+    fn shared_static(&mut self, n: Node<'r>, end: Node<'r>, ty: Ty) {
+        for (at, name) in [(n, STATIC_HANDLE), (end, STATIC_END)] {
+            if let Some(id) = self.cx.reader.std().lang_item(name)
+                && let Some(&fid) = self.cx.sigs.fn_of_item.get(&id)
+            {
+                self.calls.push((at.index(), fid, vec![ty]));
+            }
+        }
+    }
+
     /// `static.read`: a `static` is never written, so no place in one is
     /// assigned or borrowed by `&mut`. Neither is the handle that a
     /// `static mut` names (`static.mut.handle`).
@@ -9261,6 +9282,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
                             self.calls.push((n.index(), fid, Vec::new()));
                         }
                         let ty = self.cx.sigs.values.get(&id).copied();
+                        if let Some(ty) = ty
+                            && item.kind == ItemKind::Static
+                            && self.cx.sigs.shared(&self.cx.reader, id).is_some()
+                        {
+                            self.shared_static(n, segments(n).last().copied().unwrap_or(n), ty);
+                        }
                         ty.unwrap_or_else(|| self.unknown())
                     }
                     // a function's address (`gen.any.fn-address`): its
@@ -10326,6 +10353,27 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     "the value would be dropped again where it goes out of scope",
                 )
                 .help("write `std::mem::drop(x)` to let the value go before its scope ends"),
+            );
+            return true;
+        }
+        if member == "at" && self.cx.reader.is_lang(interface, crate::items::GLOBAL) {
+            let handle = self.cx.reader.std().lang_item(STATIC_HANDLE);
+            // the function that the use of a static calls
+            let handle = handle.and_then(|id| self.cx.sigs.fn_of_item.get(&id));
+            if handle.is_some_and(|f| {
+                let f = &self.cx.sigs.fns[f.0 as usize];
+                (f.file, f.node) == (self.f.file, self.f.node)
+            }) {
+                return false;
+            }
+            self.report(
+                Diagnostic::new(
+                    codes::SCOPE_CALLED,
+                    "`at` is called only by the use of a static",
+                    name.span(),
+                    "nothing else makes a handle to a static's storage",
+                )
+                .help("write the static's name, which is the handle"),
             );
             return true;
         }
