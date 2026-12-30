@@ -1,7 +1,8 @@
 # May a `using` block pass a value from its start to its end?
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** RFC 0215, accepted 2026-12-30
 - **Blocks:** the lock block of `Mutex`
 - **Rules:** `ops.using.kept`
 
@@ -17,3 +18,4 @@ and `DuringMut` a type `Kept` for such a value.
 
 - 2026-12-30: the owner chose the type `Kept` over two trusted functions in std that would hide the right and bring it
   back ("Yes, add `Kept` to the scope traits").
+- 2026-12-30: the owner accepted RFC 0215 ("Accept it").

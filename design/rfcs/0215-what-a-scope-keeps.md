@@ -1,6 +1,6 @@
 # RFC 0215: A value that a scope keeps from its start to its end
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/what-a-scope-keeps.md
 - **Supersedes:** none
 
@@ -136,5 +136,4 @@ here with the value written out.
 One adversarial review found the hole with the lifetime, a sentence about tuples that contradicted another rule, and gaps in
 the text. All are repaired. It found no way to use a kept value twice, to lose it, or to reach it from the body.
 
-[The issue](../../issues/what-a-scope-keeps.md) records the owner's choice of `Kept`. It asks for the acceptance of this
-text.
+[The issue](../../issues/what-a-scope-keeps.md) records the owner's choice of `Kept` and the acceptance of this text.
