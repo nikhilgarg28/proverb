@@ -109,10 +109,16 @@ macro "checkReturn" : tactic => `(tactic| (
   · opProof
   · rfl
   · repeat' first | exact ListedWhole.nil | (apply ListedWhole.cons; exact PlaceOk.loc rfl; exact True.intro)
-  · eachMember (first | exact fun _ _ => Discardable.moved | exact fun _ _ => Discardable.plain rfl
-                      | exact fun q => nomatch q)
+  · eachMember (first
+      | exact fun _ _ => Discardable.moved
+      | exact fun _ _ => Discardable.plain rfl
+      | (intro owned drops; solve | cases owned | cases drops))
   · eachMember (first | exact movedClosed | exact wholeClosed _ | exact fieldClosed _ _)
-  · first | exact fun _ => ⟨_, _, _, _, rfl, rfl, Or.inl ⟨_, rfl⟩⟩ | exact fun q => nomatch q
+  · intro drops
+    first
+    | exact ⟨_, _, _, _, rfl, rfl, Or.inl rfl⟩
+    | exact ⟨_, _, _, _, rfl, rfl, Or.inr (Or.inl ⟨rfl, _, rfl⟩)⟩
+    | cases drops
   · rfl
   · exact JumpArgsOk.nil
   · emptyMem))

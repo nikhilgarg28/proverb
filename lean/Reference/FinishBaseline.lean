@@ -19,11 +19,14 @@ witness missingBound from fixture% "finish/ok.prvb" replacing "@(i < N), " with 
     expect (some (.reject "elab.hole"))
 witness ordered from fixture% "finish/ok.prvb" replacing "i !== j" with "i < j"
     expect (some (.gap "linear"))
-witness otherwise from fixture% "finish/ok.prvb" replacing "if c { consume(r); }" with "if c {} else { consume(r); }"
+witness otherwise from fixture% "finish/ok.prvb"
+    replacing "if c {\n        consume(r);\n    }" with "if c {} else { consume(r); }"
     expect none
-witness unconditional from fixture% "finish/ok.prvb" replacing "if c { consume(r); }" with ""
+witness unconditional from fixture% "finish/ok.prvb"
+    replacing "if c {\n        consume(r);\n    }" with ""
     expect none
-witness beforeMove from fixture% "finish/ok.prvb" replacing "if c { consume(r); }" with "let n = r.n; if c { consume(r); }"
+witness beforeMove from fixture% "finish/ok.prvb"
+    replacing "if c {\n        consume(r);\n    }" with "let n = r.n; if c { consume(r); }"
     expect none
 
 -- Fixed copies of litmus programs. Shared verdicts also run the live litmus corpus.
