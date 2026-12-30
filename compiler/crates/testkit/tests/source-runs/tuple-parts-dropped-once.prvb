@@ -1,0 +1,44 @@
+//~ exit 42
+// Each part of a tuple is dropped exactly once: `std::mem::drop` and the
+// end of a scope both end the tuple, and each `Tracked` part counts its
+// drop (`values.drop.discard`, `values.drop.call`).
+use std::marker::Drop;
+use std::mem;
+use std::perm::{Abort, Globals, Heap};
+
+static mut DROPS: u32 = 0;
+
+pub struct Tracked {
+    n: u32,
+}
+
+impl Drop for Tracked {
+    type Needs = Globals;
+
+    type NeedsMut = ();
+
+    type Gives = ();
+
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {
+        if let Some(mut cell) = DROPS.acquire() {
+            cell.get_mut() = cell.get().wrapping_add(1);
+            DROPS.release(cell);
+        }
+    }
+}
+
+fn read_count() -> u32 needs(&Globals) {
+    let Some(cell) = DROPS.acquire() else { return 0 };
+    let n = cell.get().wrapping_add(0);
+    DROPS.release(cell);
+    n
+}
+
+fn main() -> u32 needs(Heap, Abort, globals: Globals) {
+    mem::drop((Tracked { n: 1 }, Tracked { n: 2 }, 3u32));
+    {
+        let _pair = (Tracked { n: 4 }, Tracked { n: 5 });
+    }
+    let seen = read_count() # (&globals);
+    if seen == 4 { 42 } else { seen }
+}

@@ -10,6 +10,7 @@ use crate::from_typed::term::{
     At, Tm, args_of, bind_var, bool_const, equation, head_const, is_const, konst, pi, tm,
 };
 use crate::from_typed::{decisions, linear};
+use proverb_core::chapter13::snaps::Eliminator;
 use proverb_core::chapter13::terms::{Terms, View, instantiate, mk, subst};
 use proverb_store::fx::FxMap;
 use proverb_store::terms::Store;
@@ -287,7 +288,7 @@ impl Table {
                 Some((d, _)) => d,
                 None => {
                     let (head, args) = mk::spine(st, goal);
-                    let name = mk::as_const(st, head).filter(|n| n.ends_with(".rec"))?;
+                    let name = mk::as_const(st, head)?;
                     *args.get(scrutinee(cx.k, name)?)?
                 }
             },
@@ -336,9 +337,10 @@ impl Table {
             let [no, yes] = proofs[..] else { return None };
             tm!(st, ["Bool.rec" @[0] motive no yes on])
         } else {
-            let (name, mut levels, params) = crate::from_typed::term::spine(st, ty)?;
+            let (name, levels, params) = crate::from_typed::term::spine(st, ty)?;
             let name = name.to_owned();
             let ind = cx.k.inductive(&name)?;
+            let by = Eliminator::for_cases(cx.k.types(), ind);
             for ctor in 0..ind.ctors.len() {
                 let value = CtorValue {
                     ind,
@@ -348,7 +350,7 @@ impl Table {
                     fields: vec![],
                     written: None,
                 };
-                let (fields, recursive) = value.telescope(st, ctor)?;
+                let (fields, recursive) = value.telescope(st, ctor, by.hypotheses())?;
                 if recursive > 0 {
                     return None;
                 }
@@ -357,8 +359,7 @@ impl Table {
                 let made = mk::apps(st, made, args);
                 prove(self, st, &fields, made)?;
             }
-            levels.push(0);
-            let rec = mk::c(st, &format!("{name}.rec"), &levels);
+            let rec = by.at(st, &name, &levels, 0);
             mk::apps(
                 st,
                 rec,

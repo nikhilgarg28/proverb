@@ -5,6 +5,13 @@ only the current rules; the history lives here.
 
 ## 2026-12-30
 
+### A constant of a type parameter as a length (RFC 0213, accepted)
+
+- A const argument in the core may be a constant that names a generic parameter, such as `C::BLOCK` in `[u8; C::BLOCK]`
+  (`core.syntax.const.arg`). It becomes a value when its arguments are known (`core.check.const.value`).
+- The core follows what a program names, and refuses a constant or a size that needs itself (`core.check.const.order`).
+- That order now also follows the types that a trait value hides (`const.eval.order`).
+
 ### Spare values, small tags and the order of fields (RFC 0212, accepted)
 
 - An enum without a `repr` stores no tag where its largest variant has values to spare (`layout.enum.spare`), so `Option<bool>` takes
@@ -84,6 +91,14 @@ only the current rules; the history lives here.
 - A type's own member of that name wins. It was the error P0219.
 - `measure_by` asks for a function only for a type parameter whose values the type holds, and an array
   counts as the list of its elements.
+
+### Types that contain each other (RFC 0127, accepted, not on main yet)
+
+- Structs, enums and unions may contain each other, and facts about their values work as for a type that
+  contains itself (`types.group.snapshot`). Logical types may too (`types.group.logical`), which was the error P0239.
+- Logic fns may call each other when each has `#[decreases(e)]` and each call has a smaller measure
+  (`logic.fn.total.group`). It was the error P0326.
+- `litmus/types-logical/recursive-mutual`, where `Even` and `Odd` hold each other, is accepted now.
 
 ### Which logic bodies proofs see (RFC 0063, accepted, being built)
 
