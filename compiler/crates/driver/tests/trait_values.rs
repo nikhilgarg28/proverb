@@ -505,7 +505,7 @@ fn a_fixed_associated_item_can_be_copy_without_an_opaque_result() {
     w.write(
         "main.prvb",
         r#"
-fn sum<I: Iterator<Item = u32>>(source: I) -> u32 needs(&I::Needs) {
+fn sum<I: Iterator<Item = u32>>(source: I) -> u32 needs(&I::Needs, &mut I::NeedsMut) {
     let mut total = 0u32;
     for x in source {
         total = total.wrapping_add(x);

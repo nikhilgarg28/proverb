@@ -135,7 +135,7 @@ fn args(args: &mut [Arg], m: &mut dyn Map) {
                 ps.iter_mut().for_each(|p| p.map(m));
                 proofs.iter_mut().for_each(|ts| terms(ts, m));
             }
-            Arg::Shrs { ps } | Arg::Muts { ps } => ps.iter_mut().for_each(|p| p.map(m)),
+            Arg::Shrs { ps } | Arg::Muts { ps, .. } => ps.iter_mut().for_each(|p| p.map(m)),
         }
     }
 }

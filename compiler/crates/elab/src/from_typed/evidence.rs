@@ -133,6 +133,11 @@ impl Types<'_> {
                     via: via.into(),
                 })
             }
+            // one for a tuple has at least two components, so this is the
+            // `Drop` of a type that is `Discard` (`values.drop.discard`)
+            t::ImplRef::Builtin { elems, .. } if let [ty] = elems[..] => {
+                Ok(c::kernel::discard_ev(self.ty(st, node, ty)?))
+            }
             t::ImplRef::Builtin { elems, impls, .. } => {
                 let types = self.tys(st, node, elems)?;
                 Ok(c::Ev::Impl {

@@ -7,7 +7,10 @@ impl Format for LowByte { fn decode(bits: u32) -> u32 { bits & 255u32 } }
 
 struct Packet<F: Format> { bits: u32 }
 impl<F: Format> Drop for Packet<F> {
-    fn drop(&mut self) { self.bits = F::decode(self.bits); }
+    type Needs = ();
+    type NeedsMut = ();
+    type Gives = ();
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { self.bits = F::decode(self.bits); }
 }
 type Message = Any<|F: Format| -> Packet<F>>;
 fn packet<F: Format>(bits: u32) -> Packet<F> { Packet { bits } }
@@ -52,7 +55,10 @@ fn opened_batch(m: Batch) {
 fn finish_batch(_m: Batch) {}
 struct Empty<F: Format> {}
 impl<F: Format> Drop for Empty<F> {
-    fn drop(&mut self) { let _n = F::decode(1); }
+    type Needs = ();
+    type NeedsMut = ();
+    type Gives = ();
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { let _n = F::decode(1); }
 }
 type Small = Any<|F: Format| -> [Empty<F>; 1]>;
 fn empty<F: Format>() -> Empty<F> { Empty {} }

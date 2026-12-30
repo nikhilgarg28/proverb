@@ -1150,7 +1150,10 @@ impl World {
             name_span: name.span(),
             variants,
             unlisted,
-            constructor: kind == ItemKind::Struct && n.child(Kind::TupleFieldList).is_some(),
+            // `Merged(&mut a, &mut b)` lends its two sides (`perm.merged`)
+            constructor: kind == ItemKind::Struct
+                && (n.child(Kind::TupleFieldList).is_some()
+                    || lang_attr(n, &file.text).as_deref() == Some("perm.merged")),
         }
     }
 

@@ -30,6 +30,10 @@ use std::rc::Rc;
 mod constraints;
 pub(crate) use constraints::Constraints;
 
+fn drop_bound<'p>(cx: &Cx<'p>, family: &str) -> Option<&'p c::TraitDecl> {
+    declared(&cx.p.traits, family).filter(|d| d.members.iter().any(|m| m.1.drop_def))
+}
+
 /// Choose the shared ABI in the callee's declaration scope. Both
 /// callers and definitions must see the same fixed projections before
 /// deciding which arguments and results travel by address.
@@ -39,9 +43,22 @@ pub(super) fn shared_sig(
 ) -> Result<SharedSig> {
     let sig =
         sig.ok_or_else(|| unsupported("a call of a function the program does not declare"))?;
-    let closed = close_sig_in(cx, &sig, &Subst::new(), &sig.type_params);
+    // Ordinary calls with Drop bounds specialize (see requirements below).
+    // A shared call on an opened witness can instead carry the built-in
+    // Discard evidence. Its three permission lists are all empty and its
+    // destructor already lives in the type record. Check the evidence at
+    // the call before using this ABI.
+    let mut type_params = sig.type_params.clone();
+    for p in &mut type_params {
+        for b in &mut p.bounds {
+            if let Some(d) = drop_bound(cx, &b.r#trait) {
+                b.bindings = d.assocs.iter().map(|a| (*a, Ty::unit())).collect();
+            }
+        }
+    }
+    let closed = close_sig_in(cx, &sig, &Subst::new(), &type_params);
     Ok(SharedSig {
-        type_params: sig.type_params.clone(),
+        type_params,
         params: closed.params,
         ret: closed.ret,
         intrinsic: closed.intrinsic,
@@ -75,6 +92,16 @@ pub(super) struct Opened {
 impl Fx<'_, '_> {
     fn opened_witness(&self, name: &str) -> Option<&Opened> {
         self.opened.iter().rev().find(|w| w.name == name)
+    }
+
+    /// A shared callee can forward the same checked Discard evidence.
+    fn shared_discard(&self, name: &str, family: &str) -> bool {
+        self.shared.is_some()
+            && self.opened_witness(name).is_none()
+            && self
+                .scope
+                .iter()
+                .any(|p| p.name == name && p.bounds.iter().any(|b| b.r#trait == family))
     }
 
     fn bound_table(&self, name: &str, family: &str, args: &[Ty]) -> Option<LocalId> {
@@ -257,9 +284,15 @@ impl Fx<'_, '_> {
             return Ok(Value::Call(self.glue(t)?, vec![Arg::Mutable(q)]));
         }
         if let (Some(g), Ty::Named { args, evidence, .. }) = (self.cx.drop_fn(t), t) {
-            let sig = shared_sig(self.cx, self.read_sig(g))?;
-            let (_, out) = self.shared_fn_args(&sig, args, &evidence.0, &[CArg::Mut { p }])?;
-            return Ok(Value::Call(self.shared_callee(g), out.args));
+            // Use the ordinary destructor path: it checks the closed
+            // permission lists and supplies empty loans only for Discard.
+            let PlaceL::Whole(path, _) = self.place(&p)? else {
+                return Err(unsupported("a destructor without a whole payload"));
+            };
+            let start = self.stmts.len();
+            let call = self.own_drop(path, g, decl_params(self.cx, t), args, &evidence.0)?;
+            self.branch_arms.extend(start..call.0);
+            return Ok(Value::Use(Operand::Unit));
         }
         if let Ty::Array { elem, len } = t {
             let PlaceL::Whole(path, _) = self.place(&p)? else {
@@ -1605,12 +1638,17 @@ impl Fx<'_, '_> {
             }
             CArg::Shr { p } | CArg::Mut { p } => match self.place(p)? {
                 PlaceL::Whole(q, _) => q,
+                _ if super::partless(t) => {
+                    let b = self.no_bytes();
+                    out.push(b);
+                    return Ok(());
+                }
                 apart => {
                     let parts = self.parts(apart)?;
                     self.gather(mode, &parts, t, out)?
                 }
             },
-            CArg::Shrs { ps } | CArg::Muts { ps } => {
+            CArg::Shrs { ps } | CArg::Muts { ps, .. } => {
                 let parts = self.lent(ps)?;
                 self.gather(mode, &parts, t, out)?
             }
@@ -1789,6 +1827,18 @@ impl Fx<'_, '_> {
                 ..
             } => {
                 let targs: Vec<Ty> = targs.iter().map(|t| self.close(t)).collect();
+                if let [t @ Ty::Param { name }] = targs.as_slice()
+                    && drop_bound(self.cx, r#trait).is_some()
+                    && self.shared_discard(name, r#trait)
+                    && let [CArg::Val { o }, ..] = args
+                {
+                    let l = self.dyn_source(o)?;
+                    let dropped = self.drop_dyn(l, t)?;
+                    let ret = FnResult::Owned {
+                        ty: Ty::tuple(vec![Ty::unit(), Ty::unit()]),
+                    };
+                    return self.drop_result(dropped, &ret).map(Some);
+                }
                 let table = match targs.first() {
                     Some(Ty::Param { name }) => self
                         .bound_table(name, r#trait, &targs[1..])
@@ -2036,6 +2086,17 @@ impl Fx<'_, '_> {
             for b in &bound_refs(self.cx, p) {
                 let e = self.cx.brought_ev(p, &mine, b);
                 let b = bound_at(self.cx, b, &sig.type_params, &s, &es, &self.scope);
+                if drop_bound(self.cx, &b.r#trait).is_some() {
+                    if e == Some(c::kernel::discard_ev(t.clone()))
+                        || matches!((t, &e), (Ty::Param { name }, Some(c::Ev::Bound { recv, via, .. }))
+                            if t == recv && via.is_empty() && self.shared_discard(name, &b.r#trait))
+                    {
+                        continue;
+                    }
+                    return Err(unsupported(
+                        "a shared call with a permission-bearing Drop bound",
+                    ));
+                }
                 let table = self.table_of(&b, t, e)?;
                 out.push(table);
             }
@@ -2454,11 +2515,15 @@ pub(crate) fn lower_shared(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
             local: r,
             mode: Mode::Value,
             limits: None,
+            apart: true,
         });
         records.insert(p.name, r);
     }
     for p in &sig.type_params {
         for b in bound_refs(fx.cx, p) {
+            if drop_bound(cx, &b.r#trait).is_some() {
+                continue;
+            }
             let l = fx.new_local(
                 &format!("{}.{}", p.name, b.r#trait),
                 RTy::ptr(RTy::table(&b.r#trait)),
@@ -2467,6 +2532,7 @@ pub(crate) fn lower_shared(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
                 local: l,
                 mode: Mode::Value,
                 limits: None,
+                apart: true,
             });
             tables.push(TableSlot {
                 param: p.name.to_string(),
@@ -2483,6 +2549,7 @@ pub(crate) fn lower_shared(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
                 local: l,
                 mode: Mode::Value,
                 limits: None,
+                apart: true,
             });
             dyn_params.push((x.clone(), l, t.clone()));
         } else {
@@ -2496,6 +2563,7 @@ pub(crate) fn lower_shared(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
                 local: l,
                 mode: Mode::Value,
                 limits: None,
+                apart: true,
             });
             (Some((l, ret.clone())), RTy::unit())
         }
@@ -2830,6 +2898,12 @@ impl Fx<'_, '_> {
             let sig = self
                 .read_sig(f)
                 .ok_or_else(|| unsupported("a call of a function the program does not declare"))?;
+            let closed = close_sig(self.cx, &sig, &bind(&sig.type_params, args)?, &vec![]);
+            // Nothing calls the glue of a type whose `drop` asks or gives
+            // (`values.drop.discard`).
+            let Some(given) = super::drops_freely(&closed) else {
+                return Ok(self.emit(Stmt::Block(vec![])));
+            };
             let mut out = vec![];
             for u in args {
                 let r = self.record(u)?;
@@ -2853,9 +2927,35 @@ impl Fx<'_, '_> {
                 }
             }
             out.push(Arg::Value(Operand::Read(Place::local(x))));
+            let start = self.stmts.len();
+            let shared = shared_sig(self.cx, Some(sig))?;
+            let lent = shared.params.iter().zip(&closed.params).enumerate();
+            for (i, (declared, (_, (mode, t)))) in lent.skip(1) {
+                if mentions_param(&declared.1.1) {
+                    let b = self.no_bytes();
+                    out.push(Arg::Value(b));
+                    continue;
+                }
+                let x = format!("$dropped{i}");
+                self.names.insert(x.clone(), super::nothing(t));
+                let p = c::Place::Loc { x };
+                let a = match mode {
+                    CMode::Shr => CArg::Shr { p },
+                    _ => CArg::Mut { p },
+                };
+                self.arg(*mode, t, &a, &mut out)?;
+            }
             let g = self.shared_callee(f);
-            let u = self.temp(RTy::unit());
-            return Ok(self.emit(Stmt::Assign(Place::local(u), Value::Call(g, out))));
+            let ret = self.rty(given)?;
+            let u = self.temp(ret);
+            let call = self.emit(Stmt::Assign(Place::local(u), Value::Call(g, out)));
+            // the call alone, unless what it lends had to be made first
+            if self.stmts.len() == start + 1 {
+                return Ok(call);
+            }
+            let mut block = vec![];
+            self.flush(start, &mut block);
+            return Ok(self.emit(Stmt::Block(block)));
         }
         let parts = |fx: &mut Self, ts: &[Ty], offs: &[Option<Operand>]| -> Result<Vec<StmtId>> {
             let mut out = vec![];
@@ -3096,6 +3196,7 @@ fn aborting_entry(cx: &Cx<'_>, name: String, r#trait: &str, sig: &c::FnSig) -> R
             local: fx.new_local(&format!("arg{i}"), ty),
             mode,
             limits: None,
+            apart: true,
         })
         .collect();
     let result = fx.type_id(*output);
@@ -3139,6 +3240,16 @@ pub(crate) fn lower_thunk(
         return aborting_entry(cx, name, r#trait, sig);
     };
     if !sig.type_params.is_empty() {
+        // One body for all of the member's own types can't borrow a `Merged`
+        // of them, whose parts lie apart, so a function that calls the member
+        // is specialized (`lends_dynamic_parts`) and never reads the entry.
+        let own = &sig.type_params;
+        let borrows_merged = |q: &(String, (CMode, Ty))| {
+            q.1.0 != CMode::Val && cx.may_overlap(&q.1.1, &Subst::new(), &vec![], own)
+        };
+        if sig.params.iter().any(borrows_merged) {
+            return aborting_entry(cx, format!("{}<thunk>", instance_name(inst)), r#trait, sig);
+        }
         return lower_generic_thunk(cx, inst, r#trait, m, sig, evidence.into());
     }
     let (mut fx, closed) = thunk_fx(cx, inst, r#trait, sig, &s)?;
@@ -3164,6 +3275,7 @@ pub(crate) fn lower_thunk(
             local: l,
             mode: Mode::Value,
             limits: None,
+            apart: true,
         });
         let bind = fx.at_address(l, ct)?;
         fx.names.insert(x.clone(), bind);
@@ -3183,6 +3295,7 @@ pub(crate) fn lower_thunk(
             local: out,
             mode: Mode::Value,
             limits: None,
+            apart: true,
         });
         // `ret_rt` is runtime: a logical result is `()` (`result_rty`).
         let dst = fx.typed_pointer(out, ret_rt);
@@ -3408,6 +3521,7 @@ impl Passed {
                 local,
                 mode: Mode::Value,
                 limits: None,
+                apart: true,
             });
             local
         };
@@ -3503,6 +3617,7 @@ impl Fx<'_, '_> {
             local,
             mode: Mode::Value,
             limits: None,
+            apart: true,
         };
         (local, param)
     }
@@ -3520,6 +3635,7 @@ impl Fx<'_, '_> {
                 local,
                 mode: Mode::Value,
                 limits: None,
+                apart: true,
             });
         };
         let mut records = FxMap::default();
@@ -3750,6 +3866,7 @@ pub(crate) fn lower_shared_glue(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered>
             local,
             mode: Mode::Value,
             limits: None,
+            apart: true,
         })
         .collect();
     let mark = fx.new_local("mark", cx.usize_rty());
@@ -3956,6 +4073,16 @@ fn drop_targets(cx: &Cx<'_>, t: &Ty, out: &mut Vec<c::Target>) {
     match &t {
         Ty::Named { args, evidence, .. } => {
             if let Some(f) = cx.drop_fn(&t) {
+                // a `drop` that asks or gives runs only where it is called
+                let free = cx.signature(f).is_some_and(|sig| {
+                    let s = bind(&sig.type_params, args);
+                    s.is_ok_and(|s| {
+                        super::drops_freely(&close_sig(cx, &sig, &s, &vec![])).is_some()
+                    })
+                });
+                if !free {
+                    return;
+                }
                 out.push(c::Target {
                     callee: Callee::Fn { g: f.into() },
                     types: args.clone(),
@@ -4002,6 +4129,15 @@ fn requirement(cx: &Cx<'_>, name: &str) -> Option<Requirement> {
     let sig = cx.signature(name)?;
     if sig.type_params.is_empty() || sig.intrinsic.is_some() {
         return None;
+    }
+    // What a type's `drop` asks and gives is known only at the type, so a
+    // function that ends values of any type is specialized.
+    let ends = |p: &c::TyParam| {
+        let drop = c::kernel::drop_trait(cx.p);
+        drop.is_some_and(|d| p.bounds.iter().any(|b| b.r#trait == d.name))
+    };
+    if sig.type_params.iter().any(ends) {
+        return Some(Requirement::concrete());
     }
     // The shared table ABI only has entries for owned results. Even
     // forwarding a table needs a representable entry for every accessor.

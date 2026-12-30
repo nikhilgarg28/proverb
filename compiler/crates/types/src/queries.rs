@@ -685,6 +685,8 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             bounds,
             associated,
             typed: Some(id) == self.sigs.typed_trait,
+            model: Some(id) == self.sigs.model_trait,
+            drop: Some(id) == self.sigs.drop_trait,
         };
         let mut implementations = vec![];
         // Every candidate is represented, including unused implementations.
@@ -701,6 +703,13 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         {
             let i = selected.0 as usize;
             let imp = &self.sigs.impls[i];
+            // one for a type in error, which is reported there, stands for no
+            // type, and the others still hold
+            let mut head =
+                std::iter::once(imp.self_ty).chain(imp.interface_args.iter().flatten().copied());
+            if head.any(|t| in_error(self.store, t)) {
+                continue;
+            }
             let node = self.reader.node(imp.file, imp.node);
             self.check_where_bounds(imp.file, node, false)?;
             if node
@@ -792,6 +801,26 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             });
         }
         Ok(Candidates::new(declaration, implementations))
+    }
+    /// The `Drop` of a type, at the type's own parameters: it is written at
+    /// those, in order (`core.check.drop-def`).
+    fn own_drop(&mut self, id: ItemId) -> Result<Option<model::OwnDrop>> {
+        let Some(imp) = self.sigs.drop_impl(id) else {
+            return Ok(None);
+        };
+        let own: Vec<TraitApplication> = (imp.bounds.iter())
+            .filter(|b| Some(b.interface) == self.sigs.drop_trait)
+            .cloned()
+            .collect();
+        let bounds = self.bounds(&own, false)?;
+        let mut contract = vec![];
+        for name in ["Needs", "NeedsMut", "Gives"] {
+            // one that is left out is reported at the implementation
+            if let Some(value) = imp.associated_value(name) {
+                contract.push(self.encode(value, false)?);
+            }
+        }
+        Ok(Some(model::OwnDrop { bounds, contract }))
     }
     fn data_decl(&mut self, id: ItemId) -> Result<model::DataDecl> {
         let a = self
@@ -890,9 +919,8 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             fields,
             copy: a.copy,
             discard: !a.not_discard,
-            // Its `Drop` holds at every instance: it is written at the
-            // type's own parameters and bounds.
-            drops: self.sigs.drop_impl(id).is_some(),
+            drops: self.own_drop(id)?,
+            merged: a.merged,
             union: a.kind == AdtKind::Union,
         })
     }
@@ -1042,6 +1070,20 @@ fn decode(store: &mut impl Store, sigs: &Sigs, t: &model::Ty, trait_scope: bool)
         _ => return Err("unrepresented query result".into()),
     };
     Ok(store.mk(kind))
+}
+
+/// Whether a type or one it is made of is one that was reported as an error.
+fn in_error(store: &impl ReadTypes, t: Ty) -> bool {
+    match store.read_kind(t) {
+        Kind::Error => true,
+        Kind::Associated(_, _, l, _) | Kind::Adt(_, l) | Kind::Tuple(l) | Kind::Std(_, l) => {
+            (0..store.read_len(l)).any(|i| in_error(store, store.read_at(l, i)))
+        }
+        Kind::Array(t, _) | Kind::Slice(t) | Kind::Lent(t, _) | Kind::Entry(t, _) => {
+            in_error(store, t)
+        }
+        _ => false,
+    }
 }
 
 /// Query only after metadata and coherence checks. `Unknown` and
@@ -1319,6 +1361,7 @@ fn known_logical(sigs: &Sigs, store: &impl ReadTypes, ty: Ty) -> bool {
             crate::record::record(crate::record::Dep::Item(id));
             sigs.adts.get(&id).is_some_and(|a| a.logical)
         }
+        Kind::Associated(tr, ..) => Some(tr) == sigs.model_trait,
         kind => kind.logical(),
     }
 }
@@ -1536,6 +1579,7 @@ impl Picked {
         match evidence {
             Evidence::Bound => Self::Bound,
             Evidence::Components(parts) => Self::Builtin(all(parts)),
+            Evidence::Supplied => Self::Builtin(vec![]),
             Evidence::Implementation(selected) => {
                 Self::Impl(selected.declaration.source, Some(all(&selected.nested)))
             }
@@ -2111,7 +2155,7 @@ mod tests {
     #[test]
     fn a_type_that_implements_drop_is_discard_whatever_its_fields_are() {
         // `type Out` asks for `Discard`, so `Out = Auto` is one more use
-        let source = "#[derive(!Discard)] struct Share {} struct Auto<T: ?Discard> { share: Share, t: T } impl<T: ?Discard> Drop for Auto<T> { fn drop(&mut self) {} } trait Family { type Out; } impl Family for bool { type Out=Auto<Share>; } impl Family for Auto<Share> { type Out=u32; }";
+        let source = "#[derive(!Discard)] struct Share {} struct Auto<T: ?Discard> { share: Share, t: T } impl<T: ?Discard> Drop for Auto<T> { type Needs = (); type NeedsMut = (); type Gives = (); fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {} } trait Family { type Out; } impl Family for bool { type Out=Auto<Share>; } impl Family for Auto<Share> { type Out=u32; }";
         assert_eq!(
             query(&format!(
                 "{source} fn query() -> <<bool as Family>::Out as Family>::Out;"

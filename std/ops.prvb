@@ -478,6 +478,7 @@ pub trait IndexMut<I: ?Send>: ?Send + Index<I> {
 
 // Which way a `?` goes: on with the value, or out with the rest
 // (`ops.try.trait`).
+#[derive(Drop)]
 pub enum Branch<T: ?Discard + ?Send, R: ?Discard + ?Send> {
     Continue(T),
     Break(R),

@@ -46,7 +46,10 @@ struct Owned<T> {
 }
 
 impl<T> Drop for Owned<T> {
-    fn drop(&mut self) {}
+    type Needs = ();
+    type NeedsMut = ();
+    type Gives = ();
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}
 }
 
 fn eat<T: Show>(_o: Owned<T>) -> u32 {

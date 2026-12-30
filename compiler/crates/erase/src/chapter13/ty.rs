@@ -14,6 +14,7 @@ use proverb_core::chapter13::terms::{Terms, View};
 use proverb_core::chapter13::{self as c, Len, List, LogicalTy, Ty, TyParam};
 use proverb_core::intern::{FxSet, Interned, Interner, Name};
 use std::borrow::Cow;
+use std::cell::Cell;
 use std::fmt;
 use std::ops::Deref;
 
@@ -457,35 +458,45 @@ pub(crate) fn bind(params: &[TyParam], args: &[Ty]) -> Result<Subst> {
 /// lowered, at the type [`Subst`] gives it (`core.check.evidence`).
 pub(crate) type EvSubst = Vec<(c::Name, Vec<c::Ev>)>;
 
-/// Whether a type has no part that replacing type parameters or normalizing
-/// can change: a parameter, an associated type or a trait value type.
-fn concrete(t: &Ty) -> bool {
-    match t {
-        Ty::Int { .. } | Ty::Bool | Ty::Char | Ty::Float { .. } | Ty::Str | Ty::Never => true,
-        Ty::Ptr { target: t } | Ty::Slice { elem: t } => concrete(t),
-        Ty::Array { elem, len } => len.param().is_none() && concrete(elem),
-        Ty::Tuple { elems, .. } => elems.iter().all(concrete),
-        Ty::Named { args, evidence, .. } => {
-            args.iter().all(concrete) && evidence.0.iter().all(concrete_evidence)
-        }
-        Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
-            params.iter().all(concrete) && concrete(ret)
-        }
-        Ty::Const { arg } => arg.param().is_none(),
-        Ty::Assoc { .. } | Ty::Param { .. } | Ty::Logical { .. } | Ty::Any { .. } => false,
-    }
-}
-
-fn concrete_evidence(e: &c::Ev) -> bool {
-    match e {
-        c::Ev::Impl { types, reqs, .. } => {
-            types.iter().all(concrete) && reqs.iter().all(concrete_evidence)
-        }
-        c::Ev::Bound { .. } => false,
-    }
-}
-
 impl<'p> Cx<'p> {
+    /// Whether a type has no part that replacing type parameters or
+    /// normalizing can change: a parameter, an associated type, a trait value
+    /// type or a `Merged`, which is lent as a tuple.
+    fn concrete(&self, t: &Ty) -> bool {
+        let all = |ts: &[Ty]| ts.iter().all(|t| self.concrete(t));
+        match t {
+            Ty::Int { .. } | Ty::Bool | Ty::Char | Ty::Float { .. } | Ty::Str | Ty::Never => true,
+            Ty::Ptr { target: t } | Ty::Slice { elem: t } => self.concrete(t),
+            Ty::Array { elem, len } => len.param().is_none() && self.concrete(elem),
+            Ty::Tuple { elems, .. } => all(elems),
+            Ty::Named {
+                name,
+                args,
+                evidence,
+                ..
+            } => {
+                all(args)
+                    && evidence.0.iter().all(|e| self.concrete_evidence(e))
+                    && !declared(&self.p.structs, name).is_some_and(|d| d.merged)
+            }
+            Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
+                all(params) && self.concrete(ret)
+            }
+            Ty::Const { arg } => arg.param().is_none(),
+            Ty::Assoc { .. } | Ty::Param { .. } | Ty::Logical { .. } | Ty::Any { .. } => false,
+        }
+    }
+
+    fn concrete_evidence(&self, e: &c::Ev) -> bool {
+        match e {
+            c::Ev::Impl { types, reqs, .. } => {
+                types.iter().all(|t| self.concrete(t))
+                    && reqs.iter().all(|e| self.concrete_evidence(e))
+            }
+            c::Ev::Bound { .. } => false,
+        }
+    }
+
     /// `t` with the type parameters of `s` replaced and every associated type
     /// of a concrete receiver normalized; still a core type.
     pub(crate) fn close(&self, t: &Ty, s: &Subst) -> Ty {
@@ -495,7 +506,7 @@ impl<'p> Cx<'p> {
     /// [`Cx::close`] under the type parameters `scope`, whose bounds may
     /// fix their associated types.
     pub(crate) fn close_in(&self, t: &Ty, s: &Subst, scope: &[c::TyParam]) -> Ty {
-        if concrete(t) {
+        if self.concrete(t) {
             debug_assert!(c::exactly(|| *t == self.norm(&t.subst_types(s), scope, &[])));
             return t.clone();
         }
@@ -518,13 +529,27 @@ impl<'p> Cx<'p> {
         params: &[c::TyParam],
         scope: &[c::TyParam],
     ) -> Ty {
-        if concrete(t) {
+        if self.concrete(t) {
             debug_assert!(c::exactly(|| {
                 *t == self.norm(&self.subst_ty_ev(t, s, evs, params), scope, &[])
             }));
             return t.clone();
         }
         self.norm(&self.subst_ty_ev(t, s, evs, params), scope, &[])
+    }
+
+    /// Whether two parts of a place of type `t`, closed as [`Cx::close_ev`]
+    /// does, may be one place: it has a `Merged` in it (`core.check.merged`).
+    pub(crate) fn may_overlap(
+        &self,
+        t: &Ty,
+        s: &Subst,
+        evs: &EvSubst,
+        params: &[c::TyParam],
+    ) -> bool {
+        let merged = Cell::new(false);
+        self.norm_seeing(&self.subst_ty_ev(t, s, evs, params), &[], &[], &merged);
+        merged.get()
     }
 
     /// [`Cx::close_ev`] before it normalizes
@@ -720,26 +745,43 @@ impl<'p> Cx<'p> {
     /// `scope` fixes, `seen` the projections being replaced now
     /// (`Kernel::norm_ty`, without the logic the kernel carries).
     pub(super) fn norm(&self, t: &Ty, scope: &[c::TyParam], seen: &[Ty]) -> Ty {
+        self.norm_seeing(t, scope, seen, &Cell::new(false))
+    }
+
+    /// [`Cx::norm`], which also sets `merged` where it meets a `Merged`: its
+    /// result has a tuple there.
+    fn norm_seeing(&self, t: &Ty, scope: &[c::TyParam], seen: &[Ty], merged: &Cell<bool>) -> Ty {
         let all = |ts: &[Ty]| {
             ts.iter()
-                .map(|t| self.norm(t, scope, seen))
+                .map(|t| self.norm_seeing(t, scope, seen, merged))
                 .collect::<Vec<_>>()
         };
         match t {
             Ty::Ptr { target } => Ty::Ptr {
-                target: Box::new(self.norm(target, scope, seen)),
+                target: Box::new(self.norm_seeing(target, scope, seen, merged)),
             },
             Ty::Array { elem, len } => Ty::Array {
-                elem: Box::new(self.norm(elem, scope, seen)),
+                elem: Box::new(self.norm_seeing(elem, scope, seen, merged)),
                 len: len.clone(),
             },
             Ty::Slice { elem } => Ty::Slice {
-                elem: Box::new(self.norm(elem, scope, seen)),
+                elem: Box::new(self.norm_seeing(elem, scope, seen, merged)),
             },
             Ty::Tuple { elems, proofs } => Ty::Tuple {
                 elems: all(elems).into(),
                 proofs: proofs.clone(),
             },
+            // both sides of a `Merged` are lent as a tuple's components are
+            // (`core.check.merged`)
+            Ty::Named { name, args, .. }
+                if declared(&self.p.structs, name).is_some_and(|d| d.merged) =>
+            {
+                merged.set(true);
+                Ty::Tuple {
+                    elems: all(args).into(),
+                    proofs: Default::default(),
+                }
+            }
             Ty::Named {
                 name,
                 args,
@@ -754,11 +796,11 @@ impl<'p> Cx<'p> {
             Ty::FnPtr { modes, params, ret } => Ty::FnPtr {
                 modes: modes.clone(),
                 params: all(params).into(),
-                ret: Box::new(self.norm(ret, scope, seen)),
+                ret: Box::new(self.norm_seeing(ret, scope, seen, merged)),
             },
             Ty::ExternFn { params, ret } => Ty::ExternFn {
                 params: all(params).into(),
-                ret: Box::new(self.norm(ret, scope, seen)),
+                ret: Box::new(self.norm_seeing(ret, scope, seen, merged)),
             },
             Ty::Assoc {
                 r#trait,
@@ -804,14 +846,14 @@ impl<'p> Cx<'p> {
                                 }
                             });
                         match fixed {
-                            Some(u) => self.norm(&u, scope, &seen),
+                            Some(u) => self.norm_seeing(&u, scope, &seen, merged),
                             None => kept,
                         }
                     }
                     // by the implementation its evidence names
                     Some(_) if matches!(evidence.0.first(), Some(c::Ev::Impl { .. })) => {
                         match self.ev_assoc(&evidence.0[0], name) {
-                            Some(u) => self.norm(&u, scope, seen),
+                            Some(u) => self.norm_seeing(&u, scope, seen, merged),
                             None => kept,
                         }
                     }
@@ -1138,7 +1180,15 @@ impl<'p> Cx<'p> {
         })
     }
 
-    /// The function of the `Drop` implementation of `t`'s struct or enum.
+    /// The type parameters of the struct or enum named `name`.
+    pub(crate) fn type_params_of(&self, name: &str) -> &'p [c::TyParam] {
+        let s = declared(&self.p.structs, name).map(|d| &d.type_params);
+        let e = || declared(&self.p.enums, name).map(|d| &d.type_params);
+        s.or_else(e).map_or(&[], |ps| ps)
+    }
+
+    /// The function of the `Drop` implementation of `t`'s struct or enum, but
+    /// for a derived one, which only ends the parts in order.
     pub(crate) fn drop_fn(&self, t: &Ty) -> Option<&'p str> {
         let Ty::Named { name, .. } = t else {
             return None;
@@ -1147,8 +1197,9 @@ impl<'p> Cx<'p> {
             declared(&self.p.structs, name),
             declared(&self.p.enums, name),
         );
-        let drop = s.map(|d| &d.drop).or_else(|| e.map(|d| &d.drop));
-        drop?.as_deref()
+        let drop = s.map(|d| (&d.drop, d.derived_drop));
+        let (drop, derived) = drop.or_else(|| e.map(|d| (&d.drop, d.derived_drop)))?;
+        drop.as_deref().filter(|_| !derived)
     }
 
     /// Whether a place of this type is held as a descriptor, the address of

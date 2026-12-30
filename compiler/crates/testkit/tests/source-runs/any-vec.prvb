@@ -42,6 +42,14 @@ fn take(v: &mut Vec<Message, Malloc>) -> u32 {
 // The converse layout. Hide the element type of one vector. Popping
 // through the shared body uses the witness for pointer arithmetic.
 trait Tagged { fn tag(&self) -> u32; }
+// clear() ends the remaining element through its record, even though
+// the opening only promises Tagged and the implicit Discard bound.
+impl Drop for LowByte {
+    type Needs = ();
+    type NeedsMut = ();
+    type Gives = ();
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { self.tag = 0; }
+}
 impl Tagged for LowByte { fn tag(&self) -> u32 { self.tag } }
 type Packets = Any<|F: Tagged| -> Vec<F, Malloc>>;
 fn last<T: Tagged>(mut v: Vec<T, Malloc>) -> u32 {

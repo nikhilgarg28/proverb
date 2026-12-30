@@ -10,7 +10,12 @@ trait Format { fn decode(bits: u32) -> u32; }
 struct Marker<F> {}
 type Message = Any<|F: Format| -> (Marker<F>, u32)>;
 struct Owned<F> { tag: Marker<F>, n: u32 }
-impl<F> Drop for Owned<F> { fn drop(&mut self) {} }
+impl<F> Drop for Owned<F> {
+    type Needs = ();
+    type NeedsMut = ();
+    type Gives = ();
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}
+}
 #[derive(Phantom, !Discard)]
 struct Token<F> {}
 type Permit = Any<|F: Format| -> Token<F>>;

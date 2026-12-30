@@ -4,5 +4,7 @@ error[P0312]: cannot prove the condition required by this call
   |
 2 | fn invalid(text: &[u8]) -> Result<u8, IntErrorKind> { u8::from_ascii_radix(&text, 37) }
   |                                                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ here
+  |
+  = nothing in scope proves `2 <= 37 && 37 <= 36`
 help: Establish the fact before this point with `needs` or an `assert`, or pass its proof.
 

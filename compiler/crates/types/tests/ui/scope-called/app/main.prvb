@@ -13,3 +13,23 @@ fn exit_as_method(b: &Lending<Bag>) {
 fn entered_by_using(b: &Bag) -> u32 {
     using b.lend() as r { 1 }
 }
+
+struct Note { n: u32 }
+impl Drop for Note {
+    type Needs = ();
+    type NeedsMut = ();
+    type Gives = ();
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { }
+}
+
+fn drop_as_method(mut n: Note) {
+    n.drop();
+}
+
+fn drop_by_path(mut n: Note) {
+    Drop::drop(&mut n);
+}
+
+fn dropped(n: Note) {
+    std::mem::drop(n);
+}

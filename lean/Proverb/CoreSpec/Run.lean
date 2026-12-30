@@ -464,14 +464,21 @@ def ofPrim : Prim.Result → M (List Cell)
   | .abort => throw .abort
   | .undefined why => stuck why
 
-/-- The function of the `Drop` implementation of a struct or enum type,
-with the type's arguments and the evidence it carries for the bounds the
-function shares with the type (`core.check.drop-def`). -/
+/-- The function of the `Drop` implementation of a struct or enum type that
+is `Discard`, with the type's arguments and the evidence for its bounds: what
+the type carries for those they share, and for a `Drop` that only the
+function asks of an argument, that the argument is `Discard`
+(`values.drop.discard`). -/
 def dropFnOf (P : Kernel.Program) : Kernel.Ty → Option (String × List Kernel.Ty × List Kernel.Ev)
-  | .named n ts _ es =>
-    match (P.structs.find? (·.name == n)).map (·.drop), (P.enums.find? (·.name == n)).map (·.drop) with
-    | some (some f), _ | _, some (some f) => some (f, ts, es)
-    | _, _ => none
+  | .named n ts _ es => do
+    let (f, ps) ← ((P.structs.find? (·.name == n)).bind fun d => d.drop.map (·, d.typeParams)) <|>
+      ((P.enums.find? (·.name == n)).bind fun d => d.drop.map (·, d.typeParams))
+    let sig ← P.fns.lookup f
+    let own := evidenceFor ps es
+    let evs := (sig.typeParams.zip ts).flatMap fun (q, T) =>
+      let held := (own.lookup q.name).getD []
+      held ++ (q.bounds.drop held.length).map fun _ => .impl Kernel.discardImplName [T] [] []
+    pure (f, ts, evs)
   | _ => none
 
 /-- Whether two scalars are the same: what `compareExchange` compares. -/
@@ -523,7 +530,7 @@ partial def place (P : Kernel.Program) (fr : Frame) : Place KTm KTy → M Bindin
       let (off, U) ← component P T f
       pure (.at ⟨l.block, l.off + off⟩ U none)
     | .parts bs _ =>
-      match f.toNat?.bind (bs[·]?) with
+      match (componentOf f).bind (bs[·]?) with
       | some b => pure b
       | none => stuck s!"no component P {f}"
   | .elem p o _ => do
@@ -588,6 +595,9 @@ component, that of a proof having no parts. -/
 partial def bindGroup (P : Kernel.Program) (T : Kernel.Ty) : Grouped KTm Binding → M Binding
   | .leaf b => pure b
   | .node parts _ => do
+    if let some (A, B) := sidesOf P T then
+      let [a, b] := parts | stuck "a `Merged` without its two sides"
+      return .parts [← bindGroup P A a, ← bindGroup P B b] T
     let T@(.tuple Us _) := normTy P T | stuck "a tuple of places for a parameter not a tuple"
     let mut parts := parts
     let mut out := []
@@ -613,7 +623,11 @@ partial def bindArg (P : Kernel.Program) (fr : Frame) (T : Kernel.Ty) : Arg KTm 
     let some g := groupPlaces shape proofs (← ps.mapM (place P fr))
       | stuck "invalid shared tuple shape"
     bindGroup P T g
-  | .shrs ps | .muts ps => do
+  | .muts ps shape => do
+    let some g := mutGroup shape (← ps.mapM (place P fr))
+      | stuck "invalid shape of a tuple of places"
+    bindGroup P T g
+  | .shrs ps => do
     pure (.parts (← ps.mapM (place P fr)) T)
 
 /-- A primitive operation on its operands' cells, giving a value P of type
@@ -668,7 +682,9 @@ partial def dropAt (P : Kernel.Program) (b : Binding) : M Unit := do
   let .at l T _ := b | stuck "a drop of a tuple of places"
   if isPlain P T || (← sizeM P T) == 0 then return
   if let some (f, ts, es) := dropFnOf P T then
-    let _ ← callFn P f ts es [b]
+    -- what it borrows has no parts, so nothing is there to lend
+    let lent := ((P.fns.lookup f).map (·.params.length - 1)).getD 0
+    let _ ← callFn P f ts es (b :: List.replicate lent (.parts [] (.tuple [])))
     return
   -- `core.any.dyn`: the body at the witnesses its cell holds.
   if let .any _ _ body := T then

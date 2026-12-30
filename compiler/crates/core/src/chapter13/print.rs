@@ -492,7 +492,19 @@ fn arg(st: &Store, a: &Arg) -> String {
                 .map_or_else(|| "?".into(), |g| grouped(st, &g))
         ),
         Arg::Shrs { ps } => format!("&{}", places(st, ps)),
-        Arg::Muts { ps } => format!("&mut {}", places(st, ps)),
+        Arg::Muts { ps, shape } if shape.is_empty() => format!("&mut {}", places(st, ps)),
+        Arg::Muts { ps, shape } => {
+            let parts = ps.iter().map(|p| place(st, p));
+            let joined = super::group_fold(shape, parts, |j, parts| {
+                let name = if j == super::Join::Merged {
+                    "merged"
+                } else {
+                    ""
+                };
+                Some(format!("{name}({})", commas(parts.into_iter())))
+            });
+            format!("&mut {}", joined.unwrap_or_else(|| "?".into()))
+        }
     }
 }
 
