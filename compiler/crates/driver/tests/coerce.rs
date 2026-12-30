@@ -1590,6 +1590,31 @@ fn main() {{}}
     }
 }
 
+#[test]
+fn a_directional_element_view_does_not_imply_a_reversible_slice() {
+    let src = r#"
+use foundation::mem::view_as;
+#[repr(transparent)] struct Log { n: u32, history: Nat }
+fn at(xs: &[Log], i: usize) -> &u32 needs(@(i < xs.len())) {
+    let x = &xs[i];
+    view_as<Log, u32>(&x, snap!(x).n)
+}
+fn main() -> u32 {
+    let xs = [Log { n: 42, history: 1 }, Log { n: 42, history: 2 }];
+    let n = &at(&xs[..], 1);
+    n
+}
+"#;
+    runs::runs(src);
+    runs::refused(
+        &format!(
+            "use foundation::mem::Coerce;\n{src}\nfn bad(xs: &[Log]) -> &[u32] {{ xs.coerce_ref() }}"
+        ),
+        "P0312",
+        "do not match",
+    );
+}
+
 const CHILD_IMAGE: &str = r#"
 use foundation::mem::{reinterpret, reinterprets};
 #[repr(C)] struct First { n: u32 }

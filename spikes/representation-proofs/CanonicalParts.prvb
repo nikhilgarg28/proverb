@@ -1,0 +1,117 @@
+// One common key per value and one value per key. These are ordinary
+// logical functions. Neither law says anything about the stored image.
+
+use foundation::logical::{sym, trans, congr, subst};
+use foundation::mem::{reinterpret, reinterprets};
+
+logic fn one<X: Logical + Copy, K: Logical + Copy>(
+    key: X -> K,
+    build: K -> X,
+    back: @(forall |x: X| build(key(x)) === x),
+    x: X,
+    y: X,
+    e: @(key(x) === key(y)),
+) -> @(x === y) {
+    trans(sym(back(x)), trans(congr(e, build), back(y)))
+}
+
+logic fn select<X: Logical + Copy, K: Logical + Copy>(
+    key: X -> K,
+    build: K -> X,
+    back: @(forall |x: X| build(key(x)) === x),
+    complete: @(forall |k: K| key(build(k)) === k),
+    k: K,
+) -> @(k === key(build(k)) && (forall |x: X| k === key(x) ==> x === build(k))) {
+    let hit: @(k === key(build(k))) = sym(complete(k));
+    let unique: @(forall |x: X| k === key(x) ==> x === build(k)) =
+        |x: X| |p: @(k === key(x))| one(key, build, back, x, build(k), trans(sym(p), hit));
+    _
+}
+
+#[repr(C)]
+struct Local<T> {
+    h: T,
+    n: u32,
+}
+
+#[repr(transparent)]
+struct Id {
+    value: u32,
+}
+
+#[repr(C)]
+struct Wire<T> {
+    h: T,
+    id: Id,
+}
+
+logic fn back<T>(x: Snap<Wire<T>>) -> @(x === Wire { h: x.h, id: Id { value: x.id.value } }) {
+    let e: @(x.id === Id { value: x.id.value }) = _;
+    let same: @(x === Wire { h: x.h, id: x.id }) = _;
+    let done: @(x === Wire { h: x.h, id: Id { value: x.id.value } }) =
+        subst(e, |id: Snap<Id>| x === Wire { h: x.h, id }, same);
+    done
+}
+
+logic fn complete<T>(x: Snap<Local<T>>) -> @(x === Local { h: x.h, n: x.n }) {
+    _
+}
+
+logic fn unique_wire<T>(k: Snap<Local<T>>) -> @(
+    k === Local { h: k.h, n: k.n }
+        && (
+            forall |x: Snap<Wire<T>>|
+                k === Local { h: x.h, n: x.id.value }
+                    ==> x === Wire { h: k.h, id: Id { value: k.n } }
+        )
+) {
+    select<Snap<Wire<T>>, Snap<Local<T>>>(
+        |x: Snap<Wire<T>>| Local { h: x.h, n: x.id.value },
+        |k: Snap<Local<T>>| Wire { h: k.h, id: Id { value: k.n } },
+        |x: Snap<Wire<T>>| sym(back<T>(x)),
+        |k: Snap<Local<T>>| sym(complete<T>(k)),
+        k,
+    )
+}
+
+#[attr(Erase)]
+fn certify<A, B>(x: Snap<A>, y: Snap<B>)
+    needs(@(reinterprets<A, B>(x, y)))
+    gives(@(reinterprets<A, B>(x, y)))
+{}
+
+// The uniqueness proof cannot justify a move. Use a separate image
+// proof for the field. The generic prefix remains intact.
+fn wrap<T>(x: Local<T>) -> (y: Wire<T>)
+    gives(
+        @(snap!(x) === Local { h: snap!(y).h, n: snap!(y).id.value }),
+        @(
+            forall |z: Snap<Wire<T>>|
+                snap!(x) === Local { h: z.h, n: z.id.value } ==> z === snap!(y)
+        ),
+    )
+{
+    let k = snap!(x);
+    let b: Snap<Wire<T>> = Wire { h: k.h, id: Id { value: k.n } };
+    let single = unique_wire<T>(k);
+    certify<u32, Id>(k.n, b.id);
+    reinterpret(x, b)
+}
+
+fn unwrap<T>(y: Wire<T>) -> (x: Local<T>)
+    gives(@(snap!(y) === Wire { h: snap!(x).h, id: Id { value: snap!(x).n } }))
+{
+    let b = snap!(y);
+    let k: Snap<Local<T>> = Local { h: b.h, n: b.id.value };
+    certify<Id, u32>(b.id, k.n);
+    reinterpret(y, k)
+}
+
+fn main() -> u32 {
+    let y = wrap(Local { h: 7u8, n: 42 });
+    let x = unwrap(y);
+    if x.h != 7 {
+        return 1;
+    }
+    x.n
+}
