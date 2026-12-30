@@ -24,7 +24,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use proverb_core::chapter13::lookup::{Named, declared, name_key};
 use proverb_core::layered::{Keyed, LayeredMap, LayeredSet, LayeredVec};
-use proverb_core::proof_kernel::{Certified, CheckedLogicEnv, Definition};
+use proverb_core::proof_kernel::{Certified, CheckedLogicEnv, Definition, Definitions};
 use proverb_core::shared::{SharedTerm, SharedTm};
 use std::fmt;
 use std::mem;
@@ -3364,7 +3364,7 @@ struct Selected {
 /// What is left of a program's logic once each declaration is elaborated.
 struct Open<'a> {
     /// The program's own logic definitions that leave none.
-    ready: &'a [Definition],
+    ready: &'a Definitions,
     /// Logic definitions that leave proofs to the search.
     pending: &'a [Pending],
     /// What each of these uses ([`definition_uses`]).
@@ -5598,7 +5598,8 @@ fn assemble<'d>(
     }
     p.inductives = inductives_in_order(mem::take(p.inductives.make_mut())).into();
     // what each definition uses, for the search for cycles and for the order
-    let ready: Vec<Definition> = p.definitions.iter().cloned().collect();
+    // Share the ready rows while admission puts them in dependency order.
+    let ready = p.definitions.clone();
     let uses = definition_uses(&ready, &pending, threads);
     let open = Open {
         ready: &ready,
@@ -6033,7 +6034,7 @@ fn fill_definitions(
         items.push(order::Item::new([name], uses));
     }
     // the search program has the library's definitions, not these
-    let relations = k.view().relations(|p| laws::relations(st, p, ready));
+    let relations = k.view().relations(|p| laws::relations(st, p, ready.iter()));
     laws::order_after_laws(&mut items, &relations);
     // a decider brings its proof and its lemmas, all admitted at its turn
     let read: Vec<_> = deciders.iter().map(|d| d.uses(env)).collect();
@@ -6094,10 +6095,10 @@ fn fill_definitions(
     for (turn, step) in steps.iter().enumerate() {
         let i = step.item;
         if i < ready.len() {
-            let d = &ready[i];
+            let d = ready.get(i).unwrap();
             k.admit_definition_located(st, d.clone())
                 .map_err(|error| sources.not_admitted(&d.name, error, None))?;
-            p.definitions.push(d.clone());
+            p.definitions.set_from(p.definitions.len(), ready, i);
             continue;
         }
         if i >= first_declared {
@@ -6941,7 +6942,7 @@ fn fill_sig(
 /// The names that each of `ready`, then of `pending`, uses in its type and
 /// its value. A library has thousands of them, each read on its own.
 fn definition_uses<'a>(
-    ready: &'a [Definition],
+    ready: &'a Definitions,
     pending: &'a [Pending],
     threads: usize,
 ) -> Vec<BTreeSet<&'a str>> {
