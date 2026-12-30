@@ -55,6 +55,7 @@ impl Rest {
             typed_trait: _,
             one_thread: _,
             adts: _,
+            foreign_adts: _,
             fns: _,
             traits: _,
             fn_of_item: _,

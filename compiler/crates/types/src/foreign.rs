@@ -34,14 +34,13 @@ impl<'a> Values<'a> {
         };
         // Analyze requested extern layouts and their dependencies once before
         // parallel body checking. Ordinary types need no eager error allocation.
-        // Sort to make the first reported cycle obstruction deterministic.
-        let mut ids: Vec<_> = sigs
-            .adts
-            .iter()
-            .filter_map(|(id, d)| d.foreign.then_some(*id))
-            .collect();
-        ids.sort_by_key(|id| id.0);
-        for id in ids {
+        // In a set order, to make the first reported cycle deterministic.
+        debug_assert!(
+            sigs.adts.iter().filter(|(_, d)| d.foreign).count() == sigs.foreign_adts.len()
+                && (sigs.foreign_adts.iter()).all(|id| sigs.adts[id].foreign),
+            "the extern types are listed"
+        );
+        for &id in &sigs.foreign_adts {
             let _ = this.adt(id);
         }
         this

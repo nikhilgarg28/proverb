@@ -10,6 +10,11 @@ fn main() {
     if target("OS") == "linux" && target("ARCH") == "x86_64" {
         println!("cargo::rustc-cfg=jit");
     }
+    if target("OS") == "linux" {
+        // Each command starts this program. At a fixed address it has no
+        // relocations to apply first, which took a millisecond.
+        println!("cargo::rustc-link-arg-bins=-no-pie");
+    }
     let dir =
         PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("../../../diagnostics");
     println!("cargo::rerun-if-changed={}", dir.display());

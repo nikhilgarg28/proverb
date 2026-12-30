@@ -801,6 +801,8 @@ pub struct Sigs {
     #[serde(skip)]
     pub unreachable: Option<ItemId>,
     pub adts: crate::record::ItemTable<AdtSig>,
+    /// Those of `adts` that are declared `extern`.
+    pub(crate) foreign_adts: std::collections::BTreeSet<ItemId>,
     pub fns: crate::function_table::Functions,
     pub traits: crate::record::ItemTable<TraitSig>,
     pub fn_of_item: crate::record::ItemTable<FnId>,
@@ -1006,6 +1008,15 @@ impl Sigs {
 }
 
 impl Sigs {
+    pub(crate) fn insert_adt(&mut self, id: ItemId, adt: AdtSig) {
+        if adt.foreign {
+            self.foreign_adts.insert(id);
+        } else {
+            self.foreign_adts.remove(&id);
+        }
+        self.adts.insert(id, adt);
+    }
+
     /// Save only the columns of a portable file shard. In particular,
     /// never pin the revision's short-head index or derived lookup tables.
     pub(crate) fn for_replay(&self) -> Self {
@@ -1014,6 +1025,7 @@ impl Sigs {
             target: self.target,
             interner: self.interner.for_replay(),
             adts: self.adts.clone(),
+            foreign_adts: self.foreign_adts.clone(),
             fns: self.fns.clone(),
             traits: self.traits.clone(),
             fn_of_item: self.fn_of_item.clone(),
@@ -5052,7 +5064,7 @@ fn data(
         let bytes = !logical && !phantom && fields.iter().any(|f| !f.logical);
         lower.declared_align(&item.name, foreign, bytes, n)
     });
-    sigs.adts.insert(
+    sigs.insert_adt(
         id,
         AdtSig {
             foreign: decl.child(K::Extern).is_some(),
@@ -5543,7 +5555,7 @@ pub(crate) fn joined(
         // One insertion at a time, never `extend`: a map's layout, and so
         // the order it is walked in, depends on how much it reserved.
         for (id, adt) in adts {
-            out.adts.insert(id, adt);
+            out.insert_adt(id, adt);
         }
         out.fns.extend(fns);
         out.impls.extend(impls);
