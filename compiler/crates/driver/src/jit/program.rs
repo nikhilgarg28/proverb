@@ -1,12 +1,12 @@
 //! What `proverb run` runs in memory. The compiler links `main` and all that
 //! it can reach, and the process of the command goes on as that program. The
 //! next run links again only what changed.
-use super::{Resources, slot_storage, trace_objects};
+use super::{Resources, trace_objects};
 use crate::kv::Database;
 use crate::timings::Timings;
 use anyhow::{Context, Result};
 use jitter::{
-    Client, Function, Initializer, Zeroed,
+    Client, Function, Initializer,
     isolate::{Changes, Linked, Whole, offers},
 };
 use proverb_backend_cranelift::{self as native, NativeOptions};
@@ -131,7 +131,6 @@ struct Demanded {
     symbols: Arc<Mutex<Symbols>>,
     /// One for each thread that is at work.
     layouts: Mutex<Vec<Layouts>>,
-    storage: Vec<Zeroed>,
     environment: jitter::Key,
 }
 
@@ -150,17 +149,12 @@ impl Demanded {
             verified: verified.clone(),
             symbols: symbols.clone(),
             layouts: Mutex::default(),
-            storage: slot_storage(),
             environment: crate::cache::compiler().context("reading compiler identity")?,
         })
     }
 }
 
 impl jitter::Revision for Demanded {
-    fn zeroed(&self) -> &[Zeroed] {
-        &self.storage
-    }
-
     fn declares(&self, name: &str) -> Result<bool> {
         Ok(lock(&self.symbols).functions.ids.contains_key(name))
     }
@@ -187,6 +181,8 @@ impl jitter::Revision for Demanded {
             match reference {
                 Reference::Function(i) => symbols.functions.give(i, || unit_symbol(p, i)),
                 Reference::Static(i) => symbols.data.give(i, || image_symbol(p, i)),
+                // code that gives out such an address is no unit of its own
+                Reference::ForeignFn(_) => return,
             };
         });
         drop(symbols);
@@ -213,6 +209,7 @@ impl jitter::Revision for Demanded {
                     let name = symbols.data.give(i, || image_symbol(p, i));
                     tables.push((at, name.to_owned()));
                 }
+                Reference::ForeignFn(_) => return Err(native::NO_FOREIGN_FN.into()),
             }
             Ok(())
         })
@@ -374,7 +371,7 @@ impl Resources {
             return Ok(None);
         }
         let entry = unit_symbol(p, function);
-        let bindings = Arc::new(Options::model_memory().with_imports(imports));
+        let bindings = Arc::new(Options::model_memory().with_imports(p, imports));
         let log = trace_objects().then(jitter::Timings::default);
         let mut last = lock(&self.last);
         let earlier = last.take().filter(|last| {

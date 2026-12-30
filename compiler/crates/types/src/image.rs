@@ -21,6 +21,8 @@ struct Rest {
     foreign_aliases: record::ItemTable<Ty>,
     model_trait: Option<ItemId>,
     list_adt: Option<ItemId>,
+    foreign_adt: Option<ItemId>,
+    box_adt: Option<ItemId>,
     drop_trait: Option<ItemId>,
     unreachable: Option<ItemId>,
     coherence_parameters: FastMap<ItemId, Vec<GenericKind>>,
@@ -43,6 +45,8 @@ impl Rest {
             interner,
             model_trait,
             list_adt,
+            foreign_adt,
+            box_adt,
             drop_trait,
             unreachable,
             coherence_parameters,
@@ -86,6 +90,8 @@ impl Rest {
             foreign_aliases: foreign_aliases.clone(),
             model_trait: *model_trait,
             list_adt: *list_adt,
+            foreign_adt: *foreign_adt,
+            box_adt: *box_adt,
             drop_trait: *drop_trait,
             unreachable: *unreachable,
             coherence_parameters: coherence_parameters.clone(),
@@ -139,6 +145,8 @@ impl LibrarySignatures {
         sigs.foreign_aliases = t.foreign_aliases;
         sigs.model_trait = t.model_trait;
         sigs.list_adt = t.list_adt;
+        sigs.foreign_adt = t.foreign_adt;
+        sigs.box_adt = t.box_adt;
         sigs.drop_trait = t.drop_trait;
         sigs.unreachable = t.unreachable;
         sigs.coherence_parameters = t.coherence_parameters;

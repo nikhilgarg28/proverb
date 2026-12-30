@@ -273,6 +273,11 @@ def wordFromRust : P (Option String) := do
   let w ← textOf 0
   return if w == "mod" || w == "unsafe" then some w else none
 
+/-- `open logic`: `open` is a word only before `logic`
+(`syntax.lex.contextual`, `logic.fn.open`). -/
+def atOpenLogic : P Bool := do
+  return (← atWord 0 "open") && (← nth 1) == "Logic"
+
 /-- `spec mod name`: `spec` is a word only here (`syntax.lex.contextual`). -/
 def atSpecMod : P Bool := do
   return (← atWord 0 "spec") && (← atWord 1 "mod") && (← nth 2) == "Ident"
@@ -283,17 +288,19 @@ def atImplMod : P Bool := do
 
 def atItemStart : P Bool := do
   return (← atAny itemStart)
-    || (← atAny ["Type", "Const", "Extern", "OldInterface", "OldImport"])
+    || (← atAny ["Type", "Const", "Extern", "OldInterface", "Import"])
     || (← atAttribute)
     || ((← atWord 0 "derive") && (← nth 1) == "Impl")
     || ((← atWord 0 "perm") && (← nth 1) == "Ident")
+    || (← atOpenLogic)
     || (← atSpecMod)
     || (← wordFromRust).isSome
 
 def atItemInBlock : P Bool := do
   return (← atAny ["Fn", "Trusted", "Struct", "Enum", "Union", "Trait", "Impl", "Use",
-      "Static", "Const", "Pub", "OldInterface", "OldImport"])
+      "Static", "Const", "Pub", "OldInterface", "Import"])
     || ((← at_ "Logic") && (← nth 1) == "Fn")
+    || ((← atOpenLogic) && (← nth 2) == "Fn")
 
 /-- Whether attributes stand here, and a declaration after them. -/
 partial def attributePrecedesItem : P Bool := do
@@ -315,7 +322,7 @@ partial def attributePrecedesItem : P Bool := do
   | some off =>
     let k ← nth off
     return off != 0 && (itemStart.contains k
-      || ["Type", "Const", "Extern", "OldInterface", "OldImport"].contains k)
+      || ["Type", "Const", "Extern", "OldInterface", "Import"].contains k)
 
 def anchored : P Bool := do
   return ((← at_ "ColonColon") && (← nth 1) == "Ident")
@@ -575,10 +582,18 @@ partial def item : P Unit := do
     bump
   let kind ← match ← nth 0 with
     | "Use" =>
-      if vis && (← nth 1) == "Str" then expected
-      useItem
-    | "OldImport" | "OldInterface" => fail OLD_SPELLING (← tok 0).start
-    | "Trusted" | "Logic" | "Extern" | "Fn" => function
+      if (← nth 1) == "Str" then fail OLD_SPELLING (← tok 0).start else useItem
+    | "Import" =>
+      if (← nth 1) == "Ident" && ["Str", "LBrace"].contains (← nth 2) then
+        if vis then expected
+        bump
+        foreignBlock
+      else fail OLD_SPELLING (← tok 0).start
+    | "OldInterface" => fail OLD_SPELLING (← tok 0).start
+    | "Trusted" =>
+      if (← nth 1) == "Struct" || (← nth 2) == "Struct" then trustedNote; structure_
+      else function
+    | "Logic" | "Extern" | "Fn" => function
     | "Struct" => structure_
     | "Enum" | "Union" => enumeration
     | "Trait" => interface
@@ -595,6 +610,7 @@ partial def item : P Unit := do
     | "Ident" =>
       if (← atWord 0 "derive") && (← nth 1) == "Impl" then bump; implementation
       else if (← atWord 0 "perm") && (← nth 1) == "Ident" then proposition
+      else if ← atOpenLogic then function
       else if ← atWord 0 "mod" then
         bump
         moduleRest
@@ -699,12 +715,15 @@ partial def deriveArgs : P Unit := do
   expect "RParen"
   discard <| close m "DeriveArgs"
 
+/-- `import c "x.h" { .. }`, from its language on (`mod.import`). -/
+partial def foreignBlock : P String := do
+  expect "Ident"
+  expect "Str"
+  if ← at_ "LBrace" then discard itemList else expected
+  return "ForeignBlock"
+
 partial def useItem : P String := do
   bump
-  if ← at_ "Str" then
-    bump
-    if ← at_ "LBrace" then discard itemList else expected
-    return "ForeignBlock"
   useTree 0 false
   expectAfter "Semi"
   return "UseItem"
@@ -749,12 +768,19 @@ partial def itemList : P String := do
   discard <| close m "ItemList"
   return "ItemList"
 
+/-- `trusted "reason"`, before a function or a struct of an `import`. -/
+partial def trustedNote : P Unit := do
+  let m ← openN
+  bump
+  expect "Str"
+  discard <| close m "TrustedNote"
+
 partial def function : P String := do
-  if ← at_ "Trusted" then
+  if ← at_ "Trusted" then trustedNote
+  if ← atOpenLogic then
     let m ← openN
     bump
-    expect "Str"
-    discard <| close m "TrustedNote"
+    discard <| close m "OpenMark"
   if !(← eat "Logic") then discard <| eat "Extern"
   expect "Fn"
   expect "Ident"

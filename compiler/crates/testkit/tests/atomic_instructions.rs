@@ -103,6 +103,7 @@ fn function(step: Step, name: &str) -> Function {
                 local: LocalId(i),
                 mode: Mode::Value,
                 limits: None,
+                apart: true,
             })
             .collect(),
         result: number,
@@ -139,6 +140,7 @@ fn program(steps: &[Step]) -> Program {
         types: vec![Type::U32, Type::Bool, Type::Unit, Type::Struct(0)],
         structs: vec![Struct {
             name: "Shared".into(),
+            foreign: false,
             linkage: Linkage::Internal,
             copy: false,
             discard: true,

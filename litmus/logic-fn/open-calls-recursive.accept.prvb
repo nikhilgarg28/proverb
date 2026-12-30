@@ -1,0 +1,10 @@
+//~ question: Can an open logic fn call a recursive one, whose body stays closed?
+//~ spec: logic.fn.recursive, logic.search.bodies
+//~ rfc: 0063
+
+#[decreases(n)]
+logic fn sum_to(n: Nat) -> Nat {
+    if h: decide!(n > 0) { n + sum_to(n - 1) } else { 0 }
+}
+open logic fn twice(n: Nat) -> Nat { sum_to(n) + sum_to(n) }
+logic fn seen(n: Nat) -> @(twice(n) === sum_to(n) + sum_to(n)) { _ }

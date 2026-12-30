@@ -295,8 +295,11 @@ when its build lands:
 
 | Names | Declared in | RFC |
 |---|---|---|
+| `Some` | `std::any` | 0066 |
 | `Or`, `Exists` | `std::logical` | 0070 |
 | `Send` | `std::marker` | 0134 |
+| `Spawn`, `Suspend`, `Deadlock` | `std::thread` | 0134 |
+| `Schedule` | `std::fiber` | 0150 |
 
 A declaration or import of the module, with one of these
 names hides it. Every other name of `std` is imported. Built-in bang forms
@@ -450,7 +453,12 @@ types are usable in every file without an import, as the prelude's are.
 `std::any` and is in the prelude. Every path or import that reaches it
 there, such as `std::any::Any`, names the same declaration, and is "the
 prelude's `Any`" of `syntax.any.type` and `syntax.any.pattern`. No `impl`
-block names it ([gen.any.no-impl](23-trait-values.md)).
+block names it ([gen.any.no-impl](23-trait-values.md)). `Some`, the type
+former of static trait values ([gen.some.type](23-trait-values.md)), is
+declared by the specification in `std::any` the same way, is in the
+prelude, and is "the prelude's `Some`" of `syntax.any.type`; the variant
+`Some` of `Option` is in the namespace of values and neither hides the
+other.
 
 r[mod.std.pending]
 In `std`, a function's body may be written `{ .. }`: the function is

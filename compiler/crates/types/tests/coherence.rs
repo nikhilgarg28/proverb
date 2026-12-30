@@ -13,7 +13,7 @@ fn drop_compares_bindings_by_type_and_uses_the_language_item() {
         ("Source", true),
     ] {
         let report = errors(&format!(
-            "{source} impl<X: {bound}> Drop for W<X> {{ fn drop(&mut self) {{}} }}"
+            "{source} impl<X: {bound}> Drop for W<X> {{ type Needs = (); type NeedsMut = (); type Gives = (); fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {{}} }}"
         ));
         if reject {
             assert!(report.contains("P0259"), "{report}");
@@ -22,7 +22,7 @@ fn drop_compares_bindings_by_type_and_uses_the_language_item() {
         }
     }
     assert!(errors("trait Drop {} struct Wrap<T> { x:T } impl Drop for Wrap<u32> {}").is_empty());
-    assert!(errors("use std::alloc::AllocId; struct W<k: AllocId> {} impl<i: AllocId> Drop for W<i> { fn drop(&mut self) {} }").is_empty());
+    assert!(errors("use std::alloc::AllocId; struct W<k: AllocId> {} impl<i: AllocId> Drop for W<i> { type Needs = (); type NeedsMut = (); type Gives = (); fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {} }").is_empty());
 }
 
 #[test]
@@ -35,7 +35,9 @@ fn drop_requires_explicit_parameters_even_when_the_type_has_defaults() {
         ("impl Drop for W", "P0201"),
         ("impl Drop for W<u8, u8, u8>", "P0201"),
     ] {
-        let report = errors(&format!("{source} {head} {{ fn drop(&mut self) {{}} }}"));
+        let report = errors(&format!(
+            "{source} {head} {{ type Needs = (); type NeedsMut = (); type Gives = (); fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {{}} }}"
+        ));
         if expected.is_empty() {
             assert!(report.is_empty(), "{report}");
         } else {
@@ -126,4 +128,46 @@ fn qualified_projection_requires_unique_evidence() {
     ));
     assert!(overlapping.contains("P0235"), "{overlapping}");
     assert!(overlapping.contains("P0219"), "{overlapping}");
+}
+
+#[test]
+fn projections_in_function_pointer_entries_are_checked_in_impl_heads() {
+    let prefix = "trait Source { type Item; } trait Tag<F> {} struct Cell<T> { v: T }";
+    for clause in ["needs", "gives"] {
+        for (entry, reject) in [("T::Item", true), ("u32", false)] {
+            let source = format!(
+                "{prefix} impl<T: Source> Tag<fn() -> u32 {clause}({entry})> for Cell<T> {{}}"
+            );
+            let report = errors(&source);
+            if reject {
+                assert!(report.contains("P0236"), "{clause}: {report}");
+                assert_eq!(report.matches("error[").count(), 1, "{report}");
+            } else {
+                assert!(report.is_empty(), "{clause}: {report}");
+            }
+        }
+    }
+}
+
+#[test]
+fn projections_in_trait_value_types_are_checked_in_impl_heads() {
+    let prefix =
+        "trait Source { type Item; } trait Tag<F> {} trait Bound<A> {} struct Cell<T> { v: T }";
+    for shape in [
+        "Any<|S: Source| -> (fn(S) -> u32, ENTRY)>",
+        "Any<|S: Bound<ENTRY>| -> fn(S) -> u32>",
+        "Any<|S: Source<Item = ENTRY>| -> fn(S) -> u32>",
+    ] {
+        for (entry, reject) in [("T::Item", true), ("u32", false)] {
+            let head = shape.replace("ENTRY", entry);
+            let source = format!("{prefix} impl<T: Source> Tag<{head}> for Cell<T> {{}}");
+            let report = errors(&source);
+            if reject {
+                assert!(report.contains("P0236"), "{head}: {report}");
+                assert_eq!(report.matches("error[").count(), 1, "{report}");
+            } else {
+                assert!(report.is_empty(), "{head}: {report}");
+            }
+        }
+    }
 }

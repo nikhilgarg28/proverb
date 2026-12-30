@@ -2,7 +2,7 @@
 //! takes it back when the declaration, or one that its header names, is
 //! another one, and adds what the declaration says now.
 use super::*;
-use proverb_core::chapter13::lookup::Named;
+use proverb_core::chapter13::lookup::{self, Named};
 use proverb_core::chapter13::snaps::SnapDecl;
 use std::collections::HashSet;
 
@@ -72,6 +72,7 @@ said! {
         supers_met: Vec<String>,
         impl_indices: Vec<ImplIndex>,
         runtime_params: Vec<String>,
+        type_levels: type_levels::Signature,
         used_params: used_params::UsedParams,
         exact_params: used_params::ExactParams,
         param_indices: Vec<Option<ParamIndices>>,
@@ -111,9 +112,6 @@ said! {
         own_model_fns,
         own_holders,
         large_types,
-        semantic_access,
-        semantic_traits,
-        carrier_records,
         decidable,
         unnamed,
     }
@@ -124,9 +122,7 @@ said! {
         scalar_align,
         field_witnesses,
         awaited,
-        lifted_models,
         funext_fn,
-        memory_bound,
         adts,
         snaps,
         model_inductives,
@@ -139,7 +135,6 @@ said! {
         one_thread,
         bound,
         exists,
-        opened,
     }
 }
 
@@ -174,21 +169,16 @@ impl Env {
     /// library has.
     pub(super) fn withdraw(&mut self, names: &[t::Name]) -> Withdrawn {
         fn rows<T: Named>(rows: &mut LayeredVec<T>, names: &HashSet<String>) -> Vec<T> {
-            let mut out = vec![];
-            if !names.is_empty() {
-                rows.retain(|row| {
-                    let stays = !names.contains(row.name());
-                    if !stays {
-                        out.push(row.clone());
-                    }
-                    stays
-                });
+            // in the order of the list, whatever that of the set
+            let mut places: Vec<_> = (names.iter())
+                .filter_map(|name| lookup::position(rows, name))
+                .collect();
+            places.sort_unstable();
+            let out = places.iter().map(|&at| rows[at].clone()).collect();
+            for &at in places.iter().rev() {
+                rows.swap_remove(at);
             }
             out
-        }
-        // Any of them may be a helper that was opened, or be named in one.
-        if !names.is_empty() {
-            self.opened = OpenedHelpers::default();
         }
         let mut structs = HashSet::new();
         let mut enums = HashSet::new();

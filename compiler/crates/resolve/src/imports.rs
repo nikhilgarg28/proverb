@@ -1249,10 +1249,7 @@ impl ImportIndex {
                     }
                 }
                 Err(error) => {
-                    if let Some(name) = error.leaf_name(world, leaf) {
-                        self.failed.push((leaf.file, name.to_owned()));
-                    }
-                    output.diags.push(error.diagnostic(world, leaf));
+                    self.report(world, leaf, error, output);
                     if leaf.glob {
                         self.globs.push(glob(world, leaf, None));
                     }
@@ -1268,7 +1265,7 @@ impl ImportIndex {
 
     /// Resolve the imports of these files again, where every other import
     /// still binds what it did. What the scopes of their modules were goes
-    /// to `old`. None if one of the imports has an error.
+    /// to `old`. None if two of the imports bind one name, or one is a glob.
     pub(crate) fn revise(
         &mut self,
         world: &World,
@@ -1315,11 +1312,22 @@ impl ImportIndex {
             notes: Vec::with_capacity(declarations.len()),
         };
         for ((leaf, &origin), result) in declarations.iter().zip(&numbers).zip(results) {
-            let result = result.ok().filter(|_| !leaf.glob)?;
+            if leaf.glob {
+                return None;
+            }
             let file = files.iter().position(|&id| id == leaf.file)?;
             let output = &mut revised.files[file];
+            let result = match result {
+                Ok(result) => result,
+                Err(error) => {
+                    self.report(world, leaf, error, output);
+                    revised.notes.push((origin, None));
+                    continue;
+                }
+            };
+            let errors = output.diags.len();
             self.record(world, leaf, origin, &result, output);
-            if !output.diags.is_empty() {
+            if output.diags.len() > errors {
                 return None;
             }
             let note = ImportNote::of(world, leaf, &result.imports);
@@ -1331,8 +1339,13 @@ impl ImportIndex {
         Some(revised)
     }
 
-    /// Put back what `revise` changed, where there were this many leaves.
-    pub(crate) fn restore(&mut self, old: Vec<OldScope>, leaves: usize) {
+    /// How many leaves there are, and how many have an error.
+    pub(crate) fn len(&self) -> (usize, usize) {
+        (self.places.len(), self.failed.len())
+    }
+
+    /// Put back what `revise` changed, where `len` was this.
+    pub(crate) fn restore(&mut self, old: Vec<OldScope>, (leaves, failed): (usize, usize)) {
         for scope in old.into_iter().rev() {
             self.scopes[scope.module.0 as usize] = scope.names;
             match scope.traits {
@@ -1341,6 +1354,7 @@ impl ImportIndex {
             };
         }
         self.places.truncate(leaves);
+        self.failed.truncate(failed);
     }
 
     /// Resolve these leaves, and bind what each imports in its module.
@@ -1391,6 +1405,19 @@ impl ImportIndex {
         if !leaf.glob {
             self.report_collisions(world, leaf, origin, &result.imports, &mut output.diags);
         }
+    }
+
+    fn report(
+        &mut self,
+        world: &World,
+        leaf: &Leaf<'_>,
+        error: ImportError,
+        output: &mut crate::FileNames,
+    ) {
+        if let Some(name) = error.leaf_name(world, leaf) {
+            self.failed.push((leaf.file, name.to_owned()));
+        }
+        output.diags.push(error.diagnostic(world, leaf));
     }
 
     fn report_collisions(
