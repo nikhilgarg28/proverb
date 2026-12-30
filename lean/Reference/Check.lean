@@ -4526,7 +4526,7 @@ call then reports it. -/
 partial def methodHolds (t : Ty) (choice : Nat × Option Nat) : B Bool := do
   let w := (← read).w
   let sig := w.fns[choice.1]!
-  let fails := fun (classes : List (Ty × Bool × Bool)) (required : Array TraitApplication) => do
+  let fails := fun (classes : List (Ty × Queries.Asked)) (required : Array TraitApplication) => do
     match Queries.checkRequirements w (← scope) (← bounds) classes required with
     | .ok (some _) => return true
     | _ => return false
@@ -4539,8 +4539,11 @@ partial def methodHolds (t : Ty) (choice : Nat × Option Nat) : B Bool := do
     let g := sig.generics[i]!
     let some t := at_[i]? | continue
     if g.kind != .type then continue
+    let tf := w.files[sig.file]!
     let copy := g.copyClass || copyBound w sig.file g
-    if ← fails [(t, copy, !genericMaybeLinear w.files[sig.file]! g)] #[] then return false
+    let discard := !genericMaybeLinear tf g
+    let send := !(g.maybeLocal || markedSend tf g.boundNodes)
+    if ← fails [(t, {copy, discard, send})] #[] then return false
   let vs := (Array.range sig.generics.size).map fun i => (at_[i]?).getD (.var 0)
   for b in sig.bounds do
     if !([b.receiver] ++ b.arguments.toList).all (paramsIn at_) then continue
