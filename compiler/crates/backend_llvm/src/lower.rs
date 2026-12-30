@@ -3,7 +3,7 @@
 //! promote eligible storage without weakening the checked runtime operations.
 use crate::abi::{Abi, Pass, Word, length_end, scalar, small, together};
 use proverb_codegen::{
-    Binding, Prepared, Result,
+    Binding, Prepared, Result, futex,
     native_layout::{Layout, align},
 };
 use proverb_erase::*;
@@ -1069,12 +1069,29 @@ impl Lower<'_> {
             self.store(&to, &Val { ty, v: found });
         }
     }
+    /// Linux's system call for waiting at an address, without a time limit.
+    fn futex(&mut self, at: &str, operation: u32, value: &str) {
+        self.ins(format!(
+            "call i64 (i64, ...) @syscall(i64 {}, ptr {at}, i32 {operation}, \
+             i32 {value}, ptr null)",
+            futex::SYS_FUTEX
+        ));
+    }
     /// Whether control can reach the statement after this subtree.
     fn stmt(&mut self, id: StmtId) -> bool {
         match self.f.statements[id.0].clone() {
             Stmt::Free(o) => {
                 let p = self.operand(&o).v;
                 self.ins(format!("call void @free(ptr {p})"));
+            }
+            Stmt::Wait(at, old) => {
+                let at = self.operand(&at).v;
+                let old = self.operand(&old).v;
+                self.futex(&at, futex::WAIT, &old);
+            }
+            Stmt::Wake { at, all } => {
+                let at = self.operand(&at).v;
+                self.futex(&at, futex::WAKE, if all { "2147483647" } else { "1" });
             }
             Stmt::SlotRelease(mark) => {
                 let mark = self.operand(&mark).v;

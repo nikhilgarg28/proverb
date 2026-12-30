@@ -486,10 +486,16 @@ fn roots<'a>(
     sigs: &'a Sigs,
 ) -> impl Iterator<Item = (ItemId, &'a crate::AdtSig)> {
     let world = &reader.resolved().world;
-    ["root.abort", "root.heap", "root.globals", "root.spawn"]
-        .into_iter()
-        .filter_map(|lang| world.lang_item(lang))
-        .filter_map(|id| Some((id, sigs.adts.get(&id)?)))
+    [
+        "root.abort",
+        "root.heap",
+        "root.globals",
+        "root.spawn",
+        "root.deadlock",
+    ]
+    .into_iter()
+    .filter_map(|lang| world.lang_item(lang))
+    .filter_map(|id| Some((id, sigs.adts.get(&id)?)))
 }
 fn proof_gives(n: Node<'_>) -> bool {
     n.children()

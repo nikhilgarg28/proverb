@@ -23,6 +23,7 @@ use std::heap::{
     shared_record,
     shared_steps,
 };
+use std::task::{sleep, wake_every, wake_first};
 use foundation::corp::{
     self,
     Claim,
@@ -1111,4 +1112,39 @@ fn max_at<T: Atom + Counter + Copy + Typed, O: StepOrder, a: Loc>(
     end_claim(got);
     end_claim(acquired(more));
     old
+}
+
+impl Atomic<u32> {
+    fn wait_while(&self, old: u32) needs(&mut Suspend, &Deadlock) {
+        sleep_at(self.ptr, old, &self.cell) # (self.at, _, _)
+    }
+
+    fn wake(&self, all: bool) {
+        if all {
+            wake_every(self.ptr)
+        } else {
+            wake_first(self.ptr)
+        }
+    }
+}
+
+fn sleep_at<a: Loc>(p: Ptr<u32>, old: u32, c: &Claim<Heap, Loc, Shared<u32>, a>)
+    needs(at: @(p.loc() === a), &mut Suspend, &Deadlock)
+{
+    let ok = shared_ok<u32>(c.state, a);
+    let here = steps_there<u32>(a, p.loc(), shared_cell<u32>(a), at, _);
+    sleep(
+        p,
+        old,
+        &holding_of<
+            HeapStake,
+            Heap,
+            Loc,
+            Shared<u32>,
+            {
+                shared_cell<u32>(a)
+            },
+            a,
+        >(&c),
+    )
 }

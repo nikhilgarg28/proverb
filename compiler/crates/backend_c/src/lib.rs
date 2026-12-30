@@ -339,6 +339,9 @@ pub fn emit_prepared(prepared: &Prepared<'_>) -> Result<String> {
     if p.uses_threads() {
         out.push_str(THREADS);
     }
+    if p.uses_waits() {
+        out.push_str(WAITS);
+    }
     target_assertions(p, "_Static_assert", &mut out);
     for i in 0..p.structs.len() {
         if p.types
@@ -683,6 +686,51 @@ static void *pv_thread_join(void *handle) {
   if (pthread_join(thread, &result)) pv_abort("a thread cannot be joined");
   return result;
 }
+#endif
+"#;
+
+/// Waiting at an address. `pv_wait` may return without a cause, so a system
+/// without such a wait lets other threads run instead.
+const WAITS: &str = r#"
+#if defined(__linux__)
+# include <sys/syscall.h>
+/* <unistd.h> hides this one from strict C. */
+extern long syscall(long number, ...);
+# ifndef SYS_futex
+#  define SYS_futex SYS_futex_time64
+# endif
+static void pv_wait(void *at, uint32_t old) {
+  syscall(SYS_futex, at, 128 /* FUTEX_WAIT_PRIVATE */, old, NULL);
+}
+static void pv_wake(void *at, int all) {
+  syscall(SYS_futex, at, 129 /* FUTEX_WAKE_PRIVATE */, all ? INT32_MAX : 1);
+}
+#elif defined(__APPLE__)
+extern int __ulock_wait(uint32_t operation, void *at, uint64_t old, uint32_t timeout);
+extern int __ulock_wake(uint32_t operation, void *at, uint64_t value);
+static void pv_wait(void *at, uint32_t old) {
+  __ulock_wait(1 /* UL_COMPARE_AND_WAIT */, at, old, 0);
+}
+static void pv_wake(void *at, int all) {
+  __ulock_wake(all ? 0x101 /* .. | ULF_WAKE_ALL */ : 1, at, 0);
+}
+#elif defined(_WIN32) && !defined(__MINGW32__)
+# include <windows.h>
+# pragma comment(lib, "synchronization")
+static void pv_wait(void *at, uint32_t old) { WaitOnAddress(at, &old, sizeof old, INFINITE); }
+static void pv_wake(void *at, int all) {
+  if (all) WakeByAddressAll(at); else WakeByAddressSingle(at);
+}
+#else
+# ifdef _WIN32
+#  include <windows.h>
+#  define PV_LET_OTHERS_RUN() Sleep(0)
+# else
+#  include <sched.h>
+#  define PV_LET_OTHERS_RUN() sched_yield()
+# endif
+static void pv_wait(void *at, uint32_t old) { (void)at; (void)old; PV_LET_OTHERS_RUN(); }
+static void pv_wake(void *at, int all) { (void)at; (void)all; }
 #endif
 "#;
 
