@@ -422,7 +422,7 @@ waiting fiber then holds only that, and `std::fiber` can exist on every target. 
 - A program can still lose a linear value through a Corp it writes itself:
   [issue](issues/a-corp-can-lose-a-linear-value.md).
 
-### `rewrite` goes (RFC 0120, accepted, being built)
+### `rewrite` goes (RFC 0120, accepted, built)
 
 - `rewrite t => u;` is no longer a statement. Equals are replaced where a proof asks for
   it, by a step of a strategy: `open`, `learn`, `substitute`, `simplify` or `search`

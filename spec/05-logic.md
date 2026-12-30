@@ -3,6 +3,9 @@
 Logical code describes and proves things about runtime code. It is checked
 and then erased.
 
+[Chapter 120](120-proposed-without-rewrite.md) removes this chapter's four
+`logic.rewrite` rules, further down, and stands in their place.
+
 ## Foundations
 
 r[logic.theory]
