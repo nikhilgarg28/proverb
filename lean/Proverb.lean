@@ -56,6 +56,7 @@ import Proverb.CoreSpec.StaticMutLitmus
 import Proverb.CoreSpec.AtomicLitmus
 import Proverb.CoreSpec.StaticLitmus
 import Proverb.CoreSpec.ConstParamLitmus
+import Proverb.CoreSpec.ValueParamLitmus
 import Proverb.CoreSpec.TraitValueLitmus
 import Proverb.CoreSpec.Instances
 import Proverb.CoreSpec.InstanceLitmus

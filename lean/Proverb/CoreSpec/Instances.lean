@@ -78,7 +78,8 @@ partial def key : Ty → String
   | .array t (.lit n) => s!"[{key t}; {n}]"
   | .array t (.param n) => s!"[{key t}; {n}]"
   | .const (.lit n) => s!"{n}"
-  | .const (.param n) => n
+  | .const (.param n) | .value _ (.param n) => n
+  | .value _ (.data d) => datumKey d
   | .slice t => s!"[{key t}]"
   | .tuple ts _ => s!"({keys ts})"
   | .named n ts _ _ => s!"{n}<{keys ts}>"
@@ -110,7 +111,7 @@ structure Instance where
 
 /-- The type and const parameters that `key` shows of a type. -/
 partial def shown : Ty → List String
-  | .param a | .const (.param a) => [a]
+  | .param a | .const (.param a) | .value _ (.param a) => [a]
   | .array t (.param n) => n :: shown t
   | .ptr t | .static t | .array t _ | .slice t => shown t
   | .tuple ts _ | .named _ ts _ _ => ts.flatMap shown

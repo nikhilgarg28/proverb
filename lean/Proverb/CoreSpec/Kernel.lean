@@ -4680,7 +4680,8 @@ end
 one, and a definition for each of its `values`, whose terms `define` gives.
 An inductive declaration goes after the definitions it names, and a
 definition that names a snapshot type after that type. -/
-partial def Program.withSnapshots (P : Program) (define : Program → Ty → Datum → Except String KTm) :
+partial def Program.withSnapshots (P : Program)
+    (define : Program → Ty → Datum → Except String KTm := fun _ _ _ => .error "no value") :
     Program := Id.run do
   let mut banned : List String := []
   for _ in [:P.structs.length + P.enums.length + 1] do
@@ -6814,6 +6815,31 @@ partial def valuesIn : Ty → List (Ty × Datum)
   | .any bs _ body => (bs.flatMap fun b => b.1.flatMap fun e => e.2.flatMap valuesIn) ++ valuesIn body
   | _ => []
 
+/-- An argument's value `d : T` as a static's data, where a handle is the
+address of a static that holds its content, and those statics
+(`core.dyn.static`). Equal contents share one. -/
+partial def staticData (P : Program) (T : Ty) (d : Datum) : Datum × List StaticDecl :=
+  let T := normTy P T
+  let each (Us : List Ty) (xs : List Datum) : List Datum × List StaticDecl :=
+    let rs := (Us.zip xs).map fun (U, x) => staticData P U x
+    (rs.map (·.1), rs.flatMap (·.2))
+  let behind (U : Ty) (x : Datum) : Datum × List StaticDecl :=
+    let (init, more) := staticData P U x
+    let name := valueName U x
+    (.address name, more ++ [{ name, ty := U, init }])
+  match d, T with
+  | .handle x, .static U => behind U x
+  | .slice n x, .static (.slice U) => behind (.array U (.lit n)) x
+  | .fields xs, _ => let (xs, more) := each (((fieldsOf P T).getD []).map (·.2)) xs; (.fields xs, more)
+  | .variant v xs, .named n ts _ es =>
+    let vs := ((P.enums.find? (·.name == n)).bind
+      (·.variantsAt P (image P) (modelImage P) (modelFn P) ts es)).getD []
+    let (xs, more) := each ((vs.lookup v).getD []) xs
+    (.variant v xs, more)
+  | .array xs, .array U _ => let (xs, more) := each (xs.map fun _ => U) xs; (.array xs, more)
+  | .repeated x, .array U _ => let (x, more) := staticData P U x; (.repeated x, more)
+  | d, _ => (d, [])
+
 /-- The structural part of `types.tuple.dependent`. Construction checks
 the actual propositions after substituting the earlier values. -/
 def proofPositionsOk (ts : List Ty) (ps : List Nat) : Bool := Id.run do
@@ -6973,18 +6999,44 @@ def Program.foreignOk (P : Program) : Chk Unit := do
   for (name, sig, body) in P.erasedFns do
     if let some body := body then bodySized name sig body
 
-/-- The program with the kernel's constant for each trait value type it
-writes (`core.any.kernel`), one per skeleton. A skeleton does not change under substitution, so the types a program writes
-give every constant its checking needs. -/
-def Program.prepareTypes (P : Program) : Chk Program := do
-  let boundTys (qs : List TyParam) := qs.flatMap fun q => q.bounds.flatMap fun b => b.args ++ b.bindings.map (·.2)
-  let tys := P.sigs.flatMap (fun f => sigTys f.2)
+/-- The types that a program's declarations and bodies write. -/
+def Program.typesWritten (P : Program) : List Ty :=
+   P.sigs.flatMap (fun f => sigTys f.2)
     ++ P.structs.flatMap (fun d => d.fields.map (·.2))
     ++ P.enums.flatMap (fun d => d.variants.flatMap (·.2))
     ++ P.traits.flatMap (fun t => t.members.flatMap fun m => sigTys m.2)
     ++ P.impls.map (·.ty) ++ P.statics.map (·.ty)
     ++ P.bodies.flatMap (fun b => stmtTys b.2)
     ++ P.erasedFns.flatMap (fun e => (e.2.2.map stmtTys).getD [])
+
+/-- The values other than scalars that a program's types have as arguments,
+each once, but for those it defines itself. -/
+def Program.valuesWritten (P : Program) : List (Ty × Datum) :=
+  let boundTys (qs : List TyParam) := qs.flatMap fun q => q.bounds.flatMap fun b => b.args ++ b.bindings.map (·.2)
+  let written := P.typesWritten
+    ++ boundTys (P.sigs.flatMap (·.2.typeParams) ++ P.structs.flatMap (·.typeParams) ++
+      P.enums.flatMap (·.typeParams) ++ P.traits.flatMap (·.lead) ++ P.impls.flatMap (·.typeParams))
+    ++ P.impls.flatMap (fun i => i.args ++ i.assocTys.map (·.2))
+  let named : List (String × Ty × Datum) := (written.flatMap valuesIn).foldl (init := []) fun acc (U, d) =>
+    let name := valueName U d
+    if acc.any (·.1 == name) || P.definitions.any (·.name == name) then acc else acc ++ [(name, U, d)]
+  named.map fun e => e.2
+
+/-- The program with a static for each value that its types have as an
+argument, named `valueName`, and for what the handles in them lead to. A
+value that code reads is read there. -/
+def Program.withValueStatics (P : Program) : Program :=
+  let all := P.valuesWritten.flatMap fun (T, d) =>
+    let (init, more) := staticData P T d
+    more ++ [{ name := valueName T d, ty := T, init : StaticDecl }]
+  { P with statics := P.statics ++ all.foldl (init := []) fun acc d =>
+      if acc.any (·.name == d.name) then acc else acc ++ [d] }
+
+/-- The program with the kernel's constant for each trait value type it
+writes (`core.any.kernel`), one per skeleton. A skeleton does not change under substitution, so the types a program writes
+give every constant its checking needs. -/
+def Program.prepareTypes (P : Program) : Chk Program := do
+  let tys := P.typesWritten
   let mut nodes := #[]
   for t in tys.flatMap admissionNodes do
     if let .tuple ts ps := t then
@@ -7000,15 +7052,7 @@ def Program.prepareTypes (P : Program) : Chk Program := do
   let keys := (P.statics.filter (·.mutable)).zipIdx.map fun (d, i) => staticKeyDefinition d.name i
   let keys := keys.filter fun k => !P.definitions.any fun d =>
     d.name == k.name && d.type == k.type && d.value == k.value && d.opaqueBody == k.opaqueBody
-  let written := tys
-    ++ boundTys (P.sigs.flatMap (·.2.typeParams) ++ P.structs.flatMap (·.typeParams) ++
-      P.enums.flatMap (·.typeParams) ++ P.traits.flatMap (·.lead) ++ P.impls.flatMap (·.typeParams))
-    ++ P.impls.flatMap (fun i => i.args ++ i.assocTys.map (·.2))
-  let values : List (String × Ty × Datum) := written.foldl (init := []) fun acc T =>
-    (valuesIn T).foldl (init := acc) fun acc (U, d) =>
-      let name := valueName U d
-      if acc.any (·.1 == name) || P.definitions.any (·.name == name) then acc else acc ++ [(name, U, d)]
-  let P := { P with definitions := P.definitions ++ defs ++ keys, values := values.map (fun (e : String × Ty × Datum) => (e.2 : Ty × Datum)) }
+  let P := { P with definitions := P.definitions ++ defs ++ keys, values := P.valuesWritten }
   return (P.withSnapshots fun P T d => datumValue P T d (arg := true)).withReached
 
 /-- Whether a struct can be aligned to `n` (`layout.repr.align`). -/

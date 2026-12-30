@@ -583,6 +583,11 @@ partial def operand (P : Kernel.Program) (fr : Frame) : Operand KTm KTy → M (L
   | .copy p | .move p => do read P (← place P fr p)
   | .const c => pure (constCells c)
   | .param n => return [.int (← constValue fr (.param n))]
+  | .value T a => do
+    match Kernel.normTy P (a.subst fr.types T) with
+    | .value _ (.data (.const c)) => pure (constCells c)
+    | .value T (.data d) => do read P (← place P fr (.stat (Kernel.valueName T d)))
+    | _ => stuck "no value of a const parameter"
   | .fnAddr g ts _ es => pure [.fn g (ts.map (close P fr)) (es.map (closeEv P fr))]
   | .staticAddr p => do
     let .at l _ len ← place P fr p | stuck "the address of a tuple of places"
@@ -1151,6 +1156,7 @@ partial def datumCells (P : Kernel.Program) (T : Kernel.Ty) : Datum → M (List 
     let cs ← datumCells P U x
     return (List.replicate n cs).flatten
   | .within _ x => datumCells P T x
+  | .handle _ | .slice .. => stuck "a static's data holds an argument's handle"
   | .address x => do
     let some (.at l U len) := (← get).statics.lookup x | stuck s!"no static {x}"
     let len := match T, Kernel.normTy P U with
@@ -1179,6 +1185,7 @@ def allocStatics (P : Kernel.Program) : M Unit :=
 
 /-- Run `g` with no arguments, on at most `fuel` calls and iterations. -/
 def run (P : Kernel.Program) (g : String) (fuel : Nat := 100000) : Outcome :=
+  let P := P.withValueStatics
   match (do allocStatics P; callFn P g [] [] []).run { fuel := fuel } with
   | .ok (.ret cs, _) => .returned cs
   | .ok _ => .stuck "the function ended without returning a value"

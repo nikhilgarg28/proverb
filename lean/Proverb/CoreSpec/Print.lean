@@ -127,6 +127,24 @@ def len : Len → String
   | .lit n => toString n
   | .param n => n
 
+def const : CoreSpec.Const → String
+  | .int v w s z => toString v ++ (if s then "i" else "u") ++ (if z then "size" else toString w)
+  | .bool b => toString b
+  | .char c => "char(" ++ toString c ++ ")"
+  | .unit => "()"
+  | .str s => quote s
+
+partial def datum : Datum → String
+  | .const c => const c
+  | .fields xs => "(" ++ commas (xs.map datum) ++ ")"
+  | .variant v xs => v ++ "(" ++ commas (xs.map datum) ++ ")"
+  | .array xs => "[" ++ commas (xs.map datum) ++ "]"
+  | .repeated x => "[" ++ datum x ++ "; _]"
+  | .address x => "&static " ++ x
+  | .handle x => "&" ++ datum x
+  | .slice n x => "&" ++ datum x ++ "[.." ++ toString n ++ "]"
+  | .within m x => m ++ "{" ++ datum x ++ "}"
+
 def mode : CoreSpec.Mode → String
   | .val => ""
   | .shr => "&"
@@ -134,6 +152,8 @@ def mode : CoreSpec.Mode → String
 
 partial def ty : CTy KTm KTy → String
   | .const n => len n
+  | .value _ (.data d) => datum d
+  | .value _ (.param n) => n
   | .int w s z => (if s then "i" else "u") ++ (if z then "size" else toString w)
   | .bool => "bool"
   | .char => "char"
@@ -167,22 +187,6 @@ partial def ty : CTy KTm KTy → String
         | _ => commas tys ++ "; " ++ commas logicals
       "Any<|" ++ binders ++ "| " ++ ty body ++ ">"
 
-def const : CoreSpec.Const → String
-  | .int v w s z => toString v ++ (if s then "i" else "u") ++ (if z then "size" else toString w)
-  | .bool b => toString b
-  | .char c => "char(" ++ toString c ++ ")"
-  | .unit => "()"
-  | .str s => quote s
-
-partial def datum : Datum → String
-  | .const c => const c
-  | .fields xs => "(" ++ commas (xs.map datum) ++ ")"
-  | .variant v xs => v ++ "(" ++ commas (xs.map datum) ++ ")"
-  | .array xs => "[" ++ commas (xs.map datum) ++ "]"
-  | .repeated x => "[" ++ datum x ++ "; _]"
-  | .address x => "&static " ++ x
-  | .within m x => m ++ "{" ++ datum x ++ "}"
-
 mutual
 partial def place : Place KTm KTy → String
   | .loc x => x
@@ -197,6 +201,8 @@ partial def operand : Operand KTm KTy → String
   | .move p => "move " ++ place p
   | .const c => const c
   | .param n => n
+  | .value _ (.param n) => n
+  | .value T (.data d) => ty T ++ " " ++ datum d
   | .fnAddr g tys is _ => "fn " ++ g ++ generics (tys.map ty) (is.map term)
   | .staticAddr p => "&static " ++ place p
 end
@@ -334,7 +340,7 @@ def bound (b : Kernel.Bound) : String :=
   else b.trait ++ "<" ++ commas (b.args.map ty ++ b.bindings.map fun (n, t) => n ++ " = " ++ ty t) ++ ">"
 
 def tyParam (p : Kernel.TyParam) : String :=
-  if p.const then "const " ++ p.name ++ ": usize" else
+  if p.const then "const " ++ p.name ++ ": " ++ ((p.type.map ty).getD "usize") else
   let bounds := (if p.maybeLinear then ["?Discard"] else []) ++ (if p.maybeLocal then ["?Send"] else [])
     ++ (if p.copy then ["Copy"] else []) ++ (if p.maybeForeign then ["?Foreign"] else [])
     ++ p.bounds.map bound
