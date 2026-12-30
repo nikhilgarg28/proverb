@@ -10,6 +10,7 @@
 use foundation::corp::atomic::{Atom, Counter, LoadOrder, StepOrder, StoreOrder};
 use foundation::marker::Typed;
 use std::alloc::Malloc;
+use std::marker::{Global, Stored};
 use std::perm::Heap;
 
 // Linear until `Drop` may take `needs` (RFC 0049).
@@ -72,4 +73,13 @@ impl<T: Atom + Counter + Copy + Typed> Atomic<T> {
 
     // Leaves the larger of the two and gives the number that was there.
     pub fn fetch_max<O: StepOrder>(&self, n: T, order: O) -> T;
+}
+
+// `static NEXT: Atomic<u64> = 0;` is a number that every thread can reach.
+impl<T: Atom + Copy + Typed> Global for Atomic<T> {
+    type Start = T;
+
+    type Storage = Stored<T, ()>;
+
+    fn at(place: Ptr<Stored<T, ()>>) -> Atomic<T>;
 }

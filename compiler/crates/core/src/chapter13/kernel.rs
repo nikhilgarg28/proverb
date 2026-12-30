@@ -2250,6 +2250,33 @@ pub fn static_mut_value(
     fields: impl IntoIterator<Item = (super::ShapeTree, Option<String>)>,
     x: &str,
 ) -> super::TmTree {
+    place_value(s, fields, super::tree::c(&static_key(x), &[]))
+}
+
+/// The value of the place `n` in the shared static named `x`
+/// (`static.shared`), as [`static_mut_value`] gives it: its key counts on
+/// from the static's own, so that its places are apart from each other
+/// (`Kernel.datumValue`).
+pub fn static_place_value(
+    s: super::ShapeTree,
+    fields: impl IntoIterator<Item = (super::ShapeTree, Option<String>)>,
+    x: &str,
+    n: u64,
+) -> super::TmTree {
+    use super::tree;
+    let key = tree::c(&static_key(x), &[]);
+    let key = match n {
+        0 => key,
+        n => tree::nat_op("Nat.add", key, tree::nat(n.into())),
+    };
+    place_value(s, fields, key)
+}
+
+fn place_value(
+    s: super::ShapeTree,
+    fields: impl IntoIterator<Item = (super::ShapeTree, Option<String>)>,
+    key: super::TmTree,
+) -> super::TmTree {
     use super::TmTree;
     let values = fields
         .into_iter()
@@ -2259,13 +2286,19 @@ pub fn static_mut_value(
                 v,
                 values: vec![],
             },
-            None => super::tree::c(&static_key(x), &[]),
+            None => key.clone(),
         })
         .collect();
     TmTree::Record {
         s: std::sync::Arc::new(s),
         values,
     }
+}
+
+/// The places of a shared static met so far in the initializer of `x`.
+struct SharedPlaces<'a> {
+    x: &'a str,
+    next: std::cell::Cell<u64>,
 }
 
 /// A checked library image and its admitted environment. The image is
@@ -9678,13 +9711,53 @@ impl<'p> Kernel<'p> {
         self.slot_of(st, storage)
     }
 
-    /// The value of `d` at the closed type `t`, or why it is none
-    /// (`core.check.static`, `Kernel.datumValue`). Data has no logical part,
-    /// and builds a sealed struct only where it is written in that struct's
-    /// module, `module`.
-    pub(super) fn datum(
+    /// `T`, if `t` is a `StaticPlace<T>` (`static.shared`): a struct of the
+    /// place's key, a logical number, and its storage, a `Slot<T>`. Nobody
+    /// holds the storage alone, so it has no mark (`Kernel.staticPlaceOf`).
+    pub fn static_place_of(&self, st: &mut Store, t: &Ty) -> Option<Ty> {
+        if !matches!(t, Ty::Named { .. }) {
+            return None;
+        }
+        let fields = self.fields_of(st, t)?;
+        let [
+            (
+                _,
+                Ty::Logical {
+                    ty: LogicalTy::Ty { r#type: key },
+                    ..
+                },
+            ),
+            (_, storage),
+        ] = &fields[..]
+        else {
+            return None;
+        };
+        if *key != mk::c(st, "Nat", &[]) {
+            return None;
+        }
+        self.slot_of(st, storage)
+    }
+
+    /// The value of the initializer `d` of the static `x` at the closed type
+    /// `t`, or why it is none (`core.check.static`, `Kernel.staticData`).
+    pub(super) fn static_data(
         &self,
         st: &mut Store,
+        x: &str,
+        t: &Ty,
+        d: &super::Datum,
+    ) -> Result<Tm, &'static str> {
+        let next = std::cell::Cell::new(0);
+        self.datum(st, &SharedPlaces { x, next }, t, d, None)
+    }
+
+    /// The value of a part of that initializer (`Kernel.datumValue`). Data has
+    /// no logical part, and builds a sealed struct only where it is written in
+    /// that struct's module, `module`.
+    fn datum(
+        &self,
+        st: &mut Store,
+        places: &SharedPlaces<'_>,
         t: &Ty,
         d: &super::Datum,
         module: Option<&str>,
@@ -9701,7 +9774,7 @@ impl<'p> Kernel<'p> {
             }
             us.iter()
                 .zip(xs)
-                .map(|(u, x)| self.datum(st, u, x, module))
+                .map(|(u, x)| self.datum(st, places, u, x, module))
                 .collect()
         };
         match d {
@@ -9756,22 +9829,47 @@ impl<'p> Kernel<'p> {
                 }
                 let ts = xs
                     .iter()
-                    .map(|x| self.datum(st, elem, x, module))
+                    .map(|x| self.datum(st, places, elem, x, module))
                     .collect::<Result<Vec<_>, _>>()?;
                 Ok(self.array(st, elem, &ts))
             }
             Datum::Repeated { x } => {
                 let Ty::Array {
                     elem,
-                    len: len @ Len::Lit { .. },
+                    len: len @ Len::Lit { n },
                 } = &t
                 else {
                     return Err(OTHER);
                 };
-                let x = self.datum(st, elem, x, module)?;
+                // each place has a key of its own
+                if x.shared() {
+                    let ts = (0..*n)
+                        .map(|_| self.datum(st, places, elem, x, module))
+                        .collect::<Result<Vec<_>, _>>()?;
+                    return Ok(self.array(st, elem, &ts));
+                }
+                let x = self.datum(st, places, elem, x, module)?;
                 Ok(self.repeated(st, elem, &x, len))
             }
-            Datum::Within { m, x } => self.datum(st, &t, x, Some(m)),
+            Datum::Within { m, x } => self.datum(st, places, &t, x, Some(m)),
+            Datum::Place { x } => {
+                const PLACE: &str = "a place of a shared static of another type";
+                let stored = self.static_place_of(st, &t).ok_or(PLACE)?;
+                // a copy would be another static with the same value
+                if self.copy(st, &t) {
+                    return Err("a place of a shared static that can be copied");
+                }
+                if x.shared() {
+                    return Err("a place of a shared static in another one");
+                }
+                self.datum(st, places, &stored, x, module)?;
+                let n = places.next.replace(places.next.get() + 1);
+                let (s, fields) = self.static_mut_shapes(st, &t).ok_or(PLACE)?;
+                Ok(super::tree::id(
+                    st,
+                    &static_place_value(s, fields, places.x, n),
+                ))
+            }
         }
     }
 
@@ -9780,7 +9878,7 @@ impl<'p> Kernel<'p> {
     pub(super) fn static_value(&self, st: &mut Store, d: &super::StaticDecl) -> Tm {
         if !d.mutable {
             return self
-                .datum(st, &d.ty, &d.init, None)
+                .static_data(st, &d.name, &d.ty, &d.init)
                 .unwrap_or_else(|why| mk::unrepresented(st, why));
         }
         match self.static_mut_shapes(st, &d.ty) {

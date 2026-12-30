@@ -20,6 +20,7 @@ struct Rest {
     short_heads: associated::HeadIndex,
     identities: identity::Index,
     foreign_aliases: record::ItemTable<Ty>,
+    shared: record::ItemTable<items::SharedStatic>,
     model_trait: Option<ItemId>,
     list_adt: Option<ItemId>,
     foreign_adt: Option<ItemId>,
@@ -44,6 +45,7 @@ impl Rest {
             short_heads,
             identities,
             foreign_aliases,
+            shared,
             interner,
             model_trait,
             list_adt,
@@ -93,6 +95,7 @@ impl Rest {
             short_heads: (**short_heads).clone(),
             identities: identities.library().clone(),
             foreign_aliases: foreign_aliases.clone(),
+            shared: shared.clone(),
             model_trait: *model_trait,
             list_adt: *list_adt,
             foreign_adt: *foreign_adt,
@@ -149,6 +152,7 @@ impl LibrarySignatures {
         sigs.short_heads = Arc::new(t.short_heads);
         sigs.identities = Arc::new(identity::Identities::from_library(t.identities));
         sigs.foreign_aliases = t.foreign_aliases;
+        sigs.shared = t.shared;
         sigs.model_trait = t.model_trait;
         sigs.list_adt = t.list_adt;
         sigs.foreign_adt = t.foreign_adt;

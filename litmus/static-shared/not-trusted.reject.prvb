@@ -1,0 +1,12 @@
+//~ question: May code outside std implement `Global` without vouching for it?
+//~ spec: static.shared
+
+use std::marker::{Global, Stored};
+
+pub struct Mine { pub n: u32 }
+
+impl Global for Mine { //~ error[P0340]: `at` is not `trusted`
+    type Start = u32;
+    type Storage = Stored<u32, ()>;
+    fn at(place: Ptr<Stored<u32, ()>>) -> Mine { Mine { n: 1 } }
+}

@@ -783,6 +783,7 @@ partial def memOp (P : Kernel.Program) (op : MemOp) (types : List Kernel.Ty) (ar
     if op == .staticStorage then return .ret [.ptr b 0]
     mark false
     return .ret []
+  if op == .forget then return .ret []
   if op == .returnSystem then
     let p :: _ := args | stuck "invalid System deallocation"
     let some _ ← environment "free" [← read P p] | stuck "invalid System pointer"
@@ -1135,6 +1136,40 @@ partial def datumCells (P : Kernel.Program) (T : Kernel.Ty) : Datum → M (List 
     let cs ← datumCells P U x
     return (List.replicate n cs).flatten
   | .within _ x => datumCells P T x
+  -- its storage is a machine block of its own (`placeStorage`)
+  | .place _ => return List.replicate (← sizeM P T) .empty
+
+/-- The storage of each place in the data `d` of type `T` that lies at `l`
+(`static.shared`): held for good, and never given out by a mark. -/
+partial def placeStorage (P : Kernel.Program) (l : Loc) (T : Kernel.Ty) : Datum → M Unit
+  | .const _ => pure ()
+  | .fields xs => do
+    let some fs := fieldsOf P T | stuck "a static of a type that has no fields"
+    parts l (fs.map (·.2)) xs
+  | .variant v xs => do
+    let some vs := variantsOf P T | stuck "a static of a type that has no variants"
+    let some Us := vs.lookup v | stuck s!"no variant {v}"
+    parts { l with off := l.off + 1 } Us xs
+  | .array xs => do
+    let .array U _ := T | stuck "a static of a type that is not an array"
+    parts l (xs.map fun _ => U) xs
+  | .repeated x => do
+    let .array U (.lit n) := T | stuck "a static of a type that is not an array"
+    parts l (List.replicate n U) (List.replicate n x)
+  | .within _ x => placeStorage P l T x
+  | .place x => do
+    let some U := staticPlaceOf P (Kernel.normTy P T) | stuck "a place of a shared static of another type"
+    let cs ← datumCells P (Kernel.normTy P U) x
+    let (size, align) ← bytesM P U
+    let b := (← alloc (cs ++ List.replicate (size - cs.length) .empty)).block
+    modify fun h => { h with machine := (b, align) :: h.machine
+                             mutStatics := (l, b, true) :: h.mutStatics }
+where
+  parts (l : Loc) : List Kernel.Ty → List Datum → M Unit
+    | U :: Us, x :: xs => do
+      placeStorage P l U x
+      parts { l with off := l.off + (← sizeM P U) } Us xs
+    | _, _ => pure ()
 
 /-- Store every static before the run starts. -/
 def allocStatics (P : Kernel.Program) : M Unit :=
@@ -1150,6 +1185,7 @@ def allocStatics (P : Kernel.Program) : M Unit :=
       return
     let cs ← datumCells P (Kernel.normTy P d.ty) d.init
     let l ← alloc cs
+    if d.init.shared then placeStorage P l (Kernel.normTy P d.ty) d.init
     let b := match d.init with
       | .const (.str _) => Binding.at l .str (some cs.length)
       | _ => Binding.at l d.ty none

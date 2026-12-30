@@ -407,6 +407,14 @@ fn datum(cx: &Cx<'_>, t: &Ty, d: &c::Datum, out: &mut Static) -> Result<()> {
                 .extend(one.iter().cycle().take(one.len() * n).cloned());
             out.variants.extend(tag.iter().cycle().take(tag.len() * n));
         }
+        // its storage is a union that holds a value
+        (c::Datum::Place { x }, _) => {
+            let stored = cx
+                .static_place_of(t)
+                .ok_or_else(|| unsupported("a place of a shared static of another type"))?;
+            out.variants.push(1);
+            datum(cx, &stored, x, out)?;
+        }
         _ => return Err(unsupported("an array of a type that is not one")),
     }
     Ok(())

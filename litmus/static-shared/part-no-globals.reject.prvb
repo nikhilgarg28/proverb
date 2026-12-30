@@ -1,0 +1,8 @@
+//~ question: May code use one part of a shared static without `&Globals`?
+//~ spec: static.shared.globals
+
+use std::sync::{Atomic, Relaxed};
+
+static SHARDS: [Atomic<u64>; 4] = [0; 4];
+
+fn count() -> u64 { SHARDS[1].fetch_add(1, Relaxed {}) } //~ error[P0224]: nothing here holds `Globals`

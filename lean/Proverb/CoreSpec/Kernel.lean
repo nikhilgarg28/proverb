@@ -3848,6 +3848,16 @@ def staticMutOf (P : Program) (S : Ty) : Option Ty := do
   guard (slotOf P mark == some .bool)
   slotOf P storage
 
+/-- `T`, if `S` is a `StaticPlace<T>` (`static.shared`): a struct of the
+place's key, a logical number, and its storage, a `Slot<T>`. Nobody holds
+the storage alone, so it has no mark. -/
+def staticPlaceOf (P : Program) (S : Ty) : Option Ty := do
+  let .named n .. := S | none
+  let [(_, .logical (.ty key) _), _] := (← P.structs.find? (·.name == n)).fields | none
+  guard (key == c "Nat")
+  let [_, (_, storage)] ← fieldsOf P S | none
+  slotOf P storage
+
 /-- The first variant of `S`, if it is a union. -/
 def firstOfUnion (P : Program) (S : Ty) : Option String := do
   let .named n .. := S | none
@@ -5849,18 +5859,23 @@ def memberBounds (P : Program) (L : List (String × KTy)) (f : Target KTm KTy) :
 
 /-- The value of `d` at the closed type `T`, or why it is none
 (`core.check.static`). Data has no logical part, and builds a sealed struct
-only where it is written in that struct's module, `m`. -/
-partial def datumValue (P : Program) (T : Ty) (d : Datum) (m : Option String := none) :
-    Except String KTm := do
+only where it is written in that struct's module, `m`.
+
+A place of the static `x` has a key and a storage of which the value says
+that it is unwritten, as that of a `static mut` (`staticMutValue`). The
+places of `x` are numbered from its own key on, so that they are apart from
+each other; the state is how many came before. -/
+partial def datumValue (P : Program) (x : String) (T : Ty) (d : Datum) (m : Option String := none) :
+    StateT Nat (Except String) KTm := do
   let T := normTy P T
   let K := logic P
-  let each (Us : List Ty) (xs : List Datum) : Except String (List KTm) := do
+  let each (Us : List Ty) (xs : List Datum) : StateT Nat (Except String) (List KTm) := do
     if Us.length != xs.length then throw "the initializer has another number of parts than its type"
     if Us.any (·.isLogical) then throw "the initializer's type has a logical part"
-    (Us.zip xs).mapM fun (U, x) => datumValue P U x m
+    (Us.zip xs).mapM fun (U, d) => datumValue P x U d m
   match d with
   | .const c => do
-    let U ← (constTy c : Chk Ty).mapError (·.detail)
+    let U ← liftM ((constTy c : Chk Ty).mapError (·.detail))
     if normTy P U != T then throw "the initializer has another type"
     return K.const c
   | .fields xs => do
@@ -5878,15 +5893,32 @@ partial def datumValue (P : Program) (T : Ty) (d : Datum) (m : Option String := 
   | .array xs => do
     let .array U (.lit n) := T | throw "the initializer has another type"
     return K.array U (← each (List.replicate n U) xs)
-  | .repeated x => do
-    let .array U n@(.lit _) := T | throw "the initializer has another type"
-    return K.repeated U (← datumValue P U x m) n
-  | .within m x => datumValue P T x (some m)
+  | .repeated d => do
+    let .array U n@(.lit k) := T | throw "the initializer has another type"
+    -- each place has a key of its own
+    if d.shared then return K.array U (← each (List.replicate k U) (List.replicate k d))
+    return K.repeated U (← datumValue P x U d m) n
+  | .within m d => datumValue P x T d (some m)
+  | .place d => do
+    let some U := staticPlaceOf P T | throw "a place of a shared static of another type"
+    if isCopy P T then throw "a place of a shared static that can be copied"
+    if d.shared then throw "a place of a shared static in another one"
+    let _ ← datumValue P x U d m
+    let n ← modifyGet fun n => (n, n + 1)
+    let some [_, (_, storage)] := fieldsOf P T | throw "a place of a shared static of another type"
+    let (some whole, some slot, some empty) := (shapeOfTy P fuel T, shapeOfTy P fuel storage, firstOfUnion P storage)
+      | throw "a place of a shared static of another type"
+    let key := if n == 0 then c (staticKey x) else apps (c "Nat.add") [c (staticKey x), .nat n]
+    return .record whole (.ofList [key, .variant slot empty .nil])
+
+/-- What the initializer of `d` is at the type `T`, or why it is nothing. -/
+def staticData (P : Program) (T : Ty) (d : StaticDecl) : Except String KTm :=
+  (datumValue P d.name T d.init).run' 0
 
 /-- The value of the immutable static `d`, which `check` has found to have
 one. -/
 def staticValue (P : Program) (d : StaticDecl) : KTm :=
-  match datumValue P d.ty d.init with
+  match staticData P d.ty d with
   | .ok t => t
   | .error why => .unrepresented why
 
@@ -6836,7 +6868,7 @@ def Program.prepareTypes (P : Program) : Chk Program := do
       if acc.any (·.name == anyConst skeleton) || P.definitions.any (·.name == anyConst skeleton) then acc
       else acc ++ [anyDefinition skeleton holes.length]
     | none => acc
-  let keys := (P.statics.filter (·.mutable)).zipIdx.map fun (d, i) => staticKeyDefinition d.name i
+  let keys := (P.statics.filter fun d => d.mutable || d.init.shared).zipIdx.map fun (d, i) => staticKeyDefinition d.name i
   let keys := keys.filter fun k => !P.definitions.any fun d =>
     d.name == k.name && d.type == k.type && d.value == k.value && d.opaqueBody == k.opaqueBody
   return { P with definitions := P.definitions ++ defs ++ keys }.withSnapshots.withReached
@@ -7194,7 +7226,7 @@ def Program.check (P : Program) : Chk Unit := do
       throw { decl := name, rule := "core.check.copy", detail := "a type parameter is both Copy and ?Discard" }
   for (name, sig) in P.fns do
     if let some i := sig.intrinsic then
-      unless intrinsicOk i sig (isPhantom { P with scope := sig.typeParams }) (staticMutOf P) do
+      unless intrinsicOk i sig (isPhantom { P with scope := sig.typeParams }) (staticMutOf P) (staticPlaceOf P) do
         throw { decl := name, rule := "core.check.prim", detail := "the signature is not the primitive operation's" }
       if (P.bodies.lookup name).isSome then
         throw { decl := name, rule := "core.check.prim", detail := "a primitive operation has a body" }
@@ -7249,7 +7281,9 @@ def Program.check (P : Program) : Chk Unit := do
       throw { decl := d.name, rule := "core.check.static-mut", detail := "its place can be copied" }
     unless isDiscardF P 64 stored do
       throw { decl := d.name, rule := "core.check.static", detail := "its value would never be consumed" }
-    if let .error detail := datumValue P stored d.init then
+    if d.mutable && d.init.shared then
+      throw { decl := d.name, rule := "core.check.static-mut", detail := "the place of a shared static in another storage" }
+    if let .error detail := staticData P stored d then
       throw { decl := d.name, rule := "core.check.static", detail }
     unless staticAligned P ty do
       throw { decl := d.name, rule := "static.align", detail := s!"its type is aligned to more than {2 ^ staticAlignLog}" }

@@ -777,6 +777,15 @@ def scalarModel (t : Ty) : B Ty := do
   | .assoc key .. => if key == model then return t else project
   | _ => return t
 
+/-- Whether `member` of the trait `key` is what makes the handle to a shared
+static, which only the use of one calls (`static.shared`): std's function for
+that is the one caller. -/
+def makesHandle (key member : String) : B Bool := do
+  let cx ← read
+  if member != "at" || !isLang cx.w (.item key) "mem.global" then return false
+  let own := (cx.w.lang.get? "mem.static_handle").bind (cx.w.fnOf[·]?)
+  return !(own.any fun i => cx.w.fns[i]!.file == cx.sig.file && cx.w.fns[i]!.node == cx.sig.node)
+
 /-- The member of a logical operator trait that its operator calls. -/
 def logicOperatorMember : String → Option String
   | "logic.partial_equiv" => some "equiv"
@@ -4930,6 +4939,9 @@ partial def qualifiedMember (n : Nat) : B (Option QualifiedMember) := do
   if (isLang w (.item key) "scope" || isLang w (.item key) "scope_mut") && ["enter","exit"].contains (f.text tok) then
     report "P0229" tok
     return none
+  if ← makesHandle key (f.text tok) then
+    report "P0229" tok
+    return none
   let sc := (← scope)
   for (code,pos) in typeErrors w (← read).fi receiver (some sc) do report code pos
   let written := readTy w sc receiver
@@ -5097,6 +5109,9 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
         if let .item key ← nameOf qualifier then
           if w.kinds[key]? == some "TraitItem" then
             if (isLang w (.item key) "scope" || isLang w (.item key) "scope_mut") && ["enter","exit"].contains (f.text last) then
+              report "P0229" last
+              return .error
+            if ← makesHandle key (f.text last) then
               report "P0229" last
               return .error
             let some member := ((w.traitMembers[key]?).getD #[]).find?
@@ -7434,7 +7449,7 @@ def checkProp (w : World) (tb : Founded.Tables) (key : String) : Option (Except 
 
 def codes : List String :=
   ["P0200", "P0201", "P0202", "P0203", "P0204", "P0205", "P0206", "P0207", "P0209", "P0210", "P0211", "P0212", "P0213", "P0214",
-   "P0338", "P0331", "P0332", "P0333", "P0335", "P0219", "P0220", "P0221", "P0222", "P0224", "P0226", "P0229", "P0230", "P0231", "P0232", "P0235", "P0236", "P0237", "P0239", "P0247", "P0248", "P0249", "P0250", "P0238", "P0225", "P0323", "P0324", "P0240", "P0241", "P0242", "P0243", "P0244", "P0245", "P0246", "P0254", "P0255", "P0258", "P0263", "P0259", "P0260", "P0266", "P0269", "P0270", "P0287", "P0290", "P0293", "P0294", "P0295", "P0296", "P0327", "P0283", "P0288", "P0289", "P0334", "W0002", "W0003", "W0005"]
+   "P0338", "P0340", "P0331", "P0332", "P0333", "P0335", "P0219", "P0220", "P0221", "P0222", "P0224", "P0226", "P0229", "P0230", "P0231", "P0232", "P0235", "P0236", "P0237", "P0239", "P0247", "P0248", "P0249", "P0250", "P0238", "P0225", "P0323", "P0324", "P0240", "P0241", "P0242", "P0243", "P0244", "P0245", "P0246", "P0254", "P0255", "P0258", "P0263", "P0259", "P0260", "P0266", "P0269", "P0270", "P0287", "P0290", "P0293", "P0294", "P0295", "P0296", "P0327", "P0283", "P0288", "P0289", "P0334", "W0002", "W0003", "W0005"]
 
 /-- Whether a type mentions a parameter. -/
 partial def mentions (i : Nat) : Ty → Bool
@@ -8626,6 +8641,8 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
     out := out.modify fi fun r => { r with errors := r.errors.push ("P0259", w.files[fi]!.src.line pos) }
   for (fi, pos) in constHeadErrors w do
     out := out.modify fi fun r => { r with errors := r.errors.push ("P0295", w.files[fi]!.src.line pos) }
+  for (fi, pos) in globalErrors w do
+    out := out.modify fi fun r => { r with errors := r.errors.push ("P0340", w.files[fi]!.src.line pos) }
   for (fi, pos) in headSkipped do
     let f := w.files[fi]!.src
     let stop := f.elems[pos]!.next

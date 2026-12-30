@@ -1,0 +1,11 @@
+//~ question: May code use an element of a shared static without a proof that there is one?
+//~ spec: static.shared
+
+use std::perm::Globals;
+use std::sync::{Atomic, Relaxed};
+
+static SHARDS: [Atomic<u64>; 4] = [0; 4];
+
+fn count(i: usize) -> u64 needs(&Globals) {
+    SHARDS[i].fetch_add(1, Relaxed {}) //~ error[P0312]: nothing says that `i` is below 4
+}

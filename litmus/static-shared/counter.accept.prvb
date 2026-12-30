@@ -1,0 +1,16 @@
+//~ question: May any function count in one global, through its name, a reference or another function?
+//~ spec: static.shared
+
+use std::perm::Globals;
+use std::sync::{Atomic, Relaxed};
+
+static NEXT: Atomic<u64> = 0;
+
+fn add(n: &Atomic<u64>) -> u64 { n.fetch_add(1, Relaxed {}) } // no `&Globals`
+
+fn next() -> u64 needs(&Globals) {
+    let named = &NEXT;
+    let _ = named.fetch_add(1, Relaxed {});
+    let _ = add(&NEXT);
+    NEXT.fetch_add(1, Relaxed {})
+}

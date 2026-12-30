@@ -405,6 +405,7 @@ fn datum(d: &Datum) -> String {
         Datum::Array { xs } => format!("[{}]", all(xs)),
         Datum::Repeated { x } => format!("[{}; _]", datum(x)),
         Datum::Within { m, x } => format!("{m}{{{}}}", datum(x)),
+        Datum::Place { x } => format!("place({})", datum(x)),
     }
 }
 
@@ -1093,6 +1094,7 @@ fn intrinsic(i: Intrinsic) -> String {
             MemOp::StaticMark => "static_mark",
             MemOp::StaticStorage => "static_storage",
             MemOp::StaticUnmark => "static_unmark",
+            MemOp::Forget => "forget",
             MemOp::Via => "via",
             MemOp::ViaMut => "via_mut",
             MemOp::SizeOf => "size_of",

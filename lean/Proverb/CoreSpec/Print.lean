@@ -180,6 +180,7 @@ partial def datum : Datum → String
   | .array xs => "[" ++ commas (xs.map datum) ++ "]"
   | .repeated x => "[" ++ datum x ++ "; _]"
   | .within m x => m ++ "{" ++ datum x ++ "}"
+  | .place x => "place(" ++ datum x ++ ")"
 
 mutual
 partial def place : Place KTm KTy → String
@@ -374,6 +375,7 @@ def intrinsic : CoreSpec.Intrinsic → String
       | .enterInline => "enter_inline" | .leaveInline => "leave_inline"
       | .inlineBytes => "inline_bytes" | .inlineBlock => "inline_block"
       | .staticMark => "static_mark" | .staticStorage => "static_storage" | .staticUnmark => "static_unmark"
+      | .forget => "forget"
       | .freshEmpty => "fresh_empty"
       | .sizeOf => "size_of" | .alignOf => "align_of"
   | .atomic op => "atomic " ++ match op with

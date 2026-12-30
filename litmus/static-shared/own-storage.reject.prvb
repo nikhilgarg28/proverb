@@ -1,0 +1,12 @@
+//~ question: May an `impl` of `Global` keep its value in a form of its own?
+//~ spec: static.shared
+
+use std::marker::Global;
+
+pub struct Mine { pub n: u32 }
+
+impl Global for Mine { //~ error[P0340]: the storage has to be a `Stored<u32, T>`
+    type Start = u32;
+    type Storage = u32;
+    trusted "nothing is read" fn at(place: Ptr<u32>) -> Mine { Mine { n: 1 } }
+}

@@ -25,8 +25,9 @@ mod unsized_types;
 mod unused;
 pub(crate) mod usefulness;
 use crate::items::{
-    AdtKind, AdtSig, Filled, FnId, FnSig, Generic, GenericKind, ImplId, Lower, Mode, Reader, Sigs,
-    TraitApplication, index_binding, is_type_node, last_args, last_segment, segments, std_name,
+    AdtKind, AdtSig, Filled, FnId, FnSig, Generic, GenericKind, ImplId, Lower, Mode, Reader,
+    SharedParts, Sigs, TraitApplication, index_binding, is_type_node, last_args, last_segment,
+    segments, std_name,
 };
 use crate::ty::{
     FastMap, HIDDEN_COPY, HIDDEN_LINEAR, HIDDEN_LOCAL, HIDDEN_LOGICAL, IntTy, Interner, Kind, List,
@@ -794,6 +795,9 @@ struct Fcx<'c, 'r> {
     /// type yet: the argument, its type and what the closure's interface
     /// says it is
     closure_places: Vec<(Node<'r>, Ty, Ty)>,
+    /// The types of the handles in the shared static whose value is checked,
+    /// each with the type of what is written for it (`static.shared`).
+    starts: Vec<(Ty, Ty)>,
     /// what an expression's type took from a default, said by a
     /// diagnostic about it
     default_notes: FastMap<u32, String>,
@@ -1258,6 +1262,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             f: std::borrow::Cow::Borrowed(f),
             sig: f,
             field_tys: Vec::new(),
+            starts: Vec::new(),
             tys: Types::new(&cx.sigs.interner),
             vars: Vec::new(),
             locals: FastMap::default(),
@@ -1554,7 +1559,12 @@ pub(crate) fn named_fields<'t>(decl: Node<'t>) -> Vec<(Node<'t>, Node<'t>)> {
 
 /// Type-check expressions outside a function under the same rules as a
 /// parameterless body. The scope itself never enters the signature table.
-fn item_scope(item: &proverb_resolve::Item, ret: Ty) -> FnSig {
+/// The functions of std that make and end the handle to a shared static
+/// (`static.shared`).
+pub(crate) const STATIC_HANDLE: &str = "mem.static_handle";
+pub(crate) const STATIC_END: &str = "mem.forget";
+
+pub(crate) fn item_scope(item: &proverb_resolve::Item, ret: Ty) -> FnSig {
     FnSig {
         inherited_generics: 0,
         name: item.name.clone(),
@@ -1602,9 +1612,16 @@ pub(crate) fn check_initializer(cx: &Cx<'_>, id: ItemId) -> Vec<(FileId, Diagnos
     if (item.kind == ItemKind::Static || cx.sigs.fn_of_item.get(&id).is_none())
         && let Some(init) = crate::constants::initializer(decl)
     {
+        if let Some(shared) = cx.sigs.shared(&cx.reader, id) {
+            shared.starts(&mut fcx.starts);
+        }
         fcx.check(init, Some(&Exp { ty, why: None }));
+        fcx.starts.clear();
     }
-    if item.kind == ItemKind::Static && crate::not_discard(cx.sigs, ty) == Some(true) {
+    if cx.sigs.shared(&cx.reader, id).is_some() {
+        // what is written is the start of the storage, which is written out
+        // whole, whatever its fields may be (`static.shared`)
+    } else if item.kind == ItemKind::Static && crate::not_discard(cx.sigs, ty) == Some(true) {
         fcx.report(Diagnostic::new(
             codes::STATIC_LINEAR,
             "a static must implement Discard",
@@ -7469,6 +7486,19 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
+    /// The name `n` of a shared static, used for a handle of type `ty`
+    /// (`static.shared`): the call that makes the handle, at `n`, and the one
+    /// that ends it, at the last word `end` of the name.
+    fn shared_static(&mut self, n: Node<'r>, end: Node<'r>, ty: Ty) {
+        for (at, name) in [(n, STATIC_HANDLE), (end, STATIC_END)] {
+            if let Some(id) = self.cx.reader.std().lang_item(name)
+                && let Some(&fid) = self.cx.sigs.fn_of_item.get(&id)
+            {
+                self.calls.push((at.index(), fid, vec![ty]));
+            }
+        }
+    }
+
     /// `static.read`: a `static` is never written, so no place in one is
     /// assigned or borrowed by `&mut`. Neither is the handle that a
     /// `static mut` names (`static.mut.handle`).
@@ -7730,6 +7760,18 @@ impl<'c, 'r> Fcx<'c, 'r> {
 
     /// An expression against what it is expected to be.
     fn check(&mut self, n: Node<'r>, exp: Option<&Exp<'r>>) -> Ty {
+        // what is written for a handle in a shared static is its start
+        if !self.starts.is_empty()
+            && let Some(exp) = exp
+            && let handle = self.shallow(exp.ty)
+            && let Some(&(_, ty)) = self.starts.iter().find(|(h, _)| *h == handle)
+        {
+            let starts = std::mem::take(&mut self.starts);
+            let why = exp.why.clone();
+            self.check(n, Some(&Exp { ty, why }));
+            self.starts = starts;
+            return handle;
+        }
         let result = self.result;
         // Return evidence wraps the result. Check the enclosed places
         // individually, including each component of a tuple.
@@ -7968,6 +8010,20 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     && let Kind::Array(elem, _) = self.kind(self.shallow(e.ty)) =>
             {
                 let t = self.array_literal(n, Some((elem, e)));
+                self.expect(n, t, Some(e));
+                t
+            }
+            // in a shared static, what the element's handle starts with
+            K::RepeatExpr
+                if !self.starts.is_empty()
+                    && let Some(e) = exp
+                    && let Kind::Array(ty, _) = self.kind(self.shallow(e.ty))
+                    && let &[value, len] = exprs(n).as_slice() =>
+            {
+                let why = e.why.clone();
+                let elem = self.check(value, Some(&Exp { ty, why }));
+                let len = self.repeat_count(len);
+                let t = self.mk(Kind::Array(elem, len));
                 self.expect(n, t, Some(e));
                 t
             }
@@ -9261,6 +9317,16 @@ impl<'c, 'r> Fcx<'c, 'r> {
                             self.calls.push((n.index(), fid, Vec::new()));
                         }
                         let ty = self.cx.sigs.values.get(&id).copied();
+                        if item.kind == ItemKind::Static
+                            && let Some(shared) = self.cx.sigs.shared(&self.cx.reader, id)
+                        {
+                            // a use of the whole of several is reported later
+                            if let SharedParts::One { handle, .. } = shared.named(n, self.text).1.of
+                            {
+                                let end = segments(n).last().copied().unwrap_or(n);
+                                self.shared_static(n, end, handle);
+                            }
+                        }
                         ty.unwrap_or_else(|| self.unknown())
                     }
                     // a function's address (`gen.any.fn-address`): its
@@ -10326,6 +10392,27 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     "the value would be dropped again where it goes out of scope",
                 )
                 .help("write `std::mem::drop(x)` to let the value go before its scope ends"),
+            );
+            return true;
+        }
+        if member == "at" && self.cx.reader.is_lang(interface, crate::items::GLOBAL) {
+            let handle = self.cx.reader.std().lang_item(STATIC_HANDLE);
+            // the function that the use of a static calls
+            let handle = handle.and_then(|id| self.cx.sigs.fn_of_item.get(&id));
+            if handle.is_some_and(|f| {
+                let f = &self.cx.sigs.fns[f.0 as usize];
+                (f.file, f.node) == (self.f.file, self.f.node)
+            }) {
+                return false;
+            }
+            self.report(
+                Diagnostic::new(
+                    codes::SCOPE_CALLED,
+                    "`at` is called only by the use of a static",
+                    name.span(),
+                    "nothing else makes a handle to a static's storage",
+                )
+                .help("write the static's name, which is the handle"),
             );
             return true;
         }

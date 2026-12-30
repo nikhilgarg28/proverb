@@ -1103,6 +1103,32 @@ pub fn told(h: High<u32>) -> u32 needs(@(about(h))) { 1 }
 pub fn passed(h: High<u32>) -> u32 needs(@(about(h))) { told(h) }
 ";
     const KEPT: &str = "{ pub v: T, pub s: Snap<T> }";
+    // What a shared static starts with goes by an `impl` of its type.
+    const SHARED: &str = "
+use std::marker::{Global, Stored};
+use std::mem::Ptr;
+use std::perm::Globals;
+use std::sync::{Atomic, Relaxed};
+static NEXT: Atomic<u32> = 5;
+#[derive(!Discard)]
+pub struct Own { pub n: u32 }
+#[derive(!Discard)]
+pub struct Counts { pub a: Atomic<u32>, pub b: Atomic<u32> }
+static COUNTS: [Counts; 2] = [Counts { a: 1, b: 2 }; 2];
+pub fn next() -> u32 needs(&Globals) { NEXT.fetch_add(1, Relaxed {}) }
+pub fn second() -> u32 needs(&Globals) { COUNTS[1].b.fetch_add(1, Relaxed {}) }
+#[test] fn two() -> Result<(), u32> needs(Globals) {
+    let first = next();
+    Err(first.wrapping_mul(1000).wrapping_add(next()).wrapping_add(second()))
+}
+";
+    const GLOBAL: &str = "impl Global for Own {
+    type Start = u32;
+    type Storage = Stored<u32, ()>;
+    trusted \"a test\" fn at(place: Ptr<Stored<u32, ()>>) -> Own { Own { n: 1 } }
+}
+pub fn next";
+    const HELD: &str = "static OWN: Own = 7;\nstatic NEXT";
     // `Outer<Name>` is `Copy` if what `Inner` holds of its parameter is.
     const COPIES: &str = "
 use std::mem::Ptr;
@@ -1173,6 +1199,28 @@ pub fn both<T: Copy>(o: Outer<T>) -> (Outer<T>, Outer<T>) { (o, o) }
         ("sizes", WHOLE, "n === n }", true),
         ("models", "{ pub v: T }", KEPT, false),
         ("models", KEPT, "{ pub v: T }", true),
+        ("shared", "= 5;", "= 6;", true),
+        ("shared", "static NEXT", HELD, false),
+        ("shared", "pub fn next", GLOBAL, true),
+        ("shared", "Start = u32", "Start = bool", false),
+        ("shared", "Start = bool", "Start = u32", true),
+        ("shared", "OWN: Own = 7", "OWN: Own = true", false),
+        ("shared", "static OWN: Own = true;\n", "", true),
+        ("shared", "NEXT: Atomic<u32>", "NEXT: Atomic<u64>", false),
+        ("shared", "NEXT: Atomic<u64>", "NEXT: Atomic<u32>", true),
+        ("shared", "static NEXT", "static mut NEXT", false),
+        ("shared", "static mut NEXT", "static NEXT", true),
+        ("shared", "a: 1, b: 2", "a: 1, b: 30", true),
+        (
+            "shared",
+            "pub b: Atomic<u32> }",
+            "pub b: Atomic<u64> }",
+            false,
+        ),
+        ("shared", "pub b: Atomic<u64> }", "pub b: u32 }", false),
+        ("shared", "pub b: u32 }", "pub b: Atomic<u32> }", true),
+        ("shared", "a: 1, b: 30", "a: 1, b: true", false),
+        ("shared", "a: 1, b: true", "a: 1, b: 2", true),
         ("copies", COPIED, NAME, false),
         ("copies", "a: Option<T>", "a: Ptr<T>", true),
         ("copies", "both<T: Copy>", "both<T>", true),
@@ -1199,7 +1247,7 @@ pub fn both<T: Copy>(o: Outer<T>) -> (Outer<T>, Outer<T>) { (o, o) }
     let mut files = [
         (
             "lib",
-            "pub mod values;\npub mod counts;\npub mod lead;\npub mod uses;\npub mod sizes;\npub mod items;\npub mod models;\npub mod copies;\n"
+            "pub mod values;\npub mod counts;\npub mod lead;\npub mod uses;\npub mod sizes;\npub mod items;\npub mod models;\npub mod copies;\npub mod shared;\n"
                 .to_owned(),
         ),
         ("values", VALUES.to_owned()),
@@ -1210,6 +1258,7 @@ pub fn both<T: Copy>(o: Outer<T>) -> (Outer<T>, Outer<T>) { (o, o) }
         ("items", ITEMS.to_owned()),
         ("models", MODELS.to_owned()),
         ("copies", COPIES.to_owned()),
+        ("shared", SHARED.to_owned()),
     ];
     let write = |root: &Path, files: &[(&str, String)]| {
         fs::create_dir_all(root.join("src")).unwrap();

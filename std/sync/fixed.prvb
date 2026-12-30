@@ -1,0 +1,36 @@
+// What the storage of a shared static gives its handles (`static.shared`).
+//
+// Such storage is there from the start, for good, and its handles are only
+// lent. So a handle has the claims of a block of the heap that is never freed.
+use foundation::corp::Holding;
+use foundation::logical::Nat;
+use foundation::marker::Typed;
+use foundation::mem::{Loc, layout_size};
+use std::alloc::{Allocator, Malloc};
+use std::heap::{HeapStake, Receipt, Spent, shared_cell};
+use std::marker::Phantom;
+use std::perm::Heap;
+
+// The right to atomic steps on a `T` at the start `a` of a static's storage,
+// and what else a handle to such a place has.
+#[derive(Phantom, !Discard)]
+pub(crate) struct Fixed<T: Typed, a: Loc> {
+    pub(crate) right: Holding<
+        HeapStake,
+        Heap,
+        {
+            shared_cell<T>(a)
+        },
+    >,
+    pub(crate) n: Nat,
+    pub(crate) sized: @(n === layout_size<T>()),
+    pub(crate) rest: Spent<a, n>,
+    pub(crate) ticket: Receipt<a, n>,
+    pub(crate) carved: @(rest.size() === layout_size<T>() && rest.count() === 1),
+    pub(crate) from: @(ticket.issuer() === Malloc::id() && ticket.align() === rest.block_align()),
+}
+
+#[attr(Lang { item: "static.fixed" })]
+#[attr(Erase)]
+pub(crate) trusted "only the use of a static makes its handle, and nobody can give that handle back"
+fn shared_static<T: Typed, a: Loc>() -> Fixed<T, a>;

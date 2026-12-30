@@ -1258,16 +1258,27 @@ impl<'p> Cx<'p> {
             .collect()
     }
 
+    /// `T`, if `t` is a `StaticPlace<T>` (`static.shared`), by its shape: a
+    /// key and a `Slot<T>` (`Kernel::static_place_of`).
+    pub(crate) fn static_place_of(&self, t: &Ty) -> Option<Ty> {
+        match self.struct_fields(t).ok()?.as_slice() {
+            [(_, key), (_, storage)] if self.static_key(key) => self.slot_of(storage),
+            _ => None,
+        }
+    }
+
+    /// The type of a static's key, a logical number.
+    fn static_key(&self, t: &Ty) -> bool {
+        matches!(t, Ty::Logical { ty: LogicalTy::Ty { r#type }, .. }
+            if matches!(self.st.tm_view(*r#type), View::Const { name, .. }
+                if self.st.name(name) == "Nat"))
+    }
+
     /// `T`, if `t` is a `StaticMut<T>` (`static.mut.handle`), by its shape:
     /// a key, a `Slot<T>` and a `Slot<bool>` (`Kernel::static_mut_of`).
     pub(crate) fn static_mut_of(&self, t: &Ty) -> Option<Ty> {
-        let nat = |key: &Ty| {
-            matches!(key, Ty::Logical { ty: LogicalTy::Ty { r#type }, .. }
-                if matches!(self.st.tm_view(*r#type), View::Const { name, .. }
-                    if self.st.name(name) == "Nat"))
-        };
         match self.struct_fields(t).ok()?.as_slice() {
-            [(_, key), (_, storage), (_, mark)] if nat(key) => {
+            [(_, key), (_, storage), (_, mark)] if self.static_key(key) => {
                 (self.slot_of(mark)? == Ty::Bool).then(|| self.slot_of(storage))?
             }
             _ => None,

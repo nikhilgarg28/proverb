@@ -913,6 +913,16 @@ pub enum ExprKind {
     Lit(Lit),
     Local(LocalId),
     Static(PathId),
+    /// The use of a shared static (`static.shared`): `call` makes its
+    /// handle, a place that lives as long as a temporary there, and `end`
+    /// takes the handle back.
+    Handle {
+        call: Box<Expr>,
+        end: Callee,
+    },
+    /// The place of a shared static or of a part of one, in the value of the
+    /// static: it holds this at first (`static.shared.globals`).
+    SharedPlace(Box<Expr>),
     /// A function item as a value, with its arguments.
     FnItem(Callee),
     /// A struct or tuple field; a tuple's fields are `0`, `1`, ..

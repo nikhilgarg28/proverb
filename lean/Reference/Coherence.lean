@@ -278,4 +278,38 @@ def dropHeadErrors (w : World) : Array (Nat × Nat) := Id.run do
       if !same then out := out.push (fi, selfPath)
   return out
 
+/-- `static.shared`: an implementation of `Global` keeps its value in a
+`Stored` of its `Start`, and outside std its `at` is `trusted` (`P0340`). -/
+def globalErrors (w : World) : Array (Nat × Nat) := Id.run do
+  let some global := w.lang.get? "mem.global" | return #[]
+  let some stored := w.lang.get? "mem.stored" | return #[]
+  let mut out := #[]
+  for fi in [:w.files.size] do
+    let tf := w.files[fi]!
+    let f := tf.src
+    for n in f.nodes 0 do
+      if f.kind n != "ImplItem" || !(f.has n "For") || w.completions.contains (fi,n) then continue
+      let ts := (f.nodes n).filter (fun c => isType (f.kind c))
+      let some traitPath := ts[0]? | continue
+      let some selfPath := ts[1]? | continue
+      let some tok := (segments f traitPath).1.back? | continue
+      let some (.item key) := tf.names[tok]? | continue
+      if key != global then continue
+      let generics := genericsOf w fi n
+      let selfTy := readTy w { file := fi, generics, selfTy := none } selfPath
+      let sc : TyScope := { file := fi, generics, selfTy := some selfTy }
+      let members := ((f.child n "ItemList").map f.nodes).getD #[]
+      let value := fun (name : String) =>
+        (members.find? fun m => f.kind m == "TypeItem" && ((f.child m "Ident").map f.text) == some name).bind
+          fun m => ((f.nodes m).find? fun c => isType (f.kind c)).map (readTy w sc)
+      match value "Start", value "Storage" with
+      | some start, some (.adt key (first :: _)) =>
+        if key != stored || first != start then out := out.push (fi, n)
+      | some _, some .error => pure ()
+      | some _, some _ => out := out.push (fi, n)
+      | _, _ => pure ()
+      let vouched := members.any fun m => f.kind m == "FnItem" && f.has m "TrustedNote"
+      if !vouched && !tf.standard then out := out.push (fi, n)
+  return out
+
 end Reference.Types

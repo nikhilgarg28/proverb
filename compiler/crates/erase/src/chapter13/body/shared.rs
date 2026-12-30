@@ -965,6 +965,9 @@ impl Fx<'_, '_> {
         dest: Option<Operand>,
     ) -> Result<Value> {
         use c::MemOp::{StaticMark, StaticStorage, StaticUnmark};
+        if op == c::MemOp::Forget {
+            return Ok(Value::Use(Operand::Unit));
+        }
         if matches!(op, StaticMark | StaticStorage | StaticUnmark) {
             let Some(CArg::Shr { p }) = args.first() else {
                 return Err(unsupported("a step on a static mut without its place"));
@@ -973,7 +976,7 @@ impl Fx<'_, '_> {
                 return Err(unsupported("a step on a static mut of a known type"));
             };
             let fields = self.cx.struct_fields(&t)?;
-            let [_, (storage, _), (mark, _)] = fields.as_slice() else {
+            let [_, (storage, _), mark @ ..] = fields.as_slice() else {
                 return Err(unsupported("an invalid static mut"));
             };
             if op == StaticStorage {
@@ -986,6 +989,9 @@ impl Fx<'_, '_> {
                 self.write_pointer(dest, Value::Use(Operand::Read(Place::local(at))))?;
                 return Ok(Value::Use(Operand::Unit));
             }
+            let [(mark, _)] = mark else {
+                return Err(unsupported("a static mut without its mark"));
+            };
             let PlaceL::Whole(mark, _) = self.dyn_field(l, &t, mark)? else {
                 return Err(unsupported("a static mut without its mark"));
             };

@@ -1,0 +1,43 @@
+//~ exit 42
+// Statics whose parts are shared, each by its own handle (`static.shared`):
+// structs, tuples and arrays, inside each other.
+use std::perm::Globals;
+use std::sync::{Atomic, Relaxed};
+
+#[derive(!Discard)]
+struct Stats { hits: Atomic<u64>, misses: Atomic<u32> }
+#[derive(!Discard)]
+struct Deep { a: Stats, b: (Atomic<u8>, [Atomic<u64>; 3]) }
+
+static STATS: Stats = Stats { hits: 1, misses: 1 + 1 };
+static SHARDS: [Atomic<u64>; 4] = [0; 4];
+static TWO: (Atomic<u64>, Atomic<bool>) = (5, true);
+static DEEP: Deep = Deep { b: (3, [1, 2, 3]), a: Stats { hits: 10, misses: 20 } };
+
+fn hit() -> u64 needs(&Globals) { STATS.hits.fetch_add(1, Relaxed {}) }
+
+fn bump(i: usize) -> u64 needs(&Globals, @(i < 4)) { SHARDS[i].fetch_add(i as u64, Relaxed {}) }
+
+fn add(n: &Atomic<u64>) -> u64 { n.fetch_add(1, Relaxed {}) }
+
+fn main() -> u32 needs(mut globals: Globals) {
+    if hit() != 1 { return 1; }
+    if STATS.hits.load(Relaxed {}) != 2 { return 2; }
+    if STATS.misses.load(Relaxed {}) != 2 { return 3; }
+    let _ = bump(2);
+    let _ = bump(3);
+    if SHARDS[2].load(Relaxed {}) != 2 { return 4; }
+    if (SHARDS)[3].load(Relaxed {}) != 3 { return 5; }
+    if SHARDS[0].load(Relaxed {}) != 0 { return 6; }
+    if TWO.0.load(Relaxed {}) != 5 { return 7; }
+    if !TWO.1.load(Relaxed {}) { return 8; }
+    let _ = add(&DEEP.b.1[1]);
+    if DEEP.b.1[1].load(Relaxed {}) != 3 { return 9; }
+    if DEEP.a.misses.load(Relaxed {}) != 20 { return 10; }
+    if DEEP.b.0.load(Relaxed {}) != 3 { return 11; }
+    let x = &DEEP.a.hits;
+    let y = &STATS.hits;
+    let _ = x.fetch_add(y.load(Relaxed {}), Relaxed {});
+    if x.load(Relaxed {}) != 12 { return 12; }
+    42
+}

@@ -18,7 +18,7 @@
 
 use crate::check::{Body, CallImpl, exprs};
 use crate::constants::ConstValue;
-use crate::items::{Decidable, FnId, FnSig, GenericKind, Mode, Sigs};
+use crate::items::{Decidable, FnId, FnSig, GenericKind, Mode, SharedParts, SharedStatic, Sigs};
 use crate::ty::{Kind, Std, Ty, View};
 use proverb_intern::Name;
 use proverb_resolve::{Def, FileId, ItemId, ItemKind, Resolved};
@@ -4925,6 +4925,13 @@ impl<'a> Emit<'a> {
 
     fn expr_inner(&mut self, n: Node<'a>) -> R<t::Expr> {
         let kind = match n.kind() {
+            K::FieldExpr | K::IndexExpr if let Some((path, id)) = self.in_shared(n) => {
+                match self.shared_part(n, path, id)? {
+                    Some(handle) => handle,
+                    // a part of a handle, or of several
+                    None => self.selection(n)?,
+                }
+            }
             K::ParenExpr => {
                 let inner = n
                     .children()
@@ -4964,6 +4971,20 @@ impl<'a> Emit<'a> {
                 }
                 _ => match self.variant_def(n) {
                     Some(Def::Item(id))
+                        if self.resolved.world.item(id).kind == ItemKind::Static
+                            && self.sigs.shared.get(&id).is_some() =>
+                    {
+                        match self.shared_part(n, n, id)? {
+                            Some(handle) => handle,
+                            None => {
+                                return unsupported(
+                                    n,
+                                    "using all parts of a shared static at once",
+                                );
+                            }
+                        }
+                    }
+                    Some(Def::Item(id))
                         if self.resolved.world.item(id).kind == ItemKind::Static =>
                     {
                         t::ExprKind::Static(self.path(item_path(self.resolved, self.sigs, id)))
@@ -4998,37 +5019,13 @@ impl<'a> Emit<'a> {
                     _ => return unsupported(n, "this name as a value"),
                 },
             },
-            K::IndexExpr => {
-                let mut parts = n.children().filter(|c| !c.is_token());
-                let (Some(base), Some(index)) = (parts.next(), parts.next()) else {
-                    return unsupported(n, "an index with a missing part");
-                };
-                if index.kind() == K::RangeExpr {
-                    self.index_range(n, base, index)?
-                } else if self.projects_element(n) {
-                    let (_, callee) = self.callee(n)?;
-                    self.element_place(n, base, index, Some(callee))?
-                } else {
-                    self.operator_member_call(n, &[base, index])?
-                }
-            }
+            K::FieldExpr | K::IndexExpr => self.selection(n)?,
             K::MatchExpr => {
                 let kind = self.match_expr(n)?;
                 self.branches_pass_on(n.index(), &kind);
                 kind
             }
             K::MatchesExpr => self.matches_form(n)?,
-            K::FieldExpr => {
-                let (base, field) = self.field_step(n)?;
-                if self.place_expr(base) {
-                    t::ExprKind::Field {
-                        base: Box::new(self.expr(base)?),
-                        field,
-                    }
-                } else {
-                    self.fresh_field(n, base, field)?
-                }
-            }
             K::TupleExpr => {
                 let parts = n
                     .children()
@@ -7513,6 +7510,204 @@ impl<'a> Emit<'a> {
         Ok(self.convert_to_nat(n, value))
     }
 
+    /// `a.f` or `a[i]`.
+    fn selection(&mut self, n: Node<'a>) -> R<t::ExprKind> {
+        if n.kind() == K::FieldExpr {
+            let (base, field) = self.field_step(n)?;
+            return if self.place_expr(base) {
+                Ok(t::ExprKind::Field {
+                    base: Box::new(self.expr(base)?),
+                    field,
+                })
+            } else {
+                self.fresh_field(n, base, field)
+            };
+        }
+        let mut parts = n.children().filter(|c| !c.is_token());
+        let (Some(base), Some(index)) = (parts.next(), parts.next()) else {
+            return unsupported(n, "an index with a missing part");
+        };
+        if index.kind() == K::RangeExpr {
+            self.index_range(n, base, index)
+        } else if self.projects_element(n) {
+            let (_, callee) = self.callee(n)?;
+            self.element_place(n, base, index, Some(callee))
+        } else {
+            self.operator_member_call(n, &[base, index])
+        }
+    }
+
+    /// The shared static that `n` selects from, and the use of its name.
+    fn in_shared(&self, n: Node<'a>) -> Option<(Node<'a>, ItemId)> {
+        let mut path = n;
+        while matches!(path.kind(), K::FieldExpr | K::IndexExpr | K::ParenExpr) {
+            path = path.children().find(|c| !c.is_token())?;
+        }
+        if path.kind() != K::PathExpr {
+            return None;
+        }
+        match self.variant_def(path)? {
+            Def::Item(id)
+                if self.resolved.world.item(id).kind == ItemKind::Static
+                    && self.sigs.shared.get(&id).is_some() =>
+            {
+                Some((path, id))
+            }
+            _ => None,
+        }
+    }
+
+    /// `n`, where it names a part of the shared static `id` that has one
+    /// handle (`static.shared`), and `path` is the use of its name: the call
+    /// that makes the handle from its place, and the one that ends it.
+    fn shared_part(&mut self, n: Node<'a>, path: Node<'a>, id: ItemId) -> R<Option<t::ExprKind>> {
+        let sigs = self.sigs;
+        let shared = &sigs.shared[&id];
+        let (at, part) = shared.named(path, self.text);
+        if at.index() != n.index() || !matches!(part.of, SharedParts::One { .. }) {
+            return Ok(None);
+        }
+        let name = self.path(item_path(self.resolved, sigs, id));
+        let ty = self.ty(path, shared.place)?;
+        let whole = self.node_expr(path, ty, t::ExprKind::Static(name));
+        let place = self.place_in(n, path, shared, whole)?.0;
+        let (sig, callee) = self.callee(path)?;
+        let needs = self.call_needs(path, sig, &callee.types)?;
+        let ty = place.ty;
+        let lent = t::ExprKind::Borrow {
+            mode: t::Mode::Shr,
+            place: Box::new(place),
+        };
+        let args = vec![self.node_expr(n, ty, lent)];
+        let call = t::ExprKind::Call {
+            callee,
+            args,
+            needs,
+        };
+        let ty = self.expr_ty(n)?;
+        let last = crate::items::segments(path).last().copied().unwrap_or(path);
+        let (_, end) = self.any_callee(last)?;
+        Ok(Some(t::ExprKind::Handle {
+            call: Box::new(self.node_expr(n, ty, call)),
+            end,
+        }))
+    }
+
+    /// The place of what `n` names in the shared static of the name `path`,
+    /// whose place is `whole`.
+    fn place_in<'s>(
+        &mut self,
+        n: Node<'a>,
+        path: Node<'a>,
+        shared: &'s SharedStatic,
+        whole: t::Expr,
+    ) -> R<(t::Expr, &'s SharedStatic)> {
+        if n.index() == path.index() {
+            return Ok((whole, shared));
+        }
+        let mut parts = n.children().filter(|c| !c.is_token());
+        let Some(base) = parts.next() else {
+            return unsupported(n, "a part of nothing");
+        };
+        let (base, of) = self.place_in(base, path, shared, whole)?;
+        let (kind, part) = match &of.of {
+            _ if n.kind() == K::ParenExpr => return Ok((base, of)),
+            SharedParts::Fields(_, fields)
+                if let Some(name) = crate::items::field_name(n, self.text)
+                    && let Some(i) = fields.iter().position(|(f, _)| f == name) =>
+            {
+                let kind = t::ExprKind::Field {
+                    base: Box::new(base),
+                    field: i.to_string(),
+                };
+                (kind, &fields[i].1)
+            }
+            SharedParts::Elements(part) if let Some(index) = parts.next() => {
+                let kind = t::ExprKind::Index {
+                    base: Box::new(base),
+                    index: Box::new(self.value(index)?),
+                    via: None,
+                    proof: None,
+                };
+                (kind, &**part)
+            }
+            _ => return unsupported(n, "this part of a shared static"),
+        };
+        let ty = self.ty(n, part.place)?;
+        Ok((self.node_expr(n, ty, kind), part))
+    }
+
+    /// The value written for a shared static, as its places hold it at first.
+    fn shared_value(
+        &mut self,
+        at: Node<'_>,
+        shared: &SharedStatic,
+        value: &ConstValue,
+    ) -> R<t::Expr> {
+        let wrong = || Unsupported::new(at.index(), "a shared static with this value");
+        let kind = match (&shared.of, value) {
+            (SharedParts::One { start, storage, .. }, _) => {
+                let start = self.constant_expr(at, value, *start, None)?;
+                t::ExprKind::SharedPlace(Box::new(self.stored(at, *storage, start)?))
+            }
+            (SharedParts::Fields(_, parts), ConstValue::Tuple(values)) => {
+                if parts.len() != values.len() {
+                    return Err(wrong());
+                }
+                t::ExprKind::Tuple(
+                    (parts.iter().zip(values))
+                        .map(|((_, part), v)| self.shared_value(at, part, v))
+                        .collect::<R<_>>()?,
+                )
+            }
+            (SharedParts::Fields(_, parts), ConstValue::Struct(values)) => t::ExprKind::Tuple(
+                (parts.iter())
+                    .map(|(name, part)| {
+                        let (_, v) = values.iter().find(|(n, _)| n == name).ok_or_else(wrong)?;
+                        self.shared_value(at, part, v)
+                    })
+                    .collect::<R<_>>()?,
+            ),
+            (SharedParts::Elements(part), ConstValue::Array(values)) => t::ExprKind::Array(
+                (values.iter())
+                    .map(|v| self.shared_value(at, part, v))
+                    .collect::<R<_>>()?,
+            ),
+            (SharedParts::Elements(part), ConstValue::Repeat(value)) => {
+                let place = self.ty(at, shared.place)?;
+                let t::Ty::Array { len, .. } = self.tys[place.0 as usize].clone() else {
+                    return Err(wrong());
+                };
+                t::ExprKind::Repeat {
+                    value: Box::new(self.shared_value(at, part, value)?),
+                    len,
+                }
+            }
+            _ => return Err(wrong()),
+        };
+        let ty = self.ty(at, shared.place)?;
+        Ok(self.node_expr(at, ty, kind))
+    }
+
+    /// What the storage of a shared static holds at first
+    /// (`static.shared.globals`): the written value, and a state of zero
+    /// bytes.
+    fn stored(&mut self, at: Node<'_>, storage: Ty, start: t::Expr) -> R<t::Expr> {
+        let stored = self.resolved.world.lang_item("mem.stored");
+        let state = match self.view.kind(storage) {
+            Kind::Adt(id, args) if Some(id) == stored => self.view.list(args)[1],
+            _ => return unsupported(at, "a static whose storage is not a `Stored`"),
+        };
+        if !matches!(self.view.kind(state), Kind::Tuple(parts) if self.view.list(parts).is_empty())
+        {
+            return unsupported(at, "a static whose storage has a state");
+        }
+        let (ty, unit) = (self.ty(at, storage)?, self.ty(at, state)?);
+        let state = self.node_expr(at, unit, t::ExprKind::Tuple(vec![]));
+        let fields = vec![("start".into(), start), ("state".into(), state)];
+        Ok(self.node_expr(at, ty, t::ExprKind::Struct { fields, base: None }))
+    }
+
     fn call(&mut self, n: Node<'a>) -> R<t::ExprKind> {
         if let Some(f) = n.children().find(|c| !c.is_token())
             && f.kind() == K::PathExpr
@@ -8504,6 +8699,14 @@ fn emit_static(
     let path = e.path(item_path(resolved, sigs, id));
     let named = sigs.values[&id];
     let declared = sigs.declared(&reader, id).unwrap_or(named);
+    let at = crate::constants::initializer(decl).unwrap_or(decl);
+    let mutable = decl.child(K::Mut).is_some();
+    if let Some(shared) = sigs.shared.get(&id) {
+        let ty = e.ty(decl, shared.place)?;
+        let init = e.shared_value(at, shared, &value)?;
+        let kind = t::DeclKind::Static { ty, mutable, init };
+        return Ok(e.finish(path, item.file, item.node, kind));
+    }
     let value_ty = match decl
         .children()
         .find(|c| crate::items::is_type_node(c.kind()))
@@ -8525,7 +8728,6 @@ fn emit_static(
         }
         _ => value_ty,
     };
-    let at = crate::constants::initializer(decl).unwrap_or(decl);
     let mut init = e.constant_expr(at, &value, declared, None)?;
     // the type as it is written, which may hold logical arguments
     init.ty = value_ty;
@@ -8533,11 +8735,7 @@ fn emit_static(
         path,
         item.file,
         item.node,
-        t::DeclKind::Static {
-            ty,
-            mutable: decl.child(K::Mut).is_some(),
-            init,
-        },
+        t::DeclKind::Static { ty, mutable, init },
     ))
 }
 

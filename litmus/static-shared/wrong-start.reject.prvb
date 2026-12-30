@@ -1,0 +1,6 @@
+//~ question: Does a shared static start with a constant of the type `Start`?
+//~ spec: static.shared
+
+use std::sync::Atomic;
+
+static NEXT: Atomic<u64> = true; //~ error[P0200]: the start is a `u64`

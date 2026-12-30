@@ -123,6 +123,9 @@ struct Eval<'e, 'r> {
     /// The numbers, truth values and characters of the constants read so
     /// far: one that is named twice is not worked out twice.
     known: HashMap<ItemId, ConstValue>,
+    /// The types of the handles in the shared static that is read, each with
+    /// the type of what is written for it (`static.shared`).
+    starts: Vec<(Ty, Ty)>,
 }
 
 impl<'e, 'r> Eval<'e, 'r> {
@@ -134,6 +137,7 @@ impl<'e, 'r> Eval<'e, 'r> {
             depth: 0,
             parts: 0,
             known: HashMap::new(),
+            starts: Vec::new(),
         }
     }
 
@@ -143,7 +147,14 @@ impl<'e, 'r> Eval<'e, 'r> {
         }
         let item = self.reader.item(id);
         let ty = self.sigs.declared(self.reader, id);
-        let value = self.declared(item.file, item.node, ty, None)?;
+        let mut starts = Vec::new();
+        if let Some(shared) = self.sigs.shared(self.reader, id) {
+            shared.starts(&mut starts);
+        }
+        let outer = std::mem::replace(&mut self.starts, starts);
+        let value = self.declared(item.file, item.node, ty, None);
+        self.starts = outer;
+        let value = value?;
         if let ConstValue::Int(_) | ConstValue::Bool(_) | ConstValue::Char(_) = value {
             self.known.insert(id, value.clone());
         }
@@ -199,6 +210,11 @@ impl<'e, 'r> Eval<'e, 'r> {
                 .ok_or(NoValue::Unsupported)
         };
         let not = |what| Err(NoValue::NotConstant(file, e.span(), what));
+        let start = |ty| self.starts.iter().find(|(h, _)| *h == ty).map(|(_, t)| *t);
+        let want = match want {
+            Some(Want::Type(ty)) => Some(Want::Type(start(ty).unwrap_or(ty))),
+            want => want,
+        };
         let ty = match want {
             Some(Want::Type(ty)) => Some(ty),
             _ => None,

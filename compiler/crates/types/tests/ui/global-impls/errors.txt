@@ -1,0 +1,25 @@
+error[P0340]: the `Storage` of a `Global` is a `Stored<Self::Start, T>`
+ --> app/main.prvb:9:1
+  |
+9 | impl Global for Bare {
+  | ^^^^^^^^^^^^^^^^^^^^^ another type is given here
+  |
+  = the value written after `=` lies at its start
+
+error[P0340]: the `Storage` of a `Global` is a `Stored<Self::Start, T>`
+  --> app/main.prvb:24:1
+   |
+24 | impl Global for Other {
+   | ^^^^^^^^^^^^^^^^^^^^^^ another type is given here
+   |
+   = the value written after `=` lies at its start
+
+error[P0340]: nothing vouches for this implementation of `Global`
+  --> app/main.prvb:39:1
+   |
+39 | impl Global for Silent {
+   | ^^^^^^^^^^^^^^^^^^^^^^^ its `at` is not `trusted`
+   |
+   = the compiler relies on it that the handle is all that reaches the storage, that two handles made from one place are the same, and that zero bytes are a good `state`
+help: write `trusted ".."` with the reason before `fn at`
+

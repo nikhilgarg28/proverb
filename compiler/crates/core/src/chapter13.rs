@@ -627,9 +627,27 @@ pub enum Datum {
         m: String,
         x: Box<Datum>,
     },
+    /// The place of a shared static or of a part of one (`static.shared`),
+    /// whose storage holds `x` at first.
+    Place {
+        x: Box<Datum>,
+    },
 }
 
 impl Datum {
+    /// Whether it has the place of a shared static, of which nothing else is
+    /// a copy and which its handles change (`Datum.shared`).
+    pub fn shared(&self) -> bool {
+        match self {
+            Datum::Const { .. } => false,
+            Datum::Fields { xs } | Datum::Variant { xs, .. } | Datum::Array { xs } => {
+                xs.iter().any(Datum::shared)
+            }
+            Datum::Repeated { x } | Datum::Within { x, .. } => x.shared(),
+            Datum::Place { .. } => true,
+        }
+    }
+
     pub fn str(value: impl Into<String>) -> Datum {
         Datum::Const {
             c: Const::Str {
@@ -1829,6 +1847,9 @@ pub enum MemOp {
     StaticMark,
     StaticStorage,
     StaticUnmark,
+    /// Takes a value and does nothing with it, so that nobody has to end it
+    /// (`static.shared`): the handle that a use of a shared static made.
+    Forget,
 }
 
 impl MemOp {
@@ -2522,6 +2543,14 @@ pub struct StaticDecl {
     pub init: Datum,
     #[serde(default)]
     pub mutable: bool,
+}
+
+impl StaticDecl {
+    /// Whether its place has a key of its own: that of a `static mut`, and
+    /// those in a shared static (`static.shared`).
+    pub fn keyed(&self) -> bool {
+        self.mutable || self.init.shared()
+    }
 }
 
 impl Program {
