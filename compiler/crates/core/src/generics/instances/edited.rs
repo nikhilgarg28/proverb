@@ -162,6 +162,7 @@ impl Follow<'_> {
         let (gone_enums, come_enums) = differ((&enums, &c), (&p.enums, &d), |e| &e.name);
         let gone = (gone.iter().map(|&i| &*structs[i].name))
             .chain(gone_enums.iter().map(|&i| &*enums[i].name));
+        // what was read of each that was declared, if anything was
         let mut before: FxMap<Sym, Option<Arc<Declared>>> = FxMap::default();
         for name in gone {
             let s = self.kept.types.sym(name);
@@ -174,7 +175,9 @@ impl Follow<'_> {
         for name in come {
             if self.kept.types.known(name) {
                 let s = self.kept.types.sym(name);
-                before.entry(s).or_insert(None);
+                if !before.contains_key(&s) {
+                    heads.insert(Head::Named(s));
+                }
             }
         }
         for &i in &b {
@@ -186,14 +189,12 @@ impl Follow<'_> {
             self.kept.declared_ids.insert(s, (true, i as u32));
         }
         for (s, old) in before {
+            // Nothing was found with a declaration that was never read.
+            let Some(old) = old else { continue };
             // Most fields say nothing that is read here. The function that
             // ends a value stands among those that are looked at only later.
-            let old = old.filter(|old| old.drop.is_none());
-            let same = old.is_some_and(|old| {
-                let new = self.declared_type(s);
-                new.is_some_and(|new| *new == *old)
-            });
-            if !same {
+            let same = |new: Arc<Declared>| *new == *old;
+            if old.drop.is_some() || !self.declared_type(s).is_some_and(same) {
                 self.kept.declared_read.remove(&s);
                 heads.insert(Head::Named(s));
             }
