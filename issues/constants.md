@@ -155,3 +155,11 @@ and follows Zig: `greet(&NAME.*)` (22:37 UTC).
 
 The owner accepted RFC 0138 and RFC 0148 together (23:31 UTC, [decision](../design/decisions/rfc-0138-accepted.md)).
 `x.*` is built first, and the rest of the constants after it. The issue stays open until it is built.
+
+### 2026-12-30, constants in the core
+
+While constants in traits were built, the declaration that RFC 0138 adds to the core turned out not to
+be needed: a logic fn and a function say the same. Nikhil chose that on a card (15:46 UTC,
+[decision](../design/decisions/trait-constants-from-functions.md)).
+[RFC 0210](../design/rfcs/0210-constants-in-the-core.md) is the draft that records it. It also proposes to
+carry a const parameter of another type than `usize` as a hidden type.
