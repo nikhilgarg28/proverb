@@ -166,7 +166,12 @@ pub(super) fn written_here<'t>(s: &'t Stmt, f: Visit<'_, 't>) {
             target(callee, f);
             arguments(args, f);
         }
-        Stmt::Enter { f: callee, .. } => target(callee, f),
+        Stmt::Enter {
+            f: callee, args, ..
+        } => {
+            target(callee, f);
+            arguments(args, f);
+        }
         Stmt::Ret { o, .. } => operand(o, f),
         _ => {}
     }
@@ -229,7 +234,9 @@ impl<'p> Consts<'p> {
             Ty::Param { name } => !scope.iter().any(|q| q.r#const && q.name == *name),
             Ty::Const { .. } => false,
             Ty::Array { elem, len } => self.arg(scope, len) && self.ty(scope, elem),
-            Ty::Ptr { target: t } | Ty::Slice { elem: t } => self.ty(scope, t),
+            Ty::Ptr { target: t } | Ty::Static { target: t } | Ty::Slice { elem: t } => {
+                self.ty(scope, t)
+            }
             Ty::Named { name, args, .. } => match self.declared(name) {
                 Some(params) => kinds_match(params, args) && self.args(scope, args),
                 None => all(args),

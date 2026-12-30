@@ -21,8 +21,9 @@ existing regressions. No decided fixture is removed or weakened in Git.
 
 `python3 .github/scripts/test_validation_scope.py` checks the classification
 boundary and actual worktree isolation. CI runs these tests before selecting
-a validation root. `restack.sh` moves dependent branches after their base PR
-lands; it does not merge them.
+a validation root. `restack.sh` moves dependent branches after their base PRs
+land; it does not merge them. `test_restack.py` tries it on small repositories
+in the `repository` job.
 
 `compile_time_policy.py` lets a restack `workflow_dispatch` honor the current
 open PR's `compile-time-change` label, just as a pull-request event does. It
@@ -36,10 +37,10 @@ has the model's own tests, `model-proofs` proof terms and execution, and
 They start from [`actions/model-setup`](../actions/model-setup/action.yml)
 and share one Lean and one Rust cache, which only main saves.
 
-`arm-linux` runs the tests of the backends, testkit and the driver on 64-bit
-ARM, where C calls, atomics and machine code differ from x86-64. The tests of
-the checker give the same answers on every host, so only `repository` runs
-them.
+`arm-linux` runs the tests of the backends, testkit, the driver and Jitter on
+64-bit ARM, where C calls, atomics and machine code differ from x86-64. The
+tests of the checker give the same answers on every host, so only `repository`
+runs them.
 
 ## Reproduce a Linux C executable
 

@@ -100,7 +100,8 @@ impl Told {
 #[cfg(target_os = "macos")]
 impl Watch {
     /// Call `saved` for each source that is saved in a folder that this
-    /// follows. It answers `false` once nobody listens.
+    /// follows. It answers `false` once nobody listens, which changes nothing
+    /// here: the daemon then ends, and this with it.
     pub fn new(saved: impl FnMut() -> bool + Send + 'static) -> io::Result<Self> {
         Ok(Self {
             told: std::sync::Arc::new(Told {
@@ -117,7 +118,9 @@ impl Watch {
         let folders: BTreeSet<_> = (folders.iter())
             .filter_map(|folder| std::fs::canonicalize(folder).ok())
             .collect();
-        if *self.told.folders.lock().expect("folders") == folders {
+        // One that did not start is tried again.
+        let runs = self.stream.is_some() || folders.is_empty();
+        if runs && *self.told.folders.lock().expect("folders") == folders {
             return;
         }
         (self.told.folders.lock().expect("folders")).clone_from(&folders);

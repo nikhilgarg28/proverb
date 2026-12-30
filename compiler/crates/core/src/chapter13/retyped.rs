@@ -63,6 +63,8 @@ impl<'a> Retyped<'a> {
             open,
             scope_trait,
             scope_trait_mut,
+            during_trait,
+            during_trait_mut,
             one_thread,
         ) {
             return None;

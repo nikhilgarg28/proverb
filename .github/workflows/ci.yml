@@ -88,6 +88,8 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Check validation scope selection
         run: python3 .github/scripts/test_validation_scope.py
+      - name: Check how stacked branches move onto main
+        run: python3 .github/scripts/test_restack.py
       - name: Select regression corpus
         id: validation
         env:
@@ -217,6 +219,9 @@ jobs:
       - name: Standard library unit tests
         working-directory: compiler
         run: cargo run --locked -p proverb-driver --bin proverb -- test --std -- --require-match
+      - name: Test Jitter
+        working-directory: jitter
+        run: cargo test --locked -p jitter
 
   # Everything that is compared with the Lean model, in four jobs side by side.
   model:

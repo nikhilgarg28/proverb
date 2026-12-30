@@ -438,7 +438,9 @@ impl Options {
             && matches!(mode, Mode::Run | Mode::Test)
             && backend.is_none_or(|backend| backend == Backend::Cranelift);
         result.jit = match jit {
-            Some(true) if !cfg!(jit) => return Err("--jit needs Linux on x86-64".into()),
+            Some(true) if !cfg!(jit) => {
+                return Err("--jit needs Linux on x86-64 or ARM, or macOS on ARM".into());
+            }
             Some(true) if !possible => {
                 return Err(
                     "--jit compiles with Cranelift; leave out --backend and --toolchain".into(),
