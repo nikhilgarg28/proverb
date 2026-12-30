@@ -956,6 +956,15 @@ mod tests {
     }
 
     #[test]
+    fn a_byte_string_has_its_bytes() {
+        assert_eq!(
+            byte_string_value(r#"b"a\n\xff""#),
+            Some(vec![b'a', b'\n', 0xff])
+        );
+        assert_eq!(byte_string_value(r#""a""#), None);
+    }
+
+    #[test]
     fn numbers_ranges_and_calls_on_numbers() {
         use Kind::*;
         assert_eq!(kinds("1.5"), [Float, Eof]);
