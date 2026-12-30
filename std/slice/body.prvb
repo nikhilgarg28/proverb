@@ -877,7 +877,8 @@ fn position<T: ?Send + PartialEq>(s: &[T], key: &T) -> (i: usize)
 {
     let mut i = 0usize;
     let mut le: @(i <= s.len()) = _;
-    let mut missed: @(forall |j: Nat| j < i ==> j < s.len() ==> !(s[j] == key)) = |_j, _h, _b| _;
+    let mut missed: @(forall |j: Nat| j < i ==> j < s.len() ==> !(s[j] == key)) =
+        |_j, _h, _b| unreachable(_);
     while i < s.len() {
         let same = s[i] == key;
         if same {
@@ -3383,7 +3384,7 @@ logic fn write_head<X: ?Send + Logical + Copy>(
             let n: @(length(List::Cons(y, rest)) === length(rest) + 1) = _;
             let lower: @(length(rest) + 1 <= 0) = _;
             let no: @(False) = _;
-            _
+            unreachable(_)
         },
         List::Cons(_x, tail) => |_h| {
             let prior: @(
@@ -3800,7 +3801,7 @@ logic fn rotation<T: ?Send + Logical + Copy, M: ?Send + Logical + Copy>(
         let wrapped: @(i + left === j + n) = if decide!(i + left === j + n) {
             _
         } else {
-            _
+            unreachable(_)
         };
         trans(all(i, ic, k, kc, _), trans(head(k, kb, _), first(k, ka, j, v, _, _, _)))
     } else {
@@ -3808,7 +3809,7 @@ logic fn rotation<T: ?Send + Logical + Copy, M: ?Send + Logical + Copy>(
         let shifted: @(i + left === j) = if decide!(i + model!(left) === j) {
             _
         } else {
-            _
+            unreachable(_)
         };
         trans(all(i, ic, k, kc, _), trans(last(k, kb, j, jb, _, _, _), tail(j, v, _)))
     }
@@ -5012,7 +5013,7 @@ logic fn no_earlier_pair(p: Prop, j: Nat, k: Nat, h: @(j < 1), l: @(k < j)) -> @
     let z: @(j === 0) = _;
     let e: @(k < 0) = _;
     let no: @(False) = _;
-    _
+    unreachable(_)
 }
 
 fn ordered<T: ?Discard + ?Send + Model + Ord>(x: &T, y: &T) -> (r: bool)
@@ -5166,7 +5167,7 @@ impl<T: ?Discard + ?Send + Model + Ord> [T] {
 
 logic fn exclude_interval(p: Prop, a: Nat, b: Nat, lt: @(a < b), ge: @(b <= a)) -> @(p) {
     let _bad: @(False) = _;
-    _
+    unreachable(_)
 }
 
 // Maintain the two proved partitions outside [lo, hi).

@@ -88,10 +88,10 @@ pub logic fn id_eq_sound(a: TypeId, b: TypeId, h: @(id_eq(a, b) === true)) -> @(
     match a {
         TypeId::Atom(_m) => match b {
             TypeId::Atom(_n) => prove!(_) by |g: Goal| g.search(names!(id_eq)),
-            TypeId::App(_, _) => prove!(_) by |g: Goal| g.search(names!(id_eq)),
+            TypeId::App(_, _) => unreachable(prove!(_) by |g: Goal| g.search(names!(id_eq))),
         },
         TypeId::App(_f, _x) => match b {
-            TypeId::Atom(_) => prove!(_) by |g: Goal| g.search(names!(id_eq)),
+            TypeId::Atom(_) => unreachable(prove!(_) by |g: Goal| g.search(names!(id_eq))),
             TypeId::App(_g, _y) => prove!(_) by |g: Goal| g.search(names!(id_eq)),
         },
     }
