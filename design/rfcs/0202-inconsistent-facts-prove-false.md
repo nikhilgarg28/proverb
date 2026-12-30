@@ -49,10 +49,12 @@ For example, `foundation/option/option.prvb` already uses that form in both
 mixed-variant arms of `ExactEquiv::exact`: there the assumed equivalence
 `h` reduces to `False`.
 
-In the example from #1028, an explicit separation proof can be supplied as
-`swap(&mut xs[i], &mut xs[j]) # (_, _, unreachable(_))`. For an implicit
-overflow obligation in an impossible arm, such as the one in `a + b`, the
-programmer can replace the arm's computation with `unreachable(_)`.
+In the example from #1028, replace the impossible arm with
+`unreachable(_)`. The local trial still rejects a separation obligation
+when `unreachable(_)` is written in a call's `# (...)` list. The compiler
+introduces that obligation for the indexed arguments. The same whole-arm
+rewrite applies to an implicit arithmetic obligation in an impossible
+arm.
 
 A proof the facts give by another rule still checks. For example, a
 directly known `q` proves a goal `q` even in a scope that also contains
@@ -129,7 +131,7 @@ Add to `elab.hole`:
 | Rule | Examples |
 |---|---|
 | `logic.hole.fact` | `litmus-packages/inconsistent-facts/source-scope.reject.json`, `litmus-packages/inconsistent-facts/false-fact.reject.json`, `litmus-packages/inconsistent-facts/explicit-unreachable.accept.json`, `litmus-packages/inconsistent-facts/opened-by-hole.accept.json` |
-| `elab.hole` | `litmus-packages/inconsistent-facts/implicit-separation.reject.json`, `litmus-packages/inconsistent-facts/explicit-separation.accept.json` |
+| `elab.hole` | `litmus-packages/inconsistent-facts/implicit-separation.reject.json`, `litmus-packages/inconsistent-facts/avoided-separation.accept.json` |
 | `logic.hole.ruled-out` | `litmus-packages/inconsistent-facts/opened-by-hole.accept.json`, `litmus-packages/inconsistent-facts/unrelated-disjunction.reject.json` |
 
 The rules for opening internal cases and recognizing equal terms are
@@ -210,10 +212,70 @@ from `p || q` and `!p`, and `p ==> s` follows from the denied premise.
 No change to the lemma is proposed. Its current body checked in the
 instrumented std builds.
 
-The local trial at #1036 compares compiler verdicts for std, litmus files
-and packages, `examples/`, `packages/` and `website/content/`. Its
-migration list will accompany this review. No existing decided example
-is edited here.
+### Trial results
+
+The local trial used compiler branch #1036 at `f1c012a36`. It checked
+std on both pointer widths and both endiannesses. The audit tried strict
+search at each hole, then used the old, checked proof where needed to
+continue counting. There are **59 distinct affected obligations**.
+Thirty-nine are logical source holes and twenty are implicit Core holes.
+The same sites recur across targets. A single source edit may repair
+several holes in one function, so this counts obligations rather than
+edits. The trial leaves `linear` available.
+
+| Logical source file | Affected lines and columns |
+|---|---|
+| `foundation/logical/mod.prvb` | `833:33`, `836:26`, `890:33`, `893:26`, `2181:17`, `2213:13`, `2249:13`, `2303:13` |
+| `foundation/marker/drop.prvb` | `91:34`, `94:32` |
+| `foundation/typed/typed.prvb` | `1352:5` |
+| `std/arena_impl.prvb` | `277:27`, `282:5`, `2146:5` |
+| `std/ascii/body.prvb` | `545:13` |
+| `std/heap/heap_impl.prvb` | `6715:5`, `6821:38`, `6822:29`, `6884:44`, `6885:30`, `7078:17`, `8647:29`, `10211:46` |
+| `std/lifetime/body.prvb` | `467:17`, `470:17` |
+| `std/loans_impl.prvb` | `139:38`, `140:35`, `142:36`, `143:30`, `474:26`, `485:26` |
+| `std/result.prvb` | `131:21`, `136:21`, `200:21`, `205:21` |
+| `std/slice/body.prvb` | `2606:40`, `3386:13`, `5015:5`, `5169:5` |
+
+The implicit sites in `std/prim.prvb` are identified by the declaration's
+line and the elaborator's hole IDs.
+
+| Declaration | Function | Affected hole IDs |
+|---|---|---|
+| `std/prim.prvb:8491` | `is_ascii_alphabetic` | 1 |
+| `std/prim.prvb:8517` | `is_ascii_alphanumeric` | 1, 5 |
+| `std/prim.prvb:8545` | `is_ascii_hexdigit` | 1, 5 |
+| `std/prim.prvb:8573` | `is_ascii_whitespace` | 2, 10 |
+| `std/prim.prvb:8631` | `is_ascii_punctuation` | 1, 5, 9 |
+| `std/prim.prvb:14107` | `is_ascii_alphabetic` | 1 |
+| `std/prim.prvb:14133` | `is_ascii_alphanumeric` | 1, 5 |
+| `std/prim.prvb:14161` | `is_ascii_hexdigit` | 1, 5 |
+| `std/prim.prvb:14189` | `is_ascii_whitespace` | 2, 10 |
+| `std/prim.prvb:14245` | `is_ascii_punctuation` | 1, 5, 9 |
+
+Three of 2,635 standalone litmus programs and two of 2,806 litmus
+package entries change from acceptance to P0312. Of the package entries,
+480 are pending syntax or lack a package body, and 2,326 were checked in
+both modes.
+
+| Changed case | Location |
+|---|---|
+| `litmus/gen-equiv-laws/catch-all-hypothesis.accept.prvb` | line 7 |
+| `litmus/logic-hole/equal-snapshots-known.accept.prvb` | line 19 |
+| `litmus/ops-try/two-successes.accept.prvb` | line 55 |
+| `litmus-packages/proof-holes/facts-that-contradict.accept.json` | line 1 |
+| `litmus-packages/try-blocks/two-successes.accept.json` | line 9 |
+
+The checked entries under `examples/`, `packages/` and
+`website/content/` showed no changed verdict. Eleven of those entries
+already fail in the baseline, including the two allocator packages
+whose C headers are absent. These checks cover source acceptance.
+The private workloads were excluded.
+
+The trial passed the explicit whole-arm `unreachable(_)`, the denied
+premise, the case opened by the hole, and a directly known fact in an
+inconsistent scope. It rejected the unrelated disjunction and the
+implicit separation hole. The monitored change is paused for review of
+the migration size. No existing decided example is edited here.
 
 ## Interactions
 
