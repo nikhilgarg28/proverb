@@ -804,7 +804,20 @@ impl AbstractSnapshots {
         let Some(info) = self.snapshots.get(&t) else {
             return t;
         };
-        let shape = match st.tm_view(info.snapshot) {
+        match st.tm_view(t) {
+            View::Record { .. } | View::Variant { .. } => self.constructor(st, t, info.snapshot),
+            View::SetField { t, f, v } => {
+                let t = self.snapshot(st, t);
+                let v = self.snapshot(st, v);
+                st.tm(View::SetField { t, f, v })
+            }
+            View::App { .. } => self.dependent(st, t, info),
+            _ => t,
+        }
+    }
+
+    fn constructor(&self, st: &mut Store, t: Tm, ty: Tm) -> Tm {
+        let shape = match st.tm_view(ty) {
             View::ShapeTy { s } => Some(s),
             _ => None,
         };
@@ -828,44 +841,47 @@ impl AbstractSnapshots {
                 let v = st.name(v).to_owned();
                 mk::variant(st, s, &v, &values)
             }
-            (View::SetField { t, f, v }, _) => {
-                let t = self.snapshot(st, t);
-                let v = self.snapshot(st, v);
-                st.tm(View::SetField { t, f, v })
-            }
-            (View::App { .. }, _) => {
-                // Dependent constructors carry their type arguments explicitly.
-                let mut annotations = FxMap::default();
-                Self::annotations(st, info.concrete.0, info.snapshot.0, &mut annotations);
-                // Index and bound arguments are independent of the
-                // element type. Retain them verbatim even when their
-                // proofs mention the private representation.
-                let mut independent = FxMap::default();
-                visit(st, t, &mut |u, _| {
-                    if let Some([_, _, i, h]) = args_of(st, u, "List.get") {
-                        independent.insert(i, ());
-                        independent.insert(h, ());
-                    }
-                    if let Some([_, _, i, _]) = args_of(st, u, "List.modify") {
-                        independent.insert(i, ());
-                    }
-                    false
-                });
-                replace(
-                    st,
-                    t,
-                    &|_, id| independent.contains_key(&Tm::from(id)),
-                    &mut |st, u, _| {
-                        if u != t && self.snapshots.contains_key(&u) {
-                            Some(self.snapshot(st, u))
-                        } else {
-                            annotations.get(&u).copied()
-                        }
-                    },
-                )
-            }
             _ => t,
         }
+    }
+
+    fn dependent(&self, st: &mut Store, t: Tm, info: &PublicValue) -> Tm {
+        // Dependent constructors carry their type arguments explicitly.
+        let mut annotations = FxMap::default();
+        Self::annotations(st, info.concrete.0, info.snapshot.0, &mut annotations);
+        // Index and bound arguments are independent of the
+        // element type. Retain them verbatim even when their
+        // proofs mention the private representation.
+        let mut independent = FxMap::default();
+        visit(st, t, &mut |u, _| {
+            if let Some([_, _, i, h]) = args_of(st, u, "List.get") {
+                independent.insert(i, ());
+                independent.insert(h, ());
+            }
+            if let Some([_, _, i, _]) = args_of(st, u, "List.modify") {
+                independent.insert(i, ());
+            }
+            false
+        });
+        replace(
+            st,
+            t,
+            &|_, id| independent.contains_key(&Tm::from(id)),
+            &mut |st, u, _| {
+                if u != t && self.snapshots.contains_key(&u) {
+                    return Some(self.snapshot(st, u));
+                }
+                // A record embeds its shape directly, not as an
+                // application argument. Use the complete public
+                // shape and translate each value at its own origin.
+                if let View::Record { s, .. } | View::Variant { s, .. } = st.tm_view(u) {
+                    let ty = mk::shape_ty(st, s);
+                    let public = annotations.get(&ty).copied().unwrap_or(ty);
+                    return Some(self.constructor(st, u, public));
+                }
+                annotations.get(&u).copied()
+            },
+        )
     }
 
     /// Pair the annotations of one constructor by position. Substitution
@@ -878,7 +894,10 @@ impl AbstractSnapshots {
         if terms::is_tm(st, public) && terms::is_tm(st, concrete) {
             let ty = Tm::from(public);
             if out.insert(Tm::from(concrete), ty) == Some(ty)
-                || matches!(st.tm_view(ty), View::Var { .. })
+                // Shapes are positional. Never collect a scalar mapping
+                // from a field: (Bool, Bool) can become (S, Bool), (Bool, S)
+                // or even (S, T) at this occurrence.
+                || matches!(st.tm_view(ty), View::Var { .. } | View::ShapeTy { .. })
             {
                 return;
             }
@@ -7468,6 +7487,29 @@ fn snapshot_place(st: &Store, mut t: Tm) -> Option<&str> {
 
 #[cfg(test)]
 mod comparison_tests {
+    #[test]
+    fn nested_shape_annotations_preserve_equal_concrete_fields_by_position() {
+        use super::{AbstractSnapshots, FxMap, mk};
+        let st = &mut c::new_store();
+        let boolean = id(st, &konst("Bool"));
+        let s = mk::var(st, "$some0");
+        let t = mk::var(st, "$some1");
+        for fields in [[s, boolean], [boolean, s], [s, t]] {
+            let mut pair = |[left, right]: [Tm; 2]| {
+                let left = mk::scalar(st, left);
+                let right = mk::scalar(st, right);
+                let shape = mk::record_shape(st, "()", &[("0".into(), left), ("1".into(), right)]);
+                mk::shape_ty(st, shape)
+            };
+            let concrete = pair([boolean, boolean]);
+            let public = pair(fields);
+            let mut annotations = FxMap::default();
+            AbstractSnapshots::annotations(st, concrete.0, public.0, &mut annotations);
+            assert_eq!(annotations.get(&concrete), Some(&public));
+            assert!(!annotations.contains_key(&boolean));
+        }
+    }
+
     use super::super::trees::prop;
     use super::*;
     use c::TmTree as T;
