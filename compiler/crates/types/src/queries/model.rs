@@ -236,6 +236,12 @@ pub struct TraitDecl {
     /// `Typed` (`logic.typeid`): met by a type's structure, not by
     /// implementations.
     pub typed: bool,
+    /// `Model` (`types.logical.model`): every type meets it, and an
+    /// implementation only says which model.
+    pub model: bool,
+    /// `Drop`: a type that is `Discard` and has no `drop` of its own meets
+    /// it too (`values.drop.discard`).
+    pub drop: bool,
 }
 impl TraitDecl {
     /// Whether the compiler implements it for a tuple of two or more types
@@ -269,6 +275,15 @@ pub struct ImplDecl {
     /// fixed, each with the associated type it stands for
     pub fixed: Vec<(Param, Ty)>,
 }
+/// What a type's implementation of `Drop` says, at the type's own
+/// parameters. The type is `Discard` where it asks nothing
+/// (`values.drop.discard`).
+pub struct OwnDrop {
+    /// its bounds beyond those of the type (`values.drop.param`)
+    pub bounds: Vec<TraitApplication>,
+    /// `Needs`, `NeedsMut` and `Gives`
+    pub contract: Vec<Ty>,
+}
 /// A struct or enum: what every value of it can hold.
 pub struct DataDecl {
     pub parameters: Vec<TypeParameter>,
@@ -282,9 +297,10 @@ pub struct DataDecl {
     /// Those of its parameters, and the associated types of what it is
     /// given, that it reaches.
     pub reached: Vec<Ty>,
-    /// Implements `Drop`: `Discard` whatever its fields are
-    /// (`values.drop.discharges`).
-    pub drops: bool,
+    /// Its implementation of `Drop`, which its own `drop` is.
+    pub drops: Option<OwnDrop>,
+    /// `Merged` (`perm.merged`)
+    pub merged: bool,
     /// No tag says which field it holds (`types.union`), so it is `Discard`
     /// only where each has no cleanup (`values.drop.union`).
     pub union: bool,

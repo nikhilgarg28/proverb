@@ -103,6 +103,7 @@ fn function(step: Step, name: &str) -> Function {
                 local: LocalId(i),
                 mode: Mode::Value,
                 limits: None,
+                apart: true,
             })
             .collect(),
         result: number,

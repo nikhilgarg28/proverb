@@ -9,6 +9,7 @@ use super::{
 };
 use crate::{Program, Result};
 use proverb_core::intern::{FxMap, FxSet, Name};
+use proverb_core::proof_kernel::CheckedLogicEnv;
 use proverb_store::terms::Store;
 use proverb_target::Target;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -977,6 +978,20 @@ impl LiveSession {
             checker: c::check::FillingSession::new(search, library),
             link: LinkSession::default(),
         }
+    }
+}
+
+impl<S: c::check::Search> LiveSession<c::check::FillingSession<'_, S>> {
+    /// The logic that elaborating the next revision left
+    /// ([`c::check::FillingSession::start_from`]).
+    pub fn start_from(&mut self, logic: Option<CheckedLogicEnv>) {
+        self.checker.start_from(logic);
+    }
+
+    /// Get ready for the next edit
+    /// ([`c::check::FillingSession::prepare`]).
+    pub fn prepare(&mut self, st: &mut Store) {
+        self.checker.prepare(st);
     }
 }
 

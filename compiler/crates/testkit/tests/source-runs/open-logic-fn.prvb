@@ -1,0 +1,50 @@
+//~ exit 42
+// `_` sees the body of an `open logic fn` wherever it is called, in a goal
+// and in a fact, through one open fn that calls another.
+use std::logical::ModelOf;
+
+open logic fn small(n: Nat) -> Prop {
+    n < 100
+}
+
+open logic fn both(n: Nat, m: Nat) -> Prop {
+    small(n) && small(m)
+}
+
+trait Valid {
+    open logic fn valid(v: ModelOf<Self>) -> Prop;
+}
+
+struct Percent {
+    value: u32,
+}
+
+impl Valid for Percent {
+    open logic fn valid(v: ModelOf<Percent>) -> Prop {
+        small(v.value)
+    }
+}
+
+fn take(n: u32) -> u32 needs(@(small(n))) {
+    prove!(n < 100);
+    n
+}
+
+fn two(n: u32, m: u32) -> u32 needs(h: @(both(n, m))) {
+    take(n).wrapping_add(take(m))
+}
+
+fn half(p: &Percent) -> u32 needs(@(Percent::valid(p))) {
+    prove!(p.value < 100);
+    p.value / 2
+}
+
+fn main() -> u32 {
+    let x: u32 = 20;
+    let p = Percent { value: 44 };
+    if x < 100 {
+        two(x, 0).wrapping_add(half(&p))
+    } else {
+        0
+    }
+}

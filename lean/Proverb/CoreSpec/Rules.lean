@@ -97,15 +97,36 @@ inductive LentsOk (S : State Tm LT) : List (Place Tm LT) → List (RPlace Tm) �
   | cons {p rp T l ps rps Ts ls} : LentOk K D S p rp T l → LentsOk S ps rps Ts ls →
       LentsOk S (p :: ps) (rp :: rps) (T :: Ts) (l :: ls)
 
-/-- The fresh content of part `i` of a tuple of places, a component of the
-tuple's `v`. -/
-def lentPart (v : Tm) (i : Nat) : Tm := K.part v (.field (toString i))
+/-- The fresh content of a part of a tuple of places: what the components
+`path` lead to in the tuple's `v`. -/
+def lentPart (v : Tm) (path : List String) : Tm :=
+  path.foldl (fun t f => K.part t (.field f)) v
+
+/-- The type of what a step of the shape of an argument lent by `&mut`
+joins, given the types of its parts. -/
+def lentTy : Join → List (CTy Tm LT) → Option (CTy Tm LT)
+  | .place, _ => none
+  | .tuple _, Ts => some (.tuple Ts)
+  | .merged, [A, B] => D.merged A B
+  | .merged, _ => none
+
+/-- The type and the content of a tuple or a `Merged` of places of the shape
+`shape`, given those of its parts. -/
+def lentTuple (shape : List Join) (parts : List (CTy Tm LT × Tm)) : Option (CTy Tm LT × Tm) :=
+  groupFold (fun j ps => do
+    let T ← lentTy D j (ps.map (·.1))
+    let ts := ps.map (·.2)
+    return (T, if j = .merged then K.struct T (j.names.zip ts) else K.tuple T ts))
+    shape parts
 
 /-- The final content of a tuple of places of types `Ts` whose parts'
-fresh contents are the components of `v`: `v`, unless a part covers an
-array, when it is the tuple of what the parts hold. -/
-def lentTuple (Ts : List (CTy Tm LT)) (ls : List (Lent Tm LT)) (v : Tm) : Tm :=
-  if ls.any (·.whole) then K.tuple (.tuple Ts) (ls.mapIdx fun i l => l.final (lentPart K v i)) else v
+fresh contents `news` are in `v`: `v`, unless a part covers an array, when
+it is the tuple of what the parts hold. -/
+def lentFinal (shape : List Join) (Ts : List (CTy Tm LT)) (ls : List (Lent Tm LT))
+    (news : List Tm) (v : Tm) : Option Tm :=
+  if ls.any (·.whole) then
+    (lentTuple K D shape (Ts.zip (ls.zipWith (·.final ·) news))).map (·.2)
+  else some v
 
 mutual
 /-- A shared tuple of places against the type `U` that the parameter has
@@ -119,6 +140,11 @@ inductive GroupOk (S : State Tm LT) : Grouped Tm (CTy Tm LT × Tm) → CTy Tm LT
       D.norm U = .tuple Us ps → ps.length = (Us.filter (·.isLogical)).length →
       D.fieldsOf (.tuple Us ps) = some fs →
       GroupComps S {} fs parts es vs → GroupOk S (.node parts es) U (K.tuple (.tuple Us ps) vs)
+  /-- `core.check.merged`: shared, a `Merged` is lent as the pair of its
+  sides. -/
+  | merged {g h U A B a b} :
+      D.sides U = some (A, B) → GroupOk S g A a → GroupOk S h B b →
+      GroupOk S (.node [g, h] []) U (K.struct U [(leftSide, a), (rightSide, b)])
 
 /-- The components `fs` of a shared tuple of places, in order, each at its
 type with the values before it in place of their names, as those of a tuple
@@ -147,16 +173,16 @@ held until its release. An operand passed by value is read or moved at the
 call and is not held (`core.check.accessor`). -/
 inductive ArgsOk : State Tm LT → List (Arg Tm LT) → List (String × Mode × CTy Tm LT) →
     Inst Tm LT → State Tm LT → Inst Tm LT → List (RPlace Tm × Tm) →
-    List (RPlace Tm × Mode) → List (RPlace Tm × Mode) → Prop
+    List (Use Tm) → List (RPlace Tm × Mode) → Prop
   | nil {S σ} : ArgsOk S [] [] σ S σ [] [] []
   | val {S S1 S2 o x T P t as ps σ σ2 ws u used held} :
       OperandOk K D S o T t S1 → OperandUses K D S o u → K.convTy S.logic [] T (K.substTy σ P) →
       ArgsOk S1 as ps (σ.bind x t) S2 σ2 ws used held →
-      ArgsOk S (.val o :: as) ((x, .val, P) :: ps) σ S2 σ2 ws (u ++ used) held
+      ArgsOk S (.val o :: as) ((x, .val, P) :: ps) σ S2 σ2 ws (u.map .plain ++ used) held
   | shr {S S2 p rp x T P t as ps σ σ2 ws used held} :
       PlaceOk K D S p rp T (.whole t) → S.canRead K rp → K.convTy S.logic [] T (K.substTy σ P) →
       ArgsOk S as ps (σ.bind x t) S2 σ2 ws used held →
-      ArgsOk S (.shr p :: as) ((x, .shr, P) :: ps) σ S2 σ2 ws ((rp, .shr) :: used)
+      ArgsOk S (.shr p :: as) ((x, .shr, P) :: ps) σ S2 σ2 ws (.plain (rp, .shr) :: used)
         ((rp, .shr) :: held)
   | mut {S S2 p rp x T P t v l as ps σ σ2 ws used held} :
       PlaceOk K D S p rp T (.whole t) → S.canWrite K rp → K.convTy S.logic [] T (K.substTy σ P) →
@@ -164,34 +190,42 @@ inductive ArgsOk : State Tm LT → List (Arg Tm LT) → List (String × Mode × 
       ArgsOk (S.addLogic [(v, K.snap l.ty)]) as ps
         ((σ.bind x t).bind (finalName x) (l.final (K.var v))) S2 σ2 ws used held →
       ArgsOk S (.mut p :: as) ((x, .mut, P) :: ps) σ S2 σ2 ((l.place, K.var v) :: ws)
-        ((rp, .mut) :: used) ((rp, .mut) :: held)
+        (.plain (rp, .mut) :: used) ((rp, .mut) :: held)
   /-- `core.check.place-tuple`: each part is read as a `&` argument; the
   tuple's type and content are its parts'. -/
   | shrs {S S2 qs rps Ts ts x P as ps σ σ2 ws used held} :
       PartsOk K D false S qs rps Ts ts →
       K.convTy S.logic [] (.tuple Ts) (K.substTy σ P) →
       ArgsOk S as ps (σ.bind x (K.tuple (.tuple Ts) ts)) S2 σ2 ws used held →
-      ArgsOk S (.shrs qs :: as) ((x, .shr, P) :: ps) σ S2 σ2 ws (rps.map (·, .shr) ++ used)
+      ArgsOk S (.shrs qs :: as) ((x, .shr, P) :: ps) σ S2 σ2 ws (rps.map (fun rp => .plain (rp, .shr)) ++ used)
         (rps.map (·, .shr) ++ held)
   | group {S S2 qs shape proofs rps Ts ts x P as ps σ σ2 ws used held g t} :
       PartsOk K D false S qs rps Ts ts →
       groupPlaces shape proofs (Ts.zip ts) = some g →
       GroupOk K D S g (K.substTy σ P) t →
       ArgsOk S as ps (σ.bind x t) S2 σ2 ws used held →
-      ArgsOk S (.group qs shape proofs :: as) ((x, .shr, P) :: ps) σ S2 σ2 ws (rps.map (·, .shr) ++ used)
-        (rps.map (·, .shr) ++ held)
-  /-- Each part is written as a `&mut` argument; after the call part `i`
-  holds component `i` of the tuple's fresh content, or, where it covers an
-  array, the array does. -/
-  | muts {S S2 qs rps Ts ts ls x P v as ps σ σ2 ws used held} :
+      ArgsOk S (.group qs shape proofs :: as) ((x, .shr, P) :: ps) σ S2 σ2 ws
+        (rps.map (fun rp => .plain (rp, .shr)) ++ used) (rps.map (·, .shr) ++ held)
+  /-- Each part is written as a `&mut` argument; after the call it holds
+  what its place in the tuple has in the tuple's fresh content, or, where it
+  covers an array, the array does. The tuple's type is a plain one, so no
+  part's type names the content of another. Places of the two sides of a
+  `Merged` need not be apart (`core.check.merged`), so each use carries the
+  way to its place. -/
+  | muts {S S2 qs shape rps Ts ts ls T T' t f paths x P v as ps σ σ2 ws used held} :
       PartsOk K D true S qs rps Ts ts →
-      K.convTy S.logic [] (.tuple Ts) (K.substTy σ P) → LentsOk K D S qs rps Ts ls → S.fresh v →
-      ArgsOk (S.addLogic [(v, K.snap (.tuple (ls.map (·.ty))))]) as ps
-        ((σ.bind x (K.tuple (.tuple Ts) ts)).bind (finalName x) (lentTuple K Ts ls (K.var v)))
+      lentTuple K D (mutShape qs.length shape) (Ts.zip ts) = some (T, t) →
+      K.convTy S.logic [] T (K.substTy σ P) → LentsOk K D S qs rps Ts ls → S.fresh v →
+      groupFold (lentTy D) (mutShape qs.length shape) (ls.map (·.ty)) = some T' →
+      groupPaths qs.length (mutShape qs.length shape) = some paths →
+      lentFinal K D (mutShape qs.length shape) Ts ls (paths.map (lentPart K (K.var v))) (K.var v)
+        = some f →
+      ArgsOk (S.addLogic [(v, K.snap T')]) as ps ((σ.bind x t).bind (finalName x) f)
         S2 σ2 ws used held →
-      ArgsOk S (.muts qs :: as) ((x, .mut, P) :: ps) σ S2 σ2
-        (ls.mapIdx (fun i l => (l.place, lentPart K (K.var v) i)) ++ ws)
-        (rps.map (·, .mut) ++ used) (rps.map (·, .mut) ++ held)
+      ArgsOk S (.muts qs shape :: as) ((x, .mut, P) :: ps) σ S2 σ2
+        (ls.zipWith (fun l path => (l.place, lentPart K (K.var v) path)) paths ++ ws)
+        (rps.zipWith (fun rp path => ⟨rp, .mut, x :: path⟩) paths ++ used)
+        (rps.map (·, .mut) ++ held)
 
 /-- The logical arguments of a call against its `needs` block
 (`core.check.call`): each a term checked by the kernel against the declared
@@ -332,6 +366,8 @@ def Enters (base : State Tm LT) (listed : List (Listed Tm)) (params : List (Stri
         | some t => K.hasType base.logic t (K.snap T) ∧ vA.2 = K.defined (K.snap T) t)
       listed typed ∧
     WritesAll K D base (listed.map fun xv => (xv.resolved, K.var xv.var)) at_ ∧
+    -- no side of a `Merged` is listed apart from the other (`core.check.merged`)
+    at_.logic = base.logic ∧
     (∀ x ∈ unavailable, (Mergeable D base x ∨ x ∈ moved) ∧ x ∉ listed.map (·.place)) ∧
     (∀ e ∈ shaped, e.2.partlyMoved = true ∧ e.1 ∉ listed.map (·.place) ∧ e.1 ∉ unavailable ∧
       (base.lookup e.1).isSome) ∧
@@ -517,7 +553,7 @@ inductive RValOk : State Tm LT → RVal Tm LT → CTy Tm LT → Tm → State Tm 
   /-- A struct value; its logical fields are terms of their declared types
   (`core.check.construct`). -/
   | struct {S S1 ty fs rf lf Ts ts σ} :
-      D.fieldsOf ty = some fs → ¬ D.sealedFrom ty S.module →
+      D.fieldsOf ty = some fs → ¬ D.sealedFrom ty S.module → ¬ D.lentOnly ty →
       (fs.filter fun e => !e.2.isLogical).map Prod.fst = rf.map Prod.fst →
       (fs.filter fun e => e.2.isLogical).map Prod.fst = lf.map Prod.fst →
       OperandsOk K D S (rf.map Prod.snd) Ts ts S1 →
@@ -672,7 +708,7 @@ end
 def Arg.noStatic : Arg Tm LT → Bool
   | .val o => o.noStatic
   | .shr p | .mut p => p.noStatic
-  | .group ps .. | .shrs ps | .muts ps => ps.all (·.noStatic)
+  | .group ps .. | .shrs ps | .muts ps _ => ps.all (·.noStatic)
 
 def LArg.noStatic : LArg Tm LT → Bool
   | .term _ => true
@@ -870,13 +906,22 @@ def mutParams : List (Listed Tm) :=
   (if sig.dropDef then sig.params.drop 1 else sig.params).filterMap fun q =>
     if q.2.1 = .mut then some { place := q.1, var := finalName q.1 } else none
 
-/-- `core.check.drop-def`: at a return of `drop`, `self` is whole or open,
-and a field still whole is one elaboration can drop. -/
+/-- `core.check.drop-def`: at a return of `drop`, `self` is moved-out, whole
+or open, and a field still whole is one that ends with no permission. What
+needs one has ended by a call before. An enum's payload is moved out by a
+`case` that takes `self`. -/
 def DropSelf (S : State Tm LT) : Prop :=
   sig.dropDef = true → ∃ x m T l, sig.params.head? = some (x, m, T) ∧ S.lookup x = some l ∧
-    ((∃ t, l.content = .whole t) ∨
+    (l.content = .moved ∨ (D.partsDiscard T = true ∧ ∃ t, l.content = .whole t) ∨
       ∃ fs ob, l.content = .opened fs ob ∧
-        ∀ e ∈ fs, e.2.2 = .moved ∨ ((∃ t, e.2.2 = .whole t) ∧ (D.plain e.2.1 ∨ D.droppable e.2.1)))
+        ∀ e ∈ fs, Discardable D e.2.1 e.2.2 ∨ ((∃ t, e.2.2 = .whole t) ∧ D.droppable e.2.1))
+
+/-- `core.check.case`: whether a `case` may take the operand `o` of the type
+`T` apart. The `drop` of a type that has one of its own takes the whole value
+(`values.open.owned`), and only that `drop` takes its `self` apart. -/
+def MayTakeApart (o : Operand Tm LT) (T : CTy Tm LT) : Prop :=
+  D.dropImpl T = false ∨
+    sig.dropDef = true ∧ ∃ x q ps, sig.params = (x, q) :: ps ∧ o = .move (.loc x)
 
 /-- The names an arm gives the components of its variant's payload: `h.0`,
 `h.1`, .. after the arm's fact `h`. -/
@@ -924,7 +969,7 @@ statements"); `R` is the current function's signature. -/
 inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
   /-- `var x: T; s`; never of an unsized type (`core.ctx.unsized`). -/
   | var {J S x T s} :
-      S.fresh x → D.unsized T = false →
+      S.fresh x → D.unsized T = false → ¬ D.lentOnly T →
       Checks J (S.addLocal x { ty := T, content := .moved }) s →
       Checks J S (.var x T s)
   /-- `core.check.assign`: the place is moved-out, and assignment never
@@ -964,7 +1009,7 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
   type has each sibling replaced by the sibling's value at the opening. The
   enclosing `!Discard` obligation, if the type is declared so, stays. -/
   | unpack {J S S1 p rp T t fs s} :
-      PlaceOk K D S p rp T (.whole t) → D.fieldsOf T = some fs → ¬ D.sealedFrom T S.module →
+      PlaceOk K D S p rp T (.whole t) → D.fieldsOf T = some fs → ¬ D.sealedFrom T S.module → ¬ D.lentOnly T →
       S.canWrite K rp →
       Writes K D S rp
         (.opened (fs.map fun e =>
@@ -975,7 +1020,7 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
   destination is opened with every field moved-out. It has no enclosing
   value to consume. -/
   | unpackNew {J S S1 p rp T fs s} :
-      PlaceOk K D S p rp T .moved → D.fieldsOf T = some fs → ¬ D.sealedFrom T S.module →
+      PlaceOk K D S p rp T .moved → D.fieldsOf T = some fs → ¬ D.sealedFrom T S.module → ¬ D.lentOnly T →
       S.canWrite K rp →
       Writes K D S rp (.opened (fs.map fun e => (e.1, e.2, .moved)) false) S1 →
       Checks J S1 s →
@@ -1042,6 +1087,7 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
   | case {J S S1 o T t h arms vs} :
       OperandOk K D S o T t S1 → D.variants T = some vs →
       arms.map Prod.fst = vs.map Prod.fst → S.fresh h →
+      (∀ a ∈ arms, a.2.1.isSome → MayTakeApart D sig o T) →
       (∀ a ∈ arms, ∀ Us, vs.lookup a.1 = some Us → ∀ xs, a.2.1 = some xs →
         xs.length = (Us.filter fun U => !U.isLogical).length ∧ xs.Nodup ∧
           h ∉ xs ∧ ∀ x ∈ xs, S1.fresh x) →
@@ -1121,7 +1167,8 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
       K.convTy S1.logic [] T
         (if sig.results = 0 then R else K.substTy (resultsInst (sig.gives.take sig.results) gives) R) →
       ListedWhole K D S1 (mutParams sig) {} σ →
-      (∀ e ∈ S1.locals, e.2.access = .owned → Discardable D e.2.ty e.2.content) →
+      (∀ e ∈ S1.locals, e.2.access = .owned → sig.dropsSelf e.1 = false →
+        Discardable D e.2.ty e.2.content) →
       (∀ e ∈ S1.locals, e.2.content.hasAnyOpen = false) →
       DropSelf D sig S1 → S1.holds = [] →
       JumpArgsOk K S1 (σ.bind sig.result t) gives sig.gives →
@@ -1169,7 +1216,7 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
   the proofs given. `x` names it, with its content. -/
   | hold {J S x ex p rp T t us s} :
       PlaceOk K D S p rp T (.whole t) → (ex = true → S.exclusive rp) →
-      ApartFrom K S.logic (rp, modeOf ex) S.held us [] → S.fresh x →
+      ApartFrom K S.logic (.plain (rp, modeOf ex)) (S.held.map .plain) us [] → S.fresh x →
       Checks J
         { S with
           locals := S.locals ++ [(x, { ty := T, access := .lent ex, content := .whole t })]
@@ -1236,13 +1283,13 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
 
 /-- A function's body checks against its signature, starting from its
 parameters whole at their own names and its `needs` block in `L`
-(`core.syntax.functions`). `D` carries the bounds of the function's type
+(`core.syntax.functions`). A `drop` owns its `self` (`core.check.drop-def`). `D` carries the bounds of the function's type
 parameters. An erased function's signature and body also meet
 `core.check.erase`. -/
 def FnChecks (body : Stmt Tm LT) : Prop :=
   (sig.erased = true → ErasedSig D sig ∧ ErasedBody D body) ∧
   Checks K D sig []
-    { locals := sig.params.map fun q =>
+    { locals := sig.called.params.map fun q =>
         (q.1, { ty := q.2.2
                 access := (match q.2.1 with
                   | .val => .owned

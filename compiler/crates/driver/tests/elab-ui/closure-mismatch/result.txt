@@ -40,9 +40,9 @@ error[P0201]: this closure takes 2 arguments, and 1 is given
     |
  23 |     let _e = Option::Some(1u32).is_some() && (1u32..3u32).iter().any([] |x, y| true);
     |                                                                         ^^^^^^ it is called with 1
-   ::: std/iter/body.prvb:213:23
+   ::: std/iter/body.prvb:215:23
     |
-213 |     fn any(&mut self, f: |&A| -> bool) -> bool needs(&I::Needs) {
+215 |     fn any(&mut self, f: |&A| -> bool) -> bool needs(&I::Needs, &mut I::NeedsMut) {
     |                       - `f` is called here
 
 error[P0201]: this closure takes 2 arguments, and 1 is given

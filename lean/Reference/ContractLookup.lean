@@ -130,4 +130,133 @@ private def sharedRecordCases : Bool :=
 
 #guard sharedRecordCases
 
+/-! ### Entries found part by part (`perm.tuple.parts`, `perm.merged`)
+
+Every entry here is borrowed by `&mut`. -/
+
+/-- What an entry asks for, or what the body holds for one of its own. -/
+inductive Need where
+  | one (ty : Nat)
+  | tuple (parts : List Need)
+  | merged (left right : Need)
+
+/-- A place that the body holds: its own entry, counted from the newest, and
+the way to a part of it. -/
+abbrev Held := Nat × List Nat
+
+/-- One part that a call asks for. `forks` are the `Merged`s of its entry that
+it is in, each with the side it is in. -/
+structure Asked where
+  slot : Nat
+  ty : Nat
+  forks : List (List Nat × Nat) := []
+  deriving BEq
+
+partial def asked (slot : Nat) (need : Need) (path : List Nat := [])
+    (forks : List (List Nat × Nat) := []) : List Asked :=
+  match need with
+  | .one ty => [{ slot, ty, forks }]
+  | .tuple parts => parts.zipIdx.flatMap fun (n, i) => asked slot n (path ++ [i]) forks
+  | .merged a b => [(a, 0), (b, 1)].flatMap fun (n, i) =>
+      asked slot n (path ++ [i]) (forks ++ [(path, i)])
+
+/-- Two parts of a call may have one place if they are in different sides of
+one `Merged`. -/
+def Asked.apart (a b : Asked) : Bool :=
+  !(a.slot == b.slot && a.forks.any fun (at_, i) => b.forks.any fun (at', j) => at_ == at' && i != j)
+
+/-- The parts of what the body holds that are in no `Merged`. -/
+partial def outside (at_ : Held) : Need → List (Held × Nat)
+  | .one ty => [(at_, ty)]
+  | .tuple parts => parts.zipIdx.flatMap fun (n, i) => outside (at_.1, at_.2 ++ [i]) n
+  | .merged .. => []
+
+/-- The sides of a `Merged`, those of a `Merged` in it in place. -/
+partial def sides (at_ : Held) : Need → List (List (Held × Nat))
+  | .merged a b => sides (at_.1, at_.2 ++ [0]) a ++ sides (at_.1, at_.2 ++ [1]) b
+  | n => [outside at_ n]
+
+/-- The outermost `Merged`s of what the body holds, each as its sides. -/
+partial def mergeds (at_ : Held) : Need → List (List (List (Held × Nat)))
+  | .one _ => []
+  | .tuple parts => parts.zipIdx.flatMap fun (n, i) => mergeds (at_.1, at_.2 ++ [i]) n
+  | n => [sides at_ n]
+
+/-- A place of `have_` for each of `parts`, no place for two that are apart. -/
+def serve (have_ : List (Held × Nat)) (parts : List Asked) : Option (List Held) := do
+  let mut taken : List (Asked × Held) := []
+  for p in parts do
+    let free := have_.find? fun (h, ty) =>
+      ty == p.ty && !(taken.any fun (q, h') => h == h' && p.apart q)
+    taken := taken ++ [(p, (← free).1)]
+  return taken.map (·.2)
+
+/-- Where a call finds the parts of `needs` in a body that holds `scope`, the
+newest first. What is in no `Merged` comes first. All that the call takes from
+one `Merged` comes from one side of it, unless it is all for one entry that is
+a `Merged` too: each side of that entry is then served by itself. -/
+def findParts (scope needs : List Need) : Option (List Held) := do
+  let parts := needs.zipIdx.flatMap fun (n, slot) => asked slot n
+  let open_ := scope.zipIdx.flatMap fun (n, i) => outside (i, []) n
+  let shut := scope.zipIdx.flatMap fun (n, i) => mergeds (i, []) n
+  -- a place outside, or the number of the `Merged` that the part comes from
+  let mut found : List (Asked × (Held ⊕ Nat)) := []
+  for p in parts do
+    let free := open_.find? fun (h, ty) =>
+      ty == p.ty && !(found.any fun
+        | (q, .inl h') => h == h' && p.apart q
+        | _ => false)
+    match free with
+    | some (h, _) => found := found ++ [(p, .inl h)]
+    | none =>
+      let m ← shut.findIdx? (·.any (·.any (·.2 == p.ty)))
+      found := found ++ [(p, .inr m)]
+  let isMerged (slot : Nat) := match needs[slot]? with
+    | some (.merged ..) => true
+    | _ => false
+  let mut chosen : List (Asked × Held) := []
+  for (m, k) in shut.zipIdx do
+    let wants := found.filterMap fun
+      | (p, .inr j) => if j == k then some p else none
+      | _ => none
+    let single := match wants with
+      | [] => false
+      | p :: rest => isMerged p.slot && rest.all (·.slot == p.slot)
+    let groups := if single then (wants.map (·.forks)).eraseDups.map fun f =>
+        wants.filter (·.forks == f) else [wants]
+    for g in groups do
+      let served ← m.findSome? (serve · g)
+      chosen := chosen ++ g.zip served
+  let mut out := []
+  for (p, h) in found do
+    match h with
+    | .inl h => out := out ++ [h]
+    | .inr _ =>
+      let i ← chosen.findIdx? (·.1 == p)
+      out := out ++ [(← chosen[i]?).2]
+      chosen := chosen.eraseIdx i
+  return out
+
+private def partCases : Bool :=
+  let (j, c) := (Need.one 0, Need.one 1)
+  -- one permission for both sides, but not for two parts of one side, nor for
+  -- a side and another entry
+  findParts [j] [.merged j j] == some [(0, []), (0, [])] &&
+  findParts [j] [.tuple [j, j]] == none &&
+  findParts [j] [.merged (.tuple [j, j]) j] == none &&
+  findParts [j] [.merged j j, j] == none &&
+  findParts [j] [.merged j c] == none &&
+  findParts [c, j] [.tuple [j, .tuple [c, .tuple []]]] == some [(1, []), (0, [])] &&
+  findParts [.tuple [j, c]] [c, j] == some [(0, [1]), (0, [0])] &&
+  -- the first side that has all of what a call takes
+  findParts [.merged j (.tuple [j, c])] [j, c] == some [(0, [1, 0]), (0, [1, 1])] &&
+  findParts [.merged j c] [j] == some [(0, [0])] &&
+  findParts [.merged j c] [j, c] == none &&
+  findParts [.merged j c, j] [j, c] == some [(1, []), (0, [1])] &&
+  -- each side of one entry by itself
+  findParts [.merged j c] [.merged c (.merged j c)] == some [(0, [1]), (0, [0]), (0, [1])] &&
+  findParts [.merged j c] [.merged j c, j] == none
+
+#guard partCases
+
 end Reference.ContractLookup

@@ -325,6 +325,76 @@ pub fn tuple_scope_impl(
     })
 }
 
+/// The trait `Drop`, which has the member marked as a `drop`
+/// (`Kernel.Program.dropTrait`).
+pub fn drop_trait(p: &super::Program) -> Option<&super::TraitDecl> {
+    (p.traits.iter()).find(|t| t.members.iter().any(|m| m.1.drop_def))
+}
+
+fn is_drop_trait(p: &super::Program, i: &str) -> bool {
+    declared(&p.traits, i).is_some_and(|t| t.members.iter().any(|m| m.1.drop_def))
+}
+
+/// The name evidence gives to what proves `Drop` of a type that is `Discard`
+/// and has no implementation of its own (`values.drop.discard`): its values
+/// go with no permission, and give nothing. Its one type is the receiver
+/// (`Kernel.discardImplName`).
+pub const DISCARD_IMPL: &str = "drop.discard";
+
+/// The name of that implementation's function (`Kernel.discardDropName`).
+pub const DISCARD_DROP: &str = "drop.discard.drop";
+
+/// The evidence that a type that is `Discard` has that `Drop`.
+pub fn discard_ev(t: Ty) -> super::Ev {
+    super::Ev::Impl {
+        name: DISCARD_IMPL.into(),
+        types: vec![t].into(),
+        indices: List::new(),
+        reqs: List::new(),
+    }
+}
+
+/// The implementation [`DISCARD_IMPL`] names (`Kernel.Program.discardImpl`).
+/// As in [`tuple_scope_impl`], the witness stands for nothing without a
+/// store.
+pub fn discard_impl(p: &super::Program, name: &str, st: Option<&mut Store>) -> Option<super::Impl> {
+    if name != DISCARD_IMPL {
+        return None;
+    }
+    let t = drop_trait(p)?;
+    let param = TyParam {
+        name: "T".into(),
+        r#const: false,
+        bounds: vec![],
+        maybe_linear: false,
+        maybe_local: true,
+        copy: false,
+        phantom: false,
+        maybe_foreign: false,
+    };
+    let assocs = t.assocs.iter().map(|a| (*a, Ty::tuple(vec![])));
+    let members = (t.members.iter()).map(|(m, _)| (*m, DISCARD_DROP.into()));
+    Some(super::Impl {
+        name: name.to_string(),
+        ty: param.arg(),
+        type_params: vec![param],
+        indices: vec![],
+        r#trait: t.name.clone(),
+        witness: match st {
+            Some(st) => mk::unrepresented(st, "the dictionary of a built-in implementation"),
+            None => t.interface,
+        },
+        args: vec![],
+        trait_indices: vec![],
+        assoc_tys: assocs.collect(),
+        assoc_binders: vec![],
+        members: members.collect(),
+        supers: vec![],
+        assoc_evidence: vec![],
+        member_evidence: vec![],
+    })
+}
+
 /// The evidence that an implementation's receiver meets its trait, at the
 /// implementation's own parameters and indices, each bound of a parameter
 /// by that bound: how its own declarations see `Self`
@@ -604,41 +674,10 @@ pub fn int_ty(st: &mut Store, width: u32, signed: bool) -> Tm {
     apps(st, sigma, [ty, range])
 }
 
-/// `value <= max` for two numerals, by the recursor at `d := max - value`.
+/// `value <= max` for two numerals, decided by computation.
 pub(super) fn numeral_le(value: u128, max: u128) -> Term {
-    let v = knat(value);
-    let le = |hi: Term| kapps(kc("Nat.le", &[]), [v.clone(), hi]);
-    let add = |d: Term| kapps(kc("Nat.add", &[]), [v.clone(), d]);
-    let motive = Term::Lam {
-        domain: Box::new(kc("Nat", &[])),
-        body: Box::new(le(add(Term::Bound { index: 0 }))),
-    };
-    let step = Term::Lam {
-        domain: Box::new(kc("Nat", &[])),
-        body: Box::new(Term::Lam {
-            domain: Box::new(le(add(Term::Bound { index: 0 }))),
-            body: Box::new(kapps(
-                kc("Nat.le.step", &[]),
-                [
-                    v.clone(),
-                    add(Term::Bound { index: 1 }),
-                    Term::Bound { index: 0 },
-                ],
-            )),
-        }),
-    };
-    kapps(
-        kc("Nat.rec", &[0]),
-        [
-            motive,
-            Term::App {
-                r#fn: Box::new(kc("Nat.le.refl", &[])),
-                arg: Box::new(v.clone()),
-            },
-            step,
-            knat(max.saturating_sub(value)),
-        ],
-    )
+    let yes = kapps(kc("Eq.refl", &[1]), [kc("Bool", &[]), kc("Bool.true", &[])]);
+    kapps(kc("Nat.ble.sound", &[]), [knat(value), knat(max), yes])
 }
 
 /// The snapshot of an integer constant. A value out of range gives a term the
@@ -1168,6 +1207,19 @@ impl super::Ev {
                 via: via.clone(),
             },
         }
+    }
+}
+
+/// The types whose values a value of `t` holds or points to, where `t` is
+/// built in. A pointer to a function holds none of those it takes.
+fn held_in(t: &Ty) -> &[Ty] {
+    match t {
+        Ty::Ptr { target: t }
+        | Ty::Slice { elem: t }
+        | Ty::Array { elem: t, .. }
+        | Ty::Any { body: t, .. } => std::slice::from_ref(t),
+        Ty::Tuple { elems, .. } => elems,
+        _ => &[],
     }
 }
 
@@ -2280,6 +2332,8 @@ pub struct Kernel<'p> {
     /// of each (`logic.hole.laws`): the search finds them when it first
     /// meets one. The kernel trusts none of it.
     relations: Rc<std::cell::OnceCell<std::sync::Arc<Relations>>>,
+    /// The names of the program's `open` logic fns ([`Kernel::is_open`]).
+    open: Rc<std::cell::OnceCell<std::collections::HashSet<String>>>,
     /// The context of the last judgement, lowered, which `env` keeps
     /// checked: shared with `env`.
     tele: Rc<RefCell<Telescope>>,
@@ -2472,9 +2526,16 @@ pub struct EnumAt<'t> {
     shape: Option<Shape>,
 }
 
-/// What a proof search found for each goal it asked for, by the scope it
-/// asked in: a proof, or that it has none.
-type Found = crate::intern::FxMap<Rc<[(String, LogicalTy)]>, crate::intern::FxMap<Tm, Option<Tm>>>;
+/// A goal's proof, or that it has none.
+type ProofOf = crate::intern::FxMap<Tm, Option<Tm>>;
+
+/// What a proof search found, and how much further it goes.
+struct Found {
+    /// The goals it asked for, by the scope it asked in.
+    proofs: crate::intern::FxMap<Rc<[(String, LogicalTy)]>, ProofOf>,
+    /// How many more goals it may ask for.
+    left: usize,
+}
 
 /// What a proof search keeps between goals, as the type it chose, and the
 /// type parameters that the goals were under.
@@ -2549,6 +2610,7 @@ impl<'p> Shared<'_, 'p> {
             own_inside: Rc::default(),
             reached: Rc::default(),
             relations: Rc::new(relations.map_or_else(Default::default, Into::into)),
+            open: Rc::default(),
             tele: Rc::default(),
             constants: Rc::default(),
             found: RefCell::default(),
@@ -3342,6 +3404,8 @@ pub struct Impls<'p, 's> {
     program: &'p Program,
     scope: &'s [TyParam],
     known: Option<&'s Known>,
+    /// The functions by name, when there is a table of them.
+    functions: Option<&'s Functions<'p>>,
 }
 
 impl<'p, 's> Impls<'p, 's> {
@@ -3351,6 +3415,7 @@ impl<'p, 's> Impls<'p, 's> {
             program,
             scope,
             known: None,
+            functions: None,
         }
     }
 }
@@ -3385,11 +3450,12 @@ impl Supertraits for TypesOnly {
 
 impl<'p> Impls<'p, '_> {
     /// The same implementations under a declaration's own type parameters.
-    fn under<'t>(&self, scope: &'t [TyParam]) -> Impls<'p, 't> {
+    fn under<'t>(&'t self, scope: &'t [TyParam]) -> Impls<'p, 't> {
         Impls {
             program: self.program,
             scope,
             known: None,
+            functions: self.functions,
         }
     }
 
@@ -3696,10 +3762,13 @@ impl<'p> Impls<'p, '_> {
     }
 
     /// The implementation evidence names (`Kernel.Program.implNamed`,
-    /// `core.check.evidence`): one the program declares, or the built-in one
-    /// for tuples of scopes.
+    /// `core.check.evidence`): one the program declares, or a built-in one,
+    /// for tuples of scopes or for the `Drop` of a type that is `Discard`.
     pub fn impl_named(&self, st: &mut Store, name: &str) -> Option<Cow<'p, super::Impl>> {
         if let Some(m) = tuple_scope_impl(self.program, name, Some(st)) {
+            return Some(Cow::Owned(m));
+        }
+        if let Some(m) = discard_impl(self.program, name, Some(st)) {
             return Some(Cow::Owned(m));
         }
         declared(&self.program.impls, name).map(Cow::Borrowed)
@@ -4427,6 +4496,300 @@ impl<'p> Impls<'p, '_> {
         }
     }
 
+    /// A type a declaration writes over its type parameters `params`, at
+    /// `types`, its logical variables and indices as `s` gives them:
+    /// substitution carries evidence, each bounded type and projection
+    /// taking what meets its bounds at `types` from `evs`
+    /// (`Kernel.Program.declTyAt`, `core.check.evidence`).
+    fn decl_ty_at(
+        &self,
+        st: &mut Store,
+        params: &[TyParam],
+        types: &[(Name, Ty)],
+        evs: &[(Name, Vec<super::Ev>)],
+        s: &[(String, Tm)],
+        t: &Ty,
+    ) -> Ty {
+        // most fields write no type that carries evidence
+        if !carries_evidence(t) {
+            return t.subst(st, types, s);
+        }
+        let u = self
+            .annotate_ev(
+                st,
+                &mut |st, u| self.under(params).norm_ty(st, u),
+                params,
+                evs,
+                t,
+            )
+            .map_ev(st, &mut |st, e| {
+                self.subst_ev(st, types, s, evs, params, e)
+                    .unwrap_or_else(|| e.clone())
+            });
+        u.subst(st, types, s)
+    }
+
+    /// [`Impls::decl_ty_at`] at the arguments and evidence of an instance,
+    /// its indices left as the declaration writes them: enough for a layout
+    /// or a class, which no index is part of (`Kernel.Program.partTyAt`).
+    fn part_ty(
+        &self,
+        st: &mut Store,
+        params: &[TyParam],
+        types: &[(Name, Ty)],
+        es: &[super::Ev],
+        t: &Ty,
+    ) -> Ty {
+        self.decl_ty_at(st, params, types, &evidence_for(params, es), &[], t)
+    }
+
+    fn with_classes<R>(&self, st: &mut Store, f: impl FnOnce(&Classes<'_>) -> R) -> R {
+        // `Classes` reads types through shared closures
+        let st = RefCell::new(st);
+        f(&Classes {
+            structs: &self.program.structs,
+            enums: &self.program.enums,
+            traits: &self.program.traits,
+            scope: self.scope,
+            norm: &|t| self.norm_ty(&mut st.borrow_mut(), t),
+            part: &|params, types, es, t| self.part_ty(&mut st.borrow_mut(), params, types, es, t),
+        })
+    }
+
+    /// A value of the type may be discarded (`types.class.discard`):
+    /// nothing in it is declared `!Discard`, is a linear permission, or is
+    /// a type parameter marked `?Discard` (`Kernel.isDiscardF`). A type's own
+    /// `drop` consumes its fields, whatever they are: the type is `Discard`
+    /// when that function asks for nothing and gives nothing
+    /// (`values.drop.discard`).
+    pub(super) fn discard(&self, st: &mut Store, fuel: u32, t: &Ty) -> bool {
+        let Some(n) = fuel.checked_sub(1) else {
+            return false;
+        };
+        let t = self.norm_ty(st, t);
+        let mut discard = |u: &Ty| self.discard(st, n, u);
+        match t {
+            Ty::Assoc { r#trait, name, .. } => declared(&self.program.traits, &r#trait)
+                .is_some_and(|tr| {
+                    tr.assocs.contains(&name) && !tr.maybe_linear_assocs.contains(&name)
+                }),
+            Ty::Tuple { elems, .. } => elems.iter().all(discard),
+            Ty::Array { elem, .. } => discard(&elem),
+            Ty::Any { binders, body, .. } => {
+                let scope = super::any::in_any(self.scope, &binders);
+                self.under(&scope).discard(st, n, &body)
+            }
+            Ty::Param { name } => self.scope.iter().any(|q| q.name == name && !q.maybe_linear),
+            Ty::Named {
+                name,
+                args,
+                evidence,
+                ..
+            } => {
+                let sigma = |ps: &[TyParam]| -> Vec<(Name, Ty)> {
+                    ps.iter()
+                        .map(|q| q.name)
+                        .zip(args.iter().cloned())
+                        .collect()
+                };
+                if let Some(d) = declared(&self.program.structs, &name) {
+                    if d.linear || d.foreign {
+                        return false;
+                    }
+                    if let Some(f) = &d.drop {
+                        return self.discard_by_drop(st, n, &d.type_params, &args, &evidence.0, f);
+                    }
+                    let (ps, s) = (&d.type_params, sigma(&d.type_params));
+                    d.fields.iter().all(|(_, u)| {
+                        let u = self.part_ty(st, ps, &s, &evidence.0, u);
+                        self.discard(st, n, &u)
+                    })
+                } else if let Some(d) = declared(&self.program.enums, &name) {
+                    // a union is dropped only where its variant is known
+                    // (`values.drop.union`): implicitly, only when plain
+                    if d.linear || d.union && !d.plain {
+                        return false;
+                    }
+                    if let Some(f) = &d.drop
+                        && !d.union
+                    {
+                        return self.discard_by_drop(st, n, &d.type_params, &args, &evidence.0, f);
+                    }
+                    let (ps, s) = (&d.type_params, sigma(&d.type_params));
+                    d.variants.iter().flat_map(|v| &v.1).all(|u| {
+                        let u = self.part_ty(st, ps, &s, &evidence.0, u);
+                        match d.union {
+                            true => self.with_classes(st, |c| c.plain(&u)),
+                            false => self.discard(st, n, &u),
+                        }
+                    })
+                } else {
+                    false
+                }
+            }
+            _ => true,
+        }
+    }
+
+    /// A type with a `drop` of its own, or a derived one, is `Discard` when
+    /// that asks for nothing and gives nothing (`values.drop.discard`). It
+    /// applies where each type that it is written to let go is `Discard` too
+    /// (`Kernel.isDiscardByDrop`).
+    fn discard_by_drop(
+        &self,
+        st: &mut Store,
+        fuel: u32,
+        params: &[TyParam],
+        args: &[Ty],
+        es: &[super::Ev],
+        f: &str,
+    ) -> bool {
+        let Some(sig) = self.declared_sig(f) else {
+            return false;
+        };
+        let types: Vec<(Name, Ty)> = (sig.type_params.iter())
+            .map(|q| q.name)
+            .zip(args.iter().cloned())
+            .collect();
+        // the evidence the type holds, and for a bound that only `drop` has,
+        // the built-in one, once the argument is seen to be `Discard`
+        let own = evidence_for(params, es);
+        let mut evs = vec![];
+        for (q, (_, t)) in sig.type_params.iter().zip(&types) {
+            let held = lookup(&own, q.name.as_str()).map_or(&[][..], |es| es);
+            evs.extend(held.iter().cloned());
+            let declared = (params.iter().find(|p| p.name == q.name)).map_or(0, |p| p.bounds.len());
+            if q.bounds.len() != declared && !self.discard(st, fuel, t) {
+                return false;
+            }
+            evs.extend((held.len()..q.bounds.len()).map(|_| discard_ev(t.clone())));
+        }
+        (sig.params.iter().skip(1)).all(|q| {
+            let t = self.part_ty(st, &sig.type_params, &types, &evs, &q.1.1);
+            self.partless(st, fuel, &t)
+        }) && match &sig.ret {
+            super::FnResult::Owned { ty } => {
+                let t = self.part_ty(st, &sig.type_params, &types, &evs, ty);
+                self.partless(st, fuel, &t)
+            }
+            super::FnResult::Places { .. } => false,
+        }
+    }
+
+    /// The signature of the function `f` in the program.
+    fn declared_sig(&self, f: &str) -> Option<&super::FnSig> {
+        match self.functions {
+            Some(functions) => functions.ordinary_by_name(f).map(|r| r.sig),
+            None => self.program.fns.iter().find(|r| r.0 == f).map(|r| &r.1),
+        }
+    }
+
+    /// The `drop` `f` of a type with the parameters `params` holds of it at
+    /// `args`: each type that only the `drop` bounds may end by one
+    /// (`Kernel.dropApplies`).
+    fn drop_applies(&self, st: &mut Store, params: &[TyParam], args: &[Ty], f: &str) -> bool {
+        self.declared_sig(f).is_some_and(|sig| {
+            sig.type_params.iter().zip(args).all(|(q, t)| {
+                let declared =
+                    (params.iter().find(|p| p.name == q.name)).map_or(0, |p| p.bounds.len());
+                q.bounds.len() == declared || self.ends_by_drop(st, t)
+            })
+        })
+    }
+
+    /// A value of `t` may end by a `drop` that gives nothing: `t` meets the
+    /// bound `Drop<Gives = ()>` (`Kernel.endsByDrop`).
+    fn ends_by_drop(&self, st: &mut Store, t: &Ty) -> bool {
+        let t = self.norm_ty(st, t);
+        if self.discard(st, 64, &t) {
+            return true;
+        }
+        match &t {
+            Ty::Param { .. } | Ty::Assoc { .. } => {
+                let traits = &self.program.traits;
+                let Some(d) = traits.iter().find(|d| is_drop_trait(self.program, &d.name)) else {
+                    return false;
+                };
+                let gives = Ty::Assoc {
+                    r#trait: d.name.as_str().into(),
+                    name: "Gives".into(),
+                    args: vec![t.clone()].into(),
+                    indices: List::new(),
+                    evidence: Default::default(),
+                };
+                self.implements(st, &t, &d.name, &[]) && self.partless(st, 64, &gives)
+            }
+            Ty::Tuple { elems, .. } => elems.iter().all(|t| self.ends_by_drop(st, t)),
+            Ty::Array { elem, .. } => self.ends_by_drop(st, elem),
+            Ty::Named {
+                name,
+                args,
+                evidence,
+                ..
+            } => {
+                let (params, drop) = if let Some(d) = declared(&self.program.structs, name) {
+                    (&d.type_params, &d.drop)
+                } else if let Some(d) = declared(&self.program.enums, name) {
+                    (&d.type_params, &d.drop)
+                } else {
+                    return false;
+                };
+                let Some(f) = drop else {
+                    return false;
+                };
+                let Some(super::FnResult::Owned { ty }) = self.declared_sig(f).map(|s| &s.ret)
+                else {
+                    return false;
+                };
+                if !self.drop_applies(st, params, args, f) {
+                    return false;
+                }
+                let sig = self.declared_sig(f).expect("found above");
+                let types: Vec<(Name, Ty)> = (sig.type_params.iter())
+                    .map(|q| q.name)
+                    .zip(args.iter().cloned())
+                    .collect();
+                let own = evidence_for(params, &evidence.0);
+                let mut evs = vec![];
+                for (q, (_, t)) in sig.type_params.iter().zip(&types) {
+                    let held = lookup(&own, q.name.as_str()).map_or(&[][..], |es| es);
+                    evs.extend(held.iter().cloned());
+                    evs.extend((held.len()..q.bounds.len()).map(|_| discard_ev(t.clone())));
+                }
+                let gives = self.part_ty(st, &sig.type_params, &types, &evs, ty);
+                self.partless(st, 64, &gives)
+            }
+            _ => false,
+        }
+    }
+
+    /// A tuple of permissions with none in it, nested or merged: what a type
+    /// that is `Discard` asks for (`Kernel.isPartless`).
+    fn partless(&self, st: &mut Store, fuel: u32, t: &Ty) -> bool {
+        match self.norm_ty(st, t) {
+            Ty::Tuple { elems, .. } => elems.iter().all(|t| self.partless(st, fuel, t)),
+            Ty::Named { name, args, .. } => {
+                declared(&self.program.structs, &name).is_some_and(|d| d.merged)
+                    && args.iter().all(|t| self.partless(st, fuel, t))
+            }
+            Ty::Assoc { r#trait, args, .. } => {
+                is_drop_trait(self.program, &r#trait)
+                    && args.first().is_some_and(|t| self.discard(st, fuel, t))
+            }
+            _ => false,
+        }
+    }
+
+    /// The type has a `drop` in the program: its own, or a derived one
+    /// (`Kernel.declaredDrop`).
+    fn has_declared_drop(&self, st: &mut Store, t: &Ty) -> bool {
+        let Ty::Named { name, .. } = self.norm_ty(st, t) else {
+            return false;
+        };
+        declared(&self.program.structs, &name).is_some_and(|d| d.drop.is_some())
+            || declared(&self.program.enums, &name).is_some_and(|d| d.drop.is_some())
+    }
+
     /// The evidence `e` proves that `t` meets the bound `b`
     /// (`Kernel.checkEvidence`, `core.check.evidence`): an implementation
     /// by name whose head, with its parameters at the evidence's types and
@@ -4456,6 +4819,21 @@ impl<'p> Impls<'p, '_> {
                     Ty::Assoc { args: ts, .. } => matches!(ts.first(), Some(Ty::Param { .. })),
                     _ => false,
                 };
+                if name == DISCARD_IMPL {
+                    // a type with a `drop` in the program has that one alone
+                    // (`values.drop.discard`)
+                    return is_drop_trait(self.program, &b.r#trait)
+                        && b.args.is_empty()
+                        && b.indices.is_empty()
+                        && idx.is_empty()
+                        && reqs.is_empty()
+                        && matches!(&types[..], [u] if self.norm_ty(st, u) == t)
+                        && self.discard(st, 64, &t)
+                        && !self.has_declared_drop(st, &t)
+                        && b.bindings.iter().all(|(_, u)| {
+                            matches!(self.norm_ty(st, u), Ty::Tuple { elems, .. } if elems.is_empty())
+                        });
+                }
                 if name == super::typeid::STRUCTURE {
                     return !abstract_
                         && b.r#trait == super::typeid::TYPED
@@ -4665,7 +5043,15 @@ impl<'p> Impls<'p, '_> {
                             return me;
                         }
                         let seen: Vec<Ty> = seen.iter().cloned().chain([me.clone()]).collect();
-                        match self.fixed(st, recv, r#trait, rest, name, &seen) {
+                        if let Some(u) = self.fixed(st, recv, r#trait, rest, name, &seen) {
+                            return self.norm_in(st, &u, &seen);
+                        }
+                        // a type parameter that is `Discard` has a built-in
+                        // `Drop`
+                        let [e @ super::Ev::Impl { .. }] = evidence.0.as_slice() else {
+                            return me;
+                        };
+                        match self.ev_assoc(st, e, recv, r#trait, rest, name, indices) {
                             Some(u) => self.norm_in(st, &u, &seen),
                             None => me,
                         }
@@ -4970,6 +5356,7 @@ impl<'p> Kernel<'p> {
             own_inside: Rc::default(),
             reached: Rc::default(),
             relations: Rc::default(),
+            open: Rc::default(),
             tele: Rc::default(),
             constants: Rc::default(),
             found: RefCell::default(),
@@ -5065,6 +5452,7 @@ impl<'p> Kernel<'p> {
             own_inside: Rc::clone(&self.own_inside),
             reached: Rc::clone(&self.reached),
             relations: Rc::clone(&self.relations),
+            open: Rc::clone(&self.open),
             tele: Rc::clone(&self.tele),
             constants: Rc::clone(&self.constants),
             found: RefCell::default(),
@@ -5088,10 +5476,38 @@ impl<'p> Kernel<'p> {
     /// the same for one hole only: a definition admitted later may prove what
     /// had no proof before.
     pub fn keeping_found<T>(&self, search: impl FnOnce() -> T) -> T {
-        let before = self.found.replace(Some(Found::default()));
+        self.asking_at_most(usize::MAX, search)
+    }
+
+    /// [`Self::keeping_found`] for a search that may ask for so many `goals`,
+    /// and for no more than one it is part of has left.
+    pub fn asking_at_most<T>(&self, goals: usize, search: impl FnOnce() -> T) -> T {
+        let before = self.found.take();
+        let whole = before.as_ref().map_or(usize::MAX, |found| found.left);
+        let left = goals.min(whole);
+        self.found.replace(Some(Found {
+            proofs: Default::default(),
+            left,
+        }));
         let out = search();
-        self.found.replace(before);
+        let asked = left - self.found.take().map_or(0, |found| found.left);
+        self.found.replace(before.map(|found| Found {
+            left: whole - asked,
+            ..found
+        }));
         out
+    }
+
+    /// Whether the search of this hole may ask for one more goal, which
+    /// counts as asked for.
+    pub fn may_ask(&self) -> bool {
+        let mut found = self.found.borrow_mut();
+        let Some(found) = found.as_mut() else {
+            return true;
+        };
+        let left = found.left.checked_sub(1);
+        found.left = left.unwrap_or(0);
+        left.is_some()
     }
 
     /// `search` with what it kept the last time, or with a new `T`: that goes
@@ -5115,7 +5531,7 @@ impl<'p> Kernel<'p> {
     /// asked before.
     pub fn found(&self, l: &[(String, LogicalTy)], goal: Tm) -> Option<Option<Tm>> {
         let found = self.found.borrow();
-        found.as_ref()?.get(l)?.get(&goal).copied()
+        found.as_ref()?.proofs.get(l)?.get(&goal).copied()
     }
 
     /// Keep what the search of this hole found for `goal` in the scope `l`.
@@ -5124,10 +5540,10 @@ impl<'p> Kernel<'p> {
         let Some(found) = found.as_mut() else {
             return;
         };
-        if let Some(goals) = found.get_mut(l) {
+        if let Some(goals) = found.proofs.get_mut(l) {
             goals.insert(goal, proof);
         } else {
-            found.insert(l.into(), [(goal, proof)].into_iter().collect());
+            (found.proofs).insert(l.into(), [(goal, proof)].into_iter().collect());
         }
     }
 
@@ -5201,6 +5617,7 @@ impl<'p> Kernel<'p> {
             program: self.program,
             scope: &self.scope,
             known: Some(&self.types),
+            functions: Some(&self.functions),
         }
     }
 
@@ -5972,11 +6389,7 @@ impl<'p> Kernel<'p> {
         Some(fields)
     }
 
-    /// A type a declaration writes over its type parameters `params`, at
-    /// `types`, its logical variables and indices as `s` gives them:
-    /// substitution carries evidence, each bounded type and projection
-    /// taking what meets its bounds at `types` from `evs`
-    /// (`Kernel.Program.declTyAt`, `core.check.evidence`).
+    /// [`Impls::decl_ty_at`].
     fn decl_ty_at(
         &self,
         st: &mut Store,
@@ -5986,30 +6399,10 @@ impl<'p> Kernel<'p> {
         s: &[(String, Tm)],
         t: &Ty,
     ) -> Ty {
-        // most fields write no type that carries evidence
-        if !carries_evidence(t) {
-            return t.subst(st, types, s);
-        }
-        let impls = self.impls();
-        let u = impls
-            .annotate_ev(
-                st,
-                &mut |st, u| impls.under(params).norm_ty(st, u),
-                params,
-                evs,
-                t,
-            )
-            .map_ev(st, &mut |st, e| {
-                impls
-                    .subst_ev(st, types, s, evs, params, e)
-                    .unwrap_or_else(|| e.clone())
-            });
-        u.subst(st, types, s)
+        self.impls().decl_ty_at(st, params, types, evs, s, t)
     }
 
-    /// [`Kernel::decl_ty_at`] at the arguments and evidence of an instance,
-    /// its indices left as the declaration writes them: enough for a layout
-    /// or a class, which no index is part of (`Kernel.Program.partTyAt`).
+    /// [`Impls::part_ty`].
     pub(super) fn part_ty(
         &self,
         st: &mut Store,
@@ -6018,7 +6411,7 @@ impl<'p> Kernel<'p> {
         es: &[super::Ev],
         t: &Ty,
     ) -> Ty {
-        self.decl_ty_at(st, params, types, &evidence_for(params, es), &[], t)
+        self.impls().part_ty(st, params, types, es, t)
     }
 
     /// The variants of an enum at type arguments (`EnumDecl.variantsAt`).
@@ -6827,10 +7220,14 @@ impl<'p> Kernel<'p> {
                 return mk::apps(st, v, indices);
             }
             // a struct's own model: its definition at the type arguments'
-            // logical variables, applied to the snapshot
+            // logical variables and what their bounds bring, by the
+            // instance's evidence, applied to the snapshot
             // (`types.logical.model.replace`)
             ref ty @ Ty::Named {
-                ref name, ref args, ..
+                ref name,
+                ref args,
+                ref evidence,
+                ..
             } if walk.fuel > 0 => {
                 if let Some(d) = declared(&self.program.structs, name)
                     && let Some(o) = &d.own
@@ -6847,6 +7244,35 @@ impl<'p> Kernel<'p> {
                         xs.push(self.model_fn_within(st, &walk.deeper(), at, u));
                         xs.push(self.layout(st, u));
                         xs.extend(self.exact_terms(st, u));
+                    }
+                    if !o.bounds.is_empty() {
+                        let names = d.type_params.iter().map(|q| q.name);
+                        let types: Vec<_> = names.zip(args.iter().cloned()).collect();
+                        let asked = Asked::by(|note| {
+                            for x in &o.bounds {
+                                note(x);
+                            }
+                        });
+                        let brought = self.type_terms(
+                            st,
+                            Walk {
+                                read: &walk.deeper(),
+                                at,
+                            },
+                            &types,
+                            &d.type_params,
+                            true,
+                            &evidence_for(&d.type_params, &evidence.0),
+                            &asked,
+                        );
+                        // the check of the declaration found each in its
+                        // scope; an instance without the evidence has none
+                        xs.extend(o.bounds.iter().map(|x| {
+                            let found = lookup(&brought, x.as_str()).copied();
+                            found.unwrap_or_else(|| {
+                                mk::unrepresented(st, "a bound of a type with its own model")
+                            })
+                        }));
                     }
                     xs.push(mk::bound(st, 0));
                     let f = c(st, &o.r#fn, &[]);
@@ -6992,8 +7418,9 @@ impl<'p> Kernel<'p> {
     /// (`Kernel.scopeContext`). What is asked in a context is asked with
     /// these before it. They are found once for a store and those over it.
     pub fn scope_context(&self, st: &mut Store) -> Rc<[(String, LogicalTy)]> {
-        if let Some(kept) = &*self.context.borrow()
-            && proverb_store::terms::keeps_all(&kept.lineage, &st.lineage())
+        if let Some(kept) = &mut *self.context.borrow_mut()
+            && (st.catch_up(&mut kept.lineage)
+                || proverb_store::terms::keeps_all(&kept.lineage, &st.lineage()))
         {
             return Rc::clone(&kept.variables);
         }
@@ -7139,9 +7566,9 @@ impl<'p> Kernel<'p> {
         let wanted = scope.iter().chain(l);
         let mut tele = self.tele.borrow_mut();
         let tele = &mut *tele;
-        let lineage = st.lineage();
+        let caught_up = st.catch_up(&mut tele.lineage);
         // an entry made in a store that is gone names other terms now
-        if !proverb_store::terms::keeps_all(&tele.lineage, &lineage) {
+        if !caught_up && !proverb_store::terms::keeps_all(&tele.lineage, &st.lineage()) {
             *tele = Telescope::default();
         }
         let p = tele
@@ -7152,16 +7579,19 @@ impl<'p> Kernel<'p> {
             .count();
         let keep = tele.before.get(p).copied().unwrap_or(tele.names.len());
         tele.cut(p, keep);
-        if !proverb_store::terms::grown(&tele.lineage, &lineage) {
-            // what the store's new lineage keeps of the old keeps its id
-            let kept = proverb_store::terms::kept(&tele.lineage, &lineage);
-            let memo = Memo::default();
-            for (_, ids) in &mut tele.ids {
-                (ids.taken).retain(|t, id| t.0.reach().within(kept) && id.reach().within(kept));
-                ids.memo = memo.beside();
+        if !caught_up {
+            let lineage = st.lineage();
+            if !proverb_store::terms::grown(&tele.lineage, &lineage) {
+                // what the store's new lineage keeps of the old keeps its id
+                let kept = proverb_store::terms::kept(&tele.lineage, &lineage);
+                let memo = Memo::default();
+                for (_, ids) in &mut tele.ids {
+                    (ids.taken).retain(|t, id| t.0.reach().within(kept) && id.reach().within(kept));
+                    ids.memo = memo.beside();
+                }
             }
+            tele.lineage = lineage;
         }
-        tele.lineage = lineage;
         let types = program.types();
         let mut bad = false;
         let result = self.with_env(st, |env| {
@@ -7194,7 +7624,8 @@ impl<'p> Kernel<'p> {
                 }
             }
             // the variables just bound are terms of the store as it is now
-            tele.lineage = env.store().lineage();
+            let same = env.store().catch_up(&mut tele.lineage);
+            assert!(same, "the store worked in is the one just looked at");
             let (scope, ids) = tele.scope(types);
             f(&scope, ids, env)
         });
@@ -7414,6 +7845,25 @@ impl<'p> Kernel<'p> {
             let lowered = interned(ids, env, scope, *t)?;
             let w = env.whnf_unfolding_id_here(lowered, name)?;
             Ok(written(env, scope, w))
+        })
+        .ok()
+    }
+
+    /// Whether the definition `name` is an `open` logic fn, whose calls
+    /// proof search reads through its body (`logic.fn.open`).
+    pub fn is_open(&self, name: &str) -> bool {
+        (self.open)
+            .get_or_init(|| self.program.open.iter().cloned().collect())
+            .contains(name)
+    }
+
+    /// The body of the definition `name`, with its parameters bound, for
+    /// proof search to put in the place of a call; `None` where it has none
+    /// to see.
+    pub fn body(&self, st: &mut Store, name: &str) -> Option<Tm> {
+        self.with_env(st, |env| {
+            let value = env.transparent_value(name).ok_or("no body to see")?;
+            Ok(env.in_store(|st| embed_named_id(st, value, &[])))
         })
         .ok()
     }
@@ -8544,16 +8994,7 @@ impl<'p> Kernel<'p> {
     }
 
     fn with_classes<R>(&self, st: &mut Store, f: impl FnOnce(&Classes<'_>) -> R) -> R {
-        // `Classes` reads types through shared closures
-        let st = RefCell::new(st);
-        f(&Classes {
-            structs: &self.program.structs,
-            enums: &self.program.enums,
-            traits: &self.program.traits,
-            scope: &self.scope,
-            norm: &|t| self.norm_ty(&mut st.borrow_mut(), t),
-            part: &|params, types, es, t| self.part_ty(&mut st.borrow_mut(), params, types, es, t),
-        })
+        self.impls().with_classes(st, f)
     }
 
     /// `core.ctx.drop`: a `drop` exists for the type: a type parameter in
@@ -8570,76 +9011,76 @@ impl<'p> Kernel<'p> {
         }
     }
 
-    /// A value of the type may be discarded (`types.class.discard`):
-    /// nothing in it is declared `!Discard`, is a linear permission, or is
-    /// a type parameter marked `?Discard` (`Kernel.isDiscardF`). A type with
-    /// a `Drop` implementation is `Discard` whatever its fields are.
-    pub(super) fn discard(&self, st: &mut Store, fuel: u32, t: &Ty) -> bool {
-        let Some(n) = fuel.checked_sub(1) else {
-            return false;
-        };
-        let t = self.norm_ty(st, t);
-        let mut discard = |u: &Ty| self.discard(st, n, u);
-        match t {
-            Ty::Assoc { r#trait, name, .. } => declared(&self.program.traits, &r#trait)
-                .is_some_and(|tr| {
-                    tr.assocs.contains(&name) && !tr.maybe_linear_assocs.contains(&name)
-                }),
-            Ty::Tuple { elems, .. } => elems.iter().all(discard),
-            Ty::Array { elem, .. } => discard(&elem),
-            Ty::Any { binders, body, .. } => self
-                .scoped(super::any::in_any(&self.scope, &binders))
-                .discard(st, n, &body),
-            Ty::Param { name } => self.scope.iter().any(|q| q.name == name && !q.maybe_linear),
-            Ty::Named {
-                name,
-                args,
-                evidence,
-                ..
-            } => {
-                let sigma = |ps: &[TyParam]| -> Vec<(Name, Ty)> {
-                    ps.iter()
-                        .map(|q| q.name)
-                        .zip(args.iter().cloned())
-                        .collect()
-                };
-                if let Some(d) = declared(&self.program.structs, &name) {
-                    if d.linear || d.foreign {
-                        return false;
-                    }
-                    // A type with a `Drop` implementation is `Discard` whatever
-                    // its fields are (`values.drop.discharges`).
-                    if d.drop.is_some() {
-                        return true;
-                    }
-                    let (ps, s) = (&d.type_params, sigma(&d.type_params));
-                    d.fields.iter().all(|(_, u)| {
-                        let u = self.part_ty(st, ps, &s, &evidence.0, u);
-                        self.discard(st, n, &u)
-                    })
-                } else if let Some(d) = declared(&self.program.enums, &name) {
-                    // a union is dropped only where its variant is known
-                    // (`values.drop.union`): implicitly, only when plain
-                    if d.linear || d.union && !d.plain {
-                        return false;
-                    }
-                    if d.drop.is_some() && !d.union {
-                        return true;
-                    }
-                    let (ps, s) = (&d.type_params, sigma(&d.type_params));
-                    d.variants.iter().flat_map(|v| &v.1).all(|u| {
-                        let u = self.part_ty(st, ps, &s, &evidence.0, u);
-                        match d.union {
-                            true => self.plain(st, &u),
-                            false => self.discard(st, n, &u),
-                        }
-                    })
-                } else {
-                    false
-                }
-            }
-            _ => true,
+    /// `Merged<a, b>` for the two types given (`Decls.merged`).
+    pub(super) fn merged_of(&self, sides: Vec<Ty>) -> Option<Ty> {
+        let d = self.program.structs.iter().find(|d| d.merged)?;
+        Some(Ty::Named {
+            name: d.name.as_str().into(),
+            args: <[Ty; 2]>::try_from(sides).ok()?.into(),
+            indices: List::new(),
+            evidence: Default::default(),
+        })
+    }
+
+    /// The types of the sides, if the type is a `Merged` (`Decls.sides`).
+    pub fn sides_of(&self, st: &mut Store, t: &Ty) -> Option<[Ty; 2]> {
+        if !matches!(t, Ty::Named { .. } | Ty::Assoc { .. }) {
+            return None;
         }
+        match self.norm_ty(st, t) {
+            Ty::Named { name, args, .. }
+                if declared(&self.program.structs, &name).is_some_and(|d| d.merged) =>
+            {
+                args.to_vec().try_into().ok()
+            }
+            _ => None,
+        }
+    }
+
+    /// The type is a `Merged`, holds one, or may
+    /// (`Kernel.isLentOnly`, `core.check.merged`): its places are only lent.
+    pub(super) fn lent_only(&self, st: &mut Store, t: &Ty) -> bool {
+        // Normalizing replaces only associated types, so most types say it as
+        // they stand.
+        let projected = &mut false;
+        if self.holds_merged(t, projected) {
+            return true;
+        }
+        *projected && {
+            let t = self.norm_ty(st, t);
+            self.holds_merged(&t, &mut false) || self.lent_assoc(&t)
+        }
+    }
+
+    /// `Merged` stands in the type outside the signature of a function
+    /// pointer. `projected` is set if an associated type does.
+    fn holds_merged(&self, t: &Ty, projected: &mut bool) -> bool {
+        match t {
+            Ty::Assoc { .. } => {
+                *projected = true;
+                false
+            }
+            Ty::Named { name, args, .. } => {
+                args.iter().any(|t| self.holds_merged(t, projected))
+                    || declared(&self.program.structs, name).is_some_and(|d| d.merged)
+            }
+            _ => held_in(t).iter().any(|t| self.holds_merged(t, projected)),
+        }
+    }
+
+    /// An associated type that an implementation may define as a `Merged`
+    /// stands in the normalized type (`TraitDecl::lent_assocs`).
+    fn lent_assoc(&self, t: &Ty) -> bool {
+        match t {
+            Ty::Assoc { r#trait, name, .. } => declared(&self.program.traits, r#trait)
+                .is_some_and(|tr| tr.lent_assocs.contains(name)),
+            _ => held_in(t).iter().any(|t| self.lent_assoc(t)),
+        }
+    }
+
+    /// [`Impls::discard`].
+    pub(super) fn discard(&self, st: &mut Store, fuel: u32, t: &Ty) -> bool {
+        self.impls().discard(st, fuel, t)
     }
 
     /// The type parameter `name` may stand for a foreign object
@@ -8869,13 +9310,56 @@ impl<'p> Kernel<'p> {
         }
     }
 
-    /// A struct type with a `Drop` implementation.
-    pub fn has_drop_impl(&self, t: &Ty) -> bool {
-        match t {
-            Ty::Named { name, .. } => {
-                declared(&self.program.structs, name).is_some_and(|d| d.drop.is_some())
-            }
-            _ => false,
+    /// A struct or enum type with a `drop` of its own that holds of it, which
+    /// takes the whole value (`Kernel.hasDropImpl`). A type that its `drop`
+    /// does not hold of is linear, and is taken apart as one.
+    pub fn has_drop_impl(&self, st: &mut Store, t: &Ty) -> bool {
+        let Ty::Named { name, args, .. } = t else {
+            return false;
+        };
+        let own = |st: &mut Store, params: &[TyParam], derived: bool, drop: &Option<String>| {
+            !derived
+                && (drop.as_ref()).is_some_and(|f| self.impls().drop_applies(st, params, args, f))
+        };
+        if let Some(d) = declared(&self.program.structs, name) {
+            own(st, &d.type_params, d.derived_drop, &d.drop)
+        } else if let Some(d) = declared(&self.program.enums, name) {
+            own(st, &d.type_params, d.derived_drop, &d.drop)
+        } else {
+            false
+        }
+    }
+
+    /// Every part of a value of the type may be discarded, whatever the
+    /// type's own `drop` does (`Kernel.partsDiscard`).
+    pub fn parts_discard(&self, st: &mut Store, t: &Ty) -> bool {
+        let t = self.norm_ty(st, t);
+        let Ty::Named {
+            name,
+            args,
+            evidence,
+            ..
+        } = &t
+        else {
+            return self.discard(st, 64, &t);
+        };
+        let mut all = |params: &[TyParam], parts: Vec<&Ty>| {
+            let names = params.iter().map(|q| q.name);
+            let types: Vec<(Name, Ty)> = names.zip(args.iter().cloned()).collect();
+            parts.into_iter().all(|u| {
+                let u = self.part_ty(st, params, &types, &evidence.0, u);
+                self.discard(st, 64, &u)
+            })
+        };
+        if let Some(d) = declared(&self.program.structs, name) {
+            all(&d.type_params, d.fields.iter().map(|f| &f.1).collect())
+        } else if let Some(d) = declared(&self.program.enums, name) {
+            all(
+                &d.type_params,
+                d.variants.iter().flat_map(|v| &v.1).collect(),
+            )
+        } else {
+            false
         }
     }
 
@@ -9060,7 +9544,7 @@ fn written(env: &mut CheckedLogicEnv, scope: &Scope, t: Id) -> Tm {
 #[derive(Default)]
 struct Ids {
     /// By Core id, those the kernel took in.
-    taken: std::collections::HashMap<Tm, Id>,
+    taken: proverb_store::fx::FxMap<Tm, Id>,
     /// The length of the scope now, and the terms taken at each length, in
     /// order.
     length: usize,

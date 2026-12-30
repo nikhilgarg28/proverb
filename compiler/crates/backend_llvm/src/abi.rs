@@ -206,6 +206,19 @@ impl Abi {
             ret_ext,
         }
     }
+    /// The ABI of a call through a pointer of the type `fn(params) -> result`,
+    /// which doesn't say whether two of the places may be one
+    /// (`Param::apart`).
+    pub fn pointer(
+        p: &Program,
+        layouts: &[Layout],
+        params: &[(Mode, TypeId)],
+        result: TypeId,
+    ) -> Self {
+        let mut abi = Self::new(p, layouts, params, result, false);
+        abi.arg_ext.iter_mut().for_each(overlapping);
+        abi
+    }
     /// A function of the C ABI passes a parameter or result as the value C
     /// sees for it (`Program::c_value`).
     pub fn function(p: &Program, layouts: &[Layout], id: usize, foreign: bool) -> Self {
@@ -227,6 +240,9 @@ impl Abi {
         );
         if !foreign {
             for (a, ext) in f.params.iter().zip(&mut abi.arg_ext) {
+                if !a.apart {
+                    overlapping(ext);
+                }
                 if let Some(limits) = a.limits
                     && let Some(bits) = p.types[f.locals[a.local.0].ty.0].unsigned_bits()
                 {
@@ -282,7 +298,15 @@ impl Abi {
         ps
     }
 }
-/// One more than the most elements a slice can have, as LLVM's ranges end.
+/// Takes back the promise that no other argument overlaps the place.
+fn overlapping(ext: &mut String) {
+    if let Some(rest) = ext.strip_prefix("noalias") {
+        *ext = rest.trim_start().into();
+    }
+}
+/// One more than the most elements a slice can have, as LLVM's ranges end. No
+/// object has more than `isize::MAX` bytes, so neither do a slice's elements.
+/// Only `usize` limits the number of elements that have no bytes.
 pub fn length_end(p: &Program, layouts: &[Layout], slice: TypeId) -> Option<i64> {
     let most = native_layout::most_elements(p, layouts, slice)?;
     // After `i64::MAX` comes the same bits as 2^63, which LLVM takes unsigned.

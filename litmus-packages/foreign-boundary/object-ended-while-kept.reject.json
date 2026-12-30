@@ -12,6 +12,6 @@
   },
   "error": {
     "path": "app/src/lib.prvb",
-    "contains": "no local of type `Connected` is in scope"
+    "contains": "no local of type `Connected<id>` is in scope"
   }
 }

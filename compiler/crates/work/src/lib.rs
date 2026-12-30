@@ -166,6 +166,39 @@ enum Reducer {
 }
 
 impl<J, T> Queue<J, T> {
+    fn new(workers: usize) -> Self {
+        Queue {
+            state: Mutex::new(State {
+                jobs: VecDeque::new(),
+                over: false,
+                idle: 0,
+                results: Vec::new(),
+                reducer: Reducer::Awake,
+                panic: None,
+            }),
+            ready: Condvar::new(),
+            done: Condvar::new(),
+            workers,
+        }
+    }
+
+    /// What one worker does until the queue closes.
+    fn work<Worker: FnMut(J) -> T>(&self, init: impl FnOnce() -> Worker) {
+        let run = || {
+            let mut init = Some(init);
+            let mut worker = None;
+            let mut result = None;
+            while let Some((index, job)) = self.claim(result) {
+                let work = worker.get_or_insert_with(|| init.take().unwrap()());
+                result = Some((index, work(job)));
+            }
+        };
+        let run = std::panic::AssertUnwindSafe(run);
+        if let Err(panic) = std::panic::catch_unwind(run) {
+            self.fail(panic);
+        }
+    }
+
     fn state(&self) -> MutexGuard<'_, State<J, T>> {
         self.state.lock().unwrap()
     }
@@ -294,39 +327,13 @@ where
     }
     let window = AHEAD * n;
     let mut ready = (0..window).map(|_| None).collect::<Vec<_>>();
-    let queue = Queue {
-        state: Mutex::new(State {
-            jobs: VecDeque::new(),
-            over: false,
-            idle: 0,
-            results: Vec::new(),
-            reducer: Reducer::Awake,
-            panic: None,
-        }),
-        ready: Condvar::new(),
-        done: Condvar::new(),
-        workers: n,
-    };
+    let queue = Queue::new(n);
     std::thread::scope(|scope| {
         let _close = Close(&queue);
         for _ in 0..n {
             let init = fork();
             let queue = &queue;
-            scope.spawn(move || {
-                let run = || {
-                    let mut init = Some(init);
-                    let mut worker = None;
-                    let mut result = None;
-                    while let Some((index, job)) = queue.claim(result) {
-                        let work = worker.get_or_insert_with(|| init.take().unwrap()());
-                        result = Some((index, work(job)));
-                    }
-                };
-                let run = std::panic::AssertUnwindSafe(run);
-                if let Err(panic) = std::panic::catch_unwind(run) {
-                    queue.fail(panic);
-                }
-            });
+            scope.spawn(move || queue.work(init));
         }
         let mut next = start;
         let mut jobs = Vec::new();
@@ -363,9 +370,122 @@ where
     })
 }
 
+/// Run `body` on this thread while workers do independent jobs, of which no
+/// more than `ahead` wait to be published. One worker starts only when the
+/// body asks for the results, so that the body has a core for itself.
+///
+/// The body publishes in the order of the jobs, whatever the number of
+/// workers, so what it makes does not depend on them.
+pub fn beside<T: Send, R>(
+    count: usize,
+    threads: usize,
+    ahead: usize,
+    work: impl Fn(usize) -> T + Sync,
+    body: impl FnOnce(Beside<'_, T>) -> R,
+) -> R {
+    let n = workers(threads).min(count);
+    if n < 2 {
+        let mut next = 0..count;
+        return body(Beside(&mut || next.next().map(|i| (i, work(i)))));
+    }
+    let queue = Queue::new(n);
+    let window = ahead.max(AHEAD * n).min(count);
+    std::thread::scope(|scope| {
+        let (queue, work) = (&queue, &work);
+        let _close = Close(queue);
+        for _ in 1..n {
+            scope.spawn(move || queue.work(|| work));
+        }
+        queue.push(&mut (0..window).map(|i| (i, i)).collect());
+        let mut ready = (0..window).map(|_| None).collect::<Vec<_>>();
+        let mut results = Vec::new();
+        let (mut start, mut next, mut last) = (0, window, Some(()));
+        body(Beside(&mut || {
+            if start == count {
+                return None;
+            }
+            if last.take().is_some() {
+                scope.spawn(move || queue.work(|| work));
+            }
+            // in groups, since each push can wake a worker
+            if next < count && next - start <= window / 2 {
+                let to = count.min(start + window);
+                queue.push(&mut (next..to).map(|i| (i, i)).collect());
+                next = to;
+            }
+            if ready[start % window].is_none() {
+                queue.take(start, &mut results);
+                for (index, result) in results.drain(..) {
+                    ready[index % window] = Some(result);
+                }
+            }
+            let result = ready[start % window].take().expect("an awaited result");
+            start += 1;
+            Some((start - 1, result))
+        }))
+    })
+}
+
+/// The results of the jobs that run beside a body, in order.
+pub struct Beside<'a, T>(&'a mut dyn FnMut() -> Option<(usize, T)>);
+
+impl<T> Iterator for Beside<'_, T> {
+    type Item = (usize, T);
+    fn next(&mut self) -> Option<Self::Item> {
+        (self.0)()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn jobs_beside_a_body_are_published_in_order() {
+        for (count, threads, ahead) in [
+            (0, 4, 8),
+            (1, 4, 8),
+            (900, 1, 8),
+            (900, 4, 8),
+            (900, 4, 900),
+        ] {
+            let own = beside(
+                count,
+                threads,
+                ahead,
+                |i| i * 2,
+                |rest| {
+                    let mut seen = 0;
+                    for (i, twice) in rest {
+                        assert_eq!((i, twice), (seen, seen * 2));
+                        seen += 1;
+                    }
+                    seen
+                },
+            );
+            assert_eq!(own, count);
+        }
+        // a body that wants none of them ends without waiting for them all
+        assert_eq!(beside(900, 4, 900, |i| i, |_| 7), 7);
+        let lost =
+            std::panic::catch_unwind(|| beside(9, 2, 9, |i| assert_ne!(i, 5), |rest| rest.count()));
+        assert!(lost.is_err());
+    }
+
+    #[test]
+    fn jobs_beside_a_body_start_before_it_asks_for_them() {
+        let (send, receive) = mpsc::channel();
+        beside(
+            2,
+            2,
+            2,
+            move |i| send.send(i).unwrap(),
+            |rest| {
+                receive.recv().unwrap();
+                assert_eq!(rest.count(), 2);
+            },
+        );
+    }
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::mpsc;
 

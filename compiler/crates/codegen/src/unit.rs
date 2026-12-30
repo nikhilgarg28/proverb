@@ -1549,6 +1549,7 @@ mod tests {
             local: LocalId(0),
             mode: Mode::Value,
             limits: None,
+            apart: true,
         });
         let mut new = old.clone();
         new.locals[0].name = "y".into();

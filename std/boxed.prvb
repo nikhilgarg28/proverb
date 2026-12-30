@@ -8,14 +8,11 @@
 
 use std::alloc::Allocator;
 use std::ops::{Deref, DerefMut};
-use std::perm::Heap;
+use std::perm::{Heap, Merged};
 use std::mem::representation::{Encode, Decode};
 use foundation::mem::{layout_align, layout_size};
 
-// Linear until `Drop` may take `needs` (RFC 0049): then `drop` gives the
-// block back to `A`, and a box is dropped as any value is.
 #[attr(Lang { item: "box" })]
-#[derive(!Discard)]
 pub struct Box<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> {
     ..,
 }
@@ -26,7 +23,7 @@ impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> Box<T, A> {
 
     // `x` in a new box, or `x` back if the allocator has no room.
     pub fn new(x: T) -> (r: Result<Self, T>)
-        needs(&Heap, alloc: &mut A)
+        needs(&Heap, alloc: &mut A, &A::Needs, &mut A::NeedsMut)
         gives(
             @(
                 match snap!(r) {
@@ -38,7 +35,7 @@ impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> Box<T, A> {
 
     // The value, out of the box; the block goes back to the allocator.
     pub fn into_inner(self) -> (x: T)
-        needs(alloc: &mut A)
+        needs(alloc: &mut A, &A::Needs, &mut A::NeedsMut)
         gives(@(snap!(x) === Self::value(snap!(self))));
 
     // The value, read in place.
@@ -54,6 +51,17 @@ impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> Box<T, A> {
     // Take the value, keeping the allocation for reuse or release.
     pub fn into_parts(self) -> (x: T, storage: VacantBox<T, A>)
         gives(@(snap!(x) === Self::value(snap!(self))));
+}
+
+// Drops the value and gives the block back to `A` (`mem.containers.drop`).
+impl<T: ?Discard + ?Send + Drop<Gives = ()>, A: ?Discard + ?Send + Allocator> Drop for Box<T, A> {
+    type Needs = (A::Needs, T::Needs);
+
+    type NeedsMut = Merged<(A, A::NeedsMut), T::NeedsMut>;
+
+    type Gives = ();
+
+    fn drop(&mut self) needs(&Self::Needs, &mut Self::NeedsMut) gives(Self::Gives);
 }
 
 // `b.*` is the value in the box.
@@ -93,7 +101,7 @@ impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> VacantBox<T, A> {
         gives(@(Box::value(snap!(b)) === snap!(x)));
 
     // Return an unused allocation to its original allocator.
-    pub fn release(self) needs(alloc: &mut A);
+    pub fn release(self) needs(alloc: &mut A, &A::Needs, &mut A::NeedsMut);
 }
 
 // Convert the payload through R while keeping the same allocation.

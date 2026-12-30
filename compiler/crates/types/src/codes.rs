@@ -34,8 +34,6 @@ pub const FOREIGN_NAME: Code = Code(331);
 /// A declaration that lends a place to be changed and borrows nothing with
 /// `&mut` (`foreign.borrow.result`).
 pub const FOREIGN_LOAN: Code = Code(332);
-/// A type of unknown size where a value stands (`foreign.object.foreign`)
-pub const UNSIZED: Code = Code(263);
 /// An object that foreign code makes, built, changed or taken apart by
 /// Proverb code, or declared with fields it cannot have
 /// (`foreign.object.foreign`, `foreign.object.fields`)
@@ -108,6 +106,9 @@ pub const LITERAL_FIELD: Code = Code(260);
 /// RFC 0052 `const.item`, `static.class`: a constant or a static of a type
 /// that is not `Literal`
 pub const NOT_LITERAL: Code = Code(262);
+/// `types.static`, `perm.merged`, `foreign.object.foreign`: an unsized type,
+/// or one of unknown size, where a value would stand
+pub const UNSIZED: Code = Code(263);
 /// `const.expr`: an initializer that is not a constant expression
 pub const NOT_CONSTANT: Code = Code(330);
 /// RFC 0080 `types.class.phantom`: `Phantom` derived for a type with a
@@ -152,6 +153,15 @@ pub const CONST_ARGUMENT_IN_HEAD: Code = Code(295);
 pub const REPR: Code = proverb_syntax::codes::REPR;
 /// A try block whose carrier type nothing says (`ops.try.target`).
 pub const TRY_CARRIER: Code = Code(287);
+/// RFC 0063 `logic.fn.open.privacy`: the body of an `open` logic fn names
+/// something that not all of its callers can
+pub const OPEN_NAMES_HIDDEN: Code = Code(257);
+/// RFC 0063 `logic.fn.open`: an implementation's member is `open` where
+/// its trait's is not, or the reverse
+pub const OPEN_DIFFERS: Code = Code(258);
+/// RFC 0063 `logic.fn.open`: `open` on a fn whose body search could not
+/// see: recursive, or without a body
+pub const OPEN_MISPLACED: Code = Code(283);
 /// RFC 0050 U2: a parameter nothing uses
 pub const UNUSED_PARAMETER: Code = Code::warning(2);
 /// RFC 0050 U2: a local name nothing uses
@@ -190,7 +200,6 @@ pub const ALL: &[Code] = &[
     FOREIGN_TYPE,
     FOREIGN_NAME,
     FOREIGN_LOAN,
-    UNSIZED,
     FOREIGN_OBJECT,
     FOREIGN_ARGUMENT,
     CLASS_IMPLEMENTED,
@@ -249,4 +258,8 @@ pub const ALL: &[Code] = &[
     REPR,
     WITNESS_ESCAPES,
     PROOF_PARTS,
+    UNSIZED,
+    OPEN_NAMES_HIDDEN,
+    OPEN_DIFFERS,
+    OPEN_MISPLACED,
 ];

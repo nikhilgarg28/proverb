@@ -5,6 +5,11 @@ only the current rules; the history lives here.
 
 ## 2026-12-29
 
+### The permissions of threads and fibers need no import (RFC 0192, accepted)
+
+- `Spawn`, `Suspend`, `Deadlock` and `Schedule` are used without an import, like `Abort`, `Heap` and `Globals`
+  (`mod.prelude`).
+
 ### One boundary for every other language (RFC 0115, accepted, being built)
 
 - Foreign declarations are written `import c "header.h" { .. }`, and `use` is for Proverb modules only (`mod.import`).
@@ -24,6 +29,13 @@ only the current rules; the history lives here.
 - On x86-64, a fence for the compiler alone keeps a `Relaxed` read before later stores (`trusted.atomics`).
 
 ## 2026-12-26
+
+### Which logic bodies proofs see (RFC 0063, accepted, being built)
+
+- `open logic fn` lets callers rely on the function's body: proof search reads a call as the body, and `unfold!` opens
+  it from anywhere (`logic.fn.open`, `logic.search.bodies`). In a trait, the trait decides it.
+- `Index::in_bounds` is open, so `v[i]` is proved from what the container says its bound is, and a write to one index
+  keeps the others in bounds (`ops.index.bound`).
 
 ### Asm code for RISC-V (RFC 0172, accepted)
 

@@ -6,7 +6,7 @@ use std::proof::Goal;
 use std::cmp::{PartialEq, Eq, PartialOrd, Ord, Ordering};
 
 #[attr(Lang { item: "result" })]
-#[derive(Copy, Literal, Model(derive(DecidableEq)))]
+#[derive(Copy, Drop, Literal, Model(derive(DecidableEq)))]
 pub enum Result<T: ?Discard + ?Send, E: ?Discard + ?Send> {
     Ok(T),
     Err(E),
@@ -401,6 +401,7 @@ impl<T: ?Discard + ?Send + Ord, E: ?Discard + ?Send + Ord> TotalOrder for ModelO
 
 // What `?` on an `Err(e)` passes on: `e`, wrapped so that only a carrier
 // of the same family takes it (`ops.try.standard`).
+#[derive(Drop)]
 pub struct ResultResidual<E: ?Discard + ?Send> {
     pub error: E,
 }

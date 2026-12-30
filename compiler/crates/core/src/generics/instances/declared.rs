@@ -103,12 +103,19 @@ pub(super) struct Implementation {
 #[derive(Debug, Default)]
 pub(super) struct Declared {
     pub drop: Option<FnId>,
+    /// `drop` is derived: it ends the fields in order.
+    pub derived_drop: bool,
+    /// What `drop` borrows after the value, and what it returns, over the
+    /// type's parameters.
+    pub drop_asks: Vec<Id>,
     /// The types of its fields, each once.
     pub fields: Vec<Id>,
     pub linear: bool,
     pub copy: bool,
     pub plain: bool,
     pub union: bool,
+    /// Two lists of permissions merged.
+    pub merged: bool,
 }
 
 /// The binders of a trait value type: each binder's bounds, as a trait and
@@ -554,15 +561,43 @@ impl<'p> Follow<'p> {
         }
     }
 
+    /// The built-in implementation of `Drop` for a type that is `Discard`
+    /// (`values.drop.discard`): it asks for nothing and gives nothing. Its
+    /// member is the primitive `drop`, so there is no function to name.
+    pub(super) fn drop_of_discard(&mut self, r#trait: Sym) -> Implementation {
+        let types = &mut self.kept.types;
+        let of = types.leaf(Head::Param(0));
+        let params: Params = Arc::new([Param {
+            name: types.sym("T"),
+            bounds: Arc::new([]),
+            linear: false,
+            copy: false,
+        }]);
+        let head = types.list(&[of]);
+        let unit = types.of(Head::Tuple, &[]);
+        let declared = self.declared_trait(r#trait);
+        let assocs = declared.iter().flat_map(|t| &t.assocs);
+        let assocs = assocs.map(|&a| (a, unit)).collect();
+        Implementation {
+            params,
+            head,
+            assocs,
+            members: vec![],
+        }
+    }
+
     pub(super) fn read_declared(&mut self, d: Declaration<'p>) -> Declared {
         let mut out = Declared::default();
         let (params, drop) = match d {
             Declaration::Struct(d) => {
                 (out.linear, out.copy, out.plain) = (d.linear, d.copy, d.plain);
+                out.derived_drop = d.derived_drop;
+                out.merged = d.merged;
                 (&d.type_params, &d.drop)
             }
             Declaration::Enum(d) => {
                 (out.linear, out.copy, out.plain) = (d.linear, d.copy, d.plain);
+                out.derived_drop = d.derived_drop;
                 out.union = d.union;
                 (&d.type_params, &d.drop)
             }
@@ -585,6 +620,16 @@ impl<'p> Follow<'p> {
             Callable::Function(f) => Some(f),
             Callable::Drop | Callable::Lends(_) => None,
         });
+        // the parameters after the value, and the result
+        if let Some(sig) = out.drop.and_then(|_| self.signature_of(drop.as_deref()?)) {
+            let mut asks: Vec<Id> = (sig.params.iter().skip(1))
+                .map(|q| self.ty(&q.1.1, &names))
+                .collect();
+            if let c::FnResult::Owned { ty } = &sig.ret {
+                asks.push(self.ty(ty, &names));
+            }
+            out.drop_asks = asks;
+        }
         out
     }
 }

@@ -443,6 +443,8 @@ structure FnSig where
   (`fn.accessor.one`); empty for any other result -/
   retPlaces : List Mode := []
   logic : Bool
+  /-- `open logic fn` (`logic.fn.open`): proof search sees its body -/
+  isOpen : Bool := false
   /-- the type of the `impl` block it is in -/
   owner : Option Ty
   traitOwner : Option String := none
@@ -517,6 +519,9 @@ structure World where
   ptrIfaceMethods : Array Nat := #[]
   /-- Implementation blocks whose heads are declared in a paired spec. -/
   completions : Std.HashMap (Nat × Nat) Unit := {}
+  /-- Functions a spec declares in an `impl` block, by file and node, that
+  the paired implementation gives a body: the two are one function. -/
+  completedBodies : Std.HashMap (Nat × Nat) Unit := {}
   sequenceMethods : Std.HashMap (Bool × String) (Array Nat) := {}
   /-- Inherent functions on fixed scalar carriers, including the logical
   integer types. Their receiver has no type parameters. -/
@@ -533,6 +538,11 @@ structure World where
   /-- declarations by key, for what is neither of these -/
   kinds : Std.HashMap String String
   deriving Inhabited
+
+/-- Whether a function has a body, written with it or, for one a spec
+declares, in the paired implementation. -/
+def World.hasBody (w : World) (s : FnSig) : Bool :=
+  (w.files[s.file]!.src.child s.node "Block").isSome || w.completedBodies.contains (s.file, s.node)
 
 /-- A declaration's file and node, from its key. -/
 def World.locate (w : World) (key : String) : Option (Nat × Nat) := do
@@ -725,7 +735,9 @@ def segments (f : SFile) (n : Nat) : Array Nat × Option Nat := Id.run do
 
 /-- Whether the entry `b` of a `derive` stands for implementations written
 beside the declaration, or for the model that every type has. Either asks
-nothing of the classes of the type itself (`gen.derive.impl`). -/
+nothing of the classes of the type itself (`gen.derive.impl`). A derived
+`Drop` drops the parts, so the type is `Discard` as its parts say
+(`values.drop.derive`). -/
 def representedDerive (w : World) (fi b : Nat) : Bool := Id.run do
   let tf := w.files[fi]!
   let f := tf.src
@@ -734,7 +746,7 @@ def representedDerive (w : World) (fi b : Nat) : Bool := Id.run do
   let some (.item key) := tf.names[name]? | return false
   let isAny (items : List String) := items.any (w.lang.get? · == some key)
   let some args := f.child b "DeriveArgs" |
-    return isAny (["model", "cmp.partial_eq", "cmp.eq"] ++ modelRelations)
+    return isAny (["model", "drop", "fungible", "cmp.partial_eq", "cmp.eq"] ++ modelRelations)
   -- `Model(derive(R, ..))`, each `R` one of the relations by its own name
   let relations := modelRelations.filterMap fun item => do
     let (file, decl) ← w.locate (← w.lang.get? item)
@@ -762,6 +774,11 @@ def derivesRelation (w : World) (fi n : Nat) (key : String) : Bool :=
     return (f.nodes args).any fun a => (f.nodes a).any fun r =>
       f.kind r == "Bound" && (last r).any fun tok => some (f.text tok) == relation
   (((f.child n "Bounds").map f.nodes).getD #[]).any fun b => names b || nested b
+
+/-- Whether the type declared at `n` derives `Drop` (`values.drop.derive`). -/
+def derivesDrop (w : World) (fi n : Nat) : Bool :=
+  let (fi, n) := w.structSpecs.getD (fi, n) (fi, n)
+  (w.lang.get? "drop").any (derivesRelation w fi n)
 
 /-- The arguments written in a `GenericArgs` node, without its bindings
 `N = U`. -/
@@ -1483,7 +1500,8 @@ where
       let t := match g.default, g.kind with
         | some d, .type => (readTy w { file := fi, generics := gens, selfTy := none } d busy).subst out
         | some d, .const => (constArg w { file := fi, generics := gens, selfTy := none } d).subst out
-        | _, _ => .unknown
+        -- left out with no default: the type is in error, which is reported
+        | _, _ => .error
       out := out.push t
     return out.toList
   /-- The arguments that `gargs` writes for the parameters `params`. -/
@@ -2089,7 +2107,7 @@ def collectFn (w : World) (fi : Nat) (n : Nat) (outer : Array Generic) (owner : 
         | none => (.val, unit, [])
   let name := (f.child n "Ident").map f.text |>.getD ""
   return { vis := visibility f n, visFile := fi, name, file := fi, node := n, generics := gens, receiver, writtenReceiver, params, ret, retMode, retPlaces,
-           logic := f.has n "Logic", owner, traitContext,
+           logic := f.has n "Logic", isOpen := f.has n "OpenMark", owner, traitContext,
            -- Closure lowering can put a where bound on an associated
            -- output. A binder's boundNodes alone cannot represent it.
            bounds := (declarationBounds w sc n).toList.eraseDups.toArray,
@@ -2165,7 +2183,8 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
           key := keyOf tf n, file := fi, node := n, generics := genericsOf w fi n }
         w := { w with adts := w.adts.insert (keyOf tf n) a }
   let mut specs : Std.HashMap (String × List String × Array String) (Array String) := {}
-  for tf in files do
+  let mut specFns : Std.HashMap ((String × List String × Array String) × String) (Nat × Nat) := {}
+  for (tf, fi) in files.zipIdx do
     if tf.src.block != some "spec" then continue
     for n in tf.src.nodes 0 do
       if tf.src.kind n != "ImplItem" then continue
@@ -2174,7 +2193,9 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
       if let some items := tf.src.child n "ItemList" then
         for m in tf.src.nodes items do
           if tf.src.kind m != "FnItem" then continue
-          if let some name := tf.src.child m "Ident" then names := names.push (tf.src.text name)
+          if let some name := tf.src.child m "Ident" then
+            names := names.push (tf.src.text name)
+            specFns := specFns.insert (key, tf.src.text name) (fi, m)
       specs := specs.insert key names
   let completes (tf : TFile) (n : Nat) :=
     tf.src.block == some "impl" && specs.contains (implHead tf n)
@@ -2328,7 +2349,11 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
           w := { w with fns := w.fns.push sig }
           -- A paired impl can also define private helpers. Only a
           -- member declared by the spec already has a lookup entry.
-          if completing && (specs.getD (implHead tf n) #[]).contains sig.name then continue
+          if completing && (specs.getD (implHead tf n) #[]).contains sig.name then
+            if let some declared := specFns.get? (implHead tf n, sig.name) then
+              if f.has sig.node "Block" then
+                w := { w with completedBodies := w.completedBodies.insert declared () }
+            continue
           if let .adt k _ := selfTy then
             if iface then
               w := { w with ifaceMethods := w.ifaceMethods.insert k ((w.ifaceMethods[k]?.getD #[]).push id) }

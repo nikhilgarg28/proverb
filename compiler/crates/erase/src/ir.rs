@@ -161,7 +161,9 @@ pub struct Local {
 }
 /// How a parameter is passed. A borrowed place is exclusive for the whole
 /// call, as Core checked (`core.check.call`): no other argument overlaps it,
-/// unless both are `Shared`. A backend may rely on that.
+/// unless both are `Shared` or the parameter isn't [`Param::apart`]. A backend
+/// may rely on that in a function, but not in a call through a pointer, whose
+/// type doesn't say which places may overlap.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 pub enum Mode {
     #[default]
@@ -177,6 +179,9 @@ pub struct Param {
     /// than all of an unsigned integer's. Every caller proved it, so a
     /// backend may rely on it.
     pub limits: Option<Limits>,
+    /// Whether no other argument overlaps the borrowed place. Two parts of a
+    /// `Merged` may be one place (`core.check.merged`).
+    pub apart: bool,
 }
 /// The numbers from `least` to `most`, both included.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]

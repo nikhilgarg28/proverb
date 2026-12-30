@@ -5,7 +5,7 @@
 use std::alloc::Allocator;
 use std::perm::Heap;
 
-fn add<A: ?Discard + Allocator>(v: &mut Vec<u32, A>, x: u32) -> u32 needs(&Heap, &mut A) {
+fn add<A: ?Discard + Allocator>(v: &mut Vec<u32, A>, x: u32) -> u32 needs(&Heap, &mut A, &A::Needs, &mut A::NeedsMut) {
     match v.push(x) {
         Ok(_) => 0,
         Err(back) => back,

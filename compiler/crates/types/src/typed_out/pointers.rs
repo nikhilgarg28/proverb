@@ -35,11 +35,6 @@ impl<'a> Emit<'a> {
             match (given, m) {
                 (true, Mode::Val) => gives.push(ty),
                 (true, _) => return unsupported(at, "a borrowed entry in `gives`"),
-                (false, Mode::Shr) => {
-                    self.shared_parts(declared, ty, &mut vec![], &mut |part, _| {
-                        needs.push((t::Mode::Shr, part));
-                    });
-                }
                 (false, _) => needs.push((mode(m), ty)),
             }
         }
@@ -112,24 +107,14 @@ impl<'a> Emit<'a> {
             let written = slots.get(i).copied().flatten();
             let written = written.filter(|a| a.kind() != K::Hole);
             let explicit = written.and_then(|a| self.permission_local(a));
-            if let (Some(arg), None) = (written, explicit) {
-                let parts = (m == Mode::Shr).then_some(declared);
-                self.pass_written(arg, m, ty, parts, &mut needs)?;
-                continue;
-            }
-            let mut emit = |ty, path: &[(t::TyId, u32)]| {
-                needs.push(t::Entry::Perm {
+            needs.push(match (written, explicit) {
+                (Some(arg), None) => t::Entry::Passed(Box::new(self.argument(arg, m)?)),
+                _ => t::Entry::Perm {
                     ty,
                     explicit,
                     mode: mode(m),
-                    projection: (!path.is_empty()).then(|| path.into()),
-                });
-            };
-            if m == Mode::Shr {
-                self.shared_parts(declared, ty, &mut vec![], &mut emit);
-            } else {
-                emit(ty, &[]);
-            }
+                },
+            });
         }
         let names: Vec<Option<Node<'a>>> = match self.pointer_binds.take() {
             Some((at, list)) if at == n.index() => list

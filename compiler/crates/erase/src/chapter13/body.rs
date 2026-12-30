@@ -196,8 +196,7 @@ struct Fx<'a, 'p> {
 }
 
 fn tuple_index(f: &str) -> Result<usize> {
-    f.parse()
-        .map_err(|_| unsupported("a tuple component that is not a number"))
+    c::component_of(f).ok_or_else(|| unsupported("a tuple component that is not a number"))
 }
 
 /// The position of `i` among the runtime entries before it.
@@ -807,7 +806,14 @@ impl<'p> Fx<'_, 'p> {
                 },
                 _ => return Err(unsupported("lending a part of a value to C")),
             },
-            CArg::Group { ps, .. } | CArg::Shrs { ps } | CArg::Muts { ps } => {
+            CArg::Muts { ps, shape }
+                if !shape.is_empty()
+                    && *shape != *proverb_core::chapter13::mut_shape(ps.len(), &[]) =>
+            {
+                // a C function takes one address for the places in a row only
+                return Err(unsupported("lending parts of a value to C"));
+            }
+            CArg::Group { ps, .. } | CArg::Shrs { ps } | CArg::Muts { ps, .. } => {
                 let mut parts = vec![];
                 for p in ps {
                     match self.place(p)? {
@@ -940,8 +946,18 @@ impl<'p> Fx<'_, 'p> {
                     out.push(Arg::Value(o));
                 }
             }
+            // the value that a `drop` ends, which it takes by its place
+            (
+                CMode::Mut,
+                CArg::Val {
+                    o: c::Operand::Move { p },
+                },
+            ) => {
+                let place = self.place(p)?;
+                self.lend_places(mode, place, out)?;
+            }
             (CMode::Shr, CArg::Group { ps, .. } | CArg::Shrs { ps })
-            | (CMode::Mut, CArg::Muts { ps }) => {
+            | (CMode::Mut, CArg::Muts { ps, .. }) => {
                 for p in ps {
                     let place = self.place(p)?;
                     self.lend_places(mode, place, out)?;
@@ -1008,7 +1024,7 @@ impl<'p> Fx<'_, 'p> {
             sig: declared,
         } = f;
         if sig.intrinsic == Some(c::Intrinsic::Drop) {
-            return self.drop_call(&types, args).map(Some);
+            return self.drop_call(&types, args, &sig.ret).map(Some);
         }
         // `size_of<T>()`, `align_of<T>()` (`mach.value`): constants of `T`'s
         // layout; a type with no runtime part has size 0 and alignment 1.
@@ -1054,14 +1070,33 @@ impl<'p> Fx<'_, 'p> {
     }
 
     /// `drop<T>(move p)` at a concrete `T` (`core.ctx.drop`): a call of
-    /// `T`'s drop glue on `p`, or nothing for a type with no cleanup.
-    fn drop_call(&mut self, types: &[Ty], args: &[CArg]) -> Result<Value> {
+    /// `T`'s drop glue on `p`, or nothing for a type with no cleanup. The
+    /// `drop` of a type that is `Discard` is the same call, with arguments
+    /// after `p` that lend nothing and a result `ret` that gives nothing.
+    fn drop_call(&mut self, types: &[Ty], args: &[CArg], ret: &c::FnResult) -> Result<Value> {
+        let value = self.drop_value(types, args)?;
+        let c::FnResult::Owned { ty } = ret else {
+            return Err(unsupported("a drop that yields a place"));
+        };
+        let rt = self.rty(ty)?;
+        let units = match ty {
+            Ty::Tuple { elems, .. } if !elems.is_empty() => elems.len(),
+            _ => return Ok(value),
+        };
+        let done = self.temp(RTy::unit());
+        self.emit(Stmt::Assign(Place::local(done), value));
+        let sid = self.type_id(rt).0;
+        Ok(Value::Struct(sid, vec![Operand::Unit; units]))
+    }
+
+    fn drop_value(&mut self, types: &[Ty], args: &[CArg]) -> Result<Value> {
         let (
             [t],
             [
                 CArg::Val {
                     o: c::Operand::Move { p },
                 },
+                ..,
             ],
         ) = (types, args)
         else {
@@ -1116,30 +1151,18 @@ impl<'p> Fx<'_, 'p> {
             }
             Ok::<_, crate::Error>(out)
         };
-        // the type's own evidence for its bounds, which its drop function's
-        // match (`core.check.drop-def`)
-        if let (Some(g), Ty::Named { args, evidence, .. }) = (self.cx.drop_fn(t), t) {
-            let this = "$dropped".to_string();
-            self.names.insert(this.clone(), Bind::Place(p, t.clone()));
-            let f = c::Target {
-                callee: Callee::Fn { g: g.into() },
-                types: args.clone(),
-                indices: List::new(),
-                evidence: evidence.0.clone(),
-            };
-            let start = self.stmts.len();
-            let p = c::Place::Loc { x: this };
-            let Some(v) = self.call(&f, &[CArg::Mut { p }])? else {
-                return Err(unsupported("a drop with an erased function"));
-            };
-            let u = self.new_local(&format!("$u{}", self.locals.len()), RTy::unit());
-            self.emit(Stmt::Assign(Place::local(u), v));
-            let mut out = vec![];
-            self.flush(start, &mut out);
-            return Ok(match out.as_slice() {
-                [one] => *one,
-                _ => self.emit(Stmt::Block(out)),
-            });
+        if let (
+            Some(f),
+            Ty::Named {
+                name,
+                args,
+                evidence,
+                ..
+            },
+        ) = (self.cx.drop_fn(t), t)
+        {
+            let declared = self.cx.type_params_of(name);
+            return self.own_drop(p, f, declared, args, &evidence.0);
         }
         if let Ty::Array { elem, len } = t {
             // Each element's glue, first to last, in a loop over the index.
@@ -1210,6 +1233,71 @@ impl<'p> Fx<'_, 'p> {
         };
         let stmts = calls.into_iter().map(|(g, q)| call(self, g, q)).collect();
         Ok(self.emit(Stmt::Block(stmts)))
+    }
+
+    /// The call that ends the value at `p` by `f`, the `drop` of its type, at
+    /// the type's own parameters `own`, its arguments and its evidence.
+    /// Nothing calls the glue of a type whose `drop` borrows or gives
+    /// something (`values.drop.discard`), so that has no work.
+    fn own_drop(
+        &mut self,
+        p: Place,
+        f: &str,
+        own: &[c::TyParam],
+        args: &[Ty],
+        held: &[c::Ev],
+    ) -> Result<StmtId> {
+        let sig = self
+            .read_sig(f)
+            .ok_or_else(|| unsupported("a call of a function the program does not declare"))?;
+        // the evidence the type holds, and the built-in one for a bound `Drop`
+        // that only its `drop` has (`core.check.drop-def`)
+        let mut held = held.iter().cloned();
+        let mut evs = vec![];
+        for (at, (q, t)) in sig.type_params.iter().zip(args).enumerate() {
+            let declared = own.get(at).map_or(0, |p| p.bounds.len());
+            evs.extend(held.by_ref().take(declared));
+            evs.extend((declared..q.bounds.len()).map(|_| c::kernel::discard_ev(t.clone())));
+        }
+        let s = bind(&sig.type_params, args)?;
+        let es = c::kernel::evidence_for(&sig.type_params, &evs);
+        let closed = close_sig_ev(self.cx, &sig, &s, &es, &self.scope);
+        let Some(given) = drops_freely(&closed) else {
+            return Ok(self.emit(Stmt::Block(vec![])));
+        };
+        let ret = self.rty(given)?;
+        let mut args_of = vec![];
+        let ended = (0, Bind::Place(p, self_ty(&closed)?));
+        let lent = closed.params.iter().enumerate().skip(1);
+        let lent = lent.map(|(i, (_, (_, t)))| (i, nothing(t)));
+        for (i, bind) in std::iter::once(ended).chain(lent) {
+            let x = format!("$dropped{i}");
+            self.names.insert(x.clone(), bind);
+            let p = c::Place::Loc { x };
+            args_of.push(match closed.params[i].1.0 {
+                CMode::Shr => CArg::Shr { p },
+                _ => CArg::Mut { p },
+            });
+        }
+        let target = c::Target {
+            callee: Callee::Fn { g: f.into() },
+            types: args.to_vec().into(),
+            indices: List::new(),
+            evidence: evs.into(),
+        };
+        let start = self.stmts.len();
+        let Some(v) = self.call(&target, &args_of)? else {
+            return Err(unsupported("a drop with an erased function"));
+        };
+        let u = self.new_local(&format!("$u{}", self.locals.len()), ret);
+        self.emit(Stmt::Assign(Place::local(u), v));
+        let mut out = vec![];
+        self.flush(start, &mut out);
+        // the call alone, unless what it lends had to be made first
+        Ok(match out.as_slice() {
+            [one] => *one,
+            _ => self.emit(Stmt::Block(out)),
+        })
     }
 
     /// A total operation on an integer's bits or bytes (`ops.int.bit-methods`,
@@ -2800,6 +2888,40 @@ pub(crate) fn member_fn(
     Ok(((*g), all, evs))
 }
 
+/// A normalized type of permissions with none in it (`Kernel.isPartless`).
+fn partless(t: &Ty) -> bool {
+    matches!(t, Ty::Tuple { elems, .. } if elems.iter().all(partless))
+}
+
+/// A borrowed value of the type `t`, which has no permissions in it.
+fn nothing(t: &Ty) -> Bind {
+    match t {
+        Ty::Tuple { elems, .. } if !elems.is_empty() => {
+            Bind::Group(elems.iter().map(nothing).collect(), t.clone())
+        }
+        _ => Bind::Split(vec![], t.clone()),
+    }
+}
+
+/// The type whose values a `drop` of this closed signature ends.
+fn self_ty(sig: &RuntimeSig) -> Result<Ty> {
+    match sig.params.first() {
+        Some((_, (_, t))) => Ok(t.clone()),
+        None => Err(unsupported("a drop without a value")),
+    }
+}
+
+/// The result of a `drop` that borrows no permission and gives none, so that
+/// a value goes without a call in the source (`values.drop.discard`); `None`
+/// for any other `drop`. The signature is closed.
+fn drops_freely(sig: &RuntimeSig) -> Option<&Ty> {
+    let c::FnResult::Owned { ty } = &sig.ret else {
+        return None;
+    };
+    let nothing = partless(ty) && sig.params.iter().skip(1).all(|q| partless(&q.1.1));
+    nothing.then_some(ty)
+}
+
 /// What a call runs: the function, its type arguments, the evidence for
 /// its bounds there, and its signature at them.
 pub(crate) type Resolved = (String, c::List<Ty>, c::List<c::Ev>, RuntimeSig);
@@ -2947,10 +3069,9 @@ impl<'a, 'p> Fx<'a, 'p> {
         }
         match i {
             Some(i) => self.cx.runtime_signature(i).map(std::borrow::Cow::Borrowed),
-            None => self
-                .cx
-                .tuple_scope_fn(name)
-                .map(|(s, _)| std::borrow::Cow::Owned(s)),
+            None => (self.cx)
+                .built_in_signature(name)
+                .map(std::borrow::Cow::Owned),
         }
     }
 
@@ -3006,6 +3127,7 @@ impl<'a, 'p> Fx<'a, 'p> {
             local,
             mode: super::link::mode(mode),
             limits: None,
+            apart: true,
         });
         Ok(Bind::Place(Place::local(local), t.clone()))
     }
@@ -3039,6 +3161,7 @@ impl<'a, 'p> Fx<'a, 'p> {
                             local,
                             mode: ir_mode,
                             limits: None,
+                            apart: true,
                         });
                         parts.push(Some(Place::local(local)));
                     } else {
@@ -3054,6 +3177,7 @@ impl<'a, 'p> Fx<'a, 'p> {
                     local,
                     mode: ir_mode,
                     limits: None,
+                    apart: true,
                 });
                 self.names
                     .insert(x.to_string(), Bind::Place(Place::local(local), t.clone()));
@@ -3077,6 +3201,7 @@ impl<'a, 'p> Fx<'a, 'p> {
             local,
             mode: super::link::mode(mode),
             limits: None,
+            apart: true,
         });
         let bind = match runs {
             true => Bind::Place(Place::local(local), t.clone()),
@@ -3189,9 +3314,12 @@ pub(crate) fn lower(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
     fx.evs = evs;
     let mut params = vec![];
     let limits = limits(cx.st, &sig.needs);
-    for (i, (x, (mode, t))) in closed.params.iter().enumerate() {
+    for (i, (written, (x, (mode, t)))) in sig.params.iter().zip(&closed.params).enumerate() {
         let first = params.len();
         fx.param_of(&sig, &closed, i, &mut params)?;
+        if *mode == CMode::Mut && cx.may_overlap(&written.1.1, &fx.s, &fx.evs, &sig.type_params) {
+            params[first..].iter_mut().for_each(|p| p.apart = false);
+        }
         if *mode == CMode::Val
             && let Some((_, limits)) = limits.iter().find(|(y, _)| y == x)
             && let RTyKind::Int {
@@ -3710,6 +3838,7 @@ fn lower_glue(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
         local: x,
         mode: super::link::mode(CMode::Mut),
         limits: None,
+        apart: true,
     }];
     let result = fx.type_id(RTy::unit());
     let work = fx.glue_body(Place::local(x), t)?;
@@ -3737,6 +3866,7 @@ fn lower_record_drop(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
             local,
             mode: Mode::Value,
             limits: None,
+            apart: true,
         })
         .collect();
     let result = fx.type_id(RTy::unit());
