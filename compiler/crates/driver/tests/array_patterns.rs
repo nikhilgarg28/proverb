@@ -34,3 +34,50 @@ fn borrow_non_copy_elements_and_reject_moves() {
         );
     }
 }
+
+#[test]
+fn element_loans_work_in_patterns_and_proofs() {
+    let w = Workspace::new();
+    for body in [
+        "match &mut a { [x, y] => { x.n = 41; y.n = 1; } }",
+        "let mut h = H { a, k: 0 }; let H { a: [x, y], k: _ } = &mut h; x.n = 41; y.n = 1;",
+        "let mut t = (a, 0u32); let ([x, y], _) = &mut t; x.n = 41; y.n = 1;",
+        "let mut b = [a, items()]; let [[x, _], [_, y]] = &mut b; x.n = 41; y.n = 1;",
+        "let mut b = [Some(Item { n: 1 }), Some(Item { n: 2 })]; if let [Some(x), Some(y)] = &mut b { x.n = 41; y.n = 1; }",
+        "let [_, _] = a;",
+        "let mut b = [1u32, 2u32]; { let [x, y] = &mut b; x = 42; prove!(x === 42u32); y = 1; } prove!(b[0] === 42u32);",
+    ] {
+        w.write(
+            "main.prvb",
+            format!(
+                "struct Item {{ n: u32 }}
+struct H {{ a: [Item; 2], k: u32 }}
+fn items() -> [Item; 2] {{ [Item {{ n: 1 }}, Item {{ n: 2 }}] }}
+fn main() {{ let mut a = items(); {body} }}"
+            ),
+        );
+        let out = w.run(&["check", "main.prvb"]);
+        assert!(
+            out.status.success(),
+            "{body}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    w.write(
+        "main.prvb",
+        "struct Item { n: u32 }
+fn set(a: &mut [Item; 2]) { match a { [x, y] => { x.n = 41; y.n = 1; } } }
+fn main() -> u32 {
+    let mut a = [Item { n: 0 }, Item { n: 0 }];
+    set(&mut a);
+    a[0].n.wrapping_add(a[1].n)
+}",
+    );
+    let out = w.run(&["run", "main.prvb", "--backend", "c"]);
+    assert_eq!(
+        out.status.code(),
+        Some(42),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}

@@ -9550,6 +9550,7 @@ enum Frame {
         facts: Vec<String>,
     },
     Hold {
+        apart: Vec<c::Tm>,
         x: String,
         exclusive: bool,
         p: c::Place,
@@ -9835,12 +9836,17 @@ fn close(frames: Vec<(t::NodeId, Frame)>, tail: Closed) -> Closed {
                     vec![],
                     chain,
                 ),
-                Frame::Hold { x, exclusive, p } => (
+                Frame::Hold {
+                    x,
+                    exclusive,
+                    p,
+                    apart,
+                } => (
                     c::Stmt::Hold {
                         x,
                         exclusive,
                         p,
-                        apart: vec![],
+                        apart,
                         rest,
                     },
                     vec![],
@@ -20072,6 +20078,7 @@ impl<'a> Body<'a> {
                 let (p, _) = self.matched(place)?;
                 let x = self.fresh(&HELD[1..]);
                 self.push(Frame::Hold {
+                    apart: vec![],
                     x: x.clone(),
                     exclusive: *mode == t::Mode::Mut,
                     p: self.covering(&p).map_or_else(|| p.clone(), |c| c.array),
@@ -20524,6 +20531,10 @@ impl<'a> Body<'a> {
     }
 
     fn hold_place(&mut self, place: c::Place, exclusive: bool) -> String {
+        self.hold_separated(place, exclusive, vec![])
+    }
+
+    fn hold_separated(&mut self, place: c::Place, exclusive: bool, apart: Vec<c::Tm>) -> String {
         // Releasing an exclusive path writes its final snapshot back to
         // the parent, even on a link that fails before the first write.
         let x = self.fresh(&HELD[1..]);
@@ -20537,6 +20548,7 @@ impl<'a> Body<'a> {
             root(&place).map(str::to_string).into_iter().collect(),
         );
         self.push(Frame::Hold {
+            apart,
             x: x.clone(),
             exclusive,
             p: place,
@@ -20713,43 +20725,43 @@ impl<'a> Body<'a> {
         self.hold_bindings(pat)
     }
 
+    /// Hold each binding under its own name so logic can refer to the
+    /// current element. Where two paths diverge at indices, Core requires
+    /// a proof of separation for each earlier conflicting access.
+    fn hold_binding(
+        &mut self,
+        local: t::LocalId,
+        place: c::Place,
+        exclusive: bool,
+        prior: &mut Vec<(c::Place, bool)>,
+    ) -> String {
+        let apart: Vec<_> = prior
+            .iter()
+            .filter(|(p, mutable)| {
+                (exclusive || *mutable) && separation(&place, p) == Separation::AtElements
+            })
+            .map(|_| self.hole())
+            .collect();
+        prior.push((place.clone(), exclusive));
+        if apart.is_empty() {
+            return self.hold_path(local, place, exclusive);
+        }
+        let x = self.hold_separated(place, exclusive, apart);
+        self.aliases.insert(local, c::Place::Loc { x: x.clone() });
+        x
+    }
+
     fn hold_bindings(&mut self, pat: &t::Pat) -> R<()> {
         // Every successful path agrees on a place for each alias. Begin
         // the holds at the common continuation, after the decision tree
         // has finished reading the scrutinee and before any use.
-        // One exclusive loan of the scrutinee covers all element
-        // bindings. Separate holds would require proving that the loans
-        // of the array do not overlap at each subsequent use.
-        let mut arrays: Vec<(c::Place, String)> = vec![];
+        let mut prior = vec![];
         for (x, mode) in pat_bindings(pat) {
             if mode != t::BindMode::ByValue {
                 let Some(place) = self.aliases.get(&x).cloned() else {
                     return unsupported(pat.node, "a reference pattern without a matched place");
                 };
-                if mode == t::BindMode::ByRefMut
-                    && matches!(pat.kind, t::PatKind::Slice { .. })
-                    && let c::Place::Elem { p, index, proof } = &place
-                {
-                    let held = match arrays.iter().find(|(q, _)| q == p.as_ref()) {
-                        Some((_, x)) => x.clone(),
-                        None => {
-                            let name = self.hold_place((**p).clone(), true);
-                            arrays.push(((**p).clone(), name.clone()));
-                            self.holds.push(name.clone());
-                            name
-                        }
-                    };
-                    self.aliases.insert(
-                        x,
-                        c::Place::Elem {
-                            p: Box::new(c::Place::Loc { x: held }),
-                            index: index.clone(),
-                            proof: *proof,
-                        },
-                    );
-                    continue;
-                }
-                let h = self.hold_path(x, place, mode == t::BindMode::ByRefMut);
+                let h = self.hold_binding(x, place, mode == t::BindMode::ByRefMut, &mut prior);
                 self.holds.push(h);
             }
         }
@@ -21386,10 +21398,11 @@ impl<'a> Body<'a> {
     ) -> R<()> {
         // the logical values bound so far, by name, with their types
         let mut bound: Vec<(String, c::TmTree)> = vec![];
+        let mut prior = vec![];
         for (x, place, how) in &row.binds {
             if let Binding::Alias(exclusive) = how {
                 if scoped {
-                    let h = self.hold_path(*x, place.clone(), *exclusive);
+                    let h = self.hold_binding(*x, place.clone(), *exclusive, &mut prior);
                     self.seg.flow.whole.insert(h.clone());
                     self.alias_holds.push((self.level, h));
                     continue;
@@ -22258,7 +22271,11 @@ impl<'a> Body<'a> {
         }
         let after = n - suffix.len() as u64;
         Ok(Some(
-            (0..).zip(prefix).chain((after..).zip(suffix)).collect(),
+            (0..)
+                .zip(prefix)
+                .chain((after..).zip(suffix))
+                .filter(|(_, p)| !matches!(p.kind, t::PatKind::Wild))
+                .collect(),
         ))
     }
 
