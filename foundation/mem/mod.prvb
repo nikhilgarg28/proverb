@@ -7,6 +7,12 @@
 use foundation::proof::Goal;
 use foundation::logical::{
     List,
+    project,
+    project_length,
+    project_read,
+    sym,
+    trans,
+    congr,
     False,
     Nat,
     Snap,
@@ -842,6 +848,59 @@ logic fn request<B: ?Discard>(accepts: Snap<B> -> Prop, post: Snap<B> -> Prop) -
     exists |b: Snap<B>| accepts(b) && post(b) && (forall |c: Snap<B>| post(c) ==> b === c)
 }
 
+// A key can name a result only if projecting and building are inverse.
+// The two laws give uniqueness and existence respectively. Neither
+// grants access to storage or justifies a change of representation.
+logic fn key_injective<X: Logical + Copy, K: Logical + Copy>(
+    key: X -> K,
+    build: K -> X,
+    back: @(forall |x: X| build(key(x)) === x),
+    x: X,
+    y: X,
+    same: @(key(x) === key(y)),
+) -> @(x === y) {
+    trans(sym(back(x)), trans(congr(same, build), back(y)))
+}
+
+pub logic fn select_key<X: Logical + Copy, K: Logical + Copy>(
+    key: X -> K,
+    build: K -> X,
+    back: @(forall |x: X| build(key(x)) === x),
+    complete: @(forall |k: K| key(build(k)) === k),
+    k: K,
+) -> @(k === key(build(k)) && (forall |x: X| k === key(x) ==> x === build(k))) {
+    let hit: @(k === key(build(k))) = sym(complete(k));
+    let unique: @(forall |x: X| k === key(x) ==> x === build(k)) =
+        |x: X| |p: @(k === key(x))| key_injective(
+            key,
+            build,
+            back,
+            x,
+            build(k),
+            trans(sym(p), hit),
+        );
+    _
+}
+
+// An operation can name a postcondition weaker than equality to a
+// particular witness. Check transport and uniqueness independently.
+logic fn select_result<B: ?Discard>(
+    accepts: Snap<B> -> Prop,
+    post: Snap<B> -> Prop,
+    transport: @(forall |b: Snap<B>| post(b) ==> accepts(b)),
+    valid: @(exists |b: Snap<B>| post(b)),
+    one: @(forall |b: Snap<B>| forall |c: Snap<B>| post(b) ==> post(c) ==> b === c),
+) -> @(exists |b: Snap<B>| accepts(b) && post(b) && (forall |c: Snap<B>| post(c) ==> b === c)) {
+    match valid {
+        Exists::Witness(b) @ hb => {
+            let ok: @(accepts(b)) = transport(b)(hb);
+            let unique: @(forall |c: Snap<B>| post(c) ==> b === c) =
+                |c: Snap<B>| |hc: @(post(c))| one(b)(c)(hb)(hc);
+            Exists::Witness(b) @ _
+        },
+    }
+}
+
 logic fn request_exact<B: ?Discard>(accepts: Snap<B> -> Prop, y: Snap<B>, h: @(accepts(y))) -> @(
     exists |b: Snap<B>| accepts(b) && b === y && (forall |c: Snap<B>| c === y ==> b === c)
 ) {
@@ -858,14 +917,15 @@ logic fn request_parts<A: ?Discard, B: ?Discard>(
         accepts(b) && same_parts<A, B>(a, b)
             && (forall |c: Snap<B>| same_parts<A, B>(a, c) ==> b === c)
 ) {
-    match valid {
-        Exists::Witness(b) @ hb => {
-            let accepted: @(accepts(b)) = transport(b)(hb);
-            let unique: @(forall |c: Snap<B>| same_parts<A, B>(a, c) ==> b === c) =
-                |c: Snap<B>| |hc: @(same_parts<A, B>(a, c))| parts_one<A, B>(a, b, c, hb, hc);
-            Exists::Witness(b) @ _
-        },
-    }
+    select_result<B>(
+        accepts,
+        |b: Snap<B>| same_parts<A, B>(a, b),
+        transport,
+        valid,
+        |b: Snap<B>| |c: Snap<B>| |hb: @(same_parts<A, B>(a, b))| |
+            hc: @(same_parts<A, B>(a, c)),
+        | parts_one<A, B>(a, b, c, hb, hc),
+    )
 }
 
 logic fn request_bytes<B: ?Discard + TryFromBytes>(
@@ -878,14 +938,15 @@ logic fn request_bytes<B: ?Discard + TryFromBytes>(
     exists |b: Snap<B>|
         accepts(b) && B::reads(bytes, b) && (forall |c: Snap<B>| B::reads(bytes, c) ==> b === c)
 ) {
-    match valid {
-        Exists::Witness(b) @ hb => {
-            let accepted: @(accepts(b)) = transport(b)(hb);
-            let unique: @(forall |c: Snap<B>| B::reads(bytes, c) ==> b === c) =
-                |c: Snap<B>| |hc: @(B::reads(bytes, c))| reads_one<B>(bytes, b, c, hb, hc, fits);
-            Exists::Witness(b) @ _
-        },
-    }
+    select_result<B>(
+        accepts,
+        |b: Snap<B>| B::reads(bytes, b),
+        transport,
+        valid,
+        |b: Snap<B>| |c: Snap<B>| |hb: @(B::reads(bytes, b))| |hc: @(B::reads(bytes, c))| reads_one<
+            B,
+        >(bytes, b, c, hb, hc, fits),
+    )
 }
 
 // This relation has no defining equation. Only the caller can supply
@@ -1005,6 +1066,203 @@ pub fn view_as<A: ?Discard, B: ?Discard>(x: &A, y: Snap<B>) -> (b: &B)
     let a = snap!(x);
     project_image<A, B>(&x, |b: Snap<B>| b === y)
         # (aligned_target, exact_certificate<A, B>(a, y, h))
+}
+
+// A reversible presentation uses the source snapshot as its key.
+// A proof of the round trips alone says nothing about the layout.
+logic fn key_certificate<A: ?Discard, B: ?Discard>(
+    x: Snap<A>,
+    build: Snap<A> -> Snap<B>,
+    key: Snap<B> -> Snap<A>,
+    value: @(forall |y: Snap<B>| build(key(y)) === y),
+    complete: @(forall |a: Snap<A>| key(build(a)) === a),
+    front: @(reinterprets<A, B>(x, build(x))),
+) -> @(
+    layout_fits<A>()
+        ==> layout_fits<B>()
+            ==> request<B>(|y: Snap<B>| reinterprets<A, B>(x, y), |y: Snap<B>| x === key(y))
+) {
+    let law = select_key(key, build, value, complete, x);
+    let one: @(forall |y: Snap<B>| x === key(y) ==> y === build(x)) = _;
+    let single: @(forall |y: Snap<B>| x === key(y) ==> build(x) === y) =
+        |y: Snap<B>| |h: @(x === key(y))| sym(one(y)(h));
+    let choice: @(
+        exists |y: Snap<B>|
+            reinterprets<A, B>(x, y) && x === key(y)
+                && (forall |z: Snap<B>| x === key(z) ==> y === z)
+    ) = Exists::Witness(build(x)) @ _;
+    |_a: @(layout_fits<A>())| |_b: @(layout_fits<B>())| prove!(_)
+        by |g: Goal| g.open(names!(request)).check()
+}
+
+pub fn coerce_with<A: ?Discard, B: ?Discard>(
+    x: A,
+    build: Snap<A> -> Snap<B>,
+    key: Snap<B> -> Snap<A>,
+) -> (y: B)
+    needs(
+        value: @(forall |b: Snap<B>| build(key(b)) === b),
+        complete: @(forall |a: Snap<A>| key(build(a)) === a),
+        front: @(reinterprets<A, B>(snap!(x), build(snap!(x)))),
+        @(reinterprets<B, A>(build(snap!(x)), snap!(x))),
+    )
+    gives(@(snap!(x) === key(snap!(y))), @(snap!(y) === build(snap!(x))))
+{
+    let a = snap!(x);
+    let law = key_certificate<A, B>(a, build, key, value, complete, front);
+    let y = move_image<A, B>(x, |b: Snap<B>| a === key(b)) # (law);
+    let one = select_key(key, build, value, complete, a);
+    let unique: @(forall |b: Snap<B>| a === key(b) ==> b === build(a)) = _;
+    let done = unique(snap!(y))(_);
+    y
+}
+
+pub fn coerce_ref_with<A: ?Discard, B: ?Discard>(
+    x: &A,
+    build: Snap<A> -> Snap<B>,
+    key: Snap<B> -> Snap<A>,
+) -> (y: &B)
+    needs(
+        value: @(forall |b: Snap<B>| build(key(b)) === b),
+        complete: @(forall |a: Snap<A>| key(build(a)) === a),
+        front: @(reinterprets<A, B>(snap!(x), build(snap!(x)))),
+        @(reinterprets<B, A>(build(snap!(x)), snap!(x))),
+        aligned: @(layout_align<B>() <= layout_align<A>()),
+    )
+    gives(@(snap!(x) === key(snap!(y))), @(snap!(y) === build(snap!(x))))
+{
+    let a = snap!(x);
+    let law = key_certificate<A, B>(a, build, key, value, complete, front);
+    let y = &project_image<A, B>(&x, |b: Snap<B>| a === key(b)) # (aligned, law);
+    let one = select_key(key, build, value, complete, a);
+    let unique: @(forall |b: Snap<B>| a === key(b) ==> b === build(a)) = _;
+    let done = unique(snap!(y))(_);
+    y
+}
+
+pub logic fn map_slice<A: ?Discard, B: ?Discard>(
+    x: Snap<[A]>,
+    f: Snap<A> -> Snap<B>,
+    bound: @(length(snapshots(x)) <= USIZE_MAX),
+) -> Snap<[B]> {
+    slice_of<B>(
+        project(snapshots(x), f),
+        subst(sym(project_length(snapshots(x), f)), |n: Nat| n <= USIZE_MAX, bound),
+    )
+}
+
+logic fn map_slice_at<A: ?Discard, B: ?Discard>(
+    x: Snap<[A]>,
+    f: Snap<A> -> Snap<B>,
+    bound: @(length(snapshots(x)) <= USIZE_MAX),
+    y: Snap<[B]>,
+    selected: @(y === map_slice<A, B>(x, f, bound)),
+) -> @(
+    snapshots(y) === project(snapshots(x), f) && length(snapshots(y)) === length(snapshots(x))
+        && (
+            forall |i: Nat|
+                forall |a: @(i < length(snapshots(x)))|
+                    forall |b: @(i < length(snapshots(y)))|
+                        read_at(snapshots(y), i, b) === f(read_at(snapshots(x), i, a))
+        )
+) {
+    let xs = snapshots(x);
+    let ys = snapshots(y);
+    let count = project_length(xs, f);
+    let fits: @(length(project(xs, f)) <= USIZE_MAX) =
+        subst(sym(count), |n: Nat| n <= USIZE_MAX, bound);
+    let h = slice_of_list<B>(project(xs, f), fits);
+    let hit: @(ys === project(xs, f)) = prove!(_) by |g: Goal| g.search(names!(map_slice));
+    let size: @(length(ys) === length(xs)) = trans(congr(hit, |l: List<Snap<B>>| length(l)), count);
+    let indexed: @(
+        forall |i: Nat|
+            forall |a: @(i < length(xs))|
+                forall |b: @(i < length(ys))| read_at(ys, i, b) === f(read_at(xs, i, a))
+    ) =
+        |i: Nat| |a: @(i < length(xs))| |b: @(i < length(ys))| {
+            let p = project_read(xs, f, i)(a);
+            let read: @(forall |t: @(i < length(ys))| read_at(ys, i, t) === f(read_at(xs, i, a))) =
+                subst(
+                    sym(hit),
+                    |v: List<Snap<B>>| forall |t: @(i < length(v))|
+                        read_at(v, i, t) === f(read_at(xs, i, a)),
+                    p,
+                );
+            read(b)
+        };
+    _
+}
+
+logic fn map_slice_images<A: ?Discard, B: ?Discard>(
+    x: Snap<[A]>,
+    f: Snap<A> -> Snap<B>,
+    bound: @(length(snapshots(x)) <= USIZE_MAX),
+    y: Snap<[B]>,
+    selected: @(y === map_slice<A, B>(x, f, bound)),
+    rule: @(forall |a: Snap<A>| reinterprets<A, B>(a, f(a))),
+) -> @(
+    length(snapshots(y)) === length(snapshots(x))
+        && (
+            forall |i: Nat|
+                forall |a: @(i < length(snapshots(x)))|
+                    forall |b: @(i < length(snapshots(y)))|
+                        reinterprets<A, B>(read_at(snapshots(x), i, a), read_at(snapshots(y), i, b))
+        )
+) {
+    let h = map_slice_at<A, B>(x, f, bound, y, selected);
+    let point: @(
+        forall |i: Nat|
+            forall |a: @(i < length(snapshots(x)))|
+                forall |b: @(i < length(snapshots(y)))|
+                    read_at(snapshots(y), i, b) === f(read_at(snapshots(x), i, a))
+    ) = _;
+    let ys = snapshots(y);
+    let xs = snapshots(x);
+    let each: @(
+        forall |i: Nat|
+            forall |a: @(i < length(xs))|
+                forall |b: @(i < length(ys))|
+                    reinterprets<A, B>(read_at(xs, i, a), read_at(ys, i, b))
+    ) =
+        |i: Nat| |a: @(i < length(xs))| |b: @(i < length(ys))| {
+            let v = read_at(xs, i, a);
+            subst(sym(point(i)(a)(b)), |z: Snap<B>| reinterprets<A, B>(v, z), rule(v))
+        };
+    _
+}
+
+// Supply a target for view_as. Project only the logical snapshots. A
+// checked image of each element is needed even for an empty input.
+// The view still checks the physical layout and borrows the original.
+#[attr(Erase)]
+pub fn slice_image<A: ?Discard, B: ?Discard>(
+    xs: Snap<[A]>,
+    f: Snap<A> -> Snap<B>,
+    y: Snap<[B]>,
+    bound: @(length(snapshots(xs)) <= USIZE_MAX),
+)
+    needs(
+        selected: @(y === map_slice<A, B>(xs, f, bound)),
+        point: @(forall |v: Snap<A>| reinterprets<A, B>(v, f(v))),
+    )
+    gives(
+        @(snapshots(y) === project(snapshots(xs), f)),
+        @(
+            length(snapshots(y)) === length(snapshots(xs))
+                && (
+                    forall |i: Nat|
+                        forall |a: @(i < length(snapshots(xs)))|
+                            forall |b: @(i < length(snapshots(y)))|
+                                reinterprets<A, B>(
+                                    read_at(snapshots(xs), i, a),
+                                    read_at(snapshots(y), i, b),
+                                )
+                )
+        ),
+    )
+{
+    let each = map_slice_images<A, B>(xs, f, bound, y, selected, point);
+    let proj = map_slice_at<A, B>(xs, f, bound, y, selected);
 }
 
 logic fn reverse_request<A: ?Discard, B: ?Discard>(

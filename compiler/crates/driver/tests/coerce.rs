@@ -1615,6 +1615,101 @@ fn main() -> u32 {
     );
 }
 
+#[test]
+fn a_directional_slice_uses_the_given_projection_and_retains_the_loan() {
+    let src = r#"
+use foundation::mem::{map_slice, slice_image, view_as, USIZE_MAX};
+use foundation::logical::{length, snapshots, trans, congr};
+
+#[repr(transparent)]
+struct Log { n: u32, history: Nat }
+
+fn values(xs: &[Log]) -> (ys: &[u32]) gives(@(xs.len() === ys.len())) {
+    let x = snap!(xs);
+    let bound: @(length(snapshots(x)) <= USIZE_MAX) = _;
+    let f: Snap<Log> -> Snap<u32> = |v: Snap<Log>| v.n;
+    let y = map_slice<Log, u32>(x, f, bound);
+    slice_image<Log, u32>(x, f, y, bound);
+    let r = &view_as<[Log], [u32]>(&xs, y);
+    let hit: @(snap!(r) === y) = _;
+    let size: @(length(snapshots(y)) === length(snapshots(x))) = _;
+    let same = trans(congr(hit, |z: Snap<[u32]>| length(snapshots(z))), size);
+    r
+}
+fn main() -> u32 {
+    let logs = [Log { n: 7, history: 3 }, Log { n: 42, history: 99 }];
+    let empty = &values(&logs[0..0]);
+    if empty.len() != 0 { return 2; }
+    let v = &values(&logs[..]);
+    if v.len() != 2 { return 1; }
+    let _keep: @(snap!(logs)[1].history === 99) = _;
+    v[1]
+}
+"#;
+    runs::runs(src);
+    // Length and the target's construction alone do not establish
+    // correspondence. Nor does a total function returning a constant.
+    for bad in [
+        src.replace("slice_image<Log, u32>(x, f, y, bound);", ""),
+        src.replace("|v: Snap<Log>| v.n", "|v: Snap<Log>| 42"),
+    ] {
+        runs::refused(&bad, "P0312", "cannot prove the target image");
+    }
+}
+
+#[test]
+fn empty_elements_still_have_a_count() {
+    runs::refused(
+        r#"
+use foundation::mem::view_as;
+#[repr(C)] struct Empty { h: Nat }
+fn bad(xs: &[[Empty; 2]], y: Snap<[Empty]>) -> &[Empty] {
+    view_as<[[Empty; 2]], [Empty]>(&xs, y)
+}
+fn main() {}
+"#,
+        "P0312",
+        "preserve the element layout and slice count",
+    );
+}
+
+#[test]
+fn a_reversible_key_must_recover_all_logical_fields() {
+    let src = r#"
+use foundation::mem::{coerce_with, coerce_ref_with};
+#[repr(transparent)]
+struct Id { n: u32 }
+
+fn wrap(x: u32) -> (b: Id)
+    gives(@(snap!(b).n === snap!(x)))
+{
+    coerce_with<u32, Id>(x, |n: Snap<u32>| Id { n }, |b: Snap<Id>| b.n)
+}
+fn borrow(x: &u32) -> (b: &Id)
+    gives(@(snap!(b).n === snap!(x)))
+{
+    coerce_ref_with<u32, Id>(&x, |n: Snap<u32>| Id { n }, |b: Snap<Id>| b.n)
+}
+fn main() -> u32 {
+    let x = 42u32;
+    let b = &borrow(&x);
+    if b.n != 42 { return 1; }
+    let y = wrap(x);
+    y.n
+}
+"#;
+    runs::runs(src);
+    let lost = src
+        .replace("struct Id { n: u32 }", "struct Id { n: u32, history: Nat }")
+        .replace("Id { n }", "Id { n, history: 0 }");
+    runs::refused(&lost, "P0312", "cannot prove the condition");
+    let only_loan = lost.replace(
+        "coerce_with<u32, Id>(x, |n: Snap<u32>| Id { n, history: 0 }, |b: Snap<Id>| b.n)",
+        "Id { n: x, history: 0 }",
+    );
+    runs::refused(&only_loan, "P0312", "cannot prove the condition");
+}
+
 const CHILD_IMAGE: &str = r#"
 use foundation::mem::{reinterpret, reinterprets};
 #[repr(C)] struct First { n: u32 }

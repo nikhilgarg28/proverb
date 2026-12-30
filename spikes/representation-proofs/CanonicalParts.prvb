@@ -1,32 +1,8 @@
 // One common key per value and one value per key. These are ordinary
 // logical functions. Neither law says anything about the stored image.
 
-use foundation::logical::{sym, trans, congr, subst};
-use foundation::mem::{reinterpret, reinterprets};
-
-logic fn one<X: Logical + Copy, K: Logical + Copy>(
-    key: X -> K,
-    build: K -> X,
-    back: @(forall |x: X| build(key(x)) === x),
-    x: X,
-    y: X,
-    e: @(key(x) === key(y)),
-) -> @(x === y) {
-    trans(sym(back(x)), trans(congr(e, build), back(y)))
-}
-
-logic fn select<X: Logical + Copy, K: Logical + Copy>(
-    key: X -> K,
-    build: K -> X,
-    back: @(forall |x: X| build(key(x)) === x),
-    complete: @(forall |k: K| key(build(k)) === k),
-    k: K,
-) -> @(k === key(build(k)) && (forall |x: X| k === key(x) ==> x === build(k))) {
-    let hit: @(k === key(build(k))) = sym(complete(k));
-    let unique: @(forall |x: X| k === key(x) ==> x === build(k)) =
-        |x: X| |p: @(k === key(x))| one(key, build, back, x, build(k), trans(sym(p), hit));
-    _
-}
+use foundation::logical::{sym, subst};
+use foundation::mem::{coerce_with, reinterprets, select_key};
 
 #[repr(C)]
 struct Local<T> {
@@ -65,7 +41,7 @@ logic fn unique_wire<T>(k: Snap<Local<T>>) -> @(
                     ==> x === Wire { h: k.h, id: Id { value: k.n } }
         )
 ) {
-    select<Snap<Wire<T>>, Snap<Local<T>>>(
+    select_key<Snap<Wire<T>>, Snap<Local<T>>>(
         |x: Snap<Wire<T>>| Local { h: x.h, n: x.id.value },
         |k: Snap<Local<T>>| Wire { h: k.h, id: Id { value: k.n } },
         |x: Snap<Wire<T>>| sym(back<T>(x)),
@@ -93,9 +69,16 @@ fn wrap<T>(x: Local<T>) -> (y: Wire<T>)
 {
     let k = snap!(x);
     let b: Snap<Wire<T>> = Wire { h: k.h, id: Id { value: k.n } };
-    let single = unique_wire<T>(k);
+    let _single = unique_wire<T>(k);
     certify<u32, Id>(k.n, b.id);
-    reinterpret(x, b)
+    certify<Id, u32>(b.id, k.n);
+    let build: Snap<Local<T>> -> Snap<Wire<T>> =
+        |k: Snap<Local<T>>| Wire { h: k.h, id: Id { value: k.n } };
+    let key: Snap<Wire<T>> -> Snap<Local<T>> = |w: Snap<Wire<T>>| Local { h: w.h, n: w.id.value };
+    let wire: @(forall |w: Snap<Wire<T>>| build(key(w)) === w) = |w: Snap<Wire<T>>| sym(back<T>(w));
+    let local: @(forall |k: Snap<Local<T>>| key(build(k)) === k) =
+        |k: Snap<Local<T>>| sym(complete<T>(k));
+    coerce_with<Local<T>, Wire<T>>(x, build, key)
 }
 
 fn unwrap<T>(y: Wire<T>) -> (x: Local<T>)
@@ -104,7 +87,14 @@ fn unwrap<T>(y: Wire<T>) -> (x: Local<T>)
     let b = snap!(y);
     let k: Snap<Local<T>> = Local { h: b.h, n: b.id.value };
     certify<Id, u32>(b.id, k.n);
-    reinterpret(y, k)
+    certify<u32, Id>(k.n, b.id);
+    let build: Snap<Local<T>> -> Snap<Wire<T>> =
+        |k: Snap<Local<T>>| Wire { h: k.h, id: Id { value: k.n } };
+    let key: Snap<Wire<T>> -> Snap<Local<T>> = |w: Snap<Wire<T>>| Local { h: w.h, n: w.id.value };
+    let wire: @(forall |w: Snap<Wire<T>>| build(key(w)) === w) = |w: Snap<Wire<T>>| sym(back<T>(w));
+    let local: @(forall |k: Snap<Local<T>>| key(build(k)) === k) =
+        |k: Snap<Local<T>>| sym(complete<T>(k));
+    coerce_with<Wire<T>, Local<T>>(y, key, build)
 }
 
 fn main() -> u32 {

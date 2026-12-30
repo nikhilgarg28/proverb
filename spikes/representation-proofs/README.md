@@ -383,26 +383,31 @@ The revised [draft](../../design/rfcs/0187-proof-directed-reinterpretation.md)
 separates two obligations. The [image rules](../../lean/Proverb/CoreSpec/ImagePieces.lean)
 prove that a particular target can inhabit the same storage. The
 [structural laws](../../lean/Proverb/CoreSpec/PieceCoerce.lean) require
-a unique value on **both** sides. Here are two clients of the release
-compiler on this branch. Both return 42. Neither uses a trusted declaration.
+a unique value on **both** sides. The following clients of the release
+compiler on this branch return 42 without any trusted declaration.
 
 * [FieldProofs](FieldProofs.prvb) supplies a theorem about a nested
   field and chooses a history of 99. The caller still knows that
   history after projecting the owner. The slice operation returns
-  one element. A whole-slice projection would need a directional
-  contract and a proof about the count and each element.
+  one element.
+* [SliceView](SliceView.prvb) projects the whole slice, including the
+  empty case. Foundation's `map_slice` constructs the logical result.
+  `slice_image` applies the supplied image proof to every in-bounds
+  index. `view_as` borrows the original storage. The count is preserved
+  and the history remains on the owner. A constant projection can
+  construct a list of the right length but cannot justify the view.
 * [CanonicalParts](CanonicalParts.prvb) uses the snapshot of
   `Local<T>` as a common key. The source has the identity presentation.
-  The destination projects an `Id` and rebuilds it. Ordinary Proverb
-  proves that each key has exactly one result by applying the two
-  round trips. The proof works for an arbitrary prefix `T`. To move
+  The destination projects an `Id` and rebuilds it. Foundation's
+  `select_key` proves that each key has exactly one result from the two
+  round trips. Both moves use `coerce_with`. The proof works for an arbitrary prefix `T`. To move
   either way the caller also proves the field image. A bijection on its
   own says nothing about offsets or the preservation of obligations.
 
 Run the following with a release driver on this branch.
 
 ```sh
-for example in FieldProofs CanonicalParts
+for example in FieldProofs CanonicalParts SliceView
 do
     file="spikes/representation-proofs/$example.prvb"
     proverb check "$file" --offline || exit 1
@@ -418,11 +423,10 @@ do
 done
 ```
 
-In independent runs on `CanonicalParts`, removing the universal
-uniqueness proof in `select`, building a constant zero in the constructor
-passed to `select`, and removing the `u32` to `Id` image proof each gave
-P0312. The checker can also infer uniqueness for this particular record.
-The generic lemma proves the result independently of that inference.
+The driver tests check that losing a logical history prevents both
+`coerce_with` and `coerce_ref_with`. A layout proof cannot supply the
+missing round trip. A slice view also needs the element proof and cannot
+regroup empty elements even when all offsets are zero.
 A driver test replaces just the child evidence in an otherwise valid
 export. Replaying the original succeeds and replaying the edit fails
 with `core.check.call`.
