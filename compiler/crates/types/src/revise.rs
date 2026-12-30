@@ -7,7 +7,7 @@
 use crate::associated::Root;
 use crate::items::{
     AdtSig, FnId, FnSig, ImplId, ImplSig, PropSig, Reader, Sigs, TraitSig, collect_declaration,
-    inherit_bounds, inherit_values, runtime_parameters_in_logic,
+    inherit_bounds, inherit_values, joined, runtime_parameters_in_logic,
 };
 use crate::record::{Dep, Recording};
 use crate::ty::{FastMap, Kind, Store, Ty};
@@ -181,7 +181,7 @@ pub(crate) struct Declared {
 pub(crate) struct Changes<'a> {
     pub movement: Option<&'a Displacement>,
     /// The files that have some of these declarations.
-    pub files: &'a [FileId],
+    pub files: Vec<FileId>,
     /// Those to collect again, or for the first time.
     pub collect: Vec<Declared>,
     pub gone: Vec<Declared>,
@@ -386,6 +386,7 @@ impl Sigs {
         positions: &mut PositionIndex,
         identities: Arc<crate::identity::Identities>,
         resolved: &Resolved,
+        threads: usize,
     ) -> Option<Revised> {
         let reader = Reader::new(resolved);
         let mut revised = Revised::default();
@@ -439,14 +440,9 @@ impl Sigs {
                 self.aliases.insert(item, (d.file, d.node));
             }
         }
-        let mut part = Sigs {
-            short_heads: self.short_heads.clone(),
-            ..Default::default()
-        };
-        for d in &changes.collect {
-            let decl = reader.node(d.file, d.node);
-            collect_declaration(&reader, &mut part, &self.aliases, d.item, d.file, decl);
-        }
+        // A few are done before another thread has started.
+        let threads = if changes.files.len() < 8 { 1 } else { threads };
+        let part = self.collect_again(&reader, &changes.collect, threads);
         if !part.diags.is_empty() || part.impls.unrecorded().iter().any(|imp| imp.derived) {
             return None;
         }
@@ -474,14 +470,16 @@ impl Sigs {
         let files = moved.chain(changes.files.iter().copied());
         let trees = files.map(|file| (file, resolved.world.file(file).parsed.tree.clone()));
         self.fns.advance(positions.anchors.clone(), trees);
+        let added: FastMap<_, _> = revised.added.iter().copied().collect();
+        let number = |at: (FileId, u32)| old.fns.get(&at).or_else(|| added.get(&at)).copied();
         for d in &changes.collect {
             let at = (d.file, d.node);
             if d.kind == K::FnItem {
-                self.fn_of_item.insert(d.item?, revised.number(&old, at)?);
+                self.fn_of_item.insert(d.item?, number(at)?);
             } else if d.kind == K::ConstItem {
                 // a logic fn only where its type is logical (`const.logical`)
                 let gone = revised.gone.iter().any(|(a, _)| *a == at);
-                match revised.number(&old, at).filter(|_| !gone) {
+                match number(at).filter(|_| !gone) {
                     Some(id) => self.fn_of_item.insert(d.item?, id),
                     None => self.fn_of_item.remove(&d.item?),
                 };
@@ -506,6 +504,24 @@ impl Sigs {
                 .gone
                 .iter()
                 .any(|d| d.item.is_some() && d.kind != K::FnItem);
+        // What a derived `drop` needs follows from the `drop` of every type
+        // in it, so all are worked out again. No type here is in one that
+        // the library derives.
+        let ends = |i: usize| {
+            let interface = &self.impls.unrecorded()[i].interface;
+            matches!(interface, Some((Def::Item(id), _)) if Some(*id) == self.drop_trait)
+        };
+        let derived = |id: &ImplId| {
+            let receiver = self.impls.unrecorded()[id.0 as usize].self_ty;
+            ends(id.0 as usize)
+                && matches!(self.interner.global_kind(receiver), Kind::Adt(id, _)
+                    if self.adts.unrecorded()[&id].derives_drop)
+        };
+        if (!pending.adts.is_empty() || pending.impls.iter().any(|&i| ends(i)))
+            && positions.impls.values().any(derived)
+        {
+            return None;
+        }
         self.pending = Some(pending.clone());
         inherit_values(self);
         inherit_bounds(self, resolved);
@@ -513,6 +529,7 @@ impl Sigs {
         if !functions_only {
             self.solver = Default::default();
             crate::finite::hold_inline(self);
+            crate::send::reach_all(self);
         }
         crate::implied_equalities(self);
         crate::defaults::lower(&reader, self);
@@ -535,13 +552,36 @@ impl Sigs {
             pending.order();
             self.pending = Some(pending);
         }
-        let found = self.examine(&reader, known_values);
+        let found = self.examine(&reader, known_values, threads);
         self.pending = None;
         found.then_some(revised)
     }
 
+    /// What the declarations of `collect` say, which are in the order of
+    /// their files.
+    fn collect_again(&self, reader: &Reader<'_>, collect: &[Declared], threads: usize) -> Sigs {
+        let collected = |of: &[Declared]| {
+            let mut part = Sigs {
+                short_heads: self.short_heads.clone(),
+                ..Default::default()
+            };
+            for d in of {
+                let decl = reader.node(d.file, d.node);
+                collect_declaration(reader, &mut part, &self.aliases, d.item, d.file, decl);
+            }
+            part
+        };
+        if threads == 1 {
+            return collected(collect);
+        }
+        let files: Vec<_> = collect.chunk_by(|a, b| a.file == b.file).collect();
+        let parts = proverb_resolve::in_parallel(files.len(), threads, |i| collected(files[i]));
+        let world = &reader.resolved().world;
+        joined(Sigs::default(), parts, |id| world.item(id).file)
+    }
+
     /// Whether every pass goes through what is pending without a report.
-    fn examine(&self, reader: &Reader<'_>, known_values: usize) -> bool {
+    fn examine(&self, reader: &Reader<'_>, known_values: usize, threads: usize) -> bool {
         let founded = crate::founded::check(reader, self);
         self.diags.is_empty()
             && founded.diags.is_empty()
@@ -555,7 +595,7 @@ impl Sigs {
             )
             .is_empty()
             && crate::recursive::check(self).is_empty()
-            && crate::declaration_reports(reader, self, 1).is_empty()
+            && crate::declaration_reports(reader, self, threads).is_empty()
     }
 
     /// Take away the rows of a declaration that is gone, but for those with
@@ -564,6 +604,7 @@ impl Sigs {
         let Some(id) = d.item else { return };
         self.adts.remove(&id);
         self.held_inline.remove(&id);
+        self.reached.remove(&id);
         self.traits.remove(&id);
         self.interface_fns.remove(&id);
         self.values.remove(&id);
@@ -664,8 +705,9 @@ impl Sigs {
                 self.impls[id.0 as usize] = imp;
             }
         }
+        let stay: FastSet<_> = revised.impls.iter().copied().collect();
         for (&at, &id) in &old.impls {
-            if !revised.impls.contains(&id) {
+            if !stay.contains(&id) {
                 self.impls[id.0 as usize] = ImplSig::tombstone();
                 revised.gone_impls.push((at, id));
             }
@@ -685,13 +727,5 @@ impl Sigs {
         pending.impls = impl_numbers.iter().map(|id| id.0 as usize).collect();
         pending.order();
         pending
-    }
-}
-
-impl Revised {
-    /// The number of the function declared at a place.
-    fn number(&self, old: &Rows, at: (FileId, u32)) -> Option<FnId> {
-        let added = || self.added.iter().find(|(a, _)| *a == at).map(|(_, id)| *id);
-        old.fns.get(&at).copied().or_else(added)
     }
 }

@@ -18,6 +18,8 @@ use proverb_store::terms::Store;
 
 /// What computing an exact type reads.
 pub trait Declarations {
+    /// A closed inductive whose carrier cannot be given to ExactType.Value.
+    fn large_inductive(&self, name: &str) -> bool;
     /// `t` with its associated types resolved where they are known.
     fn normal(&self, st: &mut Store, t: &Ty) -> Ty;
     /// The form `f` with what `Snap` and `ModelOf` do at known types done
@@ -239,7 +241,7 @@ impl<D: Declarations> Walk<'_, D> {
                     None => self.unnamed.unwrap_or_else(|| self.unknown(t)),
                 }
             }
-            Ty::FnPtr { modes, params, ret } => {
+            Ty::FnPtr { modes, params, ret } | Ty::ExternFn { modes, params, ret } => {
                 // the modes as one number, in base 3 after a 1
                 let modes = modes.iter().fold(num_bigint::BigUint::from(1u32), |n, m| {
                     let m = match m {
@@ -252,20 +254,36 @@ impl<D: Declarations> Walk<'_, D> {
                 let mut is = vec![self.name(modes)];
                 is.extend(self.all(around, params));
                 is.push(self.of(around, ret));
-                self.head(Head::FnPtr, is)
-            }
-            Ty::ExternFn { params, ret } => {
-                let mut is = self.all(around, params);
-                is.push(self.of(around, ret));
-                self.head(Head::ExternFn, is)
+                let head = match t {
+                    Ty::ExternFn { .. } => Head::ExternFn,
+                    _ => Head::FnPtr,
+                };
+                self.head(head, is)
             }
             // a type of the logic is told apart by which type it is to the
             // kernel, and by its form where that is not all
             Ty::Logical { ty, form } => match as_term(self.st, ty) {
                 Some(a) if !t.any_name(self.st, &is_part) => {
-                    let of = Around::of(a);
-                    let (unit, star) = (unit_ty(self.st), c(self.st, "PUnit.unit", &[1]));
-                    let is = [self.value(&of, unit, star), self.form(around, form)];
+                    // A logical type is not a value argument. In the
+                    // eligibility check only, it can stand for a type at
+                    // any level. Never substitute this sentinel in a record.
+                    if let Some(unnamed) = self.unnamed {
+                        return unnamed;
+                    }
+                    // A phantom type argument names this inductive without
+                    // storing a value of it. Keep the logical head and form
+                    // so a type name cannot alias an ordinary data type.
+                    let identity = if let View::Const { name, levels } = self.st.tm_view(a)
+                        && self.st.items(levels).is_empty()
+                        && self.d.large_inductive(self.st.name(name))
+                    {
+                        self.name(name_number(self.st.name(name)))
+                    } else {
+                        let of = Around::of(a);
+                        let (unit, star) = (unit_ty(self.st), c(self.st, "PUnit.unit", &[1]));
+                        self.value(&of, unit, star)
+                    };
+                    let is = [identity, self.form(around, form)];
                     self.head(Head::Logical, is)
                 }
                 _ => self.unknown(t),
@@ -410,7 +428,7 @@ fn names_part(d: &impl Declarations, st: &Store, x: &str, t: &Ty) -> bool {
             ..
         } => any(args) || (d.values(name).iter()).any(|i| indices[*i].any_var(st, &is)),
         Ty::Assoc { args, indices, .. } => any(args) || indices.iter().any(|t| t.any_var(st, &is)),
-        Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
+        Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret, .. } => {
             any(params) || names_part(d, st, x, ret)
         }
         Ty::Logical { .. } => t.any_name(st, &is),
@@ -453,7 +471,7 @@ pub(super) fn parts_named(
 /// one, with its arguments that are values.
 fn variable<'t>(d: &impl Declarations, st: &mut Store, t: &'t Ty) -> Option<(String, &'t [Tm])> {
     match t {
-        Ty::Param { name } if any_binder_depth(name).is_none() => Some((name.clone(), &[])),
+        Ty::Param { name } if any_binder_depth(name).is_none() => Some((name.to_string(), &[])),
         Ty::Assoc { indices, .. } => Some((d.assoc_var(st, t)?, indices)),
         _ => None,
     }
@@ -553,7 +571,7 @@ pub(super) fn always_exact(t: &Ty) -> bool {
         } => always_exact(t),
         Ty::Named { args, indices, .. } => indices.is_empty() && all(args),
         Ty::Tuple { elems, .. } => all(elems),
-        Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
+        Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret, .. } => {
             all(params) && always_exact(ret)
         }
         _ => false,

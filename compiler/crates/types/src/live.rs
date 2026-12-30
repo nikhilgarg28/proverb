@@ -140,6 +140,89 @@ fn through<'a>(sigs: &'a Sigs, calls: &'a Calls) -> impl Iterator<Item = (u32, I
     })
 }
 
+/// The calls that each function of a program makes.
+#[derive(Clone)]
+pub struct MadeCalls {
+    sigs: Arc<Sigs>,
+    locations: Option<Arc<crate::keys::LocationIndex>>,
+    calls: Pages<Vec<(u32, FnId)>>,
+}
+
+impl MadeCalls {
+    /// Those of a program that was checked for export.
+    pub fn of(checked: &crate::Checked) -> Option<Self> {
+        Some(Self {
+            sigs: checked.sigs.clone(),
+            locations: (checked.incremental.as_ref()).map(|kept| kept.locations.clone()),
+            calls: checked.exported_calls.clone()?,
+        })
+    }
+
+    /// Those of `traits`, each with a module, of which a method is called in
+    /// that module, by the file and the node of each function that does.
+    pub fn through(
+        &self,
+        resolved: &Resolved,
+        traits: &FastSet<(ModuleId, ItemId)>,
+        threads: usize,
+    ) -> FastMap<(FileId, u32), Vec<(ModuleId, ItemId)>> {
+        if traits.is_empty() {
+            return FastMap::default();
+        }
+        let modules: FastSet<ModuleId> = traits.iter().map(|(module, _)| *module).collect();
+        const RUN: usize = 1024;
+        let found = proverb_work::map_items(self.calls.len().div_ceil(RUN), threads, |run| {
+            let mut found = Vec::new();
+            for i in run * RUN..self.calls.len().min((run + 1) * RUN) {
+                let made = &self.calls[i];
+                if made.is_empty() {
+                    continue;
+                }
+                // its file and node, which no movement in the file changes
+                let Some(function) = self.sigs.fns.original(i) else {
+                    continue;
+                };
+                let module = resolved.world.file(function.file).module;
+                if !modules.contains(&module) {
+                    continue;
+                }
+                let called = self.among(traits, module, made);
+                if !called.is_empty() {
+                    found.push(((function.file, function.node), called));
+                }
+            }
+            found
+        });
+        found.into_iter().flatten().collect()
+    }
+
+    /// The entry of `through` for the function at this file and node. None if
+    /// it cannot be told.
+    pub fn through_one(
+        &self,
+        resolved: &Resolved,
+        traits: &FastSet<(ModuleId, ItemId)>,
+        at: (FileId, u32),
+    ) -> Option<Vec<(ModuleId, ItemId)>> {
+        let function = self.locations.as_ref()?.function_at(&self.sigs, at)?;
+        let made = self.calls.get(function.0 as usize)?;
+        Some(self.among(traits, resolved.world.file(at.0).module, made))
+    }
+
+    fn among(
+        &self,
+        traits: &FastSet<(ModuleId, ItemId)>,
+        module: ModuleId,
+        made: &Calls,
+    ) -> Vec<(ModuleId, ItemId)> {
+        let called = through(&self.sigs, made).map(|(_, id)| (module, id));
+        let mut called: Vec<_> = called.filter(|call| traits.contains(call)).collect();
+        called.sort_unstable_by_key(|(_, id)| *id);
+        called.dedup();
+        called
+    }
+}
+
 impl TraitImports {
     /// `callees` holds the calls of each function, `headers` those of the
     /// propositions outside functions.
@@ -166,7 +249,7 @@ impl TraitImports {
             .collect();
         let callees = (callees.enumerate())
             .filter(|(_, made)| !made.is_empty())
-            .map(|(i, made)| (sigs.fns[i].file, made));
+            .filter_map(|(i, made)| Some((sigs.fns.original(i)?.file, made)));
         let headers = headers.values().map(|(file, made)| (*file, made));
         for (file, made) in callees.chain(headers) {
             for (node, trait_id) in through(sigs, made) {

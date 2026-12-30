@@ -6,7 +6,10 @@ trait Show { fn show(&self) -> u32; }
 struct Wrap<T: Show> { x: T }
 
 impl<T> Drop for Wrap<T> { //~ error[P0259]: bounds differ
-    fn drop(&mut self) { }
+    type Needs = ();
+    type NeedsMut = ();
+    type Gives = ();
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { }
 }
 
 fn main() { }

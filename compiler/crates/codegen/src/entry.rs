@@ -1,41 +1,37 @@
 //! A host launcher must never infer eligibility from an erased signature.
-use crate::Result;
-use proverb_core::chapter13::{self as c, kernel::LibraryKernel};
+use crate::{Result, VerifiedProgram};
+use proverb_core::chapter13 as c;
 use proverb_erase::Program;
-use proverb_erase::chapter13::{Checked13, Erasure, Foreign, Policy};
+use proverb_erase::chapter13::Checked13;
 
-/// The erased program and its entry remain owned together and immutable. A
-/// cloned or independently modified IR cannot reuse this program's entry token.
-pub struct Executable {
-    program: Program,
-    id: usize,
-}
+/// The function that the host starts, in one erased program. A cloned or
+/// independently modified program cannot reuse it.
 #[derive(Clone, Copy)]
 pub struct Entry<'a> {
     program: &'a Program,
     id: usize,
 }
-/// The entry of a checked chapter 13 program, selected from its checked
+
+/// The `main` of a checked chapter 13 program, selected from its checked
 /// signature, never from the erased one.
-pub struct EntrySource13<'a, 'p> {
-    checked: &'a Checked13<'p>,
-    main: String,
-}
-impl<'a, 'p> EntrySource13<'a, 'p> {
+pub struct CheckedMain(String);
+
+impl CheckedMain {
     /// The function named `main` as the entry of `checked`.
-    pub fn new(checked: &'a Checked13<'p>, main: &str) -> Result<Self> {
+    pub fn new(checked: &Checked13<'_>, main: &str) -> Result<Self> {
         let p = checked.program();
-        let mut found = p.fns.iter().filter(|(n, _)| n == main).map(|(_, s)| s);
-        let sig = found
+        let mut found = p.fns.names().enumerate().filter(|(_, n)| *n == main);
+        let (at, _) = found
             .next()
             .ok_or("an executable needs a defined main function at the package root")?;
         if found.next().is_some() {
             return Err("an executable needs exactly one main function".into());
         }
+        let sig = &p.fns[at].1;
         if sig.erased
             || sig.intrinsic.is_some()
             || sig.c_abi
-            || !p.bodies.iter().any(|(n, _)| n == main)
+            || !p.bodies.names().any(|n| n == main)
         {
             return Err("executable main must be an ordinary function with a checked body".into());
         }
@@ -57,51 +53,25 @@ impl<'a, 'p> EntrySource13<'a, 'p> {
         if !unit_or_u32 {
             return Err("executable main must return unit or u32".into());
         }
-        Ok(Self {
-            checked,
-            main: main.to_string(),
-        })
+        Ok(Self(main.to_owned()))
     }
-    /// The program erased under `policy`, with its entry.
-    pub fn erase(
-        self,
-        target: proverb_target::Target,
-        policy: impl Into<Policy>,
-        threads: usize,
-    ) -> std::result::Result<Executable, proverb_erase::Error> {
-        self.erase_foreign(target, policy, threads, None, &Foreign::default())
-    }
-    /// Publish before issuing the immutable program/entry pair.
-    pub fn erase_foreign(
-        self,
-        target: proverb_target::Target,
-        policy: impl Into<Policy>,
-        threads: usize,
-        library: Option<&LibraryKernel>,
-        foreign: &Foreign,
-    ) -> std::result::Result<Executable, proverb_erase::Error> {
-        let program = Erasure::new(self.checked, target, policy)?
-            .beside(library)
-            .collect_foreign(threads, foreign)?;
-        let id = program
-            .functions
-            .iter()
-            .position(|f| f.name == self.main)
-            .expect("erasure compiles every runtime function with no type parameters");
-        Ok(Executable { program, id })
+
+    /// Its place in what the checked program was erased to. Erasure keeps
+    /// the name, and compiles every runtime function without type
+    /// parameters. A linker that knows the place says so in `at`.
+    pub fn of<'a>(&self, verified: &'a VerifiedProgram, at: Option<usize>) -> Result<Entry<'a>> {
+        let program = verified.interface().program();
+        let named = |id: &usize| {
+            let f = program.functions.get(*id);
+            f.is_some_and(|f| f.name == self.0 && f.body.is_some())
+        };
+        let id = at.or_else(|| (0..program.functions.len()).find(named));
+        let id = id.filter(named);
+        let id = id.ok_or("compiler bug: the executable entry was not compiled")?;
+        Ok(Entry { program, id })
     }
 }
-impl Executable {
-    pub fn program(&self) -> &Program {
-        &self.program
-    }
-    pub fn entry(&self) -> Entry<'_> {
-        Entry {
-            program: &self.program,
-            id: self.id,
-        }
-    }
-}
+
 impl Entry<'_> {
     pub fn function(&self) -> usize {
         self.id

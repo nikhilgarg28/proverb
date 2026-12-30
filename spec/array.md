@@ -315,54 +315,54 @@ a group never writes an excluded separator.
 
 ```
 impl<k: Lifetime, T> Ref<k, [T]> {
-    pub fn split<F: Predicate<T, Needs = ()>>(self, predicate: F) -> (
+    pub fn split<F: Predicate<T, Needs = (), NeedsMut = ()>>(self, predicate: F) -> (
         it: Iter<Scoped<k, Ref<k, [T]>, Groups<k, Ref<k, [T]>, F>>, Ref<k, [T]>>,
     )
         gives(@(model!(it).source.done === false))
 
-    pub fn rsplit<F: Predicate<T, Needs = ()>>(self, predicate: F) -> (
+    pub fn rsplit<F: Predicate<T, Needs = (), NeedsMut = ()>>(self, predicate: F) -> (
         it: Iter<Scoped<k, Ref<k, [T]>, Groups<k, Ref<k, [T]>, F>>, Ref<k, [T]>>,
     )
         gives(@(model!(it).source.done === false))
 
-    pub fn split_inclusive<F: Predicate<T, Needs = ()>>(self, predicate: F) -> (
+    pub fn split_inclusive<F: Predicate<T, Needs = (), NeedsMut = ()>>(self, predicate: F) -> (
         it: Iter<Scoped<k, Ref<k, [T]>, Groups<k, Ref<k, [T]>, F>>, Ref<k, [T]>>,
     )
         gives(@(model!(it).source.done === false))
 
-    pub fn splitn<F: Predicate<T, Needs = ()>>(self, count: usize, predicate: F) -> (
+    pub fn splitn<F: Predicate<T, Needs = (), NeedsMut = ()>>(self, count: usize, predicate: F) -> (
         it: Iter<Scoped<k, Ref<k, [T]>, Groups<k, Ref<k, [T]>, F>>, Ref<k, [T]>>,
     )
         gives(@(model!(it).source.done === false))
 
-    pub fn rsplitn<F: Predicate<T, Needs = ()>>(self, count: usize, predicate: F) -> (
+    pub fn rsplitn<F: Predicate<T, Needs = (), NeedsMut = ()>>(self, count: usize, predicate: F) -> (
         it: Iter<Scoped<k, Ref<k, [T]>, Groups<k, Ref<k, [T]>, F>>, Ref<k, [T]>>,
     )
         gives(@(model!(it).source.done === false))
 }
 
 impl<k: Lifetime, T> RefMut<k, [T]> {
-    pub fn split_mut<F: Predicate<T, Needs = ()>>(self, predicate: F) -> (
+    pub fn split_mut<F: Predicate<T, Needs = (), NeedsMut = ()>>(self, predicate: F) -> (
         it: Iter<Scoped<k, RefMut<k, [T]>, Groups<k, RefMut<k, [T]>, F>>, RefMut<k, [T]>>,
     )
         gives(@(model!(it).source.done === false))
 
-    pub fn rsplit_mut<F: Predicate<T, Needs = ()>>(self, predicate: F) -> (
+    pub fn rsplit_mut<F: Predicate<T, Needs = (), NeedsMut = ()>>(self, predicate: F) -> (
         it: Iter<Scoped<k, RefMut<k, [T]>, Groups<k, RefMut<k, [T]>, F>>, RefMut<k, [T]>>,
     )
         gives(@(model!(it).source.done === false))
 
-    pub fn split_inclusive_mut<F: Predicate<T, Needs = ()>>(self, predicate: F) -> (
+    pub fn split_inclusive_mut<F: Predicate<T, Needs = (), NeedsMut = ()>>(self, predicate: F) -> (
         it: Iter<Scoped<k, RefMut<k, [T]>, Groups<k, RefMut<k, [T]>, F>>, RefMut<k, [T]>>,
     )
         gives(@(model!(it).source.done === false))
 
-    pub fn splitn_mut<F: Predicate<T, Needs = ()>>(self, count: usize, predicate: F) -> (
+    pub fn splitn_mut<F: Predicate<T, Needs = (), NeedsMut = ()>>(self, count: usize, predicate: F) -> (
         it: Iter<Scoped<k, RefMut<k, [T]>, Groups<k, RefMut<k, [T]>, F>>, RefMut<k, [T]>>,
     )
         gives(@(model!(it).source.done === false))
 
-    pub fn rsplitn_mut<F: Predicate<T, Needs = ()>>(self, count: usize, predicate: F) -> (
+    pub fn rsplitn_mut<F: Predicate<T, Needs = (), NeedsMut = ()>>(self, count: usize, predicate: F) -> (
         it: Iter<Scoped<k, RefMut<k, [T]>, Groups<k, RefMut<k, [T]>, F>>, RefMut<k, [T]>>,
     )
         gives(@(model!(it).source.done === false))

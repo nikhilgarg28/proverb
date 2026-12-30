@@ -150,6 +150,12 @@ fn pass_parts(x: &mut (u32, (u32, u64))) -> (result: val u32) {
     return (copy r)
 }
 
+fn pass_leaves(x: &mut (u32, (u32, u64))) -> (result: val u32) {
+    var r: u32;
+    r := set_parts(&mut (x.0, (x.1.0, x.1.1)));
+    return (copy r)
+}
+
 fn set_second<T>(x: &mut (u32, T), v: T) -> (result: val T) {
     var old: T;
     old := replace(&mut x.1, move v);

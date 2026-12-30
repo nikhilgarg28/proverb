@@ -1,0 +1,26 @@
+use std::perm::{Asset, Share};
+
+#[derive(Phantom, Copy)]
+struct By<R: ?Discard + Charter> {}
+
+trait CertifyDeed<R: ?Discard + Charter> {
+    #[attr(Erase)] fn observe<key: Asset<R>, stake: R>(
+        share: &Share<R, key, stake>
+    ) -> @(R::valid(stake));
+}
+
+impl<R: ?Discard + Charter> CertifyDeed<R> for By<R> {
+    #[attr(Erase)] fn observe<key: Asset<R>, stake: R>(
+        share: &Share<R, key, stake>
+    ) -> @(R::valid(stake)) {
+        Share::validate(&share)
+    }
+}
+
+fn main() -> u32 {
+    let (key, share) = Share::create(Piece::empty(), Piece::valid_empty());
+    let e: Piece = Piece::empty();
+    let proof = <By<Piece> as CertifyDeed<Piece>>::observe<key, e>(&share);
+    let (other, checked) = Share::create(Piece::empty(), proof);
+    42
+}
