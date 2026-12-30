@@ -993,6 +993,24 @@ fn any_var_in(
     found
 }
 
+/// Whether part of `t` stands for something that has no term
+/// (`KTm.anyUnrepresented`).
+pub fn any_unrepresented(st: &Store, t: TmId) -> bool {
+    fn go(st: &Store, id: Id, seen: &mut proverb_store::fx::FxMap<Id, ()>) -> bool {
+        if seen.insert(id, ()).is_some() {
+            return false;
+        }
+        // `id` may be a shape's node, which has no view as a term
+        if matches!(st.form(id), Some((tag::UNREPRESENTED, _))) {
+            return true;
+        }
+        let mut found = false;
+        st.children(id, &mut |c| found = found || go(st, c, seen));
+        found
+    }
+    go(st, t.0, &mut Default::default())
+}
+
 /// Each variable of `t`, once per occurrence, left to right, and the
 /// number of constants it writes, each occurrence counted (`KTm.vars`,
 /// `KTm.constCount`). Unlike [`any_var`], a part the term shares is walked

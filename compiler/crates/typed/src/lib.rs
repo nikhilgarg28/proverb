@@ -951,12 +951,10 @@ pub enum ExprKind {
     Len {
         base: Box<Expr>,
     },
-    /// `*base`, written or automatic; `via` is the `Deref` member when not
-    /// built in.
-    Deref {
-        base: Box<Expr>,
-        via: Option<Callee>,
-    },
+    /// `x.*`, written or left out before a dot or a bracket: the place
+    /// that this call of `Deref::deref` or `DerefMut::deref_mut` yields
+    /// (`ops.deref`).
+    Deref(Box<Expr>),
     /// A place read by value: every read is marked a move or a copy.
     Use {
         mode: UseMode,

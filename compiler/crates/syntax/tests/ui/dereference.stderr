@@ -1,0 +1,54 @@
+error[P0017]: `.*` is written after the value that it follows
+ --> dereference.prvb:2:15
+  |
+2 |     let old = *n;
+  |               ^ not written so
+help: write `n.*`
+  |
+2 |     let old = n.*;
+
+error[P0010]: write a space after `.*`
+ --> dereference.prvb:3:19
+  |
+3 |     let area = n.**n.*;
+  |                   ^ touches the `.*` before it
+help: write a space
+  |
+3 |     let area = n.* *n.*;
+
+error[P0017]: `.*` is written after the value that it follows
+ --> dereference.prvb:4:18
+  |
+4 |     let field = (*b).x;
+  |                  ^ not written so
+help: write `b.*`
+  |
+4 |     let field = (b.*).x;
+
+error[P0017]: `.*` is written after the value that it follows
+ --> dereference.prvb:5:18
+  |
+5 |     let nested = **b;
+  |                  ^ not written so
+help: write `b.*.*`
+  |
+5 |     let nested = b.*.*;
+
+error[P0017]: `.*` is written after the value that it follows
+  --> dereference.prvb:10:5
+   |
+10 |     *b = Point { x: 1, y: 2 };
+   |     ^ not written so
+help: write `b.*`
+   |
+10 |     b.* = Point { x: 1, y: 2 };
+
+error[P0017]: `.*` is written after the value that it follows
+  --> dereference.prvb:11:5
+   |
+11 |     *b.x += 1;
+   |     ^ not written so
+help: write `b.x.*`
+   |
+11 |     b.x.* += 1;
+

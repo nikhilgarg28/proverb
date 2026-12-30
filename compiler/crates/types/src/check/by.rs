@@ -258,7 +258,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 let (Some(&base), index) = (parts.first(), parts.get(1).copied()) else {
                     return Owes::Nothing;
                 };
-                match self.operand_ty(base).map(|t| self.kind(t)) {
+                // a step before the index leads to what is indexed
+                // (`ops.deref.index`)
+                let indexed = match self.steps.get(&target.index()) {
+                    Some(step) => Some(step.to),
+                    None => self.operand_ty(base),
+                };
+                match indexed.map(|t| self.kind(t)) {
                     Some(Kind::Array(..) | Kind::Slice(_)) => {
                         // `v[..]` is the whole and owes nothing
                         let whole =
@@ -307,7 +313,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     bad.span(),
                     "an operand the proposition cannot name",
                 )
-                .note("a proof given with `by` is of a proposition about the operands, and a call, a block or a dereference through `Deref` is not a value the logic can name")
+                .note("a proof given with `by` is of a proposition about the operands, and a call, a block or what a value leads to is not a value the logic can name")
                 .help("bind it to a local first, `let x = ..;`, and use `x`; or write `by linear`"),
             );
         }
@@ -320,10 +326,17 @@ impl<'c, 'r> Fcx<'c, 'r> {
             K::ProveExpr => return None,
             _ => exprs(target),
         };
+        if self.steps.contains_key(&target.index()) {
+            return operands.first().copied();
+        }
         operands.into_iter().find(|o| !self.named(*o))
     }
 
+    /// The place that a step yields has no name in logic (`ops.deref.index`).
     fn named(&self, n: Node<'r>) -> bool {
+        if self.steps.contains_key(&n.index()) {
+            return false;
+        }
         match n.kind() {
             K::PathExpr | K::Lit => true,
             K::ParenExpr | K::FieldExpr => exprs(n).iter().all(|e| self.named(*e)),

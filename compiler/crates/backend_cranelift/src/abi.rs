@@ -2,6 +2,7 @@ use crate::layout::{Layout, align};
 use cranelift_codegen::ir::{self, AbiParam, ArgumentPurpose, Signature, types};
 use cranelift_codegen::isa::CallConv;
 use proverb_codegen::Result;
+use proverb_codegen::c_call::{self, Convention, Passing};
 use proverb_erase::{Function, Mode, Program, Type, TypeId};
 
 pub(crate) fn scalar(p: &Program, t: TypeId) -> Option<ir::Type> {
@@ -28,13 +29,20 @@ pub(crate) enum Pass {
     Scalar(ir::Type),
     /// A private aggregate argument is a pointer to storage copied on entry.
     Pointer,
-    /// SysV INTEGER eightbytes. All currently modelled runtime fields are integer class.
-    Chunks(usize),
+    /// In C, the address of a copy that the callee may write to.
+    Copy,
+    /// A small struct in C, as words of 8 bytes behind registers that stay
+    /// unused (`c_call::Pass::Words`).
+    Chunks {
+        count: usize,
+        skipped: usize,
+    },
     /// A borrowed slice in C: the address of its elements, then its length as
     /// a `size_t`. Two arguments (`foreign.borrow`), or a struct as the result
     /// (`foreign.borrow.result`).
     ForeignSlice,
-    Stack(u32),
+    /// In C, a copy on the stack.
+    Stack,
     Void,
 }
 #[derive(Clone, Debug)]
@@ -57,7 +65,7 @@ impl Abi {
         params: impl IntoIterator<Item = (Mode, TypeId)>,
         ret: TypeId,
     ) -> Self {
-        let mut sig = Signature::new(CallConv::SystemV);
+        let mut sig = Signature::new(call_conv());
         let result = if p.zero_sized(ret) {
             Pass::Void
         } else {
@@ -97,106 +105,73 @@ impl Abi {
             sret,
         }
     }
-    /// Linux x86-64 SysV ABI for the integer-only current fragment. Large
-    /// aggregates and aggregates which cannot fit wholly in available GPRs go
-    /// on the stack; rolling back register assignment preserves later scalars.
-    /// Zero-sized values have no ABI payload, including explicit trusted bindings.
-    /// A parameter or result is passed as the value C sees for it
+    /// How C calls `f`, or `f` calls C, on this machine ([`Passing`]). A
+    /// parameter or result is passed as the value C sees for it
     /// (`Program::c_value`).
     pub fn c(p: &Program, f: &Function, layouts: &[Layout]) -> Result<Self> {
-        let mut sig = Signature::new(CallConv::SystemV);
-        let aggregate = |t: TypeId| scalar(p, t).is_none();
-        let (_, ret) = p.c_value(f.result);
-        let result = if p.zero_sized(ret) {
-            Pass::Void
-        } else if matches!(p.types[ret.0], Type::Slice(_)) {
-            Pass::ForeignSlice
-        } else if aggregate(ret) {
-            let size = layouts[ret.0].size;
-            if size > 16 {
-                Pass::Pointer
-            } else {
-                Pass::Chunks(size.div_ceil(8) as usize)
-            }
-        } else {
-            Pass::Scalar(scalar(p, ret).unwrap())
+        let convention = Convention::host().ok_or(crate::UNSUPPORTED)?;
+        let mut sig = Signature::new(call_conv());
+        let passing = Passing::new(convention, p, layouts, f);
+        let word = AbiParam::new(types::I64);
+        let ret = p.c_value(f.result).1;
+        let result = match passing.result {
+            c_call::Pass::Void => Pass::Void,
+            c_call::Pass::Scalar => Pass::Scalar(scalar(p, ret).expect("a scalar")),
+            c_call::Pass::Slice => Pass::ForeignSlice,
+            c_call::Pass::Words { count, skipped } => Pass::Chunks { count, skipped },
+            c_call::Pass::Address => Pass::Pointer,
+            c_call::Pass::Stack(_) => unreachable!("a result on the stack"),
         };
         let sret = matches!(result, Pass::Pointer);
-        let mut gprs = usize::from(sret);
-        if sret {
-            sig.params
-                .push(AbiParam::special(types::I64, ArgumentPurpose::StructReturn));
-            // Cranelift returns this address in RAX implicitly for StructReturn;
-            // the CLIF signature itself must have no explicit results.
-        } else {
-            match result {
-                Pass::Scalar(t) => sig.returns.push(AbiParam::new(t)),
-                Pass::Chunks(n) => sig
-                    .returns
-                    .extend((0..n).map(|_| AbiParam::new(types::I64))),
-                Pass::ForeignSlice => sig.returns.extend([AbiParam::new(types::I64); 2]),
-                _ => (),
+        match result {
+            // Cranelift puts this address where the convention wants it, and
+            // returns it in RAX on x86-64. The CLIF signature itself must have
+            // no explicit results.
+            Pass::Pointer => {
+                (sig.params).push(AbiParam::special(types::I64, ArgumentPurpose::StructReturn))
             }
+            Pass::Scalar(t) if convention.extends_results() => {
+                sig.returns.push(extended(p, ret, t, 32));
+            }
+            Pass::Scalar(t) => sig.returns.push(AbiParam::new(t)),
+            Pass::Chunks { count, .. } => sig.returns.extend(vec![word; count]),
+            Pass::ForeignSlice => sig.returns.extend([word; 2]),
+            Pass::Void | Pass::Copy | Pass::Stack => (),
         }
         let mut args = Vec::new();
-        for a in f.c_params() {
-            let t = f.locals[a.local.0].ty;
-            let t = match a.mode {
-                Mode::Value => p.c_value(t).1,
-                _ => t,
-            };
-            // a borrow is an address even if the type has no bytes
-            // (`foreign.borrow`, `foreign.callback`)
-            let lent = a.mode != Mode::Value;
-            let pass = if p.zero_sized(t) && !lent {
-                Pass::Void
-            } else if a.mode != Mode::Value && matches!(p.types[t.0], Type::Slice(_)) {
-                Pass::ForeignSlice
-            } else if a.mode != Mode::Value {
-                Pass::Scalar(types::I64)
-            } else if aggregate(t) {
-                let size = layouts[t.0].size;
-                let n = size.div_ceil(8) as usize;
-                if size <= 16 && gprs + n <= 6 {
-                    Pass::Chunks(n)
-                } else {
-                    Pass::Stack(align(size, 8)?)
-                }
-            } else {
-                Pass::Scalar(scalar(p, t).unwrap())
-            };
-            match pass {
-                Pass::Scalar(c) => {
-                    let param = AbiParam::new(c);
-                    let signed = matches!(p.types[t.0], Type::Integer { signed: true, .. })
-                        && a.mode == Mode::Value;
+        for (a, pass) in f.c_params().iter().zip(passing.args) {
+            let t = c_call::seen(p, a.mode, f.locals[a.local.0].ty);
+            args.push(match pass {
+                c_call::Pass::Void => Pass::Void,
+                c_call::Pass::Scalar if a.mode == Mode::Value => {
+                    let c = scalar(p, t).expect("a scalar");
                     // A full register has nothing to extend, and a symbol
                     // the runtime calls too has one signature.
-                    sig.params.push(if c.bits() >= 64 {
-                        param
-                    } else if signed {
-                        param.sext()
-                    } else {
-                        param.uext()
-                    });
-                    gprs = (gprs + 1).min(6);
+                    sig.params.push(extended(p, t, c, 64));
+                    Pass::Scalar(c)
                 }
-                Pass::Chunks(n) => {
-                    sig.params.extend((0..n).map(|_| AbiParam::new(types::I64)));
-                    gprs += n;
+                c_call::Pass::Scalar => {
+                    sig.params.push(word);
+                    Pass::Scalar(types::I64)
                 }
-                Pass::ForeignSlice => {
-                    sig.params.extend([AbiParam::new(types::I64); 2]);
-                    gprs = (gprs + 2).min(6);
+                c_call::Pass::Slice => {
+                    sig.params.extend([word; 2]);
+                    Pass::ForeignSlice
                 }
-                Pass::Stack(size) => sig.params.push(AbiParam::special(
-                    types::I64,
-                    ArgumentPurpose::StructArgument(size),
-                )),
-                Pass::Void => (),
-                _ => unreachable!(),
-            }
-            args.push(pass);
+                c_call::Pass::Words { count, skipped } => {
+                    sig.params.extend(vec![word; skipped + count]);
+                    Pass::Chunks { count, skipped }
+                }
+                c_call::Pass::Stack(size) => {
+                    let purpose = ArgumentPurpose::StructArgument(align(size, 8)?);
+                    sig.params.push(AbiParam::special(types::I64, purpose));
+                    Pass::Stack
+                }
+                c_call::Pass::Address => {
+                    sig.params.push(word);
+                    Pass::Copy
+                }
+            });
         }
         Ok(Self {
             sig,
@@ -204,5 +179,24 @@ impl Abi {
             result,
             sret,
         })
+    }
+}
+/// How functions call each other on this machine, C's and the program's own.
+pub(crate) fn call_conv() -> CallConv {
+    match Convention::host() {
+        Some(Convention::AppleArm64) => CallConv::AppleAarch64,
+        Some(Convention::X86_64 | Convention::Arm64) | None => CallConv::SystemV,
+    }
+}
+/// A parameter or result of the type `t`, which its giver extends as its sign
+/// says where it has fewer than `bits` bits.
+fn extended(p: &Program, t: TypeId, scalar: ir::Type, bits: u32) -> AbiParam {
+    let param = AbiParam::new(scalar);
+    if scalar.bits() >= bits {
+        param
+    } else if matches!(p.types[t.0], Type::Integer { signed: true, .. }) {
+        param.sext()
+    } else {
+        param.uext()
     }
 }

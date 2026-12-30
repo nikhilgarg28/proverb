@@ -689,7 +689,7 @@ def main (args : List String) : IO UInt32 := do
     let call (actual : Ty) (evidence : List Ev) : Target KTm KTy :=
       { callee := .member "Source" [srcTy] "get" [], types := [actual], evidence }
     for actual in [value, worker] do
-      unless (oracle (refined [])).memberBounds (call actual [srcEv]) == (actual == value) do
+      unless (oracle (refined [])).memberBounds [] (call actual [srcEv]) == (actual == value) do
         IO.println s!"FAIL receiver equality at width {width}"
         bad := bad + 1
     let marked := refined [{ trait := "Marked" }]
@@ -697,7 +697,7 @@ def main (args : List String) : IO UInt32 := do
       [{ name := "mark", ty := srcTy, trait := "Marked", witness := .var "m" }] }
     for (evidence, want) in [([srcEv, .impl "mark" [] [] []], true), ([srcEv], false),
         ([srcEv, workEv], false), ([], false)] do
-      unless (oracle marked).memberBounds (call value evidence) == want do
+      unless (oracle marked).memberBounds [] (call value evidence) == want do
         IO.println s!"FAIL evidence for a default's own requirement at width {width}"
         bad := bad + 1
     let member : FnSig KTm KTy := { typeParams := [{ name := "F", bounds := [
@@ -708,7 +708,7 @@ def main (args : List String) : IO UInt32 := do
       IO.println s!"FAIL member substitution at width {width}"
       bad := bad + 1
     for arg in [proj, .int width true false] do
-      let accepted := (oracle program).proves workEv worker { trait := "Operation", args := [arg] }
+      let accepted := (oracle program).proves [] workEv worker { trait := "Operation", args := [arg] }
       unless accepted == (arg == proj) do
         IO.println s!"FAIL projected method bound at width {width}"
         bad := bad + 1
@@ -764,6 +764,27 @@ def main (args : List String) : IO UInt32 := do
   let nat := KTm.const "Nat" []
   let natTy : Ty := .logical (.ty nat) .plain
   let natEq (a b : KTm) := KTm.app (.app (.app (.const "Eq" [1]) nat) a) b
+  -- The types in evidence are read under the context of the use
+  -- (`core.level.check`), also where they are arguments of an implementation.
+  let ofParam : Impl := { name := "all", ty := .param "T", trait := "Marked", witness := .var "m", typeParams := [{ name := "T" }] }
+  let naming : Ev := .impl "all" [.logical (.ty (natEq (.var "k") (.var "k"))) .plain] [] []
+  let used := { P with impls := [ofParam] }
+  unless evidenceLevelsOk used [("k", .ty nat)] naming && !evidenceLevelsOk used [] naming do
+    IO.println "FAIL evidence that names a logical parameter of its use"
+    bad := bad + 1
+  -- What holds a function pointer has no snapshot type either, and its other
+  -- parts keep their levels.
+  let callback : Ty := .fnPtr [.val] [.bool] .bool
+  let large : Ty := .logical (.ty (.sort 1)) .plain
+  for (name, T, want) in [("a function pointer", callback, true),
+      ("a tuple with one", .tuple [callback, .bool], true),
+      ("an array of them", .array callback (.lit 2), true),
+      ("a tuple with one in a part", .tuple [.tuple [], .tuple [callback, natTy]], true),
+      ("one beside a large type", .tuple [callback, large], false),
+      ("a tuple with a large type", .tuple [.bool, large], false)] do
+    unless levelsOk P [] [{ name := "T" }] [T] == want do
+      IO.println s!"FAIL the level of {name}"
+      bad := bad + 1
   let pairTy : Ty := .named "Pair" [] [] []
   let P := { P with
     enums := [{ name := "Opt", variants := [("None", []), ("Some", [natTy])] }]
