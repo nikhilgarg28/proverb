@@ -542,7 +542,7 @@ logic fn keeps_rest(
         List::Nil => {
             let z: @(length(rest) === 0) = _;
             let no: @(Impossible) = _;
-            _
+            unreachable(_)
         },
         List::Cons(c, more) => end_keeps(x, c, take_list(k, more), e),
     }
