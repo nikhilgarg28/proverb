@@ -75,9 +75,15 @@ fn source_error(error: &SourceError, at: Node<'_>, tree: &Tree, text: &SourceTex
             Mode::Shr => "&",
             Mode::Mut => "&mut ",
         };
-        let (arguments, key) = match indexed {
-            true => ("<..>", " `using<k>` gives a block's key a name."),
-            false => ("", ""),
+        // The message writes a key by the name of what holds it, which the
+        // closure can't write.
+        let (ty, arguments, key) = match indexed {
+            true => (
+                ty.split_once('<').map_or(&**ty, |(head, _)| head),
+                "<..>",
+                " `using<k>` gives a block's key a name.",
+            ),
+            false => (&**ty, "", ""),
         };
         return d.help(format!(
             "A closure uses only what it lists. Write `needs({mode}{ty}{arguments})` after its parameters, and braces around its body.{key}"
