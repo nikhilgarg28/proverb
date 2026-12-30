@@ -3566,18 +3566,6 @@ fn associated_classes(
     out
 }
 
-/// The implicit declarations of a logical data type (types.logical.size).
-/// Reserve exactly the equations it has, so unrelated prefixes stay usable.
-fn size_member(adt: &AdtSig, name: &str) -> bool {
-    adt.logical
-        && (name == "size_by"
-            || (name == "size" && adt.generics.is_empty())
-            || name.strip_prefix("size_eq_").is_some_and(|variant| {
-                adt.variants.iter().any(|v| v.name == variant)
-                    || (adt.kind == AdtKind::Struct && variant == adt.name)
-            }))
-}
-
 /// Two own members of a type with one name: an error at the later
 /// (`mod.method.clash`). A type's own members are the methods and constants
 /// of its `impl` blocks in the module that declares it, traits' included.
@@ -3620,21 +3608,6 @@ fn own_clashes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
                 ("constant", c.name.as_str(), imp.file, span)
             });
             for member @ (what, name, file, span) in methods.chain(constants) {
-                if sigs.adts.get(adt).is_some_and(|a| size_member(a, name)) {
-                    out.push((
-                        file,
-                        Diagnostic::new(
-                            codes::METHOD_CLASH,
-                            format!(
-                                "`{}` already has a logical size declaration named `{name}`",
-                                world.item(*adt).name
-                            ),
-                            span,
-                            "this declaration is supplied by the compiler",
-                        ),
-                    ));
-                    continue;
-                }
                 // a variant is named as the constant is, `Level::Low`
                 if what == "constant"
                     && let Some(a) = sigs.adts.get(adt)

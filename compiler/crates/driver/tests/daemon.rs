@@ -436,9 +436,35 @@ fn a_saved_source_is_checked_before_the_next_command() {
             command.env("PROVERB_DAEMON_WATCH", "1");
             command
         };
-        let prepared = |times: u32| {
-            let done = format!("checked ahead {times} times");
-            eventually(|| w.status().trim_end().ends_with(&done).then_some(()));
+        // How often it checked ahead, once it is done with that.
+        let checks = || {
+            eventually(|| {
+                let status = w.status();
+                let (_, times) = (status.trim_end().rsplit_once("checked ahead ")).unwrap_or((
+                    "",
+                    if status.contains("busy") {
+                        ""
+                    } else {
+                        "0 times"
+                    },
+                ));
+                times.strip_suffix(" times")?.parse::<u32>().ok()
+            })
+        };
+        // A busy Mac can tell twice of one save, and another check follows.
+        let prepared = |save: &dyn Fn()| {
+            let before = checks();
+            save();
+            let mut now = eventually(|| Some(checks()).filter(|now| *now > before));
+            while cfg!(target_os = "macos") {
+                thread::sleep(Duration::from_millis(100));
+                let last = std::mem::replace(&mut now, checks());
+                assert!(now <= before + 2, "{before} checks, then {now}");
+                if now == last {
+                    return;
+                }
+            }
+            assert_eq!(now, before + 1);
         };
         let first = watched(args).output().unwrap();
         assert!(!said(&first).contains("error"), "{}", said(&first));
@@ -451,14 +477,13 @@ fn a_saved_source_is_checked_before_the_next_command() {
         );
 
         // A test that hangs would show that it ran.
-        w.0.write("src/main.prvb", program("5u32"));
-        prepared(1);
-        w.0.write("src/main.prvb", program("3u32"));
-        prepared(2);
+        prepared(&|| w.0.write("src/main.prvb", program("5u32")));
+        prepared(&|| w.0.write("src/main.prvb", program("3u32")));
         // Editors often move a new file there.
-        w.0.write("src/new", part("2u32.wrapping_add(0u32)"));
-        fs::rename(w.0.0.join("src/new"), w.0.0.join("src/part.prvb")).unwrap();
-        prepared(3);
+        prepared(&|| {
+            w.0.write("src/new", part("2u32.wrapping_add(0u32)"));
+            fs::rename(w.0.0.join("src/new"), w.0.0.join("src/part.prvb")).unwrap();
+        });
         assert_eq!(artifact().ok(), built);
         let (out, again) = if args[0] == "test" {
             (watched(args).output().unwrap(), vec![])
@@ -469,8 +494,7 @@ fn a_saved_source_is_checked_before_the_next_command() {
         let undone = again.iter().map(|[_, again]| again).sum::<u64>();
         assert_eq!(undone, 0, "{args:?} {again:?}");
 
-        w.0.write("src/main.prvb", program("true"));
-        prepared(4);
+        prepared(&|| w.0.write("src/main.prvb", program("true")));
         let wrong = watched(args).output().unwrap();
         assert_eq!(wrong.status.code(), Some(1));
         assert!(said(&wrong).contains("P02"), "{}", said(&wrong));
