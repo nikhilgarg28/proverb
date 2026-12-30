@@ -10,7 +10,6 @@ use crate::items::{Reader, Sigs};
 use crate::record::{Dep, unrecorded};
 use crate::ty::FastMap;
 use proverb_resolve::ItemId;
-use proverb_syntax::hash::FastSet;
 use std::sync::{Arc, OnceLock};
 
 type Result<T> = std::result::Result<T, String>;
@@ -39,19 +38,21 @@ struct Node {
     declaration: Result<Declaration>,
     /// the declarations it names
     needs: Vec<ItemId>,
-    closure: OnceLock<Closure>,
+    closure: OnceLock<Arc<Closure>>,
     /// that it is well formed, where all it needs is represented
     formed: OnceLock<Result<()>>,
 }
 
-/// Every declaration a query that starts at one of them can come to.
+/// Every declaration a query that starts at one of them can come to. Those
+/// that need each other share it.
 struct Closure {
-    /// that all of them are represented and well formed
-    verdict: Result<()>,
-    /// What the declarations and the verdict depend on. The revision of a
-    /// declaration covers those it names, and that of a trait's set of
-    /// implementations covers each of them, so these are the declaration
-    /// itself and the traits with their sets.
+    /// that all of them are represented and well formed, or the first that
+    /// is not
+    verdict: std::result::Result<(), (ItemId, String)>,
+    /// What the declarations and the verdict depend on, beside the
+    /// declaration that the query starts at. The revision of a declaration
+    /// covers those it names, and that of a trait's set of implementations
+    /// covers each of them, so these are the traits with their sets.
     reads: Arc<[Dep]>,
 }
 
@@ -161,74 +162,142 @@ impl Catalog {
             // one that asks depends on the closure's own list
             let closure = unrecorded(|| {
                 let node = self.node(reader, sigs, id);
-                node.closure.get_or_init(|| self.close(reader, sigs, id))
+                match node.closure.get() {
+                    Some(known) => known,
+                    None => self.close(reader, sigs, id),
+                }
             });
+            crate::record::record(Dep::Item(id));
             crate::record::replay(&closure.reads);
-            closure.verdict.clone()?;
+            closure.verdict.clone().map_err(|(_, e)| e)?;
         }
         Ok(())
     }
 
-    fn close(&self, reader: &Reader<'_>, sigs: &Sigs, id: ItemId) -> Closure {
-        self.walk(reader, sigs, id, true)
-            // What a walk that ends early has read depends on where it ends,
-            // and so on the closures known by then, which differ from run to
-            // run. Without them it is always the same.
-            .or_else(|| self.walk(reader, sigs, id, false))
-            .expect("a walk that reuses nothing always ends in a closure")
-    }
-
-    /// The closure of `id`. With `reuse`, a closure without error that is
-    /// known already stands for all that its declaration comes to: many
-    /// declarations come to the same large traits. Then `None` says that a
-    /// declaration is not represented.
-    fn walk(&self, reader: &Reader<'_>, sigs: &Sigs, id: ItemId, reuse: bool) -> Option<Closure> {
-        let is_trait = |id: &ItemId| sigs.traits.contains_key(id);
-        // whether a struct's or enum's values can be dropped in part, and
-        // the sets of traits in error
-        let mut reads = vec![Dep::Item(id)];
-        reads.extend(sigs.drop_trait.map(Dep::ImplsOfTrait));
-        let mut reached = vec![id];
-        let mut seen = FastSet::from_iter([id]);
-        let mut walked = vec![];
-        let mut represented = Ok(());
-        let mut next = 0;
-        while let Some(&at) = reached.get(next) {
-            next += 1;
-            let node = self.node(reader, sigs, at);
-            if reuse
-                && let Some(known) = node.closure.get()
-                && known.verdict.is_ok()
-            {
-                // the revision of a struct or enum is covered, as below
-                let own = Dep::Item(at);
-                let covered = |d: &&Dep| **d != own || is_trait(&at);
-                reads.extend(known.reads.iter().filter(covered).copied());
+    /// The closure of `root`. A trait needs each type that implements it, and
+    /// most types need some trait, so most declarations of a package need
+    /// each other, and a walk of its own for each would cost their square.
+    /// Declarations that need each other have one closure: this finds these
+    /// groups (Tarjan's algorithm), each after those that it needs.
+    fn close(&self, reader: &Reader<'_>, sigs: &Sigs, root: ItemId) -> &Arc<Closure> {
+        /// a declaration whose needs are being followed
+        struct Visit<'a> {
+            id: ItemId,
+            node: &'a Node,
+            next: usize,
+            /// its place on `open`
+            at: usize,
+            /// the lowest place on `open` that it is known to come to
+            low: usize,
+        }
+        let mut visits: Vec<Visit> = vec![];
+        // the declarations reached whose group is not complete
+        let mut open: Vec<(ItemId, &Node)> = vec![];
+        let mut places: FastMap<ItemId, usize> = FastMap::default();
+        let mut enter = Some(root);
+        loop {
+            if let Some(id) = enter.take() {
+                let node = self.node(reader, sigs, id);
+                let at = open.len();
+                places.insert(id, at);
+                open.push((id, node));
+                visits.push(Visit {
+                    id,
+                    node,
+                    next: 0,
+                    at,
+                    low: at,
+                });
+            }
+            let visit = visits.last_mut().expect("the root is visited last");
+            if let Some(&need) = visit.node.needs.get(visit.next) {
+                visit.next += 1;
+                if self.node(reader, sigs, need).closure.get().is_some() {
+                    continue;
+                }
+                match places.get(&need) {
+                    Some(&place) => visit.low = visit.low.min(place),
+                    None => enter = Some(need),
+                }
                 continue;
             }
-            walked.push(at);
-            if let Err(e) = &node.declaration {
-                if reuse {
-                    return None;
+            let Visit {
+                id, node, at, low, ..
+            } = visits.pop().expect("just seen");
+            if low == at {
+                let mut group = open.split_off(at);
+                group.sort_unstable_by_key(|(id, _)| *id);
+                let closure = Arc::new(self.close_group(reader, sigs, &group));
+                for (_, node) in group {
+                    // another thread may have found the same
+                    let _ = node.closure.set(closure.clone());
                 }
-                represented = Err(e.clone());
-                break;
             }
-            reached.extend(node.needs.iter().filter(|id| seen.insert(**id)));
+            match visits.last_mut() {
+                Some(outer) => outer.low = outer.low.min(low),
+                None => {
+                    debug_assert_eq!(id, root);
+                    return node.closure.get().expect("the root's group is complete");
+                }
+            }
         }
-        for &id in walked.iter().filter(|id| is_trait(id)) {
+    }
+
+    /// The closure of declarations that need each other, in order, where
+    /// that of every other declaration they need is known.
+    fn close_group(&self, reader: &Reader<'_>, sigs: &Sigs, group: &[(ItemId, &Node)]) -> Closure {
+        let mut needed: Vec<&Arc<Closure>> = vec![];
+        for need in group.iter().flat_map(|(_, node)| &node.needs) {
+            // one of the group has none yet, unless another thread found it
+            if let Some(known) = self.node(reader, sigs, *need).closure.get() {
+                needed.push(known);
+            }
+        }
+        needed.sort_unstable_by_key(|c| Arc::as_ptr(c));
+        needed.dedup_by_key(|c| Arc::as_ptr(c));
+
+        let own = group
+            .iter()
+            .filter_map(|(id, node)| Some((*id, node.declaration.as_ref().err()?.clone())));
+        let theirs = needed.iter().filter_map(|c| c.verdict.clone().err());
+        // of several errors always the same one, however the walk went
+        let verdict = match own.chain(theirs).min() {
+            Some(error) => Err(error),
+            None => {
+                let ids: Vec<ItemId> = group.iter().map(|(id, _)| *id).collect();
+                self.check(sigs, &ids).map_err(|e| (ids[0], e))
+            }
+        };
+
+        let mut lists: Vec<&Arc<[Dep]>> = needed.iter().map(|c| &c.reads).collect();
+        lists.sort_unstable_by_key(|l| l.as_ptr());
+        lists.dedup_by_key(|l| l.as_ptr());
+        let mut traits = group
+            .iter()
+            .map(|(id, _)| *id)
+            .filter(|id| sigs.traits.contains_key(id))
+            .peekable();
+        if let ([one], None) = (&lists[..], traits.peek()) {
+            let reads = Arc::clone(one);
+            return Closure { verdict, reads };
+        }
+        // whether a struct's or enum's values can be dropped in part, and
+        // the sets of traits in error
+        let mut reads = Vec::from_iter(sigs.drop_trait.map(Dep::ImplsOfTrait));
+        for id in traits {
             reads.extend([Dep::Item(id), Dep::Derived(0), Dep::Derived(1)]);
             // every type has a model, whatever implements the trait
             if Some(id) != sigs.model_trait {
                 reads.push(Dep::ImplsOfTrait(id));
             }
         }
+        reads.extend(lists.iter().flat_map(|l| l.iter().copied()));
         reads.sort_unstable();
         reads.dedup();
-        Some(Closure {
-            verdict: represented.and_then(|()| self.check(sigs, &walked)),
+        Closure {
+            verdict,
             reads: reads.into(),
-        })
+        }
     }
 
     /// Check declarations that are all represented, with all they need among
