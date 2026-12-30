@@ -2,7 +2,6 @@
 
 use foundation::corp::atomic::{Atom, bare_may, begin, begins, ends, finish};
 use foundation::corp::{
-    Corp,
     Holding,
     exchanges,
     exchanges_equal,
@@ -423,7 +422,7 @@ pub fn end_word<a: Loc>(
     needs(at: @(p.loc() === a))
 {
     let ok = word_ends(a, p.loc(), at);
-    let (d, y, _v, got) # (came, seen) =
+    let (_d, y, _v, got) # (came, seen) =
         finish<
             u32,
             Latch,

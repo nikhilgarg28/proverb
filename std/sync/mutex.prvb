@@ -4,8 +4,13 @@
 // A `Mutex<T>` is a handle to a block from `Malloc` that holds a `T` and a
 // lock. A thread that finds the lock taken sleeps until it is woken.
 
+use foundation::marker::OneThread;
 use std::alloc::Malloc;
-use std::perm::Heap;
+use std::lifetime::{Alive, Dead, During, Lifetime, RefMut};
+use std::logical::ModelOf;
+use std::marker::Phantom;
+use std::perm::{Fungible, Heap};
+use std::thread::Suspend;
 
 // Linear until `Drop` may take `needs` (RFC 0049).
 #[derive(!Discard)]
@@ -18,14 +23,76 @@ impl<T: ?Discard> Mutex<T> {
     // back.
     pub fn new(value: T) -> (r: Result<Mutex<T>, T>) needs(&Heap, m: &mut Malloc);
 
-    // For trials: puts `value` in and gives what was there.
-    pub fn replace(&self, value: T) -> T needs(&mut Suspend, &Deadlock);
+    // Takes the lock for a `using` block, waiting for it if it has to
+    // (`std.lock.block`). Nothing in the block can wait. Every way out of the
+    // block frees the lock.
+    pub fn lock(&self) -> (scope: &Locking<T>);
 
     // Ends the lock and gives its value. Nobody can have it borrowed.
     pub fn into_inner(self) -> T needs(&Heap, m: &mut Malloc);
 }
 
-impl Mutex<u64> {
-    // For trials: adds `n` to the number under the lock.
-    pub fn add(&self, n: u64) needs(&mut Suspend, &Deadlock);
+// What a block of `lock` is entered with.
+#[derive(!Discard)]
+pub struct Locking<T: ?Discard> {
+    ..,
+}
+
+// The right to free the lock, which the block keeps for its end.
+#[derive(!Discard)]
+pub struct Unlock<T: ?Discard> {
+    ..,
+}
+
+// The block that has it holds the lock of a `Mutex<A>` (`std.lock.order`). It
+// stays on its thread and goes back when the block ends.
+#[derive(Phantom, !Discard)]
+pub struct Locked<A: ?Discard> {
+    _stays: OneThread,
+}
+
+impl<A: ?Discard> Fungible for Locked<A> {
+    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b));
+}
+
+impl<T: ?Discard> During for Locking<T> {
+    type Key = Lifetime;
+
+    type Inside<k: Lifetime> = RefMut<k, T>;
+
+    type Body = Locked<T>;
+
+    type Needs = ();
+
+    type NeedsMut = ();
+
+    type Holds = Suspend;
+
+    type Kept = Unlock<T>;
+
+    logic fn entered<k: Lifetime>(_s: ModelOf<Self>, _x: ModelOf<RefMut<k, T>>) -> Prop {
+        true
+    }
+
+    logic fn kept(s: ModelOf<Self>, v: ModelOf<Unlock<T>>) -> Prop;
+
+    fn enter<k: Lifetime>(&self) -> (x: RefMut<k, T>, kept: Unlock<T>)
+        needs(&Alive<k>, &(), &mut (), &mut Suspend)
+        gives(
+            Locked<T>,
+            @(
+                Self::entered<{ k }>(self, x)
+            ),
+            @(Self::kept(self, kept)),
+        );
+
+    fn exit<k: Lifetime>(&self, kept: Unlock<T>)
+        needs(
+            held: Locked<T>,
+            @Dead(k),
+            fits: @(Self::kept(self, kept)),
+            &(),
+            &mut (),
+            &mut Suspend,
+        );
 }

@@ -78,6 +78,13 @@ impl Deadlock {
     pub fn duplicate(&mut self) -> Self;
 }
 
+// The right to wait, for std's own locks. A lock that is held only by blocks
+// (`std.lock.order`) is waited for by somebody who has only locks that come
+// before it, so no circle of threads can form.
+#[attr(Erase)]
+pub(crate) trusted "Whoever waits for a lock of std in a block holds only locks that come before it"
+fn in_order() -> Deadlock;
+
 // What a thread runs, once. It is given the thread's own `Current` and its
 // right to wait.
 pub trait Job {

@@ -6,7 +6,6 @@ use foundation::corp::atomic::{
     Acquire,
     Atom,
     Release,
-    StepOrder,
     acquired,
     step_from,
     step_from_of,
@@ -45,7 +44,6 @@ use foundation::mem::{Loc, Ptr, layout_size};
 use foundation::perm::Charter;
 use foundation::typed::{Word, copyable};
 use std::heap::{HeapStake, may_more, shared_cell, shared_steps};
-use std::marker::Logical;
 use std::perm::Heap;
 use std::sync::housing::{full, full_far, full_fits, spot, value_at};
 use std::sync::latched::{Latch, latch, Latched, key, open_word};

@@ -5,10 +5,11 @@
 use foundation::corp::{
     Born,
     Claim,
-    Corp,
+    Holding,
     State,
     adopt,
     claim as claim_of,
+    exchanges_equal,
     holding,
     offset,
     release,
@@ -27,8 +28,8 @@ use foundation::mem::{
     layout_size,
     size_of,
 };
-use foundation::perm::Charter;
 use std::alloc::{Allocator, Malloc, Raw, SYS};
+use std::lifetime::{Alive, Lifetime, RefMut, lend_exclusive};
 use std::perm::Heap;
 use std::sync::housing::{
     front,
@@ -57,6 +58,7 @@ use std::sync::locking::half;
 use std::sync::making::{begin_word, end_word, put_value, take_value, tie_lock, untie_lock};
 use std::sync::tying::lock_clean;
 use std::sync::moving::{born, divide, loose, unite};
+use std::thread::in_order;
 
 // What is left of the block beside the word and the value.
 pub struct Spare<T: ?Discard> {
@@ -84,11 +86,9 @@ logic fn sizes<T: ?Discard>(a: Loc, n: Nat, al: Nat) -> Prop {
         && layout_align<u32>() <= al
 }
 
+// What a lock at `a` that guards a `T` owns.
 #[derive(!Discard)]
-pub struct Lock<T: ?Discard> {
-    ptr: Ptr<u32>,
-    a: Loc,
-    at: @(ptr.loc() === a),
+pub struct Owned<T: ?Discard, a: Loc> {
     n: Nat,
     al: Nat,
     half: Claim<Latched, Loc, Half<T>, a>,
@@ -96,6 +96,14 @@ pub struct Lock<T: ?Discard> {
     len: @(spare.state.n === n),
     align: @(spare.state.al === al),
     born: Born<Latched, a, n, al, SYS>,
+}
+
+#[derive(!Discard)]
+pub struct Lock<T: ?Discard> {
+    pub ptr: Ptr<u32>,
+    pub a: Loc,
+    pub at: @(ptr.loc() === a),
+    pub owned: Owned<T, a>,
 }
 
 fn front_of<T: ?Discard>() -> (n: usize) gives(@(n === front<T>())) {
@@ -222,19 +230,74 @@ logic fn stake_here<T: ?Discard>(
     trans(g, congr(f, |q: Nat| part(spare<T>(a, n, q))))
 }
 
-fn replace_in<T: ?Discard, a: Loc>(
-    p: Ptr<u32>,
-    mine: &Claim<Latched, Loc, Half<T>, a>,
-    left: &Claim<Latched, Loc, Spare<T>, a>,
-    value: T,
-) -> T
-    needs(at: @(p.loc() === a), &mut Suspend, &Deadlock)
+// Takes the lock, waiting for it if it has to, and lends the value for `k`,
+// which has to be over when the lock is freed.
+pub fn hold<T: ?Discard, a: Loc, k: Lifetime>(p: Ptr<u32>, own: &Owned<T, a>) -> (
+    x: RefMut<k, T>,
+    key: Claim<Latched, Loc, Full<T>, a>,
+)
+    needs(at: @(p.loc() === a), &mut Suspend, &Alive<k>)
 {
-    let mut k = take<T, a>(p, &mine);
-    let v = value_ptr<T, a>(p, &left);
-    let old = std::mem::replace(&mut value_of_mut<T, a>(v, &mut k), value);
-    give_back<T, a>(p, &mine, k);
-    old
+    let _order = in_order();
+    let mut key = take<T, a>(p, &own.half);
+    let v = value_ptr<T, a>(p, &own.spare);
+    let x = lend_exclusive<k, T>(&mut value_of_mut<T, a>(v, &mut key));
+    (x, key)
+}
+
+// The same right, for the place `a` that `b` is.
+logic fn same_key<T: ?Discard>(a: Loc, b: Loc, x: Snap<T>, is: @(b === a)) -> @(
+    key(spot<T>(b), full<T>(b, x)) === key(spot<T>(a), full<T>(a, x))
+) {
+    congr(is, |q: Loc| key(spot<T>(q), full<T>(q, x)))
+}
+
+// Frees the lock.
+pub fn free<T: ?Discard, a: Loc, b: Loc>(
+    p: Ptr<u32>,
+    own: &Owned<T, a>,
+    claim: Claim<Latched, Loc, Full<T>, b>,
+)
+    needs(at: @(p.loc() === a), is: @(b === a))
+{
+    let x = claim.state.value;
+    let there: @(b === a) = is;
+    let zero: @(a.addr().off === 0 && layout_size<T>() !== 0) = valid(&own.half);
+    let good: @(Full::holds(full_of<T>(x), a)) = {
+        let z: @(a.addr().off === 0) = _;
+        z
+    };
+    let h =
+        holding<
+            Latch,
+            Latched,
+            Loc,
+            Full<T>,
+            { key(spot<T>(b), full<T>(b, x)) },
+            b,
+        >(claim);
+    let h =
+        Holding::exchange(
+            h,
+            key(spot<T>(a), full<T>(a, x)),
+            exchanges_equal<Latched>(
+                key(spot<T>(b), full<T>(b, x)),
+                key(spot<T>(a), full<T>(a, x)),
+                same_key<T>(a, b, x, there),
+            ),
+        );
+    let claim =
+        claim_of<
+            Latch,
+            Latched,
+            Loc,
+            Full<T>,
+            {
+                key(spot<T>(a), full<T>(a, x))
+            },
+            a,
+        >(h, full_of<T>(x));
+    give_back<T, a>(p, &own.half, claim);
 }
 
 impl<T: ?Discard> Lock<T> {
@@ -312,106 +375,80 @@ impl<T: ?Discard> Lock<T> {
                 let is: @(spare.state === spare_of<T>(n, al)) = _;
                 let len: @(spare.state.n === n) = congr(is, |q: Snap<Spare<T>>| q.n);
                 let align: @(spare.state.al === al) = congr(is, |q: Snap<Spare<T>>| q.al);
-                Result::Ok(Lock { ptr: p, a, at, n, al, half, spare, len, align, born })
+                Result::Ok(
+                    Lock { ptr: p, a, at, owned: Owned { n, al, half, spare, len, align, born } },
+                )
             },
         }
     }
-
-    // For trials: puts `value` in and gives what was there.
-    pub fn replace(&self, value: T) -> T needs(&mut Suspend, &Deadlock) {
-        replace_in(self.ptr, &self.half, &self.spare, value) # (self.at, _, _)
-    }
-
-    // Ends the lock and gives its value. Nobody can have it borrowed.
-    pub fn into_inner(self) -> T needs(&Heap, m: &mut Malloc) {
-        let id = Malloc::id_is();
-        let Lock { ptr: p, a, at, n, al, half: mine, spare: left, len, align, born } = self;
-        let k = loop {
-            match try_take<T, a>(p, &mine, 1) {
-                Option::Some(c) => break c,
-                Option::None => {},
-            }
-        };
-        let held: @(a.addr().off === 0 && layout_size<T>() !== 0) = valid(&mine);
-        let zero: @(a.addr().off === 0) = _;
-        let good: @(Spare::holds(left.state, a)) = valid(&left);
-        let g: @(sizes<T>(a, n, al)) = sizes_here<T>(a, left.state, n, al, len, align, good);
-        let same = stake_here<T>(a, left.state, n, al, len, align);
-        let f: @(unfold!(sizes<T>(a, n, al))) = g;
-        let was = k.state.value;
-        let v = value_ptr<T, a>(p, &left);
-        let h =
-            holding<
-                Latch,
-                Latched,
-                Loc,
-                Half<T>,
-                {
-                    half(spot<T>(a))
-                },
-                a,
-            >(mine);
-        let k =
-            holding<
-                Latch,
-                Latched,
-                Loc,
-                Full<T>,
-                {
-                    key(spot<T>(a), full<T>(a, was))
-                },
-                a,
-            >(k);
-        let rest =
-            holding<
-                Latch,
-                Latched,
-                Loc,
-                Spare<T>,
-                {
-                    part(spare<T>(a, n, al))
-                },
-                a,
-            >(left);
-        let (word, place) = untie_lock<T, a>(h, was, k);
-        let word = end_word<a>(p, word);
-        let (value, place) = take_value<T, a>(v, was, place);
-        let h = unite<T, a, n, al>(word, place, rest);
-        let clean = lock_clean(a.addr().blk, n, al);
-        let fresh = release(born, h);
-        let b: Ptr<u8> = p.cast();
-        let there: @(b.loc() === a) = {
-            let c: @(b.loc() === p.loc()) = _;
-            trans(c, at)
-        };
-        let some: @(n > 0) = _;
-        let raw: Raw<a, n> = Raw::adopt<al, SYS>(b);
-        m.free(raw);
-        value
-    }
 }
 
-impl Lock<u64> {
-    // For trials: adds `n` to the number under the lock.
-    pub fn add(&self, n: u64) needs(&mut Suspend, &Deadlock) {
-        add_in(self.ptr, &self.half, &self.spare, n) # (self.at, _, _)
-    }
-}
-
-fn add_in<a: Loc>(
-    p: Ptr<u32>,
-    mine: &Claim<Latched, Loc, Half<u64>, a>,
-    left: &Claim<Latched, Loc, Spare<u64>, a>,
-    n: u64,
-)
-    needs(at: @(p.loc() === a), &mut Suspend, &Deadlock)
+// Ends the lock at `a` and gives its value. Nobody can have it borrowed.
+pub fn end<T: ?Discard, a: Loc>(p: Ptr<u32>, own: Owned<T, a>) -> T
+    needs(at: @(p.loc() === a), &Heap, m: &mut Malloc)
 {
-    let mut k = take<u64, a>(p, &mine);
-    let v = value_ptr<u64, a>(p, &left);
-    bump(&mut value_of_mut<u64, a>(v, &mut k), n);
-    give_back<u64, a>(p, &mine, k);
-}
-
-fn bump(x: &mut u64, n: u64) {
-    x = x.wrapping_add(n);
+    let id = Malloc::id_is();
+    let Owned { n, al, half: mine, spare: left, len, align, born } = own;
+    let k = loop {
+        match try_take<T, a>(p, &mine, 1) {
+            Option::Some(c) => break c,
+            Option::None => {},
+        }
+    };
+    let held: @(a.addr().off === 0 && layout_size<T>() !== 0) = valid(&mine);
+    let zero: @(a.addr().off === 0) = _;
+    let good: @(Spare::holds(left.state, a)) = valid(&left);
+    let g: @(sizes<T>(a, n, al)) = sizes_here<T>(a, left.state, n, al, len, align, good);
+    let same = stake_here<T>(a, left.state, n, al, len, align);
+    let f: @(unfold!(sizes<T>(a, n, al))) = g;
+    let was = k.state.value;
+    let v = value_ptr<T, a>(p, &left);
+    let h =
+        holding<
+            Latch,
+            Latched,
+            Loc,
+            Half<T>,
+            {
+                half(spot<T>(a))
+            },
+            a,
+        >(mine);
+    let k =
+        holding<
+            Latch,
+            Latched,
+            Loc,
+            Full<T>,
+            {
+                key(spot<T>(a), full<T>(a, was))
+            },
+            a,
+        >(k);
+    let rest =
+        holding<
+            Latch,
+            Latched,
+            Loc,
+            Spare<T>,
+            {
+                part(spare<T>(a, n, al))
+            },
+            a,
+        >(left);
+    let (word, place) = untie_lock<T, a>(h, was, k);
+    let word = end_word<a>(p, word);
+    let (value, place) = take_value<T, a>(v, was, place);
+    let h = unite<T, a, n, al>(word, place, rest);
+    let clean = lock_clean(a.addr().blk, n, al);
+    let fresh = release(born, h);
+    let b: Ptr<u8> = p.cast();
+    let there: @(b.loc() === a) = {
+        let c: @(b.loc() === p.loc()) = _;
+        trans(c, at)
+    };
+    let some: @(n > 0) = _;
+    let raw: Raw<a, n> = Raw::adopt<al, SYS>(b);
+    m.free(raw);
+    value
 }

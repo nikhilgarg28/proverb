@@ -105,7 +105,8 @@ fn lend_shared<k: Lifetime, T: ?Discard + ?Send>(place: &T) -> (reference: Ref<k
     needs(&Alive<k>)
     gives(@(reference === place));
 
-trusted "Lend held borrows the place exclusively for a lifetime that ends before the hold"
+// A lock (`std.sync`) lends its value with it for the time of a block.
+pub(crate) trusted "Lend held borrows the place exclusively for a lifetime that ends before the hold"
 fn lend_exclusive<k: Lifetime, T: ?Discard + ?Send>(place: &mut T) -> (reference: RefMut<k, T>)
     needs(&Alive<k>)
     gives(@(reference === place));
@@ -203,11 +204,7 @@ pub trait Scope: ?Send {
 
     fn enter(&self) -> (
         k: Self::Key,
-        x: Self::Inside<
-            {
-                k
-            },
-        >,
+        x: Self::Inside<{ k }>,
     )
         needs(&Self::Needs, &mut Self::NeedsMut, &mut Self::Holds)
         gives(
@@ -277,11 +274,7 @@ pub trait ScopeMut: ?Send {
 
     fn enter(&mut self) -> (
         k: Self::Key,
-        x: Self::Inside<
-            {
-                k
-            },
-        >,
+        x: Self::Inside<{ k }>,
     )
         needs(&Self::Needs, &mut Self::NeedsMut, &mut Self::Holds)
         gives(
@@ -571,7 +564,8 @@ impl<T: ?Discard + ?Send> During for Lending<T> {
         needs(&Alive<k>, &(), &mut (), &mut ())
         gives((), @(x === self.value), @(Self::kept(self, kept)));
 
-    fn exit<k: Lifetime>(&self, kept: ()) needs((), @Dead(k), @(Self::kept(self, kept)), &(), &mut (), &mut ());
+    fn exit<k: Lifetime>(&self, kept: ())
+        needs((), @Dead(k), @(Self::kept(self, kept)), &(), &mut (), &mut ());
 }
 
 // The same of a place held exclusively.

@@ -3,7 +3,6 @@
 
 use foundation::bytes::Addr;
 use foundation::corp::{Corp, within, within_frame};
-use foundation::corp::atomic::{ends};
 use foundation::logical::{Nat, Snap, congr, sym, to_nat, trans};
 use foundation::mem::{
     is_pow2,
