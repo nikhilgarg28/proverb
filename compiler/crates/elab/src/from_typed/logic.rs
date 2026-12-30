@@ -6751,10 +6751,10 @@ impl Types<'_> {
     /// fields, those of each variant of an enum.
     fn field_types(&self, name: &str) -> Vec<Vec<&c::Ty>> {
         let (structs, enums) = &self.env.adts;
-        if let Some(d) = structs.iter().find(|d| d.name == name) {
+        if let Some(d) = declared(structs, name) {
             return vec![d.fields.iter().map(|f| &f.1).collect()];
         }
-        let d = enums.iter().find(|d| d.name == name);
+        let d = declared(enums, name);
         let variants = d.into_iter().flat_map(|d| &d.variants);
         variants.map(|v| v.1.iter().collect()).collect()
     }
@@ -6767,10 +6767,7 @@ impl Types<'_> {
         shapes: Vec<c::ShapeTree>,
         given: &[ArgTerms],
     ) -> Option<ParamsAt> {
-        let (structs, enums) = &self.env.adts;
-        let params = (structs.iter().find(|d| d.name == name))
-            .map(|d| &d.type_params)
-            .or_else(|| Some(&enums.iter().find(|d| d.name == name)?.type_params))?;
+        let (params, _) = self.env.core_params(name)?;
         let terms = self.parameter_terms(params, &shapes, given);
         let names = params.iter().map(|q| q.name.to_string());
         Some(ParamsAt {
@@ -7047,7 +7044,7 @@ impl Types<'_> {
         let terms: Vec<(String, c::TmTree)> = (scope.iter())
             .map(|(x, _)| (x.clone(), t_::var(x)))
             .collect();
-        let (is_struct, variants) = if let Some(d) = structs.iter().find(|d| d.name == name) {
+        let (is_struct, variants) = if let Some(d) = declared(structs, name) {
             let mut fields = vec![];
             for (j, (f, u)) in d.fields.iter().enumerate() {
                 let shape = self.core_shape(node, name, u, &[], &terms)?;
@@ -7070,7 +7067,7 @@ impl Types<'_> {
             let fields = c::ShapeTree::Record { name, fields };
             (true, vec![("mk".to_string(), fields)])
         } else {
-            let d = enums.iter().find(|d| d.name == name);
+            let d = declared(enums, name);
             let mut variants = vec![];
             for (v, us) in d.into_iter().flat_map(|d| &d.variants) {
                 let parts = us
