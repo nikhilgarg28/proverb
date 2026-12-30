@@ -9,7 +9,7 @@
 //! logical binders and the body all stand inside the binders.
 
 use super::bodies::BodyRef;
-use super::consts::{Written, written};
+use super::consts::written;
 use super::kernel::{Kernel, apps, c, unit_ty};
 use super::naming::Table;
 use super::terms::{ShapeView, Terms, View, mk};
@@ -810,7 +810,7 @@ pub(super) fn collect<'t>(types: impl IntoIterator<Item = &'t Ty>, out: &mut Vec
 /// The types of [`collect`] that a body writes.
 pub(super) fn stmt_tys<'t>(body: &'t Stmt, out: &mut Vec<&'t Ty>) {
     written(body, &mut |w| {
-        if let Written::Ty(t) = w {
+        if let Some(t) = w.ty() {
             admission_nodes(t, out);
         }
     });
