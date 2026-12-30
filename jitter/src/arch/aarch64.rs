@@ -8,12 +8,21 @@ use anyhow::{Result, ensure};
 use object::elf;
 use std::arch::{asm, naked_asm};
 
+#[cfg(target_os = "linux")]
 pub const ABI: &str = "aarch64-unknown-linux-gnu/aapcs64/u64-u64/v1";
+/// Objects are ELF there too, with the calls of the system.
+#[cfg(target_os = "macos")]
+pub const ABI: &str = "aarch64-apple-macosx/darwinpcs/u64-u64/v1";
 pub(crate) const ELF: object::Architecture = object::Architecture::Aarch64;
 
 /// Some kernels have 39 bits for the addresses of a process. Linux puts what
 /// has no fixed address near the top of them, or near two thirds.
+#[cfg(target_os = "linux")]
 pub(crate) const BASE: u64 = 0x10_0000_0000;
+/// macOS keeps the 384 GiB after the first 64 for itself, and gives out what
+/// comes next.
+#[cfg(target_os = "macos")]
+pub(crate) const BASE: u64 = 0x1000_0000_0000;
 /// Kernels have pages of 4, 16 or 64 KiB.
 pub(crate) const PAGE: u64 = 1 << 16;
 /// A core may look for an instruction by some bits of its virtual address,
@@ -148,6 +157,21 @@ pub(crate) fn far_gate(to: u64) -> [u8; 16] {
 ///
 /// # Safety
 /// The bytes are mapped, and can be read.
+#[cfg(target_os = "macos")]
+pub(crate) unsafe fn written(start: *const u8, size: usize) {
+    unsafe extern "C" {
+        fn sys_icache_invalidate(start: *const u8, size: usize);
+    }
+    // SAFETY: Changes no memory, only what caches have of it.
+    unsafe { sys_icache_invalidate(start, size) };
+    synchronize();
+}
+
+/// The same.
+///
+/// # Safety
+/// The bytes are mapped, and can be read.
+#[cfg(target_os = "linux")]
 pub(crate) unsafe fn written(start: *const u8, size: usize) {
     let sizes: u64;
     // SAFETY: Reads the sizes of cache lines, which every process may.

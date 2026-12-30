@@ -17,7 +17,7 @@ use crate::{Initializer, Key, arch, valid_name};
 use anyhow::{Context, Result, ensure};
 use rustix::mm::{MapFlags, MprotectFlags, ProtFlags, mmap_anonymous, mprotect, munmap};
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     os::fd::{AsFd, OwnedFd},
     ptr::NonNull,
     slice,
@@ -256,6 +256,17 @@ struct State {
     outside: Vec<Arc<str>>,
     /// How much of `ZEROED` is taken.
     used: u64,
+    /// Where each body and table starts in `TEXT`, and its size, for
+    /// [`Space::lend`].
+    parts: BTreeMap<u64, u64>,
+}
+
+impl State {
+    fn add_part(&mut self, start: u64, size: u64) {
+        if memory::COPIES {
+            self.parts.insert(start, size);
+        }
+    }
 }
 
 pub(crate) struct Space {
@@ -283,6 +294,33 @@ impl Space {
 
     pub fn code(&self) -> &Code {
         &self.text.handle
+    }
+
+    /// The code for a process that this one did not start, whose program can get
+    /// to the functions and storage at these addresses.
+    pub fn lend(&self, reached: impl Iterator<Item = u64>) -> Result<OwnedFd> {
+        let mut parts = vec![];
+        if memory::COPIES {
+            let state = self.state();
+            let mut needed = BTreeMap::from([(TEXT, state.names.len() as u64 * GATE)]);
+            for address in reached.filter(|at| *at < ZEROED) {
+                let part = state.parts.range(..=address).next_back();
+                let part = part.filter(|(start, size)| address - *start < **size);
+                let (start, size) = part.context("a program with unknown code")?;
+                needed.insert(*start, *size);
+            }
+            for (start, size) in needed {
+                let at = start - TEXT;
+                // SAFETY: Inside the mapping. Gates, bodies and tables stay as
+                // they are once `state` has them.
+                let bytes = unsafe {
+                    let start = self.text.start.add(at as usize).as_ptr();
+                    slice::from_raw_parts(start.cast_const(), size as usize)
+                };
+                parts.push((at, bytes));
+            }
+        }
+        self.text.handle.lend(&parts)
     }
 
     /// The worker that maps this space has started.
@@ -437,6 +475,7 @@ impl Space {
             key,
         });
         let mut state = self.state();
+        state.add_part(start, object.size);
         let bodies = state.bodies.entry(number).or_default();
         let same = |b: &&Arc<Body>| b.key == body.key && b.data == body.data;
         if let Some(first) = bodies.iter().find(same) {
@@ -533,6 +572,7 @@ impl Space {
             let bytes = table.write(init.bytes()?)?;
             // SAFETY: This part was reserved for this call alone.
             unsafe { self.text.write(table.address - TEXT, &bytes) };
+            state.add_part(table.address, bytes.len() as u64);
             state
                 .tables
                 .entry((&**name).into())
@@ -602,8 +642,9 @@ pub(crate) unsafe fn map_space(code: &Code) -> Result<()> {
     // SAFETY: As the caller says.
     unsafe {
         code.map(TEXT, TEXT_SIZE)?;
-        memory::map_own(ZEROED, ZEROED_SIZE)
+        memory::map_own(ZEROED, ZEROED_SIZE)?;
     }
+    Ok(())
 }
 
 /// The same in a process that is no worker of the space.
@@ -614,17 +655,22 @@ pub(crate) unsafe fn map_lent(code: &OwnedFd) -> Result<()> {
     // SAFETY: As the caller says.
     unsafe {
         memory::map_lent(code, TEXT, TEXT_SIZE)?;
-        memory::map_own(ZEROED, ZEROED_SIZE)
+        memory::map_own(ZEROED, ZEROED_SIZE)?;
     }
+    Ok(())
 }
 
 /// Where a function of the C library is in this process. Others that this
 /// process has are not for programs: an executable would not have them.
 fn outside(name: &str) -> Option<u64> {
+    const NAME: &std::ffi::CStr = match cfg!(target_os = "macos") {
+        true => c"/usr/lib/libSystem.B.dylib",
+        false => c"libc.so.6",
+    };
     static LIBRARY: OnceLock<usize> = OnceLock::new();
     let library = *LIBRARY.get_or_init(|| {
         // SAFETY: It is loaded already, or this finds nothing.
-        unsafe { libc::dlopen(c"libc.so.6".as_ptr(), libc::RTLD_LAZY | libc::RTLD_NOLOAD) as usize }
+        unsafe { libc::dlopen(NAME.as_ptr(), libc::RTLD_LAZY | libc::RTLD_NOLOAD) as usize }
     });
     let name = std::ffi::CString::new(name).ok()?;
     let library = NonNull::new(library as *mut libc::c_void)?;

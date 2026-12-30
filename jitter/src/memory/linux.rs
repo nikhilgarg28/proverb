@@ -14,6 +14,9 @@ use std::{
     ptr::{NonNull, null_mut},
 };
 
+/// Whether [`Code::lend`] copies what a program needs.
+pub(crate) const COPIES: bool = false;
+
 /// Memory that this process writes code to, and others run it from.
 pub(crate) struct Code(OwnedFd);
 
@@ -54,8 +57,8 @@ impl Code {
         unsafe { map_fixed(&self.0, at, size, ProtFlags::READ | ProtFlags::EXEC) }
     }
 
-    /// For a process that this one did not start.
-    pub fn lend(&self) -> Result<OwnedFd> {
+    /// For a process that this one did not start. It gets all of the code.
+    pub fn lend(&self, _: &[(u64, &[u8])]) -> Result<OwnedFd> {
         Ok(self.0.try_clone()?)
     }
 }
@@ -114,14 +117,14 @@ pub(crate) unsafe fn map_data(data: impl AsFd, at: u64, size: u64) -> Result<()>
 ///
 /// # Safety
 /// The caller must not have used these addresses for something else.
-pub(crate) unsafe fn map_own(at: u64, size: u64) -> Result<()> {
+pub(crate) unsafe fn map_own(at: u64, size: u64) -> Result<NonNull<u8>> {
     let access = ProtFlags::READ | ProtFlags::WRITE;
     let flags = MapFlags::PRIVATE | MapFlags::NORESERVE | MapFlags::FIXED_NOREPLACE;
     let to = at as *mut _;
     // SAFETY: The kernel refuses addresses that are taken.
     let got = unsafe { mmap_anonymous(to, size.try_into()?, access, flags)? };
     ensure!(got == to, "the address {at:#x} is taken");
-    Ok(())
+    NonNull::new(got.cast()).context("a mapping at null")
 }
 
 /// # Safety

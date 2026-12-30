@@ -33,7 +33,8 @@ const BODIES: u64 = SLOTS - SLOTS_SIZE;
 /// The caller must not have used these addresses for something else.
 pub(super) unsafe fn map() -> Result<()> {
     // SAFETY: As the caller says.
-    unsafe { memory::map_own(BODIES, 2 * SLOTS_SIZE) }
+    unsafe { memory::map_own(BODIES, 2 * SLOTS_SIZE)? };
+    Ok(())
 }
 
 /// # Safety
