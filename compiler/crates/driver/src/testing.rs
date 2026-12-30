@@ -923,7 +923,7 @@ impl Loader<'_> {
         let Some(unused) = found else {
             return Ok(false);
         };
-        build.report(&unused, options)?;
+        build.report(&unused, kept, options)?;
         Ok(true)
     }
 
