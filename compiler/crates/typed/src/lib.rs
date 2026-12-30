@@ -1624,6 +1624,9 @@ pub enum Ty {
         needs: Vec<(Mode, TyId)>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         gives: Vec<TyId>,
+        /// What the propositions in `gives` call the result.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        result: Option<LocalId>,
     },
     /// `extern fn(P1, .., Pn) -> R` (`fn.pointer.extern`)
     ExternFn {
