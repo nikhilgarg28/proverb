@@ -921,6 +921,26 @@ logic fn parts_certificate<A: ?Discard, B: ?Discard>(
     }
 }
 
+// An initialized owner slot has the same selection obligation as
+// a by-value move. Empty slots have no snapshot to select.
+pub logic fn structural_reading<A: ?Discard, B: ?Discard>(a: Snap<A>) -> Prop {
+    layout_fits<A>()
+        ==> layout_fits<B>()
+            ==> request<B>(
+                |b: Snap<B>| reinterprets<A, B>(a, b),
+                |b: Snap<B>| same_parts<A, B>(a, b),
+            )
+}
+
+pub logic fn select_parts<A: ?Discard, B: ?Discard>(
+    a: Snap<A>,
+    layout: @(coerces<A, B>()),
+    valid: @(takes<A, B>(a)),
+) -> @(structural_reading<A, B>(a)) {
+    let selected = parts_certificate<A, B>(a, layout, valid);
+    prove!(_) by |g: Goal| g.open(names!(structural_reading)).check()
+}
+
 pub fn reinterpret<A: ?Discard, B: ?Discard>(x: A, y: Snap<B>) -> (z: B)
     needs(h: @(reinterprets<A, B>(snap!(x), y)))
     gives(@(snap!(z) === y))

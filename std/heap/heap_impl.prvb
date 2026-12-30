@@ -14048,6 +14048,42 @@ logic fn slot_same<T: ?Discard, U: ?Discard>(s: Snap<Slot<T>>, r: Snap<Slot<U>>)
     }
 }
 
+// A full grid can contain holes. Require a selection exactly where
+// an initialized slot is observed, regardless of the element stride.
+logic fn selected_slots<T: ?Discard, U: ?Discard>(xs: List<Snap<Slot<T>>>) -> Prop {
+    forall |i: Nat|
+        forall |inside: @(i < len(xs))|
+            forall |x: Snap<T>|
+                get(xs, i) # (inside) === Slot::Init(x)
+                    ==> foundation::mem::structural_reading<T, U>(x)
+}
+
+logic fn select_slots<T: ?Discard, U: ?Discard>(
+    xs: List<Snap<Slot<T>>>,
+    layout: @(coerces<T, U>()),
+    cells: @(forall |i: Nat| i < len(xs) ==> slot_takes<T, U>(get(xs, i))),
+) -> @(selected_slots<T, U>(xs)) {
+    let readings: @(
+        forall |i: Nat|
+            forall |inside: @(i < len(xs))|
+                forall |x: Snap<T>|
+                    get(xs, i) # (inside) === Slot::Init(x)
+                        ==> foundation::mem::structural_reading<T, U>(x)
+    ) =
+        |i: Nat| |inside: @(i < len(xs))| |x: Snap<T>| |e: @(get(xs, i) === Slot::Init(x))| {
+            let init =
+                foundation::logical::subst(
+                    e,
+                    |s: Snap<Slot<T>>| slot_takes<T, U>(s),
+                    cells(i)(inside),
+                );
+            let valid: @(takes_parts<T, U>(x)) = prove!(_)
+                by |g: Goal| g.open(names!(slot_takes)).check();
+            foundation::mem::select_parts<T, U>(x, layout, valid)
+        };
+    prove!(_) by |g: Goal| g.open(names!(selected_slots)).check()
+}
+
 fn coerce_cells<T: ?Discard, U: ?Discard, a: Loc, n: Nat>(p: Ptr<T>, g: Grants<T, a, n, FULL>) -> (
     q: Ptr<U>,
     g2: Grants<U, a, n, FULL>,
@@ -14069,7 +14105,8 @@ fn coerce_cells<T: ?Discard, U: ?Discard, a: Loc, n: Nat>(p: Ptr<T>, g: Grants<T
     let q: Ptr<U> = p.cast();
     let layout: @(coerces<T, U>()) = _;
     let counts = foundation::mem::structural_partition<T, U>(n, layout);
-    let g2 = change_cells<T, U, a, n>(g) # (layout, counts, _);
+    let selected = select_slots<T, U>(Grants::slots(snap!(g)), layout, _);
+    let g2 = change_cells<T, U, a, n>(g) # (layout, counts, selected);
     (q, g2)
 }
 
@@ -14091,7 +14128,7 @@ fn change_cells<T: ?Discard, U: ?Discard, a: Loc, n: Nat>(g: Grants<T, a, n, FUL
     needs(
         @(coerces<T, U>()),
         @(forall |k: Nat| k <= n ==> foundation::mem::partition_fits<T, U>(k, n, k, n)),
-        @(forall |i: Nat| i < len(g.slots()) ==> slot_takes<T, U>(get(g.slots(), i))),
+        @(selected_slots<T, U>(g.slots())),
     )
     gives(
         @(len(g2.slots()) === len(g.slots())),

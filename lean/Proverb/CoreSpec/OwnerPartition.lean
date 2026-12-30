@@ -86,6 +86,51 @@ theorem partition_transition {S : Setting} {s d : S.Vs.Ty} {A B : Type}
   rw [Option.some.inj (h.symm.trans (each i))] at obs
   exact obs
 
+/-- Interpret a selected slot anywhere in a full grant, including a
+sparse grid. Empty slots require no value. At an initialized slot the
+unique result is read from the existing storage at its exact index. -/
+theorem structural_slot {S : Setting} {K : Coerce.Basis} {D : Type}
+    {enc : PartEncoding K S.Vs} {accepts : (t : K.B) → K.Val t → List AByte → Prop}
+    {A B : Coerce.Shape K} {s d : S.Vs.Ty}
+    (src : PartLaw S.Vs enc accepts A s) (dst : PartLaw S.Vs enc accepts B d)
+    (marks : (t : K.B) → K.Val t → List D)
+    {b : Block S.Vs} {a : Loc} {n : Nat} (i : Fin n) (slot : Option A.Val)
+    (size : S.Vs.size d = S.Vs.size s) (align : S.Vs.align d = S.Vs.align s)
+    (before : let l := a.elem (S.Vs.size s) i.val
+      match slot with
+      | none => b.find l.addr.off l.cell = none
+      | some x => fits b s l.addr.off ∧
+        b.find l.addr.off l.cell = some ⟨l.addr.off, l.cell, s, S.Vs.ghost (src.repr x)⟩ ∧
+        S.Vs.decode s (b.read l.addr.off (S.Vs.size s)) (S.Vs.ghost (src.repr x)) =
+          some (src.repr x) ∧ Coerce.Takes A B x) :
+    let after := coerceCells b a n d
+    let l := a.elem (S.Vs.size d) i.val
+    match slot with
+    | none => after.find l.addr.off l.cell = none
+    | some x => ∃ y, Coerce.Same A B x y ∧ (∀ z, Coerce.Same A B x z → y = z) ∧
+        Coerce.fields marks A x = Coerce.fields marks B y ∧ after.observe d l = some (dst.repr y) := by
+  cases slot with
+  | none => exact coerce_empty size before
+  | some x =>
+    obtain ⟨fit,stored,read,valid⟩ := before
+    obtain ⟨y,same⟩ := (show Coerce.Takes A B x from valid)
+    obtain ⟨transport,fields,_⟩ := transport_parts (S := S) src dst marks same
+    obtain ⟨_,ghost⟩ := PartEncoding.same_encoding src.toRealizes dst.toRealizes same
+    refine ⟨y,same,fun _ h => Coerce.parts_one same h,fields,?_⟩
+    let l := a.elem (S.Vs.size s) i.val
+    have inside : member a (S.Vs.size d) n l.addr.off l.cell = true := by
+      rw [size]
+      exact member_elem a _ i.isLt
+    have fit' : fits (coerceCells b a n d) d l.addr.off := by
+      simpa [fits, coerceCells, size, align, l] using fit
+    rw [size]
+    change (coerceCells b a n d).observe d l = _
+    rw [Block.observe, ite_eq_left fit', coerce_find, stored, Option.map_some, ite_eq_left inside]
+    simp only [ite_true]
+    change S.Vs.decode d (b.read _ _) _ = _
+    rw [size,ghost]
+    exact transport _ read
+
 /-- A structural owner keeps its cell count, even at zero stride.
 Read each live cell from its *actual* bytes. They need not agree with
 a canonical encoding in the gaps of a padded record. -/
@@ -117,22 +162,8 @@ theorem structural_partition {S : Setting} {K : Coerce.Basis} {D : Type}
   refine ⟨⟨count,count,by rw [size],by rw [size]⟩,rfl,rfl,coerce_holdings S b d,?_,
     fun i h hi => coerce_empty size (spare i h hi),fun l => coerce_frame l⟩
   intro i
-  obtain ⟨fit,stored,read,y,same⟩ := live i
-  obtain ⟨transport,fields,_⟩ := transport_parts (S := S) src dst marks same
-  obtain ⟨_,ghost⟩ := PartEncoding.same_encoding src.toRealizes dst.toRealizes same
-  refine ⟨y,same,fields,?_⟩
-  let l := a.elem (S.Vs.size s) i.val
-  have inside : member a (S.Vs.size d) n l.addr.off l.cell = true := by
-    rw [size]
-    exact member_elem a _ (Nat.lt_of_lt_of_le i.isLt count)
-  have fit' : fits (coerceCells b a n d) d l.addr.off := by
-    simpa [fits, coerceCells, size, align, l] using fit
-  rw [size]
-  change (coerceCells b a n d).observe d l = _
-  rw [Block.observe, ite_eq_left fit', coerce_find, stored, Option.map_some, ite_eq_left inside]
-  simp only [ite_true]
-  change S.Vs.decode d (b.read _ _) _ = _
-  rw [size,ghost]
-  exact transport _ read
+  obtain ⟨y,same,_,fields,read⟩ := structural_slot (a := a) (b := b) src dst marks
+    (⟨i.val, Nat.lt_of_lt_of_le i.isLt count⟩ : Fin n) (some (xs i)) size align (live i)
+  exact ⟨y,same,fields,read⟩
 
 end Proverb.CoreSpec.Kernel.Protection

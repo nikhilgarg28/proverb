@@ -274,7 +274,9 @@ test the proposed compiler boundary against current Core and the machine.
   proves preservation of live cells, empty cells, unrelated records,
   holdings and storage. The proof for structural owners uses the actual
   bytes of a field even when its representation allows several paddings.
-  It keeps logical indices when a cell occupies zero bytes. The byte
+  It keeps logical indices when a cell occupies zero bytes. The
+  per-slot proof permits holes between live cells and identifies
+  the unique result at each initialized index. The byte
   recast uses a positive stride and an exclusive carve of both grids.
 * [ByteCertificate](../../lean/Proverb/CoreSpec/ByteCertificate.lean)
   relates a successful machine decoder to a witness and proves transport
@@ -309,7 +311,7 @@ proverb check spikes/representation-proofs/Witness.prvb --offline --threads 1
 proverb check spikes/representation-proofs/Headers.prvb --offline --threads 1
 ```
 
-The production check audits each public theorem and tries 22 changes
+The production check audits each public theorem and tries 23 changes
 in temporary files. Two changes ignore the field offset and allow forgetting
 protected fields. Others drop the capacity equality, discard a replacement,
 change a length ratio, reject a legal erased argument, drop the mandatory
