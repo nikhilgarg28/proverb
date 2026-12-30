@@ -83,6 +83,13 @@ pub fn derive(
     decls.into_iter().flatten().collect()
 }
 
+/// The snapshot type that the declaration of the struct, enum or union
+/// `name` has with those that `p` has for its fields, before it is known
+/// whether it mentions itself.
+pub fn template(st: &mut Store, p: &Program, name: &str) -> Option<SnapDecl> {
+    Kernel::of_types(p).snap_template(st, name)
+}
+
 /// What is placed so far.
 #[derive(Default)]
 struct Sequence {
@@ -294,7 +301,8 @@ pub fn complete(st: &mut Store, p: &Program, library: &Program, recursor: Recurs
         let snaps: Vec<SnapDecl> = placed.iter().map(|&i| program.snaps[i].clone()).collect();
         out.snaps.extend(snaps);
         out.inductives = replaced(&p.inductives, sizes.1, s.inductives);
-        out.definitions = replaced(&p.definitions, sizes.0, s.definitions);
+        out.definitions.truncate(sizes.0);
+        out.definitions.extend(s.definitions);
         return out;
     }
 }
@@ -317,7 +325,7 @@ fn replaced<T: Clone>(list: &LayeredVec<T>, library: usize, own: Vec<T>) -> Laye
 /// `library` is a prefix of `p` that is checked and complete.
 pub fn with_snapshots(st: &mut Store, p: &Program, library: &Program) -> Program {
     let functions = crate::chapter13::functions::Functions::new(p);
-    let prepared = crate::chapter13::any::prepare_types(&functions, st, p);
+    let prepared = crate::chapter13::any::prepare_types(&functions, st, p, None, 1);
     let p = match &prepared {
         Ok(p) => p,
         // the checker says why

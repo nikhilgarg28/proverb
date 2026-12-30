@@ -29,6 +29,17 @@ pub const NOT_A_PLACE: Code = Code(220);
 
 pub const FOREIGN_ENTRY: Code = Code(221);
 pub const FOREIGN_TYPE: Code = Code(222);
+/// One name for two things in the generated C header (`foreign.names`).
+pub const FOREIGN_NAME: Code = Code(331);
+/// A declaration that lends a place to be changed and borrows nothing with
+/// `&mut` (`foreign.borrow.result`).
+pub const FOREIGN_LOAN: Code = Code(332);
+/// An object that foreign code makes, built, changed or taken apart by
+/// Proverb code, or declared with fields it cannot have
+/// (`foreign.object.foreign`, `foreign.object.fields`)
+pub const FOREIGN_OBJECT: Code = Code(333);
+/// A `Foreign` of a type that no import declares (`foreign.own`)
+pub const FOREIGN_ARGUMENT: Code = Code(335);
 pub const CLASS_IMPLEMENTED: Code = Code(223);
 
 pub const USING_KEY_ESCAPE: Code = Code(234);
@@ -49,7 +60,7 @@ pub const STATIC_WRITTEN: Code = Code(228);
 /// Logical code cannot call runtime functions, including erased ones (`logic.fn`).
 pub const RUNTIME_CALL_IN_LOGIC: Code = Code(230);
 /// a C function called with nothing `trusted` to vouch for it
-/// (`trust.abi.call`)
+/// (`trust.import.all-trusted`)
 pub const UNTRUSTED_FOREIGN: Code = Code(231);
 /// `by` after an operation that owes no proof (`ops.by.ops`)
 pub const NO_PROOF_SLOT: Code = Code(323);
@@ -95,6 +106,9 @@ pub const LITERAL_FIELD: Code = Code(260);
 /// RFC 0052 `const.item`, `static.class`: a constant or a static of a type
 /// that is not `Literal`
 pub const NOT_LITERAL: Code = Code(262);
+/// `types.static`, `perm.merged`, `foreign.object.foreign`: an unsized type,
+/// or one of unknown size, where a value would stand
+pub const UNSIZED: Code = Code(263);
 /// `const.expr`: an initializer that is not a constant expression
 pub const NOT_CONSTANT: Code = Code(330);
 /// RFC 0080 `types.class.phantom`: `Phantom` derived for a type with a
@@ -118,6 +132,8 @@ pub const HOLE_NOT_PROOF: Code = Code(270);
 pub const UNDETERMINED_PARAMETER: Code = Code(281);
 /// `gen.infer.known`: a type that nothing in the function fixes
 pub const UNDETERMINED_TYPE: Code = Code(334);
+/// `ops.statement.value`: a statement whose value nothing uses
+pub const IGNORED_VALUE: Code = Code(289);
 /// A `Drop` implementation that is not for its type at the type's own
 /// parameters with exactly its bounds (`core.check.drop-def`)
 pub const DROP_HEAD: Code = Code(259);
@@ -127,7 +143,8 @@ pub const INVALID_AMBIENT: Code = Code(282);
 pub const ENDLESS_SEARCH: Code = Code(288);
 /// RFC 0082 `env.birth`, RFC 0090 `env.fresh`: a trusted declaration that
 /// gives or changes another module's permission, or takes a block without
-/// naming its allocator
+/// naming its allocator. RFC 0134 `thread.current`: a signature that takes or
+/// gives a thread's own `Current`
 pub const FOREIGN_PERMISSION: Code = Code(290);
 pub const COMPUTED_CONST_ARGUMENT: Code = Code(294);
 pub const CONST_ARGUMENT_IN_HEAD: Code = Code(295);
@@ -136,6 +153,15 @@ pub const CONST_ARGUMENT_IN_HEAD: Code = Code(295);
 pub const REPR: Code = proverb_syntax::codes::REPR;
 /// A try block whose carrier type nothing says (`ops.try.target`).
 pub const TRY_CARRIER: Code = Code(287);
+/// RFC 0063 `logic.fn.open.privacy`: the body of an `open` logic fn names
+/// something that not all of its callers can
+pub const OPEN_NAMES_HIDDEN: Code = Code(257);
+/// RFC 0063 `logic.fn.open`: an implementation's member is `open` where
+/// its trait's is not, or the reverse
+pub const OPEN_DIFFERS: Code = Code(258);
+/// RFC 0063 `logic.fn.open`: `open` on a fn whose body search could not
+/// see: recursive, or without a body
+pub const OPEN_MISPLACED: Code = Code(283);
 /// RFC 0050 U2: a parameter nothing uses
 pub const UNUSED_PARAMETER: Code = Code::warning(2);
 /// RFC 0050 U2: a local name nothing uses
@@ -172,6 +198,10 @@ pub const ALL: &[Code] = &[
     NOT_A_PLACE,
     FOREIGN_ENTRY,
     FOREIGN_TYPE,
+    FOREIGN_NAME,
+    FOREIGN_LOAN,
+    FOREIGN_OBJECT,
+    FOREIGN_ARGUMENT,
     CLASS_IMPLEMENTED,
     USING_KEY_ESCAPE,
     SCOPE_CALLED,
@@ -217,6 +247,7 @@ pub const ALL: &[Code] = &[
     HOLE_NOT_PROOF,
     UNDETERMINED_PARAMETER,
     UNDETERMINED_TYPE,
+    IGNORED_VALUE,
     DROP_HEAD,
     INVALID_AMBIENT,
     ENDLESS_SEARCH,
@@ -227,4 +258,8 @@ pub const ALL: &[Code] = &[
     REPR,
     WITNESS_ESCAPES,
     PROOF_PARTS,
+    UNSIZED,
+    OPEN_NAMES_HIDDEN,
+    OPEN_DIFFERS,
+    OPEN_MISPLACED,
 ];

@@ -1,0 +1,16 @@
+//~ question: Is a wrong number refused where two matches read one value?
+//~ spec: logic.hole.fact
+
+#[derive(Copy)]
+union Reg { Unset, Set(u64) }
+
+fn read_twice(r: Reg) -> u64 needs(@(r === Reg::Set(4))) {
+    let a = match r { Reg::Set(v) => v, Reg::Unset => unreachable(_) };
+    match r {
+        Reg::Set(v) => {
+            prove!(a === 9); //~ error[P0312]: both numbers are 4
+            v
+        }
+        Reg::Unset => unreachable(_),
+    }
+}

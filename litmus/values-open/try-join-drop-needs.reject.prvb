@@ -1,0 +1,33 @@
+//~ question: Does a try join reject when it lacks permissions for an outer local’s destructor?
+//~ spec: values.open.join, values.drop.call, ops.try.join
+
+struct Tracked {
+    fd: i32,
+}
+
+impl Drop for Tracked {
+    type Needs = (Globals, Abort);
+
+    type NeedsMut = ();
+
+    type Gives = ();
+
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {
+        close_fd(self.fd);
+    }
+}
+
+fn close_fd(_fd: i32) needs(&Globals, &Abort) {}
+
+fn consume(_t: Tracked) needs(&Abort) {
+    loop {}
+}
+
+fn f(i: Option<()>, t: Tracked) -> Option<()> needs(&Abort) {
+    let r: Option<()> = try {
+        i?; //~ error[P0224]: Drop needs &Globals on this exit
+        consume(t);
+        ()
+    };
+    r
+}

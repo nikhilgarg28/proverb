@@ -1,0 +1,17 @@
+{
+  "question": "Can generic code take a lock inside one of a type that it knows nothing about?",
+  "spec": [
+    "std.lock.order"
+  ],
+  "rfc": "0134",
+  "issue": "issues/threads-and-shared-memory.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::sync::{Locked, Mutex};\n\npub struct Lines { count: u32 }\nfn log_in<O>(log: &Mutex<Lines>) needs(&mut Locked<O>) {\n    using log.lock_in<O>() as mut l { l.count = l.count.wrapping_add(1); }\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "Above"
+  }
+}

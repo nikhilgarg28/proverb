@@ -1,0 +1,18 @@
+use foundation::corp::Holding;
+use std::heap::HeapStake;
+use std::perm::Heap;
+
+fn apply(f: |u32| -> u32, x: u32) -> u32 {
+    f(x)
+}
+
+fn look<x: HeapStake>(_claim: &Holding<HeapStake, Heap, x>) -> u32 {
+    3
+}
+
+fn captured<x: HeapStake>(claim: Holding<HeapStake, Heap, x>) -> (h: Holding<HeapStake, Heap, x>, n: u32) {
+    let n = apply([&claim] |v| look(&claim), 5);
+    (claim, n)
+}
+
+fn main() {}

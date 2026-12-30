@@ -40,7 +40,7 @@ r[elab.table]
 | `let mut x = e;` | The same; mutability is a surface check |
 | An integer literal | A constant carrying its resolved integer type and checked value |
 | A struct literal containing permissions | An open destination, field initializations and `put`s, then `pack` |
-| Explicit by-value struct destructuring | `destruct`, then each field's binding and cleanup |
+| By-value `let` with a struct or tuple pattern | From an owned place, `unpack` before a field move when needed, then bind the requested fields and leave the ignored parts in place ([ops.pat.let-place](31-proposed-patterns-and-matching.md#patterns)). For a temporary, bind the requested fields and clean up the remainder |
 | `p = e;` on an initialized place | `t := replace(&mut p, r)`, then the drop of `t` ([mach.assign](82-proposed-machine-model.md)); for an element of a built-in array or slice, [elab.element](#rules-that-need-more-than-a-table-row) |
 | `p = e;` on a place with a field moved out | Each field still in `p` moved to a temporary, then `p := r`, then the drops of the temporaries |
 | A place going out of scope | Its drop, then `end x` |
@@ -62,7 +62,7 @@ r[elab.table]
 | `match e { .. }` | `case` by the scrutinee's mode; nested patterns become nested cases |
 | `match` on a union | `select p as V using t` for the one live arm; every other arm must elaborate to `unreachable` |
 | `if c { a } else { b }` followed by more code | `case` with both arms jumping to a join point |
-| `while c { body }` | `loop` whose body tests `c` and breaks. The loop's exit carries the negated condition when the body has no `break` of its own |
+| `while c { body }` | `loop` whose body tests `c` and breaks. The loop's exit carries the facts that all its exits have, so the negated condition when no `break` lacks it ([logic.facts.exits](05-logic.md)) |
 | A call of a logic fn with a permission in its signature | `step` |
 | `for i in a..b { body }` | A counter local and a `loop`, with `a <= i && i < b` as a fact in the body |
 | A kept binding `let mut h: A = t;` | A logical parameter of each loop and join point it crosses |
@@ -135,8 +135,9 @@ re-established".
 r[elab.join]
 At a merge after an `if` or `match`, each place written in some branch is
 listed in the join point, and each kept binding assigned in some branch is
-a logical parameter. A fact known in only one branch is not available
-after the merge unless it is passed. A loop lists in the same way each
+a logical parameter. A fact that every arriving branch has is a logical
+parameter too ([logic.facts.exits](05-logic.md)). A fact known in only one
+branch is not available after the merge. A loop lists in the same way each
 place that its body writes.
 
 A write to a field lists that field and not the local it is part of: `x.f`

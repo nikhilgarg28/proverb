@@ -220,6 +220,27 @@ def checkStructuralHeads : IO Unit := do
     let head := headPattern w (.assoc model "M" [row])
     assertThat "only a structural projection is rigid" (head.isSome == !custom)
     assertThat "an unrelated projection stays abstract" (headPattern w (.assoc model "Other" [row])).isNone
+    for gives in [false, true] do
+      let pointer := fun t => Ty.fnPtr [.entry t gives] (.int "u32") false
+      assertThat "a contract entry in a head obeys the structural model exception"
+        (Founded.headNamesAssociated w (pointer (.assoc model "M" [row])) == custom)
+      assertThat "an ordinary projection in a contract entry is forbidden in a head"
+        (Founded.headNamesAssociated w (pointer (.assoc model "Other" [row])))
+    let binder := Ty.bound 0 0
+    let slot := Ty.assoc "Source" "Item" [binder]
+    let good := Ty.int "u32"
+    let ordinary := Ty.assoc model "Other" [row]
+    let candidates := fun t => [
+      Ty.any [.hidden [] 0] (.tuple [binder, t]),
+      .any [.hidden [.trait "Bound" [t]] 0] binder,
+      .any [.hidden [.equal slot t] 0] binder,
+      .any [.hiddenValue t] binder]
+    assertThat "every written type in a trait-value head checks ordinary projections"
+      ((candidates ordinary).all (Founded.headNamesAssociated w))
+    assertThat "binder equality labels introduce no written projection"
+      (!(candidates good).any (Founded.headNamesAssociated w))
+    assertThat "the structural model exception applies in trait-value heads"
+      ((candidates (.assoc model "M" [row])).all fun t => Founded.headNamesAssociated w t == custom)
 
 def checkModelAtExit : IO Unit := do
   for exclusive in [true, false] do
@@ -265,6 +286,11 @@ def run : IO Unit := do
   checkFinalInResult
   checkDeclaredEvidence
   checkStructuralHeads
+  let count := Ty.param 0
+  let indexed := Ty.array (.int "u16") count
+  let nested := Ty.fnPtr [.entry (.lent indexed false) false] (.array indexed (.number 4)) false
+  assertThat "array lengths in pointer entries and results retain every occurrence"
+    (constArguments default nested == [count, count, .number 4])
   let capture (e : Tree) := node "ModelExpr" [e]
   let modelCase (e : Tree) := node "FnItem" [tok "Logic" "logic", tok "Ident" "test",
     node "Params" [], block [letTree "x" (lit "1u32"), stmt (capture e) true]]
@@ -337,6 +363,15 @@ def run : IO Unit := do
     [letTree "x" (lit "4294967296"), letTree "y" (path "x") (some (ty "usize"))]] ["P0207"] 32
   check "default i32 range" [fnTree none [letTree "x" (lit "2147483648")]] ["P0207"]
   let castTo (e : Tree) (name : String) := node "CastExpr" [e, tok "As" "as", ty name]
+  let explicit (e : Tree) := node "ByExpr" [e, tok "By" "by", node "Hole" [tok "Underscore" "_"]]
+  for bits in [32, 64] do
+    for name in ["usize", "isize", "u32", "i32"] do
+      let identity := castTo (lit ("1" ++ name)) name
+      checkExpr s!"plain identity {name}" name identity [] bits
+      checkExpr s!"identity {name} by" name (explicit identity) ["P0323"] bits
+    checkExpr "word sign" "isize" (explicit (castTo (lit "1usize") "isize")) [] bits
+    checkExpr "word unsigned" "usize" (explicit (castTo (lit "1isize") "usize")) [] bits
+    checkExpr "word narrowing" "u8" (explicit (castTo (lit "1usize") "u8")) [] bits
   checkExpr "character cast" "u32" (castTo (node "Lit" [tok "Char" "'A'"]) "u32") []
   checkExpr "other character cast" "u64" (castTo (node "Lit" [tok "Char" "'A'"]) "u64") ["P0206"]
   checkExpr "Boolean cast" "u8" (castTo (node "Lit" [tok "True" "true"]) "u8") ["P0206"]
@@ -555,7 +590,9 @@ def run : IO Unit := do
     (unsupportedBody.1[0]!.uses.size == 1 && unsupportedBody.1[0]!.skipped.any (fun (_, _, _, _, _, root) => !root))
   let branch := node "IfExpr" [node "Lit" [tok "True" "true"], block [stmt (lit "1u32")], block [stmt (lit "2u32")]]
   check "non-tail non-unit block" [fnTree none [stmt branch, letTree "x" (lit "0u32")]] ["P0200"]
-  check "explicit discard" [fnTree none [stmt branch true, letTree "x" (lit "0u32")]] []
+  -- a `;` does not discard a value (`ops.statement.value`, RFC 0146)
+  check "ignored value of a block" [fnTree none [stmt branch true, letTree "x" (lit "0u32")]] ["P0289"]
+  check "bound value of a block" [fnTree none [letTree "y" branch, letTree "x" (lit "0u32")]] []
   -- decision 7: a statement after a diverging one is never reached (P0255),
   -- which is reported instead of a block type error (P0200)
   check "diverging non-tail block" [fnTree none [stmt (node "LoopExpr" [block []]), letTree "x" (lit "0u32")]] ["P0255"]

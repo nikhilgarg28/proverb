@@ -8,6 +8,7 @@ mod core_input;
 mod decisions;
 #[path = "../../crates/resolve/tests/common/fixture.rs"]
 mod fixture;
+mod frames;
 mod instances;
 mod lean_erase;
 mod messages;
@@ -25,6 +26,7 @@ mod stdgen;
 mod syntax_fmt;
 mod targets;
 mod term_store;
+mod tuned;
 mod unfolding;
 
 use repo::{Example, Outcome};
@@ -62,6 +64,40 @@ fn main() -> ExitCode {
                 args.iter().any(|a| a == "--allow-design-and-build"),
             )
         }
+        Some("shared-input") => match args.get(1) {
+            Some(out) => reference::shared_input(
+                &root,
+                std::path::Path::new(out),
+                flag(&args, "--only").as_deref(),
+                args.iter().any(|arg| arg == "--fixtures"),
+                flag(&args, "--directory")
+                    .as_deref()
+                    .map(std::path::Path::new),
+            ),
+            None => usage(),
+        },
+        Some("shared-lower") => match (args.get(1), args.get(2)) {
+            (Some(list), Some(out)) => reference::shared_lower(
+                &root,
+                std::path::Path::new(list),
+                std::path::Path::new(out),
+            ),
+            _ => usage(),
+        },
+        Some("shared-library") => match args.get(1) {
+            Some(out) => reference::shared_library(std::path::Path::new(out)),
+            None => usage(),
+        },
+        Some("shared-check") => match (args.get(1), args.get(2)) {
+            (Some(list), Some(out)) => reference::shared_check(
+                std::path::Path::new(list),
+                std::path::Path::new(out),
+                flag(&args, "--jobs")
+                    .and_then(|x| x.parse().ok())
+                    .unwrap_or(0),
+            ),
+            _ => usage(),
+        },
         Some("lean-compare") => match args.get(1) {
             Some(stage) if stage == "erase" => lean_erase::compare(
                 &root,
@@ -74,12 +110,24 @@ fn main() -> ExitCode {
                 flag(&args, "--only").as_deref(),
                 args.iter().any(|a| a == "--verbose"),
             ),
-            Some(stage) => reference::compare(
-                &root,
-                stage,
-                flag(&args, "--only").as_deref(),
-                args.iter().any(|a| a == "--verbose"),
-            ),
+            Some(stage) => {
+                let bits = flag(&args, "--pointer-bits");
+                if (args.iter().any(|a| a == "--pointer-bits") && bits.is_none())
+                    || bits
+                        .as_ref()
+                        .is_some_and(|b| stage != "types" || !["32", "64"].contains(&b.as_str()))
+                {
+                    eprintln!("error: `--pointer-bits` is 32 or 64, for the stage `types`");
+                    std::process::exit(2);
+                }
+                reference::compare(
+                    &root,
+                    stage,
+                    flag(&args, "--only").as_deref(),
+                    args.iter().any(|a| a == "--verbose"),
+                    bits.map(|b| b.parse().expect("it is 32 or 64")),
+                )
+            }
             None => usage(),
         },
         Some("diff-unfolding") => unfolding::compare(&root),
@@ -91,6 +139,15 @@ fn main() -> ExitCode {
             flag(&args, "--damage")
                 .and_then(|n| n.parse().ok())
                 .unwrap_or(4000),
+        ),
+        Some("diff-frames") => frames::compare(
+            &root,
+            flag(&args, "--fuzz")
+                .and_then(|n| n.parse().ok())
+                .unwrap_or(4000),
+            flag(&args, "--seed")
+                .and_then(|n| n.parse().ok())
+                .unwrap_or(0),
         ),
         Some("diff-proof") => proof_kernel::compare(
             &root,
@@ -136,6 +193,7 @@ fn main() -> ExitCode {
             &flag(&args, "--note").unwrap_or_default(),
             flag(&args, "--only").as_deref(),
         ),
+        Some("tuned-build") => tuned::build(&root),
         Some("bench-one") => bench::one(&args[1..]),
         Some("bench-gate") => bench::launch_gate(&root, &args[1..]),
         Some("bench-gate-run") => bench::gate(
@@ -179,17 +237,24 @@ fn usage() -> bool {
          \x20 diff-library           every logical declaration of std, proofs included, checked by Lean's kernel\n\
          \x20 diff-programs [--only <text>]  the same for each example program that checks, after std\n\
          \x20 diff-store [--fuzz <n>] [--damage <n>] stored kernel terms against Lean\n\
+         \x20 diff-frames [--fuzz <n>] [--seed <s>] frames of functions that may wait, for n random ones, against Lean's check\n\
          \x20 diff-unfolding         logical body access against Lean\n\
          \x20 diff-run [--core] [--corpus <dir>]  litmus-chapter13 mains: erasure and C, Cranelift, LLVM against Lean's run\n\
          \x20 diff-run --fuzz <n> [--seed <s>]   the same for n random programs, from seed s (default 0)\n\
+         \x20 shared-input <output.json> [--only <text>] [--fixtures] [--directory <path>]\n\
+         \x20 shared-lower <case-list.json> <output.json>\n\
+         \x20 shared-library <output.json>\n\
+         \x20 shared-check <case-list.json> <output.json> [--jobs <n>]\n\
          \x20 lean-compare <stage> [--only <text>] [--verbose]\n\
-         \x20                           a stage against its Lean reference (resolve, types, instances, ..)\n\
+         \x20                           a stage against its Lean reference (resolve, types, instances, ..);\n\
+         \x20                           types: for both pointer widths, or --pointer-bits 32 or 64\n\
          \x20 bench [--record] [--note <text>] [--only <program>]\n\
          \x20                           time the core checker; --record adds to perf/log.jsonl\n\
          \x20 bench-backends [--functions N] [--units N] [--threads N] [--runs N] [--record] [--note TEXT]\n\
          \x20                           erasure, preparation, C/Cranelift codegen, C compilation and linking\n\
          \x20 bench-gate [--base <ref>] [--limit <percent>]\n\
-         \x20                           instructions executed by the core checker, against a base"
+         \x20                           instructions executed by the core checker, against a base\n\
+         \x20 tuned-build               a release `proverb` built twice, the second time for what the first one spent its time on"
     );
     false
 }
@@ -547,8 +612,10 @@ fn check(root: &Path) -> bool {
             let all = {
                 use proverb_testkit::litmus;
                 let mut errors: Vec<_> = if number >= 300
-                    || matches!(number, 224 | 227 | 230 | 237 | 239 | 256 | 262 | 267)
-                {
+                    || matches!(
+                        number,
+                        207 | 224 | 227 | 230 | 231 | 237 | 239 | 256 | 262 | 267 | 291
+                    ) {
                     litmus::report(code).all().map(|e| e.code.clone()).collect()
                 } else {
                     litmus::front_end(code)

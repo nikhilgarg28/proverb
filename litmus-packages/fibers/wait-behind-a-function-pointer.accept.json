@@ -1,0 +1,13 @@
+{
+  "question": "Can a function that waits be called through a pointer, beside one that doesn't?",
+  "spec": [
+    "fiber.cut.which"
+  ],
+  "rfc": "0175",
+  "issue": "issues/memory-of-a-waiting-fiber.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::sync::{Receiver, Stop};\n\nfn next(inbox: &mut Receiver<u32>) -> Result<u32, Stop> needs(&mut Suspend) { inbox.recv() }\n\nfn double(n: u32) -> u32 { n.wrapping_add(n) }\n\nfn both(\n    inbox: &mut Receiver<u32>,\n    wait: fn(&mut Receiver<u32>) -> Result<u32, Stop> needs(&mut Suspend),\n    plain: fn(u32) -> u32,\n) -> Result<u32, Stop> needs(&mut Suspend) {\n    let n = wait(&mut inbox)?;\n    Ok(plain(n))\n}\n\nfn run(inbox: &mut Receiver<u32>) -> Result<u32, Stop> needs(&mut Suspend) {\n    both(&mut inbox, next, double)\n}\n"
+  }
+}

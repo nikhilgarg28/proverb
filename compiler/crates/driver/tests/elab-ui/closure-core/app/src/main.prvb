@@ -1,0 +1,20 @@
+struct Ticket {
+    n: u32,
+}
+
+fn redeem(t: Ticket) -> u32 { t.n }
+
+fn small(n: u32) -> u32 needs(@(n < 10u32)) { n }
+
+fn apply(f: |u32| -> u32, n: u32) -> u32 { f(n) }
+
+fn main() -> i32 {
+    let t = Ticket { n: 3u32 };
+    let k = 4u32;
+    let _a = apply([k] |x| {
+        // The stages after the type checker name the same places.
+        small(x)
+    }, k);
+    let _b = redeem(t);
+    0i32
+}

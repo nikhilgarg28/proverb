@@ -155,20 +155,21 @@ def coherenceErrors (w : World) : Array (Nat × Nat) × Array (Nat × Nat) := Id
       errors := errors.push (h.file,h.node)
   return (errors,skipped)
 
-/-- The const arguments a type gives to structs and enums. -/
+/-- The written array lengths and nominal const arguments in a type. -/
 partial def constArguments (w : World) : Ty → List Ty
   | .adt k ts =>
     let gs := ((w.adts[k]?).map (·.generics)).getD #[]
     ts.zipIdx.flatMap fun (t, i) =>
       if gs[i]?.any (·.kind == .const) then [t] else constArguments w t
-  | .tuple ts | .assoc _ _ ts => ts.flatMap (constArguments w)
-  | .array t _ | .slice t | .ptr t => constArguments w t
+  | .tuple ts | .assoc _ _ ts | .hidden ts _ | .trait _ ts => ts.flatMap (constArguments w)
+  | .array t n => constArguments w t ++ [n]
+  | .slice t | .ptr t | .snap t | .lent t _ | .entry t _ | .hiddenValue t | .equal _ t => constArguments w t
   | .arrow a b => constArguments w a ++ constArguments w b
-  | .fnPtr ps r _ => (ps ++ [r]).flatMap (constArguments w)
+  | .fnPtr ps r _ | .any ps r => (ps ++ [r]).flatMap (constArguments w)
   | _ => []
 
-/-- `gen.impl.const`: in the head of an implementation each const argument
-of a struct or enum is a const parameter, written once (`P0295`), as (file,
+/-- `gen.impl.const`: in the head of an implementation each array length and each const
+argument of a struct or enum is a const parameter, written once (`P0295`), as (file,
 the type that holds a wrong one). -/
 def constHeadErrors (w : World) : Array (Nat × Nat) := Id.run do
   let mut out := #[]
@@ -232,8 +233,10 @@ private def sameSet [BEq α] (a b : Array α) : Bool := a.all b.contains && b.al
 
 /-- The `Drop` implementations that are not for their type at its own
 parameters, in order, each with exactly the bounds the type declares
-(`core.check.drop-def`): the file and type node of each. An omitted default fixes an argument.
-Only an arity error is left to the type use. -/
+(`core.check.drop-def`): the file and type node of each. A parameter marked
+`?Discard` may have the bound `Drop` or `Drop<Gives = ()>` besides, which says
+which instances the implementation is for (`values.drop.param`). An omitted
+default fixes an argument. Only an arity error is left to the type use. -/
 def dropHeadErrors (w : World) : Array (Nat × Nat) := Id.run do
   let mut out := #[]
   for fi in [:w.files.size] do
@@ -259,10 +262,18 @@ def dropHeadErrors (w : World) : Array (Nat × Nat) := Id.run do
         (written.zip generics).all (fun (arg, g) => argumentParameter tf arg == some g.decl)
       let implScope : TyScope := {file := fi, generics, selfTy := none}
       let typeScope : TyScope := {file := a.file, generics := a.generics, selfTy := none}
-      let bindings := fun sc decl => (declarationEqualities w sc decl).map fun e => (e.projection, e.value)
+      let onDrop := fun (b : TraitApplication) =>
+        w.lang.get? "drop" == some b.key &&
+          (classBounds w fi generics).any fun (i, _, question) => question && b.receiver == .param i
+      let givesNothing := fun (e : Equality) =>
+        match e.projection, e.value with
+        | .assoc owner "Gives" _, .tuple [] => w.lang.get? "drop" == some owner
+        | _, _ => false
+      let bindings := fun (es : Array Equality) => es.map fun e => (e.projection, e.value)
       let same := own &&
-        sameSet (bindings implScope n) (bindings typeScope a.node) &&
-        sameSet (declarationBounds w implScope n) (declarationBounds w typeScope a.node) &&
+        sameSet (bindings ((declarationEqualities w implScope n).filter (!givesNothing ·)))
+          (bindings (declarationEqualities w typeScope a.node)) &&
+        sameSet ((declarationBounds w implScope n).filter (!onDrop ·)) (declarationBounds w typeScope a.node) &&
         sameSet (classBounds w fi generics) (classBounds w a.file a.generics)
       if !same then out := out.push (fi, selfPath)
   return out

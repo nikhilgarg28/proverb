@@ -206,7 +206,7 @@ impl Types<'_> {
         let read = |p: c::Place| match p {
             c::Place::Loc { x } => c::TmTree::Var { x },
             c::Place::Field { p, f } => c::TmTree::Field {
-                t: Box::new(c::TmTree::Var {
+                t: Arc::new(c::TmTree::Var {
                     x: root(&p).unwrap_or_default().to_string(),
                 }),
                 f,
@@ -243,7 +243,7 @@ impl Body<'_> {
             };
         };
         let path = self.tys.path(callee.item);
-        if !self.tys.env.accessors.contains(&path) {
+        if !self.tys.env.accessors.contains(path.as_str()) {
             return None;
         }
         let gives = self.tys.gives_count(&path);

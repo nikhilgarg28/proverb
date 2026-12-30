@@ -1,0 +1,21 @@
+{
+  "question": "Can asm code change half of a number that others change as a whole?",
+  "spec": [
+    "asm.instr.atomic",
+    "mach.atomic.size"
+  ],
+  "rfc": "0134",
+  "issue": "issues/threads-and-shared-memory.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use foundation::arch::x86_64::xchg32;\nuse std::sync::Atomic;\n\nfn set_low(n: &Atomic<u64>) {\n    asm x86_64 [rax = 1u64, rdi = n.ptr()] {\n        xchg32(rdi.mem(&n), &mut rax);         // this one takes an `Atomic<u32>`\n    }\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0134: the example uses syntax that is not parsed yet; this is paper source."
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "Atomic"
+  }
+}

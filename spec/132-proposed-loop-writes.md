@@ -1,8 +1,9 @@
 # 132. Proposed: which facts a loop forgets (RFC 0132)
 
 **The rule in this chapter was accepted on 2026-12-25 with
-[RFC 0132](../design/rfcs/0132-loop-writes.md). It is not implemented yet.**
-The build moves it to chapter 14.
+[RFC 0132](../design/rfcs/0132-loop-writes.md), and it is implemented.** Its
+text stays here until the rules of accepted RFCs move to their chapters.
+Where chapters 14 and 40 say less, this chapter holds.
 
 r[elab.loop.writes]
 The *top* of a loop is the point where each pass starts: before the
@@ -71,6 +72,6 @@ same way each place that a path back writes, and the end of the loop each
 place that a path back or a way to one of its exits writes
 (`elab.loop.writes`)".
 
-`logic.facts.loop-exit`, as chapter 40 revises it: "After a loop, what is known
-is what its kept bindings carry and what its `gives` states" gains ", and
-the facts from before the loop that `elab.loop.writes` keeps".
+`logic.facts.exits`: "It loses a fact about a place when it writes that place"
+reads, for a loop, as `elab.loop.writes` says: the facts from before the loop
+that it keeps are known on each exit.

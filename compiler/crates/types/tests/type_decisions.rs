@@ -370,7 +370,7 @@ fn comparison_uses_the_actual_library_impl_bounds() {
         standard: true,
         shown_under: String::new(),
         files: vec![
-            ("marker/mod.prvb".into(), String::new()),
+            ("marker/mod.prvb".into(), Default::default()),
             (
                 "cmp/cmp.prvb".into(),
                 r#"
@@ -400,7 +400,7 @@ fn comparison_uses_the_actual_library_impl_bounds() {
                 name: "std".into(),
                 standard: true,
                 shown_under: String::new(),
-                files: vec![("marker/mod.prvb".into(), String::new())],
+                files: vec![("marker/mod.prvb".into(), String::new().into())],
             },
             library.clone(),
         ];
@@ -577,6 +577,29 @@ fn a_let_names_only_the_entries_that_leave_a_block() {
         match wanted {
             Some(wanted) => assert!(found.contains(wanted), "{body}: {found}"),
             None => assert!(!found.contains("P0201"), "{body}: {found}"),
+        }
+    }
+}
+
+#[test]
+fn implementation_heads_admit_each_array_length_parameter_once() {
+    let prefix = "trait Tag {} trait View<A> {} struct Boxed<T> { value: T }";
+    for (head, rejected) in [
+        ("impl Tag for [u16; 4]", true),
+        ("impl<const N: usize> Tag for [u16; N]", false),
+        ("impl<const N: usize> View<[u8; N]> for [u16; N]", true),
+        (
+            "impl<const N: usize, const M: usize> View<[u8; M]> for [u16; N]",
+            false,
+        ),
+        ("impl Tag for Boxed<fn() -> u32 needs([u16; 4])>", true),
+    ] {
+        let report = errors(&format!("{prefix} {head} {{}}"));
+        if rejected {
+            assert!(report.contains("P0295"), "{head}: {report}");
+            assert_eq!(report.matches("error[").count(), 1, "{report}");
+        } else {
+            assert!(report.is_empty(), "{head}: {report}");
         }
     }
 }

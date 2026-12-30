@@ -118,7 +118,7 @@ fn shape(k: &Kernel<'_>, st: &Store, d: Tm, role: Role) -> Option<Form> {
         },
         ("Bool.xor", &[a, b]) => Form::Differ(a, b),
         // `b` when `a`, else `!b`
-        ("Bool.rec", &[_, no, b, a]) if matches!(spine(st, no), Some(("Bool.not", _, not)) if not == [b]) => {
+        ("Bool.rec", &[_, no, b, a]) if matches!(spine(st, no), Some(("Bool.not", _, not)) if not[..] == [b]) => {
             Form::Same(a, b)
         }
         ("Nat.all_below", &[_, p]) => Form::Below(body(st, p)?),
@@ -140,8 +140,7 @@ fn is_constructor(k: &Kernel<'_>, st: &Store, name: &str, t: Tm) -> bool {
     };
     match name {
         "Bool" => ["Bool.true", "Bool.false"].contains(&head),
-        _ => (k.inductives().find(|i| i.name == name))
-            .is_some_and(|i| i.ctors.iter().any(|ctor| ctor.name == head)),
+        _ => (k.inductive(name)).is_some_and(|i| i.ctors.iter().any(|ctor| ctor.name == head)),
     }
 }
 
@@ -151,7 +150,7 @@ fn constructors(k: &Kernel<'_>, name: &str) -> Option<Constructors> {
     if name == "Bool" {
         return Some(Constructors::bool());
     }
-    let ind = k.inductives().find(|i| i.name == name)?;
+    let ind = k.inductive(name)?;
     let fields = |ctor: &Term| {
         let (mut fields, mut t) = (vec![], ctor);
         while let Term::Pi { domain, body } = t {

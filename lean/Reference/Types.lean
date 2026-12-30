@@ -110,6 +110,8 @@ def hiddenLinear : Nat := 1
 def hiddenCopy : Nat := 2
 /-- A type binder's bound includes `Logical`. -/
 def hiddenLogical : Nat := 4
+/-- A type binder's bound includes `?Send`. -/
+def hiddenLocal : Nat := 8
 
 def unit : Ty := .tuple []
 
@@ -168,7 +170,7 @@ partial def Ty.text : Ty → String
   | .arrow a b => s!"({a.text} -> {b.text})"
   | .any bs body => "Any<|" ++ ", ".intercalate (bs.map Ty.text) ++ "| -> " ++ body.text ++ ">"
   | .hidden es flags =>
-    let named := [(hiddenLinear, "linear"), (hiddenCopy, "copy"), (hiddenLogical, "logical")]
+    let named := [(hiddenLinear, "linear"), (hiddenCopy, "copy"), (hiddenLogical, "logical"), (hiddenLocal, "local")]
     let parts := es.map Ty.text ++ (named.filter (fun (bit, _) => flags &&& bit != 0)).map (·.2)
     "hidden(" ++ " + ".intercalate parts ++ ")"
   | .hiddenValue t => "value " ++ t.text
@@ -344,6 +346,9 @@ structure Generic where
   classes, which it has no bound nodes to write -/
   copyClass : Bool := false
   maybeLinear : Bool := false
+  /-- marked `?Send` without a bound node that says it: a hidden type taken
+  apart, and a trait's `Self` (`types.class.send`) -/
+  maybeLocal : Bool := false
   deriving Inhabited
 
 /-- Source visibility, read independently of the resolver. -/
@@ -366,6 +371,11 @@ structure Field where
   logical : Bool
   deriving Inhabited
 
+/-- A field for contracts: a logical one, or a logical function, which no
+field of a C struct has as its type (`foreign.object.fields`). -/
+def Field.describes (fl : Field) : Bool :=
+  fl.logical || match fl.ty with | .arrow .. => true | _ => false
+
 structure Adt where
   key : String
   name : String
@@ -380,6 +390,11 @@ structure Adt where
   /-- declared `struct Name(T, ..);`, with fields `0`, `1`, ..
   (`types.struct.tuple`) -/
   tuple : Bool := false
+  /-- declared in an `import` with no fields or with a field for contracts:
+  an object that only foreign code makes (`foreign.object.foreign`) -/
+  foreignObject : Bool := false
+  /-- declared in an `import` -/
+  imported : Bool := false
   deriving Inhabited
 
 structure Param where
@@ -428,6 +443,8 @@ structure FnSig where
   (`fn.accessor.one`); empty for any other result -/
   retPlaces : List Mode := []
   logic : Bool
+  /-- `open logic fn` (`logic.fn.open`): proof search sees its body -/
+  isOpen : Bool := false
   /-- the type of the `impl` block it is in -/
   owner : Option Ty
   traitOwner : Option String := none
@@ -464,6 +481,8 @@ structure InherentConst where
 structure World where
   files : Array TFile
   pointerBits : Nat := 64
+  /-- some import declares an object of foreign code -/
+  foreignObjects : Bool := false
   byPath : Std.HashMap String Nat
   adts : Std.HashMap String Adt
   fns : Array FnSig
@@ -500,6 +519,9 @@ structure World where
   ptrIfaceMethods : Array Nat := #[]
   /-- Implementation blocks whose heads are declared in a paired spec. -/
   completions : Std.HashMap (Nat × Nat) Unit := {}
+  /-- Functions a spec declares in an `impl` block, by file and node, that
+  the paired implementation gives a body: the two are one function. -/
+  completedBodies : Std.HashMap (Nat × Nat) Unit := {}
   sequenceMethods : Std.HashMap (Bool × String) (Array Nat) := {}
   /-- Inherent functions on fixed scalar carriers, including the logical
   integer types. Their receiver has no type parameters. -/
@@ -516,6 +538,11 @@ structure World where
   /-- declarations by key, for what is neither of these -/
   kinds : Std.HashMap String String
   deriving Inhabited
+
+/-- Whether a function has a body, written with it or, for one a spec
+declares, in the paired implementation. -/
+def World.hasBody (w : World) (s : FnSig) : Bool :=
+  (w.files[s.file]!.src.child s.node "Block").isSome || w.completedBodies.contains (s.file, s.node)
 
 /-- A declaration's file and node, from its key. -/
 def World.locate (w : World) (key : String) : Option (Nat × Nat) := do
@@ -708,7 +735,9 @@ def segments (f : SFile) (n : Nat) : Array Nat × Option Nat := Id.run do
 
 /-- Whether the entry `b` of a `derive` stands for implementations written
 beside the declaration, or for the model that every type has. Either asks
-nothing of the classes of the type itself (`gen.derive.impl`). -/
+nothing of the classes of the type itself (`gen.derive.impl`). A derived
+`Drop` drops the parts, so the type is `Discard` as its parts say
+(`values.drop.derive`). -/
 def representedDerive (w : World) (fi b : Nat) : Bool := Id.run do
   let tf := w.files[fi]!
   let f := tf.src
@@ -717,7 +746,7 @@ def representedDerive (w : World) (fi b : Nat) : Bool := Id.run do
   let some (.item key) := tf.names[name]? | return false
   let isAny (items : List String) := items.any (w.lang.get? · == some key)
   let some args := f.child b "DeriveArgs" |
-    return isAny (["model", "cmp.partial_eq", "cmp.eq"] ++ modelRelations)
+    return isAny (["model", "drop", "fungible", "cmp.partial_eq", "cmp.eq"] ++ modelRelations)
   -- `Model(derive(R, ..))`, each `R` one of the relations by its own name
   let relations := modelRelations.filterMap fun item => do
     let (file, decl) ← w.locate (← w.lang.get? item)
@@ -745,6 +774,11 @@ def derivesRelation (w : World) (fi n : Nat) (key : String) : Bool :=
     return (f.nodes args).any fun a => (f.nodes a).any fun r =>
       f.kind r == "Bound" && (last r).any fun tok => some (f.text tok) == relation
   (((f.child n "Bounds").map f.nodes).getD #[]).any fun b => names b || nested b
+
+/-- Whether the type declared at `n` derives `Drop` (`values.drop.derive`). -/
+def derivesDrop (w : World) (fi n : Nat) : Bool :=
+  let (fi, n) := w.structSpecs.getD (fi, n) (fi, n)
+  (w.lang.get? "drop").any (derivesRelation w fi n)
 
 /-- The arguments written in a `GenericArgs` node, without its bindings
 `N = U`. -/
@@ -834,6 +868,21 @@ def resultProofs (f : SFile) (decl : Nat) : Array Nat :=
         | some tuple => ((f.nodes (f.unparenthesized tuple)).map f.unparenthesized).filter
             (f.kind · == "ProofType")
         | none => #[]
+
+/-- Whether `?Send` is among these bounds (`types.class.send`). -/
+def markedSend (tf : TFile) (nodes : Array Nat) : Bool :=
+  let f := tf.src
+  nodes.any fun b => f.has b "Question" &&
+    ((f.child b "PathType").bind (fun p => (segments f p).1.back?)).any fun tok =>
+      match tf.names[tok]? with
+      | some (.builtin _ "Send") | some (.planned _ "Send") => true
+      | _ => false
+
+/-- Whether a trait marks its `Self`, as in `trait T: ?Send`. -/
+def traitLocal (w : World) (key : String) : Bool :=
+  (w.locate key).any fun (fi, n) =>
+    let tf := w.files[fi]!
+    markedSend tf (((tf.src.child n "Bounds").map tf.src.nodes).getD #[])
 
 /-- Class markers and logical bounds follow resolved declaration identity. -/
 def hasClass (w : World) (fi n : Nat) (name : String) : Bool :=
@@ -950,8 +999,21 @@ def genericsOf (w : World) (fi : Nat) (n : Nat) : Array Generic :=
       match (segments f t).1.back?.bind (tf.names[·]?) with
       | some (.builtin "prim" "usize") => true
       | _ => false
+    -- the classes that the declaration's `where` clause asks of it
+    let asked := (((f.child n "WhereClause").map f.nodes).getD #[]).flatMap fun pred =>
+      let subject := (f.child pred "PathType").bind fun p =>
+        let names := (segments f p).1
+        if names.size == 1 then names.back?.bind (tf.names[·]?) else none
+      match subject with
+      | some (.loc d "generic") => if d != generic.decl then #[] else
+        (((f.child pred "Bounds").map f.nodes).getD #[]).filter fun b =>
+          match ((f.child b "PathType").bind (fun p => (segments f p).1.back?)).bind (tf.names[·]?) with
+          | some (.builtin _ c) | some (.planned _ c) => ["Copy", "Discard", "Send"].contains c
+          | _ => false
+      | _ => #[]
     { generic with kind := if generic.kind == .const then (if isUsize then .const else .other)
                            else if logical then .logical else .type,
+                   boundNodes := generic.boundNodes ++ asked
                    closed }
 
 /-- Why a written const argument gives no number: another expression is
@@ -1288,8 +1350,7 @@ partial def readTy (w : World) (sc : TyScope) (n : Nat) (busy : List String := [
     .array (readTy w sc parts[0]! busy) ((parts[1]?.map (constArg w sc)).getD .unknown)
   | "SliceType" => .slice (readTy w sc (f.nodes n)[0]! busy)
   -- `fn(P1, .., Pn) -> R needs(..) gives(..)` (`fn.pointer`): a parameter keeps its mode, and
-  -- the result is `()` when it is not written; a C function takes its
-  -- parameters by value (`trust.abi.definition`)
+  -- the result is `()` when it is not written
   | "FnType" => Id.run do
     let ext := f.has n "Extern"
     let mut params : List Ty := []
@@ -1300,7 +1361,7 @@ partial def readTy (w : World) (sc : TyScope) (n : Nat) (busy : List String := [
       if k == "Arrow" then afterArrow := true
       else if !isType k then pure ()
       else if afterArrow then result := readTy w sc c busy
-      else if k == "RefType" && !ext then
+      else if k == "RefType" then
         let inner := ((f.nodes c)[0]?).map (readTy w sc · busy) |>.getD .unknown
         params := params ++ [.lent inner (f.has c "Mut")]
       else params := params ++ [readTy w sc c busy]
@@ -1373,6 +1434,8 @@ where
       | .builtin _ "Copy" | .planned _ "Copy" => flags := flags ||| hiddenCopy
       | .builtin _ "Discard" | .planned _ "Discard" =>
         if f.has b "Question" then flags := flags ||| hiddenLinear
+      | .builtin _ "Send" | .planned _ "Send" =>
+        if f.has b "Question" then flags := flags ||| hiddenLocal
       | .builtin _ "Logical" | .planned _ "Logical" => flags := flags ||| hiddenLogical
       | _ => pure ()
     let receiver := Ty.bound 0 i
@@ -1397,7 +1460,7 @@ where
           | _ => .unknown
         else readTy w sc a busy
       if let some (fi, _) := w.locate key then
-        let selfParam : Generic := {decl := w.files[fi]!.src.elems.size, name := "Self", kind := .type}
+        let selfParam : Generic := {decl := w.files[fi]!.src.elems.size, name := "Self", kind := .type, maybeLocal := traitLocal w key}
         let scope : TyScope := {file := fi, generics := #[selfParam] ++ parameters, selfTy := some (.param 0)}
         for k in [arguments.size:parameters.size] do
           let t := match parameters[k]!.default, parameters[k]!.kind with
@@ -1437,7 +1500,8 @@ where
       let t := match g.default, g.kind with
         | some d, .type => (readTy w { file := fi, generics := gens, selfTy := none } d busy).subst out
         | some d, .const => (constArg w { file := fi, generics := gens, selfTy := none } d).subst out
-        | _, _ => .unknown
+        -- left out with no default: the type is in error, which is reported
+        | _, _ => .error
       out := out.push t
     return out.toList
   /-- The arguments that `gargs` writes for the parameters `params`. -/
@@ -1724,7 +1788,7 @@ def readTraitArguments (w : World) (sc : TyScope) (key : String) (nodes : Array 
   let parameters := traitGenerics w key
   let mut out := nodes.mapIdx fun i n => readTraitArgument w sc parameters[i]? n
   let some (fi, _) := w.locate key | return out
-  let selfParam : Generic := {decl := w.files[fi]!.src.elems.size, name := "Self", kind := .type}
+  let selfParam : Generic := {decl := w.files[fi]!.src.elems.size, name := "Self", kind := .type, maybeLocal := traitLocal w key}
   let scope : TyScope := {file := fi, generics := #[selfParam] ++ parameters, selfTy := some (.param 0)}
   for i in [out.size:parameters.size] do
     let t := match parameters[i]!.default, parameters[i]!.kind with
@@ -1759,7 +1823,7 @@ def adtKinds : List String := ["StructItem", "EnumItem", "UnionItem"]
 /-- Whether a declaration's class list says `Copy`. -/
 def declaresCopy (w : World) (fi n : Nat) : Bool := hasClass w fi n "Copy"
 
-def collectAdt (w : World) (fi : Nat) (n : Nat) : Adt := Id.run do
+def collectAdt (w : World) (fi : Nat) (n : Nat) (imported : Bool := false) : Adt := Id.run do
   let tf := w.files[fi]!
   let f := tf.src
   let gens := genericsOf w fi n
@@ -1803,7 +1867,9 @@ def collectAdt (w : World) (fi : Nat) (n : Nat) : Adt := Id.run do
   let name := (f.child n "Ident").map f.text |>.getD ""
   return { key := keyOf tf n, name, kind := f.kind n, file := fi, node := n, generics := gens,
            indices, fields, variants, copy := declaresCopy w fi n,
-           tuple := (f.child n "TupleFieldList").isSome }
+           tuple := (f.child n "TupleFieldList").isSome, imported,
+           foreignObject := imported && f.kind n == "StructItem" &&
+             (fields.isEmpty || fields.any (·.describes)) }
 
 /-- Resolve ordinary trait requirements in the declaration's own scope.
 Logical index and associated constraints remain explicitly separate work. -/
@@ -1867,7 +1933,7 @@ clause and its supertraits, in the scope of `Self` then its parameters. -/
 def traitRequirements (w : World) (key : String) : Array TraitApplication := Id.run do
   let some (fi, decl) := w.locate key | return #[]
   let gs := genericsOf w fi decl
-  let selfParam : Generic := {decl := w.files[fi]!.src.elems.size, name := "Self", kind := .type}
+  let selfParam : Generic := {decl := w.files[fi]!.src.elems.size, name := "Self", kind := .type, maybeLocal := traitLocal w key}
   let selfApp : TraitApplication :=
     {key, receiver := .param 0, arguments := (Array.range gs.size).map (fun i => .param (i+1))}
   let sc : TyScope := {file := fi, generics := #[selfParam] ++ gs, selfTy := some (.param 0),
@@ -2041,7 +2107,7 @@ def collectFn (w : World) (fi : Nat) (n : Nat) (outer : Array Generic) (owner : 
         | none => (.val, unit, [])
   let name := (f.child n "Ident").map f.text |>.getD ""
   return { vis := visibility f n, visFile := fi, name, file := fi, node := n, generics := gens, receiver, writtenReceiver, params, ret, retMode, retPlaces,
-           logic := f.has n "Logic", owner, traitContext,
+           logic := f.has n "Logic", isOpen := f.has n "OpenMark", owner, traitContext,
            -- Closure lowering can put a where bound on an associated
            -- output. A binder's boundNodes alone cannot represent it.
            bounds := (declarationBounds w sc n).toList.eraseDups.toArray,
@@ -2077,13 +2143,13 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
   -- the language items std marks
   for tf in files do
     if !tf.standard then continue
-    for n in tf.src.nodes 0 do
+    for n in fileDecls tf.src 0 do
       if let some item := tf.src.langAttr n then
         w := { w with lang := w.lang.insert item (keyOf tf n) }
   -- the kinds of declarations first, for reading types
   for fi in [0:files.size] do
     let tf := files[fi]!
-    for n in tf.src.nodes 0 do
+    for n in fileDecls tf.src 0 do
       if itemKinds.contains (tf.src.kind n) then
         w := { w with kinds := w.kinds.insert (keyOf tf n) (tf.src.kind n) }
   -- An open struct has its public fields and classes in the spec.
@@ -2109,7 +2175,7 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
   -- to one another
   for fi in [0:files.size] do
     let tf := files[fi]!
-    for n in tf.src.nodes 0 do
+    for n in fileDecls tf.src 0 do
       if adtKinds.contains (tf.src.kind n) then
         -- Implementation heads already read omitted arguments. Default
         -- nodes are relative to this declaration's file.
@@ -2117,7 +2183,8 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
           key := keyOf tf n, file := fi, node := n, generics := genericsOf w fi n }
         w := { w with adts := w.adts.insert (keyOf tf n) a }
   let mut specs : Std.HashMap (String × List String × Array String) (Array String) := {}
-  for tf in files do
+  let mut specFns : Std.HashMap ((String × List String × Array String) × String) (Nat × Nat) := {}
+  for (tf, fi) in files.zipIdx do
     if tf.src.block != some "spec" then continue
     for n in tf.src.nodes 0 do
       if tf.src.kind n != "ImplItem" then continue
@@ -2126,7 +2193,9 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
       if let some items := tf.src.child n "ItemList" then
         for m in tf.src.nodes items do
           if tf.src.kind m != "FnItem" then continue
-          if let some name := tf.src.child m "Ident" then names := names.push (tf.src.text name)
+          if let some name := tf.src.child m "Ident" then
+            names := names.push (tf.src.text name)
+            specFns := specFns.insert (key, tf.src.text name) (fi, m)
       specs := specs.insert key names
   let completes (tf : TFile) (n : Nat) :=
     tf.src.block == some "impl" && specs.contains (implHead tf n)
@@ -2163,9 +2232,13 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
           w := {w with comparisonIfaces := w.comparisonIfaces.insert owner entries}
   for fi in [0:files.size] do
     let tf := files[fi]!
-    for n in tf.src.nodes 0 do
+    let imports := (tf.src.nodes 0).any fun n => tf.src.kind n == "ForeignBlock"
+    for n in fileDecls tf.src 0 do
       if adtKinds.contains (tf.src.kind n) then
-        w := { w with adts := w.adts.insert (keyOf tf n) (collectAdt w fi n) }
+        let imported := imports && !(tf.src.nodes 0).contains n
+        let a := collectAdt w fi n imported
+        w := { w with adts := w.adts.insert (keyOf tf n) a,
+                      foreignObjects := w.foreignObjects || a.foreignObject }
   -- functions, and the methods of `impl` blocks
   for fi in [0:files.size] do
     let tf := files[fi]!
@@ -2178,7 +2251,7 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
       | "TraitItem" =>
         let key := keyOf tf n
         let selfParam : Generic :=
-          {decl := f.elems.size, name := "Self", kind := .type, logical := traitLogical w key}
+          {decl := f.elems.size, name := "Self", kind := .type, maybeLocal := traitLocal w key, logical := traitLogical w key}
         let outer := #[selfParam] ++ genericsOf w fi n
         let selfBound : TraitApplication := {
           key := key
@@ -2276,7 +2349,11 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
           w := { w with fns := w.fns.push sig }
           -- A paired impl can also define private helpers. Only a
           -- member declared by the spec already has a lookup entry.
-          if completing && (specs.getD (implHead tf n) #[]).contains sig.name then continue
+          if completing && (specs.getD (implHead tf n) #[]).contains sig.name then
+            if let some declared := specFns.get? (implHead tf n, sig.name) then
+              if f.has sig.node "Block" then
+                w := { w with completedBodies := w.completedBodies.insert declared () }
+            continue
           if let .adt k _ := selfTy then
             if iface then
               w := { w with ifaceMethods := w.ifaceMethods.insert k ((w.ifaceMethods[k]?.getD #[]).push id) }

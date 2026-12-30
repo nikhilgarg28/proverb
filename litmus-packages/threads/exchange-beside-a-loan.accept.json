@@ -1,0 +1,13 @@
+{
+  "question": "May an exchange use a claim that is only lent to it?",
+  "spec": [
+    "corp.trait"
+  ],
+  "rfc": "0174",
+  "issue": "issues/steps-of-claims.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use foundation::corp::{Holding, exchange_beside, exchanges};\nuse foundation::perm::Charter;\nuse std::heap::HeapStake;\nuse std::perm::Heap;\n\n// `ok` speaks of both claims together. `b` is still there afterwards.\n#[attr(Erase)]\nfn beside<b: HeapStake, x: HeapStake>(\n    by: Holding<HeapStake, Heap, b>,\n    h: Holding<HeapStake, Heap, x>,\n    y: HeapStake,\n    ok: @(exchanges<Heap>(<HeapStake as Charter>::join(b, x), <HeapStake as Charter>::join(b, y))),\n) -> (same: Holding<HeapStake, Heap, b>, new: Holding<HeapStake, Heap, y>) {\n    let new = exchange_beside(&by, h, y, ok);\n    (by, new)\n}\n\nfn main() -> u32 {\n    0\n}\n"
+  }
+}

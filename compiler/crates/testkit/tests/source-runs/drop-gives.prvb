@@ -1,0 +1,70 @@
+//~ exit 42
+// What a `drop` gives is in scope from there, at each way out of a function
+// and of a block (`values.drop.call`).
+use std::perm::Fungible;
+
+#[derive(Phantom, Fungible, !Discard)]
+pub struct Seal {
+    _seal: (),
+}
+
+#[derive(Phantom, Fungible)]
+pub struct Key {
+    _seal: (),
+}
+
+pub struct Guard {
+    slot: u32,
+}
+
+impl Drop for Guard {
+    type Needs = ();
+
+    type NeedsMut = Key;
+
+    type Gives = Seal;
+
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {
+        let seal = Seal { _seal: () };
+    }
+}
+
+fn need() -> u32 needs(s: Seal) {
+    let Seal { _seal } = s;
+    0
+}
+
+fn both(_g: Guard, mut _key: Key) -> u32 gives(Seal, Key) {
+    _g.slot
+}
+
+fn block(mut _key: Key) -> u32 {
+    {
+        let _g = Guard { slot: 3 };
+    }
+    let n = need();
+    n
+}
+
+fn early(g: Guard, mut _key: Key, c: bool) -> u32 gives(Seal, Key) {
+    if c {
+        return 1;
+    }
+    g.slot
+}
+
+fn main() -> u32 {
+    let g = Guard { slot: 3 };
+    let key = Key { _seal: () };
+    let a = both(g, key);
+    let b = need();
+    let h = Guard { slot: 3 };
+    let c = early(h, Key { _seal: () }, a == 3);
+    let d = need();
+    let e = block(Key { _seal: () });
+    if a == 3 && b == 0 && c == 1 && d == 0 && e == 0 {
+        42
+    } else {
+        1
+    }
+}

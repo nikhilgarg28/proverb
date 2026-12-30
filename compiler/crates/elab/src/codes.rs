@@ -49,12 +49,21 @@ pub const NOT_AN_EQUALITY: Code = Code(267);
 /// `exit` (`ops.using.deed`).
 pub const NO_PERMISSION_AT_EXIT: Code = Code(316);
 
+/// `types.snapshot.recursive`: a fact about a value of a type that contains
+/// itself in a way proofs cannot follow
+pub const NO_SNAPSHOT: Code = Code(291);
+
+/// `mach.type.arg`: generic code is given a type with a value that holds
+/// typed records among its arguments
+pub const NAMES_RECORDS: Code = Code(336);
+
 /// `mem.block.uninit`: a program that lends the bytes of a mem block that has
 /// none. Erasure reports the other programs that are not built.
 pub const NOT_BUILT: Code = Code(901);
 
 /// Every code elaboration reports.
 pub const ALL: &[Code] = &[
+    TYPE_LEVEL,
     NOT_BUILT,
     PERMISSION_NOT_IN_SCOPE,
     NO_PERMISSION_AT_EXIT,
@@ -80,4 +89,9 @@ pub const ALL: &[Code] = &[
     STRATEGY_NOT_RUN,
     RECURSIVE_PROP,
     NOT_AN_EQUALITY,
+    NO_SNAPSHOT,
+    NAMES_RECORDS,
 ];
+
+/// A type argument above the level accepted by its declaration.
+pub const TYPE_LEVEL: Code = Code(336);

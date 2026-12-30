@@ -11,7 +11,7 @@ fn main() -> u32 needs(Heap, Abort) {
     let (k, arena) = Arena::new(Malloc {});
     let mut arena = arena;
     let mut list: Vec<u32, Arena<k, Malloc>> = Vec::new();
-    let _kept = list.try_push(7).is_ok();
+    let _kept = list.push(7).is_ok();
     arena.reset(); //~ error[P0312]: cannot prove the condition required by this call
     list.clear();
     list.deinit();

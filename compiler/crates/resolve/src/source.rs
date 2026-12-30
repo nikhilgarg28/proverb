@@ -111,5 +111,5 @@ pub struct PackageSource {
     /// what to put before a file's path in a message, so that it is a
     /// path the reader can open; empty for none
     pub shown_under: String,
-    pub files: Vec<(String, String)>,
+    pub files: Vec<(String, proverb_syntax::SourceText)>,
 }

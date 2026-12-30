@@ -42,3 +42,11 @@ Nikhil asked (19:48Z) whether the allocator itself could be generic over
 the Corp; the reply proposed an associated type with `Heap` as its
 default, and he agreed (19:52Z). Box and Vec are still built over `Heap`
 first.
+
+### 2026-12-26, project thread "Build machine model, Box and Vec"
+The owner chose (card, 2026-12-24) one trait `Cells: Corp`, stated over
+untyped records, for what a container needs of a Corp. Small programs then
+showed that no generic code over a Corp can be used at `Heap`
+([generic code at the Heap](generic-code-at-the-heap.md)). The owner paused
+this work (card, 2026-12-26) and keeps `Box` and `Vec` on `Heap`: arenas and
+memory from `mmap`, the stack or statics already reach it through `adopt`.
