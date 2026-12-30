@@ -1,3 +1,17 @@
+error[P0200]: `self` must be a `Bag`, or of a type that leads to one
+ --> app/main.prvb:5:15
+  |
+5 |     fn handle(self: Handle) -> Handle { self }
+  |               ^^^^ `Handle` does not implement `Deref`
+help: write `self`, `&self` or `&mut self`, or take the value as an ordinary parameter
+
+error[P0200]: `self` must be a `Bag`, or of a type that leads to one
+ --> app/main.prvb:6:21
+  |
+6 |     fn invalid_body(self: Handle) -> Bag { self }
+  |                     ^^^^ `Handle` does not implement `Deref`
+help: write `self`, `&self` or `&mut self`, or take the value as an ordinary parameter
+
 error[P0200]: expected `Bag`, found `Handle`
  --> app/main.prvb:6:44
   |

@@ -1682,6 +1682,27 @@ fn const_parameters_size_types_and_functions() {
     assert_source_returns_42(include_str!("source-runs/const-parameters.prvb"));
 }
 
+/// `ops.deref`: what the examples of `litmus-packages/deref` leave out.
+#[test]
+fn an_assignment_evaluates_its_value_then_the_indices_of_its_place() {
+    assert_source_returns_42(include_str!("source-runs/step-order.prvb"));
+}
+
+#[test]
+fn an_index_has_the_value_from_when_it_is_evaluated() {
+    assert_source_returns_42(include_str!("source-runs/index-read-in-time.prvb"));
+}
+
+#[test]
+fn parts_of_a_value_behind_a_step_are_places() {
+    assert_source_returns_42(include_str!("source-runs/step-parts.prvb"));
+}
+
+#[test]
+fn generic_code_follows_a_step_by_its_bounds() {
+    assert_source_returns_42(include_str!("source-runs/step-generic.prvb"));
+}
+
 #[test]
 fn a_loop_s_exit_knows_what_its_condition_came_to() {
     assert_source_returns_42(include_str!("source-runs/loop-exit-results.prvb"));

@@ -2084,6 +2084,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     need!(
                         self.can_read(&s, &rp),
                         Rule::CheckHold,
+                        Cause::LentExclusively,
                         "the place passed for {x} is held by &mut"
                     );
                     let w = k.subst_ty(self.st, &inst, p);
@@ -2398,6 +2399,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 need!(
                     self.can_read(s, &rp),
                     Rule::CheckHold,
+                    Cause::LentExclusively,
                     "a part passed for {x} is held by &mut"
                 );
             }
