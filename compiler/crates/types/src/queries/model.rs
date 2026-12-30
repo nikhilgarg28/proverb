@@ -266,8 +266,51 @@ pub struct ImplDecl {
     /// fixed, each with the associated type it stands for
     pub fixed: Vec<(Param, Ty)>,
 }
+/// The traits by which a kind of memory and the state of a claim to it say
+/// what the claim leads to (`corp.send`, `types.owner`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Owners {
+    pub over: ItemId,
+    /// the associated type of `over` that names the types
+    pub named: u32,
+    pub sole: ItemId,
+    pub still: ItemId,
+    pub exact: ItemId,
+    pub send_only: ItemId,
+}
+/// How a claim to memory says what it is about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Right {
+    /// `Claim<K, I, G, i>`, by its state `G`
+    State,
+    /// `Holding<S, K, x>` and `Taken<S, K, O, x>`: by a stake, which names
+    /// no type
+    Stake,
+}
+/// What one claim says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Claimed<T> {
+    /// others may own what it owns as well
+    pub shared: bool,
+    /// what it owns may change while it is lent with `&`
+    pub opened: bool,
+    /// its memory vouches that it may go to another thread
+    pub vouched: bool,
+    /// The types that it leads to, all of them if none.
+    pub names: Option<Named<T>>,
+}
+/// An associated type where a declaration writes it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Named<T> {
+    /// up to what a parameter stands for
+    Projection(T),
+    /// by the member of an implementation, which defines it like this
+    Defined(crate::ImplId, u32, T),
+}
 /// A struct or enum: what every value of it can hold.
 pub struct DataDecl {
+    /// It is a claim to memory.
+    pub claim: Option<(Right, Owners)>,
     pub parameters: Vec<TypeParameter>,
     pub indices: Vec<Param>,
     pub bounds: Vec<TraitApplication>,

@@ -686,6 +686,7 @@ pub struct Born<K: ?Discard + ?Send, a: Loc, n: Nat, al: Nat, from: AllocId> {
 // builds one, so a Corp's stakes change only as its books allow, never by
 // `Share::update`. It holds nothing at run time. It is linear: dropping one
 // would lose whatever the cells it covers hold.
+#[attr(Lang { item: "corp.holding" })]
 #[derive(Phantom, !Discard)]
 pub struct Holding<S: ?Send + Charter, K: ?Send + Corp<Stake = S>, x: S> {
     _seal: (),
@@ -1707,6 +1708,7 @@ struct Seal<G: ?Discard + ?Send, x: Snap<G>> {
 // holds nothing at run time and only this module builds one or changes its
 // state: assigning the state alone would forge a stake, and the seal's type
 // names the state.
+#[attr(Lang { item: "corp.claim" })]
 #[derive(Phantom, !Discard)]
 pub struct Claim<K: ?Discard + ?Send, I: ?Send + Logical + Copy, G: ?Discard + ?Send, i: I> {
     pub state: Snap<G>,

@@ -23,6 +23,9 @@ pub(crate) struct Pending {
     pub impls: Vec<usize>,
     pub adts: Vec<ItemId>,
     pub traits: Vec<ItemId>,
+    /// What some type leads to can be another now, so that it is worked out
+    /// again for all of the session's declarations (`types.owner`).
+    pub owners: bool,
 }
 
 impl Pending {
@@ -503,6 +506,8 @@ impl Sigs {
                 .gone
                 .iter()
                 .any(|d| d.item.is_some() && d.kind != K::FnItem);
+        let sets = revised.sets().chain([Dep::Whole]);
+        pending.owners = self.owner_reads.of(sets).into_iter().next().is_some();
         self.pending = Some(pending.clone());
         inherit_values(self);
         inherit_bounds(self, resolved);
@@ -510,7 +515,7 @@ impl Sigs {
         if !functions_only {
             self.solver = Default::default();
             crate::finite::hold_inline(self);
-            crate::send::reach_all(self);
+            crate::send::reach_all(&reader, self);
         }
         crate::implied_equalities(self);
         crate::defaults::lower(&reader, self);
@@ -568,6 +573,7 @@ impl Sigs {
             && founded.diags.is_empty()
             && founded.self_requiring.is_empty()
             && crate::finite::check(reader, self).is_empty()
+            && crate::owners::check(reader, self).is_empty()
             && crate::finite::trait_values(
                 reader,
                 &self.interner,
@@ -586,6 +592,7 @@ impl Sigs {
         self.adts.remove(&id);
         self.held_inline.remove(&id);
         self.reached.remove(&id);
+        self.ways.remove(&crate::owners::Node::Data(id));
         self.traits.remove(&id);
         self.interface_fns.remove(&id);
         self.values.remove(&id);

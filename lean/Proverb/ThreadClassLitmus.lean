@@ -63,7 +63,8 @@ private def program (more : List GenericStructDecl) (traits : List TraitDecl := 
   {genericStructs := std ++ more,traits := ownerTraits ++ traits,impls := stdImpls ++ impls}
 
 private def sends (p : Program) (t : Ty) (parameters : List TypeParameter := []) : Option Bool :=
-  (hasSend p (reachTable p) {parameters} t).toOption
+  let p := withReached p
+  (hasSend p (p.reached.getD []) {parameters} t).toOption
 
 private def base := program [
   data "Chain" [u32,of "Option" [of "Box" [of "Chain"]]],
@@ -111,6 +112,15 @@ private def base := program [
 #guard sends base (of "Any" [of "Heap",of "Full" [of "Current"]]) == some false
 #guard sends base (of "Any" [of "Heap",of "Silent"]) == some false
 #guard sends base (of "Any" [of "Heap",.param "S"]) [held "S"] == some false
+-- a Corp may vouch for some of its claims only
+private def kept (t : Ty) : Ty := claim (of "Kept" [t]) (of "Silent")
+private def withKept := program [data "Kept" [] ["T"],data "Keeper" [kept t] ["T"],data "Mine" [kept (of "Mine")]] []
+  [{name := "SendOnly Kept",parameters := [held "T" false],application := {name := "SendOnly",receiver := of "Kept" [t]}}]
+#guard sends withKept (kept u32) == some true
+#guard sends withKept (kept (of "Current")) == some false
+#guard sends withKept (of "Keeper" [u32]) == some true
+#guard sends withKept (of "Keeper" [of "Current"]) == some false
+#guard sends withKept (of "Mine") == some true
 -- parameters go by their marks
 #guard sends base (of "Box" [t]) [held "T"] == some false
 #guard sends base (of "Box" [t]) [held "T" false] == some true

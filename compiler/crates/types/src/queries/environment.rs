@@ -87,6 +87,20 @@ impl Change for Environment<'_> {
     }
 }
 
+/// Whether a type parameter is in `t`.
+fn has_parameter(t: &Ty) -> bool {
+    match t {
+        Ty::Param(_) => true,
+        Ty::Assoc(_, receiver, types, ..) => {
+            has_parameter(receiver) || types.iter().any(has_parameter)
+        }
+        Ty::Apply(_, types, _) => types.iter().any(has_parameter),
+        Ty::Ptr(t) | Ty::Array(t, _) | Ty::Slice(t) => has_parameter(t),
+        Ty::FnPtr(types, r) => has_parameter(r) || types.iter().any(|(_, t)| has_parameter(t)),
+        Ty::ExternFn(types, r) => has_parameter(r) || types.iter().any(has_parameter),
+        Ty::Atom(_) => false,
+    }
+}
 /// What holds of types in one scope, by the package's declarations.
 pub struct Environment<'p> {
     catalog: &'p Catalog,
@@ -657,6 +671,99 @@ impl<'p> Environment<'p> {
     pub fn send(&mut self, t: &Ty) -> Result<bool> {
         self.sends(t, &mut Vec::new())
     }
+    /// Whether `receiver` meets a trait of [`Owners`]. None where that is up
+    /// to what a parameter of the declaration stands for: one of the types is
+    /// a parameter itself, or an implementation has this type constructor.
+    fn decided(&mut self, interface: ItemId, receiver: &Ty, types: &[Ty]) -> Result<Option<bool>> {
+        self.interface(interface)?;
+        let a = TraitApplication {
+            interface,
+            receiver: receiver.clone(),
+            types: types.iter().cloned().collect(),
+            indices: List::new(),
+        };
+        match self.evidence(&a) {
+            Ok(_) => return Ok(Some(true)),
+            Err(e) if self.endless => return Err(e),
+            Err(_) => {}
+        }
+        let all = || std::iter::once(receiver).chain(types);
+        if all().any(|t| matches!(t, Ty::Param(_) | Ty::Assoc(..)))
+            || all().any(has_parameter) && self.catalog.candidates(&a).next().is_some()
+        {
+            return Ok(None);
+        }
+        Ok(Some(false))
+    }
+    /// What a claim to memory says, or none where the declaration that holds
+    /// it does not settle it (`types.owner`).
+    pub fn claimed(
+        &mut self,
+        (right, by): (Right, Owners),
+        args: &[Ty],
+    ) -> Result<Option<Claimed<Ty>>> {
+        macro_rules! settled {
+            ($e:expr) => {
+                match $e? {
+                    Some(known) => known,
+                    None => return Ok(None),
+                }
+            };
+        }
+        match (right, args) {
+            (Right::State, [k, i, g]) => {
+                let of = [k.clone(), i.clone()];
+                let over = settled!(self.decided(by.over, g, &of));
+                let exact = settled!(self.decided(by.exact, k, &[]));
+                let sole = settled!(self.decided(by.sole, g, &of));
+                let still = exact || settled!(self.decided(by.still, g, &of));
+                let vouched = exact && over || settled!(self.decided(by.send_only, k, &[]));
+                let names = if over {
+                    let types = of.into_iter().collect();
+                    let g = Arc::new(g.clone());
+                    let t = Ty::Assoc(by.over, g, types, List::new(), by.named, List::new());
+                    Some(self.named(&t)?)
+                } else {
+                    None
+                };
+                Ok(Some(Claimed {
+                    shared: !sole,
+                    opened: !still,
+                    vouched,
+                    names,
+                }))
+            }
+            (Right::Stake, [_, k, ..]) => Ok(Some(Claimed {
+                shared: true,
+                opened: !settled!(self.decided(by.exact, k, &[])),
+                vouched: settled!(self.decided(by.send_only, k, &[])),
+                names: None,
+            })),
+            _ => Err("wrong generic argument count".into()),
+        }
+    }
+    /// What the associated type `t` is defined as, not looked into further.
+    pub fn named(&mut self, t: &Ty) -> Result<Named<Ty>> {
+        let Ty::Assoc(id, receiver, types, indices, member, own) = t else {
+            return Err("no associated type".into());
+        };
+        let a = TraitApplication {
+            interface: *id,
+            receiver: Ty::clone(receiver),
+            types: types.clone(),
+            indices: indices.clone(),
+        };
+        let Ok(Evidence::Implementation(selected)) = self.evidence(&a) else {
+            return Ok(Named::Projection(t.clone()));
+        };
+        let definition = (selected.declaration.associated.iter())
+            .find(|a| a.token == *member)
+            .ok_or("missing associated type")?;
+        let subst = selected.matched.substitution.clone();
+        let subst = subst.at_member(&definition.indices, own);
+        let value = subst.ty(&definition.value);
+        Ok(Named::Defined(selected.declaration.source, *member, value))
+    }
     /// `seen` has the associated types that are being looked up. One that
     /// leads to itself this way adds nothing.
     fn sends(&mut self, t: &Ty, seen: &mut Vec<Ty>) -> Result<bool> {
@@ -680,6 +787,17 @@ impl<'p> Environment<'p> {
                 let d = self.data(*id, args, indices)?;
                 if d.one_thread {
                     return Ok(false);
+                }
+                if let Some(claim) = d.claim {
+                    return match self.claimed(claim, args)? {
+                        Some(c) if c.vouched => match c.names {
+                            Some(Named::Projection(t) | Named::Defined(_, _, t)) => {
+                                self.sends(&t, seen)
+                            }
+                            None => Ok(true),
+                        },
+                        _ => Ok(false),
+                    };
                 }
                 let subst = Substitution::of(&d.parameters, args, &d.indices, indices);
                 for t in &d.reached {

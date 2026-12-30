@@ -64,6 +64,7 @@ impl<A: ?Discard + ?Send, B: ?Discard + ?Send> Types for (A, B) {
 }
 
 // What a claim to this state owns has one of the types in `Of`.
+#[attr(Lang { item: "corp.over" })]
 pub trait Over<K: ?Send + Corp, I: ?Send + Logical + Copy>: ?Send + State<<K as Corp>::Stake, I>
 where Self::Of: Types,
 {
@@ -96,6 +97,7 @@ where Self::Of: Types,
 }
 
 // No other claim owns what a claim to this state owns.
+#[attr(Lang { item: "corp.sole" })]
 pub trait Sole<K: ?Send + Corp, I: ?Send + Logical + Copy>: ?Send + State<<K as Corp>::Stake, I> {
     logic fn sole(
         self: Snap<Self>,
@@ -131,6 +133,7 @@ pub trait Sole<K: ?Send + Corp, I: ?Send + Logical + Copy>: ?Send + State<<K as 
 }
 
 // What a claim to this state owns stays as it is while the claim does.
+#[attr(Lang { item: "corp.still" })]
 pub trait Still<K: ?Send + Corp, I: ?Send + Logical + Copy>: ?Send + State<<K as Corp>::Stake, I> {
     logic fn still(
         self: Snap<Self>,

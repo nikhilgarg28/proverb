@@ -476,6 +476,7 @@ pub logic fn steps_at_value<K: ?Send + Corp>(
 
 // What a step took from other threads. It can be used once the step's order,
 // or a fence after it, makes sure that what they did is finished.
+#[attr(Lang { item: "atomic.taken" })]
 #[derive(Phantom, !Discard)]
 pub struct Taken<S: ?Send + Charter, K: ?Send + Corp<Stake = S>, O, x: S> {
     _seal: (),

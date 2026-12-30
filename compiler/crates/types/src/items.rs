@@ -750,6 +750,10 @@ pub struct Sigs {
     /// What the reports on declarations read, in a live session.
     #[serde(skip)]
     pub(crate) report_reads: ReportReads,
+    /// The same of what the places of claims and associated types settle
+    /// (`owners::Answers`).
+    #[serde(skip)]
+    pub(crate) owner_reads: ReportReads,
     #[serde(skip)]
     pub(crate) invalid_associated_traits: std::collections::HashSet<ItemId>,
     /// The traits that require themselves (`core.check.trait.acyclic`):
@@ -777,6 +781,13 @@ pub struct Sigs {
     /// `Send` (`types.class.send`)
     #[serde(default)]
     pub one_thread: Option<ItemId>,
+    /// The claims to memory, and the traits by which they say what they are
+    /// about (`types.owner`).
+    #[serde(default)]
+    pub(crate) claims: crate::owners::Claims,
+    /// Which declarations each one leads to (`types.owner.circle`).
+    #[serde(skip)]
+    pub(crate) ways: crate::owners::WayTable,
     /// std's `List` (lang item `list`): the model of array and slice
     /// contents
     #[serde(skip)]
@@ -1022,6 +1033,36 @@ impl Sigs {
         };
         ids.sort_unstable_by_key(|id| id.0);
         ids
+    }
+
+    /// Whether an edit has other declarations say what they lead to again
+    /// than those that it changed.
+    fn owners_again(&self) -> bool {
+        self.pending.as_ref().is_some_and(|p| p.owners)
+    }
+
+    /// The structs, enums and unions to work out again what they reach and
+    /// lead to, in order.
+    pub(crate) fn owner_adts(&self) -> Vec<ItemId> {
+        if !self.owners_again() {
+            return self.pending_adts();
+        }
+        let adts = self.adts.unrecorded().iter();
+        let own = adts.filter(|(_, a)| a.file.0 >= self.done_files);
+        let mut ids: Vec<_> = own.map(|(id, _)| *id).collect();
+        ids.sort_unstable_by_key(|id| id.0);
+        ids
+    }
+
+    /// The implementations to work out again what their associated types
+    /// lead to.
+    pub(crate) fn owner_impls(&self) -> Vec<usize> {
+        if !self.owners_again() {
+            return self.pending_impls();
+        }
+        let impls = self.impls.unrecorded().iter().enumerate();
+        let own = impls.filter(|(_, imp)| imp.file.0 >= self.done_files && !imp.gone());
+        own.map(|(i, _)| i).collect()
     }
 
     /// The traits that they still have to go through, in order.
@@ -4311,6 +4352,7 @@ fn finish(mut sigs: Sigs, resolved: &Resolved) -> Sigs {
     sigs.model_trait = resolved.world.lang_item("model");
     sigs.typed_trait = resolved.world.lang_item("typed");
     sigs.one_thread = resolved.world.lang_item("one_thread");
+    sigs.claims = crate::owners::Claims::of(resolved, &sigs);
     runtime_parameters_in_logic(&mut sigs);
     sigs.list_adt = resolved.world.lang_item("list");
     sigs.drop_trait = resolved.world.lang_item("drop");
