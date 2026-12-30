@@ -484,6 +484,10 @@ pub struct Body {
     /// left to search (`types.logical`; issues/narrowing-conversions.md),
     /// sorted.
     pub to_nat: Vec<u32>,
+    /// The propositions that stand where a `bool` is expected in what proofs
+    /// read of a constant, whose initializer is run-time code: each is
+    /// decided (`const.trait`), sorted.
+    pub decides: Vec<u32>,
     /// The expressions of run-time code whose value stands where a number of
     /// the logic is expected, and is read as its model
     /// (`types.logical.model.structural`), sorted.
@@ -916,6 +920,10 @@ struct Fcx<'c, 'r> {
     /// where a `bool` stands for a proposition
     props: Vec<u32>,
     to_nat: Vec<u32>,
+    decides: Vec<u32>,
+    /// whether this is what proofs read of a constant whose initializer is
+    /// run-time code
+    run_time_text: bool,
     /// `Body::models`
     models: Vec<u32>,
     /// `Body::handles`
@@ -1221,7 +1229,9 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
         fcx.definition_calls = Some(fcx.calls.len());
         let ret = fcx.f.ret;
         if decl.kind() == K::ConstItem {
-            // a logical constant's initializer, at its type (`const.logical`)
+            // a logical constant's initializer, at its type (`const.logical`),
+            // or what proofs read of another constant's
+            fcx.run_time_text = sigs.is_model_of_constant(f);
             fcx.logical(|s| {
                 let exp = Exp { ty: ret, why };
                 s.check(body, Some(&exp));
@@ -1341,6 +1351,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
             names_allowed: false,
             props: Vec::new(),
             to_nat: Vec::new(),
+            decides: Vec::new(),
+            run_time_text: false,
             models: Vec::new(),
             to_int: Vec::new(),
             handles: Vec::new(),
@@ -3210,6 +3222,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
             && self.cx.reader.std().lang_item("int.to_nat").is_some()
         {
             self.to_nat.push(n.index());
+            return;
+        }
+        if self.run_time_text
+            && ety.is_some_and(|ety| self.kind(ety) == Kind::Bool)
+            && self.kind(found) == Kind::Prop
+        {
+            self.decides.push(n.index());
             return;
         }
         let by_model = ety.is_some_and(|ety| self.by_model(found, ety));
@@ -5379,6 +5398,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     to_nat.sort_unstable();
                     to_nat.dedup();
                     to_nat
+                },
+                decides: {
+                    let mut decides = self.decides;
+                    decides.sort_unstable();
+                    decides.dedup();
+                    decides
                 },
                 models: {
                     let mut models = self.models;
@@ -12701,9 +12726,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 if let Some(member) = self.one_trait_member(many, name) {
                     return Method::Member(member);
                 }
+                let constants = many.iter().all(|(f, _)| self.is_constant(*f));
+                let what = if constants { "constants" } else { "methods" };
                 let mut d = Diagnostic::new(
                     codes::METHOD_CLASH,
-                    format!("`{}` has {} methods named `{name}`", a.name, many.len()),
+                    format!("`{}` has {} {what} named `{name}`", a.name, many.len()),
                     at.span(),
                     "which one is meant is not known",
                 );
@@ -12719,7 +12746,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     };
                     d = self.point(d, sig.file, sig.name_span, label);
                 }
-                d = d.help("write a fully qualified call naming the receiver type and the intended trait application");
+                d = d.help(if constants {
+                    format!("name the trait, as in `<{} as Trait>::{name}`", a.name)
+                } else {
+                    "write a fully qualified call naming the receiver type and the intended trait application".to_string()
+                });
                 self.report(d);
                 Method::Missing
             }
@@ -15606,7 +15637,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             ty: self.bool(),
             why: self.why(kw, Reason::Said("the condition of `if` is a `bool`")),
         };
-        if self.logic {
+        if self.logic && !self.run_time_text {
             let found = self.check(cond, None);
             if matches!(self.kind(found), Kind::Prop) {
                 let written = cond.text(self.text);

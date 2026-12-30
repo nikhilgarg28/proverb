@@ -130,6 +130,16 @@ enum Operand<'a> {
     },
 }
 
+/// `e` without the parentheses around it.
+fn through_parens(mut e: Node<'_>) -> Node<'_> {
+    while e.kind() == K::ParenExpr
+        && let Some(inner) = e.children().find(|c| !c.is_token())
+    {
+        e = inner;
+    }
+    e
+}
+
 fn unsupported<T>(node: Node<'_>, what: impl Into<String>) -> R<T> {
     Err(Unsupported::new(node.index(), what))
 }
@@ -2250,9 +2260,7 @@ impl<'a> Emit<'a> {
                 erased: false,
                 erase: f.erase,
                 c_abi: decl.child(K::Extern).is_some() || crate::objects::imported(decl),
-                constant: f.logic
-                    && decl.kind() == K::ConstItem
-                    && f.owner.is_none(),
+                constant: f.logic && decl.kind() == K::ConstItem,
                 open: f.open,
             },
             unwritten: self
@@ -5749,15 +5757,7 @@ impl<'a> Emit<'a> {
         };
         // a value that is no operation is moved to a type with equal
         // logical arguments (`logic.transport`)
-        let through = {
-            let mut t = e;
-            while t.kind() == K::ParenExpr
-                && let Some(inner) = t.children().find(|c| !c.is_token())
-            {
-                t = inner;
-            }
-            t
-        };
+        let through = through_parens(e);
         if !crate::check::operation(through) {
             let value = self.value(e)?;
             let written = if p.kind() == K::TupleExpr {

@@ -6415,7 +6415,7 @@ impl Sigs {
 
     /// Whether this is what proofs read of a constant that has a value at
     /// run time.
-    fn is_model_of_constant(&self, f: &FnSig) -> bool {
+    pub(crate) fn is_model_of_constant(&self, f: &FnSig) -> bool {
         let mut beside = self.constants_beside(f).iter();
         beside.any(|c| c.value.is_some() && self.fns[c.model.0 as usize].node == f.node)
     }

@@ -21,7 +21,9 @@ use proverb_syntax::{Diagnostic, Kind as K, Node, Span};
 use proverb_target::Target;
 
 use crate::arithmetic::{self, Stop};
-use crate::associated::{Constant, HeadIndex, Root, implemented, qualifier};
+use crate::associated::{
+    Constant, HeadIndex, Root, around, implemented, plain_path, qualifier, qualifier_within, root,
+};
 use crate::items::{
     ImplSig, Reader, Sigs, generic_default, last_args, last_segment, logical_type_node,
 };
@@ -90,10 +92,11 @@ pub(crate) enum NoValue {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Spot {
     Item(ItemId),
-    /// a constant of an implementation, by the nodes of both
+    /// a constant of an implementation, by where that and its declaration
+    /// are: a trait declares the one that an implementation leaves out
     Associated {
+        owner: Owner,
         file: FileId,
-        owner: u32,
         decl: u32,
     },
     /// the size of a declared type
@@ -104,8 +107,8 @@ impl Spot {
     /// The constant of `imp` at the position `k`.
     pub(crate) fn associated(imp: &ImplSig, k: usize) -> Self {
         Self::Associated {
+            owner: (imp.file, imp.node),
             file: imp.file,
-            owner: imp.node,
             decl: imp.consts[k].node,
         }
     }
@@ -125,7 +128,7 @@ impl Spot {
     /// The implementation that it is declared in, also in a function of it.
     fn owner(self, reader: &Reader<'_>) -> Option<Owner> {
         match self {
-            Self::Associated { file, owner, .. } => Some((file, owner)),
+            Self::Associated { owner, .. } => Some(owner),
             Self::Item(id) => {
                 let item = reader.item(id);
                 let declared = item.local.then(|| reader.node(item.file, item.node))?;
@@ -166,16 +169,59 @@ impl<'e, 'r> ConstCx<'e, 'r> {
         (self.heads).constant(self.reader, of, (file, path), self.signature)
     }
 
+    /// The constant that `Type::NAME` or `<Type as Trait>::NAME` names, an
+    /// implementation's or one that a trait gives the type, or None if there
+    /// is none. `Self` is as [`qualifier_within`] has it.
+    fn known(self, within: Option<Owner>, file: FileId, path: Node<'_>) -> R<Option<Constant<'r>>> {
+        let reader = self.reader;
+        let stops = |d| Err(NoValue::Stops(file, Box::new(d)));
+        let of = named_type(reader, within, file, path).ok_or(NoValue::Unsupported)?;
+        let last = name_of(path).ok_or(NoValue::Unsupported)?;
+        let name = last.text(reader.text(file));
+        let only = match path.kind() {
+            K::QualifiedExpr => Some(named_trait(reader, file, path).ok_or(NoValue::Unsupported)?),
+            _ => {
+                let own = (self.heads).constant(reader, of, (file, path), self.signature);
+                if own.is_some() {
+                    return Ok(own);
+                }
+                None
+            }
+        };
+        let mut found = self.heads.trait_constants(reader, of, name, only);
+        if found.len() > 1 {
+            let shown = shown_type(reader, of);
+            let message = format!("`{shown}` has {} constants named `{name}`", found.len());
+            let label = "which one is meant is not known";
+            let d = Diagnostic::new(crate::codes::METHOD_CLASH, message, last.span(), label);
+            let help = format!("name the trait, as in `<{shown} as Trait>::{name}`");
+            return stops(d.help(help));
+        }
+        let Some(constant) = found.pop() else {
+            return Ok(None);
+        };
+        let constant = constant.ok_or(NoValue::Unsupported)?;
+        // it is as visible as its trait
+        let interface = constant.interface.map(|id| reader.item(id));
+        if interface.is_some_and(|tr| !reader.visibility_permits(tr.vis, tr.file, file)) {
+            return stops(not_visible(name, last.span()));
+        }
+        Ok(Some(constant))
+    }
+
     /// Check the name of an implementation's constant, `Type::NAME`, in an
     /// expression that no body checks.
     pub(crate) fn names_member(self, file: FileId, path: Node<'_>) -> R<()> {
         let stops = |d| Err(NoValue::Stops(file, Box::new(d)));
-        let Some(constant) = self.member(file, path) else {
-            return match qualifier(self.reader, file, path) {
+        let Some(constant) = self.known(None, file, path)? else {
+            return match named_type(self.reader, None, file, path) {
                 Some(of) => stops(no_constant(self.reader, of, file, path)),
                 None => Err(NoValue::Unsupported),
             };
         };
+        if constant.interface.is_some() {
+            return Ok(());
+        }
         if !constant.of_plain_type(file, path) {
             return Err(NoValue::Unsupported);
         }
@@ -184,14 +230,60 @@ impl<'e, 'r> ConstCx<'e, 'r> {
         if self.reader.visibility_permits(vis, constant.file, file) {
             return Ok(());
         }
-        let last = last_segment(path).unwrap_or(path);
-        let name = last.text(self.reader.text(file));
-        stops(Diagnostic::new(
-            crate::codes::MEMBER_NOT_VISIBLE,
-            format!("the constant `{name}` is not visible here"),
-            last.span(),
-            "used outside its visibility",
-        ))
+        let last = name_of(path).unwrap_or(path);
+        stops(not_visible(last.text(self.reader.text(file)), last.span()))
+    }
+}
+
+fn not_visible(name: &str, at: Span) -> Diagnostic {
+    Diagnostic::new(
+        crate::codes::MEMBER_NOT_VISIBLE,
+        format!("the constant `{name}` is not visible here"),
+        at,
+        "used outside its visibility",
+    )
+}
+
+/// The type that a path names a member of: `Type::NAME`, or
+/// `<Type as Trait>::NAME` where neither has arguments.
+fn named_type(
+    reader: &Reader<'_>,
+    within: Option<Owner>,
+    file: FileId,
+    path: Node<'_>,
+) -> Option<Root> {
+    if path.kind() != K::QualifiedExpr {
+        return qualifier_within(reader, within, file, path);
+    }
+    let of = (path.children()).find(|c| c.kind().is_type_node())?;
+    if !plain_path(of) {
+        return None;
+    }
+    match reader.def(file, last_segment(of)?.index())? {
+        Def::SelfType => {
+            let (file, imp) = within.or_else(|| Some((file, around(path)?.index())))?;
+            let of = implemented(reader.node(file, imp))?;
+            root(reader, reader.def(file, last_segment(of)?.index())?)
+        }
+        def => root(reader, def),
+    }
+}
+
+/// The trait that `<Type as Trait>::NAME` names, where it has no arguments.
+fn named_trait(reader: &Reader<'_>, file: FileId, path: Node<'_>) -> Option<ItemId> {
+    let named = (path.children())
+        .filter(|c| c.kind().is_type_node())
+        .nth(1)?;
+    match reader.def(file, last_segment(named)?.index())? {
+        Def::Item(id) if plain_path(named) => Some(id),
+        _ => None,
+    }
+}
+
+fn shown_type<'r>(reader: &Reader<'r>, of: Root) -> &'r str {
+    match of {
+        Root::Data(id) => reader.item(id).name.as_str(),
+        Root::Primitive(i) => BUILTIN[i as usize].0,
     }
 }
 
@@ -203,11 +295,8 @@ pub(crate) fn no_constant(
     file: FileId,
     path: Node<'_>,
 ) -> Diagnostic {
-    let of = match of {
-        Root::Data(id) => reader.item(id).name.as_str(),
-        Root::Primitive(i) => BUILTIN[i as usize].0,
-    };
-    let last = last_segment(path).unwrap_or(path);
+    let of = shown_type(reader, of);
+    let last = name_of(path).unwrap_or(path);
     let name = last.text(reader.text(file));
     Diagnostic::new(
         crate::codes::NO_MEMBER,
@@ -273,7 +362,8 @@ pub(crate) fn is_expression<'r>(
     decl: Node<'r>,
 ) -> R<()> {
     let init = initializer(decl).ok_or(NoValue::Unsupported)?;
-    let eval = Eval::new(ConstCx::of_body(reader, sigs));
+    let mut eval = Eval::new(ConstCx::of_body(reader, sigs));
+    eval.proved = true;
     let want = eval.declared_ty(file, decl, None);
     eval.is_constant(file, init, &want)
 }
@@ -379,8 +469,8 @@ pub(crate) fn circle(reader: &Reader<'_>, path: &[Spot]) -> Option<(FileId, Diag
             Spot::Item(_) => format!("`{name}`"),
             Spot::Size(_) => format!("the size of `{name}`"),
             Spot::Associated { owner, .. } => {
-                let of = implemented(reader.node(file, owner))?;
-                format!("`{}::{name}`", of.text(text))
+                let of = implemented(reader.node(owner.0, owner.1))?;
+                format!("`{}::{name}`", of.text(reader.text(owner.0)))
             }
         })
     };
@@ -581,6 +671,9 @@ struct Eval<'e, 'r> {
     types: Option<View<'e>>,
     /// the implementation the constant being read is declared in
     owner: Option<Owner>,
+    /// whether a function gives this constant when the program runs, and so
+    /// checks the proofs written in its initializer
+    proved: bool,
     /// the constants being worked out, each one needed by the one before
     active: Vec<Spot>,
     parts: u32,
@@ -606,6 +699,7 @@ impl<'e, 'r> Eval<'e, 'r> {
             reader: cx.reader,
             types: None,
             owner: None,
+            proved: false,
             active: Vec::new(),
             parts: 0,
             known: HashMap::new(),
@@ -621,8 +715,8 @@ impl<'e, 'r> Eval<'e, 'r> {
 
     fn associated(&mut self, constant: &Constant<'_>) -> R<ConstValue> {
         self.declared(Spot::Associated {
+            owner: (constant.within, constant.owner.index()),
             file: constant.file,
-            owner: constant.owner.index(),
             decl: constant.decl.index(),
         })
     }
@@ -642,9 +736,13 @@ impl<'e, 'r> Eval<'e, 'r> {
         let init = initializer(decl).ok_or(NoValue::Unsupported)?;
         self.active.push(spot);
         let outer = std::mem::replace(&mut self.owner, spot.owner(self.reader));
+        let of_trait = |(file, imp)| self.reader.node(file, imp).child(K::For).is_some();
+        let proved = matches!(spot, Spot::Associated { .. }) && self.owner.is_some_and(of_trait);
+        let proved = std::mem::replace(&mut self.proved, proved);
         let want = self.declared_ty(file, decl, self.owner);
         let value = self.expr(file, init, &want);
         self.owner = outer;
+        self.proved = proved;
         self.active.pop();
         if let Ok(value @ (ConstValue::Int(_) | ConstValue::Bool(_) | ConstValue::Char(_))) = &value
         {
@@ -908,10 +1006,14 @@ impl<'e, 'r> Eval<'e, 'r> {
     /// The type that the constant or static named at `e` is declared with,
     /// and the static.
     fn declaration(&self, file: FileId, e: Node<'r>) -> Option<(Want<'r>, Option<ItemId>)> {
-        match self.reader.def(file, name_of(e)?.index())? {
+        let def = match e.kind() {
+            K::QualifiedExpr => Def::Member,
+            _ => self.reader.def(file, name_of(e)?.index())?,
+        };
+        match def {
             Def::Member => {
-                let of = self.cx.member(file, e)?;
-                let owner = Some((of.file, of.owner.index()));
+                let of = self.cx.known(self.owner, file, e).ok()??;
+                let owner = Some((of.within, of.owner.index()));
                 Some((self.declared_ty(of.file, of.decl, owner), None))
             }
             Def::Item(id) => {
@@ -961,7 +1063,7 @@ impl<'e, 'r> Eval<'e, 'r> {
                 }
             }
             K::CastExpr => self.declared_ty(file, e, self.owner),
-            K::PathExpr | K::PathType | K::Ident => {
+            K::PathExpr | K::PathType | K::Ident | K::QualifiedExpr => {
                 (self.declaration(file, e)).map_or(Want::Unknown, |(ty, _)| ty)
             }
             // `len()` is the only call of a method that has a value
@@ -1169,6 +1271,8 @@ impl<'e, 'r> Eval<'e, 'r> {
             K::LetExpr => return refused("use `let`"),
             // a trait's constant (`const.trait`)
             K::QualifiedExpr => vec![],
+            // the function of the constant's value checks the proof
+            K::ByExpr if self.proved => nodes().take(1).map(|c| (c, want.clone())).collect(),
             K::MatchExpr => return refused("use `match`"),
             K::WhileExpr | K::LoopExpr | K::ForExpr => return refused("use a loop"),
             K::TryExpr => return refused("use `?`"),
@@ -1278,7 +1382,8 @@ impl<'e, 'r> Eval<'e, 'r> {
         match (e.kind(), parts.as_slice()) {
             (K::Lit, _) => self.literal(file, e, false),
             (K::PathExpr | K::PathType | K::Ident, _) => self.named(file, e),
-            (K::ParenExpr | K::Block, [(inner, want)]) => self.expr(file, *inner, want),
+            (K::QualifiedExpr, _) => self.member(file, e),
+            (K::ParenExpr | K::Block | K::ByExpr, [(inner, want)]) => self.expr(file, *inner, want),
             (K::TupleExpr, parts) => Ok(ConstValue::Tuple(self.all(file, parts)?)),
             (K::ArrayExpr, parts) => Ok(ConstValue::Array(self.all(file, parts)?)),
             (K::RepeatExpr, [(value, elem), (count, usize)]) => {
@@ -1689,12 +1794,15 @@ impl<'e, 'r> Eval<'e, 'r> {
         match self.reader.def(file, tok.index()) {
             Some(Def::Item(id)) => self.item(id),
             Some(Def::Variant(_, i)) => Ok(ConstValue::Variant(i, Vec::new())),
-            Some(Def::Member) => {
-                let constant = self.cx.member(file, e).ok_or(NoValue::Unsupported)?;
-                self.associated(&constant)
-            }
+            Some(Def::Member) => self.member(file, e),
             _ => Err(NoValue::Unsupported),
         }
+    }
+
+    /// The constant that a type or a trait gives.
+    fn member(&mut self, file: FileId, e: Node<'r>) -> R<ConstValue> {
+        let constant = self.cx.known(self.owner, file, e)?;
+        self.associated(&constant.ok_or(NoValue::Unsupported)?)
     }
 
     /// The handle that `e` forms where a `Static<target>` is expected
@@ -1803,10 +1911,11 @@ fn component(part: Node<'_>) -> Option<Node<'_>> {
 
 /// The last name of a path, or the name `e` itself is.
 fn name_of(e: Node<'_>) -> Option<Node<'_>> {
-    if e.kind() == K::Ident {
-        return Some(e);
+    match e.kind() {
+        K::Ident => Some(e),
+        K::QualifiedExpr => e.child(K::Ident),
+        _ => last_segment(e),
     }
-    last_segment(e)
 }
 
 /// The name of the field that `e` reads.

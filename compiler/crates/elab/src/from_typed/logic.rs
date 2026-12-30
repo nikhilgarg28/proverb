@@ -8121,7 +8121,7 @@ impl Types<'_> {
         };
         // A logical constant already stands for its value wherever it is
         // used (`const.use`), so opening it gives that value.
-        if def.constant && holes.is_empty() {
+        if def.constant && holes.is_empty() && def.parameters.is_empty() {
             return Ok(value.clone());
         }
         let lhs = self.term(call, s)?;
@@ -9089,20 +9089,13 @@ impl Types<'_> {
             .map(|a| self.scoped_level(a))
             .collect::<Vec<_>>();
         let value = Self::signature_at(&def.value, &levels);
-        Some(super::trees::beta_head(super::trees::applied(
-            &value, at,
-        )))
+        Some(super::trees::beta_head(super::trees::applied(&value, at)))
     }
 
     /// What a trait has for the constant that `callee` reads through a
     /// bound (`const.trait`): the definition of its default there. None if
     /// `callee` is something else.
-    fn default_at(
-        &self,
-        node: t::NodeId,
-        callee: &t::Callee,
-        s: &Scope,
-    ) -> R<Option<c::TmTree>> {
+    fn default_at(&self, node: t::NodeId, callee: &t::Callee, s: &Scope) -> R<Option<c::TmTree>> {
         let Some(m) = self.env.members.get(self.d.path_of(callee.item)) else {
             return Ok(None);
         };
@@ -9168,8 +9161,9 @@ impl Types<'_> {
                 value,
                 constant: true,
                 holes,
+                parameters,
                 ..
-            }) if holes.is_empty() => (**value).clone(),
+            }) if holes.is_empty() && parameters.is_empty() => (**value).clone(),
             _ => t_::c(path, &[]),
         }
     }
@@ -11406,6 +11400,11 @@ impl Types<'_> {
                     value.any_var(&|x| x == field)
                 })
         {
+            if f.attrs.constant {
+                let name = &m.name;
+                let through = "other constants of its trait by its default, and one of them needs ";
+                return Err(super::constant_circle(self.d.file, node, name, through));
+            }
             return Err(super::Unsupported {
                 node,
                 file: None,

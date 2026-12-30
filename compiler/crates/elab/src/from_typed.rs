@@ -2745,8 +2745,9 @@ pub struct LogicDef {
     /// fn still to be written (`mod.std.pending`). Nothing to open.
     pub elided: bool,
     pub opaque: bool,
-    /// A logical constant (`const.logical`): its calls are its value,
-    /// which logical code sees through as a constant's (`const.use`).
+    /// A logical constant (`const.logical`). Where it has no parameters its
+    /// calls are its value, which logical code sees through as a constant's
+    /// (`const.use`).
     #[serde(default)]
     pub constant: bool,
     /// The names of its parameters, including generic binders and proof
@@ -6935,6 +6936,17 @@ fn logical_cycles(
             }),
         });
     }
+    let constant = |i: &usize| {
+        let of = env.logic_fns.get(holes::signature_of(defs[*i].0));
+        let member = (i.checked_sub(p.definitions.len())).and_then(|i| pending.get(i));
+        of.or(member.map(|d| &d.def)).is_some_and(|d| d.constant)
+    };
+    if path.iter().all(constant) {
+        let through: String = (names.iter().skip(1))
+            .map(|n| format!("`{n}`, which needs "))
+            .collect();
+        return Err(constant_circle(file, node, &names[0], &through));
+    }
     let chain = names
         .iter()
         .skip(2)
@@ -6987,6 +6999,25 @@ fn logical_cycles(
             help,
         }),
     })
+}
+
+/// The error for the constant `name`, which needs its own value `through`
+/// others (`const.eval.order`).
+fn constant_circle(file: u32, node: t::NodeId, name: &str, through: &str) -> Unsupported {
+    Unsupported {
+        node,
+        construct: "a constant that needs its own value".into(),
+        internal: false,
+        file: Some(file),
+        diagnostic: Some(SourceError {
+            file,
+            code: crate::codes::CONSTANT_CIRCLE.0,
+            message: SourceMessage::Text(format!("`{name}` needs its own value").into()),
+            help: format!(
+                "`{name}` needs {through}`{name}`. Write the value of one of them without the others."
+            ),
+        }),
+    }
 }
 
 /// A logical definition's name as written: a trait member's
