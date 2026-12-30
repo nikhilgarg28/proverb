@@ -128,7 +128,7 @@ impl Ty {
                 terms(indices, m);
                 evidence(&mut es.0, m);
             }
-            Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
+            Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret, .. } => {
                 types(params, m);
                 ret.ids(m);
             }
@@ -244,6 +244,7 @@ impl StructDecl {
             phantom: _,
             sealed: _,
             align: _,
+            foreign: _,
             order: _,
         } = self;
         ty_params(type_params, m);
@@ -281,6 +282,8 @@ impl EnumDecl {
             model,
             union: _,
             phantom: _,
+            // an integer type, which has no ids
+            tag: _,
         } = self;
         ty_params(type_params, m);
         named(variants, m, |ts, m| types(ts, m));

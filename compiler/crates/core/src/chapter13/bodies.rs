@@ -66,7 +66,7 @@ fn names_a_type(t: &Ty) -> bool {
         }
         Ty::Any { body, .. } => names_a_type(body),
         Ty::Tuple { elems, .. } => elems.iter().any(names_a_type),
-        Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
+        Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret, .. } => {
             names_a_type(ret) || params.iter().any(names_a_type)
         }
         _ => false,

@@ -111,6 +111,10 @@ pub enum AdtKind {
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct AdtSig {
     pub foreign: bool,
+    /// declared in an `import` block with at most logical fields: an object
+    /// that only foreign code makes (`foreign.object.foreign`)
+    #[serde(default)]
+    pub foreign_object: bool,
     pub item: ItemId,
     pub kind: AdtKind,
     /// declared `struct Name(T, ..);`, with fields `0`, `1`, ..
@@ -130,6 +134,9 @@ pub struct AdtSig {
     /// The const argument of `#[repr(align(n))]` (`layout.repr.align`).
     #[serde(default)]
     pub align: Option<Ty>,
+    /// The type of the tag of an `extern enum` (`layout.repr.tag`).
+    #[serde(default)]
+    pub tag: Option<IntTy>,
     /// declared `: Copy`, `: !Discard`, `: Logical`
     pub copy: bool,
     pub not_discard: bool,
@@ -791,6 +798,14 @@ pub struct Sigs {
     /// contents
     #[serde(skip)]
     pub list_adt: Option<ItemId>,
+    /// std's `Foreign` (lang item `foreign`): the right to one foreign object
+    /// (`foreign.own`)
+    #[serde(skip)]
+    pub foreign_adt: Option<ItemId>,
+    /// std's `Box` (lang item `box`), which foreign code holds as one pointer
+    /// (`foreign.own.cross`)
+    #[serde(skip)]
+    pub box_adt: Option<ItemId>,
     /// std's `Drop` (lang item `drop`): what runs when a value goes out
     /// of scope (`values.drop`)
     #[serde(skip)]
@@ -1663,9 +1678,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 for c in n.children() {
                     match c.kind() {
                         K::Arrow => after_arrow = true,
-                        // a C function takes its parameters by value
-                        // (`trust.abi.definition`)
-                        K::RefType if !after_arrow && !ext => {
+                        K::RefType if !after_arrow => {
                             let mutable = c.child(K::Mut).is_some();
                             let inner = match c.children().find(|x| is_type_node(x.kind())) {
                                 Some(t) => self.ty(t),
@@ -2254,6 +2267,11 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
         let l = self.interner.mk_list(&args);
         let full = self.mk(Kind::Adt(id, l));
         self.note_filled(reference, &parameters, &args, given, full);
+        if let Some(d) =
+            crate::objects::foreign_argument(self.reader, self.file, id, self.interner, &args, list)
+        {
+            self.diags.push((self.file, d));
+        }
         full
     }
 
@@ -2423,6 +2441,62 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             );
         }
         align
+    }
+
+    /// The type of the tag of the enum `name` (`layout.repr.tag`). `foreign`
+    /// is an `extern enum`, `variants` their number, and `bytes` says that some
+    /// payload has bytes, as far as its declaration tells.
+    fn declared_tag(
+        &mut self,
+        name: &str,
+        foreign: bool,
+        variants: usize,
+        bytes: bool,
+        tag: proverb_syntax::DeclaredTag<'r>,
+    ) -> Option<IntTy> {
+        let written = tag.ty.text(self.reader.text(self.file));
+        let span = tag.ty.span();
+        let wrong =
+            |message: String, label: &str| Diagnostic::new(codes::REPR, message, span, label);
+        let ty = IntTy::from_name(written)?;
+        let bits = ty.bits(self.target);
+        let most = bits - u32::from(ty.signed());
+        let diag = if !foreign {
+            wrong(
+                format!("`{name}` is not an `extern enum`"),
+                "only an `extern enum` can choose the type of its tag so far",
+            )
+            .help("remove the attribute, or declare the enum with `extern`")
+        } else if bits > 64 {
+            wrong(format!("a tag cannot be a `{written}`"), "over 64 bits")
+        } else if variants == 0 {
+            wrong(
+                format!("`{name}` has no variant"),
+                "there is no value to store a tag of",
+            )
+            .help("remove the attribute")
+        } else if most < usize::BITS && (variants - 1) >> most != 0 {
+            wrong(
+                format!("`{name}` has more variants than `{written}` has tags"),
+                "too small",
+            )
+            .help("name a larger type")
+        } else if bytes && !tag.c {
+            wrong(
+                format!("a variant of `{name}` has a payload"),
+                "says where the tag is, and not where the payloads are",
+            )
+            .fix(
+                "lay the payloads out as C does",
+                Span::new(span.start, span.start),
+                "C, ",
+            )
+        } else {
+            return Some(ty);
+        };
+        self.diags.push((self.file, diag));
+        // the declaration has a tag, so nothing else reports that it has none
+        foreign.then_some(ty)
     }
 
     pub(crate) fn logical_argument(&mut self, arg: Node<'r>) -> Ty {
@@ -4407,6 +4481,8 @@ fn finish(mut sigs: Sigs, resolved: &Resolved) -> Sigs {
     sigs.one_thread = resolved.world.lang_item("one_thread");
     runtime_parameters_in_logic(&mut sigs);
     sigs.list_adt = resolved.world.lang_item("list");
+    sigs.foreign_adt = resolved.world.lang_item("foreign");
+    sigs.box_adt = resolved.world.lang_item("box");
     sigs.unreachable = resolved.world.lang_item("unreachable");
     sigs
 }
@@ -4915,6 +4991,7 @@ fn data(
     let class_decl = reader.node(class_file, class_node);
     derive_arguments(reader, class_file, class_decl, &mut sigs.diags);
     let align = proverb_syntax::declared_align(class_decl);
+    let tag = proverb_syntax::declared_tag(class_decl, reader.text(class_file));
     let spec_generics = (align.is_some() && class_file != file)
         .then(|| read_generics(reader, class_file, class_decl, &[]));
     let args: Vec<Ty> = (0..generics.len() as u32)
@@ -4950,6 +5027,7 @@ fn data(
     let logical_tys = logical_tys(&mut lower, file, &generics);
     let mut fields = Vec::new();
     let mut variants = Vec::new();
+    let mut payload_bytes = false;
     for c in decl.children() {
         match c.kind() {
             K::FieldList => {
@@ -5014,7 +5092,13 @@ fn data(
                         Some(t) => t
                             .children()
                             .filter(|x| !x.is_token())
-                            .map(|x| lower.ty(x))
+                            .map(|x| {
+                                let ty = lower.ty(x);
+                                let written = x.unparenthesized_type();
+                                payload_bytes |= !(logical_type_node(lower.reader, file, written)
+                                    || logical_param(lower.interner.kind(ty), &generics));
+                                ty
+                            })
                             .collect(),
                         None => Vec::new(),
                     };
@@ -5061,10 +5145,21 @@ fn data(
         let bytes = !logical && !phantom && fields.iter().any(|f| !f.logical);
         lower.declared_align(&item.name, foreign, bytes, n)
     });
+    let tag = tag.and_then(|tag| {
+        let foreign = decl.child(K::Extern).is_some();
+        lower.file = class_file;
+        lower.declared_tag(&item.name, foreign, variants.len(), payload_bytes, tag)
+    });
+    let foreign_object = crate::objects::imported(decl)
+        && (fields.is_empty()
+            || fields
+                .iter()
+                .any(|f| crate::objects::describes(&*lower.interner, f)));
     sigs.insert_adt(
         id,
         AdtSig {
             foreign: decl.child(K::Extern).is_some(),
+            foreign_object,
             item: id,
             kind,
             tuple: decl.child(K::TupleFieldList).is_some(),
@@ -5077,6 +5172,7 @@ fn data(
             fields,
             variants,
             align,
+            tag,
             copy,
             not_discard,
             logical,

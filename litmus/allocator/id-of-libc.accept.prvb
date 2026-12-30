@@ -7,7 +7,7 @@ use foundation::mem::Loc;
 use std::alloc::SYS;
 use std::ffi::c_void;
 
-use "stdlib.h" {
+import c "stdlib.h" {
     trusted "free(3): takes back a block that malloc gave"
     fn free<a: Loc>(p: Ptr<c_void>, f: Fresh<a, 64, 16, SYS>) needs(@(p.loc() === a));
 }

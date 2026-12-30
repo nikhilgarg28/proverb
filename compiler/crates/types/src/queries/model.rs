@@ -74,7 +74,7 @@ pub enum Ty {
     Array(Arc<Ty>, Arc<Ty>),
     Slice(Arc<Ty>),
     FnPtr(List<(Slot, Ty)>, Arc<Ty>),
-    ExternFn(List<Ty>, Arc<Ty>),
+    ExternFn(List<(Slot, Ty)>, Arc<Ty>),
 }
 
 /// The outermost constructor of a type, what a trait's implementations are
@@ -169,10 +169,13 @@ pub trait Change {
                     (qs, s) => Some(Ty::FnPtr(qs.unwrap_or_else(|| ps.clone()), or(s, r))),
                 }
             }
-            Ty::ExternFn(ps, r) => match (self.types(ps)?, self.ty(r)?) {
-                (None, None) => None,
-                (qs, s) => Some(Ty::ExternFn(qs.unwrap_or_else(|| ps.clone()), or(s, r))),
-            },
+            Ty::ExternFn(ps, r) => {
+                let qs = changed(ps, |(m, t)| Ok(self.ty(t)?.map(|t| (*m, t))))?;
+                match (qs, self.ty(r)?) {
+                    (None, None) => None,
+                    (qs, s) => Some(Ty::ExternFn(qs.unwrap_or_else(|| ps.clone()), or(s, r))),
+                }
+            }
         })
     }
 }

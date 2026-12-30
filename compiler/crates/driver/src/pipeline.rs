@@ -4,9 +4,11 @@ mod crates;
 mod disk;
 mod expansion;
 mod per_file;
+mod promises;
 mod reports;
 mod selection;
 mod sources;
+mod spelled;
 use crate::{build_options::Options, timings::Timings};
 pub(crate) use callbacks::is_generated;
 use crates::{BridgedCrate, LiveCrate};
@@ -130,11 +132,25 @@ pub struct Chapter13 {
     pub logic: Option<proverb_core::proof_kernel::CheckedLogicEnv>,
     pub source: Chapter13Source,
 }
+/// A defined `extern fn`, which C may call by its name or its address.
+pub struct ForeignEntry {
+    pub path: String,
+    /// The name that C has for it, if it is exported.
+    pub symbol: Option<String>,
+    pub file: u32,
+    pub node: u32,
+    /// The names of its parameters, a receiver first.
+    pub params: Vec<String>,
+    pub promises: Vec<proverb_erase::Promise>,
+}
 #[derive(Default)]
 pub struct Chapter13Source {
     /// Trusted declarations in the checked prefix have no body origins
     /// in this program. Keep their locations only for an inventory.
     pub trust_origins: std::collections::HashMap<String, (u32, u32)>,
+    /// Every defined `extern fn` with what C promises when it calls it, for a
+    /// trust report.
+    pub entries: Vec<ForeignEntry>,
     /// Each C header with the import blocks' declarations to check
     /// against it (`trust.import.check`).
     pub headers: Vec<proverb_c_headers::Probe>,
@@ -372,6 +388,113 @@ fn package_interface(
     })
 }
 
+/// What C calls a plain value (`foreign.value`), or the pointer that a `Foreign`
+/// or a `Box` holds (`foreign.own.cross`). An `option` crosses as the pointer in
+/// it, and any other as a struct (`foreign.result`).
+fn c_value(
+    sigs: &proverb_types::Sigs,
+    names: &proverb_types::ViewNames<'_>,
+    option: Option<proverb_resolve::ItemId>,
+    ty: proverb_types::Ty,
+) -> proverb_erase::CType {
+    use proverb_erase::CType;
+    use proverb_types::{IntTy, Kind};
+    if let Some(of) = names.as_struct(ty) {
+        let members = of
+            .members
+            .iter()
+            .map(|(name, ty)| (name.to_string(), c_value(sigs, names, option, *ty)))
+            .collect();
+        return CType::Result(Box::new(proverb_erase::CResult {
+            name: of.name,
+            members,
+        }));
+    }
+    if let Some(name) = names.tag(ty) {
+        return CType::Tag(name.into());
+    }
+    match sigs.interner.global_kind(ty) {
+        Kind::Int(IntTy::Usize | IntTy::Isize) => CType::Size,
+        Kind::Std(proverb_types::Std::Ptr, to) => {
+            match c_value(sigs, names, option, sigs.interner.global_list(to)[0]) {
+                // C sees a `void *` where the target has no C type
+                CType::Plain | CType::Result(_) => CType::Plain,
+                of => CType::Pointer(Box::new(of)),
+            }
+        }
+        Kind::Adt(id, held) if Some(id) == option => {
+            c_value(sigs, names, option, sigs.interner.global_list(held)[0])
+        }
+        Kind::Adt(id, object) if Some(id) == sigs.foreign_adt || Some(id) == sigs.box_adt => {
+            match sigs
+                .interner
+                .global_kind(sigs.interner.global_list(object)[0])
+            {
+                Kind::Adt(id, _) if let Some(d) = sigs.adts.get(&id).filter(|d| !d.foreign) => {
+                    CType::Pointer(Box::new(CType::Object(d.name.clone())))
+                }
+                _ => CType::Plain,
+            }
+        }
+        Kind::FnPtr(..) => CType::Function(
+            spelled::Spelled {
+                sigs,
+                names,
+                option,
+            }
+            .function(ty),
+        ),
+        _ => CType::Plain,
+    }
+}
+
+/// How C declares an exported function, with the names of its source
+/// (`foreign.names`).
+fn export_signature(
+    sigs: &proverb_types::Sigs,
+    names: &proverb_types::ViewNames<'_>,
+    option: Option<proverb_resolve::ItemId>,
+    f: &proverb_types::FnSig,
+    promises: Vec<proverb_erase::Promise>,
+) -> proverb_erase::ExportSignature {
+    use proverb_erase::{CType, ExportParam, ExportResult, ExportSignature, Mode};
+    use proverb_types::Kind;
+    let of = |mode, ty| match sigs.interner.global_kind(ty) {
+        _ if mode == proverb_types::Mode::Val => c_value(sigs, names, option, ty),
+        Kind::Str => CType::Text,
+        _ if names.c_text(ty) => CType::Text,
+        Kind::Slice(element) => c_value(sigs, names, option, element),
+        Kind::Adt(id, _) => match sigs.adts.get(&id) {
+            Some(d) if !d.foreign => CType::Object(d.name.clone()),
+            _ => c_value(sigs, names, option, ty),
+        },
+        _ => c_value(sigs, names, option, ty),
+    };
+    let receiver = f.receiver.map(|(mode, _)| ExportParam {
+        name: "self".into(),
+        of: f
+            .owner
+            .map_or(CType::Plain, |i| of(mode, sigs.impls[i.0 as usize].self_ty)),
+    });
+    let params = f.params.iter().map(|p| ExportParam {
+        name: p.name.clone(),
+        of: of(p.mode, p.ty),
+    });
+    ExportSignature {
+        params: receiver.into_iter().chain(params).collect(),
+        result: ExportResult {
+            mode: match f.ret_mode {
+                proverb_types::Mode::Val => Mode::Value,
+                proverb_types::Mode::Shr => Mode::Shared,
+                proverb_types::Mode::Mut => Mode::Mutable,
+            },
+            of: of(f.ret_mode, f.ret),
+            view: names.result(f),
+        },
+        promises,
+    }
+}
+
 fn foreign_interface(
     resolved: &proverb_resolve::Resolved,
     sigs: &proverb_types::Sigs,
@@ -380,12 +503,33 @@ fn foreign_interface(
 ) -> Result<proverb_erase::chapter13::Foreign> {
     use proverb_elab::from_source::{ForeignDecl, foreign_declarations};
     let mut out = proverb_erase::chapter13::Foreign::default();
+    let names = proverb_types::ViewNames::new(resolved, sigs);
+    let option = resolved.world.lang_item("option");
+    let promises = promises::Promises {
+        resolved,
+        sigs,
+        names: &names,
+    };
     foreign_declarations(resolved, sigs, foreign, |decl| match decl {
-        ForeignDecl::Function(path, name) => {
+        ForeignDecl::Function(path, name, f) => {
+            let signature = export_signature(sigs, &names, option, f, promises.of(f));
+            out.header.functions.insert(name.clone(), signature);
             out.functions.insert(path, name);
         }
-        ForeignDecl::Struct(path, name) => out.structs.push((path, name)),
-        ForeignDecl::Alias(name, ty) => out.aliases.push((name, ty)),
+        ForeignDecl::Type(path, name, d) => {
+            let payloads = d.variants.iter().flat_map(|v| &v.payload);
+            let fields = d.fields.iter().map(|f| &f.ty).chain(payloads);
+            let fields = fields
+                .map(|ty| c_value(sigs, &names, option, *ty))
+                .collect();
+            out.header.fields.insert(path.clone(), fields);
+            out.structs.push((path, name));
+        }
+        ForeignDecl::Alias(name, ty, target) => {
+            let of = c_value(sigs, &names, option, target);
+            out.header.aliases.insert(name.to_string(), of);
+            out.aliases.push((name, ty));
+        }
     })
     .map_err(|error| {
         let (file, diagnostic) = *error;
@@ -1621,6 +1765,10 @@ pub fn load_in(
             .as_ref()
             .map_or_else(proverb_core::chapter13::new_store, |l| l.new_store())
     });
+    let entries = match options.trust_report {
+        Some(_) => promises::entries(&resolved, &checked.sigs),
+        None => vec![],
+    };
     let mut trust_origins = std::collections::HashMap::new();
     if options.trust_report.is_some() && library.is_some() {
         for (id, f) in checked.sigs.fns.numbered() {
@@ -1813,6 +1961,7 @@ pub fn load_in(
             logic,
             source: Chapter13Source {
                 trust_origins,
+                entries,
                 headers,
                 foreign,
                 library_kernel: library.and_then(|l| l.kernel.clone()),

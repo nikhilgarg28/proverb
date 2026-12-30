@@ -8,5 +8,5 @@ error[P0131]: `const` marks a pointer type only in a C import block
  --> app/main.prvb:8:14
   |
 8 | fn length(s: const Ptr<c_char>) -> usize { 0usize }
-  |              ^^^^^ outside a `use ".." { .. }` block
+  |              ^^^^^ outside an `import c` block
 

@@ -3,6 +3,6 @@
 
 use std::ffi::c_int;
 
-use "stdlib.h" {
+import c "stdlib.h" {
     trusted "C standard" fn abs(n: const c_int) -> c_int; //~ error[P0131]: `const` marks only a pointer type, `Ptr<T>`
 }

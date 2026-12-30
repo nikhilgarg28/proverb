@@ -371,6 +371,11 @@ structure Field where
   logical : Bool
   deriving Inhabited
 
+/-- A field for contracts: a logical one, or a logical function, which no
+field of a C struct has as its type (`foreign.object.fields`). -/
+def Field.describes (fl : Field) : Bool :=
+  fl.logical || match fl.ty with | .arrow .. => true | _ => false
+
 structure Adt where
   key : String
   name : String
@@ -385,6 +390,11 @@ structure Adt where
   /-- declared `struct Name(T, ..);`, with fields `0`, `1`, ..
   (`types.struct.tuple`) -/
   tuple : Bool := false
+  /-- declared in an `import` with no fields or with a field for contracts:
+  an object that only foreign code makes (`foreign.object.foreign`) -/
+  foreignObject : Bool := false
+  /-- declared in an `import` -/
+  imported : Bool := false
   deriving Inhabited
 
 structure Param where
@@ -471,6 +481,8 @@ structure InherentConst where
 structure World where
   files : Array TFile
   pointerBits : Nat := 64
+  /-- some import declares an object of foreign code -/
+  foreignObjects : Bool := false
   byPath : Std.HashMap String Nat
   adts : Std.HashMap String Adt
   fns : Array FnSig
@@ -1338,8 +1350,7 @@ partial def readTy (w : World) (sc : TyScope) (n : Nat) (busy : List String := [
     .array (readTy w sc parts[0]! busy) ((parts[1]?.map (constArg w sc)).getD .unknown)
   | "SliceType" => .slice (readTy w sc (f.nodes n)[0]! busy)
   -- `fn(P1, .., Pn) -> R needs(..) gives(..)` (`fn.pointer`): a parameter keeps its mode, and
-  -- the result is `()` when it is not written; a C function takes its
-  -- parameters by value (`trust.abi.definition`)
+  -- the result is `()` when it is not written
   | "FnType" => Id.run do
     let ext := f.has n "Extern"
     let mut params : List Ty := []
@@ -1350,7 +1361,7 @@ partial def readTy (w : World) (sc : TyScope) (n : Nat) (busy : List String := [
       if k == "Arrow" then afterArrow := true
       else if !isType k then pure ()
       else if afterArrow then result := readTy w sc c busy
-      else if k == "RefType" && !ext then
+      else if k == "RefType" then
         let inner := ((f.nodes c)[0]?).map (readTy w sc · busy) |>.getD .unknown
         params := params ++ [.lent inner (f.has c "Mut")]
       else params := params ++ [readTy w sc c busy]
@@ -1812,7 +1823,7 @@ def adtKinds : List String := ["StructItem", "EnumItem", "UnionItem"]
 /-- Whether a declaration's class list says `Copy`. -/
 def declaresCopy (w : World) (fi n : Nat) : Bool := hasClass w fi n "Copy"
 
-def collectAdt (w : World) (fi : Nat) (n : Nat) : Adt := Id.run do
+def collectAdt (w : World) (fi : Nat) (n : Nat) (imported : Bool := false) : Adt := Id.run do
   let tf := w.files[fi]!
   let f := tf.src
   let gens := genericsOf w fi n
@@ -1856,7 +1867,9 @@ def collectAdt (w : World) (fi : Nat) (n : Nat) : Adt := Id.run do
   let name := (f.child n "Ident").map f.text |>.getD ""
   return { key := keyOf tf n, name, kind := f.kind n, file := fi, node := n, generics := gens,
            indices, fields, variants, copy := declaresCopy w fi n,
-           tuple := (f.child n "TupleFieldList").isSome }
+           tuple := (f.child n "TupleFieldList").isSome, imported,
+           foreignObject := imported && f.kind n == "StructItem" &&
+             (fields.isEmpty || fields.any (·.describes)) }
 
 /-- Resolve ordinary trait requirements in the declaration's own scope.
 Logical index and associated constraints remain explicitly separate work. -/
@@ -2130,13 +2143,13 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
   -- the language items std marks
   for tf in files do
     if !tf.standard then continue
-    for n in tf.src.nodes 0 do
+    for n in fileDecls tf.src 0 do
       if let some item := tf.src.langAttr n then
         w := { w with lang := w.lang.insert item (keyOf tf n) }
   -- the kinds of declarations first, for reading types
   for fi in [0:files.size] do
     let tf := files[fi]!
-    for n in tf.src.nodes 0 do
+    for n in fileDecls tf.src 0 do
       if itemKinds.contains (tf.src.kind n) then
         w := { w with kinds := w.kinds.insert (keyOf tf n) (tf.src.kind n) }
   -- An open struct has its public fields and classes in the spec.
@@ -2162,7 +2175,7 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
   -- to one another
   for fi in [0:files.size] do
     let tf := files[fi]!
-    for n in tf.src.nodes 0 do
+    for n in fileDecls tf.src 0 do
       if adtKinds.contains (tf.src.kind n) then
         -- Implementation heads already read omitted arguments. Default
         -- nodes are relative to this declaration's file.
@@ -2219,9 +2232,13 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
           w := {w with comparisonIfaces := w.comparisonIfaces.insert owner entries}
   for fi in [0:files.size] do
     let tf := files[fi]!
-    for n in tf.src.nodes 0 do
+    let imports := (tf.src.nodes 0).any fun n => tf.src.kind n == "ForeignBlock"
+    for n in fileDecls tf.src 0 do
       if adtKinds.contains (tf.src.kind n) then
-        w := { w with adts := w.adts.insert (keyOf tf n) (collectAdt w fi n) }
+        let imported := imports && !(tf.src.nodes 0).contains n
+        let a := collectAdt w fi n imported
+        w := { w with adts := w.adts.insert (keyOf tf n) a,
+                      foreignObjects := w.foreignObjects || a.foreignObject }
   -- functions, and the methods of `impl` blocks
   for fi in [0:files.size] do
     let tf := files[fi]!

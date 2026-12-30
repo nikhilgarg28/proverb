@@ -19,7 +19,7 @@ use layout::Layout;
 use proverb_codegen::{Binding, Options, Prepared, Reference, Result};
 use proverb_erase::{Linkage, Program, Stmt, Type, TypeId, map_items};
 use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, btree_map::Entry};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -96,6 +96,8 @@ struct Shared<'a> {
     type_ids: &'a HashMap<&'a Type, TypeId>,
     layouts: &'a [Layout],
     functions: &'a Declared<Decl>,
+    /// The functions whose address is given to foreign code, as it calls them.
+    foreign: &'a BTreeMap<usize, Decl>,
     /// The C function that each function without a body calls, if any.
     imports: &'a HashMap<usize, Decl>,
     /// Of the C library, where a body here takes or returns system memory.
@@ -173,6 +175,19 @@ impl<'a> Whole<'a> {
     }
 }
 
+/// Only a function's body can take the address that foreign code calls.
+pub const NO_FOREIGN_FN: &str = "a static refers to a function by the address foreign code calls";
+
+/// Image-wide storage layout shared by independently emitted units
+/// and the AOT slot stack, in base and top order.
+pub const SLOT_STORAGE: [(&str, u64, u64); 2] = [
+    (
+        "pv_slot_base",
+        proverb_erase::SLOT_STACK_BYTES,
+        proverb_erase::SLOT_ALIGN,
+    ),
+    ("pv_slot_top", 8, 8),
+];
 /// What compiled code calls to run on several threads, of which an object of a
 /// native program defines its own copies and a unit's host has them.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -222,6 +237,7 @@ const MESSAGES: &[&str] = &[
     "proverb: integer shift overflow\n",
     "proverb: negative shift count\n",
     "proverb: slot stack overflow\n",
+    "proverb: a slice from foreign code has more bytes than any object can\n",
 ];
 
 /// The same diagnostics as the AOT abort path. The isolated process
@@ -630,7 +646,8 @@ fn emit_input(
             let mut statics = BTreeSet::new();
             for &id in part.functions {
                 proverb_codegen::references(&p.functions[id], |item| match item {
-                    proverb_codegen::Reference::Function(id) => {
+                    proverb_codegen::Reference::Function(id)
+                    | proverb_codegen::Reference::ForeignFn(id) => {
                         functions.insert(id);
                     }
                     proverb_codegen::Reference::Static(id) => {
@@ -656,6 +673,18 @@ fn emit_input(
             )
         }
     };
+    // The functions whose address the code here gives to foreign code.
+    let mut given = BTreeSet::new();
+    let mut foreign = BTreeMap::new();
+    for &id in &function_ids {
+        if defines(id) {
+            proverb_codegen::references(&p.functions[id], |referenced_item| {
+                if let proverb_codegen::Reference::ForeignFn(callee) = referenced_item {
+                    given.insert(callee);
+                }
+            });
+        }
+    }
     let mut functions = Declared(Vec::with_capacity(function_ids.len()));
     let mut jobs = Vec::new();
     for &id in &function_ids {
@@ -694,13 +723,25 @@ fn emit_input(
         if lazy.is_none() && defines(id) && f.body.is_some() && !f.linkage.is_internal() {
             let (name, linkage) = match &f.linkage {
                 Linkage::Export(name) => (name.clone(), NativeLinkage::Export),
+                _ if part.is_some() => (format!("pv_c{id}"), NativeLinkage::Hidden),
                 _ => (format!("pv_c{id}"), NativeLinkage::Local),
             };
             let decl = declare(&mut module, &name, Abi::c(p, f, layouts)?, linkage)?;
+            foreign.insert(id, decl.clone());
             jobs.push(Job {
                 decl,
                 kind: Kind::Export(id),
             });
+        }
+    }
+    // An import, or a function that another part of the program defines.
+    if let Some(prepared) = prepared {
+        for id in given {
+            if let Entry::Vacant(e) = foreign.entry(id) {
+                let abi = Abi::c(p, &p.functions[id], layouts)?;
+                let name = prepared.foreign_symbol(id);
+                e.insert(declare(&mut module, &name, abi, NativeLinkage::Import)?);
+            }
         }
     }
     if let Some(id) = entry.filter(|&id| defines(id)) {
@@ -798,7 +839,12 @@ fn emit_input(
         if !defines(id) || f.body.is_some() {
             continue;
         }
-        let decl = match &options.bindings[&f.name] {
+        // the compiler writes some bodies itself, such as that of a call
+        // through a C pointer
+        let Some(binding) = options.bindings.get(&f.name) else {
+            continue;
+        };
+        let decl = match binding {
             Binding::AllocU32 => imported(&mut module, "malloc", &[I64], Some(I64))?,
             Binding::AlignedAlloc => {
                 imported(&mut module, "aligned_alloc", &[I64, I64], Some(I64))?
@@ -904,6 +950,7 @@ fn emit_input(
                         let other = module.declare_data_in_data(*id, &mut data);
                         data.write_data_addr(at, other, 0);
                     }
+                    Reference::ForeignFn(_) => return Err(NO_FOREIGN_FN.into()),
                 }
                 Ok(())
             },
@@ -970,6 +1017,7 @@ fn emit_input(
         type_ids: &whole.type_ids,
         layouts,
         functions: &functions,
+        foreign: &foreign,
         imports: &imports,
         aligned_alloc,
         free,
