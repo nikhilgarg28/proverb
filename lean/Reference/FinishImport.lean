@@ -255,12 +255,16 @@ where
               let body ← if f.kind b == "Block" then block f cs r false b
                 else pure (.statement (← atom f b) .done)
               return .matchPlace (← letPlacePattern f pat) root body (← next ())
+          let returns := outer && rest.isEmpty && !f.has st "Semi" && r != .unit
           let arms ← arms.toList.mapM fun arm => do
             unless f.kind arm == "MatchArm" && !f.has arm "If" do throw "guarded or unknown match arm"
             let pattern ← enumPattern f (← node f arm 0)
             let b ← node f arm 1
-            unless f.kind b == "Block" do throw "non-block match arm"
-            return (pattern,← block f cs r false b)
+            let body ← if f.kind b == "Block" then block f cs r returns b
+              else if returns then pure (.ret (← atom f b))
+              else pure (.statement (← atom f b) .done)
+            return (pattern,body)
+          if returns then return .matchEnum root arms .done
           return .matchEnum root arms (← next ())
         | "IfExpr" =>
           let (c,l,rhs) ← armParts f e

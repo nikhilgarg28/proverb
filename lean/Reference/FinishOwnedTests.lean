@@ -88,6 +88,10 @@ witness variantPayload from fixture% "finish/construction/variant_payload.accept
 #guard verdict (fixture% "finish/construction/same_argument.reject.prvb") == some (.reject "values.moved")
 #guard verdict (fixture% "finish/construction/nested.accept.prvb") == none
 
+-- A field and the argument of its enum initializer need distinct slots.
+#guard verdict (fixture% "finish/construction/record_enum.accept.prvb") == none
+#guard verdict (fixture% "finish/construction/record_enum_move.accept.prvb") == none
+
 def ownedCases : List Case :=
   [deferredAssigned,deferredPaths,deferredLoopReassign,partialSame,partialDrop,partialPlain,
    fieldReinitialize,fieldUnderEmptyRoot,fieldUnderMovedRoot,

@@ -1,16 +1,17 @@
-# Reading a field before moving its owner in a struct literal
+# Compiler holds a copied field across a move in a struct literal or call
 
-- **Kind:** decision
+- **Kind:** task
 - **Status:** open
-- **Blocks:** agreement on out-of-order initializers that read and move the same local
-- **Rules:** `types.struct.literal`, `values.modes.bare`, `core.check.construct`
+- **Blocks:** compiler agreement for a copied field followed by a move
+- **Rules:** `values.exclusive.extent`, `types.struct.literal`, `values.modes.bare`
 
-## Question
+## Compiler bug
 
-Does each initializer finish in written order, including taking its
-operand, before the next initializer starts? Core takes the fields in
-declaration order. The source rule requires every field exactly once,
-but does not state when the read happens.
+[values.exclusive.extent](../spec/03-values-and-places.md) says “A read of a
+`Copy` value ends with its expression”. In `Holder { n: g.n, value: g }`,
+the read of `g.n` ends before the move of `g`, whichever field is declared
+first. The same holds for `h(g.n, g)` when h takes a u32 and a Guard.
+The compiler rejects the call with P0307.
 
 With a non-Copy Guard that implements Drop and has a u32 field n, compare
 these initializers for a Holder with fields value and n.
@@ -20,15 +21,13 @@ these initializers for a Holder with fields value and n.
 | `Holder { n: g.n, value: g }` | P0310 | accepts |
 | `Holder { value: g, n: g.n }` | P0310 | P0310 |
 
-## Options
+## Required behavior
 
-1. Finish each initializer in written order. Save the copied n before
-   moving g, then pack in declaration order. Both read-first cases pass
-   and both move-first cases fail. This is the behavior under review in
-   the shared model.
-2. Require the operands to remain available in declaration order as well.
-   This preserves the observed compiler results but makes the legality
-   of a use depend on the order of the declarations.
+Save the copied argument or field before an overlapping later move.
+Both read-first literals and the read-first call must pass. Keep the
+move-first literals and the reverse call (with matching parameter order)
+rejected. Verify that disjoint operands retain their existing lowering.
+The shared model already evaluates the initializers in written order.
 
 ## Log
 
@@ -37,3 +36,6 @@ these initializers for a Holder with fields value and n.
 Reproduced on bbec590629. The four cases are in
 `lean/Reference/finish/construction`, under `read_first`, `move_first`
 and their `declared_n_` counterparts.
+
+The follow-up review identified the rule above and the call case.
+The compiler fix belongs in a separate change.

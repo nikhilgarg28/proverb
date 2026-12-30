@@ -816,9 +816,10 @@ def selectArgs (K : Logic T L) (rules : SourceRules T L) (w : World) (s : Contex
     List Atom → Build (Children T L)
   | [] => pure ⟨[],[],[],s.flow⟩
   | a::xs => do
-    let child ← select K rules w s (p ++ ".arg") a
+    let q := p ++ ".arg"
+    let child ← select K rules w s q a
     let rest ← selectArgs K rules w {s with flow := child.after} (p ++ ".next") xs
-    return rest.prepend w "" ("$child." ++ p) child
+    return rest.prepend w "" ("$child." ++ q) child
 termination_by structural children => children
 end
 
