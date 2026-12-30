@@ -96,6 +96,11 @@ impl Fcx<'_, '_> {
         let Some(data) = self.cx.sigs.adts.get(&id) else {
             return;
         };
+        if !data.merged {
+            for i in 0..self.tys.len(list) {
+                self.sized(self.tys.at(list, i), span, "a type argument");
+            }
+        }
         if data.generics.len() == self.tys.len(list) {
             self.logical_arguments(data, list, span);
         }

@@ -727,9 +727,12 @@ pub enum Arg {
     Shrs {
         ps: Vec<Place>,
     },
-    /// `&mut (p, ..)`.
+    /// `&mut (p, ..)`, or nested tuples and `Merged`s of places of the shape
+    /// `shape` (`mut_shape`).
     Muts {
         ps: Vec<Place>,
+        #[serde(default)]
+        shape: Vec<Join>,
     },
     /// Nested shared places, and shared places that carry proofs
     /// (`core.check.place-tuple.proofs`). The shape records leaf markers and
@@ -742,6 +745,121 @@ pub enum Arg {
         #[serde(default)]
         proofs: Vec<Vec<Tm>>,
     },
+}
+
+/// A step of the shape of an argument lent by `&mut`, in postfix order: a
+/// place, or what joins the parts before it (`Syntax.Join`). It is written
+/// as the number of components, 0 for a place, an empty tuple and a `Merged`
+/// by name; the binary form of a stored library has numbers alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Join {
+    Place,
+    Tuple(usize),
+    /// The two sides of a `Merged` (`core.check.merged`).
+    Merged,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+enum WrittenJoin {
+    Count(usize),
+    Name(String),
+}
+
+impl From<Join> for WrittenJoin {
+    fn from(j: Join) -> Self {
+        match j {
+            Join::Place => Self::Count(0),
+            Join::Tuple(0) => Self::Name("unit".into()),
+            Join::Tuple(n) => Self::Count(n),
+            Join::Merged => Self::Name("merged".into()),
+        }
+    }
+}
+
+impl Serialize for Join {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        if s.is_human_readable() {
+            return WrittenJoin::from(*self).serialize(s);
+        }
+        let number = match *self {
+            Self::Place => 0,
+            Self::Merged => 1,
+            Self::Tuple(n) => n + 2,
+        };
+        number.serialize(s)
+    }
+}
+
+impl<'de> Deserialize<'de> for Join {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        if d.is_human_readable() {
+            return WrittenJoin::deserialize(d)?
+                .try_into()
+                .map_err(serde::de::Error::custom);
+        }
+        Ok(match usize::deserialize(d)? {
+            0 => Self::Place,
+            1 => Self::Merged,
+            n => Self::Tuple(n - 2),
+        })
+    }
+}
+
+impl TryFrom<WrittenJoin> for Join {
+    type Error = String;
+
+    fn try_from(j: WrittenJoin) -> Result<Self, String> {
+        match j {
+            WrittenJoin::Count(0) => Ok(Self::Place),
+            WrittenJoin::Count(n) => Ok(Self::Tuple(n)),
+            WrittenJoin::Name(s) if s == "unit" => Ok(Self::Tuple(0)),
+            WrittenJoin::Name(s) if s == "merged" => Ok(Self::Merged),
+            WrittenJoin::Name(s) => Err(format!("no step of a shape is named {s}")),
+        }
+    }
+}
+
+impl Join {
+    /// How many parts the step joins.
+    pub fn arity(self) -> usize {
+        match self {
+            Self::Place => 0,
+            Self::Tuple(n) => n,
+            Self::Merged => 2,
+        }
+    }
+
+    /// The name of the part at `i` of what the step joins.
+    pub fn part(self, i: usize) -> String {
+        match self {
+            Self::Merged => [LEFT_SIDE, RIGHT_SIDE][i].into(),
+            _ => i.to_string(),
+        }
+    }
+}
+
+/// The names of the sides of a `Merged` (`core.check.merged`). No other
+/// struct has them.
+pub const LEFT_SIDE: &str = "%left";
+pub const RIGHT_SIDE: &str = "%right";
+
+/// The side that shares its state with the side `f` of a `Merged`.
+pub fn other_side(f: &str) -> Option<&'static str> {
+    match f {
+        LEFT_SIDE => Some(RIGHT_SIDE),
+        RIGHT_SIDE => Some(LEFT_SIDE),
+        _ => None,
+    }
+}
+
+/// The position of a component of a tuple, or of a side of a `Merged`.
+pub fn component_of(f: &str) -> Option<usize> {
+    match f {
+        LEFT_SIDE => Some(0),
+        RIGHT_SIDE => Some(1),
+        _ => f.parse().ok(),
+    }
 }
 
 /// The parts of a shared tuple of places: a place, or a tuple of parts with
@@ -777,6 +895,53 @@ pub fn group_places<'a, T>(
         return None;
     }
     stack.pop()
+}
+
+/// The shape of a `&mut` tuple of `n` places: `shape`, or the tuple of all of
+/// them where none is given.
+pub fn mut_shape(n: usize, shape: &[Join]) -> std::borrow::Cow<'_, [Join]> {
+    if shape.is_empty() {
+        let flat = std::iter::repeat_n(Join::Place, n).chain([Join::Tuple(n)]);
+        return flat.collect::<Vec<_>>().into();
+    }
+    shape.into()
+}
+
+/// Joins `leaves` as `shape` says, in the order `group_places` reads it.
+pub fn group_fold<T>(
+    shape: &[Join],
+    leaves: impl IntoIterator<Item = T>,
+    mut join: impl FnMut(Join, Vec<T>) -> Option<T>,
+) -> Option<T> {
+    let mut leaves = leaves.into_iter();
+    let mut stack = Vec::new();
+    for &j in shape {
+        if j == Join::Place {
+            stack.push(leaves.next()?);
+        } else {
+            let parts = stack.split_off(stack.len().checked_sub(j.arity())?);
+            stack.push(join(j, parts)?);
+        }
+    }
+    if shape.last() == Some(&Join::Place) || stack.len() != 1 || leaves.next().is_some() {
+        return None;
+    }
+    stack.pop()
+}
+
+/// For each of the `n` leaves of `shape`, in order, the components and
+/// sides that lead to it.
+fn group_paths(n: usize, shape: &[Join]) -> Option<Vec<Vec<String>>> {
+    let leaves = std::iter::repeat_n(vec![vec![]], n);
+    let mut paths = group_fold(shape, leaves, |j, parts| {
+        let below = |(i, mut paths): (usize, Vec<Vec<String>>)| {
+            paths.iter_mut().for_each(|path| path.push(j.part(i)));
+            paths
+        };
+        Some(parts.into_iter().enumerate().flat_map(below).collect())
+    })?;
+    paths.iter_mut().for_each(|path| path.reverse());
+    Some(paths)
 }
 
 /// `a ::= t`: a logical argument, a term.
@@ -1493,6 +1658,34 @@ pub enum FnResult {
     Places { components: Vec<(bool, Ty)> },
 }
 
+impl FnSig {
+    /// The mode in which a call passes the parameter at `i`: a `drop` is
+    /// written with `&mut self`, and takes the whole value away
+    /// (`FnSig.called`, `core.check.drop-def`).
+    pub fn called_mode(&self, i: usize) -> Mode {
+        match self.drop_def && i == 0 {
+            true => Mode::Val,
+            false => self.params[i].1.0,
+        }
+    }
+
+    /// The signature as a call sees it (`FnSig.called`).
+    pub fn called(mut self) -> FnSig {
+        if self.drop_def
+            && let Some(this) = self.params.first_mut()
+        {
+            this.1.0 = Mode::Val;
+        }
+        self
+    }
+
+    /// The parameter is the `self` of a `drop`, whose own rule says how it
+    /// ends (`FnSig.dropsSelf`, `core.check.drop-def`).
+    pub fn drops_self(&self, x: &str) -> bool {
+        self.drop_def && self.params.first().is_some_and(|q| q.0 == x)
+    }
+}
+
 /// The one signature of a function (`core.syntax.functions`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1813,7 +2006,8 @@ pub struct EnumDecl {
     pub name: String,
     pub type_params: Vec<TyParam>,
     pub variants: Vec<(String, Vec<Ty>)>,
-    /// Declared with no cleanup: not `!Discard` and no `Drop`. The enum is
+    /// Declared with no cleanup of its own: not `!Discard`, and no `Drop`
+    /// but a derived one. The enum is
     /// plain when this holds and every payload is plain.
     #[serde(default)]
     pub plain: bool,
@@ -1825,6 +2019,10 @@ pub struct EnumDecl {
     /// (`core.check.drop-def`).
     #[serde(default)]
     pub drop: Option<String>,
+    /// That implementation is derived: it only lets the parts go, so a value
+    /// may be taken apart instead (`values.drop.derive`).
+    #[serde(default, skip_serializing_if = "terms::omit_false")]
+    pub derived_drop: bool,
     /// Its structural model type (`core.syntax.terms`): the inductive type
     /// that elaboration declares for it, applied to those of its type
     /// parameters' logical variables (each `a`'s snapshot type `a` and
@@ -1865,7 +2063,8 @@ pub struct StructDecl {
     /// (`types.logical.snapshot`).
     #[serde(default, skip_serializing_if = "terms::omit_empty")]
     pub proofs: Vec<String>,
-    /// Declared with no cleanup: not `!Discard` and no `Drop`. The struct is
+    /// Declared with no cleanup of its own: not `!Discard`, and no `Drop`
+    /// but a derived one. The struct is
     /// plain when this holds and every field is plain.
     pub plain: bool,
     /// Declared `!Discard`: an open place of it keeps an enclosing
@@ -1880,6 +2079,10 @@ pub struct StructDecl {
     /// (`core.check.drop-def`).
     #[serde(default)]
     pub drop: Option<String>,
+    /// That implementation is derived: it only lets the parts go, so a value
+    /// may be taken apart instead (`values.drop.derive`).
+    #[serde(default, skip_serializing_if = "terms::omit_false")]
+    pub derived_drop: bool,
     /// Its structural model type (`core.syntax.terms`): the inductive type
     /// that elaboration declares for it, applied to those of its type
     /// parameters' logical variables (each `a`'s snapshot type `a` and
@@ -1907,6 +2110,9 @@ pub struct StructDecl {
     /// aligned to less. A const parameter may stand for `n`.
     #[serde(default, skip_serializing_if = "terms::omit_none")]
     pub align: Option<Len>,
+    /// `Merged<A, B>` (`core.check.merged`): the sides are its two fields.
+    #[serde(default, skip_serializing_if = "terms::omit_false")]
+    pub merged: bool,
     /// The order of atomic steps that the struct is (`mach.atomic`), which
     /// has no type parameters, indices or fields.
     #[serde(default, skip_serializing_if = "terms::omit_none")]
@@ -1996,6 +2202,12 @@ pub struct TraitDecl {
     /// Associated types declared `Copy` (`gen.assoc.copy`).
     #[serde(default, skip_serializing_if = "terms::omit_empty")]
     pub copy_assocs: Vec<Name>,
+    /// Associated types that stand for permissions that a member borrows, so
+    /// an implementation may define one as a `Merged`
+    /// (`gen.trait.perm.modes`). A place of one is only lent
+    /// (`core.check.merged`).
+    #[serde(default, skip_serializing_if = "terms::omit_empty")]
+    pub lent_assocs: Vec<Name>,
     /// Bounds required of an associated type, over Self and the trait parameters.
     #[serde(default, skip_serializing_if = "terms::omit_empty")]
     pub assoc_bounds: Vec<(Name, Bound)>,

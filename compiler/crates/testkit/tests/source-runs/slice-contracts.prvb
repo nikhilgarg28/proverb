@@ -380,7 +380,7 @@ fn cloned_model<T: Clone>(s: &mut [T], src: &[T])
     s.clone_from_slice(&src)
 }
 
-fn generated_length<T, F: Produce<Output = T>>(s: &mut [T], f: F)
+fn generated_length<T, F: Produce<Output = T, NeedsMut = ()>>(s: &mut [T], f: F)
     needs(&F::Needs)
     gives(@(final!(s).len() === s.len()))
 {

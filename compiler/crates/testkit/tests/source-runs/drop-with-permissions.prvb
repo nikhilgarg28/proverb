@@ -1,0 +1,68 @@
+//~ exit 42
+// Derived drops, `Merged`, and a type with a logical parameter.
+use std::boxed::Box;
+use std::lifetime::Lifetime;
+use std::perm::{Abort, Fungible, Heap};
+
+#[derive(Phantom, Fungible, !Discard)]
+pub struct Token<k: Lifetime> {
+    _seal: (),
+}
+
+#[derive(Drop)]
+pub struct Page {
+    words: Vec<u32, Malloc>,
+    note: Box<u32, Malloc>,
+    id: u32,
+}
+
+#[derive(Drop)]
+pub enum Line {
+    Full(Page),
+    Short(u32),
+}
+
+pub struct Tagged<k: Lifetime> {
+    n: u32,
+}
+
+impl<k: Lifetime> Drop for Tagged<k> {
+    type Needs = Token<k>;
+
+    type NeedsMut = Malloc;
+
+    type Gives = ();
+
+    fn drop(&mut self) needs(&Self::Needs, &mut Self::NeedsMut) gives(Self::Gives) {}
+}
+
+fn page(n: u32) -> Page needs(&Heap, &Abort) {
+    let mut words: Vec<u32, Malloc> = Vec::new();
+    words.push(n).or_abort();
+    Page { words, note: Box::new(n).or_abort(), id: n }
+}
+
+fn lines(n: u32) -> u32 needs(&Heap, &Abort) {
+    let _full = Line::Full(page(n));
+    let _short = Line::Short(n);
+    let mut nested: Vec<Vec<u32, Malloc>, Malloc> = Vec::new();
+    nested.push(Vec::new()).or_abort();
+    n
+}
+
+fn tagged<k: Lifetime>(n: u32) -> u32 needs(&Token<k>) {
+    let t: Tagged<k> = Tagged { n };
+    t.n
+}
+
+fn keep<T: ?Discard + Drop<Gives = ()>>(_x: T, n: u32) -> u32 needs(&T::Needs, &mut T::NeedsMut) {
+    n
+}
+
+fn main() -> u32 needs(Heap, Abort) {
+    if lines(3) == 3 && keep(page(4), 5) == 5 {
+        42
+    } else {
+        1
+    }
+}

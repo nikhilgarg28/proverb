@@ -14,6 +14,7 @@ fn declared(types: Vec<Type>, params: &[usize], result: usize) -> VerifiedProgra
         local: LocalId(local),
         mode: Mode::Value,
         limits: None,
+        apart: true,
     });
     let function = Function {
         name: "declared".into(),
@@ -134,6 +135,7 @@ fn a_body_that_allocates_calls_the_c_library() {
             local: LocalId(0),
             mode: Mode::Value,
             limits: None,
+            apart: true,
         }],
         result: TypeId(0),
         locals: vec![local("size", 2), local("block", 3), local("none", 1)],

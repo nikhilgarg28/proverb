@@ -363,7 +363,7 @@ type-numeric/tuple-arity.reject.prvb: P0206
 type-numeric/unsigned-negation.reject.prvb: P0206
 types-class/copy-generic-bound.reject.prvb: P0225
 types-class/copy-generic-field.reject.prvb: P0215
-types-class/copy-generic-own-drop.reject.prvb: P0215
+types-class/copy-generic-own-drop.reject.prvb: P0215 P0225
 types-class/copy-not-discard.reject.prvb: P0215
 types-class/copy-with-drop.reject.prvb: P0215
 types-class/evidence-type-args-discard.reject.prvb: P0225
@@ -481,8 +481,6 @@ values-match/nested-constructor-not-binding-variant-4.reject.prvb: P0200
 values-match/sibling-tag-decisions-variant-2.reject.prvb: P0241
 values-match/sibling-tag-decisions-variant-3.reject.prvb: P0214
 values-match/sibling-tag-decisions.reject.prvb: P0214
-values-open/open-and-restore.accept.prvb: P0216
-values-open/open-at-end-of-borrow.reject.prvb: P0216
 values-open/states-differ-at-join.reject.prvb: P0216
 values-place-tuple/part-in-another-mode.reject.prvb: P0202 P0202
 values-place-tuple/part-not-a-place.reject.prvb: P0220 P0210

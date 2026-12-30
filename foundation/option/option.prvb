@@ -4,9 +4,10 @@
 
 use foundation::cmp::{PartialEq, Eq};
 use foundation::logical::{DecidableEq, Equiv, ExactEquiv, False, ModelOf, PartialEquiv};
+use foundation::marker::Drop;
 
 #[attr(Lang { item: "option" })]
-#[derive(Copy, Literal, Model(derive(DecidableEq)))]
+#[derive(Copy, Drop, Literal, Model(derive(DecidableEq)))]
 pub enum Option<T: ?Discard + ?Send> {
     Some(T),
     None,

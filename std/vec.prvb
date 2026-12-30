@@ -12,11 +12,8 @@ use foundation::mem::{layout_align, layout_size};
 use std::alloc::{Allocator, Issuer};
 use std::logical::{Model, ModelOf};
 use std::ops::{Assurance, Index, IndexMut};
-use std::perm::Heap;
+use std::perm::{Heap, Merged};
 
-// Linear until `Drop` may take `needs` (RFC 0049): then `drop` drops the
-// elements and gives the block back to `A`.
-#[derive(!Discard)]
 pub struct Vec<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> {
     ..,
 }
@@ -54,7 +51,7 @@ impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> Vec<T, A> {
 
     // Appends `x`, or gives `x` back if the allocator has no room.
     pub fn push(&mut self, x: T) -> (r: Result<(), T>)
-        needs(&Heap, alloc: &mut A)
+        needs(&Heap, alloc: &mut A, &A::Needs, &mut A::NeedsMut)
         gives(
             @(
                 match snap!(r) {
@@ -140,9 +137,15 @@ impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> Vec<T, A> {
     ) -> (v: Self)
         gives(@(Self::elems(snap!(v)) === Parts::elems(snap!(p))));
 
-    // Ends an empty vector and gives its block back. `drop` will do this
-    // after dropping the elements, once it may take `needs`.
-    pub fn deinit(self) needs(alloc: &mut A, @(Self::elems(snap!(self)) === List::Nil));
+    // Ends an empty vector and gives its block back: for elements that
+    // cannot be dropped.
+    pub fn deinit(self)
+        needs(
+            alloc: &mut A,
+            &A::Needs,
+            &mut A::NeedsMut,
+            @(Self::elems(snap!(self)) === List::Nil),
+        );
 }
 
 // Proofs see a vector as the models of its elements, in order
@@ -209,7 +212,7 @@ impl<T: ?Send + Copy, A: ?Discard + ?Send + Allocator> Vec<T, A> {
     // Appends a copy of each element of `xs`, or changes nothing if the
     // allocator has no room for all of them.
     pub fn extend_from_slice(&mut self, xs: &[T]) -> (r: Result<(), ()>)
-        needs(&Heap, alloc: &mut A)
+        needs(&Heap, alloc: &mut A, &A::Needs, &mut A::NeedsMut)
         gives(
             @(
                 match snap!(r) {
@@ -222,14 +225,27 @@ impl<T: ?Send + Copy, A: ?Discard + ?Send + Allocator> Vec<T, A> {
         );
 }
 
-// Elements that may be let go.
-impl<T: ?Send, A: ?Discard + ?Send + Allocator> Vec<T, A> {
-    // Drops every element; the block stays.
+// Elements that can be dropped.
+impl<T: ?Discard + ?Send + Drop<Gives = ()>, A: ?Discard + ?Send + Allocator> Vec<T, A> {
+    // Drops every element, the last one first; the block stays.
     pub fn clear(&mut self)
+        needs(&T::Needs, &mut T::NeedsMut)
         gives(
             @(Self::elems(snap!(final!(self))) === List::Nil),
             @(length(model!(final!(self))) === len(Self::elems(snap!(final!(self))))),
         );
+}
+
+// Drops the elements, the last one first, and gives the block back to `A`
+// (`mem.containers.drop`).
+impl<T: ?Discard + ?Send + Drop<Gives = ()>, A: ?Discard + ?Send + Allocator> Drop for Vec<T, A> {
+    type Needs = (A::Needs, T::Needs);
+
+    type NeedsMut = Merged<(A, A::NeedsMut), T::NeedsMut>;
+
+    type Gives = ();
+
+    fn drop(&mut self) needs(&Self::Needs, &mut Self::NeedsMut) gives(Self::Gives);
 }
 
 // A vector whose type does not say which allocator its block is from. A

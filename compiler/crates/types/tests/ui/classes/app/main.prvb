@@ -12,13 +12,13 @@ struct Pair { a: Ticket, b: u32 }
 
 #[derive(!Discard)]
 struct Both { t: Ticket }
-impl Drop for Both { fn drop(&mut self) { } }
+impl Drop for Both { type Needs = (); type NeedsMut = (); type Gives = (); fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { } }
 
 #[derive(!Discard)]
 struct Fine { t: Ticket }
 
 struct Dropped { t: Ticket }
-impl Drop for Dropped { fn drop(&mut self) { } }
+impl Drop for Dropped { type Needs = (); type NeedsMut = (); type Gives = (); fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { } }
 
 struct Generic<T: ?Discard> { value: T }
 
