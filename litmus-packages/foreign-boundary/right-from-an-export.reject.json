@@ -1,0 +1,16 @@
+{
+  "question": "Is a right in the result of a defined extern function rejected?",
+  "spec": [
+    "foreign.result.right"
+  ],
+  "rfc": "0115",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::perm::Fungible;\n\n#[derive(Phantom, !Discard)]\npub struct Open { _seal: () }\n\nimpl Fungible for Open {\n    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ }\n}\n\npub extern fn hand_out(at: Ptr<u8>, x: u32) -> (at: Ptr<u8>, right: Open) { (at, Open { _seal: () }) }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "foreign code cannot hold `Open`"
+  }
+}
