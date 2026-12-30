@@ -506,9 +506,13 @@ impl P<'_> {
     fn prefix_expr(&mut self) -> Option<Closed> {
         let m = self.open();
         let kind = match self.nth(0) {
-            Minus | Bang | Star => {
+            Minus | Bang => {
                 self.bump();
                 self.expr_bp(PREFIX);
+                PrefixExpr
+            }
+            Star => {
+                self.prefix_star();
                 PrefixExpr
             }
             Amp => {
@@ -596,6 +600,38 @@ impl P<'_> {
         Some(self.close(m, kind))
     }
 
+    /// `*x`, which is written `x.*` (`syntax.expr`), and `**x`, which is
+    /// written `x.*.*`.
+    fn prefix_star(&mut self) {
+        let at = self.pos;
+        while self.eat(Star) {}
+        let steps = ".*".repeat(self.pos - at);
+        let atom = !self.at_any(&[Minus, Bang, Amp]);
+        let start = self.tok(0).start as usize;
+        self.expr_bp(PREFIX);
+        let end = self.prev_end() as usize;
+        let text = self.text;
+        self.report_at(at, |p| {
+            let mut d = Diagnostic::new(
+                codes::OLD_SPELLING,
+                "`.*` is written after the value that it follows",
+                p.tok(0).span(),
+                "not written so",
+            );
+            if start < end {
+                let value = &text[start..end];
+                let now = if atom {
+                    format!("{value}{steps}")
+                } else {
+                    format!("({value}){steps}")
+                };
+                let span = Span::new(p.tok(0).start, end as u32);
+                d = d.fix(format!("write `{now}`"), span, now);
+            }
+            d
+        });
+    }
+
     fn postfix_expr(&mut self) -> Option<Closed> {
         let mut lhs = self.atom()?;
         loop {
@@ -641,6 +677,30 @@ impl P<'_> {
                         self.expected("the name of a field or method after `.`");
                         (m, FieldExpr)
                     }
+                }
+                // the place that the value leads to (`ops.deref`)
+                DotStar => {
+                    let m = self.open_before(lhs);
+                    self.bump();
+                    // `n.**m`: a step and a product, or two steps?
+                    // (`syntax.lex.tokens`)
+                    if self.at_any(&[Star, StarEq]) && self.tok(0).start == self.prev_end() {
+                        self.report(|p| {
+                            let end = p.prev_end();
+                            Diagnostic::new(
+                                codes::EXPECTED,
+                                "write a space after `.*`",
+                                p.tok(0).span(),
+                                "touches the `.*` before it",
+                            )
+                            .fix(
+                                "write a space",
+                                Span::new(end, end),
+                                " ",
+                            )
+                        });
+                    }
+                    (m, DerefExpr)
                 }
                 Question => {
                     let m = self.open_before(lhs);

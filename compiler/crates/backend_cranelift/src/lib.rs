@@ -23,6 +23,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, btree_map::Entry};
 use std::sync::Arc;
 use std::time::Instant;
 
+const UNSUPPORTED: &str =
+    "the Cranelift prototype supports Linux x86-64 hosts only; use the C backend on this host";
+
 #[derive(Clone, Debug, Default)]
 pub struct NativeOptions {
     pub optimize: bool,
@@ -595,7 +598,7 @@ fn emit_input(
     threads: usize,
 ) -> Result<Output> {
     if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
-        return Err("the Cranelift prototype supports Linux x86-64 hosts only; use the C backend on this host".into());
+        return Err(UNSUPPORTED.into());
     }
     let started = Instant::now();
     let mut local_options = Options::default();

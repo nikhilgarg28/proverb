@@ -1,0 +1,12 @@
+//~ question: Are two indices on the left evaluated from left to right, after the right side?
+//~ spec: ops.assign.order, elab.element
+//~ rfc: 0161
+
+fn main() -> u32 {
+    let mut a = [[1u32, 2], [3, 4]];
+    let mut i = 1usize;
+    // the right side makes `i` 0, the first index is 0, and the second is 1
+    a[i][{ i = 1; i }] = { i = 0; 9 };
+    a[0][1]
+}
+//~ run: main() => 9
