@@ -1,0 +1,163 @@
+// The bodies of mutex.prvb.
+
+use foundation::mem::{layout_size, size_of};
+use std::sync::lock::Lock;
+
+// A value of no size with a byte beside it: a place in memory holds one value
+// only if it takes room.
+#[derive(!Discard)]
+struct Seat<T: ?Discard> {
+    value: T,
+    mark: u8,
+}
+
+// Which of the two it is follows from the size of a `T`.
+#[derive(!Discard)]
+union Body<T: ?Discard> {
+    Plain(Lock<T>),
+    Seated(Lock<Seat<T>>),
+}
+
+open logic fn seated<T: ?Discard>(b: Body<T>) -> Prop {
+    matches!(b, Body::Seated(_))
+}
+
+open logic fn plain<T: ?Discard>(b: Body<T>) -> Prop {
+    matches!(b, Body::Plain(_))
+}
+
+struct Mutex<T: ?Discard> {
+    body: Body<T>,
+    which: @(
+        (seated<T>(body) && layout_size<T>() === 0) || (plain<T>(body) && layout_size<T>() > 0)
+    ),
+}
+
+fn replace_seated<T: ?Discard>(b: &Body<T>, value: T) -> T
+    needs(@(matches!(b, Body::Seated(_))), &mut Suspend, &Deadlock)
+{
+    match b {
+        Body::Seated(l) => {
+            let Seat { value, mark: _ } = l.replace(Seat { value, mark: 0 });
+            value
+        },
+        Body::Plain(_) => unreachable(_),
+    }
+}
+
+fn replace_plain<T: ?Discard>(b: &Body<T>, value: T) -> T
+    needs(@(matches!(b, Body::Plain(_))), &mut Suspend, &Deadlock)
+{
+    match b {
+        Body::Plain(l) => l.replace(value),
+        Body::Seated(_) => unreachable(_),
+    }
+}
+
+fn end_seated<T: ?Discard>(b: Body<T>) -> T
+    needs(&Heap, m: &mut Malloc, @(matches!(b, Body::Seated(_))))
+{
+    match b {
+        Body::Seated(l) => {
+            let Seat { value, mark: _ } = l.into_inner();
+            value
+        },
+        Body::Plain(_) => unreachable(_),
+    }
+}
+
+fn end_plain<T: ?Discard>(b: Body<T>) -> T
+    needs(&Heap, m: &mut Malloc, @(matches!(b, Body::Plain(_))))
+{
+    match b {
+        Body::Plain(l) => l.into_inner(),
+        Body::Seated(_) => unreachable(_),
+    }
+}
+
+impl<T: ?Discard> Mutex<T> {
+    // A lock that guards `value`. Without memory for it, it gives the value
+    // back.
+    fn new(value: T) -> (r: Result<Mutex<T>, T>)
+        needs(&Heap, m: &mut Malloc)
+    {
+        let size = size_of<T>();
+        let is: @(size === layout_size<T>()) = _;
+        if size > 0 {
+            let some: @(layout_size<T>() > 0) = _;
+            return match Lock::new(value) {
+                Result::Ok(l) => {
+                    let body = Body::Plain(l);
+                    let it: @(plain<T>(body)) = _;
+                    Result::Ok(Mutex { body, which: _ })
+                },
+                Result::Err(value) => Result::Err(value),
+            };
+        }
+        let none: @(layout_size<T>() === 0) = _;
+        let seat = Seat { value, mark: 0 };
+        if size_of<Seat<T>>() == 0 {
+            let Seat { value, mark: _ } = seat;
+            return Result::Err(value);
+        }
+        match Lock::new(seat) {
+            Result::Ok(l) => {
+                let body = Body::Seated(l);
+                let it: @(seated<T>(body)) = _;
+                Result::Ok(Mutex { body, which: _ })
+            },
+            Result::Err(seat) => {
+                let Seat { value, mark: _ } = seat;
+                Result::Err(value)
+            },
+        }
+    }
+
+    // For trials: puts `value` in and gives what was there.
+    fn replace(&self, value: T) -> T needs(&mut Suspend, &Deadlock) {
+        let size = size_of<T>();
+        let is: @(size === layout_size<T>()) = _;
+        let which = self.which;
+        if size == 0 {
+            let it: @(seated<T>(self.body)) = _;
+            replace_seated<T>(&self.body, value)
+        } else {
+            let it: @(plain<T>(self.body)) = _;
+            replace_plain<T>(&self.body, value)
+        }
+    }
+
+    // Ends the lock and gives its value. Nobody can have it borrowed.
+    fn into_inner(self) -> T
+        needs(&Heap, m: &mut Malloc)
+    {
+        let size = size_of<T>();
+        let is: @(size === layout_size<T>()) = _;
+        let Mutex { body, which } = self;
+        if size == 0 {
+            let it: @(seated<T>(body)) = _;
+            end_seated<T>(body)
+        } else {
+            let it: @(plain<T>(body)) = _;
+            end_plain<T>(body)
+        }
+    }
+}
+
+impl Mutex<u64> {
+    // For trials: adds `n` to the number under the lock.
+    fn add(&self, n: u64) needs(&mut Suspend, &Deadlock) {
+        let size = size_of<u64>();
+        let is: @(size === layout_size<u64>()) = _;
+        let which = self.which;
+        let it: @(plain<u64>(self.body)) = _;
+        add_plain(&self.body, n)
+    }
+}
+
+fn add_plain(b: &Body<u64>, n: u64) needs(@(matches!(b, Body::Plain(_))), &mut Suspend, &Deadlock) {
+    match b {
+        Body::Plain(l) => l.add(n),
+        Body::Seated(_) => unreachable(_),
+    }
+}

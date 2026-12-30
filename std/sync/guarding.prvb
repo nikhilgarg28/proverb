@@ -50,7 +50,7 @@ use std::sync::housing::{
 };
 use std::sync::latched::{beside_word, not_first, same_block, Latch, Latched, free_word, guards, kept_heap, key, open_word};
 use std::sync::latching::{Full, Half};
-use std::sync::mutex::Spare;
+use std::sync::lock::Spare;
 use std::sync::locking::{agree_books, empty_bare, half, nothing_kept};
 use std::sync::tie::Spot;
 
