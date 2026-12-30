@@ -314,6 +314,19 @@ example : splice (splice four 0 2 (.Cons 9 (.Cons 8 .Nil))) 2 4 (.Cons 7 (.Cons 
     .Cons 9 (.Cons 8 (.Cons 7 (.Cons 6 .Nil))) := rfl
 end
 
+/-- Three paths to Shared. Its duplicate queue entries must not hide Base. -/
+private def sharedSupertraits (env : Lean.Environment) : Bool :=
+  let decl (name : String) (parents : List String) : TraitDecl :=
+    {name, interface := .lam (.sort 1) boolTy, supers := parents.map fun p => {trait := p}}
+  let P : Program := {env, traits := [decl "Root" ["Left", "Middle", "Right"],
+    decl "Left" ["Shared"], decl "Middle" ["Shared"], decl "Right" ["Shared"],
+    decl "Shared" ["Parent"], decl "Parent" ["Base"], decl "Base" []]}
+  let root : Kernel.Bound := {trait := "Root"}
+  let path := fun name => P.pathTo (.param "T") [root] (·.trait == name)
+  P.check.isOk &&
+    (P.closureAt (.param "T") root).map (·.trait) == ["Root", "Left", "Middle", "Right", "Shared", "Parent", "Base"] &&
+    path "Base" == some (0, [0, 0, 0, 0]) && (path "Missing").isNone
+
 /-- With an argument, only the programs whose name contains it, each with
 what the checker says about it. -/
 def main (args : List String) : IO UInt32 := do
@@ -330,6 +343,9 @@ def main (args : List String) : IO UInt32 := do
   -- for functions checked on their own, without `Program.check`
   let snapped := P.withSnapshots
   let mut bad := 0
+  unless sharedSupertraits env do
+    IO.println "FAIL inherited bounds through shared supertraits"
+    bad := bad + 1
   unless systemChecks 32 && systemChecks 64 &&
       sourceSystemChecks {base with pointerWidth? := some 32} && sourceSystemChecks {base with pointerWidth? := some 64} do
     IO.println "FAIL fallible System allocation or retirement"

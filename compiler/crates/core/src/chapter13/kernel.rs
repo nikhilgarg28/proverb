@@ -4221,7 +4221,7 @@ impl<'p> Impls<'p, '_> {
     /// of supertraits from it to the first such bound, breadth first, each
     /// supertrait at its arguments: a trait applied at two argument lists
     /// is two bounds. No implementation is consulted. As in
-    /// `Kernel.Program.closureAt`, a cycle of supertraits stops at the fuel
+    /// `Kernel.Program.closureAt`, the depth limit counts edges on a path
     /// (`Kernel.Program.pathTo`, `core.check.evidence`).
     pub fn path_to<C: Supertraits>(
         &self,
@@ -4233,12 +4233,11 @@ impl<'p> Impls<'p, '_> {
         bs.iter().enumerate().find_map(|(k, b)| {
             let mut todo = std::collections::VecDeque::from([(b.clone(), vec![])]);
             let mut seen: Vec<Bound> = vec![];
-            for _ in 0..self.program.traits.len() + 1 {
-                let (b, via) = todo.pop_front()?;
+            while let Some((b, via)) = todo.pop_front() {
                 if found(cx, &b) {
                     return Some((k, via));
                 }
-                if seen.contains(&b) {
+                if via.len() >= self.program.traits.len() || seen.contains(&b) {
                     continue;
                 }
                 if let Some(tr) = declared(&self.program.traits, &b.r#trait) {
