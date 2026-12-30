@@ -64,8 +64,6 @@ CASES = [
      "    cxx_string_free(filters);\n", ""),
     ("table/filter_block.prvb", "delete the std::string twice",
      "    cxx_string_free(filters);\n", "    cxx_string_free(filters);\n" * 2),
-    ("table/block_builder.prvb", "forget to free a vector",
-     "    end(last_key);\n", ""),
     ("table/block_builder.prvb", "add to the block while its bytes are in use",
      "append(&mut b.last_key, &key);", "append(&mut b.buffer, &b.buffer.as_slice());"),
 ]

@@ -18,7 +18,7 @@ import c "filter_policy_c.h" {
         needs(&Heap, &Abort);
 
     /// A `std::string`.
-    pub struct cxx_string;
+    pub trusted "a std::string has no tie to a thread" struct cxx_string;
 
     trusted "makes an empty string"
     fn cxx_string_new() -> Foreign<cxx_string> needs(&Heap, &Abort);

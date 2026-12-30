@@ -39,7 +39,8 @@ first in which Proverb calls C++.
 `compare/broken.sh` shows three mistakes in the C++ version, two of them reads
 outside a buffer, that the Proverb version cannot contain. `compare/rejected.py`
 takes one check at a time out of the Proverb files, and the compiler refuses
-all 26 results.
+all 25 results. Forgetting to free a `Vec` used to be one of them. A `Vec` frees
+itself now.
 
 **What is not proved.** That the answers are right. The compiler would accept
 a wrong constant in the hash, and only the tests would find it. One such
@@ -194,12 +195,17 @@ pointer arithmetic that nothing checks.
   pointer into the C++ class. There are ten such declarations, each with a
   sentence that says what is trusted.
 
+**Threads.** Proverb has no tie between a C++ object and a thread, so it
+keeps one on its thread unless its declaration says otherwise. `cxx_string`
+says so, with a `trusted` claim, because the filter builder holds one and C++
+holds the builder.
+
 A `Vec` could not go to C++ to be filled, even inside a struct. Only
 `std::vec` may say when a `Vec` changes, so the compiler refuses the
 declaration. That is why the filter's bytes are in a `std::string`.
 
-**What the compiler now catches.** Forgetting to free a vector or to delete the
-`std::string`, deleting it twice, and adding to a block while its bytes are in
+**What the compiler now catches.** Forgetting to delete the `std::string`,
+deleting it twice, and adding to a block while its bytes are in
 use are all compile errors. So is a length read from a log or batch that is
 used without a check, and a log record that would cross the end of its block,
 which C++ only has an `assert` for. I found no bug in the C++ version of these
