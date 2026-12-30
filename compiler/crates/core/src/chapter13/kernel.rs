@@ -7746,25 +7746,32 @@ impl<'p> Kernel<'p> {
         {
             return true;
         }
-        // A function pointer or an opaque runtime declaration may
-        // have no logical representation. It has no universe argument
-        // to supply. Never discard a supplied image that fails to type.
-        let shape = self.shape_of_ty(st, t);
-        let model = self.model_of_ty(st, t);
-        if shape.is_none() && model.is_none() {
-            return match t {
+        // A function pointer, and what holds one, has no snapshot type, so
+        // no term is given for it. The same goes for a model that would name
+        // one. A tuple, an array and a slice then answer for their parts. The
+        // arguments of a declared type are checked where it is written.
+        // Never discard a supplied image that fails to type.
+        let snap = self.shape_of_ty(st, t).map(|s| s.as_type(st));
+        let model = (self.model_of_ty(st, t))
+            .filter(|m| snap.is_some() || !super::terms::any_unrepresented(st, *m));
+        let parts = snap.is_some()
+            || match t {
                 Ty::FnPtr { .. } | Ty::ExternFn { .. } => true,
                 Ty::Named { name, .. } => {
                     declared(&self.program.structs, name).is_some()
                         || declared(&self.program.enums, name).is_some()
                 }
+                Ty::Tuple { elems, .. } => {
+                    elems.iter().all(|t| self.type_level_ok(st, l, t, marked))
+                }
+                Ty::Array { elem, .. } | Ty::Slice { elem } => {
+                    self.type_level_ok(st, l, elem, marked)
+                }
                 _ => false,
             };
-        }
-        let snap = self.image(st, t);
-        std::iter::once(snap)
-            .chain(model)
-            .all(|a| self.sort_of(st, l, &a).is_some_and(|u| marked || u <= 1))
+        parts
+            && (snap.into_iter().chain(model))
+                .all(|a| self.sort_of(st, l, &a).is_some_and(|u| marked || u <= 1))
     }
 
     // An interface abstracts the model variables, in receiver, argument
