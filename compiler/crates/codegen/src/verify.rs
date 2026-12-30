@@ -573,22 +573,53 @@ impl Verify<'_> {
                     self.initializer(s, *t, rest)?;
                 }
             }
+            Type::Slice(element) => {
+                let data = self.held_static(s, rest.0.next())?;
+                let len = rest.0.next().ok_or_else(|| differs(s))?;
+                let whole = match *len {
+                    Operand::U32(n) => u128::from(n),
+                    Operand::Integer { value, .. } => value.bits(),
+                    _ => return Err(differs(s)),
+                };
+                if !matches!(self.p.types[data.0], Type::Array(t, n)
+                    if t == element && u128::from(n) == whole)
+                {
+                    return Err(format!("{}: a slice is not of its whole static", s.name));
+                }
+                self.expect(self.operand(len)?, self.ty(self.p.usize_type())?)?;
+            }
             _ => {
                 let o = rest.0.next().ok_or_else(|| differs(s))?;
-                let Operand::Address(id) = *o else {
+                if !matches!(o, Operand::Address(_)) {
                     return self.expect(self.operand(o)?, t);
+                }
+                let Type::Pointer(target) = self.p.types[t.0] else {
+                    return Err(differs(s));
                 };
-                self.static_ty(id)?;
+                let held = self.held_static(s, Some(o))?;
+                // a member table holds the addresses of others as byte pointers
                 let byte = Type::Integer {
                     bits: 8,
                     signed: false,
                 };
-                if !matches!(self.p.types[t.0], Type::Pointer(t) if self.p.types[t.0] == byte) {
-                    return Err("the address of a static is a byte pointer".into());
+                if self.p.types[target.0] != byte {
+                    self.expect(held, target)?;
                 }
             }
         }
         Ok(())
+    }
+    /// The type of the static whose address `s` holds as `o`. Its bytes never
+    /// change.
+    fn held_static(&self, s: &Static, o: Option<&Operand>) -> Result<TypeId> {
+        let Some(&Operand::Address(id)) = o else {
+            return Err(differs(s));
+        };
+        let t = self.static_ty(id)?;
+        if self.p.shared_writes(t) {
+            return Err(format!("{}: holds the address of a static mut", s.name));
+        }
+        Ok(t)
     }
     fn operands(&self, values: &[Operand], types: impl IntoIterator<Item = TypeId>) -> Result<()> {
         let mut types = types.into_iter();
