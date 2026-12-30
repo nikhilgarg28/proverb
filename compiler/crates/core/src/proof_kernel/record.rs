@@ -85,7 +85,14 @@ impl Judgements {
     /// and values of its context, each under the ones before it.
     fn typed(&mut self, from: &Store, entries: &[(Id, Option<Id>)], term: Id, ty: Id) {
         let lineage = from.lineage();
-        if !matches!(&self.copying, Some((of, _)) if grown(of, &lineage)) {
+        if let Some((of, _)) = &mut self.copying
+            && grown(of, &lineage)
+        {
+            // This copy can add ids from the newest layer. A later
+            // sibling of that layer can reuse its numbers, even when
+            // both extend the store we first copied from.
+            *of = lineage;
+        } else {
             self.copying = Some((lineage, Copying::new(from, &self.store)));
         }
         let (_, copying) = self.copying.as_mut().expect("just made");
@@ -129,5 +136,31 @@ impl CheckedLogicEnv {
         let mut out = Judgements::default();
         self.record.with(|r| out = std::mem::take(r));
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recording_from_sibling_stores_distinguishes_reused_term_numbers() {
+        let mut record = Judgements::default();
+        let mut root = Store::new();
+        let nat = root.constant("Nat", &[]);
+        let succ = root.constant("Nat.succ", &[]);
+        let zero = root.nat("0");
+        let one = root.nat("1");
+        record.typed(&root, &[], zero, nat);
+        let parent = root.seal();
+        let mut first = Store::over_sealed(parent.clone());
+        let mut second = Store::over_sealed(parent);
+        let a = first.call(succ, &[zero]);
+        let b = second.call(succ, &[one]);
+        assert_eq!(a, b);
+        record.typed(&first, &[], a, nat);
+        record.typed(&second, &[], b, nat);
+        assert_eq!(record.list.len(), 3);
+        assert_ne!(record.list[1].term, record.list[2].term);
     }
 }
