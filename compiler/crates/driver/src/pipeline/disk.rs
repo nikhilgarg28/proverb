@@ -9,7 +9,7 @@ use std::{fs, io};
 
 /// How coarse a file system's clock may be. Something that changed less
 /// than this before it was read can change again and keep its time stamp.
-const SETTLED: Duration = Duration::from_secs(2);
+pub(super) const SETTLED: Duration = Duration::from_secs(2);
 
 /// What identifies one state of a file or a directory.
 #[derive(Clone, Copy, PartialEq, Eq)]

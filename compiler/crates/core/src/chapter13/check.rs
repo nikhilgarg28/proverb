@@ -10000,7 +10000,11 @@ fn check_named(
     let snaps = base.map_or(0, |lib| lib.snaps.len())..p.snaps.len();
     // Capture before declaration and body checks populate local caches.
     // Publish only if every remaining check succeeds.
-    let admission = (session.is_some() && !admission_reused).then(|| k.fork_logic());
+    let admission = (session.is_some() && !admission_reused).then(|| {
+        let mut logic = k.fork_logic();
+        logic.settle();
+        logic
+    });
     if let Some(out) = kept_logic {
         *out = Some(k.fork_logic());
     }

@@ -6,10 +6,23 @@ use std::borrow::Borrow;
 use std::hash::Hash;
 use std::sync::Arc;
 
-/// Whether to move `own` entries to the `shared` ones. That can copy these,
-/// so there have to be enough of them. A fork copies the others.
-fn worth_sharing(own: usize, shared: usize) -> bool {
-    own > shared / 8
+/// Which `own` entries to move to the `shared` ones. That can copy these. A
+/// fork copies the others.
+#[derive(Clone, Copy)]
+pub(super) enum Share {
+    /// If there are enough of them, for a few forks.
+    Many,
+    /// However few there are, for forks without end.
+    All,
+}
+
+impl Share {
+    fn moves(self, own: usize, shared: usize) -> bool {
+        match self {
+            Share::Many => own > shared / 8,
+            Share::All => own > 0,
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -111,8 +124,8 @@ impl<K: Eq + Hash + Clone, V: Clone> ForkMap<K, V> {
     }
 
     /// Let forks made from now on read what there is.
-    pub fn share(&mut self) {
-        if worth_sharing(self.own.len() + self.gone.len(), self.shared.len()) {
+    pub fn share(&mut self, which: Share) {
+        if which.moves(self.own.len() + self.gone.len(), self.shared.len()) {
             self.merge();
         }
     }
@@ -202,8 +215,8 @@ impl<T: Clone> ForkTable<T> {
     }
 
     /// Let forks made from now on read what there is.
-    pub fn share(&mut self) {
-        if !worth_sharing(self.own.len() + self.changed.len(), self.shared.len()) {
+    pub fn share(&mut self, which: Share) {
+        if !which.moves(self.own.len() + self.changed.len(), self.shared.len()) {
             return;
         }
         if self.shared.is_empty() {
@@ -262,7 +275,7 @@ mod tests {
                         map.retain(|_, v| v % 3 != 0);
                         plain.retain(|_, v| *v % 3 != 0);
                     }
-                    6 => map.share(),
+                    6 => map.share([Share::Many, Share::All][value as usize % 2]),
                     _ => {
                         let fork = pairs[at].clone();
                         pairs.push(fork);
@@ -296,7 +309,7 @@ mod tests {
                         table.truncate(i);
                         plain.truncate(i);
                     }
-                    6 => table.share(),
+                    6 => table.share([Share::Many, Share::All][value as usize % 2]),
                     _ => {
                         let fork = pairs[at].clone();
                         pairs.push(fork);
