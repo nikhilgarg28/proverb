@@ -1,0 +1,13 @@
+{
+  "question": "Can a block that needs its place with `&mut` pass a value from its start to its end?",
+  "spec": [
+    "ops.using.kept"
+  ],
+  "rfc": "0215",
+  "issue": "issues/what-a-scope-keeps.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::lifetime::{Alive, Dead, DuringMut, Lifetime};\nuse std::logical::ModelOf;\n\n#[derive(!Discard)]\npub struct Token { turn: u32 }\n\npub struct Gate { at: u32 }\n\nimpl DuringMut for Gate {\n    type Key = Lifetime;\n    type Inside<k: Lifetime> = u32;\n    type Body = ();\n    type Needs = ();\n    type NeedsMut = ();\n    type Holds = ();\n    type Kept<k: Lifetime> = Token;\n    logic fn entered<k: Lifetime>(s: ModelOf<Self>, x: ModelOf<u32>) -> Prop { x === s.at }\n    fn enter<k: Lifetime>(&mut self) -> (x: u32, kept: Token)\n        needs(&Alive<k>, &(), &mut (), &mut ()) gives((), @(x === self.at))\n    { (self.at, Token { turn: 7 }) }\n    fn exit<k: Lifetime>(&mut self, kept: Token)\n        needs((), @Dead(k), &(), &mut (), &mut ())\n    { let Token { turn } = kept; self.at = turn; }\n}\n\nfn work(g: &mut Gate) -> u32 { using g as x { x } }\n"
+  }
+}
