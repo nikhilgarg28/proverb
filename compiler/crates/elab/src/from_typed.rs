@@ -12577,9 +12577,6 @@ impl<'a> Body<'a> {
     /// innermost first (`elab.accessor-extent`): the read is the smallest
     /// statement that uses the place.
     fn read_held(&mut self, e: &t::Expr, mode: t::UseMode, place: &t::Expr) -> R<c::Operand> {
-        if mode == t::UseMode::Move {
-            return Err(moved_from_yielded(e.node, self.tys.d.file));
-        }
         let depth = self.holds.len();
         let p = self.place(place)?;
         let ty = self.ty(e)?;
@@ -12593,7 +12590,7 @@ impl<'a> Body<'a> {
             return self.take_part(e.node, p, &ty);
         }
         if mode == t::UseMode::Move {
-            return unsupported(e.node, "a move out of the place an accessor yields");
+            return Err(moved_from_yielded(e.node, self.tys.d.file));
         }
         if !self.copy(&ty) {
             return unsupported(
