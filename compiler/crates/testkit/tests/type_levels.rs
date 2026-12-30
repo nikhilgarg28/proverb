@@ -70,6 +70,30 @@ fn a_contract_can_return_its_own_premise() {
 }
 
 #[test]
+fn a_logical_associated_type_can_be_a_record() {
+    accepted(
+        "use foundation::typed::Rec;
+        trait Mine { type A: Logical; }
+        impl Mine for bool { type A = Rec; }",
+    );
+}
+
+#[test]
+fn only_the_logical_associated_type_can_hold_records() {
+    let source = "use foundation::typed::Rec;
+        use foundation::logical::List;
+        trait Pair<T> { type First; type Second: Logical; }
+        impl Pair<u32> for bool { type First = u32; type Second = List<Rec>; }";
+    accepted(source);
+    let report = litmus::report(&source.replace("First = u32", "First = Rec"));
+    let error = report
+        .all()
+        .next()
+        .expect("accepted an ordinary record binding");
+    assert_eq!(error.code, "P0336", "{}", error.rendered);
+}
+
+#[test]
 fn a_contract_can_quantify_over_an_associated_type() {
     accepted(
         "trait Machine { type State: Logical + Copy; logic fn start() -> Self::State; }
