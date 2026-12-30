@@ -4,8 +4,10 @@
 use crate::HOST;
 use crate::abi::{Abi, Pass, Word, length_end, scalar, small, together};
 use proverb_codegen::{
-    Binding, Prepared, Result, futex,
+    Binding, Prepared, Result,
+    c_call::Convention,
     native_layout::{Layout, align},
+    wait,
 };
 use proverb_erase::*;
 use std::collections::HashMap;
@@ -18,6 +20,32 @@ const ATTRIBUTES: &str = "\"frame-pointer\"=\"all\" \"probe-stack\"=\"inline-asm
 struct Val {
     ty: TypeId,
     v: String,
+}
+/// On the machine this runs on.
+fn wait_call(step: wait::Step) -> wait::Call {
+    let host = Convention::host().expect("a platform that this backend knows");
+    wait::call(host, step)
+}
+/// The types of its parameters.
+fn wait_parameters(call: &wait::Call) -> String {
+    if call.variadic {
+        return "i64, ...".into();
+    }
+    let ty = |arg: &wait::Arg| match arg {
+        wait::Arg::At => "ptr",
+        wait::Arg::Old | wait::Arg::Number(_) => "i64",
+    };
+    call.args.iter().map(ty).collect::<Vec<_>>().join(", ")
+}
+/// Declare what waits and wakes call.
+pub(crate) fn declare_waits(ir: &mut String) {
+    let steps = [wait::Step::Wait, wait::Step::Wake { all: true }];
+    let mut calls = steps.map(wait_call).to_vec();
+    calls.dedup_by_key(|call| call.function);
+    for call in calls {
+        let parameters = wait_parameters(&call);
+        ir.push_str(&format!("declare void @{}({parameters})\n", call.function));
+    }
 }
 struct Lower<'a> {
     prepared: &'a Prepared<'a>,
@@ -1104,12 +1132,26 @@ impl Lower<'_> {
             self.store(&to, &Val { ty, v: found });
         }
     }
-    /// Linux's system call for waiting at an address, without a time limit.
-    fn futex(&mut self, at: &str, operation: u32, value: &str) {
+    /// Sleep at an address while it holds `old`, or wake those that do.
+    fn wait(&mut self, step: wait::Step, at: &Operand, old: Option<&Operand>) {
+        let at = self.operand(at).v;
+        let old = old.map(|old| {
+            let old = self.operand(old).v;
+            self.expr(format!("zext i32 {old} to i64"))
+        });
+        let call = wait_call(step);
+        let args: Vec<_> = (call.args.iter())
+            .map(|arg| match arg {
+                wait::Arg::At => format!("ptr {at}"),
+                wait::Arg::Old => format!("i64 {}", old.as_ref().expect("a wait names the value")),
+                wait::Arg::Number(n) => format!("i64 {n}"),
+            })
+            .collect();
         self.ins(format!(
-            "call i64 (i64, ...) @syscall(i64 {}, ptr {at}, i32 {operation}, \
-             i32 {value}, ptr null)",
-            futex::SYS_FUTEX
+            "call void ({}) @{}({})",
+            wait_parameters(&call),
+            call.function,
+            args.join(", ")
         ));
     }
     /// Whether control can reach the statement after this subtree.
@@ -1119,15 +1161,8 @@ impl Lower<'_> {
                 let p = self.operand(&o).v;
                 self.ins(format!("call void @free(ptr {p})"));
             }
-            Stmt::Wait(at, old) => {
-                let at = self.operand(&at).v;
-                let old = self.operand(&old).v;
-                self.futex(&at, futex::WAIT, &old);
-            }
-            Stmt::Wake { at, all } => {
-                let at = self.operand(&at).v;
-                self.futex(&at, futex::WAKE, if all { "2147483647" } else { "1" });
-            }
+            Stmt::Wait(at, old) => self.wait(wait::Step::Wait, &at, Some(&old)),
+            Stmt::Wake { at, all } => self.wait(wait::Step::Wake { all }, &at, None),
             Stmt::SlotRelease(mark) => {
                 let mark = self.operand(&mark).v;
                 self.ins(format!("store i64 {mark}, ptr @pv_slot_top, align 8"));
