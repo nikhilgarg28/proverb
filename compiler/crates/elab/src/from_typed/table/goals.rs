@@ -46,7 +46,7 @@ impl Table {
     fn by_form(&mut self, cx: Cx, st: &mut Store, n: NodeId, depth: u32) -> Option<Tm> {
         let goal = self.term(n);
         self.settle(cx, st);
-        if let Some(proof) = self.found(st, n) {
+        if let Some(proof) = self.found(cx, st, n) {
             return Some(proof);
         }
         if depth > DEPTH {
@@ -78,7 +78,7 @@ impl Table {
         if let Some((_, a, b)) = equation(st, goal) {
             let (a, b) = (self.node(cx, st, a), self.node(cx, st, b));
             self.parts_equal(cx, st, a, b);
-            if let Some(proof) = self.found(st, n) {
+            if let Some(proof) = self.found(cx, st, n) {
                 return Some(proof);
             }
             let same = reflexivity(cx.k, st, cx.l, goal);
@@ -86,7 +86,7 @@ impl Table {
                 return Some(proof);
             }
             if self.open_until(cx, st, n, [a, b]) {
-                return self.found(st, n);
+                return self.found(cx, st, n);
             }
         }
         if let Some([p, q]) = args_of(st, goal, "Or") {
@@ -117,7 +117,7 @@ impl Table {
                 && let Some(proof) = self.arithmetic(cx, st, never, false)
             {
                 self.contradict(proof);
-                return self.found(st, n);
+                return self.found(cx, st, n);
             }
         }
         let body = body?;
@@ -211,7 +211,9 @@ impl Table {
         }
         for side in sides {
             let never = konst(st, "False");
-            if let Some(proof) = self.under(cx, st, self.term(side), never, 1) {
+            if let Some(proof) = self.under(cx, st, self.term(side), never, 1)
+                && !super::super::search::entry_inconsistent(cx.k, st, &cx.l[..self.outside])
+            {
                 self.fail(st, side, proof);
                 self.settle(cx, st);
                 return true;
@@ -372,12 +374,14 @@ impl Table {
 
     /// The proof of the term of `n` that the table has, or one from facts
     /// that contradict each other.
-    pub(super) fn found(&mut self, st: &mut Store, n: NodeId) -> Option<Tm> {
+    pub(super) fn found(&mut self, cx: Cx, st: &mut Store, n: NodeId) -> Option<Tm> {
         if let Some(proof) = self.holds(st, n) {
             return Some(proof);
         }
         let (never, goal) = (self.absurd?, self.term(n));
-        if self.unreachable && !is_const(st, goal, "False") {
+        if !is_const(st, goal, "False")
+            && super::super::search::entry_inconsistent(cx.k, st, &cx.l[..self.outside])
+        {
             return None;
         }
         Some(tm!(st, ["False.elim" @[0] goal never]))
@@ -405,7 +409,14 @@ impl Table {
         // while the table still has what the premise says
         let proof = proof.and_then(|p| self.written(cx, st, p));
         self.take_back(mark);
-        let proof = bind_var(st, proof?, &name)?;
+        let proof = proof?;
+        if is_const(st, body, "False")
+            && !proof.any_var(st, &|x| *x == name)
+            && super::super::search::entry_inconsistent(cx.k, st, &cx.l[..self.outside])
+        {
+            return None;
+        }
+        let proof = bind_var(st, proof, &name)?;
         Some(mk::lam(st, domain, proof))
     }
 

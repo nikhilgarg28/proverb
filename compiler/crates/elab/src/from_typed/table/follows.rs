@@ -9,7 +9,7 @@ use crate::from_typed::arrays::array_length;
 use crate::from_typed::search::{CtorValue, compares, decided, prop, split_fact};
 use crate::from_typed::term::{
     Along, At, Tm, args_of, bool_const, bool_eq, bool_value, eq_at, equation, field, has_loose,
-    head_const, is_nat, konst, negation, tm,
+    head_const, is_const, is_nat, konst, negation, tm,
 };
 use crate::from_typed::{decisions, powers};
 use proverb_core::chapter13::terms::{Terms, View, mk};
@@ -576,7 +576,10 @@ impl Table {
                 let proof = tm!(st, [fun from [no [f {0}]]]);
                 self.fail(st, p, proof);
             }
-            ((false, _), _, (true, _)) => {
+            // Lifting a known conclusion to a constant function would
+            // turn False into the denial of every proposition. Let under
+            // check whether the new premise can close that proof instead.
+            ((false, _), _, (true, _)) if !is_const(st, to, "False") => {
                 let y = self.holds(st, q).unwrap();
                 let proof = mk::lam(st, from, y);
                 self.hold(st, n, proof);
