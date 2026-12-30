@@ -3358,23 +3358,29 @@ pub fn impls_overlap(i: &super::Impl, j: &super::Impl) -> bool {
     if i.r#trait != j.r#trait {
         return false;
     }
-    let ren: Vec<(Name, Ty)> = j
-        .type_params
-        .iter()
-        .map(|q| {
-            let apart = TyParam {
-                name: format!("{}'", q.name).into(),
-                ..q.clone()
-            };
-            (q.name, apart.arg())
-        })
-        .collect();
-    let vars: Vec<Name> = i
-        .type_params
-        .iter()
-        .map(|q| q.name)
-        .chain(j.type_params.iter().map(|q| format!("{}'", q.name).into()))
-        .collect();
+    // The PR's rule: a suffix of primes longer than any binder of `i`,
+    // so that no renamed binder of `j` can meet one of `i`'s.
+    let suffix = if i.type_params.iter().any(|q| q.name.ends_with('\'')) {
+        let longest = i
+            .type_params
+            .iter()
+            .map(|q| q.name.chars().count())
+            .max()
+            .unwrap_or(0);
+        Cow::Owned("'".repeat(longest + 1))
+    } else {
+        Cow::Borrowed("'")
+    };
+    let mut vars: Vec<Name> = i.type_params.iter().map(|q| q.name).collect();
+    let mut ren: Vec<(Name, Ty)> = Vec::with_capacity(j.type_params.len());
+    for q in &j.type_params {
+        let apart = TyParam {
+            name: format!("{}{suffix}", q.name).into(),
+            ..q.clone()
+        };
+        vars.push(apart.name);
+        ren.push((q.name, apart.arg()));
+    }
     let head = |m: &super::Impl| -> Vec<Ty> {
         std::iter::once(m.ty.clone())
             .chain(m.args.iter().cloned())
@@ -4244,7 +4250,7 @@ impl<'p> Impls<'p, '_> {
     /// of supertraits from it to the first such bound, breadth first, each
     /// supertrait at its arguments: a trait applied at two argument lists
     /// is two bounds. No implementation is consulted. As in
-    /// `Kernel.Program.closureAt`, a cycle of supertraits stops at the fuel
+    /// `Kernel.Program.closureAt`, the depth limit counts edges on a path
     /// (`Kernel.Program.pathTo`, `core.check.evidence`).
     pub fn path_to<C: Supertraits>(
         &self,
@@ -4256,12 +4262,11 @@ impl<'p> Impls<'p, '_> {
         bs.iter().enumerate().find_map(|(k, b)| {
             let mut todo = std::collections::VecDeque::from([(b.clone(), vec![])]);
             let mut seen: Vec<Bound> = vec![];
-            for _ in 0..self.program.traits.len() + 1 {
-                let (b, via) = todo.pop_front()?;
+            while let Some((b, via)) = todo.pop_front() {
                 if found(cx, &b) {
                     return Some((k, via));
                 }
-                if seen.contains(&b) {
+                if via.len() >= self.program.traits.len() || seen.contains(&b) {
                     continue;
                 }
                 if let Some(tr) = declared(&self.program.traits, &b.r#trait) {
@@ -9963,12 +9968,14 @@ impl<'p> Kernel<'p> {
         }
     }
 
-    /// For a target of `enter` of a scope trait and the key it gave, the `exit` of the
-    /// same implementation at that key: the member at the same receiver, or
-    /// the function the implementation names, at the same arguments and
-    /// evidence, the key its last logical argument (`Kernel.scopeExitOf`,
-    /// `core.check.enter.pinned`).
-    pub fn exit_of(&self, f: &super::Target, key: Tm) -> Option<super::Target> {
+    /// For a target of `enter` of a scope trait and the logical results it
+    /// gave, the `exit` of the same implementation: the member at the same
+    /// receiver, or the function the implementation names, at the same
+    /// arguments and evidence. The key is its last logical argument: one
+    /// that `enter` gave (`Scope`), or was called at (`During`)
+    /// (`Kernel.scopeExitOf`, `core.check.enter.pinned`,
+    /// `core.check.enter.key`).
+    pub fn exit_of(&self, f: &super::Target, keys: &[Tm]) -> Option<super::Target> {
         let callee = match &f.callee {
             Callee::Member {
                 r#trait,
@@ -9992,7 +9999,7 @@ impl<'p> Kernel<'p> {
         Some(super::Target {
             callee,
             types: f.types.clone(),
-            indices: f.indices.iter().copied().chain([key]).collect(),
+            indices: f.indices.iter().chain(keys).copied().collect(),
             evidence: f.evidence.clone(),
         })
     }

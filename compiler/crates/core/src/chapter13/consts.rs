@@ -166,7 +166,12 @@ pub(super) fn written_here<'t>(s: &'t Stmt, f: Visit<'_, 't>) {
             target(callee, f);
             arguments(args, f);
         }
-        Stmt::Enter { f: callee, .. } => target(callee, f),
+        Stmt::Enter {
+            f: callee, args, ..
+        } => {
+            target(callee, f);
+            arguments(args, f);
+        }
         Stmt::Ret { o, .. } => operand(o, f),
         _ => {}
     }
