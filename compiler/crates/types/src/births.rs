@@ -30,7 +30,13 @@ const OF: &str = "mem.alloc_id.of";
 /// The right to wait, which whatever waits takes by `&mut`.
 const SUSPEND: &str = "suspend";
 /// `trust.import.roots.give` says who may give and change these.
-const ROOTS: [&str; 4] = ["root.abort", "root.heap", "root.globals", "root.spawn"];
+const ROOTS: [&str; 5] = [
+    "root.abort",
+    "root.heap",
+    "root.globals",
+    "root.spawn",
+    "root.deadlock",
+];
 
 pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
     let world = &reader.resolved().world;

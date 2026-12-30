@@ -36,6 +36,7 @@ pub(super) fn runtime(abort: extern "C" fn(u64) -> !) -> [u64; RUNTIME.len()] {
         "malloc" => libc::malloc as *const () as u64,
         "aligned_alloc" => libc::aligned_alloc as *const () as u64,
         "free" => libc::free as *const () as u64,
+        "syscall" => libc::syscall as *const () as u64,
         "__udivti3" => __udivti3 as *const () as u64,
         "__divti3" => __divti3 as *const () as u64,
         "__umodti3" => __umodti3 as *const () as u64,
