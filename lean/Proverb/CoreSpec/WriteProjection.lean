@@ -1,4 +1,5 @@
 import Proverb.CoreSpec.RecordProjection
+import Proverb.Machine.ByteViews
 
 /-!
 Completed replacements through a projected record. The exposed value
@@ -42,12 +43,17 @@ structure Lens (src : Domain P S D lower caller A) (dst : Domain P S D lower cal
   align : S.Vs.align (lower src.ty) = S.Vs.align (lower dst.ty)
   encode : ∀ x, S.Vs.encode (src.point x).val = S.Vs.encode (dst.point (get x)).val
 
+/-- A value's forced bytes are unchanged in any image accepted with
+its own ghost. Other positions may be uninitialized in the encoding. -/
+def CanonicalField (V : Values) (t : V.Ty) (v : V.V) : Prop :=
+  ∀ bs, V.decode t bs (V.ghost v) = some v → ∀ i : Nat,
+    (V.encode v)[i]? = bs[i]? ∨ (V.encode v)[i]? = some AByte.uninit
+
 /-- A codec writes uninitialized bytes only at holes. At every other
 position, including a pointer fragment, its output is forced by decoding.
 This is a law of each codec separately. -/
 def CanonicalImage (x : Endpoint P S D lower caller) : Prop :=
-  ∀ bs, x.admits bs → ∀ i : Nat, (S.Vs.encode x.val)[i]? = bs[i]? ∨
-    (S.Vs.encode x.val)[i]? = some AByte.uninit
+  CanonicalField S.Vs (lower x.ty) x.val
 
 /-- Bidirectional acceptance gives the same stored image for two
 canonical codecs. One direction alone can forget initialized bytes. -/
@@ -122,6 +128,70 @@ def fieldBytes (lower : Ty → S.Vs.Ty) (extent off : Nat) :
 
 def FieldEncoder (x : Endpoint P S D lower caller) : Prop :=
   S.Vs.encode x.val = fieldBytes lower (S.Vs.size (lower x.ty)) 0 x.runtimeFields
+
+/-- For an ordinary byte writer there are no holes at all. -/
+theorem writer_canonical {V : Values} {t : V.Ty} (w : Writer V t A) (x : A) :
+    CanonicalField V t (w.repr x) := by
+  intro bs ok i
+  rw [w.canonical _ (w.typed x)] at ok
+  obtain ⟨y,h,e⟩ := w.of_decode ok
+  have bytes := w.exact bs y h
+  rw [e] at bytes
+  exact Or.inl (by rw [bytes])
+
+private theorem next_boundary (n a : Nat) (pos : 0 < a) : n ≤ Storage.alignUp n a := by
+  unfold Storage.alignUp
+  rw [Nat.mul_comm]
+  have := Nat.mod_lt (n + a - 1) pos
+  have := Nat.div_add_mod (n + a - 1) a
+  omega
+
+private theorem canonical_fields (bs : List AByte) (off : Nat) (fs : List (Occurrence S D))
+    (h : fieldReads lower bs off fs)
+    (leaves : ∀ f ∈ fs, CanonicalField S.Vs (lower f.ty) f.value) (i : Nat) :
+    (fieldBytes lower bs.length off fs)[i]? = bs[off + i]? ∨
+    (fieldBytes lower bs.length off fs)[i]? = some AByte.uninit := by
+  induction fs generalizing i off with
+  | nil =>
+    rw [fieldBytes, List.getElem?_replicate]
+    split
+    · exact Or.inr rfl
+    · exact Or.inl (List.getElem?_eq_none (by omega)).symm
+  | cons f fs ih =>
+    let t := lower f.ty
+    let p := Storage.alignUp off (S.Vs.align t)
+    let n := S.Vs.size t
+    have ahead : off ≤ p := next_boundary _ _ (S.Vs.align_pos t)
+    obtain ⟨_,decoded,tail⟩ := h
+    have len : (S.Vs.encode f.value).length = n :=
+      S.Vs.encode_len _ _ (S.Vs.decode_ty _ _ _ _ decoded)
+    simp only [fieldBytes, List.append_assoc, List.getElem?_append, List.length_replicate, len]
+    by_cases gap : i < p - off
+    · right
+      rw [ite_eq_left gap, List.getElem?_replicate, ite_eq_left gap]
+    rw [ite_eq_right gap]
+    by_cases inside : i - (p - off) < n
+    · rw [ite_eq_left inside]
+      have same := leaves f List.mem_cons_self _ decoded (i - (p - off))
+      rw [List.getElem?_take, ite_eq_left inside, List.getElem?_drop] at same
+      have eq : p + (i - (p - off)) = off + i := by omega
+      rw [← eq]
+      exact same
+    rw [ite_eq_right inside]
+    have eq : p + n + (i - (p - off) - n) = off + i := by omega
+    rw [← eq]
+    exact ih _ tail (fun g hg => leaves g (List.mem_cons_of_mem _ hg)) _
+
+/-- The codec premises of a mutable loan can be discharged separately
+for the two records. A target gap has no premise about its contents. -/
+theorem record_canonical {x : Endpoint P S D lower caller}
+    (enc : FieldEncoder x) (dec : FieldDecoder x)
+    (leaves : ∀ f ∈ x.runtimeFields, CanonicalField S.Vs (lower f.ty) f.value) :
+    CanonicalImage x := by
+  intro bs ok i
+  obtain ⟨size,h⟩ := (dec bs).mp ok
+  rw [enc, ← size]
+  simpa using canonical_fields bs 0 _ h leaves i
 
 /-- Given two *individual* record codecs, it suffices to prove ordered
 field equality for the getter and the three lens equations. The source
