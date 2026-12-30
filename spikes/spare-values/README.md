@@ -5,8 +5,7 @@ and the order of fields as rules of the specification. Are they the rule that
 rustc follows?
 
 **What was tried.** `layout.py` is the rule in Python. It makes random structs,
-tuples, arrays and enums, computes size and alignment of each type and of an
-`Option` around it, and compares them with what rustc 1.101.0 says on aarch64
+tuples, arrays and enums, computes size and alignment of each type, and compares them with what rustc 1.101.0 says on aarch64
 macOS. The order of the rule was read from `rustc_abi` at commit
 `1ed841bfe850a21e08e4daeba6f4d1da9d17f9cc`.
 

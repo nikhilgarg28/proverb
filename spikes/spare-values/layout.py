@@ -128,7 +128,7 @@ def enum(variants, order=True):
     never = not made
     # with a tag, which is widened up to the first field where that costs nothing
     span = made[-1] - made[0] + 1 if made else 1
-    width = 1 if not made or made[-1] < 256 else 2
+    width = 1 if not made or made[-1] < 256 else 2 if made[-1] < 65536 else 4
     ends = [place(v, width, order) for v in variants]
     align = max([width] + [e[1] for e in ends])
     size = up(max(e[0] for e in ends), align)

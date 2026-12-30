@@ -38,7 +38,9 @@ at one offset, with a count of spare values:
 r[layout.spare.declare]
 `#[spare(f = r)]` before a struct, at most once, declares values of its field
 `f` that no value of the struct has. `f` has an integer type, and `r` is one
-constant of that type or a range of them, `a..=b`, `a..b`, `a..` or `..=b`.
+constant of that type or a range of them, `a..=b`, `a..b`, `a..` or `..=b`,
+that mentions no parameter of the struct. A field of a tuple struct is named
+by its position, as in `#[spare(0 = 5)]`.
 It holds at least one value and not every value of the type. The struct is
 accepted only if it is proved, for every value `s` of the struct, that `s.f`
 is not in `r`. The proof is found as for a hole `_`, with the struct's proof
@@ -126,16 +128,20 @@ r[layout.enum]
 Any other enum is laid out in the smaller of two ways, `layout.enum.spare`
 where that is possible and with a tag. If both have one size, it is the way
 that leaves more spare values, and with equally many the tag. The limit of
-`mach.value.size` applies to a variant as a struct of its own, and to the enum
-after this choice. The sizes compared are those without the limit, so an
-enum that fits in one of the two ways is laid out in that way.
+`mach.value.size` applies twice. First, a present variant that is over it as a
+struct of its own counts in both ways as one without bytes; it stays present.
+Then one of the two ways is chosen by their sizes, and only then does the
+limit apply to the enum. So an enum that fits in one of the two ways is laid
+out in that way.
 
-With a tag, the tag is a number of 1 byte at offset 0, or of 2 bytes if a
-variant that can have values comes after the first 256. Each variant is
+With a tag, the tag is a number at offset 0. It has 1 byte, or 2 bytes if a
+variant that can have values comes after the first 256, or 4 bytes if one
+comes after the first 65,536. Each variant is
 placed as a struct of the tag and then its fields (`layout.order`). The enum
 is aligned to the largest alignment and its size is rounded up to it. The
 tag then grows to the smallest alignment that the first field in memory has
-in any variant, where that is 2, 4, 8 or 16 and larger than the tag. The
+in any variant, where that is larger than the tag and the target has an
+integer type with that size and that alignment. The
 first field is the first that has bytes or an alignment over 1. The enum has
 the spare values of its tag: all but those from the first variant that can
 have values to the last, and all but one if no variant can.

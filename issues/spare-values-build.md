@@ -57,8 +57,17 @@ Milestones 2, 3 and 4 don't depend on each other.
   (`static_parts`) write the spare value.
 - **Shared code** computes the new layout on each call, which is correct and enough for this milestone. The
   type's record gets offset, width, first value and count in the place of the flag.
-- Two examples change through the model and the text of RFC 0111: `align-inside-option` and the generated
-  `declared-alignment-the-size-of-an-enum-with-a-pointer-aligned-to-64`, both from 128 to 64.
+- These tests state sizes that change here:
+
+  | Test | Now | Then |
+  |---|---|---|
+  | `align-inside-option` (RFC 0111), generated `declared-alignment-the-size-of-an-enum-with-a-pointer-aligned-to-64` | 128 | 64 |
+  | generated `const-parameters-a-type-parameter-s-struct-aligned-over-a-pointer-or-nothing` | 128 | 64 |
+  | generated `size-two-pointers-keep-their-enum-s-tag` | 24 | 16 |
+  | `driver/tests/declared_alignment.rs`, `Option<Held<16>>` | 32 | 16 |
+  | `source-runs/layout-sizes.prvb`: `Color`, `Shape`, `Small` | 4, 24, 8 | 1, 16, 4 |
+
+  Search again when PR 994 is on main. The Lean comment that an aligned pointer leaves nothing for null to be told by goes.
 - Development and release builds must agree, since a value can pass between shared and specialized code.
 - Nothing tells LLVM that a field is always in its range (`!range`, `nonnull` on loads from a struct with a proof field).
 
@@ -69,6 +78,7 @@ Milestones 2, 3 and 4 don't depend on each other.
 - [ ] The random layouts of PR 994's test, extended with enums without a `repr`, agree between Lean, the kernel and the
   backends, on 64-bit and 32-bit targets. At least 10,000 of them agree in size with rustc.
 - [ ] A test writes each variant of random enums, reads it back, changes a payload through `&mut` and reads it again.
+- [ ] The same for enums of 257 and of 65,537 variants, whose tags have 2 and 4 bytes.
 - [ ] `diff-run --fuzz` finds no difference between backends.
 
 ### 2. Shared generic code
@@ -98,7 +108,7 @@ less than 2 percent, and the incremental suite shows that a change to a type reb
 ### 4. The order of fields
 
 - `layout.order` in Lean, in the kernel and in `native_layout.rs`, for every type without a fixed layout.
-- The generated example `size-a-struct-is-laid-out-with-padding` and `layout-sizes.prvb` get their new sizes.
+- The generated example `size-a-struct-is-laid-out-with-padding` and the structs in `layout-sizes.prvb` get their new sizes.
 - Go through the list of trusted bodies from milestone 0. One that assumes the declared order gets `repr(C)`.
 - Debug information and error messages keep the declared order.
 
@@ -112,9 +122,10 @@ no slower than before.
 - **A payload with no bytes.** Its variant still needs a spare value or a tag.
 - **Writing order.** The number can lie inside the payload. The payload is written first and never overwrites the
   number of another variant.
-- **Sizes over the target's `isize`.** Both layouts are computed without the limit, one is chosen, and only then the limit
-  applies to the enum. Otherwise the kernel and a backend can choose different ones.
-- **Wide tags.** A tag grows to 2, 4, 8 or 16 bytes and never to a raised alignment such as 64.
+- **Sizes over the target's `isize`.** A variant over the limit first becomes one without bytes, as in the kernel today. Then
+  both layouts are computed, one is chosen, and only then the limit applies to the enum. The kernel and every backend need the same order.
+- **Wide tags.** A tag has 1, 2 or 4 bytes. It grows only to an alignment for which the target has an integer type of that
+  size and alignment, so to 4 and not 8 on i686, and never to a raised alignment such as 64.
 
 ## Out of scope
 

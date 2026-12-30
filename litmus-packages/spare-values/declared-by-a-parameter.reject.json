@@ -1,0 +1,17 @@
+{
+  "question": "May the declared value be a parameter of the struct?",
+  "spec": [
+    "layout.spare.declare"
+  ],
+  "rfc": "0212",
+  "issue": "issues/spare-values.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "#[spare(n = N)]\nstruct Not<const N: u32> { n: u32, h: @(n !== N) }\n\nfn main() -> u32 { 0 }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "parameter"
+  }
+}

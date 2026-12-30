@@ -24,7 +24,8 @@ Accepting the RFC accepts the rules of [chapter 212](../../spec/212-proposed-spa
   holds. Its conclusion does: an `Option<NonZero<u32>>` has no `repr`, so nothing is promised about its bytes, and the
   function that gives an `Option<NonZero>` from bytes stays the way to do it.
 - RFC 0111 also gives `Option<Line>` a tag, for `#[repr(align(64))] struct Line { p: Ptr<u32> }`. It now has none and
-  takes 64 bytes and not 128, as in Rust. RFC 0111's example `align-inside-option`, which is not on main yet, changes.
+  takes 64 bytes and not 128, as in Rust. RFC 0111's example `align-inside-option`, which is not on main yet, changes, and
+  so do two passages of its chapter: `layout.repr.align`, and its amendment of `mach.value.size`.
 
 None of it is built. A model of the rule in Python was compared with rustc (below).
 
@@ -63,7 +64,7 @@ What an enum doesn't use stays available to the enum around it, so `Option<Optio
 
 Two layouts are computed, and the smaller one is used:
 
-- **With a tag** of 1 byte, or 2 with more than 256 variants. Each variant is placed right after the tag.
+- **With a tag** of 1 byte, or 2 or 4 with more than 256 or 65,536 variants. Each variant is placed right after the tag.
 - **Without.** The largest variant stays as it is. Its field with the most spare values says which variant it is, and
   the other variants must fit before or after that field.
 
@@ -113,9 +114,8 @@ Proofs compute sizes, so the rule is part of the language and not of a backend. 
   proved either.
 
 Existing proofs that name a size of an enum without a `repr`, and in step 2 of a struct, stop checking. The sizes in two
-decided examples change with this RFC: `size-computed` and `size-rounded`. The build changes the sizes in
-`layout-sizes.prvb` of the test kit, and in two examples that the Lean model generates:
-`declared-alignment-the-size-of-an-enum-with-a-pointer-aligned-to-64` and `size-a-struct-is-laid-out-with-padding`.
+decided examples change with this RFC: `size-computed` and `size-rounded`. The build changes sizes in more
+tests, some of them generated from the Lean model. [Its plan](../../issues/spare-values-build.md) lists them.
 
 ### Generic code that is shared
 
@@ -162,7 +162,7 @@ more than 256 variants. The new examples need the build. Some were tried on toda
 | Rule | Examples |
 |---|---|
 | `layout.spare` | `litmus-packages/spare-values/built-in-types.accept.json`, `litmus-packages/spare-values/function-pointer.accept.json`, `litmus-packages/spare-values/nested.accept.json`, `litmus-packages/spare-values/integer-has-none.reject.json`, `litmus-packages/spare-values/union-has-none.reject.json`, `litmus-packages/spare-values/used-once.reject.json` |
-| `layout.spare.declare` | `litmus-packages/spare-values/declared-range.accept.json`, `litmus-packages/spare-values/declared-value.accept.json`, `litmus-packages/spare-values/declared-but-possible.reject.json`, `litmus-packages/spare-values/declared-on-a-float.reject.json`, `litmus-packages/spare-values/spec-mod.accept.json`, `litmus-packages/spare-values/not-declared.reject.json` |
+| `layout.spare.declare` | `litmus-packages/spare-values/declared-range.accept.json`, `litmus-packages/spare-values/declared-value.accept.json`, `litmus-packages/spare-values/declared-but-possible.reject.json`, `litmus-packages/spare-values/declared-on-a-float.reject.json`, `litmus-packages/spare-values/declared-by-a-parameter.reject.json`, `litmus-packages/spare-values/spec-mod.accept.json`, `litmus-packages/spare-values/not-declared.reject.json` |
 | `layout.spare.param` | `litmus-packages/spare-values/nonzero.accept.json`, `litmus-packages/spare-values/nonzero-of-parameter.reject.json`, `litmus-packages/spare-values/parameter-not-ruled-out.reject.json`, `litmus-packages/spare-values/parameter-by-another.reject.json` |
 | `layout.order` | `litmus-packages/spare-values/fields-in-any-order.accept.json`, `litmus-packages/spare-values/spare-value-near-an-edge.accept.json`, `litmus-packages/spare-values/aligned-struct.accept.json`, `litmus-packages/spare-values/fields-as-declared.reject.json`, `litmus/machine/size-computed.accept.prvb` |
 | `layout.enum` | `litmus-packages/spare-values/small-tag.accept.json`, `litmus-packages/spare-values/wide-tag.accept.json`, `litmus-packages/spare-values/within-the-limit.accept.json`, `litmus-packages/spare-values/tag-is-stored.reject.json`, `litmus/machine/size-computed.accept.prvb`, `litmus/machine/size-rounded.accept.prvb` |
@@ -173,10 +173,11 @@ more than 256 variants. The new examples need the build. Some were tried on toda
 ## Reworded rules
 
 `types.enum` said that an enum's tag is stored at run time. It now says that the variant can be read at run time.
-`syntax.attr` gets a row for `#[spare(..)]`.
+`syntax.attr` gets a row for `#[spare(..)]`. `mod.spec.fields` says where it stands.
 
 | Rule |
 |---|
+| `mod.spec.fields` |
 | `syntax.attr` |
 | `types.enum` |
 
@@ -184,7 +185,7 @@ more than 256 variants. The new examples need the build. Some were tried on toda
 
 | Area | Effect |
 |---|---|
-| Types and interfaces | One attribute, `#[spare(..)]`. In a `spec mod` it is on the struct there, as a `repr` is, since users see the size. |
+| Types and interfaces | One attribute, `#[spare(..)]`. In a `spec mod` it is on the struct there, or on the implementation's for a field that the spec doesn't list. |
 | Contracts, logic and proofs | Sizes of enums, structs and tuples change. One proof obligation per `#[spare]`. |
 | Ownership and permissions | None. A borrow of a payload works as before. |
 | Erasure and runtime behavior | Reading and writing a variant goes through a number that may be part of the payload. Spare values are recorded before proof fields are erased. |
@@ -226,7 +227,11 @@ Rust.
 
 One adversarial review found ten points, all repaired: `#[spare]` on a type parameter could be unsound if another
 parameter chose the `impl`, a tag could grow without limit, and the size limit, raised alignments and some examples were
-missing. It did not compare 32-bit targets with rustc, and nobody has: the build does.
+missing.
+
+A second review looked at the repairs. It confirmed the one for `#[spare]` and found no other unsound case there. It did
+find that an enum of more than 65,536 variants got too small a tag, so that two variants could look the same, and seven
+smaller points. They are repaired too. For 32-bit targets only single types were compared with rustc: the build does more.
 
 [The build plan](../../issues/spare-values-build.md) has the steps, what verifies each, and the order relative to PR 994,
 which changes the same files.
