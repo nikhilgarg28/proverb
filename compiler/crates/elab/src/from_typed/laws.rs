@@ -337,7 +337,10 @@ impl Known<'_, '_> {
 /// interface `name`.
 fn literal(st: &Store, dict: Tm, name: &str) -> Option<(TmIds, TmIds)> {
     let count = match name {
-        bytes::TRY => 5,
+        // valid, reads, meaning, one, complete, sound. Runtime check
+        // is absent. Splitting one slot too late loses valid_tag and
+        // the universal reader law from the supertrait dictionary.
+        bytes::TRY => 6,
         bytes::INTO => 4,
         bytes::FROM => 1,
         _ => members(name)?.1,
