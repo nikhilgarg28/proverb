@@ -1,0 +1,17 @@
+{
+  "question": "Is a static rejected whose value holds a handle to that static?",
+  "spec": [
+    "const.eval.order",
+    "core.syntax.decls"
+  ],
+  "rfc": "0161",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "#[derive(Literal)]\nstruct Node { value: u32, next: Link }\n#[derive(Literal)]\nenum Link { End, Next(Static<Node>) }\n\nstatic LAST: Node = Node { value: 1, next: Link::End };\nstatic FIRST: Node = Node { value: 2, next: Link::Next(LAST) };\nstatic LOOP: Node = Node { value: 3, next: Link::Next(LOOP) };\nfn main() {}\n"
+  },
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "`LOOP` needs its own value"
+  }
+}

@@ -1,11 +1,11 @@
 //! A function together with all that it can reach, for a process that runs it
 //! without the compiler.
 use super::{ImageFactory, Links, Worker, linker::Linker, worker};
-use crate::space::{map_runtime, map_slots, map_space, write_slots};
-use crate::{Client, Origin, Snapshot, Timings};
+use crate::space::{map_lent, map_runtime, map_slots, write_slots};
+use crate::{Client, Origin, Snapshot, Timings, arch, memory};
 use anyhow::{Context, Result};
 use std::{
-    collections::{BTreeSet, HashMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     os::fd::OwnedFd,
     sync::{Arc, Condvar, Mutex, MutexGuard},
     thread,
@@ -32,10 +32,11 @@ impl Whole {
     pub unsafe fn enter(&self, abort: extern "C" fn(u64) -> !) -> Result<*const ()> {
         // SAFETY: As the caller says, and no code of it has run yet.
         unsafe {
-            map_space(&self.text)?;
+            map_lent(&self.text)?;
             map_runtime(worker::runtime(abort), &self.outside)?;
             map_slots(&self.slots)?;
         }
+        arch::synchronize();
         Ok(self.entry as *const ())
     }
 }
@@ -57,6 +58,9 @@ pub struct Linked {
     /// Where each function is by its number, or zero. Some that an earlier
     /// revision could reach stay, as it does no harm.
     slots: Vec<[u8; 8]>,
+    /// The storage that each of them can reach, if [`whole`](Self::whole) has to
+    /// copy that.
+    storage: Vec<Box<[u64]>>,
     /// The functions that can reach some storage, or once could.
     readers: HashMap<Arc<str>, BTreeSet<u32>>,
     pub links: Links,
@@ -76,7 +80,8 @@ struct Open {
 struct Unit {
     function: u32,
     address: u64,
-    reaches: BTreeSet<Arc<str>>,
+    /// Storage, and where it is.
+    reaches: BTreeMap<Arc<str>, u64>,
 }
 
 impl Linked {
@@ -94,6 +99,7 @@ impl Linked {
             worker,
             entry,
             slots: vec![],
+            storage: vec![],
             readers: HashMap::new(),
             links: Links::default(),
         };
@@ -138,8 +144,11 @@ impl Linked {
     /// For a process to run it as it is now.
     pub fn whole(&self) -> Result<Whole> {
         let entry = self.slots.get(self.entry as usize);
+        let functions = self.slots.iter().map(|slot| u64::from_le_bytes(*slot));
+        let storage = self.storage.iter().flatten().copied();
+        let reached = functions.filter(|at| *at != 0).chain(storage);
         Ok(Whole {
-            text: self.worker.space.fd().try_clone()?,
+            text: self.worker.space.lend(reached)?,
             slots: write_slots(&self.slots)?,
             entry: u64::from_le_bytes(*entry.context("the entry is not linked")?),
             outside: self.worker.space.outsiders(),
@@ -184,7 +193,11 @@ impl Linked {
                 self.slots.resize(at + 1, [0; 8]);
             }
             self.slots[at] = unit.address.to_le_bytes();
-            for name in unit.reaches {
+            if memory::COPIES {
+                self.storage.resize(self.slots.len(), Box::default());
+                self.storage[at] = unit.reaches.values().copied().collect();
+            }
+            for name in unit.reaches.into_keys() {
                 self.readers.entry(name).or_default().insert(unit.function);
             }
         }
@@ -241,9 +254,15 @@ impl Linked {
         let (body, new) = result?;
         self.links.add(new);
         next.extend(body.calls.iter().filter(|callee| !self.has(**callee)));
-        let mut reaches = BTreeSet::new();
+        let mut reaches = BTreeMap::new();
         for (name, _) in &body.data {
-            reaches.extend(linker.place(name)?.reaches.iter().cloned());
+            for name in &*linker.place(name)?.reaches {
+                let address = match memory::COPIES {
+                    true => linker.place(name)?.address,
+                    false => 0,
+                };
+                reaches.insert(name.clone(), address);
+            }
         }
         Ok(Unit {
             function,

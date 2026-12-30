@@ -5,6 +5,37 @@ only the current rules; the history lives here.
 
 ## 2026-12-30
 
+### Const parameters of any plain type in the core (RFC 0211, accepted)
+
+- A const argument in the core is a finished value of the parameter's type, such as `true`, `'x'` or a text, or a const parameter
+  (`core.syntax.const.arg`). Two are the same when they are equal part by part (`core.check.const.arg`).
+- The type of a const parameter may not lead back to the declaration that has the parameter (`types.param.const`).
+
+### Constants need no declaration in the core (RFC 0210, accepted)
+
+- A constant with parameters is a logic fn and a function in the core, and so is a constant of a trait
+  (`core.syntax.const.item`, `core.check.const.item`). RFC 0138 had a declaration for them.
+- In generic code, an initializer may no longer name a constant by a path with an associated type of a type
+  parameter in it, such as `C::Unsigned::BITS` (`const.impl.projected`). A constant could be defined by itself that way.
+- An implementation may not need itself to meet a supertrait that has a run-time constant, as it may not for a supertrait with
+  a law (`core.check.trait.acyclic`). A small Lean model proves that every constant then has a value.
+
+### `Static<T>` in the core, and the order of `x += e` (RFC 0161, accepted)
+
+- Every assignment runs its right side first, `x += e` too (`ops.assign.order`).
+- The core forms a handle with `&static p` and reads it with `static_get` (`core.check.static-addr`), and a static
+  may hold the address of another. No static may lead back to itself.
+
+### Drop outer locals on try exits (RFC 0206, accepted)
+
+- A reaching `try` exit drops a retained outer local when another exit
+  consumed it and the ordinary join permits the drop (`ops.try.join`).
+
+### Ignored fields in by-value let stay in the place (RFC 0207, accepted)
+
+- In a by-value `let` from an owned place, `_` and `..` leave the covered
+  fields in that place (`ops.pat.let-place`).
+
 ### Equal terms are the same to a hole (RFC 0201, accepted)
 
 - Where the facts make two terms equal, `_` treats them as the same term everywhere: from `i === j` and `v[i] < 7`

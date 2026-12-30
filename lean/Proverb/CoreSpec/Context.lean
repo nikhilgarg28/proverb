@@ -111,6 +111,7 @@ def CTy.subst (types : List (String × CTy Tm LT)) (tm : Tm → Tm) (lt : LT →
     (ev : Ev Tm LT → Ev Tm LT := id) :
     CTy Tm LT → CTy Tm LT
   | .ptr t => .ptr (subst types tm lt ev t)
+  | .static t => .static (subst types tm lt ev t)
   | .array t n => .array (subst types tm lt ev t) (n.subst types)
   | .slice t => .slice (subst types tm lt ev t)
   | .tuple ts ps => .tuple (substAll types tm lt ev ts) ps
@@ -168,6 +169,7 @@ def CTy.instAny (d : Nat) (tys : List (CTy Tm LT)) (tm : Nat → Tm → Tm) (lt 
     (ev : Ev Tm LT → Ev Tm LT := id) :
     CTy Tm LT → CTy Tm LT
   | .ptr t => .ptr (instAny d tys tm lt ev t)
+  | .static t => .static (instAny d tys tm lt ev t)
   | .array t n => .array (instAny d tys tm lt ev t) n
   | .slice t => .slice (instAny d tys tm lt ev t)
   | .tuple ts ps => .tuple (instAll d tys tm lt ev ts) ps
@@ -227,6 +229,7 @@ of a tuple is under the binders of the `i` elements before it
 def CTy.mapAt (tm : Nat → Tm → Tm) (lt : Nat → LT → LT) (d : Nat)
     (ev : Nat → Ev Tm LT → Ev Tm LT := fun _ e => e) : CTy Tm LT → CTy Tm LT
   | .ptr t => .ptr (mapAt tm lt d ev t)
+  | .static t => .static (mapAt tm lt d ev t)
   | .array t n => .array (mapAt tm lt d ev t) n
   | .slice t => .slice (mapAt tm lt d ev t)
   | .tuple ts ps => .tuple (mapTuple tm lt d ev ts) ps
@@ -282,7 +285,7 @@ mutual
 named and associated type, after those of its arguments
 (`logic.transport`). A trait value type's are not read. -/
 def CTy.indicesOf : CTy Tm LT → List Tm
-  | .ptr t | .array t _ | .slice t => indicesOf t
+  | .ptr t | .static t | .array t _ | .slice t => indicesOf t
   | .tuple ts .. => indicesOfAll ts
   | .named _ ts is _ | .assoc _ _ ts is _ => indicesOfAll ts ++ is
   | .fnPtr _ ps r | .externFn _ ps r => indicesOfAll ps ++ indicesOf r
@@ -306,6 +309,7 @@ mutual
 replaced by `vs` as far as it goes, and what is left of `vs`. -/
 def CTy.putIndices : CTy Tm LT → List Tm → CTy Tm LT × List Tm
   | .ptr t, vs => let (t, vs) := putIndices t vs; (.ptr t, vs)
+  | .static t, vs => let (t, vs) := putIndices t vs; (.static t, vs)
   | .array t n, vs => let (t, vs) := putIndices t vs; (.array t n, vs)
   | .slice t, vs => let (t, vs) := putIndices t vs; (.slice t, vs)
   | .tuple ts ps, vs => let (ts, vs) := putIndicesAll ts vs; (.tuple ts ps, vs)
@@ -357,7 +361,7 @@ mutual
 type, or the logical variable `a` occurs in a term or logical type in it, as `tm` and
 `lt` decide (`core.any.witness`, `core.any.exit`). -/
 def CTy.mentions (a : String) (tm : Tm → Bool) (lt : LT → Bool) : CTy Tm LT → Bool
-  | .ptr t | .slice t => mentions a tm lt t
+  | .ptr t | .static t | .slice t => mentions a tm lt t
   | .array t n => n.mentions a || mentions a tm lt t
   | .const c => c.mentions a
   | .tuple ts .. => mentionsAll a tm lt ts
@@ -604,15 +608,16 @@ structure Decls (Tm LT : Type) where
   levelsOk : List (String × LT) → List (TyParam Tm LT) → List (CTy Tm LT) → Prop
   /-- A trait member call's evidence proves its receiver's trait, and what
   the member's default asks beyond it (`core.check.trait`). -/
-  memberBounds : Target Tm LT → Prop
+  memberBounds : List (String × LT) → Target Tm LT → Prop
   /-- The signature of a function, a primitive operation or a trait member;
   a member's has Self and the trait's arguments replaced. -/
   sig : Callee Tm LT → List (Ev Tm LT) → Option (FnSig Tm LT)
   /-- The type implements the trait at the bound's arguments. -/
   implements : CTy Tm LT → Bound Tm LT → Prop
   /-- The evidence proves that the type meets the bound
-  (`core.check.evidence`). -/
-  proves : Ev Tm LT → CTy Tm LT → Bound Tm LT → Prop
+  (`core.check.evidence`). The types in it are read in the logical context
+  of the use (`core.level.check`). -/
+  proves : List (String × LT) → Ev Tm LT → CTy Tm LT → Bound Tm LT → Prop
   copy : CTy Tm LT → Prop
   /-- A place of the type is only ever borrowed (`core.ctx.unsized`): a slice,
   text, or an object that foreign code made (`foreign.object.foreign`). -/
@@ -647,19 +652,23 @@ structure Decls (Tm LT : Type) where
   variants : CTy Tm LT → Option (List (String × List (CTy Tm LT)))
   /-- The variants of a union type. -/
   union : CTy Tm LT → Option (List (String × List (CTy Tm LT)))
-  /-- A static that is not `static mut`: its type and the term of its
-  initializer (`core.check.static`). -/
+  /-- A static: its type and the term of its initializer
+  (`core.check.static`). -/
   statics : String → Option (CTy Tm LT × Tm)
-  /-- The callee is `Scope::enter`: the member of the trait that is the
-  language item `scope`, or the function an implementation of it names for
-  `enter` (`core.check.enter`). -/
+  /-- Whether a static is a `static mut`, whose storage the program writes. -/
+  staticMut : String → Bool := fun _ => false
+  /-- The callee is the `enter` of a scope trait: `Scope`, `ScopeMut`,
+  `During` or `DuringMut`, each a language item. It is the trait's member, or
+  the function an implementation of it names for `enter`
+  (`core.check.enter`, `core.check.enter.key`). -/
   scopeEnter : Callee Tm LT → Bool := fun _ => false
-  /-- The callee is `Scope::exit`, likewise (`core.check.enter.pinned`). -/
+  /-- The callee is the `exit` of a scope trait, likewise (`core.check.enter.pinned`). -/
   scopeExit : Callee Tm LT → Bool := fun _ => false
-  /-- For a target of `Scope::enter` and the key it gave, the target of the
-  `exit` the same implementation names, at that key
+  /-- For a target of a scope trait's `enter` and the logical results it
+  gave, the target of the `exit` the same implementation names, at the
+  logical arguments of `enter` and then those results
   (`core.check.enter.pinned`). -/
-  exitOf : Target Tm LT → Tm → Option (Target Tm LT)
+  exitOf : Target Tm LT → List Tm → Option (Target Tm LT)
   /-- The width of `usize` on the target (`core.syntax.types`). -/
   usize : Nat
   /-- A plain value of the C ABI, which crosses by value
@@ -1320,7 +1329,7 @@ def Callee.args : Callee Tm LT → List (CTy Tm LT)
 
 def Instantiates (L : List (String × LT)) (typeParams : List (TyParam Tm LT)) (generic : List (String × LT))
     (f : Target Tm LT) (σ : Inst Tm LT) : Prop :=
-  D.memberBounds f ∧
+  D.memberBounds L f ∧
   f.types.length = typeParams.length ∧
   -- a generic body may move a value of its type parameter (`core.check.merged`)
   (∀ T ∈ f.callee.args ++ f.types, ¬ D.lentOnly T) ∧
@@ -1336,7 +1345,7 @@ def Instantiates (L : List (String × LT)) (typeParams : List (TyParam Tm LT)) (
   -- a bound's indices may name the logical parameters, so it is read under
   -- the whole instantiation; each bound holds by its evidence
   (∀ e ∈ ((typeParams.zip f.types).flatMap fun e => e.1.bounds.map fun b => (e.2, b)).zip (f.ownEvidence typeParams),
-    D.proves e.2 e.1.1 (K.substBound σ e.1.2)) ∧
+    D.proves L e.2 e.1.1 (K.substBound σ e.1.2)) ∧
   -- a parameter bounded `Phantom` takes a Phantom type (`types.class.phantom`)
   (∀ e ∈ typeParams.zip f.types, e.1.phantom = true → D.phantom e.2) ∧
   -- and any parameter a type with the classes it asks for
@@ -1405,6 +1414,11 @@ inductive OperandOk : State Tm LT → Operand Tm LT → CTy Tm LT → Tm → Sta
   in scope. -/
   | param {S n} : K.hasType S.logic (K.constParam n) (K.snap (.int D.usize false true)) →
       OperandOk S (.param n) (.int D.usize false true) (K.constParam n) S
+  /-- `core.check.static-addr`: the place is in a static that is not a
+  `static mut`, so it is never written and never freed. -/
+  | staticAddr {S p x rp T t} :
+      PlaceOk S p rp T (.whole t) → rp.root = .stat x → D.staticMut x = false → T.isLogical = false →
+      OperandOk S (.staticAddr p) (.static T) t S
   | fnAddr {S g types indices es sig R σ} :
       D.sig (.fn g) es = some sig → sig.erased = false → sig.needs = [] → sig.gives = [] →
       sig.ret = .owned R → (sig.cAbi = true → ∀ q ∈ sig.params, ¬ D.lendable q.2.2) →

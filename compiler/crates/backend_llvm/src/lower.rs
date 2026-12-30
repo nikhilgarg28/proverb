@@ -1,6 +1,7 @@
 //! Mutable locals use entry-block storage; SSA temporaries hold scalars or
 //! aggregate addresses. Structured exits become explicit terminators. LLVM may
 //! promote eligible storage without weakening the checked runtime operations.
+use crate::HOST;
 use crate::abi::{Abi, Pass, Word, length_end, scalar, small, together};
 use proverb_codegen::{
     Binding, Prepared, Result,
@@ -152,7 +153,8 @@ impl Lower<'_> {
         }
     }
     fn abort(&mut self, message: usize) {
-        let err = self.expr("load ptr, ptr @stderr");
+        let stderr = HOST.as_ref().expect("a known platform").stderr;
+        let err = self.expr(format!("load ptr, ptr @{stderr}"));
         self.ins(format!(
             "call i32 @fputs(ptr @pv_message{message}, ptr {err})"
         ));
@@ -459,7 +461,7 @@ impl Lower<'_> {
             match pass {
                 Pass::Void => (),
                 Pass::Scalar(_) | Pass::Pointer => args.push(v.v.clone()),
-                Pass::Stack(_) => {
+                Pass::Stack(_) | Pass::Copy => {
                     // A field may be only four-byte aligned. The SysV byval
                     // pointer promises an eight-byte-aligned copy, not extra
                     // alignment on the source field.
@@ -473,7 +475,10 @@ impl Lower<'_> {
                 }
                 Pass::ForeignSlice => args.extend(self.foreign_parts(v)),
                 Pass::Words(words) => args.extend(self.words(v, words)),
-                Pass::Chunks(n) => args.extend(self.chunks(v, *n)),
+                Pass::Chunks { count, skipped } => {
+                    args.extend(vec!["undef".into(); *skipped]);
+                    args.extend(self.chunks(v, *count));
+                }
             }
         }
         let args = abi
@@ -508,7 +513,7 @@ impl Lower<'_> {
                 };
                 self.store_words(&ptr, words, &values);
                 ptr
-            } else if let Pass::Chunks(n) = abi.result {
+            } else if let Pass::Chunks { count: n, .. } = abi.result {
                 let ptr = self.stack(result);
                 for i in 0..n {
                     let chunk = if n == 1 {
@@ -558,7 +563,7 @@ impl Lower<'_> {
                 };
                 self.ins(format!("ret {all} {result}"));
             }
-            Pass::Chunks(n) => {
+            Pass::Chunks { count: n, .. } => {
                 let chunks = self.chunks(&v, n);
                 if n == 1 {
                     self.ins(format!("ret i64 {}", chunks[0]));
@@ -582,7 +587,7 @@ impl Lower<'_> {
                 let b = self.expr(format!("insertvalue {{ ptr, i64 }} {a}, i64 {len}, 1"));
                 self.ins(format!("ret {{ ptr, i64 }} {b}"));
             }
-            Pass::Stack(_) | Pass::Slice(_) => unreachable!(),
+            Pass::Stack(_) | Pass::Copy | Pass::Slice(_) => unreachable!(),
         }
     }
     fn value(&mut self, v: &Value, expected: TypeId) -> Val {
@@ -741,6 +746,22 @@ impl Lower<'_> {
                             _ => ("mul", 2),
                         };
                         match mode {
+                            // LLVM's own check of this product calls
+                            // `__muloti4` on ARM, which GCC's library lacks.
+                            Overflow::Checked | Overflow::Flag
+                                if inst == "mul"
+                                    && ty == "i128"
+                                    && signed
+                                    && !cfg!(target_arch = "x86_64") =>
+                            {
+                                let [a, b] = [&a.v, &b.v]
+                                    .map(|v| self.expr(format!("sext i128 {v} to i256")));
+                                let product = self.expr(format!("mul nsw i256 {a}, {b}"));
+                                let value = self.expr(format!("trunc i256 {product} to i128"));
+                                let back = self.expr(format!("sext i128 {value} to i256"));
+                                let fits = self.expr(format!("icmp eq i256 {product}, {back}"));
+                                self.overflow(*mode, value, &fits, error)
+                            }
                             Overflow::Checked | Overflow::Flag => {
                                 let pair = self.expr(format!("call {{ {ty}, i1 }} @llvm.{sign}{inst}.with.overflow.{ty}({ty} {}, {ty} {})", a.v, b.v));
                                 let overflow =
@@ -1052,15 +1073,29 @@ impl Lower<'_> {
         let t = scalar(self.p, ty).expect("an atomic step's value is one scalar");
         (t, self.layouts[ty.0].align)
     }
-    /// After a step that reads and is no acquire, keep every later store
-    /// after it (`mach.thread`). This backend builds for x86-64 only, where
-    /// the CPU does no later store before a read, so a fence for the compiler
-    /// alone is enough. It takes no value, unlike inline assembly would, so
-    /// a count can still go up with `lock inc` and test the flags.
-    fn read_first(&mut self, orders: &[Order]) {
-        if (orders.iter()).any(|o| matches!(o, Order::Relaxed | Order::Release)) {
-            self.ins("fence syncscope(\"singlethread\") acquire");
+    /// After a step that found a value of the type `t` and is no acquire, keep
+    /// every later store after it (`mach.thread`). An x86-64 processor does no
+    /// later store before a read, so a fence for the compiler alone is enough.
+    /// It takes no value, unlike inline assembly would, so a count can still go
+    /// up with `lock inc` and test the flags. An ARM processor may do the store
+    /// first, unless it comes after a branch on what was read. LLVM would drop
+    /// a branch of its own that goes on at the same place either way.
+    fn read_first(&mut self, orders: &[Order], found: &str, t: &str) {
+        if !(orders.iter()).any(|o| matches!(o, Order::Relaxed | Order::Release)) {
+            return;
         }
+        if cfg!(target_arch = "x86_64") {
+            self.ins("fence syncscope(\"singlethread\") acquire");
+            return;
+        }
+        let word = match t {
+            "i64" => found.to_string(),
+            "ptr" => self.expr(format!("ptrtoint ptr {found} to i64")),
+            _ => self.expr(format!("zext {t} {found} to i64")),
+        };
+        self.ins(format!(
+            "call void asm sideeffect \"cbnz $0, 1f\\0A1:\", \"r,~{{memory}}\"(i64 {word})"
+        ));
     }
     /// Store the value that an atomic step found.
     fn store_old(&mut self, old: Option<Place>, ty: TypeId, found: String) {
@@ -1112,7 +1147,7 @@ impl Lower<'_> {
                 let Some(value) = value else {
                     let found =
                         self.expr(format!("load atomic {t}, ptr {ptr} {to}, align {align}"));
-                    self.read_first(&[order]);
+                    self.read_first(&[order], &found, &t);
                     self.store_old(old, ty, found);
                     return true;
                 };
@@ -1141,7 +1176,7 @@ impl Lower<'_> {
                 let found = self.expr(format!(
                     "atomicrmw {rmw} ptr {ptr}, {t} {value} {to}, align {align}"
                 ));
-                self.read_first(&[order]);
+                self.read_first(&[order], &found, &t);
                 self.store_old(old, ty, found);
             }
             Stmt::CompareExchange {
@@ -1164,7 +1199,7 @@ impl Lower<'_> {
                 ));
                 let found = self.expr(format!("extractvalue {{ {t}, i1 }} {pair}, 0"));
                 let same = self.expr(format!("extractvalue {{ {t}, i1 }} {pair}, 1"));
-                self.read_first(&[order, failed]);
+                self.read_first(&[order, failed], &found, &t);
                 let (to, bool) = self.place(&done);
                 let same = Val {
                     ty: bool,
@@ -1401,7 +1436,7 @@ impl Lower<'_> {
                 continue;
             }
             match pass {
-                Pass::Scalar(_) | Pass::Pointer | Pass::Stack(_) => {
+                Pass::Scalar(_) | Pass::Pointer | Pass::Copy | Pass::Stack(_) => {
                     // what C sees of a value starts at the value's address
                     let ty = if self.abi.foreign {
                         self.p.c_value(ty).1
@@ -1424,7 +1459,8 @@ impl Lower<'_> {
                     self.store_words(&ptr, &words, &values);
                     next += words.len();
                 }
-                Pass::Chunks(n) => {
+                Pass::Chunks { count: n, skipped } => {
+                    next += skipped;
                     for i in 0..n {
                         let p = self.offset(&ptr, i as u32 * 8);
                         self.ins(format!("store i64 %a{}, ptr {p}, align 8", next + i));
@@ -1545,11 +1581,14 @@ pub(crate) fn function(
             Binding::ReadU32 | Binding::TakeU32 => l.load(&args[0].v, f.result),
             Binding::AlignedAlloc => {
                 // C11 takes only a nonzero multiple of the alignment as the
-                // size; any block of at least the size asked for meets the
+                // size, and macOS only an alignment of a pointer or more. Any
+                // block of at least the size and alignment asked for meets the
                 // contract.
+                let small = l.expr(format!("icmp ult i64 {}, 8", args[0].v));
+                let align = l.expr(format!("select i1 {small}, i64 8, i64 {}", args[0].v));
                 let zero = l.expr(format!("icmp eq i64 {}, 0", args[1].v));
                 let n = l.expr(format!("select i1 {zero}, i64 1, i64 {}", args[1].v));
-                let mask = l.expr(format!("sub i64 {}, 1", args[0].v));
+                let mask = l.expr(format!("sub i64 {align}, 1"));
                 let pair = l.expr(format!(
                     "call {{ i64, i1 }} @llvm.uadd.with.overflow.i64(i64 {n}, i64 {mask})"
                 ));
@@ -1559,10 +1598,7 @@ pub(crate) fn function(
                 let sum = l.expr(format!("extractvalue {{ i64, i1 }} {pair}, 0"));
                 let keep = l.expr(format!("xor i64 {mask}, -1"));
                 let size = l.expr(format!("and i64 {sum}, {keep}"));
-                let ptr = l.expr(format!(
-                    "call ptr @aligned_alloc(i64 {}, i64 {size})",
-                    args[0].v
-                ));
+                let ptr = l.expr(format!("call ptr @aligned_alloc(i64 {align}, i64 {size})"));
                 let ok = l.expr(format!("icmp ne ptr {ptr}, null"));
                 l.require(&ok, 5);
                 Val {

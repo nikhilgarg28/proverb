@@ -2,6 +2,8 @@
 // Structs, enums and implementations over a number (`const N: usize`):
 // each value has its own type, and one body serves them all.
 
+use std::proof::Goal;
+
 struct Buf<const N: usize> { b: [u32; N] }
 
 impl<const N: usize> Buf<N> {
@@ -45,7 +47,7 @@ trait Size {
 impl<const N: usize> Size for Buf<N> {
     logic fn size() -> Nat { N }
     fn get(&self) -> (r: usize) gives(@(r === Self::size())) {
-        rewrite Self::size() => (N) by prove!(Self::size() === unfold!(Self::size()));
+        let known: @(N === Self::size()) = prove!(_) by |g: Goal| g.open(names!(Self::size)).check();
         N
     }
 }
@@ -56,8 +58,7 @@ fn measured<T: Size>(t: &T) -> (r: usize) gives(@(r === T::size())) { t.get() }
 logic fn room<const N: usize>(k: Nat) -> Prop { k < N }
 
 logic fn has_room<const N: usize>(k: Nat, h: @(k < N)) -> @(room<N>(k)) {
-    rewrite room<N>(k) => (k < N) by prove!(room<N>(k) === unfold!(room<N>(k)));
-    h
+    prove!(_) by |g: Goal| g.open(names!(room)).check()
 }
 
 struct Ring<const N: usize> { b: [u32; N], at: usize, ok: @(at < N) }
@@ -66,7 +67,7 @@ impl<const N: usize> Ring<N> {
     fn read(&self) -> u32 { let h = self.ok; self.b[self.at] by h }
 
     fn put(&mut self, i: usize, x: u32) needs(h: @(room<N>(i))) {
-        rewrite room<N>(i) => (i < N) by prove!(room<N>(i) === unfold!(room<N>(i)));
+        let known: @(i < N) = prove!(_) by |g: Goal| g.learn(names!(room)).check();
         self.b[i] = x;
     }
 }

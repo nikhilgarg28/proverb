@@ -16,13 +16,57 @@ fn to_json<T: serde::Serialize>(st: &mut Store, t: &T) -> serde_json::Value {
 
 /// Independently pin the number of programs exported by the Lean model
 /// so that deleting a fixture cannot make the comparisons pass.
-const CORPUS_SIZE: usize = 1784;
+const CORPUS_SIZE: usize = 1856;
 
 fn corpus() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../litmus-chapter13")
 }
 
 /// A fixture's JSON, not the prelude and not a fixture's text.
+/// Three routes to the same supertrait must leave the first path to its
+/// ancestors available for a dictionary projection.
+#[test]
+fn inherited_bounds_follow_the_first_complete_path() {
+    use super::{Bound, Ty, kernel::Impls};
+    let mut store = super::new_store();
+    let mut program = Program::default();
+    for (name, supers) in [
+        ("Root", vec!["Left", "Middle", "Right"]),
+        ("Left", vec!["Shared"]),
+        ("Middle", vec!["Shared"]),
+        ("Right", vec!["Shared"]),
+        ("Shared", vec!["Parent"]),
+        ("Parent", vec!["Base"]),
+        ("Base", vec![]),
+    ] {
+        program.traits.push(from_json(&mut store, serde_json::json!({
+            "name": name, "supers": supers,
+            "interface": {"lam": {"domain": {"sort": {"u": 1}}, "body": {"const": {"name": "Bool", "levels": []}}}}
+        })));
+    }
+    let impls = Impls::new(&program, &[]);
+    let receiver = Ty::Param { name: "T".into() };
+    let bound = Bound::new("Root");
+    let closure = impls.closure_at(&mut store, &receiver, &bound);
+    let names: Vec<_> = closure.iter().map(|b| b.r#trait.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "Root", "Left", "Middle", "Right", "Shared", "Parent", "Base"
+        ]
+    );
+    let path = |name: &str, store: &mut Store| {
+        impls.path_to(
+            store,
+            &receiver,
+            std::slice::from_ref(&bound),
+            &mut |_, b| b.r#trait == name,
+        )
+    };
+    assert_eq!(path("Base", &mut store), Some((0, vec![0, 0, 0, 0])));
+    assert_eq!(path("Missing", &mut store), None);
+}
+
 fn is_fixture(path: &std::path::Path) -> bool {
     path.extension().is_some_and(|e| e == "json")
         && path.file_name().is_some_and(|n| n != "prelude.json")
@@ -1468,7 +1512,7 @@ fn scope_program(
     let body = serde_json::json!({"hold": {"x": "held", "exclusive": exclusive, "p": {"loc": {"x": "x"}},
         "apart": [], "rest": {"enter": {
             "v": "v", "f": {"callee": {"fn": {"g": "begin"}}, "indices": [], "types": []},
-            "x": "held", "key": "key", "facts": [],
+            "x": "held", "args": [], "binds": ["key"],
             "rest": {"unpack": {"p": {"loc": {"x": "v"}}, "rest": between(after)}}}}}});
     let sig = |params: serde_json::Value, ret: serde_json::Value| {
         serde_json::json!({
@@ -2173,6 +2217,30 @@ fn a_mapped_tree_counts_binders_and_shares_the_rest() {
     };
     assert!(Arc::ptr_eq(f, &kept));
     assert_eq!(*a, var("z"));
+}
+
+#[test]
+fn implementation_overlap_keeps_the_two_binder_scopes_disjoint() {
+    use serde_json::{Value, json};
+
+    let mut store = super::new_store();
+    let mut head = |binder: &str, receiver: Value, argument: Value| -> super::Impl {
+        from_json(
+            &mut store,
+            json!({
+                "trait": "Relation",
+                "witness": var_json("w"),
+                "typeParams": [{"name": binder, "bounds": []}],
+                "ty": receiver,
+                "args": [argument],
+            }),
+        )
+    };
+    let left = head("T'", json!({"param": {"name": "T'"}}), json!("bool"));
+    let right = head("T", json!("char"), json!({"param": {"name": "T"}}));
+
+    assert!(super::kernel::impls_overlap(&left, &right));
+    assert!(super::kernel::impls_overlap(&right, &left));
 }
 
 /// The program emitted by TypeLevelTests.lean. The argument disappears

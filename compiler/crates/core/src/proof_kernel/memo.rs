@@ -10,7 +10,7 @@
 
 use super::{
     ContextId, Id,
-    fork::{ForkMap, ForkTable},
+    fork::{ForkMap, ForkTable, Share},
 };
 use proverb_store::terms::Counts;
 use std::hash::Hash;
@@ -196,8 +196,8 @@ impl<K: Reach + Hash + Eq + Clone, V: Reach + Clone> Memo<K, V> {
     /// Let forks made from now on read what there is ([`ForkMap::share`]).
     /// They work in stores that have all of it, and so need not know the
     /// keys either.
-    pub fn share(&mut self) {
-        self.map.share();
+    pub fn share(&mut self, which: Share) {
+        self.map.share(which);
         self.settled = Some(self.reach);
         self.new.clear();
     }
@@ -252,8 +252,8 @@ impl<T: Clone + Default> Dense<T> {
     }
 
     /// Let forks made from now on read what there is ([`ForkTable::share`]).
-    pub fn share(&mut self) {
-        self.known.share();
+    pub fn share(&mut self, which: Share) {
+        self.known.share(which);
     }
 }
 
@@ -310,7 +310,7 @@ mod tests {
             all.remove(&(gone, 0));
             // Go on in a fork. The one it was made of stays as it is.
             let before = shared.then(|| {
-                memo.share();
+                memo.share(Share::Many);
                 (memo.clone(), all.clone())
             });
             let gone = |id: Id| match id.var() {

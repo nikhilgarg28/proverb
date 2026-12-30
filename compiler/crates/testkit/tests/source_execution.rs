@@ -54,6 +54,11 @@ fn a_value_is_dropped_early() {
 }
 
 #[test]
+fn split_loop_exits_drop_a_value_once_before_the_join() {
+    assert_source_returns_42(include_str!("source-runs/loop-exit-drop.prvb"));
+}
+
+#[test]
 fn derived_drops_borrow_what_their_parts_need() {
     assert_source_returns_42(include_str!("source-runs/drop-with-permissions.prvb"));
 }
@@ -537,6 +542,11 @@ fn a_matches_fact_is_read_at_a_value_that_is_known() {
 }
 
 #[test]
+fn a_match_fact_is_read_at_a_variant_that_holds_a_tuple() {
+    assert_source_returns_42(include_str!("source-runs/match-facts-over-tuples.prvb"));
+}
+
+#[test]
 fn an_inherent_implementation_can_ask_more_than_its_type() {
     assert_source_returns_42(include_str!("source-runs/inherent-impl-bounds.prvb"));
 }
@@ -906,6 +916,16 @@ fn a_measured_logic_fn_opens_at_run_time_values() {
 #[test]
 fn lists_and_trees_have_facts() {
     assert_source_returns_42(include_str!("source-runs/facts-about-lists-and-trees.prvb"));
+}
+
+#[test]
+fn recursion_on_run_time_values_ends_by_their_measure() {
+    assert_source_returns_42(include_str!("source-runs/measure-of-lists-and-trees.prvb"));
+}
+
+#[test]
+fn a_measure_works_at_the_upper_type_level() {
+    assert_source_returns_42(include_str!("source-runs/measure-at-the-upper-level.prvb"));
 }
 
 /// The model of a type depends on its arguments' models alone where its
@@ -1670,6 +1690,27 @@ fn an_assert_form_proves_only_its_condition() {
 #[test]
 fn const_parameters_size_types_and_functions() {
     assert_source_returns_42(include_str!("source-runs/const-parameters.prvb"));
+}
+
+/// `ops.deref`: what the examples of `litmus-packages/deref` leave out.
+#[test]
+fn an_assignment_evaluates_its_value_then_the_indices_of_its_place() {
+    assert_source_returns_42(include_str!("source-runs/step-order.prvb"));
+}
+
+#[test]
+fn an_index_has_the_value_from_when_it_is_evaluated() {
+    assert_source_returns_42(include_str!("source-runs/index-read-in-time.prvb"));
+}
+
+#[test]
+fn parts_of_a_value_behind_a_step_are_places() {
+    assert_source_returns_42(include_str!("source-runs/step-parts.prvb"));
+}
+
+#[test]
+fn generic_code_follows_a_step_by_its_bounds() {
+    assert_source_returns_42(include_str!("source-runs/step-generic.prvb"));
 }
 
 #[test]

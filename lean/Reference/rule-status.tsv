@@ -60,6 +60,7 @@ const.eval.order	outside the fragment
 const.eval.supplied	outside the fragment
 const.expr	partly	Reference.Shared.JsonInput.lengthDecl	Handles a decimal literal and a sum of two such literals. Other constant expressions are deferred.
 const.impl	outside the fragment
+const.impl.projected	outside the fragment
 const.item	partly	Reference.Shared.JsonInput.lengthDecl	Reads usize length declarations in a single file. Other constant types are deferred.
 const.local	outside the fragment
 const.logical.place	outside the fragment
@@ -111,6 +112,7 @@ core.check.call-pointer	outside the fragment
 core.check.call.part	partly	Proverb.CoreSpec.LentOk.part	Certified for mutable array elements.
 core.check.case	partly	Proverb.CoreSpec.Checks.case	Certified for bool arms.
 core.check.closure	outside the fragment
+core.check.const.arg	outside the fragment
 core.check.const.item	outside the fragment
 core.check.construct	outside the fragment
 core.check.copy	partly	Proverb.CoreSpec.OperandOk.copy	Certified in the emitted Core fragment.
@@ -155,6 +157,7 @@ core.check.select	outside the fragment
 core.check.snapshot.inductive	outside the fragment
 core.check.snapshot.ptr	outside the fragment
 core.check.static	outside the fragment
+core.check.static-addr	outside the fragment
 core.check.static-mut	outside the fragment
 core.check.step	outside the fragment
 core.check.take	outside the fragment
@@ -196,6 +199,7 @@ core.shape	outside the fragment
 core.sound.kernel	outside the fragment
 core.sound.statement	outside the fragment
 core.sound.trusted	outside the fragment
+core.syntax.const.arg	outside the fragment
 core.syntax.const.item	outside the fragment
 core.syntax.decls	outside the fragment
 core.syntax.float	outside the fragment
@@ -513,6 +517,7 @@ logic.fn.total.nested	outside the fragment
 logic.fn.total.prop	outside the fragment
 logic.forms	outside the fragment
 logic.hole	partly	Reference.Shared.logicHole	Kernel checking of supplied terms. The sample linear solver is absent.
+logic.hole.equal	applies, not modelled		Known equalities between terms can occur in scope. The sample search compares terms as they are written.
 logic.hole.fact	partly	Reference.Shared.logicHoleFact	Known index facts and symmetry supplied by the sample search. General fact inference is deferred.
 logic.hole.goal	outside the fragment
 logic.hole.laws	outside the fragment
@@ -715,6 +720,7 @@ ops.abort	outside the fragment
 ops.abort.authority	outside the fragment
 ops.as.value	outside the fragment
 ops.assert	outside the fragment
+ops.assign.order	applies, not modelled		Assignments to an array element can occur. The order of the value and the indices of the place is unmodelled.
 ops.assurance	outside the fragment
 ops.block.gives	outside the fragment
 ops.block.label	outside the fragment
@@ -789,6 +795,7 @@ ops.no-test	outside the fragment
 ops.pat.bind	outside the fragment
 ops.pat.const	outside the fragment
 ops.pat.forms	outside the fragment
+ops.pat.let-place	applies, not modelled		The owned-place model is developed on PR #1035.
 ops.pat.linear	outside the fragment
 ops.pat.modes	outside the fragment
 ops.pat.or	outside the fragment
