@@ -1,0 +1,14 @@
+{
+  "question": "Can a part's own lock come before the lock of a type that contains such a part?",
+  "spec": [
+    "std.lock.order",
+    "types.owner.circle"
+  ],
+  "rfc": "0134",
+  "issue": "issues/threads-and-shared-memory.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::sync::{MayLock, Mutex};\n\nstruct Entry { hits: u32, order: MayLock<Table> }\nstruct Table { first: Entry, total: u32 }            // it has an `Entry`, with no lock around it\n\nfn hit(entry: &Mutex<Entry>, table: &Mutex<Table>) needs(&mut Suspend) {\n    using entry.lock() as mut e {\n        e.hits = e.hits.wrapping_add(1);\n        using table.lock_in<Entry>() as mut t { t.total = t.total.wrapping_add(1); }\n    }\n}\n"
+  }
+}

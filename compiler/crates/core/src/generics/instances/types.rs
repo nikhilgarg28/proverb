@@ -91,14 +91,23 @@ impl Types {
         self.syms.insert(name, s);
         s
     }
-
-    /// The symbol of a name that some declaration or type has written.
-    pub fn known(&self, name: &str) -> Option<Sym> {
-        self.syms.get(name).copied()
-    }
-
     pub fn name(&self, s: Sym) -> &str {
         &self.names[s as usize]
+    }
+
+    /// Whether anything has been called by this name.
+    pub fn known(&self, name: &str) -> bool {
+        self.syms.contains_key(name)
+    }
+
+    /// The names called from now on get numbers from this one on.
+    pub fn sym_count(&self) -> usize {
+        self.names.len()
+    }
+
+    /// Every type, its parts before it.
+    pub fn nodes(&self) -> &[Node] {
+        &self.nodes
     }
 
     pub fn list(&mut self, ts: &[Id]) -> List {

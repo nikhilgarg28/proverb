@@ -38,22 +38,22 @@ help: declare `c` with `mut`
  9 |     let mut c = true;
 
 error[P0200]: expected `(u32, bool)`, found `(u32, u32)`
-  --> app/main.prvb:14:10
+  --> app/main.prvb:14:18
    |
  3 | fn read(p: &(u32, bool)) -> u32 { p.0 }
    |            ------------ the parameter `p` is `(u32, bool)`
 ...
-14 |     read((&a, &b));
-   |          ^^^^^^^^ this is `(u32, u32)`
+14 |     let _ = read((&a, &b));
+   |                  ^^^^^^^^ this is `(u32, u32)`
 
 error[P0200]: expected `bool`, found `u32`
-  --> app/main.prvb:14:16
+  --> app/main.prvb:14:24
    |
  3 | fn read(p: &(u32, bool)) -> u32 { p.0 }
    |            ------------ the parameter `p` is `bool`
 ...
-14 |     read((&a, &b));
-   |                ^ this is `u32`
+14 |     let _ = read((&a, &b));
+   |                        ^ this is `u32`
 
 error[P0200]: expected `u32`, found `(u32, u32)`
   --> app/main.prvb:15:9

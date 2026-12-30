@@ -1,0 +1,71 @@
+//~ exit 42
+// Both sides of a `Merged` are the same arena (`perm.merged`): what one side
+// takes from it, the other sees. An associated type names the `Merged`, so a
+// generic function lends it on without knowing its sides.
+use std::arena::{Arena, ArenaKey};
+use std::boxed::Box;
+use std::ops::abort;
+use std::perm::{Abort, Fungible, Heap, Merged};
+
+trait Work {
+    type NeedsMut: ?Discard + Fungible;
+
+    fn run(&self, n: u32) -> u32 needs(&Heap, &Abort, &mut Self::NeedsMut);
+}
+
+struct InOne<k: ArenaKey> {
+    extra: u32,
+}
+
+impl<k: ArenaKey> Work for InOne<k> {
+    type NeedsMut = Arena<k, Malloc>;
+
+    fn run(&self, n: u32) -> u32 needs(&Heap, &Abort, &mut Arena<k, Malloc>) {
+        let kept: Box<u32, Arena<k, Malloc>> = Box::new(n).or_abort();
+        kept.into_inner().wrapping_add(self.extra)
+    }
+}
+
+struct Both<A, B> {
+    first: A,
+    second: B,
+}
+
+impl<A: Work, B: Work> Work for Both<A, B> {
+    type NeedsMut = Merged<A::NeedsMut, B::NeedsMut>;
+
+    fn run(&self, n: u32) -> u32 needs(&Heap, &Abort, &mut Merged<A::NeedsMut, B::NeedsMut>) {
+        let half = self.first.run(n);
+        self.second.run(half)
+    }
+}
+
+fn twice<W: Work>(work: &W, n: u32) -> u32 needs(&Heap, &Abort, &mut W::NeedsMut) {
+    let once = work.run(n);
+    work.run(once)
+}
+
+// Two boxes that are live at once, one from each side: they have different
+// places only if the second side sees what the first took.
+fn at_once<k: ArenaKey>() -> u32
+needs(&Heap, &Abort, m: &mut Merged<Arena<k, Malloc>, Arena<k, Malloc>>) {
+    let a: Box<u32, Arena<k, Malloc>> = Box::new(5u32) # (_, &mut m.left, _, _).or_abort();
+    let b: Box<u32, Arena<k, Malloc>> = Box::new(7u32) # (_, &mut m.right, _, _).or_abort();
+    let x = a.into_inner();
+    x.wrapping_mul(10).wrapping_add(b.into_inner())
+}
+
+fn main() -> u32 needs(Heap, Abort) {
+    let (k, arena) = Arena::new(Malloc {});
+    let mut arena = arena;
+    let live = at_once() # (_, _, Merged(&mut arena, &mut arena));
+    let first: InOne<k> = InOne { extra: 1 };
+    let second: InOne<k> = InOne { extra: 2 };
+    let both = Both { first: first, second: second };
+    let sum = twice(&both, 36);
+    if !arena.is_unused() {
+        abort()
+    }
+    let _pages = arena.finish();
+    if live == 57 { sum } else { 1 }
+}

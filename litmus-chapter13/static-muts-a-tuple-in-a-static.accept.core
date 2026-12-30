@@ -6,6 +6,8 @@ struct Tag<; a: Nat> { b: bool }
 
 struct Same { a: bool, b: bool, c: bool, same: Eq.{1} Bool a b }
 
+struct Merged<A: ?Discard, B: ?Discard> { %left: A, %right: B }
+
 #[plain]
 struct Abort { _seal: () }
 
@@ -57,7 +59,23 @@ fn check(x: bool; h: Eq.{1} Bool x Bool.true) -> (result: val bool);
 
 fn order(t: &mut (bool, bool)) -> (result: val bool; pf: Eq.{1} Bool final t.0 t.1);
 
+fn order_inner(t: &mut (bool, (bool, bool))) -> (result: val bool; pf: Eq.{1} Bool final t.1.0 t.0);
+
+fn order_same(t: &mut (bool, bool, Eq.{1} Bool #1 #0)) -> (result: val bool);
+
 fn first_of(t: &(bool, bool)) -> (result: val bool; pf: Eq.{1} Bool result t.0);
+
+fn either(m: &mut Merged<bool, bool>) -> (result: val bool; pf: Eq.{1} Bool final m.%left m.%right);
+
+fn either_and(m: &mut Merged<bool, bool>, n: &mut bool) -> (result: val bool);
+
+fn either_pairs(m: &mut (Merged<bool, bool>, Merged<bool, bool>)) -> (result: val bool);
+
+fn both_of(m: &Merged<bool, bool>) -> (result: val bool; pf: Eq.{1} Bool result m.%right);
+
+fn flip(b: &mut bool) -> (result: val bool; pf: Eq.{1} Bool final b b);
+
+fn any_of<T: ?Discard>(t: &T) -> (result: val bool);
 
 fn takes_true<; p: True>() -> (result: val bool);
 
@@ -108,7 +126,7 @@ fn acquire<T>(self: &StaticMut<T>) -> (result: val Maybe<(Ptr<T>, Held<; self.ke
 
 fn same<; x: Nat, y: Nat>(; same: Eq.{1} Nat x y) -> (result: val ());
 
-fn known(x: u8; is: Eq.{1} (PSigma.{1, 0} Nat u8.fits) x @0ee91c26) -> (result: val u8) {
+fn known(x: u8; is: Eq.{1} (PSigma.{1, 0} Nat u8.fits) x @fd2a629c) -> (result: val u8) {
     return (copy x)
 }
 
@@ -122,12 +140,9 @@ fn main() -> (result: val u8) {
     var x: u8;
     x := copy static BOTH.1.high;
     var r: u8;
-    r := known(copy x; @1a27f81d);
+    r := known(copy x; @019ab627);
     return (copy r)
 }
 
-@9b1b4ca2 := fun _: Nat.le 20 (Nat.add 20 #0) => Nat.le.step 20 (Nat.add 20 #1) #0
-@c7663101 := fun _: Nat => @9b1b4ca2
-@d6314aca := Nat.rec.{0} (fun _: Nat => Nat.le 20 (Nat.add 20 #0)) (Nat.le.refl 20) @c7663101 235
-@0ee91c26 := PSigma.mk.{1, 0} Nat u8.fits 20 @d6314aca
-@1a27f81d := Eq.refl.{1} (PSigma.{1, 0} Nat u8.fits) @0ee91c26
+@fd2a629c := PSigma.mk.{1, 0} Nat u8.fits 20 (Nat.ble.sound 20 255 (Eq.refl.{1} Bool Bool.true))
+@019ab627 := Eq.refl.{1} (PSigma.{1, 0} Nat u8.fits) @fd2a629c

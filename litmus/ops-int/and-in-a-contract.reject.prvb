@@ -1,0 +1,10 @@
+//~ question: Does an `&` that only a contract mentions give no fact?
+//~ rfc: 0156
+//~ spec: ops.result-facts
+
+fn low(h: u32) -> (r: u32) gives(@(r === h & 7)) { h & 7 }
+
+fn caller(h: u32) {
+    let r = low(h);
+    prove!(r <= 7); //~ error[P0312]: cannot prove `(r <= 7)`
+}

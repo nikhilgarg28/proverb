@@ -1,0 +1,17 @@
+{
+  "question": "Can a function wait without saying so?",
+  "spec": [
+    "perm.suspend"
+  ],
+  "rfc": "0150",
+  "issue": "issues/waiting-and-fibers.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::sync::{Receiver, Stop};\n\nfn next(inbox: &mut Receiver<u32>) -> Result<u32, Stop> { inbox.recv() }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "Suspend"
+  }
+}

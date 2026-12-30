@@ -1,0 +1,15 @@
+{
+  "question": "May a run-time function return two different hidden types?",
+  "spec": [
+    "gen.some.result"
+  ],
+  "rfc": "0066",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\nstruct Num { n: u32 }\nimpl Show for Num { fn show(&self) -> u32 { self.n } }\nstruct Other { m: u32 }\nimpl Show for Other { fn show(&self) -> u32 { self.m } }\n\nfn either(b: bool) -> Some<|S: Show| -> S> {\n    if b { return Num { n: 1 }; }\n    Other { m: 2 }\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "returns two different hidden types"
+  }
+}

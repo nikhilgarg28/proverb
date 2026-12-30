@@ -31,18 +31,13 @@ pub(crate) fn fold(sigs: &mut Sigs, resolved: &Resolved) -> bool {
     let mut diags = Vec::new();
     // the copy of each open function of a spec, by the spec's node
     let mut copies: HashMap<(FileId, u32), FnId> = HashMap::new();
-    for (i, f) in sigs.fns.iter().enumerate() {
-        // The shared prefix has already paired its declarations. Writing
-        // those pairs again would copy all its frozen signatures.
-        if !sigs.done(f.file)
-            && let Some(&spec) = world.completions.get(&(f.file, f.node))
-        {
+    for (i, f) in sigs.fns.indexed_from(sigs.done_fns) {
+        if let Some(&spec) = world.completions.get(&(f.file, f.node)) {
             copies.insert(spec, FnId(i as u32));
         }
     }
     let mut pairs: Vec<(FnId, FnId)> = Vec::new();
-    for i in 0..sigs.fns.len() {
-        let f = &sigs.fns[i];
+    for (i, f) in sigs.fns.indexed_from(sigs.done_fns) {
         if world.completed_in_spec(f.file, f.node)
             && let Some(&copy) = copies.get(&(f.file, f.node))
         {
@@ -187,7 +182,8 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &mut Sigs) {
         return;
     }
     let mut diags = Vec::new();
-    for (i, f) in sigs.fns.iter().enumerate() {
+    // The prefix compared its own copies.
+    for (i, f) in sigs.fns.indexed_from(sigs.done_fns) {
         if let Some(spec) = f.restates
             && !sigs.done(f.file)
             && let Some(d) = Compare::new(reader, sigs, spec, FnId(i as u32)).run()
@@ -218,8 +214,7 @@ fn incomplete_declarations(
     if !world
         .items
         .iter()
-        .enumerate()
-        .any(|(i, _)| world.incomplete_struct(ItemId(i as u32)).is_some())
+        .any(|(id, _)| world.incomplete_struct(id).is_some())
     {
         return;
     }
@@ -337,7 +332,8 @@ fn private_impls(reader: &Reader<'_>, sigs: &Sigs, diags: &mut Vec<(FileId, Diag
     let world = &resolved.world;
     let mut blocks = Vec::new();
     for imp in sigs.impls.iter() {
-        if !resolved.inside_implementation(imp.file) {
+        // a done file's errors are there already
+        if sigs.done(imp.file) || !resolved.inside_implementation(imp.file) {
             continue;
         }
         let head_inside = match sigs.interner.global_kind(imp.self_ty) {
@@ -491,6 +487,7 @@ impl<'a, 'r> Compare<'a, 'r> {
                 g.kind,
                 g.copy,
                 g.maybe_linear,
+                g.maybe_local,
                 g.logical,
                 g.opaque_index,
                 g.default.is_some(),
@@ -628,7 +625,7 @@ impl<'a, 'r> Compare<'a, 'r> {
     /// The same resolved text: the same tokens, each name referring to the
     /// same declaration or to the declarations the two rename. A written
     /// `unfold!` stands for the body it opens, one layer, at its arguments,
-    /// and parentheses are not compared.
+    /// and parentheses and trailing commas are not compared.
     fn same(&mut self, a: Side<'r>, b: Side<'r>, parent: K) -> bool {
         let (a, b) = (self.settle(a), self.settle(b));
         if a.node.kind() != b.node.kind() {
@@ -673,8 +670,17 @@ impl<'a, 'r> Compare<'a, 'r> {
             };
         }
         let children = |side: &Side<'r>| -> Vec<Side<'r>> {
-            side.node
-                .children()
+            let nodes: Vec<_> = side.node.children().collect();
+            // a comma after the last entry of a list means nothing
+            let trailing = |i: usize| {
+                nodes[i].kind() == K::Comma
+                    && nodes.get(i + 1).is_none_or(|n| {
+                        matches!(n.kind(), K::RParen | K::RBracket | K::RBrace | K::Gt)
+                    })
+            };
+            (0..nodes.len())
+                .filter(|&i| !trailing(i))
+                .map(|i| nodes[i])
                 .map(|node| Side {
                     file: side.file,
                     node,
@@ -850,8 +856,16 @@ fn fields(reader: &Reader<'_>, sigs: &mut Sigs, diags: &mut Vec<(FileId, Diagnos
             }
         };
         // the same generic parameters, classes, bounds and defaults
-        let class =
-            |g: &crate::items::Generic| (g.kind, g.copy, g.maybe_linear, g.logical, g.opaque_index);
+        let class = |g: &crate::items::Generic| {
+            (
+                g.kind,
+                g.copy,
+                g.maybe_linear,
+                g.maybe_local,
+                g.logical,
+                g.opaque_index,
+            )
+        };
         let header = if adt.generics.len() != declared.generics.len()
             || adt
                 .generics

@@ -1,0 +1,17 @@
+//~ question: May a value be stored whose type names a stake of the Heap?
+//~ spec: mach.type.records, mach.type.arg, core.type.exact
+//~ rfc: 0166
+
+use foundation::corp::Holding;
+use std::boxed::Box;
+use std::heap::HeapStake;
+use std::perm::{Abort, Heap};
+
+fn store<x: HeapStake>(claim: Holding<HeapStake, Heap, x>, _system: &mut Malloc)
+-> Box<Holding<HeapStake, Heap, x>, Malloc>
+    needs(&Heap, &Abort)
+{
+    Box::new(claim).or_abort() //~ error[P0336]: `Holding<HeapStake, Heap, x>` has an argument that holds typed records
+}
+
+fn main() -> u32 { 0 }

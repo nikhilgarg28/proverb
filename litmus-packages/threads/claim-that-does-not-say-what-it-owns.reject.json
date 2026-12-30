@@ -1,0 +1,18 @@
+{
+  "question": "Can a library's own right to memory go to another thread, if it does not say what it may own?",
+  "spec": [
+    "types.class.send",
+    "types.owner"
+  ],
+  "rfc": "0134",
+  "issue": "issues/threads-and-shared-memory.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use foundation::corp::{Corp, Holding};\nuse foundation::perm::Charter;\nuse std::sync::Sender;\n\n#[derive(Phantom, !Discard)]\npub struct Own<S: Charter, K: Corp<Stake = S>, x: S> { stake: Holding<S, K, x> }\n\nfn give<S: Charter, K: Corp<Stake = S>, x: S>(out: &Sender<Own<S, K, x>>) {}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "Send"
+  }
+}

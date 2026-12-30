@@ -1,0 +1,12 @@
+use foundation::corp::{Corp, Holding};
+use std::perm::Charter;
+
+fn id<T: ?Discard>(x: T) -> T {
+    x
+}
+
+fn given<S: Charter, K: Corp<Stake = S>, x: S>(claim: Holding<S, K, x>) -> Holding<S, K, x> {
+    id(claim)
+}
+
+fn main() {}

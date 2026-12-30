@@ -5,7 +5,9 @@ use foundation::mem::Loc;
 use std::heap::Grant;
 use std::mem::Ptr;
 
-const POOL: AllocId = (AllocId::named(1));
+struct Pool {}
+
+const POOL: AllocId = (AllocId::of<Pool>());
 const SAME: AllocId = (POOL);
 
 #[derive(Phantom, !Discard)]
@@ -14,7 +16,7 @@ pub struct Open { _seal: () }
 // a pointer to another module's permission holds none
 struct Slots { at: Ptr<Ptr<u32>>, len: usize }
 
-use "pool.h" {
+import c "pool.h" {
     trusted "pool_open: opens the pool"
     fn pool_open() -> Option<Open>;
     trusted "pool_reset: the pool stays open"

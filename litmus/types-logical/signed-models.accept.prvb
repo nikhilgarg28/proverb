@@ -45,11 +45,11 @@ fn retained(n:i32,b:bool)->(r:i32) gives(@(r === n)) {
 }
 fn main()->i128 {
     let a=through<i8>(-128,true);
-    through<i16>(-32768,false);
-    retained(through<i32>(-2147483648,true),true);
-    through<i64>(-9223372036854775808,false);
-    through<i128>(-170141183460469231731687303715884105728,true);
-    through<isize>(-7,false);
+    let _ = through<i16>(-32768,false);
+    let _ = retained(through<i32>(-2147483648,true),true);
+    let _ = through<i64>(-9223372036854775808,false);
+    let _ = through<i128>(-170141183460469231731687303715884105728,true);
+    let _ = through<isize>(-7,false);
     let b=through<i128>(-42,true);
     if tag<i8>(&a) == 11 && tag<i128>(&b) == 42 { b } else { 0 }
 }

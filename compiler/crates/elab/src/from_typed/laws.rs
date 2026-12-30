@@ -10,15 +10,16 @@
 
 use proverb_core::chapter13 as c;
 use proverb_core::chapter13::kernel::Relations;
-use proverb_core::chapter13::terms::{Terms, View, instantiate, mk, shift, unshift};
+use proverb_core::chapter13::terms::{Terms, TmIds, View, instantiate, mk, shift, unshift};
 use proverb_core::proof_kernel::Definition;
 use proverb_store::fx::FxMap;
 use proverb_store::terms::Store;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::order::Item;
+use super::readings::reading;
 use super::search::prop_of;
-use super::term::{Along, Tm, app, eq_at, head_const, konst, negation, pi, spine, tm, visit};
+use super::term::{Along, Tm, arity, eq_at, head_const, konst, negation, pi, spine, tm, visit};
 
 const PARTIAL: &str = "foundation::logical::PartialEquiv.interface";
 const EQUIV: &str = "foundation::logical::Equiv.interface";
@@ -139,9 +140,15 @@ pub(super) fn concrete_entries(
         return vec![];
     }
     let mut atoms: Vec<(Tm, Tm)> = vec![];
-    for p in l.iter().filter_map(|(_, a)| prop_of(a)).chain([goal]) {
-        applied(st, &known, p, &mut atoms);
-    }
+    let mut add = |(r, a)| {
+        if !atoms.iter().any(|(s, _)| *s == r) {
+            atoms.push((r, a));
+        }
+    };
+    reading(k, st, l, |kept, st| {
+        kept.applied(st, &known).for_each(&mut add);
+    });
+    applied(st, &known, goal).into_iter().for_each(add);
     let known = Known { k, l, all: &known };
     let mut out = vec![];
     for (n, (r, a)) in atoms.into_iter().enumerate() {
@@ -224,7 +231,7 @@ impl Known<'_, '_> {
         // what `r` is written with says what the law is taken at
         let mut at: Vec<Option<Tm>> = vec![None; generics];
         let places = if args.is_empty() {
-            vec![]
+            TmIds::new()
         } else {
             let stated = domains.get(under).copied().unwrap_or(end);
             let stated = read_projections(st, stated, &mut FxMap::default());
@@ -305,14 +312,14 @@ impl Known<'_, '_> {
 
 /// The parameters and the fields of the written dictionary `dict` of the
 /// interface `name`.
-fn literal(st: &Store, dict: Tm, name: &str) -> Option<(Vec<Tm>, Vec<Tm>)> {
+fn literal(st: &Store, dict: Tm, name: &str) -> Option<(TmIds, TmIds)> {
     let (_, count) = members(name)?;
-    let (f, _, mut params) = spine(st, dict)?;
+    let (f, _, args) = spine(st, dict)?;
     if f.strip_suffix(".mk") != Some(name) {
         return None;
     }
-    let fields = params.split_off(params.len().checked_sub(count)?);
-    Some((params, fields))
+    let (params, fields) = args.split_at(args.len().checked_sub(count)?);
+    Some((TmIds::from_slice(params), TmIds::from_slice(fields)))
 }
 
 /// The field `at` of the written dictionary `dict` of the interface `name`.
@@ -322,29 +329,31 @@ fn literal_field(st: &Store, dict: Tm, name: &str, at: usize) -> Option<Tm> {
 
 /// Each of the relations `known` applied as `R a b` in `t`, at all its
 /// generic arguments, with `a`, each where it names none of `t`'s binders.
-fn applied(st: &mut Store, known: &Relations, t: Tm, out: &mut Vec<(Tm, Tm)>) {
-    let mut found: Vec<(Tm, Tm, u32)> = vec![];
+pub(super) fn applied(st: &mut Store, known: &Relations, t: Tm) -> Vec<(Tm, Tm)> {
+    let mut found: Vec<(Tm, u32)> = vec![];
     visit(st, t, &mut |u, depth| {
-        if let Some((r, a, _)) = binary(st, u)
-            && let Some(relation) = head_const(st, r)
-                .filter(|name| name.ends_with("::equiv"))
-                .and_then(|name| known.get(name))
-            && mk::spine(st, r).1.len() == relation.generics
+        if let Some(relation) = head_const(st, u)
+            .filter(|name| name.ends_with("::equiv"))
+            .and_then(|name| known.get(name))
+            && arity(st, u) == relation.generics + 2
         {
-            found.push((r, a, depth));
+            found.push((u, depth));
         }
         !matches!(
             st.tm_view(u),
             View::App { .. } | View::Pi { .. } | View::Lam { .. }
         )
     });
-    for (r, a, depth) in found {
-        if let (Some(r), Some(a)) = (unshift(st, r, depth), unshift(st, a, depth))
+    let mut out: Vec<(Tm, Tm)> = vec![];
+    for (u, depth) in found {
+        if let Some((r, a, _)) = binary(st, u)
+            && let (Some(r), Some(a)) = (unshift(st, r, depth), unshift(st, a, depth))
             && !out.iter().any(|(s, _)| *s == r)
         {
             out.push((r, a));
         }
     }
+    out
 }
 
 /// The type `t` of a binder with the binders before it, all of them,
@@ -455,11 +464,13 @@ pub(super) struct Laws {
     trans: Vec<(Tm, Tm)>,
 }
 
-/// `f a b` as `(f, a, b)`.
-fn binary(st: &Store, t: Tm) -> Option<(Tm, Tm, Tm)> {
-    let (f, b) = app(st, t)?;
-    let (f, a) = app(st, f)?;
-    Some((f, a, b))
+/// `f a b` as `(f, a, b)`, `f` with its generic arguments.
+fn binary(st: &mut Store, t: Tm) -> Option<(Tm, Tm, Tm)> {
+    let (f, args) = mk::spine(st, t);
+    let [generics @ .., a, b] = &args[..] else {
+        return None;
+    };
+    Some((mk::apps(st, f, generics.iter().copied()), *a, *b))
 }
 
 /// `Π x: X. body`, each domain and the innermost body.
@@ -533,7 +544,7 @@ impl Laws {
 
     /// Whether a goal rule can apply to `goal`: it is `R a b` for a
     /// relation `R` whose laws these are.
-    pub(super) fn concerns(&self, st: &Store, goal: Tm) -> bool {
+    pub(super) fn concerns(&self, st: &mut Store, goal: Tm) -> bool {
         let Some((r, _, _)) = binary(st, goal) else {
             return false;
         };
@@ -711,9 +722,11 @@ fn read_projections(st: &mut Store, t: Tm, memo: &mut FxMap<Tm, Tm>) -> Tm {
         return r;
     }
     let made = match st.tm_view(t) {
-        View::App { f, a } => {
-            let (f, a) = (read_projections(st, f, memo), read_projections(st, a, memo));
-            mk::app(st, f, a)
+        View::App { f, args } => {
+            let f = read_projections(st, f, memo);
+            let args = st.args_items(args).into_iter();
+            let args: TmIds = args.map(|a| read_projections(st, a, memo)).collect();
+            mk::apps(st, f, args)
         }
         View::Pi { domain, body } => {
             let domain = read_projections(st, domain, memo);
@@ -766,7 +779,7 @@ fn projected(st: &mut Store, t: Tm) -> Option<Tm> {
 fn declared(st: &mut Store, l: &[(String, c::LogicalTy)], a: Tm) -> Option<Tm> {
     match c::kernel::lookup(l.iter().rev(), mk::as_var(st, a)?)? {
         c::LogicalTy::Ty { r#type } => Some(*r#type),
-        c::LogicalTy::Snap { s } => Some(c::Shape::as_type(st, Some(*s))),
+        c::LogicalTy::Snap { s } => Some(s.as_type(st)),
         _ => None,
     }
 }
