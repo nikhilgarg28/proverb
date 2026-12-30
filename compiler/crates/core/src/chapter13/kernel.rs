@@ -9877,12 +9877,14 @@ impl<'p> Kernel<'p> {
         }
     }
 
-    /// For a target of `enter` of a scope trait and the key it gave, the `exit` of the
-    /// same implementation at that key: the member at the same receiver, or
-    /// the function the implementation names, at the same arguments and
-    /// evidence, the key its last logical argument (`Kernel.scopeExitOf`,
-    /// `core.check.enter.pinned`).
-    pub fn exit_of(&self, f: &super::Target, key: Tm) -> Option<super::Target> {
+    /// For a target of `enter` of a scope trait and the logical results it
+    /// gave, the `exit` of the same implementation: the member at the same
+    /// receiver, or the function the implementation names, at the same
+    /// arguments and evidence. The key is its last logical argument: one
+    /// that `enter` gave (`Scope`), or was called at (`During`)
+    /// (`Kernel.scopeExitOf`, `core.check.enter.pinned`,
+    /// `core.check.enter.key`).
+    pub fn exit_of(&self, f: &super::Target, keys: &[Tm]) -> Option<super::Target> {
         let callee = match &f.callee {
             Callee::Member {
                 r#trait,
@@ -9906,7 +9908,7 @@ impl<'p> Kernel<'p> {
         Some(super::Target {
             callee,
             types: f.types.clone(),
-            indices: f.indices.iter().copied().chain([key]).collect(),
+            indices: f.indices.iter().chain(keys).copied().collect(),
             evidence: f.evidence.clone(),
         })
     }
