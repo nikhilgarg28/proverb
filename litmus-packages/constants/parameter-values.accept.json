@@ -3,12 +3,13 @@
   "spec": [
     "core.syntax.const.arg",
     "core.check.const.arg",
-    "types.param.const.value"
+    "types.param.const.value",
+    "types.param.const"
   ],
   "rfc": "0211",
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/main.prvb": "#[derive(Copy, Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Literal, Structural)]\nenum Unit { Meter, Foot }\nstruct Length<const U: Unit> { n: u32 }\nstruct Flag<const ON: bool, const C: char> {}\nconst YES: bool = 1 < 2;\nfn on<const ON: bool, const C: char>(f: &Flag<ON, C>) -> (r: bool) gives(@(r === ON)) { ON }\nfn same(f: Flag<YES, 'x'>) -> Flag<true, 'x'> { f }\nfn twice(a: Length<{ Unit::Meter }>) -> Length<{ Unit::Meter }> needs(@(a.n < 1000)) { Length { n: a.n * 2 } }\nfn main() -> u32 {\n    let f: Flag<false, 'x'> = Flag {};\n    let r = on(&f);\n    prove!(r === false);\n    0\n}\n"
+    "app/src/main.prvb": "use std::logical::{Equiv, PartialEquiv};\n#[derive(Copy, Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Literal, Structural)]\nenum Unit { Meter, Foot }\nstruct Length<const U: Unit> { n: u32 }\nstruct Flag<const ON: bool, const C: char> {}\nconst YES: bool = 1 < 2;\nfn on<const ON: bool, const C: char>(f: &Flag<ON, C>) -> (r: bool) gives(@(r === ON)) { ON }\nfn same(f: Flag<YES, 'x'>) -> Flag<true, 'x'> { f }\nfn twice(a: Length<{ Unit::Meter }>) -> Length<{ Unit::Meter }> needs(@(a.n < 1000)) { Length { n: a.n * 2 } }\nfn main() -> u32 {\n    let f: Flag<false, 'x'> = Flag {};\n    let r = on(&f);\n    prove!(r === false);\n    0\n}\n"
   }
 }

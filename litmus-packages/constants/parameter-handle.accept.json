@@ -2,7 +2,8 @@
   "question": "Do two constants with the same text give one type, and is the parameter a handle?",
   "spec": [
     "core.check.static-addr",
-    "core.check.const.arg"
+    "core.check.const.arg",
+    "core.dyn.static"
   ],
   "rfc": "0211",
   "entry": "app",
