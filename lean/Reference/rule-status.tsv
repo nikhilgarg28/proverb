@@ -790,6 +790,7 @@ ops.no-test	outside the fragment
 ops.pat.bind	outside the fragment
 ops.pat.const	outside the fragment
 ops.pat.forms	outside the fragment
+ops.pat.let-place	applies, not modelled		The owned-place model is developed on PR #1035.
 ops.pat.linear	outside the fragment
 ops.pat.modes	outside the fragment
 ops.pat.or	outside the fragment

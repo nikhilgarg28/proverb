@@ -36,6 +36,21 @@ fn short(path: &str) -> &str {
     path.rsplit("::").next().unwrap_or(path)
 }
 
+/// Whether a value of `ty` has no value in proofs: a function, or what holds
+/// a type that has no snapshot type.
+pub(super) fn has_no_value(env: &Env, d: &t::TypedDecl, ty: t::TyId) -> bool {
+    let any = |tys: &[t::TyId]| tys.iter().any(|u| has_no_value(env, d, *u));
+    match d.ty(ty) {
+        t::Ty::FnPtr { .. } | t::Ty::Arrow { .. } => true,
+        t::Ty::Adt { path, args, .. } => env.unnamed.contains(d.path_of(*path)) || any(args),
+        t::Ty::Tuple(parts) | t::Ty::Dependent { parts, .. } => any(parts),
+        t::Ty::Array { elem: u, .. } | t::Ty::Slice(u) | t::Ty::Static(u) | t::Ty::Snap(u) => {
+            any(&[*u])
+        }
+        _ => false,
+    }
+}
+
 /// Whether a value of the type `ty` holds, or is about, one of a declaration
 /// that `is` takes. What a pointer points at does not count.
 fn mentions(d: &t::TypedDecl, ty: t::TyId, is: &dyn Fn(&str) -> bool) -> bool {

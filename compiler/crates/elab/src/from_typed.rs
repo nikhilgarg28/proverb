@@ -24,7 +24,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use proverb_core::chapter13::lookup::{Named, declared, name_key};
 use proverb_core::layered::{Keyed, LayeredMap, LayeredSet, LayeredVec};
-use proverb_core::proof_kernel::{Certified, CheckedLogicEnv, Definition};
+use proverb_core::proof_kernel::{Certified, CheckedLogicEnv, Definition, Definitions};
 use proverb_core::shared::{SharedTerm, SharedTm};
 use std::fmt;
 use std::mem;
@@ -77,6 +77,7 @@ mod no_snapshot;
 mod open_bodies;
 mod opening;
 mod order;
+mod pointers;
 mod powers;
 mod projection;
 mod props;
@@ -3243,6 +3244,9 @@ pub struct ElabFn {
     /// The primitive operations the body calls, by name, with their
     /// signatures (`core.check.prim`).
     pub prims: BTreeMap<String, Arc<c::FnSig>>,
+    /// The functions the body takes the address of at a pointer type with
+    /// proofs, each called through a function made for it.
+    pointers: BTreeMap<String, pointers::Wanted>,
     /// Keep text places with their body so replay restores their initializers.
     pub strings: BTreeMap<String, String>,
     /// The constants that the body's handles lead to
@@ -3285,7 +3289,7 @@ struct Selected {
 /// What is left of a program's logic once each declaration is elaborated.
 struct Open<'a> {
     /// The program's own logic definitions that leave none.
-    ready: &'a [Definition],
+    ready: &'a Definitions,
     /// Logic definitions that leave proofs to the search.
     pending: &'a [Pending],
     /// What each of these uses ([`definition_uses`]).
@@ -3419,12 +3423,14 @@ fn elaborate_with_reads(
             sig.drop_def = env.drop_fns.contains(&name);
             let mut strings = BTreeMap::new();
             let mut placed = Vec::new();
+            let mut pointers = BTreeMap::new();
             let (body, origins, prims) = match &f.body {
                 Some(b) => {
                     let mut body = Body::new(st, tys, f, names, contract, &sig)?;
                     let (s, chain) = body.run(b)?;
                     strings = body.strings;
                     placed = body.constants;
+                    pointers = body.pointers;
                     let prims = body.prims;
                     (
                         Some(s),
@@ -3468,6 +3474,7 @@ fn elaborate_with_reads(
                 name,
                 origins: Arc::new(origins),
                 prims,
+                pointers,
                 strings,
                 placed,
                 sig_holes,
@@ -5344,6 +5351,8 @@ struct Parts<'d> {
     prims: BTreeMap<String, Arc<c::FnSig>>,
     /// the constants that handles lead to, equal ones once
     placed: BTreeMap<String, c::StaticDecl>,
+    /// the functions whose address is taken at a pointer type with proofs
+    pointers: BTreeMap<String, pointers::Wanted>,
     pending: Vec<Pending>,
     deciders: Vec<PendingDecider>,
     propositions: Vec<props::PendingProp>,
@@ -5388,6 +5397,7 @@ impl<'d> Parts<'d> {
             .extend(rows.origins.into_iter().map(|o| (i, o)));
         self.prims.extend(rows.prims);
         self.placed.extend(rows.placed);
+        self.pointers.extend(rows.pointers);
         self.pending.extend(rows.unfilled.definitions);
         self.deciders.extend(rows.unfilled.decider);
         self.propositions.extend(rows.unfilled.proposition);
@@ -5447,6 +5457,7 @@ fn assemble<'d>(
         mut origins,
         mut prims,
         mut placed,
+        pointers: mut wanted,
         pending,
         deciders,
         propositions,
@@ -5496,7 +5507,8 @@ fn assemble<'d>(
     }
     p.inductives = inductives_in_order(mem::take(p.inductives.make_mut())).into();
     // what each definition uses, for the search for cycles and for the order
-    let ready: Vec<Definition> = p.definitions.iter().cloned().collect();
+    // Share the ready rows while admission puts them in dependency order.
+    let ready = p.definitions.clone();
     let uses = definition_uses(&ready, &pending, threads);
     let open = Open {
         ready: &ready,
@@ -5561,6 +5573,8 @@ fn assemble<'d>(
     for (row, d) in p.traits.iter_mut().zip(trait_sources) {
         rows::join(row, d, |path| members.remove(path));
     }
+    wanted.extend(late.pointers);
+    pointers::declare(st, env, base, &mut p, wanted)?;
     // The primitives first, by name, so the program does not depend on
     // which declaration asked for one first.
     let mut fns = vec![(DROP.to_string(), drop_sig())];
@@ -5816,7 +5830,7 @@ fn fill_definitions(
         items.push(order::Item::new([name], uses));
     }
     // the search program has the library's definitions, not these
-    let relations = k.view().relations(|p| laws::relations(st, p, ready));
+    let relations = k.view().relations(|p| laws::relations(st, p, ready.iter()));
     laws::order_after_laws(&mut items, &relations);
     // a decider brings its proof and its lemmas, all admitted at its turn
     let read: Vec<_> = deciders.iter().map(|d| d.uses(env)).collect();
@@ -5877,10 +5891,10 @@ fn fill_definitions(
     for (turn, step) in steps.iter().enumerate() {
         let i = step.item;
         if i < ready.len() {
-            let d = &ready[i];
+            let d = ready.get(i).unwrap();
             k.admit_definition_located(st, d.clone())
                 .map_err(|error| sources.not_admitted(&d.name, error, None))?;
-            p.definitions.push(d.clone());
+            p.definitions.set_from(p.definitions.len(), ready, i);
             continue;
         }
         if i >= first_declared {
@@ -6733,7 +6747,7 @@ fn fill_sig(
 /// The names that each of `ready`, then of `pending`, uses in its type and
 /// its value. A library has thousands of them, each read on its own.
 fn definition_uses<'a>(
-    ready: &'a [Definition],
+    ready: &'a Definitions,
     pending: &'a [Pending],
     threads: usize,
 ) -> Vec<BTreeSet<&'a str>> {
@@ -7546,6 +7560,10 @@ fn result_has_proof(d: &t::TypedDecl, ty: t::TyId) -> bool {
             !t::is_evidence(&d.tys, ty) && parts.iter().any(|&p| result_has_proof(d, p))
         }
         t::Ty::Adt { args, .. } => args.iter().any(|&a| result_has_proof(d, a)),
+        t::Ty::FnPtr { needs, gives, .. } => {
+            let mut entries = needs.iter().map(|(_, ty)| ty).chain(gives);
+            entries.any(|&ty| matches!(d.ty(ty), t::Ty::Proof(_)))
+        }
         _ => false,
     }
 }
@@ -8124,6 +8142,9 @@ impl Types<'_> {
             t::Ty::Proof(_) => true,
             t::Ty::Tuple(parts) => parts.iter().any(|&p| self.has_proof(p)),
             t::Ty::Adt { args, .. } => args.iter().any(|&a| self.has_proof(a)),
+            t::Ty::FnPtr { needs, gives, .. } => {
+                (needs.iter().map(|(_, ty)| ty).chain(gives)).any(|&ty| self.has_proof(ty))
+            }
             _ => false,
         }
     }
@@ -8368,18 +8389,48 @@ impl Types<'_> {
                 ret,
                 needs,
                 gives,
+                result,
             } => {
+                // proofs come after permissions, which are ordinary
+                // parameters and parts of the function's own result
+                let proof = |ty: t::TyId| matches!(self.d.ty(ty), t::Ty::Proof(_));
+                let (proofs, needs): (Vec<_>, Vec<_>) = needs.iter().partition(|q| proof(q.1));
+                let (given, gives): (Vec<t::TyId>, Vec<_>) =
+                    gives.iter().partition(|&&ty| proof(ty));
                 let mut params = self.tys(st, node, params)?;
-                for (_, ty) in needs {
+                for (_, ty) in &needs {
                     params.push(self.ty(st, node, *ty)?);
                 }
-                let mut ret = self.ty(st, node, *ret)?;
-                if !gives.is_empty() {
-                    let mut parts = vec![ret];
-                    parts.extend(self.tys(st, node, gives)?);
-                    ret = c::Ty::tuple(parts);
-                }
-                let modes = modes.iter().chain(needs.iter().map(|(m, _)| m));
+                let mut parts = vec![*ret];
+                parts.extend(gives);
+                let ret = if proofs.is_empty() && given.is_empty() {
+                    match parts[..] {
+                        [ret] => self.ty(st, node, ret)?,
+                        _ => c::Ty::tuple(self.tys(st, node, &parts)?),
+                    }
+                } else {
+                    let Some(s) = s else {
+                        return unsupported(node, "a function pointer type with a proof here");
+                    };
+                    for (_, ty) in &proofs {
+                        let prop = self.entry_type(node, *ty, s)?;
+                        params.push(c::Ty::Logical {
+                            ty: logic::entry_core(st, &prop),
+                            form: c::Form::Plain,
+                        });
+                    }
+                    let mut names = vec![*result];
+                    names.resize(parts.len() + given.len(), None);
+                    parts.extend(&given);
+                    match parts[..] {
+                        [ret] => self.ty_in(st, node, ret, Some(s))?,
+                        _ if given.is_empty() => c::Ty::tuple(self.tys(st, node, &parts)?),
+                        _ => self.dependent(st, node, &parts, &names, s)?,
+                    }
+                };
+                let modes = (modes.iter())
+                    .chain(needs.iter().map(|(m, _)| m))
+                    .chain(proofs.iter().map(|(m, _)| m));
                 c::Ty::FnPtr {
                     modes: modes.map(|m| mode(*m)).collect(),
                     params: params.into(),
@@ -10492,6 +10543,8 @@ struct LoopCx {
     level: usize,
     conts: Vec<Flow>,
     breaks: Vec<Flow>,
+    /// Owned locals to drop wherever an exit still has them whole.
+    exit_drops: Vec<String>,
     /// The propositions of the loop's `gives`, each exit's to prove
     /// (`ops.loop.gives`), lowered at each exit so that each reads the
     /// current values there.
@@ -10708,6 +10761,8 @@ struct Body<'a> {
     match_depths: Vec<usize>,
     /// The primitive operations called, by name.
     prims: BTreeMap<String, Arc<c::FnSig>>,
+    /// The functions whose address is taken at a pointer type with proofs.
+    pointers: BTreeMap<String, pointers::Wanted>,
     strings: BTreeMap<String, String>,
     /// The constants that the handles formed lead to ([`Types::placed`]).
     constants: Vec<c::StaticDecl>,
@@ -11739,6 +11794,7 @@ impl<'a> Body<'a> {
             binder_tys: BTreeMap::new(),
             match_depths: Vec::new(),
             prims: BTreeMap::new(),
+            pointers: BTreeMap::new(),
             strings: BTreeMap::new(),
             constants: Vec::new(),
             contract,
@@ -12487,6 +12543,13 @@ impl<'a> Body<'a> {
                 return Ok(ty);
             }
         }
+        // so is a pointer whose type has proofs, which only a written type
+        // states
+        if self.proof_pointer(e.ty)
+            && let Some(ty) = self.declared_ty(e)
+        {
+            return Ok(ty);
+        }
         self.body_ty(e.node, e.ty)
     }
 
@@ -12732,7 +12795,7 @@ impl<'a> Body<'a> {
         e: &t::Expr,
         at: t::NodeId,
     ) -> R<()> {
-        let open = self.tys.has_open_index(ty);
+        let open = self.tys.has_open_index(ty) || self.unwritten_pointer(ty);
         if !open && self.names_unset(node, ty)? {
             match &e.kind {
                 t::ExprKind::Block(b) if b.tail.is_some() => {
@@ -14435,6 +14498,10 @@ impl<'a> Body<'a> {
         let Some(xs) = self.doomed.get(j).cloned() else {
             return Ok(());
         };
+        self.drop_whole(&xs)
+    }
+
+    fn drop_whole(&mut self, xs: &[String]) -> R<()> {
         for x in xs.iter().rev() {
             if !self.seg.flow.whole.contains(x) {
                 continue;
@@ -16544,7 +16611,13 @@ impl<'a> Body<'a> {
             self.end_facts_from(inside);
             self.leave_scope(inside)?;
         }
-        self.end_to(self.loops[i].depth)?;
+        let depth = self.loops[i].depth;
+        self.end_to(depth)?;
+        let exit_drops = self.loops[i].exit_drops.clone();
+        if !exit_drops.is_empty() {
+            self.drop_whole(&exit_drops)?;
+            self.end_to(depth)?;
+        }
         self.loops[i].breaks.push(self.seg.flow.clone());
         self.end_with(c::Stmt::Break { l, args }, vec![]);
         Ok(())
@@ -16966,6 +17039,7 @@ impl<'a> Body<'a> {
         let names = self.names.clone();
         let mut kept: Vec<t::LocalId> = vec![];
         let mut stale = Stale::new();
+        let mut exit_drops = vec![];
         // the flows this loop's body adds to the loops around it, as its
         // `else` block may, are those of the last time it is run
         let around: Vec<(usize, usize)> = self
@@ -16990,6 +17064,7 @@ impl<'a> Body<'a> {
                 level: self.level,
                 conts: vec![],
                 breaks: vec![],
+                exit_drops: exit_drops.clone(),
                 gives: gives_terms.clone(),
                 carry: vec![],
                 kept: kept.clone(),
@@ -17033,6 +17108,14 @@ impl<'a> Body<'a> {
                 known.extend(xs.iter().cloned());
             }
             if next == head && more.is_empty() && !newly_stale {
+                if exit_drops.is_empty() {
+                    exit_drops = self.doomed_at(&base.scope, &cx.breaks);
+                    if !exit_drops.is_empty() {
+                        // Rebuild the exits now that their join's drops are known.
+                        // The head still has to agree with every back edge.
+                        continue;
+                    }
+                }
                 let tail = child.tail.expect("a loop body ends");
                 break (close(child.frames, tail), cx, params);
             }
@@ -17261,7 +17344,10 @@ impl<'a> Body<'a> {
                 let f = self.target(e.node, callee)?;
                 match f.callee {
                     c::Callee::Fn { g } => Ok(c::Operand::FnAddr {
-                        g: g.to_string(),
+                        g: match self.proof_pointer(e.ty) {
+                            true => self.behind_pointer(e, g.to_string()),
+                            false => g.to_string(),
+                        },
                         types: f.types,
                         indices: f.indices,
                         evidence: f.evidence,
@@ -19235,10 +19321,42 @@ impl<'a> Body<'a> {
             self.given_with_results
                 .extend(values.iter().map(|g| g.local));
         }
-        let tys = elems.clone();
-        let whole = self.temp(c::Ty::tuple(elems));
-        let at = c::Place::Loc { x: whole.clone() };
+        self.split_gives(e, call, c::Ty::tuple(elems), values, &[])
+    }
+
+    /// [`Self::split_value_gives`] of a call whose whole result has the type
+    /// `whole`: after its `values`, that has the `proofs` the call gives.
+    fn split_gives(
+        &mut self,
+        e: &t::Expr,
+        call: c::RVal,
+        whole: c::Ty,
+        values: &[&t::Give],
+        proofs: &[&t::Give],
+    ) -> R<c::RVal> {
+        let c::Ty::Tuple { elems: tys, .. } = &whole else {
+            return bug(e.node, "a call that gives nothing");
+        };
+        let tys = tys.clone();
+        let at = c::Place::Loc {
+            x: self.temp(whole),
+        };
         self.write(at.clone(), call);
+        // a proof is named where it is, while the result is whole
+        for (i, g) in proofs.iter().enumerate() {
+            let x = self.local(g.local);
+            self.push(Frame::Bind {
+                x: x.clone(),
+                p: c::Place::Field {
+                    p: Box::new(at.clone()),
+                    f: (1 + values.len() + i).to_string(),
+                },
+            });
+            if self.level > 0 {
+                self.scoped_facts.push((x, self.level));
+            }
+            self.contract.push(g.local);
+        }
         for (i, g) in values.iter().enumerate() {
             let part = c::Place::Field {
                 p: Box::new(at.clone()),
@@ -20332,6 +20450,7 @@ impl<'a> Body<'a> {
                 let mut args = self.args(&args)?;
                 let entries = self.value_args(e.node, &mut args, needs)?;
                 args.extend(entries);
+                args.extend(self.pointer_proofs(f, needs)?);
                 let call = c::RVal::CallPtr { o, args };
                 if outputs.is_empty() {
                     call
@@ -20339,7 +20458,7 @@ impl<'a> Body<'a> {
                     // this call has no logical results
                     self.fresh_results = vec![];
                     let values: Vec<_> = outputs.iter().map(|(_, g)| g).collect();
-                    self.split_value_gives(e, call, &values)?
+                    self.pointer_outputs(e, f, call, &values)?
                 }
             }
             K::Local(_) | K::Field { .. } | K::Static(_) | K::Constant(_) => {
@@ -21218,6 +21337,7 @@ impl<'a> Body<'a> {
         match ce {
             ChainEnd::If { els, depth, .. } => {
                 self.leave_scope(self.level)?;
+                self.end_to(*depth)?;
                 self.drop_doomed(els)?;
                 self.end_to(*depth)?;
                 arrivals.push((els.clone(), self.seg.flow.clone()));
@@ -21548,8 +21668,12 @@ impl<'a> Body<'a> {
         if self.ended() {
             return Ok(());
         }
-        self.drop_doomed(end)?;
+        // The join can only require drops of locals that predate the
+        // pattern bindings, including those shared by alternative patterns.
         self.end_to(inner)?;
+        self.end_to(outer)?;
+        self.drop_doomed(end)?;
+        // The outer drops can give permissions to this path.
         self.end_to(outer)?;
         if self.return_result(end)? {
             return Ok(());

@@ -1473,7 +1473,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             self.k.levels_ok(self.st, l, type_params, &f.types)
                 && f.evidence
                     .iter()
-                    .all(|e| self.k.evidence_levels_ok(self.st, e)),
+                    .all(|e| self.k.evidence_levels_ok(self.st, l, e)),
             Rule::LevelCheck,
             "a type argument has the wrong level"
         );
@@ -2058,6 +2058,8 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         let mut error = CoreError::new(rule, detail());
         if apart_from_indices(actual, expected) {
             error = error.because(Cause::RecordIndices);
+        } else if apart_from_proofs(actual, expected) {
+            error = error.because(Cause::PointerProofs);
         }
         Err(error)
     }
@@ -5633,6 +5635,32 @@ fn apart_from_indices(a: &Ty, b: &Ty) -> bool {
     }
 }
 
+/// Two function pointer types that differ, if at all, in the propositions
+/// that their parameters and results prove.
+fn apart_from_proofs(a: &Ty, b: &Ty) -> bool {
+    fn all(xs: &[Ty], ys: &[Ty]) -> bool {
+        xs.len() == ys.len() && xs.iter().zip(ys).all(|(x, y)| same(x, y))
+    }
+    fn same(x: &Ty, y: &Ty) -> bool {
+        match (x, y) {
+            (Ty::Logical { .. }, Ty::Logical { .. }) => true,
+            (Ty::Tuple { elems, .. }, Ty::Tuple { elems: ys, .. }) => all(elems, ys),
+            _ => x == y,
+        }
+    }
+    match (a, b) {
+        (
+            Ty::FnPtr { modes, params, ret },
+            Ty::FnPtr {
+                modes: ms,
+                params: ps,
+                ret: r,
+            },
+        ) => modes == ms && all(params, ps) && same(ret, r),
+        _ => false,
+    }
+}
+
 /// The state a function body is checked from (`FnChecks`).
 fn entry_logic(k: &Kernel<'_>, st: &mut Store, sig: &FnSig) -> Vec<(String, LogicalTy)> {
     let mut logic = sig.generic.clone();
@@ -5771,7 +5799,7 @@ fn trait_defaults_ok(k: &Kernel<'_>, st: &mut Store, t: &super::TraitDecl) -> Ch
             t.name
         );
         let lead = super::kernel::lead(st, t);
-        k.declaration_levels(st, &t.name, &lead, [])?;
+        k.declaration_levels(st, &t.name, &lead, &t.indices, [])?;
         for (m, sig) in &t.members {
             need!(
                 !sig.type_params.iter().any(|p| p.any_level),
@@ -5783,6 +5811,7 @@ fn trait_defaults_ok(k: &Kernel<'_>, st: &mut Store, t: &super::TraitDecl) -> Ch
                 st,
                 m,
                 &[lead.as_slice(), sig.type_params.as_slice()].concat(),
+                &t.indices,
                 sig,
             )?;
         }
@@ -5954,7 +5983,7 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, i: &super::Impl) -> Chk<()> {
         };
         {
             let under=k.scoped(i.type_params.clone());
-            k.declaration_levels(st,&i.name,&i.type_params,std::iter::once(&i.ty).chain(&i.args).chain(i.assoc_tys.iter().map(|(_,t)|t)))?;
+            k.declaration_levels(st,&i.name,&i.type_params,&i.indices,std::iter::once(&i.ty).chain(&i.args).chain(i.assoc_tys.iter().map(|(_,t)|t)))?;
             let lead=super::kernel::lead(st,t);
             let head:Vec<_>=std::iter::once(i.ty.clone()).chain(i.args.iter().cloned()).collect();
             need!(under.levels_ok(st,&i.indices,&lead,&head), Rule::LevelCheck,"the implementation has an argument of the wrong level");
@@ -9359,16 +9388,18 @@ fn check_foreign(k: &Kernel<'_>, st: &mut Store, sig: &FnSig) -> Chk<()> {
 
 /// A dependent type argument in a signature can refer to the preceding
 /// parameters. In particular its proof fields are checked in that scope.
+/// `indices` are the logical parameters of the trait that a member is in.
 fn signature_levels(
     k: &Kernel<'_>,
     st: &mut Store,
     name: &str,
     params: &[TyParam],
+    indices: &[(String, LogicalTy)],
     sig: &FnSig,
 ) -> Chk<()> {
-    k.declaration_levels(st, name, params, [])?;
+    let mut l = [indices, &sig.generic].concat();
+    k.declaration_levels(st, name, params, &l, [])?;
     let under = k.scoped(params.to_vec());
-    let mut l = sig.generic.clone();
     for (i, t) in sig.signature_types().enumerate() {
         if i == sig.params.len() {
             l.extend(sig.needs.iter().map(|q| (q.name.clone(), q.ty.clone())));
@@ -9445,7 +9476,7 @@ fn declaration_checks(
     super::founded::finite_ok(p)?;
     {
         for d in &p.structs {
-            k.declaration_levels(st, &d.name, &d.type_params, [])?;
+            k.declaration_levels(st, &d.name, &d.type_params, &d.indices, [])?;
             let under = k.scoped(d.type_params.clone());
             let mut l = d.indices.clone();
             for (x, t) in &d.fields {
@@ -9464,14 +9495,15 @@ fn declaration_checks(
                 st,
                 &d.name,
                 &d.type_params,
+                &[],
                 d.variants.iter().flat_map(|v| &v.1),
             )?;
         }
         for d in &p.statics {
-            k.declaration_levels(st, &d.name, &[], [&d.ty])?;
+            k.declaration_levels(st, &d.name, &[], &[], [&d.ty])?;
         }
         for (name, sig) in k.functions().admission_signatures() {
-            signature_levels(k, st, name, &sig.type_params, sig)?;
+            signature_levels(k, st, name, &sig.type_params, &[], sig)?;
         }
     }
     bound_ok(p)?;
@@ -9900,7 +9932,7 @@ impl Session {
             && let Some(pinned) = library.prefix(st, &base.program)
         {
             let known = library.places();
-            let naming = Naming::of(st, known, pinned, base.revision(), &old.solutions);
+            let naming = Naming::of(st, known, pinned, base.revision(), &old.solutions, 0);
             base.naming = Some(naming);
         }
     }
@@ -9956,7 +9988,7 @@ impl Session {
             Default::default()
         } else {
             let naming = naming.get_or_insert_with(|| {
-                Naming::of(st, known, pinned, base.revision(), &old.solutions)
+                Naming::of(st, known, pinned, base.revision(), &old.solutions, threads)
             });
             retyped.reached(naming, base.revision(), pinned)?
         };
@@ -10198,7 +10230,7 @@ impl Session {
             let row: Declared<'_> = (name, sig, body.is_some());
             names::function(name, sig).ok()?;
             consts.signature(name, sig).ok()?;
-            signature_levels(&k, st, name, &sig.type_params, sig).ok()?;
+            signature_levels(&k, st, name, &sig.type_params, &[], sig).ok()?;
             foreign.signature(name, sig).ok()?;
             binds_once(&[], sig).ok()?;
             params_ok(name, &sig.type_params).ok()?;
@@ -10382,7 +10414,7 @@ impl Session {
         if let (Some(naming), Some(library)) = (&base.naming, library) {
             let pinned = library.prefix(st, p).expect("a checked library");
             let now = base.revision();
-            let whole = Naming::of(st, library.places(), pinned, now, &old.solutions);
+            let whole = Naming::of(st, library.places(), pinned, now, &old.solutions, 1);
             naming.assert_same(&whole);
         }
         let kept = &old.solutions;
@@ -10510,7 +10542,11 @@ fn check_named(
     let snaps = base.map_or(0, |lib| lib.snaps.len())..p.snaps.len();
     // Capture before declaration and body checks populate local caches.
     // Publish only if every remaining check succeeds.
-    let admission = (session.is_some() && !admission_reused).then(|| k.fork_logic());
+    let admission = (session.is_some() && !admission_reused).then(|| {
+        let mut logic = k.fork_logic();
+        logic.settle();
+        logic
+    });
     if let Some(out) = kept_logic {
         *out = Some(k.fork_logic());
     }

@@ -4209,6 +4209,71 @@ impl<'c, 'r> Fcx<'c, 'r> {
         (self.fresh_args(n), None)
     }
 
+    /// [`Self::adt_arguments`] of what `path` builds, where the path names
+    /// the arguments `named` itself.
+    fn built_arguments(
+        &mut self,
+        path: Node<'r>,
+        id: ItemId,
+        named: Option<Vec<Ty>>,
+        ty: Option<Ty>,
+    ) -> (Vec<Ty>, Option<View>) {
+        let (args, model) = self.adt_arguments(id, ty);
+        let Some(named) = named else {
+            return (args, model);
+        };
+        let Some(view) = model else {
+            // one that isn't known here is what it is used as
+            let known = |(t, arg)| match self.kind(t) {
+                Kind::Unknown => arg,
+                _ => t,
+            };
+            return (named.into_iter().zip(args).map(known).collect(), None);
+        };
+        let l = self.tys.mk_list(&named);
+        let same = named.iter().zip(&args).all(|(&t, &arg)| self.unify(t, arg));
+        if !same && let Some(ty) = ty {
+            let named = self.mk(Kind::Adt(id, l));
+            let found = self.part_model(view, named);
+            self.mismatch(path, &Exp { ty, why: None }, found);
+        }
+        (args, model)
+    }
+
+    /// The type arguments that a path to a struct or to a variant names:
+    /// after the type, as in `Option<u8>::Some`, or at the end, as in
+    /// `Some<u8>`. `Self` has those of the type that it stands for.
+    fn named_arguments(&mut self, path: Node<'r>, id: ItemId) -> Option<Vec<Ty>> {
+        let segments: Vec<_> = path.children().filter(|n| n.kind() == K::PathSeg).collect();
+        let written = segments
+            .iter()
+            .rev()
+            .take(2)
+            .find_map(|s| s.child(K::GenericArgs));
+        let data = match written {
+            Some(written) => {
+                for term in written.children().filter(|c| c.kind() == K::Block) {
+                    self.proposition(term);
+                }
+                self.type_lowerer()
+                    .applied_data(id, Some(written), written.span())
+            }
+            None => segments
+                .iter()
+                .any(|s| s.child(K::SelfUpper).is_some())
+                .then_some(self.f.self_ty)??,
+        };
+        self.arguments_of(data, id)
+    }
+
+    /// The type arguments of `t` where it is the struct or enum `id`.
+    fn arguments_of(&self, t: Ty, id: ItemId) -> Option<Vec<Ty>> {
+        match self.kind(t) {
+            Kind::Adt(of, l) if of == id => Some(self.tys.list(l).to_vec()),
+            _ => None,
+        }
+    }
+
     /// A part of a struct or enum as read in its structural model or its
     /// snapshot: the part's model or snapshot.
     fn part_model(&mut self, view: View, t: Ty) -> Ty {
@@ -9454,12 +9519,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         self.not_a_value(last, msg);
                         return self.error_ty();
                     }
-                    if let Some(t) = expected
-                        && self.adt_arguments(id, Some(t)).1.is_some()
+                    let named = self.named_arguments(n, id);
+                    let (args, model) = self.built_arguments(n, id, named, expected);
+                    if model.is_some()
+                        && let Some(t) = expected
                     {
                         return t;
                     }
-                    let args = self.fresh_args(adt.generics.len());
                     let l = self.tys.mk_list(&args);
                     self.mk(Kind::Adt(id, l))
                 }
@@ -10115,7 +10181,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     (ItemKind::Struct, _)
                         if self.cx.sigs.adts.get(&id).is_some_and(|a| a.tuple) =>
                     {
-                        self.tuple_struct_literal(n, id, &args, expected)
+                        self.tuple_struct_literal(n, callee, id, &args, expected)
                     }
                     (ItemKind::Struct | ItemKind::Enum | ItemKind::Union, _) => {
                         let noun = item.kind.noun();
@@ -10136,12 +10202,15 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         None => self.unchecked_args(&args),
                     };
                 };
-                let (mut targs, model) = self.adt_arguments(id, expected);
+                let named = self.named_arguments(callee, id);
+                let as_expected = named.is_none();
+                let (mut targs, model) = self.built_arguments(callee, id, named, expected);
                 // a dependent tuple argument of the type expected: the
                 // payload is checked against it, so a tuple written there
                 // is checked as that dependent tuple (`types.tuple.dependent`),
                 // and the name of a function gives its address (`fn.pointer.from`)
                 if model.is_none()
+                    && as_expected
                     && let Some(t) = payload_expected
                     && let Kind::Adt(of, l) = self.kind(t)
                     && of == id
@@ -14668,7 +14737,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if !self.logic {
             self.require_projection(id, last.span(), None);
         }
-        let (args, model) = self.adt_arguments(id, expected);
+        let named = match def {
+            Some(Def::SelfType) => self.f.self_ty.and_then(|t| self.arguments_of(t, id)),
+            _ => None,
+        };
+        let (args, model) = self.built_arguments(last, id, named, expected);
         let adt = &self.cx.sigs.adts[&id];
         let mut given: Vec<(String, Span)> = Vec::new();
         for init in &inits {
@@ -15286,11 +15359,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
     fn tuple_struct_literal(
         &mut self,
         n: Node<'r>,
+        path: Node<'r>,
         id: ItemId,
         args: &[Node<'r>],
         expected: Option<Ty>,
     ) -> Ty {
-        let (targs, model) = self.adt_arguments(id, expected);
+        let named = self.named_arguments(path, id);
+        let (targs, model) = self.built_arguments(path, id, named, expected);
         let adt = &self.cx.sigs.adts[&id];
         if args.len() != adt.fields.len() {
             let given = args.len();

@@ -231,11 +231,11 @@ def declarations (K : Logic T L) (w : World) : Decls T L where
   sig
     | .fn x, [] => ((w.functions ++ w.glueSigs).lookup x).map (Header.sig K)
     | _, _ => none
-  memberBounds _ := True
+  memberBounds _ _ := True
   levelsOk _ _ _ := True
   erasable _ := False
   implements _ _ := False
-  proves _ _ _ := False
+  proves _ _ _ _ := False
   copy t := w.copies t = true
   plain t := w.cleanup t = false
   droppable t := w.cleanup t = true
@@ -268,7 +268,7 @@ theorem unmergedWrite [DecidableEq T] {K : Logic T L} {D : Decls T L} {s after :
   exact ⟨after,x,l,[],root,found,plain x l root found,by simpa [noPayload] using here,.nil⟩
 
 theorem monomorphicCall {K : Logic T L} {D : Decls T L} {facts : List (String × L)}
-    (name : String) (member : D.memberBounds {callee := .fn name})
+    (name : String) (member : D.memberBounds facts {callee := .fn name})
     (levels : D.levelsOk facts [] []) :
     Instantiates K D facts [] [] {callee := .fn name} {} :=
   ⟨member,rfl,by simp [Callee.args],rfl,levels,rfl,.nil,by simp,by simp,by simp,by simp⟩

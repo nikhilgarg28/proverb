@@ -74,7 +74,7 @@ structure Oracle (Tm LT : Type) where
   levelsOk : List (String × LT) → List (TyParam Tm LT) → List (CTy Tm LT) → Bool
   /-- `Decls.lentOnly`. -/
   lentOnly : CTy Tm LT → Bool := fun _ => false
-  memberBounds : Target Tm LT → Bool
+  memberBounds : List (String × LT) → Target Tm LT → Bool
   /-- Whether an instantiated logical component is a proof. -/
   proofType : List (String × LT) → LT → Bool
   hasType : List (String × LT) → Tm → LT → Bool
@@ -84,7 +84,7 @@ structure Oracle (Tm LT : Type) where
   same : List (String × LT) → Tm → Tm → Bool := fun _ _ _ => false
   implements : CTy Tm LT → Bound Tm LT → Bool
   /-- `Decls.proves`. -/
-  proves : Ev Tm LT → CTy Tm LT → Bound Tm LT → Bool
+  proves : List (String × LT) → Ev Tm LT → CTy Tm LT → Bound Tm LT → Bool
   copy : CTy Tm LT → Bool
   plain : CTy Tm LT → Bool
   /-- `Decls.anyType`. -/
@@ -642,7 +642,7 @@ def instantiate (L : List (String × LT)) (typeParams : List (TyParam Tm LT))
   need (kindsMatch typeParams f.types)
     (err "core.check.const" "a const argument stands for a type, or a type for a const argument")
   need (O.levelsOk L typeParams f.types) (err "core.level.check" "the type argument has the wrong level")
-  need (O.memberBounds f)
+  need (O.memberBounds L f)
     (err "core.check.evidence" "the evidence for a member call's receiver does not prove its trait")
   let own := f.ownEvidence typeParams
   need (own.length == (typeParams.map (·.bounds.length)).sum)
@@ -650,7 +650,7 @@ def instantiate (L : List (String × LT)) (typeParams : List (TyParam Tm LT))
   let types := (typeParams.map TyParam.name).zip f.types
   let σ ← indices K O L { types, params := typeParams, evidence := evidenceFor typeParams own } f.indices generic
   let reqs := (typeParams.zip f.types).flatMap fun e => e.1.bounds.map (e.2, ·)
-  need ((reqs.zip own).all fun e => O.proves e.2 e.1.1 (K.substBound σ e.1.2))
+  need ((reqs.zip own).all fun e => O.proves L e.2 e.1.1 (K.substBound σ e.1.2))
     (err "core.check.evidence" "the evidence for a type argument's bound does not prove it")
   need ((typeParams.zip f.types).all fun e => !e.1.phantom || O.phantom e.2)
     (err "types.class.phantom" "a type argument bounded Phantom has a runtime representation")
@@ -1499,7 +1499,7 @@ def rval (S : State Tm LT) (dest : CTy Tm LT) : RVal Tm LT → M Tm LT (CTy Tm L
     let bs := (binders.zip Cs).flatMap fun e => (boundsAt K Cs ts e.1.1).map (e.2, ·)
     need (evs.length == bs.length)
       (err "core.check.evidence" "a trait value gives the wrong number of pieces of evidence")
-    need ((bs.zip evs).all fun (cb, e) => O.proves e cb.1 cb.2)
+    need ((bs.zip evs).all fun (cb, e) => O.proves S.logic e cb.1 cb.2)
       (err "core.check.evidence" "the evidence for a witness's bound does not prove it")
     need ((binders.zip Cs).all fun e => O.classes e.1.2.param e.2)
       (err "core.any.construct" "a witness lacks a class its binder asks for")
