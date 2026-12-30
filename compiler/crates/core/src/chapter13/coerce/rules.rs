@@ -104,6 +104,7 @@ fn pairs(ctx: &mut At<'_, '_>, scope: &Scope, a: &Ty, b: &Ty) -> Pairs {
             // The keys locate the candidate types. They do not justify
             // substituting a different snapshot, model or layout.
             let expected = Rules {
+                module: ctx.module,
                 k: ctx.kernel,
                 st: ctx.store,
                 loan: false,
@@ -135,7 +136,7 @@ fn elem(a: &Ty) -> Option<&Ty> {
     }
 }
 
-fn all(st: &mut Store, goals: Vec<Tm>) -> Tm {
+pub(in crate::chapter13) fn all(st: &mut Store, goals: Vec<Tm>) -> Tm {
     goals
         .into_iter()
         .rev()
@@ -169,9 +170,27 @@ impl Built {
 }
 
 struct Rules<'a, 'p> {
+    module: Option<&'a str>,
     loan: bool,
     k: &'a Kernel<'p>,
     st: &'a mut Store,
+}
+
+pub(in crate::chapter13) fn repeat_image(
+    k: &Kernel<'_>,
+    st: &mut Store,
+    a: &Ty,
+    b: &Ty,
+    x: Tm,
+    y: Tm,
+) -> Option<Tm> {
+    Rules {
+        k,
+        st,
+        module: None,
+        loan: false,
+    }
+    .pointwise(None, a, b, x, y)
 }
 
 impl Rules<'_, '_> {
@@ -256,6 +275,31 @@ impl Rules<'_, '_> {
         self.k.elem(self.st, a, &x, &i, h)
     }
 
+    // The structural result and the directional introduction use the
+    // same binders. Only the relation between the two elements differs.
+    fn pointwise(&mut self, rest: Option<&Step>, a: &Ty, b: &Ty, x: Tm, y: Tm) -> Option<Tm> {
+        let (t, u) = (elem(a)?, elem(b)?);
+        let (n, m) = (self.length(a, x)?, self.length(b, y)?);
+        let left = self.element(a, x);
+        let left = shift(self.st, left, 1);
+        let y = shift(self.st, y, 3);
+        let i = mk::bound(self.st, 2);
+        let h = mk::bound(self.st, 0);
+        let right = self.k.elem(self.st, b, &y, &i, h);
+        let parts = match rest {
+            Some(step) => self.corresponding(step, t, u, left, right)?,
+            None => self.relation(super::super::protection::RELATION, t, u, &[left, right]),
+        };
+        let i = mk::bound(self.st, 1);
+        let limit = shift(self.st, m, 2);
+        let bound = k::nat_lt(self.st, i, limit);
+        let body = mk::pi(self.st, bound, parts);
+        let each = each_index(self.st, n, body);
+        let nat = mk::c(self.st, "Nat", &[]);
+        let len = k::eq(self.st, nat, m, n);
+        Some(k::and_prop(self.st, len, each))
+    }
+
     /// Facts about a conversion's result. Each projection uses a proof of
     /// its own bound, including the flat index of a group.
     fn corresponding(&mut self, step: &Step, a: &Ty, b: &Ty, x: Tm, y: Tm) -> Option<Tm> {
@@ -276,12 +320,35 @@ impl Rules<'_, '_> {
                 }
                 let mut goals = Vec::with_capacity(left.len());
                 for ((f, t), (g, u)) in left.into_iter().zip(right) {
-                    if t != u {
-                        return None;
-                    }
-                    let ty = self.k.image(st, &t);
                     let v = self.k.part(st, &x, &RProj::Field(f));
                     let w = self.k.part(st, &y, &RProj::Field(g));
+                    // The introduction already checked authority and totality.
+                    // Preserve the stronger equality for an intact field.
+                    let (t, v, w) = if t == u {
+                        (t, v, w)
+                    } else {
+                        let mut at = At {
+                            kernel: self.k,
+                            store: st,
+                            module: self.module,
+                            equal: &[],
+                            known: &[],
+                        };
+                        let mut project = |t: Ty, v| {
+                            if let Some((f, u)) = at.total_field(&t) {
+                                (u, at.kernel.part(at.store, &v, &RProj::Field(f)))
+                            } else {
+                                (t, v)
+                            }
+                        };
+                        let (t, v) = project(t, v);
+                        let (u, w) = project(u, w);
+                        if t != u {
+                            return None;
+                        }
+                        (t, v, w)
+                    };
+                    let ty = self.k.image(st, &t);
                     goals.push(k::eq(st, ty, v, w));
                 }
                 Some(all(st, goals))
@@ -297,25 +364,7 @@ impl Rules<'_, '_> {
                 let w = self.k.part(self.st, &y, &RProj::Field(f));
                 self.corresponding(rest, a, &u, x, w)
             }
-            Step::Elements(rest) => {
-                let (t, u) = (elem(a)?, elem(b)?);
-                let (n, m) = (self.length(a, x)?, self.length(b, y)?);
-                let left = self.element(a, x);
-                let left = shift(self.st, left, 1);
-                let y = shift(self.st, y, 3);
-                let i = mk::bound(self.st, 2);
-                let h = mk::bound(self.st, 0);
-                let right = self.k.elem(self.st, b, &y, &i, h);
-                let parts = self.corresponding(rest, t, u, left, right)?;
-                let i = mk::bound(self.st, 1);
-                let limit = shift(self.st, m, 2);
-                let bound = k::nat_lt(self.st, i, limit);
-                let body = mk::pi(self.st, bound, parts);
-                let each = each_index(self.st, n, body);
-                let nat = mk::c(self.st, "Nat", &[]);
-                let len = k::eq(self.st, nat, m, n);
-                Some(k::and_prop(self.st, len, each))
-            }
+            Step::Elements(rest) => self.pointwise(Some(rest), a, b, x, y),
             Step::Group(side, width, rest) => {
                 let join = *side == Side::Source;
                 let (g, f, grid, flat) = if join { (a, b, x, y) } else { (b, a, y, x) };
@@ -676,11 +725,23 @@ pub(in crate::chapter13) fn entry(
         if matches!(step, Step::Fact) {
             return None;
         }
-        let q = Rules { k, st, loan }.corresponding(&step, a, b, *args.get(16)?, *args.get(17)?)?;
+        let q = Rules {
+            k,
+            st,
+            loan,
+            module,
+        }
+        .corresponding(&step, a, b, *args.get(16)?, *args.get(17)?)?;
         return Some(close(st, q));
     } else {
         let x = args.get(16).copied();
-        Rules { k, st, loan }.conditions(kind, &step, a, b, x, &mut goals)?;
+        Rules {
+            k,
+            st,
+            loan,
+            module,
+        }
+        .conditions(kind, &step, a, b, x, &mut goals)?;
     }
     let ty = all(st, goals);
     Some(close(st, ty))
@@ -704,6 +765,7 @@ mod tests {
             known: &[],
         };
         let original = Rules {
+            module: None,
             k: &k,
             st: ctx.store,
             loan: false,

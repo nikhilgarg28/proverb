@@ -11,7 +11,8 @@ use proverb_store::terms::Store;
 #[derive(Default)]
 struct Inputs {
     types: Vec<Ty>,
-    records: Vec<super::RecordKey>,
+    alignments: Vec<Option<Len>>,
+    fields: Vec<Ty>,
     lengths: Vec<Len>,
     fuel: usize,
 }
@@ -84,9 +85,15 @@ impl Inputs {
             };
             let Some(child) = child else {
                 let k = mk::nat(cx.store, id);
-                if let Some(record) = cx.record_key(&t) {
-                    let id = mk::nat(cx.store, key(&mut self.records, &record));
-                    break call(cx.store, "foundation::mem::Shape.Record", [k, id]);
+                if let Some((align, fields)) = cx.record_fields(&t) {
+                    let id = mk::nat(cx.store, key(&mut self.alignments, &align));
+                    let mut slots = mk::c(cx.store, "foundation::mem::Evidence.Empty", &[]);
+                    for (ty, part) in fields.iter().rev() {
+                        let a = mk::nat(cx.store, key(&mut self.fields, ty));
+                        let b = mk::nat(cx.store, key(&mut self.fields, part));
+                        slots = call(cx.store, "foundation::mem::Evidence.Pair", [a, b, slots]);
+                    }
+                    break call(cx.store, "foundation::mem::Shape.Record", [k, id, slots]);
                 }
                 break call(cx.store, "foundation::mem::Shape.Opaque", [k]);
             };

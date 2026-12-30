@@ -502,7 +502,7 @@ pub trait Coerce {
 #[derive(Logical)]
 enum Shape {
     Opaque(Nat),
-    Record(Nat, Nat),
+    Record(Nat, Nat, Evidence),
     Wrapper(Nat, Shape),
     Fixed(Nat, Nat, Nat, Shape),
     Slice(Nat, Shape),
@@ -560,7 +560,7 @@ enum Route {
 logic fn shape_id(t: Shape) -> Nat {
     match t {
         Shape::Opaque(k) => k,
-        Shape::Record(k, _) => k,
+        Shape::Record(k, _, _) => k,
         Shape::Wrapper(k, _) => k,
         Shape::Fixed(k, _, _, _) => k,
         Shape::Slice(k, _) => k,
@@ -580,12 +580,34 @@ logic fn contains_pair(edges: Evidence, a: Nat, b: Nat) -> bool {
     }
 }
 
-// Record keys are issued only when the caller can open both records.
-// The key compares ordered field types, offsets, size and alignment.
+// Each pair names an intact field and its visible, reversible part.
+// Compare in order. An inaccessible or partial wrapper has only the
+// identity option. Never drop an occurrence, even when it is empty.
+logic fn same_fields(xs: Evidence, ys: Evidence) -> bool {
+    match xs {
+        Evidence::Empty => match ys {
+            Evidence::Empty => true,
+            _ => false,
+        },
+        Evidence::Pair(t, a, rest) => match ys {
+            Evidence::Pair(u, b, more) => if decide!(t === u || a === b) {
+                same_fields(rest, more)
+            } else {
+                false
+            },
+            _ => false,
+        },
+    }
+}
+
 logic fn same_record(x: Shape, y: Shape) -> bool {
     match x {
-        Shape::Record(_, a) => match y {
-            Shape::Record(_, b) => decide!(a === b),
+        Shape::Record(_, a, xs) => match y {
+            Shape::Record(_, b, ys) => if decide!(a === b) {
+                same_fields(xs, ys)
+            } else {
+                false
+            },
             _ => false,
         },
         _ => false,

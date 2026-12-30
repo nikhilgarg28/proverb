@@ -5280,24 +5280,59 @@ def fixedLeaf : Ty → Bool
   | .ptr .. => true
   | t => treatment t == .data
 
-/-- A caller can name a key only for an accessible record with no
-dependencies, protocol boundary or unaccounted fields. Type sequence
-fixes each offset by Storage.bytesTuple. Include the final alignment
-and size, even for a zero-sized record. -/
+def transparentField (P : Program) (m : Option String) (T : Ty) :
+    Option (StructDecl × String × Ty) := do
+  let .named name .. := T | none
+  let d ← P.structs.find? (·.name == name)
+  let i ← d.coerceField
+  guard (d.plain && !d.linear && d.drop.isNone && !d.phantom && d.align.isNone && !isSealedFrom P T m)
+  guard (d.fields.zipIdx.all fun ((f, t), j) =>
+    (j == i) != (d.proofs.contains f || (t matches .tuple [] _)))
+  let (f, u) ← (← fieldsOf P T)[i]?
+  return (d, f, u)
+
+/-- The field of a total, reversible wrapper. A refinement requires
+a separate proof on construction, so it does not qualify here. -/
+def totalField (P : Program) (m : Option String) (t : Ty) : Option (String × Ty) := do
+  let (d, f, u) ← transparentField P m t
+  guard (opens d && d.proofs.isEmpty && d.indices.isEmpty)
+  return (f, u)
+
+/-- Unknown parameters are symbols, never zero. At concrete subtrees
+keep the recursive fit check, even for arrays of length zero. -/
+def layoutShape (P : Program) : Nat → Ty → Bool
+  | 0, _ => false
+  | n+1, t =>
+    match t with
+    | .param .. | .assoc .. => true
+    | _ =>
+      match Storage.bytesOf P t with
+      | .ok (size, _) => decide (size ≤ P.maxSize) && (components P t).any
+          (fun ts => ts.all (layoutShape P n))
+      | .error _ => (components P t).any
+          (fun ts => !ts.isEmpty && ts.all (layoutShape P n))
+
+/-- Matching field layouts determine all offsets, even if the same
+abstract type occurs in both prefixes. Keep the outer alignment too. -/
 def recordKey (P : Program) (m : Option String) (t : Ty) :
-    Option ((Nat × Nat) × List Ty) := do
+    Option (Option Len × List Ty) := do
   let .named n .. := t | none
   let d ← P.structs.find? (·.name == n)
   guard (d.proofs.isEmpty && d.indices.isEmpty && d.coerceField.isNone)
-  let slots ← record P m t
-  guard (slots.all fun s => fixedLeaf s.2)
+  let _ ← record P m t
   let ts := (← fieldsOf P t).map Prod.snd
-  guard (ts.all fun u => (fixedLeaf u || u == .tuple [] []))
-  guard (fitsAt P 64 t)
-  return (← (Storage.bytesOf P t).toOption, ts)
+  guard (ts.all fun u => (treatment u != .pure || u == .tuple [] []))
+  guard (layoutShape P 64 t)
+  return (d.align, ts.map fun u => ((totalField P m u).map Prod.snd).getD u)
 
 def matchRecords (P : Program) (m : Option String) (A B : Ty) : Bool :=
   (recordKey P m A).any fun key => recordKey P m B == some key
+
+def projectTotal (K : Logic KTm KTy) (P : Program) (m : Option String)
+    (T : Ty) (x : KTm) : Ty × KTm :=
+  match totalField P m T with
+  | some (f,U) => (U,K.part x (.field f))
+  | none => (T,x)
 
 end Protection
 
@@ -5361,16 +5396,7 @@ def known (P : Program) (L : Facts) (byId : Bool) (A B : Ty) : Bool :=
       id == byId && (matchesPair A B || matchesPair B A)
   | _ => false
 
-def field (P : Program) (m : Option String) (T : Ty) :
-    Option (StructDecl × String × Ty) := do
-  let .named name .. := T | none
-  let d ← P.structs.find? (·.name == name)
-  let i ← d.coerceField
-  guard (d.plain && !d.linear && d.drop.isNone && !d.phantom && d.align.isNone && !isSealedFrom P T m)
-  guard (d.fields.zipIdx.all fun ((f, t), j) =>
-    (j == i) != (d.proofs.contains f || (t matches .tuple [] _)))
-  let (f, u) ← (← fieldsOf P T)[i]?
-  return (d, f, u)
+abbrev field := Protection.transparentField
 
 partial def chain (P : Program) (m : Option String) (T : Ty) (seen : List Ty := []) : List Ty :=
   match field P m T with
@@ -5486,8 +5512,13 @@ def corresponding (K : Logic KTm KTy) (P : Program) (m : Option String) :
     let right ← fieldsOf P B
     guard (left.length == right.length)
     let goals ← (left.zip right).mapM fun ((f,T),(g,U)) => do
-      guard (T == U)
-      return eq (image P T) (K.part x (.field f)) (K.part y (.field g))
+      let a := K.part x (.field f)
+      let b := K.part y (.field g)
+      if T == U then return eq (image P T) a b
+      let (t,v) := Protection.projectTotal K P m T a
+      let (u,w) := Protection.projectTotal K P m U b
+      guard (t == u)
+      return eq (image P t) v w
     return all goals
   | .field true r, A, B, x, y => do
     let (_, f, T) ← field P m A
@@ -5633,12 +5664,11 @@ A unit field has no children. -/
 def exposed (K : Logic KTm KTy) (P : Program) (m : Option String) (T : Ty)
     (v : KTm) : Option (List (Ty × KTm)) := do
   if fixedLeaf T then return [(T,v)]
-  let slots ← record P m T
-  guard (slots.all fun s => fixedLeaf s.2)
+  let _ ← record P m T
   let fs ← fieldsOf P T
   let v := getterResult v
   return fs.filterMap fun (n,t) =>
-    if fixedLeaf t then some (t,K.part v (.field n)) else none
+    if treatment t == .pure then none else some (t,K.part v (.field n))
 
 /-- The name in a hand-written Core program could belong to another
 definition. Only a sealed proposition can have an image introduction.
@@ -5759,15 +5789,37 @@ def imagePremise (K : Logic KTm KTy) (P : Program) (m : Option String)
   guard (MatchParts.relation P "foundation::mem::reinterprets" A B [x,y] == p)
   if let some both := via facts args then
     return both
-  guard (fitsAt P 64 A && fitsAt P 64 B)
-  -- Equality suffices for an intact value. A caller who can open a
-  -- record can also change pure history even at the very same type.
-  if A == B && (x == y || (exposed K P m A x).isNone) then
+  -- Identity is uniform in the layout, even at a private type.
+  if A == B && (x == y || !(A matches .named ..) || (exposed K P m A x).isNone) then
     return eq (image P A) x y
-  let layout ← (Storage.bytesOf P A).toOption
-  guard (layout == (← (Storage.bytesOf P B).toOption))
+  if let (.array t n, .array u k) := (A,B) then
+    guard (n == k && fitsAt P 64 A && fitsAt P 64 B && (Storage.bytesOf P t).toOption == (Storage.bytesOf P u).toOption)
+    let (_, count) ← K.elems A x
+    let (_, limit) ← K.elems B y
+    let v := (MatchParts.element K A x).lift 1 0
+    let w := K.elem B (y.lift 3 0) (.bound 2) (.bound 0)
+    let child := MatchParts.relation P "foundation::mem::reinterprets" t u [v,w]
+    let indexed := MatchParts.eachIndex count (.pi (natLt (.bound 1) (limit.lift 2 0)) child)
+    return andProp (eq (c "Nat") limit count) indexed
   let left ← exposed K P m A x
   let right ← exposed K P m B y
+  if left.length == right.length then
+    guard (layoutShape P 64 A && layoutShape P 64 B)
+    let align : Ty → Option Len := fun t => do
+      let .named n .. := t | none
+      let d ← P.structs.find? (·.name == n)
+      d.align
+    let dims := fun t => (Storage.bytesOf P t).toOption
+    let same := fun t u => t == u || ((dims t).any fun d => dims u == some d)
+    guard (align A == align B || same A B)
+    let goals ← (left.zip right).mapM fun ((t,v),(u,w)) => do
+      if t == u then return eq (image P t) v w
+      guard (same t u)
+      return MatchParts.relation P "foundation::mem::reinterprets" t u [v,w]
+    return MatchParts.all goals
+  guard (fitsAt P 64 A && fitsAt P 64 B)
+  let layout ← (Storage.bytesOf P A).toOption
+  guard (layout == (← (Storage.bytesOf P B).toOption))
   let pairs ← projectFields Prod.fst (fun t => (Storage.bytesOf P t).toOption) left right 0 0
   return MatchParts.all (pairs.map fun ((t,a),(_,b)) => eq (image P t) a b)
 

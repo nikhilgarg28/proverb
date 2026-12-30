@@ -1498,3 +1498,234 @@ fn main() {}
         );
     }
 }
+
+#[test]
+fn identity_and_equal_prefixes_do_not_need_a_concrete_layout() {
+    runs::runs(
+        r#"
+use foundation::mem::{Coerce, reinterpret};
+
+fn identity<T: ?Discard>(x: T) -> T { reinterpret(x, snap!(x)) }
+#[repr(C)] struct L<T> { h: T, n: u32 }
+#[repr(C)] struct W<T> { h: T, n: u32 }
+#[repr(C)] struct Inner { n: u8 }
+#[repr(u8)] enum State { Off, On }
+
+fn project<T>(x: L<T>) -> (y: W<T>)
+    gives(@(snap!(y).h === snap!(x).h))
+{
+    let y: Snap<W<T>> = W { h: snap!(x).h, n: snap!(x).n };
+    reinterpret(x, y)
+}
+fn borrow<T>(xs: &[L<T>]) -> (ys: &[W<T>])
+    gives(@(xs.len() === ys.len()))
+{
+    xs.coerce_ref()
+}
+fn state(x: L<State>) -> W<State> {
+    let y: Snap<W<State>> = W { h: snap!(x).h, n: snap!(x).n };
+    reinterpret(x, y)
+}
+fn main() -> u32 {
+    let a = project(identity(L { h: Inner { n: 3 }, n: 42 }));
+    if a.h.n != 3 { return 1; }
+    let b = state(L { h: State::On, n: a.n });
+    let xs = [L { h: Inner { n: 1 }, n: b.n }];
+    let ys = &borrow(&xs[..]);
+    if ys.len() != 1 { return 2; }
+    ys[0].n
+}
+"#,
+    );
+}
+
+#[test]
+fn a_reversible_field_compares_payloads_and_preserves_the_slice() {
+    runs::runs(
+        r#"
+use foundation::mem::Coerce;
+#[repr(transparent)] struct Id { value: u32 }
+#[repr(C)] struct Local { tag: u8, n: u32 }
+#[repr(C)] struct Wire { tag: u8, id: Id }
+
+fn wrap(x: Local) -> (y: Wire)
+    gives(@(snap!(x).n === snap!(y).id.value))
+{
+    x.coerce()
+}
+fn headers(xs: &[Local]) -> (ys: &[Wire])
+    gives(@(xs.len() === ys.len()))
+{
+    xs.coerce_ref()
+}
+fn main() -> u32 {
+    let x: Local = wrap(Local { tag: 1, n: 42 }).coerce();
+    let a = [x];
+    let b = &headers(&a[..]);
+    if b.len() != 1 { return 1; }
+    if b[0].tag != 1 { return 2; }
+    b[0].id.value
+}
+"#,
+    );
+}
+
+#[test]
+fn a_partial_wrapper_and_a_history_do_not_get_a_total_inverse() {
+    for payload in ["valid: @(n <= 100)", "history: Nat"] {
+        runs::refused(
+            &format!(
+                r#"
+use foundation::mem::Coerce;
+#[repr(transparent)] struct Refined {{ n: u32, {payload} }}
+#[repr(C)] struct L {{ tag: u8, n: u32 }}
+#[repr(C)] struct W {{ tag: u8, id: Refined }}
+fn wrong(xs: &[L]) -> &[W] {{ xs.coerce_ref() }}
+fn main() {{}}
+"#
+            ),
+            "P0312",
+            "do not match",
+        );
+    }
+}
+
+const CHILD_IMAGE: &str = r#"
+use foundation::mem::{reinterpret, reinterprets};
+#[repr(C)] struct First { n: u32 }
+#[repr(C)] struct Next { n: u32 }
+#[repr(C)] struct Before { tag: u8, inner: First }
+#[repr(C)] struct After { kind: u8, item: Next }
+
+#[attr(Erase)]
+fn certify<A, B>(a: Snap<A>, b: Snap<B>)
+    needs(@(reinterprets<A, B>(a, b)))
+    gives(@(reinterprets<A, B>(a, b)))
+{}
+
+fn lift(x: Before, y: Snap<After>) -> After
+    needs(
+        @(snap!(x).tag === y.kind),
+        @(reinterprets<First, Next>(snap!(x).inner, y.item)),
+    )
+{
+    reinterpret(x, y)
+}
+fn main() -> u32 {
+    let x = Before { tag: 3, inner: First { n: 42 } };
+    let y: Snap<After> = After { kind: 3, item: Next { n: 42 } };
+    certify<First, Next>(snap!(x).inner, y.item);
+    lift(x, y).item.n
+}
+"#;
+
+#[test]
+fn a_supplied_child_image_must_name_the_projected_witness() {
+    let s = CHILD_IMAGE;
+    runs::runs(s);
+    runs::refused(
+        &s.replace("item: Next { n: 42 }", "item: Next { n: 41 }"),
+        "P0312",
+        "cannot prove",
+    );
+}
+
+#[test]
+fn an_array_lifts_a_proof_at_each_index_even_when_the_cells_are_empty() {
+    let s = r#"
+use foundation::mem::{reinterpret, reinterprets};
+#[repr(C)] struct A { h: Nat }
+#[repr(C)] struct B { h: Nat }
+fn lift(xs: [A; 2], ys: Snap<[B; 2]>) -> [B; 2]
+    needs(
+        @(forall |i: Nat| (i < 2) ==> (i < 2) ==>
+            reinterprets<A, B>(snap!(xs)[i], ys[i])),
+    )
+{
+    reinterpret(xs, ys)
+}
+fn main() {}
+"#;
+    let w = workspace::Workspace::new();
+    w.write("main.prvb", s);
+    let checked = w.run(&["check", "main.prvb"]);
+    assert!(
+        checked.status.success(),
+        "{}",
+        String::from_utf8_lossy(&checked.stderr)
+    );
+    runs::refused(
+        &s.replace("[B; 2]", "[B; 3]")
+            .replace("(i < 2) ==> (i < 2)", "(i < 2) ==> (i < 3)"),
+        "P0312",
+        "counts and element layouts",
+    );
+}
+
+#[test]
+fn a_prefix_of_unknown_size_cannot_move_across_a_field() {
+    runs::refused(
+        r#"
+use foundation::mem::Coerce;
+#[repr(C)] struct L<T> { opaque: T, n: u32 }
+#[repr(C)] struct W<T> { n: u32, opaque: T }
+fn bad<T>(x: L<T>) -> W<T> { x.coerce() }
+fn main() {}
+"#,
+        "P0312",
+        "do not match",
+    );
+}
+
+#[test]
+fn an_erased_child_proof_is_checked_again_on_core_import() {
+    use serde_json::{Value, json};
+    let w = workspace::Workspace::new();
+    w.write("main.prvb", CHILD_IMAGE);
+    let out = w.run(&["elab", "--core", "main.prvb"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    w.write("client.json", &out.stdout);
+    let ok = w.run(&["check", "--core", "client.json"]);
+    assert!(
+        ok.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ok.stderr)
+    );
+    let mut p: Value = serde_json::from_slice(&out.stdout).unwrap();
+    fn introduction(term: &mut Value) -> Option<&mut Value> {
+        if term["app"]["f"]["var"]["x"] == "#image.intro" {
+            return term.get_mut("app");
+        }
+        match term {
+            Value::Object(m) => m.values_mut().find_map(introduction),
+            Value::Array(xs) => xs.iter_mut().find_map(introduction),
+            _ => None,
+        }
+    }
+    let lift = p["program"]["bodies"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|f| f[0].as_str().is_some_and(|s| s.ends_with("::lift")))
+        .unwrap();
+    // Leave the first field equality, all types, the full target and
+    // the parent introduction unchanged. Replace only the child proof.
+    let parent = introduction(&mut lift[1]).unwrap();
+    let pair = &mut parent["a"]["app"];
+    let equality = pair["f"]["app"]["a"]["var"]["x"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let child = &mut pair["a"];
+    assert_ne!(child["var"]["x"].as_str().unwrap(), equality);
+    *child = json!({"const":{"name":"True.intro","levels":[]}});
+    w.write("wrong.json", serde_json::to_vec(&p).unwrap());
+    let bad = w.run(&["check", "--core", "wrong.json"]);
+    let error = String::from_utf8_lossy(&bad.stderr);
+    assert_eq!(bad.status.code(), Some(1), "{error}");
+    assert!(error.contains("core.check.call"), "{error}");
+}

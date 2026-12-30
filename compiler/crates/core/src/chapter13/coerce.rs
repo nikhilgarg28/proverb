@@ -52,44 +52,53 @@ fn either(facts: &[(Ty, Ty)], a: &Ty, b: &Ty) -> bool {
         .any(|(x, y)| (x == a && y == b) || (x == b && y == a))
 }
 
-/// The exact sequence determines each offset under C layout. Include
-/// final size and alignment to account for explicit over-alignment.
-/// Neither field names nor bytes in the gaps identify the record.
-type RecordKey = ((u128, u128), Vec<Ty>);
+/// Give the caller a field and, when available, its reversible
+/// projection. One guard on construction would make that projection
+/// partial. In particular a zero-size field is not a proof of totality.
+type RecordFields = (Option<Len>, Vec<(Ty, Ty)>);
 
 impl At<'_, '_> {
-    fn record_key(&mut self, ty: &Ty) -> Option<RecordKey> {
+    fn record_fields(&mut self, ty: &Ty) -> Option<RecordFields> {
         use super::{layout, protection};
         let Ty::Named { name, .. } = ty else {
             return None;
         };
         let d = declared(&self.kernel.program.structs, name)?;
-        if !d.proofs.is_empty()
-            || !d.indices.is_empty()
-            || d.coerce_field.is_some()
-            || protection::record(self.kernel, self.store, self.module, ty)?
-                .iter()
-                .any(|(_, t)| !protection::fixed_leaf(t))
-        {
+        if !d.proofs.is_empty() || !d.indices.is_empty() || d.coerce_field.is_some() {
             return None;
         }
-        let fields = self.kernel.fields_of_named(self.store, ty)?;
-        let mut types = Vec::with_capacity(fields.len());
-        for (_, t) in fields {
-            if !protection::fixed_leaf(&t)
-                && !matches!(&t, Ty::Tuple {elems, ..} if elems.is_empty())
-            {
+        protection::record(self.kernel, self.store, self.module, ty)?;
+        {
+            let mut decls = self.kernel.layout_declarations(self.store);
+            layout::layout_of(&mut decls, ty)?;
+            if layout::exceeds_limit(&mut decls, ty) {
                 return None;
             }
-            types.push(t);
         }
-        let extent = layout::dimensions(&mut self.kernel.layout_declarations(self.store), ty)?;
-        Some((extent, types))
+        let fields = self.kernel.fields_of_named(self.store, ty)?;
+        let mut parts = Vec::with_capacity(fields.len());
+        for (_, t) in fields {
+            if matches!(t, Ty::Logical { .. }) {
+                return None;
+            }
+            let u = self.total_field(&t).map_or_else(|| t.clone(), |(_, u)| u);
+            parts.push((t, u));
+        }
+        Some((d.align.clone(), parts))
     }
-}
 
-impl Context for At<'_, '_> {
-    fn field(&mut self, ty: &Ty) -> Option<Ty> {
+    fn total_field(&mut self, ty: &Ty) -> Option<(String, Ty)> {
+        let Ty::Named { name, .. } = ty else {
+            return None;
+        };
+        let d = declared(&self.kernel.program.structs, name)?;
+        if !d.fixed_layout || d.c_abi || !d.proofs.is_empty() || !d.indices.is_empty() {
+            return None;
+        }
+        self.projection(ty)
+    }
+
+    fn projection(&mut self, ty: &Ty) -> Option<(String, Ty)> {
         let Ty::Named { name, .. } = ty else {
             return None;
         };
@@ -113,10 +122,13 @@ impl Context for At<'_, '_> {
                 return None;
             }
         }
-        self.kernel
-            .fields_of_named(self.store, ty)?
-            .get(i)
-            .map(|(_, t)| t.clone())
+        self.kernel.fields_of_named(self.store, ty)?.get(i).cloned()
+    }
+}
+
+impl Context for At<'_, '_> {
+    fn field(&mut self, ty: &Ty) -> Option<Ty> {
+        self.projection(ty).map(|(_, ty)| ty)
     }
 
     fn same_type_id(&self, a: &Ty, b: &Ty) -> bool {
@@ -128,8 +140,10 @@ impl Context for At<'_, '_> {
     }
 
     fn records(&mut self, a: &Ty, b: &Ty) -> bool {
-        self.record_key(a)
-            .is_some_and(|key| self.record_key(b) == Some(key))
+        let (Some((la, x)), Some((lb, y))) = (self.record_fields(a), self.record_fields(b)) else {
+            return false;
+        };
+        la == lb && x.iter().map(|p| &p.1).eq(y.iter().map(|p| &p.1))
     }
 }
 

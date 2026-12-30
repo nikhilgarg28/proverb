@@ -97,7 +97,7 @@ pub fn record(
 pub const INTRO: &str = "#image.intro";
 pub const RESULT: &str = "#parts.result.";
 pub const RELATED: &str = "foundation::mem::related";
-const RELATION: &str = "foundation::mem::reinterprets";
+pub(super) const RELATION: &str = "foundation::mem::reinterprets";
 
 /// A pointer or literal array can pass through a record at its
 /// exact type. Keep the location (including origin and logical cell)
@@ -138,20 +138,20 @@ fn exposed(
     if fixed_leaf(t) {
         return Ok(vec![(t.clone(), v)]);
     }
-    if !k.destructible(t, module) {
-        return Err("the constructor is private in this module");
+    if let Ty::Named { name, .. } = t {
+        if declared(&k.program.enums, name).is_some() {
+            return Err("an enum must pass intact or have a supplied representation proof");
+        }
+        if !k.destructible(t, module) {
+            return Err("the constructor is private in this module");
+        }
     }
-    let Some(slots) = record(k, st, module, t) else {
-        return Err("a protected part or unknown layout must stay intact");
-    };
-    if slots.iter().any(|(_, ty)| !fixed_leaf(ty)) {
-        return Err("this move cannot preserve a protected part");
-    }
+    record(k, st, module, t).ok_or("a protected part or unknown layout must stay intact")?;
     let fields = k.fields_of_named(st, t).ok_or("the fields are unknown")?;
     let v = getter_result(st, v);
     let mut out = vec![];
     for (name, ty) in fields {
-        if fixed_leaf(&ty) {
+        if treatment(&ty) != Treatment::Pure {
             let value = k.part(st, &v, &RProj::Field(name));
             out.push((ty, value));
         }
@@ -169,22 +169,79 @@ fn leaves(
     (b, y): (&Ty, Tm),
 ) -> Result<Tm, &'static str> {
     let unknown = "the whole layout and its parts must fit the target";
-    let size = layout::dimensions(&mut k.layout_declarations(st), a).ok_or(unknown)?;
-    let other = layout::dimensions(&mut k.layout_declarations(st), b).ok_or(unknown)?;
-    // A private or intact value can use identity. At an accessible
-    // record, distinct witnesses may have the same runtime fields.
-    let left = exposed(k, st, module, a, x);
-    if a == b && (x == y || left.is_err()) {
+    // Identity requires neither opening the type nor evaluating a
+    // generic layout. Both dictionaries have already been checked.
+    if a == b && (x == y || !matches!(a, Ty::Named { .. }) || exposed(k, st, module, a, x).is_err())
+    {
         let image = k.image(st, a);
         return Ok(kernel::eq(st, image, x, y));
     }
-    let left = left?;
+    let (size, other) = {
+        let mut decls = k.layout_declarations(st);
+        let size = layout::dimensions(&mut decls, a);
+        let other = layout::dimensions(&mut decls, b);
+        if (size.is_none() || other.is_none())
+            && (layout::layout_of(&mut decls, a).is_none()
+                || layout::layout_of(&mut decls, b).is_none()
+                || layout::exceeds_limit(&mut decls, a)
+                || layout::exceeds_limit(&mut decls, b)
+                || matches!(a, Ty::Param { .. })
+                || matches!(b, Ty::Param { .. }))
+        {
+            return Err(unknown);
+        }
+        (size, other)
+    };
+    // A sequence has its own metadata. Equal total byte sizes alone
+    // are insufficient, even when both sequences are empty.
+    if let (Ty::Array { elem: t, len: i }, Ty::Array { elem: u, len: j }) = (a, b) {
+        let lt = layout::dimensions(&mut k.layout_declarations(st), t).ok_or(unknown)?;
+        let rt = layout::dimensions(&mut k.layout_declarations(st), u).ok_or(unknown)?;
+        if i != j || size.is_none() || size != other || lt != rt {
+            return Err("the array counts and element layouts must agree");
+        }
+        return super::coerce::rules::repeat_image(k, st, a, b, x, y).ok_or(unknown);
+    }
+    let left = exposed(k, st, module, a, x)?;
     let right = exposed(k, st, module, b, y)?;
-    if size != other {
+    let align = |t: &Ty| match t {
+        Ty::Named { name, .. } => declared(&k.program.structs, name).and_then(|d| d.align.as_ref()),
+        _ => None,
+    };
+    if size.is_some() && other.is_some() && size != other {
         return Err("the layouts do not match");
     }
-    // Equal arity forces every source position to be kept. For
-    // different arities ask the library which positions to forget.
+    if left.len() == right.len() && (align(a) == align(b) || size.is_some() && size == other) {
+        let mut goals = Vec::with_capacity(left.len());
+        for ((t, v), (u, w)) in left.into_iter().zip(right) {
+            // A different field needs a real, typed child proof. The
+            // parent never opens that field or assumes an inverse.
+            if t == u {
+                let image = k.image(st, &t);
+                goals.push(kernel::eq(st, image, v, w));
+            } else {
+                {
+                    let mut decls = k.layout_declarations(st);
+                    let dims = layout::dimensions(&mut decls, &t).ok_or(unknown)?;
+                    if layout::dimensions(&mut decls, &u) != Some(dims) {
+                        return Err(MISSING_FIELD);
+                    }
+                }
+                let args = k.type_var_terms(st, &[("A".into(), t), ("B".into(), u)]);
+                let rel = mk::c(st, RELATION, &[]);
+                goals.push(mk::apps(
+                    st,
+                    rel,
+                    args.into_iter().map(|(_, arg)| arg).chain([v, w]),
+                ));
+            }
+        }
+        return Ok(super::coerce::rules::all(st, goals));
+    }
+    if size.is_none() || size != other {
+        return Err(unknown);
+    }
+    // Unequal arities require an actual account of each gap.
     let mut place = |fields: Vec<(Ty, Tm)>| {
         let mut next = 0_u128;
         fields
@@ -199,13 +256,7 @@ fn leaves(
     };
     let left = place(left).ok_or(unknown)?;
     let right = place(right).ok_or(unknown)?;
-    let steps = match left.len().cmp(&right.len()) {
-        std::cmp::Ordering::Less => return Err(MISSING_FIELD),
-        std::cmp::Ordering::Equal => vec![true; left.len()],
-        std::cmp::Ordering::Greater => {
-            super::coerce::field_route(k, st, &left, &right).ok_or(MISSING_FIELD)?
-        }
-    };
+    let steps = super::coerce::field_route(k, st, &left, &right).ok_or(MISSING_FIELD)?;
     replay_fields(k, st, left, right, steps)
 }
 
@@ -239,11 +290,7 @@ fn replay_fields(
     if dst.next().is_some() {
         return Err(MISSING_FIELD);
     }
-    Ok(goals
-        .into_iter()
-        .rev()
-        .reduce(|tail, p| kernel::and_prop(st, p, tail))
-        .unwrap_or_else(|| mk::c(st, "True", &[])))
+    Ok(super::coerce::rules::all(st, goals))
 }
 
 /// A hand-written Core declaration can have the same name. Check
