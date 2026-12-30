@@ -13,7 +13,8 @@ specializes it and changes the optimization setting and proof pass count.
 The two profiles provide separate baselines for comparison with later milestones.
 Cranelift IR confirmed that all three dev entries call the same two-argument
 body (type record and value address), and each release entry calls its own
-one-argument body.
+one-argument body. The shared body also performs slot-stack setup,
+which is included in the measured call cost.
 
 Each entry constructs an `Option` and calls the same generic `is_some` function.
 The existing C harness checks both variants and the timed checksum. Its loop
@@ -78,21 +79,20 @@ spare value, which the build plan implements in milestone 3.
 
 ## Instruction gate
 
-`qcargo xtask bench-gate --base origin/main` queued as Linux job 465.
-The Mac benchmark does not use Valgrind. For reference, the prior
-[PR #651 CI gate](https://github.com/nikhilgarg28/proverb/actions/runs/52784150990/job/163381860422)
-ran once on GitHub-hosted x86-64 Ubuntu 24.04 with Callgrind. These are
-historical counts for synthetic merge `2000417adf41a625b77181d507b52035ec3b43e6`
-against `de6c439a10cc0e66d008fa343fe5e097daeb9beb`. Its tree differs from the
-main snapshot measured here. The CI comparison passed with the following counts.
+`qcargo xtask bench-gate --base origin/main` passed in Linux queue job 465
+on the aarch64 worker with four cores and 6 GiB allocated. Callgrind measured
+one sample per workload on each side. Both sides used the compiler source
+from `b264a5bb4ccb970ad4d6acea5e50466ea126a5de`. The base column is the detached
+main checkout. A single comparison gives no repeat spread. This gate measures
+compiler stages and does not run the benchmark binary.
 
-| Workload | CI base instructions | CI checkout instructions | Change |
+| Workload | Main instructions | Worktree instructions | Change |
 |---|---:|---:|---:|
-| small | 239,447,847 | 239,463,654 | +0.01% |
-| long | 775,639,366 | 775,961,959 | +0.04% |
-| source | 385,939,237 | 386,006,052 | +0.02% |
-| package | 7,822,000,730 | 7,820,966,866 | −0.01% |
-| types | 39,254,007,942 | 39,264,292,745 | +0.03% |
-| elab | 1,186,370,816 | 1,184,457,707 | −0.16% |
-| fill | 175,356,309 | 175,365,116 | +0.01% |
-| std/line | 519,830 | 520,415 | +0.11% |
+| small | 216,415,669 | 216,464,617 | +0.02% |
+| long | 716,346,702 | 716,358,249 | +0.00% |
+| source | 385,641,368 | 385,641,388 | +0.00% |
+| package | 7,309,523,762 | 7,310,425,552 | +0.01% |
+| types | 37,387,748,926 | 37,386,877,019 | −0.00% |
+| elab | 1,262,330,138 | 1,256,733,841 | −0.44% |
+| fill | 345,886,052 | 345,823,344 | −0.02% |
+| std/line | 487,998 | 487,779 | −0.04% |
