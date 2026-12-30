@@ -1,9 +1,12 @@
 name: restack
 
-# After a pull request is merged into main, move the open pull requests
-# stacked on it onto main, so that each holds only its own commits and
-# merges cleanly, whichever way the merge was made. Then run CI on each
+# After pull requests are merged into main, move the open pull requests
+# stacked on them onto main, so that each holds only its own commits and
+# merges cleanly, whichever way the merges were made. Then run CI on each
 # one moved, since a push made by this workflow starts no workflow itself.
+#
+# Only one run waits while another works, and the next merge cancels it. So
+# each run takes all that was merged since the last one that succeeded.
 #
 # The work is done by .github/scripts/restack.sh, read from main.
 
@@ -13,7 +16,7 @@ on:
   workflow_dispatch:
     inputs:
       old:
-        description: "The head the merged branch had (default: found from the pull request of the last commit on main)"
+        description: "The head the merged branch had (default: those of the pull requests merged since the last run that succeeded)"
         required: false
 
 permissions:
@@ -43,16 +46,23 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           if [ -z "${OLD:-}" ]; then
-            # the pull request this push merged, and the head its branch had
-            pr=$(gh api "repos/$REPO/commits/$AFTER/pulls" \
-              --jq '[.[] | select(.merged_at != null and .base.ref == "main")][0].number // empty')
-            if [ -z "$pr" ]; then
-              echo "This push is not the merge of a pull request; nothing to move."
+            since=$(gh api "repos/$REPO/actions/workflows/restack.yml/runs?event=push&status=success" \
+              --jq '.workflow_runs | max_by(.run_number).head_sha // empty')
+            git merge-base --is-ancestor "${since:-none}" origin/main 2>/dev/null || since="$AFTER^"
+            prs=$(git rev-list "$since..origin/main" | while read -r commit; do
+              gh api "repos/$REPO/commits/$commit/pulls" \
+                --jq '.[] | select(.merged_at != null and .base.ref == "main") | .number'
+            done | sort -nu)
+            if [ -z "$prs" ]; then
+              echo "No pull request was merged since $since; nothing to move."
               exit 0
             fi
-            OLD=$(gh api "repos/$REPO/pulls/$pr" --jq .head.sha)
-            # the branch may have been deleted; the pull request keeps its head
-            git fetch -q origin "+refs/pull/$pr/head:refs/merged-head"
+            echo "Merged since $since:" $prs
+            for pr in $prs; do
+              # the branch may have been deleted; the pull request keeps its head
+              git fetch -q origin "+refs/pull/$pr/head:refs/merged/$pr"
+              OLD="${OLD:-} $(gh api "repos/$REPO/pulls/$pr" --jq .head.sha)"
+            done
           fi
           branches=$(gh api "repos/$REPO/pulls?state=open&base=main&per_page=100" \
             --jq '.[] | select(.head.repo.full_name == env.REPO) | .head.ref')
@@ -62,7 +72,7 @@ jobs:
           fi
           git checkout -q --detach origin/main
           for b in $branches; do git branch -f "$b" "origin/$b"; done
-          out=$(.github/scripts/restack.sh "$OLD" origin/main $branches)
+          out=$(.github/scripts/restack.sh origin/main $OLD -- $branches)
           echo "$out"
           echo "$out" | while read -r b before after; do
             [ -n "$b" ] || continue

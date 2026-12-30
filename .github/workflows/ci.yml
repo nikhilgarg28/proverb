@@ -88,6 +88,8 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Check validation scope selection
         run: python3 .github/scripts/test_validation_scope.py
+      - name: Check how stacked branches move onto main
+        run: python3 .github/scripts/test_restack.py
       - name: Select regression corpus
         id: validation
         env:
