@@ -1,0 +1,16 @@
+{
+  "question": "Are two structs the same because a fact makes each field equal?",
+  "spec": [
+    "logic.hole.equal"
+  ],
+  "rfc": "0201",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "struct Point { x: Nat, y: Nat }\n\nlogic fn whole(p: Point, q: Point, e: @(p.x === q.x), h: @(p.y === q.y)) -> @(p === q) { _ }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "no fact in scope proves what this needs"
+  }
+}

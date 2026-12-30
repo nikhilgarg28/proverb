@@ -1,0 +1,82 @@
+//~ exit 42
+// Calls of generic functions at known types: what they take may have no
+// bytes, lie apart, or be both, and what `&mut` changes must come back.
+trait Read {
+    fn read(&self) -> u32;
+}
+
+impl Read for () {
+    fn read(&self) -> u32 {
+        1
+    }
+}
+
+impl Read for u32 {
+    fn read(&self) -> u32 {
+        self
+    }
+}
+
+impl<A: Read, B: Read> Read for (A, B) {
+    fn read(&self) -> u32 {
+        self.0.read().wrapping_add(self.1.read())
+    }
+}
+
+fn read<T: Read>(x: &T) -> u32 {
+    x.read()
+}
+
+fn put<T: Copy>(x: &mut T, y: T) -> T {
+    let old = x;
+    x = y;
+    old
+}
+
+/// Its proof has no bytes, alone or as part of a tuple.
+fn known<T: Copy>(x: &(T, @(1 < 2))) -> T {
+    x.0
+}
+
+/// Each part of `b` comes with an address of its own.
+fn read_all(a: &u32, b: &(u32, u32)) -> u32 {
+    read((&a, &b))
+}
+
+fn put_all(a: &mut u32, b: &mut (u32, u32), y: (u32, (u32, u32))) -> (u32, (u32, u32)) {
+    put((&mut a, &mut b), y)
+}
+
+fn same<T>(x: T) -> T {
+    x
+}
+
+fn main() -> u32 {
+    let unit = ();
+    if read(&unit) != 1 {
+        return 1;
+    }
+    let mut a = 5u32;
+    let mut b = 6u32;
+    let mut c = 7u32;
+    if read_all(&a, (&b, &c)) != 18 || read((&unit, &a)) != 6 {
+        return 2;
+    }
+
+    let old = put_all(&mut a, (&mut b, &mut c), (10, (11, 12)));
+    let rest = old.1;
+    if old.0 != 5 || rest.0 != 6 || rest.1 != 7 {
+        return 3;
+    }
+    if a != 10 || b != 11 || c != 12 {
+        return 4;
+    }
+
+    let mut u = ();
+    put(&mut u, ());
+    same(());
+    let marked: (u32, @(1 < 2)) = (a, _);
+    let p = known(&marked);
+    let run: fn(u32) -> u32 = same;
+    p.wrapping_add(run(b)).wrapping_add(c).wrapping_add(9)
+}

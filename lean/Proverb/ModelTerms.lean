@@ -91,31 +91,37 @@ earlier field and are all in `Type` is the one `productType` builds. -/
 
 /-- The fields after the first, with the first's binder replaced by
 `value`: the `j`th of them is under `j + 1` binders. -/
-def telescopeRest (rest : List (Term × Nat)) (value : Term) : List (Term × Nat) :=
+def telescopeRest (rest : List (Term × ProofKernel.Univ)) (value : Term) : List (Term × ProofKernel.Univ) :=
   rest.mapIdx fun j (t, u) => (instantiateAt j value t, u)
 
-def telescopeType : List (Term × Nat) → Term → Term
+def productLevel (fields : List (Term × ProofKernel.Univ)) : ProofKernel.Univ :=
+  fields.foldl (fun v (_,u) =>
+    match v, u with
+    | .num a, .num b => .num (max a b)
+    | _, _ => .max v u) 1
+
+def telescopeType : List (Term × ProofKernel.Univ) → Term → Term
   | [], tail => tail
-  | (first, u) :: rest, tail => apps (.constant "PSigma" [u, 1])
+  | (first, u) :: rest, tail => apps (.constant "PSigma" [u, productLevel rest])
       [first, .lam first (telescopeType rest (shift 1 tail))]
 
-def telescopeValue : List (Term × Nat) → Term → List Term → Term → Except String Term
+def telescopeValue : List (Term × ProofKernel.Univ) → Term → List Term → Term → Except String Term
   | [], _, [], tail => pure tail
   | (first, u) :: rest, tailType, value :: values, tail => do
     let family := .lam first (telescopeType rest (shift 1 tailType))
     let more ← telescopeValue (telescopeRest rest value) tailType values tail
-    return apps (.constant "PSigma.mk" [u, 1]) [first, family, value, more]
+    return apps (.constant "PSigma.mk" [u, productLevel rest]) [first, family, value, more]
   | _, _, _, _ => throw "runtime model: wrong constructor field arity"
 
-def telescopeProject : List (Term × Nat) → Term → Term → Nat → Except String Term
+def telescopeProject : List (Term × ProofKernel.Univ) → Term → Term → Nat → Except String Term
   | [], _, _, _ => throw "runtime model: unknown field"
   | (first, u) :: rest, tail, value, index =>
     let family := .lam first (telescopeType rest (shift 1 tail))
-    let fst := apps (.constant "PSigma.fst" [u, 1]) [first, family, value]
+    let fst := apps (.constant "PSigma.fst" [u, productLevel rest]) [first, family, value]
     match index with
     | 0 => pure fst
     | i + 1 =>
-      let snd := apps (.constant "PSigma.snd" [u, 1]) [first, family, value]
+      let snd := apps (.constant "PSigma.snd" [u, productLevel rest]) [first, family, value]
       telescopeProject (telescopeRest rest fst) tail snd i
 
 /-- Images are oldest source binder first and are all scoped over the complete

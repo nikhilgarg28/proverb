@@ -130,17 +130,22 @@ impl Unused {
 fn unused(st: &Store, p: &c::Program, at: &FunctionPositions, f: &FnOrigins) -> Vec<usize> {
     let (body, gives) = match at.positions(&f.name) {
         Some((signature, body)) => (
-            body.map(|i| &p.bodies[i].1),
+            body.map(|i| p.bodies.read(i)),
             Some(&p.fns[signature].1.gives),
         ),
         None => {
             let erased = at.erased(&f.name).map(|i| &p.erased_fns[i].1);
-            (erased.and_then(|(_, body)| body.as_ref()), None)
+            (
+                erased
+                    .and_then(|(_, body)| body.as_ref())
+                    .map(c::Reading::Row),
+                None,
+            )
         }
     };
     let used = |u: &Unwritten| {
         let is = |x: &str| x == u.core;
-        body.is_some_and(|b| b.mentions(st, &is))
+        body.as_ref().is_some_and(|b| b.mentions(st, &is))
             || gives.is_some_and(|g| g.iter().any(|(_, t)| t.any_var(st, &is)))
     };
     let all = f.unwritten.iter().enumerate();

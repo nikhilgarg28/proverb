@@ -38,3 +38,97 @@ fn the_check_agrees_with_the_model_on_every_program() {
     assert!(wrong.is_empty(), "{refused} refused\n{}", wrong.join("\n"));
     assert!(refused > 0, "no program for this check");
 }
+
+/// Every instance, as its function and its types.
+fn instances(of: &Instances) -> std::collections::BTreeSet<(String, Vec<String>)> {
+    let kept = of.0.as_ref().expect("an accepted program");
+    let show = |i: &Instance| {
+        let types = kept.types.parts(i.types).iter();
+        let function = kept.functions[i.function as usize].name;
+        (
+            kept.types.name(function).to_string(),
+            types.map(|&t| kept.types.show(t, 100)).collect(),
+        )
+    };
+    kept.instances.iter().map(show).collect()
+}
+
+/// The programs that differ from `p` in one declaration of its own.
+fn neighbours(p: &Program) -> Vec<Program> {
+    let mut out = vec![];
+    for i in p.structs.layers().0.len()..p.structs.len() {
+        let mut without = p.clone();
+        let name = p.structs[i].name.clone();
+        without.structs.retain(|s| s.name != name);
+        out.push(without);
+        let mut other = p.clone();
+        let mut row = p.structs[i].clone();
+        row.fields.clear();
+        other.structs.set(i, row);
+        out.push(other);
+    }
+    for i in p.enums.layers().0.len()..p.enums.len() {
+        let mut other = p.clone();
+        let mut row = p.enums[i].clone();
+        row.variants.reverse();
+        row.variants.truncate(1);
+        other.enums.set(i, row);
+        out.push(other);
+    }
+    for i in p.impls.layers().0.len()..p.impls.len() {
+        let mut without = p.clone();
+        let name = p.impls[i].name.clone();
+        without.impls.retain(|i| i.name != name);
+        out.push(without);
+        let mut other = p.clone();
+        let mut row = p.impls[i].clone();
+        row.assoc_tys.clear();
+        row.members.pop();
+        other.impls.set(i, row);
+        out.push(other);
+    }
+    out
+}
+
+/// What is kept across edits of declarations has every instance that a check
+/// from the start finds, there and back.
+#[test]
+fn an_edited_declaration_leaves_no_instance_out() {
+    let read = |path: &std::path::Path| std::fs::read_to_string(path).unwrap();
+    let mut paths: Vec<_> = std::fs::read_dir(corpus())
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|e| e == "json"))
+        .filter(|p| !p.ends_with("prelude.json"))
+        .collect();
+    paths.sort();
+    let mut st = new_store();
+    let prelude = read(&corpus().join("prelude.json"));
+    let prelude: Program = terms::with_store(&mut st, || serde_json::from_str(&prelude).unwrap());
+    let (mut edits, mut followed) = (0, 0);
+    for path in paths {
+        let text = read(&path);
+        let fixture: Fixture = terms::with_store(&mut st, || serde_json::from_str(&text).unwrap());
+        let whole = fixture.program.complete_after(&mut st, &prelude);
+        let mut kept = Instances::default();
+        if kept.check(&whole, Library::Follow).rejected.is_some() {
+            continue;
+        }
+        for edited in neighbours(&whole) {
+            for p in [&edited, &whole] {
+                let mut fresh = Instances::default();
+                let expected = fresh.check(p, Library::Follow).rejected.is_some();
+                let found = kept.check(p, Library::Follow);
+                assert_eq!(found.rejected.is_some(), expected, "{}", fixture.name);
+                edits += 1;
+                followed += usize::from(found.kept);
+                if !expected {
+                    let (all, wanted) = (instances(&kept), instances(&fresh));
+                    let missing: Vec<_> = wanted.difference(&all).collect();
+                    assert!(missing.is_empty(), "{}: {missing:?}", fixture.name);
+                }
+            }
+        }
+    }
+    assert!(followed * 2 > edits, "{followed} of {edits} followed");
+}

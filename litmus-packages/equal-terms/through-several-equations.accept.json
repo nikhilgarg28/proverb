@@ -1,0 +1,12 @@
+{
+  "question": "Does a hole go through several equations, and an equation inside another?",
+  "spec": [
+    "logic.hole.equal"
+  ],
+  "rfc": "0201",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "logic fn f(n: Nat) -> Nat { n + 1 }\n\nlogic fn chain(a: Nat, b: Nat, c: Nat, d: Nat, h: @(a === b), i: @(b === c), j: @(c === d)) -> @(a === d) { _ }\nlogic fn nested(x: Nat, y: Nat, h: @(f(x) === y), i: @(f(y) === x)) -> @(f(f(x)) === x) { _ }\n"
+  }
+}

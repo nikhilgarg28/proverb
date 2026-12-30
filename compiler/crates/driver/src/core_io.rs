@@ -82,15 +82,13 @@ pub fn read(text: &str) -> Result<Chapter13> {
         program = program.filled(&mut store, &fills);
     }
     let main = input.main.or_else(|| {
-        program
-            .bodies
-            .iter()
-            .any(|(n, _)| n == "main")
-            .then(|| "main".into())
+        let mut names = program.bodies.names();
+        names.any(|n| n == "main").then(|| "main".into())
     });
     Ok(Chapter13 {
         store,
         program,
+        logic: None,
         target,
         source: Chapter13Source {
             main,
@@ -119,6 +117,7 @@ pub fn elaborate(
         mut program,
         source,
         target,
+        logic: _,
     } = core;
     crate::build::check_chapter13(
         &source,
@@ -179,6 +178,7 @@ pub fn erase(
         program,
         source,
         target,
+        logic: _,
     } = read(text).map_err(|e| ("P0900", e.message))?;
     let checked = Checked13::verifying_parallel(
         &mut store,
