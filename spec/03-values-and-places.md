@@ -187,11 +187,13 @@ self.spare = rest;       // self is whole again
 
 r[values.open.join]
 Where control-flow paths meet, a place must be in the same state on each,
-except that an owned plain local with no outstanding borrow may be whole
-on one path and moved-out on another. Such a local is unavailable after
-the merge: a read, borrow or by-value use requires initialization on every
-reaching path. It may be ended or reinitialized under the ordinary
-assignment rules. An owned local that is not plain, with no outstanding
+except that an owned plain local with no outstanding borrow may arrive
+whole, partly moved, or moved-out. If its arriving shapes differ, the
+whole local is unavailable after the merge. A read, borrow or by-value use
+requires initialization on every reaching path. The local may be ended
+under the ordinary rules, and a mutable local may be reinitialized by
+assigning a whole value. Where the shapes agree, the local retains the
+common shape under the ordinary join rules. An owned local that is not plain, with no outstanding
 borrow, may also be whole on some paths and moved-out on others: each
 path that has it whole drops it at its end, before the paths meet, and it
 is unavailable after the merge. Other nonplain places, and borrowed

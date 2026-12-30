@@ -128,6 +128,7 @@ when it is out of date.
 | [**Derives go through macros only**; `derive impl` retired once the macro spike shows per-field proofs check once; RFC 0044 rule 4 then goes](derives-through-macros-only.md) | 2026-12-10 07:44Z | derive | D46 |
 | [A dev build checks each function once, while its proofs are found; a release build and std check it again with all of them written in](dev-builds-check-a-function-once.md) | 2026-12-26 15:31Z | `elab.hole`, `trusted.core-checker`; the profiles of the compiler | — |
 | [Where the branches of an `if` or `match` give different permissions, the permissions stay in their branches and are dropped there; it is not an error](differing-branches-drop-permissions.md) | 2026-12-25 07:46Z | `fn.contract.tail.branches` | — |
+| [Differing shapes of an owned, unborrowed plain local merge as unavailable](differing-plain-shapes-merge-as-unavailable.md) | 2026-12-30 | `values.open.join`, `core.check.join`, `core.check.loop` | — |
 | [Runtime closures list direct captures explicitly, including mutable owned state with `[mut x]`](direct-captures.md) | 2026-12-20 | fn.closure, syntax.expr | — |
 | [`Drop` impl bounds equal the type's](drop-impl-bounds-equal-type.md) (superseded by [An implementation of `Drop` may bound a parameter by `Drop`](drop-impls-may-bound-a-parameter-by-drop.md)) | 2026-12-09 | Core | D21 |
 | [An implementation of `Drop` may bound by `Drop` a parameter that its type marks `?Discard`](drop-impls-may-bound-a-parameter-by-drop.md) | 2026-12-10 09:42Z | `values.drop.param` (proposed), `core.check.drop-def` | — |
