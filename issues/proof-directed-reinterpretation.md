@@ -251,3 +251,25 @@ whole fields can still represent separate yields. It cannot establish
 that one dependent record has been reassembled. The executable Lean
 check implies that distinction. The typing part of `restore_single`
 still depends on the invariant for whole locals.
+
+### 2026-12-30, from a validator result to a witness
+
+The [Foundation proofs](../foundation/mem/mod.prvb) now cover two scalar
+readers and a generic slice. `valid_u8_reads` finds the byte by splitting
+a list of length one. `valid_bool_reads` also uses the digit bound to
+choose between the two boolean encodings. These lemmas have the converse
+direction to `TryFromBytes.sound`.
+
+`valid_slice_reads` takes validity, the bound on the element count and
+the corresponding law for one element. `collect_reads` proves a proposition
+by induction on an erased list of the required length. It uses the
+witness for each element inside the proof and prepends that witness to
+the tail. The list yields a slice snapshot via `slice_of_list`. No
+choice function, new trusted declaration, runtime allocation or claim
+about a place is involved.
+
+This is still a partial set of laws. A scalar or derived reader must supply
+its own existence proof. The implication from a common byte image to a
+permitted move must separately account for construction authority and
+the protected occurrences. The conditional byte selector still needs
+both premises for a general `transmute`.

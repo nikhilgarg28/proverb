@@ -5728,6 +5728,205 @@ logic fn same_u32(x: Snap<u32>, y: Snap<u32>, _h: @(x.as_nat() === y.as_nat())) 
     ..
 }
 
+// Prepending a witness shifts the predicates on the tail by one.
+logic fn reads_cons<T>(
+    x: Snap<T>,
+    xs: List<Snap<T>>,
+    p: Nat -> Snap<T> -> Prop,
+    first: @(p(0)(x)),
+    rest: @(forall |i: Nat| forall |h: @(i < length(xs))| p(i + 1)(read_at(xs, i, h))),
+) -> @(
+    forall |i: Nat| forall |h: @(i < length(List::Cons(x, xs)))|
+        p(i)(read_at(List::Cons(x, xs), i, h))
+) {
+    let _step: @(length(List::Cons(x, xs)) === length(xs) + 1) = _;
+    |i: Nat| logical::index_cases(
+        |j: Nat| forall |h: @(j < length(List::Cons(x, xs)))|
+            p(j)(read_at(List::Cons(x, xs), j, h)),
+        i,
+        |_h| first,
+        |j: Nat| |h: @(j + 1 < length(List::Cons(x, xs)))| {
+            let bound = prove!(j < length(xs));
+            rest(j)(bound)
+        },
+    )
+}
+
+// Finite existential elimination. The list fixes the number of steps.
+// Each witness is in scope only while proving another proposition.
+logic fn collect_reads<T>(
+    positions: List<Nat>,
+    p: Nat -> Snap<T> -> Prop,
+    each: @(forall |i: Nat| i < len(positions) ==> (exists |x: Snap<T>| p(i)(x))),
+    goal: Prop,
+    send: @(
+        forall |xs: List<Snap<T>>| length(xs) === len(positions) ==>
+            (forall |i: Nat| forall |h: @(i < length(xs))| p(i)(read_at(xs, i, h))) ==> goal
+    ),
+) -> @(goal) {
+    match positions {
+        List::Nil => {
+            let _zero = logical::len_nil<Nat>();
+            let empty: List<Snap<T>> = List::Nil;
+            let _size: @(length(empty) === 0) = _;
+            let all: @(forall |i: Nat| forall |h: @(i < length(empty))| p(i)(read_at(empty, i, h))) =
+                |i: Nat| |h: @(i < length(empty))| unreachable(_);
+            send(empty)(_)(all)
+        },
+        List::Cons(z, more) => {
+            let _step = logical::len_cons(z, more);
+            match each(0)(_) {
+                Exists::Witness(x) @ first => {
+                    collect_reads<T>(
+                        more,
+                        |i: Nat| p(i + 1),
+                        |i: Nat| |lt: @(i < len(more))| each(i + 1)(_),
+                        goal,
+                        |xs: List<Snap<T>>| |size: @(length(xs) === len(more))| |rest| {
+                            let _bigger: @(length(List::Cons(x, xs)) === length(xs) + 1) = _;
+                            let all = reads_cons<T>(x, xs, p, first, rest);
+                            send(List::Cons(x, xs))(_)(all)
+                        },
+                    )
+                },
+            }
+        },
+    }
+}
+
+// Lift the element law to any representable slice. The element count
+// is an explicit bound. No proof supplies runtime length metadata.
+pub logic fn valid_slice_reads<T: TryFromBytes>(
+    b: List<Snap<u8>>,
+    valid: @(<[T] as TryFromBytes>::valid(b)),
+    bound: @(len(b) / layout_size<T>() <= USIZE_MAX),
+    complete: @(forall |bs: List<Snap<u8>>| T::valid(bs) ==> (exists |x: Snap<T>| T::reads(bs, x))),
+) -> @(exists |s: Snap<[T]>| <[T] as TryFromBytes>::reads(b, s)) {
+    let n = len(b) / layout_size<T>();
+    let expand = prove!(
+        <[T] as TryFromBytes>::valid(b) ==> (fits<[T]>(len(b)) &&
+            (forall |i: Nat| i < len(b) / layout_size<T>()
+                ==> T::valid(part(b, i * layout_size<T>(), layout_size<T>()))))
+    ) by |g: Goal| g.open(names!(<[T] as TryFromBytes>::valid)).check();
+    let _known = expand(valid);
+    let each: @(forall |i: Nat| i < n ==> T::valid(part(b, i * layout_size<T>(), layout_size<T>()))) = _;
+    let _count = logical::repeat_spec<Nat>(n, 0);
+    collect_reads<T>(
+        logical::repeat<Nat>(n, 0),
+        |i: Nat| |x: Snap<T>| T::reads(part(b, i * layout_size<T>(), layout_size<T>()), x),
+        |i: Nat| |lt: @(i < len(logical::repeat<Nat>(n, 0)))|
+            complete(part(b, i * layout_size<T>(), layout_size<T>()))(each(i)(_)),
+        exists |s: Snap<[T]>| <[T] as TryFromBytes>::reads(b, s),
+        |xs: List<Snap<T>>| |size: @(length(xs) === len(logical::repeat<Nat>(n, 0)))| |_all| {
+            let max: @(length(xs) <= USIZE_MAX) = _;
+            let _eq = length_is_len<Snap<T>>(xs);
+            let _ok = prove!(reads_sequence<T>(b, xs)) by |g: Goal| g.open(names!(reads_sequence)).check();
+            let view = slice_of<T>(xs, max);
+            let _law = slice_of_list<T>(xs, max);
+            let read = prove!(<[T] as TryFromBytes>::reads(b, view))
+                by |g: Goal| g.open(names!(<[T] as TryFromBytes>::reads)).substitute().check();
+            Exists::Witness(view) @ read
+        },
+    )
+}
+
+// A validator supplies a readable snapshot in this direction too.
+// Keep the witness inside Prop. No reader runs while checking this law.
+pub logic fn valid_u8_reads(b: List<Snap<u8>>, valid: @(<u8 as TryFromBytes>::valid(b))) -> @(
+    exists |x: Snap<u8>| <u8 as TryFromBytes>::reads(b, x)
+) {
+    let means = prove!(<u8 as TryFromBytes>::valid(b) ==> len(b) === 1)
+        by |g: Goal| g.open(names!(<u8 as TryFromBytes>::valid, fits)).check();
+    one_byte_reads(b, means(valid))
+}
+
+logic fn one_byte_reads(b: List<Snap<u8>>, size: @(len(b) === 1)) -> @(
+    exists |x: Snap<u8>| <u8 as TryFromBytes>::reads(b, x)
+) {
+    match b {
+        List::Nil => {
+            let _zero = logical::len_nil<Snap<u8>>();
+            unreachable(_)
+        },
+        List::Cons(x, tail) => {
+            let _count = logical::len_cons<Snap<u8>>(x, tail);
+            let empty: @(len(tail) === 0) = prove!(_) by |g: Goal| g.substitute().check();
+            let _stop = len_zero<Snap<u8>>(tail, empty);
+            let read: @(<u8 as TryFromBytes>::reads(List::Cons(x, tail), x)) = prove!(_)
+                by |g: Goal| g
+                    .open(names!(<u8 as TryFromBytes>::reads, <u8 as IntoBytes>::bytes))
+                    .substitute().check();
+            Exists::Witness(x) @ read
+        },
+    }
+}
+
+pub logic fn valid_bool_reads(b: List<Snap<u8>>, valid: @(<bool as TryFromBytes>::valid(b))) -> @(
+    exists |flag: Snap<bool>| <bool as TryFromBytes>::reads(b, flag)
+) {
+    let means = prove!(<bool as TryFromBytes>::valid(b) ==> (len(b) === 1 && digit(b, 0) <= 1))
+        by |g: Goal| g.open(names!(<bool as TryFromBytes>::valid, fits)).check();
+    let _bounds = means(valid);
+    match one_byte_reads(b, _) {
+        Exists::Witness(x) @ h => {
+            let expand = prove!(<u8 as TryFromBytes>::reads(b, x) ==> b === List::Cons(x, List::Nil))
+                by |g: Goal| g.open(names!(<u8 as TryFromBytes>::reads, <u8 as IntoBytes>::bytes)).check();
+            let single = expand(h);
+            let _code = prove!(digit(List::Cons(x, List::Nil), 0) === x.as_nat())
+                by |g: Goal| g.open(names!(digit)).check();
+            let small: @(x.as_nat() <= 1) = prove!(_) by |g: Goal| g.substitute().check();
+            bool_at_byte(b, x, single, small)
+        },
+    }
+}
+
+logic fn true_byte(x: Snap<bool>, h: @(x === true)) -> @(
+    <bool as TryFromBytes>::reads(List::Cons(1, List::Nil), x)
+) {
+    let _repr = prove!(<bool as IntoBytes>::bytes(x) === List::Cons(1, List::Nil))
+        by |g: Goal| g.open(names!(<bool as IntoBytes>::bytes)).check();
+    prove!(_) by |g: Goal| g.open(names!(<bool as TryFromBytes>::reads)).check()
+}
+
+logic fn false_byte(x: Snap<bool>, h: @(x !== true)) -> @(
+    <bool as TryFromBytes>::reads(List::Cons(0, List::Nil), x)
+) {
+    let _repr = prove!(<bool as IntoBytes>::bytes(x) === List::Cons(0, List::Nil))
+        by |g: Goal| g.open(names!(<bool as IntoBytes>::bytes)).check();
+    prove!(_) by |g: Goal| g.open(names!(<bool as TryFromBytes>::reads)).check()
+}
+
+logic fn bool_at_byte(
+    b: List<Snap<u8>>,
+    x: Snap<u8>,
+    single: @(b === List::Cons(x, List::Nil)),
+    small: @(x.as_nat() <= 1),
+) -> @(exists |flag: Snap<bool>| <bool as TryFromBytes>::reads(b, flag)) {
+    if decide!(x.as_nat() < 1) {
+        let _only = prove!(x.as_nat() === 0) by |g: Goal| g.check();
+        let byte: Snap<u8> = 0;
+        let zero: @(x === byte) = same_u8(x, byte, prove!(x.as_nat() === byte.as_nat()));
+        let same = subst(
+            logical::sym(zero),
+            |v: Snap<u8>| <bool as TryFromBytes>::reads(List::Cons(v, List::Nil), false),
+            false_byte(false, _),
+        );
+        let read = subst(logical::sym(single), |bs: List<Snap<u8>>| <bool as TryFromBytes>::reads(bs, false), same);
+        Exists::Witness(false) @ read
+    } else {
+        let _only = prove!(x.as_nat() === 1) by |g: Goal| g.check();
+        let byte: Snap<u8> = 1;
+        let one: @(x === byte) = same_u8(x, byte, prove!(x.as_nat() === byte.as_nat()));
+        let same = subst(
+            logical::sym(one),
+            |v: Snap<u8>| <bool as TryFromBytes>::reads(List::Cons(v, List::Nil), true),
+            true_byte(true, _),
+        );
+        let read = subst(logical::sym(single), |bs: List<Snap<u8>>| <bool as TryFromBytes>::reads(bs, true), same);
+        Exists::Witness(true) @ read
+    }
+}
+
 pub logic fn code_of_u8(x: Snap<u8>) -> @(x.as_nat() === code8(<u8 as IntoBytes>::bytes(x))) {
     prove!(_) by |g: Goal| g.open(names!(<u8 as IntoBytes>::bytes, code8, digit)).check()
 }
