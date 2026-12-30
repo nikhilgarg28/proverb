@@ -269,8 +269,9 @@ impl Declaration<'_> {
                 }
                 others
             } else if suffix == "_word" && tags.iter().any(|(_, v)| *v < 0) {
-                // Unlike literal tags, these depend on the target. Name
-                // both equations so linear arithmetic can compare them.
+                // The target-width complements are closed expressions.
+                // Compare those by computation. Linear arithmetic treats
+                // each XOR as an independent atom.
                 let mut others = Tokens::default();
                 for (v, n) in tags.iter().filter(|(_, n)| n != tag) {
                     let id = Tokens::capture(v.child(K::Ident)?, self.text);
@@ -285,7 +286,9 @@ impl Declaration<'_> {
                         [name]"::"[id][ignore]"=> |_r, _s| {
                             let _one: @("[predicate(&b,*tag)]") = _;
                             let _two: @("[predicate(&b,*n)]") = _;
-                            let _bad: @(0 === 1) = prove!(_) by |g:"[g]"| g.linear();
+                            let _same = "[l]"::trans("[l]"::sym(_one), _two);
+                            let _apart: @("[value(*tag,false)]" !== "[value(*n,false)]") = _;
+                            let _bad = _apart(_same);
                             _
                         },"
                     ));
