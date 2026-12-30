@@ -902,8 +902,9 @@ at its variable and every other place as at the `join` statement. A
 the place's current content, and checks `t..` against the parameter types.
 The states of all places must agree across the jumps to one join point:
 this is [values.open.join](03-values-and-places.md), including its exception
-for an owned, unborrowed plain local that merges as unavailable. Such a
-local supplies no content variable or fact and cannot be one of the join's
+for an owned, unborrowed plain local. When its jumps leave it in different
+shapes, whether whole, partly moved, or moved-out, it merges as unavailable.
+It supplies no content variable or fact and cannot be one of the join's
 listed whole places until initialized on every path. A local that every
 jump leaves partly moved in one shape (the same fields opened, moved-out in
 the same places and whole in the same places) enters `s1` in that shape,

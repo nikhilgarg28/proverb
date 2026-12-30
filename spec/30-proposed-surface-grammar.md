@@ -146,6 +146,7 @@ the ones the specification defines; any other is an error, not ignored:
 | `#[path = ".."]` | `mod.path` |
 | `#[decreases(..)]` | `logic.fn.total` |
 | `#[attr(..)]` | RFC 0018's declaration attributes, such as `#[attr(Lang { item: ".." })]` |
+| `#[spare(f = r)]`, before a struct, at most once *(RFC 0212, not built)* | `layout.spare.declare` |
 
 *(change)* `#[ignore]` and `#[model(derive(..))]` are not attributes. Each
 is an error that names its new form: `#[test(ignore)]` and
