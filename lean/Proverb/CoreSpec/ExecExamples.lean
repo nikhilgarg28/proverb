@@ -22,9 +22,9 @@ def oracle : Oracle String LTy where
   convTy _ _ T U := T == U
   writtenLevelsOk _ _ := true
   levelsOk _ _ _ := true
-  memberBounds _ := true
+  memberBounds _ _ := true
   implements _ _ := false
-  proves _ _ _ := false
+  proves _ _ _ _ := false
   copy
     | .bool | .int _ _ _ => true
     | _ => false
