@@ -41,9 +41,25 @@ through what its trait requires.
 The model takes evidence to be a finite tree, as `core.check.impl.founded.limit` asks, and leaves out the evidence that comes with an
 associated type, since `const.impl.projected` keeps initializers from reading it.
 
-## What the first model leaves out
+## Constants as arguments of types, and groups of logic fns
+
+**Question.** [RFC 0213](../../design/rfcs/0213-lengths-from-constants.md) accepts `[u8; C::BLOCK]` if the core follows
+what a program names and finds no circle. `Values.lean` leaves out two cases: an argument that is itself a constant, and
+logic fns that call themselves. Does the argument still hold? `lean Groups.lean`.
+
+**Answer.** Yes, for both.
+
+- `needed_have_values`: things come in groups, and a group has a solution of its own, as the kernel has checked for logic
+  fns that call each other. If the walk finds no circle between groups, there are values that satisfy every definition at once.
+- `have_values_with_arguments`: the walk reads `Buf<C::BLOCK>` with the compiler's table of values. If the kernel works
+  out each entry from the definitions and the entries below it, then every definition holds with each argument at the value that its
+  constant really has. So a wrong entry can't make two types the same.
+
+The model needs every constant in an argument to be in the table (`known`). An instance whose constant is not there has to be refused.
+
+## What the models leave out
 
 **Not in the model:** how the compiler finds what a program needs. The model takes
 that set as given, with the condition that it holds whatever its members name. A size
-of a type, a logic fn and a proof stand in it as one more constant each. Const arguments
-and bounds are left out.
+of a type, a logic fn and a proof stand in it as one more constant each. Bounds
+are left out.
