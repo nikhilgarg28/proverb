@@ -1277,7 +1277,7 @@ impl<'p> PendingRevision<'_, 'p> {
                 checked,
                 ir: old.ir.clone(),
                 retained_checks,
-                retained_instances: old.slots.iter().flatten().count(),
+                retained_instances: old.index.held(),
                 lowered_instances: 0,
                 linked_instances: 0,
                 patch: Some((old.given.clone(), LinkedPatch::of(&old.ir))),
@@ -1357,12 +1357,13 @@ impl Snapshot {
         let Some((mut old, (lowered, patch))) = patched else {
             return Self::link(checked, plan, roots, library, threads);
         };
+        debug_assert_eq!(old.index.held(), old.slots.iter().flatten().count());
         let base = std::mem::replace(&mut old.given, Arc::downgrade(&old.ir));
         let revision = Revision {
             checked,
             ir: old.ir.clone(),
             retained_checks: 0,
-            retained_instances: old.slots.iter().flatten().count() - lowered,
+            retained_instances: old.index.held() - lowered,
             lowered_instances: lowered,
             linked_instances: patch.functions.len(),
             patch: Some((base, patch)),

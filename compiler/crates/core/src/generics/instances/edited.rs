@@ -3,7 +3,6 @@
 //! struct is, or a new closure with the implementation it comes with.
 use super::*;
 use crate::layered::LayeredVec;
-use std::ops::Range;
 
 /// What has to be followed again.
 #[derive(Default)]
@@ -65,52 +64,41 @@ impl Hits {
     }
 }
 
-/// The rows between those that both tables start and end with. None if the
-/// tables do not share a library.
-fn between<T: Clone + PartialEq>(
+/// The positions in each of two tables at which they differ. None if they do
+/// not share a library.
+fn changed<T: Clone + Eq>(
     old: &LayeredVec<T>,
     new: &LayeredVec<T>,
-) -> Option<(Range<usize>, Range<usize>)> {
-    let library = old.layers().0;
-    if library != new.layers().0 {
+) -> Option<(Vec<usize>, Vec<usize>)> {
+    if old.layers().0 != new.layers().0 {
         return None;
     }
-    let rows = || old.layers().1.zip(new.layers().1);
-    let same = rows().take_while(|(a, b)| a == b).count();
-    let from = library.len() + same;
-    let most = old.len().min(new.len()) - from;
-    let ends = old.layers().1.rev().zip(new.layers().1.rev()).take(most);
-    let ends = ends.take_while(|(a, b)| a == b).count();
-    Some((from..old.len() - ends, from..new.len() - ends))
+    let at = old.changed_positions(new);
+    let within = |len: usize| at.iter().copied().filter(|&i| i < len).collect();
+    Some((within(old.len()), within(new.len())))
 }
 
 /// The names in one table that the other declares otherwise or not at all,
 /// and the reverse.
 fn differ<T: Clone + PartialEq>(
-    (old, a): (&LayeredVec<T>, &Range<usize>),
-    (new, b): (&LayeredVec<T>, &Range<usize>),
+    (old, a): (&LayeredVec<T>, &[usize]),
+    (new, b): (&LayeredVec<T>, &[usize]),
     name: impl Fn(&T) -> &str,
 ) -> (Vec<usize>, Vec<usize>) {
-    let by_name = |rows: &LayeredVec<T>, range: &Range<usize>| -> FxMap<String, usize> {
-        let at = range.clone().map(|i| (name(&rows[i]).to_string(), i));
-        at.collect()
+    let by_name = |rows: &LayeredVec<T>, at: &[usize]| -> FxMap<String, usize> {
+        let named = at.iter().map(|&i| (name(&rows[i]).to_string(), i));
+        named.collect()
     };
     let (before, after) = (by_name(old, a), by_name(new, b));
-    let gone = a.clone().filter(|&i| {
+    let gone = a.iter().copied().filter(|&i| {
         let now = after.get(name(&old[i]));
         now.is_none_or(|&j| new[j] != old[i])
     });
-    let come = b.clone().filter(|&j| {
+    let come = b.iter().copied().filter(|&j| {
         let was = before.get(name(&new[j]));
         was.is_none_or(|&i| new[j] != old[i])
     });
     (gone.collect(), come.collect())
-}
-
-/// The rows from the first that differs whose positions may be others now.
-fn moved(old: &Range<usize>, new: &Range<usize>, len: usize) -> Range<usize> {
-    let end = if old.len() == new.len() { new.end } else { len };
-    new.start..end
 }
 
 impl Follow<'_> {
@@ -146,7 +134,7 @@ impl Follow<'_> {
             return Some(());
         }
         let old = std::mem::take(&mut self.kept.traits);
-        let (a, b) = between(&old, &p.traits)?;
+        let (a, b) = changed(&old, &p.traits)?;
         let (gone, come) = differ((&old, &a), (&p.traits, &b), |t| &t.name);
         let known = come
             .iter()
@@ -154,7 +142,7 @@ impl Follow<'_> {
         if !gone.is_empty() || known {
             return None;
         }
-        for i in moved(&a, &b, p.traits.len()) {
+        for &i in &b {
             let s = self.kept.types.sym(&p.traits[i].name);
             self.kept.trait_ids.insert(s, i as u32);
         }
@@ -168,33 +156,48 @@ impl Follow<'_> {
         }
         let structs = std::mem::take(&mut self.kept.structs);
         let enums = std::mem::take(&mut self.kept.enums);
-        let (a, b) = between(&structs, &p.structs)?;
-        let (c, d) = between(&enums, &p.enums)?;
+        let (a, b) = changed(&structs, &p.structs)?;
+        let (c, d) = changed(&enums, &p.enums)?;
         let (gone, come) = differ((&structs, &a), (&p.structs, &b), |s| &s.name);
         let (gone_enums, come_enums) = differ((&enums, &c), (&p.enums, &d), |e| &e.name);
         let gone = (gone.iter().map(|&i| &*structs[i].name))
             .chain(gone_enums.iter().map(|&i| &*enums[i].name));
+        // what was read of each that was declared, if anything was
+        let mut before: FxMap<Sym, Option<Arc<Declared>>> = FxMap::default();
         for name in gone {
             let s = self.kept.types.sym(name);
             self.kept.declared_ids.remove(&s);
-            self.kept.declared_read.remove(&s);
-            heads.insert(Head::Named(s));
+            before.insert(s, self.kept.declared_read.remove(&s));
         }
         // A type may have been looked for before it was declared.
         let come = (come.iter().map(|&i| &*p.structs[i].name))
             .chain(come_enums.iter().map(|&i| &*p.enums[i].name));
         for name in come {
             if self.kept.types.known(name) {
-                heads.insert(Head::Named(self.kept.types.sym(name)));
+                let s = self.kept.types.sym(name);
+                if !before.contains_key(&s) {
+                    heads.insert(Head::Named(s));
+                }
             }
         }
-        for i in moved(&a, &b, p.structs.len()) {
+        for &i in &b {
             let s = self.kept.types.sym(&p.structs[i].name);
             self.kept.declared_ids.insert(s, (false, i as u32));
         }
-        for i in moved(&c, &d, p.enums.len()) {
+        for &i in &d {
             let s = self.kept.types.sym(&p.enums[i].name);
             self.kept.declared_ids.insert(s, (true, i as u32));
+        }
+        for (s, old) in before {
+            // Nothing was found with a declaration that was never read.
+            let Some(old) = old else { continue };
+            // Most fields say nothing that is read here. The function that
+            // ends a value stands among those that are looked at only later.
+            let same = |new: Arc<Declared>| *new == *old;
+            if old.drop.is_some() || !self.declared_type(s).is_some_and(same) {
+                self.kept.declared_read.remove(&s);
+                heads.insert(Head::Named(s));
+            }
         }
         Some(())
     }
@@ -211,7 +214,7 @@ impl Follow<'_> {
             return Some(vec![]);
         }
         let old = std::mem::take(&mut self.kept.impls);
-        let (a, b) = between(&old, &p.impls)?;
+        let (a, b) = changed(&old, &p.impls)?;
         let (gone, come) = differ((&old, &a), (&p.impls, &b), |i| &i.name);
         let gone: FxSet<u32> = gone.iter().map(|&i| self.kept.rows[i]).collect();
         if !gone.is_empty() {
@@ -226,23 +229,24 @@ impl Follow<'_> {
                 self.kept.implementations[i as usize] = None;
             }
         }
-        let mut names: FxMap<&str, u32> = (a.clone())
-            .map(|i| (&*old[i].name, self.kept.rows[i]))
+        let mut names: FxMap<&str, u32> = (a.iter())
+            .map(|&i| (&*old[i].name, self.kept.rows[i]))
             .filter(|(_, i)| !gone.contains(i))
             .collect();
-        let mut rows = Vec::with_capacity(p.impls.len());
-        rows.extend_from_slice(&self.kept.rows[..b.start]);
+        // those past the end are among the positions that differ
+        self.kept.rows.resize(p.impls.len(), 0);
         let mut asked: FxSet<(Sym, Head)> = FxSet::default();
-        for i in b.clone() {
+        for &i in &b {
             let imp = &p.impls[i];
             if let Some(id) = names.remove(&*imp.name) {
-                rows.push(id);
+                self.kept.rows[i] = id;
+                self.kept.places[id as usize] = i as u32;
                 continue;
             }
             let id = self.kept.implementations.len() as u32;
             self.kept.implementations.push(None);
             self.kept.places.push(i as u32);
-            rows.push(id);
+            self.kept.rows[i] = id;
             let head = self.receiver(&imp.ty, imp);
             let r#trait = self.kept.types.sym(&imp.r#trait);
             let of = self.kept.by_head.entry((r#trait, head)).or_default();
@@ -250,12 +254,6 @@ impl Follow<'_> {
             if !matches!(head, Head::Named(s) if s as usize >= known) {
                 asked.insert((r#trait, head));
             }
-        }
-        rows.extend_from_slice(&self.kept.rows[a.end..]);
-        self.kept.rows = rows;
-        for i in moved(&a, &b, p.impls.len()) {
-            let id = self.kept.rows[i];
-            self.kept.places[id as usize] = i as u32;
         }
         // Implementations do not overlap, so a new one is another answer only
         // where there was none.
