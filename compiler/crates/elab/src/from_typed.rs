@@ -10400,6 +10400,8 @@ struct LoopCx {
     level: usize,
     conts: Vec<Flow>,
     breaks: Vec<Flow>,
+    /// Owned locals to drop wherever an exit still has them whole.
+    exit_drops: Vec<String>,
     /// The propositions of the loop's `gives`, each exit's to prove
     /// (`ops.loop.gives`), lowered at each exit so that each reads the
     /// current values there.
@@ -14239,6 +14241,10 @@ impl<'a> Body<'a> {
         let Some(xs) = self.doomed.get(j).cloned() else {
             return Ok(());
         };
+        self.drop_whole(&xs)
+    }
+
+    fn drop_whole(&mut self, xs: &[String]) -> R<()> {
         for x in xs.iter().rev() {
             if !self.seg.flow.whole.contains(x) {
                 continue;
@@ -16524,7 +16530,13 @@ impl<'a> Body<'a> {
             self.end_facts_from(inside);
             self.leave_scope(inside)?;
         }
-        self.end_to(self.loops[i].depth)?;
+        let depth = self.loops[i].depth;
+        self.end_to(depth)?;
+        let exit_drops = self.loops[i].exit_drops.clone();
+        if !exit_drops.is_empty() {
+            self.drop_whole(&exit_drops)?;
+            self.end_to(depth)?;
+        }
         self.loops[i].breaks.push(self.seg.flow.clone());
         self.end_with(c::Stmt::Break { l, args }, vec![]);
         Ok(())
@@ -16946,6 +16958,7 @@ impl<'a> Body<'a> {
         let names = self.names.clone();
         let mut kept: Vec<t::LocalId> = vec![];
         let mut stale = Stale::new();
+        let mut exit_drops = vec![];
         // the flows this loop's body adds to the loops around it, as its
         // `else` block may, are those of the last time it is run
         let around: Vec<(usize, usize)> = self
@@ -16970,6 +16983,7 @@ impl<'a> Body<'a> {
                 level: self.level,
                 conts: vec![],
                 breaks: vec![],
+                exit_drops: exit_drops.clone(),
                 gives: gives_terms.clone(),
                 carry: vec![],
                 kept: kept.clone(),
@@ -17013,6 +17027,14 @@ impl<'a> Body<'a> {
                 known.extend(xs.iter().cloned());
             }
             if next == head && more.is_empty() && !newly_stale {
+                if exit_drops.is_empty() {
+                    exit_drops = self.doomed_at(&base.scope, &cx.breaks);
+                    if !exit_drops.is_empty() {
+                        // Rebuild the exits now that their join's drops are known.
+                        // The head still has to agree with every back edge.
+                        continue;
+                    }
+                }
                 let tail = child.tail.expect("a loop body ends");
                 break (close(child.frames, tail), cx, params);
             }

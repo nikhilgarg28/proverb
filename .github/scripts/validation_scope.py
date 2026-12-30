@@ -15,7 +15,8 @@ CORPORA = ('litmus', 'litmus-packages', 'diagnostics')
 DESIGN = ('spec/', 'design/', 'litmus/', 'litmus-packages/')
 # Nothing outside `spikes/` depends on one (AGENTS.md).
 ALLOWED = DESIGN + ('issues/', 'diagnostics/', 'examples/', 'spikes/', '.github/')
-DOCUMENTS = {'AGENTS.md', 'README.md', 'CHANGELOG.md', 'QUESTIONS.md'}
+DOCUMENTS = {'AGENTS.md', 'README.md', 'CHANGELOG.md', 'QUESTIONS.md',
+             'lean/Reference/rule-status.tsv', 'lean/Reference/rule-revisions.tsv'}
 
 
 def design_only(paths):

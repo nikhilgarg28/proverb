@@ -85,12 +85,21 @@ fn first(v: &[u32]) -> u32 { match v { [x, ..] => x, [] => 0 } }    // accept
 
 r[ops.pat.linear]
 A pattern on a value matched by value may not leave a part of a linear
-type under `_` or `..`: that part would be dropped, and a linear value
-cannot be (`types.class.discard`). Matched by `&` or `&mut`, it may.
+type under `_` or `..` (`types.class.discard`). This applies even when
+the ignored part would stay in its original place under
+[ops.pat.let-place](#patterns). Matched by `&` or `&mut`, it may.
 
 ```
-let Pair { a, .. } = pair;                              // reject: ops.pat.linear (pair.b is linear and dropped)
+let Pair { a, .. } = pair;                              // reject: ops.pat.linear (pair.b is linear)
 ```
+
+r[ops.pat.let-place]
+In a by-value `let` whose initializer is an owned place, `_` and `..`
+bind nothing and move nothing. The parts they cover stay in that place.
+If the pattern moves other fields, the place is left open as in
+[values.open.move](03-values-and-places.md#open-and-whole). It may be used
+as a whole only when the usual rules permit it. A temporary initializer
+has no original place to retain, and its ignored parts are dropped.
 
 r[ops.pat.refutable]
 A pattern is irrefutable when every value of its type matches it. `let`
