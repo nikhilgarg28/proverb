@@ -281,6 +281,17 @@ logic fn choose_spec<T>(p: T -> Prop, h: @(exists |x: T| p(x))) -> @(p(choose(p,
 `choose` yields some value for which the proposition holds, and nothing
 else is known of it.
 
+Code outside a logic function gets the value together with its proof from a
+function of `foundation::logical`:
+
+```
+#[attr(Erase)]
+trusted fn witness<X: ?Send + Logical + Copy>(p: X -> Prop, h: @(exists |x: X| p(x))) -> (x: X, is: @(p(x)))
+```
+
+The value is logical (`types.logical`), so what runs can't depend on it. Two calls may give
+different values.
+
 r[logic.eq]
 `a === b` is sameness of logical values. It cannot be overloaded, and it is
 the only relation that permits substitution: `rewrite` takes `===` or

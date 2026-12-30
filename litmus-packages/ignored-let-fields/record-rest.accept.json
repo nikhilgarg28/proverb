@@ -1,0 +1,14 @@
+{
+  "question": "Does a by-value record let leave the fields covered by .. in its owned place?",
+  "spec": [
+    "ops.pat.let-place",
+    "elab.table",
+    "values.open.move"
+  ],
+  "rfc": "0207",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "struct Guard {\n    n: u32,\n}\n\nimpl Drop for Guard {\n    type Needs = ();\n\n    type NeedsMut = ();\n\n    type Gives = ();\n\n    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}\n}\n\nstruct Pair { a: Guard, b: Guard }\n\nfn consume(_x: Guard) {}\nfn consume_pair(_x: Pair) {}\n\nfn f(p: Pair) {\n    let Pair { a, .. } = p;\n    consume(a);\n    consume(p.b);\n}\n"
+  }
+}

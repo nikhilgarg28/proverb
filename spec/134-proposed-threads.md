@@ -411,16 +411,24 @@ trait. A `Holding` and a `Taken` have no state and lead to every type.
 `Over` has an associated type `Of`, which is a tuple of types and no other type, and one proof: in
 every memory that the books accept with the state's stake, each value to which the stake *has a way*
 is of one of the types in `Of`. A stake has a way to a value that it owns (`corp.owns`), and to one
-that a deposit may own at a location that the stake owns (`mach.atomic.step`). The proof leaves out
-places for atomic steps, whose number or pointer leads to nothing.
+that is owned by a deposit which lies at a location that the stake owns (`mach.atomic.step`). A
+deposit `d` lies there if some `brings(l, v, d)` holds and `d` is a part of the other stakes that
+the books count beside this one. One that could lie there, but doesn't in this memory, gives no way.
+The proof leaves out places for atomic steps, whose number or pointer leads to nothing.
 
 A claim that leads to some type is taken to be
 
 - *shared*, so that several may own one value, unless its state implements `foundation::corp::Sole`.
-  Its proof is that no other stake that is valid together with this one has a way to the value;
+  Its proof is about every memory that the books accept with this stake, a stake `y` of other claims
+  and the rest, which holds the deposits. No value has a way from both. If this stake has a way to
+  a value, nobody gets at the value with `y`: it allows no access to the value's first byte
+  (`corp.apart`), or the books accept another memory with `y` that doesn't have the value there. And if this stake owns a
+  location where a deposit that owns something may lie, `y` allows no access to that location,
+  whether a deposit lies there or not;
 - *open*, so that the value may change while it is lent with `&`, unless its Corp is `Exact`
-  (`corp.send`) or its state implements `foundation::corp::Still`. The proof of that one is that the
-  value is the same in every memory that the books accept with the state's stake.
+  (`corp.send`) or its state implements `foundation::corp::Still`. The proof of that one is that if
+  the stake has a way to a value in one memory that the books accept with it, every memory that they
+  accept with it has the same value there.
 
 A permission that has a claim to memory as a part is no more than its parts here. Any other
 permission leads to each of its type arguments, neither shared nor open, since only trusted code
@@ -454,8 +462,9 @@ enum Msg { Subscribe(Sender<Msg>) }                              // a sender own
 struct Child { parent: Weak<Mutex<Parent>> }                     // nor does a `Weak` own a parent
 ```
 
-So a value that must not be lost is never lost in a circle, and a store into a shared place needs
-no proof of it (`corp.owns`).
+So a value that must not be lost is never lost in a circle. A store into a place that others own
+needs no proof of it if no way at all leads from the stored type back to itself, not even one that
+this rule accepts (`corp.owns`).
 
 r[types.owner.hidden]
 A hidden type of a trait value may lead to no shared or open claim, unless its bounds include
