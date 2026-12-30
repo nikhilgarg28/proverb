@@ -1,6 +1,6 @@
 # RFC 0218: a name in logic is its model
 
-- **Status:** draft
+- **Status:** proposed
 - **Issue:** issues/capture-in-logic.md
 - **Supersedes:** none
 
