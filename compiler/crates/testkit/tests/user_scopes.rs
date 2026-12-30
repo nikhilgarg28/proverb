@@ -309,7 +309,7 @@ fn what_names_a_key_stays_in_its_block() {
 fn a_result_is_at_the_key_it_returns() {
     accepted(&with(
         KEYS,
-        "fn f<S: Scope>(l: &S) -> (k: S::Key, x: S::Inside<{k}>) { using<j> l as x { (j, x) } }",
+        "fn f<S: Scope>(l: &S) -> (k: S::Key, x: S::Inside<{k}>) needs(&S::Needs, &mut S::NeedsMut, &mut S::Holds) { using<j> l as x { (j, x) } }",
     ));
     rejected(
         &with(

@@ -113,7 +113,8 @@ fn generic_union_matches_in_a_premise_and_a_body() {
 fn generic_scope() {
     accepted(
         "use std::lifetime::Scope;
-        fn within<S: Scope>(s: &S, n: u32) -> u32 { using s as _x { n } }",
+        fn within<S: Scope>(s: &S, n: u32) -> u32
+        needs(&S::Needs, &mut S::NeedsMut, &mut S::Holds) { using s as _x { n } }",
     );
 }
 

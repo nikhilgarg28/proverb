@@ -9,7 +9,7 @@
 use crate::codes;
 use crate::count::NoCount;
 use crate::exposure::{Use, implementor};
-use crate::queries::{ScopeEntry, ScopeKind};
+use crate::queries::{ScopeEntry, ScopeKind, ScopePerms};
 use crate::{closure_inputs, takes_closure};
 use proverb_typed::SizeMember;
 
@@ -6712,6 +6712,22 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let insides: Vec<Ty> = entries.iter().map(|e| e.inside).collect();
         let nested: Option<Vec<CallImpl>> = entries.iter_mut().map(|e| e.evidence.take()).collect();
         let insides = self.tys.mk_list(&insides);
+        let perms: Vec<ScopePerms> = entries.iter().map(|e| e.perms).collect();
+        let mut all = |of: fn(&ScopePerms) -> Option<Ty>| {
+            let each: Option<Vec<Ty>> = perms.iter().map(of).collect();
+            each.map(|each| {
+                let each = self.tys.mk_list(&each);
+                self.tys.mk(Kind::Tuple(each))
+            })
+        };
+        let body = all(|p| p.body);
+        let (Some(needs), Some(needs_mut), Some(holds)) = (
+            all(|p| Some(p.needs)),
+            all(|p| Some(p.needs_mut)),
+            all(|p| Some(p.holds)),
+        ) else {
+            return Ok(None);
+        };
         let interface = (self.cx.reader.resolved().world).lang_item(kind.item());
         let evidence = interface
             .zip(nested)
@@ -6726,6 +6742,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
         Ok(entries.into_iter().next().map(|first| ScopeEntry {
             inside: self.tys.mk(Kind::Tuple(insides)),
             evidence,
+            perms: ScopePerms {
+                needs,
+                needs_mut,
+                holds,
+                body,
+            },
             ..first
         }))
     }
