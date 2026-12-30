@@ -1573,6 +1573,7 @@ pub(crate) struct CheckedBody {
     names: Vec<Identity>,
     arena: Interner,
     exprs: Vec<(u32, Ty)>,
+    source_projections: Vec<(u32, Ty)>,
     pats: Vec<(u32, Ty)>,
     scopes: Vec<(u32, ScopeEntry)>,
     locals: Vec<(u32, BodyLocal)>,
@@ -1684,6 +1685,10 @@ pub(crate) fn encode_body(
     };
     let mut ty = |ty| import_type(&mut arena, from, ty, &mut memo);
     let exprs = sorted(&body.exprs)
+        .into_iter()
+        .map(|(&index, &value)| Some((node(index)?, ty(value))))
+        .collect::<Option<_>>()?;
+    let source_projections = sorted(&body.source_projections)
         .into_iter()
         .map(|(&index, &value)| Some((node(index)?, ty(value))))
         .collect::<Option<_>>()?;
@@ -1917,6 +1922,7 @@ pub(crate) fn encode_body(
         names: naming.into_inner().table,
         arena,
         exprs,
+        source_projections,
         pats,
         scopes,
         locals,
@@ -1961,6 +1967,7 @@ pub(crate) fn decode_body(
         names,
         mut arena,
         exprs,
+        source_projections,
         pats,
         scopes,
         locals,
@@ -2024,6 +2031,10 @@ pub(crate) fn decode_body(
             .then(|| import_type(&mut into, from, value, &mut memo))
     };
     let exprs = exprs
+        .into_iter()
+        .map(|(index, value)| Some((node(index)?, ty(value)?)))
+        .collect::<Option<_>>()?;
+    let source_projections = source_projections
         .into_iter()
         .map(|(index, value)| Some((node(index)?, ty(value)?)))
         .collect::<Option<_>>()?;
@@ -2172,6 +2183,7 @@ pub(crate) fn decode_body(
     let body = Some(Body {
         local: into.into_local(),
         exprs,
+        source_projections,
         pats,
         scopes,
         locals,

@@ -2832,7 +2832,7 @@ impl<'a> Copies<'a> {
                     return self.at(open, e.value);
                 }
                 match self.i.kind(*parts.first()?) {
-                    Kind::Param(_) | Kind::Associated(..) => Some(false),
+                    Kind::Param(_) | Kind::Opaque(..) | Kind::Associated(..) => Some(false),
                     _ => None,
                 }
             }

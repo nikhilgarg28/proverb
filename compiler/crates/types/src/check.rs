@@ -553,6 +553,9 @@ pub enum BuiltinOp {
 pub struct Body {
     pub local: Interner,
     pub exprs: FastMap<u32, Ty>,
+    /// A projection before choosing its private representation. Ownership
+    /// checks must still use the public bounds of the receiver.
+    pub source_projections: FastMap<u32, Ty>,
     /// What each pattern takes apart.
     pub pats: FastMap<u32, Ty>,
     pub locals: FastMap<u32, BodyLocal>,
@@ -5296,6 +5299,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         self.diags.extend(held);
         self.diags.sort_by_key(|(_, d)| d.primary.span.start);
         let mut scopes = FastMap::default();
+        let mut source_projections = FastMap::default();
         let body = self.cx.locals.then(|| {
             // Only after source selection may a bound expose its representation.
             if !let_hidden.is_empty() || !self.cx.sigs.hidden.is_empty() {
@@ -5361,6 +5365,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 .map(|(n, t)| {
                     let mut ty = self.final_type(t);
                     if matches!(self.tys.kind(ty), Kind::Associated(..)) {
+                        source_projections.insert(n, ty);
                         ty = self.represented_receiver(ty, &let_hidden);
                     }
                     if matches!(self.tys.kind(ty), Kind::Associated(..))
@@ -5401,6 +5406,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 .map(|(d, l)| {
                     let mut ty = self.final_type(l.ty);
                     if matches!(self.kind(ty), Kind::Associated(..)) {
+                        source_projections.insert(d, ty);
                         ty = self.represented_receiver(ty, &let_hidden);
                     }
                     (
@@ -5439,6 +5445,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             exposure: self.exposure,
             body: body.map(|(exprs, pats, locals, calls)| Body {
                 local: self.tys.into_local(),
+                source_projections,
                 exprs,
                 pats,
                 locals,

@@ -425,6 +425,26 @@ fn some_proofs_use_public_facts_and_abstract_snapshots() {
                 "let b=same(a); let x=W {v:a}; let y=W {v:b}; prove!(x === y);",
                 true,
             ),
+            ("let p=(a,1u32); prove!(p === p);", true),
+            ("let w=M {v:a,n:1}; need(&w,&w,_);", true),
+            ("let p=Some(a); prove!(p === p);", true),
+            (
+                "let b=same(a); let p=(a,1u32); let q=(b,1u32); prove!(p === q);",
+                true,
+            ),
+            (
+                "let b=same(a); prove!(forall |k:Nat| k === k ==> b === a);",
+                true,
+            ),
+            (
+                "let b=mk(); let s=snap!(a); let t=snap!(b); prove!(s === t);",
+                false,
+            ),
+            ("let (x,y)=pair(); prove!(x === y);", false),
+            (
+                "let b=mk(); let p=(a,1u32); let q=(b,1u32); prove!(p === q);",
+                false,
+            ),
             ("let x=(); prove!(a === a && x === ());", true),
             ("let b=mk(); need(&a,&b,_);", false),
             ("let b=mk(); let h: @(a === b) = _;", false),
@@ -441,6 +461,8 @@ fn mk() -> Some<|S: Copy| -> S> {{ {hidden} }}
 fn same<T: Copy>(x: T) -> (r: T) gives(@(r === x)) {{ x }}
 fn need<T>(x: &T, y: &T, _h: @(x === y)) {{}}
 struct W<T> {{v:T}}
+struct M<T> {{v:T,n:u32}}
+fn pair() -> Some<|S: Copy| -> (S,S)> {{ ({hidden},{hidden}) }}
 logic fn id<T: Logical + Copy>(x:T)->T {{x}}
 fn f(n:u32) {{let a=mk(); {body} }}
 fn main() {{}}
@@ -521,4 +543,94 @@ fn main() {}
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
+}
+
+#[test]
+fn opaque_enum_ownership_follows_the_active_variant() {
+    let w = Workspace::new();
+    for hidden in ["1u32", "Lin { n: 1 }"] {
+        for (body, code) in [
+            (
+                "let x = Slot::Full(make()); match x { Slot::Full(v) => v.end(), Slot::Empty => {} }",
+                "",
+            ),
+            (
+                "let x = Slot::Full(make()); if let Slot::Full(v) = x { v.end(); }",
+                "",
+            ),
+            (
+                "let v: Some<|S: Show + ?Discard| -> S> = make(); let x = Slot::Full(v); match x { Slot::Full(a) => a.end(), Slot::Empty => {} }",
+                "",
+            ),
+            (
+                "let x = Flag::Full(make()); match x { Flag::Full(v) => v.end(), Flag::Other(n) => {} }",
+                "",
+            ),
+            (
+                "let x = Slot::Full(make()); match x { Slot::Full(_) => {}, Slot::Empty => {} }",
+                "P0311",
+            ),
+            (
+                "let x = Outer { a: L { v: make(), n: 1 }, n: 2 }; if c { let p = x.a; stop(p.v); } else { stop(x.a.v); }",
+                "P0305",
+            ),
+            (
+                "let x = Outer { a: L { v: make(), n: 1 }, n: 2 }; if c { stop(x.a.v); } else { stop(x.a.v); }",
+                "",
+            ),
+        ] {
+            w.write(
+                "main.prvb",
+                format!(
+                    "
+trait Show {{ fn end(self); }}
+impl Show for u32 {{ fn end(self) {{}} }}
+#[derive(!Discard)]
+struct Lin {{ n: u32 }}
+impl Show for Lin {{ fn end(self) {{ let Lin {{ n }} = self; }} }}
+struct L<T: ?Discard> {{ v: T, n: u32 }}
+struct Outer<T: ?Discard> {{ a: L<T>, n: u32 }}
+enum Slot<T: ?Discard> {{ Full(T), Empty }}
+enum Flag<T: ?Discard> {{ Full(T), Other(u32) }}
+fn make() -> Some<|S: Show + ?Discard| -> S> {{ {hidden} }}
+fn stop<T: Show + ?Discard>(t: T) {{ t.end() }}
+fn test(c: bool) {{ {body} }}
+fn main() {{}}"
+                ),
+            );
+            let out = w.run(&["check", "main.prvb"]);
+            let err = String::from_utf8_lossy(&out.stderr);
+            assert!(
+                out.status.success() == code.is_empty()
+                    && err.contains(code)
+                    && !err.contains("P09"),
+                "{hidden}, {body}: {err}"
+            );
+        }
+    }
+}
+
+#[test]
+fn associated_copy_requires_a_public_promise() {
+    let w = Workspace::new();
+    for (bound, ok) in [("Peek", false), ("Peek + Copy", true)] {
+        w.write(
+            "main.prvb",
+            format!(
+                "
+trait Peek {{ fn tag(&self) -> u32; }}
+impl Peek for u32 {{ fn tag(&self) -> u32 {{ self }} }}
+trait Mk {{ type Out: {bound}; fn mk(self) -> Self::Out; }}
+impl Mk for u32 {{ type Out = u32; fn mk(self) -> u32 {{ self }} }}
+fn h0() -> Some<|S: Mk| -> S> {{ 3u32 }}
+fn main() -> u32 {{ let m = h0().mk(); let _k = m; m.tag() }}"
+            ),
+        );
+        let out = w.run(&["check", "main.prvb"]);
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            out.status.success() == ok && (ok || err.contains("P0310")),
+            "{bound}: {err}"
+        );
+    }
 }

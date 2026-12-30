@@ -13388,6 +13388,27 @@ impl<'a> Body<'a> {
             {
                 return Err(self.unconsumed_linear());
             }
+            // An open product must have the same remaining fields on
+            // every path, even when its witness happens to be plain.
+            if self.opaque_linear.contains_key(x)
+                && !flow.open.contains_key(x)
+                && arrivals
+                    .iter()
+                    .any(|a| a.open.get(x).is_some_and(|o| !all_there(o)))
+            {
+                return Err(Unsupported {
+                    node: self.at,
+                    construct: "inconsistent partial moves".into(),
+                    diagnostic: Some(SourceError {
+                        file: self.tys.d.file,
+                        code: crate::codes::MOVED_ON_ONE_PATH.0,
+                        message: SourceMessage::Plain("the paths reaching this point disagree about which values have been moved"),
+                        help: "Move the same values on every path, or replace them before the paths meet.".into(),
+                    }),
+                    internal: false,
+                    file: None,
+                });
+            }
         }
         Ok(flow)
     }
@@ -16149,20 +16170,31 @@ impl<'a> Body<'a> {
         if r.is_ok()
             && !self.ended()
             && let Some(p) = hidden
-            && let Some(t) = self.place_snapshot(&p)
-            && let Ok(snap) = self.tys.snapshot_type(e.node, e.ty)
-            && let Ok(model) = self.tys.model_type(e.node, e.ty)
+        {
+            self.record_opaque(e.node, e.ty, &p);
+        }
+        self.leaving = leaving;
+        self.at = outer;
+        r
+    }
+
+    /// Keep the source abstraction on each newly bound witness, including
+    /// parts extracted by a pattern from a compound return value.
+    fn record_opaque(&mut self, node: t::NodeId, ty: t::TyId, place: &c::Place) {
+        if let Some(t) = self.place_snapshot(place)
+            && let Ok(snap) = self.tys.snapshot_type(node, ty)
+            && let Ok(model) = self.tys.model_type(node, ty)
         {
             let value = self.id(&t);
-            let ty = self.id(&snap);
+            let snapshot = self.id(&snap);
             let x = self.fresh("opaque");
             self.push(Frame::LetE {
                 x: x.clone(),
-                ty: search::entry(self.st, ty),
+                ty: search::entry(self.st, snapshot),
                 value,
             });
             if snap != model
-                && let Ok(image) = self.tys.model_of(e.node, e.ty, t)
+                && let Ok(image) = self.tys.model_of(node, ty, t)
             {
                 let value = self.id(&image);
                 let ty = self.id(&model);
@@ -16173,9 +16205,6 @@ impl<'a> Body<'a> {
                 });
             }
         }
-        self.leaving = leaving;
-        self.at = outer;
-        r
     }
 
     /// Declare, where the form at `form` stands, the locals of what it hands
@@ -22202,7 +22231,10 @@ impl<'a> Body<'a> {
                             });
                     plans.push((v, *n, binds, read));
                 }
-                let every = by_value && plans.iter().any(|p| p.3) && !self.plain(&ty);
+                // A plain representation may still own a linear witness.
+                // Consume the empty variant too when a sibling moves it.
+                let owes = matches!(&col.place, c::Place::Loc { x } if self.linear_left(x, &[]));
+                let every = by_value && plans.iter().any(|p| p.3) && (owes || !self.plain(&ty));
                 // Where no arm moves the value, a case on its place tests it
                 // and keeps it whole for what the arms bind
                 // (`core.check.case`).
@@ -22526,7 +22558,12 @@ impl<'a> Body<'a> {
             if declare {
                 self.declare(name.clone(), ty);
             }
-            self.write(c::Place::Loc { x: name }, r);
+            let dst = c::Place::Loc { x: name };
+            self.write(dst.clone(), r);
+            let local = &self.locals[x.0 as usize];
+            if self.source_use(local.node).is_some_and(|u| u.witness) {
+                self.record_opaque(local.node, local.ty, &dst);
+            }
             if consume {
                 self.push(Frame::Clear { p: place.clone() });
             }

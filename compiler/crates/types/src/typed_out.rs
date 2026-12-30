@@ -2147,6 +2147,11 @@ impl<'a> Emit<'a> {
                     paths.push(vec![]);
                 }
             }
+            // A projection through an opaque receiver may normalize to a
+            // Copy representation. Its public bounds still govern moves.
+            Kind::Associated(_, _, l, _) => {
+                self.opaque_paths(*self.view.list(l).first()?, args, active)?;
+            }
             Kind::Tuple(l) => {
                 let mut found = false;
                 for (i, &part) in self.view.list(l).iter().enumerate() {
@@ -2203,13 +2208,22 @@ impl<'a> Emit<'a> {
         Some(paths)
     }
 
+    fn source_type(&self, n: u32, ty: Ty) -> Ty {
+        self.body
+            .source_projections
+            .get(&n)
+            .copied()
+            .filter(|&src| self.opaque_paths(src, None, &mut vec![]).is_some())
+            .unwrap_or(ty)
+    }
+
     fn opaque_uses(&self) -> Vec<(t::NodeId, t::OpaqueUse)> {
         if self.sigs.hidden.is_empty() && self.body.let_hidden.is_empty() {
             return vec![];
         }
         let mut out = vec![];
         for (&n, l) in &self.body.locals {
-            if let Some(mut u) = self.opaque_use(l.ty) {
+            if let Some(mut u) = self.opaque_use(self.source_type(n, l.ty)) {
                 if !l.opaque_linear {
                     u.linear.clear();
                 }
@@ -2220,7 +2234,7 @@ impl<'a> Emit<'a> {
             }
         }
         for (&n, &ty) in &self.body.exprs {
-            if let Some(u) = self.opaque_use(ty) {
+            if let Some(u) = self.opaque_use(self.source_type(n, ty)) {
                 out.push((t::NodeId(n), u));
             }
         }
@@ -4392,7 +4406,7 @@ impl<'a> Emit<'a> {
         let Some(local) = self.body.locals.get(&name.index()).copied() else {
             return unsupported(name, "a binding the compiler could not type");
         };
-        if local.mode == Mode::Val && !self.is_copy(local.ty) {
+        if local.mode == Mode::Val && !self.is_copy(self.source_type(name.index(), local.ty)) {
             self.moves = true;
         }
         let id = self.declare(name, name.text(self.text), ty, local.mutable);
@@ -4950,7 +4964,7 @@ impl<'a> Emit<'a> {
             return Ok(e);
         }
         let ty = self.body.exprs.get(&n.index()).copied();
-        let copy = ty.is_some_and(|ty| self.is_copy(ty));
+        let copy = ty.is_some_and(|ty| self.is_copy(self.source_type(n.index(), ty)));
         Ok(t::Expr {
             node: e.node,
             ty: e.ty,
@@ -5158,7 +5172,7 @@ impl<'a> Emit<'a> {
             .body
             .exprs
             .get(&n.index())
-            .is_some_and(|&ty| self.is_copy(ty));
+            .is_some_and(|&ty| self.is_copy(self.source_type(n.index(), ty)));
         Ok(t::ExprKind::FreshField {
             mode: if copy {
                 t::UseMode::Copy

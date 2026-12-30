@@ -636,6 +636,7 @@ struct AbstractSnapshots {
     types: Vec<(Tm, Tm)>,
     images: Vec<(Tm, Tm)>,
     values: Vec<Sym>,
+    projections: Vec<Tm>,
     back: Vec<(Sym, Tm)>,
 }
 
@@ -680,11 +681,12 @@ impl AbstractSnapshots {
             };
             let image = name.ends_with(".model");
             if !image {
-                let View::Var { x } = st.tm_view(*value) else {
-                    continue;
-                };
-                out.values.push(x);
-                sources.push((name.as_str(), *value));
+                match st.tm_view(*value) {
+                    View::Var { x } => out.values.push(x),
+                    View::Field { .. } => out.projections.push(*value),
+                    _ => continue,
+                }
+                sources.push((name.as_str(), *value, concrete));
             }
             let abstract_ty = match out.types.iter().find(|(t, _)| *t == concrete) {
                 Some((_, t)) => *t,
@@ -695,27 +697,58 @@ impl AbstractSnapshots {
                     t
                 }
             };
+            // A destructuring pattern may bind a projection of the call's
+            // snapshot. Quantify the field, keeping its siblings independent.
+            if !image
+                && out.projections.contains(value)
+                && !out.images.iter().any(|(v, _)| v == value)
+            {
+                let x = out.parameter(st, *value, abstract_ty);
+                out.images.push((*value, x));
+            }
             if image && !out.images.iter().any(|(v, _)| v == value) {
                 let root = terms::subst(st, *value, &aliases);
-                let x = match out.images.iter().find(|(v, _)| *v == root) {
-                    Some((_, x)) => *x,
-                    None => {
-                        let x = out.parameter(st, root, abstract_ty);
-                        out.images.push((root, x));
-                        x
-                    }
-                };
-                out.images.push((*value, x));
-                // Generic contracts compose the conversion as a lambda.
-                // Its beta-reduced image denotes this same model value.
+                // Structural models use the same reader as a generic parameter.
+                // Keep that relation when a witness occurs inside a product or enum.
                 if let Some(source) = name.strip_suffix(".model")
-                    && let Some((_, t)) = sources.iter().find(|(n, _)| *n == source)
+                    && let Some(&(_, t, snap)) = sources.iter().find(|(n, ..)| *n == source)
+                    && let Some(&(_, domain)) = out.types.iter().find(|(ty, _)| *ty == snap)
+                    && let View::Var { x } = st.tm_view(domain)
                 {
-                    out.images.push((mk::model(st, *t, concrete), x));
+                    let reader = c::kernel::model_fn_name(st.name(x));
+                    if !out.scope.iter().any(|(n, _)| *n == reader) {
+                        let ty = mk::pi(st, domain, abstract_ty);
+                        let arg = mk::bound(st, 0);
+                        let body = replace(st, *value, &|_, _| false, &mut |_, part, _| {
+                            (part == t).then_some(arg)
+                        });
+                        let f = mk::lam(st, snap, body);
+                        out.scope.push((reader.clone(), prop(ty)));
+                        out.back.push((st.sym(&reader), f));
+                    }
+                    let f = mk::var(st, &reader);
+                    let v = terms::subst(st, t, &aliases);
+                    let v = out.images.iter().find(|(p, _)| *p == v).map_or(v, |p| p.1);
+                    let x = mk::app(st, f, v);
+                    out.images.push((root, x));
+                    out.images.push((*value, x));
+                    out.images.push((mk::model(st, t, concrete), x));
                 }
             }
         }
-        if out.values.is_empty() || !out.depends(st, prop_of(goal)?) {
+        // A named snapshot (including a chain of local definitions)
+        // still depends on its witness even when the goal mentions only
+        // the alias. Definitions appear after their dependencies.
+        for (name, ty) in l {
+            if let L::Defined { value, .. } = ty
+                && !name.starts_with("$opaque")
+                && out.depends(st, *value)
+            {
+                out.values.push(st.sym(name));
+            }
+        }
+        if (out.values.is_empty() && out.projections.is_empty()) || !out.depends(st, prop_of(goal)?)
+        {
             return None;
         }
         for (x, t) in l {
@@ -730,10 +763,34 @@ impl AbstractSnapshots {
 
     fn depends(&self, st: &Store, t: Tm) -> bool {
         terms::any_var(st, t, &|v| self.values.iter().any(|x| st.name(*x) == v))
+            || (!self.projections.is_empty() && any(st, t, &mut |u| self.projections.contains(&u)))
     }
 
     fn term(&self, st: &mut Store, t: Tm) -> Tm {
         replace(st, t, &|_, _| false, &mut |st, part, _| {
+            // Quantified public types and closed arguments (including
+            // integer literals) can coincide with the hidden representation.
+            if let View::Pi { domain, body } = st.tm_view(part) {
+                let domain = if self.depends(st, domain) {
+                    self.term(st, domain)
+                } else {
+                    domain
+                };
+                let body = self.term(st, body);
+                return Some(mk::pi(st, domain, body));
+            }
+            if let Some([_, a, b]) = mk::args_of(st, part, "Eq")
+                && let Some((r, x)) = self.tuple_model(st, a)
+                && let Some((_, y)) = self.tuple_model(st, b)
+            {
+                return Some(tm!(st,["Eq" @[1] r x y]));
+            }
+            if let View::App { .. } = st.tm_view(part)
+                && !self.depends(st, part)
+                && spine(st, part).is_some_and(|(h, _, _)| h == "PSigma.mk")
+            {
+                return Some(part);
+            }
             // Do not change unrelated propositions in the same context.
             if matches!(st.tm_view(part), View::App { .. }) {
                 if !self.depends(st, part) && spine(st, part).is_some_and(|(h, _, _)| h == "Eq") {
@@ -750,6 +807,51 @@ impl AbstractSnapshots {
                 .find(|(a, _)| *a == part)
                 .map(|(_, b)| *b)
         })
+    }
+
+    // Unlike named model types, tuple types spell out every field.
+    // Generalize each field with its value, leaving public siblings alone.
+    fn tuple_model(&self, st: &mut Store, t: Tm) -> Option<(Tm, Tm)> {
+        let t = beta_head(st, t);
+        let View::Model { t, r } = st.tm_view(t) else {
+            return None;
+        };
+        let View::Record { s, values } = st.tm_view(t) else {
+            return None;
+        };
+        let View::ShapeTy { s: rs } = st.tm_view(r) else {
+            return None;
+        };
+        let ShapeView::Record { name, fields } = st.shape_view(s) else {
+            return None;
+        };
+        let ShapeView::Record { fields: models, .. } = st.shape_view(rs) else {
+            return None;
+        };
+        if st.name(name) != "()" {
+            return None;
+        }
+        let mut fields = mk::parts_named(st, fields);
+        let mut models = mk::parts_named(st, models);
+        let mut values = st.tms_items(values).to_vec();
+        for ((v, (_, s)), (_, r)) in values.iter_mut().zip(&mut fields).zip(&mut models) {
+            if self.depends(st, *v) {
+                *v = self.term(st, *v);
+                for shape in [s, r] {
+                    let ty = field_type(st, *shape);
+                    let ty = self.term(st, ty);
+                    *shape = match st.tm_view(ty) {
+                        View::ShapeTy { s } => s,
+                        _ => mk::scalar(st, ty),
+                    };
+                }
+            }
+        }
+        let s = mk::record_shape(st, "()", &fields);
+        let rs = mk::record_shape(st, "()", &models);
+        let r = mk::shape_ty(st, rs);
+        let v = mk::record(st, s, &values);
+        Some((r, mk::model(st, v, r)))
     }
 
     fn generalize(&self, st: &mut Store, t: &c::LogicalTy, hidden: bool) -> c::LogicalTy {
