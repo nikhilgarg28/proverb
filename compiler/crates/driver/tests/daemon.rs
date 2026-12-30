@@ -226,7 +226,7 @@ fn a_program_runs_as_the_command_and_not_in_the_daemon() {
         ("--aot", executable.to_str().unwrap()),
     ] {
         // Only there does a program run from memory.
-        if code == "--jit" && !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        if code == "--jit" && !cfg!(jit) {
             continue;
         }
         let mut command = w.start(&["run", code]);
