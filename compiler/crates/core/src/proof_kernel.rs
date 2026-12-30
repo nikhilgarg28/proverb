@@ -784,12 +784,16 @@ impl Kernel {
             return f;
         }
         let i = self.store.call(f, args);
+        self.fill_call(i, f, args);
+        i
+    }
+
+    fn fill_call(&mut self, i: Id, f: Id, args: &[Id]) {
         if !self.taken(i) {
             let of = |&id: &Id| self.needs(id);
             let needs = args.iter().map(of).fold(self.needs(f), Needs::and);
             self.fill_needs(i, needs);
         }
-        i
     }
     /// Fill the tables of `i`, a node whose head is `n` and whose parts the
     /// kernel has taken in.
@@ -929,14 +933,21 @@ impl Kernel {
                 return Ok(self.constant_at(name, levels));
             }
             View::App { r#fn, args } => {
-                let mut same = true;
-                let read = self.map_call(r#fn, args, |k, part| {
-                    let read = k.take_node(context, part, rewritten)?;
-                    same &= read == part;
-                    Ok(read)
-                })?;
-                debug_assert!(same == (read == id));
-                return Ok(read);
+                let f = child(r#fn)?;
+                let mut same = f == r#fn;
+                let mut args = self.store.args(args);
+                for arg in &mut args {
+                    let read = self.take_node(context, *arg, rewritten)?;
+                    same &= read == *arg;
+                    *arg = read;
+                }
+                // Check every part, but only intern another call if
+                // canonicalizing a numeral changed one of those parts.
+                if !same || f.kind() == tag::APP || args.is_empty() {
+                    return Ok(self.apps(f, &args));
+                }
+                self.fill_call(id, f, &args);
+                return Ok(id);
             }
             View::Lam { domain, body } => Node::Lam(child(domain)?, child(body)?),
             View::Pi { domain, body } => Node::Pi(child(domain)?, child(body)?),
@@ -5292,6 +5303,22 @@ mod take_tests {
                 .with_store(&mut right, |e| e.take_here(|_| Ok(invalid)))
                 .unwrap_err();
             assert!(err.contains("Unknown"), "{err}");
+        }
+    }
+
+    #[test]
+    fn a_stored_call_keeps_the_binders_of_all_its_arguments() {
+        let mut k = Kernel::default();
+        let add = k.store.constant("Nat.add", &[]);
+        let outer = k.store.bound(2);
+        let inner = k.store.bound(0);
+        for args in [[outer, inner], [inner, outer]] {
+            let app = k.store.call(add, &args);
+            for _ in 0..2 {
+                let error = k.take(&Context::default(), app).unwrap_err();
+                assert_eq!(error, "unbound logical variable");
+                assert_eq!(k.binders(app), 3);
+            }
         }
     }
 
