@@ -3,7 +3,57 @@
 What changed in the specification and why. The specification itself states
 only the current rules; the history lives here.
 
+## 2026-12-30
+
+### Equal terms are the same to a hole (RFC 0201, accepted)
+
+- Where the facts make two terms equal, `_` treats them as the same term everywhere: from `i === j` and `v[i] < 7`
+  it proves `v[j] < 7` (`logic.hole.equal`). Definitions stay closed, and `forall` facts are left alone.
+
+## 2026-12-29
+
+### The permissions of threads and fibers need no import (RFC 0192, accepted)
+
+- `Spawn`, `Suspend`, `Deadlock` and `Schedule` are used without an import, like `Abort`, `Heap` and `Globals`
+  (`mod.prelude`).
+
+### One boundary for every other language (RFC 0115, accepted, being built)
+
+- Foreign declarations are written `import c "header.h" { .. }`, and `use` is for Proverb modules only (`mod.import`).
+- Borrows, slices, `Box`, foreign objects (`Foreign<T>`), `&CStr`, `Option`, `Result` and callbacks cross in both
+  directions, besides plain values. Exported functions may borrow or take the roots they need
+  ([chapter 115](spec/115-proposed-foreign-boundary.md)).
+- What a foreign caller and a foreign function promise is written out (`foreign.caller`, `foreign.frame`), and the trust
+  report lists it. A foreign object stays on its thread unless its declaration claims otherwise.
+- Ordinary code may call an `extern fn` pointer (`trust.abi.call`).
+
+## 2026-12-27
+
+### Four more steps for claims (RFC 0174, accepted)
+
+- A claim to nothing can be made and given up, an exchange may use a claim that is only lent, and a lent claim to a state
+  lends its stake (`corp.trait`, `corp.claim`, `env.birth`). Authors of types such as `Arc` need these.
+- On x86-64, a fence for the compiler alone keeps a `Relaxed` read before later stores (`trusted.atomics`).
+
 ## 2026-12-26
+
+### Which logic bodies proofs see (RFC 0063, accepted, being built)
+
+- `open logic fn` lets callers rely on the function's body: proof search reads a call as the body, and `unfold!` opens
+  it from anywhere (`logic.fn.open`, `logic.search.bodies`). In a trait, the trait decides it.
+- `Index::in_bounds` is open, so `v[i]` is proved from what the container says its bound is, and a write to one index
+  keeps the others in bounds (`ops.index.bound`).
+
+### Asm code for RISC-V (RFC 0172, accepted)
+
+- Asm code can be written for 64-bit RISC-V, `asm riscv64 [a0 = x] { .. }`, with the names of the calling convention.
+  There are no flags, an address has no index, and loads and stores ask for alignment (`asm.arch`, `asm.reg`,
+  `asm.mem.address`). An assembler that writes one line as two instructions is ruled out (`asm.exact`).
+
+### How a waiting fiber keeps its memory (RFC 0175, accepted)
+
+A function that may wait is cut into pieces, one after each call that may wait, and keeps what it still needs in the fiber's own block. A
+waiting fiber then holds only that, and `std::fiber` can exist on every target. Nothing changes in the source language. Not built.
 
 ### Only a test proves a CPU feature (RFC 0171, accepted)
 
@@ -23,11 +73,11 @@ only the current rules; the history lives here.
 - A generic type that derives `Copy` is `Copy` where its fields are (`types.class.copy.param`), so an `Option<u32>`
   can be used twice ([chapter 162](spec/162-proposed-copy-for-generic-types.md)).
 
-### Generic code works at `Heap` (RFC 0159, accepted, not built)
+### Generic code works at `Heap` (RFC 0159, accepted)
 
 - A definition is checked once and works for types that hold typed memory's records, such as `Heap`'s stakes
   (`logic.level`). Type parameters of types, and those bounded by `Logical`, take them (`logic.level.param`).
-- Any other type parameter takes ordinary types, and P0336 says so ([chapter 159](spec/159-proposed-type-levels.md)).
+- Any other type parameter takes ordinary types, and P0336 says so ([chapter 5](spec/05-logic.md) and [chapter 13](spec/13-core.md)).
 
 ### Forms of operands in asm code (RFC 0169, accepted, not built)
 
@@ -716,6 +766,20 @@ on main through the landing steps.
   `False`. The owner accepted the RFC on 2026-12-13.
 
 ## 2026-12-12
+
+### `Some`, the static trait value type (RFC 0066)
+
+- `gen.some.*` (new, chapter 23): `Some<|S: B| -> Body>` hides a type
+  where a function's parameter, result or `let` type says so. A result
+  hides one type per function and generic arguments; a parameter is an
+  anonymous type parameter; a `let` has its own opaque type. Hiding is
+  implicit, there is no constructor, and a `Some` has no run-time
+  representation. A compile-time-only function hides a type per call,
+  and in it the opaque type of a `let` or call does not leave its block.
+  The type checker enforces opacity; the core sees hidden types.
+- `syntax.any.type` and `mod.prelude` (revised): `Some` is declared in
+  `std::any`, is in the prelude, and takes the binder form.
+- The owner accepted the RFC on PR #196.
 
 ### Numerals as values of bounded integer types ([RFC 0068](design/rfcs/0068-bounded-integer-numerals.md))
 

@@ -68,7 +68,9 @@ inductive Code (names : Nat → Nat) (den : Nat → List Nat → List Arg → Ty
   | named {Γ as} (n : Nat) (ns : List Nat) (hn : ns.length = names n)
       (h : n ≠ ExactHead.tuple.number ∧ n ≠ ExactHead.logical.number ∧ n ≠ ExactHead.proof.number)
       (c : Code names den .args Γ as) : Code names den .type Γ (fun γ => den n ns (as γ))
-  | logical {Γ} (A : Type) : Code names den .type Γ (fun _ => A)
+  /-- A type of the logic. `form` says which one it is where `A` does not
+  (`core.type.logical`), and nothing is asked of it. -/
+  | logical {Γ} (A : Type) (form : ExactType) : Code names den .type Γ (fun _ => A)
   | tuple {Γ D} (c : Code names den .parts Γ D) : Code names den .type Γ D
   | nil {Γ} : Code names den .args Γ (fun _ => [])
   | typeArg {Γ D as} (t : Code names den .type Γ D) (c : Code names den .args Γ as) :
@@ -93,7 +95,8 @@ inductive Code (names : Nat → Nat) (den : Nat → List Nat → List Arg → Ty
 /-- What `exactTerm` gives: a type's exact type, and those of a list. -/
 def Code.exact {names den} : {t : Tag} → {Γ : Type} → {D : Γ → t.Of} → Code names den t Γ D → t.Exact
   | _, _, _, .named n ns _ _ c => (ns.map ExactType.name ++ c.exact).foldl .apply (.name n)
-  | _, _, _, .logical A => .apply (.name ExactHead.logical.number) (.value A (fun _ => PUnit) (fun _ => ⟨⟩))
+  | _, _, _, .logical A form =>
+    .apply (.apply (.name ExactHead.logical.number) (.value A (fun _ => PUnit) (fun _ => ⟨⟩))) form
   | _, _, _, .tuple c => c.exact.foldl .apply (.name ExactHead.tuple.number)
   | _, _, _, .nil | _, _, _, .done => []
   | _, _, _, .typeArg t c => t.exact :: c.exact
@@ -126,7 +129,7 @@ theorem Code.exact_ne {names den} {Γ : Type} {D : Γ → Type} (c : Code names 
     rcases xs.eq_nil_or_concat with rfl | ⟨xs, x, rfl⟩ <;> simp
   cases c with
   | named n ns hn h => exact ⟨fun e => key _ _ e, fun x e => h.2.2 (applied_inj (ys := [x]) e).1⟩
-  | logical => exact ⟨by simp [exact], fun x e => absurd (applied_inj (xs := [_]) (ys := [x]) e).1 (by decide)⟩
+  | logical => exact ⟨by simp [exact], fun x e => absurd (applied_inj (xs := [_, _]) (ys := [x]) e).1 (by decide)⟩
   | tuple => exact ⟨fun e => key _ _ e, fun x e => absurd (applied_inj (ys := [x]) e).1 (by decide)⟩
 
 /-- Two types with one exact type are one type, at every value of the parts
@@ -141,19 +144,19 @@ theorem Code.exact_inj {names den t Γ D} (c : Code names den t Γ D) :
       obtain ⟨rfl, e'⟩ := applied_inj e
       obtain ⟨e1, e2⟩ := List.append_inj e' (by simp [hn, hn'])
       rw [ih c' e2, (List.map_inj_right (by simp)).1 e1]
-    | logical A => exact absurd (applied_inj (ys := [_]) e).1 h.2.1
+    | logical A form => exact absurd (applied_inj (ys := [_, _]) e).1 h.2.1
     | tuple c' => exact absurd (applied_inj e).1 h.1
-  | logical A =>
+  | logical A form =>
     intro D' c' e
     cases c' with
-    | named n' ns' hn' h' c' => exact absurd (applied_inj (xs := [_]) e).1.symm h'.2.1
-    | logical A' => simp only [Code.exact, ExactType.apply.injEq, ExactType.value.injEq] at e; simp_all
-    | tuple c' => exact absurd (applied_inj (xs := [_]) e).1 (by decide)
+    | named n' ns' hn' h' c' => exact absurd (applied_inj (xs := [_, _]) e).1.symm h'.2.1
+    | logical A' form' => simp only [Code.exact, ExactType.apply.injEq, ExactType.value.injEq] at e; simp_all
+    | tuple c' => exact absurd (applied_inj (xs := [_, _]) e).1 (by decide)
   | tuple c ih =>
     intro D' c' e
     cases c' with
     | named n' ns' hn' h' c' => exact absurd (applied_inj e).1.symm h'.1
-    | logical A => exact absurd (applied_inj (ys := [_]) e).1 (by decide)
+    | logical A form => exact absurd (applied_inj (ys := [_, _]) e).1 (by decide)
     | tuple c' => exact ih c' (applied_inj e).2
   | nil | done => intro D' c' e; cases c' <;> first | rfl | simp [Code.exact] at e
   | typeArg t c iht ih =>

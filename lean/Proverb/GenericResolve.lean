@@ -49,7 +49,9 @@ partial def matchType (parameters logical : List String) (pat value : Ty) (m : M
   | .fnPtr ps r, .fnPtr qs s => do
     if ps.map (·.1) != qs.map (·.1) then none else
       matchTypes parameters logical (r :: ps.map (·.2)) (s :: qs.map (·.2)) m
-  | .externFn ps r, .externFn qs s => matchTypes parameters logical (r::ps) (s::qs) m
+  | .externFn ps r, .externFn qs s => do
+    if ps.map (·.1) != qs.map (·.1) then none else
+      matchTypes parameters logical (r :: ps.map (·.2)) (s :: qs.map (·.2)) m
   | _,_ => if pat == value then some m else none
 partial def matchTypes (parameters logical : List String) (ps vs : List Ty) (m : Match) : Option Match :=
   match ps,vs with

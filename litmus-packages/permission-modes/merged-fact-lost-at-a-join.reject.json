@@ -13,6 +13,6 @@
   },
   "error": {
     "path": "app/main.prvb",
-    "contains": "live"
+    "contains": "cannot prove the condition required by this call"
   }
 }

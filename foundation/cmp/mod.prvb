@@ -8,7 +8,7 @@ use foundation::logical::{ModelOf, PartialEquiv, Equiv};
 // `a == b` calls `eq` and `a != b` calls `ne` (`ops.trait.compare`, RFC
 // 0037). `ne` is provided and is not overridden.
 #[attr(Lang { item: "cmp.partial_eq" })]
-pub trait PartialEq: Model where ModelOf<Self>: PartialEquiv {
+pub trait PartialEq: ?Send + Model where ModelOf<Self>: PartialEquiv {
     fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other));
 
     fn ne(&self, other: &Self) -> (r: bool) gives(@(r <==> !(self == other))) {
@@ -17,7 +17,7 @@ pub trait PartialEq: Model where ModelOf<Self>: PartialEquiv {
 }
 
 #[attr(Lang { item: "cmp.eq" })]
-pub trait Eq: PartialEq where ModelOf<Self>: Equiv {}
+pub trait Eq: ?Send + PartialEq where ModelOf<Self>: Equiv {}
 
 // `bool` and `char` implement equality, so generic code with `T: PartialEq`
 // runs at them, as at the integers (whose impls are in `int`). Each body is

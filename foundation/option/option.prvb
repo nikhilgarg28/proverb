@@ -4,15 +4,16 @@
 
 use foundation::cmp::{PartialEq, Eq};
 use foundation::logical::{DecidableEq, Equiv, ExactEquiv, False, ModelOf, PartialEquiv};
+use foundation::marker::Drop;
 
 #[attr(Lang { item: "option" })]
-#[derive(Copy, Literal, Model(derive(DecidableEq)))]
-pub enum Option<T: ?Discard> {
+#[derive(Copy, Drop, Literal, Model(derive(DecidableEq)))]
+pub enum Option<T: ?Discard + ?Send> {
     Some(T),
     None,
 }
 
-impl<T: ?Discard> Option<T> {
+impl<T: ?Discard + ?Send> Option<T> {
     pub fn is_some(&self) -> (r: bool)
         gives(
             @(
@@ -64,7 +65,7 @@ impl<T: ?Discard> Option<T> {
     }
 }
 
-impl<T: ?Discard + PartialEq> PartialEquiv for ModelOf<Option<T>> {
+impl<T: ?Discard + ?Send + PartialEq> PartialEquiv for ModelOf<Option<T>> {
     logic fn equiv(a: Self, b: Self) -> Prop {
         match a {
             None => match b {
@@ -140,7 +141,7 @@ impl<T: ?Discard + PartialEq> PartialEquiv for ModelOf<Option<T>> {
     }
 }
 
-impl<T: ?Discard + Eq> Equiv for ModelOf<Option<T>> {
+impl<T: ?Discard + ?Send + Eq> Equiv for ModelOf<Option<T>> {
     logic fn refl(a: Self) -> @(a == a) {
         match a {
             None => {
@@ -154,7 +155,7 @@ impl<T: ?Discard + Eq> Equiv for ModelOf<Option<T>> {
 }
 
 // Two options are the same when what they hold is (`gen.std.exact-equiv`).
-impl<T: ?Discard + Eq> ExactEquiv for ModelOf<Option<T>> where ModelOf<T>: ExactEquiv {
+impl<T: ?Discard + ?Send + Eq> ExactEquiv for ModelOf<Option<T>> where ModelOf<T>: ExactEquiv {
     logic fn exact(a: Self, b: Self, h: @(a == b)) -> @(a === b) {
         match a {
             None => match b {
@@ -181,7 +182,7 @@ impl<T: ?Discard + Eq> ExactEquiv for ModelOf<Option<T>> where ModelOf<T>: Exact
     }
 }
 
-impl<T: ?Discard + PartialEq> PartialEq for Option<T> {
+impl<T: ?Discard + ?Send + PartialEq> PartialEq for Option<T> {
     fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {
         match &self {
             None => match &other {
@@ -196,4 +197,4 @@ impl<T: ?Discard + PartialEq> PartialEq for Option<T> {
     }
 }
 
-impl<T: ?Discard + Eq> Eq for Option<T> {}
+impl<T: ?Discard + ?Send + Eq> Eq for Option<T> {}

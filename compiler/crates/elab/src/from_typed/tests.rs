@@ -9,7 +9,7 @@ use t::{Expr, ExprKind as K, LocalId, NodeId, PathId, Role, TyId};
 /// Builds the tables of one typed declaration.
 #[derive(Default)]
 struct B {
-    paths: Vec<String>,
+    paths: Vec<t::Name>,
     tys: Vec<t::Ty>,
     locals: Vec<t::LocalDecl>,
     terms: Vec<Expr>,
@@ -241,6 +241,8 @@ impl B {
             .collect();
         t::TypedDecl {
             type_impls: Vec::new(),
+            drops: Vec::new(),
+            undropped: Vec::new(),
             lang: None,
             langs: vec![],
             opened_bodies: vec![],
@@ -361,8 +363,8 @@ fn checks(decls: &[t::TypedDecl]) -> c::Program {
     p
 }
 
-fn body_of<'p>(p: &'p c::Program, name: &str) -> &'p c::Stmt {
-    &p.bodies.iter().find(|b| b.0 == name).expect("a body").1
+fn body_of<'p>(p: &'p c::Program, name: &str) -> c::Reading<'p> {
+    p.bodies.find(name).expect("a body").read()
 }
 
 /// `fn id(x: i32) -> i32 { x }`
@@ -379,8 +381,8 @@ fn id_fn() -> t::TypedDecl {
 fn a_parameter_is_returned() {
     let p = checks(&[id_fn()]);
     assert_eq!(
-        body_of(&p, "app::id"),
-        &c::Stmt::Ret {
+        *body_of(&p, "app::id"),
+        c::Stmt::Ret {
             o: c::Operand::Copy {
                 p: c::Place::Loc { x: "x".into() }
             },
@@ -413,7 +415,7 @@ fn a_call_takes_a_temporary() {
     let body = b.block(i32, vec![], Some(call));
     let two = b.func("app::two", vec![], i32, body);
     let p = checks(&[id_fn(), two]);
-    let c::Stmt::Var { x, rest, .. } = body_of(&p, "app::two") else {
+    let c::Stmt::Var { x, rest, .. } = &*body_of(&p, "app::two") else {
         panic!("a temporary for the call")
     };
     assert!(x.starts_with('$'));
@@ -451,7 +453,7 @@ fn an_if_value_is_listed_at_its_join_point() {
         body,
     );
     let p = checks(&[f]);
-    let c::Stmt::Var { rest, .. } = body_of(&p, "app::pick") else {
+    let c::Stmt::Var { rest, .. } = &*body_of(&p, "app::pick") else {
         panic!("m is declared")
     };
     let c::Stmt::Join { listed, .. } = &**rest else {
@@ -498,7 +500,7 @@ fn arms_that_all_return_need_no_join_point() {
     let body = b.block(i32, vec![], Some(iff));
     let f = b.func("app::both", vec![(cond, t::Mode::Val)], i32, body);
     let p = checks(&[f]);
-    let mut s = body_of(&p, "app::both");
+    let mut s = &*body_of(&p, "app::both");
     while let c::Stmt::Var { rest, .. } = s {
         s = rest;
     }
@@ -544,7 +546,7 @@ fn a_local_written_in_a_loop_is_listed_at_its_exit() {
     let body = b.block(i32, vec![let_x, t::Stmt::Expr(lp)], Some(tail));
     let f = b.func("app::first", vec![], i32, body);
     let p = checks(&[f]);
-    let c::Stmt::Var { rest, .. } = body_of(&p, "app::first") else {
+    let c::Stmt::Var { rest, .. } = &*body_of(&p, "app::first") else {
         panic!("x is declared")
     };
     let c::Stmt::Loop {
@@ -603,7 +605,7 @@ fn a_loop_without_break_does_not_exit() {
     let body = b.block(i32, vec![], Some(lp));
     let f = b.func("app::ever", vec![], i32, body);
     let p = checks(&[f]);
-    let c::Stmt::Loop { rest, .. } = body_of(&p, "app::ever") else {
+    let c::Stmt::Loop { rest, .. } = &*body_of(&p, "app::ever") else {
         panic!("a loop")
     };
     assert!(matches!(**rest, c::Stmt::Absurd { .. }), "{rest:?}");
@@ -642,7 +644,7 @@ fn a_shadowing_local_is_named_apart() {
     let body = b.block(i32, vec![l0, l1], Some(tail));
     let f = b.func("app::shadow", vec![], i32, body);
     let p = checks(&[f]);
-    let c::Stmt::Var { x, rest, .. } = body_of(&p, "app::shadow") else {
+    let c::Stmt::Var { x, rest, .. } = &*body_of(&p, "app::shadow") else {
         panic!()
     };
     assert_eq!(x, "x");
@@ -667,6 +669,8 @@ fn point_and_shape() -> Vec<t::TypedDecl> {
     };
     let p = t::TypedDecl {
         type_impls: Vec::new(),
+        drops: Vec::new(),
+        undropped: Vec::new(),
         lang: None,
         langs: vec![],
         opened_bodies: vec![],
@@ -679,7 +683,9 @@ fn point_and_shape() -> Vec<t::TypedDecl> {
         tys: b.tys.clone(),
         terms: vec![],
         kind: t::DeclKind::Struct(t::StructDecl {
+            foreign_object: false,
             ambient: false,
+            merged: false,
             c_abi: false,
             type_params: vec![],
             indices: vec![],
@@ -691,6 +697,7 @@ fn point_and_shape() -> Vec<t::TypedDecl> {
             linear: false,
             drops: false,
             drop: None,
+            derived_drop: false,
             phantom: false,
             sealed: None,
             align: None,
@@ -701,6 +708,8 @@ fn point_and_shape() -> Vec<t::TypedDecl> {
     let shape = b.path("app::Shape");
     let e = t::TypedDecl {
         type_impls: Vec::new(),
+        drops: Vec::new(),
+        undropped: Vec::new(),
         lang: None,
         langs: vec![],
         opened_bodies: vec![],
@@ -713,6 +722,7 @@ fn point_and_shape() -> Vec<t::TypedDecl> {
         tys: b.tys,
         terms: vec![],
         kind: t::DeclKind::Enum(t::EnumDecl {
+            tag: None,
             type_params: vec![],
             variants: vec![
                 (
@@ -730,6 +740,7 @@ fn point_and_shape() -> Vec<t::TypedDecl> {
             linear: false,
             drops: false,
             drop: None,
+            derived_drop: false,
             union: false,
             phantom: false,
         }),
@@ -849,7 +860,7 @@ fn overwrite_fn(value: impl FnOnce(&mut B, LocalId) -> Expr) -> t::TypedDecl {
 #[test]
 fn overwriting_a_plain_local_clears_it_first() {
     let p = checks(&[overwrite_fn(|b, _| b.int(2))]);
-    let text = serde_json::to_string(body_of(&p, "app::again")).unwrap();
+    let text = serde_json::to_string(&*body_of(&p, "app::again")).unwrap();
     assert!(text.contains("\"clear\""), "{text}");
 }
 
@@ -985,7 +996,7 @@ fn a_match_by_value_moves_the_scrutinee_where_it_binds() {
     let body = b.block(i32, vec![], Some(m));
     decls.push(b.func("app::get", vec![(s, t::Mode::Val)], i32, body));
     let p = elaborated(&decls);
-    let mut st = body_of(&p, "app::get");
+    let mut st = &*body_of(&p, "app::get");
     while let c::Stmt::Var { rest, .. } = st {
         st = rest;
     }
@@ -1032,7 +1043,7 @@ fn a_match_in_place_copies_from_the_payload() {
     let body = b.block(i32, vec![], Some(m));
     decls.push(b.func("app::peek", vec![(s, t::Mode::Shr)], i32, body));
     let p = checks(&decls);
-    let text = serde_json::to_string(body_of(&p, "app::peek")).unwrap();
+    let text = serde_json::to_string(&*body_of(&p, "app::peek")).unwrap();
     assert!(text.contains("casePlace"), "{text}");
 }
 
@@ -1085,7 +1096,7 @@ fn arm_reached_twice(plain: bool) -> String {
         body,
     );
     let p = checks(&[f]);
-    serde_json::to_string(body_of(&p, "app::pick")).unwrap()
+    serde_json::to_string(&*body_of(&p, "app::pick")).unwrap()
 }
 
 /// `match s { Shape::Dot(_) | Shape::Empty => 1 }`
@@ -1174,11 +1185,13 @@ fn values_of_a_type_parameter_are_dropped_at_the_return() {
         bounds: vec![],
         default: None,
         maybe_linear: false,
+        maybe_local: false,
         copy: false,
         logical: false,
+        maybe_foreign: false,
     }];
     let p = checks(&[d]);
-    let text = serde_json::to_string(body_of(&p, "app::ignore")).unwrap();
+    let text = serde_json::to_string(&*body_of(&p, "app::ignore")).unwrap();
     assert_eq!(text.matches(DROP).count(), 2, "{text}");
     assert!(text.contains("unpack"), "{text}");
 }
@@ -1190,6 +1203,8 @@ fn generic_opt() -> t::TypedDecl {
     let opt = b.path("app::Opt");
     t::TypedDecl {
         type_impls: Vec::new(),
+        drops: Vec::new(),
+        undropped: Vec::new(),
         lang: None,
         langs: vec![],
         opened_bodies: vec![],
@@ -1202,14 +1217,17 @@ fn generic_opt() -> t::TypedDecl {
         tys: b.tys.clone(),
         terms: vec![],
         kind: t::DeclKind::Enum(t::EnumDecl {
+            tag: None,
             type_params: vec![t::TyParam {
                 name: "T".into(),
                 r#const: false,
                 bounds: vec![],
                 default: None,
                 maybe_linear: false,
+                maybe_local: false,
                 copy: false,
                 logical: false,
+                maybe_foreign: false,
             }],
             variants: vec![
                 ("None".into(), vec![]),
@@ -1227,6 +1245,7 @@ fn generic_opt() -> t::TypedDecl {
             linear: false,
             drops: false,
             drop: None,
+            derived_drop: false,
             union: false,
             phantom: false,
         }),
@@ -1260,11 +1279,13 @@ fn a_value_of_a_generic_enum_is_dropped_by_cases() {
         bounds: vec![],
         default: None,
         maybe_linear: false,
+        maybe_local: false,
         copy: false,
         logical: false,
+        maybe_foreign: false,
     }];
     let p = checks(&[e, d]);
-    let text = show(body_of(&p, "app::ignore"));
+    let text = show(&body_of(&p, "app::ignore"));
     assert!(text.contains("case move o as"), "{text}");
     assert!(text.contains("None() =>"), "{text}");
     assert_eq!(text.matches(DROP).count(), 1, "{text}");
@@ -1292,11 +1313,15 @@ fn a_field_of_a_generic_enum_type_is_dropped_with_its_struct() {
         bounds: vec![],
         default: None,
         maybe_linear: false,
+        maybe_local: false,
         copy: false,
         logical: false,
+        maybe_foreign: false,
     };
     let st = t::TypedDecl {
         type_impls: Vec::new(),
+        drops: Vec::new(),
+        undropped: Vec::new(),
         lang: None,
         langs: vec![],
         opened_bodies: vec![],
@@ -1309,7 +1334,9 @@ fn a_field_of_a_generic_enum_type_is_dropped_with_its_struct() {
         tys: b.tys.clone(),
         terms: vec![],
         kind: t::DeclKind::Struct(t::StructDecl {
+            foreign_object: false,
             ambient: false,
+            merged: false,
             c_abi: false,
             type_params: vec![param.clone()],
             indices: vec![],
@@ -1332,6 +1359,7 @@ fn a_field_of_a_generic_enum_type_is_dropped_with_its_struct() {
             linear: false,
             drops: false,
             drop: None,
+            derived_drop: false,
             phantom: false,
             sealed: None,
             align: None,
@@ -1355,7 +1383,7 @@ fn a_field_of_a_generic_enum_type_is_dropped_with_its_struct() {
     };
     f.type_params = vec![param];
     let p = checks(&[e, st, d]);
-    let text = show(body_of(&p, "app::id"));
+    let text = show(&body_of(&p, "app::id"));
     assert!(text.contains(":= move s.item;"), "{text}");
     assert!(text.contains("None() =>"), "{text}");
     assert_eq!(text.matches(DROP).count(), 1, "{text}");
@@ -1379,11 +1407,13 @@ fn a_value_of_a_type_parameter_returned_is_not_dropped() {
         bounds: vec![],
         default: None,
         maybe_linear: false,
+        maybe_local: false,
         copy: false,
         logical: false,
+        maybe_foreign: false,
     }];
     let p = checks(&[d]);
-    let text = serde_json::to_string(body_of(&p, "app::id")).unwrap();
+    let text = serde_json::to_string(&*body_of(&p, "app::id")).unwrap();
     assert!(!text.contains(DROP), "{text}");
 }
 
@@ -1397,8 +1427,10 @@ fn generic(mut d: t::TypedDecl) -> t::TypedDecl {
         bounds: vec![],
         default: None,
         maybe_linear: false,
+        maybe_local: false,
         copy: false,
         logical: false,
+        maybe_foreign: false,
     }];
     d
 }
@@ -1416,7 +1448,7 @@ fn moving_a_field_out_drops_the_others_at_the_return() {
     let body = b.block(tp, vec![], Some(tail));
     let d = generic(b.func("app::second", vec![(x, t::Mode::Val)], tp, body));
     let p = checks(&[d]);
-    let text = show(body_of(&p, "app::second"));
+    let text = show(&body_of(&p, "app::second"));
     assert_eq!(text.matches("unpack t;").count(), 1, "{text}");
     assert!(text.contains("move t.0"), "{text}");
     assert!(text.contains("move t.1"), "{text}");
@@ -1436,7 +1468,7 @@ fn moving_a_nested_field_out_opens_each_level() {
     let body = b.block(tp, vec![], Some(tail));
     let d = generic(b.func("app::inner", vec![(x, t::Mode::Val)], tp, body));
     let p = checks(&[d]);
-    let text = show(body_of(&p, "app::inner"));
+    let text = show(&body_of(&p, "app::inner"));
     assert!(text.contains("unpack t;"), "{text}");
     assert!(text.contains("unpack t.0;"), "{text}");
     assert_eq!(text.matches(DROP).count(), 2, "{text}");
@@ -1462,7 +1494,7 @@ fn a_place_with_every_field_moved_out_drops_nothing() {
     let body = b.block(pair, vec![let_a, let_b], Some(tail));
     let d = generic(b.func("app::both", vec![(x, t::Mode::Val)], pair, body));
     let p = checks(&[d]);
-    let text = show(body_of(&p, "app::both"));
+    let text = show(&body_of(&p, "app::both"));
     assert_eq!(text.matches("unpack t;").count(), 1, "{text}");
     assert!(!text.contains(DROP), "{text}");
 }
@@ -1509,11 +1541,15 @@ fn moving_a_struct_field_out_drops_the_others() {
         bounds: vec![],
         default: None,
         maybe_linear: false,
+        maybe_local: false,
         copy: false,
         logical: false,
+        maybe_foreign: false,
     };
     let st = t::TypedDecl {
         type_impls: Vec::new(),
+        drops: Vec::new(),
+        undropped: Vec::new(),
         lang: None,
         langs: vec![],
         opened_bodies: vec![],
@@ -1526,7 +1562,9 @@ fn moving_a_struct_field_out_drops_the_others() {
         tys: b.tys.clone(),
         terms: vec![],
         kind: t::DeclKind::Struct(t::StructDecl {
+            foreign_object: false,
             ambient: false,
+            merged: false,
             c_abi: false,
             type_params: vec![param],
             indices: vec![],
@@ -1544,6 +1582,7 @@ fn moving_a_struct_field_out_drops_the_others() {
             linear: false,
             drops: false,
             drop: None,
+            derived_drop: false,
             phantom: false,
             sealed: None,
             align: None,
@@ -1562,7 +1601,7 @@ fn moving_a_struct_field_out_drops_the_others() {
     let body = b.block(tp, vec![], Some(tail));
     let d = generic(b.func("app::second", vec![(x, t::Mode::Val)], tp, body));
     let p = checks(&[st, d]);
-    let text = show(body_of(&p, "app::second"));
+    let text = show(&body_of(&p, "app::second"));
     assert!(text.contains("move t.first"), "{text}");
     assert_eq!(text.matches(DROP).count(), 1, "{text}");
 }
@@ -1587,6 +1626,8 @@ fn generic_choice() -> t::TypedDecl {
     ];
     t::TypedDecl {
         type_impls: Vec::new(),
+        drops: Vec::new(),
+        undropped: Vec::new(),
         lang: None,
         langs: vec![],
         opened_bodies: vec![],
@@ -1599,14 +1640,17 @@ fn generic_choice() -> t::TypedDecl {
         tys: b.tys.clone(),
         terms: vec![],
         kind: t::DeclKind::Enum(t::EnumDecl {
+            tag: None,
             type_params: vec![t::TyParam {
                 name: "T".into(),
                 r#const: false,
                 bounds: vec![],
                 default: None,
                 maybe_linear: false,
+                maybe_local: false,
                 copy: false,
                 logical: false,
+                maybe_foreign: false,
             }],
             variants,
             logical: false,
@@ -1614,6 +1658,7 @@ fn generic_choice() -> t::TypedDecl {
             linear: false,
             drops: false,
             drop: None,
+            derived_drop: false,
             union: false,
             phantom: false,
         }),
@@ -1672,7 +1717,7 @@ fn a_match_that_moves_in_one_arm_moves_in_every_arm() {
     let body = b.block(u32_, vec![], Some(mt));
     let f = generic(b.func("app::tag", vec![(m, t::Mode::Val)], u32_, body));
     let p = checks(&[e, f]);
-    let text = show(body_of(&p, "app::tag"));
+    let text = show(&body_of(&p, "app::tag"));
     assert!(text.contains("Neither() =>"), "{text}");
     assert!(!text.contains("Skip =>"), "{text}");
     assert_eq!(text.matches(DROP).count(), 2, "{text}");
@@ -1724,7 +1769,7 @@ fn a_local_moved_in_one_arm_is_dropped_at_the_end_of_the_others() {
         body,
     ));
     let p = checks(&[e, f]);
-    let text = show(body_of(&p, "app::or_else"));
+    let text = show(&body_of(&p, "app::or_else"));
     assert!(text.contains("None() =>"), "{text}");
     assert!(text.contains(":= move d;"), "{text}");
     assert_eq!(text.matches(DROP).count(), 1, "{text}");
@@ -1754,7 +1799,7 @@ fn a_local_moved_in_one_branch_of_an_if_is_dropped_in_the_other() {
         body,
     ));
     let p = checks(&[f]);
-    let text = show(body_of(&p, "app::keep"));
+    let text = show(&body_of(&p, "app::keep"));
     assert_eq!(text.matches(DROP).count(), 2, "{text}");
 }
 
@@ -1801,7 +1846,7 @@ fn an_operator_on_primitives_is_a_primitive_operation() {
             "app::area"
         ]
     );
-    let text = show(body_of(&p, "app::area"));
+    let text = show(&body_of(&p, "app::area"));
     assert!(text.contains("$and.u32.u32(copy w, copy h)"), "{text}");
 }
 
@@ -1844,7 +1889,7 @@ fn a_proved_operator_takes_its_proof_from_scope() {
         after: None,
     }];
     let p = checks(&[f]);
-    let text = show(body_of(&p, "app::half"));
+    let text = show(&body_of(&p, "app::half"));
     assert!(
         text.contains("$div.proved.u32.u32(copy w, copy d; h)"),
         "{text}"
@@ -1864,6 +1909,8 @@ fn a_trait_and_its_implementation_reach_core() {
     let member = b.path("app::Size::size");
     decls.push(t::TypedDecl {
         type_impls: Vec::new(),
+        drops: Vec::new(),
+        undropped: Vec::new(),
         lang: None,
         langs: vec![],
         opened_bodies: vec![],
@@ -1876,6 +1923,8 @@ fn a_trait_and_its_implementation_reach_core() {
         tys: b.tys,
         terms: vec![],
         kind: t::DeclKind::Trait(t::TraitDecl {
+            logical: false,
+            maybe_local: false,
             indices: vec![],
             locals: vec![],
             type_params: vec![],
@@ -1895,6 +1944,8 @@ fn a_trait_and_its_implementation_reach_core() {
     let s = b.local("self", self_ty);
     decls.push(t::TypedDecl {
         type_impls: Vec::new(),
+        drops: Vec::new(),
+        undropped: Vec::new(),
         lang: None,
         langs: vec![],
         opened_bodies: vec![],
@@ -1920,8 +1971,10 @@ fn a_trait_and_its_implementation_reach_core() {
                 }],
                 default: None,
                 maybe_linear: false,
+                maybe_local: false,
                 copy: false,
                 logical: false,
+                maybe_foreign: false,
             }],
             generic: vec![],
             params: vec![t::Param {
@@ -1953,6 +2006,8 @@ fn a_trait_and_its_implementation_reach_core() {
     let f = b.path("app::impl#1::size");
     decls.push(t::TypedDecl {
         type_impls: Vec::new(),
+        drops: Vec::new(),
+        undropped: Vec::new(),
         lang: None,
         langs: vec![],
         opened_bodies: vec![],
@@ -1972,6 +2027,7 @@ fn a_trait_and_its_implementation_reach_core() {
             where_impls: vec![],
             super_impls: vec![],
             super_types: vec![],
+            argument_impls: vec![],
             assoc_impls: vec![],
             member_impls: vec![],
             r#trait: Some(t::TraitRef {
@@ -2029,7 +2085,7 @@ fn a_trait_and_its_implementation_reach_core() {
     assert!(size[0].members[0].1.type_params.is_empty());
     assert_eq!(
         prog.impls[0].members,
-        vec![("size".to_string(), "app::impl#1::size".to_string())]
+        vec![("size".into(), "app::impl#1::size".into())]
     );
     assert!(!prog.fns.iter().any(|f| f.0 == "app::Size::size"));
 }
@@ -2350,7 +2406,7 @@ fn a_generic_logical_argument_is_the_calls_index() {
     let body = b.block(u32, vec![], Some(call));
     let use_it = b.func("app::use_it", vec![(y, t::Mode::Val)], u32, body);
     let p = checks(&[pass, use_it]);
-    let c::Stmt::Var { rest, .. } = body_of(&p, "app::use_it") else {
+    let c::Stmt::Var { rest, .. } = &*body_of(&p, "app::use_it") else {
         panic!("a temporary for the call")
     };
     let c::Stmt::Assign {
@@ -2427,7 +2483,7 @@ fn a_written_proof_passes_to_the_callee() {
         }
     };
     assert_eq!(
-        largs(body_of(&p, "app::outer")),
+        largs(&body_of(&p, "app::outer")),
         vec![
             vec![c::LArg::Term {
                 t: id(&c::TmTree::Var { x: "h".into() }),
@@ -2448,6 +2504,8 @@ fn a_model_supertrait_or_bound_asks_nothing() {
     let model = b.path(MODEL);
     decls.push(t::TypedDecl {
         type_impls: Vec::new(),
+        drops: Vec::new(),
+        undropped: Vec::new(),
         lang: None,
         langs: vec![],
         opened_bodies: vec![],
@@ -2460,6 +2518,8 @@ fn a_model_supertrait_or_bound_asks_nothing() {
         tys: b.tys,
         terms: vec![],
         kind: t::DeclKind::Trait(t::TraitDecl {
+            logical: false,
+            maybe_local: false,
             indices: vec![],
             locals: vec![],
             type_params: vec![],
@@ -2481,6 +2541,8 @@ fn a_model_supertrait_or_bound_asks_nothing() {
     let point = b.adt("app::Point");
     decls.push(t::TypedDecl {
         type_impls: Vec::new(),
+        drops: Vec::new(),
+        undropped: Vec::new(),
         lang: None,
         langs: vec![],
         opened_bodies: vec![],
@@ -2500,6 +2562,7 @@ fn a_model_supertrait_or_bound_asks_nothing() {
             where_impls: vec![],
             super_impls: vec![],
             super_types: vec![],
+            argument_impls: vec![],
             assoc_impls: vec![],
             member_impls: vec![],
             r#trait: Some(t::TraitRef {
@@ -2553,7 +2616,7 @@ fn proving(b: &mut B, tail: impl FnOnce(&mut B, LocalId) -> Expr) -> t::TypedDec
 fn a_prove_in_a_body_is_a_fact_found_in_scope() {
     let d = proving(&mut B::default(), |b, x| b.copy(x));
     let p = checks(&[d]);
-    let c::Stmt::LetE { ty, value, .. } = body_of(&p, "app::g") else {
+    let c::Stmt::LetE { ty, value, .. } = &*body_of(&p, "app::g") else {
         panic!("a fact")
     };
     assert_eq!(value, &id(&c::TmTree::Var { x: "h".into() }));
@@ -2600,7 +2663,7 @@ fn a_hole_at_a_call_is_the_callers_fact() {
         after: None,
     }];
     let p = checks(&[below(), d]);
-    let c::Stmt::Var { rest, .. } = body_of(&p, "app::outer") else {
+    let c::Stmt::Var { rest, .. } = &*body_of(&p, "app::outer") else {
         panic!("a temporary for the call")
     };
     let c::Stmt::Assign {
@@ -2667,7 +2730,7 @@ fn a_gives_proof_at_return_is_found_in_scope() {
         at_release: false,
     }];
     let p = checks(&[d]);
-    let c::Stmt::Ret { gives, .. } = body_of(&p, "app::keep") else {
+    let c::Stmt::Ret { gives, .. } = &*body_of(&p, "app::keep") else {
         panic!("a return")
     };
     assert_eq!(
@@ -3102,14 +3165,17 @@ pub(super) fn logical_adt(generic: bool) -> t::TypedDecl {
         (
             path,
             t::DeclKind::Enum(t::EnumDecl {
+                tag: None,
                 type_params: vec![t::TyParam {
                     name: "A".into(),
                     r#const: false,
                     bounds: vec![],
                     default: None,
                     maybe_linear: false,
+                    maybe_local: false,
                     copy: false,
                     logical: false,
+                    maybe_foreign: false,
                 }],
                 variants: vec![
                     ("None".into(), vec![]),
@@ -3127,6 +3193,7 @@ pub(super) fn logical_adt(generic: bool) -> t::TypedDecl {
                 linear: false,
                 drops: false,
                 drop: None,
+                derived_drop: false,
                 union: false,
                 phantom: false,
             }),
@@ -3137,7 +3204,9 @@ pub(super) fn logical_adt(generic: bool) -> t::TypedDecl {
         (
             path,
             t::DeclKind::Struct(t::StructDecl {
+                foreign_object: false,
                 ambient: false,
+                merged: false,
                 c_abi: false,
                 locals: vec![],
                 type_params: vec![],
@@ -3153,6 +3222,7 @@ pub(super) fn logical_adt(generic: bool) -> t::TypedDecl {
                 linear: false,
                 drops: false,
                 drop: None,
+                derived_drop: false,
                 phantom: false,
                 sealed: None,
                 align: None,
@@ -3161,6 +3231,8 @@ pub(super) fn logical_adt(generic: bool) -> t::TypedDecl {
     };
     t::TypedDecl {
         type_impls: Vec::new(),
+        drops: Vec::new(),
+        undropped: Vec::new(),
         lang: None,
         langs: vec![],
         opened_bodies: vec![],
@@ -3190,9 +3262,14 @@ fn logical_types_are_inductive_types() {
         domain: Box::new(d),
         body: Box::new(b),
     };
-    let s1 = || Term::Sort { level: 1 };
+    let s1 = || Term::Sort { level: 1.into() };
+    let u = proverb_core::proof_kernel::Level::param(0);
+    let su = || Term::Sort { level: u.clone() };
     let opt_at = |i: u32| Term::App {
-        r#fn: Box::new(ty("app::Opt")),
+        r#fn: Box::new(Term::Constant {
+            name: "app::Opt".into(),
+            levels: vec![u.clone()],
+        }),
         arg: Box::new(Term::Bound { index: i }),
     };
     assert_eq!(
@@ -3200,6 +3277,7 @@ fn logical_types_are_inductive_types() {
         p.inductives.to_vec()[c::prelude().inductives.len()..],
         vec![
             Inductive {
+                level_params: 0,
                 name: "app::Credits".into(),
                 params: 0,
                 r#type: s1().into(),
@@ -3210,17 +3288,24 @@ fn logical_types_are_inductive_types() {
                 after: None,
             },
             Inductive {
+                level_params: 1,
                 name: "app::Opt".into(),
                 params: 1,
-                r#type: pi(s1(), s1()).into(),
+                r#type: pi(
+                    su(),
+                    Term::Sort {
+                        level: proverb_core::proof_kernel::Level::Num(1).join(u.clone())
+                    }
+                )
+                .into(),
                 ctors: vec![
                     Ctor {
                         name: "app::Opt.None".into(),
-                        r#type: pi(s1(), opt_at(0)).into(),
+                        r#type: pi(su(), opt_at(0)).into(),
                     },
                     Ctor {
                         name: "app::Opt.Some".into(),
-                        r#type: pi(s1(), pi(Term::Bound { index: 0 }, opt_at(1))).into(),
+                        r#type: pi(su(), pi(Term::Bound { index: 0 }, opt_at(1))).into(),
                     },
                 ],
                 after: None,
@@ -3383,11 +3468,11 @@ fn a_logic_match_is_the_recursor() {
         .find(|d| d.name == "app::get")
         .expect("defined");
     let nat = || k::c("Nat", &[]);
-    let opt = || k::app(k::c("app::Opt", &[]), nat());
+    let opt = || k::app(k::c("app::Opt", &[1]), nat());
     // None: `other` is `Opt.None Nat`, and the body is 0.
     let none = c::TmTree::LetE {
         ty: Arc::new(opt()),
-        value: Arc::new(k::app(k::c("app::Opt.None", &[]), nat())),
+        value: Arc::new(k::app(k::c("app::Opt.None", &[1]), nat())),
         body: Arc::new(k::nat(0)),
     };
     let some = c::TmTree::Lam {
@@ -3397,7 +3482,7 @@ fn a_logic_match_is_the_recursor() {
     let value = c::TmTree::Lam {
         domain: Arc::new(opt()),
         body: Arc::new(k::apps(
-            k::c("app::Opt.rec", &[1]),
+            k::c("app::Opt.rec", &[1, 1]),
             [
                 nat(),
                 c::TmTree::Lam {
@@ -3431,6 +3516,8 @@ fn a_logic_match_on_a_recursive_type_skips_the_hypothesis() {
     };
     let decl = t::TypedDecl {
         type_impls: Vec::new(),
+        drops: Vec::new(),
+        undropped: Vec::new(),
         lang: None,
         langs: vec![],
         opened_bodies: vec![],
@@ -3443,6 +3530,7 @@ fn a_logic_match_on_a_recursive_type_skips_the_hypothesis() {
         tys: b.tys.clone(),
         terms: vec![],
         kind: t::DeclKind::Enum(t::EnumDecl {
+            tag: None,
             type_params: vec![],
             variants: vec![
                 ("Nil".into(), vec![]),
@@ -3453,6 +3541,7 @@ fn a_logic_match_on_a_recursive_type_skips_the_hypothesis() {
             linear: false,
             drops: false,
             drop: None,
+            derived_drop: false,
             union: false,
             phantom: false,
         }),
@@ -3521,6 +3610,8 @@ fn a_logical_field_of_a_runtime_struct_is_a_term() {
     let path = b.path("app::Account");
     let account_decl = t::TypedDecl {
         type_impls: Vec::new(),
+        drops: Vec::new(),
+        undropped: Vec::new(),
         lang: None,
         langs: vec![],
         opened_bodies: vec![],
@@ -3533,7 +3624,9 @@ fn a_logical_field_of_a_runtime_struct_is_a_term() {
         tys: b.tys.clone(),
         terms: vec![],
         kind: t::DeclKind::Struct(t::StructDecl {
+            foreign_object: false,
             ambient: false,
+            merged: false,
             c_abi: false,
             locals: vec![],
             type_params: vec![],
@@ -3556,6 +3649,7 @@ fn a_logical_field_of_a_runtime_struct_is_a_term() {
             linear: false,
             drops: false,
             drop: None,
+            derived_drop: false,
             phantom: false,
             sealed: None,
             align: None,
@@ -3587,13 +3681,8 @@ fn a_logical_field_of_a_runtime_struct_is_a_term() {
     let open = b.func("app::open", vec![(a, t::Mode::Val)], account, body);
     let p = checks(&[logical_adt(false), account_decl, open]);
     let s = p.structs.iter().find(|s| s.name == "app::Account").unwrap();
-    assert_eq!(
-        s.fields[1].1,
-        c::Ty::Logical {
-            ty: lt(k::c("app::Credits", &[]))
-        }
-    );
-    let text = show(body_of(&p, "app::open"));
+    assert_eq!(s.fields[1].1, c::Ty::logical(lt(k::c("app::Credits", &[]))));
+    let text = show(&body_of(&p, "app::open"));
     assert!(text.contains("app::Credits.mk"), "{text}");
 }
 
@@ -3610,6 +3699,8 @@ fn nats_decl() -> t::TypedDecl {
     };
     t::TypedDecl {
         type_impls: Vec::new(),
+        drops: Vec::new(),
+        undropped: Vec::new(),
         lang: None,
         langs: vec![],
         opened_bodies: vec![],
@@ -3622,6 +3713,7 @@ fn nats_decl() -> t::TypedDecl {
         tys: b.tys,
         terms: vec![],
         kind: t::DeclKind::Enum(t::EnumDecl {
+            tag: None,
             type_params: vec![],
             variants: vec![
                 ("Nil".into(), vec![]),
@@ -3632,6 +3724,7 @@ fn nats_decl() -> t::TypedDecl {
             linear: false,
             drops: false,
             drop: None,
+            derived_drop: false,
             union: false,
             phantom: false,
         }),
@@ -3752,7 +3845,7 @@ fn a_closed_condition_is_proved_by_computation() {
         b.op(prop, t::LogicOp::And, vec![lt, eq])
     });
     let p = checks(&[d]);
-    let c::Stmt::LetE { value, .. } = body_of(&p, "app::k") else {
+    let c::Stmt::LetE { value, .. } = &*body_of(&p, "app::k") else {
         panic!("a fact")
     };
     let value = tree(*value);
@@ -3789,7 +3882,7 @@ fn a_closed_inequality_is_proved_by_computation() {
         b.op(prop, t::LogicOp::Ne, vec![three, four])
     });
     let p = checks(&[d]);
-    let c::Stmt::LetE { value, .. } = body_of(&p, "app::k") else {
+    let c::Stmt::LetE { value, .. } = &*body_of(&p, "app::k") else {
         panic!("a fact")
     };
     let value = tree(*value);
@@ -3980,232 +4073,6 @@ fn explicit_usize_bounds_are_checked_before_specialization() {
 }
 
 #[test]
-fn semantic_holding_keeps_issuer_binding_seal_and_erasure() {
-    let mut env = Env::empty(64);
-    env.memory_bound = Some(("lib::Corp".into(), "Stake".into(), "lib::Holding".into()));
-    env.large_types.insert("Record".into());
-    let mut issuer = c::Bound::new("lib::Corp");
-    issuer
-        .bindings
-        .push(("Stake".into(), c::Ty::Param { name: "S".into() }));
-    let param = |name: &str, bound| c::TyParam {
-        name: name.into(),
-        r#const: false,
-        bounds: vec![bound],
-        copy: false,
-        phantom: false,
-        maybe_linear: false,
-    };
-    let st = &mut c::new_store();
-    // the model at the model types of both parameters
-    let model = |st: &mut Store, name: &str| {
-        let params = ["S", "K"].map(|a| c::tree::var(&c::kernel::model_name(a)));
-        c::tree::id(st, &c::tree::apps(c::tree::c(name, &[]), params))
-    };
-    let source = c::StructDecl {
-        name: "lib::Holding".into(),
-        c_abi: false,
-        type_params: vec![param("S", c::Bound::new("Charter")), param("K", issuer)],
-        indices: vec![("x".into(), c::LogicalTy::None)],
-        proof_indices: vec![],
-        fields: vec![("_seal".into(), c::Ty::unit())],
-        proofs: vec![],
-        plain: true,
-        linear: false,
-        copy: false,
-        drop: None,
-        model: Some(model(st, "lib::Holding.model")),
-        own: None,
-        phantom: true,
-        sealed: Some("lib".into()),
-        align: None,
-    };
-    // Merely spelling a type Holding cannot opt in.
-    assert!(env.semantic_record(st, &source).is_none());
-    env.lifted_models.insert(
-        "lib::Holding.model".into(),
-        "$semantic.lib::Holding.model".into(),
-    );
-    let derived = env.semantic_record(st, &source).unwrap();
-    let mut expected = source;
-    expected.name = "$semantic.lib::Holding".into();
-    expected.model = Some(model(st, "$semantic.lib::Holding.model"));
-    expected.type_params[0].bounds[0].r#trait = "$semantic.Charter".into();
-    expected.type_params[1].bounds[0].r#trait = "$semantic.lib::Corp".into();
-    assert_eq!(derived, expected);
-}
-
-#[test]
-fn semantic_access_is_selected_by_the_memory_item_and_keeps_the_stake() {
-    let mut b = B::default();
-    let u = b.u32();
-    let x = b.local("x", u);
-    let tail = b.copy(x);
-    let body = b.block(u, vec![], Some(tail));
-    let mut d = b.func("lib::store_at", vec![(x, t::Mode::Val)], u, body);
-    let path = "lib::store_at";
-    assert!(!env(std::slice::from_ref(&d)).semantic_access.contains(path));
-    let t::DeclKind::Fn(f) = &mut d.kind else {
-        unreachable!()
-    };
-    f.body = None;
-    f.attrs.lang = Some("mem.store".into());
-    let mut e = env(std::slice::from_ref(&d));
-    assert!(e.semantic_access.contains(path));
-    e.memory_bound = Some(("lib::Corp".into(), "Stake".into(), "lib::Holding".into()));
-    e.lifted_models.insert(
-        "lib::Holding.model".into(),
-        "$semantic.lib::Holding.model".into(),
-    );
-    e.large_types.insert("Record".into());
-    let st = &mut c::new_store();
-    let stake = c::Ty::Logical {
-        ty: trees::prop(st, &c::tree::c("Record", &[])),
-    };
-    let issuer = c::Ty::Named {
-        name: "lib::Ledger".into(),
-        args: vec![],
-        indices: vec![],
-        evidence: Default::default(),
-    };
-    let mut imp = |ty, tr: &str, assoc_tys| c::Impl {
-        name: format!("impl {tr}"),
-        type_params: vec![],
-        indices: vec![],
-        ty,
-        r#trait: tr.into(),
-        witness: c::tree::id(st, &c::tree::var("witness")),
-        args: vec![],
-        trait_indices: vec![],
-        assoc_tys,
-        assoc_evidence: vec![],
-        assoc_binders: vec![],
-        members: vec![],
-        member_evidence: vec![],
-        supers: vec![],
-    };
-    let mut p = c::Program::default();
-    p.impls.push(imp(
-        issuer.clone(),
-        "$semantic.lib::Corp",
-        vec![("Stake".into(), stake.clone())],
-    ));
-    let charter = imp(stake.clone(), "$semantic.Charter", vec![]);
-    let mut sig = drop_sig();
-    sig.intrinsic = Some(c::Intrinsic::Mem {
-        op: c::MemOp::Store,
-    });
-    for (name, bound) in [("S", "Charter"), ("K", "lib::Corp")] {
-        let mut q = sig.type_params[0].clone();
-        q.name = name.into();
-        q.bounds.push(c::Bound::new(bound));
-        sig.type_params.push(q);
-    }
-    let index = c::tree::id(st, &c::tree::var("x"));
-    let holding = |name: &str, args| c::Ty::Named {
-        name: name.into(),
-        args,
-        indices: vec![index],
-        evidence: Default::default(),
-    };
-    sig.ret = c::FnResult::Owned {
-        ty: holding(
-            "lib::Holding",
-            vec![
-                c::Ty::Param { name: "S".into() },
-                c::Ty::Param { name: "K".into() },
-            ],
-        ),
-    };
-    sig.needs.push(c::NeedsParam {
-        name: "proof".into(),
-        ty: trees::prop(st, &c::tree::var("S")),
-    });
-    let key = c::tree::var("K::Typed");
-    sig.needs.push(c::NeedsParam {
-        name: "identity".into(),
-        ty: trees::prop(st, &key),
-    });
-    let mut base = c::prelude().clone();
-    base.fns.push((path.into(), sig));
-    assert!(semantic_memory(st, &e, &d, &base, &p).is_empty());
-    p.impls.push(charter);
-    let instances = semantic_memory(st, &e, &d, &base, &p);
-    let [(name, sig)] = instances.as_slice() else {
-        panic!("one instance")
-    };
-    assert_eq!(name, "$semantic.lib::Ledger.lib::store_at");
-    assert_eq!(sig.type_params.len(), 1);
-    assert_eq!(sig.needs.len(), 2);
-    let identity = trees::prop_of(st, &sig.needs[1].ty).unwrap();
-    assert!(matches!(
-        opening::spine(&identity),
-        Some(("Typed.interface.mk", _, _))
-    ));
-    assert_eq!(
-        trees::prop_of(st, &sig.needs[0].ty),
-        Some(c::tree::c("Record", &[]))
-    );
-    assert_eq!(
-        sig.ret,
-        c::FnResult::Owned {
-            ty: holding("$semantic.lib::Holding", vec![stake, issuer])
-        }
-    );
-}
-
-#[test]
-fn specialized_projection_selects_only_the_matching_issuer_interface() {
-    use c::tree::{apps, bound, c, lam, var};
-    let d = logical_adt(false);
-    let mut env = Env::empty(64);
-    let ty = var("field_type");
-    env.interfaces.insert(
-        "Corp".into(),
-        Interface {
-            name: "Corp.interface".into(),
-            params: vec!["Stake".into()],
-            members: vec![("books".into(), ty.clone()), ("born".into(), ty.clone())],
-            wheres: vec![],
-            supers: vec![],
-            families: BTreeMap::new(),
-            projections: Default::default(),
-            assocs: vec![],
-            defaults: BTreeMap::new(),
-            laws: BTreeSet::new(),
-        },
-    );
-    let tys = Types::new(&env, &d);
-    for (ctor, matches) in [
-        ("Corp.interface.mk", true),
-        ("$semantic.Corp.interface.mk", true),
-        ("$semantic.Other.interface.mk", false),
-    ] {
-        let receiver = apps(c(ctor, &[]), [var("Stake"), var("books"), var("born")]);
-        let mut term = apps(
-            c("Corp.interface.rec", &[2]),
-            [
-                var("Stake"),
-                var("motive"),
-                lam(ty.clone(), lam(ty.clone(), bound(1))),
-                receiver,
-                var("view"),
-            ],
-        );
-        let before = term.clone();
-        tys.specialize_large(&mut term, 16);
-        assert_eq!(
-            term,
-            if matches {
-                apps(var("books"), [var("view")])
-            } else {
-                before
-            }
-        );
-    }
-}
-
-#[test]
 fn a_member_read_through_the_interface_is_its_projection_at_the_arguments() {
     use c::tree::{app, apps, bound, c, pi, var};
     let env = Env::empty(64);
@@ -4252,31 +4119,11 @@ fn a_member_read_through_the_interface_is_its_projection_at_the_arguments() {
     }
 }
 
-/// A session edits a helper: what it was when it was opened is forgotten.
 #[test]
-fn a_withdrawn_declaration_takes_the_opened_helpers_with_it() {
-    let mut env = Env::empty(64);
-    let key = || OpenedHelper {
-        name: "helper".into(),
-        args: vec![c::tree::c("Stake", &[])],
-        fuel: 16,
-    };
-    let opened = |env: &Env| env.opened.0.lock().unwrap().contains_key(&key());
-    let helper = c::tree::c("Nat", &[]);
-    env.opened.0.lock().unwrap().insert(key(), helper);
-    env.withdraw(&[]);
-    assert!(opened(&env));
-    env.withdraw(&["helper".into()]);
-    assert!(!opened(&env));
-}
-
-#[test]
-fn semantic_equality_specializes_only_the_carrier_level() {
+fn equality_takes_the_level_of_its_carrier() {
     use c::tree::{app, c};
-    let d = logical_adt(false);
     let mut env = Env::empty(64);
     env.large_types.insert("Stake".into());
-    let tys = Types::new(&env, &d);
     for (name, levels, raised) in [
         ("Eq", vec![1], vec![2]),
         ("Eq.refl", vec![1], vec![2]),
@@ -4286,7 +4133,7 @@ fn semantic_equality_specializes_only_the_carrier_level() {
     ] {
         for carrier in ["Stake", "Nat"] {
             let mut term = app(c(name, &levels), c(carrier, &[]));
-            tys.specialize_large(&mut term, 16);
+            env.field_levels(&mut term, &[]);
             let expected = if carrier == "Stake" { &raised } else { &levels };
             assert_eq!(term, app(c(name, expected), c(carrier, &[])));
         }
@@ -4331,4 +4178,367 @@ fn closing_frames_preserves_origin_order_across_a_guard() {
     assert_eq!(nodes(&origins), [1, 2, 3]);
     assert_eq!(nodes(&origins[2].children[0]), [4, 5]);
     assert_eq!(nodes(&origins[2].children[1]), [6, 7, 8]);
+}
+
+#[test]
+fn level_marks_follow_fields_and_bounds_but_ignore_bodies() {
+    let opt = generic_opt();
+    let t::DeclKind::Enum(e) = &opt.kind else {
+        unreachable!()
+    };
+    let mut ordinary = opt.clone();
+    ordinary.paths[ordinary.path.0 as usize] = "app::Ordinary".into();
+    ordinary.kind = t::DeclKind::Trait(t::TraitDecl {
+        maybe_local: false,
+        logical: false,
+        type_params: vec![],
+        indices: vec![],
+        locals: vec![],
+        wheres: vec![],
+        supertraits: vec![],
+        assocs: vec![],
+        members: vec![],
+        assoc_decls: vec![],
+    });
+    let mut restricted = opt.clone();
+    restricted.paths[restricted.path.0 as usize] = "app::Restricted".into();
+    let path = t::PathId(restricted.paths.len() as u32);
+    restricted.paths.push("app::Ordinary".into());
+    let t::DeclKind::Enum(r) = &mut restricted.kind else {
+        unreachable!()
+    };
+    r.type_params[0].bounds.push(t::TraitRef {
+        r#trait: path,
+        args: vec![],
+        indices: vec![],
+        bindings: vec![],
+    });
+    let mut b = B::default();
+    let tp = b.ty(t::Ty::Param("T".into()));
+    let path = b.path("app::Restricted");
+    let ty = b.ty(t::Ty::Adt {
+        path,
+        args: vec![tp],
+        indices: vec![],
+    });
+    let unit = b.unit();
+    let body = b.block(ty, vec![], None);
+    let mut f = b.func("app::use_it", vec![], unit, body);
+    let t::DeclKind::Fn(fun) = &mut f.kind else {
+        unreachable!()
+    };
+    fun.type_params = e.type_params.clone();
+    fun.type_params[0].logical = true;
+    let mut g = f.clone();
+    g.paths[g.path.0 as usize] = "app::returns_it".into();
+    let t::DeclKind::Fn(fun) = &mut g.kind else {
+        unreachable!()
+    };
+    fun.ret = ty;
+    let mut ds = vec![g, f, restricted, ordinary, opt];
+    for _ in 0..2 {
+        let mut table = LayeredMap::new();
+        type_levels::classify(&mut table, &ds);
+        let marked = |path: &str| table.get(path).unwrap().params[0].1;
+        assert!(marked("app::Opt"));
+        assert!(table.get("app::Opt").unwrap().fields.contains(&0));
+        assert!(!marked("app::Restricted"));
+        assert!(!marked("app::returns_it"));
+        assert!(marked("app::use_it"));
+        ds.reverse();
+    }
+}
+
+#[test]
+fn a_body_cannot_narrow_a_logical_parameter_to_call_an_ordinary_function() {
+    let mut b = B::default();
+    let tp = b.ty(t::Ty::Param("T".into()));
+    let unit = b.unit();
+    let mut call = b.call("app::three", unit, vec![]);
+    let K::Call { callee, .. } = &mut call.kind else {
+        unreachable!()
+    };
+    callee.types.push(tp);
+    let at = call.node;
+    let body = b.block(unit, vec![], Some(call));
+    let mut f = b.func("app::wrap", vec![], unit, body);
+    let t::DeclKind::Fn(fun) = &mut f.kind else {
+        unreachable!()
+    };
+    fun.type_params.push(t::TyParam {
+        maybe_foreign: false,
+        maybe_local: false,
+        name: "T".into(),
+        r#const: false,
+        logical: true,
+        maybe_linear: false,
+        copy: true,
+        bounds: vec![],
+        default: None,
+    });
+    let mut g = f.clone();
+    g.paths[g.path.0 as usize] = "app::three".into();
+    let t::DeclKind::Fn(fun) = &mut g.kind else {
+        unreachable!()
+    };
+    fun.body = None;
+    for marked in [false, true] {
+        let t::DeclKind::Fn(fun) = &mut g.kind else {
+            unreachable!()
+        };
+        fun.type_params[0].logical = marked;
+        let mut table = LayeredMap::new();
+        type_levels::classify(&mut table, &[&f, &g]);
+        assert!(table.get("app::wrap").unwrap().params[0].1);
+        let result = type_levels::check(&table, &f);
+        if marked {
+            result.unwrap()
+        } else {
+            let e = result.unwrap_err();
+            assert_eq!(e.node, at);
+            assert_eq!(e.diagnostic.unwrap().code, 336);
+        }
+    }
+}
+
+#[test]
+fn associated_types_inherit_logical_from_their_bounds() {
+    fn trait_decl(name: &str, logical: bool) -> t::TypedDecl {
+        let mut d = generic_opt();
+        d.paths[d.path.0 as usize] = name.into();
+        d.kind = t::DeclKind::Trait(t::TraitDecl {
+            maybe_local: false,
+            logical,
+            type_params: vec![],
+            indices: vec![],
+            locals: vec![],
+            wheres: vec![],
+            supertraits: vec![],
+            assocs: vec![],
+            members: vec![],
+            assoc_decls: vec![],
+        });
+        d
+    }
+    let mut corp = trait_decl("app::Corp", false);
+    let charter = trait_decl("app::Charter", true);
+    let path = t::PathId(corp.paths.len() as u32);
+    corp.paths.push("app::Charter".into());
+    let t::DeclKind::Trait(tr) = &mut corp.kind else {
+        unreachable!()
+    };
+    tr.assocs = vec!["Stake".into(), "Item".into()];
+    tr.assoc_decls.push(t::AssocDecl {
+        maybe_local: false,
+        name: "Stake".into(),
+        copy: false,
+        maybe_linear: false,
+        logical: false,
+        indices: vec![],
+        bounds: vec![t::TraitRef {
+            r#trait: path,
+            args: vec![],
+            indices: vec![],
+            bindings: vec![],
+        }],
+    });
+    let mut table = LayeredMap::new();
+    type_levels::classify(&mut table, &[corp, charter]);
+    let sig = table.get("app::Corp").unwrap();
+    assert!(sig.assocs.contains("Stake"));
+    assert!(!sig.assocs.contains("Item"));
+    assert!(!sig.params[0].1);
+}
+
+#[test]
+fn a_generic_type_uses_only_its_stored_arguments_to_compute_its_level() {
+    use proverb_core::proof_kernel::Level;
+    let mut env = Env::empty(64);
+    env.type_levels.insert(
+        "Pair".into(),
+        type_levels::Signature {
+            params: vec![
+                ("A".into(), true),
+                ("B".into(), true),
+                ("Unused".into(), true),
+            ],
+            fields: [0, 1].into_iter().collect(),
+            ..Default::default()
+        },
+    );
+    let pair = c::tree::at_levels("Pair", [Level::param(0), Level::param(1), Level::param(2)]);
+    let mut st = c::new_store();
+    let actual = env.level_of(&pair).intern(&mut st).unwrap();
+    let x = st.level_param(0).unwrap();
+    let y = st.level_param(1).unwrap();
+    assert_eq!(actual, st.level_max(x, y).unwrap());
+}
+
+#[test]
+fn recursive_proposition_helpers_preserve_level_parameters() {
+    use proverb_core::chapter13::tree::{app, at_levels, bound, lower_closed, pi};
+    use proverb_core::proof_kernel::{CheckedLogicEnv, Ctor, Inductive, Level};
+    let sort = c::TmTree::Sort { u: Level::param(0) };
+    let holds = |i| app(at_levels("Holds", [Level::param(0)]), bound(i));
+    let family = Inductive {
+        name: "Holds".into(),
+        level_params: 1,
+        params: 1,
+        r#type: lower_closed(&pi(sort.clone(), c::TmTree::Sort { u: 0.into() })).unwrap(),
+        ctors: vec![
+            Ctor {
+                name: "Holds.witness".into(),
+                r#type: lower_closed(&pi(sort.clone(), pi(bound(0), holds(1)))).unwrap(),
+            },
+            Ctor {
+                name: "Holds.step".into(),
+                r#type: lower_closed(&pi(sort, pi(holds(0), holds(1)))).unwrap(),
+            },
+        ],
+        after: None,
+    };
+    let (cases, recursive) = props::derived(&family).unwrap();
+    let (with, defs) = recursive.unwrap();
+    let mut env = CheckedLogicEnv::with_inductives(&[family], vec![cases]).unwrap();
+    env.admit_inductive(with).unwrap();
+    for def in defs {
+        env.admit(def).unwrap();
+    }
+}
+
+#[test]
+fn a_parametric_logical_function_binds_its_level() {
+    use proverb_core::proof_kernel::{Level, Term};
+    let mut b = B::default();
+    let a = b.ty(t::Ty::Param("A".into()));
+    let x = b.local("x", a);
+    let v = b.lvar(x);
+    let body = b.block(a, vec![], Some(v));
+    let mut d = b.func("app::keep", vec![(x, t::Mode::Val)], a, body);
+    let t::DeclKind::Fn(mut f) = d.kind else {
+        unreachable!()
+    };
+    f.type_params.push(t::TyParam {
+        maybe_foreign: false,
+        maybe_local: false,
+        name: "A".into(),
+        r#const: false,
+        logical: true,
+        maybe_linear: false,
+        copy: true,
+        bounds: vec![],
+        default: None,
+    });
+    d.kind = t::DeclKind::LogicFn(f);
+    let p = checks(&[d]);
+    let def = p
+        .definitions
+        .iter()
+        .find(|d| d.name == "app::keep")
+        .unwrap();
+    assert_eq!(def.level_params, 1);
+    let Term::Pi { domain, .. } = &*def.r#type else {
+        panic!("expected a type binder")
+    };
+    assert_eq!(
+        **domain,
+        Term::Sort {
+            level: Level::param(0)
+        }
+    );
+}
+
+#[test]
+fn a_proof_hole_can_use_the_carriers_open_level() {
+    let mut b = B::default();
+    let a = b.ty(t::Ty::Param("A".into()));
+    let x = b.local("x", a);
+    let prop = b.prop();
+    let args = vec![b.lvar(x), b.lvar(x)];
+    let eq = b.op(prop, t::LogicOp::StrictEq, args);
+    let goal = b.proof_of(eq);
+    let proof = b.logic(goal, Role::Proof, K::Hole);
+    let body = b.block(goal, vec![], Some(proof));
+    let mut d = b.func("app::reflexive", vec![(x, t::Mode::Val)], goal, body);
+    let t::DeclKind::Fn(mut f) = d.kind else {
+        unreachable!()
+    };
+    f.type_params.push(t::TyParam {
+        maybe_foreign: false,
+        maybe_local: false,
+        name: "A".into(),
+        r#const: false,
+        logical: true,
+        maybe_linear: false,
+        copy: true,
+        bounds: vec![],
+        default: None,
+    });
+    d.kind = t::DeclKind::LogicFn(f);
+    let p = checks(&[d]);
+    let def = p
+        .definitions
+        .iter()
+        .find(|d| d.name == "app::reflexive")
+        .unwrap();
+    assert_eq!(def.level_params, 1);
+}
+
+#[test]
+fn a_holding_has_one_model_with_a_level_for_its_stake_but_none_for_its_issuer() {
+    use proverb_core::proof_kernel::Level;
+    let mut env = Env::empty(64);
+    let path = "lib::Holding";
+    env.type_levels.insert(
+        path.into(),
+        type_levels::Signature {
+            params: vec![("S".into(), true), ("K".into(), false)],
+            ..Default::default()
+        },
+    );
+    let model = LogicalAdt {
+        name: format!("{path}.model"),
+        params: ["S", "K"].map(c::kernel::model_name).to_vec(),
+        numbers: Default::default(),
+        snapshots: Default::default(),
+        ctors: vec![("mk".into(), vec![("_seal".into(), c::tree::unit_ty())])],
+    };
+    env.models.insert(path.into(), model.clone());
+    let term = model.whole(&env);
+    let (head, levels, args) = trees::spine(&term).unwrap();
+    assert_eq!(head, model.name);
+    assert_eq!(levels, &[Level::param(1)]);
+    assert_eq!(args.len(), 2);
+    assert_eq!(env.level_of(&term), Level::Num(1));
+}
+
+#[test]
+fn nested_calls_take_their_levels_from_their_own_arguments() {
+    use c::tree::{app, apps, at_levels, c, var};
+    use proverb_core::proof_kernel::Level;
+    let mut env = Env::empty(64);
+    env.type_levels.insert(
+        "wrap".into(),
+        type_levels::Signature {
+            function_slots: vec![1, 0],
+            ..Default::default()
+        },
+    );
+    let stake = var("S");
+    let ordinary = c("Nat", &[]);
+    let proof = app(c("Eq.refl", &[1]), stake.clone());
+    let mut call = apps(c("wrap", &[1, 1]), [stake.clone(), ordinary.clone(), proof]);
+    let u = Level::param(3);
+    env.field_levels(&mut call, &[("S".into(), u.clone())]);
+    assert_eq!(
+        call,
+        apps(
+            at_levels("wrap", [1.into(), u.clone()]),
+            [
+                stake.clone(),
+                ordinary,
+                app(at_levels("Eq.refl", [u]), stake)
+            ]
+        )
+    );
 }

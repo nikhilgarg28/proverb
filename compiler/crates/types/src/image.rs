@@ -3,7 +3,7 @@
 //! declaration passes. Keep those outputs together with its signatures.
 use super::{
     DeclStart, Diagnostic, FastMap, FileId, GenericKind, ItemId, Sigs, Ty, TypesPrefix, associated,
-    finite, identity, items, record, replay, ty,
+    finite, identity, items, record, replay, send, ty,
 };
 use proverb_resolve::StdPrefix;
 use std::sync::Arc;
@@ -13,6 +13,7 @@ use std::sync::Arc;
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Rest {
     held_inline: finite::HeldInline,
+    reached: send::Table,
     #[serde(serialize_with = "record::sorted_set")]
     invalid_associated_traits: std::collections::HashSet<ItemId>,
     short_heads: associated::HeadIndex,
@@ -20,6 +21,8 @@ struct Rest {
     foreign_aliases: record::ItemTable<Ty>,
     model_trait: Option<ItemId>,
     list_adt: Option<ItemId>,
+    foreign_adt: Option<ItemId>,
+    box_adt: Option<ItemId>,
     drop_trait: Option<ItemId>,
     unreachable: Option<ItemId>,
     coherence_parameters: FastMap<ItemId, Vec<GenericKind>>,
@@ -34,6 +37,7 @@ impl Rest {
         // Every field is named, so that a new one has to say where it goes.
         let Sigs {
             held_inline,
+            reached,
             invalid_associated_traits,
             short_heads,
             identities,
@@ -41,6 +45,8 @@ impl Rest {
             interner,
             model_trait,
             list_adt,
+            foreign_adt,
+            box_adt,
             drop_trait,
             unreachable,
             coherence_parameters,
@@ -51,6 +57,7 @@ impl Rest {
             self_requiring_traits: _,
             target: _,
             typed_trait: _,
+            one_thread: _,
             adts: _,
             fns: _,
             traits: _,
@@ -76,12 +83,15 @@ impl Rest {
         } = sigs;
         Rest {
             held_inline: held_inline.clone(),
+            reached: reached.clone(),
             invalid_associated_traits: invalid_associated_traits.clone(),
             short_heads: (**short_heads).clone(),
             identities: identities.library().clone(),
             foreign_aliases: foreign_aliases.clone(),
             model_trait: *model_trait,
             list_adt: *list_adt,
+            foreign_adt: *foreign_adt,
+            box_adt: *box_adt,
             drop_trait: *drop_trait,
             unreachable: *unreachable,
             coherence_parameters: coherence_parameters.clone(),
@@ -128,12 +138,15 @@ impl LibrarySignatures {
         sigs.fns = crate::function_table::Functions::open(bytes.slice_ref(tail))?;
         sigs.interner.resume(t.arena)?;
         sigs.held_inline = t.held_inline;
+        sigs.reached = t.reached;
         sigs.invalid_associated_traits = t.invalid_associated_traits;
         sigs.short_heads = Arc::new(t.short_heads);
         sigs.identities = Arc::new(identity::Identities::from_library(t.identities));
         sigs.foreign_aliases = t.foreign_aliases;
         sigs.model_trait = t.model_trait;
         sigs.list_adt = t.list_adt;
+        sigs.foreign_adt = t.foreign_adt;
+        sigs.box_adt = t.box_adt;
         sigs.drop_trait = t.drop_trait;
         sigs.unreachable = t.unreachable;
         sigs.coherence_parameters = t.coherence_parameters;

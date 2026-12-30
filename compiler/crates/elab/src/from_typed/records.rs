@@ -6,7 +6,6 @@
 //! The kernel refuses what this misses (`core.type.exact`), with a message
 //! that names less.
 
-use super::used_params::Exact;
 use super::{R, SourceError, SourceMessage, Types, Unsupported, t};
 use t::ExprKind as K;
 
@@ -94,7 +93,7 @@ impl<'e> Types<'e> {
             return Ok(());
         };
         (args.iter().zip(exact))
-            .filter(|(_, exact)| **exact == Exact::Used)
+            .filter(|(_, exact)| exact.always())
             .try_for_each(|(u, _)| self.stored(node, *u, path))
     }
 
@@ -208,7 +207,7 @@ impl<'e> Types<'e> {
     /// Whether the signature of the function declared here stores a value of a
     /// type that has a value of the type `of` as its argument. That limits
     /// `of` to ordinary types (`logic.level.param`).
-    fn limited(&self, of: t::TyId) -> bool {
+    pub(super) fn limited(&self, of: t::TyId) -> bool {
         let (t::DeclKind::Fn(f) | t::DeclKind::LogicFn(f)) = &self.d.kind else {
             return true;
         };
@@ -223,7 +222,8 @@ impl<'e> Types<'e> {
             t::Ty::Adt { path, args, .. } => {
                 let exact = self.env.exact_params.get(self.d.path_of(*path));
                 let stored = args.iter().enumerate().any(|(i, u)| {
-                    let used = exact.and_then(|exact| exact.get(i)) == Some(&Exact::Used);
+                    let used = exact.and_then(|exact| exact.get(i));
+                    let used = used.is_some_and(|exact| exact.always());
                     let names = || self.names_records(*u).map(|n| self.d.ty(n.value.ty));
                     used && names() == Some(self.d.ty(of))
                 });

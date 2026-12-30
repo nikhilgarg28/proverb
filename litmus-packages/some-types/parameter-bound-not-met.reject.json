@@ -1,0 +1,15 @@
+{
+  "question": "May a caller pass a value whose type does not meet a Some parameter's bound?",
+  "spec": [
+    "gen.some.param"
+  ],
+  "rfc": "0066",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\nstruct Num { n: u32 }\nimpl Show for Num { fn show(&self) -> u32 { self.n } }\nstruct Plain { n: u32 }\n\nfn show_it(x: Some<|S: Show| -> S>) -> u32 {\n    x.show()\n}\n\nfn main() -> u32 {\n    show_it(Plain { n: 4 })\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`Plain` does not implement `Show`"
+  }
+}

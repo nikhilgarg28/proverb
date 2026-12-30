@@ -138,7 +138,7 @@ impl Index<usize> for Cell {
 
     type Needs = ();
 
-    logic fn in_bounds(v: ModelOf<Self>, i: ModelOf<usize>) -> Prop {
+    open logic fn in_bounds(v: ModelOf<Self>, i: ModelOf<usize>) -> Prop {
         i === i
     }
 
@@ -380,7 +380,7 @@ fn cloned_model<T: Clone>(s: &mut [T], src: &[T])
     s.clone_from_slice(&src)
 }
 
-fn generated_length<T, F: Produce<Output = T>>(s: &mut [T], f: F)
+fn generated_length<T, F: Produce<Output = T, NeedsMut = ()>>(s: &mut [T], f: F)
     needs(&F::Needs)
     gives(@(final!(s).len() === s.len()))
 {

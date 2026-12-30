@@ -3,6 +3,8 @@ struct Pair { a: bool, b: bool }
 
 struct Same { a: bool, b: bool, c: bool, same: Eq.{1} Bool a b }
 
+struct Merged<A: ?Discard, B: ?Discard> { %left: A, %right: B }
+
 #[plain]
 struct Abort { _seal: () }
 
@@ -48,7 +50,23 @@ fn check(x: bool; h: Eq.{1} Bool x Bool.true) -> (result: val bool);
 
 fn order(t: &mut (bool, bool)) -> (result: val bool; pf: Eq.{1} Bool final t.0 t.1);
 
+fn order_inner(t: &mut (bool, (bool, bool))) -> (result: val bool; pf: Eq.{1} Bool final t.1.0 t.0);
+
+fn order_same(t: &mut (bool, bool, Eq.{1} Bool #1 #0)) -> (result: val bool);
+
 fn first_of(t: &(bool, bool)) -> (result: val bool; pf: Eq.{1} Bool result t.0);
+
+fn either(m: &mut Merged<bool, bool>) -> (result: val bool; pf: Eq.{1} Bool final m.%left m.%right);
+
+fn either_and(m: &mut Merged<bool, bool>, n: &mut bool) -> (result: val bool);
+
+fn either_pairs(m: &mut (Merged<bool, bool>, Merged<bool, bool>)) -> (result: val bool);
+
+fn both_of(m: &Merged<bool, bool>) -> (result: val bool; pf: Eq.{1} Bool result m.%right);
+
+fn flip(b: &mut bool) -> (result: val bool; pf: Eq.{1} Bool final b b);
+
+fn any_of<T: ?Discard>(t: &T) -> (result: val bool);
 
 fn takes_true<; p: True>() -> (result: val bool);
 
@@ -70,21 +88,22 @@ fn same<T, U>(; h: Eq.{2} ExactType (T::exact PUnit.{1}) (U::exact PUnit.{1})) -
 
 fn main<; n: Nat, f: (_: Nat) -> Nat>() -> (result: val bool) {
     var r: bool;
-    r := same<(Nat, Tag<; (fun _: Nat => 0) #0>), (Nat, Tag<; 0>)>(; @2c6f345d);
+    r := same<(Nat, Tag<; (fun _: Nat => 0) #0>), (Nat, Tag<; 0>)>(; @6542545b);
     return (copy r)
 }
 
 @de209a50 := ExactType.Value Nat (fun _: Nat => PUnit.{1}) (fun _: Nat => PUnit.unit.{1})
 @e83f6291 := ExactType.Apply (ExactType.Name 15) @de209a50
-@8187ebad := ExactType.Apply (ExactType.Apply (ExactType.Name 11) (ExactType.Name 1)) @e83f6291
-@7c28251b := ExactType.Apply @8187ebad (ExactType.Name 2)
+@2fb6b5ef := ExactType.Apply @e83f6291 (ExactType.Name 0)
+@c4cd5c15 := ExactType.Apply (ExactType.Apply (ExactType.Name 11) (ExactType.Name 1)) @2fb6b5ef
+@0b710f21 := ExactType.Apply @c4cd5c15 (ExactType.Name 2)
 @a66e8d76 := (fun _: Nat => Nat) (PSigma.snd.{1, 1} #1 (fun _: #1 => Nat) #0)
 @10448b7b := fun _: PSigma.{1, 1} #0 (fun _: #0 => Nat) => @a66e8d76
 @b47d672d := (fun _: Nat => (fun _: Nat => 0) #0) (PSigma.snd.{1, 1} #1 (fun _: #1 => Nat) #0)
 @ab094940 := fun _: PSigma.{1, 1} #0 (fun _: #0 => Nat) => @b47d672d
 @87abac2b := ExactType.Value (PSigma.{1, 1} #0 (fun _: #0 => Nat)) @10448b7b @ab094940
 @0ca8c0da := ExactType.Apply (ExactType.Name 22307175) @87abac2b
-@f7e2c0bc := ExactType.Apply @7c28251b @0ca8c0da
-@8375f8b1 := fun _: Sort 1 => @f7e2c0bc
-@8afe3142 := @8375f8b1 PUnit.{1}
-@2c6f345d := Eq.refl.{2} ExactType @8afe3142
+@696f1377 := ExactType.Apply @0b710f21 @0ca8c0da
+@bd44576e := fun _: Sort 1 => @696f1377
+@35131fcf := @bd44576e PUnit.{1}
+@6542545b := Eq.refl.{2} ExactType @35131fcf

@@ -60,5 +60,5 @@ pub(super) fn returns_value(def: &LogicDef) -> bool {
     while let TmTree::Pi { body, .. } = ty {
         ty = body;
     }
-    def.level != 0 && *ty != TmTree::Sort { u: 0 }
+    def.level != 0 && *ty != TmTree::Sort { u: 0.into() }
 }

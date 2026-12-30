@@ -34,7 +34,7 @@ fn count<T: ?Discard, A: ?Discard + Allocator>(v: &Vec<T, A>) -> usize {
 }
 
 fn append<T: Copy, A: ?Discard + Allocator>(v: &mut Vec<T, A>, xs: &[T]) -> bool
-    needs(&Heap, alloc: &mut A)
+    needs(&Heap, alloc: &mut A, &A::Needs, &mut A::NeedsMut)
 {
     v.extend_from_slice(&xs).is_ok()
 }
