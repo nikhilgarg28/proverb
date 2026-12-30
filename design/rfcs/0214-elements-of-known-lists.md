@@ -10,10 +10,10 @@ In proofs an array is a list, and the kernel finds an element by walking the
 list one cell at a time. A proof for each element of an array of 1,024 took 26
 seconds. This RFC lets the kernel go from the writes to the element: it looks at
 which operation made the list, and follows where the element at the index comes
-from. That is about 150 lines of Rust that become trusted, with a row in
+from. That is about 200 lines of Rust that become trusted, with a row in
 [the trust model](../TRUST.md). The value is the one that the definition of
-`get` gives, so no program is accepted or refused because of it, but for those
-whose check ran out of time or memory. The owner asked for it on 2026-12-30
+`get` gives, so the same proofs are valid, and more of them are checked within
+the limits on time and memory. The owner asked for it on 2026-12-30
 ([record](../decisions/kernel-reads-elements-of-known-lists.md)).
 
 ## Motivation
@@ -56,8 +56,14 @@ for each goal and which changes no rule. With the rule alone, before that change
 
 ## Design
 
-The kernel evaluates `get(l, i)`, where `i` is a numeral, by the last operation
-that made `l`:
+The rule is about `List.get` of the core. An index into an array or a slice is
+that function in proofs, and so is std's `read_at`. An index into a logical
+`List` is not: `l[i]` is std's `get` there (`logic.index.list`), which is the
+first element of the rest of the list from `i` on, and which the kernel unfolds
+as before.
+
+The kernel evaluates `List.get(l, i)`, where `i` is a numeral, by the last
+operation that made `l`:
 
 | `l` | Its element at `i` |
 |---|---|
@@ -70,29 +76,36 @@ that made `l`:
 It repeats this until it has the element. A step costs the same for every index
 and builds no terms, but for the calls of `f`. If `f` ignores its argument, as
 that of `a[j] = v` does, the kernel stops there, once it knows that `r` is longer
-than `i`: a write past the end changes nothing. It works out the length of a list
-from the same five operations, and keeps the lengths that it found.
+than `i`: a write past the end changes nothing. It finds that out from the same
+operations and the empty list. It looks at no more than about twice as many
+elements as it needs, since the rest of a list can be long, and keeps what it
+found.
 
 When `l` is anything else, such as a variable, or a number is not known, the
 kernel unfolds the definitions as it does today. So it also does for an index
 past the end, for which there is no element.
 
-The kernel does this only if the five operations are defined exactly as in its
-own prelude. It already treats `/` and `%` of numerals in this way.
+The kernel follows an operation only if it is defined exactly as in the kernel's
+own prelude: `List.get` first, then `modify`, `replicate`, `take` and `drop`,
+each where it meets it. It already treats `/` and `%` of numerals in this way.
 
 ### Why it is sound
 
 Each row of the table is an equation that follows from the definitions of the
-five operations by computation alone, for given numerals. The kernel returns
-what it would have found by unfolding, sooner. So the Lean model does not
-change, and Lean checks again every proof that the Rust kernel accepts. What is
-left to trust is that the Rust code computes the table.
+operations by computation alone, for given numerals. The kernel returns what it
+would have found by unfolding, sooner. So the Lean model does not change. What
+is left to trust is that the Rust code computes the table.
+
+Lean checks some of it again, by unfolding: CI gives it the proofs of std and of
+the programs in `litmus/` and `examples/`. It does not see the proofs in a user's
+program, and unfolding would take it too long for the large arrays that this RFC
+is for.
 
 On acceptance, [the trust model](../TRUST.md) gets this row:
 
 | ID | Component | What it must get right | What would detect a violation | Discharged by |
 |---|---|---|---|---|
-| `trusted.kernel.list` (RFC 0214) | The kernel's reading of an element of a known list (`logic.index.list.known`): about 150 lines that follow an index through writes, copies and ranges | Computing `get` of a list at a numeral to what the definitions of `get`, `modify`, `replicate`, `take` and `drop` in the kernel's prelude give | The kernel's tests compare it with unfolding those definitions, for all lists of up to three operations out of a small set; Lean checks again every proof that the kernel accepts, by unfolding | Tested |
+| `trusted.kernel.list` (RFC 0214) | The kernel's reading of an element of a known list (`logic.index.list.known`): about 200 lines that follow an index through writes, copies and ranges | Computing `get` of a list at a numeral to what the definitions of `get`, `modify`, `replicate`, `take` and `drop` in the kernel's prelude give | The kernel's tests compare it with unfolding those definitions, for thousands of lists of up to eight random operations; CI has Lean check the proofs of std, `litmus/` and `examples/` again, by unfolding | Tested |
 
 ## Rules
 
@@ -141,5 +154,5 @@ another index is a read of the array before the write.
 
 None beyond the acceptance of this RFC, which `issues/elements-of-known-lists.md`
 asks for. The build is a pull request of its own. Its tests compare what the
-kernel reads directly with what it unfolds, for all lists of up to three
-operations out of a small set.
+kernel reads directly with what it unfolds, for thousands of lists of up to eight
+random operations.

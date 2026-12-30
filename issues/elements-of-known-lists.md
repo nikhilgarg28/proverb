@@ -12,7 +12,7 @@ Should the kernel find the element of a list at a known index by itself, as
 
 ## Options
 
-1. Yes, with about 150 trusted lines (recommended). The owner asked for such a
+1. Yes, with about 200 trusted lines (recommended). The owner asked for such a
    rule on 2026-12-30; what is open is the text of the RFC.
 2. Keep unfolding the definitions. Nothing new is trusted, and a proof for each
    element of an array of 1,024 takes about half a minute.
