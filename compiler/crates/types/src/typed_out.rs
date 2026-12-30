@@ -3704,6 +3704,13 @@ impl<'a> Emit<'a> {
                     None => Ok(None),
                 };
             }
+            // elaboration keeps the value of a const parameter in a temporary
+            K::PathExpr
+                if let Some(Def::Local(l)) = self.def_of_path(n)
+                    && self.const_name(l.decl).is_some() =>
+            {
+                return self.expr(n).map(Some);
+            }
             K::PathExpr if self.names_constant(n) => {
                 let value = self.expr(n)?;
                 // a number is no table, and a constant with parts that this

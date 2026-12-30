@@ -4208,6 +4208,8 @@ partial def step : Stmt KTm KTy → LM Unit
         | .dyn l t => pure (Sum.inl (l, t))
         | .payload .. | .dynPayload .. => throwE (unsupported "a case on a whole payload")
       | .const (.bool _) => pure (Sum.inr .bool)
+      -- `if ON { .. }` on a const parameter
+      | .value .bool _ => pure (Sum.inr .bool)
       | _ => throwE (unsupported "a case on a constant")
     let t ← match scrut with
       | .inl (l, t) => do caseDyn l t arms; return
