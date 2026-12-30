@@ -400,25 +400,6 @@ A tuple of scopes that is one place is a scope (`gen.scope.tuple`). Its `Needs` 
 those of its components, each permission counted once with `Merged` (RFC 0049), and its `Holds` is
 the tuple of theirs. A head that lists several components finds these for each on its own.
 
-r[ops.using.kept]
-`During` and `DuringMut` have one more associated type, `Kept`, for a value that a block keeps
-from its start to its end:
-
-```
-type Kept<k: Key>: ?Discard;
-logic fn kept<k: Key>(s: ModelOf<Self>, v: ModelOf<Kept<k>>) -> Prop;    // `During` only
-```
-
-`enter` returns `(x: Inside<k>, kept: Kept<k>)`, and `exit` takes `kept: Kept<k>` as its last
-parameter. In `During`, the last entry that `enter` gives is `@(Self::kept<k>(self, kept))`, and
-`exit` needs the same proposition right after `@(over(k))`. `DuringMut` promises nothing about the
-value, since its body may write the scope.
-
-The block owns the value. It has no name in the body, and a call there does not find it among the
-permissions in scope. Every exit of the block passes it to `exit`. A tuple of scopes that is one place is a
-scope whose `Kept` is the tuple of its components' values and whose `kept` is the conjunction of
-theirs. A head that lists several components keeps the value of each on its own.
-
 ## Existing rules this chapter would revise
 
 | Rule | Revision |
@@ -427,7 +408,6 @@ theirs. A head that lists several components keeps the value of each on its own.
 | `trust.import.roots` | a declaration also asserts that the function does not wait, unless it lists `&mut Suspend` |
 | `foreign.roots`, `foreign.frame` (RFC 0115) | an imported function that calls a Proverb function which lists `&mut Suspend` lists it; without RFC 0115 no such function can be passed to C |
 | `ops.using`, `ops.using.exclusive`, `ops.using.period` (RFC 0145) | the traits gain the types of `ops.using.needs`, and `enter` and `exit` the permissions |
-| `ops.using.period` (RFC 0145) | the two traits also gain `Kept` and `kept` (`ops.using.kept`, RFC 0215) |
 | `ops.using.deed`, `elab.hold` | the block also finds and lends these permissions, and holds `Holds` from its start until after its last exit |
 | `core.check.enter`, `core.check.enter.key`, `core.check.enter.pinned` | the calls of `enter` and `exit` take these permissions as arguments, and the entry holds the place of `Holds` exclusively until the `release` |
 | `gen.scope.tuple`, `core.check.enter.tuple` | the built-in implementation passes each component its own |

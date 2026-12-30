@@ -1,0 +1,17 @@
+{
+  "question": "Can a block keep a value whose type names the lifetime of the block?",
+  "spec": [
+    "ops.using.kept"
+  ],
+  "rfc": "0215",
+  "issue": "issues/what-a-scope-keeps.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::lifetime::{Alive, Dead, During, Lifetime, Ref};\nuse std::logical::ModelOf;\n\npub struct Gate { at: u32 }\n\nimpl During for Gate {\n    type Key = Lifetime;\n    type Inside<k: Lifetime> = u32;\n    type Body = ();\n    type Needs = ();\n    type NeedsMut = ();\n    type Holds = ();\n    type Kept<k: Lifetime> = Option<Ref<k, u32>>;\n    logic fn entered<k: Lifetime>(_s: ModelOf<Self>, _x: ModelOf<u32>) -> Prop { true }\n    logic fn kept<k: Lifetime>(_s: ModelOf<Self>, _v: ModelOf<Option<Ref<k, u32>>>) -> Prop { true }\n    fn enter<k: Lifetime>(&self) -> (x: u32, kept: Option<Ref<k, u32>>)\n        needs(&Alive<k>, &(), &mut (), &mut ()) gives((), @(true), @(true))\n    { (self.at, None) }\n    fn exit<k: Lifetime>(&self, _kept: Option<Ref<k, u32>>)\n        needs((), @Dead(k), @(true), &(), &mut (), &mut ()) {}\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "Kept"
+  }
+}
