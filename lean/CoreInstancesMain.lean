@@ -18,8 +18,7 @@ def readJson {α : Type} [FromJson α] (path : System.FilePath) : IO α := do
 
 def main (args : List String) : IO UInt32 := do
   let [dir] := args | IO.eprintln "usage: core-instances <directory>"; return 2
-  Lean.initSearchPath (← Lean.findSysroot)
-  let env ← Lean.importModules #[{module := `Init}] {}
+  let env ← Proverb.ProofKernel.initial
   let prelude : Exported ← readJson (dir ++ "/prelude.json")
   let paths := (← System.FilePath.readDir dir).map (·.path)
     |>.filter (fun p => p.extension == some "json" && p.fileName != some "prelude.json")

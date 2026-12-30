@@ -1,0 +1,75 @@
+// What `Atomic`, `Arc` and `Weak` don't let a caller do (`std.sync.own`,
+// `mach.atomic`).
+use std::alloc::Malloc;
+use std::perm::{Abort, Heap};
+use std::sync::{AcqRel, Acquire, Arc, Atomic, Relaxed, Release, Weak};
+
+pub struct Mine {}
+
+pub struct Pair {
+    a: u32,
+    b: u32,
+}
+
+fn a_load_releases_nothing(n: &Atomic<u32>) -> u32 {
+    n.load(Release {}) //~ error[P0225]
+}
+
+fn a_store_acquires_nothing(n: &Atomic<u32>) {
+    n.store(1, AcqRel {}); //~ error[P0225]
+}
+
+fn a_failed_exchange_releases_nothing(n: &Atomic<u32>) -> bool {
+    n.compare_exchange(1, 2, AcqRel {}, Release {}).is_ok() //~ error[P0225]
+}
+
+fn an_order_is_one_of_five(n: &Atomic<u32>) -> u32 {
+    n.load(Mine {}) //~ error[P0225]
+}
+
+fn a_flag_is_no_number(n: &Atomic<bool>) -> bool {
+    n.fetch_add(true, Relaxed {}) //~ error[P0225]
+}
+
+fn a_struct_has_no_steps(p: Pair) needs(&Heap, m: &mut Malloc) {
+    let n = Atomic::new(p); //~ error[P0225]
+}
+
+fn an_owner_ends_its_handle(a: &Arc<u32>) needs(&Abort) { //~ error[P0311]
+    let b = a.clone();
+}
+
+fn a_handle_ends_once(a: Arc<u32>) -> Option<u32> needs(&Heap, m: &mut Malloc) {
+    let x = a.into_inner();
+    a.into_inner() //~ error[P0310]
+}
+
+fn a_waiting_handle_reads_nothing(w: &Weak<u32>) -> u32 {
+    w.get() //~ error[P0203]
+}
+
+fn an_owner_changes_nothing(a: &Arc<u32>) {
+    let n = a.get();
+    n = 5; //~ error[P0210]
+}
+
+fn the_value_is_shared_not_given(a: &Arc<Atomic<u32>>) -> u32 needs(&Heap, m: &mut Malloc) {
+    a.get().into_inner() //~ error[P0300]
+}
+
+fn the_value_stays_the_same(a: Arc<u32>) -> (r: Option<u32>)
+    needs(&Heap, m: &mut Malloc)
+    gives(@(match snap!(r) { Option::Some(x) => x === snap!(7u32), Option::None => true }))
+{
+    a.into_inner() //~ error[P0312]
+}
+
+fn a_number_may_change_between_loads(n: &Atomic<u32>) {
+    let a = n.load(Relaxed {});
+    let b = n.load(Relaxed {});
+    let same: @(a == b) = _; //~ error[P0312]
+}
+
+fn a_value_with_owners_may_go_to_any_thread<T: ?Send>(v: T) needs(&Heap, m: &mut Malloc) {
+    let _shared = Arc::new(v); //~ error[P0225]
+}

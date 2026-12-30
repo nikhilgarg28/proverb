@@ -8,3 +8,4 @@ description = "Stored compiler artifacts: a sectioned container file and a share
 [dependencies]
 hashbrown = { version = "0.17", default-features = false }
 memmap2 = "0.9"
+smallvec = "1"

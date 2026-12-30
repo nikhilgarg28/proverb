@@ -2,7 +2,8 @@
 
 **Every rule in this chapter is from [RFC 0121](../design/rfcs/0121-asm-code.md) or, for labels,
 [RFC 0130](../design/rfcs/0130-asm-labels.md). The owner accepted both on 2026-12-25. None is
-implemented yet.** It uses the bytes of a value from chapter 111 (RFC 0111, not accepted yet) and
+implemented yet.** `asm.arch.has` is as [RFC 0171](../design/rfcs/0171-only-a-test-proves-a-cpu-feature.md)
+revised it, which the owner accepted on 2026-12-26. It uses the bytes of a value from chapter 111 (RFC 0111, not accepted yet) and
 the memory rights of [chapter 82](82-proposed-machine-model.md). The revisions at the end say what
 changes in other chapters when this is built. What may be added later is on
 [asm-code](../issues/asm-code.md).
@@ -79,7 +80,7 @@ value.
 r[asm.arch]
 `foundation`, the crate below `std` (RFC 0082), has all that asm code is made of, so `std` uses asm
 code as any package does. `foundation::arch` has one module for each architecture that asm code can
-be written for: `x86_64`, and `aarch64` for little-endian targets. It declares the registers and
+be written for: `x86_64`, and `aarch64` and `riscv64` for little-endian targets. It declares the registers and
 their types, the instructions, and the logic fns that their contracts use. Its general registers are
 8 bytes wide, as `usize` is. The module exists only in a build for that architecture whose `usize`
 has 8 bytes.
@@ -122,18 +123,21 @@ r[asm.arch.has]
 `Has(F)`, in each architecture's module, is the proposition that the CPU which runs the program has
 the feature `F` and that the operating system supports it. It is the same during the whole run. An
 instruction that not every CPU of its architecture has lists `@Has(F)` in its `needs`. So does one
-that names a register which not every CPU has, such as `xmm16` or `k1`. There are two ways to prove
-it:
+that names a register which not every CPU has, such as `xmm16` or `k1`. On riscv64 the instructions of the base set and of
+the extension `M`, multiplication and division, ask for none: asm code there is for CPUs that have both.
 
-- the functions `has_f()` of the module test it at run time, such as `fn has_avx2() -> (r: bool)
-  gives(@(r ==> Has(Avx2)))`. The first call of any of them in a run asks the CPU and the operating
-  system about every feature and keeps the answers. Each call after it reads the kept answer.
-  Threads that ask at the same time find the same answers;
-- where `cfg(target_feature = "f")` holds, `Has(F)` is a known fact everywhere
-  (`logic.hole.fact`), and `has_f()` is `true` without a test.
+Only the functions `has_f()` of the module say that it holds, such as `fn has_avx2() -> (r: bool)
+gives(@(r ==> Has(Avx2) && Has(Avx)))`. A feature that includes others, as AVX2 does AVX, gives those
+too, and its function is `true` only where all of them are there. Nothing else leads from one feature
+to another: a function that uses instructions of both asks for both in its `needs`. The first call of any of them in a run asks the CPU and the operating
+system about every feature and keeps the answers. Each call after it reads the kept answer. Threads
+that ask at the same time find the same answers. Where `cfg(target_feature = "f")` holds for the
+program that is built, `has_f()` is the constant `true` in all of its code, `std` included, and it
+asks nothing. The contract is the same in every build, so what proves `Has(F)` does not depend on the
+CPU that the program is built for, except in what `cfg` selects. `cfg(target_feature = "f")` itself
+proves no `Has(F)`.
 
-With `Has(F)`, `Has(G)` is known too for each feature `G` that `F` includes. A `has_f()` is an
-ordinary function that runs, so asm code cannot call it: the test stands before the asm code, or a
+A `has_f()` is an ordinary function that runs, never at compile time, so asm code cannot call it: the test stands before the asm code, or a
 caller makes it and passes the proof on, as for any other `needs`. The compiler tests nothing by
 itself, and picks no version.
 
@@ -186,6 +190,11 @@ other. Asm code declares such a name only for an alias that is this register.
 A register that asm code may not use has no name: the stack pointer, the program counter, segment
 and control registers, and any register that the platform reserves, such as `x18` on aarch64.
 
+On riscv64 the general registers have the names of the calling convention, as the assembler prints
+them: `ra`, `t0` to `t6`, `a0` to `a7`, and `s0` to `s11`. `x10` and `fp` are no names of a register
+there. `zero`, `sp`, `gp` and `tp` have none in asm code. There is no place `flags`, since the
+architecture has no flags, and no vector or float register yet.
+
 r[asm.reg.only]
 The compiler has to know at each point which register is meant. So a place of a register type that
 exists at run time is a register of an `asm` block, a part of `flags`, a parameter of an
@@ -236,6 +245,10 @@ mov32(&mut rdx, rcx);         // reject: nothing proves that this number fits in
 mov32(&mut rdx, rcx.u32());   // accept: its low half
 add(&mut rcx, r9);            // reject: nothing proves that r9 is `Set`
 ```
+
+On riscv64 no part of a register has a name. An instruction whose input is a `u32`, a `u16` or a
+`u8` reads the lowest bits of the register and ignores those above, so `a1.u32()` stands there as
+`a1`. An instruction that reads all 8 bytes takes a `u64`.
 
 r[asm.reg.facts]
 What a register holds is a value of an ordinary type, so facts about it follow the ordinary rules. A
@@ -416,7 +429,7 @@ One function is one operation of one width: `mov` reads and writes 8 bytes, `mov
 bytes above them to 0, `mov8` one, and `mov_mem` stores 8. A load, store or move of a vector
 register has the type that it moves as a type parameter, which the call writes: `movdqu<[u32; 4]>`.
 A function's name is the manual's mnemonic, with a suffix where one mnemonic is several functions,
-and with `_` where the mnemonic is a Proverb word (`str_`). An idiom such as `zero` for `xor r, r`
+and with `_` where the mnemonic is a Proverb word (`str_`). A dot in a mnemonic is `_` too (`add_uw`). An idiom such as `zero` for `xor r, r`
 is named for what it does. Of the names that a manual has for one jump, such as `je` and `jz`, each
 is a function.
 
@@ -548,6 +561,8 @@ Where an instruction cannot encode every operand that its types allow, or faults
 
 - `imm32(operand!(s))`: a constant `s` is a 32-bit number after sign extension to 64 bits. Only
   instructions on 8 bytes ask for it;
+- `imm12(operand!(s))` on riscv64: `s` is a register, or a constant that is a 12-bit number after sign
+  extension to 64 bits. For an input of 4 bytes there is `imm12_32`, with 32 in place of 64;
 - `no_constant(operand!(s))` and `no_memory(operand!(s))`;
 - `low16(operand!(d))`: a register `d` is one of the first 16, as the older vector encodings need;
 - `mem_aligned(operand!(s), 16)`: in memory, the address of `s` is a multiple of 16;
@@ -668,13 +683,19 @@ for `p.ptr().addr()`. The sum is computed modulo 2^64, and `.at(-n)` adds `2^64 
 register, which is then `Set` to it. The access is at the old address for `.post`, and at the new
 one for `.pre`.
 
+On riscv64 an address is a register and at most one `.at(n)`, with `n` from -2048 to 2047. It has no
+`.index`, and no static as its base. A frame place is a base only for an instruction that takes an
+`Address`. A load or a store of more than one byte there asks for `mem_aligned` of its size, since not
+every CPU and system has others.
+
 An address that the instruction cannot encode, such as a scale that the architecture lacks or a
 constant out of its range, is an error where it is written.
 
 An instruction that uses an address without a right to the memory there, such as `lea`, takes it as
 a parameter of type `Address`, which is this sum in its contract. On aarch64 these are
 `add_address`, one `add`, for a frame place, and `adrp` and then `add_lo12`, which give the two
-halves, for a static. An address in a register is a
+halves, for a static. On riscv64 it is `add_address`, one `addi`, for a frame place. The address of a
+static comes in as an input there, `[a0 = TABLE.ptr()]`. An address in a register is a
 number like any other. It becomes a pointer again only by `r.ptr(p)` (`asm.reg.read`).
 
 r[asm.mem.right]
@@ -859,6 +880,8 @@ input or call but these:
     br(x9, ops[k]);                             // asks for x9 === Set(ops[k].addr())
 ```
 
+On riscv64 a table of labels is an error, since no instruction gives its address yet.
+
 `k` is logical, and has to be less than the length of the table (`asm.mem.right`). An element of a
 table is an operand of `ldr` and `jmp_mem`, or the logical second argument of `br`, and of nothing
 else. Such a jump is a way into each label of the table. Into the one at place `j` it knows that `k
@@ -880,9 +903,16 @@ r[asm.exact]
 From the first instruction of a block to its last, the machine code has the instructions that the
 block names, with their operands and in their order, and the padding of `asm.label.align`. The
 compiler adds no other, and replaces, merges, reorders and drops none. The assembler may choose
-among the encodings of one instruction that have the same operands in the same places. Where the
+among the encodings of one instruction that have the same operands in the same places, and on
+riscv64 also the 2-byte instruction that does the same to the same registers. Where the
 machine has no encoding for what is written, as for a frame place too far from the stack pointer or
 a jump too long, the program is refused and the error names the instruction.
+
+An assembler for riscv64 writes some lines as several instructions: a conditional jump that is too
+long, `li` with a large constant, or `zext.w` for a CPU without `Zba`. The text of an instruction is one
+that it writes as one instruction or refuses. A jump whose label could be out of its reach is refused by
+the compiler, which counts 4 bytes for each instruction from the jump to its label, the jump included
+where the label comes after it, and all the padding that `asm.label.align` may add.
 
 Before the first and after the last instruction of a block the compiler places what the surrounding
 code needs: the block's inputs and its value, saved registers, the frame, and state that an
@@ -948,8 +978,7 @@ Accepting the RFC changes these rules in their own chapters:
   permissions in the `needs` of an instruction. They are found by type too, in the places that
   `asm.instr.needs` lists, and a list after `#` leaves them out.
 - `fn.pointer.from`: an instruction has no address.
-- `logic.hole.fact`: `Has(F)` is known where the build's target has `F`. `logic.hole.goal`: the
-  table gains the goal `r === Set(e)` for a register or a `Mem` (`asm.reg.facts`).
+- `logic.hole.goal`: the table gains the goal `r === Set(e)` for a register or a `Mem` (`asm.reg.facts`).
   `logic.hole.linear.facts`: the facts of addresses and offsets (`asm.mem.address`), those of reads
   and of numbers that stand for others (`asm.reg.facts`), and that the length of a slice is one
   number in every version of it (`types.slice`). Its limits stay.

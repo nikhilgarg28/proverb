@@ -82,15 +82,13 @@ pub fn read(text: &str) -> Result<Chapter13> {
         program = program.filled(&mut store, &fills);
     }
     let main = input.main.or_else(|| {
-        program
-            .bodies
-            .iter()
-            .any(|(n, _)| n == "main")
-            .then(|| "main".into())
+        let mut names = program.bodies.names();
+        names.any(|n| n == "main").then(|| "main".into())
     });
     Ok(Chapter13 {
         store,
         program,
+        logic: None,
         target,
         source: Chapter13Source {
             main,
@@ -107,13 +105,19 @@ pub fn elaborate(
     print: bool,
 ) -> Result<()> {
     let mut timings = crate::timings::Timings::new();
-    let Loaded { core, metadata } =
-        crate::pipeline::load(options, &mut timings, &mut vec![], package)?;
+    let Loaded { core, metadata } = crate::pipeline::load(
+        options,
+        &mut timings,
+        &mut vec![],
+        package,
+        crate::pipeline::Consumer::Complete,
+    )?;
     let Chapter13 {
         mut store,
         mut program,
         source,
         target,
+        logic: _,
     } = core;
     crate::build::check_chapter13(
         &source,
@@ -140,7 +144,13 @@ pub fn elaborate(
             program: program
                 .declarations_after(prefix)
                 .ok_or_else(|| invalid("the checked prefix changed"))?
-                .without_snapshots(prefix.definitions.last().map(|d| d.name.as_str())),
+                .without_snapshots(
+                    prefix
+                        .definitions
+                        .iter()
+                        .next_back()
+                        .map(|d| d.name.as_str()),
+                ),
         };
         let json = with_store(&mut store, || serde_json::to_string(&output)).map_err(invalid)?;
         println!("{json}");
@@ -168,6 +178,7 @@ pub fn erase(
         program,
         source,
         target,
+        logic: _,
     } = read(text).map_err(|e| ("P0900", e.message))?;
     let checked = Checked13::verifying_parallel(
         &mut store,

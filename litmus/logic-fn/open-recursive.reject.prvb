@@ -1,0 +1,8 @@
+//~ question: Can a logic fn that calls itself be open?
+//~ spec: logic.fn.open, logic.fn.recursive
+//~ rfc: 0063
+
+#[decreases(n)]
+open logic fn sum_to(n: Nat) -> Nat { //~ error[P0283]: `sum_to` cannot be `open`
+    if h: decide!(n > 0) { n + sum_to(n - 1) } else { 0 }
+}

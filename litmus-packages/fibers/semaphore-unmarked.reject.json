@@ -1,0 +1,17 @@
+{
+  "question": "Does a function that takes a permit of a semaphore say that it may deadlock?",
+  "spec": [
+    "suspend.primitive"
+  ],
+  "rfc": "0150",
+  "issue": "issues/waiting-and-fibers.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::sync::{Permit, Semaphore, Stop};\n\nfn enter(places: &Semaphore) -> Result<Permit, Stop> needs(&mut Suspend) { places.acquire() }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "Deadlock"
+  }
+}

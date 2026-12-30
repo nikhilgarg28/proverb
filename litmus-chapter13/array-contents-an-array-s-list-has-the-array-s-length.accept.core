@@ -6,6 +6,8 @@ struct Tag<; a: Nat> { b: bool }
 
 struct Same { a: bool, b: bool, c: bool, same: Eq.{1} Bool a b }
 
+struct Merged<A: ?Discard, B: ?Discard> { %left: A, %right: B }
+
 #[plain]
 struct Abort { _seal: () }
 
@@ -33,7 +35,23 @@ fn check(x: bool; h: Eq.{1} Bool x Bool.true) -> (result: val bool);
 
 fn order(t: &mut (bool, bool)) -> (result: val bool; pf: Eq.{1} Bool final t.0 t.1);
 
+fn order_inner(t: &mut (bool, (bool, bool))) -> (result: val bool; pf: Eq.{1} Bool final t.1.0 t.0);
+
+fn order_same(t: &mut (bool, bool, Eq.{1} Bool #1 #0)) -> (result: val bool);
+
 fn first_of(t: &(bool, bool)) -> (result: val bool; pf: Eq.{1} Bool result t.0);
+
+fn either(m: &mut Merged<bool, bool>) -> (result: val bool; pf: Eq.{1} Bool final m.%left m.%right);
+
+fn either_and(m: &mut Merged<bool, bool>, n: &mut bool) -> (result: val bool);
+
+fn either_pairs(m: &mut (Merged<bool, bool>, Merged<bool, bool>)) -> (result: val bool);
+
+fn both_of(m: &Merged<bool, bool>) -> (result: val bool; pf: Eq.{1} Bool result m.%right);
+
+fn flip(b: &mut bool) -> (result: val bool; pf: Eq.{1} Bool final b b);
+
+fn any_of<T: ?Discard>(t: &T) -> (result: val bool);
 
 fn takes_true<; p: True>() -> (result: val bool);
 
@@ -49,8 +67,9 @@ fn pair_get(x: &Pair) -> (result: val bool) {
     return (copy x.a)
 }
 
-fn main(b: [u8; 2]) -> (result: val bool; pf: Eq.{1} Nat (List.length (PSigma.{1, 0} Nat u8.fits) (PSigma.fst.{1, 0} (List (PSigma.{1, 0} Nat u8.fits)) @cb73d4ac b)) 2) {
-    return (true; PSigma.snd.{1, 0} (List (PSigma.{1, 0} Nat u8.fits)) @cb73d4ac b)
+fn main(b: [u8; 2]) -> (result: val bool; pf: Eq.{1} Nat (List.length.{1} (PSigma.{1, 0} Nat u8.fits) (PSigma.fst.{1, 0} (List.{1} (PSigma.{1, 0} Nat u8.fits)) @44ebfb76 b)) 2) {
+    return (true; PSigma.snd.{1, 0} (List.{1} (PSigma.{1, 0} Nat u8.fits)) @44ebfb76 b)
 }
 
-@cb73d4ac := fun _: List (PSigma.{1, 0} Nat u8.fits) => Eq.{1} Nat (List.length (PSigma.{1, 0} Nat u8.fits) #0) 2
+@272d872d := Eq.{1} Nat (List.length.{1} (PSigma.{1, 0} Nat u8.fits) #0) 2
+@44ebfb76 := fun _: List.{1} (PSigma.{1, 0} Nat u8.fits) => @272d872d

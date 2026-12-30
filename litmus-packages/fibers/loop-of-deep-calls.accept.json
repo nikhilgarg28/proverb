@@ -1,0 +1,13 @@
+{
+  "question": "May a loop make calls that each need a further block?",
+  "spec": [
+    "fiber.frame.grow"
+  ],
+  "rfc": "0175",
+  "issue": "issues/memory-of-a-waiting-fiber.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::sync::{Receiver, Stop};\n\nfn page(inbox: &mut Receiver<u8>) -> Result<u8, Stop> needs(&mut Suspend) {\n    let mut bytes = [0u8; 4096];\n    bytes[0] = inbox.recv()?;\n    bytes[4095] = inbox.recv()?;\n    Ok(bytes[0].wrapping_add(bytes[4095]))\n}\n\nfn pages(inbox: &mut Receiver<u8>, n: u32) -> Result<u8, Stop> needs(&mut Suspend) {\n    let mut sum = 0u8;\n    for _ in 0..n {\n        sum = sum.wrapping_add(page(&mut inbox)?);\n    }\n    Ok(sum)\n}\n"
+  }
+}

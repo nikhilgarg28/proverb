@@ -12,8 +12,8 @@ use std::proof::Goal;
         }
         fn bad(x:Choice)->u32 {
             match x {
-                Choice::Left(n) => { learn(); },
-                Choice::Right(n) => { learn(); },
+                Choice::Left(n) => { let _ = learn(); },
+                Choice::Right(n) => { let _ = learn(); },
             };
             prove(P()); //~ error[P0312]: cannot prove `(P())`
             0

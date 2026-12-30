@@ -7,7 +7,7 @@
 
 use foundation::proof::Goal;
 use foundation::bytes::{Addr, Block, fresh_bytes, upd, upd_other, upd_same};
-use foundation::logical::{Nat, Snap};
+use foundation::logical::{List, Nat, Snap, get, len, snapshots};
 use foundation::mem::layout_size;
 use foundation::marker::{Copy, Logical, Phantom, TypeId, Typed, typeid, id_eq, id_eq_of};
 use foundation::option::Option;
@@ -16,7 +16,9 @@ use foundation::typed::{
     Loc,
     Mem,
     Rec,
+    Word,
     copyable,
+    covers,
     store,
     stored,
     take,
@@ -26,6 +28,10 @@ use foundation::typed::{
     with_rec_other,
     same,
 };
+
+// Atomic steps (`mach.atomic`), which give and take claims of a Corp.
+#[path = "atomic.prvb"]
+pub mod atomic;
 
 // A Corp's view of memory: its own blocks and their records, nothing of
 // any other Corp's, so its books cannot depend on another Corp's blocks.
@@ -228,12 +234,38 @@ pub logic fn drop_block_out(v: View, i: Nat, l: Loc, d: @(l.addr().blk !== i)) -
     prove!(_) by |g: Goal| g.substitute().check()
 }
 
+// What is done to a byte (`corp.apart`): a plain read or write, or an atomic
+// step.
+#[derive(Logical, Copy)]
+pub enum Access {
+    Read,
+    Write,
+    Atomic,
+}
+
+// Two accesses to one byte that must not be made at the same time.
+pub logic fn clash(a: Access, b: Access) -> bool {
+    match a {
+        Access::Read => match b {
+            Access::Read => false,
+            Access::Write => true,
+            Access::Atomic => true,
+        },
+        Access::Write => true,
+        Access::Atomic => match b {
+            Access::Read => true,
+            Access::Write => true,
+            Access::Atomic => false,
+        },
+    }
+}
+
 // A Corp is `Typed`: memory marks each block with the key of the Corp it was
 // born to (`typeid`), and different Corps have different keys, so each
 // Corp's books see only its own blocks.
-pub trait Corp: Typed where Self::Stake: Charter {
+pub trait Corp: ?Send + Typed where Self::Stake: Charter {
     // What its claims hold.
-    type Stake: Charter;
+    type Stake: ?Send + Charter;
 
     // `v` is a state its blocks may be in when the stakes it has handed out
     // join to `x`.
@@ -331,10 +363,101 @@ pub trait Corp: Typed where Self::Stake: Charter {
         at: @((v.recs)(l) === Option::Some(r)),
         linear: @(r.copyable === false),
     ) -> @(Self::owns(x, l));
+
+    // Does `x` allow the access `a` to the byte at `b` (`corp.apart`)?
+    logic fn allows(x: Self::Stake, b: Addr, a: Access) -> Prop;
+
+    // Only to blocks of its own.
+    logic fn allows_inside(
+        v: View,
+        x: Self::Stake,
+        b: Addr,
+        a: Access,
+        h: @(Self::books(v, x)),
+        k: @(Self::allows(x, b, a)),
+    ) -> @(matches!((v.blocks)(b.blk), Option::Some(_)));
+
+    // Two claims that are out together never allow accesses that clash.
+    logic fn allows_apart(
+        v: View,
+        x: Self::Stake,
+        y: Self::Stake,
+        b: Addr,
+        a: Access,
+        c: Access,
+        h: @(Self::books(v, <Self::Stake as Charter>::join(x, y))),
+        k: @(Self::allows(x, b, a)),
+        l: @(Self::allows(y, b, c)),
+    ) -> @(clash(a, c) === false);
+
+    // Who may give a block back may write all of it.
+    logic fn allows_born(i: Nat, n: Nat, al: Nat, off: Nat, h: @(off < n)) -> @(
+        Self::allows(
+            Self::born(Addr { blk: i, off: 0 }, n, al),
+            Addr { blk: i, off: off },
+            Access::Write,
+        )
+    );
+
+    // May the stake `d` lie with the value `w` at `l`, for atomic steps to
+    // take and leave (`mach.atomic.step`)? Without an answer none may, and
+    // the Corp has no places for atomic steps.
+    logic fn brings(_l: Loc, _w: Word, _d: Self::Stake) -> Prop {
+        true === false
+    }
+
+    // May a thread write `l` with an atomic `store`, which takes nothing?
+    logic fn overwritten(_l: Loc) -> Prop {
+        true === false
+    }
+}
+
+// Whenever `x` is out, it allows the access `c` to each of the `size` bytes
+// at `a` (`corp.apart`).
+pub logic fn may<K: ?Send + Corp>(x: <K as Corp>::Stake, a: Loc, size: Nat, c: Access) -> Prop {
+    forall |v: View|
+        forall |rest: <K as Corp>::Stake|
+            forall |b: Addr|
+                K::books(v, <<K as Corp>::Stake as Charter>::join(x, rest))
+                    ==> size !== 0 ==> covers(a.addr(), size, b) === true ==> K::allows(x, b, c)
+}
+
+pub logic fn may_of<K: ?Send + Corp>(
+    x: <K as Corp>::Stake,
+    a: Loc,
+    size: Nat,
+    c: Access,
+    h: @(
+        forall |v: View|
+            forall |rest: <K as Corp>::Stake|
+                forall |b: Addr|
+                    K::books(v, <<K as Corp>::Stake as Charter>::join(x, rest))
+                        ==> size !== 0 ==> covers(a.addr(), size, b) === true ==> K::allows(x, b, c)
+    ),
+) -> @(may<K>(x, a, size, c)) {
+    h
+}
+
+// What `may` says of one byte.
+pub logic fn may_here<K: ?Send + Corp>(
+    x: <K as Corp>::Stake,
+    a: Loc,
+    size: Nat,
+    c: Access,
+    ok: @(may<K>(x, a, size, c)),
+    v: View,
+    rest: <K as Corp>::Stake,
+    b: Addr,
+    h: @(K::books(v, <<K as Corp>::Stake as Charter>::join(x, rest))),
+    some: @(size !== 0),
+    at: @(covers(a.addr(), size, b) === true),
+) -> @(K::allows(x, b, c)) {
+    let all: @(unfold!(may<K>(x, a, size, c))) = ok;
+    all(v)(rest)(b)(h)(some)(at)
 }
 
 // No claim that may be out beside `y` owns a part of `l`.
-pub logic fn alone<K: Corp>(y: <K as Corp>::Stake, l: Loc) -> Prop {
+pub logic fn alone<K: ?Send + Corp>(y: <K as Corp>::Stake, l: Loc) -> Prop {
     forall |rest: <K as Corp>::Stake|
         <<K as Corp>::Stake as Charter>::valid(<<K as Corp>::Stake as Charter>::join(y, rest))
             ==> !K::owns(rest, l)
@@ -343,12 +466,12 @@ pub logic fn alone<K: Corp>(y: <K as Corp>::Stake, l: Loc) -> Prop {
 // What a store at `l` asks of the claim `y` that comes back. A value that
 // may not be lost needs an owner that is not inside another value, or even
 // inside itself, so the writer is left with the only claim to it.
-pub logic fn keeps<K: Corp>(y: <K as Corp>::Stake, l: Loc, cp: bool) -> Prop {
+pub logic fn keeps<K: ?Send + Corp>(y: <K as Corp>::Stake, l: Loc, cp: bool) -> Prop {
     cp === false ==> alone<K>(y, l)
 }
 
 // `alone` and `keeps` from their statements, for Corps outside this module.
-pub logic fn alone_of<K: Corp>(
+pub logic fn alone_of<K: ?Send + Corp>(
     y: <K as Corp>::Stake,
     l: Loc,
     h: @(
@@ -360,7 +483,7 @@ pub logic fn alone_of<K: Corp>(
     h
 }
 
-pub logic fn keeps_of<K: Corp>(
+pub logic fn keeps_of<K: ?Send + Corp>(
     y: <K as Corp>::Stake,
     l: Loc,
     cp: bool,
@@ -369,8 +492,12 @@ pub logic fn keeps_of<K: Corp>(
     h
 }
 
+logic fn neither_right(p: Prop, q: Prop, r: Prop, no: @(!p), parts: @(p <==> (q || r))) -> @(!r) {
+    _
+}
+
 // A claim that is alone stays so with more beside it.
-pub logic fn keeps_frame<K: Corp>(
+pub logic fn keeps_frame<K: ?Send + Corp>(
     y: <K as Corp>::Stake,
     l: Loc,
     cp: bool,
@@ -428,21 +555,29 @@ pub logic fn keeps_frame<K: Corp>(
                                 all,
                             ),
                         );
-                    _
+                    neither_right(
+                        K::owns(<<K as Corp>::Stake as Charter>::join(frame, rest), l),
+                        K::owns(frame, l),
+                        K::owns(rest, l),
+                        both,
+                        parts,
+                    )
                 };
             beside
         };
     opened
 }
 
-logic fn valid_right<S: Charter>(x: S, y: S, v: @(S::valid(S::join(x, y)))) -> @(S::valid(y)) {
+logic fn valid_right<S: ?Send + Charter>(x: S, y: S, v: @(S::valid(S::join(x, y)))) -> @(
+    S::valid(y)
+) {
     S::valid_part(y, x, foundation::logical::subst(S::comm(x, y), |q: S| S::valid(q), v))
 }
 
 // A change of stake that every state of the books allows (the Lean model's
 // `exchange_step`): whatever the rest of the stakes out, books that hold
 // with `x` hold with `y`.
-pub logic fn exchanges<K: Corp>(x: <K as Corp>::Stake, y: <K as Corp>::Stake) -> Prop {
+pub logic fn exchanges<K: ?Send + Corp>(x: <K as Corp>::Stake, y: <K as Corp>::Stake) -> Prop {
     forall |v: View|
         forall |rest: <K as Corp>::Stake|
             K::books(v, <<K as Corp>::Stake as Charter>::join(x, rest))
@@ -450,7 +585,7 @@ pub logic fn exchanges<K: Corp>(x: <K as Corp>::Stake, y: <K as Corp>::Stake) ->
 }
 
 // Showing the books carry over, for every memory and rest, is an exchange.
-pub logic fn exchanges_by<K: Corp>(
+pub logic fn exchanges_by<K: ?Send + Corp>(
     x: <K as Corp>::Stake,
     y: <K as Corp>::Stake,
     h: @(
@@ -464,7 +599,7 @@ pub logic fn exchanges_by<K: Corp>(
 }
 
 // What an exchange says of one memory and one rest.
-pub logic fn exchanges_at<K: Corp>(
+pub logic fn exchanges_at<K: ?Send + Corp>(
     x: <K as Corp>::Stake,
     y: <K as Corp>::Stake,
     e: @(exchanges<K>(x, y)),
@@ -483,7 +618,7 @@ pub logic fn exchanges_at<K: Corp>(
 
 // A stake exchanges for one equal to it: the same claim, its stake written
 // another way.
-pub logic fn exchanges_equal<K: Corp>(
+pub logic fn exchanges_equal<K: ?Send + Corp>(
     x: <K as Corp>::Stake,
     y: <K as Corp>::Stake,
     same: @(x === y),
@@ -504,7 +639,7 @@ pub logic fn exchanges_equal<K: Corp>(
 }
 
 // An exchange from a stake equal to `x` is one from `x`.
-pub logic fn exchanges_from<K: Corp>(
+pub logic fn exchanges_from<K: ?Send + Corp>(
     x: <K as Corp>::Stake,
     z: <K as Corp>::Stake,
     y: <K as Corp>::Stake,
@@ -514,20 +649,19 @@ pub logic fn exchanges_from<K: Corp>(
     prove!(_) by |g: Goal| g.substitute().check()
 }
 
-// Who hands out a block and takes it back (`mem.alloc.id`). `named` gives
-// different ones different names; what a name stands for is the business of
-// the allocator that uses it.
+// Who hands out a block and takes it back (`mem.alloc.id`). An allocator is
+// named by a type, so no two crates name the same one by accident.
 #[derive(Logical, Copy)]
 pub struct AllocId {
-    key: Nat,
+    key: TypeId,
 }
 
 impl AllocId {
     // A C function takes back a block only for an allocator that a constant
     // names this way (`env.fresh`).
-    #[attr(Lang { item: "mem.alloc_id.named" })]
-    pub logic fn named(key: Nat) -> AllocId {
-        AllocId { key }
+    #[attr(Lang { item: "mem.alloc_id.of" })]
+    pub logic fn of<T: ?Discard + ?Send + Typed>() -> AllocId {
+        AllocId { key: typeid<T>() }
     }
 }
 
@@ -535,7 +669,7 @@ impl AllocId {
 // Holding, it cannot be exchanged, split or discarded. It keeps what its
 // `Fresh` said, so that a release gives the same back.
 #[derive(Phantom, !Discard)]
-pub struct Born<K: ?Discard, a: Loc, n: Nat, al: Nat, from: AllocId> {
+pub struct Born<K: ?Discard + ?Send, a: Loc, n: Nat, al: Nat, from: AllocId> {
     _seal: (),
 }
 
@@ -546,17 +680,17 @@ pub struct Born<K: ?Discard, a: Loc, n: Nat, al: Nat, from: AllocId> {
 // `Share::update`. It holds nothing at run time. It is linear: dropping one
 // would lose whatever the cells it covers hold.
 #[derive(Phantom, !Discard)]
-pub struct Holding<S: Charter, K: Corp<Stake = S>, x: S> {
+pub struct Holding<S: ?Send + Charter, K: ?Send + Corp<Stake = S>, x: S> {
     _seal: (),
 }
 
-impl<S: Charter, K: Corp<Stake = S>, x: S> Fungible for Holding<S, K, x> {
+impl<S: ?Send + Charter, K: ?Send + Corp<Stake = S>, x: S> Fungible for Holding<S, K, x> {
     fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) {
         _
     }
 }
 
-impl<S: Charter, K: Corp<Stake = S>, x: S> Holding<S, K, x> {
+impl<S: ?Send + Charter, K: ?Send + Corp<Stake = S>, x: S> Holding<S, K, x> {
     // Splits a claim into two whose stakes join to it.
     #[attr(Erase)]
     pub trusted "Split separates a Corp's combined stake"
@@ -579,6 +713,32 @@ impl<S: Charter, K: Corp<Stake = S>, x: S> Holding<S, K, x> {
     fn exchange(h: Holding<S, K, x>, y: S, ok: @(exchanges<K>(x, y))) -> Holding<S, K, y>;
 }
 
+// An exchange of two claims together, one of which is only lent and stays as
+// it is: whoever lent it has the same claim afterwards.
+#[attr(Erase)]
+pub trusted "Exchange keeps the Corp's books for every rest of its stakes"
+fn exchange_beside<S: ?Send + Charter, K: ?Send + Corp<Stake = S>, b: S, x: S>(
+    by: &Holding<S, K, b>,
+    h: Holding<S, K, x>,
+    y: S,
+    ok: @(exchanges<K>(S::join(b, x), S::join(b, y))),
+) -> Holding<S, K, y>;
+
+// The claim to nothing, which anybody has.
+#[attr(Erase)]
+pub trusted "A claim to nothing leaves every join of stakes as it is"
+fn no_claim<S: ?Send + Charter, K: ?Send + Corp<Stake = S>>() -> (
+    x: S,
+    xt: @(x === S::empty()),
+    h: Holding<S, K, x>,
+);
+
+// A claim to nothing covers no cell, so nothing is lost with it.
+#[attr(Erase)]
+pub trusted "A claim to nothing leaves every join of stakes as it is"
+fn end_claim<S: ?Send + Charter, K: ?Send + Corp<Stake = S>, x: S>(h: Holding<S, K, x>)
+    needs(@(x === S::empty()));
+
 // ---------------------------------------------------------------------
 // Access through a Corp's claims (`corp.trait` access)
 // ---------------------------------------------------------------------
@@ -587,14 +747,14 @@ impl<S: Charter, K: Corp<Stake = S>, x: S> Holding<S, K, x> {
 // memory its books accept with `x` and any rest, `a` is in one of its
 // blocks, the store does not fault, and what it leaves the books accept
 // with `y` and the same rest. The store touches no other Corp's view.
-pub logic fn stores<K: Corp, T: ?Discard>(
+pub logic fn stores<K: ?Send + Corp, T: ?Discard + ?Send>(
     x: <K as Corp>::Stake,
     a: Loc,
     v: Snap<T>,
     cp: bool,
     y: <K as Corp>::Stake,
 ) -> Prop {
-    keeps<K>(y, a, cp)
+    may<K>(x, a, layout_size<T>(), Access::Write) && keeps<K>(y, a, cp)
         && (
             forall |m: Mem|
                 forall |rest: <K as Corp>::Stake|
@@ -614,48 +774,54 @@ pub logic fn stores<K: Corp, T: ?Discard>(
 // value taken is `v`: in every memory its books accept with `x` and any
 // rest, `a` is in one of its blocks, the take does not fault, it gives
 // `v`, and what it leaves the books accept with `y` and the same rest.
-pub logic fn takes<K: Corp, T: ?Discard>(
+pub logic fn takes<K: ?Send + Corp, T: ?Discard + ?Send>(
     x: <K as Corp>::Stake,
     a: Loc,
     v: Snap<T>,
     cp: bool,
     y: <K as Corp>::Stake,
 ) -> Prop {
-    forall |m: Mem|
-        forall |rest: <K as Corp>::Stake|
-            K::books(view(m, typeid<K>()), <<K as Corp>::Stake as Charter>::join(x, rest))
-                ==> (
-                    (m.tags)(a.addr().blk) === typeid<K>()
-                        && take(m, a, v, cp, with_rec(m, a, Option::None))
-                        && K::books(
-                            view(with_rec(m, a, Option::None), typeid<K>()),
-                            <<K as Corp>::Stake as Charter>::join(y, rest),
+    may<K>(x, a, layout_size<T>(), Access::Write)
+        && (
+            forall |m: Mem|
+                forall |rest: <K as Corp>::Stake|
+                    K::books(view(m, typeid<K>()), <<K as Corp>::Stake as Charter>::join(x, rest))
+                        ==> (
+                            (m.tags)(a.addr().blk) === typeid<K>()
+                                && take(m, a, v, cp, with_rec(m, a, Option::None))
+                                && K::books(
+                                    view(with_rec(m, a, Option::None), typeid<K>()),
+                                    <<K as Corp>::Stake as Charter>::join(y, rest),
+                                )
                         )
-                )
+        )
 }
 
 // A borrowed observation checks liveness and the exact record. The last
 // argument of take is its logical post-state. No authority to exchange x
 // for a claim on an empty cell follows from reads.
-pub logic fn reads<K: Corp, T: ?Discard>(
+pub logic fn reads<K: ?Send + Corp, T: ?Discard + ?Send>(
     x: <K as Corp>::Stake,
     a: Loc,
     v: Snap<T>,
     cp: bool,
 ) -> Prop {
-    forall |m: Mem|
-        forall |rest: <K as Corp>::Stake|
-            K::books(view(m, typeid<K>()), <<K as Corp>::Stake as Charter>::join(x, rest))
-                ==> (
-                    (m.tags)(a.addr().blk) === typeid<K>()
-                        && take(m, a, v, cp, with_rec(m, a, Option::None))
-                )
+    may<K>(x, a, layout_size<T>(), Access::Read)
+        && (
+            forall |m: Mem|
+                forall |rest: <K as Corp>::Stake|
+                    K::books(view(m, typeid<K>()), <<K as Corp>::Stake as Charter>::join(x, rest))
+                        ==> (
+                            (m.tags)(a.addr().blk) === typeid<K>()
+                                && take(m, a, v, cp, with_rec(m, a, Option::None))
+                        )
+        )
 }
 
 // The old snapshot is the one selected by the place's load law. A
 // replacement returns the old value and installs the new value. The
 // intermediate empty cell need not be a state in the Corp's books.
-pub logic fn writes<K: Corp, T: ?Discard>(
+pub logic fn writes<K: ?Send + Corp, T: ?Discard + ?Send>(
     x: <K as Corp>::Stake,
     a: Loc,
     old: Snap<T>,
@@ -663,7 +829,7 @@ pub logic fn writes<K: Corp, T: ?Discard>(
     cp: bool,
     y: <K as Corp>::Stake,
 ) -> Prop {
-    keeps<K>(y, a, cp)
+    may<K>(x, a, layout_size<T>(), Access::Write) && keeps<K>(y, a, cp)
         && (
             forall |m: Mem|
                 forall |rest: <K as Corp>::Stake|
@@ -689,12 +855,49 @@ pub logic fn writes<K: Corp, T: ?Discard>(
         )
 }
 
-// Direct introductions for Corps whose permissions cannot be taken apart.
-pub logic fn reads_of<K: Corp, T: ?Discard>(
+// The access that a rule asks for (`corp.apart`), read back from it.
+pub logic fn takes_allow<K: ?Send + Corp, T: ?Discard + ?Send>(
     x: <K as Corp>::Stake,
     a: Loc,
     v: Snap<T>,
     cp: bool,
+    y: <K as Corp>::Stake,
+    h: @(takes<K, T>(x, a, v, cp, y)),
+) -> @(may<K>(x, a, layout_size<T>(), Access::Write)) {
+    let all: @(unfold!(takes<K, T>(x, a, v, cp, y))) = h;
+    _
+}
+
+pub logic fn stores_allow<K: ?Send + Corp, T: ?Discard + ?Send>(
+    x: <K as Corp>::Stake,
+    a: Loc,
+    v: Snap<T>,
+    cp: bool,
+    y: <K as Corp>::Stake,
+    h: @(stores<K, T>(x, a, v, cp, y)),
+) -> @(may<K>(x, a, layout_size<T>(), Access::Write)) {
+    let all: @(unfold!(stores<K, T>(x, a, v, cp, y))) = h;
+    _
+}
+
+pub logic fn reads_allow<K: ?Send + Corp, T: ?Discard + ?Send>(
+    x: <K as Corp>::Stake,
+    a: Loc,
+    v: Snap<T>,
+    cp: bool,
+    h: @(reads<K, T>(x, a, v, cp)),
+) -> @(may<K>(x, a, layout_size<T>(), Access::Read)) {
+    let all: @(unfold!(reads<K, T>(x, a, v, cp))) = h;
+    _
+}
+
+// Direct introductions for Corps whose permissions cannot be taken apart.
+pub logic fn reads_of<K: ?Send + Corp, T: ?Discard + ?Send>(
+    x: <K as Corp>::Stake,
+    a: Loc,
+    v: Snap<T>,
+    cp: bool,
+    w: @(may<K>(x, a, layout_size<T>(), Access::Read)),
     h: @(
         forall |m: Mem|
             forall |rest: <K as Corp>::Stake|
@@ -705,16 +908,18 @@ pub logic fn reads_of<K: Corp, T: ?Discard>(
                     )
     ),
 ) -> @(reads<K, T>(x, a, v, cp)) {
-    h
+    let opened: @(unfold!(reads<K, T>(x, a, v, cp))) = _;
+    opened
 }
 
-pub logic fn writes_of<K: Corp, T: ?Discard>(
+pub logic fn writes_of<K: ?Send + Corp, T: ?Discard + ?Send>(
     x: <K as Corp>::Stake,
     a: Loc,
     old: Snap<T>,
     v: Snap<T>,
     cp: bool,
     y: <K as Corp>::Stake,
+    w: @(may<K>(x, a, layout_size<T>(), Access::Write)),
     k: @(keeps<K>(y, a, cp)),
     h: @(
         forall |m: Mem|
@@ -741,14 +946,16 @@ pub logic fn writes_of<K: Corp, T: ?Discard>(
     opened
 }
 
-pub logic fn reads_from_take<K: Corp, T: ?Discard>(
+pub logic fn reads_from_take<K: ?Send + Corp, T: ?Discard + ?Send>(
     x: <K as Corp>::Stake,
     a: Loc,
     v: Snap<T>,
     cp: bool,
     y: <K as Corp>::Stake,
+    w: @(may<K>(x, a, layout_size<T>(), Access::Read)),
     h: @(takes<K, T>(x, a, v, cp, y)),
 ) -> @(reads<K, T>(x, a, v, cp)) {
+    let all: @(unfold!(takes<K, T>(x, a, v, cp, y))) = h;
     let allow: @(
         forall |m: Mem|
             forall |rest: <K as Corp>::Stake|
@@ -761,7 +968,7 @@ pub logic fn reads_from_take<K: Corp, T: ?Discard>(
                                 <<K as Corp>::Stake as Charter>::join(y, rest),
                             )
                     )
-    ) = h;
+    ) = _;
     prove!(_) by |g: Goal| g.search(names!(reads))
 }
 
@@ -769,7 +976,7 @@ pub logic fn reads_from_take<K: Corp, T: ?Discard>(
 // their copy flags are independent. This is only the permission law:
 // byte validity, layout and conservation of the value's own holdings
 // are separate obligations of a conversion. This law grants no cast.
-pub logic fn replaces<K: Corp, T: ?Discard, U: ?Discard>(
+pub logic fn replaces<K: ?Send + Corp, T: ?Discard + ?Send, U: ?Discard + ?Send>(
     x: <K as Corp>::Stake,
     a: Loc,
     old: Snap<T>,
@@ -778,7 +985,8 @@ pub logic fn replaces<K: Corp, T: ?Discard, U: ?Discard>(
     after: bool,
     y: <K as Corp>::Stake,
 ) -> Prop {
-    keeps<K>(y, a, after)
+    may<K>(x, a, layout_size<T>(), Access::Write) && may<K>(x, a, layout_size<U>(), Access::Write)
+        && keeps<K>(y, a, after)
         && (
             forall |m: Mem|
                 forall |rest: <K as Corp>::Stake|
@@ -806,7 +1014,7 @@ pub logic fn replaces<K: Corp, T: ?Discard, U: ?Discard>(
 
 // A Corp that can expose an empty state gets the stronger direct
 // replacement law by composing its existing take and store proofs.
-pub logic fn replaces_from_take_store<K: Corp, T: ?Discard, U: ?Discard>(
+pub logic fn replaces_from_take_store<K: ?Send + Corp, T: ?Discard + ?Send, U: ?Discard + ?Send>(
     x: <K as Corp>::Stake,
     a: Loc,
     old: Snap<T>,
@@ -815,9 +1023,11 @@ pub logic fn replaces_from_take_store<K: Corp, T: ?Discard, U: ?Discard>(
     after: bool,
     mid: <K as Corp>::Stake,
     y: <K as Corp>::Stake,
+    room: @(may<K>(x, a, layout_size<U>(), Access::Write)),
     read: @(takes<K, T>(x, a, old, before, mid)),
     write: @(stores<K, U>(mid, a, v, after, y)),
 ) -> @(replaces<K, T, U>(x, a, old, v, before, after, y)) {
+    let all: @(unfold!(takes<K, T>(x, a, old, before, mid))) = read;
     let remove: @(
         forall |m: Mem|
             forall |rest: <K as Corp>::Stake|
@@ -830,7 +1040,7 @@ pub logic fn replaces_from_take_store<K: Corp, T: ?Discard, U: ?Discard>(
                                 <<K as Corp>::Stake as Charter>::join(mid, rest),
                             )
                     )
-    ) = read;
+    ) = _;
     let put: @(unfold!(stores<K, U>(mid, a, v, after, y))) = write;
     let install: @(
         forall |m: Mem|
@@ -908,7 +1118,7 @@ pub logic fn replaces_from_take_store<K: Corp, T: ?Discard, U: ?Discard>(
 }
 
 // Specializing to a single type recovers the ordinary mutable place law.
-pub logic fn same_type_write<K: Corp, T: ?Discard>(
+pub logic fn same_type_write<K: ?Send + Corp, T: ?Discard + ?Send>(
     x: <K as Corp>::Stake,
     a: Loc,
     old: Snap<T>,
@@ -918,12 +1128,12 @@ pub logic fn same_type_write<K: Corp, T: ?Discard>(
     h: @(replaces<K, T, T>(x, a, old, v, cp, cp, y)),
 ) -> @(writes<K, T>(x, a, old, v, cp, y)) {
     let step: @(unfold!(replaces<K, T, T>(x, a, old, v, cp, cp, y))) = h;
-    writes_of<K, T>(x, a, old, v, cp, y, _, _)
+    writes_of<K, T>(x, a, old, v, cp, y, _, _, _)
 }
 
 // A Corp that can expose an empty state gets the stronger direct
 // replacement law by composing its existing take and store proofs.
-pub logic fn writes_from_take_store<K: Corp, T: ?Discard>(
+pub logic fn writes_from_take_store<K: ?Send + Corp, T: ?Discard + ?Send>(
     x: <K as Corp>::Stake,
     a: Loc,
     old: Snap<T>,
@@ -934,6 +1144,7 @@ pub logic fn writes_from_take_store<K: Corp, T: ?Discard>(
     read: @(takes<K, T>(x, a, old, cp, mid)),
     write: @(stores<K, T>(mid, a, v, cp, y)),
 ) -> @(writes<K, T>(x, a, old, v, cp, y)) {
+    let all: @(unfold!(takes<K, T>(x, a, old, cp, mid))) = read;
     same_type_write<K, T>(
         x,
         a,
@@ -941,19 +1152,22 @@ pub logic fn writes_from_take_store<K: Corp, T: ?Discard>(
         v,
         cp,
         y,
-        replaces_from_take_store<K, T, T>(x, a, old, v, cp, cp, mid, y, read, write),
+        replaces_from_take_store<K, T, T>(x, a, old, v, cp, cp, mid, y, _, read, write),
     )
 }
 
 // A frame is held unchanged across an access. This lets a place in a
 // range use the law for one cell while retaining both neighbors.
-pub logic fn takes_frame<K: Corp, T: ?Discard>(
+pub logic fn takes_frame<K: ?Send + Corp, T: ?Discard + ?Send>(
     x: <K as Corp>::Stake,
     a: Loc,
     v: Snap<T>,
     cp: bool,
     y: <K as Corp>::Stake,
     frame: <K as Corp>::Stake,
+    more: @(
+        may<K>(<<K as Corp>::Stake as Charter>::join(x, frame), a, layout_size<T>(), Access::Write)
+    ),
     ok: @(takes<K, T>(x, a, v, cp, y)),
 ) -> @(
     takes<K, T>(
@@ -964,6 +1178,7 @@ pub logic fn takes_frame<K: Corp, T: ?Discard>(
         <<K as Corp>::Stake as Charter>::join(y, frame),
     )
 ) {
+    let all: @(unfold!(takes<K, T>(x, a, v, cp, y))) = ok;
     let access: @(
         forall |m: Mem|
             forall |rest: <K as Corp>::Stake|
@@ -976,13 +1191,14 @@ pub logic fn takes_frame<K: Corp, T: ?Discard>(
                                 <<K as Corp>::Stake as Charter>::join(y, rest),
                             )
                     )
-    ) = ok;
+    ) = _;
     takes_of<K, T>(
         <<K as Corp>::Stake as Charter>::join(x, frame),
         a,
         v,
         cp,
         <<K as Corp>::Stake as Charter>::join(y, frame),
+        more,
         |m: Mem| |rest: <K as Corp>::Stake| |
             h: @(
                 K::books(
@@ -1041,13 +1257,16 @@ pub logic fn takes_frame<K: Corp, T: ?Discard>(
     )
 }
 
-pub logic fn stores_frame<K: Corp, T: ?Discard>(
+pub logic fn stores_frame<K: ?Send + Corp, T: ?Discard + ?Send>(
     x: <K as Corp>::Stake,
     a: Loc,
     v: Snap<T>,
     cp: bool,
     y: <K as Corp>::Stake,
     frame: <K as Corp>::Stake,
+    more: @(
+        may<K>(<<K as Corp>::Stake as Charter>::join(x, frame), a, layout_size<T>(), Access::Write)
+    ),
     ok: @(stores<K, T>(x, a, v, cp, y)),
 ) -> @(
     stores<K, T>(
@@ -1078,6 +1297,7 @@ pub logic fn stores_frame<K: Corp, T: ?Discard>(
         v,
         cp,
         <<K as Corp>::Stake as Charter>::join(y, frame),
+        more,
         keeps_frame<K>(y, a, cp, frame, _),
         |m: Mem| |rest: <K as Corp>::Stake| |
             h: @(
@@ -1137,12 +1357,13 @@ pub logic fn stores_frame<K: Corp, T: ?Discard>(
 }
 
 // `stores` from its statement, for Corps outside this module.
-pub logic fn stores_of<K: Corp, T: ?Discard>(
+pub logic fn stores_of<K: ?Send + Corp, T: ?Discard + ?Send>(
     x: <K as Corp>::Stake,
     a: Loc,
     v: Snap<T>,
     cp: bool,
     y: <K as Corp>::Stake,
+    w: @(may<K>(x, a, layout_size<T>(), Access::Write)),
     k: @(keeps<K>(y, a, cp)),
     h: @(
         forall |m: Mem|
@@ -1163,12 +1384,13 @@ pub logic fn stores_of<K: Corp, T: ?Discard>(
 }
 
 // `takes` from its statement, for Corps outside this module.
-pub logic fn takes_of<K: Corp, T: ?Discard>(
+pub logic fn takes_of<K: ?Send + Corp, T: ?Discard + ?Send>(
     x: <K as Corp>::Stake,
     a: Loc,
     v: Snap<T>,
     cp: bool,
     y: <K as Corp>::Stake,
+    w: @(may<K>(x, a, layout_size<T>(), Access::Write)),
     h: @(
         forall |m: Mem|
             forall |rest: <K as Corp>::Stake|
@@ -1183,15 +1405,18 @@ pub logic fn takes_of<K: Corp, T: ?Discard>(
                     )
     ),
 ) -> @(takes<K, T>(x, a, v, cp, y)) {
-    h
+    let opened: @(unfold!(takes<K, T>(x, a, v, cp, y))) = _;
+    opened
 }
 
 // A claim's snapshot at another stake. A claim holds nothing at run
 // time, so its snapshot says only its type: this makes no claim, as a
 // snapshot is never a value at run time.
-pub logic fn retag<S: Charter, K: Corp<Stake = S>>(x: S, h: Snap<Holding<S, K, x>>, y: S) -> Snap<
-    Holding<S, K, y>,
-> {
+pub logic fn retag<S: ?Send + Charter, K: ?Send + Corp<Stake = S>>(
+    x: S,
+    h: Snap<Holding<S, K, x>>,
+    y: S,
+) -> Snap<Holding<S, K, y>> {
     Holding { _seal: h._seal }
 }
 
@@ -1199,7 +1424,7 @@ pub logic fn retag<S: Charter, K: Corp<Stake = S>>(x: S, h: Snap<Holding<S, K, x
 // the cell `p` points to, and the claim's stake becomes `y`, as the Corp's
 // access rule allows. Its contract is the machine's (`core.check.intrinsic`).
 #[attr(Lang { item: "mem.store" })]
-pub fn store_at<T: ?Discard, S: Charter, K: Corp<Stake = S>, x: S, y: S>(
+pub fn store_at<T: ?Discard + ?Send, S: ?Send + Charter, K: ?Send + Corp<Stake = S>, x: S, y: S>(
     p: Ptr<T>,
     v: T,
     h: Holding<S, K, x>,
@@ -1210,10 +1435,14 @@ pub fn store_at<T: ?Discard, S: Charter, K: Corp<Stake = S>, x: S, y: S>(
 // cell `p` points to moves out, it is `v`, and the claim's stake becomes
 // `y`, as the Corp's access rule allows.
 #[attr(Lang { item: "mem.take" })]
-pub fn take_at<T: ?Discard, S: Charter, K: Corp<Stake = S>, x: S, v: Snap<T>, y: S>(
-    p: Ptr<T>,
-    h: Holding<S, K, x>,
-) -> (w: T, s: Holding<S, K, y>)
+pub fn take_at<
+    T: ?Discard + ?Send,
+    S: ?Send + Charter,
+    K: ?Send + Corp<Stake = S>,
+    x: S,
+    v: Snap<T>,
+    y: S,
+>(p: Ptr<T>, h: Holding<S, K, x>) -> (w: T, s: Holding<S, K, y>)
     needs(@(takes<K, T>(x, p.loc(), v, copyable<T>(), y)))
     gives(@(snap!(w) === v));
 
@@ -1240,13 +1469,13 @@ pub logic fn contains_of(
     h
 }
 
-pub logic fn within<K: Corp>(x: <K as Corp>::Stake, a: Loc, size: Nat) -> Prop {
+pub logic fn within<K: ?Send + Corp>(x: <K as Corp>::Stake, a: Loc, size: Nat) -> Prop {
     forall |v: View|
         forall |rest: <K as Corp>::Stake|
             K::books(v, <<K as Corp>::Stake as Charter>::join(x, rest)) ==> contains(v, a, size)
 }
 
-pub logic fn within_of<K: Corp>(
+pub logic fn within_of<K: ?Send + Corp>(
     x: <K as Corp>::Stake,
     a: Loc,
     size: Nat,
@@ -1259,7 +1488,7 @@ pub logic fn within_of<K: Corp>(
     h
 }
 
-pub logic fn within_frame<K: Corp>(
+pub logic fn within_frame<K: ?Send + Corp>(
     x: <K as Corp>::Stake,
     a: Loc,
     size: Nat,
@@ -1317,14 +1546,14 @@ pub logic fn within_frame<K: Corp>(
 
 // A release must rule out records throughout the block, even in the
 // presence of any remaining stake. Liveness alone does not imply this.
-pub logic fn clean_on_return<K: Corp>(i: Nat, x: <K as Corp>::Stake) -> Prop {
+pub logic fn clean_on_return<K: ?Send + Corp>(i: Nat, x: <K as Corp>::Stake) -> Prop {
     forall |v: View|
         forall |rest: <K as Corp>::Stake|
             K::books(v, <<K as Corp>::Stake as Charter>::join(rest, x))
                 ==> forall |l: Loc| l.addr().blk === i ==> (v.recs)(l) === Option::None
 }
 
-pub logic fn clean_on_return_of<K: Corp>(
+pub logic fn clean_on_return_of<K: ?Send + Corp>(
     i: Nat,
     x: <K as Corp>::Stake,
     h: @(
@@ -1358,7 +1587,7 @@ impl<at: Loc, n: Nat, al: Nat, from: AllocId> Fungible for Fresh<at, n, al, from
 // A `Fresh` is for the start of its block, which `start` says of `a`.
 #[attr(Erase)]
 pub trusted "Every Corp keeps its books when a fresh block is born to it"
-fn adopt<S: Charter, K: Corp<Stake = S>>(
+fn adopt<S: ?Send + Charter, K: ?Send + Corp<Stake = S>>(
     a: Loc,
     n: Nat,
     al: Nat,
@@ -1372,10 +1601,15 @@ fn adopt<S: Charter, K: Corp<Stake = S>>(
 // that no record is left in it.
 #[attr(Erase)]
 pub trusted "Every Corp keeps its books when a block's whole born stake retires"
-fn release<S: Charter, K: Corp<Stake = S>, x: S, a: Loc, n: Nat, al: Nat, from: AllocId>(
-    born: Born<K, a, n, al, from>,
-    claim: Holding<S, K, x>,
-) -> Fresh<a, n, al, from>
+fn release<
+    S: ?Send + Charter,
+    K: ?Send + Corp<Stake = S>,
+    x: S,
+    a: Loc,
+    n: Nat,
+    al: Nat,
+    from: AllocId,
+>(born: Born<K, a, n, al, from>, claim: Holding<S, K, x>) -> Fresh<a, n, al, from>
     needs(
         @(x === K::born(Addr { blk: a.addr().blk, off: 0 }, n, al)),
         @(clean_on_return<K>(a.addr().blk, x)),
@@ -1388,14 +1622,18 @@ fn forget_empty<a: Loc, n: Nat, al: Nat, from: AllocId>(f: Fresh<a, n, al, from>
 
 // A read depends only on the observed claim. In particular an adjacent
 // run is allowed to contain rights to different sides of its cells.
-pub logic fn reads_frame<K: Corp, T: ?Discard>(
+pub logic fn reads_frame<K: ?Send + Corp, T: ?Discard + ?Send>(
     x: <K as Corp>::Stake,
     a: Loc,
     v: Snap<T>,
     cp: bool,
     frame: <K as Corp>::Stake,
+    more: @(
+        may<K>(<<K as Corp>::Stake as Charter>::join(x, frame), a, layout_size<T>(), Access::Read)
+    ),
     ok: @(reads<K, T>(x, a, v, cp)),
 ) -> @(reads<K, T>(<<K as Corp>::Stake as Charter>::join(x, frame), a, v, cp)) {
+    let all: @(unfold!(reads<K, T>(x, a, v, cp))) = ok;
     let access: @(
         forall |m: Mem|
             forall |rest: <K as Corp>::Stake|
@@ -1404,12 +1642,13 @@ pub logic fn reads_frame<K: Corp, T: ?Discard>(
                         (m.tags)(a.addr().blk) === typeid<K>()
                             && take(m, a, v, cp, with_rec(m, a, Option::None))
                     )
-    ) = ok;
+    ) = _;
     reads_of<K, T>(
         <<K as Corp>::Stake as Charter>::join(x, frame),
         a,
         v,
         cp,
+        more,
         |m: Mem| |rest: <K as Corp>::Stake| |
             h: @(
                 K::books(
@@ -1445,7 +1684,7 @@ pub logic fn reads_frame<K: Corp, T: ?Discard>(
 // that never changes while the permission is borrowed, such as a location
 // and a length. `holds` is the invariant between the two, and `stake` what
 // the state stands for in a Corp's books.
-pub trait State<S: Charter, I: Logical + Copy> {
+pub trait State<S: ?Send + Charter, I: ?Send + Logical + Copy>: ?Send {
     logic fn holds(self: Snap<Self>, i: I) -> Prop;
 
     logic fn stake(self: Snap<Self>, i: I) -> S;
@@ -1453,7 +1692,7 @@ pub trait State<S: Charter, I: Logical + Copy> {
 
 // Ties a claim to the state it was made or last written with.
 #[derive(Phantom, !Discard)]
-struct Seal<G: ?Discard, x: Snap<G>> {
+struct Seal<G: ?Discard + ?Send, x: Snap<G>> {
     _seal: (),
 }
 
@@ -1462,7 +1701,7 @@ struct Seal<G: ?Discard, x: Snap<G>> {
 // state: assigning the state alone would forge a stake, and the seal's type
 // names the state.
 #[derive(Phantom, !Discard)]
-pub struct Claim<K: ?Discard, I: Logical + Copy, G: ?Discard, i: I> {
+pub struct Claim<K: ?Discard + ?Send, I: ?Send + Logical + Copy, G: ?Discard + ?Send, i: I> {
     pub state: Snap<G>,
     seal: Seal<
         G,
@@ -1475,40 +1714,61 @@ pub struct Claim<K: ?Discard, I: Logical + Copy, G: ?Discard, i: I> {
 // A claim to a stake, read as a claim to a state with that stake.
 #[attr(Erase)]
 pub trusted "A claim to a state is the claim to its stake"
-fn claim<S: Charter, K: Corp<Stake = S>, I: Logical + Copy, G: ?Discard + State<S, I>, x: S, i: I>(
-    h: Holding<S, K, x>,
-    state: Snap<G>,
-) -> (c: Claim<K, I, G, i>)
+fn claim<
+    S: ?Send + Charter,
+    K: ?Send + Corp<Stake = S>,
+    I: ?Send + Logical + Copy,
+    G: ?Discard + ?Send + State<S, I>,
+    x: S,
+    i: I,
+>(h: Holding<S, K, x>, state: Snap<G>) -> (c: Claim<K, I, G, i>)
     needs(@(G::holds(state, i)), @(x === G::stake(state, i)))
     gives(@(c.state === state));
 
 #[attr(Erase)]
 pub trusted "A claim to a state is the claim to its stake"
 fn holding<
-    S: Charter,
-    K: Corp<Stake = S>,
-    I: Logical + Copy,
-    G: ?Discard + State<S, I>,
+    S: ?Send + Charter,
+    K: ?Send + Corp<Stake = S>,
+    I: ?Send + Logical + Copy,
+    G: ?Discard + ?Send + State<S, I>,
     x: S,
     i: I,
 >(c: Claim<K, I, G, i>) -> (h: Holding<S, K, x>)
     needs(@(G::stake(c.state, i) === x));
 
+// The same for a claim that is only lent.
+#[attr(Erase)]
+pub trusted "A claim to a state is the claim to its stake"
+fn holding_of<
+    S: ?Send + Charter,
+    K: ?Send + Corp<Stake = S>,
+    I: ?Send + Logical + Copy,
+    G: ?Discard + ?Send + State<S, I>,
+    x: S,
+    i: I,
+>(c: &Claim<K, I, G, i>) -> (h: &Holding<S, K, x>)
+    needs(@(G::stake(c.state, i) === x));
+
 // Every claim was made, and is only ever changed, with its invariant proved.
 #[attr(Erase)]
 pub trusted "A claim's state keeps its invariant"
-fn valid<S: Charter, K: Corp<Stake = S>, I: Logical + Copy, G: ?Discard + State<S, I>, i: I>(
-    c: &Claim<K, I, G, i>,
-) -> @(G::holds(c.state, i));
+fn valid<
+    S: ?Send + Charter,
+    K: ?Send + Corp<Stake = S>,
+    I: ?Send + Logical + Copy,
+    G: ?Discard + ?Send + State<S, I>,
+    i: I,
+>(c: &Claim<K, I, G, i>) -> @(G::holds(c.state, i));
 
 // `next` gives the state after each write: it keeps the invariant, and its
 // stake is what the write leaves in the books.
 pub logic fn may_write<
-    T: ?Discard,
-    S: Charter,
-    K: Corp<Stake = S>,
-    I: Logical + Copy,
-    G: ?Discard + State<S, I>,
+    T: ?Discard + ?Send,
+    S: ?Send + Charter,
+    K: ?Send + Corp<Stake = S>,
+    I: ?Send + Logical + Copy,
+    G: ?Discard + ?Send + State<S, I>,
 >(x: Snap<G>, i: I, a: Loc, old: Snap<T>, next: Snap<T> -> Snap<G>) -> Prop {
     forall |v: Snap<T>|
         G::holds(next(v), i)
@@ -1516,22 +1776,22 @@ pub logic fn may_write<
 }
 
 pub logic fn may_read<
-    T: ?Discard,
-    S: Charter,
-    K: Corp<Stake = S>,
-    I: Logical + Copy,
-    G: ?Discard + State<S, I>,
+    T: ?Discard + ?Send,
+    S: ?Send + Charter,
+    K: ?Send + Corp<Stake = S>,
+    I: ?Send + Logical + Copy,
+    G: ?Discard + ?Send + State<S, I>,
 >(x: Snap<G>, i: I, a: Loc, v: Snap<T>) -> Prop {
     reads<K, T>(G::stake(x, i), a, v, copyable<T>())
 }
 
 #[attr(Lang { item: "mem.via" })]
 pub fn borrow<
-    T: ?Discard,
-    S: Charter,
-    K: Corp<Stake = S>,
-    I: Logical + Copy,
-    G: ?Discard + State<S, I>,
+    T: ?Discard + ?Send,
+    S: ?Send + Charter,
+    K: ?Send + Corp<Stake = S>,
+    I: ?Send + Logical + Copy,
+    G: ?Discard + ?Send + State<S, I>,
     i: I,
 >(p: Ptr<T>, c: &Claim<K, I, G, i>, v: Snap<T>) -> (e: &T)
     needs(@(may_read<T, S, K, I, G>(c.state, i, p.loc(), v)))
@@ -1542,11 +1802,11 @@ pub fn borrow<
 // is proved here, for every value that may be written.
 #[attr(Lang { item: "mem.via_mut" })]
 pub fn borrow_mut<
-    T: ?Discard,
-    S: Charter,
-    K: Corp<Stake = S>,
-    I: Logical + Copy,
-    G: ?Discard + State<S, I>,
+    T: ?Discard + ?Send,
+    S: ?Send + Charter,
+    K: ?Send + Corp<Stake = S>,
+    I: ?Send + Logical + Copy,
+    G: ?Discard + ?Send + State<S, I>,
     i: I,
 >(
     p: Ptr<T>,
@@ -1561,15 +1821,172 @@ pub fn borrow_mut<
     )
     gives(@(snap!(e) === old), @(after(final!(c).state, snap!(final!(e)))));
 
+// Cells in a row, as a slice (`mem.trusted`). `borrow` and
+// `borrow_mut` give the place of one cell to a claim that covers it.
+// These two ask the same of each cell of a row, and what is trusted is only
+// that such cells together are a slice: elements of a slice lie where
+// `Loc::elem` says they do.
+//
+// Nothing more is asked, because the rest follows:
+//
+// - Cells of a type with a size do not overlap: cell `j` starts `j` times the
+//   size after the first one. Cells without bytes have nothing to share.
+// - They cover at most `isize::MAX` bytes. A claim reads a cell only inside the
+//   block of its address, so all of them lie in one block, and no block is
+//   larger than that. The last part is not proved: it is what every C allocator
+//   keeps to, and what a declaration that gives a `Fresh` block has to keep to.
+// - With `n` = 0 nothing is asked of `p`, which may point anywhere. An empty
+//   slice reads and writes nothing, and its pointer is not promised to be valid.
+
+// The `n` cells from `p` on, which hold `vs`.
+#[attr(Lang { item: "mem.range_slice" })]
+pub trusted "cells in a row that can each be read in place are a slice"
+fn range_slice<
+    T: ?Discard + ?Send,
+    S: ?Send + Charter,
+    K: ?Send + Corp<Stake = S>,
+    I: ?Send + Logical + Copy,
+    G: ?Discard + ?Send + State<S, I>,
+    i: I,
+>(p: Ptr<T>, c: &Claim<K, I, G, i>, n: usize, vs: List<Snap<T>>) -> (s: &[T])
+    needs(
+        @(len(vs) === n),
+        @(
+            forall |j: Nat|
+                forall |b: @(j < len(vs))|
+                    may_read<T, S, K, I, G>(c.state, i, p.loc().elem<T>(j), get(vs, j) # (b))
+        ),
+    )
+    gives(@(snapshots<T>(snap!(s)) === vs));
+
+// The state after the values `ws` are written over the first `j` cells is
+// `next(ws, j)`. When the borrow ends the claim has the state after all of
+// them, for the values left in the slice. A value is written to one cell at a
+// time, so the claim must allow each step.
+pub logic fn may_write_row<
+    T: ?Discard + ?Send,
+    S: ?Send + Charter,
+    K: ?Send + Corp<Stake = S>,
+    I: ?Send + Logical + Copy,
+    G: ?Discard + ?Send + State<S, I>,
+>(x: Snap<G>, i: I, a: Loc, old: List<Snap<T>>, next: List<Snap<T>> -> Nat -> Snap<G>) -> Prop {
+    forall |ws: List<Snap<T>>|
+        len(ws) === len(old)
+            ==> next(ws, 0) === x
+                && (
+                    forall |j: Nat|
+                        forall |b: @(j < len(old))|
+                            forall |w: @(j < len(ws))|
+                                G::holds(next(ws, j + 1), i)
+                                    && writes<K, T>(
+                                        G::stake(next(ws, j), i),
+                                        a.elem<T>(j),
+                                        get(old, j) # (b),
+                                        get(ws, j) # (w),
+                                        copyable<T>(),
+                                        G::stake(next(ws, j + 1), i),
+                                    )
+                )
+}
+
+#[attr(Lang { item: "mem.range_slice_mut" })]
+pub trusted "cells in a row that can each be written in place are an exclusive slice"
+fn range_slice_mut<
+    T: ?Discard + ?Send,
+    S: ?Send + Charter,
+    K: ?Send + Corp<Stake = S>,
+    I: ?Send + Logical + Copy,
+    G: ?Discard + ?Send + State<S, I>,
+    i: I,
+>(
+    p: Ptr<T>,
+    c: &mut Claim<K, I, G, i>,
+    n: usize,
+    old: List<Snap<T>>,
+    next: (List<Snap<T>> -> Nat -> Snap<G>),
+    after: (Snap<G> -> List<Snap<T>> -> Prop),
+) -> (s: &mut [T])
+    needs(
+        @(len(old) === n),
+        @(may_write_row<T, S, K, I, G>(c.state, i, p.loc(), old, next)),
+        @(forall |ws: List<Snap<T>>| len(ws) === len(old) ==> after(next(ws, len(old)), ws)),
+    )
+    gives(
+        @(snapshots<T>(snap!(s)) === old),
+        @(len(snapshots<T>(snap!(final!(s)))) === len(old)),
+        @(after(final!(c).state, snapshots<T>(snap!(final!(s))))),
+    );
+
+// `may_write_row` from its three parts.
+pub logic fn may_write_row_of<
+    T: ?Discard + ?Send,
+    S: ?Send + Charter,
+    K: ?Send + Corp<Stake = S>,
+    I: ?Send + Logical + Copy,
+    G: ?Discard + ?Send + State<S, I>,
+>(
+    x: Snap<G>,
+    i: I,
+    a: Loc,
+    old: List<Snap<T>>,
+    next: List<Snap<T>> -> Nat -> Snap<G>,
+    start: @(forall |ws: List<Snap<T>>| next(ws, 0) === x),
+    good: @(
+        forall |ws: List<Snap<T>>|
+            len(ws) === len(old) ==> forall |j: Nat| j < len(old) ==> G::holds(next(ws, j + 1), i)
+    ),
+    ok: @(
+        forall |ws: List<Snap<T>>|
+            len(ws) === len(old)
+                ==> forall |j: Nat|
+                    forall |b: @(j < len(old))|
+                        forall |w: @(j < len(ws))|
+                            writes<K, T>(
+                                G::stake(next(ws, j), i),
+                                a.elem<T>(j),
+                                get(old, j) # (b),
+                                get(ws, j) # (w),
+                                copyable<T>(),
+                                G::stake(next(ws, j + 1), i),
+                            )
+    ),
+) -> @(may_write_row<T, S, K, I, G>(x, i, a, old, next)) {
+    let opened: @(unfold!(may_write_row<T, S, K, I, G>(x, i, a, old, next))) =
+        |ws, size| {
+            let first = start(ws);
+            let steps: @(
+                forall |j: Nat|
+                    forall |b: @(j < len(old))|
+                        forall |w: @(j < len(ws))|
+                            G::holds(next(ws, j + 1), i)
+                                && writes<K, T>(
+                                    G::stake(next(ws, j), i),
+                                    a.elem<T>(j),
+                                    get(old, j) # (b),
+                                    get(ws, j) # (w),
+                                    copyable<T>(),
+                                    G::stake(next(ws, j + 1), i),
+                                )
+            ) =
+                |j, b, w| {
+                    let g = good(ws, size, j, b);
+                    let k = ok(ws, size, j, b, w);
+                    _
+                };
+            _
+        };
+    opened
+}
+
 // The pointer to element `n` of the cells after `p`, which the claim says
 // lie inside their block.
 #[attr(Lang { item: "mem.offset" })]
 pub fn offset<
-    T: ?Discard,
-    S: Charter,
-    K: Corp<Stake = S>,
-    I: Logical + Copy,
-    G: ?Discard + State<S, I>,
+    T: ?Discard + ?Send,
+    S: ?Send + Charter,
+    K: ?Send + Corp<Stake = S>,
+    I: ?Send + Logical + Copy,
+    G: ?Discard + ?Send + State<S, I>,
     i: I,
 >(p: Ptr<T>, c: &Claim<K, I, G, i>, n: usize) -> (q: Ptr<T>)
     needs(@(within<K>(G::stake(c.state, i), p.loc().elem<T>(n), layout_size<T>())))
@@ -1577,11 +1994,11 @@ pub fn offset<
 
 // `may_read` from what the books say of the state's stake.
 pub logic fn may_read_of<
-    T: ?Discard,
-    S: Charter,
-    K: Corp<Stake = S>,
-    I: Logical + Copy,
-    G: ?Discard + State<S, I>,
+    T: ?Discard + ?Send,
+    S: ?Send + Charter,
+    K: ?Send + Corp<Stake = S>,
+    I: ?Send + Logical + Copy,
+    G: ?Discard + ?Send + State<S, I>,
 >(
     x: Snap<G>,
     i: I,
@@ -1594,11 +2011,11 @@ pub logic fn may_read_of<
 
 // `may_write` from its two parts at every value.
 pub logic fn may_write_of<
-    T: ?Discard,
-    S: Charter,
-    K: Corp<Stake = S>,
-    I: Logical + Copy,
-    G: ?Discard + State<S, I>,
+    T: ?Discard + ?Send,
+    S: ?Send + Charter,
+    K: ?Send + Corp<Stake = S>,
+    I: ?Send + Logical + Copy,
+    G: ?Discard + ?Send + State<S, I>,
 >(
     x: Snap<G>,
     i: I,

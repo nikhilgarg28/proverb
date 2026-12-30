@@ -1,0 +1,18 @@
+{
+  "question": "Is what is left of a value that was taken apart dropped where its needs are not held?",
+  "spec": [
+    "values.drop.call",
+    "values.drop.contract"
+  ],
+  "rfc": "0049",
+  "issue": "issues/drop-needs-and-gives.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::alloc::{Arena, ArenaKey, Malloc};\n\n#[derive(Drop)]\npub struct Table<k: ArenaKey> { name: Vec<u8, Malloc>, rows: Vec<u8, Arena<k, Malloc>> }\npub fn name<k: ArenaKey>(t: Table<k>) -> Vec<u8, Malloc> needs(&mut Malloc) { t.name }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "is dropped here and its `drop` needs `&mut Arena"
+  }
+}

@@ -371,7 +371,7 @@ fn a_missing_header_is_reported_at_its_import() {
     assert_eq!(output.status.code(), Some(1), "{error}");
     assert!(
         error.contains("error[P0908]: cannot read the C header `sensor.h`")
-            && error.contains("main.prvb:2:13"),
+            && error.contains("main.prvb:2:18"),
         "{error}"
     );
 }
@@ -414,7 +414,7 @@ fn c_type_names_are_checked_as_c_spells_them() {
     let source = |n: &str| {
         format!(
             "use std::ffi::{{c_char, c_int, c_longlong, c_ulong, c_void}};\n\
-             use \"scale.h\" {{\n\
+             import c \"scale.h\" {{\n\
              trusted \"test header\" fn scale(n: {n}) -> {n};\n\
              trusted \"test header\" fn count(p: Option<Ptr<c_void>>, s: Ptr<c_char>, n: c_ulong) -> c_int;\n\
              }}\nfn main() -> u32 {{ 42 }}\n"
@@ -447,7 +447,7 @@ fn c_type_names_follow_the_target_triple() {
     let scratch = &Workspace::new().0;
     let char_u8 = "use std::ffi::c_char;\nfn a(c: c_char) -> u8 { c }\nfn main() -> u32 { 42 }\n";
     let long_i32 = "use std::ffi::c_long;\nfn b(l: c_long) -> i32 { l }\nfn main() -> u32 { 42 }\n";
-    let probe = "use std::ffi::c_long;\nuse \"h.h\" {\ntrusted \"test header\" fn f(n: c_long) -> c_long;\n}\nfn main() -> u32 { 42 }\n";
+    let probe = "use std::ffi::c_long;\nimport c \"h.h\" {\ntrusted \"test header\" fn f(n: c_long) -> c_long;\n}\nfn main() -> u32 { 42 }\n";
     std::fs::write(scratch.join("h.h"), "long f(long n);\n").unwrap();
     let check = |source: &str, triple: &str| {
         std::fs::write(scratch.join("main.prvb"), source).unwrap();
@@ -514,7 +514,7 @@ fn a_valid_header_without_a_definition_fails_to_link() {
 #[test]
 fn a_header_function_the_c_library_defines_runs() {
     let scratch = &Workspace::new().0;
-    let source = "use \"stdlib.h\" {\n    trusted \"C standard: abs of a value above INT_MIN\" fn abs(n: i32) -> i32;\n}\n\
+    let source = "import c \"stdlib.h\" {\n    trusted \"C standard: abs of a value above INT_MIN\" fn abs(n: i32) -> i32;\n}\n\
         fn main() -> u32 { if abs(0 - 42) == 42 { 42 } else { 1 } }\n";
     let failures = run_source("header-bound", source, 42, scratch);
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
@@ -748,6 +748,162 @@ fn generic_assertions_require_an_explicit_abort_grant() {
         );
         let failures = run_source(id, source, 42, scratch);
         assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+    }
+}
+
+/// Each call prints a star if it consumes a value, a tag for each drop,
+/// and a dot at the first statement after the outer join.
+#[test]
+fn nested_conditionals_drop_each_value_once_on_every_path() {
+    let workspace = Workspace::new();
+    workspace.write(
+        "main.prvb",
+        r#"import c "stdio.h" { trusted "C standard" fn putchar(c: i32) -> i32; }
+
+struct R { tag: i32 }
+impl Drop for R {
+    type Needs = ();
+    type NeedsMut = ();
+    type Gives = ();
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {
+        let _ = putchar(self.tag);
+    }
+}
+fn eat(_r: R) { let _ = putchar(42i32); }
+
+fn choose(i: u32, a: R, b: R, c: R, d: R) {
+    if i == 0 { eat(a); } else {
+        if i == 1 { eat(b); } else {
+            if i == 2 { eat(c); } else {
+                if i == 3 { eat(d); } else {}
+            }
+        }
+    }
+    let _ = putchar(46i32);
+}
+fn main() -> u32 {
+    let mut i = 0u32;
+    while i < 5 {
+        choose(i, R { tag: 65i32 }, R { tag: 66i32 }, R { tag: 67i32 }, R { tag: 68i32 });
+        i += 1;
+    }
+    0
+}
+"#,
+    );
+    for profile in ["dev", "release"] {
+        let out = workspace.run(&["run", "--backend", "c", "--profile", profile, "main.prvb"]);
+        assert!(
+            out.status.success(),
+            "{profile}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let mut calls = out.stdout.split(|&byte| byte == b'.');
+        for tag in b"ABCD" {
+            let call = calls.next().unwrap();
+            assert!(call.starts_with(&[b'*', *tag]), "{profile}: {call:?}");
+            let mut drops = call[1..].to_vec();
+            drops.sort_unstable();
+            assert_eq!(drops, b"ABCD", "{profile}");
+        }
+        let mut none_consumed = calls.next().unwrap().to_vec();
+        none_consumed.sort_unstable();
+        assert_eq!(none_consumed, b"ABCD", "{profile}");
+        assert_eq!(calls.next(), Some(&[][..]));
+        assert_eq!(calls.next(), None);
+    }
+}
+
+#[test]
+fn pattern_bindings_drop_before_outer_values_at_joins() {
+    let workspace = Workspace::new();
+    workspace.write(
+        "main.prvb",
+        r#"import c "stdio.h" { trusted "C standard" fn putchar(c: i32) -> i32; }
+
+struct R { tag: i32 }
+impl Drop for R {
+    type Needs = ();
+    type NeedsMut = ();
+    type Gives = ();
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {
+        let _ = putchar(self.tag);
+    }
+}
+fn eat(_r: R) {}
+fn test(_r: R) -> bool { false }
+
+use std::perm::Fungible;
+#[derive(Phantom, Fungible)]
+pub struct Key { _seal: () }
+
+struct G { tag: i32 }
+impl Drop for G {
+    type Needs = ();
+    type NeedsMut = ();
+    type Gives = Key;
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {
+        let _ = putchar(self.tag);
+        let _k = Key { _seal: () };
+    }
+}
+fn eat_giving(_r: G) gives(Key) {}
+fn test_giving(_r: G) -> bool gives(Key) { false }
+
+fn by_match(o: Option<R>, r: R) {
+    match o { Some(_q) => {} None => { eat(r); } }
+}
+fn by_let(o: Option<R>, r: R) {
+    if let Some(_q) = o {} else { eat(r); }
+}
+fn by_chain(o: Option<R>, r: R, pass: bool) {
+    if let Some(_q) = o && pass && test(r) {} else { let _ = putchar(46i32); }
+}
+fn nested(o: Option<R>, p: Option<R>, r: R) {
+    match o {
+        Some(_q) => { if let Some(_s) = p {} else { eat(r); } }
+        None => { eat(r); }
+    }
+}
+fn giving_match(o: Option<R>, r: G) {
+    match o { Some(_q) => {} None => { eat_giving(r); } }
+}
+fn giving_let(o: Option<R>, r: G) {
+    if let Some(_q) = o {} else { eat_giving(r); }
+}
+fn giving_chain(o: Option<R>, r: G, pass: bool) {
+    if let Some(_q) = o && pass && test_giving(r) {} else { let _ = putchar(46i32); }
+}
+fn main() -> u32 {
+    by_match(Some(R { tag: 81i32 }), R { tag: 82i32 });
+    by_let(Some(R { tag: 81i32 }), R { tag: 82i32 });
+    by_chain(Some(R { tag: 81i32 }), R { tag: 82i32 }, false);
+    by_chain(Some(R { tag: 81i32 }), R { tag: 82i32 }, true);
+    nested(Some(R { tag: 81i32 }), Some(R { tag: 83i32 }), R { tag: 82i32 });
+    giving_match(Some(R { tag: 81i32 }), G { tag: 82i32 });
+    giving_let(Some(R { tag: 81i32 }), G { tag: 82i32 });
+    giving_chain(Some(R { tag: 81i32 }), G { tag: 82i32 }, false);
+    giving_chain(Some(R { tag: 81i32 }), G { tag: 82i32 }, true);
+    0
+}
+"#,
+    );
+    for profile in ["dev", "release"] {
+        let out = workspace.run(&["run", "--backend", "c", "--profile", profile, "main.prvb"]);
+        assert!(
+            out.status.success(),
+            "{profile}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        // A failed link drops Q before R unless test already consumed R.
+        // The inner join drops S then R while Q lives until the outer join.
+        // Both failures reach else without the Key, whether the join
+        // or test_giving dropped G.
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout),
+            concat!("QRQRQR.RQ.SRQ", "QRQRQR.RQ."),
+            "{profile}"
+        );
     }
 }
 

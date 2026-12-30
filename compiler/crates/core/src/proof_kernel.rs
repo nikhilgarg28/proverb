@@ -9,6 +9,7 @@
 pub mod corpus;
 mod inductive;
 pub use inductive::{Ctor, Inductive};
+mod linear;
 mod memo;
 mod prelude;
 mod record;
@@ -18,11 +19,13 @@ pub mod stored;
 pub mod unfold;
 
 use crate::intern::FxMap as HashMap;
+use crate::layered::LayeredVec;
 use crate::shared::SharedTerm;
-use memo::{Memo, Reach};
+use memo::{Dense, Memo, Reach};
 use num_bigint::BigUint;
-use num_traits::{One, Zero};
+use num_traits::{One, ToPrimitive, Zero};
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::collections::{BTreeSet, HashSet};
 use std::sync::Arc;
 
@@ -57,18 +60,23 @@ pub enum FailedBinding {
     Nested(Box<Term>),
 }
 
+mod fork;
+use fork::{ForkMap, ForkTable};
+mod definitions;
+pub use definitions::Definitions;
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Term {
     Sort {
-        level: u32,
+        level: Level,
     },
     Bound {
         index: u32,
     },
     Constant {
         name: String,
-        levels: Vec<u32>,
+        levels: Vec<Level>,
     },
     App {
         r#fn: Box<Term>,
@@ -124,6 +132,12 @@ impl Term {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Definition {
+    #[serde(
+        default,
+        rename = "levelParams",
+        skip_serializing_if = "crate::proof_kernel::omit_zero"
+    )]
+    pub level_params: u32,
     pub name: String,
     pub r#type: SharedTerm,
     pub value: SharedTerm,
@@ -141,6 +155,9 @@ pub(crate) struct AdmissionReuse {
     pub edited: Vec<String>,
 }
 
+fn omit_zero(n: &u32) -> bool {
+    *n == 0 && !crate::chapter13::terms::as_ids()
+}
 impl Definition {
     /// Inference reads the statement. Conversion and explicit reduction
     /// can read the value only when transparent. An exported unfolding
@@ -148,11 +165,13 @@ impl Definition {
     fn same_interface(&self, other: &Self) -> bool {
         let Self {
             name,
+            level_params,
             r#type,
             opaque_body,
             value,
         } = self;
         name == &other.name
+            && *level_params == other.level_params
             && r#type == &other.r#type
             && *opaque_body == other.opaque_body
             && (*opaque_body || value == &other.value)
@@ -161,6 +180,9 @@ impl Definition {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Request {
+    /// Level parameters of the final judgement, independent of the declarations.
+    #[serde(default, rename = "levelParams", skip_serializing_if = "omit_zero")]
+    pub level_params: u32,
     /// Admitted in order, before the definitions (RFC 0031).
     #[serde(default)]
     pub inductives: Vec<Inductive>,
@@ -174,9 +196,13 @@ pub struct Request {
     pub r#type: Term,
 }
 
+mod levels;
+pub use levels::Level;
 type Result<T> = std::result::Result<T, String>;
 
-use proverb_store::terms::{Id, Layer, List, Store, Sym, View};
+use proverb_store::terms::{
+    Args, Counts, Id, Ids, Layer, List, Numeral, PAYLOADS, Store, Sym, View, is_numeral, tag,
+};
 
 /// A constant's name: its interned symbol, compared by number, and its
 /// text, compared with names written in the kernel.
@@ -207,19 +233,6 @@ impl std::ops::Deref for Name {
     }
 }
 
-/// A numeral: its interned digits and its value.
-#[derive(Clone, Debug)]
-struct Num {
-    sym: Sym,
-    value: Arc<BigUint>,
-}
-impl std::ops::Deref for Num {
-    type Target = BigUint;
-    fn deref(&self) -> &BigUint {
-        &self.value
-    }
-}
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 struct ContextId(usize);
 
@@ -234,9 +247,19 @@ struct ContextId(usize);
 /// the term alone, and each is worked out once however the telescope grows.
 #[derive(Default)]
 struct Context {
+    level_params: u32,
     variables: Vec<Id>,
     /// The identity of the telescope that ends at each variable.
     ids: Vec<ContextId>,
+}
+
+/// The form of a type or proposition that reduces no further
+/// ([`Kernel::form`]). Two of different forms are never equal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Form {
+    Pi,
+    /// An inductive type, by its constant.
+    Of(Id),
 }
 
 impl Context {
@@ -246,8 +269,7 @@ impl Context {
         self.ids.truncate(n);
     }
 }
-/// A term's head, read from the store: names and numerals with their
-/// text and value.
+/// A term's head, read from the store: names with their text.
 #[derive(Clone, Debug)]
 enum Node {
     Sort(u32),
@@ -261,11 +283,14 @@ enum Node {
     /// type and the value name, and tells the variables of one scope apart.
     Local(u32, Id, Option<Id>),
     Constant(Name, List),
-    App(Id, Id),
+    /// A function that is not a call, and all the arguments it is given
+    /// ([`Kernel::spine`]).
+    App(Id, Args),
     Lam(Id, Id),
     Pi(Id, Id),
     Let(Id, Id, Id),
-    Nat(Num),
+    /// A numeral without leading zeros ([`Kernel::number`]).
+    Nat(Numeral),
 }
 #[derive(Clone)]
 struct Admitted {
@@ -275,6 +300,8 @@ struct Admitted {
     ty: Id,
     value: Id,
     opaque: bool,
+    /// How many level parameters it has.
+    params: u32,
     /// Exactly the prelude's definition of this name
     /// (`prelude::quotient_definitions`), whose `Nat.div` and `Nat.mod`
     /// the kernel computes natively on two numerals.
@@ -282,7 +309,7 @@ struct Admitted {
 }
 
 impl Reach for Admitted {
-    fn reach(&self) -> u32 {
+    fn reach(&self) -> Counts {
         self.ty.reach().max(self.value.reach())
     }
 }
@@ -295,19 +322,22 @@ impl Reach for Admitted {
 #[derive(Clone, Copy)]
 struct Values {
     number: u32,
-    /// The furthest its values reach.
-    reach: u32,
+    /// How much of the store holds its values.
+    reach: Counts,
 }
 
 impl Values {
-    const NONE: Values = Values {
-        number: 0,
-        reach: 0,
-    };
-    const LETS: Values = Values {
-        number: 1,
-        reach: 0,
-    };
+    const NONE: Values = Values::empty(0);
+    const LETS: Values = Values::empty(1);
+
+    const fn empty(number: u32) -> Values {
+        let reach = Counts {
+            places: 0,
+            names: 0,
+            lists: 0,
+        };
+        Values { number, reach }
+    }
 }
 impl PartialEq for Values {
     fn eq(&self, other: &Values) -> bool {
@@ -321,7 +351,7 @@ impl std::hash::Hash for Values {
     }
 }
 impl Reach for Values {
-    fn reach(&self) -> u32 {
+    fn reach(&self) -> Counts {
         self.reach
     }
 }
@@ -372,18 +402,25 @@ impl ValueLists {
 #[derive(Default)]
 struct Kernel {
     store: Store,
-    /// The text of each symbol and the value of each numeral, by symbol.
-    names: Vec<Option<Arc<str>>>,
-    numerals: Vec<Option<Arc<BigUint>>>,
-    /// What each term needs around it, by id; `None` for an id the kernel
-    /// has not taken in yet (made in the store by Core, or held by a store
-    /// below this one), which [`Kernel::take`] checks and fills.
-    needs: Vec<Option<Needs>>,
-    /// A successful external read with no rewriting, by term id. This
+    /// The text of each symbol, and the value of each symbol that is the
+    /// digits of a numeral.
+    names: ForkTable<Option<Arc<str>>>,
+    numerals: ForkTable<Option<Arc<BigUint>>>,
+    /// The lists of levels of the constants taken in are among the store's
+    /// first of this number.
+    lists: u32,
+    /// What each node needs around it, by its place; `None` for one the
+    /// kernel has not taken in yet (made in the store by Core, or held by a
+    /// store below this one), which [`Kernel::take`] checks and fills.
+    needs: Dense<Option<Needs>>,
+    /// A successful external read with no rewriting, by a node's place. This
     /// records syntax and constant visibility only. Cleared on reservation
     /// and truncated to the common prefix when changing stores. A term that
     /// names a variable in scope is not kept here but in `read_open`.
-    read_back: Vec<bool>,
+    read_back: Dense<bool>,
+    /// The same for the constants themselves, by symbol: the number of
+    /// levels that the name was read with.
+    read_names: Dense<Option<u32>>,
     /// The same for a term that names variables in scope, with a telescope
     /// that holds them all: its length and its identity.
     read_open: Memo<Id, (u32, ContextId)>,
@@ -396,15 +433,18 @@ struct Kernel {
     /// terms taken into `definitions`) only when first used, since a
     /// program uses few of a library's definitions. Reading in changes no
     /// judgement: a checked definition is never checked again.
-    checked_defs: HashMap<String, Arc<Definition>>,
+    checked_defs: Arc<HashMap<String, Arc<Definition>>>,
     /// Admitted inductive types (RFC 0031): each type's declaration and
     /// type, and each constructor's type and index.
     inductives: Memo<String, Arc<inductive::Admitted>>,
     inductive_types: Memo<String, Id>,
-    ctor_of: HashMap<String, (String, usize)>,
+    ctor_of: ForkMap<String, (String, usize)>,
     /// Reserved inductive types: their constructors and recursor may not
     /// be named ([`CheckedLogicEnv::reserve`]).
-    reserved: HashSet<String>,
+    reserved: Arc<HashSet<String>>,
+    at_levels: Memo<(Id, List), Id>,
+    // The type being checked can name itself before it is admitted.
+    pending_params: u32,
     primitive_types: Memo<(String, Vec<u32>), Id>,
     /// The identity of each telescope: of the one before its last variable,
     /// and that variable.
@@ -449,10 +489,6 @@ struct Kernel {
     /// The number of the next context made: numbers are never reused, so
     /// a cache entry of a context forgotten is never found again.
     next_context: usize,
-    /// The ids `needs` and `read_back` were filled at since
-    /// [`Kernel::mark`].
-    filled: Option<Vec<usize>>,
-    read: Option<Vec<usize>>,
     /// Diagnostic only: the `let` whose value was last found not to have
     /// its type, and how many binders it is under in the term whose
     /// inference failed. Each binder that the failure passes on its way out
@@ -463,19 +499,24 @@ struct Kernel {
 /// What a term needs around it to mean something.
 #[derive(Clone, Copy, Default)]
 struct Needs {
-    /// The number of outer binders. An index of u32::MAX still needs one
-    /// more binder than can be represented by an index.
-    binders: u64,
-    /// One more than the highest level of a variable in scope it names,
-    /// counting those its variables' types and values name; 0 for none.
+    binders: u32,
     level: u32,
+    params: u32,
 }
 
 impl Needs {
-    fn and(self, other: Needs) -> Needs {
+    fn and(self, b: Needs) -> Needs {
+        Needs::of(
+            self.binders.max(b.binders),
+            self.level.max(b.level),
+            self.params.max(b.params),
+        )
+    }
+    fn of(binders: u32, level: u32, params: u32) -> Needs {
         Needs {
-            binders: self.binders.max(other.binders),
-            level: self.level.max(other.level),
+            binders,
+            level,
+            params,
         }
     }
     fn under_binder(self) -> Needs {
@@ -485,15 +526,22 @@ impl Needs {
         }
     }
 }
+/// `n` as the index of a bound variable.
+fn index(n: Option<u32>) -> Result<u32> {
+    let fits = n.filter(|n| *n < PAYLOADS);
+    fits.ok_or_else(|| "binder index overflow".into())
+}
 impl Kernel {
     /// Note what the tables take in from here on, for [`Self::back`].
     fn mark(&mut self) {
-        self.filled = Some(vec![]);
-        self.read = Some(vec![]);
+        self.needs.mark();
+        self.read_back.mark();
+        self.read_names.mark();
         self.definitions.mark();
         self.inductives.mark();
         self.inductive_types.mark();
         self.primitive_types.mark();
+        self.at_levels.mark();
         self.contexts.mark();
         self.inferred.mark();
         self.known_types.mark();
@@ -515,20 +563,14 @@ impl Kernel {
     /// the binders a term needs are the same whatever is admitted, so they
     /// stay, and no number is used again.
     fn back(&mut self) {
-        for at in self.filled.take().into_iter().flatten() {
-            if let Some(needs) = self.needs.get_mut(at) {
-                *needs = None;
-            }
-        }
-        for at in self.read.take().into_iter().flatten() {
-            if let Some(read) = self.read_back.get_mut(at) {
-                *read = false;
-            }
-        }
+        self.needs.back();
+        self.read_back.back();
+        self.read_names.back();
         self.definitions.back();
         self.inductives.back();
         self.inductive_types.back();
         self.primitive_types.back();
+        self.at_levels.back();
         self.contexts.back();
         self.inferred.back();
         self.known_types.back();
@@ -544,46 +586,52 @@ impl Kernel {
         self.shifted.back();
     }
 
-    /// Forget every table entry and cached result that names a node past
-    /// the first `nodes` or a symbol past the first `syms`.
-    fn forget_past(&mut self, (nodes, syms, _): (u32, u32, u32)) {
-        let n = nodes as usize;
-        if self.needs.len() <= n && self.names.len() <= syms as usize {
+    /// Forget every table entry and cached result that speaks of more of a
+    /// store than `kept`.
+    fn forget_past(&mut self, kept: Counts) {
+        let (places, names) = (kept.places as usize, kept.names as usize);
+        if self.needs.len() <= places
+            && self.names.len().max(self.numerals.len()) <= names
+            && self.lists <= kept.lists
+        {
             return;
         }
         // a checked definition read in past what is kept is read in again
         // when next used
-        for name in self.definitions.past(nodes) {
+        for name in self.definitions.past(kept) {
             assert!(
                 self.checked_defs.contains_key(name),
                 "the admitted definition {name} is not in the store the kernel works in"
             );
         }
-        self.definitions.forget_past(nodes);
-        let types = self.inductive_types.past(nodes);
-        if let Some(name) = types.chain(self.inductives.past(nodes)).next() {
+        self.definitions.forget_past(kept);
+        let types = self.inductive_types.past(kept);
+        if let Some(name) = types.chain(self.inductives.past(kept)).next() {
             panic!("the admitted inductive type {name} is not in the store the kernel works in");
         }
-        self.inductives.forget_past(nodes);
-        self.inductive_types.forget_past(nodes);
-        self.needs.truncate(n);
-        self.read_back.truncate(n);
-        self.names.truncate(syms as usize);
-        self.numerals.truncate(syms as usize);
-        self.primitive_types.forget_past(nodes);
-        self.contexts.forget_past(nodes);
-        self.inferred.forget_past(nodes);
-        self.known_types.forget_past(nodes);
-        self.normalized.forget_past(nodes);
-        self.comparison_normalized.forget_past(nodes);
-        self.compared.forget_past(nodes);
-        self.closed_over.forget_past(nodes);
-        self.left.forget_past(nodes);
-        self.read_open.forget_past(nodes);
-        self.stands.forget_past(nodes);
-        self.values.index.forget_past(nodes);
-        self.instantiated.forget_past(nodes);
-        self.shifted.forget_past(nodes);
+        self.inductives.forget_past(kept);
+        self.inductive_types.forget_past(kept);
+        self.needs.truncate(places);
+        self.read_back.truncate(places);
+        self.read_names.truncate(names);
+        self.names.truncate(names);
+        self.numerals.truncate(names);
+        self.lists = self.lists.min(kept.lists);
+        self.primitive_types.forget_past(kept);
+        self.at_levels.forget_past(kept);
+        self.contexts.forget_past(kept);
+        self.inferred.forget_past(kept);
+        self.known_types.forget_past(kept);
+        self.normalized.forget_past(kept);
+        self.comparison_normalized.forget_past(kept);
+        self.compared.forget_past(kept);
+        self.closed_over.forget_past(kept);
+        self.left.forget_past(kept);
+        self.read_open.forget_past(kept);
+        self.stands.forget_past(kept);
+        self.values.index.forget_past(kept);
+        self.instantiated.forget_past(kept);
+        self.shifted.forget_past(kept);
     }
 
     /// Extend `context` by a variable of type `ty`, with `value` where a
@@ -625,7 +673,7 @@ impl Kernel {
                 value,
             } => Node::Local(level, r#type, value),
             View::Constant { name, levels } => Node::Constant(self.name_of(name), levels),
-            View::App { r#fn, arg } => Node::App(r#fn, arg),
+            View::App { r#fn, args } => Node::App(r#fn, args),
             View::Lam { domain, body } => Node::Lam(domain, body),
             View::Pi { domain, body } => Node::Pi(domain, body),
             View::LetE {
@@ -633,12 +681,7 @@ impl Kernel {
                 value,
                 body,
             } => Node::Let(r#type, value, body),
-            View::Nat { value } => Node::Nat(Num {
-                sym: value,
-                value: self.numerals[value.0 as usize]
-                    .clone()
-                    .expect("a numeral's value is kept when it is made"),
-            }),
+            View::Nat { value } => Node::Nat(value),
         }
     }
     fn name_of(&self, s: Sym) -> Name {
@@ -649,59 +692,175 @@ impl Kernel {
                 .expect("a name's text is kept when it is made"),
         }
     }
+    /// The number that a numeral writes.
+    fn number(&self, n: Numeral) -> Cow<'_, BigUint> {
+        match n.number() {
+            Some(small) => Cow::Owned(small.into()),
+            None => Cow::Borrowed(
+                n.sym()
+                    .and_then(|s| self.numerals[s.0 as usize].as_deref())
+                    .expect("a numeral's value is kept when it is made"),
+            ),
+        }
+    }
     /// The symbol `text`, its text kept.
     fn sym(&mut self, text: &str) -> Sym {
         let s = self.store.sym(text);
-        let i = s.0 as usize;
-        if self.names.len() <= i {
-            self.names.resize(i + 1, None);
-        }
-        if self.names[i].is_none() {
-            self.names[i] = Some(text.into());
-        }
+        self.keep_name(s, text);
         s
     }
-    fn name(&mut self, text: &str) -> Name {
-        let s = self.sym(text);
-        self.name_of(s)
+    fn keep_name(&mut self, s: Sym, text: &str) {
+        let i = s.0 as usize;
+        if self.names.get(i).is_none_or(Option::is_none) {
+            self.names.set(i, Some(text.into()));
+        }
     }
     fn mk_nat(&mut self, v: BigUint) -> Id {
-        let digits = v.to_string();
-        let s = self.sym(&digits);
-        let i = s.0 as usize;
-        if self.numerals.len() <= i {
-            self.numerals.resize(i + 1, None);
+        if let Some(small) = v.to_u32().and_then(Numeral::of) {
+            return self.intern(Node::Nat(small));
         }
-        if self.numerals[i].is_none() {
-            self.numerals[i] = Some(Arc::new(v));
+        let n = self.store.numeral(&v.to_string());
+        let at = n.sym().expect("not a small one").0 as usize;
+        if self.numerals.get(at).is_none_or(Option::is_none) {
+            self.numerals.set(at, Some(Arc::new(v)));
         }
-        self.intern(Node::Nat(Num {
-            sym: s,
-            value: self.numerals[i].clone().expect("just kept"),
-        }))
+        self.intern(Node::Nat(n))
     }
     fn mk_constant(&mut self, name: &str, levels: &[u32]) -> Id {
-        let name = self.name(name);
+        let name = self.sym(name);
         let levels = self.store.list(levels);
-        self.intern(Node::Constant(name, levels))
+        self.constant_at(name, levels)
+    }
+    /// The constant `name`, whose text is kept.
+    fn constant_at(&mut self, name: Sym, levels: List) -> Id {
+        self.lists = self.lists.max(levels.0 + 1);
+        let id = self.store.constant_at(name, levels);
+        if !self.taken(id) {
+            let params = self.params_of(levels);
+            self.fill_needs(id, Needs::of(0, 0, params));
+        }
+        id
     }
     fn levels(&self, l: List) -> Vec<u32> {
-        self.store.items(l)
+        self.store.items(l).to_vec()
     }
+    /// The universe of this level.
+    fn sort(&mut self, level: u32) -> Result<Id> {
+        if level >= PAYLOADS {
+            return Err("universe level overflow".into());
+        }
+        if level >= proverb_store::terms::levels::OPEN {
+            self.lists = self.store.counts().lists;
+        }
+        Ok(self.intern(Node::Sort(level)))
+    }
+    #[inline(always)]
     fn needs(&self, id: Id) -> Needs {
-        self.needs[id.0 as usize].expect("a term the kernel has taken in")
+        match id.place() {
+            Some(place) => (self.needs.get(place as usize).copied().flatten())
+                .expect("a term the kernel has taken in"),
+            None => match id.bound() {
+                Some(index) => Needs::of(index + 1, 0, 0),
+                None if id.no_levels() => Needs::default(),
+                None => self.needs_of_leaf(id),
+            },
+        }
     }
-    fn binders(&self, id: Id) -> u64 {
-        self.needs(id).binders
+    /// Of a sort or a constant that is an id alone.
+    fn needs_of_leaf(&self, id: Id) -> Needs {
+        let params = match id.kind() {
+            tag::SORT => match self.store.view(id) {
+                View::Sort { level } => self.store.level_arity(level),
+                _ => 0,
+            },
+            tag::CONSTANT => match self.store.view(id) {
+                View::Constant { levels, .. } => self.params_of(levels),
+                _ => 0,
+            },
+            _ => 0,
+        };
+        Needs::of(0, 0, params)
+    }
+    fn params_of(&self, l: List) -> u32 {
+        (self.store.items(l).iter())
+            .filter(|&&u| u >= proverb_store::terms::levels::OPEN)
+            .map(|&l| self.store.level_arity(l))
+            .max()
+            .unwrap_or(0)
+    }
+    /// `e` with the levels `us` put in for its parameters.
+    fn at_levels(&mut self, e: Id, us: List) -> Result<Id> {
+        if self.needs(e).params == 0 {
+            return Ok(e);
+        }
+        if let Some(&v) = self.at_levels.get(&(e, us)) {
+            return Ok(v);
+        }
+
+        let out = match self.node(e) {
+            Node::Sort(l) => {
+                let l = self.store.level_at(l, us)?;
+                self.sort(l)?
+            }
+            Node::Constant(n, ls) => {
+                let ls = self.at_list(ls, us)?;
+                self.constant_at(n.sym, ls)
+            }
+            Node::App(f, args) => self.map_call(f, args, |k, e| k.at_levels(e, us))?,
+            Node::Lam(a, b) => {
+                let n = Node::Lam(self.at_levels(a, us)?, self.at_levels(b, us)?);
+                self.intern(n)
+            }
+            Node::Pi(a, b) => {
+                let n = Node::Pi(self.at_levels(a, us)?, self.at_levels(b, us)?);
+                self.intern(n)
+            }
+            Node::Let(a, b, c) => {
+                let n = Node::Let(
+                    self.at_levels(a, us)?,
+                    self.at_levels(b, us)?,
+                    self.at_levels(c, us)?,
+                );
+                self.intern(n)
+            }
+            Node::Local(..) | Node::Bound(_) | Node::Nat(_) => {
+                return Err("levels put into an open term".into());
+            }
+        };
+        self.at_levels.insert((e, us), out);
+        Ok(out)
+    }
+    fn at_list(&mut self, ls: List, us: List) -> Result<List> {
+        if self.params_of(ls) == 0 {
+            return Ok(ls);
+        }
+        let mut levels = self.levels(ls);
+        for u in &mut levels {
+            *u = self.store.level_at(*u, us)?;
+        }
+        Ok(self.store.list(&levels))
+    }
+    #[inline]
+    fn binders(&self, id: Id) -> u32 {
+        match id.place() {
+            Some(_) => self.needs(id).binders,
+            None => id.bound().map_or(0, |i| i + 1),
+        }
     }
     /// The first level above every variable in scope that `id` names.
     fn level(&self, id: Id) -> u32 {
-        self.needs(id).level
+        if id.place().is_none() {
+            0
+        } else {
+            self.needs(id).level
+        }
     }
-    /// Whether the kernel has taken `id` in: checked it and filled its
-    /// tables.
+    /// Whether the tables have what they keep of `id`, if they keep any.
     fn taken(&self, id: Id) -> bool {
-        self.needs.get(id.0 as usize).is_some_and(Option::is_some)
+        id.place().is_none_or(|place| {
+            let needs = self.needs.get(place as usize);
+            needs.is_some_and(Option::is_some)
+        })
     }
     fn intern(&mut self, n: Node) -> Id {
         let view = match &n {
@@ -716,9 +875,9 @@ impl Kernel {
                 name: name.sym,
                 levels: *levels,
             },
-            Node::App(r#fn, arg) => View::App {
+            Node::App(r#fn, args) => View::App {
                 r#fn: *r#fn,
-                arg: *arg,
+                args: *args,
             },
             Node::Lam(domain, body) => View::Lam {
                 domain: *domain,
@@ -733,7 +892,7 @@ impl Kernel {
                 value: *value,
                 body: *body,
             },
-            Node::Nat(n) => View::Nat { value: n.sym },
+            Node::Nat(n) => View::Nat { value: *n },
         };
         let i = self.store.mk(view);
         if !self.taken(i) {
@@ -741,54 +900,75 @@ impl Kernel {
         }
         i
     }
-    /// Fill the tables of `i`, whose head is `n` and whose parts the kernel
-    /// has taken in.
+    fn app(&mut self, f: Id, a: Id) -> Id {
+        self.apps(f, &[a])
+    }
+    /// The call of `f` with `args`, after its own where it is a call.
+    fn apps(&mut self, f: Id, args: &[Id]) -> Id {
+        if args.is_empty() {
+            return f;
+        }
+        let i = self.store.call(f, args);
+        if !self.taken(i) {
+            let of = |&id: &Id| self.needs(id);
+            let needs = args.iter().map(of).fold(self.needs(f), Needs::and);
+            self.fill_needs(i, needs);
+        }
+        i
+    }
+    /// Fill the tables of `i`, a node whose head is `n` and whose parts the
+    /// kernel has taken in.
     fn fill(&mut self, i: Id, n: &Node) {
         let of = |id: Id| self.needs(id);
         let needs = match n {
-            Node::Bound(index) => Needs {
-                binders: u64::from(*index) + 1,
-                level: 0,
-            },
             // what its type and value name is below its level
-            Node::Local(level, ..) => Needs {
-                binders: 0,
-                level: *level + 1,
-            },
-            Node::App(function, argument) => of(*function).and(of(*argument)),
+            Node::Local(level, ty, value) => Needs::of(
+                0,
+                *level + 1,
+                of(*ty).params.max(value.map_or(0, |v| of(v).params)),
+            ),
+            Node::App(function, args) => {
+                let args = self.store.args(*args);
+                args.into_iter().map(of).fold(of(*function), Needs::and)
+            }
             Node::Lam(domain, body) | Node::Pi(domain, body) => {
                 of(*domain).and(of(*body).under_binder())
             }
             Node::Let(ty, value, body) => of(*ty).and(of(*value)).and(of(*body).under_binder()),
-            Node::Sort(_) | Node::Constant(..) | Node::Nat(_) => Needs::default(),
+            Node::Constant(_, levels) => Needs::of(0, 0, self.params_of(*levels)),
+            Node::Sort(_) | Node::Bound(_) | Node::Nat(_) => return,
         };
-        let at = i.0 as usize;
-        if self.needs.len() <= at {
-            self.needs.resize(at + 1, None);
-        }
-        if let Some(filled) = &mut self.filled {
-            filled.push(at);
-        }
-        self.needs[at] = Some(needs);
+        self.fill_needs(i, needs);
+    }
+    fn fill_needs(&mut self, i: Id, needs: Needs) {
+        let place = i.place().expect("a leaf says itself what it needs");
+        self.needs.set(place as usize, Some(needs));
     }
     /// Whether `name` is a constant the environment knows, at `levels`
     /// universe levels.
-    fn check_constant(&self, name: &str, levels: usize) -> Result<()> {
+    fn check_constant(&self, name: &str, args: &[u32]) -> Result<()> {
+        let levels = args.len();
         if let Some(arity) = prelude::arity(name) {
             if arity != levels {
                 return Err(format!("wrong universe arity for {name}"));
             }
         } else if self.definitions.contains_key(name) || self.checked_defs.contains_key(name) {
-            if levels != 0 {
-                return Err(format!(
-                    "ordinary definition {name} has no universe parameters"
-                ));
+            let arity = self.source(name).unwrap().level_params as usize;
+            if args.contains(&0) {
+                return Err(format!("Prop as a level argument of {name}"));
+            }
+            if levels != arity {
+                return Err(format!("wrong universe arity for {name}"));
             }
         } else if let Some(t) = self.inductive_of(name) {
             if t != name && self.reserved.contains(t) {
                 return Err(format!("unknown logical constant {name}"));
             }
-            let arity = usize::from(self.recursor_of(name).is_some() && !self.is_prop(t));
+            let own = self.inductive_params(t);
+            if args.iter().take(own).any(|&u| u == 0) {
+                return Err(format!("Prop as a level argument of {name}"));
+            }
+            let arity = own + usize::from(self.recursor_of(name).is_some() && !self.is_prop(t));
             if levels != arity {
                 return Err(format!("wrong universe arity for {name}"));
             }
@@ -806,6 +986,13 @@ impl Kernel {
     /// The variables in scope that it names must be those of `context`: a
     /// variable is taken at its word on its type and value, which were
     /// checked when the telescope took it in.
+    fn check_scope(&self, id: Id, arity: u32) -> Result<()> {
+        if self.needs(id).params > arity {
+            return Err("undeclared level parameter".into());
+        }
+        Ok(())
+    }
+
     fn take(&mut self, context: &Context, id: Id) -> Result<Id> {
         let id = self.take_node(context, id, &mut HashMap::default())?;
         self.open(context, id)
@@ -817,14 +1004,15 @@ impl Kernel {
         id: Id,
         rewritten: &mut HashMap<Id, Id>,
     ) -> Result<Id> {
-        let at = id.0 as usize;
-        if self.read_back.get(at) == Some(&true) {
-            return Ok(id);
-        }
-        if let Some(&(length, telescope)) = self.read_open.get(&id)
-            && context.ids.get(length as usize - 1) == Some(&telescope)
-        {
-            return Ok(id);
+        if let Some(place) = id.place() {
+            if self.read_back.get(place as usize) == Some(&true) {
+                return Ok(id);
+            }
+            if let Some(&(length, telescope)) = self.read_open.get(&id)
+                && context.ids.get(length as usize - 1) == Some(&telescope)
+            {
+                return Ok(id);
+            }
         }
         if !rewritten.is_empty()
             && let Some(&out) = rewritten.get(&id)
@@ -834,23 +1022,19 @@ impl Kernel {
         let result = self.read_node(context, id, rewritten)?;
         // A noncanonical numeral can change every enclosing node. Never
         // return the original id on a later visit in that case.
-        if result == id && self.level(id) > 0 {
-            // all of its variables were found among the first ones
-            let length = self.level(id);
-            let telescope = context.ids[length as usize - 1];
-            self.read_open.insert(id, (length, telescope));
-        } else if result == id {
-            if at >= self.read_back.len() {
-                self.read_back.resize(at + 1, false);
-            }
-            if let Some(read) = &mut self.read {
-                read.push(at);
-            }
-            self.read_back[at] = true;
-        } else {
+        if result != id {
             // Preserve sharing even for a noncanonical numeral below a
             // repeated subgraph. Rewritten IDs belong only to this read.
             rewritten.insert(id, result);
+        } else if let Some(place) = id.place() {
+            match self.level(id) {
+                0 => self.read_back.set(place as usize, true),
+                // all of its variables were found among the first ones
+                length => {
+                    let telescope = context.ids[length as usize - 1];
+                    self.read_open.insert(id, (length, telescope));
+                }
+            }
         }
         Ok(result)
     }
@@ -866,8 +1050,7 @@ impl Kernel {
         };
         let mut child = |id| self.take_node(context, id, rewritten);
         let node = match view {
-            View::Sort { level } => Node::Sort(level),
-            View::Bound { index } => Node::Bound(index),
+            View::Sort { .. } | View::Bound { .. } => return Ok(id),
             View::Local { level, .. } => {
                 return match context.variables.get(level as usize) {
                     Some(&variable) if variable == id => Ok(id),
@@ -875,15 +1058,26 @@ impl Kernel {
                 };
             }
             View::Constant { name, levels } => {
-                let text = self.store.name(name);
-                self.check_constant(text, self.store.items(levels).len())?;
-                if self.taken(id) {
-                    return Ok(id);
+                let at = name.0 as usize;
+                let arity = self.store.items(levels).len();
+                if arity != 0 || self.read_names.get(at).copied().flatten() != Some(arity as u32) {
+                    let text = self.store.name(name).to_owned();
+                    self.check_constant(&text, self.store.items(levels))?;
+                    self.keep_name(name, &text);
+                    self.read_names.set(at, Some(arity as u32));
                 }
-                let text = text.to_owned();
-                Node::Constant(self.name(&text), levels)
+                return Ok(self.constant_at(name, levels));
             }
-            View::App { r#fn, arg } => Node::App(child(r#fn)?, child(arg)?),
+            View::App { r#fn, args } => {
+                let mut same = true;
+                let read = self.map_call(r#fn, args, |k, part| {
+                    let read = k.take_node(context, part, rewritten)?;
+                    same &= read == part;
+                    Ok(read)
+                })?;
+                debug_assert!(same == (read == id));
+                return Ok(read);
+            }
             View::Lam { domain, body } => Node::Lam(child(domain)?, child(body)?),
             View::Pi { domain, body } => Node::Pi(child(domain)?, child(body)?),
             View::LetE {
@@ -892,22 +1086,18 @@ impl Kernel {
                 body,
             } => Node::Let(child(r#type)?, child(value)?, child(body)?),
             View::Nat { value } => {
-                if self.taken(id) {
+                let kept = |s: Sym| self.numerals.get(s.0 as usize).is_some_and(Option::is_some);
+                if value.sym().is_none_or(kept) {
                     return Ok(id);
                 }
-                let digits = self.store.name(value);
-                if !proverb_store::terms::numeral(digits) {
-                    return Err("invalid natural literal".into());
-                }
-                let v: BigUint = digits.parse().map_err(|_| "invalid natural literal")?;
                 // a numeral written with leading zeros is the one without
-                return Ok(self.mk_nat(v));
+                let digits = self.store.digits(value).into_owned();
+                return self.nat(&digits);
             }
         };
         // a part taken in as another term (a numeral written otherwise)
         // makes this one another term too
         let same = match (&node, view) {
-            (Node::App(a, b), View::App { r#fn, arg }) => (*a, *b) == (r#fn, arg),
             (Node::Lam(a, b), View::Lam { domain, body })
             | (Node::Pi(a, b), View::Pi { domain, body }) => (*a, *b) == (domain, body),
             (
@@ -948,7 +1138,13 @@ impl Kernel {
                     return Err("unbound logical variable".into());
                 }
             }
-            Node::App(a, b) | Node::Lam(a, b) | Node::Pi(a, b) => {
+            Node::App(f, args) => {
+                self.stands_under(context, f)?;
+                for a in self.store.args(args) {
+                    self.stands_under(context, a)?;
+                }
+            }
+            Node::Lam(a, b) | Node::Pi(a, b) => {
                 self.stands_under(context, a)?;
                 self.stands_under(context, b)?;
             }
@@ -962,23 +1158,38 @@ impl Kernel {
         self.stands.insert(id, (length, telescope));
         Ok(())
     }
-    fn input_shared(&mut self, t: &SharedTerm) -> Result<Id> {
+    fn input_shared(&mut self, t: &SharedTerm, level_params: u32) -> Result<Id> {
         if !t.is_stored() {
-            return self.input(t);
+            let id = self.input(t)?;
+            self.check_scope(id, level_params)?;
+            return Ok(id);
         }
         let id = t.intern(&mut self.store)?;
-        self.take(&Context::default(), id)
+        self.take(
+            &Context {
+                level_params,
+                ..Default::default()
+            },
+            id,
+        )
     }
     fn input(&mut self, t: &Term) -> Result<Id> {
         let node = match t {
-            Term::Sort { level } => Node::Sort(*level),
-            Term::Bound { index } => Node::Bound(*index),
-            Term::Constant { name, levels } => {
-                self.check_constant(name, levels.len())?;
-                let levels = self.store.list(levels);
-                Node::Constant(self.name(name), levels)
+            Term::Sort { level } => {
+                let u = level.intern(&mut self.store)?;
+                return self.sort(u);
             }
-            Term::App { r#fn, arg } => Node::App(self.input(r#fn)?, self.input(arg)?),
+            Term::Bound { index } if *index < PAYLOADS => Node::Bound(*index),
+            Term::Bound { .. } => return Err("binder index overflow".into()),
+            Term::Constant { name, levels } => {
+                let us = Level::intern_list(&mut self.store, levels)?;
+                self.check_constant(name, &us)?;
+                return Ok(self.mk_constant(name, &us));
+            }
+            Term::App { r#fn, arg } => {
+                let (f, a) = (self.input(r#fn)?, self.input(arg)?);
+                return Ok(self.app(f, a));
+            }
             Term::Lam { domain, body } => Node::Lam(self.input(domain)?, self.input(body)?),
             Term::Pi { domain, body } => Node::Pi(self.input(domain)?, self.input(body)?),
             Term::LetE {
@@ -986,33 +1197,39 @@ impl Kernel {
                 value,
                 body,
             } => Node::Let(self.input(r#type)?, self.input(value)?, self.input(body)?),
-            Term::Nat { value } => {
-                if !proverb_store::terms::numeral(value) {
-                    return Err("invalid natural literal".into());
-                }
-                return Ok(self.mk_nat(value.parse().map_err(|_| "invalid natural literal")?));
-            }
+            Term::Nat { value } => return self.nat(value),
         };
         Ok(self.intern(node))
     }
+    /// The numeral written `digits`.
+    fn nat(&mut self, digits: &str) -> Result<Id> {
+        let number = Some(digits).filter(|d| is_numeral(d));
+        let number = number.and_then(|d| d.parse().ok());
+        Ok(self.mk_nat(number.ok_or("invalid natural literal")?))
+    }
     fn output(&self, e: Id) -> Term {
         match &self.node(e) {
-            Node::Sort(level) => Term::Sort { level: *level },
+            Node::Sort(level) => Term::Sort {
+                level: Level::read(&self.store, *level),
+            },
             Node::Bound(index) => Term::Bound { index: *index },
             Node::Local(..) => {
                 panic!("a term with a variable in scope is closed before it goes out")
             }
             Node::Constant(name, levels) => Term::Constant {
                 name: name.to_string(),
-                levels: self.levels(*levels),
+                levels: Level::read_list(&self.store, *levels),
             },
-            Node::Nat(value) => Term::Nat {
-                value: value.to_string(),
+            Node::Nat(n) => Term::Nat {
+                value: self.store.digits(*n).into_owned(),
             },
-            Node::App(f, a) => Term::App {
-                r#fn: Box::new(self.output(*f)),
-                arg: Box::new(self.output(*a)),
-            },
+            Node::App(f, args) => {
+                let args = self.store.args(*args).into_iter();
+                args.fold(self.output(*f), |f, a| Term::App {
+                    r#fn: Box::new(f),
+                    arg: Box::new(self.output(a)),
+                })
+            }
             Node::Lam(a, b) => Term::Lam {
                 domain: Box::new(self.output(*a)),
                 body: Box::new(self.output(*b)),
@@ -1031,11 +1248,12 @@ impl Kernel {
     /// `e` as judgements are made of it: its bound variables beyond its own
     /// binders are the innermost ones of `context`.
     fn open(&mut self, context: &Context, e: Id) -> Result<Id> {
+        self.check_scope(e, context.level_params)?;
         let binders = self.binders(e);
-        let Some(outer) = (context.variables.len() as u64).checked_sub(binders) else {
+        let Some(outer) = context.variables.len().checked_sub(binders as usize) else {
             return Err("unbound logical variable".into());
         };
-        self.instantiate(e, &context.variables[outer as usize..])
+        self.instantiate(e, &context.variables[outer..])
     }
     /// A term from outside that stands under `context`.
     fn input_under(&mut self, context: &Context, t: &Term) -> Result<Id> {
@@ -1082,12 +1300,13 @@ impl Kernel {
                     return Err("a variable went out of its scope".into());
                 }
                 let inner = (variables.len() - 1 - at) as u32;
-                Node::Bound(inner.checked_add(depth).ok_or("binder index overflow")?)
+                Node::Bound(index(inner.checked_add(depth))?)
             }
-            Node::App(f, a) => Node::App(
-                self.close_from(f, by, depth)?,
-                self.close_from(a, by, depth)?,
-            ),
+            Node::App(f, args) => {
+                let out = self.map_call(f, args, |k, e| k.close_from(e, by, depth))?;
+                self.closed_over.insert((e, list, depth), out);
+                return Ok(out);
+            }
             Node::Lam(a, b) => Node::Lam(
                 self.close_from(a, by, depth)?,
                 self.close_from(b, by, depth + 1)?,
@@ -1119,10 +1338,7 @@ impl Kernel {
         let out = match self.node(e) {
             Node::Local(_, _, Some(value)) => self.leave_lets(value, from)?,
             Node::Local(..) => return Err("a variable went out of its scope".into()),
-            Node::App(f, a) => {
-                let node = Node::App(self.leave_lets(f, from)?, self.leave_lets(a, from)?);
-                self.intern(node)
-            }
+            Node::App(f, args) => self.map_call(f, args, |k, e| k.leave_lets(e, from))?,
             Node::Lam(a, b) => {
                 let node = Node::Lam(self.leave_lets(a, from)?, self.leave_lets(b, from)?);
                 self.intern(node)
@@ -1148,20 +1364,19 @@ impl Kernel {
     /// Variables in scope do not move: this is for terms that stand under
     /// binders as written, such as an inductive declaration's.
     fn shift(&mut self, e: Id, amount: u32, cutoff: u32) -> Result<Id> {
-        if amount == 0 || u64::from(cutoff) >= self.binders(e) {
+        if amount == 0 || cutoff >= self.binders(e) {
             return Ok(e);
         }
         if let Some(&v) = self.shifted.get(&(e, amount, cutoff)) {
             return Ok(v);
         }
         let node = match self.node(e) {
-            Node::Bound(i) if i >= cutoff => {
-                Node::Bound(i.checked_add(amount).ok_or("binder index overflow")?)
+            Node::Bound(i) if i >= cutoff => Node::Bound(index(i.checked_add(amount))?),
+            Node::App(f, args) => {
+                let value = self.map_call(f, args, |k, e| k.shift(e, amount, cutoff))?;
+                self.shifted.insert((e, amount, cutoff), value);
+                return Ok(value);
             }
-            Node::App(f, a) => Node::App(
-                self.shift(f, amount, cutoff)?,
-                self.shift(a, amount, cutoff)?,
-            ),
             Node::Lam(a, b) => Node::Lam(
                 self.shift(a, amount, cutoff)?,
                 self.shift(b, amount, cutoff + 1)?,
@@ -1227,34 +1442,40 @@ impl Kernel {
     }
     fn put(&mut self, e: Id, by: Put, depth: u32) -> Result<Id> {
         let values = by.values;
-        if values.is_empty() || u64::from(depth) >= self.binders(e) {
+        if values.is_empty() || depth >= self.binders(e) {
             return Ok(e);
+        }
+        // A bound variable is a direct lookup. Its replacement already
+        // shares the work of opening earlier lets, and shifting has its own
+        // cache. Reserve the substitution table for compound terms.
+        if let Some(i) = e.bound() {
+            let outer = (i - depth) as usize;
+            if outer >= values.len() {
+                return Ok(self.store.bound(i - values.len() as u32));
+            }
+            let at = values.len() - 1 - outer;
+            let value = match by.before.get(at) {
+                None => values[at],
+                Some(&list) => {
+                    let outside = Put {
+                        values: &values[..at],
+                        list,
+                        before: &by.before[..at],
+                    };
+                    self.put(values[at], outside, 0)?
+                }
+            };
+            return self.shift(value, depth, 0);
         }
         if let Some(&v) = self.instantiated.get(&(e, by.list, depth)) {
             return Ok(v);
         }
         let node = match self.node(e) {
-            Node::Bound(i) => {
-                // not below `depth`: `e` needs more binders than that
-                let outer = (i - depth) as usize;
-                if outer < values.len() {
-                    let at = values.len() - 1 - outer;
-                    let value = match by.before.get(at) {
-                        None => values[at],
-                        Some(&list) => {
-                            let outside = Put {
-                                values: &values[..at],
-                                list,
-                                before: &by.before[..at],
-                            };
-                            self.put(values[at], outside, 0)?
-                        }
-                    };
-                    return self.shift(value, depth, 0);
-                }
-                Node::Bound(i - values.len() as u32)
+            Node::App(f, args) => {
+                let out = self.map_call(f, args, |k, e| k.put(e, by, depth))?;
+                self.instantiated.insert((e, by.list, depth), out);
+                return Ok(out);
             }
-            Node::App(f, a) => Node::App(self.put(f, by, depth)?, self.put(a, by, depth)?),
             Node::Lam(a, b) => Node::Lam(self.put(a, by, depth)?, self.put(b, by, depth + 1)?),
             Node::Pi(a, b) => Node::Pi(self.put(a, by, depth)?, self.put(b, by, depth + 1)?),
             Node::Let(t, v, b) => Node::Let(
@@ -1306,29 +1527,24 @@ impl Kernel {
     fn constant(&mut self, name: &str) -> Id {
         self.mk_constant(name, &[])
     }
-    fn app(&mut self, f: Id, a: Id) -> Id {
-        self.intern(Node::App(f, a))
+    /// The function that `e` calls and all its arguments, or `e` and none.
+    fn spine(&self, e: Id) -> (Id, Ids) {
+        self.store.spine(e)
     }
-    fn apps(&mut self, mut f: Id, args: &[Id]) -> Id {
-        for &a in args {
-            f = self.app(f, a);
+    /// The call of `f` with `args`, each of them and the function put
+    /// through `to`, the function first.
+    fn map_call(
+        &mut self,
+        f: Id,
+        args: Args,
+        mut to: impl FnMut(&mut Self, Id) -> Result<Id>,
+    ) -> Result<Id> {
+        let mut args = self.store.args(args);
+        let f = to(self, f)?;
+        for a in &mut args {
+            *a = to(self, *a)?;
         }
-        f
-    }
-    fn spine(&self, mut e: Id) -> (Id, Vec<Id>) {
-        let mut args = vec![];
-        while let Node::App(f, a) = self.node(e) {
-            args.push(a);
-            e = f;
-        }
-        args.reverse();
-        (e, args)
-    }
-    fn head(&self, mut e: Id) -> Id {
-        while let Node::App(f, _) = self.node(e) {
-            e = f;
-        }
-        e
+        Ok(self.apps(f, &args))
     }
     fn whnf(&mut self, e: Id) -> Result<Id> {
         self.whnf_until(e, |_, _| false)
@@ -1336,6 +1552,9 @@ impl Kernel {
     /// [`Self::whnf`], but for a term on the way that `stop` holds of, which
     /// is returned as it is.
     fn whnf_until(&mut self, e: Id, stop: fn(&Self, Id) -> bool) -> Result<Id> {
+        if matches!(e.kind(), tag::SORT | tag::NAT | tag::LAM | tag::PI) {
+            return Ok(e);
+        }
         let cache = if self.preserve_definitions {
             &self.comparison_normalized
         } else {
@@ -1362,17 +1581,19 @@ impl Kernel {
                 Node::Bound(_) => return Err("unbound logical variable".into()),
                 Node::Local(_, _, value) => value,
                 Node::Constant(n, _) if n == "Nat.zero" => Some(self.mk_nat(BigUint::zero())),
-                Node::Constant(n, _) => {
+                Node::Constant(n, us) => {
                     self.read_in(&n)?;
-                    self.definitions
+                    let value = self
+                        .definitions
                         .get(n.as_str())
                         .filter(|d| !d.opaque && !self.preserve_definitions)
-                        .map(|d| d.value)
+                        .map(|d| (d.value, d.params));
+                    match value {
+                        Some((v, 0)) => Some(v),
+                        Some((v, _)) => Some(self.at_levels(v, us)?),
+                        None => None,
+                    }
                 }
-                Node::App(..) if !self.unfold_quotients => match self.native_quotient(value)? {
-                    Some(v) => Some(v),
-                    None => self.whnf_app(value)?,
-                },
                 Node::App(..) => self.whnf_app(value)?,
                 Node::Sort(_) | Node::Lam(..) | Node::Pi(..) | Node::Nat(_) => None,
             };
@@ -1393,8 +1614,7 @@ impl Kernel {
     /// numerals, computed natively, when the admitted definition is the
     /// prelude's (`Admitted::native`): the same value its unfolding reaches,
     /// in one step. `n / 0` is `0` and `n % 0` is `n`.
-    fn native_quotient(&mut self, e: Id) -> Result<Option<Id>> {
-        let (head, args) = self.spine(e);
+    fn native_quotient(&mut self, head: Id, args: &[Id]) -> Result<Option<Id>> {
         let Node::Constant(name, _) = self.node(head) else {
             return Ok(None);
         };
@@ -1415,7 +1635,7 @@ impl Kernel {
         let (Node::Nat(a), Node::Nat(b)) = (self.node(a), self.node(b)) else {
             return Ok(None);
         };
-        let (a, b): (&BigUint, &BigUint) = (&a, &b);
+        let (a, b): (&BigUint, &BigUint) = (&self.number(a), &self.number(b));
         let v = match (name.as_str(), b.is_zero()) {
             ("Nat.land", _) => a & b,
             ("Nat.lor", _) => a | b,
@@ -1427,48 +1647,32 @@ impl Kernel {
         };
         Ok(Some(self.mk_nat(v)))
     }
-    /// An application of several arguments whose head reduces to nested
-    /// functions, with as many arguments put into the body as it takes, in
-    /// one pass.
-    fn beta(&mut self, value: Id) -> Result<Option<Id>> {
+    /// One step of a call: its function, where that reduces to nested ones,
+    /// with as many arguments put into the body as it takes, in one pass; or
+    /// a primitive's reduction.
+    fn whnf_app(&mut self, value: Id) -> Result<Option<Id>> {
         let (head, args) = self.spine(value);
-        if args.len() < 2 {
-            return Ok(None);
+        if !self.unfold_quotients
+            && let Some(quotient) = self.native_quotient(head, &args)?
+        {
+            return Ok(Some(quotient));
         }
-        let mut body = self.whnf(head)?;
-        let mut taken = 0;
+        let function = self.whnf(head)?;
+        let (mut body, mut taken) = (function, 0);
         while taken < args.len()
             && let Node::Lam(_, b) = self.node(body)
         {
             body = b;
             taken += 1;
         }
-        if taken == 0 {
-            return Ok(None);
+        if taken > 0 {
+            let applied = self.instantiate(body, &args[..taken])?;
+            return Ok(Some(self.apps(applied, &args[taken..])));
         }
-        let applied = self.instantiate(body, &args[..taken])?;
-        Ok(Some(self.apps(applied, &args[taken..])))
-    }
-    /// One step of an application: beta, or a primitive's reduction.
-    fn whnf_app(&mut self, value: Id) -> Result<Option<Id>> {
-        let Node::App(f, a) = self.node(value) else {
-            return Ok(None);
-        };
-        if let Some(applied) = self.beta(value)? {
-            return Ok(Some(applied));
+        if function != head {
+            return Ok(Some(self.apps(function, &args)));
         }
-        let f = self.whnf(f)?;
-        if let Node::Lam(_, b) = self.node(f) {
-            return Ok(Some(self.instantiate(b, &[a])?));
-        }
-        let rebuilt = self.app(f, a);
-        Ok(if let Some(reduced) = self.reduce_primitive(rebuilt)? {
-            Some(reduced)
-        } else if rebuilt != value {
-            Some(rebuilt)
-        } else {
-            None
-        })
+        self.reduce_primitive(head, &args)
     }
     /// The `t` of `Nat.succ t` and of `Nat.add t n` for a numeral `n`, as
     /// written.
@@ -1507,10 +1711,13 @@ impl Kernel {
     fn natural_constructor(&mut self, value: Id) -> Result<Option<Option<Id>>> {
         let value = self.whnf(value)?;
         match self.node(value) {
-            Node::Nat(n) if n.is_zero() => Ok(Some(None)),
-            Node::Nat(n) => Ok(Some(Some(self.mk_nat(&*n - BigUint::one())))),
-            Node::App(f, pred) if matches!(self.node(f),Node::Constant(n,_) if n == "Nat.succ") => {
-                Ok(Some(Some(pred)))
+            Node::Nat(Numeral::ZERO) => Ok(Some(None)),
+            Node::Nat(n) => {
+                let pred = &*self.number(n) - BigUint::one();
+                Ok(Some(Some(self.mk_nat(pred))))
+            }
+            Node::App(f, args) if matches!(self.node(f),Node::Constant(n,_) if n == "Nat.succ") => {
+                Ok(Some(Some(self.store.args(args)[0])))
             }
             _ => Ok(None),
         }
@@ -1531,7 +1738,7 @@ impl Kernel {
                 }
                 ("Nat.add", [t, k]) => match self.node(*k) {
                     Node::Nat(k) => {
-                        n += &*k;
+                        n += &*self.number(k);
                         e = *t;
                     }
                     _ => return (e, n),
@@ -1544,7 +1751,7 @@ impl Kernel {
     /// numeral, or [`Self::offset`].
     fn units(&self, e: Id) -> (Option<Id>, BigUint) {
         match self.node(e) {
-            Node::Nat(n) => (None, (*n).clone()),
+            Node::Nat(n) => (None, self.number(n).into_owned()),
             _ => {
                 let (t, n) = self.offset(e);
                 (Some(t), n)
@@ -1574,7 +1781,7 @@ impl Kernel {
                 }
                 ("Nat.sub", [t, k]) => match self.node(*k) {
                     Node::Nat(k) => {
-                        n += &*k;
+                        n += &*self.number(k);
                         e = *t;
                     }
                     _ => return (e, n),
@@ -1612,7 +1819,7 @@ impl Kernel {
         }
         let b = self.whnf(*b)?;
         match self.node(b) {
-            Node::Nat(n) if n.is_zero() && name == "Nat.mul" => Ok(false),
+            Node::Nat(Numeral::ZERO) if name == "Nat.mul" => Ok(false),
             Node::Nat(_) => {
                 let a = self.whnf(*a)?;
                 Ok(!matches!(self.node(a), Node::Nat(_)))
@@ -1642,15 +1849,14 @@ impl Kernel {
         }
         Ok(self.natural_constructor(args[0])?.is_none())
     }
-    fn reduce_primitive(&mut self, e: Id) -> Result<Option<Id>> {
-        let (head, args) = self.spine(e);
+    fn reduce_primitive(&mut self, head: Id, args: &[Id]) -> Result<Option<Id>> {
         let Node::Constant(name, levels) = self.node(head) else {
             return Ok(None);
         };
-        if let Some(reduced) = self.reduce_recursor(head, &name, &args)? {
+        if let Some(reduced) = self.reduce_recursor(head, &name, args)? {
             return Ok(Some(reduced));
         }
-        if let Some(reduced) = self.reduce_projection(&name, &args)? {
+        if let Some(reduced) = self.reduce_projection(&name, args)? {
             return Ok(Some(reduced));
         }
         // Constructor numerals share one canonical representation.
@@ -1660,7 +1866,8 @@ impl Kernel {
         if name == "Nat.succ" && args.len() == 1 && !self.sum_or_product_never_numeral(args[0])? {
             let a = self.whnf_summand(args[0])?;
             if let Node::Nat(n) = self.node(a) {
-                return Ok(Some(self.mk_nat(&*n + BigUint::one())));
+                let next = &*self.number(n) + BigUint::one();
+                return Ok(Some(self.mk_nat(next)));
             }
         }
         // `x - n` with `x` neither a numeral nor a successor is `n` units
@@ -1678,7 +1885,7 @@ impl Kernel {
         }
         if ["Nat.add", "Nat.mul", "Nat.sub"].contains(&name.as_str()) && args.len() == 2 {
             let b = self.whnf(args[1])?;
-            if matches!(self.node(b),Node::Nat(n) if n.is_zero()) {
+            if matches!(self.node(b), Node::Nat(Numeral::ZERO)) {
                 return Ok(Some(if name == "Nat.mul" {
                     self.mk_nat(BigUint::zero())
                 } else {
@@ -1696,7 +1903,7 @@ impl Kernel {
                 self.whnf(args[0])?
             };
             if let (Node::Nat(a), Node::Nat(b)) = (self.node(a), self.node(b)) {
-                let (a, b): (&BigUint, &BigUint) = (&a, &b);
+                let (a, b): (&BigUint, &BigUint) = (&self.number(a), &self.number(b));
                 let v = match name.as_str() {
                     "Nat.add" => a + b,
                     "Nat.mul" => a * b,
@@ -1728,7 +1935,8 @@ impl Kernel {
                     }
                     let a = self.whnf(args[0])?;
                     if let Node::Nat(c) = self.node(a) {
-                        return Ok(Some(self.add_numeral(inner, &*c * offset)));
+                        let units = &*self.number(c) * offset;
+                        return Ok(Some(self.add_numeral(inner, units)));
                     }
                 }
             }
@@ -1741,10 +1949,11 @@ impl Kernel {
             {
                 let (base, offset) = self.offset(a);
                 if !offset.is_zero() {
-                    return Ok(Some(if offset >= *n {
-                        self.add_numeral(base, offset - &*n)
+                    let n = self.number(n).into_owned();
+                    return Ok(Some(if offset >= n {
+                        self.add_numeral(base, offset - n)
                     } else {
-                        self.sub_numeral(base, &*n - offset)
+                        self.sub_numeral(base, n - offset)
                     }));
                 }
             }
@@ -1761,6 +1970,24 @@ impl Kernel {
                     self.app(pred, recursive)
                 };
                 return Ok(Some(value));
+            }
+        }
+        if name == "Lin.ok" && args.len() == 2 {
+            let (s, c) = (self.whnf(args[0])?, self.whnf(args[1])?);
+            if let (Node::Nat(s), Node::Nat(c)) = (self.node(s), self.node(c)) {
+                let ok = linear::ok(&self.store.digits(s), &self.store.digits(c));
+                return Ok(Some(self.constant(if ok {
+                    "Bool.true"
+                } else {
+                    "Bool.false"
+                })));
+            }
+        }
+        if name == "Lin.Holds" && args.len() == 1 {
+            let s = self.whnf(args[0])?;
+            if let Node::Nat(s) = self.node(s) {
+                let digits = self.store.digits(s).into_owned();
+                return Ok(Some(self.linear_statement(&digits)));
             }
         }
         // The deciders of equality and order: on numerals they compute, as
@@ -1780,9 +2007,9 @@ impl Kernel {
             };
             if let (Node::Nat(x), Node::Nat(y)) = (self.node(a), self.node(b)) {
                 let yes = if name == "Nat.beq" {
-                    x.sym == y.sym
+                    x == y
                 } else {
-                    *x <= *y
+                    self.number(x) <= self.number(y)
                 };
                 return bool_(self, yes);
             }
@@ -1894,7 +2121,7 @@ impl Kernel {
             && let Some(constructor) = self.natural_constructor(args[3])?
         {
             let reduced = if let Some(predecessor) = constructor {
-                let rec = self.intern(Node::Constant(name, levels));
+                let rec = self.constant_at(name.sym, levels);
                 let rec = self.apps(rec, &[args[0], args[1], args[2], predecessor]);
                 self.apps(args[2], &[predecessor, rec])
             } else {
@@ -1909,12 +2136,15 @@ impl Kernel {
         if let Some(&id) = self.primitive_types.get(&key) {
             return Ok(id);
         }
-        let t = prelude::signature(n, levels)?;
+        let t = prelude::signature_in(&mut self.store, n, levels)?;
         let ty = self.input(&t)?;
         self.primitive_types.insert(key, ty);
         Ok(ty)
     }
     fn infer(&mut self, e: Id) -> Result<Id> {
+        if let Some(ty) = self.type_of_variable(e) {
+            return Ok(ty);
+        }
         let key = (e, self.preserve_definitions);
         if let Some(&ty) = self.inferred.get(&key) {
             return Ok(ty);
@@ -1923,12 +2153,25 @@ impl Kernel {
         self.inferred.insert(key, ty);
         Ok(ty)
     }
+    /// The type that `e` was given, if it is a variable in scope.
+    fn type_of_variable(&self, e: Id) -> Option<Id> {
+        if e.kind() == tag::LOCAL
+            && let Node::Local(_, ty, _) = self.node(e)
+        {
+            Some(ty)
+        } else {
+            None
+        }
+    }
     /// The type of `e`, which is known to have one: `infer`
     /// without its checks. No argument, annotation or `let` value is
     /// compared with the type it is to have, so a large proof given to a
     /// function is not read. Of a term that has no type, the answer means
     /// nothing.
     fn known_type(&mut self, e: Id) -> Result<Id> {
+        if let Some(ty) = self.type_of_variable(e) {
+            return Ok(ty);
+        }
         let key = (e, self.preserve_definitions);
         if let Some(&ty) = self.inferred.get(&key) {
             return Ok(ty);
@@ -1954,18 +2197,7 @@ impl Kernel {
     /// at a time would rewrite the rest of the function's type once for
     /// every argument before it.
     fn type_of_app(&mut self, e: Id, check: bool) -> Result<Id> {
-        // from the longest application under `e` whose type is known
-        let mut args = vec![];
-        let mut head = e;
-        while let Node::App(f, a) = self.node(head) {
-            args.push(a);
-            head = f;
-            let key = (head, self.preserve_definitions);
-            if self.inferred.contains_key(&key) || !check && self.known_types.contains_key(&key) {
-                break;
-            }
-        }
-        args.reverse();
+        let (head, args) = self.spine(e);
         // the function's type, under the parameters of `args[put..i]`, whose
         // number is `list`
         let mut ft = self.type_of(head, check)?;
@@ -2001,15 +2233,21 @@ impl Kernel {
 
     fn type_uncached(&mut self, e: Id, check: bool) -> Result<Id> {
         let out = match self.node(e) {
-            Node::Sort(u) => self.intern(Node::Sort(
-                u.checked_add(1).ok_or("universe level overflow")?,
-            )),
+            Node::Sort(u) => {
+                let v = self.store.level_succ(u)?;
+                self.sort(v)?
+            }
             Node::Bound(_) => return Err("unbound logical variable".into()),
             Node::Local(_, ty, _) => ty,
             Node::Constant(n, us) => {
                 self.read_in(&n)?;
                 if let Some(d) = self.definitions.get(n.as_str()) {
-                    d.ty
+                    let ty = d.ty;
+                    if d.params == 0 {
+                        ty
+                    } else {
+                        self.at_levels(ty, us)?
+                    }
                 } else if let Some(ty) = self.inductive_constant_type(&n, &self.levels(us))? {
                     ty
                 } else {
@@ -2062,7 +2300,13 @@ impl Kernel {
         let sort = self.sort_at(body, check);
         let sort = self.under_failed(sort, &variables)?;
         // a function type into a proposition is one
-        let sort = (sorts.into_iter().rev()).fold(sort, |v, u| if v == 0 { 0 } else { u.max(v) });
+        let sort = sorts.into_iter().rev().try_fold(sort, |v, u| {
+            if v == 0 {
+                Ok(0)
+            } else {
+                self.store.level_max(u, v)
+            }
+        })?;
         Ok(self.intern(Node::Sort(sort)))
     }
     /// The type of the body of a chain of lets. A let is a definition, not
@@ -2119,6 +2363,27 @@ impl Kernel {
     fn is_recursor(&self, head: Id) -> bool {
         matches!(self.node(head), Node::Constant(name, _) if name.as_str().ends_with(".rec"))
     }
+    /// Whether two calls that reduce no further have equal functions and
+    /// equal arguments. They are paired from the last one: what is left of
+    /// the longer call is a function to compare with the other's.
+    fn equal_calls(&mut self, a: Id, b: Id) -> Result<bool> {
+        let ((f, xs), (g, ys)) = (self.spine(a), self.spine(b));
+        let paired = xs.len().min(ys.len());
+        let (more_x, xs) = xs.split_at(xs.len() - paired);
+        let (more_y, ys) = ys.split_at(ys.len() - paired);
+        let functions = (self.apps(f, more_x), self.apps(g, more_y));
+        let mut pairs: Vec<(Id, Id)> = vec![functions];
+        pairs.extend(xs.iter().copied().zip(ys.iter().copied()));
+        if self.is_recursor(f) {
+            pairs.reverse();
+        }
+        for (x, y) in pairs {
+            if !self.equal(x, y)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
     /// Two transparent definitions can present the same operation under
     /// different names. Compare the functions on abstract inputs before
     /// forcing applications to large operands.
@@ -2162,7 +2427,7 @@ impl Kernel {
             return Ok(None);
         }
         let (head, args) = self.spine(selected);
-        let (Node::Constant(name, _), [arg]) = (self.node(head), args.as_slice()) else {
+        let (Node::Constant(name, us), [arg]) = (self.node(head), args.as_slice()) else {
             return Ok(None);
         };
         self.read_in(&name)?;
@@ -2172,13 +2437,32 @@ impl Kernel {
         if def.opaque || def.native {
             return Ok(None);
         }
-        let Node::Lam(_, body) = self.node(def.value) else {
+        let value = def.value;
+        let value = if def.params == 0 {
+            value
+        } else {
+            self.at_levels(value, us)?
+        };
+        let Node::Lam(_, body) = self.node(value) else {
             return Ok(None);
         };
         let arg = self.head_without_definitions(*arg)?;
         self.instantiate(body, &[arg]).map(Some)
     }
 
+    /// What `t` is where it reduces no further whatever its parts are.
+    fn form(&self, t: Id) -> Option<Form> {
+        let (head, _) = self.spine(t);
+        match self.node(head) {
+            Node::Pi(..) => Some(Form::Pi),
+            Node::Constant(name, _) => {
+                let name = name.as_str();
+                let given = matches!(name, "Eq" | "Nat.le" | "And" | "Or" | "True" | "False");
+                (given || self.inductive_types.contains_key(name)).then_some(Form::Of(head))
+            }
+            _ => None,
+        }
+    }
     /// Whether `a` and `b`, which each have a type, are equal.
     /// A caller checks them first: here their types are only read
     /// ([`Self::known_type`]). Reduction keeps a term's type, and the parts
@@ -2290,7 +2574,7 @@ impl Kernel {
         let nb = self.node(b);
         match (&na, &nb) {
             (Node::Sort(u), Node::Sort(v)) => return Ok(u == v),
-            (Node::Nat(x), Node::Nat(y)) => return Ok(x.sym == y.sym),
+            (Node::Nat(x), Node::Nat(y)) => return Ok(x == y),
             (Node::Constant(n, us), Node::Constant(m, vs)) if n == m && us == vs => {
                 return Ok(true);
             }
@@ -2298,12 +2582,8 @@ impl Kernel {
             // on does. Their cases can hold a computation that only a
             // numeral bounds (`n / x` takes `n` steps for an unknown `x`),
             // so they come last.
-            (Node::App(f, x), Node::App(g, y)) => {
-                let (mut first, mut last) = ((*f, *g), (*x, *y));
-                if self.is_recursor(self.head(a)) {
-                    std::mem::swap(&mut first, &mut last);
-                }
-                if self.equal(first.0, first.1)? && self.equal(last.0, last.1)? {
+            (Node::App(..), Node::App(..)) => {
+                if self.equal_calls(a, b)? {
                     return Ok(true);
                 }
             }
@@ -2336,7 +2616,7 @@ impl Kernel {
                 return Ok(same);
             }
         }
-        let head = self.head(at_reduced);
+        let (head, _) = self.spine(at_reduced);
         if matches!(self.node(head), Node::Constant(n, _) if self.is_unit(&n)) {
             let bt = self.known_type(b)?;
             return self.equal(at, bt);
@@ -2437,7 +2717,7 @@ impl Kernel {
 
     fn admit_checked(&mut self, d: Arc<Definition>) -> Result<()> {
         self.fresh(&d.name)?;
-        self.checked_defs.insert(d.name.clone(), d);
+        Arc::make_mut(&mut self.checked_defs).insert(d.name.clone(), d);
         Ok(())
     }
     /// Read in the checked definition `name` if it is one and is not read
@@ -2449,8 +2729,8 @@ impl Kernel {
         let Some(d) = self.checked_defs.get(name).cloned() else {
             return Ok(());
         };
-        let ty = self.input_shared(&d.r#type)?;
-        let value = self.input_shared(&d.value)?;
+        let ty = self.input_shared(&d.r#type, d.level_params)?;
+        let value = self.input_shared(&d.value, d.level_params)?;
         self.definitions.insert(
             d.name.clone(),
             Admitted {
@@ -2458,12 +2738,14 @@ impl Kernel {
                 ty,
                 value,
                 opaque: d.opaque_body,
+                params: d.level_params,
                 native: false,
             },
         );
         Ok(())
     }
 
+    #[cfg(test)]
     fn admit(&mut self, d: &Arc<Definition>) -> Result<()> {
         self.admit_located(d, &mut None)
     }
@@ -2473,8 +2755,8 @@ impl Kernel {
         binding: &mut Option<FailedBinding>,
     ) -> Result<()> {
         self.fresh(&d.name)?;
-        let ty = self.input_shared(&d.r#type)?;
-        let value = self.input_shared(&d.value)?;
+        let ty = self.input_shared(&d.r#type, d.level_params)?;
+        let value = self.input_shared(&d.value, d.level_params)?;
         self.mismatched_let = None;
         if let Err(why) = self.check(value, ty) {
             if let Some((failed, _)) = self.mismatched_let.take() {
@@ -2508,9 +2790,7 @@ impl Kernel {
         // The native computation stands for the prelude's definitions only:
         // the body must be theirs, and so must the recursion it names.
         let native = !d.opaque_body
-            && prelude::quotient_definitions()
-                .iter()
-                .any(|q| q.name == d.name && q.r#type == d.r#type && q.value == d.value)
+            && prelude::defines_quotient(d)
             && match d.name.as_str() {
                 "Nat.mod" => self.definitions.get("Nat.modGo").is_some_and(|g| g.native),
                 "Nat.div" => self.definitions.get("Nat.divGo").is_some_and(|g| g.native),
@@ -2527,6 +2807,7 @@ impl Kernel {
                 ty,
                 value,
                 opaque: d.opaque_body,
+                params: d.level_params,
                 native,
             },
         );
@@ -2544,10 +2825,14 @@ impl Kernel {
 /// An immutable admitted logical environment. Normalization caches may grow,
 /// but the declarations and their bodies cannot be replaced after admission.
 pub struct CheckedLogicEnv {
-    inductives: Arc<Vec<Inductive>>,
-    definitions: Arc<Vec<Arc<Definition>>>,
+    inductives: Arc<LayeredVec<Inductive>>,
+    following: Following,
+    definitions: Arc<LayeredVec<Arc<Definition>>>,
     reserved: Arc<Vec<String>>,
     kernel: Kernel,
+    /// How many of the inductive declarations are known to be admitted, with
+    /// all before them.
+    complete: usize,
     /// A checked telescope kept between calls ([`Self::set_telescope`]):
     /// a caller that checks many judgements under contexts sharing a
     /// prefix checks each entry of the prefix once.
@@ -2556,6 +2841,47 @@ pub struct CheckedLogicEnv {
     /// In a trial ([`Self::start_trial`]), how many definitions and
     /// inductive declarations there were before it.
     before_trial: Option<(usize, usize)>,
+}
+
+/// By the name of a definition, the positions of the inductive
+/// declarations that follow it ([`Inductive::after`]).
+type Following = Arc<HashMap<String, Vec<usize>>>;
+
+/// The positions of some logical types and definitions of a program, each
+/// in order.
+#[derive(Debug, Default, PartialEq)]
+pub(crate) struct LogicRows {
+    pub inductives: Vec<usize>,
+    pub definitions: Vec<usize>,
+}
+
+impl LogicRows {
+    /// Those whose names are among some.
+    #[cfg(debug_assertions)]
+    pub fn named(
+        inductives: &LayeredVec<Inductive>,
+        definitions: &Definitions,
+        among: &dyn Fn(&str) -> bool,
+    ) -> Self {
+        Self {
+            inductives: (0..inductives.len())
+                .filter(|&i| among(&inductives[i].name))
+                .collect(),
+            definitions: (0..definitions.len())
+                .filter(|&i| among(definitions.name(i)))
+                .collect(),
+        }
+    }
+}
+
+fn following(inductives: &LayeredVec<Inductive>) -> Following {
+    let mut following: HashMap<String, Vec<usize>> = HashMap::default();
+    for (i, inductive) in inductives.iter().enumerate() {
+        if let Some(after) = &inductive.after {
+            following.entry(after.clone()).or_default().push(i);
+        }
+    }
+    Arc::new(following)
 }
 
 /// The first declaration [`CheckedLogicEnv::revise`] does not admit.
@@ -2578,8 +2904,8 @@ impl NotAdmitted<'_> {
 
 /// Every declaration of an environment ([`CheckedLogicEnv::declarations`]).
 pub struct Declarations<'a> {
-    pub inductives: &'a [Inductive],
-    pub definitions: &'a [Arc<Definition>],
+    pub inductives: &'a LayeredVec<Inductive>,
+    pub definitions: &'a LayeredVec<Arc<Definition>>,
     pub reserved: &'a [String],
 }
 
@@ -2607,8 +2933,8 @@ impl Certified {
 /// term/type. Returning a successful boolean does not certify later mutations
 /// of the caller's original request.
 pub struct CheckedTerm {
-    inductives: Arc<Vec<Inductive>>,
-    definitions: Arc<Vec<Arc<Definition>>>,
+    inductives: Arc<LayeredVec<Inductive>>,
+    definitions: Arc<LayeredVec<Arc<Definition>>>,
     reserved: Arc<Vec<String>>,
     term: Term,
     ty: Term,
@@ -2619,6 +2945,8 @@ impl CheckedTerm {
     }
     pub fn belongs_to(&self, environment: &CheckedLogicEnv) -> bool {
         Arc::ptr_eq(&self.definitions, &environment.definitions)
+            && Arc::ptr_eq(&self.inductives, &environment.inductives)
+            && Arc::ptr_eq(&self.reserved, &environment.reserved)
     }
     /// Export the same judgement to the reference. Changing this exported
     /// request produces an unchecked request, never a new checked judgement.
@@ -2626,6 +2954,7 @@ impl CheckedTerm {
         Request {
             inductives: self.inductives.to_vec(),
             definitions: self.definitions.iter().map(|d| (**d).clone()).collect(),
+            level_params: 0,
             reserved: self.reserved.to_vec(),
             term: self.term.clone(),
             r#type: self.ty.clone(),
@@ -2649,15 +2978,18 @@ impl CheckedLogicEnv {
     /// with the store they were filled under is forgotten
     /// ([`Self::with_store`]).
     fn own(&mut self) {
+        if self.kernel.store.catch_up(&mut self.kernel.lineage) {
+            return;
+        }
         let here = self.kernel.store.lineage();
         if self.kernel.lineage.is_empty() {
             // first called with its own store in place (`with_store` makes
             // sure): what was made so far was made in it
             self.kernel.lineage = here;
-        } else if self.kernel.lineage != here {
+        } else {
             let kept = proverb_store::terms::kept(&self.kernel.lineage, &here);
             self.kernel.forget_past(kept);
-            self.forget_telescope_past(kept.0);
+            self.forget_telescope_past(kept);
             self.kernel.lineage = here;
         }
     }
@@ -2689,9 +3021,14 @@ impl CheckedLogicEnv {
         r
     }
 
-    /// Drop the kept telescope when it names a node past the first `nodes`.
-    fn forget_telescope_past(&mut self, nodes: u32) {
-        if self.telescope.variables.iter().any(|v| v.0 >= nodes) {
+    /// Drop the kept telescope when a variable of it is not within `kept`.
+    fn forget_telescope_past(&mut self, kept: Counts) {
+        if self
+            .telescope
+            .variables
+            .iter()
+            .any(|v| !v.reach().within(kept))
+        {
             self.telescope = Context::default();
         }
     }
@@ -2717,30 +3054,27 @@ impl CheckedLogicEnv {
         inductives: impl IntoIterator<Item = &'a Inductive>,
         definitions: Vec<Definition>,
     ) -> Result<Self> {
-        let inductives: Vec<Inductive> = inductives.into_iter().cloned().collect();
-        let definitions: Vec<_> = definitions.into_iter().map(Arc::new).collect();
-        let mut kernel = Kernel::default();
-        std::mem::swap(&mut kernel.store, st);
-        let admitted = (|| {
-            kernel.admit_inductives_after(&inductives, None)?;
-            for d in &definitions {
-                kernel.admit(d)?;
-                kernel.admit_inductives_after(&inductives, Some(&d.name))?;
-            }
-            Ok::<(), String>(())
-        })();
-        kernel.lineage = kernel.store.lineage();
-        std::mem::swap(&mut kernel.store, st);
-        admitted?;
-        Ok(Self {
+        let inductives: LayeredVec<Inductive> = inductives.into_iter().cloned().collect();
+        let mut env = Self {
+            following: following(&inductives),
             inductives: Arc::new(inductives),
-            definitions: Arc::new(definitions),
+            definitions: Arc::default(),
             reserved: Arc::default(),
-            kernel,
+            kernel: Kernel::default(),
+            complete: 0,
             telescope: Context::default(),
             record: record::Record::default(),
             before_trial: None,
-        })
+        };
+        env.kernel.lineage = st.lineage();
+        env.with_store(st, |env| {
+            let first = env.inductives.iter().filter(|i| i.after.is_none());
+            for i in first {
+                env.kernel.admit_inductive(i)?;
+            }
+            definitions.into_iter().try_for_each(|d| env.admit(d))
+        })?;
+        Ok(env)
     }
     /// The body of the admitted definition `name`, for elaboration to read:
     /// it decides nothing. `read` is told each definition it is read from.
@@ -2758,8 +3092,9 @@ impl CheckedLogicEnv {
     pub fn reserve<'a>(&mut self, names: impl IntoIterator<Item = &'a String>) {
         for name in names {
             Arc::make_mut(&mut self.reserved).push(name.clone());
-            if self.kernel.reserved.insert(name.clone()) {
+            if Arc::make_mut(&mut self.kernel.reserved).insert(name.clone()) {
                 self.kernel.read_back.clear();
+                self.kernel.read_names.clear();
             }
         }
     }
@@ -2768,18 +3103,32 @@ impl CheckedLogicEnv {
     /// and tables, with no store and no results of its own. An environment
     /// admitted once (a library's) is forked by each use, which admits its
     /// own declarations after it; nothing a fork admits reaches another.
-    /// The environment must not be in [`Self::with_store`].
+    /// The environment must not be in [`Self::with_store`]. After
+    /// [`Self::share`] this copies little.
     pub fn fork(&self) -> Self {
         self.fork_prefix(self.definitions.len())
     }
 
+    /// Put the tables where all forks made from now on read them, but for the
+    /// few entries that were added since the last time.
+    pub fn share(&mut self) {
+        let k = &mut self.kernel;
+        k.names.share();
+        k.numerals.share();
+        k.needs.share();
+        k.definitions.share();
+        k.inductives.share();
+        k.inductive_types.share();
+        k.ctor_of.share();
+        k.primitive_types.share();
+    }
+
     fn copy_admitted(&self, kernel: &mut Kernel, d: &Definition) {
         if let Some(library) = self.kernel.checked_defs.get(&d.name) {
-            kernel.checked_defs.insert(d.name.clone(), library.clone());
+            Arc::make_mut(&mut kernel.checked_defs).insert(d.name.clone(), library.clone());
         } else {
-            kernel
-                .definitions
-                .insert(d.name.clone(), self.kernel.definitions[&d.name].clone());
+            let admitted = self.kernel.definitions[&d.name].clone();
+            kernel.definitions.insert(d.name.clone(), admitted);
         }
     }
 
@@ -2802,13 +3151,27 @@ impl CheckedLogicEnv {
             && self.reserved.iter().eq(reserved)
     }
 
+    /// Whether the declarations here have these names, in this order.
+    pub(crate) fn declares_in_order(
+        &self,
+        inductives: &LayeredVec<Inductive>,
+        definitions: &Definitions,
+    ) -> bool {
+        let types = self.inductives.iter().map(|i| &i.name);
+        let terms = self.definitions.iter().map(|d| d.name.as_str());
+        types.eq(inductives.iter().map(|i| &i.name)) && terms.eq(definitions.names())
+    }
+
     /// How many leading definitions include every one that was taken as
     /// checked ([`Self::admit_checked`]), not checked here.
     pub(crate) fn assumed(&self) -> usize {
-        self.definitions
-            .iter()
-            .rposition(|d| self.kernel.checked_defs.contains_key(&d.name))
-            .map_or(0, |last| last + 1)
+        let checked = |&i: &usize| {
+            self.kernel
+                .checked_defs
+                .contains_key(&self.definitions[i].name)
+        };
+        let last = (0..self.definitions.len()).rev().find(checked);
+        last.map_or(0, |last| last + 1)
     }
 
     /// Recheck the suffix in declaration order. The caller has established
@@ -2887,52 +3250,137 @@ impl CheckedLogicEnv {
         ))
     }
 
+    /// This environment with the logical types and definitions of another
+    /// revision of its program. The rows `now` are checked, in the order they
+    /// are declared, and take the place of those at `last` in this one. The
+    /// others stand: the caller has found that they name none of the former,
+    /// directly or through others, and that every row that differs is among
+    /// them. That each row stands after those that it uses is the caller's too:
+    /// one that only moved was admitted before, and its place is not looked
+    /// at. Such rows, by where they are in the new revision, are `moved`.
+    /// Nothing that was worked out before is kept, for it can be about them.
+    /// None when one is not admitted: only a check in full order can say why.
+    pub(crate) fn exchange(
+        &self,
+        st: &mut Store,
+        inductives: &LayeredVec<Inductive>,
+        definitions: &Definitions,
+        last: &LogicRows,
+        now: &LogicRows,
+        moved: &LogicRows,
+    ) -> Option<Self> {
+        let mut kernel = self.inductive_kernel();
+        kernel.reserved = self.kernel.reserved.clone();
+        kernel.definitions = self.kernel.definitions.clone();
+        kernel.checked_defs = self.kernel.checked_defs.clone();
+        for &i in &last.inductives {
+            kernel.withdraw_inductive(&self.inductives[i]);
+        }
+        for &i in &last.definitions {
+            kernel.definitions.remove(&self.definitions[i].name)?;
+        }
+        let after = |rows: &LayeredVec<Inductive>, i: usize| rows.get(i)?.after.clone();
+        let follows = |i: &usize| after(&self.inductives, *i) == after(inductives, *i);
+        let same_order = moved.inductives.is_empty()
+            && last.inductives.iter().chain(&now.inductives).all(follows);
+        let same_definitions = [last, now, moved].iter().all(|r| r.definitions.is_empty());
+        let mut next = Self {
+            inductives: Arc::new(inductives.clone()),
+            following: if same_order {
+                self.following.clone()
+            } else {
+                following(inductives)
+            },
+            definitions: match same_definitions {
+                true => self.definitions.clone(),
+                false => Arc::new(definitions.0.clone()),
+            },
+            reserved: self.reserved.clone(),
+            kernel,
+            complete: 0,
+            telescope: Context::default(),
+            before_trial: None,
+            record: self.record.clone(),
+        };
+        debug_assert_eq!(next.following, following(inductives));
+        // An inductive declaration comes before every definition, or right
+        // after the one that it follows.
+        let mut order = std::collections::BTreeSet::new();
+        for &i in &now.inductives {
+            let place = match &inductives[i].after {
+                Some(name) => Some(definitions.position(name)?),
+                None => None,
+            };
+            order.insert((place, Some(i)));
+        }
+        order.extend(now.definitions.iter().map(|&i| (Some(i), None)));
+        next.with_store(st, |env| {
+            env.own();
+            for (place, inductive) in order {
+                match (inductive, place) {
+                    (Some(i), _) => env.kernel.admit_inductive(&inductives[i]).ok()?,
+                    (None, Some(i)) => {
+                        env.kernel
+                            .admit_located(&definitions.0[i], &mut None)
+                            .ok()?;
+                    }
+                    (None, None) => unreachable!("a definition has a place"),
+                }
+            }
+            Some(())
+        })?;
+        // Every other one stands, and was admitted.
+        #[cfg(debug_assertions)]
+        assert!(next.all_inductives_admitted().is_ok());
+        next.complete = next.inductives.len();
+        Some(next)
+    }
+
     /// Restore the environment just after an ordered prefix. Only syntax
     /// tables are independent of the discarded declarations. In particular
     /// even an unchanged term may now have a different type or normal form.
     /// The caller must use the same store or a descendant, as for fork.
     fn fork_prefix(&self, count: usize) -> Self {
         let k = &self.kernel;
-        let mut kernel = Kernel {
-            names: k.names.clone(),
-            numerals: k.numerals.clone(),
-            needs: k.needs.clone(),
-            inductives: k.inductives.clone(),
-            inductive_types: k.inductive_types.clone(),
-            ctor_of: k.ctor_of.clone(),
-            preserve_definitions: k.preserve_definitions,
-            unfold_quotients: k.unfold_quotients,
-            lineage: k.lineage.clone(),
-            reserved: k.reserved.clone(),
-            ..Kernel::default()
-        };
+        let mut kernel = self.inductive_kernel();
+        kernel.reserved = k.reserved.clone();
         let definitions = if count == self.definitions.len() {
             kernel.definitions = k.definitions.clone();
             kernel.checked_defs = k.checked_defs.clone();
             kernel.primitive_types = k.primitive_types.clone();
             self.definitions.clone()
         } else {
-            let prefix = &self.definitions[..count];
-            for d in prefix {
+            let mut prefix = (*self.definitions).clone();
+            while prefix.len() > count {
+                prefix.swap_remove(prefix.len() - 1);
+            }
+            for d in prefix.iter() {
                 self.copy_admitted(&mut kernel, d);
             }
             // those that follow a definition past the prefix are admitted
             // again after it
-            for i in self.inductives.iter() {
-                if i.after
-                    .as_ref()
-                    .is_some_and(|d| !prefix.iter().any(|p| p.name == *d))
+            for (after, rows) in self.following.iter() {
+                if !kernel.definitions.contains_key(after)
+                    && !kernel.checked_defs.contains_key(after)
                 {
-                    kernel.forget_inductive(i);
+                    for &i in rows {
+                        kernel.withdraw_inductive(&self.inductives[i]);
+                    }
                 }
             }
-            Arc::new(prefix.to_vec())
+            Arc::new(prefix)
         };
         Self {
             inductives: self.inductives.clone(),
+            following: self.following.clone(),
             definitions,
             reserved: self.reserved.clone(),
             kernel,
+            complete: if count == self.definitions.len() {
+                self.complete
+            } else {
+                0
+            },
             telescope: Context::default(),
             record: self.record.clone(),
             before_trial: None,
@@ -2954,53 +3402,60 @@ impl CheckedLogicEnv {
             ));
         }
         self.kernel.admit_inductive(&inductive)?;
+        if let Some(after) = &inductive.after {
+            let after = Arc::make_mut(&mut self.following).entry(after.clone());
+            after.or_default().push(self.inductives.len());
+        }
         Arc::make_mut(&mut self.inductives).push(inductive);
         Ok(())
     }
     /// Declare `more` inductive types after those declared, as if all had
     /// been declared together before the definitions admitted so far: those
-    /// that follow no definition are admitted now, the others after theirs
-    /// ([`Self::admit_following`]). One that rests on a definition admitted
-    /// so far comes where it is declared only after the last of them; before
-    /// it is refused. An error leaves the environment not to be used again.
+    /// that follow one of these, or none, are admitted now, the others after
+    /// theirs ([`Self::admit_following`]). One that names a declaration that
+    /// comes after its own place in that order is refused. An error leaves
+    /// the environment not to be used again.
     pub(crate) fn declare(&mut self, more: impl IntoIterator<Item = Inductive>) -> Result<()> {
         self.own();
         let declared = self.inductives.len();
         let inductives = Arc::make_mut(&mut self.inductives);
         inductives.extend(more);
-        let more = &inductives[declared..];
-        let last = self.definitions.last().map(|d| d.name.as_str());
-        let here = |i: &Inductive| last.is_some() && i.after.as_deref() == last;
-        if let Some(i) = (more.iter()).find(|i| !here(i) && self.kernel.rests_on_definition(i)) {
-            return Err(format!("{} rests on a definition before it", i.name));
+        let places = inductive::Places::new(&self.definitions, inductives.iter().take(declared));
+        let mut now: Vec<_> = (inductives.iter().skip(declared))
+            .filter_map(|i| Some((places.after(i)?, i)))
+            .collect();
+        now.sort_by_key(|(place, _)| *place);
+        for (place, i) in now {
+            if let Some(n) = self.kernel.named_past(&places, place, i) {
+                return Err(format!("{} names {n}, which comes after it", i.name));
+            }
+            self.kernel.admit_inductive(i)?;
         }
-        self.kernel.admit_inductives_after(more, None)?;
-        match last {
-            Some(_) => self.kernel.admit_inductives_after(more, last),
-            None => Ok(()),
-        }
+        self.following = following(inductives);
+        Ok(())
     }
     /// Admit the inductive declarations that follow the definition admitted
     /// last. [`Self::admit`] does both; a caller that says which of them
     /// failed takes the two steps itself.
     pub(crate) fn admit_following(&mut self) -> Result<()> {
         self.own();
-        match self.definitions.last() {
-            Some(d) => self
-                .kernel
-                .admit_inductives_after(&self.inductives, Some(&d.name)),
-            None => Ok(()),
+        let last = self.definitions.last();
+        let after = last.and_then(|d| self.following.get(&d.name));
+        for &i in after.into_iter().flatten() {
+            self.kernel.admit_inductive(&self.inductives[i])?;
         }
+        Ok(())
     }
     /// Whether every inductive declaration has been admitted: one that names
     /// a definition no one declares never is.
-    pub fn all_inductives_admitted(&self) -> Result<()> {
-        match self
-            .inductives
-            .iter()
-            .find(|i| !self.kernel.inductive_types.contains_key(&i.name))
-        {
-            None => Ok(()),
+    pub fn all_inductives_admitted(&mut self) -> Result<()> {
+        let admitted = |i: &Inductive| self.kernel.inductive_types.contains_key(&i.name);
+        let mut unknown = (self.complete..self.inductives.len()).map(|i| &self.inductives[i]);
+        match unknown.find(|i| !admitted(i)) {
+            None => {
+                self.complete = self.inductives.len();
+                Ok(())
+            }
             Some(i) => Err(format!(
                 "{} follows no definition {}",
                 i.name,
@@ -3023,17 +3478,18 @@ impl CheckedLogicEnv {
         };
         self.telescope = Context::default();
         self.kernel.back();
-        let follows = |i: &Inductive, tried: &[Arc<Definition>]| {
-            let after = i.after.as_ref();
-            after.is_some_and(|d| tried.iter().any(|t| t.name == *d))
-        };
-        for (at, i) in self.inductives.iter().enumerate() {
-            if at >= inductives || follows(i, &self.definitions[definitions..]) {
-                self.kernel.forget_inductive(i);
+        for tried in self.definitions.iter().skip(definitions) {
+            for &i in self.following.get(&tried.name).into_iter().flatten() {
+                self.kernel.withdraw_inductive(&self.inductives[i]);
             }
         }
+        for tried in self.inductives.iter().skip(inductives) {
+            self.kernel.withdraw_inductive(tried);
+        }
+        self.complete = self.complete.min(inductives);
         if self.inductives.len() > inductives {
             Arc::make_mut(&mut self.inductives).truncate(inductives);
+            self.following = following(&self.inductives);
         }
         if self.definitions.len() > definitions {
             Arc::make_mut(&mut self.definitions).truncate(definitions);
@@ -3120,8 +3576,8 @@ impl CheckedLogicEnv {
         }
         let d = &certified.definition;
         self.kernel.fresh(&d.name)?;
-        let ty = self.kernel.input_shared(&d.r#type)?;
-        let value = self.kernel.input_shared(&d.value)?;
+        let ty = self.kernel.input_shared(&d.r#type, d.level_params)?;
+        let value = self.kernel.input_shared(&d.value, d.level_params)?;
         self.kernel.publish(d, ty, value);
         Arc::make_mut(&mut self.definitions).push(d.clone());
         Ok(())
@@ -3130,8 +3586,28 @@ impl CheckedLogicEnv {
     /// checking it again: trusted, as the library's build checked it. What
     /// follows it is not admitted yet ([`Self::admit_following`]).
     pub fn admit_checked(&mut self, definition: Definition) -> Result<()> {
+        self.admit_checked_shared(Arc::new(definition))
+    }
+
+    fn inductive_kernel(&self) -> Kernel {
+        let k = &self.kernel;
+        Kernel {
+            names: k.names.clone(),
+            numerals: k.numerals.clone(),
+            lists: k.lists,
+            needs: k.needs.clone(),
+            inductives: k.inductives.clone(),
+            inductive_types: k.inductive_types.clone(),
+            ctor_of: k.ctor_of.clone(),
+            preserve_definitions: k.preserve_definitions,
+            unfold_quotients: k.unfold_quotients,
+            lineage: k.lineage.clone(),
+            ..Kernel::default()
+        }
+    }
+
+    pub(crate) fn admit_checked_shared(&mut self, definition: Arc<Definition>) -> Result<()> {
         self.own();
-        let definition = Arc::new(definition);
         self.kernel.admit_checked(definition.clone())?;
         Arc::make_mut(&mut self.definitions).push(definition);
         Ok(())
@@ -3152,7 +3628,7 @@ impl CheckedLogicEnv {
         self.own();
         let ty = match self.kernel.definitions.get(&d.name) {
             Some(admitted) => admitted.ty,
-            None => self.kernel.input_shared(&d.r#type)?,
+            None => self.kernel.input_shared(&d.r#type, d.level_params)?,
         };
         let sort = self.kernel.infer(ty)?;
         let sort = self.kernel.whnf(sort)?;
@@ -3163,6 +3639,7 @@ impl CheckedLogicEnv {
     pub fn infer(&mut self, term: Term) -> Result<CheckedTerm> {
         self.own();
         let input = self.kernel.input(&term)?;
+        self.kernel.check_scope(input, 0)?;
         let ty = self.kernel.infer(input)?;
         Ok(CheckedTerm {
             inductives: self.inductives.clone(),
@@ -3193,19 +3670,22 @@ impl CheckedLogicEnv {
             let term = k.whnf(term)?;
             let node = k.node(term);
             let result = match node {
-                Node::App(f, a) => {
+                Node::App(f, args) => {
                     let f = go(k, f)?;
                     // The last field of PSigma.mk.{u,0} is a checked proof.
                     // Forcing it here would expand, for example, a compact
                     // induction up to a 128-bit maximum into one step per Nat.
                     // Projection and ordinary kernel conversion still reduce
                     // proofs when an enclosing eliminator actually needs one.
-                    let (head, prefix) = k.spine(f);
-                    let proof_field = prefix.len() == 3
-                        && matches!(k.node(head),
+                    let has_proof = matches!(k.node(f),
                         Node::Constant(name, levels) if name == "PSigma.mk" && k.levels(levels).get(1) == Some(&0));
-                    let a = if proof_field { a } else { go(k, a)? };
-                    k.intern(Node::App(f, a))
+                    let mut args = k.store.args(args);
+                    for (i, a) in args.iter_mut().enumerate() {
+                        if !(has_proof && i == 3) {
+                            *a = go(k, *a)?;
+                        }
+                    }
+                    k.apps(f, &args)
                 }
                 Node::Lam(domain, body) | Node::Pi(domain, body) => {
                     let lambda = matches!(node, Node::Lam(..));
@@ -3304,6 +3784,7 @@ impl CheckedLogicEnv {
             }
         }
         let ty = self.kernel.input(&ty)?;
+        self.kernel.check_scope(ty, 0)?;
         self.kernel.sort_of(ty)?;
         let reduced = go(&mut self.kernel, ty)?;
         Ok(self.kernel.output(reduced))
@@ -3392,6 +3873,14 @@ impl CheckedLogicEnv {
         self.extend_telescope(keep, more, |k, context, id| k.take(context, *id))
     }
 
+    /// Restore the common prefix before setting its level context.
+    /// Switching stores can discard a telescope, including its arity.
+    pub(crate) fn keep_telescope(&mut self, keep: usize, arity: u32) -> Result<()> {
+        self.set_telescope(keep, &[])?;
+        self.telescope.level_params = arity;
+        Ok(())
+    }
+
     fn extend_telescope<T>(
         &mut self,
         keep: usize,
@@ -3457,6 +3946,16 @@ impl CheckedLogicEnv {
         Ok((a, u))
     }
 
+    /// [`Self::infer_sort_id_here`] of a `term` that is known to have a type:
+    /// it is read without checking `term` again ([`Kernel::known_type`]). Of
+    /// any other term the answer means nothing.
+    pub fn known_sort_id_here(&mut self, term: Id) -> Result<(Id, u32)> {
+        self.here([term])?;
+        let a = self.kernel.known_type(term)?;
+        let u = self.kernel.sort_at(a, false)?;
+        Ok((a, u))
+    }
+
     /// The universe the type `ty` is in, under the kept telescope.
     pub fn sort_id_here(&mut self, ty: Id) -> Result<u32> {
         self.here([ty])?;
@@ -3511,7 +4010,10 @@ impl CheckedLogicEnv {
     /// telescope: it may have changed since.
     fn here<const N: usize>(&mut self, ids: [Id; N]) -> Result<()> {
         self.own();
-        (ids.into_iter()).try_for_each(|id| self.kernel.stands_under(&self.telescope, id))
+        (ids.into_iter()).try_for_each(|id| {
+            self.kernel.check_scope(id, self.telescope.level_params)?;
+            self.kernel.stands_under(&self.telescope, id)
+        })
     }
 
     /// `id`, which came from here, under binders for the last `n` variables
@@ -3555,15 +4057,27 @@ impl CheckedLogicEnv {
         Ok(equal)
     }
 
-    /// [`Self::first_equal_here`] at interned terms; a candidate that does
-    /// not type check is passed over.
-    pub fn first_equal_ids_here(&mut self, target: Id, candidates: &[Id]) -> Result<Option<usize>> {
+    /// [`Self::first_equal_here`] at interned terms that are all known to
+    /// have a type. They are not checked again, so the answer is only a hint
+    /// for what to prove.
+    pub fn first_known_equal_here(
+        &mut self,
+        target: Id,
+        candidates: &[Id],
+    ) -> Result<Option<usize>> {
         self.here([target])?;
         let (k, telescope) = (&mut self.kernel, &self.telescope);
-        k.infer(target)?;
-        let equal = candidates
-            .iter()
-            .position(|&u| k.stands_under(telescope, u).is_ok() && checked_equal(k, u, target));
+        let ty = k.known_type(target)?;
+        let form = k.form(target);
+        let mut same = |u: Id| {
+            if form.is_some_and(|f| k.form(u).is_some_and(|g| f != g)) {
+                return Ok(false);
+            }
+            k.stands_under(telescope, u)?;
+            let t = k.known_type(u)?;
+            Ok::<_, String>(k.equal(t, ty)? && k.equal(u, target)?)
+        };
+        let equal = (candidates.iter()).position(|&u| same(u).unwrap_or(false));
         if let Some(i) = equal {
             self.record.equal(k, telescope, candidates[i], target)?;
         }
@@ -3600,7 +4114,12 @@ impl CheckedLogicEnv {
                 };
                 ty = body;
             }
-            return matches!(ty, Term::Sort { level: 0 });
+            return matches!(
+                ty,
+                Term::Sort {
+                    level: crate::proof_kernel::Level::Num(0)
+                }
+            );
         }
         let Some(d) = self.kernel.definitions.get(name) else {
             return false;
@@ -3627,6 +4146,15 @@ impl CheckedLogicEnv {
         Some(self.kernel.definitions.get(name)?.ty)
     }
 
+    /// The value of the definition `name`, in the store worked in; `None`
+    /// when no transparent definition of that name is admitted.
+    pub(crate) fn transparent_value(&mut self, name: &str) -> Option<Id> {
+        self.own();
+        self.kernel.read_in(name).ok()?;
+        let d = self.kernel.definitions.get(name)?;
+        (!d.opaque).then_some(d.value)
+    }
+
     /// `term`, an application of the definition `name`, with `name`
     /// unfolded once and the head then reduced as
     /// [`Self::whnf_opaque_here`] does.
@@ -3646,9 +4174,10 @@ impl CheckedLogicEnv {
             _ => return Err(format!("`{name}` is not a definition to unfold")),
         };
         let (head, args) = k.spine(term);
-        if !matches!(k.node(head), Node::Constant(n, _) if n == name) {
-            return Err(format!("not an application of `{name}`"));
-        }
+        let value = match k.node(head) {
+            Node::Constant(n, us) if n == name => k.at_levels(value, us)?,
+            _ => return Err(format!("not an application of `{name}`")),
+        };
         let body = k.apps(value, &args);
         whnf_opaque_id(k, body)
     }
@@ -3726,6 +4255,8 @@ impl CheckedLogicEnv {
         self.own();
         let input_type = self.kernel.input(&ty)?;
         let input_term = self.kernel.input(&term)?;
+        self.kernel.check_scope(input_type, 0)?;
+        self.kernel.check_scope(input_term, 0)?;
         self.kernel.check(input_term, input_type)?;
         Ok(CheckedTerm {
             inductives: self.inductives.clone(),
@@ -3850,8 +4381,13 @@ pub fn check(request: &Request) -> Result<()> {
         env.admit(d.clone())?;
     }
     env.all_inductives_admitted()?;
-    env.check(request.term.clone(), request.r#type.clone())
-        .map(|_| ())
+    let context = Context {
+        level_params: request.level_params,
+        ..Context::default()
+    };
+    let term = env.kernel.input_under(&context, &request.term)?;
+    let ty = env.kernel.input_under(&context, &request.r#type)?;
+    env.kernel.check(term, ty)
 }
 
 #[cfg(test)]
@@ -3871,7 +4407,7 @@ mod quotient_tests {
         let e = k.input(&term).unwrap();
         let v = k.whnf(e).unwrap();
         match k.node(v) {
-            Node::Nat(n) => (*n.value).clone(),
+            Node::Nat(n) => k.number(n).into_owned(),
             other => panic!("{name} {a} {b} reduced to {other:?}"),
         }
     }
@@ -3924,7 +4460,7 @@ mod quotient_tests {
             "Nat.lor",
             "Nat.xor",
         ] {
-            assert!(native.definitions[name].native, "{name}");
+            assert!(native.definitions.get(name).unwrap().native, "{name}");
         }
         let mut cases: Vec<(String, String)> = vec![];
         for a in 0..=40u32 {
@@ -3978,7 +4514,13 @@ mod quotient_tests {
             assert_eq!(k.infer(e), Ok(nat));
         }
         assert_eq!(k.equal(open, mine), Ok(true));
-        let found = |k: &Kernel| (k.inferred.len(), k.compared.len(), k.normalized.len());
+        let found = |k: &Kernel| {
+            (
+                k.inferred.iter().count(),
+                k.compared.iter().count(),
+                k.normalized.iter().count(),
+            )
+        };
         let before = found(&k);
         k.bind(&mut one, bool_, None).unwrap();
         let written = k.intern(Node::Bound(1));
@@ -4312,7 +4854,7 @@ mod quotient_tests {
         for d in ds {
             k.admit(&Arc::new(d)).unwrap();
         }
-        assert!(!k.definitions["Nat.div"].native);
+        assert!(!k.definitions.get("Nat.div").unwrap().native);
         assert_eq!(quotient(&mut k, "Nat.div", "17", "5"), BigUint::zero());
     }
 }
@@ -4344,17 +4886,17 @@ mod context_tests {
 
         assert_eq!(k.instantiate(identity, &[five]).unwrap(), identity);
         assert_eq!(k.shift(identity, 2, 0).unwrap(), identity);
-        assert!(k.instantiated.is_empty());
-        assert!(k.shifted.is_empty());
+        assert_eq!(k.instantiated.iter().count(), 0);
+        assert_eq!(k.shifted.iter().count(), 0);
 
         // The first variable refers to the binder being substituted. The
         // second refers to the context beyond it, through both a let and Pi.
         let replaced = k.intern(Node::Bound(2));
         let outer = k.intern(Node::Bound(3));
-        let body = k.intern(Node::App(replaced, outer));
+        let body = k.app(replaced, outer);
         let quantified = k.intern(Node::Pi(bound, body));
         let open = k.intern(Node::Let(nat, bound, quantified));
-        let rebased_body = k.intern(Node::App(five, replaced));
+        let rebased_body = k.app(five, replaced);
         let rebased_quantified = k.intern(Node::Pi(bound, rebased_body));
         let expected = k.intern(Node::Let(nat, five, rebased_quantified));
         assert_eq!(k.instantiate(open, &[five]).unwrap(), expected);
@@ -4375,7 +4917,7 @@ mod context_tests {
                 let (a, b) = (terms[i], terms[(3 * i + round + 1) % n]);
                 let c = terms[(5 * i + 2) % n];
                 terms.push(match i % 4 {
-                    0 => k.intern(Node::App(a, b)),
+                    0 => k.app(a, b),
                     1 => k.intern(Node::Lam(a, b)),
                     2 => k.intern(Node::Pi(a, b)),
                     _ => k.intern(Node::Let(a, b, c)),
@@ -4440,9 +4982,9 @@ mod context_tests {
         let body = k.open(&context, body).unwrap();
         assert_eq!(k.whnf(body).unwrap(), three);
         // the value of `y`, which only the other parts name, is a new term
-        let before = k.store.len();
+        let before = k.store.counts();
         let y_whole = k.app(context.variables[0], three);
-        assert!(y_whole.0 >= before);
+        assert!(!y_whole.reach().within(before));
         let second = k.apps(snd, &[nat, family, outer]);
         let body = lets(&mut k, second);
         let body = k.open(&context, body).unwrap();
@@ -4454,13 +4996,17 @@ mod context_tests {
     #[test]
     fn a_forgotten_list_of_values_is_never_found_again() {
         let mut lists = ValueLists::default();
-        let kept = lists.push(Values::NONE, Id(1));
-        let gone = lists.push(kept, Id(9));
-        let after = lists.push(gone, Id(1));
-        lists.index.forget_past(5);
-        assert_eq!(lists.index.len(), 1);
-        assert!(lists.push(Values::NONE, Id(1)) == kept);
-        let again = lists.push(kept, Id(9));
+        let mut store = Store::new();
+        let near = store.constant("near", &[]);
+        let some = store.counts();
+        let far = store.constant("far", &[]);
+        let kept = lists.push(Values::NONE, near);
+        let gone = lists.push(kept, far);
+        let after = lists.push(gone, near);
+        lists.index.forget_past(some);
+        assert_eq!(lists.index.iter().count(), 1);
+        assert!(lists.push(Values::NONE, near) == kept);
+        let again = lists.push(kept, far);
         assert!(again != gone && again != after);
     }
 
@@ -4468,8 +5014,8 @@ mod context_tests {
     fn open_contexts_check_dependent_and_unused_domains() {
         let cases = [
             (vec![c("Nat")], b(0), c("Nat"), true),
-            (vec![Term::Sort { level: 1 }, b(0)], b(0), b(1), true),
-            (vec![Term::Sort { level: 0 }, b(0)], b(0), b(1), true),
+            (vec![Term::Sort { level: 1.into() }, b(0)], b(0), b(1), true),
+            (vec![Term::Sort { level: 0.into() }, b(0)], b(0), b(1), true),
             (vec![n("7")], n("0"), c("Nat"), false),
             (vec![b(0)], n("0"), c("Nat"), false),
             (vec![c("Nat"), c("Bool")], b(0), c("Nat"), false),
@@ -4517,6 +5063,7 @@ mod let_tests {
             ("constant_zero", Term::Nat { value: "0".into() }, false),
         ] {
             k.admit(&Arc::new(Definition {
+                level_params: 0,
                 name: name.into(),
                 r#type: Term::Pi {
                     domain: Box::new(c("Nat")),
@@ -4575,6 +5122,7 @@ mod let_tests {
     fn a_kept_comparison_is_of_its_variables_and_mode() {
         let mut k = Kernel::default();
         k.admit(&Arc::new(Definition {
+            level_params: 0,
             name: "five".into(),
             r#type: c("Nat").into(),
             value: Term::Nat { value: "5".into() }.into(),
@@ -4693,7 +5241,7 @@ mod let_tests {
         env.set_telescope(0, &entries).unwrap();
         let target = env.input_here(&five).unwrap();
         let ids = candidates.map(|t| env.input_here(&t).unwrap());
-        let found = env.first_equal_ids_here(target, &ids);
+        let found = env.first_known_equal_here(target, &ids);
         assert_eq!(found.unwrap(), Some(1));
     }
 
@@ -4715,10 +5263,10 @@ mod let_tests {
         for e in [x, first] {
             k.infer(e).unwrap();
         }
-        let checked = k.inferred.len();
+        let checked = k.inferred.iter().count();
         assert!(!k.equal(x, first).unwrap());
-        assert_eq!(k.inferred.len(), checked);
-        assert!(!k.known_types.is_empty());
+        assert_eq!(k.inferred.iter().count(), checked);
+        assert!(k.known_types.iter().next().is_some());
     }
 
     /// `let T: Type = Nat; let x: T = 5; x`: the value of `T` is unfolded
@@ -4726,7 +5274,7 @@ mod let_tests {
     #[test]
     fn a_let_bound_name_stands_for_its_value() {
         let term = let_(
-            Term::Sort { level: 1 },
+            Term::Sort { level: 1.into() },
             c("Nat"),
             let_(b(0), Term::Nat { value: "5".into() }, b(0)),
         );
@@ -4735,7 +5283,7 @@ mod let_tests {
         assert!(env.check(term, c("Bool")).is_err());
         // A value that does not have its annotation's type is refused.
         let wrong = let_(
-            Term::Sort { level: 1 },
+            Term::Sort { level: 1.into() },
             c("Bool"),
             let_(b(0), Term::Nat { value: "5".into() }, b(0)),
         );
@@ -4765,7 +5313,7 @@ mod let_tests {
             let count = k.mk_constant("Nat.rec", &[1]);
             let count = k.apps(count, &[motive, zero, step, all]);
             let value = k.whnf(count).unwrap();
-            assert!(matches!(k.node(value), Node::Nat(n) if *n.value == units));
+            assert!(matches!(k.node(value), Node::Nat(n) if *k.number(n) == units));
         }
     }
 
@@ -4805,6 +5353,7 @@ mod let_tests {
 #[cfg(test)]
 mod take_tests {
     use super::*;
+    use proverb_store::terms::tag;
 
     /// A stored variable is one of the kept telescope's or it is refused: it
     /// is taken at its word on its type, so none may come from elsewhere.
@@ -4835,17 +5384,67 @@ mod take_tests {
         }
         // nor one that has gone out of the telescope since
         let succ = env.input_here(&constant("Nat.succ")).unwrap();
-        let next = |env: &mut CheckedLogicEnv| {
-            env.take_here(|st| Ok(st.mk(View::App { r#fn: succ, arg: x })))
-        };
+        let next = |env: &mut CheckedLogicEnv| env.take_here(|st| Ok(st.app(succ, x)));
         let open = next(&mut env).unwrap();
         env.set_telescope(0, &[(constant("Bool"), None)]).unwrap();
         assert!(next(&mut env).is_err());
         assert!(env.check_ids_here(open, nat).is_err());
         assert!(env.check_ids_here(x, nat).is_err());
-        assert_eq!(env.first_equal_ids_here(nat, &[open, nat]), Ok(Some(1)));
+        assert_eq!(env.first_known_equal_here(nat, &[open, nat]), Ok(Some(1)));
         env.set_telescope(0, &[(constant("Nat"), None)]).unwrap();
         env.check_ids_here(open, nat).unwrap();
+    }
+
+    /// A search never compares two propositions of different forms, so none
+    /// of them may be equal; what a definition stands for has no form.
+    #[test]
+    fn propositions_of_different_forms_are_not_equal() {
+        let c = |name: &str| Term::Constant {
+            name: name.into(),
+            levels: vec![],
+        };
+        let app = |f: Term, a: Term| Term::App {
+            r#fn: Box::new(f),
+            arg: Box::new(a),
+        };
+        let both = |name: &str| app(app(c(name), c("True")), c("True"));
+        let zero = || Term::Nat { value: "0".into() };
+        let equal = Term::Constant {
+            name: "Eq".into(),
+            levels: vec![1.into()],
+        };
+        let props = [
+            c("True"),
+            c("False"),
+            both("And"),
+            both("Or"),
+            app(app(c("Nat.le"), zero()), zero()),
+            app(app(app(equal, c("Nat")), zero()), zero()),
+            Term::Pi {
+                domain: Box::new(c("True")),
+                body: Box::new(c("True")),
+            },
+        ];
+        let truth = Definition {
+            level_params: 0,
+            name: "truth".into(),
+            r#type: Term::Sort { level: 0.into() }.into(),
+            value: c("True").into(),
+            opaque_body: false,
+        };
+        let mut env = CheckedLogicEnv::new(vec![truth]).unwrap();
+        env.set_telescope(0, &[]).unwrap();
+        let ids = props.map(|t| env.input_here(&t).unwrap());
+        for (i, &a) in ids.iter().enumerate() {
+            for (j, &b) in ids.iter().enumerate() {
+                assert_eq!(env.kernel.form(a) == env.kernel.form(b), i == j);
+                assert_eq!(env.equal_ids_here(a, b), Ok(i == j));
+            }
+            assert_eq!(env.first_known_equal_here(a, &ids), Ok(Some(i)));
+        }
+        let truth = env.input_here(&c("truth")).unwrap();
+        assert_eq!(env.kernel.form(truth), None);
+        assert_eq!(env.first_known_equal_here(truth, &ids), Ok(Some(0)));
     }
 
     /// Copies of one environment agree on what a variable is, also where a
@@ -4941,8 +5540,7 @@ mod take_tests {
     #[test]
     fn repeated_reads_rewrite_noncanonical_children() {
         let mut k = Kernel::default();
-        let digits = k.store.sym("007");
-        let n = k.store.mk(View::Nat { value: digits });
+        let n = k.store.nat("007");
         let succ = k.store.constant("Nat.succ", &[]);
         let app = k.store.app(succ, n);
         let canonical = k.take(&Context::default(), app).unwrap();
@@ -4953,8 +5551,7 @@ mod take_tests {
     #[test]
     fn a_rewritten_graph_keeps_one_result_per_distinct_node() {
         let mut k = Kernel::default();
-        let digits = k.store.sym("007");
-        let mut raw = k.store.mk(View::Nat { value: digits });
+        let mut raw = k.store.nat("007");
         let mut expected = k.mk_nat(7u32.into());
         for _ in 0..18 {
             raw = k.store.app(raw, raw);
@@ -4973,8 +5570,10 @@ mod take_tests {
     fn taking_a_stored_numeral_uses_the_tree_literal_grammar() {
         let mut k = Kernel::default();
         for value in ["+1", "1_0", "", "00", "42"] {
+            // by its symbol, as the store itself has only a numeral with
+            // leading zeros or a large one
             let digits = k.store.sym(value);
-            let id = k.store.mk(View::Nat { value: digits });
+            let id = Id((2 * digits.0 + 1) << 4 | tag::NAT);
             assert_eq!(
                 k.take(&Context::default(), id),
                 k.input(&Term::Nat {
@@ -4988,9 +5587,10 @@ mod take_tests {
     fn a_previously_seen_constructor_can_become_reserved() {
         let name = "Marker".to_string();
         let marker = Inductive {
+            level_params: 0,
             name: name.clone(),
             params: 0,
-            r#type: Term::Sort { level: 1 }.into(),
+            r#type: Term::Sort { level: 1.into() }.into(),
             ctors: vec![Ctor {
                 name: "Marker.mk".into(),
                 r#type: Term::Constant {
@@ -5007,7 +5607,7 @@ mod take_tests {
             levels: vec![],
         };
         let term = Term::Lam {
-            domain: Box::new(Term::Sort { level: 1 }),
+            domain: Box::new(Term::Sort { level: 1.into() }),
             body: Box::new(ctor),
         };
         let id = env.input_here(&term).unwrap();
@@ -5026,17 +5626,19 @@ mod take_tests {
             levels: vec![],
         };
         let definition = |name: &str, value: Term| Definition {
+            level_params: 0,
             name: name.into(),
-            r#type: Term::Sort { level: 0 }.into(),
+            r#type: Term::Sort { level: 0.into() }.into(),
             value: value.into(),
             opaque_body: false,
         };
         let claim = |to: &str| definition("claim", constant(to));
         // `prop Shown() { Arm => { claim() } }`
         let shown = Inductive {
+            level_params: 0,
             name: "Shown".into(),
             params: 0,
-            r#type: Term::Sort { level: 0 }.into(),
+            r#type: Term::Sort { level: 0.into() }.into(),
             ctors: vec![Ctor {
                 name: "Shown.Arm".into(),
                 r#type: Term::Pi {
@@ -5091,6 +5693,79 @@ mod take_tests {
         assert!(before.revise(&mut st, 0, other.iter()).is_err());
     }
 
+    /// Two propositions change places while a definition is exchanged. Each
+    /// is then still admitted after the definition that it follows.
+    #[test]
+    fn a_proposition_that_moved_follows_its_definition() {
+        let constant = |name: &str| Term::Constant {
+            name: name.into(),
+            levels: vec![],
+        };
+        let definition = |name: &str, value: Term| Definition {
+            name: name.into(),
+            level_params: 0,
+            r#type: Term::Sort { level: 0.into() }.into(),
+            value: value.into(),
+            opaque_body: false,
+        };
+        let shown = |name: &str, after: &str| Inductive {
+            name: name.into(),
+            level_params: 0,
+            params: 0,
+            r#type: Term::Sort { level: 0.into() }.into(),
+            ctors: vec![Ctor {
+                name: format!("{name}.Arm"),
+                r#type: Term::Pi {
+                    domain: Box::new(constant(after)),
+                    body: Box::new(constant(name)),
+                }
+                .into(),
+            }],
+            after: Some(after.into()),
+        };
+        let table = |rows: &[Inductive]| {
+            let mut table = LayeredVec::default();
+            rows.iter().for_each(|row| table.push(row.clone()));
+            table
+        };
+        let (first, second) = (shown("First", "one"), shown("Second", "two"));
+        let rows = |edited: &str| {
+            [
+                definition("one", constant("True")),
+                definition("uses", constant("First")),
+                definition("two", constant("True")),
+                definition("last", constant(edited)),
+            ]
+        };
+        let mut st = Store::new();
+        let declared = [first.clone(), second.clone()];
+        let mut before = CheckedLogicEnv::with_inductives_in(&mut st, &declared, vec![]).unwrap();
+        before.with_store(&mut st, |env| {
+            for d in rows("True") {
+                env.admit(d).unwrap();
+            }
+            env.all_inductives_admitted().unwrap();
+        });
+        let mut definitions = Definitions::default();
+        rows("Second").into_iter().for_each(|d| definitions.push(d));
+        let edited = LogicRows {
+            inductives: vec![],
+            definitions: vec![3],
+        };
+        let moved = table(&[second, first]);
+        let places = LogicRows {
+            inductives: vec![0, 1],
+            definitions: vec![],
+        };
+        let after = before.exchange(&mut st, &moved, &definitions, &edited, &edited, &places);
+        // checked again from the first definition on, both are admitted again
+        let mut again = rows("Second");
+        again[0].value = constant("False").into();
+        let revised = after.unwrap().revise(&mut st, 0, again.iter());
+        let (mut revised, _) = revised.ok().unwrap();
+        revised.all_inductives_admitted().unwrap();
+    }
+
     /// A term made in the store outside the kernel is taken in: checked as
     /// a tree would be, and the same id as the kernel's own making of it.
     #[test]
@@ -5110,7 +5785,7 @@ mod take_tests {
         };
         assert_eq!(k.input(&tree).unwrap(), outside);
         let v = k.whnf(taken).unwrap();
-        assert!(matches!(k.node(v), Node::Nat(n) if *n.value == BigUint::from(3u32)));
+        assert!(matches!(k.node(v), Node::Nat(n) if n.number() == Some(3)));
         // a numeral with leading zeros is taken in as the one without
         let zeros = k.store.nat("002");
         let app = k.store.app(succ, zeros);
@@ -5151,7 +5826,7 @@ mod store_tests {
                 app(
                     Term::Constant {
                         name: "Eq".into(),
-                        levels: vec![1],
+                        levels: vec![1.into()],
                     },
                     c("Nat"),
                 ),
@@ -5163,13 +5838,93 @@ mod store_tests {
             app(
                 Term::Constant {
                     name: "Eq.refl".into(),
-                    levels: vec![1],
+                    levels: vec![1.into()],
                 },
                 c("Nat"),
             ),
             nat(r),
         );
         (refl, ty)
+    }
+
+    #[test]
+    fn forks_share_inductive_tables_until_admission() {
+        let marker = |name: &str| Inductive {
+            level_params: 0,
+            name: name.into(),
+            params: 0,
+            r#type: Term::Sort { level: 1.into() }.into(),
+            ctors: vec![Ctor {
+                name: format!("{name}.mk"),
+                r#type: c(name).into(),
+            }],
+            after: None,
+        };
+        let mut st = Store::new();
+        let mut parent =
+            CheckedLogicEnv::with_inductives_in(&mut st, &[marker("Base")], vec![]).unwrap();
+        parent.share();
+        let mut child = parent.fork();
+        let shared = |a: &Kernel, b: &Kernel| {
+            assert!(a.inductives.shares_all(&b.inductives));
+            assert!(a.inductive_types.shares_all(&b.inductive_types));
+            assert!(a.ctor_of.shares_all(&b.ctor_of));
+        };
+        shared(&parent.kernel, &child.kernel);
+        child.with_store(&mut st, |env| {
+            env.admit_inductive(marker("Added")).unwrap();
+            env.check(c("Base.mk"), c("Base")).unwrap();
+            env.check(c("Added.mk"), c("Added")).unwrap();
+        });
+        child.share();
+        shared(&child.kernel, &child.fork().kernel);
+        for name in ["Added", "Added.mk", "Added.rec"] {
+            assert_eq!(child.kernel.inductive_of(name), Some("Added"));
+            assert_eq!(parent.kernel.inductive_of(name), None);
+        }
+    }
+
+    #[test]
+    fn library_extensions_share_the_checked_directory_but_not_the_namespace() {
+        let mut st = Store::new();
+        let mut env = CheckedLogicEnv::with_inductives_in(&mut st, &[], vec![]).unwrap();
+        env.with_store(&mut st, |env| {
+            env.admit_checked(Definition {
+                level_params: 0,
+                name: "Alias".into(),
+                r#type: Term::Sort { level: 1.into() }.into(),
+                value: c("Bool").into(),
+                opaque_body: false,
+            })
+            .unwrap();
+        });
+        let added = Inductive {
+            level_params: 0,
+            name: "Color".into(),
+            params: 0,
+            r#type: Term::Sort { level: 1.into() }.into(),
+            ctors: vec![],
+            after: None,
+        };
+        let name = added.name.clone();
+        let mut child = env.fork();
+        (child.with_store(&mut st, |child| child.declare([added]))).unwrap();
+        assert!(Arc::ptr_eq(
+            &env.kernel.checked_defs,
+            &child.kernel.checked_defs
+        ));
+        assert!(Arc::ptr_eq(&env.definitions, &child.definitions));
+        child.with_store(&mut st, |child| {
+            child.check(c("Bool.true"), c("Alias")).unwrap();
+            let certificate = child
+                .check(c("Color"), Term::Sort { level: 1.into() })
+                .unwrap();
+            assert!(!certificate.belongs_to(&env));
+            assert!(certificate.belongs_to(&child.fork()));
+            child.reserve([&name]);
+            assert!(!certificate.belongs_to(child));
+        });
+        assert!(!env.kernel.inductives.contains_key("Color"));
     }
 
     /// An environment admitted in a library's store checks in stores
@@ -5199,10 +5954,32 @@ mod store_tests {
         }
     }
 
+    /// An environment goes on when the layers that it was admitted in are
+    /// merged, and still tells a layer that it never saw from its own.
+    #[test]
+    fn an_environment_outlives_merged_layers() {
+        let mut st = Store::over_sealed(Arc::new(Store::new()));
+        let mut env = CheckedLogicEnv::with_inductives_in(&mut st, &[], vec![]).unwrap();
+        for d in prelude::quotient_definitions() {
+            env.with_store(&mut st, |e| e.admit(d)).unwrap();
+        }
+        for round in 0..20 {
+            let shared = st.seal();
+            let mut sibling = Store::over_sealed(shared.clone());
+            sibling.nat("999");
+            let (t, ty) = mod_is(17, 5, 3);
+            assert!(env.with_store(&mut sibling, |e| e.check(t, ty)).is_err());
+            st = Store::over_sealed(shared);
+            let (t, ty) = mod_is(40 + round, 7, (40 + round) % 7);
+            env.with_store(&mut st, |e| e.check(t, ty)).unwrap();
+        }
+        assert_eq!(st.lineage().len(), 22);
+    }
+
     fn constant(name: &str, levels: &[u32]) -> Term {
         Term::Constant {
             name: name.into(),
-            levels: levels.to_vec(),
+            levels: levels.iter().copied().map(Into::into).collect(),
         }
     }
 
@@ -5222,6 +5999,7 @@ mod store_tests {
     /// `name : Nat := n`
     fn number(name: &str, n: u32) -> Definition {
         Definition {
+            level_params: 0,
             name: name.into(),
             r#type: constant("Nat", &[]).into(),
             value: numeral(n).into(),
@@ -5233,6 +6011,7 @@ mod store_tests {
     fn is_number(name: &str, of: &str, n: u32) -> Definition {
         let nat = || constant("Nat", &[]);
         Definition {
+            level_params: 0,
             name: name.into(),
             r#type: apply(constant("Eq", &[1]), [nat(), constant(of, &[]), numeral(n)]).into(),
             value: apply(constant("Eq.refl", &[1]), [nat(), numeral(n)]).into(),
@@ -5312,9 +6091,10 @@ mod store_tests {
     fn boxed() -> Inductive {
         let two = [constant("Nat", &[]), constant("n", &[]), numeral(2)];
         Inductive {
+            level_params: 0,
             name: "Boxed".into(),
             params: 0,
-            r#type: Term::Sort { level: 1 }.into(),
+            r#type: Term::Sort { level: 1.into() }.into(),
             ctors: vec![Ctor {
                 name: "Boxed.mk".into(),
                 r#type: Term::Pi {
@@ -5336,6 +6116,7 @@ mod store_tests {
         let boxed = boxed();
         // `made : Boxed`, which names `n` through `Boxed` alone
         let made = Definition {
+            level_params: 0,
             name: "made".into(),
             r#type: constant("Boxed", &[]).into(),
             value: apply(
@@ -5426,6 +6207,7 @@ mod store_tests {
         let base = CheckedLogicEnv::with_inductives_in(&mut st, &[], vec![]).unwrap();
         let st = Arc::new(st);
         let alias = Definition {
+            level_params: 0,
             value: constant("n", &[]).into(),
             ..number("alias", 0)
         };
@@ -5486,6 +6268,7 @@ mod store_tests {
         let cast = |body| {
             let domains = || vec![nat(), nat(), equal(at(1), at(0)), nat()];
             Definition {
+                level_params: 0,
                 name: "cast".into(),
                 r#type: pis(domains(), nat()).into(),
                 value: lams(domains(), body).into(),
@@ -5516,6 +6299,7 @@ mod store_tests {
             );
             let refl = apply(constant("Eq.refl", &[1]), [nat(), at(0)]);
             Definition {
+                level_params: 0,
                 name: name.into(),
                 r#type: pis(domains(), equal(left, at(0))).into(),
                 value: lams(domains(), refl).into(),
@@ -5563,15 +6347,42 @@ mod store_tests {
         let _ = env.with_store(&mut other, |e| e.check(t, ty));
     }
 
+    /// The same for a definition that names nothing new but a list of levels,
+    /// and in a copy of its environment.
+    #[test]
+    #[should_panic(expected = "unit is not in the store the kernel works in")]
+    fn a_copy_knows_the_levels_its_definitions_name() {
+        let mut lib = Store::new();
+        let mut env = CheckedLogicEnv::with_inductives_in(&mut lib, &[], vec![]).unwrap();
+        env.with_store(&mut lib, |e| {
+            e.check(constant("PUnit", &[1]), Term::Sort { level: 1.into() })
+        })
+        .unwrap();
+        let lib = Arc::new(lib);
+        let mut here = Store::over_sealed(lib.clone());
+        let unit = Definition {
+            level_params: 0,
+            name: "unit".into(),
+            r#type: Term::Sort { level: 5.into() }.into(),
+            value: constant("PUnit", &[5]).into(),
+            opaque_body: false,
+        };
+        env.with_store(&mut here, |e| e.admit(unit)).unwrap();
+        let mut other = Store::over_sealed(lib);
+        let (t, ty) = (constant("unit", &[]), Term::Sort { level: 5.into() });
+        let _ = env.fork().with_store(&mut other, |e| e.check(t, ty));
+    }
+
     /// The same for an inductive type, also where its own type, `Type`, is
     /// in what the stores share: its constructors' types are not.
     #[test]
     #[should_panic(expected = "Two is not in the store the kernel works in")]
     fn an_inductive_admitted_in_one_declarations_store_is_not_used_in_another() {
         let holder = |name: &str, field: Term| Inductive {
+            level_params: 0,
             name: name.into(),
             params: 0,
-            r#type: Term::Sort { level: 1 }.into(),
+            r#type: Term::Sort { level: 1.into() }.into(),
             ctors: vec![Ctor {
                 name: format!("{name}.mk"),
                 r#type: pis(vec![field], constant(name, &[])).into(),
@@ -5609,7 +6420,7 @@ mod edit_tests {
     fn call(name: &str, levels: &[u32], args: impl IntoIterator<Item = Term>) -> Term {
         let f = Term::Constant {
             name: name.into(),
-            levels: levels.to_vec(),
+            levels: levels.iter().copied().map(Into::into).collect(),
         };
         apply(f, args)
     }
@@ -5637,6 +6448,7 @@ mod edit_tests {
     fn carries(name: &str, body: Term, opaque_body: bool) -> Definition {
         let tys = || vec![nat_ty(), nat_ty(), nat_eq(var(1), var(0)), nat_ty()];
         Definition {
+            level_params: 0,
             name: name.into(),
             r#type: pis(tys(), nat_ty()).into(),
             value: lams(tys(), body).into(),
@@ -5666,6 +6478,7 @@ mod edit_tests {
         };
         let carried = call(name, &[], [image(4, 3), image(4, 2), var(1), var(0)]);
         Definition {
+            level_params: 0,
             name: "gives_back".into(),
             r#type: pis(tys(), nat_eq(carried, var(0))).into(),
             value: lams(tys(), call("Eq.refl", &[1], [nat_ty(), var(0)])).into(),

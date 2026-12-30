@@ -2,6 +2,7 @@
 //! worked out from the constant expression written for it (`const.eval`).
 //! An array's length is one too.
 
+use crate::arithmetic::{self, Stop};
 use crate::codes;
 use crate::items::{Generic, GenericKind, Reader, last_segment, std_name};
 use crate::ty::{IntTy, Kind};
@@ -130,7 +131,7 @@ impl Evaluator<'_, '_> {
             }
         }
         if n.child(K::Minus).is_some() {
-            return Err(self.none(n, "less than 0"));
+            return Err(self.none(n, Stop::LessThanZero));
         }
         self.fits(n, Some(value))
     }
@@ -231,26 +232,10 @@ impl Evaluator<'_, '_> {
             NoCount::Wrong(d) if shift && d.code == codes::MISMATCH => NoCount::Open,
             e => e,
         })?;
-        let width = u64::from(IntTy::Usize.bits(self.target));
-        let (wide_a, wide_b) = (u128::from(a), u128::from(b));
-        match operator.as_str() {
-            "+" => self.fits(n, Some(wide_a + wide_b)),
-            "*" => self.fits(n, wide_a.checked_mul(wide_b)),
-            "-" => a.checked_sub(b).ok_or_else(|| self.none(n, "less than 0")),
-            "/" => a
-                .checked_div(b)
-                .ok_or_else(|| self.none(n, "a division by 0")),
-            "%" => a
-                .checked_rem(b)
-                .ok_or_else(|| self.none(n, "a division by 0")),
-            // `a << b` is `a * 2^b` (`ops.int.bits`)
-            "<<" if a == 0 => Ok(0),
-            "<<" => self.fits(n, (b < width).then(|| wide_a << b)),
-            ">>" => Ok(if b < width { a >> b } else { 0 }),
-            "&" => Ok(a & b),
-            "|" => Ok(a | b),
-            "^" => Ok(a ^ b),
-            _ => Err(NoCount::Open),
+        match arithmetic::binary(&operator, IntTy::Usize, self.target, a.into(), b.into()) {
+            Some(Ok(v)) => u64::try_from(v).map_err(|_| NoCount::Open),
+            Some(Err(why)) => Err(self.none(n, why)),
+            None => Err(NoCount::Open),
         }
     }
 
@@ -259,23 +244,18 @@ impl Evaluator<'_, '_> {
         value
             .filter(|&v| v <= IntTy::Usize.max(self.target))
             .and_then(|v| u64::try_from(v).ok())
-            .ok_or_else(|| self.none(n, "out of the range of `usize`"))
+            .ok_or_else(|| self.none(n, Stop::OutOfRange))
     }
 
-    fn none(&self, n: Node<'_>, why: &str) -> NoCount {
+    fn none(&self, n: Node<'_>, why: Stop) -> NoCount {
         let written = n.text(self.reader.text(self.file));
-        wrong(
-            Diagnostic::new(
-                codes::LITERAL_RANGE,
-                format!("`{written}` is not a value of `usize`"),
-                n.span(),
-                why.to_string(),
-            )
-            .note(format!(
-                "the values of `usize` are 0 to {}",
-                IntTy::Usize.max(self.target)
-            )),
-        )
+        wrong(arithmetic::no_value(
+            written,
+            n.span(),
+            IntTy::Usize,
+            self.target,
+            why,
+        ))
     }
 
     fn not_a_value(&self, n: Node<'_>, what: &str) -> NoCount {

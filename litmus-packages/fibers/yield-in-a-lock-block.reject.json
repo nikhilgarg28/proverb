@@ -1,0 +1,20 @@
+{
+  "question": "Can a fiber let the others run while a block has their shared data open?",
+  "spec": [
+    "fiber.yield"
+  ],
+  "rfc": "0150",
+  "issue": "issues/waiting-and-fibers.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::sync::LocalMutex;\nuse std::task::yield_now;\n\nfn add(total: &LocalMutex<u32>, xs: &[u32]) needs(&mut Suspend) {\n    using total.lock() as mut t {\n        for i in 0..xs.len() {\n            t.* = t.*.wrapping_add(xs[i]);\n            yield_now();\n        }\n    }\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0150: the example uses syntax that is not parsed yet; this is paper source."
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "Suspend"
+  }
+}

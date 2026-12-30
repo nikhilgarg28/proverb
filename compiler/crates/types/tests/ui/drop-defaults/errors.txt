@@ -1,18 +1,18 @@
 error[P0259]: a `Drop` implementation is for `All` at the type's own parameters
  --> app/main.prvb:2:15
   |
-2 | impl Drop for All { fn drop(&mut self) { } }
+2 | impl Drop for All { type Needs = (); type NeedsMut = (); type Gives = (); fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { } }
   |               ^^^ `All` names other arguments
   |
-  = every value of a type is dropped by the same `drop`, so it is written for the type's parameters, in order, each with exactly the bounds the type declares
+  = every value of a type is dropped by the same `drop`, so it is written for the type's parameters, in order, each with the bounds the type declares; only a parameter marked `?Discard` may have the bound `Drop` or `Drop<Gives = ()>` besides
 help: write the implementation's parameters and bounds as `All` declares them
 
 error[P0259]: a `Drop` implementation is for `Tail` at the type's own parameters
  --> app/main.prvb:5:18
   |
-5 | impl<X> Drop for Tail<X> { fn drop(&mut self) { } }
+5 | impl<X> Drop for Tail<X> { type Needs = (); type NeedsMut = (); type Gives = (); fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { } }
   |                  ^^^^^^^ `Tail<X>` names other arguments
   |
-  = every value of a type is dropped by the same `drop`, so it is written for the type's parameters, in order, each with exactly the bounds the type declares
+  = every value of a type is dropped by the same `drop`, so it is written for the type's parameters, in order, each with the bounds the type declares; only a parameter marked `?Discard` may have the bound `Drop` or `Drop<Gives = ()>` besides
 help: write the implementation's parameters and bounds as `Tail` declares them
 

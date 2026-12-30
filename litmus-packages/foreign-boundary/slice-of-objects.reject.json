@@ -1,0 +1,16 @@
+{
+  "question": "Is a slice of values that C cannot see rejected in an extern signature?",
+  "spec": [
+    "foreign.borrow"
+  ],
+  "rfc": "0115",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "pub struct Entry { key: u32, uses: u32 }\n\npub extern fn count(all: &[Entry]) -> usize { all.len() }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "the elements of a slice that crosses are plain values, and `Entry` is not one"
+  }
+}
