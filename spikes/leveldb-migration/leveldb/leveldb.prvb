@@ -25,6 +25,8 @@ pub mod table {
 pub mod util {
     pub mod bloom;
 
+    pub mod cache;
+
     pub mod coding;
 
     pub mod comparator;
