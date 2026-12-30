@@ -92,7 +92,7 @@ fn pinned_toolchains_use_the_owning_workspace_and_check_the_running_compiler() {
 }
 
 fn backends() -> Vec<&'static str> {
-    if cfg!(all(target_arch = "x86_64", target_os = "linux")) {
+    if proverb_codegen::c_call::Convention::host().is_some() {
         vec!["c", "cranelift", "llvm"]
     } else {
         vec!["c"]
@@ -1214,7 +1214,7 @@ fn selected_target_reaches_source_checks_and_emitted_artifacts() {
     assert!(text(&retarget).contains("already carries target assumptions"));
 }
 
-#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 fn release_defaults_to_llvm_and_ir_emission_needs_no_c_toolchain() {
     let w = Workspace::new();
@@ -1274,7 +1274,7 @@ fn release_defaults_to_llvm_and_ir_emission_needs_no_c_toolchain() {
     );
 }
 
-#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 fn missing_llvm_is_diagnosed_without_replacing_the_previous_artifact() {
     let w = Workspace::new();
@@ -1305,7 +1305,7 @@ fn missing_llvm_is_diagnosed_without_replacing_the_previous_artifact() {
         d["message"]
             .as_str()
             .unwrap()
-            .contains("install libLLVM 23 or 19, or set PROVERB_LLVM_LIBRARY")
+            .contains(", or set PROVERB_LLVM_LIBRARY to its shared library")
     );
     assert_eq!(fs::read_to_string(w.0.join("app")).unwrap(), "previous");
     // Other backends do not load LLVM at compiler startup.
@@ -4699,13 +4699,13 @@ fn dependency_trust_checks_each_edge_before_reusing_a_build() {
             "{report}"
         );
         let reason = report["message"].as_str().unwrap();
-        for detail in [message, "app -> sensors -> board_hal", "clock"] {
+        for detail in [message, "app -> sensors -> board_hal", "rand"] {
             assert!(reason.contains(detail), "{reason}");
         }
     };
     let clean = "pub fn sample() -> u32 { 42u32 }";
     let trusted = r#"
-import c "time.h" { trusted "matches the documented clock interface" fn clock() -> i64; }
+import c "stdlib.h" { trusted "matches the documented rand interface" fn rand() -> i32; }
 pub fn sample() -> u32 { 42u32 }
 "#;
     app("");
@@ -4761,7 +4761,7 @@ fn trust_approvals_follow_active_optional_edges_and_cannot_come_from_workspace_d
         r#"
 #[cfg(feature = "foreign")]
 mod runtime {
-    import c "time.h" { trusted "matches the documented clock interface" fn clock() -> i64; }
+    import c "stdlib.h" { trusted "matches the documented rand interface" fn rand() -> i32; }
 }
 pub fn run() {}
 "#,
@@ -4995,7 +4995,7 @@ fn dependency_trust_is_enforced_for_run_and_for_test_only_edges() {
     w.write(
         "hal/src/lib.prvb",
         r#"
-import c "time.h" { trusted "matches the documented clock interface" fn clock() -> i64; }
+import c "stdlib.h" { trusted "matches the documented rand interface" fn rand() -> i32; }
 pub fn value() -> u32 { 42u32 }
 "#,
     );
@@ -5038,8 +5038,8 @@ pub fn value() -> u32 { 42u32 }
     w.write(
         "hal/src/lib.prvb",
         r#"
-import c "time.h" { trusted "matches the documented clock interface" fn clock() -> i64; }
-pub fn value() -> u32 { let _ticks = clock(); 42u32 }
+import c "stdlib.h" { trusted "matches the documented rand interface" fn rand() -> i32; }
+pub fn value() -> u32 { let _number = rand(); 42u32 }
 "#,
     );
     success(w.run(&["check", "app", "--bin", "app"]));
@@ -5048,8 +5048,8 @@ pub fn value() -> u32 { let _ticks = clock(); 42u32 }
     w.write(
         "hal/src/lib.prvb",
         r#"
-import c "time.h" { trusted "matches the documented clock interface" fn clock() -> u32; }
-pub fn value() -> u32 { if clock() == 0u32 { 0u32 } else { 42u32 } }
+import c "stdlib.h" { trusted "matches the documented rand interface" fn rand() -> u32; }
+pub fn value() -> u32 { if rand() == 0u32 { 0u32 } else { 42u32 } }
 "#,
     );
     let contradicted = w.run(&["build", "app", "--bin", "app"]);

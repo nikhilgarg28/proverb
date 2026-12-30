@@ -12,8 +12,13 @@ pub use proverb_codegen::{Binding, Options, Prepared, Result};
 
 /// What to compile generated C with, besides the optimization level. The second
 /// flag makes a function with a frame of a page or more touch each page of it
-/// in order, so that a stack overflow always faults on the guard page.
-pub const COMPILER_FLAGS: [&str; 2] = ["-std=c11", "-fstack-clash-protection"];
+/// in order, so that a stack overflow always faults on the guard page. Clang
+/// has no such code for macOS and would say so in every build.
+pub const COMPILER_FLAGS: &[&str] = if cfg!(target_os = "macos") {
+    &["-std=c11"]
+} else {
+    &["-std=c11", "-fstack-clash-protection"]
+};
 
 pub fn c_type(ty: TypeId) -> String {
     format!("pv_t{}", ty.0)
