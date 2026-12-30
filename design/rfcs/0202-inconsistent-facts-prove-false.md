@@ -128,144 +128,42 @@ Add to `elab.hole`:
 > A hole introduced by elaboration uses the same rules for inconsistent
 > facts as a written hole (`logic.hole.fact`).
 
-### Standard library cost
-
-In `std/result.prvb`, `PartialEquiv::symm` and `ExactEquiv::exact` each
-contain two mixed-variant arms. For example, the `Ok` arm for `a` tries
-this for an `Err` value of `b`:
-
-```proverb
-Err(_) => {
-    prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv))
-},
-```
-
-In `PartialEquiv::symm`, the original search requests the symmetric
-equivalence. The replacement asks search for `False` and supplies the
-symmetric equivalence explicitly:
-
-```proverb
-Err(_) => {
-    unreachable(
-        prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv)),
-    )
-},
-```
-
-In `ExactEquiv::exact`, the original search requests sameness:
-
-```proverb
-Ok(_) => {
-    prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv))
-},
-```
-
-The same change supplies sameness explicitly, using the proof of
-`False` in that arm:
-
-```proverb
-Ok(_) => {
-    unreachable(
-        prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv)),
-    )
-},
-```
-
-Formatted against main, each law replaces two proof lines with six lines,
-a net increase of four lines per law and eight across both laws. The
-same-variant proof lines are retained.
-
-The review's trace lists 41 goals where the old search uses a contradiction
-step after the RFC 0201 table misses. That is a lower bound on use of those
-steps. It includes literal `False`, implications and search-opened cases,
-so it does not give the number of source edits. An instrumented #1029 build
-at `9fbc0f7fb` observed 362 root `False.elim` results from the table while
-building std for 32-bit and 64-bit little-endian targets. In all 362, the
-recorded goal was `False`. The table in #1029, now on main, already
-sets its unreachable flag from a proposition and its denial on entry.
-`Table::found` then declines non-`False` goals, which are absent from the
-362 results. Legacy search can still prove those goals. This baseline
-measurement therefore gives neither a count of every contradiction nor
-an estimate of source edits. The six benchmark workloads are private
-copies and are outside the repository trial.
-[Review trace](https://github.com/nikhilgarg28/proverb/pull/1004#issuecomment-8210396923)
-
-### Existing decided examples
-
-The earlier experiment recorded in
-`issues/denied-reflexive-equations.md` changed four of 3,367 example
-verdicts. It also refused `std::tuple::lex_total`. That experiment used
-a different rule. The trial at #1036 determines the current migration
-list. This RFC retains the rule that a denied premise proves an
-implication. In the `Or::Right @ np` branch of `lex_total`, `q` follows
-from `p || q` and `!p`, and `p ==> s` follows from the denied premise.
-No change to the lemma is proposed. Its current body checked in the
-instrumented std builds.
-
 ### Trial results
 
-The local trial used compiler branch #1036 at `f1c012a36`. It checked
-std on both pointer widths and both endiannesses. The audit tried strict
-search at each hole, then used the old, checked proof where needed to
-continue counting. There are **59 distinct affected obligations**.
-Thirty-nine are logical source holes and twenty are implicit Core holes.
-The same sites recur across targets. A single source edit may repair
-several holes in one function, so this counts obligations rather than
-edits. The trial leaves `linear` available.
+The local trial on #1036 checked std on all four target combinations.
+Strict search was tried at each hole. Where it failed, a checked proof
+from the existing search let the audit continue. The same **23 source
+holes** need attention across the targets. No implicit std obligation
+needed the fallback. These are obligation sites, and one edit can
+address more than one site.
 
-| Logical source file | Affected lines and columns |
+| Standard library source | Lines and columns |
 |---|---|
 | `foundation/logical/mod.prvb` | `833:33`, `836:26`, `890:33`, `893:26`, `2181:17`, `2213:13`, `2249:13`, `2303:13` |
 | `foundation/marker/drop.prvb` | `91:34`, `94:32` |
-| `foundation/typed/typed.prvb` | `1352:5` |
-| `std/arena_impl.prvb` | `277:27`, `282:5`, `2146:5` |
 | `std/ascii/body.prvb` | `545:13` |
-| `std/heap/heap_impl.prvb` | `6715:5`, `6821:38`, `6822:29`, `6884:44`, `6885:30`, `7078:17`, `8647:29`, `10211:46` |
+| `std/heap/heap_impl.prvb` | `6715:5` |
 | `std/lifetime/body.prvb` | `467:17`, `470:17` |
-| `std/loans_impl.prvb` | `139:38`, `140:35`, `142:36`, `143:30`, `474:26`, `485:26` |
 | `std/result.prvb` | `131:21`, `136:21`, `200:21`, `205:21` |
-| `std/slice/body.prvb` | `2606:40`, `3386:13`, `5015:5`, `5169:5` |
+| `std/slice/body.prvb` | `3386:13`, `3803:13`, `3811:13`, `5015:5`, `5169:5` |
 
-The implicit sites in `std/prim.prvb` are identified by the declaration's
-line and the elaborator's hole IDs.
+Two of 2,635 standalone litmus programs and one package change from
+acceptance to P0312. The package audit attempted 2,324 of 2,806
+entries. Another 482 are pending, paper-only or lack a source entry.
+In both modes, 256 attempted entries stop during package setup.
 
-| Declaration | Function | Affected hole IDs |
-|---|---|---|
-| `std/prim.prvb:8491` | `is_ascii_alphabetic` | 1 |
-| `std/prim.prvb:8517` | `is_ascii_alphanumeric` | 1, 5 |
-| `std/prim.prvb:8545` | `is_ascii_hexdigit` | 1, 5 |
-| `std/prim.prvb:8573` | `is_ascii_whitespace` | 2, 10 |
-| `std/prim.prvb:8631` | `is_ascii_punctuation` | 1, 5, 9 |
-| `std/prim.prvb:14107` | `is_ascii_alphabetic` | 1 |
-| `std/prim.prvb:14133` | `is_ascii_alphanumeric` | 1, 5 |
-| `std/prim.prvb:14161` | `is_ascii_hexdigit` | 1, 5 |
-| `std/prim.prvb:14189` | `is_ascii_whitespace` | 2, 10 |
-| `std/prim.prvb:14245` | `is_ascii_punctuation` | 1, 5, 9 |
-
-Three of 2,635 standalone litmus programs and two of 2,806 litmus
-package entries change from acceptance to P0312. Of the package entries,
-480 are pending syntax or lack a package body, and 2,326 were checked in
-both modes.
-
-| Changed case | Location |
+| Changed case | Line |
 |---|---|
-| `litmus/gen-equiv-laws/catch-all-hypothesis.accept.prvb` | line 7 |
-| `litmus/logic-hole/equal-snapshots-known.accept.prvb` | line 19 |
-| `litmus/ops-try/two-successes.accept.prvb` | line 55 |
-| `litmus-packages/proof-holes/facts-that-contradict.accept.json` | line 1 |
-| `litmus-packages/try-blocks/two-successes.accept.json` | line 9 |
+| `litmus/gen-equiv-laws/catch-all-hypothesis.accept.prvb` | 7 |
+| `litmus/logic-hole/equal-snapshots-known.accept.prvb` | 19 |
+| `litmus-packages/proof-holes/facts-that-contradict.accept.json` | 1 |
 
-The checked entries under `examples/`, `packages/` and
-`website/content/` showed no changed verdict. Eleven of those entries
-already fail in the baseline, including the two allocator packages
-whose C headers are absent. These checks cover source acceptance.
-The private workloads were excluded.
-
-The trial passed the explicit whole-arm `unreachable(_)`, the denied
-premise, the case opened by the hole, and a directly known fact in an
-inconsistent scope. It rejected the unrelated disjunction and the
-implicit separation hole. The monitored change is paused for review of
-the migration size. No existing decided example is edited here.
+Both versions of `two-successes` still pass. The three implication and
+disjunction controls accept, and the runtime range-contract control
+returns zero. The trial keeps `linear` available. The 17 checks under
+`examples/`, `packages/` and `website/content/` had the same outcomes
+in both modes, including their 12 baseline failures. The private
+workloads were excluded.
 
 ## Rules
 
