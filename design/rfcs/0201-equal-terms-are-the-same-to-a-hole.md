@@ -147,8 +147,8 @@ program that this RFC accepts:
 | `litmus-packages/without-rewrite/one-proof-only.reject.json` | RFC 0120 |
 | `litmus-packages/without-rewrite/substitute-leaves-facts.reject.json` | RFC 0120 |
 
-Compiler tests run most of them, so their outcome changes in the pull request that turns
-the rule on, and not here. The last two are about what `g.substitute()` replaces. That
+Each is now an `.accept` example of the same name. Compiler tests run most of them, so
+those tests fail until the pull request that turns the rule on. The last two are about what `g.substitute()` replaces. That
 does not change, but `check` after it now proves the goal anyway.
 
 In three of them the programmer states `p(n) === unfold!(p(n))` and then needs `p(n)`.
@@ -177,7 +177,7 @@ the table. That ends when they are removed, which needs its own decision.
 
 | Rule | Examples |
 |---|---|
-| `logic.hole.equal` | `litmus-packages/equal-terms/inside-a-comparison.accept.json`, `litmus-packages/equal-terms/a-fact-about-an-equal-term.accept.json`, `litmus-packages/equal-terms/through-several-equations.accept.json`, `litmus-packages/equal-terms/unequal-terms.reject.json`, `litmus-packages/equal-terms/inside-a-forall-fact.reject.json`, `litmus-packages/equal-terms/inside-a-branch.reject.json`, `litmus-packages/equal-terms/a-function-given-by-an-equation.reject.json`, `litmus-packages/equal-terms/equal-only-by-arithmetic.reject.json`, `litmus-packages/equal-terms/equal-fields-of-two-structs.reject.json`, `litmus-packages/equal-terms/linear-by-name.reject.json` |
+| `logic.hole.equal` | `litmus-packages/equal-terms/inside-a-comparison.accept.json`, `litmus-packages/equal-terms/a-fact-about-an-equal-term.accept.json`, `litmus-packages/equal-terms/through-several-equations.accept.json`, `litmus-packages/equal-terms/unequal-terms.reject.json`, `litmus-packages/equal-terms/inside-a-forall-fact.reject.json`, `litmus-packages/equal-terms/inside-a-branch.reject.json`, `litmus-packages/equal-terms/a-function-given-by-an-equation.reject.json`, `litmus-packages/equal-terms/equal-only-by-arithmetic.reject.json`, `litmus-packages/equal-terms/equal-fields-of-two-structs.reject.json`, `litmus-packages/equal-terms/linear-by-name.reject.json`, `litmus-packages/proof-holes/argument-in-a-proof.accept.json`, `litmus-packages/proof-holes/equation-of-variables.accept.json`, `litmus-packages/proof-holes/through-two-values.accept.json`, `litmus-packages/logical-unfolding/equation-no-effect.accept.json`, `litmus-packages/without-rewrite/one-proof-only.accept.json`, `litmus-packages/without-rewrite/substitute-leaves-facts.accept.json` |
 | `logic.hole.goal` | `litmus-packages/equal-terms/proofs-are-not-compared.accept.json`, `litmus-packages/equal-terms/a-known-value-in-a-forall-fact.accept.json`, `litmus-packages/equal-terms/unequal-terms.reject.json` |
 | `logic.hole.principle` | `litmus-packages/equal-terms/inside-a-comparison.accept.json`, `litmus-packages/equal-terms/a-definition-stays-closed.reject.json` |
 | `logic.unfold.open` | `litmus-packages/equal-terms/an-equation-with-an-opened-body.accept.json`, `litmus-packages/equal-terms/a-definition-stays-closed.reject.json` |
@@ -239,8 +239,8 @@ before it is done:
 
 1. The trial proves 98% of the goals of six programs that `linear` leaves, and about 97%
    of std's 5,750. The rest go to today's steps, which prove them by other rules, such as
-   opened definitions inside std. The build turns the table on with those steps behind it,
-   and changes the nine examples above. It also brings the trial in line where it accepts
+   opened definitions inside std. The build turns the table on with those steps behind it.
+   It also brings the trial in line where it accepts
    more than the rule: it uses an equation in an arm that binds nothing, for an `Option`,
    and it asks `linear` for the arguments of a predicate.
 2. Which of today's steps can be removed. That is shown with numbers, step by step.
