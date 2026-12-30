@@ -6,7 +6,7 @@
   "rfc": "0202",
   "entry": "app",
   "files": {
-    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"src/main.prvb\"\n",
-    "app/src/main.prvb": "logic fn a(p: Prop, q: Prop, np: @(!p)) -> @(p ==> q) { _ }\n"
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "logic fn a(p: Prop, q: Prop, np: @(!p)) -> @(p ==> q) { _ }\n"
   }
 }
