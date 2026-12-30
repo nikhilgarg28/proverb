@@ -1,0 +1,22 @@
+//~ question: Can a linear local be dropped to reconcile two loop exits?
+//~ spec: values.open.join, values.drop
+
+#[derive(!Discard)]
+struct Ticket {
+    id: u32,
+}
+
+fn redeem(t: Ticket) {
+    let Ticket { id: _ } = t;
+}
+
+fn split(c: bool, t: Ticket) {
+    loop {
+        if c {
+            redeem(t);
+            break;
+        } else {
+            break; //~ error[P0311]: the whole ticket cannot be dropped
+        }
+    }
+}

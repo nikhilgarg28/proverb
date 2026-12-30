@@ -108,7 +108,7 @@ pub fn elaborate(
     let Loaded { core, metadata } = crate::pipeline::load(
         options,
         &mut timings,
-        &mut vec![],
+        &mut Default::default(),
         package,
         crate::pipeline::Consumer::Complete,
     )?;

@@ -2,7 +2,7 @@
 
 - **Kind:** task
 - **Status:** closed
-- **Closed by:** PR #951 and PR #1004
+- **Closed by:** PR #951 and PR #1004 resolved the language question. [PR #1030](https://github.com/nikhilgarg28/proverb/pull/1030) implements it.
 - **Blocks:** none
 - **Rules:** `values.open.join`, `core.check.loop`
 

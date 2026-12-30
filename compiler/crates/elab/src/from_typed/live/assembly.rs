@@ -526,6 +526,13 @@ impl ElaborationCache {
         for entry in old.items.values() {
             let constants = match &entry.output {
                 Elaborated::Fn(f) => {
+                    // A function made for a pointer with proofs follows the
+                    // signature of the one it calls, which an edit of rows
+                    // would leave behind. Such a program is assembled whole
+                    // each time.
+                    if !f.pointers.is_empty() {
+                        return;
+                    }
                     prims.count(f.prims.keys());
                     &f.placed
                 }
@@ -1000,7 +1007,7 @@ impl Snapshot {
                 rows.fns.clear();
                 rows.unfilled.signature.clear();
             }
-            if !rows.unfilled.is_empty() || !rows.bound.is_empty() {
+            if !rows.unfilled.is_empty() || !rows.bound.is_empty() || !rows.pointers.is_empty() {
                 return None;
             }
             // A decider can call it, and may not come to use `classical!`:

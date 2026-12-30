@@ -860,6 +860,8 @@ pub struct Sigs {
     #[serde(skip)]
     pub unreachable: Option<ItemId>,
     pub adts: crate::record::ItemTable<AdtSig>,
+    /// Those of `adts` that are declared `extern`.
+    pub(crate) foreign_adts: std::collections::BTreeSet<ItemId>,
     pub fns: crate::function_table::Functions,
     pub traits: crate::record::ItemTable<TraitSig>,
     pub fn_of_item: crate::record::ItemTable<FnId>,
@@ -1065,6 +1067,15 @@ impl Sigs {
 }
 
 impl Sigs {
+    pub(crate) fn insert_adt(&mut self, id: ItemId, adt: AdtSig) {
+        if adt.foreign {
+            self.foreign_adts.insert(id);
+        } else {
+            self.foreign_adts.remove(&id);
+        }
+        self.adts.insert(id, adt);
+    }
+
     /// Save only the columns of a portable file shard. In particular,
     /// never pin the revision's short-head index or derived lookup tables.
     pub(crate) fn for_replay(&self) -> Self {
@@ -1073,6 +1084,7 @@ impl Sigs {
             target: self.target,
             interner: self.interner.for_replay(),
             adts: self.adts.clone(),
+            foreign_adts: self.foreign_adts.clone(),
             fns: self.fns.clone(),
             traits: self.traits.clone(),
             fn_of_item: self.fn_of_item.clone(),
@@ -1729,7 +1741,17 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                             };
                             params.push(self.mk(Kind::Lent(inner, mutable)));
                         }
-                        k if is_type_node(k) && after_arrow => result = Some(self.ty(c)),
+                        k if is_type_node(k) && after_arrow => {
+                            // `-> (r: u32)` is a `u32` with a name
+                            let mut parts = c.children().filter(|p| !p.is_token());
+                            let only = match (parts.next(), parts.next()) {
+                                (Some(p), None) if p.kind() == K::Param => {
+                                    p.children().find(|t| is_type_node(t.kind()))
+                                }
+                                _ => None,
+                            };
+                            result = Some(self.ty(only.unwrap_or(c)));
+                        }
                         k if is_type_node(k) => params.push(self.ty(c)),
                         _ => {}
                     }
@@ -4373,10 +4395,7 @@ fn collect_merged(
     // runs of files, a few for each thread, so that each run is worth an
     // interner of its own. How the files are cut into runs does not change
     // the merged signatures: `merge` imports them file by file.
-    let threads = match threads {
-        0 => std::thread::available_parallelism().map_or(1, |t| t.get()),
-        t => t,
-    };
+    let threads = proverb_work::workers(threads);
     let todo = world.files.len() - done;
     let runs = (threads * 4).min(todo).max(1);
     let per = if cache.is_some() {
@@ -5217,7 +5236,7 @@ fn data(
             || fields
                 .iter()
                 .any(|f| crate::objects::describes(&*lower.interner, f)));
-    sigs.adts.insert(
+    sigs.insert_adt(
         id,
         AdtSig {
             foreign: decl.child(K::Extern).is_some(),
@@ -5760,7 +5779,7 @@ pub(crate) fn joined(
         // One insertion at a time, never `extend`: a map's layout, and so
         // the order it is walked in, depends on how much it reserved.
         for (id, adt) in adts {
-            out.adts.insert(id, adt);
+            out.insert_adt(id, adt);
         }
         out.fns.extend(fns);
         out.impls.extend(impls);

@@ -871,9 +871,14 @@ impl Lower<'_, '_> {
         for (value, pass) in values.iter().zip(&abi.args) {
             match pass {
                 Pass::Scalar(_) | Pass::Pointer => args.push(value.value),
-                Pass::Chunks(n) => args.extend(self.chunks(*value, *n)?),
+                Pass::Chunks { count, skipped } => {
+                    for _ in 0..*skipped {
+                        args.push(self.b.ins().iconst(types::I64, 0));
+                    }
+                    args.extend(self.chunks(*value, *count)?);
+                }
                 Pass::ForeignSlice => args.extend(self.foreign_parts(*value)),
-                Pass::Stack(_) => args.push(self.padded(*value)?),
+                Pass::Stack | Pass::Copy => args.push(self.padded(*value)?),
                 Pass::Void => (),
             }
         }
@@ -888,7 +893,7 @@ impl Lower<'_, '_> {
                 ty: result,
                 value: self.b.ins().iconst(types::I64, 0),
             },
-            Pass::Chunks(_) => {
+            Pass::Chunks { .. } => {
                 let ptr = self.stack(result)?;
                 for (i, value) in returned.iter().enumerate() {
                     self.b
@@ -902,7 +907,7 @@ impl Lower<'_, '_> {
                 self.foreign_slice(ptr, result, returned[0], returned[1]);
                 self.load(ptr, result)
             }
-            Pass::Stack(_) => unreachable!(),
+            Pass::Stack | Pass::Copy => unreachable!(),
         };
         Ok(value)
     }
@@ -938,10 +943,10 @@ impl Lower<'_, '_> {
                 self.store(self.sret.unwrap(), value);
                 vec![]
             }
-            Pass::Chunks(n) => self.chunks(value, n)?,
+            Pass::Chunks { count, .. } => self.chunks(value, count)?,
             Pass::Void => vec![],
             Pass::ForeignSlice => self.foreign_parts(value).to_vec(),
-            Pass::Stack(_) => unreachable!(),
+            Pass::Stack | Pass::Copy => unreachable!(),
         };
         self.b.ins().return_(&returned);
         Ok(())
@@ -1850,18 +1855,19 @@ pub(super) fn function(func: &mut ir::Function, shared: &Shared<'_>, job: &Job) 
                 );
                 next += 1;
             }
-            Pass::Pointer | Pass::Stack(_) => {
+            Pass::Pointer | Pass::Copy | Pass::Stack => {
                 lower.copy(ptr, params[next], shared.layouts[ty.0].size);
                 next += 1;
             }
-            Pass::Chunks(n) => {
-                for i in 0..*n {
+            Pass::Chunks { count, skipped } => {
+                next += skipped;
+                for i in 0..*count {
                     lower
                         .b
                         .ins()
                         .store(MemFlagsData::new(), params[next + i], ptr, (i * 8) as i32);
                 }
-                next += n;
+                next += count;
             }
             Pass::Void | Pass::ForeignSlice => unreachable!(),
         }
