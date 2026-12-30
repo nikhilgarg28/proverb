@@ -155,11 +155,21 @@ impl Types<'_> {
                 if !self.env.interfaces.contains_key(tr) {
                     continue;
                 }
+                let slot = k::slot_trait(&self.core_name(tr), index);
                 let w = match imp {
                     t::ImplRef::Impl {
                         path, args, impls, ..
                     } => {
-                        self.witness_selected(node, self.d.path_of(*path), &[u], args, impls, None)?
+                        let path = self.d.path_of(*path);
+                        // the witness's type names the trait's associated
+                        // types, which this implementation gives
+                        for (n, _) in self.env.assoc_terms.get(path).into_iter().flatten() {
+                            let x = k::assoc_name(a, &slot, n);
+                            let terms =
+                                self.assoc_terms_selected(node, path, u, args, impls, None, n)?;
+                            out.extend(super::logic::type_vars(&x).into_iter().zip(terms));
+                        }
+                        self.witness_selected(node, path, &[u], args, impls, None)?
                             .0
                     }
                     t::ImplRef::Bound(by, ty) if self.d.path_of(by.r#trait) == tr.as_str() => {
@@ -167,10 +177,7 @@ impl Types<'_> {
                     }
                     _ => return unsupported(node, "a bound of a dependent result met this way"),
                 };
-                out.push((
-                    k::dict_name(a, &k::slot_trait(&self.core_name(tr), index)),
-                    w,
-                ));
+                out.push((k::dict_name(a, &slot), w));
             }
         }
         Ok(out)
@@ -748,7 +755,25 @@ impl Body<'_> {
         let selected = (elems.iter())
             .map(|u| u.names_assoc() || u.any_name(self.st, &|y| !known(y)))
             .collect::<Vec<_>>();
-        let c::Ty::Tuple { mut elems, proofs } = r.whole.subst(self.st, &sigma, &values) else {
+        // A proof in this tuple can mention a trait projection at the
+        // callee's model level. Give it the same levels as the call.
+        let mut levels = vec![];
+        if let Some(sig) = self.tys.env.type_levels.get(&path) {
+            for name in &sig.level_binders {
+                let level = values
+                    .iter()
+                    .find(|(n, _)| n == name)
+                    .map(|(_, v)| self.tys.scoped_level(&c::tree::tree(self.st, *v)))
+                    .unwrap_or_else(|| 1.into());
+                let Ok(level) = level.intern(self.st) else {
+                    return bug(node, "a level of a dependent result");
+                };
+                levels.push(level);
+            }
+        }
+        let c::Ty::Tuple { mut elems, proofs } =
+            r.whole.subst_at(self.st, &sigma, &values, &levels)
+        else {
             return bug(node, "a dependent result that is not a tuple");
         };
         if selected.contains(&true) {

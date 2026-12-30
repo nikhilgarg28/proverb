@@ -48,7 +48,7 @@ theorem OperandOk.copy_inv {S S' : State Tm LT} {p : Place Tm LT} {T : CTy Tm LT
     (h : OperandOk K D S (.copy p) T t S') :
     S' = S ∧ ∃ rp, PlaceOk K D S p rp T (.whole t) ∧ D.copy T ∧ S.canRead K rp := by
   cases h with
-  | copy hp hc _ hr => exact ⟨rfl, _, hp, hc, hr⟩
+  | copy hp hc _ _ hr => exact ⟨rfl, _, hp, hc, hr⟩
 
 omit [DecidableEq Tm] in
 /-- Two paths that both begin at an element either go on from one index, or
@@ -59,5 +59,33 @@ theorem PathSep.elems_inv {i j : Tm} {p q : List (RProj Tm)} {s : Sep LT}
   cases h with
   | same h => exact .inl ⟨rfl, h⟩
   | elems hne => exact .inr ⟨hne, rfl⟩
+
+omit [DecidableEq Tm] in
+/-- A path through no side of a `Merged` has no other side
+(`core.check.merged`). -/
+theorem twins_nil {T : CTy Tm LT} {π : List (RProj Tm)} (h : ∀ f, .field f ∈ π → otherSide f = none) :
+    ∀ {before qs}, twins D T before π = some qs → qs = [] := by
+  induction π with
+  | nil => intro _ _ hq; simp [twins] at hq; exact hq
+  | cons j π ih =>
+    intro before qs hq
+    have ih := @ih fun f hf => h f (List.mem_cons_of_mem _ hf)
+    unfold twins at hq
+    cases hr : twins D T (before ++ [j]) π with
+    | none => simp [hr] at hq
+    | some rest =>
+      cases j with
+      | field f => simp [hr, h f List.mem_cons_self] at hq; exact hq ▸ ih hr
+      | _ => simp [hr] at hq; exact hq ▸ ih hr
+
+/-- A write through no payload and no side of a `Merged` changes its place
+alone. -/
+theorem Writes.here {S S' : State Tm LT} {p : RPlace Tm} {c : Content Tm LT} (h : Writes K D S p c S')
+    (hp : S.payloadUnder p = none) (hs : ∀ f, .field f ∈ p.path → otherSide f = none) :
+    WritesHere K D S p c S' := by
+  obtain ⟨S1, x, l, qs, _, _, hq, hw, hu⟩ := h
+  cases twins_nil hs hq
+  cases hu
+  simpa [hp] using hw
 
 end Proverb.CoreSpec

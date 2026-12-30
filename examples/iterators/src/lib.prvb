@@ -17,6 +17,8 @@ impl<I: Iterator> Iterator for Take<I> {
 
     type Needs = I::Needs;
 
+    type NeedsMut = I::NeedsMut;
+
     logic fn step(b: ModelOf<Self>, item: ModelOf<Option<I::Item>>, a: ModelOf<Self>) -> Prop {
         b.remaining === 0 ==> item === None
     }
@@ -41,7 +43,7 @@ impl<I: Iterator> Iterator for Take<I> {
     }
 
     fn next(&mut self) -> (item: Option<I::Item>)
-        needs(&I::Needs)
+        needs(&I::Needs, &mut I::NeedsMut)
         gives(@(unfold!(Self::step(self, item, final!(self)))))
     {
         if h: self.remaining == 0usize {
@@ -74,6 +76,8 @@ impl<I: Iterator<Item = u32>, F: Mapper> Iterator for Map<I, F> {
 
     type Needs = I::Needs;
 
+    type NeedsMut = I::NeedsMut;
+
     logic fn step(b: ModelOf<Self>, item: ModelOf<Option<u32>>, a: ModelOf<Self>) -> Prop {
         b.mapper === a.mapper
     }
@@ -98,7 +102,7 @@ impl<I: Iterator<Item = u32>, F: Mapper> Iterator for Map<I, F> {
     }
 
     fn next(&mut self) -> (item: Option<u32>)
-        needs(&I::Needs)
+        needs(&I::Needs, &mut I::NeedsMut)
         gives(@(unfold!(Self::step(self, item, final!(self)))))
     {
         match self.source.next() {
@@ -115,7 +119,7 @@ impl<I: Iterator<Item = u32>> Take<I> {
 }
 
 impl<I: Iterator<Item = u32>, F: Mapper> Map<I, F> {
-    pub fn wrapping_sum(self) -> u32 needs(&I::Needs) {
+    pub fn wrapping_sum(self) -> u32 needs(&I::Needs, &mut I::NeedsMut) {
         wrapping_sum(self)
     }
 }
@@ -125,7 +129,7 @@ pub fn convert<I: IntoIterator>(source: I) -> I::IntoIter {
 }
 
 // Explicit wrapping arithmetic, including on overflow.
-pub fn wrapping_sum<I: Iterator<Item = u32>>(source: I) -> u32 needs(&I::Needs) {
+pub fn wrapping_sum<I: Iterator<Item = u32>>(source: I) -> u32 needs(&I::Needs, &mut I::NeedsMut) {
     let mut total = 0u32;
     for x in source {
         total = total.wrapping_add(x);

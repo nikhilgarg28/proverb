@@ -2,11 +2,14 @@
 
 **Every rule in this chapter is from
 [RFC 0049](../design/rfcs/0049-drop-contracts.md), which the owner accepted
-on 2026-12-26. None is implemented yet.** With the build, `perm.tuple.parts` and
-`perm.merged` move to chapter 8, `gen.trait.perm.modes` to chapter 7, the
-`values.drop.` rules to chapter 3, `mem.alloc.needs` and
-`mem.containers.drop` to chapter 9 and `core.check.merged` to chapter 13. The existing rules listed at the end of
-this chapter are then revised as it says.
+on 2026-12-26. They are implemented, but for the drops that
+[an issue](../issues/drops-of-parts-not-built.md) lists: of arrays, of tuples
+behind the bound `Drop`, of closures and of trait values.** They stay here
+until the chapters they revise are joined: `perm.tuple.parts` and `perm.merged`
+belong to chapter 8, `gen.trait.perm.modes` to chapter 7, the `values.drop.`
+rules to chapter 3, `mem.alloc.needs` and `mem.containers.drop` to chapter 9
+and `core.check.merged` to chapter 13. The existing rules listed at the end of
+this chapter are revised as it says.
 
 ## Borrowed permissions in two modes
 

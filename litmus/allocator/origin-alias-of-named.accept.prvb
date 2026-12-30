@@ -9,7 +9,7 @@ struct Pool {}
 const POOL: AllocId = AllocId::of<Pool>();
 const MINE: AllocId = (POOL);
 
-use "pool.h" {
+import c "pool.h" {
     trusted "takes back a block"
     fn pool_put(p: Ptr<u8>, f: Fresh<{p.loc()}, 64, 16, MINE>);
 }

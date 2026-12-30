@@ -4,7 +4,10 @@
 struct Wrap<T> { x: T }
 
 impl Drop for Wrap<u8> { //~ error[P0259]: own parameters
-    fn drop(&mut self) { }
+    type Needs = ();
+    type NeedsMut = ();
+    type Gives = ();
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { }
 }
 
 fn main() {

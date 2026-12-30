@@ -3000,7 +3000,26 @@ impl<'w> R<'w> {
 
     // ---- declarations --------------------------------------------------
 
+    /// The language of an `import` is one that the compiler has a provider
+    /// for (`mod.import.language`).
+    fn provider(&mut self, language: Node<'w>) {
+        let name = language.text(&self.f.text);
+        if name != "c" {
+            self.error(Diagnostic::new(
+                codes::NO_PROVIDER,
+                format!("no provider for `{name}`; this compiler has `c`"),
+                language.span(),
+                "a language this compiler cannot import from",
+            ));
+        }
+    }
+
     fn header(&mut self, header: Node<'w>, site: DeclarationSite) {
+        if header.kind() == Kind::ForeignBlock
+            && let Some(language) = header.child(Kind::Ident)
+        {
+            self.provider(language);
+        }
         let Some(list) = header.child(Kind::ItemList) else {
             return;
         };
@@ -3100,7 +3119,10 @@ impl<'w> R<'w> {
                 }
                 self.function(n, site);
             }
-            Kind::StructItem => self.structure(n, vis),
+            Kind::StructItem => {
+                self.claim(n, site);
+                self.structure(n, vis);
+            }
             Kind::TraitItem | Kind::ImplItem => self.container(n),
             Kind::PropItem => {
                 for c in n.children() {
@@ -3176,11 +3198,7 @@ impl<'w> R<'w> {
                 Some("a trusted declaration outside a C import is allowed only in `std`")
             } else if self.in_header && has_body {
                 Some("a trusted declaration ends in `;` and cannot have a body")
-            } else if !note
-                .child(Kind::Str)
-                .and_then(|reason| proverb_syntax::lex::string_value(self.text(reason)))
-                .is_some_and(|reason| !reason.trim().is_empty())
-            {
+            } else if !self.gives_reason(note) {
                 Some("a trusted declaration needs a nonempty reason")
             } else {
                 None
@@ -3276,6 +3294,34 @@ impl<'w> R<'w> {
         }
     }
 
+    /// Whether the string after `trusted` says something.
+    fn gives_reason(&self, note: Node<'w>) -> bool {
+        note.child(Kind::Str)
+            .and_then(|reason| proverb_syntax::lex::string_value(self.text(reason)))
+            .is_some_and(|reason| !reason.trim().is_empty())
+    }
+
+    /// `trusted ".." struct x`: any thread may use the objects that foreign
+    /// code makes of the type (`foreign.thread.object`).
+    fn claim(&mut self, n: Node<'w>, site: DeclarationSite) {
+        let Some(note) = n.child(Kind::TrustedNote) else {
+            return;
+        };
+        let message = if !matches!(site, DeclarationSite::Header | DeclarationSite::BlockHeader) {
+            "`trusted` stands only before a struct that an `import` declares"
+        } else if !self.gives_reason(note) {
+            "a trusted declaration needs a nonempty reason"
+        } else {
+            return;
+        };
+        self.error(Diagnostic::new(
+            codes::TRUSTED_DECLARATION,
+            message,
+            note.span(),
+            "trusted declaration",
+        ));
+    }
+
     fn structure(&mut self, n: Node<'w>, vis: Vis) {
         let name = n.child(Kind::Ident).map_or("", |i| self.text(i));
         let checked = self.signature.is_some();
@@ -3351,7 +3397,7 @@ impl<'w> R<'w> {
                 codes::CONST_MARK,
                 "`const` marks a pointer type only in a C import block",
                 mark.span(),
-                "outside a `use \"..\" { .. }` block",
+                "outside an `import c` block",
             ));
         } else if !matches!(def, Def::Builtin(i) if crate::names::BUILTIN[i as usize].0 == "Ptr") {
             self.error(Diagnostic::new(
@@ -3934,7 +3980,12 @@ impl<'w> R<'w> {
     fn walk(&mut self, n: Node<'w>) {
         match n.kind() {
             k if k.is_token() => {}
-            Kind::Error | Kind::Attr | Kind::Vis | Kind::UseItem | Kind::TrustedNote => {}
+            Kind::Error
+            | Kind::Attr
+            | Kind::Vis
+            | Kind::UseItem
+            | Kind::TrustedNote
+            | Kind::OpenMark => {}
             Kind::AssumeExpr => {
                 let diagnostic = if let Some((declaration, marker)) = self.trusted_body {
                     self.owned_assumptions.push(crate::AssumptionSite {

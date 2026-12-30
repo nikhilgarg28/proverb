@@ -177,9 +177,11 @@ struct Count {
 impl Produce for Count {
     type Needs = ();
 
+    type NeedsMut = ();
+
     type Output = Parcel;
 
-    fn produce(&mut self) -> Parcel needs(&()) {
+    fn produce(&mut self) -> Parcel needs(&(), &mut ()) {
         self.calls = self.calls.wrapping_add(1);
         Parcel { value: self.calls }
     }

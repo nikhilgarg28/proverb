@@ -12,7 +12,7 @@ use std::vec::Vec;
 
 // How many of `count` numbers a list could take before its allocator had
 // no more room for it.
-fn taken<A: ?Discard + Allocator>(count: u32) -> u32 needs(&Heap, &Abort, alloc: &mut A) {
+fn taken<A: ?Discard + Allocator>(count: u32) -> u32 needs(&Heap, &Abort, alloc: &mut A, &A::Needs, &mut A::NeedsMut) {
     let mut list: Vec<u32, A> = Vec::new();
     let mut n: u32 = 0;
     while n < count {

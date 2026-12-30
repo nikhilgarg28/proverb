@@ -64,8 +64,10 @@ use foundation::corp::atomic::seen::{
     written_at,
 };
 use foundation::corp::{
+    Access,
     Corp,
     View,
+    clash,
     put_fresh,
     put_fresh_recs,
     put_fresh_same,
@@ -363,6 +365,37 @@ impl Corp for Heap {
 
     // Nothing lies at a place for atomic steps: whoever may use the cell may
     // read and write any value there, and learns nothing by it.
+    logic fn allows(x: HeapStake, b: Addr, a: Access) -> Prop;
+
+    logic fn allows_inside(
+        v: View,
+        x: HeapStake,
+        b: Addr,
+        a: Access,
+        h: @(Self::books(v, x)),
+        k: @(Self::allows(x, b, a)),
+    ) -> @(matches!((v.blocks)(b.blk), Option::Some(_)));
+
+    logic fn allows_apart(
+        v: View,
+        x: HeapStake,
+        y: HeapStake,
+        b: Addr,
+        a: Access,
+        c: Access,
+        h: @(Self::books(v, <Self::Stake as Charter>::join(x, y))),
+        k: @(Self::allows(x, b, a)),
+        l: @(Self::allows(y, b, c)),
+    ) -> @(clash(a, c) === false);
+
+    logic fn allows_born(i: Nat, n: Nat, al: Nat, off: Nat, h: @(off < n)) -> @(
+        Self::allows(
+            Self::born(Addr { blk: i, off: 0 }, n, al),
+            Addr { blk: i, off: off },
+            Access::Write,
+        )
+    );
+
     logic fn brings(l: Loc, w: Word, d: HeapStake) -> Prop;
 
     logic fn overwritten(l: Loc) -> Prop;
@@ -858,6 +891,12 @@ pub fn range<T: ?Discard + ?Send, a: Loc, f: Frac>(c: Grant<T, a, f>) -> (g: Gra
 // ---------------------------------------------------------------------
 
 impl Heap {
+    // A second right of the same kind, for a thread that needs one of its
+    // own. Who is lent this one with `&` can't make another.
+    #[attr(Erase)]
+    pub trusted "There may be any number of `Heap`: the claims to its memory are values of their own"
+    fn duplicate(&mut self) -> Self;
+
     // Takes in a fresh block from the allocator `from`: its bytes, and the
     // right to give the block back.
     pub fn adopt<a: Loc, n: Nat, al: Nat, from: AllocId>(p: Ptr<u8>, f: Fresh<a, n, al, from>) -> (

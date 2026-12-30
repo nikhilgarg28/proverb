@@ -1,0 +1,16 @@
+{
+  "question": "Is an equation used inside the branches of an `if`?",
+  "spec": [
+    "logic.hole.equal"
+  ],
+  "rfc": "0201",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "logic fn inside(b: bool, y: Nat, z: Nat, e: @(y === z)) -> @((if b { y } else { 0 }) <= (if b { z } else { 0 })) { _ }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "no fact in scope proves what this needs"
+  }
+}

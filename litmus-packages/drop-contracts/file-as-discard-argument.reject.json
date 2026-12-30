@@ -12,6 +12,6 @@
   },
   "error": {
     "path": "app/main.prvb",
-    "contains": "`File` is not `Discard`"
+    "contains": "`File` does not satisfy `Discard` required by `forget`"
   }
 }

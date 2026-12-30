@@ -12,6 +12,6 @@
   },
   "error": {
     "path": "app/main.prvb",
-    "contains": "needs `&mut S::NeedsMut`"
+    "contains": "no local of type `S::NeedsMut` is in scope"
   }
 }

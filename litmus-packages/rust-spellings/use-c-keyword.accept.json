@@ -7,5 +7,8 @@
   "entry": "app",
   "files": {
     "app/main.prvb": "use \"stdlib.h\" {\n    fn abs(x: i32) -> i32;\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "the parser reads the spelling of RFC 0115, `import c`; this example becomes a rejection when that RFC is accepted"
   }
 }

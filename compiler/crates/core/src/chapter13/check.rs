@@ -13,6 +13,8 @@
 //!   stable under checking the body;
 //! - the holds an accessor passes to its caller are released innermost first.
 
+mod readers;
+
 use super::context::{
     Access, Content, Hold, HoldKind, JoinSig, Joins, Local, RPlace, RProj, Root, Sep, Shared, State,
 };
@@ -22,6 +24,7 @@ use super::snaps::SnapDecl;
 use super::terms::{Terms, View, mk};
 use crate::layered::LayeredVec;
 use proverb_store::terms::Store;
+use readers::Readers;
 use std::borrow::Cow;
 use std::sync::Arc;
 type TT = super::TmTree;
@@ -31,8 +34,9 @@ use super::names;
 use super::naming::{Naming, Row, Table};
 use super::retyped::{Retyped, Revision};
 use super::{
-    Arg, BodyRow, Const, FnResult, FnSig, LArg, List, Listed, LogicalTy, Mode, Name, Operand,
-    Place, Program, RVal, Stmt, Target, Tm, Ty, TyParam, exactly,
+    Arg, BodyRow, Callee, Const, EnumDecl, FnResult, FnSig, Join, LArg, LEFT_SIDE, List, Listed,
+    LogicalTy, Mode, Name, Operand, Place, Program, RIGHT_SIDE, RVal, Stmt, Target, Tm, Ty,
+    TyParam, exactly, other_side,
 };
 use crate::proof_kernel::{AdmissionReuse, CheckedLogicEnv, LogicRows};
 
@@ -302,6 +306,39 @@ fn mut_params(sig: &FnSig) -> Vec<Listed> {
 }
 
 type Uses = Vec<(RPlace, Mode)>;
+
+/// A place that a call uses, how, and where it stands in the call's
+/// arguments: for a part of an argument lent by `&mut`, the parameter and
+/// the components and sides that lead to the part (`Use`).
+struct Use {
+    place: RPlace,
+    mode: Mode,
+    way: Vec<String>,
+}
+
+impl Use {
+    fn parts(&self) -> (&RPlace, Mode, &[String]) {
+        (&self.place, self.mode, &self.way)
+    }
+}
+
+impl From<(RPlace, Mode)> for Use {
+    fn from((place, mode): (RPlace, Mode)) -> Self {
+        Self {
+            place,
+            mode,
+            way: vec![],
+        }
+    }
+}
+
+/// The ways first part at the two sides of a `Merged`: the callee uses one
+/// of the places at a time (`core.check.merged`).
+fn ways_merged(a: &[String], b: &[String]) -> bool {
+    let parted = a.iter().zip(b).find(|(f, g)| f != g);
+    parted.is_some_and(|(f, g)| other_side(f) == Some(g))
+}
+
 type Writes = Vec<(RPlace, Tm)>;
 /// A join's listed places and parameters.
 type JoinShape = (Vec<Listed>, Vec<(String, LogicalTy)>);
@@ -888,6 +925,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         }
         let k = self.k;
         match (a, b) {
+            (RProj::Field(f), RProj::Field(g)) if other_side(f) == Some(g) => Some(Sep::Overlap),
             (RProj::Field(_), RProj::Field(_)) => Some(Sep::Disjoint),
             (RProj::Elem(i), RProj::Elem(j)) => Some(Sep::Given(k.ne(self.st, i, j))),
             (RProj::Elem(i), RProj::Range(lo, hi)) | (RProj::Range(lo, hi), RProj::Elem(i)) => {
@@ -951,12 +989,12 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
     fn apart_from<'u, 'r>(
         &mut self,
         s: &State,
-        a: (&RPlace, Mode),
-        rest: impl Iterator<Item = (&'r RPlace, Mode)>,
+        a: (&RPlace, Mode, &[String]),
+        rest: impl Iterator<Item = (&'r RPlace, Mode, &'r [String])>,
         mut us: &'u [Tm],
     ) -> Chk<&'u [Tm]> {
         for b in rest {
-            if a.1 == Mode::Shr && b.1 == Mode::Shr {
+            if a.1 == Mode::Shr && b.1 == Mode::Shr || ways_merged(a.2, b.2) {
                 continue;
             }
             match (self.place_sep(a.0, b.0), us.split_first()) {
@@ -980,11 +1018,11 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
     }
 
     /// `ApartAll`.
-    fn apart_all(&mut self, s: &State, uses: &[(RPlace, Mode)], us: &[Tm]) -> Chk<()> {
+    fn apart_all(&mut self, s: &State, uses: &[Use], us: &[Tm]) -> Chk<()> {
         let mut us = us;
         for (i, a) in uses.iter().enumerate() {
-            let later = uses[i + 1..].iter().map(|b| (&b.0, b.1));
-            us = self.apart_from(s, (&a.0, a.1), later, us)?;
+            let later = uses[i + 1..].iter().map(Use::parts);
+            us = self.apart_from(s, a.parts(), later, us)?;
         }
         need!(
             us.is_empty(),
@@ -1118,6 +1156,12 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         ts: &[Tm],
     ) -> Chk<()> {
         let k = self.k;
+        need!(
+            cs.iter()
+                .all(|t| k.type_level_ok(self.st, &s.logic, t, false)),
+            Rule::LevelCheck,
+            "a hidden type must be ordinary"
+        );
         need!(
             super::any::in_any(&[], binders)
                 .iter()
@@ -1302,17 +1346,47 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         }
     }
 
-    /// `Writes`.
     /// `Writes`: a write through a payload a `case` fixed first sets the
-    /// place to the arm's value of it.
+    /// place to the arm's value of it, and one in a side of a `Merged` leaves
+    /// nothing known of the other (`core.check.merged`).
     fn writes(&mut self, s: State, p: &RPlace, c: Content) -> Chk<State> {
-        match s.payload_under(p) {
-            None => self.writes_here(s, p, c),
+        let mut s = match s.payload_under(p) {
+            None => self.writes_here(s, p, c)?,
             Some((q, value)) => {
                 let s0 = self.writes_here(s, &q, Content::Whole(value))?;
-                self.writes_here(s0, p, c)
+                self.writes_here(s0, p, c)?
+            }
+        };
+        for i in 0..p.path.len() {
+            if let RProj::Field(f) = &p.path[i]
+                && let Some(g) = other_side(f)
+            {
+                s = self.unknown(s, p, i, g)?;
             }
         }
+        Ok(s)
+    }
+
+    /// `Unknown`: gives the side `g`, beside the step `i` of the path of `p`,
+    /// a content of which nothing is known.
+    fn unknown(&mut self, s: State, p: &RPlace, i: usize, g: &str) -> Chk<State> {
+        let mut path = p.path[..i].to_vec();
+        path.push(RProj::Field(g.into()));
+        let Root::Loc(x) = &p.root else {
+            fail!(Rule::CheckMerged, "a side of a static")
+        };
+        let mut ty = match s.lookup(x) {
+            Some(l) => l.ty.clone(),
+            None => fail!(Rule::Ctx, "no local {x}"),
+        };
+        for j in &path {
+            ty = self.step_ty(&ty, j);
+        }
+        let w = self.fresh(&s)?;
+        let s = s.add_logic([(w.clone(), self.k.snap(self.st, &ty))]);
+        let root = p.root.clone();
+        let content = Content::Whole(var(self.st, &w));
+        self.writes_here(s, &RPlace { root, path }, content)
     }
 
     fn writes_here(&mut self, mut s: State, p: &RPlace, c: Content) -> Chk<State> {
@@ -1379,10 +1453,29 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             Rule::CheckCall,
             "the number of type arguments differs"
         );
+        let own = match &f.callee {
+            Callee::Member { args, .. } => &args[..],
+            Callee::Fn { .. } => &[],
+        };
+        need!(
+            own.iter()
+                .chain(&f.types)
+                .all(|t| !self.k.lent_only(self.st, t)),
+            Rule::CheckMerged,
+            "a type that is only lent is given for a type parameter"
+        );
         need!(
             super::kinds_match(type_params, &f.types),
             Rule::CheckConst,
             "a const argument stands for a type, or a type for a const argument"
+        );
+        need!(
+            self.k.levels_ok(self.st, l, type_params, &f.types)
+                && f.evidence
+                    .iter()
+                    .all(|e| self.k.evidence_levels_ok(self.st, e)),
+            Rule::LevelCheck,
+            "a type argument has the wrong level"
         );
         need!(
             self.k.member_bounds(self.st, f),
@@ -1756,9 +1849,14 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 };
                 need!(k.copy(self.st, &t), Rule::CheckCopy, "the type is not Copy");
                 need!(
-                    !t.unsized_(),
+                    !k.is_unsized(self.st, &t),
                     Rule::CtxUnsized,
                     "an unsized place is not copied"
+                );
+                need!(
+                    !k.lent_only(self.st, &t),
+                    Rule::CheckMerged,
+                    "a place that is only lent is not copied"
                 );
                 need!(
                     self.can_read(&s, &rp),
@@ -1774,9 +1872,14 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 };
                 need!(!k.copy(self.st, &t), Rule::CheckMove, "the type is Copy");
                 need!(
-                    !t.unsized_(),
+                    !k.is_unsized(self.st, &t),
                     Rule::CtxUnsized,
                     "an unsized place is not moved"
+                );
+                need!(
+                    !k.lent_only(self.st, &t),
+                    Rule::CheckMerged,
+                    "a place that is only lent is not moved"
                 );
                 need!(
                     !t.is_logical(),
@@ -1852,6 +1955,13 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 let FnResult::Owned { ty: r } = &sig.ret else {
                     fail!(Rule::CheckFnAddress, "the function yields places")
                 };
+                // the pointer's type has no place for them, and C passes none
+                let mut inputs = sig.params.iter().map(|q| &q.1.1);
+                need!(
+                    !(sig.c_abi && inputs.any(|t| foreign_right(k.program, t))),
+                    Rule::CheckFnAddress,
+                    "the function needs a right"
+                );
                 let target = Target {
                     callee: super::Callee::Fn {
                         g: g.clone().into(),
@@ -1868,14 +1978,11 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     .map(|q| k.subst_ty(self.st, &inst, &q.1.1))
                     .collect();
                 let ret = Box::new(k.subst_ty(self.st, &inst, r));
+                let modes = sig.params.iter().map(|q| q.1.0).collect();
                 let t = if sig.c_abi {
-                    Ty::ExternFn { params, ret }
+                    Ty::ExternFn { modes, params, ret }
                 } else {
-                    Ty::FnPtr {
-                        modes: sig.params.iter().map(|q| q.1.0).collect(),
-                        params,
-                        ret,
-                    }
+                    Ty::FnPtr { modes, params, ret }
                 };
                 Ok((t, k.fn_addr(self.st, g), s))
             }
@@ -1941,7 +2048,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         args: &[Arg],
         params: &[(String, (Mode, Ty))],
         mut inst: Inst,
-    ) -> Chk<(State, Inst, Writes, Uses, Uses)> {
+    ) -> Chk<(State, Inst, Writes, Vec<Use>, Uses)> {
         let k = self.k;
         let mut ws = vec![];
         let mut used = vec![];
@@ -1962,7 +2069,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         format!("the argument for {x} has another type")
                     })?;
                     inst = inst.bind(x, v);
-                    used.extend(u);
+                    used.extend(u.into_iter().map(Use::from));
                 }
                 (Some(Arg::Shr { p: place }), Some((x, (Mode::Shr, p)))) => {
                     let (rp, t, c) = self.place(&s, place)?;
@@ -1984,7 +2091,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         format!("the argument for {x} has another type")
                     })?;
                     inst = inst.bind(x, v);
-                    used.push((rp.clone(), Mode::Shr));
+                    used.push(Use::from((rp.clone(), Mode::Shr)));
                     held.push((rp, Mode::Shr));
                 }
                 (Some(Arg::Mut { p: place }), Some((x, (Mode::Mut, p)))) => {
@@ -2013,7 +2120,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     let last = self.lent_final(&lent, new);
                     inst = inst.bind(x, v).bind(&final_name(x), last);
                     ws.push((lent.place, new));
-                    used.push((rp.clone(), Mode::Mut));
+                    used.push(Use::from((rp.clone(), Mode::Mut)));
                     held.push((rp, Mode::Mut));
                 }
                 (Some(Arg::Group { ps, shape, proofs }), Some((x, (Mode::Shr, p)))) => {
@@ -2025,7 +2132,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     let w = k.subst_ty(self.st, &inst, p);
                     let v = self.grouped(&s, x, &g, &w)?;
                     inst = inst.bind(x, v);
-                    used.extend(parts.iter().map(|e| (e.0.clone(), Mode::Shr)));
+                    used.extend(parts.iter().map(|e| Use::from((e.0.clone(), Mode::Shr))));
                     held.extend(parts.into_iter().map(|e| (e.0, Mode::Shr)));
                 }
                 (Some(Arg::Shrs { ps: places }), Some((x, (Mode::Shr, p)))) => {
@@ -2037,48 +2144,106 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     })?;
                     let v = k.tuple(self.st, &t, parts.iter().map(|e| e.2).collect());
                     inst = inst.bind(x, v);
-                    used.extend(parts.iter().map(|e| (e.0.clone(), Mode::Shr)));
+                    used.extend(parts.iter().map(|e| Use::from((e.0.clone(), Mode::Shr))));
                     held.extend(parts.into_iter().map(|e| (e.0, Mode::Shr)));
                 }
-                (Some(Arg::Muts { ps: places }), Some((x, (Mode::Mut, p)))) => {
+                (Some(Arg::Muts { ps: places, shape }), Some((x, (Mode::Mut, p)))) => {
                     let parts = self.parts(&s, x, places, true)?;
-                    let t = Ty::tuple(parts.iter().map(|e| e.1.clone()).collect());
+                    let shape = super::mut_shape(places.len(), shape);
+                    let given = parts.iter().map(|e| (e.1.clone(), e.2));
+                    let (Some((t, v)), Some(paths)) = (
+                        self.lent_tuple(&shape, given),
+                        super::group_paths(places.len(), &shape),
+                    ) else {
+                        fail!(Rule::CheckPlaceTuple, "invalid shape of a tuple of places")
+                    };
                     let w = k.subst_ty(self.st, &inst, p);
                     self.require_type(&s.logic, &t, &w, Rule::CheckCall, || {
                         format!("the argument for {x} has another type")
                     })?;
-                    let v = k.tuple(self.st, &t, parts.iter().map(|e| e.2).collect());
                     let lents = places
                         .iter()
                         .zip(&parts)
                         .map(|(p, (rp, t, _))| self.lent(&s, p, rp.clone(), t.clone()))
                         .collect::<Chk<Vec<_>>>()?;
                     let fv = self.fresh(&s)?;
-                    let fresh = Ty::tuple(lents.iter().map(|l| l.ty.clone()).collect());
+                    let fresh = lents.iter().map(|l| l.ty.clone());
+                    let fresh = super::group_fold(&shape, fresh, |j, ts| self.lent_ty(j, ts))
+                        .expect("the parts have this shape");
                     s = s.add_logic([(fv.clone(), k.snap(self.st, &fresh))]);
                     let new = var(self.st, &fv);
-                    let news: Vec<Tm> = (0..lents.len())
-                        .map(|i| k.part(self.st, &new, &RProj::Field(i.to_string())))
-                        .collect();
+                    let mut news = Vec::with_capacity(paths.len());
+                    for path in &paths {
+                        news.push(
+                            path.iter()
+                                .fold(new, |t, f| k.part(self.st, &t, &RProj::Field(f.clone()))),
+                        );
+                    }
                     // the fresh tuple itself, unless a part covers an array
-                    // (`lentTuple`)
+                    // (`lentFinal`)
                     let last = if lents.iter().any(|l| l.whole.is_some()) {
-                        let parts = lents.iter().zip(&news);
-                        let parts = parts.map(|(l, v)| self.lent_final(l, *v)).collect();
-                        k.tuple(self.st, &t, parts)
+                        let holds: Vec<(Ty, Tm)> = lents
+                            .iter()
+                            .zip(&parts)
+                            .zip(&news)
+                            .map(|((l, e), v)| (e.1.clone(), self.lent_final(l, *v)))
+                            .collect();
+                        self.lent_tuple(&shape, holds)
+                            .expect("the parts have this shape")
+                            .1
                     } else {
                         new
                     };
                     inst = inst.bind(x, v).bind(&final_name(x), last);
                     ws.extend(lents.into_iter().map(|l| l.place).zip(news));
-                    for (rp, _, _) in parts {
-                        used.push((rp.clone(), Mode::Mut));
+                    for ((rp, _, _), mut way) in parts.into_iter().zip(paths) {
+                        way.insert(0, x.clone());
+                        used.push(Use {
+                            place: rp.clone(),
+                            mode: Mode::Mut,
+                            way,
+                        });
                         held.push((rp, Mode::Mut));
                     }
                 }
                 _ => fail!(Rule::CheckCall, "the arguments do not match the parameters"),
             }
         }
+    }
+
+    /// The type of what a step of a shape joins, given the types of its
+    /// parts (`lentTy`).
+    fn lent_ty(&self, join: Join, parts: Vec<Ty>) -> Option<Ty> {
+        match join {
+            Join::Place => None,
+            Join::Tuple(_) => Some(Ty::tuple(parts)),
+            Join::Merged => self.k.merged_of(parts),
+        }
+    }
+
+    /// The type and the content of a tuple or a `Merged` of places of the
+    /// shape `shape`, given those of its parts (`lentTuple`).
+    fn lent_tuple(
+        &mut self,
+        shape: &[Join],
+        parts: impl IntoIterator<Item = (Ty, Tm)>,
+    ) -> Option<(Ty, Tm)> {
+        super::group_fold(shape, parts, |join, parts| {
+            let (tys, values): (Vec<_>, Vec<_>) = parts.into_iter().unzip();
+            let t = self.lent_ty(join, tys)?;
+            let v = match <[Tm; 2]>::try_from(values) {
+                Ok(sides) if join == Join::Merged => self.merged(&t, sides),
+                Ok(values) => self.k.tuple(self.st, &t, values.into()),
+                Err(values) => self.k.tuple(self.st, &t, values),
+            };
+            Some((t, v))
+        })
+    }
+
+    /// A value of the `Merged` type `t`, given those of its sides.
+    fn merged(&mut self, t: &Ty, [left, right]: [Tm; 2]) -> Tm {
+        let sides = [(LEFT_SIDE.into(), left), (RIGHT_SIDE.into(), right)];
+        self.k.struct_(self.st, t, &sides)
     }
 
     /// How the place `p`, resolved to `rp` of type `ty`, is written after a
@@ -2143,6 +2308,21 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             }
             super::Grouped::Node { parts, proofs } => (parts, *proofs),
         };
+        if let Some([a, b]) = k.sides_of(self.st, u) {
+            let [g, h] = &parts[..] else {
+                fail!(
+                    Rule::CheckMerged,
+                    "the argument for {x} does not give the two sides"
+                )
+            };
+            need!(
+                given.is_empty(),
+                Rule::CheckMerged,
+                "proofs are passed for {x}, which has none"
+            );
+            let sides = [self.grouped(s, x, g, &a)?, self.grouped(s, x, h, &b)?];
+            return Ok(self.merged(u, sides));
+        }
         let t = k.norm_ty(self.st, u);
         let (Ty::Tuple { elems, proofs }, Some(fs)) = (&t, k.fields_of(self.st, &t)) else {
             fail!(Rule::CheckCall, "the argument for {x} has another type")
@@ -2313,6 +2493,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         let Some(fs) = self.k.sig(self.st, &f.callee, &f.evidence) else {
             return Err(no_sig(&f.callee));
         };
+        let fs = fs.called();
         let f = &self.target_here(&s, &fs, f)?;
         need!(
             fs.intrinsic != Some(super::Intrinsic::Drop)
@@ -2936,6 +3117,11 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         logic.extend(shape_vars);
         logic.extend(params.iter().cloned());
         let at = self.at_listed(base.clone(), listed)?;
+        need!(
+            at.logic.len() == base.logic.len(),
+            Rule::CheckMerged,
+            "a side of a `Merged` is listed apart from the other"
+        );
         Ok(State {
             locals: at
                 .locals
@@ -3195,7 +3381,8 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             }
             RVal::CallPtr { o, args } => {
                 let (t, _, s1) = self.operand(s, o)?;
-                let Ty::FnPtr { modes, params, ret } = t else {
+                let (Ty::FnPtr { modes, params, ret } | Ty::ExternFn { modes, params, ret }) = t
+                else {
                     fail!(
                         Rule::CheckCallPointer,
                         "the operand is not a function pointer"
@@ -3226,6 +3413,11 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     ty,
                     "the struct is sealed: it is built only in its own module",
                 )?;
+                need!(
+                    !k.lent_only(self.st, ty),
+                    Rule::CheckMerged,
+                    "a type that is only lent has no values"
+                );
                 need!(
                     fs.iter()
                         .filter(|e| !e.1.is_logical())
@@ -3519,7 +3711,11 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         &c,
                     ));
                 };
-                need!(!t.unsized_(), Rule::CheckReplace, "the place is unsized");
+                need!(
+                    !k.is_unsized(self.st, &t),
+                    Rule::CheckReplace,
+                    "the place is unsized"
+                );
                 need!(
                     !t.is_logical(),
                     Rule::CheckReplace,
@@ -3950,10 +4146,17 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 // (`values.open.owned`)
                 self.k.plain(self.st, t)
                     || (!*ob
-                        && !self.k.has_drop_impl(t)
+                        && !self.k.has_drop_impl(self.st, t)
                         && fs.iter().all(|e| self.discardable(&e.1, &e.2)))
             }
         }
+    }
+
+    /// `MayTakeApart`.
+    fn may_take_apart(&mut self, sig: &FnSig, o: &Operand, t: &Ty) -> bool {
+        !self.k.has_drop_impl(self.st, t)
+            || sig.drop_def
+                && matches!((sig.params.first(), o), (Some((x, _)), Operand::Move { p: Place::Loc { x: y } }) if x == y)
     }
 
     /// `DropSelf`.
@@ -3964,12 +4167,12 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         let Some((x, _)) = sig.params.first() else {
             return false;
         };
-        match s.lookup(x).map(|l| &l.content) {
-            Some(Content::Whole(_)) => true,
-            Some(Content::Opened(fs, _)) => fs.iter().all(|e| match &e.2 {
-                Content::Moved => true,
-                Content::Whole(_) => self.k.plain(self.st, &e.1) || self.k.droppable(self.st, &e.1),
-                Content::Opened(..) | Content::AnyOpen(..) => false,
+        match s.lookup(x).map(|l| (&l.ty, &l.content)) {
+            Some((_, Content::Moved)) => true,
+            Some((t, Content::Whole(_))) => self.k.parts_discard(self.st, t),
+            Some((_, Content::Opened(fs, _))) => fs.iter().all(|e| {
+                self.discardable(&e.1, &e.2)
+                    || matches!(e.2, Content::Whole(_)) && self.k.droppable(self.st, &e.1)
             }),
             _ => false,
         }
@@ -4063,9 +4266,12 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         Err(if owed(c) { e.because(Cause::NoDrop) } else { e })
     }
 
-    fn locals_let_go(&mut self, s: &State, rule: Rule) -> Chk<()> {
-        for (_, l) in &s.locals {
-            if l.access == Access::Owned {
+    /// Each local that is owned is moved out or may be left, except, where a
+    /// function returns a `value`, the `self` of a `drop`, whose own rule
+    /// says how it ends.
+    fn locals_let_go(&mut self, value: Option<&FnSig>, s: &State, rule: Rule) -> Chk<()> {
+        for (x, l) in &s.locals {
+            if l.access == Access::Owned && !value.is_some_and(|sig| sig.drops_self(x)) {
                 self.let_go(&l.ty, &l.content, rule, "a local")?;
             }
         }
@@ -4080,6 +4286,19 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
     pub fn check_stmt(&mut self, sig: &FnSig, j: Joins<'_>, s: State, st: &Stmt) -> Chk<()> {
         let (mut s, mut st, mut n) = (s, st, 0u32);
         loop {
+            {
+                let mut ok = true;
+                super::consts::written_here(st, &mut |w| {
+                    if let super::consts::Written::Ty(t) = w {
+                        ok = ok && self.k.type_levels_in(self.st, t, &s.logic);
+                    }
+                });
+                need!(
+                    ok,
+                    Rule::LevelCheck,
+                    "an argument of a type has the wrong level"
+                );
+            }
             match self.step(sig, j, s, st) {
                 Ok(Some((s1, rest))) => (s, st, n) = (s1, rest, n + 1),
                 Ok(None) => return Ok(()),
@@ -4157,9 +4376,14 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     "the name {x} is not fresh"
                 );
                 need!(
-                    !ty.unsized_(),
+                    !k.is_unsized(self.st, ty),
                     Rule::CtxUnsized,
                     "a local of an unsized type"
+                );
+                need!(
+                    !k.lent_only(self.st, ty),
+                    Rule::CheckMerged,
+                    "a local of a type that is only lent"
                 );
                 let s = s.add_local(
                     x.clone(),
@@ -4229,6 +4453,11 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 };
                 self.unsealed(&t, OPENED_SEALED)
                     .map_err(|e| e.because(Cause::SealedOpen))?;
+                need!(
+                    !k.lent_only(self.st, &t),
+                    Rule::CheckMerged,
+                    "a place that is only lent is not opened"
+                );
                 if !self.can_write(&s, &rp) {
                     let error =
                         CoreError::new(Rule::CheckHold, "the place is held, or is not exclusive");
@@ -4493,6 +4722,11 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     "the arms are not the variants"
                 );
                 need!(!s.has_name(h), Rule::CheckCase, "the name {h} is not fresh");
+                need!(
+                    self.may_take_apart(sig, o, &t) || arms.iter().all(|a| a.1.0.is_none()),
+                    Rule::CheckCase,
+                    "a value with a `drop` of its own is taken apart"
+                );
                 let e = k.enum_at(self.st, &t);
                 for (i, (variant, (binds, body))) in arms.iter().enumerate() {
                     let Some(us) = lookup(&vs, variant.as_str()) else {
@@ -4777,7 +5011,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     Rule::AnyExit,
                     "a trait value is still open at a return; pack it first"
                 );
-                self.locals_let_go(&s1, Rule::CheckReturn)?;
+                self.locals_let_go(Some(sig), &s1, Rule::CheckReturn)?;
                 need!(
                     self.drop_self(sig, &s1),
                     Rule::CheckDropDef,
@@ -4818,7 +5052,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     Rule::AnyExit,
                     "an owned trait value is still open at a return; pack it first"
                 );
-                self.locals_let_go(&s, Rule::CheckReturn)?;
+                self.locals_let_go(None, &s, Rule::CheckReturn)?;
                 let fvs = self.fresh_names(&s, cs.len())?;
                 let s0 = s.clone().add_logic(
                     fvs.iter()
@@ -4988,7 +5222,12 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     Rule::CheckHold,
                     "a &mut hold of a place that is not exclusive"
                 );
-                let left = self.apart_from(&s, (&rp, mode_of(*exclusive)), s.held(), apart)?;
+                let left = self.apart_from(
+                    &s,
+                    (&rp, mode_of(*exclusive), &[]),
+                    s.held().map(|(p, m)| (p, m, &[][..])),
+                    apart,
+                )?;
                 need!(
                     left.is_empty(),
                     Rule::CheckApart,
@@ -5284,11 +5523,11 @@ fn check_pass<'k>(
     body: &Stmt,
     search: Option<&'k dyn Search>,
 ) -> Chk<BodyResult> {
+    let entry = entry_state(k, st, sig);
     if sig.erased {
         erase::erased_sig(k, st, sig)?;
         erase::erased_body(k, st, body)?;
     }
-    let entry = entry_state(k, st, sig);
     let logic = entry.logic.clone();
     let mut c = Checker::new(k, st);
     c.module = sig.module.clone();
@@ -5356,12 +5595,13 @@ fn entry_state(k: &Kernel<'_>, st: &mut Store, sig: &FnSig) -> State {
         locals: sig
             .params
             .iter()
-            .map(|q| {
+            .enumerate()
+            .map(|(i, q)| {
                 (
                     q.0.clone(),
                     Local {
                         ty: q.1.1.clone(),
-                        access: match q.1.0 {
+                        access: match sig.called_mode(i) {
                             Mode::Val => Access::Owned,
                             Mode::Shr => Access::Lent(false),
                             Mode::Mut => Access::Lent(true),
@@ -5462,6 +5702,39 @@ fn traits_ok(k: &Kernel<'_>, st: &mut Store, base: Option<&Program>) -> Chk<()> 
 /// A default body is a function over `Self: I` and the trait's parameters,
 /// then the member's own, with the member's signature.
 fn trait_defaults_ok(k: &Kernel<'_>, st: &mut Store, t: &super::TraitDecl) -> Chk<()> {
+    {
+        need!(
+            t.param_decls.is_empty() || t.param_decls.iter().map(|p| &p.name).eq(&t.params),
+            Rule::CheckTrait,
+            "inconsistent parameter declarations in {}",
+            t.name
+        );
+        need!(
+            t.marked_params
+                .iter()
+                .all(|n| n == "Self" || t.params.contains(n))
+                && t.marked_assocs.iter().all(|n| t.assocs.contains(n)),
+            Rule::Level,
+            "unknown type marked in {}",
+            t.name
+        );
+        let lead = super::kernel::lead(st, t);
+        k.declaration_levels(st, &t.name, &lead, [])?;
+        for (m, sig) in &t.members {
+            need!(
+                !sig.type_params.iter().any(|p| p.any_level),
+                Rule::Level,
+                "a member cannot introduce a level parameter"
+            );
+            signature_levels(
+                k,
+                st,
+                m,
+                &[lead.as_slice(), sig.type_params.as_slice()].concat(),
+                sig,
+            )?;
+        }
+    }
     need!(
         t.maybe_linear_assocs.iter().all(|n| t.assocs.contains(n)),
         Rule::CheckTrait,
@@ -5484,6 +5757,12 @@ fn trait_defaults_ok(k: &Kernel<'_>, st: &mut Store, t: &super::TraitDecl) -> Ch
         t.copy_assocs.iter().all(|n| t.assocs.contains(n)),
         Rule::CheckTrait,
         "unknown associated type marked Copy in {}",
+        t.name
+    );
+    need!(
+        t.lent_assocs.iter().all(|n| t.assocs.contains(n)),
+        Rule::CheckTrait,
+        "an associated type lent by a member is not that of {}",
         t.name
     );
     for (m, f) in &t.defaults {
@@ -5621,6 +5900,16 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, i: &super::Impl) -> Chk<()> {
         let Some(t) = declared(&p.traits, &i.r#trait) else {
             fail!(Rule::CheckTrait, "no trait {}", i.r#trait)
         };
+        {
+            let under=k.scoped(i.type_params.clone());
+            k.declaration_levels(st,&i.name,&i.type_params,std::iter::once(&i.ty).chain(&i.args).chain(i.assoc_tys.iter().map(|(_,t)|t)))?;
+            let lead=super::kernel::lead(st,t);
+            let head:Vec<_>=std::iter::once(i.ty.clone()).chain(i.args.iter().cloned()).collect();
+            need!(under.levels_ok(st,&i.indices,&lead,&head), Rule::LevelCheck,"the implementation has an argument of the wrong level");
+            for (n,u) in &i.assoc_tys {
+                need!(under.type_level_ok(st,&i.indices,u,t.marked_assocs.contains(n)),Rule::LevelCheck,"the associated type has the wrong level");
+            }
+        }
         let vars: Vec<Name> = i
             .type_params
             .iter()
@@ -5769,6 +6058,23 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, i: &super::Impl) -> Chk<()> {
                 q.name
             );
         }
+        let mut types = vec![(Name::new("Self"), i.ty.clone())];
+        types.extend(t.params.iter().cloned().zip(i.args.iter().cloned()));
+        // Substitute the trait's indices together with its type variables.
+        // An implementation index may shadow a name in the trait.
+        let mut terms = super::kernel::index_names(&t.indices, &i.trait_indices);
+        if !i.argument_evidence.is_empty() {
+            let asked = super::kernel::Asked::by(|note| {for p in &t.param_decls {for b in &p.bounds { for x in &b.indices { x.any_var(st,note); } for t in b.args.iter().chain(b.bindings.iter().map(|(_,t)|t)) { t.any_term_var(st,note); } }}}); terms.extend(under.type_model_terms(st, &types, &[], &asked));
+        }
+        let mut proofs = i.argument_evidence.iter();
+        for (param, arg) in t.param_decls.iter().zip(&i.args) {
+            for bound in &param.bounds {
+                let goal = bound.subst_all(st, &types, &terms);
+                need!(proofs.next().is_some_and(|e| under.proves_bound(st,e,arg,&goal)),
+                    Rule::CheckEvidence, "unproved argument bound of {}", i.r#trait);
+            }
+        }
+        need!(proofs.next().is_none(), Rule::CheckEvidence, "extra trait argument evidence");
         for n in &t.assocs {
             let Some(value) = lookup(&i.assoc_tys, n.as_str()) else {
                 fail!(
@@ -5792,6 +6098,11 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, i: &super::Impl) -> Chk<()> {
                 Rule::CheckTrait,
                 "the associated type {}::{n} requires Copy", i.r#trait
             );
+            need!(
+                t.lent_assocs.contains(n) || !under.lent_only(st, value),
+                Rule::CheckMerged,
+                "the associated type {n} is only lent, and the trait does not declare it so"
+            );
             let reqs = under.impls().assoc_requirements(st, t, n, &i.ty, &i.args, &i.trait_indices);
             let evs = lookup(&i.assoc_evidence, n.as_str()).map(|v| v.as_slice()).unwrap_or(&[]);
             need!(
@@ -5812,7 +6123,7 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, i: &super::Impl) -> Chk<()> {
             // an associated type with logical parameters is a function of
             // them
             let own = super::kernel::self_ev(st, i);
-            let assocs = t
+            let assocs:Vec<_> = t
                 .assocs
                 .iter()
                 .map(|n| {
@@ -5834,7 +6145,7 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, i: &super::Impl) -> Chk<()> {
                     as_.iter().rev().fold(m, |body, d| mk::lam(st, *d, body))
                 })
                 .collect();
-            let args = i.args.iter().map(|u| under.model_image(st, u)).collect();
+            let args:Vec<_> = i.args.iter().map(|u| under.model_image(st, u)).collect();
             let mut dicts = vec![];
             // each supertrait dictionary the interface takes is the one its
             // evidence gives, followed from the trait's own supertraits
@@ -5851,7 +6162,12 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, i: &super::Impl) -> Chk<()> {
                 dicts.push(w);
             }
             let me = under.model_image(st, &i.ty);
-            let want = super::kernel::dict_ty(st, t, me, args, assocs, dicts);
+            let models:Vec<_>=std::iter::once(me).chain(args).chain(assocs).collect();
+            let Some(interface)=under.interface_at(st,t,&models,&i.indices) else {
+                fail!(Rule::LevelCheck,"the trait's interface has the wrong levels");
+            };
+            let want = mk::apps(st,interface,models.into_iter().chain(dicts));
+
             let mut scope = under.scope_context(st).to_vec();
             scope.extend(i.indices.iter().cloned());
             if under
@@ -5902,6 +6218,7 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, i: &super::Impl) -> Chk<()> {
             // parameters; the member's own parameters by their bounds
             // (`core.check.evidence`)
             let mut evs = vec![(Name::new("Self"), vec![super::kernel::self_ev(st, i)])];
+            evs.extend(super::kernel::evidence_for(&t.param_decls, &i.argument_evidence));
             evs.extend(msig.type_params.iter().zip(&fs.type_params).map(|(u, v)| {
                 (u.name, super::kernel::bound_evs(v))
             }));
@@ -6536,8 +6853,8 @@ pub fn intrinsic_ok(
 /// on a `bool` (`Kernel.primValue`, `core.check.prim`): the value of the
 /// result of a primitive operation where the logic states one. A proved
 /// `+`, `*` or `<<` on unsigned operands gives the snapshot of its exact
-/// result `e`, whose fit `e <= 2^W - 1` comes from the proof parameter
-/// through `Nat.ble.complete` and `Nat.ble.sound`.
+/// result `e`, whose fit `e <= 2^W - 1` comes from the proof parameter,
+/// `e + 1 <= 2^W`, through `Nat.le_of_succ_le_succ'`.
 ///
 /// A shift is stated with the prelude's `pow2`, as `x * pow2 n` and
 /// `x / pow2 n`.
@@ -6592,25 +6909,17 @@ fn prim_value_tree(
         ArithOp as A, CmpOp as C, Intrinsic as I, OpMode::Overflowing, OpMode::Proved,
         OpMode::Wrapping,
     };
+    // `x + 1 <= m + 1` from `pf : x <= m`, and back. The kernel computes
+    // `m + 1` for a numeral `m`.
+    let raised = |x: TT, m: u128, pf: TT| apps(c("Nat.succ_le_succ'", &[]), [x, nat(m), pf]);
+    let lowered = |x: TT, m: u128, pf: TT| apps(c("Nat.le_of_succ_le_succ'", &[]), [x, nat(m), pf]);
     // The value `e` of a `W`-bit unsigned result, from `pf : e + 1 <= 2^W`,
     // `e` bound once by a `let` (its fit mentions it twice more): `pf` has
     // no loose bound variables.
     let fitting = |w: u32, e: TT, pf: TT| -> Option<TT> {
         let (domain, range) = super::kernel::int_parts(w, false).ok()?;
-        let lim = pow2(w);
-        let below = nat(u128::MAX >> (128 - w.min(128)));
         let e0 = TT::Bound { i: 0 };
-        let fits = apps(
-            c("Nat.ble.sound", &[]),
-            [
-                e0.clone(),
-                below,
-                apps(
-                    c("Nat.ble.complete", &[]),
-                    [app(c("Nat.succ", &[]), e0.clone()), lim, pf],
-                ),
-            ],
-        );
+        let fits = lowered(e0.clone(), u128::MAX >> (128 - w.min(128)), pf);
         Some(TT::LetE {
             ty: Arc::new(c("Nat", &[])),
             value: Arc::new(e),
@@ -6952,21 +7261,7 @@ fn prim_value_tree(
             }
             (false, false, Proved, [pf]) if wt < ws => exactly(wt, x, pf),
             (false, true, Proved, [pf]) if wt <= ws => {
-                let fits = apps(
-                    c("Nat.ble.sound", &[]),
-                    [
-                        x.clone(),
-                        nat(cap(wt, true)),
-                        apps(
-                            c("Nat.ble.complete", &[]),
-                            [
-                                app(c("Nat.succ", &[]), x.clone()),
-                                pow2(wt - 1),
-                                super::tree::var(pf),
-                            ],
-                        ),
-                    ],
-                );
+                let fits = lowered(x.clone(), cap(wt, true), super::tree::var(pf));
                 snap(wt, true, int_of_nat(x), fits)
             }
             (_, _, Wrapping, _) => wrapping(),
@@ -7290,25 +7585,12 @@ fn prim_value_tree(
         };
         let (domain, range) = super::kernel::int_parts(w, false).ok()?;
         let below = |v: &str| {
-            let m = int_model(w, false, v);
-            apps(
-                c("Nat.ble.sound", &[]),
-                [
-                    app(c("Nat.succ", &[]), m.clone()),
-                    pow2(w),
-                    apps(
-                        c("Nat.ble.complete", &[]),
-                        [
-                            m,
-                            nat(u128::MAX >> (128 - w.min(128))),
-                            apps(
-                                c("PSigma.snd", &[1, 0]),
-                                [embed(&domain), embed(&range), super::tree::var(v)],
-                            ),
-                        ],
-                    ),
-                ],
-            )
+            let snd = apps(
+                c("PSigma.snd", &[1, 0]),
+                [embed(&domain), embed(&range), super::tree::var(v)],
+            );
+            let max = u128::MAX >> (128 - w.min(128));
+            raised(int_model(w, false, v), max, snd)
         };
         let (x, y) = (int_model(w, false, a), int_model(w, false, b));
         let e = apps(c(f, &[]), [x.clone(), y.clone()]);
@@ -7498,16 +7780,10 @@ fn prim_value_tree(
                 ));
             }
             let lim = pow2(w);
-            let ones = nat(u128::MAX >> (128 - w.min(128)));
+            let max = u128::MAX >> (128 - w.min(128));
+            let ones = nat(max);
             let yes = apps(c("Eq.refl", &[1]), [c("Bool", &[]), c("Bool.true", &[])]);
-            let below = apps(
-                c("Nat.ble.sound", &[]),
-                [
-                    app(c("Nat.succ", &[]), x.clone()),
-                    lim.clone(),
-                    apps(c("Nat.ble.complete", &[]), [x.clone(), ones.clone(), snd]),
-                ],
-            );
+            let below = raised(x.clone(), max, snd);
             let e = apps(c("Nat.xor", &[]), [x.clone(), ones.clone()]);
             let pf = apps(
                 c("Nat.xor_lt", &[]),
@@ -7755,7 +8031,7 @@ fn bound_ok(p: &Program) -> Chk<()> {
 /// (`Kernel.isDisjunction`).
 fn is_disjunction(d: &crate::proof_kernel::Inductive) -> bool {
     use super::tree::{apps, bound, c, lower_under, pi};
-    let prop = || TT::Sort { u: 0 };
+    let prop = || TT::Sort { u: 0.into() };
     let over = |body| lower_under(&[], &pi(prop(), pi(prop(), body)));
     // under `p`, `q` and a proof of the side
     let side = |i| pi(bound(i), apps(c("Or", &[]), [bound(2), bound(1)]));
@@ -7772,6 +8048,37 @@ fn is_disjunction(d: &crate::proof_kernel::Inductive) -> bool {
 /// `perm.struct`: an unpack or destruct of a sealed struct outside its
 /// module.
 const OPENED_SEALED: &str = "the struct is sealed: its fields are opened only in its own module";
+
+/// Whether a struct has a field named like a side of a `Merged`.
+fn has_side(d: &super::StructDecl) -> bool {
+    d.fields.iter().any(|f| other_side(&f.0).is_some())
+}
+
+/// `core.check.merged`: `Merged` is one struct of two sides, with no cleanup
+/// of its own, and no other struct has fields of their names.
+fn merged_ok(p: &Program) -> Chk<()> {
+    let mut seen = false;
+    for d in &p.structs {
+        let side = |(name, ty): &(String, Ty), side: &str, q: &TyParam| {
+            name == side && matches!(ty, Ty::Param { name } if *name == q.name)
+        };
+        let ok = if d.merged {
+            let sides = match (&d.type_params[..], &d.fields[..]) {
+                ([a, b], [left, right]) => side(left, LEFT_SIDE, a) && side(right, RIGHT_SIDE, b),
+                _ => false,
+            };
+            let plain = !d.copy && !d.c_abi && d.drop.is_none() && d.own.is_none();
+            sides && plain && d.indices.is_empty() && !std::mem::replace(&mut seen, true)
+        } else {
+            !has_side(d)
+        };
+        if !ok {
+            let detail = "the sides of a `Merged` are its two fields, and those of no other struct";
+            return Err(CoreError::new(Rule::CheckMerged, detail).in_decl(&d.name));
+        }
+    }
+    Ok(())
+}
 
 /// `types.class.phantom`: a struct declared `Phantom` has only Phantom
 /// fields, under its own type parameters.
@@ -7813,6 +8120,25 @@ fn proof_indices_ok(k: &Kernel<'_>, st: &mut Store, d: &super::StructDecl) -> Ch
             let detail = format!("its parameter {x} is no proof");
             return Err(CoreError::new(Rule::TypeExact, detail).in_decl(&d.name));
         }
+    }
+    Ok(())
+}
+
+/// `layout.repr.tag`: a declared tag is an integer of at most 64 bits that
+/// counts the variants of an enum without parameters.
+fn enum_tag_ok(d: &EnumDecl) -> Chk<()> {
+    let Some(tag) = &d.tag else { return Ok(()) };
+    let counts = match tag {
+        Ty::Int { width, signed, .. } => {
+            matches!(width, 8 | 16 | 32 | 64)
+                && u128::try_from(d.variants.len())
+                    .is_ok_and(|n| n <= 1 << (width - u32::from(*signed)))
+        }
+        _ => false,
+    };
+    if !counts || d.variants.is_empty() || !d.type_params.is_empty() || d.union || d.phantom {
+        let detail = "a declared tag is an integer that numbers the variants of an enum";
+        return Err(CoreError::new(Rule::CheckForeign, detail).in_decl(&d.name));
     }
     Ok(())
 }
@@ -7862,26 +8188,51 @@ fn enum_cleanup_ok(d: &super::EnumDecl) -> Chk<()> {
 type Dropped<'p> = (
     &'p String,
     &'p Vec<super::TyParam>,
+    &'p [(String, super::LogicalTy)],
     &'p Option<String>,
+    bool,
     bool,
 );
 
 fn dropped_struct(d: &super::StructDecl) -> Dropped<'_> {
-    (&d.name, &d.type_params, &d.drop, d.plain)
+    (
+        &d.name,
+        &d.type_params,
+        &d.indices,
+        &d.drop,
+        d.plain,
+        d.derived_drop,
+    )
 }
 
 fn dropped_enum(d: &super::EnumDecl) -> Dropped<'_> {
-    (&d.name, &d.type_params, &d.drop, d.plain)
+    (
+        &d.name,
+        &d.type_params,
+        &[],
+        &d.drop,
+        d.plain,
+        d.derived_drop,
+    )
 }
 
 /// A `Drop` implementation's `drop` (`core.check.drop-def`): a function
-/// written `fn drop(self: &mut T)` for the type at its own parameters, with
-/// the same bounds, of a type declared with cleanup (`Kernel.Program.check`).
-fn drop_ok(functions: &Functions, (name, ps, drop, plain): Dropped<'_>) -> Chk<()> {
+/// written `fn drop(self: &mut T, ..)` for the type at its own parameters,
+/// the logical ones among them, with the same bounds, of a type declared with cleanup unless the
+/// implementation is derived. It borrows what it needs, and may ask `Drop` of a parameter marked `?Discard`
+/// (`values.drop.param`, `Kernel.Program.check`).
+fn drop_ok(
+    st: &mut Store,
+    p: &Program,
+    functions: &Functions,
+    (name, ps, indices, drop, plain, derived): Dropped<'_>,
+) -> Chk<()> {
     let Some(f) = drop else { return Ok(()) };
     let bad = |detail: &str| Err(CoreError::new(Rule::CheckDropDef, detail).in_decl(name));
-    if plain {
-        return bad("a type with a Drop implementation is declared with no cleanup");
+    if plain != derived {
+        return bad(
+            "a type is declared with cleanup of its own where its Drop implementation is not derived",
+        );
     }
     let Some(sig) = functions.ordinary_by_name(f).map(|r| r.sig) else {
         return bad("its drop is not a function of the program");
@@ -7889,26 +8240,39 @@ fn drop_ok(functions: &Functions, (name, ps, drop, plain): Dropped<'_>) -> Chk<(
     let this = Ty::Named {
         name: name.clone().into(),
         args: ps.iter().map(TyParam::arg).collect(),
-        indices: List::new(),
+        indices: indices.iter().map(|(x, _)| mk::var(st, x)).collect(),
         evidence: super::Evidence(ps.iter().flat_map(super::kernel::bound_evs).collect()),
     };
-    let unit =
-        matches!(&sig.ret, FnResult::Owned { ty: Ty::Tuple { elems, .. } } if elems.is_empty());
-    if &sig.type_params != ps {
+    let drops = super::kernel::drop_trait(p);
+    let same = |(q, p): (&super::TyParam, &super::TyParam)| {
+        let binder = |q: &super::TyParam| (q.r#const, q.maybe_linear, q.copy);
+        q.name == p.name
+            && binder(q) == binder(p)
+            && (q.any_level == p.any_level || (derived && p.any_level))
+            && q.bounds.starts_with(&p.bounds)
+            && (q.bounds[p.bounds.len()..].iter())
+                .all(|b| q.maybe_linear && drops.is_some_and(|t| t.name == b.r#trait))
+    };
+    if sig.type_params.len() != ps.len() || !sig.type_params.iter().zip(ps).all(same) {
         return bad(
             "its drop does not take the type's own type parameters, with the bounds the type declares",
         );
     }
+    if sig.generic != indices {
+        return bad("its drop does not take the type's own logical parameters");
+    }
     if !(sig.drop_def
         && sig.intrinsic.is_none()
         && !sig.erased
-        && sig.params.len() == 1
-        && sig.params.iter().all(|q| q.1 == (Mode::Mut, this.clone()))
+        && sig.params.first().is_some_and(|q| q.1 == (Mode::Mut, this))
+        && sig.params.iter().skip(1).all(|q| q.1.0 != Mode::Val)
         && sig.needs.is_empty()
         && sig.gives.is_empty()
-        && unit)
+        && matches!(sig.ret, FnResult::Owned { .. }))
     {
-        return bad("its drop is not written `fn drop(self: &mut Self)`");
+        return bad(
+            "its drop is not written `fn drop(self: &mut Self)`, with what it borrows after",
+        );
     }
     Ok(())
 }
@@ -7925,12 +8289,12 @@ fn params_ok(name: &str, params: &[super::TyParam]) -> Chk<()> {
     Ok(())
 }
 
-fn copy_decls_ok(p: &Program, functions: &Functions) -> Chk<()> {
+fn copy_decls_ok(st: &mut Store, p: &Program, functions: &Functions) -> Chk<()> {
     p.structs.iter().try_for_each(struct_cleanup_ok)?;
     p.enums.iter().try_for_each(enum_cleanup_ok)?;
     (p.structs.iter().map(dropped_struct))
         .chain(p.enums.iter().map(dropped_enum))
-        .try_for_each(|d| drop_ok(functions, d))?;
+        .try_for_each(|d| drop_ok(st, p, functions, d))?;
     // A permission record's functions have no type parameters.
     (p.structs.iter().map(|d| (d.name.as_str(), &d.type_params)))
         .chain(p.enums.iter().map(|d| (d.name.as_str(), &d.type_params)))
@@ -8307,7 +8671,7 @@ impl EnvironmentChanges {
         self.signatures.is_empty() && self.statics.is_empty() && !self.definitions
     }
 
-    fn affects(&self, job: &Body<'_>, reads: &Dependencies) -> bool {
+    fn affects(&self, job: &Body<'_>, reads: &Readers) -> bool {
         if self.definitions || (self.unchanged() && self.edited.is_empty()) {
             return self.definitions;
         }
@@ -8328,7 +8692,7 @@ struct Snapshot {
     // Body presence matters to primitive signatures and logical results
     // even when all declaration rows are identical.
     defined: std::sync::Arc<super::functions::Directory>,
-    reads: Dependencies,
+    reads: Readers,
     bodies: crate::intern::FxMap<String, super::SharedBody>,
     // Sparse. Store only solutions that escaped checking, keyed by
     // declaration name. Hole numbers and body positions are both local.
@@ -8344,6 +8708,7 @@ pub struct FillingSession<'lib, S> {
     search: S,
     passes: Passes,
     library: Option<&'lib super::kernel::LibraryKernel>,
+    elaborated: Option<CheckedLogicEnv>,
 }
 
 impl<'lib, S: Search> FillingSession<'lib, S> {
@@ -8353,7 +8718,23 @@ impl<'lib, S: Search> FillingSession<'lib, S> {
             search,
             passes: Passes::Two,
             library,
+            elaborated: None,
         }
+    }
+
+    /// Find now which rows of the last program name which. The first edit
+    /// that needs it would do it otherwise.
+    pub fn prepare(&mut self, st: &mut Store) {
+        if let Some(library) = self.library {
+            self.session.prepare(st, library);
+        }
+    }
+
+    /// The logic that elaborating the next revision left
+    /// ([`super::kernel::Admission::logic`]). What it has checked is not
+    /// checked again, if the program declares the same.
+    pub fn start_from(&mut self, logic: Option<CheckedLogicEnv>) {
+        self.elaborated = logic;
     }
 
     /// Check each body in as many passes, instead of two.
@@ -8379,6 +8760,7 @@ impl<'lib, S: Search> FillingSession<'lib, S> {
         p: &mut Program,
         threads: usize,
     ) -> Chk<(usize, FunctionPositions)> {
+        let mut logic = self.elaborated.take();
         let filling = Filling {
             search: &self.search,
             passes: self.passes,
@@ -8390,7 +8772,7 @@ impl<'lib, S: Search> FillingSession<'lib, S> {
             self.library,
             threads,
             Some(&mut self.session),
-            None,
+            logic.is_some().then_some(&mut logic),
         )?;
         let session = &mut self.session;
         // The other bodies are those of the last revision, filled in.
@@ -8503,6 +8885,7 @@ impl Snapshot {
             statics: p.statics.clone(),
             bound: p.bound.clone(),
             reserved: p.reserved.clone(),
+            open: p.open.clone(),
             scope_trait: p.scope_trait.clone(),
             scope_trait_mut: p.scope_trait_mut.clone(),
             during_trait: p.during_trait.clone(),
@@ -8516,7 +8899,7 @@ impl Snapshot {
             environment,
             admission,
             defined,
-            reads: Dependencies::default(),
+            reads: Readers::default(),
             bodies,
             solutions: Default::default(),
         }
@@ -8568,6 +8951,7 @@ impl Snapshot {
                 scope_trait_mut,
                 during_trait,
                 during_trait_mut,
+                open,
                 one_thread,
             )
         });
@@ -8587,17 +8971,18 @@ impl Snapshot {
     }
 }
 
-/// Validate the complete type, including fields that erasure removes.
-/// The memo also rejects a by-value cycle without revisiting a subtree.
+/// A plain value of the C ABI (`foreign.value`). Validate the complete type,
+/// including fields that erasure removes. A pointer is an address and no
+/// right, so foreign code may pass one to anything. The memo also rejects a by-value cycle without revisiting a subtree.
 pub(super) fn foreign_value(
     p: &Program,
     t: &Ty,
     known: &mut std::collections::HashMap<String, bool>,
 ) -> bool {
     match t {
-        Ty::Int { width, .. } => matches!(width, 8 | 16 | 32 | 64 | 128),
+        Ty::Int { width, .. } => matches!(width, 8 | 16 | 32 | 64),
         Ty::Float { width } => matches!(width, 32 | 64),
-        Ty::Bool => true,
+        Ty::Bool | Ty::Char | Ty::Ptr { .. } | Ty::ExternFn { .. } => true,
         Ty::Named {
             name,
             args,
@@ -8608,14 +8993,21 @@ pub(super) fn foreign_value(
                 return *ok;
             }
             known.insert(name.to_string(), false);
-            let ok = declared(&p.structs, name).is_some_and(|s| {
+            // an `extern enum` (`foreign.value.enum`)
+            let tagged = |e: &&EnumDecl| e.tag.is_some();
+            let ok = declared(&p.enums, name).filter(tagged).is_some_and(|e| {
+                e.copy
+                    && e.variants
+                        .iter()
+                        .all(|(_, ts)| ts.iter().all(|t| foreign_value(p, t, known)))
+            }) || declared(&p.structs, name).is_some_and(|s| {
                 s.c_abi
                     && s.type_params.is_empty()
                     && s.indices.is_empty()
                     && s.copy
                     && s.plain
                     && !s.linear
-                    && s.drop.is_none()
+                    && (s.drop.is_none() || s.derived_drop)
                     && !s.fields.is_empty()
                     && s.fields.iter().all(|(_, t)| foreign_value(p, t, known))
             });
@@ -8626,11 +9018,169 @@ pub(super) fn foreign_value(
     }
 }
 
+/// A right that foreign code may lend (`foreign.roots`): a `Phantom` struct
+/// sealed by its module, as the roots are. It has no parameters and its
+/// fields hold only `()`, so having one claims nothing that a proof could use.
+fn foreign_right(p: &Program, t: &Ty) -> bool {
+    let Ty::Named {
+        name,
+        args,
+        indices,
+        ..
+    } = t
+    else {
+        return false;
+    };
+    args.is_empty()
+        && indices.is_empty()
+        && declared(&p.structs, name).is_some_and(|s| {
+            s.phantom
+                && s.sealed.is_some()
+                && s.type_params.is_empty()
+                && s.indices.is_empty()
+                && s.fields
+                    .iter()
+                    .all(|(_, t)| matches!(t, Ty::Tuple { elems, .. } if elems.is_empty()))
+        })
+}
+
+/// An object of which foreign code gets the address and no more
+/// (`foreign.object`, `foreign.callback.type`): what a type parameter stands
+/// for, a tuple, an array, or a declared struct or enum that is not `Phantom`
+/// and has no logical parameters. The type checker asks more where the header
+/// names the type.
+fn foreign_object(p: &Program, t: &Ty) -> bool {
+    match t {
+        Ty::Param { .. } | Ty::Tuple { .. } | Ty::Array { .. } => true,
+        Ty::Named { name, indices, .. } => match declared(&p.structs, name) {
+            Some(s) => s.foreign || indices.is_empty() && !s.phantom,
+            None => {
+                indices.is_empty()
+                    && declared(&p.enums, name).is_some_and(|e| !e.union && !e.phantom)
+            }
+        },
+        _ => false,
+    }
+}
+
+/// What crosses by value as the one pointer it holds (`foreign.own.cross`): the
+/// right to an object that foreign code made, or to a plain value of C, and a
+/// box of an object of Proverb or of a plain value.
+fn foreign_owner(p: &Program, t: &Ty, known: &mut std::collections::HashMap<String, bool>) -> bool {
+    let Ty::Named {
+        name,
+        args,
+        indices,
+        ..
+    } = t
+    else {
+        return false;
+    };
+    let row = |name: &str| declared(&p.structs, name);
+    let ([object, rest @ ..], Some(owner)) = (&args[..], row(name)) else {
+        return false;
+    };
+    if !indices.is_empty() {
+        return false;
+    }
+    let phantom = |name: &str| row(name).is_some_and(|s| s.phantom);
+    if owner.owns_object(phantom) {
+        return foreign_value(p, object, known)
+            || foreign_object(p, object)
+                && !matches!(object, Ty::Named { name, .. }
+                    if row(name).is_some_and(|s| s.foreign));
+    }
+    let Ty::Named { name: target, .. } = object else {
+        return false;
+    };
+    rest.is_empty()
+        && owner.owns_foreign()
+        && (row(target).is_some_and(|s| s.foreign) || foreign_value(p, object, known))
+}
+
+/// What crosses by value as one pointer, which may be null for an enum such as
+/// `Option`: one variant holds nothing, and the other an address or an owner
+/// (`foreign.value`, `foreign.own.cross`).
+fn foreign_pointer(
+    k: &Kernel<'_>,
+    st: &mut Store,
+    t: &Ty,
+    known: &mut std::collections::HashMap<String, bool>,
+) -> bool {
+    if foreign_owner(k.program, t, known) {
+        return true;
+    }
+    let Ty::Named { name, indices, .. } = t else {
+        return false;
+    };
+    // one with a tag of its own stores it always (`layout.repr.tag`)
+    let nullable = |e: &EnumDecl| e.tag.is_none();
+    if !indices.is_empty() || !declared(&k.program.enums, name).is_some_and(nullable) {
+        return false;
+    }
+    match k.variants(st, t).as_deref() {
+        Some([(_, a), (_, b)]) => match (&a[..], &b[..]) {
+            ([], [held]) | ([held], []) => {
+                matches!(held, Ty::Ptr { .. } | Ty::ExternFn { .. })
+                    || foreign_owner(k.program, held, known)
+            }
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+/// What foreign code gets as a struct of a tag and a union (`foreign.result`):
+/// an enum such as `Option` or `Result`. Every type argument is `()`, a plain
+/// value, one pointer, or such an enum again.
+fn foreign_tagged(
+    k: &Kernel<'_>,
+    st: &mut Store,
+    t: &Ty,
+    known: &mut std::collections::HashMap<String, bool>,
+) -> bool {
+    let Ty::Named {
+        name,
+        args,
+        indices,
+        ..
+    } = t
+    else {
+        return false;
+    };
+    indices.is_empty()
+        && declared(&k.program.enums, name).is_some_and(EnumDecl::is_tagged)
+        && args.iter().all(|t| {
+            matches!(t, Ty::Tuple { elems, .. } if elems.is_empty())
+                || foreign_value(k.program, t, known)
+                || foreign_pointer(k, st, t, known)
+                || foreign_tagged(k, st, t, known)
+        })
+}
+
+/// What a borrow that crosses may cover, in either direction
+/// (`foreign.borrow`, `foreign.borrow.result`).
+fn foreign_loan(
+    p: &Program,
+    exclusive: bool,
+    t: &Ty,
+    known: &mut std::collections::HashMap<String, bool>,
+) -> bool {
+    match t {
+        Ty::Slice { elem } => foreign_value(p, elem, known),
+        Ty::Str => !exclusive,
+        _ => foreign_value(p, t, known) || foreign_object(p, t),
+    }
+}
+
+/// `core.check.foreign`: foreign code gives plain values and borrows. The
+/// function has each right at most once, lent with `&` or its own. It gets a plain value, or a
+/// borrow of one place.
 fn check_foreign(k: &Kernel<'_>, st: &mut Store, sig: &FnSig) -> Chk<()> {
     need!(
-        sig.type_params.is_empty() && sig.generic.is_empty(),
+        sig.generic.is_empty() && !sig.type_params.iter().any(|q| q.r#const),
         Rule::CheckForeign,
-        "defined extern functions cannot have generic parameters"
+        "defined extern functions cannot have logical or const parameters"
     );
     need!(
         sig.needs.is_empty(),
@@ -8638,29 +9188,71 @@ fn check_foreign(k: &Kernel<'_>, st: &mut Store, sig: &FnSig) -> Chk<()> {
         "defined extern functions cannot have a nonempty needs block"
     );
     let mut known = std::collections::HashMap::new();
-    need!(
-        sig.params
-            .iter()
-            .all(|(_, (m, t))| *m == Mode::Val && foreign_value(k.program, t, &mut known)),
-        Rule::CheckForeign,
-        "an extern parameter is not a conservative by-value type"
-    );
-    let FnResult::Owned { ty } = &sig.ret else {
-        fail!(Rule::CheckForeign, "an extern result cannot be a place")
+    let mut rights: Vec<&Ty> = vec![];
+    for (_, (m, t)) in &sig.params {
+        if *m != Mode::Mut && foreign_right(k.program, t) {
+            need!(
+                !rights.contains(&t),
+                Rule::CheckForeign,
+                "an extern function lists a right twice"
+            );
+            rights.push(t);
+            continue;
+        }
+        need!(
+            match m {
+                Mode::Val => {
+                    foreign_value(k.program, t, &mut known) || foreign_pointer(k, st, t, &mut known)
+                }
+                Mode::Shr => foreign_loan(k.program, false, t, &mut known),
+                Mode::Mut => foreign_loan(k.program, true, t, &mut known),
+            },
+            Rule::CheckForeign,
+            "an extern parameter has no form that crosses to C"
+        );
+    }
+    let (ty, borrowed) = match &sig.ret {
+        FnResult::Owned { ty } => {
+            need!(
+                matches!(ty,Ty::Tuple {elems, .. } if elems.is_empty())
+                    || foreign_value(k.program, ty, &mut known)
+                    || foreign_pointer(k, st, ty, &mut known)
+                    || foreign_tagged(k, st, ty, &mut known),
+                Rule::CheckForeign,
+                "an extern result is not a plain value"
+            );
+            (ty, false)
+        }
+        FnResult::Places { components } => {
+            let [(exclusive, ty)] = &components[..] else {
+                fail!(Rule::CheckForeign, "an extern function returns one place")
+            };
+            need!(
+                foreign_loan(k.program, *exclusive, ty, &mut known),
+                Rule::CheckForeign,
+                "an extern result borrows what has no form that crosses to C"
+            );
+            (ty, true)
+        }
     };
-    need!(
-        matches!(ty,Ty::Tuple {elems, .. } if elems.is_empty())
-            || foreign_value(k.program, ty, &mut known),
-        Rule::CheckForeign,
-        "an extern result is not a conservative value type"
-    );
     if !sig.gives.is_empty() {
         let mut logic: Vec<_> = sig
             .params
             .iter()
             .map(|(x, (_, t))| (x.clone(), k.snap(st, t)))
             .collect();
+        // what is lent with `&mut` has a value at the return, which `gives`
+        // may name
+        for (x, (m, t)) in &sig.params {
+            if *m == Mode::Mut {
+                logic.push((final_name(x), k.snap(st, t)));
+            }
+        }
         logic.push((sig.result.clone(), k.snap(st, ty)));
+        // the value of a borrowed result when its loan ends
+        if borrowed {
+            logic.push((final_name(&sig.result), k.snap(st, ty)));
+        }
         let prop = LogicalTy::Ty {
             r#type: super::terms::mk::sort(st, 0),
         };
@@ -8671,6 +9263,37 @@ fn check_foreign(k: &Kernel<'_>, st: &mut Store, sig: &FnSig) -> Chk<()> {
                 "an extern function gives only propositions"
             );
             logic.push((x.clone(), a.clone()));
+        }
+    }
+    Ok(())
+}
+
+/// A dependent type argument in a signature can refer to the preceding
+/// parameters. In particular its proof fields are checked in that scope.
+fn signature_levels(
+    k: &Kernel<'_>,
+    st: &mut Store,
+    name: &str,
+    params: &[TyParam],
+    sig: &FnSig,
+) -> Chk<()> {
+    k.declaration_levels(st, name, params, [])?;
+    let under = k.scoped(params.to_vec());
+    let mut l = sig.generic.clone();
+    for (i, t) in sig.signature_types().enumerate() {
+        if i == sig.params.len() {
+            l.extend(sig.needs.iter().map(|q| (q.name.clone(), q.ty.clone())));
+            l.extend(sig.gives.iter().take(sig.results).cloned());
+        }
+        if !under.type_levels_in(st, t, &l) {
+            return Err(CoreError::new(
+                Rule::LevelCheck,
+                "an argument of a type has the wrong level",
+            )
+            .in_decl(name));
+        }
+        if let Some((x, _)) = sig.params.get(i) {
+            l.push((x.clone(), under.snap(st, t)));
         }
     }
     Ok(())
@@ -8689,9 +9312,6 @@ fn check_tuple_signature(k: &Kernel<'_>, st: &mut Store, sig: &FnSig) -> Chk<()>
     let k = k.scoped(sig.type_params.clone());
     let mut logic = entry_logic(&k, st, sig);
     logic.extend(sig.gives.iter().take(sig.results).cloned());
-    let sort = LogicalTy::Ty {
-        r#type: mk::sort(st, 1),
-    };
     for (i, t) in sig.signature_types().enumerate() {
         if !dependent(t) {
             continue;
@@ -8705,7 +9325,7 @@ fn check_tuple_signature(k: &Kernel<'_>, st: &mut Store, sig: &FnSig) -> Chk<()>
         if let LogicalTy::Snap { s } = snap {
             let image = mk::shape_ty(st, s);
             need!(
-                k.has_type(st, ctx, &image, &sort),
+                k.sort_of(st, ctx, &image).is_some_and(|u| u != 0),
                 Rule::TypesTupleDependent,
                 "the dependent tuple's snapshot is ill-typed at its listed proof positions"
             );
@@ -8734,15 +9354,48 @@ fn declaration_checks(
         None => super::founded::founded_ok(st, p)?,
     }
     super::founded::finite_ok(p)?;
+    {
+        for d in &p.structs {
+            k.declaration_levels(st, &d.name, &d.type_params, [])?;
+            let under = k.scoped(d.type_params.clone());
+            let mut l = d.indices.clone();
+            for (x, t) in &d.fields {
+                if !under.type_levels_in(st, t, &l) {
+                    return Err(CoreError::new(
+                        Rule::LevelCheck,
+                        "an argument of a type has the wrong level",
+                    )
+                    .in_decl(&d.name));
+                }
+                l.push((x.clone(), under.snap(st, t)));
+            }
+        }
+        for d in &p.enums {
+            k.declaration_levels(
+                st,
+                &d.name,
+                &d.type_params,
+                d.variants.iter().flat_map(|v| &v.1),
+            )?;
+        }
+        for d in &p.statics {
+            k.declaration_levels(st, &d.name, &[], [&d.ty])?;
+        }
+        for (name, sig) in k.functions().admission_signatures() {
+            signature_levels(k, st, name, &sig.type_params, sig)?;
+        }
+    }
     bound_ok(p)?;
-    copy_decls_ok(p, k.functions())?;
+    copy_decls_ok(st, p, k.functions())?;
     p.structs
         .iter()
         .try_for_each(|d| struct_phantom_ok(k, st, d))?;
+    merged_ok(p)?;
     p.structs.iter().try_for_each(struct_order_ok)?;
     p.structs
         .iter()
         .try_for_each(|d| proof_indices_ok(k, st, d))?;
+    p.enums.iter().try_for_each(enum_tag_ok)?;
     p.enums.iter().try_for_each(|d| enum_phantom_ok(k, st, d))?;
     let mut proved = 0;
     for (index, row) in k.functions().admission() {
@@ -8764,8 +9417,8 @@ fn declaration_checks(
 }
 
 /// `types.logical.model.replace`: a struct's own model is its definition read
-/// at its type parameters' logical variables and a snapshot, of the model
-/// type, which names no model function.
+/// at its type parameters' logical variables, those of their bounds it names
+/// and a snapshot, of the model type, which names no model function.
 fn own_model_ok(k: &Kernel<'_>, st: &mut Store, d: &super::StructDecl) -> Chk<()> {
     let Some(o) = &d.own else { return Ok(()) };
     let fail = |detail: &str| Err(CoreError::new(Rule::CheckTrait, detail).in_decl(&d.name));
@@ -8803,6 +9456,7 @@ fn own_model_ok(k: &Kernel<'_>, st: &mut Store, d: &super::StructDecl) -> Chk<()
         xs.push(mk::var(st, &super::kernel::layout_name(&a.name)));
         xs.extend(super::kernel::ExactAs::ALL.map(|x| mk::var(st, &x.name(&a.name))));
     }
+    xs.extend(o.bounds.iter().map(|x| mk::var(st, x)));
     xs.push(mk::var(st, "s"));
     let f = super::kernel::c(st, &o.r#fn, &[]);
     let read = super::kernel::apps(st, f, xs);
@@ -8822,9 +9476,13 @@ fn own_model_ok(k: &Kernel<'_>, st: &mut Store, d: &super::StructDecl) -> Chk<()
 /// [`declaration_checks`].
 fn struct_ok(k: &Kernel<'_>, st: &mut Store, d: &super::StructDecl) -> Chk<()> {
     struct_cleanup_ok(d)?;
-    drop_ok(k.functions(), dropped_struct(d))?;
+    drop_ok(st, k.program(), k.functions(), dropped_struct(d))?;
     params_ok(&d.name, &d.type_params)?;
     struct_phantom_ok(k, st, d)?;
+    // that there is one `Merged` is asked of the whole program
+    if d.merged || has_side(d) {
+        merged_ok(k.program())?;
+    }
     struct_order_ok(d)?;
     proof_indices_ok(k, st, d)?;
     own_model_ok(k, st, d)
@@ -8833,8 +9491,9 @@ fn struct_ok(k: &Kernel<'_>, st: &mut Store, d: &super::StructDecl) -> Chk<()> {
 /// The same for an enum.
 fn enum_ok(k: &Kernel<'_>, st: &mut Store, d: &super::EnumDecl) -> Chk<()> {
     enum_cleanup_ok(d)?;
-    drop_ok(k.functions(), dropped_enum(d))?;
+    drop_ok(st, k.program(), k.functions(), dropped_enum(d))?;
     params_ok(&d.name, &d.type_params)?;
+    enum_tag_ok(d)?;
     enum_phantom_ok(k, st, d)
 }
 
@@ -8886,6 +9545,11 @@ fn results_ok(k: &Kernel<'_>, st: &mut Store, (name, sig, defined): Declared<'_>
 }
 
 fn static_ok(k: &Kernel<'_>, st: &mut Store, d: &super::StaticDecl) -> Chk<()> {
+    need!(
+        k.type_level_ok(st, &[], &d.ty, false),
+        Rule::LevelCheck,
+        "a static must have ordinary type"
+    );
     let mut ty = k.norm_ty(st, &d.ty);
     let place = ty.clone();
     if d.mutable {
@@ -9093,6 +9757,22 @@ impl Placement {
 }
 
 impl Session {
+    /// See [`FillingSession::prepare`].
+    fn prepare(&mut self, st: &mut Store, library: &super::kernel::LibraryKernel) {
+        let (Some(base), Some(old)) = (&mut self.runtime, &self.previous) else {
+            return;
+        };
+        base.named.get_or_init(|| NamedFunctions::of(&base.program));
+        if base.naming.is_none()
+            && old.same_store(st)
+            && let Some(pinned) = library.prefix(st, &base.program)
+        {
+            let known = library.places();
+            let naming = Naming::of(st, known, pinned, base.revision(), &old.solutions);
+            base.naming = Some(naming);
+        }
+    }
+
     /// Check the declarations alone that an edit touches, and those that lead
     /// to one that says something else. None leaves the revision to the
     /// ordinary check, also to report what is wrong with a declaration. The
@@ -9133,10 +9813,12 @@ impl Session {
             program: p,
             definitions: &definitions,
         };
-        let retyped = Retyped::between(base.revision(), now)?;
+        let mut retyped = Retyped::between(base.revision(), now)?;
         if !retyped.only_after(pinned) {
             return None;
         }
+        let signatures = RowChanges::signatures(&base.program.fns, &p.fns);
+        retyped.follow_drops(&base.program, p, &signatures.positions);
         let known = library?.places();
         let (reached, names) = if retyped.is_empty() {
             Default::default()
@@ -9151,7 +9833,6 @@ impl Session {
             return None;
         }
         let statics = RowChanges::statics(&base.program.statics, &p.statics);
-        let signatures = RowChanges::signatures(&base.program.fns, &p.fns);
         let (last, given) = (&base.program.bodies, &p.bodies);
         let stay = |&i: &usize| {
             let rows = last.get(i).zip(given.get(i));
@@ -9238,18 +9919,13 @@ impl Session {
             named: signatures.named,
         };
         if !read.is_empty() || !statics.is_empty() || !names.is_empty() {
-            let ran = |name: &String| names.contains(name.as_str());
-            for (name, reads) in &old.reads {
-                if read.affects(&reads.signatures)
-                    || statics.affects(&reads.statics)
-                    || reads.ran.iter().any(ran)
-                {
-                    match body(name) {
-                        Some(b) => drop(checks.entry(b).or_insert(false)),
-                        // an erased function's, which has its own table
-                        None if !gone.contains(&name.as_str()) => return None,
-                        None => {}
-                    }
+            let ran = names.iter().map(|name| &**name);
+            for name in old.reads.affected(&read, &statics, ran) {
+                match body(name.as_str()) {
+                    Some(b) => drop(checks.entry(b).or_insert(false)),
+                    // an erased function's, which has its own table
+                    None if !gone.contains(&name.as_str()) => return None,
+                    None => {}
                 }
             }
         }
@@ -9383,12 +10059,15 @@ impl Session {
             names::body(body.name(), &body.read()).ok()?;
         }
         let consts = super::consts::Consts::of(p);
+        let foreign = super::foreign::Foreign::of(p);
         let mut proved = 0;
         for &(i, body) in &functions {
             let (name, sig) = &p.fns[i];
             let row: Declared<'_> = (name, sig, body.is_some());
             names::function(name, sig).ok()?;
             consts.signature(name, sig).ok()?;
+            signature_levels(&k, st, name, &sig.type_params, sig).ok()?;
+            foreign.signature(name, sig).ok()?;
             binds_once(&[], sig).ok()?;
             params_ok(name, &sig.type_params).ok()?;
             proved += usize::from(primitive_ok(&k, st, row, false).ok()?);
@@ -9413,6 +10092,7 @@ impl Session {
         let mut impls = vec![];
         for &(table, i) in &rows {
             consts.row(st, table, i).ok()?;
+            foreign.row(st, table, i).ok()?;
             match table {
                 Table::Struct => struct_ok(&k, st, &p.structs[i]).ok()?,
                 Table::Enum => enum_ok(&k, st, &p.enums[i]).ok()?,
@@ -9436,12 +10116,21 @@ impl Session {
 
         let mut reads = Dependencies::default();
         let count = jobs.len();
-        let fills = match check_local(st, k, &impls, jobs, filling, threads, Some(&mut reads)) {
+        let fills = match check_local(
+            st,
+            k,
+            0..0,
+            &impls,
+            jobs,
+            filling,
+            threads,
+            Some(&mut reads),
+        ) {
             Ok(fills) => fills,
             Err(e) => {
                 let functions = Functions::retained(p, directory);
                 let jobs = checks.keys().map(|&i| functions.ordinary_job(i));
-                return Some(Err(super::consts::first_error(p, jobs, e)));
+                return Some(Err(super::consts::first_error(p, &functions, jobs, e)));
             }
         };
         let fresh: crate::intern::FxMap<_, _> = fills
@@ -9604,7 +10293,7 @@ fn check_program_bodies(
         st, p, base, index, filling, library, threads, session, kept_logic,
     )
     .map_err(|error| match function_bodies(p, base) {
-        Ok(index) => super::consts::first_error(p, index.jobs, error),
+        Ok(index) => super::consts::first_error(p, &index.functions, index.jobs, error),
         Err(_) => error,
     })
 }
@@ -9648,6 +10337,7 @@ fn check_named(
                 naming: None,
             }
         });
+    super::foreign::check(st, p, base)?;
     // Match only after generating the trait-value declarations: a
     // body edit can change that set without changing a written signature.
     let old = session
@@ -9673,12 +10363,17 @@ fn check_named(
         super::kernel::admit_prefix(st, p, l.assumed()).map_err(unadmitted)?;
     }
     let retained = retained.or(left.map(|l| (l, pinned)));
-    let (k, logic) = Kernel::new_over(st, p, library, retained, functions);
+    let (k, mut logic) = Kernel::new_over(st, p, library, retained, functions);
+    if old.is_none() {
+        // None of it is a revision that this session checked.
+        logic.count = pinned;
+        logic.exact = false;
+    }
     let admission_reused = logic.exact;
     if let Some(e) = k.admission_error() {
         return Err(unadmitted(e));
     }
-    super::snaps::checked(&k, st, p, base.map_or(0, |lib| lib.snaps.len()))?;
+    let snaps = base.map_or(0, |lib| lib.snaps.len())..p.snaps.len();
     // Capture before declaration and body checks populate local caches.
     // Publish only if every remaining check succeeds.
     let admission = (session.is_some() && !admission_reused).then(|| k.fork_logic());
@@ -9700,25 +10395,38 @@ fn check_named(
         Some((delta, declarations, graph))
     });
     let declarations_reused = changes.as_ref().is_some_and(|(_, reuse, _)| *reuse);
-    let primitives = if declarations_reused {
-        0
-    } else {
-        declaration_checks(&k, st, library)?
-    };
     let erased_graph_reused = changes.as_ref().is_some_and(|(_, _, graph)| *graph);
-    if !erased_graph_reused {
-        let erased_bodies: Vec<_> = bodies
-            .iter()
-            .filter(|b| b.sig.erased)
-            .map(|b| (b.name, b.body.read()))
-            .collect();
-        erase::erased_acyclic(&p.traits, &p.impls, &erased_bodies)?;
-    }
+    let mut declarations = || {
+        let primitives = match declarations_reused {
+            true => 0,
+            false => declaration_checks(&k, st, library)?,
+        };
+        if !erased_graph_reused {
+            let erased_bodies: Vec<_> = bodies
+                .iter()
+                .filter(|b| b.sig.erased)
+                .map(|b| (b.name, b.body.read()))
+                .collect();
+            erase::erased_acyclic(&p.traits, &p.impls, &erased_bodies)?;
+        }
+        if !declarations_reused {
+            traits_ok(&k, st, base)?;
+        }
+        Ok(primitives)
+    };
+    // The snapshot types are checked beside the bodies. Where one is
+    // wrong, that is the first error all the same.
+    let primitives = match declarations() {
+        Ok(primitives) => primitives,
+        Err(e) => {
+            super::snaps::checked(&k, st, p, snaps)?;
+            return Err(e);
+        }
+    };
     // Implementation checking reads signatures, witnesses and the
     // pinned library prefix. Preserve its position after cycle diagnostics.
     let mut impls = vec![];
     if !declarations_reused {
-        traits_ok(&k, st, base)?;
         impls = p
             .impls
             .iter()
@@ -9762,7 +10470,16 @@ fn check_named(
                 }
             }
         }
-        let mut fills = check_local(st, k, &impls, bodies, filling, threads, Some(&mut reads))?;
+        let mut fills = check_local(
+            st,
+            k,
+            snaps,
+            &impls,
+            bodies,
+            filling,
+            threads,
+            Some(&mut reads),
+        )?;
         // Commit only after success. A changed body can refer to a new
         // layer, so even partial updates must advance the store lineage.
         if let Some((old, delta)) = previous {
@@ -9863,7 +10580,8 @@ fn check_named(
         fills.append(&mut replay);
         return Ok((fills, directory));
     }
-    check_local(st, k, &impls, bodies, filling, threads, None).map(|fills| (fills, directory))
+    check_local(st, k, snaps, &impls, bodies, filling, threads, None)
+        .map(|fills| (fills, directory))
 }
 
 // Only the outer scheduled check owns the signature log. A search may
@@ -9877,6 +10595,7 @@ fn check_job(
     filling: Option<Filling<'_>>,
 ) -> Chk<BodyResult> {
     super::consts::Consts::of(k.program).body(&sig.type_params, body)?;
+    super::foreign::Foreign::of(k.program).body(k.functions(), name, &sig.type_params, body)?;
     k.checking(name);
     let result = check_recorded(k, st, sig, body, filling);
     let (signatures, ran) = k.take_reads();
@@ -9886,12 +10605,15 @@ fn check_job(
     Ok(result)
 }
 
-/// Check the implementations, then the bodies. All of them are
-/// independent jobs of one pass, so that no worker waits between the two.
-/// The first error is that of the earliest job.
+/// Check the snapshot types at these positions, the implementations, then
+/// the bodies. All of them are independent jobs of one pass, so that no
+/// worker waits between two of these. The first error is that of the
+/// earliest job.
+#[allow(clippy::too_many_arguments)]
 fn check_local(
     st: &mut Store,
     mut k: Kernel<'_>,
+    snaps: std::ops::Range<usize>,
     impls: &[&super::Impl],
     bodies: Vec<Body<'_>>,
     filling: Option<Filling<'_>>,
@@ -9907,7 +10629,8 @@ fn check_local(
         }
     };
     let mut out = vec![];
-    let first = impls.len();
+    let program = k.program;
+    let first = snaps.len() + impls.len();
     if proverb_work::workers(threads) > 1
         && first + bodies.iter().filter(|b| !b.checked).take(2).count() > 1
     {
@@ -9919,6 +10642,7 @@ fn check_local(
         jobs.retain(|b| !b.checked);
         let jobs = &jobs;
         let shared = &parent;
+        let (own_snaps, snaps) = (snaps.len(), snaps.start);
         // Each worker copies the admitted logic once. Its cached
         // judgments and telescope never leave its own term store.
         let logic = k.shared();
@@ -9939,8 +10663,13 @@ fn check_local(
                         let mut local = Store::over_sealed(shared.clone());
                         let Some(i) = i.checked_sub(first) else {
                             kernel.rescope(vec![]);
-                            kernel.checking(impl_owner(impls[i]));
-                            impl_ok(&kernel, &mut local, impls[i])?;
+                            if let Some(i) = i.checked_sub(own_snaps) {
+                                kernel.checking(impl_owner(impls[i]));
+                                impl_ok(&kernel, &mut local, impls[i])?;
+                            } else {
+                                let i = snaps + i;
+                                super::snaps::row_ok(&kernel, &mut local, program, i)?;
+                            }
                             // Only bodies record what they read.
                             kernel.take_reads();
                             return Ok(None);
@@ -9992,6 +10721,7 @@ fn check_local(
         result?;
         return Ok(out);
     }
+    super::snaps::checked(&k, st, program, snaps)?;
     for i in impls {
         k.checking(impl_owner(i));
         impl_ok(&k, st, i)?;
@@ -10045,7 +10775,7 @@ fn collect_indices(t: &Ty, out: &mut Vec<Tm>) {
             args.iter().for_each(|e| collect_indices(e, out));
             out.extend(indices.iter().copied());
         }
-        Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
+        Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret, .. } => {
             params.iter().for_each(|e| collect_indices(e, out));
             collect_indices(ret, out);
         }
@@ -10117,9 +10847,10 @@ fn put_indices(t: &Ty, vs: &mut dyn Iterator<Item = Tm>) -> Ty {
                 ret: Box::new(put_indices(ret, vs)),
             }
         }
-        Ty::ExternFn { params, ret } => {
+        Ty::ExternFn { modes, params, ret } => {
             let params = each(params, vs);
             Ty::ExternFn {
+                modes: modes.clone(),
                 params: params.into(),
                 ret: Box::new(put_indices(ret, vs)),
             }

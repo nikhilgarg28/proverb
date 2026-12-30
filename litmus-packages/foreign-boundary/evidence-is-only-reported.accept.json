@@ -8,8 +8,5 @@
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
     "app/src/lib.prvb": "import c \"stdlib.h\" {\n    trusted \"C standard: the absolute value\"\n    fn abs(x: i32) -> (r: i32) needs(@(x > -2147483648)) gives(@(r >= 0));\n}\n\npub fn size(x: i32) -> i32 needs(@(x > -2147483648)) { abs(x) }\n"
-  },
-  "unparsed": {
-    "app/src/lib.prvb": "`import` of foreign code awaits the parser"
   }
 }

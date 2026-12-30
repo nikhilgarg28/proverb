@@ -41,5 +41,9 @@ pub fn swap<T: ?Discard + ?Send>(a: &mut T, b: &mut T)
     b = x;
 }
 
+// Lets a value go here instead of at the end of its scope: the parameter is
+// dropped as the function ends. Borrows what the value's `drop` does.
+pub fn drop<T: ?Discard + ?Send + Drop>(_x: T) needs(&T::Needs, &mut T::NeedsMut) gives(T::Gives) {}
+
 #[path = "representation.prvb"]
 pub mod representation;

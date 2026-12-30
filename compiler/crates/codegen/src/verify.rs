@@ -73,7 +73,9 @@ fn covers(patch: &chapter13::LinkedPatch, p: &Program) -> bool {
     for (i, f) in p.functions.iter().enumerate() {
         if patch.functions.binary_search(&i).is_err() {
             references(f, |r| {
-                stale |= matches!(r, Reference::Function(id) if moved[id]);
+                stale |= matches!(
+                    r, Reference::Function(id) | Reference::ForeignFn(id) if moved[id]
+                );
             });
         }
     }
@@ -197,13 +199,30 @@ fn check_types(
             match p.types[t.0] {
                 Type::Array(t, _) => work.push((t, false)),
                 Type::Struct(s) => work.extend(p.structs[s].fields.iter().map(|f| (f.ty, false))),
-                Type::Enum(e) => work.extend(
-                    p.enums[e]
-                        .variants
-                        .iter()
-                        .flat_map(|v| &v.fields)
-                        .map(|t| (*t, false)),
-                ),
+                Type::Enum(e) => {
+                    let d = &p.enums[e];
+                    if let Some(tag) = d.tag {
+                        let integer = matches!(
+                            p.types.get(tag.0),
+                            Some(
+                                Type::U32
+                                    | Type::Integer {
+                                        bits: 8 | 16 | 32 | 64,
+                                        ..
+                                    }
+                            )
+                        );
+                        if d.untagged || !integer {
+                            return Err(format!("{}: invalid type of a tag", d.name));
+                        }
+                    }
+                    work.extend(
+                        d.variants
+                            .iter()
+                            .flat_map(|v| &v.fields)
+                            .map(|t| (*t, false)),
+                    );
+                }
                 _ => (),
             }
         }
@@ -229,6 +248,12 @@ fn verify_program(
         .is_some_and(|(&id, _)| id >= p.functions.len())
     {
         return Err("generated symbol without a function".into());
+    }
+    if p.imported_instances
+        .last_key_value()
+        .is_some_and(|(&id, _)| id >= p.functions.len())
+    {
+        return Err("imported instance without a function".into());
     }
     if p.generated_data
         .last_key_value()
@@ -278,6 +303,14 @@ fn verify_program(
                     return Err(format!("{}: limits do not fit the parameter", f.name));
                 }
             }
+        }
+        if f.linkage == Linkage::Through
+            && (f.body.is_some()
+                || !parameters(f).next().is_some_and(|(mode, t)| {
+                    mode == Mode::Value && p.types[t.0] == Type::ForeignFn
+                }))
+        {
+            return Err(format!("{}: no address to call through", f.name));
         }
         if f.body.is_none()
             && f.statements
@@ -426,6 +459,7 @@ impl Verify<'_> {
                 Proj::Payload { variant, field } => self.p.project(ty, proj).ok_or_else(|| {
                     format!("payload field {field} of variant {variant} of a non-enum or unknown variant")
                 })?,
+                Proj::Tag => return Err("a place in a tag".into()),
             };
         }
         Ok(ty)
@@ -456,6 +490,14 @@ impl Verify<'_> {
                     .get(id)
                     .ok_or_else(|| format!("unknown function {id}"))?;
                 self.ty(f.pointer_type())
+            }
+            Operand::ForeignFn(id) => {
+                let f = self.p.functions.get(id);
+                let f = f.ok_or_else(|| format!("unknown function {id}"))?;
+                if f.body.is_some() && f.linkage.is_internal() || f.through().is_some() {
+                    return Err(format!("{}: foreign code cannot call it", f.name));
+                }
+                self.ty(Type::ForeignFn)
             }
             Operand::Address(_) => Err("the address of a static outside a static".into()),
             Operand::Read(ref p) => self.place(p),
@@ -785,6 +827,22 @@ impl Verify<'_> {
                 self.pointer(o)?;
                 self.ty(Type::Bool)
             }
+            Value::StartThread(run, arg) => {
+                if !matches!(run, Operand::Read(_)) {
+                    return Err("a thread runs a function pointer that a place holds".into());
+                }
+                let Type::FnPtr(params, result) = &self.p.types[self.operand(run)?.0] else {
+                    return Err("a thread runs a function pointer".into());
+                };
+                let [(Mode::Value, param)] = params[..] else {
+                    return Err("a thread's function takes one value".into());
+                };
+                if !self.p.holds_one_pointer(param) || !self.p.holds_one_pointer(*result) {
+                    return Err("a thread's function takes and gives one pointer".into());
+                }
+                self.pointer(arg)
+            }
+            Value::JoinThread(thread) => self.pointer(thread),
             Value::Slot(size, align) | Value::TryAlloc(size, align) => {
                 self.expect(self.operand(size)?, self.word()?)?;
                 self.expect(self.operand(align)?, self.word()?)?;

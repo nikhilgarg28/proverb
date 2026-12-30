@@ -103,12 +103,19 @@ pub(super) struct Implementation {
 #[derive(Debug, Default)]
 pub(super) struct Declared {
     pub drop: Option<FnId>,
+    /// `drop` is derived: it ends the fields in order.
+    pub derived_drop: bool,
+    /// What `drop` borrows after the value, and what it returns, over the
+    /// type's parameters.
+    pub drop_asks: Vec<Id>,
     /// The types of its fields, each once.
     pub fields: Vec<Id>,
     pub linear: bool,
     pub copy: bool,
     pub plain: bool,
     pub union: bool,
+    /// Two lists of permissions merged.
+    pub merged: bool,
 }
 
 /// The binders of a trait value type: each binder's bounds, as a trait and
@@ -215,8 +222,8 @@ impl<'p> Follow<'p> {
                 let s = types.sym(&format!("fn {modes:?}"));
                 (Head::Fn(s), self.signature(params, ret, names))
             }
-            Ty::ExternFn { params, ret } => {
-                let s = types.sym("extern fn");
+            Ty::ExternFn { modes, params, ret } => {
+                let s = types.sym(&format!("extern fn {modes:?}"));
                 (Head::Fn(s), self.signature(params, ret, names))
             }
             Ty::Any {
@@ -376,7 +383,7 @@ impl<'p> Follow<'p> {
                 ty: self.ty(ty, names),
                 types: self.list(types, names),
             },
-            InstanceUse::Lends(..) => return None,
+            InstanceUse::Lends(..) | InstanceUse::Pointer(..) => return None,
         })
     }
 
@@ -554,15 +561,43 @@ impl<'p> Follow<'p> {
         }
     }
 
+    /// The built-in implementation of `Drop` for a type that is `Discard`
+    /// (`values.drop.discard`): it asks for nothing and gives nothing. Its
+    /// member is the primitive `drop`, so there is no function to name.
+    pub(super) fn drop_of_discard(&mut self, r#trait: Sym) -> Implementation {
+        let types = &mut self.kept.types;
+        let of = types.leaf(Head::Param(0));
+        let params: Params = Arc::new([Param {
+            name: types.sym("T"),
+            bounds: Arc::new([]),
+            linear: false,
+            copy: false,
+        }]);
+        let head = types.list(&[of]);
+        let unit = types.of(Head::Tuple, &[]);
+        let declared = self.declared_trait(r#trait);
+        let assocs = declared.iter().flat_map(|t| &t.assocs);
+        let assocs = assocs.map(|&a| (a, unit)).collect();
+        Implementation {
+            params,
+            head,
+            assocs,
+            members: vec![],
+        }
+    }
+
     pub(super) fn read_declared(&mut self, d: Declaration<'p>) -> Declared {
         let mut out = Declared::default();
         let (params, drop) = match d {
             Declaration::Struct(d) => {
                 (out.linear, out.copy, out.plain) = (d.linear, d.copy, d.plain);
+                out.derived_drop = d.derived_drop;
+                out.merged = d.merged;
                 (&d.type_params, &d.drop)
             }
             Declaration::Enum(d) => {
                 (out.linear, out.copy, out.plain) = (d.linear, d.copy, d.plain);
+                out.derived_drop = d.derived_drop;
                 out.union = d.union;
                 (&d.type_params, &d.drop)
             }
@@ -585,6 +620,16 @@ impl<'p> Follow<'p> {
             Callable::Function(f) => Some(f),
             Callable::Drop | Callable::Lends(_) => None,
         });
+        // the parameters after the value, and the result
+        if let Some(sig) = out.drop.and_then(|_| self.signature_of(drop.as_deref()?)) {
+            let mut asks: Vec<Id> = (sig.params.iter().skip(1))
+                .map(|q| self.ty(&q.1.1, &names))
+                .collect();
+            if let c::FnResult::Owned { ty } = &sig.ret {
+                asks.push(self.ty(ty, &names));
+            }
+            out.drop_asks = asks;
+        }
         out
     }
 }
@@ -634,6 +679,10 @@ pub enum InstanceUse<'a> {
     /// (`values.place.tuple`), by position; no target for a call through a
     /// pointer. They need no instance.
     Lends(Option<&'a c::Target>, Vec<usize>),
+    /// A call through a pointer held in the local, if it is in one, with
+    /// the types that the body declares the local with: none for a
+    /// parameter, or for a borrowed place. It needs no instance.
+    Pointer(Option<&'a str>, Vec<&'a Ty>),
 }
 
 /// What the check reads of a body, in order.
@@ -651,6 +700,30 @@ pub fn instance_uses<'a>(body: &'a Stmt, mut visit: impl FnMut(InstanceUse<'a>, 
             visit(ask, path);
         }
     });
+}
+
+/// The local that a place is in, if it is in one.
+fn local_of(p: &c::Place) -> Option<&str> {
+    use c::Place as P;
+    match p {
+        P::Loc { x } => Some(x),
+        P::Stat { .. } => None,
+        P::Field { p, .. }
+        | P::Elem { p, .. }
+        | P::Range { p, .. }
+        | P::Payload { p, .. }
+        | P::AnyPayload { p } => local_of(p),
+    }
+}
+
+/// The types that a body declares a local with.
+fn declared_types<'a>(body: &'a Stmt, local: Option<&str>) -> Vec<&'a Ty> {
+    let mut types = vec![];
+    erase::statements(body, |s, _| match s {
+        Stmt::Var { x, ty, .. } if local == Some(x) => types.push(ty),
+        _ => {}
+    });
+    types
 }
 
 pub(crate) fn asks<'a>(body: &'a Stmt, mut visit: impl FnMut(Ask<'a>, &[u32])) {
@@ -675,6 +748,18 @@ pub(crate) fn asks<'a>(body: &'a Stmt, mut visit: impl FnMut(Ask<'a>, &[u32])) {
             if !parts.is_empty() {
                 needs(InstanceUse::Lends(erase::target(s), parts));
             }
+        }
+        if let Stmt::Assign {
+            r:
+                RVal::CallPtr {
+                    o: Operand::Copy { p } | Operand::Move { p },
+                    ..
+                },
+            ..
+        } = s
+        {
+            let local = local_of(p);
+            needs(InstanceUse::Pointer(local, declared_types(body, local)));
         }
         if let Stmt::Assign {
             r: RVal::AnyMk { ty, witnesses, .. },

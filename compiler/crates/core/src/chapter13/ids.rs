@@ -128,7 +128,7 @@ impl Ty {
                 terms(indices, m);
                 evidence(&mut es.0, m);
             }
-            Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
+            Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret, .. } => {
                 types(params, m);
                 ret.ids(m);
             }
@@ -228,6 +228,8 @@ impl StructDecl {
         let StructDecl {
             c_abi: _,
             name: _,
+            merged: _,
+            derived_drop: _,
             type_params,
             indices,
             fields,
@@ -242,6 +244,7 @@ impl StructDecl {
             phantom: _,
             sealed: _,
             align: _,
+            foreign: _,
             order: _,
         } = self;
         ty_params(type_params, m);
@@ -270,6 +273,7 @@ impl EnumDecl {
         let EnumDecl {
             linear: _,
             name: _,
+            derived_drop: _,
             type_params,
             variants,
             plain: _,
@@ -278,6 +282,8 @@ impl EnumDecl {
             model,
             union: _,
             phantom: _,
+            // an integer type, which has no ids
+            tag: _,
         } = self;
         ty_params(type_params, m);
         named(variants, m, |ts, m| types(ts, m));
@@ -290,6 +296,9 @@ impl EnumDecl {
 impl TraitDecl {
     pub fn ids(&mut self, m: &mut dyn Ids) {
         let TraitDecl {
+            param_decls,
+            marked_params: _,
+            marked_assocs: _,
             name: _,
             interface,
             params: _,
@@ -301,6 +310,7 @@ impl TraitDecl {
             maybe_linear_params: _,
             maybe_local_params: _,
             copy_assocs: _,
+            lent_assocs: _,
             assoc_bounds,
             supers,
             super_dicts,
@@ -308,6 +318,7 @@ impl TraitDecl {
             defaults: _,
             assoc_params,
         } = self;
+        ty_params(param_decls, m);
         *interface = m.tm(*interface);
         logical(indices, m);
         named(assoc_bounds, m, Bound::ids);
@@ -333,6 +344,7 @@ impl Impl {
             assoc_binders: _,
             members: _,
             supers,
+            argument_evidence,
             assoc_evidence,
             member_evidence,
         } = self;
@@ -344,6 +356,7 @@ impl Impl {
         terms(trait_indices, m);
         named(assoc_tys, m, Ty::ids);
         evidence(supers, m);
+        evidence(argument_evidence, m);
         named(assoc_evidence, m, |es, m| evidence(es, m));
         named(member_evidence, m, |es, m| named(es, m, Ev::ids));
     }
