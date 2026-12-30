@@ -168,6 +168,19 @@ partial def constArguments (w : World) : Ty → List Ty
   | .fnPtr ps r _ | .any ps r => (ps ++ [r]).flatMap (constArguments w)
   | _ => []
 
+/-- The written trait arguments in their declared positions. Logical
+arguments do not contribute const occurrences to an implementation head. -/
+-- spec: gen.impl.const
+def traitHeadSlots (w : World) (fi head : Nat) : List (GKind × Nat) :=
+  let tf := w.files[fi]!
+  let (names, args) := segments tf.src head
+  let declared := match names.back?.bind (tf.names[·]?) with
+    | some (.item key) => traitGenerics w key
+    | _ => #[]
+  (argNodes tf.src args).toList.zipIdx.filterMap fun (node, i) =>
+    let kind := (declared[i]?.map (·.kind)).getD .type
+    if kind == .logical then none else some (kind, node)
+
 /-- `gen.impl.const`: in the head of an implementation each array length and each const
 argument of a struct or enum is a const parameter, written once (`P0295`), as (file,
 the type that holds a wrong one). -/
@@ -183,8 +196,13 @@ def constHeadErrors (w : World) : Array (Nat × Nat) := Id.run do
       let mut seen : List Ty := []
       for (head, i) in heads.toList.zipIdx.reverse do
         -- the implemented trait is no type: its arguments are
-        let types := if f.has n "For" && i == 0 then (argNodes f (segments f head).2).toList else [head]
-        for a in types.flatMap (fun t => constArguments w (readTy w sc t)) do
+        let slots := if f.has n "For" && i == 0 then traitHeadSlots w fi head else [(.type,head)]
+        let counts := slots.flatMap fun (kind, site) =>
+          match kind with
+          | .type => constArguments w (readTy w sc site)
+          | .const => [constArg w sc site]
+          | .logical | .other => []
+        for a in counts do
           match a with
           -- the first wrong one of each type is reported
           | .number _ =>

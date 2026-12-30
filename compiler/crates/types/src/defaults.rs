@@ -293,7 +293,8 @@ fn default_error(
     }
 }
 
-fn mentions(types: &Types<'_>, t: Ty, i: u32) -> bool {
+/// Whether a type mentions the generic parameter `i`.
+pub(crate) fn mentions(types: &Types<'_>, t: Ty, i: u32) -> bool {
     match types.kind(t) {
         Kind::Param(j) => j == i,
         Kind::Tuple(l) | Kind::Adt(_, l) | Kind::Std(_, l) => {

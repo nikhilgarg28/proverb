@@ -1,5 +1,5 @@
 #[drop(guard_ends)]
-struct Guard { n: u32 }
+struct Ender { n: u32 }
 
 #[drop(entry_drop)]
 struct Entry { n: u32 }
@@ -63,7 +63,7 @@ impl Drop for Entry {
     drop = entry_drop;
 }
 
-impl Drop for Guard {
+impl Drop for Ender {
     witness := Bool.true;
     type Needs = ();
     type NeedsMut = ();
@@ -121,7 +121,7 @@ fn entry_drop(self: &mut Entry, r: &(), w: &mut u32) -> (result: val u32) {
 }
 
 #[drop_def]
-fn guard_ends(self: &mut Guard, r: &(), w: &mut ()) -> (result: val ()) {
+fn guard_ends(self: &mut Ender, r: &(), w: &mut ()) -> (result: val ()) {
     return (())
 }
 
@@ -382,8 +382,8 @@ fn main() -> (result: val u32) {
     b := Entry { n = 5u32 };
     var c: Plain;
     c := Plain { n = 7u32 };
-    var d: Guard;
-    d := Guard { n = 8u32 };
+    var d: Ender;
+    d := Ender { n = 8u32 };
     var x: u32;
     x := finish<Entry>(move a, &unit, &mut total);
     var y: u32;
@@ -391,7 +391,7 @@ fn main() -> (result: val u32) {
     var u: ();
     u := finish<Plain>(move c, &unit, &mut none);
     var v: ();
-    v := finish<Guard>(move d, &unit, &mut none);
+    v := finish<Ender>(move d, &unit, &mut none);
     var s: u32;
     s := add(copy x, copy y);
     var t: u32;
