@@ -275,11 +275,12 @@ fn trusted(p: &Program, id: usize, binding: &Binding, has_wide_integer: bool) ->
         Binding::InitU32 => writeln!(out, "  *{} = {};\n  return;", arg(0), arg(1)).unwrap(),
         Binding::ReadU32 | Binding::TakeU32 => writeln!(out, "  return *{};", arg(0)).unwrap(),
         Binding::Free => writeln!(out, "  free({});\n  return;", arg(0)).unwrap(),
-        // C11 takes only a nonzero multiple of the alignment as the size;
-        // any block of at least the size asked for meets the contract.
+        // C11 takes only a nonzero multiple of the alignment as the size, and
+        // macOS only an alignment of a pointer or more. Any block of at least
+        // the size and alignment asked for meets the contract.
         Binding::AlignedAlloc => writeln!(
             out,
-            "  size_t n = {1} == 0 ? 1 : {1};\n  if (n > SIZE_MAX - ({0} - 1)) pv_abort(\"allocation failed\");\n  n = (n + {0} - 1) & ~((size_t){0} - 1);\n  void *p = aligned_alloc({0}, n);\n  if (!p) pv_abort(\"allocation failed\");\n  return p;",
+            "  size_t n = {1} == 0 ? 1 : {1};\n  size_t a = {0} < sizeof(void*) ? sizeof(void*) : {0};\n  if (n > SIZE_MAX - (a - 1)) pv_abort(\"allocation failed\");\n  n = (n + a - 1) & ~(a - 1);\n  void *p = aligned_alloc(a, n);\n  if (!p) pv_abort(\"allocation failed\");\n  return p;",
             arg(0),
             arg(1)
         )

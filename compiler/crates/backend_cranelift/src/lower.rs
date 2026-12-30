@@ -1745,18 +1745,21 @@ impl Lower<'_, '_> {
             Binding::ReadU32 | Binding::TakeU32 => self.load(args[0].value, self.f.result),
             Binding::AlignedAlloc => {
                 // C11 takes only a nonzero multiple of the alignment as the
-                // size; any block of at least the size asked for meets the
+                // size, and macOS only an alignment of a pointer or more. Any
+                // block of at least the size and alignment asked for meets the
                 // contract.
+                let word = self.b.ins().iconst(types::I64, 8);
+                let align = self.b.ins().umax(args[0].value, word);
                 let one = self.b.ins().iconst(types::I64, 1);
                 let zero = self.b.ins().icmp_imm_u(IntCC::Equal, args[1].value, 0);
                 let n = self.b.ins().select(zero, one, args[1].value);
-                let mask = self.b.ins().iadd_imm_s(args[0].value, -1);
+                let mask = self.b.ins().iadd_imm_s(align, -1);
                 let (sum, over) = self.b.ins().uadd_overflow(n, mask);
                 let fits = self.b.ins().icmp_imm_u(IntCC::Equal, over, 0);
                 self.require(fits, 5);
                 let keep = self.b.ins().bnot(mask);
                 let size = self.b.ins().band(sum, keep);
-                let ptr = self.raw_call(&self.shared.imports[&id], &[args[0].value, size])[0];
+                let ptr = self.raw_call(&self.shared.imports[&id], &[align, size])[0];
                 let present = self.b.ins().icmp_imm_s(IntCC::NotEqual, ptr, 0);
                 self.require(present, 5);
                 Value {
