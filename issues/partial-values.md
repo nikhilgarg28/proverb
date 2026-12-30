@@ -226,9 +226,11 @@ It passes when all of these hold in the release profile:
 1. The assembly of each slot kernel has no store that initializes the array, no
    call to `memset`, no copy of the whole array, and nothing for `finish`. The
    report quotes the assembly and says what each part does.
-2. The time is within 5% of C's for `scratch`, `sparse`, `build` and the `Vec`
-   kernel, over nine rounds on one idle machine. Where it isn't, the report names
-   the instructions that differ.
+2. The time is within 5% of the faster of C and Rust with `MaybeUninit`, for
+   `scratch`, `sparse`, `build` and the `Vec` kernel, over nine rounds on one idle
+   machine. C alone is too weak a measure: in the first measurement on ARM,
+   zeroed Proverb was already faster than C on `scratch` and `build`. Where it
+   isn't within 5%, the report names the instructions that differ.
 3. `sparse` with slots is clearly faster than `sparse` with a zeroed array. If it
    isn't, the benchmark does not measure initialization: change it.
 4. The debug profile does not store to an `Uninit` array either.
