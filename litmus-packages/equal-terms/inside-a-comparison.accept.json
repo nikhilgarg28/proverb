@@ -2,7 +2,8 @@
   "question": "Does a hole count equal terms as the same inside a call, an index and a product?",
   "spec": [
     "logic.hole.equal",
-    "logic.hole.principle"
+    "logic.hole.principle",
+    "logic.hole.linear"
   ],
   "rfc": "0201",
   "entry": "app",

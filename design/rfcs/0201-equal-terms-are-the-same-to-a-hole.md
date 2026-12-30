@@ -1,6 +1,6 @@
 # RFC 0201: Equal terms are the same to a hole
 
-- **Status:** draft
+- **Status:** proposed
 - **Issue:** issues/equal-terms-in-a-hole.md
 - **Supersedes:** none
 
@@ -12,16 +12,25 @@ and from `x === y` it proves `x * z <= y * z`. Today it proves neither, because
 `logic.hole.goal` says that no such equation rewrites a goal or a fact.
 
 This adds one rule, `logic.hole.equal`, and amends the rules that said otherwise. It
-replaces four special cases that `_` has now by one rule. It adds no trust: the kernel
-checks the proof, as it does today.
+covers four special cases that `_` has now. It adds no trust: the kernel checks the
+proof, as it does today.
 
 Nikhil chose this direction on 2026-12-30
 ([record](../decisions/equal-terms-are-the-same-to-a-hole.md)). Accepting the RFC
 settles the rule's text and authorizes a build that turns it on. A trial of it exists,
 off by default, on the branch `claude/fact-table`. Every example below has run on that
-trial with the outcome given here, and `main` refuses each file that is to be accepted.
+trial with the outcome given here.
 
-It reverses one decided point: RFC 0110's "No rewriting".
+It reverses these decided points:
+
+| Decided in | What it says | Now |
+|---|---|---|
+| RFC 0104, choice H8 | `a === c` from `a === b` and `b === c` in one step that does not chain | It chains |
+| RFC 0104, "What is asked for by name" | Rewriting by `x === y` is not in `_` | `_` counts `x` and `y` as the same, so there is nothing to rewrite |
+| RFC 0104, `logic.hole.goal` | `f(i, p) === f(j, q)` is not tried where `p` and `q` are proofs about `i` and `j` | Proofs are not compared |
+| RFC 0110, "No rewriting" | `f(a) <= f(b)` does not follow from `a === b` | It does |
+| RFC 0008, `logic.unfold.scope` | An equation with an `unfold!` in it does nothing by itself | It is a fact like any other |
+| RFC 0120, `logic.eq.replace` | Replacing equals is asked for by a step | The steps stay, and most proofs no longer need them |
 
 ## Motivation
 
@@ -80,58 +89,77 @@ logic fn opened(m: Nat, n: Nat, h: @(m === n)) -> @(p(n)) { _ }
 precise list. In short:
 
 - An equation that is a fact makes its two sides the same.
-- Equal parts make equal terms: calls, operators, fields, constructors, `match`.
+- Equal parts make equal terms: calls, operators, fields and constructors. Proofs are
+  not compared.
 - Equal values of one constructor have equal fields, and values of two constructors are
   never equal.
-- A term is the same as what it evaluates to at the known values of its parts.
+- A field of a known constructor, a `match` or `if` on one, and arithmetic on known
+  numbers are the same as their results.
 
 This is congruence closure, which SMT solvers have used for decades, with the
 constructor rules of Lean's `grind`.
 
 ### Where it stops
 
-- **Only terms that are there.** The goal, the facts and what those evaluate to. `_`
-  makes up no term, so the work ends, and it is close to linear in the size of those
-  terms.
+- **Only terms that are there**: those of the goal, of the facts, and the results just
+  named. A result can name new terms, so the rule also has a fixed limit, 4,000 joins of
+  two terms for each fact and each goal.
 - **No definition is opened.** `p(n)` is not proved because its body holds. An equation
   that has the opened body in it, `p(n) === unfold!(p(n))`, is a fact like any other,
   and makes the two the same.
-- **No `forall` fact is used at a value, and nothing inside one is replaced.** Which
-  value to use is for the programmer to say.
+- **No `forall` fact is used at a value.** Which value to use is for the programmer to
+  say.
+- **Nothing under a binder is replaced**, except by a known value such as `y === 3`, as
+  today. That is the body of a `forall`, an `exists` or a closure, an arm of a `match`
+  and a branch of an `if`.
 - **Arithmetic does not make terms the same.** From `x <= y` and `y <= x`, `linear`
-  proves `x === y`, but `_` does not try that for every pair of numbers. It asks only
-  where the form of the goal names the pair, as `f(x) === f(y)` does today, and as `p(y)`
-  does where `p(x)` is a fact.
+  proves `x === y`, but `_` does not try that for every pair of numbers. It asks only for
+  a goal `f(x) === f(y)`, as today.
+- **`p <==> q` is not `p === q`.** Its two halves are used, as `logic.eq.replace` says.
 - **Equal fields do not make two structs the same.** Two values `Point { .. }` that are
   written out are the same when their fields are; two variables are not.
+- **`by linear` is as before.** It reads what is written. Only the arithmetic inside `_`
+  counts equal terms as one.
 
 ### Why it fits the conditions of RFC 0104
 
 `logic.hole.principle` asks that there is nothing to tell a step, and that it proves
 nothing twice. RFC 0104 left rewriting out of `_` for two reasons: "Either direction is
 possible, and the goal gets no smaller". Neither applies here. Nothing is rewritten, so
-there is no direction to choose, and no new goal is left.
+there is no direction to choose, and no new goal is left to prove.
 
 ### What changes for existing programs
 
-No proof that `_` finds today is lost. Some written proofs are no longer needed, and
-stay valid. Three decided examples say that `_` refuses a program that this RFC accepts.
-Their outcome changes in the pull request that turns the rule on, since a compiler test
-runs them:
+No proof that `_` finds today is lost: the build keeps today's steps after the table, and
+every accepted program in `litmus/` that passes today passes on the trial. Some written
+proofs are no longer needed, and stay valid. Nine decided examples say that `_` refuses a
+program that this RFC accepts:
 
 | Example | Decided by |
 |---|---|
-| `litmus/logic-hole/equal-snapshots-no-rewrite.reject.prvb` | RFC 0110, "No rewriting" |
+| `litmus/logic-hole/equal-snapshots-no-rewrite.reject.prvb` | RFC 0110 |
 | `litmus/unfold-term/equations-not-implicit.reject.prvb` | `logic.unfold.open` |
 | `litmus/unfold-term/equations-not-implicit-variant-2.reject.prvb` | `logic.unfold.open` |
+| `litmus-packages/logical-unfolding/equation-no-effect.reject.json` | RFC 0008 |
+| `litmus-packages/proof-holes/equation-of-variables.reject.json` | RFC 0104 |
+| `litmus-packages/proof-holes/through-two-values.reject.json` | RFC 0104 |
+| `litmus-packages/proof-holes/argument-in-a-proof.reject.json` | RFC 0104 |
+| `litmus-packages/without-rewrite/one-proof-only.reject.json` | RFC 0120 |
+| `litmus-packages/without-rewrite/substitute-leaves-facts.reject.json` | RFC 0120 |
 
-The last two state `relation(n) === unfold!(relation(n))` and then need `relation(n)`.
-The programmer has written the `unfold!`, so nothing is opened behind their back.
+Compiler tests run most of them, so their outcome changes in the pull request that turns
+the rule on, and not here. The last two are about what `g.substitute()` replaces. That
+does not change, but `check` after it now proves the goal anyway.
+
+In three of them the programmer states `p(n) === unfold!(p(n))` and then needs `p(n)`.
+The `unfold!` is written there, so nothing is opened behind their back.
 
 ### What it costs
 
 Measured with the trial, which asks `linear` first, then the table, and today's steps
-only where the table finds nothing. A clean compile on one core, in ms:
+only where the table finds nothing. A clean compile on one core, in ms, with the table off
+and on, on `main` d136334a46 plus the branch and one 4-core cloud machine
+([details](https://claude.ai/artifact/FLLadGstJqLiCW9Ejz4sA4)):
 
 | Program | Today | Trial |
 |---|---|---|
@@ -149,13 +177,27 @@ the table. That ends when they are removed, which needs its own decision.
 
 | Rule | Examples |
 |---|---|
-| `logic.hole.equal` | `litmus-packages/equal-terms/inside-a-comparison.accept.json`, `litmus-packages/equal-terms/a-fact-about-an-equal-term.accept.json`, `litmus-packages/equal-terms/through-several-equations.accept.json`, `litmus-packages/equal-terms/unequal-terms.reject.json`, `litmus-packages/equal-terms/inside-a-forall-fact.reject.json`, `litmus-packages/equal-terms/equal-only-by-arithmetic.reject.json`, `litmus-packages/equal-terms/equal-fields-of-two-structs.reject.json` |
-| `logic.hole.goal` | `litmus-packages/equal-terms/proofs-are-not-compared.accept.json`, `litmus-packages/equal-terms/unequal-terms.reject.json` |
+| `logic.hole.equal` | `litmus-packages/equal-terms/inside-a-comparison.accept.json`, `litmus-packages/equal-terms/a-fact-about-an-equal-term.accept.json`, `litmus-packages/equal-terms/through-several-equations.accept.json`, `litmus-packages/equal-terms/unequal-terms.reject.json`, `litmus-packages/equal-terms/inside-a-forall-fact.reject.json`, `litmus-packages/equal-terms/inside-a-branch.reject.json`, `litmus-packages/equal-terms/a-function-given-by-an-equation.reject.json`, `litmus-packages/equal-terms/equal-only-by-arithmetic.reject.json`, `litmus-packages/equal-terms/equal-fields-of-two-structs.reject.json`, `litmus-packages/equal-terms/linear-by-name.reject.json` |
+| `logic.hole.goal` | `litmus-packages/equal-terms/proofs-are-not-compared.accept.json`, `litmus-packages/equal-terms/a-known-value-in-a-forall-fact.accept.json`, `litmus-packages/equal-terms/unequal-terms.reject.json` |
 | `logic.hole.principle` | `litmus-packages/equal-terms/inside-a-comparison.accept.json`, `litmus-packages/equal-terms/a-definition-stays-closed.reject.json` |
 | `logic.unfold.open` | `litmus-packages/equal-terms/an-equation-with-an-opened-body.accept.json`, `litmus-packages/equal-terms/a-definition-stays-closed.reject.json` |
+| `logic.unfold.scope` | `litmus-packages/equal-terms/an-equation-with-an-opened-body.accept.json`, `litmus-packages/equal-terms/a-definition-stays-closed.reject.json` |
+| `logic.eq.replace` | `litmus-packages/equal-terms/a-fact-about-an-equal-term.accept.json`, `litmus-packages/equal-terms/one-proposition-for-an-equivalent.reject.json` |
 
-Chapter 104 also changes the text that `logic.eq.use` and `logic.hole.fact` will get.
-Their text in chapter 5 stays as it is until the build.
+Chapter 104 also changes the text that `logic.eq.use`, `logic.hole.fact` and
+`logic.hole.linear` will get. Their text in chapter 5 stays as it is until the build.
+The paragraphs of `logic.hole.fact` on snapshots (RFC 0110) and struct fields (RFC 0141)
+stay too: both are instances of the new rule, and still true.
+
+## Reworded rules
+
+Only the lists of amendments at the end of chapters 104 and 120 change here. The checker
+counts them as part of the rule before them.
+
+| Rule |
+|---|
+| `logic.hole.ruled-out` |
+| `syntax.lex.rewrite` |
 
 ## Interactions
 
@@ -195,9 +237,12 @@ Their text in chapter 5 stays as it is until the build.
 None blocks the rule. Two things are left for the build, and the second goes to Nikhil
 before it is done:
 
-1. The trial proves 98% of the goals of six programs that `linear` leaves, and about 95%
-   of std's. The rest go to today's steps. The build turns the table on with those steps
-   behind it, and changes the three examples above.
+1. The trial proves 98% of the goals of six programs that `linear` leaves, and about 97%
+   of std's 5,750. The rest go to today's steps, which prove them by other rules, such as
+   opened definitions inside std. The build turns the table on with those steps behind it,
+   and changes the nine examples above. It also brings the trial in line where it accepts
+   more than the rule: it uses an equation in an arm that binds nothing, for an `Option`,
+   and it asks `linear` for the arguments of a predicate.
 2. Which of today's steps can be removed. That is shown with numbers, step by step.
 
 The build is verified by this RFC's examples as compiler tests, by all existing tests

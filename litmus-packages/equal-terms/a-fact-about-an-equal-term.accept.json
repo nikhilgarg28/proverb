@@ -1,7 +1,8 @@
 {
   "question": "Is a fact about one term a fact about a term that is equal to it?",
   "spec": [
-    "logic.hole.equal"
+    "logic.hole.equal",
+    "logic.eq.replace"
   ],
   "rfc": "0201",
   "entry": "app",

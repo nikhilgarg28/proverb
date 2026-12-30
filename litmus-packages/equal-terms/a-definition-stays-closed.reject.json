@@ -3,6 +3,7 @@
   "spec": [
     "logic.hole.equal",
     "logic.unfold.open",
+    "logic.unfold.scope",
     "logic.hole.principle"
   ],
   "rfc": "0201",

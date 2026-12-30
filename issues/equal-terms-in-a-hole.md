@@ -24,3 +24,9 @@ the goal and the facts, as
 Asked "Let `_` treat terms known to be equal as the same term everywhere?" on a card in
 the project thread "Redesign the term store for speed", Nikhil chose "Yes, and go on to
 stage 2" at 02:04Z, which asks for this RFC. The text of the rule is not accepted yet.
+
+### 2026-12-30, review
+
+A fresh review of the first draft found six more decided examples whose outcome changes,
+that `p <==> q` cannot count as sameness, and that arms, evaluation and predicates needed
+exact text. The RFC has the changes.

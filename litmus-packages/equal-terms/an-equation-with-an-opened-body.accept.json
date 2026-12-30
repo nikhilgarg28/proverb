@@ -2,7 +2,8 @@
   "question": "Does an equation of a call and its opened body make the call known where the body is?",
   "spec": [
     "logic.hole.equal",
-    "logic.unfold.open"
+    "logic.unfold.open",
+    "logic.unfold.scope"
   ],
   "rfc": "0201",
   "entry": "app",

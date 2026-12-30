@@ -85,32 +85,40 @@ not accepted yet.**
 Terms that the facts make equal are the same term to a hole. Two terms are the same
 when that follows from these, repeated until there is nothing new:
 
-- A fact `a === b` makes `a` and `b` the same. So do an equation that the other rules
-  read out of a fact and, for two propositions, a fact `p <==> q`.
+- A fact `a === b` makes `a` and `b` the same, and so does an equation that another
+  rule reads out of a fact.
 - Terms with the same head and the same parts are the same: calls of one logic fn or
-  function value, one operator, one field, one constructor, one `match` or `if`. A
-  part that is a proof is not compared. Where the type of a part that is a value
-  depends on another part, that other part must be the same term as written.
-- Two values made by one constructor that are the same have the same fields. Values
-  made by two constructors are never the same: where the facts make them so, they
-  contradict each other, and that proves any goal.
-- A term is the same as what evaluation makes of it once each of its parts is
-  replaced by a constructor, `bool` or number that it is the same as.
+  function value, one operator, one field, one constructor. Generic arguments are
+  parts. A part that is a proof is not compared. Two parts whose models have
+  different types, because the type depends on a part that differs, are not the same.
+- Two values made by one constructor that are the same have the same fields, except a
+  field whose type depends on another field. Values made by two constructors are never
+  the same: where the facts make them so, that is a contradiction.
+- A field of a constructor's value, a `match` or an `if` on a known constructor or
+  `bool`, and an operation on known numbers are the same as their results. A value is
+  known where the term is the same as that constructor, `bool` or number. A call of a
+  function value that only an equation gives is not evaluated.
 
-A goal is proved by a fact that is the same as it, and `linear` counts the same
-terms as one unknown. A fact and one that denies it contradict each other also where
-they are only the same up to such terms, as `p(x)` and `!p(y)` do where `x === y`.
+A goal is proved by a fact that is the same as it. In a hole, `linear` counts the same
+terms as one atom; the named `by linear` reads what is written
+(`logic.hole.linear.facts`). A fact and one that denies it contradict each other also
+where they are the same only up to such terms, as `p(x)` and `!p(y)` do where
+`x === y`.
 
-Only the terms that occur in the goal, in a fact, or in what those evaluate to take
-part. Three things are not done with an equation:
+Only the terms that occur in the goal, in a fact, or in such a result take part. For
+each fact and each goal, a hole stops after two terms that were not the same became so
+4,000 times. These things are not done:
 
-- No definition is opened by it, except where the equation itself has the opened
-  body in it, as `p(n) === unfold!(p(n))` does.
-- No `forall` fact is used at a value, and nothing inside one is replaced. A `forall`
-  goal is taken apart first (`logic.hole.goal`), so its body does take part.
-- An equation that only `linear` can prove makes no terms the same. One exception is
-  a goal that calls a predicate of which another call is a fact: it asks for the
-  equations of the arguments that differ, as the last row of `logic.hole.goal` does.
+- No definition is opened. An equation that has the opened body in it, as
+  `p(n) === unfold!(p(n))`, is a fact like any other.
+- No `forall` fact is used at a value.
+- Nothing under a binder is replaced, except by a known value (`logic.hole.goal`): the
+  body of a `forall`, of an `exists` or of a closure, the arms of a `match` and the
+  branches of an `if` are compared as they are written. A `forall` goal is taken apart
+  first, so its body does take part.
+- An equation that only `linear` can prove makes no terms the same.
+- `p <==> q` does not make `p` and `q` the same. It is used by its two halves
+  (`logic.eq.replace`).
 
 ```
 fn at(v: &[u32], i: usize, j: usize)
@@ -190,3 +198,7 @@ a definition, or use an equation under a `forall` fact".
 `logic.hole.narrow`: after "A hole runs the strategy `check` and no other" it gains
 "The list of its steps is closed: a step is added only by a rule, and only if it
 meets `logic.hole.principle`".
+
+`logic.hole.linear`: "Two atoms are the same atom when they are written the same once
+numerals are evaluated" gains ", and in a hole also when the facts make them the same
+(`logic.hole.equal`)".
