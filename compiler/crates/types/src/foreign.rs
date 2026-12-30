@@ -394,9 +394,37 @@ impl<'a> Values<'a> {
             _ => None,
         }
     }
+    fn lang(&self, t: Ty, name: &str) -> bool {
+        matches!(self.sigs.interner.global_kind(t), Kind::Adt(id, _)
+            if self.reader.resolved().world.is_lang(id, name))
+    }
+    /// Whether the type names the parameter `i`, in any of its arguments.
+    fn names(&self, t: Ty, i: u32) -> bool {
+        let types = &self.sigs.interner;
+        let any = |l| types.global_list(l).iter().any(|&t| self.names(t, i));
+        match types.global_kind(t) {
+            Kind::Param(j) => i == j,
+            Kind::Adt(_, l) | Kind::Std(_, l) | Kind::Tuple(l) => any(l),
+            Kind::Array(t, _) | Kind::Slice(t) | Kind::Lent(t, _) => self.names(t, i),
+            Kind::FnPtr(l, t, _) => any(l) || self.names(t, i),
+            _ => false,
+        }
+    }
     /// `foreign.roots`: foreign code lends an entry of `needs`, or the call
-    /// brings a new one.
+    /// brings a new one. It lends the thread's `Current` and `Suspend` too.
     fn right(&self, mode: Mode, t: Ty) -> Result<(), String> {
+        if self.lang(t, "current") {
+            return match mode {
+                Mode::Shr => Ok(()),
+                _ => Err("a `Current` is only lent, with `&`".into()),
+            };
+        }
+        if self.lang(t, "suspend") {
+            return match mode {
+                Mode::Mut => Ok(()),
+                _ => Err("a defined extern function borrows `Suspend` with `&mut`".into()),
+            };
+        }
         let root = matches!(self.sigs.interner.global_kind(t), Kind::Adt(id, _)
             if roots(&self.reader, self.sigs).any(|(root, _)| root == id));
         if !root {
@@ -521,9 +549,19 @@ pub(crate) fn function(reader: &Reader<'_>, values: &Values<'_>, f: &FnSig) -> O
         let exported = decl
             .child(K::Vis)
             .is_some_and(|v| v.child(K::LParen).is_none());
-        for g in &f.generics {
+        // a thread's id says nothing at run time (`foreign.thread.current`)
+        let thread_id = |i: usize| {
+            let world = &values.reader.resolved().world;
+            let g = &f.generics[i];
+            (g.opaque_index).is_some_and(|id| world.is_lang(id, "thread_id"))
+                || matches!(f.logical_tys.get(i).copied().flatten(), Some(t) if values.lang(t, "thread_id"))
+        };
+        for (i, g) in f.generics.iter().enumerate() {
             let why = match g.kind {
-                GenericKind::Logical => "an exported function has no logical parameters",
+                GenericKind::Logical if thread_id(i) => continue,
+                GenericKind::Logical => {
+                    "an exported function has no logical parameters but of the type `ThreadId`"
+                }
                 GenericKind::Type if !exported => continue,
                 GenericKind::Const if !exported => "an extern function has no const parameters",
                 _ => "an exported function has no type parameters",
@@ -535,6 +573,7 @@ pub(crate) fn function(reader: &Reader<'_>, values: &Values<'_>, f: &FnSig) -> O
             false => values.crosses_unnamed(mode, t),
         };
         let mut lent = vec![];
+        let mut current = false;
         for need in &f.needs {
             let entry = need.permission.map(|i| &f.contract_tys[i]);
             let Some(entry) = entry else {
@@ -546,10 +585,33 @@ pub(crate) fn function(reader: &Reader<'_>, values: &Values<'_>, f: &FnSig) -> O
             values
                 .right(entry.mode, entry.ty)
                 .map_err(|why| (need.span, why))?;
+            if values.lang(entry.ty, "current") && std::mem::replace(&mut current, true) {
+                return Err((
+                    need.span,
+                    "a call runs on one thread, so it borrows one `Current`".into(),
+                ));
+            }
             if lent.contains(&entry.ty) {
                 return Err((need.span, "each root is listed at most once".into()));
             }
             lent.push(entry.ty);
+        }
+        for (i, g) in f.generics.iter().enumerate() {
+            if exported && thread_id(i) {
+                let named = |t: Ty| values.names(t, i as u32);
+                let entries = (f.needs.iter()).filter_map(|n| n.permission);
+                if !f.params.iter().any(|p| named(p.ty))
+                    && !entries.into_iter().any(|e| named(f.contract_tys[e].ty))
+                {
+                    return Err((
+                        keyword.span(),
+                        format!(
+                            "no parameter and no `Current` says which thread `{}` is",
+                            g.name
+                        ),
+                    ));
+                }
+            }
         }
         if let Some(n) = decl.child(K::Gives)
             && !proof_gives(n)

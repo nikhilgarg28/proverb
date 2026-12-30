@@ -140,16 +140,39 @@ private def crosses (w : World) : Mode → Ty → Bool
   | _, .adt key args => value w (.adt key args) || (args.isEmpty && (object w key).isSome)
   | _, t => value w t
 
-/-- An entry of `needs` in a defined extern function: a root, lent with `&` or, by
-value, brought by the call (`foreign.roots`). -/
+/-- The root that an entry of `needs` of a defined extern function lends or
+brings, the thread's `Current`, lent with `&`, or its `Suspend`, with `&mut`
+(`foreign.roots`). -/
 private def lentRoot (w : World) (s : FnSig) (item : Nat) : Option Ty := do
   let f := w.files[s.file]!.src
   if f.has item "If" then none
   let t ← (f.nodes item).find? (fun t => isType (f.kind t))
   let (mode, ty) := modeTy w { file := s.file, generics := s.generics, selfTy := s.owner } t
-  let .adt key [] := ty | none
-  if mode != .mut && ["root.abort", "root.heap", "root.globals", "root.spawn"].any (isLang w (.item key))
+  let .adt key args := ty | none
+  let is (lang : String) := isLang w (.item key) lang
+  if is "current" then if mode == .shr then some ty else none
+  else if !args.isEmpty then none
+  else if is "suspend" then if mode == .mut then some ty else none
+  else if mode != .mut && ["root.abort", "root.heap", "root.globals", "root.spawn"].any is
     then some ty else none
+
+/-- Whether a parameter is a `ThreadId`, which a foreign caller doesn't write. -/
+private def threadId (w : World) (s : FnSig) (g : Generic) : Bool := Id.run do
+  if g.kind != .logical then return false
+  let f := w.files[s.file]!.src
+  let some bound := g.boundNodes[0]? | return false
+  let some path := f.child bound "PathType" | return false
+  match readTy w { file := s.file, generics := s.generics, selfTy := s.owner } path with
+  | .adt key _ => return isLang w (.item key) "thread_id"
+  | _ => return false
+
+/-- Whether the type names the parameter `i` in any of its arguments. -/
+private partial def names (i : Nat) : Ty → Bool
+  | .param j => i == j
+  | .adt _ ts | .tuple ts => ts.any (names i)
+  | .array t _ | .slice t | .ptr t | .lent t _ => names i t
+  | .fnPtr ps r _ => ps.any (names i) || names i r
+  | _ => false
 
 /-- First obstruction in a defined extern signature, in declaration order.
 A pure gives proposition is a checked postcondition, not an input demand. -/
@@ -159,18 +182,32 @@ def externFunctionError (w : World) (s : FnSig) : Option Nat := Id.run do
   if !f.has s.node "Block" then return none
   -- only a function that C knows by name has a signature in the header
   let exported := visibility f s.node == 3
-  if s.logic || s.generics.any (fun g => exported || g.kind != .type) then return some kw
+  if s.logic || s.generics.any (fun g => !threadId w s g && (exported || g.kind != .type)) then
+    return some kw
   let crosses := if exported then crosses w else crossesUnnamed w (w.adts.size + 1)
   for kind in ["Needs", "Gives"] do
     if let some contract := f.child s.node kind then
       if f.has contract "Elided" then return some contract
   if let some needs := f.child s.node "Needs" then
     let mut lent : List Ty := []
+    let mut current := false
     for item in f.nodes needs do
       if f.kind item != "ContractItem" then continue
       let some root := lentRoot w s item | return some item
+      -- a call runs on one thread
+      if let .adt key _ := root then
+        if isLang w (.item key) "current" then
+          if current then return some item
+          current := true
       if lent.contains root then return some item
       lent := root :: lent
+  if exported then
+    let entries := ((f.child s.node "Needs").map f.nodes).getD #[]
+    let lent := entries.filterMap fun item =>
+      if f.kind item == "ContractItem" then lentRoot w s item else none
+    for h : i in [0:s.generics.size] do
+      if threadId w s s.generics[i] then
+        if !(s.params.any (fun p => names i p.ty) || lent.any (names i)) then return some kw
   if let some gives := f.child s.node "Gives" then
     if (f.nodes gives).any (fun n => f.kind n == "ContractItem" && !f.has n "ProofType") then
       return some gives
