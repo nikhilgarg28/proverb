@@ -86,13 +86,31 @@ fn walk<S: Store>(
             }
             // a `?Discard` parameter counts as what it is given
             // (`types.class.discard.param`)
-            let open: Vec<Ty> = (args.into_iter().zip(&adt.generics))
+            let open: Vec<(u32, Ty)> = (0..)
+                .zip(args)
+                .zip(&adt.generics)
                 .filter(|(_, g)| g.maybe_linear)
-                .map(|(t, _)| t)
+                .map(|(arg, _)| arg)
                 .collect();
+            let mut end = worst(
+                store,
+                sigs,
+                bounds,
+                open.iter().map(|a| a.1).collect(),
+                depth,
+            );
+            // a `Copy` value is `Discard` (`types.class.copy`), and one of a
+            // type declared so is `Copy` whatever the parameters are that
+            // none of its parts asks to be (`types.class.copy.param`)
+            if adt.copy && end != Some(Ending::Free) {
+                if let Some(asked) = crate::copy_asks(store.view(), sigs, id, adt) {
+                    let open = open.iter().filter(|a| asked.contains(&a.0)).map(|a| a.1);
+                    end = worst(store, sigs, bounds, open.collect(), depth);
+                }
+            }
             // no `drop` is supplied for it, so one with a part that needs
             // something to end is taken apart (`values.drop.discard`)
-            worst(store, sigs, bounds, open, depth).map(|end| match end {
+            end.map(|end| match end {
                 Ending::Free => Ending::Free,
                 Ending::Called | Ending::Linear => Ending::Linear,
             })

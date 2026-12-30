@@ -834,6 +834,9 @@ pub trait Store {
     /// The `i`th type of a list.
     fn at(&self, l: List, i: usize) -> Ty;
 
+    /// These types as they are now, to read.
+    fn view(&self) -> View<'_>;
+
     /// Record where a trait value type is written, the first time.
     fn written(&mut self, ty: Ty, file: FileId, node: u32);
 
@@ -1116,6 +1119,12 @@ impl Store for Interner {
     fn at(&self, l: List, i: usize) -> Ty {
         self.global_list(l)[i]
     }
+    fn view(&self) -> View<'_> {
+        View {
+            global: self,
+            local: self,
+        }
+    }
     fn written(&mut self, ty: Ty, file: FileId, node: u32) {
         if self.written_seen.len() != self.written.len() {
             self.written_seen = self.written.iter().map(|&(t, _, _)| (t, ())).collect();
@@ -1138,6 +1147,9 @@ impl Store for Types<'_> {
     }
     fn at(&self, l: List, i: usize) -> Ty {
         Types::list(self, l)[i]
+    }
+    fn view(&self) -> View<'_> {
+        Types::view(self)
     }
     fn written(&mut self, ty: Ty, file: FileId, node: u32) {
         // a type the declarations hold was recorded with them

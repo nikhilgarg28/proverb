@@ -2520,6 +2520,18 @@ struct Copies<'a> {
     fuel: Cell<u32>,
 }
 
+/// The parameters of a type declared `Copy` that must be `Copy` for a value of
+/// it to be (`types.class.copy.param`). `None`: it asks for more than that.
+fn copy_asks(i: View<'_>, sigs: &Sigs, id: ItemId, adt: &AdtSig) -> Option<Vec<u32>> {
+    let needs = Copies::new(i, sigs).needs(id, adt);
+    (needs.iter())
+        .map(|n| match n {
+            Need::Param(p) => Some(*p),
+            Need::Projection(..) => None,
+        })
+        .collect()
+}
+
 fn note(found: &RefCell<Vec<Need>>, n: Need) -> Option<bool> {
     let mut found = found.borrow_mut();
     if !found.contains(&n) {
