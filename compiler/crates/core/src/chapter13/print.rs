@@ -1093,6 +1093,7 @@ fn intrinsic(i: Intrinsic) -> String {
             MemOp::StaticMark => "static_mark",
             MemOp::StaticStorage => "static_storage",
             MemOp::StaticUnmark => "static_unmark",
+            MemOp::Forget => "forget",
             MemOp::Via => "via",
             MemOp::ViaMut => "via_mut",
             MemOp::SizeOf => "size_of",

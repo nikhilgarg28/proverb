@@ -1432,6 +1432,9 @@ structure StaticDecl where
   ty : Ty
   init : Datum
   mutable : Bool := false
+  /-- The storage is held from the start and never given out by its mark:
+  that of a shared static (`static.shared`), which its handles share. -/
+  held : Bool := false
 
 /-- A trait, as far as the logic sees it: the family `Type → Type` of the
 types of its logical members and laws, a closed term. -/
@@ -7244,6 +7247,8 @@ def Program.check (P : Program) : Chk Unit := do
     let ty := normTy P d.ty
     let some stored := if d.mutable then staticMutOf P ty else some ty
       | throw { decl := d.name, rule := "core.check.static-mut", detail := "its place is not a `StaticMut`" }
+    if d.held && !d.mutable then
+      throw { decl := d.name, rule := "core.check.static-mut", detail := "held storage of a static that never changes" }
     -- a copy would be another static with the same value
     if d.mutable && isCopy P ty then
       throw { decl := d.name, rule := "core.check.static-mut", detail := "its place can be copied" }

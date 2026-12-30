@@ -6632,6 +6632,7 @@ fn mem_op_ok(
         (M::StaticUnmark, [t], [(Mode::Shr, _), (Mode::Val, claim)]) => {
             static_mut.is_some_and(|s| is_param(s, t)) && unit && phantom(claim)
         }
+        (M::Forget, [t], [(Mode::Val, x)]) => is_param(x, t) && unit,
         (M::FreshEmpty, [], []) => {
             matches!(&sig.ret, FnResult::Owned { ty } if block(ty, phantom))
         }
@@ -9611,6 +9612,10 @@ fn static_ok(k: &Kernel<'_>, st: &mut Store, d: &super::StaticDecl) -> Chk<()> {
     );
     let mut ty = k.norm_ty(st, &d.ty);
     let place = ty.clone();
+    if d.held && !d.mutable {
+        let detail = "held storage of a static that never changes";
+        return Err(CoreError::new(Rule::CheckStaticMut, detail).in_decl(&d.name));
+    }
     if d.mutable {
         let fail = |detail| Err(CoreError::new(Rule::CheckStaticMut, detail).in_decl(&d.name));
         let Some(stored) = k.static_mut_of(st, &ty) else {

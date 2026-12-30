@@ -63,6 +63,10 @@ def markSig : KernelLitmus.Sig := step .staticMark [] (.tuple [.bool, turn selfK
 def storageSig : KernelLitmus.Sig := step .staticStorage [("t", .val, turn selfKey)] (given T selfKey)
 def unmarkSig : KernelLitmus.Sig := step .staticUnmark [("h", .val, held selfKey)] unit
 
+/-- `fn place<T>(self: &StaticMut<T>) -> (Ptr<T>, Turn<self.key>)`: the
+address of storage that is held for good (`static.shared`). -/
+def placeSig : KernelLitmus.Sig := step .staticStorage [] (.tuple [.ptr T, turn selfKey])
+
 def acquireSig : KernelLitmus.Sig :=
   { typeParams := [{ name := "T" }], params := [self], ret := .owned (maybe T selfKey) }
 
@@ -97,6 +101,10 @@ def aligned (a : Nat) : Ty := .named "Aligned" [.const (.lit a)] [] []
 def alignedDecl : StructDecl :=
   { name := "Aligned", typeParams := [{ name := "A", const := true }], fields := [("b", u8)], copy := true, plain := true
     align := some (.param "A") }
+
+/-- `#[derive(!Discard)] struct Handle { at: Ptr<u8> }` -/
+def linear : Ty := .named "Handle" [] [] []
+def linearDecl : StructDecl := { name := "Handle", fields := [("at", .ptr u8)], linear := true }
 
 def byte (n : Nat) : Datum := .const (.int n 8 false false)
 def tenToTwenty : Datum := .fields [byte 10, byte 20]
@@ -135,6 +143,12 @@ def release (m x : String) (rest : S) (t : Ty := u8) : S :=
 
 def ret (n : Int) : S := .ret (int n 8 false) []
 
+/-- `let p{m} = x.place().0` -/
+def placeOf (m x : String) (rest : S) (t : Ty := u8) : S :=
+  let_ s!"at{m}" (.tuple [.ptr t, turn (key x)]) (at_ "place" t (.stat x) []) <|
+  .destruct (loc s!"at{m}") <|
+  let_ s!"p{m}" (.ptr t) (.use (.copy (.field (loc s!"at{m}") "0"))) rest
+
 def store (m : String) (n : Int) (rest : S) (t : Ty := u8) (w : Nat := 8) : S :=
   op s!"stored{m}" "store" t [p_ s!"p{m}", .val (int n w false)] rest
 
@@ -156,7 +170,7 @@ def case_ (name : String) (body : S) (expect : String := "ok") (ret : Ty := u8)
     (slots := slotDecl true) (known : Nat := 20) : TraitCase :=
   { name, structs, enums := [maybeDecl, slots], statics, body, expect, sig := { params := [], ret := .owned ret }
     bodies := [("pair_get", pairGetBody), ("acquire", acquireBody), ("known", give "x")]
-    fns := [("pair_get", pairGetSig), ("mark", mark), ("storage", storage), ("unmark", unmarkSig), ("acquire", acquireSig),
+    fns := [("pair_get", pairGetSig), ("mark", mark), ("storage", storage), ("unmark", unmarkSig), ("place", placeSig), ("forget", memSig .forget), ("acquire", acquireSig),
       ("same", sameSig), ("known", knownSig known), ("load", memSig .load), ("store", memSig .store)] }
 
 /-- Each case, and what its run returns if the core accepts it. -/
@@ -207,6 +221,24 @@ def cases : List (TraitCase × Option Int) := [
     (mark := { markSig with ret := .owned (.tuple [.bool, .bool]) }), none),
   (case_ "storage given as a pointer to another type" (ret 0) "core.check.prim"
     (storage := { storageSig with ret := .owned (given u8 selfKey) }), none),
+  -- `static.shared`
+  (case_ "storage held for good is at one address"
+    (placeOf "a" "FIRST" <| store "a" 40 <| placeOf "b" "FIRST" <| load "x" "b" <| give "x")
+    (statics := [{ static_ "FIRST" with held := true }]), some 40),
+  (case_ "storage held for good is never given out"
+    (acquire "a" "FIRST" (ret 1) <| release "a" "FIRST" <| ret 2)
+    (statics := [{ static_ "FIRST" with held := true }]), some 1),
+  (case_ "held storage of a static that never changes" (ret 0) "core.check.static-mut"
+    (statics := [{ shared_ "LOW" u8 (byte 7) with held := true }]), none),
+  (case_ "a linear value forgotten"
+    (placeOf "a" "FIRST" <| let_ "l" linear (.struct linear [("at", .copy (loc "pa"))] []) <|
+      let_ "gone" unit (.call { callee := .fn "forget", types := [linear] } [.val (.move (loc "l"))] [] [] []) <| ret 20)
+    (structs := [staticMutDecl, turnDecl, heldDecl, linearDecl])
+    (statics := [{ static_ "FIRST" with held := true }]), some 20),
+  (case_ "a linear value not forgotten"
+    (placeOf "a" "FIRST" <| let_ "l" linear (.struct linear [("at", .copy (loc "pa"))] []) <| ret 20) "core.check.return"
+    (structs := [staticMutDecl, turnDecl, heldDecl, linearDecl])
+    (statics := [{ static_ "FIRST" with held := true }]), none),
   -- data with parts (`const.expr`)
   (case_ "a struct in a static is known" (known 20 (.field (.stat "LIMITS") "high"))
     (statics := [shared_ "LIMITS" limits tenToTwenty]), some 20),
