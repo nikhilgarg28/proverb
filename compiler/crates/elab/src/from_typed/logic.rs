@@ -5644,6 +5644,9 @@ impl Types<'_> {
                         x: s.names[x.0 as usize].clone(),
                     });
                 }
+                if matches!(self.d.ty(e.ty), t::Ty::Param(_)) {
+                    return self.model(e, s);
+                }
                 // a run-time local of a logical type (a `Nat` a call
                 // returned) holds its own snapshot and model
                 if self.logical_value(e.ty) {
@@ -5944,7 +5947,9 @@ impl Types<'_> {
             // A value of a type parameter is read as its model; a logic
             // fn's own parameter is its binder.
             K::Use { place, .. } if matches!(self.d.ty(e.ty), t::Ty::Param(_)) => {
-                if logical_place(place, s) {
+                if self.logical_value(e.ty) {
+                    self.model(place, s)
+                } else if logical_place(place, s) {
                     self.term(place, s)
                 } else {
                     let at = self.snapshot(place, s)?;
@@ -6647,6 +6652,13 @@ impl Types<'_> {
         // (`types.logical`): no snapshot to take the model of
         if logical_place(place, s) {
             return self.term(place, s);
+        }
+        // A logical field of a runtime record already holds the model.
+        if matches!(self.d.ty(e.ty), t::Ty::Param(_))
+            && self.logical_value(e.ty)
+            && let Some(value) = self.held_field(place, s)
+        {
+            return Ok(value);
         }
         // a field of a model is the model's field: a logic fn's parameter
         // of a run-time struct type is that struct's model
@@ -7797,6 +7809,12 @@ impl Types<'_> {
     /// parameter), which logic reads as that model, or where the two types
     /// are one.
     fn snap(&self, e: &t::Expr, inner: &t::Expr, s: &mut Scope) -> R<c::TmTree> {
+        // The typer reduces Snap<T> to T for a Logical parameter. Logic
+        // represents that T by its model type, even when the Core place
+        // holds a value of the separate snapshot type.
+        if matches!(self.d.ty(e.ty), t::Ty::Param(_)) && self.logical_value(e.ty) {
+            return self.model(inner, s);
+        }
         if self.rooted_in_binder(inner, s) {
             // A logical value is already its snapshot. In particular,
             // Snap<u8> is the bounded value, not its Nat model.
@@ -7909,7 +7927,7 @@ impl Types<'_> {
             // model; a run-time one's model is its model function at the
             // snapshot, which instantiating `a` at `u32` makes the
             // snapshot's `Nat` (`logic.model`, `core.check.trait`)
-            t::Ty::Param(a) if self.logic_generic(a) || self.env.logical(self.d, ty) => at,
+            t::Ty::Param(a) if self.logic_generic(a) => at,
             t::Ty::Param(a) => t_::app(
                 c::TmTree::Var {
                     x: k::model_fn_name(a),
