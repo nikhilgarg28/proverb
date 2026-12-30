@@ -434,3 +434,24 @@ The change at `6440fa99` checks the exact type arguments once and supplies
 the conclusion directly when no condition remains. Replacing each of the
 16 arguments in turn still fails the test. The pilot results do not
 establish the performance of this expanded build.
+
+### 2026-12-30, owners and exported authority
+
+`1d5c7807` applies the structural certificate to every initialized
+slot of an exclusive owner. Empty slots need no witness. The sparse
+grid argument in `OwnerPartition.structural_slot` preserves the slot
+index even when the stride is zero. The proof audit checked 85 public
+theorems and rejected all 23 mutations, including suppressing the
+validity premise. The standard library check rejected substituting
+a reflexive equality for the slot proof with P0312.
+
+The test at `279a8ff9` exports a construction proof for a private
+record. An outside caller can use the proof and cannot create it by
+presenting a snapshot. The positive and negative cases passed together.
+
+On an intermediate release the trusted memory tests passed (15 of 15).
+Eight byte tests and three vector recast tests failed. Adding the
+existence method moved the position of validity in a reader dictionary.
+`7c63eb71` updates the lookup. A dynamically sized field and a repeated
+generic field also exposed separate proof generation issues. The live
+and scheduling tests passed (69 of 69) on the earlier build.
