@@ -10209,11 +10209,21 @@ fn check_local(
                     if tracking {
                         kernel.record_reads();
                     }
+                    // In a full check, keep a bounded store per worker as
+                    // in the sequential loop. This amortizes lowering the
+                    // same closed dictionaries. Each job still rescopes
+                    // the kernel and checks its own terms. Tracking needs
+                    // the exact reads of each body, so keep it isolated.
+                    let batch = if tracking { 1 } else { 64 };
+                    let mut local = Store::over_sealed(shared.clone());
+                    let start = local.counts().places;
+                    let mut jobs_in_store = 0;
                     move |i: usize| {
-                        // A declaration's own terms, most of them its proofs
-                        // unfolded and reduced, go when it is checked, and
-                        // with them what the kernel kept about them.
-                        let mut local = Store::over_sealed(shared.clone());
+                        if jobs_in_store == batch || local.counts().places - start >= 32 * 1024 {
+                            local = Store::over_sealed(shared.clone());
+                            jobs_in_store = 0;
+                        }
+                        jobs_in_store += 1;
                         let Some(i) = i.checked_sub(first) else {
                             kernel.rescope(vec![]);
                             kernel.checking(impl_owner(impls[i]));

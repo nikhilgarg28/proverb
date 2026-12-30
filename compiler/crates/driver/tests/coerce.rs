@@ -1442,3 +1442,47 @@ fn main() {}
     assert_eq!(bad.status.code(), Some(1), "{message}");
     assert!(message.contains("core.check.call"), "{message}");
 }
+
+#[test]
+fn parallel_fills_keep_proofs_local_to_each_function() {
+    use std::fmt::Write;
+    let w = workspace::Workspace::new();
+    let mut src = String::from(
+        r#"
+use foundation::mem::Coerce;
+#[repr(transparent)] struct NonZero { n: u32, h: @(n !== 0) }
+fn main() {}
+"#,
+    );
+    for i in 0..160 {
+        writeln!(
+            src,
+            "fn f{i}(x: u32) -> NonZero needs(@(x !== 0)) {{ x.coerce() }}"
+        )
+        .unwrap();
+    }
+    w.write("main.prvb", &src);
+    let export = |workers| {
+        let out = w.run(&["elab", "--core", "main.prvb", "--threads", workers]);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        out.stdout
+    };
+    assert!(
+        export("1") == export("2"),
+        "different proofs across workers"
+    );
+
+    src.push_str("fn missing(x: u32) -> NonZero { x.coerce() }\n");
+    w.write("main.prvb", &src);
+    let bad = w.run(&["check", "main.prvb", "--threads", "2"]);
+    let message = String::from_utf8_lossy(&bad.stderr);
+    assert!(!bad.status.success());
+    assert!(
+        message.contains("P0312") && message.contains("fn missing"),
+        "{message}"
+    );
+}
