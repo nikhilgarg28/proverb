@@ -1,6 +1,7 @@
 //! What the compiler, its worker and the processes that run tests send each
 //! other. Every message is one packet of a few words, as both ends are the
 //! same executable, and can bring descriptors.
+use super::process;
 use rustix::{
     event::{PollFd, PollFlags, poll},
     net::*,
@@ -70,8 +71,7 @@ impl AsFd for Socket {
 
 impl Socket {
     pub fn pair() -> io::Result<(Self, Self)> {
-        let flags = SocketFlags::CLOEXEC;
-        let (a, b) = socketpair(AddressFamily::UNIX, SocketType::SEQPACKET, flags, None)?;
+        let (a, b) = process::connection()?;
         Ok((Self(a), Self(b)))
     }
 
@@ -86,9 +86,13 @@ impl Socket {
         if !fds.is_empty() && !control.push(SendAncillaryMessage::ScmRights(fds)) {
             return Err(io::Error::other("too many descriptors for a message"));
         }
-        let flags = SendFlags::NOSIGNAL;
         rustix::io::retry_on_intr(|| {
-            sendmsg(&self.0, &[IoSlice::new(packet)], &mut control, flags)
+            sendmsg(
+                &self.0,
+                &[IoSlice::new(packet)],
+                &mut control,
+                process::SEND,
+            )
         })?;
         Ok(())
     }
@@ -98,13 +102,12 @@ impl Socket {
         let mut packet = [0; MOST_WORDS * 8];
         let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(MOST_FDS))];
         let mut control = RecvAncillaryBuffer::new(&mut space);
-        let flags = RecvFlags::CMSG_CLOEXEC;
         let got = rustix::io::retry_on_intr(|| {
             recvmsg(
                 &self.0,
                 &mut [IoSliceMut::new(&mut packet)],
                 &mut control,
-                flags,
+                process::RECEIVE,
             )
         })?;
         if got.bytes == 0 {

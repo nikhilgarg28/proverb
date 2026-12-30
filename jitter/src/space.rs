@@ -12,19 +12,14 @@
 //! Code calls a function through its gate, so a body stands while the ones
 //! that it calls change, and the next image can use it as it is.
 use crate::link::{Import, Object, RUNTIME};
+use crate::memory::{self, Code};
 use crate::{Initializer, Key, arch, valid_name};
 use anyhow::{Context, Result, ensure};
-use rustix::{
-    fs::{MemfdFlags, ftruncate, memfd_create},
-    mm::{MapFlags, MprotectFlags, ProtFlags, mmap, mmap_anonymous, mprotect, munmap},
-};
+use rustix::mm::{MapFlags, MprotectFlags, ProtFlags, mmap_anonymous, mprotect, munmap};
 use std::{
     collections::{BTreeSet, HashMap},
-    ffi::c_void,
-    fs::File,
-    io::Write,
     os::fd::{AsFd, OwnedFd},
-    ptr::{NonNull, null_mut},
+    ptr::NonNull,
     slice,
     sync::{
         Arc, Mutex, OnceLock,
@@ -72,66 +67,20 @@ pub(crate) fn gate(function: u32) -> u64 {
     TEXT + u64::from(function) * GATE
 }
 
-/// Map memory at some address that is a multiple of [`arch::ALIAS`], as that of
-/// `TEXT` is.
-unsafe fn map_shared(fd: &OwnedFd, size: usize) -> Result<*mut c_void> {
-    let access = ProtFlags::READ | ProtFlags::WRITE;
-    if arch::ALIAS as u64 <= arch::PAGE {
-        // SAFETY: Overlaps nothing.
-        return Ok(unsafe { mmap(null_mut(), size, access, MapFlags::SHARED, fd, 0)? });
-    }
-    let whole = size.next_multiple_of(arch::PAGE as usize) + arch::ALIAS;
-    let free = MapFlags::PRIVATE | MapFlags::NORESERVE;
-    // SAFETY: Replaces a part of a new mapping, and gives up what is before and
-    // after that.
-    unsafe {
-        let room = mmap_anonymous(null_mut(), whole, ProtFlags::empty(), free)?;
-        let before = room.addr().next_multiple_of(arch::ALIAS) - room.addr();
-        let start = room.byte_add(before);
-        mmap(
-            start,
-            size,
-            access,
-            MapFlags::SHARED | MapFlags::FIXED,
-            fd,
-            0,
-        )?;
-        if before > 0 {
-            munmap(room, before)?;
-        }
-        let after = arch::ALIAS - before;
-        munmap(room.byte_add(whole - after), after)?;
-        Ok(start)
-    }
-}
-
-/// Memory of the compiler that other processes can map too.
-struct Shared {
-    fd: OwnedFd,
+/// Memory that this process writes to and others have too, by what `H` says of
+/// it.
+struct Shared<H> {
+    handle: H,
     start: NonNull<u8>,
     size: usize,
 }
 
 // SAFETY: Nothing refers to the mapping but through these methods, which
 // write only to parts that their caller alone has, or atomically.
-unsafe impl Send for Shared {}
-unsafe impl Sync for Shared {}
+unsafe impl<H: Send> Send for Shared<H> {}
+unsafe impl<H: Sync> Sync for Shared<H> {}
 
-impl Shared {
-    fn new(name: &str, size: u64) -> Result<Self> {
-        let fd = memfd_create(name, MemfdFlags::CLOEXEC)?;
-        // Only the pages that are written to exist.
-        ftruncate(&fd, size)?;
-        let size = usize::try_from(size)?;
-        // SAFETY: A new mapping at an address of the kernel's choice.
-        let start = unsafe { map_shared(&fd, size)? };
-        Ok(Self {
-            fd,
-            start: NonNull::new(start.cast()).context("a mapping at null")?,
-            size,
-        })
-    }
-
+impl<H> Shared<H> {
     /// # Safety
     /// Nothing else writes to this part, and nothing reads it yet.
     unsafe fn write(&self, at: u64, bytes: &[u8]) {
@@ -157,7 +106,7 @@ impl Shared {
     }
 }
 
-impl Drop for Shared {
+impl<H> Drop for Shared<H> {
     fn drop(&mut self) {
         // SAFETY: No reference outlives this value.
         let _ = unsafe { munmap(self.start.as_ptr().cast(), self.size) };
@@ -167,22 +116,26 @@ impl Drop for Shared {
 /// A copy of the slots of all functions by their numbers, for [`map_slots`].
 /// It stays as it is, and its other slots lead nowhere.
 pub(crate) fn write_slots(slots: &[[u8; 8]]) -> Result<OwnedFd> {
-    let mut file = File::from(memfd_create("jitter-slots", MemfdFlags::CLOEXEC)?);
-    file.write_all(slots.as_flattened())?;
-    Ok(file.into())
+    memory::data_of(slots.as_flattened())
 }
 
 /// Where the functions of one image are. After the slots comes how many of
 /// them can be in use, for runs that have slots of their own.
-pub(crate) struct Slots(Shared);
+pub(crate) struct Slots(Shared<OwnedFd>);
 
 impl Slots {
     pub fn new() -> Result<Self> {
-        Shared::new("jitter-slots", IMAGE_SLOTS_SIZE as u64).map(Self)
+        let size = IMAGE_SLOTS_SIZE;
+        let (handle, start) = memory::data(size)?;
+        Ok(Self(Shared {
+            handle,
+            start,
+            size,
+        }))
     }
 
     pub fn fd(&self) -> &OwnedFd {
-        &self.0.fd
+        &self.0.handle
     }
 
     fn slot(&self, function: u32) -> &AtomicU64 {
@@ -306,7 +259,7 @@ struct State {
 }
 
 pub(crate) struct Space {
-    text: Shared,
+    text: Shared<Code>,
     /// How much of `TEXT` is taken.
     used: AtomicU64,
     state: Mutex<State>,
@@ -315,16 +268,21 @@ pub(crate) struct Space {
 
 impl Space {
     pub fn new() -> Result<Self> {
+        let (handle, start) = Code::new(TEXT_SIZE)?;
         Ok(Self {
-            text: Shared::new("jitter-text", TEXT_SIZE)?,
+            text: Shared {
+                handle,
+                start,
+                size: TEXT_SIZE as usize,
+            },
             used: FIRST_BODY.into(),
             state: Mutex::default(),
             addresses: OnceLock::new(),
         })
     }
 
-    pub fn fd(&self) -> &OwnedFd {
-        &self.text.fd
+    pub fn code(&self) -> &Code {
+        &self.text.handle
     }
 
     /// The worker that maps this space has started.
@@ -640,28 +598,24 @@ impl Space {
 ///
 /// # Safety
 /// The caller must not have used these addresses for something else.
-pub(crate) unsafe fn map_space(text: impl AsFd) -> Result<()> {
-    let fixed = MapFlags::FIXED_NOREPLACE;
-    // SAFETY: The kernel refuses addresses that are taken.
+pub(crate) unsafe fn map_space(code: &Code) -> Result<()> {
+    // SAFETY: As the caller says.
     unsafe {
-        let run = ProtFlags::READ | ProtFlags::EXEC;
-        let at = TEXT as *mut _;
-        let got = mmap(
-            at,
-            TEXT_SIZE as usize,
-            run,
-            MapFlags::SHARED | fixed,
-            text,
-            0,
-        )?;
-        ensure!(got == at, "the address of compiled code is taken");
-        let access = ProtFlags::READ | ProtFlags::WRITE;
-        let flags = MapFlags::PRIVATE | MapFlags::NORESERVE | fixed;
-        let at = ZEROED as *mut _;
-        let got = mmap_anonymous(at, ZEROED_SIZE as usize, access, flags)?;
-        ensure!(got == at, "the address of image storage is taken");
+        code.map(TEXT, TEXT_SIZE)?;
+        memory::map_own(ZEROED, ZEROED_SIZE)
     }
-    Ok(())
+}
+
+/// The same in a process that is no worker of the space.
+///
+/// # Safety
+/// The caller must not have used these addresses for something else.
+pub(crate) unsafe fn map_lent(code: &OwnedFd) -> Result<()> {
+    // SAFETY: As the caller says.
+    unsafe {
+        memory::map_lent(code, TEXT, TEXT_SIZE)?;
+        memory::map_own(ZEROED, ZEROED_SIZE)
+    }
 }
 
 /// Where a function of the C library is in this process. Others that this
@@ -721,10 +675,6 @@ pub(crate) unsafe fn map_runtime(
 /// # Safety
 /// The caller must not have used these addresses for something else.
 pub(crate) unsafe fn map_slots(slots: impl AsFd) -> Result<()> {
-    let at = SLOTS as *mut _;
-    let flags = MapFlags::SHARED | MapFlags::FIXED_NOREPLACE;
-    // SAFETY: The kernel refuses addresses that are taken.
-    let got = unsafe { mmap(at, SLOTS_SIZE as usize, ProtFlags::READ, flags, slots, 0)? };
-    ensure!(got == at, "the address of the slots is taken");
-    Ok(())
+    // SAFETY: As the caller says.
+    unsafe { memory::map_data(slots, SLOTS, SLOTS_SIZE) }
 }

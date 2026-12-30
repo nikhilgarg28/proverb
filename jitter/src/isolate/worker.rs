@@ -3,15 +3,16 @@
 //! test starts from the same state.
 #[cfg(target_arch = "aarch64")]
 use super::own;
-use super::threads;
 use super::wire::{Event, Socket};
+use super::{process, threads};
 use crate::arch;
 use crate::link::RUNTIME;
+use crate::memory::Code;
 #[cfg(target_arch = "x86_64")]
 use crate::space::map_slots;
 use crate::space::map_space;
 use anyhow::{Context, Result, ensure};
-use rustix::process::{self, Resource, Rlimit, Signal};
+use rustix::process::Pid;
 use std::{
     io,
     os::fd::{AsFd, OwnedFd},
@@ -82,17 +83,10 @@ extern "C" fn abort_guest(payload: u64) -> ! {
 }
 
 /// Run one function in a process of its own.
-fn guest(
-    parent: process::Pid,
-    host: Socket,
-    [slots, errors]: &[OwnedFd; 2],
-    call: [u64; 2],
-) -> Result<()> {
-    process::set_parent_process_death_signal(Some(Signal::KILL))?;
-    ensure!(process::getppid() == Some(parent), "the worker stopped");
-    let pid = process::pidfd_open(process::getpid(), process::PidfdFlags::empty())?;
+fn guest(keeper: Pid, host: Socket, [slots, errors]: &[OwnedFd; 2], call: [u64; 2]) -> Result<()> {
+    let running = process::begin(keeper)?;
     // Whoever may have to end this process can do so from now on.
-    host.send(&[0], &[pid.as_fd()])?;
+    host.send(&[0], &[running.as_fd()])?;
     rustix::stdio::dup2_stderr(errors)?;
     #[cfg(target_arch = "x86_64")]
     // SAFETY: The worker leaves these addresses free.
@@ -110,29 +104,6 @@ fn guest(
     Ok(())
 }
 
-fn limit(resource: Resource, requested: u64) -> Result<()> {
-    let n = process::getrlimit(resource)
-        .current
-        .unwrap_or(u64::MAX)
-        .min(requested);
-    process::setrlimit(
-        resource,
-        Rlimit {
-            current: Some(n),
-            maximum: Some(n),
-        },
-    )?;
-    Ok(())
-}
-
-/// The memory mapped so far. The allocator can reserve a large part before
-/// `main`, and the space is large too, so the limit is on what comes on top.
-fn mapped() -> Result<u64> {
-    let statm = std::fs::read_to_string("/proc/self/statm")?;
-    let pages = statm.split(' ').next().context("reading mapped size")?;
-    Ok(pages.parse::<u64>()? * rustix::param::page_size() as u64)
-}
-
 /// What an executable does that was started with `--image-worker`.
 ///
 /// # Safety
@@ -145,31 +116,26 @@ pub unsafe fn worker_main() -> Result<()> {
         .write(true)
         .open("/dev/null")?;
     rustix::stdio::dup2_stdin(&null)?;
-    let ([memory_bytes], [text]) = host.recv()?;
+    let keeper = process::keeper()?;
+    let ([memory_bytes], code) = host.recv()?;
     // SAFETY: Nothing in this process has asked for these addresses.
-    unsafe { map_space(&text)? };
-    drop(text);
+    unsafe { map_space(&Code::received(code)?)? };
     #[cfg(target_arch = "aarch64")]
     // SAFETY: As above.
     unsafe {
         own::map()?
     };
-    limit(Resource::Core, 0)?;
-    limit(Resource::As, memory_bytes.saturating_add(mapped()?))?;
+    process::limit(memory_bytes)?;
     // No zombies. The host follows each process through its pidfd.
     if unsafe { libc::signal(libc::SIGCHLD, libc::SIG_IGN) } == libc::SIG_ERR {
         return Err(io::Error::last_os_error().into());
     }
-    ensure!(
-        std::fs::read_dir("/proc/self/task")?.count() == 1,
-        "a worker has one thread"
-    );
+    ensure!(process::threads()? == 1, "a worker has one thread");
     let missing = arch::missing as *const () as u64;
     host.send(&[&[missing][..], &runtime(abort_guest)].concat(), &[])?;
     // This process can outlive what the stream belongs to.
     rustix::stdio::dup2_stderr(&null)?;
 
-    let parent = process::getpid();
     loop {
         let (call, [peer, slots, errors]) = match host.recv() {
             Ok(request) => request,
@@ -182,7 +148,7 @@ pub unsafe fn worker_main() -> Result<()> {
             // Dropping the socket tells the host.
             -1 => continue,
             0 => {
-                let result = guest(parent, peer.into(), &[slots, errors], call);
+                let result = guest(keeper, peer.into(), &[slots, errors], call);
                 unsafe { libc::_exit(i32::from(result.is_err())) }
             }
             _ => {}

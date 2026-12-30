@@ -12,6 +12,8 @@ pub mod demo;
 mod engine;
 pub mod isolate;
 mod link;
+#[path = "memory/linux.rs"]
+mod memory;
 mod revision;
 mod space;
 pub use jitter_store as store;

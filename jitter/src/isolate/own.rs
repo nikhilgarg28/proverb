@@ -10,13 +10,11 @@
 //! Only the thread that takes over waits. If the run has others, new slots lead
 //! them to an entry that waits at each call.
 use super::{threads::SEVERAL, worker::find};
-use crate::arch;
 use crate::space::{FUNCTIONS, IMAGE_SLOTS_SIZE, SLOTS, SLOTS_SIZE};
+use crate::{arch, memory};
 use anyhow::{Result, ensure};
-use rustix::mm::{MapFlags, ProtFlags, mmap, mmap_anonymous};
 use std::{
     os::fd::AsFd,
-    ptr::null_mut,
     slice,
     sync::{
         OnceLock,
@@ -34,13 +32,8 @@ const BODIES: u64 = SLOTS - SLOTS_SIZE;
 /// # Safety
 /// The caller must not have used these addresses for something else.
 pub(super) unsafe fn map() -> Result<()> {
-    let access = ProtFlags::READ | ProtFlags::WRITE;
-    let flags = MapFlags::PRIVATE | MapFlags::NORESERVE | MapFlags::FIXED_NOREPLACE;
-    let at = BODIES as *mut _;
-    // SAFETY: The kernel refuses addresses that are taken.
-    let got = unsafe { mmap_anonymous(at, 2 * SLOTS_SIZE as usize, access, flags)? };
-    ensure!(got == at, "the address of the slots is taken");
-    Ok(())
+    // SAFETY: As the caller says.
+    unsafe { memory::map_own(BODIES, 2 * SLOTS_SIZE) }
 }
 
 /// # Safety
@@ -55,13 +48,9 @@ static IMAGE: OnceLock<&[AtomicU64]> = OnceLock::new();
 
 /// Take part in an image.
 pub(super) fn start(slots: impl AsFd) -> Result<()> {
-    // SAFETY: A new mapping that stays, of memory that the compiler changes
-    // only as atomics.
-    let image = unsafe {
-        let (size, access) = (IMAGE_SLOTS_SIZE, ProtFlags::READ);
-        let at = mmap(null_mut(), size, access, MapFlags::SHARED, slots, 0)?;
-        slice::from_raw_parts(at.cast_const().cast(), size / 8)
-    };
+    let image = memory::view(slots, IMAGE_SLOTS_SIZE)?;
+    // SAFETY: It stays, and the compiler changes it only as atomics.
+    let image = unsafe { slice::from_raw_parts(image.cast().as_ptr(), IMAGE_SLOTS_SIZE / 8) };
     ensure!(IMAGE.set(image).is_ok(), "one image in a process");
     take_over();
     Ok(())

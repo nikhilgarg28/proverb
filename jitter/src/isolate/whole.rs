@@ -1,7 +1,7 @@
 //! A function together with all that it can reach, for a process that runs it
 //! without the compiler.
 use super::{ImageFactory, Links, Worker, linker::Linker, worker};
-use crate::space::{map_runtime, map_slots, map_space, write_slots};
+use crate::space::{map_lent, map_runtime, map_slots, write_slots};
 use crate::{Client, Origin, Snapshot, Timings, arch};
 use anyhow::{Context, Result};
 use std::{
@@ -32,7 +32,7 @@ impl Whole {
     pub unsafe fn enter(&self, abort: extern "C" fn(u64) -> !) -> Result<*const ()> {
         // SAFETY: As the caller says, and no code of it has run yet.
         unsafe {
-            map_space(&self.text)?;
+            map_lent(&self.text)?;
             map_runtime(worker::runtime(abort), &self.outside)?;
             map_slots(&self.slots)?;
         }
@@ -140,7 +140,7 @@ impl Linked {
     pub fn whole(&self) -> Result<Whole> {
         let entry = self.slots.get(self.entry as usize);
         Ok(Whole {
-            text: self.worker.space.fd().try_clone()?,
+            text: self.worker.space.code().lend()?,
             slots: write_slots(&self.slots)?,
             entry: u64::from_le_bytes(*entry.context("the entry is not linked")?),
             outside: self.worker.space.outsiders(),

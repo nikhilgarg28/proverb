@@ -5,7 +5,7 @@ use crate::space::{Addresses, Space};
 use crate::{Client, Snapshot};
 use anyhow::{Context, Result, ensure};
 use std::{
-    os::fd::{AsFd, OwnedFd},
+    os::fd::OwnedFd,
     path::PathBuf,
     process::{Child, Command, Stdio},
     sync::{Arc, Mutex, MutexGuard},
@@ -103,14 +103,14 @@ impl ImageFactory {
         let at = Instant::now();
         let space = Space::new()?;
         let (socket, peer) = Socket::pair()?;
-        let child = Command::new(&self.executable)
+        let mut command = Command::new(&self.executable);
+        command
             .arg("--image-worker")
             .stdin(Stdio::from(OwnedFd::from(peer)))
-            .stdout(Stdio::null())
-            .spawn()
-            .context("starting Jitter worker")?;
-        let process = Process(Mutex::new(child));
-        socket.send(&[self.memory_bytes], &[space.fd().as_fd()])?;
+            .stdout(Stdio::null());
+        let child = space.code().start(&mut command);
+        let process = Process(Mutex::new(child.context("starting Jitter worker")?));
+        socket.send(&[self.memory_bytes], &space.code().fds())?;
         Ok(Starting {
             process,
             socket,
