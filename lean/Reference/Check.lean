@@ -8452,7 +8452,7 @@ def sendErrors (w : World) : Array (Nat × Nat) := Id.run do
         let some (.item key) := (segments f path).1.back?.bind (tf.names[·]?) | continue
         if w.kinds[key]? == some "TraitItem" && !traitLocal w key then out := out.push (fi, b)
   for i in w.instances do
-    if traitLocal w i.application.key || hasLogicalIndices w i.application.receiver then continue
+    if traitLocal w i.application.key then continue
     let sc : TyScope := {file := i.file, generics := i.generics, selfTy := some i.application.receiver}
     if let .ok (some (.send _)) :=
         Queries.checkRequirements w sc (boundsOf w sc) [(i.application.receiver, {send := true})] #[] then

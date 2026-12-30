@@ -6,7 +6,7 @@ use foundation::corp::Holding;
 use std::heap::HeapStake;
 use std::perm::Heap;
 
-trait Takes<A: ?Discard> {
+trait Takes<A: ?Discard + ?Send> {
     fn take(&self, a: A) -> u32;
 }
 

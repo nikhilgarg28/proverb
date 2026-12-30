@@ -7,7 +7,7 @@ use std::heap::HeapStake;
 use std::perm::Heap;
 
 // no member of the trait has a default body
-trait Counted {
+trait Counted: ?Send {
     fn count(held: &Self) -> u32;
 }
 
