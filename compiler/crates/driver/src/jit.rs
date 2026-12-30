@@ -36,7 +36,6 @@ struct Compiler {
     // Only newly resolved units contribute plan work in this request.
     resolved: Mutex<Vec<Arc<Item>>>,
     environment: jitter::Key,
-    storage: Vec<jitter::Zeroed>,
     data: BTreeMap<String, Arc<jitter::Initializer>>,
     reused_data: usize,
     backend: native::UnitBackend,
@@ -62,10 +61,6 @@ impl Compiler {
 struct View(Arc<Compiler>);
 
 impl jitter::Revision for View {
-    fn zeroed(&self) -> &[jitter::Zeroed] {
-        &self.0.storage
-    }
-
     fn initialized(&self) -> &BTreeMap<String, Arc<jitter::Initializer>> {
         &self.0.data
     }
@@ -181,17 +176,6 @@ pub(super) fn trace_objects() -> bool {
     std::env::var_os("PROVERB_JITTER_TIMINGS").is_some()
 }
 
-/// Where the slots of a unit's locals go.
-fn slot_storage() -> Vec<jitter::Zeroed> {
-    let storage = native::SLOT_STORAGE.into_iter();
-    let zeroed = storage.map(|(name, bytes, align)| jitter::Zeroed {
-        name: name.into(),
-        bytes: bytes as usize,
-        align: align as usize,
-    });
-    zeroed.collect()
-}
-
 pub struct Runner {
     trace: Option<jitter::Timings>,
     reused: bool,
@@ -259,6 +243,7 @@ impl Runner {
                                 functions.push((offset, gate.to_hex().to_string()));
                             }
                             Reference::Static(id) => tables.push((offset, image_symbol(p, id))),
+                            Reference::ForeignFn(_) => return Err(native::NO_FOREIGN_FN.into()),
                         }
                         Ok(())
                     })
@@ -280,11 +265,6 @@ impl Runner {
         }) else {
             return Ok(None);
         };
-        let storage = if catalog.uses_slot_stack() {
-            slot_storage()
-        } else {
-            vec![]
-        };
         for (linkage, name) in catalog.externals() {
             match linkage {
                 Linkage::Export(entry) if bridges.contains(entry.as_str()) => {
@@ -305,7 +285,6 @@ impl Runner {
             resolved: Mutex::default(),
             data,
             reused_data,
-            storage,
             backend: native::UnitBackend::new(options).map_err(anyhow::Error::msg)?,
             environment: crate::cache::compiler().context("reading compiler identity")?,
         });

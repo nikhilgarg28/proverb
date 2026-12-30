@@ -54,11 +54,11 @@ pub enum TmTree {
         i: u32,
     },
     Sort {
-        u: u32,
+        u: crate::proof_kernel::Level,
     },
     Const {
         name: String,
-        levels: Vec<u32>,
+        levels: Vec<crate::proof_kernel::Level>,
     },
     App {
         f: Arc<TmTree>,
@@ -290,6 +290,7 @@ pub enum Ty {
         ret: Box<Ty>,
     },
     ExternFn {
+        modes: List<Mode>,
         params: List<Ty>,
         ret: Box<Ty>,
     },
@@ -727,9 +728,12 @@ pub enum Arg {
     Shrs {
         ps: Vec<Place>,
     },
-    /// `&mut (p, ..)`.
+    /// `&mut (p, ..)`, or nested tuples and `Merged`s of places of the shape
+    /// `shape` (`mut_shape`).
     Muts {
         ps: Vec<Place>,
+        #[serde(default)]
+        shape: Vec<Join>,
     },
     /// Nested shared places, and shared places that carry proofs
     /// (`core.check.place-tuple.proofs`). The shape records leaf markers and
@@ -742,6 +746,121 @@ pub enum Arg {
         #[serde(default)]
         proofs: Vec<Vec<Tm>>,
     },
+}
+
+/// A step of the shape of an argument lent by `&mut`, in postfix order: a
+/// place, or what joins the parts before it (`Syntax.Join`). It is written
+/// as the number of components, 0 for a place, an empty tuple and a `Merged`
+/// by name; the binary form of a stored library has numbers alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Join {
+    Place,
+    Tuple(usize),
+    /// The two sides of a `Merged` (`core.check.merged`).
+    Merged,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+enum WrittenJoin {
+    Count(usize),
+    Name(String),
+}
+
+impl From<Join> for WrittenJoin {
+    fn from(j: Join) -> Self {
+        match j {
+            Join::Place => Self::Count(0),
+            Join::Tuple(0) => Self::Name("unit".into()),
+            Join::Tuple(n) => Self::Count(n),
+            Join::Merged => Self::Name("merged".into()),
+        }
+    }
+}
+
+impl Serialize for Join {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        if s.is_human_readable() {
+            return WrittenJoin::from(*self).serialize(s);
+        }
+        let number = match *self {
+            Self::Place => 0,
+            Self::Merged => 1,
+            Self::Tuple(n) => n + 2,
+        };
+        number.serialize(s)
+    }
+}
+
+impl<'de> Deserialize<'de> for Join {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        if d.is_human_readable() {
+            return WrittenJoin::deserialize(d)?
+                .try_into()
+                .map_err(serde::de::Error::custom);
+        }
+        Ok(match usize::deserialize(d)? {
+            0 => Self::Place,
+            1 => Self::Merged,
+            n => Self::Tuple(n - 2),
+        })
+    }
+}
+
+impl TryFrom<WrittenJoin> for Join {
+    type Error = String;
+
+    fn try_from(j: WrittenJoin) -> Result<Self, String> {
+        match j {
+            WrittenJoin::Count(0) => Ok(Self::Place),
+            WrittenJoin::Count(n) => Ok(Self::Tuple(n)),
+            WrittenJoin::Name(s) if s == "unit" => Ok(Self::Tuple(0)),
+            WrittenJoin::Name(s) if s == "merged" => Ok(Self::Merged),
+            WrittenJoin::Name(s) => Err(format!("no step of a shape is named {s}")),
+        }
+    }
+}
+
+impl Join {
+    /// How many parts the step joins.
+    pub fn arity(self) -> usize {
+        match self {
+            Self::Place => 0,
+            Self::Tuple(n) => n,
+            Self::Merged => 2,
+        }
+    }
+
+    /// The name of the part at `i` of what the step joins.
+    pub fn part(self, i: usize) -> String {
+        match self {
+            Self::Merged => [LEFT_SIDE, RIGHT_SIDE][i].into(),
+            _ => i.to_string(),
+        }
+    }
+}
+
+/// The names of the sides of a `Merged` (`core.check.merged`). No other
+/// struct has them.
+pub const LEFT_SIDE: &str = "%left";
+pub const RIGHT_SIDE: &str = "%right";
+
+/// The side that shares its state with the side `f` of a `Merged`.
+pub fn other_side(f: &str) -> Option<&'static str> {
+    match f {
+        LEFT_SIDE => Some(RIGHT_SIDE),
+        RIGHT_SIDE => Some(LEFT_SIDE),
+        _ => None,
+    }
+}
+
+/// The position of a component of a tuple, or of a side of a `Merged`.
+pub fn component_of(f: &str) -> Option<usize> {
+    match f {
+        LEFT_SIDE => Some(0),
+        RIGHT_SIDE => Some(1),
+        _ => f.parse().ok(),
+    }
 }
 
 /// The parts of a shared tuple of places: a place, or a tuple of parts with
@@ -777,6 +896,53 @@ pub fn group_places<'a, T>(
         return None;
     }
     stack.pop()
+}
+
+/// The shape of a `&mut` tuple of `n` places: `shape`, or the tuple of all of
+/// them where none is given.
+pub fn mut_shape(n: usize, shape: &[Join]) -> std::borrow::Cow<'_, [Join]> {
+    if shape.is_empty() {
+        let flat = std::iter::repeat_n(Join::Place, n).chain([Join::Tuple(n)]);
+        return flat.collect::<Vec<_>>().into();
+    }
+    shape.into()
+}
+
+/// Joins `leaves` as `shape` says, in the order `group_places` reads it.
+pub fn group_fold<T>(
+    shape: &[Join],
+    leaves: impl IntoIterator<Item = T>,
+    mut join: impl FnMut(Join, Vec<T>) -> Option<T>,
+) -> Option<T> {
+    let mut leaves = leaves.into_iter();
+    let mut stack = Vec::new();
+    for &j in shape {
+        if j == Join::Place {
+            stack.push(leaves.next()?);
+        } else {
+            let parts = stack.split_off(stack.len().checked_sub(j.arity())?);
+            stack.push(join(j, parts)?);
+        }
+    }
+    if shape.last() == Some(&Join::Place) || stack.len() != 1 || leaves.next().is_some() {
+        return None;
+    }
+    stack.pop()
+}
+
+/// For each of the `n` leaves of `shape`, in order, the components and
+/// sides that lead to it.
+fn group_paths(n: usize, shape: &[Join]) -> Option<Vec<Vec<String>>> {
+    let leaves = std::iter::repeat_n(vec![vec![]], n);
+    let mut paths = group_fold(shape, leaves, |j, parts| {
+        let below = |(i, mut paths): (usize, Vec<Vec<String>>)| {
+            paths.iter_mut().for_each(|path| path.push(j.part(i)));
+            paths
+        };
+        Some(parts.into_iter().enumerate().flat_map(below).collect())
+    })?;
+    paths.iter_mut().for_each(|path| path.reverse());
+    Some(paths)
 }
 
 /// `a ::= t`: a logical argument, a term.
@@ -1438,6 +1604,8 @@ impl<'de> Deserialize<'de> for Bound {
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TyParam {
+    #[serde(default, skip_serializing_if = "terms::omit_false")]
+    pub any_level: bool,
     pub name: Name,
     /// `const name: usize`, whose argument is a number (`core.syntax.const`).
     /// It has no bounds and none of the marks below.
@@ -1459,6 +1627,10 @@ pub struct TyParam {
     /// runtime representation.
     #[serde(default, skip_serializing_if = "terms::omit_false")]
     pub phantom: bool,
+    /// May stand for a foreign object (`foreign.object.foreign`), so a value
+    /// of it is only ever behind a borrow or a pointer.
+    #[serde(default, skip_serializing_if = "terms::omit_false")]
+    pub maybe_foreign: bool,
 }
 
 impl TyParam {
@@ -1491,6 +1663,34 @@ pub fn kinds_match(params: &[TyParam], args: &[Ty]) -> bool {
 pub enum FnResult {
     Owned { ty: Ty },
     Places { components: Vec<(bool, Ty)> },
+}
+
+impl FnSig {
+    /// The mode in which a call passes the parameter at `i`: a `drop` is
+    /// written with `&mut self`, and takes the whole value away
+    /// (`FnSig.called`, `core.check.drop-def`).
+    pub fn called_mode(&self, i: usize) -> Mode {
+        match self.drop_def && i == 0 {
+            true => Mode::Val,
+            false => self.params[i].1.0,
+        }
+    }
+
+    /// The signature as a call sees it (`FnSig.called`).
+    pub fn called(mut self) -> FnSig {
+        if self.drop_def
+            && let Some(this) = self.params.first_mut()
+        {
+            this.1.0 = Mode::Val;
+        }
+        self
+    }
+
+    /// The parameter is the `self` of a `drop`, whose own rule says how it
+    /// ends (`FnSig.dropsSelf`, `core.check.drop-def`).
+    pub fn drops_self(&self, x: &str) -> bool {
+        self.drop_def && self.params.first().is_some_and(|q| q.0 == x)
+    }
 }
 
 /// The one signature of a function (`core.syntax.functions`).
@@ -1813,7 +2013,8 @@ pub struct EnumDecl {
     pub name: String,
     pub type_params: Vec<TyParam>,
     pub variants: Vec<(String, Vec<Ty>)>,
-    /// Declared with no cleanup: not `!Discard` and no `Drop`. The enum is
+    /// Declared with no cleanup of its own: not `!Discard`, and no `Drop`
+    /// but a derived one. The enum is
     /// plain when this holds and every payload is plain.
     #[serde(default)]
     pub plain: bool,
@@ -1825,6 +2026,10 @@ pub struct EnumDecl {
     /// (`core.check.drop-def`).
     #[serde(default)]
     pub drop: Option<String>,
+    /// That implementation is derived: it only lets the parts go, so a value
+    /// may be taken apart instead (`values.drop.derive`).
+    #[serde(default, skip_serializing_if = "terms::omit_false")]
+    pub derived_drop: bool,
     /// Its structural model type (`core.syntax.terms`): the inductive type
     /// that elaboration declares for it, applied to those of its type
     /// parameters' logical variables (each `a`'s snapshot type `a` and
@@ -1836,11 +2041,35 @@ pub struct EnumDecl {
     /// (`core.check.select`) and holds no tag at run time.
     #[serde(default, skip_serializing_if = "terms::omit_false")]
     pub union: bool,
+    /// The type of an `extern enum`'s tag, an integer (`layout.repr.tag`): a
+    /// value is a struct of C of the tag and a union of the payloads. Any other
+    /// enum has a tag of the compiler's choice, or none.
+    #[serde(default, skip_serializing_if = "terms::omit_none")]
+    pub tag: Option<Ty>,
     /// Declared `Phantom` (`types.class.phantom`): no runtime
     /// representation. It has at most one variant, and every payload is
     /// Phantom (`core.check.phantom`).
     #[serde(default, skip_serializing_if = "terms::omit_false")]
     pub phantom: bool,
+}
+
+impl EnumDecl {
+    /// `foreign.result`: an enum of two variants, each of which holds nothing
+    /// or one value of a type parameter, such as `Option` and `Result`. Without
+    /// cleanup of its own, nothing is lost when its parts go into a struct of
+    /// C: a derived `drop` only ends the parts.
+    pub fn is_tagged(&self) -> bool {
+        !self.union
+            && self.tag.is_none()
+            && !self.linear
+            && (self.drop.is_none() || self.derived_drop)
+            && self.variants.len() == 2
+            && self.variants.iter().all(|(_, held)| match &held[..] {
+                [] => true,
+                [Ty::Param { name }] => self.type_params.iter().any(|p| &p.name == name),
+                _ => false,
+            })
+    }
 }
 
 /// A struct; a field's type may mention the type parameters and indices.
@@ -1865,7 +2094,8 @@ pub struct StructDecl {
     /// (`types.logical.snapshot`).
     #[serde(default, skip_serializing_if = "terms::omit_empty")]
     pub proofs: Vec<String>,
-    /// Declared with no cleanup: not `!Discard` and no `Drop`. The struct is
+    /// Declared with no cleanup of its own: not `!Discard`, and no `Drop`
+    /// but a derived one. The struct is
     /// plain when this holds and every field is plain.
     pub plain: bool,
     /// Declared `!Discard`: an open place of it keeps an enclosing
@@ -1880,6 +2110,10 @@ pub struct StructDecl {
     /// (`core.check.drop-def`).
     #[serde(default)]
     pub drop: Option<String>,
+    /// That implementation is derived: it only lets the parts go, so a value
+    /// may be taken apart instead (`values.drop.derive`).
+    #[serde(default, skip_serializing_if = "terms::omit_false")]
+    pub derived_drop: bool,
     /// Its structural model type (`core.syntax.terms`): the inductive type
     /// that elaboration declares for it, applied to those of its type
     /// parameters' logical variables (each `a`'s snapshot type `a` and
@@ -1902,11 +2136,21 @@ pub struct StructDecl {
     /// (`core.check.sealed`).
     #[serde(default, skip_serializing_if = "terms::omit_none")]
     pub sealed: Option<String>,
+    /// The type of an object that foreign code makes
+    /// (`foreign.object.foreign`). Its fields are logical and only contracts
+    /// read them. The last one, [`FOREIGN_REST`], stands for everything the
+    /// declaration does not say, so that no two objects are proved equal
+    /// (`foreign.object.fields`).
+    #[serde(default, skip_serializing_if = "terms::omit_false")]
+    pub foreign: bool,
     /// Declared `#[repr(align(n))]` (`layout.repr.align`): its values are
     /// aligned to `n`, where that is a [`proverb_target::alignment`] and they would be
     /// aligned to less. A const parameter may stand for `n`.
     #[serde(default, skip_serializing_if = "terms::omit_none")]
     pub align: Option<Len>,
+    /// `Merged<A, B>` (`core.check.merged`): the sides are its two fields.
+    #[serde(default, skip_serializing_if = "terms::omit_false")]
+    pub merged: bool,
     /// The order of atomic steps that the struct is (`mach.atomic`), which
     /// has no type parameters, indices or fields.
     #[serde(default, skip_serializing_if = "terms::omit_none")]
@@ -1939,16 +2183,69 @@ impl StructDecl {
     }
 }
 
+impl StructDecl {
+    /// `foreign.own.cross`: a sealed linear struct over a type that may stand
+    /// for a foreign object, whose first field is a pointer to it and whose
+    /// other fields are logical. Its module alone can say what holding one
+    /// means, and the pointer is all of it that runs, so it crosses to foreign
+    /// code as that pointer.
+    pub fn owns_foreign(&self) -> bool {
+        let ([param], [(_, Ty::Ptr { target }), rest @ ..]) =
+            (&self.type_params[..], &self.fields[..])
+        else {
+            return false;
+        };
+        param.maybe_foreign
+            && self.sealed.is_some()
+            && self.linear
+            && self.drop.is_none()
+            && self.indices.is_empty()
+            && matches!(&**target, Ty::Param { name } if *name == param.name)
+            && rest.iter().all(|(_, t)| t.is_logical())
+    }
+
+    /// `foreign.own.cross`: a sealed struct that holds one value of its
+    /// first type parameter where a pointer leads, such as std's `Box`. The
+    /// pointer is its first field, and its other fields leave nothing that
+    /// runs: they are logical, or of a type that `phantom` knows. So it crosses
+    /// to foreign code as that pointer, and foreign code that gives one back
+    /// gives what it was given (`foreign.caller`).
+    pub fn owns_object(&self, phantom: impl Fn(&str) -> bool) -> bool {
+        let ([param, ..], [(_, Ty::Ptr { target }), rest @ ..]) =
+            (&self.type_params[..], &self.fields[..])
+        else {
+            return false;
+        };
+        !param.maybe_foreign
+            && self.sealed.is_some()
+            // what it holds is ended by name, or by the type's own `drop`, which
+            // doesn't run on what foreign code is given (`values.drop.discharges`)
+            && (self.linear || self.drop.is_some())
+            && self.indices.is_empty()
+            && matches!(&**target, Ty::Param { name } if *name == param.name)
+            && rest.iter().all(|(_, t)| {
+                t.is_logical() || matches!(t, Ty::Named { name, .. } if phantom(name))
+            })
+    }
+}
+
+/// The field of a foreign object that stands for what its declaration does
+/// not say. No source name has this form.
+pub const FOREIGN_REST: &str = "%rest";
+
 /// A struct's own model: its model type, a term over the logical
 /// variables of the struct's type parameters (each `a`'s snapshot type
 /// `a`, model type `a::model` and model function `a::model_of`), and the
 /// definition that reads a snapshot into it, which takes those variables in
-/// the order of the parameters, then the snapshot.
+/// the order of the parameters, then the variables `bounds` of the
+/// parameters' bounds, which the snapshot's type may name, then the
+/// snapshot.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OwnModel {
     pub ty: Tm,
     #[serde(rename = "fn")]
     pub r#fn: String,
+    pub bounds: Vec<String>,
     /// The form of `ty` over the struct's type parameters
     /// (`core.type.logical`).
     #[serde(default, skip_serializing_if = "Form::omit")]
@@ -1960,6 +2257,14 @@ pub struct OwnModel {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TraitDecl {
+    /// Flags and bounds of the parameters after Self. Older inputs with
+    /// names only describe ordinary, discardable, unbounded parameters.
+    #[serde(default, skip_serializing_if = "terms::omit_empty")]
+    pub param_decls: Vec<TyParam>,
+    #[serde(default, skip_serializing_if = "terms::omit_empty")]
+    pub marked_params: Vec<Name>,
+    #[serde(default, skip_serializing_if = "terms::omit_empty")]
+    pub marked_assocs: Vec<Name>,
     pub name: String,
     pub interface: Tm,
     /// The trait's type parameters after the receiver.
@@ -1993,6 +2298,12 @@ pub struct TraitDecl {
     /// Associated types declared `Copy` (`gen.assoc.copy`).
     #[serde(default, skip_serializing_if = "terms::omit_empty")]
     pub copy_assocs: Vec<Name>,
+    /// Associated types that stand for permissions that a member borrows, so
+    /// an implementation may define one as a `Merged`
+    /// (`gen.trait.perm.modes`). A place of one is only lent
+    /// (`core.check.merged`).
+    #[serde(default, skip_serializing_if = "terms::omit_empty")]
+    pub lent_assocs: Vec<Name>,
     /// Bounds required of an associated type, over Self and the trait parameters.
     #[serde(default, skip_serializing_if = "terms::omit_empty")]
     pub assoc_bounds: Vec<(Name, Bound)>,
@@ -2027,6 +2338,9 @@ pub struct TraitDecl {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Impl {
+    /// Evidence of the bounds of the trait's arguments, in parameter order.
+    #[serde(default, skip_serializing_if = "terms::omit_empty")]
+    pub argument_evidence: Vec<Ev>,
     /// Its name, by which evidence names it (`core.check.evidence`):
     /// unique in the program.
     #[serde(default)]
@@ -2158,6 +2472,12 @@ pub struct Program {
     /// constructors and recursor may not be named.
     #[serde(default)]
     pub reserved: LayeredVec<String>,
+    /// The definitions of the `open` logic fns, which proof search reads
+    /// through their bodies (`logic.fn.open`). Core trusts none of it: a
+    /// proof that relies on a body converts by the definition. A stored
+    /// library has it, and a portable program is written without.
+    #[serde(default, skip_serializing_if = "terms::omit_derived")]
+    pub open: LayeredVec<String>,
     /// The trait that is `std`'s language item `scope` (`core.check.enter`),
     /// if the program has it.
     #[serde(default)]
@@ -2255,7 +2575,7 @@ impl Program {
             let mut defs = std::mem::take(&mut out.definitions).into_vec();
             for d in &mut defs {
                 if env.is_proof(d)? {
-                    d.value = crate::proof_kernel::Term::Sort { level: 0 }.into();
+                    d.value = crate::proof_kernel::Term::Sort { level: 0.into() }.into();
                     d.opaque_body = true;
                 }
             }
@@ -2321,6 +2641,7 @@ impl Program {
             statics: self.statics.into_suffix(base.statics.len()).collect(),
             bound: self.bound.into_suffix(base.bound.len()).collect(),
             reserved: self.reserved.into_suffix(base.reserved.len()).collect(),
+            open: self.open.into_suffix(base.open.len()).collect(),
             // each scope item is declared once, in the library or the program
             scope_trait: self
                 .scope_trait
@@ -2370,6 +2691,7 @@ impl Program {
             statics,
             bound,
             reserved,
+            open,
             scope_trait: _,
             scope_trait_mut: _,
             one_thread: _,
@@ -2387,6 +2709,7 @@ impl Program {
         statics.share_clients();
         bound.share_clients();
         reserved.share_clients();
+        open.share_clients();
     }
 
     /// Every declaration retained from a checked library, in order.
@@ -2414,6 +2737,7 @@ impl Program {
                 && self.statics.starts_with(&base.statics)
                 && self.bound.starts_with(&base.bound)
                 && self.reserved.starts_with(&base.reserved)
+                && self.open.starts_with(&base.open)
         };
         exactly(extends)
     }
@@ -2449,6 +2773,7 @@ impl Program {
             statics: self.statics.after(&prelude.statics),
             bound: self.bound.after(&prelude.bound),
             reserved: self.reserved.after(&prelude.reserved),
+            open: self.open.after(&prelude.open),
             // each scope item is declared once, in the prelude or the program
             scope_trait: self.scope_trait.or_else(|| prelude.scope_trait.clone()),
             scope_trait_mut: self
@@ -2642,6 +2967,7 @@ pub mod erase;
 pub mod error;
 pub mod exact;
 pub mod fill;
+mod foreign;
 pub mod form;
 pub mod founded;
 mod functions;
@@ -2649,6 +2975,8 @@ pub use functions::Functions;
 pub mod ids;
 pub mod kernel;
 pub mod layout;
+mod levels;
+pub use levels::instantiate as instantiate_levels;
 pub mod lookup;
 pub mod lower;
 pub mod mentions;

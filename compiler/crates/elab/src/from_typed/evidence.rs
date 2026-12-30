@@ -108,6 +108,11 @@ impl Types<'_> {
                     via: via.into(),
                 })
             }
+            // one for a tuple has at least two components, so this is the
+            // `Drop` of a type that is `Discard` (`values.drop.discard`)
+            t::ImplRef::Builtin { elems, .. } if let [ty] = elems[..] => {
+                Ok(c::kernel::discard_ev(self.ty(st, node, ty)?))
+            }
             t::ImplRef::Builtin { elems, impls, .. } => {
                 let types = self.tys(st, node, elems)?;
                 Ok(c::Ev::Impl {
@@ -201,14 +206,14 @@ impl Types<'_> {
                 let Some(r) = met.next() else {
                     return unsupported(node, "a call that meets fewer bounds than its callee has");
                 };
-                // the receiver's `Self: I` first; the trait's other
-                // parameters have no bounds Core sees; then the member's own
+                // Receiver evidence first, then the trait arguments'
+                // dictionaries, then the member's own.
                 if tr == MODEL {
                     continue;
                 }
                 if i == 0 {
                     out.push(self.evidence(st, node, r, &types[..arity], given)?);
-                } else if i >= arity {
+                } else {
                     out.push(self.evidence(st, node, r, at_param(types, i), &[])?);
                 }
             }

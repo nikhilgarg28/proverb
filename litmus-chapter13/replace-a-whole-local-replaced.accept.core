@@ -6,6 +6,8 @@ struct Tag<; a: Nat> { b: bool }
 
 struct Same { a: bool, b: bool, c: bool, same: Eq.{1} Bool a b }
 
+struct Merged<A: ?Discard, B: ?Discard> { %left: A, %right: B }
+
 #[plain]
 struct Abort { _seal: () }
 
@@ -33,7 +35,23 @@ fn check(x: bool; h: Eq.{1} Bool x Bool.true) -> (result: val bool);
 
 fn order(t: &mut (bool, bool)) -> (result: val bool; pf: Eq.{1} Bool final t.0 t.1);
 
+fn order_inner(t: &mut (bool, (bool, bool))) -> (result: val bool; pf: Eq.{1} Bool final t.1.0 t.0);
+
+fn order_same(t: &mut (bool, bool, Eq.{1} Bool #1 #0)) -> (result: val bool);
+
 fn first_of(t: &(bool, bool)) -> (result: val bool; pf: Eq.{1} Bool result t.0);
+
+fn either(m: &mut Merged<bool, bool>) -> (result: val bool; pf: Eq.{1} Bool final m.%left m.%right);
+
+fn either_and(m: &mut Merged<bool, bool>, n: &mut bool) -> (result: val bool);
+
+fn either_pairs(m: &mut (Merged<bool, bool>, Merged<bool, bool>)) -> (result: val bool);
+
+fn both_of(m: &Merged<bool, bool>) -> (result: val bool; pf: Eq.{1} Bool result m.%right);
+
+fn flip(b: &mut bool) -> (result: val bool; pf: Eq.{1} Bool final b b);
+
+fn any_of<T: ?Discard>(t: &T) -> (result: val bool);
 
 fn takes_true<; p: True>() -> (result: val bool);
 
@@ -49,16 +67,13 @@ fn pair_get(x: &Pair) -> (result: val bool) {
     return (copy x.a)
 }
 
-fn main() -> (result: val u32; pf: Eq.{1} (PSigma.{1, 0} Nat u32.fits) result @bf536395) {
+fn main() -> (result: val u32; pf: Eq.{1} (PSigma.{1, 0} Nat u32.fits) result @83a176ce) {
     var x: u32;
     x := 1u32;
     var o: u32;
     o := replace(&mut x, 5u32);
-    return (copy x; @c1a1c16e)
+    return (copy x; @c0d78a21)
 }
 
-@4f0eaffa := fun _: Nat.le 5 (Nat.add 5 #0) => Nat.le.step 5 (Nat.add 5 #1) #0
-@dc30acfc := fun _: Nat => @4f0eaffa
-@200bb53b := Nat.rec.{0} (fun _: Nat => Nat.le 5 (Nat.add 5 #0)) (Nat.le.refl 5) @dc30acfc 4294967290
-@bf536395 := PSigma.mk.{1, 0} Nat u32.fits 5 @200bb53b
-@c1a1c16e := Eq.refl.{1} (PSigma.{1, 0} Nat u32.fits) @bf536395
+@83a176ce := PSigma.mk.{1, 0} Nat u32.fits 5 (Nat.ble.sound 5 4294967295 (Eq.refl.{1} Bool Bool.true))
+@c0d78a21 := Eq.refl.{1} (PSigma.{1, 0} Nat u32.fits) @83a176ce

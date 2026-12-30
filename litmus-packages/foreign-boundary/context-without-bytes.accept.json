@@ -10,8 +10,5 @@
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
     "app/src/each.h": "#include <stddef.h>\n#include <stdint.h>\nvoid each(const int32_t *items, size_t n, void *ctx, void (*f)(void *, const int32_t *));\n",
     "app/src/lib.prvb": "pub trait Visit { fn item(&mut self, x: &i32); }\n\nimport c \"each.h\" {\n    trusted \"calls f with ctx and each item\"\n    fn each<C>(items: &[i32], ctx: &mut C, f: extern fn(&mut C, &i32));\n}\n\nextern fn visit<F: Visit>(f: &mut F, x: &i32) { f.item(&x) }\n\n#[derive(Phantom)]\npub struct Silent { }\nimpl Visit for Silent { fn item(&mut self, x: &i32) { } }\n\npub fn pass_over(items: &[i32]) { let mut s = Silent { }; each(&items, &mut s, visit) }\n"
-  },
-  "unparsed": {
-    "app/src/lib.prvb": "`import` of foreign code awaits the parser"
   }
 }

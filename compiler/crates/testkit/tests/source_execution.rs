@@ -29,6 +29,41 @@ fn a_box_conversion_restores_a_proof_after_checking_the_layout() {
 }
 
 #[test]
+fn an_enum_s_own_drop_takes_its_payload() {
+    assert_source_returns_42(include_str!("source-runs/drop-of-an-enum.prvb"));
+}
+
+#[test]
+fn what_a_drop_gives_is_found_at_each_way_out() {
+    assert_source_returns_42(include_str!("source-runs/drop-gives.prvb"));
+}
+
+#[test]
+fn vectors_and_boxes_are_dropped() {
+    assert_source_returns_42(include_str!("source-runs/dropped-vectors.prvb"));
+}
+
+#[test]
+fn a_using_block_drops_what_it_declares_under_its_permission() {
+    assert_source_returns_42(include_str!("source-runs/drops-inside-using.prvb"));
+}
+
+#[test]
+fn a_value_is_dropped_early() {
+    assert_source_returns_42(include_str!("source-runs/drop-early.prvb"));
+}
+
+#[test]
+fn split_loop_exits_drop_a_value_once_before_the_join() {
+    assert_source_returns_42(include_str!("source-runs/loop-exit-drop.prvb"));
+}
+
+#[test]
+fn derived_drops_borrow_what_their_parts_need() {
+    assert_source_returns_42(include_str!("source-runs/drop-with-permissions.prvb"));
+}
+
+#[test]
 fn word_codecs_keep_nan_payloads_and_negative_zero() {
     assert_source_returns_42(include_str!("source-runs/word-codecs.prvb"));
 }
@@ -71,6 +106,11 @@ fn lists_grow_in_an_arena_and_in_an_arena_inside_it() {
 }
 
 #[test]
+fn both_sides_of_a_merged_permission_are_one_arena() {
+    assert_source_returns_42(include_str!("source-runs/merged-sides.prvb"));
+}
+
+#[test]
 fn atomic_steps_wrap_around_and_go_by_the_sign() {
     assert_source_returns_42(include_str!("source-runs/atomic-steps.prvb"));
 }
@@ -99,8 +139,8 @@ fn an_index_written_as_a_term_is_the_index_it_names() {
     let first = text.find("let named").unwrap();
     assert_eq!(text[first..].matches(term).count(), 3);
     for (nth, says) in [
-        (0, "no local of type `Claim`"),
-        (1, "no local of type `Claim`"),
+        (0, "no local of type `Claim<"),
+        (1, "no local of type `Claim<"),
         (2, "the argument for f has another type"),
     ] {
         let (at, _) = text[first..].match_indices(term).nth(nth).unwrap();
@@ -1064,16 +1104,30 @@ fn erased_member_calls_select_the_override_or_default() {
             )
             .replace("<bool as CertifyDeed>", "<S as CertifyDeed>")
             + "\nfn main() -> u32 { certify<bool>() }";
-        let relay = program.replace(
-            "<bool as CertifyDeed>::observe<Piece, key, e>(&share)",
-            "certify<bool, Piece, key, e>(&share)",
-        ) + include_str!("../../elab/tests/deed-charter-relay.prvb");
-        assert!(relay.contains("certify<bool, Piece, key, e>(&share)"));
-        for call in [program, &generic, &relay] {
+        // Method parameters have ordinary level. Exercise both bodies at
+        // Piece, and test the level-polymorphic relay separately below.
+        for call in [program, &generic] {
             source::compare_with(call, "returns 42", false, |ir| {
                 assert!(ir.functions.iter().all(|f| !f.name.contains("observe")));
             });
         }
+    }
+}
+
+#[test]
+fn erased_member_calls_relay_a_generic_charter() {
+    let laws = include_str!("../../elab/tests/charter-laws.prvb");
+    let member = include_str!("../../elab/tests/deed-charter-trait.prvb");
+    let source = laws.replace("fn main() -> u32 { 42 }", member);
+    let relay = source.replace(
+        "<By<Piece> as CertifyDeed<Piece>>::observe<key, e>(&share)",
+        "certify<Piece, By<Piece>, key, e>(&share)",
+    ) + include_str!("../../elab/tests/deed-charter-relay.prvb");
+    assert!(relay.contains("certify<Piece, By<Piece>, key, e>(&share)"));
+    for call in [&source, &relay] {
+        source::compare_with(call, "returns 42", false, |ir| {
+            assert!(ir.functions.iter().all(|f| !f.name.contains("observe")));
+        });
     }
 }
 

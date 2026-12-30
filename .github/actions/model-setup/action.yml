@@ -1,0 +1,61 @@
+# What each job that compares with the Lean model starts from. The jobs run
+# side by side; `.github/scripts/README.md` says why there are several.
+name: Set up the Lean model
+description: Select the regression corpus and restore the Lean and Rust builds
+inputs:
+  base:
+    description: The revision that a design-only range takes its corpus from
+    required: true
+  rust:
+    description: Whether the job builds the compiler or xtask
+    default: 'true'
+outputs:
+  root:
+    description: The folder to run the compiler and the model in
+    value: ${{ steps.validation.outputs.root }}
+  lean-key:
+    description: The key to save the Lean build under
+    value: ${{ steps.lean-cache.outputs.cache-primary-key }}
+  lean-hit:
+    description: Whether that very build was restored
+    value: ${{ steps.lean-cache.outputs.cache-hit }}
+runs:
+  using: composite
+  steps:
+    - name: Select regression corpus
+      id: validation
+      shell: bash
+      env:
+        BASE_REVISION: ${{ inputs.base }}
+      run: python3 .github/scripts/validation_scope.py --base "$BASE_REVISION" --destination "$RUNNER_TEMP/proverb-validation"
+    - name: Install the Rust version that rust-toolchain.toml names
+      if: inputs.rust == 'true'
+      shell: bash
+      run: rustup toolchain install --no-self-update
+    # One cache for the jobs, saved by main's `model-types (64)`, which
+    # builds the most.
+    - uses: Swatinem/rust-cache@v2
+      if: inputs.rust == 'true'
+      with:
+        workspaces: compiler
+        shared-key: model
+        save-if: ${{ github.ref == 'refs/heads/main' && github.job == 'model-types' && strategy.job-index == 1 }}
+    # The toolchain, by lean-toolchain; the build, by every Lean source.
+    # Lake rebuilds only what changed since the restored build: its traces
+    # are content hashes. Only main's `model` saves, so branches share it.
+    - name: Restore the Lean toolchain and build
+      id: lean-cache
+      uses: actions/cache/restore@v4
+      with:
+        path: |
+          ~/.elan
+          lean/.lake
+        key: lean-${{ runner.os }}-${{ hashFiles('lean/lean-toolchain', 'lean/lakefile.*', 'lean/lake-manifest.json') }}-${{ hashFiles('lean/**/*.lean') }}
+        restore-keys: lean-${{ runner.os }}-${{ hashFiles('lean/lean-toolchain', 'lean/lakefile.*', 'lean/lake-manifest.json') }}-
+    - name: Install Lean
+      shell: bash
+      run: |
+        if [ ! -x "$HOME/.elan/bin/elan" ]; then
+          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
+        fi
+        echo "$HOME/.elan/bin" >> "$GITHUB_PATH"

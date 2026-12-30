@@ -62,6 +62,9 @@ pub enum Evidence<'p> {
     /// that each component of a tuple meets the trait, which the compiler
     /// then implements for it ([`TraitDecl::componentwise`])
     Components(Rc<[Evidence<'p>]>),
+    /// that a type is `Discard`, for `Drop`: the compiler supplies a `drop`
+    /// that needs and gives nothing (`values.drop.discard`)
+    Supplied,
     Implementation(Rc<Selected<'p>>),
 }
 
@@ -198,12 +201,8 @@ impl<'p> Environment<'p> {
                     args.iter().for_each(|t| projections(t, out));
                 }
                 Ty::Apply(_, args, _) => args.iter().for_each(|t| projections(t, out)),
-                Ty::ExternFn(args, result) => {
-                    args.iter().for_each(|t| projections(t, out));
-                    projections(result, out);
-                }
                 Ty::Ptr(t) | Ty::Array(t, _) | Ty::Slice(t) => projections(t, out),
-                Ty::FnPtr(args, result) => {
+                Ty::FnPtr(args, result) | Ty::ExternFn(args, result) => {
                     args.iter().for_each(|(_, t)| projections(t, out));
                     projections(result, out);
                 }
@@ -471,6 +470,13 @@ impl<'p> Environment<'p> {
         if self.interface(a.interface)?.typed {
             return self.typed_evidence(&a);
         }
+        if self.supplies_drop(&a)? {
+            return if self.classes(&a.receiver)?.discard {
+                Ok(Evidence::Supplied)
+            } else {
+                Err("nothing drops a value of the receiver".into())
+            };
+        }
         let (d, m) = self.head(&a)?;
         if m.constraints.iter().any(|(lhs, rhs)| lhs != rhs) {
             return Err("logical indices do not agree".into());
@@ -499,7 +505,7 @@ impl<'p> Environment<'p> {
         self.proven
             .iter()
             .filter_map(|(_, evidence, _)| match evidence {
-                Evidence::Bound | Evidence::Components(_) => None,
+                Evidence::Bound | Evidence::Components(_) | Evidence::Supplied => None,
                 Evidence::Implementation(selected) => Some(selected.declaration),
             })
     }
@@ -532,6 +538,8 @@ impl<'p> Environment<'p> {
                 Evidence::Bound
             } else if self.components(&app).is_some() {
                 Evidence::Components([].into())
+            } else if self.supplies_drop(&app)? {
+                Evidence::Supplied
             } else {
                 let (declaration, matched) = self.head(&app)?;
                 Evidence::Implementation(Rc::new(Selected {
@@ -570,6 +578,7 @@ impl<'p> Environment<'p> {
                 let parts = Ty::Apply(Data::Tuple, values.collect(), List::new());
                 self.normalize(&parts).map(Some)
             }
+            Evidence::Supplied => Ok(Some(Ty::Apply(Data::Tuple, List::new(), List::new()))),
             Evidence::Implementation(selected) => {
                 let definition = (selected.declaration.associated.iter())
                     .find(|a| a.token == *member)
@@ -597,6 +606,12 @@ impl<'p> Environment<'p> {
             discard: true,
             plain: true,
         };
+        // the model of a value is copied as a proof is, whichever it is
+        if let Ty::Assoc(id, ..) = t
+            && self.interface(*id)?.model
+        {
+            return Ok(PLAIN);
+        }
         self.query(Query::Classes(t.clone()), |this| {
             let ty = this.normalize(t)?;
             Ok(match &ty {
@@ -608,6 +623,7 @@ impl<'p> Environment<'p> {
                         plain: p.copy,
                     }
                 }
+                Ty::Assoc(id, ..) if this.interface(*id)?.model => PLAIN,
                 Ty::Assoc(id, _, _, _, member, _) => {
                     let a = this.associated(*id, *member)?;
                     Classes {
@@ -636,12 +652,15 @@ impl<'p> Environment<'p> {
                     let mut c = Classes {
                         copy: d.copy,
                         discard: d.discard,
-                        plain: d.discard && !d.drops,
+                        plain: d.discard && d.drops.is_none(),
                     };
+                    if let Some(own) = &d.drops {
+                        c.discard = d.discard && this.drops_freely(own, &subst);
+                    }
                     for f in &d.fields {
                         let f = this.classes(&subst.ty(f))?;
                         c.copy &= f.copy;
-                        c.discard &= d.drops || f.discard;
+                        c.discard &= d.drops.is_some() || f.discard;
                         c.plain &= f.plain;
                     }
                     if d.union {
@@ -651,6 +670,38 @@ impl<'p> Environment<'p> {
                 }
             })
         })
+    }
+    /// Whether `Drop` of the receiver is the compiler's to supply: the type
+    /// has no `drop` of its own.
+    fn supplies_drop(&self, a: &TraitApplication) -> Result<bool> {
+        let own = match &a.receiver {
+            Ty::Apply(Data::Item(id), ..) => {
+                self.catalog.data(*id).is_some_and(|d| d.drops.is_some())
+            }
+            _ => false,
+        };
+        Ok(self.interface(a.interface)?.drop && !own)
+    }
+    /// Whether a type's own `drop` applies, borrows nothing and gives
+    /// nothing, at these arguments (`values.drop.discard`).
+    fn drops_freely(&mut self, own: &OwnDrop, at: &Substitution) -> bool {
+        let applies = (own.bounds.iter()).all(|b| self.evidence(&at.application(b)).is_ok());
+        applies
+            && own.contract.iter().all(|t| {
+                let found = self.normalize(&at.ty(t));
+                found.is_ok_and(|t| self.partless(&t))
+            })
+    }
+    /// Whether a list of permissions has no parts (`perm.tuple.parts`).
+    fn partless(&self, t: &Ty) -> bool {
+        match t {
+            Ty::Apply(Data::Tuple, parts, _) => parts.iter().all(|t| self.partless(t)),
+            Ty::Apply(Data::Item(id), sides, _) => {
+                self.catalog.data(*id).is_some_and(|d| d.merged)
+                    && sides.iter().all(|t| self.partless(t))
+            }
+            _ => false,
+        }
     }
     /// Whether `t` has `Send` (`types.class.send`). A parameter and an
     /// associated type that nothing fixes have it unless they are marked.
@@ -762,21 +813,18 @@ impl<'p> Environment<'p> {
                 if self.associated(*id, *member)?.indices.len() != own.len() {
                     return Err("wrong logical argument count".into());
                 }
-                self.evidence(&a)?;
+                // every type has a model, which no evidence says
+                if !self.interface(a.interface)?.model {
+                    self.evidence(&a)?;
+                }
             }
             Ty::Ptr(u) | Ty::Slice(u) => self.well_formed(u)?,
             Ty::Array(u, n) => {
                 self.well_formed(u)?;
                 self.well_formed(n)?;
             }
-            Ty::FnPtr(ps, r) => {
+            Ty::FnPtr(ps, r) | Ty::ExternFn(ps, r) => {
                 for (_, t) in ps {
-                    self.well_formed(t)?;
-                }
-                self.well_formed(r)?;
-            }
-            Ty::ExternFn(ps, r) => {
-                for t in ps {
                     self.well_formed(t)?;
                 }
                 self.well_formed(r)?;
@@ -818,8 +866,9 @@ fn fits(t: &Ty, left: &mut usize) -> bool {
         Ty::Apply(_, ts, _) => ts.iter().all(|t| fits(t, left)),
         Ty::Assoc(_, s, ts, ..) => fits(s, left) && ts.iter().all(|t| fits(t, left)),
         Ty::Ptr(t) | Ty::Array(t, _) | Ty::Slice(t) => fits(t, left),
-        Ty::FnPtr(ps, r) => ps.iter().all(|(_, t)| fits(t, left)) && fits(r, left),
-        Ty::ExternFn(ps, r) => ps.iter().all(|t| fits(t, left)) && fits(r, left),
+        Ty::FnPtr(ps, r) | Ty::ExternFn(ps, r) => {
+            ps.iter().all(|(_, t)| fits(t, left)) && fits(r, left)
+        }
         Ty::Param(_) | Ty::Atom(_) => true,
     }
 }
@@ -858,6 +907,8 @@ mod tests {
                 fungible: false,
                 scope: false,
                 typed: false,
+                model: false,
+                drop: false,
                 parameters: vec![],
                 indices: vec![Param::At(0)],
                 bounds: vec![],

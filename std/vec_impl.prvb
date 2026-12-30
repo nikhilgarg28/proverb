@@ -8,7 +8,7 @@ use std::proof::Goal;
 use foundation::corp;
 use foundation::corp::State;
 use foundation::logical;
-use foundation::logical::{every_is, len_cons, len_nil, len_take, length, read_at, skip};
+use foundation::logical::{every_is, len_cons, len_nil, len_take, project_length, read_at, skip};
 use foundation::typed::copyable;
 use foundation::mem::{FULL, Loc, is_pow2, layout_align_is_pow2};
 use std::alloc::Raw;
@@ -778,9 +778,97 @@ logic fn prefix_len<T: ?Discard + ?Send>(
     prove!(_) by |g: Goal| g.substitute().check()
 }
 
+// Extending in place takes the vector apart, which a `Vec` that has a `drop`
+// does not allow (`values.open.owned`).
+impl<T: ?Send + Copy> Parts<T> {
+    fn append_copies(self, end: usize, xs: &[T], id: Issuer) -> (out: Self)
+        needs(
+            total: @(end === len(Self::elems(snap!(self))) + xs.len()),
+            room: @(end <= snap!(self).c),
+            from: @(Self::is_from(snap!(self), id)),
+        )
+        gives(
+            @(
+                Self::elems(snap!(out))
+                    === append(Self::elems(snap!(self)), snapshots<T>(snap!(xs)))
+            ),
+            @(Self::is_from(snap!(out), id)),
+        )
+    {
+        let from = carried(Self::from_is(snap!(self), id), from);
+        let measured = self.elems_len();
+        let Parts {
+            ptr,
+            a,
+            at,
+            len,
+            cap,
+            l: _k,
+            counted: old_counted,
+            c,
+            capped,
+            run,
+            n,
+            sized,
+            rest,
+            carved,
+            aligned,
+            ticket,
+            level,
+            ..,
+        } = self;
+        let l: Nat = as_count(end);
+        let counted: @(l === end) = count_eq(end);
+        let spare: Nat = logical::to_nat(c - l);
+        let run = extend_run(ptr, run, len, end, &xs, at, old_counted, _, l, counted, room);
+        let out = Parts {
+            ptr,
+            a,
+            at,
+            len: end,
+            cap,
+            fits: _,
+            l,
+            counted,
+            c,
+            capped,
+            spare,
+            split: _,
+            run,
+            n,
+            sized,
+            rest,
+            carved,
+            aligned,
+            ticket,
+            level,
+        };
+        let from = Parts::from_is(snap!(out), id);
+        out
+    }
+}
+
 impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> Vec<T, A> {
     logic fn elems(self: Snap<Self>) -> List<Snap<T>> {
         LiveRun::elems(self.run)
+    }
+
+    logic fn modeled(self: Snap<Self>) -> @(
+        project(Self::elems(self), |x: Snap<T>| <T as Model>::model(x))
+            === <Self as Model>::model(self)
+    ) {
+        let opened = prove!(Self::elems(self) === unfold!(Self::elems(self)));
+        logical::congr(opened, |l: List<Snap<T>>| project(l, |x: Snap<T>| <T as Model>::model(x)))
+    }
+
+    // A slice with these elements has this model.
+    logic fn seen(self: Snap<Self>, xs: List<Snap<T>>, at: @(xs === Self::elems(self))) -> @(
+        project(xs, |x: Snap<T>| <T as Model>::model(x)) === <Self as Model>::model(self)
+    ) {
+        logical::trans(
+            logical::congr(at, |l: List<Snap<T>>| project(l, |x: Snap<T>| <T as Model>::model(x))),
+            Self::modeled(self),
+        )
     }
 
     fn elems_len(&self) -> @(len(Self::elems(snap!(self))) === self.l) {
@@ -788,7 +876,11 @@ impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> Vec<T, A> {
     }
 
     fn new() -> (v: Self)
-        gives(@(Self::elems(snap!(v)) === List::Nil), @(len(Self::elems(snap!(v))) === 0))
+        gives(
+            @(Self::elems(snap!(v)) === List::Nil),
+            @(len(Self::elems(snap!(v))) === 0),
+            @(length(model!(v)) === len(Self::elems(snap!(v)))),
+        )
     {
         let p: Parts<T> = Parts::new(A::id());
         let l: List<Snap<T>> = Parts::elems(snap!(p));
@@ -798,6 +890,7 @@ impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> Vec<T, A> {
         let moved: @(Self::elems(snap!(v)) === l) = _;
         let empty: @(Self::elems(snap!(v)) === List::Nil) = logical::trans(moved, bare);
         let none = no_elements(Self::elems(snap!(v)), empty);
+        let shown = Self::counted(snap!(v));
         v
     }
 
@@ -821,11 +914,13 @@ impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> Vec<T, A> {
         prove!(_) by |g: Goal| g.learn(names!(Self::length_is)).check()
     }
 
-    fn len(&self) -> (n: usize) gives(@(n === len(Self::elems(snap!(self))))) {
+    fn len(&self) -> (n: usize)
+        gives(@(n === len(Self::elems(snap!(self)))), @(n === length(model!(self))))
+    {
         let me = snap!(self);
         let measured = self.elems_len();
         let length = Self::length_is(me, self.len, measured, me.counted);
-        self.len
+        self.len # (length, model_length(Self::elems(me), self.len, length))
     }
 
     fn capacity(&self) -> (n: usize) gives(@(len(Self::elems(snap!(self))) <= n)) {
@@ -837,7 +932,7 @@ impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> Vec<T, A> {
 
     // Keep the capacity fact across the two paths to the write.
     fn reserve_one(&mut self) -> (ok: bool)
-        needs(&Heap, alloc: &mut A)
+        needs(&Heap, alloc: &mut A, &A::Needs, &mut A::NeedsMut)
         gives(
             @(Self::elems(snap!(final!(self))) === Self::elems(snap!(self))),
             @(ok ==> snap!(final!(self)).l < snap!(final!(self)).c),
@@ -855,7 +950,7 @@ impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> Vec<T, A> {
     }
 
     fn push(&mut self, x: T) -> (r: Result<(), T>)
-        needs(&Heap, alloc: &mut A)
+        needs(&Heap, alloc: &mut A, &A::Needs, &mut A::NeedsMut)
         gives(
             @(
                 match snap!(r) {
@@ -867,10 +962,12 @@ impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> Vec<T, A> {
                         && Self::elems(snap!(final!(self))) === Self::elems(snap!(self)),
                 }
             ),
+            @(length(model!(final!(self))) === len(Self::elems(snap!(final!(self))))),
         )
     {
         let before = snap!(self);
         if !self.reserve_one() {
+            let shown = Self::counted(snap!(self));
             return Err(x);
         }
         let ready = snap!(self);
@@ -880,6 +977,7 @@ impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> Vec<T, A> {
             pushed(Self::elems(before), Self::elems(ready), Self::elems(snap!(next)), v, _, _);
         let grown = grown_len(Self::elems(before), Self::elems(snap!(next)), v, added);
         self = next;
+        let shown = Self::counted(snap!(self));
         Ok(())
     }
 
@@ -947,7 +1045,7 @@ impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> Vec<T, A> {
     // so that appending bit by bit copies each element a bounded number of
     // times.
     fn reserve_to(&mut self, end: usize) -> (ok: bool)
-        needs(&Heap, alloc: &mut A)
+        needs(&Heap, alloc: &mut A, &A::Needs, &mut A::NeedsMut)
         gives(
             @(Self::elems(snap!(final!(self))) === Self::elems(snap!(self))),
             @(ok ==> end <= snap!(final!(self)).c),
@@ -983,6 +1081,7 @@ impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> Vec<T, A> {
                         && Self::elems(snap!(final!(self))) === List::Nil,
                 }
             ),
+            @(length(model!(final!(self))) === len(Self::elems(snap!(final!(self))))),
         )
     {
         let me = snap!(self);
@@ -990,11 +1089,13 @@ impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> Vec<T, A> {
             let measured = self.elems_len();
             let length = Self::length_is(me, self.len, measured, me.counted);
             let empty = logical::len_zero(Self::elems(me), _);
+            let shown = Self::counted(snap!(self));
             return None;
         }
         let (x, next) = self.remove_last();
         let shrunk = grown_len(Self::elems(snap!(next)), Self::elems(me), snap!(x), _);
         self = next;
+        let shown = Self::counted(snap!(self));
         Some(x)
     }
 
@@ -1280,6 +1381,17 @@ impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> Vec<T, A> {
             @(Parts::is_from(snap!(p), id)),
         )
     {
+        self.into_raw(id, named)
+    }
+
+    // `into_parts`, which also says that the cells stay.
+    fn into_raw(self, id: Issuer, named: @(A::id() === id)) -> (p: Parts<T>)
+        gives(
+            @(Parts::elems(snap!(p)) === Self::elems(snap!(self))),
+            @(Parts::is_from(snap!(p), id)),
+            @(snap!(p).c === snap!(self).c),
+        )
+    {
         let Vec {
             ptr,
             a,
@@ -1388,7 +1500,9 @@ impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> Vec<T, A> {
         }
     }
 
-    fn deinit(self) needs(alloc: &mut A, @(Self::elems(snap!(self)) === List::Nil)) {
+    fn deinit(self)
+        needs(alloc: &mut A, &A::Needs, &mut A::NeedsMut, @(Self::elems(snap!(self)) === List::Nil))
+    {
         let me = snap!(self);
         let measured = self.elems_len();
         let zero = zero_length(Self::elems(me), me.l, measured, _);
@@ -1418,7 +1532,7 @@ impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> Vec<T, A> {
     // the old block given back. False, and nothing changed, if the
     // allocator has no room or the size overflows.
     fn grow(&mut self) -> (ok: bool)
-        needs(&Heap, alloc: &mut A)
+        needs(&Heap, alloc: &mut A, &A::Needs, &mut A::NeedsMut)
         gives(
             @(Self::elems(snap!(final!(self))) === Self::elems(snap!(self))),
             @(ok ==> snap!(final!(self)).l < snap!(final!(self)).c),
@@ -1435,7 +1549,7 @@ impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> Vec<T, A> {
     }
 
     fn grow_to(&mut self, cap: usize) -> (ok: bool)
-        needs(&Heap, alloc: &mut A, @(self.cap < cap))
+        needs(&Heap, alloc: &mut A, &A::Needs, &mut A::NeedsMut, @(self.cap < cap))
         gives(
             @(Self::elems(snap!(final!(self))) === Self::elems(snap!(self))),
             @(ok ==> snap!(final!(self)).l < snap!(final!(self)).c),
@@ -1454,7 +1568,14 @@ impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> Vec<T, A> {
     }
 
     fn reserve_bytes(&mut self, cap: usize, size: usize) -> (ok: bool)
-        needs(&Heap, alloc: &mut A, @(self.cap < cap), @(size === cap * layout_size<T>()))
+        needs(
+            &Heap,
+            alloc: &mut A,
+            &A::Needs,
+            &mut A::NeedsMut,
+            @(self.cap < cap),
+            @(size === cap * layout_size<T>()),
+        )
         gives(
             @(Self::elems(snap!(final!(self))) === Self::elems(snap!(self))),
             @(ok ==> snap!(final!(self)).l < snap!(final!(self)).c),
@@ -1484,6 +1605,8 @@ impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> Vec<T, A> {
     fn move_into(&mut self, cap: usize, size: usize, a: Loc, n: Nat, block: Raw<a, n>)
         needs(
             alloc: &mut A,
+            &A::Needs,
+            &mut A::NeedsMut,
             @(self.cap < cap),
             product: @(size === cap * layout_size<T>()),
             @(n === size),
@@ -1546,7 +1669,7 @@ impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> Vec<T, A> {
         capped: @(capacity === cap),
         free: @(every_is(fresh.slots(), snap!(Slot::Uninit))),
     ) -> (moved: MovedRun<T, a, capacity>)
-        needs(alloc: &mut A, grown: @(self.cap < cap))
+        needs(alloc: &mut A, &A::Needs, &mut A::NeedsMut, grown: @(self.cap < cap))
         gives(@(moved.len <= cap), @(MovedRun::elems(snap!(moved)) === Self::elems(snap!(self))))
     {
         let Vec {
@@ -1616,7 +1739,7 @@ impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> Vec<T, A> {
         carved: @(rest.size() === layout_size<T>() && rest.count() === c),
         empty: @(every_is(cells.slots(), snap!(Slot::Uninit))),
     )
-        needs(alloc: &mut A)
+        needs(alloc: &mut A, &A::Needs, &mut A::NeedsMut)
     {
         let bytes = Bytes::from_grants(cells, rest);
         if cap == 0 {
@@ -1634,8 +1757,14 @@ impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> Vec<T, A> {
     }
 }
 
-impl<T: ?Send, A: ?Discard + ?Send + Allocator> Vec<T, A> {
-    fn clear(&mut self) gives(@(Self::elems(snap!(final!(self))) === List::Nil)) {
+impl<T: ?Discard + ?Send + Drop<Gives = ()>, A: ?Discard + ?Send + Allocator> Vec<T, A> {
+    fn clear(&mut self)
+        needs(&T::Needs, &mut T::NeedsMut)
+        gives(
+            @(Self::elems(snap!(final!(self))) === List::Nil),
+            @(length(model!(final!(self))) === len(Self::elems(snap!(final!(self))))),
+        )
+    {
         while self.len > 0 {
             let _ = self.pop();
         }
@@ -1643,6 +1772,7 @@ impl<T: ?Send, A: ?Discard + ?Send + Allocator> Vec<T, A> {
         let measured = self.elems_len();
         let length = Self::length_is(me, self.len, measured, me.counted);
         let empty = logical::len_zero(Self::elems(me), _);
+        let shown = Self::counted(snap!(self));
     }
 }
 
@@ -3914,9 +4044,16 @@ logic fn copied_all<T: ?Discard + ?Send>(
 }
 
 // Elements that can be copied.
+impl<T: ?Discard + ?Send + Drop<Gives = ()>, A: ?Discard + ?Send + Allocator> Drop for Vec<T, A> {
+    fn drop(&mut self) needs(&Self::Needs, &mut Self::NeedsMut) gives(Self::Gives) {
+        self.clear();
+        self.deinit()
+    }
+}
+
 impl<T: ?Send + Copy, A: ?Discard + ?Send + Allocator> Vec<T, A> {
     fn extend_from_slice(&mut self, xs: &[T]) -> (r: Result<(), ()>)
-        needs(&Heap, alloc: &mut A)
+        needs(&Heap, alloc: &mut A, &A::Needs, &mut A::NeedsMut)
         gives(
             @(
                 match snap!(r) {
@@ -3925,102 +4062,347 @@ impl<T: ?Send + Copy, A: ?Discard + ?Send + Allocator> Vec<T, A> {
                     Err(_) => Self::elems(snap!(final!(self))) === Self::elems(snap!(self)),
                 }
             ),
+            @(length(model!(final!(self))) === len(Self::elems(snap!(final!(self))))),
         )
     {
         let before = snap!(self);
         let count = self.len();
         let counted: @(count === len(Self::elems(before))) = _;
         if xs.len() > usize::MAX - count {
+            let shown = Self::counted(snap!(self));
             return Err(());
         }
         let end = count + xs.len();
         let sum: @(end === count + xs.len()) = _;
         if !self.reserve_to(end) {
+            let shown = Self::counted(snap!(self));
             return Err(());
         }
         let ready = snap!(self);
         let kept: @(Self::elems(ready) === Self::elems(before)) = _;
-        let total: @(end === len(Self::elems(ready)) + xs.len()) =
+        let room: @(end <= ready.c) = _;
+        let parts = self.into_raw(A::id(), _);
+        let bare = snap!(parts);
+        let same: @(Parts::elems(bare) === Self::elems(ready)) = _;
+        let same = logical::trans(same, kept);
+        let cells: @(bare.c === ready.c) = _;
+        let room = logical::subst(logical::sym(cells), |c: Nat| end <= c, room);
+        let from: @(Parts::is_from(bare, A::id())) = _;
+        let total: @(end === len(Parts::elems(bare)) + xs.len()) =
             logical::trans(
                 sum,
                 logical::congr(
                     logical::trans(
                         counted,
-                        logical::congr(logical::sym(kept), |l: List<Snap<T>>| len(l)),
+                        logical::congr(logical::sym(same), |l: List<Snap<T>>| len(l)),
                     ),
                     |n: Nat| n + xs.len(),
                 ),
             );
-        let next = self.append_copies(end, &xs) # (total, _);
+        let longer = parts.append_copies(end, &xs, A::id()) # (total, room, from);
+        let long = snap!(longer);
+        let appended: @(
+            Parts::elems(long) === append(Parts::elems(bare), snapshots<T>(snap!(xs)))
+        ) = _;
+        let from: @(Parts::is_from(long, A::id())) = _;
+        let next = Self::from_parts(longer, A::id(), from, _);
+        let whole: @(Self::elems(snap!(next)) === Parts::elems(long)) = _;
         let done: @(
             Self::elems(snap!(next)) === append(Self::elems(before), snapshots<T>(snap!(xs)))
         ) =
             logical::trans(
-                _,
-                logical::congr(kept, |l: List<Snap<T>>| append(l, snapshots<T>(snap!(xs)))),
+                logical::trans(whole, appended),
+                logical::congr(same, |l: List<Snap<T>>| append(l, snapshots<T>(snap!(xs)))),
             );
         self = next;
+        let shown = Self::counted(snap!(self));
         Ok(())
     }
+}
 
-    fn append_copies(self, end: usize, xs: &[T]) -> (out: Self)
+// What `v[i]` reads is the vector's slice, whose elements it has.
+
+logic fn model_length<T: ?Discard + ?Send>(l: List<Snap<T>>, n: Nat, counted: @(n === len(l))) -> @(
+    n === length(project(l, |x: Snap<T>| <T as Model>::model(x)))
+) {
+    logical::trans(
+        counted,
+        logical::trans(
+            logical::sym(logical::length_is_len(l)),
+            logical::sym(project_length(l, |x: Snap<T>| <T as Model>::model(x))),
+        ),
+    )
+}
+
+impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> Model for Vec<T, A> {
+    logic fn model(s: Snap<Self>) -> List<ModelOf<T>> {
+        project(LiveRun::elems(s.run), |x: Snap<T>| <T as Model>::model(x))
+    }
+}
+
+// What a slice of a vector's elements shows is what the vector shows.
+impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> Vec<T, A> {
+    logic fn counted(self: Snap<Self>) -> @(
+        length(<Self as Model>::model(self)) === len(Self::elems(self))
+    ) {
+        let n = len(Self::elems(self));
+        let same: @(n === n) = _;
+        let seen = model_length(Self::elems(self), n, same);
+        logical::trans(
+            logical::congr(logical::sym(Self::modeled(self)), |l: List<ModelOf<T>>| length(l)),
+            logical::sym(seen),
+        )
+    }
+
+    logic fn shown(v: Snap<Self>, s: Snap<[T]>, at: @(Self::elems(v) === snapshots<T>(s))) -> @(
+        project(snapshots<T>(s), |x: Snap<T>| <T as Model>::model(x)) === <Self as Model>::model(v)
+    ) {
+        Self::seen(v, snapshots<T>(s), logical::sym(at))
+    }
+
+    logic fn bound_seen(
+        v: Snap<Self>,
+        s: Snap<[T]>,
+        i: Nat,
+        at: @(Self::elems(v) === snapshots<T>(s)),
+        bound: @(
+            <[T] as Index<usize>>::in_bounds(
+                project(snapshots<T>(s), |x: Snap<T>| <T as Model>::model(x)),
+                i,
+            )
+        ),
+    ) -> @(<Self as Index<usize>>::in_bounds(<Self as Model>::model(v), i)) {
+        logical::subst(
+            Self::shown(v, s, at),
+            |l: List<ModelOf<T>>| <[T] as Index<usize>>::in_bounds(l, i),
+            bound,
+        )
+    }
+
+    logic fn value_seen(
+        v: Snap<Self>,
+        s: Snap<[T]>,
+        i: Nat,
+        at: @(Self::elems(v) === snapshots<T>(s)),
+        here: @(
+            <[T] as Index<usize>>::in_bounds(
+                project(snapshots<T>(s), |x: Snap<T>| <T as Model>::model(x)),
+                i,
+            )
+        ),
+        there: @(<Self as Index<usize>>::in_bounds(<Self as Model>::model(v), i)),
+    ) -> @(
+        <Self as Index<usize>>::index_value(<Self as Model>::model(v), i, there)
+            === <[T] as Index<usize>>::index_value(
+                project(snapshots<T>(s), |x: Snap<T>| <T as Model>::model(x)),
+                i,
+                here,
+            )
+    ) {
+        let itself: @(
+            <[T] as Index<usize>>::index_value(
+                project(snapshots<T>(s), |x: Snap<T>| <T as Model>::model(x)),
+                i,
+                here,
+            )
+                === <[T] as Index<usize>>::index_value(
+                    project(snapshots<T>(s), |x: Snap<T>| <T as Model>::model(x)),
+                    i,
+                    here,
+                )
+        ) = _;
+        let every: @(
+            forall |h: @(<[T] as Index<usize>>::in_bounds(<Self as Model>::model(v), i))|
+                <[T] as Index<usize>>::index_value(<Self as Model>::model(v), i, h)
+                    === <[T] as Index<usize>>::index_value(
+                        project(snapshots<T>(s), |x: Snap<T>| <T as Model>::model(x)),
+                        i,
+                        here,
+                    )
+        ) =
+            logical::subst(
+                Self::shown(v, s, at),
+                |l: List<ModelOf<T>>| forall |h: @(<[T] as Index<usize>>::in_bounds(l, i))|
+                    <[T] as Index<usize>>::index_value(l, i, h)
+                        === <[T] as Index<usize>>::index_value(
+                            project(snapshots<T>(s), |x: Snap<T>| <T as Model>::model(x)),
+                            i,
+                            here,
+                        ),
+                |_h| itself,
+            );
+        every(there)
+    }
+
+    logic fn bound_taken(
+        v: Snap<Self>,
+        s: Snap<[T]>,
+        i: Nat,
+        at: @(Self::elems(v) === snapshots<T>(s)),
+        bound: @(<Self as Index<usize>>::in_bounds(<Self as Model>::model(v), i)),
+    ) -> @(
+        <[T] as Index<usize>>::in_bounds(
+            project(snapshots<T>(s), |x: Snap<T>| <T as Model>::model(x)),
+            i,
+        )
+    ) {
+        logical::subst(
+            logical::sym(Self::shown(v, s, at)),
+            |l: List<ModelOf<T>>| <[T] as Index<usize>>::in_bounds(l, i),
+            bound,
+        )
+    }
+}
+
+impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> Index<usize> for Vec<T, A> {
+    fn index<S: Assurance>(&self, i: usize) -> (r: &Self::Output)
+        needs(&Self::Needs, &S::Token, bound: @(S::bound(Self::in_bounds(self, i))))
+        gives(valid: @(Self::in_bounds(self, i)), @(r === Self::index_value(self, i, valid)))
+    {
+        let s = &self.as_slice();
+        let at: @(snapshots<T>(snap!(s)) === Self::elems(snap!(self))) = _;
+        let same: @(model!(s) === model!(self)) =
+            Self::seen(snap!(self), snapshots<T>(snap!(s)), at);
+        let held: @(S::bound(<[T] as Index<usize>>::in_bounds(s, i))) =
+            logical::subst(
+                logical::sym(same),
+                |l: List<ModelOf<T>>| S::bound(<[T] as Index<usize>>::in_bounds(l, i)),
+                bound,
+            );
+        let r = &<[T] as Index<usize>>::index<S>(&s, i);
+        let here: @(<[T] as Index<usize>>::in_bounds(s, i)) = _;
+        let is: @(r === <[T] as Index<usize>>::index_value(s, i, here)) = _;
+        let valid: @(<[T] as Index<usize>>::in_bounds(self, i)) =
+            logical::subst(
+                same,
+                |l: List<ModelOf<T>>| <[T] as Index<usize>>::in_bounds(l, i),
+                here,
+            );
+        let read: @(
+            forall |h: @(<[T] as Index<usize>>::in_bounds(self, i))|
+                r === <[T] as Index<usize>>::index_value(self, i, h)
+        ) =
+            logical::subst(
+                same,
+                |l: List<ModelOf<T>>| forall |h: @(<[T] as Index<usize>>::in_bounds(l, i))|
+                    r === <[T] as Index<usize>>::index_value(l, i, h),
+                |_h| is,
+            );
+        r # (valid, read(valid))
+    }
+}
+
+impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> IndexMut<usize> for Vec<T, A> {
+    fn index_mut<S: Assurance>(&mut self, i: usize) -> (r: &mut <Self as Index<usize>>::Output)
         needs(
-            total: @(end === len(Self::elems(snap!(self))) + xs.len()),
-            room: @(end <= snap!(self).c),
+            &<Self as Index<usize>>::Needs,
+            &S::Token,
+            bound: @(S::bound(<Self as Index<usize>>::in_bounds(self, i))),
         )
         gives(
+            valid: @(<Self as Index<usize>>::in_bounds(self, i)),
+            @(r === <Self as Index<usize>>::index_value(self, i, valid)),
+            end: @(<Self as Index<usize>>::in_bounds(final!(self), i)),
+            @(final!(r) === <Self as Index<usize>>::index_value(final!(self), i, end)),
             @(
-                Self::elems(snap!(out))
-                    === append(Self::elems(snap!(self)), snapshots<T>(snap!(xs)))
+                forall |j: ModelOf<usize>|
+                    <Self as Index<usize>>::in_bounds(self, j)
+                        ==> !(j === i) ==> <Self as Index<usize>>::in_bounds(final!(self), j)
+            ),
+            @(
+                forall |j: ModelOf<usize>|
+                    !(j === i)
+                        ==> forall |before: @(<Self as Index<usize>>::in_bounds(self, j))|
+                            forall |after: @(<Self as Index<usize>>::in_bounds(final!(self), j))|
+                                <Self as Index<usize>>::index_value(final!(self), j, after)
+                                    === <Self as Index<usize>>::index_value(self, j, before)
             ),
         )
     {
-        let measured = self.elems_len();
-        let Vec {
-            ptr,
-            a,
-            at,
-            len,
-            cap,
-            l: _k,
-            counted: old_counted,
-            c,
-            capped,
-            run,
-            n,
-            sized,
-            rest,
-            carved,
-            aligned,
-            ticket,
-            from,
-            ..,
-        } = self;
-        let l: Nat = as_count(end);
-        let counted: @(l === end) = count_eq(end);
-        let spare: Nat = logical::to_nat(c - l);
-        let run = extend_run(ptr, run, len, end, &xs, at, old_counted, _, l, counted, room);
-        Vec {
-            ptr,
-            a,
-            at,
-            len: end,
-            cap,
-            fits: _,
-            l,
-            counted,
-            c,
-            capped,
-            spare,
-            split: _,
-            run,
-            n,
-            sized,
-            rest,
-            carved,
-            aligned,
-            ticket,
-            from,
-        }
+        let me = snap!(self);
+        let s = &mut self.as_mut_slice();
+        let t = snap!(s);
+        let at: @(Self::elems(me) === snapshots<T>(t)) = _;
+        let same: @(model!(s) === <Self as Model>::model(me)) = Self::shown(me, t, at);
+        let held: @(S::bound(<[T] as Index<usize>>::in_bounds(s, i))) =
+            logical::subst(
+                logical::sym(same),
+                |l: List<ModelOf<T>>| S::bound(<[T] as Index<usize>>::in_bounds(l, i)),
+                bound,
+            );
+        let r = &mut <[T] as IndexMut<usize>>::index_mut<S>(&mut s, i);
+        let here: @(
+            <[T] as Index<usize>>::in_bounds(
+                project(snapshots<T>(t), |x: Snap<T>| <T as Model>::model(x)),
+                i,
+            )
+        ) = _;
+        let read: @(
+            r
+                === <[T] as Index<usize>>::index_value(
+                    project(snapshots<T>(t), |x: Snap<T>| <T as Model>::model(x)),
+                    i,
+                    here,
+                )
+        ) = _;
+        let valid = Self::bound_seen(me, t, i, at, here);
+        let seen: @(
+            r === <Self as Index<usize>>::index_value(<Self as Model>::model(me), i, valid)
+        ) =
+            logical::trans(read, logical::sym(Self::value_seen(me, t, i, at, here, valid)));
+        // What is in the slice's place `i` at the end is what the vector has there.
+        let written: @(
+            forall |w: Snap<Self>|
+                forall |u: Snap<[T]>|
+                    forall |e: Snap<T>|
+                        Self::elems(w) === snapshots<T>(u)
+                            ==> forall |
+                                h: @(
+                                    <[T] as Index<usize>>::in_bounds(
+                                        project(
+                                            snapshots<T>(u),
+                                            |x: Snap<T>| <T as Model>::model(x),
+                                        ),
+                                        i,
+                                    )
+                                ),
+                            |
+                                <T as Model>::model(e)
+                                    === <[T] as Index<usize>>::index_value(
+                                        project(
+                                            snapshots<T>(u),
+                                            |x: Snap<T>| <T as Model>::model(x),
+                                        ),
+                                        i,
+                                        h,
+                                    )
+                                    ==> forall |
+                                        there: @(
+                                            <Self as Index<usize>>::in_bounds(
+                                                <Self as Model>::model(w),
+                                                i,
+                                            )
+                                        ),
+                                    |
+                                        <T as Model>::model(e)
+                                            === <Self as Index<usize>>::index_value(
+                                                <Self as Model>::model(w),
+                                                i,
+                                                there,
+                                            )
+        ) =
+            |w, u, _e, at, h, read, there| logical::trans(
+                read,
+                logical::sym(Self::value_seen(w, u, i, at, h, there)),
+            );
+        r
+            # (
+                valid,
+                seen,
+                prove!(_) by |g: Goal| g.search(names!(Self::bound_seen)),
+                prove!(_) by |g: Goal| g.search(names!(Self::bound_seen)),
+                prove!(_) by |g: Goal| g.search(names!(Self::bound_seen, Self::bound_taken)),
+                prove!(_) by |g: Goal| g.search(names!(Self::bound_taken, Self::value_seen)),
+            )
     }
 }
