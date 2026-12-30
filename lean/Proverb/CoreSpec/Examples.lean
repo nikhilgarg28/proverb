@@ -175,6 +175,7 @@ macro "side" : tactic => `(tactic| first
 example : FnChecks toy decls mainSig useOnce := by
   unfold FnChecks useOnce mainSig callConsume
   refine ⟨(fun h => nomatch h), ?_⟩
+  simp only [FnSig.called, Bool.false_eq_true, ↓reduceIte]
   apply Checks.var <;> try side
   apply Checks.assign
   · exact PlaceOk.loc rfl
@@ -183,7 +184,7 @@ example : FnChecks toy decls mainSig useOnce := by
   · apply RValOk.call
     · apply Passes.intro
       · rfl
-      · exact ⟨True.intro, rfl, rfl, True.intro, rfl, IndicesOk.nil, by simp [consumeSig]⟩
+      · exact ⟨True.intro, rfl, fun _ _ h => h, rfl, True.intro, rfl, IndicesOk.nil, by simp [consumeSig]⟩
       · exact ⟨fun _ _ h => absurd h List.not_mem_nil, fun _ _ h => absurd h List.not_mem_nil⟩
       · exact fun _ _ h => absurd h List.not_mem_nil
       · intro h; simp_all
@@ -192,9 +193,10 @@ example : FnChecks toy decls mainSig useOnce := by
           · exact PlaceOk.loc rfl
           · side
           · rfl
+          · exact fun h => h
           · rfl
           · side
-          · exact ⟨"k", _, _, rfl, rfl, Replace.here, rfl⟩
+          · exact ⟨_, "k", _, _, rfl, rfl, rfl, ⟨"k", _, _, rfl, rfl, Replace.here, rfl⟩, .nil⟩
         · exact OperandUses.move (PlaceOk.loc rfl)
         · rfl
         · exact ArgsOk.nil
@@ -209,7 +211,7 @@ example : FnChecks toy decls mainSig useOnce := by
       side
     · exact GivesOk.nil
   · side
-  · exact ⟨"x", _, _, rfl, rfl, Replace.here, rfl⟩
+  · exact ⟨_, "x", _, _, rfl, rfl, rfl, ⟨"x", _, _, rfl, rfl, Replace.here, rfl⟩, .nil⟩
   apply Checks.ret
   · rfl
   · exact Nat.zero_le _
@@ -219,12 +221,13 @@ example : FnChecks toy decls mainSig useOnce := by
     · exact PlaceOk.loc rfl
     · trivial
     · rfl
+    · exact fun h => h
     · side
   · side
   · exact ListedWhole.nil
   · intro e he
     simp [State.setContent, State.forget, State.addLocal, State.addLogic] at he
-    rcases he with rfl | rfl <;> intro _
+    rcases he with rfl | rfl <;> intro _ _
     · exact Discardable.moved
     · exact Discardable.plain trivial
   · side
@@ -238,7 +241,8 @@ example : ¬ FnChecks toy decls mainSig useTwice := by
   intro h
   unfold FnChecks useTwice mainSig callConsume at h
   replace h := h.2
-  cases h with | var _ _ h =>
+  simp only [FnSig.called, Bool.false_eq_true, ↓reduceIte] at h
+  cases h with | var _ _ _ h =>
   cases h with | assign hpx _ _ hr _ hw h =>
   obtain ⟨rfl, _, _⟩ := hpx.loc_inv
   cases hr with | call hp _ _ _ hws hg0 _ hg =>
@@ -247,25 +251,25 @@ example : ¬ FnChecks toy decls mainSig useTwice := by
   cases ha with | val ho _ _ ha =>
   cases ha
   cases hl
-  cases ho with | move hp0 _ _ _ _ hw0 =>
+  cases ho with | move hp0 _ _ _ _ _ hw0 =>
   obtain ⟨rfl, _, hl0⟩ := hp0.loc_inv
   simp [State.lookup, State.addLocal] at hl0
-  obtain ⟨_, _, _, hr0, hl1, hrep0, rfl⟩ := hw0
+  obtain ⟨_, _, _, hr0, hl1, hrep0, rfl⟩ := hw0.here rfl (by simp [RPlace.push, otherSide, leftSide, rightSide])
   cases hr0
   simp [State.lookup, State.addLocal] at hl1; subst hl1
   cases hrep0
   cases hws
   cases hg0
   cases hg
-  obtain ⟨_, _, _, hrx, _, _, rfl⟩ := hw
+  obtain ⟨_, _, _, hrx, _, _, rfl⟩ := hw.here rfl (by simp [RPlace.push, otherSide, leftSide, rightSide])
   cases hrx
-  cases h with | var _ _ h =>
+  cases h with | var _ _ _ h =>
   cases h with | assign _ _ _ hr _ _ _ =>
   cases hr with | call hp _ _ _ _ _ _ _ =>
   cases hp with | intro hf _ _ _ _ ha _ _ =>
   simp [decls] at hf; subst hf
   cases ha with | val ho _ _ _ =>
-  cases ho with | move hp0 _ _ _ _ _ =>
+  cases ho with | move hp0 _ _ _ _ _ _ =>
   obtain ⟨_, _, hl0⟩ := hp0.loc_inv
   simp [State.lookup, State.setContent, State.forget, State.addLocal, State.addLogic] at hl0
 
@@ -275,7 +279,8 @@ example : ¬ FnChecks toy decls mainSig leak := by
   intro h
   unfold FnChecks leak mainSig at h
   replace h := h.2
-  cases h with | var _ _ h =>
+  simp only [FnSig.called, Bool.false_eq_true, ↓reduceIte] at h
+  cases h with | var _ _ _ h =>
   cases h with | assign hpx _ _ hr _ hw h =>
   obtain ⟨rfl, _, _⟩ := hpx.loc_inv
   cases hr with | call hp _ _ _ hws hg0 _ hg =>
@@ -287,12 +292,12 @@ example : ¬ FnChecks toy decls mainSig leak := by
   cases hws
   cases hg0
   cases hg
-  obtain ⟨_, _, _, hrx, _, _, rfl⟩ := hw
+  obtain ⟨_, _, _, hrx, _, _, rfl⟩ := hw.here rfl (by simp [RPlace.push, otherSide, leftSide, rightSide])
   cases hrx
   cases h with | ret _ _ _ _ ho _ _ hd _ _ _ _ _ =>
-  cases ho with | copy _ _ _ _ =>
+  cases ho with | copy _ _ _ _ _ =>
   have := hd ("k", { ty := tok, content := .whole "k" })
-    (by simp [State.setContent, State.forget, State.addLocal, State.addLogic, toy]) rfl
+    (by simp [State.setContent, State.forget, State.addLocal, State.addLogic, toy]) rfl rfl
   cases this with
   | plain hplain => exact hplain
 
@@ -319,12 +324,14 @@ def packWithoutPut : Stmt String LTy :=
 example : FnChecks toy decls cellSig roundTrip := by
   unfold FnChecks roundTrip cellSig own
   refine ⟨(fun h => nomatch h), ?_⟩
+  simp only [FnSig.called, Bool.false_eq_true, ↓reduceIte]
   apply Checks.unpack
   · exact PlaceOk.loc rfl
   · rfl
   · exact fun h => h
+  · exact fun h => h
   · side
-  · exact ⟨"b", _, _, rfl, rfl, Replace.here, rfl⟩
+  · exact ⟨_, "b", _, _, rfl, rfl, rfl, ⟨"b", _, _, rfl, rfl, Replace.here, rfl⟩, .nil⟩
   apply Checks.var <;> try side
   apply Checks.assign
   · exact PlaceOk.loc rfl
@@ -335,11 +342,12 @@ example : FnChecks toy decls cellSig roundTrip := by
     · exact PlaceOk.openField (PlaceOk.loc rfl) rfl
     · side
     · rfl
+    · exact fun h => h
     · rfl
     · side
-    · exact ⟨"b", _, _, rfl, rfl, Replace.opened rfl Replace.here, rfl⟩
+    · exact ⟨_, "b", _, _, rfl, rfl, rfl, ⟨"b", _, _, rfl, rfl, Replace.opened rfl Replace.here, rfl⟩, .nil⟩
   · side
-  · exact ⟨"k", _, _, rfl, rfl, Replace.here, rfl⟩
+  · exact ⟨_, "k", _, _, rfl, rfl, rfl, ⟨"k", _, _, rfl, rfl, Replace.here, rfl⟩, .nil⟩
   apply Checks.assign
   · exact PlaceOk.openField (PlaceOk.loc rfl) rfl
   · side
@@ -349,11 +357,12 @@ example : FnChecks toy decls cellSig roundTrip := by
     · exact PlaceOk.loc rfl
     · side
     · rfl
+    · exact fun h => h
     · rfl
     · side
-    · exact ⟨"k", _, _, rfl, rfl, Replace.here, rfl⟩
+    · exact ⟨_, "k", _, _, rfl, rfl, rfl, ⟨"k", _, _, rfl, rfl, Replace.here, rfl⟩, .nil⟩
   · side
-  · exact ⟨"b", _, _, rfl, rfl, Replace.opened rfl Replace.here, rfl⟩
+  · exact ⟨_, "b", _, _, rfl, rfl, rfl, ⟨"b", _, _, rfl, rfl, Replace.opened rfl Replace.here, rfl⟩, .nil⟩
   apply Checks.pack (ts := ["b.v", "b.own"])
   · exact PlaceOk.loc rfl
   · rfl
@@ -363,7 +372,7 @@ example : FnChecks toy decls cellSig roundTrip := by
     simp at hc
     rcases hc with rfl | rfl <;> simp [tok, List.lookup] at hU <;> subst hU <;> side
   · side
-  · exact ⟨"b", _, _, rfl, rfl, Replace.here, rfl⟩
+  · exact ⟨_, "b", _, _, rfl, rfl, rfl, ⟨"b", _, _, rfl, rfl, Replace.here, rfl⟩, .nil⟩
   apply Checks.ret
   · rfl
   · exact Nat.zero_le _
@@ -373,14 +382,15 @@ example : FnChecks toy decls cellSig roundTrip := by
     · exact PlaceOk.loc rfl
     · side
     · rfl
+    · exact fun h => h
     · rfl
     · side
-    · exact ⟨"b", _, _, rfl, rfl, Replace.here, rfl⟩
+    · exact ⟨_, "b", _, _, rfl, rfl, rfl, ⟨"b", _, _, rfl, rfl, Replace.here, rfl⟩, .nil⟩
   · side
   · exact ListedWhole.nil
   · intro e he
     simp [State.setContent, State.forget, State.addLocal, State.addLogic] at he
-    rcases he with rfl | rfl <;> intro _ <;> exact Discardable.moved
+    rcases he with rfl | rfl <;> intro _ _ <;> exact Discardable.moved
   · side
   · side
   · rfl
@@ -392,34 +402,35 @@ example : ¬ FnChecks toy decls cellSig packWithoutPut := by
   intro h
   unfold FnChecks packWithoutPut cellSig own at h
   replace h := h.2
+  simp only [FnSig.called, Bool.false_eq_true, ↓reduceIte] at h
   cases h with
   | unpackNew hp _ _ _ _ _ =>
     obtain ⟨_, _, hl⟩ := hp.loc_inv
     simp [State.lookup] at hl
-  | unpack hp hf _ _ hw h =>
+  | unpack hp hf _ _ _ hw h =>
   obtain ⟨rfl, _, hl⟩ := hp.loc_inv
   simp [State.lookup] at hl
   obtain ⟨rfl, rfl, rfl⟩ := hl
   simp [decls, Decls.fieldsOf, cell] at hf; subst hf
-  obtain ⟨_, _, _, hr, hl, hrep, rfl⟩ := hw
+  obtain ⟨_, _, _, hr, hl, hrep, rfl⟩ := hw.here rfl (by simp [RPlace.push, otherSide, leftSide, rightSide])
   cases hr
   simp [State.lookup] at hl; subst hl
   cases hrep
-  cases h with | var _ _ h =>
+  cases h with | var _ _ _ h =>
   cases h with | assign hpk _ _ hu _ hw h =>
   obtain ⟨rfl, _, _⟩ := hpk.loc_inv
   cases hu with | use ho =>
-  cases ho with | move hp _ _ _ _ hw0 =>
+  cases ho with | move hp _ _ _ _ _ hw0 =>
   obtain ⟨_, _, _, hp0, rfl, hcase⟩ := hp.field_inv
   obtain ⟨rfl, _, hl⟩ := hp0.loc_inv
   simp [State.lookup, State.setContent, State.forget, State.addLocal] at hl
   obtain ⟨rfl, rfl, rfl⟩ := hl
-  obtain ⟨_, _, _, hr, hl, hrep, rfl⟩ := hw0
+  obtain ⟨_, _, _, hr, hl, hrep, rfl⟩ := hw0.here rfl (by simp [RPlace.push, otherSide, leftSide, rightSide])
   cases hr
   simp [State.lookup, State.setContent, State.forget, State.addLocal] at hl; subst hl
   cases hrep with | opened hf hrep =>
   cases hrep
-  obtain ⟨_, _, _, hr, hl, hrep, rfl⟩ := hw
+  obtain ⟨_, _, _, hr, hl, hrep, rfl⟩ := hw.here rfl (by simp [RPlace.push, otherSide, leftSide, rightSide])
   cases hr
   simp [State.lookup, State.setContent, State.forget, State.addLocal, List.lookup] at hl; subst hl
   cases hrep
@@ -456,13 +467,14 @@ def moveField : Stmt String LTy := .ret (.move (.field (.loc "p") "a")) []
 example : FnChecks toy decls pairSig takeApart := by
   unfold FnChecks takeApart pairSig
   refine ⟨(fun h => nomatch h), ?_⟩
+  simp only [FnSig.called, Bool.false_eq_true, ↓reduceIte]
   apply Checks.destruct
   · exact PlaceOk.loc rfl
   · rfl
   · trivial
   · exact ⟨"p", _, rfl, rfl, rfl⟩
   · side
-  · exact ⟨"p", _, _, rfl, rfl, Replace.here, rfl⟩
+  · exact ⟨_, "p", _, _, rfl, rfl, rfl, ⟨"p", _, _, rfl, rfl, Replace.here, rfl⟩, .nil⟩
   apply Checks.var <;> try side
   apply Checks.assign
   · exact PlaceOk.loc rfl
@@ -471,7 +483,7 @@ example : FnChecks toy decls pairSig takeApart := by
   · apply RValOk.call
     · apply Passes.intro
       · rfl
-      · exact ⟨True.intro, rfl, rfl, True.intro, rfl, IndicesOk.nil, by simp [sinkSig]⟩
+      · exact ⟨True.intro, rfl, fun _ _ h => h, rfl, True.intro, rfl, IndicesOk.nil, by simp [sinkSig]⟩
       · exact ⟨fun _ _ h => absurd h List.not_mem_nil, fun _ _ h => absurd h List.not_mem_nil⟩
       · exact fun _ _ h => absurd h List.not_mem_nil
       · intro h; simp_all
@@ -480,9 +492,10 @@ example : FnChecks toy decls pairSig takeApart := by
           · exact PlaceOk.openField (PlaceOk.loc rfl) rfl
           · side
           · rfl
+          · exact fun h => h
           · rfl
           · side
-          · exact ⟨"p", _, _, rfl, rfl, Replace.opened rfl Replace.here, rfl⟩
+          · exact ⟨_, "p", _, _, rfl, rfl, rfl, ⟨"p", _, _, rfl, rfl, Replace.opened rfl Replace.here, rfl⟩, .nil⟩
         · exact OperandUses.move (PlaceOk.openField (PlaceOk.loc rfl) rfl)
         · rfl
         · exact ArgsOk.nil
@@ -497,7 +510,7 @@ example : FnChecks toy decls pairSig takeApart := by
       side
     · exact GivesOk.nil
   · side
-  · exact ⟨"t", _, _, rfl, rfl, Replace.here, rfl⟩
+  · exact ⟨_, "t", _, _, rfl, rfl, rfl, ⟨"t", _, _, rfl, rfl, Replace.here, rfl⟩, .nil⟩
   apply Checks.endE
   · rfl
   · rfl
@@ -512,16 +525,17 @@ example : FnChecks toy decls pairSig takeApart := by
     · exact PlaceOk.openField (PlaceOk.loc rfl) rfl
     · side
     · rfl
+    · exact fun h => h
     · rfl
     · side
-    · exact ⟨"p", _, _, rfl, rfl, Replace.opened rfl Replace.here, rfl⟩
+    · exact ⟨_, "p", _, _, rfl, rfl, rfl, ⟨"p", _, _, rfl, rfl, Replace.opened rfl Replace.here, rfl⟩, .nil⟩
   · side
   · exact ListedWhole.nil
   · intro e he
     simp [State.setContent, State.forget, State.removeLocal, State.addLocal, State.addLogic,
       RPlace.push, RPlace.prefixOf] at he
     subst he
-    intro _
+    intro _ _
     refine Discardable.opened rfl ?_
     intro e he
     simp at he
@@ -538,13 +552,14 @@ example : ¬ FnChecks toy decls pairSig moveField := by
   intro h
   unfold FnChecks moveField pairSig at h
   replace h := h.2
+  simp only [FnSig.called, Bool.false_eq_true, ↓reduceIte] at h
   cases h with | ret _ _ _ _ ho _ _ _ _ _ _ _ _ =>
-  cases ho with | move hp _ _ _ _ hw =>
+  cases ho with | move hp _ _ _ _ _ hw =>
   obtain ⟨_, _, _, hp0, rfl, _⟩ := hp.field_inv
   obtain ⟨rfl, _, hl⟩ := hp0.loc_inv
   simp [State.lookup] at hl
   obtain ⟨rfl, rfl, rfl⟩ := hl
-  obtain ⟨_, _, _, hr, hl, hrep, _⟩ := hw
+  obtain ⟨_, _, _, hr, hl, hrep, _⟩ := hw.here rfl (by simp [RPlace.push, otherSide, leftSide, rightSide])
   cases hr
   simp [State.lookup] at hl; subst hl
   cases hrep
@@ -578,7 +593,7 @@ theorem ArgsOk.mutElem {Tm LT} [DecidableEq Tm] {K : Logic Tm LT} {D : Decls Tm 
     (rest : ArgsOk K D (S.addLogic [(v, K.snap T)]) as ps
       ((σ.bind x t).bind (finalName x) (K.var v)) S2 σ2 ws used held) :
     ArgsOk K D S (.mut (.elem p i h) :: as) ((x, .mut, P) :: ps) σ S2 σ2 ((rp, K.var v) :: ws)
-      ((rp, .mut) :: used) ((rp, .mut) :: held) :=
+      (.plain (rp, .mut) :: used) ((rp, .mut) :: held) :=
   .mut hp hw hT (.part fun _ _ _ h => nomatch h) hv rest
 
 /-- With the proof that the indices differ, both elements are passed by
@@ -586,6 +601,7 @@ theorem ArgsOk.mutElem {Tm LT} [DecidableEq Tm] {K : Logic Tm LT} {D : Decls Tm 
 example : FnChecks toy decls pickSig (callBoth ["pn"]) := by
   unfold FnChecks callBoth pickSig at_
   refine ⟨(fun h => nomatch h), ?_⟩
+  simp only [FnSig.called, Bool.false_eq_true, ↓reduceIte]
   apply Checks.var <;> try side
   apply Checks.assign
   · exact PlaceOk.loc rfl
@@ -594,13 +610,13 @@ example : FnChecks toy decls pickSig (callBoth ["pn"]) := by
   · apply RValOk.call
     · apply Passes.intro
       · rfl
-      · exact ⟨True.intro, rfl, rfl, True.intro, rfl, IndicesOk.nil, by simp [bothSig]⟩
+      · exact ⟨True.intro, rfl, fun _ _ h => h, rfl, True.intro, rfl, IndicesOk.nil, by simp [bothSig]⟩
       · exact ⟨fun _ _ h => absurd h List.not_mem_nil, fun _ _ h => absurd h List.not_mem_nil⟩
       · exact fun _ _ h => absurd h List.not_mem_nil
       · intro h; simp_all
       · apply ArgsOk.mutElem (v := "x'")
         · apply PlaceOk.elem (PlaceOk.loc rfl) rfl
-          · apply OperandOk.copy (PlaceOk.loc rfl) trivial rfl
+          · apply OperandOk.copy (PlaceOk.loc rfl) trivial rfl (fun h => h)
             side
           · exact Or.inl (by decide)
         · side
@@ -608,7 +624,7 @@ example : FnChecks toy decls pickSig (callBoth ["pn"]) := by
         · side
         apply ArgsOk.mutElem (v := "y'")
         · apply PlaceOk.elem (PlaceOk.loc rfl) rfl
-          · apply OperandOk.copy (PlaceOk.loc rfl) trivial rfl
+          · apply OperandOk.copy (PlaceOk.loc rfl) trivial rfl (fun h => h)
             side
           · exact Or.inl (by decide)
         · side
@@ -617,27 +633,27 @@ example : FnChecks toy decls pickSig (callBoth ["pn"]) := by
         exact ArgsOk.nil
       · exact LArgsOk.nil
       · exact ApartAll.cons
-          (ApartFrom.proved (P := .prop "i != j") (by simp)
+          (ApartFrom.proved (P := .prop "i != j") (by simp [Use.plain])
             (PlaceSep.paths rfl (PathSep.elems (by decide))) (Or.inl (by decide)) ApartFrom.nil)
           (ApartAll.cons ApartFrom.nil ApartAll.nil)
     · rfl
     · rfl
     · rfl
-    · refine WritesAll.cons ⟨"a", _, _, rfl, rfl, Replace.part (Through.elem (t := "a") rfl .nil), rfl⟩
-        (WritesAll.cons ⟨"a", _, _, rfl, rfl, Replace.part (Through.elem (t := "a") rfl .nil), rfl⟩
+    · refine WritesAll.cons ⟨_, "a", _, _, rfl, rfl, rfl, ⟨"a", _, _, rfl, rfl, Replace.part (Through.elem (t := "a") rfl .nil), rfl⟩, .nil⟩
+        (WritesAll.cons ⟨_, "a", _, _, rfl, rfl, rfl, ⟨"a", _, _, rfl, rfl, Replace.part (Through.elem (t := "a") rfl .nil), rfl⟩, .nil⟩
           WritesAll.nil)
     · exact GivesOk.nil
     · show State.fresh _ "r'"
       side
     · exact GivesOk.nil
   · side
-  · exact ⟨"r", _, _, rfl, rfl, Replace.here, rfl⟩
+  · exact ⟨_, "r", _, _, rfl, rfl, rfl, ⟨"r", _, _, rfl, rfl, Replace.here, rfl⟩, .nil⟩
   apply Checks.ret
   · rfl
   · exact Nat.zero_le _
   · exact Nat.zero_le _
   · exact fun _ ha => by simp at ha
-  · apply OperandOk.copy (PlaceOk.loc rfl) trivial rfl
+  · apply OperandOk.copy (PlaceOk.loc rfl) trivial rfl (fun h => h)
     side
   · side
   · exact ListedWhole.cons (PlaceOk.loc rfl) trivial ListedWhole.nil
@@ -646,7 +662,7 @@ example : FnChecks toy decls pickSig (callBoth ["pn"]) := by
       RPlace.prefixOf] at he
     rcases he with rfl | rfl | rfl | rfl <;> intro h
     · cases h
-    all_goals exact Discardable.plain trivial
+    all_goals exact fun _ => Discardable.plain trivial
   · side
   · side
   · rfl
@@ -658,7 +674,8 @@ example : ¬ FnChecks toy decls pickSig (callBoth []) := by
   intro h
   unfold FnChecks callBoth pickSig at_ at h
   replace h := h.2
-  cases h with | var _ _ h =>
+  simp only [FnSig.called, Bool.false_eq_true, ↓reduceIte] at h
+  cases h with | var _ _ _ h =>
   cases h with | assign _ _ _ hr _ _ _ =>
   cases hr with | call hp _ _ _ _ _ _ _ =>
   cases hp with | intro hf _ _ _ _ ha hl hap =>
@@ -681,6 +698,7 @@ example : ¬ FnChecks toy decls pickSig (callBoth []) := by
   cases hap with | cons hfrom _ =>
   cases hfrom with
   | shared h1 _ => cases h1
+  | merged hw _ => cases hw
   | disjoint hsep _ =>
     cases hsep with
     | roots hne => exact hne rfl

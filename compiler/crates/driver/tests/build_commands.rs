@@ -3352,6 +3352,7 @@ pub struct Cursor {}
 impl Iterator for Cursor {
     type Item = u32;
     type Needs = ();
+    type NeedsMut = ();
     logic fn step(b: ModelOf<Self>, item: ModelOf<Option<u32>>, a: ModelOf<Self>) -> Prop {
         item === Option::None && a === b
     }
@@ -3360,7 +3361,7 @@ impl Iterator for Cursor {
     logic fn within_step(o: ModelOf<Self>, b: ModelOf<Self>, item: ModelOf<Option<u32>>,
         a: ModelOf<Self>, w: @(unfold!(Self::within(o, b))), s: @(unfold!(Self::step(b, item, a))))
         -> @(unfold!(Self::within(o, a))) { _ }
-    fn next(&mut self) -> (item: Option<u32>) needs(&())
+    fn next(&mut self) -> (item: Option<u32>) needs(&(), &mut ())
         gives(@(unfold!(Self::step(self, item, final!(self))))) { Option::None }
 }
 impl IntoIterator for Values {
@@ -6386,7 +6387,7 @@ fn chapter13_requires_consumption_before_automatic_field_cleanup() {
     let ticket = "#[derive(!Discard)] struct Ticket { id: u32 }";
     for body in [
         "fn lose(t: Ticket) {}",
-        "struct Auto { t: Ticket } impl Drop for Auto { fn drop(&mut self) {} }",
+        "struct Auto { t: Ticket } impl Drop for Auto { type Needs = (); type NeedsMut = (); type Gives = (); fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {} }",
     ] {
         w.write("main.prvb", format!("{ticket}\n{body}"));
         let out = w.run(&args);
@@ -8397,6 +8398,7 @@ struct Countdown { n: usize }
 impl Iterator for Countdown {
     type Item = usize;
     type Needs = ();
+    type NeedsMut = ();
     logic fn step(b: ModelOf<Self>, item: ModelOf<Option<usize>>, a: ModelOf<Self>) -> Prop {
         if decide!(b.n === 0) { item === None && a === b }
         else { item === Some(b.n) && a.n + 1 === b.n }
@@ -8407,7 +8409,7 @@ impl Iterator for Countdown {
         a: ModelOf<Self>, w: @(unfold!(Self::within(o, b))), s: @(unfold!(Self::step(b, item, a))))
         -> @(unfold!(Self::within(o, a))) { if decide!(b.n === 0) { _ } else { _ } }
     fn next(&mut self) -> (item: Option<usize>)
-        needs(&())
+        needs(&(), &mut ())
         gives(@(unfold!(Self::step(self, item, final!(self)))))
     {
         if h: self.n == 0 { None }
@@ -13147,7 +13149,7 @@ fn ambient_entries_are_checked_empty_constructors() {
         "#[derive(Ambient)] pub enum Key { K }",
         "fn bad<T: Ambient>(_x: T) {}",
         "#[derive(Ambient, !Discard)] pub struct Key {}",
-        "#[derive(Ambient)] pub struct Key {} impl Drop for Key { fn drop(&mut self) {} }",
+        "#[derive(Ambient)] pub struct Key {} impl Drop for Key { type Needs = (); type NeedsMut = (); type Gives = (); fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {} }",
     ] {
         w.write(
             "main.prvb",
@@ -14441,35 +14443,26 @@ fn main() -> u32 {
 }
 
 #[test]
-fn callback_loans_exclusive_group_requires_a_single_place() {
+fn callback_loans_exclusive_group_in_one_place_or_in_parts() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();
     w.write("Proverb.toml", "[package]\nname = \"exclusive_group\"\n");
     let source = r#"
 fn borrow() needs(_g: &mut ((), ((), ()))) {}
 fn forward() needs(g: &mut ((), ((), ()))) { borrow() # (&mut g); }
+fn separate() needs(a: &mut (), b: &mut ((), ())) { borrow(); }
 fn main() -> u32 {
     let mut group = ((), ((), ()));
     forward() # (&mut group);
+    let mut first = ();
+    let mut rest = ((), ());
+    separate() # (&mut first, &mut rest);
     42u32
 }
 "#;
     w.write("src/main.prvb", source);
     let out = w.run(&["run"]);
     assert_eq!(out.status.code(), Some(42), "{}", text(&out));
-    w.write(
-        "src/main.prvb",
-        format!(
-            "{source}
-        fn separate() needs(a: &mut (), b: &mut ((), ())) {{ borrow(); }}"
-        ),
-    );
-    let out = w.run(&["check"]);
-    assert!(
-        !out.status.success() && text(&out).contains("P0224"),
-        "{}",
-        text(&out)
-    );
 }
 
 #[test]

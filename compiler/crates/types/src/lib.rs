@@ -16,6 +16,7 @@ mod coherence;
 mod constants;
 mod count;
 mod defaults;
+mod dropping;
 mod exposure;
 mod finite;
 mod foreign;
@@ -2693,7 +2694,7 @@ fn literal_parts(reader: &Reader<'_>, sigs: &Sigs, adt: &AdtSig) -> Vec<(FileId,
         Some("is a logical type, which has no value in the compiled program")
     } else if adt.not_discard {
         Some("is also declared `!Discard`")
-    } else if sigs.drop_impl(adt.item).is_some() {
+    } else if !adt.derives_drop && sigs.drop_impl(adt.item).is_some() {
         Some("also implements `Drop`, which would never run for a constant")
     } else {
         None
@@ -2818,54 +2819,11 @@ fn phantom_parts(reader: &Reader<'_>, sigs: &Sigs, adt: &AdtSig) -> Vec<(FileId,
     out
 }
 
-/// Whether values of a type must be used exactly once
-/// (`types.class.discard`). `None`: not known here.
-fn linear(sigs: &Sigs, t: Ty) -> Option<bool> {
-    let i = &sigs.interner;
-    match i.global_kind(t) {
-        Kind::Int(_) | Kind::Float(_) | Kind::Bool | Kind::Char | Kind::Str => Some(false),
-        Kind::Std(Std::Ptr, _) => Some(false),
-        // a tuple or an array is linear when a part is
-        Kind::Tuple(l) => {
-            let mut any = Some(false);
-            for t in i.global_list(l) {
-                match linear(sigs, *t) {
-                    Some(true) => return Some(true),
-                    None => any = None,
-                    Some(false) => {}
-                }
-            }
-            any
-        }
-        Kind::Array(e, _) | Kind::Slice(e) => linear(sigs, e),
-        // logical values are copied and dropped freely
-        Kind::Nat | Kind::LogicInt | Kind::Prop | Kind::Proof | Kind::Arrow(..) => Some(false),
-        // a function's address is `Copy` (`fn.pointer`)
-        Kind::FnPtr(..) => Some(false),
-        // linear when declared so, or when a `?Discard` parameter is given a
-        // linear type (`types.class.discard.param`)
-        Kind::Adt(id, l) => {
-            let a = sigs.adts.get(&id)?;
-            if a.not_discard {
-                return Some(true);
-            }
-            let mut any = Some(false);
-            for (g, t) in a.generics.iter().zip(i.global_list(l)) {
-                if !g.maybe_linear {
-                    continue;
-                }
-                match linear(sigs, *t) {
-                    Some(true) => return Some(true),
-                    None => any = None,
-                    Some(false) => {}
-                }
-            }
-            any
-        }
-        // a `?Discard` parameter does not count (`types.class.discard.param`)
-        Kind::Param(_) => Some(false),
-        _ => None,
-    }
+/// Whether only some code, or none, may let a value of a type go
+/// (`values.drop.discard`). `None`: not known here.
+fn not_discard(sigs: &Sigs, t: Ty) -> Option<bool> {
+    let mut store = ty::Types::new(&sigs.interner);
+    dropping::ending(&mut store, sigs, &[], t).map(|e| e != dropping::Ending::Free)
 }
 
 /// What the class a struct or enum declares requires of its fields
@@ -2996,12 +2954,13 @@ fn classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
         }
         let linear_parts: Vec<&(&str, Span, Ty, bool)> = parts
             .iter()
-            .filter(|(_, _, ty, logical)| !logical && linear(sigs, *ty) == Some(true))
+            .filter(|(_, _, ty, logical)| !logical && not_discard(sigs, *ty) == Some(true))
             .collect();
         let drops = sigs.drop_impl(adt.item);
         // a `Copy` value is duplicated and dropped freely, so it has no
-        // `drop` to run and is never linear (`types.class.copy`)
-        if adt.copy && (adt.not_discard || drops.is_some()) {
+        // `drop` of its own to run and is never linear (`types.class.copy`).
+        // A derived one is for the arguments at which it is not `Copy`.
+        if adt.copy && (adt.not_discard || drops.is_some() && !adt.derives_drop) {
             let (other, conflict) = if adt.not_discard {
                 ("`!Discard`", "declared `!Discard`")
             } else {
@@ -3319,6 +3278,37 @@ fn drop_heads(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
         let Some(adt) = sigs.adts.get(&item) else {
             continue;
         };
+        // what a derived `drop` borrows has a type of its own, which a value
+        // of the struct cannot be named in (`values.drop.derive`)
+        if adt.derives_drop {
+            let view = ty::View {
+                global: &sigs.interner,
+                local: &sigs.interner,
+            };
+            let field = ["Needs", "NeedsMut"].into_iter().find_map(|name| {
+                let field = typed_out::mentioned_field(&view, imp.associated_value(name)?)?;
+                Some((name, &adt.fields.get(field as usize)?.name))
+            });
+            if let Some((name, field)) = field {
+                out.push((
+                    imp.file,
+                    Diagnostic::new(
+                        codes::DROP_HEAD,
+                        format!(
+                            "`Drop` cannot be derived for `{}`: its `{name}` mentions the field `{field}`",
+                            adt.name
+                        ),
+                        path.span(),
+                        "what this `drop` borrows depends on a value of the struct",
+                    )
+                    .help(format!(
+                        "make `{field}` a logical parameter of `{}`, or declare the struct `!Discard`",
+                        adt.name
+                    )),
+                ));
+                continue;
+            }
+        }
         let written: Vec<_> = items::last_args(path)
             .into_iter()
             .flat_map(|a| a.children())
@@ -3353,9 +3343,32 @@ fn drop_heads(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
                 .map(|e| (e.projection, e.value))
                 .collect::<Vec<_>>()
         };
+        // `T: ?Discard + Drop<Gives = ()>` says which instances it is for
+        // (`values.drop.param`)
+        let on_drop = |b: &items::TraitApplication| {
+            Some(b.interface) == sigs.drop_trait
+                && matches!(sigs.interner.global_kind(b.receiver),
+                    Kind::Param(i) if imp.generics.get(i as usize).is_some_and(|g| g.maybe_linear))
+        };
+        let other: Vec<_> = imp.bounds.iter().filter(|b| !on_drop(b)).cloned().collect();
+        let gives_nothing = |e: &items::Equality| {
+            let Kind::Associated(tr, token, ..) = sigs.interner.global_kind(e.projection) else {
+                return false;
+            };
+            Some(tr) == sigs.drop_trait
+                && sigs.traits.get(&tr).is_some_and(|tr| {
+                    (tr.associated.iter()).any(|a| a.token == token && a.name == "Gives")
+                })
+                && matches!(sigs.interner.global_kind(e.value), Kind::Tuple(l) if sigs.interner.global_list(l).is_empty())
+        };
+        let written: Vec<_> = (imp.equalities.iter())
+            .filter(|e| !gives_nothing(e))
+            .cloned()
+            .collect();
+        let equalities = bindings(&written);
         let same = own
-            && same_set(&imp.bounds, &adt.bounds)
-            && same_set(&bindings(&imp.equalities), &bindings(&adt.equalities))
+            && same_set(&other, &adt.bounds)
+            && same_set(&equalities, &bindings(&adt.equalities))
             && same_set(
                 &class_bounds(reader, sigs, imp.file, &imp.generics),
                 &class_bounds(reader, sigs, adt.file, &adt.generics),
@@ -3364,12 +3377,37 @@ fn drop_heads(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
             continue;
         }
         let shown = path.text(reader.text(imp.file));
+        // a bound written here that the type does not declare
+        let added = (other.iter())
+            .find(|b| !adt.bounds.contains(b))
+            .map(|b| format!("adds the bound `{}`", reader.item(b.interface).name));
+        // and what a `Drop` bound may not say
+        let constrained = || {
+            written.iter().find_map(|e| {
+                let Kind::Associated(tr, token, ..) = sigs.interner.global_kind(e.projection)
+                else {
+                    return None;
+                };
+                let tr = sigs
+                    .traits
+                    .get(&tr)
+                    .filter(|_| Some(tr) == sigs.drop_trait)?;
+                let a = tr.associated.iter().find(|a| a.token == token)?;
+                Some(format!(
+                    "may constrain only `Gives` to `()`, not `{}`",
+                    a.name
+                ))
+            })
+        };
         let (message, label) = if own {
             (
-                format!(
-                    "this `Drop` implementation's bounds differ from those `{}` declares",
-                    adt.name
-                ),
+                match constrained().or(added) {
+                    Some(what) => format!("this `Drop` implementation {what}"),
+                    None => format!(
+                        "this `Drop` implementation's bounds differ from those `{}` declares",
+                        adt.name
+                    ),
+                },
                 format!("`{}` is declared with other bounds", adt.name),
             )
         } else {
@@ -3384,7 +3422,7 @@ fn drop_heads(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
         out.push((
             imp.file,
             Diagnostic::new(codes::DROP_HEAD, message, path.span(), label)
-                .note("every value of a type is dropped by the same `drop`, so it is written for the type's parameters, in order, each with exactly the bounds the type declares")
+                .note("every value of a type is dropped by the same `drop`, so it is written for the type's parameters, in order, each with the bounds the type declares; only a parameter marked `?Discard` may have the bound `Drop` or `Drop<Gives = ()>` besides")
                 .help(format!("write the implementation's parameters and bounds as `{}` declares them", adt.name)),
         ));
     }

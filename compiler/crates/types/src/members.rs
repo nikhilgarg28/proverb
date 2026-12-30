@@ -81,7 +81,8 @@ fn required(
     for a in &tr.associated {
         let provided = match imp.associated.iter().find(|own| own.name == a.name) {
             Some(own) => own.value.is_some(),
-            None => a.value.is_some(),
+            // by the trait's default, or worked out (`values.drop.derive`)
+            None => a.value.is_some() || imp.associated_value(&a.name).is_some(),
         };
         if !provided {
             missing.push((
@@ -151,10 +152,7 @@ fn required(
 /// in the body is found when the body is checked.
 pub(crate) fn open_marks(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
     let mut out = vec![];
-    for f in sigs.fns.iter() {
-        if !f.open || sigs.done(f.file) {
-            continue;
-        }
+    for f in sigs.pending_functions().filter(|f| f.open) {
         let decl = reader.node(f.file, f.node);
         let Some(mark) = decl.child(proverb_syntax::Kind::OpenMark) else {
             continue;

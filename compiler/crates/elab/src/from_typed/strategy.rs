@@ -297,15 +297,25 @@ struct Rule {
 
 impl Rule {
     // A named lemma is cached at ordinary levels. A call on the left
-    // can suggest another instance. The kernel supplies its statement
+    // of an equation or the conclusion of a lemma can suggest another
+    // instance. The kernel supplies its statement
     // and the strategy still matches all arguments and premises.
     fn polymorphic_head<'a>(&self, st: &'a Store) -> Option<(&'a str, &'a str, Vec<u32>)> {
-        let (_, left, _) = self.states?;
         let (name, levels, _) = spine(st, self.lemma)?;
         if levels.is_empty() {
             return None;
         }
-        let (head, us, _) = spine(st, left)?;
+        let call = match self.states {
+            Some((_, left, _)) => left,
+            None => {
+                let mut conclusion = self.says;
+                while let Some((_, body)) = pi(st, conclusion) {
+                    conclusion = body;
+                }
+                conclusion
+            }
+        };
+        let (head, us, _) = spine(st, call)?;
         (levels == us).then_some((name, head, us))
     }
 }
@@ -355,6 +365,20 @@ struct Host<'a, 'p> {
     fresh: usize,
     /// The last goal that a step tried to finish, and the step.
     tried: Option<(&'static str, GoalId)>,
+}
+
+/// The goal `a` in the words of the program, if all of it can be written so.
+pub(super) fn wanted(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    a: &c::LogicalTy,
+) -> Option<String> {
+    let goal = prop_of(a)?;
+    let l = Rc::new(l.to_vec());
+    let mut logic = Logic::new(k, st, l.clone());
+    let goal = logic.read(&l, goal);
+    show::Show::new(&mut logic, Context::clone(&l), &[]).whole(goal)
 }
 
 /// The proof of `want` that `hole`, a hole applied to its [`request`], asks

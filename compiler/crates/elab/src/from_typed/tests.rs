@@ -241,6 +241,8 @@ impl B {
             .collect();
         t::TypedDecl {
             type_impls: Vec::new(),
+            drops: Vec::new(),
+            undropped: Vec::new(),
             lang: None,
             langs: vec![],
             opened_bodies: vec![],
@@ -667,6 +669,8 @@ fn point_and_shape() -> Vec<t::TypedDecl> {
     };
     let p = t::TypedDecl {
         type_impls: Vec::new(),
+        drops: Vec::new(),
+        undropped: Vec::new(),
         lang: None,
         langs: vec![],
         opened_bodies: vec![],
@@ -680,6 +684,7 @@ fn point_and_shape() -> Vec<t::TypedDecl> {
         terms: vec![],
         kind: t::DeclKind::Struct(t::StructDecl {
             ambient: false,
+            merged: false,
             c_abi: false,
             type_params: vec![],
             indices: vec![],
@@ -691,6 +696,7 @@ fn point_and_shape() -> Vec<t::TypedDecl> {
             linear: false,
             drops: false,
             drop: None,
+            derived_drop: false,
             phantom: false,
             sealed: None,
             align: None,
@@ -701,6 +707,8 @@ fn point_and_shape() -> Vec<t::TypedDecl> {
     let shape = b.path("app::Shape");
     let e = t::TypedDecl {
         type_impls: Vec::new(),
+        drops: Vec::new(),
+        undropped: Vec::new(),
         lang: None,
         langs: vec![],
         opened_bodies: vec![],
@@ -730,6 +738,7 @@ fn point_and_shape() -> Vec<t::TypedDecl> {
             linear: false,
             drops: false,
             drop: None,
+            derived_drop: false,
             union: false,
             phantom: false,
         }),
@@ -1191,6 +1200,8 @@ fn generic_opt() -> t::TypedDecl {
     let opt = b.path("app::Opt");
     t::TypedDecl {
         type_impls: Vec::new(),
+        drops: Vec::new(),
+        undropped: Vec::new(),
         lang: None,
         langs: vec![],
         opened_bodies: vec![],
@@ -1229,6 +1240,7 @@ fn generic_opt() -> t::TypedDecl {
             linear: false,
             drops: false,
             drop: None,
+            derived_drop: false,
             union: false,
             phantom: false,
         }),
@@ -1301,6 +1313,8 @@ fn a_field_of_a_generic_enum_type_is_dropped_with_its_struct() {
     };
     let st = t::TypedDecl {
         type_impls: Vec::new(),
+        drops: Vec::new(),
+        undropped: Vec::new(),
         lang: None,
         langs: vec![],
         opened_bodies: vec![],
@@ -1314,6 +1328,7 @@ fn a_field_of_a_generic_enum_type_is_dropped_with_its_struct() {
         terms: vec![],
         kind: t::DeclKind::Struct(t::StructDecl {
             ambient: false,
+            merged: false,
             c_abi: false,
             type_params: vec![param.clone()],
             indices: vec![],
@@ -1336,6 +1351,7 @@ fn a_field_of_a_generic_enum_type_is_dropped_with_its_struct() {
             linear: false,
             drops: false,
             drop: None,
+            derived_drop: false,
             phantom: false,
             sealed: None,
             align: None,
@@ -1521,6 +1537,8 @@ fn moving_a_struct_field_out_drops_the_others() {
     };
     let st = t::TypedDecl {
         type_impls: Vec::new(),
+        drops: Vec::new(),
+        undropped: Vec::new(),
         lang: None,
         langs: vec![],
         opened_bodies: vec![],
@@ -1534,6 +1552,7 @@ fn moving_a_struct_field_out_drops_the_others() {
         terms: vec![],
         kind: t::DeclKind::Struct(t::StructDecl {
             ambient: false,
+            merged: false,
             c_abi: false,
             type_params: vec![param],
             indices: vec![],
@@ -1551,6 +1570,7 @@ fn moving_a_struct_field_out_drops_the_others() {
             linear: false,
             drops: false,
             drop: None,
+            derived_drop: false,
             phantom: false,
             sealed: None,
             align: None,
@@ -1594,6 +1614,8 @@ fn generic_choice() -> t::TypedDecl {
     ];
     t::TypedDecl {
         type_impls: Vec::new(),
+        drops: Vec::new(),
+        undropped: Vec::new(),
         lang: None,
         langs: vec![],
         opened_bodies: vec![],
@@ -1622,6 +1644,7 @@ fn generic_choice() -> t::TypedDecl {
             linear: false,
             drops: false,
             drop: None,
+            derived_drop: false,
             union: false,
             phantom: false,
         }),
@@ -1872,6 +1895,8 @@ fn a_trait_and_its_implementation_reach_core() {
     let member = b.path("app::Size::size");
     decls.push(t::TypedDecl {
         type_impls: Vec::new(),
+        drops: Vec::new(),
+        undropped: Vec::new(),
         lang: None,
         langs: vec![],
         opened_bodies: vec![],
@@ -1905,6 +1930,8 @@ fn a_trait_and_its_implementation_reach_core() {
     let s = b.local("self", self_ty);
     decls.push(t::TypedDecl {
         type_impls: Vec::new(),
+        drops: Vec::new(),
+        undropped: Vec::new(),
         lang: None,
         langs: vec![],
         opened_bodies: vec![],
@@ -1964,6 +1991,8 @@ fn a_trait_and_its_implementation_reach_core() {
     let f = b.path("app::impl#1::size");
     decls.push(t::TypedDecl {
         type_impls: Vec::new(),
+        drops: Vec::new(),
+        undropped: Vec::new(),
         lang: None,
         langs: vec![],
         opened_bodies: vec![],
@@ -2460,6 +2489,8 @@ fn a_model_supertrait_or_bound_asks_nothing() {
     let model = b.path(MODEL);
     decls.push(t::TypedDecl {
         type_impls: Vec::new(),
+        drops: Vec::new(),
+        undropped: Vec::new(),
         lang: None,
         langs: vec![],
         opened_bodies: vec![],
@@ -2495,6 +2526,8 @@ fn a_model_supertrait_or_bound_asks_nothing() {
     let point = b.adt("app::Point");
     decls.push(t::TypedDecl {
         type_impls: Vec::new(),
+        drops: Vec::new(),
+        undropped: Vec::new(),
         lang: None,
         langs: vec![],
         opened_bodies: vec![],
@@ -3143,6 +3176,7 @@ pub(super) fn logical_adt(generic: bool) -> t::TypedDecl {
                 linear: false,
                 drops: false,
                 drop: None,
+                derived_drop: false,
                 union: false,
                 phantom: false,
             }),
@@ -3154,6 +3188,7 @@ pub(super) fn logical_adt(generic: bool) -> t::TypedDecl {
             path,
             t::DeclKind::Struct(t::StructDecl {
                 ambient: false,
+                merged: false,
                 c_abi: false,
                 locals: vec![],
                 type_params: vec![],
@@ -3169,6 +3204,7 @@ pub(super) fn logical_adt(generic: bool) -> t::TypedDecl {
                 linear: false,
                 drops: false,
                 drop: None,
+                derived_drop: false,
                 phantom: false,
                 sealed: None,
                 align: None,
@@ -3177,6 +3213,8 @@ pub(super) fn logical_adt(generic: bool) -> t::TypedDecl {
     };
     t::TypedDecl {
         type_impls: Vec::new(),
+        drops: Vec::new(),
+        undropped: Vec::new(),
         lang: None,
         langs: vec![],
         opened_bodies: vec![],
@@ -3460,6 +3498,8 @@ fn a_logic_match_on_a_recursive_type_skips_the_hypothesis() {
     };
     let decl = t::TypedDecl {
         type_impls: Vec::new(),
+        drops: Vec::new(),
+        undropped: Vec::new(),
         lang: None,
         langs: vec![],
         opened_bodies: vec![],
@@ -3482,6 +3522,7 @@ fn a_logic_match_on_a_recursive_type_skips_the_hypothesis() {
             linear: false,
             drops: false,
             drop: None,
+            derived_drop: false,
             union: false,
             phantom: false,
         }),
@@ -3550,6 +3591,8 @@ fn a_logical_field_of_a_runtime_struct_is_a_term() {
     let path = b.path("app::Account");
     let account_decl = t::TypedDecl {
         type_impls: Vec::new(),
+        drops: Vec::new(),
+        undropped: Vec::new(),
         lang: None,
         langs: vec![],
         opened_bodies: vec![],
@@ -3563,6 +3606,7 @@ fn a_logical_field_of_a_runtime_struct_is_a_term() {
         terms: vec![],
         kind: t::DeclKind::Struct(t::StructDecl {
             ambient: false,
+            merged: false,
             c_abi: false,
             locals: vec![],
             type_params: vec![],
@@ -3585,6 +3629,7 @@ fn a_logical_field_of_a_runtime_struct_is_a_term() {
             linear: false,
             drops: false,
             drop: None,
+            derived_drop: false,
             phantom: false,
             sealed: None,
             align: None,
@@ -3634,6 +3679,8 @@ fn nats_decl() -> t::TypedDecl {
     };
     t::TypedDecl {
         type_impls: Vec::new(),
+        drops: Vec::new(),
+        undropped: Vec::new(),
         lang: None,
         langs: vec![],
         opened_bodies: vec![],
@@ -3656,6 +3703,7 @@ fn nats_decl() -> t::TypedDecl {
             linear: false,
             drops: false,
             drop: None,
+            derived_drop: false,
             union: false,
             phantom: false,
         }),

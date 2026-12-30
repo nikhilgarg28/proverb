@@ -10,6 +10,28 @@ fn accepted(source: &str) {
 }
 
 #[test]
+fn search_reads_an_open_body_at_the_callers_level() {
+    accepted(
+        "open logic fn same<A: Logical + Copy>(a: A, b: A) -> Prop { a === b }
+        logic fn read<A: Logical + Copy>(a: A, b: A, h: @(same<A>(a, b))) -> @(b === a) { _ }",
+    );
+}
+
+#[test]
+fn search_instantiates_a_named_lemma_with_a_predicate_conclusion() {
+    accepted(
+        "use std::proof::Goal;
+        logic fn same<A: Logical + Copy>(a: A, b: A) -> Prop { a === b }
+        logic fn refl<A: Logical + Copy>(a: A) -> @(same<A>(a, a)) {
+            prove!(_) by |g: Goal| g.open(names!(same)).check()
+        }
+        logic fn use_refl<A: Logical + Copy>(a: A) -> @(same<A>(a, a)) {
+            prove!(_) by |g: Goal| g.search(names!(refl))
+        }",
+    );
+}
+
+#[test]
 fn opening_an_equation_uses_the_levels_of_the_call() {
     accepted(
         "use std::proof::Goal;

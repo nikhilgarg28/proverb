@@ -144,11 +144,21 @@ impl Types<'_> {
                 if !self.env.interfaces.contains_key(tr) {
                     continue;
                 }
+                let slot = k::slot_trait(&self.core_name(tr), index);
                 let w = match imp {
                     t::ImplRef::Impl {
                         path, args, impls, ..
                     } => {
-                        self.witness_selected(node, self.d.path_of(*path), &[u], args, impls, None)?
+                        let path = self.d.path_of(*path);
+                        // the witness's type names the trait's associated
+                        // types, which this implementation gives
+                        for (n, _) in self.env.assoc_terms.get(path).into_iter().flatten() {
+                            let x = k::assoc_name(a, &slot, n);
+                            let terms =
+                                self.assoc_terms_selected(node, path, u, args, impls, None, n)?;
+                            out.extend(super::logic::type_vars(&x).into_iter().zip(terms));
+                        }
+                        self.witness_selected(node, path, &[u], args, impls, None)?
                             .0
                     }
                     t::ImplRef::Bound(by, ty) if self.d.path_of(by.r#trait) == tr.as_str() => {
@@ -156,10 +166,7 @@ impl Types<'_> {
                     }
                     _ => return unsupported(node, "a bound of a dependent result met this way"),
                 };
-                out.push((
-                    k::dict_name(a, &k::slot_trait(&self.core_name(tr), index)),
-                    w,
-                ));
+                out.push((k::dict_name(a, &slot), w));
             }
         }
         Ok(out)

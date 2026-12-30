@@ -386,6 +386,7 @@ when it is out of date.
 | [RFC 0174 is accepted: four more trusted steps for claims, and a fence for the compiler alone on x86-64](rfc-0174-accepted.md) | 2026-12-27 03:07Z | `corp.trait`, `corp.claim`, `env.birth`, `trusted.atomics` | — |
 | [RFC 0175 is accepted: how a waiting fiber keeps its memory](rfc-0175-accepted.md) | 2026-12-27 07:27Z | `fiber.memory`, `fiber.cut`, `fiber.frame`, `fiber.trace`, `trusted.fibers` | — |
 | [RFC 0192 is accepted: the permissions of threads and fibers need no import](rfc-0192-accepted.md) | 2026-12-29 19:49Z | `mod.prelude` | — |
+| [RFC 0193 is accepted: a claim to memory goes to another thread only with a proof about its types](rfc-0193-accepted.md) | 2026-12-29 23:29Z | `corp.send`, `types.class.send`, `types.owner`, `types.owner.circle`, `types.owner.hidden`, `mach.atomic.step`, `corp.apart` | — |
 | [RFCs 0004-0007, 0009, 0010 accepted (spellings, numerics, organisation, generic declarations, i128, shared reference models)](rfcs-0004-0007-0009-0010-accepted.md) | before 2026-12-08 | ch02-07, 16, 17 | D2 |
 | [RFC 0008 (explicit unfolding) and RFC 0011 (local proof assumptions) proposed, never accepted; ch11/ch16/ch22 cite them](rfcs-0008-0011-proposed-not-accepted.md) | before 2026-12-08 | ch11, 16, 22 | D3 |
 | [RFCs 0028 (grammar), 0029 (patterns), 0035 (comparison chains), 0031 (recursive logical types), 0036 (proof slots), 0038 accepted](rfcs-0028-0029-0031-0035-0036-0038-accepted.md) | 2026-12-09 | ch30, 31, 33, 36, 37, 13 | D12 |

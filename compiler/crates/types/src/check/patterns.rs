@@ -6,6 +6,7 @@ use super::usefulness::{self as u, Ctor, Int, Pat, Shape, Shapes, Usefulness, Wi
 use super::{Fcx, and_list, is_pattern};
 use crate::codes;
 use crate::constants::ConstValue;
+use crate::dropping::{Ending, ending};
 use crate::items::{AdtKind, Mode};
 use crate::ty::{IntTy, Kind, Store, Ty};
 use proverb_resolve::{Def, ItemId, LocalKind};
@@ -964,30 +965,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
-    /// Whether values of `ty` must be used exactly once
-    /// (`types.class.discard`): a type declared `!Discard`, or built of one.
+    /// Whether values of `ty` must be used exactly once: nothing lets one
+    /// go (`values.drop.discard`).
     pub(super) fn linear_ty(&mut self, ty: Ty) -> bool {
-        match self.kind(ty) {
-            Kind::Tuple(l) => {
-                let parts = self.tys.list(l).to_vec();
-                parts.into_iter().any(|t| self.linear_ty(t))
-            }
-            Kind::Array(e, _) | Kind::Slice(e) => self.linear_ty(e),
-            Kind::Adt(id, l) => {
-                let Some(adt) = self.cx.sigs.adts.get(&id) else {
-                    return false;
-                };
-                if adt.not_discard {
-                    return true;
-                }
-                let open: Vec<bool> = adt.generics.iter().map(|g| g.maybe_linear).collect();
-                let args = self.tys.list(l).to_vec();
-                args.into_iter()
-                    .zip(open)
-                    .any(|(t, open)| open && self.linear_ty(t))
-            }
-            _ => false,
-        }
+        let ty = self.final_type(ty);
+        ending(&mut self.tys, self.cx.sigs, &self.f.bounds, ty) == Some(Ending::Linear)
     }
 
     /// Whether values of `ty` are copied rather than moved.

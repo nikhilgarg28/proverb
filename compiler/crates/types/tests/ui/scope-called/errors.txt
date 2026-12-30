@@ -1,3 +1,9 @@
+error[P0100]: nothing named `std` is in scope
+  --> app/main.prvb:34:5
+   |
+34 |     std::mem::drop(n);
+   |     ^^^ not found
+
 error[P0229]: enter is called only by using
  --> app/main.prvb:6:12
   |
@@ -20,4 +26,18 @@ warning[W0003]: `r` is never used
 help: begin the name with `_`, or remove it
    |
 14 |     using b.lend() as _r { 1 }
+
+error[P0229]: `drop` is not called by name
+  --> app/main.prvb:26:7
+   |
+26 |     n.drop();
+   |       ^^^^ the value would be dropped again where it goes out of scope
+help: write `std::mem::drop(x)` to let the value go before its scope ends
+
+error[P0229]: `drop` is not called by name
+  --> app/main.prvb:30:11
+   |
+30 |     Drop::drop(&mut n);
+   |           ^^^^ the value would be dropped again where it goes out of scope
+help: write `std::mem::drop(x)` to let the value go before its scope ends
 

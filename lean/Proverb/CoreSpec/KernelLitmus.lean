@@ -2934,22 +2934,26 @@ def dropCases : List TraitCase :=
     drop "a drop with a bound on its parameter" (ignoreSig false) (ignoreBody) "core.check.prim"
       (prim := { dropPrimSig with typeParams := [{ name := "T", bounds := ["Flag"] }] }),
     wrapper "a type with a Drop implementation holding a !Discard field dropped" true "ok",
+    wrapper "a drop that leaves a !Discard field" true "core.check.drop-def" (takes := false),
     wrapper "a type with no Drop implementation holding a !Discard field dropped" false "core.ctx.drop" ] ++
   openedDrops
 where
   /-- `#[derive(!Discard)] struct Ticket { id: u8 }` inside `struct Auto { t:
-  Ticket }`, with or without `impl Drop for Auto`: a type with a `Drop`
-  implementation is `Discard` whatever its fields are
-  (`values.drop.discharges`), so `drop<Auto>` exists. -/
-  wrapper (name : String) (hasDrop : Bool) (expect : String) : TraitCase :=
+  Ticket }`, with or without `impl Drop for Auto`: a type whose `drop` asks for
+  nothing and gives nothing is `Discard` (`values.drop.discard`), so
+  `drop<Auto>` exists. That `drop` deals with the ticket itself
+  (`values.drop.fields`). -/
+  wrapper (name : String) (hasDrop : Bool) (expect : String) (takes := true) : TraitCase :=
     let auto : Ty := .named "Auto" [] [] []
     let ticket : StructDecl := { name := "Ticket", fields := [("id", u8)], linear := true }
     let autoDecl : StructDecl :=
       { name := "Auto", fields := [("t", .named "Ticket" [] [] [])], drop := if hasDrop then some "auto_drop" else none }
     let autoDrop : Sig := { params := [("self", .mut, auto)], ret := .owned (.tuple []), dropDef := true }
+    let done : S := .ret (.const .unit) []
+    let autoBody : S := if takes then .unpack (loc "self") (.destruct (.field (loc "self") "t") done) else done
     { name, structs := [ticket, autoDecl]
       fns := [("pair_get", pairGetSig), ("drop", dropPrimSig)] ++ (if hasDrop then [("auto_drop", autoDrop)] else [])
-      bodies := [("pair_get", pairGetBody)] ++ (if hasDrop then [("auto_drop", .ret (.const .unit) [])] else [])
+      bodies := [("pair_get", pairGetBody)] ++ (if hasDrop then [("auto_drop", autoBody)] else [])
       sig := { params := [("x", .val, auto)], ret := .owned (.tuple []) }, body := ignoreBody auto, expect }
 
   /-- `struct Key { id: u8 }`, which is not plain, inside `struct Guard {
@@ -3495,6 +3499,154 @@ def dropDefCases : List TraitCase :=
     case_ "a drop of a type declared with no cleanup" [flag] [flag] "core.check.drop-def" (plain := true),
     case_ "a drop not marked as a Drop implementation's" [flag] [flag] "core.check.drop-def" (dropDef := false) ]
 
+/-- The contract of `Drop` (`core.check.drop-def`, `core.ctx.drop`,
+`values.drop.contract`):
+```
+trait Drop {
+  type Needs; type NeedsMut; type Gives;
+  fn drop(&mut self, r: &Self::Needs, w: &mut Self::NeedsMut) -> Self::Gives;
+}
+struct Key { id: u8 }                            // no drop of its own
+struct Handle { id: u8 }                         // its drop borrows a `&mut u8` and gives a u8
+struct Quiet { id: u8 }                          // its drop asks for nothing and gives nothing
+enum Slot { Empty, Full(Handle) }                // its drop ends the payload
+struct Hold<T: ?Discard> { v: T }                // its drop lets `v` go, `T: Drop`
+struct Tagged<k: Nat> { id: u8 }                 // its drop is for every `k` (where a case has it)
+```
+A drop is a call of that `drop` with the value moved in. -/
+def dropContractCases : List TraitCase :=
+  let named (n : String) (ts : List Ty := []) : Ty := .named n ts [] []
+  let handle := named "Handle"
+  let quiet := named "Quiet"
+  let unitT : Ty := .tuple []
+  let plainless := named "Key"
+  let T : Ty := .param "T"
+  let out (N : String) (U : Ty) : Ty := .assoc "Drop" N [U] [] []
+  let dropSig (ps : List TyParam) (self r w g : Ty) : Sig :=
+    { typeParams := ps, params := [("self", .mut, self), ("r", .shr, r), ("w", .mut, w)], ret := .owned g
+      dropDef := true }
+  let self : Ty := .param "Self"
+  let dropTrait : TraitDecl :=
+    { name := "Drop", interface := .lam (.sort 1) (.lam (.sort 1) (.lam (.sort 1) (.lam (.sort 1) boolTy)))
+      assocs := ["Needs", "NeedsMut", "Gives"]
+      members := [("drop", dropSig [] self (out "Needs" self) (out "NeedsMut" self) (out "Gives" self))] }
+  let impl (name : String) (ps : List TyParam) (ty r w g : Ty) (f : String) : Impl :=
+    { name, typeParams := ps, ty, trait := "Drop", witness := star
+      assocTys := [("Needs", r), ("NeedsMut", w), ("Gives", g)], members := [("drop", f)] }
+  let dropBound : TyParam := { name := "T", maybeLinear := true, bounds := ["Drop"] }
+  let inner : Ty := .assoc "Drop" "Needs" [T] [] []
+  let innerMut : Ty := .assoc "Drop" "NeedsMut" [T] [] []
+  let holdOf (U : Ty) : Ty := named "Hold" [U]
+  let evT : Ev := .bound T 0 []
+  let ev (U : Ty) : Ev := match U with
+    | .param _ => evT
+    | .named "Handle" .. => .impl "drop_handle" [] [] []
+    | .named "Quiet" .. => .impl "drop_quiet" [] [] []
+    | _ => .impl discardImplName [U] [] []
+  let dropT (U : Ty) (p : Place KTm KTy) (r w : Arg KTm KTy) (R : Ty) (k : S) : S :=
+    .var "g" R (.assign (loc "g")
+      (.call { callee := .member "Drop" [U] "drop", evidence := [ev U] } [.val (.move p), r, w] [] [] []) k)
+  let handleBody : S := .ret (.copy (.field (loc "self") "id")) []
+  let holdBody : S :=
+    .unpack (loc "self") (dropT T (.field (loc "self") "v") (.shr (loc "r")) (.mut (loc "w")) unitT (retUnit []))
+  let slotFull : S := dropT handle (loc "x") (.shr (loc "r")) (.mut (loc "w")) u8 (retUnit [])
+  let case_ (name : String) (sig : Sig) (body : S) (expect : String) (handleSig := dropSig [] handle unitT u8 u8)
+      (holdDrop := dropSig [{ dropBound with bounds := [{ trait := "Drop", bindings := [("Gives", unitT)] }] }]
+        (holdOf T) inner innerMut unitT)
+      (holdBody := holdBody) (derived := false) (slotFull := slotFull) (tagDrop : Option Sig := none) : TraitCase :=
+    { name, sig, body, expect, traits := [dropTrait]
+      enums := [{ name := "Slot", variants := [("Empty", []), ("Full", [handle])], drop := some "slot_drop" }]
+      structs := [{ name := "Handle", fields := [("id", u8)], drop := some "handle_drop"
+                    plain := derived, derivedDrop := derived },
+        { name := "Key", fields := [("id", u8)] },
+        { name := "Quiet", fields := [("id", u8)], drop := some "quiet_drop" },
+        { name := "Hold", typeParams := [{ name := "T", maybeLinear := true }], fields := [("v", T)]
+          drop := some "hold_drop" }] ++ (tagDrop.toList.map fun _ =>
+        { name := "Tagged", indices := [("k", .ty (c "Nat"))], fields := [("id", u8)], drop := some "tag_drop" })
+      impls := [flagImpl, impl "drop_handle" [] handle unitT u8 u8 "handle_drop",
+        impl "drop_quiet" [] quiet unitT unitT unitT "quiet_drop"]
+      fns := [("pair_get", pairGetSig), ("drop", dropPrimSig), ("handle_drop", handleSig),
+        ("quiet_drop", dropSig [] quiet unitT unitT unitT), ("hold_drop", holdDrop),
+        ("slot_drop", dropSig [] (named "Slot") unitT u8 unitT)] ++ tagDrop.toList.map (("tag_drop", ·))
+      bodies := [("pair_get", pairGetBody), ("handle_drop", handleBody), ("quiet_drop", retUnit []),
+        ("hold_drop", holdBody),
+        ("slot_drop", .case (.move (loc "self")) "h" [("Empty", some [], retUnit []), ("Full", some ["x"], slotFull)])] ++
+        tagDrop.toList.map fun _ => ("tag_drop", retUnit []) }
+  let tagged (at_ : KTm) : Ty := .named "Tagged" [] [at_] []
+  let tagSig (at_ : KTm) : Sig := { dropSig [] (tagged at_) unitT unitT unitT with generic := [("k", .ty (c "Nat"))] }
+  let main (ps : List TyParam) (U w R : Ty) : Sig :=
+    { typeParams := ps, params := [("x", .val, U), ("n", .shr, unitT), ("m", .mut, w)], ret := .owned R }
+  let give : S := .ret (.move (loc "g")) []
+  let giveCopy : S := .ret (.copy (loc "g")) []
+  let prim (U : Ty) : S := ignoreBody U
+  let generic : Sig :=
+    { typeParams := [dropBound], params := [("x", .val, T), ("n", .shr, inner), ("m", .mut, innerMut)]
+      ret := .owned (out "Gives" T) }
+  let n : Arg KTm KTy := .shr (loc "n")
+  let m : Arg KTm KTy := .mut (loc "m")
+  let call (f : String) (ts : List Ty) (es : List Ev) (x : Arg KTm KTy) (args : List (Arg KTm KTy)) (R : Ty) (give := giveCopy) : S :=
+    .var "g" R (.assign (loc "g") (.call { callee := .fn f, types := ts, evidence := es } (x :: args) [] [] []) give)
+  let x : Arg KTm KTy := .val (.move (loc "x"))
+  [ case_ "a value ends by its drop, which borrows a permission and gives a value" (main [] handle u8 u8)
+      (call "handle_drop" [] [] x [n, m] u8) "ok",
+    case_ "the same through the trait" (main [] handle u8 u8) (dropT handle (loc "x") n m u8 giveCopy) "ok",
+    case_ "a drop that lends the value and does not take it" (main [] handle u8 u8)
+      (call "handle_drop" [] [] (.mut (loc "x")) [n, m] u8) "core.check.call",
+    case_ "a value whose drop asks for a permission left at the return" (main [] handle u8 unitT)
+      (retUnit []) "core.check.return",
+    case_ "a value whose drop asks for a permission dropped without it" (main [] handle u8 unitT)
+      (prim handle) "core.ctx.drop",
+    case_ "a value whose drop asks for nothing and gives nothing dropped as any other" (main [] quiet u8 unitT)
+      (prim quiet) "ok",
+    case_ "a parameter that is `?Discard + Drop` ends by its drop" generic
+      (dropT T (loc "x") n m (out "Gives" T) give) "ok",
+    case_ "a parameter that is `?Discard + Drop` left at the return" { generic with ret := .owned unitT }
+      (retUnit []) "core.check.return",
+    case_ "a type with no drop of its own meets Drop when it is Discard" (main [] plainless unitT unitT)
+      (dropT plainless (loc "x") n m unitT giveCopy) "ok",
+    case_ "a type parameter that is Discard meets Drop" (main [{ name := "T" }] T unitT unitT)
+      (.var "g" unitT (.assign (loc "g")
+        (.call { callee := .member "Drop" [T] "drop", evidence := [.impl discardImplName [T] [] []] } [x, n, m] [] [] [])
+        giveCopy)) "ok",
+    case_ "a type with a drop that asks for a permission is not Drop as a Discard type is"
+      (main [] handle unitT unitT)
+      (.var "g" unitT (.assign (loc "g")
+        (.call { callee := .member "Drop" [handle] "drop", evidence := [.impl discardImplName [handle] [] []] }
+          [x, n, m] [] [] []) giveCopy)) "core.check.evidence",
+    case_ "a holder of a Discard type is Discard" (main [] (holdOf .bool) unitT unitT) (prim (holdOf .bool)) "ok",
+    case_ "a holder of a type whose drop asks for a permission is not" (main [] (holdOf handle) u8 unitT)
+      (prim (holdOf handle)) "core.ctx.drop",
+    case_ "a holder's drop at a type it does not hold for" (main [] (holdOf handle) u8 unitT)
+      (call "hold_drop" [handle] [ev handle] x [n, m] unitT) "core.check.evidence",
+    case_ "a holder's drop that leaves its field" (main [] .bool unitT .bool) (.ret (.copy (loc "x")) []) "core.check.drop-def"
+      (holdBody := retUnit []),
+    case_ "a field with a drop of its own left by a type's drop" (main [] .bool unitT .bool)
+      (.ret (.copy (loc "x")) []) "core.check.drop-def"
+      (holdDrop := { dropSig [{ dropBound with bounds := ["Flag"] }] (holdOf T) unitT unitT unitT with dropDef := true }),
+    case_ "a type whose drop is derived taken apart" (main [] handle u8 unitT) (.unpack (loc "x") (retUnit [])) "ok"
+      (derived := true),
+    case_ "a type whose drop is written taken apart" (main [] handle u8 unitT) (.unpack (loc "x") (retUnit []))
+      "core.check.return",
+    case_ "a type whose drop does not hold for its argument taken apart"
+      { main [{ name := "T", maybeLinear := true }] (holdOf T) u8 unitT with ret := .owned T }
+      (.unpack (loc "x") (.ret (.move (.field (loc "x") "v")) [])) "ok",
+    case_ "a type whose drop holds for its argument taken apart"
+      { main [{ dropBound with bounds := [{ trait := "Drop", bindings := [("Gives", unitT)] }] }] (holdOf T) u8 unitT
+        with ret := .owned T }
+      (.unpack (loc "x") (.ret (.move (.field (loc "x") "v")) [])) "core.check.return",
+    case_ "a drop of a type with a logical parameter" (main [] .bool unitT .bool) (.ret (.copy (loc "x")) []) "ok"
+      (tagDrop := some (tagSig (v "k"))),
+    case_ "a drop of a type at one logical argument" (main [] .bool unitT .bool) (.ret (.copy (loc "x")) [])
+      "core.check.drop-def" (tagDrop := some (tagSig (.nat 0))),
+    case_ "an enum whose drop is written taken apart" (main [] (.named "Slot" [] [] []) u8 unitT)
+      (.case (.move (loc "x")) "h" [("Empty", some [], retUnit []), ("Full", some ["y"], retUnit [])]) "core.check.case",
+    case_ "an enum's drop that leaves a payload" (main [] .bool unitT .bool) (.ret (.copy (loc "x")) [])
+      "core.check.return" (slotFull := retUnit []),
+    case_ "a drop that takes a permission by value" (main [] .bool unitT .bool) (.ret (.copy (loc "x")) [])
+      "core.check.drop-def"
+      (handleSig := { dropSig [] handle unitT u8 u8 with
+        params := [("self", .mut, handle), ("r", .shr, unitT), ("w", .val, u8)] }) ]
+
 /-- A pure logical field is initialized only at its declared type. -/
 def logicalInit (name : String) (T : Ty) (t : KTm) (expect : String) : TraitCase :=
   let holder : Ty := .named "Holder" [] [] []
@@ -3529,10 +3681,10 @@ def dependentWrite (name f : String) (expect : String) : TraitCase :=
   let holder : Ty := .named "Holder" [] [] []
   { name, structs := [{name := "Holder", fields := [("x", .bool), ("y", .bool),
       ("check", .logical (.ty (eq boolTy (v "x") (v "x"))) .plain)], plain := true, proofs := ["check"]}],
-    fns := [("pair_get", pairGetSig), ("flip", { params := [("r", .mut, .bool)], ret := .owned (.tuple []) })],
+    fns := [("pair_get", pairGetSig), ("negate", { params := [("r", .mut, .bool)], ret := .owned (.tuple []) })],
     sig := { params := [("h", .mut, holder)], ret := .owned .bool },
     body := .var "u" (.tuple []) (.assign (loc "u")
-      (.call { callee := .fn "flip" } [.mut (.field (loc "h") f)] [] [] [])
+      (.call { callee := .fn "negate" } [.mut (.field (loc "h") f)] [] [] [])
       (.ret (.const (.bool true)) [])), expect }
 
 /-- `struct Holder { x: bool, check: <prop of x> }` with `check` a proof
@@ -3686,6 +3838,19 @@ def orderSig : Sig :=
   { params := [("t", .mut, boolPair)], ret := .owned .bool
     gives := [("pf", .ty (eq boolTy (.field (v (finalName "t")) "0") (.field (v "t") "1")))] }
 
+/-- `fn order_inner(t: &mut (bool, (bool, bool))) ->
+(bool; pf: @((final t).1.0 = t.0))`, trusted. -/
+def orderInnerSig : Sig :=
+  { params := [("t", .mut, .tuple [.bool, boolPair])], ret := .owned .bool
+    gives := [("pf", .ty (eq boolTy (.field (.field (v (finalName "t")) "1") "0")
+      (.field (v "t") "0")))] }
+
+/-- `fn order_same(t: &mut Same) -> bool` at `sameTuple`, trusted: its last
+component is a proof about the other two. -/
+def orderSameSig : Sig :=
+  { params := [("t", .mut, .tuple [.bool, .bool, .logical (.ty (eq boolTy (.bound 1) (.bound 0))) .plain] [2])],
+    ret := .owned .bool }
+
 /-- `fn first_of(t: &(bool, bool)) -> (bool; pf: @(result = t.0))`, trusted. -/
 def firstOfSig : Sig :=
   { params := [("t", .shr, boolPair)], ret := .owned .bool
@@ -3762,6 +3927,127 @@ def heldYieldCases : List Case :=
     ⟨"an accessor yields two parts of an alias",
       heldNestedSig, heldSplitBody true [.field (loc "x") "0", .field (loc "x") "1"], "ok"⟩ ]
 
+/-! ## `Merged` (`core.check.merged`, RFC 0049) -/
+
+def mergedDecl : StructDecl :=
+  { name := "Merged", merged := true
+    typeParams := [{ name := "A", maybeLinear := true }, { name := "B", maybeLinear := true }]
+    fields := [(leftSide, .param "A"), (rightSide, .param "B")] }
+
+def mergedTy (A B : Ty) : Ty := .named "Merged" [A, B] [] []
+
+/-- `fn either(m: &mut Merged<bool, bool>) ->
+(bool; pf: @((final m).left = m.right))`, trusted. -/
+def eitherSig : Sig :=
+  { params := [("m", .mut, mergedTy .bool .bool)], ret := .owned .bool
+    gives := [("pf", .ty (eq boolTy (.field (v (finalName "m")) leftSide) (.field (v "m") rightSide)))] }
+
+/-- `fn either_and(m: &mut Merged<bool, bool>, n: &mut bool) -> bool`,
+trusted. -/
+def eitherAndSig : Sig :=
+  { params := [("m", .mut, mergedTy .bool .bool), ("n", .mut, .bool)], ret := .owned .bool }
+
+/-- `fn either_pairs(m: &mut (Merged<bool, bool>, Merged<bool, bool>)) ->
+bool`, trusted: its two parts are used at once, the sides of each are not. -/
+def eitherPairsSig : Sig :=
+  { params := [("m", .mut, .tuple [mergedTy .bool .bool, mergedTy .bool .bool])], ret := .owned .bool }
+
+/-- `fn both_of(m: &Merged<bool, bool>) -> (bool; pf: @(result = m.right))`,
+trusted. -/
+def bothOfSig : Sig :=
+  { params := [("m", .shr, mergedTy .bool .bool)], ret := .owned .bool
+    gives := [("pf", .ty (eq boolTy (v "result") (.field (v "m") rightSide)))] }
+
+/-- `fn flip(b: &mut bool) -> (bool; pf: @((final b) = b))`, trusted. -/
+def flipSig : Sig :=
+  { params := [("b", .mut, .bool)], ret := .owned .bool
+    gives := [("pf", .ty (eq boolTy (v (finalName "b")) (v "b")))] }
+
+def mergedMut (p q : String) : Arg KTm KTy := .muts [loc p, loc q] [.place, .place, .merged]
+
+/-- `fn inside(m: &mut Merged<bool, bool>) -> (bool; pf: @(result = <want>))`:
+a body that holds one. -/
+def insideSig (want : KTm) (T : Ty := mergedTy .bool .bool) : Sig :=
+  { params := [("m", .mut, T)], ret := .owned .bool
+    gives := [("pf", .ty (eq boolTy (v "result") want))] }
+
+/-- `var r: bool; r := <f>(<args>) -> (<hs>); return (copy <out>) [<h>]`. -/
+def insideBody (f : String) (args : List (Arg KTm KTy)) (hs : List String) (out : Place KTm KTy) (h : KTm) : S :=
+  .var "r" .bool (.assign (loc "r") (.call { callee := .fn f } args [] hs [])
+    (.ret (.copy out) [.term h]))
+
+def mergedCases : List Case :=
+  let l := Place.field (loc "m") leftSide
+  let r := Place.field (loc "m") rightSide
+  let was (f : String) : KTm := .field (v "m") f
+  let same (t : KTm) : KTm := apps (c "Eq.refl" [1]) [boolTy, t]
+  [ ⟨"two places lent as the sides of a Merged",
+      tupleMainSig (v "y"), tupleMainBody "either" (mergedMut "a" "b") "a", "ok"⟩,
+    ⟨"one place lent as both sides of a Merged",
+      tupleMainSig (c "Bool.true"), tupleMainBody "either" (mergedMut "a" "a") "a", "core.check.join"⟩,
+    ⟨"what a Merged held in one side is not what the other holds after",
+      tupleMainSig (v "y"), tupleMainBody "either" (mergedMut "a" "b") "b", "core.check.join"⟩,
+    ⟨"a tuple of places for a Merged",
+      tupleMainSig (v "y"), tupleMainBody "either" (.muts [loc "a", loc "b"]) "a", "core.check.call"⟩,
+    ⟨"a Merged of places for a tuple",
+      tupleMainSig (v "y"), tupleMainBody "order" (mergedMut "a" "b") "a", "core.check.call"⟩,
+    ⟨"a place serves both sides of a Merged and no other argument",
+      { ret := .owned .bool, params := [("a", .mut, .bool), ("b", .mut, .bool)] },
+      .var "r" .bool (.assign (loc "r") (.call { callee := .fn "either_and" } [mergedMut "a" "a", .mut (loc "b")] [] [] [])
+        (.ret (.copy (loc "r")) [])), "ok"⟩,
+    ⟨"a place serves a side of a Merged and another argument",
+      { ret := .owned .bool, params := [("a", .mut, .bool), ("b", .mut, .bool)] },
+      .var "r" .bool (.assign (loc "r") (.call { callee := .fn "either_and" } [mergedMut "a" "b", .mut (loc "b")] [] [] [])
+        (.ret (.copy (loc "r")) [])), "core.check.apart"⟩,
+    ⟨"a place serves the left of one Merged and the right of another",
+      { ret := .owned .bool, params := [("a", .mut, .bool), ("b", .mut, .bool)] },
+      .var "r" .bool (.assign (loc "r") (.call { callee := .fn "either_pairs" }
+          [.muts [loc "a", loc "a", loc "b", loc "a"] [.place, .place, .merged, .place, .place, .merged, .tuple 2]] [] [] [])
+        (.ret (.copy (loc "r")) [])), "core.check.apart"⟩,
+    ⟨"two Mergeds in a tuple, each of one place",
+      { ret := .owned .bool, params := [("a", .mut, .bool), ("b", .mut, .bool)] },
+      .var "r" .bool (.assign (loc "r") (.call { callee := .fn "either_pairs" }
+          [.muts [loc "a", loc "a", loc "b", loc "b"] [.place, .place, .merged, .place, .place, .merged, .tuple 2]] [] [] [])
+        (.ret (.copy (loc "r")) [])), "ok"⟩,
+    ⟨"both sides of a Merged lent by &",
+      tupleMainSig (v "y"), tupleMainBody "both_of" (.group [loc "a", loc "b"] [0, 0, 2] []) "r", "ok"⟩,
+    ⟨"one side of a Merged is still known after a read",
+      insideSig (was leftSide), .ret (.copy l) [.term (same (was leftSide))], "ok"⟩,
+    ⟨"a side lent by &mut holds what the callee gives",
+      insideSig (was leftSide), insideBody "flip" [.mut l] ["h"] l (v "h"), "ok"⟩,
+    ⟨"nothing is known of a side after the other was lent by &mut",
+      insideSig (was leftSide), insideBody "flip" [.mut r] ["h"] l (same (was leftSide)), "core.check.join"⟩,
+    ⟨"nothing is known of a side after the other was assigned",
+      insideSig (was leftSide),
+      .var "old" .bool (.assign (loc "old") (.replace r (.const (.bool true)))
+        (.ret (.copy l) [.term (same (was leftSide))])), "core.check.join"⟩,
+    ⟨"both sides of a Merged lent to one call",
+      insideSig (was leftSide), insideBody "order" [.muts [l, r]] ["h"] l (same (was leftSide)), "core.check.apart"⟩,
+    ⟨"the sides of a Merged lent as another's, the other way round",
+      { params := [("m", .mut, mergedTy .bool .bool)], ret := .owned .bool },
+      .var "r" .bool (.assign (loc "r") (.call { callee := .fn "either" } [.muts [r, l] [.place, .place, .merged]] [] ["h"] [])
+        (.ret (.copy (loc "r")) [])), "ok"⟩,
+    ⟨"a Merged lent whole",
+      { params := [("m", .mut, mergedTy .bool .bool)], ret := .owned .bool },
+      .var "r" .bool (.assign (loc "r") (.call { callee := .fn "either" } [.mut (loc "m")] [] ["h"] [])
+        (.ret (.copy (loc "r")) [])), "ok"⟩,
+    ⟨"a Merged is not opened",
+      { params := [("m", .mut, mergedTy .bool .bool)], ret := .owned .bool },
+      .unpack (loc "m") (.pack (loc "m") [] (.ret (.const (.bool true)) [])), "core.check.merged"⟩,
+    ⟨"a local of type Merged", { ret := .owned .bool },
+      .var "m" (mergedTy .bool .bool) (.ret (.const (.bool true)) []), "core.check.merged"⟩,
+    ⟨"a Merged is not moved out of its place",
+      { params := [("m", .val, mergedTy .bool .bool), ("n", .mut, mergedTy .bool .bool)], ret := .owned .bool },
+      .var "old" .bool (.assign (loc "old") (.use (.move (loc "m"))) (.ret (.const (.bool true)) [])),
+      "core.check.merged"⟩,
+    ⟨"a Merged given for a type parameter",
+      { params := [("m", .shr, mergedTy .bool .bool)], ret := .owned .bool },
+      .var "r" .bool (.assign (loc "r") (.call { callee := .fn "any_of", types := [mergedTy .bool .bool] } [.shr (loc "m")] [] [] [])
+        (.ret (.copy (loc "r")) [])), "core.check.merged"⟩ ]
+
+/-- The places `a`, `b` and `y`, lent by `&mut` in the shape given. -/
+def nested (shape : List Nat) : Arg KTm KTy := .muts [loc "a", loc "b", loc "y"] (joins shape)
+
 def tupleCases : List Case := heldYieldCases ++ [
   ⟨"an accessor yields by &mut a field another field depends on", fieldPartSig true, fieldPartBody "a",
     "core.check.accessor-def"⟩,
@@ -3780,6 +4066,21 @@ def tupleCases : List Case := heldYieldCases ++ [
     tupleMainSig (v "y"), tupleMainBody "order" (.shrs [loc "a", loc "b"]) "a", "core.check.call"⟩,
   ⟨"a tuple of places with a part of another type",
     tupleMainSig (v "y"), tupleMainBody "order" (.muts [loc "a", loc "y", loc "b"]) "a", "core.check.call"⟩,
+  ⟨"a nested tuple of places lent by &mut, each part written back",
+    tupleMainSig (c "Bool.true"), tupleMainBody "order_inner" (nested [0, 0, 0, 2, 2]) "b", "ok"⟩,
+  ⟨"a nested tuple of places, the first part of the inner tuple",
+    tupleMainSig (v "y"), tupleMainBody "order_inner" (nested [0, 0, 0, 2, 2]) "b", "core.check.join"⟩,
+  ⟨"a nested tuple of places in another shape",
+    tupleMainSig (c "Bool.true"), tupleMainBody "order_inner" (nested [0, 0, 2, 0, 2]) "b", "core.check.call"⟩,
+  ⟨"a nested tuple of places without its shape",
+    tupleMainSig (c "Bool.true"), tupleMainBody "order_inner" (nested []) "b", "core.check.call"⟩,
+  ⟨"a nested tuple of places whose shape leaves out a place",
+    tupleMainSig (c "Bool.true"), tupleMainBody "order_inner" (nested [0, 0, 2]) "b", "core.check.place-tuple"⟩,
+  ⟨"a nested tuple of places whose parts overlap",
+    tupleMainSig (c "Bool.true"),
+    tupleMainBody "order_inner" (.muts [loc "a", loc "b", loc "b"] (joins [0, 0, 0, 2, 2])) "b", "core.check.apart"⟩,
+  ⟨"a tuple of places lent by &mut for a type with a proof",
+    tupleMainSig (c "Bool.true"), tupleMainBody "order_same" (.muts [loc "a", loc "b"]) "a", "core.check.call"⟩,
   ⟨"a tuple of places lent by &, its content the parts'",
     tupleMainSig (c "Bool.true"), tupleMainBody "first_of" (.shrs [loc "a", loc "b"]) "r", "ok"⟩,
   ⟨"a tuple of places lent by &, the fact of another part",
@@ -4202,7 +4503,7 @@ def cases : List Case := [
   ⟨"a path ended by a proof of False", { callerSig with generic := [("no", .ty (c "False"))] },
     .absurd (v "no"), "ok"⟩,
   ⟨"a path ended by a proof of something else", { callerSig with generic := [("yes", .ty (c "True"))] },
-    .absurd (v "yes"), "core.check.absurd"⟩] ++ tupleCases ++ logicalResultCases
+    .absurd (v "yes"), "core.check.absurd"⟩] ++ tupleCases ++ mergedCases ++ logicalResultCases
 
 /-- `fn takes_true<p: @True>() -> bool`, a trusted declaration with a proof
 in its generic group, as a proved primitive has. -/
@@ -4215,9 +4516,13 @@ def takesTrueSig : Sig :=
 def withDecls (base : Program) : Program :=
   { base with
     structs := base.structs ++ [{ name := "Pair", fields := [("a", .bool), ("b", .bool)], plain := true },
-      tagStruct, sameDecl, Shares.abortDecl, tokDecl "Tok" false, tokDecl "LinTok" true]
+      tagStruct, sameDecl, mergedDecl, Shares.abortDecl, tokDecl "Tok" false, tokDecl "LinTok" true]
     enums := base.enums ++ [{ name := "Opt", variants := [("None", []), ("Some", [.bool])] }]
-    fns := base.fns ++ [("check", checkSig), ("order", orderSig), ("first_of", firstOfSig),
+    fns := base.fns ++ [("check", checkSig), ("order", orderSig), ("order_inner", orderInnerSig),
+      ("order_same", orderSameSig), ("first_of", firstOfSig),
+      ("either", eitherSig), ("either_and", eitherAndSig), ("either_pairs", eitherPairsSig),
+      ("both_of", bothOfSig), ("flip", flipSig),
+      ("any_of", { typeParams := [{ name := "T", maybeLinear := true }], params := [("t", .shr, .param "T")], ret := .owned .bool }),
       ("takes_true", takesTrueSig), ("fresh_tag", freshTagSig), ("abort", Shares.abortSig),
       ("pass", passSig)] }
 
@@ -5657,6 +5962,7 @@ def programs (base : Program) : List (String × Program) :=
   depTupleCases.map (fun t => (s!"dependent tuples, {t.name}", traitProgram P t)) ++
   placeProofCases.map (fun t => (s!"tuples of places, {t.name}", traitProgram P t)) ++
   dropDefCases.map (fun t => (s!"drop definitions, {t.name}", traitProgram P t)) ++
+  dropContractCases.map (fun t => (s!"the contract of Drop, {t.name}", traitProgram P t)) ++
   listCases.map (fun t => (s!"array contents, {t.name}", traitProgram P t)) ++
   arrayLengthCases.map (fun t => (s!"array lengths, {t.name}", traitProgram P t)) ++
   layoutCases.map (fun t => (s!"layout, {t.name}", traitProgram P t)) ++

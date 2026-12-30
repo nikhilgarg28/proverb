@@ -179,10 +179,12 @@ pub(super) fn classify(table: &mut Table, input: &[impl Borrow<t::TypedDecl>]) {
     }
     // Core requires a custom drop to have exactly the parameters
     // declared by its type, including the levels of their bounds.
+    // A derived Drop applies only where its extra bounds hold. Those
+    // bounds do not restrict the type itself (e.g. Option<Rec> in proofs).
     for &d in &ds {
         let drop = match &d.kind {
-            D::Struct(s) => s.drop,
-            D::Enum(e) => e.drop,
+            D::Struct(s) if !s.derived_drop => s.drop,
+            D::Enum(e) if !e.derived_drop => e.drop,
             _ => None,
         };
         if let Some(f) = drop

@@ -102,7 +102,7 @@ fn in_place_iteration_resumes_after_break() needs(Abort) {
     assert(it.next() == Some(42u32));
 }
 
-fn sum_stream<I: Iterator<Item = u32>>(stream: I) -> u32 needs(&I::Needs) {
+fn sum_stream<I: Iterator<Item = u32>>(stream: I) -> u32 needs(&I::Needs, &mut I::NeedsMut) {
     let mut total = 0u32;
     for n in stream {
         total = total.wrapping_add(n);
