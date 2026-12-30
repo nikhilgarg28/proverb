@@ -1010,6 +1010,31 @@ fn a_whole_program_runs_without_its_compiler() -> Result<()> {
 }
 
 #[test]
+fn a_whole_program_has_storage_of_no_bytes() -> Result<()> {
+    let main = "typedef unsigned long u;
+        extern const u *const jitter_data_table[2]; extern const u jitter_data_none[];
+        u jitter_body_main(u n) {
+            return (jitter_data_table[0] == jitter_data_none) + *jitter_data_table[1] + n;
+        }";
+    let mut program = Fixture::new(&[("main", main)])?;
+    let mut table = Initializer::new(8, vec![0; 16], vec![]);
+    table.data = vec![(0, "none".into()), (8, "some".into())];
+    for (name, storage) in [
+        ("none", Initializer::new(8, vec![], vec![])),
+        (
+            "some",
+            Initializer::new(8, vec![40, 0, 0, 0, 0, 0, 0, 0], vec![]),
+        ),
+        ("table", table),
+    ] {
+        program.initialized.insert(name.into(), storage.into());
+    }
+    let linked = Linked::new(&factory(), &c_client()?, program, "main", 1)?;
+    assert_eq!(exit_code(&linked.whole()?, 1), 42);
+    Ok(())
+}
+
+#[test]
 fn a_whole_program_calls_the_c_library() -> Result<()> {
     const MAIN: &str = "typedef unsigned long u;
         void *malloc(u); void *aligned_alloc(u, u); void free(void *);

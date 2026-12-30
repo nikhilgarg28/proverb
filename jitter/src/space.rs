@@ -206,6 +206,12 @@ pub(crate) struct Body {
     key: Key,
 }
 
+/// How much of `TEXT` storage takes. Storage of no bytes has an address too,
+/// and nothing else is there.
+fn room(bytes: &[u8]) -> u64 {
+    bytes.len().max(1) as u64
+}
+
 /// Storage as an image placed it.
 struct Table {
     address: u64,
@@ -552,7 +558,7 @@ impl Space {
         let addresses = (new.iter().zip(&kept))
             .map(|((_, init), kept)| match kept {
                 Some(address) => Ok(*address),
-                None => self.reserve(init.bytes()?.len() as u64, init.align as u64),
+                None => self.reserve(room(init.bytes()?), init.align as u64),
             })
             .collect::<Result<Vec<_>>>()?;
         for (i, contents) in contents.into_iter().enumerate() {
@@ -572,7 +578,7 @@ impl Space {
             let bytes = table.write(init.bytes()?)?;
             // SAFETY: This part was reserved for this call alone.
             unsafe { self.text.write(table.address - TEXT, &bytes) };
-            state.add_part(table.address, bytes.len() as u64);
+            state.add_part(table.address, room(&bytes));
             state
                 .tables
                 .entry((&**name).into())
