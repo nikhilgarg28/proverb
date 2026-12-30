@@ -76,7 +76,7 @@ check but not lower yet. `test` finds them too: it prints its results, then
 lowers the rest of each target without compiling it, and fails if that finds an
 error. `run` leaves them to `test`, `check` and `build`.
 
-On Linux the daemon also checks ahead. When a `.prvb` file or a `Proverb.toml`
+On Linux and macOS the daemon also checks ahead. When a `.prvb` file or a `Proverb.toml`
 is saved beside the sources of the last `check`, `build`, `run` or `test`, it
 does what that command did up to the point where others would see it: it runs
 no test or program, prints nothing and writes no artifact. The next command
@@ -96,7 +96,7 @@ after three hours without a command. `PROVERB_DAEMON_IDLE` sets another number
 of seconds. With 0 it leaves after each command, as tests and measurements
 want it, and the command ends when its results are on disk.
 
-On Linux it also leaves after a command that left it with more than half of
+On Linux and macOS it also leaves after a command that left it with more than half of
 the machine's memory, or of what its container may use.
 `PROVERB_DAEMON_MEMORY` sets another limit in MB. The next command starts a
 new daemon, which holds only what the program has then.
