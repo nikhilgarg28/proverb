@@ -73,3 +73,10 @@ impl<T: Atom + Counter + Copy + Typed> Atomic<T> {
     // Leaves the larger of the two and gives the number that was there.
     pub fn fetch_max<O: StepOrder>(&self, n: T, order: O) -> T;
 }
+
+// For `std::task`.
+impl Atomic<u32> {
+    pub(crate) fn wait_while(&self, old: u32) needs(&mut Suspend, &Deadlock);
+
+    pub(crate) fn wake(&self, all: bool);
+}

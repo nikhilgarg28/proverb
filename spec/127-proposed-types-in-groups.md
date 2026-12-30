@@ -1,10 +1,15 @@
 # 127. Types that contain each other
 
 [RFC 0127](../design/rfcs/0127-types-that-contain-each-other.md), accepted on
-2026-12-25, gives these rules. None is implemented. They build on chapter 33 and
-on [chapter 108](108-proposed-recursive-types-in-proofs.md). When they are built,
-the `types.*` rules move to chapter 2, `logic.*` to chapter 5 and
-`core.*` to chapter 13.
+2026-12-25, gives these rules, and they are implemented, except that a measure in
+a cycle of logic fns cannot be an `Int` yet
+([logic-fn-cycles-left](../issues/logic-fn-cycles-left.md)). They build on chapter
+33 and on [chapter 108](108-proposed-recursive-types-in-proofs.md). Their text
+stays here until the rules of accepted RFCs move to their chapters: the `types.*`
+rules to chapter 2, `logic.*` to chapter 5 and `core.*` to chapter 13. Where
+chapters 5, 14, 33 and 108 say less, this chapter holds. The revisions listed at
+its end are implemented too, and that section keeps its wording until the rules
+move.
 
 r[types.group]
 A struct, enum or union *contains* the structs, enums and unions that stand in
