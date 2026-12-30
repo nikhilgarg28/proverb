@@ -212,6 +212,7 @@ when it is out of date.
 | [Nikhil: a `_` value that inference does not make a proof (or the expected proposition) is a user error, P0270: `let r = Some((0, _));` with no stated type asks for the type, since nothing is inferred at a join](hole-that-is-no-proof-is-p0270.md) | 2026-12-18 19:02Z | types.tuple.dependent | — |
 | [`_` uses a fact with two sides, `p \|\| q` or an `if`, only where the other facts rule one side out; it never proves a goal once for each side](hole-uses-a-side-only-when-the-other-is-impossible.md) | 2026-12-23 07:41Z | `logic.hole.ruled-out`, `logic.hole.fact` (RFC 0104, H2) | — |
 | [An `if` on `cfg!` leaves out the branch that is not selected, and no signature contains `cfg!`](if-cfg-leaves-out-the-other-branch.md) | 2026-12-24 19:39Z | `cfg.helpers`, `cfg.placement` (proposed revisions) | — |
+| [An ignored field in a by-value match stays in its original owned struct or tuple place](ignored-fields-stay-in-match-places.md) | 2026-12-30 | `values.match.move`, `values.open.join` | — |
 | [Impls on structural models (`ModelOf<Option<T>>`); `Maybe<T>` a separate logical type (RFC 0072)](impls-on-structural-models.md) | 2026-12-13 03:58Z | ch07 | D72 |
 | [Impls may restate contracts with their own logic fns unfolded (same contract); concrete callers see it](impls-restate-contracts-unfolded.md) | 2026-12-09 | ch41 | D33 |
 | [Impls restate full trait signatures, contracts included](impls-restate-full-trait-signatures.md) | 2026-12-09 | ch07 | D22 |

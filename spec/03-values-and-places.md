@@ -214,11 +214,24 @@ A `match` scrutinee has a mode. By value, the arm's bindings are moved out.
 With `&` or `&mut`, the arm's bindings are borrows that last for the arm.
 
 r[values.match.move]
-A by-value `match` on a place moves the scrutinee in arms whose pattern
-binds something by value. If its type is not plain and some arm moves it,
-every arm moves it, and an arm drops the part of the payload its pattern
-does not bind when the arm ends. Otherwise the place is untouched in arms
-that bind nothing by value.
+In a by-value match on an owned struct or tuple place, a part covered by
+`_` or `..` stays in its original place. Binding another field by value
+may move that field and leave the place open. An ignored field remains
+available in the arm and is dropped when its place ends, if still there.
+At the match's continuation, the ordinary [join rules](#open-and-whole)
+determine which parts remain available. The same rules apply through
+nested struct and tuple patterns. The restrictions on moving fields of a
+type with its own `Drop` and on ignored linear parts still apply.
+
+For a temporary struct or tuple scrutinee, the ignored parts remain in
+the temporary. When the match exits, ordinary cleanup drops any parts
+left in that temporary before the enclosing computation continues.
+
+For an enum scrutinee, a by-value arm that binds a payload field may
+take the variant apart. If the enum is nonplain and an arm moves it,
+every arm consumes it. An arm that takes an enum variant apart drops
+the unbound payload when the arm ends. An arm that only tests a variant
+retains its place when the match does not require consumption.
 
 r[values.match.assign]
 In an arm of a `match &mut` whose pattern binds no names, the whole
