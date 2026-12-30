@@ -1,0 +1,12 @@
+{
+  "question": "Can a negation premise rule out both sides of an existing disjunction?",
+  "spec": [
+    "logic.hole.fact"
+  ],
+  "rfc": "0202",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "logic fn c(s: Option<Nat>, h: @(s === None || s === Some(2))) -> @(!(s === Some(1))) { _ }\n"
+  }
+}

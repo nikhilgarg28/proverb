@@ -1,0 +1,16 @@
+//~ question: Is a false `matches!` on a field of an array's element refused?
+//~ spec: logic.capture, logic.index.list, logic.matches
+
+use std::heap::Slot;
+
+struct Pair { x: Slot<u32>, y: Slot<u64> }
+
+fn main() -> u32 {
+    let mut a: [Pair; 2] = [
+        Pair { x: Slot::Uninit, y: Slot::Uninit },
+        Pair { x: Slot::Uninit, y: Slot::Uninit },
+    ];
+    a[0].x = Slot::Init(1);
+    let _f: @(matches!(a[0].x, Slot::Uninit)) = _; //~ error[P0312]: no fact in scope proves what this needs
+    0
+}

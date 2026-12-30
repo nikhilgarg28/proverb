@@ -1,0 +1,14 @@
+{
+  "question": "Does an enum use a spare value in a struct with a raised alignment?",
+  "spec": [
+    "layout.enum.spare",
+    "layout.order"
+  ],
+  "rfc": "0212",
+  "issue": "issues/spare-values.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use foundation::mem::layout_size;\n\n#[repr(align(64))]\nstruct Line { p: Ptr<u32> }\n\nlogic fn line() -> @(layout_size<Option<Line>>() === 64) { _ }\n\nfn main() -> u32 { 0 }\n"
+  }
+}

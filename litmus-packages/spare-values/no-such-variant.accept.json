@@ -1,0 +1,13 @@
+{
+  "question": "Does a variant that no value can have take space?",
+  "spec": [
+    "layout.enum.absent"
+  ],
+  "rfc": "0212",
+  "issue": "issues/spare-values.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use foundation::mem::layout_size;\n\nenum Never {}\nenum One { A(u8) }\n\nlogic fn never() -> @(layout_size<Never>() === 0) { _ }\nlogic fn one() -> @(layout_size<One>() === 1) { _ }\nlogic fn sure() -> @(layout_size<Result<u32, Never>>() === 4) { _ }\n\nfn main() -> u32 { 0 }\n"
+  }
+}
