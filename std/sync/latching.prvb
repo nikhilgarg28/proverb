@@ -1,5 +1,6 @@
 // Taking a lock and giving it back, on the word itself (RFC 0134,
-// `std.lock.block`). 0 is a free lock, with the right to the value there.
+// `std.lock.block`). 0 is a free lock, with the right to the value there. 1 is
+// a lock that someone has, and 2 one for which others may be asleep.
 
 use foundation::corp::atomic::{
     Acquire,
@@ -62,7 +63,8 @@ use std::sync::locking::{
     picked_holds,
     unlock_step,
 };
-use std::sync::tie::{Spot, join_all, second, tie_of};
+use std::sync::tie::{Spot, first, join_all, second, tie_of};
+use std::task::{sleep, wake_first};
 use std::sync::lifting::{reads_beside, writes_beside};
 use std::sync::tying::steps_beside;
 
@@ -178,11 +180,22 @@ pub logic fn half_steps(s: Spot, y: Latch, l: Loc, at: @(l === s.word)) -> @(
     )
 }
 
+// The same with nothing else in hand.
+logic fn half_alone(s: Spot, l: Loc, at: @(l === s.word)) -> @(steps_at<Latched, u32>(half(s), l)) {
+    subst(
+        sym(at),
+        |q: Loc| steps_at<Latched, u32>(half(s), q),
+        steps_beside<u32>(
+            shared_cell<u32>(s.word),
+            tie_of(s.word.addr().blk, first(s)),
+            s.word,
+            shared_steps<u32>(s.word),
+        ),
+    )
+}
+
 pub logic fn one_word() -> @(<u32 as Atom>::word(snap!(1u32)) !== open_word()) {
-    let one: @(<u32 as Atom>::word(snap!(1u32)) === Word::Bits(1)) = _;
-    let zero: @(open_word() === Word::Bits(0)) = _;
-    let two: @(Word::Bits(1) !== Word::Bits(0)) = _;
-    _
+    busy(snap!(1u32), _)
 }
 
 logic fn zero_word() -> @(<u32 as Atom>::word(snap!(0u32)) === open_word()) {
@@ -213,10 +226,6 @@ logic fn busy(v: Snap<u32>, h: @(v !== snap!(0u32))) -> @(<u32 as Atom>::word(v)
     }
 }
 
-logic fn hands() -> @(<Latch as Charter>::empty() === nothing_kept()) {
-    _
-}
-
 #[attr(Erase)]
 pub fn nothing_held() -> Holding<
     Latch,
@@ -230,7 +239,16 @@ pub fn nothing_held() -> Holding<
     Holding::exchange(h, nothing_kept(), exchanges_equal<Latched>(z, nothing_kept(), e))
 }
 
-logic fn lock_from<T: ?Discard>(a: Loc, l: Loc, x: Snap<T>, z: @(a.addr().off === 0), at: @(l === a), u: Word) -> @(
+logic fn lock_from<T: ?Discard>(
+    a: Loc,
+    l: Loc,
+    x: Snap<T>,
+    z: @(a.addr().off === 0),
+    at: @(l === a),
+    u: Word,
+    mark: Snap<u32>,
+    marks: @(<u32 as Atom>::word(mark) !== open_word()),
+) -> @(
     step_from<Latched>(
         l,
         half(spot<T>(a)),
@@ -240,7 +258,7 @@ logic fn lock_from<T: ?Discard>(a: Loc, l: Loc, x: Snap<T>, z: @(a.addr().off ==
         no_late(),
         no_late(),
         u,
-        <u32 as Atom>::word(snap!(1u32)),
+        <u32 as Atom>::word(mark),
     )
 ) {
     step_from_of<Latched>(
@@ -252,7 +270,7 @@ logic fn lock_from<T: ?Discard>(a: Loc, l: Loc, x: Snap<T>, z: @(a.addr().off ==
         no_late(),
         no_late(),
         u,
-        <u32 as Atom>::word(snap!(1u32)),
+        <u32 as Atom>::word(mark),
         |d: Latch| |v: View| |rest: Latch| |b: @(<Latched as Corp>::brings(l, u, d))| |
             k: @(
                 <Latched as Corp>::books(
@@ -271,11 +289,11 @@ logic fn lock_from<T: ?Discard>(a: Loc, l: Loc, x: Snap<T>, z: @(a.addr().off ==
             spot<T>(a),
             full<T>(a, x),
             u,
-            <u32 as Atom>::word(snap!(1u32)),
+            <u32 as Atom>::word(mark),
             nothing_kept(),
             sym(at),
             subst(sym(at), |q: Loc| q.addr().off === 0, z),
-            one_word(),
+            marks,
             d,
             v,
             rest,
@@ -355,12 +373,16 @@ logic fn key_named<T: ?Discard>(
     subst(found, |q: HeapStake| l === key(spot<T>(a), q), is)
 }
 
-// Tries to take the lock.
-pub fn try_take<T: ?Discard, a: Loc>(p: Ptr<u32>, mine: &Claim<Latched, Loc, Half<T>, a>) -> Option<
-    Claim<Latched, Loc, Full<T>, a>,
->
-    needs(at: @(p.loc() === a))
+// Writes `mark` and takes the lock if it was free. A 1 over a 2 forgets those
+// that are asleep, so whoever fails with 1 goes on with 2.
+pub fn try_take<T: ?Discard, a: Loc>(
+    p: Ptr<u32>,
+    mine: &Claim<Latched, Loc, Half<T>, a>,
+    mark: u32,
+) -> Option<Claim<Latched, Loc, Full<T>, a>>
+    needs(at: @(p.loc() === a), some: @(snap!(mark) !== snap!(0u32)))
 {
+    let marks = busy(snap!(mark), some);
     let held: @(a.addr().off === 0 && layout_size<T>() !== 0) = valid(&mine);
     let z: @(a.addr().off === 0) = _;
     let q: @(
@@ -374,16 +396,25 @@ pub fn try_take<T: ?Discard, a: Loc>(p: Ptr<u32>, mine: &Claim<Latched, Loc, Hal
                 no_late(),
                 no_late(),
                 <u32 as Atom>::word(u),
-                <u32 as Atom>::word(snap!(1u32)),
+                <u32 as Atom>::word(snap!(mark)),
             )
     ) =
-        |u: Snap<u32>| lock_from<T>(a, p.loc(), mine.state.seed, z, at, <u32 as Atom>::word(u));
+        |u: Snap<u32>| lock_from<T>(
+            a,
+            p.loc(),
+            mine.state.seed,
+            z,
+            at,
+            <u32 as Atom>::word(u),
+            snap!(mark),
+            marks,
+        );
     let here = half_steps(spot<T>(a), nothing_kept(), p.loc(), at);
     let hand = nothing_held();
     let (l, d, old, got, more) # (came, seen) =
         swap(
             p,
-            1u32,
+            mark,
             Acquire {},
             &holding_of<
                 Latch,
@@ -449,7 +480,55 @@ pub fn try_take<T: ?Discard, a: Loc>(p: Ptr<u32>, mine: &Claim<Latched, Loc, Hal
     }
 }
 
-// Gives the lock back with the value.
+// Waits for the lock and takes it.
+pub fn take<T: ?Discard, a: Loc>(p: Ptr<u32>, mine: &Claim<Latched, Loc, Half<T>, a>) -> Claim<
+    Latched,
+    Loc,
+    Full<T>,
+    a,
+>
+    needs(at: @(p.loc() === a), &mut Suspend, &Deadlock)
+{
+    match try_take<T, a>(p, &mine, 1) {
+        Some(c) => c,
+        None => take_later<T, a>(p, &mine),
+    }
+}
+
+// Sleeps until the lock is free. Others may be asleep too, so it leaves a 2
+// also when it gets the lock.
+fn take_later<T: ?Discard, a: Loc>(p: Ptr<u32>, mine: &Claim<Latched, Loc, Half<T>, a>) -> Claim<
+    Latched,
+    Loc,
+    Full<T>,
+    a,
+>
+    needs(at: @(p.loc() === a), &mut Suspend, &Deadlock)
+{
+    let here = half_alone(spot<T>(a), p.loc(), at);
+    loop {
+        match try_take<T, a>(p, &mine, 2) {
+            Some(c) => break c,
+            None => {},
+        }
+        sleep(
+            p,
+            2,
+            &holding_of<
+                Latch,
+                Latched,
+                Loc,
+                Half<T>,
+                {
+                    half(spot<T>(a))
+                },
+                a,
+            >(&mine),
+        );
+    }
+}
+
+// Gives the lock back with the value, and wakes one of those that sleep.
 pub fn give_back<T: ?Discard, a: Loc>(
     p: Ptr<u32>,
     mine: &Claim<Latched, Loc, Half<T>, a>,
@@ -486,7 +565,7 @@ pub fn give_back<T: ?Discard, a: Loc>(
             },
             a,
         >(taken);
-    let (l, _d, _old, got, more) # (came, seen) =
+    let (l, _d, old, got, more) # (came, seen) =
         swap(
             p,
             0u32,
@@ -510,6 +589,9 @@ pub fn give_back<T: ?Discard, a: Loc>(
     end_claim(got);
     let none: @(l === <Latch as Charter>::empty()) = came;
     end_claim(acquired(more));
+    if old == 2 {
+        wake_first(p);
+    }
 }
 
 // ---- The value, for whoever has the lock. ----

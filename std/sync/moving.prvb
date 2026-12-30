@@ -203,8 +203,11 @@ logic fn born_parts(
             block_right(a.addr().blk, n, al),
         )
 ) {
+    let eta: @(a.addr() === Addr { blk: a.addr().blk, off: a.addr().off }) = _;
+    let zero: @(a.addr() === Addr { blk: a.addr().blk, off: 0 }) =
+        trans(eta, congr(start, |k: Nat| Addr { blk: a.addr().blk, off: k }));
     trans(
-        birth_is(whole(a, n, al), a.addr().blk, _, _),
+        birth_is(whole(a, n, al), a.addr().blk, zero, _),
         <HeapStake as Charter>::comm(
             block_right(a.addr().blk, n, al),
             bytes_of(whole(a, n, al)),

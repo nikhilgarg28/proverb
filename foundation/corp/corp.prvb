@@ -48,6 +48,7 @@ pub use foundation::corp::owned::{
     is_a,
     is_of,
     is_record,
+    shuts,
 };
 pub use foundation::corp::send::{Exact, SendOnly, sends, sends_of, sends_place};
 

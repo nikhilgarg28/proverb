@@ -17965,3 +17965,75 @@ logic fn heap_last(x: HeapStake, y: HeapStake, m: HeapStake) -> @(
         logical::sym(<HeapStake as Charter>::assoc(x, m, y)),
     )
 }
+
+logic fn may_more(x: HeapStake, frame: HeapStake, at: Loc, size: Nat, c: Access, ok: @(corp::may<Heap>(x, at, size, c))) -> @(corp::may<Heap>(<HeapStake as Charter>::join(x, frame), at, size, c)) {
+    may_beside(x, frame, at, size, c, ok)
+}
+
+logic fn shared_only<T: Typed>(
+    a: Loc,
+    l: Loc,
+    o: @(<Heap as Corp>::owns(shared_cell<T>(a), l)),
+) -> @(a === l) {
+    let sides =
+        CellSides::whole(layout_size<T>(), layout_align<T>(), Option::Some(atomic_rec<T>()));
+    if d: decide!(same(a, l) === true) {
+        typed::same_eq(a, l, d)
+    } else {
+        let no: @(!<Heap as Corp>::owns(shared_cell<T>(a), l)) =
+            Heap::owns_none(one_cell(a, sides), l, one_cell_off(a, sides, l, _));
+        unreachable(no(o))
+    }
+}
+
+logic fn unvalued_block(i: Nat, n: Nat, al: Nat) -> @(
+    unvalued(block_right(i, n, al)) === block_right(i, n, al)
+) {
+    unvalued_token(i, n, al)
+}
+
+logic fn unvalued_under<T: ?Discard + ?Send>(x: Span) -> @(
+    unvalued(under_cell<T>(x)) === under_cell<T>(x)
+) {
+    _
+}
+
+logic fn unvalued_owns(x: HeapStake, l: Loc, h: @(unvalued(x) === x)) -> @(
+    !<Heap as Corp>::owns(x, l)
+) {
+    let none: @((unvalued(x).cell)(l) === CellSides::nothing()) = _;
+    Heap::owns_none(x, l, logical::subst(h, |q: HeapStake| (q.cell)(l) === CellSides::nothing(), none))
+}
+
+logic fn shared_alone<T: Typed>(
+    a: Loc,
+    rest: HeapStake,
+    both: @(<HeapStake as Charter>::valid(<HeapStake as Charter>::join(shared_cell<T>(a), rest))),
+) -> @(!<Heap as Corp>::owns(rest, a)) {
+    let sides =
+        CellSides::whole(layout_size<T>(), layout_align<T>(), Option::Some(atomic_rec<T>()));
+    Heap::owns_none(
+        rest,
+        a,
+        CellSides::whole_free(
+            layout_size<T>(),
+            layout_align<T>(),
+            Option::Some(atomic_rec<T>()),
+            (rest.cell)(a),
+            Heap::beside(a, sides, rest, both),
+        ),
+    )
+}
+
+// Who has a whole cell may write it.
+logic fn cell_open<T: ?Discard + ?Send>(a: Loc, s: Snap<Slot<T>>) -> @(
+    corp::may<Heap>(cell_of<T>(a, s), a, layout_size<T>(), Access::Write)
+) {
+    whole_may(a, layout_size<T>(), layout_align<T>(), rec_in<T>(s))
+}
+
+logic fn shared_open<T: Typed>(a: Loc) -> @(
+    corp::may<Heap>(shared_cell<T>(a), a, layout_size<T>(), Access::Write)
+) {
+    whole_may(a, layout_size<T>(), layout_align<T>(), Option::Some(atomic_rec<T>()))
+}

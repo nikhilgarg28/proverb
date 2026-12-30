@@ -1,8 +1,9 @@
 // What a claim to a state owns: of which types, whether alone, and whether it
 // can change while the claim is lent (`types.owner`).
 
-use foundation::corp::{Access, Corp, State, View};
-use foundation::logical::Snap;
+use foundation::bytes::Addr;
+use foundation::corp::{Access, Corp, State, View, clash, may, may_here};
+use foundation::logical::{Nat, Snap};
 use foundation::marker::{Copy, Logical};
 use foundation::option::Option;
 use foundation::perm::Charter;
@@ -154,6 +155,29 @@ pub logic fn hidden_unknown<K: ?Send + Corp>(
         | other(all(w)(o)(h));
     let h: @(unfold!(hidden<K>(y, l, r))) = Or::Right @ (no);
     h
+}
+
+// Who may write some bytes shuts out everybody else.
+pub logic fn shuts<K: ?Send + Corp>(
+    v: View,
+    x: <K as Corp>::Stake,
+    y: <K as Corp>::Stake,
+    l: Loc,
+    size: Nat,
+    b: Addr,
+    c: Access,
+    ok: @(may<K>(x, l, size, Access::Write)),
+    h: @(K::books(v, <<K as Corp>::Stake as Charter>::join(x, y))),
+    some: @(size !== 0),
+    at: @(covers(l.addr(), size, b) === true),
+) -> @(!K::allows(y, b, c)) {
+    let mine = may_here<K>(x, l, size, Access::Write, ok, v, y, b, h, some, at);
+    |theirs: @(K::allows(y, b, c))| {
+        let apart = K::allows_apart(v, x, y, b, Access::Write, c, h, mine, theirs);
+        let yes: @(clash(Access::Write, c) === true) = _;
+        let no: @(true === false) = _;
+        unreachable(_)
+    }
 }
 
 // No other claim owns what a claim to this state owns. `y` is the stake of

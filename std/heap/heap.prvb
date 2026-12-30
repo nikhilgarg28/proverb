@@ -1512,3 +1512,32 @@ pub logic fn heap_hidden(
     ),
     not: @(!<Heap as Corp>::owns(y, l)),
 ) -> @(corp::hidden<Heap>(y, l, r));
+
+// It is where the atomic is.
+pub logic fn shared_only<T: Typed>(
+    a: Loc,
+    l: Loc,
+    o: @(<Heap as Corp>::owns(shared_cell<T>(a), l)),
+) -> @(a === l);
+
+// Nobody else has it.
+pub logic fn shared_alone<T: Typed>(
+    a: Loc,
+    rest: HeapStake,
+    both: @(<HeapStake as Charter>::valid(<HeapStake as Charter>::join(shared_cell<T>(a), rest))),
+) -> @(!<Heap as Corp>::owns(rest, a));
+
+// The second of three stakes, put last.
+pub logic fn heap_last(x: HeapStake, y: HeapStake, m: HeapStake) -> @(
+    <HeapStake as Charter>::join(x, <HeapStake as Charter>::join(y, m))
+        === <HeapStake as Charter>::join(<HeapStake as Charter>::join(x, m), y)
+);
+
+// Who has a whole cell may write it.
+pub logic fn cell_open<T: ?Discard + ?Send>(a: Loc, s: Snap<Slot<T>>) -> @(
+    corp::may<Heap>(cell_of<T>(a, s), a, layout_size<T>(), Access::Write)
+);
+
+pub logic fn shared_open<T: Typed>(a: Loc) -> @(
+    corp::may<Heap>(shared_cell<T>(a), a, layout_size<T>(), Access::Write)
+);

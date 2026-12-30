@@ -38,3 +38,18 @@ mod owned;
 mod sending;
 
 mod powers;
+
+// The memory of a lock.
+mod latched;
+
+// Its halves.
+mod tie;
+mod lifting;
+mod locking;
+mod tying;
+mod housing;
+mod moving;
+mod latching;
+mod making;
+mod guarding;
+pub mod mutex;
