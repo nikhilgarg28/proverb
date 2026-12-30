@@ -6760,10 +6760,12 @@ def Program.check (P : Program) : Chk Unit := do
     for (m, sig) in t.members do
       once s!"{t.name}::{m}" (t.lead.map (·.name) ++ t.indices.map (·.1)) sig
   let P ← P.prepareTypes
-  P.constsOk
   -- Every logical declaration is admitted before anything uses it.
   if let .error (decl, detail) := ProofKernel.admitsAt P.env P.inductives P.definitions P.reserved then
     throw { decl, rule := "core.syntax.decls", detail }
+  -- Checking the levels of type arguments infers their images in this
+  -- environment. Report a failed admission before using it for inference.
+  P.constsOk
   -- termination by form (RFC 0044) and finite types (RFC 0045)
   for d in P.statics do
     unless levelsOk P [] [{ name := d.name }] [d.ty] do
