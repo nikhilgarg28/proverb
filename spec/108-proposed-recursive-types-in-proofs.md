@@ -26,7 +26,7 @@ A struct, enum, union or logical type `D` *holds* its type parameter `P` when
    ([core.check.snapshot.inductive](108-proposed-recursive-types-in-proofs.md));
 3. no proof field of `D` mentions a field whose type mentions `P`.
 
-A tuple holds its components. `Snap<X>` is read as `X`, and `ModelOf<X>` as
+A tuple holds its components, and a `Static<X>` holds `X`. `Snap<X>` is read as `X`, and `ModelOf<X>` as
 the model type of `X`. A parameter met again while it is being checked, as in
 `List<A>`'s own `Cons(A, List<A>)`, counts as held. Three mentions of `P` do
 not count anywhere in this rule: as the target of a `Ptr`, as the type whose

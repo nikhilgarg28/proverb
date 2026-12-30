@@ -29,6 +29,9 @@ pub(super) struct Rows {
     /// the constants that its handles lead to, by name. Other declarations
     /// may give the same ones ([`Types::placed`]).
     pub placed: BTreeMap<String, c::StaticDecl>,
+    /// the functions whose address its body takes at a pointer type with
+    /// proofs
+    pub pointers: BTreeMap<String, pointers::Wanted>,
     /// What needs the search before it is a row.
     pub unfilled: Unfilled,
 }
@@ -128,6 +131,7 @@ impl Rows {
                     body,
                     origins: _,
                     prims,
+                    pointers,
                     strings,
                     placed,
                     sig_holes,
@@ -135,6 +139,7 @@ impl Rows {
                 } = *f;
                 rows.prims = prims;
                 rows.placed = by_name(placed);
+                rows.pointers = pointers;
                 let texts = strings.iter().map(|(name, value)| text_place(name, value));
                 rows.statics.extend(texts);
                 if let Some(pair) = adapter {

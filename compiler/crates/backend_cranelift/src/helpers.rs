@@ -5,7 +5,6 @@ use super::{Decl, Helper, Shared, System};
 use cranelift_codegen::ir::{
     self, AbiParam, InstBuilder, MemFlagsData, StackSlotData, StackSlotKind, types,
 };
-use cranelift_codegen::isa::CallConv;
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
 use proverb_codegen::Result;
 
@@ -147,7 +146,7 @@ impl Body<'_> {
         self.call(&system.free, &[job]);
         let (given, taken) = (self.stack(), self.stack());
         self.store(arg, taken, 0);
-        let mut sig = ir::Signature::new(CallConv::SystemV);
+        let mut sig = ir::Signature::new(super::abi::call_conv());
         sig.params = vec![AbiParam::new(types::I64); 2];
         let sig = self.b.func.import_signature(sig);
         (self.b.ins()).call_indirect(sig, run, &[given, taken]);
