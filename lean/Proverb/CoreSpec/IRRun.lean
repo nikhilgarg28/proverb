@@ -690,6 +690,9 @@ partial def initImage (P : IProgram) (t : IType) : IInit → M Image
     | .array e n => do
       if n != xs.length then stuck "a static with other than its array's elements"
       return ((← xs.mapM (initImage P e)).foldl (· ++ ·) #[])
+    | .slice e => do
+      let [x, n] := xs | stuck "a static with other than a slice's address and length"
+      return (← initImage P (.ptr e) x) ++ (← initImage P (usize P) n)
     | _ => stuck "a static with parts its type does not have"
   | .variant v xs => do
     let .enum n := t | stuck "a static with a variant its type does not have"

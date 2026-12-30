@@ -474,7 +474,8 @@ impl Fx<'_, '_> {
                 let (table, at) = self.assoc_entry(p, r#trait, &args[1..], name)?;
                 Some(self.entry_read(Place::local(table).deref().field(at + 3), RTy::bool()))
             }
-            Ty::Ptr { .. } | Ty::ExternFn { .. } => Some(Operand::Bool(true)),
+            Ty::Static { target } if matches!(**target, Ty::Slice { .. }) => None,
+            Ty::Ptr { .. } | Ty::ExternFn { .. } | Ty::Static { .. } => Some(Operand::Bool(true)),
             Ty::Tuple { elems, .. } => self.sole_pointer(elems, |fx| fx.size(t))?,
             Ty::Named { name, .. } if declared(&self.cx.p.structs, name).is_some() => {
                 let word = u64::from(self.cx.target.pointer_width.bits() / 8);
@@ -696,8 +697,19 @@ impl Fx<'_, '_> {
             return Ok(l.clone());
         }
         let l = match t {
+            // The address and the length of a slice.
+            Ty::Static { target } if matches!(**target, Ty::Slice { .. }) => {
+                let id = self.type_id(byte_ptr());
+                Layout {
+                    size: self.add(Operand::SizeOf(id), Operand::SizeOf(id)),
+                    align: Operand::AlignOf(id),
+                    fields: vec![],
+                    variants: vec![],
+                    nullable: None,
+                }
+            }
             // The pointee varies, but a pointer always occupies a word.
-            Ty::Ptr { .. } => {
+            Ty::Ptr { .. } | Ty::Static { .. } => {
                 let id = self.type_id(byte_ptr());
                 Layout {
                     size: Operand::SizeOf(id),
@@ -908,6 +920,13 @@ impl Fx<'_, '_> {
     /// type like any other, so it lives behind the address of its bytes:
     /// this reads the pointer out.
     fn ptr_arg(&mut self, t: &Ty, a: &CArg) -> Result<Operand> {
+        let target = Box::new(t.clone());
+        self.handle_arg(&Ty::Ptr { target }, a)
+    }
+
+    /// [`Self::ptr_arg`] at the type `whole` of a pointer or a static's
+    /// address.
+    fn handle_arg(&mut self, whole: &Ty, a: &CArg) -> Result<Operand> {
         let src = match a {
             CArg::Val {
                 o: c::Operand::Copy { p } | c::Operand::Move { p },
@@ -918,12 +937,7 @@ impl Fx<'_, '_> {
             _ => None,
         };
         let Some(l) = src else {
-            return self.one_arg(
-                &Ty::Ptr {
-                    target: Box::new(t.clone()),
-                },
-                a,
-            );
+            return self.one_arg(whole, a);
         };
         let at = self.typed_pointer(l, byte_ptr());
         let v = self.temp(byte_ptr());
@@ -1707,6 +1721,26 @@ impl Fx<'_, '_> {
             };
             let r = self.temp(byte_ptr());
             let v = self.ptr_arg(t, p)?;
+            self.emit(Stmt::Assign(Place::local(r), Value::Use(v)));
+            self.flush(start, out);
+            self.names.insert(x.to_string(), Bind::Dyn(r, t.clone()));
+            return Ok(true);
+        }
+        if matches!(
+            sig.intrinsic,
+            Some(c::Intrinsic::Mem {
+                op: c::MemOp::StaticGet
+            })
+        ) {
+            let (Some(t), Some(h)) = (types.first(), args.first()) else {
+                return Err(unsupported("a static's place without its address"));
+            };
+            if matches!(t, Ty::Slice { .. }) {
+                return Err(unsupported("a slice of a generic type, shared"));
+            }
+            let r = self.temp(byte_ptr());
+            let target = Box::new(t.clone());
+            let v = self.handle_arg(&Ty::Static { target }, h)?;
             self.emit(Stmt::Assign(Place::local(r), Value::Use(v)));
             self.flush(start, out);
             self.names.insert(x.to_string(), Bind::Dyn(r, t.clone()));
