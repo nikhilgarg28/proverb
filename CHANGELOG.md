@@ -3,14 +3,6 @@
 What changed in the specification and why. The specification itself states
 only the current rules; the history lives here.
 
-## 2026-12-30
-
-### Traits for types that proofs can't describe (accepted)
-
-- A function type, a type that holds one, and a type with no snapshot may implement a trait, one with logic members
-  included (`core.check.trait`). Before, this stopped with P0907. The trait's interface takes a stand-in for
-  such a type, so no proposition speaks about a value of it.
-
 ## 2026-12-29
 
 ### The permissions of threads and fibers need no import (RFC 0192, accepted)
