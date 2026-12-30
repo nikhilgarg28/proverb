@@ -645,6 +645,10 @@ struct AbstractSnapshots {
     arguments: FxMap<Tm, [Tm; 8]>,
 }
 
+fn is_rec(st: &Store, t: Tm) -> bool {
+    head_const(st, t).is_some_and(|h| h.ends_with(".rec"))
+}
+
 impl AbstractSnapshots {
     // Concrete lowering can use a primitive Model instead of the
     // expanded component reader. Compare both at the same reader from
