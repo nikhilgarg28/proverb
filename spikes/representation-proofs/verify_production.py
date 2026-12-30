@@ -8,7 +8,7 @@ import tempfile
 
 LEAN = Path(__file__).resolve().parents[2] / "lean"
 CORE = LEAN / "Proverb/CoreSpec"
-MODULES = ("Protection", "ProtectedMove", "RecordTranslation", "RepresentationImage",
+MODULES = ("Protection", "ImagePieces", "ProtectedMove", "RecordTranslation", "RepresentationImage",
            "SharedProjection", "RecordProjection", "WriteProjection", "ReleaseGuard",
            "MoveForwarder", "Consuming", "LoanCount", "FieldLens", "OwnerPartition", "ByteCertificate")
 PREFIX = "Proverb.CoreSpec.Kernel.Protection."
@@ -21,7 +21,7 @@ def check(path, *, negative=None):
     if negative is None:
         if run.returncode or "sorryAx" in run.stdout:
             raise SystemExit(run.stdout)
-    elif (not run.returncode or negative not in run.stdout
+    elif (not run.returncode or negative.lower() not in run.stdout.lower()
           or "Unknown identifier" in run.stdout or "unknown module" in run.stdout):
         raise SystemExit(f"Control did not distinguish {path.name}\n{run.stdout}")
     return run.stdout
@@ -36,7 +36,7 @@ def audit(tmp):
     if len(names) != len(set(names)) or not names:
         raise SystemExit("Expected distinct public theorem names")
     path = tmp / "Axioms.lean"
-    path.write_text("import Proverb.CoreSpec.ByteCertificate\nimport Proverb.CoreSpec.OwnerPartition\nimport Proverb.CoreSpec.FieldLens\nimport Proverb.CoreSpec.LoanCount\nimport Proverb.CoreSpec.Consuming\nimport Proverb.CoreSpec.MoveForwarder\n"
+    path.write_text("import Proverb.CoreSpec.ImagePieces\nimport Proverb.CoreSpec.ByteCertificate\nimport Proverb.CoreSpec.OwnerPartition\nimport Proverb.CoreSpec.FieldLens\nimport Proverb.CoreSpec.LoanCount\nimport Proverb.CoreSpec.Consuming\nimport Proverb.CoreSpec.MoveForwarder\n"
                     "import Proverb.CoreSpec.ReleaseGuard\nimport Proverb.CoreSpec.RecordTranslation\n"
                     + "".join(f"#print axioms {n}\n" for n in names))
     result = check(path)
@@ -69,6 +69,10 @@ def mutants(tmp):
         print(f"Rejected mutation in projectFields replacing {old} with {new}", flush=True)
 
     cases = [
+        ("ImagePieces", "width : a.width = b.width", "width : a.width = a.width", "Application type mismatch"),
+        ("ImagePieces", "parts : a.parts = b.parts", "parts : a.parts = a.parts", "type mismatch"),
+        ("ImagePieces", "[q]⟩", "[]⟩", "type mismatch"),
+        ("ImagePieces", "ds.map AByte.data", "ds.map (fun _ => AByte.uninit)", "type mismatch"),
         ("OwnerPartition", "ih (bs.drop stride) (fun i => ys i.succ)",
          "ih (bs.drop stride) (fun i => ys i.castSucc)", "Type mismatch"),
         ("OwnerPartition", "k * s = j * d ∧ n * s = m * d", "k * s = j * d ∧ True",
@@ -127,7 +131,7 @@ if __name__ == "__main__":
     parser.add_argument("--mutants", action="store_true")
     args = parser.parse_args()
     os.environ.pop("LEAN_PATH", None)
-    subprocess.run(["lake", "build", "Proverb.CoreSpec.ReleaseGuard",
+    subprocess.run(["lake", "build", "Proverb.CoreSpec.ReleaseGuard", "Proverb.CoreSpec.ImagePieces",
                     "Proverb.CoreSpec.RecordTranslation", "Proverb.CoreSpec.Consuming",
                     "Proverb.CoreSpec.MoveForwarder", "Proverb.CoreSpec.FieldLens",
                     "Proverb.CoreSpec.OwnerPartition", "Proverb.CoreSpec.ByteCertificate"], cwd=LEAN, check=True)
