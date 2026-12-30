@@ -1688,7 +1688,6 @@ pub(super) fn lower(
             edits[slot(f.file)].push(edit);
         }
         busy.insert(id);
-        trace.name(&f.name);
     }
     let last = each(&|id, f, body| {
         let mut edits: Vec<Edit> = Vec::new();
