@@ -387,21 +387,23 @@ def endOrder (rules : SourceRules T L) (w : World) (s : Flow T L) (p : String)
     | .roots names => pure names
     | _ => RuleSite.modelError .source p "locals to end"
 
-def clean (rules : SourceRules T L) (w : World) (s : Flow T L) (p : String)
-    (xs : List String) : Build (Arrival T L) :=
-  xs.foldlM (fun a x => do
-    let .dropTarget callee ← RuleSite.one .source p "drop action"
-        ⟨.cleanupRoot x,w,{flow := a.after}⟩ rules
-      | return ← RuleSite.modelError .source p "drop action"
-    let some target := callee | return a
-    let next := take a.after x
-    return {a with after := next, cleanup := a.cleanup ++
-      [.drop (path x) {target, before := a.after, after := next}]}) (Arrival.mk s [] s)
+def clean (rules : SourceRules T L) (w : World) (s : Flow T L) (p : String) :
+    List String → Build (Arrival T L)
+  | [] => pure ⟨s,[],s⟩
+  | x::xs =>
+    Build.stage (RuleSite.one .source p "drop action" ⟨.cleanupRoot x,w,{flow := s}⟩ rules) fun
+      | .dropTarget none => clean rules w s p xs
+      | .dropTarget (some target) =>
+        let next := take s x
+        Build.stage (clean rules w next p xs) fun rest =>
+        pure ⟨s,.drop (path x) {target,before := s,after := next}::rest.cleanup,rest.after⟩
+      | _ => RuleSite.modelError .source p "drop action"
 
 def exits (rules : SourceRules T L) (w : World) (p : String) (s : Flow T L) :
-    Build (List (Cleanup T L)) := do
-  let names ← endOrder rules w s p 0
-  return (← clean rules w s p names).cleanup
+    Build (List (Cleanup T L)) :=
+  Build.stage (endOrder rules w s p 0) fun names =>
+  Build.stage (clean rules w s p names) fun edge =>
+  pure edge.cleanup
 
 def leaveArm (rules : SourceRules T L) (w : World) (p : String) (base s : Flow T L) :
     Build (Arrival T L) := do

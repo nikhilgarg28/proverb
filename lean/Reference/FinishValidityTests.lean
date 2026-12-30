@@ -208,6 +208,40 @@ example : CoreStage.Valid logic withDrop.world withDrop.header (bodyOf withDrop)
   unfold CoreStage.Valid
   coreSteps
 
+example : CoreStage.Valid logic withDrop.world withDrop.header (bodyOf withDrop) := by
+  let start := initial logic withDrop.header
+  let next := take start "r"
+  let cs : List (Cleanup Term SortOf) :=
+    [.drop (path "r") {target := glue "R",before := start,after := next}]
+  have plan : LoweringStage.ExitRun logic withDrop.world start cs next :=
+    .drop "r" "R" rfl rfl rfl .nil
+  let ret : Stmt Term SortOf := .ret (.const .unit) []
+  have lowered : LoweringStage.CleanupValid logic "body" ["r"] cs ret (bodyOf withDrop) :=
+    .drop rfl (by decide) .done
+  apply (coreAtEntry logic withDrop.world withDrop.header _).mpr
+  refine LoweringStage.cleanup_agrees logic fragmentLogicLaws withDrop.world lowered plan
+    (relatedEntry logic withDrop.header) rfl rfl rfl ?_ ?_
+  · intro name inBody _
+    change name ∈ ["$tmp"] at inBody
+    have equal := List.mem_singleton.mp inBody
+    cases equal
+    change "$tmp" ∉ start.names
+    decide
+  · intro s related
+    exact related.returnStep logic fragmentLogicLaws withDrop.world withDrop.header rfl (.const .unit)
+      (by intro _ impossible; cases impossible)
+      (by
+        intro e mem _
+        change e ∈ [("r",⟨.named "R" [] [] [],.owned,.moved⟩)] at mem
+        obtain rfl := List.mem_singleton.mp mem
+        exact .moved)
+      (by
+        intro e mem
+        change e ∈ [("r",⟨.named "R" [] [] [],.owned,.moved⟩)] at mem
+        obtain rfl := List.mem_singleton.mp mem
+        simp [Content.hasAnyOpen])
+      (fun never => nomatch never) rfl
+
 example : ¬ CoreStage.Valid logic withDrop.world withDrop.header (.ret (.const .unit) []) := by
   intro checked
   cases checked.2 with
@@ -258,6 +292,21 @@ example : CoreStage.Valid logic unsignedLiteral.world unsignedLiteral.header (bo
   · exact LoweringStage.lower_valid logic search typedLiteral.header
       (fun _ _ => .blocked (coreAt "" "core.check.loop") "outside loop")
       .ret ⟨rfl,trivial⟩
+
+private def literalChain : Input :=
+  ⟨{functions := [("f",{params := [("arg",.val,.bool)]})]}, {params := [],result := .int 32 false},
+    .bind "first" (.bool true)
+      (.call "f" "first" (.bind "second" (.num 8 32 false) (.ret (.localVar "second"))))⟩
+
+example : CoreStage.Valid logic literalChain.world literalChain.header (bodyOf literalChain) := by
+  apply literalBindingsAgreement (typedTree := literalChain.body) logic fragmentLogicLaws
+    literalChain.world literalChain.body (.bind .bool (.call rfl (.bind .int .retLocal)))
+  · exact ⟨rfl,rfl⟩
+  · exact SourceStage.source_valid (indexed := false) logic (sourceRules logic) literalChain
+      (.bind trivial (.call (.bind trivial (.ret trivial)))) rfl
+  · exact LoweringStage.lower_valid logic search literalChain.header
+      (fun _ _ => .blocked (coreAt "" "core.check.loop") "outside loop")
+      (.bind (.call (.bind .ret))) ⟨rfl,trivial⟩
 
 example : LoweringStage.Valid logic swapping.header (planOf swapping) (bodyOf swapping) :=
   LoweringStage.lower_valid logic search swapping.header

@@ -333,6 +333,93 @@ theorem entryBindingTypes (K : Logic T L) (h : Header) :
     · have different : (x == name) = false := beq_eq_false_iff_ne.mpr eq
       simpa [List.lookup_cons,different] using ih (by simpa [List.lookup_cons,different] using found)
 
+/-- The source and Core states at a boundary between non-indexed
+statements. Reserved names are the binders and facts of the remaining
+candidate. A reserved name outside the live scope is still available. -/
+structure StraightState (types : Names) (names : Bindings) (source : Context T L)
+    (core : State T L) (live reserved : List String) : Prop where
+  related : Related names source core
+  typesAgree : BindingTypes types names source.flow
+  noHolds : core.holds = []
+  noKnown : core.known = []
+  noPayloads : core.payloads = []
+  available : ∀ x ∈ reserved, x ∉ live → core.fresh x
+
+theorem StraightState.atEntry (K : Logic T L) (h : Header) (reserved : List String) :
+    StraightState (h.params.map fun (x,_,t) => (x,t)) (h.params.map fun (x,_,_) => (x,x))
+      {flow := initial K h} (initial K h) (headerNames h) reserved := by
+  refine ⟨relatedEntry K h,entryBindingTypes K h,rfl,rfl,rfl,?_⟩
+  intro x _ outside
+  simpa [State.fresh,State.names,initial,Header.sig,headerNames,List.map_map,Function.comp_def] using outside
+
+theorem StraightState.restrict {source : Context T L}
+    (state : StraightState types names source core live reserved)
+    (subset : later ⊆ reserved) : StraightState types names source core live later :=
+  {state with available := fun x mem => state.available x (subset mem)}
+
+theorem StraightState.addLocal {source : Context T L} {core : State T L}
+    (state : StraightState types names source core live reserved)
+    (fresh : core.fresh y) (entry : Local T L) (entryType : entry.ty = ty.core) :
+    StraightState ((x,ty)::types) ((x,y)::names) {source with flow := source.flow.addLocal y entry}
+      (core.addLocal y entry) (y::live) reserved := by
+  have sourceFresh : source.flow.fresh y := fun mem => fresh (state.related.visibleNames mem)
+  refine ⟨state.related.addLocal fresh x entry,state.typesAgree.bind sourceFresh entry entryType,
+    state.noHolds,state.noKnown,state.noPayloads,?_⟩
+  intro z mem outside
+  have different : z ≠ y := fun eq => outside (eq ▸ List.mem_cons_self ..)
+  have available := state.available z mem (fun inside => outside (.tail _ inside))
+  simpa [State.fresh,State.names,State.addLocal,different,or_assoc] using available
+
+theorem StraightState.addHidden {source : Context T L} {core : State T L}
+    (state : StraightState types names source core live reserved)
+    (fresh : core.fresh x) (outside : x ∉ reserved) (fact : L) :
+    StraightState types names source (core.addLogic [(x,fact)]) live reserved := by
+  refine ⟨state.related.addHidden fresh fact,state.typesAgree,state.noHolds,state.noKnown,state.noPayloads,?_⟩
+  intro z mem unused
+  have distinct : z ≠ x := fun eq => outside (eq ▸ mem)
+  simpa [State.fresh,State.names,State.addLogic,distinct,or_assoc] using state.available z mem unused
+
+private theorem lookupChanged (s : State T L) (y x : String) (entry : Local T L)
+    (found : s.lookup x = some entry) (value : Content T L) :
+    ∃ later, (s.setContent y value).lookup x = some later ∧ later.ty = entry.ty := by
+  simp only [State.lookup,State.setContent] at found ⊢
+  generalize s.locals = locals at found ⊢
+  revert found
+  induction locals with
+  | nil => intro found; cases found
+  | cons pair rest ih =>
+    intro found
+    obtain ⟨z,e⟩ := pair
+    by_cases same : x = z
+    · subst z
+      simp at found
+      cases found
+      by_cases changed : x = y
+      · exact ⟨{entry with content := value},by simp [changed],rfl⟩
+      · exact ⟨entry,by simp [changed],rfl⟩
+    · have different : (x == z) = false := beq_eq_false_iff_ne.mpr same
+      obtain ⟨later,here,ty⟩ := ih (by simpa [List.lookup_cons,different] using found)
+      refine ⟨later,?_,ty⟩
+      by_cases changed : z = y
+      · subst z
+        simp [List.lookup_cons,different,here]
+      · simp [List.lookup_cons,different,changed,here]
+
+theorem StraightState.moveRoot [DecidableEq T] {source : Context T L} {core : State T L}
+    (state : StraightState types names source core live reserved) (y : String) :
+    StraightState types names {source with flow := take source.flow y} (take core y) live reserved := by
+  refine ⟨state.related.moveRoot y,?_,state.noHolds,?_,?_,?_⟩
+  · intro x t inTypes
+    obtain ⟨entry,here,ty⟩ := state.typesAgree x t inTypes
+    obtain ⟨later,located,sameType⟩ := lookupChanged source.flow y _ entry here .moved
+    exact ⟨later,located,sameType.trans ty⟩
+  · simp [take,State.forget,State.setContent,state.noKnown]
+  · simp [take,State.forget,State.setContent,state.noPayloads]
+  · intro x mem outside
+    unfold State.fresh State.names
+    rw [keep_names_take]
+    exact state.available x mem outside
+
 /-- A Core declaration starts with an uninitialized slot. Evaluating
 the initializer and filling the slot establishes the relation at the
 next source statement. -/
@@ -910,7 +997,7 @@ theorem Related.ignoredCallFreshStep [DecidableEq T] (K : Logic T L) (laws : Log
     (noHoldsBefore : before.holds = []) (noHoldsAfter : after.holds = [])
     (noKnown : after.known = []) (noPayloads : after.payloads = [])
     (p : String) (next : Plan T L) (tail : Stmt T L) :
-    ∃ ghost, ghost ∉ straightDeclarations tail ++ straightFacts p next ∧
+    ∃ ghost, after.fresh ghost ∧ ghost ∉ straightDeclarations tail ++ straightFacts p next ∧
       let post := after.addLogic [(ghost,K.snap (.tuple []))]
       Related names source post ∧
       ∀ sig joins, Checks K (declarations K w) sig joins post tail →
@@ -923,7 +1010,7 @@ theorem Related.ignoredCallFreshStep [DecidableEq T] (K : Logic T L) (laws : Log
   obtain ⟨continued,step⟩ := related.ignoredCallStep K laws w f param tmp ghost argument declared
     evaluated freshBefore freshAfter disjoint.2.1 (Ne.symm disjoint.1)
     noHoldsBefore noHoldsAfter noKnown noPayloads
-  exact ⟨ghost,disjoint.2.2,continued,fun _ _ rest => step _ _ _ rest⟩
+  exact ⟨ghost,disjoint.2.1,disjoint.2.2,continued,fun _ _ rest => step _ _ _ rest⟩
 
 theorem Related.acceptedIgnoredCall [DecidableEq T] [DecidableEq L]
     (K : Logic T L) (laws : LogicLaws K) (w : World)
@@ -948,7 +1035,7 @@ theorem Related.acceptedIgnoredCall [DecidableEq T] [DecidableEq L]
     rcases edit with rfl | rfl
     · exact ⟨holds,noKnown,noPayloads⟩
     · simp [take,State.forget,State.setContent,holds,noKnown,noPayloads]
-  obtain ⟨r,_,withResult,checked⟩ := continued.ignoredCallFreshStep K laws w f param tmp argument
+  obtain ⟨r,_,_,withResult,checked⟩ := continued.ignoredCallFreshStep K laws w f param tmp argument
     decl evaluated fresh stillFresh holds invariants.1 invariants.2.1 invariants.2.2 (p ++ ".next") next tail
   exact ⟨post.addLogic [(r,K.snap (.tuple []))],withResult,checked⟩
 
@@ -984,12 +1071,119 @@ theorem Related.dropStep [DecidableEq T] (K : Logic T L) (laws : LogicLaws K) (w
     unfold State.fresh State.names
     rw [keep_names_take]
     exact fresh
-  obtain ⟨ghost,disjoint,continued,step⟩ :=
+  obtain ⟨ghost,_,disjoint,continued,step⟩ :=
     (related.moveRoot x).ignoredCallFreshStep K laws w (glue record) "$owned" tmp (.record record)
       declared picked fresh afterFresh noHolds noHolds
       (by simp [take,State.forget,State.setContent,noKnown])
       (by simp [take,State.forget,State.setContent,noPayloads]) site .done tail
   exact ⟨ghost,by simpa [straightFacts] using disjoint,continued,step⟩
+
+namespace LoweringStage
+
+/-- The drop sites of a straight-line function exit, with the current
+root and its generated callee. Ending block locals is a different
+operation and does not occur in a straight-line function exit. -/
+inductive ExitRun [DecidableEq T] (K : Logic T L) (w : World) :
+    Flow T L → List (Cleanup T L) → Flow T L → Prop
+  | nil : ExitRun K w flow [] flow
+  | drop (x record : String) (found : flow.lookup x = some ⟨(Ty.record record).core,.owned,.whole value⟩)
+      (noncopy : w.copies ((Ty.record record).core : CTy T L) = false)
+      (declared : (declarations K w).sig (.fn (glue record)) [] =
+        some (({params := [("$owned",.val,.record record)]} : Header).sig K))
+      (rest : ExitRun K w (take flow x) cs out) :
+      ExitRun K w flow (.drop (path x) {target := glue record,before := flow,after := take flow x}::cs) out
+
+def DropGlueOk (K : Logic T L) (w : World) : Prop :=
+  ∀ name, w.cleanup ((Ty.record name).core : CTy T L) = true →
+    w.copies ((Ty.record name).core : CTy T L) = false ∧
+      (declarations K w).sig (.fn (glue name)) [] =
+        some (({params := [("$owned",.val,.record name)]} : Header).sig K)
+
+theorem clean_exit [DecidableEq T] [DecidableEq L] (K : Logic T L) (w : World) (p : String)
+    (glueOk : DropGlueOk K w) (xs : List String)
+    (accepted : Build.Yields (clean (sourceRules K) w flow p xs) edge) :
+    ExitRun K w flow edge.cleanup edge.after := by
+  induction xs generalizing flow edge with
+  | nil =>
+    change Work.Outcome.accept ⟨flow,[],flow⟩ = Work.Outcome.accept edge at accepted
+    cases accepted
+    exact .nil
+  | cons x xs ih =>
+    simp only [clean] at accepted
+    obtain ⟨answer,choice,rest⟩ := Build.stage_accept accepted
+    cases answer <;> try cases rest
+    case dropTarget target =>
+      cases target with
+      | none => exact ih rest
+      | some target =>
+        obtain ⟨record,value,found,drops,rfl⟩ := dropAction_accepted K w flow x choice
+        obtain ⟨continued,tailAccepted,shape⟩ := Build.stage_accept rest
+        change Work.Outcome.accept _ = Work.Outcome.accept edge at shape
+        cases shape
+        exact .drop x record found (glueOk record drops).1 (glueOk record drops).2 (ih tailAccepted)
+
+theorem exits_run [DecidableEq T] [DecidableEq L] (K : Logic T L) (w : World)
+    (glueOk : DropGlueOk K w)
+    (accepted : Build.Yields (exits (sourceRules K) w p flow) cs) :
+    ∃ out, ExitRun K w flow cs out := by
+  obtain ⟨xs,_,rest⟩ := Build.stage_accept accepted
+  obtain ⟨edge,ran,chosen⟩ := Build.stage_accept rest
+  change Work.Outcome.accept edge.cleanup = Work.Outcome.accept cs at chosen
+  cases chosen
+  exact ⟨edge.after,clean_exit K w p glueOk xs ran⟩
+
+theorem dropPlace_selected [DecidableEq T] (K : Logic T L) (p x : String) (flow : Flow T L)
+    (found : flow.lookup x = some ⟨ty,.owned,.whole value⟩)
+    (accepted : Build.Yields (dropPlace K p x flow) chosen) : chosen = x := by
+  unfold dropPlace at accepted
+  change ((RuleSite.run .lower _ _ _ _).run allRules _).result = _ at accepted
+  obtain ⟨answers,checked,picked⟩ := RuleSite.accepted_site accepted
+  have selected := RuleSite.accepted_answer checked (rule := valuesDrop)
+    (part := "drop place") (value := .place x)
+    (by simp [lowerRules]) rfl rfl (by simp [valuesDrop,found])
+  simp only [selected] at picked
+  change Work.Outcome.accept x = Work.Outcome.accept chosen at picked
+  exact (Work.Outcome.accept.inj picked).symm
+
+/-- The same cleanup induction serves a constant return, a saved return
+or a return of a call result. Its continuation receives the source state
+after all exit actions and the corresponding Core state. -/
+theorem cleanup_agrees [DecidableEq T] (K : Logic T L) (laws : LogicLaws K) (w : World)
+    (lowered : CleanupValid K p live cs tail body)
+    {source : Context T L} {core : State T L} (plan : ExitRun K w source.flow cs out)
+    (related : Related names source core)
+    (noHolds : core.holds = []) (noKnown : core.known = []) (noPayloads : core.payloads = [])
+    (fresh : ∀ x ∈ straightDeclarations body, x ∉ live → core.fresh x)
+    (continues : ∀ endState, Related names {source with flow := out} endState →
+      Checks K (declarations K w) h joins endState tail) :
+    Checks K (declarations K w) h joins core body := by
+  induction lowered generalizing source core out with
+  | done =>
+    cases plan
+    exact continues core related
+  | endLocal =>
+    cases plan
+  | @drop x chosen _ tmp _ _ rest c picked unused closed ih =>
+    cases plan with
+    | drop _ record found noncopy declared remaining =>
+      cases dropPlace_selected K p x _ found picked
+      have tmpFresh : core.fresh tmp := fresh tmp (by simp [unitCall,straightDeclarations]) unused
+      obtain ⟨ghost,safe,continued,put⟩ :=
+        related.dropStep K laws w p x tmp record rest declared found noncopy
+          tmpFresh noHolds noKnown noPayloads
+      apply put
+      refine ih remaining continued noHolds ?_ ?_ ?_ continues
+      · simp [take,State.addLogic,State.forget,State.setContent,noKnown]
+      · simp [take,State.addLogic,State.forget,State.setContent,noPayloads]
+      · intro z mem outside
+        have oldFresh := fresh z (by simp [unitCall,straightDeclarations,mem]) outside
+        have different : z ≠ ghost := fun eq => safe (eq ▸ mem)
+        unfold State.fresh State.names at oldFresh ⊢
+        rw [show ((take core x).addLogic [(ghost,K.snap (.tuple []))]).locals.map Prod.fst =
+          core.locals.map Prod.fst from keep_names_take core x]
+        simpa [take,State.addLogic,State.forget,State.setContent,different,or_assoc] using oldFresh
+
+end LoweringStage
 
 /-- A bound proof certified by the lower candidate checks in the related
 Core context, including after it gains an earlier argument's fresh name. -/
@@ -1099,65 +1293,6 @@ private theorem number_fits (accepted : Build.Yields (typeAtom w env p (.num n w
   exact RuleSite.accepted_check (RuleSite.accepted_valid found) (rule := typesLiteralRange) (part := "literal fits")
     (by simp [typingRules]) rfl rfl (by simp [typesLiteralRange])
 
-private theorem typedReturnAtEntry (accepted : TypingStage.Valid p (.ret atom)) :
-    Build.Yields (typeAtom p.world (p.header.params.map fun (x,_,t) => (x,t)) "body" atom)
-      p.header.result := by
-  unfold TypingStage.Valid at accepted
-  obtain ⟨_,_,typed⟩ := Build.stage_accept accepted.2
-  obtain ⟨_,_,ret⟩ := Build.stage_accept typed
-  exact typedReturnStep ret
-
-private theorem savedLiteralReturn {T L : Type} [DecidableEq T] (K : Logic T L)
-    (laws : LogicLaws K) (w : World) (primitive : Ty) (literal : Const) (x : String)
-    (valid : ConstOk literal (primitive.core : CTy T L)) :
-    CoreStage.Valid K w {params := [], result := primitive}
-      (.var x primitive.core
-        (.assign (.loc x) (.use (.const literal)) (.ret (.copy (.loc x)) []))) := by
-  let value := K.const literal
-  let ty : CTy T L := primitive.core
-  have copyable : w.copies ty = true := by cases primitive <;> cases valid <;> rfl
-  have plain : w.cleanup ty = false := by cases primitive <;> cases valid <;> rfl
-  have sized : ty.unsized = false := by cases primitive <;> rfl
-  have runtime : ty.isLogical = false := by cases primitive <;> rfl
-  let moved : State T L := {locals := [(x,{ty,content := .moved})]}
-  let whole : State T L := {locals := [(x,{ty,content := .whole value})]}
-  have movedHere : moved.lookup x = some {ty,content := .moved} := by
-    simp [moved,State.lookup]
-  have wholeHere : whole.lookup x = some {ty,content := .whole value} := by
-    simp [whole,State.lookup]
-  refine ⟨(fun h => nomatch h), Checks.var ?_ sized ?_⟩
-  · simp [State.fresh,State.names,Header.sig]
-  · refine Checks.assign (S1 := moved) (S2 := whole) (rp := path x)
-      (.loc movedHere) ⟨?_,?_⟩ runtime (.use (.const valid))
-      (laws.conv_refl _ primitive) ?_ ?_
-    · intro e mem
-      cases mem
-    · change moved.exclusive (path x)
-      simp [State.exclusive,path,movedHere,Content.sharedOpenOn]
-    · change WritesHere K (declarations K w) moved (path x) (.whole value) whole
-      refine ⟨x,_,.whole value,rfl,movedHere,.here,?_⟩
-      simp [moved,whole,State.setContent,State.forget]
-    · apply Checks.ret
-      · rfl
-      · exact Nat.zero_le _
-      · exact Nat.zero_le _
-      · intro _ h; cases h
-      · exact .copy (.loc wholeHere) copyable sized (by intro _ h; cases h)
-      · exact laws.conv_refl _ primitive
-      · exact ListedWhole.nil
-      · intro e mem _
-        simp [whole] at mem
-        subst e
-        exact Discardable.plain plain
-      · intro e mem
-        simp [whole] at mem
-        subst e
-        simp [Content.hasAnyOpen]
-      · exact fun h => nomatch h
-      · rfl
-      · exact JumpArgsOk.nil
-      · intro _ h; cases h
-
 inductive PrimitiveLiteral : Atom → Ty → Const → Prop
   | unit : PrimitiveLiteral .unit .unit .unit
   | bool : PrimitiveLiteral (.bool v) .bool (.bool v)
@@ -1181,42 +1316,278 @@ theorem PrimitiveLiteral.selected [DecidableEq T] [DecidableEq L] (K : Logic T L
     cases literal <;> rfl
   exact Work.Outcome.accept.inj (accepted.symm.trans chosen)
 
-/-- Agreement for a function with no parameters that returns a primitive
-literal. The lower candidate may use a temporary of its own choosing. -/
-theorem literalAgreement {T L : Type} [DecidableEq T] [DecidableEq L] (K : Logic T L)
+theorem PrimitiveLiteral.typed (literal : PrimitiveLiteral atom primitive constant)
+    (accepted : Build.Yields (typeAtom w env p atom) ty) : ty = primitive := by
+  cases literal <;> simp only [typeAtom] at accepted
+  all_goals
+    obtain ⟨_,registered,found⟩ := typeAnswer_accepted accepted
+    exact Option.some.inj (found.symm.trans
+      (RuleSite.accepted_answer registered (rule := typesPrimitive) (part := "expression type")
+        (by simp [typingRules]) rfl rfl (by simp [typesPrimitive,atomType])))
+
+inductive LiteralBindings (w : World) (result : Ty) : Tree → Prop
+  | ret : PrimitiveLiteral a result c → LiteralBindings w result (.ret a)
+  | retLocal : LiteralBindings w result (.ret (.localVar x))
+  | bind : PrimitiveLiteral a ty c → LiteralBindings w result k → LiteralBindings w result (.bind x a k)
+  | call : w.functions.lookup f = some {params := [(param,.val,ty)]} →
+      LiteralBindings w result k → LiteralBindings w result (.call f x k)
+
+private def PlainClosed (w : World) (s : State T L) : Prop :=
+  ∀ e ∈ s.locals, w.cleanup e.2.ty = false ∧ e.2.content.hasAnyOpen = false
+
+private theorem PlainClosed.addWhole {s : State T L} {ty : Ty} (quiet : PlainClosed w s)
+    (plain : w.cleanup (ty.core : CTy T L) = false) (x : String) (value : T) :
+    PlainClosed w (s.addLocal x {ty := ty.core,content := .whole value}) := by
+  intro e mem
+  rcases List.mem_append.mp mem with old | added
+  · exact quiet e old
+  · simp only [List.mem_singleton] at added
+    subst e
+    exact ⟨plain,by simp [Content.hasAnyOpen]⟩
+
+private theorem PlainClosed.addLiteral {s : State T L} (quiet : PlainClosed w s)
+    (literal : PrimitiveLiteral a ty c) (x : String) (value : T) :
+    PlainClosed w (s.addLocal x {ty := ty.core,content := .whole value}) :=
+  quiet.addWhole (by cases literal <;> rfl) x value
+
+private def CopyWhole (w : World) (s : State T L) : Prop :=
+  ∀ e ∈ s.locals, ∃ value, e.2.content = .whole value ∧ w.copies e.2.ty = true
+
+private theorem CopyWhole.addLiteral {s : State T L} (whole : CopyWhole w s)
+    (literal : PrimitiveLiteral a ty c) (x : String) (value : T) :
+    CopyWhole w (s.addLocal x {ty := ty.core,content := .whole value}) := by
+  intro e mem
+  rcases List.mem_append.mp mem with old | added
+  · exact whole e old
+  · simp only [List.mem_singleton] at added
+    subst e
+    cases literal <;> exact ⟨value,rfl,rfl⟩
+
+private theorem plainClean [DecidableEq T] [DecidableEq L] (K : Logic T L) (w : World)
+    (quiet : PlainClosed w flow) (xs : List String)
+    (accepted : Build.Yields (clean (sourceRules K) w flow p xs) edge) : edge.cleanup = [] := by
+  induction xs generalizing edge with
+  | nil =>
+    change Work.Outcome.accept ⟨flow,[],flow⟩ = Work.Outcome.accept edge at accepted
+    cases accepted
+    rfl
+  | cons x xs ih =>
+    simp only [clean] at accepted
+    obtain ⟨a,checked,rest⟩ := Build.stage_accept accepted
+    cases a <;> try cases rest
+    case dropTarget result =>
+      cases result with
+      | none => exact ih rest
+      | some target =>
+        obtain ⟨recName,value,here,needDrop,_⟩ := dropAction_accepted K w flow x checked
+        obtain ⟨_,_,locals,_⟩ := List.lookup_eq_some_iff.mp here
+        have present : (x,{ty := (Ty.record recName).core,content := .whole value}) ∈ flow.locals := by
+          rw [locals]
+          simp
+        have isPlain := (quiet _ present).1
+        rw [needDrop] at isPlain
+        cases isPlain
+
+private theorem plainExit [DecidableEq T] [DecidableEq L] (K : Logic T L) (w : World)
+    (quiet : PlainClosed w flow) (accepted : Build.Yields (exits (sourceRules K) w p flow) cs) : cs = [] := by
+  obtain ⟨xs,_,rest⟩ := Build.stage_accept accepted
+  obtain ⟨edge,cleaned,chosen⟩ := Build.stage_accept rest
+  change Work.Outcome.accept edge.cleanup = Work.Outcome.accept cs at chosen
+  exact (Work.Outcome.accept.inj chosen).symm.trans (plainClean K w quiet xs cleaned)
+
+private theorem PrimitiveLiteral.rename (literal : PrimitiveLiteral a ty c) (rename : String → String) :
+    a.rename rename = a := by cases literal <;> rfl
+
+private theorem quietReturn [DecidableEq T] (K : Logic T L) (laws : LogicLaws K) (w : World)
+    {source : Context T L} {core : State T L} (related : Related names source core)
+    (quiet : PlainClosed w core) (noHolds : core.holds = [])
+    (evaluated : OperandOk K (declarations K w) before op ty.core value core) :
+    Checks K (declarations K w) (({params := [], result := ty} : Header).sig K) [] before (.ret op []) := by
+  obtain ⟨_,same,_⟩ := related.state
+  have locals := congrArg State.locals same
+  change core.locals = source.flow.locals at locals
+  have holds := congrArg State.holds same
+  change core.holds = source.flow.holds at holds
+  exact related.returnStep K laws w {params := [],result := ty} rfl evaluated
+    (by intro _ mem; cases mem) (by rw [← locals]; exact fun e mem _ => .plain (quiet e mem).1)
+    (by rw [← locals]; exact fun e mem => (quiet e mem).2)
+    (fun never => nomatch never) (holds.symm.trans noHolds)
+
+private theorem quietSavedReturn [DecidableEq T] (K : Logic T L) (laws : LogicLaws K) (w : World)
+    {source : Context T L} {core : State T L} (related : Related names source core)
+    (ty : Ty) (tmp : String) (fresh : core.fresh tmp) (quiet : PlainClosed w core)
+    (copy : w.copies (ty.core : CTy T L) = true) (plain : w.cleanup (ty.core : CTy T L) = false)
+    (noHolds : core.holds = []) (noKnown : core.known = []) (noPayloads : core.payloads = [])
+    (operand : OperandOk K (declarations K w) (core.addLocal tmp ⟨ty.core,.owned,.moved⟩)
+      op ty.core value (core.addLocal tmp ⟨ty.core,.owned,.moved⟩)) :
+    Checks K (declarations K w) (({params := [],result := ty} : Header).sig K) [] core
+      (.var tmp ty.core (.assign (.loc tmp) (.use op) (.ret (.copy (.loc tmp)) []))) := by
+  have step := related.bindStep K laws w "" tmp ty value fresh fresh noHolds noKnown noPayloads (.use operand)
+  apply step.2
+  exact quietReturn K laws w step.1 (quiet.addWhole plain tmp value) noHolds
+    (CoreStage.copyLocal K w _ tmp ty (lookupAdded _ fresh) copy noHolds)
+
+private theorem typedLocal (accepted : Build.Yields (typeAtom w env p (.localVar x)) ty) :
+    env.lookup x = some ty := by
+  simp only [typeAtom,atomType] at accepted
+  cases localType : env.lookup x with
+  | none => simp [localType,Build.Yields,Build.blocked,Work.result,Work.replay] at accepted
+  | some t =>
+    simp only [localType,Option.isNone_some,Bool.false_eq_true,↓reduceIte] at accepted
+    obtain ⟨_,checked,found⟩ := typeAnswer_accepted accepted
+    have selected := RuleSite.accepted_answer checked (rule := valuesPlace)
+      (part := "expression type") (value := t) (by simp [typingRules])
+      rfl rfl (by simp [valuesPlace,atomType,localType])
+    exact selected.symm.trans found
+
+private theorem literalBindingsBody [DecidableEq T] [DecidableEq L]
+    (K : Logic T L) (laws : LogicLaws K) (w : World) (result : Ty)
+    (fragment : LiteralBindings w result tree)
+    (typed : Build.Yields (tree.fold (typeNode implicit w result) p types) ())
+    {source : Context T L} {core : State T L}
+    (planned : SourceStage.BodyValid K (sourceRules K) w p names source tree plan)
+    (lowered : LoweringStage.BodyValid K {params := [],result} p live plan body)
+    (state : StraightState types names source core live (straightDeclarations body))
+    (quiet : PlainClosed w core) (whole : CopyWhole w core) :
+    Checks K (declarations K w) (({params := [],result} : Header).sig K) [] core body := by
+  induction fragment generalizing p types names plan body core source live with
+  | ret literal =>
+    have ok := literal.correct (T := T) (L := L) (typedReturnStep typed)
+    cases planned with
+    | result => cases literal
+    | ret selected clean shape =>
+      rw [literal.rename] at selected
+      cases literal.selected K selected
+      obtain ⟨_,same,_⟩ := state.related.state
+      have sameLocals := congrArg State.locals same
+      change core.locals = source.flow.locals at sameLocals
+      cases plainExit K w (fun e mem => quiet e (sameLocals.symm ▸ mem)) clean
+      cases shape
+      cases lowered with
+      | direct =>
+        exact quietReturn K laws w state.related quiet state.noHolds (.const ok)
+      | ret cleanup =>
+        cases cleanup
+        exact quietReturn K laws w state.related quiet state.noHolds (.const ok)
+      | saved operand fresh cleanup =>
+        cases cleanup
+        have tmpFresh := state.available _ (by simp [straightDeclarations]) fresh
+        exact quietSavedReturn K laws w state.related result _ tmpFresh quiet
+          (by cases literal <;> rfl) (by cases literal <;> rfl)
+          state.noHolds state.noKnown state.noPayloads (.const ok)
+  | @retLocal x =>
+    have typedArg := typedLocal (typedReturnStep typed)
+    obtain ⟨entry,located,ty⟩ := state.typesAgree x result typedArg
+    obtain ⟨_,same,_⟩ := state.related.state
+    let name := TypingCandidate.name names x
+    have coreHere : core.lookup name = some entry :=
+      (congrArg (fun s : State T L => s.lookup name) same).trans located
+    obtain ⟨_,_,locals,_⟩ := List.lookup_eq_some_iff.mp coreHere
+    have present : (name,entry) ∈ core.locals := by rw [locals]; simp
+    obtain ⟨value,content,copies⟩ := whole (name,entry) present
+    have plain := (quiet (name,entry) present).1
+    obtain ⟨_,mode,_⟩ := entry
+    cases ty
+    cases content
+    cases planned with
+    | ret selected cleanup shape =>
+      rcases CoreStage.selectedLocal K w source p name result located selected with
+        ⟨_,rfl⟩ | ⟨impossible,_,_⟩
+      · have sameLocals := congrArg State.locals same
+        change core.locals = source.flow.locals at sameLocals
+        cases plainExit K w (fun e mem => quiet e (sameLocals.symm ▸ mem)) cleanup
+        cases shape
+        cases lowered with
+        | direct =>
+          exact quietReturn K laws w state.related quiet state.noHolds
+            (CoreStage.copyLocal K w core name result coreHere copies state.noHolds)
+        | saved _ unused cleanup =>
+          cases cleanup
+          have fresh := state.available _ (by simp [straightDeclarations]) unused
+          exact quietSavedReturn K laws w state.related result _ fresh quiet copies plain
+            state.noHolds state.noKnown state.noPayloads
+            (CoreStage.copyLocal K w _ name result (lookupExtended _ coreHere) copies state.noHolds)
+      · simp [copies] at impossible
+  | bind literal _ ih =>
+    obtain ⟨_,argument,tailTyped⟩ := typedBindStep typed
+    cases literal.typed argument
+    have ok := literal.correct (T := T) (L := L) argument
+    cases planned with
+    | bindCall => cases literal
+    | bind selected _ continues =>
+      rw [literal.rename] at selected
+      cases literal.selected K selected
+      cases lowered with
+      | bind _ fresh rest =>
+        have localFresh := state.available _ (by simp [straightDeclarations]) fresh
+        have step := state.related.bindStep K laws w "" _ _ (K.const _)
+          localFresh localFresh state.noHolds state.noKnown state.noPayloads (.use (.const ok))
+        apply step.2
+        exact ih tailTyped continues rest
+          ((state.addLocal localFresh _ rfl).restrict (by intro _ mem; simp [straightDeclarations,mem]))
+          (quiet.addLiteral literal _ _) (whole.addLiteral literal _ _)
+  | @call f param argument k x declared _ ih =>
+    obtain ⟨h,calleeParam,calleeArgument,header,params,typedArg,_,_,_,restTyped⟩ := typedCallStep typed
+    cases Option.some.inj (header.symm.trans declared)
+    have sameTy := (List.cons.inj params).1
+    have agreedTy : types.lookup x = some argument :=
+      typedArg.trans (congrArg (fun q : String × Mode × Ty => some q.2.2) sameTy).symm
+    cases planned with
+    | call selected planned =>
+      obtain ⟨entry,located,ty⟩ := state.typesAgree x argument agreedTy
+      obtain ⟨_,same,_⟩ := state.related.state
+      have coreHere : core.lookup (TypingCandidate.name names x) = some entry :=
+        (congrArg (fun s : State T L => s.lookup (TypingCandidate.name names x)) same).trans located
+      obtain ⟨_,_,locals,_⟩ := List.lookup_eq_some_iff.mp coreHere
+      obtain ⟨value,content,copies⟩ := whole
+        (TypingCandidate.name names x,entry) (by rw [locals]; simp)
+      obtain ⟨_,mode,_⟩ := entry
+      cases ty
+      cases content
+      rcases CoreStage.selectedLocal K w source p _ argument located selected with
+        ⟨_,rfl⟩ | ⟨notCopy,_,_⟩
+      · cases lowered with
+        | @call _ _ _ tmp _ tail _ _ unused lowered =>
+          have fresh := state.available _ (by simp [unitCall,straightDeclarations]) unused
+          have callee : (declarations K w).sig (.fn f) [] =
+              some (({params := [(param,.val,argument)]} : Header).sig K) := by
+            simp [declarations,List.lookup_append,declared]
+          have framed := lookupExtended (y := tmp) ⟨.tuple [],.owned,.moved⟩ coreHere
+          have op := CoreStage.copyLocal K w _ _ argument framed copies state.noHolds
+          obtain ⟨ghost,ghostFresh,apart,returned,step⟩ := state.related.ignoredCallFreshStep
+            K laws w f param tmp argument callee op fresh fresh state.noHolds state.noHolds
+            state.noKnown state.noPayloads (p ++ ".next") .done tail
+          apply step
+          refine ih restTyped planned lowered ?_ quiet whole
+          have smaller := state.restrict (later := straightDeclarations tail) (by
+            intro n mem
+            simp [unitCall,straightDeclarations,mem])
+          exact smaller.addHidden ghostFresh (by simpa [straightFacts] using apart) (K.snap (.tuple []))
+      · simp [copies] at notCopy
+
+/-- Agreement for literal bindings and unit calls ending in a literal or
+local return. Candidate names, including a saved return slot, are free. -/
+theorem literalBindingsAgreement [DecidableEq T] [DecidableEq L]
+    (K : Logic T L) (laws : LogicLaws K) (w : World) (raw : Tree)
+    (fragment : LiteralBindings w result typedTree)
+    (typing : TypingStage.Valid ⟨w,{params := [],result},raw⟩ typedTree)
+    (source : SourceStage.Valid K ⟨w,{params := [],result},typedTree⟩ plan)
+    (lowered : LoweringStage.Valid K {params := [],result} plan body) :
+    CoreStage.Valid K w {params := [],result} body := by
+  obtain ⟨_,_,typed⟩ := Build.stage_accept typing.2
+  obtain ⟨_,_,checked⟩ := Build.stage_accept typed
+  apply (coreAtEntry K w _ body).mpr
+  exact literalBindingsBody K laws w result fragment checked source lowered
+    (StraightState.atEntry K _ _) (by intro _ impossible; cases impossible)
+    (by intro _ impossible; cases impossible)
+
+/-- The one-return case of the literal binding agreement theorem. -/
+theorem literalAgreement [DecidableEq T] [DecidableEq L] (K : Logic T L)
     (laws : LogicLaws K) (w : World) (raw : Tree) (literal : PrimitiveLiteral atom primitive constant)
-    {plan : Plan T L} {body : Stmt T L}
     (typing : TypingStage.Valid ⟨w,{params := [], result := primitive},raw⟩ (.ret atom))
     (source : SourceStage.Valid K ⟨w,{params := [], result := primitive},.ret atom⟩ plan)
     (lowered : LoweringStage.Valid K {params := [], result := primitive} plan body) :
-    CoreStage.Valid K w {params := [], result := primitive} body := by
-  let h : Header := {params := [],result := primitive}
-  let v : Selected T L := ⟨primitive.core,.const constant,K.const constant,initial K h,none⟩
-  have ok := literal.correct (T := T) (L := L) (typedReturnAtEntry typing)
-  unfold SourceStage.Valid SourceStage.ValidWith at source
-  cases source with
-  | ret picked cleanup shape =>
-    have unchanged : atom.rename (TypingCandidate.name []) = atom := by
-      cases literal <;> rfl
-    change Build.Yields
-      (select K (sourceRules K) w {flow := initial K h} "body" (atom.rename (TypingCandidate.name []))) _
-      at picked
-    rw [unchanged] at picked
-    have chosen := literal.selected K picked
-    cases chosen
-    have noCleanup : Build.Yields (exits (sourceRules K) w "body" v.after) [] := rfl
-    have empty := Work.Outcome.accept.inj (cleanup.symm.trans noCleanup)
-    cases empty
-    cases shape
-    unfold LoweringStage.Valid at lowered
-    cases lowered with
-    | direct _ => exact CoreStage.constantReturn K laws w primitive constant ok
-    | ret cleanup =>
-      cases cleanup
-      exact CoreStage.constantReturn K laws w primitive constant ok
-    | saved _ _ cleanup =>
-      cases cleanup
-      exact savedLiteralReturn K laws w primitive constant _ ok
-  | result => cases literal
+    CoreStage.Valid K w {params := [], result := primitive} body :=
+  literalBindingsAgreement K laws w raw (.ret literal) typing source lowered
 
 end Reference.Shared
