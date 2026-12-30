@@ -1,0 +1,17 @@
+{
+  "question": "May an enum use a value that no variant of a union has?",
+  "spec": [
+    "layout.spare"
+  ],
+  "rfc": "0212",
+  "issue": "issues/spare-values.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use foundation::mem::layout_size;\n\nunion Slot { Empty, Full(bool) }\n\nlogic fn same() -> @(layout_size<Option<Slot>>() === 1) { _ }\n\nfn main() -> u32 { 0 }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "cannot prove"
+  }
+}

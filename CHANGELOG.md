@@ -12,6 +12,14 @@ only the current rules; the history lives here.
 - The core follows what a program names, and refuses a constant or a size that needs itself (`core.check.const.order`).
 - That order now also follows the types that a trait value hides (`const.eval.order`).
 
+### Spare values, small tags and the order of fields (RFC 0212, accepted)
+
+- An enum without a `repr` stores no tag where its largest variant has values to spare (`layout.enum.spare`), so `Option<bool>` takes
+  1 byte and `Option<NonZero<u32>>` takes 4. RFC 0112 allowed that for a single pointer only, and RFC 0111 said that an `Option` keeps its tag.
+- A tag has 1 byte, and more only for more than 256 variants or where it costs nothing (`layout.enum`). It had 4.
+- A struct can declare spare values with `#[spare(..)]`, and the compiler proves them (`layout.spare.declare`).
+- Fields without a fixed layout stand in the order that takes least space, as in Rust (`layout.order`).
+
 ### Const parameters of any plain type in the core (RFC 0211, accepted)
 
 - A const argument in the core is a finished value of the parameter's type, such as `true`, `'x'` or a text, or a const parameter
