@@ -1,0 +1,7 @@
+// Source: litmus/type-numeric/statement-result.accept.prvb
+//~ question: Does `let _ =` discard an ordinary result?
+//~ spec: ops.statement.value
+//~ rfc: 0005
+
+fn f(b: bool) { let _ = if b { 1u32 } else { 2u32 }; let x = 0u32; }
+//~ run: f(true) => ()

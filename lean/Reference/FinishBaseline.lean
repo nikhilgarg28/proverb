@@ -26,46 +26,46 @@ witness unconditional from fixture% "finish/ok.prvb" replacing "if c { consume(r
 witness beforeMove from fixture% "finish/ok.prvb" replacing "if c { consume(r); }" with "let n = r.n; if c { consume(r); }"
     expect none
 
--- Existing litmus files. An expected gap is distinct from a rejection.
-witness tooWide from fixture% "../../litmus/core-semantics/integer-out-of-range.reject.prvb"
+-- Fixed copies of litmus programs. Shared verdicts also run the live litmus corpus.
+witness tooWide from fixture% "finish/baseline/core-semantics/integer-out-of-range.reject.prvb"
     expect (some (.reject "types.literal.range"))
-witness boundaries from fixture% "../../litmus/core-semantics/typed-integer-boundaries.accept.prvb"
+witness boundaries from fixture% "finish/baseline/core-semantics/typed-integer-boundaries.accept.prvb"
     expect none
-witness plainRead from fixture% "../../litmus/core-semantics/plain-join-read.reject.prvb"
+witness plainRead from fixture% "finish/baseline/core-semantics/plain-join-read.reject.prvb"
     expect (some (.reject "values.open.join"))
-witness plainUnused from fixture% "../../litmus/core-semantics/plain-join-unused.accept.prvb"
+witness plainUnused from fixture% "finish/baseline/core-semantics/plain-join-unused.accept.prvb"
     expect none
-witness missingField from fixture% "../../litmus/core-semantics/incomplete-whole.reject.prvb"
+witness missingField from fixture% "finish/baseline/core-semantics/incomplete-whole.reject.prvb"
     expect (some (.reject "types.struct.literal"))
-witness aggregate from fixture% "../../litmus/core-semantics/complete-whole.accept.prvb"
+witness aggregate from fixture% "finish/baseline/core-semantics/complete-whole.accept.prvb"
     expect (some (.gap "aggregate packing"))
-witness pointerWidth from fixture% "../../litmus/type-numeric/target-type-identity.reject.prvb"
+witness pointerWidth from fixture% "finish/baseline/type-numeric/target-type-identity.reject.prvb"
     expect (some (.reject "types.primitive"))
-witness nonTail from fixture% "../../litmus/type-numeric/statement-result.reject.prvb"
+witness nonTail from fixture% "finish/baseline/type-numeric/statement-result.reject.prvb"
     expect (some (.reject "ops.statement.result"))
-witness discardIf from fixture% "../../litmus/type-numeric/statement-result.accept.prvb"
+witness discardIf from fixture% "finish/baseline/type-numeric/statement-result.accept.prvb"
     expect (some (.gap "discarded conditional result"))
-witness ignored from fixture% "../../litmus/ops-statement/ignored-variable.reject.prvb"
+witness ignored from fixture% "finish/baseline/ops-statement/ignored-variable.reject.prvb"
     expect (some (.reject "ops.statement.value"))
-witness laterBinding from fixture% "../../litmus/name-binding/let-later.reject.prvb"
+witness laterBinding from fixture% "finish/baseline/name-binding/let-later.reject.prvb"
     expect (some (.gap "mod.names.lookup"))
-witness minusZero from fixture% "../../litmus/type-numeric/unsigned-negation.reject.prvb"
+witness minusZero from fixture% "finish/baseline/type-numeric/unsigned-negation.reject.prvb"
     expect (some (.reject "ops.int.neg"))
-witness shadow from fixture% "../../litmus/name-binding/nearest-value.accept.prvb"
+witness shadow from fixture% "finish/baseline/name-binding/nearest-value.accept.prvb"
     expect none
-witness inferred from fixture% "../../litmus/types-primitive/number-fixed-by-use.accept.prvb"
+witness inferred from fixture% "finish/baseline/types-primitive/number-fixed-by-use.accept.prvb"
     expect none
-witness beforeAssign from fixture% "../../litmus/values-local/read-before-assigned.reject.prvb"
+witness beforeAssign from fixture% "finish/baseline/values-local/read-before-assigned.reject.prvb"
     expect (some (.gap "deferred initialization"))
-witness twice from fixture% "../../litmus/values-local/assigned-twice.reject.prvb"
+witness twice from fixture% "finish/baseline/values-local/assigned-twice.reject.prvb"
     expect (some (.gap "deferred initialization"))
-witness assigned from fixture% "../../litmus/values-local/assigned-later.accept.prvb"
+witness assigned from fixture% "finish/baseline/values-local/assigned-later.accept.prvb"
     expect (some (.gap "deferred initialization"))
-witness arrayMove from fixture% "../../litmus/values-element/move-out-of-element.reject.prvb"
+witness arrayMove from fixture% "finish/baseline/values-element/move-out-of-element.reject.prvb"
     expect (some (.reject "values.element.move"))
-witness dropField from fixture% "../../litmus/values-open/drop-type-field-moved.reject.prvb"
+witness dropField from fixture% "finish/baseline/values-open/drop-type-field-moved.reject.prvb"
     expect (some (.reject "values.open.owned"))
-witness identity from fixture% "../../litmus/logic-facts/helper-identity-statement-proofs.accept.prvb"
+witness identity from fixture% "finish/baseline/logic-facts/helper-identity-statement-proofs.accept.prvb"
     expect none
 
 def baseline := [original, missingApart, afterMove, symmetric, reversed, missingBound,
