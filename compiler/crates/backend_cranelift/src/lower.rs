@@ -985,6 +985,7 @@ impl Lower<'_, '_> {
         args.iter()
             .map(|a| match a {
                 Arg::Value(o) => self.operand(o),
+                Arg::Moved(p) => self.operand(&Operand::Read(p.clone())),
                 Arg::Shared(p) | Arg::Mutable(p) => {
                     let (value, ty) = self.place(p);
                     Value { ty, value }
@@ -1252,6 +1253,7 @@ impl Lower<'_, '_> {
                     .iter()
                     .map(|a| match a {
                         Arg::Value(o) => self.operand(o),
+                        Arg::Moved(p) => self.operand(&Operand::Read(p.clone())),
                         Arg::Shared(p) | Arg::Mutable(p) => {
                             let (value, ty) = self.place(p);
                             Value { ty, value }
