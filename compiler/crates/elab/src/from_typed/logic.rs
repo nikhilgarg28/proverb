@@ -13629,7 +13629,7 @@ fn scalar_model(ty: &c::TmTree, model: &c::TmTree, at: c::TmTree) -> Option<c::T
 mod model_tests {
     use super::{declarable_models, t_};
     use crate::from_typed::LogicalAdt;
-    use std::collections::BTreeSet;
+    use std::collections::{BTreeMap, BTreeSet};
 
     /// A model is declared unless it reaches a cycle or an omitted model,
     /// whether the omitted one is among the models or not.

@@ -123,6 +123,7 @@ fn misfit(value: &ConstValue, of: Ty) -> Misfit {
             }
             ConstValue::Repeat(_, None) => "an array".into(),
             ConstValue::Text(_) => "a `str`".into(),
+            ConstValue::Proof => "a proof".into(),
             ConstValue::Placed(..) | ConstValue::Static(..) => "a `Static`".into(),
             ConstValue::Struct(_) | ConstValue::Variant(..) => return Misfit::Open,
         },
