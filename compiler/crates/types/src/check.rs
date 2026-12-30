@@ -1524,7 +1524,7 @@ fn impl_scope(cx: &Cx<'_>, id: ImplId, name: String, node: u32, name_span: Span,
         vis: Vis::File,
         visibility_file: imp.file,
         generics: imp.generics.clone(),
-        logical_tys: Vec::new(),
+        generic_tys: Vec::new(),
         receiver: None,
         written_receiver: None,
         params: Vec::new(),
@@ -1624,7 +1624,7 @@ fn item_scope(item: &proverb_resolve::Item, ret: Ty) -> FnSig {
         vis: Vis::File,
         visibility_file: item.file,
         generics: Vec::new(),
-        logical_tys: Vec::new(),
+        generic_tys: Vec::new(),
         receiver: None,
         written_receiver: None,
         params: Vec::new(),
@@ -2845,6 +2845,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 .get(&decl)
                 .map_or_else(|| "a logical index".into(), |local| local.name.clone()),
             Kind::Numeral(n) => n.to_string(),
+            Kind::Value(of, form, parts) => crate::values::show(self.tys.view(), of, form, parts),
             Kind::Constant(id) => self.cx.reader.item(id).name.clone(),
             Kind::LocalTerm(decl) => self
                 .locals
@@ -9566,11 +9567,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         );
                         return self.error_ty();
                     }
-                    if generic.is_some_and(|g| g.kind == GenericKind::Const) {
-                        return match self.const_parameter_type(l.decl) {
-                            Some(path) => self.lower(path),
-                            None => self.unknown(),
-                        };
+                    if let Some(g) = generic.filter(|g| g.kind == GenericKind::Const) {
+                        let (g, file) = (g.clone(), self.file);
+                        return self.type_lowerer().const_type(file, &g);
                     }
                     // a logical parameter is a value of the type it is
                     // declared with, `p: Prop`
@@ -9942,31 +9941,18 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
-    /// The type a const parameter is declared with.
-    fn const_parameter_type(&self, decl: u32) -> Option<Node<'r>> {
-        (0..decl)
-            .rev()
-            .map(|i| self.cx.reader.node(self.file, i))
-            .find(|p| p.kind() == K::ConstParam)?
-            .child(K::PathType)
-    }
-
     /// The runtime shape can determine an opaque index in the same
     /// unification pass that determines its ordinary type arguments.
     fn instantiate(&mut self, f: &FnSig) -> Vec<Ty> {
         f.generics
             .iter()
-            .map(|g| {
+            .map(|_| {
                 // a logical parameter's argument is inferred as a type's
                 // is (`types.param.index`); one nothing fixes is left to
                 // elaboration
-                if g.kind != GenericKind::Const || g.counts {
-                    let v = self.fresh(VarKind::Any);
-                    self.vars.last_mut().unwrap().model = f.logic;
-                    v
-                } else {
-                    self.unknown()
-                }
+                let v = self.fresh(VarKind::Any);
+                self.vars.last_mut().unwrap().model = f.logic;
+                v
             })
             .collect()
     }
@@ -10041,11 +10027,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     self.type_lowerer()
                         .index_argument_with_binding(name, expected, binding)
                 };
-            } else if f.generics[offset + i].counts {
-                for ty in crate::constants::measured(&self.cx.reader, self.file, given) {
-                    self.lower(ty);
-                }
-                arguments[offset + i] = self.const_argument(given);
+            } else if f.generics[offset + i].kind == GenericKind::Const {
+                let parameter = &f.generics[offset + i];
+                arguments[offset + i] = self.type_lowerer().argument_of(parameter, f.file, given);
             } else if f.generics[offset + i].kind == GenericKind::Type {
                 arguments[offset + i] = if is_type_node(given.kind()) {
                     if let Some(error) = f.generics[offset + i].logical_argument_error(
@@ -10094,7 +10078,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 continue;
             }
             if given.kind() != K::Hole
-                && let Some(Some(ty)) = f.logical_tys.get(offset + i)
+                && f.generics[offset + i].kind != GenericKind::Const
+                && let Some(Some(ty)) = f.generic_tys.get(offset + i)
             {
                 let ty = self.tys.subst(*ty, &arguments);
                 let ty = self.zonk(ty);
@@ -10134,7 +10119,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
     ) {
         for i in f.inherited_generics + written.unwrap_or(0)..f.generics.len() {
             let p = &f.generics[i];
-            if p.kind != GenericKind::Type && !p.counts && p.opaque_index.is_none() {
+            if p.kind == GenericKind::Logical && p.opaque_index.is_none() {
                 continue;
             }
             if self.determined(f, i) && (p.default.is_none() || p.in_contract) {
@@ -10146,7 +10131,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             // expected type may give a const argument
             // (`types.arg.const.infer`).
             if p.in_contract
-                && !p.counts
+                && p.kind != GenericKind::Const
                 && p.default.is_none()
                 && written.is_none()
                 && Self::fixes(&self.tys, f.ret, i as u32)
@@ -10967,7 +10952,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .checked_sub(2)
             .and_then(|i| segments[i].child(K::GenericArgs));
         let mut args = match written {
-            Some(_) => self.type_lowerer().generic_arguments(written, &[]),
+            Some(_) => {
+                let file = self.file;
+                self.type_lowerer().generic_arguments(written, &[], file)
+            }
             None => Vec::new(),
         };
         args.truncate(s.params());
@@ -11096,6 +11084,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             | Kind::Nat
             | Kind::LogicInt
             | Kind::Numeral(_)
+            | Kind::Value(..)
             | Kind::Never => true,
             Kind::Tuple(l) | Kind::Adt(_, l) | Kind::Std(_, l) => (0..self.tys.len(l)).all(|i| {
                 let e = self.tys.at(l, i);
@@ -12049,7 +12038,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// The declared type of `f`'s logical parameter `i` is the type of the
     /// term `at` found for it, which fixes the type parameters in it.
     fn unify_logical_type(&mut self, f: &FnSig, i: usize, at: Node<'r>, targs: &[Ty]) {
-        if let (Some(Some(lt)), Some(ty)) = (f.logical_tys.get(i), self.term_type(at)) {
+        if let (Some(Some(lt)), Some(ty)) = (f.generic_tys.get(i), self.term_type(at)) {
             let lt = self.tys.subst(*lt, targs);
             self.unify(lt, ty);
         }
@@ -12340,7 +12329,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .generics
             .iter()
             .position(|g| g.decl == l.decl && g.kind == GenericKind::Logical)?;
-        self.f.logical_tys.get(i).copied().flatten()
+        self.f.generic_tys.get(i).copied().flatten()
     }
 
     /// Matches `due`, in `f`'s file, against `stated`, in this one
@@ -14446,6 +14435,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             | Kind::KeyPart(..)
             | Kind::LocalIndex(..)
             | Kind::Numeral(_)
+            | Kind::Value(..)
             | Kind::Constant(_)
             | Kind::ValueParam(_)
             | Kind::FieldParam(_)
@@ -15483,6 +15473,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     in_contract: false,
                     closed: false,
                     counts: false,
+                    of: None,
                 });
                 let Some(entries) = entries else { continue };
                 for e in self.tys.list(entries).to_vec() {
@@ -16728,6 +16719,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 in_contract: false,
                 closed: false,
                 counts: false,
+                of: None,
             });
             self.opened.push(Opened {
                 index: first + i as u32,

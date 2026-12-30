@@ -248,6 +248,7 @@ impl<'a, F: Fn(&str) -> Seen> Walk<'a, F> {
             | t::Ty::Str
             | t::Ty::Never
             | t::Ty::Const(_)
+            | t::Ty::Value { .. }
             | t::Ty::Closure(_)
             | t::Ty::Nat
             | t::Ty::IntLogic

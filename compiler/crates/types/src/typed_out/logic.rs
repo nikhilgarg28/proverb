@@ -1557,10 +1557,14 @@ impl<'a> Emit<'a> {
         Some(super::param_name(self.generics, i))
     }
 
-    /// The const parameter declared at `decl`, read at `node` in logical
-    /// code: its number (`types.param.const.value`).
+    /// The const parameter declared at `decl`, a `usize`, read at `node` in
+    /// logical code: its number (`types.param.const.value`). One of another
+    /// type is read as any run-time value is.
     pub(super) fn const_term(&mut self, node: u32, decl: u32) -> Option<t::Expr> {
         let name = self.const_name(decl)?;
+        if !self.generics.iter().any(|g| g.decl == decl && g.counts) {
+            return None;
+        }
         Some(t::Expr {
             node: t::NodeId(node),
             ty: self.intern(t::Ty::Nat),

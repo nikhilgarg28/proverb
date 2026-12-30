@@ -202,6 +202,9 @@ pub struct TyParam {
     /// (`types.param.const`). It has no bounds and no class of its own.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub r#const: bool,
+    /// The type of a const parameter that is not a `usize`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub of: Option<TyId>,
 }
 
 /// `Trait<T..>` as a bound or an implemented trait.
@@ -1662,6 +1665,12 @@ pub enum Ty {
     /// arguments of a declaration where it has a const parameter. It is the
     /// type of nothing.
     Const(LenKey),
+    /// An argument for a const parameter of another type than `usize`, the
+    /// type `ty`. It is the type of nothing either.
+    Value {
+        ty: TyId,
+        arg: ValueKey,
+    },
     /// `<args[0] as Trait<args[1..]>>::Name`. An associated type with
     /// logical parameters (`A::Bound<{P}>`) has its index terms, outside
     /// type identity; at a call they are the callee's, read from its
@@ -1739,6 +1748,38 @@ pub enum IntTy {
 pub enum LenKey {
     Lit(u64),
     Param(String),
+}
+
+/// A const argument that is not a `usize`, as part of a type's identity: a
+/// value, or a const parameter by the name its `TyParam` has.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ValueKey {
+    Data(Data),
+    Param(String),
+}
+
+/// A value that stands in a type, of the type it is given with. Equal values
+/// are written alike (`types.arg.const.same`): an array of elements that are
+/// all the same is `Repeated`, and a handle has the value that it leads to.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Data {
+    /// Decimal digits, as in [`Lit`].
+    Int(String),
+    Bool(bool),
+    Char(u32),
+    /// what a handle to a `str` leads to
+    Str(String),
+    Tuple(Vec<Data>),
+    Array(Vec<Data>),
+    Repeated(Box<Data>),
+    Handle(Box<Data>),
+    /// A handle to a slice, with the length of the array it leads to.
+    Slice {
+        len: u64,
+        data: Box<Data>,
+    },
 }
 
 /// A proof or a nonempty tuple consisting entirely of proofs has no

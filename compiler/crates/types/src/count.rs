@@ -5,7 +5,7 @@
 use crate::arithmetic::{self, Stop};
 use crate::codes;
 use crate::constants::{self, ConstCx, NoValue, Query, Spot};
-use crate::items::{Generic, GenericKind, last_segment, std_name};
+use crate::items::{Generic, last_segment, std_name};
 use crate::ty::{IntTy, Kind};
 use proverb_resolve::names::Standing;
 use proverb_resolve::{Def, FileId, ItemKind, LocalKind};
@@ -59,13 +59,7 @@ pub(crate) fn read(
     n: Node<'_>,
 ) -> Result<Count, NoCount> {
     let only = sole(n);
-    if matches!(only.kind(), K::PathType | K::PathExpr)
-        && let Some(Def::Local(l)) =
-            last_segment(only).and_then(|last| cx.reader.def(file, last.index()))
-        && let Some(i) = scope
-            .iter()
-            .position(|g| g.decl == l.decl && g.kind == GenericKind::Const)
-    {
+    if let Some(i) = crate::values::parameter(cx, scope, file, n) {
         return if scope[i].counts {
             Ok(Count::Param(i as u32))
         } else {
@@ -73,6 +67,42 @@ pub(crate) fn read(
         };
     }
     (Evaluator { cx, file }.value(only)).map(Count::Number)
+}
+
+impl ConstCx<'_, '_> {
+    /// Why the const argument `n` of the file `own` has no value.
+    pub(crate) fn why(self, own: FileId, n: Node<'_>, why: NoValue) -> NoCount {
+        let within = |file: FileId, at: Span| {
+            file == own && n.span().start <= at.start && at.end <= n.span().end
+        };
+        match why {
+            NoValue::Stops(file, d) | NoValue::NotConstant(file, d)
+                if within(file, d.primary.span) =>
+            {
+                NoCount::Wrong(d)
+            }
+            // a circle without a constant, at the type in it that is
+            // declared first
+            NoValue::Circle(path) if path.iter().all(|s| matches!(s, Spot::Size(_))) => {
+                match constants::circle(self.reader, &path) {
+                    Some((file, d)) if self.declares(own, file, d.primary.span, n) => {
+                        NoCount::Wrong(Box::new(d))
+                    }
+                    _ => NoCount::Open,
+                }
+            }
+            // what is wrong with a constant is reported at its declaration
+            _ => NoCount::Open,
+        }
+    }
+
+    /// Whether `n` is written in the declaration of the type whose name is
+    /// at `name` in `file`.
+    fn declares(self, own: FileId, file: FileId, name: Span, n: Node<'_>) -> bool {
+        file == own
+            && std::iter::successors(n.parent(), |n| n.parent())
+                .any(|decl| decl.child(K::Ident).is_some_and(|n| n.span() == name))
+    }
 }
 
 struct Evaluator<'a, 'r> {
@@ -208,38 +238,8 @@ impl Evaluator<'_, '_> {
         }
     }
 
-    /// Why `n` stands for no number.
     fn why(&self, n: Node<'_>, why: NoValue) -> NoCount {
-        let within = |file: FileId, at: Span| {
-            file == self.file && n.span().start <= at.start && at.end <= n.span().end
-        };
-        match why {
-            NoValue::Stops(file, d) | NoValue::NotConstant(file, d)
-                if within(file, d.primary.span) =>
-            {
-                NoCount::Wrong(d)
-            }
-            // a circle without a constant, at the type in it that is
-            // declared first
-            NoValue::Circle(path) if path.iter().all(|s| matches!(s, Spot::Size(_))) => {
-                match constants::circle(self.cx.reader, &path) {
-                    Some((file, d)) if self.declares(file, d.primary.span, n) => {
-                        NoCount::Wrong(Box::new(d))
-                    }
-                    _ => NoCount::Open,
-                }
-            }
-            // what is wrong with a constant is reported at its declaration
-            _ => NoCount::Open,
-        }
-    }
-
-    /// Whether `n` is written in the declaration of the type whose name is
-    /// at `name` in `file`.
-    fn declares(&self, file: FileId, name: Span, n: Node<'_>) -> bool {
-        file == self.file
-            && std::iter::successors(n.parent(), |n| n.parent())
-                .any(|decl| decl.child(K::Ident).is_some_and(|n| n.span() == name))
+        self.cx.why(self.file, n, why)
     }
 
     /// An integer operator on two constant expressions. The result is what

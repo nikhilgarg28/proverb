@@ -16,6 +16,7 @@ mod coherence;
 mod constants;
 mod count;
 mod defaults;
+mod values;
 mod dropping;
 mod exposure;
 mod finite;
@@ -3200,7 +3201,7 @@ fn const_arguments(store: &impl Store, sigs: &Sigs, ty: Ty, out: &mut Vec<Ty>) {
             let generics = sigs.adts.get(&id).map_or(&[][..], |a| &a.generics);
             for i in 0..store.len(l) {
                 match generics.get(i) {
-                    Some(g) if g.counts => out.push(store.at(l, i)),
+                    Some(g) if g.kind == GenericKind::Const => out.push(store.at(l, i)),
                     _ => const_arguments(store, sigs, store.at(l, i), out),
                 }
             }
@@ -3261,6 +3262,14 @@ fn const_heads(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
                         "an implementation cannot be for one value of a const parameter"
                             .to_string(),
                         format!("this names the number {n}"),
+                    ),
+                    Kind::Value(of, form, parts) => (
+                        "an implementation cannot be for one value of a const parameter"
+                            .to_string(),
+                        format!(
+                            "this names the value {}",
+                            values::show(sigs.interner.view(), of, form, parts)
+                        ),
                     ),
                     Kind::Param(i) if seen.contains(&a) => {
                         let name = imp.generics.get(i as usize).map_or("_", |g| &g.name);
@@ -3768,6 +3777,7 @@ pub(crate) fn show_in(
             .get(p as usize)
             .map_or_else(|| "_".to_string(), |g| g.name.clone()),
         Kind::Numeral(n) => n.to_string(),
+        Kind::Value(of, form, parts) => values::show(i.view(), of, form, parts),
         Kind::Constant(id) => reader.item(id).name.clone(),
         // `<X as Tr<B..>>::N`
         Kind::Associated(tr, member, l, own) => {

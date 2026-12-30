@@ -246,7 +246,7 @@ impl Env {
             Declared::Snapshot(_) => (snaps::owner(name))
                 .and_then(|owner| self.core_params(owner))
                 .is_some_and(|(types, _)| types.iter().any(|p| !p.r#const && p.name == *x)),
-            Declared::Logical(d) => !d.numbers.contains(x),
+            Declared::Logical(d) => !d.consts.contains_key(x),
         };
         if !is_type || asked.iter().any(|(n, j)| n == name && *j == i) {
             return false;

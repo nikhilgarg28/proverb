@@ -80,6 +80,10 @@ pub struct Generic {
     /// (`types.arg.const`)
     #[serde(default)]
     pub counts: bool,
+    /// `const B: bool`: the type of a const parameter that is not `usize`,
+    /// a node of the declaring file (`types.param.const`)
+    #[serde(default)]
+    pub of: Option<u32>,
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -168,7 +172,7 @@ pub struct AdtSig {
     /// (`n: Nat`, `stake: C`), by position; `None` for the others
     /// (`types.param.index`).
     #[serde(default)]
-    pub logical_tys: Vec<Option<Ty>>,
+    pub generic_tys: Vec<Option<Ty>>,
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -354,7 +358,7 @@ pub struct FnSig {
     /// The type each logical parameter in `generics` is a value of, its
     /// first bound (`p: Prop`), in the same order; `None` for others.
     #[serde(default)]
-    pub logical_tys: Vec<Option<Ty>>,
+    pub generic_tys: Vec<Option<Ty>>,
     /// `self`, `&self` or `&mut self`, and the share of `self`
     pub receiver: Option<(Mode, u32)>,
     /// The argument in an explicit `self: T` receiver. The method owner stays `Self`.
@@ -591,7 +595,7 @@ pub struct ImplSig {
     /// Each generic's type where it is a logical parameter that is not an
     /// opaque index (`impl<C, prior: Asset<C>> ..`), as for a function.
     #[serde(default)]
-    pub logical_tys: Vec<Option<Ty>>,
+    pub generic_tys: Vec<Option<Ty>>,
     pub bounds: Vec<TraitApplication>,
     /// what the bounds' bindings fix, `T: Tr<N = U>`
     #[serde(default)]
@@ -2093,13 +2097,16 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
     }
 
     fn args(&mut self, path: Node<'r>) -> Vec<Ty> {
-        self.generic_arguments(last_args(path), &[])
+        self.generic_arguments(last_args(path), &[], self.file)
     }
 
+    /// The arguments `written` for the parameters of a declaration of
+    /// `file`.
     pub(crate) fn generic_arguments(
         &mut self,
         written: Option<Node<'r>>,
         parameters: &[Generic],
+        file: FileId,
     ) -> Vec<Ty> {
         match written {
             Some(args) => args
@@ -2116,11 +2123,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                             return self.logical_argument(arg);
                         }
                         if p.kind == GenericKind::Const {
-                            return if p.counts {
-                                self.const_argument(arg)
-                            } else {
-                                self.unknown()
-                            };
+                            return self.argument_of(p, file, arg);
                         }
                         if let Some(error) = p.logical_argument_error(self.reader, self.file, arg) {
                             return self.error(error);
@@ -2135,6 +2138,102 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 })
                 .collect(),
             None => Vec::new(),
+        }
+    }
+
+    /// What `read` reads in another declaration, of `file` and with the
+    /// parameters `generics`. That declaration's errors are its own.
+    fn declared_in(
+        &mut self,
+        file: FileId,
+        generics: &[Generic],
+        self_ty: Option<Ty>,
+        read: impl FnOnce(&mut Lower<'_, 'r, S>) -> Ty,
+    ) -> Ty {
+        let mut inner = Lower {
+            heads: self.heads,
+            reader: self.reader,
+            target: self.target,
+            interner: &mut *self.interner,
+            file,
+            generics,
+            scoped_indices: None,
+            value_params: Vec::new(),
+            body_locals: false,
+            field_params: Vec::new(),
+            components: Vec::new(),
+            own_indices: Vec::new(),
+            keep_own_indices: false,
+            self_ty,
+            diags: &mut Vec::new(),
+            aliases: self.aliases,
+            expanding: std::mem::take(&mut self.expanding),
+            binders: Vec::new(),
+            extra_bounds: &[],
+            trait_context: None,
+            short_queries: vec![],
+            filled: None,
+            equalities: Vec::new(),
+        };
+        let ty = read(&mut inner);
+        self.expanding = inner.expanding;
+        ty
+    }
+
+    /// The type that the const parameter `p` of `file` is declared with.
+    pub(crate) fn const_type(&mut self, file: FileId, p: &Generic) -> Ty {
+        if p.counts {
+            return self.mk(Kind::Int(IntTy::Usize));
+        }
+        match p.of {
+            Some(of) => {
+                let of = self.reader.node(file, of);
+                self.declared_in(file, &[], None, |inner| inner.ty(of))
+            }
+            None => self.unknown(),
+        }
+    }
+
+    /// The argument `arg` for the const parameter `p` of `file`
+    /// (`types.arg.const`).
+    pub(crate) fn argument_of(&mut self, p: &Generic, file: FileId, arg: Node<'r>) -> Ty {
+        if p.counts {
+            return self.const_argument(arg);
+        }
+        for ty in crate::constants::measured(self.reader, self.file, arg) {
+            self.ty(ty);
+        }
+        let of = self.const_type(file, p);
+        if matches!(self.interner.kind(of), Kind::Unknown | Kind::Error) {
+            return self.unknown();
+        }
+        let cx = self.const_cx();
+        if let Some(i) = crate::values::parameter(cx, self.generics, self.file, arg) {
+            let own = self.const_type(self.file, &self.generics[i].clone());
+            if own == of || self.interner.kind(own) == Kind::Unknown {
+                return self.mk(Kind::Param(i as u32));
+            }
+            let [want, found] = [of, own].map(|t| crate::show_in(self.reader, &*self.interner, &[], t));
+            return self.error(Diagnostic::new(
+                codes::MISMATCH,
+                format!("expected `{want}`, found `{found}`"),
+                arg.span(),
+                format!("this is `{found}`"),
+            ));
+        }
+        match crate::values::read(cx, self.interner, self.file, arg, of) {
+            Ok(value) => value,
+            Err(NoCount::Wrong(d)) => self.error(*d),
+            Err(NoCount::Open) => self.unknown(),
+        }
+    }
+
+    fn const_cx(&self) -> crate::constants::ConstCx<'a, 'r> {
+        crate::constants::ConstCx {
+            reader: self.reader,
+            target: self.target,
+            heads: self.heads,
+            signature: !self.body_locals,
         }
     }
 
@@ -2169,41 +2268,16 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 continue;
             };
             let default = self.reader.node(file, node);
-            // the default's own errors are reported at its declaration
-            let mut scratch = Vec::new();
             let self_param = receiver.map(|_| self.interner.mk(Kind::Param(0)));
-            let mut inner = Lower {
-                heads: self.heads,
-                reader: self.reader,
-                target: self.target,
-                interner: &mut *self.interner,
-                file,
-                generics: &scope,
-                scoped_indices: None,
-                value_params: Vec::new(),
-                body_locals: false,
-                field_params: Vec::new(),
-                components: Vec::new(),
-                own_indices: Vec::new(),
-                keep_own_indices: false,
-                self_ty: self_param,
-                diags: &mut scratch,
-                aliases: self.aliases,
-                expanding: std::mem::take(&mut self.expanding),
-                binders: Vec::new(),
-                extra_bounds: &[],
-                trait_context: None,
-                short_queries: vec![],
-                filled: None,
-                equalities: Vec::new(),
-            };
-            let ty = match (p.kind, p.opaque_index) {
-                (_, Some(expected)) => inner.index_argument(default, expected),
-                (GenericKind::Type, _) => inner.ty(default),
-                (GenericKind::Const, _) if p.counts => inner.const_argument(default),
-                _ => inner.unknown(),
-            };
-            self.expanding = inner.expanding;
+            // the default's own errors are reported at its declaration
+            let ty = self.declared_in(file, &scope, self_param, |inner| {
+                match (p.kind, p.opaque_index) {
+                    (_, Some(expected)) => inner.index_argument(default, expected),
+                    (GenericKind::Type, _) => inner.ty(default),
+                    (GenericKind::Const, _) => inner.argument_of(p, file, default),
+                    _ => inner.unknown(),
+                }
+            });
             let earlier: Vec<Ty> = receiver.into_iter().chain(args.iter().copied()).collect();
             let ty = self.interner.subst(ty, &earlier);
             args.push(ty);
@@ -2318,7 +2392,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
     pub(crate) fn applied_data(&mut self, id: ItemId, written: Option<Node<'r>>, at: Span) -> Ty {
         let item = self.reader.item(id);
         let parameters = generics_of(self.reader, id);
-        let args = self.generic_arguments(written, &parameters);
+        let args = self.generic_arguments(written, &parameters, item.file);
         let wanted = parameters.len();
         let mut args = args;
         let given = args.len();
@@ -2473,13 +2547,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
         for ty in crate::constants::measured(self.reader, self.file, arg) {
             self.ty(ty);
         }
-        let cx = crate::constants::ConstCx {
-            reader: self.reader,
-            target: self.target,
-            heads: self.heads,
-            signature: !self.body_locals,
-        };
-        match crate::count::read(cx, self.generics, self.file, arg) {
+        match crate::count::read(self.const_cx(), self.generics, self.file, arg) {
             Ok(count) => self.mk(count.kind()),
             Err(NoCount::Wrong(d)) => self.error(*d),
             Err(NoCount::Open) => self.unknown(),
@@ -3450,7 +3518,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
         }
         let decl = self.reader.node(file, node);
         let generics = read_generics(self.reader, file, decl, &[]);
-        let mut args = self.generic_arguments(last_args(at), &generics);
+        let mut args = self.generic_arguments(last_args(at), &generics, file);
         if args.len() < generics.len() {
             self.fill_defaults(id, &generics, &mut args, None);
         }
@@ -3805,7 +3873,14 @@ pub(crate) fn read_generics(
                     .and_then(last_segment)
                     .and_then(|last| std_name(reader.def(file, last.index())))
                     .is_some_and(|(name, ..)| name == "usize"),
+            of: None,
         };
+        if generic.kind == GenericKind::Const && !generic.counts {
+            generic.of = p
+                .children()
+                .find(|c| c.kind().is_type_node())
+                .map(|c| c.index());
+        }
         if p.kind() == K::GenericParam
             && let Some(bounds) = p.child(K::Bounds)
         {
@@ -4014,6 +4089,7 @@ pub(crate) fn self_generic(local: bool) -> Generic {
         in_contract: false,
         closed: false,
         counts: false,
+        of: None,
     }
 }
 
@@ -5110,7 +5186,7 @@ fn data(
         filled: None,
         equalities: Vec::new(),
     };
-    let logical_tys = logical_tys(&mut lower, file, &generics);
+    let generic_tys = generic_tys(&mut lower, file, &generics);
     let mut fields = Vec::new();
     let mut variants = Vec::new();
     let mut payload_bytes = false;
@@ -5268,7 +5344,7 @@ fn data(
             merged: reader.is_lang(id, "perm.merged"),
             literal,
             class_span: class_span.unwrap_or(item.name_span),
-            logical_tys,
+            generic_tys,
         },
     );
 }
@@ -5323,6 +5399,7 @@ fn interface(
         in_contract: false,
         closed: false,
         counts: false,
+        of: None,
     }];
     outer.extend(generics.clone());
     let self_ty = sigs.interner.mk(Kind::Param(0));
@@ -5439,13 +5516,13 @@ fn interface(
             logical_type_node(reader, item.file, tnode),
         ));
     }
-    let outer_logical = logical_tys(&mut lower, item.file, &outer);
+    let outer_logical = generic_tys(&mut lower, item.file, &outer);
     let mut constants = Vec::new();
     for (c, ty, logical) in written {
         let model = FnSig {
             inherited_generics: outer.len(),
             generics: outer.clone(),
-            logical_tys: outer_logical.clone(),
+            generic_tys: outer_logical.clone(),
             self_ty: Some(self_ty),
             trait_owner: Some(id),
             vis: item.vis,
@@ -5832,7 +5909,7 @@ fn map_bounds(
 impl AdtSig {
     pub(crate) fn map_types(&mut self, mv: &mut impl FnMut(Ty) -> Ty) {
         map_bounds(&mut self.bounds, &mut [], mv);
-        let logical = self.logical_tys.iter_mut().flatten();
+        let logical = self.generic_tys.iter_mut().flatten();
         for t in self.align.iter_mut().chain(logical) {
             *t = mv(*t);
         }
@@ -5879,7 +5956,7 @@ impl ImplSig {
         for (_, ty) in &mut self.const_trait_arguments {
             *ty = mv(*ty);
         }
-        let logical = self.logical_tys.iter_mut().flatten();
+        let logical = self.generic_tys.iter_mut().flatten();
         for t in self.interface_indices.iter_mut().chain(logical) {
             *t = mv(*t);
         }
@@ -5918,7 +5995,7 @@ impl FnSig {
         }
         self.self_ty = self.self_ty.map(&mut *mv);
         self.written_receiver = self.written_receiver.map(&mut *mv);
-        for t in self.logical_tys.iter_mut().flatten() {
+        for t in self.generic_tys.iter_mut().flatten() {
             *t = mv(*t);
         }
         map_bounds(&mut self.bounds, &mut [], mv);
@@ -6165,7 +6242,7 @@ fn implementation(
                     .collect()
             });
             let declared = generics_of(reader, *id);
-            let mut args = lower.generic_arguments(last_args(path), &declared);
+            let mut args = lower.generic_arguments(last_args(path), &declared, reader.item(*id).file);
             if let Some(written) = last_args(path) {
                 let written = written
                     .children()
@@ -6210,7 +6287,7 @@ fn implementation(
     let bounds = lower.bounds(n);
     let equalities = std::mem::take(&mut lower.equalities);
     let associated = lower.associated(n, None);
-    let logical_tys = logical_tys(&mut lower, file, &generics);
+    let generic_tys = generic_tys(&mut lower, file, &generics);
     // its associated constants (`items.impl.const`)
     let consts: Vec<ConstSig> = constants_in(n)
         .filter_map(|c| {
@@ -6266,7 +6343,7 @@ fn implementation(
         const_trait_arguments,
         interface_indices,
         generics: generics.clone(),
-        logical_tys,
+        generic_tys,
         bounds,
         equalities,
         methods: Vec::new(),
@@ -6412,7 +6489,7 @@ fn constant_fn(
         vis: reader.unrecorded().world.visibility_of(file, decl),
         visibility_file: file,
         generics: imp.map_or_else(Vec::new, |i| i.generics.clone()),
-        logical_tys: imp.map_or_else(Vec::new, |i| i.logical_tys.clone()),
+        generic_tys: imp.map_or_else(Vec::new, |i| i.generic_tys.clone()),
         receiver: None,
         written_receiver: None,
         params: Vec::new(),
@@ -6523,9 +6600,9 @@ pub(crate) fn declared_const(
     Some((id, k))
 }
 
-/// Each generic's type where it is a logical parameter that is not an
-/// opaque index, `<prior: Asset<C>>`: its written bound, read as a type.
-fn logical_tys<S: Store>(
+/// Each generic's type where it is a const parameter of another type than
+/// `usize`, or a logical parameter that is not an opaque index, `<prior: Asset<C>>`: its written bound, read as a type.
+fn generic_tys<S: Store>(
     lower: &mut Lower<'_, '_, S>,
     file: FileId,
     generics: &[Generic],
@@ -6533,6 +6610,9 @@ fn logical_tys<S: Store>(
     generics
         .iter()
         .map(|g| {
+            if g.kind == GenericKind::Const && !g.counts {
+                return Some(lower.const_type(file, g));
+            }
             if g.kind != GenericKind::Logical || g.opaque_index.is_some() {
                 return None;
             }
@@ -6876,7 +6956,7 @@ fn function(
             permission: contract_tys.iter().position(|e| e.node == entry.index()),
         })
         .collect();
-    let logical_tys = logical_tys(&mut lower, file, &generics);
+    let generic_tys = generic_tys(&mut lower, file, &generics);
     sigs.fns.push(FnSig {
         inherited_generics: outer.len(),
         needs,
@@ -6888,7 +6968,7 @@ fn function(
         vis: reader.unrecorded().world.visibility_of(file, n),
         visibility_file: file,
         generics,
-        logical_tys,
+        generic_tys,
         receiver,
         written_receiver,
         params,

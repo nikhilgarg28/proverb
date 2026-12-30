@@ -38,6 +38,8 @@ enum Head {
     Lent(bool),
     Std(Std),
     StructuralModel,
+    /// the value of a const argument
+    Value(crate::ty::Form),
     Adt(ItemId),
     /// a type parameter of the actual receiver, which is no other type
     Abstract(usize),
@@ -55,6 +57,12 @@ fn pattern(sigs: &Sigs, i: &impl Store, t: Ty) -> Option<Pattern> {
         Kind::Tuple(l) => (Head::Tuple, (0..i.len(l)).map(|n| i.at(l, n)).collect()),
         Kind::Array(t, n) => (Head::Array, vec![t, n]),
         Kind::Numeral(n) => (Head::Number(n), vec![]),
+        Kind::Value(ty, form, l) => (
+            Head::Value(form),
+            std::iter::once(ty)
+                .chain((0..i.len(l)).map(|n| i.at(l, n)))
+                .collect(),
+        ),
         Kind::Slice(t) => (Head::Slice, vec![t]),
         Kind::Nat => (Head::Nat, vec![]),
         Kind::LogicInt => (Head::LogicInt, vec![]),

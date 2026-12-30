@@ -637,7 +637,7 @@ impl<'p> Environment<'p> {
                         plain: a.asked.copy,
                     }
                 }
-                Ty::Atom(_) | Ty::Static(_) => PLAIN,
+                Ty::Atom(_) | Ty::Static(_) | Ty::Apply(Data::Value(_), ..) => PLAIN,
                 Ty::Ptr(_) | Ty::FnPtr(..) | Ty::ExternFn(..) | Ty::Apply(Data::Arrow, ..) => {
                     Classes {
                         literal: false,
@@ -730,7 +730,10 @@ impl<'p> Environment<'p> {
     fn sends(&mut self, t: &Ty, seen: &mut Vec<Ty>) -> Result<bool> {
         Ok(match t {
             // a function owns nothing
-            Ty::Atom(_) | Ty::FnPtr(..) | Ty::ExternFn(..) | Ty::Apply(Data::Arrow, ..) => true,
+            Ty::Atom(_)
+            | Ty::FnPtr(..)
+            | Ty::ExternFn(..)
+            | Ty::Apply(Data::Arrow | Data::Value(_), ..) => true,
             Ty::Param(p) if self.scope.parameters.iter().any(|q| q.name == *p) => {
                 self.parameter(*p)?.asked.send
             }
