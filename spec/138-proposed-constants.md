@@ -85,20 +85,6 @@ impl<C: Int> Int for Wide<C> { const BITS: u32 = C::BITS; .. }                 /
 impl<C: Int> Int for Wide<C> { const BITS: u32 = C::Unsigned::BITS; .. }       // reject: const.impl.projected
 ```
 
-r[const.impl.projected.size]
-A size counts too. An initializer that names `size_of<T>()` or `align_of<T>()` names the constants
-that the size of `T` needs (`const.eval.order`), with the arguments put in. And in an
-implementation with type parameters, no associated type that it gives needs, for its size, a
-constant by a path that `const.impl.projected` refuses. What is behind a pointer or a `Static` is
-not needed.
-
-```
-impl<C: Int> Int for A<C> { type Out = [u8; C::LEN]; .. }                     // accept
-impl<C: Int> Int for A<C> { type Out = Ptr<[u8; C::Unsigned::LEN]>; .. }      // accept
-impl<C: Int> Int for A<C> { type Out = [u8; C::Unsigned::LEN]; .. }           // reject: const.impl.projected.size
-impl<C: Int> Int for B<C> { const LEN: usize = size_of<C::Out>(); .. }        // accept
-```
-
 r[const.trait]
 A trait may declare a constant, `const NAME: T;`, or one with a default,
 `const NAME: T = e;`. (`gen.trait` gains constants among a trait's
@@ -667,16 +653,32 @@ as `const.impl.projected` says.
 r[core.syntax.const.arg]
 A const argument in the core, and the length of an array type, is one of:
 
-- a closed value of the parameter's type, which is a scalar, a text, or a tuple, array, struct or
-  enum variant of such values (`usize` for a length);
+- a closed value of the parameter's type, which is a scalar, a text, a handle to static data, or a
+  tuple, array, struct or enum variant of such values (`usize` for a length);
 - a const parameter in scope, of the same type;
-- a constant of a trait, with the trait's arguments and the evidence for its receiver, as an associated
+- a constant of a trait, or of an implementation without one, at its arguments, as an associated
   type is written ([core.ty.assoc](17-generic-declarations.md)).
 
 Its term is the snapshot of the value, a variable of type `Snap<T>`, or the constant's model (`core.syntax.const.item`).
 
 r[core.check.const.arg]
-Two const arguments are the same when they are equal as written: values part by part, and a constant by its trait, name,
-arguments and evidence. No proof makes two the same. A constant whose arguments and evidence name no
-type parameter, no const parameter and no hidden type is replaced by its value wherever types are compared. The program gives that value, and the core checks once that
-the constant's model at those arguments equals the value's snapshot. An instance is built only when each const argument in it is a value.
+Two const arguments are the same when they are equal as written: values part by part, a handle by what it points to, and a constant by its declaration and
+arguments. The evidence that finds it makes no difference, and no proof makes two the same. Logical arguments compare as those of a type do.
+
+A program has a table of values. Each entry gives the value of one constant at arguments that name no type parameter,
+no const parameter and no hidden type. The core checks the entries in order: the constant's initializer at those arguments, with the entries
+before it and no others, equals the value's snapshot. A constant with an entry is replaced by its value wherever types are compared and in
+proofs. One without an entry stays unknown.
+An instance is built only when each const argument in it that is not erased is a value.
+
+r[core.check.const.size]
+A run-time constant whose initializer has `size_of<T>()` or `align_of<T>()`, where `T` names a type parameter, has no model with a body. Nor has
+one whose initializer names such a constant of a known implementation. It is an opaque term
+of type `Snap<T>`. Its function promises that term and has no body in the core. Only the entries in the table say
+which value the constant has, and the function of an instance returns that value.
+
+```
+impl<C> Pad<C> { const SIZE: usize = size_of<C>(); }
+fn g<C>() { prove!(Pad<C>::SIZE === size_of<C>()); }  // reject: core.check.const.size
+fn h() { prove!(Pad<u32>::SIZE === 4); }              // accept
+```

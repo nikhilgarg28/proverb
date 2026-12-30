@@ -174,5 +174,5 @@ A Lean model of it showed one more circle, through a supertrait. Nikhil agreed t
 ### 2026-12-30, const arguments in the core
 
 [RFC 0211](../design/rfcs/0211-const-arguments-in-the-core.md) is the part that RFC 0210 left out: a const argument in the core
-is a value, a parameter or the constant of a trait. Open for Nikhil: whether to accept it, with its one new
-refusal, `const.impl.projected.size`.
+is a value, a parameter or the constant of a trait. A review broke the first draft's rule about
+sizes in associated types. `core.check.const.size` replaces it and refuses no program. Open for Nikhil: whether to accept it.
