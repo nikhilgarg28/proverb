@@ -7,7 +7,10 @@ struct Wrap<T> { v: T }
 struct Guard<T> { v: Option<T> }
 
 impl<T> Drop for Guard<T> {
-    fn drop(&mut self) {
+    type Needs = ();
+    type NeedsMut = ();
+    type Gives = ();
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {
         let none: Option<T> = None;
         let _n = first(none);
     }

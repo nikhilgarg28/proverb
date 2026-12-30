@@ -5,5 +5,5 @@
 - **Rules or area:** ch05, ch22
 - **Source:** PR #191
 - **Serves:** P1, P5
-- **Recorded in:** **PR only**
+- **Recorded in:** RFC 0063, spec/63-proposed-search-visible-bodies.md
 - **Audit:** **B1, B8**

@@ -31,7 +31,12 @@ fn a_field_of_a_field_gets_a_type_that_ends() {
     let with = |fields: &str| {
         format!(
             "struct Loud<T> {{ t: T }}
-            impl<T> Drop for Loud<T> {{ fn drop(&mut self) {{}} }}
+            impl<T> Drop for Loud<T> {{
+                type Needs = ();
+                type NeedsMut = ();
+                type Gives = ();
+                fn drop(&mut self) {{}}
+            }}
             struct Inner {{ {fields} }}
             struct Outer {{ inner: Inner }}
             fn end<T>(t: T) {{}}
@@ -67,7 +72,12 @@ fn an_associated_type_gets_a_field_that_ends() {
     let with = |fields: &str, value: &str| {
         format!(
             "struct Loud<T> {{ t: T }}
-            impl<T> Drop for Loud<T> {{ fn drop(&mut self) {{}} }}
+            impl<T> Drop for Loud<T> {{
+                type Needs = ();
+                type NeedsMut = ();
+                type Gives = ();
+                fn drop(&mut self) {{}}
+            }}
             struct Held {{ {fields} }}
             fn make(a: u32) -> Held {{ {value} }}
             trait Gives {{ type Item; fn give(self) -> Self::Item; }}
