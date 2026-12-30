@@ -428,6 +428,8 @@ impl Constructors {
 /// `T.rec params motive minors value rest` whose motive ends in `Prop`, or in
 /// `Bool`: a `match`, or an `if`, of propositions or of what decides them.
 pub(super) struct Recursor {
+    /// The inductive's own levels precede the motive level.
+    levels: Vec<u32>,
     /// The type matched, by its name.
     name: String,
     params: Vec<Tm>,
@@ -467,7 +469,8 @@ impl Recursor {
     ) -> Option<Recursor> {
         let (name, levels, args) = spine(st, t)?;
         let name = name.strip_suffix(".rec")?;
-        if levels != [1] {
+        let (motive, levels) = levels.split_last()?;
+        if *motive != 1 {
             return None;
         }
         let Constructors { params, fields } = constructors(name)?;
@@ -491,6 +494,7 @@ impl Recursor {
         let value = args.next()?;
         let rest: Vec<_> = args.collect();
         (rest.len() == taken.len()).then(|| Recursor {
+            levels: levels.to_vec(),
             name: name.to_owned(),
             params,
             of,
@@ -540,7 +544,9 @@ impl Recursor {
     /// The recursor at `level` with its motive and minor premises, before the
     /// value.
     fn with(&self, st: &mut Store, level: u32, motive: Tm, minors: Vec<Tm>) -> Tm {
-        let rec = mk::c(st, &format!("{}.rec", self.name), &[level]);
+        let mut levels = self.levels.clone();
+        levels.push(level);
+        let rec = mk::c(st, &format!("{}.rec", self.name), &levels);
         let params = self.params.iter().copied();
         mk::apps(st, rec, params.chain([motive]).chain(minors))
     }

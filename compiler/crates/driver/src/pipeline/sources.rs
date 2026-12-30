@@ -43,6 +43,8 @@ pub(crate) struct SourceEdit {
 struct Module {
     /// How the file was when it was read. None for a text from elsewhere.
     seen: Option<Seen>,
+    /// This request found the file as it was then.
+    unchanged: bool,
     text: SourceText,
     /// the tree of `text`, once somebody asked for it
     parsed: Option<Parsed>,
@@ -62,6 +64,7 @@ impl Module {
     fn new(text: SourceText, seen: Option<Seen>) -> Self {
         Self {
             seen,
+            unchanged: false,
             text,
             parsed: None,
             clean: None,
@@ -169,6 +172,27 @@ impl ModuleParses {
         Some(())
     }
 
+    /// Ask about each file that the last request read whether it is still
+    /// as it was, on up to `threads` threads.
+    pub(super) fn look(&self, threads: usize) {
+        /// With fewer, waking the threads costs more than they save.
+        const MANY: usize = 128;
+        let mut state = self.0.lock().unwrap();
+        let known = (state.modules.iter_mut()).filter(|(_, m)| m.age == 1 && !m.unchanged);
+        let known = known.filter_map(|(path, m)| Some((path, m.seen?, &mut m.unchanged)));
+        let known: Vec<_> = known.collect();
+        if threads == 1 || known.len() < MANY {
+            return;
+        }
+        let same = proverb_resolve::in_parallel(known.len(), threads, |i| {
+            let (path, seen, _) = &known[i];
+            Seen::now(path).is_ok_and(|now| seen.same(&now))
+        });
+        for ((.., unchanged), same) in known.into_iter().zip(same) {
+            *unchanged = same;
+        }
+    }
+
     /// Read and parse the files that are new to the session, on up to
     /// `threads` threads. Those that cannot be read are left out.
     fn ahead(&self, files: &[PathBuf], threads: usize) {
@@ -207,6 +231,8 @@ impl ModuleParses {
         };
         if let Some((_, text)) = edited {
             module.take(text.clone(), None);
+        } else if module.age > 0 && module.unchanged {
+            module.age = 0;
         } else if module.age > 0 {
             let now = Seen::now(file)?;
             if (module.seen.as_ref()).is_some_and(|seen| seen.same(&now)) {
@@ -291,6 +317,7 @@ impl ModuleParses {
         // Another target's next command may read a file that this one did not.
         (state.modules).retain(|_, module| {
             module.age += 1;
+            module.unchanged = false;
             !discard && module.age <= IDLE
         });
     }

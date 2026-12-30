@@ -1,39 +1,52 @@
+use std::arena::{Arena, ArenaKey};
+
 trait Show { fn show(&self) -> u32; }
 trait Tag { fn tag(&self) -> u32; }
 
 // accepted: the type's own parameters and bounds
 struct Same<T: Show, U: ?Discard> { t: T, u: U }
-impl<T: Show, U: ?Discard> Drop for Same<T, U> { fn drop(&mut self) { } }
+impl<T: Show, U: ?Discard> Drop for Same<T, U> { type Needs = (); type NeedsMut = (); type Gives = (); fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { } }
 
 // accepted: bounds written in another order, or in a where clause
 struct Both<T: Show + Tag> { t: T }
-impl<T: Tag + Show> Drop for Both<T> { fn drop(&mut self) { } }
+impl<T: Tag + Show> Drop for Both<T> { type Needs = (); type NeedsMut = (); type Gives = (); fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { } }
 
 struct Bounded<T> where T: Show { t: T }
-impl<T: Show> Drop for Bounded<T> { fn drop(&mut self) { } }
+impl<T: Show> Drop for Bounded<T> { type Needs = (); type NeedsMut = (); type Gives = (); fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { } }
 
 struct Arr<T, const N: usize> { t: [T; N] }
-impl<T, const N: usize> Drop for Arr<T, N> { fn drop(&mut self) { } }
+impl<T, const N: usize> Drop for Arr<T, N> { type Needs = (); type NeedsMut = (); type Gives = (); fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { } }
 
 struct Extra<T> { t: T }
-impl<T: Show> Drop for Extra<T> { fn drop(&mut self) { } }
+impl<T: Show> Drop for Extra<T> { type Needs = (); type NeedsMut = (); type Gives = (); fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { } }
 
 struct Missing<T: Show> { t: T }
-impl<T> Drop for Missing<T> { fn drop(&mut self) { } }
+impl<T> Drop for Missing<T> { type Needs = (); type NeedsMut = (); type Gives = (); fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { } }
 
 struct Linear<T: ?Discard> { t: T }
-impl<T> Drop for Linear<T> { fn drop(&mut self) { } }
+impl<T> Drop for Linear<T> { type Needs = (); type NeedsMut = (); type Gives = (); fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { } }
 
 struct Concrete<T> { t: T }
-impl Drop for Concrete<u32> { fn drop(&mut self) { } }
+impl Drop for Concrete<u32> { type Needs = (); type NeedsMut = (); type Gives = (); fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { } }
 
 struct Swapped<A, B> { a: A, b: B }
-impl<A, B> Drop for Swapped<B, A> { fn drop(&mut self) { } }
+impl<A, B> Drop for Swapped<B, A> { type Needs = (); type NeedsMut = (); type Gives = (); fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { } }
 
 struct Repeated<A, B> { a: A, b: B }
-impl<A> Drop for Repeated<A, A> { fn drop(&mut self) { } }
+impl<A> Drop for Repeated<A, A> { type Needs = (); type NeedsMut = (); type Gives = (); fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { } }
 
 struct Where<T> { t: T }
-impl<T> Drop for Where<T> where T: Show { fn drop(&mut self) { } }
+impl<T> Drop for Where<T> where T: Show { type Needs = (); type NeedsMut = (); type Gives = (); fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { } }
+
+// accepted: what a part's `drop` leaves behind may be fixed
+struct Holding<T: ?Discard> { t: T }
+impl<T: ?Discard + Drop<Gives = ()>> Drop for Holding<T> { type Needs = T::Needs; type NeedsMut = T::NeedsMut; type Gives = (); fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { } }
+
+struct Fixed<T: ?Discard> { t: T }
+impl<T: ?Discard + Drop<NeedsMut = ()>> Drop for Fixed<T> { type Needs = T::Needs; type NeedsMut = (); type Gives = (); fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { } }
+
+// refused: the list of a derived drop belongs to the type, not to a value
+#[derive(Drop)]
+struct Own { k: ArenaKey, v: Vec<u8, Arena<k, Malloc>> }
 
 fn main() { }

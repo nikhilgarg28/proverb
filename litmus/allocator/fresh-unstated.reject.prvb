@@ -5,7 +5,7 @@
 use foundation::corp::{AllocId, Fresh};
 use foundation::mem::Loc;
 
-use "pool.h" {
+import c "pool.h" {
     trusted "pool_put: returns 64 bytes to the C pool"
     fn pool_put<a: Loc, from: AllocId>(p: Ptr<u8>, f: Fresh<a, 64, 8, from>) //~ error[P0290]: `from`
         needs(@(p.loc() === a));

@@ -1,0 +1,12 @@
+{
+  "question": "May a defined extern function take roots of its own?",
+  "spec": [
+    "foreign.roots"
+  ],
+  "rfc": "0115",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::perm::{Abort, Heap};\n\nfn keep() needs(Heap) { }\n\npub extern fn start(size: u32) needs(Heap, &Abort) {\n    assert(size > 0);\n    keep();\n}\n"
+  }
+}

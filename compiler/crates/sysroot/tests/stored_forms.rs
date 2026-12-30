@@ -88,7 +88,9 @@ fn fields_left_out_of_json_read_back() {
         round_trip(
             st,
             &c::StructDecl {
+                foreign: false,
                 c_abi,
+                merged: false,
                 name: "Wire".into(),
                 type_params: vec![],
                 indices: vec![],
@@ -99,6 +101,7 @@ fn fields_left_out_of_json_read_back() {
                 linear: false,
                 copy: true,
                 drop: None,
+                derived_drop: false,
                 model: None,
                 own: None,
                 phantom: false,

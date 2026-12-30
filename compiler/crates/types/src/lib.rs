@@ -16,6 +16,7 @@ mod coherence;
 mod constants;
 mod count;
 mod defaults;
+mod dropping;
 mod exposure;
 mod finite;
 mod foreign;
@@ -30,6 +31,7 @@ mod live;
 pub use live::MadeCalls;
 pub mod logical_access;
 mod members;
+mod objects;
 mod projection;
 mod queries;
 pub mod record;
@@ -39,6 +41,7 @@ mod revise;
 mod select;
 mod send;
 mod specs;
+pub use foreign::{ResultStruct, ViewNames, c_text};
 pub use specs::closure_restatement;
 pub mod ty;
 pub mod typed_out;
@@ -397,7 +400,7 @@ impl TypesPrefix {
         let identities = sigs.identities.clone();
         let reader = Reader::new(resolved);
         derive(&reader, &mut sigs);
-        let foreign = foreign::Values::new(&sigs);
+        let foreign = foreign::Values::new(reader, &sigs);
         let reports = reports(&reader, &sigs, &foreign, threads);
         TypesPrefix {
             sources: replay::LibrarySources::new(resolved),
@@ -782,7 +785,7 @@ fn run(
     } = found;
     let incremental = cache.zip(table.as_deref());
     let reader = Reader::new(resolved);
-    let foreign = foreign::Values::new(&sigs);
+    let foreign = foreign::Values::new(reader, &sigs);
     let cx = body_context(reader, &sigs, &foreign, locals);
     let layouts = keys::layouts(&identities, &resolved.world, &foreign);
     // Only a retained signature table certifies identical numbering.
@@ -857,6 +860,14 @@ fn run(
                         _ => unreachable!("a job of an export"),
                     });
                 }
+            }
+            if export {
+                // Those that are not exported come last, so that the others
+                // have the numbers of their trees.
+                jobs.sort_by_key(|job| match *job {
+                    Job::Function(i) => sigs.fns[i].restated_by.is_some(),
+                    _ => false,
+                });
             }
             Arc::new(jobs)
         },
@@ -999,6 +1010,7 @@ fn run(
                             result = check::check_written_types(&cx, id);
                         }
                         typed_out::Header::Impl(i) => {
+                            result = check::check_impl_header(&cx, ImplId(i as u32));
                             for k in 0..sigs.impls[i].associated.len() {
                                 let r = check::check_associated(&cx, ImplId(i as u32), k);
                                 result.diags.extend(r.diags);
@@ -1119,7 +1131,7 @@ fn run(
             // remapping, under the complete numbered namespace.
             let mut lists: Vec<Vec<keys::Key>> = Vec::new();
             let hit = prior
-                .and_then(|p| p.lookup(i, archive, slot, content, current))
+                .and_then(|p| p.lookup(i, parent.is_some(), archive, slot, content, current))
                 .and_then(|entry| {
                     let body = decode(entry.wire.read()?)?;
                     Some((body, BodyKeys::Resident(entry.clone(), true)))
@@ -1877,11 +1889,20 @@ fn run(
         failed.sort_unstable();
         failed.dedup();
         let trees = partial.as_ref().or(checked.exported.as_ref());
+        // The session keeps a row for each tree. A specification's copy of a
+        // function has none: an edit that reaches it is not followed.
+        let restated = |job: &Job| match *job {
+            Job::Function(i) => checked.sigs.fns[i].restated_by.is_some(),
+            _ => false,
+        };
+        let rows = jobs.partition_point(|job| !restated(job));
         let known = trees.filter(|trees| {
             let stands = |(job, (_, tree)): (&Job, &typed_out::SharedExport)| {
                 tree.is_ok() || failed.binary_search(job).is_ok()
             };
-            trees.len() == jobs.len() && jobs.iter().zip(trees.iter()).all(stands)
+            trees.len() == rows
+                && reports.jobs.keys().all(|&index| index < rows)
+                && jobs.iter().zip(trees.iter()).all(stands)
         });
         let known = known.filter(|_| only_jobs_report && memo.declarations.is_some());
         if let (Some(trees), Some(source), Some(calls), Some(inputs), Some(read)) = (
@@ -1895,6 +1916,12 @@ fn run(
                 written: failed,
                 ..Default::default()
             });
+            let (mut jobs, mut sites) = (jobs, sites);
+            if rows < jobs.len() {
+                Arc::make_mut(&mut jobs).truncate(rows);
+                sites.truncate(rows);
+                job_reads.truncate(rows);
+            }
             memo.snapshot = Some(Snapshot {
                 source: source.clone(),
                 revision: checked.export_revision.clone(),
@@ -2165,7 +2192,7 @@ fn declaration_reports(
     threads: usize,
 ) -> Vec<(FileId, Diagnostic)> {
     type Pass = fn(&Reader<'_>, &Sigs) -> Vec<(FileId, Diagnostic)>;
-    const PASSES: [Pass; 14] = [
+    const PASSES: [Pass; 18] = [
         erased_signatures,
         growth::check,
         own_clashes,
@@ -2173,9 +2200,13 @@ fn declaration_reports(
         drop_heads,
         const_heads,
         members::check,
+        members::open_marks,
         founded::requirements,
         defaults::check,
         foreign::trusted_roots,
+        foreign::exclusive_results,
+        foreign::imported_parameters,
+        objects::check,
         births::check,
         births::current,
         contract_permissions,
@@ -2686,7 +2717,7 @@ fn literal_parts(reader: &Reader<'_>, sigs: &Sigs, adt: &AdtSig) -> Vec<(FileId,
         Some("is a logical type, which has no value in the compiled program")
     } else if adt.not_discard {
         Some("is also declared `!Discard`")
-    } else if sigs.drop_impl(adt.item).is_some() {
+    } else if !adt.derives_drop && sigs.drop_impl(adt.item).is_some() {
         Some("also implements `Drop`, which would never run for a constant")
     } else {
         None
@@ -2811,54 +2842,11 @@ fn phantom_parts(reader: &Reader<'_>, sigs: &Sigs, adt: &AdtSig) -> Vec<(FileId,
     out
 }
 
-/// Whether values of a type must be used exactly once
-/// (`types.class.discard`). `None`: not known here.
-fn linear(sigs: &Sigs, t: Ty) -> Option<bool> {
-    let i = &sigs.interner;
-    match i.global_kind(t) {
-        Kind::Int(_) | Kind::Float(_) | Kind::Bool | Kind::Char | Kind::Str => Some(false),
-        Kind::Std(Std::Ptr, _) => Some(false),
-        // a tuple or an array is linear when a part is
-        Kind::Tuple(l) => {
-            let mut any = Some(false);
-            for t in i.global_list(l) {
-                match linear(sigs, *t) {
-                    Some(true) => return Some(true),
-                    None => any = None,
-                    Some(false) => {}
-                }
-            }
-            any
-        }
-        Kind::Array(e, _) | Kind::Slice(e) => linear(sigs, e),
-        // logical values are copied and dropped freely
-        Kind::Nat | Kind::LogicInt | Kind::Prop | Kind::Proof | Kind::Arrow(..) => Some(false),
-        // a function's address is `Copy` (`fn.pointer`)
-        Kind::FnPtr(..) => Some(false),
-        // linear when declared so, or when a `?Discard` parameter is given a
-        // linear type (`types.class.discard.param`)
-        Kind::Adt(id, l) => {
-            let a = sigs.adts.get(&id)?;
-            if a.not_discard {
-                return Some(true);
-            }
-            let mut any = Some(false);
-            for (g, t) in a.generics.iter().zip(i.global_list(l)) {
-                if !g.maybe_linear {
-                    continue;
-                }
-                match linear(sigs, *t) {
-                    Some(true) => return Some(true),
-                    None => any = None,
-                    Some(false) => {}
-                }
-            }
-            any
-        }
-        // a `?Discard` parameter does not count (`types.class.discard.param`)
-        Kind::Param(_) => Some(false),
-        _ => None,
-    }
+/// Whether only some code, or none, may let a value of a type go
+/// (`values.drop.discard`). `None`: not known here.
+fn not_discard(sigs: &Sigs, t: Ty) -> Option<bool> {
+    let mut store = ty::Types::new(&sigs.interner);
+    dropping::ending(&mut store, sigs, &[], t).map(|e| e != dropping::Ending::Free)
 }
 
 /// What the class a struct or enum declares requires of its fields
@@ -2989,12 +2977,13 @@ fn classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
         }
         let linear_parts: Vec<&(&str, Span, Ty, bool)> = parts
             .iter()
-            .filter(|(_, _, ty, logical)| !logical && linear(sigs, *ty) == Some(true))
+            .filter(|(_, _, ty, logical)| !logical && not_discard(sigs, *ty) == Some(true))
             .collect();
         let drops = sigs.drop_impl(adt.item);
         // a `Copy` value is duplicated and dropped freely, so it has no
-        // `drop` to run and is never linear (`types.class.copy`)
-        if adt.copy && (adt.not_discard || drops.is_some()) {
+        // `drop` of its own to run and is never linear (`types.class.copy`).
+        // A derived one is for the arguments at which it is not `Copy`.
+        if adt.copy && (adt.not_discard || drops.is_some() && !adt.derives_drop) {
             let (other, conflict) = if adt.not_discard {
                 ("`!Discard`", "declared `!Discard`")
             } else {
@@ -3198,14 +3187,20 @@ fn const_arguments(store: &impl Store, sigs: &Sigs, ty: Ty, out: &mut Vec<Ty>) {
             }
         }
         Kind::Tuple(l) | Kind::Std(_, l) | Kind::Associated(_, _, l, _) => each(l),
-        Kind::Array(e, _) | Kind::Slice(e) | Kind::Lent(e, _) => {
+        Kind::Array(e, count) => {
+            const_arguments(store, sigs, e, out);
+            out.push(count);
+        }
+        Kind::Slice(e) | Kind::Lent(e, _) | Kind::Entry(e, _) | Kind::HiddenValue(e) => {
             const_arguments(store, sigs, e, out);
         }
+        Kind::Hidden(l, _) | Kind::Trait(_, l) => each(l),
+        Kind::Equal(_, value) => const_arguments(store, sigs, value, out),
         Kind::Arrow(a, b) => {
             const_arguments(store, sigs, a, out);
             const_arguments(store, sigs, b, out);
         }
-        Kind::FnPtr(l, r, _) => {
+        Kind::FnPtr(l, r, _) | Kind::Any(l, r) => {
             each(l);
             const_arguments(store, sigs, r, out);
         }
@@ -3213,8 +3208,8 @@ fn const_arguments(store: &impl Store, sigs: &Sigs, ty: Ty, out: &mut Vec<Ty>) {
     }
 }
 
-/// In the head of an implementation each const argument of a struct or
-/// enum is a const parameter, written once (`gen.impl.const`): a type's
+/// In an implementation head every array length and every const argument of
+/// a struct or enum is a const parameter, written once (`gen.impl.const`): a type's
 /// methods and implementations are the same whatever its numbers are.
 fn const_heads(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
     let mut out = Vec::new();
@@ -3240,7 +3235,7 @@ fn const_heads(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
             for a in consts {
                 let (message, label) = match sigs.interner.kind(a) {
                     Kind::Numeral(n) => (
-                        "a const argument in the head of an implementation is a const parameter"
+                        "an implementation cannot be for one value of a const parameter"
                             .to_string(),
                         format!("this names the number {n}"),
                     ),
@@ -3306,6 +3301,37 @@ fn drop_heads(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
         let Some(adt) = sigs.adts.get(&item) else {
             continue;
         };
+        // what a derived `drop` borrows has a type of its own, which a value
+        // of the struct cannot be named in (`values.drop.derive`)
+        if adt.derives_drop {
+            let view = ty::View {
+                global: &sigs.interner,
+                local: &sigs.interner,
+            };
+            let field = ["Needs", "NeedsMut"].into_iter().find_map(|name| {
+                let field = typed_out::mentioned_field(&view, imp.associated_value(name)?)?;
+                Some((name, &adt.fields.get(field as usize)?.name))
+            });
+            if let Some((name, field)) = field {
+                out.push((
+                    imp.file,
+                    Diagnostic::new(
+                        codes::DROP_HEAD,
+                        format!(
+                            "`Drop` cannot be derived for `{}`: its `{name}` mentions the field `{field}`",
+                            adt.name
+                        ),
+                        path.span(),
+                        "what this `drop` borrows depends on a value of the struct",
+                    )
+                    .help(format!(
+                        "make `{field}` a logical parameter of `{}`, or declare the struct `!Discard`",
+                        adt.name
+                    )),
+                ));
+                continue;
+            }
+        }
         let written: Vec<_> = items::last_args(path)
             .into_iter()
             .flat_map(|a| a.children())
@@ -3340,9 +3366,32 @@ fn drop_heads(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
                 .map(|e| (e.projection, e.value))
                 .collect::<Vec<_>>()
         };
+        // `T: ?Discard + Drop<Gives = ()>` says which instances it is for
+        // (`values.drop.param`)
+        let on_drop = |b: &items::TraitApplication| {
+            Some(b.interface) == sigs.drop_trait
+                && matches!(sigs.interner.global_kind(b.receiver),
+                    Kind::Param(i) if imp.generics.get(i as usize).is_some_and(|g| g.maybe_linear))
+        };
+        let other: Vec<_> = imp.bounds.iter().filter(|b| !on_drop(b)).cloned().collect();
+        let gives_nothing = |e: &items::Equality| {
+            let Kind::Associated(tr, token, ..) = sigs.interner.global_kind(e.projection) else {
+                return false;
+            };
+            Some(tr) == sigs.drop_trait
+                && sigs.traits.get(&tr).is_some_and(|tr| {
+                    (tr.associated.iter()).any(|a| a.token == token && a.name == "Gives")
+                })
+                && matches!(sigs.interner.global_kind(e.value), Kind::Tuple(l) if sigs.interner.global_list(l).is_empty())
+        };
+        let written: Vec<_> = (imp.equalities.iter())
+            .filter(|e| !gives_nothing(e))
+            .cloned()
+            .collect();
+        let equalities = bindings(&written);
         let same = own
-            && same_set(&imp.bounds, &adt.bounds)
-            && same_set(&bindings(&imp.equalities), &bindings(&adt.equalities))
+            && same_set(&other, &adt.bounds)
+            && same_set(&equalities, &bindings(&adt.equalities))
             && same_set(
                 &class_bounds(reader, sigs, imp.file, &imp.generics),
                 &class_bounds(reader, sigs, adt.file, &adt.generics),
@@ -3351,12 +3400,37 @@ fn drop_heads(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
             continue;
         }
         let shown = path.text(reader.text(imp.file));
+        // a bound written here that the type does not declare
+        let added = (other.iter())
+            .find(|b| !adt.bounds.contains(b))
+            .map(|b| format!("adds the bound `{}`", reader.item(b.interface).name));
+        // and what a `Drop` bound may not say
+        let constrained = || {
+            written.iter().find_map(|e| {
+                let Kind::Associated(tr, token, ..) = sigs.interner.global_kind(e.projection)
+                else {
+                    return None;
+                };
+                let tr = sigs
+                    .traits
+                    .get(&tr)
+                    .filter(|_| Some(tr) == sigs.drop_trait)?;
+                let a = tr.associated.iter().find(|a| a.token == token)?;
+                Some(format!(
+                    "may constrain only `Gives` to `()`, not `{}`",
+                    a.name
+                ))
+            })
+        };
         let (message, label) = if own {
             (
-                format!(
-                    "this `Drop` implementation's bounds differ from those `{}` declares",
-                    adt.name
-                ),
+                match constrained().or(added) {
+                    Some(what) => format!("this `Drop` implementation {what}"),
+                    None => format!(
+                        "this `Drop` implementation's bounds differ from those `{}` declares",
+                        adt.name
+                    ),
+                },
                 format!("`{}` is declared with other bounds", adt.name),
             )
         } else {
@@ -3371,7 +3445,7 @@ fn drop_heads(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
         out.push((
             imp.file,
             Diagnostic::new(codes::DROP_HEAD, message, path.span(), label)
-                .note("every value of a type is dropped by the same `drop`, so it is written for the type's parameters, in order, each with exactly the bounds the type declares")
+                .note("every value of a type is dropped by the same `drop`, so it is written for the type's parameters, in order, each with the bounds the type declares; only a parameter marked `?Discard` may have the bound `Drop` or `Drop<Gives = ()>` besides")
                 .help(format!("write the implementation's parameters and bounds as `{}` declares them", adt.name)),
         ));
     }

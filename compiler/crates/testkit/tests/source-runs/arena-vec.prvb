@@ -15,7 +15,7 @@ use std::vec::Vec;
 
 // The numbers below `count`, written into a growing list and read back. It
 // holds two lists at once, so that their buffers alternate in the pages.
-fn sum_below<A: ?Discard + Allocator>(count: u32) -> u32 needs(&Heap, &Abort, alloc: &mut A) {
+fn sum_below<A: ?Discard + Allocator>(count: u32) -> u32 needs(&Heap, &Abort, alloc: &mut A, &A::Needs, &mut A::NeedsMut) {
     let mut evens: Vec<u32, A> = Vec::new();
     let mut odds: Vec<u32, A> = Vec::new();
     let mut i: u32 = 0;

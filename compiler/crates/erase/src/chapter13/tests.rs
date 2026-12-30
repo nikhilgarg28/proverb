@@ -566,7 +566,9 @@ fn named_references(p: &Program, f: &crate::ir::Function) -> (crate::ir::Functio
                     ty(t, &mut names);
                     return Ok::<_, std::convert::Infallible>(());
                 }
-                GlobalRef::Function(i) => (i, Named::Function as fn(usize) -> Named),
+                GlobalRef::Function(i) | GlobalRef::ForeignFn(i) => {
+                    (i, Named::Function as fn(usize) -> Named)
+                }
                 GlobalRef::Static(i) => (i, Named::Static as fn(usize) -> Named),
                 GlobalRef::Struct(i) => {
                     names.push(Named::Type(p.structs[*i].name.clone()));
@@ -711,8 +713,16 @@ fn leaving_out_uncalled_members_changes_nothing_else() {
                     entries,
                 };
                 let plan = Erasure::new(&checked, target, policy)?;
-                let roots = program.fns.names().filter(|n| plan.root(n).is_some());
-                plan.collect(threads).map(|p| (p, roots.count()))
+                // foreign code calls a second function where the result has
+                // another form in C
+                let mut roots = 0;
+                for (name, sig) in program.fns.iter() {
+                    if plan.root(name).is_some() {
+                        let body = plan.cx.body(name).is_some();
+                        roots += 1 + usize::from(body && body::result::converts(&plan.cx, sig)?);
+                    }
+                }
+                plan.collect(threads).map(|p| (p, roots))
             };
             let (all, roots) = match erase(Entries::All, 1) {
                 // a type that has no layout at the arguments of one instance

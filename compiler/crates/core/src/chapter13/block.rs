@@ -32,7 +32,7 @@ macro_rules! statements {
         }
 
         /// Where the rest of the statement's block is.
-        fn rest(s: &mut Stmt) -> Option<&mut Stmt> {
+        fn rest(s: &mut Stmt) -> Option<&mut Box<Stmt>> {
             match s {
                 $(Stmt::$head { $rest, .. } => Some($rest),)*
                 $(Stmt::$last { .. } => None,)*
@@ -82,7 +82,7 @@ impl Clone for Stmt {
         let (mut copy, mut left) = first(self);
         let mut end = &mut copy;
         while let (Some(s), Some(at)) = (left, rest(end)) {
-            (*at, left) = first(s);
+            (**at, left) = first(s);
             end = at;
         }
         copy
@@ -94,8 +94,10 @@ impl Drop for Stmt {
         // The rest of a statement whose rest is itself long is taken out
         // first, so that no statement drops a block.
         let take = |s: &mut Stmt| {
-            let rest = rest(s).filter(|rest| after(rest).is_some())?;
-            Some(std::mem::replace(rest, EMPTY))
+            let rest = rest(s)?;
+            after(rest)?;
+            // The box alone moves. A statement is large.
+            Some(std::mem::replace(rest, Box::new(EMPTY)))
         };
         let mut left = take(self);
         while let Some(mut s) = left {
@@ -139,9 +141,9 @@ impl Serialize for Alone<&Stmt> {
     }
 }
 
-impl<'de> Deserialize<'de> for Alone<Stmt> {
+impl<'de> Deserialize<'de> for Alone<Box<Stmt>> {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        Stmt::deserialize(d).map(Alone)
+        Stmt::deserialize(d).map(|s| Alone(Box::new(s)))
     }
 }
 
@@ -164,7 +166,7 @@ impl<'de> Visitor<'de> for Block {
             end = at;
         }
         match rest(end) {
-            None => Ok(block),
+            None => Ok(*block),
             Some(_) => Err(ends()),
         }
     }

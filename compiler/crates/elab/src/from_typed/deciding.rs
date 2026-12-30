@@ -238,7 +238,7 @@ pub(super) fn shown(path: &str) -> String {
 
 /// The decision of the proposition `p`, which may have marks.
 pub(super) fn decide(env: &dyn Declarations, p: &TmTree) -> Result<Decision<TmTree>, Undecided> {
-    let st = &mut proverb_core::chapter13::new_store();
+    let st = &mut Store::new();
     let p = tree::id(st, p);
     let (p, outside) = Open::outside(st, p);
     let d = Reader { env, st }.decide(p, &mut Open::default())?;
@@ -253,7 +253,7 @@ pub(super) fn decide_with(
     p: &TmTree,
     h: &str,
 ) -> Result<Decision<TmTree>, Undecided> {
-    let st = &mut proverb_core::chapter13::new_store();
+    let st = &mut Store::new();
     let p = tree::id(st, p);
     let mut open = Open::with(st, h);
     let d = Reader { env, st }.decide(p, &mut open)?;
@@ -620,10 +620,11 @@ mod tests {
         program
             .inductives
             .push(proverb_core::proof_kernel::Inductive {
+                level_params: 0,
                 name: "test::Tree".into(),
                 params: 0,
                 after: None,
-                r#type: lower(&Tm::Sort { u: 1 }),
+                r#type: lower(&Tm::Sort { u: 1.into() }),
                 ctors: vec![ctor("Leaf", tree()), ctor("Node", node)],
             });
         program
@@ -643,7 +644,7 @@ mod tests {
     }
 
     fn into_prop(of: Tm, taken: Option<Tm>) -> Tm {
-        let sort = Tm::Sort { u: 0 };
+        let sort = Tm::Sort { u: 0.into() };
         lam(
             of,
             match taken {
@@ -724,7 +725,7 @@ mod tests {
                     konst("True"),
                     [konst("test::Tree"), konst("Nat"), konst("test::Tree")]
                         .into_iter()
-                        .chain([Tm::Sort { u: 0 }, Tm::Sort { u: 0 }])
+                        .chain([Tm::Sort { u: 0.into() }, Tm::Sort { u: 0.into() }])
                         .rev()
                         .fold(
                             and(and(bound(1), nat_le(bound(3), nat(3))), bound(0)),

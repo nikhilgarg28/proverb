@@ -27,10 +27,18 @@ use proverb_store::terms::{Id, Info, Store, Sym};
 use std::cell::RefCell;
 use std::rc::Rc;
 
+/// During elaboration, logical declarations can still be waiting for
+/// their constructors. Only their result sorts are needed for products.
+/// Core itself always reads the admitted declarations.
+pub trait ResultSorts: Sync {
+    fn result_sort(&self, name: &str, arity: usize) -> Option<crate::proof_kernel::Level>;
+}
+
 /// The type declarations of a program: what lowering reads of it
 /// (`Kernel.TypeDecls`).
 #[derive(Clone, Copy)]
 pub struct TypeDecls<'a> {
+    pub pending: Option<&'a dyn ResultSorts>,
     pub inductives: &'a LayeredVec<Inductive>,
     pub structs: &'a LayeredVec<StructDecl>,
     pub enums: &'a LayeredVec<EnumDecl>,
@@ -91,6 +99,7 @@ impl<'a> TypeDecls<'a> {
 impl Program {
     pub fn types(&self) -> TypeDecls<'_> {
         TypeDecls {
+            pending: None,
             inductives: &self.inductives,
             structs: &self.structs,
             enums: &self.enums,
@@ -270,6 +279,9 @@ impl Ctx {
 /// The innermost binder of a [`Ctx`].
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct Binder {
+    /// The sort of a type bound by a lambda or a dependent function.
+    /// Include it in the memo key even when no snapshot shape is known.
+    sort: Option<u32>,
     outer: Ctx,
     shape: Option<Shape>,
 }
@@ -347,7 +359,11 @@ enum Struct {
     /// A tuple or a payload is the pairs of its components.
     Product(Rc<Product>),
     /// A struct has its own inductive type, at these arguments.
-    Named { of: Named, args: Vec<Tm> },
+    Named {
+        of: Named,
+        args: Vec<Tm>,
+        levels: Vec<u32>,
+    },
 }
 
 /// One lowering's working state.
@@ -369,7 +385,11 @@ impl<'a> Lo<'a> {
 
     /// `ctx` under one more binder.
     fn under(&mut self, outer: Ctx, shape: Option<Shape>) -> Ctx {
-        let b = Binder { outer, shape };
+        self.under_at(outer, shape, None)
+    }
+
+    fn under_at(&mut self, outer: Ctx, shape: Option<Shape>, sort: Option<u32>) -> Ctx {
+        let b = Binder { outer, shape, sort };
         if let Some(&c) = self.memo.contexts.get(&b) {
             return c;
         }
@@ -389,6 +409,7 @@ impl<'a> Lo<'a> {
     fn under_domain(&mut self, ctx: Ctx, domain: Tm) -> Ctx {
         let shape = match self.st.tm_view(domain) {
             View::ShapeTy { s } => Some(s),
+            View::Sort { u } => return self.under_at(ctx, None, Some(u)),
             _ => None,
         };
         self.under(ctx, shape)
@@ -435,7 +456,7 @@ impl<'a> Lo<'a> {
         while (shapes.len() as u32) < reach {
             let Some(b) = self.binder(at) else { break };
             at = b.outer;
-            shapes.push(b.shape);
+            shapes.push((b.shape, b.sort));
             if let Some(s) = b.shape {
                 // the shape was written outside its binder
                 let info = self.st.info(s.0);
@@ -445,8 +466,8 @@ impl<'a> Lo<'a> {
         }
         let outer = if var { self.depth(at) } else { 0 };
         let mut c = self.under_fields(Ctx::OUTSIDE, outer);
-        for shape in shapes.into_iter().rev() {
-            c = self.under(c, shape);
+        for (shape, sort) in shapes.into_iter().rev() {
+            c = self.under_at(c, shape, sort);
         }
         self.memo.seen.insert(key, c);
         c
@@ -571,7 +592,7 @@ impl<'a> Lo<'a> {
             // Element reads carry their snapshot type explicitly. The
             // kernel still checks the list, index and bound of the read.
             View::App { .. }
-                if let Some([of, _, _, _]) = self.args_of(t, "List.get", &[])
+                if let Some([of, _, _, _]) = self.args_of(t, "List.get", &[1])
                     && let View::ShapeTy { s } = self.st.tm_view(of) =>
             {
                 Ok((s, At::HERE))
@@ -670,15 +691,110 @@ impl<'a> Lo<'a> {
         self.here(k, t, 0)
     }
 
+    /// The result sort of a field headed by a declared inductive, at
+    /// this occurrence's levels. Products carry both levels on their head.
+    fn field_level(&mut self, t: Tm, ctx: Ctx) -> Result<u32, String> {
+        match self.st.tm_view(t) {
+            View::Sort { u } => return self.st.level_succ(u),
+            View::Pi { domain, body } => {
+                let inner = self.under_domain(ctx, domain);
+                let u = self.field_level(body, inner)?;
+                if u == 0 {
+                    return Ok(0);
+                }
+                let v = self.field_level(domain, ctx)?;
+                return self.st.level_max(v, u);
+            }
+            _ => {}
+        }
+        use crate::proof_kernel::Term;
+        let head = match self.st.tm_view(t) {
+            View::App { f, .. } => f,
+            _ => t,
+        };
+        let View::Const { name, levels } = self.st.tm_view(head) else {
+            let depth = self.depth(ctx);
+            if let View::Bound { i } = self.st.tm_view(head)
+                && i < depth
+                && let Some(u) = self.binder(self.outer(ctx, i)?).and_then(|b| b.sort)
+            {
+                return Ok(u);
+            }
+            let pos = if let Some(vars) = self.scope.vars {
+                vars.iter().position(|i| *i == head.0)
+            } else if let View::Bound { i } = self.st.tm_view(head) {
+                self.scope
+                    .l
+                    .len()
+                    .checked_sub(i.checked_sub(depth).unwrap_or(u32::MAX) as usize + 1)
+            } else {
+                None
+            };
+            if let Some((_, LogicalTy::Ty { r#type })) = pos.and_then(|i| self.scope.l.get(i))
+                && let View::Sort { u } = self.st.tm_view(*r#type)
+            {
+                return Ok(u);
+            }
+            return Ok(1);
+        };
+        let name = self.st.name(name);
+        if name == "PSigma" {
+            let [u, v] = self.st.items(levels) else {
+                return Err("a product needs two levels".into());
+            };
+            let u = self.st.level_max(*u, *v)?;
+            return self.st.level_max(1, u);
+        }
+        let Some(i) = declared(self.scope.types.inductives, name) else {
+            if let Some(level) = self
+                .scope
+                .types
+                .pending
+                .and_then(|p| p.result_sort(name, self.st.items(levels).len()))
+            {
+                let u = level.intern(self.st)?;
+                return self.st.level_at(u, levels);
+            }
+            // Snapshot declarations are available while their inductives
+            // are still being constructed. Their result includes every
+            // level argument, including the model slots.
+            if snaps::declared_as(self.scope.types.snaps, name).is_some() {
+                return self
+                    .st
+                    .items(levels)
+                    .to_vec()
+                    .into_iter()
+                    .try_fold(1, |u, v| self.st.level_max(u, v));
+            }
+            return Ok(1);
+        };
+        let mut ty = &*i.r#type;
+        while let Term::Pi { body, .. } = ty {
+            ty = body;
+        }
+        if let Term::Sort { level } = ty {
+            let u = level.intern(self.st)?;
+            self.st.level_at(u, levels)
+        } else {
+            Ok(1)
+        }
+    }
+
     /// The types of a record's fields: each under the binders of the fields
     /// before it, which it mentions as bound variables, the nearest
-    /// innermost, and in `Sort 0` for a proof, else in `Type`
+    /// innermost, paired with its sort
     /// (`types.logical.snapshot`).
     fn field_types(&mut self, ctx: Ctx, fields: &[(Sym, Shape)]) -> Result<Vec<(Tm, u32)>, String> {
         let mut inner = ctx;
         let mut out = Vec::with_capacity(fields.len());
         for &(_, s) in fields {
-            out.push((self.shape(inner, s)?, u32::from(!self.is_proof(s))));
+            let t = self.shape(inner, s)?;
+            let u = if self.is_proof(s) {
+                0
+            } else {
+                self.field_level(t, inner)?
+            };
+            out.push((t, u));
             inner = self.under(inner, Some(s));
         }
         Ok(out)
@@ -704,8 +820,23 @@ impl<'a> Lo<'a> {
                 .enumerate()
                 .map(|(j, e)| self.field_type(ctx, k, j as u32, e.1))
                 .collect::<Result<Vec<_>, _>>()?;
-            let families = runtime_model::families(self.st, &types, tail);
-            ProductKind::Plain { types, families }
+            let mut ordinary = true;
+            for &ty in &types {
+                if self.field_level(ty, ctx)? != 1 {
+                    ordinary = false;
+                    break;
+                }
+            }
+            if ordinary {
+                let families = runtime_model::families(self.st, &types, tail);
+                ProductKind::Plain { types, families }
+            } else {
+                let mut telescope = Vec::with_capacity(types.len());
+                for (i, t) in types.into_iter().enumerate() {
+                    telescope.push((shift(self.st, t, i as u32), self.field_level(t, ctx)?));
+                }
+                ProductKind::Telescope(telescope)
+            }
         } else {
             let written = self.context(ctx, k)?;
             let mut types = self.field_types(written, fields)?;
@@ -738,7 +869,8 @@ impl<'a> Lo<'a> {
         }
         let of = self.named(s).ok_or("a value that is not a struct")?;
         let args = self.args_at(ctx, k, s)?;
-        Ok(Struct::Named { of, args })
+        let levels = self.snap_levels(ctx, self.decl(&of), &args)?;
+        Ok(Struct::Named { of, args, levels })
     }
 
     /// The arguments of the named shape `s`, written at `k`, here.
@@ -751,14 +883,27 @@ impl<'a> Lo<'a> {
             .collect()
     }
 
+    fn snap_levels(&mut self, ctx: Ctx, d: &SnapDecl, args: &[Tm]) -> Result<Vec<u32>, String> {
+        let mut us = Vec::new();
+        for (i, j) in d.level_slots(self.st) {
+            let t = *args.get(i).ok_or("missing snapshot type argument")?;
+            let u = self.field_level(t, ctx)?;
+            if j as usize >= us.len() {
+                us.resize(j as usize + 1, 1);
+            }
+            us[j as usize] = u;
+        }
+        Ok(us)
+    }
+
     /// Field `i` of `value`, made as `p` says.
     fn project(&mut self, p: &Struct, value: Tm, i: usize) -> Result<Tm, String> {
         let p = match p {
             Struct::Product(p) => p,
-            Struct::Named { of, args } => {
+            Struct::Named { of, args, levels } => {
                 let fields = self.record(of.variants[0].1).expect("a struct's fields").1;
                 let get = snaps::get_name(&self.decl(of).name, self.st.name(fields[i].0));
-                let get = mk::c(self.st, &get, &[]);
+                let get = mk::c(self.st, &get, levels);
                 let args = args.iter().copied().chain([value]);
                 return Ok(mk::apps(self.st, get, args));
             }
@@ -777,9 +922,9 @@ impl<'a> Lo<'a> {
     fn construct(&mut self, p: &Struct, values: &[Tm]) -> Result<Tm, String> {
         let p = match p {
             Struct::Product(p) => p,
-            Struct::Named { of, args } => {
+            Struct::Named { of, args, levels } => {
                 let ctor = self.decl(of).ctor("mk");
-                let ctor = mk::c(self.st, &ctor, &[]);
+                let ctor = mk::c(self.st, &ctor, levels);
                 let args = args.iter().chain(values).copied();
                 return Ok(mk::apps(self.st, ctor, args));
             }
@@ -808,9 +953,13 @@ impl<'a> Lo<'a> {
         let t = match self.st.shape_view(s) {
             ShapeView::Named { name, args } => {
                 let head = snaps::type_name(self.st.name(name));
-                let head = mk::c(self.st, &head, &[]);
                 let args = self.st.tms_items(args);
                 let args = self.tms(ctx, &args)?;
+                let us = match self.scope.types.snap(self.st.name(name)) {
+                    Some(d) => self.snap_levels(ctx, d, &args)?,
+                    None => vec![],
+                };
+                let head = mk::c(self.st, &head, &us);
                 mk::apps(self.st, head, args)
             }
             _ => {
@@ -959,8 +1108,9 @@ impl<'a> Lo<'a> {
                     ));
                 }
                 let ctor = self.decl(&of).ctor(self.st.name(v));
-                let ctor = mk::c(self.st, &ctor, &[]);
                 let mut args = self.args_at(ctx, At::HERE, s)?;
+                let us = self.snap_levels(ctx, self.decl(&of), &args)?;
+                let ctor = mk::c(self.st, &ctor, &us);
                 args.extend(self.tms(ctx, &values)?);
                 return Ok(mk::apps(self.st, ctor, args));
             }
@@ -984,7 +1134,8 @@ impl<'a> Lo<'a> {
                 args.push(self.tm(ctx, r)?);
                 args.extend(self.tms(ctx, &arms)?);
                 args.push(self.tm(ctx, t)?);
-                let cases = self.decl(&of).cases(self.st, u);
+                let us = self.snap_levels(ctx, self.decl(&of), &args)?;
+                let cases = self.decl(&of).cases(self.st, u, us);
                 return Ok(mk::apps(self.st, cases, args));
             }
             View::Model { t: inner, r } => {
@@ -1032,6 +1183,7 @@ fn outside(st: &mut Store, t: Tm, by: u32) -> Result<Tm, String> {
 /// The constructors of an inductive type at its arguments, each with its
 /// field types there, and those arguments.
 struct CtorsAt {
+    levels: Vec<u32>,
     ctors: Vec<(String, Vec<Tm>)>,
     args: Vec<Tm>,
 }
@@ -1076,9 +1228,10 @@ impl Lo<'_> {
             return Ok(Rc::clone(c));
         }
         let (head, args) = mk::spine(self.st, r);
-        let View::Const { name, .. } = self.st.tm_view(head) else {
+        let View::Const { name, levels } = self.st.tm_view(head) else {
             return Err("a model whose type is not an inductive type".into());
         };
+        let levels = self.st.items(levels).to_vec();
         let name = self.st.name(name);
         let ind = self
             .scope
@@ -1097,7 +1250,9 @@ impl Lo<'_> {
         let unused = mk::c(self.st, "PUnit.unit", &[1]);
         let mut ctors = Vec::with_capacity(ind.ctors.len());
         for k in &ind.ctors {
-            let mut ty = Tm::from(stored::intern(self.st, &k.r#type)?);
+            let ty = Tm::from(stored::intern(self.st, &k.r#type)?);
+            let mut ty = super::levels::instantiate(self.st, ty, &levels)
+                .ok_or("a constructor with invalid levels")?;
             for &a in &args {
                 let View::Pi { body, .. } = self.st.tm_view(ty) else {
                     return Err(format!("the constructor {} has too few parameters", k.name));
@@ -1112,6 +1267,7 @@ impl Lo<'_> {
             ctors.push((k.name.clone(), fields));
         }
         let c = Rc::new(CtorsAt {
+            levels,
             ctors,
             args: args.to_vec(),
         });
@@ -1169,7 +1325,7 @@ impl Lo<'_> {
     /// shape.
     fn seq_elem(&mut self, t: Tm) -> Option<Shape> {
         let [list, _] = self.args_of(t, "PSigma", &[1, 0])?;
-        let [e] = self.args_of(list, "List", &[])?;
+        let [e] = self.args_of(list, "List", &[1])?;
         Some(match self.st.tm_view(e) {
             View::ShapeTy { s } => s,
             _ => mk::scalar(self.st, e),
@@ -1278,7 +1434,7 @@ impl Lo<'_> {
                 let (ctor, rs) = ctors.only()?;
                 let mut parts = ctors.args.clone();
                 parts.extend(self.field_models(ctx, k, &p, &fields, value, rs)?);
-                let ctor = mk::c(self.st, ctor, &[]);
+                let ctor = mk::c(self.st, ctor, &ctors.levels);
                 Ok(mk::apps(self.st, ctor, parts))
             }
         }
@@ -1321,7 +1477,7 @@ impl Lo<'_> {
                 let r = shift(self.st, *r, n);
                 parts.push(self.model(inner, at.after(j), f.1, part, r)?);
             }
-            let ctor = mk::c(self.st, ctor, &[]);
+            let ctor = mk::c(self.st, ctor, &ctors.levels);
             let mut arm = mk::apps(self.st, ctor, parts);
             for (j, f) in fields.iter().enumerate().rev() {
                 let domain = self.field_type(ctx, k, j as u32, f.1)?;
@@ -1331,7 +1487,9 @@ impl Lo<'_> {
             args.push(arm);
         }
         args.push(value);
-        let cases = self.decl(of).cases(self.st, 1);
+        let us = self.snap_levels(ctx, self.decl(of), &args)?;
+        let level = self.field_level(r, ctx)?;
+        let cases = self.decl(of).cases(self.st, level, us);
         Ok(mk::apps(self.st, cases, args))
     }
 
@@ -1417,8 +1575,8 @@ impl Lo<'_> {
         // model by the list's recursor
         let (Some(elem), Some([e]), Some([m])) = (
             self.seq_elem(written),
-            self.args_of(carrier, "List", &[]),
-            self.args_of(r, "List", &[]),
+            self.args_of(carrier, "List", &[1]),
+            self.args_of(r, "List", &[1]),
         ) else {
             return Ok(value);
         };
@@ -1431,7 +1589,7 @@ impl Lo<'_> {
         let mapped = self.model(inner, k.under_more(3), elem, item, m3)?;
         let st = &mut *self.st;
         let list_of = |st: &mut Store, t: Tm, by: u32| {
-            let (list, t) = (mk::c(st, "List", &[]), shift(st, t, by));
+            let (list, t) = (mk::c(st, "List", &[1]), shift(st, t, by));
             mk::app(st, list, t)
         };
         let from = list_of(st, e, 0);
@@ -1439,15 +1597,15 @@ impl Lo<'_> {
             let to = list_of(st, m, 1);
             mk::lam(st, from, to)
         };
-        let nil = mk::c(st, "List.Nil", &[]);
+        let nil = mk::c(st, "List.Nil", &[1]);
         let nil = mk::app(st, nil, m);
-        let cons = mk::c(st, "List.Cons", &[]);
+        let cons = mk::c(st, "List.Cons", &[1]);
         let mut step = mk::apps(st, cons, [m3, mapped, near]);
         let (rest, done) = (list_of(st, e, 1), list_of(st, m, 2));
         for domain in [done, rest, e] {
             step = mk::lam(st, domain, step);
         }
-        let rec = mk::c(st, "List.rec", &[1]);
+        let rec = mk::c(st, "List.rec", &[1, 1]);
         Ok(mk::apps(st, rec, [e, motive, nil, step, list]))
     }
 }

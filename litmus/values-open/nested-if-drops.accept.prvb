@@ -1,0 +1,21 @@
+//~ question: Can four nested conditionals each move a different local with Drop?
+//~ spec: values.open.join, core.check.join
+
+struct R { tag: i32 }
+impl Drop for R {
+    type Needs = ();
+    type NeedsMut = ();
+    type Gives = ();
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}
+}
+fn eat(_r: R) {}
+
+fn f(c: bool, r0: R, r1: R, r2: R, r3: R) {
+    if c { eat(r0); } else {
+        if c { eat(r1); } else {
+            if c { eat(r2); } else {
+                if c { eat(r3); } else {}
+            }
+        }
+    }
+}

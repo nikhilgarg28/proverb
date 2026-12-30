@@ -41,7 +41,9 @@ impl Emit<'_> {
             out = match proj {
                 Proj::Deref => format!("(*({out}))"),
                 Proj::Element(ix) => format!("{out}.data[{}]", self.index(ix)),
-                Proj::Field(_) | Proj::Payload { .. } => within(self.p, out, ty, &[proj]),
+                Proj::Field(_) | Proj::Payload { .. } | Proj::Tag => {
+                    within(self.p, out, ty, &[proj])
+                }
             };
             ty = self.p.project(ty, proj).expect("verified place");
         }
@@ -56,6 +58,9 @@ impl Emit<'_> {
             Operand::SizeOf(t) | Operand::AlignOf(t) => layout_word(self.p, o, t),
             Operand::IsPointer(t) => self.p.is_pointer(t).to_string(),
             Operand::Function(id) => c_function(id),
+            Operand::ForeignFn(id) => {
+                format!("((pv_foreign){})", foreign::foreign_name(self.p, id))
+            }
             Operand::Address(_) => unreachable!("only the value of a static has it"),
             Operand::Integer { .. } => constant(o),
             Operand::U32(n) => format!("UINT32_C({n})"),
@@ -322,7 +327,12 @@ impl Emit<'_> {
             }
             Value::EmptyPtr => "PV_NO_BYTES".into(),
             Value::NullPtr => "NULL".into(),
-            Value::SlotMark => "pv_slot_top".into(),
+            Value::SlotMark => "pv_slot_mark()".into(),
+            Value::StartThread(run, arg) => {
+                let id = self.operand_ty(run).0;
+                format!("pv_start{id}({}, {})", self.operand(run), self.operand(arg))
+            }
+            Value::JoinThread(thread) => format!("pv_thread_join({})", self.operand(thread)),
             // Even adding zero to a null pointer is undefined in C. A
             // synthetic run can have many cells with byte stride zero.
             Value::Offset(base, bytes) => {
@@ -383,6 +393,7 @@ impl Emit<'_> {
                     Operand::Integer { bits, signed, .. } => Type::Integer { bits, signed },
                     Operand::Bool(_) | Operand::IsPointer(_) => Type::Bool,
                     Operand::Char(_) => Type::Char,
+                    Operand::ForeignFn(_) => Type::ForeignFn,
                     Operand::Unit => Type::Unit,
                     Operand::SizeOf(_) | Operand::AlignOf(_) => self.p.usize_type(),
                     _ => unreachable!(),

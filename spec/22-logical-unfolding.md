@@ -120,10 +120,9 @@ to `u` after expansion) it gives an ordinary proof
 value: it may be bound, passed, returned, reversed with `sym` or composed
 through the existing equality lemmas, and leaves a block under the ordinary
 scope and signature rules without body-access authority. Obtaining or
-retaining it does not change logical comparison, open another application,
-or introduce an automatic equality-rewrite search. Ordinary proof-hole rules
-remain unchanged, including linear arithmetic's treatment of equal atoms
-under `logic.eq.use`. Ordinary beta, let and match reduction remains
+retaining it does not change logical comparison or open another application.
+To a hole it is a fact like any other equation (`logic.hole.equal`;
+RFC 0201). Ordinary beta, let and match reduction remains
 available, but calls introduced by the expanded body stay opaque until
 separately opened. An equation concerns its captured argument versions.
 No wildcard, recursive reveal or implicit source body opening is introduced
@@ -145,7 +144,9 @@ are sealed, elaboration inserts a rewrite along the definition's
 equation. The access rule is enforced before the kernel, by type checking
 and elaboration. Neither the search nor any
 other conversion opens or folds an application that no written `unfold!`
-names.
+names. An equation in scope with an `unfold!` in it, as `p(n) === unfold!(p(n))`, is a
+fact like any other, so a hole counts its two sides as the same
+(`logic.hole.equal`; RFC 0201).
 
 r[logic.unfold.signature]
 An `unfold!` may be written in a declaration's signature: parameter types

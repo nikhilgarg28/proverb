@@ -21,6 +21,7 @@ mod pointers;
 pub(crate) mod props;
 pub(crate) mod strategy;
 mod type_applications;
+mod unsized_types;
 mod unused;
 pub(crate) mod usefulness;
 use crate::items::{
@@ -855,6 +856,8 @@ struct Fcx<'c, 'r> {
     /// `Body::unwritten`
     unwritten: Vec<u32>,
     calls: Vec<(u32, FnId, Vec<Ty>)>,
+    /// Those of `calls` that take the address of an `extern fn`.
+    extern_addresses: Vec<u32>,
     /// What each parameter of a call stands for in its signature's types,
     /// by the call's node, where the call's `needs` entries mention one
     /// (`types.param.index`, `fn.contract.entries`)
@@ -937,10 +940,10 @@ struct Fcx<'c, 'r> {
     /// (RFC 0044 T6): its arguments are found there, and its parts read
     /// at their models.
     model_expected: Option<Ty>,
-    /// The type a call about to be checked is expected to have, where its
-    /// arguments name a dependent tuple's components
-    /// (`types.tuple.dependent`): a variant written there takes them.
-    dependent_expected: Option<Ty>,
+    /// The type a call about to be checked is expected to have, where the
+    /// payload of a variant written there is checked against it
+    /// ([`Self::expects_payload`]).
+    payload_expected: Option<Ty>,
     /// the trait value type a call is expected to give, for bare `Any(e)`
     any_expected: Option<Ty>,
     /// each trait value built here (`gen.any.construct`): the call, its
@@ -1090,7 +1093,6 @@ pub(crate) fn is_place_tuple(argument: Node<'_>) -> bool {
     }
 }
 
-/// The first expression directly inside a node.
 /// The names a pattern binds, by their tokens.
 pub(super) fn binders(p: Node<'_>, out: &mut Vec<u32>) {
     if p.kind() == K::IdentPat
@@ -1167,6 +1169,7 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
         fcx.where_requirements(clause, &f.bounds);
     }
     fcx.signature_arguments();
+    fcx.signature_sized();
     fcx.result_modes(decl);
     if !fcx.diags.is_empty() || (written.is_none() && !has_propositions(decl, &names)) {
         return FnResult {
@@ -1204,6 +1207,7 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
         } else {
             fcx.logical(|s| s.body(body, ret, why));
         }
+        fcx.open_recursion(id, decl);
         fcx.unused_locals(decl);
         let mut result = fcx.finish();
         result.logical = result.body.take();
@@ -1281,6 +1285,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             scopes: Vec::new(),
             unwritten: Vec::new(),
             calls: Vec::new(),
+            extern_addresses: Vec::new(),
             call_values: FastMap::default(),
             contract_call: None,
             named_value: None,
@@ -1321,7 +1326,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             decided: Vec::new(),
             by_operands: false,
             model_expected: None,
-            dependent_expected: None,
+            payload_expected: None,
             any_expected: None,
             constructions: Vec::new(),
             opened: Vec::new(),
@@ -1474,6 +1479,7 @@ fn impl_scope(cx: &Cx<'_>, id: ImplId, name: String, node: u32, name_span: Span,
         ret_span: None,
         logic: true,
         erase: false,
+        open: false,
         owner: Some(id),
         self_ty: Some(imp.self_ty),
         trait_owner: None,
@@ -1497,6 +1503,27 @@ pub(crate) fn check_impl_header(cx: &Cx<'_>, id: ImplId) -> FnResult {
     let mut found = Vec::new();
     for ty in decl.children().filter(|c| is_type_node(c.kind())) {
         proposition_at(ty, &names, &mut found);
+    }
+    if !imp.interface_indices.is_empty()
+        && let Some(app) = imp.application()
+    {
+        let mut store = crate::ty::Types::with_local(&cx.sigs.interner, Default::default());
+        let evidence = crate::founded::argument_evidence(cx.sigs, &mut store, id);
+        for (arg, proofs) in app.arguments.iter().zip(evidence) {
+            if let Some((tr, _)) = proofs.iter().find(|(_, proof)| proof.is_none()) {
+                let name = &cx.reader.item(*tr).name;
+                let scope = impl_scope(cx, id, String::new(), imp.node, decl.span(), imp.self_ty);
+                let mut fcx = Fcx::new(cx, &scope);
+                let shown = fcx.show(*arg);
+                fcx.report(Diagnostic::new(
+                    codes::GENERIC_REQUIREMENT,
+                    format!("`{shown}` does not satisfy `{name}` at the given arguments"),
+                    decl.span(),
+                    "the trait requires this bound",
+                ));
+                return fcx.finish();
+            }
+        }
     }
     if found.is_empty() {
         return FnResult::default();
@@ -1552,6 +1579,7 @@ fn item_scope(item: &proverb_resolve::Item, ret: Ty) -> FnSig {
         ret_span: None,
         logic: false,
         erase: false,
+        open: false,
         owner: None,
         self_ty: None,
         trait_owner: None,
@@ -1579,7 +1607,7 @@ pub(crate) fn check_initializer(cx: &Cx<'_>, id: ItemId) -> Vec<(FileId, Diagnos
     {
         fcx.check(init, Some(&Exp { ty, why: None }));
     }
-    if item.kind == ItemKind::Static && crate::linear(cx.sigs, ty) == Some(true) {
+    if item.kind == ItemKind::Static && crate::not_discard(cx.sigs, ty) == Some(true) {
         fcx.report(Diagnostic::new(
             codes::STATIC_LINEAR,
             "a static must implement Discard",
@@ -1621,6 +1649,7 @@ pub(crate) fn check_associated_constant(
 pub(crate) fn check_written_types(cx: &Cx<'_>, id: ItemId) -> FnResult {
     match cx.reader.item(id).kind {
         ItemKind::Struct => check_struct(cx, id),
+        ItemKind::Enum => check_enum(cx, id),
         ItemKind::Static => check_static_type(cx, id),
         ItemKind::Prop => props::check_prop(cx, id),
         _ => FnResult::default(),
@@ -1655,6 +1684,31 @@ fn check_static_type(cx: &Cx<'_>, id: ItemId) -> FnResult {
     result.logical = result.body.take();
     result.locals.clear();
     result
+}
+
+/// The values that an enum's variants hold.
+fn check_enum(cx: &Cx<'_>, item: ItemId) -> FnResult {
+    let adt = &cx.sigs.adts[&item];
+    let Some(&first) = adt.variants.iter().find_map(|v| v.payload.first()) else {
+        return FnResult::default();
+    };
+    let scope = FnSig {
+        name_span: adt.class_span,
+        generics: adt.generics.clone(),
+        bounds: adt.bounds.clone(),
+        logic: true,
+        ..item_scope(cx.reader.item(item), first)
+    };
+    let mut fcx = Fcx::new(cx, &scope);
+    for variant in &adt.variants {
+        for &ty in &variant.payload {
+            fcx.sized(ty, variant.span, "what a variant holds");
+        }
+    }
+    FnResult {
+        diags: fcx.diags,
+        ..FnResult::default()
+    }
 }
 
 /// The logical code of a struct's field types, `small: @(n < 100)`:
@@ -1697,6 +1751,7 @@ fn check_struct(cx: &Cx<'_>, item: ItemId) -> FnResult {
     let mut visited = Vec::new();
     for field in &adt.fields {
         fcx.type_application(field.ty, field.span, &mut visited);
+        fcx.sized(field.ty, field.span, "the type of a field");
     }
     if found.is_empty() {
         return FnResult {
@@ -3768,15 +3823,75 @@ impl<'c, 'r> Fcx<'c, 'r> {
         t
     }
 
+    /// `open` on a fn whose body calls it (`logic.fn.recursive`,
+    /// `logic.fn.open`): a call of its own declaration, or, in an
+    /// implementation's member, of its trait's member at the
+    /// implementation's type.
+    fn open_recursion(&mut self, id: FnId, decl: Node<'r>) {
+        let sig = self.sig;
+        let Some(mark) = decl.child(K::OpenMark) else {
+            return;
+        };
+        // a measure says it is recursive, reported with the declaration
+        let measured = decl
+            .children()
+            .any(|a| proverb_syntax::decreases_measure(a).is_some());
+        if measured {
+            return;
+        }
+        let sigs = self.cx.sigs;
+        let implemented = sig.owner.and_then(|i| {
+            let imp = &sigs.impls[i.0 as usize];
+            match &imp.interface {
+                Some((Def::Item(tr), _)) => Some((*tr, imp.self_ty)),
+                _ => None,
+            }
+        });
+        let calls = self.calls.clone();
+        let call = calls.iter().find(|(_, g, args)| {
+            if *g == id {
+                return true;
+            }
+            let callee = &sigs.fns[g.0 as usize];
+            let Some((tr, self_ty)) = implemented else {
+                return false;
+            };
+            if callee.trait_owner != Some(tr) || callee.owner.is_some() || callee.name != sig.name {
+                return false;
+            }
+            let receiver = callee
+                .bounds
+                .first()
+                .map(|b| self.tys.subst(b.receiver, args));
+            let receiver = receiver.map(|r| self.final_type(r));
+            let head = receiver.and_then(|r| self.head_of(r));
+            head.is_some() && head == self.head_of(self_ty)
+        });
+        let Some((node, ..)) = call else {
+            return;
+        };
+        let at = self.cx.reader.node(self.file, *node).span();
+        let d = crate::members::open_misplaced(
+            &sig.name,
+            mark.span(),
+            "its body calls it, and a recursive body is never seen by proof search",
+            crate::members::RECURSIVE_HELP,
+        )
+        .also(at, "the recursive call");
+        self.report(d);
+    }
+
     /// Whether this declaration may open the body `unfold!` names at the
     /// call `node` (`logic.unfold.lookup`, `logic.unfold.helpers`,
     /// `logic.unfold.defaults`, `logic.unfold.generic`): a free logic
     /// function from its module or a descendant; an implementation's
     /// member only from a member of an implementation for the same type
     /// constructor, in the implementation's module or a descendant, and
-    /// only where the implementation is known and supplies the member.
-    /// `selected` is the implementation where `fid` is a trait's own
-    /// declaration of the member.
+    /// only where the implementation is known and supplies the member. The
+    /// body of an `open` fn may be opened anywhere, a member's where its
+    /// implementation is known and supplies it (`logic.fn.open`). `selected`
+    /// is the implementation where `fid` is a trait's own declaration of the
+    /// member.
     fn unfold_access(&mut self, fid: FnId, selected: Option<ImplId>, span: Span) -> Option<FnId> {
         use crate::logical_access::{Context, Denied, access};
         let sigs = self.cx.sigs;
@@ -3803,6 +3918,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
         };
         // the implementation whose member is opened, if any
         let (imp_id, target) = match (callee.owner, callee.trait_owner) {
+            // the body of an `open` fn is part of its interface
+            (None, None) | (Some(_), _) if callee.open => return Some(fid),
             (None, None) => {
                 if access(
                     world,
@@ -3857,6 +3974,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     );
                     return None;
                 };
+                if callee.open {
+                    return Some(target);
+                }
                 (id, target)
             }
         };
@@ -3974,6 +4094,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
                             || self.unify(x, y)
                             || self.stands_for(x, y)
                     })
+            }
+            // the model of a slice or an array where one is compared,
+            // `model!(slice) === model!(vec)`
+            (Kind::Adt(id, _), Kind::Array(..) | Kind::Slice(_))
+                if self.cx.sigs.list_adt == Some(id) =>
+            {
+                self.model_projection(expected)
+                    .is_some_and(|m| self.unify(found, m))
             }
             (Kind::Adt(id, _), _) => self.cx.sigs.adts.get(&id).is_some_and(|a| !a.logical),
             (Kind::Param(i), Kind::Param(j)) => {
@@ -4766,6 +4894,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
         // a variable's own type says more than a later call that needs it
         self.undetermined_locals();
+        self.locals_sized();
         self.ignored_values();
         for (node, fid, arguments) in &mut calls {
             let callee = &self.cx.sigs.fns[fid.0 as usize];
@@ -4799,7 +4928,16 @@ impl<'c, 'r> Fcx<'c, 'r> {
             if self.undetermined_types(span, callee, arguments, incomplete) {
                 continue;
             }
-            self.closed_arguments(span, callee, arguments);
+            let address = self.extern_addresses.contains(node);
+            self.closed_arguments(span, callee, arguments, address);
+            self.arguments_sized(span, callee, arguments);
+            if !callee.logic
+                && !(0u32..)
+                    .zip(&*arguments)
+                    .all(|(i, t)| self.require_size_at(callee, i, *t, span))
+            {
+                continue;
+            }
             for &projection in &callee.projected_copy {
                 let ty = self.tys.subst(projection, arguments);
                 let ty = self.resolved_type(ty);
@@ -5084,6 +5222,19 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 call_contracts.push(Vec::new());
             }
         }
+        if self.cx.foreign.objects() && !self.f.logic {
+            let mut owned: Vec<_> = self
+                .locals
+                .values()
+                .filter(|l| l.mode == Mode::Val && l.origin == Origin::Let)
+                .map(|l| (l.span, l.ty))
+                .collect();
+            owned.sort_by_key(|(span, _)| span.start);
+            for (span, ty) in owned {
+                let ty = self.final_type(ty);
+                self.require_size(ty, span);
+            }
+        }
         let callees = calls.iter().map(|(node, f, _)| (*node, *f)).collect();
         let mut locals: Vec<(Span, String, String)> = Vec::new();
         let all: Vec<(Span, String, Ty, Mode)> = self
@@ -5310,6 +5461,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         receiver: self.final_type(goal.receiver),
                         arguments: goal.arguments.iter().map(|t| self.final_type(*t)).collect(),
                     };
+                    if Some(goal.interface) == sigs.drop_trait {
+                        out.push(CallImpl::Builtin {
+                            goal,
+                            nested: vec![],
+                        });
+                        continue;
+                    }
                     let Kind::Tuple(parts) = self.kind(goal.receiver) else {
                         return None;
                     };
@@ -7535,6 +7693,20 @@ impl<'c, 'r> Fcx<'c, 'r> {
         loop {
             let selected = self.reference_fields.iter().find(|(n, _)| *n == e.index());
             if let Some((_, id)) = selected.copied() {
+                let adt = &self.cx.sigs.adts[&id];
+                if adt.foreign_object {
+                    let field = e.child(K::Ident).map_or("", |f| f.text(self.text));
+                    self.report(
+                        crate::objects::only_foreign(
+                            format!("only foreign code changes `{field}`"),
+                            place.span(),
+                            "a logical field",
+                            &adt.name,
+                        )
+                        .help("call a foreign function that changes the object"),
+                    );
+                    return true;
+                }
                 return self.require_projection(id, place.span(), Some(doing));
             }
             match first_expr(e) {
@@ -7558,6 +7730,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// `id` is a reference here.
     fn require_projection(&mut self, id: ItemId, at: Span, changed: Option<&str>) -> bool {
         let reader = self.cx.reader;
+        if self.cx.sigs.adts[&id].foreign_object {
+            return false;
+        }
         if !self.is_reference(id) {
             return false;
         }
@@ -7593,6 +7768,30 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .help("select the part with a `Part`, `PartMut` or `Split`, and call one of them"),
         );
         true
+    }
+
+    /// `foreign.object.foreign`: a value stands here, so its size is known.
+    /// Reports and returns false for a foreign object.
+    fn require_size(&mut self, t: Ty, at: Span) -> bool {
+        if !self.cx.foreign.objects() || self.logic {
+            return true;
+        }
+        let t = self.resolved_type(t);
+        let Some(id) = crate::objects::held(self.cx.sigs, &self.tys, t, false) else {
+            return true;
+        };
+        let name = &self.cx.sigs.adts[&id].name;
+        self.report(crate::objects::unsized_value(name, at));
+        false
+    }
+
+    /// [`Self::require_size`] of `t`, the type argument for the parameter
+    /// `param` of `callee`: that of a `Foreign` may be a foreign object.
+    fn require_size_at(&mut self, callee: &FnSig, param: u32, t: Ty, at: Span) -> bool {
+        let own = callee
+            .self_ty
+            .is_some_and(|s| crate::objects::may_stand_for(self.cx.sigs, s, param));
+        own || self.require_size(t, at)
     }
 
     /// `values.local`: a place that is assigned or borrowed by `&mut` is
@@ -7767,9 +7966,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
     fn check_inner(&mut self, n: Node<'r>, exp: Option<&Exp<'r>>) -> Ty {
         let result = std::mem::take(&mut self.result);
         if n.kind() == K::CallExpr {
-            self.dependent_expected = exp
+            self.payload_expected = exp
                 .map(|e| self.shallow(e.ty))
-                .filter(|t| Self::mentions(&self.tys, *t, Named::Component));
+                .filter(|t| self.expects_payload(*t));
             self.any_expected = exp
                 .map(|e| self.shallow(e.ty))
                 .filter(|t| matches!(self.kind(*t), Kind::Any(..)));
@@ -9867,7 +10066,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
 
     fn call(&mut self, n: Node<'r>) -> Ty {
         let expected = self.model_expected.take();
-        let dependent_expected = self.dependent_expected.take();
+        let payload_expected = self.payload_expected.take();
         let any_expected = self.any_expected.take();
         let Some(callee) = n.children().find(|c| is_expr(c.kind())) else {
             return self.unknown();
@@ -9952,9 +10151,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 let (mut targs, model) = self.adt_arguments(id, expected);
                 // a dependent tuple argument of the type expected: the
                 // payload is checked against it, so a tuple written there
-                // is checked as that dependent tuple (`types.tuple.dependent`)
+                // is checked as that dependent tuple (`types.tuple.dependent`),
+                // and the name of a function gives its address (`fn.pointer.from`)
                 if model.is_none()
-                    && let Some(t) = dependent_expected
+                    && let Some(t) = payload_expected
                     && let Kind::Adt(of, l) = self.kind(t)
                     && of == id
                 {
@@ -10288,11 +10488,24 @@ impl<'c, 'r> Fcx<'c, 'r> {
         )
     }
 
-    /// Whether a call names `enter` or `exit` of a scope trait, reported:
-    /// only `using` calls them (`ops.using.only`). The trait is resolved,
+    /// Whether a call names a function that only the compiler calls, which is
+    /// reported: `enter` or `exit` of a scope trait (`ops.using.only`), or the
+    /// `drop` of `Drop` (`values.drop.contract`). The trait is resolved,
     /// aliases included, before its member is looked up.
-    fn direct_scope_call(&mut self, interface: ItemId, name: Node<'r>) -> bool {
+    fn names_implicit_call(&mut self, interface: ItemId, name: Node<'r>) -> bool {
         let member = name.text(self.text);
+        if member == "drop" && Some(interface) == self.cx.sigs.drop_trait {
+            self.report(
+                Diagnostic::new(
+                    codes::SCOPE_CALLED,
+                    "`drop` is not called by name",
+                    name.span(),
+                    "the value would be dropped again where it goes out of scope",
+                )
+                .help("write `std::mem::drop(x)` to let the value go before its scope ends"),
+            );
+            return true;
+        }
         if !matches!(member, "enter" | "exit")
             || !["scope", "scope_mut"]
                 .iter()
@@ -10322,7 +10535,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         interface: ItemId,
         args: &[Node<'r>],
     ) -> Ty {
-        if self.direct_scope_call(interface, name) {
+        if self.names_implicit_call(interface, name) {
             return self.error_ty();
         }
         let tr = &self.cx.sigs.traits[&interface];
@@ -10425,7 +10638,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             ));
             return None;
         };
-        if self.direct_scope_call(interface, name) {
+        if self.names_implicit_call(interface, name) {
             return None;
         }
         let Some(tr) = self.cx.sigs.traits.get(&interface) else {
@@ -10750,8 +10963,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             return f;
         }
-        if let Kind::FnPtr(params, ret, ext) = self.kind(self.shallow(t)) {
-            return self.call_pointer(n, at, args, (params, ret, ext));
+        if let Kind::FnPtr(params, ret, _) = self.kind(self.shallow(t)) {
+            return self.call_pointer(n, at, args, (params, ret));
         }
         if matches!(
             self.tys.kind(t),
@@ -10995,7 +11208,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
         if self
             .trait_of(fid)
-            .is_some_and(|interface| self.direct_scope_call(interface, at))
+            .is_some_and(|interface| self.names_implicit_call(interface, at))
         {
             return self.unchecked_args(args);
         }
@@ -11749,6 +11962,16 @@ impl<'c, 'r> Fcx<'c, 'r> {
         adt.fields.iter().map(|f| value(f, self)).collect()
     }
 
+    /// Whether the payload of a variant of type `t` is checked against `t`: a
+    /// tuple written there may be a dependent tuple, and the name of a function
+    /// may give its address.
+    fn expects_payload(&self, t: Ty) -> bool {
+        Self::mentions(&self.tys, t, Named::Component)
+            || matches!(self.kind(t), Kind::Adt(_, l)
+                if (self.tys.list(l).iter())
+                    .any(|&t| matches!(self.kind(self.shallow(t)), Kind::FnPtr(..))))
+    }
+
     /// Whether `t` writes a named value of the kind `named` as a logical
     /// type argument (`types.param.index`).
     fn mentions(tys: &Types<'r>, t: Ty, named: Named) -> bool {
@@ -11879,28 +12102,37 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }),
         };
         let parameter = (pname, mode, span, file);
-        if mode == Mode::Val || !is_place_tuple(a) {
-            return self.lent_place(a, fname, parameter, Some(&exp));
-        }
-        self.lent_tuple(a, fname, parameter, Some(&exp))
+        self.lent_group(a, fname, parameter, Some(exp))
     }
 
-    /// `(&mut p, &mut q)` where one place of tuple type is taken: each part a
-    /// place, lent as the parameter takes the whole, or again such a tuple
-    /// (`values.place.tuple`). By `&`, a part whose type is a proof is one
-    /// about the places, written by value (`values.place.tuple.proofs`).
-    fn lent_tuple(
+    /// The argument `a`: a value or a place, or the places
+    /// `(&mut p, &mut q)` where one place of a tuple type is taken, or
+    /// `Merged(&mut p, &mut q)` where one of a `Merged` is (`perm.merged`).
+    /// Each part is lent as the parameter takes the whole
+    /// (`values.place.tuple`).
+    fn lent_group(
         &mut self,
         a: Node<'r>,
         fname: &str,
         parameter: (&'r str, Mode, Span, FileId),
-        exp: Option<&Exp<'r>>,
+        exp: Option<Exp<'r>>,
     ) -> Ty {
-        let parts = exprs(a);
+        let merged = self.merged_call(a);
+        if parameter.1 == Mode::Val || merged.is_none() && !is_place_tuple(a) {
+            return self.lent_place(a, fname, parameter, exp.as_ref());
+        }
+        let parts = match merged {
+            Some(_) => Self::args_of(a),
+            None => exprs(a),
+        };
         // the places stand in the types of the later parts for the names of
         // the components they are passed for (`types.tuple.dependent`)
-        let whole = exp.map(|e| self.resolved_type(e.ty));
-        let stated = whole.filter(|&ty| Self::mentions(&self.tys, ty, Named::Component));
+        let whole = exp.as_ref().map(|e| self.resolved_type(e.ty));
+        let stated = if merged.is_none() {
+            whole.filter(|&ty| Self::mentions(&self.tys, ty, Named::Component))
+        } else {
+            None
+        };
         let ty = match stated {
             Some(ty) => {
                 let values: Vec<Ty> = parts
@@ -11918,15 +12150,16 @@ impl<'c, 'r> Fcx<'c, 'r> {
             None => whole,
         };
         let expected = match ty.map(|ty| self.kind(self.shallow(ty))) {
-            Some(Kind::Tuple(l)) if self.tys.list(l).len() == parts.len() => {
+            Some(Kind::Tuple(l)) if merged.is_none() && self.tys.list(l).len() == parts.len() => {
                 self.tys.list(l).to_vec()
             }
+            Some(Kind::Adt(id, l)) if merged == Some(id) => self.tys.list(l).to_vec(),
             _ => vec![],
         };
-        let why = exp.and_then(|e| e.why.clone());
+        let why = exp.as_ref().and_then(|e| e.why.clone());
         let mut tys = Vec::with_capacity(parts.len());
         for (i, part) in parts.into_iter().enumerate() {
-            let exp = expected.get(i).map(|&ty| Exp {
+            let part_exp = expected.get(i).map(|&ty| Exp {
                 ty,
                 why: why.clone(),
             });
@@ -11934,17 +12167,18 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 .get(i)
                 .is_some_and(|&ty| self.kind(self.shallow(ty)) == Kind::Proof);
             tys.push(if proof {
-                self.lent_proof(part, parameter, exp.as_ref())
-            } else if is_place_tuple(part) {
-                self.lent_tuple(part, fname, parameter, exp.as_ref())
+                self.lent_proof(part, parameter, part_exp.as_ref())
             } else {
-                self.lent_place(part, fname, parameter, exp.as_ref())
+                self.lent_group(part, fname, parameter, part_exp)
             });
         }
         let l = self.tys.mk_list(&tys);
-        let t = self.mk(Kind::Tuple(l));
-        let whole = ty.map(|ty| Exp { ty, why });
-        self.expect(a, t, whole.as_ref());
+        let t = self.mk(match merged {
+            Some(id) => Kind::Adt(id, l),
+            None => Kind::Tuple(l),
+        });
+        let whole_exp = ty.map(|ty| Exp { ty, why });
+        self.expect(a, t, whole_exp.as_ref());
         let t = stated.unwrap_or(t);
         if self.cx.locals {
             let t = self.resolved_type(t);
@@ -11989,6 +12223,22 @@ impl<'c, 'r> Fcx<'c, 'r> {
             );
         }
         self.check(proof, exp)
+    }
+
+    /// `Merged` where `a` is `Merged(p, q)`.
+    fn merged_call(&self, a: Node<'r>) -> Option<ItemId> {
+        if a.kind() != K::CallExpr || Self::args_of(a).len() != 2 {
+            return None;
+        }
+        let path = first_expr(a).filter(|p| p.kind() == K::PathExpr)?;
+        let Some(Def::Item(id)) = self
+            .cx
+            .reader
+            .def(self.file, segments(path).last()?.index())
+        else {
+            return None;
+        };
+        (self.cx.sigs.adts.get(&id)?.merged).then_some(id)
     }
 
     /// The argument `a`, or one part of it, for a parameter passed in `mode`:
@@ -13191,7 +13441,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         }
                         // the fields are private to the file that declares
                         // them, so no other file has a selection to keep
-                        if adt.file == self.file && self.is_reference(id) {
+                        if adt.foreign_object || adt.file == self.file && self.is_reference(id) {
                             self.reference_fields.push((n.index(), id));
                         }
                         // `mod.spec.closed`: a field the spec does not list
@@ -14274,6 +14524,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             return self.not_assigned(l, r);
         }
         self.require_mutable(l, "assigned");
+        self.require_size(lt, l.span());
         if op == "=" {
             let exp = Exp {
                 ty: lt,
@@ -14409,6 +14660,23 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     }
                 ),
             ));
+            for i in &inits {
+                self.field_init(*i, None);
+            }
+            return self.error_ty();
+        }
+        if adt.foreign_object {
+            let name = adt.name.clone();
+            let a = crate::objects::article(&name);
+            self.report(
+                crate::objects::only_foreign(
+                    format!("only foreign code makes {a} `{name}`"),
+                    n.span(),
+                    "built here",
+                    &name,
+                )
+                .help("call a foreign function that gives one"),
+            );
             for i in &inits {
                 self.field_init(*i, None);
             }
@@ -14901,9 +15169,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
 
     /// Each argument for a parameter bounded `Closed` mentions no open
     /// name (`gen.any.closed`).
-    fn closed_arguments(&mut self, span: Span, callee: &FnSig, arguments: &[Ty]) {
+    ///
+    /// So is each type argument of an `extern fn` whose address is taken: it is
+    /// compiled for each choice (`foreign.callback.generic`).
+    fn closed_arguments(&mut self, span: Span, callee: &FnSig, arguments: &[Ty], address: bool) {
         for (g, &a) in callee.generics.iter().zip(arguments) {
-            if !g.closed {
+            if !g.closed && !address {
                 continue;
             }
             let mut open = Vec::new();
@@ -14920,7 +15191,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
             let d = Diagnostic::new(
                 codes::GENERIC_REQUIREMENT,
                 format!(
-                    "`{shown}` is not `Closed`, and `{}` requires it",
+                    "`{shown}` is not `Closed`, and {}`{}` requires it",
+                    if g.closed { "" } else { "the address of " },
                     callee.name
                 ),
                 span,
@@ -14929,7 +15201,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .note(format!(
                 "`{shown}` mentions `{param}`, which names something of this context"
             ));
-            let d = if g.decl == u32::MAX {
+            let d = if g.decl == u32::MAX || !g.closed {
                 d
             } else {
                 let at = self.cx.reader.node(callee.file, g.decl).span();
@@ -15364,11 +15636,41 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// nothing of it (`ops.pat.modes`, `ops.pat.linear`).
     fn held_mode(&self, scrut: Option<Node<'r>>, mode: Mode) -> Mode {
         match scrut {
-            Some(s) if mode == Mode::Val && self.is_place(s) => {
-                self.root(s).map_or(Mode::Val, |(_, l)| l.mode)
-            }
+            Some(s) if mode == Mode::Val && self.is_place(s) => match self.root(s) {
+                Some((decl, l)) if self.dropped_enum(decl, l.ty) && self.whole_local(s) => {
+                    Mode::Val
+                }
+                root => root.map_or(Mode::Val, |(_, l)| l.mode),
+            },
             _ => mode,
         }
+    }
+
+    /// Whether the local declared at `decl`, of type `ty`, is the `self` of
+    /// an enum's own `drop`, whose payload that `drop` may take
+    /// (`values.drop.fields`).
+    fn dropped_enum(&self, decl: u32, ty: Ty) -> bool {
+        let Kind::Adt(id, _) = self.kind(ty) else {
+            return false;
+        };
+        let sigs = self.cx.sigs;
+        let own = |imp: &crate::items::ImplSig| {
+            (self.f.owner).is_some_and(|o| std::ptr::eq(imp, &sigs.impls[o.0 as usize]))
+        };
+        self.f.receiver.is_some_and(|(_, own)| own == decl)
+            && sigs.drop_impl(id).is_some_and(own)
+            && sigs.adts.get(&id).is_some_and(|a| a.kind == AdtKind::Enum)
+    }
+
+    /// Whether a place is a local by itself, not a part of one.
+    fn whole_local(&self, e: Node<'r>) -> bool {
+        let mut inner = e;
+        while inner.kind() == K::ParenExpr
+            && let Some(of) = first_expr(inner)
+        {
+            inner = of;
+        }
+        inner.kind() == K::PathExpr
     }
 
     fn match_expr(&mut self, n: Node<'r>, exp: Option<&Exp<'r>>, at_result: bool) -> Ty {
@@ -16070,7 +16372,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             return self.unknown();
         };
         let decl = self.cx.reader.node(f.file, f.node);
-        let foreign = decl.child(K::Extern).is_some();
+        let foreign = decl.child(K::Extern).is_some() || crate::objects::imported(decl);
         if foreign != ext {
             let d = if ext {
                 Diagnostic::new(
@@ -16161,6 +16463,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             return t;
         }
         self.expect(n, t, Some(exp));
+        if ext {
+            self.extern_addresses.push(n.index());
+        }
         // the use's generic arguments and what meets their bounds, for
         // the stages after this one, as for a call
         self.calls.push((n.index(), fid, targs));
@@ -16174,7 +16479,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         n: Node<'r>,
         callee: Node<'r>,
         args: &[Node<'r>],
-        (list, ret, ext): (List, Ty, bool),
+        (list, ret): (List, Ty),
     ) -> Ty {
         if self.logic {
             self.report(
@@ -16188,26 +16493,6 @@ impl<'c, 'r> Fcx<'c, 'r> {
             );
             self.unchecked_args(args);
             return self.error_ty();
-        }
-        // `trust.abi.call`
-        if ext
-            && self
-                .cx
-                .reader
-                .node(self.f.file, self.f.node)
-                .child(K::TrustedNote)
-                .is_none()
-        {
-            self.report(
-                Diagnostic::new(
-                    codes::UNTRUSTED_FOREIGN,
-                    "a C function is called through an `extern fn` pointer outside a trusted function",
-                    callee.span(),
-                    "called here",
-                )
-                .note("Proverb cannot check what C code does; a trusted function says why the call keeps its contract")
-                .help("call it inside a function declared `trusted \"..\"`"),
-            );
         }
         self.pointer_calls.push((n.index(), list));
         let params = self.pointer_contract(list).params;
@@ -16639,6 +16924,23 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             return;
         };
+        if adt.foreign_object {
+            let name = adt.name.clone();
+            self.report(
+                crate::objects::only_foreign(
+                    format!("no pattern takes `{name}` apart"),
+                    p.span(),
+                    "taken apart here",
+                    &name,
+                )
+                .help("read a field in a contract with `.`"),
+            );
+            for f in fields {
+                let u = self.error_ty();
+                self.field_pattern(f, u, mode);
+            }
+            return;
+        }
         if mode == Mode::Mut {
             self.require_projection(adt.item, p.span(), Some("borrowed by `&mut`"));
         }

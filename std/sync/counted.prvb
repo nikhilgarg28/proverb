@@ -1,7 +1,9 @@
 use foundation::bytes::{Addr, Block, fresh_bytes, ne_decide};
 use foundation::corp::{
+    Access,
     Corp,
     View,
+    clash,
     drop_block,
     drop_block_other,
     drop_block_same,
@@ -17,7 +19,18 @@ use foundation::option::Option;
 use foundation::perm::Charter;
 use foundation::typed::{Loc, Rec, Word, eq_decide};
 use std::sync::blocks::{dropped_beside, dropped_inside, inside, inside_in, no_recs, nothing_inside};
-use std::sync::handles::{Info, Part, at_first, at_second, first_of, second};
+use std::sync::handles::{
+    Info,
+    Part,
+    allowed_apart,
+    allowed_there,
+    at_first,
+    at_second,
+    born_allows,
+    first_of,
+    part_allows,
+    second,
+};
 use std::proof::Goal;
 
 // What a claim says of each block.
@@ -639,6 +652,70 @@ impl Corp for Counted {
             all(l.addr().blk),
             here,
             linear,
+        )
+    }
+
+    logic fn allows(x: Self::Stake, b: Addr, a: Access) -> Prop {
+        part_allows((x.at)(b.blk), b, a)
+    }
+
+    logic fn allows_inside(
+        v: View,
+        x: Self::Stake,
+        b: Addr,
+        a: Access,
+        h: @(Self::books(v, x)),
+        k: @(Self::allows(x, b, a)),
+    ) -> @(matches!((v.blocks)(b.blk), Option::Some(_))) {
+        let all: @(forall |j: Nat| Part::keeps((v.blocks)(j), inside(v.recs, j), (x.at)(j))) = h;
+        allowed_there((v.blocks)(b.blk), inside(v.recs, b.blk), (x.at)(b.blk), b, a, all(b.blk), k)
+    }
+
+    logic fn allows_apart(
+        v: View,
+        x: Self::Stake,
+        y: Self::Stake,
+        b: Addr,
+        a: Access,
+        c: Access,
+        h: @(Self::books(v, <Self::Stake as Charter>::join(x, y))),
+        k: @(Self::allows(x, b, a)),
+        l: @(Self::allows(y, b, c)),
+    ) -> @(clash(a, c) === false) {
+        let all: @(
+            forall |j: Nat|
+                Part::keeps(
+                    (v.blocks)(j),
+                    inside(v.recs, j),
+                    <Part as Charter>::join((x.at)(j), (y.at)(j)),
+                )
+        ) = h;
+        allowed_apart(
+            (v.blocks)(b.blk),
+            inside(v.recs, b.blk),
+            (x.at)(b.blk),
+            (y.at)(b.blk),
+            b,
+            a,
+            c,
+            all(b.blk),
+            k,
+            l,
+        )
+    }
+
+    logic fn allows_born(i: Nat, n: Nat, al: Nat, off: Nat, h: @(off < n)) -> @(
+        Self::allows(
+            Self::born(Addr { blk: i, off: 0 }, n, al),
+            Addr { blk: i, off: off },
+            Access::Write,
+        )
+    ) {
+        let e = one_same(i, Part::born(n, al));
+        subst(
+            sym(e),
+            |z: Part| part_allows(z, Addr { blk: i, off: off }, Access::Write),
+            born_allows(n, al, Addr { blk: i, off: off }),
         )
     }
 }
